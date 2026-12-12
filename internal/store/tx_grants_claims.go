@@ -8,12 +8,14 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const grantSelect = `SELECT id,project_id,channel_id,member_id,root,scope,resolved_root,resource_key,node_id,status,created_at,revoked_at
-	FROM workspace_grants WHERE project_id=? AND channel_id=?`
+const grantSelect = `SELECT id,project_id,channel_id,member_id,root,scope,resolved_root,resource_key,node_id,status,created_at,revoked_at,
+    EXISTS (SELECT 1 FROM audit_events a WHERE a.entity_type='workspace_grant' AND a.entity_id=workspace_grants.id
+        AND a.event_type='task_workspace_approved' AND a.project_id=workspace_grants.project_id AND a.channel_id=workspace_grants.channel_id)
+    FROM workspace_grants WHERE project_id=? AND channel_id=?`
 
 func scanGrant(s scanner) (g domain.WorkspaceGrant, err error) {
 	err = s.Scan(&g.ID, &g.ProjectID, &g.ChannelID, &g.MemberID, &g.Root, &g.Scope, &g.ResolvedRoot, &g.ResourceKey, &g.NodeID, &g.Status,
-		when(&g.CreatedAt), maybeWhen(&g.RevokedAt))
+		when(&g.CreatedAt), maybeWhen(&g.RevokedAt), &g.TaskOnly)
 	return
 }
 

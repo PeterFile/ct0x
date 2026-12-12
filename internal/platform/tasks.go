@@ -116,6 +116,9 @@ func assignAuthorized(tx domain.Transaction, scope domain.Scope, task domain.Tas
 				if !usableGrant(g, member, false) || !slices.Contains(auth.grants, g.ID) {
 					continue
 				}
+				if g.TaskOnly && auth.kind != domain.ExplicitAuthority {
+					return m, a, domain.Problem{Code: domain.PreconditionFailed, Message: "项目访问仅限原任务。请先拒收，再在原任务重新尝试，或为新任务单独确认。"}
+				}
 				if g.GrantInput.Scope == domain.ReadWrite {
 					hasWrite = true
 				}
@@ -215,6 +218,19 @@ func freezeAssignedTasks(tx domain.Transaction, events *[]domain.Event, scope do
 		options := []domain.DecisionOption{{Label: "取消任务", Effect: "cancel"}}
 		if p.CoordinatorMemberID != "" && p.CoordinatorMemberID != member.ID {
 			options = append([]domain.DecisionOption{{Label: "转交协调员", Effect: "handover", MemberID: p.CoordinatorMemberID}}, options...)
+		}
+		if len(details.Mandate.GrantIDs) == 1 {
+			workers, err := availableWorkers(tx, ts, p, nil)
+			if err != nil {
+				return err
+			}
+			choices, err := handoverProjectOptions(tx, ts, p, details, workers)
+			if err != nil {
+				return err
+			}
+			if len(choices) > 0 {
+				options = append(choices, options[len(options)-1])
+			}
 		}
 		d := domain.Decision{ID: newID(), Scope: ts, TaskID: t.ID, TaskRevision: t.Revision, AssignmentID: a.ID, MandateID: details.Mandate.ID,
 			AuthorityGeneration: details.Mandate.AuthorityGeneration, OwnerMemberID: member.ID, Kind: domain.HandoverDecision, Relay: "task_owner",

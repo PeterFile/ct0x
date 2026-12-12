@@ -7,7 +7,6 @@ import {
   channelPath, Data, Facts, Form, id, memberOptions, PickList, query, RecordView, Select,
   Submit, usePage, useRead, type PanelContext, type Write,
 } from "./shared";
-import { WorkspaceGrantForm } from "./WorkspaceGrantForm";
 
 const tiers: [PolicyTier, string][] = [
   ["chat_only", "仅聊天"], ["read_only_collab", "只读协作"], ["authorized_write", "获准写入"],
@@ -47,6 +46,7 @@ export function PolicySettings({ context, write }: ViewProps) {
         {decisions.controls}
       </Data>
     </section>
+    {grants.data && <WorkspaceAccess grants={grants.data} context={context} write={write} />}
     <Data {...policy}>{policy.data && <>
       <div className="ops-policy-summary">
         <Facts rows={[
@@ -119,69 +119,38 @@ function PolicyForm({ policy, context, path, write, grants, grantsError }: ViewP
         placeholder="选择调查成员" required={!investigation.memberId}
         onChange={memberId => setInvestigation(previous => ({ ...previous, memberId, grantIds: undefined }))} />
       {investigation.memberId && !hasInvestigator && <p role="alert">已选的调查成员不可用，请重新选择。</p>}
-      {hasInvestigator && <Data data={grants} error={grantsError}>
-        {readableGrants.length ? <>
-          <label>调查目录授权<select multiple value={investigation.grantIds ?? []} onChange={event => {
-            const grantIds = Array.from(event.currentTarget.selectedOptions, option => option.value);
-            setInvestigation(previous => ({ ...previous, grantIds }));
-          }}>
-            {readableGrants.map(grant => <option key={grant.id} value={grant.id}>
-              {grant.root} · {access.find(([key]) => key === grant.scope)?.[1]}
-            </option>)}
-          </select></label>
-          <p>可不选目录。调查仅使用所选目录的读取权限。</p>
-        </> : <p>该成员没有可用的目录授权。</p>}
-        {staleGrants && <div className="ops-actions">
-          <p role="alert">规则引用了失效的目录授权。</p>
-          <button type="button" onClick={() => setInvestigation(previous => ({
-            ...previous, grantIds: previous.grantIds?.filter(key => readableIds.has(key)),
-          }))}>移除失效授权</button>
-        </div>}
-      </Data>}
+      {grants && staleGrants && <div className="ops-actions">
+        <p role="alert">调查所需的工作区访问已失效。</p>
+        <button type="button" onClick={() => setInvestigation(previous => ({
+          ...previous, grantIds: previous.grantIds?.filter(key => readableIds.has(key)),
+        }))}>移除失效授权</button>
+      </div>}
     </>}
+    {grantsError && <p role="alert">{grantsError}</p>}
     <Submit label="保存频道策略" busy={write.busy} />
   </Form>;
 }
 
 const access: [GrantScope, string][] = [["read_only", "只读"], ["read_write", "读写"]];
 
-export function Grants({ context, write }: ViewProps) {
-  const path = channelPath(context.scope as Scope) + "/workspace-grants";
-  const page = usePage<WorkspaceGrant>(context, path);
+function WorkspaceAccess({ context, write, grants }: ViewProps & { grants: WorkspaceGrant[] }) {
   const [selected, setSelected] = useState<string | null>();
-  const grant = page.data?.items.find(item => item.id === selected);
-  const members = memberOptions(context.members);
-  const grantMembers = grant && !members.some(([key]) => key === grant.member_id) ?
-    [...members, [grant.member_id, grant.member_id] as const] : members;
-
-  return <RecordView listLabel="已登记的目录" detailLabel={selected ? "目录授权详情" : "新增授权"} createLabel="新增目录授权"
-    selected={selected} onSelect={setSelected} list={<Data {...page}>
-      <PickList icon="folder" items={page.data?.items ?? []} selected={selected} onPick={item => setSelected(item.id)}
+  const active = grants.filter(grant => grant.status === "active");
+  const grant = active.find(item => item.id === selected);
+  if (!active.length) return null;
+  return <details>
+    <summary><Icon name="folder" size={18} />工作区访问</summary>
+    <RecordView listLabel="生效中的访问权限" detailLabel="撤销访问" selected={grant?.id} onSelect={setSelected}
+      list={<PickList items={active} selected={grant?.id} onPick={item => setSelected(item.id)} icon="folder" empty="暂无工作区访问权限"
         render={item => <>
-          {item.root} <small>· {item.status === "revoked" ? "已撤销" : access.find(([key]) => key === item.scope)?.[1]}
-          {" · "}{context.members.find(member => member.id === item.member_id)?.name ?? "成员不可见"}</small>
-        </>} empty="当前频道没有目录授权。" />
-      {page.controls}
-    </Data>}>
-    {grant && <>
-      <h3 className="ops-subject"><Icon name="folder" size={24} />{grant.root}</h3>
-      <Facts rows={[
-        ["成员", grantMembers.find(([key]) => key === grant.member_id)?.[1]],
-        ["访问范围", access.find(([key]) => key === grant.scope)?.[1]], ["解析路径", grant.resolved_root],
-        ["物理资源", grant.resource_key], ["撤销时间", grant.revoked_at],
-      ]} />
-    </>}
-    {selected && !grant && <Data {...page}><p>当前页没有此授权，请返回列表重新选择。</p></Data>}
-    {(selected === null || grant?.status === "active") && <WorkspaceGrantForm key={JSON.stringify(grant ?? null)} grant={grant}
-      members={grantMembers} access={access} path={path} read={context.request} write={write} onSaved={result => {
-        if (!grant) page.first();
-        setSelected(result.id);
-      }} />}
-    {grant?.status === "active" && <details><summary className="danger">撤销授权</summary>
-      <Form onSubmit={() => write.send(`${path}/${id(grant.id)}`, "DELETE", null, "目录授权已撤销。")}>
-        <p>撤销后，该授权不可恢复。</p>
-        <Submit label="确认撤销授权" busy={write.busy} tone="danger" />
-      </Form>
-    </details>}
-  </RecordView>;
+          {context.members.find(member => member.id === item.member_id)?.name ?? "已退出成员"} · {access.find(([key]) => key === item.scope)?.[1]}
+          <small>{item.root} · {item.task_only ? "仅限已确认的任务" : "既有授权"}</small>
+        </>} />}>
+      {grant && <Form onSubmit={() => write.send(channelPath(context.scope as Scope) + "/workspace-grants/" + id(grant.id),
+        "DELETE", null, "工作区访问已撤销。")}>
+        <p>撤销后，使用该权限的任务将无法继续访问项目。未决写入仍需对账。</p>
+        <Submit label="确认撤销访问" busy={write.busy} tone="danger" />
+      </Form>}
+    </RecordView>
+  </details>;
 }

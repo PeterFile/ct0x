@@ -137,6 +137,19 @@ func decideChatAdmission(tx domain.Transaction, events *[]domain.Event, source d
 	if err != nil {
 		return nil, nil, err
 	}
+	if len(options) == 1 && options[0].Effect == "dismiss" && candidate.target.projectRoot && candidate.target.grantID == "" {
+		choices, err := projectAccessOptions(tx, source.Scope, p, candidate.target, workers, in.WorkspaceWrite)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(choices) != 0 {
+			question = "是否允许负责人仅为这项任务访问当前项目？"
+			options = append(choices, options...)
+			preview.Reason = "仅在这项任务中生效，其他任务仍需单独确认。"
+		} else {
+			question = "当前工作区限制不允许执行此操作，可以继续讨论。"
+		}
+	}
 	d := domain.Decision{ID: newID(), Scope: source.Scope, Kind: domain.AuthorizationDecision, Relay: "origin_channel",
 		Status: domain.DecisionOpen, SourceMessageID: source.ID, AuthorMemberID: domain.LocalUser, Version: 1, CreatedAt: now(),
 		Question: domain.DecisionQuestion{Text: question, Facts: in.Description + "\n" + preview.Reason, Action: domain.AuthorizeWork, PolicyRevision: p.Revision,
@@ -166,7 +179,7 @@ func authorizationOptions(r domain.Reader, scope domain.Scope, op domain.PolicyO
 			}
 		}
 	} else {
-		question = "请确认这次工作的负责人和授权目录"
+		question = "是否允许负责人执行本次工作区操作？"
 		write := op == domain.WorkspaceWrite
 		action := "只读调查"
 		if write {
@@ -209,7 +222,7 @@ func directoryOptionGrants(r domain.Reader, scope domain.Scope, workers []domain
 			return nil, err
 		}
 		for _, grant := range page.Items {
-			if grants, eligible := grantsByWorker[grant.MemberID]; eligible && usableGrant(grant, grant.MemberID, write) && (target == nil || target.matches(grant)) {
+			if grants, eligible := grantsByWorker[grant.MemberID]; eligible && !grant.TaskOnly && usableGrant(grant, grant.MemberID, write) && (target == nil || target.matches(grant)) {
 				grantsByWorker[grant.MemberID] = append(grants, grant)
 			}
 		}

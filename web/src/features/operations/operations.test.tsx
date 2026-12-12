@@ -321,7 +321,7 @@ describe("运维面板出站请求", () => {
     });
   });
 
-  it("在频道用合格的成员和已有目录创建并移除只读调查规则", async () => {
+  it("只用合格的成员和调查条件创建并移除只读调查规则", async () => {
     let saved = investigationPolicy;
     const request = stub({
       ["GET " + investigationPath]: () => saved,
@@ -352,21 +352,15 @@ describe("运维面板出站请求", () => {
     const members = screen.getByRole("combobox", { name: "调查成员" });
     expect(within(members).getAllByRole("option").map(option => option.textContent)).toEqual(["选择调查成员", "频道调查员", "频道成员"]);
     fireEvent.change(members, { target: { value: investigator.id } });
-    const directories = await screen.findByRole("listbox", { name: "调查目录授权" });
-    const read = await within(directories).findByRole<HTMLOptionElement>("option", { name: "/samples · 只读" });
-    const write = within(directories).getByRole<HTMLOptionElement>("option", { name: "/reports · 读写" });
-    expect(within(directories).getAllByRole("option")).toEqual([read, write]);
-    read.selected = true;
-    write.selected = true;
-    fireEvent.change(directories);
+    expect(screen.queryByRole("listbox", { name: "调查目录授权" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "保存频道策略" }));
 
     await screen.findByText("已保存策略版本 6。");
     expect(await screen.findByText("6", { selector: "dd" })).toBeVisible();
-    expect(saved.investigation).toEqual({ keywords: ["导出异常", "只有表头"], member_id: investigator.id, read_grant_ids: ["read", "write"] });
+    expect(saved.investigation).toEqual({ keywords: ["导出异常", "只有表头"], member_id: investigator.id });
     expect(saved).toMatchObject({ allow_auto_text: true, allow_workspace_changes: false, max_admissions: 2 });
     expect(toggle()).toBeChecked();
-    expect(screen.getByRole("listbox", { name: "调查目录授权" })).toHaveValue(["read", "write"]);
+    expect(screen.queryByRole("listbox", { name: "调查目录授权" })).toBeNull();
 
     fireEvent.click(toggle());
     fireEvent.click(screen.getByRole("button", { name: "保存频道策略" }));
@@ -405,37 +399,6 @@ describe("运维面板出站请求", () => {
     expect(saved).toMatchObject({ ...investigationPolicy, revision: 6, investigation: {
       keywords: ["只有表头", "文件为空"], member_id: investigator.id,
     } });
-  });
-
-  it("向所选成员添加一项目录授权，保留既有目录", async () => {
-    const path = channel + "/workspace-grants";
-    const existing = { id: "grant-one", member_id: member.id, root: "/existing", scope: "read_only", status: "active" };
-    const added = { id: "grant-two", member_id: member.id, root: "/other", scope: "read_write", status: "active" };
-    const request = stub({
-      ["GET " + path]: { ...empty, items: [existing] },
-      "GET /api/v1/fs/directories": {
-        node_id: "local", path: "/home", selectable: false, truncated: false, items: [{ name: "other", path: "/other" }],
-      },
-      "GET /api/v1/fs/directories?path=%2Fother": {
-        node_id: "local", path: "/other", selectable: true, truncated: false, items: [],
-      },
-      ["POST " + path]: added,
-    });
-    render(<OperationsPanel section="grants" scope={scope} revision={0} members={[member]} request={request as ApiRequest} />);
-    await screen.findByRole("button", { name: /\/existing/ });
-    fireEvent.click(screen.getByRole("button", { name: "新增目录授权" }));
-    fireEvent.click(screen.getByRole("button", { name: "浏览本机目录" }));
-    const picker = within(screen.getByRole("dialog", { name: "选择本机目录" }));
-    fireEvent.click(await picker.findByRole("button", { name: "other" }));
-    const select = picker.getByRole("button", { name: "选择当前目录" });
-    await waitFor(() => expect(select).toBeEnabled());
-    fireEvent.click(select);
-    fireEvent.change(screen.getByLabelText("访问范围"), { target: { value: "read_write" } });
-    fireEvent.click(screen.getByRole("button", { name: "添加目录授权" }));
-    await screen.findByText("目录授权已添加。");
-    expect(request).toHaveBeenCalledWith(path, { method: "POST", body: { root: "/other", member_id: "worker", scope: "read_write" } });
-    fireEvent.click(screen.getByRole("button", { name: "返回已登记的目录" }));
-    expect(screen.getByRole("button", { name: /\/existing/ })).toBeVisible();
   });
 
   it("上一轮终态后为编码任务提交新的工作树执行", async () => {
@@ -767,5 +730,64 @@ describe("运维面板出站请求", () => {
     expect(request).toHaveBeenCalledWith(path + "/session/compact", { method: "POST", body: null });
     rerender(<OperationsPanel {...props} revision={3} />);
     await waitFor(() => expect(request.mock.calls.filter(([endpoint]) => endpoint === path).length).toBeGreaterThanOrEqual(3));
+  });
+});
+
+describe("工作区访问与撤销", () => {
+  it("旧调查权限失效后可单独移除，既有配置与其他改动保留", async () => {
+    const oldGrant = investigationGrant("old", "/original");
+    const retainedGrant = investigationGrant("retained", "/retained");
+    const newGrant = investigationGrant("new", "/replacement");
+    let directories = [oldGrant, retainedGrant, newGrant];
+    let saved: Policy = { ...investigationPolicy, investigation: {
+      keywords: ["只有表头"], member_id: investigator.id, read_grant_ids: [oldGrant.id, retainedGrant.id],
+    } };
+    const request = stub({
+      ["GET " + investigationPath]: () => saved,
+      ["GET " + pendingInChannel]: empty,
+      "GET /api/v1/agent-profiles?limit=100": empty,
+      ["GET " + directoryPage]: () => ({ ...empty, items: directories }),
+      ["PUT " + investigationPath]: (options: Parameters<ApiRequest>[1]) =>
+        (saved = { ...scope, created_at, id: saved.id, revision: saved.revision + 1, ...(options?.body as PolicyInput) }),
+    });
+    const view = (revision: number) => <OperationsPanel section="policy" scope={scope} members={[investigator]}
+      request={request as ApiRequest} revision={revision} />;
+    const { rerender } = render(view(0));
+    const keywords = await screen.findByRole("textbox", { name: "调查条件（每行一个）" });
+    expect(screen.queryByRole("listbox", { name: "调查目录授权" })).toBeNull();
+    fireEvent.change(keywords, { target: { value: "只有表头\n文件为空" } });
+
+    directories = [{ ...oldGrant, status: "revoked" }, retainedGrant, newGrant];
+    rerender(view(1));
+    expect(await screen.findByText("调查所需的工作区访问已失效。", { selector: "[role='alert']" })).toBeVisible();
+    expect(keywords).toHaveValue("只有表头\n文件为空");
+    fireEvent.click(screen.getByRole("button", { name: "移除失效授权" }));
+    expect(screen.queryByText("调查所需的工作区访问已失效。")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "保存频道策略" }));
+
+    expect(await screen.findByText("已保存策略版本 6。")).toBeVisible();
+    expect(saved).toMatchObject({ ...investigationPolicy, revision: 6, investigation: {
+      keywords: ["只有表头", "文件为空"], member_id: investigator.id, read_grant_ids: [retainedGrant.id],
+    } });
+  });
+
+  it("策略面板仅允许撤销已生效的工作区访问", async () => {
+    const grant = investigationGrant("original", "/retained", { task_only: true });
+    const request = stub({
+      ["GET " + investigationPath]: investigationPolicy,
+      ["GET " + pendingInChannel]: empty,
+      "GET /api/v1/agent-profiles?limit=100": empty,
+      ["GET " + directoryPage]: { ...empty, items: [grant, investigationGrant("old", "/old", { status: "revoked" })] },
+      ["DELETE " + channel + "/workspace-grants/original"]: { ...grant, status: "revoked" },
+    });
+    render(<OperationsPanel section="policy" scope={scope} revision={0} members={[investigator]} request={request as ApiRequest} />);
+    fireEvent.click(await screen.findByText("工作区访问"));
+    expect(screen.getByText("/retained · 仅限已确认的任务")).toBeVisible();
+    expect(screen.queryByText(/旧权限|\/old/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "新增目录授权" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /频道调查员.*只读/ }));
+    fireEvent.click(screen.getByRole("button", { name: "确认撤销访问" }));
+    await screen.findByText("工作区访问已撤销。");
+    expect(request).toHaveBeenCalledWith(channel + "/workspace-grants/original", { method: "DELETE", body: null });
   });
 });

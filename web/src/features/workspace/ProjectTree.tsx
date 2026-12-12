@@ -297,7 +297,7 @@ export function ProjectTree({ workspace, decisions, hasTaskDraft, onMembers, pro
         <label>名称<input name="name" required autoFocus /></label>
         {form === "folder" && <DirectoryField label="本机目录路径" path={rootPath} onSelect={setRootPath} />}
         <label>简介<input name="description" /></label>
-        {form !== "channel" && <small>默认仅聊天，无目录读取或写入授权。</small>}
+        {form !== "channel" && <small>默认仅聊天。选择文件夹不会授予读写权限。</small>}
         <div className="button-row"><button disabled={busy || (form === "folder" && !rootPath)}>创建</button><button type="button" onClick={() => show(null)}>关闭</button></div>
         {failure && <p role="alert">{failure}</p>}
       </form>}

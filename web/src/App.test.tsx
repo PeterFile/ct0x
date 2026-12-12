@@ -1166,12 +1166,13 @@ it("已打开的策略面板跟随点击的授权来源，并按原事项作答"
   })]);
 });
 
-it("新增目录授权事件会刷新已打开策略面板的目录授权选项", async () => {
+it("频道只保留策略入口，访问变更会刷新撤销记录", async () => {
   const { reads } = setup();
   render(<App />);
   await openChannel();
   fireEvent.click(within(screen.getByRole("navigation", { name: "频道工具" })).getByText("更多"));
   fireEvent.click(screen.getByRole("button", { name: "策略" }));
+  expect(screen.queryByText("目录授权")).toBeNull();
   const grantReads = () => reads.filter(path => path.startsWith(`${c("p1")}/workspace-grants`)).length;
   await waitFor(() => expect(grantReads()).toBeGreaterThan(0));
   const before = grantReads();

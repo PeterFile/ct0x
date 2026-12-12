@@ -21,12 +21,12 @@ import { Journal } from "./features/workspace/Journal";
 import { ProjectTree } from "./features/workspace/ProjectTree";
 
 const globalOperations = { runs: "Agent 运行日志", skills: "技能库", providers: "运行器", reconcile: "执行对账" } as const;
-const channelOperations = { tasks: "任务", artifacts: "成果", policy: "策略", grants: "目录授权", sessions: "会话", terminal: "终端", experiences: "项目经验", skills: "项目技能" } as const;
+const channelOperations = { tasks: "任务", artifacts: "成果", policy: "策略", sessions: "会话", terminal: "终端", experiences: "项目经验", skills: "项目技能" } as const;
 const contextPanels = { invite: "成员", members: "成员", history: "搜索历史", decisions: "本频道待决" } as const;
 const channelPanels = { ...contextPanels, ...channelOperations };
 const channelToolGroups = [
   { label: "协作", tools: ["artifacts", "experiences", "skills"] },
-  { label: "频道运维", tools: ["policy", "grants", "sessions", "terminal"] },
+  { label: "频道运维", tools: ["policy", "sessions", "terminal"] },
 ] as const satisfies ReadonlyArray<{ label: string; tools: ReadonlyArray<keyof typeof channelOperations> }>;
 type OperationsSection = keyof typeof globalOperations | keyof typeof channelOperations;
 type OperationsProps = PanelContext & { section: OperationsSection; onClose?: () => void; closeLabel?: string };
@@ -54,7 +54,7 @@ function subscribeLayout(onChange: () => void) {
 }
 
 const operationEvents: Record<OperationsSection, readonly EventType[]> = {
-  policy: ["policy", "decision", "agent_profile", "grant"], grants: ["grant"],
+  policy: ["policy", "decision", "agent_profile", "grant"],
   tasks: ["task", "turn", "decision", "artifact", "member", "provider", "policy", "grant"],
   artifacts: ["artifact", "grant"], sessions: ["session", "turn"], experiences: ["experience", "message", "task", "artifact"],
   runs: ["turn", "delivery", "workspace_operation", "session"], providers: ["provider"], terminal: ["terminal", "provider"],

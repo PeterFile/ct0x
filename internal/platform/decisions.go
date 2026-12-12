@@ -218,7 +218,7 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 				}
 				break
 			}
-			if (option.Effect != "authorize" && option.Effect != "authorize_permanent") || d.Question.RequestedTask == nil {
+			if (option.Effect != "authorize" && option.Effect != "authorize_permanent" && !(requiresGrant && option.Effect == "authorize_project")) || d.Question.RequestedTask == nil {
 				return d, domain.Invalid
 			}
 			source, err := authoritySourceCurrent(tx, d.Scope, d.SourceMessageID)
@@ -257,6 +257,15 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 			request.AssigneeMemberID = worker
 			pinnedGrants := []domain.ID{}
 			if requiresGrant {
+				if option.Effect == "authorize_project" {
+					if option.MemberID != worker || d.AuthorMemberID != domain.LocalUser || d.TaskID != "" {
+						return d, domain.Forbidden
+					}
+					option.GrantID, err = s.approveProjectAccess(tx, events, p, d, source, option, op == domain.WorkspaceWrite)
+					if err != nil {
+						return d, err
+					}
+				}
 				if option.GrantID == "" || option.MemberID != worker {
 					return d, domain.PreconditionFailed
 				}
@@ -305,7 +314,7 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 				return d, err
 			}
 		case domain.HandoverTask:
-			if err := answerTaskHandover(tx, events, d, p, t, option, in, answer, worker); err != nil {
+			if err := s.answerTaskHandover(tx, events, d, p, t, option, in, answer, worker); err != nil {
 				return d, err
 			}
 		case domain.RebindDependency:
