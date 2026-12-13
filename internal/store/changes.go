@@ -25,6 +25,11 @@ CREATE TABLE IF NOT EXISTS run_changes (
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_changes_project ON run_changes(project_id,created_at,turn_id);
 CREATE INDEX IF NOT EXISTS idx_changes_reply ON run_changes(project_id,channel_id,reply_message_id);
+CREATE TABLE IF NOT EXISTS run_change_grants (
+	turn_id TEXT NOT NULL REFERENCES run_changes(turn_id) ON DELETE CASCADE,
+	grant_id TEXT NOT NULL,
+	PRIMARY KEY(turn_id,grant_id)
+) STRICT, WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS run_change_patches (
 	turn_id TEXT NOT NULL REFERENCES run_changes(turn_id) ON DELETE CASCADE,
 	file_key TEXT NOT NULL,
@@ -33,7 +38,7 @@ CREATE TABLE IF NOT EXISTS run_change_patches (
 	PRIMARY KEY(turn_id,file_key)
 ) STRICT, WITHOUT ROWID;`
 
-func (r repository) InsertRunChanges(c domain.RunChanges, grantID domain.ID) error {
+func (r repository) InsertRunChanges(c domain.RunChanges, grantID domain.ID, additional ...domain.ID) error {
 	if err := r.exec(`INSERT INTO run_changes(turn_id,project_id,channel_id,attempt_id,grant_id,reply_message_id,
 		source,revision,files_json,partial,created_at) VALUES (?,?,?,?,?,COALESCE(NULLIF(?,''),(
 			SELECT json_extract(a.payload_json,'$.message_id') FROM audit_events a
@@ -41,6 +46,11 @@ func (r repository) InsertRunChanges(c domain.RunChanges, grantID domain.ID) err
 			?,?,?,?,?)`, c.RunID, c.ProjectID, c.ChannelID, c.AttemptID, grantID, c.ReplyMessageID,
 		c.RunID, c.ProjectID, c.ChannelID, c.MemberID, c.Source, c.Revision, asJSON(c.Files), c.Partial, stamp(c.CreatedAt)); err != nil {
 		return err
+	}
+	for _, grant := range additional {
+		if err := r.exec(`INSERT INTO run_change_grants(turn_id,grant_id) VALUES (?,?)`, c.RunID, grant); err != nil {
+			return err
+		}
 	}
 	for _, file := range c.Files {
 		if err := r.exec(`INSERT INTO run_change_patches(turn_id,file_key,patch,partial) VALUES (?,?,?,?)`,
@@ -57,11 +67,15 @@ const visibleChanges = ` FROM run_changes x
 	JOIN turns t ON t.id=x.turn_id AND t.project_id=x.project_id AND t.channel_id=x.channel_id
 	JOIN attempts a ON a.id=x.attempt_id AND a.turn_id=t.id AND a.task_id=t.task_id
 	JOIN workspace_grants g ON g.id=x.grant_id AND g.project_id=t.project_id AND g.channel_id=t.channel_id
-		AND g.member_id=t.member_id AND g.status='active'`
+		AND g.member_id=t.member_id AND g.status='active'
+		AND NOT EXISTS (SELECT 1 FROM run_change_grants other LEFT JOIN workspace_grants extra
+			ON extra.id=other.grant_id AND extra.project_id=t.project_id AND extra.channel_id=t.channel_id
+			AND extra.member_id=t.member_id AND extra.status='active'
+			WHERE other.turn_id=x.turn_id AND extra.id IS NULL)`
 
 func (r repository) Changes(scope domain.Scope, q domain.ChangesQuery) (domain.Page[domain.RunChanges], error) {
 	query := `SELECT x.project_id,x.channel_id,x.turn_id,x.attempt_id,t.task_id,t.member_id,m.name,d.message_id,
-		x.reply_message_id,x.created_at,x.source,COALESCE(a.worktree_base_commit,''),x.revision,COALESCE(a.worktree_state,''),x.files_json,x.partial` +
+		x.reply_message_id,x.created_at,x.source,t.state,COALESCE(a.worktree_base_commit,''),x.revision,COALESCE(a.worktree_state,''),x.files_json,x.partial` +
 		visibleChanges + `
 		JOIN channel_members m ON m.id=t.member_id AND m.project_id=t.project_id AND m.channel_id=t.channel_id
 		JOIN deliveries d ON d.id=t.delivery_id AND d.project_id=t.project_id AND d.channel_id=t.channel_id
@@ -77,7 +91,7 @@ func (r repository) Changes(scope domain.Scope, q domain.ChangesQuery) (domain.P
 	}
 	page, err := readPage(r, func(row scanner) (c domain.RunChanges, err error) {
 		err = row.Scan(&c.ProjectID, &c.ChannelID, &c.RunID, &c.AttemptID, &c.TaskID, &c.MemberID, &c.MemberName, &c.TriggerMessageID,
-			&c.ReplyMessageID, when(&c.CreatedAt), &c.Source, &c.BaseCommit, &c.Revision, &c.WorktreeState, jsonInto(&c.Files), &c.Partial)
+			&c.ReplyMessageID, when(&c.CreatedAt), &c.Source, &c.RunState, &c.BaseCommit, &c.Revision, &c.WorktreeState, jsonInto(&c.Files), &c.Partial)
 		return
 	}, q.PageQuery, func(c domain.RunChanges) []string { return timeKey(c.CreatedAt, c.RunID) }, query, "x.created_at, x.turn_id", args...)
 	if err != nil {
@@ -85,6 +99,9 @@ func (r repository) Changes(scope domain.Scope, q domain.ChangesQuery) (domain.P
 	}
 	for i := range page.Items {
 		c := &page.Items[i]
+		if c.Source == "native" {
+			c.Attribution = "observed"
+		}
 		if c.WorktreeState == "" {
 			continue
 		}
