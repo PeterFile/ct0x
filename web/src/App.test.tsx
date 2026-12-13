@@ -637,8 +637,39 @@ describe("原生工作台", () => {
     expect(identity(await screen.findByRole("button", { name: /林间.*跳转/ }))).toEqual(lin);
   });
 
+  it("成员头像优先提示本频道的待答问题，历史发言始终静止", async () => {
+    const { items } = setup();
+    render(<App />);
+    await openChannel();
+    fireEvent.click(screen.getByRole("button", { name: "成员" }));
+    const pane = within(screen.getByRole("complementary", { name: "频道详情" }));
+    const button = () => pane.getByRole("button", { name: "成员头像 林青 · 前端" });
+    const history = within(screen.getByRole("region", { name: "消息时间线" })).getByRole("button", { name: "成员头像 林青 · 前端" });
+    const portrait = history.innerHTML;
+    const source = FakeSource.instances.at(-1)!;
+    act(() => {
+      source.onopen?.();
+      source.send("activity", "", { ...scope, turn_id: "reply", sequence: 1, replace: true,
+        member_id: author.id, state: "running", phase: "responding" });
+      source.send("activity", "", { ...scope, turn_id: "parallel", sequence: 1, replace: true,
+        member_id: author.id, state: "running", phase: "working", attempt_id: "parallel-task" });
+    });
+    await waitFor(() => expect(button()).toHaveAccessibleDescription("等你回答 · 是否纳入周末样本？"));
+    expect(history.innerHTML).toBe(portrait);
+    expect(history.querySelector("[data-mood]")).toBeNull();
+    items[0].status = "answered";
+    act(() => source.send("decision", "answered", scope));
+    await waitFor(() => expect(button()).toHaveAccessibleDescription("正在回复"));
+    act(() => source.send("activity", "", { ...scope, turn_id: "reply", member_id: author.id,
+      state: "succeeded", sequence: 2, closed: true }));
+    expect(button()).toHaveAccessibleDescription("正在执行");
+    act(() => source.onerror?.());
+    expect(button()).toHaveAccessibleDescription("连接中断，当前动作未知");
+  });
+
   it("加人入口直接打开表单，名单仅在当前连接有运行证据时显示执行", async () => {
-    const { writes } = setup();
+    const { writes, items } = setup();
+    items.length = 0;
     render(<App />);
     await openChannel();
     fireEvent.click(screen.getByRole("button", { name: "添加频道成员" }));

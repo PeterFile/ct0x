@@ -3,22 +3,24 @@ import { createPortal } from "react-dom";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon, type IconName } from "../../Icon";
 import type { Member } from "../../api/types";
+import type { MemberAction } from "./MemberActivity";
 import "./avatar.css";
 
 type Action = { label: string; icon?: IconName; danger?: boolean; run: (trigger: HTMLButtonElement) => void };
 
-export function MemberAvatar({ member, onRecipient }: { member: Member; onRecipient: () => void }) {
-  return <MemberMenu member={member} avatar actions={[{ label: "设为消息接收者", icon: "at", run: onRecipient }]} />;
+export function MemberAvatar({ member, onRecipient, activity }: { member: Member; onRecipient: () => void; activity?: MemberAction }) {
+  return <MemberMenu member={member} avatar activity={activity} actions={[{ label: "设为消息接收者", icon: "at", run: onRecipient }]} />;
 }
 
-export function MemberMenu({ member, actions, avatar = false, busy, autoFocus }: {
-  member: Member; actions: Action[]; avatar?: boolean; busy?: boolean; autoFocus?: boolean;
+export function MemberMenu({ member, actions, avatar = false, busy, autoFocus, activity }: {
+  member: Member; actions: Action[]; avatar?: boolean; busy?: boolean; autoFocus?: boolean; activity?: MemberAction;
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const name = member.name?.trim() || "成员";
   const identity = member.role ? `${name} · ${member.role}` : name;
+  const hint = activity?.detail ?? activity?.label;
   const enabled = !busy && member.status === "active";
 
   useLayoutEffect(() => {
@@ -48,13 +50,14 @@ export function MemberMenu({ member, actions, avatar = false, busy, autoFocus }:
       window.removeEventListener("scroll", position, true);
       window.removeEventListener("resize", position);
     };
-  }, [open, enabled, avatar]);
+  }, [open, enabled, avatar, hint]);
 
   return <div className={avatar ? "member-avatar-menu" : "member-actions"} onBlur={event => {
     if (!event.currentTarget.contains(event.relatedTarget) && !menu.current?.contains(event.relatedTarget)) setOpen(false);
   }}>
     <button type="button" className={avatar ? "member-avatar" : "icon-button"} ref={trigger} disabled={!enabled} autoFocus={autoFocus}
-      aria-label={`${avatar ? "成员头像" : "成员操作"} ${identity}`} title={avatar ? identity : `管理${name}`}
+      aria-label={`${avatar ? "成员头像" : "成员操作"} ${identity}`} title={hint ? undefined : avatar ? identity : `管理${name}`}
+      aria-description={hint} data-action={!open ? hint : undefined}
       aria-haspopup="menu" aria-expanded={open && enabled}
       onClick={() => setOpen(value => !value)}
       onContextMenu={event => { event.preventDefault(); if (enabled) setOpen(true); }}
@@ -62,7 +65,7 @@ export function MemberMenu({ member, actions, avatar = false, busy, autoFocus }:
         if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10") || event.key === "ArrowDown") {
           event.preventDefault(); if (enabled) setOpen(true);
         }
-      }}>{avatar ? <Avatar id={member.id} /> : <Icon name="more" />}</button>
+      }}>{avatar ? <Avatar id={member.id} mood={activity?.mood} /> : <Icon name="more" />}</button>
     {open && enabled && createPortal(<div ref={menu} className="member-popup" role="menu" aria-label={identity} onKeyDown={event => {
       if (event.key === "Escape" || event.key === "Tab") {
         if (event.key === "Escape") event.preventDefault();
@@ -79,6 +82,7 @@ export function MemberMenu({ member, actions, avatar = false, busy, autoFocus }:
       }
     }}>
       <p role="presentation"><MemberName id={member.id}>{name}</MemberName>{member.role && <span>{member.role}</span>}</p>
+      {hint && <div role="presentation" className="member-action-hint">{hint}</div>}
       {actions.map(({ label, icon, danger, run }) => <button key={label} type="button" role="menuitem" tabIndex={-1}
         className={danger ? "danger" : undefined} onClick={() => {
           setOpen(false);
