@@ -357,17 +357,9 @@ type Review struct {
 type PublishInput struct {
 	ArtifactID        ID      `json:"artifact_id,omitempty"`
 	Name              string  `json:"name"`
-	Content           *string `json:"content,omitempty"`
-	Path              string  `json:"path,omitempty"`
+	Content           *string `json:"content"`
 	ExpectedVersionID ID      `json:"expected_version_id,omitempty"`
 	SourceTaskID      ID      `json:"task_id,omitempty"`
-	WriteGrantID      ID      `json:"write_grant_id,omitempty"`
-	WritePath         string  `json:"write_path,omitempty"`
-	ExpectedHash      string  `json:"expected_hash,omitempty"`
-}
-
-func (in PublishInput) HasSingleSource() bool {
-	return (in.Content != nil) != (in.Path != "")
 }
 
 type Artifact struct {

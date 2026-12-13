@@ -433,8 +433,8 @@ func TestRunTimelinePagesWorkspaceReads(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(grant.Root, file.Path), []byte(body), 0600); err != nil {
 			t.Fatal(err)
 		}
-		result, err := policyMCP[domain.ToolReadArtifactResult](t, api, run.request.MCPToken, domain.ToolReadArtifact,
-			domain.ToolReadArtifactInput{ReadGrantID: grant.ID, Path: file.Path})
+		result, err := policyMCP[domain.ToolReadWorkspaceFileResult](t, api, run.request.MCPToken, domain.ToolReadWorkspaceFile,
+			domain.ToolReadWorkspaceFileInput{ReadGrantID: grant.ID, Path: file.Path})
 		if err != nil || result.Path != file.Path || result.Text == nil || *result.Text != body {
 			t.Fatalf("reading %s via MCP returned %+v, %v", file.Path, result, err)
 		}

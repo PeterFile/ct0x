@@ -255,22 +255,20 @@ func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
 		if err != nil {
 			return receipt, err
 		}
-		var artifacts []domain.ArtifactRef
 		if scenario == "native-edit" {
 			if err := os.WriteFile(filepath.Join(req.CWD, "fixture.txt"), []byte(next), 0600); err != nil {
 				return receipt, err
 			}
 		} else {
-			call := domain.MemberCall{Name: domain.ToolPublishArtifact, PayloadSHA256: key("write volume text").PayloadSHA256,
-				Input: domain.ToolPublishInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "write"}, PublishInput: domain.PublishInput{
-					Name: "修复", Content: &next, WriteGrantID: grant.ID, WritePath: "fixture.txt", ExpectedHash: key(old).PayloadSHA256,
-				}}}
+			call := domain.MemberCall{Name: domain.ToolWriteWorkspaceFile, PayloadSHA256: key("write volume text").PayloadSHA256,
+				Input: domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "write"}, Content: next, WriteGrantID: grant.ID, Path: "fixture.txt", ExpectedHash: key(old).PayloadSHA256}}
 			value, err := service.CallMemberTool(ctx, identity, call)
 			if err != nil {
 				return receipt, err
 			}
-			output := value.(domain.ArtifactVersion)
-			artifacts = []domain.ArtifactRef{{ArtifactID: output.ArtifactID, VersionID: output.ID}}
+			if output, ok := value.(domain.ToolWriteWorkspaceFileResult); !ok || output.OperationID == "" || output.SHA256 != key(next).PayloadSHA256 {
+				return receipt, fmt.Errorf("unexpected workspace write receipt: %+v", value)
+			}
 		}
 		result.runID = identity.TurnID
 		if !busy {
@@ -284,7 +282,7 @@ func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
 			}
 			t.Log("live worktree reported two hunks before the execution fence")
 		}
-		input := domain.ToolSubmitInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "submit"}, Summary: "合成修复", Artifacts: artifacts}
+		input := domain.ToolSubmitInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "submit"}, Summary: "合成修复"}
 		call := domain.MemberCall{Name: domain.ToolSubmitResult, PayloadSHA256: key("submit volume worktree").PayloadSHA256}
 		for _, assertion := range []*domain.ID{&task.ID, nil} {
 			input.TaskAssertion = assertion
