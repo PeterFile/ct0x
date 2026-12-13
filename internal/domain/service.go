@@ -123,10 +123,6 @@ type OrdinaryKernelProvider interface {
 	OrdinaryKernelRun(providerID string) bool
 }
 
-type NativeVerificationProvider interface {
-	SupportsNativeVerification(providerID string) bool
-}
-
 type GatedLaunchProvider interface {
 	Provider
 	LaunchBootID() (string, error)

@@ -215,7 +215,7 @@ func (p *Provider) piCommand(ctx context.Context, run *piRun, req domain.RunRequ
 	if err != nil {
 		return nil, nil, err
 	}
-	args, err := appendPiSessionArgs(piRPCArgs(sessionDir, extension), sessionDir, req.NativeSessionID)
+	args, err := appendPiSessionArgs(piRPCArgs(sessionDir, extension, run.questions), sessionDir, req.NativeSessionID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -269,10 +269,14 @@ func preparePiSessionDir(runtimeDir string, id domain.ID) (string, error) {
 	return dir, os.MkdirAll(dir, 0700)
 }
 
-func piRPCArgs(sessionDir, extension string) []string {
-	return []string{"--mode", "rpc", "--offline", "--no-approve", "--no-context-files",
+func piRPCArgs(sessionDir, extension string, questions bool) []string {
+	args := []string{"--mode", "rpc", "--offline", "--no-approve", "--no-context-files",
 		"--no-skills", "--no-prompt-templates", "--no-themes", "--no-extensions",
 		"--session-dir", sessionDir, "-e", "builtin:mcp", "-e", extension}
+	if questions {
+		args = append(args, "--aw-questions")
+	}
+	return args
 }
 
 func appendPiSessionArgs(args []string, directory, nativeID string) ([]string, error) {
@@ -320,7 +324,7 @@ type piFrame struct {
 	Message               json.RawMessage
 	AssistantMessageEvent struct{ Type, Delta string }
 	ToolCallID, ToolName  string
-	Args                  json.RawMessage
+	Args, Result          json.RawMessage
 	IsError               *bool
 }
 
@@ -425,7 +429,7 @@ func samplePiContextWindow(w *wire, state piState, generation string) (*domain.C
 	}, nil
 }
 
-func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionReceipt, event func(domain.ProviderEvent) error, compact bool) error {
+func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionReceipt, event func(domain.ProviderEvent) error, compact bool, kernel nativePiRun) error {
 	model := state.model()
 	r.NativeSessionID = state.SessionID
 	r.Provider = &domain.ProviderRunEvidence{PiModel: model, PiAccountProvider: model.Provider, ObservedAt: time.Now().UTC()}
@@ -453,10 +457,12 @@ func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionRec
 	accepted, sawAssistant := false, false
 	seen := make(map[piCallKey]bool)
 	activity := activitySink{event: event, token: req.MCPToken, cwd: req.CWD}
+	questions := piQuestions{session: state.SessionID, open: req.OpenQuestion, kernel: kernel}
+	defer questions.close()
 	var liveStarted, liveAssistant, newText bool
 	for !accepted || settled == nil {
 		var frame piFrame
-		if err := w.read(&frame); err != nil {
+		if err := questions.read(w, &frame); err != nil {
 			return err
 		}
 		switch frame.Type {
@@ -482,6 +488,11 @@ func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionRec
 			liveAssistant = json.Unmarshal(frame.Message, &msg) == nil && msg.Role == "assistant" &&
 				msg.Provider == model.Provider && msg.Model == model.Model
 			newText = liveAssistant
+			if liveAssistant {
+				if err := questions.resumed(w.ctx); err != nil {
+					return err
+				}
+			}
 		case "message_update":
 			if !liveAssistant {
 				continue
@@ -507,6 +518,11 @@ func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionRec
 			}
 		case "tool_execution_start", "tool_execution_update", "tool_execution_end":
 			if liveStarted {
+				if frame.ToolName == piQuestionTool {
+					if err := questions.tool(w.ctx, frame); err != nil {
+						return err
+					}
+				}
 				if err := publishPiTool(&activity, frame); err != nil {
 					return err
 				}
@@ -530,7 +546,7 @@ func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionRec
 				r.Reason = "Pi 的模型回执与本轮核验不一致，需对账"
 				return protocolError
 			}
-			var content []struct{ Type, Text string }
+			var content []struct{ Type, Text, ID, Name string }
 			if json.Unmarshal(msg.Content, &content) != nil {
 				return protocolError
 			}
@@ -539,6 +555,9 @@ func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionRec
 			lastStop = msg.StopReason
 			var text strings.Builder
 			for _, block := range content {
+				if liveStarted && msg.StopReason == "toolUse" && block.Type == "toolCall" && block.Name == piQuestionTool {
+					questions.offer(block.ID)
+				}
 				if block.Type == "text" {
 					text.WriteString(block.Text)
 				}

@@ -59,9 +59,6 @@ func TestDarwinInstalledPiControlProbe(t *testing.T) {
 			if ready := nativePiReadiness(&synthetic); !ready.Ready {
 				t.Fatalf("the verified control handshake did not arm a ready multi-provider binding: %+v", ready)
 			}
-			if !p.SupportsNativeVerification("pi") || !p.SupportsDarwinVerification("pi") {
-				t.Fatal("Pi did not expose native and Darwin verification support")
-			}
 			versions[binding.version()] = true
 		})
 	}
