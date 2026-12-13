@@ -64,7 +64,6 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 		}},
 		Route{http.MethodGet, eventsPath, events(service)},
 		Route{http.MethodPost, domain.MemberMCPPath, memberMCP(service)},
-		Route{http.MethodPost, domain.VerifierMCPPath, verifierMCP(service)},
 	)
 	if assets != nil {
 		routes = append(routes, Route{http.MethodGet, "/", assets.ServeHTTP}, Route{http.MethodHead, "/", assets.ServeHTTP})
@@ -119,7 +118,7 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 		browserOrigin := len(r.Header.Values("Origin")) != 0
 		write := r.Method != http.MethodGet && r.Method != http.MethodHead
 		origin := devOrigin
-		if r.URL.Path == domain.MemberMCPPath || r.URL.Path == domain.VerifierMCPPath {
+		if r.URL.Path == domain.MemberMCPPath {
 			origin = ""
 		}
 		if (write || browserOrigin) && !sameOrigin(r, authority, defaultAuthority, origin) {
@@ -144,7 +143,7 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 		if r.Method == http.MethodPost {
 			_, pattern := mux.Handler(r)
 			switch pattern {
-			case verificationRequestsPath, attemptPath + "/reconcile", domain.MemberMCPPath:
+			case attemptPath + "/reconcile", domain.MemberMCPPath:
 				timeout = longMutationTimeout
 			case attemptPath + "/apply-worktree":
 				timeout = worktreePatchTimeout

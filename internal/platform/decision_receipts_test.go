@@ -20,7 +20,7 @@ func TestConsoleDecisionReceiptShowsPersistedReviewOutcome(t *testing.T) {
 		{"rejected", domain.ReviewRejected},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f, task, sub := submitForVerification(t, false, false)
+			f, task, sub := submitTaskFixture(t, false)
 			scope := f.scope
 			scoped := scopedDecisionList(scope)
 			api := libraryAPI(t, f)

@@ -8,7 +8,7 @@ const source: Message = { id: "notice", sender_id: "platform", source_kind: "pla
   task_id: "task", sequence: 1, content: "样本已交付", created_at: "2026-12-12T09:00:00Z" };
 const answer: Message = { ...source, id: "answer", sequence: 2, sender_id: "user", source_kind: "local_user_policy",
   reply_to_message_id: source.id, quote_excerpt: source.content, content: "提交终审决定" };
-const receipt = { task_id: "task", task_revision: 1, source_message_id: source.id, submission_id: "first", pending: false, verifications: ["passed"] };
+const receipt = { task_id: "task", task_revision: 1, source_message_id: source.id, submission_id: "first", pending: false };
 const onOpenTask = vi.fn();
 function chat(revision = 0) {
   return <Chat path={path} members={[]} visible uploads={[]} onUpload={vi.fn()} onRemoveUpload={vi.fn()} onRetryUpload={vi.fn()}
@@ -43,7 +43,7 @@ it("一批回执区分同版本重提和跨版提交，合并任务入口并保�
     { ...answer, id: "other", sequence: 7, reply_to_message_id: "unrelated" },
   ], () => Response.json([
     { ...receipt, answer_message_id: "answer", answer_review: { outcome: "rejected", reason: "表头不符" } },
-    { ...receipt, source_message_id: "second", submission_id: "next", answer_message_id: "second-answer", verifications: ["failed"],
+    { ...receipt, source_message_id: "second", submission_id: "next", answer_message_id: "second-answer",
       answer_review: { outcome: "rejected", reason: "列数不符" } },
     { ...receipt, task_revision: 2, source_message_id: "third", submission_id: "last", answer_message_id: "third-answer",
       answer_review: { outcome: "accepted" } },
@@ -51,11 +51,9 @@ it("一批回执区分同版本重提和跨版提交，合并任务入口并保�
   await act(async () => render(chat()));
   expect(screen.getByText("用户已接纳")).toBeVisible();
   const rows = screen.getAllByRole("article");
-  expect(rows[0]).toHaveTextContent("独立验证通过");
   expect(rows[1]).toHaveTextContent("用户已拒收");
   expect(rows[1]).toHaveTextContent("表头不符");
   expect(rows[1]).not.toHaveTextContent("修复");
-  expect(rows[2]).toHaveTextContent("独立验证未通过");
   expect(rows[3]).toHaveTextContent("用户已拒收");
   expect(rows[3]).toHaveTextContent("列数不符");
   expect(rows[5]).toHaveTextContent("用户已接纳");
@@ -67,15 +65,12 @@ it("一批回执区分同版本重提和跨版提交，合并任务入口并保�
   expect(batches).toEqual([["notice", "answer", "second", "second-answer", "third", "third-answer", "other"]]);
 });
 
-it("任务栏直接验收或重连只更新既有通知，不用验证通过推断用户结论", async () => {
-  let result: object = { ...receipt, pending: true, verifications: [] };
+it("任务栏直接验收或重连只更新既有通知", async () => {
+  let result: object = { ...receipt, pending: true };
   serve([source], () => Response.json([result]));
   const view = await act(async () => render(chat()));
   expect(screen.getByText("任务已提交，等待验收")).toBeVisible();
-  expect(screen.getByRole("article")).toHaveTextContent("独立验证结果未知");
-  result = { ...receipt, pending: true };
-  await act(async () => view.rerender(chat(1)));
-  expect(screen.getByText("独立验证通过")).toBeVisible();
+  expect(screen.queryByText(/独立验证/)).toBeNull();
   expect(screen.getByRole("article")).toHaveTextContent("等待验收");
   expect(screen.queryByText("用户已接纳")).toBeNull();
   result = { ...receipt, answer_review: { outcome: "accepted" } };
@@ -85,11 +80,10 @@ it("任务栏直接验收或重连只更新既有通知，不用验证通过推�
   expect(screen.getAllByRole("article")).toHaveLength(1);
 });
 
-it("单独加载答复，缺少正式评审或独立验证相互冲突时不推测结论", async () => {
-  serve([answer], () => Response.json([{ ...receipt, answer_message_id: "answer", verifications: ["passed", "failed"] }]));
+it("单独加载答复，缺少正式评审时不推测结论", async () => {
+  serve([answer], () => Response.json([{ ...receipt, answer_message_id: "answer" }]));
   await act(async () => render(chat()));
   expect(screen.getByText("验收结果未知")).toBeVisible();
-  expect(screen.getByRole("article")).toHaveTextContent("独立验证结论不一致");
   expect(screen.queryByText("用户已接纳")).toBeNull();
 });
 

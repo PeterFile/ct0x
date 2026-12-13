@@ -1,0 +1,64 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import OperationsPanel from ".";
+import type { ApiRequest } from "./shared";
+
+const scope = { project_id: "p", channel_id: "c" };
+const path = "/api/v1/projects/p/channels/c/sessions";
+const at = "2026-11-18T04:12:15Z";
+const base = { id: "first", member_id: "worker", provider_id: "测试运行器", compaction_state: "idle", updated_at: at, generation: 1 };
+const sample = { model: "测试模型", basis: "sampled", window_tokens: 100000, latest_tokens: 42000, peak_tokens: 51000, observed_at: at };
+
+it("只请求当前选择的会话，缺失窗口不能沿用上一会话的占用量", async () => {
+  const other = { ...base, id: "second", generation: 2, updated_at: "2026-11-18T02:12:15Z" };
+  const request = vi.fn(async (url: string) => {
+    if (url === path) return { items: [other, base] };
+    if (url === path + "/first/context?limit=10") return { session_id: "first", items: [], window: sample };
+    if (url === path + "/second/context?limit=10") return { session_id: "second", items: [] };
+    throw new Error(url);
+  });
+  const props = { section: "sessions" as const, scope, members: [], request: request as ApiRequest };
+  const { rerender } = render(<OperationsPanel {...props} revision={0} />);
+  expect(await screen.findByText("42%")).toBeVisible();
+  expect(screen.getByRole("meter", { name: "上下文占用" })).toHaveAttribute("value", "42000");
+  expect(screen.getByText("51,000")).toBeVisible();
+  expect(screen.getByText("实测")).toBeVisible();
+  expect(request.mock.calls.map(([url]) => url)).toEqual([path, path + "/first/context?limit=10"]);
+  other.updated_at = "2026-11-18T09:12:15Z";
+  rerender(<OperationsPanel {...props} revision={1} />);
+  await waitFor(() => expect(request.mock.calls.filter(([url]) => url === path)).toHaveLength(2));
+  expect(screen.getByLabelText("选择会话")).toHaveValue("first");
+  fireEvent.change(screen.getByLabelText("选择会话"), { target: { value: "second" } });
+  expect(await screen.findByText("暂无可核对的上下文回执")).toBeVisible();
+  expect(screen.queryByRole("meter")).toBeNull();
+  expect(screen.queryByText("42%")).toBeNull();
+  expect(screen.getByText("暂无压缩记录")).toBeVisible();
+});
+
+it("按真实回执区分零值、缺失峰值、替代、失败和等待对账", async () => {
+  const request = vi.fn(async (url: string) => {
+    if (url === path) return { items: [{ ...base, compaction_state: "requested", compaction_error: "等待对账" }] };
+    if (url === path + "/first/recover-compaction") return { ...base, compaction_state: "replaced" };
+    if (url === path + "/first/context?limit=10&before=cursor") return { session_id: "first", items: [
+      { request_id: "2", state: "replaced", mode: "structured", trigger: "automatic", requested_at: at, native_failed_at: at, finished_at: at },
+    ] };
+    return { session_id: "first", window: { ...sample, basis: "estimated", latest_tokens: 0, peak_tokens: undefined }, items: [
+      { request_id: "1", state: "requested", unknown: true, requested_at: at, mode: "native", before: sample },
+    ], next_cursor: "cursor" };
+  });
+  render(<OperationsPanel section="sessions" scope={scope} members={[]} request={request as ApiRequest} revision={0} />);
+  expect(await screen.findByText("0%")).toBeVisible();
+  expect(screen.getByText("估算")).toBeVisible();
+  expect(screen.getByText("未知")).toBeVisible();
+  const history = within(screen.getByRole("region", { name: "压缩历史" }));
+  expect(history.getByText("终态未知")).toBeVisible();
+  expect(history.getByText("触发方式未知")).toBeVisible();
+  expect(history.getByText("42,000")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "请求压缩会话" })).toBeNull();
+  fireEvent.click(history.getByRole("button", { name: "下一页" }));
+  expect(await history.findByText("已建立替代会话")).toBeVisible();
+  expect(history.getByText("自动压缩")).toBeVisible();
+  expect(history.getByText(/原生压缩失败/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "建立替代会话并继续" }));
+  await waitFor(() => expect(request).toHaveBeenCalledWith(path + "/first/recover-compaction", { method: "POST", body: null }));
+});

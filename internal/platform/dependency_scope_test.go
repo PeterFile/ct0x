@@ -176,7 +176,6 @@ func TestDependencyWithoutPinUsesStructuredReadiness(t *testing.T) {
 		artifact  bool
 	}{
 		{domain.DependencyAccepted, true},
-		{domain.DependencyVerified, false},
 		{domain.DependencySubmitted, false},
 	} {
 		t.Run(string(tc.condition), func(t *testing.T) {
@@ -200,13 +199,8 @@ func TestDependencyWithoutPinUsesStructuredReadiness(t *testing.T) {
 			}
 			sub := sliceSubmit(t, h, f, upstream, versions...)
 			sourcePath := channelAPI(f.scope) + "/tasks/" + string(upstream.ID)
-			if tc.condition != domain.DependencySubmitted {
-				checkAttempt("after-submission", 409)
-				sliceRequest(t, h, "POST", sourcePath+"/verifications", domain.VerificationInput{SubmissionID: sub.ID, Kind: "核对",
-					Outcome: domain.VerificationPassed, Evidence: "核对交付记录"}, "verified", 201, nil)
-			}
 			if tc.condition == domain.DependencyAccepted {
-				checkAttempt("after-verification", 409)
+				checkAttempt("after-submission", 409)
 				sliceRequest(t, h, "POST", sourcePath+"/reviews", domain.ReviewInput{SubmissionID: sub.ID, Outcome: domain.ReviewAccepted}, "accepted", 201, nil)
 			}
 			checkAttempt("ready", 201)
@@ -333,8 +327,8 @@ func TestTextDependencyRequiresRebindAfterConstraintChange(t *testing.T) {
 }
 
 func TestRejectDownstreamAfterUpstreamRejection(t *testing.T) {
-	for _, condition := range []domain.DependencyCondition{domain.DependencySubmitted, domain.DependencyVerified} {
-		t.Run(string(condition), func(t *testing.T) {
+	for _, entry := range []string{"direct", "inbox"} {
+		t.Run(entry, func(t *testing.T) {
 			f := newFixture(t)
 			h := sliceRoutes(t, f)
 			channel := channelAPI(f.scope)
@@ -343,15 +337,8 @@ func TestRejectDownstreamAfterUpstreamRejection(t *testing.T) {
 			upstream := sliceTask(t, h, f, "上游待验收", nil)
 			sourcePath := channel + "/tasks/" + string(upstream.ID)
 			old := sliceSubmit(t, h, f, upstream)
-			verifySource := func(sub domain.Submission) {
-				if condition == domain.DependencyVerified {
-					sliceRequest(t, h, "POST", sourcePath+"/verifications", domain.VerificationInput{SubmissionID: sub.ID,
-						Kind: "复核", Outcome: domain.VerificationPassed, Evidence: "已核对对应交付"}, "verify-"+string(sub.ID), 201, nil)
-				}
-			}
-			verifySource(old)
 			pin := domain.DependencyPin{SubmissionID: old.ID, TaskRevision: old.TaskRevision}
-			dependency := domain.DependencyInput{DependencyTaskID: upstream.ID, ReadyWhen: condition, Pin: &pin}
+			dependency := domain.DependencyInput{DependencyTaskID: upstream.ID, ReadyWhen: domain.DependencySubmitted, Pin: &pin}
 			accepted := sliceTask(t, h, f, "已接受旧版依赖", dependency)
 			acceptedSub := sliceSubmit(t, h, f, accepted)
 			acceptedPath := channel + "/tasks/" + string(accepted.ID)
@@ -392,7 +379,7 @@ func TestRejectDownstreamAfterUpstreamRejection(t *testing.T) {
 			if detail.Status != domain.TaskSubmitted || detail.CurrentSubmissionID != stale.ID {
 				t.Fatalf("failed acceptance changed downstream: %+v", detail)
 			}
-			if condition == domain.DependencySubmitted {
+			if entry == "direct" {
 				sliceRequest(t, h, "POST", path+"/reviews", reject, "reject downstream", 201, nil)
 			} else {
 				var pending domain.Page[domain.Decision]
@@ -406,7 +393,6 @@ func TestRejectDownstreamAfterUpstreamRejection(t *testing.T) {
 			}
 			sliceRequest(t, h, "POST", path+"/attempts", domain.AttemptInput{}, "before rebind", 409, nil)
 			fresh := runAndSubmit(upstream, "同一任务版本的新上游交付")
-			verifySource(fresh)
 			rebindPath := path + "/dependencies/" + string(upstream.ID) + "/rebind"
 			sliceRequest(t, h, "POST", rebindPath, pin, "old source still stale", 409, nil)
 			freshPin := domain.DependencyPin{SubmissionID: fresh.ID, TaskRevision: fresh.TaskRevision}
@@ -754,9 +740,6 @@ func TestConstraintChangeWithdrawsCrossScopeDownstreamReview(t *testing.T) {
 	waitForSliceAttempt(t, recipient, downstream.ID, attempt.ID)
 	var stale domain.Submission
 	sliceRequest(t, h, "POST", path+"/submissions", domain.SubmissionInput{AttemptID: attempt.ID, Summary: "旧下游交付"}, "submit original result", 201, &stale)
-	var originalCheck domain.Verification
-	sliceRequest(t, h, "POST", path+"/verifications", domain.VerificationInput{SubmissionID: stale.ID,
-		Kind: "核对", Outcome: domain.VerificationPassed, Evidence: "已核对原交付"}, "verify original result", 201, &originalCheck)
 	inboxPath := "/api/v1/me/pending-decisions?project_id=" + string(recipient.scope.ProjectID) + "&channel_id=" + string(recipient.scope.ChannelID)
 	var pending domain.Page[domain.Decision]
 	sliceRequest(t, h, "GET", inboxPath, nil, "", 200, &pending)
@@ -812,15 +795,12 @@ func TestConstraintChangeWithdrawsCrossScopeDownstreamReview(t *testing.T) {
 	sliceRequest(t, h, "POST", "/api/v1/me/decisions/"+string(pending.Items[0].ID)+"/answer",
 		domain.AnswerInput{Version: pending.Items[0].Version, Review: &accept}, "accept rerun", 200, nil)
 	var submissions domain.Page[domain.Submission]
-	var checks domain.Page[domain.Verification]
 	var reviews domain.Page[domain.Review]
 	sliceRequest(t, h, "GET", path+"/submissions", nil, "", 200, &submissions)
-	sliceRequest(t, h, "GET", path+"/verifications", nil, "", 200, &checks)
 	sliceRequest(t, h, "GET", path+"/reviews", nil, "", 200, &reviews)
 	if len(submissions.Items) != 2 || submissions.Items[0].ID != fresh.ID || submissions.Items[1].ID != stale.ID ||
-		len(checks.Items) != 1 || checks.Items[0].ID != originalCheck.ID || checks.Items[0].SubmissionID != stale.ID ||
 		len(reviews.Items) != 1 || reviews.Items[0].SubmissionID != fresh.ID || reviews.Items[0].Outcome != domain.ReviewAccepted {
-		t.Fatalf("unexpected task history: submissions=%+v, verifications=%+v, reviews=%+v", submissions.Items, checks.Items, reviews.Items)
+		t.Fatalf("unexpected task history: submissions=%+v, reviews=%+v", submissions.Items, reviews.Items)
 	}
 }
 

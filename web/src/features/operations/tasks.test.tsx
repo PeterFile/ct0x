@@ -4,7 +4,7 @@ import type { TaskInput } from "../../api/types";
 import OperationsPanel from ".";
 import type { ApiRequest } from "./shared";
 
-it("从列表打开任务时分开核对提交、验证和人工验收，返回后焦点仍在原任务", async () => {
+it("从列表打开任务时分开核对提交和人工验收，返回后焦点仍在原任务", async () => {
   const scope = { project_id: "project", channel_id: "channel" };
   const path = "/api/v1/projects/project/channels/channel/tasks";
   const task = { ...scope, id: "report", title: "核对样例", status: "submitted", current_submission_id: "first", revision: 2 };
@@ -14,9 +14,6 @@ it("从列表打开任务时分开核对提交、验证和人工验收，返回�
     if (endpoint.endsWith("/submissions")) return { items: [{
       id: "first", summary: "保留旧列顺序", submitted_by: "worker", task_revision: 2,
     }] };
-    if (endpoint.endsWith("/verifications")) return { items: [{
-      id: "check", submission_id: "first", verifier_id: "user", outcome: "passed", evidence: "已核对旧样例", task_revision: 2,
-    }] };
     return { items: [] };
   });
   render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
@@ -24,12 +21,13 @@ it("从列表打开任务时分开核对提交、验证和人工验收，返回�
   expect(screen.queryByLabelText("任务目标")).toBeNull();
   fireEvent.click(trigger);
   expect(screen.getByRole("region", { name: "任务详情" })).toHaveFocus();
-  fireEvent.click(await screen.findByText("提交、验证与验收"));
+  fireEvent.click(await screen.findByText("提交与验收"));
   const submission = within(screen.getByRole("region", { name: "提交记录" }));
   expect(await submission.findByText("保留旧列顺序")).toBeVisible();
-  const check = within(screen.getByRole("region", { name: "独立验证" }));
-  expect(await check.findByText("通过", { selector: "dd" })).toBeVisible();
-  expect(check.getByText("已核对旧样例")).toBeVisible();
+  fireEvent.click(await screen.findByText("任务内协作"));
+  expect(await screen.findByText("没有委派记录。")).toBeVisible();
+  expect(screen.queryByText(/独立验证/)).toBeNull();
+  expect(request.mock.calls.some(([endpoint]) => endpoint.includes("/verifica"))).toBe(false);
   const review = within(screen.getByRole("region", { name: "人工验收" }));
   expect(await review.findByText("尚无人工验收。")).toBeVisible();
   expect(review.getByRole("button", { name: "确认人工验收" })).toBeEnabled();
@@ -55,12 +53,12 @@ it.each([
   render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
   fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
   const form = within(screen.getByRole("region", { name: "新建任务" }));
-  fireEvent.click(form.getByText("说明、负责人、验证和依赖"));
+  fireEvent.click(form.getByText("说明、负责人和依赖"));
   fireEvent.click(form.getByText("任务依赖"));
   fireEvent.change(form.getByLabelText("任务目标"), { target: { value: downstream.title } });
   const option = await form.findByRole<HTMLOptionElement>("option", { name: upstream.title });
   fireEvent.change(form.getByLabelText("上游任务"), { target: { value: option.value } });
-  fireEvent.change(await form.findByLabelText("依赖就绪条件"), { target: { value: "verified" } });
+  fireEvent.change(await form.findByLabelText("依赖就绪条件"), { target: { value: "submitted" } });
 
   const submit = form.getByRole("button", { name: "创建任务" });
   expect(submit).toBeEnabled();
@@ -76,7 +74,7 @@ it.each([
   expect(writes).toHaveLength(1);
   expect(writes[0][0]).toBe(tasks);
   const body = writes[0][1]?.body as TaskInput;
-  expect(body.dependencies).toStrictEqual([{ dependency_task_id: upstream.id, ready_when: "verified" }]);
+  expect(body.dependencies).toStrictEqual([{ dependency_task_id: upstream.id, ready_when: "submitted" }]);
 });
 
 it.each([
@@ -101,7 +99,7 @@ it.each([
   render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
   fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
   const form = within(screen.getByRole("region", { name: "新建任务" }));
-  fireEvent.click(form.getByText("说明、负责人、验证和依赖"));
+  fireEvent.click(form.getByText("说明、负责人和依赖"));
   fireEvent.click(form.getByText("任务依赖"));
   fireEvent.change(form.getByLabelText("任务目标"), { target: { value: "下游检查" } });
   const upstreamOption = await form.findByRole("option", { name: "原始报告" });
@@ -208,7 +206,7 @@ it("从当前频道选择固定成果版本后才允许附成果提交", async (
 
   render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: "修复导出 · 进行中" }));
-  fireEvent.click(await screen.findByText("提交、验证与验收"));
+  fireEvent.click(await screen.findByText("提交与验收"));
   fireEvent.change(screen.getByLabelText("提交摘要"), { target: { value: "导出测试通过" } });
   expect(request).not.toHaveBeenCalledWith(channel + "/artifacts", expect.anything());
   fireEvent.click(screen.getByText("附上成果版本"));

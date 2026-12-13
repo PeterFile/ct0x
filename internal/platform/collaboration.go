@@ -15,12 +15,8 @@ const (
 	delegationReportPrefix = "delegation_report:"
 )
 
-func isDelegationWake(reason string) bool {
-	return strings.HasPrefix(reason, delegationPrefix) || strings.HasPrefix(reason, delegationReportPrefix)
-}
-
 func usesTaskLocalContext(reason string) bool {
-	return isDelegationWake(reason) || strings.HasPrefix(reason, verifierPrefix)
+	return strings.HasPrefix(reason, delegationPrefix) || strings.HasPrefix(reason, delegationReportPrefix)
 }
 
 func maxDelegationDepth(p domain.Policy) int {
@@ -463,7 +459,7 @@ func delegatedWake(r domain.Reader, w domain.Wakeup, t domain.TaskDetails, p dom
 			return d, err
 		}
 		if !ok {
-			authorID, batch := strings.CutPrefix(string(w.ID), delegationBatchIDPrefix)
+			authorID, batch := strings.CutPrefix(string(w.ID), domain.DelegationBatchIDPrefix)
 			if !batch {
 				return d, domain.PreconditionFailed
 			}

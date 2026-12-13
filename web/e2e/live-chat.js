@@ -190,7 +190,7 @@ async page => {
   await showTasks();
   await taskList.getByRole("button", { name: `${csvRequest} · 已提交`, exact: true }).waitFor();
   await timeline.getByText("任务已提交，等待验收", { exact: true }).waitFor();
-  await timeline.getByText("独立验证结果未知", { exact: true }).waitFor();
+  if (await timeline.getByText(/独立验证/).count()) throw new Error("消息仍显示独立验证状态");
   await progress.waitFor({ state: "detached" });
   if (await timeline.getByText("本轮运行结束", { exact: true }).count()) throw new Error("任务提交产生了独立的结束消息");
   if (await timeline.getByText("用户已接纳", { exact: true }).count()) throw new Error("任务提交时已显示用户接纳");
@@ -198,37 +198,25 @@ async page => {
   await taskList.getByRole("button", { name: `${csvRequest} · 已提交`, exact: true }).click();
   const taskDetail = page.getByRole("region", { name: "任务详情", exact: true });
   const source = taskDetail.getByRole("button", { name: "查看开工原话", exact: true });
-  const results = taskDetail.getByText("提交、验证与验收", { exact: true });
+  const results = taskDetail.getByText("提交与验收", { exact: true });
   await source.waitFor();
   const draft = "回到原话后继续编辑";
   await input.fill(draft);
   await results.press("Enter");
   await taskDetail.getByRole("region", { name: "提交记录" }).getByText(csvSummary, { exact: true }).waitFor();
-  await taskDetail.getByRole("region", { name: "独立验证" }).getByText("尚无验证记录。", { exact: true }).waitFor();
   await taskDetail.getByRole("region", { name: "人工验收" }).getByText("尚无人工验收。", { exact: true }).waitFor();
   await taskDetail.getByLabel("人工决定").selectOption("rejected");
   if (await taskDetail.getByRole("checkbox", { name: /修复/ }).count() || await taskDetail.getByText("修复来源").count()) {
     throw new Error("任务详情仍提供返修任务入口");
   }
   await page.screenshot({ path: "task-records.png" });
-  const verification = taskDetail.getByRole("region", { name: "独立验证" });
-  const evidence = "已核对提交记录中的固定成果版本数";
   const count = taskDetail.getByRole("region", { name: "提交记录" }).getByText("固定成果版本数");
   await count.waitFor();
   if (await count.evaluate(label => label.nextElementSibling?.textContent) !== "1") throw new Error("本次提交应当固定一个成果版本");
-  await verification.getByLabel("验证方式").fill("检查固定成果版本");
-  await verification.getByLabel("验证结论").selectOption("passed");
-  await verification.getByLabel("验证证据").fill(evidence);
-  await verification.getByRole("button", { name: "记录独立验证" }).click();
-  await verification.getByText(evidence, { exact: true }).waitFor();
-  await taskDetail.getByText("尚无人工验收。", { exact: true }).waitFor();
-  await timeline.getByText("独立验证通过", { exact: true }).waitFor();
-  await timeline.getByText("任务已提交，等待验收", { exact: true }).waitFor();
-  await verification.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: "task-verification.png" });
   await taskDetail.getByText("任务内协作", { exact: true }).click();
   const handback = taskDetail.getByRole("region", { name: "报告与回交" });
   await handback.scrollIntoViewIfNeeded();
+  if (await taskDetail.getByText(/独立验证/).count()) throw new Error("任务仍显示独立验证入口");
   await page.screenshot({ path: "task-handover.png" });
   await source.click();
   await taskDetail.waitFor({ state: "hidden" });
@@ -259,14 +247,13 @@ async page => {
   await taskList.getByRole("button", { name: `${csvRequest} · 已接纳`, exact: true }).press("Enter");
   await results.press("Enter");
   const accepted = taskDetail.getByRole("region", { name: "人工验收" });
-  await verification.getByText(evidence, { exact: true }).waitFor();
   await accepted.getByText(reviewNote, { exact: true }).waitFor();
   await accepted.scrollIntoViewIfNeeded();
   await page.screenshot({ path: "task-accepted-receipt.png" });
   await page.getByRole("button", { name: "关闭详情", exact: true }).click();
   await page.reload();
   await timeline.getByText("用户已接纳", { exact: true }).waitFor();
-  await timeline.getByText("独立验证通过", { exact: true }).waitFor();
+  if (await timeline.getByText(/独立验证/).count()) throw new Error("刷新后出现独立验证状态");
   if (await timeline.getByRole("button", { name: "查看关联任务", exact: true }).count() !== 1 ||
     await timeline.getByText("任务已提交，等待验收", { exact: true }).count()) throw new Error("刷新后验收状态或任务入口错误");
   await page.screenshot({ path: "task-reloaded.png" });

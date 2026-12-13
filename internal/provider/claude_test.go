@@ -334,7 +334,7 @@ func TestClaudeLiveInstalledBinaryInSandbox(t *testing.T) {
 	}))
 	defer mcpSrv.Close()
 
-	var requestCount atomic.Int32
+	var requestCount, responseCount atomic.Int32
 	modelSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/messages/count_tokens" {
 			w.Header().Set("Content-Type", "application/json")
@@ -361,21 +361,34 @@ func TestClaudeLiveInstalledBinaryInSandbox(t *testing.T) {
 		if model == "" {
 			model = "claude-sonnet-4-6"
 		}
-		frames := []struct {
+		n := int(responseCount.Add(1))
+		type streamFrame struct {
 			event string
 			data  any
-		}{
+		}
+		frames := []streamFrame{
 			{"message_start", map[string]any{"type": "message_start", "message": map[string]any{
 				"id": fmt.Sprintf("msg_live_%d", seq), "type": "message", "role": "assistant", "model": model,
 				"content": []any{}, "stop_reason": nil, "stop_sequence": nil,
-				"usage": map[string]int{"input_tokens": 55, "output_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 5},
+				"usage": map[string]int{"input_tokens": 40 * n, "output_tokens": 1, "cache_creation_input_tokens": 4 * n, "cache_read_input_tokens": 2 * n},
 			}}},
 			{"content_block_start", map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]string{"type": "text", "text": ""}}},
 			{"content_block_delta", map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]string{"type": "text_delta", "text": "CLAUDE_LIVE_OK"}}},
 			{"content_block_stop", map[string]any{"type": "content_block_stop", "index": 0}},
-			{"message_delta", map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": "end_turn", "stop_sequence": nil}, "usage": map[string]int{"output_tokens": 6}}},
-			{"message_stop", map[string]any{"type": "message_stop"}},
 		}
+		reason := "end_turn"
+		if n == 1 {
+			reason = "tool_use"
+			frames = append(frames,
+				streamFrame{"content_block_start", map[string]any{"type": "content_block_start", "index": 1, "content_block": map[string]any{"type": "tool_use", "id": "toolu_ping", "name": "mcp__aw_member__live_ping", "input": map[string]any{}}}},
+				streamFrame{"content_block_delta", map[string]any{"type": "content_block_delta", "index": 1, "delta": map[string]string{"type": "input_json_delta", "partial_json": "{}"}}},
+				streamFrame{"content_block_stop", map[string]any{"type": "content_block_stop", "index": 1}},
+			)
+		}
+		frames = append(frames,
+			streamFrame{"message_delta", map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": reason, "stop_sequence": nil}, "usage": map[string]int{"output_tokens": 7 * n}}},
+			streamFrame{"message_stop", map[string]any{"type": "message_stop"}},
+		)
 		w.Header().Set("Content-Type", "text/event-stream")
 		fl, _ := w.(http.Flusher)
 		for _, f := range frames {
@@ -437,7 +450,19 @@ func TestClaudeLiveInstalledBinaryInSandbox(t *testing.T) {
 	if receipt.Usage == nil || receipt.ContextWindow == nil || receipt.ContextWindow.WindowTokens <= 0 {
 		t.Fatalf("expected live usage and contextWindow, got usage=%+v cw=%+v", receipt.Usage, receipt.ContextWindow)
 	}
-	_ = mcpCalled.Load()
+	if !mcpCalled.Load() || responseCount.Load() != 2 || len(receipt.UsageCalls) != 2 || *receipt.Usage != (domain.Usage{InputTokens: 138, CacheReadTokens: 6, OutputTokens: 21}) {
+		t.Fatalf("Claude calls = %+v, total=%+v, model responses=%d, tool called=%v", receipt.UsageCalls, receipt.Usage, responseCount.Load(), mcpCalled.Load())
+	}
+	if receipt.FirstCallUsage == nil || *receipt.FirstCallUsage != (domain.Usage{InputTokens: 46, CacheReadTokens: 2, OutputTokens: 7}) || receipt.Accounting == nil || receipt.Accounting.CacheWriteTokens == nil || *receipt.Accounting.CacheWriteTokens != 12 {
+		t.Fatalf("first call=%+v accounting=%+v", receipt.FirstCallUsage, receipt.Accounting)
+	}
+	for i, call := range receipt.UsageCalls {
+		n := int64(i + 1)
+		if call.UsageTokens != (domain.UsageTokens{Input: 40 * n, Output: 7 * n, CacheRead: 2 * n, CacheWrite: 4 * n}) || call.Model == "" || call.Time.IsZero() || call.CostUSD != nil || call.CostBasis != domain.UsageUnknown {
+			t.Fatalf("Claude call %d = %+v", n, call)
+		}
+		t.Logf("模型回执 %d，模型 %s，输入 %d，输出 %d，缓存读取 %d，缓存写入 %d", n, call.Model, call.Input, call.Output, call.CacheRead, call.CacheWrite)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	if state, inspectErr := p.Inspect(ctx, procID); inspectErr != nil || state != domain.ProcessAbsent {
