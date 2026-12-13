@@ -514,12 +514,27 @@ export interface DecisionOption {
   member_id?: ID;
 }
 
+export interface QuestionOption {
+  id: ID;
+  label: string;
+  impact?: string;
+  recommended_reason?: string;
+}
+
+export interface QuestionItem {
+  id: ID;
+  text: string;
+  kind: "yes_no" | "single" | "multiple";
+  options: QuestionOption[];
+}
+
 export interface DecisionQuestion {
+  items?: QuestionItem[];
   text: string;
   facts?: string;
   options?: DecisionOption[];
   recommended?: number;
-  action?: "continue_work" | "authorize_work" | "rebind_dependency" | "review_submission" | "handover_task" | "confirm_experience";
+  action?: "native_reply" | "continue_work" | "authorize_work" | "rebind_dependency" | "review_submission" | "handover_task" | "confirm_experience";
   policy_revision?: number;
   policy_operation?: PolicyOperation;
   requested_task?: TaskInput;
@@ -573,6 +588,7 @@ export interface SubmissionReceipt {
 }
 
 export interface AnswerInput {
+  chat_source?: Scope & { message_id: ID };
   version: number;
   text?: string;
   option_index?: number;
@@ -757,6 +773,12 @@ export interface ExecutionReceipt {
   reason?: string;
   usage?: Usage;
   first_call_usage?: Usage;
+  accounting?: {
+    usage?: Usage;
+    cache_write_tokens?: number;
+    complete: boolean;
+    cost?: { amount: string; currency: string; basis: "provider_reported" | "cli_estimate" | "rate_estimate" | "subscription_equivalent" };
+  };
   accepted_at?: Timestamp;
   finished_at?: Timestamp;
   provider?: ProviderRunEvidence;

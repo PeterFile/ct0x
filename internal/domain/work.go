@@ -518,11 +518,12 @@ type DecisionReport struct {
 }
 
 type AnswerInput struct {
-	Answers     []QuestionAnswer `json:"answers,omitempty"`
-	Version     int64            `json:"version"`
-	Text        string           `json:"text,omitempty"`
-	OptionIndex *int             `json:"option_index,omitempty"`
-	MemberID    ID               `json:"member_id,omitempty"`
-	Permanent   bool             `json:"permanent,omitempty"`
-	Review      *ReviewInput     `json:"review,omitempty"`
+	ChatSource  *ChatAnswerSource `json:"chat_source,omitempty"`
+	Answers     []QuestionAnswer  `json:"answers,omitempty"`
+	Version     int64             `json:"version"`
+	Text        string            `json:"text,omitempty"`
+	OptionIndex *int              `json:"option_index,omitempty"`
+	MemberID    ID                `json:"member_id,omitempty"`
+	Permanent   bool              `json:"permanent,omitempty"`
+	Review      *ReviewInput      `json:"review,omitempty"`
 }

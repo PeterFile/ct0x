@@ -1,0 +1,132 @@
+import { publicTool } from "../../api/liveActivity";
+import type { AgentRun, ExecutionReceipt } from "../../api/types";
+
+const phases = {
+  thinking: "模型思考", responding: "组织回复", working: "执行工作",
+  awaiting_receipt: "等待回执", checking_receipt: "核对回执",
+};
+const actions = { read: "读取文件", write: "写入文件", edit: "编辑文件", command: "运行命令", connector: "调用连接器", tool: "调用工具" };
+const states = { pending: "等待执行", running: "进行中", succeeded: "操作成功", failed: "操作失败" };
+const operations: Record<string, string> = { create: "创建文件", replace: "替换文件", delete: "删除文件", rename: "重命名文件" };
+const outcomes = {
+  done: "已完成", pending: "待确认", applied_sync_error: "同步失败", unknown: "结果未知", unchanged: "未变更",
+};
+
+export type TraceStep = {
+  id: string;
+  kind: "phase" | "wait" | "tool" | "file" | "result";
+  name: string;
+  state: string;
+  detail?: string;
+  source: string;
+  start?: number;
+  end?: number;
+  failed?: boolean;
+  point?: boolean;
+};
+
+const number = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
+
+function timestamp(value?: string) {
+  const time = value ? Date.parse(value) : NaN;
+  return Number.isFinite(time) ? time : undefined;
+}
+
+function elapsed(start?: number, end?: number) {
+  if (start !== undefined && end !== undefined && end >= start) return end - start;
+}
+
+export function duration(ms: number) {
+  if (ms > 0 && ms < 1000) return number.format(ms) + " 毫秒";
+  return number.format(ms / 1000) + " 秒";
+}
+
+const prices = { provider_reported: "实报", cli_estimate: "估算", rate_estimate: "估算", subscription_equivalent: "订阅等价" };
+
+function costLabel(cost: NonNullable<ExecutionReceipt["accounting"]>["cost"]) {
+  if (!cost || !Object.hasOwn(prices, cost.basis) || !/^\d+(\.\d+)?$/.test(cost.amount) || !/^[A-Z]{3}$/.test(cost.currency)) return "未知";
+  return prices[cost.basis] + " " + (cost.currency === "USD" ? "$" : cost.currency + " ") + cost.amount;
+}
+
+export function runTrace(run: AgentRun) {
+  const receipt = run.receipt;
+  const tools = receipt?.tools ?? run.active_tools ?? [];
+  const steps: TraceStep[] = [];
+  for (const phase of receipt?.phases ?? run.active_phases ?? []) {
+    const end = timestamp(phase.finished_at);
+    const wait = phase.phase === "awaiting_receipt" || phase.phase === "checking_receipt";
+    steps.push({
+      id: "phase-" + phase.sequence, kind: wait ? "wait" : "phase", name: phases[phase.phase],
+      state: end === undefined ? "未见终点" : "已结束", source: "公开运行阶段",
+      start: timestamp(phase.started_at), end,
+    });
+  }
+  for (const raw of tools) {
+    const tool = publicTool(raw);
+    const name = tool.name || actions[tool.kind];
+    const start = timestamp(raw.started_at);
+    const pending = timestamp(raw.pending_at);
+    const source = tool.source === "platform" ? "平台工具" : tool.source === "native" ? "原生工具" : "工具回执";
+    if (pending !== undefined && raw.state !== "pending") {
+      steps.push({ id: "pending-" + tool.index, kind: "wait", name: "等待执行 · " + name, source,
+        state: start === undefined ? "未见开始" : "已开始执行", start: pending, end: start });
+    }
+    steps.push({
+      id: "tool-" + tool.index, kind: tool.state === "pending" ? "wait" : "tool", name,
+      source: source + " · 第 " + tool.index + " 次", detail: tool.summary,
+      state: raw.uncertain ? "结果待核对" : states[tool.state],
+      start: tool.state === "pending" ? pending : start, end: timestamp(raw.finished_at), failed: tool.state === "failed",
+    });
+  }
+  for (const read of run.reads ?? []) {
+    steps.push({
+      id: "read-" + read.id, kind: "file", name: "读取文件", state: "已读取", source: "文件读取回执",
+      detail: read.path, end: timestamp(read.created_at), point: true,
+    });
+  }
+  for (const op of run.operations ?? []) {
+    const target = op.kind === "rename" ? op.effects?.find(effect => effect.path !== op.path)?.path : undefined;
+    steps.push({
+      id: "file-" + op.id, kind: "file", name: operations[op.kind] ?? "文件操作",
+      source: "工作区操作回执", detail: target ? op.path + " → " + target : op.path, state: outcomes[op.outcome],
+      start: timestamp(op.created_at), end: timestamp(op.finished_at), failed: op.outcome === "applied_sync_error",
+    });
+  }
+  if (steps.length && (run.state === "failed" || run.state === "failed_reconciled") && !steps.some(s => s.failed)) {
+    steps.push({ id: "failure", kind: "result", name: "运行失败", source: "执行回执", state: "失败",
+      end: timestamp(receipt?.finished_at), point: true, failed: true });
+  }
+  const rows = steps.map(step => ({ ...step, at: step.start ?? step.end, elapsed: elapsed(step.start, step.end) }))
+    .sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
+  const created = timestamp(run.created_at);
+  const finished = receipt?.state === "unknown" ? undefined : timestamp(receipt?.finished_at);
+  const times = [created, finished, ...rows.flatMap(row => [row.start, row.end])].filter((t): t is number => t !== undefined);
+  const from = times.length ? Math.min(...times) : 0;
+  const span = times.length ? Math.max(...times) - from : 0;
+  const canReplay = span > 0 && rows.some(row => row.end !== undefined);
+  const total = elapsed(created, finished);
+  const errors = rows.filter(row => row.failed);
+  const longest = rows.reduce<typeof rows[number] | undefined>((best, row) =>
+    (row.elapsed ?? 0) > (best?.elapsed ?? 0) ? row : best, undefined);
+
+  const accounting = receipt?.accounting;
+  const usage = accounting?.usage ?? receipt?.usage;
+  const truncated = receipt?.tools_cropped || run.active_tools_cropped;
+  const tokens = usage && usage.input_tokens + usage.output_tokens;
+  const write = accounting?.cache_write_tokens;
+  const count = (value: number | undefined) => value !== undefined && Number.isSafeInteger(value) && value >= 0;
+  const valid = usage && count(usage.input_tokens) && count(usage.cache_read_tokens) && count(usage.output_tokens) &&
+    usage.cache_read_tokens <= usage.input_tokens && count(tokens);
+  const metrics = [
+    ["耗时", total === undefined ? "未知" : duration(total)],
+    ["费用", costLabel(accounting?.cost)],
+    ["Token", valid && tokens !== undefined ? number.format(tokens) : "未知"],
+    ["缓存读取", valid ? number.format(usage.cache_read_tokens) : "未知"],
+    ["缓存写入", valid && write !== undefined && count(write) && write <= usage.input_tokens - usage.cache_read_tokens ? number.format(write) : "未知"],
+    ["模型调用", receipt?.first_call_usage ? "≥ 1" : "未知"],
+    ["工具调用", (truncated ? "≥ " : "") + tools.length],
+    ["失败步骤", String(errors.length)],
+  ];
+  const partial = truncated || receipt?.phases_cropped || run.active_phases_cropped || run.activity_next_cursor || accounting?.complete === false;
+  return { from, span, rows, metrics, errors, longest, partial, canReplay };
+}
