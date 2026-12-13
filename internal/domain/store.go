@@ -213,6 +213,8 @@ type Reader interface {
 	SealedSubmissionArtifactGrants(scope Scope, submitter, submission ID, refs []ArtifactRef) ([]ArtifactReadReference, error)
 	ContextFacts(Scope, ID) ([]ContextFact, error)
 	DirectoryConstraintSources(Scope, ID) ([]ContextFact, error)
+	Attachment(Scope, ID) (Attachment, error)
+	AttachmentDelivered(Scope, ID, ID) (bool, error)
 	Message(Scope, ID) (Message, error)
 	LatestMessageDispatch(Scope, ID) (DispatchIntent, error)
 	PendingChannelRoutes(int) ([]DispatchIntent, error)
@@ -351,6 +353,8 @@ type Transaction interface {
 	RevokeArtifactGrant(Scope, ID, time.Time) error
 	TaskFactHead(Scope, ID) (TaskFactHead, error)
 	InsertContextFact(ContextFact) error
+	InsertAttachment(Attachment) error
+	BindAttachment(Scope, ID, ID) error
 	InsertMessage(Message) (Message, error)
 	InsertDelivery(Delivery) error
 	AcceptDelivery(ID, time.Time) error

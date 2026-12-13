@@ -48,7 +48,7 @@ func (s *activitySink) connector(key, server, name string, state domain.LiveTool
 	if server == domain.MemberMCPName || server == domain.VerifierMCPName {
 		switch op := domain.ToolName(name); op {
 		case domain.ToolListMembers, domain.ToolCreateMember, domain.ToolSendMessage, domain.ToolReadChannel,
-			domain.ToolSearchHistory, domain.ToolReadHistory, domain.ToolPublishRunExplanation, domain.ToolCreateTask,
+			domain.ToolSearchHistory, domain.ToolReadHistory, domain.ToolReadAttachment, domain.ToolPublishRunExplanation, domain.ToolCreateTask,
 			domain.ToolConfirmWorkInput, domain.ToolReadTaskProgress, domain.ToolProposeTaskDecision, domain.ToolDelegateWork,
 			domain.ToolHandbackWork, domain.ToolSubmitResult, domain.ToolPublishArtifact, domain.ToolEditWorkspaceFile,
 			domain.ToolDeleteWorkspaceFile, domain.ToolRenameWorkspaceFile, domain.ToolReadArtifact, domain.ToolListWorkspaceDirectory,

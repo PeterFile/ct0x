@@ -3,7 +3,8 @@ import type { Message, MessageInput, Task } from "../../api/types";
 
 export type Quote = Pick<Message, "id" | "content" | "sender_id" | "source_kind">;
 export type TaskReference = Pick<Task, "id" | "title">;
-export type Draft = { content: string; quote?: Quote; recipients: string[]; task?: TaskReference; attachments?: string[] };
+type DraftAttachment = string | { id: string; markdown: string };
+export type Draft = { content: string; quote?: Quote; recipients: string[]; task?: TaskReference; attachments?: DraftAttachment[] };
 export const emptyDraft: Draft = { content: "", recipients: [] };
 export const draftChanged = "aw:draft-changed";
 export const draftPresenceChanged = "aw:draft-presence-changed";
@@ -16,15 +17,24 @@ export function draftStorageKey(path: string) {
   return `aw:v1:draft:${path}`;
 }
 
-export function draftContent(draft: Draft) {
-  return [draft.content.trim(), ...(draft.attachments ?? [])].filter(Boolean).join("\n\n");
+export function attachmentText(item: DraftAttachment) {
+  return typeof item === "string" ? item : item.markdown;
 }
 
-export function appendDraftAttachment(path: string, markdown: string) {
+export function draftAttachmentIDs(draft: Draft) {
+  const ids = draft.attachments?.flatMap(item => typeof item === "string" ? [] : [item.id]);
+  return ids?.length ? ids : undefined;
+}
+
+export function draftContent(draft: Draft) {
+  return [draft.content.trim(), ...(draft.attachments ?? []).map(attachmentText)].filter(Boolean).join("\n\n");
+}
+
+export function appendDraftAttachment(path: string, attachment: DraftAttachment) {
   const key = draftStorageKey(path);
   const draft = readLocal(key, emptyDraft);
-  if (draft.attachments?.includes(markdown)) return;
-  writeLocal(key, { ...draft, attachments: [...(draft.attachments ?? []), markdown] });
+  if (draft.attachments?.some(item => attachmentText(item) === attachmentText(attachment))) return;
+  writeLocal(key, { ...draft, attachments: [...(draft.attachments ?? []), attachment] });
   window.dispatchEvent(new Event(draftChanged));
 }
 
@@ -32,7 +42,8 @@ export function clearSentDraft(path: string, input: unknown) {
   const body = input as MessageInput;
   const key = draftStorageKey(path.slice(0, -"/messages".length));
   const draft = readLocal(key, emptyDraft);
-  if (draftContent(draft) !== body.content || draft.quote?.id !== body.reply_to_message_id ||
+  if (JSON.stringify(draftAttachmentIDs(draft)) !== JSON.stringify(body.attachment_ids) ||
+      draftContent(draft) !== body.content || draft.quote?.id !== body.reply_to_message_id ||
       JSON.stringify(draft.recipients) !== JSON.stringify(body.recipient_member_ids ?? []) ||
       draft.task?.id !== body.task_id) return false;
   localStorage.removeItem(key);
