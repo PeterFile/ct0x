@@ -1,9 +1,11 @@
 import { readLocal, writeLocal } from "../../api/client";
 import type { Message, MessageInput, Task } from "../../api/types";
 
-export type Quote = Pick<Message, "id" | "content" | "sender_id" | "source_kind">;
+export type Quote = Pick<Message, "id" | "content" | "sender_id" | "source_kind" | "quoted_source_kind"> & {
+  answer?: { id: string; version: number; automatic: boolean };
+};
 export type TaskReference = Pick<Task, "id" | "title">;
-export type Draft = { content: string; quote?: Quote; recipients: string[]; task?: TaskReference; attachments?: string[] };
+export type Draft = { content: string; quote?: Quote; ordinary?: boolean; recipients: string[]; task?: TaskReference; attachments?: string[] };
 export const emptyDraft: Draft = { content: "", recipients: [] };
 export const draftChanged = "aw:draft-changed";
 export const draftPresenceChanged = "aw:draft-presence-changed";
