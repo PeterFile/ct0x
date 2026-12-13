@@ -206,6 +206,17 @@ function memberWorkFixture() {
     if (path === base + "/me/agent-runs") return page([chat, job]);
     if (path === base + "/me/agent-runs/chat") return Response.json(chat);
     if (path === base + "/me/agent-runs/job") return Response.json(job);
+    if (path === base + "/me/agent-runs/job/trace") {
+      const stats = {
+        usage: { input: 0, output: 0, cache_read: 0, cache_write: 0, calls: 0, aggregates: 0,
+          actual_costs: 0, estimated_costs: 0, subscription_costs: 0, unknown_costs: 0,
+          actual_usd: 0, estimated_usd: 0, subscription_usd: 0, unknown_cache_writes: 0 },
+        incomplete_usage_runs: 1, tool_calls: 1, failed_tools: 0, failed_runs: 0, incomplete_tool_runs: 1,
+      };
+      const { id, member_id, member_name, task_id, created_at, state } = job;
+      return Response.json({ ...scope, run_id: id, task_id, links: [], stats,
+        runs: [{ id, member_id, member_name, task_id, created_at, state, stats }] });
+    }
     if (path === base + "/me/agent-runs/past") return Response.json({
       ...scope, ...history, member_id: author.id, member_name: author.name, trust: "trusted_local",
       receipt: { state: history.state, usage: { input_tokens: 502, cache_read_tokens: 164, output_tokens: 103 } },
@@ -264,6 +275,7 @@ it("从头像直接查看选中轮次的瀑布图，关闭后继续使用同一�
   expect(trace.getByRole("button", { name: /本轮.csv/ })).toBeVisible();
   expect(trace.queryByText(/未计时.csv/)).toBeNull();
   expect(calls).toContain(base + "/me/agent-runs/job");
+  expect(calls.filter(path => path.endsWith("/trace"))).toEqual([base + "/me/agent-runs/job/trace"]);
   expect(calls).not.toContain(base + "/me/agent-runs/chat");
   fireEvent.click(trace.getByRole("button", { name: "关闭追踪" }));
   expect(screen.queryByRole("dialog", { name: "追踪" })).toBeNull();
