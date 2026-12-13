@@ -26,7 +26,7 @@ type run struct {
 	node             *executionNode
 	grants           []domain.WorkspaceGrant
 	worktreeEligible bool
-	preexisting      map[string]bool
+	preexisting      map[string]map[string]bool
 	nativeBefore     *workspacefs.NativeSamples
 }
 
@@ -678,11 +678,11 @@ func (s *Service) execute(ctx context.Context, job run) {
 	if job.wakeup.UseWorktree || job.worktreeEligible {
 		useVolume = supportsWorktreeVolume(job.node.Transport, job.member.ProviderID)
 		job.attempt.Worktree, err = s.prepareWorktree(ctx, job, useVolume)
-		if err == nil && job.attempt.Worktree != nil {
-			job.preexisting = job.sourceChanges(ctx)
-		}
 	}
 	if err == nil {
+		if len(job.grants) > 0 && job.attempt.ID != "" {
+			job.preexisting = job.sourceChanges(ctx)
+		}
 		plan, err = s.prepareRun(ctx, job)
 		if err == nil && plan.session.ID != "" {
 			job.session, job.turn.SessionID = plan.session, plan.session.ID
@@ -1164,6 +1164,11 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 	if job.nativeBefore != nil && workerDrained && receipt.NativeWorker != nil && receipt.State != domain.RunNotStarted && scheduler.ProvenTerminal(receipt.State) {
 		changes, nativeGrants = s.captureNativeChanges(ctx, job, receipt, plan)
 	}
+	var toolRoots []domain.TurnExecutionRoot
+	if job.attempt.ID != "" && receipt.State != domain.RunNotStarted && scheduler.ProvenTerminal(receipt.State) &&
+		(job.attempt.Worktree == nil || len(job.grants) > 1) && (job.nativeBefore == nil || len(nativeGrants) > 0) {
+		changes, toolRoots = s.withToolChanges(ctx, job, changes)
+	}
 	var ordinary ordinaryKernelExit
 	if plan.request.OrdinaryKernel {
 		ordinary, err = s.observeOrdinaryExit(ctx, job)
@@ -1325,9 +1330,8 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			return err
 		}
 		if terminal {
-			if len(nativeGrants) > 0 && len(changes.Files) > 0 && nativeChangesAuthorized(tx, job, *plan.request.NativeScope) {
-				changes.ReplyMessageID, changes.CreatedAt = t.ReplyMessageID, t.UpdatedAt
-				if err := tx.InsertRunChanges(changes, nativeGrants[0], nativeGrants[1:]...); err != nil {
+			if len(changes.Files) > 0 && (len(nativeGrants) == 0 || nativeChangesAuthorized(tx, job, *plan.request.NativeScope)) {
+				if err := saveFileChanges(tx, job, t, changes, nativeGrants, toolRoots); err != nil {
 					return err
 				}
 			}
@@ -1335,12 +1339,6 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 				if job.attempt.Worktree != nil && seal.Revision != "" {
 					if err := insertWorktreeSeal(tx, t, job.attempt.ID, seal); err != nil {
 						return err
-					}
-					if len(changes.Files) > 0 {
-						changes.ReplyMessageID, changes.CreatedAt = t.ReplyMessageID, t.UpdatedAt
-						if err := tx.InsertRunChanges(changes, job.worktreeSourceGrant().ID); err != nil {
-							return err
-						}
 					}
 				}
 				if authorTree.Pack.SHA256 != "" {

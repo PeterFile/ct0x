@@ -67,7 +67,15 @@ const visibleChanges = ` FROM run_changes x
 	JOIN turns t ON t.id=x.turn_id AND t.project_id=x.project_id AND t.channel_id=x.channel_id
 	JOIN attempts a ON a.id=x.attempt_id AND a.turn_id=t.id AND a.task_id=t.task_id
 	JOIN workspace_grants g ON g.id=x.grant_id AND g.project_id=t.project_id AND g.channel_id=t.channel_id
-		AND g.member_id=t.member_id AND g.status='active'
+		AND g.status='active' AND (g.member_id=t.member_id OR (
+			x.source='workspace' AND g.scope='read_write' AND EXISTS (
+				SELECT 1 FROM turn_execution_roots er
+				JOIN task_work_delegations w ON w.id=er.delegation_id AND w.owner_member_id=g.member_id
+					AND w.task_id=t.task_id AND w.assignment_id=a.assignment_id AND w.task_revision=a.task_revision
+					AND w.member_id=t.member_id AND w.delivery_id=t.delivery_id
+				JOIN task_delegation_directory_reads dr ON dr.delegation_id=w.id AND dr.grant_id=g.id
+					AND dr.writable=1 AND dr.root_key=er.resource_key AND dr.node_id=g.node_id
+				WHERE er.turn_id=t.id AND er.attempt_id=a.id AND er.source_grant_id=g.id AND er.node_id=g.node_id)))
 		AND NOT EXISTS (SELECT 1 FROM run_change_grants other LEFT JOIN workspace_grants extra
 			ON extra.id=other.grant_id AND extra.project_id=t.project_id AND extra.channel_id=t.channel_id
 			AND extra.member_id=t.member_id AND extra.status='active'
@@ -99,8 +107,11 @@ func (r repository) Changes(scope domain.Scope, q domain.ChangesQuery) (domain.P
 	}
 	for i := range page.Items {
 		c := &page.Items[i]
-		if c.Source == "native" {
+		switch c.Source {
+		case "native":
 			c.Attribution = "observed"
+		case "workspace":
+			c.Attribution = "confirmed"
 		}
 		if c.WorktreeState == "" {
 			continue
