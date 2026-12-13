@@ -26,6 +26,8 @@ type run struct {
 	node             *executionNode
 	grants           []domain.WorkspaceGrant
 	worktreeEligible bool
+	previousWorktree domain.ID
+	continuation     *workspacefs.WorktreeContinuation
 	preexisting      map[string]map[string]bool
 	nativeBefore     *workspacefs.NativeSamples
 }
@@ -328,11 +330,12 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			return suppress()
 		}
 		var (
-			task          domain.TaskDetails
-			attempt       domain.Attempt
-			delegated     *domain.WorkDelegation
-			delegatedNode domain.ExecutionNodeID
-			delegatedDir  NodeRoot
+			task             domain.TaskDetails
+			previousWorktree domain.ID
+			attempt          domain.Attempt
+			delegated        *domain.WorkDelegation
+			delegatedNode    domain.ExecutionNodeID
+			delegatedDir     NodeRoot
 		)
 		if w.TaskID != "" {
 			task, err = tx.Task(w.Scope, w.TaskID)
@@ -407,6 +410,20 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 				attempt, err := tx.Attempt(w.ProjectID, task.ActiveAttemptID)
 				if err != nil {
 					return err
+				}
+				if w.Reason == "decision_answer" {
+					if attempt.Worktree != nil {
+						previousWorktree = attempt.ID
+					}
+					if attempt.State == domain.RunNotStarted {
+						prior, err := tx.InterruptedAnswerWorktree(attempt)
+						if err != nil {
+							return err
+						}
+						if prior != "" {
+							previousWorktree = prior
+						}
+					}
 				}
 				if scheduler.Active(attempt.State) {
 					if w.Reason == "authorized_work" && attempt.TurnID == "" {
@@ -524,6 +541,12 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			if err := tx.SaveAttempt(attempt); err != nil {
 				return err
 			}
+			if previousWorktree != "" {
+				if err := tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: w.Scope, ActorID: member.ID, Type: "worktree_answer_source",
+					EntityType: "worktree", EntityID: attempt.ID, Payload: auditPayload(map[string]domain.ID{"continued_from": previousWorktree}), CreatedAt: at}); err != nil {
+					return err
+				}
+			}
 			if !delegatedWrite {
 				task.ActiveAttemptID = attempt.ID
 				if err := tx.SaveTask(task.Task); err != nil {
@@ -582,6 +605,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		emit(events, domain.EventTurn, w.Scope, turn.ID)
 		job = run{turn: turn, wakeup: w, member: member, attempt: attempt, session: session, project: project, grants: grants,
 			node:             node,
+			previousWorktree: previousWorktree,
 			worktreeEligible: !delegatedWrite && task.Kind == domain.CodingTask && task.WorkspaceWrite && task.Assignment != nil && task.Assignment.MemberID == member.ID}
 		return nil
 	})
@@ -686,7 +710,10 @@ func (s *Service) execute(ctx context.Context, job run) {
 	var useVolume bool
 	if job.wakeup.UseWorktree || job.worktreeEligible {
 		useVolume = supportsWorktreeVolume(job.node.Transport, job.member.ProviderID)
-		job.attempt.Worktree, err = s.prepareWorktree(ctx, job, useVolume)
+		job.attempt.Worktree, err = s.prepareWorktree(ctx, &job, useVolume)
+		if job.continuation != nil {
+			defer job.continuation.Close()
+		}
 	}
 	if err == nil {
 		if len(job.grants) > 0 && job.attempt.ID != "" {
@@ -836,13 +863,13 @@ func liveRunReason(turn domain.Turn, wakeupReason, token string) string {
 	return reason
 }
 
-func (s *Service) prepareWorktree(ctx context.Context, job run, useVolume bool) (*domain.Worktree, error) {
+func (s *Service) createWorktree(ctx context.Context, job run, useVolume bool) (*domain.Worktree, error) {
 	if job.attempt.ID == "" {
 		return nil, domain.Forbidden
 	}
 	source := job.worktreeSourceGrant()
 	if source.ID == "" {
-		if !job.wakeup.UseWorktree {
+		if !job.wakeup.UseWorktree && job.continuation == nil {
 			return nil, nil
 		}
 		return nil, domain.Forbidden
@@ -855,7 +882,7 @@ func (s *Service) prepareWorktree(ctx context.Context, job run, useVolume bool) 
 	if base == "" {
 		var err error
 		base, err = workspacefs.ResolveWorktreeBase(ctx, resolved.LocalPath)
-		if errors.Is(err, workspacefs.ErrWorktreeUnavailable) && !job.wakeup.UseWorktree {
+		if errors.Is(err, workspacefs.ErrWorktreeUnavailable) && !job.wakeup.UseWorktree && job.continuation == nil {
 			return nil, nil
 		}
 		if err != nil {
@@ -888,6 +915,11 @@ func (s *Service) prepareWorktree(ctx context.Context, job run, useVolume bool) 
 	}
 	tree.Path = path
 	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
+		if job.continuation != nil {
+			if err := verifyWorktreeLaunch(tx, job, source); err != nil {
+				return err
+			}
+		}
 		a, err := tx.Attempt(job.turn.ProjectID, job.attempt.ID)
 		if err != nil {
 			return err
@@ -956,7 +988,8 @@ func verifyWorktreeLaunch(r domain.Reader, job run, source domain.WorkspaceGrant
 	if err != nil {
 		return err
 	}
-	if task.Mandate == nil || task.Revision != job.attempt.TaskRevision || task.Mandate.AssigneeMemberID != job.member.ID {
+	if task.Mandate == nil || task.Revision != job.attempt.TaskRevision || task.Mandate.AssigneeMemberID != job.member.ID ||
+		task.ActiveAttemptID != job.attempt.ID || task.Assignment == nil || task.Assignment.ID != job.attempt.AssignmentID || task.Assignment.MemberID != job.member.ID {
 		return domain.Forbidden
 	}
 	if _, err := taskAuthority(r, turn.Scope, task); err != nil {
@@ -966,7 +999,7 @@ func verifyWorktreeLaunch(r domain.Reader, job run, source domain.WorkspaceGrant
 	if err != nil {
 		return err
 	}
-	if grant.ResourceKey != source.ResourceKey || !usableGrant(grant, job.member.ID, true) {
+	if grant.ResourceKey != source.ResourceKey || grant.NodeID != source.NodeID || grant.ResolvedRoot != source.ResolvedRoot || !usableGrant(grant, job.member.ID, true) {
 		return domain.Forbidden
 	}
 	return nil
@@ -982,7 +1015,7 @@ func (s *Service) createAuthorizedWorktree(ctx context.Context, job run, source 
 	if err != nil {
 		return domain.Worktree{}, err
 	}
-	return workspacefs.CreateWorktree(ctx, resolved.LocalPath, dir, job.attempt.ID, base)
+	return workspacefs.CreateWorktreeFrom(ctx, resolved.LocalPath, dir, job.attempt.ID, base, job.continuation)
 }
 
 func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.ProviderEvent, plan preparedRun) error {

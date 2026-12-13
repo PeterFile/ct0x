@@ -41,6 +41,10 @@ func ResolveWorktreeBase(ctx context.Context, source string) (string, error) {
 }
 
 func CreateWorktree(ctx context.Context, source, privateParent string, attemptID domain.ID, baseCommit string) (domain.Worktree, error) {
+	return CreateWorktreeFrom(ctx, source, privateParent, attemptID, baseCommit, nil)
+}
+
+func CreateWorktreeFrom(ctx context.Context, source, privateParent string, attemptID domain.ID, baseCommit string, prior *WorktreeContinuation) (domain.Worktree, error) {
 	source, err := exactWorktreeRoot(ctx, source)
 	if err != nil {
 		return domain.Worktree{}, err
@@ -59,6 +63,11 @@ func CreateWorktree(ctx context.Context, source, privateParent string, attemptID
 		return domain.Worktree{}, err
 	}
 	base = strings.TrimSpace(base)
+	if prior != nil {
+		if err := prior.checkSource(ctx, source, base); err != nil {
+			return domain.Worktree{}, err
+		}
+	}
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		if err := checkWorktreeFilters(ctx, source); err != nil {
 			return domain.Worktree{}, err
@@ -71,12 +80,24 @@ func CreateWorktree(ctx context.Context, source, privateParent string, attemptID
 		}
 	} else if err != nil {
 		return domain.Worktree{}, err
+	} else if prior != nil {
+		return domain.Worktree{}, ErrWorktreeDirty
 	}
 	if err := checkWorktree(ctx, source, path, base); err != nil {
 		return domain.Worktree{}, err
 	}
 	if err := checkoutWorktree(ctx, path, base); err != nil {
 		return domain.Worktree{}, err
+	}
+	if prior != nil {
+		stage, err := newWorktreeObjectStage(ctx, path)
+		if err != nil {
+			return domain.Worktree{}, err
+		}
+		defer stage.close()
+		if err := prior.restore(base, func(args ...string) *exec.Cmd { return stage.command(ctx, args...) }); err != nil {
+			return domain.Worktree{}, err
+		}
 	}
 	return domain.Worktree{Path: path, BaseCommit: base, State: domain.WorktreeActive}, nil
 }
