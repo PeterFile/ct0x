@@ -15,7 +15,7 @@ const effects: Record<string, string> = {
   authorize: "授权本次", authorize_permanent: "持续授权", dismiss: "继续讨论", cancel: "取消任务", handover: "任务交接",
   continue_work: "继续工作", rebind_dependency: "改绑依赖", review_submission: "验收提交",
 };
-const reviewLabels = { accepted: "接纳提交", rejected: "拒收", repair: "拒收并发起修复" };
+const reviewLabels = { accepted: "接纳提交", rejected: "拒收" };
 const initial = { text: "", option: "", member: "", permanent: false };
 const getAnswerPath = (id: string) => `${api}/me/decisions/${encodeURIComponent(id)}/answer`;
 const WorktreeReviewDialog = lazy(() => import("../operations/WorktreeReviewDialog"));
@@ -27,14 +27,10 @@ export function pendingDecisionAnswer(decision: Decision, writes: Write[]) {
     (write.body as AnswerInput | undefined)?.version === decision.version);
 }
 
-function reviewLabel(review: NonNullable<Decision["answer_review"]>) {
-  return reviewLabels[review.repair ? "repair" : review.outcome];
-}
-
 function receiptSummary(decision: Decision) {
   const review = decision.answer_review;
   const option = decision.question.options?.[decision.answer_option_index ?? -1];
-  const outcome = review ? reviewLabel(review) : option?.label;
+  const outcome = review ? reviewLabels[review.outcome] : option?.label;
   const note = review?.reason || decision.answer_text;
   return ["答复已保存", outcome, note === outcome ? undefined : note].filter(Boolean).join(" · ");
 }
@@ -99,13 +95,13 @@ export function DecisionCard({ decision, members, focused, onOrigin, onOriginal,
     card.current?.dispatchEvent(new Event(localKey, { bubbles: true }));
   }
 
-  async function answer(outcome?: ReviewInput["outcome"], repair = false) {
+  async function answer(outcome?: ReviewInput["outcome"]) {
     if (busy || receipt.status !== "open") return;
     const body: AnswerInput = pendingAnswer ?? { version: decision.version };
     if (!pending) {
       if (review) {
         if (!outcome || !question.submission_id) return;
-        body.review = { submission_id: question.submission_id, outcome, reason: text || undefined, repair };
+        body.review = { submission_id: question.submission_id, outcome, reason: text || undefined };
       } else {
         if (!canAnswer) return;
         if (text && !experienceConfirmation) body.text = text;
@@ -156,7 +152,7 @@ export function DecisionCard({ decision, members, focused, onOrigin, onOriginal,
         {experience.applicable_version && <><dt>适用版本</dt><dd>{experience.applicable_version}</dd></>}
         {experience.conditions && <><dt>适用条件</dt><dd>{experience.conditions}</dd></>}
       </dl>}
-      {review && !answered && <p className="decision-facts">接纳后将结束此任务。拒收时可选择发起修复。</p>}
+      {review && !answered && <p className="decision-facts">接纳后将结束此任务。拒收后可在原任务继续。</p>}
       {question.facts && <p className="decision-facts">{question.facts}</p>}
       {question.requested_task && <dl>
         <dt>申请任务</dt><dd>{question.requested_task.title}</dd>
@@ -203,13 +199,12 @@ export function DecisionCard({ decision, members, focused, onOrigin, onOriginal,
             onChange={event => update({ ...draft, text: event.target.value })} rows={2} />
         </label>}
         {busy ? <p role="status">正在提交答复…</p> : pending ? <div className="decision-retry">
-          <p>上次答复{pendingAnswer?.review && `「${reviewLabel(pendingAnswer.review)}」`}尚未确认，重试会原样发送。</p>
+          <p>上次答复{pendingAnswer?.review && `「${reviewLabels[pendingAnswer.review.outcome]}」`}尚未确认，重试会原样发送。</p>
           <button className="primary">重试原答复</button>
         </div> : review ?
           <div className="button-row">
             <button className="decision-accept" type="button" disabled={!question.submission_id} onClick={() => void answer("accepted")}>{reviewLabels.accepted}</button>
             <button className="decision-reject" type="button" disabled={!question.submission_id} onClick={() => void answer("rejected")}>{reviewLabels.rejected}</button>
-            <button type="button" disabled={!question.submission_id} onClick={() => void answer("rejected", true)}>{reviewLabels.repair}</button>
           </div> : <button disabled={!canAnswer}>提交答复</button>}
       </form>}
       {answered && <div className="decision-receipt" role="status">

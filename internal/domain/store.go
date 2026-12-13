@@ -378,9 +378,8 @@ type Transaction interface {
 	SaveAssignment(Assignment) error
 	SaveDependency(Scope, Dependency) error
 	PinDependency(Scope, Dependency) error
-	RebindDependency(Scope, ID, Dependency) error
+	RebindDependency(Scope, Dependency) error
 	AffectedTaskPins(Scope, ID, int64) ([]AffectedTaskPin, error)
-	InsertLineage(TaskLineage) error
 	SaveAttempt(Attempt) error
 	InsertWorkInput(TaskWorkInput) error
 	ConsumeWorkInput(Scope, ID, ID, ID, time.Time) error

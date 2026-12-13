@@ -60,8 +60,7 @@ export function Receipt({ receipt, message, visible }: {
   const answer = message.id === receipt.answer_message_id;
   const review = receipt.answer_review;
   const showReview = !receipt.pending && (answer || !receipt.answer_message_id || !visible.has(receipt.answer_message_id));
-  const outcome = !review ? "验收结果未知" : review.outcome === "accepted" ? "用户已接纳" :
-    review.repair ? "用户已拒收并发起修复" : "用户已拒收";
+  const outcome = !review ? "验收结果未知" : review.outcome === "accepted" ? "用户已接纳" : "用户已拒收";
   return <div className="submission-receipt">
     {!answer && <span>{receipt.pending ? "任务已提交，等待验收" : "任务已提交"}</span>}
     {(!answer || !visible.has(receipt.source_message_id)) && <span>{verificationLabel(receipt.verifications)}</span>}

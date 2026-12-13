@@ -169,48 +169,6 @@ func TestIndependentVerifierUsesPreparationTaskSources(t *testing.T) {
 
 }
 
-func TestIndependentVerifierUsesRepairTaskSources(t *testing.T) {
-	f, owner, verifier, a, b := verifierSourceFixture(t, true)
-	publish := func(text string) domain.Message {
-		return storedVerificationSource(t, f, domain.MessageInput{Content: text}, key(text))
-	}
-	const goal = "列出东区专有样本"
-	const acceptance = "核对清单中的批次与序号"
-	const reason = "补齐缺失的批次"
-	moved := publish("目标：" + goal)
-	criterion := publish("验收：" + acceptance)
-	kept := publish("必须保留样本登记时间")
-	parent := f.routedMessage(t, domain.MessageInput{Content: "按刚才讨论的开始做"}, key("parent report"),
-		fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: goal, SpeakerNames: []string{owner.Name}, ObjectiveText: moved.Content, AcceptanceText: criterion.Content, AcceptanceQuote: acceptance})
-	if parent.Task == nil || parent.Task.Acceptance != acceptance {
-		t.Fatalf("missing the original task acceptance: %+v", parent.Task)
-	}
-	if err := f.s.Start(f.ctx); err != nil {
-		t.Fatal(err)
-	}
-	nextRun(t, f.p)
-	sub := submitCompletedSourceTask(t, f, a, *parent.Task, owner)
-	review, err := f.s.Review(f.ctx, a, parent.Task.ID, domain.ReviewInput{SubmissionID: sub.ID, Outcome: domain.ReviewRejected,
-		Reason: reason, Repair: true}, key("repair report"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	repair, err := f.s.Task(f.ctx, a, review.RepairTaskID)
-	if err != nil || !strings.Contains(repair.Description, goal) || repair.Acceptance != acceptance {
-		t.Fatalf("repair task lost its history: %+v, %v", repair, err)
-	}
-	checkVerifierSourceOutsideChannel(t, f, moved, b)
-	seedVerifierTaskFact(t, f, repair.Task, kept)
-	nextRun(t, f.p)
-	prompt := captureSourceVerification(t, f, a, repair.Task, owner, verifier)
-	for _, want := range []string{reason, acceptance, string(criterion.ID), kept.Content, string(kept.ID)} {
-		if !strings.Contains(prompt, want) {
-			t.Errorf("repair verifier omitted %q: %s", want, prompt)
-		}
-	}
-
-}
-
 func verifierSourceFixture(t *testing.T, auto bool) (fixture, domain.Member, domain.Member, domain.Scope, domain.Scope) {
 	t.Helper()
 	f := newFixture(t)

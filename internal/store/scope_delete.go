@@ -160,7 +160,7 @@ func (r repository) deleteScopeRows(scope domain.Scope) error {
 		"automatic_verification_queue",
 		"artifact_read_grants", "task_dependencies", "workspace_grants", "workspace_operations",
 		"reviews", "verifications", "submission_artifacts", "project_experiences", "decisions",
-		"task_lineage", "task_message_links", "task_work_inputs", "task_constraint_impacts",
+		"task_message_links", "task_work_inputs", "task_constraint_impacts",
 		"task_work_delegations", "task_work_reports", "task_work_handbacks", "run_explanations",
 		"channel_dispatch_intents", "channel_discussions", "channel_discussion_events",
 		"context_facts", "skill_snapshots",

@@ -322,10 +322,7 @@ func review(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 	if t.Status != domain.TaskSubmitted || t.CurrentSubmissionID != in.SubmissionID || t.Mandate == nil || t.Assignment == nil {
 		return out, domain.PreconditionFailed
 	}
-	if in.Repair && in.Outcome != domain.ReviewRejected {
-		return out, domain.Invalid
-	}
-	if in.Outcome == domain.ReviewAccepted || in.Repair {
+	if in.Outcome == domain.ReviewAccepted {
 		if err := requireCurrentDependencies(tx, t); err != nil {
 			return out, err
 		}
@@ -368,40 +365,6 @@ func review(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 	}
 	if t.Status == domain.TaskAccepted {
 		if err := releaseTaskTeam(tx, events, scope, t.ID); err != nil {
-			return out, err
-		}
-	}
-	if in.Repair {
-		p, err := policy(tx, scope)
-		if err != nil {
-			return out, err
-		}
-		req := t.TaskInput
-		req.Title = "修复：" + req.Title
-		req.Description = req.Description + "\n拒收原因：" + in.Reason
-		child, err := createTaskWithDependencies(tx, events, scope, req, domain.LocalUser)
-		if err != nil {
-			return out, err
-		}
-		source, err := recordMessage(tx, events, scope, domain.LocalUser, domain.SourcePolicy, "请求修复："+in.Reason)
-		if err != nil {
-			return out, err
-		}
-		m, a, err := assign(tx, scope, child, t.Assignment.MemberID, p, source.ID, domain.RepairAuthority, 1, t.Mandate.GrantIDs)
-		if err != nil {
-			return out, err
-		}
-		out.RepairTaskID = child.ID
-		rev := p.Revision
-		if rev == 0 {
-			rev = 1
-		}
-		if err := tx.InsertLineage(domain.TaskLineage{ID: newID(), Scope: scope, Kind: "repair", ChildTaskID: child.ID, ParentTaskID: id, ParentTaskRevision: t.Revision,
-			ParentSubmissionID: sub.ID, ParentReviewID: out.ID, ParentMandateID: t.Mandate.ID, ChildMandateID: m.ID,
-			PolicyRevision: rev, ArtifactVersions: sub.Artifacts, CreatedAt: now()}); err != nil {
-			return out, err
-		}
-		if err := seedTask(tx, events, scope, child, a, source); err != nil {
 			return out, err
 		}
 	}

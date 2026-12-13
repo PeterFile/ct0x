@@ -407,6 +407,24 @@ func TestRejectedWALDatabaseDoesNotTouchOriginal(t *testing.T) {
 	}
 }
 
+func TestStoreRejectsRepairSchemaWithoutChangingWAL(t *testing.T) {
+	f := newFixture(t)
+	var path string
+	requireOK(t, f.db.writeDB.QueryRow(`PRAGMA database_list`).Scan(new(int), new(string), &path))
+	_, err := f.db.writeDB.Exec(`UPDATE schema_meta SET value='r13' WHERE key='schema_revision'`)
+	requireOK(t, err)
+	db, wal := sha256File(t, path), sha256File(t, path+"-wal")
+	if st, err := Open(path); st != nil || !errors.Is(err, domain.Invalid) {
+		if st != nil {
+			_ = st.Close()
+		}
+		t.Fatalf("旧库打开结果 %v", err)
+	}
+	if db != sha256File(t, path) || wal != sha256File(t, path+"-wal") {
+		t.Fatal("拒绝旧库时改写了数据库或 WAL")
+	}
+}
+
 func TestOpenRecoversTargetWithCommittedWAL(t *testing.T) {
 	f := newFixture(t)
 	f.seed(t)

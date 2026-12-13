@@ -15,11 +15,9 @@ func TestConsoleDecisionReceiptShowsPersistedReviewOutcome(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		outcome domain.ReviewOutcome
-		repair  bool
 	}{
-		{"accepted", domain.ReviewAccepted, false},
-		{"rejected", domain.ReviewRejected, false},
-		{"rejected and repaired", domain.ReviewRejected, true},
+		{"accepted", domain.ReviewAccepted},
+		{"rejected", domain.ReviewRejected},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, task, sub := submitForVerification(t, false, false)
@@ -33,14 +31,21 @@ func TestConsoleDecisionReceiptShowsPersistedReviewOutcome(t *testing.T) {
 			}
 			d := pending.Items[0]
 			const note = "同一条验收意见"
-			input := domain.AnswerInput{Version: d.Version, Review: &domain.ReviewInput{SubmissionID: sub.ID, Outcome: tc.outcome, Reason: note, Repair: tc.repair}}
+			input := domain.AnswerInput{Version: d.Version, Review: &domain.ReviewInput{SubmissionID: sub.ID, Outcome: tc.outcome, Reason: note}}
 			answerPath := "/api/v1/me/decisions/" + string(d.ID) + "/answer"
+			if tc.outcome == domain.ReviewRejected {
+				legacy := map[string]any{"submission_id": sub.ID, "outcome": tc.outcome, "reason": note, "repair": true}
+				reviewPath := channelAPI(scope) + "/tasks/" + string(task.ID) + "/reviews"
+				sliceRequest(t, api.Handler, http.MethodPost, reviewPath, legacy, "legacy review", http.StatusBadRequest, nil)
+				sliceRequest(t, api.Handler, http.MethodPost, answerPath, map[string]any{
+					"version": d.Version, "review": legacy,
+				}, "legacy answer", http.StatusBadRequest, nil)
+			}
 			type receipt struct {
 				domain.Decision
 				Review *struct {
 					Outcome domain.ReviewOutcome `json:"outcome"`
 					Reason  string               `json:"reason"`
-					Repair  bool                 `json:"repair"`
 				} `json:"answer_review"`
 			}
 			check := func(answer receipt) {
@@ -48,8 +53,8 @@ func TestConsoleDecisionReceiptShowsPersistedReviewOutcome(t *testing.T) {
 				if answer.ID != d.ID || answer.Status != domain.DecisionAnswered || answer.AnswerText != "提交终审决定" {
 					t.Fatalf("unexpected answered decision: %+v", answer.Decision)
 				}
-				if answer.Review == nil || answer.Review.Outcome != tc.outcome || answer.Review.Reason != note || answer.Review.Repair != tc.repair {
-					t.Errorf("review receipt = %+v, want %s with repair=%t and the user note", answer.Review, tc.outcome, tc.repair)
+				if answer.Review == nil || answer.Review.Outcome != tc.outcome || answer.Review.Reason != note {
+					t.Errorf("review receipt = %+v, want %s with the user note", answer.Review, tc.outcome)
 				}
 			}
 			answer := libraryResponse[receipt](t, libraryRequest(t, api, http.MethodPost, answerPath, "review", "", input), http.StatusOK)
@@ -63,8 +68,8 @@ func TestConsoleDecisionReceiptShowsPersistedReviewOutcome(t *testing.T) {
 			check(receipts.Items[i])
 			reviewPath := "/api/v1/projects/" + string(scope.ProjectID) + "/channels/" + string(scope.ChannelID) + "/tasks/" + string(task.ID) + "/reviews"
 			reviews := libraryResponse[domain.Page[domain.Review]](t, libraryRequest(t, api, http.MethodGet, reviewPath, "", "", nil), http.StatusOK)
-			if len(reviews.Items) != 1 || reviews.Items[0].ReviewInput != *input.Review || (reviews.Items[0].RepairTaskID != "") != tc.repair {
-				t.Fatalf("expected the formal review and its actual repair result, got %+v", reviews.Items)
+			if len(reviews.Items) != 1 || reviews.Items[0].ReviewInput != *input.Review {
+				t.Fatalf("expected one review, got %+v", reviews.Items)
 			}
 		})
 	}

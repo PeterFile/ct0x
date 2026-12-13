@@ -6,7 +6,7 @@ import type {
   Task, TaskDetails, TaskInput, TaskStatus, TaskWorkInput, Verification, VerificationInput, WorkInput,
 } from "../../api/types";
 import {
-  artifactRef, channelPath, Check, Data, Facts, Field, Form, id, memberOptions, optional, PickList,
+  artifactRef, channelPath, Data, Facts, Field, Form, id, memberOptions, optional, PickList,
   projectPath, RecordAuthor, RecordView, Select, Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 import { ArtifactVersionPicker, type ArtifactVersionSelection } from "./ArtifactVersionPicker";
@@ -294,15 +294,6 @@ function TaskDetailsView(props: TaskProps) {
           {task.pins?.length ? task.pins.map(pin => <Pin key={pin.dependency_task_id} pin={pin} {...props} />) : <p>没有已登记的依赖。</p>}
         </section>
       </details>
-      <details><summary><Icon name="reply" />修复来源</summary>
-        <section>
-          {task.lineage?.length ? task.lineage.map(link => <Facts key={link.id} rows={[
-            ["原任务", link.parent_task_id], ["原任务版本", link.parent_task_revision], ["原提交", link.parent_submission_id],
-            ["原验收", link.parent_review_id], ["修复任务", link.child_task_id], ["修复任务授权", link.child_mandate_id],
-            ["沿用成果版本", link.artifact_versions?.map(ref => `${ref.artifact_id} / ${ref.version_id}`).join("，")],
-          ]} />) : <p>没有修复来源记录。</p>}
-        </section>
-      </details>
       {!done && <details><summary className="danger"><Icon name="stop" />取消任务并撤销授权</summary>
         <Form onSubmit={data => write.send<Task>(path + "/cancel", "POST", { reason: optional(data, "reason") },
           result => `任务状态：${taskStates[result.status]}。执行资源以终态回执为准。`)}>
@@ -503,11 +494,11 @@ function Results({ context, write, path, task }: TaskProps) {
           <RecordAuthor members={context.members} id={review.reviewed_by} at={review.created_at} label="验收人" />
           <Facts rows={[
             ["验收结论", <strong data-state={review.outcome}>{review.outcome === "accepted" ? "接纳" : "拒收"}</strong>], ["验收意见", review.reason],
-            ["任务版本", review.task_revision], ["修复任务", review.repair_task_id ? "已创建" : undefined],
+            ["任务版本", review.task_revision],
           ]} />
           <TechnicalFacts rows={[
             ["验收 ID", review.id], ["验收人 ID", review.reviewed_by],
-            ["对应提交", review.submission_id], ["关联修复任务", review.repair_task_id],
+            ["对应提交", review.submission_id],
           ]} />
         </article>) : <p>尚无人工验收。</p>}
         {reviews.controls}
@@ -521,15 +512,13 @@ function ReviewForm({ submission, path, write }: { submission: string; path: str
   const [rejected, setRejected] = useState(false);
   return <Form onSubmit={data => {
     const body: ReviewInput = { submission_id: submission, outcome: rejected ? "rejected" : "accepted",
-      reason: optional(data, "reason"), repair: rejected && data.has("repair") };
-    return write.send<Review>(path + "/reviews", "POST", body, result => result.repair_task_id ?
-      "验收已记录，修复任务已创建。" : "人工验收已记录。");
+      reason: optional(data, "reason") };
+    return write.send<Review>(path + "/reviews", "POST", body, "人工验收已记录。");
   }}>
     <label>人工决定<select value={rejected ? "rejected" : "accepted"} onChange={event => setRejected(event.target.value === "rejected")}>
       <option value="accepted">接纳当前提交</option><option value="rejected">拒收当前提交</option>
     </select></label>
     <Field name="reason" label="验收意见" multiline required={rejected} />
-    {rejected && <Check name="repair" label="授权创建关联修复任务" />}
     <Submit busy={write.busy} label="确认人工验收" tone={rejected ? "danger" : "accept"} />
   </Form>;
 }
@@ -567,12 +556,7 @@ function RebindForm({ dependency, context, path, write }: TaskProps & { dependen
   const tasks = channelPath(sourceScope) + "/tasks";
   const current = dependency.pin;
   const upstreamID = dependency.dependency_task_id;
-  const upstream = useRead<TaskDetails>(context, tasks + "/" + id(upstreamID));
-  const [source, setSource] = useState(upstreamID);
-  const repairs = upstream.data?.lineage?.filter(link => link.parent_task_id === upstreamID &&
-    (current ? link.parent_submission_id === current.submission_id : sameScope && link.kind === "repair")) ?? [];
-  const sourceID = repairs.some(link => link.child_task_id === source) ? source : upstreamID;
-  const submissions = usePage<Submission>(context, tasks + "/" + id(sourceID) + "/submissions");
+  const submissions = usePage<Submission>(context, tasks + "/" + id(upstreamID) + "/submissions");
   const versions = submissionVersions(submissions.data?.items, sameScope).filter(({ pin }) =>
     !current || pin.submission_id !== current.submission_id || pin.artifact_id !== current.artifact_id || pin.version_id !== current.version_id);
   const versionLabel = versions.some(({ pin }) => pin.version_id === "") ? "提交版本" : "成果版本";
@@ -582,22 +566,12 @@ function RebindForm({ dependency, context, path, write }: TaskProps & { dependen
     if (!selection) return;
     return write.send(path + "/dependencies/" + id(upstreamID) + "/rebind", "POST", selection.pin, "依赖版本已改绑。");
   }}>
-    <label>版本来源任务<select value={sourceID} onChange={event => setSource(event.target.value)}>
-      <option value={upstreamID}>{upstream.data?.title ?? "原依赖任务"}</option>
-      {repairs.map(link => <RepairOption key={link.id} context={context} path={tasks} taskID={link.child_task_id} />)}
-    </select></label>
-    {upstream.error && <p role="alert">{upstream.error}</p>}
     <Data {...submissions}>
-      {versions.length ? <Select key={sourceID} label={`可改绑${versionLabel}`} name="dependency_version"
+      {versions.length ? <Select label={`可改绑${versionLabel}`} name="dependency_version"
         options={versions.map(version => [version.key, version.label])} placeholder={`选择${versionLabel}`} required /> :
         <p>此页没有其他可选提交成果。</p>}
       {submissions.controls}
     </Data>
     <Submit busy={write.busy || versions.length === 0} label="确认改绑" />
   </Form>;
-}
-
-function RepairOption({ context, path, taskID }: { context: PanelContext; path: string; taskID: string }) {
-  const task = useRead<Task>(context, path + "/" + id(taskID));
-  return <option value={taskID} disabled={!!task.error}>{task.data?.title ?? "修复任务"}</option>;
 }

@@ -206,6 +206,10 @@ async page => {
   await taskDetail.getByRole("region", { name: "提交记录" }).getByText(csvSummary, { exact: true }).waitFor();
   await taskDetail.getByRole("region", { name: "独立验证" }).getByText("尚无验证记录。", { exact: true }).waitFor();
   await taskDetail.getByRole("region", { name: "人工验收" }).getByText("尚无人工验收。", { exact: true }).waitFor();
+  await taskDetail.getByLabel("人工决定").selectOption("rejected");
+  if (await taskDetail.getByRole("checkbox", { name: /修复/ }).count() || await taskDetail.getByText("修复来源").count()) {
+    throw new Error("任务详情仍提供返修任务入口");
+  }
   await page.screenshot({ path: "task-records.png" });
   const verification = taskDetail.getByRole("region", { name: "独立验证" });
   const evidence = "已核对提交记录中的固定成果版本数";
@@ -238,6 +242,8 @@ async page => {
   const review = inbox.getByRole("article").filter({ hasText: csvSummary });
   await review.getByRole("heading", { name: "请验收此项交付", exact: true }).waitFor();
   const reviewNote = "已核对旧版 CSV 列名和顺序";
+  await review.getByRole("button", { name: "拒收", exact: true }).waitFor();
+  if (await review.getByRole("button", { name: /修复/ }).count()) throw new Error("收件箱仍允许派生返修任务");
   await review.getByLabel("验收意见").fill(reviewNote);
   await page.screenshot({ path: "task-review-pending.png" });
   await review.getByRole("button", { name: "接纳提交", exact: true }).click();

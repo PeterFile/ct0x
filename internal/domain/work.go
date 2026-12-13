@@ -94,7 +94,6 @@ type AuthorityKind string
 const (
 	ExplicitAuthority AuthorityKind = "local_user_explicit"
 	PolicyAuthority   AuthorityKind = "project_policy_preauth"
-	RepairAuthority   AuthorityKind = "review_repair"
 )
 
 type Mandate struct {
@@ -201,28 +200,11 @@ type AffectedTaskPin struct {
 	CurrentSubmissionID ID
 }
 
-type TaskLineage struct {
-	ID ID `json:"id"`
-	Scope
-	Kind               string        `json:"kind"`
-	ChildTaskID        ID            `json:"child_task_id"`
-	ParentTaskID       ID            `json:"parent_task_id"`
-	ParentTaskRevision int64         `json:"parent_task_revision"`
-	ParentSubmissionID ID            `json:"parent_submission_id"`
-	ParentReviewID     ID            `json:"parent_review_id"`
-	ParentMandateID    ID            `json:"parent_mandate_id"`
-	ChildMandateID     ID            `json:"child_mandate_id"`
-	PolicyRevision     int64         `json:"policy_revision"`
-	ArtifactVersions   []ArtifactRef `json:"artifact_versions"`
-	CreatedAt          time.Time     `json:"created_at"`
-}
-
 type TaskDetails struct {
 	Task
 	Mandate    *Mandate           `json:"mandate,omitempty"`
 	Assignment *Assignment        `json:"assignment,omitempty"`
 	Pins       []Dependency       `json:"pins"`
-	Lineage    []TaskLineage      `json:"lineage"`
 	Impacts    []ConstraintImpact `json:"impacts"`
 }
 
@@ -239,7 +221,6 @@ type TaskTextSources struct {
 }
 
 type TaskTextOrigin struct {
-	MandateID     ID
 	AuthorityKind AuthorityKind
 	MessageID     ID
 	ApprovedDraft bool
@@ -341,7 +322,6 @@ type ReviewInput struct {
 	SubmissionID ID            `json:"submission_id"`
 	Outcome      ReviewOutcome `json:"outcome"`
 	Reason       string        `json:"reason,omitempty"`
-	Repair       bool          `json:"repair,omitempty"`
 }
 
 type Review struct {
@@ -350,7 +330,6 @@ type Review struct {
 	TaskID       ID        `json:"task_id"`
 	TaskRevision int64     `json:"task_revision"`
 	ReviewedBy   ID        `json:"reviewed_by"`
-	RepairTaskID ID        `json:"repair_task_id,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
 }
 
@@ -468,7 +447,6 @@ type ExperienceConfirmation struct {
 type DecisionReviewReceipt struct {
 	Outcome ReviewOutcome `json:"outcome"`
 	Reason  string        `json:"reason,omitempty"`
-	Repair  bool          `json:"repair,omitempty"`
 }
 
 type SubmissionReceipt struct {

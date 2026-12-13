@@ -386,14 +386,12 @@ func TestRejectDownstreamAfterUpstreamRejection(t *testing.T) {
 				Reason: "原交付不符合范围"}, "reject upstream", 201, nil)
 			sliceRequest(t, h, "POST", path+"/reviews", domain.ReviewInput{SubmissionID: stale.ID,
 				Outcome: domain.ReviewAccepted}, "reject stale acceptance", 412, nil)
-			reject := domain.ReviewInput{SubmissionID: stale.ID, Outcome: domain.ReviewRejected, Reason: "上游已拒收", Repair: true}
-			sliceRequest(t, h, "POST", path+"/reviews", reject, "reject stale repair authority", 412, nil)
+			reject := domain.ReviewInput{SubmissionID: stale.ID, Outcome: domain.ReviewRejected, Reason: "上游已拒收"}
 			var detail domain.TaskDetails
 			sliceRequest(t, h, "GET", path, nil, "", 200, &detail)
-			if detail.Status != domain.TaskSubmitted || detail.CurrentSubmissionID != stale.ID || len(detail.Lineage) != 0 {
-				t.Fatalf("failed acceptance or repair changed downstream: %+v", detail)
+			if detail.Status != domain.TaskSubmitted || detail.CurrentSubmissionID != stale.ID {
+				t.Fatalf("failed acceptance changed downstream: %+v", detail)
 			}
-			reject.Repair = false
 			if condition == domain.DependencySubmitted {
 				sliceRequest(t, h, "POST", path+"/reviews", reject, "reject downstream", 201, nil)
 			} else {
@@ -420,7 +418,7 @@ func TestRejectDownstreamAfterUpstreamRejection(t *testing.T) {
 			sliceRequest(t, h, "GET", path+"/reviews", nil, "", 200, &reviews)
 			if len(reviews.Items) != 2 || reviews.Items[0].SubmissionID != rerun.ID || reviews.Items[0].Outcome != domain.ReviewAccepted ||
 				reviews.Items[1].SubmissionID != stale.ID || reviews.Items[1].Outcome != domain.ReviewRejected ||
-				reviews.Items[1].Reason != reject.Reason || reviews.Items[1].RepairTaskID != "" {
+				reviews.Items[1].Reason != reject.Reason {
 				t.Fatalf("unexpected downstream review history: %+v", reviews.Items)
 			}
 			sliceRequest(t, h, "GET", acceptedPath, nil, "", 200, &detail)
@@ -539,42 +537,6 @@ func TestDependencyWithoutPinRequiresHumanChoiceForMultipleArtifacts(t *testing.
 		t.Fatal("human choice was not recorded")
 	}
 	sliceRequest(t, h, "POST", path+"/attempts", domain.AttemptInput{}, "after-choice", 201, nil)
-}
-
-func TestDependencyRebindPreservesRepairVersionAcrossArtifacts(t *testing.T) {
-	f := newFixture(t)
-	h := sliceRoutes(t, f)
-	upstream := sliceTask(t, h, f, "上游", nil)
-	original := slicePublish(t, h, f, upstream, "拒收的成果", domain.ArtifactVersion{})
-	sub := sliceSubmit(t, h, f, upstream, original)
-	pin := slicePin(sub, original)
-	dep := sliceDependency(domain.Scope{}, upstream, &pin)
-	dep["ready_when"] = "accepted"
-	downstream := sliceTask(t, h, f, "下游", dep)
-	tasks := channelAPI(f.scope) + "/tasks/"
-	var rejected domain.Review
-	sliceRequest(t, h, "POST", tasks+string(upstream.ID)+"/reviews", domain.ReviewInput{SubmissionID: sub.ID,
-		Outcome: domain.ReviewRejected, Reason: "请修正并单独提交", Repair: true}, "reject with repair", 201, &rejected)
-	var repair domain.Task
-	path := tasks + string(rejected.RepairTaskID)
-	sliceRequest(t, h, "GET", path, nil, "", 200, &repair)
-	replacement := slicePublish(t, h, f, repair, "修复任务的新成果", domain.ArtifactVersion{})
-	var attempt domain.Attempt
-	sliceRequest(t, h, "POST", path+"/attempts", domain.AttemptInput{}, "attempt repair", 201, &attempt)
-	var submitted domain.Submission
-	ref := domain.ArtifactRef{ArtifactID: replacement.ArtifactID, VersionID: replacement.ID}
-	sliceRequest(t, h, "POST", path+"/submissions", domain.SubmissionInput{AttemptID: attempt.ID, Summary: "修复交付",
-		Artifacts: []domain.ArtifactRef{ref}}, "submit repair", 201, &submitted)
-	newPin := slicePin(submitted, replacement)
-	rebindPath := tasks + string(downstream.ID) + "/dependencies/" + string(upstream.ID) + "/rebind"
-	sliceRequest(t, h, "POST", rebindPath, newPin, "repair not accepted", 409, nil)
-	sliceRequest(t, h, "POST", path+"/reviews", domain.ReviewInput{SubmissionID: submitted.ID, Outcome: domain.ReviewAccepted}, "accept repair", 201, nil)
-	var rebound domain.Dependency
-	sliceRequest(t, h, "POST", rebindPath, newPin, "rebind after acceptance", 200, &rebound)
-	if rebound.Pin == nil || *rebound.Pin != newPin || rebound.DependencyTaskID != repair.ID ||
-		rebound.ReboundFromVersionID != original.ID {
-		t.Fatal("human rebind lost the original version or repaired submission")
-	}
 }
 
 func TestCrossScopeDependencyAPI(t *testing.T) {
