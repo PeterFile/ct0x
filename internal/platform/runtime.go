@@ -105,7 +105,7 @@ func (s *Service) Start(ctx context.Context) error {
 	}
 	for _, t := range recovery {
 		s.events.PublishLiveActivity(t.Scope, t.ID, t.MemberID, domain.ProviderActivity{State: domain.RunStarting})
-		s.events.FinishLiveActivity(t.ID, t.State, t.Reason)
+		s.events.FinishLiveActivity(t.ID, t.State, liveRunReason(t, "", ""))
 	}
 	ctx, s.cancel = context.WithCancel(ctx)
 	s.runtime = ctx
@@ -818,7 +818,7 @@ func liveRunReason(turn domain.Turn, wakeupReason, token string) string {
 	var fallback string
 	switch turn.State {
 	case domain.RunUnknown:
-		fallback = "执行结果待核对，请查看运行日志。"
+		return "请核对原运行。在确认前，执行锁会保留。"
 	case domain.RunNotStarted:
 		fallback = "提供方未能启动，请查看运行日志。"
 	case domain.RunFailed:
