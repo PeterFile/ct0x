@@ -60,8 +60,8 @@ func TestTaskOwnerCanStartBoundedDiscussionWithoutSharingGrant(t *testing.T) {
 	if _, err := post(run.MCPToken, "invalid-recipient", "这条越界邀请不应保存", foreign.ID); !errors.Is(err, domain.Forbidden) {
 		t.Fatalf("cross-channel recipient: %v", err)
 	}
-	read := func(token string) (domain.ToolReadArtifactResult, error) {
-		return policyMCP[domain.ToolReadArtifactResult](t, api, token, domain.ToolReadArtifact, domain.ToolReadArtifactInput{
+	read := func(token string) (domain.ToolReadWorkspaceFileResult, error) {
+		return policyMCP[domain.ToolReadWorkspaceFileResult](t, api, token, domain.ToolReadWorkspaceFile, domain.ToolReadWorkspaceFileInput{
 			ReadGrantID: grant.ID, Path: file,
 		})
 	}

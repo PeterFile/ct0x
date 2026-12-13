@@ -140,13 +140,14 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const channelDecisions = useMemo(() => channelItems.filter(item => !waiting.has(item.id)), [channelItems, waiting]);
   const decisionsByMessage = useMemo(() => {
     const byMessage = new Map<string, Decision>();
-    for (const decision of channelDecisions) {
+    for (const decision of channelItems) {
+      if (waiting.has(decision.id) && decision.kind !== "authorization") continue;
       if (!byMessage.has(decision.source_message_id)) {
         byMessage.set(decision.source_message_id, decision);
       }
     }
     return byMessage;
-  }, [channelDecisions]);
+  }, [channelItems, waiting]);
   const reminder = useDecisionReminders(unresolved, waiting, !!inbox, contextPanel === "decisions" ? path : undefined);
   const queued = writes.length;
 
@@ -359,6 +360,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     members={page ? emptyMembers : members.data ?? emptyMembers}
     focusedTask={operations === "tasks" ? focusedTask : undefined}
     focusedRun={operations === "runs" ? focusedRun : undefined}
+    taskAuthorizations={operations === "tasks" && !decisions.error && !scopeArchived ? channelItems.filter(item => item.kind === "authorization" && item.question.action === "authorize_work") : undefined}
     messageRevision={operations === "tasks" ? revision("message", scope) : undefined}
     onOpenArtifacts={operations === "tasks" ? () => setPanel("artifacts") : undefined}
     taskDrafts={taskDrafts} loadingMembers={!members.data && !members.error}
@@ -468,7 +470,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         uploads={chatUploads.uploads.filter(entry => entry.path === path)} onUpload={files => chatUploads.add(path, files)}
         onRetryUpload={entry => void chatUploads.retry(entry)} onRemoveUpload={chatUploads.remove}
         activity={activity} activityFresh={activityFresh} administratorId={channel?.default_chat_member_id}
-        decisionsByMessage={decisions.data && !decisions.error ? decisionsByMessage : undefined} onDecision={openQuestion} onSent={sendResult} /> :
+        decisionsByMessage={decisions.data && !decisions.error ? decisionsByMessage : undefined} onAnswer={refreshDecisions} onDecision={openQuestion} onSent={sendResult} /> :
         <div className="channel-empty">
           <Icon name={project ? "hash" : "folder"} size={38} />
           <h2>{project?.name ?? workspace.data?.name ?? "协作工作台"}</h2>

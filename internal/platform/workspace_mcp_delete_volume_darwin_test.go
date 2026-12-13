@@ -138,8 +138,8 @@ func TestMacOSVolumeMCPDeleteReceiptLossReconcilesAcrossReadOnlyRemount(t *testi
 			return domain.ExecutionReceipt{}, err
 		}
 		res.turnID = id.TurnID
-		chunk, err := policyMCP[domain.ToolReadArtifactResult](t, api, req.MCPToken, domain.ToolReadArtifact,
-			domain.ToolReadArtifactInput{ReadGrantID: grant.ID, Path: "victim.txt"})
+		chunk, err := policyMCP[domain.ToolReadWorkspaceFileResult](t, api, req.MCPToken, domain.ToolReadWorkspaceFile,
+			domain.ToolReadWorkspaceFileInput{ReadGrantID: grant.ID, Path: "victim.txt"})
 		if err != nil {
 			stopWorker()
 			res.err = err
