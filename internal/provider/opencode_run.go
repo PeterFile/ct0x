@@ -14,7 +14,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"agentworkspace/internal/domain"
 )
@@ -475,13 +474,13 @@ func (p *Provider) executeOpenCode(ctx context.Context, selection domain.Provide
 }
 
 type openCodeEventAccumulator struct {
-	sessionID     string
-	hasClaim      func(string) bool
-	accept        func(string) error
-	activity      *activitySink
-	accepted      bool
-	text          strings.Builder
-	usage         *domain.Usage
+	sessionID string
+	hasClaim  func(string) bool
+	accept    func(string) error
+	activity  *activitySink
+	accepted  bool
+	text      strings.Builder
+	openCodeUsage
 	contextWindow *domain.ContextWindowObservation
 	generation    string
 	defaultModel  string
@@ -522,11 +521,15 @@ func (a *openCodeEventAccumulator) apply(raw json.RawMessage) error {
 	if json.Unmarshal(raw, &frame) != nil || frame.Type == "" {
 		return protocolError
 	}
+	if a.sessionID != "" && frame.SessionID != "" && frame.SessionID != a.sessionID {
+		return nil
+	}
 	if frame.SessionID != "" && nativeID.MatchString(frame.SessionID) && (a.hasClaim == nil || !a.hasClaim(frame.SessionID)) {
 		a.sessionID = frame.SessionID
 	}
 	switch frame.Type {
 	case "step_start":
+		delete(a.seen, "")
 		return a.acceptSession(a.sessionID)
 	case "text":
 		var part struct {
@@ -564,64 +567,7 @@ func (a *openCodeEventAccumulator) apply(raw json.RawMessage) error {
 		kind, state, details := a.describeTool(part.CallID, part.Tool, part.State.Status, part.State.Input)
 		return a.activity.tool(part.CallID, kind, state, details)
 	case "step_finish":
-		var part struct {
-			Reason        string `json:"reason"`
-			Model         string `json:"model"`
-			ContextWindow int64  `json:"contextWindow"`
-			Tokens        *struct {
-				Input     int64 `json:"input"`
-				Output    int64 `json:"output"`
-				Reasoning int64 `json:"reasoning"`
-				Cache     struct {
-					Read  int64 `json:"read"`
-					Write int64 `json:"write"`
-				} `json:"cache"`
-			} `json:"tokens"`
-		}
-		if len(frame.Part) == 0 || json.Unmarshal(frame.Part, &part) != nil {
-			return protocolError
-		}
-		if part.Reason == "stop" || part.Reason == "end_turn" || part.Reason == "" {
-			a.finishedStop = true
-		}
-		var latestTokens int64
-		if part.Tokens != nil {
-			inTokens := part.Tokens.Input + part.Tokens.Cache.Read + part.Tokens.Cache.Write
-			outTokens := part.Tokens.Output + part.Tokens.Reasoning
-			latestTokens = inTokens
-			if a.usage == nil {
-				a.usage = &domain.Usage{}
-			}
-			a.usage.InputTokens += inTokens
-			a.usage.CacheReadTokens += part.Tokens.Cache.Read
-			a.usage.OutputTokens += outTokens
-		}
-		modelName := strings.TrimSpace(part.Model)
-		if modelName == "" {
-			modelName = a.defaultModel
-		}
-		win := part.ContextWindow
-		if win <= 0 && modelName != "" && a.contextLimits != nil {
-			win = a.contextLimits[modelName]
-		}
-		if a.generation != "" && win > 0 && a.sessionID != "" && modelName != "" &&
-			(a.hasClaim == nil || !a.hasClaim(modelName)) && (part.Tokens != nil || part.ContextWindow > 0) {
-			var latest *int64
-			if part.Tokens != nil && latestTokens > 0 {
-				v := latestTokens
-				latest = &v
-			}
-			a.contextWindow = &domain.ContextWindowObservation{
-				NativeSessionID: a.sessionID,
-				Generation:      a.generation,
-				Model:           modelName,
-				Basis:           domain.ContextWindowSampled,
-				WindowTokens:    win,
-				LatestTokens:    latest,
-				ObservedAt:      time.Now().UTC(),
-			}
-		}
-		return nil
+		return a.finishStep(frame)
 	case "error":
 		var msg struct {
 			Data struct {
