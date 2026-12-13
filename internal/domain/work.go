@@ -227,6 +227,7 @@ type TaskDetails struct {
 const TaskTextSourcesEvent = "task_text_sources"
 
 type TaskTextSources struct {
+	PriorRequestID         ID     `json:"prior_request_id,omitempty"`
 	ObjectiveMessageID     ID     `json:"objective_message_id,omitempty"`
 	ObjectiveRevision      int64  `json:"objective_revision,omitempty"`
 	GoalSummary            string `json:"goal_summary,omitempty"`

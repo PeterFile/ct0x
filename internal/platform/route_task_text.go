@@ -55,6 +55,11 @@ func checkApprovedTaskText(r domain.Reader, request domain.Message, input domain
 	if !ok || proposal.GoalSummary != sources.GoalSummary {
 		return taskTextStale
 	}
+	if sources.PriorRequestID != "" {
+		if _, err := priorRequest(r, request, sources.PriorRequestID); err != nil {
+			return err
+		}
+	}
 	if sources.ObjectiveMessageID != "" {
 		_, revision, err := currentTaskTextSource(r, request, sources.ObjectiveMessageID)
 		if err != nil {
