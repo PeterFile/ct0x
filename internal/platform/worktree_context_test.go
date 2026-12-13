@@ -184,7 +184,7 @@ func TestProviderUsesCurrentWorktreeGrantAcrossAttempts(t *testing.T) {
 		t.Fatalf("worktree path and effective write grant missing from provider input (native session %q, after_sequence %d): %s",
 			tree.request.NativeSessionID, treePrompt.AfterSequence, tree.request.Prompt)
 	}
-	for _, expected := range []string{"完成后直接调用 submit_result", "工作树变更会随提交进入验收", "已有原生修改无需重复调用 publish_artifact", "read_workspace_file", "write_workspace_file"} {
+	for _, expected := range []string{"用户可查看差异并手动合回", "read_workspace_file", "write_workspace_file"} {
 		if !strings.Contains(treePrompt.Worktree.Instruction, expected) {
 			t.Errorf("worktree prompt does not explain %q: %s", expected, treePrompt.Worktree.Instruction)
 		}
@@ -216,7 +216,7 @@ func TestProviderUsesCurrentWorktreeGrantAcrossAttempts(t *testing.T) {
 		t.Fatalf("accepted an out-of-date worktree submission: %v", err)
 	}
 	preview, err := f.s.WorktreeReview(f.ctx, project.ID, current.Attempt.ID, domain.WorktreeReviewQuery{})
-	if err != nil || preview.ApplyAllowed || !strings.Contains(preview.ApplyReason, "验收") {
+	if err != nil || preview.ApplyAllowed || !strings.Contains(preview.ApplyReason, "终态不一致") {
 		t.Fatalf("changes after submission were eligible for merge: %+v %v", preview, err)
 	}
 	_, err = f.s.ApplyWorktree(f.ctx, project.ID, current.Attempt.ID, domain.WorktreeApplyInput{Revision: preview.Revision}, key("apply changed version"))

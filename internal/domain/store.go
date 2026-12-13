@@ -291,6 +291,7 @@ type Reader interface {
 	WorktreeVolumeSubmission(Scope, ID) (WorktreeVolumeSubmission, error)
 	NativeWorkerRecord(Scope, ID) (NativeWorkerRecord, error)
 	TurnAttempt(ID) (Attempt, error)
+	TaskWorkPending(Attempt) (bool, error)
 	WorkInputs(Scope, ID, PageQuery) (Page[TaskWorkInput], error)
 	Submissions(Scope, ID, PageQuery) (Page[Submission], error)
 	Submission(Scope, ID) (Submission, error)
