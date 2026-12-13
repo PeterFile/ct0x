@@ -534,6 +534,7 @@ export interface Decision extends Scope {
   question: DecisionQuestion;
   unavailable_option_indices?: number[];
   answer_id?: ID;
+  answer_progress?: "saved" | "received" | "resumed";
   answer_text?: string;
   answer_option_index?: number;
   answer_review?: Omit<ReviewInput, "submission_id">;
