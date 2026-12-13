@@ -174,6 +174,7 @@ type Service interface {
 	GrantArtifactRead(context.Context, Scope, ArtifactReadGrantInput, Mutation) (ArtifactReadGrant, error)
 	RevokeArtifactRead(context.Context, Scope, ID, Mutation) (ArtifactReadGrant, error)
 	Sessions(context.Context, Scope, PageQuery) (Page[Session], error)
+	SessionContext(context.Context, Scope, ID, PageQuery) (SessionContext, error)
 	CompactSession(context.Context, Scope, ID, Mutation) (Session, error)
 	RecoverCompaction(context.Context, Scope, ID, Mutation) (Session, error)
 	Tasks(context.Context, Scope, PageQuery) (Page[Task], error)

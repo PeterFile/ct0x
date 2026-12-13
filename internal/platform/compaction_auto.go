@@ -2,6 +2,7 @@ package platform
 
 import (
 	"errors"
+	"strings"
 
 	"agentworkspace/internal/contextpack"
 	"agentworkspace/internal/domain"
@@ -9,8 +10,21 @@ import (
 
 func (s *Service) automaticCompaction(tx domain.Transaction, events *[]domain.Event, job run, turn domain.Turn,
 	receipt domain.ExecutionReceipt, plan preparedRun) (*sessionCompaction, error) {
-	if s.runtime == nil || s.runtime.Err() != nil || turn.State != domain.RunSucceeded ||
-		turn.AcceptedAt == nil || turn.CancelRequestedAt != nil || usesTaskLocalContext(job.wakeup.Reason) ||
+	if turn.State != domain.RunSucceeded || turn.AcceptedAt == nil || turn.CancelRequestedAt != nil || usesTaskLocalContext(job.wakeup.Reason) {
+		return nil, nil
+	}
+	if job.session.CompactionState == domain.CompactionCompleted &&
+		strings.HasPrefix(job.session.ContextRevision, "compacted:") && receipt.NativeSessionID == job.session.NativeSessionID {
+		if sample := sessionWindow(receipt.ContextWindow, job.session.NativeSessionID, plan.request.ContextGeneration); sample != nil {
+			err := tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: turn.Scope, ActorID: domain.Platform,
+				Type: "session_compaction_observed", EntityType: "session", EntityID: job.session.ID,
+				Payload: auditPayload(compactionAudit{RequestID: compactionRequestID(job.session), FirstAfter: sample}), CreatedAt: now()})
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	if s.runtime == nil || s.runtime.Err() != nil ||
 		contextpack.EvaluateCompaction(receipt.ContextWindow, receipt.NativeSessionID, plan.request.ContextGeneration, nil).State != contextpack.CompactionPressureDue {
 		return nil, nil
 	}
@@ -39,7 +53,7 @@ func (s *Service) automaticCompaction(tx domain.Transaction, events *[]domain.Ev
 		}
 		return nil, err
 	}
-	if err := requestCompaction(tx, events, &current); err != nil {
+	if err := requestCompaction(tx, events, &current, domain.CompactionAutomatic); err != nil {
 		return nil, err
 	}
 	return &sessionCompaction{session: current}, nil
