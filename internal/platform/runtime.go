@@ -43,7 +43,6 @@ func (s *Service) Start(ctx context.Context) error {
 		return err
 	}
 	var recovery []domain.Turn
-	var unlaunchedDarwin []domain.DarwinVerificationRecord
 	if err := s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		if err := tx.WithdrawNativeQuestions(now()); err != nil {
 			return err
@@ -69,21 +68,22 @@ func (s *Service) Start(ctx context.Context) error {
 			if volumeErr != nil {
 				return volumeErr
 			}
-			darwin, darwinErr := tx.DarwinVerificationRecord(t.Scope, t.ID)
-			if darwinErr != nil && !errors.Is(darwinErr, domain.NotFound) {
-				return darwinErr
+			retired, err := tx.HasRetiredExecution(t.Scope, t.ID)
+			if err != nil {
+				return err
 			}
 			_, nodeErr := s.projectExecutionNode(tx, t.ProjectID)
-			if nodeErr == nil && stoppedBeforeLaunch(t) && errors.Is(nativeErr, domain.NotFound) && volume == nil && (darwinErr != nil || darwin.Lease == nil) {
-				if darwinErr == nil {
-					unlaunchedDarwin = append(unlaunchedDarwin, darwin)
-				}
+			if !retired && nodeErr == nil && stoppedBeforeLaunch(t) && errors.Is(nativeErr, domain.NotFound) && volume == nil {
 				if err := requeueUnstartedTurn(tx, events, t); err != nil {
 					return err
 				}
 				continue
 			}
 			t.State, t.Reason, t.UpdatedAt = domain.RunUnknown, "服务重启，等待执行对账", now()
+			if retired {
+				t.Receipt = nil
+				t.Reason = retiredExecutionReason
+			}
 			if err := tx.UpdateTurn(t, t.ClaimToken); err != nil {
 				return err
 			}
@@ -102,9 +102,6 @@ func (s *Service) Start(ctx context.Context) error {
 		return tx.MarkInterruptedCompactions(now(), "服务重启时未收到压缩终态，可建立替代会话")
 	}); err != nil {
 		return err
-	}
-	for _, record := range unlaunchedDarwin {
-		s.cleanupDarwinVerification(ctx, record)
 	}
 	for _, t := range recovery {
 		s.events.PublishLiveActivity(t.Scope, t.ID, t.MemberID, domain.ProviderActivity{State: domain.RunStarting})
@@ -279,6 +276,18 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		}
 		if w.State != domain.WakeupPending || w.NotBefore != nil && w.NotBefore.After(now()) {
 			return domain.Conflict
+		}
+		if strings.HasPrefix(w.Reason, "verification:") {
+			return suppressWake(tx, w)
+		}
+		if w.RetryOfTurnID != "" {
+			retired, err := tx.HasRetiredExecution(w.Scope, w.RetryOfTurnID)
+			if err != nil {
+				return err
+			}
+			if retired {
+				return suppressWake(tx, w)
+			}
 		}
 		if err := requireActiveScope(tx, w.Scope); err != nil {
 			return err
@@ -731,7 +740,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 		}
 		receipt, err = job.node.Transport.Run(ctx, plan.request, func(e domain.ProviderEvent) error {
 			if e.Activity != nil && e.Process == nil && e.AcceptedAt == nil && e.NativeWorker == nil &&
-				e.WorktreeVolumeLease == nil && e.VerificationCommand == nil && e.DarwinVerification == nil {
+				e.WorktreeVolumeLease == nil {
 				s.publishProviderActivity(job, e)
 				return nil
 			}
@@ -1014,9 +1023,6 @@ func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.Pro
 		}
 		if err := acceptVolumeProviderEvent(tx, job, t, plan.request, e); err != nil {
 			return err
-		}
-		if e.DarwinVerification != nil || e.VerificationCommand != nil {
-			return domain.PreconditionFailed
 		}
 		if e.NativeWorker != nil {
 			if plan.request.WorktreeVolume != nil {
