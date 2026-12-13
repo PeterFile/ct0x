@@ -223,6 +223,7 @@ type Reader interface {
 	WorkInputDirectoryLimit(Scope, ID) (WorkDirectoryLimit, error)
 	History(Scope, HistoryQuery) (Page[Message], error)
 	TaskHistory(Scope, ID, HistoryQuery) (Page[Message], error)
+	TaskForWorkMessage(Scope, ID) (ID, error)
 	RecentChatResponders(Scope, int) ([]ID, error)
 	PreparationNotices(Scope, []ID) ([]PreparationNotice, error)
 	Delivery(Scope, ID) (Delivery, error)

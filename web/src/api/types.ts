@@ -570,7 +570,6 @@ export interface Decision extends Scope {
   answer_option_index?: number;
   answer_review?: Omit<ReviewInput, "submission_id">;
   answer_message_id?: ID;
-  expires_at?: Timestamp;
   created_at: Timestamp;
   expires_at?: Timestamp;
   answered_at?: Timestamp;
