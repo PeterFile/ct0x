@@ -119,20 +119,24 @@ func (diff WorktreeDiff) Files(start int) ([]domain.WorktreeDiffFile, int, error
 			}
 			return
 		}
-		changeType := "modify"
-		switch change.code {
-		case 'A':
-			changeType = "add"
-		case 'D':
-			changeType = "delete"
-		case 'R':
-			changeType = "rename"
-		case 'C':
-			changeType = "copy"
-		}
-		files = append(files, domain.WorktreeDiffFile{Key: change.key(), Path: change.path, OldPath: change.oldPath, Type: changeType})
+		files = append(files, change.file())
 	})
 	return files, next, err
+}
+
+func (change worktreeChange) file() domain.WorktreeDiffFile {
+	changeType := "modify"
+	switch change.code {
+	case 'A':
+		changeType = "add"
+	case 'D':
+		changeType = "delete"
+	case 'R':
+		changeType = "rename"
+	case 'C':
+		changeType = "copy"
+	}
+	return domain.WorktreeDiffFile{Key: change.key(), Path: change.path, OldPath: change.oldPath, Type: changeType}
 }
 
 func (change worktreeChange) key() string {
@@ -158,7 +162,7 @@ func (diff WorktreeDiff) File(key string, offset int64, expected string) (domain
 	}
 	window := patchWindow{start: offset}
 	sum := sha256.New()
-	if err := runWorktreeGit(diff.patchCommand(false, paths...), io.MultiWriter(&window, sum)); err != nil {
+	if err := runWorktreeGit(diff.patchCommand(nil, paths...), io.MultiWriter(&window, sum)); err != nil {
 		return domain.WorktreeDiffPage{}, err
 	}
 	digest := fmt.Sprintf("%x", sum.Sum(nil))
@@ -186,15 +190,13 @@ func (diff WorktreeDiff) File(key string, offset int64, expected string) (domain
 }
 
 func (diff WorktreeDiff) WritePatch(out io.Writer) error {
-	return runWorktreeGit(diff.patchCommand(true), out)
+	return runWorktreeGit(diff.patchCommand([]string{"--binary"}), out)
 }
 
-func (diff WorktreeDiff) patchCommand(binary bool, paths ...string) *exec.Cmd {
+func (diff WorktreeDiff) patchCommand(options []string, paths ...string) *exec.Cmd {
 	args := []string{"diff", "-O/dev/null", "--find-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--word-diff=none",
 		"--src-prefix=a/", "--dst-prefix=b/", "--ignore-submodules=none"}
-	if binary {
-		args = append(args, "--binary")
-	}
+	args = append(args, options...)
 	args = append(args, diff.base, diff.tree, "--")
 	return diff.command(append(args, paths...)...)
 }

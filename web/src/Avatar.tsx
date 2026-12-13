@@ -81,14 +81,34 @@ function useIdentity(id: string): Identity {
   return useMemo(() => identities.get(id) ?? readAppearance(id), [identities, id]);
 }
 
-export function Portrait({ appearance: { shape, tint }, size }: { appearance: Appearance; size: number }) {
-  return <svg width={size} height={size} viewBox="0 0 40 40" aria-hidden="true" className="avatar-art" fill={tint.color}>
+const faces = {
+  idle: ["M15 19v4m10-4v4", "M18 26q2 2 4 0"],
+  thinking: ["M16 17v4m10-4v4", "M19 25h4"],
+  working: ["M13 19l4 2m10-2-4 2", "M18 26h4"],
+  responding: ["M15 19v3m10-3v3", "M18 25q2 5 4 0Z"],
+  waiting: ["M13 22h4m6 0h4", "M18 26h4"],
+  question: ["M15 17v5m10-5v5", "M18 26a2 2 0 1 1 4 0 2 2 0 1 1-4 0", "M31 9v4m0 3v.2", "#fee292"],
+  blocked: ["M13 22l4-3m10 3-4-3", "M17 27q3-3 6 0", "M27 12h8", "#ff9c96"],
+  completed: ["M13 21q2-5 4 0m6 0q2-5 4 0", "M16 25q4 5 8 0", "M27 12l3 3 5-6", "#79e6ac"],
+  unknown: ["M15 21h.1m10 0h.1", "M18 26h4", "M28 10q3-4 6 0 0 2-3 3m0 3v.2", "#d2d8e3"],
+} as const;
+export type AvatarMood = keyof typeof faces;
+
+export function Portrait({ appearance: { shape, tint }, size, mood }: { appearance: Appearance; size: number; mood?: AvatarMood }) {
+  const [eyes, mouth, mark, color] = faces[mood ?? "idle"];
+  return <svg width={size} height={size} viewBox="0 0 40 40" aria-hidden="true" className="avatar-art" data-mood={mood} fill={tint.color}>
     <circle cx="20" cy="20" r="20" opacity=".14" />
-    <path d={shape.body} />
-    <g fill="none" stroke="#182034" strokeLinecap="round">
-      <path d="M15 19v4m10-4v4" strokeWidth="4" />
-      <path d="M18 26q2 2 4 0" strokeWidth="1.8" />
+    <g className="avatar-figure">
+      <path d={shape.body} />
+      <g fill="none" stroke="#182034" strokeLinecap="round">
+        <path className="avatar-eyes" d={eyes} strokeWidth="3.6" />
+        <path className="avatar-mouth" d={mouth} strokeWidth="1.9" />
+      </g>
     </g>
+    {mark && <g className="avatar-mark">
+      <circle cx="31" cy="12" r="8" fill="#242535" />
+      <path strokeLinecap="round" fill="none" strokeWidth="2.5" stroke={color} d={mark} />
+    </g>}
   </svg>;
 }
 
@@ -99,9 +119,9 @@ export function MemberName({ id, children, distinguish }: { id?: string; childre
   </strong>;
 }
 
-export function Avatar({ id, size = 40, kind = "member" }: { id: string; size?: number; kind?: "member" | "user" | "system" }) {
+export function Avatar({ id, size = 40, kind = "member", mood }: { id: string; size?: number; kind?: "member" | "user" | "system"; mood?: AvatarMood }) {
   const identity = useIdentity(id);
-  if (kind === "member") return <Portrait appearance={identity} size={size} />;
+  if (kind === "member") return <Portrait appearance={identity} size={size} mood={mood} />;
   const color = kind === "user" ? "#6571ef" : "#596379";
   return <svg width={size} height={size} viewBox="0 0 40 40" aria-hidden="true" className="avatar-art">
     <circle cx="20" cy="20" r="20" fill={color} />

@@ -50,8 +50,8 @@ func TestWorkspaceMCPRenameReconcilesBothEndpointsAndOriginalInode(t *testing.T)
 	}
 	readRevision := func(name string) string {
 		t.Helper()
-		chunk, err := policyMCP[domain.ToolReadArtifactResult](t, api, token, domain.ToolReadArtifact,
-			domain.ToolReadArtifactInput{ReadGrantID: grant.ID, Path: name})
+		chunk, err := policyMCP[domain.ToolReadWorkspaceFileResult](t, api, token, domain.ToolReadWorkspaceFile,
+			domain.ToolReadWorkspaceFileInput{ReadGrantID: grant.ID, Path: name})
 		if err != nil || chunk.Revision == "" {
 			t.Fatalf("could not read revision of %s: %v", name, err)
 		}
@@ -190,8 +190,8 @@ func TestWorkspaceMCPDeleteHappyPathAndGitWorktreeIsolation(t *testing.T) {
 	api := libraryAPI(t, f)
 	token := run.request.MCPToken
 
-	chunk, err := policyMCP[domain.ToolReadArtifactResult](t, api, token, domain.ToolReadArtifact,
-		domain.ToolReadArtifactInput{ReadGrantID: grant.ID, Path: target})
+	chunk, err := policyMCP[domain.ToolReadWorkspaceFileResult](t, api, token, domain.ToolReadWorkspaceFile,
+		domain.ToolReadWorkspaceFileInput{ReadGrantID: grant.ID, Path: target})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,8 +248,8 @@ func TestWorkspaceMCPDeleteReceiptLossReconcilesOriginalInodeAndCleansQuarantine
 	if err := os.WriteFile(filepath.Join(root, target), original, 0640); err != nil {
 		t.Fatal(err)
 	}
-	chunk, err := policyMCP[domain.ToolReadArtifactResult](t, api, token, domain.ToolReadArtifact,
-		domain.ToolReadArtifactInput{ReadGrantID: grant.ID, Path: target})
+	chunk, err := policyMCP[domain.ToolReadWorkspaceFileResult](t, api, token, domain.ToolReadWorkspaceFile,
+		domain.ToolReadWorkspaceFileInput{ReadGrantID: grant.ID, Path: target})
 	if err != nil {
 		t.Fatal(err)
 	}

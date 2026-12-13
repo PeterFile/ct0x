@@ -144,8 +144,8 @@ func checkDirectoryRun(t *testing.T, f fixture, api *http.Server, task domain.ID
 	if err != nil || identity.TaskID != task {
 		t.Fatalf("unexpected execution identity: %+v, %v", identity, err)
 	}
-	read, err := policyMCP[domain.ToolReadArtifactResult](t, api, req.MCPToken, domain.ToolReadArtifact,
-		domain.ToolReadArtifactInput{ReadGrantID: grant.ID, Path: "sample.txt"})
+	read, err := policyMCP[domain.ToolReadWorkspaceFileResult](t, api, req.MCPToken, domain.ToolReadWorkspaceFile,
+		domain.ToolReadWorkspaceFileInput{ReadGrantID: grant.ID, Path: "sample.txt"})
 	t.Logf("operation=%s, MCP returned directory bytes=%t, error=%v", op, read.Text != nil, err)
 	if op == domain.TextWork {
 		if !errors.Is(err, domain.Forbidden) || read.Text != nil {
@@ -157,9 +157,9 @@ func checkDirectoryRun(t *testing.T, f fixture, api *http.Server, task domain.ID
 		t.Fatalf("authorized read did not return the fixture bytes: %v", err)
 	}
 	content := "本地写入样本"
-	_, err = policyMCP[domain.ArtifactVersion](t, api, req.MCPToken, domain.ToolPublishArtifact,
-		domain.ToolPublishInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "write-sample"},
-			PublishInput: domain.PublishInput{Name: "本地成果", Content: &content, WriteGrantID: grant.ID, WritePath: "changed.txt"}})
+	_, err = policyMCP[domain.ToolWriteWorkspaceFileResult](t, api, req.MCPToken, domain.ToolWriteWorkspaceFile,
+		domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "write-sample"},
+			Content: content, WriteGrantID: grant.ID, Path: "changed.txt"})
 	written, diskErr := os.ReadFile(filepath.Join(grant.Root, "changed.txt"))
 	t.Logf("operation=%s, MCP wrote directory bytes=%t, error=%v", op, diskErr == nil, err)
 	if op == domain.WorkspaceWrite {
@@ -513,8 +513,8 @@ func TestProjectWorkspaceRevocationStopsNativeWorkerAndRetainsClaim(t *testing.T
 		t.Fatal(err)
 	}
 	text := "not allowed"
-	_, err = f.s.CallMemberTool(f.ctx, id, domain.MemberCall{Name: domain.ToolPublishArtifact, PayloadSHA256: key("late").PayloadSHA256, Input: domain.ToolPublishInput{
-		ToolWrite: domain.ToolWrite{IdempotencyKey: "late"}, PublishInput: domain.PublishInput{Name: "迟到写入", WriteGrantID: grant.ID, WritePath: "late.txt", Content: &text}}})
+	_, err = f.s.CallMemberTool(f.ctx, id, domain.MemberCall{Name: domain.ToolWriteWorkspaceFile, PayloadSHA256: key("late").PayloadSHA256, Input: domain.ToolWriteWorkspaceFileInput{
+		ToolWrite: domain.ToolWrite{IdempotencyKey: "late"}, WriteGrantID: grant.ID, Path: "late.txt", Content: text}})
 	if err == nil {
 		t.Fatal("revoked session could still write")
 	}
@@ -791,13 +791,13 @@ func TestProjectWorkspaceAccessCannotBeReusedByChatOrTextTask(t *testing.T) {
 				t.Fatal("unrelated session inherited project workspace")
 			}
 			api := libraryAPI(t, f)
-			read, err := policyMCP[domain.ToolReadArtifactResult](t, api, run.request.MCPToken, domain.ToolReadArtifact, domain.ToolReadArtifactInput{ReadGrantID: grant.ID, Path: "sample.txt"})
+			read, err := policyMCP[domain.ToolReadWorkspaceFileResult](t, api, run.request.MCPToken, domain.ToolReadWorkspaceFile, domain.ToolReadWorkspaceFileInput{ReadGrantID: grant.ID, Path: "sample.txt"})
 			if !errors.Is(err, domain.Forbidden) || read.Text != nil {
 				t.Fatalf("read using another task's grant: %v", err)
 			}
 			body := "unrelated"
-			_, err = policyMCP[domain.ArtifactVersion](t, api, run.request.MCPToken, domain.ToolPublishArtifact, domain.ToolPublishInput{
-				ToolWrite: domain.ToolWrite{IdempotencyKey: "unrelated"}, PublishInput: domain.PublishInput{Name: "写入", WriteGrantID: grant.ID, WritePath: "unrelated.txt", Content: &body}})
+			_, err = policyMCP[domain.ToolWriteWorkspaceFileResult](t, api, run.request.MCPToken, domain.ToolWriteWorkspaceFile, domain.ToolWriteWorkspaceFileInput{
+				ToolWrite: domain.ToolWrite{IdempotencyKey: "unrelated"}, WriteGrantID: grant.ID, Path: "unrelated.txt", Content: body})
 			if !errors.Is(err, domain.Forbidden) {
 				t.Fatalf("write using another task's grant: %v", err)
 			}

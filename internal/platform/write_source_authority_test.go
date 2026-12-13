@@ -156,9 +156,9 @@ func TestQueuedWriteRevalidatesDirectoryGrant(t *testing.T) {
 				t.Fatal(err)
 			}
 			text := content
-			version, writeErr := policyMCP[domain.ArtifactVersion](t, api, request.MCPToken, domain.ToolPublishArtifact,
-				domain.ToolPublishInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "write-scoped-sentinel"},
-					PublishInput: domain.PublishInput{Name: "测试标记", Content: &text, WriteGrantID: grant.ID, WritePath: file}})
+			written, writeErr := policyMCP[domain.ToolWriteWorkspaceFileResult](t, api, request.MCPToken, domain.ToolWriteWorkspaceFile,
+				domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "write-scoped-sentinel"},
+					Content: text, WriteGrantID: grant.ID, Path: file})
 			run, runErr := f.s.AgentRun(f.ctx, identity.TurnID)
 			stored, diskErr := os.ReadFile(filePath)
 			hasGrant := strings.Contains(request.Prompt, string(domain.ReadWrite)+":"+string(grant.ID))
@@ -168,7 +168,7 @@ func TestQueuedWriteRevalidatesDirectoryGrant(t *testing.T) {
 				return
 			}
 			if err := errors.Join(writeErr, runErr, diskErr); err != nil || !hasGrant || len(claims) != 1 || claims[0].Key != grant.ResourceKey ||
-				len(run.Operations) != 1 || run.Operations[0].Outcome != domain.OperationDone || run.Operations[0].ID != version.SourceOperationID || string(stored) != content {
+				len(run.Operations) != 1 || run.Operations[0].Outcome != domain.OperationDone || run.Operations[0].ID != written.OperationID || string(stored) != content {
 				t.Fatalf("current scoped write returned grant %t, %d claims and %d operations, file %t: %v", hasGrant, len(claims), len(run.Operations), string(stored) == content, err)
 			}
 			t.Log("current scoped authority started the offline provider and produced one claimed, receipted directory write")

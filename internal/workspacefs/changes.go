@@ -1,0 +1,128 @@
+package workspacefs
+
+import (
+	"context"
+	"strconv"
+	"strings"
+
+	"agentworkspace/internal/domain"
+)
+
+func WorktreeSourceChanges(ctx context.Context, source, base string) (map[string]bool, error) {
+	current, err := ResolveWorktreeBase(ctx, source)
+	if err != nil {
+		return nil, err
+	}
+	if current != base {
+		return nil, ErrWorktreeReviewChanged
+	}
+	if err := checkWorktreeFilters(ctx, source); err != nil {
+		return nil, err
+	}
+	if err := checkWorktreeIndex(ctx, source); err != nil {
+		return nil, err
+	}
+	raw, err := git(ctx, source, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=all")
+	if err != nil {
+		return nil, err
+	}
+	changed := make(map[string]bool)
+	for raw != "" {
+		entry, rest, ok := strings.Cut(raw, "\x00")
+		if !ok || len(entry) < 4 || entry[2] != ' ' {
+			return nil, ErrWorktreeGitOutput
+		}
+		changed[entry[3:]] = true
+		raw = rest
+	}
+	return changed, nil
+}
+
+func (diff WorktreeDiff) Changes(existing map[string]bool) ([]domain.FileChange, bool, error) {
+	var entries []worktreeChange
+	var partial bool
+	err := diff.walkChanges(true, func(change worktreeChange) {
+		if len(entries) == 512 {
+			partial = true
+			return
+		}
+		entries = append(entries, change)
+	})
+	if err != nil || len(entries) == 0 {
+		return nil, false, err
+	}
+
+	out := gitOutput{limit: 4 << 20}
+	if err := runWorktreeGit(diff.patchCommand([]string{"--numstat", "-z", "--patch"}), &out); err != nil {
+		return nil, false, err
+	}
+	stats, body, ok := strings.Cut(out.buffer.String(), "\x00\x00")
+	if !ok && !out.truncated {
+		return nil, false, ErrWorktreeGitOutput
+	}
+
+	changes := make([]domain.FileChange, 0, len(entries))
+	for _, entry := range entries {
+		item := domain.FileChange{WorktreeDiffFile: entry.file()}
+		if existing != nil {
+			preexisting := existing[item.Path] || existing[item.OldPath]
+			item.Preexisting = &preexisting
+		}
+		stats, err = readFileStats(stats, &item)
+		if err != nil {
+			return nil, false, err
+		}
+		segments := 1
+		if entry.code == 'T' {
+			segments = 2
+		}
+		end := 0
+		for range segments {
+			if end == len(body) {
+				item.Partial = true
+				break
+			}
+			if next := strings.Index(body[end:], "\ndiff --git "); next >= 0 {
+				end += next + 1
+			} else {
+				end = len(body)
+				item.Partial = out.truncated
+			}
+		}
+		item.Patch = strings.ToValidUTF8(body[:end], "�")
+		body = body[end:]
+		changes = append(changes, item)
+	}
+	return changes, partial || out.truncated, nil
+}
+
+func readFileStats(stats string, item *domain.FileChange) (string, error) {
+	additions, rest, _ := strings.Cut(stats, "\t")
+	deletions, rest, _ := strings.Cut(rest, "\t")
+	path, rest, _ := strings.Cut(rest, "\x00")
+	if path == "" && item.OldPath != "" {
+		var oldPath string
+		oldPath, rest, _ = strings.Cut(rest, "\x00")
+		if oldPath != item.OldPath {
+			return "", ErrWorktreeGitOutput
+		}
+		path, rest, _ = strings.Cut(rest, "\x00")
+	}
+	if path != item.Path {
+		return "", ErrWorktreeGitOutput
+	}
+	if additions == "-" && deletions == "-" {
+		item.Binary = true
+		return rest, nil
+	}
+	var err error
+	item.Additions, err = strconv.Atoi(additions)
+	if err != nil {
+		return "", ErrWorktreeGitOutput
+	}
+	item.Deletions, err = strconv.Atoi(deletions)
+	if err != nil {
+		return "", ErrWorktreeGitOutput
+	}
+	return rest, nil
+}

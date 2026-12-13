@@ -83,6 +83,7 @@ func TestHeldDiscussionRepliesDoNotAdmitInvestigation(t *testing.T) {
 		{"discussion relay", "先不要执行。我们先讨论只有表头的现象。", true, false},
 		{"member tool", "只讨论导出只有表头，先不要执行。", true, false},
 		{"provider receipt", "请只讨论导出只有表头。", false, false},
+		{"provider receipt", "先讨论导出只有表头的问题。", false, true},
 		{"provider receipt", "只讨论旧故障记录：“先不要执行。”", false, true},
 		{"provider receipt", "请修改文件，可以吗？", false, true},
 		{"provider receipt", "要先等确认再修改文件吗？", false, true},
@@ -262,5 +263,56 @@ func TestWorkHeldInQuotedSourceRequiresCurrentWorkDirective(t *testing.T) {
 		key("explicit new start"), spec)
 	if start.Task == nil || start.Task.AssigneeMemberID != member.ID || start.Decision != nil {
 		t.Fatalf("current authorized work could not proceed after quoting a hold: %+v", start)
+	}
+}
+
+func TestDiscussionFirstRejectsTaskProposalInMentionedChat(t *testing.T) {
+	f, member, _, _ := projectRootWriteFixture(t)
+	api := libraryAPI(t, f)
+	sent := f.routedMessage(t, domain.MessageInput{Content: "@配置负责人 我们先讨论配置修改方案", RecipientMemberIDs: []domain.ID{member.ID}}, key("discuss first"), fixtureRouteSpec{})
+	run := startOfflineTask(t, f, "")
+	if run.identity.MemberID != member.ID || !strings.Contains(run.request.Prompt, sent.Message.Content) {
+		t.Fatal("指定成员没有收到讨论原话")
+	}
+	_, err := policyMCP[domain.MessageResult](t, api, run.request.MCPToken, domain.ToolCreateTask, domain.ToolCreateTaskInput{
+		ToolWrite: domain.ToolWrite{IdempotencyKey: "premature-work"}, SourceMessageID: sent.Message.ID,
+		Title: "修改配置", WorkspaceNeed: domain.WorkspaceWrite,
+	})
+	if !errors.Is(err, domain.Forbidden) {
+		t.Fatalf("讨论期间创建任务应被拒绝，得到 %v", err)
+	}
+	tasks, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
+	if err != nil || len(tasks.Items) != 0 {
+		t.Fatalf("讨论导致任务落库 %v, %v", tasks.Items, err)
+	}
+}
+
+func TestPlanDiscussionNeedsCurrentStartBeforeWork(t *testing.T) {
+	f := newFixture(t)
+	owner := f.member(t, "导出开发", domain.Permanent)
+	reviewer := f.member(t, "队友", domain.Permanent)
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true,
+		AllowPreparation: true, AllowAutoText: true}, key("text policy")); err != nil {
+		t.Fatal(err)
+	}
+	spec := fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "整理导出说明", SpeakerNames: []string{owner.Name}}
+	plan := f.routedMessage(t, domain.MessageInput{Content: "先讨论怎么整理导出说明。"}, key("plan"), spec)
+	if plan.Task != nil || plan.Decision != nil || len(plan.Deliveries) != 1 {
+		t.Fatalf("错误路由建议中断了讨论 %+v", plan)
+	}
+	spec.ObjectiveText = plan.Message.Content
+	for _, text := range []string{"现在开工？", "开工日期还没定。", "“现在开工”是原话。", "还要考虑哪些风险？"} {
+		got := f.routedMessage(t, domain.MessageInput{Content: text, ReplyToMessageID: plan.Message.ID}, key(text), spec)
+		if got.Task != nil || got.Decision != nil || len(got.Deliveries) != 1 {
+			t.Fatalf("引用中的讨论被提前执行 %q, %+v", text, got)
+		}
+	}
+	start := f.routedMessage(t, domain.MessageInput{Content: "现在开工。", ReplyToMessageID: plan.Message.ID}, key("start"), spec)
+	if start.Task == nil || start.Task.AssigneeMemberID != owner.ID || start.Decision != nil || !strings.Contains(start.Task.Description, plan.Message.Content) {
+		t.Fatalf("已获授权的工作未带原始目标开工 %+v", start)
+	}
+	review := f.routedMessage(t, domain.MessageInput{Content: "@队友 请 Review 上面的方案", RecipientMemberIDs: []domain.ID{reviewer.ID}}, key("peer review"), spec)
+	if review.Task != nil || review.Decision != nil || len(review.Deliveries) != 1 || review.Deliveries[0].RecipientMemberID != reviewer.ID {
+		t.Fatalf("普通检查请求没有投递给指定队友 %+v", review)
 	}
 }

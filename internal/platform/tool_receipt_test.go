@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -32,13 +33,17 @@ func TestFailedMessageCallSurvivesSuccessfulReply(t *testing.T) {
 			t.Errorf("member: %v", err)
 			return receipt, err
 		}
+		if err := emit(domain.ProviderEvent{Activity: &domain.ProviderActivity{Phase: domain.LiveThinking, Text: "private-thought"}}); err != nil {
+			return receipt, err
+		}
 		call := domain.ProviderToolActivity{Key: "private-call", Kind: domain.LiveConnector, State: domain.LiveToolRunning, Operation: domain.ToolSendMessage}
 		event := domain.ProviderEvent{Activity: &domain.ProviderActivity{Tool: &call, Phase: domain.LiveWorking}}
 		if err := emit(event); err != nil {
 			return receipt, err
 		}
 		active, err := f.s.AgentRun(ctx, id.TurnID)
-		if err != nil || len(active.ActiveTools) != 1 || active.ActiveTools[0].State != domain.LiveToolRunning || active.ActiveTools[0].Uncertain || active.Receipt != nil {
+		if err != nil || len(active.ActiveTools) != 1 || active.ActiveTools[0].State != domain.LiveToolRunning || active.ActiveTools[0].Uncertain || active.Receipt != nil ||
+			len(active.ActivePhases) != 2 || active.ActivePhases[1].StartedAt != active.ActiveTools[0].StartedAt || active.ActivePhases[1].FinishedAt != "" {
 			t.Errorf("active call: %+v err=%v", active.ActiveTools, err)
 			return receipt, domain.PreconditionFailed
 		}
@@ -52,6 +57,9 @@ func TestFailedMessageCallSurvivesSuccessfulReply(t *testing.T) {
 			if err := emit(event); err != nil {
 				return receipt, err
 			}
+		}
+		if err := emit(domain.ProviderEvent{Activity: &domain.ProviderActivity{Phase: domain.LiveResponding, Text: reply}}); err != nil {
+			return receipt, err
 		}
 		end := time.Now().UTC()
 		receipt.State, receipt.Text, receipt.FinishedAt = domain.RunSucceeded, reply, &end
@@ -77,8 +85,17 @@ func TestFailedMessageCallSurvivesSuccessfulReply(t *testing.T) {
 	}
 	tool := run.Receipt.Tools[0]
 	raw, _ := json.Marshal(run.Receipt)
-	if tool.Source != domain.LivePlatform || tool.Operation != domain.ToolSendMessage || tool.State != domain.LiveToolFailed || tool.StartedAt == "" || strings.Contains(string(raw), "private-call") {
+	if tool.Source != domain.LivePlatform || tool.Operation != domain.ToolSendMessage || tool.State != domain.LiveToolFailed || tool.StartedAt == "" ||
+		tool.FinishedAt < tool.StartedAt || strings.Contains(string(raw), "private-") {
 		t.Fatalf("invalid receipt: %+v", tool)
+	}
+	phases := run.Receipt.Phases
+	if len(phases) != 3 || phases[0].Phase != domain.LiveThinking || phases[1].Phase != domain.LiveWorking || phases[2].Phase != domain.LiveResponding ||
+		phases[0].FinishedAt != tool.StartedAt || phases[1].StartedAt != tool.StartedAt || tool.FinishedAt > phases[2].StartedAt || run.Receipt.FinishedAt == nil {
+		t.Fatalf("incorrect public phase times: %+v", phases)
+	}
+	if end, err := time.Parse(time.RFC3339Nano, phases[2].FinishedAt); err != nil || !end.Equal(*run.Receipt.FinishedAt) {
+		t.Fatalf("last phase did not use receipt end: %+v", phases[2])
 	}
 	runs, err := f.s.AgentRuns(f.ctx, f.scope, peer.ID, domain.PageQuery{})
 	if err != nil || len(runs.Items) != 0 {
@@ -108,7 +125,7 @@ func TestFailedMessageCallSurvivesSuccessfulReply(t *testing.T) {
 		t.Fatal(err)
 	}
 	restored, err := restarted.AgentRun(f.ctx, turn)
-	if err != nil || restored.Receipt == nil || len(restored.Receipt.Tools) != 1 || restored.Receipt.Tools[0] != tool || restored.Reply == nil || restored.Reply.ID != run.Reply.ID {
+	if err != nil || restored.Receipt == nil || len(restored.Receipt.Tools) != 1 || restored.Receipt.Tools[0] != tool || !slices.Equal(restored.Receipt.Phases, phases) || restored.Reply == nil || restored.Reply.ID != run.Reply.ID {
 		t.Fatalf("reloaded receipt mismatch, err=%v", err)
 	}
 }

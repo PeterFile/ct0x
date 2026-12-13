@@ -275,6 +275,8 @@ type Reader interface {
 	TasksByAssignee(Scope, ID) ([]Task, error)
 	Attempts(Scope, ID, PageQuery) (Page[Attempt], error)
 	Attempt(ID, ID) (Attempt, error)
+	Changes(Scope, ChangesQuery) (Page[RunChanges], error)
+	ChangeFile(ID, ID, string) (WorktreeDiffPage, error)
 	WorktreeRevision(ID, ID) (string, error)
 	SubmissionWorktreeRevision(ID, ID) (string, error)
 	WorktreeApplication(ID, ID) (WorktreeApplication, error)
@@ -289,9 +291,6 @@ type Reader interface {
 	SubmissionSealSequence(Scope, ID) (int64, error)
 	Verifications(Scope, ID, PageQuery) (Page[Verification], error)
 	Verification(Scope, ID) (Verification, error)
-	AutomaticVerificationQueue(after int64, limit int) ([]AutomaticVerification, error)
-	HasVerificationRequest(AutomaticVerification) (bool, error)
-	InProgressAutomaticVerification(Scope, ExecutionNodeID, ID, ID, VerificationRequestInput) (Verification, error)
 	Reviews(Scope, ID, PageQuery) (Page[Review], error)
 	Artifacts(Scope, PageQuery) (Page[Artifact], error)
 	Artifact(Scope, ID) (Artifact, error)
@@ -361,6 +360,7 @@ type Transaction interface {
 	SaveSession(Session) error
 	MarkInterruptedCompactions(time.Time, string) error
 	InsertTurn(Turn) error
+	InsertRunChanges(RunChanges, ID) error
 	InsertTurnWakeup(ID, ID) error
 	UpdateTurn(Turn, string) error
 	InsertTerminal(TerminalRun) error
@@ -386,8 +386,6 @@ type Transaction interface {
 	InsertConstraintImpact(Scope, ConstraintImpact) error
 	InsertSubmission(Scope, Submission) error
 	InsertVerification(Scope, Verification) error
-	EnqueueAutomaticVerification(AutomaticVerification) error
-	FinishAutomaticVerification(AutomaticVerification) error
 	InsertReview(Scope, Review) error
 	SaveArtifact(Artifact) error
 	InsertArtifactVersion(Scope, ArtifactVersion) error

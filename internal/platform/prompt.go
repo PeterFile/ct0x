@@ -130,7 +130,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				return err
 			}
 			input.Facts = facts
-			req.SystemPrompt += " 当本轮提供 work_inputs 时，逐项调用 confirm_work_input 确认后再按修订执行。"
+			req.SystemPrompt += " 在授权范围内自主规划、检查和测试。仅在用户明确要求时等待方案确认。当本轮提供 work_inputs 时，逐项调用 confirm_work_input 确认后再按修订执行。"
 			if preparationAllowed(delegationPolicy(p, task)) && memberAllowsTool(job.member, domain.ToolDelegateWork) {
 				req.SystemPrompt += " 需要分工时按本次所需最小范围用 delegate_work 委派。可结束本轮，平台在本批全部交回或有失败时通知你汇总。"
 				if p.CoordinatorMemberID != "" && p.CoordinatorMemberID != job.member.ID && teamCoordinator(p, p.CoordinatorMemberID) && memberAllowsTool(job.member, domain.ToolSendMessage) {
@@ -169,7 +169,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		} else if len(job.grants) > 0 {
 			req.SystemPrompt += " 仅在本次任务授权范围内使用原生工具或文件工具。只读调查不得修改文件，无法访问时说明限制。"
 		} else if job.wakeup.TaskID == "" {
-			req.SystemPrompt += " 普通聊天不能直接读写项目。用户要求分析项目或修改并测试时，通过 create_task 指向用户原话，分别选择 read_only_investigation 或 workspace_write。只讨论时不派工。"
+			req.SystemPrompt += " 普通聊天不能直接读写项目。用户要求分析项目或修改并测试时，通过 create_task 指向用户原话，分别选择 read_only_investigation 或 workspace_write。用户要求先讨论或明确要求等待方案确认时，只在频道回复，不派工。受邀 Review 时在频道回复检查意见。"
 		}
 		experiences, err := memberExperiences(tx, access{turn: job.turn, member: job.member, task: task}, "", domain.PageQuery{Limit: 12})
 		if err != nil {
@@ -260,6 +260,9 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			return err
 		}
 		status := s.nodeProviderStatus(job.node, job.member.ProviderID)
+		if s.supportsMCPTools(status) && memberAllowsTool(job.member, domain.ToolProposeTaskDecision) {
+			req.SystemPrompt += " 能自行判断就继续。确有取舍时用 propose_task_decision 的 items 一次问清，列出选项、影响和推荐理由。提问成功后结束本轮，收到回答再继续。普通回答不能代替授权。"
+		}
 		serialized, err := json.Marshal(struct {
 			Policy        domain.ID
 			Coordinator   domain.ID `json:"coordinator,omitempty"`
@@ -415,7 +418,7 @@ func workspacePermissions(r domain.Reader, a access, grants []domain.WorkspaceGr
 	var target *contextpack.WorktreeTarget
 	if tree := a.attempt.Worktree; tree != nil {
 		target = &contextpack.WorktreeTarget{Path: tree.Path,
-			Instruction: "本轮在此 Git 工作树内修改和验证。完成后直接调用 submit_result，填写摘要及幂等键即可提交当前任务，工作树变更会随提交进入验收。已有原生修改无需重复调用 publish_artifact。额外成果可选，发布时 path 和 content 二选一。需要通过 publish_artifact 写入文件时，使用 write_grant_id，并将 write_path 填为工作树内的相对路径。"}
+			Instruction: "本轮在此 Git 工作树内修改和验证。完成后直接调用 submit_result，填写摘要及幂等键即可提交当前任务，工作树变更会随提交进入验收。已有原生修改无需重复调用 publish_artifact。用 read_workspace_file 读取工作树文件，用 write_workspace_file 写入完整正文。读取时将这里的 write_grant_id 填入 read_grant_id，写入时沿用 write_grant_id。path 填工作树内的相对路径。"}
 	}
 	for _, g := range grants {
 		if target != nil {
@@ -520,10 +523,10 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 		instruction := "你负责回答本次委派问题。用 read_artifact 读取所列固定版本，用 handback_work 附带任务 ID、委派 ID 和报告交回委派方。"
 		if d.DirectoryWrite != nil {
 			snapshot.DirectoryWrite = &directoryWriteContext{WriteGrantID: d.ID, ReadGrantID: d.ID, Path: "."}
-			instruction += "要读写获准目录中的文件，在 edit_workspace_file、delete_workspace_file、rename_workspace_file 中使用 directory_write 的 write_grant_id，或在 list_workspace_directory、read_artifact 中使用 read_grant_id，路径均从该目录起算。"
+			instruction += "要读写获准目录中的文件，在 write_workspace_file、edit_workspace_file、delete_workspace_file、rename_workspace_file 中使用 directory_write 的 write_grant_id，或在 list_workspace_directory、read_workspace_file 中使用 read_grant_id，路径均从该目录起算。"
 		} else if d.DirectoryRead != nil {
 			snapshot.Directory = &directoryContext{ReadGrantID: d.ID, Path: "."}
-			instruction += "要查看获准的只读目录，在 list_workspace_directory 或 read_artifact 中使用 directory_read 的 read_grant_id，路径从该目录起算。"
+			instruction += "要查看获准的只读目录，在 list_workspace_directory 或 read_workspace_file 中使用 directory_read 的 read_grant_id，路径从该目录起算。"
 		}
 		if strings.HasPrefix(w.Reason, delegationReportPrefix) {
 			reports, err := r.ChildDelegationReports(w.Scope, d.ID)

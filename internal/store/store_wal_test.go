@@ -407,15 +407,19 @@ func TestRejectedWALDatabaseDoesNotTouchOriginal(t *testing.T) {
 	}
 }
 
-func TestStoreRejectsRepairSchemaWithoutChangingWAL(t *testing.T) {
-	checkRejectedTaskRevision(t, "r14")
-}
-
 func TestRejectMandatoryAcceptanceRevisionWithoutChangingWAL(t *testing.T) {
-	checkRejectedTaskRevision(t, "r13")
+	checkRejectedRevisionWAL(t, "r13")
 }
 
-func checkRejectedTaskRevision(t *testing.T, revision string) {
+func TestRejectAutomaticVerificationRevisionWithoutChangingWAL(t *testing.T) {
+	checkRejectedRevisionWAL(t, "r14")
+}
+
+func TestStoreRejectsRepairSchemaWithoutChangingWAL(t *testing.T) {
+	checkRejectedRevisionWAL(t, "r15")
+}
+
+func checkRejectedRevisionWAL(t *testing.T, revision string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "workspace.db")
 	st, err := Open(path)

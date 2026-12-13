@@ -128,7 +128,9 @@ func (s *Service) AgentRun(ctx context.Context, id domain.ID) (domain.AgentRun, 
 		if run.Attempt != nil {
 			attempt = run.Attempt.ID
 		}
-		run.ActiveTools, _ = s.events.LiveTools(run.Scope, run.ID, run.MemberID, attempt)
+		activity := s.events.LiveActivity(run.Scope, run.ID, run.MemberID, attempt)
+		run.ActiveTools, run.ActiveToolsCropped = activity.Tools, activity.ToolsCropped
+		run.ActivePhases, run.ActivePhasesCropped = activity.Phases, activity.PhasesCropped
 	}
 	return run, err
 }

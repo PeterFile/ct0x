@@ -213,8 +213,8 @@ func (f *ordinaryLinuxMCPFixture) ObserveMCP(_ context.Context, identity domain.
 }
 
 func (f *ordinaryLinuxMCPFixture) CallMemberTool(_ context.Context, identity domain.ExecutionIdentity, call domain.MemberCall) (any, error) {
-	input, ok := call.Input.(domain.ToolReadArtifactInput)
-	if identity != f.identity || call.Name != domain.ToolReadArtifact || !ok ||
+	input, ok := call.Input.(domain.ToolReadWorkspaceFileInput)
+	if identity != f.identity || call.Name != domain.ToolReadWorkspaceFile || !ok ||
 		input.Path != filepath.Base(f.artifact) || input.ReadGrantID != "fixture-grant" {
 		return nil, domain.Forbidden
 	}
@@ -224,7 +224,7 @@ func (f *ordinaryLinuxMCPFixture) CallMemberTool(_ context.Context, identity dom
 	}
 	f.calls.Add(1)
 	value := string(body)
-	return domain.ToolReadArtifactResult{Path: input.Path, Text: &value}, nil
+	return domain.ToolReadWorkspaceFileResult{Path: input.Path, Text: &value}, nil
 }
 
 func ordinaryLinuxFixtureModel(t *testing.T, token, filename, text string, posts *atomic.Int32, patchTested *atomic.Bool) (*httptest.Server, []byte) {
@@ -276,11 +276,11 @@ func ordinaryLinuxFixtureModel(t *testing.T, token, filename, text string, posts
 				if tool.Name == "apply_patch" {
 					hasApplyPatch = true
 				}
-				if tool.Type == "function" && strings.HasSuffix(tool.Name, "__read_artifact") {
+				if tool.Type == "function" && strings.HasSuffix(tool.Name, "__read_workspace_file") {
 					name, namespace = tool.Name, ""
 				}
 				for _, nested := range tool.Tools {
-					if nested.Type == "function" && nested.Name == "read_artifact" {
+					if nested.Type == "function" && nested.Name == "read_workspace_file" {
 						name, namespace = nested.Name, tool.Name
 					}
 				}

@@ -1554,20 +1554,6 @@ CREATE UNIQUE INDEX terminal_active_provider
 CREATE INDEX terminal_channel_history
 	ON terminal_runs(project_id, channel_id, created_at DESC, id DESC);
 
-CREATE TABLE automatic_verification_queue (
-	seq INTEGER PRIMARY KEY,
-	submission_id TEXT NOT NULL UNIQUE,
-	project_id TEXT NOT NULL,
-	channel_id TEXT NOT NULL,
-
-	task_id TEXT NOT NULL,
-	policy_id TEXT NOT NULL,
-	policy_revision INTEGER NOT NULL CHECK(policy_revision > 0),
-	verifier_id TEXT NOT NULL,
-	FOREIGN KEY(submission_id, project_id, channel_id)
-		REFERENCES submissions(id, project_id, channel_id) ON DELETE CASCADE
-) STRICT;
-
 INSERT INTO sequence_high_water(name,value) VALUES('messages',0),('workspace_operations',0);
 
 CREATE UNIQUE INDEX idx_turns_active_chat ON turns(project_id,channel_id,member_id)
