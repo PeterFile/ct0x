@@ -713,9 +713,18 @@ export interface Usage {
   output_tokens: number;
 }
 
+export interface ObservedPhase {
+  phase: NonNullable<import("./liveActivity").LiveRunActivity["phase"]>;
+  sequence: number;
+  started_at: Timestamp;
+  finished_at?: Timestamp;
+}
+
 export interface ExecutionReceipt {
   tools?: import("./liveActivity").LiveTool[];
   tools_cropped?: boolean;
+  phases?: ObservedPhase[];
+  phases_cropped?: boolean;
   state: RunState;
   process: ProcessIdentity;
   native_session_id?: string;
@@ -957,6 +966,9 @@ export interface AgentRun extends Turn, RunActivity {
   member_name?: string;
   attempt?: Attempt;
   active_tools?: import("./liveActivity").LiveTool[];
+  active_tools_cropped?: boolean;
+  active_phases?: ObservedPhase[];
+  active_phases_cropped?: boolean;
   submission?: { submission_id: ID; verifications?: SubmissionReceipt["verifications"]; review?: Review["outcome"] };
   trigger?: Message;
   reply?: Message;

@@ -1217,7 +1217,13 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			return err
 		}
 	}
-	receipt.Tools, receipt.ToolsCropped = s.events.ToolReceipts(job.turn.Scope, job.turn.ID, job.member.ID, job.attempt.ID)
+	var end *time.Time
+	if scheduler.ProvenTerminal(receipt.State) {
+		end = receipt.FinishedAt
+	}
+	activity := s.events.ActivityReceipt(job.turn.Scope, job.turn.ID, job.member.ID, job.attempt.ID, end)
+	receipt.Tools, receipt.ToolsCropped = activity.Tools, activity.ToolsCropped
+	receipt.Phases, receipt.PhasesCropped = activity.Phases, activity.PhasesCropped
 	var finalState domain.RunState
 	var finalReason string
 	var compact *sessionCompaction
@@ -1288,7 +1294,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		}
 		if !terminal {
 			t.State = domain.RunUnknown
-			if scheduler.ProvenTerminal(receipt.State) || receipt.AcceptedAt != nil || receipt.Usage != nil || receipt.FirstCallUsage != nil || len(receipt.Tools) > 0 {
+			if scheduler.ProvenTerminal(receipt.State) || receipt.AcceptedAt != nil || receipt.Usage != nil || receipt.FirstCallUsage != nil || len(receipt.Tools) > 0 || len(receipt.Phases) > 0 {
 				t.Receipt = &receipt
 			}
 			if t.Reason == "" {
