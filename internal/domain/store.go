@@ -15,6 +15,8 @@ const (
 	WakeupSuppressed WakeupState = "suppressed"
 )
 
+const DelegationBatchIDPrefix = "delegation-batch-"
+
 type Wakeup struct {
 	ID ID
 	Scope
@@ -236,6 +238,8 @@ type Reader interface {
 	PendingAuthorizedWorkWakeups(Attempt, ID) ([]Wakeup, error)
 	HasCanceledUnclaimedAttempt(Wakeup) (bool, error)
 	Sessions(Scope, PageQuery) (Page[Session], error)
+	LatestContextWindow(Session) (*ContextWindowObservation, error)
+	SessionCompactions(Scope, ID, PageQuery) (Page[CompactionRecord], error)
 	Session(Scope, ID) (Session, error)
 	MemberSession(Scope, ID, ID) (Session, error)
 	PendingChatWakeups(Scope, ID, int) ([]Wakeup, error)
@@ -248,8 +252,10 @@ type Reader interface {
 	ActiveTerminals() ([]TerminalRun, error)
 	CountActiveTerminals() (int, error)
 	AgentRuns(Scope, ID, PageQuery) (Page[AgentRun], error)
+	UsageReceipts(UsageQuery, func(UsageReceipt)) error
 	AgentRun(ID) (AgentRun, error)
 	AgentRunActivity(ID, PageQuery) (RunActivity, error)
+	AgentRunTrace(ID) (RunTrace, error)
 	RunPublishedMessage(Turn, ID) (bool, error)
 	ArtifactReadCompleted(ExecutionIdentity, ArtifactRef, string, int64) (bool, error)
 	SubmissionArtifactReadSequence(Turn, ID) (int64, error)

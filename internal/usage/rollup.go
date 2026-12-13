@@ -1,0 +1,100 @@
+package usage
+
+import (
+	"cmp"
+	"slices"
+	"strings"
+	"time"
+
+	"agentworkspace/internal/domain"
+)
+
+func addRow(t *domain.UsageTotals, r domain.UsageRow) {
+	if r.Kind == "call" {
+		t.Calls++
+	} else {
+		t.Aggregates++
+	}
+	t.Input += r.Input
+	t.Output += r.Output
+	t.CacheRead += r.CacheRead
+	t.CacheWrite += r.CacheWrite
+	if r.CacheWriteUnknown {
+		t.UnknownCacheWrites++
+	}
+	switch r.CostBasis {
+	case domain.UsageActual:
+		t.ActualUSD += *r.CostUSD
+	case domain.UsageEstimated:
+		t.EstimatedUSD += *r.CostUSD
+	case domain.UsageSubscription:
+		t.SubscriptionUSD += *r.CostUSD
+	default:
+		t.UnknownCosts++
+	}
+}
+
+func (l *Ledger) count(r domain.UsageRow) {
+	addRow(&l.report.Totals, r)
+	date := r.Time.Local().Format(time.DateOnly)
+	if l.days[date] == nil {
+		l.days[date] = &domain.UsageDay{Date: date}
+	}
+	addRow(&l.days[date].UsageTotals, r)
+	share := func(by, id, name string) {
+		m := l.shares[by]
+		if m == nil {
+			m = map[string]*domain.UsageShare{}
+			l.shares[by] = m
+		}
+		if m[id] == nil {
+			m[id] = &domain.UsageShare{ID: id, Name: name}
+		}
+		addRow(&m[id].UsageTotals, r)
+	}
+	share("project", string(r.ProjectID), r.ProjectName)
+	share("channel", string(r.ChannelID), r.ChannelName)
+	if r.TaskID != "" {
+		share("task", string(r.TaskID), r.TaskTitle)
+	}
+	share("member", string(r.MemberID), r.MemberName)
+	share("session", string(r.SessionID), string(r.SessionID))
+	share("model", r.Model, r.Model)
+}
+
+func (l *Ledger) sum() {
+	first, last := l.query.From, l.query.To
+	if !first.IsZero() && !last.IsZero() && last.Before(first.AddDate(10, 0, 0)) {
+		for d := first; !d.After(last); d = d.AddDate(0, 0, 1) {
+			date := d.Format(time.DateOnly)
+			if l.days[date] == nil {
+				l.days[date] = &domain.UsageDay{Date: date}
+			}
+		}
+	}
+	l.report.Days = make([]domain.UsageDay, 0, len(l.days))
+	for _, day := range l.days {
+		l.report.Days = append(l.report.Days, *day)
+	}
+	slices.SortFunc(l.report.Days, func(a, b domain.UsageDay) int { return strings.Compare(a.Date, b.Date) })
+	l.report.Rankings = map[string][]domain.UsageShare{}
+	for _, by := range []string{"project", "channel", "task", "member", "model", "session"} {
+		l.report.Rankings[by] = ranked(l.shares[by])
+	}
+}
+
+func allTokens(t domain.UsageTokens) int64 {
+	return t.Input + t.Output + t.CacheRead + t.CacheWrite
+}
+
+func ranked(m map[string]*domain.UsageShare) []domain.UsageShare {
+	out := make([]domain.UsageShare, 0, len(m))
+	for _, s := range m {
+		out = append(out, *s)
+	}
+	slices.SortFunc(out, func(a, b domain.UsageShare) int {
+		return cmp.Or(cmp.Compare(allTokens(b.UsageTokens), allTokens(a.UsageTokens)),
+			cmp.Compare(b.Calls, a.Calls), strings.Compare(a.ID, b.ID))
+	})
+	return out
+}
