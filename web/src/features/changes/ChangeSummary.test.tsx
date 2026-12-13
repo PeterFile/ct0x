@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { Message, RunChanges } from "../../api/types";
+import type { Decision, Message, RunChanges } from "../../api/types";
 import { stubDialogMethods } from "../../test/dialog";
 import { Chat } from "../chat/Chat";
 import { ChangeSummary } from "./ChangeSummary";
@@ -19,8 +19,9 @@ const run: RunChanges = {
   ]
 };
 
-function chat(grantRevision = 0) {
+function chat(grantRevision = 0, question?: Decision) {
   return <Chat path="/api/v1/projects/a/channels/c" messageRevision={0} changes={{ ...scope, grantRevision }} visible
+    decisionsByMessage={question && new Map([[question.source_message_id, question]])}
     members={[]} uploads={[]} onUpload={vi.fn()} onRemoveUpload={vi.fn()} onRetryUpload={vi.fn()}
     onDecision={vi.fn()} onOpenTask={vi.fn()} onSent={vi.fn()} />;
 }
@@ -144,4 +145,36 @@ it("原目录下同名文件按目录切换，任一授权撤销后立即清除�
   view.rerender(chat(1));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByRole("button", { name: /文件有变更/ })).toBeNull();
+});
+
+it("查看同一条成员消息的变更后，保留对原问题的答复草稿", async () => {
+  const question: Decision = {
+    ...scope, id: "ask", version: 2, status: "open", relay: "origin_channel", kind: "decision",
+    source_message_id: reply.id, author_member_id: run.member_id, owner_member_id: run.member_id,
+    created_at: reply.created_at, question: { text: "还要导出吗？" }
+  };
+  const writes: { path: string; body: unknown }[] = [];
+  vi.stubGlobal("fetch", async (source: string, init: RequestInit) => {
+    const { pathname } = new URL(source, "http://localhost");
+    if (init.method === "POST") {
+      writes.push({ path: pathname, body: JSON.parse(String(init.body)) });
+      return Response.json({ ...question, status: "answered" });
+    }
+    if (pathname.endsWith("/messages")) return Response.json({ items: [{ ...reply, content: question.question.text }] });
+    if (pathname.endsWith("/changes")) return Response.json({ items: [run] });
+    return Response.json({ patch: "" });
+  });
+  render(chat(0, question));
+  const summary = await screen.findByRole("button", { name: /文件有变更/ });
+  fireEvent.click(screen.getByRole("button", { name: "回复" }));
+  const input = screen.getByRole("textbox", { name: "消息" });
+  fireEvent.change(input, { target: { value: "保留原格式" } });
+  fireEvent.click(summary);
+  fireEvent.click(await screen.findByRole("button", { name: "关闭变更" }));
+  expect(input).toHaveValue("保留原格式");
+  fireEvent.click(screen.getByRole("button", { name: "发送答复" }));
+  await waitFor(() => expect(input).toHaveValue(""));
+  expect(writes).toEqual([{ path: "/api/v1/me/decisions/ask/answer", body: {
+    version: 2, text: "保留原格式", chat_source: { ...scope, message_id: reply.id }
+  } }]);
 });
