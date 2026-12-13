@@ -73,3 +73,28 @@ it("权限申请不能仅凭文字同意，选中后过期也不能提交", () =
     expect(request).not.toHaveBeenCalled();
   } finally { vi.useRealTimers(); }
 });
+
+it("回执默认收起，新的接收与续办凭据优先于本地保存结果", async () => {
+  const item: Decision = {
+    project_id: "p", channel_id: "c", id: "q", author_member_id: "dev", source_message_id: "m",
+    kind: "decision", relay: "task_owner", version: 1, status: "open", created_at: "2026-12-01T00:00:00Z",
+    question: { text: "导出范围？", facts: "周一到周五的数据已备齐。" },
+  };
+  const saved = { ...item, status: "answered" as const, answer_id: "a", answer_text: "仅工作日", answer_progress: "saved" as const };
+  vi.stubGlobal("fetch", async () => Response.json(saved));
+  const onAnswer = vi.fn();
+  const view = render(<DecisionCard decision={item} onAnswer={onAnswer} />);
+  fireEvent.change(screen.getByRole("textbox", { name: "答复" }), { target: { value: "仅工作日" } });
+  fireEvent.click(screen.getByRole("button", { name: "提交答复" }));
+  const summary = await screen.findByText("答复已保存 · 仅工作日");
+  expect(screen.getByText(item.question.text)).not.toBeVisible();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  fireEvent.click(summary);
+  expect(screen.getByText(item.question.text)).toBeVisible();
+  view.rerender(<DecisionCard decision={{ ...saved, answer_progress: "received" }} onAnswer={onAnswer} />);
+  expect(screen.getByText("答复已接收 · 仅工作日")).toBeVisible();
+  expect(screen.getByText(item.question.text)).toBeVisible();
+  view.rerender(<DecisionCard decision={{ ...saved, answer_progress: "resumed" }} onAnswer={onAnswer} />);
+  expect(screen.getByText("工作已恢复 · 仅工作日")).toBeVisible();
+  expect(onAnswer).toHaveBeenCalledTimes(1);
+});

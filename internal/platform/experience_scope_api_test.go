@@ -1,172 +1,107 @@
 package platform_test
 
 import (
-	"context"
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"agentworkspace/internal/domain"
 )
 
-func TestProjectExperienceUsesScopedSubmissionAndReview(t *testing.T) {
-	f := newFixture(t)
-	server, path := libraryAPI(t, f), experiencePath(f)
+func TestProjectExperienceUsesScopedMessagesAndReports(t *testing.T) {
+	c := collaborationSetup(t, false)
+	owner := c.next(t)
+	defer close(owner.release)
+	f, server, path := c.fixture, c.server, experiencePath(c.fixture)
+	report := response[domain.WorkReport](t, c.request("POST", c.path()+"/handbacks", `{"report":"请沿用初版表头"}`, "report", ""), 201)
+	coordinator := c.next(t)
+	defer close(coordinator.release)
 	foreign := f
 	foreign.scope = f.fixtureChannel(t, "另一导出频道", "foreign channel")
 	messages := func(f fixture, suffix string) (domain.Message, domain.Message) {
-		original := storedVerificationSource(t, f, domain.MessageInput{Content: "核对旧版导出"}, key("source "+suffix))
-		confirmation := storedVerificationSource(t, f, domain.MessageInput{Content: "确认保留旧版表头", ReplyToMessageID: original.ID}, key("confirm "+suffix))
+		original := storedSourceMessage(t, f, domain.MessageInput{Content: "核对旧版导出"}, key("source "+suffix))
+		confirmation := storedSourceMessage(t, f, domain.MessageInput{Content: "确认保留旧版表头", ReplyToMessageID: original.ID}, key("confirm "+suffix))
 		return original, confirmation
 	}
 	localOriginal, localConfirmation := messages(f, "local")
 	foreignOriginal, foreignConfirmation := messages(foreign, "foreign")
-	member, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{Name: "复盘成员", Role: "复盘", ProviderID: "test", Lifecycle: domain.Permanent,
-		Tools: []domain.ToolName{domain.ToolRecordExperience}}, key("member"))
+	other, err := f.s.CreateTask(f.ctx, f.scope, domain.TaskInput{Title: "另一个导出任务", Acceptance: "核对导出"}, key("other task"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	artifact, err := f.s.PublishArtifact(f.ctx, f.scope, domain.PublishInput{Name: "导出报告", Content: &localOriginal.Content}, key("report"))
-	if err != nil {
-		t.Fatal(err)
+	reportURL := c.path() + "/reports/" + string(report.ID)
+	read := libraryResponse[domain.WorkReport](t, libraryRequest(t, server, "GET", reportURL, "", "", nil), 200)
+	if read.ID != report.ID || read.TaskID != c.task.ID || read.Report != "请沿用初版表头" {
+		t.Fatalf("report detail lost its source: %+v", read)
 	}
-	pin := domain.ArtifactRef{ArtifactID: artifact.ArtifactID, VersionID: artifact.ID}
-	makeTask := func(scope domain.Scope, title string) domain.Task {
-		t.Helper()
-		task, err := f.s.CreateTask(f.ctx, scope, domain.TaskInput{Title: title, Acceptance: "核对导出"}, key(title))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return task
-	}
-	localTask := makeTask(f.scope, "本频道的导出任务")
-	foreignTask := makeTask(foreign.scope, "另一频道的导出任务")
-	type receipt struct {
-		sub    domain.Submission
-		review domain.Review
-	}
-	seed := func(tx domain.Transaction, scope domain.Scope, task domain.Task, label string, at time.Time, outcome domain.ReviewOutcome, artifacts []domain.ArtifactRef) (receipt, error) {
-		attempt := domain.Attempt{ID: domain.ID(label + "-attempt"), ProjectID: task.ProjectID, ChannelID: task.ChannelID, TaskID: task.ID,
-			TaskRevision: task.Revision, ActorID: domain.LocalUser, State: domain.RunSucceeded, CreatedAt: at, UpdatedAt: at}
-		sub := domain.Submission{ID: domain.ID(label + "-submission"), TaskID: task.ID, TaskRevision: task.Revision, SubmittedBy: domain.LocalUser,
-			SubmissionInput: domain.SubmissionInput{AttemptID: attempt.ID, Summary: label, Artifacts: artifacts}, CreatedAt: at}
-		review := domain.Review{ID: domain.ID(label + "-review"), TaskID: task.ID, TaskRevision: task.Revision,
-			ReviewInput: domain.ReviewInput{SubmissionID: sub.ID, Outcome: outcome}, ReviewedBy: domain.LocalUser, CreatedAt: at}
-		out := receipt{sub: sub, review: review}
-		if err := tx.SaveAttempt(attempt); err != nil {
-			return out, err
-		}
-		if err := tx.InsertSubmission(scope, sub); err != nil {
-			return out, err
-		}
-		return out, tx.InsertReview(scope, review)
-	}
-	var old, current, outside receipt
-	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
-		at := time.Now().UTC()
-		var err error
-		old, err = seed(tx, f.scope, localTask, "旧版导出拒收", at, domain.ReviewRejected, nil)
-		if err != nil {
-			return err
-		}
-		current, err = seed(tx, f.scope, localTask, "导出成果已核对", at.Add(time.Second), domain.ReviewAccepted, []domain.ArtifactRef{pin})
-		if err != nil {
-			return err
-		}
-		outside, err = seed(tx, foreign.scope, foreignTask, "另一频道的已接纳成果", at.Add(2*time.Second), domain.ReviewAccepted, nil)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	for _, resource := range []struct {
-		name          string
-		first, second domain.ID
-	}{
-		{"submissions", current.sub.ID, old.sub.ID},
-		{"reviews", current.review.ID, old.review.ID},
+	for _, bad := range []string{
+		strings.Replace(reportURL, string(c.task.ID), string(other.ID), 1),
+		strings.Replace(reportURL, string(f.scope.ChannelID), string(foreign.scope.ChannelID), 1),
 	} {
-		t.Run(resource.name, func(t *testing.T) {
-			type item struct{ ID domain.ID }
-			base := channelAPI(f.scope) + "/tasks/" + string(localTask.ID) + "/" + resource.name
-			first := libraryResponse[domain.Page[item]](t, libraryRequest(t, server, http.MethodGet, base+"?limit=1", "", "", nil), http.StatusOK)
-			if len(first.Items) != 1 || first.Items[0].ID != resource.first || first.NextCursor == "" {
-				t.Fatalf("first page %+v", first)
-			}
-			second := libraryResponse[domain.Page[item]](t, libraryRequest(t, server, http.MethodGet, base+"?limit=1&before="+first.NextCursor, "", "", nil), http.StatusOK)
-			if len(second.Items) != 1 || second.Items[0].ID != resource.second || second.NextCursor != "" {
-				t.Fatalf("second page %+v", second)
-			}
-			bad := channelAPI(foreign.scope) + "/tasks/" + string(localTask.ID) + "/" + resource.name
-			foreignRead := libraryResponse[domain.Page[item]](t, libraryRequest(t, server, http.MethodGet, bad, "", "", nil), http.StatusOK)
-			if len(foreignRead.Items) != 0 || foreignRead.NextCursor != "" {
-				t.Fatalf("foreign task receipts %+v", foreignRead)
-			}
-		})
+		if reply := libraryRequest(t, server, "GET", bad, "", "", nil); reply.Code != http.StatusNotFound {
+			t.Fatalf("out-of-scope report read returned HTTP %d", reply.Code)
+		}
 	}
-	input := experienceInput(localOriginal, domain.Message{}, "本频道导出经验")
-	input.TaskID, input.ReviewID, input.SubmissionID = localTask.ID, outside.review.ID, outside.sub.ID
-	if reply := libraryRequest(t, server, http.MethodPost, path, "foreign-save", "", input); reply.Code != http.StatusNotFound {
-		t.Fatalf("save using another channel's receipt HTTP %d: %s", reply.Code, reply.Body)
+	input := experienceInput(localOriginal, localConfirmation, "本频道导出经验")
+	input.ReportID = report.ID
+	if reply := libraryRequest(t, server, "POST", path, "missing-task", "", input); reply.Code != http.StatusBadRequest {
+		t.Fatalf("report without a task returned HTTP %d", reply.Code)
 	}
-	input.ReviewID, input.SubmissionID, input.Artifact = current.review.ID, current.sub.ID, &pin
-	item := libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, http.MethodPost, path, "local-save", "", input), http.StatusCreated)
-	if item.ChannelID != f.scope.ChannelID || item.SubmissionID != current.sub.ID || item.ReviewID != current.review.ID || item.Artifact == nil || *item.Artifact != pin {
-		t.Fatalf("saved experience lost the exact source receipt: %+v", item)
+	input.TaskID = other.ID
+	if reply := libraryRequest(t, server, "POST", path, "wrong-task", "", input); reply.Code != http.StatusNotFound {
+		t.Fatalf("report from a different task returned HTTP %d", reply.Code)
 	}
-	localRetirement := storedVerificationSource(t, f, domain.MessageInput{Content: "决定：停用旧版导出。", ReplyToMessageID: localOriginal.ID}, key("retirement"))
+	input.TaskID = c.task.ID
+	item := libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", path, "save", "", input), 201)
+	if item.ExperienceInput != input {
+		t.Fatalf("experience lost the report source: %+v", item)
+	}
 	retirePath := path + "/" + string(item.ID) + "/retire"
-	retire := domain.RetireExperienceInput{RetirementMessageID: foreignConfirmation.ID, ReplacementVersion: "v2", TaskID: localTask.ID,
-		SubmissionID: current.sub.ID, ReviewID: current.review.ID, Artifact: &pin}
-	if reply := libraryRequest(t, server, http.MethodPost, retirePath, "foreign-retirement", "", retire); reply.Code != http.StatusNotFound {
-		t.Fatalf("retire using another channel's source HTTP %d: %s", reply.Code, reply.Body)
+	retire := domain.RetireExperienceInput{RetirementMessageID: foreignConfirmation.ID, TaskID: c.task.ID, ReportID: report.ID}
+	if reply := libraryRequest(t, server, "POST", retirePath, "foreign-retirement", "", retire); reply.Code != http.StatusNotFound {
+		t.Fatalf("foreign retirement returned HTTP %d", reply.Code)
 	}
-	retire.RetirementMessageID = localRetirement.ID
-	saved := libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, http.MethodPost, retirePath, "local-retirement", "", retire), http.StatusOK)
-	if saved.Retirement == nil || saved.Retirement.SubmissionID != current.sub.ID || saved.Retirement.Artifact == nil || *saved.Retirement.Artifact != pin {
-		t.Fatalf("retirement lost the recorded receipt or version: %+v", saved.Retirement)
+	retire.RetirementMessageID = storedSourceMessage(t, f, domain.MessageInput{Content: "停用初版。", ReplyToMessageID: localOriginal.ID}, key("retire message")).ID
+	libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", retirePath, "retire", "", retire), 200)
+	list := libraryResponse[domain.Page[domain.ProjectExperience]](t, libraryRequest(t, server, "GET", path, "", "", nil), 200)
+	if len(list.Items) != 1 || list.Items[0].ExperienceInput != input || list.Items[0].Retirement == nil || *list.Items[0].Retirement != retire {
+		t.Fatalf("retired experience lost the exact reports: %+v", list.Items)
 	}
-
-	release := make(chan struct{})
-	defer close(release)
-	f.p.run = func(ctx context.Context, _ domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
-		if err := emit(domain.ProviderEvent{Process: &process}); err != nil {
-			return domain.ExecutionReceipt{}, err
-		}
-		select {
-		case <-release:
-		case <-ctx.Done():
-		}
-		return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process}, nil
+	coordinatorSearch := toolResponse[domain.Page[domain.ProjectExperience]](t, c.tool(coordinator, domain.MemberMCPPath, "search_project_experiences", "{}"))
+	if len(coordinatorSearch.Items) != 1 || coordinatorSearch.Items[0].ReportID != report.ID {
+		t.Fatalf("coordinator cannot read own report reference: %+v", coordinatorSearch)
 	}
-	if err := f.s.Start(f.ctx); err != nil {
+	if got := libraryRequest(t, server, "POST", path+"/"+string(item.ID)+"/share", "denied-share", "",
+		domain.ShareExperienceInput{RecipientMemberID: c.child.ID}); got.Code != http.StatusForbidden {
+		t.Fatalf("sharing report with non-coordinator returned HTTP %d", got.Code)
+	}
+	tools := c.coordinator.MemberInput
+	tools.Tools = []domain.ToolName{domain.ToolSendMessage, domain.ToolRecordExperience, domain.ToolSearchExperiences, domain.ToolReadTaskProgress}
+	if _, err := f.s.SaveMember(f.ctx, f.scope, c.coordinator.ID, tools, key("allow references")); err != nil {
 		t.Fatal(err)
 	}
-	f.message(t, domain.MessageInput{Content: "整理这次导出的经验", RecipientMemberIDs: []domain.ID{member.ID}}, key("discussion"))
-	run := nextRun(t, f.p)
-	waitFor(t, func() bool {
-		id, err := f.s.AuthenticateMember(f.ctx, run.MCPToken)
-		return err == nil && id.Scope == f.scope && id.TaskID == ""
+	proposal := domain.ToolRecordExperienceInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "propose-with-report"},
+		OriginalMessageID: localOriginal.ID, Problem: "核对导出", Decision: "保留原列顺序", Component: "CSV", ApplicableVersion: "v1",
+		TaskID: c.task.ID, ReportID: report.ID}
+	proposed := libraryRequest(t, server, "POST", domain.MemberMCPPath, "", coordinator.request.MCPToken, map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": domain.ToolRecordExperience, "arguments": proposal},
 	})
-	call := func(in domain.ToolRecordExperienceInput) libraryRPCResult {
-		t.Helper()
-		return libraryResponse[libraryRPCResult](t, libraryRequest(t, server, http.MethodPost, domain.MemberMCPPath, "", run.MCPToken, map[string]any{
-			"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": domain.ToolRecordExperience, "arguments": in},
-		}), http.StatusOK)
+	pending := pendingExperienceConfirmation(t, proposed, localOriginal, proposal)
+	if pending.Question.Experience.Candidate.ReportID != report.ID {
+		t.Fatal("proposal lost its report reference")
 	}
-	in := domain.ToolRecordExperienceInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "foreign-receipt"}, Problem: "复盘导出",
-		Decision: current.sub.Summary, Component: "csv", ApplicableVersion: "v1", OriginalMessageID: localOriginal.ID, TaskID: localTask.ID,
-		ReviewID: outside.review.ID, SubmissionID: outside.sub.ID}
-	if problem := libraryToolPayload[domain.Problem](t, call(in), true); problem.Code != domain.NotFound {
-		t.Fatalf("MCP outside receipt = %+v", problem)
+	tools.Tools = tools.Tools[:3]
+	if _, err := f.s.SaveMember(f.ctx, f.scope, c.coordinator.ID, tools, key("revoke report access")); err != nil {
+		t.Fatal(err)
 	}
-	in.IdempotencyKey, in.ReviewID, in.SubmissionID = "local-receipt", current.review.ID, current.sub.ID
-	got := libraryToolPayload[domain.ProjectExperience](t, call(in), false)
-	if got.ChannelID != f.scope.ChannelID || got.Decision != current.sub.Summary || !got.ConfirmedAt.Equal(current.review.CreatedAt) {
-		t.Fatalf("MCP experience lost its exact accepted source: %+v", got)
+	if got := libraryRequest(t, server, "POST", experienceConfirmationAnswerPath(pending.ID), "stale-confirmation", "",
+		domain.AnswerInput{Version: pending.Version, OptionIndex: new(int)}); got.Code != http.StatusForbidden {
+		t.Fatalf("report access was revoked before confirmation, got HTTP %d: %s", got.Code, got.Body)
 	}
-
+	hidden := toolResponse[domain.Page[domain.ProjectExperience]](t, c.tool(coordinator, domain.MemberMCPPath, "search_project_experiences", "{}"))
+	if len(hidden.Items) != 0 {
+		t.Fatalf("report reference remained visible after revocation: %+v", hidden.Items)
+	}
 	t.Run("message authority", func(t *testing.T) {
 		for _, entry := range []struct {
 			id                     string

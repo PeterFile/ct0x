@@ -1,7 +1,7 @@
 import { useState } from "react";
-import type { UsageDimension, UsageReport, UsageShare } from "../../api/usage";
+import { totalTokens, type UsageDimension, type UsageReport, type UsageShare } from "../../api/usage";
 import { Data, useRead, type PanelContext } from "../operations/shared";
-import { count, totalTokens, UsageRecords, UsageSummary } from "./UsageFacts";
+import { count, UsageRecords, UsageSummary } from "./UsageFacts";
 
 type Period = { from: string; to: string };
 type Selection = Partial<Record<UsageDimension, UsageShare>>;

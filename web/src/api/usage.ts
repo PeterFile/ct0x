@@ -19,6 +19,10 @@ export interface UsageTokens {
   cache_write: number;
 }
 
+export function totalTokens(value: UsageTokens) {
+  return value.input + value.output + value.cache_read + value.cache_write;
+}
+
 export type UsageCall = UsageTokens & {
   time: Timestamp;
   cache_write_unknown?: boolean;

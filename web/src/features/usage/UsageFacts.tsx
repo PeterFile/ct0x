@@ -1,4 +1,4 @@
-import type { UsageRow, UsageTokens, UsageTotals } from "../../api/usage";
+import { totalTokens, type UsageRow, type UsageTokens, type UsageTotals } from "../../api/usage";
 import type { PanelContext } from "../operations/shared";
 import "./usage.css";
 
@@ -9,9 +9,6 @@ const kinds = { call: "模型调用", turn: "整轮汇总", compaction: "会话�
 const bases = { actual: "实际", estimated: "估算", subscription: "订阅等价", unknown: "费用未知" };
 
 export const count = number.format;
-export function totalTokens(value: UsageTokens) {
-  return value.input + value.output + value.cache_read + value.cache_write;
-}
 
 function money(value: number) {
   return value > 0 && value < 1e-8 ? "< $0.00000001" : dollars.format(value);

@@ -23,7 +23,6 @@ type DependencyCondition string
 
 const (
 	DependencySubmitted DependencyCondition = "submitted"
-	DependencyVerified  DependencyCondition = "verified"
 	DependencyAccepted  DependencyCondition = "accepted"
 )
 
@@ -60,11 +59,10 @@ type TaskInput struct {
 	Description string `json:"description,omitempty"`
 	Acceptance  string `json:"acceptance,omitempty"`
 
-	AssigneeMemberID     ID                `json:"assignee_member_id,omitempty"`
-	Kind                 TaskKind          `json:"kind,omitempty"`
-	VerificationRequired bool              `json:"verification_required,omitempty"`
-	WorkspaceWrite       bool              `json:"workspace_write,omitempty"`
-	Dependencies         []DependencyInput `json:"dependencies,omitempty"`
+	AssigneeMemberID ID                `json:"assignee_member_id,omitempty"`
+	Kind             TaskKind          `json:"kind,omitempty"`
+	WorkspaceWrite   bool              `json:"workspace_write,omitempty"`
+	Dependencies     []DependencyInput `json:"dependencies,omitempty"`
 }
 
 type Task struct {
@@ -272,53 +270,6 @@ type Submission struct {
 	CreatedAt    time.Time `json:"created_at"`
 }
 
-type VerificationOutcome string
-
-const (
-	VerificationPending      VerificationOutcome = "pending"
-	VerificationPassed       VerificationOutcome = "passed"
-	VerificationFailed       VerificationOutcome = "failed"
-	VerificationInconclusive VerificationOutcome = "inconclusive"
-)
-
-type VerificationInput struct {
-	SubmissionID ID                  `json:"submission_id"`
-	Kind         string              `json:"kind"`
-	Outcome      VerificationOutcome `json:"outcome"`
-	Evidence     string              `json:"evidence,omitempty"`
-}
-
-type VerificationCandidatePage struct {
-	Page[Member]
-	PendingItems     []Member `json:"pending_items,omitempty"`
-	ChecksIncomplete bool     `json:"checks_incomplete,omitempty"`
-}
-
-type VerificationRequestInput struct {
-	SubmissionID     ID `json:"submission_id"`
-	VerifierMemberID ID `json:"verifier_member_id"`
-}
-
-const VerifierWakeupPrefix = "verification:"
-
-type Verification struct {
-	ID ID `json:"id"`
-	VerificationInput
-	TaskID               ID            `json:"task_id"`
-	TaskRevision         int64         `json:"task_revision"`
-	VerifierID           ID            `json:"verifier_id"`
-	RequestID            ID            `json:"request_id,omitempty"`
-	TurnID               ID            `json:"turn_id,omitempty"`
-	AttemptID            ID            `json:"attempt_id,omitempty"`
-	ExecutionState       RunState      `json:"execution_state,omitempty"`
-	VerdictID            ID            `json:"verdict_id,omitempty"`
-	Artifacts            []ArtifactRef `json:"artifacts,omitempty"`
-	CreatedAt            time.Time     `json:"created_at"`
-	PolicyID             ID            `json:"-"`
-	DeliveryID           ID            `json:"-"`
-	ArtifactReadSequence int64         `json:"-"`
-}
-
 type ReviewOutcome string
 
 const (
@@ -461,13 +412,20 @@ type SubmissionReceipt struct {
 	AnswerMessageID ID                     `json:"answer_message_id,omitempty"`
 	AnswerReview    *DecisionReviewReceipt `json:"answer_review,omitempty"`
 	Pending         bool                   `json:"pending"`
-	Verifications   []VerificationOutcome  `json:"verifications"`
 }
 
 type DecisionWorktree struct {
 	AttemptID ID     `json:"attempt_id"`
 	Revision  string `json:"revision"`
 }
+
+type AnswerProgress string
+
+const (
+	AnswerSaved    AnswerProgress = "saved"
+	AnswerReceived AnswerProgress = "received"
+	AnswerResumed  AnswerProgress = "resumed"
+)
 
 type Decision struct {
 	AuthorName string `json:"author_name,omitempty"`
@@ -491,6 +449,7 @@ type Decision struct {
 	Version             int64             `json:"version"`
 	Question            DecisionQuestion  `json:"question"`
 	AnswerID            ID                `json:"answer_id,omitempty"`
+	AnswerProgress      AnswerProgress    `json:"answer_progress,omitempty"`
 	AnswerText          string            `json:"answer_text,omitempty"`
 	AnswerOptionIndex   *int              `json:"answer_option_index,omitempty"`
 	Answers             []QuestionAnswer  `json:"answers,omitempty"`

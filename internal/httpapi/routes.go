@@ -208,18 +208,11 @@ func restRoutes(s domain.Service) []Route {
 		read(taskPath+"/reports", pageFields, func(q request) (domain.Page[domain.WorkReport], error) {
 			return s.WorkReports(q.ctx, q.scope, q.id("task"), q.page)
 		}),
+		read(taskPath+"/reports/{report}", "", func(q request) (domain.WorkReport, error) {
+			return s.WorkReport(q.ctx, q.scope, q.id("task"), q.id("report"))
+		}),
 		read(taskPath+"/submissions", pageFields, func(q request) (domain.Page[domain.Submission], error) {
 			return s.Submissions(q.ctx, q.scope, q.id("task"), q.page)
-		}),
-		read(taskPath+"/verifications", pageFields, func(q request) (domain.Page[domain.Verification], error) {
-			return s.Verifications(q.ctx, q.scope, q.id("task"), q.page)
-		}),
-		read(taskPath+"/verification-candidates", pageFields+" submission_id", func(q request) (domain.VerificationCandidatePage, error) {
-			submission := q.query.Get("submission_id")
-			if submission == "" || !bounded(submission, 256) {
-				return domain.VerificationCandidatePage{}, domain.Invalid
-			}
-			return s.VerificationCandidates(q.ctx, q.scope, q.id("task"), domain.ID(submission), q.page)
 		}),
 		read(taskPath+"/reviews", pageFields, func(q request) (domain.Page[domain.Review], error) {
 			return s.Reviews(q.ctx, q.scope, q.id("task"), q.page)
@@ -353,12 +346,6 @@ func restRoutes(s domain.Service) []Route {
 		}),
 		change(http.MethodPost, taskPath+"/submissions", "", http.StatusCreated, func(q request, body domain.SubmissionInput, mutation domain.Mutation) (domain.Submission, error) {
 			return s.Submit(q.ctx, q.scope, q.id("task"), body, mutation)
-		}),
-		change(http.MethodPost, taskPath+"/verifications", "", http.StatusCreated, func(q request, body domain.VerificationInput, mutation domain.Mutation) (domain.Verification, error) {
-			return s.Verify(q.ctx, q.scope, q.id("task"), body, mutation)
-		}),
-		change(http.MethodPost, verificationRequestsPath, "", http.StatusCreated, func(q request, body domain.VerificationRequestInput, mutation domain.Mutation) (domain.Verification, error) {
-			return s.RequestVerification(q.ctx, q.scope, q.id("task"), body, mutation)
 		}),
 		change(http.MethodPost, taskPath+"/reviews", "", http.StatusCreated, func(q request, body domain.ReviewInput, mutation domain.Mutation) (domain.Review, error) {
 			return s.Review(q.ctx, q.scope, q.id("task"), body, mutation)

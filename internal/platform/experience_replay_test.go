@@ -13,7 +13,7 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func TestProjectExperienceReplayAfterAcceptance(t *testing.T) {
+func TestProjectExperienceReplayAfterTaskRevision(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	f := newFixture(t)
 	server := libraryAPI(t, f)
@@ -67,7 +67,7 @@ func TestProjectExperienceReplayAfterAcceptance(t *testing.T) {
 		}
 	}
 
-	origin := storedVerificationSource(t, f, domain.MessageInput{Content: "目标：核对旧版 CSV 导出"}, key("experience goal"))
+	origin := storedSourceMessage(t, f, domain.MessageInput{Content: "目标：核对旧版 CSV 导出"}, key("experience goal"))
 	if _, err := f.s.SavePolicy(f.ctx, origin.Scope, domain.PolicyInput{Tier: domain.ChatOnly, Enabled: true,
 		AllowPreparation: true, AllowAutoText: true}, key("allow experience text task")); err != nil {
 		t.Fatal(err)
@@ -83,7 +83,7 @@ func TestProjectExperienceReplayAfterAcceptance(t *testing.T) {
 
 	otherChannel := f
 	otherChannel.scope = f.fixtureChannel(t, "另一期导出", "foreign experience channel")
-	foreignSource := storedVerificationSource(t, otherChannel, domain.MessageInput{Content: "旧导出器仍供旧版工具使用"}, key("foreign source"))
+	foreignSource := storedSourceMessage(t, otherChannel, domain.MessageInput{Content: "旧导出器仍供旧版工具使用"}, key("foreign source"))
 	foreignArgs := args
 	foreignArgs.IdempotencyKey, foreignArgs.OriginalMessageID = "foreign-source", foreignSource.ID
 	denied("proposal from another channel", call(token, domain.ToolRecordExperience, foreignArgs), domain.NotFound)
@@ -106,22 +106,20 @@ func TestProjectExperienceReplayAfterAcceptance(t *testing.T) {
 		t.Fatalf("confirmed experience lost the active task's scope or evidence: %+v", item)
 	}
 
-	sub := toolResponse[domain.Submission](t, call(token, domain.ToolSubmitResult, domain.ToolSubmitInput{
-		ToolWrite: domain.ToolWrite{IdempotencyKey: "submit"}, Summary: "已核对旧版 CSV"}))
 	taskPath := channelAPI(f.scope) + "/tasks/" + string(work.Task.ID)
-	libraryResponse[domain.Review](t, libraryRequest(t, server, http.MethodPost, taskPath+"/reviews", "accept", "",
-		domain.ReviewInput{SubmissionID: sub.ID, Outcome: domain.ReviewAccepted}), http.StatusCreated)
+	libraryResponse[domain.TaskWorkInput](t, libraryRequest(t, server, http.MethodPost, taskPath+"/work-inputs", "revise", "",
+		domain.WorkInput{Content: "只核对第一列", Constraint: "只核对第一列"}), http.StatusCreated)
 	if got := call(token, domain.ToolRecordExperience, args); got.Code != first.Code || !bytes.Equal(got.Body.Bytes(), first.Body.Bytes()) {
-		t.Errorf("experience replay after acceptance = HTTP %d %s, want original receipt %s", got.Code, got.Body, first.Body)
+		t.Errorf("experience replay after task revision = HTTP %d %s, want original receipt %s", got.Code, got.Body, first.Body)
 	} else {
-		t.Log("experience replay after acceptance returned the original response byte for byte")
+		t.Log("experience replay after task revision returned the original response byte for byte")
 	}
 	changed := args
 	changed.Decision = "切换到新版导出器"
-	denied("changed payload after acceptance", call(token, domain.ToolRecordExperience, changed), domain.Conflict)
+	denied("changed payload after task revision", call(token, domain.ToolRecordExperience, changed), domain.Conflict)
 	changed.IdempotencyKey = "new-experience"
-	denied("new write after acceptance", call(token, domain.ToolRecordExperience, changed), domain.PreconditionFailed)
-	denied("search after acceptance", call(token, domain.ToolSearchExperiences, domain.ToolSearchExperiencesInput{}), domain.PreconditionFailed)
+	denied("new write after task revision", call(token, domain.ToolRecordExperience, changed), domain.PreconditionFailed)
+	denied("search after task revision", call(token, domain.ToolSearchExperiences, domain.ToolSearchExperiencesInput{}), domain.PreconditionFailed)
 
 	memberPath := channelAPI(f.scope) + "/members/" + string(owner.ID)
 	revoked := member

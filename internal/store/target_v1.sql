@@ -403,7 +403,6 @@ CREATE TABLE tasks (
     description TEXT NOT NULL DEFAULT '',
     acceptance TEXT NOT NULL DEFAULT '',
     kind TEXT NOT NULL DEFAULT 'general' CHECK(kind IN ('general', 'coding')),
-    verification_required INTEGER NOT NULL DEFAULT 0 CHECK(verification_required IN (0, 1)),
     workspace_write INTEGER NOT NULL DEFAULT 0 CHECK(workspace_write IN (0, 1)),
     assignee_member_id TEXT,
     status TEXT NOT NULL DEFAULT 'open'
@@ -648,21 +647,6 @@ CREATE TABLE submissions (
         REFERENCES messages(id, project_id, channel_id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
 
-CREATE TABLE verifications (
-    id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
-    project_id TEXT NOT NULL,
-    channel_id TEXT NOT NULL,
-    task_id TEXT NOT NULL,
-    submission_id TEXT NOT NULL,
-    verifier_id TEXT NOT NULL CHECK(trim(verifier_id) <> ''),
-    kind TEXT NOT NULL CHECK(trim(kind) <> ''),
-    outcome TEXT NOT NULL CHECK(outcome IN ('pending', 'passed', 'failed', 'inconclusive')),
-    evidence_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(evidence_json)),
-    created_at TEXT NOT NULL CHECK(created_at <> ''),
-    FOREIGN KEY(task_id, project_id, channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(submission_id, project_id, channel_id) REFERENCES submissions(id, project_id, channel_id) ON DELETE RESTRICT
-) STRICT, WITHOUT ROWID;
-
 CREATE TABLE reviews (
     id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
     project_id TEXT NOT NULL,
@@ -869,42 +853,27 @@ CREATE TABLE project_experiences (
     conditions TEXT NOT NULL DEFAULT '',
     original_message_id TEXT NOT NULL,
     confirmation_message_id TEXT,
-    review_id TEXT,
-    submission_id TEXT,
     task_id TEXT,
-    artifact_id TEXT,
-    version_id TEXT,
+    report_id TEXT,
     confirmed_at TEXT NOT NULL CHECK(confirmed_at <> ''),
     selected_at TEXT NOT NULL CHECK(selected_at <> ''),
     retirement_id TEXT UNIQUE,
     retired_at TEXT,
     retirement_message_id TEXT,
     replacement_version TEXT NOT NULL DEFAULT '',
-    retirement_review_id TEXT,
-    retirement_submission_id TEXT,
     retirement_task_id TEXT,
-    retirement_artifact_id TEXT,
-    retirement_version_id TEXT,
-    retirement_witness_json TEXT CHECK(retirement_witness_json IS NULL OR json_valid(retirement_witness_json)),
+    retirement_report_id TEXT,
+    CHECK(report_id IS NULL OR task_id IS NOT NULL),
+    CHECK(retirement_report_id IS NULL OR retirement_task_id IS NOT NULL),
     CHECK((retired_at IS NULL AND retirement_id IS NULL AND retirement_message_id IS NULL AND replacement_version = ''
-           AND retirement_review_id IS NULL AND retirement_submission_id IS NULL AND retirement_task_id IS NULL
-           AND retirement_artifact_id IS NULL AND retirement_version_id IS NULL AND retirement_witness_json IS NULL)
-       OR (retired_at IS NOT NULL AND retirement_id IS NOT NULL AND retirement_message_id IS NOT NULL
-           AND ((retirement_review_id IS NULL AND retirement_submission_id IS NULL AND retirement_task_id IS NULL
-                 AND retirement_artifact_id IS NULL AND retirement_version_id IS NULL)
-             OR (retirement_review_id IS NOT NULL AND retirement_submission_id IS NOT NULL AND retirement_task_id IS NOT NULL
-                 AND retirement_artifact_id IS NOT NULL AND retirement_version_id IS NOT NULL AND trim(replacement_version) <> '')))),
+           AND retirement_task_id IS NULL AND retirement_report_id IS NULL)
+       OR (retired_at IS NOT NULL AND retirement_id IS NOT NULL AND retirement_message_id IS NOT NULL)),
     FOREIGN KEY(channel_id, project_id) REFERENCES channels(id, project_id) ON DELETE RESTRICT,
     FOREIGN KEY(original_message_id, project_id, channel_id) REFERENCES messages(id, project_id, channel_id) ON DELETE RESTRICT,
     FOREIGN KEY(confirmation_message_id, project_id, channel_id) REFERENCES messages(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(review_id, project_id, channel_id) REFERENCES reviews(id, project_id, channel_id) ON DELETE RESTRICT,
     FOREIGN KEY(task_id, project_id, channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(submission_id, artifact_id, version_id) REFERENCES submission_artifacts(submission_id, artifact_id, version_id) ON DELETE RESTRICT,
     FOREIGN KEY(retirement_message_id, project_id, channel_id) REFERENCES messages(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(retirement_review_id, project_id, channel_id) REFERENCES reviews(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(retirement_task_id, project_id, channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(retirement_submission_id, retirement_artifact_id, retirement_version_id)
-        REFERENCES submission_artifacts(submission_id, artifact_id, version_id) ON DELETE RESTRICT
+    FOREIGN KEY(retirement_task_id, project_id, channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE idempotency_keys (
@@ -1347,7 +1316,7 @@ CREATE TABLE task_dependencies (
     source_project_id TEXT NOT NULL,
     source_channel_id TEXT NOT NULL,
     cross_scope_authorized_by TEXT,
-    ready_when TEXT NOT NULL DEFAULT 'accepted' CHECK(ready_when IN ('submitted', 'verified', 'accepted')),
+    ready_when TEXT NOT NULL DEFAULT 'accepted' CHECK(ready_when IN ('submitted', 'accepted')),
     pinned_dependency_revision INTEGER CHECK(pinned_dependency_revision IS NULL OR pinned_dependency_revision > 0),
     pinned_submission_id TEXT,
     pinned_artifact_id TEXT,

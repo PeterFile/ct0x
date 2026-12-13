@@ -215,6 +215,15 @@ func TestGenericRegistryDelegationReportsThroughMemberMCP(t *testing.T) {
 		t.Fatalf("before delegation: MCP route=%t, observed MCP=%t", status.MCPToolRoute, status.Capabilities.MCP)
 	}
 	h := sliceRoutes(t, f)
+	var statuses []struct {
+		ID           string
+		MCPToolRoute bool `json:"mcp_tool_route"`
+		Capabilities domain.AdapterCapabilities
+	}
+	sliceRequest(t, h, "GET", "/api/v1/providers", nil, "", http.StatusOK, &statuses)
+	if len(statuses) != 1 || statuses[0].ID != d.ID || !statuses[0].MCPToolRoute || statuses[0].Capabilities.MCP {
+		t.Fatal("expected an available member tool route without observed use")
+	}
 	path := channelAPI(f.scope) + "/tasks/" + string(work.Task.ID)
 	var created domain.WorkDelegation
 	sliceRequest(t, h, "POST", path+"/delegations", domain.DelegationInput{DelegateMemberID: delegate.ID, Question: "复核离线样本"},
@@ -230,93 +239,6 @@ func TestGenericRegistryDelegationReportsThroughMemberMCP(t *testing.T) {
 	sliceRequest(t, h, "GET", path+"/delegations", nil, "", http.StatusOK, &delegations)
 	if len(delegations.Items) != 1 || delegations.Items[0].ID != created.ID || delegations.Items[0].Status != "reported" {
 		t.Fatalf("delegation did not complete with the report: %+v", delegations.Items)
-	}
-}
-
-func TestGenericRegistryVerifierMCPDoesNotEstablishMemberCapability(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("HOME", root)
-	d := genericEvidenceDescriptor(t, root, "verifier-only", provider.TransportACP)
-	d.NoAccount = true
-	s, _ := prepareGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, d))
-	f, owner := genericEvidenceMember(t, s, d.ID)
-	f.startLegacyChannel(t)
-	work := registryFixtureTextTask(t, f, owner)
-	ownerRun := waitProviderRun(t, f, owner.ID, domain.RunSucceeded)
-	if ownerRun.Attempt == nil {
-		t.Fatal("fixture task did not create an attempt")
-	}
-	sub, err := s.Submit(f.ctx, f.scope, work.Task.ID, domain.SubmissionInput{AttemptID: ownerRun.Attempt.ID, Summary: "交付确定结果"}, key("submit"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	verifier, err := s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{Name: "验证者", ProviderID: d.ID}, key("verifier"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	h := sliceRoutes(t, f)
-	path := channelAPI(f.scope) + "/tasks/" + string(work.Task.ID)
-	var statuses []struct {
-		MCPToolRoute bool                       `json:"verifier_tools"`
-		Capabilities domain.AdapterCapabilities `json:"capabilities"`
-	}
-	sliceRequest(t, h, "GET", "/api/v1/providers", nil, "", 200, &statuses)
-	if len(statuses) != 1 || !statuses[0].MCPToolRoute || statuses[0].Capabilities.MCP {
-		t.Errorf("dedicated verifier route before any member MCP success = %+v", statuses)
-	}
-	var pending domain.Verification
-	sliceRequest(t, h, "POST", path+"/verification-requests", domain.VerificationRequestInput{SubmissionID: sub.ID, VerifierMemberID: verifier.ID},
-		"verify", 201, &pending)
-	run := waitProviderRun(t, f, verifier.ID, domain.RunSucceeded)
-	if run.Receipt == nil || run.Receipt.Text != "验证夹具已调用 MCP" {
-		t.Fatal("verifier fixture did not confirm a successful MCP response")
-	}
-	var checks domain.Page[domain.Verification]
-	sliceRequest(t, h, "GET", path+"/verifications", nil, "", 200, &checks)
-	if len(checks.Items) != 2 || checks.Items[0].RequestID != pending.ID || checks.Items[0].Outcome != domain.VerificationPassed {
-		t.Fatalf("verifier did not persist its conclusion through the dedicated route: %+v", checks.Items)
-	}
-	assertGenericEvidence(t, readProviderStatus(t, s), domain.ConnectivityAvailable, false)
-}
-
-func TestVerificationRequestRejectsUnsupportedAdapterREST(t *testing.T) {
-	for _, transport := range []provider.AdapterTransport{provider.TransportNonInteractive, provider.TransportACP} {
-		t.Run(string(transport), func(t *testing.T) {
-			root := t.TempDir()
-			t.Setenv("HOME", root)
-			d := genericEvidenceDescriptor(t, root, "non-interactive", provider.TransportNonInteractive)
-			d.NoAccount = true
-			verifierID := d.ID
-			descriptors := []provider.AdapterDescriptor{d}
-			if transport == provider.TransportACP {
-				d.ID, d.Transport = "offline-acp-without-mcp", transport
-				verifierID = d.ID
-				descriptors = append(descriptors, d)
-			}
-			s, _ := prepareGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, descriptors...))
-			f, owner := genericEvidenceMember(t, s, descriptors[0].ID)
-			f.startLegacyChannel(t)
-			work := registryFixtureTextTask(t, f, owner)
-			ownerRun := waitProviderRun(t, f, owner.ID, domain.RunSucceeded)
-			if ownerRun.Attempt == nil {
-				t.Fatal("fixture task did not create an attempt")
-			}
-			verifier, err := s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{Name: "验证者", ProviderID: verifierID}, key("verifier"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			h := sliceRoutes(t, f)
-			path := channelAPI(f.scope) + "/tasks/" + string(work.Task.ID)
-			var sub domain.Submission
-			sliceRequest(t, h, "POST", path+"/submissions", domain.SubmissionInput{AttemptID: ownerRun.Attempt.ID, Summary: "固定结果"}, "submit", 201, &sub)
-			sliceRequest(t, h, "POST", path+"/verification-requests", domain.VerificationRequestInput{SubmissionID: sub.ID,
-				VerifierMemberID: verifier.ID}, "verify", 403, nil)
-			var checks domain.Page[domain.Verification]
-			sliceRequest(t, h, "GET", path+"/verifications", nil, "", 200, &checks)
-			if len(checks.Items) != 0 {
-				t.Fatalf("unsupported verifier created a verification: %+v", checks.Items)
-			}
-		})
 	}
 }
 
@@ -566,20 +488,17 @@ func TestGenericEvidenceFixtureProcess(t *testing.T) {
 				len(setup.MCPServers[0].Headers) != 1 || setup.MCPServers[0].Headers[0].Name != "Authorization" {
 				os.Exit(1)
 			}
-			if setup.MCPServers[0].Name != domain.MemberMCPName && (mode != "verifier-only" || setup.MCPServers[0].Name != domain.VerifierMCPName) {
+			if setup.MCPServers[0].Name != domain.MemberMCPName {
 				os.Exit(1)
 			}
 			response["result"] = map[string]string{"sessionId": session}
 		case "session/prompt":
 			server := setup.MCPServers[0]
-			call := server.Name == domain.VerifierMCPName || (mode != "opt-in-only" && mode != "verifier-only")
+			call := mode != "opt-in-only"
 			if call && !callGenericFixtureMCP(mode, server.URL, server.Headers[0].Value, request.Params) {
 				os.Exit(1)
 			}
 			text := "离线夹具答复"
-			if server.Name == domain.VerifierMCPName {
-				text = "验证夹具已调用 MCP"
-			}
 			if output.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": session,
 				"update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": text}}}}) != nil {
 				os.Exit(1)
@@ -601,8 +520,6 @@ func callGenericFixtureMCP(mode, endpoint, auth string, params json.RawMessage) 
 	switch mode {
 	case "denied-tool-call":
 		body = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_skill_draft","arguments":{"idempotency_key":"fixture-key","name":"fixture","content":"夹具"}}}`
-	case "verifier-only":
-		body = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"record_verification","arguments":{"idempotency_key":"fixture-result","outcome":"passed","evidence":"离线夹具已核对验收条件"}}}`
 	case "delegation-report":
 		var prompt struct{ Prompt []struct{ Text string } }
 		if json.Unmarshal(params, &prompt) != nil || len(prompt.Prompt) == 0 {

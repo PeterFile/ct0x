@@ -205,7 +205,7 @@ article.decision-card, .ops .decision-card {
   padding: 10px;
 }
 .decision-body dt, .decision-metadata { color: var(--color-muted); }
-.decision-body > dl dd, .decision-receipt p { white-space: pre-wrap; }
+.decision-body > dl dd, .decision-receipt[open] summary span { white-space: pre-wrap; }
 .decision-metadata { gap: 4px 14px; font-size: var(--text-meta); }
 .decision-metadata .technical-facts { padding: 0; border: 0; }
 .decision-metadata .technical-facts summary { font-size: inherit; }
@@ -241,16 +241,24 @@ article.decision-card, .ops .decision-card {
 .decision-form .decision-accept:hover { background: #18623e; }
 .decision-form .decision-reject { background: #ba3542; color: white; border-color: transparent; }
 .decision-form .decision-reject:hover { background: #a12632; }
-.decision-receipt {
+.decision-receipt > summary {
+  cursor: pointer;
   display: grid;
-  grid-template-columns: 18px minmax(0, 1fr);
+  grid-template-columns: 18px minmax(0, 1fr) 16px;
   gap: 2px 8px;
   background: #5865f21c;
   border-left: 3px solid var(--color-brand);
   border-radius: 3px;
   padding: 10px;
 }
-.decision-receipt svg { color: var(--color-success); }
+.decision-receipt > summary::-webkit-details-marker { display: none; }
+.decision-receipt > summary svg:first-child { color: var(--color-success); }
+.decision-receipt > summary svg:last-of-type { color: var(--color-muted); }
+.decision-receipt[open] > summary svg:last-of-type { transform: rotate(180deg); }
+.decision-receipt > summary span { overflow-wrap: anywhere; }
+.decision-receipt:not([open]) > summary span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.channel-receipts > summary { color: var(--color-muted); cursor: pointer; padding-block: 8px; }
+.channel-receipts article { margin-block: 12px; }
 .decision-receipt time { grid-column: 2; }
 @container (min-width: 26rem) {
   .decision-body { padding: 16px 18px 16px 68px; }
