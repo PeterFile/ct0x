@@ -57,6 +57,7 @@ export type LiveRunActivity = Pick<Frame, "turn_id" | "attempt_id" | "sequence" 
   text: string;
   cropped: boolean;
   closed: boolean;
+  endedAt?: number;
   parts: LivePart[];
 };
 
@@ -277,6 +278,7 @@ export function applyLiveActivity(runs: Runs, data: string, project: string, cha
     parts,
     state,
     closed: frame.closed === true,
+    endedAt: frame.closed && previous && !previous.closed ? at : undefined,
   });
   if (result.size > 64) {
     const removable = [...result.values()].find(run => run.closed) ?? result.values().next().value;

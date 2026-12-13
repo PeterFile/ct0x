@@ -1,0 +1,83 @@
+import { createContext, useContext, useEffect, useReducer, type ReactNode } from "react";
+import { Avatar, type AvatarMood } from "../../Avatar";
+import type { LiveRunActivity } from "../../api/liveActivity";
+import type { Decision } from "../../api/types";
+import { liveStatusLabel } from "../chat/liveStatus";
+
+export type MemberAction = { mood: AvatarMood; label: string; detail?: string };
+const idle: MemberAction = { mood: "idle", label: "空闲" };
+const disconnected: MemberAction = { mood: "unknown", label: "连接中断，当前动作未知" };
+const feedbackDuration = 2500;
+const priority: Record<AvatarMood, number> = {
+  idle: 0, completed: 1, waiting: 2, thinking: 3, working: 4, responding: 5, unknown: 6, blocked: 7, question: 8,
+};
+const Activity = createContext({ actions: new Map<string, MemberAction>(), fallback: idle });
+
+function runAction(run: LiveRunActivity): MemberAction {
+  const label = liveStatusLabel(run, true);
+  if (run.state === "unknown") return { mood: "unknown", label };
+  if (run.closed) {
+    if (run.state === "succeeded") return { mood: "completed", label: "已完成" };
+    if (run.state === "aborted" || run.state === "aborted_after_crash" || !run.state) return idle;
+    return { mood: "blocked", label };
+  }
+  if (run.state === "starting" || run.state === "cancel_requested" ||
+      run.phase === "awaiting_receipt" || run.phase === "checking_receipt") return { mood: "waiting", label };
+  if (run.phase === "thinking" || run.phase === "responding") return { mood: run.phase, label };
+  if (run.phase === "working" || run.state === "running") {
+    const last = run.parts.at(-1);
+    if (last?.kind === "tool" && last.tool.state === "pending") return { mood: "waiting", label: "等待执行" };
+    const name = last?.kind === "tool" && last.tool.state === "running" && last.tool.name;
+    return { mood: "working", label, detail: name ? label + " · " + name : undefined };
+  }
+  return { mood: "unknown", label: "当前动作未知" };
+}
+
+export function MemberActivity({ runs, fresh, offline, decisions, children }: {
+  runs: ReadonlyMap<string, LiveRunActivity>; fresh: boolean; offline: boolean; decisions: readonly Decision[]; children: ReactNode;
+}) {
+  const [, refresh] = useReducer(value => value + 1, 0);
+  const actions = new Map<string, MemberAction>();
+  const now = Date.now();
+  let expires = Infinity;
+
+  function offer(id: string, action: MemberAction) {
+    if (priority[action.mood] > priority[actions.get(id)?.mood ?? "idle"]) actions.set(id, action);
+  }
+
+  if (fresh) {
+    for (const run of runs.values()) {
+      if (run.closed && run.state !== "unknown") {
+        if (!run.endedAt || run.endedAt + feedbackDuration <= now) continue;
+        expires = Math.min(expires, run.endedAt + feedbackDuration);
+      }
+      offer(run.member_id, runAction(run));
+    }
+    for (const decision of decisions) {
+      const member = decision.owner_member_id || decision.question.requested_task?.assignee_member_id || decision.author_member_id;
+      const blocked = decision.kind === "unblock" || decision.kind === "handover";
+      const label = blocked ? "任务受阻" : decision.kind === "authorization" ? "等待你授权" : "等你回答";
+      offer(member, { mood: blocked ? "blocked" : "question", label, detail: label + " · " + decision.question.text });
+    }
+  }
+  useEffect(() => {
+    if (!Number.isFinite(expires)) return;
+    const timer = setTimeout(refresh, Math.max(0, expires - Date.now()));
+    return () => clearTimeout(timer);
+  }, [expires]);
+
+  return <Activity value={{ actions, fallback: offline ? disconnected : idle }}>{children}</Activity>;
+}
+
+export function useMemberActivity() {
+  return useContext(Activity);
+}
+
+export function ActiveAvatar({ id, name, size }: { id: string; name: string; size?: number }) {
+  const { actions, fallback } = useMemberActivity();
+  const action = actions.get(id) ?? fallback;
+  const hint = name + " · " + (action.detail ?? action.label);
+  return <span className="active-avatar" role="img" aria-label={hint} data-action={hint} tabIndex={0}>
+    <Avatar id={id} mood={action.mood} size={size} />
+  </span>;
+}
