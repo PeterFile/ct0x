@@ -264,13 +264,6 @@ function RunDetails({ run, context, write, memberLabel }: { run: AgentRun; conte
     </details>}
     {reconcilable(run.state) && <ReconcileControls key={run.attempt?.id ?? run.id}
       attempt={run.attempt ? { ...run.attempt, process: run.process } : run} write={write} />}
-    {run.submission && <article><h4>本次交付</h4>
-      <Facts rows={[
-        ["成果", "已提交"],
-        ["用户验收", run.submission.review === "accepted" ? "已验收" : run.submission.review === "rejected" ? "已拒收" : "暂无验收记录"],
-      ]} />
-      <TechnicalFacts rows={[["提交 ID", run.submission.submission_id]]} />
-    </article>}
     <h4>运行时间线</h4>
     {!!run.active_tools?.length && <p>操作状态截至最近一次读取运行详情时。</p>}
     {run.receipt?.tools_cropped && <p>操作较多，仅保留前 {run.receipt.tools?.length} 项记录。</p>}

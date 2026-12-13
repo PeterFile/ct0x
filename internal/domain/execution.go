@@ -703,11 +703,6 @@ type RunReconciliation struct {
 	CreatedAt time.Time       `json:"created_at"`
 }
 
-type RunSubmission struct {
-	SubmissionID ID            `json:"submission_id"`
-	Review       ReviewOutcome `json:"review,omitempty"`
-}
-
 type AgentRun struct {
 	Turn
 	RunActivity
@@ -717,7 +712,6 @@ type AgentRun struct {
 	ActiveToolsCropped  bool                 `json:"active_tools_cropped,omitempty"`
 	ActivePhases        []ObservedPhase      `json:"active_phases,omitempty"`
 	ActivePhasesCropped bool                 `json:"active_phases_cropped,omitempty"`
-	Submission          *RunSubmission       `json:"submission,omitempty"`
 	Trigger             *Message             `json:"trigger,omitempty"`
 	Reply               *Message             `json:"reply,omitempty"`
 	PublicExplanation   string               `json:"public_explanation,omitempty"`

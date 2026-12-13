@@ -180,27 +180,27 @@ beforeEach(() => {
   vi.stubGlobal("EventSource", FakeSource);
 });
 
-it("运行详情在另一窗口验收同一次提交后更新", async () => {
+it("另一窗口中的运行结束后，已打开的日志更新本轮执行回执", async () => {
   setup();
   const fallback = globalThis.fetch;
-  const run = { ...scope, ...stamp, id: "execution", member_id: author.id, state: "succeeded", trust: "trusted_local" };
-  let review: string | undefined;
+  const run = { ...scope, ...stamp, id: "execution", member_id: author.id, state: "running", trust: "trusted_local" };
+  let finished = false;
   vi.stubGlobal("fetch", (source: string, init?: RequestInit) => {
     const path = new URL(source, "http://localhost").pathname;
-    if (path === base + "/me/agent-runs") return Promise.resolve(page([run]));
-    if (path === base + "/me/agent-runs/execution") {
-      return Promise.resolve(Response.json({ ...run, submission: { submission_id: "submitted", review } }));
-    }
+    const detail = finished ? { ...run, state: "succeeded", receipt: { state: "succeeded", finished_at: now, text: "已核对频道记录" } } : run;
+    if (path === base + "/me/agent-runs") return Promise.resolve(page([detail]));
+    if (path === base + "/me/agent-runs/execution") return Promise.resolve(Response.json(detail));
     return fallback(source, init);
   });
   render(<App />);
   await openChannel();
   fireEvent.click(screen.getByRole("button", { name: "Agent 运行日志" }));
-  fireEvent.click(await screen.findByRole("button", { name: /^已完成/ }));
-  expect(await screen.findByText("暂无验收记录")).toBeVisible();
-  review = "accepted";
-  act(() => FakeSource.instances.at(-1)!.send("task", "review-received", scope));
-  expect(await screen.findByText("已验收")).toBeVisible();
+  fireEvent.click(await screen.findByRole("button", { name: /^运行中/ }));
+  expect(await screen.findByText("取消运行")).toBeVisible();
+  finished = true;
+  act(() => FakeSource.instances.at(-1)!.send("turn", run.id, scope));
+  expect(await screen.findByText("已核对频道记录")).toBeVisible();
+  expect(screen.queryByText("取消运行")).toBeNull();
 });
 
 describe("原生工作台", () => {
