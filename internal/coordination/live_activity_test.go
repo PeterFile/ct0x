@@ -185,11 +185,12 @@ func TestFailedOperationsSurviveSuccessfulTurnAndReplay(t *testing.T) {
 		bus.PublishLiveActivity(scope, turn, turn, domain.ProviderActivity{AttemptID: "attempt", Phase: domain.LiveResponding, Text: "答复"})
 		send("private-1", domain.LiveToolRunning)
 		send("private-1", domain.LiveToolSucceeded)
-		rows, truncated := bus.ToolReceipts(scope, turn, turn, "attempt")
-		if truncated || len(rows) != 18 || rows[0].Index != 1 || rows[0].Source != domain.LivePlatform || rows[0].Operation != domain.ToolSendMessage || rows[0].State != domain.LiveToolFailed || rows[1].State != domain.LiveToolSucceeded {
+		observed := bus.ActivityReceipt(scope, turn, turn, "attempt", nil)
+		rows := observed.Tools
+		if observed.ToolsCropped || len(rows) != 18 || rows[0].Index != 1 || rows[0].Source != domain.LivePlatform || rows[0].Operation != domain.ToolSendMessage || rows[0].State != domain.LiveToolFailed || rows[1].State != domain.LiveToolSucceeded {
 			t.Fatalf("lost or duplicated results: %+v", rows)
 		}
-		if other, _ := bus.ToolReceipts(scope, turn, turn, "other"); len(other) != 0 {
+		if other := bus.ActivityReceipt(scope, turn, turn, "other", nil); len(other.Tools) != 0 || len(other.Phases) != 0 {
 			t.Fatal("results leaked to another attempt")
 		}
 	}
@@ -225,7 +226,7 @@ func TestActivityBoundedSnapshotAndUnknownToolReceipt(t *testing.T) {
 	if err != nil || len(raw) > 4096 || len(frame.Tools) != 12 || frame.State != domain.RunCancelRequested || frame.Text == "" {
 		t.Fatalf("invalid snapshot %d", len(raw))
 	}
-	rows, _ := bus.ToolReceipts(scope, "turn", "member", "")
+	rows := bus.ActivityReceipt(scope, "turn", "member", "", nil).Tools
 	if len(rows) != 12 || !rows[0].Uncertain || rows[0].State != domain.LiveToolRunning {
 		t.Fatalf("unexpected inferred completion: %+v", rows)
 	}
@@ -233,5 +234,78 @@ func TestActivityBoundedSnapshotAndUnknownToolReceipt(t *testing.T) {
 	closed := singleActivity(t, bus, scope, nil)
 	if len(closed.Tools) != len(rows) || !closed.Tools[0].Uncertain || closed.Tools[0].State != domain.LiveToolRunning {
 		t.Fatalf("lost uncertain operations on reconnect: %+v", closed)
+	}
+}
+
+func TestObservedToolTimesRequireEachTransition(t *testing.T) {
+	bus := coordination.NewEvents()
+	scope := domain.Scope{ProjectID: "p", ChannelID: "c"}
+	send := func(key string, state domain.LiveToolState) {
+		bus.PublishLiveActivity(scope, "run", "member", domain.ProviderActivity{
+			Tool: &domain.ProviderToolActivity{Key: key, Kind: domain.LiveRead, State: state},
+		})
+	}
+	send("first", domain.LiveToolPending)
+	send("first", domain.LiveToolRunning)
+	send("overlap", domain.LiveToolRunning)
+	first := singleActivity(t, bus, scope, nil)
+	send("first", domain.LiveToolRunning)
+	send("first", domain.LiveToolSucceeded)
+	send("terminal-only", domain.LiveToolFailed)
+	send("queued", domain.LiveToolPending)
+	completed := bus.LiveActivity(scope, "run", "member", "")
+	send("first", domain.LiveToolFailed)
+	rows := bus.ActivityReceipt(scope, "run", "member", "", nil).Tools
+	if len(rows) != 4 || len(first.Tools) != 2 || len(completed.Tools) != 4 {
+		t.Fatalf("missing observations: %+v", rows)
+	}
+	tool := rows[0]
+	if tool.PendingAt == "" || tool.PendingAt > tool.StartedAt || tool.StartedAt > rows[1].StartedAt || rows[1].StartedAt > tool.FinishedAt ||
+		tool.StartedAt != first.Tools[0].StartedAt || first.Tools[0].FinishedAt != "" || tool != completed.Tools[0] || tool.State != domain.LiveToolSucceeded {
+		t.Fatalf("tool timestamps changed across repeated events: %+v", rows)
+	}
+	if rows[1].FinishedAt != "" || !rows[1].Uncertain || rows[1].PendingAt != "" ||
+		rows[2].StartedAt != "" || rows[2].PendingAt != "" || rows[2].FinishedAt == "" || rows[2].Uncertain ||
+		rows[3].PendingAt == "" || rows[3].StartedAt != "" || rows[3].FinishedAt != "" || !rows[3].Uncertain {
+		t.Fatalf("invented tool times: %+v", rows)
+	}
+}
+
+func TestObservedPhasesDoNotInferAnEndOrRepeatText(t *testing.T) {
+	bus := coordination.NewEvents()
+	scope := domain.Scope{ProjectID: "p", ChannelID: "c"}
+	publish := func(phase domain.LivePhase, text string) {
+		bus.PublishLiveActivity(scope, "run", "member", domain.ProviderActivity{Phase: phase, Text: text})
+	}
+	publish(domain.LiveThinking, "private-reasoning")
+	publish(domain.LiveResponding, "公")
+	publish(domain.LiveResponding, "开")
+	publish(domain.LiveAwaitingReceipt, "")
+	publish(domain.LiveCheckingReceipt, "")
+	frame := singleActivity(t, bus, scope, nil)
+	open := bus.ActivityReceipt(scope, "run", "member", "", nil)
+	if frame.Text != "公开" || len(open.Phases) != 4 || open.PhasesCropped {
+		t.Fatalf("phase grouping or disclosure: %+v, %+v", frame, open)
+	}
+	for i, kind := range []domain.LivePhase{domain.LiveThinking, domain.LiveResponding, domain.LiveAwaitingReceipt, domain.LiveCheckingReceipt} {
+		step := open.Phases[i]
+		if step.Phase != kind || step.StartedAt == "" || step.Sequence == 0 ||
+			i > 0 && (open.Phases[i-1].FinishedAt != step.StartedAt || open.Phases[i-1].Sequence >= step.Sequence) {
+			t.Fatalf("phase order: %+v", open.Phases)
+		}
+	}
+	early := time.Unix(0, 0)
+	if open.Phases[3].FinishedAt != "" || bus.ActivityReceipt(scope, "run", "member", "", &early).Phases[3].FinishedAt != "" {
+		t.Fatal("missing or inconsistent receipt closed the final phase")
+	}
+	for range 300 {
+		publish(domain.LiveThinking, "")
+		publish(domain.LiveResponding, "")
+	}
+	finish := time.Now().Add(time.Hour)
+	cut := bus.ActivityReceipt(scope, "run", "member", "", &finish)
+	if !cut.PhasesCropped || len(cut.Phases) != 512 || cut.Phases[511].FinishedAt == "" ||
+		cut.Phases[511].FinishedAt >= finish.UTC().Format(time.RFC3339Nano) || open.Phases[3].FinishedAt != "" {
+		t.Fatalf("truncated receipt lost the observed boundary: %d phases", len(cut.Phases))
 	}
 }

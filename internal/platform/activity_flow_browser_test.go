@@ -115,6 +115,11 @@ func TestActivityFlowBrowser(t *testing.T) {
 		}
 		finished := time.Now().UTC()
 		result.State, result.FinishedAt = domain.RunAborted, &finished
+		cacheWrite := int64(64)
+		result.Usage = &domain.Usage{InputTokens: 1024, CacheReadTokens: 256, OutputTokens: 48}
+		result.FirstCallUsage = &domain.Usage{InputTokens: 640, CacheReadTokens: 128, OutputTokens: 24}
+		result.Accounting = &domain.InferenceAccounting{Usage: result.Usage, CacheWriteTokens: &cacheWrite, Complete: true,
+			Cost: &domain.MonetaryCost{Amount: "0.003", Currency: "USD", Basis: domain.CostCLIEstimate}}
 		return result, nil
 	}
 	if err := f.s.Start(f.ctx); err != nil {

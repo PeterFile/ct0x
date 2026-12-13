@@ -84,7 +84,9 @@
 .live-tool[open] > summary svg:last-child { transform: rotate(180deg); }
 .live-tool > p { font-size: var(--text-meta); margin: 2px 0; }
 .message-body .reply-progress { margin-top: 6px; overflow-wrap: anywhere; }
-.reply-progress p { color: var(--color-muted); margin: 2px 0; }
+.reply-progress > .trace-open { padding: 3px 6px; margin-top: 4px; font-size: var(--text-small); border: 0; }
+.reply-progress > .trace-open:hover { background: var(--color-selected); }
+.reply-progress > p { color: var(--color-muted); margin: 2px 0; }
 .live-successes > summary { min-height: 26px; cursor: pointer; color: var(--color-accent); }
 .live-successes > summary::-webkit-details-marker { display: none; }
 .live-successes:not([open]) > summary svg { transform: rotate(-90deg); }

@@ -183,8 +183,8 @@ func checkReadInvestigation(t *testing.T, f fixture, api *http.Server, worker do
 	case <-time.After(4 * time.Second):
 		t.Fatal("offline investigation did not acquire an execution session")
 	}
-	read, err := policyMCP[domain.ToolReadArtifactResult](t, api, req.MCPToken, domain.ToolReadArtifact,
-		domain.ToolReadArtifactInput{ReadGrantID: grant.ID, Path: "sample.txt"})
+	read, err := policyMCP[domain.ToolReadWorkspaceFileResult](t, api, req.MCPToken, domain.ToolReadWorkspaceFile,
+		domain.ToolReadWorkspaceFileInput{ReadGrantID: grant.ID, Path: "sample.txt"})
 	t.Logf("HTTP chat auto-admitted=%t, Mandate grants=%d, MCP read returned sample=%t, error=%v", request.Task != nil, len(work.Mandate.GrantIDs), read.Text != nil, err)
 	if wantRead {
 		if err != nil || read.Text == nil || *read.Text != investigationSample {

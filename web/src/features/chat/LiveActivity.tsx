@@ -1,5 +1,7 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useMemo, useState, type ReactNode } from "react";
 import { Avatar, MemberName } from "../../Avatar";
+import { ActiveAvatar } from "../members/MemberActivity";
+import { liveStatusLabel, phases, statuses } from "./liveStatus";
 import { Icon } from "../../Icon";
 import { api, channelPath, errorText, request } from "../../api/client";
 import { useQuery } from "../../api/queries";
@@ -11,27 +13,7 @@ import { recipientNames } from "./mentions";
 import type { PublishedSteps } from "./replies";
 import "./live.css";
 
-const statuses = {
-  starting: "等待启动",
-  running: "执行中",
-  cancel_requested: "等待停止回执",
-  unknown: "运行结果待核对",
-  not_started: "运行未能启动",
-  succeeded: "",
-  failed: "运行失败",
-  aborted: "已停止",
-  truncated: "回复未完成",
-  failed_reconciled: "运行失败",
-  aborted_after_crash: "已停止",
-};
-
-const phases = {
-  thinking: "正在思考",
-  responding: "正在回复",
-  working: "正在执行",
-  awaiting_receipt: "执行中，等待提供方回执",
-  checking_receipt: "正在核对执行回执",
-};
+const TraceDialog = lazy(() => import("../trace/TraceDialog").then(module => ({ default: module.TraceDialog })));
 const actions = { read: "读取文件", write: "写入文件", edit: "编辑文件", command: "运行命令", connector: "调用连接器", tool: "调用工具" };
 const icons = { read: "file", write: "artifacts", edit: "edit", command: "terminal", connector: "providers", tool: "settings" } as const;
 const toolStatus = { pending: "等待执行", running: "进行中", succeeded: "已完成", failed: "失败" };
@@ -95,16 +77,21 @@ function Tools({ tools }: { tools: LiveTool[] }) {
   </details>;
 }
 
-export function ReplyProgress({ message, steps }: { message: Message; steps: PublishedSteps }) {
+export function ReplyProgress({ message, steps, memberLabel }: { message: Message; steps: PublishedSteps; memberLabel: string }) {
   const attention = steps.state !== "succeeded" || !!steps.failed || !!steps.uncertain;
   const [open, setOpen] = useState(attention);
   const [retry, setRetry] = useState(0);
-  const { data, error } = useQuery<AgentRun>(open && !steps.tools
+  const [tracing, setTracing] = useState(false);
+  const { data, error } = useQuery<AgentRun>(open && (!steps.tools || tracing)
     ? `${api}/me/agent-runs/${encodeURIComponent(steps.turn_id)}` : "", retry);
   const reply = data?.reply_message_id ?? data?.reply?.id ?? data?.messages?.[0]?.id;
   const matched = data && data.id === steps.turn_id && data.member_id === message.sender_id &&
     channelPath(data) === channelPath(message) && reply === message.id;
-  const tools = steps.tools ?? (matched ? data.receipt?.tools : undefined);
+  const run = matched && data.receipt?.tools?.length === steps.count ? data : undefined;
+  const tools = run?.receipt?.tools ?? steps.tools;
+  const failure = <p role="alert">
+    无法核对本轮步骤。<button type="button" onClick={() => setRetry(n => n + 1)}>重试</button>
+  </p>;
   const summary = [
     steps.cropped ? `已记录 ${steps.count} 个步骤，部分省略` : `${attention ? "共" : "已完成"} ${steps.count} 个步骤`,
     statuses[steps.state],
@@ -112,21 +99,23 @@ export function ReplyProgress({ message, steps }: { message: Message; steps: Pub
     steps.uncertain && `${steps.uncertain} 项待核对`,
   ].filter(Boolean).join(" · ");
   return <details className="live-successes reply-progress" aria-label="回复步骤" open={open}
-    onToggle={event => setOpen(event.currentTarget.open)}>
+    onToggle={event => {
+      setOpen(event.currentTarget.open);
+      if (!event.currentTarget.open) setTracing(false);
+    }}>
     <summary><Icon name="down" size={16} />{summary}</summary>
-    {open && (tools?.length === steps.count ? <ToolRows tools={tools.map(raw => ({
-      ...publicTool(raw), uncertain: raw.state === "running" || raw.state === "pending",
-    }))} /> : error || data ? <p role="alert">
-      无法核对本轮步骤。<button type="button" onClick={() => setRetry(n => n + 1)}>重试</button>
-    </p> : <p role="status">正在读取步骤…</p>)}
+    {open && (tools?.length === steps.count ? <>
+      <ToolRows tools={tools.map(raw => ({
+        ...publicTool(raw), uncertain: raw.state === "running" || raw.state === "pending",
+      }))} />
+      <button type="button" className="trace-open" onClick={() => setTracing(true)}>
+        <Icon name="runs" size={16} />查看追踪
+      </button>
+      {tracing && (run ? <Suspense fallback={<p role="status">正在读取追踪…</p>}>
+        <TraceDialog run={run} memberLabel={memberLabel} onClose={() => setTracing(false)} />
+      </Suspense> : error || data ? failure : <p role="status">正在读取追踪…</p>)}
+    </> : error || data ? failure : <p role="status">正在读取步骤…</p>)}
   </details>;
-}
-
-export function liveStatusLabel(run: LiveRunActivity, fresh: boolean, stop?: Stop) {
-  if (run.state === "cancel_requested" || (!run.closed && stop === "waiting")) return statuses.cancel_requested;
-  if (!fresh && !run.closed) return "正在恢复运行进度";
-  if (run.phase && (run.phase !== "thinking" || run.state !== "starting")) return phases[run.phase];
-  return run.state ? statuses[run.state] : "等待进度";
 }
 
 function StoppedReply({ run, path }: { run: LiveRunActivity; path: string }) {
@@ -174,8 +163,9 @@ export function RunControls({ activity, fresh, path, names, onSteer, steerMember
       const target = parallel ? `${member} · ${run.attempt_id ? "任务 " + run.attempt_id : "聊天"}` : member;
       const stopping = stops.get(run.turn_id);
       const ongoing = stopping !== "waiting" && (run.state === "starting" || run.state === "running");
-      const status = liveStatusLabel(run, fresh, stopping);
+      const status = liveStatusLabel(run, fresh, stopping === "waiting");
       return <div key={run.turn_id} className="live-progress" role="group" aria-label={target}>
+        <ActiveAvatar id={run.member_id} name={member} size={22} />
         <MemberName id={run.member_id}>{target}</MemberName>
         <span role="status" className="live-status">
           {status === phases.thinking && <span className="live-thinking" aria-hidden="true"><i /><i /><i /></span>}
@@ -207,7 +197,7 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, admi
     const hasText = rows.some(row => row.kind === "text");
     return <article className="live-run" data-state={run.state} data-turn={run.turn_id} data-part={first.order} data-compact={!hasText}
       key={run.turn_id + "-" + first.order}>
-      {hasText && <Avatar id={run.member_id} />}
+      {hasText && (run.closed ? <Avatar id={run.member_id} /> : <ActiveAvatar id={run.member_id} name={member} />)}
       <div>
         <header>
           <MemberName id={run.member_id}>{member}</MemberName>

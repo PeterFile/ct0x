@@ -331,6 +331,12 @@ func TestAutomaticCompactionNeedsCurrentWindowAndCommitsOneRequest(t *testing.T)
 	}
 	close(release)
 	successor := successorSession(t, f, scope, first.SessionID)
+	history, err := f.s.SessionContext(f.ctx, scope, first.SessionID, domain.PageQuery{})
+	if err != nil || history.Window != nil || len(history.Items) != 1 || history.Items[0].Trigger != domain.CompactionAutomatic ||
+		history.Items[0].Mode != "structured" || history.Items[0].State != domain.CompactionReplaced ||
+		history.Items[0].Before == nil || history.Items[0].Before.LatestTokens == nil || *history.Items[0].Before.LatestTokens != 85_000 {
+		t.Fatalf("自动压缩记录与触发窗口不匹配 %+v %v", history, err)
+	}
 	nextRun(t, f.p)
 	waitForContextRun(t, f, otherScope, otherMember.ID, queued.ID)
 	if calls.Load() != 1 || successor.CompactionSummaryJSON == "" {

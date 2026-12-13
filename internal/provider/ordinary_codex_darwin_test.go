@@ -400,8 +400,8 @@ func (f *ordinaryDarwinMCPFixture) ObserveMCP(_ context.Context, identity domain
 }
 
 func (f *ordinaryDarwinMCPFixture) CallMemberTool(_ context.Context, identity domain.ExecutionIdentity, call domain.MemberCall) (any, error) {
-	input, ok := call.Input.(domain.ToolReadArtifactInput)
-	if identity != f.identity || call.Name != domain.ToolReadArtifact || !ok ||
+	input, ok := call.Input.(domain.ToolReadWorkspaceFileInput)
+	if identity != f.identity || call.Name != domain.ToolReadWorkspaceFile || !ok ||
 		input.Path != filepath.Base(f.artifact) || input.ReadGrantID != "fixture-grant" {
 		return nil, domain.Forbidden
 	}
@@ -411,7 +411,7 @@ func (f *ordinaryDarwinMCPFixture) CallMemberTool(_ context.Context, identity do
 	}
 	f.calls.Add(1)
 	value := string(body)
-	return domain.ToolReadArtifactResult{Path: input.Path, Text: &value}, nil
+	return domain.ToolReadWorkspaceFileResult{Path: input.Path, Text: &value}, nil
 }
 
 func ordinaryDarwinFixtureModel(t *testing.T, token, filename, text string, posts *atomic.Int32, patchTested *atomic.Bool) (*httptest.Server, []byte) {
@@ -465,11 +465,11 @@ func ordinaryDarwinFixtureModel(t *testing.T, token, filename, text string, post
 				if tool.Name == "apply_patch" {
 					hasApplyPatch = true
 				}
-				if tool.Type == "function" && strings.HasSuffix(tool.Name, "__read_artifact") {
+				if tool.Type == "function" && strings.HasSuffix(tool.Name, "__read_workspace_file") {
 					name, namespace = tool.Name, ""
 				}
 				for _, nested := range tool.Tools {
-					if nested.Type == "function" && nested.Name == "read_artifact" {
+					if nested.Type == "function" && nested.Name == "read_workspace_file" {
 						name, namespace = nested.Name, tool.Name
 					}
 				}

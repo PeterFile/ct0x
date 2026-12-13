@@ -125,9 +125,9 @@ func TestProviderUsesCurrentWorktreeGrantAcrossAttempts(t *testing.T) {
 		return p
 	}
 	write := func(run taskRun, id domain.ID, content, before string) *httptest.ResponseRecorder {
-		args := fmt.Sprintf(`{"idempotency_key":%q,"name":"本次变更","content":%q,"write_grant_id":%q,"write_path":%q,"expected_hash":%q}`,
+		args := fmt.Sprintf(`{"idempotency_key":%q,"content":%q,"write_grant_id":%q,"path":%q,"expected_hash":%q}`,
 			content, content, id, name, key(before).PayloadSHA256)
-		return f.tool(run, domain.MemberMCPPath, "publish_artifact", args)
+		return f.tool(run, domain.MemberMCPPath, "write_workspace_file", args)
 	}
 	checkFile := func(dir, want string) {
 		t.Helper()
@@ -158,7 +158,7 @@ func TestProviderUsesCurrentWorktreeGrantAcrossAttempts(t *testing.T) {
 	if firstPrompt.Worktree == nil || firstPrompt.Worktree.WriteGrantID != root.ID || !slices.Contains(firstPrompt.Permissions, rootRW) || slices.Contains(firstPrompt.Permissions, otherRW) {
 		t.Fatalf("first attempt permissions: %s", first.request.Prompt)
 	}
-	toolResponse[domain.ArtifactVersion](t, write(first, root.ID, "first", "base"))
+	toolResponse[domain.ToolWriteWorkspaceFileResult](t, write(first, root.ID, "first", "base"))
 	checkFile(first.request.CWD, "first")
 	checkFile(repo, "base")
 	settle(first)
@@ -184,7 +184,7 @@ func TestProviderUsesCurrentWorktreeGrantAcrossAttempts(t *testing.T) {
 		t.Fatalf("worktree path and effective write grant missing from provider input (native session %q, after_sequence %d): %s",
 			tree.request.NativeSessionID, treePrompt.AfterSequence, tree.request.Prompt)
 	}
-	for _, expected := range []string{"完成后直接调用 submit_result", "工作树变更会随提交进入验收", "已有原生修改无需重复调用 publish_artifact", "path 和 content 二选一"} {
+	for _, expected := range []string{"完成后直接调用 submit_result", "工作树变更会随提交进入验收", "已有原生修改无需重复调用 publish_artifact", "read_workspace_file", "write_workspace_file"} {
 		if !strings.Contains(treePrompt.Worktree.Instruction, expected) {
 			t.Errorf("worktree prompt does not explain %q: %s", expected, treePrompt.Worktree.Instruction)
 		}
@@ -201,7 +201,7 @@ func TestProviderUsesCurrentWorktreeGrantAcrossAttempts(t *testing.T) {
 	if denied.Code != http.StatusOK || !strings.Contains(denied.Body.String(), `"isError":true`) || !strings.Contains(denied.Body.String(), "forbidden") {
 		t.Fatalf("replacement assignee could write outside the original directory: %d %s", denied.Code, denied.Body.String())
 	}
-	toolResponse[domain.ArtifactVersion](t, write(tree, treePrompt.Worktree.WriteGrantID, "worktree", "new base"))
+	toolResponse[domain.ToolWriteWorkspaceFileResult](t, write(tree, treePrompt.Worktree.WriteGrantID, "worktree", "new base"))
 	checkFile(other.ResolvedRoot, "base")
 	checkFile(checkout.Path, "worktree")
 	checkFile(repo, "new base")

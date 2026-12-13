@@ -283,8 +283,11 @@ type Usage struct {
 }
 
 type ExecutionReceipt struct {
+	UsageCalls                  []UsageCall                  `json:"usage_calls,omitempty"`
 	Tools                       []LiveToolActivity           `json:"tools,omitempty"`
 	ToolsCropped                bool                         `json:"tools_cropped,omitempty"`
+	Phases                      []ObservedPhase              `json:"phases,omitempty"`
+	PhasesCropped               bool                         `json:"phases_cropped,omitempty"`
 	State                       RunState                     `json:"state"`
 	Process                     ProcessIdentity              `json:"process"`
 	NativeSessionID             string                       `json:"native_session_id,omitempty"`
@@ -723,6 +726,9 @@ type AgentRun struct {
 	MemberName          string               `json:"member_name,omitempty"`
 	Attempt             *Attempt             `json:"attempt,omitempty"`
 	ActiveTools         []LiveToolActivity   `json:"active_tools,omitempty"`
+	ActiveToolsCropped  bool                 `json:"active_tools_cropped,omitempty"`
+	ActivePhases        []ObservedPhase      `json:"active_phases,omitempty"`
+	ActivePhasesCropped bool                 `json:"active_phases_cropped,omitempty"`
 	Submission          *RunSubmission       `json:"submission,omitempty"`
 	Trigger             *Message             `json:"trigger,omitempty"`
 	Reply               *Message             `json:"reply,omitempty"`

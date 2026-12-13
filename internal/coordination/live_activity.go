@@ -1,6 +1,7 @@
 package coordination
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"slices"
@@ -17,6 +18,8 @@ const (
 	maxClosedLiveTurns = 32
 	maxLiveTools       = 12
 	maxToolReceipts    = 512
+	maxPhaseReceipts   = 512
+	activityTimeFormat = "2006-01-02T15:04:05.000000000Z"
 	maxLiveTextBytes   = 3072
 	maxLiveFrameBytes  = 4096
 	liveHistorySize    = 64
@@ -40,6 +43,8 @@ type liveTurn struct {
 	attemptID         domain.ID
 	state             domain.RunState
 	phase             domain.LivePhase
+	phases            []domain.ObservedPhase
+	phasesCropped     bool
 	sequence          uint64
 	textReset         uint64
 	revisions         [liveHistorySize]liveRevision
@@ -92,8 +97,15 @@ func (r *liveTurn) apply(update domain.ProviderActivity) bool {
 		r.attemptID = update.AttemptID
 		changed = true
 	}
+	if update.Phase == domain.LiveThinking {
+		update.Text, update.ReplaceText = "", false
+	}
+	var at string
+	if update.Tool != nil || update.Phase != "" && update.Phase != r.phase {
+		at = time.Now().UTC().Format(activityTimeFormat)
+	}
 	if update.Tool != nil {
-		if r.updateTool(*update.Tool) {
+		if r.updateTool(*update.Tool, at) {
 			changed = true
 		} else {
 			update.Phase = ""
@@ -125,8 +137,10 @@ func (r *liveTurn) apply(update domain.ProviderActivity) bool {
 	}
 	switch update.Phase {
 	case domain.LiveThinking, domain.LiveResponding, domain.LiveWorking, domain.LiveAwaitingReceipt, domain.LiveCheckingReceipt:
-		changed = changed || r.phase != update.Phase
-		r.phase = update.Phase
+		if r.phase != update.Phase {
+			changed = true
+			r.changePhase(update.Phase, at)
+		}
 	}
 	switch update.State {
 	case domain.RunStarting, domain.RunRunning, domain.RunCancelRequested:
@@ -151,7 +165,22 @@ func (r *liveTurn) apply(update domain.ProviderActivity) bool {
 	return changed
 }
 
-func (r *liveTurn) updateTool(update domain.ProviderToolActivity) bool {
+func (r *liveTurn) changePhase(phase domain.LivePhase, at string) {
+	r.phase = phase
+	if r.phasesCropped {
+		return
+	}
+	if n := len(r.phases); n > 0 {
+		r.phases[n-1].FinishedAt = at
+	}
+	if len(r.phases) == maxPhaseReceipts {
+		r.phasesCropped = true
+		return
+	}
+	r.phases = append(r.phases, domain.ObservedPhase{Phase: phase, Sequence: r.sequence + 1, StartedAt: at})
+}
+
+func (r *liveTurn) updateTool(update domain.ProviderToolActivity, at string) bool {
 	if update.Key == "" || len(update.Key) > 256 {
 		return false
 	}
@@ -177,7 +206,7 @@ func (r *liveTurn) updateTool(update domain.ProviderToolActivity) bool {
 			return false
 		}
 		before := *row
-		row.State = update.State
+		recordToolState(row, update.State, at)
 		if kind != "" && (row.Kind == domain.LiveTool || row.Kind == domain.LiveCommand && kind == domain.LiveRead) {
 			row.Kind = kind
 		}
@@ -207,29 +236,62 @@ func (r *liveTurn) updateTool(update domain.ProviderToolActivity) bool {
 		r.toolIndex = make(map[string]int)
 	}
 	r.toolIndex[strings.Clone(update.Key)] = len(r.tools)
-	r.tools = append(r.tools, domain.LiveToolActivity{
-		Source: source, Operation: update.Operation, Sequence: r.sequence + 1, StartedAt: time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z"),
-		Index: len(r.tools) + 1, Kind: kind, State: update.State, LiveToolDetails: details,
-	})
+	row := domain.LiveToolActivity{
+		Source: source, Operation: update.Operation, Sequence: r.sequence + 1,
+		Index: len(r.tools) + 1, Kind: kind, LiveToolDetails: details,
+	}
+	recordToolState(&row, update.State, at)
+	r.tools = append(r.tools, row)
 	return true
 }
 
-func (b *Events) LiveTools(scope domain.Scope, turn, member, attempt domain.ID) ([]domain.LiveToolActivity, bool) {
+func recordToolState(row *domain.LiveToolActivity, state domain.LiveToolState, at string) {
+	if row.State == state {
+		return
+	}
+	row.State = state
+	switch state {
+	case domain.LiveToolPending:
+		row.PendingAt = at
+	case domain.LiveToolRunning:
+		row.StartedAt = at
+	case domain.LiveToolSucceeded, domain.LiveToolFailed:
+		row.FinishedAt = at
+	}
+}
+
+type ObservedActivity struct {
+	Tools         []domain.LiveToolActivity
+	ToolsCropped  bool
+	Phases        []domain.ObservedPhase
+	PhasesCropped bool
+}
+
+func (b *Events) LiveActivity(scope domain.Scope, turn, member, attempt domain.ID) ObservedActivity {
 	b.liveMu.Lock()
 	defer b.liveMu.Unlock()
 	r := b.liveTurns[turn]
 	if r == nil || r.scope != scope || r.memberID != member || r.attemptID != attempt {
-		return nil, false
+		return ObservedActivity{}
 	}
-	return slices.Clone(r.tools), r.toolsCropped
+	return ObservedActivity{
+		Tools: slices.Clone(r.tools), ToolsCropped: r.toolsCropped,
+		Phases: slices.Clone(r.phases), PhasesCropped: r.phasesCropped,
+	}
 }
 
-func (b *Events) ToolReceipts(scope domain.Scope, turn, member, attempt domain.ID) ([]domain.LiveToolActivity, bool) {
-	rows, cropped := b.LiveTools(scope, turn, member, attempt)
-	for i := range rows {
-		rows[i].Uncertain = rows[i].State == domain.LiveToolPending || rows[i].State == domain.LiveToolRunning
+func (b *Events) ActivityReceipt(scope domain.Scope, turn, member, attempt domain.ID, finishedAt *time.Time) ObservedActivity {
+	observed := b.LiveActivity(scope, turn, member, attempt)
+	for i, tool := range observed.Tools {
+		observed.Tools[i].Uncertain = tool.State == domain.LiveToolPending || tool.State == domain.LiveToolRunning
 	}
-	return rows, cropped
+	if n := len(observed.Phases); n > 0 && !observed.PhasesCropped && finishedAt != nil {
+		last := &observed.Phases[n-1]
+		if at := finishedAt.UTC().Format(activityTimeFormat); at >= last.StartedAt {
+			last.FinishedAt = at
+		}
+	}
+	return observed
 }
 
 func (r *liveTurn) snapshotTools(closed bool) []domain.LiveToolActivity {
@@ -362,9 +424,12 @@ func (b *Events) LiveActivityFrames(scope domain.Scope, after map[domain.ID]uint
 		return nil
 	}
 	frames := b.liveActivityFrames(scope, after)
+	firstObserved := func(tool domain.LiveToolActivity) string {
+		return cmp.Or(tool.PendingAt, tool.StartedAt, tool.FinishedAt)
+	}
 	slices.SortFunc(frames, func(a, z domain.LiveActivityFrame) int {
 		if len(a.Tools) > 0 && len(z.Tools) > 0 {
-			if order := strings.Compare(a.Tools[0].StartedAt, z.Tools[0].StartedAt); order != 0 {
+			if order := strings.Compare(firstObserved(a.Tools[0]), firstObserved(z.Tools[0])); order != 0 {
 				return order
 			}
 		} else if len(a.Tools) != len(z.Tools) {
@@ -442,7 +507,9 @@ func capLiveFrame(frame *domain.LiveActivityFrame) {
 		return
 	}
 	for i := range frame.Tools {
+		frame.Tools[i].PendingAt = ""
 		frame.Tools[i].StartedAt = ""
+		frame.Tools[i].FinishedAt = ""
 	}
 	if encodeLength() <= maxLiveFrameBytes {
 		return

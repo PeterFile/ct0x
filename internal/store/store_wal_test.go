@@ -408,11 +408,20 @@ func TestRejectedWALDatabaseDoesNotTouchOriginal(t *testing.T) {
 }
 
 func TestRejectMandatoryAcceptanceRevisionWithoutChangingWAL(t *testing.T) {
+	checkRejectedRevisionWAL(t, "r13")
+}
+
+func TestRejectAutomaticVerificationRevisionWithoutChangingWAL(t *testing.T) {
+	checkRejectedRevisionWAL(t, "r14")
+}
+
+func checkRejectedRevisionWAL(t *testing.T, revision string) {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "workspace.db")
 	st, err := Open(path)
 	requireOK(t, err)
 	defer st.Close()
-	_, err = st.writeDB.Exec(`UPDATE schema_meta SET value='r13' WHERE key='schema_revision'`)
+	_, err = st.writeDB.Exec(`UPDATE schema_meta SET value=? WHERE key='schema_revision'`, revision)
 	requireOK(t, err)
 	dbHash, walHash := sha256File(t, path), sha256File(t, path+"-wal")
 	reopened, err := Open(path)

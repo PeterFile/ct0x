@@ -139,7 +139,6 @@ export interface PolicyInput {
   default_provider_id?: string;
   default_model?: string;
   coordinator_member_id?: ID;
-  auto_verifier_member_id?: ID;
   allowed_worker_ids?: ID[];
   max_admissions: number;
   max_invite_hops: number;
@@ -476,13 +475,9 @@ export interface Review extends ReviewInput {
 export interface PublishInput {
   artifact_id?: ID;
   name: string;
-  content?: string;
-  path?: string;
+  content: string;
   expected_version_id?: ID;
   task_id?: ID;
-  write_grant_id?: ID;
-  write_path?: string;
-  expected_hash?: string;
 }
 
 export interface Artifact {
@@ -536,6 +531,7 @@ export interface DecisionQuestion {
   recommended?: number;
   action?: "continue_work" | "authorize_work" | "rebind_dependency" | "review_submission" | "handover_task" | "confirm_experience";
   policy_revision?: number;
+  policy_operation?: PolicyOperation;
   requested_task?: TaskInput;
   submission_id?: ID;
   dependency_task_id?: ID;
@@ -570,6 +566,7 @@ export interface Decision extends Scope {
   answer_review?: Omit<ReviewInput, "submission_id">;
   answer_message_id?: ID;
   created_at: Timestamp;
+  expires_at?: Timestamp;
   answered_at?: Timestamp;
   withdrawn_at?: Timestamp;
 }
@@ -612,8 +609,36 @@ export interface Session extends Scope {
   compaction_requested_at?: Timestamp;
   compaction_completed_at?: Timestamp;
   compaction_error?: string;
+  archived_at?: Timestamp;
   created_at: Timestamp;
   updated_at: Timestamp;
+}
+
+export interface SessionWindow {
+  model: string;
+  basis: "sampled" | "estimated";
+  window_tokens: number;
+  latest_tokens?: number;
+  peak_tokens?: number;
+  observed_at: Timestamp;
+}
+
+export interface CompactionRecord {
+  request_id: ID;
+  trigger?: "manual" | "automatic";
+  mode?: "native" | "structured";
+  state: CompactionState;
+  requested_at: Timestamp;
+  native_failed_at?: Timestamp;
+  finished_at?: Timestamp;
+  unknown?: boolean;
+  before?: SessionWindow;
+  first_after?: SessionWindow;
+}
+
+export interface SessionContext extends Page<CompactionRecord> {
+  session_id: ID;
+  window?: SessionWindow;
 }
 
 export interface Worktree {
@@ -723,9 +748,18 @@ export interface Usage {
   output_tokens: number;
 }
 
+export interface ObservedPhase {
+  phase: NonNullable<import("./liveActivity").LiveRunActivity["phase"]>;
+  sequence: number;
+  started_at: Timestamp;
+  finished_at?: Timestamp;
+}
+
 export interface ExecutionReceipt {
   tools?: import("./liveActivity").LiveTool[];
   tools_cropped?: boolean;
+  phases?: ObservedPhase[];
+  phases_cropped?: boolean;
   state: RunState;
   process: ProcessIdentity;
   native_session_id?: string;
@@ -733,6 +767,12 @@ export interface ExecutionReceipt {
   reason?: string;
   usage?: Usage;
   first_call_usage?: Usage;
+  accounting?: {
+    usage?: Usage;
+    cache_write_tokens?: number;
+    complete: boolean;
+    cost?: { amount: string; currency: string; basis: "provider_reported" | "cli_estimate" | "rate_estimate" | "subscription_equivalent" };
+  };
   accepted_at?: Timestamp;
   finished_at?: Timestamp;
   provider?: ProviderRunEvidence;
@@ -967,6 +1007,9 @@ export interface AgentRun extends Turn, RunActivity {
   member_name?: string;
   attempt?: Attempt;
   active_tools?: import("./liveActivity").LiveTool[];
+  active_tools_cropped?: boolean;
+  active_phases?: ObservedPhase[];
+  active_phases_cropped?: boolean;
   submission?: { submission_id: ID; verifications?: SubmissionReceipt["verifications"]; review?: Review["outcome"] };
   trigger?: Message;
   reply?: Message;
@@ -1131,6 +1174,7 @@ export type REST = {
   & Record<`POST ${ChannelPath}/artifact-read-grants`, Command<ArtifactReadGrantInput, ArtifactReadGrant>>
   & Record<`DELETE ${ChannelPath}/artifact-read-grants/{grant}`, Command<null, ArtifactReadGrant>>
   & Record<`GET ${ChannelPath}/sessions`, Paged<Session>>
+  & Record<`GET ${ChannelPath}/sessions/{session}/context`, Query<PageQuery, SessionContext>>
   & Record<`POST ${ChannelPath}/sessions/{session}/compact`, Command<null, Session>>
   & Record<`GET ${ChannelPath}/tasks`, Paged<Task>>
   & Record<`POST ${ChannelPath}/tasks`, Command<TaskInput, Task>>
@@ -1240,6 +1284,18 @@ export interface WorkReport extends Scope, HandbackInput {
   created_at: Timestamp;
 }
 
+interface WorkspaceFileWrite extends ToolWrite {
+  write_grant_id: ID;
+  path: string;
+}
+
+interface WorkspaceFileReceipt {
+  operation_id: ID;
+  path: string;
+  sha256: string;
+  size: number;
+}
+
 export interface MemberTools {
   list_members: Command<PageQuery, Page<Member>>;
   create_member: Command<ToolWrite & Pick<MemberInput, "name" | "role" | "profile_id" | "task_id">, Member>;
@@ -1266,7 +1322,19 @@ export interface MemberTools {
   handback_work: Command<ToolWrite & HandbackInput & { task_id: ID; delegation_id?: ID }, WorkReport>;
   submit_result: Command<ToolWrite & Omit<SubmissionInput, "attempt_id">, Submission>;
   publish_artifact: Command<ToolWrite & PublishInput, ArtifactVersion>;
-  read_artifact: Command<Partial<ArtifactRef> & { read_grant_id?: ID; path?: string }, Partial<ArtifactContent> & { path?: string; text?: string }>;
+  read_artifact: Command<ArtifactRef & { read_grant_id?: ID }, ArtifactContent>;
+  list_workspace_directory: Command<{ read_grant_id: ID; path?: string; limit?: number; after?: string; revision?: string }, {
+    path: string; items: { name: string; kind: string; size: number }[]; revision: string; next_after?: string;
+  }>;
+  read_workspace_file: Command<{ read_grant_id: ID; path: string; offset?: number; length?: number; encoding?: "base64"; revision?: string }, {
+    path: string; file_size: number; chunk_sha256: string; revision: string; next_offset?: number;
+  } & ({ chunk_encoding: "utf-8"; text: string } | { chunk_encoding: "base64"; base64: string })>;
+  write_workspace_file: Command<WorkspaceFileWrite & { expected_hash?: string; revision?: string; content: string }, WorkspaceFileReceipt>;
+  edit_workspace_file: Command<WorkspaceFileWrite & {
+    expected_hash?: string; revision?: string; offset?: number; delete_bytes?: number; base64: string;
+  }, WorkspaceFileReceipt>;
+  delete_workspace_file: Command<WorkspaceFileWrite & { revision: string }, WorkspaceFileReceipt>;
+  rename_workspace_file: Command<WorkspaceFileWrite & { revision: string; destination: string }, WorkspaceFileReceipt & { destination: string }>;
   search_skills: Command<PageQuery & { query?: string }, Page<SkillSnapshot>>;
   load_skill: Command<{ snapshot_id: ID; resource?: string }, { skill: SkillSnapshot; resource?: string; content: string }>;
   search_project_experiences: Command<PageQuery & { query?: string }, Page<ProjectExperience>>;

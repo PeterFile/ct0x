@@ -14,6 +14,83 @@ async page => {
   const draft = "空文件也要保留表头。";
   const messageY = {};
 
+  async function checkTrace() {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole("button", { name: "Agent 运行日志" }).click();
+    const runs = page.getByRole("region", { name: "运行列表" });
+    const response = page.waitForResponse(r => /\/me\/agent-runs\/[^/]+$/.test(new URL(r.url()).pathname) && r.ok());
+    await runs.getByRole("button", { name: /^已终止/ }).click();
+    const run = await (await response).json();
+    const show = page.getByRole("button", { name: "查看追踪" });
+    await show.click();
+    const dialog = page.getByRole("dialog", { name: "追踪" });
+    await dialog.waitFor();
+    const button = name => dialog.getByRole("button", { name });
+    const text = await dialog.innerText();
+    const receipt = run.receipt;
+    if (text.includes("private-") || text.includes("表头一致") || text.includes("排查失败原因")) {
+      throw new Error("追踪显示了内部标识或废弃回复");
+    }
+    const values = await dialog.locator("dl > div").evaluateAll(items =>
+      Object.fromEntries(items.map(el => [el.querySelector("dt").textContent, el.querySelector("dd").textContent])));
+    if (values["Token"] !== (receipt.usage.input_tokens + receipt.usage.output_tokens).toLocaleString("zh-CN") ||
+        values["缓存读取"] !== String(receipt.usage.cache_read_tokens) || values["缓存写入"] !== String(receipt.accounting.cache_write_tokens) ||
+        values["工具调用"] !== String(receipt.tools.length) || values["失败步骤"] !== "1" || values["费用"] !== "估算 $" + receipt.accounting.cost.amount) {
+      throw new Error("追踪统计与原始回执不一致");
+    }
+    const sample = receipt.tools[0];
+    const seconds = (Date.parse(sample.finished_at) - Date.parse(sample.started_at)) / 1000;
+    const duration = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 }).format(seconds < 1 ? seconds * 1000 : seconds);
+    if (!(await button(/^读取样例/).innerText()).includes(duration + (seconds < 1 ? " 毫秒" : " 秒"))) {
+      throw new Error("实际耗时包含了等待时间");
+    }
+    async function checkWidth() {
+      if (await dialog.evaluate(el => {
+        const slider = el.querySelector('input[type="range"]');
+        const width = slider.getBoundingClientRect().width;
+        return width < 48 || el.scrollWidth > el.clientWidth || [slider, ...el.querySelectorAll("button, select")].some(node => {
+          const rect = node.getBoundingClientRect();
+          return rect.left < 0 || rect.right > window.innerWidth;
+        });
+      })) throw new Error("追踪控件横向溢出或时间轴无法操作");
+    }
+    await checkWidth();
+    await page.screenshot({ path: "desktop/trace.png" });
+    await page.keyboard.press("Control+f");
+    const search = dialog.getByRole("searchbox", { name: "搜索步骤" });
+    if (!await search.evaluate(el => el === document.activeElement)) throw new Error("未聚焦步骤搜索");
+    await search.fill("旧版表头");
+    const rows = dialog.getByRole("list", { name: "实际步骤" });
+    if (await rows.getByRole("listitem").count() !== 1) throw new Error("没有按文件名过滤步骤");
+    await button("最慢步骤").click();
+    if (!(await page.locator(":focus").innerText()).includes("最慢")) throw new Error("没有定位到最慢步骤");
+    await button("定位错误").click();
+    const failed = button(/运行测试/);
+    if (!await failed.evaluate(el => el === document.activeElement) ||
+        !(await failed.innerText()).includes("耗时未知") || !await dialog.getByText("结束时间").isVisible()) {
+      throw new Error("未按真实失败记录定位，或错误推测了工具耗时");
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await dialog.getByRole("combobox", { name: "回放速度" }).selectOption("2");
+    const slider = dialog.getByRole("slider", { name: "回放位置" });
+    await button("回到起点").click();
+    await button("回放").click();
+    await page.waitForFunction(() => Number(document.querySelector('input[aria-label="回放位置"]').value) > 0);
+    await button("暂停").click();
+    await slider.press("Home");
+    await slider.press("PageUp");
+    if (Number(await slider.inputValue()) <= 0) throw new Error("键盘无法定位回放位置");
+    await checkWidth();
+    await page.screenshot({ path: "mobile/trace.png" });
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    await show.waitFor();
+    await page.getByRole("button", { name: "聊天", exact: true }).click();
+    await input.waitFor();
+    if (await input.inputValue() !== draft) throw new Error("从追踪返回后草稿丢失");
+    return { metrics: values, phases: receipt.phases.length, toolDurationMs: seconds * 1000 };
+  }
+
   async function fixture(action) {
     const status = await page.evaluate(async action => (await fetch("/__fixture/" + action, { method: "POST" })).status, action);
     if (status !== 204) throw new Error(`夹具操作 ${action} 返回 ${status}`);
@@ -58,15 +135,39 @@ async page => {
   await developer.getByText("导出开发", { exact: true }).waitFor();
   await developer.getByText("正在思考", { exact: true }).waitFor();
   if (await running.count() || !await stop.isEnabled()) throw new Error("思考期间出现独立消息或无法停止");
+  const avatar = developer.getByRole("img", { name: "导出开发 · 正在思考" });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await avatar.waitFor();
+  const isMoving = () => avatar.evaluate(node => node.getAnimations({ subtree: true }).length > 0);
+  if (!await isMoving()) throw new Error("思考头像未播放");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  if (await isMoving()) throw new Error("减少动效时仍播放头像动画");
+  await page.emulateMedia({ reducedMotion: null });
+  await page.getByRole("button", { name: "成员", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "频道详情" });
+  const face = panel.getByRole("button", { name: /^成员头像 导出开发/ });
+  await face.hover();
+  if (!await face.evaluate(node => getComputedStyle(node, "::after").content.includes("正在思考"))) throw new Error("悬停未显示当前动作");
+  await page.screenshot({ path: "desktop/avatar-thinking.png" });
+  await face.press("Enter");
+  await page.getByRole("menu").getByText("正在思考", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await input.hover();
+  if (!await face.evaluate(node => node === document.activeElement && getComputedStyle(node, "::after").content.includes("正在思考"))) {
+    throw new Error("键盘聚焦头像时未显示当前动作");
+  }
+  await panel.getByRole("button", { name: "关闭详情" }).click();
   await input.fill(draft);
   await capture("01-thinking", ["导出开发", "正在思考"], "正在思考");
   await advance("02-first-character", "我", ["导出开发", "我"], "正在回复");
+  await running.getByRole("img", { name: "导出开发 · 正在回复" }).waitFor();
   const introduction = "我先核对表头。";
   await advance("03-first-sentence", introduction, [introduction]);
 
   const sample = [introduction, "读取样例", "导出样例.csv"];
   await advance("04-tool-pending", "等待执行", [...sample, "等待执行"]);
   await advance("05-tool-running", "进行中", [...sample, "进行中"]);
+  await developer.getByRole("img", { name: /正在执行 · 读取样例/ }).waitFor();
   await advance("06-tool-succeeded", "已完成", [...sample, "已完成"]);
   const group = "已完成 2 项工具操作";
   const summary = running.getByText(group, { exact: true });
@@ -86,6 +187,7 @@ async page => {
   await fixture("disconnect-events");
   const offline = page.getByText("连接中断，正在重连", { exact: true });
   await offline.waitFor();
+  await developer.getByRole("img", { name: /连接中断，当前动作未知/ }).waitFor();
   if (await stop.isEnabled()) throw new Error("断线时仍可停止运行");
   await capture("11-disconnected", continued);
   await fixture("advance");
@@ -107,6 +209,7 @@ async page => {
   if (answer.status() !== 202 || (await answer.json()).state !== "cancel_requested") throw new Error("停止请求未确认");
   const pending = developer.getByText("等待停止回执", { exact: true });
   await pending.waitFor();
+  await developer.getByRole("img", { name: /等待停止回执/ }).waitFor();
   if (await page.getByText(/已停止/).count()) throw new Error("终态回执前已显示停止");
   await capture("13-waiting-receipt", [...continued, extra], "等待停止回执");
   const stopped = "已停止，未完成的回复未发送";
@@ -115,6 +218,7 @@ async page => {
     if (await timeline.getByText(text).count()) throw new Error("停止后仍显示临时文字");
   }
   if (await pending.isVisible() || await stop.isVisible()) throw new Error("停止后仍显示等待回执或停止操作");
+  const trace = await checkTrace();
   async function ask(question, answer) {
     await input.fill(question);
     await input.press("Enter");
@@ -152,5 +256,22 @@ async page => {
   await completed.press("Enter");
   await read.waitFor();
   await page.screenshot({ path: "desktop/16-reloaded-steps.png" });
-  return { result: "activity-flow-e2e passed", messageY };
+  const showReplyTrace = success.getByRole("button", { name: "查看追踪" });
+  await showReplyTrace.press("Enter");
+  const detail = page.getByRole("dialog", { name: "追踪" });
+  await detail.getByText("导出开发", { exact: true }).waitFor();
+  await detail.getByRole("button", { name: /读取列名.*列名.csv/ }).waitFor();
+  if ((await detail.innerText()).match(/检查列名|比较样本|读取样例|private-/)) throw new Error("追踪显示了其它轮次或内部数据");
+  await page.screenshot({ path: "desktop/17-reply-trace.png" });
+  await page.keyboard.press("Escape");
+  await detail.waitFor({ state: "detached" });
+  if (!await showReplyTrace.evaluate(el => el === document.activeElement)) throw new Error("关闭追踪后焦点未返回回复");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await failed.getByRole("button", { name: "查看追踪" }).click();
+  await detail.getByRole("button", { name: /检查列名.*失败/ }).waitFor();
+  await detail.getByRole("button", { name: /比较样本.*待核对/ }).waitFor();
+  await page.screenshot({ path: "mobile/17-reply-trace.png" });
+  await detail.getByRole("button", { name: "关闭追踪" }).click();
+  await detail.waitFor({ state: "detached" });
+  return { result: "activity-flow-e2e passed", messageY, trace };
 }

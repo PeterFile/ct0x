@@ -178,6 +178,10 @@ func TestWorktreeChangesHistory(t *testing.T) {
 	if _, err := f.s.RevokeGrant(f.ctx, f.scope, grant.ID, key("revoke changes")); err != nil {
 		t.Fatal(err)
 	}
+	messages = libraryResponse[domain.Page[domain.Message]](t, libraryRequest(t, api, "GET", history, "", "", nil), 200).Items
+	if len(messages) != 1 || messages[0].ReplySteps != nil {
+		t.Fatal("撤权后应保留答复并移除步骤入口")
+	}
 	if len(list("")) != 0 || libraryRequest(t, api, "GET", path+filePath, "", "", nil).Code != 404 {
 		t.Fatal("撤权后仍能访问变更")
 	}

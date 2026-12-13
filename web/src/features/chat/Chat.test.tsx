@@ -2,7 +2,10 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, expect, it, vi } from "vitest";
 import type { Member, Message } from "../../api/types";
 import { applyLiveActivity } from "../../api/liveActivity";
+import { stubDialogMethods } from "../../test/dialog";
 import { Chat } from "./Chat";
+
+stubDialogMethods();
 
 const scope = { project_id: "p1", channel_id: "c1", created_at: "2026-12-02T10:00:00" };
 const member: Member = { ...scope, id: "a", name: "林青", lifecycle: "permanent", status: "active", join_kind: "manual" };
@@ -632,11 +635,19 @@ it("只有真实步骤才显示摘要，全部成功后收起，展开时只展�
   expect(screen.queryByText("读取表头")).toBeNull();
   fireEvent.click(summary);
   await screen.findByText("无法核对本轮步骤。");
+  expect(screen.queryByRole("button", { name: "查看追踪" })).toBeNull();
   expect(screen.queryByText("读取表头")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "重试" }));
   expect(await screen.findByText("读取表头")).toBeVisible();
   expect(screen.getByText("表头.csv")).toBeVisible();
   expect(summary.closest("article")).not.toHaveTextContent("private-");
+  fireEvent.click(screen.getByRole("button", { name: "查看追踪" }));
+  const dialog = await screen.findByRole("dialog", { name: "追踪" }, { timeout: 5000 });
+  expect(dialog).toHaveTextContent("林青");
+  expect(dialog).toHaveTextContent("读取表头 · 表头.csv");
+  expect(dialog).not.toHaveTextContent(/private-|继续讨论/);
+  fireEvent.click(within(dialog).getByRole("button", { name: "关闭追踪" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(read.mock.calls.slice(1).map(([url]) => url)).toEqual(Array(2).fill("/api/v1/me/agent-runs/finished"));
 });
 

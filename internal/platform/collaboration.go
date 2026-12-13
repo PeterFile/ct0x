@@ -115,11 +115,11 @@ func (s *Service) delegationEligibility(r domain.Reader, member domain.Member, t
 	if len(artifacts) > 0 && !memberAllowsTool(member, domain.ToolReadArtifact) {
 		return domain.Problem{Code: domain.Forbidden, Message: "带成果版本的委派需要协作成员有读取成果权限"}
 	}
-	if (directoryRead || directoryWrite) && (!memberAllowsTool(member, domain.ToolReadArtifact) || !memberAllowsTool(member, domain.ToolListWorkspaceDirectory)) {
+	if (directoryRead || directoryWrite) && (!memberAllowsTool(member, domain.ToolReadWorkspaceFile) || !memberAllowsTool(member, domain.ToolListWorkspaceDirectory)) {
 		return domain.Problem{Code: domain.Forbidden, Message: "目录委派需要协作成员有读取文件和列目录权限"}
 	}
-	if directoryWrite && !memberAllowsTool(member, domain.ToolEditWorkspaceFile) {
-		return domain.Problem{Code: domain.Forbidden, Message: "目录写委派需要协作成员有编辑工作区文件权限"}
+	if directoryWrite && !memberAllowsTool(member, domain.ToolEditWorkspaceFile) && !memberAllowsTool(member, domain.ToolWriteWorkspaceFile) {
+		return domain.Problem{Code: domain.Forbidden, Message: "目录写委派需要协作成员有写入或编辑工作区文件权限"}
 	}
 	node, err := s.projectExecutionNode(r, member.ProjectID)
 	if err != nil {
@@ -463,7 +463,7 @@ func delegatedWake(r domain.Reader, w domain.Wakeup, t domain.TaskDetails, p dom
 			return d, err
 		}
 		if !ok {
-			authorID, batch := strings.CutPrefix(string(w.ID), delegationBatchIDPrefix)
+			authorID, batch := strings.CutPrefix(string(w.ID), domain.DelegationBatchIDPrefix)
 			if !batch {
 				return d, domain.PreconditionFailed
 			}
