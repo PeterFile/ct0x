@@ -1273,6 +1273,16 @@ func verifyNewBranchApplication(t *testing.T, f fixture, receipts *worktreeRecei
 		if _, err := f.s.ReleaseWorktree(f.ctx, project.ID, attempt.ID, key("release new branch worktree")); err != nil {
 			t.Fatal(err)
 		}
+		changes, err := f.s.Changes(f.ctx, f.scope, domain.ChangesQuery{TaskID: task.ID})
+		if err != nil || len(changes.Items) != 1 || changes.Items[0].Application != domain.WorktreeApplicationApplied ||
+			changes.Items[0].WorktreeState != domain.WorktreeReleased || changes.Items[0].Branch != "reviewed/fix-notes" || len(changes.Items[0].Files) != 1 {
+			t.Fatalf("工作树释放后合入记录错误 %+v %v", changes, err)
+		}
+		item := changes.Items[0]
+		diff, err := f.s.ChangeFile(f.ctx, project.ID, item.RunID, item.Files[0].Key)
+		if err != nil || !strings.Contains(diff.Patch, "+"+newText) {
+			t.Fatalf("工作树释放后无法查看原补丁 %+v %v", diff, err)
+		}
 	}
 	if git("rev-parse", "HEAD") != sourceHead || git("symbolic-ref", "HEAD") != sourceRef || git("status", "--porcelain") != status {
 		t.Fatal("new branch changed the source ref, index or working tree")

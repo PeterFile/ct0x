@@ -180,7 +180,7 @@ type ToolCreateTaskInput struct {
 	GrantID             ID              `json:"grant_id,omitempty"`
 	Title               string          `json:"title"`
 	Description         string          `json:"description,omitempty"`
-	Acceptance          string          `json:"acceptance"`
+	Acceptance          string          `json:"acceptance,omitempty"`
 }
 
 type ToolProposeDecisionInput struct {

@@ -4,6 +4,7 @@ import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { liveStatusLabel } from "../chat/LiveActivity";
 import { PeoplePicker } from "../operations/PeoplePicker";
+import { AvatarEditor } from "./AvatarEditor";
 import { MemberAvatar, MemberMenu } from "./MemberAvatar";
 import { api, errorText, request } from "../../api/client";
 import type { LiveRunActivity } from "../../api/liveActivity";
@@ -75,9 +76,9 @@ export function Members({ path, members, profiles, providers, error, onMention, 
   const [editor, setEditor] = useState<Member | "create" | null>(onInviteDone ? "create" : null);
   const directory = useRef<HTMLDivElement>(null);
   const [restore, setRestore] = useState<typeof editor>(null);
-  const leaveTrigger = useRef<HTMLButtonElement>(null);
+  const actionTrigger = useRef<HTMLButtonElement>(null);
   const [template, setTemplate] = useState("");
-  const [leave, setLeave] = useState<string>();
+  const [action, setAction] = useState<{ id: string; kind: "avatar" | "leave" }>();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const selected = profiles.find(profile => profile.id === template && !profile.archived_at);
@@ -87,7 +88,7 @@ export function Members({ path, members, profiles, providers, error, onMention, 
   function open(value: typeof editor) {
     setFailure("");
     setTemplate("");
-    setLeave(undefined);
+    setAction(undefined);
     setEditor(value);
     const list = directory.current;
     const ownsFocus = list?.contains(document.activeElement) || document.activeElement === document.body;
@@ -98,10 +99,16 @@ export function Members({ path, members, profiles, providers, error, onMention, 
     }
   }
 
-  function cancelLeave() {
-    setLeave(undefined);
+  function openAction(id: string, kind: "avatar" | "leave", trigger: HTMLButtonElement) {
     setFailure("");
-    leaveTrigger.current?.focus({ preventScroll: true });
+    actionTrigger.current = trigger;
+    setAction({ id, kind });
+  }
+
+  function closeAction() {
+    setAction(undefined);
+    setFailure("");
+    actionTrigger.current?.focus({ preventScroll: true });
   }
 
   async function mutate(fn: () => Promise<Member>) {
@@ -128,7 +135,7 @@ export function Members({ path, members, profiles, providers, error, onMention, 
       <Icon name="invite" size={18} />添加成员
     </button>}
     {error && <p role="alert">{error}</p>}
-    {!editor && !leave && failure && <p role="alert">{failure}</p>}
+    {!editor && !action && failure && <p role="alert">{failure}</p>}
     {editor && <form className="ws-form people-editor" key={editing?.id ?? "new"} onSubmit={event => {
       event.preventDefault();
       if (unavailable) return;
@@ -171,21 +178,20 @@ export function Members({ path, members, profiles, providers, error, onMention, 
         {member.status === "active" && <MemberMenu member={member} busy={busy}
           autoFocus={!!restore && restore !== "create" && restore.id === member.id} actions={[
             { label: `编辑${member.name || "成员"}`, icon: "edit", run: () => open(member) },
-            { label: `将${member.name || "该成员"}移出频道`, danger: true, run: trigger => {
-              setFailure("");
-              leaveTrigger.current = trigger;
-              setLeave(member.id);
-            } },
+            { label: "更换头像", run: trigger => openAction(member.id, "avatar", trigger) },
+            { label: `将${member.name || "该成员"}移出频道`, danger: true, run: trigger => openAction(member.id, "leave", trigger) },
           ]} />}
-        {leave === member.id && member.status === "active" && <div className="people-confirm" onKeyDown={event => {
+        {action?.id === member.id && member.status === "active" && action.kind === "avatar" &&
+          <AvatarEditor id={member.id} onClose={closeAction} />}
+        {action?.id === member.id && member.status === "active" && action.kind === "leave" && <div className="people-confirm" onKeyDown={event => {
           if (event.key !== "Escape" || busy) return;
           event.stopPropagation();
-          cancelLeave();
+          closeAction();
         }}>
           <p>确认将{member.name || "该成员"}移出频道？{member.lifecycle === "temporary" && "退出后，未完结任务将暂停并进入待交接。"}</p>
           {failure && <p role="alert">{failure}</p>}
           <div className="button-row">
-            <button autoFocus disabled={busy} onClick={cancelLeave}>取消</button>
+            <button autoFocus disabled={busy} onClick={closeAction}>取消</button>
             <button className="danger" disabled={busy} onClick={() => void mutate(() => request<Member>(`${path}/members/${encodeURIComponent(member.id)}`, { method: "DELETE" }))}>
               确认移出{member.name || "成员"}
             </button>

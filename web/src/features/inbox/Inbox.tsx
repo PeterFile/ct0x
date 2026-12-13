@@ -161,7 +161,7 @@ export function DecisionCard({ decision, members, focused, onOrigin, onOriginal,
       {question.requested_task && <dl>
         <dt>申请任务</dt><dd>{question.requested_task.title}</dd>
         {question.requested_task.description && <><dt>工作范围</dt><dd>{question.requested_task.description}</dd></>}
-        <dt>验收条件</dt><dd>{question.requested_task.acceptance}</dd>
+        {question.requested_task.acceptance && <><dt>补充要求</dt><dd>{question.requested_task.acceptance}</dd></>}
         {question.requested_task.workspace_write && <><dt>目录写入</dt><dd>申请目录写入</dd></>}
       </dl>}
       {!answered && !experienceConfirmation && <div className="decision-metadata">
