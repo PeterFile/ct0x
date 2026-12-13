@@ -1,0 +1,141 @@
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import { stubDialogMethods } from "../../test/dialog";
+import OperationsPanel from "../operations";
+import type { ApiRequest } from "../operations/shared";
+
+stubDialogMethods();
+
+const at = (seconds: number) => new Date(Date.UTC(2026, 10, 21, 9, 0, seconds)).toISOString();
+
+async function open(detail: object) {
+  const run = { id: "current", member_id: "worker", member_name: "数据成员", trust: "trusted_local", state: "succeeded", created_at: at(0), ...detail };
+  const request = vi.fn(async (path: string) => path.endsWith("/current") ? run : { items: [run], next_cursor: "" });
+  render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
+  const list = within(await screen.findByRole("region", { name: "运行列表" }));
+  fireEvent.click(await list.findByRole("button", { name: /已完成|运行中/ }));
+  return within(await screen.findByRole("region", { name: "运行详情" }));
+}
+
+const receipt = {
+  state: "succeeded", text: "答复未用作步骤", finished_at: at(10),
+  phases: [
+    { phase: "thinking", sequence: 1, started_at: at(0), finished_at: at(2), text: "未公开的思考" },
+    { phase: "responding", sequence: 8, started_at: at(9), finished_at: at(10) },
+  ],
+  tools: [
+    { index: 1, kind: "read", state: "succeeded", summary: "销售.csv", pending_at: at(2), started_at: at(3), finished_at: at(7) },
+    { index: 2, kind: "command", state: "failed", summary: "禁止显示 && secret", name: "commandExecution", finished_at: at(9) },
+    { index: 3, kind: "connector", state: "running", uncertain: true, started_at: at(4) },
+  ],
+  usage: { input_tokens: 860, output_tokens: 83, cache_read_tokens: 49 },
+  first_call_usage: { input_tokens: 123, output_tokens: 25, cache_read_tokens: 21 },
+  accounting: { complete: true, response_ids: ["private-id"], cache_write_tokens: 17,
+    cost: { amount: "0.003", currency: "USD", basis: "cli_estimate" } },
+};
+
+it("只按实际回执定位步骤、搜索和查看详情，保留并行和缺少时间的记录", async () => {
+  const detail = await open({ receipt,
+    public_explanation: "计划查询所有余额",
+    operations: [{ id: "op", kind: "rename", path: "旧表.txt", effects: [{ path: "新表.txt" }], outcome: "done", created_at: at(4), finished_at: at(6) }],
+    reads: [{ id: "log", path: "操作日志", created_at: at(8) }],
+  });
+  fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
+  const dialog = await screen.findByRole("dialog", { name: "追踪" });
+  const trace = within(dialog);
+  expect(dialog).not.toHaveTextContent(/未公开|private-id|secret|计划查询|答复未用作步骤|commandExecution/);
+  expect(trace.getByText("Token").nextElementSibling).toHaveTextContent("943");
+  expect(trace.getByText("缓存读取").nextElementSibling).toHaveTextContent("49");
+  expect(trace.getByText("缓存写入").nextElementSibling).toHaveTextContent("17");
+  expect(trace.getByText("费用").nextElementSibling).toHaveTextContent("估算 $0.003");
+  expect(trace.getByText("工具调用").nextElementSibling).toHaveTextContent("3");
+  expect(trace.getByText("模型调用").nextElementSibling).toHaveTextContent("≥ 1");
+  expect(trace.getByText("失败步骤").nextElementSibling).toHaveTextContent("1");
+  expect(trace.getByRole("button", { name: /等待执行.*读取文件/ })).toHaveTextContent("1 秒");
+  expect(trace.getByRole("button", { name: /调用连接器/ })).toHaveTextContent("待核对");
+  expect(trace.getByRole("button", { name: /操作日志/ })).toHaveTextContent("仅记录时刻");
+  const search = trace.getByRole("searchbox", { name: "搜索步骤" });
+  fireEvent.change(search, { target: { value: "新表" } });
+  expect(trace.queryByText("模型思考")).toBeNull();
+  expect(trace.getByRole("button", { name: /重命名文件/ })).toHaveTextContent("2 秒");
+  fireEvent.click(trace.getByRole("button", { name: "最慢步骤" }));
+  expect(search).toHaveValue("");
+  const slowest = trace.getByRole("button", { name: /^读取文件.*销售/ });
+  expect(slowest).toHaveFocus();
+  expect(slowest).toHaveTextContent("4 秒");
+  expect(slowest).toHaveAttribute("aria-expanded", "true");
+  fireEvent.click(trace.getByRole("button", { name: "定位错误" }));
+  const failed = trace.getByRole("button", { name: /运行命令/ });
+  expect(failed).toHaveFocus();
+  expect(failed).toHaveTextContent("耗时未知");
+  expect(trace.getByText("结束时间")).toBeVisible();
+  fireEvent.click(trace.getByRole("button", { name: "关闭追踪" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("按观测时间回放，支持暂停、拖动、重播和调速", async () => {
+  const detail = await open({ receipt });
+  fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
+  const trace = within(await screen.findByRole("dialog"));
+  const slider = trace.getByRole("slider", { name: "回放位置" });
+  vi.useFakeTimers();
+  try {
+    fireEvent.change(trace.getByRole("combobox", { name: "回放速度" }), { target: { value: "2" } });
+    fireEvent.click(trace.getByRole("button", { name: "回放" }));
+    act(() => vi.advanceTimersByTime(1000));
+    expect(slider).toHaveValue("2000");
+    fireEvent.click(trace.getByRole("button", { name: "暂停" }));
+    act(() => vi.advanceTimersByTime(1000));
+    expect(slider).toHaveValue("2000");
+    fireEvent.change(slider, { target: { value: "9000" } });
+    fireEvent.click(trace.getByRole("button", { name: "回放" }));
+    act(() => vi.advanceTimersByTime(600));
+    expect(slider).toHaveValue("10000");
+    fireEvent.click(trace.getByRole("button", { name: "回到起点" }));
+    expect(slider).toHaveValue("0");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("没有步骤不显示空追踪，计划文字不会成为实际记录", async () => {
+  const detail = await open({ public_explanation: "计划核对", receipt: { finished_at: at(1) } });
+  expect(await detail.findByText("计划核对")).toBeVisible();
+  expect(detail.queryByRole("button", { name: "查看追踪" })).toBeNull();
+});
+
+it("不从阶段、更新时间或不可信回执推算调用次数、时长和成本", async () => {
+  const detail = await open({ state: "running", updated_at: at(10), active_tools_cropped: true,
+    active_phases: [{ phase: "thinking", started_at: at(2), sequence: 2 }],
+    active_tools: [{ index: 1, kind: "read", state: "running", started_at: "invalid" }],
+  });
+  fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
+  const trace = within(await screen.findByRole("dialog"));
+  for (const label of ["模型调用", "费用", "Token", "耗时"]) expect(trace.getByText(label).nextElementSibling).toHaveTextContent("未知");
+  expect(trace.getByText("工具调用").nextElementSibling).toHaveTextContent("≥ 1");
+  expect(trace.getByText(/记录不完整/)).toBeVisible();
+  expect(trace.getByRole("button", { name: "最慢步骤" })).toBeDisabled();
+  expect(trace.getByRole("button", { name: "回放" })).toBeDisabled();
+});
+
+it("按顺序定位多处错误，不用无效的时间或用量证明完成", async () => {
+  const detail = await open({ receipt: {
+    ...receipt, state: "unknown", first_call_usage: undefined,
+    tools: [
+      { index: 1, kind: "command", state: "failed", started_at: at(3), finished_at: at(1) },
+      { index: 2, kind: "read", state: "failed", finished_at: at(6) },
+    ],
+    accounting: { cost: { amount: "-1", currency: "USD", basis: "cli_estimate" }, cache_write_tokens: 900 },
+  } });
+  fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
+  const trace = within(await screen.findByRole("dialog"));
+  for (const label of ["耗时", "费用", "缓存写入", "模型调用"]) expect(trace.getByText(label).nextElementSibling).toHaveTextContent("未知");
+  const next = trace.getByRole("button", { name: "下一处错误" });
+  fireEvent.click(next);
+  expect(trace.getByRole("button", { name: /运行命令/ })).toHaveFocus();
+  expect(trace.getByRole("button", { name: /运行命令/ })).toHaveTextContent("耗时未知");
+  fireEvent.click(next);
+  expect(trace.getByRole("button", { name: /读取文件/ })).toHaveFocus();
+  fireEvent.click(next);
+  expect(trace.getByRole("button", { name: /运行命令/ })).toHaveFocus();
+});
