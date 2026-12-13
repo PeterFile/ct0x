@@ -4,6 +4,7 @@ import type { Scope } from "../../api/types";
 import { type PanelContext, useWrite } from "./shared";
 import { PolicySettings } from "./policy";
 import { Tasks } from "./tasks";
+import { ProjectChanges } from "../changes/ChangeHistory";
 import { Artifacts, Experiences, Skills } from "./library";
 import { Providers, Reconcile, Runs } from "./runtime";
 import { Sessions } from "./Sessions";
@@ -16,6 +17,7 @@ const sections = {
   tasks: ["任务", Tasks, "channel"],
   artifacts: ["成果", Artifacts, "channel"],
   skills: ["技能库", Skills, "global"],
+  changes: ["项目变更", ProjectChanges, "project"],
   experiences: ["项目经验", Experiences, "project"],
   runs: ["Agent 运行日志", Runs, "global"],
   providers: ["运行器状态", Providers, "global"],

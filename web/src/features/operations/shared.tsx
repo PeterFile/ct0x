@@ -23,6 +23,7 @@ export interface PanelContext {
   taskAuthorizations?: Decision[];
   taskDrafts?: TaskDrafts;
   messageRevision?: number;
+  changesAccessRevision?: number;
   onOpenArtifacts?: () => void;
   onDiscussTask?: (task: Pick<Task, "id" | "title">) => void;
   focusedDecision?: string;

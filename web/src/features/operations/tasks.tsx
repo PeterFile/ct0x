@@ -15,6 +15,7 @@ import { ChannelScopePicker, selectedChannelScope, sourceChannelFields, type Cha
 import { useTaskDrafts, type TaskDraft, type TaskDrafts } from "./task-draft";
 import { TaskSourceLink, TaskSourcePicker } from "./TaskSources";
 import { TaskCollaboration } from "./task-collaboration";
+import { TaskChanges } from "../changes/ChangeHistory";
 
 export const runStates = {
   starting: "正在启动",
@@ -281,6 +282,7 @@ function TaskDetailsView(props: TaskProps) {
       ["授权 ID", task.mandate?.id], ["分派 ID", task.assignment?.id],
     ]} />
     <div className="ops-disclosures">
+      <TaskChanges context={context} taskId={task.id} />
       <Results {...props} />
       <TaskCollaboration {...props} />
       <Attempts {...props} />

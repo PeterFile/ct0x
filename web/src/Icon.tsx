@@ -30,6 +30,7 @@ const paths = {
   grants: "M14 14a6 6 0 1 0-4-4l-8 8v4h4v-3h3v-2l3-3ZM16 7h.1",
   sessions: "M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-2-2V6q0-2 3-2ZM7 9h9m-9 4h6",
   terminal: "m4 5 7 7-7 7m9 0h7",
+  changes: "M14 2H5v20h14V7zM14 2v6h5m-10 3h5m-2.5-2.5v5M9 17h5",
   experiences: "M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14",
   runs: "M2 12h5l3-9 4 18 3-9h5",
   reconcile: "M3 8h17l-5-5m6 13H4l5 5",

@@ -82,9 +82,10 @@ const visibleChanges = ` FROM run_changes x
 			WHERE other.turn_id=x.turn_id AND extra.id IS NULL)`
 
 func (r repository) Changes(scope domain.Scope, q domain.ChangesQuery) (domain.Page[domain.RunChanges], error) {
-	query := `SELECT x.project_id,x.channel_id,x.turn_id,x.attempt_id,t.task_id,t.member_id,m.name,d.message_id,
+	query := `SELECT x.project_id,x.channel_id,c.name,x.turn_id,x.attempt_id,t.task_id,k.title,t.member_id,m.name,d.message_id,
 		x.reply_message_id,x.created_at,x.source,t.state,COALESCE(a.worktree_base_commit,''),x.revision,COALESCE(a.worktree_state,''),x.files_json,x.partial` +
 		visibleChanges + `
+		JOIN tasks k ON k.id=t.task_id AND k.project_id=t.project_id AND k.channel_id=t.channel_id
 		JOIN channel_members m ON m.id=t.member_id AND m.project_id=t.project_id AND m.channel_id=t.channel_id
 		JOIN deliveries d ON d.id=t.delivery_id AND d.project_id=t.project_id AND d.channel_id=t.channel_id
 		WHERE x.project_id=?`
@@ -98,7 +99,8 @@ func (r repository) Changes(scope domain.Scope, q domain.ChangesQuery) (domain.P
 		}
 	}
 	page, err := readPage(r, func(row scanner) (c domain.RunChanges, err error) {
-		err = row.Scan(&c.ProjectID, &c.ChannelID, &c.RunID, &c.AttemptID, &c.TaskID, &c.MemberID, &c.MemberName, &c.TriggerMessageID,
+		err = row.Scan(&c.ProjectID, &c.ChannelID, &c.ChannelName, &c.RunID, &c.AttemptID, &c.TaskID, &c.TaskTitle,
+			&c.MemberID, &c.MemberName, &c.TriggerMessageID,
 			&c.ReplyMessageID, when(&c.CreatedAt), &c.Source, &c.RunState, &c.BaseCommit, &c.Revision, &c.WorktreeState, jsonInto(&c.Files), &c.Partial)
 		return
 	}, q.PageQuery, func(c domain.RunChanges) []string { return timeKey(c.CreatedAt, c.RunID) }, query, "x.created_at, x.turn_id", args...)
