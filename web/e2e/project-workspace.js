@@ -50,6 +50,7 @@ async page => {
     return result.items.find(item => item.kind === "authorization");
   });
   if (!pending) throw new Error("未找到待确认的只读权限");
+  await permission.getByTitle(pending.project_id).filter({ hasText: "工作区试验 · " + pending.project_id.slice(0, 8) }).waitFor();
   const answerPath = `/api/v1/me/decisions/${pending.id}/answer`;
   for (const [body, expected] of [
     [{ version: pending.version, text: "同意" }, 400],

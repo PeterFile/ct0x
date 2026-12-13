@@ -37,7 +37,8 @@ export function PermissionFacts({ decision, members, selected }: {
   const operation = task.workspace_write ? "workspace_write" : question.policy_operation;
   const action = operation === "workspace_write" ? "修改并测试" :
     operation === "read_only_investigation" ? "只读调查" : "";
-  const scope = targets.some(option => option.effect === "authorize_project") ? "当前项目" : "所选目录";
+  const project = targets.some(option => option.effect === "authorize_project");
+  const scope = project ? "当前项目" : "所选目录";
   const persistent = targets.some(option => option.effect === "authorize_permanent");
   const duration = targets.length === 1 ? "持续至撤销频道策略" : "仅本任务，或持续至撤销频道策略";
   return <dl className="permission-facts">
@@ -47,6 +48,8 @@ export function PermissionFacts({ decision, members, selected }: {
     {task.acceptance && <><dt>补充要求</dt><dd>{task.acceptance}</dd></>}
     {options.length > 0 && <>
       <dt>执行成员</dt><dd>{names.join("、") || "确认时核对唯一可用成员"}</dd>
+      {project && <><dt>项目</dt><dd title={decision.project_id}>{decision.project_name
+        ? decision.project_name + " · " + decision.project_id.slice(0, 8) : decision.project_id}</dd></>}
       <dt>范围</dt><dd>{action ? scope + " · " + action : "文字工作，不授予目录访问权限"}</dd>
       <dt>期限</dt><dd>{persistent ? duration : "仅本任务，可随时撤销"}</dd>
     </>}

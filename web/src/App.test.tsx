@@ -1358,6 +1358,7 @@ it("聊天权限卡与任务和收件箱共用范围，拒绝只处理当前事�
   const chat = within(screen.getByRole("region", { name: "消息时间线" }));
   const permit = within(await chat.findByRole("group", { name: "权限申请" }));
   expect(permit.getByText("林青 · 前端")).toBeVisible();
+  expect(permit.getByText("支付 · p1")).toHaveAttribute("title", "p1");
   expect(permit.getByText("当前项目 · 修改并测试")).toBeVisible();
   expect(permit.getByText("仅本任务，可随时撤销")).toBeVisible();
   expect(permit.queryByText("旧目录")).toBeNull();
@@ -1388,8 +1389,8 @@ it("同名成员的授权选项显示角色并保留撤销前的原索引", asyn
       requested_task: { title: "核对告警" },
       options: [
         { label: "旧目录", effect: "authorize", member_id: author.id },
-        { label: "允许林青调查", effect: "authorize_project", member_id: author.id },
-        { label: "允许林青调查", effect: "authorize_project", member_id: duplicate.id },
+        { label: "授权本次只读调查 · 林青 · /workspace/reports", effect: "authorize", member_id: author.id },
+        { label: "授权本次只读调查 · 林青 · /workspace/reports", effect: "authorize", member_id: duplicate.id },
       ],
     },
     unavailable_option_indices: [0],
@@ -1397,9 +1398,9 @@ it("同名成员的授权选项显示角色并保留撤销前的原索引", asyn
   const send = vi.fn().mockResolvedValue({ ...item, status: "answered", answer_option_index: 2 });
   render(<DecisionCard decision={item} inline members={[author, duplicate]} onAnswer={vi.fn()} request={send} />);
   expect(screen.queryByText("旧目录")).toBeNull();
-  expect(screen.getByRole("button", { name: /允许林青调查 · 前端/ })).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: /允许林青调查 · 后端/ }));
-  expect(await screen.findByText("答复已保存 · 允许林青调查")).toBeVisible();
+  expect(screen.getByRole("button", { name: /林青 · \/workspace\/reports · 前端/ })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /林青 · \/workspace\/reports · 后端/ }));
+  expect(await screen.findByText("答复已保存 · 授权本次只读调查 · 林青 · /workspace/reports")).toBeVisible();
   expect(send).toHaveBeenCalledWith(base + "/me/decisions/member-permission/answer", expect.objectContaining({
     method: "POST", body: { version: 4, option_index: 2 },
   }));
