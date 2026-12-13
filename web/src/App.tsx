@@ -60,7 +60,7 @@ function subscribeLayout(onChange: () => void) {
 const operationEvents: Record<OperationsSection, readonly EventType[]> = {
   policy: ["policy", "decision", "agent_profile", "grant"],
   tasks: ["task", "turn", "decision", "artifact", "member", "provider", "policy", "grant"],
-  artifacts: ["artifact", "grant"], sessions: ["session", "turn"], experiences: ["experience", "message", "task", "artifact"],
+  artifacts: ["artifact", "grant"], sessions: ["session", "turn"], experiences: ["experience", "message", "task"],
   runs: ["turn", "delivery", "workspace_operation", "session", "task"], providers: ["provider"], terminal: ["terminal", "provider"],
   skills: ["skill"], reconcile: ["turn", "workspace_operation", "task"],
 };

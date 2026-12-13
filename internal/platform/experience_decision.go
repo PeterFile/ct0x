@@ -22,16 +22,12 @@ func proposeExperienceConfirmation(tx domain.Transaction, events *[]domain.Event
 	if task.ID != "" {
 		lines = append(lines, "关联任务 "+task.Title)
 	}
-	if in.Artifact != nil {
-		artifact, err := tx.Artifact(scope, in.Artifact.ArtifactID)
+	if in.ReportID != "" {
+		report, err := tx.WorkReport(scope, task.ID, in.ReportID)
 		if err != nil {
 			return domain.Decision{}, err
 		}
-		version, err := tx.ArtifactVersion(scope, *in.Artifact)
-		if err != nil {
-			return domain.Decision{}, err
-		}
-		lines = append(lines, "成果 "+artifact.Name+" · "+version.CreatedAt.Format("2006-01-02 15:04:05.999999999 MST"))
+		lines = append(lines, "任务报告 "+textExcerpt(report.Report, 240))
 	}
 	source := []domain.Message{original}
 	if _, err := sanitizePreparationMessages(tx, scope, source); err != nil {
@@ -95,7 +91,8 @@ func answerExperienceConfirmation(tx domain.Transaction, events *[]domain.Event,
 	if !memberAllowsTool(member, domain.ToolRecordExperience) {
 		return domain.Forbidden
 	}
-	if err := validateExperienceArtifact(tx, d.Scope, member.ID, activeTask, candidate.Artifact); err != nil {
+	a := access{turn: domain.Turn{Scope: d.Scope}, member: member, task: activeTask}
+	if err := requireExperienceAccess(tx, a, candidate.TaskID, candidate.ReportID, candidate.OriginalMessageID); err != nil {
 		return err
 	}
 	candidate.ConfirmationMessageID = message.ID
