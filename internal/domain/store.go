@@ -313,6 +313,7 @@ type Reader interface {
 	DelegationCount(Scope, ID) (int, error)
 	ChildDelegationReports(Scope, ID) ([]WorkReport, error)
 	HasChildDelegationReportDelivery(Scope, ID, ID) (bool, error)
+	WorkReport(Scope, ID, ID) (WorkReport, error)
 	WorkReports(Scope, ID, PageQuery) (Page[WorkReport], error)
 	DeliveredWorkReportAuthors(Scope, ID, int64) ([]ID, error)
 	Discussion(Scope, ID) (Discussion, error)

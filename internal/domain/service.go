@@ -198,6 +198,7 @@ type Service interface {
 	AddWorkInput(context.Context, Scope, ID, WorkInput, Mutation) (TaskWorkInput, error)
 	Delegations(context.Context, Scope, ID, PageQuery) (Page[WorkDelegation], error)
 	DelegateWork(context.Context, Scope, ID, DelegationInput, Mutation) (WorkDelegation, error)
+	WorkReport(context.Context, Scope, ID, ID) (WorkReport, error)
 	WorkReports(context.Context, Scope, ID, PageQuery) (Page[WorkReport], error)
 	HandbackWork(context.Context, Scope, ID, HandbackInput, Mutation) (WorkReport, error)
 	Submissions(context.Context, Scope, ID, PageQuery) (Page[Submission], error)

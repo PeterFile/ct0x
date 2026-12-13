@@ -13,7 +13,7 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func TestProjectExperienceReplayAfterAcceptance(t *testing.T) {
+func TestProjectExperienceReplayAfterTaskRevision(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	f := newFixture(t)
 	server := libraryAPI(t, f)
@@ -106,22 +106,20 @@ func TestProjectExperienceReplayAfterAcceptance(t *testing.T) {
 		t.Fatalf("confirmed experience lost the active task's scope or evidence: %+v", item)
 	}
 
-	sub := toolResponse[domain.Submission](t, call(token, domain.ToolSubmitResult, domain.ToolSubmitInput{
-		ToolWrite: domain.ToolWrite{IdempotencyKey: "submit"}, Summary: "已核对旧版 CSV"}))
 	taskPath := channelAPI(f.scope) + "/tasks/" + string(work.Task.ID)
-	libraryResponse[domain.Review](t, libraryRequest(t, server, http.MethodPost, taskPath+"/reviews", "accept", "",
-		domain.ReviewInput{SubmissionID: sub.ID, Outcome: domain.ReviewAccepted}), http.StatusCreated)
+	libraryResponse[domain.TaskWorkInput](t, libraryRequest(t, server, http.MethodPost, taskPath+"/work-inputs", "revise", "",
+		domain.WorkInput{Content: "只核对第一列", Constraint: "只核对第一列"}), http.StatusCreated)
 	if got := call(token, domain.ToolRecordExperience, args); got.Code != first.Code || !bytes.Equal(got.Body.Bytes(), first.Body.Bytes()) {
-		t.Errorf("experience replay after acceptance = HTTP %d %s, want original receipt %s", got.Code, got.Body, first.Body)
+		t.Errorf("experience replay after task revision = HTTP %d %s, want original receipt %s", got.Code, got.Body, first.Body)
 	} else {
-		t.Log("experience replay after acceptance returned the original response byte for byte")
+		t.Log("experience replay after task revision returned the original response byte for byte")
 	}
 	changed := args
 	changed.Decision = "切换到新版导出器"
-	denied("changed payload after acceptance", call(token, domain.ToolRecordExperience, changed), domain.Conflict)
+	denied("changed payload after task revision", call(token, domain.ToolRecordExperience, changed), domain.Conflict)
 	changed.IdempotencyKey = "new-experience"
-	denied("new write after acceptance", call(token, domain.ToolRecordExperience, changed), domain.PreconditionFailed)
-	denied("search after acceptance", call(token, domain.ToolSearchExperiences, domain.ToolSearchExperiencesInput{}), domain.PreconditionFailed)
+	denied("new write after task revision", call(token, domain.ToolRecordExperience, changed), domain.PreconditionFailed)
+	denied("search after task revision", call(token, domain.ToolSearchExperiences, domain.ToolSearchExperiencesInput{}), domain.PreconditionFailed)
 
 	memberPath := channelAPI(f.scope) + "/members/" + string(owner.ID)
 	revoked := member

@@ -305,8 +305,7 @@ func (r repository) HasChildDelegationReportDelivery(s domain.Scope, parentDeleg
 	return readOne(r, scanBool, query+`)`, args...)
 }
 
-func (r repository) WorkReports(s domain.Scope, task domain.ID, q domain.PageQuery) (domain.Page[domain.WorkReport], error) {
-	query, args := `WITH reports(id,project_id,channel_id,task_id,task_revision,delegation_id,
+const workReportSelect = `WITH reports(id,project_id,channel_id,task_id,task_revision,delegation_id,
 		assignment_id,mandate_id,authority_generation,member_id,author_id,turn_id,attempt_id,coordinator_id,
 		kind,summary,artifact_versions,notice_id,delivery_id,created_at) AS (
 			SELECT r.id,r.project_id,r.channel_id,r.task_id,d.task_revision,r.delegation_id,
@@ -314,7 +313,7 @@ func (r repository) WorkReports(s domain.Scope, task domain.ID, q domain.PageQue
 				r.kind,r.summary,r.artifact_versions_json,COALESCE(dl.message_id,''),COALESCE(r.delivery_id,''),r.created_at
 			FROM task_work_reports r JOIN task_work_delegations d ON d.id=r.delegation_id
 			LEFT JOIN deliveries dl ON dl.id=r.delivery_id
-			WHERE r.project_id=? AND r.channel_id=? AND r.task_id=?
+			WHERE r.project_id=?1 AND r.channel_id=?2 AND r.task_id=?3
 			UNION ALL
 			SELECT h.id,h.project_id,h.channel_id,h.task_id,h.task_revision,'',h.assignment_id,h.mandate_id,
 				h.authority_generation,h.owner_member_id,m.sender_id,h.author_turn_id,h.author_attempt_id,h.coordinator_member_id,
@@ -322,14 +321,23 @@ func (r repository) WorkReports(s domain.Scope, task domain.ID, q domain.PageQue
 			FROM task_work_handbacks h JOIN messages m ON m.id=h.notice_message_id
 			LEFT JOIN deliveries dl ON dl.message_id=h.notice_message_id AND dl.project_id=h.project_id
 				AND dl.channel_id=h.channel_id AND dl.recipient_member_id=h.coordinator_member_id
-			WHERE h.project_id=? AND h.channel_id=? AND h.task_id=?
-		) SELECT * FROM reports WHERE 1=1`, []any{s.ProjectID, s.ChannelID, task, s.ProjectID, s.ChannelID, task}
-	return readPage(r, func(row scanner) (w domain.WorkReport, err error) {
-		err = row.Scan(&w.ID, &w.ProjectID, &w.ChannelID, &w.TaskID, &w.TaskRevision, &w.DelegationID,
-			&w.AssignmentID, &w.MandateID, &w.AuthorityGeneration, &w.MemberID, &w.AuthorID, &w.AuthorTurnID, &w.AuthorAttemptID,
-			&w.CoordinatorMemberID, &w.Kind, &w.Report, jsonInto(&w.Artifacts), &w.NoticeMessageID, &w.DeliveryID, when(&w.CreatedAt))
-		return
-	}, q, func(w domain.WorkReport) []string { return timeKey(w.CreatedAt, w.ID) }, query, "created_at, id", args...)
+			WHERE h.project_id=?1 AND h.channel_id=?2 AND h.task_id=?3
+		) SELECT * FROM reports WHERE 1=1`
+
+func scanWorkReport(row scanner) (w domain.WorkReport, err error) {
+	err = row.Scan(&w.ID, &w.ProjectID, &w.ChannelID, &w.TaskID, &w.TaskRevision, &w.DelegationID,
+		&w.AssignmentID, &w.MandateID, &w.AuthorityGeneration, &w.MemberID, &w.AuthorID, &w.AuthorTurnID, &w.AuthorAttemptID,
+		&w.CoordinatorMemberID, &w.Kind, &w.Report, jsonInto(&w.Artifacts), &w.NoticeMessageID, &w.DeliveryID, when(&w.CreatedAt))
+	return
+}
+
+func (r repository) WorkReport(s domain.Scope, task, report domain.ID) (domain.WorkReport, error) {
+	return readOne(r, scanWorkReport, workReportSelect+` AND id=?`, s.ProjectID, s.ChannelID, task, report)
+}
+
+func (r repository) WorkReports(s domain.Scope, task domain.ID, q domain.PageQuery) (domain.Page[domain.WorkReport], error) {
+	return readPage(r, scanWorkReport, q, func(w domain.WorkReport) []string { return timeKey(w.CreatedAt, w.ID) },
+		workReportSelect, "created_at, id", s.ProjectID, s.ChannelID, task)
 }
 
 func (r repository) DeliveredWorkReportAuthors(s domain.Scope, task domain.ID, revision int64) ([]domain.ID, error) {
