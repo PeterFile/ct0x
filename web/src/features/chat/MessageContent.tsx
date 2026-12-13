@@ -11,12 +11,14 @@ import { errorText, request } from "../../api/client";
 import type { ArtifactContent } from "../../api/types";
 import { highlightMentions, type RecipientNames } from "./mentions";
 import { Icon } from "../../Icon";
+import { planCard } from "./planCard";
 
 export type PreviewReference = { url: string; name: string };
 
 const remarkPlugins = [remarkGfm];
 const markdown = unified().use(remarkParse).use(remarkPlugins);
 const rehypePlugins = [rehypeHighlight];
+const planPlugins = [...rehypePlugins, planCard];
 const artifactID = /^[A-Za-z0-9_-]{1,160}$/;
 const maximumText = 128_000;
 
@@ -110,15 +112,17 @@ function CopyableCodeBlock({ children }: { children?: ReactNode }) {
   </div>;
 }
 
-export const MessageContent = memo(function MessageContent({ content, path, onPreview, recipients, names }: {
+export const MessageContent = memo(function MessageContent({ content, path, onPreview, recipients, names, discussion }: {
+  discussion?: boolean;
   recipients?: readonly string[];
   names?: RecipientNames;
   content: string;
   path: string;
   onPreview: (reference: PreviewReference) => void;
 }) {
+  const plugins = discussion && /^## 方案[ \t]*\r?\n/.test(content) ? planPlugins : rehypePlugins;
   return <div className="chat-markdown">
-    <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={recipients?.length && names ? [...rehypePlugins, highlightMentions(recipients, names)] : rehypePlugins} skipHtml
+    <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={recipients?.length && names ? [...plugins, highlightMentions(recipients, names)] : plugins} skipHtml
       urlTransform={(url, key) => artifactURL(path, url) ?? webURL(url) ?? (key === "href" && url.startsWith("#") ? url : "")}
       components={{
         a: ({ href, children }) => {

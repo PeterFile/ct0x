@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { Member, Message } from "../../api/types";
+import type { Decision, Member, Message } from "../../api/types";
 import { applyLiveActivity } from "../../api/liveActivity";
 import { stubDialogMethods } from "../../test/dialog";
 import { Chat } from "./Chat";
@@ -713,4 +713,63 @@ it("未知轮次重连时以已对账记录为准，不重复请求同一回执"
   expect(await screen.findByText(/运行失败/)).toBeVisible();
   expect(screen.queryByText("运行结果待核对")).toBeNull();
   expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("成员用独立方案标题展示建议，正文、链接和复制保留原意，没有确认或执行操作", async () => {
+  const content = "## 方案\n\n保留 **原表头**。\n\n1. 参照[规范](https://example.invalid/guide)，拒绝[异常链接](javascript:alert)。\n2. 只补充示例。\n\n## 其他\n\n另议。";
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page({ ...message, content })));
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  openChat();
+  const card = await screen.findByRole("region", { name: "方案" });
+  expect(within(card).getByRole("heading", { name: "方案" })).toBeVisible();
+  expect(within(card).getAllByRole("listitem")).toHaveLength(2);
+  expect(within(card).getByRole("link", { name: "规范" })).toHaveAttribute("href", "https://example.invalid/guide");
+  expect(within(card).queryByRole("link", { name: "异常链接" })).toBeNull();
+  expect(within(card).queryByRole("button")).toBeNull();
+  expect(within(card).queryByText("另议。")).toBeNull();
+  expect(screen.getByText("另议。")).toBeVisible();
+  expect(screen.queryByText(/已完成.*步骤|查看追踪/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "复制消息" }));
+  await screen.findByText("消息已复制");
+  expect(writeText).toHaveBeenCalledWith(content);
+  fireEvent.click(screen.getByRole("button", { name: "回复" }));
+  expect(screen.getByRole("button", { name: /回复 林青 · 方案 保留\s*原表头/ })).toBeVisible();
+});
+
+it("同条消息的方案和实际步骤各自展示，建议条数不计入运行记录", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page({ ...message, content: "## 方案\n1. 检查表头\n2. 增加示例",
+    reply_steps: { turn_id: "finished", state: "succeeded", count: 1 } })));
+  openChat();
+  const card = await screen.findByRole("region", { name: "方案" });
+  expect(within(card).getAllByRole("listitem")).toHaveLength(2);
+  expect(card).not.toContainElement(screen.getByText("已完成 1 个步骤"));
+});
+
+it("用户、任务、问题、普通列表、引用、代码样例和空标题保持原样", async () => {
+  const content = "## 方案\n\n保留原表头。";
+  const items: Partial<Message>[] = [
+    { source_kind: "local_user_chat", sender_id: "user", content },
+    { content },
+    { source_kind: "platform", content },
+    { task_id: "task", content },
+    { content: "1. 先填表头\n2. 再写正文" },
+    { content: "> ## 方案\n> 这是引用。" },
+    { content: "```md\n" + content + "\n```" },
+    { content: "## 方案\n\n<!-- 仅注释 -->" },
+    { content: "## 方案\n\n## 下一节\n\n暂未定稿。" },
+    { content: "## 方案" },
+    { content: "## 方案可行吗？\n\n还有其他建议吗？" },
+  ];
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page(...items.map((item, i) =>
+    ({ ...message, ...item, id: String(i), sequence: i + 1 })))));
+  const question: Decision = {
+    ...scope, id: "q", author_member_id: member.id, kind: "decision", relay: "origin_channel", status: "open",
+    source_message_id: "1", question: { text: content }, version: 1,
+  };
+  render(<Chat {...chat([member]).props} decisionsByMessage={new Map([[question.source_message_id, question]])} />);
+  await screen.findByText("还有其他建议吗？");
+  expect(screen.getByText("这是引用。")).toBeVisible();
+  expect(screen.getByRole("button", { name: "复制代码" })).toBeVisible();
+  expect(screen.queryAllByRole("region", { name: "方案" })).toHaveLength(0);
 });

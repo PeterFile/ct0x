@@ -162,6 +162,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			req.SystemPrompt += " 仅在本次任务授权范围内使用原生工具或文件工具。只读调查不得修改文件，无法访问时说明限制。"
 		} else if job.wakeup.TaskID == "" {
 			req.SystemPrompt += " 普通聊天不能直接读写项目。用户要求分析项目或修改并测试时，通过 create_task 指向用户原话，分别选择 read_only_investigation 或 workspace_write。用户要求先讨论或明确要求等待方案确认时，只在频道回复，不派工。受邀 Review 时在频道回复检查意见。"
+			req.SystemPrompt += " 讨论方案时可用单独一行“## 方案”开头，换行写建议和理由。仅在用户明确要求时等待方案确认。"
 		}
 		reader := access{turn: job.turn, member: job.member, task: task}
 		experiences, err := memberExperiences(tx, reader, "", domain.PageQuery{Limit: 12})
