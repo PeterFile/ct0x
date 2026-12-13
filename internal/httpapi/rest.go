@@ -57,9 +57,6 @@ func readRequest(r *http.Request, fields string) (request, error) {
 			return q, domain.Invalid
 		}
 	}
-	if fields == "against" && values.Get("against") == "" {
-		return q, domain.Invalid
-	}
 	q.query = values
 	for _, name := range strings.Fields("project channel profile provider skill decision run member grant message task dep attempt artifact version experience report session name") {
 		if !bounded(r.PathValue(name), 256) {
@@ -97,7 +94,7 @@ func readRequest(r *http.Request, fields string) (request, error) {
 			return q, domain.Invalid
 		}
 	}
-	for _, name := range []string{"against", "member_id", "message_id", "read_grant_id"} {
+	for _, name := range []string{"member_id", "message_id", "read_grant_id"} {
 		if !bounded(values.Get(name), 256) {
 			return q, domain.Invalid
 		}

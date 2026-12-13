@@ -333,12 +333,6 @@ type ArtifactContent struct {
 	Encoding string          `json:"encoding"`
 }
 
-type ArtifactDiff struct {
-	BaseVersionID ID     `json:"base_version_id"`
-	VersionID     ID     `json:"version_id"`
-	Diff          string `json:"diff"`
-}
-
 type DecisionKind string
 
 const (

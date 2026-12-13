@@ -642,23 +642,28 @@ describe("运维面板出站请求", () => {
     expect(dialog.queryByRole("button", { name: "对账合回" })).toBeNull();
   });
 
-  it("按实际版本取成果差异并发送固定版本的读取授权", async () => {
+  it("预览冲突版本后可授权读取当前版本，不提供版本对比", async () => {
     const path = channel + "/artifacts";
     const versions = path + "/artifact/versions";
     const share = channel + "/artifact-read-grants";
-    const latest = { id: "v2", created_at: "今天", blob_hash: "sha", size: 4 };
+    const latest = { id: "v2", applied: true, created_at, blob_hash: "sha", size: 4 };
+    const conflict = { id: "v1", applied: false, created_at };
     const request = stub({
       ["GET " + path]: { ...empty, items: [{ id: "artifact", name: "报告", current_version_id: "v2" }] },
-      ["GET " + versions]: { ...empty, items: [latest, { id: "v1", created_at: "昨天" }] },
+      ["GET " + versions]: { ...empty, items: [latest, conflict] },
       ["GET " + versions + "/v2/content"]: { version: latest, content: "正文", encoding: "utf-8" },
-      ["GET " + versions + "/v2/diff?against=v1"]: { diff: "+新增一行" },
+      ["GET " + versions + "/v1/content"]: { version: conflict, content: "冲突正文", encoding: "utf-8" },
       ["POST " + share]: { version_id: "v2" },
     });
     render(<OperationsPanel section="artifacts" scope={scope} revision={0} members={[member]} request={request as ApiRequest} />);
     fireEvent.click(await screen.findByRole("button", { name: "报告" }));
     await screen.findByText("正文");
-    fireEvent.click(await screen.findByRole("button", { name: "查看版本差异" }));
-    await screen.findByText("+新增一行");
+    fireEvent.click(await screen.findByRole("button", { name: /^冲突版本/ }));
+    await screen.findByText("冲突正文");
+    expect(screen.queryByRole("button", { name: "查看版本差异" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "对比基准版本" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^当前版本/ }));
+    await screen.findByText("正文");
     fireEvent.click(screen.getByText("授权读取此版本"));
     fireEvent.click(await screen.findByRole("button", { name: "确认只读分享" }));
     await screen.findByText("已授权读取所选版本。");

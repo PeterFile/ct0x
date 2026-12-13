@@ -129,21 +129,6 @@ func grantedArtifactVersion(r domain.Reader, scope domain.Scope, member domain.I
 	return r.ArtifactVersion(g.SourceChannel.Scope(), ref)
 }
 
-func (s *Service) ArtifactDiff(ctx context.Context, scope domain.Scope, ref domain.ArtifactRef, base domain.ID) (domain.ArtifactDiff, error) {
-	return view(ctx, s, func(r domain.Reader) (domain.ArtifactDiff, error) {
-		next, err := r.ArtifactVersion(scope, ref)
-		if err != nil {
-			return domain.ArtifactDiff{}, err
-		}
-		ref.VersionID = base
-		previous, err := r.ArtifactVersion(scope, ref)
-		if err != nil {
-			return domain.ArtifactDiff{}, err
-		}
-		return s.blobs.DiffVersions(previous, next)
-	})
-}
-
 func (s *Service) SaveSkill(ctx context.Context, in domain.SkillInput, m domain.Mutation) (domain.SkillSnapshot, error) {
 	scope := domain.Scope{ProjectID: in.ProjectID, ChannelID: in.ChannelID}
 	key := scopeID(scope)

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Icon } from "../../Icon";
 import { useCatalog } from "../../api/queries";
 import type {
-  Artifact, ArtifactContent, ArtifactDiff, ArtifactReadGrant, ArtifactReadGrantInput, ArtifactVersion, Decision,
+  Artifact, ArtifactContent, ArtifactReadGrant, ArtifactReadGrantInput, ArtifactVersion, Decision,
   ExperienceInput, Member, Message, MessageResult, ProjectExperience, PublishInput, RetireExperienceInput,
   Scope, ShareExperienceInput, SkillInput, SkillSnapshot, Task, WorkReport,
 } from "../../api/types";
@@ -115,14 +115,11 @@ function ArtifactVersions({ artifact, path, context, write }: ViewProps & { arti
   const versionPath = path + "/" + id(artifact.id) + "/versions";
   const versions = usePage<ArtifactVersion>(context, versionPath);
   const [selected, setSelected] = useState<string>();
-  const [comparison, setComparison] = useState<{ target: string; base: string }>();
   const [previewVersion, setPreviewVersion] = useState<string>();
   const [sharing, setSharing] = useState(false);
   const version = selected ?? artifact.current_version_id;
   const versionEndpoint = version ? versionPath + "/" + id(version) : undefined;
   const content = useRead<ArtifactContent>(context, versionEndpoint && versionEndpoint + "/content");
-  const diff = useRead<ArtifactDiff>(context, versionEndpoint && comparison?.target === version ?
-    query(versionEndpoint + "/diff", { against: comparison.base }) : undefined);
   return <>
     <h3 className="ops-subject"><Icon name="file" size={26} />{artifact.name}</h3>
     <ArtifactPublisher artifact={artifact} path={path} write={write} />
@@ -161,14 +158,6 @@ function ArtifactVersions({ artifact, path, context, write }: ViewProps & { arti
         ]} />
       </details>
     </>}</Data>}
-    {!!version && !!versions.data?.items.some(item => item.id !== version) && <Form key={version} onSubmit={data =>
-      setComparison({ target: version, base: value(data, "against") })}>
-      <Select name="against" label="对比基准版本" options={versions.data.items.filter(item => item.id !== version).map(item => [item.id, artifactVersionLabel(item)])} />
-      <Submit label="查看版本差异" busy={false} />
-    </Form>}
-    {comparison?.target === version && <Data {...diff}>
-      {diff.data && <><h4>版本差异</h4><pre>{diff.data.diff || "两个版本无文本差异。"}</pre></>}
-    </Data>}
     {version && <details onToggle={event => {
       if (event.currentTarget.open) {
         setSelected(version);

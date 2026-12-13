@@ -214,7 +214,6 @@ type Service interface {
 	ArtifactVersions(context.Context, Scope, ID, PageQuery) (Page[ArtifactVersion], error)
 	ArtifactContent(context.Context, Scope, ArtifactRef) (ArtifactContent, error)
 	GrantedArtifactContent(context.Context, Scope, ArtifactRef, ID) (ArtifactContent, error)
-	ArtifactDiff(context.Context, Scope, ArtifactRef, ID) (ArtifactDiff, error)
 	Experiences(context.Context, Scope, string, PageQuery) (Page[ProjectExperience], error)
 	SaveExperience(context.Context, ID, ExperienceInput, Mutation) (ProjectExperience, error)
 	RetireExperience(context.Context, ID, ID, RetireExperienceInput, Mutation) (ProjectExperience, error)

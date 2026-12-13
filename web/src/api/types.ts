@@ -478,12 +478,6 @@ export interface ArtifactContent {
   encoding: "utf-8" | "base64";
 }
 
-export interface ArtifactDiff {
-  base_version_id: ID;
-  version_id: ID;
-  diff: string;
-}
-
 export type DecisionKind = "decision" | "authorization" | "unblock" | "clarification" | "handover";
 
 export interface DecisionOption {
@@ -1207,7 +1201,6 @@ export type REST = {
   & Record<`POST ${ChannelPath}/artifacts/uploads`, Command<Blob, ArtifactVersion> & { query: { name: string } }>
   & Record<`GET ${ChannelPath}/artifacts/{artifact}/versions`, Paged<ArtifactVersion>>
   & Record<`GET ${VersionPath}/content`, Response<ArtifactContent>>
-  & Record<`GET ${VersionPath}/diff`, Query<{ against: ID }, ArtifactDiff>>
   & Record<`POST ${AttemptPath}/cancel`, Command<null, Attempt>>
   & Record<`POST ${AttemptPath}/reconcile`, Command<ReconcileInput, ReconcileResult>>
   & Record<`GET ${ProjectPath}/project-experiences`, Query<PageQuery & { q?: string; channel_id?: ID }, Page<ProjectExperience>>>

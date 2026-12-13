@@ -230,9 +230,6 @@ func restRoutes(s domain.Service) []Route {
 			}
 			return s.ArtifactContent(q.ctx, q.scope, ref)
 		}),
-		read(versionPath+"/diff", "against", func(q request) (domain.ArtifactDiff, error) {
-			return s.ArtifactDiff(q.ctx, q.scope, domain.ArtifactRef{ArtifactID: q.id("artifact"), VersionID: q.id("version")}, domain.ID(q.query.Get("against")))
-		}),
 		read(projectPath+"/project-experiences", pageFields+" "+"q"+" "+"channel_id", func(q request) (domain.Page[domain.ProjectExperience], error) {
 			return s.Experiences(q.ctx, q.scope, q.query.Get("q"), q.page)
 		}),
