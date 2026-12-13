@@ -22,6 +22,7 @@ type acpConnection struct {
 	model           string
 	generation      string
 	contextWindow   *domain.ContextWindowObservation
+	promptUsage     json.RawMessage
 	id              int
 	text            strings.Builder
 	accept          func() error
@@ -173,7 +174,7 @@ func (a *acpConnection) run(req domain.RunRequest, mcp *acpMCPServer) (adapterRe
 	prompt.Prompt = append(prompt.Prompt, acpText{Type: "text", Text: req.Prompt})
 	var stopReason string
 	var promptMeta json.RawMessage
-	err = a.call("session/prompt", prompt, acpFields{"stopReason": &stopReason, "_meta": &promptMeta})
+	err = a.call("session/prompt", prompt, acpFields{"stopReason": &stopReason, "_meta": &promptMeta, "usage": &a.promptUsage})
 	if errors.Is(err, errAdapterCancelRequested) {
 		return adapterResult{state: domain.RunAborted}, nil
 	}
@@ -187,6 +188,9 @@ func (a *acpConnection) run(req domain.RunRequest, mcp *acpMCPServer) (adapterRe
 			return adapterResult{}, protocolError
 		}
 		out.promptCacheKeyApplied = applied
+		if !acpParentMetadata(promptMeta) {
+			a.promptUsage = nil
+		}
 	}
 	switch stopReason {
 	case "end_turn":

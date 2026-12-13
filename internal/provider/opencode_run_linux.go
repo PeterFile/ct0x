@@ -429,6 +429,7 @@ func (p *Provider) runOpenCodePlatform(ctx context.Context, selection domain.Pro
 	if req.MCPToken != "" {
 		r.Text = strings.ReplaceAll(r.Text, req.MCPToken, "[已脱敏]")
 	}
+	acp.recordPromptUsage(&r)
 	if window := acp.contextWindow; r.State == domain.RunSucceeded && window != nil &&
 		window.NativeSessionID == r.NativeSessionID && !hasClaim(window.Model) {
 		r.ContextWindow = window
