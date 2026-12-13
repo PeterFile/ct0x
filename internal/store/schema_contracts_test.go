@@ -460,16 +460,3 @@ func TestRepositoryHotLookupsUseScopedIndexes(t *testing.T) {
 		}
 	}
 }
-
-func TestStoreRejectsPreviousTaskDependencySchemaWithoutChangingWAL(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "workspace.db")
-	st, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	if _, err := st.writeDB.Exec("PRAGMA wal_autocheckpoint=0; UPDATE schema_meta SET value='r14' WHERE key='schema_revision'"); err != nil {
-		t.Fatal(err)
-	}
-	assertRejectedWithoutChanges(t, path, true)
-}

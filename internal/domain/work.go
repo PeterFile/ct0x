@@ -255,16 +255,6 @@ type VerificationRequestInput struct {
 	VerifierMemberID ID `json:"verifier_member_id"`
 }
 
-type AutomaticVerification struct {
-	Scope
-	VerificationRequestInput
-	NodeID         ExecutionNodeID
-	Sequence       int64
-	TaskID         ID
-	PolicyID       ID
-	PolicyRevision int64
-}
-
 const VerifierWakeupPrefix = "verification:"
 
 type Verification struct {
@@ -283,7 +273,6 @@ type Verification struct {
 	PolicyID             ID            `json:"-"`
 	DeliveryID           ID            `json:"-"`
 	ArtifactReadSequence int64         `json:"-"`
-	Automatic            bool          `json:"-"`
 }
 
 type ReviewOutcome string
@@ -313,17 +302,9 @@ type Review struct {
 type PublishInput struct {
 	ArtifactID        ID      `json:"artifact_id,omitempty"`
 	Name              string  `json:"name"`
-	Content           *string `json:"content,omitempty"`
-	Path              string  `json:"path,omitempty"`
+	Content           *string `json:"content"`
 	ExpectedVersionID ID      `json:"expected_version_id,omitempty"`
 	SourceTaskID      ID      `json:"task_id,omitempty"`
-	WriteGrantID      ID      `json:"write_grant_id,omitempty"`
-	WritePath         string  `json:"write_path,omitempty"`
-	ExpectedHash      string  `json:"expected_hash,omitempty"`
-}
-
-func (in PublishInput) HasSingleSource() bool {
-	return (in.Content != nil) != (in.Path != "")
 }
 
 type Artifact struct {

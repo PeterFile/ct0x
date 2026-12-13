@@ -385,7 +385,7 @@ func workspacePermissions(r domain.Reader, a access, grants []domain.WorkspaceGr
 	var target *contextpack.WorktreeTarget
 	if tree := a.attempt.Worktree; tree != nil {
 		target = &contextpack.WorktreeTarget{Path: tree.Path,
-			Instruction: "本轮在此 Git 工作树内修改和验证。完成后直接调用 submit_result，填写摘要及幂等键即可提交当前任务，工作树变更会随提交进入验收。已有原生修改无需重复调用 publish_artifact。额外成果可选，发布时 path 和 content 二选一。需要通过 publish_artifact 写入文件时，使用 write_grant_id，并将 write_path 填为工作树内的相对路径。"}
+			Instruction: "本轮在此 Git 工作树内修改和验证。完成后直接调用 submit_result，填写摘要及幂等键即可提交当前任务，工作树变更会随提交进入验收。已有原生修改无需重复调用 publish_artifact。用 read_workspace_file 读取工作树文件，用 write_workspace_file 写入完整正文。读取时将这里的 write_grant_id 填入 read_grant_id，写入时沿用 write_grant_id。path 填工作树内的相对路径。"}
 	}
 	for _, g := range grants {
 		if target != nil {
@@ -490,10 +490,10 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 		instruction := "你负责回答本次委派问题。用 read_artifact 读取所列固定版本，用 handback_work 附带任务 ID、委派 ID 和报告交回委派方。"
 		if d.DirectoryWrite != nil {
 			snapshot.DirectoryWrite = &directoryWriteContext{WriteGrantID: d.ID, ReadGrantID: d.ID, Path: "."}
-			instruction += "要读写获准目录中的文件，在 edit_workspace_file、delete_workspace_file、rename_workspace_file 中使用 directory_write 的 write_grant_id，或在 list_workspace_directory、read_artifact 中使用 read_grant_id，路径均从该目录起算。"
+			instruction += "要读写获准目录中的文件，在 write_workspace_file、edit_workspace_file、delete_workspace_file、rename_workspace_file 中使用 directory_write 的 write_grant_id，或在 list_workspace_directory、read_workspace_file 中使用 read_grant_id，路径均从该目录起算。"
 		} else if d.DirectoryRead != nil {
 			snapshot.Directory = &directoryContext{ReadGrantID: d.ID, Path: "."}
-			instruction += "要查看获准的只读目录，在 list_workspace_directory 或 read_artifact 中使用 directory_read 的 read_grant_id，路径从该目录起算。"
+			instruction += "要查看获准的只读目录，在 list_workspace_directory 或 read_workspace_file 中使用 directory_read 的 read_grant_id，路径从该目录起算。"
 		}
 		if strings.HasPrefix(w.Reason, delegationReportPrefix) {
 			reports, err := r.ChildDelegationReports(w.Scope, d.ID)

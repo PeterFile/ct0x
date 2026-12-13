@@ -55,11 +55,35 @@ async page => {
   if (manual !== 0) throw new Error("手工添加了项目目录");
   await more.click();
   await button("策略").click();
+  const saved = page.waitForResponse(response => response.url().endsWith("/policy") && response.request().method() === "PUT");
+  await button("保存频道策略").click();
+  const policyResponse = await saved;
+  if (!policyResponse.ok() || "auto_verifier_member_id" in policyResponse.request().postDataJSON() || "auto_verifier_member_id" in await policyResponse.json()) {
+    throw new Error("频道策略保存失败或仍包含自动验证设置");
+  }
+  await page.getByText(/已保存策略版本/).waitFor();
   await page.getByText("工作区访问", { exact: true }).click();
   const access = page.getByRole("button", { name: /读写.*仅限已确认的任务/ });
   await access.click();
   await button("确认撤销访问").click();
   await page.getByText("工作区访问已撤销。", { exact: true }).waitFor();
   await access.waitFor({ state: "detached" });
+  await button("预设模板").click();
+  const openTools = async () => {
+    await button("编辑模板").click();
+    await page.getByText("工具权限", { exact: true }).click();
+  };
+  const read = page.getByRole("checkbox", { name: "读取工作区文件" });
+  const write = page.getByRole("checkbox", { name: "写入工作区文件" });
+  await openTools();
+  await read.check();
+  await button("保存模板").click();
+  await button("编辑模板").waitFor();
+  await page.reload();
+  await button("预设模板").click();
+  await openTools();
+  if (!await read.isChecked() || await write.isChecked()) throw new Error("工作区文件读写权限未独立保存");
+  await read.evaluate(node => node.scrollIntoView({ block: "center" }));
+  await page.screenshot({ path: "file-permissions.png" });
   return "project-workspace-e2e passed";
 }

@@ -126,13 +126,13 @@ func TestDelegatedWorkspaceDirectoryReadsOnlyBoundSubtree(t *testing.T) {
 		strings.Contains(child.request.Prompt, source.ResolvedRoot) {
 		t.Fatalf("child prompt did not get only a scoped selection: %+v %s", child.identity, child.request.Prompt)
 	}
-	read := func(in domain.ToolReadArtifactInput) (domain.ToolReadArtifactResult, error) {
-		return policyMCP[domain.ToolReadArtifactResult](t, f.server, child.request.MCPToken, domain.ToolReadArtifact, in)
+	read := func(in domain.ToolReadWorkspaceFileInput) (domain.ToolReadWorkspaceFileResult, error) {
+		return policyMCP[domain.ToolReadWorkspaceFileResult](t, f.server, child.request.MCPToken, domain.ToolReadWorkspaceFile, in)
 	}
 	list := func(in domain.ToolListWorkspaceDirectoryInput) (domain.ToolListWorkspaceDirectoryResult, error) {
 		return policyMCP[domain.ToolListWorkspaceDirectoryResult](t, f.server, child.request.MCPToken, domain.ToolListWorkspaceDirectory, in)
 	}
-	in := domain.ToolReadArtifactInput{ReadGrantID: issued.ID, Path: "sample.txt", Length: 4}
+	in := domain.ToolReadWorkspaceFileInput{ReadGrantID: issued.ID, Path: "sample.txt", Length: 4}
 	first, err := read(in)
 	if err != nil || first.Text == nil || *first.Text != "abcd" || first.NextOffset == nil || first.Revision == "" {
 		t.Fatalf("first chunk = %+v, %v", first, err)
@@ -150,20 +150,20 @@ func TestDelegatedWorkspaceDirectoryReadsOnlyBoundSubtree(t *testing.T) {
 	if got, err := list(l); err != nil || len(got.Items) != 1 || got.Items[0].Name != "second.txt" {
 		t.Fatalf("delegated directory continuation = %+v, %v", got, err)
 	}
-	if got, err := read(domain.ToolReadArtifactInput{ReadGrantID: source.ID, Path: "sibling/secret.txt"}); !errors.Is(err, domain.Forbidden) || got.Text != nil {
+	if got, err := read(domain.ToolReadWorkspaceFileInput{ReadGrantID: source.ID, Path: "sibling/secret.txt"}); !errors.Is(err, domain.Forbidden) || got.Text != nil {
 		t.Fatalf("child reused owner's broader grant: %+v %v", got, err)
 	}
-	if got, err := read(domain.ToolReadArtifactInput{ReadGrantID: issued.ID, Path: "z-link"}); !errors.Is(err, domain.Forbidden) || got.Text != nil {
+	if got, err := read(domain.ToolReadWorkspaceFileInput{ReadGrantID: issued.ID, Path: "z-link"}); !errors.Is(err, domain.Forbidden) || got.Text != nil {
 		t.Fatalf("child traversed an outside link: %+v %v", got, err)
 	}
-	if result := f.tool(child, domain.MemberMCPPath, "read_artifact",
-		delegationBody(t, domain.ToolReadArtifactInput{ReadGrantID: issued.ID, Path: "../sibling/secret.txt"})); !strings.Contains(result.Body.String(), `"code":-32602`) {
+	if result := f.tool(child, domain.MemberMCPPath, "read_workspace_file",
+		delegationBody(t, domain.ToolReadWorkspaceFileInput{ReadGrantID: issued.ID, Path: "../sibling/secret.txt"})); !strings.Contains(result.Body.String(), `"code":-32602`) {
 		t.Fatalf("child escaped delegated root: %s", result.Body.String())
 	}
 	content := "unexpected write"
-	_, err = policyMCP[domain.ArtifactVersion](t, f.server, child.request.MCPToken, domain.ToolPublishArtifact,
-		domain.ToolPublishInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "attempt-delegated-write"},
-			PublishInput: domain.PublishInput{Name: "new.txt", Content: &content, WriteGrantID: issued.ID, WritePath: "new.txt"}})
+	_, err = policyMCP[domain.ToolWriteWorkspaceFileResult](t, f.server, child.request.MCPToken, domain.ToolWriteWorkspaceFile,
+		domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "attempt-delegated-write"},
+			Content: content, WriteGrantID: issued.ID, Path: "new.txt"})
 	if !errors.Is(err, domain.Forbidden) {
 		t.Fatalf("readonly delegation write = %v", err)
 	}

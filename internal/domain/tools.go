@@ -91,7 +91,7 @@ type ProjectExperience struct {
 const MemberMCPName = "aw_member"
 const MemberMCPPath = "/api/v1/member-tools/mcp"
 const MemberMCPVersion = "2025-06-18"
-const MemberToolCount = 25
+const MemberToolCount = 27
 const VerifierMCPName = "aw_verifier"
 const VerifierMCPPath = "/api/v1/verifier-tools/mcp"
 const VerifierToolCount = 2
@@ -114,6 +114,8 @@ const (
 	ToolHandbackWork           ToolName = "handback_work"
 	ToolSubmitResult           ToolName = "submit_result"
 	ToolPublishArtifact        ToolName = "publish_artifact"
+	ToolReadWorkspaceFile      ToolName = "read_workspace_file"
+	ToolWriteWorkspaceFile     ToolName = "write_workspace_file"
 	ToolEditWorkspaceFile      ToolName = "edit_workspace_file"
 	ToolDeleteWorkspaceFile    ToolName = "delete_workspace_file"
 	ToolRenameWorkspaceFile    ToolName = "rename_workspace_file"
@@ -321,6 +323,15 @@ type ToolPublishInput struct {
 	PublishInput
 }
 
+type ToolWriteWorkspaceFileInput struct {
+	ToolWrite
+	WriteGrantID ID     `json:"write_grant_id"`
+	Path         string `json:"path"`
+	Content      string `json:"content"`
+	ExpectedHash string `json:"expected_hash,omitempty"`
+	Revision     string `json:"revision,omitempty"`
+}
+
 type ToolEditWorkspaceFileInput struct {
 	ToolWrite
 	WriteGrantID ID     `json:"write_grant_id"`
@@ -330,13 +341,6 @@ type ToolEditWorkspaceFileInput struct {
 	Base64       string `json:"base64"`
 	Offset       int64  `json:"offset,omitempty"`
 	DeleteBytes  int64  `json:"delete_bytes,omitempty"`
-}
-
-type ToolEditWorkspaceFileResult struct {
-	OperationID ID     `json:"operation_id"`
-	Path        string `json:"path"`
-	SHA256      string `json:"sha256"`
-	Size        int64  `json:"size"`
 }
 
 type ToolDeleteWorkspaceFileInput struct {
@@ -362,13 +366,19 @@ type ToolWorkspaceFileMutationResult struct {
 	Size        int64  `json:"size"`
 }
 
+type ToolWriteWorkspaceFileResult = ToolWorkspaceFileMutationResult
+type ToolEditWorkspaceFileResult = ToolWorkspaceFileMutationResult
 type ToolDeleteWorkspaceFileResult = ToolWorkspaceFileMutationResult
 type ToolRenameWorkspaceFileResult = ToolWorkspaceFileMutationResult
 
 type ToolReadArtifactInput struct {
 	ArtifactRef
-	ReadGrantID ID     `json:"read_grant_id,omitempty"`
-	Path        string `json:"path,omitempty"`
+	ReadGrantID ID `json:"read_grant_id,omitempty"`
+}
+
+type ToolReadWorkspaceFileInput struct {
+	ReadGrantID ID     `json:"read_grant_id"`
+	Path        string `json:"path"`
 	Offset      *int64 `json:"offset,omitempty"`
 	Length      int    `json:"length,omitempty"`
 	Encoding    string `json:"encoding,omitempty"`
@@ -385,14 +395,20 @@ type ToolVerifierReadArtifactInput struct {
 
 type ToolReadArtifactResult struct {
 	*ArtifactContent
-	Path          string  `json:"path,omitempty"`
+	ChunkSHA256 string `json:"chunk_sha256,omitempty"`
+	Revision    string `json:"revision,omitempty"`
+	Offset      *int64 `json:"offset,omitempty"`
+	NextOffset  *int64 `json:"next_offset,omitempty"`
+}
+
+type ToolReadWorkspaceFileResult struct {
+	Path          string  `json:"path"`
 	Text          *string `json:"text,omitempty"`
 	Base64        *string `json:"base64,omitempty"`
-	ChunkEncoding string  `json:"chunk_encoding,omitempty"`
-	FileSize      *int64  `json:"file_size,omitempty"`
-	ChunkSHA256   string  `json:"chunk_sha256,omitempty"`
-	Revision      string  `json:"revision,omitempty"`
-	Offset        *int64  `json:"offset,omitempty"`
+	ChunkEncoding string  `json:"chunk_encoding"`
+	FileSize      int64   `json:"file_size"`
+	ChunkSHA256   string  `json:"chunk_sha256"`
+	Revision      string  `json:"revision"`
 	NextOffset    *int64  `json:"next_offset,omitempty"`
 }
 

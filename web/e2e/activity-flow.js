@@ -58,15 +58,39 @@ async page => {
   await developer.getByText("导出开发", { exact: true }).waitFor();
   await developer.getByText("正在思考", { exact: true }).waitFor();
   if (await running.count() || !await stop.isEnabled()) throw new Error("思考期间出现独立消息或无法停止");
+  const avatar = developer.getByRole("img", { name: "导出开发 · 正在思考" });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await avatar.waitFor();
+  const isMoving = () => avatar.evaluate(node => node.getAnimations({ subtree: true }).length > 0);
+  if (!await isMoving()) throw new Error("思考头像未播放");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  if (await isMoving()) throw new Error("减少动效时仍播放头像动画");
+  await page.emulateMedia({ reducedMotion: null });
+  await page.getByRole("button", { name: "成员", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "频道详情" });
+  const face = panel.getByRole("button", { name: /^成员头像 导出开发/ });
+  await face.hover();
+  if (!await face.evaluate(node => getComputedStyle(node, "::after").content.includes("正在思考"))) throw new Error("悬停未显示当前动作");
+  await page.screenshot({ path: "desktop/avatar-thinking.png" });
+  await face.press("Enter");
+  await page.getByRole("menu").getByText("正在思考", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await input.hover();
+  if (!await face.evaluate(node => node === document.activeElement && getComputedStyle(node, "::after").content.includes("正在思考"))) {
+    throw new Error("键盘聚焦头像时未显示当前动作");
+  }
+  await panel.getByRole("button", { name: "关闭详情" }).click();
   await input.fill(draft);
   await capture("01-thinking", ["导出开发", "正在思考"], "正在思考");
   await advance("02-first-character", "我", ["导出开发", "我"], "正在回复");
+  await running.getByRole("img", { name: "导出开发 · 正在回复" }).waitFor();
   const introduction = "我先核对表头。";
   await advance("03-first-sentence", introduction, [introduction]);
 
   const sample = [introduction, "读取样例", "导出样例.csv"];
   await advance("04-tool-pending", "等待执行", [...sample, "等待执行"]);
   await advance("05-tool-running", "进行中", [...sample, "进行中"]);
+  await developer.getByRole("img", { name: /正在执行 · 读取样例/ }).waitFor();
   await advance("06-tool-succeeded", "已完成", [...sample, "已完成"]);
   const group = "已完成 2 项工具操作";
   const summary = running.getByText(group, { exact: true });
@@ -86,6 +110,7 @@ async page => {
   await fixture("disconnect-events");
   const offline = page.getByText("连接中断，正在重连", { exact: true });
   await offline.waitFor();
+  await developer.getByRole("img", { name: /连接中断，当前动作未知/ }).waitFor();
   if (await stop.isEnabled()) throw new Error("断线时仍可停止运行");
   await capture("11-disconnected", continued);
   await fixture("advance");
@@ -107,6 +132,7 @@ async page => {
   if (answer.status() !== 202 || (await answer.json()).state !== "cancel_requested") throw new Error("停止请求未确认");
   const pending = developer.getByText("等待停止回执", { exact: true });
   await pending.waitFor();
+  await developer.getByRole("img", { name: /等待停止回执/ }).waitFor();
   if (await page.getByText(/已停止/).count()) throw new Error("终态回执前已显示停止");
   await capture("13-waiting-receipt", [...continued, extra], "等待停止回执");
   const stopped = "已停止，未完成的回复未发送";
