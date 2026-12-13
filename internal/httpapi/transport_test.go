@@ -362,13 +362,6 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 			if !reflect.DeepEqual(got, identity) || len(call.PayloadSHA256) != 64 {
 				t.Fatalf("call identity = %+v, call = %+v", got, call)
 			}
-			if call.Name == domain.ToolPublishArtifact {
-				in, ok := call.Input.(domain.ToolPublishInput)
-				if !ok || in.HasSingleSource() {
-					t.Fatalf("expected invalid publication sources, got %#v", call.Input)
-				}
-				return nil, domain.Invalid
-			}
 			if call.Name == domain.ToolSubmitResult {
 				in, ok := call.Input.(domain.ToolSubmitInput)
 				if !ok || in.Summary != "已修复" || in.IdempotencyKey != "submit-1" || len(in.Artifacts) != 0 ||
@@ -425,8 +418,8 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 			}
 		}
 	}
-	if !names[string(domain.ToolReadArtifact)] || !names[string(domain.ToolListWorkspaceDirectory)] {
-		t.Fatalf("workspace read and list tools must both be advertised: %v", names)
+	if !names[string(domain.ToolReadAttachment)] || !names[string(domain.ToolReadWorkspaceFile)] || !names[string(domain.ToolWriteWorkspaceFile)] || !names[string(domain.ToolListWorkspaceDirectory)] {
+		t.Fatalf("attachment and workspace read, write and list tools must all be advertised: %v", names)
 	}
 	parameters := `"idempotency_key":"write-1","title":"题目"`
 	call := func(tool, args string) *httptest.ResponseRecorder {
@@ -447,8 +440,20 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 		{"list_members", `"Limit":1`},
 		{"list_workspace_directory", `"read_grant_id":"grant","project_id":"forged"`},
 		{"list_workspace_directory", `"path":"."`},
-		{"read_artifact", `"read_grant_id":"grant","path":"data","caller_id":"forged"`},
-		{"read_artifact", `"read_grant_id":"grant","path":"data","offset":-1`},
+		{"read_artifact", `"read_grant_id":"grant","path":"data"`},
+		{"publish_artifact", `"idempotency_key":"v1","name":"data","path":"private.txt"`},
+		{"publish_artifact", `"idempotency_key":"v1","name":"data","path":"private.txt","content":"x"`},
+		{"publish_artifact", `"idempotency_key":"v1","name":"data"`},
+		{"publish_artifact", `"idempotency_key":"v1","name":"data","write_grant_id":"grant","write_path":"data","content":"x"`},
+		{"read_attachment", `"attachment_id":"file","read_grant_id":"grant","path":"data"`},
+		{"read_workspace_file", `"read_grant_id":"grant","path":"data","attachment_id":"file"`},
+		{"write_workspace_file", `"idempotency_key":"write-1","write_grant_id":"grant","path":"data","content":"x","attachment_id":"file"`},
+		{"read_workspace_file", `"read_grant_id":"grant","path":"data","caller_id":"forged"`},
+		{"read_workspace_file", `"read_grant_id":"grant","path":"data","offset":-1`},
+		{"read_workspace_file", `"path":"data"`},
+		{"read_workspace_file", `"read_grant_id":"grant","path":"data","version_id":"v"`},
+		{"write_workspace_file", `"idempotency_key":"write-1","write_grant_id":"grant","path":"data"`},
+		{"write_workspace_file", `"idempotency_key":"write-1","write_grant_id":"grant","path":"data","content":"x","artifact_id":"a"`},
 		{"create_task", `"title":"题目","acceptance":"标准"`},
 		{"unknown", ``},
 	} {
@@ -468,19 +473,10 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 			t.Fatalf("submission with %s: %d %s", field, w.Code, w.Body.String())
 		}
 	}
-	for _, args := range []string{
-		`"idempotency_key":"ambiguous","name":"补丁","path":"fix.diff","content":"patch","write_grant_id":"grant"`,
-		`"idempotency_key":"no-source","name":"补丁"`,
-	} {
-		w := call("publish_artifact", args)
-		if w.Code != 200 || !strings.Contains(w.Body.String(), `"code":-32602`) || !strings.Contains(w.Body.String(), "path 和 content 必须且只能填写其中一项") {
-			t.Fatalf("ambiguous publication: %d %s", w.Code, w.Body.String())
-		}
-	}
-	if w := call("submit_result", submission); calls != 4 || w.Code != 200 || !strings.Contains(w.Body.String(), `"isError":false`) {
+	if w := call("submit_result", submission); calls != 2 || w.Code != 200 || !strings.Contains(w.Body.String(), `"isError":false`) {
 		t.Fatalf("bound submission calls=%d: %d %s", calls, w.Code, w.Body.String())
 	}
-	if w := call("submit_result", submission+`,"task_id":"bound-task"`); calls != 5 || w.Code != 200 || !strings.Contains(w.Body.String(), `"isError":false`) {
+	if w := call("submit_result", submission+`,"task_id":"bound-task"`); calls != 3 || w.Code != 200 || !strings.Contains(w.Body.String(), `"isError":false`) {
 		t.Fatalf("cached submission schema calls=%d: %d %s", calls, w.Code, w.Body.String())
 	}
 	headers.Set("Authorization", "Bearer forged")

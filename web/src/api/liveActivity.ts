@@ -16,7 +16,9 @@ export type LiveTool = {
   source?: "platform" | "native";
   operation?: string;
   sequence?: number;
+  pending_at?: string;
   started_at?: string;
+  finished_at?: string;
   uncertain?: boolean;
   kind: typeof toolKinds[number];
   state: typeof toolStates[number];
@@ -57,6 +59,7 @@ export type LiveRunActivity = Pick<Frame, "turn_id" | "attempt_id" | "sequence" 
   text: string;
   cropped: boolean;
   closed: boolean;
+  endedAt?: number;
   parts: LivePart[];
 };
 
@@ -86,7 +89,8 @@ function parseFrame(data: string, project: string, channel: string) {
         frame.tools.some(tool => !tool || !Number.isSafeInteger(tool.index) || tool.index <= 0 ||
           !toolKinds.includes(tool.kind) || !toolStates.includes(tool.state) ||
           (tool.source !== undefined && tool.source !== "native" && tool.source !== "platform") ||
-          (tool.started_at !== undefined && (typeof tool.started_at !== "string" || !Number.isFinite(Date.parse(tool.started_at)))) ||
+          [tool.pending_at, tool.started_at, tool.finished_at].some(time =>
+            time !== undefined && (typeof time !== "string" || !Number.isFinite(Date.parse(time)))) ||
           (tool.operation !== undefined && typeof tool.operation !== "string") ||
           (tool.sequence !== undefined && (!Number.isSafeInteger(tool.sequence) || tool.sequence < 1 || tool.sequence > frame.sequence)) ||
           (tool.name !== undefined && typeof tool.name !== "string") ||
@@ -105,7 +109,8 @@ const platformActions = new Map(Object.entries({
   create_task: "提出任务", confirm_work_input: "确认任务输入", read_task_progress: "查看任务进度",
   propose_task_decision: "请求决定", delegate_work: "委派工作", handback_work: "交回工作",
   submit_result: "提交成果", publish_artifact: "发布成果版本", edit_workspace_file: "修改工作区文件",
-  delete_workspace_file: "删除工作区文件", rename_workspace_file: "重命名工作区文件", read_artifact: "读取已授权材料",
+  read_workspace_file: "读取工作区文件", write_workspace_file: "写入工作区文件",
+  delete_workspace_file: "删除工作区文件", rename_workspace_file: "重命名工作区文件", read_artifact: "读取成果",
   list_workspace_directory: "查看工作区目录", search_skills: "搜索技能", load_skill: "加载技能",
   search_project_experiences: "搜索项目经验", record_project_experience: "登记项目经验",
   create_skill_draft: "创建技能草稿", record_verification: "登记验证结论",
@@ -200,8 +205,8 @@ function nextParts(previous: LiveRunActivity | undefined, frame: Frame, order: n
     const i = parts.findIndex(part => part.kind === "tool" && part.tool.index === tool.index);
     const existing = parts[i];
     if (!existing) {
-      const started = raw.started_at ? Date.parse(raw.started_at) : at;
-      parts.push({ order: ++order, at: Math.min(at, started), kind: "tool", tool });
+      const first = raw.pending_at ?? raw.started_at ?? raw.finished_at;
+      parts.push({ order: ++order, at: first ? Math.min(at, Date.parse(first)) : at, kind: "tool", tool });
     } else if (existing.kind === "tool" && existing.tool.state !== "failed" && existing.tool.state !== "succeeded") {
       parts[i] = { ...existing, tool };
     }
@@ -277,6 +282,7 @@ export function applyLiveActivity(runs: Runs, data: string, project: string, cha
     parts,
     state,
     closed: frame.closed === true,
+    endedAt: frame.closed && previous && !previous.closed ? at : undefined,
   });
   if (result.size > 64) {
     const removable = [...result.values()].find(run => run.closed) ?? result.values().next().value;

@@ -63,15 +63,24 @@ const (
 )
 
 type LiveToolActivity struct {
-	Source    LiveToolSource `json:"source,omitempty"`
-	Operation ToolName       `json:"operation,omitempty"`
-	StartedAt string         `json:"started_at,omitempty"`
-	Sequence  uint64         `json:"sequence,omitempty"`
-	Uncertain bool           `json:"uncertain,omitempty"`
+	Source     LiveToolSource `json:"source,omitempty"`
+	Operation  ToolName       `json:"operation,omitempty"`
+	PendingAt  string         `json:"pending_at,omitempty"`
+	StartedAt  string         `json:"started_at,omitempty"`
+	FinishedAt string         `json:"finished_at,omitempty"`
+	Sequence   uint64         `json:"sequence,omitempty"`
+	Uncertain  bool           `json:"uncertain,omitempty"`
 	LiveToolDetails
 	Index int           `json:"index"`
 	Kind  LiveToolKind  `json:"kind"`
 	State LiveToolState `json:"state"`
+}
+
+type ObservedPhase struct {
+	Phase      LivePhase `json:"phase"`
+	Sequence   uint64    `json:"sequence"`
+	StartedAt  string    `json:"started_at"`
+	FinishedAt string    `json:"finished_at,omitempty"`
 }
 
 type LiveActivityFrame struct {

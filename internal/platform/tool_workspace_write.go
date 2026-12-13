@@ -14,7 +14,6 @@ import (
 	"syscall"
 	"time"
 
-	"agentworkspace/internal/artifactfs"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/workspacefs"
 )
@@ -37,14 +36,12 @@ type workspaceWriteInput struct {
 	offset      int64
 	deleteBytes int64
 	data        []byte
-	artifact    *domain.PublishInput
 	invalid     bool
 }
 
 type workspaceWriteResult struct {
-	Version domain.ArtifactVersion
-	File    *domain.ToolEditWorkspaceFileResult `json:",omitempty"`
-	Error   domain.Code
+	File  domain.ToolWorkspaceFileMutationResult
+	Error domain.Code
 }
 
 type workspaceBinding struct {
@@ -142,28 +139,11 @@ func validWorkspaceDigest(value string) bool {
 }
 
 func (s *Service) toolEditWorkspaceFile(ctx context.Context, id domain.ExecutionIdentity, call domain.MemberCall, in domain.ToolEditWorkspaceFileInput) (domain.ToolEditWorkspaceFileResult, error) {
-	var out domain.ToolEditWorkspaceFileResult
-	invalid := in.Path == "" || in.Offset < 0 || in.DeleteBytes < 0 ||
-		(in.ExpectedHash != "" && !validWorkspaceDigest(in.ExpectedHash)) ||
-		(in.Revision != "" && !validWorkspaceDigest(in.Revision)) ||
-		(in.ExpectedHash == "" && in.Revision == "" && (in.Offset != 0 || in.DeleteBytes != 0))
 	data, err := base64.StdEncoding.Strict().DecodeString(in.Base64)
-	result, err := s.writeWorkspace(ctx, id, call, in.IdempotencyKey, workspaceWriteInput{
+	return s.writeWorkspace(ctx, id, call, in.IdempotencyKey, workspaceWriteInput{
 		grantID: in.WriteGrantID, path: in.Path, expected: in.ExpectedHash, revision: in.Revision,
-		offset: in.Offset, deleteBytes: in.DeleteBytes, data: data, invalid: invalid || err != nil,
+		offset: in.Offset, deleteBytes: in.DeleteBytes, data: data, invalid: err != nil,
 	})
-	if result.File != nil {
-		out = *result.File
-	}
-	return out, err
-}
-
-func (s *Service) writeArtifact(ctx context.Context, id domain.ExecutionIdentity, call domain.MemberCall, in domain.ToolPublishInput) (domain.ArtifactVersion, error) {
-	invalid := !in.HasSingleSource() || in.WritePath == "" || (in.ExpectedHash != "" && !validWorkspaceDigest(in.ExpectedHash))
-	result, err := s.writeWorkspace(ctx, id, call, in.IdempotencyKey, workspaceWriteInput{
-		grantID: in.WriteGrantID, path: in.WritePath, expected: in.ExpectedHash, artifact: &in.PublishInput, invalid: invalid,
-	})
-	return result.Version, err
 }
 
 type workspaceWritePlan struct {
@@ -188,11 +168,11 @@ func (p workspaceWritePlan) matches(current workspaceWritePlan) bool {
 		p.access.task.Mandate.ID == current.access.task.Mandate.ID
 }
 
-func (s *Service) writeWorkspace(ctx context.Context, id domain.ExecutionIdentity, call domain.MemberCall, idempotencyKey string, in workspaceWriteInput) (workspaceWriteResult, error) {
+func (s *Service) writeWorkspace(ctx context.Context, id domain.ExecutionIdentity, call domain.MemberCall, idempotencyKey string, in workspaceWriteInput) (domain.ToolWorkspaceFileMutationResult, error) {
 	var out workspaceWriteResult
 	rec := memberIdempotency(id, call, idempotencyKey)
 	if !validIdempotency(rec) {
-		return out, domain.Invalid
+		return out.File, domain.Invalid
 	}
 	rec.CreatedAt = now()
 	release := s.guardFiles("turn:" + string(id.TurnID))
@@ -207,54 +187,69 @@ func (s *Service) writeWorkspace(ctx context.Context, id domain.ExecutionIdentit
 		if prior, err = r.Idempotency(rec); err != nil || prior != nil {
 			return workspaceWritePlan{}, err
 		}
-		if in.invalid {
+		if in.invalid || in.path == "" || in.offset < 0 || in.deleteBytes < 0 ||
+			(in.expected != "" && !validWorkspaceDigest(in.expected)) ||
+			(in.revision != "" && !validWorkspaceDigest(in.revision)) ||
+			(in.expected == "" && in.revision == "" && (in.offset != 0 || in.deleteBytes != 0)) {
 			return workspaceWritePlan{}, domain.Invalid
 		}
 		return planWorkspaceMutation(r, id, a, call.Name, in.grantID)
 	})
 	if err != nil {
-		return out, err
+		return out.File, err
 	}
 	if prior != nil {
 		err := loadWorkspaceWriteResult(prior, &out)
-		return out, err
+		return out.File, err
 	}
 
 	root, err := workspacefs.Open(plan.binding.root.LocalPath, plan.binding.root.Identity)
 	if err != nil {
-		return out, workspaceFileError(err)
+		return out.File, workspaceFileError(err)
 	}
 	defer root.Close()
 	limit := s.blobs.MaxBytes()
 	replace := in.expected != "" || in.revision != ""
 	before, exists, err := root.ObserveBytes(ctx, in.path, limit)
 	if err != nil && (replace || !errors.Is(err, fs.ErrNotExist)) {
-		return out, workspaceFileError(err)
+		return out.File, workspaceFileError(err)
 	}
-	matches := exists == replace && (in.expected == "" || before.SHA256 == in.expected) &&
-		(in.revision == "" || before.Revision == in.revision)
-	if in.artifact == nil && !matches {
-		return out, domain.PreconditionFailed
+	if exists != replace || (in.expected != "" && before.SHA256 != in.expected) ||
+		(in.revision != "" && before.Revision != in.revision) {
+		return out.File, domain.PreconditionFailed
 	}
-	data, blob, err := s.prepareWorkspaceWrite(ctx, plan.access, before, in, limit)
+	data := in.data
+	if call.Name == domain.ToolEditWorkspaceFile {
+		size := int64(len(before.Data))
+		if in.offset > size || in.deleteBytes > size-in.offset || int64(len(in.data)) > limit-(size-in.deleteBytes) {
+			return out.File, domain.Invalid
+		}
+		data = make([]byte, 0, size-in.deleteBytes+int64(len(in.data)))
+		data = append(data, before.Data[:in.offset]...)
+		data = append(data, in.data...)
+		data = append(data, before.Data[in.offset+in.deleteBytes:]...)
+	} else if int64(len(data)) > limit {
+		return out.File, domain.Invalid
+	}
+	blob, err := s.blobs.Put(bytes.NewReader(data))
 	if err != nil {
-		return out, err
+		return out.File, err
 	}
-	if matches && replace {
+	if replace {
 		preimage, err := s.blobs.Put(bytes.NewReader(before.Data))
 		if err != nil {
-			return out, err
+			return out.File, err
 		}
 		if preimage.Hash != before.SHA256 {
-			return out, domain.PreconditionFailed
+			return out.File, domain.PreconditionFailed
 		}
 	}
 	var creation *workspacefs.PreparedCreateTree
 	var effects []domain.WorkspaceOperationEffect
-	if matches && !replace {
+	if !replace {
 		creation, err = root.PrepareCreateTree(ctx, in.path, data, limit)
 		if err != nil {
-			return out, workspaceFileError(err)
+			return out.File, workspaceFileError(err)
 		}
 		defer creation.Close()
 		for _, effect := range creation.Effects() {
@@ -284,33 +279,6 @@ func (s *Service) writeWorkspace(ctx context.Context, id domain.ExecutionIdentit
 		if !plan.matches(current) {
 			return domain.PreconditionFailed
 		}
-		if in.artifact != nil {
-			if in.artifact.SourceTaskID != "" && in.artifact.SourceTaskID != current.access.task.ID {
-				return domain.Forbidden
-			}
-			in.artifact.SourceTaskID = current.access.task.ID
-			if err := writableArtifact(tx, current.access, *in.artifact); err != nil {
-				return err
-			}
-			if in.artifact.ArtifactID != "" {
-				artifact, err := tx.Artifact(id.Scope, in.artifact.ArtifactID)
-				if err != nil {
-					return err
-				}
-				if artifact.CurrentVersionID != in.artifact.ExpectedVersionID {
-					out.Version, err = publishArtifact(tx, events, id.Scope, *in.artifact, blob, id.MemberID, "")
-					if err != nil {
-						return err
-					}
-					rec.Result = auditPayload(out)
-					return tx.CompleteIdempotency(rec)
-				}
-			}
-		}
-
-		if !matches {
-			return domain.PreconditionFailed
-		}
 		kind, pendingCode := "create", ""
 		if replace {
 			kind, pendingCode = "replace", workspaceExchangePending
@@ -331,7 +299,7 @@ func (s *Service) writeWorkspace(ctx context.Context, id domain.ExecutionIdentit
 		return err
 	})
 	if err != nil || op.ID == "" {
-		return out, err
+		return out.File, err
 	}
 
 	var receipt workspacefs.WriteReceipt
@@ -389,14 +357,7 @@ func (s *Service) writeWorkspace(ctx context.Context, id domain.ExecutionIdentit
 		}
 		switch op.Outcome {
 		case domain.OperationDone:
-			if in.artifact != nil {
-				out.Version, err = publishArtifact(tx, events, id.Scope, *in.artifact, blob, id.MemberID, op.ID)
-				if err != nil {
-					return err
-				}
-			} else {
-				out.File = &domain.ToolEditWorkspaceFileResult{OperationID: op.ID, Path: op.Path, SHA256: op.AfterHash, Size: op.AfterSize}
-			}
+			out.File = domain.ToolWorkspaceFileMutationResult{OperationID: op.ID, Path: op.Path, SHA256: op.AfterHash, Size: op.AfterSize}
 		case domain.OperationUnchanged:
 			out.Error = domain.PreconditionFailed
 		default:
@@ -409,7 +370,7 @@ func (s *Service) writeWorkspace(ctx context.Context, id domain.ExecutionIdentit
 	if err == nil && out.Error != "" {
 		err = out.Error
 	}
-	return out, err
+	return out.File, err
 }
 
 func loadWorkspaceWriteResult(prior *domain.IdempotencyRecord, out *workspaceWriteResult) error {
@@ -423,25 +384,4 @@ func loadWorkspaceWriteResult(prior *domain.IdempotencyRecord, out *workspaceWri
 		return out.Error
 	}
 	return nil
-}
-
-func (s *Service) prepareWorkspaceWrite(ctx context.Context, a access, before workspacefs.ByteSnapshot, in workspaceWriteInput, limit int64) ([]byte, artifactfs.Blob, error) {
-	if in.artifact != nil {
-		data, err := s.artifactBytes(ctx, a, *in.artifact)
-		if err != nil {
-			return nil, artifactfs.Blob{}, err
-		}
-		blob, err := s.blobs.Put(bytes.NewReader(data))
-		return data, blob, err
-	}
-	size := int64(len(before.Data))
-	if in.offset > size || in.deleteBytes > size-in.offset || int64(len(in.data)) > limit-(size-in.deleteBytes) {
-		return nil, artifactfs.Blob{}, domain.Invalid
-	}
-	data := make([]byte, 0, size-in.deleteBytes+int64(len(in.data)))
-	data = append(data, before.Data[:in.offset]...)
-	data = append(data, in.data...)
-	data = append(data, before.Data[in.offset+in.deleteBytes:]...)
-	digest := sha256.Sum256(data)
-	return data, artifactfs.Blob{Hash: hex.EncodeToString(digest[:]), Size: int64(len(data))}, nil
 }

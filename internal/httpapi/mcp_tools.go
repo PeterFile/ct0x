@@ -66,6 +66,9 @@ func schemaFor(t reflect.Type) toolSchema {
 			}
 			name, options, _ := strings.Cut(field.Tag.Get("json"), ",")
 			child := schemaFor(field.Type)
+			if field.Type == reflect.TypeFor[domain.QuestionKind]() {
+				child.Enum = []string{string(domain.QuestionYesNo), string(domain.QuestionSingle), string(domain.QuestionMultiple)}
+			}
 			switch name {
 			case "limit":
 				child.Minimum, child.Maximum = 1, 200
@@ -90,7 +93,7 @@ func schemaFor(t reflect.Type) toolSchema {
 				}
 			}
 			fields[name] = child
-			if options != "omitempty" && t != reflect.TypeFor[domain.ToolReadArtifactInput]() {
+			if options != "omitempty" {
 				schema.Required = append(schema.Required, name)
 			}
 		}
@@ -178,15 +181,17 @@ var memberTools = [domain.MemberToolCount]toolDefinition{
 	makeTool[domain.ToolCreateTaskInput](domain.ToolCreateTask, "根据本轮收到的用户原话提出任务。已有只读调查预授权时，先发本轮报告，再用 source_message_id 指向报告并指定 workspace_need 为 read_only_investigation。开工由服务端校验授权"),
 	makeTool[domain.ToolConfirmWorkInputArgs](domain.ToolConfirmWorkInput, "确认已核对本轮任务输入的原话及约束"),
 	makeTool[domain.ToolReadTaskProgressInput](domain.ToolReadTaskProgress, "只读查询当前频道的任务进展。用 task_id 和 report_id 回查获准的报告原文与固定成果版本"),
-	makeTool[domain.ToolProposeDecisionInput](domain.ToolProposeTaskDecision, "提交待决问题"),
+	makeTool[domain.ToolProposeDecisionInput](domain.ToolProposeTaskDecision, "仅在需要用户取舍时提问。question 写总问题，items 可合并多题，题目和选项各有稳定 id。yes_no 给两项，single 单选，multiple 多选。用 impact 说明影响，推荐项填写 recommended_reason。工作中传当前 task_id，成功后结束本轮，答复会送回。普通选择不授予权限。"),
 	makeTool[domain.ToolDelegateInput](domain.ToolDelegateWork, "委派工作。directory_read 可将获准目录中的相对目录以只读方式下放；directory_write 可在不超出自身写权限前提下将相对子目录写权限下放给受托成员（等待当前写执行结算后唤醒）。"),
 	makeTool[domain.ToolHandbackInput](domain.ToolHandbackWork, "交回工作"),
 	memberSubmitTool(),
-	makeTool[domain.ToolPublishInput](domain.ToolPublishArtifact, "发布额外成果版本。来源只选工作树相对 path 或直接提供的 content 之一。工作树原生修改可直接通过 submit_result 提交。"),
-	makeTool[domain.ToolEditWorkspaceFileInput](domain.ToolEditWorkspaceFile, "修改获准工作区中的普通文件。传入 read_artifact 返回的 revision 或整文件 expected_hash，以 base64 提供替换字节，offset 和 delete_bytes 按字节计算。不传版本时仅新建不存在的文件，缺失的父目录与文件一起创建。"),
-	makeTool[domain.ToolDeleteWorkspaceFileInput](domain.ToolDeleteWorkspaceFile, "删除同一获准工作区中的普通文件。传入 read_artifact 返回的 revision。"),
-	makeTool[domain.ToolRenameWorkspaceFileInput](domain.ToolRenameWorkspaceFile, "在同一获准工作区内移动或重命名普通文件。传入 read_artifact 返回的 revision。目标父目录须存在，目标文件不得已存在。"),
-	makeTool[domain.ToolReadArtifactInput](domain.ToolReadArtifact, "读取获准的成果版本，或用 read_grant_id 和相对 path 读取获准的工作区文件。用 length 指定分块字节数。续读须传回 next_offset 作为 offset，并沿用 revision。按 chunk_encoding 处理 text 或 base64。需要统一取得 Base64 时填写 encoding=base64。"),
+	makeTool[domain.ToolPublishInput](domain.ToolPublishArtifact, "用 content 发布额外成果版本。工作树原生修改可直接通过 submit_result 提交。"),
+	makeTool[domain.ToolWriteWorkspaceFileInput](domain.ToolWriteWorkspaceFile, "用 write_grant_id 和相对 path 写入整个文本文件。覆盖时需传入 read_workspace_file 返回的 revision 或整文件 expected_hash，否则只允许新建文件。"),
+	makeTool[domain.ToolEditWorkspaceFileInput](domain.ToolEditWorkspaceFile, "修改获准工作区中的普通文件。传入 read_workspace_file 返回的 revision 或整文件 expected_hash，以 base64 提供替换字节，offset 和 delete_bytes 按字节计算。不传版本时仅新建不存在的文件，缺失的父目录与文件一起创建。"),
+	makeTool[domain.ToolDeleteWorkspaceFileInput](domain.ToolDeleteWorkspaceFile, "删除同一获准工作区中的普通文件。传入 read_workspace_file 返回的 revision。"),
+	makeTool[domain.ToolRenameWorkspaceFileInput](domain.ToolRenameWorkspaceFile, "在同一获准工作区内移动或重命名普通文件。传入 read_workspace_file 返回的 revision。目标父目录须存在，目标文件不得已存在。"),
+	makeTool[domain.ToolReadArtifactInput](domain.ToolReadArtifact, "按 artifact_id 和 version_id 读取获准的成果版本。跨频道读取时需提供对应的 read_grant_id。"),
+	makeTool[domain.ToolReadWorkspaceFileInput](domain.ToolReadWorkspaceFile, "用 read_grant_id 和相对 path 读取获准的工作区文件。用 length 指定分块字节数。续读须传回 next_offset 作为 offset，并沿用 revision。按 chunk_encoding 处理 text 或 base64。需要统一取得 Base64 时填写 encoding=base64。"),
 	makeTool[domain.ToolListWorkspaceDirectoryInput](domain.ToolListWorkspaceDirectory, "按 read_grant_id 列出获准目录的直接子项。path 默认为根目录。续页须传回 next_after 作为 after，并沿用 revision。"),
 	makeTool[domain.ToolSearchSkillsInput](domain.ToolSearchSkills, "检索可用技能"),
 	makeTool[domain.ToolLoadSkillInput](domain.ToolLoadSkill, "加载指定技能或资源"),

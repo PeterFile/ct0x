@@ -488,13 +488,9 @@ export interface Review extends ReviewInput {
 export interface PublishInput {
   artifact_id?: ID;
   name: string;
-  content?: string;
-  path?: string;
+  content: string;
   expected_version_id?: ID;
   task_id?: ID;
-  write_grant_id?: ID;
-  write_path?: string;
-  expected_hash?: string;
 }
 
 export interface Artifact {
@@ -733,9 +729,18 @@ export interface Usage {
   output_tokens: number;
 }
 
+export interface ObservedPhase {
+  phase: NonNullable<import("./liveActivity").LiveRunActivity["phase"]>;
+  sequence: number;
+  started_at: Timestamp;
+  finished_at?: Timestamp;
+}
+
 export interface ExecutionReceipt {
   tools?: import("./liveActivity").LiveTool[];
   tools_cropped?: boolean;
+  phases?: ObservedPhase[];
+  phases_cropped?: boolean;
   state: RunState;
   process: ProcessIdentity;
   native_session_id?: string;
@@ -977,6 +982,9 @@ export interface AgentRun extends Turn, RunActivity {
   member_name?: string;
   attempt?: Attempt;
   active_tools?: import("./liveActivity").LiveTool[];
+  active_tools_cropped?: boolean;
+  active_phases?: ObservedPhase[];
+  active_phases_cropped?: boolean;
   submission?: { submission_id: ID; verifications?: SubmissionReceipt["verifications"]; review?: Review["outcome"] };
   trigger?: Message;
   reply?: Message;
@@ -1251,6 +1259,18 @@ export interface WorkReport extends Scope, HandbackInput {
   created_at: Timestamp;
 }
 
+interface WorkspaceFileWrite extends ToolWrite {
+  write_grant_id: ID;
+  path: string;
+}
+
+interface WorkspaceFileReceipt {
+  operation_id: ID;
+  path: string;
+  sha256: string;
+  size: number;
+}
+
 export interface MemberTools {
   list_members: Command<PageQuery, Page<Member>>;
   create_member: Command<ToolWrite & Pick<MemberInput, "name" | "role" | "profile_id" | "task_id">, Member>;
@@ -1278,7 +1298,19 @@ export interface MemberTools {
   handback_work: Command<ToolWrite & HandbackInput & { task_id: ID; delegation_id?: ID }, WorkReport>;
   submit_result: Command<ToolWrite & Omit<SubmissionInput, "attempt_id">, Submission>;
   publish_artifact: Command<ToolWrite & PublishInput, ArtifactVersion>;
-  read_artifact: Command<Partial<ArtifactRef> & { read_grant_id?: ID; path?: string }, Partial<ArtifactContent> & { path?: string; text?: string }>;
+  read_artifact: Command<ArtifactRef & { read_grant_id?: ID }, ArtifactContent>;
+  list_workspace_directory: Command<{ read_grant_id: ID; path?: string; limit?: number; after?: string; revision?: string }, {
+    path: string; items: { name: string; kind: string; size: number }[]; revision: string; next_after?: string;
+  }>;
+  read_workspace_file: Command<{ read_grant_id: ID; path: string; offset?: number; length?: number; encoding?: "base64"; revision?: string }, {
+    path: string; file_size: number; chunk_sha256: string; revision: string; next_offset?: number;
+  } & ({ chunk_encoding: "utf-8"; text: string } | { chunk_encoding: "base64"; base64: string })>;
+  write_workspace_file: Command<WorkspaceFileWrite & { expected_hash?: string; revision?: string; content: string }, WorkspaceFileReceipt>;
+  edit_workspace_file: Command<WorkspaceFileWrite & {
+    expected_hash?: string; revision?: string; offset?: number; delete_bytes?: number; base64: string;
+  }, WorkspaceFileReceipt>;
+  delete_workspace_file: Command<WorkspaceFileWrite & { revision: string }, WorkspaceFileReceipt>;
+  rename_workspace_file: Command<WorkspaceFileWrite & { revision: string; destination: string }, WorkspaceFileReceipt & { destination: string }>;
   search_skills: Command<PageQuery & { query?: string }, Page<SkillSnapshot>>;
   load_skill: Command<{ snapshot_id: ID; resource?: string }, { skill: SkillSnapshot; resource?: string; content: string }>;
   search_project_experiences: Command<PageQuery & { query?: string }, Page<ProjectExperience>>;

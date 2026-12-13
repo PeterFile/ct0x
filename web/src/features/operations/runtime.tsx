@@ -375,7 +375,7 @@ function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext })
     const tool = publicTool(raw);
     const platform = tool.source === "platform";
     const title = platform ? tool.name : nativeActions[tool.kind];
-    entries.push({ id: "tool-" + tool.index, title: title ?? "调用工具", at: raw.started_at,
+    entries.push({ id: "tool-" + tool.index, title: title ?? "调用工具", at: raw.pending_at ?? raw.started_at ?? raw.finished_at,
       state: raw.uncertain ? "结果待核对" : toolStates[tool.state], content: tool.summary,
       evidence: <Facts rows={[
         ["来源", platform ? "平台协作" : "原生工具"], ["调用序号", tool.index], ["工具标识", platform ? tool.operation : raw.name],

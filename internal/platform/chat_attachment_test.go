@@ -5,11 +5,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"strings"
-
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"agentworkspace/internal/coordination/routeproposal"
@@ -166,7 +165,7 @@ func TestAttachmentRequiresDeliveryAndCurrentToolPermission(t *testing.T) {
 	if err != nil || end.Content != "内容" || end.NextOffset != nil {
 		t.Fatalf("附件续读不符：%+v %v", end, err)
 	}
-	reader.Tools = []domain.ToolName{domain.ToolReadHistory}
+	reader.Tools = []domain.ToolName{domain.ToolReadHistory, domain.ToolReadWorkspaceFile, domain.ToolWriteWorkspaceFile}
 	if _, err := f.s.SaveMember(f.ctx, f.scope, reader.ID, reader.MemberInput, key("disable attachment reads")); err != nil {
 		t.Fatal(err)
 	}

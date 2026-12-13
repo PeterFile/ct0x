@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -64,8 +67,8 @@ func TestWorkspaceMCPEditBinaryAndCreate(t *testing.T) {
 		}
 	}
 	encode := base64.StdEncoding.EncodeToString
-	block, err := policyMCP[domain.ToolReadArtifactResult](t, api, token, domain.ToolReadArtifact,
-		domain.ToolReadArtifactInput{ReadGrantID: grant.ID, Path: name, Length: 32})
+	block, err := policyMCP[domain.ToolReadWorkspaceFileResult](t, api, token, domain.ToolReadWorkspaceFile,
+		domain.ToolReadWorkspaceFileInput{ReadGrantID: grant.ID, Path: name, Length: 32})
 	if err != nil || block.Revision == "" || block.NextOffset == nil {
 		t.Fatalf("could not observe version of large file: %+v %v", block, err)
 	}
@@ -107,8 +110,8 @@ func TestWorkspaceMCPEditBinaryAndCreate(t *testing.T) {
 		denied(domain.ToolEditWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "protect-" + path},
 			WriteGrantID: grant.ID, Path: path, ExpectedHash: key("synthetic credential").PayloadSHA256,
 			Base64: encode([]byte("modified")), DeleteBytes: 10}, domain.Forbidden)
-		if got, err := policyMCP[domain.ToolReadArtifactResult](t, api, token, domain.ToolReadArtifact,
-			domain.ToolReadArtifactInput{ReadGrantID: grant.ID, Path: path}); !errors.Is(err, domain.Forbidden) || got.Text != nil || got.Base64 != nil {
+		if got, err := policyMCP[domain.ToolReadWorkspaceFileResult](t, api, token, domain.ToolReadWorkspaceFile,
+			domain.ToolReadWorkspaceFileInput{ReadGrantID: grant.ID, Path: path}); !errors.Is(err, domain.Forbidden) || got.Text != nil || got.Base64 != nil {
 			t.Fatalf("protected file exposed through chunk read: %+v %v", got, err)
 		}
 	}
@@ -244,6 +247,10 @@ func TestWorkspaceMCPBinaryPublicationWithoutReceiptStaysUnknown(t *testing.T) {
 	if saved, err := os.ReadFile(preimage); err != nil || !bytes.Equal(saved, before) {
 		t.Fatalf("published edit lost its original bytes: %v", err)
 	}
+	postimage := filepath.Join(config.DataDir, "blobs", key(string(after)).PayloadSHA256)
+	if saved, err := os.ReadFile(postimage); err != nil || !bytes.Equal(saved, after) {
+		t.Fatalf("published edit lost its replacement bytes: %v", err)
+	}
 	if data, err := os.ReadFile(filename); err != nil || !bytes.Equal(data, after) {
 		t.Fatalf("expected published file with unknown receipt: %v", err)
 	}
@@ -277,5 +284,179 @@ func TestWorkspaceMCPBinaryPublicationWithoutReceiptStaysUnknown(t *testing.T) {
 	settled, err := f.s.AgentRun(f.ctx, run.identity.TurnID)
 	if err != nil || len(settled.Operations) != 1 || settled.Operations[0].Outcome != domain.OperationUnknown {
 		t.Fatalf("visible bytes were treated as proof of the displaced preimage: %+v %v", settled.Operations, err)
+	}
+}
+
+func TestWorkspaceWriteReplaysCommittedReceiptAfterAuthorityChanges(t *testing.T) {
+	t.Setenv("HOME", "")
+	f, owner, active, finish := prepareMemberReplayFixture(t, t.TempDir(), domain.ToolListMembers, domain.ToolPage{Limit: 5})
+	f.startLegacyChannel(t)
+	grant := writeGrant(t, f, owner.ID, "workspace write replay")
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true,
+		AllowPreparation: true, AllowAutoText: true, AllowWorkspaceChanges: true}, key("write policy")); err != nil {
+		t.Fatal(err)
+	}
+	api, channel := libraryAPI(t, f), channelAPI(f.scope)
+	setupChat := func(id string, in domain.MessageInput) domain.MessageResult {
+		t.Helper()
+		return libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channel+"/messages", id, "", in), http.StatusCreated)
+	}
+	scope := setupChat("goal", domain.MessageInput{Content: "目标：修改文件写入结果",
+		RecipientMemberIDs: []domain.ID{"unavailable-member"}}).Message.Scope
+	work := authorizeReplayWriteTask(t, f, scope, owner, grant, "请按目标修改文件")
+	if work.Task == nil || !work.Task.WorkspaceWrite {
+		t.Fatalf("chat did not admit write task: %+v", work)
+	}
+
+	binding := awaitMemberReplayFixture(t, f, owner.ID, active)
+	base := strings.TrimSuffix(binding.Endpoint, domain.MemberMCPPath)
+	request := func(method, path, id string, in any) *httptest.ResponseRecorder {
+		t.Helper()
+		return memberReplayFixtureHTTP(t, method, base+path, id, "", in)
+	}
+	call := func(in domain.ToolWriteWorkspaceFileInput) *httptest.ResponseRecorder {
+		t.Helper()
+		return memberReplayFixtureMCP(t, binding, domain.ToolWriteWorkspaceFile, in)
+	}
+
+	body := "已写入落盘的初始内容\n"
+	args := domain.ToolWriteWorkspaceFileInput{
+		ToolWrite: domain.ToolWrite{IdempotencyKey: "workspace-write"},
+		Content:   body, WriteGrantID: grant.ID, Path: "result.txt",
+	}
+	firstResp := call(args)
+	firstResult := libraryResponse[libraryRPCResult](t, firstResp, http.StatusOK)
+	if firstResult.Result.IsError {
+		t.Fatalf("initial workspace write failed: %s", firstResp.Body)
+	}
+	written := libraryToolPayload[domain.ToolWriteWorkspaceFileResult](t, firstResult, false)
+	if written.OperationID == "" || written.Path != args.Path || written.Size != int64(len(body)) || written.SHA256 != key(body).PayloadSHA256 {
+		t.Fatalf("initial workspace write did not commit: %+v", written)
+	}
+	writtenPath := filepath.Join(grant.ResolvedRoot, "result.txt")
+	disk, err := os.ReadFile(writtenPath)
+	if err != nil || string(disk) != body {
+		t.Fatalf("workspace file = %q (%v), want %q", disk, err, body)
+	}
+
+	libraryResponse[domain.TaskWorkInput](t, request(http.MethodPost, channel+"/tasks/"+string(work.Task.ID)+"/work-inputs", "deny-write",
+		domain.WorkInput{Content: "只提交方案", Constraint: "只提交方案", DirectoryLimit: domain.WorkNoDirectory}), http.StatusCreated)
+	libraryResponse[domain.WorkspaceGrant](t, request(http.MethodDelete, channel+"/workspace-grants/"+string(grant.ID), "revoke-grant", nil), http.StatusOK)
+
+	if got := call(args); got.Code != firstResp.Code || got.Body.String() != firstResp.Body.String() {
+		t.Errorf("same-key workspace replay after constraint and grant revocation = HTTP %d %s, want %s", got.Code, got.Body, firstResp.Body)
+	}
+	expectCode := func(label string, in domain.ToolWriteWorkspaceFileInput, want domain.Code) {
+		t.Helper()
+		problem := libraryToolPayload[domain.Problem](t, libraryResponse[libraryRPCResult](t, call(in), http.StatusOK), true)
+		if problem.Code != want {
+			t.Errorf("%s = %s, want %s", label, problem.Code, want)
+		}
+	}
+	alt := "篡改后的内容\n"
+	changed := args
+	changed.Content = alt
+	expectCode("same key with changed content", changed, domain.Conflict)
+	withoutGrant := domain.ToolWriteWorkspaceFileInput{
+		ToolWrite: args.ToolWrite,
+		Content:   body, Path: args.Path,
+	}
+	expectCode("same key without write grant", withoutGrant, domain.Conflict)
+	invalidSameKey := domain.ToolWriteWorkspaceFileInput{
+		ToolWrite:    args.ToolWrite,
+		WriteGrantID: grant.ID,
+	}
+	expectCode("same key with invalid payload", invalidSameKey, domain.Conflict)
+
+	newKey := args
+	newKey.IdempotencyKey = "workspace-write-new"
+	newKey.Path = "second.txt"
+	expectCode("new key after revocation and constraint", newKey, domain.PreconditionFailed)
+	if _, err := os.Stat(filepath.Join(grant.ResolvedRoot, "second.txt")); !os.IsNotExist(err) {
+		t.Errorf("second.txt should not exist after authority revocation, err=%v", err)
+	}
+	diskAfter, err := os.ReadFile(writtenPath)
+	if err != nil || string(diskAfter) != body {
+		t.Errorf("workspace file changed after replay = %q (%v), want %q", diskAfter, err, body)
+	}
+
+	memberPath := channel + "/members/" + string(owner.ID)
+	disabled := owner.MemberInput
+	disabled.Tools = []domain.ToolName{domain.ToolListMembers}
+	libraryResponse[domain.Member](t, request(http.MethodPatch, memberPath, "disable-write", disabled), http.StatusOK)
+	expectCode("replay with tool disabled", args, domain.Forbidden)
+	libraryResponse[domain.Member](t, request(http.MethodPatch, memberPath, "restore-write", owner.MemberInput), http.StatusOK)
+	libraryResponse[domain.Member](t, request(http.MethodDelete, memberPath, "leave-member", nil), http.StatusOK)
+	expectCode("replay after member left", args, domain.Forbidden)
+
+	finish()
+	waitProviderRun(t, f, owner.ID, domain.RunSucceeded)
+	if got := call(args); got.Code != http.StatusUnauthorized {
+		t.Errorf("replay after turn ended = HTTP %d, want 401", got.Code)
+	}
+}
+
+func TestWorkspaceMCPTextWriteUsesFilePermissionsAndReceipts(t *testing.T) {
+	f := newFixture(t)
+	root := t.TempDir()
+	owner := f.member(t, "整文件写入成员", domain.Permanent)
+	task, grant := f.authorizeWrite(t, owner, root)
+	run, _ := startWorkspaceMCPWriteRun(t, f, task.ID)
+	api, token := libraryAPI(t, f), run.request.MCPToken
+	const name = "note.txt"
+	const before = "用户已有内容"
+	filename := filepath.Join(root, name)
+	if err := os.WriteFile(filename, []byte(before), 0600); err != nil {
+		t.Fatal(err)
+	}
+	setTools := func(id string, tools ...domain.ToolName) {
+		t.Helper()
+		in := owner.MemberInput
+		in.Tools = tools
+		if _, err := f.s.SaveMember(f.ctx, f.scope, owner.ID, in, key(id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() (domain.ToolReadWorkspaceFileResult, error) {
+		return policyMCP[domain.ToolReadWorkspaceFileResult](t, api, token, domain.ToolReadWorkspaceFile,
+			domain.ToolReadWorkspaceFileInput{ReadGrantID: grant.ID, Path: name})
+	}
+	write := func(id, revision string) (domain.ToolWriteWorkspaceFileResult, error) {
+		return policyMCP[domain.ToolWriteWorkspaceFileResult](t, api, token, domain.ToolWriteWorkspaceFile,
+			domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: id},
+				WriteGrantID: grant.ID, Path: name, Revision: revision, Content: ""})
+	}
+	setTools("artifact permissions", domain.ToolReadArtifact, domain.ToolPublishArtifact)
+	if r, err := read(); !errors.Is(err, domain.Forbidden) || r.Text != nil {
+		t.Fatalf("artifact permission exposed a workspace file: %+v %v", r, err)
+	}
+	if _, err := write("forbidden", ""); !errors.Is(err, domain.Forbidden) {
+		t.Fatalf("artifact permission allowed writing a workspace file: %v", err)
+	}
+	setTools("file permissions", domain.ToolReadWorkspaceFile, domain.ToolWriteWorkspaceFile)
+	observed, err := read()
+	if err != nil || observed.Revision == "" || observed.Text == nil || *observed.Text != before {
+		t.Fatalf("read before replacement: %+v %v", observed, err)
+	}
+	if _, err := write("no-revision", ""); !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("overwrote an existing file without a revision: %v", err)
+	}
+	written, err := write("replace", observed.Revision)
+	if err != nil || written.OperationID == "" || written.Size != 0 || written.SHA256 != key("").PayloadSHA256 {
+		t.Fatalf("empty replacement receipt: %+v %v", written, err)
+	}
+	if _, err := write("stale", observed.Revision); !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("accepted a stale file revision: %v", err)
+	}
+	if data, err := os.ReadFile(filename); err != nil || len(data) != 0 {
+		t.Fatalf("expected an empty file: %q %v", data, err)
+	}
+	record, err := f.s.AgentRun(f.ctx, run.identity.TurnID)
+	if err != nil || len(record.Operations) != 1 || record.Operations[0].ID != written.OperationID ||
+		record.Operations[0].PreimageHash != key(before).PayloadSHA256 || record.Operations[0].AfterHash != written.SHA256 {
+		t.Fatalf("file operation missing its before or after evidence: %+v %v", record.Operations, err)
+	}
+	if published, err := f.s.Artifacts(f.ctx, f.scope, domain.PageQuery{}); err != nil || len(published.Items) != 0 {
+		t.Fatalf("file write published an artifact: %+v %v", published, err)
 	}
 }

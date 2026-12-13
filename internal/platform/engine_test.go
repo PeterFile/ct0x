@@ -632,16 +632,15 @@ func testReviewedWorktreeApplication(t *testing.T, mode string) {
 		t.Fatalf("identity %+v %v", id, err)
 	}
 	newText := "new contents"
-	in := domain.ToolPublishInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "write"}, PublishInput: domain.PublishInput{
-		Name: "成果", Content: &newText, WriteGrantID: g.ID, WritePath: "note.txt", ExpectedHash: key("old").PayloadSHA256}}
-	call := domain.MemberCall{Name: domain.ToolPublishArtifact, Input: in, PayloadSHA256: key("write payload").PayloadSHA256}
+	in := domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "write"}, Content: newText, WriteGrantID: g.ID, Path: "note.txt", ExpectedHash: key("old").PayloadSHA256}
+	call := domain.MemberCall{Name: domain.ToolWriteWorkspaceFile, Input: in, PayloadSHA256: key("write payload").PayloadSHA256}
 	v, err := f.s.CallMemberTool(f.ctx, id, call)
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := v.(domain.ArtifactVersion)
+	first := v.(domain.ToolWriteWorkspaceFileResult)
 	replay, err := f.s.CallMemberTool(f.ctx, id, call)
-	if err != nil || replay.(domain.ArtifactVersion).ID != first.ID || first.SourceOperationID == "" {
+	if err != nil || replay.(domain.ToolWriteWorkspaceFileResult) != first || first.OperationID == "" {
 		t.Fatalf("write %+v %v", replay, err)
 	}
 	for path, want := range map[string]string{repo: "old", request.CWD: newText} {
@@ -650,8 +649,8 @@ func testReviewedWorktreeApplication(t *testing.T, mode string) {
 			t.Fatalf("file %q %s %v", path, text, err)
 		}
 	}
-	read, err := f.s.CallMemberTool(f.ctx, id, domain.MemberCall{Name: domain.ToolReadArtifact, Input: domain.ToolReadArtifactInput{ReadGrantID: g.ID, Path: "note.txt"}})
-	if err != nil || *read.(domain.ToolReadArtifactResult).Text != newText {
+	read, err := f.s.CallMemberTool(f.ctx, id, domain.MemberCall{Name: domain.ToolReadWorkspaceFile, Input: domain.ToolReadWorkspaceFileInput{ReadGrantID: g.ID, Path: "note.txt"}})
+	if err != nil || *read.(domain.ToolReadWorkspaceFileResult).Text != newText {
 		t.Fatalf("read %+v %v", read, err)
 	}
 	run, err := f.s.AgentRun(f.ctx, id.TurnID)
@@ -673,7 +672,7 @@ func testReviewedWorktreeApplication(t *testing.T, mode string) {
 		return err == nil && result.Attempt != nil && result.Attempt.State == domain.RunSucceeded
 	})
 	submission, err := f.s.Submit(f.ctx, f.scope, task.ID, domain.SubmissionInput{AttemptID: a.ID,
-		Summary: "提交工作树改动", Artifacts: []domain.ArtifactRef{{ArtifactID: first.ArtifactID, VersionID: first.ID}}}, key("submit worktree"))
+		Summary: "提交工作树改动"}, key("submit worktree"))
 	if err != nil {
 		t.Fatal(err)
 	}

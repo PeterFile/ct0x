@@ -187,7 +187,8 @@ func currentMemberAccess(r domain.Reader, a access, tool domain.ToolName, write 
 		if a.task.Assignment.MemberID != a.member.ID {
 			switch tool {
 			case domain.ToolHandbackWork, domain.ToolReadArtifact, domain.ToolPublishArtifact, domain.ToolListWorkspaceDirectory,
-				domain.ToolDelegateWork, domain.ToolEditWorkspaceFile, domain.ToolDeleteWorkspaceFile, domain.ToolRenameWorkspaceFile:
+				domain.ToolDelegateWork, domain.ToolReadWorkspaceFile, domain.ToolWriteWorkspaceFile,
+				domain.ToolEditWorkspaceFile, domain.ToolDeleteWorkspaceFile, domain.ToolRenameWorkspaceFile:
 			default:
 				return a, domain.Forbidden
 			}
@@ -196,7 +197,7 @@ func currentMemberAccess(r domain.Reader, a access, tool domain.ToolName, write 
 				return a, err
 			}
 			switch tool {
-			case domain.ToolEditWorkspaceFile, domain.ToolDeleteWorkspaceFile, domain.ToolRenameWorkspaceFile:
+			case domain.ToolWriteWorkspaceFile, domain.ToolEditWorkspaceFile, domain.ToolDeleteWorkspaceFile, domain.ToolRenameWorkspaceFile:
 				if d.DirectoryWrite == nil {
 					return a, domain.Forbidden
 				}
@@ -481,6 +482,14 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, domain.Invalid
 		}
 		return s.toolPublish(ctx, id, call, in)
+	case domain.ToolWriteWorkspaceFile:
+		in, ok := call.Input.(domain.ToolWriteWorkspaceFileInput)
+		if !ok {
+			return nil, domain.Invalid
+		}
+		return s.writeWorkspace(ctx, id, call, in.IdempotencyKey, workspaceWriteInput{
+			grantID: in.WriteGrantID, path: in.Path, expected: in.ExpectedHash, revision: in.Revision, data: []byte(in.Content),
+		})
 	case domain.ToolEditWorkspaceFile:
 		in, ok := call.Input.(domain.ToolEditWorkspaceFileInput)
 		if !ok {
@@ -506,16 +515,13 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		if !ok {
 			return nil, domain.Invalid
 		}
-		if in.Path != "" {
-			if in.ArtifactID != "" || in.VersionID != "" {
-				return nil, domain.Invalid
-			}
-			return s.toolWorkspaceRead(ctx, id, in)
-		}
-		if in.Offset != nil || in.Length != 0 || in.Encoding != "" || in.Revision != "" {
+		return s.toolReadArtifact(ctx, id, in, call.DeferReceipt)
+	case domain.ToolReadWorkspaceFile:
+		in, ok := call.Input.(domain.ToolReadWorkspaceFileInput)
+		if !ok {
 			return nil, domain.Invalid
 		}
-		return s.toolReadArtifact(ctx, id, in, call.DeferReceipt)
+		return s.toolWorkspaceRead(ctx, id, in)
 	case domain.ToolListWorkspaceDirectory:
 		in, ok := call.Input.(domain.ToolListWorkspaceDirectoryInput)
 		if !ok {
@@ -616,6 +622,15 @@ func proposeDecision(tx domain.Transaction, events *[]domain.Event, a access, in
 	if strings.TrimSpace(in.Question) == "" || (in.Recommended != nil && (*in.Recommended < 0 || *in.Recommended >= len(in.Options))) {
 		return d, domain.Invalid
 	}
+	if len(in.Items) != 0 {
+		if len(in.Options) != 0 || in.Recommended != nil || in.PolicyOperation != "" || (a.task.ID == "" && in.TaskID != "") ||
+			len(in.Question)+len(auditPayload(in.Items)) > maxChatMessageBytes {
+			return d, domain.Invalid
+		}
+		if err := validateQuestionItems(in.Items); err != nil {
+			return d, err
+		}
+	}
 	if a.delegation != nil || (a.task.ID != "" && in.TaskID != a.task.ID) {
 		return d, domain.Forbidden
 	}
@@ -637,6 +652,9 @@ func proposeDecision(tx domain.Transaction, events *[]domain.Event, a access, in
 	d = domain.Decision{ID: newID(), Scope: a.turn.Scope, TaskID: a.task.ID, TaskRevision: a.task.Revision, OwnerMemberID: a.member.ID, Kind: domain.GeneralDecision,
 		Relay: "origin_channel", Status: domain.DecisionOpen, AuthorMemberID: a.member.ID, AuthorTurnID: a.turn.ID, Version: 1, CreatedAt: now(),
 		Question: domain.DecisionQuestion{Text: strings.TrimSpace(in.Question), Facts: strings.TrimSpace(in.Facts), Options: in.Options, Recommended: in.Recommended, PolicyRevision: p.Revision}}
+	if len(in.Items) != 0 {
+		d.Question.Items = in.Items
+	}
 	if len(d.Question.Options) == 0 {
 		d.Question.Options = nil
 	}
