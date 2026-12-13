@@ -283,6 +283,7 @@ type Usage struct {
 }
 
 type ExecutionReceipt struct {
+	UsageCalls                  []UsageCall                  `json:"usage_calls,omitempty"`
 	Tools                       []LiveToolActivity           `json:"tools,omitempty"`
 	ToolsCropped                bool                         `json:"tools_cropped,omitempty"`
 	Phases                      []ObservedPhase              `json:"phases,omitempty"`
@@ -339,6 +340,7 @@ func (trust TrustLevel) Sandboxed() bool {
 }
 
 type RunRequest struct {
+	OpenQuestion       OpenQuestion
 	ProviderID         string
 	Model              string
 	ThinkingLevel      string
@@ -480,7 +482,7 @@ type ProviderStatus struct {
 	Connectivity         ConnectivityState             `json:"connectivity"`
 	Capabilities         AdapterCapabilities           `json:"capabilities"`
 	NativeExecution      *NativeExecutionReadiness     `json:"native_execution,omitempty"`
-	MCPToolRoute         bool                          `json:"verifier_tools"`
+	MCPToolRoute         bool                          `json:"mcp_tool_route"`
 	PTYAgent             bool                          `json:"pty_agent,omitempty"`
 	Evidence             string                        `json:"evidence,omitempty"`
 	CheckedAt            time.Time                     `json:"checked_at"`
@@ -681,28 +683,16 @@ type WorkspaceRead struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
-const VerificationRecordedEvent = "verification_recorded"
-
-type VerdictPosition string
-
-const (
-	BeforeVerdict VerdictPosition = "before"
-	AfterVerdict  VerdictPosition = "after"
-)
-
 type ArtifactRead struct {
 	ArtifactRef
-	ID              ID              `json:"id"`
-	CreatedAt       time.Time       `json:"created_at"`
-	SupportsVerdict bool            `json:"supports_verdict,omitempty"`
-	VerdictPosition VerdictPosition `json:"verdict_position,omitempty"`
+	ID        ID        `json:"id"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type RunActivity struct {
 	Messages      []Message       `json:"messages,omitempty"`
 	ArtifactReads []ArtifactRead  `json:"artifact_reads,omitempty"`
 	Reads         []WorkspaceRead `json:"reads,omitempty"`
-	Verification  *Verification   `json:"verification,omitempty"`
 	NextCursor    string          `json:"activity_next_cursor,omitempty"`
 }
 
@@ -714,9 +704,8 @@ type RunReconciliation struct {
 }
 
 type RunSubmission struct {
-	SubmissionID  ID                    `json:"submission_id"`
-	Verifications []VerificationOutcome `json:"verifications,omitempty"`
-	Review        ReviewOutcome         `json:"review,omitempty"`
+	SubmissionID ID            `json:"submission_id"`
+	Review       ReviewOutcome `json:"review,omitempty"`
 }
 
 type AgentRun struct {

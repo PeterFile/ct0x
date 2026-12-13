@@ -1,19 +1,17 @@
-import { useState, type ReactNode } from "react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
 import { PiModelSelect, piModelRef } from "../PiModelSelect";
 import { Avatar } from "../../Avatar";
 import { Icon } from "../../Icon";
 import type {
   AgentRun, Attempt, NativeReconcileReview, ProcessIdentity, ProviderInstallations, ProviderStatus, ReconcileDetail, ReconcileHash, ReconcileInput, WorkspacePathState,
-  ReconcileResult, RunActivity, Scope, Session, UnknownAttempt, Usage,
+  ReconcileResult, RunActivity, UnknownAttempt, Usage,
 } from "../../api/types";
 import {
-  channelPath, Check, Data, Facts, failure, Field, Form, id, PickList, projectPath, query, RecordView, scopedQuery,
+  Check, Data, Facts, failure, Field, Form, id, PickList, projectPath, query, RecordView, scopedQuery,
   Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
-import { verificationStates, versionNames } from "./task-collaboration";
 import { runStates } from "./tasks";
 import { publicTool } from "../../api/liveActivity";
-import { verificationLabel } from "../chat/SubmissionReceipts";
 
 type ViewProps = { context: PanelContext; write: Write };
 
@@ -164,45 +162,6 @@ function ProviderSelector({ group, write }: { group: ProviderInstallations; writ
   </>;
 }
 
-const compactionStates = { idle: "未请求", requested: "已请求，等待回执", completed: "已完成", failed: "失败", replaced: "已建立替代会话" };
-
-export function Sessions({ context, write }: ViewProps) {
-  const path = channelPath(context.scope as Scope) + "/sessions";
-  const sessions = usePage<Session>(context, path);
-  const members = new Map(context.members.map(member => [member.id, member.name]));
-  return <Data {...sessions}>
-    {sessions.data?.items.length ? sessions.data.items.map(session => <article key={session.id}>
-      <h3 className="ops-subject"><Avatar id={session.member_id} size={32} />
-        {members.get(session.member_id) || "成员不可见"} · {session.provider_id}
-      </h3>
-      <Facts rows={[
-        ["任务 ID", session.task_id], ["上下文版本", session.context_revision],
-        ["已交付到消息序号", session.delivered_through_sequence],
-        ["压缩状态", session.compaction_state === "requested" && session.compaction_error ? "终态未知" : compactionStates[session.compaction_state]],
-        ["压缩覆盖序号", session.compacted_through_sequence], ["请求时间", session.compaction_requested_at],
-        [session.compaction_state === "replaced" ? "替代时间" : "完成时间", session.compaction_completed_at], ["错误", session.compaction_error],
-      ]} />
-      <TechnicalFacts rows={[
-        ["成员 ID", session.member_id], ["会话 ID", session.id], ["会话代次", session.generation],
-        ["原生会话 ID", session.native_session_id], ["延续自", session.resumed_from_session_id], ["压缩覆盖消息 ID", session.compacted_through_message_id],
-      ]} />
-      {session.compaction_state === "requested" && session.compaction_error && <div className="ops-actions">
-        <button type="button" disabled={write.busy} onClick={() => void write.send<Session>(
-          path + "/" + id(session.id) + "/recover-compaction", "POST", null,
-          "已建立替代会话。可继续执行，原记录与覆盖锚点已保留。",
-        )}>建立替代会话并继续</button>
-      </div>}
-      {session.compaction_state !== "requested" && session.compaction_state !== "replaced" && <div className="ops-actions">
-        <button type="button" disabled={write.busy} onClick={() => void write.send<Session>(
-          path + "/" + id(session.id) + "/compact", "POST", null,
-          result => `会话压缩状态：${compactionStates[result.compaction_state]}。`,
-        )}>请求压缩会话</button>
-      </div>}
-    </article>) : <p className="ops-empty"><Icon name="sessions" size={30} />当前频道没有会话。</p>}
-    {sessions.controls}
-  </Data>;
-}
-
 const operationStates = {
   pending: "待确认", unchanged: "未变更", done: "已完成",
   unknown: "结果未知", applied_sync_error: "已应用，同步失败",
@@ -212,6 +171,7 @@ const trustLabels = { trusted_local: "受信本地执行", provider_sandbox: "�
 const reconcilable = (state: AgentRun["state"]) => state === "unknown" || state === "cancel_requested";
 const runTime = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "medium" });
 const runsPath = "/api/v1/me/agent-runs";
+const TraceDialog = lazy(() => import("../trace/TraceDialog").then(module => ({ default: module.TraceDialog })));
 
 export function Runs({ context, write }: ViewProps) {
   const [selected, setSelected] = useState<string>();
@@ -264,11 +224,20 @@ export function Runs({ context, write }: ViewProps) {
 }
 
 function RunDetails({ run, context, write, memberLabel }: { run: AgentRun; context: PanelContext; write: Write; memberLabel?: string }) {
+  const [tracing, setTracing] = useState(false);
+  const hasSteps = run.receipt?.tools?.length || run.active_tools?.length || run.receipt?.phases?.length ||
+    run.active_phases?.length || run.reads?.length || run.operations?.length;
   const cancelPath = projectPath(run) + "/attempts/" + id(run.attempt?.id ?? run.id) + "/cancel";
   return <>
     <h3 className="ops-subject"><Avatar id={run.member_id} size={32} />
       {memberLabel || run.member_name || "成员不可见"}
+      {!!hasSteps && <button type="button" className="trace-open" onClick={() => setTracing(true)}>
+        <Icon name="runs" size={16} />查看追踪
+      </button>}
     </h3>
+    {tracing && <Suspense fallback={<p role="status">正在读取追踪…</p>}>
+      <TraceDialog run={run} memberLabel={memberLabel} onClose={() => setTracing(false)} />
+    </Suspense>}
     <Facts rows={[
       ["状态", <strong data-state={run.state}>{runStates[run.state]}</strong>],
       ["信任边界", trustLabels[run.trust]],
@@ -293,7 +262,6 @@ function RunDetails({ run, context, write, memberLabel }: { run: AgentRun; conte
     {run.submission && <article><h4>本次交付</h4>
       <Facts rows={[
         ["成果", "已提交"],
-        ["独立验证", verificationLabel(run.submission.verifications ?? [])],
         ["用户验收", run.submission.review === "accepted" ? "已验收" : run.submission.review === "rejected" ? "已拒收" : "暂无验收记录"],
       ]} />
       <TechnicalFacts rows={[["提交 ID", run.submission.submission_id]]} />
@@ -317,7 +285,7 @@ function RunDetails({ run, context, write, memberLabel }: { run: AgentRun; conte
   </>;
 }
 
-type TimelineEntry = { id: string; title: string; at?: string; sortAt?: string; state?: string; content?: ReactNode; evidence?: ReactNode };
+type TimelineEntry = { id: string; title: string; at?: string; state?: string; content?: ReactNode; evidence?: ReactNode };
 
 function timelineTime(at?: string) {
   if (!at) return "\uffff";
@@ -333,11 +301,8 @@ function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext })
   const before = cursors.at(-1);
   const earlier = useRead<RunActivity>(context, before ? query(`${runsPath}/${id(run.id)}/activity`, { before, limit: "200" }) : undefined);
   const activity = before ? earlier.data : run;
-  const check = activity?.verification;
-  const verdictTime = timelineTime(check?.created_at);
   const next = activity?.activity_next_cursor;
   const entries: TimelineEntry[] = [{ id: "created", title: "运行已登记", at: run.created_at }];
-  const afterVerdictReads: TimelineEntry[] = [];
   if (run.trigger) entries.push({ id: "trigger", title: "触发消息", at: run.trigger.created_at, content: run.trigger.content });
   if (run.accepted_at) entries.push({ id: "accepted", title: "执行器已接受输入", at: run.accepted_at });
   if (run.cancel_requested_at) entries.push({ id: "cancel", title: "已请求取消", at: run.cancel_requested_at });
@@ -345,22 +310,12 @@ function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext })
     entries.push({ id: message.id, title: "成员发言", at: message.created_at, content: message.content });
   }
   for (const read of [...(activity?.artifact_reads ?? [])].reverse()) {
-    const precedesByProof = read.supports_verdict && timelineTime(read.created_at) > verdictTime;
-    const sortAt = check && (read.verdict_position || precedesByProof) ? check.created_at : undefined;
-    const target = check && read.verdict_position === "after" ? afterVerdictReads : entries;
-    target.push({ id: read.id, title: "读取成果", at: read.created_at, sortAt, state: "已读取",
+    entries.push({ id: read.id, title: "读取成果", at: read.created_at, state: "已读取",
       evidence: <Facts rows={[["成果 ID", read.artifact_id], ["版本 ID", read.version_id], ["审计 ID", read.id]]} /> });
   }
   for (const read of [...(activity?.reads ?? [])].reverse()) {
     entries.push({ id: read.id, title: "读取文件", at: read.created_at, state: "已读取",
       evidence: <Facts rows={[["路径", read.path], ["SHA-256", read.sha256], ["字节数", read.size], ["授权 ID", read.grant_id]]} /> });
-  }
-  if (check) {
-    entries.push({ id: check.id, title: "独立验证结论", at: check.created_at, state: verificationStates[check.outcome],
-      content: check.evidence, evidence: <Facts rows={[
-        ["对应提交", check.submission_id], ["验证请求", check.request_id], ["成果版本", versionNames(check.artifacts)],
-      ]} /> });
-    entries.push(...afterVerdictReads);
   }
   for (const operation of run.operations ?? []) {
     const names: Record<string, string> = { create: "创建文件", replace: "替换文件", delete: "删除文件", rename: "重命名文件" };
@@ -399,7 +354,7 @@ function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext })
   } else if (run.state === "aborted_after_crash") {
     entries.push({ id: "recovery", title: "重启恢复（未启动）", at: run.updated_at, state: runStates[run.state], content: run.reason });
   }
-  entries.sort((a, b) => timelineTime(a.sortAt ?? a.at).localeCompare(timelineTime(b.sortAt ?? b.at)));
+  entries.sort((a, b) => timelineTime(a.at).localeCompare(timelineTime(b.at)));
   return <>
     {(before || next) && <div className="button-row">
       {before && <button type="button" onClick={() => setCursors(previous => previous.slice(0, -1))}>较新的活动</button>}
@@ -409,7 +364,7 @@ function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext })
       <ol aria-label="运行时间线" className="ops-timeline">
         {entries.map(entry => <li key={entry.id}>
           <div className="ops-timeline-meta">
-            {entry.at ? <time dateTime={entry.at} title={entry.at}>{runTime.format(new Date(entry.at))}</time> : <small>未记录时间</small>}
+            {entry.at && Number.isFinite(Date.parse(entry.at)) ? <time dateTime={entry.at} title={entry.at}>{runTime.format(new Date(entry.at))}</time> : <small>未记录时间</small>}
             {entry.state && <small>{entry.state}</small>}
           </div>
           {entry.evidence ? <details><summary>{entry.title}</summary>{entry.evidence}</details> : <strong>{entry.title}</strong>}

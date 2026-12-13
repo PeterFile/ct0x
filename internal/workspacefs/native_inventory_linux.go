@@ -275,7 +275,7 @@ func (s *nativeInventoryScanner) file(f *os.File, relative string, before unix.S
 		return NativeInventoryEntry{}, err
 	}
 	digest := sha256.New()
-	n, err := io.CopyBuffer(digest, nativeInventoryReader{
+	n, err := io.CopyBuffer(s.budget.samples.capture(digest, s.tree.Root.ResourceKey, relative, int64(before.Size)), nativeInventoryReader{
 		ctx: s.ctx, src: io.LimitReader(opened, int64(before.Size)+1),
 	}, s.buf)
 	if err != nil || n != int64(before.Size) {

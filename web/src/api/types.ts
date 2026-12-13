@@ -275,7 +275,7 @@ interface DependencyPin extends ArtifactRef {
 
 export interface DependencyInput extends SourceChannel {
   dependency_task_id: ID;
-  ready_when: "submitted" | "verified" | "accepted";
+  ready_when: "submitted" | "accepted";
   pin?: DependencyPin;
 }
 
@@ -292,7 +292,6 @@ export interface TaskInput {
   acceptance?: string;
   assignee_member_id?: ID;
   kind?: TaskKind;
-  verification_required?: boolean;
   workspace_write?: boolean;
   dependencies?: DependencyInput[];
 }
@@ -415,37 +414,6 @@ export interface Submission extends SubmissionInput {
   created_at: Timestamp;
 }
 
-export interface VerificationInput {
-  submission_id: ID;
-  kind: string;
-  outcome: "pending" | "passed" | "failed" | "inconclusive";
-  evidence?: string;
-}
-
-export interface Verification extends VerificationInput {
-  id: ID;
-  task_id: ID;
-  verifier_id: ID;
-  task_revision: number;
-  request_id?: ID;
-  turn_id?: ID;
-  attempt_id?: ID;
-  execution_state?: RunState;
-  verdict_id?: ID;
-  artifacts?: ArtifactRef[];
-  created_at: Timestamp;
-}
-
-export interface VerificationCandidatePage extends Page<Member> {
-  checks_incomplete?: boolean;
-  pending_items?: Member[];
-}
-
-export interface VerificationRequestInput {
-  submission_id: ID;
-  verifier_member_id: ID;
-}
-
 export interface ReviewInput {
   submission_id: ID;
   outcome: "accepted" | "rejected";
@@ -514,13 +482,29 @@ export interface DecisionOption {
   member_id?: ID;
 }
 
+export interface QuestionOption {
+  id: ID;
+  label: string;
+  impact?: string;
+  recommended_reason?: string;
+}
+
+export interface QuestionItem {
+  id: ID;
+  text: string;
+  kind: "yes_no" | "single" | "multiple";
+  options: QuestionOption[];
+}
+
 export interface DecisionQuestion {
+  items?: QuestionItem[];
   text: string;
   facts?: string;
   options?: DecisionOption[];
   recommended?: number;
-  action?: "continue_work" | "authorize_work" | "rebind_dependency" | "review_submission" | "handover_task" | "confirm_experience";
+  action?: "native_reply" | "continue_work" | "authorize_work" | "rebind_dependency" | "review_submission" | "handover_task" | "confirm_experience";
   policy_revision?: number;
+  policy_operation?: PolicyOperation;
   requested_task?: TaskInput;
   submission_id?: ID;
   dependency_task_id?: ID;
@@ -555,6 +539,7 @@ export interface Decision extends Scope {
   answer_review?: Omit<ReviewInput, "submission_id">;
   answer_message_id?: ID;
   created_at: Timestamp;
+  expires_at?: Timestamp;
   answered_at?: Timestamp;
   withdrawn_at?: Timestamp;
 }
@@ -567,10 +552,10 @@ export interface SubmissionReceipt {
   answer_message_id?: ID;
   answer_review?: Decision["answer_review"];
   pending: boolean;
-  verifications: Verification["outcome"][];
 }
 
 export interface AnswerInput {
+  chat_source?: Scope & { message_id: ID };
   version: number;
   text?: string;
   option_index?: number;
@@ -597,8 +582,36 @@ export interface Session extends Scope {
   compaction_requested_at?: Timestamp;
   compaction_completed_at?: Timestamp;
   compaction_error?: string;
+  archived_at?: Timestamp;
   created_at: Timestamp;
   updated_at: Timestamp;
+}
+
+export interface SessionWindow {
+  model: string;
+  basis: "sampled" | "estimated";
+  window_tokens: number;
+  latest_tokens?: number;
+  peak_tokens?: number;
+  observed_at: Timestamp;
+}
+
+export interface CompactionRecord {
+  request_id: ID;
+  trigger?: "manual" | "automatic";
+  mode?: "native" | "structured";
+  state: CompactionState;
+  requested_at: Timestamp;
+  native_failed_at?: Timestamp;
+  finished_at?: Timestamp;
+  unknown?: boolean;
+  before?: SessionWindow;
+  first_after?: SessionWindow;
+}
+
+export interface SessionContext extends Page<CompactionRecord> {
+  session_id: ID;
+  window?: SessionWindow;
 }
 
 export interface Worktree {
@@ -727,6 +740,12 @@ export interface ExecutionReceipt {
   reason?: string;
   usage?: Usage;
   first_call_usage?: Usage;
+  accounting?: {
+    usage?: Usage;
+    cache_write_tokens?: number;
+    complete: boolean;
+    cost?: { amount: string; currency: string; basis: "provider_reported" | "cli_estimate" | "rate_estimate" | "subscription_equivalent" };
+  };
   accepted_at?: Timestamp;
   finished_at?: Timestamp;
   provider?: ProviderRunEvidence;
@@ -783,7 +802,7 @@ export interface ProviderStatus {
   install: "unchecked" | "missing" | "installed" | "incompatible";
   account: "unknown" | "logged_in" | "logged_out" | "not_required";
   connectivity: "unchecked" | "available" | "unavailable" | "limited";
-  verifier_tools: boolean;
+  mcp_tool_route: boolean;
   pty_agent?: boolean;
   native_execution?: { ready: boolean; reason?: string };
   capabilities: {
@@ -938,15 +957,12 @@ export interface WorkspaceRead {
 interface ArtifactRead extends ArtifactRef {
   id: ID;
   created_at: Timestamp;
-  supports_verdict?: boolean;
-  verdict_position?: "before" | "after";
 }
 
 export interface RunActivity {
   messages?: Message[];
   artifact_reads?: ArtifactRead[];
   reads?: WorkspaceRead[];
-  verification?: Verification;
   activity_next_cursor?: string;
 }
 
@@ -964,7 +980,7 @@ export interface AgentRun extends Turn, RunActivity {
   active_tools_cropped?: boolean;
   active_phases?: ObservedPhase[];
   active_phases_cropped?: boolean;
-  submission?: { submission_id: ID; verifications?: SubmissionReceipt["verifications"]; review?: Review["outcome"] };
+  submission?: { submission_id: ID; review?: Review["outcome"] };
   trigger?: Message;
   reply?: Message;
   public_explanation?: string;
@@ -1128,6 +1144,7 @@ export type REST = {
   & Record<`POST ${ChannelPath}/artifact-read-grants`, Command<ArtifactReadGrantInput, ArtifactReadGrant>>
   & Record<`DELETE ${ChannelPath}/artifact-read-grants/{grant}`, Command<null, ArtifactReadGrant>>
   & Record<`GET ${ChannelPath}/sessions`, Paged<Session>>
+  & Record<`GET ${ChannelPath}/sessions/{session}/context`, Query<PageQuery, SessionContext>>
   & Record<`POST ${ChannelPath}/sessions/{session}/compact`, Command<null, Session>>
   & Record<`GET ${ChannelPath}/tasks`, Paged<Task>>
   & Record<`POST ${ChannelPath}/tasks`, Command<TaskInput, Task>>
@@ -1144,10 +1161,6 @@ export type REST = {
   & Record<`POST ${TaskPath}/handbacks`, Command<HandbackInput, WorkReport>>
   & Record<`GET ${TaskPath}/submissions`, Paged<Submission>>
   & Record<`POST ${TaskPath}/submissions`, Command<SubmissionInput, Submission>>
-  & Record<`GET ${TaskPath}/verifications`, Paged<Verification>>
-  & Record<`GET ${TaskPath}/verification-candidates`, Query<PageQuery & { submission_id: ID }, VerificationCandidatePage>>
-  & Record<`POST ${TaskPath}/verifications`, Command<VerificationInput, Verification>>
-  & Record<`POST ${TaskPath}/verification-requests`, Command<VerificationRequestInput, Verification>>
   & Record<`GET ${TaskPath}/reviews`, Paged<Review>>
   & Record<`POST ${TaskPath}/reviews`, Command<ReviewInput, Review>>
   & Record<`GET ${ChannelPath}/artifacts`, Paged<Artifact>>

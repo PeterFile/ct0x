@@ -197,12 +197,21 @@ func TestChatClaimFreezesBatchAcrossLateSendAndFailedClaim(t *testing.T) {
 		requeued[2].RetryOfTurnID != "" {
 		t.Fatalf("restart did not preserve the original batch membership: %v", requeued)
 	}
+	trace, err := service.AgentRunTrace(ctx, interrupted.turn.ID)
+	if err != nil || len(trace.Runs) != 1 || len(trace.Links) != 1 || trace.Links[0].Kind != domain.TraceRetry || trace.Links[0].State != "pending" || trace.Links[0].ToRunID != "" {
+		t.Fatalf("重试入队被记录为已执行 %+v %v", trace, err)
+	}
 	job, err = service.claim(ctx, requeued[0].ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if job.turn.ID == interrupted.turn.ID || job.turn.ContextThrough != interrupted.turn.ContextThrough {
 		t.Fatalf("retry changed claim boundary: prior=%+v retry=%+v", interrupted.turn, job.turn)
+	}
+	trace, err = service.AgentRunTrace(ctx, job.turn.ID)
+	if err != nil || len(trace.Runs) != 2 || len(trace.Links) != 1 || trace.Links[0].Kind != domain.TraceRetry || trace.Links[0].State != "claimed" ||
+		trace.Links[0].FromRunID != interrupted.turn.ID || trace.Links[0].ToRunID != job.turn.ID || trace.Links[0].FinishedAt == nil || !trace.Links[0].FinishedAt.Equal(job.turn.CreatedAt) {
+		t.Fatalf("跨轮重试没有保留原始批次 %+v %v", trace, err)
 	}
 	plan, err := service.prepareRun(ctx, job)
 	if err != nil {

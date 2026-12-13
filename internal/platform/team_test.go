@@ -482,25 +482,16 @@ func TestTeamCoordinatorReportRechecksCurrentRole(t *testing.T) {
 	}
 }
 
-func TestTeamAcceptanceWaitsForLiveVerifier(t *testing.T) {
+func TestTeamCompletionRetiresTemporaryMember(t *testing.T) {
 	f := collaborationSetup(t, false)
 	owner := f.next(t)
-	chat := teamChat(t, f, "安排独立验证")
-	member := teamTool(t, f, chat, domain.ToolCreateMemberInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "reviewer"}, Role: "验证提交", TaskID: f.task.ID}, nil)
+	chat := teamChat(t, f, "请同事检查措辞")
+	member := teamTool(t, f, chat, domain.ToolCreateMemberInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "editor"}, Role: "检查措辞", TaskID: f.task.ID}, nil)
 	close(chat.release)
-	submission := f.submitForVerification(t, owner, []domain.ArtifactRef{})
-	response[domain.Verification](t, f.requestVerifier(submission, member.ID), 201)
-	verifier := f.next(t)
-	if !strings.HasSuffix(verifier.request.MCPURL, verifierMCP) {
-		t.Fatal("未启动指定的独立验证轮")
-	}
-	verdict := toolResponse[domain.Verification](t, f.tool(verifier, verifierMCP, "record_verification", `{"idempotency_key":"verify","outcome":"passed","evidence":"已核对本版本的验收条件"}`))
-	if verdict.VerifierID != member.ID || verdict.SubmissionID != submission.ID {
-		t.Fatal("验证结果未绑定临时验证成员")
-	}
+	submission := f.submitOwnerReport(t, owner, []domain.ArtifactRef{})
 	close(owner.release)
 	f.waitForSettled(t, owner.identity.TurnID)
-	review, err := f.s.Review(f.ctx, f.scope, f.task.ID, domain.ReviewInput{SubmissionID: submission.ID, Outcome: domain.ReviewAccepted}, key("accept verified"))
+	review, err := f.s.Review(f.ctx, f.scope, f.task.ID, domain.ReviewInput{SubmissionID: submission.ID, Outcome: domain.ReviewAccepted}, key("accept task"))
 	if err != nil || review.ReviewedBy != domain.LocalUser {
 		t.Fatalf("用户验收 %v", err)
 	}
@@ -518,15 +509,7 @@ func TestTeamAcceptanceWaitsForLiveVerifier(t *testing.T) {
 		t.Fatal("原成员消失")
 		return ""
 	}
-	if status() != domain.MemberActive {
-		t.Fatal("验证轮尚未结束时提前退出")
-	}
-	close(verifier.release)
 	waitFor(t, func() bool { return status() == domain.MemberLeft })
-	checks := response[domain.Page[domain.Verification]](t, f.request("GET", f.path()+"/verifications", "", "", ""), 200)
-	if len(checks.Items) != 2 || checks.Items[0].ID != verdict.ID || checks.Items[0].VerifierID != member.ID {
-		t.Fatal("验收后无法回查原验证身份")
-	}
 }
 
 func TestTeamPresetKeepsSeparateChannelSessions(t *testing.T) {

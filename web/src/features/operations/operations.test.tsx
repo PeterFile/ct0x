@@ -78,7 +78,6 @@ async function openWorktreeReview(
     ["GET " + path + "/attempts"]: { ...empty, items: [attempt] },
     ["GET " + path + "/work-inputs"]: empty,
     ["GET " + path + "/submissions"]: empty,
-    ["GET " + path + "/verifications"]: empty,
     ["GET " + path + "/reviews"]: empty,
     ["POST " + endpoint + "/apply-worktree"]: apply,
     ...Object.fromEntries(Object.entries(mergeReads ?? {}).map(([path, result]) => ["GET " + endpoint + "/worktree/three-way" + path, result])),
@@ -148,7 +147,6 @@ async function showDiscardAttempts(attempts: Attempt[], routes: Parameters<typeo
     ["GET " + path + "/attempts"]: () => ({ ...empty, items: attempts }),
     ["GET " + path + "/work-inputs"]: empty,
     ["GET " + path + "/submissions"]: empty,
-    ["GET " + path + "/verifications"]: empty,
     ["GET " + path + "/reviews"]: empty,
     ...routes,
   });
@@ -411,7 +409,6 @@ describe("运维面板出站请求", () => {
       ["GET " + path + "/attempts"]: { ...empty, items: [{ id: "previous", state: "succeeded" }] },
       ["GET " + path + "/work-inputs"]: empty,
       ["GET " + path + "/submissions"]: empty,
-      ["GET " + path + "/verifications"]: empty,
       ["GET " + path + "/reviews"]: empty,
       ["POST " + path + "/attempts"]: { state: "starting" },
     });
@@ -721,12 +718,13 @@ describe("运维面板出站请求", () => {
     const session = { id: "session", member_id: member.id, provider_id: "codex", compaction_state: "idle" };
     const request = stub({
       ["GET " + path]: { ...empty, items: [session] },
+      ["GET " + path + "/session/context?limit=10"]: { ...empty, session_id: "session" },
       ["POST " + path + "/session/compact"]: { ...session, compaction_state: "requested" },
     });
     const props = { section: "sessions" as const, scope, members: [member], request: request as ApiRequest };
     const { rerender } = render(<OperationsPanel {...props} revision={0} />);
     fireEvent.click(await screen.findByRole("button", { name: "请求压缩会话" }));
-    expect(await screen.findByText("会话压缩状态：已请求，等待回执。")).toBeVisible();
+    expect(await screen.findByText("压缩请求已送达。")).toBeVisible();
     expect(request).toHaveBeenCalledWith(path + "/session/compact", { method: "POST", body: null });
     rerender(<OperationsPanel {...props} revision={3} />);
     await waitFor(() => expect(request.mock.calls.filter(([endpoint]) => endpoint === path).length).toBeGreaterThanOrEqual(3));
