@@ -1,6 +1,6 @@
 import { lazy, Suspense, useMemo, useState, type ReactNode } from "react";
 import { Avatar, MemberName } from "../../Avatar";
-import { ActiveAvatar } from "../members/MemberActivity";
+import { ActiveAvatar } from "../members/MemberAvatar";
 import { liveStatusLabel, phases, statuses } from "./liveStatus";
 import { Icon } from "../../Icon";
 import { api, channelPath, errorText, request } from "../../api/client";
@@ -165,7 +165,7 @@ export function RunControls({ activity, fresh, path, names, onSteer, steerMember
       const ongoing = stopping !== "waiting" && (run.state === "starting" || run.state === "running");
       const status = liveStatusLabel(run, fresh, stopping === "waiting");
       return <div key={run.turn_id} className="live-progress" role="group" aria-label={target}>
-        <ActiveAvatar id={run.member_id} name={member} size={22} />
+        <ActiveAvatar member={names.get(run.member_id)} id={run.member_id} name={member} size={22} />
         <MemberName id={run.member_id}>{target}</MemberName>
         <span role="status" className="live-status">
           {status === phases.thinking && <span className="live-thinking" aria-hidden="true"><i /><i /><i /></span>}
@@ -197,7 +197,7 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, admi
     const hasText = rows.some(row => row.kind === "text");
     return <article className="live-run" data-state={run.state} data-turn={run.turn_id} data-part={first.order} data-compact={!hasText}
       key={run.turn_id + "-" + first.order}>
-      {hasText && (run.closed ? <Avatar id={run.member_id} /> : <ActiveAvatar id={run.member_id} name={member} />)}
+      {hasText && (run.closed ? <Avatar id={run.member_id} /> : <ActiveAvatar member={names.get(run.member_id)} id={run.member_id} name={member} />)}
       <div>
         <header>
           <MemberName id={run.member_id}>{member}</MemberName>

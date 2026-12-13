@@ -1,4 +1,5 @@
-import { modelMetrics, publicModel, type MeasuredRun, type UsageCall } from "./models";
+import type { UsageCall } from "../../api/usage";
+import { modelMetrics, publicModel, type MeasuredRun } from "./models";
 import { publicTool } from "../../api/liveActivity";
 import type { AgentRun, ExecutionReceipt } from "../../api/types";
 

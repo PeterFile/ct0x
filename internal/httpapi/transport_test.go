@@ -149,6 +149,17 @@ func TestRESTMutationAndReconcileStatus(t *testing.T) {
 	}
 }
 
+func TestAttachmentAndReportPathBounds(t *testing.T) {
+	s := serverFor(t, apiStub{}, DefaultAddress)
+	const channel = "/api/v1/projects/p/channels/c"
+	id := strings.Repeat("a", 257)
+	for _, path := range []string{channel + "/attachments/" + id + "/content", channel + "/tasks/t/reports/" + id} {
+		if w := callHTTP(t, s, http.MethodGet, path, "", nil); w.Code != http.StatusBadRequest {
+			t.Fatalf("%s: HTTP %d", path, w.Code)
+		}
+	}
+}
+
 func TestRESTWrappedDomainErrors(t *testing.T) {
 	const privateDetail = "private SQLite detail"
 	const identityMessage = "工作树路径或 Git 登记已变化，记录已保留"
@@ -424,9 +435,13 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 			}
 		}
 	}
-	if !names[string(domain.ToolReadWorkspaceFile)] || !names[string(domain.ToolWriteWorkspaceFile)] || !names[string(domain.ToolListWorkspaceDirectory)] {
-		t.Fatalf("workspace read, write and list tools must all be advertised: %v", names)
+	if names[""] || names["record_verification"] {
+		t.Fatal("成员工具目录包含空名称或已停用的工具")
 	}
+	if !names[string(domain.ToolReadAttachment)] || !names[string(domain.ToolReadWorkspaceFile)] || !names[string(domain.ToolWriteWorkspaceFile)] || !names[string(domain.ToolListWorkspaceDirectory)] {
+		t.Fatalf("attachment and workspace read, write and list tools must all be advertised: %v", names)
+	}
+	t.Logf("成员工具目录包含 %d 个不同的工具，已提供 read_attachment", len(names))
 	parameters := `"idempotency_key":"write-1","title":"题目"`
 	call := func(tool, args string) *httptest.ResponseRecorder {
 		return post(fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":%q,"arguments":{%s}}}`, tool, args))
@@ -451,6 +466,11 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 		{"publish_artifact", `"idempotency_key":"v1","name":"data","path":"private.txt","content":"x"`},
 		{"publish_artifact", `"idempotency_key":"v1","name":"data"`},
 		{"publish_artifact", `"idempotency_key":"v1","name":"data","write_grant_id":"grant","write_path":"data","content":"x"`},
+		{"read_attachment", `"attachment_id":"file","read_grant_id":"grant","path":"data"`},
+		{"read_attachment", `"attachment_id":"file","report_id":"report"`},
+		{"record_project_experience", `"idempotency_key":"remember","original_message_id":"message","problem":"格式","decision":"保留","component":"csv","applicable_version":"v1","attachment_id":"file"`},
+		{"read_workspace_file", `"read_grant_id":"grant","path":"data","attachment_id":"file"`},
+		{"write_workspace_file", `"idempotency_key":"write-1","write_grant_id":"grant","path":"data","content":"x","attachment_id":"file"`},
 		{"read_workspace_file", `"read_grant_id":"grant","path":"data","caller_id":"forged"`},
 		{"read_workspace_file", `"read_grant_id":"grant","path":"data","offset":-1`},
 		{"read_workspace_file", `"path":"data"`},

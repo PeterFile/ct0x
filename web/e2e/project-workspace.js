@@ -51,6 +51,16 @@ async page => {
   });
   if (!pending) throw new Error("未找到待确认的只读权限");
   await permission.getByTitle(pending.project_id).filter({ hasText: "工作区试验 · " + pending.project_id.slice(0, 8) }).waitFor();
+  await button("成员").click();
+  const members = page.getByRole("complementary", { name: "频道详情" });
+  await members.getByRole("button", { name: /^成员头像 项目成员/ }).click();
+  const questions = page.getByRole("menu").getByRole("group", { name: "待答问题" });
+  await questions.getByRole("menuitem", { name: pending.question.text }).click({ timeout: 6000 });
+  const preview = page.getByRole("region", { name: "越级授权预览" });
+  await preview.getByRole("heading", { name: pending.question.text }).waitFor();
+  await preview.getByText("当前项目 · 只读调查", { exact: true }).waitFor();
+  await page.screenshot({ path: "member-permission.png" });
+  await members.getByRole("button", { name: "关闭详情" }).click();
   const answerPath = `/api/v1/me/decisions/${pending.id}/answer`;
   for (const [body, expected] of [
     [{ version: pending.version, text: "同意" }, 400],
@@ -121,6 +131,7 @@ async page => {
     await button("编辑模板").click();
     await page.getByText("工具权限", { exact: true }).click();
   };
+  const attachment = page.getByRole("checkbox", { name: "读取聊天附件" });
   const read = page.getByRole("checkbox", { name: "读取工作区文件" });
   const write = page.getByRole("checkbox", { name: "写入工作区文件" });
   await openTools();
@@ -130,7 +141,7 @@ async page => {
   await page.reload();
   await button("预设模板").click();
   await openTools();
-  if (!await read.isChecked() || await write.isChecked()) throw new Error("工作区文件读写权限未独立保存");
+  if (!await read.isChecked() || await write.isChecked() || await attachment.isChecked()) throw new Error("工作区文件读写和附件权限未独立保存");
   await read.evaluate(node => node.scrollIntoView({ block: "center" }));
   await page.screenshot({ path: "file-permissions.png" });
   return "project-workspace-e2e passed";

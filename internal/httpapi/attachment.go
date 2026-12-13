@@ -7,8 +7,8 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func artifactUploadRoute(s domain.Service) Route {
-	return Route{http.MethodPost, channelPath + "/artifacts/uploads", func(w http.ResponseWriter, r *http.Request) {
+func attachmentUploadRoute(s domain.Service) Route {
+	return Route{http.MethodPost, channelPath + "/attachments", func(w http.ResponseWriter, r *http.Request) {
 		q, err := readRequest(r, "name")
 		if err != nil {
 			writeProblem(w, err)
@@ -25,7 +25,7 @@ func artifactUploadRoute(s domain.Service) Route {
 			WriteError(w, http.StatusUnsupportedMediaType, "invalid", "上传附件需要使用 application/octet-stream 内容类型")
 			return
 		}
-		version, err := s.UploadArtifact(q.ctx, q.scope, name, r.Body, keys[0])
-		respond(w, http.StatusCreated, version, err)
+		attachment, err := s.UploadAttachment(q.ctx, q.scope, name, r.Body, keys[0])
+		respond(w, http.StatusCreated, attachment, err)
 	}}
 }
