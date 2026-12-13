@@ -212,7 +212,7 @@ func TestDelegatedDirectoryWriteWaitsForParentSettlementAndPreservesRootActiveAt
 		}); err != nil || res.OperationID == "" {
 			t.Fatalf("child create file failed: %+v %v", res, err)
 		}
-		readRes, err := policyMCP[domain.ToolReadArtifactResult](t, api, childRun.request.MCPToken, domain.ToolReadArtifact, domain.ToolReadArtifactInput{
+		readRes, err := policyMCP[domain.ToolReadWorkspaceFileResult](t, api, childRun.request.MCPToken, domain.ToolReadWorkspaceFile, domain.ToolReadWorkspaceFileInput{
 			ReadGrantID: del.ID,
 			Path:        "handler.go",
 		})
@@ -229,7 +229,7 @@ func TestDelegatedDirectoryWriteWaitsForParentSettlementAndPreservesRootActiveAt
 		}); err != nil {
 			t.Fatalf("child patch handler.go failed: %v", err)
 		}
-		noteCreated, err := policyMCP[domain.ToolReadArtifactResult](t, api, childRun.request.MCPToken, domain.ToolReadArtifact, domain.ToolReadArtifactInput{
+		noteCreated, err := policyMCP[domain.ToolReadWorkspaceFileResult](t, api, childRun.request.MCPToken, domain.ToolReadWorkspaceFile, domain.ToolReadWorkspaceFileInput{
 			ReadGrantID: del.ID,
 			Path:        "note.txt",
 		})
@@ -245,7 +245,7 @@ func TestDelegatedDirectoryWriteWaitsForParentSettlementAndPreservesRootActiveAt
 		}); err != nil {
 			t.Fatalf("child rename failed: %v", err)
 		}
-		noteInfo, err := policyMCP[domain.ToolReadArtifactResult](t, api, childRun.request.MCPToken, domain.ToolReadArtifact, domain.ToolReadArtifactInput{
+		noteInfo, err := policyMCP[domain.ToolReadWorkspaceFileResult](t, api, childRun.request.MCPToken, domain.ToolReadWorkspaceFile, domain.ToolReadWorkspaceFileInput{
 			ReadGrantID: del.ID,
 			Path:        "renamed.txt",
 		})
@@ -785,7 +785,7 @@ func TestBoundedRedelegationDirectHandbackDepthBudgetCycleAndZeroEscalation(t *t
 		}
 
 		// C edits services/api/v1.txt, publishes artifact, and hands back directly to B!
-		readV1, err := policyMCP[domain.ToolReadArtifactResult](t, api, cRun.request.MCPToken, domain.ToolReadArtifact, domain.ToolReadArtifactInput{
+		readV1, err := policyMCP[domain.ToolReadWorkspaceFileResult](t, api, cRun.request.MCPToken, domain.ToolReadWorkspaceFile, domain.ToolReadWorkspaceFileInput{
 			ReadGrantID: d2.ID,
 			Path:        "v1.txt",
 		})

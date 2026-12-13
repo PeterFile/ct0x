@@ -408,14 +408,18 @@ func TestRejectedWALDatabaseDoesNotTouchOriginal(t *testing.T) {
 }
 
 func TestRejectMandatoryAcceptanceRevisionWithoutChangingWAL(t *testing.T) {
-	assertRejectedRevisionWithoutChangingWAL(t, "r13")
+	checkRejectedRevisionWAL(t, "r13")
+}
+
+func TestRejectAutomaticVerificationRevisionWithoutChangingWAL(t *testing.T) {
+	checkRejectedRevisionWAL(t, "r14")
 }
 
 func TestRejectArtifactExperienceRevisionWithoutChangingWAL(t *testing.T) {
-	assertRejectedRevisionWithoutChangingWAL(t, "r14")
+	checkRejectedRevisionWAL(t, "r15")
 }
 
-func assertRejectedRevisionWithoutChangingWAL(t *testing.T, revision string) {
+func checkRejectedRevisionWAL(t *testing.T, revision string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "workspace.db")
 	st, err := Open(path)
@@ -427,7 +431,7 @@ func assertRejectedRevisionWithoutChangingWAL(t *testing.T, revision string) {
 	reopened, err := Open(path)
 	if reopened != nil {
 		reopened.Close()
-		t.Fatalf("旧版数据库 %s 被打开", revision)
+		t.Fatal("旧版任务库被打开")
 	}
 	if !errors.Is(err, domain.Invalid) || !strings.Contains(err.Error(), "旧版") {
 		t.Fatalf("旧库应以中文拒绝启动，得到 %v", err)
