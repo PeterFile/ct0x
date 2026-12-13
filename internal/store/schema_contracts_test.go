@@ -468,7 +468,7 @@ func TestStoreRejectsPreviousTaskDependencySchemaWithoutChangingWAL(t *testing.T
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if _, err := st.writeDB.Exec("PRAGMA wal_autocheckpoint=0; UPDATE schema_meta SET value='r13' WHERE key='schema_revision'"); err != nil {
+	if _, err := st.writeDB.Exec("PRAGMA wal_autocheckpoint=0; UPDATE schema_meta SET value='r14' WHERE key='schema_revision'"); err != nil {
 		t.Fatal(err)
 	}
 	assertRejectedWithoutChanges(t, path, true)

@@ -81,7 +81,7 @@ func sliceChannel(t *testing.T, f fixture, separateProject bool) fixture {
 
 func sliceTask(t *testing.T, h http.Handler, f fixture, name string) domain.Task {
 	t.Helper()
-	body := map[string]any{"title": name, "acceptance": "核对交付"}
+	body := domain.TaskInput{Title: name}
 	var task domain.Task
 	sliceRequest(t, h, "POST", channelAPI(f.scope)+"/tasks", body, name, 201, &task)
 	return task
@@ -293,7 +293,7 @@ func TestTaskStartUsesOnlyItsOwnAssignmentAndConstraints(t *testing.T) {
 	upstream := sliceTask(t, h, f, "汇总原始样本")
 	sliceAssign(t, f, upstream, f.member(t, "汇总成员", domain.Permanent), false)
 	body := map[string]any{
-		"title": "登记过期依赖", "acceptance": "核对",
+		"title":        "登记过期依赖",
 		"dependencies": []any{map[string]any{"dependency_task_id": upstream.ID, "ready_when": "accepted"}},
 	}
 	sliceRequest(t, h, "POST", tasks, body, "old dependency", 400, nil)

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { MemberIdentities } from "../../Avatar";
 import type { AgentProfile, Member } from "../../api/types";
 import { Members, Profiles } from "./People";
 
@@ -65,6 +66,9 @@ it("成员操作按键盘顺序打开、取消移出并返回同一人，已退�
   const edit = screen.getByRole("menuitem", { name: /编辑蓝鲸/ });
   expect(edit).toHaveFocus();
   fireEvent.keyDown(edit, { key: "ArrowDown" });
+  const avatar = screen.getByRole("menuitem", { name: "更换头像" });
+  expect(avatar).toHaveFocus();
+  fireEvent.keyDown(avatar, { key: "ArrowDown" });
   const remove = screen.getByRole("menuitem", { name: /将蓝鲸移出频道/ });
   expect(remove).toHaveFocus();
   fireEvent.keyDown(remove, { key: "Escape" });
@@ -113,4 +117,47 @@ it("Pi 模板可覆盖模型或沿用运行器，切换运行器不带入旧模�
     expect(JSON.parse(String(save.mock.calls.at(-1)?.[1].body))).toMatchObject({ model, provider_id: "pi" });
   }
   expect(onMutation).toHaveBeenCalledTimes(2);
+});
+
+it("按成员身份预览、保存和恢复头像，不会修改同名队友或提交成员资料", () => {
+  const member: Member = {
+    project_id: "p", channel_id: "c", id: "avatar-test", name: "蓝鲸", role: "开发", status: "active", join_kind: "manual", created_at,
+  };
+  const teammate = { ...member, id: "avatar-other", role: "校对" };
+  const save = vi.fn();
+  const open = () => {
+    fireEvent.click(screen.getByRole("button", { name: /成员操作 蓝鲸 · 开发/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "更换头像" }));
+  };
+  const choose = (name: string) => fireEvent.click(screen.getByRole("radio", { name }));
+  const look = (role: string) => screen.getByRole("button", { name: "成员头像 蓝鲸 · " + role }).innerHTML;
+  const list = (members: Member[]) => <MemberIdentities members={members}>
+    <Members path="/channel" providers={[]} profiles={[]} onMutation={save} onMention={vi.fn()} members={members} />
+  </MemberIdentities>;
+  const mounted = render(list([member, teammate]));
+  const original = look("开发"), other = look("校对");
+  open();
+  choose("尖耳");
+  choose("薄荷绿");
+  expect(screen.getByRole("img", { name: "预览 薄荷绿尖耳" })).toBeVisible();
+  expect(look("开发")).toBe(original);
+  fireEvent.keyDown(screen.getByRole("radio", { name: "薄荷绿" }), { key: "Escape" });
+  expect(screen.getByRole("button", { name: /成员操作 蓝鲸 · 开发/ })).toHaveFocus();
+  open();
+  choose("尖耳");
+  choose("薄荷绿");
+  fireEvent.click(screen.getByRole("button", { name: "保存头像" }));
+  const updated = look("开发");
+  expect(updated).not.toBe(original);
+  expect(look("校对")).toBe(other);
+  mounted.unmount();
+  render(list([teammate, member]));
+  expect(look("开发")).toBe(updated);
+  open();
+  expect(screen.getByRole("radio", { name: "薄荷绿" })).toBeChecked();
+  expect(screen.getByRole("radio", { name: "尖耳" })).toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: "恢复默认" }));
+  fireEvent.click(screen.getByRole("button", { name: "保存头像" }));
+  expect(look("开发")).toBe(original);
+  expect(save).not.toHaveBeenCalled();
 });

@@ -444,6 +444,8 @@ func TestChannelTaskExplicitDirectoryAuthorizationRequiresCurrentUserWords(t *te
 		admits    bool
 	}{
 		{name: "授权仅本次写入", body: "允许本次写入当前项目目录，修复 CSV。验收：" + acceptance, withGrant: true, admits: true},
+		{name: "未指定验收条件", body: "允许本次写入当前项目目录，修复 CSV。", withGrant: true, admits: true},
+		{name: "询问能否授权", body: "允许本次写入当前项目目录吗？", withGrant: true},
 		{name: "引用旧授权", body: "引用历史记录「允许本次写入当前项目目录」。验收：" + acceptance, withGrant: true},
 		{name: "当前成员无匹配授权", body: "允许本次写入当前项目目录，修复 CSV。验收：" + acceptance},
 	} {
@@ -484,7 +486,10 @@ func TestChannelTaskExplicitDirectoryAuthorizationRequiresCurrentUserWords(t *te
 				}
 				if id.TaskID == "" {
 					in := domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "suggest explicit work"}, SourceMessageID: message.ID,
-						Title: "修复 CSV", AcceptanceQuote: acceptance, WorkspaceNeed: domain.WorkspaceWrite, GrantID: grant.ID}
+						Title: "修复 CSV", WorkspaceNeed: domain.WorkspaceWrite, GrantID: grant.ID}
+					if strings.Contains(tc.body, acceptance) {
+						in.AcceptanceQuote = acceptance
+					}
 					reply, err := f.s.CallMemberTool(ctx, id, domain.MemberCall{Name: domain.ToolCreateTask, Input: in, PayloadSHA256: csvKey("directory proposal").PayloadSHA256})
 					item := result{err: err}
 					if err == nil {

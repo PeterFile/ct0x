@@ -1,10 +1,10 @@
 import { useState, useSyncExternalStore } from "react";
 import type { TaskInput } from "../../api/types";
-import type { TaskSources } from "./TaskSources";
+import type { TaskSource } from "./TaskSources";
 
-export type TaskDraft = TaskInput & {
+export type TaskDraft = Omit<TaskInput, "acceptance"> & {
   showOptions?: boolean;
-  sources?: TaskSources;
+  source?: TaskSource;
   scrollTop?: number;
   cursor?: { field: string; start: number; end: number };
   submitted?: string;
