@@ -90,7 +90,6 @@ function PolicyForm({ policy, context, path, write, grants, grantsError }: ViewP
       preferred_profile_id: policy.preferred_profile_id,
       default_provider_id: policy.default_provider_id,
       default_model: policy.default_model,
-      auto_verifier_member_id: policy.auto_verifier_member_id,
       allowed_worker_ids: policy.allowed_worker_ids,
       max_admissions: policy.max_admissions,
       max_invite_hops: policy.max_invite_hops,

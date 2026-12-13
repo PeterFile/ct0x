@@ -2,7 +2,7 @@ package domain
 
 import "time"
 
-const SchemaRevision = "r13"
+const SchemaRevision = "r14"
 
 type ExecutionNodeID string
 
@@ -207,7 +207,6 @@ type PolicyInput struct {
 	DefaultProviderID     string             `json:"default_provider_id,omitempty"`
 	DefaultModel          string             `json:"default_model,omitempty"`
 	CoordinatorMemberID   ID                 `json:"coordinator_member_id,omitempty"`
-	AutoVerifierMemberID  ID                 `json:"auto_verifier_member_id,omitempty"`
 	AllowedWorkerIDs      []ID               `json:"allowed_worker_ids,omitempty"`
 	MaxAdmissions         int                `json:"max_admissions"`
 	MaxInviteHops         int                `json:"max_invite_hops"`

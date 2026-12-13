@@ -496,6 +496,21 @@ func policyRequest(t *testing.T, f fixture, method, path, body string) *httptest
 	return w
 }
 
+func TestPolicyCannotScheduleAutomaticVerification(t *testing.T) {
+	f := newFixture(t)
+	member := f.member(t, "协作成员", domain.Permanent)
+	body := `{"tier":"read_only_collab","enabled":true,"allow_preparation":true}`
+	policy := response[domain.Policy](t, policyRequest(t, f, http.MethodPut, "/policy", body), http.StatusOK)
+	withVerifier := strings.TrimSuffix(body, "}") + `,"auto_verifier_member_id":"` + string(member.ID) + `"}`
+	if w := policyRequest(t, f, http.MethodPut, "/policy", withVerifier); w.Code != http.StatusBadRequest {
+		t.Fatalf("policy with automatic verification returned HTTP %d", w.Code)
+	}
+	current := response[domain.Policy](t, policyRequest(t, f, http.MethodGet, "/policy", ""), http.StatusOK)
+	if current.ID != policy.ID || current.Revision != policy.Revision || !current.AllowPreparation {
+		t.Fatal("rejected automatic verification changed the active policy")
+	}
+}
+
 func TestPolicyPreviewRESTIsScopedAndReadOnly(t *testing.T) {
 	root := t.TempDir()
 	f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
