@@ -7,7 +7,6 @@ stubDialogMethods();
 afterEach(() => vi.unstubAllGlobals());
 
 const goal = "核对导出字段顺序";
-const acceptance = "空结果必须保留一行表头";
 const submit = () => screen.getByRole("button", { name: "创建任务" });
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 const change = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } });
@@ -54,7 +53,6 @@ async function start() {
   click("任务");
   click("新建任务");
   change("任务目标", goal);
-  change("验收条件", acceptance);
   fireEvent.click(screen.getByText("说明、负责人、验证和依赖"));
   change("负责成员", member.id);
   fireEvent.click(screen.getByText("任务依赖"));
@@ -85,7 +83,7 @@ it("切换成员、搜索、频道和项目可恢复新建任务及聊天引用�
   expect([restored.selectionStart, restored.selectionEnd]).toEqual([2, 4]);
   click("搜索历史");
   click("任务");
-  expect(screen.getByLabelText("验收条件")).toHaveValue(acceptance);
+  expect(screen.getByLabelText("任务目标")).toHaveValue(goal);
   click("设计评审");
   click("任务");
   expect(screen.queryByLabelText("任务目标")).toBeNull();
@@ -107,7 +105,6 @@ it("切换成员、搜索、频道和项目可恢复新建任务及聊天引用�
   click("成员");
   click("任务");
   expect(screen.getByLabelText("任务目标")).toHaveValue(goal);
-  expect(screen.getByLabelText("验收条件")).toHaveValue(acceptance);
   expect(screen.getByLabelText("负责成员")).toHaveValue("one");
   await waitFor(() => expect(screen.getByLabelText("上游任务")).toHaveValue("upstream"));
   expect(screen.getByLabelText("依赖就绪条件")).toHaveValue("verified");
@@ -143,7 +140,7 @@ it("恢复时上游和成员已失效，保留文本并要求修正，不提交�
   fireEvent.click(submit());
   await screen.findByText("任务已登记。");
   expect(writes).toHaveLength(1);
-  expect(writes[0].body).toStrictEqual({ title: goal, acceptance, kind: "general", verification_required: false });
+  expect(writes[0].body).toStrictEqual({ title: goal, kind: "general", verification_required: false });
   click("成员");
   click("任务");
   expect(screen.queryByLabelText("任务目标")).toBeNull();
@@ -192,7 +189,7 @@ it.each([false, true])("请求中断时保留草稿，重试原请求只清理�
   expect(fixture.writes).toHaveLength(2);
   expect(fixture.writes[0].key).toBeTruthy();
   expect(fixture.writes[0]).toEqual(fixture.writes[1]);
-  expect(fixture.writes[0].body).toMatchObject({ title: goal, acceptance, assignee_member_id: "one",
+  expect(fixture.writes[0].body).toMatchObject({ title: goal, assignee_member_id: "one",
     dependencies: [{ dependency_task_id: "upstream", ready_when: "verified" }] });
   click("聊天");
   click("任务");
