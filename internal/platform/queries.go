@@ -82,10 +82,6 @@ func (s *Service) Submissions(ctx context.Context, scope domain.Scope, id domain
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Submission], error) { return r.Submissions(scope, id, q) })
 }
 
-func (s *Service) Verifications(ctx context.Context, scope domain.Scope, id domain.ID, q domain.PageQuery) (domain.Page[domain.Verification], error) {
-	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Verification], error) { return r.Verifications(scope, id, q) })
-}
-
 func (s *Service) Reviews(ctx context.Context, scope domain.Scope, id domain.ID, q domain.PageQuery) (domain.Page[domain.Review], error) {
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Review], error) { return r.Reviews(scope, id, q) })
 }

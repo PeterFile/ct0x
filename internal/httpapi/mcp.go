@@ -39,16 +39,7 @@ type rpcResult struct {
 }
 
 func memberMCP(s domain.Service) http.HandlerFunc {
-	return toolMCP(s, domain.MemberMCPName, memberTools[:], domain.Service.AuthenticateMember, domain.Service.CallMemberTool)
-}
-
-func verifierMCP(s domain.Service) http.HandlerFunc {
-	return toolMCP(s, domain.VerifierMCPName, verifierTools[:], domain.Service.AuthenticateVerifier, domain.Service.CallVerifierTool)
-}
-
-func toolMCP(s domain.Service, name string, tools []toolDefinition,
-	authenticate func(domain.Service, context.Context, string) (domain.ExecutionIdentity, error),
-	callTool func(domain.Service, context.Context, domain.ExecutionIdentity, domain.MemberCall) (any, error)) http.HandlerFunc {
+	const name = domain.MemberMCPName
 	return func(w http.ResponseWriter, r *http.Request) {
 		if _, err := readRequest(r, ""); err != nil {
 			writeProblem(w, err)
@@ -64,7 +55,7 @@ func toolMCP(s domain.Service, name string, tools []toolDefinition,
 			mcpUnauthorized(w, name)
 			return
 		}
-		identity, err := authenticate(s, r.Context(), token)
+		identity, err := s.AuthenticateMember(r.Context(), token)
 		if err != nil {
 			if errors.Is(err, domain.Unauthorized) {
 				mcpUnauthorized(w, name)
@@ -140,14 +131,14 @@ func toolMCP(s domain.Service, name string, tools []toolDefinition,
 			}
 			writeRPCResult(w, call.ID, struct {
 				Tools []toolDefinition `json:"tools"`
-			}{tools}, observe)
+			}{memberTools[:]}, observe)
 		case "tools/call":
 			var params toolParams
 			if !decodeObject(call.Params, &params, false) {
 				writeRPCError(w, 200, call.ID, -32602, "工具参数无效")
 				return
 			}
-			for _, tool := range tools {
+			for _, tool := range memberTools {
 				if tool.Name != params.Name {
 					continue
 				}
@@ -161,7 +152,7 @@ func toolMCP(s domain.Service, name string, tools []toolDefinition,
 					return
 				}
 				var receipt domain.ToolResponseReceipt
-				result, err := callTool(s, r.Context(), identity, domain.MemberCall{
+				result, err := s.CallMemberTool(r.Context(), identity, domain.MemberCall{
 					Name: tool.Name, Input: input, PayloadSHA256: canonicalSHA(input),
 					DeferReceipt: func(record domain.ToolResponseReceipt) { receipt = record },
 				})

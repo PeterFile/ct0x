@@ -1,0 +1,210 @@
+package provider
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"strings"
+	"time"
+
+	"agentworkspace/internal/domain"
+)
+
+type codexQuestion struct {
+	id       json.RawMessage
+	prompt   domain.NativePrompt
+	request  codexInput
+	resolved bool
+}
+
+type codexInput struct {
+	ThreadID, TurnID, ItemID string
+	AutoResolutionMs         *uint64
+	IsBlocking               bool
+	Questions                []struct {
+		ID, Header, Question string
+		IsOther, IsSecret    bool
+		Options              []struct{ Label, Description string }
+	}
+}
+
+func (c *codexProtocol) rejectRequest(id json.RawMessage) error {
+	return c.w.send(map[string]any{"id": id, "error": map[string]any{"code": -32601, "message": "提供方客户端请求未获授权"}})
+}
+
+func (in codexInput) question(t *codexTurnEvents) (domain.NativeQuestion, bool) {
+	var out domain.NativeQuestion
+	if in.ThreadID != t.thread || in.TurnID != t.turn || t.terminal != nil || in.ItemID == "" || len(in.Questions) == 0 || len(in.Questions) > 12 {
+		return out, false
+	}
+	out.Key = "codex:" + in.TurnID + ":" + in.ItemID
+	out.NativeSessionID = t.thread
+	if ms := in.AutoResolutionMs; ms != nil {
+		if *ms == 0 || *ms > math.MaxInt64/uint64(time.Millisecond) {
+			return out, false
+		}
+		at := time.Now().UTC().Add(time.Duration(*ms) * time.Millisecond)
+		out.ExpiresAt = &at
+	}
+	out.Text = "请确认以下问题"
+	seen := make(map[string]bool)
+	for i, item := range in.Questions {
+		if item.IsSecret || strings.TrimSpace(item.ID) == "" || seen[item.ID] || strings.TrimSpace(item.Question) == "" {
+			return out, false
+		}
+		seen[item.ID] = true
+		if len(in.Questions) == 1 {
+			out.Text = item.Question
+			if len(item.Options) == 0 {
+				return out, true
+			}
+		}
+		if len(item.Options) < 2 || len(item.Options) > 20 {
+			return out, false
+		}
+		q := domain.QuestionItem{ID: domain.ID(fmt.Sprintf("q%d", i+1)), Text: item.Question, Kind: domain.QuestionSingle}
+		for j, option := range item.Options {
+			q.Options = append(q.Options, domain.QuestionOption{ID: domain.ID(fmt.Sprintf("o%d", j+1)), Label: option.Label, Impact: option.Description})
+		}
+		out.Items = append(out.Items, q)
+	}
+	return out, true
+}
+
+func (q *codexQuestion) requestFrame(c *codexProtocol, t *codexTurnEvents, frame codexFrame, open domain.OpenQuestion) error {
+	var text string
+	var number int64
+	if len(frame.ID) == 0 || len(frame.ID) > 1024 || string(frame.ID) == "null" ||
+		(json.Unmarshal(frame.ID, &number) != nil && (json.Unmarshal(frame.ID, &text) != nil || text == "")) {
+		return protocolError
+	}
+	if open == nil || frame.Method != "item/tool/requestUserInput" {
+		return c.rejectRequest(frame.ID)
+	}
+	var input codexInput
+	if json.Unmarshal(frame.Params, &input) != nil {
+		return c.rejectRequest(frame.ID)
+	}
+	question, ok := input.question(t)
+	if !ok {
+		return c.rejectRequest(frame.ID)
+	}
+	if q.id != nil {
+		if string(frame.ID) == string(q.id) {
+			return nil
+		}
+		if !q.resolved || q.request.ItemID == input.ItemID {
+			return c.rejectRequest(frame.ID)
+		}
+		if err := q.resumed(c); err != nil {
+			return err
+		}
+	}
+	if c.requireWorker != nil {
+		if err := c.requireWorker(); err != nil {
+			return err
+		}
+	}
+	prompt, err := open(c.w.ctx, question)
+	if err != nil {
+		return c.rejectRequest(frame.ID)
+	}
+	*q = codexQuestion{id: frame.ID, prompt: prompt, request: input}
+	return nil
+}
+
+func (q *codexQuestion) reply(c *codexProtocol) error {
+	if c.requireWorker != nil {
+		if err := c.requireWorker(); err != nil {
+			return err
+		}
+	}
+	answer, err := q.prompt.Claim(c.w.ctx)
+	if err != nil {
+		id := q.id
+		q.close()
+		return c.rejectRequest(id)
+	}
+	if len(answer.Answers) == 0 && strings.TrimSpace(answer.Text) == "" || len(answer.Answers) != 0 && len(answer.Answers) != len(q.request.Questions) {
+		return protocolError
+	}
+	answers := make(map[string]map[string][]string)
+	for i, item := range q.request.Questions {
+		parts := []string{}
+		if len(answer.Answers) == 0 {
+			if i == 0 {
+				parts = append(parts, answer.Text)
+			}
+		} else {
+			selected := answer.Answers[i]
+			if selected.QuestionID != domain.ID(fmt.Sprintf("q%d", i+1)) {
+				return protocolError
+			}
+			for j, option := range item.Options {
+				if len(selected.OptionIDs) == 1 && selected.OptionIDs[0] == domain.ID(fmt.Sprintf("o%d", j+1)) {
+					parts = append(parts, option.Label)
+				}
+			}
+			if len(selected.OptionIDs) != len(parts) || (len(parts) == 0 && strings.TrimSpace(selected.Text) == "") {
+				return protocolError
+			}
+			if selected.Text != "" {
+				parts = append(parts, selected.Text)
+			}
+		}
+		answers[item.ID] = map[string][]string{"answers": parts}
+	}
+	if err := c.w.send(map[string]any{"id": q.id, "result": map[string]any{"answers": answers}}); err != nil {
+		return err
+	}
+	q.prompt.Ready = nil
+	return nil
+}
+
+func (q *codexQuestion) observe(c *codexProtocol, t *codexTurnEvents, frame codexFrame) error {
+	if q.id == nil {
+		return nil
+	}
+	if frame.Method == "serverRequest/resolved" {
+		var resolved struct {
+			ThreadID  string
+			RequestID json.RawMessage
+		}
+		if json.Unmarshal(frame.Params, &resolved) == nil && resolved.ThreadID == t.thread && string(resolved.RequestID) == string(q.id) {
+			if q.prompt.Ready != nil {
+				q.close()
+			} else {
+				q.resolved = true
+			}
+		}
+	}
+	if q.resolved && frame.Method == "item/completed" {
+		var event codexEvent
+		if json.Unmarshal(frame.Params, &event) == nil && event.ThreadID == t.thread && event.TurnID == t.turn &&
+			event.Item.Type == "agentMessage" && event.Item.Text != "" {
+			return q.resumed(c)
+		}
+	}
+	if t.terminal != nil {
+		if q.resolved && t.terminal.Status == "completed" {
+			return q.resumed(c)
+		}
+		q.close()
+	}
+	return nil
+}
+
+func (q *codexQuestion) resumed(c *codexProtocol) error {
+	defer q.close()
+	if err := q.prompt.Record(c.w.ctx, domain.NativeReceived); err != nil {
+		return err
+	}
+	return q.prompt.Record(c.w.ctx, domain.NativeResumed)
+}
+
+func (q *codexQuestion) close() {
+	if q.id != nil {
+		q.prompt.Close()
+		*q = codexQuestion{}
+	}
+}
