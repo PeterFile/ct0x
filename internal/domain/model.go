@@ -2,7 +2,7 @@ package domain
 
 import "time"
 
-const SchemaRevision = "r18"
+const SchemaRevision = "r19"
 
 type ExecutionNodeID string
 
@@ -194,6 +194,16 @@ type Member struct {
 	CreatedAt       time.Time    `json:"created_at"`
 }
 
+type MemberWorkItem struct {
+	ID        ID        `json:"id"`
+	Kind      string    `json:"kind"`
+	Section   string    `json:"section"`
+	TaskID    ID        `json:"task_id,omitempty"`
+	Title     string    `json:"title"`
+	State     string    `json:"state"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 type PolicyInput struct {
 	Tier                  PolicyTier         `json:"tier"`
 	NetworkMode           *NetworkMode       `json:"network_mode,omitempty"`
@@ -338,7 +348,8 @@ const (
 )
 
 type MessageInput struct {
-	Content string `json:"content"`
+	AttachmentIDs []ID   `json:"attachment_ids,omitempty"`
+	Content       string `json:"content"`
 
 	ReplyToMessageID   ID   `json:"reply_to_message_id,omitempty"`
 	RecipientMemberIDs []ID `json:"recipient_member_ids,omitempty"`

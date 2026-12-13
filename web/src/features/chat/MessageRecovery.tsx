@@ -1,0 +1,73 @@
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { api, channelPath, query, request } from "../../api/client";
+import { readPages } from "../../api/queries";
+import type { Message, UnknownAttempt } from "../../api/types";
+import { ReconcileControls } from "../operations/runtime";
+import { useWrite } from "../operations/shared";
+import type { RecipientNames } from "./mentions";
+import "./message-recovery.css";
+
+function RecoveryPanel({ attempt, name, refresh, onSettled }: {
+  attempt: UnknownAttempt;
+  name: string;
+  refresh: () => void;
+  onSettled: (text: string) => void;
+}) {
+  const write = useWrite(request, refresh);
+  return <div className="ops message-recovery" role="group" aria-label={name + "的运行结果待核对"}>
+    <ReconcileControls attempt={attempt} write={write} label={name + " · 核对运行"}
+      onSettled={() => onSettled(name + " · 已核对，未重发原消息。")} />
+    {write.feedback}
+  </div>;
+}
+
+export function useMessageRecovery(path: string, items: Message[], names: RecipientNames, revision: number, enabled: boolean) {
+  const waiting = useMemo(() => new Map(items.filter(message => message.route?.queue_state === "awaiting_reconciliation" &&
+    message.route.recipient_member_ids?.length && message.channel_id && channelPath(message) === path).map(message => [message.id, message])), [items, path]);
+  const source = enabled && waiting.values().next().value;
+  const url = source ? query(api + "/me/unknown-attempts", { project_id: source.project_id, channel_id: source.channel_id }) : "";
+  const [result, setResult] = useState<{ url: string; attempts?: UnknownAttempt[] }>();
+  const [receipts, setReceipts] = useState<Map<string, { message: string; text: string }>>(() => new Map());
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    if (!url) {
+      setResult(undefined);
+      return;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    readPages<UnknownAttempt>(url, signal).then(attempts => {
+      if (!signal.aborted) setResult({ url, attempts });
+    }, () => {
+      if (!signal.aborted) setResult({ url });
+    });
+    return () => controller.abort();
+  }, [url, revision, retry]);
+
+  const byMessage = new Map<string, ReactNode[]>();
+  function append(message: string, node: ReactNode) {
+    const group = byMessage.get(message) ?? [];
+    group.push(node);
+    byMessage.set(message, group);
+  }
+  for (const [id, receipt] of receipts) {
+    append(receipt.message, <p key={id} className="message-route" role="status">{receipt.text}</p>);
+  }
+  if (!source || result?.url !== url) return byMessage;
+  const refresh = () => setRetry(n => n + 1);
+  if (!result.attempts) {
+    append(source.id, <button key="retry" type="button" className="message-decision" onClick={refresh}>重试读取待核对运行</button>);
+    return byMessage;
+  }
+  const seen = new Set(receipts.keys());
+  for (const attempt of result.attempts) {
+    const message = attempt.trigger_message_id && waiting.get(attempt.trigger_message_id);
+    if (!message || !attempt.id || !attempt.turn_id || attempt.state !== "unknown" || seen.has(attempt.id) ||
+      attempt.project_id !== message.project_id || attempt.channel_id !== message.channel_id ||
+      (message.task_id && attempt.task_id !== message.task_id) || !message.route?.recipient_member_ids?.includes(attempt.actor_id)) continue;
+    seen.add(attempt.id);
+    append(message.id, <RecoveryPanel key={attempt.id} attempt={attempt} name={names.get(attempt.actor_id)?.recipient ?? "成员 · " + attempt.actor_id}
+      refresh={refresh} onSettled={text => setReceipts(previous => new Map(previous).set(attempt.id, { message: message.id, text }))} />);
+  }
+  return byMessage;
+}

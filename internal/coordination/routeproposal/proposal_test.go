@@ -12,7 +12,7 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const valid = `{"action":"new_work","task_ref":"T1","reason":"目标和目录已给出","goal_summary":"修复","objective_ref":null,"acceptance_criterion":null,"speaker_ref":"S1","workspace_need":"read","clarification":null,"workspace_target":{"kind":"candidate_root","root_ref":"R1"},"directory_limit":"read_only"}`
+const valid = `{"action":"new_work","task_ref":"T1","reason":"目标和目录已给出","goal_summary":"修复","objective_ref":null,"supplemental_requirement":null,"speaker_ref":"S1","workspace_need":"read","clarification":null,"workspace_target":{"kind":"candidate_root","root_ref":"R1"},"directory_limit":"read_only"}`
 
 func input() routeproposal.Input {
 	return routeproposal.Input{
@@ -217,10 +217,10 @@ func TestDecodeAcceptsValidUnicodeAndEmptyCandidateLists(t *testing.T) {
 		t.Fatalf("decoder did not preserve valid Unicode: %+v %v", p, err)
 	}
 
-	const textOnly = `{"action":"discuss","task_ref":null,"reason":"普通讨论","goal_summary":"讨论","objective_ref":null,"acceptance_criterion":null,"speaker_ref":null,"workspace_need":"none","clarification":null,"workspace_target":{"kind":"none","root_ref":null},"directory_limit":"no_access"}`
+	const textOnly = `{"action":"discuss","task_ref":null,"reason":"普通讨论","goal_summary":"讨论","objective_ref":null,"supplemental_requirement":null,"speaker_ref":null,"workspace_need":"none","clarification":null,"workspace_target":{"kind":"none","root_ref":null},"directory_limit":"no_access"}`
 	r = build(t, routeproposal.Input{Message: "早。", Project: routeproposal.Project{Name: "空项目"}})
 	p, err = r.Decode(strings.NewReader(textOnly))
-	if err != nil || p.TaskID != "" || p.Workspace != (routeproposal.Workspace{
+	if err != nil || p.Requirement != nil || p.TaskID != "" || p.Workspace != (routeproposal.Workspace{
 		Need: routeproposal.NoWorkspaceNeed, Target: routeproposal.NoTarget, Limit: routeproposal.NoAccess,
 	}) || len(p.Speakers) != 0 {
 		t.Fatalf("zero-member discussion proposal: %+v %v", p, err)
@@ -246,21 +246,23 @@ func TestSchemaBindsOnlyRequestSources(t *testing.T) {
 			Objective struct {
 				Enum []any
 			} `json:"objective_ref"`
-			Acceptance struct {
+			Requirement struct {
+				Type       []string
 				Properties struct {
 					Source struct {
 						Enum []string
 					} `json:"source_ref"`
 				}
-			} `json:"acceptance_criterion"`
+			} `json:"supplemental_requirement"`
 		}
 	}
 	if err := json.Unmarshal(wire, &schema); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(schema.Properties.Objective.Enum, []any{nil, "U1"}) ||
-		!reflect.DeepEqual(schema.Properties.Acceptance.Properties.Source.Enum, []string{"U0", "U1"}) {
-		t.Fatalf("schema offered an unknown objective or acceptance source: %s", wire)
+		!reflect.DeepEqual(schema.Properties.Requirement.Type, []string{"object", "null"}) ||
+		!reflect.DeepEqual(schema.Properties.Requirement.Properties.Source.Enum, []string{"U0", "U1"}) {
+		t.Fatalf("unexpected schema for objective or optional requirement: %s", wire)
 	}
 	wire[0] = '!'
 	if schema := request.Schema(); !json.Valid(schema) {

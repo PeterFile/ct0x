@@ -329,6 +329,33 @@ func TestTaskStartUsesOnlyItsOwnAssignmentAndConstraints(t *testing.T) {
 	}
 }
 
+func TestRejectedTaskDoesNotGateIndependentStart(t *testing.T) {
+	f := newFixture(t)
+	h := sliceRoutes(t, f)
+	tasks := channelAPI(f.scope) + "/tasks"
+	source := sliceTask(t, h, f, "核对原有数据")
+	version := slicePublish(t, h, f, source, "未获授权的原始数据", domain.ArtifactVersion{})
+	sub := sliceSubmit(t, h, f, source, version)
+	work := sliceTask(t, h, f, "分析独立样本")
+	member := f.member(t, "分析成员", domain.Permanent)
+	sliceAssign(t, f, work, member, false)
+	sliceRequest(t, h, "POST", tasks+"/"+string(source.ID)+"/reviews", domain.ReviewInput{
+		SubmissionID: sub.ID, Outcome: domain.ReviewRejected, Reason: "数据缺失",
+	}, "reject source", 201, nil)
+	path := tasks + "/" + string(work.ID)
+	var attempt domain.Attempt
+	sliceRequest(t, h, "POST", path+"/attempts", domain.AttemptInput{}, "start independent", 201, &attempt)
+	run := startOfflineTask(t, f, work.ID)
+	if run.identity.AttemptID != attempt.ID || run.identity.MemberID != member.ID || strings.Contains(run.request.Prompt, string(version.ID)) {
+		t.Fatal("另一个任务被拒收后，独立工作未按原分派执行或引用了未授权的版本")
+	}
+	var page domain.Page[domain.Task]
+	sliceRequest(t, h, "GET", tasks, nil, "", 200, &page)
+	if len(page.Items) != 2 {
+		t.Fatal("拒收后新增了返修任务")
+	}
+}
+
 func TestRevokingCrossProjectGrantKeepsQueuedTaskIndependent(t *testing.T) {
 	f := newFixture(t)
 	h := sliceRoutes(t, f)

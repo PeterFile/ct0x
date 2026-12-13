@@ -370,7 +370,7 @@ func workspacePermissions(r domain.Reader, a access, grants []domain.WorkspaceGr
 	var target *contextpack.WorktreeTarget
 	if tree := a.attempt.Worktree; tree != nil {
 		target = &contextpack.WorktreeTarget{Path: tree.Path,
-			Instruction: "本轮在此 Git 工作树内修改和验证。完成后直接调用 submit_result，填写摘要及幂等键即可提交当前任务，工作树变更会随提交进入验收。已有原生修改无需重复调用 publish_artifact。用 read_workspace_file 读取工作树文件，用 write_workspace_file 写入完整正文。读取时将这里的 write_grant_id 填入 read_grant_id，写入时沿用 write_grant_id。path 填工作树内的相对路径。"}
+			Instruction: "本轮在此 Git 工作树内修改和验证。完成后说明改动和检查结果。平台会封存工作树，用户可查看差异并手动合回，无需为合回提交成果。用 read_workspace_file 读取工作树文件，用 write_workspace_file 写入完整正文。读取时将这里的 write_grant_id 填入 read_grant_id，写入时沿用 write_grant_id。path 填工作树内的相对路径。"}
 	}
 	for _, g := range grants {
 		if target != nil {

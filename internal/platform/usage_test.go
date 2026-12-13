@@ -53,7 +53,7 @@ func TestWorkspaceUsageHTTP(t *testing.T) {
 	nextRun(t, f.p)
 	run := waitForContextRun(t, f, f.scope, member.ID, m.Message.ID)
 	first := read("?limit=1&from=2026-10-11&to=2026-10-13")
-	expected := domain.UsageTotals{Calls: 2, UsageTokens: domain.UsageTokens{Input: 24, CacheRead: 8, CacheWrite: 3, Output: 8}, EstimatedUSD: 0.05, SubscriptionUSD: 0.01}
+	expected := domain.UsageTotals{Calls: 2, UsageTokens: domain.UsageTokens{Input: 24, CacheRead: 8, CacheWrite: 3, Output: 8}, EstimatedCosts: 1, SubscriptionCosts: 1, EstimatedUSD: 0.05, SubscriptionUSD: 0.01}
 	if first.Totals != expected || len(first.Items) != 1 || first.NextCursor == "" || len(first.Days) != 3 ||
 		first.Days[0].Calls != 0 || first.Days[1].Calls != 1 || first.Days[2].Calls != 1 {
 		t.Fatalf("first page = %+v", first)
@@ -72,6 +72,11 @@ func TestWorkspaceUsageHTTP(t *testing.T) {
 		if shares := first.Rankings[group]; len(shares) != 1 || shares[0].UsageTotals != expected {
 			t.Fatalf("ranking %s = %+v", group, shares)
 		}
+	}
+	channel, session := first.Rankings["channel"][0], first.Rankings["session"][0]
+	if channel.ProjectID != f.scope.ProjectID || channel.ProjectName != "测试" || session.MemberName != member.Name ||
+		session.ChannelName != "群" || read("?project_id="+string(channel.ProjectID)+"&channel_id="+channel.ID).Totals != expected {
+		t.Fatalf("ranking origin = %+v, %+v", channel, session)
 	}
 	if models := first.Rankings["model"]; len(models) != 2 || models[0].Name != "model-b" {
 		t.Fatalf("model ranking = %+v", models)
@@ -111,6 +116,10 @@ func TestWorkspaceUsageTurnAndCompaction(t *testing.T) {
 		report.Totals.Input != 58 || report.Totals.CacheRead != 300 || report.Totals.Output != 11 ||
 		len(report.Items) != 2 || report.Items[0].Kind != "compaction" || report.Items[0].Model != "fixture-small" || report.Items[1].Kind != "turn" {
 		t.Fatalf("session usage = %+v", report)
+	}
+	missing := libraryResponse[domain.UsageReport](t, libraryRequest(t, server, "GET", "/api/v1/me/usage?model=", "", "", nil), http.StatusOK)
+	if len(missing.Items) != 1 || missing.Items[0].Kind != "turn" || missing.Items[0].Model != "" {
+		t.Fatalf("missing model filter = %+v", missing)
 	}
 	if got := read(replacement.ID); len(got.Items) != 0 {
 		t.Fatalf("successor counted previous session again: %+v", got)

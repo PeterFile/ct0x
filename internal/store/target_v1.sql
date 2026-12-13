@@ -441,7 +441,7 @@ CREATE TABLE mandates (
     origin_trigger_id TEXT NOT NULL DEFAULT '',
     origin_message_id TEXT,
     authority_kind TEXT NOT NULL DEFAULT 'local_user_explicit'
-        CHECK(authority_kind IN ('local_user_explicit', 'project_policy_preauth', 'review_repair')),
+        CHECK(authority_kind IN ('local_user_explicit', 'project_policy_preauth')),
     authorized_by TEXT NOT NULL DEFAULT 'user' CHECK(authorized_by = 'user'),
     strength TEXT NOT NULL DEFAULT 'explicit' CHECK(strength IN ('explicit', 'preauthorized')),
     policy_revision TEXT NOT NULL CHECK(policy_revision <> ''),
@@ -463,39 +463,6 @@ CREATE TABLE mandates (
         REFERENCES messages(id, project_id, channel_id) ON DELETE RESTRICT,
     FOREIGN KEY(assignee_member_id, project_id, channel_id)
         REFERENCES channel_members(id, project_id, channel_id) ON DELETE RESTRICT
-) STRICT, WITHOUT ROWID;
-
-CREATE TABLE task_lineage (
-    id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
-    project_id TEXT NOT NULL,
-    channel_id TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK(kind IN ('repair', 'successor')),
-    child_task_id TEXT NOT NULL UNIQUE,
-    parent_task_id TEXT NOT NULL CHECK(parent_task_id <> child_task_id),
-    parent_task_revision INTEGER NOT NULL CHECK(parent_task_revision > 0),
-    parent_submission_id TEXT NOT NULL,
-    parent_review_id TEXT NOT NULL,
-    parent_mandate_id TEXT NOT NULL,
-    child_mandate_id TEXT NOT NULL,
-    authorization_kind TEXT NOT NULL DEFAULT 'review_request'
-        CHECK(authorization_kind IN ('review_request', 'original_agreement', 'chat_request', 'successor_continuation')),
-    authorization_source_kind TEXT NOT NULL DEFAULT 'local_user_review'
-        CHECK(authorization_source_kind IN ('local_user_review', 'local_user_chat', 'local_user_policy')),
-    authorization_source_id TEXT NOT NULL DEFAULT '',
-    authorization_message_id TEXT,
-    policy_revision INTEGER NOT NULL DEFAULT 1 CHECK(policy_revision > 0),
-    parent_artifact_versions_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(parent_artifact_versions_json)),
-    created_at TEXT NOT NULL CHECK(created_at <> ''),
-    FOREIGN KEY(child_task_id, project_id, channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(parent_task_id, project_id, channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(parent_submission_id, project_id, channel_id) REFERENCES submissions(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(parent_review_id, project_id, channel_id) REFERENCES reviews(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(parent_mandate_id, parent_task_id, project_id, channel_id)
-        REFERENCES mandates(id, task_id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(child_mandate_id, child_task_id, project_id, channel_id)
-        REFERENCES mandates(id, task_id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(authorization_message_id, project_id, channel_id)
-        REFERENCES messages(id, project_id, channel_id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE assignments (
@@ -946,7 +913,6 @@ CREATE INDEX idx_tasks_scope_status           ON tasks(project_id, channel_id, s
 
 CREATE INDEX idx_mandates_task_status         ON mandates(task_id, status, authority_generation);
 
-CREATE INDEX idx_task_lineage_parent          ON task_lineage(parent_task_id, kind);
 
 CREATE INDEX idx_assignments_task_status      ON assignments(task_id, status, created_at);
 

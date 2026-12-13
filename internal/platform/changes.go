@@ -92,7 +92,13 @@ func (s *Service) captureWorktreeChanges(ctx context.Context, job run, seal doma
 			return workspacefs.ErrWorktreeReviewChanged
 		}
 		seal = actual
-		if !preview.Changed {
+		if job.continuation != nil {
+			var err error
+			diff, err = diff.Since(job.continuation)
+			if err != nil {
+				return err
+			}
+		} else if !preview.Changed {
 			return nil
 		}
 		files, partial, err := diff.Changes(job.preexisting[source.ResourceKey])

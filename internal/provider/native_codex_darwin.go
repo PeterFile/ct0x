@@ -31,7 +31,6 @@ type darwinCodexRun struct {
 	workerID        domain.ProcessIdentity
 	lease           *domain.WorktreeVolumeLease
 	nativeLease     *domain.NativeWorkerLease
-	verification    *domain.DarwinVerificationLease
 	workerDone      chan struct{}
 	workerErr       error
 	workerAbsent    bool
@@ -74,7 +73,7 @@ func prepareDarwinCodex(ctx context.Context, binary domain.ProviderSelection, di
 	if req.NetworkMode != "" && !req.NetworkMode.Valid() {
 		return nil, domain.Invalid
 	}
-	if err := verifyDarwinCodexRequest(req, dir); err != nil {
+	if err := verifyDarwinNativeRequest(req, dir, "codex"); err != nil {
 		return nil, err
 	}
 	proof, err := requireDarwinCodexCapability(ctx, binary.Path, filepath.Dir(dir))
@@ -100,7 +99,7 @@ func prepareDarwinCodex(ctx context.Context, binary domain.ProviderSelection, di
 
 func prepareDarwinCodexStage(ctx context.Context, proof *darwinCodexProof, dir string, req domain.RunRequest,
 	auth string, dial nativeModelDial, extraCA []byte, public ...*darwinPublicEgressDial) (_ *darwinCodexRun, err error) {
-	readOnly := req.DarwinVerification != nil || !hasWritableNativeRoot(req.NativeScope)
+	readOnly := !hasWritableNativeRoot(req.NativeScope)
 	realDir, err := filepath.EvalSymlinks(dir)
 	if err != nil || realDir != dir {
 		return nil, domain.PreconditionFailed
@@ -282,15 +281,11 @@ initialize_timeout_sec = 8.0
 	return run, nil
 }
 
-func verifyDarwinCodexRequest(req domain.RunRequest, scratch string) error {
-	switch {
-	case req.DarwinVerification != nil:
-		return verifyDarwinPinnedRequest(req, scratch, "codex")
-	case req.WorktreeVolume != nil:
-		return verifyDarwinVolumeRequest(req, "codex")
-	default:
-		return verifyDarwinNativeScopeRequest(req, scratch, "codex")
+func verifyDarwinNativeRequest(req domain.RunRequest, scratch, providerID string) error {
+	if req.WorktreeVolume != nil {
+		return verifyDarwinVolumeRequest(req, providerID)
 	}
+	return verifyDarwinNativeScopeRequest(req, scratch, providerID)
 }
 
 func checkDarwinInstallationOverlap(installDir string, req domain.RunRequest) error {
@@ -335,7 +330,7 @@ func applyDarwinWorkerRoots(profile *darwinNativeProfile, req domain.RunRequest,
 
 func verifyDarwinNativeScopeRequest(req domain.RunRequest, scratch, providerID string) error {
 	scope := req.NativeScope
-	if scope == nil || req.ProviderID != providerID || req.DarwinVerification != nil || req.WorktreeVolume != nil ||
+	if scope == nil || req.ProviderID != providerID || req.WorktreeVolume != nil ||
 		scope.NodeID == "" || scope.WorkingDir != req.CWD || len(scope.Roots) == 0 ||
 		scope.WorktreeGit != nil || scope.GitControlFile != "" {
 		return domain.PreconditionFailed
@@ -374,37 +369,6 @@ func verifyDarwinNativeScopeRequest(req domain.RunRequest, scratch, providerID s
 	}
 	if !cwdGranted {
 		return domain.PreconditionFailed
-	}
-	return nil
-}
-
-func verifyDarwinPinnedRequest(req domain.RunRequest, scratch, providerID string) error {
-	if req.DarwinVerification == nil {
-		return domain.PreconditionFailed
-	}
-	target, scope := *req.DarwinVerification, req.NativeScope
-	endpoint, err := url.Parse(req.MCPURL)
-	if err != nil || endpoint.Path != domain.VerifierMCPPath || req.MCPToken == "" || req.ProviderID != providerID ||
-		req.WorktreeVolume != nil || req.NativeSessionID != "" || !validDarwinVerificationTarget(target) || scope == nil ||
-		scope.NodeID == "" || scope.WorkingDir != req.CWD || scope.GitControlFile != "" || len(scope.Roots) != 1 {
-		return domain.PreconditionFailed
-	}
-	root := scope.Roots[0]
-	if root.Writable || root.Path != req.CWD || root.GrantID != target.RequestID || darwinPathsOverlap(root.Path, scratch) {
-		return domain.PreconditionFailed
-	}
-	path, key, info, err := workspacefs.ResolveRoot(root.Path)
-	if err != nil || path != root.Path || key != root.ResourceKey || info.Mode().Perm()&0077 != 0 {
-		return domain.PreconditionFailed
-	}
-	protected, err := workspacefs.NativeHostCredentialPaths()
-	if err != nil {
-		return err
-	}
-	for _, private := range protected {
-		if darwinPathsOverlap(path, private) {
-			return domain.Forbidden
-		}
 	}
 	return nil
 }
@@ -576,32 +540,6 @@ func (run *darwinCodexRun) bindControl(process domain.ProcessIdentity) { run.con
 
 func (run *darwinCodexRun) volumeLease() *domain.WorktreeVolumeLease { return run.lease }
 
-func (run *darwinCodexRun) verificationStopped(ctx context.Context) (*domain.DarwinVerificationReceipt, bool) {
-	if !run.closed || run.closeErr != nil {
-		return nil, false
-	}
-	observer := &Provider{}
-	if run.verification != nil {
-		state, err := observer.InspectDarwinVerification(ctx, *run.verification)
-		if err != nil || state != domain.ProcessAbsent {
-			return nil, false
-		}
-		return &domain.DarwinVerificationReceipt{Lease: *run.verification}, true
-	}
-	if run.permitAttempted || (run.worker != nil && run.worker.Process != nil && run.workerID.PID == 0) {
-		return nil, false
-	}
-	for _, process := range []domain.ProcessIdentity{run.control, run.workerID} {
-		if process.PID == 0 {
-			continue
-		}
-		if state, err := observer.Inspect(ctx, process); err != nil || state != domain.ProcessAbsent {
-			return nil, false
-		}
-	}
-	return nil, true
-}
-
 func (run *darwinCodexRun) volumeLaunchStopped(ctx context.Context) *domain.WorktreeVolumeLaunchStopped {
 	if !run.closed || run.permitAttempted {
 		return nil
@@ -643,7 +581,7 @@ func (run *darwinCodexRun) start(ctx context.Context, emit func(domain.ProviderE
 		run.control.StartedAt == "" {
 		return domain.PreconditionFailed
 	}
-	if err := verifyDarwinCodexRequest(run.request, run.scratch); err != nil {
+	if err := verifyDarwinNativeRequest(run.request, run.scratch, "codex"); err != nil {
 		return err
 	}
 	return run.launchWorker(ctx, func() error { return run.armWorker(emit) })
@@ -692,19 +630,6 @@ func (run *darwinCodexRun) launchWorker(ctx context.Context, arm func() error) e
 
 func (run *darwinCodexRun) armWorker(emit func(domain.ProviderEvent) error) error {
 	scopeHash := run.request.NativeScope.Fingerprint()
-	if target := run.request.DarwinVerification; target != nil {
-		path, key, info, err := workspacefs.ResolveRoot(run.scratch)
-		if err != nil || path != run.scratch || info.Mode().Perm()&0077 != 0 {
-			return errors.Join(domain.PreconditionFailed, err)
-		}
-		lease := domain.DarwinVerificationLease{Target: *target, ScopeHash: scopeHash, Control: run.control,
-			Worker: run.workerID, ScratchDir: path, ScratchKey: key}
-		if err := emit(domain.ProviderEvent{DarwinVerification: &lease}); err != nil {
-			return err
-		}
-		run.verification = &lease
-		return nil
-	}
 	if run.request.WorktreeVolume != nil {
 		run.lease = &domain.WorktreeVolumeLease{Generation: run.request.WorktreeVolume.Generation,
 			ScopeHash: scopeHash, Control: run.control, Worker: run.workerID}

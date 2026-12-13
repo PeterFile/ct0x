@@ -1,0 +1,17 @@
+.message-recovery {
+  max-width: 35rem;
+  margin-block: 5px;
+  padding-inline: 10px 12px;
+  border-inline-start: 3px solid var(--color-waiting);
+  border-radius: 3px 7px 7px 3px;
+  background: var(--color-raised);
+}
+.message-recovery .ops-reconcile-controls > summary { min-height: 40px; }
+.message-recovery .ops-reconcile-controls > summary svg { color: var(--color-waiting); }
+.message-recovery .ops-reconcile-controls > section,
+.message-recovery > p { padding-block-end: 10px; }
+.message-recovery > p:first-child { padding-block-start: 10px; }
+.message-recovery [role=alert] { color: var(--color-danger); }
+@media (pointer: coarse) {
+  .message-recovery :is(summary, button) { min-height: 44px; }
+}

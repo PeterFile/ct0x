@@ -67,7 +67,7 @@ func readWorktreeReview(r domain.Reader, projectID, attemptID domain.ID) (worktr
 func worktreeApplyGrant(r domain.Reader, state worktreeReviewState) (domain.WorkspaceGrant, error) {
 	var grant domain.WorkspaceGrant
 	a := state.attempt
-	if a.State != domain.RunSucceeded || state.turn.State != domain.RunSucceeded || a.Worktree.State != domain.WorktreeActive {
+	if a.Worktree.State != domain.WorktreeActive || state.revision == "" {
 		return grant, domain.PreconditionFailed
 	}
 	if err := requireNoPendingWorktreeDiscard(r, a.ProjectID, a.ID); err != nil {
@@ -78,25 +78,32 @@ func worktreeApplyGrant(r domain.Reader, state worktreeReviewState) (domain.Work
 	if err != nil {
 		return grant, err
 	}
-	if task.Status != domain.TaskAccepted || task.CurrentSubmissionID == "" || task.Revision != a.TaskRevision ||
-		task.Kind != domain.CodingTask || !task.WorkspaceWrite || task.Mandate == nil {
-		return grant, domain.Problem{Code: domain.PreconditionFailed, Message: "请先验收本次编码任务的提交"}
-	}
-	submission, err := r.Submission(scope, task.CurrentSubmissionID)
-	if err != nil {
-		return grant, err
-	}
-	if submission.AttemptID != a.ID {
+	if task.Kind != domain.CodingTask || !task.WorkspaceWrite {
 		return grant, domain.PreconditionFailed
 	}
-	approved, err := r.SubmissionWorktreeRevision(a.ProjectID, submission.ID)
-	if err != nil {
+	if err := requireCompletedTaskAttempt(r, task, a, state.turn); err != nil {
 		return grant, err
 	}
-	if approved == "" || approved != state.revision {
-		return grant, domain.Problem{Code: domain.PreconditionFailed, Message: "已验收的提交与本次工作树终态不一致"}
+	if state.turn.Receipt.NativeWorker != nil {
+		if _, err := nativeWorktreeSeal(r, state); err != nil {
+			return grant, err
+		}
 	}
-	if _, err := taskAuthority(r, scope, task); err != nil {
+	if task.CurrentSubmissionID != "" {
+		pinned, err := r.SubmissionWorktreeRevision(a.ProjectID, task.CurrentSubmissionID)
+		if err != nil {
+			return grant, err
+		}
+		if pinned != state.revision {
+			return grant, domain.Problem{Code: domain.PreconditionFailed, Message: "记录的工作树与执行终态不一致，不能合回"}
+		}
+	}
+	if state.volume != nil && (state.volume.Fence == "" || state.volume.Snapshot == "" || state.volume.Lease == nil ||
+		!sameVolumeLease(state.turn.Receipt.WorktreeVolumeLease, state.volume.Lease)) {
+		return grant, domain.PreconditionFailed
+	}
+	roots, err := r.TurnExecutionRoots(state.turn.ID)
+	if err != nil {
 		return grant, err
 	}
 	grants, err := taskGrants(r, scope, task, state.turn.MemberID)
@@ -104,8 +111,15 @@ func worktreeApplyGrant(r domain.Reader, state worktreeReviewState) (domain.Work
 		return grant, err
 	}
 	for _, g := range grants {
-		if g.ResolvedRoot == state.nodeRoot && usableGrant(g, state.turn.MemberID, true) {
-			return g, nil
+		if g.ResolvedRoot != state.nodeRoot || !usableGrant(g, state.turn.MemberID, true) {
+			continue
+		}
+		for _, root := range roots {
+			if root.Scope == scope && root.AttemptID == a.ID && root.MemberID == state.turn.MemberID &&
+				root.SourceGrantID == g.ID && root.DelegationID == "" && root.NodeID == g.NodeID &&
+				root.ResourceKey == g.ResourceKey && root.ResolvedRoot == g.ResolvedRoot {
+				return g, nil
+			}
 		}
 	}
 	return grant, domain.Forbidden
@@ -164,6 +178,22 @@ func (s *Service) visitAttemptWorktree(ctx context.Context, state worktreeReview
 	return workspacefs.VisitWorktreeDiff(ctx, state.root, filepath.Join(s.cfg.DataDir, "worktrees"), a.ID, *a.Worktree, visit)
 }
 
+func nativeWorktreeSeal(r domain.Reader, state worktreeReviewState) (domain.WorktreeSeal, error) {
+	a := state.attempt
+	tree, err := r.NativeVerificationTree(state.turn.Scope, a.ID)
+	if errors.Is(err, domain.NotFound) {
+		return domain.WorktreeSeal{}, nil
+	}
+	if err != nil {
+		return domain.WorktreeSeal{}, err
+	}
+	if tree.Scope != state.turn.Scope || tree.TaskID != a.TaskID || tree.TaskRevision != a.TaskRevision ||
+		tree.AuthorTurnID != state.turn.ID || tree.AttemptID != a.ID || tree.Seal.Revision != state.revision {
+		return domain.WorktreeSeal{}, domain.PreconditionFailed
+	}
+	return tree.Seal, nil
+}
+
 func (s *Service) submissionWorktreeSeal(ctx context.Context, projectID, taskID, attemptID domain.ID) (domain.WorktreeSeal, func(), error) {
 	var seal domain.WorktreeSeal
 	if attemptID == "" {
@@ -186,16 +216,7 @@ func (s *Service) submissionWorktreeSeal(ctx context.Context, projectID, taskID,
 			state.turn.Receipt == nil || state.turn.Receipt.NativeWorker == nil {
 			return state, err
 		}
-		tree, err := r.NativeVerificationTree(state.turn.Scope, state.attempt.ID)
-		if errors.Is(err, domain.NotFound) {
-			return state, nil
-		}
-		if err == nil {
-			if tree.AuthorTurnID != state.turn.ID || tree.AttemptID != state.attempt.ID || tree.Seal.Revision != state.revision {
-				return state, nativeVerificationUnavailable
-			}
-			seal = tree.Seal
-		}
+		seal, err = nativeWorktreeSeal(r, state)
 		return state, err
 	})
 	if err == nil && seal.Revision == "" {
@@ -260,7 +281,7 @@ func (s *Service) WorktreeReview(ctx context.Context, projectID, attemptID domai
 		return out, nil
 	}
 	if live {
-		out.ApplyReason = "执行中显示当前差异，工作树封存和提交验收后可以合回"
+		out.ApplyReason = "当前显示执行中的差异。工作完成且工作树封存后可手动合回"
 		return out, nil
 	}
 	if state.attempt.State != domain.RunSucceeded {
@@ -279,7 +300,7 @@ func (s *Service) WorktreeReview(ctx context.Context, projectID, attemptID domai
 	}
 	out.ApplyAllowed = err == nil
 	if !out.ApplyAllowed {
-		out.ApplyReason = "请先验收本次编码任务的提交并确认写入授权有效"
+		out.ApplyReason = "请确认这是负责人已完成的当前工作，且原目录写入授权仍然有效"
 		var problem domain.Problem
 		if errors.As(err, &problem) && problem.Message != "" {
 			out.ApplyReason = problem.Message

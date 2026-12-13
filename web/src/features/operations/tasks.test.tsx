@@ -20,6 +20,7 @@ it("从列表打开任务时分开核对提交和人工验收，返回后焦点�
   expect(screen.queryByLabelText("任务目标")).toBeNull();
   fireEvent.click(trigger);
   expect(screen.getByRole("region", { name: "任务详情" })).toHaveFocus();
+  expect(screen.queryByText("修复来源")).toBeNull();
   expect(screen.queryByText("依赖与版本钉选")).toBeNull();
   fireEvent.click(await screen.findByText("提交与验收"));
   const submission = within(screen.getByRole("region", { name: "提交记录" }));

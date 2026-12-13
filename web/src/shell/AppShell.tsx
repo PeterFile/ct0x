@@ -115,14 +115,14 @@ export function AppShell({
       <div className="ws-account">
         <div className="account-face" data-status={status}><Avatar kind="user" id="me" size={34} /></div>
         <div className="account-name"><strong>本地用户</strong><small>{connection[status]}</small></div>
-        {navigation.filter(item => item.id === "profiles" || item.id === "runs").map(item => navButton(item, true))}
+        {navigation.filter(item => item.id === "profiles" || item.id === "runs" || item.id === "usage").map(item => navButton(item, true))}
         <button type="button" className="icon-button" data-route="providers" aria-label="工作区设置" title="工作区设置" onClick={() => onNavigate("providers")}><Icon name="settings" /></button>
       </div>
     </aside>
     {pageId && <nav className="ws-settings-nav" aria-label="工作区导航">
       <button type="button" className="back-to-list" aria-label="项目" onClick={onList}><Icon name="back" />返回项目</button>
       <h2>工作区</h2>
-      {navigation.filter(item => item.id === "inbox" || item.id === "profiles" || item.id === "skills" || item.id === "providers").map(item => navButton(item))}
+      {navigation.filter(item => item.id === "inbox" || item.id === "profiles" || item.id === "usage" || item.id === "skills" || item.id === "providers").map(item => navButton(item))}
       <h2>运行与恢复</h2>
       {navigation.filter(item => item.id === "runs" || item.id === "reconcile" || item.id === "journal").map(item => navButton(item))}
     </nav>}

@@ -59,13 +59,6 @@ func (r repository) Task(s domain.Scope, id domain.ID) (domain.TaskDetails, erro
 	} else if !errors.Is(err, domain.NotFound) {
 		return out, err
 	}
-	out.Lineage, err = readList(r, scanLineage, `SELECT id,project_id,channel_id,kind,child_task_id,parent_task_id,parent_task_revision,
-		parent_submission_id,parent_review_id,parent_mandate_id,child_mandate_id,policy_revision,parent_artifact_versions_json,created_at
-		FROM task_lineage WHERE project_id=? AND channel_id=? AND (child_task_id=? OR parent_task_id=?) ORDER BY created_at,id`,
-		s.ProjectID, s.ChannelID, id, id)
-	if err != nil {
-		return out, err
-	}
 	out.Impacts, err = readList(r, scanImpact, `SELECT id,input_id,task_id,task_revision,kind,ref_id,COALESCE(notice_message_id,''),
 		created_at FROM task_constraint_impacts WHERE project_id=? AND channel_id=? AND task_id=?
 		ORDER BY created_at,id`, s.ProjectID, s.ChannelID, id)
@@ -88,10 +81,10 @@ func (r repository) SaveTask(t domain.Task) error {
 
 func (r repository) TaskTextOrigin(s domain.Scope, id domain.ID) (domain.TaskTextOrigin, error) {
 	return readOne(r, func(row scanner) (origin domain.TaskTextOrigin, err error) {
-		err = row.Scan(&origin.MandateID, &origin.AuthorityKind, &origin.MessageID, &origin.ApprovedDraft,
+		err = row.Scan(&origin.AuthorityKind, &origin.MessageID, &origin.ApprovedDraft,
 			&origin.Preparation, &origin.ParentTaskID, jsonInto(&origin.TaskTextSources))
 		return
-	}, `SELECT m.id,m.authority_kind,COALESCE(d.source_message_id,m.origin_message_id,''),COALESCE(d.task_id=m.task_id,0),
+	}, `SELECT m.authority_kind,COALESCE(d.source_message_id,m.origin_message_id,''),COALESCE(d.task_id=m.task_id,0),
 		m.routing_reason='task_split',COALESCE(parent.task_id,''),COALESCE(a.payload_json,'{}')
 		FROM mandates m
 		LEFT JOIN mandates parent ON m.routing_reason='task_split' AND parent.id=m.origin_trigger_id AND parent.project_id=m.project_id
@@ -177,19 +170,6 @@ func (r repository) SaveAssignment(a domain.Assignment) error {
 		a.ID, a.ProjectID, a.ChannelID, a.TaskID, nullZero(a.MandateID), a.MemberID, a.Status, stamp(a.CreatedAt), optionalTime(a.EndedAt))
 }
 
-func scanLineage(s scanner) (l domain.TaskLineage, err error) {
-	err = s.Scan(&l.ID, &l.ProjectID, &l.ChannelID, &l.Kind, &l.ChildTaskID, &l.ParentTaskID, &l.ParentTaskRevision,
-		&l.ParentSubmissionID, &l.ParentReviewID, &l.ParentMandateID, &l.ChildMandateID, &l.PolicyRevision, jsonInto(&l.ArtifactVersions), when(&l.CreatedAt))
-	return
-}
-
-func (r repository) InsertLineage(l domain.TaskLineage) error {
-	return r.exec(`INSERT INTO task_lineage(id,project_id,channel_id,kind,child_task_id,parent_task_id,parent_task_revision,
-		parent_submission_id,parent_review_id,parent_mandate_id,child_mandate_id,policy_revision,parent_artifact_versions_json,created_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, l.ID, l.ProjectID, l.ChannelID, l.Kind, l.ChildTaskID, l.ParentTaskID,
-		l.ParentTaskRevision, l.ParentSubmissionID, l.ParentReviewID, l.ParentMandateID, l.ChildMandateID, l.PolicyRevision, jsonArray(l.ArtifactVersions), stamp(l.CreatedAt))
-}
-
 const attemptColumns = `a.id,a.project_id,a.channel_id,a.task_id,a.task_revision,COALESCE(a.assignment_id,''),a.actor_id,COALESCE(a.turn_id,''),
 	a.state,a.cancel_requested_at,COALESCE(a.worktree_path,''),COALESCE(a.worktree_base_commit,''),COALESCE(a.worktree_state,''),a.created_at,a.updated_at`
 
@@ -243,14 +223,19 @@ func (r repository) UnknownAttempts(s domain.Scope, q domain.PageQuery) (domain.
 		FROM turns t WHERE t.state IN ('unknown','cancel_requested') AND NOT EXISTS(SELECT 1 FROM attempts a WHERE a.turn_id=t.id)
 		) SELECT id,project_id,channel_id,task_id,task_revision,assignment_id,actor_id,turn_id,state,
 		cancel_requested_at,worktree_path,worktree_base_commit,worktree_state,created_at,updated_at,external_pid,external_pgid,
-		external_process_started_at,external_boot_id FROM unknown_runs WHERE 1=1`
+		external_process_started_at,external_boot_id,
+		COALESCE((SELECT d.message_id FROM turns t JOIN deliveries d ON d.id=t.delivery_id
+			WHERE t.id=u.turn_id AND t.project_id=u.project_id AND t.channel_id=u.channel_id
+			AND t.member_id=u.actor_id AND t.state=u.state AND COALESCE(t.task_id,'')=u.task_id
+			AND d.project_id=t.project_id AND d.channel_id=t.channel_id AND d.recipient_member_id=t.member_id),'')
+		FROM unknown_runs u WHERE 1=1`
 	args := []any{}
 	query, args = optionalFilter(query, "project_id", s.ProjectID, args)
 	query, args = optionalFilter(query, "channel_id", s.ChannelID, args)
 
 	return readPage(r, func(row scanner) (out domain.UnknownAttempt, err error) {
 		var fields attemptFields
-		err = row.Scan(append(fields.targets(), &out.Process.PID, &out.Process.PGID, &out.Process.StartedAt, &out.Process.BootID)...)
+		err = row.Scan(append(fields.targets(), &out.Process.PID, &out.Process.PGID, &out.Process.StartedAt, &out.Process.BootID, &out.TriggerMessageID)...)
 		out.Attempt = fields.attempt()
 		return
 	}, q, func(a domain.UnknownAttempt) []string { return timeKey(a.CreatedAt, a.ID) }, query, "created_at, id", args...)

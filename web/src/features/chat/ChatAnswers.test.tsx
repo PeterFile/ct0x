@@ -1,11 +1,13 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Decision, Member, Message } from "../../api/types";
 import { DecisionCard } from "../inbox/Inbox";
 import { Chat } from "./Chat";
+import { appendDraftAttachment } from "./draft";
 
 const scope = { project_id: "project", channel_id: "channel", created_at: "2026-12-01T08:00:00Z" };
 const path = "/api/v1/projects/project/channels/channel";
+const file = { id: "file", markdown: `[样本.txt](${path}/attachments/file/content)` };
 const member: Member = { ...scope, id: "m", name: "小林", role: "导出", join_kind: "manual", lifecycle: "permanent", status: "active" };
 const question: Message = {
   ...scope, id: "q", source_kind: "member", sender_id: member.id, sequence: 1, content: "选哪种导出格式？",
@@ -47,26 +49,61 @@ function setup({ failOnce = false, items = [question] }: { failOnce?: boolean; i
   return { writes, onAnswer, view };
 }
 
-it("引用问题后原文作答，断线只重试原答复，保留后来编辑的文字", async () => {
+it.each([
+  { edit: "第二条草稿", attach: false },
+  { edit: "", attach: true },
+  { edit: "第二条草稿", attach: true },
+])("断线只重试原答复，保留后来编辑的文字「$edit」和附件状态 $attach", async ({ edit, attach }) => {
   const { view, writes, onAnswer } = setup({ failOnce: true });
   const mounted = render(view(decision));
   await screen.findByText(question.content);
   reply();
-  change("另存为电子表格，日期按北京时间");
+  const text = "另存为电子表格，日期按北京时间";
+  change(text);
   expect(submit()).toBeEnabled();
   enter();
   await screen.findByRole("button", { name: "重试原答复" });
   mounted.rerender(view());
-  change("第二条草稿");
+  if (edit) change(edit);
+  if (attach) act(() => appendDraftAttachment(path, file));
   enter();
   await waitFor(() => expect(onAnswer).toHaveBeenCalledTimes(1));
   expect(writes).toHaveLength(2);
   expect(writes[0]).toEqual(writes[1]);
   expect(writes[0]).toMatchObject({
-    url: "/api/v1/me/decisions/one/answer", body: { text: "另存为电子表格，日期按北京时间", version: 3,
+    url: "/api/v1/me/decisions/one/answer", body: { text, version: 3,
       chat_source: { project_id: "project", channel_id: "channel", message_id: "q" } },
   });
-  expect(input()).toHaveValue("第二条草稿");
+  expect(writes[1].body).not.toHaveProperty("attachment_ids");
+  mounted.unmount();
+  render(view());
+  await screen.findByText(question.content);
+  expect(input()).toHaveValue(edit || text);
+  if (attach) expect(screen.getByRole("button", { name: "样本.txt" })).toBeVisible();
+});
+
+it.each([true, false])("附带文件的选择按普通消息发送，只保留主动引用（主动引用 %s）", async explicit => {
+  const { view, writes, onAnswer } = setup();
+  const mounted = render(view(decision));
+  await screen.findByText(question.content);
+  if (explicit) reply();
+  change("我选 CSV");
+  expect(submit()).toBeEnabled();
+  act(() => appendDraftAttachment(path, file));
+  mounted.unmount();
+  render(view(decision));
+  await screen.findByText(question.content);
+  expect(submit()).toBeNull();
+  expect(screen.getByRole("button", { name: "样本.txt" })).toBeVisible();
+  enter();
+  await waitFor(() => expect(input()).toHaveValue(""));
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({
+    url: path + "/messages", body: { content: "我选 CSV\n\n" + file.markdown, attachment_ids: [file.id] },
+  });
+  if (explicit) expect(writes[0].body).toHaveProperty("reply_to_message_id", question.id);
+  else expect(writes[0].body).not.toHaveProperty("reply_to_message_id");
+  expect(onAnswer).not.toHaveBeenCalled();
 });
 
 it("引用答复只提交一次，同一频道的权限申请仍需单独审批", async () => {

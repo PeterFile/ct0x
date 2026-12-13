@@ -7,7 +7,7 @@ import type {
   Task, TaskDetails, TaskInput, TaskStatus, TaskWorkInput, WorkInput,
 } from "../../api/types";
 import {
-  artifactRef, channelPath, Check, Data, Facts, Field, Form, id, memberOptions, optional, PickList,
+  artifactRef, channelPath, Data, Facts, Field, Form, id, memberOptions, optional, PickList,
   projectPath, RecordAuthor, RecordView, Select, Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 import { ArtifactVersionPicker, type ArtifactVersionSelection } from "./ArtifactVersionPicker";
@@ -203,15 +203,6 @@ function TaskDetailsView(props: TaskProps) {
       <TaskCollaboration {...props} />
       <Attempts {...props} />
       <Inputs {...props} />
-      <details><summary><Icon name="reply" />修复来源</summary>
-        <section>
-          {task.lineage?.length ? task.lineage.map(link => <Facts key={link.id} rows={[
-            ["原任务", link.parent_task_id], ["原任务版本", link.parent_task_revision], ["原提交", link.parent_submission_id],
-            ["原验收", link.parent_review_id], ["修复任务", link.child_task_id], ["修复任务授权", link.child_mandate_id],
-            ["沿用成果版本", link.artifact_versions?.map(ref => `${ref.artifact_id} / ${ref.version_id}`).join("，")],
-          ]} />) : <p>没有修复来源记录。</p>}
-        </section>
-      </details>
       {!done && <details><summary className="danger"><Icon name="stop" />取消任务并撤销授权</summary>
         <Form onSubmit={data => write.send<Task>(path + "/cancel", "POST", { reason: optional(data, "reason") },
           result => `任务状态：${taskStates[result.status]}。执行资源以终态回执为准。`)}>
@@ -377,11 +368,11 @@ function Results({ context, write, path, task }: TaskProps) {
           <RecordAuthor members={context.members} id={review.reviewed_by} at={review.created_at} label="验收人" />
           <Facts rows={[
             ["验收结论", <strong data-state={review.outcome}>{review.outcome === "accepted" ? "接纳" : "拒收"}</strong>], ["验收意见", review.reason],
-            ["任务版本", review.task_revision], ["修复任务", review.repair_task_id ? "已创建" : undefined],
+            ["任务版本", review.task_revision],
           ]} />
           <TechnicalFacts rows={[
             ["验收 ID", review.id], ["验收人 ID", review.reviewed_by],
-            ["对应提交", review.submission_id], ["关联修复任务", review.repair_task_id],
+            ["对应提交", review.submission_id],
           ]} />
         </article>) : <p>尚无人工验收。</p>}
         {reviews.controls}
@@ -395,15 +386,13 @@ function ReviewForm({ submission, path, write }: { submission: string; path: str
   const [rejected, setRejected] = useState(false);
   return <Form onSubmit={data => {
     const body: ReviewInput = { submission_id: submission, outcome: rejected ? "rejected" : "accepted",
-      reason: optional(data, "reason"), repair: rejected && data.has("repair") };
-    return write.send<Review>(path + "/reviews", "POST", body, result => result.repair_task_id ?
-      "验收已记录，修复任务已创建。" : "人工验收已记录。");
+      reason: optional(data, "reason") };
+    return write.send<Review>(path + "/reviews", "POST", body, "人工验收已记录。");
   }}>
     <label>人工决定<select value={rejected ? "rejected" : "accepted"} onChange={event => setRejected(event.target.value === "rejected")}>
       <option value="accepted">接纳当前提交</option><option value="rejected">拒收当前提交</option>
     </select></label>
     <Field name="reason" label="验收意见" multiline required={rejected} />
-    {rejected && <Check name="repair" label="授权创建关联修复任务" />}
     <Submit busy={write.busy} label="确认人工验收" tone={rejected ? "danger" : "accept"} />
   </Form>;
 }
