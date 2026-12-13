@@ -106,6 +106,24 @@ it.each([true, false])("附带文件的选择按普通消息发送，只保留�
   expect(onAnswer).not.toHaveBeenCalled();
 });
 
+it("引用答复只提交一次，同一频道的权限申请仍需单独审批", async () => {
+  const request = { ...question, id: "request", sequence: 2, content: "需要读取项目文件" };
+  const permission: Decision = {
+    ...decision, id: "permission", kind: "authorization", source_message_id: request.id,
+    question: { text: "允许读取吗？", action: "authorize_work", options: [{ label: "允许只读调查", effect: "authorize_project" }] },
+  };
+  const { view, writes, onAnswer } = setup({ items: [question, request] });
+  render(view(decision, permission));
+  await screen.findByRole("button", { name: "允许只读调查" });
+  reply();
+  change("我选 CSV");
+  enter();
+  await waitFor(() => expect(onAnswer).toHaveBeenCalledTimes(1));
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({ url: "/api/v1/me/decisions/one/answer", body: { text: "我选 CSV" } });
+  expect(screen.getByRole("button", { name: "允许只读调查" })).toBeEnabled();
+});
+
 it("只把唯一问题的完整选择识别为直答，用户可切回普通消息", async () => {
   const { view, writes } = setup();
   render(view(decision));
