@@ -17,6 +17,7 @@ import (
 
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/proc"
+	"agentworkspace/internal/usage"
 )
 
 //go:embed pi_thin_mcp.mjs
@@ -352,7 +353,10 @@ func piResponseWithID(w *wire, command, id string, params map[string]any) (json.
 type piState struct {
 	SessionID, SessionFile    string
 	IsStreaming, IsCompacting bool
-	Model                     struct{ Provider, ID, API, BaseURL string }
+	Model                     struct {
+		Provider, ID, API, BaseURL string
+		Cost                       usage.Price
+	}
 }
 
 func (s piState) model() domain.PiModel {
@@ -447,6 +451,7 @@ func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionRec
 	var lastStop string
 	var settled *bool
 	accepted, sawAssistant := false, false
+	seen := make(map[piCallKey]bool)
 	activity := activitySink{event: event, token: req.MCPToken, cwd: req.CWD}
 	var liveStarted, liveAssistant, newText bool
 	for !accepted || settled == nil {
@@ -509,9 +514,10 @@ func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionRec
 		case "message_end":
 			liveAssistant = false
 			var msg struct {
-				Role, StopReason, Provider, Model string
-				Content                           json.RawMessage
-				Usage                             *struct{ Input, CacheRead, CacheWrite, Output *int64 }
+				Role, StopReason, Provider, Model, ResponseID string
+				Timestamp                                     json.RawMessage
+				Content                                       json.RawMessage
+				Usage                                         *piCallUsage
 			}
 			if json.Unmarshal(frame.Message, &msg) != nil {
 				return protocolError
@@ -543,17 +549,24 @@ func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionRec
 					return err
 				}
 			}
-			if u := msg.Usage; u != nil && u.Input != nil && u.CacheRead != nil && u.CacheWrite != nil && u.Output != nil &&
-				*u.Input >= 0 && *u.CacheRead >= 0 && *u.CacheWrite >= 0 && *u.Output >= 0 {
-				usage := domain.Usage{InputTokens: *u.Input + *u.CacheRead + *u.CacheWrite, CacheReadTokens: *u.CacheRead, OutputTokens: *u.Output}
+			if call, ok := msg.Usage.call(model.Model, state.Model.Cost); ok {
+				key := piCallKey{msg.ResponseID, string(msg.Timestamp), call.UsageTokens}
+				if key.responseID != "" {
+					if seen[key] {
+						continue
+					}
+					seen[key] = true
+				}
+				r.UsageCalls = append(r.UsageCalls, call)
+				count := domain.Usage{InputTokens: call.Input + call.CacheRead + call.CacheWrite, CacheReadTokens: call.CacheRead, OutputTokens: call.Output}
 				if r.Usage == nil {
 					r.Usage = &domain.Usage{}
 				}
-				r.Usage.InputTokens += usage.InputTokens
-				r.Usage.CacheReadTokens += usage.CacheReadTokens
-				r.Usage.OutputTokens += usage.OutputTokens
-				if first && (usage.InputTokens > 0 || usage.OutputTokens > 0) && lastStop != "error" && lastStop != "aborted" {
-					r.FirstCallUsage = &usage
+				r.Usage.InputTokens += count.InputTokens
+				r.Usage.CacheReadTokens += count.CacheReadTokens
+				r.Usage.OutputTokens += count.OutputTokens
+				if first && lastStop != "error" && lastStop != "aborted" {
+					r.FirstCallUsage = &count
 				}
 			}
 		case "agent_settled":

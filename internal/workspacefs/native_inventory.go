@@ -92,12 +92,17 @@ type nativeInventoryTree struct {
 }
 
 type nativeInventoryBudget struct {
+	samples *NativeSamples
 	entries int
 	paths   int
 	bytes   int64
 }
 
 func CaptureNativeInventory(ctx context.Context, binding NativeInventoryBinding, roots []NativeInventoryRoot) (NativeInventory, error) {
+	return CaptureNativeInventoryWithSamples(ctx, binding, roots, nil)
+}
+
+func CaptureNativeInventoryWithSamples(ctx context.Context, binding NativeInventoryBinding, roots []NativeInventoryRoot, samples *NativeSamples) (NativeInventory, error) {
 	if !validNativeBinding(binding) || len(roots) == 0 || len(roots) > nativeInventoryEntries {
 		return NativeInventory{}, ErrNativeInventoryIncomplete
 	}
@@ -111,7 +116,7 @@ func CaptureNativeInventory(ctx context.Context, binding NativeInventoryBinding,
 	roots = slices.Clone(roots)
 	slices.SortFunc(roots, func(a, b NativeInventoryRoot) int { return cmp.Compare(a.ResourceKey, b.ResourceKey) })
 	data := nativeInventoryData{Version: nativeInventoryVersion, BootID: boot, Binding: binding}
-	var budget nativeInventoryBudget
+	budget := nativeInventoryBudget{samples: samples}
 	for i, root := range roots {
 		if err := ctx.Err(); err != nil {
 			return NativeInventory{}, errors.Join(ErrNativeInventoryIncomplete, err)

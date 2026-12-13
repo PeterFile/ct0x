@@ -1,13 +1,15 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
-import { ApiError, api, channelPath, errorText, pendingWrites, projectPath, readLocal, request, writeLocal, type ApiRequest, type Write } from "../../api/client";
+import { ApiError, api, channelPath, errorText, getAnswerPath, pendingWrites, projectPath, readLocal, request, writeLocal, type ApiRequest, type Write } from "../../api/client";
 import { useCatalog } from "../../api/queries";
 import type { AnswerInput, Decision, InboxChannel, Member, Project, ReviewInput, Scope } from "../../api/types";
+import { clearSentAnswer } from "../chat/answers";
 import { Data, TechnicalFacts, usePage, useWrite } from "../operations/shared";
 import { projectMarks, type ProjectMark } from "../workspace/ProjectTree";
 import { groupInbox, type InboxRow, type InboxSummary, type InboxTab } from "./inboxData";
 import { InboxMessages } from "./InboxMessages";
+import { PermissionFacts, permissionLabel, usePermissionExpiry } from "./PermissionFacts";
 import "./inbox.css";
 
 const labels: Record<Decision["kind"], string> = { decision: "业务决定", authorization: "授权", unblock: "解除阻塞", clarification: "澄清", handover: "任务交接" };
@@ -17,7 +19,6 @@ const effects: Record<string, string> = {
 };
 const reviewLabels = { accepted: "接纳提交", rejected: "拒收", repair: "拒收并发起修复" };
 const initial = { text: "", option: "", member: "", permanent: false };
-const getAnswerPath = (id: string) => `${api}/me/decisions/${encodeURIComponent(id)}/answer`;
 const WorktreeReviewDialog = lazy(() => import("../operations/WorktreeReviewDialog"));
 const receiptTime = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "medium" });
 
@@ -42,6 +43,7 @@ function receiptSummary(decision: Decision) {
 type Props = {
   decision: Decision;
   members?: Member[];
+  inline?: boolean;
   focused?: boolean;
   onOrigin?: () => void;
   onOriginal?: () => void;
@@ -49,7 +51,7 @@ type Props = {
   request?: ApiRequest;
 };
 
-export function DecisionCard({ decision, members, focused, onOrigin, onOriginal, onAnswer, request: send = request }: Props) {
+export function DecisionCard({ decision, members, inline, focused, onOrigin, onOriginal, onAnswer, request: send = request }: Props) {
   const localKey = `aw:v1:answer:${decision.id}:${decision.version}`;
   const [draft, setDraft] = useState(() => readLocal(localKey, initial));
   const card = useRef<HTMLElement>(null);
@@ -68,6 +70,9 @@ export function DecisionCard({ decision, members, focused, onOrigin, onOriginal,
   useEffect(() => {
     if (focused) card.current?.focus();
   }, [focused]);
+  const authorization = decision.kind === "authorization" && decision.question.action === "authorize_work";
+  const deadline = authorization && decision.status === "open" && decision.expires_at ? Date.parse(decision.expires_at) : Infinity;
+  const expired = usePermissionExpiry(deadline);
   const choices = useCatalog<Member>(choosing && !members && decision.channel_id ? `${channelPath(decision)}/members` : "", decision.version);
   const available = (members ?? choices.data)?.filter(member => member.status === "active");
   const path = getAnswerPath(decision.id);
@@ -77,7 +82,6 @@ export function DecisionCard({ decision, members, focused, onOrigin, onOriginal,
   const question = decision.question;
   const handover = decision.kind === "handover";
   const review = question.action === "review_submission";
-  const authorization = question.action === "authorize_work";
   const experienceConfirmation = question.action === "confirm_experience";
   const experience = experienceConfirmation ? question.experience?.candidate : undefined;
   const unavailable = new Set(decision.unavailable_option_indices);
@@ -99,11 +103,15 @@ export function DecisionCard({ decision, members, focused, onOrigin, onOriginal,
     card.current?.dispatchEvent(new Event(localKey, { bubbles: true }));
   }
 
-  async function answer(outcome?: ReviewInput["outcome"], repair = false) {
-    if (busy || receipt.status !== "open") return;
+  async function answer(outcome?: ReviewInput["outcome"], repair = false, permissionIndex?: number) {
+    if (busy || receipt.status !== "open" || !(deadline > Date.now())) return;
     const body: AnswerInput = pendingAnswer ?? { version: decision.version };
     if (!pending) {
-      if (review) {
+      if (permissionIndex !== undefined) {
+        if (!authorization || unavailable.has(permissionIndex) || !question.options?.[permissionIndex]) return;
+        body.option_index = permissionIndex;
+        if (text) body.text = text;
+      } else if (review) {
         if (!outcome || !question.submission_id) return;
         body.review = { submission_id: question.submission_id, outcome, reason: text || undefined, repair };
       } else {
@@ -124,6 +132,7 @@ export function DecisionCard({ decision, members, focused, onOrigin, onOriginal,
         setFailure("服务尚未确认作答。");
         return;
       }
+      if (body.chat_source) clearSentAnswer(path, body);
       localStorage.removeItem(localKey);
       setSaved(result);
       onAnswer(result);
@@ -134,6 +143,34 @@ export function DecisionCard({ decision, members, focused, onOrigin, onOriginal,
       }
     } finally { setBusy(false); }
   }
+
+  const details = authorization && !answered && <PermissionFacts decision={decision} members={members}
+    selected={pendingAnswer?.option_index ?? (inline ? undefined : optionIndex)} />;
+  const expiration = expired && !answered && <p role="status">申请已过期，请重新发起。</p>;
+  const approvalCount = inline ? question.options?.filter((item, index) => item.effect !== "dismiss" && !unavailable.has(index)).length : 0;
+  const taskWrite = !!question.requested_task?.workspace_write || question.policy_operation === "workspace_write";
+  if (inline && authorization) return <section className="permission-request" role="group" aria-label="权限申请" ref={card}>
+    {answered ? <p role="status">{receiptSummary(receipt)}</p> : <>
+      <strong>权限申请</strong>
+      {!approvalCount && <p>{question.text}</p>}
+      {details}
+      {text && <p>附言 · {text}</p>}
+      {expiration}
+      {!expired && receipt.status === "open" && (busy ? <p role="status">正在提交答复…</p> :
+        pending ? <div className="decision-retry">
+          <p>上次答复「{question.options?.[pendingAnswer?.option_index ?? -1]?.label}」尚未确认，重试会原样发送。</p>
+          <button type="button" onClick={() => void answer()}>重试原答复</button>
+        </div> :
+        <div className="button-row">
+          {question.options?.map((option, index) => unavailable.has(index) ? null :
+            <button key={index} type="button" className={option.effect === "dismiss" ? undefined : "primary"}
+              onClick={() => void answer(undefined, false, index)}>
+              {permissionLabel(option, members, { single: approvalCount === 1, write: taskWrite })}
+            </button>)}
+        </div>)}
+      {failure && <p role="alert">{failure}</p>}
+    </>}
+  </section>;
 
   return <article className="decision-card" ref={card} tabIndex={-1}>
     {(origin || onOrigin) && <header className="decision-origin">
@@ -157,8 +194,9 @@ export function DecisionCard({ decision, members, focused, onOrigin, onOriginal,
         {experience.conditions && <><dt>适用条件</dt><dd>{experience.conditions}</dd></>}
       </dl>}
       {review && !answered && <p className="decision-facts">接纳后将结束此任务。拒收时可选择发起修复。</p>}
+      {details}
       {question.facts && <p className="decision-facts">{question.facts}</p>}
-      {question.requested_task && <dl>
+      {!authorization && question.requested_task && <dl>
         <dt>申请任务</dt><dd>{question.requested_task.title}</dd>
         {question.requested_task.description && <><dt>工作范围</dt><dd>{question.requested_task.description}</dd></>}
         {question.requested_task.acceptance && <><dt>补充要求</dt><dd>{question.requested_task.acceptance}</dd></>}
@@ -181,11 +219,12 @@ export function DecisionCard({ decision, members, focused, onOrigin, onOriginal,
             onWrite={onAnswer} onClose={() => setReviewingWorktree(false)} />
         </Suspense>}
       </>}
-      {receipt.status === "open" && <form className="ws-form decision-form" onSubmit={event => { event.preventDefault(); void answer(); }}>
+      {expiration}
+      {receipt.status === "open" && !expired && <form className="ws-form decision-form" onSubmit={event => { event.preventDefault(); void answer(); }}>
         {!review && !!question.options?.length && <fieldset><legend>选项</legend>
           {question.options.map((option, index) => unavailable.has(index) ? null : <label key={index} className="decision-option">
             <input type="radio" disabled={busy || !!pending} name="option" checked={optionIndex === index} onChange={() => update({ ...draft, option: String(index), member: "" })} />
-            <span>{option.label}{question.recommended === index && <strong>（建议）</strong>}
+            <span>{authorization ? permissionLabel(option, members) : option.label}{question.recommended === index && <strong>（建议）</strong>}
               {option.effect && !authorization && !experienceConfirmation && question.action !== "handover_task" &&
                 <small>{effects[option.effect] ?? option.effect}</small>}</span>
           </label>)}
@@ -254,6 +293,17 @@ type InboxProps = {
   onRead: () => void;
   onClose: () => void;
 };
+
+function InboxDecisions({ row, revision, target, onAnswer, onJump, onOrigin }: Pick<InboxProps, "revision" | "onAnswer" | "onJump" | "onOrigin"> & {
+  row: InboxRow; target?: string;
+}) {
+  const needsMembers = row.decisions.some(item => item.status === "open" && item.kind === "authorization" && item.question.requested_task);
+  const members = useCatalog<Member>(needsMembers && row.origin.channel_id ? `${channelPath(row.origin)}/members` : "", revision);
+  return row.decisions.map(decision => <DecisionCard key={`${decision.id}:${decision.version}`} decision={decision}
+    members={decision.kind === "authorization" ? members.data : undefined} focused={target === decision.id} onAnswer={onAnswer}
+    onOriginal={decision.channel_id ? () => onJump(decision, decision.source_message_id) : undefined}
+    onOrigin={decision.channel_id ? () => onOrigin(decision) : undefined} />);
+}
 
 export function InboxTrigger({ count, summary, open, onOpen }: {
   count: number; summary: InboxSummary; open: boolean; onOpen: () => void;
@@ -373,10 +423,7 @@ export function Inbox({ items, count, waiting, error, revision, messageRevision,
                 onMark={tab === "unread" && channel && !write.busy ? () => markRead([channel]) : undefined}>
                 {messages ? <InboxMessages scope={row.origin} mentions={tab === "mentions"} revision={messageRevision} onJump={onJump}
                   decisions={items} onDecision={id => { setTarget(id); setTab("pending"); }} /> :
-                  row.decisions.map(decision => <DecisionCard key={`${decision.id}:${decision.version}`} decision={decision}
-                    focused={target === decision.id} onAnswer={onAnswer}
-                    onOriginal={decision.channel_id ? () => onJump(decision, decision.source_message_id) : undefined}
-                    onOrigin={decision.channel_id ? () => onOrigin(decision) : undefined} />)}
+                  <InboxDecisions row={row} revision={revision} target={target} onAnswer={onAnswer} onJump={onJump} onOrigin={onOrigin} />}
               </ChannelRow>;
             })}
           </section>)}

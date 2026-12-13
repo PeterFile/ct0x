@@ -144,6 +144,25 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 		if d.Version != in.Version || (d.Status != domain.DecisionOpen && d.Status != domain.DecisionAnswered) {
 			return d, domain.PreconditionFailed
 		}
+		quote := domain.Message{ID: d.SourceMessageID}
+		if in.ChatSource != nil {
+			if d.Kind != domain.GeneralDecision || d.OwnerMemberID == "" || (d.Question.Action != "" && d.Question.Action != "native_reply") ||
+				in.ChatSource.Scope != d.Scope || in.ChatSource.MessageID != d.SourceMessageID {
+				return d, domain.PreconditionFailed
+			}
+			if len(in.Answers) > 0 || in.OptionIndex != nil || in.MemberID != "" || in.Permanent || in.Review != nil ||
+				len(in.Text) > maxChatMessageBytes || strings.TrimSpace(in.Text) == "" {
+				return d, domain.Invalid
+			}
+			quote, err = tx.Message(d.Scope, d.SourceMessageID)
+			if err != nil {
+				return d, err
+			}
+			if quote.SourceKind != domain.SourceMember || quote.SenderID != d.AuthorMemberID {
+				return d, domain.PreconditionFailed
+			}
+			in.ChatSource = nil
+		}
 		if len(d.Question.Items) != 0 || len(in.Answers) != 0 {
 			in, err = bindQuestionAnswers(d.Question.Items, in)
 			if err != nil {
@@ -206,8 +225,9 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 		if text == "" {
 			return d, domain.Invalid
 		}
-		answer, err := tx.InsertMessage(domain.Message{ID: newID(), Scope: d.Scope, TaskID: d.TaskID, SenderID: domain.LocalUser, SourceKind: domain.SourcePolicy,
-			Content: text, ReplyToMessageID: d.SourceMessageID, CreatedAt: now()})
+		reply := quotedMessage(d.Scope, domain.LocalUser, domain.SourcePolicy, text, quote)
+		reply.TaskID = d.TaskID
+		answer, err := tx.InsertMessage(reply)
 		if err != nil {
 			return d, err
 		}
