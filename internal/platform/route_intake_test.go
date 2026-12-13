@@ -22,7 +22,7 @@ func (r testMessageRouter) ProposeMessageRoute(ctx context.Context, request rout
 	return r(ctx, request)
 }
 
-const discussionRoute = `{"action":"discuss","task_ref":null,"speaker_ref":"S1","reason":"候选成员可接话","objective_ref":null,"acceptance_criterion":null,"goal_summary":"交流情况","workspace_need":"none","clarification":null,"workspace_target":{"kind":"none","root_ref":null},"directory_limit":"unchanged"}`
+const discussionRoute = `{"action":"discuss","task_ref":null,"speaker_ref":"S1","reason":"候选成员可接话","objective_ref":null,"supplemental_requirement":null,"goal_summary":"交流情况","workspace_need":"none","clarification":null,"workspace_target":{"kind":"none","root_ref":null},"directory_limit":"unchanged"}`
 
 func routedFixture(t *testing.T, router platform.MessageRouter, wrap ...func(*store.Store) domain.Store) (fixture, string) {
 	t.Helper()

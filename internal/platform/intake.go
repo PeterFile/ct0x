@@ -264,14 +264,14 @@ func extractTask(r domain.Reader, source domain.Message, proposed routeproposal.
 		candidate.sources.ObjectiveMessageID, candidate.sources.ObjectiveRevision = objective.ID, revision
 	}
 	candidate.input.Description += "\n目标摘要：" + route.GoalSummary
-	if route.Acceptance != nil {
-		acceptance, revision, err := currentRouteCriterion(r, source, *route.Acceptance)
+	if requirement := route.Requirement; requirement != nil {
+		original, revision, err := currentRouteRequirement(r, source, *requirement)
 		if err != nil {
 			return candidate, err
 		}
-		candidate.input.Acceptance = route.Acceptance.Quote
-		candidate.sources.AcceptanceQuote = route.Acceptance.Quote
-		candidate.sources.AcceptanceMessageID, candidate.sources.AcceptanceRevision = acceptance.ID, revision
+		candidate.input.Acceptance = requirement.Quote
+		candidate.sources.AcceptanceQuote = requirement.Quote
+		candidate.sources.AcceptanceMessageID, candidate.sources.AcceptanceRevision = original.ID, revision
 	}
 	_, constraints, err := effectiveWork(r, source.Scope, domain.Task{}, false)
 	if err != nil {
