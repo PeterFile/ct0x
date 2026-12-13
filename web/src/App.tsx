@@ -6,6 +6,7 @@ import { eventKey, useEvents } from "./api/events";
 import { useCatalog, useQuery } from "./api/queries";
 import type { AgentProfile, Channel, Decision, EventType, InboxChannel, Member, MessageResult, Project, ProviderStatus, Scope, ScopeDeleteReceipt, Task, Workspace } from "./api/types";
 import { MemberIdentities } from "./Avatar";
+import { MemberActivity } from "./features/members/MemberActivity";
 import { Icon } from "./Icon";
 import { AppShell } from "./shell/AppShell";
 import { Chat } from "./features/chat/Chat";
@@ -13,8 +14,7 @@ import { clearSentDraft } from "./features/chat/draft";
 import { useChatUploads } from "./features/chat/uploads";
 import { HistorySearch, type HistorySession } from "./features/chat/HistorySearch";
 import { captureReadingPosition } from "./features/chat/history";
-import { isQuestion } from "./features/inbox/QuestionCard";
-import { summarizeInbox } from "./features/inbox/inboxData";
+import { inlineDecisionKind, summarizeInbox } from "./features/inbox/inboxData";
 import { DecisionCard, Inbox, InboxTrigger, pendingDecisionAnswer, useDecisionReminders } from "./features/inbox/Inbox";
 import { Members, Profiles } from "./features/members/People";
 import OperationsPanel from "./features/operations";
@@ -139,7 +139,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const decisionsByMessage = useMemo(() => {
     const byMessage = new Map<string, Decision>();
     for (const decision of channelItems) {
-      if (waiting.has(decision.id) && !isQuestion(decision)) continue;
+      if (waiting.has(decision.id) && !inlineDecisionKind(decision)) continue;
       if (!byMessage.has(decision.source_message_id)) {
         byMessage.set(decision.source_message_id, decision);
       }
@@ -342,6 +342,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     terminalLocation={operations === "terminal" ? [project?.name, channel?.name].filter(Boolean).join(" / ") : undefined}
     members={page ? emptyMembers : members.data ?? emptyMembers}
     focusedTask={operations === "tasks" ? focusedTask : undefined}
+    taskDecisions={operations === "tasks" && !decisions.error && !scopeArchived ? channelItems.filter(inlineDecisionKind) : undefined}
     messageRevision={operations === "tasks" ? revision("message", scope) : undefined}
     onOpenArtifacts={operations === "tasks" ? () => setPanel("artifacts") : undefined}
     taskDrafts={taskDrafts} loadingMembers={!members.data && !members.error}
@@ -352,7 +353,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     } : undefined}
     focusedDecision={operations === "policy" ? policyPreview : undefined}
     previewDecision={operations === "policy" && policyPreview ? channelDecisions.find(item => item.id === policyPreview) : undefined}
-    taskQuestions={operations === "tasks" && !decisions.error && !scopeArchived ? channelItems.filter(isQuestion) : undefined}
     onDecisionChange={refreshDecisions}
     revision={operationEvents[operations].reduce((total, type) => total + revision(type, page || type === "agent_profile" || type === "provider" ? undefined : scope), 0)}
     request={request} closeLabel={scopedPage ? "关闭详情" : undefined}
@@ -453,7 +453,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         onRetryUpload={entry => void chatUploads.retry(entry)} onRemoveUpload={chatUploads.remove}
         activity={activity} activityFresh={activityFresh} administratorId={channel?.default_chat_member_id}
         decisionsByMessage={decisions.data && !decisions.error ? decisionsByMessage : undefined} onAnswer={refreshDecisions} onDecision={decision => {
-          if (Operations && decision.kind === "authorization" && decision.question.action === "authorize_work") openAuthorization(decision);
+          if (Operations && inlineDecisionKind(decision) === "authorization") openAuthorization(decision);
           else reopenDecision(decision);
         }} onSent={sendResult} /> :
         <div className="channel-empty">
@@ -470,7 +470,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         <button className="icon-button" aria-label="关闭详情" title="关闭详情" onClick={() => setPanel(undefined)}><Icon name="close" /></button>
       </header>
       <div className="im-context-body" key={`${path}:${panel}`}>
-        {memberPanel ? <Members path={path} activity={activityFresh ? activity : undefined}
+        {memberPanel ? <Members path={path}
           onInviteDone={panel === "invite" ? () => setPanel(current => current === "invite" ? "members" : current) : undefined}
           members={members.data ?? emptyMembers} error={members.error} profiles={profiles.data ?? []}
           providers={providers.data ?? []} onMention={id => {
@@ -486,5 +486,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       </div>
     </> : undefined}
   />;
-  return <MemberIdentities members={members.data ?? emptyMembers}>{shell}</MemberIdentities>;
+  return <MemberIdentities members={members.data ?? emptyMembers}>
+    <MemberActivity runs={activity} fresh={activityFresh} offline={status === "offline"}
+      decisions={decisions.error ? [] : channelDecisions}>{shell}</MemberActivity>
+  </MemberIdentities>;
 }

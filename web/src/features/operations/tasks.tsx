@@ -1,6 +1,8 @@
 import { lazy, Suspense, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
+import { DecisionCard } from "../inbox/Inbox";
+import { useQuestionReceipts } from "../inbox/QuestionCard";
 import type {
   Attempt, AttemptInput, Decision, Dependency, DependencyInput, Review, ReviewInput, Scope, Submission, SubmissionInput,
   Task, TaskDetails, TaskInput, TaskStatus, TaskWorkInput, Verification, VerificationInput, WorkInput,
@@ -13,8 +15,6 @@ import { ArtifactVersionPicker, type ArtifactVersionSelection } from "./Artifact
 import { ChannelScopePicker, selectedChannelScope, sourceChannelFields, type ChannelSelection } from "./ChannelScopePicker";
 import { useTaskDrafts, type TaskDraft, type TaskDrafts } from "./task-draft";
 import { TaskSourceLink, TaskSourcePicker } from "./TaskSources";
-import { DecisionCard } from "../inbox/Inbox";
-import { useQuestionReceipts } from "../inbox/QuestionCard";
 import { TaskCollaboration, verificationRequestStatus } from "./task-collaboration";
 
 export const runStates = {
@@ -248,13 +248,14 @@ function CreateTaskForm({ context, write, path, tasks, pages, error, drafts, onS
 
 function TaskDetailsView(props: TaskProps) {
   const { task, path, write, context } = props;
-  const receipts = useQuestionReceipts(context.taskQuestions ? context.scope : undefined, context.revision, context.request);
-  const questions = new Map<string, Decision>();
-  for (const item of [...context.taskQuestions ?? [], ...receipts ?? []]) {
-    if (item.task_id === task.id && item.task_revision === task.revision &&
-        item.project_id === task.project_id && item.channel_id === task.channel_id) questions.set(item.id, item);
-  }
   const done = task.status === "accepted" || task.status === "cancelled";
+  const receipts = useQuestionReceipts(context.taskDecisions ? context.scope : undefined, context.revision, context.request);
+  const decisions = new Map<string, Decision>();
+  for (const item of [...context.taskDecisions ?? [], ...receipts ?? []]) {
+    if (done && item.status !== "answered") continue;
+    if (item.task_id === task.id && item.task_revision === task.revision &&
+        item.project_id === task.project_id && item.channel_id === task.channel_id) decisions.set(item.id, item);
+  }
   const originMessage = task.mandate?.origin_message_id;
   const mandateStates = { active: "有效", revoked: "已撤销", superseded: "已替代" };
   return <>
@@ -267,7 +268,7 @@ function TaskDetailsView(props: TaskProps) {
       </div>
     </div>
     {task.description && <p className="ops-prose">{task.description}</p>}
-    {[...questions.values()].map(item => <DecisionCard key={`${item.id}:${item.version}`} decision={item} members={context.members}
+    {[...decisions.values()].map(item => <DecisionCard key={`${item.id}:${item.version}`} decision={item} members={context.members}
       request={context.request} onAnswer={() => context.onDecisionChange?.()} />)}
     <Facts rows={[
       ["补充要求", task.acceptance], ["验证约定", task.verification_required ? "要求独立验证" : undefined],

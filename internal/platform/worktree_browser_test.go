@@ -185,22 +185,22 @@ func performWorkspaceOperation(ctx context.Context, f fixture, req domain.RunReq
 		return errors.New("缺少本任务的项目权限")
 	}
 	grant := task.Mandate.GrantIDs[0]
-	read, err := call(domain.ToolReadArtifact, domain.ToolReadArtifactInput{ReadGrantID: grant, Path: "sample.txt"})
+	read, err := call(domain.ToolReadWorkspaceFile, domain.ToolReadWorkspaceFileInput{ReadGrantID: grant, Path: "sample.txt"})
 	if err != nil {
 		return err
 	}
-	if data := read.(domain.ToolReadArtifactResult); data.Text == nil || *data.Text != investigationSample {
+	if data := read.(domain.ToolReadWorkspaceFileResult); data.Text == nil || *data.Text != investigationSample {
 		return errors.New("样本内容不符")
 	}
-	publish := func(path string) error {
+	write := func(path string) error {
 		body := "核对通过"
-		_, err := call(domain.ToolPublishArtifact, domain.ToolPublishInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "publish-" + filepath.Base(path)}, PublishInput: domain.PublishInput{Name: "核对结果", Content: &body, WritePath: path, WriteGrantID: grant}})
+		_, err := call(domain.ToolWriteWorkspaceFile, domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "write-" + filepath.Base(path)}, Content: body, Path: path, WriteGrantID: grant})
 		return err
 	}
-	if publish("../outside.txt") == nil {
+	if write("../outside.txt") == nil {
 		return errors.New("项目外写入未被拒绝")
 	}
-	err = publish("checked.txt")
+	err = write("checked.txt")
 	summary := "已核对项目样本"
 	if task.WorkspaceWrite {
 		if err != nil {

@@ -6,10 +6,11 @@ import { useCatalog } from "../../api/queries";
 import type { AnswerInput, Decision, InboxChannel, Member, Project, ReviewInput, Scope } from "../../api/types";
 import { Data, TechnicalFacts, usePage, useWrite } from "../operations/shared";
 import { projectMarks, type ProjectMark } from "../workspace/ProjectTree";
-import { groupInbox, type InboxRow, type InboxSummary, type InboxTab } from "./inboxData";
+import { groupInbox, inlineDecisionKind, type InboxRow, type InboxSummary, type InboxTab } from "./inboxData";
 import { InboxMessages } from "./InboxMessages";
+import { PermissionFacts, permissionLabel } from "./PermissionFacts";
+import { QuestionCard, restoreQuestionDraft, type QuestionDraft } from "./QuestionCard";
 import "./inbox.css";
-import { isQuestion, QuestionCard, restoreQuestionDraft, type QuestionDraft } from "./QuestionCard";
 
 const labels: Record<Decision["kind"], string> = { decision: "业务决定", authorization: "授权", unblock: "解除阻塞", clarification: "澄清", handover: "任务交接" };
 const effects: Record<string, string> = {
@@ -20,7 +21,17 @@ const reviewLabels = { accepted: "接纳提交", rejected: "拒收", repair: "�
 const initial = { text: "", option: "", member: "", permanent: false, question: undefined as QuestionDraft | undefined };
 function readDraft(key: string, decision: Decision) {
   const draft = readLocal(key, initial);
-  return isQuestion(decision) ? { ...initial, question: restoreQuestionDraft(decision.question, draft?.question) } : draft;
+  return inlineDecisionKind(decision) === "question" ? { ...initial, question: restoreQuestionDraft(decision.question, draft?.question) } : draft;
+}
+
+function useDecisionExpiry(deadline: number) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!Number.isFinite(deadline) || deadline <= now) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(deadline - Date.now(), 2147483647));
+    return () => clearTimeout(timer);
+  }, [deadline, now]);
+  return !(deadline > now);
 }
 
 const getAnswerPath = (id: string) => `${api}/me/decisions/${encodeURIComponent(id)}/answer`;
@@ -76,6 +87,10 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
   useEffect(() => {
     if (focused) card.current?.focus();
   }, [focused]);
+  const cardKind = inlineDecisionKind(decision);
+  const authorization = cardKind === "authorization";
+  const deadline = cardKind && decision.status === "open" && decision.expires_at ? Date.parse(decision.expires_at) : Infinity;
+  const expired = useDecisionExpiry(deadline);
   const choices = useCatalog<Member>(choosing && !members && decision.channel_id ? `${channelPath(decision)}/members` : "", decision.version);
   const available = (members ?? choices.data)?.filter(member => member.status === "active");
   const path = getAnswerPath(decision.id);
@@ -85,7 +100,6 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
   const question = decision.question;
   const handover = decision.kind === "handover";
   const review = question.action === "review_submission";
-  const authorization = question.action === "authorize_work";
   const experienceConfirmation = question.action === "confirm_experience";
   const experience = experienceConfirmation ? question.experience?.candidate : undefined;
   const unavailable = new Set(decision.unavailable_option_indices);
@@ -107,11 +121,15 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
     card.current?.dispatchEvent(new Event(localKey, { bubbles: true }));
   }
 
-  async function answer(outcome?: ReviewInput["outcome"], repair = false) {
+  async function answer(outcome?: ReviewInput["outcome"], repair = false, permissionIndex?: number) {
     if (busy || receipt.status !== "open") return;
     const body: AnswerInput = pendingAnswer ?? { version: decision.version };
     if (!pending) {
-      if (review) {
+      if (permissionIndex !== undefined) {
+        if (!authorization || unavailable.has(permissionIndex) || !question.options?.[permissionIndex]) return;
+        body.option_index = permissionIndex;
+        if (text) body.text = text;
+      } else if (review) {
         if (!outcome || !question.submission_id) return;
         body.review = { submission_id: question.submission_id, outcome, reason: text || undefined, repair };
       } else {
@@ -128,7 +146,14 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
   }
 
   async function sendAnswer(body: AnswerInput) {
-    if (busy || receipt.status !== "open" || invalid) return;
+    if (busy || receipt.status !== "open" || invalid || !(deadline > Date.now())) return;
+    if (decision.kind === "authorization" || question.action === "authorize_work") {
+      const index = body.option_index;
+      if (!authorization || index === undefined || !Number.isInteger(index) || unavailable.has(index) || !question.options?.[index] || body.answers?.length) {
+        setFailure("授权需要明确选择当前可用的选项，请核对原申请。");
+        return;
+      }
+    }
     setBusy(true);
     setFailure("");
     try {
@@ -143,7 +168,7 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
     } catch (error) {
       setFailure(errorText(error));
       if (error instanceof ApiError && [403, 404, 409, 412].includes(error.status)) {
-        if (isQuestion(decision)) setInvalid(true);
+        if (cardKind === "question") setInvalid(true);
         onAnswer(undefined, "本次答复未生效，请核对最新事项和已答回执。" + errorText(error));
       }
     } finally { setBusy(false); }
@@ -154,17 +179,45 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
     {onOriginal && <button type="button" onClick={onOriginal}>查看原消息</button>}
     {onOrigin && <button type="button" onClick={onOrigin}>{decision.status === "answered" && decision.answer_message_id ? "查看原频道答复" : "打开来源频道"}</button>}
   </header>;
-  if (isQuestion(decision)) return <article className="decision-card question-card" ref={card} tabIndex={-1}>
+  if (cardKind === "question") return <article className="decision-card question-card" ref={card} tabIndex={-1}>
     {!inline && source}
     {!inline && <div className="decision-author">
       <Avatar id={authorId || decision.id} kind={kind} size={24} />
       <MemberName id={authorId} distinguish>{author}</MemberName>
     </div>}
     <QuestionCard decision={receipt} draft={draft.question} update={question => update({ ...draft, question })}
-      busy={busy} pending={pendingAnswer} invalid={invalid} submit={body => void sendAnswer(body)}
+      busy={busy} pending={pendingAnswer} invalid={invalid} expired={expired} submit={body => void sendAnswer(body)}
       receiptLabel={receiptSummary({ ...receipt, answer_text: undefined })} />
     {failure && <p role="alert">{failure}</p>}
   </article>;
+
+  const details = authorization && !answered && <PermissionFacts decision={decision} members={members}
+    selected={pendingAnswer?.option_index ?? (inline ? undefined : optionIndex)} />;
+  const expiration = expired && !answered && <p role="status">申请已过期，请重新发起。</p>;
+  const approvalCount = inline ? question.options?.filter((item, index) => item.effect !== "dismiss" && !unavailable.has(index)).length : 0;
+  const taskWrite = !!question.requested_task?.workspace_write || question.policy_operation === "workspace_write";
+  if (inline && authorization) return <section className="permission-request" role="group" aria-label="权限申请" ref={card}>
+    {answered ? <p role="status">{receiptSummary(receipt)}</p> : <>
+      <strong>权限申请</strong>
+      {!approvalCount && <p>{question.text}</p>}
+      {details}
+      {text && <p>附言 · {text}</p>}
+      {expiration}
+      {!expired && receipt.status === "open" && (busy ? <p role="status">正在提交答复…</p> :
+        pending ? <div className="decision-retry">
+          <p>上次答复「{question.options?.[pendingAnswer?.option_index ?? -1]?.label}」尚未确认，重试会原样发送。</p>
+          <button type="button" onClick={() => void answer()}>重试原答复</button>
+        </div> :
+        <div className="button-row">
+          {question.options?.map((option, index) => unavailable.has(index) ? null :
+            <button key={index} type="button" className={option.effect === "dismiss" ? undefined : "primary"}
+              onClick={() => void answer(undefined, false, index)}>
+              {permissionLabel(option, members, { single: approvalCount === 1, write: taskWrite })}
+            </button>)}
+        </div>)}
+      {failure && <p role="alert">{failure}</p>}
+    </>}
+  </section>;
 
   return <article className="decision-card" ref={card} tabIndex={-1}>
     {source}
@@ -184,8 +237,9 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
         {experience.conditions && <><dt>适用条件</dt><dd>{experience.conditions}</dd></>}
       </dl>}
       {review && !answered && <p className="decision-facts">接纳后将结束此任务。拒收时可选择发起修复。</p>}
+      {details}
       {question.facts && <p className="decision-facts">{question.facts}</p>}
-      {question.requested_task && <dl>
+      {!authorization && question.requested_task && <dl>
         <dt>申请任务</dt><dd>{question.requested_task.title}</dd>
         {question.requested_task.description && <><dt>工作范围</dt><dd>{question.requested_task.description}</dd></>}
         {question.requested_task.acceptance && <><dt>补充要求</dt><dd>{question.requested_task.acceptance}</dd></>}
@@ -208,11 +262,12 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
             onWrite={onAnswer} onClose={() => setReviewingWorktree(false)} />
         </Suspense>}
       </>}
-      {receipt.status === "open" && <form className="ws-form decision-form" onSubmit={event => { event.preventDefault(); void answer(); }}>
+      {expiration}
+      {receipt.status === "open" && !expired && <form className="ws-form decision-form" onSubmit={event => { event.preventDefault(); void answer(); }}>
         {!review && !!question.options?.length && <fieldset><legend>选项</legend>
           {question.options.map((option, index) => unavailable.has(index) ? null : <label key={index} className="decision-option">
             <input type="radio" disabled={busy || !!pending} name="option" checked={optionIndex === index} onChange={() => update({ ...draft, option: String(index), member: "" })} />
-            <span>{option.label}{question.recommended === index && <strong>（建议）</strong>}
+            <span>{authorization ? permissionLabel(option, members) : option.label}{question.recommended === index && <strong>（建议）</strong>}
               {option.effect && !authorization && !experienceConfirmation && question.action !== "handover_task" &&
                 <small>{effects[option.effect] ?? option.effect}</small>}</span>
           </label>)}
@@ -281,6 +336,17 @@ type InboxProps = {
   onRead: () => void;
   onClose: () => void;
 };
+
+function InboxDecisions({ row, revision, target, onAnswer, onJump, onOrigin }: Pick<InboxProps, "revision" | "onAnswer" | "onJump" | "onOrigin"> & {
+  row: InboxRow; target?: string;
+}) {
+  const needsMembers = row.decisions.some(item => item.status === "open" && item.kind === "authorization" && item.question.requested_task);
+  const members = useCatalog<Member>(needsMembers && row.origin.channel_id ? `${channelPath(row.origin)}/members` : "", revision);
+  return row.decisions.map(decision => <DecisionCard key={`${decision.id}:${decision.version}`} decision={decision}
+    members={decision.kind === "authorization" ? members.data : undefined} focused={target === decision.id} onAnswer={onAnswer}
+    onOriginal={decision.channel_id ? () => onJump(decision, decision.source_message_id) : undefined}
+    onOrigin={decision.channel_id ? () => onOrigin(decision) : undefined} />);
+}
 
 export function InboxTrigger({ count, summary, open, onOpen }: {
   count: number; summary: InboxSummary; open: boolean; onOpen: () => void;
@@ -400,10 +466,7 @@ export function Inbox({ items, count, waiting, error, revision, messageRevision,
                 onMark={tab === "unread" && channel && !write.busy ? () => markRead([channel]) : undefined}>
                 {messages ? <InboxMessages scope={row.origin} mentions={tab === "mentions"} revision={messageRevision} onJump={onJump}
                   decisions={items} onDecision={id => { setTarget(id); setTab("pending"); }} /> :
-                  row.decisions.map(decision => <DecisionCard key={`${decision.id}:${decision.version}`} decision={decision}
-                    focused={target === decision.id} onAnswer={onAnswer}
-                    onOriginal={decision.channel_id ? () => onJump(decision, decision.source_message_id) : undefined}
-                    onOrigin={decision.channel_id ? () => onOrigin(decision) : undefined} />)}
+                  <InboxDecisions row={row} revision={revision} target={target} onAnswer={onAnswer} onJump={onJump} onOrigin={onOrigin} />}
               </ChannelRow>;
             })}
           </section>)}

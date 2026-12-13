@@ -261,16 +261,16 @@ func TestOrdinaryChatDistinguishesWriteDirectiveFromIncident(t *testing.T) {
 				identity, err = f.s.AuthenticateMember(f.ctx, req.MCPToken)
 				return err == nil && identity.TaskID == work.ID
 			})
-			read, err := policyMCP[domain.ToolReadArtifactResult](t, api, req.MCPToken, domain.ToolReadArtifact,
-				domain.ToolReadArtifactInput{ReadGrantID: grant.ID, Path: path})
+			read, err := policyMCP[domain.ToolReadWorkspaceFileResult](t, api, req.MCPToken, domain.ToolReadWorkspaceFile,
+				domain.ToolReadWorkspaceFileInput{ReadGrantID: grant.ID, Path: path})
 			if err != nil || read.Text == nil || *read.Text != original {
 				t.Fatalf("workspace read did not return the fixture contents: %v", err)
 			}
 			updated := "默认配置"
-			publication, writeErr := policyMCP[domain.ArtifactVersion](t, api, req.MCPToken, domain.ToolPublishArtifact,
-				domain.ToolPublishInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "fixture-write"},
-					PublishInput: domain.PublishInput{Name: path, Content: &updated, WriteGrantID: grant.ID, WritePath: path,
-						ExpectedHash: key(original).PayloadSHA256}})
+			write, writeErr := policyMCP[domain.ToolWriteWorkspaceFileResult](t, api, req.MCPToken, domain.ToolWriteWorkspaceFile,
+				domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "fixture-write"},
+					Content: updated, WriteGrantID: grant.ID, Path: path,
+					ExpectedHash: key(original).PayloadSHA256})
 			close(finish)
 			waitProviderRun(t, f, worker.ID, domain.RunSucceeded)
 			run := libraryResponse[domain.AgentRun](t, libraryRequest(t, api, http.MethodGet, "/api/v1/me/agent-runs/"+string(identity.TurnID), "", "", nil), http.StatusOK)
@@ -278,10 +278,10 @@ func TestOrdinaryChatDistinguishesWriteDirectiveFromIncident(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Logf("publish_artifact error=%v, workspace operations=%d, file=%q", writeErr, len(run.Operations), disk)
+			t.Logf("write_workspace_file error=%v, workspace operations=%d, file=%q", writeErr, len(run.Operations), disk)
 			if tc.write {
 				if writeErr != nil || len(run.Operations) != 1 || run.Operations[0].Outcome != domain.OperationDone ||
-					publication.SourceOperationID != run.Operations[0].ID || string(disk) != updated {
+					write.OperationID != run.Operations[0].ID || string(disk) != updated {
 					t.Fatal("explicit write directive did not complete an authorized write")
 				}
 			} else if !errors.Is(writeErr, domain.Forbidden) || len(run.Operations) != 0 || string(disk) != original {
@@ -365,17 +365,17 @@ func TestReadOnlyCollabAdmitsAndEnforcesReadOnlyAttempt(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			value, err := f.s.CallMemberTool(ctx, id, domain.MemberCall{Name: domain.ToolReadArtifact,
-				Input: domain.ToolReadArtifactInput{ReadGrantID: grant.ID, Path: "sample.txt"}})
-			read, ok := value.(domain.ToolReadArtifactResult)
+			value, err := f.s.CallMemberTool(ctx, id, domain.MemberCall{Name: domain.ToolReadWorkspaceFile,
+				Input: domain.ToolReadWorkspaceFileInput{ReadGrantID: grant.ID, Path: "sample.txt"}})
+			read, ok := value.(domain.ToolReadWorkspaceFileResult)
 			if err != nil || !ok || read.Text == nil || *read.Text != "调查样本" {
 				return errors.New("approved investigation could not read its sample")
 			}
 			content := "越权写入"
 			m := key("investigation write")
-			_, err = f.s.CallMemberTool(ctx, id, domain.MemberCall{Name: domain.ToolPublishArtifact, PayloadSHA256: m.PayloadSHA256,
-				Input: domain.ToolPublishInput{ToolWrite: domain.ToolWrite{IdempotencyKey: m.Key},
-					PublishInput: domain.PublishInput{Name: "调查", Content: &content, WriteGrantID: grant.ID, WritePath: "sample.txt"}}})
+			_, err = f.s.CallMemberTool(ctx, id, domain.MemberCall{Name: domain.ToolWriteWorkspaceFile, PayloadSHA256: m.PayloadSHA256,
+				Input: domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: m.Key},
+					Content: content, WriteGrantID: grant.ID, Path: "sample.txt"}})
 			if !errors.Is(err, domain.Forbidden) {
 				return errors.New("investigation gained write access")
 			}
@@ -494,6 +494,21 @@ func policyRequest(t *testing.T, f fixture, method, path, body string) *httptest
 	w := httptest.NewRecorder()
 	server.Handler.ServeHTTP(w, r)
 	return w
+}
+
+func TestPolicyCannotScheduleAutomaticVerification(t *testing.T) {
+	f := newFixture(t)
+	member := f.member(t, "协作成员", domain.Permanent)
+	body := `{"tier":"read_only_collab","enabled":true,"allow_preparation":true}`
+	policy := response[domain.Policy](t, policyRequest(t, f, http.MethodPut, "/policy", body), http.StatusOK)
+	withVerifier := strings.TrimSuffix(body, "}") + `,"auto_verifier_member_id":"` + string(member.ID) + `"}`
+	if w := policyRequest(t, f, http.MethodPut, "/policy", withVerifier); w.Code != http.StatusBadRequest {
+		t.Fatalf("policy with automatic verification returned HTTP %d", w.Code)
+	}
+	current := response[domain.Policy](t, policyRequest(t, f, http.MethodGet, "/policy", ""), http.StatusOK)
+	if current.ID != policy.ID || current.Revision != policy.Revision || !current.AllowPreparation {
+		t.Fatal("rejected automatic verification changed the active policy")
+	}
 }
 
 func TestPolicyPreviewRESTIsScopedAndReadOnly(t *testing.T) {

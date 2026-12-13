@@ -373,10 +373,10 @@ func TestRoutedHandoverTransfersOnlyMatchingDirectoryGrant(t *testing.T) {
 			}
 			run := startOfflineTask(t, f, start.Task.ID)
 			replacement := "must stay outside the handover"
-			_, err = policyMCP[domain.ArtifactVersion](t, libraryAPI(t, f), run.request.MCPToken, domain.ToolPublishArtifact,
-				domain.ToolPublishInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "unrelated-handover"},
-					PublishInput: domain.PublishInput{Name: name, Content: &replacement, WriteGrantID: unrelated.ID, WritePath: name,
-						ExpectedHash: key(original).PayloadSHA256}})
+			_, err = policyMCP[domain.ToolWriteWorkspaceFileResult](t, libraryAPI(t, f), run.request.MCPToken, domain.ToolWriteWorkspaceFile,
+				domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "unrelated-handover"},
+					Content: replacement, WriteGrantID: unrelated.ID, Path: name,
+					ExpectedHash: key(original).PayloadSHA256})
 			content, readErr := os.ReadFile(path)
 			if !errors.Is(err, domain.Forbidden) || readErr != nil || string(content) != original {
 				t.Fatalf("unrelated directory changed during handover: write=%v, read=%v, content=%q", err, readErr, content)
@@ -406,16 +406,16 @@ func TestRoutedReadRequestUsesOnlyReadAuthority(t *testing.T) {
 		t.Fatalf("read investigation did not receive scoped read authority: %+v", sent)
 	}
 	run := startOfflineTask(t, f, sent.Task.ID)
-	read, err := policyMCP[domain.ToolReadArtifactResult](t, api, run.request.MCPToken, domain.ToolReadArtifact,
-		domain.ToolReadArtifactInput{ReadGrantID: grant.ID, Path: name})
+	read, err := policyMCP[domain.ToolReadWorkspaceFileResult](t, api, run.request.MCPToken, domain.ToolReadWorkspaceFile,
+		domain.ToolReadWorkspaceFileInput{ReadGrantID: grant.ID, Path: name})
 	if err != nil || read.Text == nil || *read.Text != original {
 		t.Fatalf("exact authorized root read failed: %v, %v", read.Text, err)
 	}
 	replacement := "advance beyond read-only"
-	_, err = policyMCP[domain.ArtifactVersion](t, api, run.request.MCPToken, domain.ToolPublishArtifact,
-		domain.ToolPublishInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "readonly-route"},
-			PublishInput: domain.PublishInput{Name: name, Content: &replacement, WriteGrantID: grant.ID, WritePath: name,
-				ExpectedHash: key(original).PayloadSHA256}})
+	_, err = policyMCP[domain.ToolWriteWorkspaceFileResult](t, api, run.request.MCPToken, domain.ToolWriteWorkspaceFile,
+		domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "readonly-route"},
+			Content: replacement, WriteGrantID: grant.ID, Path: name,
+			ExpectedHash: key(original).PayloadSHA256})
 	got, readErr := os.ReadFile(path)
 	if !errors.Is(err, domain.Forbidden) || readErr != nil || string(got) != original {
 		t.Fatalf("read-only proposal acquired a write: %v, %v, %q", err, readErr, got)

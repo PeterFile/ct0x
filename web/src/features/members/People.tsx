@@ -2,12 +2,11 @@ import { Fragment, useId, useRef, useState } from "react";
 import { PiModelSelect, piModelRef } from "../PiModelSelect";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
-import { liveStatusLabel } from "../chat/LiveActivity";
+import { useMemberActivity } from "./MemberActivity";
 import { PeoplePicker } from "../operations/PeoplePicker";
 import { AvatarEditor } from "./AvatarEditor";
 import { MemberAvatar, MemberMenu } from "./MemberAvatar";
 import { api, errorText, request } from "../../api/client";
-import type { LiveRunActivity } from "../../api/liveActivity";
 import type { AgentProfile, Member, MemberInput, MemberToolName, ProfileInput, ProviderStatus } from "../../api/types";
 import "./people.css";
 
@@ -17,6 +16,8 @@ const tools: ReadonlyArray<[MemberToolName, string]> = [
   ["publish_run_explanation", "公布运行说明"], ["create_task", "建立任务"], ["propose_task_decision", "提出待决事项"],
   ["confirm_work_input", "确认收到任务输入"], ["read_task_progress", "查看任务进展"],
   ["delegate_work", "协作委派"], ["handback_work", "回交工作"], ["submit_result", "提交成果"],
+  ["list_workspace_directory", "查看工作区目录"], ["read_workspace_file", "读取工作区文件"], ["write_workspace_file", "写入工作区文件"],
+  ["edit_workspace_file", "编辑工作区文件"], ["rename_workspace_file", "重命名工作区文件"], ["delete_workspace_file", "删除工作区文件"],
   ["publish_artifact", "发布成果"], ["read_artifact", "读取成果"], ["search_skills", "搜索技能"], ["load_skill", "加载技能"],
   ["search_project_experiences", "搜索项目经验"], ["record_project_experience", "登记项目经验"], ["create_skill_draft", "生成项目技能草稿"],
 ];
@@ -68,10 +69,10 @@ function peopleInput(data: FormData) {
   };
 }
 
-export function Members({ path, members, profiles, providers, error, onMention, onMutation, activity, onInviteDone }: {
+export function Members({ path, members, profiles, providers, error, onMention, onMutation, onInviteDone }: {
   path: string; members: Member[]; profiles: AgentProfile[]; providers: ProviderStatus[]; error?: string;
   onMention: (id: string) => void; onMutation: () => void;
-  activity?: ReadonlyMap<string, LiveRunActivity>; onInviteDone?: () => void;
+  onInviteDone?: () => void;
 }) {
   const [editor, setEditor] = useState<Member | "create" | null>(onInviteDone ? "create" : null);
   const directory = useRef<HTMLDivElement>(null);
@@ -125,10 +126,7 @@ export function Members({ path, members, profiles, providers, error, onMention, 
   const active = members.filter(member => member.status === "active");
   const former = members.filter(member => member.status === "left");
 
-  const progress = new Map<string, string>();
-  for (const run of activity?.values() ?? []) {
-    if (!run.closed && run.state) progress.set(run.member_id, liveStatusLabel(run, true));
-  }
+  const { actions, fallback } = useMemberActivity();
 
   return <div className="member-directory" ref={directory}>
     {!editor && <button className="member-add" autoFocus={restore === "create"} disabled={busy} onClick={() => open("create")}>
@@ -168,11 +166,11 @@ export function Members({ path, members, profiles, providers, error, onMention, 
         {member.status === "active" ? `已加入 · ${active.length}` : `已退出 · ${former.length}`}
       </h3>}
       <article className="member-row" data-status={member.status}>
-        <MemberAvatar member={member} onRecipient={() => onMention(member.id)} />
+        <MemberAvatar member={member} activity={member.status === "active" ? actions.get(member.id) ?? fallback : undefined} onRecipient={() => onMention(member.id)} />
         <div className="member-identity">
           <MemberName id={member.id}>{member.name || "未命名成员"}</MemberName>
           <p>{member.status === "left" ? "已退出" : member.lifecycle === "temporary" ? "临时成员" : "固定成员"}</p>
-          {member.status === "active" && progress.has(member.id) && <small>{progress.get(member.id)}</small>}
+          {member.status === "active" && actions.has(member.id) && <small>{actions.get(member.id)?.label}</small>}
           {member.role && <span>{member.role}</span>}
         </div>
         {member.status === "active" && <MemberMenu member={member} busy={busy}

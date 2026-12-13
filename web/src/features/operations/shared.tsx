@@ -20,13 +20,13 @@ export interface PanelContext {
   members: Member[];
   loadingMembers?: boolean;
   focusedTask?: string;
+  taskDecisions?: Decision[];
   taskDrafts?: TaskDrafts;
   messageRevision?: number;
   onOpenArtifacts?: () => void;
   onDiscussTask?: (task: Pick<Task, "id" | "title">) => void;
   focusedDecision?: string;
   previewDecision?: Decision;
-  taskQuestions?: Decision[];
   onDecisionChange?: () => void;
   revision: number;
   request: ApiRequest;

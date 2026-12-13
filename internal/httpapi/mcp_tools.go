@@ -93,7 +93,7 @@ func schemaFor(t reflect.Type) toolSchema {
 				}
 			}
 			fields[name] = child
-			if options != "omitempty" && t != reflect.TypeFor[domain.ToolReadArtifactInput]() {
+			if options != "omitempty" {
 				schema.Required = append(schema.Required, name)
 			}
 		}
@@ -184,11 +184,13 @@ var memberTools = [domain.MemberToolCount]toolDefinition{
 	makeTool[domain.ToolDelegateInput](domain.ToolDelegateWork, "委派工作。directory_read 可将获准目录中的相对目录以只读方式下放；directory_write 可在不超出自身写权限前提下将相对子目录写权限下放给受托成员（等待当前写执行结算后唤醒）。"),
 	makeTool[domain.ToolHandbackInput](domain.ToolHandbackWork, "交回工作"),
 	memberSubmitTool(),
-	makeTool[domain.ToolPublishInput](domain.ToolPublishArtifact, "发布额外成果版本。来源只选工作树相对 path 或直接提供的 content 之一。工作树原生修改可直接通过 submit_result 提交。"),
-	makeTool[domain.ToolEditWorkspaceFileInput](domain.ToolEditWorkspaceFile, "修改获准工作区中的普通文件。传入 read_artifact 返回的 revision 或整文件 expected_hash，以 base64 提供替换字节，offset 和 delete_bytes 按字节计算。不传版本时仅新建不存在的文件，缺失的父目录与文件一起创建。"),
-	makeTool[domain.ToolDeleteWorkspaceFileInput](domain.ToolDeleteWorkspaceFile, "删除同一获准工作区中的普通文件。传入 read_artifact 返回的 revision。"),
-	makeTool[domain.ToolRenameWorkspaceFileInput](domain.ToolRenameWorkspaceFile, "在同一获准工作区内移动或重命名普通文件。传入 read_artifact 返回的 revision。目标父目录须存在，目标文件不得已存在。"),
-	makeTool[domain.ToolReadArtifactInput](domain.ToolReadArtifact, "读取获准的成果版本，或用 read_grant_id 和相对 path 读取获准的工作区文件。用 length 指定分块字节数。续读须传回 next_offset 作为 offset，并沿用 revision。按 chunk_encoding 处理 text 或 base64。需要统一取得 Base64 时填写 encoding=base64。"),
+	makeTool[domain.ToolPublishInput](domain.ToolPublishArtifact, "用 content 发布额外成果版本。工作树原生修改可直接通过 submit_result 提交。"),
+	makeTool[domain.ToolWriteWorkspaceFileInput](domain.ToolWriteWorkspaceFile, "用 write_grant_id 和相对 path 写入整个文本文件。覆盖时需传入 read_workspace_file 返回的 revision 或整文件 expected_hash，否则只允许新建文件。"),
+	makeTool[domain.ToolEditWorkspaceFileInput](domain.ToolEditWorkspaceFile, "修改获准工作区中的普通文件。传入 read_workspace_file 返回的 revision 或整文件 expected_hash，以 base64 提供替换字节，offset 和 delete_bytes 按字节计算。不传版本时仅新建不存在的文件，缺失的父目录与文件一起创建。"),
+	makeTool[domain.ToolDeleteWorkspaceFileInput](domain.ToolDeleteWorkspaceFile, "删除同一获准工作区中的普通文件。传入 read_workspace_file 返回的 revision。"),
+	makeTool[domain.ToolRenameWorkspaceFileInput](domain.ToolRenameWorkspaceFile, "在同一获准工作区内移动或重命名普通文件。传入 read_workspace_file 返回的 revision。目标父目录须存在，目标文件不得已存在。"),
+	makeTool[domain.ToolReadArtifactInput](domain.ToolReadArtifact, "按 artifact_id 和 version_id 读取获准的成果版本。跨频道读取时需提供对应的 read_grant_id。"),
+	makeTool[domain.ToolReadWorkspaceFileInput](domain.ToolReadWorkspaceFile, "用 read_grant_id 和相对 path 读取获准的工作区文件。用 length 指定分块字节数。续读须传回 next_offset 作为 offset，并沿用 revision。按 chunk_encoding 处理 text 或 base64。需要统一取得 Base64 时填写 encoding=base64。"),
 	makeTool[domain.ToolListWorkspaceDirectoryInput](domain.ToolListWorkspaceDirectory, "按 read_grant_id 列出获准目录的直接子项。path 默认为根目录。续页须传回 next_after 作为 after，并沿用 revision。"),
 	makeTool[domain.ToolSearchSkillsInput](domain.ToolSearchSkills, "检索可用技能"),
 	makeTool[domain.ToolLoadSkillInput](domain.ToolLoadSkill, "加载指定技能或资源"),

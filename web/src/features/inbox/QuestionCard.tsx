@@ -1,20 +1,17 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef } from "react";
 import type { AnswerInput, Decision, DecisionQuestion, QuestionAnswer, Scope } from "../../api/types";
 import { api, query, type ApiRequest } from "../../api/client";
 import { useCatalog } from "../../api/queries";
 import { Icon } from "../../Icon";
+import { inlineDecisionKind } from "./inboxData";
 import "./question-card.css";
-
-export function isQuestion(decision: Decision) {
-  return decision.kind === "decision" && (!!decision.question.items?.length || decision.question.action === "native_reply");
-}
 
 export function useQuestionReceipts(scope: Scope | undefined, revision: number, request?: ApiRequest) {
   const path = scope?.channel_id && query(api + "/me/pending-decisions", {
     project_id: scope.project_id, channel_id: scope.channel_id, status: "answered",
   });
   const receipts = useCatalog<Decision>(path || "", revision, request);
-  return useMemo(() => receipts.data?.filter(item => item.status === "answered" && isQuestion(item) &&
+  return useMemo(() => receipts.data?.filter(item => item.status === "answered" && inlineDecisionKind(item) === "question" &&
     item.project_id === scope?.project_id && item.channel_id === scope?.channel_id),
   [receipts.data, scope?.project_id, scope?.channel_id]);
 }
@@ -55,9 +52,10 @@ type Props = {
   pending?: AnswerInput;
   receiptLabel: string;
   invalid: boolean;
+  expired: boolean;
 };
 
-export function QuestionCard({ decision, draft = restoreQuestionDraft(decision.question), update, submit, busy, pending, receiptLabel, invalid }: Props) {
+export function QuestionCard({ decision, draft = restoreQuestionDraft(decision.question), update, submit, busy, pending, receiptLabel, invalid, expired }: Props) {
   const { question, version } = decision;
   const items = question.items ?? [];
   const direct = draft.direct || !items.length;
@@ -65,15 +63,8 @@ export function QuestionCard({ decision, draft = restoreQuestionDraft(decision.q
   const answer = draft.answers[draft.index];
   const ids = answer?.option_ids ?? [];
   const multiple = item?.kind === "multiple";
-  const deadline = decision.expires_at ? Date.parse(decision.expires_at) : Infinity;
-  const [now, setNow] = useState(Date.now);
   const details = useId();
   const title = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    if (!Number.isFinite(deadline) || deadline <= now || decision.status !== "open") return;
-    const timer = setTimeout(() => setNow(Date.now()), Math.min(deadline - Date.now(), 2147483647));
-    return () => clearTimeout(timer);
-  }, [deadline, now, decision.status]);
 
   function setAnswer(fields: Partial<QuestionAnswer>) {
     const answers = [...draft.answers];
@@ -95,8 +86,8 @@ export function QuestionCard({ decision, draft = restoreQuestionDraft(decision.q
     <summary><Icon name="check" size={16} /><span>{receiptLabel}</span><strong>{question.text}</strong><Icon name="down" size={16} /></summary>
     <p>{decision.answer_text}</p>
   </details>;
-  if (decision.status !== "open" || invalid || !(deadline > now)) {
-    return <p className="muted">{!(deadline > now) ? "问题已过期" : "问题已失效"} · {question.text}</p>;
+  if (decision.status !== "open" || invalid || expired) {
+    return <p className="muted">{expired ? "问题已过期" : "问题已失效"} · {question.text}</p>;
   }
   const answers = draft.answers.map(({ question_id, option_ids, text }) => ({
     question_id, ...(option_ids?.length && { option_ids }), ...(text?.trim() && { text: text.trim() }),
@@ -105,7 +96,7 @@ export function QuestionCard({ decision, draft = restoreQuestionDraft(decision.q
   const last = draft.index === items.length - 1;
   const disabled = direct ? !draft.text.trim() : !complete[draft.index];
   function send() {
-    if (busy || !(deadline > Date.now())) return;
+    if (busy) return;
     if (pending) return submit(pending);
     if (disabled) return;
     if (direct) return submit({ version, text: draft.text.trim() });

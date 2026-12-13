@@ -637,8 +637,39 @@ describe("原生工作台", () => {
     expect(identity(await screen.findByRole("button", { name: /林间.*跳转/ }))).toEqual(lin);
   });
 
+  it("成员头像优先提示本频道的待答问题，历史发言始终静止", async () => {
+    const { items } = setup();
+    render(<App />);
+    await openChannel();
+    fireEvent.click(screen.getByRole("button", { name: "成员" }));
+    const pane = within(screen.getByRole("complementary", { name: "频道详情" }));
+    const button = () => pane.getByRole("button", { name: "成员头像 林青 · 前端" });
+    const history = within(screen.getByRole("region", { name: "消息时间线" })).getByRole("button", { name: "成员头像 林青 · 前端" });
+    const portrait = history.innerHTML;
+    const source = FakeSource.instances.at(-1)!;
+    act(() => {
+      source.onopen?.();
+      source.send("activity", "", { ...scope, turn_id: "reply", sequence: 1, replace: true,
+        member_id: author.id, state: "running", phase: "responding" });
+      source.send("activity", "", { ...scope, turn_id: "parallel", sequence: 1, replace: true,
+        member_id: author.id, state: "running", phase: "working", attempt_id: "parallel-task" });
+    });
+    await waitFor(() => expect(button()).toHaveAccessibleDescription("等你回答 · 是否纳入周末样本？"));
+    expect(history.innerHTML).toBe(portrait);
+    expect(history.querySelector("[data-mood]")).toBeNull();
+    items[0].status = "answered";
+    act(() => source.send("decision", "answered", scope));
+    await waitFor(() => expect(button()).toHaveAccessibleDescription("正在回复"));
+    act(() => source.send("activity", "", { ...scope, turn_id: "reply", member_id: author.id,
+      state: "succeeded", sequence: 2, closed: true }));
+    expect(button()).toHaveAccessibleDescription("正在执行");
+    act(() => source.onerror?.());
+    expect(button()).toHaveAccessibleDescription("连接中断，当前动作未知");
+  });
+
   it("加人入口直接打开表单，名单仅在当前连接有运行证据时显示执行", async () => {
-    const { writes } = setup();
+    const { writes, items } = setup();
+    items.length = 0;
     render(<App />);
     await openChannel();
     fireEvent.click(screen.getByRole("button", { name: "添加频道成员" }));
@@ -1335,4 +1366,73 @@ it("无待确认写入时只保留设置中的核对入口，工作区仅一个�
   fireEvent.click(screen.getByRole("button", { name: "任务" }));
   fireEvent.click(await screen.findByRole("button", { name: "查看频道成果" }));
   expect(screen.getByRole("region", { name: "成果" })).toBeVisible();
+});
+
+it("聊天权限卡与任务和收件箱共用范围，拒绝只处理当前事项", async () => {
+  const { items, writes } = setup();
+  const item: Decision = {
+    ...decision("p1", "permission"), kind: "authorization", task_revision: 1,
+    question: {
+      text: "允许修改项目吗？", action: "authorize_work", policy_operation: "workspace_write",
+      requested_task: { title: "修复导出", workspace_write: true, assignee_member_id: author.id },
+      options: [
+        { label: "旧目录", effect: "authorize", member_id: duplicate.id },
+        { label: "确认写入", effect: "authorize_project", member_id: author.id },
+        { label: "继续讨论", effect: "dismiss" },
+      ],
+    },
+    unavailable_option_indices: [0],
+  };
+  items.splice(0, items.length, item, { ...item, id: "different-project", project_id: "p2", question: { ...item.question, text: "另一个项目" } });
+  render(<App />);
+  const input = await openChannel();
+  const chat = within(screen.getByRole("region", { name: "消息时间线" }));
+  const permit = within(await chat.findByRole("group", { name: "权限申请" }));
+  expect(permit.getByText("林青 · 前端")).toBeVisible();
+  expect(permit.getByText("支付 · p1")).toHaveAttribute("title", "p1");
+  expect(permit.getByText("当前项目 · 修改并测试")).toBeVisible();
+  expect(permit.getByText("仅本任务，可随时撤销")).toBeVisible();
+  expect(permit.queryByText("旧目录")).toBeNull();
+  fireEvent.change(input, { target: { value: "保留这条消息" } });
+  fireEvent.click(screen.getByRole("button", { name: "任务" }));
+  fireEvent.click(await screen.findByRole("button", { name: /修复旧版 CSV 导出列顺序 · / }));
+  const task = within(await screen.findByRole("region", { name: "任务详情" }));
+  expect(await task.findByText("当前项目 · 修改并测试")).toBeVisible();
+  expect(task.queryByText("另一个项目")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "收件箱" }));
+  const inbox = within(screen.getByRole("dialog", { name: "收件箱" }));
+  expect((await inbox.findAllByText("仅本任务，可随时撤销")).length).toBeGreaterThan(0);
+  await closeInbox();
+  expect(writes).toHaveLength(0);
+  fireEvent.click(permit.getByRole("button", { name: "拒绝并继续讨论" }));
+  await waitFor(() => expect(task.queryByText("允许修改项目吗？")).toBeNull());
+  expect(writes).toEqual([expect.objectContaining({ path: base + "/me/decisions/permission/answer", body: { version: 4, option_index: 2 } })]);
+  expect(chat.queryByRole("group", { name: "权限申请" })).toBeNull();
+  expect(items[1].status).toBe("open");
+  expect(input).toHaveValue("保留这条消息");
+});
+
+it("同名成员的授权选项显示角色并保留撤销前的原索引", async () => {
+  const item: Decision = {
+    ...decision("p1", "member-permission"), kind: "authorization",
+    question: {
+      text: "允许调查？", action: "authorize_work", policy_operation: "read_only_investigation",
+      requested_task: { title: "核对告警" },
+      options: [
+        { label: "旧目录", effect: "authorize", member_id: author.id },
+        { label: "授权本次只读调查 · 林青 · /workspace/reports", effect: "authorize", member_id: author.id },
+        { label: "授权本次只读调查 · 林青 · /workspace/reports", effect: "authorize", member_id: duplicate.id },
+      ],
+    },
+    unavailable_option_indices: [0],
+  };
+  const send = vi.fn().mockResolvedValue({ ...item, status: "answered", answer_option_index: 2 });
+  render(<DecisionCard decision={item} inline members={[author, duplicate]} onAnswer={vi.fn()} request={send} />);
+  expect(screen.queryByText("旧目录")).toBeNull();
+  expect(screen.getByRole("button", { name: /林青 · \/workspace\/reports · 前端/ })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /林青 · \/workspace\/reports · 后端/ }));
+  expect(await screen.findByText("答复已保存 · 授权本次只读调查 · 林青 · /workspace/reports")).toBeVisible();
+  expect(send).toHaveBeenCalledWith(base + "/me/decisions/member-permission/answer", expect.objectContaining({
+    method: "POST", body: { version: 4, option_index: 2 },
+  }));
 });

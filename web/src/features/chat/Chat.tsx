@@ -7,7 +7,8 @@ import type { Decision, Member, Message, MessageInput, MessageResult, Policy, Re
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { DecisionCard } from "../inbox/Inbox";
-import { isQuestion, useQuestionReceipts } from "../inbox/QuestionCard";
+import { inlineDecisionKind } from "../inbox/inboxData";
+import { useQuestionReceipts } from "../inbox/QuestionCard";
 import { MemberAvatar } from "../members/MemberAvatar";
 import { useFeed, useTimeline } from "./history";
 import { Receipt, useSubmissionReceipts } from "./SubmissionReceipts";
@@ -308,9 +309,11 @@ export function Chat({ channelName, administratorId, path, members, messageRevis
             const failedTools = replies.attached.get(message.id);
             const sender = message.source_kind === "member" ? memberById.get(message.sender_id) : undefined;
             const decision = questionReceipts.get(message.id) ?? decisionsByMessage?.get(message.id);
-            const interactive = !readOnly && decision && isQuestion(decision) && onAnswer;
+            const cardKind = decision && inlineDecisionKind(decision);
+            const card = !readOnly && decision && cardKind && onAnswer && <DecisionCard inline key={`${decision.id}:${decision.version}`}
+              decision={decision} members={members} onAnswer={onAnswer} />;
+            const questionCard = cardKind === "question" && card;
             const receipt = receipts.byMessage?.get(message.id);
-            const authorization = decision?.kind === "authorization" && decision.question.action === "authorize_work";
             const timestamp = <time dateTime={message.created_at} title={stamp}>{time}</time>;
             return <Fragment key={message.id}>
               {divider && <div className="message-date" role="separator" aria-label={divider}>{divider}</div>}
@@ -327,9 +330,7 @@ export function Chat({ channelName, administratorId, path, members, messageRevis
                     {message.source_kind === "member" && <span className="app-badge">{sender && sender.id === administratorId ? "管理员" : "应用"}</span>}
                     {timestamp}
                   </header>}
-                  {interactive ? <DecisionCard inline key={`${decision.id}:${decision.version}`}
-                    decision={decision} members={members} onAnswer={onAnswer} /> :
-                    <MessageContent content={message.content} path={path} onPreview={setPreview} recipients={message.recipient_member_ids} names={names} />}
+                  {questionCard || <MessageContent content={message.content} path={path} onPreview={setPreview} recipients={message.recipient_member_ids} names={names} />}
                   {failedTools && <Tools tools={failedTools} />}
                   {receipt && receipt.task_id === message.task_id && <Receipt receipt={receipt} message={message} visible={receipts.visible} />}
                   {receipts.failedAt === message.id && <div className="submission-receipt" role="alert">
@@ -342,8 +343,9 @@ export function Chat({ channelName, administratorId, path, members, messageRevis
                   {(message.route?.status !== "clarification" || !decisionsByMessage || decision) &&
                     <MessageRouting message={message} members={activeMembers} memberNames={names} path={messagesPath} readOnly={readOnly}
                       onRerouted={result => { add([result.message]); onSent(result); }} />}
-                  {!readOnly && decision && !interactive && <button type="button" className="message-decision" onClick={() => onDecision(decision)}>
-                    <Icon name="decisions" size={16} />{authorization ? "查看授权预览" : "查看待决事项"}
+                  {cardKind === "authorization" && card}
+                  {!readOnly && decision && !questionCard && <button type="button" className="message-decision" onClick={() => onDecision(decision)}>
+                    <Icon name="decisions" size={16} />{cardKind === "authorization" ? "查看授权预览" : "查看待决事项"}
                   </button>}
                 </div>
                 <MessageActions content={message.content} onReply={readOnly ? undefined : () => {
