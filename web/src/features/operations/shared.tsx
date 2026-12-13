@@ -20,6 +20,7 @@ export interface PanelContext {
   members: Member[];
   loadingMembers?: boolean;
   focusedTask?: string;
+  taskAuthorizations?: Decision[];
   taskDrafts?: TaskDrafts;
   messageRevision?: number;
   onOpenArtifacts?: () => void;
