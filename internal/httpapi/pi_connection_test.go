@@ -634,6 +634,13 @@ func testRESTPiManualConnection(t *testing.T, useRegistry bool) {
 		restored.ConnectivityEvidence == nil || *restored.ConnectivityEvidence != *status.ConnectivityEvidence {
 		t.Fatalf("reload lost model selection or connectivity evidence: %+v", restored)
 	}
+	var report domain.UsageReport
+	call(http.MethodGet, "/api/v1/me/usage?session_id="+string(run.SessionID), "", "", 200, &report)
+	if len(report.Items) != 1 || report.Items[0].MessageID != sent.ID || report.Items[0].RunID != run.ID ||
+		report.Items[0].Model != piFixtureModel || report.Items[0].CostBasis != domain.UsageUnknown ||
+		report.Totals.Calls != 1 || report.Totals.Input != 2 || report.Totals.Output != 1 || report.Totals.CacheRead != 9 || report.Totals.CacheWrite != 3 {
+		t.Fatalf("persisted Pi usage disagrees with message_end: %+v", report)
+	}
 	call(http.MethodPost, connectionPath, `{}`, "clear", 200, nil)
 	call(http.MethodPost, connectionPath, piFixtureChoice, "connect", 200, &saved)
 	if status := assertStatus(domain.AccountUnknown); status.PiModel != (domain.PiModel{}) || status.Connectivity != domain.ConnectivityUnchecked ||
@@ -1090,7 +1097,7 @@ func TestPiConnectionFixture(t *testing.T) {
 			}
 			emit(map[string]any{"type": "message_end", "message": map[string]any{"role": "assistant", "stopReason": "stop",
 				"provider": vendor, "model": reported,
-				"usage":   map[string]int{"input": 2, "output": 1, "cacheRead": 0, "cacheWrite": 0},
+				"usage":   map[string]int{"input": 2, "output": 1, "cacheRead": 9, "cacheWrite": 3},
 				"content": []any{map[string]string{"type": "text", "text": reply}}}})
 			emit(map[string]any{"type": "agent_settled", "aborted": false})
 		}

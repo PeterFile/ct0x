@@ -1,9 +1,10 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
-import { ApiError, api, channelPath, errorText, pendingWrites, projectPath, readLocal, request, writeLocal, type ApiRequest, type Write } from "../../api/client";
+import { ApiError, api, channelPath, errorText, getAnswerPath, pendingWrites, projectPath, readLocal, request, writeLocal, type ApiRequest, type Write } from "../../api/client";
 import { useCatalog } from "../../api/queries";
 import type { AnswerInput, Decision, InboxChannel, Member, Project, ReviewInput, Scope } from "../../api/types";
+import { clearSentAnswer } from "../chat/answers";
 import { Data, query, TechnicalFacts, usePage, useWrite } from "../operations/shared";
 import { projectMarks, type ProjectMark } from "../workspace/ProjectTree";
 import { groupInbox, type InboxRow, type InboxSummary, type InboxTab } from "./inboxData";
@@ -18,7 +19,6 @@ const effects: Record<string, string> = {
 };
 const reviewLabels = { accepted: "接纳提交", rejected: "拒收", repair: "拒收并发起修复" };
 const initial = { text: "", option: "", member: "", permanent: false };
-const getAnswerPath = (id: string) => `${api}/me/decisions/${encodeURIComponent(id)}/answer`;
 const WorktreeReviewDialog = lazy(() => import("../operations/WorktreeReviewDialog"));
 const receiptTime = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "medium" });
 
@@ -133,6 +133,7 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
         setFailure("服务尚未确认作答。");
         return;
       }
+      if (body.chat_source) clearSentAnswer(path, body);
       localStorage.removeItem(localKey);
       setSaved(result);
       onAnswer(result);
