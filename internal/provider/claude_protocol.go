@@ -151,13 +151,16 @@ func (c *claudeConnection) runTurn(req domain.RunRequest) (claudeTurnResult, err
 	if err := c.w.send(payload); err != nil {
 		return out, err
 	}
+	var questions claudeQuestions
+	defer questions.close()
 	cancel := c.cancel
 	signalled := false
 	read := func() (json.RawMessage, error) {
-		raw, err := c.w.next(cancel)
+		raw, err := questions.next(c, cancel)
 		if !errors.Is(err, errAdapterCancelRequested) {
 			return raw, err
 		}
+		questions.close()
 		cancel = nil
 		signalled = true
 		_ = c.w.send(map[string]any{
@@ -194,6 +197,10 @@ func (c *claudeConnection) runTurn(req domain.RunRequest) (claudeTurnResult, err
 			c.sessionID = frame.SessionID
 		}
 		switch frame.Type {
+		case "control_request", "control_cancel_request":
+			if err := questions.control(c, &req, frame, raw); err != nil {
+				return out, err
+			}
 		case "system":
 			if frame.Subtype == "init" && c.validSessionID(frame.SessionID) {
 				c.sessionID = frame.SessionID
@@ -206,7 +213,15 @@ func (c *claudeConnection) runTurn(req domain.RunRequest) (claudeTurnResult, err
 			if err := c.handleAssistant(frame); err != nil {
 				return out, err
 			}
+			if req.OpenQuestion != nil && !signalled {
+				if err := questions.assistant(c, frame, raw); err != nil {
+					return out, err
+				}
+			}
 		case "user":
+			if err := questions.receipt(c.w.ctx, frame, raw); err != nil {
+				return out, err
+			}
 			if err := c.handleUserToolResults(frame); err != nil {
 				return out, err
 			}
@@ -236,10 +251,15 @@ func (c *claudeConnection) runTurn(req domain.RunRequest) (claudeTurnResult, err
 				out.state = domain.RunFailed
 				out.exitCode = 0
 				out.reason = "Claude Code 报告执行失败"
-				if strings.Contains(strings.ToLower(out.text), "prompt_cache_key") {
+				if len(questions.requests) == 0 && strings.Contains(strings.ToLower(out.text), "prompt_cache_key") {
 					out.promptCacheRejected = true
 				}
 			} else {
+				if p := questions.pending; p != nil && p.received && frame.SessionID == questions.session {
+					if err := p.prompt.Record(c.w.ctx, domain.NativeResumed); err != nil {
+						return out, err
+					}
+				}
 				out.state = domain.RunSucceeded
 				out.exitCode = 0
 			}

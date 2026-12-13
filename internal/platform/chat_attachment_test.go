@@ -208,3 +208,31 @@ func TestAttachmentRequiresTaskSource(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedExperienceDoesNotGrantAttachmentAccess(t *testing.T) {
+	f := newFixture(t)
+	member := f.member(t, "经验接收人", domain.Permanent)
+	file, err := f.s.UploadAttachment(f.ctx, f.scope, "原样本.txt", strings.NewReader("仅原收件人可见"), "sample-file")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := storedSourceMessage(t, f, domain.MessageInput{
+		Content: "导出样本 [原样本.txt](" + attachmentAPI(f.scope, file) + ")", AttachmentIDs: []domain.ID{file.ID},
+	}, key("sample-source"))
+	confirmation := storedSourceMessage(t, f, domain.MessageInput{Content: "确认保留旧版导出方式。", ReplyToMessageID: source.ID}, key("confirm"))
+	api := libraryAPI(t, f)
+	item := libraryResponse[domain.ProjectExperience](t, libraryRequest(t, api, http.MethodPost, experiencePath(f), "save", "",
+		experienceInput(source, confirmation, "核对导出样本")), http.StatusCreated)
+	libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, experiencePath(f)+"/"+string(item.ID)+"/share", "share", "",
+		domain.ShareExperienceInput{RecipientMemberID: member.ID}), http.StatusCreated)
+	startConsoleProvider(t, f)
+	run := nextConsoleRun(t, f)
+	items, err := policyMCP[domain.Page[domain.ProjectExperience]](t, api, run.ClaimToken, domain.ToolSearchExperiences, domain.ToolSearchExperiencesInput{})
+	if err != nil || run.MemberID != member.ID || len(items.Items) != 1 || items.Items[0].OriginalMessageID != source.ID {
+		t.Fatalf("未取得分享的经验及原消息引用：%+v %v", items, err)
+	}
+	if _, err := policyMCP[domain.AttachmentContent](t, api, run.ClaimToken, domain.ToolReadAttachment,
+		domain.ToolReadAttachmentInput{AttachmentID: file.ID}); !errors.Is(err, domain.Forbidden) {
+		t.Fatalf("分享经验不应授予原消息附件的读取权限：%v", err)
+	}
+}

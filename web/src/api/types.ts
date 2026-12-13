@@ -554,6 +554,7 @@ export interface Decision extends Scope {
   question: DecisionQuestion;
   unavailable_option_indices?: number[];
   answer_id?: ID;
+  answer_progress?: "saved" | "received" | "resumed";
   answer_text?: string;
   answer_option_index?: number;
   answer_review?: Omit<ReviewInput, "submission_id">;
@@ -1076,19 +1077,15 @@ export interface ExperienceInput {
   conditions?: string;
   original_message_id: ID;
   confirmation_message_id?: ID;
-  review_id?: ID;
-  submission_id?: ID;
   task_id?: ID;
-  artifact?: ArtifactRef;
+  report_id?: ID;
 }
 
 export interface RetireExperienceInput {
   retirement_message_id: ID;
   replacement_version?: string;
-  review_id?: ID;
-  submission_id?: ID;
   task_id?: ID;
-  artifact?: ArtifactRef;
+  report_id?: ID;
 }
 
 export interface ShareExperienceInput {
@@ -1209,6 +1206,7 @@ export type REST = {
   & Record<`GET ${TaskPath}/delegations`, Paged<WorkDelegation>>
   & Record<`POST ${TaskPath}/delegations`, Command<DelegationInput, WorkDelegation>>
   & Record<`GET ${TaskPath}/reports`, Paged<WorkReport>>
+  & Record<`GET ${TaskPath}/reports/{report}`, Response<WorkReport>>
   & Record<`POST ${TaskPath}/handbacks`, Command<HandbackInput, WorkReport>>
   & Record<`GET ${TaskPath}/submissions`, Paged<Submission>>
   & Record<`POST ${TaskPath}/submissions`, Command<SubmissionInput, Submission>>

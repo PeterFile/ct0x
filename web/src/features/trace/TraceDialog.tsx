@@ -2,16 +2,18 @@ import { type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, use
 import { Avatar } from "../../Avatar";
 import { Icon, type IconName } from "../../Icon";
 import type { AgentRun } from "../../api/types";
+import { callCost, publicModel, tokenCount, totalTokens, type MeasuredRun } from "./models";
 import { duration, runTrace, type TraceStep } from "./trace";
 import "./trace.css";
 
 type Row = ReturnType<typeof runTrace>["rows"][number];
 
-const icons: Record<TraceStep["kind"], IconName> = { phase: "runs", wait: "journal", tool: "terminal", file: "file", result: "stop" };
+const icons: Record<TraceStep["kind"], IconName> = { model: "providers", phase: "runs", wait: "journal", tool: "terminal", file: "file", result: "stop" };
 const time = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3, hour12: false });
 const ticks = [0, 0.25, 0.5, 0.75, 1];
 
 function rowTime(row: Row) {
+  if (row.call) return totalTokens(row.call) + " Token";
   if (row.elapsed !== undefined) return duration(row.elapsed);
   if (row.point && row.end !== undefined) return "仅记录时刻";
   return "耗时未知";
@@ -23,7 +25,14 @@ function StepDetail({ row }: { row: Row }) {
     <div><dt>状态</dt><dd>{row.state}</dd></div>
     {row.start !== undefined && <div><dt>开始时间</dt><dd>{time.format(row.start)}</dd></div>}
     {row.end !== undefined && <div><dt>{row.point ? "记录时间" : "结束时间"}</dt><dd>{time.format(row.end)}</dd></div>}
-    {row.detail && <div><dt>内容</dt><dd>{row.detail}</dd></div>}
+    {row.detail && <div><dt>{row.call ? "模型" : "内容"}</dt><dd>{row.detail}</dd></div>}
+    {row.call && <>
+      <div><dt>输入</dt><dd>{tokenCount(row.call.input)}</dd></div>
+      <div><dt>输出</dt><dd>{tokenCount(row.call.output)}</dd></div>
+      <div><dt>缓存读取</dt><dd>{tokenCount(row.call.cache_read)}</dd></div>
+      <div><dt>缓存写入</dt><dd>{row.call.cache_write_unknown ? "未知" : tokenCount(row.call.cache_write)}</dd></div>
+      <div><dt>费用</dt><dd>{callCost(row.call)}</dd></div>
+    </>}
   </dl>;
 }
 
@@ -69,14 +78,16 @@ function Playback({ span, timeline }: { span: number; timeline: RefObject<HTMLOL
   </footer>;
 }
 
-export function TraceDialog({ run, memberLabel, onClose }: { run: AgentRun; memberLabel?: string; onClose: () => void }) {
+export function TraceDialog({ run, measurement, memberLabel, onClose }: {
+  run: AgentRun; measurement?: MeasuredRun; memberLabel?: string; onClose: () => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const selected = useRef<HTMLButtonElement>(null);
   const title = useId();
   const [query, setQuery] = useState("");
   const [opened, setOpened] = useState<string>();
-  const trace = useMemo(() => runTrace(run), [run]);
+  const trace = useMemo(() => runTrace(run, measurement), [run, measurement]);
   const { rows, longest, errors, span, from } = trace;
   const filter = query.trim().toLowerCase();
   const visible = rows.filter(row => [row.name, row.detail, row.source, row.state].join(" ").toLowerCase().includes(filter));
@@ -121,6 +132,15 @@ export function TraceDialog({ run, memberLabel, onClose }: { run: AgentRun; memb
         <dl className="trace-metrics">
           {trace.metrics.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}
         </dl>
+        {trace.counts && <dl className="trace-billing">
+          <div><dt>费用</dt><dd>{trace.counts.costs.map(cost => <span key={cost}>{cost}</span>)}</dd></div>
+          <div><dt>工具失败</dt><dd>{trace.counts.failedTools}</dd></div>
+          <div><dt>运行失败</dt><dd>{trace.counts.failedRuns}</dd></div>
+          <div><dt>失败步骤</dt><dd>{errors.length}</dd></div>
+        </dl>}
+        {!!measurement?.stats.usage.aggregates && <p className="trace-note">{publicModel(measurement.model)} · 仅有整轮用量，未提供逐次调用记录。</p>}
+        {!!measurement?.stats.usage.unknown_cache_writes && <p className="trace-note">未拆分的缓存写入已计入输入。</p>}
+        {measurement?.usage_calls_cropped && <p className="trace-warning">逐次明细已截断，统计包含本轮全部已记录用量。</p>}
         {trace.partial && <p className="trace-warning">记录不完整，统计仅含已记录的内容。</p>}
         <div className="trace-toolbar">
           <strong><Avatar id={run.member_id} size={24} />{memberLabel || run.member_name || "成员不可见"}</strong>
@@ -132,7 +152,7 @@ export function TraceDialog({ run, memberLabel, onClose }: { run: AgentRun; memb
         <div className="trace-axis">
           <span>实际步骤 · {visible.length}</span>
           <div>{span ? ticks.map(tick => <span key={tick}>{duration(span * tick)}</span>) : "未记录时间范围"}</div>
-          <span>时长</span>
+          <span>{measurement?.usage_calls?.length ? "时长或用量" : "时长"}</span>
         </div>
         <ol ref={timeline} className="trace-rows" aria-label="实际步骤">
           {visible.map(row => {
@@ -154,7 +174,14 @@ export function TraceDialog({ run, memberLabel, onClose }: { run: AgentRun; memb
           })}
         </ol>
         {!visible.length && <p className="trace-empty">没有匹配的步骤</p>}
-        <div className="trace-legend"><span>公开阶段</span><span>工具</span><span>文件回执</span><span>等待</span><span>失败</span></div>
+        <div className="trace-legend">
+          <span hidden={!rows.some(row => row.kind === "phase")}>公开阶段</span>
+          <span hidden={!rows.some(row => row.kind === "tool")}>工具</span>
+          <span hidden={!rows.some(row => row.kind === "file")}>文件回执</span>
+          <span hidden={!rows.some(row => row.kind === "wait")}>等待</span>
+          <span hidden={!rows.some(row => row.kind === "model")} className="trace-point-key">模型记录点</span>
+          <span hidden={!errors.length}>失败</span>
+        </div>
       </div>
       <Playback key={span} span={trace.canReplay ? span : 0} timeline={timeline} />
     </div>

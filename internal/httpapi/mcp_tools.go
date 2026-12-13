@@ -196,6 +196,6 @@ var memberTools = [domain.MemberToolCount]toolDefinition{
 	makeTool[domain.ToolSearchSkillsInput](domain.ToolSearchSkills, "检索可用技能"),
 	makeTool[domain.ToolLoadSkillInput](domain.ToolLoadSkill, "加载指定技能或资源"),
 	makeTool[domain.ToolSearchExperiencesInput](domain.ToolSearchExperiences, "检索当前权限范围内的项目经验"),
-	makeTool[domain.ToolRecordExperienceInput](domain.ToolRecordExperience, "登记与已接纳提交摘要一致的项目经验。没有确切验收或确认回执时，省略证据编号，将明确的结论提请用户确认。"),
+	makeTool[domain.ToolRecordExperienceInput](domain.ToolRecordExperience, "引用原消息登记项目经验，可用 task_id 和 report_id 关联有权读取的任务报告。没有该结论的用户确认回执时，省略 confirmation_message_id 提请确认。"),
 	makeTool[domain.ToolCreateSkillDraftInput](domain.ToolCreateSkillDraft, "在当前频道保存 SKILL.md 项目技能草稿"),
 }
