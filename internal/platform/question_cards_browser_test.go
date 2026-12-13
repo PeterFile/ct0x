@@ -1,9 +1,11 @@
 package platform_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,10 +26,15 @@ func TestQuestionCardsBrowser(t *testing.T) {
 	owner := f.next(t)
 	args := fmt.Sprintf(`{"task_id":%q,"idempotency_key":"question","question":"确认导出范围","items":%s}`, f.task.ID, exportQuestions)
 	d := toolResponse[domain.Decision](t, f.tool(owner, domain.MemberMCPPath, "propose_task_decision", args))
-	close(owner.release)
-	receipt := runQuestionCardsBrowser(t, f, d)
-	resumed := f.next(t)
-	defer close(resumed.release)
+	var resumed taskRun
+	receipt := runQuestionCardsBrowser(t, f, d, func(stage domain.AnswerProgress) {
+		if stage == domain.AnswerReceived {
+			close(owner.release)
+			resumed = f.next(t)
+		} else {
+			close(resumed.release)
+		}
+	})
 	var packet struct{ Pending []domain.Message }
 	if err := json.Unmarshal([]byte(resumed.request.Prompt), &packet); err != nil {
 		t.Fatal(err)
@@ -52,21 +59,32 @@ func TestNativeQuestionCardsBrowser(t *testing.T) {
 	}
 	prompt, d := nativePrompt(t, f, owner, question)
 	defer prompt.Close()
-	receipt := runQuestionCardsBrowser(t, f, d)
-	awaitNative(t, prompt)
-	answer, err := prompt.Claim(f.ctx)
-	if err != nil || answer.Text != receipt.AnswerText || !reflect.DeepEqual(answer.Answers, receipt.Answers) {
-		t.Fatalf("原轮领取的答复与回执不符 %v", err)
-	}
-	for _, state := range []domain.NativeReplyState{domain.NativeReceived, domain.NativeResumed} {
+	var answer domain.NativeAnswer
+	receipt := runQuestionCardsBrowser(t, f, d, func(stage domain.AnswerProgress) {
+		state := domain.NativeResumed
+		if stage == domain.AnswerReceived {
+			awaitNative(t, prompt)
+			var err error
+			answer, err = prompt.Claim(f.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if answerFor(t, f.server, f.scope, d.ID).AnswerProgress != domain.AnswerSaved {
+				t.Fatal("仅领取答复不能显示运行器已接收")
+			}
+			state = domain.NativeReceived
+		}
 		if err := prompt.Record(f.ctx, state); err != nil {
 			t.Fatal(err)
 		}
+	})
+	if answer.Text != receipt.AnswerText || !reflect.DeepEqual(answer.Answers, receipt.Answers) {
+		t.Fatal("原轮领取的答复与回执不符")
 	}
 	noNativeWake(t, f, receipt)
 }
 
-func runQuestionCardsBrowser(t *testing.T, f collaborationFixture, d domain.Decision) domain.Decision {
+func runQuestionCardsBrowser(t *testing.T, f collaborationFixture, d domain.Decision, advance func(domain.AnswerProgress)) domain.Decision {
 	t.Helper()
 	f.fixtureChannel(t, "其他频道", "other discussion")
 	assets, err := webassets.Open("../../web/dist")
@@ -83,6 +101,17 @@ func runQuestionCardsBrowser(t *testing.T, f collaborationFixture, d domain.Deci
 	if err != nil {
 		t.Fatal(err)
 	}
+	stages := make(chan domain.AnswerProgress)
+	mux := http.NewServeMux()
+	mux.Handle("/", server.Handler)
+	mux.HandleFunc("POST /__fixture/{stage}", func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case stages <- domain.AnswerProgress(r.PathValue("stage")):
+			w.WriteHeader(http.StatusNoContent)
+		case <-r.Context().Done():
+		}
+	})
+	server.Handler = mux
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(func() { _ = server.Close() })
 	root, err := filepath.Abs("../../web/e2e")
@@ -100,9 +129,31 @@ func runQuestionCardsBrowser(t *testing.T, f collaborationFixture, d domain.Deci
 	if err := os.MkdirAll(cmd.Dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("浏览器验证失败 %v\n%s", err, output)
+	var output bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &output, &output
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
 	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	previous := domain.AnswerSaved
+	for _, stage := range []domain.AnswerProgress{domain.AnswerReceived, domain.AnswerResumed} {
+		select {
+		case requested := <-stages:
+			if requested != stage || answerFor(t, f.server, f.scope, d.ID).AnswerProgress != previous {
+				t.Fatalf("答复进度与运行凭据不符，期望从 %s 推进到 %s", previous, stage)
+			}
+			t.Logf("聊天、任务和收件箱已核对 %s", previous)
+			advance(stage)
+			previous = stage
+		case err := <-done:
+			t.Fatalf("浏览器未完成 %s 阶段 %v\n%s", previous, err, output.String())
+		}
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("浏览器验证失败 %v\n%s", err, output.String())
+	}
+	t.Log("聊天、任务和收件箱已核对 resumed")
 	receipts, err := f.s.DecisionReceipts(f.ctx, f.scope, domain.PageQuery{})
 	if err != nil {
 		t.Fatal(err)
@@ -116,7 +167,7 @@ func runQuestionCardsBrowser(t *testing.T, f collaborationFixture, d domain.Deci
 			saved = receipt
 		}
 	}
-	if saved.AnswerID == "" || saved.AnswerMessageID == "" || len(saved.Answers) != 3 || saved.Answers[2].Text != "日期用本地时间" {
+	if saved.AnswerProgress != domain.AnswerResumed || saved.AnswerID == "" || saved.AnswerMessageID == "" || len(saved.Answers) != 3 || saved.Answers[2].Text != "日期用本地时间" {
 		t.Fatal("多题答复与回执不一致")
 	}
 	return saved

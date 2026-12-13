@@ -2,8 +2,7 @@ async page => {
   page.setDefaultTimeout(12000);
   const button = (root, name) => root.getByRole("button", { name, exact: true });
   const chat = root => root.getByRole("region", { name: "消息时间线" });
-  const receipt = root => root.locator("details").filter({ hasText: "确认导出范围" })
-    .getByText(/^(答复已保存|答复已接收|工作已恢复)$/);
+  const receipt = (root, stage) => root.getByText(stage + " · 确认导出范围", { exact: true });
   const form = root => root.getByRole("form", { name: "确认导出范围" });
   const answer = root => root.getByRole("textbox", { name: "自定义或补充" });
   const inbox = page.getByRole("dialog", { name: "收件箱" });
@@ -59,6 +58,9 @@ async page => {
     await first(second);
     await answer(second).fill("按中文排序");
     await last(second);
+    await button(chat(other), "查看关联任务").click();
+    const otherTask = other.getByRole("region", { name: "任务详情" });
+    await form(otherTask).waitFor();
     let reached = 0;
     let release;
     const gate = new Promise(resolve => { release = resolve; });
@@ -74,16 +76,40 @@ async page => {
     ]);
     const [a, b] = await Promise.all(responses.slice(0, 2).map(response => response.json()));
     if (!a.answer_id || a.answer_id !== b.answer_id || a.answers?.[2].text !== "日期用本地时间") throw Error("跨入口作答未复用回执");
+    if (a.answer_progress !== "saved" || b.answer_progress !== "saved") throw Error("未接收时提前显示工作已恢复");
     await button(inbox, "已答回执").click();
-    await inbox.getByText("确认导出范围", { exact: true }).waitFor();
-    await page.screenshot({ path: "inbox.png" });
+    for (const [state, label] of [["saved", "答复已保存"], ["received", "答复已接收"], ["resumed", "工作已恢复"]]) {
+      if (state !== "saved") {
+        const advance = await page.request.post(new URL("/__fixture/" + state, page.url()).href);
+        if (!advance.ok()) throw Error("无法推进运行器状态");
+      }
+      for (const root of [inbox, chat(other), otherTask]) {
+        const summary = receipt(root, label);
+        await summary.waitFor();
+        const stages = root.getByRole("status").filter({ hasText: "确认导出范围" });
+        if (await stages.count() !== 1) throw Error("同一问题显示多份进度");
+        const details = root.locator("details").filter({ hasText: "确认导出范围" });
+        if (state === "saved") {
+          if (await summary.evaluate(n => n.closest("details").open)) throw Error("答复未折叠");
+          await summary.click();
+        }
+        const answer = details.getByText(/日期用本地时间/);
+        await answer.waitFor();
+        const text = await answer.innerText();
+        for (const part of ["否", "CSV", "按中文排序", "名称", "日期"]) {
+          if (!text.includes(part)) throw Error("答复详情缺少 " + part);
+        }
+      }
+      await page.screenshot({ path: "inbox-" + state + ".png" });
+      await other.screenshot({ path: "chat-task-" + state + ".png" });
+    }
     await button(inbox, "关闭收件箱").click();
     await form(task).waitFor({ state: "hidden" });
-    await receipt(task).waitFor();
+    await receipt(task, "工作已恢复").waitFor();
     await page.reload();
-    const summary = receipt(chat(page));
+    const summary = receipt(chat(page), "工作已恢复");
     await summary.waitFor();
-    if (await summary.evaluate(n => n.closest("details").open)) throw Error("回执未折叠");
+    if (await summary.evaluate(n => n.closest("details").open)) throw Error("刷新后回执未折叠");
     await summary.click();
     await chat(page).locator("details").filter({ hasText: "确认导出范围" }).getByText(/日期用本地时间/).waitFor();
     await page.screenshot({ path: "receipt.png" });

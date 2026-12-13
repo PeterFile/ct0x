@@ -16,7 +16,8 @@ import { useChatUploads } from "./features/chat/uploads";
 import { HistorySearch, type HistorySession } from "./features/chat/HistorySearch";
 import { captureReadingPosition } from "./features/chat/history";
 import { inlineDecisionKind, summarizeInbox } from "./features/inbox/inboxData";
-import { DecisionCard, Inbox, InboxTrigger, pendingDecisionAnswer, useDecisionReminders } from "./features/inbox/Inbox";
+import { ChannelReceipts, DecisionCard, Inbox, InboxTrigger, pendingDecisionAnswer, useDecisionReminders } from "./features/inbox/Inbox";
+import { useQuestionReceipts } from "./features/inbox/QuestionCard";
 import { Members, Profiles } from "./features/members/People";
 import OperationsPanel from "./features/operations";
 import type { PanelContext } from "./features/operations/shared";
@@ -86,6 +87,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [restoredChat, setRestoredChat] = useState(0);
   const returnFocus = useRef<{ path: string; composer: boolean } | null>(null);
   const [answerIssue, setAnswerIssue] = useState("");
+  const [answerChannel, setAnswerChannel] = useState("");
   const [policyPreview, setPolicyPreview] = useState<string>();
   const [removedScopes, markRemoved] = useReducer((current: ReadonlySet<string>, path: string) => new Set(current).add(path), new Set<string>());
   const ticket = useRef(0);
@@ -126,6 +128,11 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const profiles = useCatalog<AgentProfile>(page === "profiles" || memberPanel ? `${api}/agent-profiles` : "", revision("agent_profile"));
   const providers = useQuery<ProviderStatus[]>(page === "profiles" || memberPanel ? `${api}/providers` : "", revision("provider"));
   const decisionRevision = revision("decision") + projectRevision + revision("channel") + revision("grant");
+  const receiptRevision = decisionRevision + revision("turn") + revision("delivery") + revision("workspace_operation") + Number(status === "live");
+  const answerRevision = revision("decision", scope) + revision("turn", scope) + revision("delivery", scope) +
+    revision("workspace_operation", scope) + revision("grant", scope) + Number(status === "live");
+  const answers = useQuestionReceipts(!scopeArchived && (path === answerChannel || scopedPage === "tasks") ? scope : undefined, answerRevision);
+  const answersByMessage = useMemo(() => new Map(answers?.map(item => [item.source_message_id, item])), [answers]);
   const inboxRevision = projectRevision + revision("channel") + revision("message") + revision("inbox");
   const unread = useQuery<InboxChannel[]>(`${api}/me/inbox`, inboxRevision);
   const summary = useMemo(() => summarizeInbox(unread.error ? undefined : unread.data), [unread.data, unread.error]);
@@ -344,7 +351,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     terminalLocation={operations === "terminal" ? [project?.name, channel?.name].filter(Boolean).join(" / ") : undefined}
     members={page ? emptyMembers : members.data ?? emptyMembers}
     focusedTask={operations === "tasks" ? focusedTask : undefined}
-    taskDecisions={operations === "tasks" && !decisions.error && !scopeArchived ? channelItems.filter(inlineDecisionKind) : undefined}
+    taskDecisions={operations === "tasks" && !scopeArchived ? [
+      ...(decisions.error ? [] : channelItems.filter(inlineDecisionKind)), ...(answers ?? []),
+    ] : undefined}
     messageRevision={operations === "tasks" ? revision("message", scope) : undefined}
     onOpenArtifacts={operations === "tasks" ? () => setPanel("artifacts") : undefined}
     taskDrafts={taskDrafts} loadingMembers={!members.data && !members.error}
@@ -389,7 +398,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     page={page === "profiles" ? <Profiles profiles={profiles.data} providers={providers.data ?? []} error={profiles.error} onMutation={() => invalidate("agent_profile")} /> :
       page === "journal" ? <Journal onRetry={onRecovered} /> : page ? operationPanel : null}
     notice={inbox ? <Inbox items={unresolved} count={actionable?.length ?? 0} waiting={waiting} error={decisions.error} revision={decisionRevision}
-      messageRevision={inboxRevision} summary={summary} projects={availableProjects} loading={!unread.data} messageError={unread.error}
+      receiptRevision={receiptRevision} messageRevision={inboxRevision} summary={summary} projects={availableProjects} loading={!unread.data} messageError={unread.error}
       focused={inbox.focused} onClose={() => history.back()} onRead={() => invalidate("inbox")} onJump={jumpFromInbox}
       onOrigin={item => jumpFromInbox(item, item.answer_message_id ?? item.source_message_id, item.status === "open" ? item.id : undefined)}
       onAnswer={refreshDecisions} feedback={answerNotice} /> : answerNotice || (reminder.items.length > 0 ? <section className="ws-decision-notice" aria-label="待决提醒">
@@ -455,6 +464,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         uploads={chatUploads.uploads.filter(entry => entry.path === path)} onUpload={files => chatUploads.add(path, files)}
         onRetryUpload={entry => void chatUploads.retry(entry)} onRemoveUpload={chatUploads.remove}
         activity={activity} activityFresh={activityFresh} administratorId={channel?.default_chat_member_id}
+        answersByMessage={answersByMessage} onAnswerHistory={setAnswerChannel}
         decisionsByMessage={decisions.data && !decisions.error ? decisionsByMessage : undefined} onAnswer={refreshDecisions} onDecision={decision => {
           if (Operations && inlineDecisionKind(decision) === "authorization") openAuthorization(decision);
           else reopenDecision(decision);
@@ -485,6 +495,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
             {decisions.error && <p role="alert">{decisions.error}</p>}
             {decisions.data && !channelItems.length && <p className="muted">本频道暂无待决事项</p>}
             {channelItems.map(decision => <DecisionCard key={`${decision.id}:${decision.version}`} decision={decision} members={members.data} focused={focusedDecision === decision.id} onAnswer={refreshDecisions} />)}
+            {scope?.channel_id && <ChannelReceipts key={path} scope={scope} members={members.data} revision={receiptRevision}
+              onOrigin={reopenDecision} onAnswer={refreshDecisions} />}
           </div> : null}
       </div>
     </> : undefined}

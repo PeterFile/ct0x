@@ -2,7 +2,6 @@ import { lazy, Suspense, useLayoutEffect, useRef, useState, useSyncExternalStore
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { DecisionCard } from "../inbox/Inbox";
-import { useQuestionReceipts } from "../inbox/QuestionCard";
 import type {
   Attempt, AttemptInput, Decision, Dependency, DependencyInput, Review, ReviewInput, Scope, Submission, SubmissionInput,
   Task, TaskDetails, TaskInput, TaskStatus, TaskWorkInput, WorkInput,
@@ -245,9 +244,8 @@ function CreateTaskForm({ context, write, path, tasks, pages, error, drafts, onS
 function TaskDetailsView(props: TaskProps) {
   const { task, path, write, context } = props;
   const done = task.status === "accepted" || task.status === "cancelled";
-  const receipts = useQuestionReceipts(context.taskDecisions ? context.scope : undefined, context.revision, context.request);
   const decisions = new Map<string, Decision>();
-  for (const item of [...context.taskDecisions ?? [], ...receipts ?? []]) {
+  for (const item of context.taskDecisions ?? []) {
     if (done && item.status !== "answered") continue;
     if (item.task_id === task.id && item.task_revision === task.revision &&
         item.project_id === task.project_id && item.channel_id === task.channel_id) decisions.set(item.id, item);

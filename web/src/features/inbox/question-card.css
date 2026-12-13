@@ -1,4 +1,4 @@
-.question-form, .question-receipt {
+.question-form {
   max-width: 36rem;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -16,7 +16,7 @@
   gap: 10px;
   padding: 14px;
 }
-.question-heading, .question-actions, .question-receipt summary {
+.question-heading, .question-actions {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -24,7 +24,7 @@
 .question-heading { justify-content: space-between; }
 .question-heading h3 { margin: 0; font-size: var(--text-body); color: var(--color-heading); }
 .question-heading > span, .question-form legend span { flex: none; color: var(--color-muted); font-size: var(--text-meta); }
-.question-form p, .question-form ol, .question-receipt p { margin: 0; white-space: pre-wrap; }
+.question-form p, .question-form ol, .question-answers { margin: 0; white-space: pre-wrap; }
 .question-form p, .question-form ol { color: var(--color-muted); }
 .question-form ol { padding-left: 20px; }
 .question-form fieldset { margin: 0; padding: 0; border: none; min-width: 0; }
@@ -38,13 +38,10 @@
 .question-form button { min-height: 36px; padding-inline: 10px; }
 .question-form .question-link { background: transparent; border: 0; padding-inline: 0; color: var(--color-accent); margin-right: auto; }
 .question-form .question-link:hover { text-decoration: underline; }
-.question-receipt summary { cursor: pointer; list-style: none; padding: 10px 12px; }
-.question-receipt summary::-webkit-details-marker { display: none; }
-.question-receipt summary > span, .question-receipt svg { color: var(--color-success); flex: none; }
-.question-receipt summary strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.question-receipt svg:last-child { color: var(--color-muted); margin-left: auto; }
-.question-receipt[open] svg:last-child { transform: rotate(180deg); }
-.question-receipt p { padding: 0 12px 12px; }
+.message-body .decision-receipt { max-width: 36rem; margin-block: 6px; font-size: var(--text-small); }
+.message-body .decision-receipt .decision-author { display: none; }
+.message-body .decision-receipt .decision-body { padding: 12px; }
+.ops .decision-receipt > summary::after { content: none; }
 @container (max-width: 300px) {
   .question-form { padding: 10px; }
   .question-form button { padding-inline: 6px; }

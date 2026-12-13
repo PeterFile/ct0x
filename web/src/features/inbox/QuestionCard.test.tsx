@@ -22,7 +22,14 @@ const change = (name: string, value: string) => fireEvent.change(screen.getByRol
 afterEach(() => { localStorage.clear(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 it("按题保留选项和补充，重开、切换作答方式和回看不丢草稿", async () => {
-  const send = vi.fn().mockResolvedValue(receipt);
+  const send = vi.fn().mockResolvedValue({
+    ...receipt, answer_text: "周末 否\n格式 改用表格\n列 名称、日期，日期用本地时间",
+    answers: [
+      { question_id: "when", option_ids: ["no"] },
+      { question_id: "format", text: "改用表格" },
+      { question_id: "fields", option_ids: ["name", "date"], text: "日期用本地时间" },
+    ],
+  });
   const card = <DecisionCard decision={item} onAnswer={vi.fn()} request={send} />;
   const view = render(card);
   expect(screen.getByText("补查两天")).toBeVisible();
@@ -52,10 +59,10 @@ it("按题保留选项和补充，重开、切换作答方式和回看不丢草�
     { question_id: "format", text: "改用表格" },
     { question_id: "fields", option_ids: ["name", "date"], text: "日期用本地时间" },
   ] });
-  const summary = await screen.findByText("答复已保存");
+  const summary = await screen.findByText("答复已保存 · 确认导出范围");
   expect(summary.closest("details")).not.toHaveAttribute("open");
   fireEvent.click(summary);
-  expect(screen.getByText("只看工作日")).toBeVisible();
+  expect(screen.getByText(/名称、日期，日期用本地时间/)).toBeVisible();
   expect(localStorage.getItem("aw:v1:answer:d:3")).toBeNull();
 });
 
@@ -74,7 +81,7 @@ it("同一版本在多个入口同步，中文输入法确认不提交，换版�
   expect(first.getByRole("textbox", { name: "回复全部问题" })).toHaveValue("只看工作日");
   fireEvent.click(first.getByRole("button", { name: "提交答复" }));
   expect(send.mock.calls[0][1].body).toEqual({ version: 3, text: "只看工作日" });
-  await screen.findByText("答复已保存");
+  await screen.findByText("答复已保存 · 只看工作日");
   view.rerender(<DecisionCard key="new" decision={{ ...item, version: 4 }} onAnswer={vi.fn()} />);
   expect(button("下一题")).toBeDisabled();
 });
@@ -110,7 +117,7 @@ it("原生文字问题直接作答，网络中断只能按原键重试", async (
   change("回复全部问题", "报告.txt");
   click("提交答复");
   fireEvent.click(await screen.findByRole("button", { name: "重试原答复" }));
-  await screen.findByText("答复已保存");
+  await screen.findByText("答复已保存 · 报告.txt");
   expect(writes).toHaveLength(2);
   expect(writes[1].body).toEqual(writes[0].body);
   expect(new Headers(writes[1].headers).get("Idempotency-Key")).toEqual(new Headers(writes[0].headers).get("Idempotency-Key"));
@@ -149,4 +156,23 @@ it("权限申请不会进入多题直答，断线重试也不能只凭文字授�
   click("重试原答复");
   expect(send).not.toHaveBeenCalled();
   expect(await screen.findByRole("alert")).toHaveTextContent("授权需要明确选择");
+});
+
+it("待确认的答复没有进度回执，已发给运行器也不代表接收或恢复", async () => {
+  const unconfirmed = { ...item, answer_progress: "resumed" as const };
+  const send = vi.fn().mockResolvedValue(unconfirmed);
+  const view = render(<DecisionCard decision={item} request={send} onAnswer={vi.fn()} />);
+  click("直接回复");
+  change("回复全部问题", "仅工作日");
+  click("提交答复");
+  await screen.findByRole("alert");
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.getByRole("textbox", { name: "回复全部问题" })).toHaveValue("仅工作日");
+  for (const [stage, label] of [["saved", "答复已保存"], ["received", "答复已接收"], ["resumed", "工作已恢复"]] as const) {
+    view.rerender(<DecisionCard decision={{ ...receipt, answer_progress: stage }} onAnswer={vi.fn()} />);
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent(label + " · 只看工作日");
+    if (stage === "saved") fireEvent.click(status);
+    expect(screen.getByText(item.question.text)).toBeVisible();
+  }
 });

@@ -1,17 +1,17 @@
 import { useId, useMemo, useRef } from "react";
 import type { AnswerInput, Decision, DecisionQuestion, QuestionAnswer, Scope } from "../../api/types";
-import { api, query, type ApiRequest } from "../../api/client";
+import { api, query } from "../../api/client";
 import { useCatalog } from "../../api/queries";
-import { Icon } from "../../Icon";
 import { inlineDecisionKind } from "./inboxData";
 import "./question-card.css";
 
-export function useQuestionReceipts(scope: Scope | undefined, revision: number, request?: ApiRequest) {
+export function useQuestionReceipts(scope: Scope | undefined, revision: number) {
   const path = scope?.channel_id && query(api + "/me/pending-decisions", {
     project_id: scope.project_id, channel_id: scope.channel_id, status: "answered",
   });
-  const receipts = useCatalog<Decision>(path || "", revision, request);
-  return useMemo(() => receipts.data?.filter(item => item.status === "answered" && inlineDecisionKind(item) === "question" &&
+  const receipts = useCatalog<Decision>(path || "", revision);
+  return useMemo(() => receipts.data?.filter(item => item.status === "answered" &&
+    (inlineDecisionKind(item) === "question" || (item.kind === "decision" && !item.question.action && !!item.owner_member_id)) &&
     item.project_id === scope?.project_id && item.channel_id === scope?.channel_id),
   [receipts.data, scope?.project_id, scope?.channel_id]);
 }
@@ -51,12 +51,11 @@ type Props = {
   submit: (body: AnswerInput) => void;
   busy: boolean;
   pending?: AnswerInput;
-  receiptLabel: string;
   invalid: boolean;
   expired: boolean;
 };
 
-export function QuestionCard({ decision, inline, draft = restoreQuestionDraft(decision.question), update, submit, busy, pending, receiptLabel, invalid, expired }: Props) {
+export function QuestionCard({ decision, inline, draft = restoreQuestionDraft(decision.question), update, submit, busy, pending, invalid, expired }: Props) {
   const { question, version } = decision;
   const items = question.items ?? [];
   const direct = draft.direct || !items.length;
@@ -83,10 +82,6 @@ export function QuestionCard({ decision, inline, draft = restoreQuestionDraft(de
     title.current?.focus();
   }
 
-  if (decision.status === "answered") return <details className="question-receipt">
-    <summary><Icon name="check" size={16} /><span>{receiptLabel}</span><strong>{question.text}</strong><Icon name="down" size={16} /></summary>
-    <p>{decision.answer_text}</p>
-  </details>;
   if (decision.status !== "open" || invalid || expired) {
     return <p className="muted">{expired ? "问题已过期" : "问题已失效"} · {question.text}</p>;
   }

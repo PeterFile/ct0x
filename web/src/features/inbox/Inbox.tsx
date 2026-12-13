@@ -5,7 +5,7 @@ import { ApiError, api, channelPath, errorText, getAnswerPath, pendingWrites, pr
 import { useCatalog } from "../../api/queries";
 import type { AnswerInput, Decision, InboxChannel, Member, Project, ReviewInput, Scope } from "../../api/types";
 import { answerDraftKey, clearSentAnswer } from "../chat/answers";
-import { Data, TechnicalFacts, usePage, useWrite } from "../operations/shared";
+import { Data, query, TechnicalFacts, usePage, useWrite } from "../operations/shared";
 import { projectMarks, type ProjectMark } from "../workspace/ProjectTree";
 import { groupInbox, inlineDecisionKind, type InboxRow, type InboxSummary, type InboxTab } from "./inboxData";
 import { InboxMessages } from "./InboxMessages";
@@ -52,8 +52,9 @@ function receiptSummary(decision: Decision) {
   const review = decision.answer_review;
   const option = decision.question.options?.[decision.answer_option_index ?? -1];
   const outcome = review ? reviewLabel(review) : option?.label;
-  const note = review?.reason || decision.answer_text;
-  return ["答复已保存", outcome, note === outcome ? undefined : note].filter(Boolean).join(" · ");
+  const note = decision.answers?.length ? decision.question.text : review?.reason || decision.answer_text;
+  const stages = { saved: "答复已保存", received: "答复已接收", resumed: "工作已恢复" };
+  return [stages[decision.answer_progress ?? "saved"], outcome, note === outcome ? undefined : note].filter(Boolean).join(" · ");
 }
 
 type Props = {
@@ -181,15 +182,14 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
     {onOriginal && <button type="button" onClick={onOriginal}>查看原消息</button>}
     {onOrigin && <button type="button" onClick={onOrigin}>{decision.status === "answered" && decision.answer_message_id ? "查看原频道答复" : "打开来源频道"}</button>}
   </header>;
-  if (cardKind === "question") return <article className="decision-card question-card" ref={card} tabIndex={-1}>
+  if (cardKind === "question" && !answered) return <article className="decision-card question-card" ref={card} tabIndex={-1}>
     {!inline && source}
     {!inline && <div className="decision-author">
       <Avatar id={authorId || decision.id} kind={kind} size={24} />
       <MemberName id={authorId} distinguish>{author}</MemberName>
     </div>}
     <QuestionCard decision={receipt} inline={inline} draft={draft.question} update={question => update({ ...draft, question })}
-      busy={busy} pending={pendingAnswer} invalid={invalid} expired={expired} submit={body => void sendAnswer(body)}
-      receiptLabel={receiptSummary({ ...receipt, answer_text: undefined })} />
+      busy={busy} pending={pendingAnswer} invalid={invalid} expired={expired} submit={body => void sendAnswer(body)} />
     {failure && <p role="alert">{failure}</p>}
   </article>;
 
@@ -221,8 +221,7 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
     </>}
   </section>;
 
-  return <article className="decision-card" ref={card} tabIndex={-1}>
-    {source}
+  const body = (
     <div className="decision-body">
       <div className="decision-author">
         <Avatar id={authorId || decision.id} kind={kind} size={36} />
@@ -230,7 +229,7 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
         <span>{labels[decision.kind]}</span>
         {decision.created_at && <time dateTime={decision.created_at}>{receiptTime.format(new Date(decision.created_at))}</time>}
       </div>
-      <h3>{question.text}</h3>
+      {receipt.answers?.length ? <p className="question-answers">{receipt.answer_text}</p> : <h3>{question.text}</h3>}
       {experience && <dl>
         <dt>问题</dt><dd>{experience.problem}</dd>
         <dt>结论</dt><dd>{experience.decision}</dd>
@@ -296,15 +295,40 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
             <button type="button" disabled={!question.submission_id} onClick={() => void answer("rejected", true)}>{reviewLabels.repair}</button>
           </div> : <button disabled={!canAnswer}>提交答复</button>}
       </form>}
-      {answered && <div className="decision-receipt" role="status">
-        <Icon name="check" size={18} />
-        <p>{receiptSummary(receipt)}</p>
-        {receipt.answered_at && <time dateTime={receipt.answered_at}>{receiptTime.format(new Date(receipt.answered_at))}</time>}
-      </div>}
       {receipt.status === "withdrawn" && <p className="muted">事项已撤回</p>}
       {failure && <p role="alert">{failure}</p>}
     </div>
+  );
+  return <article className="decision-card" ref={card} tabIndex={-1}>
+    {!inline && source}
+    {answered ? <details className="decision-receipt">
+      <summary>
+        <Icon name="check" size={18} />
+        <span role="status">{receiptSummary(receipt)}</span>
+        <Icon name="down" size={16} />
+        {receipt.answered_at && <time dateTime={receipt.answered_at}>答复于 {receiptTime.format(new Date(receipt.answered_at))}</time>}
+      </summary>
+      {body}
+    </details> : body}
   </article>;
+}
+
+export function ChannelReceipts({ scope, revision, members, onOrigin, onAnswer }: {
+  scope: Scope; revision: number; members?: Member[]; onOrigin: (decision: Decision) => void; onAnswer: Props["onAnswer"];
+}) {
+  const [open, setOpen] = useState(false);
+  const receipts = usePage<Decision>({ members: [], request, revision }, open ? query(`${api}/me/pending-decisions`, {
+    project_id: scope.project_id, channel_id: scope.channel_id, status: "answered",
+  }) : "");
+  return <details className="channel-receipts" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>本频道已答回执</summary>
+    {open && <Data data={receipts.data} error={receipts.error}>
+      {!receipts.data?.items.length && <p className="muted">暂无已答回执</p>}
+      {receipts.data?.items.map(item => <DecisionCard key={item.id} decision={item} members={members}
+        onOrigin={() => onOrigin(item)} onAnswer={onAnswer} />)}
+      {receipts.controls}
+    </Data>}
+  </details>;
 }
 
 function InboxWorktreeReview({ decision, worktree, request, onWrite, onClose }: {
@@ -325,6 +349,7 @@ type InboxProps = {
   waiting: ReadonlySet<string>;
   error?: string;
   revision: number;
+  receiptRevision?: number;
   messageRevision: number;
   summary: InboxSummary;
   projects?: Project[];
@@ -404,12 +429,12 @@ function ChannelRow({ row, expanded, mark, onMark, children }: {
   </div>;
 }
 
-export function Inbox({ items, count, waiting, error, revision, messageRevision, summary, projects, loading, messageError,
+export function Inbox({ items, count, waiting, error, revision, receiptRevision = revision, messageRevision, summary, projects, loading, messageError,
   focused, onOrigin, onJump, onAnswer, onRead, onClose, feedback }: InboxProps) {
   const [target, setTarget] = useState(focused);
   const [tab, setTab] = useState<InboxTab>(() => focused || items?.length || !summary.unread ? "pending" : "unread");
   const dialog = useRef<HTMLDialogElement>(null);
-  const receipts = usePage<Decision>({ members: [], request, revision }, tab === "answered" ? `${api}/me/pending-decisions?status=answered` : "");
+  const receipts = usePage<Decision>({ members: [], request, revision: receiptRevision }, tab === "answered" ? `${api}/me/pending-decisions?status=answered` : "");
   const decisions = tab === "answered" ? receipts.data?.items : items;
   const messages = tab === "unread" || tab === "mentions";
   const failure = messages ? messageError : tab === "answered" ? receipts.error : error;

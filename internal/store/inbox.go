@@ -13,7 +13,10 @@ const inboxSchema = `CREATE TABLE IF NOT EXISTS inbox_reads (
 	through_sequence INTEGER NOT NULL CHECK(through_sequence > 0),
 	PRIMARY KEY(user_id, project_id, channel_id),
 	FOREIGN KEY(channel_id, project_id) REFERENCES channels(id, project_id) ON DELETE CASCADE
-) STRICT, WITHOUT ROWID`
+) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_inbox_receipts ON decisions(answered_at,id) WHERE recipient_id='user' AND status='answered';
+CREATE INDEX IF NOT EXISTS idx_inbox_authorization_origin ON mandates(origin_message_id) WHERE authority_generation=1;
+CREATE INDEX IF NOT EXISTS idx_inbox_authorized_wakeup ON wakeups(assignment_id) WHERE reason='authorized_work'`
 
 const inboxFrom = ` FROM channels c JOIN projects p ON p.id=c.project_id
 	LEFT JOIN inbox_reads r ON r.project_id=c.project_id AND r.channel_id=c.id AND r.user_id=?1

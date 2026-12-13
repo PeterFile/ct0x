@@ -8,7 +8,6 @@ import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { DecisionCard, pendingDecisionAnswer, useDecisionExpiry } from "../inbox/Inbox";
 import { inlineDecisionKind } from "../inbox/inboxData";
-import { useQuestionReceipts } from "../inbox/QuestionCard";
 import { MemberAvatar } from "../members/MemberAvatar";
 import { useFeed, useTimeline } from "./history";
 import { ChangeSummary } from "../changes/ChangeSummary";
@@ -79,6 +78,8 @@ type Props = {
   jump?: { id: string; ticket: number };
   mention?: { id: string; ticket: number };
   decisionsByMessage?: ReadonlyMap<string, Decision>;
+  answersByMessage?: ReadonlyMap<string, Decision>;
+  onAnswerHistory?: (path: string) => void;
   activity?: ReadonlyMap<string, LiveRunActivity>;
   activityFresh?: boolean;
   attachment?: { ticket: number; markdown: string };
@@ -99,7 +100,7 @@ export function Chat({
   channelName, administratorId, path, members, messageRevision,
   changes,
   receiptRevision = 0, policyRevision = 0, visible, readOnly = false,
-  jump, mention, decisionsByMessage, activity, activityFresh = false,
+  jump, mention, decisionsByMessage, answersByMessage, onAnswerHistory, activity, activityFresh = false,
   attachment, onAttached, uploads, onUpload, onRetryUpload, onRemoveUpload,
   onDecision, onAnswer,
   taskReference, onTaskReferenced, onOpenTask, onSent,
@@ -116,9 +117,10 @@ export function Chat({
   const policy = useQuery<Policy>(policyAttempt ? path + "/policy" : "", policyRevision + policyAttempt);
   const feed = useFeed(path, messageRevision, activityFresh);
   const timeline = useTimeline(path, visible, feed, jump);
-  const answeredScope = feed.items.find(item => item.source_kind === "local_user_policy" && item.reply_to_message_id);
-  const answered = useQuestionReceipts(onAnswer && !readOnly ? answeredScope : undefined, receiptRevision);
-  const questionReceipts = useMemo(() => new Map(answered?.map(item => [item.source_message_id, item])), [answered]);
+  const hasAnswers = feed.items.some(item => item.source_kind === "local_user_policy" && item.reply_to_message_id);
+  useEffect(() => {
+    if (hasAnswers && !readOnly) onAnswerHistory?.(path);
+  }, [hasAnswers, readOnly, onAnswerHistory, path]);
   const changed = useReplyChanges(changes, feed.items, receiptRevision, activityFresh);
   const receipts = useSubmissionReceipts(path, feed.items, receiptRevision, activityFresh);
   const quoteContent = draft.quote?.content;
@@ -356,8 +358,9 @@ export function Chat({
             const grouped = consecutive && !interrupted;
             const failedTools = replies.attached.get(message.id);
             const sender = message.source_kind === "member" ? memberById.get(message.sender_id) : undefined;
-            const decision = questionReceipts.get(message.id) ?? decisionsByMessage?.get(message.id);
-            const cardKind = decision && inlineDecisionKind(decision);
+            const answered = answersByMessage?.get(message.id);
+            const decision = answered ?? decisionsByMessage?.get(message.id);
+            const cardKind = answered ? "question" : decision && inlineDecisionKind(decision);
             const card = !readOnly && decision && cardKind && onAnswer && <DecisionCard inline key={`${decision.id}:${decision.version}`}
               decision={decision} members={members} onAnswer={onAnswer} />;
             const questionCard = cardKind === "question" && card;
