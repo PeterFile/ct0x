@@ -778,7 +778,7 @@ func proposeChatWork(tx domain.Transaction, events *[]domain.Event, a access, in
 	out.Message = source
 	if routed, found, err := messageRouteProposal(tx, source); err != nil {
 		return out, err
-	} else if found && routed.TaskID != "" {
+	} else if found && (routed.TaskID != "" || routed.Intent == routeproposal.DiscussOnly) {
 		return out, domain.Forbidden
 	}
 
@@ -806,14 +806,14 @@ func proposeChatWork(tx domain.Transaction, events *[]domain.Event, a access, in
 		work.Limit = routeproposal.ReadOnly
 	}
 	proposal := routeproposal.Proposal{Intent: routeproposal.NewWork, GoalSummary: in.Title, ObjectiveMessageID: in.ObjectiveMessageID, Workspace: work}
-	criterion := in.AcceptanceQuote
-	if criterion == "" {
-		criterion = in.Acceptance
+	requirement := in.AcceptanceQuote
+	if requirement == "" {
+		requirement = in.Acceptance
 	}
-	if criterion != "" {
-		proposal.Acceptance = &routeproposal.AcceptanceCriterion{MessageID: in.AcceptanceMessageID, Quote: criterion}
+	if requirement != "" {
+		proposal.Requirement = &routeproposal.SupplementalRequirement{MessageID: in.AcceptanceMessageID, Quote: requirement}
 	}
-	out.Decision, out.Task, err = admitChatProposal(tx, events, source, []domain.ID{a.member.ID}, proposal)
+	out.Decision, out.Task, err = admitChatProposal(tx, events, source, []domain.ID{a.member.ID}, proposal, nil)
 	return out, err
 }
 

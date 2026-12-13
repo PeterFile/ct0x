@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { FormEvent, KeyboardEvent } from "react";
+import type { FormEvent, KeyboardEvent, ReactNode } from "react";
 import { ApiError, errorText, getAnswerPath, pendingWrites, readLocal, request, writeLocal } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { LiveRunActivity } from "../../api/liveActivity";
@@ -9,10 +9,11 @@ import { Icon } from "../../Icon";
 import { DecisionCard } from "../inbox/Inbox";
 import { MemberAvatar } from "../members/MemberAvatar";
 import { useFeed, useTimeline } from "./history";
+import { useMessageRecovery } from "./MessageRecovery";
 import { ChangeSummary } from "../changes/ChangeSummary";
 import { useReplyChanges, type ChangeScope } from "../changes/useReplyChanges";
 import { Receipt, useSubmissionReceipts } from "./SubmissionReceipts";
-import { LiveActivity, RunControls, Tools } from "./LiveActivity";
+import { LiveActivity, RunControls, ReplyProgress } from "./LiveActivity";
 import { useReplies } from "./replies";
 import { recipientNames, type RecipientNames } from "./mentions";
 import { ArtifactPreview, MessageContent, plainMessageExcerpt } from "./MessageContent";
@@ -143,6 +144,7 @@ export function Chat({
   const memberById = useMemo(() => new Map(members.map(member => [member.id, member])), [members]);
   const activeMembers = useMemo(() => members.filter(member => member.status === "active"), [members]);
   const names = useMemo(() => recipientNames(members), [members]);
+  const recovery = useMessageRecovery(path, feed.items, names, messageRevision, activityFresh && !readOnly);
   const eligible = useMemo(() => {
     const allowed = policy.data?.allowed_worker_ids;
     return activeMembers.filter(member => !member.task_id &&
@@ -345,7 +347,7 @@ export function Chat({
         <LiveActivity history={rows} activity={replies.visible} path={path} names={memberById} administratorId={administratorId} onPreview={setPreview}>
           {({ message, divider, grouped: consecutive, time, stamp, quoted, excerpt }, interrupted) => {
             const grouped = consecutive && !interrupted;
-            const failedTools = replies.attached.get(message.id);
+            const steps = replies.attached.get(message.id) ?? message.reply_steps;
             const sender = message.source_kind === "member" ? memberById.get(message.sender_id) : undefined;
             const decision = decisionsByMessage?.get(message.id);
             const receipt = receipts.byMessage?.get(message.id);
@@ -358,7 +360,7 @@ export function Chat({
                 data-grouped={grouped} data-replying={draft.quote?.id === message.id}>
                 {message.reply_to_message_id && <MessageQuote id={message.reply_to_message_id} path={path} excerpt={excerpt}
                   source={message.quoted_source_kind} quoted={quoted} locate={timeline.locate} label={label} />}
-                {grouped ? timestamp : sender && !readOnly ? <MemberAvatar member={sender} onRecipient={() => choose(sender)} /> :
+                {grouped ? timestamp : sender ? <MemberAvatar member={sender} onRecipient={() => choose(sender)} /> :
                   <Avatar id={message.sender_id} kind={avatarKind(message.source_kind)} />}
                 <div className="message-body">
                   {grouped ? <span className="sr-only">{label(message)}</span> : <header>
@@ -367,7 +369,8 @@ export function Chat({
                     {timestamp}
                   </header>}
                   <MessageContent content={message.content} path={path} onPreview={setPreview} recipients={message.recipient_member_ids} names={names} />
-                  {failedTools && <Tools tools={failedTools} />}
+                  {message.source_kind === "member" && steps && steps.count > 0 &&
+                    <ReplyProgress key={steps.turn_id} steps={steps} message={message} memberLabel={label(message)} />}
                   {receipt && receipt.task_id === message.task_id && <Receipt receipt={receipt} message={message} visible={receipts.visible} />}
                   {receipts.failedAt === message.id && <div className="submission-receipt" role="alert">
                     <span>未能读取回执，验收结果未知。</span>
@@ -379,7 +382,7 @@ export function Chat({
                   {changed.byMessage.get(message.id)?.map(run =>
                     <ChangeSummary key={run.run_id} run={run} onLocate={timeline.locate} />)}
                   {(message.route?.status !== "clarification" || !decisionsByMessage || decision) &&
-                    <MessageRouting message={message} members={activeMembers} memberNames={names} path={messagesPath} readOnly={readOnly}
+                    <MessageRouting recovery={recovery.get(message.id)} message={message} members={activeMembers} memberNames={names} path={messagesPath} readOnly={readOnly}
                       onRerouted={result => { add([result.message]); onSent(result); }} />}
                   {!readOnly && authorization && onAnswer && <DecisionCard inline key={`${decision.id}:${decision.version}`}
                     decision={decision} members={members} onAnswer={onAnswer} />}
@@ -628,7 +631,8 @@ const steerLabels = {
   unknown: "等待确认",
 };
 
-function MessageRouting({ message, members, memberNames, path, readOnly, onRerouted }: {
+function MessageRouting({ message, recovery, members, memberNames, path, readOnly, onRerouted }: {
+  recovery?: ReactNode;
   message: Message;
   members: Member[];
   memberNames: RecipientNames;
@@ -648,10 +652,10 @@ function MessageRouting({ message, members, memberNames, path, readOnly, onRerou
   if (!label) {
     if (route.status === "unavailable") label = "安排未完成";
     else if (route.status === "clarification") label = "等待用户决定";
-    else if (route.queue_state === "awaiting_reconciliation") label = "等待对账";
+    else if (route.queue_state === "awaiting_reconciliation" && !recovery) label = "等待对账";
     else if (route.queue_state === "queued") label = names ? `${names} · 排队中` : "排队中";
   }
-  if (!label && !route?.detail) return null;
+  if (!label && !route.detail && !recovery) return null;
 
   async function reroute(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -674,7 +678,10 @@ function MessageRouting({ message, members, memberNames, path, readOnly, onRerou
   }
 
   return <>
-    <p className="message-route" aria-label="消息路由状态" data-status={route.status} data-queue={route.queue_state}>{[label, route?.detail].filter(Boolean).join(" · ")}</p>
+    {(label || route.detail) && <p className="message-route" aria-label="消息路由状态" data-status={route.status} data-queue={route.queue_state}>
+      {[label, route.detail].filter(Boolean).join(" · ")}
+    </p>}
+    {recovery}
     {!readOnly && route?.status === "unavailable" && !(route.steer_state && ["pending", "sending", "unknown"].includes(route.steer_state)) &&
       (open ? <form className="ws-form message-reroute" onSubmit={reroute}>
         <label>重新安排给<select name="recipient" defaultValue="">

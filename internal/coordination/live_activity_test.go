@@ -230,6 +230,11 @@ func TestActivityBoundedSnapshotAndUnknownToolReceipt(t *testing.T) {
 	if len(rows) != 12 || !rows[0].Uncertain || rows[0].State != domain.LiveToolRunning {
 		t.Fatalf("unexpected inferred completion: %+v", rows)
 	}
+	bus.FinishLiveActivity("turn", domain.RunUnknown, "")
+	closed := singleActivity(t, bus, scope, nil)
+	if len(closed.Tools) != len(rows) || !closed.Tools[0].Uncertain || closed.Tools[0].State != domain.LiveToolRunning {
+		t.Fatalf("lost uncertain operations on reconnect: %+v", closed)
+	}
 }
 
 func TestObservedToolTimesRequireEachTransition(t *testing.T) {

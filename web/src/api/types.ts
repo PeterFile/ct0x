@@ -127,6 +127,16 @@ export interface Member extends MemberInput, Scope {
   created_at: Timestamp;
 }
 
+export type MemberWorkItem = {
+  id: ID;
+  title: string;
+  created_at: Timestamp;
+} & (
+  | { kind: "turn"; section: "turns" | "history"; state: RunState; task_id?: ID }
+  | { kind: "task"; section: "tasks" | "history"; state: TaskStatus; task_id: ID }
+  | { kind: "delegation"; section: "tasks" | "history"; state: "active" | "reported" | "suppressed"; task_id: ID }
+);
+
 export interface PolicyInput {
   tier: PolicyTier;
   enabled: boolean;
@@ -214,7 +224,17 @@ export interface RerouteMessageInput {
   recipient_member_ids?: ID[];
 }
 
+export interface ReplySteps {
+  state: RunState;
+  turn_id: ID;
+  count: number;
+  failed?: number;
+  uncertain?: number;
+  cropped?: boolean;
+}
+
 export interface Message extends Scope {
+  reply_steps?: ReplySteps;
   id: ID;
   sequence: number;
   sender_id: ID;
@@ -680,7 +700,11 @@ export interface WorktreeDiffFile {
   old_path?: string;
 }
 
+export type ChangeAttribution = "observed" | "confirmed";
+
 export interface FileChange extends WorktreeDiffFile {
+  attribution?: ChangeAttribution;
+  interleaved?: boolean;
   additions: number;
   deletions: number;
   binary?: boolean;
@@ -699,7 +723,7 @@ export interface RunChanges extends Scope {
   reply_message_id?: ID;
   created_at: Timestamp;
   source: "worktree" | "workspace" | "native";
-  attribution?: "observed";
+  attribution?: ChangeAttribution;
   base_commit?: string;
   revision?: string;
   worktree_state?: "active" | "released";
@@ -942,6 +966,7 @@ export interface ReconcileResult {
 }
 
 export interface UnknownAttempt extends Attempt {
+  trigger_message_id?: ID;
   process: ProcessIdentity;
 }
 
@@ -1057,19 +1082,15 @@ export interface ExperienceInput {
   conditions?: string;
   original_message_id: ID;
   confirmation_message_id?: ID;
-  review_id?: ID;
-  submission_id?: ID;
   task_id?: ID;
-  artifact?: ArtifactRef;
+  report_id?: ID;
 }
 
 export interface RetireExperienceInput {
   retirement_message_id: ID;
   replacement_version?: string;
-  review_id?: ID;
-  submission_id?: ID;
   task_id?: ID;
-  artifact?: ArtifactRef;
+  report_id?: ID;
 }
 
 export interface ShareExperienceInput {
@@ -1147,6 +1168,7 @@ export type REST = {
   "POST /api/v1/projects": Command<ProjectInput, Project>;
   "GET /api/v1/me/pending-decisions": Query<PageQuery & Partial<Scope> & { status?: "open" | "answered" }, Page<Decision>>;
   "POST /api/v1/me/decisions/{decision}/answer": Command<AnswerInput, Decision>;
+  "GET /api/v1/me/usage": Query<import("./usage").UsageQuery, import("./usage").UsageReport>;
   "GET /api/v1/me/unknown-attempts": Query<PageQuery & Partial<Scope>, Page<UnknownAttempt>>;
   "GET /api/v1/me/agent-runs": Query<PageQuery & Partial<Scope> & { member_id?: ID }, Page<AgentRun>>;
   "GET /api/v1/me/agent-runs/{run}": Response<AgentRun>;
@@ -1190,6 +1212,7 @@ export type REST = {
   & Record<`GET ${TaskPath}/delegations`, Paged<WorkDelegation>>
   & Record<`POST ${TaskPath}/delegations`, Command<DelegationInput, WorkDelegation>>
   & Record<`GET ${TaskPath}/reports`, Paged<WorkReport>>
+  & Record<`GET ${TaskPath}/reports/{report}`, Response<WorkReport>>
   & Record<`POST ${TaskPath}/handbacks`, Command<HandbackInput, WorkReport>>
   & Record<`GET ${TaskPath}/submissions`, Paged<Submission>>
   & Record<`POST ${TaskPath}/submissions`, Command<SubmissionInput, Submission>>

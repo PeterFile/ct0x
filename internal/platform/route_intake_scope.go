@@ -88,15 +88,25 @@ func (s *Service) routeSnapshot(r domain.Reader, source domain.Message, setup ch
 	snap.PolicyID, snap.PolicyVersion = p.ID, p.Revision
 	snap.DefaultMember = setup.channel.DefaultChatMemberID
 	snap.Quote = setup.quote
+	textSource := setup.quote
+	if setup.followup != nil {
+		textSource = setup.followup.origin
+		if snap.Quote.ID == "" {
+			snap.Quote = textSource
+		}
+	}
 	snap.Quote.Content = clipRouteText(snap.Quote.Content, routeproposal.MaxQuoteBytes, 0)
 	snap.Quote.Route = nil
 	snap.GrantVersion, err = r.MessageRouteGrantGeneration(source.Scope)
 	if err != nil {
 		return snap, err
 	}
-	tasks, err := r.ActiveTasks(source.Scope)
-	if err != nil {
-		return snap, err
+	var tasks []domain.Task
+	if setup.followup == nil {
+		tasks, err = r.ActiveTasks(source.Scope)
+		if err != nil {
+			return snap, err
+		}
 	}
 	for _, task := range tasks {
 		snap.Tasks = append(snap.Tasks, routeTask{ID: task.ID, Title: clipRouteText(task.Title, 0, 120),
@@ -128,7 +138,7 @@ func (s *Service) routeSnapshot(r domain.Reader, source domain.Message, setup ch
 			break
 		}
 	}
-	return snap, snap.loadRecentContext(r, source, setup.quote)
+	return snap, snap.loadRecentContext(r, source, textSource)
 }
 
 func candidateScore(content string, id domain.ID, label, hint string) int {

@@ -123,11 +123,13 @@ const decisionReviewReceipt = `(SELECT json_object('outcome',r.outcome,'reason',
 	AND r.task_id=d.task_id AND r.task_revision=d.task_revision AND r.project_id=d.project_id AND r.channel_id=d.channel_id
 	AND r.reviewed_by='user')`
 
-func (r repository) PendingDecisions(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Decision], error) {
-	query, args := decisionScope(`SELECT `+decisionColumns+`,`+decisionUnavailableOptions+`,NULL`+decisionFrom+` WHERE d.recipient_id='user' AND d.status='open'
+const pendingDecisionFilter = `d.recipient_id='user' AND d.status='open'
 		AND p.archived_at IS NULL AND c.archived_at IS NULL AND (d.expires_at IS NULL OR d.expires_at>?)
-		AND `+decisionPolicyCurrent+` AND (`+decisionTaskCurrent+`) AND (`+decisionOwnerCurrent+`)
-		AND (`+decisionSourceCurrent+`) AND (`+decisionGrantCurrent+`)`, s)
+		AND ` + decisionPolicyCurrent + ` AND (` + decisionTaskCurrent + `) AND (` + decisionOwnerCurrent + `)
+		AND (` + decisionSourceCurrent + `) AND (` + decisionGrantCurrent + `)`
+
+func (r repository) PendingDecisions(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Decision], error) {
+	query, args := decisionScope(`SELECT `+decisionColumns+`,`+decisionUnavailableOptions+`,NULL`+decisionFrom+` WHERE `+pendingDecisionFilter, s)
 	return readPage(r, scanDecision, q, func(d domain.Decision) []string { return timeKey(d.CreatedAt, d.ID) }, query, "d.created_at, d.id", append([]any{nowUTC()}, args...)...)
 }
 
@@ -259,13 +261,15 @@ func (r repository) SaveDecision(d domain.Decision) error {
 		d.AnswerOptionIndex, nullZero(d.AnswerMessageID), stamp(d.CreatedAt), optionalTime(d.ExpiresAt), optionalTime(d.AnsweredAt), optionalTime(d.WithdrawnAt))
 }
 
+const delegationStatus = `CASE WHEN EXISTS(SELECT 1 FROM task_work_reports
+		WHERE delegation_id=d.id AND kind='delivered') THEN 'reported'
+		WHEN EXISTS(SELECT 1 FROM wakeups w WHERE w.delivery_id=d.delivery_id AND w.state='suppressed')
+		THEN 'suppressed' ELSE 'active' END`
+
 const delegationSelect = `SELECT d.id,d.project_id,d.channel_id,d.task_id,d.task_revision,d.assignment_id,d.mandate_id,
 		d.authority_generation,d.owner_member_id,COALESCE(d.parent_delegation_id,''),d.delegator_member_id,d.depth,
 		notice.sender_id,d.author_turn_id,COALESCE(d.author_attempt_id,''),d.member_id,d.question,d.artifact_versions_json,
-		delivery.message_id,d.delivery_id,d.max_delegations,CASE WHEN EXISTS(SELECT 1 FROM task_work_reports
-		WHERE delegation_id=d.id AND kind='delivered') THEN 'reported'
-        WHEN EXISTS(SELECT 1 FROM wakeups w WHERE w.delivery_id=d.delivery_id AND w.state='suppressed')
-        THEN 'suppressed' ELSE 'active' END,d.created_at,
+		delivery.message_id,d.delivery_id,d.max_delegations,` + delegationStatus + `,d.created_at,
 		COALESCE(dr.grant_id,''),COALESCE(dr.relative_path,''),COALESCE(dr.parent_root,''),COALESCE(dr.parent_key,''),COALESCE(dr.root_key,''),
 		COALESCE(dr.resolved_root,''),COALESCE(dr.node_id,''),COALESCE(dr.writable,0)
 		FROM task_work_delegations d JOIN deliveries delivery ON delivery.id=d.delivery_id
@@ -334,8 +338,7 @@ func (r repository) HasChildDelegationReportDelivery(s domain.Scope, parentDeleg
 	return readOne(r, scanBool, query+`)`, args...)
 }
 
-func (r repository) WorkReports(s domain.Scope, task domain.ID, q domain.PageQuery) (domain.Page[domain.WorkReport], error) {
-	query, args := `WITH reports(id,project_id,channel_id,task_id,task_revision,delegation_id,
+const workReportSelect = `WITH reports(id,project_id,channel_id,task_id,task_revision,delegation_id,
 		assignment_id,mandate_id,authority_generation,member_id,author_id,turn_id,attempt_id,coordinator_id,
 		kind,summary,artifact_versions,notice_id,delivery_id,created_at) AS (
 			SELECT r.id,r.project_id,r.channel_id,r.task_id,d.task_revision,r.delegation_id,
@@ -343,7 +346,7 @@ func (r repository) WorkReports(s domain.Scope, task domain.ID, q domain.PageQue
 				r.kind,r.summary,r.artifact_versions_json,COALESCE(dl.message_id,''),COALESCE(r.delivery_id,''),r.created_at
 			FROM task_work_reports r JOIN task_work_delegations d ON d.id=r.delegation_id
 			LEFT JOIN deliveries dl ON dl.id=r.delivery_id
-			WHERE r.project_id=? AND r.channel_id=? AND r.task_id=?
+			WHERE r.project_id=?1 AND r.channel_id=?2 AND r.task_id=?3
 			UNION ALL
 			SELECT h.id,h.project_id,h.channel_id,h.task_id,h.task_revision,'',h.assignment_id,h.mandate_id,
 				h.authority_generation,h.owner_member_id,m.sender_id,h.author_turn_id,h.author_attempt_id,h.coordinator_member_id,
@@ -351,14 +354,23 @@ func (r repository) WorkReports(s domain.Scope, task domain.ID, q domain.PageQue
 			FROM task_work_handbacks h JOIN messages m ON m.id=h.notice_message_id
 			LEFT JOIN deliveries dl ON dl.message_id=h.notice_message_id AND dl.project_id=h.project_id
 				AND dl.channel_id=h.channel_id AND dl.recipient_member_id=h.coordinator_member_id
-			WHERE h.project_id=? AND h.channel_id=? AND h.task_id=?
-		) SELECT * FROM reports WHERE 1=1`, []any{s.ProjectID, s.ChannelID, task, s.ProjectID, s.ChannelID, task}
-	return readPage(r, func(row scanner) (w domain.WorkReport, err error) {
-		err = row.Scan(&w.ID, &w.ProjectID, &w.ChannelID, &w.TaskID, &w.TaskRevision, &w.DelegationID,
-			&w.AssignmentID, &w.MandateID, &w.AuthorityGeneration, &w.MemberID, &w.AuthorID, &w.AuthorTurnID, &w.AuthorAttemptID,
-			&w.CoordinatorMemberID, &w.Kind, &w.Report, jsonInto(&w.Artifacts), &w.NoticeMessageID, &w.DeliveryID, when(&w.CreatedAt))
-		return
-	}, q, func(w domain.WorkReport) []string { return timeKey(w.CreatedAt, w.ID) }, query, "created_at, id", args...)
+			WHERE h.project_id=?1 AND h.channel_id=?2 AND h.task_id=?3
+		) SELECT * FROM reports WHERE 1=1`
+
+func scanWorkReport(row scanner) (w domain.WorkReport, err error) {
+	err = row.Scan(&w.ID, &w.ProjectID, &w.ChannelID, &w.TaskID, &w.TaskRevision, &w.DelegationID,
+		&w.AssignmentID, &w.MandateID, &w.AuthorityGeneration, &w.MemberID, &w.AuthorID, &w.AuthorTurnID, &w.AuthorAttemptID,
+		&w.CoordinatorMemberID, &w.Kind, &w.Report, jsonInto(&w.Artifacts), &w.NoticeMessageID, &w.DeliveryID, when(&w.CreatedAt))
+	return
+}
+
+func (r repository) WorkReport(s domain.Scope, task, report domain.ID) (domain.WorkReport, error) {
+	return readOne(r, scanWorkReport, workReportSelect+` AND id=?`, s.ProjectID, s.ChannelID, task, report)
+}
+
+func (r repository) WorkReports(s domain.Scope, task domain.ID, q domain.PageQuery) (domain.Page[domain.WorkReport], error) {
+	return readPage(r, scanWorkReport, q, func(w domain.WorkReport) []string { return timeKey(w.CreatedAt, w.ID) },
+		workReportSelect, "created_at, id", s.ProjectID, s.ChannelID, task)
 }
 
 func (r repository) InsertDelegation(d domain.WorkDelegation) error {

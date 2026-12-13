@@ -52,7 +52,7 @@ func TestParallelTraceBrowser(t *testing.T) {
 		finish := time.Now().UTC()
 		result.FinishedAt = &finish
 		if id.MemberID == peer.ID {
-			actual, estimated := .0015, .002
+			actual, estimated := 0.0, .002
 			result.Usage = &domain.Usage{InputTokens: 34, CacheReadTokens: 13, OutputTokens: 6}
 			result.UsageCalls = []domain.UsageCall{
 				{Time: start, Model: "demo/atlas", UsageTokens: domain.UsageTokens{Input: 13, Output: 4, CacheRead: 6, CacheWrite: 1}, CostBasis: domain.UsageActual, CostUSD: &actual},
@@ -90,7 +90,8 @@ func TestParallelTraceBrowser(t *testing.T) {
 	}
 	totals := trace.Stats.Usage
 	if trace.Stats.ElapsedMS == nil || trace.Stats.FailedRuns != 1 || totals.Aggregates != 2 || totals.Calls != 2 ||
-		totals.Input != 82 || totals.Output != 16 || totals.CacheRead != 29 || totals.CacheWrite != 3 || totals.UnknownCosts != 2 {
+		totals.Input != 82 || totals.Output != 16 || totals.CacheRead != 29 || totals.CacheWrite != 3 ||
+		totals.ActualCosts != 1 || totals.ActualUSD != 0 || totals.EstimatedCosts != 1 || totals.EstimatedUSD != .002 || totals.UnknownCosts != 2 {
 		t.Fatalf("追踪缺少真实耗时、失败或整轮用量 %+v", trace.Stats)
 	}
 	evidence := os.Getenv("AW_PARALLEL_TRACE_EVIDENCE")

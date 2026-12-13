@@ -361,14 +361,19 @@ func (r repository) UnknownAttempts(s domain.Scope, q domain.PageQuery) (domain.
 		FROM turns t WHERE t.state IN ('unknown','cancel_requested') AND NOT EXISTS(SELECT 1 FROM attempts a WHERE a.turn_id=t.id)
 		) SELECT id,project_id,channel_id,task_id,task_revision,assignment_id,actor_id,turn_id,state,
 		cancel_requested_at,worktree_path,worktree_base_commit,worktree_state,created_at,updated_at,external_pid,external_pgid,
-		external_process_started_at,external_boot_id FROM unknown_runs WHERE 1=1`
+		external_process_started_at,external_boot_id,
+		COALESCE((SELECT d.message_id FROM turns t JOIN deliveries d ON d.id=t.delivery_id
+			WHERE t.id=u.turn_id AND t.project_id=u.project_id AND t.channel_id=u.channel_id
+			AND t.member_id=u.actor_id AND t.state=u.state AND COALESCE(t.task_id,'')=u.task_id
+			AND d.project_id=t.project_id AND d.channel_id=t.channel_id AND d.recipient_member_id=t.member_id),'')
+		FROM unknown_runs u WHERE 1=1`
 	args := []any{}
 	query, args = optionalFilter(query, "project_id", s.ProjectID, args)
 	query, args = optionalFilter(query, "channel_id", s.ChannelID, args)
 
 	return readPage(r, func(row scanner) (out domain.UnknownAttempt, err error) {
 		var fields attemptFields
-		err = row.Scan(append(fields.targets(), &out.Process.PID, &out.Process.PGID, &out.Process.StartedAt, &out.Process.BootID)...)
+		err = row.Scan(append(fields.targets(), &out.Process.PID, &out.Process.PGID, &out.Process.StartedAt, &out.Process.BootID, &out.TriggerMessageID)...)
 		out.Attempt = fields.attempt()
 		return
 	}, q, func(a domain.UnknownAttempt) []string { return timeKey(a.CreatedAt, a.ID) }, query, "created_at, id", args...)

@@ -163,7 +163,8 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		} else if job.wakeup.TaskID == "" {
 			req.SystemPrompt += " 普通聊天不能直接读写项目。用户要求分析项目或修改并测试时，通过 create_task 指向用户原话，分别选择 read_only_investigation 或 workspace_write。用户要求先讨论或明确要求等待方案确认时，只在频道回复，不派工。受邀 Review 时在频道回复检查意见。"
 		}
-		experiences, err := memberExperiences(tx, access{turn: job.turn, member: job.member, task: task}, "", domain.PageQuery{Limit: 12})
+		reader := access{turn: job.turn, member: job.member, task: task}
+		experiences, err := memberExperiences(tx, reader, "", domain.PageQuery{Limit: 12})
 		if err != nil {
 			return err
 		}
@@ -172,21 +173,13 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				input.Experience = append(input.Experience, experience)
 			}
 		}
-		shared, err := sharedExperience(tx, job.wakeup)
+		shared, err := sharedExperience(tx, job.wakeup, reader)
 		if err != nil {
 			return err
 		}
 		if shared.ID != "" && (input.TaskID == "" || shared.TaskID == input.TaskID) {
 			input.SharedExperienceID = shared.ID
 			input.Experience = append([]domain.ProjectExperience{shared}, input.Experience...)
-		}
-		for _, e := range input.Experience {
-			if e.Artifact != nil {
-				artifactRefs = append(artifactRefs, *e.Artifact)
-			}
-			if e.Retirement != nil && e.Retirement.Artifact != nil {
-				artifactRefs = append(artifactRefs, *e.Retirement.Artifact)
-			}
 		}
 		input.ArtifactReads, err = tx.ArtifactReadReferences(scope, job.member.ID, artifactRefs)
 		if err != nil {
@@ -410,7 +403,7 @@ func workspacePermissions(r domain.Reader, a access, grants []domain.WorkspaceGr
 	var target *contextpack.WorktreeTarget
 	if tree := a.attempt.Worktree; tree != nil {
 		target = &contextpack.WorktreeTarget{Path: tree.Path,
-			Instruction: "本轮在此 Git 工作树内修改和验证。完成后直接调用 submit_result，填写摘要及幂等键即可提交当前任务，工作树变更会随提交进入验收。已有原生修改无需重复调用 publish_artifact。用 read_workspace_file 读取工作树文件，用 write_workspace_file 写入完整正文。读取时将这里的 write_grant_id 填入 read_grant_id，写入时沿用 write_grant_id。path 填工作树内的相对路径。"}
+			Instruction: "本轮在此 Git 工作树内修改和验证。完成后说明改动和检查结果。平台会封存工作树，用户可查看差异并手动合回，无需为合回提交成果。用 read_workspace_file 读取工作树文件，用 write_workspace_file 写入完整正文。读取时将这里的 write_grant_id 填入 read_grant_id，写入时沿用 write_grant_id。path 填工作树内的相对路径。"}
 	}
 	for _, g := range grants {
 		if target != nil {

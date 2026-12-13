@@ -30,7 +30,7 @@ func TestAggregateUsageCosts(t *testing.T) {
 			Accounting:  &domain.InferenceAccounting{Cost: cost, Usage: &domain.Usage{InputTokens: 27, CacheReadTokens: 10, OutputTokens: 5}, CacheWriteTokens: &write, Complete: true}})
 	}
 	report := ledger.Report()
-	want := domain.UsageTotals{UsageTokens: domain.UsageTokens{Input: 70, Output: 35, CacheRead: 70, CacheWrite: 49}, Aggregates: 7, ActualUSD: 0.15, EstimatedUSD: 0.1, SubscriptionUSD: 0.25, UnknownCosts: 3}
+	want := domain.UsageTotals{UsageTokens: domain.UsageTokens{Input: 70, Output: 35, CacheRead: 70, CacheWrite: 49}, Aggregates: 7, ActualCosts: 2, EstimatedCosts: 1, SubscriptionCosts: 1, ActualUSD: 0.15, EstimatedUSD: 0.1, SubscriptionUSD: 0.25, UnknownCosts: 3}
 	if report.Totals != want || len(report.Rankings["task"]) != 1 || report.Rankings["task"][0].UsageTotals != want {
 		t.Fatalf("usage or price = %+v", report)
 	}

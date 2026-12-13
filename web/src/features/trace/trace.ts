@@ -1,7 +1,8 @@
+import type { UsageCall } from "../../api/usage";
 import { publicTool } from "../../api/liveActivity";
 import type { AgentRun, ExecutionReceipt } from "../../api/types";
 import { runStates } from "../operations/tasks";
-import { modelMetrics, publicModel, type MeasuredRun, type RunTrace, type UsageCall } from "./models";
+import { modelMetrics, publicModel, type MeasuredRun, type RunTrace } from "./models";
 
 const phases = {
   thinking: "模型思考", responding: "组织回复", working: "执行工作",
@@ -140,7 +141,7 @@ export function runTrace(run: AgentRun, measurement?: MeasuredRun) {
   const valid = usage && count(usage.input_tokens) && count(usage.cache_read_tokens) && count(usage.output_tokens) &&
     usage.cache_read_tokens <= usage.input_tokens && count(tokens);
   const time = count(total) ? duration(total) : "未知";
-  const counts = measurement && modelMetrics(measurement.stats, measurement.usage_calls ?? [], time);
+  const counts = measurement && modelMetrics(measurement.stats, time);
   const metrics = counts?.metrics ?? [
     ["耗时", time],
     ["费用", costLabel(accounting?.cost)],
@@ -199,8 +200,7 @@ export function collaborationTrace(graph: RunTrace) {
   const trace = timeline(steps);
   const stats = graph.stats;
   const total = !graph.partial && count(stats?.elapsed_ms) ? stats.elapsed_ms : undefined;
-  const counts = modelMetrics(stats, graph.runs.flatMap(run => run.usage_calls ?? []),
-    total === undefined ? "未知" : duration(total), "全程耗时");
+  const counts = modelMetrics(stats, total === undefined ? "未知" : duration(total), "全程耗时");
   const partial = graph.partial || stats.incomplete_usage_runs > 0 || stats.incomplete_tool_runs > 0;
   return { ...trace, metrics: counts.metrics, counts, choices, members: members.size, partial, clock: total ?? trace.span };
 }

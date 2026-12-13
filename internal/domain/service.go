@@ -123,10 +123,6 @@ type OrdinaryKernelProvider interface {
 	OrdinaryKernelRun(providerID string) bool
 }
 
-type NativeVerificationProvider interface {
-	SupportsNativeVerification(providerID string) bool
-}
-
 type GatedLaunchProvider interface {
 	Provider
 	LaunchBootID() (string, error)
@@ -159,6 +155,7 @@ type Service interface {
 	ArchiveProfile(context.Context, ID, Mutation) (AgentProfile, error)
 	Members(context.Context, Scope, PageQuery) (Page[Member], error)
 	MemberDirectory(context.Context, Scope, PageQuery) (Page[Member], error)
+	MemberWork(context.Context, Scope, ID, PageQuery) (Page[MemberWorkItem], error)
 	SaveMember(context.Context, Scope, ID, MemberInput, Mutation) (Member, error)
 	LeaveMember(context.Context, Scope, ID, Mutation) (Member, error)
 	History(context.Context, Scope, HistoryQuery) (Page[Message], error)
@@ -201,6 +198,7 @@ type Service interface {
 	AddWorkInput(context.Context, Scope, ID, WorkInput, Mutation) (TaskWorkInput, error)
 	Delegations(context.Context, Scope, ID, PageQuery) (Page[WorkDelegation], error)
 	DelegateWork(context.Context, Scope, ID, DelegationInput, Mutation) (WorkDelegation, error)
+	WorkReport(context.Context, Scope, ID, ID) (WorkReport, error)
 	WorkReports(context.Context, Scope, ID, PageQuery) (Page[WorkReport], error)
 	HandbackWork(context.Context, Scope, ID, HandbackInput, Mutation) (WorkReport, error)
 	Submissions(context.Context, Scope, ID, PageQuery) (Page[Submission], error)

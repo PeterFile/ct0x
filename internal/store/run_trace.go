@@ -21,6 +21,12 @@ const traceAnchor = `SELECT t.project_id,t.channel_id,COALESCE(t.task_id,''),COA
 	JOIN channels c ON c.id=t.channel_id AND c.project_id=p.id AND c.archived_at IS NULL
 	WHERE t.id=?`
 
+const traceGrantAccess = `NOT EXISTS (SELECT 1 FROM turn_execution_roots x JOIN workspace_grants g ON g.id=x.source_grant_id
+		WHERE x.turn_id=t.id AND g.status='revoked')
+	AND NOT EXISTS (SELECT 1 FROM assignments a JOIN mandates ma ON ma.id=a.mandate_id
+		JOIN json_each(ma.grant_ids_json) ref LEFT JOIN workspace_grants g ON g.id=ref.value
+		WHERE a.id=w.assignment_id AND COALESCE(g.status,'')<>'active')`
+
 const traceRuns = `WITH RECURSIVE roots(id) AS (
 	SELECT ?4
 	UNION
@@ -61,11 +67,7 @@ JOIN deliveries d ON d.id=t.delivery_id
 LEFT JOIN root_budget_deliveries b ON b.delivery_id=t.delivery_id
 LEFT JOIN channel_discussion_events e ON e.message_id=d.message_id AND e.project_id=t.project_id AND e.channel_id=t.channel_id
 WHERE t.project_id=?1 AND t.channel_id=?2
-	AND NOT EXISTS (SELECT 1 FROM turn_execution_roots x JOIN workspace_grants g ON g.id=x.source_grant_id
-		WHERE x.turn_id=t.id AND g.status='revoked')
-	AND NOT EXISTS (SELECT 1 FROM assignments a JOIN mandates ma ON ma.id=a.mandate_id
-		JOIN json_each(ma.grant_ids_json) ref LEFT JOIN workspace_grants g ON g.id=ref.value
-		WHERE a.id=w.assignment_id AND COALESCE(g.status,'')<>'active')
+	AND ` + traceGrantAccess + `
 ORDER BY t.id=?5 DESC,t.created_at DESC,t.id DESC LIMIT ?6`
 
 type traceRow struct {

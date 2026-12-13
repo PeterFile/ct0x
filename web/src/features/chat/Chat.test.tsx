@@ -2,7 +2,11 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, expect, it, vi } from "vitest";
 import type { Member, Message } from "../../api/types";
 import { applyLiveActivity } from "../../api/liveActivity";
+import { stubDialogMethods } from "../../test/dialog";
+import { traceResponse } from "../../test/trace";
 import { Chat } from "./Chat";
+
+stubDialogMethods();
 
 const scope = { project_id: "p1", channel_id: "c1", created_at: "2026-12-02T10:00:00" };
 const member: Member = { ...scope, id: "a", name: "林青", lifecycle: "permanent", status: "active", join_kind: "manual" };
@@ -613,4 +617,104 @@ it("正式消息先到但原轮核对失败时，重合片段可展开，正文�
   fireEvent.click(detail);
   expect(screen.getByText(frame.text)).toBeVisible();
   expect(screen.getByRole("button", { name: "重新核对回复" })).toBeEnabled();
+});
+
+it("只有真实步骤才显示摘要，全部成功后收起，展开时只展示本轮的公开内容", async () => {
+  const completed = { ...message, reply_steps: { turn_id: "finished", state: "succeeded" as const, count: 1 } };
+  const plain = { ...message, id: "plain", content: "继续讨论", sequence: 2 };
+  const record = { ...scope, id: "finished", member_id: member.id, state: "succeeded" as const, reply_message_id: completed.id,
+    receipt: { tools: [{ index: 1, kind: "read", name: "读取表头", summary: "表头.csv", state: "succeeded",
+      key: "private-native-call", output: "private-result" }], text: "private-diagnostic" } };
+  const read = vi.fn().mockResolvedValueOnce(page(completed, plain))
+    .mockResolvedValueOnce(Response.json({ ...record, reply_message_id: plain.id }))
+    .mockResolvedValueOnce(Response.json(record))
+    .mockResolvedValueOnce(traceResponse(record, member.name!));
+  vi.stubGlobal("fetch", read);
+  openChat();
+  const summary = await screen.findByText("已完成 1 个步骤");
+  expect(within(screen.getByText(plain.content).closest("article")!).queryByLabelText("回复步骤")).toBeNull();
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText("读取表头")).toBeNull();
+  fireEvent.click(summary);
+  await screen.findByText("无法核对本轮步骤。");
+  expect(screen.queryByRole("button", { name: "查看追踪" })).toBeNull();
+  expect(screen.queryByText("读取表头")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "重试" }));
+  expect(await screen.findByText("读取表头")).toBeVisible();
+  expect(screen.getByText("表头.csv")).toBeVisible();
+  expect(summary.closest("article")).not.toHaveTextContent("private-");
+  fireEvent.click(screen.getByRole("button", { name: "查看追踪" }));
+  const dialog = await screen.findByRole("dialog", { name: "追踪" }, { timeout: 5000 });
+  await within(dialog).findByRole("button", { name: /读取表头.*表头.csv/ });
+  expect(dialog).toHaveTextContent("林青");
+  expect(dialog).toHaveTextContent("读取表头 · 表头.csv");
+  expect(dialog).not.toHaveTextContent(/private-|继续讨论/);
+  fireEvent.click(within(dialog).getByRole("button", { name: "关闭追踪" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  const path = "/api/v1/me/agent-runs/finished";
+  expect(read.mock.calls.slice(1).map(([url]) => url)).toEqual([path, path, path + "/trace"]);
+});
+
+it.each(["failed", "unknown", "succeeded"] as const)("重连后 %s 轮次中结果不明的操作只出现在已发布的对应消息下", async state => {
+  const frame = { ...scope, turn_id: "published", member_id: member.id, sequence: 1, closed: true, state,
+    tools: [{ index: 1, kind: "read", state: "running", name: "检查列名" }] };
+  const live = applyLiveActivity(new Map(), JSON.stringify(frame), "p1", "c1");
+  const sent = { ...message, reply_steps: { turn_id: "published", state, count: 1, uncertain: 1 } };
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/agent-runs/published")
+    ? Response.json({ ...scope, id: "published", state, member_id: member.id, messages: [message],
+      receipt: { tools: frame.tools } }) : page(sent)));
+  render(<Chat {...chat([member]).props} activity={live} activityFresh />);
+  const published = within((await screen.findByText(message.content)).closest("article")!);
+  expect(await published.findByText("检查列名")).toBeVisible();
+  expect(published.getByText("结果待核对")).toBeVisible();
+  expect(screen.getAllByText("检查列名")).toHaveLength(1);
+  expect(screen.queryByText("进行中")).toBeNull();
+  expect(screen.queryByRole("region", { name: "当前运行" })).toBeNull();
+});
+
+it("有步骤的正式回复抢先到达时，重合的流式文字不重复显示，其他轮次不受影响", async () => {
+  const frame = { ...scope, turn_id: "reported", member_id: member.id, sequence: 1, replace: true, state: "running", text: "请确认" };
+  const live = applyLiveActivity(new Map(), JSON.stringify(frame), "p1", "c1", undefined, Date.parse(scope.created_at));
+  const both = applyLiveActivity(live, JSON.stringify({ ...frame, turn_id: "active", text: "继续检查" }), "p1", "c1");
+  const read = vi.fn().mockResolvedValueOnce(page({ ...message, reply_steps: { turn_id: "reported", state: "succeeded", count: 1 } }));
+  vi.stubGlobal("fetch", read);
+  render(<Chat {...chat([member]).props} activity={both} activityFresh />);
+  expect(await screen.findByText("已完成 1 个步骤")).toBeVisible();
+  expect(screen.getAllByText(/请确认/)).toHaveLength(1);
+  expect(screen.getByText("继续检查")).toBeVisible();
+  expect(screen.getAllByRole("button", { name: "停止运行" })).toHaveLength(1);
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+it("成员先通过工具发言，轮次失败后将步骤归入已发出的消息", async () => {
+  const frame = { ...scope, turn_id: "sent", member_id: member.id, sequence: 1, replace: true, state: "running",
+    tools: [{ index: 1, kind: "command", state: "running", name: "核对表头" }] };
+  const live = applyLiveActivity(new Map(), JSON.stringify(frame), "p1", "c1");
+  const tools = [{ ...frame.tools[0], state: "failed" }];
+  const closed = applyLiveActivity(live, JSON.stringify({ ...frame, sequence: 2, tools, state: "failed", closed: true }), "p1", "c1");
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/agent-runs/sent")
+    ? Response.json({ ...scope, id: "sent", state: "failed", member_id: member.id, messages: [message], receipt: { tools } })
+    : page(message)));
+  const base = chat([member]).props;
+  const view = render(<Chat {...base} activity={live} activityFresh />);
+  await screen.findByText(message.content);
+  view.rerender(<Chat {...base} activity={closed} activityFresh />);
+  const published = within(screen.getByText(message.content).closest("article")!);
+  expect(await published.findByText("核对表头")).toBeVisible();
+  expect(published.getByText(/运行失败/)).toBeVisible();
+  expect(screen.getAllByText("核对表头")).toHaveLength(1);
+});
+
+it("未知轮次重连时以已对账记录为准，不重复请求同一回执", async () => {
+  const tools = [{ index: 1, kind: "read", state: "failed", name: "核对账单" }];
+  const frame = { ...scope, turn_id: "reconciled", member_id: member.id, sequence: 1, state: "unknown", closed: true, tools };
+  const live = applyLiveActivity(new Map(), JSON.stringify(frame), "p1", "c1");
+  const read = vi.fn().mockResolvedValueOnce(page(message)).mockResolvedValueOnce(Response.json({
+    ...scope, id: "reconciled", member_id: member.id, state: "failed_reconciled", messages: [message], receipt: { tools },
+  }));
+  vi.stubGlobal("fetch", read);
+  render(<Chat {...chat([member]).props} activity={live} activityFresh />);
+  expect(await screen.findByText(/运行失败/)).toBeVisible();
+  expect(screen.queryByText("运行结果待核对")).toBeNull();
+  expect(read).toHaveBeenCalledTimes(2);
 });

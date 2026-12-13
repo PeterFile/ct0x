@@ -31,7 +31,7 @@ func (r Request) Decode(output io.Reader) (Proposal, error) {
 
 func (r Request) decode(raw []byte) (Proposal, error) {
 	fields, err := exactObject(raw, "action", "task_ref", "goal_summary", "speaker_ref", "reason", "workspace_need", "clarification",
-		"workspace_target", "directory_limit", "objective_ref", "acceptance_criterion")
+		"workspace_target", "directory_limit", "objective_ref", "supplemental_requirement")
 	if err != nil {
 		return Proposal{}, err
 	}
@@ -88,7 +88,7 @@ func (r Request) decode(raw []byte) (Proposal, error) {
 	if err != nil {
 		return p, err
 	}
-	p.Acceptance, err = r.decodeCriterion(fields["acceptance_criterion"], p.Intent)
+	p.Requirement, err = r.decodeRequirement(fields["supplemental_requirement"], p.Intent)
 	return p, err
 }
 

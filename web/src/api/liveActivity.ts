@@ -225,12 +225,13 @@ function nextParts(previous: LiveRunActivity | undefined, frame: Frame, order: n
   }
   for (const tool of tools.slice(split)) mergeTool(tool);
   if (frame.closed) {
-    parts = parts.filter(part => part.kind === "tool" && (part.tool.state === "failed" ||
-      (frame.state !== "succeeded" && part.tool.state === "succeeded")));
+    parts = parts.filter(part => part.kind === "tool" && (part.tool.state !== "succeeded" || frame.state !== "succeeded"))
+      .map(part => part.kind === "tool" && (part.tool.state === "pending" || part.tool.state === "running")
+        ? { ...part, tool: { ...part.tool, uncertain: true } } : part);
     const reason = frame.reason && !/[\/\\\p{Cc}]/u.test(frame.reason) ? frame.reason : undefined;
     const discardedText = previous?.parts.some(part => part.kind === "text" || (part.kind === "receipt" && part.discardedText)) ?? false;
-    const receiptAt = previous ? at : parts.at(-1)?.at ?? at;
-    parts.push({ order: ++order, at: receiptAt, kind: "receipt", reason, discardedText });
+    const receipt = last?.kind === "receipt" ? last : { order: ++order, at: previous ? at : parts.at(-1)?.at ?? at };
+    parts.push({ ...receipt, kind: "receipt", reason, discardedText });
     return parts;
   }
   if (!parts.length || (!delta && beforeTools === parts.length && (last?.kind === "phase" ||

@@ -36,18 +36,7 @@ func taskRouteSource(r domain.Reader, source domain.Message) (routeproposal.Prop
 	return admitted.Route, err == nil, err
 }
 
-func admitChat(tx domain.Transaction, events *[]domain.Event, source domain.Message, recipients []domain.ID) (*domain.Decision, *domain.Task, error) {
-	route, found, err := messageRouteProposal(tx, source)
-	if err != nil {
-		return nil, nil, err
-	}
-	if !found {
-		return nil, nil, domain.PreconditionFailed
-	}
-	return admitChatProposal(tx, events, source, recipients, route)
-}
-
-func admitChatProposal(tx domain.Transaction, events *[]domain.Event, source domain.Message, recipients []domain.ID, route routeproposal.Proposal) (*domain.Decision, *domain.Task, error) {
+func admitChatProposal(tx domain.Transaction, events *[]domain.Event, source domain.Message, recipients []domain.ID, route routeproposal.Proposal, followup *workReference) (*domain.Decision, *domain.Task, error) {
 	if !localRouteTextInScope(source.Scope, source) || route.Intent == routeproposal.DiscussOnly || route.Intent == routeproposal.HoldWork {
 		return nil, nil, domain.Forbidden
 	}
@@ -69,7 +58,7 @@ func admitChatProposal(tx domain.Transaction, events *[]domain.Event, source dom
 		return admitted.Decision, admitted.Task, err
 	}
 	result := chatAdmission{Route: route}
-	result.Decision, result.Task, err = decideChatAdmission(tx, events, source, recipients, route)
+	result.Decision, result.Task, err = decideChatAdmission(tx, events, source, recipients, route, followup)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -83,7 +72,7 @@ func admitChatProposal(tx domain.Transaction, events *[]domain.Event, source dom
 	return result.Decision, result.Task, nil
 }
 
-func decideChatAdmission(tx domain.Transaction, events *[]domain.Event, source domain.Message, recipients []domain.ID, route routeproposal.Proposal) (*domain.Decision, *domain.Task, error) {
+func decideChatAdmission(tx domain.Transaction, events *[]domain.Event, source domain.Message, recipients []domain.ID, route routeproposal.Proposal, followup *workReference) (*domain.Decision, *domain.Task, error) {
 	p, err := policy(tx, source.Scope)
 	if err != nil {
 		return nil, nil, err
@@ -99,6 +88,10 @@ func decideChatAdmission(tx domain.Transaction, events *[]domain.Event, source d
 				Action: domain.ContinueWork, PolicyRevision: p.Revision}}
 		emit(events, domain.EventDecision, source.Scope, d.ID)
 		return &d, nil, tx.SaveDecision(d)
+	}
+	if followup != nil && followup.origin.ID != "" {
+		candidate.sources.PriorRequestID = followup.origin.ID
+		candidate.input.Description += "\n上次请求：" + followup.origin.Content
 	}
 	if err := recordTaskTextSources(tx, source, candidate.sources); err != nil {
 		return nil, nil, err
@@ -264,14 +257,14 @@ func extractTask(r domain.Reader, source domain.Message, proposed routeproposal.
 		candidate.sources.ObjectiveMessageID, candidate.sources.ObjectiveRevision = objective.ID, revision
 	}
 	candidate.input.Description += "\n目标摘要：" + route.GoalSummary
-	if route.Acceptance != nil {
-		acceptance, revision, err := currentRouteCriterion(r, source, *route.Acceptance)
+	if requirement := route.Requirement; requirement != nil {
+		original, revision, err := currentRouteRequirement(r, source, *requirement)
 		if err != nil {
 			return candidate, err
 		}
-		candidate.input.Acceptance = route.Acceptance.Quote
-		candidate.sources.AcceptanceQuote = route.Acceptance.Quote
-		candidate.sources.AcceptanceMessageID, candidate.sources.AcceptanceRevision = acceptance.ID, revision
+		candidate.input.Acceptance = requirement.Quote
+		candidate.sources.AcceptanceQuote = requirement.Quote
+		candidate.sources.AcceptanceMessageID, candidate.sources.AcceptanceRevision = original.ID, revision
 	}
 	_, constraints, err := effectiveWork(r, source.Scope, domain.Task{}, false)
 	if err != nil {

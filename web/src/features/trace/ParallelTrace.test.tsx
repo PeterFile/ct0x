@@ -15,7 +15,8 @@ const scope = { project_id: "p", channel_id: "c", task_id: "t" };
 const totals: TraceStats = {
   tool_calls: 0, failed_tools: 0, failed_runs: 0, incomplete_tool_runs: 0, incomplete_usage_runs: 0,
   usage: { input: 12, output: 6, cache_read: 8, cache_write: 3, calls: 0, aggregates: 1,
-    actual_usd: 0, estimated_usd: 0, subscription_usd: 0, unknown_costs: 1, unknown_cache_writes: 0 },
+    actual_costs: 0, estimated_costs: 0, subscription_costs: 0, actual_usd: 0, estimated_usd: 0, subscription_usd: 0,
+    unknown_costs: 1, unknown_cache_writes: 0 },
 };
 const anchor = {
   ...scope, id: "root", member_id: "m1", member_name: "小林", state: "succeeded", trust: "trusted_local",
@@ -166,13 +167,13 @@ it("服务端对整段取整后，摘要、时间轴和回放终点使用同一�
 it("全程与成员复用一份授权追踪，分别核对整轮、调用点、失败和费用", async () => {
   const measured = { ...peer, state: "succeeded", stats: {
     ...totals, elapsed_ms: 4000, tool_calls: 2, failed_tools: 1,
-    usage: { ...totals.usage, calls: 1, aggregates: 0, unknown_costs: 0, subscription_usd: 0.006 },
+    usage: { ...totals.usage, calls: 1, aggregates: 0, unknown_costs: 0, subscription_costs: 1, subscription_usd: 0.006 },
   }, usage_calls: [{ time: at(2), model: "provider/atlas", input: 12, output: 6, cache_read: 8,
     cache_write: 3, cost_basis: "subscription", cost_usd: 0.006 }] };
   const { request } = panel({ ...graph, runs: [anchor, measured, continuation],
     stats: { ...totals, tool_calls: 2, failed_tools: 1, elapsed_ms: 10000, usage: {
       ...totals.usage, input: 36, output: 18, cache_read: 24, cache_write: 9, calls: 1,
-      aggregates: 2, subscription_usd: 0.006, unknown_costs: 2,
+      aggregates: 2, subscription_costs: 1, subscription_usd: 0.006, unknown_costs: 2,
     } } }, () => ({ ...measured, receipt: { state: "succeeded", finished_at: at(5) } }));
   const trace = await openTrace();
   expect(trace.getByText("Token").nextElementSibling).toHaveTextContent("87");
@@ -193,4 +194,19 @@ it("全程与成员复用一份授权追踪，分别核对整轮、调用点、�
   fireEvent.click(trace.getByRole("button", { name: "协作全程" }));
   expect(trace.getByText("Token").nextElementSibling).toHaveTextContent("87");
   expect(request.mock.calls.filter(([url]) => url.endsWith("/trace"))).toHaveLength(1);
+});
+
+it("全程按账本条数区分真实零金额与未知费用，不依靠已截断的调用点", async () => {
+  const priced = { ...peer, usage_calls_cropped: true, stats: { ...peer.stats,
+    usage: { ...totals.usage, calls: 1, aggregates: 0, unknown_costs: 0, actual_costs: 1 } } };
+  panel({ ...graph, runs: [anchor, priced, continuation], stats: { ...graph.stats,
+    usage: { ...totals.usage, calls: 1, aggregates: 2, unknown_costs: 2, actual_costs: 1 } } });
+  const trace = await openTrace();
+  expect(trace.getByText("实报 $0")).toBeVisible();
+  expect(trace.getByText("未知 2 条")).toBeVisible();
+  expect(trace.queryByText("估算 $0")).toBeNull();
+  fireEvent.change(trace.getByLabelText("切换追踪轮次"), { target: { value: peer.id } });
+  expect(await trace.findByText("实报 $0")).toBeVisible();
+  expect(trace.getByText(/逐次明细已截断/)).toBeVisible();
+  expect(trace.queryByText("未知 2 条")).toBeNull();
 });

@@ -215,29 +215,19 @@ func (r repository) BindSkill(turn, id domain.ID, at time.Time) error {
 }
 
 const experienceColumns = `e.id,e.project_id,e.channel_id,e.problem,e.decision,e.component,e.applicable_version,e.conditions,
-	e.original_message_id,COALESCE(e.confirmation_message_id,''),COALESCE(e.review_id,''),COALESCE(e.submission_id,''),
-	COALESCE(e.task_id,''),COALESCE(e.artifact_id,''),COALESCE(e.version_id,''),e.confirmed_at,e.selected_at,e.retired_at,
-	COALESCE(e.retirement_message_id,''),e.replacement_version,COALESCE(e.retirement_review_id,''),
-	COALESCE(e.retirement_submission_id,''),COALESCE(e.retirement_task_id,''),COALESCE(e.retirement_artifact_id,''),
-	COALESCE(e.retirement_version_id,'')`
+	e.original_message_id,COALESCE(e.confirmation_message_id,''),COALESCE(e.task_id,''),COALESCE(e.report_id,''),
+	e.confirmed_at,e.selected_at,e.retired_at,COALESCE(e.retirement_message_id,''),e.replacement_version,
+	COALESCE(e.retirement_task_id,''),COALESCE(e.retirement_report_id,'')`
 
 const experienceSelect = `SELECT ` + experienceColumns + ` FROM project_experiences e WHERE e.project_id=?`
 
 func scanExperience(row scanner) (x domain.ProjectExperience, err error) {
-	var artifact, retiredArtifact domain.ArtifactRef
 	var retirement domain.RetireExperienceInput
 	err = row.Scan(&x.ID, &x.ProjectID, &x.ChannelID, &x.Problem, &x.Decision, &x.Component, &x.ApplicableVersion, &x.Conditions,
-		&x.OriginalMessageID, &x.ConfirmationMessageID, &x.ReviewID, &x.SubmissionID, &x.TaskID, &artifact.ArtifactID, &artifact.VersionID,
-		when(&x.ConfirmedAt), when(&x.SelectedAt), maybeWhen(&x.RetiredAt), &retirement.RetirementMessageID, &retirement.ReplacementVersion,
-		&retirement.ReviewID, &retirement.SubmissionID, &retirement.TaskID, &retiredArtifact.ArtifactID, &retiredArtifact.VersionID)
-	if artifact.ArtifactID != "" {
-		x.Artifact = &artifact
-	}
+		&x.OriginalMessageID, &x.ConfirmationMessageID, &x.TaskID, &x.ReportID, when(&x.ConfirmedAt), when(&x.SelectedAt),
+		maybeWhen(&x.RetiredAt), &retirement.RetirementMessageID, &retirement.ReplacementVersion, &retirement.TaskID, &retirement.ReportID)
 	if x.RetiredAt != nil {
 		x.Retirement = &retirement
-		if retiredArtifact.ArtifactID != "" {
-			retirement.Artifact = &retiredArtifact
-		}
 	}
 	return
 }
@@ -261,9 +251,6 @@ func (r repository) Experiences(s domain.Scope, text string, q domain.PageQuery)
 	return readPage(r, scanExperience, q, func(x domain.ProjectExperience) []string { return timeKey(x.ConfirmedAt, x.ID) },
 		query, "e.confirmed_at, e.id", args...)
 }
-
-const experienceVisible = ` AND (e.review_id IS NULL OR e.confirmation_message_id IS NOT NULL OR e.confirmed_at=e.selected_at
-	OR NOT EXISTS(SELECT 1 FROM messages m WHERE m.id=e.original_message_id AND m.created_at>e.confirmed_at))`
 
 const experienceLiteral = ` AND NOT EXISTS(SELECT 1 FROM json_each(?) term
 	WHERE instr(lower(e.component),lower(term.value))=0
@@ -289,7 +276,7 @@ func experiencesStatement(s domain.Scope, terms []string, ordered bool) (string,
 		}
 		args = []any{match, s.ProjectID}
 	}
-	query, args = optionalFilter(query+experienceVisible, "e.channel_id", s.ChannelID, args)
+	query, args = optionalFilter(query, "e.channel_id", s.ChannelID, args)
 
 	if len(terms) != 0 {
 		query += experienceLiteral
@@ -317,40 +304,25 @@ func (r repository) Experience(project, id domain.ID) (domain.ProjectExperience,
 }
 
 func (r repository) SaveExperience(x domain.ProjectExperience) error {
-	var artifact, retiredArtifact domain.ArtifactRef
 	var retirement domain.RetireExperienceInput
 	var retirementID any
-	if x.Artifact != nil {
-		artifact = *x.Artifact
-	}
 	if x.Retirement != nil {
 		retirement = *x.Retirement
 		retirementID = "experience:" + string(x.ID)
-		if retirement.Artifact != nil {
-			retiredArtifact = *retirement.Artifact
-		}
 	}
 	err := r.change(`INSERT INTO project_experiences(id,workspace_id,project_id,channel_id,problem,decision,component,
-		applicable_version,conditions,original_message_id,confirmation_message_id,review_id,submission_id,task_id,artifact_id,version_id,
-		confirmed_at,selected_at,retirement_id,retired_at,retirement_message_id,replacement_version,retirement_review_id,
-		retirement_submission_id,retirement_task_id,retirement_artifact_id,retirement_version_id)
-		SELECT ?,p.workspace_id,p.id,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM projects p WHERE p.id=?
-		AND (? IS NULL OR EXISTS(SELECT 1 FROM submissions s WHERE s.id=? AND s.project_id=p.id AND s.channel_id=?))
-		AND (? IS NULL OR EXISTS(SELECT 1 FROM submissions s WHERE s.id=? AND s.project_id=p.id AND s.channel_id=?))
-		AND (? IS NULL OR EXISTS(SELECT 1 FROM artifact_versions v WHERE v.id=? AND v.artifact_id=? AND v.project_id=p.id AND v.channel_id=?))
+		applicable_version,conditions,original_message_id,confirmation_message_id,task_id,report_id,confirmed_at,selected_at,
+		retirement_id,retired_at,retirement_message_id,replacement_version,retirement_task_id,retirement_report_id)
+		SELECT ?,p.workspace_id,p.id,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM projects p WHERE p.id=?
 		ON CONFLICT(id) DO UPDATE SET selected_at=excluded.selected_at,retired_at=excluded.retired_at,
 		retirement_id=excluded.retirement_id,retirement_message_id=excluded.retirement_message_id,
-		replacement_version=excluded.replacement_version,retirement_review_id=excluded.retirement_review_id,
-		retirement_submission_id=excluded.retirement_submission_id,retirement_task_id=excluded.retirement_task_id,
-		retirement_artifact_id=excluded.retirement_artifact_id,retirement_version_id=excluded.retirement_version_id
+		replacement_version=excluded.replacement_version,retirement_task_id=excluded.retirement_task_id,
+		retirement_report_id=excluded.retirement_report_id
 		WHERE project_id=excluded.project_id AND channel_id=excluded.channel_id AND retired_at IS NULL`,
 		domain.PreconditionFailed, x.ID, x.ChannelID, x.Problem, x.Decision, x.Component, x.ApplicableVersion,
-		x.Conditions, x.OriginalMessageID, nullZero(x.ConfirmationMessageID), nullZero(x.ReviewID), nullZero(x.SubmissionID), nullZero(x.TaskID),
-		nullZero(artifact.ArtifactID), nullZero(artifact.VersionID), stamp(x.ConfirmedAt), stamp(x.SelectedAt), retirementID,
-		optionalTime(x.RetiredAt), nullZero(retirement.RetirementMessageID), retirement.ReplacementVersion, nullZero(retirement.ReviewID),
-		nullZero(retirement.SubmissionID), nullZero(retirement.TaskID), nullZero(retiredArtifact.ArtifactID), nullZero(retiredArtifact.VersionID),
-		x.ProjectID, nullZero(x.SubmissionID), x.SubmissionID, x.ChannelID, nullZero(retirement.SubmissionID), retirement.SubmissionID, x.ChannelID,
-		nullZero(artifact.VersionID), artifact.VersionID, artifact.ArtifactID, x.ChannelID)
+		x.Conditions, x.OriginalMessageID, nullZero(x.ConfirmationMessageID), nullZero(x.TaskID), nullZero(x.ReportID),
+		stamp(x.ConfirmedAt), stamp(x.SelectedAt), retirementID, optionalTime(x.RetiredAt), nullZero(retirement.RetirementMessageID),
+		retirement.ReplacementVersion, nullZero(retirement.TaskID), nullZero(retirement.ReportID), x.ProjectID)
 	if err == nil {
 		*r.searchDirty = true
 	}
