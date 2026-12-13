@@ -268,7 +268,6 @@ type reconciliation struct {
 	operations []domain.WorkspaceOperation
 	grants     []domain.WorkspaceGrant
 	native     *domain.NativeWorkerRecord
-	darwin     *domain.DarwinVerificationRecord
 	volume     *domain.WorktreeVolumeRecord
 }
 
@@ -294,14 +293,11 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 		if err != nil {
 			return snapshot, err
 		}
-		darwin, err := r.DarwinVerificationRecord(t.Scope, t.ID)
-		if err == nil {
-			snapshot.darwin = &darwin
-		} else if !errors.Is(err, domain.NotFound) {
-			return snapshot, err
-		}
-		if !reconcilableVerificationAttempt(t, in.Process, snapshot.volume, snapshot.darwin) {
+		if !reconcilableAttempt(t, in.Process, snapshot.volume) {
 			return snapshot, nil
+		}
+		if err := requireRecoverableExecution(r, t.Scope, t.ID); err != nil {
+			return snapshot, err
 		}
 		snapshot.node, err = s.projectExecutionNode(r, t.ProjectID)
 		if err != nil {
@@ -313,7 +309,7 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 		} else if !errors.Is(err, domain.NotFound) {
 			return snapshot, err
 		}
-		if snapshot.native != nil && snapshot.volume != nil || snapshot.darwin != nil && (snapshot.native != nil || snapshot.volume != nil) {
+		if snapshot.native != nil && snapshot.volume != nil {
 			return snapshot, domain.PreconditionFailed
 		}
 		ops, err := r.Operations(t.ID)
@@ -383,13 +379,11 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 	var probeErr error
 	var nativeReview *domain.NativeReconcileReview
 	var fencedVolume domain.WorktreeVolumeRecord
-	if reconcilableVerificationAttempt(snapshot.turn, in.Process, snapshot.volume, snapshot.darwin) {
+	if reconcilableAttempt(snapshot.turn, in.Process, snapshot.volume) {
 		if snapshot.volume != nil {
 			fencedVolume, nativeReview, probeErr = s.inspectVolumeReconciliation(ctx, id, snapshot.turn, *snapshot.volume)
 		} else if snapshot.native != nil {
 			nativeReview, probeErr = s.inspectNativeReconciliation(ctx, snapshot.turn, *snapshot.native)
-		} else if snapshot.darwin != nil {
-			probeErr = s.inspectDarwinVerificationReconciliation(ctx, snapshot.turn, *snapshot.darwin)
 		} else {
 			state, err := snapshot.node.Transport.Inspect(ctx, in.Process)
 			if err != nil {
@@ -422,7 +416,7 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 		if err != nil {
 			return out, err
 		}
-		if !reconcilableVerificationAttempt(t, in.Process, snapshot.volume, snapshot.darwin) || snapshot.turn.State != t.State || snapshot.turn.ClaimToken != t.ClaimToken ||
+		if !reconcilableAttempt(t, in.Process, snapshot.volume) || snapshot.turn.State != t.State || snapshot.turn.ClaimToken != t.ClaimToken ||
 			!snapshot.turn.UpdatedAt.Equal(t.UpdatedAt) {
 			return out, domain.PreconditionFailed
 		}
@@ -439,14 +433,8 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 				return out, domain.PreconditionFailed
 			}
 		}
-		if snapshot.darwin != nil {
-			current, err := tx.DarwinVerificationRecord(t.Scope, t.ID)
-			if err != nil {
-				return out, err
-			}
-			if !sameDarwinVerificationRecord(current, *snapshot.darwin) {
-				return out, domain.PreconditionFailed
-			}
+		if err := requireRecoverableExecution(tx, t.Scope, t.ID); err != nil {
+			return out, err
 		}
 		if snapshot.volume != nil {
 			completion := volumeCompletion{before: snapshot.volume, after: fencedVolume, sealed: true}
@@ -534,17 +522,12 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 			}
 			emit(events, domain.EventOperation, t.Scope, op.ID)
 		}
-		var darwinLease *domain.DarwinVerificationLease
-		if snapshot.darwin != nil {
-			darwinLease = snapshot.darwin.Lease
-		}
 		payload, err := json.Marshal(struct {
-			Process domain.ProcessIdentity          `json:"process"`
-			Mode    domain.ReconcileMode            `json:"mode"`
-			Writes  []domain.ReconcileDetail        `json:"writes"`
-			Native  *domain.NativeReconcileReview   `json:"native_review,omitempty"`
-			Darwin  *domain.DarwinVerificationLease `json:"darwin_verification,omitempty"`
-		}{in.Process, in.Mode, details, nativeReview, darwinLease})
+			Process domain.ProcessIdentity        `json:"process"`
+			Mode    domain.ReconcileMode          `json:"mode"`
+			Writes  []domain.ReconcileDetail      `json:"writes"`
+			Native  *domain.NativeReconcileReview `json:"native_review,omitempty"`
+		}{in.Process, in.Mode, details, nativeReview})
 		if err != nil {
 			return out, err
 		}
@@ -586,11 +569,6 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 			s.cleanupReconciledDeletes(cleanup, snapshot.grants, snapshot.operations)
 			cancel()
 		}
-		if snapshot.darwin != nil {
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			defer cancel()
-			s.cleanupDarwinVerification(cleanup, *snapshot.darwin)
-		}
 	}
 	return result, err
 }
@@ -624,8 +602,17 @@ func reconcilable(t domain.Turn, process domain.ProcessIdentity) bool {
 		process.PID > 1 && process.PGID > 1 && process.StartedAt != "" && process.BootID != ""
 }
 
-func reconcilableVerificationAttempt(t domain.Turn, process domain.ProcessIdentity, volume *domain.WorktreeVolumeRecord, darwin *domain.DarwinVerificationRecord) bool {
-	return reconcilableAttempt(t, process, volume) || t.ID != "" && (t.State == domain.RunUnknown || t.State == domain.RunCancelRequested) && t.Process == process && darwinUnlaunchedVerification(t, darwin)
+const retiredExecutionReason = "原执行方式已停用，无法确认进程退出"
+
+func requireRecoverableExecution(r domain.Reader, scope domain.Scope, id domain.ID) error {
+	retired, err := r.HasRetiredExecution(scope, id)
+	if err != nil {
+		return err
+	}
+	if retired {
+		return domain.Problem{Code: domain.PreconditionFailed, Message: retiredExecutionReason}
+	}
+	return nil
 }
 
 func reconcilableAttempt(t domain.Turn, process domain.ProcessIdentity, volume *domain.WorktreeVolumeRecord) bool {

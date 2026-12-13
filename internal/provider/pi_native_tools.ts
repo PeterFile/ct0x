@@ -88,6 +88,7 @@ export default function (pi: ExtensionAPI) {
   };
   const cwd = process.cwd();
   const readOnly = process.env.AW_PI_NATIVE_READ_ONLY === "1";
+  const questions = process.argv.includes("--aw-questions");
   pi.registerTool(createReadToolDefinition(cwd, {
     operations: { readFile, access: readAccess, detectImageMimeType: async (path) => (await invoke("mime", { path })).mime },
   }));
@@ -103,6 +104,7 @@ export default function (pi: ExtensionAPI) {
   const applyNativeActiveTools = () => {
     if (!readOnly) return;
     const allowed = new Set(["read", "bash"]);
+    if (questions) allowed.add("aw_ask_user");
     pi.setActiveTools(pi.getActiveTools().filter(name => allowed.has(name) || name.startsWith("mcp__aw_member__")));
   };
   pi.on("session_start", applyNativeActiveTools);
@@ -112,6 +114,7 @@ export default function (pi: ExtensionAPI) {
       applyNativeActiveTools();
       const active = pi.getActiveTools().filter(name => !name.startsWith("mcp__aw_member__"));
       const expected = readOnly ? ["read", "bash"] : ["read", "write", "edit", "bash"];
+      if (questions) expected.push("aw_ask_user");
       if (active.length !== expected.length || !expected.every(name => active.includes(name))) {
         throw new Error("Pi 原生工具目录不匹配");
       }

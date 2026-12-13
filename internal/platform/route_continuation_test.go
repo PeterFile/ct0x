@@ -31,14 +31,14 @@ func TestTaskContinuationReusesOnlyCurrentMandate(t *testing.T) {
 			f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
 			worker := f.member(t, "维护成员", domain.Permanent)
 			grant := grantDirectoryForRoute(t, f, worker.ID, root, "exact route directory")
-			const criterion = "验收时核对旧列顺序。"
+			const requirement = "保留旧列顺序。"
 			command := "请修改当前项目里的导出器。"
 			if tc.need == routeproposal.WorkspaceRead {
 				command = "请只读检查当前项目里的导出器。"
 			}
-			origin := f.routedMessage(t, domain.MessageInput{Content: command + criterion}, key("original route"),
+			origin := f.routedMessage(t, domain.MessageInput{Content: command + requirement}, key("original route"),
 				fixtureRouteSpec{Intent: routeproposal.NewWork, Need: tc.need, Target: routeproposal.CurrentProjectRoot,
-					AcceptanceQuote: criterion, SpeakerNames: []string{worker.Name}})
+					RequirementQuote: requirement, SpeakerNames: []string{worker.Name}})
 			if origin.Task != nil || origin.Decision == nil {
 				t.Fatalf("work requested a directory without a decision: %+v", origin)
 			}
@@ -60,8 +60,8 @@ func TestTaskContinuationReusesOnlyCurrentMandate(t *testing.T) {
 			p, err := f.s.Policy(f.ctx, scope)
 			if err != nil || oldTask.Mandate.PolicyRevision != p.Revision || oldTask.Mandate.AuthorityKind != domain.ExplicitAuthority ||
 				oldTask.Mandate.OriginMessageID != answer.AnswerMessageID ||
-				!slices.Equal(oldTask.Mandate.GrantIDs, []domain.ID{grant.ID}) || oldTask.Acceptance != criterion {
-				t.Fatalf("approval did not pin source, policy, grant and criterion: %+v, %v", oldTask, err)
+				!slices.Equal(oldTask.Mandate.GrantIDs, []domain.ID{grant.ID}) || oldTask.Acceptance != requirement {
+				t.Fatalf("approval did not pin source, policy, grant and requirement: %+v, %v", oldTask, err)
 			}
 			text := "继续处理已确认的导出器工作"
 			switch tc.name {

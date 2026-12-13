@@ -37,6 +37,9 @@ func linkTaskOrigin(tx domain.Transaction, scope domain.Scope, taskID domain.ID,
 	if err != nil {
 		return err
 	}
+	if err := linkTaskMessage(tx, scope, taskID, input.PriorRequestID, domain.Platform, "prior_request"); err != nil {
+		return err
+	}
 	if err := linkTaskMessage(tx, scope, taskID, input.ObjectiveMessageID, domain.Platform, "objective"); err != nil {
 		return err
 	}

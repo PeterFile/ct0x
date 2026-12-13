@@ -199,6 +199,7 @@ type Reader interface {
 	Profile(ID) (AgentProfile, error)
 	Members(Scope, PageQuery) (Page[Member], error)
 	MemberDirectory(Scope, PageQuery) (Page[Member], error)
+	MemberWork(Scope, ID, PageQuery) (Page[MemberWorkItem], error)
 	RetiringMemberCount(Scope) (int, error)
 	PendingMemberDelegations(Scope, ID) ([]Wakeup, error)
 	SettledTeamMembers(Scope, ID) ([]Member, error)
@@ -214,6 +215,8 @@ type Reader interface {
 	ActiveSubmissionArtifactGrants(Scope, ID, []ArtifactRef) ([]ArtifactReadReference, error)
 	ContextFacts(Scope, ID) ([]ContextFact, error)
 	DirectoryConstraintSources(Scope, ID) ([]ContextFact, error)
+	Attachment(Scope, ID) (Attachment, error)
+	AttachmentDelivered(Scope, ID, ID) (bool, error)
 	Message(Scope, ID) (Message, error)
 	LatestMessageDispatch(Scope, ID) (DispatchIntent, error)
 	PendingChannelRoutes(int) ([]DispatchIntent, error)
@@ -222,6 +225,7 @@ type Reader interface {
 	WorkInputDirectoryLimit(Scope, ID) (WorkDirectoryLimit, error)
 	History(Scope, HistoryQuery) (Page[Message], error)
 	TaskHistory(Scope, ID, HistoryQuery) (Page[Message], error)
+	TaskForWorkMessage(Scope, ID) (ID, error)
 	RecentChatResponders(Scope, int) ([]ID, error)
 	PreparationNotices(Scope, []ID) ([]PreparationNotice, error)
 	Delivery(Scope, ID) (Delivery, error)
@@ -246,6 +250,7 @@ type Reader interface {
 	LastDeliveryTurn(Scope, ID) (Turn, error)
 	Turn(ID) (Turn, error)
 	ActiveTurns() ([]Turn, error)
+	HasRetiredExecution(Scope, ID) (bool, error)
 	Terminal(Scope, ID) (TerminalRun, error)
 	Terminals(Scope) ([]TerminalRun, error)
 	ActiveTerminals() ([]TerminalRun, error)
@@ -257,10 +262,7 @@ type Reader interface {
 	AgentRunTrace(ID) (RunTrace, error)
 	RunPublishedMessage(Turn, ID) (bool, error)
 	NativeVerificationTree(Scope, ID) (NativeVerificationTree, error)
-	NativeVerificationTarget(Scope, ID) (NativeVerificationTarget, error)
 	NativeVerificationSubmission(Scope, ID) (NativeVerificationTarget, error)
-	DarwinVerificationRecord(Scope, ID) (DarwinVerificationRecord, error)
-	SuccessfulNativeVerificationCommand(Scope, ID, ID) (bool, error)
 
 	UnknownAttempts(Scope, PageQuery) (Page[UnknownAttempt], error)
 	Claims(ID) ([]ResourceClaim, error)
@@ -281,6 +283,8 @@ type Reader interface {
 	Changes(Scope, ChangesQuery) (Page[RunChanges], error)
 	ChangeFile(ID, ID, string) (WorktreeDiffPage, error)
 	WorktreeRevision(ID, ID) (string, error)
+	InterruptedAnswerWorktree(Attempt) (ID, error)
+	WorktreeAnswerMatches(Wakeup, Attempt) (bool, error)
 	SubmissionWorktreeRevision(ID, ID) (string, error)
 	WorktreeApplication(ID, ID) (WorktreeApplication, error)
 	WorktreeDiscard(ID, ID) (WorktreeDiscardRecord, error)
@@ -288,6 +292,7 @@ type Reader interface {
 	WorktreeVolumeSubmission(Scope, ID) (WorktreeVolumeSubmission, error)
 	NativeWorkerRecord(Scope, ID) (NativeWorkerRecord, error)
 	TurnAttempt(ID) (Attempt, error)
+	TaskWorkPending(Attempt) (bool, error)
 	WorkInputs(Scope, ID, PageQuery) (Page[TaskWorkInput], error)
 	Submissions(Scope, ID, PageQuery) (Page[Submission], error)
 	Submission(Scope, ID) (Submission, error)
@@ -350,6 +355,8 @@ type Transaction interface {
 	RevokeArtifactGrant(Scope, ID, time.Time) error
 	TaskFactHead(Scope, ID) (TaskFactHead, error)
 	InsertContextFact(ContextFact) error
+	InsertAttachment(Attachment) error
+	BindAttachment(Scope, ID, ID) error
 	InsertMessage(Message) (Message, error)
 	InsertDelivery(Delivery) error
 	AcceptDelivery(ID, time.Time) error
@@ -378,9 +385,8 @@ type Transaction interface {
 	SaveAssignment(Assignment) error
 	SaveDependency(Scope, Dependency) error
 	PinDependency(Scope, Dependency) error
-	RebindDependency(Scope, ID, Dependency) error
+	RebindDependency(Scope, Dependency) error
 	AffectedTaskPins(Scope, ID, int64) ([]AffectedTaskPin, error)
-	InsertLineage(TaskLineage) error
 	SaveAttempt(Attempt) error
 	InsertWorkInput(TaskWorkInput) error
 	ConsumeWorkInput(Scope, ID, ID, ID, time.Time) error

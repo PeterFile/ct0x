@@ -197,6 +197,9 @@ func (r repository) history(s domain.Scope, task domain.ID, q domain.HistoryQuer
 		page.Items = items[:n]
 		page.NextCursor = strconv.FormatInt(items[n-1].Sequence, 10)
 	}
+	if err == nil && q.IncludeReplySteps && task == "" {
+		err = r.attachReplySteps(s, page.Items)
+	}
 	return page, err
 }
 

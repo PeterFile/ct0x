@@ -243,6 +243,21 @@ func TestTaskCollaborationRESTAndChildMCP(t *testing.T) {
 	if len(delegations.Items) != 1 || delegations.Items[0].ID != created.ID || delegations.Items[0].Status != "reported" {
 		t.Fatalf("delegations = %+v", delegations)
 	}
+	workPath := channelAPI(f.scope) + "/members/" + string(f.child.ID) + "/work"
+	work := response[domain.Page[domain.MemberWorkItem]](t, f.request("GET", workPath, "", "", ""), http.StatusOK)
+	matched := 0
+	for _, item := range work.Items {
+		if item.Kind != "delegation" || item.ID != created.ID {
+			continue
+		}
+		matched++
+		if item.TaskID != f.task.ID || item.State != delegations.Items[0].Status || item.Section != "history" {
+			t.Fatalf("工作面板与已交回的委派状态不一致 %+v", item)
+		}
+	}
+	if matched != 1 {
+		t.Fatalf("重复交回后，成员工作历史应只保留一条对应委派，实际有 %d 条", matched)
+	}
 	provenance := response[domain.Page[struct {
 		AuthorID domain.ID `json:"author_id"`
 	}]](t, f.request("GET", path+"/delegations", "", "", ""), 200)

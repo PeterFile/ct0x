@@ -9,14 +9,12 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func TestNativeVerificationAuditRequiresExactScopeAndCommand(t *testing.T) {
+func TestNativeVerificationAuditRequiresExactScope(t *testing.T) {
 	f := newFixture(t)
 	f.seed(t)
 	tree := domain.NativeVerificationTree{Scope: f.scope, TaskID: "task", TaskRevision: 1, AttemptID: "attempt", AuthorTurnID: "author",
 		Pack: domain.VerificationTreeRef{SHA256: strings.Repeat("b", 64), Size: 2, Tree: strings.Repeat("d", 40)}}
-	target := domain.NativeVerificationTarget{RequestID: "request", SubmissionID: "submission", Revision: "revision", Pack: tree.Pack}
-	submit := target
-	submit.RequestID = ""
+	submit := domain.NativeVerificationTarget{SubmissionID: "submission", Revision: "revision", Pack: tree.Pack}
 	write := func(tx domain.Transaction, id, entityID domain.ID, entity, kind string, payload any) {
 		t.Helper()
 		raw, err := json.Marshal(payload)
@@ -27,14 +25,7 @@ func TestNativeVerificationAuditRequiresExactScopeAndCommand(t *testing.T) {
 	wrap := func(data any) map[string]any { return map[string]any{"data": data} }
 	requireOK(t, f.db.Update(f.ctx, func(tx domain.Transaction) error {
 		write(tx, "tree", "attempt", "worktree", domain.NativeVerificationTreeEvent, wrap(tree))
-		write(tx, "target", "request", "verification", domain.NativeVerificationTargetEvent, wrap(target))
 		write(tx, "submission", "submission", "submission", domain.NativeVerificationSubmissionEvent, wrap(submit))
-		write(tx, "command-failed", "turn", "turn", domain.NativeVerificationCommandEvent, map[string]any{
-			"request_id": "failed-request", "exit_code": 1,
-		})
-		write(tx, "command-passed", "turn", "turn", domain.NativeVerificationCommandEvent, map[string]any{
-			"request_id": "request", "exit_code": 0,
-		})
 		return nil
 	}))
 	requireOK(t, f.db.View(f.ctx, func(r domain.Reader) error {
@@ -42,11 +33,7 @@ func TestNativeVerificationAuditRequiresExactScopeAndCommand(t *testing.T) {
 		if err != nil || out != tree {
 			t.Fatalf("tree: %+v %v", out, err)
 		}
-		pin, err := r.NativeVerificationTarget(f.scope, "request")
-		if err != nil || pin != target {
-			t.Fatalf("request: %+v %v", pin, err)
-		}
-		pin, err = r.NativeVerificationSubmission(f.scope, "submission")
+		pin, err := r.NativeVerificationSubmission(f.scope, "submission")
 		if err != nil || pin != submit {
 			t.Fatalf("submission: %+v %v", pin, err)
 		}
@@ -55,17 +42,34 @@ func TestNativeVerificationAuditRequiresExactScopeAndCommand(t *testing.T) {
 		if _, err := r.NativeVerificationTree(other, "attempt"); !errors.Is(err, domain.NotFound) {
 			t.Fatalf("tree crossed channel: %v", err)
 		}
-		if _, err := r.NativeVerificationTarget(other, "request"); !errors.Is(err, domain.NotFound) {
-			t.Fatalf("request crossed channel: %v", err)
+		if _, err := r.NativeVerificationSubmission(other, "submission"); !errors.Is(err, domain.NotFound) {
+			t.Fatalf("submission crossed channel: %v", err)
 		}
+		return nil
+	}))
+}
+
+func TestRetiredNativeExecutionRequiresScopedPlatformRecord(t *testing.T) {
+	f := newFixture(t)
+	f.seed(t)
+	requireOK(t, f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		for _, actor := range []domain.ID{domain.Platform, domain.LocalUser} {
+			requireOK(t, tx.InsertAudit(domain.AuditEvent{ID: actor, Scope: f.scope, ActorID: actor, Type: "darwin_verification_record",
+				EntityType: "turn", EntityID: actor, Payload: []byte("{}"), CreatedAt: f.at}))
+		}
+		return nil
+	}))
+	requireOK(t, f.db.View(f.ctx, func(r domain.Reader) error {
+		other := f.scope
+		other.ChannelID = "c2"
 		for _, tc := range []struct {
-			scope   domain.Scope
-			request domain.ID
-			want    bool
-		}{{f.scope, "request", true}, {f.scope, "wrong", false}, {f.scope, "failed-request", false}, {other, "request", false}} {
-			passed, err := r.SuccessfulNativeVerificationCommand(tc.scope, "turn", tc.request)
-			if err != nil || passed != tc.want {
-				t.Fatalf("request %s scope %+v: command proof=%t error=%v", tc.request, tc.scope, passed, err)
+			scope domain.Scope
+			id    domain.ID
+			want  bool
+		}{{f.scope, domain.Platform, true}, {f.scope, domain.LocalUser, false}, {other, domain.Platform, false}, {f.scope, "missing", false}} {
+			retired, err := r.HasRetiredExecution(tc.scope, tc.id)
+			if err != nil || retired != tc.want {
+				t.Fatalf("scope=%+v turn=%s retired=%t error=%v", tc.scope, tc.id, retired, err)
 			}
 		}
 		return nil

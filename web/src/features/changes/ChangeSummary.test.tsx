@@ -178,3 +178,68 @@ it("查看同一条成员消息的变更后，保留对原问题的答复草稿"
     version: 2, text: "保留原格式", chat_source: { ...scope, message_id: reply.id }
   } }]);
 });
+
+it("混合来源分别统计，选中文件后仅提示对应的归属和上下文", async () => {
+  const mixed: RunChanges = {
+    ...run, source: "native", attribution: "observed", run_state: "failed",
+    files: [
+      { ...run.files[0], attribution: "confirmed", interleaved: true, deletions: 0 },
+      { key: "b", path: "other.txt", type: "modify", additions: 3, deletions: 1 },
+    ],
+  };
+  const header = "diff --git a/note.txt b/note.txt\n--- a/note.txt\n+++ b/note.txt\n";
+  vi.stubGlobal("fetch", async (source: string) => Response.json({
+    patch: source.endsWith("key=a") ?
+      header + "@@ -1 +1,2 @@\n 用户草稿\n+第一段内容\n" +
+      header + "@@ -3 +3,2 @@\n 用户续改\n+第二段内容\n" : "",
+  }));
+  render(<ChangeSummary run={mixed} />);
+  const button = screen.getByRole("button", { name: /2 个文件有变更/ });
+  expect(button).toHaveAccessibleName(/成员写入 1 个.*\+2.*−0.*仅观察到 1 个.*\+3.*−1.*运行失败/);
+  expect(button).not.toHaveTextContent("+5");
+  fireEvent.click(button);
+  const dialog = await screen.findByRole("dialog");
+  const diff = within(dialog).getByRole("region", { name: "文件差异" });
+  expect(await within(diff).findByText("第二段内容")).toBeVisible();
+  expect(within(diff).getByText("第一段内容")).toBeVisible();
+  expect(within(diff).getAllByRole("heading", { level: 4 }).map(h => h.textContent)).toEqual(["第 1 段写入", "第 2 段写入"]);
+  expect(diff).toHaveTextContent("仅统计成员");
+  expect(diff).toHaveTextContent("运行前原目录已有改动");
+  expect(diff).toHaveTextContent("两次写入之间另有改动");
+  expect(diff).not.toHaveTextContent("可能包含");
+  fireEvent.click(within(dialog).getByRole("button", { name: /other.txt.*仅观察到/ }));
+  const other = within(dialog).getByRole("region", { name: "文件差异" });
+  expect(await within(other).findByText(/没有可显示的文本差异/)).toBeVisible();
+  expect(other).toHaveTextContent("可能包含同时进行的其他改动");
+  expect(other).toHaveTextContent("无法确认");
+  expect(other).not.toHaveTextContent("仅统计成员");
+  expect(other).not.toHaveTextContent("两次写入");
+});
+
+it("同轮原目录写入不套用工作树合入状态或草稿说明", async () => {
+  vi.stubGlobal("fetch", async () => Response.json({ patch: "" }));
+  render(<ChangeSummary run={{ ...run, files: [
+    run.files[0], { ...run.files[0], path: "目录 2/note.txt", key: "b", attribution: "confirmed" },
+  ] }} />);
+  const summary = screen.getByRole("button", { name: /2 个文件有变更/ });
+  expect(summary).toHaveAccessibleName(/工作树 1 个.*成员写入 1 个.*工作树已合入 fix/);
+  fireEvent.click(summary);
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog).toHaveTextContent("差异仅显示本次工作树变更");
+  fireEvent.click(within(dialog).getByRole("button", { name: /目录 2.*成员写入/ }));
+  expect(await within(dialog).findByText(/仅统计成员/)).toBeVisible();
+  expect(dialog).not.toHaveTextContent("差异仅显示本次工作树变更");
+});
+
+it("本轮已确认写入时只标出成员实际变更，单份不完整补丁仍按原文显示", async () => {
+  vi.stubGlobal("fetch", async () => Response.json({ partial: true, patch: "未完成的补丁" }));
+  render(<ChangeSummary run={{ ...run, source: "workspace", attribution: "confirmed",
+    files: [{ ...run.files[0], interleaved: true, partial: true }] }} />);
+  fireEvent.click(screen.getByRole("button", { name: /原目录 · 成员写入/ }));
+  const dialog = await screen.findByRole("dialog");
+  expect(await within(dialog).findByText("未完成的补丁")).toBeVisible();
+  expect(dialog).not.toHaveTextContent("工作树");
+  expect(dialog).not.toHaveTextContent("仅观察到");
+  expect(dialog).toHaveTextContent("差异记录不完整");
+  expect(dialog).not.toHaveTextContent("第 1 段写入");
+});

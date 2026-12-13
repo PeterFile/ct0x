@@ -3,7 +3,7 @@ import { channelPath, query, request } from "../../api/client";
 import type { Decision, InboxMessage, Scope } from "../../api/types";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
-import { ArtifactPreview, MessageContent, plainMessageExcerpt, type PreviewReference } from "../chat/MessageContent";
+import { FilePreview, MessageContent, plainMessageExcerpt, type PreviewReference } from "../chat/MessageContent";
 import { Data, usePage } from "../operations/shared";
 
 const date = new Intl.DateTimeFormat("zh-CN", { dateStyle: "long" });
@@ -45,6 +45,6 @@ export function InboxMessages({ scope, mentions, revision, onJump, decisions, on
     })}
     {page.data && !page.data.items.length && <p className="muted">本页消息已读</p>}
     {page.controls}
-    {preview && <ArtifactPreview reference={preview} onClose={() => setPreview(undefined)} />}
+    {preview && <FilePreview reference={preview} onClose={() => setPreview(undefined)} />}
   </Data>;
 }

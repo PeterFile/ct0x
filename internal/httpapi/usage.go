@@ -15,7 +15,8 @@ func usageRoute(s domain.Service) Route {
 		}
 		filter := domain.UsageQuery{Scope: q.scope, PageQuery: q.page,
 			TaskID: domain.ID(q.query.Get("task_id")), MemberID: domain.ID(q.query.Get("member_id")),
-			SessionID: domain.ID(q.query.Get("session_id")), RunID: domain.ID(q.query.Get("run_id")), Model: q.query.Get("model")}
+			SessionID: domain.ID(q.query.Get("session_id")), RunID: domain.ID(q.query.Get("run_id")), Model: q.query.Get("model"),
+			MissingModel: q.query.Has("model") && q.query.Get("model") == ""}
 		for field, target := range map[string]*time.Time{"from": &filter.From, "to": &filter.To} {
 			if q.query.Has(field) {
 				value, err := time.ParseInLocation(time.DateOnly, q.query.Get(field), time.Local)

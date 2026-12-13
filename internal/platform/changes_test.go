@@ -65,6 +65,12 @@ func TestWorktreeChangesHistory(t *testing.T) {
 		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at, NativeSessionID: "native"}); err != nil {
 			return domain.ExecutionReceipt{}, err
 		}
+		if strings.Contains(r.CWD, "/worktrees/") {
+			tool := domain.ProviderToolActivity{Key: "private-edit", Kind: domain.LiveEdit, State: domain.LiveToolSucceeded}
+			if err := emit(domain.ProviderEvent{Activity: &domain.ProviderActivity{Phase: domain.LiveWorking, Tool: &tool}}); err != nil {
+				return domain.ExecutionReceipt{}, err
+			}
+		}
 		return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at, FinishedAt: &at, Text: "结束"}, nil
 	}
 	api := libraryAPI(t, f)
@@ -157,6 +163,14 @@ func TestWorktreeChangesHistory(t *testing.T) {
 	}
 	defer f.s.Close()
 	api = libraryAPI(t, f)
+	history := channelAPI(f.scope) + "/history?message_id=" + string(item.ReplyMessageID)
+	messages := libraryResponse[domain.Page[domain.Message]](t, libraryRequest(t, api, "GET", history, "", "", nil), 200).Items
+	if len(messages) != 1 || messages[0].ID != item.ReplyMessageID || messages[0].SenderID != item.MemberID {
+		t.Fatalf("重启后未能定位文件变更对应的答复 %+v", messages)
+	}
+	if steps := messages[0].ReplySteps; steps == nil || steps.TurnID != item.RunID || steps.Count != 1 || steps.State != domain.RunSucceeded {
+		t.Fatalf("答复步骤与文件变更未关联同一轮运行 %+v", steps)
+	}
 	patch := libraryResponse[domain.WorktreeDiffPage](t, libraryRequest(t, api, "GET", path+filePath, "", "", nil), 200)
 	if patch.Patch != want || patch.Partial {
 		t.Fatalf("历史差异与执行结束时 Git 不符 %q，预期 %q", patch.Patch, want)
@@ -167,6 +181,10 @@ func TestWorktreeChangesHistory(t *testing.T) {
 	verifyChangesBrowser(t, f.s, "changes")
 	if _, err := f.s.RevokeGrant(f.ctx, f.scope, grant.ID, key("revoke changes")); err != nil {
 		t.Fatal(err)
+	}
+	messages = libraryResponse[domain.Page[domain.Message]](t, libraryRequest(t, api, "GET", history, "", "", nil), 200).Items
+	if len(messages) != 1 || messages[0].ReplySteps != nil {
+		t.Fatal("撤权后应保留答复并移除步骤入口")
 	}
 	if len(list("")) != 0 || libraryRequest(t, api, "GET", path+filePath, "", "", nil).Code != 404 {
 		t.Fatal("撤权后仍能访问变更")

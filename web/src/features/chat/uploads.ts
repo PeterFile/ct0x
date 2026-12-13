@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { errorText, uploadChatArtifact } from "../../api/client";
+import { errorText, uploadAttachment } from "../../api/client";
 import { appendDraftAttachment } from "./draft";
 
 export type ChatUpload = { key: string; path: string; file: File; error?: string };
@@ -17,10 +17,10 @@ export function useChatUploads() {
     active.current.add(entry.key);
     setUploads(current => [...current.filter(item => item.key !== entry.key), { ...entry, error: undefined }]);
     try {
-      const version = await uploadChatArtifact(entry.path, entry.file, entry.key);
+      const attachment = await uploadAttachment(entry.path, entry.file, entry.key);
       const label = entry.file.name.replace(/[\\[\]\`*_~<&!]/g, "\\$&");
-      const url = `${entry.path}/artifacts/${encodeURIComponent(version.artifact_id)}/versions/${encodeURIComponent(version.id)}/content`;
-      appendDraftAttachment(entry.path, `[${label}](${url})`);
+      const url = `${entry.path}/attachments/${encodeURIComponent(attachment.id)}/content`;
+      appendDraftAttachment(entry.path, { id: attachment.id, markdown: `[${label}](${url})` });
       remove(entry.key);
     } catch (error) {
       setUploads(current => current.map(item => item.key === entry.key ? { ...item, error: errorText(error) } : item));

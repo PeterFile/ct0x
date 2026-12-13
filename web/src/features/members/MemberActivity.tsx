@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useReducer, type ReactNode } from "react";
-import { Avatar, type AvatarMood } from "../../Avatar";
+import type { AvatarMood } from "../../Avatar";
 import type { LiveRunActivity } from "../../api/liveActivity";
 import type { Decision } from "../../api/types";
 import { liveStatusLabel } from "../chat/liveStatus";
@@ -11,9 +11,19 @@ const feedbackDuration = 2500;
 const priority: Record<AvatarMood, number> = {
   idle: 0, completed: 1, waiting: 2, thinking: 3, working: 4, responding: 5, unknown: 6, blocked: 7, question: 8,
 };
-const Activity = createContext({ actions: new Map<string, MemberAction>(), fallback: idle });
+const Activity = createContext<{
+  actions: ReadonlyMap<string, MemberAction>;
+  fallback: MemberAction;
+  decisions: readonly Decision[];
+  runs: ReadonlyMap<string, LiveRunActivity>;
+  fresh: boolean;
+}>({ actions: new Map(), fallback: idle, decisions: [], runs: new Map(), fresh: false });
 
-function runAction(run: LiveRunActivity): MemberAction {
+export function decisionMember(decision: Decision) {
+  return decision.owner_member_id || decision.question.requested_task?.assignee_member_id || decision.author_member_id;
+}
+
+export function runAction(run: LiveRunActivity): MemberAction {
   const label = liveStatusLabel(run, true);
   if (run.state === "unknown") return { mood: "unknown", label };
   if (run.closed) {
@@ -54,10 +64,9 @@ export function MemberActivity({ runs, fresh, offline, decisions, children }: {
       offer(run.member_id, runAction(run));
     }
     for (const decision of decisions) {
-      const member = decision.owner_member_id || decision.question.requested_task?.assignee_member_id || decision.author_member_id;
       const blocked = decision.kind === "unblock" || decision.kind === "handover";
       const label = blocked ? "任务受阻" : decision.kind === "authorization" ? "等待你授权" : "等你回答";
-      offer(member, { mood: blocked ? "blocked" : "question", label, detail: label + " · " + decision.question.text });
+      offer(decisionMember(decision), { mood: blocked ? "blocked" : "question", label, detail: label + " · " + decision.question.text });
     }
   }
   useEffect(() => {
@@ -66,18 +75,9 @@ export function MemberActivity({ runs, fresh, offline, decisions, children }: {
     return () => clearTimeout(timer);
   }, [expires]);
 
-  return <Activity value={{ actions, fallback: offline ? disconnected : idle }}>{children}</Activity>;
+  return <Activity value={{ actions, fallback: offline ? disconnected : idle, decisions, runs, fresh }}>{children}</Activity>;
 }
 
 export function useMemberActivity() {
   return useContext(Activity);
-}
-
-export function ActiveAvatar({ id, name, size }: { id: string; name: string; size?: number }) {
-  const { actions, fallback } = useMemberActivity();
-  const action = actions.get(id) ?? fallback;
-  const hint = name + " · " + (action.detail ?? action.label);
-  return <span className="active-avatar" role="img" aria-label={hint} data-action={hint} tabIndex={0}>
-    <Avatar id={id} mood={action.mood} size={size} />
-  </span>;
 }
