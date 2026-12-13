@@ -23,10 +23,6 @@ func (s *Service) verifierPackDir() string {
 	return filepath.Join(s.cfg.DataDir, "verification-packs")
 }
 
-func (s *Service) verifierMaterializeDir() string {
-	return filepath.Join(s.cfg.DataDir, "verification-trees")
-}
-
 func (s *Service) prepareVerificationDirectory(path string) error {
 	if err := os.Mkdir(path, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
@@ -265,7 +261,7 @@ func writeNativeVerificationSubmission(tx domain.Transaction, scope domain.Scope
 			return err
 		}
 	}
-	pin := makeNativeVerificationTarget("", sub.ID, tree)
+	pin := domain.NativeVerificationTarget{SubmissionID: sub.ID, Revision: tree.Seal.Revision, Pack: tree.Pack}
 	return insertNativeVerificationAudit(tx, scope, "submission", sub.ID, domain.NativeVerificationSubmissionEvent, pin)
 }
 
@@ -312,8 +308,4 @@ func insertNativeVerificationAudit(tx domain.Transaction, scope domain.Scope, en
 	}{Data: data}
 	return tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: scope, ActorID: domain.Platform, Type: kind,
 		EntityType: entity, EntityID: id, Payload: auditPayload(payload), CreatedAt: now()})
-}
-
-func makeNativeVerificationTarget(requestID, submissionID domain.ID, tree domain.NativeVerificationTree) domain.NativeVerificationTarget {
-	return domain.NativeVerificationTarget{RequestID: requestID, SubmissionID: submissionID, Revision: tree.Seal.Revision, Pack: tree.Pack}
 }

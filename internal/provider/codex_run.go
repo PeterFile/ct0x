@@ -44,10 +44,6 @@ type codexVolumeRun interface {
 	volumeLaunchStopped(context.Context) *domain.WorktreeVolumeLaunchStopped
 }
 
-type codexDarwinVerificationRun interface {
-	verificationStopped(context.Context) (*domain.DarwinVerificationReceipt, bool)
-}
-
 type ordinaryCodexLaunch struct {
 	command *exec.Cmd
 	current func() bool
@@ -146,19 +142,6 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 				}
 			}
 			removeScratch := controlStopped && (stopped != nil && stopped.Drained || stopped == nil && stopErr == nil)
-			if req.DarwinVerification != nil {
-				var proof *domain.DarwinVerificationReceipt
-				var confirmed bool
-				if verification, ok := native.(codexDarwinVerificationRun); ok && controlStopped {
-					proof, confirmed = verification.verificationStopped(context.WithoutCancel(ctx))
-				}
-				if !confirmed {
-					r.State = domain.RunUnknown
-				} else {
-					r.DarwinVerification = proof
-				}
-				removeScratch = confirmed && proof == nil
-			}
 			if removeScratch {
 				stopErr = errors.Join(stopErr, os.RemoveAll(run.dir))
 			} else {
