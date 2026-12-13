@@ -139,7 +139,7 @@ func TestInboxReadRequiresEveryMessageInItsOriginalScope(t *testing.T) {
 }
 
 func TestInboxReadDoesNotAcceptSubmission(t *testing.T) {
-	f, task, sub := submitForVerification(t, false, false)
+	f, task, sub := submitTaskFixture(t, false)
 	list, err := f.s.Inbox(f.ctx)
 	if err != nil || len(list) == 0 {
 		t.Fatalf("缺少成员交付消息 %+v %v", list, err)

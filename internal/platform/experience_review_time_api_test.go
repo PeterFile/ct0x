@@ -29,7 +29,7 @@ func TestProjectExperienceFiltersLegacyEarlyReview(t *testing.T) {
 	retirement := post("retire", domain.MessageInput{Content: "决定：停用错误收录。", ReplyToMessageID: later.ID})
 	outside := f
 	outside.scope = f.fixtureChannel(t, "新版导出的排查", "review target")
-	target := storedVerificationSource(t, outside, domain.MessageInput{Content: "新版导出的排查。"}, key("target"))
+	target := storedSourceMessage(t, outside, domain.MessageInput{Content: "新版导出的排查。"}, key("target"))
 	outsideMember := outside.member(t, "隔离频道成员", domain.Permanent)
 	member := f.member(t, "接手成员", domain.Permanent)
 	reviewAt := later.CreatedAt.Add(-time.Nanosecond)

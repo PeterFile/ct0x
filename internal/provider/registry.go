@@ -683,6 +683,7 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 	receipt.Usage = result.usage
 	if onFrame != nil {
 		receipt.Text = acp.text.String()
+		acp.recordPromptUsage(&receipt)
 		if window := acp.contextWindow; result.state == domain.RunSucceeded && window != nil &&
 			window.NativeSessionID == receipt.NativeSessionID && !hasClaim(window.Model) {
 			receipt.ContextWindow = window

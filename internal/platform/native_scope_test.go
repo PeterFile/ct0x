@@ -230,7 +230,7 @@ func TestNativeExecutionScopeReadOnlyCodingAndOrdinaryChat(t *testing.T) {
 		}
 	}
 
-	for _, reason := range []string{"chat", delegationPrefix + "delegation", verifierPrefix + "verification"} {
+	for _, reason := range []string{"chat", delegationPrefix + "delegation", delegationReportPrefix + "report"} {
 		job.wakeup.Reason = reason
 		if reason == "chat" {
 			job.wakeup.TaskID = ""

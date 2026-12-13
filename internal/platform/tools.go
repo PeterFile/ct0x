@@ -40,14 +40,6 @@ func toolActive(t domain.Turn) bool {
 }
 
 func (s *Service) AuthenticateMember(ctx context.Context, token string) (domain.ExecutionIdentity, error) {
-	return s.authenticateExecution(ctx, token, false)
-}
-
-func (s *Service) AuthenticateVerifier(ctx context.Context, token string) (domain.ExecutionIdentity, error) {
-	return s.authenticateExecution(ctx, token, true)
-}
-
-func (s *Service) authenticateExecution(ctx context.Context, token string, verifier bool) (domain.ExecutionIdentity, error) {
 	return view(ctx, s, func(r domain.Reader) (domain.ExecutionIdentity, error) {
 		active, err := r.ActiveTurns()
 		if err != nil {
@@ -58,9 +50,6 @@ func (s *Service) authenticateExecution(ctx context.Context, token string, verif
 				w, err := r.Wakeup(t.WakeupID)
 				if err != nil {
 					return domain.ExecutionIdentity{}, err
-				}
-				if strings.HasPrefix(w.Reason, verifierPrefix) != verifier {
-					return domain.ExecutionIdentity{}, domain.Unauthorized
 				}
 				if _, err := r.Session(t.Scope, t.SessionID); err != nil {
 					return domain.ExecutionIdentity{}, err
@@ -142,9 +131,6 @@ func boundMemberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain
 	a, err := boundAccess(r, id)
 	if err != nil {
 		return a, err
-	}
-	if strings.HasPrefix(a.wakeup.Reason, verifierPrefix) {
-		return a, domain.Unauthorized
 	}
 	t := a.turn
 	a.member, err = r.Member(t.Scope, t.MemberID)

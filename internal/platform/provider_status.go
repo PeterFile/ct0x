@@ -46,7 +46,8 @@ func (s *Service) Providers(ctx context.Context) ([]domain.ProviderStatus, error
 }
 
 func (s *Service) supportsMCPTools(status domain.ProviderStatus) bool {
-	return status.Install == domain.InstallPresent && status.MCPToolRoute && s.verifierMCPURL() != ""
+	base, ok := strings.CutSuffix(s.cfg.MCPURL, domain.MemberMCPPath)
+	return status.Install == domain.InstallPresent && status.MCPToolRoute && ok && base != ""
 }
 
 func (s *Service) ReprobeProviders(ctx context.Context) ([]domain.ProviderStatus, error) {
@@ -335,8 +336,7 @@ func (s *Service) bindProviderRun(job run, e domain.ProviderEvent, ordinaryKerne
 	if e.Process == nil {
 		return
 	}
-	if e.Selection.ID == job.member.ProviderID && e.Selection.Bound() &&
-		(ordinaryKernel || !strings.HasPrefix(job.wakeup.Reason, verifierPrefix)) {
+	if e.Selection.ID == job.member.ProviderID && e.Selection.Bound() {
 		s.providerRuns.Store(job.turn.ClaimToken, &providerRunBinding{selection: e.Selection, process: *e.Process, ordinaryKernel: ordinaryKernel})
 	} else {
 		s.providerRuns.Delete(job.turn.ClaimToken)
@@ -355,8 +355,7 @@ func (s *Service) observeProviderRun(tx domain.Transaction, events *[]domain.Eve
 		ContextWindow: settledState == domain.RunSucceeded && receipt.ContextWindow != nil,
 		Resume:        receipt.State == domain.RunSucceeded && native != "" && receipt.NativeSessionID == native,
 	}
-	if binding, found := s.providerRuns.Load(job.turn.ClaimToken); found && settledState == domain.RunSucceeded &&
-		!strings.HasPrefix(job.wakeup.Reason, verifierPrefix) {
+	if binding, found := s.providerRuns.Load(job.turn.ClaimToken); found && settledState == domain.RunSucceeded {
 		bound := binding.(*providerRunBinding)
 		caps.MCP = bound.process == receipt.Process && bound.selection == receipt.Provider.Selection && bound.mcp.Load()
 	}

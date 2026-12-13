@@ -205,10 +205,6 @@ type Service interface {
 	HandbackWork(context.Context, Scope, ID, HandbackInput, Mutation) (WorkReport, error)
 	Submissions(context.Context, Scope, ID, PageQuery) (Page[Submission], error)
 	Submit(context.Context, Scope, ID, SubmissionInput, Mutation) (Submission, error)
-	Verifications(context.Context, Scope, ID, PageQuery) (Page[Verification], error)
-	Verify(context.Context, Scope, ID, VerificationInput, Mutation) (Verification, error)
-	VerificationCandidates(context.Context, Scope, ID, ID, PageQuery) (VerificationCandidatePage, error)
-	RequestVerification(context.Context, Scope, ID, VerificationRequestInput, Mutation) (Verification, error)
 	Reviews(context.Context, Scope, ID, PageQuery) (Page[Review], error)
 	Review(context.Context, Scope, ID, ReviewInput, Mutation) (Review, error)
 	Artifacts(context.Context, Scope, PageQuery) (Page[Artifact], error)
@@ -246,7 +242,5 @@ type Service interface {
 	AgentRunTrace(context.Context, ID) (RunTrace, error)
 	AuthenticateMember(context.Context, string) (ExecutionIdentity, error)
 	CallMemberTool(context.Context, ExecutionIdentity, MemberCall) (any, error)
-	AuthenticateVerifier(context.Context, string) (ExecutionIdentity, error)
-	CallVerifierTool(context.Context, ExecutionIdentity, MemberCall) (any, error)
 	ObserveMCP(context.Context, ExecutionIdentity)
 }

@@ -10,10 +10,8 @@ import {
   Check, Data, Facts, failure, Field, Form, id, PickList, projectPath, query, RecordView, scopedQuery,
   Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
-import { verificationStates, versionNames } from "./task-collaboration";
 import { runStates } from "./tasks";
 import { publicTool } from "../../api/liveActivity";
-import { verificationLabel } from "../chat/SubmissionReceipts";
 
 type ViewProps = { context: PanelContext; write: Write };
 
@@ -264,7 +262,6 @@ function RunDetails({ run, context, write, memberLabel }: { run: AgentRun; conte
     {run.submission && <article><h4>本次交付</h4>
       <Facts rows={[
         ["成果", "已提交"],
-        ["独立验证", verificationLabel(run.submission.verifications ?? [])],
         ["用户验收", run.submission.review === "accepted" ? "已验收" : run.submission.review === "rejected" ? "已拒收" : "暂无验收记录"],
       ]} />
       <TechnicalFacts rows={[["提交 ID", run.submission.submission_id]]} />
@@ -288,7 +285,7 @@ function RunDetails({ run, context, write, memberLabel }: { run: AgentRun; conte
   </>;
 }
 
-type TimelineEntry = { id: string; title: string; at?: string; sortAt?: string; state?: string; content?: ReactNode; evidence?: ReactNode };
+type TimelineEntry = { id: string; title: string; at?: string; state?: string; content?: ReactNode; evidence?: ReactNode };
 
 function timelineTime(at?: string) {
   if (!at) return "\uffff";
@@ -304,11 +301,8 @@ function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext })
   const before = cursors.at(-1);
   const earlier = useRead<RunActivity>(context, before ? query(`${runsPath}/${id(run.id)}/activity`, { before, limit: "200" }) : undefined);
   const activity = before ? earlier.data : run;
-  const check = activity?.verification;
-  const verdictTime = timelineTime(check?.created_at);
   const next = activity?.activity_next_cursor;
   const entries: TimelineEntry[] = [{ id: "created", title: "运行已登记", at: run.created_at }];
-  const afterVerdictReads: TimelineEntry[] = [];
   if (run.trigger) entries.push({ id: "trigger", title: "触发消息", at: run.trigger.created_at, content: run.trigger.content });
   if (run.accepted_at) entries.push({ id: "accepted", title: "执行器已接受输入", at: run.accepted_at });
   if (run.cancel_requested_at) entries.push({ id: "cancel", title: "已请求取消", at: run.cancel_requested_at });
@@ -316,22 +310,12 @@ function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext })
     entries.push({ id: message.id, title: "成员发言", at: message.created_at, content: message.content });
   }
   for (const read of [...(activity?.artifact_reads ?? [])].reverse()) {
-    const precedesByProof = read.supports_verdict && timelineTime(read.created_at) > verdictTime;
-    const sortAt = check && (read.verdict_position || precedesByProof) ? check.created_at : undefined;
-    const target = check && read.verdict_position === "after" ? afterVerdictReads : entries;
-    target.push({ id: read.id, title: "读取成果", at: read.created_at, sortAt, state: "已读取",
+    entries.push({ id: read.id, title: "读取成果", at: read.created_at, state: "已读取",
       evidence: <Facts rows={[["成果 ID", read.artifact_id], ["版本 ID", read.version_id], ["审计 ID", read.id]]} /> });
   }
   for (const read of [...(activity?.reads ?? [])].reverse()) {
     entries.push({ id: read.id, title: "读取文件", at: read.created_at, state: "已读取",
       evidence: <Facts rows={[["路径", read.path], ["SHA-256", read.sha256], ["字节数", read.size], ["授权 ID", read.grant_id]]} /> });
-  }
-  if (check) {
-    entries.push({ id: check.id, title: "独立验证结论", at: check.created_at, state: verificationStates[check.outcome],
-      content: check.evidence, evidence: <Facts rows={[
-        ["对应提交", check.submission_id], ["验证请求", check.request_id], ["成果版本", versionNames(check.artifacts)],
-      ]} /> });
-    entries.push(...afterVerdictReads);
   }
   for (const operation of run.operations ?? []) {
     const names: Record<string, string> = { create: "创建文件", replace: "替换文件", delete: "删除文件", rename: "重命名文件" };
@@ -370,7 +354,7 @@ function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext })
   } else if (run.state === "aborted_after_crash") {
     entries.push({ id: "recovery", title: "重启恢复（未启动）", at: run.updated_at, state: runStates[run.state], content: run.reason });
   }
-  entries.sort((a, b) => timelineTime(a.sortAt ?? a.at).localeCompare(timelineTime(b.sortAt ?? b.at)));
+  entries.sort((a, b) => timelineTime(a.at).localeCompare(timelineTime(b.at)));
   return <>
     {(before || next) && <div className="button-row">
       {before && <button type="button" onClick={() => setCursors(previous => previous.slice(0, -1))}>较新的活动</button>}

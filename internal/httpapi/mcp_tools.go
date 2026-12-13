@@ -199,8 +199,3 @@ var memberTools = [domain.MemberToolCount]toolDefinition{
 	makeTool[domain.ToolRecordExperienceInput](domain.ToolRecordExperience, "登记与已接纳提交摘要一致的项目经验。没有确切验收或确认回执时，省略证据编号，将明确的结论提请用户确认。"),
 	makeTool[domain.ToolCreateSkillDraftInput](domain.ToolCreateSkillDraft, "在当前频道保存 SKILL.md 项目技能草稿"),
 }
-
-var verifierTools = [domain.VerifierToolCount]toolDefinition{
-	makeTool[domain.ToolVerifierReadArtifactInput](domain.ToolReadArtifact, "读取此提交钉选的成果版本。可用 length 指定分块字节数。返回 next_offset 时，用它作为 offset，并传回 revision 继续读。按 encoding 解码每一页的 content。需要统一取得 Base64 时填写 encoding=base64。"),
-	makeTool[domain.ToolRecordVerificationInput](domain.ToolRecordVerification, "登记该提交的独立验证结论和证据"),
-}

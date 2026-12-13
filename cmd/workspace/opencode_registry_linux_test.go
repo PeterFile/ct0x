@@ -173,8 +173,18 @@ func TestWorkspaceRunsOpenCodeThroughPrivateModel(t *testing.T) {
 	window := run.Receipt.ContextWindow
 	if window == nil || window.NativeSessionID == "" || window.NativeSessionID != run.Receipt.NativeSessionID ||
 		window.Generation == "" || window.Model != "local/"+openCodeFixtureModel || window.Basis != domain.ContextWindowSampled ||
-		window.LatestTokens == nil || *window.LatestTokens != 42 || window.WindowTokens != 16_000 || run.Receipt.Usage != nil {
+		window.LatestTokens == nil || *window.LatestTokens != 42 || window.WindowTokens != 16_000 {
 		t.Fatalf("OpenCode run did not retain its current context window: %+v", window)
+	}
+	if run.Receipt.Usage == nil || *run.Receipt.Usage != (domain.Usage{InputTokens: 74, OutputTokens: 10}) || len(run.Receipt.UsageCalls) != 0 {
+		t.Fatalf("unexpected ACP turn total: %+v calls=%d", run.Receipt.Usage, len(run.Receipt.UsageCalls))
+	}
+	var report domain.UsageReport
+	offlineHTTP(t, client, http.MethodGet, origin+"/api/v1/me/usage?run_id="+string(turn), "", "", http.StatusOK, &report)
+	if len(report.Items) != 1 || report.Items[0].Kind != "turn" || report.Items[0].Model != window.Model ||
+		report.Items[0].MessageID != sent.Message.ID || report.Items[0].ReplyMessageID != run.Reply.ID ||
+		report.Totals.Input != 74 || report.Totals.Output != 10 || report.Totals.UnknownCosts != 1 || report.Totals.Calls != 0 {
+		t.Fatalf("unexpected OpenCode ledger: %+v", report)
 	}
 	offlineHTTP(t, client, http.MethodGet, origin+"/api/v1/providers", "", "", http.StatusOK, &statuses)
 	for _, status := range statuses {
@@ -183,7 +193,7 @@ func TestWorkspaceRunsOpenCodeThroughPrivateModel(t *testing.T) {
 			break
 		}
 	}
-	if !selected.Capabilities.ContextWindow || selected.Capabilities.Resume || selected.Capabilities.Usage {
+	if !selected.Capabilities.ContextWindow || selected.Capabilities.Resume || !selected.Capabilities.Usage {
 		t.Fatalf("OpenCode observed capabilities do not match its context window evidence: %+v", selected)
 	}
 	p.stop(t, false)
