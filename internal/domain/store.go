@@ -210,7 +210,6 @@ type Reader interface {
 	ArtifactGrantState(Scope, ID) (string, error)
 	ArtifactReadReferences(Scope, ID, []ArtifactRef) ([]ArtifactReadReference, error)
 	ActiveSubmissionArtifactGrants(Scope, ID, []ArtifactRef) ([]ArtifactReadReference, error)
-	SealedSubmissionArtifactGrants(scope Scope, submitter, submission ID, refs []ArtifactRef) ([]ArtifactReadReference, error)
 	ContextFacts(Scope, ID) ([]ContextFact, error)
 	DirectoryConstraintSources(Scope, ID) ([]ContextFact, error)
 	Message(Scope, ID) (Message, error)
@@ -251,8 +250,6 @@ type Reader interface {
 	AgentRun(ID) (AgentRun, error)
 	AgentRunActivity(ID, PageQuery) (RunActivity, error)
 	RunPublishedMessage(Turn, ID) (bool, error)
-	ArtifactReadCompleted(ExecutionIdentity, ArtifactRef, string, int64) (bool, error)
-	SubmissionArtifactReadSequence(Turn, ID) (int64, error)
 	NativeVerificationTree(Scope, ID) (NativeVerificationTree, error)
 	NativeVerificationTarget(Scope, ID) (NativeVerificationTarget, error)
 	NativeVerificationSubmission(Scope, ID) (NativeVerificationTarget, error)
@@ -288,9 +285,6 @@ type Reader interface {
 	WorkInputs(Scope, ID, PageQuery) (Page[TaskWorkInput], error)
 	Submissions(Scope, ID, PageQuery) (Page[Submission], error)
 	Submission(Scope, ID) (Submission, error)
-	SubmissionSealSequence(Scope, ID) (int64, error)
-	Verifications(Scope, ID, PageQuery) (Page[Verification], error)
-	Verification(Scope, ID) (Verification, error)
 	Reviews(Scope, ID, PageQuery) (Page[Review], error)
 	Artifacts(Scope, PageQuery) (Page[Artifact], error)
 	Artifact(Scope, ID) (Artifact, error)
@@ -313,7 +307,6 @@ type Reader interface {
 	ChildDelegationReports(Scope, ID) ([]WorkReport, error)
 	HasChildDelegationReportDelivery(Scope, ID, ID) (bool, error)
 	WorkReports(Scope, ID, PageQuery) (Page[WorkReport], error)
-	DeliveredWorkReportAuthors(Scope, ID, int64) ([]ID, error)
 	Discussion(Scope, ID) (Discussion, error)
 	DiscussionBranch(Scope, ID, ID) (DiscussionBranch, error)
 	DiscussionHasFollowup(Scope, ID) (bool, error)
@@ -386,7 +379,6 @@ type Transaction interface {
 	ConsumeWorkInput(Scope, ID, ID, ID, time.Time) error
 	InsertConstraintImpact(Scope, ConstraintImpact) error
 	InsertSubmission(Scope, Submission) error
-	InsertVerification(Scope, Verification) error
 	InsertReview(Scope, Review) error
 	SaveArtifact(Artifact) error
 	InsertArtifactVersion(Scope, ArtifactVersion) error

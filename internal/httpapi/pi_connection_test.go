@@ -644,42 +644,32 @@ func testRESTPiManualConnection(t *testing.T, useRegistry bool) {
 
 type piConnectionFixture struct {
 	root, host, tmp, executable, mcpURL string
-	router                              piFixtureRouter
-	beforeStart                         func(*http.Server)
 }
 
 type piFixtureRouter struct {
-	requestWork bool
 }
 
-func (fixture piFixtureRouter) ProposeMessageRoute(ctx context.Context, request routeproposal.Request) (routeproposal.Proposal, error) {
+func (piFixtureRouter) ProposeMessageRoute(ctx context.Context, request routeproposal.Request) (routeproposal.Proposal, error) {
 	if err := ctx.Err(); err != nil {
 		return routeproposal.Proposal{}, err
 	}
 	var prompt struct {
-		Message    string `json:"message"`
-		CurrentRef string `json:"current_message_ref"`
-		Speakers   []struct {
+		Speakers []struct {
 			Ref string `json:"ref"`
 		} `json:"visible_speakers"`
 	}
 	if err := json.Unmarshal([]byte(request.Prompt()), &prompt); err != nil {
 		return routeproposal.Proposal{}, err
 	}
-	action := routeproposal.Discuss
-	var speaker, criterion any
+	var speaker any
 	if len(prompt.Speakers) > 0 {
 		speaker = prompt.Speakers[0].Ref
 	}
-	if fixture.requestWork && prompt.Message == piFixtureWorkRequest {
-		action = routeproposal.NewWork
-		criterion = map[string]string{"source_ref": prompt.CurrentRef, "quote": piFixtureWorkAcceptance}
-	}
 	frame, err := json.Marshal(map[string]any{
-		"action": action, "task_ref": nil, "speaker_ref": speaker,
-		"reason": "根据离线测试请求安排频道协作", "goal_summary": "准备固定样本供独立验证",
+		"action": routeproposal.Discuss, "task_ref": nil, "speaker_ref": speaker,
+		"reason": "根据离线测试请求安排频道协作", "goal_summary": "讨论离线样本",
 		"workspace_need": "none", "workspace_target": map[string]any{"kind": "none", "root_ref": nil},
-		"directory_limit": "unchanged", "clarification": nil, "objective_ref": nil, "acceptance_criterion": criterion,
+		"directory_limit": "unchanged", "clarification": nil, "objective_ref": nil, "acceptance_criterion": nil,
 	})
 	if err != nil {
 		return routeproposal.Proposal{}, err
@@ -741,7 +731,7 @@ func (f piConnectionFixture) openConfigured(t *testing.T, useRegistry bool, conf
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := platform.New(platform.Config{DataDir: data, MCPURL: f.mcpURL, MessageRouter: f.router}, db, adapter)
+	s, err := platform.New(platform.Config{DataDir: data, MCPURL: f.mcpURL, MessageRouter: piFixtureRouter{}}, db, adapter)
 	if err != nil {
 		db.Close()
 		t.Fatal(err)
@@ -753,9 +743,6 @@ func (f piConnectionFixture) openConfigured(t *testing.T, useRegistry bool, conf
 	})
 	t.Cleanup(closeServer)
 	server := serverFor(t, s, DefaultAddress)
-	if f.beforeStart != nil {
-		f.beforeStart(server)
-	}
 	if err := s.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -922,11 +909,9 @@ func TestPiConnectionFixture(t *testing.T) {
 			os.Exit(10)
 		}
 	}
-	verifierFixture := os.Getenv("PI_CONNECTION_FIXTURE_VERIFIER") == "1"
 	original := os.Getenv("PI_CONNECTION_FIXTURE_SOURCE")
 	home := os.Getenv("PI_CODING_AGENT_DIR")
 	vendor, model := arg("--provider"), arg("--model")
-	slowBareCheck := verifierFixture && model != "" && model == os.Getenv("PI_CONNECTION_FIXTURE_SLOW_BARE_CHECK")
 	tmp := os.Getenv("TMPDIR")
 	checkFile := filepath.Join(tmp, "fixture-account-check")
 	const bindingEnv = "AW_MEMBER_MCP_BINDING_FILE"
@@ -937,11 +922,10 @@ func TestPiConnectionFixture(t *testing.T) {
 			os.Exit(11)
 		}
 		data, err := os.ReadFile(filepath.Join(home, "auth.json"))
-		revoked := verifierFixture && string(data) == "{}"
-		if err != nil || (string(data) != piFixtureAuth && !revoked) {
+		if err != nil || string(data) != piFixtureAuth {
 			os.Exit(12)
 		}
-		if revoked || vendor == "offline-unauthenticated" || vendor == "offline-missing" {
+		if vendor == "offline-unauthenticated" || vendor == "offline-missing" {
 			emit(map[string]string{"status": "not_ready", "provider": vendor, "reason": "credentials_not_configured"})
 			os.Exit(1)
 		}
@@ -950,17 +934,8 @@ func TestPiConnectionFixture(t *testing.T) {
 			verified = vendor
 		}
 		ref := vendor + "/" + model
-		if gates := os.Getenv("PI_CONNECTION_FIXTURE_ACCOUNT_CHECK_READY_AT"); gates != "" {
-			var readyAt map[string]time.Time
-			if json.Unmarshal([]byte(gates), &readyAt) != nil {
-				os.Exit(23)
-			}
-			time.Sleep(time.Until(readyAt[ref]))
-		}
 		hold := os.Getenv("PI_CONNECTION_FIXTURE_HOLD_ACCOUNT_CHECK")
-		prefix := os.Getenv("PI_CONNECTION_FIXTURE_HOLD_ACCOUNT_CHECK_PREFIX")
-		if hold == ref || (hold == "1" && (vendor != piFixtureVendor || model != piFixtureModel)) ||
-			(prefix != "" && strings.HasPrefix(ref, prefix)) {
+		if hold == ref || (hold == "1" && (vendor != piFixtureVendor || model != piFixtureModel)) {
 			if err := os.WriteFile(checkFile, []byte(ref), 0600); err != nil {
 				os.Exit(17)
 			}
@@ -971,25 +946,17 @@ func TestPiConnectionFixture(t *testing.T) {
 				time.Sleep(10 * time.Millisecond)
 			}
 		}
-		if slowBareCheck {
-			time.Sleep(piFixtureSlowAccountCheck)
-		}
 		emit(map[string]string{"status": "ready", "provider": verified, "authType": "oauth"})
 		os.Exit(0)
-	}
-	if slowBareCheck && vendor == "" {
-		time.Sleep(piFixtureSlowModelResolution)
 	}
 	if model == "offline-one" {
 		model = piFixtureModel
 	}
 	if vendor == "" && strings.HasPrefix(model, piFixtureOtherVendor+"/") {
 		vendor, model = piFixtureOtherVendor, strings.TrimPrefix(model, piFixtureOtherVendor+"/")
-	} else if vendor == "" && verifierFixture && strings.HasPrefix(model, piFixtureVendor+"/budget-") {
-		vendor, model = piFixtureVendor, strings.TrimPrefix(model, piFixtureVendor+"/")
-	} else if vendor == "" && (model == piFixtureOtherModel || model == "family/switched" || (verifierFixture && model == piFixtureBareModel)) {
+	} else if vendor == "" && (model == piFixtureOtherModel || model == "family/switched") {
 		vendor = piFixtureVendor
-	} else if vendor == "" && (model == "family/unmatched" || (verifierFixture && model == piFixtureVendor+"/family/unmatched")) {
+	} else if vendor == "" && model == "family/unmatched" {
 		vendor, model = piFixtureVendor, piFixtureModel
 	} else if vendor == "" || model == "" {
 		vendor, model = "unknown", "unknown"
@@ -1004,8 +971,6 @@ func TestPiConnectionFixture(t *testing.T) {
 	trace := piConnectionTrace{PID: os.Getpid(), SessionFile: sessionFile, Model: domain.PiModel{Provider: vendor, Model: model}}
 	tracePath := filepath.Join(sessionDir, "fixture-trace.json")
 	mcpURL := os.Getenv("AW_MEMBER_MCP_URL")
-	verifying := verifierFixture && mcpURL == "http://"+DefaultAddress+domain.VerifierMCPPath
-	verificationPath := filepath.Join(sessionDir, "fixture-verification.json")
 	writeTrace := func() {
 		data, err := json.Marshal(trace)
 		if err != nil || os.WriteFile(tracePath, data, 0600) != nil {
@@ -1037,7 +1002,7 @@ func TestPiConnectionFixture(t *testing.T) {
 			data = map[string]any{"commands": []any{map[string]string{"name": "aw-member-rebind", "source": "extension"}}}
 		case "prompt":
 			binding, err := os.ReadFile(os.Getenv(bindingEnv))
-			if sessionFile == "" || (mcpURL != "http://"+DefaultAddress+domain.MemberMCPPath && !verifying) || err != nil || len(binding) == 0 {
+			if sessionFile == "" || mcpURL != "http://"+DefaultAddress+domain.MemberMCPPath || err != nil || len(binding) == 0 {
 				os.Exit(13)
 			}
 			if frame.Message == "/aw-member-rebind" {
@@ -1051,10 +1016,7 @@ func TestPiConnectionFixture(t *testing.T) {
 				break
 			}
 			expectedPrompt := "只讨论离线验证"
-			if verifierFixture {
-				expectedPrompt = piFixtureWorkRequest
-			}
-			if !trace.Bound || (!verifying && !strings.Contains(frame.Message, expectedPrompt)) {
+			if !trace.Bound || !strings.Contains(frame.Message, expectedPrompt) {
 				os.Exit(21)
 			}
 			trace.Prompt = true
@@ -1068,18 +1030,6 @@ func TestPiConnectionFixture(t *testing.T) {
 		}
 		emit(map[string]any{"id": frame.ID, "type": "response", "command": frame.Type, "success": true, "data": data})
 		if frame.Type == "prompt" && frame.Message != "/aw-member-rebind" {
-			if verifying {
-				proof, err := json.Marshal(map[string]string{"prompt": frame.Message, "binding": os.Getenv(bindingEnv)})
-				if err != nil || os.WriteFile(verificationPath, proof, 0600) != nil {
-					os.Exit(22)
-				}
-				for {
-					if _, err := os.Stat(verificationPath + ".release"); err == nil {
-						break
-					}
-					time.Sleep(10 * time.Millisecond)
-				}
-			}
 			reported := model
 			if model == "family/switched" {
 				reported = piFixtureModel

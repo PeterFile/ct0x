@@ -396,7 +396,7 @@ func TestConsolePolicyRevisionWithdrawsOnlyItsPendingAuthorization(t *testing.T)
 func TestConsoleManualReviewClosesOnlyItsSubmissionDecision(t *testing.T) {
 	for _, outcome := range []domain.ReviewOutcome{domain.ReviewAccepted, domain.ReviewRejected} {
 		t.Run(string(outcome), func(t *testing.T) {
-			f, task, sub := submitForVerification(t, false, false)
+			f, task, sub := submitTaskFixture(t, false)
 			scope := f.scope
 			other := f.routedMessage(t, domain.MessageInput{Content: "请写一份独立的规划记录。"},
 				key("unrelated review decision"), fixtureRouteSpec{Intent: routeproposal.RequestWork})
@@ -462,7 +462,7 @@ func (unavailableInboxTx) PendingDecisions(domain.Scope, domain.PageQuery) (doma
 }
 
 func TestConsoleManualReviewDoesNotDependOnInboxPage(t *testing.T) {
-	f, task, sub := submitForVerification(t, false, false)
+	f, task, sub := submitTaskFixture(t, false)
 	s, err := platform.New(platform.Config{DataDir: t.TempDir()}, unavailableInboxReads{f.db}, f.p)
 	if err != nil {
 		t.Fatal(err)

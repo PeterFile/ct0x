@@ -37,8 +37,6 @@ type Service struct {
 	events      *coordination.Events
 	blobs       *artifactfs.Store
 
-	verifierProbes chan struct{}
-
 	fileGuards          sync.Mutex
 	heldFiles           map[string]*fileGuard
 	commit              sync.Mutex
@@ -98,7 +96,7 @@ func New(cfg Config, db domain.Store, provider domain.Provider) (*Service, error
 	}
 	return &Service{cfg: cfg, db: db, provider: provider, defaultNode: defaultNode, nodes: nodes, events: coordination.NewEvents(), blobs: blobs, wake: make(chan struct{}, 1), routeWake: make(chan struct{}, 1),
 		heldFiles: make(map[string]*fileGuard), terminals: make(map[domain.ID]*terminalRuntime),
-		verifierProbes: make(chan struct{}, verifierCandidateConcurrency), steerWake: make(chan struct{}, 1)}, nil
+		steerWake: make(chan struct{}, 1)}, nil
 }
 
 func (s *Service) Events() domain.EventBus { return s.events }
