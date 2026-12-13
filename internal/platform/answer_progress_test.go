@@ -138,3 +138,53 @@ func TestAnswerProgressFailureAloneDoesNotProveResumption(t *testing.T) {
 		t.Fatalf("已接收后直接失败，缺少继续工作凭据，得到 %+v，%v", page.Items, err)
 	}
 }
+
+func TestAnswerProgressTracksEachNativeReplyInOneTurn(t *testing.T) {
+	f := collaborationSetup(t, false)
+	owner := f.next(t)
+	ask := func(id string) (domain.NativePrompt, domain.Decision) {
+		t.Helper()
+		input := nativeInput(t, f, owner)
+		input.Key = id
+		prompt, d := nativePrompt(t, f, owner, input)
+		t.Cleanup(prompt.Close)
+		receipt, err := f.s.AnswerDecision(f.ctx, d.ID, domain.AnswerInput{
+			Version: d.Version, Text: "只看工作日", ChatSource: &domain.ChatAnswerSource{Scope: d.Scope, MessageID: d.SourceMessageID},
+		}, key(id))
+		if err != nil || receipt.AnswerProgress != domain.AnswerSaved {
+			t.Fatalf("原轮答复未保存 %s，%v", receipt.AnswerProgress, err)
+		}
+		awaitNative(t, prompt)
+		if answer, err := prompt.Claim(f.ctx); err != nil || answer.Text != receipt.AnswerText {
+			t.Fatalf("同轮答复与原文不符 %v", err)
+		}
+		noNativeWake(t, f, receipt)
+		return prompt, receipt
+	}
+	first, a := ask("first-native-question")
+	second, b := ask("second-native-question")
+	check := func(api *http.Server, want domain.AnswerProgress) {
+		t.Helper()
+		x, y := answerFor(t, api, f.scope, a.ID), answerFor(t, api, f.scope, b.ID)
+		if x.AnswerProgress != want || y.AnswerProgress != domain.AnswerSaved || y.NativeReplyState != domain.NativeSending {
+			t.Fatalf("同轮答复回执不符，第一条应为 %s，实际 %s、%s", want, x.AnswerProgress, y.AnswerProgress)
+		}
+	}
+	check(f.server, domain.AnswerSaved)
+	if err := first.Record(f.ctx, domain.NativeReceived); err != nil {
+		t.Fatal(err)
+	}
+	check(f.server, domain.AnswerReceived)
+	if err := first.Record(f.ctx, domain.NativeResumed); err != nil {
+		t.Fatal(err)
+	}
+	check(f.server, domain.AnswerResumed)
+	first.Close()
+	second.Close()
+	close(owner.release)
+	waitFor(t, func() bool {
+		run, err := f.s.AgentRun(f.ctx, owner.identity.TurnID)
+		return err == nil && run.State == domain.RunSucceeded
+	})
+	check(reopenDecisionREST(t, f.fixture), domain.AnswerResumed)
+}
