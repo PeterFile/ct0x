@@ -219,7 +219,7 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 	}
 	sum := sha256.Sum256([]byte(native.broker.Token))
 	native.activationHash = hex.EncodeToString(sum[:])
-	args, err := appendPiSessionArgs(append(piRPCArgs(sessionDir, thin), "-e", native.extension), sessionDir, req.NativeSessionID)
+	args, err := appendPiSessionArgs(append(piRPCArgs(sessionDir, thin, run.questions), "-e", native.extension), sessionDir, req.NativeSessionID)
 	if err != nil {
 		return nil, err
 	}

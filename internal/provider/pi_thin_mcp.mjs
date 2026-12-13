@@ -1,3 +1,4 @@
+import { Type } from "typebox";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 
@@ -26,9 +27,45 @@ export default function (pi) {
   try {
     pi.on("before_provider_request", applyPromptCache);
   } catch {}
+  pi.registerFlag("aw-questions", { type: "boolean", default: false, description: "允许本轮向用户提问" });
+  pi.on("session_start", () => {
+    if (!pi.getFlag("aw-questions")) return;
+    pi.registerTool({
+      name: "aw_ask_user",
+      label: "询问用户",
+      description: "仅在需要用户取舍时问一个普通问题。select 给出选项、影响和推荐理由，confirm 询问是非，input 或 editor 征询文字。不要索要秘密或申请权限。多选或多题用 propose_task_decision。",
+      executionMode: "sequential",
+      parameters: Type.Object({
+        method: Type.String({ enum: ["select", "confirm", "input", "editor"] }),
+        question: Type.String(),
+        options: Type.Optional(Type.Array(Type.Object({
+          label: Type.String(),
+          impact: Type.Optional(Type.String()),
+          recommended_reason: Type.Optional(Type.String()),
+        }, { additionalProperties: false }))),
+      }, { additionalProperties: false }),
+      async execute(id, { method, options }, signal, _, ctx) {
+        const title = "aw:" + ctx.sessionManager.getSessionId() + ":" + id;
+        let reply;
+        if (method === "select") {
+          reply = await ctx.ui.select(title, options.map(option => option.label), { signal });
+        } else if (method === "confirm") {
+          const yes = await ctx.ui.confirm(title, "普通问答", { signal });
+          if (!signal?.aborted) reply = await ctx.ui.input(title + ":" + yes, "", { signal });
+        } else if (method === "input") {
+          reply = await ctx.ui.input(title, "", { signal });
+        } else if (method === "editor") {
+          reply = await ctx.ui.editor(title, "");
+        }
+        if (signal?.aborted || reply === undefined) throw new Error("本轮提问已取消");
+        return { content: [{ type: "text", text: reply }] };
+      },
+    });
+  });
+  const memberTool = name => name.startsWith("mcp__aw_member__") || (pi.getFlag("aw-questions") && name === "aw_ask_user");
   if (!process.env.AW_PI_NATIVE_URL) {
     const restrictToMemberMCP = () => {
-      pi.setActiveTools(pi.getActiveTools().filter(name => name.startsWith("mcp__aw_member__")));
+      pi.setActiveTools(pi.getActiveTools().filter(memberTool));
     };
     try {
       pi.on("session_start", restrictToMemberMCP);
@@ -82,8 +119,8 @@ export default function (pi) {
       const current = register();
       await awaitCatalog(true);
       if (!process.env.AW_PI_NATIVE_URL) {
-        pi.setActiveTools(pi.getActiveTools().filter(name => name.startsWith("mcp__aw_member__")));
-        if (!pi.getActiveTools().every(name => name.startsWith("mcp__aw_member__"))) {
+        pi.setActiveTools(pi.getActiveTools().filter(memberTool));
+        if (!pi.getActiveTools().every(memberTool)) {
           throw new Error("普通会话不能暴露本地内置工具");
         }
       }
