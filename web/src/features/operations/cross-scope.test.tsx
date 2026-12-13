@@ -51,7 +51,6 @@ it.each([
   await form.findByRole("option", { name: local.title });
   expect(request.mock.calls.map(([path]) => path)).toEqual([tasks]);
   fireEvent.change(form.getByLabelText("任务目标"), { target: { value: "核对调研" } });
-  fireEvent.change(form.getByLabelText("验收条件"), { target: { value: "核对原始提交" } });
   fireEvent.click(form.getByRole("checkbox", { name: "从其他频道选择上游任务" }));
   if (projectID === "research") fireEvent.click(await form.findByRole("button", { name: "下一页" }));
   await pick(form, "来源项目", name);
@@ -95,7 +94,6 @@ it("更换来源频道和项目会清除任务和版本，且阻止提交旧依�
   fireEvent.click(form.getByText("说明、负责人、验证和依赖"));
   fireEvent.click(form.getByText("任务依赖"));
   fireEvent.change(form.getByLabelText("任务目标"), { target: { value: "依赖核对" } });
-  fireEvent.change(form.getByLabelText("验收条件"), { target: { value: "检查来源" } });
   const cross = form.getByRole("checkbox", { name: "从其他频道选择上游任务" });
   fireEvent.click(cross);
   await pick(form, "来源项目", researchProject.name);

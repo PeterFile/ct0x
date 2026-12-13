@@ -82,7 +82,10 @@ func preparationNoticeText(title, description, acceptance string) string {
 	if description != "" {
 		text += "\n准备事项：" + description
 	}
-	return text + "\n验收条件：" + acceptance
+	if acceptance != "" {
+		text += "\n补充要求：" + acceptance
+	}
+	return text
 }
 
 func preparationGoal(r domain.Reader, scope domain.Scope, child taskPromptText) (string, error) {
@@ -102,7 +105,7 @@ func preparationGoal(r domain.Reader, scope domain.Scope, child taskPromptText) 
 		lines = append(lines, "父任务要求："+text.Description)
 	}
 	if text.AcceptanceSourceID != "" {
-		lines = append(lines, "父任务验收："+text.Acceptance)
+		lines = append(lines, "父任务补充要求："+text.Acceptance)
 	}
 	return strings.Join(lines, "\n"), nil
 }
@@ -281,16 +284,15 @@ func evaluateInvestigation(tx domain.Transaction, events *[]domain.Event, turn d
 	if len(active) >= admissionLimit(p) || earlier {
 		return nil, domain.Unavailable
 	}
-	const acceptance = "提交调查发现、证据来源和仍需核实的问题"
 	quote := []rune(ready.reportText)
 	notice, err := tx.InsertMessage(domain.Message{ID: newID(), Scope: source.Scope, SenderID: domain.Platform, SourceKind: domain.SourcePlatform,
-		Content: title + "\n" + acceptance, ReplyToMessageID: source.ID, QuoteExcerpt: string(quote[:min(len(quote), 240)]),
+		Content: title, ReplyToMessageID: source.ID, QuoteExcerpt: string(quote[:min(len(quote), 240)]),
 		QuotedSourceKind: source.SourceKind, CreatedAt: now()})
 	if err != nil {
 		return nil, err
 	}
 	emit(events, domain.EventMessage, notice.Scope, notice.ID)
-	in := domain.TaskInput{Title: title, Description: ready.reportText, Acceptance: acceptance, AssigneeMemberID: worker.ID}
+	in := domain.TaskInput{Title: title, Description: ready.reportText, AssigneeMemberID: worker.ID}
 	task, err := admitTask(tx, events, p, in, notice, admissionAuthority{source: source.ID, kind: domain.PolicyAuthority, generation: 1, grants: ready.grantIDs})
 	if err != nil {
 		return nil, err

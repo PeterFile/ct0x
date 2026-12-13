@@ -58,7 +58,7 @@ type Dependency struct {
 type TaskInput struct {
 	Title       string `json:"title"`
 	Description string `json:"description,omitempty"`
-	Acceptance  string `json:"acceptance"`
+	Acceptance  string `json:"acceptance,omitempty"`
 
 	AssigneeMemberID     ID                `json:"assignee_member_id,omitempty"`
 	Kind                 TaskKind          `json:"kind,omitempty"`
@@ -109,7 +109,7 @@ type Mandate struct {
 	ParentMandateID     ID            `json:"parent_mandate_id,omitempty"`
 	Objective           string        `json:"objective"`
 	Description         string        `json:"description,omitempty"`
-	Acceptance          string        `json:"acceptance"`
+	Acceptance          string        `json:"acceptance,omitempty"`
 	AssigneeMemberID    ID            `json:"assignee_member_id,omitempty"`
 	GrantIDs            []ID          `json:"grant_ids,omitempty"`
 	Status              MandateStatus `json:"status"`

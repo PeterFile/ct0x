@@ -82,7 +82,7 @@ function CreateTaskForm({ context, write, path, tasks, pages, error, drafts, onS
   path: string; tasks?: Task[]; pages: ReactNode; error?: string; drafts: TaskDrafts; onSelect: (id?: string) => void;
 }) {
   const scope = context.scope as Scope;
-  const draft = useSyncExternalStore(drafts.subscribe, () => drafts.items.get(path)) ?? { title: "", acceptance: "" };
+  const draft = useSyncExternalStore(drafts.subscribe, () => drafts.items.get(path)) ?? { title: "" };
   const form = useRef<HTMLFormElement>(null);
   const discard = useRef<HTMLDialogElement>(null);
   const { selection, upstream, pinVersion, versionKey, assignee_member_id: assignee } = draft;
@@ -108,7 +108,7 @@ function CreateTaskForm({ context, write, path, tasks, pages, error, drafts, onS
   const waiting = upstream && !current;
   const outdated = version && current && (draft.condition === "submitted" || draft.condition === "verified") &&
     (version.pin.task_revision !== current.revision || version.pin.submission_id !== current.current_submission_id);
-  const canSubmit = !!source && !missingMember && !missingTask && !waiting && !outdated && (!needsPin || !!version);
+  const canSubmit = !!draft.title.trim() && !!source && !missingMember && !missingTask && !waiting && !outdated && (!needsPin || !!version);
 
   useLayoutEffect(() => {
     const panel = form.current?.closest<HTMLElement>("#channel-context");
@@ -143,7 +143,7 @@ function CreateTaskForm({ context, write, path, tasks, pages, error, drafts, onS
     const pin = selectedPin?.version_id === "" ?
       { submission_id: selectedPin.submission_id, task_revision: selectedPin.task_revision } : selectedPin;
     const input: Omit<TaskInput, "dependencies"> = {
-      title: draft.title.trim(), description: draft.description?.trim() || undefined, acceptance: draft.acceptance.trim(),
+      title: draft.title.trim(), description: draft.description?.trim() || undefined,
       kind: draft.kind ?? "general", assignee_member_id: assignee || undefined,
       verification_required: !!draft.verification_required,
     };
@@ -214,16 +214,12 @@ function CreateTaskForm({ context, write, path, tasks, pages, error, drafts, onS
     event.preventDefault();
     void submit();
   }}>
-    <TaskSourcePicker context={context} onPick={(field, message) => {
-      const { id, sequence, content } = message;
-      change({ [field]: field === "title" ? content.replace(/[\r\n]+/g, " ") : content,
-        sources: { ...draft.sources, [field]: { id, sequence } } });
-      form.current?.querySelector<HTMLElement>(`[name="${field}"]`)?.focus();
+    <TaskSourcePicker context={context} onPick={({ id, sequence, content }) => {
+      change({ title: content.replace(/[\r\n]+/g, " "), source: { id, sequence } });
+      form.current?.querySelector<HTMLInputElement>('input[name="title"]')?.focus();
     }} />
     <label>任务目标<input name="title" value={draft.title} required placeholder="要完成什么？" onChange={event => change({ title: event.target.value })} /></label>
-    <TaskSourceLink context={context} source={draft.sources?.title} label="目标" />
-    <label>验收条件<textarea name="acceptance" value={draft.acceptance} required placeholder="怎样确认任务已完成？" onChange={event => change({ acceptance: event.target.value })} /></label>
-    <TaskSourceLink context={context} source={draft.sources?.acceptance} label="验收条件" />
+    <TaskSourceLink context={context} source={draft.source} />
     {taskOptions}
     {missingMember && !context.loadingMembers && <p role="alert">负责成员已不可用，请重新选择或改为未指定。</p>}
     {missingTask && <p role="alert">上游任务已不可用，请展开任务依赖重新选择。</p>}
@@ -264,7 +260,7 @@ function TaskDetailsView(props: TaskProps) {
     </div>
     {task.description && <p className="ops-prose">{task.description}</p>}
     <Facts rows={[
-      ["验收条件", task.acceptance], ["验证约定", task.verification_required ? "要求独立验证" : undefined],
+      ["补充要求", task.acceptance], ["验证约定", task.verification_required ? "要求独立验证" : undefined],
       ["负责成员", task.assignee_member_id && <MemberName id={task.assignee_member_id} distinguish>
         {context.members.find(member => member.id === task.assignee_member_id)?.name || "成员不可见"}
       </MemberName>],

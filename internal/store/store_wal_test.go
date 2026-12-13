@@ -408,19 +408,31 @@ func TestRejectedWALDatabaseDoesNotTouchOriginal(t *testing.T) {
 }
 
 func TestStoreRejectsRepairSchemaWithoutChangingWAL(t *testing.T) {
-	f := newFixture(t)
-	var path string
-	requireOK(t, f.db.writeDB.QueryRow(`PRAGMA database_list`).Scan(new(int), new(string), &path))
-	_, err := f.db.writeDB.Exec(`UPDATE schema_meta SET value='r13' WHERE key='schema_revision'`)
+	checkRejectedTaskRevision(t, "r14")
+}
+
+func TestRejectMandatoryAcceptanceRevisionWithoutChangingWAL(t *testing.T) {
+	checkRejectedTaskRevision(t, "r13")
+}
+
+func checkRejectedTaskRevision(t *testing.T, revision string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "workspace.db")
+	st, err := Open(path)
 	requireOK(t, err)
-	db, wal := sha256File(t, path), sha256File(t, path+"-wal")
-	if st, err := Open(path); st != nil || !errors.Is(err, domain.Invalid) {
-		if st != nil {
-			_ = st.Close()
-		}
-		t.Fatalf("旧库打开结果 %v", err)
+	defer st.Close()
+	_, err = st.writeDB.Exec(`UPDATE schema_meta SET value=? WHERE key='schema_revision'`, revision)
+	requireOK(t, err)
+	dbHash, walHash := sha256File(t, path), sha256File(t, path+"-wal")
+	reopened, err := Open(path)
+	if reopened != nil {
+		reopened.Close()
+		t.Fatal("旧版任务库被打开")
 	}
-	if db != sha256File(t, path) || wal != sha256File(t, path+"-wal") {
+	if !errors.Is(err, domain.Invalid) || !strings.Contains(err.Error(), "旧版") {
+		t.Fatalf("旧库应以中文拒绝启动，得到 %v", err)
+	}
+	if sha256File(t, path) != dbHash || sha256File(t, path+"-wal") != walHash {
 		t.Fatal("拒绝旧库时改写了数据库或 WAL")
 	}
 }

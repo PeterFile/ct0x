@@ -58,7 +58,6 @@ it.each([
   fireEvent.click(form.getByText("说明、负责人、验证和依赖"));
   fireEvent.click(form.getByText("任务依赖"));
   fireEvent.change(form.getByLabelText("任务目标"), { target: { value: downstream.title } });
-  fireEvent.change(form.getByLabelText("验收条件"), { target: { value: "核对上游报告" } });
   const option = await form.findByRole<HTMLOptionElement>("option", { name: upstream.title });
   fireEvent.change(form.getByLabelText("上游任务"), { target: { value: option.value } });
   fireEvent.change(await form.findByLabelText("依赖就绪条件"), { target: { value: "verified" } });
@@ -105,7 +104,6 @@ it.each([
   fireEvent.click(form.getByText("说明、负责人、验证和依赖"));
   fireEvent.click(form.getByText("任务依赖"));
   fireEvent.change(form.getByLabelText("任务目标"), { target: { value: "下游检查" } });
-  fireEvent.change(form.getByLabelText("验收条件"), { target: { value: "保留第一版" } });
   const upstreamOption = await form.findByRole("option", { name: "原始报告" });
   fireEvent.change(form.getByLabelText("上游任务"), { target: { value: (upstreamOption as HTMLOptionElement).value } });
   const submit = form.getByRole("button", { name: "创建任务" });
