@@ -3,12 +3,44 @@ package platform_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
 	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 )
+
+func TestTaskGoalAloneDoesNotGrantAuthority(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.s.CreateTask(f.ctx, f.scope, domain.TaskInput{Title: "   "}, key("blank goal")); !errors.Is(err, domain.Invalid) {
+		t.Fatalf("空白目标应被拒绝，得到 %v", err)
+	}
+	task, err := f.s.CreateTask(f.ctx, f.scope, domain.TaskInput{Title: "核对导出字段"}, key("title only"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := f.s.Task(f.ctx, f.scope, task.ID)
+	if err != nil || saved.Title != "核对导出字段" || saved.Acceptance != "" || saved.Assignment != nil || saved.Mandate != nil {
+		t.Fatalf("只填目标应只登记任务，得到 %+v，错误 %v", saved, err)
+	}
+}
+
+func TestExplicitChatWorkNeedsNoAcceptanceCriterion(t *testing.T) {
+	f := newFixture(t)
+	worker := f.member(t, "导出开发", domain.Permanent)
+	out := f.routedMessage(t, domain.MessageInput{Content: "请开始执行导出字段核对。"}, key("start by goal"),
+		fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "核对导出字段", SpeakerNames: []string{worker.Name}})
+	if out.Task == nil || out.Decision != nil || out.Task.Acceptance != "" {
+		t.Fatalf("明确开工无需补充验收条件，得到 %+v", out)
+	}
+	saved, err := f.s.Task(f.ctx, f.scope, out.Task.ID)
+	if err != nil || saved.Mandate == nil || saved.Mandate.OriginMessageID != out.Message.ID ||
+		saved.Mandate.AuthorityKind != domain.ExplicitAuthority || saved.Mandate.Acceptance != "" ||
+		len(saved.Mandate.GrantIDs) != 0 || saved.AssigneeMemberID != worker.ID {
+		t.Fatalf("应仅按这次原话授权文字任务，得到 %+v，错误 %v", saved, err)
+	}
+}
 
 func TestRoutedTaskTextSnapshotsCurrentUserCriterion(t *testing.T) {
 	f, owner, _, scope, _ := verifierSourceFixture(t, true)

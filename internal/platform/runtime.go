@@ -26,6 +26,7 @@ type run struct {
 	node             *executionNode
 	grants           []domain.WorkspaceGrant
 	worktreeEligible bool
+	preexisting      map[string]bool
 }
 
 func (s *Service) Start(ctx context.Context) error {
@@ -701,6 +702,9 @@ func (s *Service) execute(ctx context.Context, job run) {
 	if job.wakeup.UseWorktree || job.worktreeEligible {
 		useVolume = supportsWorktreeVolume(job.node.Transport, job.member.ProviderID)
 		job.attempt.Worktree, err = s.prepareWorktree(ctx, job, useVolume)
+		if err == nil && job.attempt.Worktree != nil {
+			job.preexisting = job.sourceChanges(ctx)
+		}
 	}
 	if err == nil {
 		plan, err = s.prepareRun(ctx, job)
@@ -860,13 +864,7 @@ func (s *Service) prepareWorktree(ctx context.Context, job run, useVolume bool) 
 	if job.attempt.ID == "" {
 		return nil, domain.Forbidden
 	}
-	var source domain.WorkspaceGrant
-	for _, g := range job.grants {
-		if g.ResolvedRoot == job.project.RootPath && usableGrant(g, job.member.ID, true) {
-			source = g
-			break
-		}
-	}
+	source := job.worktreeSourceGrant()
 	if source.ID == "" {
 		if !job.wakeup.UseWorktree {
 			return nil, nil
@@ -1176,6 +1174,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 	release := s.guardFiles("turn:" + string(job.turn.ID))
 	defer release()
 	var seal domain.WorktreeSeal
+	var changes domain.RunChanges
 	var authorTree domain.NativeVerificationTree
 	volume, err := s.completeVolumeWorktree(ctx, job, receipt)
 	if err != nil {
@@ -1201,12 +1200,9 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 				}
 			}
 			seal = authorTree.Seal
-			if seal.Revision == "" {
-				seal, err = s.captureWorktreeSeal(ctx, job)
-				if err != nil {
-					slog.Error("工作树终态快照失败", "attempt_id", job.attempt.ID, "error", err)
-				}
-			}
+		}
+		if volume.sealed && seal.Revision != "" || workerDrained {
+			seal, changes = s.captureWorktreeChanges(ctx, job, seal, volume)
 		}
 	} else if receipt.State == domain.RunSucceeded && job.attempt.Worktree == nil && workerDrained {
 		authorTree, err = s.captureNonWorktreeVerificationTree(ctx, job, receipt, plan.request.NativeScope)
@@ -1221,7 +1217,13 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			return err
 		}
 	}
-	receipt.Tools, receipt.ToolsCropped = s.events.ToolReceipts(job.turn.Scope, job.turn.ID, job.member.ID, job.attempt.ID)
+	var end *time.Time
+	if scheduler.ProvenTerminal(receipt.State) {
+		end = receipt.FinishedAt
+	}
+	activity := s.events.ActivityReceipt(job.turn.Scope, job.turn.ID, job.member.ID, job.attempt.ID, end)
+	receipt.Tools, receipt.ToolsCropped = activity.Tools, activity.ToolsCropped
+	receipt.Phases, receipt.PhasesCropped = activity.Phases, activity.PhasesCropped
 	var finalState domain.RunState
 	var finalReason string
 	var compact *sessionCompaction
@@ -1292,7 +1294,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		}
 		if !terminal {
 			t.State = domain.RunUnknown
-			if scheduler.ProvenTerminal(receipt.State) || receipt.AcceptedAt != nil || receipt.Usage != nil || receipt.FirstCallUsage != nil || len(receipt.Tools) > 0 {
+			if scheduler.ProvenTerminal(receipt.State) || receipt.AcceptedAt != nil || receipt.Usage != nil || receipt.FirstCallUsage != nil || len(receipt.Tools) > 0 || len(receipt.Phases) > 0 {
 				t.Receipt = &receipt
 			}
 			if t.Reason == "" {
@@ -1384,6 +1386,12 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 				if job.attempt.Worktree != nil && seal.Revision != "" {
 					if err := insertWorktreeSeal(tx, t, job.attempt.ID, seal); err != nil {
 						return err
+					}
+					if len(changes.Files) > 0 {
+						changes.ReplyMessageID, changes.CreatedAt = t.ReplyMessageID, t.UpdatedAt
+						if err := tx.InsertRunChanges(changes, job.worktreeSourceGrant().ID); err != nil {
+							return err
+						}
 					}
 				}
 				if authorTree.Pack.SHA256 != "" {

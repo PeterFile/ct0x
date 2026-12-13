@@ -2,25 +2,23 @@ import { useState } from "react";
 import type { Message, Scope } from "../../api/types";
 import { channelPath, Data, Select, usePage, type PanelContext } from "./shared";
 
-type Field = "title" | "acceptance";
-export type TaskSources = Partial<Record<Field, Pick<Message, "id" | "sequence">>>;
+export type TaskSource = Pick<Message, "id" | "sequence">;
 
-export function TaskSourceLink({ context, source, label }: {
+export function TaskSourceLink({ context, source }: {
   context: PanelContext;
-  source?: TaskSources[Field];
-  label: string;
+  source?: TaskSource;
 }) {
   const scope = context.scope;
   if (!source || !scope?.channel_id) return null;
   const origin = { project_id: scope.project_id, channel_id: scope.channel_id, message_id: source.id };
-  return <small>{label}取自原话 #{source.sequence}
+  return <small>目标取自原话 #{source.sequence}
     {context.onMessageJump && <button type="button" className="ops-return" onClick={() => context.onMessageJump?.(origin)}>回看原话</button>}
   </small>;
 }
 
 export function TaskSourcePicker({ context, onPick }: {
   context: PanelContext;
-  onPick: (field: Field, message: Message) => void;
+  onPick: (message: Message) => void;
 }) {
   const scope = context.scope as Scope;
   const [open, setOpen] = useState(false);
@@ -39,8 +37,7 @@ export function TaskSourcePicker({ context, onPick }: {
           placeholder="选择一条消息" />
         {source && <p className="ops-prose">{source.content}</p>}
         <div className="button-row">
-          <button type="button" disabled={!source} onClick={() => source && onPick("title", source)}>填入任务目标</button>
-          <button type="button" disabled={!source} onClick={() => source && onPick("acceptance", source)}>填入验收条件</button>
+          <button type="button" disabled={!source} onClick={() => source && onPick(source)}>填入任务目标</button>
         </div>
       </div> : <p className="muted">本页没有你发过的文字消息。</p>}
       {page.controls}

@@ -184,11 +184,12 @@ type ToolCreateTaskInput struct {
 	GrantID             ID              `json:"grant_id,omitempty"`
 	Title               string          `json:"title"`
 	Description         string          `json:"description,omitempty"`
-	Acceptance          string          `json:"acceptance"`
+	Acceptance          string          `json:"acceptance,omitempty"`
 }
 
 type ToolProposeDecisionInput struct {
 	ToolWrite
+	Items           []QuestionItem   `json:"items,omitempty"`
 	TaskID          ID               `json:"task_id,omitempty"`
 	Question        string           `json:"question"`
 	Facts           string           `json:"facts,omitempty"`

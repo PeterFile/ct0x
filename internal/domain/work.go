@@ -58,7 +58,7 @@ type Dependency struct {
 type TaskInput struct {
 	Title       string `json:"title"`
 	Description string `json:"description,omitempty"`
-	Acceptance  string `json:"acceptance"`
+	Acceptance  string `json:"acceptance,omitempty"`
 
 	AssigneeMemberID     ID                `json:"assignee_member_id,omitempty"`
 	Kind                 TaskKind          `json:"kind,omitempty"`
@@ -110,7 +110,7 @@ type Mandate struct {
 	ParentMandateID     ID            `json:"parent_mandate_id,omitempty"`
 	Objective           string        `json:"objective"`
 	Description         string        `json:"description,omitempty"`
-	Acceptance          string        `json:"acceptance"`
+	Acceptance          string        `json:"acceptance,omitempty"`
 	AssigneeMemberID    ID            `json:"assignee_member_id,omitempty"`
 	GrantIDs            []ID          `json:"grant_ids,omitempty"`
 	Status              MandateStatus `json:"status"`
@@ -444,6 +444,7 @@ type DecisionOption struct {
 }
 
 type DecisionQuestion struct {
+	Items            []QuestionItem          `json:"items,omitempty"`
 	Text             string                  `json:"text"`
 	Facts            string                  `json:"facts,omitempty"`
 	Options          []DecisionOption        `json:"options,omitempty"`
@@ -511,8 +512,10 @@ type Decision struct {
 	AnswerID            ID                `json:"answer_id,omitempty"`
 	AnswerText          string            `json:"answer_text,omitempty"`
 	AnswerOptionIndex   *int              `json:"answer_option_index,omitempty"`
+	Answers             []QuestionAnswer  `json:"answers,omitempty"`
 	AnswerMessageID     ID                `json:"answer_message_id,omitempty"`
 	CreatedAt           time.Time         `json:"created_at"`
+	ExpiresAt           *time.Time        `json:"expires_at,omitempty"`
 	AnsweredAt          *time.Time        `json:"answered_at,omitempty"`
 	WithdrawnAt         *time.Time        `json:"withdrawn_at,omitempty"`
 
@@ -534,10 +537,11 @@ type DecisionReport struct {
 }
 
 type AnswerInput struct {
-	Version     int64        `json:"version"`
-	Text        string       `json:"text,omitempty"`
-	OptionIndex *int         `json:"option_index,omitempty"`
-	MemberID    ID           `json:"member_id,omitempty"`
-	Permanent   bool         `json:"permanent,omitempty"`
-	Review      *ReviewInput `json:"review,omitempty"`
+	Answers     []QuestionAnswer `json:"answers,omitempty"`
+	Version     int64            `json:"version"`
+	Text        string           `json:"text,omitempty"`
+	OptionIndex *int             `json:"option_index,omitempty"`
+	MemberID    ID               `json:"member_id,omitempty"`
+	Permanent   bool             `json:"permanent,omitempty"`
+	Review      *ReviewInput     `json:"review,omitempty"`
 }

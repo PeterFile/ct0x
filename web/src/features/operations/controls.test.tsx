@@ -82,12 +82,12 @@ it("邀请时按运行器和厂商切换已保存模型，保留完整的多段�
   });
 });
 
-it("任务只从同频道用户原话预填，编辑后再提交，失败时目标与验收都保留", async () => {
+it("任务只从同频道用户原话预填，编辑后再提交，失败时目标和约束都保留", async () => {
   const source = { ...scope, id: "source", sequence: 13, content: "检查导出样例", sender_id: "user", source_kind: "local_user_chat" };
   const request = vi.fn(async (path: string, options?: Parameters<ApiRequest>[1]) => {
     if (options?.method === "POST") throw { status: 409, problem: { message: "任务未保存" } };
     if (path.includes("/history?")) return { items: [
-      source, { ...source, id: "acceptance", sequence: 14, content: "保留旧版列顺序" },
+      source,
       { ...source, id: "away", channel_id: "other", content: "另一频道" },
       { ...source, id: "advice", sender_id: "writer", source_kind: "member", content: "成员建议" },
     ] };
@@ -108,20 +108,20 @@ it("任务只从同频道用户原话预填，编辑后再提交，失败时目�
   expect(title).toHaveFocus();
   fireEvent.click(screen.getByRole("button", { name: "回看原话" }));
   expect(jump).toHaveBeenCalledExactlyOnceWith({ ...scope, message_id: "source" });
-  fireEvent.change(select, { target: { value: "acceptance" } });
-  fireEvent.click(screen.getByRole("button", { name: "填入验收条件" }));
-  expect(screen.getByLabelText("验收条件")).toHaveValue("保留旧版列顺序");
+  expect(screen.queryByRole("button", { name: "填入验收条件" })).toBeNull();
+  expect(screen.queryByLabelText("验收条件")).toBeNull();
   fireEvent.change(title, { target: { value: "核对四月导出" } });
   fireEvent.click(screen.getByText("说明、负责人、验证和依赖"));
+  fireEvent.change(screen.getByLabelText("说明与约束"), { target: { value: "保留旧版列顺序" } });
   fireEvent.change(screen.getByLabelText("任务类型"), { target: { value: "coding" } });
   expect(request.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(0);
   fireEvent.click(screen.getByRole("button", { name: "创建任务" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("任务未保存");
   const writes = request.mock.calls.filter(([, options]) => options?.method === "POST");
   expect(writes).toHaveLength(1);
-  expect(writes[0][1]?.body).toMatchObject({ title: "核对四月导出", acceptance: "保留旧版列顺序", kind: "coding", verification_required: false });
+  expect(writes[0][1]?.body).toMatchObject({ title: "核对四月导出", description: "保留旧版列顺序", kind: "coding", verification_required: false });
   expect(title).toHaveValue("核对四月导出");
-  expect(screen.getByLabelText("验收条件")).toHaveValue("保留旧版列顺序");
+  expect(screen.getByLabelText("说明与约束")).toHaveValue("保留旧版列顺序");
 });
 
 it("邀请过程中预设已经归档，阻止保存旧身份并允许改为自定义", () => {

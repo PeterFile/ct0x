@@ -12,8 +12,6 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const chatAcceptanceDefault = "按讨论中的要求交付，供用户验收"
-
 type chatAdmission struct {
 	Route    routeproposal.Proposal `json:"route"`
 	Decision *domain.Decision       `json:"decision,omitempty"`
@@ -244,7 +242,7 @@ type chatTaskCandidate struct {
 
 func extractTask(r domain.Reader, source domain.Message, proposed routeproposal.Proposal) (chatTaskCandidate, error) {
 	candidate := chatTaskCandidate{operation: domain.TextWork, input: domain.TaskInput{
-		Title: taskRouteTitle(source.Content), Description: source.Content, Acceptance: chatAcceptanceDefault,
+		Title: taskRouteTitle(source.Content), Description: source.Content,
 	}}
 	route, objective, block, err := resolveRoutedWork(r, source, proposed)
 	if err != nil {
@@ -404,12 +402,10 @@ func admissionLimit(p domain.Policy) int {
 
 func explicitChatAuthority(r domain.Reader, source domain.Message, p domain.Policy, task chatTaskCandidate, workers []domain.Member) (bool, []domain.ID, error) {
 	text := strings.TrimSpace(source.Content)
-	directive, _, _ := strings.Cut(text, "\n")
-	if end := strings.IndexAny(directive, "。；;！？?!"); end >= 0 {
-		directive = directive[:end]
-	}
+	directive := firstWorkDirective(text)
+	question := strings.IndexAny(text, "？?") == len(directive) || strings.HasSuffix(strings.TrimSpace(directive), "吗")
 	words := directoryQuotes.ReplaceAllString(directive, " ")
-	if len(workers) != 1 || task.directoryBlock != "" || task.sources.AcceptanceMessageID == "" ||
+	if len(workers) != 1 || task.directoryBlock != "" || question ||
 		source.WorkHold || explicitDiscussionOnly(text) || isProgressOnly(text) || !explicitWorkDirective(words) {
 		return false, nil, nil
 	}

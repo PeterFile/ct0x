@@ -407,6 +407,36 @@ func TestRejectedWALDatabaseDoesNotTouchOriginal(t *testing.T) {
 	}
 }
 
+func TestRejectMandatoryAcceptanceRevisionWithoutChangingWAL(t *testing.T) {
+	rejectTaskRevisionWithoutChangingWAL(t, "r13")
+}
+
+func TestRejectReportPinsRevisionWithoutChangingWAL(t *testing.T) {
+	rejectTaskRevisionWithoutChangingWAL(t, "r14")
+}
+
+func rejectTaskRevisionWithoutChangingWAL(t *testing.T, revision string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "workspace.db")
+	st, err := Open(path)
+	requireOK(t, err)
+	defer st.Close()
+	_, err = st.writeDB.Exec(`UPDATE schema_meta SET value=? WHERE key='schema_revision'`, revision)
+	requireOK(t, err)
+	dbHash, walHash := sha256File(t, path), sha256File(t, path+"-wal")
+	reopened, err := Open(path)
+	if reopened != nil {
+		reopened.Close()
+		t.Fatal("旧版任务库被打开")
+	}
+	if !errors.Is(err, domain.Invalid) || !strings.Contains(err.Error(), "旧版") {
+		t.Fatalf("旧库应以中文拒绝启动，得到 %v", err)
+	}
+	if sha256File(t, path) != dbHash || sha256File(t, path+"-wal") != walHash {
+		t.Fatal("拒绝旧库时改写了数据库或 WAL")
+	}
+}
+
 func TestOpenRecoversTargetWithCommittedWAL(t *testing.T) {
 	f := newFixture(t)
 	f.seed(t)
