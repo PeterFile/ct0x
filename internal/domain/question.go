@@ -27,3 +27,8 @@ type QuestionAnswer struct {
 	OptionIDs  []ID   `json:"option_ids,omitempty"`
 	Text       string `json:"text,omitempty"`
 }
+
+type ChatAnswerSource struct {
+	Scope
+	MessageID ID `json:"message_id"`
+}
