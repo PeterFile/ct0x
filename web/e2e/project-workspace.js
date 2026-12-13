@@ -54,6 +54,13 @@ async page => {
   if (manual !== 0) throw new Error("手工添加了项目目录");
   await more.click();
   await button("策略").click();
+  const saved = page.waitForResponse(response => response.url().endsWith("/policy") && response.request().method() === "PUT");
+  await button("保存频道策略").click();
+  const policyResponse = await saved;
+  if (!policyResponse.ok() || "auto_verifier_member_id" in policyResponse.request().postDataJSON() || "auto_verifier_member_id" in await policyResponse.json()) {
+    throw new Error("频道策略保存失败或仍包含自动验证设置");
+  }
+  await page.getByText(/已保存策略版本/).waitFor();
   await page.getByText("工作区访问", { exact: true }).click();
   const access = page.getByRole("button", { name: /读写.*仅限已确认的任务/ });
   await access.click();
