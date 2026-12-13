@@ -32,6 +32,12 @@ func (s *Service) Delegations(ctx context.Context, scope domain.Scope, id domain
 	})
 }
 
+func (s *Service) WorkReport(ctx context.Context, scope domain.Scope, task, report domain.ID) (domain.WorkReport, error) {
+	return view(ctx, s, func(r domain.Reader) (domain.WorkReport, error) {
+		return r.WorkReport(scope, task, report)
+	})
+}
+
 func (s *Service) WorkReports(ctx context.Context, scope domain.Scope, id domain.ID, q domain.PageQuery) (domain.Page[domain.WorkReport], error) {
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.WorkReport], error) {
 		if _, err := r.Task(scope, id); err != nil {

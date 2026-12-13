@@ -258,11 +258,19 @@ func TestTaskCollaborationRESTAndChildMCP(t *testing.T) {
 		older.Items[0].MandateID != report.MandateID {
 		t.Fatalf("reports next page = %+v", older)
 	}
+	for _, item := range []domain.WorkReport{handback, report} {
+		saved := response[domain.WorkReport](t, f.request("GET", path+"/reports/"+string(item.ID), "", "", ""), http.StatusOK)
+		if saved.Report != item.Report || saved.MemberID != item.MemberID || saved.DelegationID != item.DelegationID ||
+			saved.AuthorTurnID != item.AuthorTurnID || saved.NoticeMessageID != item.NoticeMessageID || saved.CoordinatorMemberID != item.CoordinatorMemberID {
+			t.Fatalf("按报告 ID 回查时正文或来源不一致 %+v", saved)
+		}
+	}
 	for _, prefix := range []string{
 		strings.Replace(path, "/channels/"+string(f.scope.ChannelID), "/channels/other", 1),
 		strings.Replace(path, "/projects/"+string(f.scope.ProjectID), "/projects/other", 1),
 	} {
 		response[any](t, f.request("GET", prefix+"/reports", "", "", ""), 404)
+		response[any](t, f.request("GET", prefix+"/reports/"+string(report.ID), "", "", ""), 404)
 		response[any](t, f.request("POST", prefix+"/delegations", body, "cross-scope", ""), 404)
 	}
 	detail := response[domain.TaskDetails](t, f.request("GET", path, "", "", ""), 200)

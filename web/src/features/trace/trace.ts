@@ -1,3 +1,4 @@
+import { modelMetrics, publicModel, type MeasuredRun, type UsageCall } from "./models";
 import { publicTool } from "../../api/liveActivity";
 import type { AgentRun, ExecutionReceipt } from "../../api/types";
 
@@ -14,7 +15,8 @@ const outcomes = {
 
 export type TraceStep = {
   id: string;
-  kind: "phase" | "wait" | "tool" | "file" | "result";
+  kind: "phase" | "wait" | "tool" | "file" | "result" | "model";
+  call?: UsageCall;
   name: string;
   state: string;
   detail?: string;
@@ -48,10 +50,16 @@ function costLabel(cost: NonNullable<ExecutionReceipt["accounting"]>["cost"]) {
   return prices[cost.basis] + " " + (cost.currency === "USD" ? "$" : cost.currency + " ") + cost.amount;
 }
 
-export function runTrace(run: AgentRun) {
+export function runTrace(run: AgentRun, measurement?: MeasuredRun) {
   const receipt = run.receipt;
   const tools = receipt?.tools ?? run.active_tools ?? [];
   const steps: TraceStep[] = [];
+  for (const [index, call] of (measurement?.usage_calls ?? []).entries()) {
+    steps.push({
+      id: "model-" + index, kind: "model", name: "模型调用 " + (index + 1), detail: publicModel(call.model),
+      source: "模型用量回执", state: "已记录", end: timestamp(call.time), point: true, call,
+    });
+  }
   for (const phase of receipt?.phases ?? run.active_phases ?? []) {
     const end = timestamp(phase.finished_at);
     const wait = phase.phase === "awaiting_receipt" || phase.phase === "checking_receipt";
@@ -104,7 +112,7 @@ export function runTrace(run: AgentRun) {
   const from = times.length ? Math.min(...times) : 0;
   const span = times.length ? Math.max(...times) - from : 0;
   const canReplay = span > 0 && rows.some(row => row.end !== undefined);
-  const total = elapsed(created, finished);
+  const total = measurement ? measurement.stats.elapsed_ms : elapsed(created, finished);
   const errors = rows.filter(row => row.failed);
   const longest = rows.reduce<typeof rows[number] | undefined>((best, row) =>
     (row.elapsed ?? 0) > (best?.elapsed ?? 0) ? row : best, undefined);
@@ -117,8 +125,10 @@ export function runTrace(run: AgentRun) {
   const count = (value: number | undefined) => value !== undefined && Number.isSafeInteger(value) && value >= 0;
   const valid = usage && count(usage.input_tokens) && count(usage.cache_read_tokens) && count(usage.output_tokens) &&
     usage.cache_read_tokens <= usage.input_tokens && count(tokens);
-  const metrics = [
-    ["耗时", total === undefined ? "未知" : duration(total)],
+  const time = total === undefined ? "未知" : duration(total);
+  const counts = measurement && modelMetrics(measurement, time);
+  const metrics = counts?.metrics ?? [
+    ["耗时", time],
     ["费用", costLabel(accounting?.cost)],
     ["Token", valid && tokens !== undefined ? number.format(tokens) : "未知"],
     ["缓存读取", valid ? number.format(usage.cache_read_tokens) : "未知"],
@@ -127,6 +137,7 @@ export function runTrace(run: AgentRun) {
     ["工具调用", (truncated ? "≥ " : "") + tools.length],
     ["失败步骤", String(errors.length)],
   ];
-  const partial = truncated || receipt?.phases_cropped || run.active_phases_cropped || run.activity_next_cursor || accounting?.complete === false;
-  return { from, span, rows, metrics, errors, longest, partial, canReplay };
+  const partial = truncated || receipt?.phases_cropped || run.active_phases_cropped || run.activity_next_cursor ||
+    (measurement ? measurement.stats.incomplete_usage_runs > 0 || measurement.stats.incomplete_tool_runs > 0 : accounting?.complete === false);
+  return { from, span, rows, metrics, counts, errors, longest, partial, canReplay };
 }

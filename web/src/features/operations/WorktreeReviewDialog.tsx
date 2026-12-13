@@ -1,13 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Icon } from "../../Icon";
-import { Decoration, Diff, Hunk, parseDiff, type FileData } from "react-diff-view";
+import { changeLabels, Patch } from "../changes/Patch";
 import { query } from "../../api/client";
 import type { WorktreeApplyInput, WorktreeApplyResult, WorktreeDiffFile, WorktreeDiffPage, WorktreePreview, WorktreeThreeWayPlan } from "../../api/types";
 import { errorText, failure, useRead, type PanelContext, type Write } from "./shared";
-import "react-diff-view/style/index.css";
 import "./worktree-review.css";
 
-const changeLabels = { add: "新增", delete: "删除", modify: "修改", rename: "重命名", copy: "复制" };
 const conflictLabels: Record<string, string> = {
   content: "内容冲突",
   binary: "二进制冲突",
@@ -31,21 +29,12 @@ function branchName(branch: string) {
   return branch.replace(/^refs\/heads\//, "");
 }
 
-function readDiff(patch: string): FileData | undefined {
-  try {
-    return parseDiff(patch)[0];
-  } catch {
-    return undefined;
-  }
-}
-
 function FileDiff({ path, file, context, conflict = false }: {
   path: string; file: Pick<WorktreeDiffFile, "path" | "old_path">; context: PanelContext; conflict?: boolean;
 }) {
   const [cursors, setCursors] = useState([""]);
   const cursor = cursors.at(-1);
   const { data, error } = useRead<WorktreeDiffPage>({ ...context, revision: 0 }, query(path, { cursor }));
-  const parsed = useMemo(() => data && !data.partial ? readDiff(data.patch) : undefined, [data]);
 
   const label = conflict ? "冲突差异" : "文件差异";
   return <div className="worktree-review-diff" role="region" aria-label={label} tabIndex={0}>
@@ -53,16 +42,7 @@ function FileDiff({ path, file, context, conflict = false }: {
     {file.old_path && <p>原文件 <code>{file.old_path}</code></p>}
     {error && <p role="alert">{error}</p>}
     {!data && !error && <p role="status">正在读取{label}…</p>}
-    {data?.patch && (data.partial || !parsed) && <pre className="worktree-review-patch">{data.patch}</pre>}
-    {data && (!data.patch || (parsed && !parsed.hunks.length)) && <p className="muted">此文件没有可显示的文本差异。</p>}
-    {!!parsed?.hunks.length && <Diff viewType="unified" diffType={parsed.type} hunks={parsed.hunks}>
-      {hunks => hunks.flatMap(hunk => [
-        <Decoration key={`range:${hunk.content}`} contentClassName="worktree-review-range">
-          <span>原行 {hunk.oldStart || "—"} · 新行 {hunk.newStart || "—"}</span>
-        </Decoration>,
-        <Hunk key={hunk.content} hunk={hunk} />,
-      ])}
-    </Diff>}
+    {data && <Patch data={data} />}
     {(cursors.length > 1 || data?.next_cursor) && <div className="worktree-review-pages button-row">
       {cursors.length > 1 && <button type="button" onClick={() => setCursors(previous => previous.slice(0, -1))}>上一段差异</button>}
       {data?.next_cursor ? <button type="button" onClick={() => {
