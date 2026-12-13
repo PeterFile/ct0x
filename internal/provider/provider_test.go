@@ -435,6 +435,9 @@ func TestProviderFixture(t *testing.T) {
 			}})
 			emit(map[string]any{"type": "agent_settled", "aborted": false})
 		case "compact":
+			if slices.Contains(args, "--aw-questions") {
+				os.Exit(30)
+			}
 			if mode == "compact-rejected" {
 				emit(map[string]any{"id": id, "type": "response", "command": method, "success": false, "error": "Nothing to compact (session too small)"})
 				continue
