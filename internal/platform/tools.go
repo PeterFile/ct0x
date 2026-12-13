@@ -610,6 +610,15 @@ func proposeDecision(tx domain.Transaction, events *[]domain.Event, a access, in
 	if strings.TrimSpace(in.Question) == "" || (in.Recommended != nil && (*in.Recommended < 0 || *in.Recommended >= len(in.Options))) {
 		return d, domain.Invalid
 	}
+	if len(in.Items) != 0 {
+		if len(in.Options) != 0 || in.Recommended != nil || in.PolicyOperation != "" || (a.task.ID == "" && in.TaskID != "") ||
+			len(in.Question)+len(auditPayload(in.Items)) > maxChatMessageBytes {
+			return d, domain.Invalid
+		}
+		if err := validateQuestionItems(in.Items); err != nil {
+			return d, err
+		}
+	}
 	if a.delegation != nil || (a.task.ID != "" && in.TaskID != a.task.ID) {
 		return d, domain.Forbidden
 	}
@@ -631,6 +640,9 @@ func proposeDecision(tx domain.Transaction, events *[]domain.Event, a access, in
 	d = domain.Decision{ID: newID(), Scope: a.turn.Scope, TaskID: a.task.ID, TaskRevision: a.task.Revision, OwnerMemberID: a.member.ID, Kind: domain.GeneralDecision,
 		Relay: "origin_channel", Status: domain.DecisionOpen, AuthorMemberID: a.member.ID, AuthorTurnID: a.turn.ID, Version: 1, CreatedAt: now(),
 		Question: domain.DecisionQuestion{Text: strings.TrimSpace(in.Question), Facts: strings.TrimSpace(in.Facts), Options: in.Options, Recommended: in.Recommended, PolicyRevision: p.Revision}}
+	if len(in.Items) != 0 {
+		d.Question.Items = in.Items
+	}
 	if len(d.Question.Options) == 0 {
 		d.Question.Options = nil
 	}

@@ -260,6 +260,9 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			return err
 		}
 		status := s.nodeProviderStatus(job.node, job.member.ProviderID)
+		if s.supportsMCPTools(status) && memberAllowsTool(job.member, domain.ToolProposeTaskDecision) {
+			req.SystemPrompt += " 能自行判断就继续。确有取舍时用 propose_task_decision 的 items 一次问清，列出选项、影响和推荐理由。提问成功后结束本轮，收到回答再继续。普通回答不能代替授权。"
+		}
 		serialized, err := json.Marshal(struct {
 			Policy        domain.ID
 			Coordinator   domain.ID `json:"coordinator,omitempty"`
