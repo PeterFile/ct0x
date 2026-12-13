@@ -403,7 +403,6 @@ CREATE TABLE tasks (
     description TEXT NOT NULL DEFAULT '',
     acceptance TEXT NOT NULL DEFAULT '',
     kind TEXT NOT NULL DEFAULT 'general' CHECK(kind IN ('general', 'coding')),
-    verification_required INTEGER NOT NULL DEFAULT 0 CHECK(verification_required IN (0, 1)),
     workspace_write INTEGER NOT NULL DEFAULT 0 CHECK(workspace_write IN (0, 1)),
     assignee_member_id TEXT,
     status TEXT NOT NULL DEFAULT 'open'
@@ -638,21 +637,6 @@ CREATE TABLE submissions (
         REFERENCES attempts(id, task_id, project_id, channel_id, task_revision) ON DELETE RESTRICT,
     FOREIGN KEY(notice_message_id, project_id, channel_id)
         REFERENCES messages(id, project_id, channel_id) ON DELETE RESTRICT
-) STRICT, WITHOUT ROWID;
-
-CREATE TABLE verifications (
-    id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
-    project_id TEXT NOT NULL,
-    channel_id TEXT NOT NULL,
-    task_id TEXT NOT NULL,
-    submission_id TEXT NOT NULL,
-    verifier_id TEXT NOT NULL CHECK(trim(verifier_id) <> ''),
-    kind TEXT NOT NULL CHECK(trim(kind) <> ''),
-    outcome TEXT NOT NULL CHECK(outcome IN ('pending', 'passed', 'failed', 'inconclusive')),
-    evidence_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(evidence_json)),
-    created_at TEXT NOT NULL CHECK(created_at <> ''),
-    FOREIGN KEY(task_id, project_id, channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(submission_id, project_id, channel_id) REFERENCES submissions(id, project_id, channel_id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE reviews (

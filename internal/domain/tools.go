@@ -126,7 +126,6 @@ const (
 	ToolSearchExperiences      ToolName = "search_project_experiences"
 	ToolRecordExperience       ToolName = "record_project_experience"
 	ToolCreateSkillDraft       ToolName = "create_skill_draft"
-	ToolRecordVerification     ToolName = "record_verification"
 )
 
 type ToolPage struct {
@@ -305,12 +304,6 @@ type WorkReport struct {
 	AuthorityGeneration int64         `json:"authority_generation"`
 }
 
-type ToolRecordVerificationInput struct {
-	ToolWrite
-	Outcome  VerificationOutcome `json:"outcome"`
-	Evidence string              `json:"evidence"`
-}
-
 type ToolSubmitInput struct {
 	ToolWrite
 	TaskAssertion *ID           `json:"task_id,omitempty"`
@@ -385,20 +378,8 @@ type ToolReadWorkspaceFileInput struct {
 	Revision    string `json:"revision,omitempty"`
 }
 
-type ToolVerifierReadArtifactInput struct {
-	ArtifactRef
-	Offset   *int64 `json:"offset,omitempty"`
-	Length   int    `json:"length,omitempty"`
-	Encoding string `json:"encoding,omitempty"`
-	Revision string `json:"revision,omitempty"`
-}
-
 type ToolReadArtifactResult struct {
 	*ArtifactContent
-	ChunkSHA256 string `json:"chunk_sha256,omitempty"`
-	Revision    string `json:"revision,omitempty"`
-	Offset      *int64 `json:"offset,omitempty"`
-	NextOffset  *int64 `json:"next_offset,omitempty"`
 }
 
 type ToolReadWorkspaceFileResult struct {

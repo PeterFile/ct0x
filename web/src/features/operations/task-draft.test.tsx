@@ -49,7 +49,7 @@ async function start() {
   click("任务");
   click("新建任务");
   change("任务目标", goal);
-  fireEvent.click(screen.getByText("说明、负责人和验证"));
+  fireEvent.click(screen.getByText("说明、类型和负责人"));
   change("负责成员", member.id);
   return fixture;
 }
@@ -127,7 +127,7 @@ it("恢复时成员已失效，保留文本并要求修正，不提交失效数�
   fireEvent.click(submit());
   await screen.findByText("任务已登记。");
   expect(writes).toHaveLength(1);
-  expect(writes[0].body).toStrictEqual({ title: goal, kind: "general", verification_required: false });
+  expect(writes[0].body).toStrictEqual({ title: goal, kind: "general" });
   click("成员");
   click("任务");
   expect(screen.queryByLabelText("任务目标")).toBeNull();
@@ -137,7 +137,7 @@ it("恢复可选项时无需选择上游任务", async () => {
   const fixture = await start();
   change("任务类型", "coding");
   change("说明与约束", "只检查导出模块");
-  fireEvent.click(screen.getByLabelText("要求独立验证"));
+  expect(screen.queryByLabelText("要求独立验证")).toBeNull();
   expect(screen.queryByLabelText("请求工作区写入")).toBeNull();
   click("成员");
   click("任务");
@@ -145,7 +145,7 @@ it("恢复可选项时无需选择上游任务", async () => {
   expect(screen.getByLabelText("任务类型")).toHaveValue("coding");
   expect(screen.queryByText("任务依赖")).toBeNull();
   expect(screen.queryByLabelText("上游任务")).toBeNull();
-  expect(screen.getByLabelText("要求独立验证")).toBeChecked();
+  expect(screen.queryByLabelText("要求独立验证")).toBeNull();
   expect(screen.queryByLabelText("请求工作区写入")).toBeNull();
   expect(submit()).toBeEnabled();
   expect(fixture.writes).toHaveLength(0);
@@ -170,6 +170,7 @@ it.each([false, true])("请求中断时保留草稿，重试原请求只清理�
   expect(fixture.writes[0].body).toMatchObject({ title: goal, assignee_member_id: "one" });
   expect(fixture.writes[0].body).not.toHaveProperty("dependencies");
   expect(fixture.writes[0].body).not.toHaveProperty("acceptance");
+  expect(fixture.writes[0].body).not.toHaveProperty("verification_required");
   click("聊天");
   click("任务");
   if (edited) expect(screen.getByLabelText("任务目标")).toHaveValue("修改后的目标");

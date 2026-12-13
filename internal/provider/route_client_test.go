@@ -308,7 +308,7 @@ func TestMessageRouteFixtureProcess(t *testing.T) {
 					t.Fatal("missing approval denial")
 				}
 				var denied codexFrame
-				if json.Unmarshal(frames.Bytes(), &denied) != nil || denied.ID == nil || *denied.ID != 97 ||
+				if json.Unmarshal(frames.Bytes(), &denied) != nil || !denied.matchesID(97) ||
 					!bytes.Contains(denied.Error, []byte("-32601")) {
 					t.Fatal("host request was not denied")
 				}

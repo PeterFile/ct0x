@@ -4,7 +4,7 @@ import { Icon } from "../../Icon";
 import { DecisionCard } from "../inbox/Inbox";
 import type {
   Attempt, AttemptInput, Review, ReviewInput, Scope, Submission, SubmissionInput,
-  Task, TaskDetails, TaskInput, TaskStatus, TaskWorkInput, Verification, VerificationInput, WorkInput,
+  Task, TaskDetails, TaskInput, TaskStatus, TaskWorkInput, WorkInput,
 } from "../../api/types";
 import {
   artifactRef, channelPath, Check, Data, Facts, Field, Form, id, memberOptions, optional, PickList,
@@ -13,7 +13,7 @@ import {
 import { ArtifactVersionPicker, type ArtifactVersionSelection } from "./ArtifactVersionPicker";
 import { useTaskDrafts, type TaskDraft, type TaskDrafts } from "./task-draft";
 import { TaskSourceLink, TaskSourcePicker } from "./TaskSources";
-import { TaskCollaboration, verificationRequestStatus } from "./task-collaboration";
+import { TaskCollaboration } from "./task-collaboration";
 
 export const runStates = {
   starting: "正在启动",
@@ -32,7 +32,6 @@ export const runStates = {
 const taskStates: Record<TaskStatus, string> = {
   open: "进行中", handover_pending: "待交接", submitted: "已提交", accepted: "已接纳", cancelled: "已取消",
 };
-const outcomes = [["pending", "待验证"], ["passed", "通过"], ["failed", "失败"], ["inconclusive", "结论不明"]] as const;
 
 type ViewProps = { context: PanelContext; write: Write };
 type TaskProps = ViewProps & { path: string; task: TaskDetails };
@@ -102,7 +101,6 @@ function CreateTaskForm({ context, write, path, drafts, onSelect }: ViewProps & 
     const body: TaskInput = {
       title: draft.title.trim(), description: draft.description?.trim() || undefined,
       kind: draft.kind ?? "general", assignee_member_id: assignee || undefined,
-      verification_required: !!draft.verification_required,
     };
     drafts.save(path, { ...draft, submitted: JSON.stringify(body) });
     const result = await write.send<Task>(path, "POST", body, "任务已登记。");
@@ -113,7 +111,7 @@ function CreateTaskForm({ context, write, path, drafts, onSelect }: ViewProps & 
     <summary onClick={event => {
       event.preventDefault();
       change({ showOptions: !draft.showOptions, submitted: draft.submitted });
-    }}>说明、负责人和验证</summary>
+    }}>说明、类型和负责人</summary>
     <label>说明与约束<textarea name="description" value={draft.description ?? ""} onChange={event => change({ description: event.target.value })} /></label>
     <Select name="kind" label="任务类型" options={[["general", "通用"], ["coding", "编码"]]} selected={draft.kind ?? "general"}
       onChange={kind => change({ kind: kind === "coding" ? "coding" : "general" })} />
@@ -121,8 +119,6 @@ function CreateTaskForm({ context, write, path, drafts, onSelect }: ViewProps & 
     <Select people={people} name="assignee_member_id" label="负责成员" selected={assignee ?? ""} placeholder="未指定"
       options={missingMember ? [[assignee, context.loadingMembers ? "正在核对成员…" : "原成员不可用"], ...members] : members}
       onChange={id => change({ assignee_member_id: id })} />
-    <label className="ops-check"><input type="checkbox" name="verification" checked={!!draft.verification_required}
-      onChange={event => change({ verification_required: event.target.checked })} />要求独立验证</label>
   </details>;
 
   return <form className="task-create" ref={form} onBlur={event => {
@@ -182,7 +178,7 @@ function TaskDetailsView(props: TaskProps) {
       .map(item => <DecisionCard key={`${item.id}:${item.version}`} decision={item} members={context.members}
         request={context.request} onAnswer={() => context.onDecisionChange?.()} />)}
     <Facts rows={[
-      ["补充要求", task.acceptance], ["验证约定", task.verification_required ? "要求独立验证" : undefined],
+      ["补充要求", task.acceptance],
       ["负责成员", task.assignee_member_id && <MemberName id={task.assignee_member_id} distinguish>
         {context.members.find(member => member.id === task.assignee_member_id)?.name || "成员不可见"}
       </MemberName>],
@@ -342,16 +338,10 @@ function Inputs({ context, write, path, task }: TaskProps) {
 
 function Results({ context, write, path, task }: TaskProps) {
   const submissions = usePage<Submission>(context, path + "/submissions");
-  const checks = usePage<Verification>(context, path + "/verifications");
   const reviews = usePage<Review>(context, path + "/reviews");
   const current = task.current_submission_id;
-  const currentSubmission = submissions.data?.items.find(submission => submission.id === current);
-  const terminal = task.status === "accepted" || task.status === "cancelled";
   const [selection, setSelection] = useState<ArtifactVersionSelection>();
-  const requiresMemberVerification = task.verification_required && currentSubmission?.submitted_by === "user";
-  const canRecordVerification = current && !terminal && (!task.verification_required ||
-    (currentSubmission && !requiresMemberVerification));
-  return <details><summary><Icon name="decisions" />提交、验证与验收</summary>
+  return <details><summary><Icon name="decisions" />提交与验收</summary>
     <section aria-label="提交记录">
       <h4>提交记录</h4>
       <Data {...submissions}>
@@ -378,35 +368,6 @@ function Results({ context, write, path, task }: TaskProps) {
         <Field name="summary" label="提交摘要" multiline required />
         <ArtifactVersionPicker context={context} scope={task} summary="附上成果版本" selection={selection} onSelect={setSelection} />
         <Submit busy={write.busy || Boolean(selection && !selection.version)} label="提交任务结果" />
-      </Form>}
-    </section>
-    <section aria-label="独立验证">
-      <h4>独立验证</h4>
-      <Data {...checks}>
-        {checks.data?.items.length ? checks.data.items.map(check => {
-          const status = verificationRequestStatus(check);
-          return <article key={check.id}>
-            <RecordAuthor members={context.members} id={check.verifier_id} at={check.created_at} label="验证人" />
-            <Facts rows={[
-              ["验证类型", check.kind], ["请求状态", status], ["结论", status ? undefined : outcomes.find(([key]) => key === check.outcome)?.[1]],
-              ["证据", check.evidence], ["任务版本", check.task_revision],
-            ]} />
-            <TechnicalFacts rows={[["验证 ID", check.id], ["验证人 ID", check.verifier_id], ["对应提交", check.submission_id]]} />
-          </article>;
-        }) : <p>尚无验证记录。</p>}
-        {checks.controls}
-      </Data>
-      {requiresMemberVerification && !terminal && <p>在「任务内协作」中为当前提交安排成员独立验证。</p>}
-      {canRecordVerification && <Form onSubmit={data => {
-        const body: VerificationInput = { submission_id: current, kind: value(data, "kind"),
-          outcome: value(data, "outcome") as VerificationInput["outcome"], evidence: optional(data, "evidence") };
-        return write.send(path + "/verifications", "POST", body, "独立验证已记录。");
-      }}>
-        <Field name="kind" label="验证方式" required />
-        <Select name="outcome" label="验证结论" options={outcomes} />
-        {task.verification_required && <p>记录验证结论时，请填写当前提交版本的证据。</p>}
-        <Field name="evidence" label="验证证据" multiline />
-        <Submit busy={write.busy} label="记录独立验证" />
       </Form>}
     </section>
     <section aria-label="人工验收">

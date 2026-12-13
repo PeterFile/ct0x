@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -28,6 +29,7 @@ import (
 
 const (
 	darwinOrdinaryFixtureReply = "Darwin ordinary Codex synthetic response"
+	darwinDirectReply          = "使用表格，仅统计工作日，附带日期原文。"
 	darwinOrdinaryTestModel    = "gpt-5.5"
 )
 
@@ -306,20 +308,73 @@ func TestNativeCodexInstalledDarwinOrdinaryTurn(t *testing.T) {
 		ClaimToken: fixture.token, MCPToken: fixture.token,
 		MCPURL: "http://" + listener.Addr().String() + domain.MemberMCPPath, OrdinaryKernel: true,
 	}
+	var states []domain.NativeReplyState
+	var prompts, claims, closed int
 	for turn := range 2 {
+		if turn == 1 {
+			req.OpenQuestion = func(ctx context.Context, q domain.NativeQuestion) (domain.NativePrompt, error) {
+				prompts++
+				if q.NativeSessionID != req.NativeSessionID || len(q.Items) != prompts || len(q.Items[0].Options) != 2 ||
+					q.Items[0].Options[1].Label != "表格" || q.Items[0].ID == "format" || q.Items[0].Text != "选择文件格式" {
+					t.Fatal("原生提问未绑定当前会话或未转换选项")
+				}
+				ready := make(chan struct{})
+				close(ready)
+				return domain.NativePrompt{
+					Ready: ready,
+					Claim: func(context.Context) (domain.NativeAnswer, error) {
+						claims++
+						if len(q.Items) > 1 {
+							return domain.NativeAnswer{Text: darwinDirectReply}, nil
+						}
+						return domain.NativeAnswer{Answers: []domain.QuestionAnswer{{QuestionID: q.Items[0].ID, OptionIDs: []domain.ID{q.Items[0].Options[1].ID}, Text: "加入日期"}}}, nil
+					},
+					Record: func(ctx context.Context, state domain.NativeReplyState) error {
+						states = append(states, state)
+						return nil
+					},
+					Close: func() { closed++ },
+				}, nil
+			}
+		}
 		stage, err := os.MkdirTemp(root, "turn-")
 		if err != nil {
 			t.Fatal(err)
 		}
+		before := posts.Load()
 		receipt := runDarwinOrdinaryFixtureTurn(t, ctx, binding, stage, req, options)
+		if len(receipt.UsageCalls) != int(posts.Load()-before) || len(receipt.UsageCalls) == 0 {
+			t.Fatalf("turn %d model posts=%d calls=%+v", turn, posts.Load()-before, receipt.UsageCalls)
+		}
+		var want domain.Usage
+		for i, call := range receipt.UsageCalls {
+			step := int64(before) + int64(i) + 1
+			if call.Model != darwinOrdinaryTestModel || call.Input != 50+step || call.Output != 10+step ||
+				call.CacheRead != 50 || call.CacheWrite != 0 || call.CacheWriteUnknown || call.CostBasis != domain.UsageUnknown || call.CostUSD != nil {
+				t.Fatalf("model post %d, observed %+v", step, call)
+			}
+			want.InputTokens += 100 + step
+			want.CacheReadTokens += 50
+			want.OutputTokens += 10 + step
+			if i == 0 && (receipt.FirstCallUsage == nil || *receipt.FirstCallUsage != want) {
+				t.Fatalf("first usage = %+v, want %+v", receipt.FirstCallUsage, want)
+			}
+		}
+		if receipt.Usage == nil || *receipt.Usage != want {
+			t.Fatalf("turn %d usage = %+v, want %+v", turn, receipt.Usage, want)
+		}
+		t.Logf("turn %d model posts=%d observed calls=%d usage=%+v", turn, posts.Load()-before, len(receipt.UsageCalls), want)
 		if turn == 1 && receipt.NativeSessionID != req.NativeSessionID {
 			t.Fatal("a fresh app-server did not reopen the same native thread")
 		}
 		req.NativeSessionID = receipt.NativeSessionID
 	}
-	expectedPosts := int32(3)
+	if prompts != 2 || claims != 2 || closed != 2 || !slices.Equal(states, []domain.NativeReplyState{domain.NativeReceived, domain.NativeResumed, domain.NativeReceived, domain.NativeResumed}) {
+		t.Fatalf("原轮回执不完整，提问 %d，认领 %d，结束 %d，回执 %v", prompts, claims, closed, states)
+	}
+	expectedPosts := int32(5)
 	if patchTested.Load() {
-		expectedPosts = 4
+		expectedPosts++
 	}
 	if posts.Load() != expectedPosts || fixture.calls.Load() != 1 || fixture.observed.Load() < 2 {
 		t.Fatalf("model posts=%d (expected %d) MCP calls=%d MCP observations=%d",
@@ -520,14 +575,51 @@ func ordinaryDarwinFixtureModel(t *testing.T, token, filename, text string, post
 				t.Error("the model did not receive the authorized tool output")
 			}
 		}
+		questionStep := int32(3)
+		if patchTested.Load() {
+			questionStep++
+		}
+		const format = `{"id":"format","header":"文件","question":"选择文件格式","options":[{"label":"文本","description":"可直接查看"},{"label":"表格","description":"可排序"}]}`
+		const days = `{"id":"days","header":"样本","question":"统计哪些天","options":[{"label":"全部","description":"纳入周末"},{"label":"平日","description":"只统计工作日"}]}`
+		switch step {
+		case questionStep:
+			offered := false
+			for _, tool := range request.Tools {
+				if tool.Name == "request_user_input" {
+					offered = true
+				}
+			}
+			if !offered {
+				t.Error("未收到原生提问能力")
+			}
+			item = map[string]any{"type": "function_call", "call_id": "fixture-ask", "name": "request_user_input", "arguments": `{"questions":[` + format + `]}`}
+		case questionStep + 1:
+			got := ordinaryDarwinUserAnswers(t, request.Input, "fixture-ask")
+			if len(got) != 1 || !slices.Equal(got["format"].Answers, []string{"表格", "加入日期"}) {
+				t.Error("本机模型未在原轮收到用户选项和补充")
+			}
+			item = map[string]any{"type": "function_call", "call_id": "fixture-direct", "name": "request_user_input", "arguments": `{"questions":[` + format + "," + days + `]}`}
+		case questionStep + 2:
+			got := ordinaryDarwinUserAnswers(t, request.Input, "fixture-direct")
+			other, ok := got["days"]
+			if len(got) != 2 || !slices.Equal(got["format"].Answers, []string{darwinDirectReply}) || !ok || len(other.Answers) != 0 {
+				t.Error("多题文字答复丢失、重复或被改写成选项")
+			} else {
+				t.Log("隔离模型在原轮收到完整文字答复一次，第二题没有推断选项")
+			}
+		}
 		responseID := fmt.Sprintf("darwin-ordinary-fixture-%d", step)
 		w.Header().Set("Content-Type", "text/event-stream")
 		for _, frame := range []map[string]any{
 			{"type": "response.created", "response": map[string]any{"id": responseID}},
 			{"type": "response.output_item.done", "item": item},
 			{"type": "response.completed", "response": map[string]any{
-				"id":    responseID,
-				"usage": map[string]int{"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+				"id": responseID,
+				"usage": map[string]any{
+					"input_tokens": 100 + step, "output_tokens": 10 + step, "total_tokens": 110 + 2*step,
+					"input_tokens_details":  map[string]int{"cached_tokens": 50},
+					"output_tokens_details": map[string]int{"reasoning_tokens": 3},
+				},
 			}},
 		} {
 			data, _ := json.Marshal(frame)
@@ -537,4 +629,30 @@ func ordinaryDarwinFixtureModel(t *testing.T, token, filename, text string, post
 	model.TLS = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
 	model.StartTLS()
 	return model, ca
+}
+
+func ordinaryDarwinUserAnswers(t *testing.T, raw json.RawMessage, id string) map[string]struct{ Answers []string } {
+	t.Helper()
+	var input []struct {
+		Type   string
+		CallID string `json:"call_id"`
+		Output json.RawMessage
+	}
+	if json.Unmarshal(raw, &input) != nil {
+		t.Error("后续模型调用缺少输入")
+	}
+	for _, msg := range input {
+		if msg.Type != "function_call_output" || msg.CallID != id {
+			continue
+		}
+		var output string
+		var result struct {
+			Answers map[string]struct{ Answers []string }
+		}
+		if json.Unmarshal(msg.Output, &output) == nil && json.Unmarshal([]byte(output), &result) == nil {
+			return result.Answers
+		}
+	}
+	t.Error("后续模型调用缺少有效的原生提问结果")
+	return nil
 }

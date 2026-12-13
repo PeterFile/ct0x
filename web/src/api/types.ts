@@ -274,7 +274,6 @@ export interface TaskInput {
   acceptance?: string;
   assignee_member_id?: ID;
   kind?: TaskKind;
-  verification_required?: boolean;
   workspace_write?: boolean;
 }
 
@@ -391,37 +390,6 @@ export interface Submission extends SubmissionInput {
   task_revision: number;
   submitted_by: ID;
   created_at: Timestamp;
-}
-
-export interface VerificationInput {
-  submission_id: ID;
-  kind: string;
-  outcome: "pending" | "passed" | "failed" | "inconclusive";
-  evidence?: string;
-}
-
-export interface Verification extends VerificationInput {
-  id: ID;
-  task_id: ID;
-  verifier_id: ID;
-  task_revision: number;
-  request_id?: ID;
-  turn_id?: ID;
-  attempt_id?: ID;
-  execution_state?: RunState;
-  verdict_id?: ID;
-  artifacts?: ArtifactRef[];
-  created_at: Timestamp;
-}
-
-export interface VerificationCandidatePage extends Page<Member> {
-  checks_incomplete?: boolean;
-  pending_items?: Member[];
-}
-
-export interface VerificationRequestInput {
-  submission_id: ID;
-  verifier_member_id: ID;
 }
 
 export interface ReviewInput {
@@ -560,7 +528,6 @@ export interface SubmissionReceipt {
   answer_message_id?: ID;
   answer_review?: Decision["answer_review"];
   pending: boolean;
-  verifications: Verification["outcome"][];
 }
 
 export interface AnswerInput {
@@ -811,7 +778,7 @@ export interface ProviderStatus {
   install: "unchecked" | "missing" | "installed" | "incompatible";
   account: "unknown" | "logged_in" | "logged_out" | "not_required";
   connectivity: "unchecked" | "available" | "unavailable" | "limited";
-  verifier_tools: boolean;
+  mcp_tool_route: boolean;
   pty_agent?: boolean;
   native_execution?: { ready: boolean; reason?: string };
   capabilities: {
@@ -966,15 +933,12 @@ export interface WorkspaceRead {
 interface ArtifactRead extends ArtifactRef {
   id: ID;
   created_at: Timestamp;
-  supports_verdict?: boolean;
-  verdict_position?: "before" | "after";
 }
 
 export interface RunActivity {
   messages?: Message[];
   artifact_reads?: ArtifactRead[];
   reads?: WorkspaceRead[];
-  verification?: Verification;
   activity_next_cursor?: string;
 }
 
@@ -992,7 +956,7 @@ export interface AgentRun extends Turn, RunActivity {
   active_tools_cropped?: boolean;
   active_phases?: ObservedPhase[];
   active_phases_cropped?: boolean;
-  submission?: { submission_id: ID; verifications?: SubmissionReceipt["verifications"]; review?: Review["outcome"] };
+  submission?: { submission_id: ID; review?: Review["outcome"] };
   trigger?: Message;
   reply?: Message;
   public_explanation?: string;
@@ -1172,10 +1136,6 @@ export type REST = {
   & Record<`POST ${TaskPath}/handbacks`, Command<HandbackInput, WorkReport>>
   & Record<`GET ${TaskPath}/submissions`, Paged<Submission>>
   & Record<`POST ${TaskPath}/submissions`, Command<SubmissionInput, Submission>>
-  & Record<`GET ${TaskPath}/verifications`, Paged<Verification>>
-  & Record<`GET ${TaskPath}/verification-candidates`, Query<PageQuery & { submission_id: ID }, VerificationCandidatePage>>
-  & Record<`POST ${TaskPath}/verifications`, Command<VerificationInput, Verification>>
-  & Record<`POST ${TaskPath}/verification-requests`, Command<VerificationRequestInput, Verification>>
   & Record<`GET ${TaskPath}/reviews`, Paged<Review>>
   & Record<`POST ${TaskPath}/reviews`, Command<ReviewInput, Review>>
   & Record<`GET ${ChannelPath}/artifacts`, Paged<Artifact>>

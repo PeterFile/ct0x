@@ -403,7 +403,7 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 				return w, err
 			}
 		}
-		notice, err := recordTaskMessage(tx, events, scope, id, domain.Platform, domain.SourcePlatform, "任务约束已更新，旧版本计划与验证需要重新确认")
+		notice, err := recordTaskMessage(tx, events, scope, id, domain.Platform, domain.SourcePlatform, "任务约束已更新，请按最新要求继续工作")
 		if err != nil {
 			return w, err
 		}

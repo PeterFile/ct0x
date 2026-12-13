@@ -314,8 +314,6 @@ func TestRepositoryPersistsTaskExecutionAndArtifactReceipts(t *testing.T) {
 		requireOK(t, tx.InsertArtifactGrant(domain.ArtifactReadGrant{ID: "artifact-grant", ProjectID: s.ProjectID, ChannelID: s.ChannelID,
 			ArtifactReadGrantInput: domain.ArtifactReadGrantInput{RecipientMemberID: "worker", ArtifactID: ref.ArtifactID, VersionID: ref.VersionID}, CreatedAt: at}))
 		requireOK(t, tx.InsertSubmission(s, submission))
-		requireOK(t, tx.InsertVerification(s, domain.Verification{ID: "verification", TaskID: task.ID, VerifierID: "worker", CreatedAt: at,
-			VerificationInput: domain.VerificationInput{SubmissionID: submission.ID, Kind: "manual", Outcome: domain.VerificationPassed, Evidence: "已验证"}}))
 		requireOK(t, tx.InsertReview(s, domain.Review{ID: "review", TaskID: task.ID, TaskRevision: 1, ReviewedBy: domain.LocalUser, CreatedAt: at,
 			ReviewInput: domain.ReviewInput{SubmissionID: submission.ID, Outcome: domain.ReviewAccepted}}))
 		x := domain.ProjectExperience{ID: "experience", ProjectID: s.ProjectID, ConfirmedAt: at, SelectedAt: at,

@@ -180,7 +180,9 @@ func (call codexSteerCall) receive(frame codexFrame) domain.SteerReceipt {
 	return codexSteerReceipt(frame, call.request.Target.NativeTurnID)
 }
 
-func (c *codexProtocol) observeSteerableTurn(t *codexTurnEvents) error {
+func (c *codexProtocol) observeTurn(t *codexTurnEvents, open domain.OpenQuestion) error {
+	var question codexQuestion
+	defer question.close()
 	s := c.steering
 	var call codexSteerCall
 	var wait <-chan struct{}
@@ -194,10 +196,21 @@ func (c *codexProtocol) observeSteerableTurn(t *codexTurnEvents) error {
 			s.target.Store(nil)
 		}
 		var requests <-chan codexSteerCall
-		if t.terminal == nil && wait == nil {
+		if s != nil && t.terminal == nil && wait == nil {
 			requests = s.requests
 		}
+		var raw json.RawMessage
+		var ok bool
 		select {
+		case <-question.prompt.Ready:
+			select {
+			case raw, ok = <-c.w.incoming:
+			default:
+				if err := question.reply(c); err != nil {
+					return err
+				}
+				continue
+			}
 		case next := <-requests:
 			if next.ctx.Err() != nil {
 				outcome := domain.SteerRejected
@@ -214,33 +227,44 @@ func (c *codexProtocol) observeSteerableTurn(t *codexTurnEvents) error {
 			if err := c.w.send(request); err != nil {
 				return err
 			}
+			continue
 		case <-wait:
 			call.receipt <- domain.SteerReceipt{Outcome: domain.SteerUnknown}
 			wait = nil
+			continue
 		case <-c.w.ctx.Done():
 			if t.terminal == nil {
 				return c.w.ctx.Err()
 			}
 			return nil
-		case raw, ok := <-c.w.incoming:
-			if !ok {
-				if t.terminal == nil {
-					return protocolError
-				}
-				return nil
-			}
-			var frame codexFrame
-			if json.Unmarshal(raw, &frame) != nil {
+		case raw, ok = <-c.w.incoming:
+		}
+		if !ok {
+			if t.terminal == nil {
 				return protocolError
 			}
-			if wait != nil && frame.Method == "" && frame.ID != nil && *frame.ID == c.id {
-				call.receipt <- call.receive(frame)
-				wait = nil
-				continue
-			}
-			if err := c.consumeTurnFrame(t, frame); err != nil {
+			return nil
+		}
+		var frame codexFrame
+		if json.Unmarshal(raw, &frame) != nil {
+			return protocolError
+		}
+		if wait != nil && frame.Method == "" && frame.matchesID(c.id) {
+			call.receipt <- call.receive(frame)
+			wait = nil
+			continue
+		}
+		if frame.ID != nil && frame.Method != "" {
+			if err := question.requestFrame(c, t, frame, open); err != nil {
 				return err
 			}
+			continue
+		}
+		if err := t.consume(frame); err != nil {
+			return err
+		}
+		if err := question.observe(c, t, frame); err != nil {
+			return err
 		}
 	}
 	return nil
