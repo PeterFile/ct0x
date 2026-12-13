@@ -458,7 +458,12 @@ function pathEvidence(state?: WorkspacePathState) {
   }
 }
 
-function ReconcileControls({ attempt, write }: { attempt: Pick<UnknownAttempt, "id" | "project_id" | "process" | "state">; write: Write }) {
+export function ReconcileControls({ attempt, write, label, onSettled }: {
+  attempt: Pick<UnknownAttempt, "id" | "project_id" | "process" | "state">;
+  write: Write;
+  label?: string;
+  onSettled?: () => void;
+}) {
   const [evidence, setEvidence] = useState<WriteEvidence>();
   const [completed, setCompleted] = useState<ReconcileResult>();
   const current = evidence && attempt.process && processKey(evidence.process) === processKey(attempt.process) ? evidence : undefined;
@@ -475,7 +480,7 @@ function ReconcileControls({ attempt, write }: { attempt: Pick<UnknownAttempt, "
         }
         if (status === 412) setEvidence(undefined);
       });
-    if (result) { setEvidence(undefined); setCompleted(result); }
+    if (result) { setEvidence(undefined); setCompleted(result); onSettled?.(); }
   }
 
   if (completed) return <>
@@ -484,11 +489,12 @@ function ReconcileControls({ attempt, write }: { attempt: Pick<UnknownAttempt, "
   </>;
   if (!reconcilable(attempt.state)) return null;
   if (!attempt.process || attempt.process.pid <= 1 || attempt.process.pid !== attempt.process.pgid || !attempt.process.started_at || !attempt.process.boot_id) {
-    return <p>缺少可核验的进程身份，已有执行锁会保留。</p>;
+    return <p>{label && label + "。"}缺少可核验的进程身份，已有执行锁会保留。</p>;
   }
 
   return <details className="ops-reconcile-controls"><summary><Icon name="reconcile" />
-    {attempt.state === "cancel_requested" ? "取消请求对账" : "崩溃对账"}</summary><section>
+    {label ?? (attempt.state === "cancel_requested" ? "取消请求对账" : "崩溃对账")}</summary><section>
+    {label && <p>先核验进程是否已停止。如有未确认的写入，还需逐项核对。原消息不会重发。</p>}
     {attempt.state === "cancel_requested" && <p>服务端确认进程已停止前会保留执行锁。</p>}
     <details><summary>进程诊断</summary><Facts rows={[
       ["进程 PID", attempt.process.pid], ["进程组 PGID", attempt.process.pgid],

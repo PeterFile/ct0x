@@ -608,7 +608,8 @@ type ReconcileResult struct {
 
 type UnknownAttempt struct {
 	Attempt
-	Process ProcessIdentity `json:"process"`
+	TriggerMessageID ID              `json:"trigger_message_id,omitempty"`
+	Process          ProcessIdentity `json:"process"`
 }
 
 type OperationOutcome string

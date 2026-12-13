@@ -894,6 +894,7 @@ export interface ReconcileResult {
 }
 
 export interface UnknownAttempt extends Attempt {
+  trigger_message_id?: ID;
   process: ProcessIdentity;
 }
 
