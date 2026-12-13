@@ -43,7 +43,11 @@ func TestExplicitChatWorkNeedsNoAcceptanceCriterion(t *testing.T) {
 }
 
 func TestRoutedTaskTextSnapshotsCurrentUserCriterion(t *testing.T) {
-	f, owner, _, scope, _ := verifierSourceFixture(t, true)
+	f := newFixture(t)
+	owner := f.member(t, "样本报告负责人", domain.Permanent)
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowAutoText: true, AllowPreparation: true}, key("source policy")); err != nil {
+		t.Fatal(err)
+	}
 	const criterion = "每项都要能追溯到原始记录"
 	const goal = "整理样本登记表"
 	out := f.routedMessage(t, domain.MessageInput{
@@ -53,14 +57,14 @@ func TestRoutedTaskTextSnapshotsCurrentUserCriterion(t *testing.T) {
 		t.Fatalf("missing task text snapshot: %+v", out)
 	}
 	if err := f.db.View(f.ctx, func(r domain.Reader) error {
-		origin, err := r.TaskTextOrigin(scope, out.Task.ID)
+		origin, err := r.TaskTextOrigin(f.scope, out.Task.ID)
 		if err != nil {
 			return err
 		}
 		if origin.GoalSummary != goal || origin.AcceptanceMessageID != out.Message.ID || origin.AcceptanceQuote != criterion {
 			t.Errorf("source record did not bind the current local user's message: %+v", origin)
 		}
-		task, err := r.Task(scope, out.Task.ID)
+		task, err := r.Task(f.scope, out.Task.ID)
 		if err != nil {
 			return err
 		}

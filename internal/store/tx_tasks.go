@@ -7,13 +7,13 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const taskSelect = `SELECT t.id,t.project_id,t.channel_id,t.title,t.description,t.acceptance,t.kind,t.verification_required,
+const taskSelect = `SELECT t.id,t.project_id,t.channel_id,t.title,t.description,t.acceptance,t.kind,
 	t.workspace_write,COALESCE(t.assignee_member_id,''),t.status,t.revision,COALESCE(t.active_attempt_id,''),
 	COALESCE(t.current_submission_id,''),t.cancelled_at,t.cancel_reason,t.created_at
 	FROM tasks t WHERE t.project_id=? AND t.channel_id=?`
 
 func scanTask(row scanner) (t domain.Task, err error) {
-	err = row.Scan(&t.ID, &t.ProjectID, &t.ChannelID, &t.Title, &t.Description, &t.Acceptance, &t.Kind, &t.VerificationRequired,
+	err = row.Scan(&t.ID, &t.ProjectID, &t.ChannelID, &t.Title, &t.Description, &t.Acceptance, &t.Kind,
 		&t.WorkspaceWrite, &t.AssigneeMemberID, &t.Status, &t.Revision, &t.ActiveAttemptID, &t.CurrentSubmissionID,
 		maybeWhen(&t.CancelledAt), &t.CancelReason, when(&t.CreatedAt))
 	return
@@ -90,15 +90,15 @@ func (r repository) Task(s domain.Scope, id domain.ID) (domain.TaskDetails, erro
 }
 
 func (r repository) SaveTask(t domain.Task) error {
-	return r.change(`INSERT INTO tasks(id,project_id,channel_id,title,description,acceptance,kind,verification_required,workspace_write,
+	return r.change(`INSERT INTO tasks(id,project_id,channel_id,title,description,acceptance,kind,workspace_write,
 		assignee_member_id,status,revision,active_attempt_id,current_submission_id,cancelled_at,cancel_reason,created_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,description=excluded.description,
-		acceptance=excluded.acceptance,kind=excluded.kind,verification_required=excluded.verification_required,
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,description=excluded.description,
+		acceptance=excluded.acceptance,kind=excluded.kind,
 		workspace_write=excluded.workspace_write,assignee_member_id=excluded.assignee_member_id,status=excluded.status,revision=excluded.revision,
 		active_attempt_id=excluded.active_attempt_id,current_submission_id=excluded.current_submission_id,
 		cancelled_at=excluded.cancelled_at,cancel_reason=excluded.cancel_reason WHERE project_id=excluded.project_id
 		AND channel_id=excluded.channel_id AND excluded.revision>=revision AND status NOT IN ('accepted','cancelled')`,
-		domain.PreconditionFailed, t.ID, t.ProjectID, t.ChannelID, t.Title, t.Description, t.Acceptance, t.Kind, t.VerificationRequired, t.WorkspaceWrite,
+		domain.PreconditionFailed, t.ID, t.ProjectID, t.ChannelID, t.Title, t.Description, t.Acceptance, t.Kind, t.WorkspaceWrite,
 		nullZero(t.AssigneeMemberID), t.Status, t.Revision, nullZero(t.ActiveAttemptID), nullZero(t.CurrentSubmissionID), optionalTime(t.CancelledAt),
 		t.CancelReason, stamp(t.CreatedAt))
 }

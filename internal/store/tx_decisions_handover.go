@@ -352,19 +352,6 @@ func (r repository) WorkReports(s domain.Scope, task domain.ID, q domain.PageQue
 	}, q, func(w domain.WorkReport) []string { return timeKey(w.CreatedAt, w.ID) }, query, "created_at, id", args...)
 }
 
-func (r repository) DeliveredWorkReportAuthors(s domain.Scope, task domain.ID, revision int64) ([]domain.ID, error) {
-	return readList(r, func(row scanner) (member domain.ID, err error) {
-		err = row.Scan(&member)
-		return
-	}, `SELECT DISTINCT d.member_id FROM task_work_delegations d
-		WHERE d.project_id=?1 AND d.channel_id=?2 AND d.task_id=?3 AND d.task_revision=?4
-		AND EXISTS(SELECT 1 FROM task_work_reports r WHERE r.delegation_id=d.id AND r.kind='delivered')
-		UNION
-		SELECT DISTINCT member_id FROM workspace_operations
-		WHERE project_id=?1 AND channel_id=?2 AND task_id=?3 AND task_revision=?4`,
-		s.ProjectID, s.ChannelID, task, revision)
-}
-
 func (r repository) InsertDelegation(d domain.WorkDelegation) error {
 	depth := d.Depth
 	if depth <= 0 {

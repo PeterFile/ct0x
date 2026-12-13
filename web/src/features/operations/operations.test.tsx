@@ -78,7 +78,6 @@ async function openWorktreeReview(
     ["GET " + path + "/attempts"]: { ...empty, items: [attempt] },
     ["GET " + path + "/work-inputs"]: empty,
     ["GET " + path + "/submissions"]: empty,
-    ["GET " + path + "/verifications"]: empty,
     ["GET " + path + "/reviews"]: empty,
     ["POST " + endpoint + "/apply-worktree"]: apply,
     ...Object.fromEntries(Object.entries(mergeReads ?? {}).map(([path, result]) => ["GET " + endpoint + "/worktree/three-way" + path, result])),
@@ -148,7 +147,6 @@ async function showDiscardAttempts(attempts: Attempt[], routes: Parameters<typeo
     ["GET " + path + "/attempts"]: () => ({ ...empty, items: attempts }),
     ["GET " + path + "/work-inputs"]: empty,
     ["GET " + path + "/submissions"]: empty,
-    ["GET " + path + "/verifications"]: empty,
     ["GET " + path + "/reviews"]: empty,
     ...routes,
   });
@@ -411,7 +409,6 @@ describe("运维面板出站请求", () => {
       ["GET " + path + "/attempts"]: { ...empty, items: [{ id: "previous", state: "succeeded" }] },
       ["GET " + path + "/work-inputs"]: empty,
       ["GET " + path + "/submissions"]: empty,
-      ["GET " + path + "/verifications"]: empty,
       ["GET " + path + "/reviews"]: empty,
       ["POST " + path + "/attempts"]: { state: "starting" },
     });
