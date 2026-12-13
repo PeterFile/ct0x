@@ -52,7 +52,8 @@ func (l *Ledger) Record(r domain.UsageReceipt) {
 		}
 		return
 	}
-	row := domain.UsageRow{ID: string(r.ID), Kind: "turn", UsageSource: r.UsageSource, CacheWriteUnknown: true}
+	row := domain.UsageRow{ID: string(r.ID), Kind: "turn", UsageSource: r.UsageSource}
+	row.CacheWriteUnknown = true
 	if r.RunID == "" {
 		row.Kind = "compaction"
 	}

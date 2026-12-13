@@ -311,7 +311,29 @@ func TestNativeCodexInstalledDarwinOrdinaryTurn(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		before := posts.Load()
 		receipt := runDarwinOrdinaryFixtureTurn(t, ctx, binding, stage, req, options)
+		if len(receipt.UsageCalls) != int(posts.Load()-before) || len(receipt.UsageCalls) == 0 {
+			t.Fatalf("turn %d model posts=%d calls=%+v", turn, posts.Load()-before, receipt.UsageCalls)
+		}
+		var want domain.Usage
+		for i, call := range receipt.UsageCalls {
+			step := int64(before) + int64(i) + 1
+			if call.Model != darwinOrdinaryTestModel || call.Input != 50+step || call.Output != 10+step ||
+				call.CacheRead != 50 || call.CacheWrite != 0 || call.CacheWriteUnknown || call.CostBasis != domain.UsageUnknown || call.CostUSD != nil {
+				t.Fatalf("model post %d, observed %+v", step, call)
+			}
+			want.InputTokens += 100 + step
+			want.CacheReadTokens += 50
+			want.OutputTokens += 10 + step
+			if i == 0 && (receipt.FirstCallUsage == nil || *receipt.FirstCallUsage != want) {
+				t.Fatalf("first usage = %+v, want %+v", receipt.FirstCallUsage, want)
+			}
+		}
+		if receipt.Usage == nil || *receipt.Usage != want {
+			t.Fatalf("turn %d usage = %+v, want %+v", turn, receipt.Usage, want)
+		}
+		t.Logf("turn %d model posts=%d observed calls=%d usage=%+v", turn, posts.Load()-before, len(receipt.UsageCalls), want)
 		if turn == 1 && receipt.NativeSessionID != req.NativeSessionID {
 			t.Fatal("a fresh app-server did not reopen the same native thread")
 		}
@@ -526,8 +548,12 @@ func ordinaryDarwinFixtureModel(t *testing.T, token, filename, text string, post
 			{"type": "response.created", "response": map[string]any{"id": responseID}},
 			{"type": "response.output_item.done", "item": item},
 			{"type": "response.completed", "response": map[string]any{
-				"id":    responseID,
-				"usage": map[string]int{"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+				"id": responseID,
+				"usage": map[string]any{
+					"input_tokens": 100 + step, "output_tokens": 10 + step, "total_tokens": 110 + 2*step,
+					"input_tokens_details":  map[string]int{"cached_tokens": 50},
+					"output_tokens_details": map[string]int{"reasoning_tokens": 3},
+				},
 			}},
 		} {
 			data, _ := json.Marshal(frame)
