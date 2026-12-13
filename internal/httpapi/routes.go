@@ -208,6 +208,9 @@ func restRoutes(s domain.Service) []Route {
 		read(taskPath+"/reports", pageFields, func(q request) (domain.Page[domain.WorkReport], error) {
 			return s.WorkReports(q.ctx, q.scope, q.id("task"), q.page)
 		}),
+		read(taskPath+"/reports/{report}", "", func(q request) (domain.WorkReport, error) {
+			return s.WorkReport(q.ctx, q.scope, q.id("task"), q.id("report"))
+		}),
 		read(taskPath+"/submissions", pageFields, func(q request) (domain.Page[domain.Submission], error) {
 			return s.Submissions(q.ctx, q.scope, q.id("task"), q.page)
 		}),

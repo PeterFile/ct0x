@@ -292,11 +292,18 @@ func TestTaskStartUsesOnlyItsOwnAssignmentAndConstraints(t *testing.T) {
 	tasks := channelAPI(f.scope) + "/tasks"
 	upstream := sliceTask(t, h, f, "汇总原始样本")
 	sliceAssign(t, f, upstream, f.member(t, "汇总成员", domain.Permanent), false)
-	body := map[string]any{
-		"title":        "登记过期依赖",
-		"dependencies": []any{map[string]any{"dependency_task_id": upstream.ID, "ready_when": "accepted"}},
+	for _, condition := range []string{"submitted", "verified", "accepted"} {
+		body := map[string]any{
+			"title":        "登记过期依赖",
+			"dependencies": []any{map[string]any{"dependency_task_id": upstream.ID, "ready_when": condition}},
+		}
+		sliceRequest(t, h, "POST", tasks, body, "old dependency "+condition, 400, nil)
 	}
-	sliceRequest(t, h, "POST", tasks, body, "old dependency", 400, nil)
+	var existing domain.Page[domain.Task]
+	sliceRequest(t, h, "GET", tasks, nil, "", 200, &existing)
+	if len(existing.Items) != 1 || existing.Items[0].ID != upstream.ID {
+		t.Fatal("被拒绝的依赖请求创建了任务")
+	}
 	work := sliceTask(t, h, f, "分析用户已提供的样本")
 	path := tasks + "/" + string(work.ID)
 	sliceRequest(t, h, "POST", path+"/dependencies/"+string(upstream.ID)+"/rebind", map[string]any{}, "old rebind", 404, nil)

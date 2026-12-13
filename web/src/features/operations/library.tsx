@@ -2,12 +2,12 @@ import { useState } from "react";
 import { Icon } from "../../Icon";
 import { useCatalog } from "../../api/queries";
 import type {
-  Artifact, ArtifactContent, ArtifactDiff, ArtifactReadGrant, ArtifactReadGrantInput, ArtifactVersion, Channel, Decision,
+  Artifact, ArtifactContent, ArtifactDiff, ArtifactReadGrant, ArtifactReadGrantInput, ArtifactVersion, Decision,
   ExperienceInput, Member, Message, MessageResult, ProjectExperience, PublishInput, RetireExperienceInput,
-  Review, Scope, ShareExperienceInput, SkillInput, SkillSnapshot, Submission, Task,
+  Scope, ShareExperienceInput, SkillInput, SkillSnapshot, Task, WorkReport,
 } from "../../api/types";
 import {
-  artifactRef, channelPath, Check, Data, Facts, Field, Form, id, memberOptions, optional, PickList,
+  channelPath, Check, Data, Facts, Field, Form, id, memberOptions, optional, PickList,
   projectPath, query, RecordView, scopedQuery, Search, Select, Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 import { ChannelScopePicker, selectedChannelScope, sourceChannelFields, type ChannelSelection } from "./ChannelScopePicker";
@@ -330,10 +330,7 @@ function NewExperience({ context, write, scope, path, onSaved }: ViewProps & {
 }
 
 function experienceSources(data: FormData) {
-  return {
-    review_id: optional(data, "review_id"), submission_id: optional(data, "submission_id"),
-    task_id: optional(data, "task_id"), artifact: artifactRef(data),
-  };
+  return { task_id: optional(data, "task_id"), report_id: optional(data, "report_id") };
 }
 
 function SourceSelect<T extends { id: string }>({ name, label, items, selected, onPick, describe, required }: {
@@ -396,65 +393,53 @@ function ExperienceMessages({ scope, context, retiring }: { scope: Scope; contex
   </>;
 }
 
-function ProvenanceFields({ scope, context, retiring, onLinkedChange }: {
-  scope: Scope; context: PanelContext; retiring?: boolean; onLinkedChange?: (linked: boolean) => void;
-}) {
+function ProvenanceFields({ scope, context }: { scope: Scope; context: PanelContext }) {
   const channel = channelPath(scope);
   const [opened, setOpened] = useState(false);
   const [task, setTask] = useState<Task>();
-  const [receipt, setReceipt] = useState<{ id: string; submission: Submission }>();
-  const [artifact, setArtifact] = useState<Artifact>();
-  const [version, setVersion] = useState<ArtifactVersion>();
+  const [report, setReport] = useState<WorkReport>();
   const tasks = usePage<Task>(context, opened ? channel + "/tasks" : "");
-  const taskPath = task ? channel + "/tasks/" + id(task.id) : "";
-  const submissions = usePage<Submission>(context, taskPath ? taskPath + "/submissions" : "");
-  const reviews = usePage<Review>(context, taskPath ? taskPath + "/reviews" : "");
-  const accepted = (reviews.data?.items ?? []).flatMap(review => {
-    if (review.outcome !== "accepted" || review.reviewed_by !== "user") return [];
-    const submission = submissions.data?.items.find(item => item.id === review.submission_id);
-    if (!submission || (retiring && !submission.artifacts?.length)) return [];
-    return [{ id: review.id, submission }];
-  });
-  const artifacts = usePage<Artifact>(context, opened && (!retiring || receipt) ? channel + "/artifacts" : "");
-  const versions = usePage<ArtifactVersion>(context, artifact ? channel + "/artifacts/" + id(artifact.id) + "/versions" : "");
-  const artifactOptions = (artifacts.data?.items ?? []).filter(item => !receipt ||
-    receipt.submission.artifacts?.some(ref => ref.artifact_id === item.id));
-  const versionOptions = (versions.data?.items ?? []).filter(item => !receipt ||
-    receipt.submission.artifacts?.some(ref => ref.artifact_id === artifact?.id && ref.version_id === item.id));
+  const reports = usePage<WorkReport>(context, task ? channel + "/tasks/" + id(task.id) + "/reports" : "");
+  const matches = (item: Scope) => item.project_id === scope.project_id && item.channel_id === scope.channel_id;
+  const options = (reports.data?.items ?? []).filter(item => matches(item) && item.task_id === task?.id);
   return <details onToggle={event => { if (event.currentTarget.open) setOpened(true); }}>
-    <summary>关联任务与成果证据</summary>
+    <summary>关联任务与报告</summary>
     {opened && <>
-      <SourceSelect name="task_id" label="来源任务" items={tasks.data?.items ?? []} selected={task} describe={item => item.title}
-        onPick={item => { setTask(item); setReceipt(undefined); setArtifact(undefined); setVersion(undefined); onLinkedChange?.(Boolean(item)); }} />
+      <SourceSelect name="task_id" label="来源任务" items={(tasks.data?.items ?? []).filter(matches)}
+        selected={task} describe={item => item.title} onPick={item => { setTask(item); setReport(undefined); }} />
       {tasks.controls}
       {task && <>
-        <SourceSelect name="review_id" label="已接纳提交" items={accepted} selected={receipt} required={retiring}
-          describe={item => item.submission.summary} onPick={item => { setReceipt(item); setArtifact(undefined); setVersion(undefined); }} />
-        <input type="hidden" name="submission_id" value={receipt?.submission.id ?? ""} />
-        {retiring && submissions.data && reviews.data && accepted.length === 0 &&
-          <p>此任务没有带成果版本的已接纳提交，停用时可不关联任务证据。</p>}
-        {submissions.controls}{reviews.controls}
+        <SourceSelect name="report_id" label="任务报告" items={options} selected={report} onPick={setReport}
+          describe={item => `${new Date(item.created_at).toLocaleString("zh-CN")} · ${item.report.slice(0, 120)}`} />
+        {reports.data && !options.length && <p>此页没有任务报告，可以只关联任务。</p>}
+        {reports.controls}
       </>}
-      {(!retiring || receipt) && <>
-        <SourceSelect name="artifact_id" label="来源成果" items={artifactOptions} selected={artifact} required={retiring}
-          onPick={item => { setArtifact(item); setVersion(undefined); }} describe={item => item.name} />
-        {artifacts.controls}
-        {artifact && <>
-          <SourceSelect name="version_id" label="成果版本" items={versionOptions} selected={version} onPick={setVersion} required
-            describe={item => `${item.applied ? "版本" : "冲突版本"} · ${new Date(item.created_at).toLocaleString("zh-CN")}`} />
-          {versions.controls}
-        </>}
-      </>}
-      {[tasks.error, submissions.error, reviews.error, artifacts.error, versions.error].filter(Boolean).map((error, index) =>
-        <p key={index} role="alert">{error}</p>)}
+      {(tasks.error || reports.error) && <p role="alert">{tasks.error || reports.error}</p>}
     </>}
+  </details>;
+}
+
+function ExperienceReport({ context, scope, label, task, report }: {
+  context: PanelContext; scope: Scope; label: string; task: string; report: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const path = channelPath(scope) + "/tasks/" + id(task) + "/reports/" + id(report);
+  const result = useRead<WorkReport>(context, open ? path : undefined);
+  const author = result.data?.author_id === "user" ? "你" : context.members.find(m => m.id === result.data?.author_id)?.name ?? "成员";
+  return <details onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>{label}</summary>
+    {open && <Data {...result}>
+      {result.data && <>
+        <p className="muted">{author} · {new Date(result.data.created_at).toLocaleString("zh-CN")}</p>
+        <p className="ops-prose">{result.data.report}</p>
+      </>}
+    </Data>}
   </details>;
 }
 
 function ExperienceDetails({ item, path, context, write }: ViewProps & { item: ProjectExperience; path: string }) {
   const retired = item.retirement;
   const scope: Scope = { project_id: item.project_id, channel_id: item.channel_id };
-  const [linkedRetirement, setLinkedRetirement] = useState(false);
   function sourceMessage(label: string, message_id?: string) {
     if (!message_id || !context.onMessageJump) return undefined;
     return <button type="button" onClick={() => context.onMessageJump?.({ project_id: item.project_id, channel_id: item.channel_id, message_id })}>
@@ -472,11 +457,13 @@ function ExperienceDetails({ item, path, context, write }: ViewProps & { item: P
     <TechnicalFacts rows={[
       ["经验 ID", item.id], ["项目 ID", item.project_id], ["频道 ID", item.channel_id],
       ["原始消息 ID", item.original_message_id], ["确认消息 ID", item.confirmation_message_id],
-      ["来源任务", item.task_id], ["来源提交", item.submission_id], ["来源验收", item.review_id],
-      ["来源成果", item.artifact?.artifact_id], ["来源成果版本", item.artifact?.version_id],
-      ["停用任务", retired?.task_id], ["停用提交", retired?.submission_id], ["停用验收", retired?.review_id],
-      ["替代成果", retired?.artifact?.artifact_id], ["替代成果版本", retired?.artifact?.version_id],
+      ["来源任务", item.task_id], ["来源报告", item.report_id],
+      ["停用任务", retired?.task_id], ["停用报告", retired?.report_id],
     ]} />
+    {item.task_id && item.report_id &&
+      <ExperienceReport context={context} scope={scope} label="查看来源报告" task={item.task_id} report={item.report_id} />}
+    {retired?.task_id && retired.report_id &&
+      <ExperienceReport context={context} scope={scope} label="查看停用报告" task={retired.task_id} report={retired.report_id} />}
     {!item.retired_at && <details><summary className="danger">停用经验</summary>
       <Form onSubmit={data => {
         const body: RetireExperienceInput = {
@@ -486,8 +473,8 @@ function ExperienceDetails({ item, path, context, write }: ViewProps & { item: P
         return write.send(path + "/" + id(item.id) + "/retire", "POST", body, "经验已停用，来源与原结论仍可查看。");
       }}>
         <ExperienceMessages scope={scope} context={context} retiring />
-        <Field label="替代版本" name="replacement_version" required={linkedRetirement} />
-        <ProvenanceFields scope={scope} context={context} retiring onLinkedChange={setLinkedRetirement} />
+        <Field label="替代版本" name="replacement_version" />
+        <ProvenanceFields scope={scope} context={context} />
         <Submit label="确认停用经验" busy={write.busy} tone="danger" />
       </Form>
     </details>}
@@ -496,32 +483,18 @@ function ExperienceDetails({ item, path, context, write }: ViewProps & { item: P
 }
 
 function ShareExperience({ item, scope, path, context, write }: ViewProps & { item: ProjectExperience; scope: Scope; path: string }) {
-  const [opened, setOpened] = useState(false);
-  const [selection, setSelection] = useState("");
-  const channels = useCatalog<Channel>(opened ? projectPath(scope) + "/channels" : "", context.revision, context.request);
-  const channelID = selection || scope.channel_id;
-  const isSource = channelID === scope.channel_id;
-  const target = channelID ? channelPath({ project_id: scope.project_id, channel_id: channelID }) : "";
-  const members = useCatalog<Member>(opened && !isSource && target ? target + "/members" : "", context.revision, context.request);
-  const people = (isSource ? context.members : members.data ?? []).filter(member => !member.task_id);
+  const people = context.members.filter(member => !member.task_id);
   const recipients = memberOptions(people);
-  return <details onToggle={event => { if (event.currentTarget.open) setOpened(true); }}>
+  return <details>
     <summary>发送经验给成员</summary>
-    {opened && <Form onSubmit={data => {
+    <Form onSubmit={data => {
       const recipient = value(data, "recipient_member_id");
-      if (!channelID || !recipients.some(([id]) => id === recipient)) return;
-      const body: ShareExperienceInput = { channel_id: channelID, recipient_member_id: recipient };
+      if (!recipients.some(([id]) => id === recipient)) return;
+      const body: ShareExperienceInput = { channel_id: scope.channel_id, recipient_member_id: recipient };
       return write.send<MessageResult>(path + "/" + id(item.id) + "/share", "POST", body, "所选经验已排队投递。");
     }}>
-      <label>接收频道<select value={selection} onChange={event => setSelection(event.currentTarget.value)}>
-        <option value="">来源频道</option>
-        {channels.data?.filter(channel => !channel.archived_at && channel.id !== scope.channel_id).map(channel =>
-          <option key={channel.id} value={channel.id}>{channel.name}</option>)}
-      </select></label>
-      {channels.error && <p role="alert">{channels.error}</p>}
-      {members.error && <p role="alert">{members.error}</p>}
-      <Select key={channelID} name="recipient_member_id" label="接收成员" people={people} options={recipients} placeholder="选择成员" required />
-      <Submit label="发送此经验" busy={write.busy || !channelID || !recipients.length} />
-    </Form>}
+      <Select name="recipient_member_id" label="接收成员" people={people} options={recipients} placeholder="选择来源频道成员" required />
+      <Submit label="发送此经验" busy={write.busy || !recipients.length} />
+    </Form>
   </details>;
 }

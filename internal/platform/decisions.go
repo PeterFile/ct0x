@@ -387,6 +387,7 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 		}
 		d.Answers = in.Answers
 		d.Status, d.AnswerID, d.AnswerText, d.AnswerOptionIndex, d.AnswerMessageID, d.AnsweredAt = domain.DecisionAnswered, newID(), text, in.OptionIndex, answer.ID, &answer.CreatedAt
+		d.AnswerProgress = domain.AnswerSaved
 		emit(events, domain.EventDecision, d.Scope, id)
 		if err := tx.SaveDecision(d); err != nil {
 			return d, err

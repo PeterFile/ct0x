@@ -316,10 +316,6 @@ func TestRepositoryPersistsTaskExecutionAndArtifactReceipts(t *testing.T) {
 		requireOK(t, tx.InsertSubmission(s, submission))
 		requireOK(t, tx.InsertReview(s, domain.Review{ID: "review", TaskID: task.ID, TaskRevision: 1, ReviewedBy: domain.LocalUser, CreatedAt: at,
 			ReviewInput: domain.ReviewInput{SubmissionID: submission.ID, Outcome: domain.ReviewAccepted}}))
-		x := domain.ProjectExperience{ID: "experience", ProjectID: s.ProjectID, ConfirmedAt: at, SelectedAt: at,
-			ExperienceInput: domain.ExperienceInput{ChannelID: s.ChannelID, Problem: "问题", Decision: "决定", Component: "模块",
-				ApplicableVersion: "1", OriginalMessageID: m.ID, ReviewID: "review", SubmissionID: submission.ID, TaskID: task.ID, Artifact: &ref}}
-		requireOK(t, tx.SaveExperience(x))
 		d := domain.Decision{ID: "decision", Scope: s, Kind: domain.GeneralDecision, Relay: "origin_channel", Status: domain.DecisionOpen,
 			SourceMessageID: m.ID, AuthorMemberID: domain.Platform, Version: 1,
 			Question: domain.DecisionQuestion{Text: "继续？"}, CreatedAt: at}
@@ -332,6 +328,10 @@ func TestRepositoryPersistsTaskExecutionAndArtifactReceipts(t *testing.T) {
 		d.Status, d.AnswerID, d.AnswerText, d.AnswerMessageID, d.AnsweredAt = domain.DecisionAnswered, "answer", "继续", n.ID, &at
 		requireOK(t, tx.SaveDecision(d))
 		requireOK(t, tx.InsertWorkReport(report))
+		x := domain.ProjectExperience{ID: "experience", ProjectID: s.ProjectID, ConfirmedAt: at, SelectedAt: at,
+			ExperienceInput: domain.ExperienceInput{ChannelID: s.ChannelID, Problem: "问题", Decision: "决定", Component: "模块",
+				ApplicableVersion: "1", OriginalMessageID: m.ID, TaskID: task.ID, ReportID: report.ID}}
+		requireOK(t, tx.SaveExperience(x))
 		delegationNotice, err := tx.InsertMessage(f.message("delegate-notice"))
 		requireOK(t, err)
 		requireOK(t, tx.InsertDelivery(domain.Delivery{ID: "delegate-delivery", Scope: s, MessageID: delegationNotice.ID,
@@ -353,6 +353,11 @@ func TestRepositoryPersistsTaskExecutionAndArtifactReceipts(t *testing.T) {
 		requireOK(t, err)
 		if !reflect.DeepEqual(result.Artifacts, submission.Artifacts) {
 			t.Fatalf("submission = %+v", result)
+		}
+		experience, err := r.Experience(s.ProjectID, "experience")
+		requireOK(t, err)
+		if experience.OriginalMessageID != "trigger" || experience.TaskID != task.ID || experience.ReportID != report.ID {
+			t.Fatalf("missing task report on experience: %+v", experience)
 		}
 		d, err := r.Decision("decision")
 		requireOK(t, err)

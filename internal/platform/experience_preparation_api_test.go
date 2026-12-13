@@ -191,43 +191,9 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 		t.Fatalf("work search must return the confirmed task evidence only: %+v", taskExperiences.Items)
 	}
 
-	sub := toolResponse[domain.Submission](t, turn.call(t, domain.ToolSubmitResult, domain.ToolSubmitInput{
-		ToolWrite: domain.ToolWrite{IdempotencyKey: "submit"}, Summary: "旧 CSV 文件兼容已有列顺序"}, false))
 	turn.finish(t)
-	var submitRun domain.AgentRun
-	deadline := time.Now().Add(12 * time.Second)
-	for time.Now().Before(deadline) {
-		runs, err := f.s.AgentRuns(f.ctx, f.scope, owner.ID, domain.PageQuery{Limit: 10})
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, run := range runs.Items {
-			if run.Attempt != nil && run.Attempt.ID == sub.AttemptID {
-				submitRun = run
-				break
-			}
-		}
-		switch submitRun.State {
-		case domain.RunFailed, domain.RunUnknown, domain.RunAborted:
-			t.Fatalf("submitted work did not produce a terminal success: state=%s reason=%s", submitRun.State, submitRun.Reason)
-		}
-		if submitRun.State == domain.RunSucceeded {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	if submitRun.State != domain.RunSucceeded {
-		t.Fatalf("submitted work was not settled: state=%s reason=%s", submitRun.State, submitRun.Reason)
-	}
-	review := libraryResponse[domain.Review](t, libraryRequest(t, api, http.MethodPost, taskPath+"/reviews", "accept", "",
-		domain.ReviewInput{SubmissionID: sub.ID, Outcome: domain.ReviewAccepted}), http.StatusCreated)
-
-	later := libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channel+"/messages", "review-evidence", "",
-		domain.MessageInput{Content: "整理已接纳交付里的经验", RecipientMemberIDs: []domain.ID{owner.ID}}), http.StatusCreated).Message
-	if later.Scope != origin.Scope || !origin.CreatedAt.Before(review.CreatedAt) || !review.CreatedAt.Before(later.CreatedAt) {
-		t.Fatalf("expected one channel with original discussion at %s, then the review at %s, then new discussion at %s",
-			origin.CreatedAt.Format(time.RFC3339Nano), review.CreatedAt.Format(time.RFC3339Nano), later.CreatedAt.Format(time.RFC3339Nano))
-	}
+	later := libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channel+"/messages", "follow-up", "",
+		domain.MessageInput{Content: "整理这次 CSV 核对的经验", RecipientMemberIDs: []domain.ID{owner.ID}}), http.StatusCreated).Message
 	if _, err := f.s.ReprobeProviders(f.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +202,7 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 	}
 	if page, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{MessageID: later.ID}); err != nil || len(page.Items) != 1 ||
 		page.Items[0].Route == nil || page.Items[0].Route.Status != domain.MessageRouteResolved {
-		t.Fatalf("accepted-result discussion was not routed: %+v, %v", page, err)
+		t.Fatalf("follow-up discussion was not routed: %+v, %v", page, err)
 	}
 	t.Cleanup(func() {
 		if !t.Failed() {
@@ -261,33 +227,11 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 		misbound.IdempotencyKey, misbound.ConfirmationMessageID = "chat-"+evidence.key, evidence.id
 		deny(misbound, evidence.chatWant)
 	}
-	fromReview := args
-	fromReview.IdempotencyKey, fromReview.ConfirmationMessageID = "unrelated-review-conclusion", ""
-	fromReview.ReviewID, fromReview.SubmissionID, fromReview.TaskID = review.ID, sub.ID, task.ID
-	deny(fromReview, domain.PreconditionFailed)
-	fromReview.IdempotencyKey, fromReview.Decision = "accepted-review-conclusion", sub.Summary
-	first := call(fromReview)
-	accepted := libraryToolPayload[domain.ProjectExperience](t, first, false)
-	if accepted.OriginalMessageID != origin.ID || accepted.ReviewID != review.ID || accepted.SubmissionID != sub.ID ||
-		accepted.TaskID != task.ID || accepted.Decision != sub.Summary || !accepted.ConfirmedAt.Equal(review.CreatedAt) {
-		t.Fatalf("member save lost the accepted submission or its exact conclusion: %+v", accepted)
-	}
-	replay := call(fromReview)
-	libraryToolPayload[domain.ProjectExperience](t, replay, false)
-	if replay.Result.Content[0].Text != first.Result.Content[0].Text {
-		t.Error("same-key replay changed the accepted experience receipt")
-	}
-	staleReview := fromReview
-	staleReview.IdempotencyKey, staleReview.OriginalMessageID = "review-before-discussion", later.ID
-	deny(staleReview, domain.PreconditionFailed)
-	deny(staleReview, domain.PreconditionFailed)
-
-	input := experienceInput(later, domain.Message{}, "人工收录旧交付")
-	input.ReviewID, input.SubmissionID, input.TaskID = review.ID, sub.ID, task.ID
-	reviewed := libraryResponse[domain.ProjectExperience](t, libraryRequest(t, api, http.MethodPost, path, "accepted-review", "", input), http.StatusCreated)
-	if reviewed.OriginalMessageID != later.ID || reviewed.ReviewID != review.ID || reviewed.SubmissionID != sub.ID || reviewed.TaskID != task.ID ||
-		reviewed.Decision != input.Decision || !reviewed.ConfirmedAt.Equal(reviewed.SelectedAt) || !review.CreatedAt.Before(reviewed.ConfirmedAt) {
-		t.Fatalf("local-user save lost its newly confirmed conclusion or the old review reference: %+v", reviewed)
+	input := experienceInput(later, domain.Message{}, "人工收录关联任务")
+	input.TaskID = task.ID
+	linked := libraryResponse[domain.ProjectExperience](t, libraryRequest(t, api, http.MethodPost, path, "task-source", "", input), http.StatusCreated)
+	if linked.OriginalMessageID != later.ID || linked.TaskID != task.ID || linked.Decision != input.Decision || !linked.ConfirmedAt.Equal(linked.SelectedAt) {
+		t.Fatalf("manual save lost its conclusion or task source: %+v", linked)
 	}
 
 	proposal := toolResponse[domain.Decision](t, turn.call(t, domain.ToolProposeTaskDecision, domain.ToolProposeDecisionInput{
@@ -316,23 +260,19 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 	turn.finish(t)
 
 	turn = fixtureListener.next(t)
-	want := []domain.ID{manual.ID, saved.ID, reviewed.ID, accepted.ID, answered.ID}
+	want := []domain.ID{manual.ID, saved.ID, linked.ID, answered.ID}
 	slices.Sort(want)
 	checkExperiences := func(label string, items []domain.ProjectExperience) {
 		t.Helper()
 		got := make([]domain.ID, 0, len(items))
 		for _, item := range items {
 			got = append(got, item.ID)
-			if item.ID == accepted.ID && (item.OriginalMessageID != origin.ID || item.ReviewID != review.ID || item.SubmissionID != sub.ID ||
-				item.TaskID != task.ID || item.Decision != sub.Summary || !item.ConfirmedAt.Equal(review.CreatedAt)) {
-				t.Errorf("%s changed the accepted experience or its provenance: %+v", label, item)
-			}
 		}
 		slices.Sort(got)
 		if !slices.Equal(got, want) {
-			t.Errorf("%s returned %d experiences, want only the five correctly confirmed records", label, len(got))
+			t.Errorf("%s returned %d experiences, want only the four correctly confirmed records", label, len(got))
 		} else {
-			t.Logf("%s returned only the five correctly confirmed records", label)
+			t.Logf("%s returned only the four correctly confirmed records", label)
 		}
 	}
 	stored := libraryResponse[domain.Page[domain.ProjectExperience]](t, libraryRequest(t, api, http.MethodGet, path, "", "", nil), http.StatusOK)

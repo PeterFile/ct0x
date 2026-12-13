@@ -419,8 +419,12 @@ func TestRejectManualVerificationRevisionWithoutChangingWAL(t *testing.T) {
 	checkRejectedRevisionWAL(t, "r15")
 }
 
-func TestStoreRejectsPreviousTaskDependencySchemaWithoutChangingWAL(t *testing.T) {
+func TestRejectArtifactExperienceRevisionWithoutChangingWAL(t *testing.T) {
 	checkRejectedRevisionWAL(t, "r16")
+}
+
+func TestStoreRejectsPreviousTaskDependencySchemaWithoutChangingWAL(t *testing.T) {
+	checkRejectedRevisionWAL(t, "r17")
 }
 
 func checkRejectedRevisionWAL(t *testing.T, revision string) {

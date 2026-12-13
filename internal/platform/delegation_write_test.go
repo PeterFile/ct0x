@@ -277,6 +277,10 @@ func TestDelegatedDirectoryWriteWaitsForParentSettlementAndPreservesRootActiveAt
 		})
 		close(childRun.release)
 		awaitWorkspaceMCPWriteState(t, f, childRun.identity.TurnID, domain.RunSucceeded)
+		changes, err := f.s.Changes(f.ctx, f.scope, domain.ChangesQuery{RunID: childRun.identity.TurnID})
+		if err != nil || len(changes.Items) != 1 || changes.Items[0].MemberID != child.ID || len(changes.Items[0].Files) != 1 || changes.Items[0].Files[0].Path != "handler.go" {
+			t.Fatalf("受托变更没有限定到成员实际写入的文件 %+v %v", changes, err)
+		}
 		progress := nextTaskRun(t, runs)
 		if progress.identity.MemberID != owner.ID || progress.identity.TaskID != "" {
 			t.Fatal("已排队的进度查询未先接话")
