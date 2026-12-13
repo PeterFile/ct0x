@@ -75,12 +75,12 @@ func TestWorkspaceMCPChunkedReadAndList(t *testing.T) {
 		t.Fatalf("stale directory page = %+v, %v", page, err)
 	}
 
-	read := domain.ToolReadArtifactInput{ReadGrantID: grant.ID, Path: "assets/large.bin", Length: 120_000}
+	read := domain.ToolReadWorkspaceFileInput{ReadGrantID: grant.ID, Path: "assets/large.bin", Length: 120_000}
 	var all []byte
 	for {
-		result, err := policyMCP[domain.ToolReadArtifactResult](t, api, token, domain.ToolReadArtifact, read)
+		result, err := policyMCP[domain.ToolReadWorkspaceFileResult](t, api, token, domain.ToolReadWorkspaceFile, read)
 		if err != nil || result.Base64 == nil || result.Text != nil || result.ChunkEncoding != "base64" ||
-			result.FileSize == nil || *result.FileSize != int64(len(binary)) || result.Revision == "" ||
+			result.FileSize != int64(len(binary)) || result.Revision == "" ||
 			(read.Revision != "" && read.Revision != result.Revision) {
 			t.Fatalf("missing binary chunk at %d: %v", len(all), err)
 		}
@@ -105,11 +105,11 @@ func TestWorkspaceMCPChunkedReadAndList(t *testing.T) {
 	if err := os.WriteFile(filename, binary, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if stale, err := policyMCP[domain.ToolReadArtifactResult](t, api, token, domain.ToolReadArtifact, read); !errors.Is(err, domain.Conflict) || stale.Base64 != nil {
+	if stale, err := policyMCP[domain.ToolReadWorkspaceFileResult](t, api, token, domain.ToolReadWorkspaceFile, read); !errors.Is(err, domain.Conflict) || stale.Base64 != nil {
 		t.Fatalf("stale file continuation returned bytes: %v", err)
 	}
-	read = domain.ToolReadArtifactInput{ReadGrantID: grant.ID, Path: "assets/symlink"}
-	if denied, err := policyMCP[domain.ToolReadArtifactResult](t, api, token, domain.ToolReadArtifact, read); !errors.Is(err, domain.Forbidden) || denied.Text != nil {
+	read = domain.ToolReadWorkspaceFileInput{ReadGrantID: grant.ID, Path: "assets/symlink"}
+	if denied, err := policyMCP[domain.ToolReadWorkspaceFileResult](t, api, token, domain.ToolReadWorkspaceFile, read); !errors.Is(err, domain.Forbidden) || denied.Text != nil {
 		t.Fatalf("MCP could follow symlink outside its grant: %v", err)
 	}
 	forged := domain.ToolListWorkspaceDirectoryInput{ReadGrantID: "unauthorized", Path: "assets"}

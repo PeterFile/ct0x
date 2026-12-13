@@ -160,9 +160,9 @@ func TestMCPDraftApprovalPinsOnlyTheSelectedReadGrant(t *testing.T) {
 				_, err := f.s.AuthenticateMember(f.ctx, discussion.MCPToken)
 				return err == nil
 			})
-			readSample := func(req domain.RunRequest, grantID domain.ID) (domain.ToolReadArtifactResult, error) {
-				return policyMCP[domain.ToolReadArtifactResult](t, api, req.MCPToken, domain.ToolReadArtifact,
-					domain.ToolReadArtifactInput{Path: "sample.txt", ReadGrantID: grantID})
+			readSample := func(req domain.RunRequest, grantID domain.ID) (domain.ToolReadWorkspaceFileResult, error) {
+				return policyMCP[domain.ToolReadWorkspaceFileResult](t, api, req.MCPToken, domain.ToolReadWorkspaceFile,
+					domain.ToolReadWorkspaceFileInput{Path: "sample.txt", ReadGrantID: grantID})
 			}
 			if _, err := readSample(discussion, grant.ID); !errors.Is(err, domain.Forbidden) {
 				t.Fatalf("discussion received workspace access before approval: %v", err)
@@ -246,9 +246,9 @@ func TestMCPDraftApprovalPinsOnlyTheSelectedReadGrant(t *testing.T) {
 				t.Errorf("unselected directory was readable: %v", err)
 			}
 			content := "越权写入"
-			if _, err := policyMCP[domain.ArtifactVersion](t, api, run.MCPToken, domain.ToolPublishArtifact,
-				domain.ToolPublishInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "write-outside-mandate"},
-					PublishInput: domain.PublishInput{Name: "草稿调查", Content: &content, WriteGrantID: other.ID, WritePath: "changed.txt"}}); !errors.Is(err, domain.Forbidden) {
+			if _, err := policyMCP[domain.ToolWriteWorkspaceFileResult](t, api, run.MCPToken, domain.ToolWriteWorkspaceFile,
+				domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "write-outside-mandate"},
+					Content: content, WriteGrantID: other.ID, Path: "changed.txt"}); !errors.Is(err, domain.Forbidden) {
 				t.Errorf("read-only task could write in the workspace: %v", err)
 			}
 			if _, err := os.Stat(filepath.Join(other.Root, "changed.txt")); !errors.Is(err, os.ErrNotExist) {

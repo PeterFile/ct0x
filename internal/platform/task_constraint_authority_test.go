@@ -282,13 +282,13 @@ func TestOrdinaryChatConstraintFencesActiveMemberWorkspaceWrite(t *testing.T) {
 				identity, err = f.s.AuthenticateMember(f.ctx, request.MCPToken)
 				return err == nil && identity.TaskID == task.ID
 			})
-			publication := func(path string) domain.ToolPublishInput {
+			write := func(path string) domain.ToolWriteWorkspaceFileInput {
 				content := "测试配置"
-				return domain.ToolPublishInput{ToolWrite: domain.ToolWrite{IdempotencyKey: path},
-					PublishInput: domain.PublishInput{Name: path, Content: &content, WriteGrantID: grant.ID, WritePath: path}}
+				return domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: path},
+					Content: content, WriteGrantID: grant.ID, Path: path}
 			}
-			first, err := policyMCP[domain.ArtifactVersion](t, api, request.MCPToken, domain.ToolPublishArtifact, publication("before.txt"))
-			if err != nil || first.SourceOperationID == "" {
+			first, err := policyMCP[domain.ToolWriteWorkspaceFileResult](t, api, request.MCPToken, domain.ToolWriteWorkspaceFile, write("before.txt"))
+			if err != nil || first.OperationID == "" {
 				t.Fatalf("the initial authorized write did not produce a receipt: %+v, %v", first, err)
 			}
 			before, err := os.ReadFile(filepath.Join(grant.Root, "before.txt"))
@@ -296,8 +296,8 @@ func TestOrdinaryChatConstraintFencesActiveMemberWorkspaceWrite(t *testing.T) {
 				t.Fatalf("the authorized configuration did not reach disk: %q, %v", before, err)
 			}
 			promoteOrdinaryChatConstraint(t, f, api, scope, task, tc.content)
-			denied := publication("after.txt")
-			if _, err := policyMCP[domain.ArtifactVersion](t, api, request.MCPToken, domain.ToolPublishArtifact, denied); !errors.Is(err, domain.PreconditionFailed) {
+			denied := write("after.txt")
+			if _, err := policyMCP[domain.ToolWriteWorkspaceFileResult](t, api, request.MCPToken, domain.ToolWriteWorkspaceFile, denied); !errors.Is(err, domain.PreconditionFailed) {
 				t.Errorf("active member MCP could still write after the current constraint: %v", err)
 			}
 			if _, err := os.Stat(filepath.Join(grant.Root, "after.txt")); !errors.Is(err, os.ErrNotExist) {
@@ -328,7 +328,7 @@ func TestOrdinaryChatConstraintFencesActiveMemberWorkspaceWrite(t *testing.T) {
 				run, err = f.s.AgentRun(f.ctx, identity.TurnID)
 				return err == nil && run.State == domain.RunAborted && run.Receipt != nil
 			})
-			if len(claims()) != 0 || len(run.Operations) != 1 || run.Operations[0].ID != first.SourceOperationID || run.Operations[0].Outcome != domain.OperationDone {
+			if len(claims()) != 0 || len(run.Operations) != 1 || run.Operations[0].ID != first.OperationID || run.Operations[0].Outcome != domain.OperationDone {
 				t.Fatalf("terminal receipt did not release the claim and retain the authorized write: %+v", run.Operations)
 			}
 		})

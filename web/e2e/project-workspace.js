@@ -60,5 +60,22 @@ async page => {
   await button("确认撤销访问").click();
   await page.getByText("工作区访问已撤销。", { exact: true }).waitFor();
   await access.waitFor({ state: "detached" });
+  await button("预设模板").click();
+  const openTools = async () => {
+    await button("编辑模板").click();
+    await page.getByText("工具权限", { exact: true }).click();
+  };
+  const read = page.getByRole("checkbox", { name: "读取工作区文件" });
+  const write = page.getByRole("checkbox", { name: "写入工作区文件" });
+  await openTools();
+  await read.check();
+  await button("保存模板").click();
+  await button("编辑模板").waitFor();
+  await page.reload();
+  await button("预设模板").click();
+  await openTools();
+  if (!await read.isChecked() || await write.isChecked()) throw new Error("工作区文件读写权限未独立保存");
+  await read.evaluate(node => node.scrollIntoView({ block: "center" }));
+  await page.screenshot({ path: "file-permissions.png" });
   return "project-workspace-e2e passed";
 }
