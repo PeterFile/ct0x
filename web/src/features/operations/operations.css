@@ -319,6 +319,7 @@
 .ws-global .ops { max-width: 45rem; margin-inline: auto; }
 .ws-global .ops:is([data-section=runs], [data-section=skills]) { max-width: 66rem; }
 .ws-global .ops-header { background: var(--color-panel); }
+.ws-global .ops[data-section=runs] .ops-header { box-shadow: 0 -24px var(--color-panel); }
 .ws-global .ops-title { padding-inline: 0; }
 .ws-global .ops-title h2 { font-size: var(--text-brand); }
 .ws-global .ops-body { padding-inline: 0; }

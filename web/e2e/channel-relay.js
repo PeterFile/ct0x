@@ -90,5 +90,21 @@ async page => {
   await button("恢复默认").click();
   await button("保存头像").click();
   if (await appearance(sender) !== previous) throw new Error("未恢复默认头像");
+  await panel.getByRole("button", { name: "关闭详情" }).click();
+  await sender.click();
+  const menu = page.getByRole("menu", { name: /^codex/ });
+  const history = menu.getByRole("group", { name: "历史记录" });
+  await history.getByRole("menuitem", { name: /现在谁接话.*追踪/ }).waitFor();
+  if (await history.getByText("请联系离线成员", { exact: true }).count()) throw new Error("出现了其他成员的运行");
+  await page.screenshot({ path: "member-history.png" });
+  await menu.getByRole("menuitem", { name: "设为消息接收者" }).click();
+  await button("移除收件人 codex").waitFor();
+  await sender.click();
+  await history.getByRole("menuitem", { name: /现在谁接话.*追踪/ }).click();
+  const trace = page.getByRole("heading", { name: "运行时间线", exact: true });
+  await trace.waitFor();
+  if (!await trace.evaluate(node => node === document.activeElement)) throw new Error("未定位到运行追踪");
+  await page.getByRole("region", { name: "运行详情" }).getByText("接话人已变更。", { exact: true }).first().waitFor();
+  await page.screenshot({ path: "member-trace.png" });
   return "channel-relay-e2e passed";
 }

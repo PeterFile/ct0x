@@ -127,6 +127,16 @@ export interface Member extends MemberInput, Scope {
   created_at: Timestamp;
 }
 
+export type MemberWorkItem = {
+  id: ID;
+  title: string;
+  created_at: Timestamp;
+} & (
+  | { kind: "turn"; section: "turns" | "history"; state: RunState; task_id?: ID }
+  | { kind: "task"; section: "tasks" | "history"; state: TaskStatus; task_id: ID }
+  | { kind: "delegation"; section: "tasks" | "history"; state: "active" | "reported" | "suppressed"; task_id: ID }
+);
+
 export interface PolicyInput {
   tier: PolicyTier;
   enabled: boolean;

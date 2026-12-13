@@ -179,6 +179,95 @@ beforeEach(() => {
   vi.stubGlobal("EventSource", FakeSource);
 });
 
+function memberWorkFixture() {
+  const fixture = setup();
+  const fallback = globalThis.fetch;
+  const history = { ...stamp, id: "past", section: "history", kind: "turn", title: "昨天的讨论", state: "succeeded" };
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", async (source: string, init?: RequestInit) => {
+    const url = new URL(source, "http://localhost");
+    const path = url.pathname;
+    if (!path.endsWith("/work") && !path.startsWith(base + "/me/agent-runs")) return fallback(source, init);
+    calls.push(source);
+    if (path === c("p1") + "/members/m2/work") return page([]);
+    if (path === c("p1") + "/members/m1/work") {
+      if (url.searchParams.get("before") === "older") return page([history]);
+      return page([
+        { ...stamp, id: "chat", kind: "turn", section: "turns", state: "running", title: "对照导出结果" },
+        { ...stamp, id: "job", kind: "turn", section: "turns", state: "running", title: "修正列名", task_id: "t1" },
+        { ...stamp, id: "part", kind: "delegation", section: "tasks", state: "active", task_id: "t1", title: "核查两个样本" },
+      ], "older");
+    }
+    if (path === base + "/me/agent-runs") return page([]);
+    if (path === base + "/me/agent-runs/past") return Response.json({
+      ...scope, ...history, member_id: author.id, member_name: author.name, trust: "trusted_local",
+      receipt: { state: history.state, usage: { input_tokens: 502, cache_read_tokens: 164, output_tokens: 103 } },
+    });
+    throw Error("意外读取 " + path);
+  });
+  return { ...fixture, calls };
+}
+
+it("主动打开头像才按成员身份读取工作，并行运行、受托任务与问题分别定位", async () => {
+  const { calls, writes } = memberWorkFixture();
+  render(<App />);
+  await openChannel();
+  fireEvent.click(screen.getByRole("button", { name: "成员" }));
+  const pane = within(screen.getByRole("complementary", { name: "频道详情" }));
+  const source = FakeSource.instances.at(-1)!;
+  act(() => {
+    source.onopen?.();
+    source.send("activity", "", { ...scope, turn_id: "chat", member_id: author.id, sequence: 1, replace: true, state: "running", phase: "responding" });
+    source.send("activity", "", { ...scope, turn_id: "job", member_id: author.id, sequence: 1, replace: true, state: "running", phase: "thinking" });
+  });
+  const other = pane.getByRole("button", { name: "成员头像 林青 · 后端" });
+  other.focus();
+  expect(calls).toEqual([]);
+  fireEvent.click(other);
+  const empty = within(screen.getByRole("menu"));
+  expect(await empty.findByText("暂无工作记录")).toBeVisible();
+  expect(empty.queryByText("待答问题")).toBeNull();
+  fireEvent.keyDown(empty.getByRole("menuitem", { name: "设为消息接收者" }), { key: "Escape" });
+  expect(other).toHaveFocus();
+
+  fireEvent.click(pane.getByRole("button", { name: "成员头像 林青 · 前端" }));
+  const menu = within(screen.getByRole("menu"));
+  expect(await menu.findByRole("menuitem", { name: /对照导出结果.*正在回复/ })).toBeVisible();
+  expect(menu.getByRole("menuitem", { name: /修正列名.*正在思考/ })).toBeVisible();
+  expect(menu.getAllByRole("menuitem", { name: "是否纳入周末样本？" })).toHaveLength(1);
+  expect(calls).toEqual([c("p1") + "/members/m2/work?limit=12", c("p1") + "/members/m1/work?limit=12"]);
+  fireEvent.click(menu.getByRole("menuitem", { name: "是否纳入周末样本？" }));
+  expect(await pane.findByRole("radio", { name: /只看工作日/ })).toBeVisible();
+  const history = within(screen.getByRole("region", { name: "消息时间线" }));
+  fireEvent.click(history.getByRole("button", { name: "成员头像 林青 · 前端" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: /核查两个样本.*受托/ }));
+  const task = within(await screen.findByRole("region", { name: "任务详情" }));
+  expect(await task.findByText("修复旧版 CSV 导出列顺序")).toBeVisible();
+  expect(writes).toEqual([]);
+});
+
+it("从历史头像翻页后打开选中轮次的真实用量，并保留日志成员筛选", async () => {
+  const { calls } = memberWorkFixture();
+  render(<App />);
+  await openChannel();
+  const sender = await screen.findByRole("button", { name: "成员头像 林青 · 前端" });
+  fireEvent.click(sender);
+  const menu = within(screen.getByRole("menu"));
+  fireEvent.click(await menu.findByRole("menuitem", { name: "查看更多" }));
+  const usage = await menu.findByRole("menuitem", { name: "用量 · 昨天的讨论" });
+  expect(calls).toHaveLength(2);
+  expect(sender.querySelector("[data-mood]")).toBeNull();
+  expect(menu.getByRole("menuitem", { name: "设为消息接收者" })).toHaveFocus();
+  fireEvent.click(usage);
+  expect(await screen.findByRole("heading", { name: "用量" })).toHaveFocus();
+  expect(screen.getByRole("combobox", { name: /按成员筛选/ })).toHaveValue(author.id);
+  expect(screen.getByText("502")).toBeVisible();
+  expect(screen.getByText("164")).toBeVisible();
+  expect(screen.getByText("103")).toBeVisible();
+  expect(calls).toContain(base + "/me/agent-runs?member_id=m1");
+  expect(calls).toContain(base + "/me/agent-runs/past");
+});
+
 it("运行详情在另一窗口验收同一次提交后更新", async () => {
   setup();
   const fallback = globalThis.fetch;

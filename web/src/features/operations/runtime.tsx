@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { PiModelSelect, piModelRef } from "../PiModelSelect";
 import { Avatar } from "../../Avatar";
 import { Icon } from "../../Icon";
@@ -214,8 +214,9 @@ const runTime = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle
 const runsPath = "/api/v1/me/agent-runs";
 
 export function Runs({ context, write }: ViewProps) {
-  const [selected, setSelected] = useState<string>();
-  const [filter, setFilter] = useState<{ member: string; options: Map<string, string> }>();
+  const initial = context.focusedRun;
+  const [selected, setSelected] = useState(initial?.id);
+  const [filter, setFilter] = useState(() => initial && { member: initial.member, options: new Map([[initial.member, initial.name]]) });
   const runs = usePage<AgentRun>(context, query(runsPath, { ...context.scope, member_id: filter?.member }));
   const detail = useRead<AgentRun>(context, selected ? runsPath + "/" + id(selected) : undefined);
   const options = new Map(filter?.options ?? context.members.map(member => [member.id, member.name || "成员不可见"] as const));
@@ -264,6 +265,15 @@ export function Runs({ context, write }: ViewProps) {
 }
 
 function RunDetails({ run, context, write, memberLabel }: { run: AgentRun; context: PanelContext; write: Write; memberLabel?: string }) {
+  const timeline = useRef<HTMLHeadingElement>(null);
+  const usage = useRef<HTMLHeadingElement>(null);
+  const target = context.focusedRun?.id === run.id && context.focusedRun.member === run.member_id ? context.focusedRun.target : undefined;
+  useLayoutEffect(() => {
+    if (!target) return;
+    const heading = target === "usage" ? usage.current : timeline.current;
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView?.({ block: "center" });
+  }, [target]);
   const cancelPath = projectPath(run) + "/attempts/" + id(run.attempt?.id ?? run.id) + "/cancel";
   return <>
     <h3 className="ops-subject"><Avatar id={run.member_id} size={32} />
@@ -298,11 +308,11 @@ function RunDetails({ run, context, write, memberLabel }: { run: AgentRun; conte
       ]} />
       <TechnicalFacts rows={[["提交 ID", run.submission.submission_id]]} />
     </article>}
-    <h4>运行时间线</h4>
+    <h4 ref={timeline} tabIndex={-1}>运行时间线</h4>
     {!!run.active_tools?.length && <p>操作状态截至最近一次读取运行详情时。</p>}
     {run.receipt?.tools_cropped && <p>操作较多，仅保留前 {run.receipt.tools?.length} 项记录。</p>}
     <RunTimeline run={run} context={context} />
-    <article><h3>用量</h3>
+    <article><h3 ref={usage} tabIndex={-1}>用量</h3>
       {run.receipt?.usage ? <UsageFacts usage={run.receipt.usage} /> : <p>回执未提供累计用量。</p>}
       <h4>首次调用</h4>
       {run.receipt?.first_call_usage ? <UsageFacts usage={run.receipt.first_call_usage} /> : <p>回执未提供首次调用用量。</p>}

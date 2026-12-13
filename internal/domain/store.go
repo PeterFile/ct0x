@@ -197,6 +197,7 @@ type Reader interface {
 	Profile(ID) (AgentProfile, error)
 	Members(Scope, PageQuery) (Page[Member], error)
 	MemberDirectory(Scope, PageQuery) (Page[Member], error)
+	MemberWork(Scope, ID, PageQuery) (Page[MemberWorkItem], error)
 	RetiringMemberCount(Scope) (int, error)
 	PendingMemberDelegations(Scope, ID) ([]Wakeup, error)
 	SettledTeamMembers(Scope, ID) ([]Member, error)

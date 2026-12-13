@@ -27,7 +27,7 @@ type Props = PanelContext & { section: keyof typeof sections; onClose?: () => vo
 
 export default function OperationsPanel(props: Props) {
   const { section, scope } = props;
-  return <OperationsView key={JSON.stringify([section, scope?.project_id, scope?.channel_id, props.focusedDecision, props.focusedTask])} {...props} />;
+  return <OperationsView key={JSON.stringify([section, scope?.project_id, scope?.channel_id, props.focusedDecision, props.focusedTask, props.focusedRun?.id])} {...props} />;
 }
 
 function OperationsView({ section, onClose, closeLabel, ...context }: Props) {
