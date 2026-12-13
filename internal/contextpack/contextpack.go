@@ -115,12 +115,11 @@ type HistoryMessage struct {
 }
 
 type Report struct {
-	Artifacts    []domain.ArtifactRef `json:"artifacts,omitempty"`
-	AssignmentID domain.ID            `json:"assignment_id"`
-	DelegationID domain.ID            `json:"delegation_id,omitempty"`
-	ID           domain.ID            `json:"id"`
-	MemberID     domain.ID            `json:"member_id"`
-	Text         string               `json:"text"`
+	AssignmentID domain.ID `json:"assignment_id"`
+	DelegationID domain.ID `json:"delegation_id,omitempty"`
+	ID           domain.ID `json:"id"`
+	MemberID     domain.ID `json:"member_id"`
+	Text         string    `json:"text"`
 }
 
 type WorkInput struct {

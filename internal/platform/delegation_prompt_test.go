@@ -3,7 +3,6 @@ package platform_test
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -77,71 +76,58 @@ func TestDelegatedPromptHonorsByteBudget(t *testing.T) {
 	overflowDelegate := f.member(t, "预算复核成员", domain.Permanent)
 	task, goal := delegationPromptChat(t, f, owner, "核对样本清单")
 
-	const artifactName = "样本记录"
-	content := "待复核的离线样本记录"
-	first, err := f.s.PublishArtifact(f.ctx, goal.Scope, domain.PublishInput{Name: artifactName, Content: &content, SourceTaskID: task.ID},
-		key("first sample version"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	refs := []domain.ArtifactRef{{ArtifactID: first.ArtifactID, VersionID: first.ID}}
-	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
-		previous := first.ID
-		for i := range 664 {
-			version := first
-			version.ID = domain.ID(fmt.Sprintf("%032x", i+1))
-			version.ExpectedVersionID, version.ObservedVersionID = previous, previous
-			version.CreatedAt = first.CreatedAt.Add(time.Duration(i+1) * time.Microsecond)
-			if err := tx.InsertArtifactVersion(goal.Scope, version); err != nil {
-				return err
-			}
-			refs = append(refs, domain.ArtifactRef{ArtifactID: version.ArtifactID, VersionID: version.ID})
-			previous = version.ID
-		}
-		return tx.SaveArtifact(domain.Artifact{ID: first.ArtifactID, ProjectID: goal.ProjectID, ChannelID: goal.ChannelID,
-			Name: artifactName, CurrentVersionID: previous, CreatedAt: first.CreatedAt})
-	}); err != nil {
-		t.Fatal(err)
-	}
-
 	startDelegationPromptOwner(t, f)
 	ownerRun := waitProviderRun(t, f, owner.ID, domain.RunRunning)
 	if ownerRun.Attempt == nil || ownerRun.Attempt.TaskID != task.ID {
 		t.Fatalf("expected an owner attempt for the delegated task: %+v", ownerRun)
 	}
 
+	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		head, err := tx.TaskFactHead(f.scope, task.ID)
+		if err != nil {
+			return err
+		}
+		for i := range 10 {
+			if err := tx.InsertContextFact(domain.ContextFact{Scope: f.scope, TaskID: task.ID, TaskRevision: task.Revision,
+				Revision: head.Revision + int64(i) + 1, Kind: domain.FactConstraint, Content: strings.Repeat("<", 982),
+				SourceMessageID: goal.ID, SourceSequence: goal.Sequence, ConfirmedAt: time.Now().UTC(), Slot: 4}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	h := sliceRoutes(t, f)
 	path := channelAPI(f.scope) + "/tasks/" + string(task.ID) + "/delegations"
-	dispatch := func(recipient domain.ID, question, idem string, pins []domain.ArtifactRef) domain.WorkDelegation {
+	dispatch := func(recipient domain.ID, question, idem string) domain.WorkDelegation {
 		var d domain.WorkDelegation
-		sliceRequest(t, h, http.MethodPost, path, domain.DelegationInput{DelegateMemberID: recipient, Question: question, Artifacts: pins},
+		sliceRequest(t, h, http.MethodPost, path, domain.DelegationInput{DelegateMemberID: recipient, Question: question},
 			idem, http.StatusCreated, &d)
-		if d.TaskID != task.ID || d.TaskRevision != task.Revision || d.Question != question || d.DelegateMemberID != recipient || !slices.Equal(d.Artifacts, pins) {
-			t.Fatalf("delegation did not retain all %d pinned references and its question", len(pins))
+		if d.TaskID != task.ID || d.TaskRevision != task.Revision || d.Question != question || d.DelegateMemberID != recipient {
+			t.Fatal("委派缺少任务、问题或接收人")
 		}
 		return d
 	}
 
-	const question = "请复核全部固定版本。"
-	pins := refs[:650]
-	sample := dispatch(delegate.ID, question, "measure-delegation-packet", pins)
+	const question = "请核对样本约束。"
+	sample := dispatch(delegate.ID, question, "measure-delegation-packet")
 	sampleReq := nextRun(t, f.p)
 	readDelegationPrompt(t, sampleReq, sample)
 	remaining := limit - len(sampleReq.Prompt)
-	if remaining <= 0 || remaining > 1024 {
-		t.Fatalf("expected the fixture within 1 KiB of the limit, got %d bytes", len(sampleReq.Prompt))
+	if remaining <= 0 || remaining > 12<<10 {
+		t.Fatalf("unexpected prompt length %d", len(sampleReq.Prompt))
 	}
-
-	padded := question + strings.Repeat("样", remaining/len("样")) + strings.Repeat("a", remaining%len("样"))
-	exact := dispatch(delegate.ID, padded, "delegate-at-budget", pins)
+	padded := question + strings.Repeat("<", remaining/6) + strings.Repeat("a", remaining%6)
+	exact := dispatch(delegate.ID, padded, "delegate-at-budget")
 	exactReq := nextRun(t, f.p)
 	readDelegationPrompt(t, exactReq, exact)
 	if len(exactReq.Prompt) != limit {
 		t.Fatalf("expected a complete %d-byte delegation prompt, got %d bytes", limit, len(exactReq.Prompt))
 	}
-	t.Logf("provider received a %d-byte prompt with all %d exact pinned references", len(exactReq.Prompt), len(pins))
 
-	oversized := dispatch(overflowDelegate.ID, question, "delegate-over-budget", refs)
+	oversized := dispatch(overflowDelegate.ID, padded+"a", "delegate-over-budget")
 	var outcome domain.AgentRun
 	waitFor(t, func() bool {
 		page, err := f.s.AgentRuns(f.ctx, goal.Scope, overflowDelegate.ID, domain.PageQuery{})
@@ -159,7 +145,7 @@ func TestDelegatedPromptHonorsByteBudget(t *testing.T) {
 	})
 	select {
 	case req := <-f.p.runs:
-		t.Fatalf("oversized delegation reached the provider with %d bytes for %d pinned references", len(req.Prompt), len(refs))
+		t.Fatalf("oversized delegation reached the provider with %d bytes", len(req.Prompt))
 	default:
 	}
 	if outcome.State != domain.RunNotStarted || outcome.AcceptedAt != nil || outcome.Receipt == nil ||
@@ -221,12 +207,11 @@ func delegationPromptChat(t *testing.T, f fixture, owner domain.Member, text str
 }
 
 type delegationPromptPacket struct {
-	TaskID       domain.ID            `json:"task_id"`
-	TaskRevision int64                `json:"task_revision"`
-	DelegationID domain.ID            `json:"delegation_id"`
-	Title        string               `json:"title"`
-	Question     string               `json:"question"`
-	Artifacts    []domain.ArtifactRef `json:"artifacts"`
+	TaskID       domain.ID `json:"task_id"`
+	TaskRevision int64     `json:"task_revision"`
+	DelegationID domain.ID `json:"delegation_id"`
+	Title        string    `json:"title"`
+	Question     string    `json:"question"`
 }
 
 func readDelegationPrompt(t *testing.T, req domain.RunRequest, d domain.WorkDelegation) delegationPromptPacket {
@@ -237,8 +222,8 @@ func readDelegationPrompt(t *testing.T, req domain.RunRequest, d domain.WorkDele
 		t.Fatal(err)
 	}
 	if !req.SingleUse || req.NativeSessionID != "" || packet.TaskID != d.TaskID || packet.TaskRevision != d.TaskRevision ||
-		packet.DelegationID != d.ID || packet.Question != d.Question || !slices.Equal(packet.Artifacts, d.Artifacts) {
-		t.Fatalf("provider request lost the delegation identity, question, or exact references for %s", d.ID)
+		packet.DelegationID != d.ID || packet.Question != d.Question || strings.Contains(body, `"artifacts":`) {
+		t.Fatalf("provider request lost the delegation identity or question for %s", d.ID)
 	}
 	return packet
 }

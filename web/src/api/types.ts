@@ -1180,7 +1180,6 @@ export interface DelegationDirectoryInput {
 export interface DelegationInput {
   delegate_member_id: ID;
   question: string;
-  artifacts?: ArtifactRef[];
   directory_read?: DelegationDirectoryInput;
   directory_write?: DelegationDirectoryInput;
 }
@@ -1208,7 +1207,6 @@ export interface WorkDelegation extends Scope, DelegationInput {
 
 export interface HandbackInput {
   report: string;
-  artifacts?: ArtifactRef[];
 }
 
 export interface WorkReport extends Scope, HandbackInput {

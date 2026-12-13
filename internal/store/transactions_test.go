@@ -258,7 +258,7 @@ func TestRepositoryPersistsTaskExecutionAndArtifactReceipts(t *testing.T) {
 		GrantInput:   domain.GrantInput{MemberID: "owner", Root: "/tmp/work", Scope: domain.ReadWrite},
 		ResolvedRoot: "/tmp/work", ResourceKey: "workspace:physical", Status: domain.GrantActive, CreatedAt: at}
 	report := domain.WorkReport{ID: "report", Scope: s, TaskID: task.ID, TaskRevision: 1, AssignmentID: assignment.ID, MandateID: mandate.ID,
-		MemberID: "owner", AuthorTurnID: turn.ID, AuthorAttemptID: attempt.ID, Report: "回交", Artifacts: []domain.ArtifactRef{ref},
+		MemberID: "owner", AuthorTurnID: turn.ID, AuthorAttemptID: attempt.ID, Report: "回交",
 		NoticeMessageID: "report-notice", CreatedAt: at, CoordinatorMemberID: "worker", AuthorityGeneration: 1}
 	requireOK(t, f.db.Update(f.ctx, func(tx domain.Transaction) error {
 		w, err := tx.Workspace()
@@ -345,7 +345,7 @@ func TestRepositoryPersistsTaskExecutionAndArtifactReceipts(t *testing.T) {
 			RecipientMemberID: "worker", State: domain.DeliveryQueued, CreatedAt: at}))
 		return tx.InsertDelegation(domain.WorkDelegation{ID: "delegation", Scope: s, TaskID: task.ID, TaskRevision: 1, AssignmentID: assignment.ID,
 			MandateID: mandate.ID, AuthorityGeneration: 1, OwnerMemberID: "owner", AuthorTurnID: turn.ID, AuthorAttemptID: attempt.ID,
-			DelegateMemberID: "worker", Question: "查证", Artifacts: []domain.ArtifactRef{ref}, NoticeMessageID: delegationNotice.ID,
+			DelegateMemberID: "worker", Question: "查证", NoticeMessageID: delegationNotice.ID,
 			CreatedAt: at, DeliveryID: "delegate-delivery", MaxDelegations: 4})
 	}))
 	requireOK(t, f.db.View(f.ctx, func(r domain.Reader) error {
@@ -368,7 +368,7 @@ func TestRepositoryPersistsTaskExecutionAndArtifactReceipts(t *testing.T) {
 		}
 		delegation, err := r.Delegation(s, "delegation")
 		requireOK(t, err)
-		if delegation.NoticeMessageID != "delegate-notice" || delegation.Status != "active" || !reflect.DeepEqual(delegation.Artifacts, submission.Artifacts) {
+		if delegation.NoticeMessageID != "delegate-notice" || delegation.Status != "active" || delegation.Question != "查证" || delegation.AuthorTurnID != turn.ID {
 			t.Fatalf("delegation = %+v", delegation)
 		}
 		task, err := r.Task(s, task.ID)

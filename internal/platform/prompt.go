@@ -156,7 +156,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			for _, report := range reports.Items {
 				if report.TaskRevision == task.Revision {
 					input.Reports = append(input.Reports, contextpack.Report{ID: report.ID, MemberID: report.MemberID, AssignmentID: report.AssignmentID, DelegationID: report.DelegationID,
-						Text: textExcerpt(report.Report, 500), Artifacts: report.Artifacts[:min(4, len(report.Artifacts))]})
+						Text: textExcerpt(report.Report, 500)})
 				}
 			}
 		}
@@ -482,17 +482,16 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 			Path         string    `json:"path"`
 		}
 		type childReportContext struct {
-			DelegationID domain.ID            `json:"delegation_id"`
-			MemberID     domain.ID            `json:"member_id"`
-			Report       string               `json:"report"`
-			Artifacts    []domain.ArtifactRef `json:"artifacts,omitempty"`
+			DelegationID domain.ID `json:"delegation_id"`
+			MemberID     domain.ID `json:"member_id"`
+			Report       string    `json:"report"`
+			ReportID     domain.ID `json:"report_id"`
 		}
 		snapshot := struct {
 			TaskID             domain.ID              `json:"task_id"`
 			TaskRevision       int64                  `json:"task_revision"`
 			DelegationID       domain.ID              `json:"delegation_id,omitempty"`
 			Question           string                 `json:"question,omitempty"`
-			Artifacts          []domain.ArtifactRef   `json:"artifacts,omitempty"`
 			Directory          *directoryContext      `json:"directory_read,omitempty"`
 			DirectoryWrite     *directoryWriteContext `json:"directory_write,omitempty"`
 			ChildReports       []childReportContext   `json:"child_reports,omitempty"`
@@ -500,7 +499,7 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 			Acceptance         string                 `json:"acceptance,omitempty"`
 			AcceptanceSourceID domain.ID              `json:"acceptance_source_id,omitempty"`
 			Constraints        []domain.ContextFact   `json:"constraints,omitempty"`
-		}{TaskID: task.ID, TaskRevision: task.Revision, DelegationID: d.ID, Question: d.Question, Artifacts: d.Artifacts, Title: text.Title, Acceptance: text.Acceptance, AcceptanceSourceID: text.AcceptanceSourceID}
+		}{TaskID: task.ID, TaskRevision: task.Revision, DelegationID: d.ID, Question: d.Question, Title: text.Title, Acceptance: text.Acceptance, AcceptanceSourceID: text.AcceptanceSourceID}
 		facts, err := r.ContextFacts(w.Scope, task.ID)
 		if err != nil {
 			return err
@@ -510,7 +509,7 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 				snapshot.Constraints = append(snapshot.Constraints, fact)
 			}
 		}
-		instruction := "你负责回答本次委派问题。用 read_artifact 读取所列固定版本，用 handback_work 附带任务 ID、委派 ID 和报告交回委派方。"
+		instruction := "你负责回答本次委派问题。用 handback_work 附带任务 ID、委派 ID 和报告交回委派方，写明结论和依据。"
 		if d.DirectoryWrite != nil {
 			snapshot.DirectoryWrite = &directoryWriteContext{WriteGrantID: d.ID, ReadGrantID: d.ID, Path: "."}
 			instruction += "要读写获准目录中的文件，在 edit_workspace_file、delete_workspace_file、rename_workspace_file 中使用 directory_write 的 write_grant_id，或在 list_workspace_directory、read_artifact 中使用 read_grant_id，路径均从该目录起算。"
@@ -528,10 +527,10 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 					DelegationID: rep.DelegationID,
 					MemberID:     rep.MemberID,
 					Report:       rep.Report,
-					Artifacts:    rep.Artifacts,
+					ReportID:     rep.ID,
 				})
 			}
-			instruction += "子委派已交回最新报告，请综合 child_reports（必要时可用 read_artifact 读取其中列出的成果版本），再用 handback_work 附带任务 ID 和委派 ID 交回上级委派方。"
+			instruction += "子委派已交回最新报告，请综合 child_reports，再用 handback_work 附带任务 ID 和委派 ID 交回上级委派方。"
 		}
 		req.Prompt, err = renderTaskLocalPrompt(instruction, snapshot)
 		return err

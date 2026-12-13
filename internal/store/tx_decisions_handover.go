@@ -232,7 +232,7 @@ func (r repository) SaveDecision(d domain.Decision) error {
 
 const delegationSelect = `SELECT d.id,d.project_id,d.channel_id,d.task_id,d.task_revision,d.assignment_id,d.mandate_id,
 		d.authority_generation,d.owner_member_id,COALESCE(d.parent_delegation_id,''),d.delegator_member_id,d.depth,
-		notice.sender_id,d.author_turn_id,COALESCE(d.author_attempt_id,''),d.member_id,d.question,d.artifact_versions_json,
+		notice.sender_id,d.author_turn_id,COALESCE(d.author_attempt_id,''),d.member_id,d.question,
 		delivery.message_id,d.delivery_id,d.max_delegations,CASE WHEN EXISTS(SELECT 1 FROM task_work_reports
 		WHERE delegation_id=d.id AND kind='delivered') THEN 'reported'
         WHEN EXISTS(SELECT 1 FROM wakeups w WHERE w.delivery_id=d.delivery_id AND w.state='suppressed')
@@ -250,7 +250,7 @@ func scanDelegation(row scanner) (d domain.WorkDelegation, err error) {
 	err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.TaskID, &d.TaskRevision, &d.AssignmentID, &d.MandateID,
 		&d.AuthorityGeneration, &d.OwnerMemberID, &d.ParentDelegationID, &d.DelegatorMemberID, &d.Depth,
 		&d.AuthorID, &d.AuthorTurnID, &d.AuthorAttemptID, &d.DelegateMemberID, &d.Question,
-		jsonInto(&d.Artifacts), &d.NoticeMessageID, &d.DeliveryID, &d.MaxDelegations, &d.Status, when(&d.CreatedAt),
+		&d.NoticeMessageID, &d.DeliveryID, &d.MaxDelegations, &d.Status, when(&d.CreatedAt),
 		&dir.GrantID, &dir.Path, &dir.ParentRoot, &dir.ParentKey, &dir.RootKey, &dir.ResolvedRoot, &dir.NodeID, &writable)
 	if err == nil && dir.GrantID != "" {
 		dir.Writable = writable != 0
@@ -284,7 +284,7 @@ func (r repository) DelegationCount(s domain.Scope, task domain.ID) (int, error)
 func (r repository) ChildDelegationReports(s domain.Scope, parentDelegationID domain.ID) ([]domain.WorkReport, error) {
 	query, args := `SELECT r.id,r.project_id,r.channel_id,r.task_id,d.task_revision,r.delegation_id,
 		d.assignment_id,d.mandate_id,d.authority_generation,r.worker_member_id,r.worker_member_id,r.source_turn_id,'','',
-		r.kind,r.summary,r.artifact_versions_json,COALESCE(dl.message_id,''),COALESCE(r.delivery_id,''),r.created_at
+		r.kind,r.summary,COALESCE(dl.message_id,''),COALESCE(r.delivery_id,''),r.created_at
 		FROM task_work_reports r
 		JOIN task_work_delegations d ON d.id=r.delegation_id
 		LEFT JOIN deliveries dl ON dl.id=r.delivery_id
@@ -292,7 +292,7 @@ func (r repository) ChildDelegationReports(s domain.Scope, parentDelegationID do
 	return readList(r, func(row scanner) (w domain.WorkReport, err error) {
 		err = row.Scan(&w.ID, &w.ProjectID, &w.ChannelID, &w.TaskID, &w.TaskRevision, &w.DelegationID,
 			&w.AssignmentID, &w.MandateID, &w.AuthorityGeneration, &w.MemberID, &w.AuthorID, &w.AuthorTurnID, &w.AuthorAttemptID,
-			&w.CoordinatorMemberID, &w.Kind, &w.Report, jsonInto(&w.Artifacts), &w.NoticeMessageID, &w.DeliveryID, when(&w.CreatedAt))
+			&w.CoordinatorMemberID, &w.Kind, &w.Report, &w.NoticeMessageID, &w.DeliveryID, when(&w.CreatedAt))
 		return
 	}, query+` ORDER BY r.created_at, r.id`, args...)
 }
@@ -308,17 +308,17 @@ func (r repository) HasChildDelegationReportDelivery(s domain.Scope, parentDeleg
 func (r repository) WorkReports(s domain.Scope, task domain.ID, q domain.PageQuery) (domain.Page[domain.WorkReport], error) {
 	query, args := `WITH reports(id,project_id,channel_id,task_id,task_revision,delegation_id,
 		assignment_id,mandate_id,authority_generation,member_id,author_id,turn_id,attempt_id,coordinator_id,
-		kind,summary,artifact_versions,notice_id,delivery_id,created_at) AS (
+		kind,summary,notice_id,delivery_id,created_at) AS (
 			SELECT r.id,r.project_id,r.channel_id,r.task_id,d.task_revision,r.delegation_id,
 				d.assignment_id,d.mandate_id,d.authority_generation,r.worker_member_id,r.worker_member_id,r.source_turn_id,'','',
-				r.kind,r.summary,r.artifact_versions_json,COALESCE(dl.message_id,''),COALESCE(r.delivery_id,''),r.created_at
+				r.kind,r.summary,COALESCE(dl.message_id,''),COALESCE(r.delivery_id,''),r.created_at
 			FROM task_work_reports r JOIN task_work_delegations d ON d.id=r.delegation_id
 			LEFT JOIN deliveries dl ON dl.id=r.delivery_id
 			WHERE r.project_id=? AND r.channel_id=? AND r.task_id=?
 			UNION ALL
 			SELECT h.id,h.project_id,h.channel_id,h.task_id,h.task_revision,'',h.assignment_id,h.mandate_id,
 				h.authority_generation,h.owner_member_id,m.sender_id,h.author_turn_id,h.author_attempt_id,h.coordinator_member_id,
-				'handback',h.summary,h.artifact_versions_json,h.notice_message_id,COALESCE(dl.id,''),h.created_at
+				'handback',h.summary,h.notice_message_id,COALESCE(dl.id,''),h.created_at
 			FROM task_work_handbacks h JOIN messages m ON m.id=h.notice_message_id
 			LEFT JOIN deliveries dl ON dl.message_id=h.notice_message_id AND dl.project_id=h.project_id
 				AND dl.channel_id=h.channel_id AND dl.recipient_member_id=h.coordinator_member_id
@@ -327,7 +327,7 @@ func (r repository) WorkReports(s domain.Scope, task domain.ID, q domain.PageQue
 	return readPage(r, func(row scanner) (w domain.WorkReport, err error) {
 		err = row.Scan(&w.ID, &w.ProjectID, &w.ChannelID, &w.TaskID, &w.TaskRevision, &w.DelegationID,
 			&w.AssignmentID, &w.MandateID, &w.AuthorityGeneration, &w.MemberID, &w.AuthorID, &w.AuthorTurnID, &w.AuthorAttemptID,
-			&w.CoordinatorMemberID, &w.Kind, &w.Report, jsonInto(&w.Artifacts), &w.NoticeMessageID, &w.DeliveryID, when(&w.CreatedAt))
+			&w.CoordinatorMemberID, &w.Kind, &w.Report, &w.NoticeMessageID, &w.DeliveryID, when(&w.CreatedAt))
 		return
 	}, q, func(w domain.WorkReport) []string { return timeKey(w.CreatedAt, w.ID) }, query, "created_at, id", args...)
 }
@@ -352,18 +352,15 @@ func (r repository) InsertDelegation(d domain.WorkDelegation) error {
 	}
 	if err := r.change(`INSERT INTO task_work_delegations(id,project_id,channel_id,task_id,task_revision,assignment_id,mandate_id,
 		authority_generation,owner_member_id,parent_delegation_id,delegator_member_id,depth,author_turn_id,author_attempt_id,member_id,question,
-		artifact_versions_json,max_delegations,ordinal,delivery_id,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
+		max_delegations,ordinal,delivery_id,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
 		(SELECT COALESCE(MAX(ordinal),0)+1 FROM task_work_delegations WHERE project_id=? AND channel_id=? AND task_id=?),dl.id,?
 		FROM deliveries dl WHERE dl.id=? AND dl.project_id=? AND dl.channel_id=? AND dl.recipient_member_id=?
-		AND (? IS NULL OR dl.message_id=?)
-		AND NOT EXISTS(SELECT 1 FROM json_each(?) refs WHERE NOT EXISTS(
-			SELECT 1 FROM artifact_versions v WHERE v.id=refs.value->>'version_id' AND v.artifact_id=refs.value->>'artifact_id'
-			AND v.project_id=dl.project_id AND v.channel_id=dl.channel_id))`, domain.PreconditionFailed, d.ID, d.ProjectID, d.ChannelID,
+		AND (? IS NULL OR dl.message_id=?)`, domain.PreconditionFailed, d.ID, d.ProjectID, d.ChannelID,
 		d.TaskID, d.TaskRevision, d.AssignmentID, d.MandateID, d.AuthorityGeneration, d.OwnerMemberID,
 		nullZero(d.ParentDelegationID), d.DirectDelegator(), depth, d.AuthorTurnID, nullZero(d.AuthorAttemptID),
-		d.DelegateMemberID, d.Question, jsonArray(d.Artifacts), d.MaxDelegations, d.ProjectID, d.ChannelID, d.TaskID,
+		d.DelegateMemberID, d.Question, d.MaxDelegations, d.ProjectID, d.ChannelID, d.TaskID,
 		stamp(d.CreatedAt), d.DeliveryID, d.ProjectID, d.ChannelID, d.DelegateMemberID,
-		nullZero(d.NoticeMessageID), d.NoticeMessageID, jsonArray(d.Artifacts)); err != nil {
+		nullZero(d.NoticeMessageID), d.NoticeMessageID); err != nil {
 		return err
 	}
 	dir := d.Directory()
@@ -390,26 +387,20 @@ func (r repository) InsertWorkReport(w domain.WorkReport) error {
 	if w.DelegationID == "" {
 		return r.change(`INSERT INTO task_work_handbacks(id,project_id,channel_id,task_id,task_revision,assignment_id,
 			mandate_id,authority_generation,owner_member_id,author_turn_id,author_attempt_id,coordinator_member_id,summary,
-			artifact_versions_json,notice_message_id,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
-			WHERE NOT EXISTS(SELECT 1 FROM json_each(?) refs WHERE NOT EXISTS(
-				SELECT 1 FROM artifact_versions v WHERE v.id=refs.value->>'version_id' AND v.artifact_id=refs.value->>'artifact_id'
-				AND v.project_id=? AND v.channel_id=?))`, domain.Invalid,
+			notice_message_id,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, domain.Invalid,
 			w.ID, w.ProjectID, w.ChannelID, w.TaskID, w.TaskRevision, w.AssignmentID, w.MandateID, w.AuthorityGeneration,
-			w.MemberID, w.AuthorTurnID, w.AuthorAttemptID, w.CoordinatorMemberID, w.Report, jsonArray(w.Artifacts), w.NoticeMessageID,
-			stamp(w.CreatedAt), jsonArray(w.Artifacts), w.ProjectID, w.ChannelID)
+			w.MemberID, w.AuthorTurnID, w.AuthorAttemptID, w.CoordinatorMemberID, w.Report, w.NoticeMessageID,
+			stamp(w.CreatedAt))
 	}
 	return r.change(`INSERT INTO task_work_reports(id,delegation_id,project_id,channel_id,task_id,worker_member_id,
-		source_turn_id,kind,summary,artifact_versions_json,ordinal,delivery_id,created_at)
-		SELECT ?,d.id,d.project_id,d.channel_id,d.task_id,d.member_id,t.id,'delivered',?,?,
+		source_turn_id,kind,summary,ordinal,delivery_id,created_at)
+		SELECT ?,d.id,d.project_id,d.channel_id,d.task_id,d.member_id,t.id,'delivered',?,
 		(SELECT COALESCE(MAX(ordinal),0)+1 FROM task_work_reports WHERE delegation_id=d.id),dl.id,?
 		FROM task_work_delegations d JOIN deliveries dl ON dl.project_id=d.project_id AND dl.channel_id=d.channel_id
  AND dl.recipient_member_id=d.delegator_member_id
 		JOIN turns t ON t.project_id=d.project_id AND t.channel_id=d.channel_id AND t.task_id=d.task_id AND t.member_id=d.member_id
 		WHERE d.id=? AND d.project_id=? AND d.channel_id=? AND d.task_id=? AND d.member_id=?
-		AND dl.id=? AND (? IS NULL OR dl.message_id=?) AND t.id=?
-		AND NOT EXISTS(SELECT 1 FROM json_each(?) refs WHERE NOT EXISTS(
-			SELECT 1 FROM artifact_versions v WHERE v.id=refs.value->>'version_id' AND v.artifact_id=refs.value->>'artifact_id'
-			AND v.project_id=d.project_id AND v.channel_id=d.channel_id))`, domain.PreconditionFailed,
-		w.ID, w.Report, jsonArray(w.Artifacts), stamp(w.CreatedAt), w.DelegationID, w.ProjectID, w.ChannelID,
-		w.TaskID, w.MemberID, w.DeliveryID, nullZero(w.NoticeMessageID), w.NoticeMessageID, w.AuthorTurnID, jsonArray(w.Artifacts))
+		AND dl.id=? AND (? IS NULL OR dl.message_id=?) AND t.id=?`, domain.PreconditionFailed,
+		w.ID, w.Report, stamp(w.CreatedAt), w.DelegationID, w.ProjectID, w.ChannelID,
+		w.TaskID, w.MemberID, w.DeliveryID, nullZero(w.NoticeMessageID), w.NoticeMessageID, w.AuthorTurnID)
 }
