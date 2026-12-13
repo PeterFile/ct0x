@@ -4,11 +4,12 @@ import { api, channelPath, pendingWrites, projectPath, readLocal, request, write
 import type { Write } from "./api/client";
 import { eventKey, useEvents } from "./api/events";
 import { useCatalog, useQuery } from "./api/queries";
-import type { AgentProfile, Channel, Decision, EventType, InboxChannel, Member, MessageResult, Project, ProviderStatus, Scope, ScopeDeleteReceipt, Task, Workspace } from "./api/types";
+import type { AgentProfile, AnswerInput, Channel, Decision, EventType, InboxChannel, Member, MessageResult, Project, ProviderStatus, Scope, ScopeDeleteReceipt, Task, Workspace } from "./api/types";
 import { MemberIdentities } from "./Avatar";
 import { Icon } from "./Icon";
 import { AppShell } from "./shell/AppShell";
 import { Chat } from "./features/chat/Chat";
+import { clearSentAnswer } from "./features/chat/answers";
 import { clearSentDraft } from "./features/chat/draft";
 import { useChatUploads } from "./features/chat/uploads";
 import { HistorySearch, type HistorySession } from "./features/chat/HistorySearch";
@@ -295,6 +296,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }
 
   function onRecovered(write: Write, result: unknown) {
+    if (write.path.endsWith("/answer") && result) clearSentAnswer(write.path, write.body as AnswerInput);
     if (write.path.endsWith("/messages") && result) clearSentDraft(write.path, write.body);
     if (write.method === "POST" && write.path.endsWith("/tasks") && result) taskDrafts.clear(write.path, write.body);
     if (write.method === "DELETE" && /^\/api\/v1\/projects\/[^/]+(?:\/channels\/[^/]+)?$/.test(write.path) && result) {
@@ -452,7 +454,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         decisionsByMessage={decisions.data && !decisions.error ? decisionsByMessage : undefined} onDecision={decision => {
           if (Operations && decision.kind === "authorization" && decision.question.action === "authorize_work") openAuthorization(decision);
           else reopenDecision(decision);
-        }} onSent={sendResult} /> :
+        }} onAnswer={refreshDecisions} onSent={sendResult} /> :
         <div className="channel-empty">
           <Icon name={project ? "hash" : "folder"} size={38} />
           <h2>{project?.name ?? workspace.data?.name ?? "协作工作台"}</h2>
