@@ -399,6 +399,7 @@ type DecisionOption struct {
 }
 
 type DecisionQuestion struct {
+	Items           []QuestionItem          `json:"items,omitempty"`
 	Text            string                  `json:"text"`
 	Facts           string                  `json:"facts,omitempty"`
 	Options         []DecisionOption        `json:"options,omitempty"`
@@ -464,8 +465,10 @@ type Decision struct {
 	AnswerID            ID                `json:"answer_id,omitempty"`
 	AnswerText          string            `json:"answer_text,omitempty"`
 	AnswerOptionIndex   *int              `json:"answer_option_index,omitempty"`
+	Answers             []QuestionAnswer  `json:"answers,omitempty"`
 	AnswerMessageID     ID                `json:"answer_message_id,omitempty"`
 	CreatedAt           time.Time         `json:"created_at"`
+	ExpiresAt           *time.Time        `json:"expires_at,omitempty"`
 	AnsweredAt          *time.Time        `json:"answered_at,omitempty"`
 	WithdrawnAt         *time.Time        `json:"withdrawn_at,omitempty"`
 
@@ -487,10 +490,11 @@ type DecisionReport struct {
 }
 
 type AnswerInput struct {
-	Version     int64        `json:"version"`
-	Text        string       `json:"text,omitempty"`
-	OptionIndex *int         `json:"option_index,omitempty"`
-	MemberID    ID           `json:"member_id,omitempty"`
-	Permanent   bool         `json:"permanent,omitempty"`
-	Review      *ReviewInput `json:"review,omitempty"`
+	Answers     []QuestionAnswer `json:"answers,omitempty"`
+	Version     int64            `json:"version"`
+	Text        string           `json:"text,omitempty"`
+	OptionIndex *int             `json:"option_index,omitempty"`
+	MemberID    ID               `json:"member_id,omitempty"`
+	Permanent   bool             `json:"permanent,omitempty"`
+	Review      *ReviewInput     `json:"review,omitempty"`
 }

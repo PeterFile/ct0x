@@ -22,6 +22,7 @@ func TestTaskContinuationReusesOnlyCurrentMandate(t *testing.T) {
 		{"cancelled task", routeproposal.WorkspaceWrite, true},
 		{"progress question", routeproposal.WorkspaceWrite, true},
 		{"discussion only", routeproposal.WorkspaceWrite, true},
+		{"discuss first", routeproposal.WorkspaceWrite, true},
 		{"foreign channel", routeproposal.WorkspaceWrite, true},
 		{"foreign project", routeproposal.WorkspaceWrite, true},
 	} {
@@ -76,6 +77,8 @@ func TestTaskContinuationReusesOnlyCurrentMandate(t *testing.T) {
 				}
 			case "progress question":
 				text = "修到哪了？"
+			case "discuss first":
+				text = "先讨论继续处理导出器的风险"
 			case "discussion only":
 				text = "只讨论：继续处理导出器的风险"
 			case "foreign channel", "foreign project":

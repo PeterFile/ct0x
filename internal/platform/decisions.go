@@ -29,11 +29,20 @@ func saveProposedDecision(tx domain.Transaction, events *[]domain.Event, d domai
 		current.Version++
 		d = current
 	case errors.Is(err, domain.NotFound):
-		source, err := recordMessage(tx, events, d.Scope, d.AuthorMemberID, domain.SourceMember, d.Question.Text)
+		var taskID domain.ID
+		if d.Kind == domain.GeneralDecision {
+			taskID = d.TaskID
+		}
+		source, err := recordTaskMessage(tx, events, d.Scope, taskID, d.AuthorMemberID, domain.SourceMember, questionMessage(d.Question))
 		if err != nil {
 			return d, err
 		}
 		d.SourceMessageID = source.ID
+		if taskID != "" {
+			if err := linkTaskMessage(tx, d.Scope, taskID, source.ID, d.AuthorMemberID, "decision_question"); err != nil {
+				return d, err
+			}
+		}
 	default:
 		return d, err
 	}
@@ -46,7 +55,7 @@ func recordDecisionReport(tx domain.Transaction, events *[]domain.Event, current
 	if !errors.Is(err, domain.NotFound) {
 		return err
 	}
-	source, err := recordMessage(tx, events, proposed.Scope, proposed.AuthorMemberID, domain.SourceMember, proposed.Question.Text)
+	source, err := recordMessage(tx, events, proposed.Scope, proposed.AuthorMemberID, domain.SourceMember, questionMessage(proposed.Question))
 	if err != nil {
 		return err
 	}
@@ -132,10 +141,19 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 		if err := requireActiveScope(tx, d.Scope); err != nil {
 			return d, err
 		}
-		if d.Status == domain.DecisionAnswered && d.Version == in.Version {
+		if d.Version != in.Version || (d.Status != domain.DecisionOpen && d.Status != domain.DecisionAnswered) {
+			return d, domain.PreconditionFailed
+		}
+		if len(d.Question.Items) != 0 || len(in.Answers) != 0 {
+			in, err = bindQuestionAnswers(d.Question.Items, in)
+			if err != nil {
+				return d, err
+			}
+		}
+		if d.Status == domain.DecisionAnswered {
 			return replayDecisionAnswer(tx, d, in)
 		}
-		if d.Status != domain.DecisionOpen || d.Version != in.Version {
+		if d.ExpiresAt != nil && !d.ExpiresAt.After(now()) {
 			return d, domain.PreconditionFailed
 		}
 		if d.OwnerMemberID != "" && d.Kind != domain.HandoverDecision && d.Question.Action != domain.ReviewSubmission {
@@ -337,6 +355,7 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 				}
 			}
 		}
+		d.Answers = in.Answers
 		d.Status, d.AnswerID, d.AnswerText, d.AnswerOptionIndex, d.AnswerMessageID, d.AnsweredAt = domain.DecisionAnswered, newID(), text, in.OptionIndex, answer.ID, &answer.CreatedAt
 		emit(events, domain.EventDecision, d.Scope, id)
 		if err := tx.SaveDecision(d); err != nil {
@@ -398,6 +417,9 @@ func seedTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scope,
 }
 
 func decisionAnswerRecord(d domain.Decision, in domain.AnswerInput) domain.IdempotencyRecord {
+	if len(in.Answers) > 0 {
+		in.Text = ""
+	}
 	return domain.IdempotencyRecord{Operation: "record_decision_answer", ActorID: domain.LocalUser, ScopeID: d.ID, Key: "answer",
 		PayloadSHA256: hash(string(auditPayload(in))), CreatedAt: now()}
 }

@@ -68,6 +68,30 @@ func restRoutes(s domain.Service) []Route {
 		read(projectPath, "", func(q request) (domain.Project, error) {
 			return s.Project(q.ctx, q.id("project"))
 		}),
+		read(projectPath+"/changes", pageFields+" channel_id task_id run_id message_ids", func(q request) (domain.Page[domain.RunChanges], error) {
+			query := domain.ChangesQuery{PageQuery: q.page, TaskID: domain.ID(q.query.Get("task_id")), RunID: domain.ID(q.query.Get("run_id"))}
+			for _, key := range []string{"task_id", "run_id"} {
+				if q.query.Has(key) && (q.query.Get(key) == "" || !bounded(q.query.Get(key), 256)) {
+					return domain.Page[domain.RunChanges]{}, domain.Invalid
+				}
+			}
+			if q.query.Has("message_ids") {
+				for id := range strings.SplitSeq(q.query.Get("message_ids"), ",") {
+					if id == "" || !bounded(id, 256) || len(query.MessageIDs) == 50 {
+						return domain.Page[domain.RunChanges]{}, domain.Invalid
+					}
+					query.MessageIDs = append(query.MessageIDs, domain.ID(id))
+				}
+			}
+			return s.Changes(q.ctx, q.scope, query)
+		}),
+		read(projectPath+"/changes/{run}/file", "key", func(q request) (domain.WorktreeDiffPage, error) {
+			key := q.query.Get("key")
+			if !worktreeDigest(key) {
+				return domain.WorktreeDiffPage{}, domain.Invalid
+			}
+			return s.ChangeFile(q.ctx, q.scope.ProjectID, q.id("run"), key)
+		}),
 		read(projectPath+"/channels", pageFields, func(q request) (domain.Page[domain.Channel], error) {
 			return s.Channels(q.ctx, q.id("project"), q.page)
 		}),

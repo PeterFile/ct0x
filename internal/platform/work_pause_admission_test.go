@@ -49,6 +49,12 @@ func TestWorkspaceWriteAdmissionWithConfirmationQuestions(t *testing.T) {
 		want          effects
 	}{
 		{"review wording", hold, false, chat},
+		{"discussion first", "请先讨论配置文件的修改方案。", false, chat},
+		{"explicit plan hold", "先给我修改方案，等我确认方案后再开工。", false, chat},
+		{"plan followed by hold", "先给出方案，等我确认。", false, chat},
+		{"plan before implementation", "先给我修改方案，我确认后再实施。", false, chat},
+		{"quoted discussion", "之前说的是“先讨论”。现在请修改文件。", false, write},
+		{"no plan gate", "请修改文件，自行规划和测试，不用等我确认方案。", false, write},
 		{"confirmation of understanding", "请修改文件。先不要动手，等我确认，明白吗？", false, chat},
 		{"hold before materials question", "请修改文件。先不要动手，等我确认，下一步还需要哪些资料？", false, chat},
 		{"same sentence and ASCII punctuation", "请修改文件, 先不要动手, 等我确认, 好吗?", false, chat},

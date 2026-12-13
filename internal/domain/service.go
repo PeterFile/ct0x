@@ -182,6 +182,8 @@ type Service interface {
 	CancelTask(context.Context, Scope, ID, string, Mutation) (Task, error)
 	Attempts(context.Context, Scope, ID, PageQuery) (Page[Attempt], error)
 	StartAttempt(context.Context, Scope, ID, AttemptInput, Mutation) (Attempt, error)
+	Changes(context.Context, Scope, ChangesQuery) (Page[RunChanges], error)
+	ChangeFile(context.Context, ID, ID, string) (WorktreeDiffPage, error)
 	WorktreeReview(context.Context, ID, ID, WorktreeReviewQuery) (WorktreeReview, error)
 	WorktreeThreeWay(context.Context, ID, ID, string) (WorktreeMergePlan, error)
 	WorktreeThreeWayDiff(context.Context, ID, ID, string, string, string, int64, string) (WorktreeDiffPage, error)
