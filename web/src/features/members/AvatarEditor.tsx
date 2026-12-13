@@ -1,0 +1,49 @@
+import { useState } from "react";
+import { defaultAppearance, Portrait, readAppearance, saveAppearance, shapes, tints } from "../../Avatar";
+
+export function AvatarEditor({ id, onClose }: { id: string; onClose: () => void }) {
+  const [draft, setDraft] = useState(() => readAppearance(id));
+  const [error, setError] = useState("");
+  const { shape, tint } = draft;
+  return <form className="avatar-editor" aria-label="更换头像" onKeyDown={event => {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      onClose();
+    }
+  }} onSubmit={event => {
+    event.preventDefault();
+    try {
+      saveAppearance(id, draft);
+      onClose();
+    } catch {
+      setError("无法保存头像，请检查浏览器的本地存储权限。");
+    }
+  }}>
+    <div className="avatar-preview">
+      <span role="img" aria-label={`预览 ${tint.name}${shape.name}`}><Portrait appearance={draft} size={64} /></span>
+      <div><strong>{tint.name}{shape.name}</strong><p>仅保存在此浏览器</p></div>
+    </div>
+    <fieldset>
+      <legend>造型</legend>
+      <div>{shapes.map(item => <label key={item.id} title={item.name}>
+        <input type="radio" name="shape" autoFocus={shape === item} aria-label={item.name}
+          checked={shape === item} onChange={() => setDraft({ shape: item, tint })} />
+        <Portrait appearance={{ shape: item, tint }} size={34} />
+      </label>)}</div>
+    </fieldset>
+    <fieldset>
+      <legend>颜色</legend>
+      <div>{tints.map(item => <label key={item.id} title={item.name}>
+        <input type="radio" name="tint" aria-label={item.name}
+          checked={tint === item} onChange={() => setDraft({ shape, tint: item })} />
+        <span style={{ backgroundColor: item.color }} />
+      </label>)}</div>
+    </fieldset>
+    {error && <p role="alert">{error}</p>}
+    <div className="button-row">
+      <button type="button" onClick={() => setDraft(defaultAppearance(id))}>恢复默认</button>
+      <button type="button" onClick={onClose}>取消</button>
+      <button type="submit" className="primary">保存头像</button>
+    </div>
+  </form>;
+}
