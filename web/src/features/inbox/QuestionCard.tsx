@@ -45,6 +45,7 @@ export function restoreQuestionDraft(question: DecisionQuestion, draft?: Questio
 
 type Props = {
   decision: Decision;
+  inline?: boolean;
   draft?: QuestionDraft;
   update: (value: QuestionDraft) => void;
   submit: (body: AnswerInput) => void;
@@ -55,7 +56,7 @@ type Props = {
   expired: boolean;
 };
 
-export function QuestionCard({ decision, draft = restoreQuestionDraft(decision.question), update, submit, busy, pending, receiptLabel, invalid, expired }: Props) {
+export function QuestionCard({ decision, inline, draft = restoreQuestionDraft(decision.question), update, submit, busy, pending, receiptLabel, invalid, expired }: Props) {
   const { question, version } = decision;
   const items = question.items ?? [];
   const direct = draft.direct || !items.length;
@@ -112,7 +113,8 @@ export function QuestionCard({ decision, draft = restoreQuestionDraft(decision.q
       {items.length > 1 && !direct && <span>第 {draft.index + 1} / {items.length} 题</span>}
     </div>
     {question.facts && <p>{question.facts}</p>}
-    {busy ? <p role="status">正在提交答复…</p> : pending ? <div className="decision-retry">
+    {busy ? <p role="status">正在提交答复…</p> : inline && pending?.chat_source ?
+      <p role="status">原答复尚未确认，可在输入框重试。</p> : pending ? <div className="decision-retry">
       <p>上次答复尚未确认，重试会原样发送。</p>
       <button className="primary">重试原答复</button>
     </div> : <>

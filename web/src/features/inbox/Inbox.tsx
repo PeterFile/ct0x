@@ -1,9 +1,10 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
-import { ApiError, api, channelPath, errorText, pendingWrites, projectPath, readLocal, request, writeLocal, type ApiRequest, type Write } from "../../api/client";
+import { ApiError, api, channelPath, errorText, getAnswerPath, pendingWrites, projectPath, readLocal, request, writeLocal, type ApiRequest, type Write } from "../../api/client";
 import { useCatalog } from "../../api/queries";
 import type { AnswerInput, Decision, InboxChannel, Member, Project, ReviewInput, Scope } from "../../api/types";
+import { answerDraftKey, clearSentAnswer } from "../chat/answers";
 import { Data, TechnicalFacts, usePage, useWrite } from "../operations/shared";
 import { projectMarks, type ProjectMark } from "../workspace/ProjectTree";
 import { groupInbox, inlineDecisionKind, type InboxRow, type InboxSummary, type InboxTab } from "./inboxData";
@@ -24,7 +25,7 @@ function readDraft(key: string, decision: Decision) {
   return inlineDecisionKind(decision) === "question" ? { ...initial, question: restoreQuestionDraft(decision.question, draft?.question) } : draft;
 }
 
-function useDecisionExpiry(deadline: number) {
+export function useDecisionExpiry(deadline: number) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!Number.isFinite(deadline) || deadline <= now) return;
@@ -34,7 +35,6 @@ function useDecisionExpiry(deadline: number) {
   return !(deadline > now);
 }
 
-const getAnswerPath = (id: string) => `${api}/me/decisions/${encodeURIComponent(id)}/answer`;
 const WorktreeReviewDialog = lazy(() => import("../operations/WorktreeReviewDialog"));
 const receiptTime = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "medium" });
 
@@ -68,7 +68,7 @@ type Props = {
 };
 
 export function DecisionCard({ decision, members, inline, focused, onOrigin, onOriginal, onAnswer, request: send = request }: Props) {
-  const localKey = `aw:v1:answer:${decision.id}:${decision.version}`;
+  const localKey = answerDraftKey(decision);
   const [draft, setDraft] = useState(() => readDraft(localKey, decision));
   const card = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -149,7 +149,8 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
     if (busy || receipt.status !== "open" || invalid || !(deadline > Date.now())) return;
     if (decision.kind === "authorization" || question.action === "authorize_work") {
       const index = body.option_index;
-      if (!authorization || index === undefined || !Number.isInteger(index) || unavailable.has(index) || !question.options?.[index] || body.answers?.length) {
+      if (!authorization || index === undefined || !Number.isInteger(index) || unavailable.has(index) ||
+          !question.options?.[index] || body.answers?.length || body.chat_source) {
         setFailure("授权需要明确选择当前可用的选项，请核对原申请。");
         return;
       }
@@ -162,6 +163,7 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
         setFailure("服务尚未确认作答。");
         return;
       }
+      if (body.chat_source) clearSentAnswer(path, body);
       localStorage.removeItem(localKey);
       setSaved(result);
       onAnswer(result);
@@ -185,7 +187,7 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
       <Avatar id={authorId || decision.id} kind={kind} size={24} />
       <MemberName id={authorId} distinguish>{author}</MemberName>
     </div>}
-    <QuestionCard decision={receipt} draft={draft.question} update={question => update({ ...draft, question })}
+    <QuestionCard decision={receipt} inline={inline} draft={draft.question} update={question => update({ ...draft, question })}
       busy={busy} pending={pendingAnswer} invalid={invalid} expired={expired} submit={body => void sendAnswer(body)}
       receiptLabel={receiptSummary({ ...receipt, answer_text: undefined })} />
     {failure && <p role="alert">{failure}</p>}

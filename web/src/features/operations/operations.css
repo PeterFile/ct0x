@@ -44,6 +44,16 @@
 .ops h4 { color: var(--color-heading); }
 .ops-subject { gap: var(--space-3); }
 .ops-subject h3, .ops h3.ops-subject { font-size: 1.125rem; }
+.trace-open {
+  margin-inline-start: auto;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 10px;
+  color: var(--color-accent);
+  background: transparent;
+}
 .ops-prose { white-space: pre-wrap; font-size: var(--text-body); }
 .ops-author, .ops-actions { flex-wrap: wrap; }
 .ops-author time, .ops-author small { font-size: var(--text-meta); }

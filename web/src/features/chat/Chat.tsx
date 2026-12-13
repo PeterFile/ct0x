@@ -1,12 +1,12 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
-import { ApiError, errorText, pendingWrites, readLocal, request, writeLocal } from "../../api/client";
+import { ApiError, errorText, getAnswerPath, pendingWrites, readLocal, request, writeLocal } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { LiveRunActivity } from "../../api/liveActivity";
-import type { Decision, Member, Message, MessageInput, MessageResult, Policy, RerouteMessageInput } from "../../api/types";
+import type { AnswerInput, Decision, Member, Message, MessageInput, MessageResult, Policy, RerouteMessageInput } from "../../api/types";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
-import { DecisionCard } from "../inbox/Inbox";
+import { DecisionCard, pendingDecisionAnswer, useDecisionExpiry } from "../inbox/Inbox";
 import { inlineDecisionKind } from "../inbox/inboxData";
 import { useQuestionReceipts } from "../inbox/QuestionCard";
 import { MemberAvatar } from "../members/MemberAvatar";
@@ -17,6 +17,7 @@ import { useReplies } from "./replies";
 import { recipientNames, type RecipientNames } from "./mentions";
 import { ArtifactPreview, MessageContent, plainMessageExcerpt } from "./MessageContent";
 import type { PreviewReference } from "./MessageContent";
+import { answerQuote, canReply, clearSentAnswer, hasMention, matchAnswer, pendingChatWrite, plainReply } from "./answers";
 import { appendDraftAttachment, clearSentDraft, draftChanged, draftContent, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "./draft";
 import type { Draft, Quote, TaskReference } from "./draft";
 import type { ChatUpload } from "./uploads";
@@ -122,8 +123,19 @@ export function Chat({ channelName, administratorId, path, members, messageRevis
   const composing = useRef<string | null>(null);
   const sending = useRef(false);
   const alive = useRef(true);
-  const [pending, setPending] = useState(() => pendingWrites().find(write => write.path === messagesPath && write.method === "POST"));
-  const original = pending?.body as MessageInput | undefined;
+  const [pending, setPending] = useState(() => pendingChatWrite(path));
+  const retryAnswer = pending && pending.path !== messagesPath ? pending.body as AnswerInput : undefined;
+  const original = retryAnswer ? undefined : pending?.body as MessageInput | undefined;
+  const target = plainReply(draft) && !original ? draft.quote?.answer : undefined;
+  const questionId = retryAnswer?.chat_source?.message_id ?? draft.quote?.id;
+  const question = questionId ? decisionsByMessage?.get(questionId) : undefined;
+  const answering = !!target || !!retryAnswer;
+  const deadline = answering && question?.expires_at ? Date.parse(question.expires_at) : Infinity;
+  const expired = useDecisionExpiry(deadline);
+  const waitingForCard = !retryAnswer && target && question && pendingDecisionAnswer(question, pendingWrites());
+  const stale = expired || waitingForCard || !retryAnswer && target && (!draft.quote || !canReply(path, draft.quote, question) ||
+    question.id !== target.id || question.version !== target.version ||
+    (target.automatic && (decisionsByMessage?.size !== 1 || feed.items.at(-1)?.id !== draft.quote.id)));
   const uploadBlocked = uploads.length > 0 && !pending;
   const memberById = useMemo(() => new Map(members.map(member => [member.id, member])), [members]);
   const activeMembers = useMemo(() => members.filter(member => member.status === "active"), [members]);
@@ -139,11 +151,15 @@ export function Chat({ channelName, administratorId, path, members, messageRevis
     (!mention?.filter || member.name?.toLowerCase().includes(mention.filter)));
   const choices = picker ? options(picker.mention) : [];
   const selected = choices.findIndex(member => member.id === picker?.selected);
-  const plainMention = !picker && !draft.recipients.length && /(?:^|[\s\p{P}])@[^\s@\p{P}]/u.test(draft.content);
+  const plainMention = !picker && !draft.recipients.length && hasMention(draft.content);
   const checkingRecipients = !!draft.recipients.length && (!policyAttempt || !("revision" in policy) || policy.revision !== policyRevision + policyAttempt);
   const checkFailed = !!draft.recipients.length && !checkingRecipients && !!policy.error;
   const recipientBlocked = !!invalid.length || checkingRecipients || checkFailed || !!picker?.mention;
-  const label = (message: Quote) => message.source_kind === "member" ? names.get(message.sender_id)?.recipient ?? sourceLabels.member : sourceLabels[message.source_kind];
+  const label = (message: Quote) => {
+    if (message.source_kind === "member") return names.get(message.sender_id)?.recipient ?? sourceLabels.member;
+    if (message.source_kind === "local_user_policy" && message.quoted_source_kind === "member") return "你";
+    return sourceLabels[message.source_kind];
+  };
 
   const drafted = hasChatDraft(draft);
   const storeDraft = useCallback((next: Draft) => {
@@ -159,7 +175,7 @@ export function Chat({ channelName, administratorId, path, members, messageRevis
   useEffect(() => {
     alive.current = true;
     const refresh = () => setDraft(readLocal(draftKey, emptyDraft));
-    const refreshPending = () => setPending(pendingWrites().find(write => write.path === messagesPath && write.method === "POST"));
+    const refreshPending = () => setPending(pendingChatWrite(path));
     window.addEventListener(draftChanged, refresh);
     window.addEventListener("aw:writes", refreshPending);
     window.addEventListener("storage", refreshPending);
@@ -169,7 +185,7 @@ export function Chat({ channelName, administratorId, path, members, messageRevis
       window.removeEventListener("aw:writes", refreshPending);
       window.removeEventListener("storage", refreshPending);
     };
-  }, [draftKey, messagesPath]);
+  }, [draftKey, path]);
   useEffect(() => {
     if (!readOnly && mention && mention.ticket !== handledMention.current) {
       handledMention.current = mention.ticket;
@@ -249,19 +265,36 @@ export function Chat({ channelName, administratorId, path, members, messageRevis
   }
 
   async function send(steer_turn_id?: string) {
-    if (readOnly || sending.current || composing.current !== null || uploadBlocked || (!pending && recipientBlocked) || (steer_turn_id && pending)) return;
-    const body: MessageInput = pending ? pending.body as MessageInput : {
-      content: draftContent(draft),
-      reply_to_message_id: draft.quote?.id,
-      recipient_member_ids: draft.recipients.length ? draft.recipients : undefined,
-      task_id: draft.task?.id,
-      steer_turn_id,
-    };
-    if (!body.content) return;
+    if (readOnly || stale || sending.current || composing.current !== null || uploadBlocked || (!pending && recipientBlocked) ||
+      (steer_turn_id && (pending || answering))) return;
     sending.current = true;
     setWriting(true);
     setFailure("");
     try {
+      if (answering) {
+        const body = retryAnswer ?? (question && target && {
+          version: target.version, text: draft.content.trim(),
+          chat_source: { project_id: question.project_id, channel_id: question.channel_id, message_id: question.source_message_id },
+        });
+        const url = pending?.path ?? (target && getAnswerPath(target.id));
+        if (!url || !body?.text || !(deadline > Date.now())) return;
+        const receipt = await request<Decision>(url, { method: "POST", body, key: pending?.key });
+        if (receipt.status !== "answered") {
+          setFailure("服务尚未确认作答。");
+          return;
+        }
+        if (clearSentAnswer(url, body) && alive.current) setDraft(emptyDraft);
+        onAnswer?.(receipt);
+        return;
+      }
+      const body: MessageInput = original ?? {
+        content: draftContent(draft),
+        reply_to_message_id: draft.quote?.id,
+        recipient_member_ids: draft.recipients.length ? draft.recipients : undefined,
+        task_id: draft.task?.id,
+        steer_turn_id,
+      };
+      if (!body.content) return;
       const result = await request<MessageResult>(messagesPath, { method: "POST", body, key: pending?.key });
       if (clearSentDraft(messagesPath, body) && alive.current) setDraft(emptyDraft);
       if (alive.current) {
@@ -270,7 +303,8 @@ export function Chat({ channelName, administratorId, path, members, messageRevis
       }
       onSent(result);
     } catch (error) {
-      if (!(error instanceof ApiError && error.status === 0)) setFailure(errorText(error));
+      if (answering || !(error instanceof ApiError && error.status === 0)) setFailure(errorText(error));
+      if (answering && error instanceof ApiError && [403, 404, 409, 412].includes(error.status)) onAnswer?.();
     } finally {
       sending.current = false;
       if (alive.current) setWriting(false);
@@ -278,8 +312,8 @@ export function Chat({ channelName, administratorId, path, members, messageRevis
   }
 
   const steerMember = draft.recipients[0] ?? (draft.quote?.source_kind === "member" ? draft.quote.sender_id : undefined);
-  const canSteer = !readOnly && !pending && !draft.task && draft.recipients.length <= 1;
-  const canSend = !writing && !uploadBlocked && Boolean(pending || (!recipientBlocked && draftContent(draft)));
+  const canSteer = !readOnly && !answering && !pending && !draft.task && draft.recipients.length <= 1;
+  const canSend = !writing && !stale && !uploadBlocked && Boolean(pending || (!recipientBlocked && draftContent(draft)));
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -287,7 +321,8 @@ export function Chat({ channelName, administratorId, path, members, messageRevis
   }
 
   const arranging = feed.items.some(message => message.route?.status === "pending" && !message.route.steer_state);
-  const actionLabel = pending && !writing ? "重试原消息" : writing ? "发送中…" : "发送";
+  const actionLabel = pending && !writing ? (retryAnswer ? "重试原答复" : "重试原消息")
+    : writing ? "发送中…" : answering ? "发送答复" : "发送";
   const placeholder = channelName ? `给 #${channelName} 发消息` : "给频道发消息";
   const hasContext = draft.quote || draft.task || plainMention || draft.recipients.length || draft.attachments?.length ||
     uploads.length || (pending && !writing) || failure;
@@ -349,7 +384,7 @@ export function Chat({ channelName, administratorId, path, members, messageRevis
                   </button>}
                 </div>
                 <MessageActions content={message.content} onReply={readOnly ? undefined : () => {
-                  storeDraft({ ...draft, quote: message });
+                  storeDraft({ ...draft, ordinary: undefined, quote: canReply(path, message, decision) ? answerQuote(message, decision) : message });
                   textarea.current?.focus();
                 }} />
               </article>
@@ -412,11 +447,18 @@ export function Chat({ channelName, administratorId, path, members, messageRevis
           {!!hasContext && <div className="composer-context">
             {draft.quote && <div className="composer-quote">
               <button type="button" onClick={() => timeline.locate(draft.quote!.id)}>
-                <Icon name="reply" size={16} /><span>回复 {label(draft.quote)} · {replyPreview || "查看原消息"}</span>
+                <Icon name="reply" size={16} /><span>{target ? "答复" : "回复"} {label(draft.quote)} · {replyPreview || "查看原消息"}</span>
               </button>
-              <button type="button" className="icon-button" aria-label="取消引用" title="取消引用" onClick={() => storeDraft({ ...draft, quote: undefined })}>
+              <button type="button" className="icon-button" aria-label="取消引用" title="取消引用" onClick={() => storeDraft({ ...draft, ordinary: !!target, quote: undefined })}>
                 <Icon name="close" size={16} />
               </button>
+            </div>}
+            {target && !pending && <div className="mention-hint">
+              {waitingForCard ? "原答复尚未确认，请在问题卡重试。" : stale ? "问题已变化或暂时无法核对，请重新选择。" : "发送后将答复这个问题。"}
+              <button type="button" onClick={() => {
+                storeDraft({ ...draft, ordinary: true, quote: target.automatic ? undefined : { ...draft.quote!, answer: undefined } });
+                textarea.current?.focus();
+              }}>作为普通消息</button>
             </div>}
             {draft.task && <div className="composer-quote">
               <button type="button" onClick={() => onOpenTask(draft.task!.id)}><Icon name="tasks" size={16} /><span>任务 · {draft.task.title}</span></button>
@@ -461,6 +503,9 @@ export function Chat({ channelName, administratorId, path, members, messageRevis
                 </> : <span role="status">上传中…</span>}
               </li>)}
             </ul>}
+            {retryAnswer && !writing && <div className="pending-message">
+              <strong>待确认的原答复</strong><p>{retryAnswer.text}</p>
+            </div>}
             {original && !writing && <div className="pending-message"><strong>待确认的原消息</strong>
               {!!original.recipient_member_ids?.length && <p>原收件人 · {original.recipient_member_ids.map(recipientName).join("、")}</p>}
               <MessageContent content={original.content} path={path} onPreview={setPreview} />
@@ -492,7 +537,9 @@ export function Chat({ channelName, administratorId, path, members, messageRevis
               }}
               onChange={event => {
                 if (composing.current === null) findMention(event.currentTarget);
-                storeDraft({ ...draft, content: event.currentTarget.value });
+                const content = event.currentTarget.value;
+                const next = { ...draft, content, ordinary: content ? draft.ordinary : undefined };
+                storeDraft({ ...next, quote: matchAnswer(path, next, feed.items.at(-1), decisionsByMessage) });
               }} />
             <button type="button" className="icon-button" aria-label="提及成员" title="提及成员" aria-expanded={!!picker}
               onClick={() => {
