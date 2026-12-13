@@ -475,6 +475,9 @@ func (p *Provider) runClaudeOnce(ctx context.Context, selection domain.ProviderS
 		"--setting-sources", "user",
 		"--dangerously-skip-permissions",
 	}
+	if req.OpenQuestion != nil {
+		args = append(args, "--permission-prompt-tool", "stdio")
+	}
 	if req.Model != "" {
 		args = append(args, "--model", req.Model)
 	}

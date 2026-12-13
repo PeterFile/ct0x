@@ -332,21 +332,30 @@ func buildOpenCodeConfigOverlay(hostCfg openCodeHostConfig, proxyAddr string, re
 		"autoupdate": false,
 		"share":      "disabled",
 	}
+	headless := openCodeTransport() == "opencode-serve"
+	if headless {
+		permissions := map[string]string{"question": "deny"}
+		if req.OpenQuestion == nil {
+			permissions[domain.MemberMCPName+"_"+string(domain.ToolProposeTaskDecision)] = "deny"
+		}
+		doc["permission"] = permissions
+	}
 	if req.MCPURL != "" && proxyAddr != "" {
 		if _, err := memberMCPBinding(req.MCPURL, req.MCPToken); err != nil {
 			return nil, err
 		}
-		doc["mcp"] = map[string]any{
-			"servers": map[string]any{
-				domain.MemberMCPName: map[string]any{
-					"type": "remote",
-					"url":  "http://" + proxyAddr + domain.MemberMCPPath,
-					"headers": map[string]string{
-						"Authorization": "Bearer {env:AW_OPENCODE_MCP_TOKEN}",
-					},
-				},
+		server := map[string]any{
+			"type": "remote",
+			"url":  "http://" + proxyAddr + domain.MemberMCPPath,
+			"headers": map[string]string{
+				"Authorization": "Bearer {env:AW_OPENCODE_MCP_TOKEN}",
 			},
 		}
+		if headless && req.OpenQuestion != nil {
+			server["protocol"] = "legacy"
+			server["codemode"] = false
+		}
+		doc["mcp"] = map[string]any{"servers": map[string]any{domain.MemberMCPName: server}}
 	}
 	if target := hostCfg.httpTarget(); target != nil && proxyAddr != "" {
 		doc[hostCfg.httpTopKey] = map[string]any{

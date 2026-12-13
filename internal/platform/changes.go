@@ -3,6 +3,8 @@ package platform
 import (
 	"context"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"time"
 
 	"agentworkspace/internal/domain"
@@ -30,20 +32,41 @@ func (job run) worktreeSourceGrant() domain.WorkspaceGrant {
 	return domain.WorkspaceGrant{}
 }
 
-func (job run) sourceChanges(ctx context.Context) map[string]bool {
-	g := job.worktreeSourceGrant()
-	root, err := checkedNodeRoot(job.node.ResolveRoot, g.ResolvedRoot, g.ResourceKey)
-	if err != nil {
-		return nil
-	}
+func (job run) sourceChanges(ctx context.Context) map[string]map[string]bool {
+	var existing map[string]map[string]bool
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	paths, err := workspacefs.WorktreeSourceChanges(ctx, root.LocalPath, job.attempt.Worktree.BaseCommit)
-	if err != nil {
-		slog.Warn("未能核对原目录已有变更", "attempt_id", job.attempt.ID)
-		return nil
+	for _, g := range job.grants {
+		if !usableGrant(g, job.member.ID, true) {
+			continue
+		}
+		root, err := checkedNodeRoot(job.node.ResolveRoot, g.ResolvedRoot, g.ResourceKey)
+		if err != nil {
+			continue
+		}
+		var base string
+		if job.attempt.Worktree != nil && g.ResolvedRoot == job.project.RootPath {
+			base = job.attempt.Worktree.BaseCommit
+		} else {
+			if _, err := os.Lstat(filepath.Join(root.LocalPath, ".git")); err != nil {
+				continue
+			}
+			base, err = workspacefs.ResolveWorktreeBase(ctx, root.LocalPath)
+			if err != nil {
+				continue
+			}
+		}
+		paths, err := workspacefs.WorktreeSourceChanges(ctx, root.LocalPath, base)
+		if err != nil {
+			slog.Warn("未能核对原目录已有变更", "attempt_id", job.attempt.ID)
+			continue
+		}
+		if existing == nil {
+			existing = make(map[string]map[string]bool)
+		}
+		existing[g.ResourceKey] = paths
 	}
-	return paths
+	return existing
 }
 
 func (s *Service) captureWorktreeChanges(ctx context.Context, job run, seal domain.WorktreeSeal, volume volumeCompletion) (domain.WorktreeSeal, domain.RunChanges) {
@@ -72,7 +95,7 @@ func (s *Service) captureWorktreeChanges(ctx context.Context, job run, seal doma
 		if !preview.Changed {
 			return nil
 		}
-		files, partial, err := diff.Changes(job.preexisting)
+		files, partial, err := diff.Changes(job.preexisting[source.ResourceKey])
 		if err != nil {
 			return err
 		}

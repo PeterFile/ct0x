@@ -42,6 +42,7 @@ func TestInboxBrowser(t *testing.T) {
 		}
 	}
 	var continuations atomic.Int32
+	continueAnswer := make(chan struct{})
 	f.p.run = func(ctx context.Context, request domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 		at := time.Now().UTC()
 		result := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at}
@@ -72,6 +73,11 @@ func TestInboxBrowser(t *testing.T) {
 				t.Errorf("决定未回到原频道")
 			}
 			continuations.Add(1)
+			select {
+			case <-continueAnswer:
+			case <-ctx.Done():
+				return result, ctx.Err()
+			}
 			result.Text = "已按决定继续核对"
 		default:
 			t.Errorf("出现意外续办")
@@ -110,6 +116,10 @@ func TestInboxBrowser(t *testing.T) {
 	t.Cleanup(disconnect)
 	mux := http.NewServeMux()
 	mux.Handle("/", original)
+	mux.HandleFunc("POST /__fixture/continue", func(w http.ResponseWriter, r *http.Request) {
+		close(continueAnswer)
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("GET /api/v1/events", func(w http.ResponseWriter, r *http.Request) {
 		if streams.Err() == nil {
 			ctx, cancel := context.WithCancel(r.Context())
@@ -149,7 +159,8 @@ func TestInboxBrowser(t *testing.T) {
 	}
 	pending := libraryResponse[domain.Page[domain.Decision]](t, get("/api/v1/me/pending-decisions"), http.StatusOK)
 	receipts := libraryResponse[domain.Page[domain.Decision]](t, get("/api/v1/me/pending-decisions?status=answered"), http.StatusOK)
-	if len(pending.Items) != 11 || len(receipts.Items) != 1 || receipts.Items[0].Scope != scopes[0] || receipts.Items[0].AnswerText != "只看工作日" || continuations.Load() != 1 {
+	if len(pending.Items) != 11 || len(receipts.Items) != 1 || receipts.Items[0].Scope != scopes[0] || receipts.Items[0].AnswerText != "只看工作日" ||
+		receipts.Items[0].AnswerProgress != domain.AnswerResumed || continuations.Load() != 1 {
 		t.Fatalf("待决 %d，回执 %d，续办 %d", len(pending.Items), len(receipts.Items), continuations.Load())
 	}
 	history := libraryResponse[domain.Page[domain.Message]](t, get(channelAPI(scopes[0])+"/history"), http.StatusOK)
