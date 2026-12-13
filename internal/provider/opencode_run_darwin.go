@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"agentworkspace/internal/domain"
@@ -287,21 +288,27 @@ func (p *Provider) runOpenCodePlatform(ctx context.Context, selection domain.Pro
 		}
 		return r, err
 	}
-	serveStopped := false
-	stopServe := func() bool {
-		if serveStopped {
-			return true
+	stopServe := sync.OnceValue(func() bool {
+		if probe != nil {
+			_ = syscall.Kill(-serveWire.identity.PGID, syscall.SIGKILL)
+		} else {
+			_ = stopOpenCodeProcessGroup(serveWire)
 		}
-		_ = stopOpenCodeProcessGroup(serveWire)
 		_, absent, _ := serveWire.finish(nil)
-		serveStopped = absent
-		return absent
-	}
-	defer func() {
-		if !serveStopped {
-			_ = stopServe()
+		if probe != nil && !absent {
+			deadline := time.Now().Add(time.Second)
+			for !absent && time.Now().Before(deadline) {
+				time.Sleep(10 * time.Millisecond)
+				state, err := p.Inspect(context.Background(), serveWire.identity)
+				if err != nil {
+					break
+				}
+				absent = state == domain.ProcessAbsent
+			}
 		}
-	}()
+		return absent
+	})
+	defer stopServe()
 
 	readyStop := make(chan struct{})
 	readyDone := make(chan struct{})
@@ -349,7 +356,9 @@ waitServe:
 			if absent {
 				forgetRun()
 				if errorsIsCanceled(ctx.Err()) {
-					r.State, r.Reason = domain.RunUnknown, "OpenCode 服务启动超时或被取消"
+					if probe == nil {
+						r.State, r.Reason = domain.RunUnknown, "OpenCode 服务启动超时或被取消"
+					}
 					return r, ctx.Err()
 				}
 				return r, domain.Problem{Code: domain.Unavailable, Message: "OpenCode 服务未能成功监听端口"}

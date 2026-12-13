@@ -373,12 +373,29 @@ func (p *Provider) probeOpenCode(ctx context.Context, path string, binding *exec
 	req := domain.RunRequest{CWD: work, ClaimToken: "opencode-installation-probe"}
 	selection := binding.selection
 	selection.Version = s.Version
-	receipt, _ := p.runOpenCodePlatform(ctx, selection, binding, hostCfg, req, nil, probe)
+	receipt, err := p.runOpenCodePlatform(ctx, selection, binding, hostCfg, req, nil, probe)
 	if receipt.State == domain.RunUnknown {
 		s.Evidence = receipt.Reason
 		return
 	}
 	_ = os.RemoveAll(root)
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		s.Evidence = "OpenCode 本地探测超时"
+		return
+	case receipt.State == domain.RunAborted || errors.Is(ctx.Err(), context.Canceled):
+		s.Evidence = "OpenCode 本地探测已取消"
+		return
+	case err != nil:
+		s.Evidence = "OpenCode 本地探测失败"
+		var problem domain.Problem
+		if receipt.Reason != "" {
+			s.Evidence = receipt.Reason
+		} else if errors.As(err, &problem) {
+			s.Evidence += "，" + strings.TrimPrefix(problem.Message, "OpenCode ")
+		}
+		return
+	}
 	s.MCPToolRoute = probe.mcp
 	if probe.account != "" {
 		s.Account = probe.account
