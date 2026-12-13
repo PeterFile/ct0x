@@ -303,11 +303,11 @@ describe("运维面板出站请求", () => {
       tier: "read_only_collab", enabled: true, allow_preparation: true, allow_auto_text: false,
       allow_workspace_changes: false, allow_zero_member_preset: true, allow_zero_member_create: false,
       max_admissions: 2, max_invite_hops: 1, max_members: 10, discussion_budget: 20,
-      allowed_worker_ids: [member.id], auto_verifier_member_id: member.id,
+      allowed_worker_ids: [member.id],
       investigation: { keywords: ["只有表头", "导出异常"], member_id: member.id, read_grant_ids: ["grant-a", "grant-b"] },
     };
     const request = stub({
-      ["GET " + endpoint]: { ...draft, id: "channel-policy", revision: 4 },
+      ["GET " + endpoint]: { ...draft, id: "channel-policy", revision: 4, auto_verifier_member_id: member.id },
       "GET /api/v1/me/pending-decisions?project_id=project%2FA&channel_id=channel": empty,
       ["PUT " + endpoint]: { ...draft, revision: 5 },
     });
@@ -721,12 +721,13 @@ describe("运维面板出站请求", () => {
     const session = { id: "session", member_id: member.id, provider_id: "codex", compaction_state: "idle" };
     const request = stub({
       ["GET " + path]: { ...empty, items: [session] },
+      ["GET " + path + "/session/context?limit=10"]: { ...empty, session_id: "session" },
       ["POST " + path + "/session/compact"]: { ...session, compaction_state: "requested" },
     });
     const props = { section: "sessions" as const, scope, members: [member], request: request as ApiRequest };
     const { rerender } = render(<OperationsPanel {...props} revision={0} />);
     fireEvent.click(await screen.findByRole("button", { name: "请求压缩会话" }));
-    expect(await screen.findByText("会话压缩状态：已请求，等待回执。")).toBeVisible();
+    expect(await screen.findByText("压缩请求已送达。")).toBeVisible();
     expect(request).toHaveBeenCalledWith(path + "/session/compact", { method: "POST", body: null });
     rerender(<OperationsPanel {...props} revision={3} />);
     await waitFor(() => expect(request.mock.calls.filter(([endpoint]) => endpoint === path).length).toBeGreaterThanOrEqual(3));

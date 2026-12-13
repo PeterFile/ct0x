@@ -63,6 +63,9 @@ func (s *Service) CompactSession(ctx context.Context, scope domain.Scope, id dom
 			return current, domain.Conflict
 		}
 		if current.NativeSessionID == "" && current.DeliveredThroughSequence == 0 && current.CompactionSummaryJSON == "" {
+			if err := requestCompaction(tx, events, &current, domain.CompactionManual); err != nil {
+				return current, err
+			}
 			if err := replaceCompaction(tx, events, current, nil, "已建立独立会话并保留原记录"); err != nil {
 				return current, err
 			}
@@ -77,7 +80,7 @@ func (s *Service) CompactSession(ctx context.Context, scope domain.Scope, id dom
 			}
 			return current, err
 		}
-		if err := requestCompaction(tx, events, &current); err != nil {
+		if err := requestCompaction(tx, events, &current, domain.CompactionManual); err != nil {
 			return current, err
 		}
 		queued = &sessionCompaction{session: current, probeNative: true}
@@ -147,7 +150,11 @@ func checkCompactionSession(r domain.Reader, session domain.Session) (int, error
 	return len(active), nil
 }
 
-func requestCompaction(tx domain.Transaction, events *[]domain.Event, session *domain.Session) error {
+func requestCompaction(tx domain.Transaction, events *[]domain.Event, session *domain.Session, trigger domain.CompactionTrigger) error {
+	before, err := currentSessionWindow(tx, *session)
+	if err != nil {
+		return err
+	}
 	at := now()
 	session.CompactionRequestedAt, session.UpdatedAt, session.CompactionState = &at, at, domain.CompactionRequested
 	session.CompactionCompletedAt, session.CompactionError = nil, ""
@@ -157,7 +164,7 @@ func requestCompaction(tx domain.Transaction, events *[]domain.Event, session *d
 	emit(events, domain.EventSession, session.Scope, session.ID)
 	return tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: session.Scope, ActorID: domain.Platform,
 		Type: "session_compaction_requested", EntityType: "session", EntityID: session.ID,
-		Payload: auditPayload(compactionAudit{RequestID: compactionRequestID(*session), State: domain.CompactionRequested}), CreatedAt: at})
+		Payload: auditPayload(compactionAudit{RequestID: compactionRequestID(*session), State: domain.CompactionRequested, Trigger: trigger, Before: before}), CreatedAt: at})
 }
 
 func replaceCompaction(tx domain.Transaction, events *[]domain.Event, current domain.Session, summary *contextpack.Summary, reason string) error {
@@ -229,6 +236,9 @@ func (s *Service) startCompaction(job sessionCompaction) {
 }
 
 type compactionAudit struct {
+	Trigger    domain.CompactionTrigger    `json:"trigger,omitempty"`
+	Before     *domain.SessionWindow       `json:"before,omitempty"`
+	FirstAfter *domain.SessionWindow       `json:"first_after,omitempty"`
 	RequestID  domain.ID                   `json:"request_id"`
 	State      domain.CompactionState      `json:"state"`
 	Mode       string                      `json:"mode,omitempty"`

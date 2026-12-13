@@ -267,12 +267,12 @@ func existingDarwinVerificationSource(r domain.Reader, scope domain.Scope, sub d
 }
 
 func (s *Service) saveExistingDarwinVerificationTree(ctx context.Context, scope domain.Scope, taskID domain.ID,
-	in domain.VerificationRequestInput, want sealedDarwinVerificationSource, automatic *domain.AutomaticVerification,
+	in domain.VerificationRequestInput, want sealedDarwinVerificationSource,
 ) (*domain.NativeVerificationTree, error) {
 	release := s.guardFiles("turn:" + string(want.turn.ID))
 	defer release()
 	load := func(r domain.Reader) (verificationAdmission, error) {
-		return loadVerificationRequest(r, scope, taskID, in, automatic)
+		return loadVerificationRequest(r, scope, taskID, in)
 	}
 	current, err := view(ctx, s, load)
 	if err != nil {
