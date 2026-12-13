@@ -73,10 +73,13 @@ it("方向键切换提及对象，输入法确认和选择成员不触发发送�
   fireEvent.keyDown(input, { key: "Enter" });
   expect(send).toHaveBeenCalledTimes(2);
   expect(send.mock.calls[1][0]).toBe("/api/v1/projects/p1/channels/c1/policy");
+  expect(send.mock.calls[1][1].referrerPolicy).toBeUndefined();
   await readyToSend();
   fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
   await within(screen.getByRole("region", { name: "消息时间线" })).findByText("@李彤");
   expect(send).toHaveBeenCalledTimes(3);
+  expect(send.mock.calls[2][1]).toMatchObject({ mode: "same-origin", redirect: "error", referrerPolicy: "strict-origin" });
+  expect(send.mock.calls[2][1].referrer).toBeUndefined();
   expect(JSON.parse(send.mock.calls[2][1].body)).toEqual({ content: "继续核查 @李彤", recipient_member_ids: ["b"] });
 });
 
