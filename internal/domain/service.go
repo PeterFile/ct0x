@@ -238,6 +238,7 @@ type Service interface {
 	AgentRuns(context.Context, Scope, ID, PageQuery) (Page[AgentRun], error)
 	AgentRun(context.Context, ID) (AgentRun, error)
 	AgentRunActivity(context.Context, ID, PageQuery) (RunActivity, error)
+	AgentRunTrace(context.Context, ID) (RunTrace, error)
 	AuthenticateMember(context.Context, string) (ExecutionIdentity, error)
 	CallMemberTool(context.Context, ExecutionIdentity, MemberCall) (any, error)
 	AuthenticateVerifier(context.Context, string) (ExecutionIdentity, error)

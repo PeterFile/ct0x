@@ -62,6 +62,9 @@ func restRoutes(s domain.Service) []Route {
 		read("/api/v1/me/agent-runs/{run}", "", func(q request) (domain.AgentRun, error) {
 			return s.AgentRun(q.ctx, q.id("run"))
 		}),
+		read("/api/v1/me/agent-runs/{run}/trace", "", func(q request) (domain.RunTrace, error) {
+			return s.AgentRunTrace(q.ctx, q.id("run"))
+		}),
 		read("/api/v1/me/agent-runs/{run}/activity", pageFields, func(q request) (domain.RunActivity, error) {
 			return s.AgentRunActivity(q.ctx, q.id("run"), q.page)
 		}),

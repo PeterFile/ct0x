@@ -15,6 +15,8 @@ const (
 	WakeupSuppressed WakeupState = "suppressed"
 )
 
+const DelegationBatchIDPrefix = "delegation-batch-"
+
 type Wakeup struct {
 	ID ID
 	Scope
@@ -250,6 +252,7 @@ type Reader interface {
 	AgentRuns(Scope, ID, PageQuery) (Page[AgentRun], error)
 	AgentRun(ID) (AgentRun, error)
 	AgentRunActivity(ID, PageQuery) (RunActivity, error)
+	AgentRunTrace(ID) (RunTrace, error)
 	RunPublishedMessage(Turn, ID) (bool, error)
 	ArtifactReadCompleted(ExecutionIdentity, ArtifactRef, string, int64) (bool, error)
 	SubmissionArtifactReadSequence(Turn, ID) (int64, error)
