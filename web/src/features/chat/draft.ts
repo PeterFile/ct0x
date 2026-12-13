@@ -1,10 +1,12 @@
 import { readLocal, writeLocal } from "../../api/client";
 import type { Message, MessageInput, Task } from "../../api/types";
 
-export type Quote = Pick<Message, "id" | "content" | "sender_id" | "source_kind">;
+export type Quote = Pick<Message, "id" | "content" | "sender_id" | "source_kind" | "quoted_source_kind"> & {
+  answer?: { id: string; version: number; automatic: boolean };
+};
 export type TaskReference = Pick<Task, "id" | "title">;
 type DraftAttachment = string | { id: string; markdown: string };
-export type Draft = { content: string; quote?: Quote; recipients: string[]; task?: TaskReference; attachments?: DraftAttachment[] };
+export type Draft = { content: string; quote?: Quote; ordinary?: boolean; recipients: string[]; task?: TaskReference; attachments?: DraftAttachment[] };
 export const emptyDraft: Draft = { content: "", recipients: [] };
 export const draftChanged = "aw:draft-changed";
 export const draftPresenceChanged = "aw:draft-presence-changed";
@@ -34,7 +36,8 @@ export function appendDraftAttachment(path: string, attachment: DraftAttachment)
   const key = draftStorageKey(path);
   const draft = readLocal(key, emptyDraft);
   if (draft.attachments?.some(item => attachmentText(item) === attachmentText(attachment))) return;
-  writeLocal(key, { ...draft, attachments: [...(draft.attachments ?? []), attachment] });
+  const quote = draft.quote?.answer?.automatic ? undefined : draft.quote;
+  writeLocal(key, { ...draft, quote, attachments: [...(draft.attachments ?? []), attachment] });
   window.dispatchEvent(new Event(draftChanged));
 }
 

@@ -136,6 +136,10 @@ func TestUnknownCompactionCanResumeOriginalChannel(t *testing.T) {
 			if current().CompactionState != domain.CompactionRequested || current().CompactedThroughMessageID != anchor.CompactedThroughMessageID {
 				t.Fatalf("unconfirmed compaction changed the prior anchor: %+v", current())
 			}
+			detail, err := f.s.SessionContext(f.ctx, scope, session.ID, domain.PageQuery{})
+			if err != nil || len(detail.Items) != 2 || !detail.Items[0].Unknown || detail.Items[0].FinishedAt != nil || detail.Items[1].State != domain.CompactionCompleted {
+				t.Fatalf("缺少待核对的压缩和上一条完成记录 %+v %v", detail, err)
+			}
 			for _, requestKey := range []string{"recover", "recover", "recover-again"} {
 				response := productPost(t, f.s, path, requestKey)
 				if response.Code != http.StatusOK {
@@ -147,6 +151,11 @@ func TestUnknownCompactionCanResumeOriginalChannel(t *testing.T) {
 					old.CompactedThroughSequence != anchor.CompactedThroughSequence || old.NativeSessionID != anchor.NativeSessionID {
 					t.Fatalf("original session %+v %v", old, err)
 				}
+			}
+			recovered, err := f.s.SessionContext(f.ctx, scope, session.ID, domain.PageQuery{})
+			if err != nil || len(recovered.Items) != 2 || recovered.Items[0].RequestID != detail.Items[0].RequestID ||
+				recovered.Items[0].Unknown || recovered.Items[0].State != domain.CompactionReplaced || recovered.Items[0].FinishedAt == nil {
+				t.Fatalf("建立替代会话应更新原请求的记录 %+v %v", recovered, err)
 			}
 			sessions, err := f.s.Sessions(f.ctx, scope, domain.PageQuery{})
 			if err != nil || len(sessions.Items) != 2 {
