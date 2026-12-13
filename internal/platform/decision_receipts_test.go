@@ -59,6 +59,11 @@ func TestConsoleDecisionReceiptShowsPersistedReviewOutcome(t *testing.T) {
 			}
 			answer := libraryResponse[receipt](t, libraryRequest(t, api, http.MethodPost, answerPath, "review", "", input), http.StatusOK)
 			check(answer)
+			replay := libraryResponse[receipt](t, libraryRequest(t, api, http.MethodPost, answerPath, "review", "", input), http.StatusOK)
+			check(replay)
+			if answer.AnswerID == "" || replay.AnswerID != answer.AnswerID || replay.AnswerMessageID != answer.AnswerMessageID {
+				t.Fatal("重复作答未复用原回执")
+			}
 			api = reopenDecisionREST(t, f)
 			receipts := libraryResponse[domain.Page[receipt]](t, libraryRequest(t, api, http.MethodGet, scoped+"&status=answered", "", "", nil), http.StatusOK)
 			i := slices.IndexFunc(receipts.Items, func(r receipt) bool { return r.ID == d.ID })
@@ -66,7 +71,15 @@ func TestConsoleDecisionReceiptShowsPersistedReviewOutcome(t *testing.T) {
 				t.Fatalf("answer lost after restart: %+v", receipts.Items)
 			}
 			check(receipts.Items[i])
-			reviewPath := "/api/v1/projects/" + string(scope.ProjectID) + "/channels/" + string(scope.ChannelID) + "/tasks/" + string(task.ID) + "/reviews"
+			if receipts.Items[i].AnswerProgress != domain.AnswerSaved {
+				t.Fatalf("单独记录意见不表示已续办，得到 %s", receipts.Items[i].AnswerProgress)
+			}
+			tasksPath := channelAPI(scope) + "/tasks"
+			tasks := libraryResponse[domain.Page[domain.Task]](t, libraryRequest(t, api, http.MethodGet, tasksPath, "", "", nil), http.StatusOK)
+			if len(tasks.Items) != 1 || tasks.Items[0].ID != task.ID {
+				t.Fatalf("重复作答后任务发生变化，得到 %+v", tasks.Items)
+			}
+			reviewPath := tasksPath + "/" + string(task.ID) + "/reviews"
 			reviews := libraryResponse[domain.Page[domain.Review]](t, libraryRequest(t, api, http.MethodGet, reviewPath, "", "", nil), http.StatusOK)
 			if len(reviews.Items) != 1 || reviews.Items[0].ReviewInput != *input.Review {
 				t.Fatalf("expected one review, got %+v", reviews.Items)

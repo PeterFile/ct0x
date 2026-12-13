@@ -516,6 +516,7 @@ export interface Decision extends Scope {
   question: DecisionQuestion;
   unavailable_option_indices?: number[];
   answer_id?: ID;
+  answer_progress?: "saved" | "received" | "resumed";
   answer_text?: string;
   answer_option_index?: number;
   answer_review?: Omit<ReviewInput, "submission_id">;
@@ -659,6 +660,35 @@ export interface WorktreeDiffFile {
   type: "add" | "delete" | "modify" | "rename" | "copy";
   path: string;
   old_path?: string;
+}
+
+export interface FileChange extends WorktreeDiffFile {
+  additions: number;
+  deletions: number;
+  binary?: boolean;
+  preexisting?: boolean;
+  partial?: boolean;
+}
+
+export interface RunChanges extends Scope {
+  run_id: ID;
+  run_state: RunState;
+  attempt_id: ID;
+  task_id: ID;
+  member_id: ID;
+  member_name: string;
+  trigger_message_id: ID;
+  reply_message_id?: ID;
+  created_at: Timestamp;
+  source: "worktree" | "workspace" | "native";
+  attribution?: "observed";
+  base_commit?: string;
+  revision?: string;
+  worktree_state?: "active" | "released";
+  application?: "confirmed" | "applied" | "unapplied";
+  branch?: string;
+  files: FileChange[];
+  partial?: boolean;
 }
 
 export interface WorktreeDiffPage {
@@ -1009,19 +1039,15 @@ export interface ExperienceInput {
   conditions?: string;
   original_message_id: ID;
   confirmation_message_id?: ID;
-  review_id?: ID;
-  submission_id?: ID;
   task_id?: ID;
-  artifact?: ArtifactRef;
+  report_id?: ID;
 }
 
 export interface RetireExperienceInput {
   retirement_message_id: ID;
   replacement_version?: string;
-  review_id?: ID;
-  submission_id?: ID;
   task_id?: ID;
-  artifact?: ArtifactRef;
+  report_id?: ID;
 }
 
 export interface ShareExperienceInput {
@@ -1107,6 +1133,8 @@ export type REST = {
   & Record<`PATCH ${ProjectPath}`, Command<ScopeUpdate, Project>>
   & Record<`PATCH ${ChannelPath}`, Command<ScopeUpdate, Channel>>
   & Record<`DELETE ${ProjectPath}` | `DELETE ${ChannelPath}`, Command<ScopeDeleteInput, ScopeDeleteReceipt>>
+  & Record<`GET ${ProjectPath}/changes`, Query<PageQuery & { channel_id?: ID; task_id?: ID; run_id?: ID; message_ids?: string }, Page<RunChanges>>>
+  & Record<`GET ${ProjectPath}/changes/{run}/file`, Query<{ key: string }, WorktreeDiffPage>>
   & Record<`GET ${ProjectPath}/channels`, Paged<Channel>>
   & Record<`POST ${ProjectPath}/channels`, Command<ChannelInput, Channel>>
   & Record<`GET ${ChannelPath}` | `GET ${ProjectPath}/channels/by-name/{name}`, Response<Channel>>
@@ -1140,6 +1168,7 @@ export type REST = {
   & Record<`GET ${TaskPath}/delegations`, Paged<WorkDelegation>>
   & Record<`POST ${TaskPath}/delegations`, Command<DelegationInput, WorkDelegation>>
   & Record<`GET ${TaskPath}/reports`, Paged<WorkReport>>
+  & Record<`GET ${TaskPath}/reports/{report}`, Response<WorkReport>>
   & Record<`POST ${TaskPath}/handbacks`, Command<HandbackInput, WorkReport>>
   & Record<`GET ${TaskPath}/submissions`, Paged<Submission>>
   & Record<`POST ${TaskPath}/submissions`, Command<SubmissionInput, Submission>>

@@ -60,8 +60,14 @@ func (b *patchBudget) textPatch(file *domain.FileChange, before, after []byte, o
 		return
 	}
 	a, z := quotedPatchName("a/"+file.Path), quotedPatchName("b/"+file.Path)
+	if file.Type == "rename" {
+		a = quotedPatchName("a/" + file.OldPath)
+	}
 	var buf strings.Builder
 	fmt.Fprintf(&buf, "diff --git %s %s\n", a, z)
+	if file.Type == "rename" {
+		fmt.Fprintf(&buf, "rename from %s\nrename to %s\n", quotedPatchName(file.OldPath), quotedPatchName(file.Path))
+	}
 	switch {
 	case oldMode == "":
 		fmt.Fprintf(&buf, "new file mode %s\n", newMode)
