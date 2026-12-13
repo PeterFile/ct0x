@@ -199,6 +199,7 @@ type Reader interface {
 	Profile(ID) (AgentProfile, error)
 	Members(Scope, PageQuery) (Page[Member], error)
 	MemberDirectory(Scope, PageQuery) (Page[Member], error)
+	MemberWork(Scope, ID, PageQuery) (Page[MemberWorkItem], error)
 	RetiringMemberCount(Scope) (int, error)
 	PendingMemberDelegations(Scope, ID) ([]Wakeup, error)
 	SettledTeamMembers(Scope, ID) ([]Member, error)
@@ -214,6 +215,8 @@ type Reader interface {
 	ActiveSubmissionArtifactGrants(Scope, ID, []ArtifactRef) ([]ArtifactReadReference, error)
 	ContextFacts(Scope, ID) ([]ContextFact, error)
 	DirectoryConstraintSources(Scope, ID) ([]ContextFact, error)
+	Attachment(Scope, ID) (Attachment, error)
+	AttachmentDelivered(Scope, ID, ID) (bool, error)
 	Message(Scope, ID) (Message, error)
 	LatestMessageDispatch(Scope, ID) (DispatchIntent, error)
 	PendingChannelRoutes(int) ([]DispatchIntent, error)
@@ -287,6 +290,7 @@ type Reader interface {
 	WorktreeVolumeSubmission(Scope, ID) (WorktreeVolumeSubmission, error)
 	NativeWorkerRecord(Scope, ID) (NativeWorkerRecord, error)
 	TurnAttempt(ID) (Attempt, error)
+	TaskWorkPending(Attempt) (bool, error)
 	WorkInputs(Scope, ID, PageQuery) (Page[TaskWorkInput], error)
 	Submissions(Scope, ID, PageQuery) (Page[Submission], error)
 	Submission(Scope, ID) (Submission, error)
@@ -349,6 +353,8 @@ type Transaction interface {
 	RevokeArtifactGrant(Scope, ID, time.Time) error
 	TaskFactHead(Scope, ID) (TaskFactHead, error)
 	InsertContextFact(ContextFact) error
+	InsertAttachment(Attachment) error
+	BindAttachment(Scope, ID, ID) error
 	InsertMessage(Message) (Message, error)
 	InsertDelivery(Delivery) error
 	AcceptDelivery(ID, time.Time) error

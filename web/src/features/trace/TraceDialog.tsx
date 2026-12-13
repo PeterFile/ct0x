@@ -1,7 +1,9 @@
-import { type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Avatar } from "../../Avatar";
 import { Icon, type IconName } from "../../Icon";
 import type { AgentRun } from "../../api/types";
+import { RunMessageLinks } from "../operations/RunMessageLinks";
+import type { PanelContext } from "../operations/shared";
 import { callCost, publicModel, tokenCount, totalTokens, type MeasuredRun } from "./models";
 import { duration, runTrace, type TraceStep } from "./trace";
 import "./trace.css";
@@ -78,8 +80,8 @@ function Playback({ span, timeline }: { span: number; timeline: RefObject<HTMLOL
   </footer>;
 }
 
-export function TraceDialog({ run, measurement, memberLabel, messageLinks, onClose }: {
-  run: AgentRun; measurement?: MeasuredRun; memberLabel?: string; messageLinks?: ReactNode; onClose: () => void;
+export function TraceDialog({ run, measurement, memberLabel, context, onClose }: {
+  run: AgentRun; measurement?: MeasuredRun; memberLabel?: string; context?: PanelContext; onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -142,7 +144,8 @@ export function TraceDialog({ run, measurement, memberLabel, messageLinks, onClo
         {!!measurement?.stats.usage.unknown_cache_writes && <p className="trace-note">未拆分的缓存写入已计入输入。</p>}
         {measurement?.usage_calls_cropped && <p className="trace-warning">逐次明细已截断，统计包含本轮全部已记录用量。</p>}
         {trace.partial && <p className="trace-warning">记录不完整，统计仅含已记录的内容。</p>}
-        {messageLinks}
+        {context && measurement &&
+          <RunMessageLinks key={context.revision} run={run} context={context} measurement={measurement} />}
         <div className="trace-toolbar">
           <strong><Avatar id={run.member_id} size={24} />{memberLabel || run.member_name || "成员不可见"}</strong>
           <button type="button" disabled={!longest} onClick={() => locate(longest)}>最慢步骤</button>

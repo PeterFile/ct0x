@@ -75,14 +75,14 @@ func chatTaskPromptText(r domain.Reader, scope domain.Scope, request domain.Mess
 		if sources.AcceptanceMessageID == "" {
 			return out, nil
 		}
-		acceptance, revision, err := currentRouteCriterion(r, request, routeproposal.AcceptanceCriterion{
+		original, revision, err := currentRouteRequirement(r, request, routeproposal.SupplementalRequirement{
 			MessageID: sources.AcceptanceMessageID, Quote: sources.AcceptanceQuote,
 		})
 		if errors.Is(err, domain.PreconditionFailed) || (err == nil && revision != sources.AcceptanceRevision) {
 			return out, nil
 		}
 		if err == nil {
-			out.Acceptance, out.AcceptanceSourceID, out.acceptanceSequence = sources.AcceptanceQuote, acceptance.ID, acceptance.Sequence
+			out.Acceptance, out.AcceptanceSourceID, out.acceptanceSequence = sources.AcceptanceQuote, original.ID, original.Sequence
 		}
 		return out, err
 	}

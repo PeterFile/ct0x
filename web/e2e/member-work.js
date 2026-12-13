@@ -1,0 +1,54 @@
+async page => {
+  page.setDefaultTimeout(8000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const prompt = "请检查新版 CSV 的列名。";
+  const chat = page.getByRole("button", { name: "聊天", exact: true });
+  const input = page.getByRole("textbox", { name: "消息", exact: true });
+  const dialog = page.getByRole("dialog", { name: "追踪" });
+  const menu = page.getByRole("menu", { name: /^导出开发/ });
+  const history = menu.getByRole("group", { name: "历史记录" });
+  const draft = await input.inputValue();
+  async function openHistory() {
+    await page.getByRole("button", { name: "成员", exact: true }).click();
+    const panel = page.getByRole("complementary", { name: "频道详情" });
+    const response = page.waitForResponse(r => /\/members\/[^/]+\/work$/.test(new URL(r.url()).pathname) && r.ok());
+    await panel.getByRole("button", { name: /^成员头像 导出开发/ }).click();
+    const records = await (await response).json();
+    const selected = records.items.find(item => item.kind === "turn" && item.title === prompt && item.state === "aborted");
+    if (!selected) throw new Error("成员历史缺少已停止的运行");
+    return selected.id;
+  }
+  const id = await openHistory();
+  const response = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/me/agent-runs/" + id) && r.ok());
+  await history.getByRole("menuitem", { name: /追踪.*已停止/ }).click();
+  const run = await (await response).json();
+  await dialog.getByRole("button", { name: /^读取样例/ }).waitFor();
+  await dialog.getByRole("button", { name: /运行测试/ }).waitFor();
+  await page.screenshot({ path: "mobile/member-trace.png" });
+  await dialog.getByRole("button", { name: "定位触发消息" }).press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  const located = page.getByRole("region", { name: "消息时间线" }).locator('[data-located="true"]');
+  await located.getByText(prompt, { exact: true }).waitFor();
+  if (await located.getAttribute("data-message") !== run.trigger?.id || await input.inputValue() !== draft) {
+    throw new Error("头像追踪没有定位本轮触发消息或未保留草稿");
+  }
+  await page.screenshot({ path: "mobile/member-origin.png" });
+  if (await openHistory() !== id) throw new Error("头像再次打开后轮次不一致");
+  await history.getByRole("menuitem", { name: "用量 · " + prompt }).click();
+  const usage = page.getByRole("heading", { name: "用量", exact: true });
+  await usage.waitFor();
+  if (!await usage.evaluate(node => document.activeElement === node) || await dialog.count()) {
+    throw new Error("未直接定位到所选轮次的用量");
+  }
+  const figures = await usage.evaluate(node => [...node.parentElement.querySelectorAll("dl")].map(list =>
+    Object.fromEntries([...list.querySelectorAll("dt")].map(dt => [dt.textContent, dt.nextElementSibling.textContent]))));
+  for (const [index, record] of [run.receipt.usage, run.receipt.first_call_usage].entries()) {
+    const item = figures[index];
+    if (item["输入 Token"] !== String(record.input_tokens) || item["输出 Token"] !== String(record.output_tokens) ||
+        item["缓存读取 Token"] !== String(record.cache_read_tokens)) throw new Error("成员用量与原始回执不一致");
+  }
+  await page.screenshot({ path: "mobile/member-usage.png" });
+  await chat.click();
+  if (await input.inputValue() !== draft) throw new Error("查看成员追踪后草稿丢失");
+  return { result: "member-work-e2e passed", figures };
+}

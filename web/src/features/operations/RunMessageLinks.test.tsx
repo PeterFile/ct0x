@@ -105,3 +105,25 @@ it.each([
   expect(screen.queryByRole("button", { name: /^定位/ })).toBeNull();
   expect(jump).not.toHaveBeenCalled();
 });
+
+it.each(["worker", "another"])("头像直达的轮次未在第一页时也按成员身份核对 %s", async member => {
+  const jump = vi.fn();
+  const request = vi.fn(async (path: string) => {
+    if (path.endsWith("/turn/trace")) return graph;
+    if (path.endsWith("/turn")) return detail;
+    return { items: [] };
+  });
+  render(<OperationsPanel section="runs" members={[]} request={request as ApiRequest} revision={1} onMessageJump={jump}
+    focusedRun={{ id: item.id, name: item.member_name, member, target: "timeline" }} />);
+  if (member !== item.member_id) {
+    expect(await screen.findByRole("alert")).toHaveTextContent("无法核对所选运行");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^定位/ })).toBeNull();
+    expect(jump).not.toHaveBeenCalled();
+    return;
+  }
+  const dialog = within(await screen.findByRole("dialog", { name: "追踪" }));
+  fireEvent.click(dialog.getByRole("button", { name: "定位成员回复" }));
+  expect(jump).toHaveBeenCalledWith({ ...scope, message_id: reply.id });
+  expect(request.mock.calls.filter(([path]) => path.endsWith("/trace"))).toHaveLength(1);
+});

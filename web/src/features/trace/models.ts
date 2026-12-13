@@ -1,28 +1,11 @@
 import type { AgentRun, Scope } from "../../api/types";
-
-interface Tokens {
-  input: number;
-  output: number;
-  cache_read: number;
-  cache_write: number;
-}
+import { totalTokens as tokenSum, type UsageCall, type UsageTokens, type UsageTotals } from "../../api/usage";
 
 const prices = { actual: "实报", estimated: "估算", subscription: "订阅等价" };
 type Basis = keyof typeof prices;
 
-export type UsageCall = Tokens & {
-  time: string;
-  model: string;
-  cache_write_unknown?: boolean;
-} & ({ cost_basis: "unknown"; cost_usd?: never } | { cost_basis: Basis; cost_usd: number });
-
 export interface TraceStats {
-  usage: Tokens & Record<`${Basis}_usd`, number> & Partial<Record<`${Basis}_costs`, number>> & {
-    calls: number;
-    aggregates: number;
-    unknown_costs: number;
-    unknown_cache_writes: number;
-  };
+  usage: UsageTotals;
   tool_calls: number;
   failed_tools: number;
   failed_runs: number;
@@ -64,8 +47,8 @@ export function tokenCount(value: number) {
   return Number.isSafeInteger(value) && value >= 0 ? value.toLocaleString("zh-CN") : "未知";
 }
 
-export function totalTokens(value: Tokens) {
-  return tokenCount(value.input + value.output + value.cache_read + value.cache_write);
+export function totalTokens(value: UsageTokens) {
+  return tokenCount(tokenSum(value));
 }
 
 function amount(basis: Basis, price: number) {
@@ -81,7 +64,7 @@ function recorded(value: number, incomplete: boolean) {
   return value > 0 ? "≥ " + tokenCount(value) : "未知";
 }
 
-export function modelMetrics({ stats, usage_calls: calls = [] }: MeasuredRun, elapsed: string) {
+export function modelMetrics({ stats }: MeasuredRun, elapsed: string) {
   const { usage } = stats;
   const known = usage.calls + usage.aggregates > 0;
   const incomplete = stats.incomplete_usage_runs > 0;
@@ -89,7 +72,7 @@ export function modelMetrics({ stats, usage_calls: calls = [] }: MeasuredRun, el
   if (known) {
     for (const basis of Object.keys(prices) as Basis[]) {
       const value = usage[`${basis}_usd`];
-      if (value > 0 || usage[`${basis}_costs`] || calls.some(c => c.cost_basis === basis && c.cost_usd === 0)) {
+      if (value > 0 || usage[`${basis}_costs`]) {
         costs.push(amount(basis, value));
       }
     }

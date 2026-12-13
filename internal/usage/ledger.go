@@ -110,7 +110,7 @@ func compareRows(a, b domain.UsageRow) int {
 func (l *Ledger) add(r domain.UsageRow) {
 	q := l.query
 	if r.Time.Before(q.From) || (!q.To.IsZero() && !r.Time.Before(q.To.AddDate(0, 0, 1))) ||
-		(q.Model != "" && r.Model != q.Model) {
+		((q.Model != "" || q.MissingModel) && r.Model != q.Model) {
 		return
 	}
 	l.count(r)

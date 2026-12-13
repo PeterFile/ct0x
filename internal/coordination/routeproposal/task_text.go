@@ -2,6 +2,7 @@ package routeproposal
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 
@@ -9,16 +10,16 @@ import (
 )
 
 const (
-	MaxCriterionBytes = 1024
-	currentMessageRef = "U0"
+	MaxRequirementBytes = 1024
+	currentMessageRef   = "U0"
 )
 
-type AcceptanceCriterion struct {
+type SupplementalRequirement struct {
 	MessageID domain.ID
 	Quote     string
 }
 
-func CanProposeCriterion(intent Intent) bool {
+func CanProposeRequirement(intent Intent) bool {
 	switch intent {
 	case Discuss, NewWork, ContinueTask:
 		return true
@@ -27,8 +28,8 @@ func CanProposeCriterion(intent Intent) bool {
 	}
 }
 
-func CriterionMatchesSource(quote, source string) bool {
-	return len(quote) <= MaxCriterionBytes && utf8.ValidString(quote) &&
+func RequirementMatchesSource(quote, source string) bool {
+	return len(quote) <= MaxRequirementBytes && utf8.ValidString(quote) &&
 		strings.TrimSpace(quote) != "" && strings.Contains(source, quote)
 }
 
@@ -44,12 +45,12 @@ func (r Request) decodeObjective(raw []byte, intent Intent) (domain.ID, error) {
 	return source.ID, nil
 }
 
-func (r Request) decodeCriterion(raw []byte, intent Intent) (*AcceptanceCriterion, error) {
+func (r Request) decodeRequirement(raw []byte, intent Intent) (*SupplementalRequirement, error) {
 	if jsonNull(raw) {
 		return nil, nil
 	}
-	if !CanProposeCriterion(intent) {
-		return nil, errors.New("此意图不能附带验收条件")
+	if !CanProposeRequirement(intent) {
+		return nil, errors.New("此意图不能附带补充要求")
 	}
 	fields, err := exactObject(raw, "source_ref", "quote")
 	if err != nil {
@@ -58,11 +59,11 @@ func (r Request) decodeCriterion(raw []byte, intent Intent) (*AcceptanceCriterio
 	ref, err := jsonText(fields["source_ref"], len(historyReference(len(r.sources))))
 	source, known := r.sources[ref]
 	if err != nil || !known {
-		return nil, errors.New("验收条件须引用本次可见的用户原话")
+		return nil, errors.New("补充要求须引用本次可见的用户原话")
 	}
-	quote, err := jsonText(fields["quote"], MaxCriterionBytes)
-	if err != nil || !CriterionMatchesSource(quote, source.Text) {
-		return nil, errors.New("验收条件须是有界的逐字原文引用")
+	quote, err := jsonText(fields["quote"], MaxRequirementBytes)
+	if err != nil || !RequirementMatchesSource(quote, source.Text) {
+		return nil, fmt.Errorf("补充要求须逐字引用用户原话，且不超过 %d 字节", MaxRequirementBytes)
 	}
-	return &AcceptanceCriterion{MessageID: source.ID, Quote: quote}, nil
+	return &SupplementalRequirement{MessageID: source.ID, Quote: quote}, nil
 }
