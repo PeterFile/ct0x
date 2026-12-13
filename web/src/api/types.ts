@@ -1103,6 +1103,7 @@ export type REST = {
   "POST /api/v1/projects": Command<ProjectInput, Project>;
   "GET /api/v1/me/pending-decisions": Query<PageQuery & Partial<Scope> & { status?: "open" | "answered" }, Page<Decision>>;
   "POST /api/v1/me/decisions/{decision}/answer": Command<AnswerInput, Decision>;
+  "GET /api/v1/me/usage": Query<import("./usage").UsageQuery, import("./usage").UsageReport>;
   "GET /api/v1/me/unknown-attempts": Query<PageQuery & Partial<Scope>, Page<UnknownAttempt>>;
   "GET /api/v1/me/agent-runs": Query<PageQuery & Partial<Scope> & { member_id?: ID }, Page<AgentRun>>;
   "GET /api/v1/me/agent-runs/{run}": Response<AgentRun>;

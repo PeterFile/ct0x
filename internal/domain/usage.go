@@ -31,6 +31,7 @@ type UsageQuery struct {
 	Scope
 	TaskID, MemberID, SessionID, RunID ID
 	Model                              string
+	MissingModel                       bool
 	From, To                           time.Time
 }
 
@@ -73,6 +74,9 @@ type UsageTotals struct {
 	Aggregates         int     `json:"aggregates"`
 	UnknownCosts       int     `json:"unknown_costs"`
 	UnknownCacheWrites int     `json:"unknown_cache_writes"`
+	ActualCosts        int     `json:"actual_costs"`
+	EstimatedCosts     int     `json:"estimated_costs"`
+	SubscriptionCosts  int     `json:"subscription_costs"`
 	ActualUSD          float64 `json:"actual_usd"`
 	EstimatedUSD       float64 `json:"estimated_usd"`
 	SubscriptionUSD    float64 `json:"subscription_usd"`
@@ -84,8 +88,12 @@ type UsageDay struct {
 }
 
 type UsageShare struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	ProjectID   ID     `json:"project_id,omitempty"`
+	ProjectName string `json:"project_name,omitempty"`
+	ChannelName string `json:"channel_name,omitempty"`
+	MemberName  string `json:"member_name,omitempty"`
 	UsageTotals
 }
 

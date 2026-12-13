@@ -84,7 +84,7 @@ func compareRows(a, b domain.UsageRow) int {
 func (l *Ledger) add(r domain.UsageRow) {
 	q := l.query
 	if r.Time.IsZero() || r.Time.Before(q.From) || (!q.To.IsZero() && !r.Time.Before(q.To.AddDate(0, 0, 1))) ||
-		(q.Model != "" && r.Model != q.Model) || !ValidTokens(r.UsageTokens) {
+		((q.Model != "" || q.MissingModel) && r.Model != q.Model) || !ValidTokens(r.UsageTokens) {
 		return
 	}
 	if r.CostUSD == nil || !validCost(*r.CostUSD) || (r.CostBasis != domain.UsageActual && r.CostBasis != domain.UsageEstimated && r.CostBasis != domain.UsageSubscription) {

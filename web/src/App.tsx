@@ -23,7 +23,7 @@ import { useTaskDrafts } from "./features/operations/task-draft";
 import { Journal } from "./features/workspace/Journal";
 import { ProjectTree } from "./features/workspace/ProjectTree";
 
-const globalOperations = { runs: "Agent 运行日志", skills: "技能库", providers: "运行器", reconcile: "执行对账" } as const;
+const globalOperations = { usage: "工作区用量", runs: "Agent 运行日志", skills: "技能库", providers: "运行器", reconcile: "执行对账" } as const;
 const channelOperations = { tasks: "任务", artifacts: "成果", policy: "策略", sessions: "会话", terminal: "终端", experiences: "项目经验", skills: "项目技能" } as const;
 const contextPanels = { invite: "成员", members: "成员", history: "搜索历史", decisions: "本频道待决" } as const;
 const channelPanels = { ...contextPanels, ...channelOperations };
@@ -60,6 +60,7 @@ const operationEvents: Record<OperationsSection, readonly EventType[]> = {
   policy: ["policy", "decision", "agent_profile", "grant"],
   tasks: ["task", "turn", "decision", "artifact", "member", "provider", "policy", "grant"],
   artifacts: ["artifact", "grant"], sessions: ["session", "turn"], experiences: ["experience", "message", "task", "artifact"],
+  usage: ["turn", "session", "project", "channel", "member", "task"],
   runs: ["turn", "delivery", "workspace_operation", "session", "task"], providers: ["provider"], terminal: ["terminal", "provider"],
   skills: ["skill"], reconcile: ["turn", "workspace_operation", "task"],
 };

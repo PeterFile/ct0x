@@ -1,0 +1,71 @@
+import type { ID, Page, PageQuery, Scope, Timestamp } from "./types";
+
+export type UsageDimension = "project" | "channel" | "task" | "member" | "model" | "session";
+
+export type UsageQuery = PageQuery & Partial<Scope> & {
+  task_id?: ID;
+  member_id?: ID;
+  session_id?: ID;
+  run_id?: ID;
+  model?: string;
+  from?: string;
+  to?: string;
+};
+
+export interface UsageTokens {
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+}
+
+export type UsageCall = UsageTokens & {
+  time: Timestamp;
+  cache_write_unknown?: boolean;
+  model: string;
+} & ({ cost_basis: "unknown"; cost_usd?: never } |
+  { cost_basis: "actual" | "estimated" | "subscription"; cost_usd: number });
+
+export type UsageRow = UsageCall & Required<Scope> & {
+  id: string;
+  kind: "call" | "turn" | "compaction";
+  project_name: string;
+  channel_name: string;
+  task_id?: ID;
+  task_title?: string;
+  member_id: ID;
+  member_name: string;
+  session_id: ID;
+  run_id?: ID;
+  message_id?: ID;
+  reply_message_id?: ID;
+  provider_id: string;
+};
+
+export interface UsageTotals extends UsageTokens {
+  calls: number;
+  aggregates: number;
+  unknown_costs: number;
+  unknown_cache_writes: number;
+  actual_costs: number;
+  estimated_costs: number;
+  subscription_costs: number;
+  actual_usd: number;
+  estimated_usd: number;
+  subscription_usd: number;
+}
+
+export interface UsageShare extends UsageTotals {
+  id: string;
+  name: string;
+  project_id?: ID;
+  project_name?: string;
+  channel_name?: string;
+  member_name?: string;
+}
+
+export interface UsageReport extends Page<UsageRow> {
+  totals: UsageTotals;
+  days: (UsageTotals & { date: string })[] | null;
+  rankings: Partial<Record<UsageDimension, UsageShare[]>>;
+}
