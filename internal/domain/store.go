@@ -376,10 +376,6 @@ type Transaction interface {
 	InsertMandate(Mandate) error
 	EndMandate(Scope, ID, MandateStatus, string, time.Time) error
 	SaveAssignment(Assignment) error
-	SaveDependency(Scope, Dependency) error
-	PinDependency(Scope, Dependency) error
-	RebindDependency(Scope, ID, Dependency) error
-	AffectedTaskPins(Scope, ID, int64) ([]AffectedTaskPin, error)
 	InsertLineage(TaskLineage) error
 	SaveAttempt(Attempt) error
 	InsertWorkInput(TaskWorkInput) error

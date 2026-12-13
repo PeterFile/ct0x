@@ -20,7 +20,7 @@ func TestMemberTimelineRecordsAuthorizedArtifactReads(t *testing.T) {
 	h := f.server.Handler
 	scope := member.identity.Scope
 	source := sliceChannel(t, f.fixture, true)
-	upstream := sliceTask(t, h, source, "跨项目成果来源", nil)
+	upstream := sliceTask(t, h, source, "跨项目成果来源")
 	const localBody = "当前任务的成果初版正文"
 	const sharedBody = "跨项目只授权的成果正文"
 	const newerBody = "未授权的跨项目新版正文"

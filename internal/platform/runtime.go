@@ -399,14 +399,6 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 					return suppress()
 				}
 			}
-			if !verifying {
-				if err := readyDependencies(tx, events, w.Scope, task, task.Assignment.MemberID); err != nil {
-					if errors.Is(err, domain.Forbidden) {
-						return domain.Conflict
-					}
-					return err
-				}
-			}
 			if !verifying && task.ActiveAttemptID != "" && task.ActiveAttemptID != w.AttemptID && task.Assignment.MemberID == member.ID {
 				attempt, err := tx.Attempt(w.ProjectID, task.ActiveAttemptID)
 				if err != nil {

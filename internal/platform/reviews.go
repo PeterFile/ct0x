@@ -70,9 +70,6 @@ func submit(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 		}
 		q.Before = inputs.NextCursor
 	}
-	if err := requireCurrentDependencies(tx, t); err != nil {
-		return out, err
-	}
 	out = domain.Submission{ID: newID(), SubmissionInput: in, TaskID: id, TaskRevision: t.Revision, SubmittedBy: actor, CreatedAt: now()}
 	var grantIDs []domain.ID
 	if actor != domain.LocalUser {
@@ -325,11 +322,6 @@ func review(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 	if in.Repair && in.Outcome != domain.ReviewRejected {
 		return out, domain.Invalid
 	}
-	if in.Outcome == domain.ReviewAccepted || in.Repair {
-		if err := requireCurrentDependencies(tx, t); err != nil {
-			return out, err
-		}
-	}
 	sub, err := tx.Submission(scope, in.SubmissionID)
 	if err != nil {
 		return out, err
@@ -379,7 +371,7 @@ func review(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 		req := t.TaskInput
 		req.Title = "修复：" + req.Title
 		req.Description = req.Description + "\n拒收原因：" + in.Reason
-		child, err := createTaskWithDependencies(tx, events, scope, req, domain.LocalUser)
+		child, err := createTask(tx, events, scope, req)
 		if err != nil {
 			return out, err
 		}

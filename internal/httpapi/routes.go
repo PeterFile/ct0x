@@ -305,9 +305,6 @@ func restRoutes(s domain.Service) []Route {
 		change(http.MethodPost, taskPath+"/cancel", "", http.StatusAccepted, func(q request, body cancelTaskInput, mutation domain.Mutation) (domain.Task, error) {
 			return s.CancelTask(q.ctx, q.scope, q.id("task"), body.Reason, mutation)
 		}),
-		change(http.MethodPost, taskPath+"/dependencies/{dep}/rebind", "", http.StatusOK, func(q request, body domain.DependencyPin, mutation domain.Mutation) (domain.Dependency, error) {
-			return s.RebindDependency(q.ctx, q.scope, q.id("task"), q.id("dep"), body, mutation)
-		}),
 		change(http.MethodPost, taskPath+"/attempts", "", http.StatusCreated, func(q request, body domain.AttemptInput, mutation domain.Mutation) (domain.Attempt, error) {
 			return s.StartAttempt(q.ctx, q.scope, q.id("task"), body, mutation)
 		}),

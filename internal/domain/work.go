@@ -19,40 +19,9 @@ const (
 	CodingTask  TaskKind = "coding"
 )
 
-type DependencyCondition string
-
-const (
-	DependencySubmitted DependencyCondition = "submitted"
-	DependencyVerified  DependencyCondition = "verified"
-	DependencyAccepted  DependencyCondition = "accepted"
-)
-
 type ArtifactRef struct {
 	ArtifactID ID `json:"artifact_id"`
 	VersionID  ID `json:"version_id"`
-}
-
-type DependencyPin struct {
-	ArtifactRef
-	SubmissionID ID    `json:"submission_id"`
-	TaskRevision int64 `json:"task_revision"`
-}
-
-type DependencyInput struct {
-	SourceChannel
-	DependencyTaskID ID                  `json:"dependency_task_id"`
-	ReadyWhen        DependencyCondition `json:"ready_when"`
-	Pin              *DependencyPin      `json:"pin,omitempty"`
-}
-
-type Dependency struct {
-	DependencyInput
-	CrossScopeAuthorizedBy ID         `json:"-"`
-	TaskID                 ID         `json:"task_id"`
-	ReboundFromVersionID   ID         `json:"rebound_from_version_id,omitempty"`
-	ReboundAt              *time.Time `json:"rebound_at,omitempty"`
-	SourceLossReceipt      ID         `json:"source_loss_receipt,omitempty"`
-	CreatedAt              time.Time  `json:"created_at"`
 }
 
 type TaskInput struct {
@@ -60,11 +29,10 @@ type TaskInput struct {
 	Description string `json:"description,omitempty"`
 	Acceptance  string `json:"acceptance"`
 
-	AssigneeMemberID     ID                `json:"assignee_member_id,omitempty"`
-	Kind                 TaskKind          `json:"kind,omitempty"`
-	VerificationRequired bool              `json:"verification_required,omitempty"`
-	WorkspaceWrite       bool              `json:"workspace_write,omitempty"`
-	Dependencies         []DependencyInput `json:"dependencies,omitempty"`
+	AssigneeMemberID     ID       `json:"assignee_member_id,omitempty"`
+	Kind                 TaskKind `json:"kind,omitempty"`
+	VerificationRequired bool     `json:"verification_required,omitempty"`
+	WorkspaceWrite       bool     `json:"workspace_write,omitempty"`
 }
 
 type Task struct {
@@ -180,25 +148,14 @@ type TaskWorkInput struct {
 }
 
 type ConstraintImpact struct {
-	ID                   ID        `json:"id"`
-	InputID              ID        `json:"input_id"`
-	TaskID               ID        `json:"task_id"`
-	TaskRevision         int64     `json:"task_revision"`
-	SourceTaskID         ID        `json:"source_task_id"`
-	Kind                 string    `json:"kind"`
-	RefID                ID        `json:"ref_id"`
-	NoticeMessageID      ID        `json:"notice_message_id,omitempty"`
-	AffectedSubmissionID ID        `json:"affected_submission_id,omitempty"`
-	CreatedAt            time.Time `json:"created_at"`
-}
-
-type AffectedTaskPin struct {
-	Scope
-	TaskID              ID
-	TaskRevision        int64
-	SourceTaskID        ID
-	RefID               ID
-	CurrentSubmissionID ID
+	ID              ID        `json:"id"`
+	InputID         ID        `json:"input_id"`
+	TaskID          ID        `json:"task_id"`
+	TaskRevision    int64     `json:"task_revision"`
+	Kind            string    `json:"kind"`
+	RefID           ID        `json:"ref_id"`
+	NoticeMessageID ID        `json:"notice_message_id,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
 }
 
 type TaskLineage struct {
@@ -221,7 +178,6 @@ type TaskDetails struct {
 	Task
 	Mandate    *Mandate           `json:"mandate,omitempty"`
 	Assignment *Assignment        `json:"assignment,omitempty"`
-	Pins       []Dependency       `json:"pins"`
 	Lineage    []TaskLineage      `json:"lineage"`
 	Impacts    []ConstraintImpact `json:"impacts"`
 }
@@ -429,7 +385,6 @@ type DecisionAction string
 const (
 	ContinueWork      DecisionAction = "continue_work"
 	AuthorizeWork     DecisionAction = "authorize_work"
-	RebindDependency  DecisionAction = "rebind_dependency"
 	ReviewSubmission  DecisionAction = "review_submission"
 	ConfirmExperience DecisionAction = "confirm_experience"
 	HandoverTask      DecisionAction = "handover_task"
@@ -444,18 +399,16 @@ type DecisionOption struct {
 }
 
 type DecisionQuestion struct {
-	Text             string                  `json:"text"`
-	Facts            string                  `json:"facts,omitempty"`
-	Options          []DecisionOption        `json:"options,omitempty"`
-	Recommended      *int                    `json:"recommended,omitempty"`
-	Action           DecisionAction          `json:"action,omitempty"`
-	PolicyRevision   int64                   `json:"policy_revision,omitempty"`
-	PolicyOperation  PolicyOperation         `json:"policy_operation,omitempty"`
-	RequestedTask    *TaskInput              `json:"requested_task,omitempty"`
-	SubmissionID     ID                      `json:"submission_id,omitempty"`
-	DependencyTaskID ID                      `json:"dependency_task_id,omitempty"`
-	Pin              *DependencyPin          `json:"pin,omitempty"`
-	Experience       *ExperienceConfirmation `json:"experience,omitempty"`
+	Text            string                  `json:"text"`
+	Facts           string                  `json:"facts,omitempty"`
+	Options         []DecisionOption        `json:"options,omitempty"`
+	Recommended     *int                    `json:"recommended,omitempty"`
+	Action          DecisionAction          `json:"action,omitempty"`
+	PolicyRevision  int64                   `json:"policy_revision,omitempty"`
+	PolicyOperation PolicyOperation         `json:"policy_operation,omitempty"`
+	RequestedTask   *TaskInput              `json:"requested_task,omitempty"`
+	SubmissionID    ID                      `json:"submission_id,omitempty"`
+	Experience      *ExperienceConfirmation `json:"experience,omitempty"`
 }
 
 type ExperienceConfirmation struct {

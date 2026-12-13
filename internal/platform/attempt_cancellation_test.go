@@ -73,7 +73,7 @@ func testCancelOfflineAttemptBeforeTurn(t *testing.T, enclosingTask bool) {
 		t.Fatal(err)
 	}
 	h := sliceRoutes(t, f)
-	task := sliceTask(t, h, f, "等待执行的任务", nil)
+	task := sliceTask(t, h, f, "等待执行的任务")
 	sliceAssign(t, f, task, member, false)
 	taskPath := channelAPI(scope) + "/tasks/" + string(task.ID)
 	startPath := taskPath + "/attempts"
@@ -173,7 +173,7 @@ func testCancelOfflineAttemptBeforeTurn(t *testing.T, enclosingTask bool) {
 	wantAttempts := 2
 	if enclosingTask {
 		sliceRequest(t, h, http.MethodPost, startPath, domain.AttemptInput{}, "fresh-start", http.StatusForbidden, nil)
-		replacementTask := sliceTask(t, h, f, "另一个可以执行的任务", nil)
+		replacementTask := sliceTask(t, h, f, "另一个可以执行的任务")
 		sliceAssign(t, f, replacementTask, member, false)
 		replacementPath = channelAPI(scope) + "/tasks/" + string(replacementTask.ID) + "/attempts"
 		wantAttempts = 1
@@ -375,7 +375,7 @@ func testCancelOfflineChatAttemptBeforeTurn(t *testing.T, recordedAbort bool) {
 func TestCompletePendingCancellationWithoutTurn(t *testing.T) {
 	f := newFixture(t)
 	h := sliceRoutes(t, f)
-	task := sliceTask(t, h, f, "已请求取消的任务", nil)
+	task := sliceTask(t, h, f, "已请求取消的任务")
 	sliceAssign(t, f, task, f.member(t, "执行者", domain.Permanent), false)
 	startPath := channelAPI(f.scope) + "/tasks/" + string(task.ID) + "/attempts"
 	var attempt domain.Attempt

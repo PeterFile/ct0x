@@ -24,6 +24,7 @@ async page => {
   await button("新建任务").click();
   await page.getByLabel("任务目标", { exact: true }).waitFor();
   if (await page.getByLabel("请求工作区写入").count()) throw new Error("任务仍有写入勾选");
+  if (await page.getByText("任务依赖", { exact: true }).count() || await page.getByLabel("上游任务").count()) throw new Error("新建任务仍要求选择上游");
   await page.screenshot({ path: "task.png" });
   await button("本频道待决").click();
   const input = page.getByRole("textbox", { name: "消息", exact: true });

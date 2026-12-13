@@ -450,7 +450,6 @@ CREATE TABLE mandates (
     description TEXT NOT NULL DEFAULT '',
     acceptance TEXT NOT NULL CHECK(trim(acceptance) <> ''),
     assignee_member_id TEXT,
-    dependency_ids_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(dependency_ids_json)),
     grant_ids_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(grant_ids_json) AND json_type(grant_ids_json) = 'array'),
     status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'revoked', 'superseded')),
     revoked_at TEXT,
@@ -606,27 +605,20 @@ CREATE TABLE task_constraint_impacts (
     input_id TEXT NOT NULL,
     project_id TEXT NOT NULL,
     channel_id TEXT NOT NULL,
-    source_task_id TEXT NOT NULL,
     task_id TEXT NOT NULL,
     task_revision INTEGER NOT NULL CHECK(task_revision > 0),
     kind TEXT NOT NULL CHECK(kind IN (
         'constraint_confirmed', 'work_input_returned', 'stale_delegation',
-        'stale_work_report', 'stale_submission', 'stale_pinned_dependency', 'cancel_requested'
+        'stale_work_report', 'stale_submission', 'cancel_requested'
     )),
     ref_id TEXT NOT NULL,
     notice_message_id TEXT UNIQUE,
-    pin_review_id TEXT,
-    affected_submission_id TEXT,
     created_at TEXT NOT NULL CHECK(created_at <> ''),
     UNIQUE(input_id, kind, task_id, ref_id),
     CHECK((kind = 'constraint_confirmed') = (notice_message_id IS NOT NULL)),
-    CHECK(kind = 'stale_pinned_dependency' OR (pin_review_id IS NULL AND affected_submission_id IS NULL)),
     FOREIGN KEY(input_id, project_id, channel_id) REFERENCES task_work_inputs(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(source_task_id, project_id, channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT,
     FOREIGN KEY(task_id, project_id, channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(notice_message_id, project_id, channel_id) REFERENCES messages(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(pin_review_id, project_id, channel_id) REFERENCES reviews(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(affected_submission_id, project_id, channel_id) REFERENCES submissions(id, project_id, channel_id) ON DELETE RESTRICT
+    FOREIGN KEY(notice_message_id, project_id, channel_id) REFERENCES messages(id, project_id, channel_id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE submissions (
@@ -1037,7 +1029,6 @@ WHEN OLD.status IN ('revoked', 'superseded')
   OR NEW.description <> OLD.description
   OR NEW.acceptance <> OLD.acceptance
   OR NEW.assignee_member_id IS NOT OLD.assignee_member_id
-  OR NEW.dependency_ids_json <> OLD.dependency_ids_json
   OR NEW.grant_ids_json <> OLD.grant_ids_json
   OR NEW.created_at <> OLD.created_at
 BEGIN SELECT RAISE(ABORT, 'mandates core terms are immutable and revoked/superseded mandates cannot mutate'); END;
@@ -1339,48 +1330,6 @@ CREATE TABLE audit_events (
     FOREIGN KEY(project_id, channel_id) REFERENCES audit_channels(project_id, channel_id) ON DELETE RESTRICT
 ) STRICT;
 
-CREATE TABLE task_dependencies (
-    task_id TEXT NOT NULL,
-    dependency_task_id TEXT NOT NULL CHECK(task_id <> dependency_task_id),
-    project_id TEXT NOT NULL,
-    channel_id TEXT NOT NULL,
-    source_project_id TEXT NOT NULL,
-    source_channel_id TEXT NOT NULL,
-    cross_scope_authorized_by TEXT,
-    ready_when TEXT NOT NULL DEFAULT 'accepted' CHECK(ready_when IN ('submitted', 'verified', 'accepted')),
-    pinned_dependency_revision INTEGER CHECK(pinned_dependency_revision IS NULL OR pinned_dependency_revision > 0),
-    pinned_submission_id TEXT,
-    pinned_artifact_id TEXT,
-    pinned_version_id TEXT,
-    rebound_from_version_id TEXT,
-    rebound_by TEXT,
-    rebound_at TEXT,
-    rebind_decision_id TEXT,
-    created_at TEXT NOT NULL CHECK(created_at <> ''),
-    source_loss_receipt TEXT REFERENCES audit_events(id) ON DELETE RESTRICT,
-    live_task_id TEXT GENERATED ALWAYS AS (CASE WHEN source_loss_receipt IS NULL THEN dependency_task_id END) VIRTUAL,
-    live_submission_id TEXT GENERATED ALWAYS AS (CASE WHEN source_loss_receipt IS NULL THEN pinned_submission_id END) VIRTUAL,
-    live_rebound_version_id TEXT GENERATED ALWAYS AS (CASE WHEN source_loss_receipt IS NULL THEN rebound_from_version_id END) VIRTUAL,
-    PRIMARY KEY(task_id, dependency_task_id),
-    CHECK((pinned_submission_id IS NULL) = (pinned_dependency_revision IS NULL)),
-    CHECK((pinned_artifact_id IS NULL) = (pinned_version_id IS NULL)),
-    CHECK(pinned_artifact_id IS NULL OR pinned_submission_id IS NOT NULL),
-    CHECK(CASE WHEN source_project_id = project_id AND source_channel_id = channel_id THEN cross_scope_authorized_by IS NULL
-        ELSE cross_scope_authorized_by IS 'user' AND pinned_version_id IS NOT NULL END),
-    CHECK((rebound_from_version_id IS NULL AND rebound_by IS NULL AND rebound_at IS NULL AND rebind_decision_id IS NULL)
-       OR (pinned_submission_id IS NOT NULL AND rebound_by IS 'user' AND rebound_at IS NOT NULL)),
-    FOREIGN KEY(task_id, project_id, channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(live_task_id, source_project_id, source_channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(live_submission_id, live_task_id, source_project_id, source_channel_id, pinned_dependency_revision)
-        REFERENCES submissions(id, task_id, project_id, channel_id, task_revision) ON DELETE RESTRICT,
-    FOREIGN KEY(live_submission_id, pinned_artifact_id, pinned_version_id)
-        REFERENCES submission_artifacts(submission_id, artifact_id, version_id) ON DELETE RESTRICT,
-    FOREIGN KEY(live_rebound_version_id, source_project_id, source_channel_id)
-        REFERENCES artifact_versions(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(rebind_decision_id, project_id, channel_id)
-        REFERENCES decisions(id, project_id, channel_id) ON DELETE RESTRICT
-) STRICT, WITHOUT ROWID;
-
 CREATE TABLE artifact_read_grants (
     id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
     project_id TEXT NOT NULL,
@@ -1419,24 +1368,6 @@ BEGIN SELECT RAISE(ABORT, 'audit_events is append-only and immutable'); END;
 
 CREATE TRIGGER audit_events_no_update BEFORE UPDATE ON audit_events
 BEGIN SELECT RAISE(ABORT, 'audit_events is append-only and immutable'); END;
-
-CREATE INDEX idx_task_dependencies_dep        ON task_dependencies(dependency_task_id, task_id);
-
-CREATE TRIGGER task_dependencies_rebind_requires_user BEFORE UPDATE ON task_dependencies
-WHEN NEW.task_id <> OLD.task_id OR NEW.project_id <> OLD.project_id OR NEW.channel_id <> OLD.channel_id
-  OR NEW.source_project_id <> OLD.source_project_id OR NEW.source_channel_id <> OLD.source_channel_id
-  OR NEW.cross_scope_authorized_by IS NOT OLD.cross_scope_authorized_by
-  OR NEW.ready_when <> OLD.ready_when OR NEW.created_at <> OLD.created_at
-  OR (OLD.pinned_submission_id IS NULL AND NEW.dependency_task_id <> OLD.dependency_task_id)
-  OR (OLD.pinned_submission_id IS NOT NULL AND (
-      NEW.pinned_dependency_revision IS NOT OLD.pinned_dependency_revision
-      OR NEW.pinned_submission_id IS NOT OLD.pinned_submission_id
-      OR NEW.pinned_artifact_id IS NOT OLD.pinned_artifact_id
-      OR NEW.pinned_version_id IS NOT OLD.pinned_version_id
-      OR NEW.dependency_task_id <> OLD.dependency_task_id
-  ) AND (NEW.rebound_by IS NOT 'user' OR NEW.rebound_at IS OLD.rebound_at
-         OR NEW.rebound_from_version_id IS NOT OLD.pinned_version_id))
-BEGIN SELECT RAISE(ABORT, 'task dependency pins require a local-user rebind'); END;
 
 CREATE INDEX idx_artifact_read_grants_active_recipient ON artifact_read_grants
     (project_id, channel_id, recipient_member_id, artifact_id, version_id)
@@ -1516,22 +1447,6 @@ WHEN (OLD.status='revoked' AND NOT(NEW.status='revoked' AND NEW.revoked_at IS OL
   OR NEW.authorized_by <> OLD.authorized_by
   OR NEW.created_at <> OLD.created_at
 BEGIN SELECT RAISE(ABORT, 'artifact_read_grants core terms are immutable and revoked grants cannot be restored'); END;
-
-CREATE TRIGGER task_dependencies_source_loss BEFORE UPDATE ON task_dependencies
-			WHEN OLD.source_loss_receipt IS NOT NULL
-				OR (NEW.source_loss_receipt IS NOT NULL AND NOT EXISTS(
-	SELECT 1 FROM scope_purge_permits permit JOIN audit_events receipt
-	ON receipt.id=permit.receipt AND receipt.project_id=permit.project_id
-	AND COALESCE(receipt.channel_id,'')=permit.channel_id
-	AND receipt.actor_id='user' AND receipt.event_type='scope_hard_deleted'
-	WHERE
-					permit.receipt=NEW.source_loss_receipt AND permit.project_id=OLD.source_project_id
-					AND (permit.channel_id='' OR permit.channel_id=OLD.source_channel_id)))
-			BEGIN SELECT RAISE(ABORT, 'the deleted source receipt is immutable'); END;
-
-CREATE TRIGGER task_dependencies_new_source_loss BEFORE INSERT ON task_dependencies
-			WHEN NEW.source_loss_receipt IS NOT NULL
-			BEGIN SELECT RAISE(ABORT, 'a new record requires an existing source'); END;
 
 CREATE TRIGGER artifact_read_grants_source_loss BEFORE UPDATE ON artifact_read_grants
 			WHEN OLD.source_loss_receipt IS NOT NULL

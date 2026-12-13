@@ -296,7 +296,7 @@ func TestRepositoryPersistsTaskExecutionAndArtifactReceipts(t *testing.T) {
 			MandateID: mandate.ID, WorkerMemberID: "owner", Status: "pending", CreatedAt: at}
 		requireOK(t, tx.InsertWorkInput(input))
 		requireOK(t, tx.InsertConstraintImpact(s, domain.ConstraintImpact{ID: "impact", InputID: input.ID, TaskID: task.ID, TaskRevision: 1,
-			SourceTaskID: task.ID, Kind: "cancel_requested", RefID: attempt.ID, CreatedAt: at}))
+			Kind: "cancel_requested", RefID: attempt.ID, CreatedAt: at}))
 		op, err := tx.SaveOperation(domain.WorkspaceOperation{ID: "op", ProjectID: s.ProjectID, ChannelID: s.ChannelID, TaskID: task.ID,
 			TaskRevision: 1, AssignmentID: assignment.ID, AttemptID: attempt.ID, TurnID: turn.ID, MemberID: "owner", ResourceKey: grant.ResourceKey,
 			IdempotencyKey: "write", Path: "note", Kind: "create", AfterHash: strings.Repeat("a", 64), Outcome: domain.OperationPending, CreatedAt: at})
@@ -318,11 +318,6 @@ func TestRepositoryPersistsTaskExecutionAndArtifactReceipts(t *testing.T) {
 			VerificationInput: domain.VerificationInput{SubmissionID: submission.ID, Kind: "manual", Outcome: domain.VerificationPassed, Evidence: "已验证"}}))
 		requireOK(t, tx.InsertReview(s, domain.Review{ID: "review", TaskID: task.ID, TaskRevision: 1, ReviewedBy: domain.LocalUser, CreatedAt: at,
 			ReviewInput: domain.ReviewInput{SubmissionID: submission.ID, Outcome: domain.ReviewAccepted}}))
-		child := task
-		child.ID = "child"
-		requireOK(t, tx.SaveTask(child))
-		requireOK(t, tx.SaveDependency(s, domain.Dependency{TaskID: child.ID, DependencyInput: domain.DependencyInput{DependencyTaskID: task.ID,
-			ReadyWhen: domain.DependencyAccepted, Pin: &domain.DependencyPin{ArtifactRef: ref, SubmissionID: submission.ID, TaskRevision: 1}}, CreatedAt: at}))
 		x := domain.ProjectExperience{ID: "experience", ProjectID: s.ProjectID, ConfirmedAt: at, SelectedAt: at,
 			ExperienceInput: domain.ExperienceInput{ChannelID: s.ChannelID, Problem: "问题", Decision: "决定", Component: "模块",
 				ApplicableVersion: "1", OriginalMessageID: m.ID, ReviewID: "review", SubmissionID: submission.ID, TaskID: task.ID, Artifact: &ref}}

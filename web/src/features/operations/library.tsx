@@ -201,7 +201,7 @@ function ShareArtifactVersion({ artifactId, version, context, write }: ViewProps
     };
     return write.send<ArtifactReadGrant>(path + "/artifact-read-grants", "POST", body, "已授权读取所选版本。");
   }}>
-    <ChannelScopePicker context={context} mode="target" selection={selection} onChange={next => {
+    <ChannelScopePicker context={context} selection={selection} onChange={next => {
       setSelection(next);
       setMemberChoice(undefined);
     }} />

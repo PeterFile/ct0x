@@ -128,87 +128,6 @@ func TestDDLContractTaskCancelledAndMandateNoUnrevoke(t *testing.T) {
 	}
 }
 
-func TestDDLContractTaskLinksAndPinnedArtifactRebind(t *testing.T) {
-	t.Parallel()
-	st := seedContractFixture(t, filepath.Join(t.TempDir(), "ddl_m2n.db"))
-	defer st.Close()
-	ctx := context.Background()
-	stamp := nowUTC()
-	shaA := strings.Repeat("a", 64)
-	shaB := strings.Repeat("b", 64)
-
-	if err := fixtureTx(st, ctx, func(tx *sql.Tx) error {
-		for _, q := range []string{
-			`INSERT INTO turns(id, project_id, channel_id, delivery_id, wakeup_id, session_id, member_id, claim_token, state, created_at, updated_at) VALUES('trn1','p1','c1','del1','wkp1','ses1','m_temp','tok1','succeeded','` + stamp + `','` + stamp + `')`,
-			`INSERT INTO turns(id, project_id, channel_id, delivery_id, wakeup_id, session_id, member_id, claim_token, state, created_at, updated_at) VALUES('trn2','p1','c1','del2','wkp2','ses1','m_temp','tok2','succeeded','` + stamp + `','` + stamp + `')`,
-			`INSERT INTO tasks(id, project_id, channel_id, title, description, acceptance, assignee_member_id, status, revision, created_at) VALUES('tsk1','p1','c1','Up Task','','Done','m_coord','open',2,'` + stamp + `')`,
-			`INSERT INTO tasks(id, project_id, channel_id, title, description, acceptance, status, revision, created_at) VALUES('tsk2','p1','c1','Down Task','','Use pinned artifact','open',1,'` + stamp + `')`,
-			`INSERT INTO assignments(id, project_id, channel_id, task_id, worker_member_id, status, created_at) VALUES('asn2','p1','c1','tsk1','m_coord','active','` + stamp + `')`,
-
-			`INSERT INTO attempts(id, project_id, channel_id, task_id, task_revision, assignment_id, actor_id, turn_id, state, created_at, updated_at) VALUES('att1','p1','c1','tsk1',1,'asn2','m_coord','trn1','succeeded','` + stamp + `','` + stamp + `')`,
-			`INSERT INTO attempts(id, project_id, channel_id, task_id, task_revision, assignment_id, actor_id, turn_id, state, created_at, updated_at) VALUES('att2','p1','c1','tsk1',2,'asn2','m_coord','trn2','succeeded','` + stamp + `','` + stamp + `')`,
-			`INSERT INTO submissions(id, project_id, channel_id, task_id, task_revision, attempt_id, summary, submitted_by, created_at) VALUES('sub1','p1','c1','tsk1',1,'att1','v1','m_coord','` + stamp + `')`,
-			`INSERT INTO submissions(id, project_id, channel_id, task_id, task_revision, attempt_id, summary, submitted_by, created_at) VALUES('sub2','p1','c1','tsk1',2,'att2','v2 repaired','m_coord','` + stamp + `')`,
-			`INSERT INTO artifacts(id, project_id, channel_id, name, current_version_id, created_at) VALUES('art1','p1','c1','report.md','ver2','` + stamp + `')`,
-			`INSERT INTO artifact_versions(id, artifact_id, project_id, channel_id, source_task_id, author_id, blob_hash, size, applied, created_at) VALUES('ver1','art1','p1','c1','tsk1','m_coord','` + shaA + `',10,1,'` + stamp + `')`,
-			`INSERT INTO artifact_versions(id, artifact_id, project_id, channel_id, source_task_id, author_id, blob_hash, size, expected_version_id, observed_version_id, applied, created_at) VALUES('ver2','art1','p1','c1','tsk1','m_coord','` + shaB + `',20,'ver1','ver1',1,'` + stamp + `')`,
-			`INSERT INTO submission_artifacts(submission_id, artifact_id, version_id, project_id, channel_id) VALUES('sub1','art1','ver1','p1','c1')`,
-			`INSERT INTO submission_artifacts(submission_id, artifact_id, version_id, project_id, channel_id) VALUES('sub2','art1','ver2','p1','c1')`,
-			`INSERT INTO decisions(id, project_id, channel_id, task_id, assignment_id, kind, relay, recipient_id, source_message_id, version, question_json, author_member_id, author_turn_id, status, created_at) VALUES('dec_rebind','p1','c1','tsk2',NULL,'decision','origin_channel','user','msg1',1,'{"question":"是否切换至 ver2？"}','m_coord','trn2','open','` + stamp + `')`,
-			`INSERT INTO task_dependencies(task_id, dependency_task_id, project_id, channel_id, source_project_id, source_channel_id, ready_when, pinned_dependency_revision, pinned_submission_id, pinned_artifact_id, pinned_version_id, created_at) VALUES('tsk2','tsk1','p1','c1','p1','c1','accepted',1,'sub1','art1','ver1','` + stamp + `')`,
-		} {
-			if _, err := tx.ExecContext(ctx, q); err != nil {
-				return err
-			}
-		}
-		return nil
-	}); err != nil {
-		t.Fatalf("m2n/pin fixture commit failed: %v", err)
-	}
-
-	t.Run("cross-channel pin", func(t *testing.T) {
-		if _, err := st.writeDB.ExecContext(ctx,
-			`INSERT INTO tasks(id,project_id,channel_id,title,acceptance,status,revision,created_at)
-			VALUES('tsk_c2','p1','c2','Down Task','Use exact pin','open',1,?)`, stamp); err != nil {
-			t.Fatal(err)
-		}
-		const insert = `INSERT INTO task_dependencies(task_id,dependency_task_id,project_id,channel_id,source_project_id,source_channel_id,
-			cross_scope_authorized_by,pinned_dependency_revision,pinned_submission_id,pinned_artifact_id,pinned_version_id,created_at)
-			VALUES('tsk_c2','tsk1','p1','c2','p1',?,?,1,'sub1','art1',?,?)`
-		for _, invalid := range []struct {
-			source, version string
-			author          any
-		}{
-			{"c1", "ver1", nil},
-			{"c1", "ver1", "agent"},
-			{"c2", "ver1", "user"},
-			{"c1", "ver2", "user"},
-		} {
-			if _, err := st.writeDB.ExecContext(ctx, insert, invalid.source, invalid.author, invalid.version, stamp); err == nil {
-				t.Errorf("mismatched cross-channel pin was stored: %+v", invalid)
-			}
-		}
-		if _, err := st.writeDB.ExecContext(ctx, insert, "c1", "user", "ver1", stamp); err != nil {
-			t.Fatalf("exact authorized cross-channel pin was rejected: %v", err)
-		}
-	})
-
-	if _, err := st.writeDB.ExecContext(ctx,
-		`UPDATE task_dependencies SET pinned_dependency_revision=2, pinned_submission_id='sub2', pinned_version_id='ver2' WHERE task_id='tsk2' AND dependency_task_id='tsk1'`); err == nil {
-		t.Fatal("pinned dependency changed without a human rebind")
-	}
-	if _, err := st.writeDB.ExecContext(ctx,
-		`UPDATE task_dependencies SET pinned_dependency_revision=2, pinned_submission_id='sub2', pinned_version_id='ver2', rebound_from_version_id='ver1', rebound_by='m_coord', rebound_at=? WHERE task_id='tsk2' AND dependency_task_id='tsk1'`,
-		stamp); err == nil {
-		t.Fatalf("expected non-user rebind_by to fail CHECK constraint")
-	}
-	if _, err := st.writeDB.ExecContext(ctx,
-		`UPDATE task_dependencies SET pinned_dependency_revision=2, pinned_submission_id='sub2', pinned_version_id='ver2', rebound_from_version_id='ver1', rebound_by='user', rebound_at=?, rebind_decision_id='dec_rebind' WHERE task_id='tsk2' AND dependency_task_id='tsk1'`,
-		stamp); err != nil {
-		t.Fatalf("expected user-approved rebind to succeed, got %v", err)
-	}
-}
-
 func TestDDLContractFactHeadSkillPinRunExplanation(t *testing.T) {
 	t.Parallel()
 	st := seedContractFixture(t, filepath.Join(t.TempDir(), "ddl_thread_skill.db"))
@@ -375,8 +294,8 @@ func TestDDLContractGroupBAndGroupDWorkReturn(t *testing.T) {
 		`INSERT INTO deliveries(id, project_id, channel_id, message_id, recipient_member_id, state, created_at) VALUES('del_wr','p1','c1','msg_wr','m_coord','queued','` + stamp + `')`,
 		`UPDATE channel_discussions SET work_return_invitation_message_id='msg_inv', work_return_handback_id='hb1', work_return_message_id='msg_wr', work_return_delivery_id='del_wr', work_returned_at='` + stamp + `' WHERE origin_message_id='msg1'`,
 		`INSERT INTO task_work_inputs(id, source_id, source_message_id, project_id, channel_id, task_id, task_revision, mandate_id, assignment_id, worker_member_id, before_revision, before_constraint, after_revision, after_constraint, content, status, created_at) VALUES('twi1','src_twi1','msg2','p1','c1','tsk1',1,'mnd1','asn1','m_temp',0,'',1,'New constraint','New constraint','pending','` + stamp + `')`,
-		`INSERT INTO task_constraint_impacts(id, input_id, project_id, channel_id, source_task_id, task_id, task_revision, kind, ref_id, created_at) VALUES('imp1','twi1','p1','c1','tsk1','tsk1',1,'stale_delegation','dlg1','` + stamp + `')`,
-		`INSERT INTO task_constraint_impacts(id, input_id, project_id, channel_id, source_task_id, task_id, task_revision, kind, ref_id, created_at) VALUES('imp2','twi1','p1','c1','tsk1','tsk1',1,'stale_work_report','rep2','` + stamp + `')`,
+		`INSERT INTO task_constraint_impacts(id, input_id, project_id, channel_id, task_id, task_revision, kind, ref_id, created_at) VALUES('imp1','twi1','p1','c1','tsk1',1,'stale_delegation','dlg1','` + stamp + `')`,
+		`INSERT INTO task_constraint_impacts(id, input_id, project_id, channel_id, task_id, task_revision, kind, ref_id, created_at) VALUES('imp2','twi1','p1','c1','tsk1',1,'stale_work_report','rep2','` + stamp + `')`,
 	} {
 		if _, err := st.writeDB.ExecContext(ctx, q); err != nil {
 			t.Fatalf("Group B/D step (%s) failed: %v", q, err)
@@ -540,4 +459,17 @@ func TestRepositoryHotLookupsUseScopedIndexes(t *testing.T) {
 			t.Fatalf("plan = %q, want index %s: %v", detail, tc.index, err)
 		}
 	}
+}
+
+func TestStoreRejectsPreviousTaskDependencySchemaWithoutChangingWAL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "workspace.db")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.writeDB.Exec("PRAGMA wal_autocheckpoint=0; UPDATE schema_meta SET value='r13' WHERE key='schema_revision'"); err != nil {
+		t.Fatal(err)
+	}
+	assertRejectedWithoutChanges(t, path, true)
 }
