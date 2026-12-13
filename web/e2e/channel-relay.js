@@ -105,6 +105,8 @@ async page => {
   await trace.waitFor();
   if (!await trace.evaluate(node => node === document.activeElement)) throw new Error("未定位到运行追踪");
   await page.getByRole("region", { name: "运行详情" }).getByText("接话人已变更。", { exact: true }).first().waitFor();
+  if (await page.getByRole("dialog", { name: "追踪" }).count()) throw new Error("无实测步骤时打开了空追踪");
+  await page.getByText("回执未提供累计用量。", { exact: true }).waitFor();
   await page.screenshot({ path: "member-trace.png" });
   return "channel-relay-e2e passed";
 }

@@ -1,13 +1,14 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { runTrace } from "../trace/trace";
 import { PiModelSelect, piModelRef } from "../PiModelSelect";
 import { Avatar } from "../../Avatar";
 import { Icon } from "../../Icon";
 import type {
   AgentRun, Attempt, NativeReconcileReview, ProcessIdentity, ProviderInstallations, ProviderStatus, ReconcileDetail, ReconcileHash, ReconcileInput, WorkspacePathState,
-  ReconcileResult, RunActivity, Scope, Session, UnknownAttempt, Usage,
+  ReconcileResult, RunActivity, UnknownAttempt, Usage,
 } from "../../api/types";
 import {
-  channelPath, Check, Data, Facts, failure, Field, Form, id, PickList, projectPath, query, RecordView, scopedQuery,
+  Check, Data, Facts, failure, Field, Form, id, PickList, projectPath, query, RecordView, scopedQuery,
   Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 import { verificationStates, versionNames } from "./task-collaboration";
@@ -164,45 +165,6 @@ function ProviderSelector({ group, write }: { group: ProviderInstallations; writ
   </>;
 }
 
-const compactionStates = { idle: "未请求", requested: "已请求，等待回执", completed: "已完成", failed: "失败", replaced: "已建立替代会话" };
-
-export function Sessions({ context, write }: ViewProps) {
-  const path = channelPath(context.scope as Scope) + "/sessions";
-  const sessions = usePage<Session>(context, path);
-  const members = new Map(context.members.map(member => [member.id, member.name]));
-  return <Data {...sessions}>
-    {sessions.data?.items.length ? sessions.data.items.map(session => <article key={session.id}>
-      <h3 className="ops-subject"><Avatar id={session.member_id} size={32} />
-        {members.get(session.member_id) || "成员不可见"} · {session.provider_id}
-      </h3>
-      <Facts rows={[
-        ["任务 ID", session.task_id], ["上下文版本", session.context_revision],
-        ["已交付到消息序号", session.delivered_through_sequence],
-        ["压缩状态", session.compaction_state === "requested" && session.compaction_error ? "终态未知" : compactionStates[session.compaction_state]],
-        ["压缩覆盖序号", session.compacted_through_sequence], ["请求时间", session.compaction_requested_at],
-        [session.compaction_state === "replaced" ? "替代时间" : "完成时间", session.compaction_completed_at], ["错误", session.compaction_error],
-      ]} />
-      <TechnicalFacts rows={[
-        ["成员 ID", session.member_id], ["会话 ID", session.id], ["会话代次", session.generation],
-        ["原生会话 ID", session.native_session_id], ["延续自", session.resumed_from_session_id], ["压缩覆盖消息 ID", session.compacted_through_message_id],
-      ]} />
-      {session.compaction_state === "requested" && session.compaction_error && <div className="ops-actions">
-        <button type="button" disabled={write.busy} onClick={() => void write.send<Session>(
-          path + "/" + id(session.id) + "/recover-compaction", "POST", null,
-          "已建立替代会话。可继续执行，原记录与覆盖锚点已保留。",
-        )}>建立替代会话并继续</button>
-      </div>}
-      {session.compaction_state !== "requested" && session.compaction_state !== "replaced" && <div className="ops-actions">
-        <button type="button" disabled={write.busy} onClick={() => void write.send<Session>(
-          path + "/" + id(session.id) + "/compact", "POST", null,
-          result => `会话压缩状态：${compactionStates[result.compaction_state]}。`,
-        )}>请求压缩会话</button>
-      </div>}
-    </article>) : <p className="ops-empty"><Icon name="sessions" size={30} />当前频道没有会话。</p>}
-    {sessions.controls}
-  </Data>;
-}
-
 const operationStates = {
   pending: "待确认", unchanged: "未变更", done: "已完成",
   unknown: "结果未知", applied_sync_error: "已应用，同步失败",
@@ -212,13 +174,16 @@ const trustLabels = { trusted_local: "受信本地执行", provider_sandbox: "�
 const reconcilable = (state: AgentRun["state"]) => state === "unknown" || state === "cancel_requested";
 const runTime = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "medium" });
 const runsPath = "/api/v1/me/agent-runs";
+const TraceDialog = lazy(() => import("../trace/TraceDialog").then(module => ({ default: module.TraceDialog })));
 
 export function Runs({ context, write }: ViewProps) {
   const initial = context.focusedRun;
-  const [selected, setSelected] = useState(initial?.id);
+  const [selected, setSelected] = useState<{ id: string; focus?: PanelContext["focusedRun"] } | undefined>(
+    initial && { id: initial.id, focus: initial },
+  );
   const [filter, setFilter] = useState(() => initial && { member: initial.member, options: new Map([[initial.member, initial.name]]) });
   const runs = usePage<AgentRun>(context, query(runsPath, { ...context.scope, member_id: filter?.member }));
-  const detail = useRead<AgentRun>(context, selected ? runsPath + "/" + id(selected) : undefined);
+  const detail = useRead<AgentRun>(context, selected ? runsPath + "/" + id(selected.id) : undefined);
   const options = new Map(filter?.options ?? context.members.map(member => [member.id, member.name || "成员不可见"] as const));
   const groups = new Map<string, AgentRun[]>();
   for (const run of runs.data?.items ?? []) {
@@ -236,7 +201,7 @@ export function Runs({ context, write }: ViewProps) {
     nameSequence.set(name, sequence);
     memberLabels.set(id, (nameCounts.get(name) ?? 0) > 1 ? `${name} · ${sequence}` : name);
   }
-  return <RecordView listLabel="运行列表" detailLabel="运行详情" selected={selected} onSelect={() => setSelected(undefined)}
+  return <RecordView listLabel="运行列表" detailLabel="运行详情" selected={selected?.id} onSelect={() => setSelected(undefined)}
     list={<>
       <label>按成员筛选<select value={filter?.member ?? ""} onChange={event => {
         const member = event.target.value;
@@ -249,7 +214,7 @@ export function Runs({ context, write }: ViewProps) {
       <Data {...runs}>
         {groups.size ? [...groups].map(([member, items]) => <section key={member}>
           <h3 className="ops-subject"><Avatar id={member} size={28} />{memberLabels.get(member)}</h3>
-          <PickList items={items} selected={selected} onPick={item => setSelected(item.id)}
+          <PickList items={items} selected={selected?.id} onPick={item => setSelected({ id: item.id })}
             render={item => <>
               <span data-state={item.state}>{runStates[item.state]}</span>
               <time dateTime={item.created_at}> · {runTime.format(new Date(item.created_at))}</time>
@@ -260,25 +225,37 @@ export function Runs({ context, write }: ViewProps) {
       </Data>
     </>}>
     <Data {...detail}>{detail.data && <RunDetails key={detail.data.id} context={context} run={detail.data}
-      memberLabel={memberLabels.get(detail.data.member_id)} write={write} />}</Data>
+      focusedRun={selected?.focus} memberLabel={memberLabels.get(detail.data.member_id)} write={write} />}</Data>
   </RecordView>;
 }
 
-function RunDetails({ run, context, write, memberLabel }: { run: AgentRun; context: PanelContext; write: Write; memberLabel?: string }) {
+function RunDetails({ run, context, write, memberLabel, focusedRun }: {
+  run: AgentRun; context: PanelContext; write: Write; memberLabel?: string; focusedRun?: PanelContext["focusedRun"];
+}) {
   const timeline = useRef<HTMLHeadingElement>(null);
   const usage = useRef<HTMLHeadingElement>(null);
-  const target = context.focusedRun?.id === run.id && context.focusedRun.member === run.member_id ? context.focusedRun.target : undefined;
+  const target = focusedRun?.id === run.id && focusedRun.member === run.member_id ? focusedRun.target : undefined;
   useLayoutEffect(() => {
     if (!target) return;
     const heading = target === "usage" ? usage.current : timeline.current;
     heading?.focus({ preventScroll: true });
     heading?.scrollIntoView?.({ block: "center" });
   }, [target]);
+  const [tracing, setTracing] = useState(() => target === "timeline" &&
+    runTrace(run).rows.some(row => row.kind !== "result" && row.at !== undefined));
+  const hasSteps = run.receipt?.tools?.length || run.active_tools?.length || run.receipt?.phases?.length ||
+    run.active_phases?.length || run.reads?.length || run.operations?.length;
   const cancelPath = projectPath(run) + "/attempts/" + id(run.attempt?.id ?? run.id) + "/cancel";
   return <>
     <h3 className="ops-subject"><Avatar id={run.member_id} size={32} />
       {memberLabel || run.member_name || "成员不可见"}
+      {!!hasSteps && <button type="button" className="trace-open" onClick={() => setTracing(true)}>
+        <Icon name="runs" size={16} />查看追踪
+      </button>}
     </h3>
+    {tracing && <Suspense fallback={<p role="status">正在读取追踪…</p>}>
+      <TraceDialog run={run} memberLabel={memberLabel} onClose={() => setTracing(false)} />
+    </Suspense>}
     <Facts rows={[
       ["状态", <strong data-state={run.state}>{runStates[run.state]}</strong>],
       ["信任边界", trustLabels[run.trust]],
@@ -419,7 +396,7 @@ function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext })
       <ol aria-label="运行时间线" className="ops-timeline">
         {entries.map(entry => <li key={entry.id}>
           <div className="ops-timeline-meta">
-            {entry.at ? <time dateTime={entry.at} title={entry.at}>{runTime.format(new Date(entry.at))}</time> : <small>未记录时间</small>}
+            {entry.at && Number.isFinite(Date.parse(entry.at)) ? <time dateTime={entry.at} title={entry.at}>{runTime.format(new Date(entry.at))}</time> : <small>未记录时间</small>}
             {entry.state && <small>{entry.state}</small>}
           </div>
           {entry.evidence ? <details><summary>{entry.title}</summary>{entry.evidence}</details> : <strong>{entry.title}</strong>}

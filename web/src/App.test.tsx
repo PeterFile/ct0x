@@ -183,6 +183,10 @@ function memberWorkFixture() {
   const fixture = setup();
   const fallback = globalThis.fetch;
   const history = { ...stamp, id: "past", section: "history", kind: "turn", title: "昨天的讨论", state: "succeeded" };
+  const chat = { ...scope, ...stamp, id: "chat", member_id: author.id, member_name: author.name, state: "running", trust: "trusted_local",
+    active_tools: [{ index: 1, kind: "read", state: "running", summary: "未计时.csv" }] };
+  const job = { ...chat, id: "job", task_id: "t1",
+    active_tools: [{ index: 1, kind: "read", state: "running", summary: "本轮.csv", started_at: now }] };
   const calls: string[] = [];
   vi.stubGlobal("fetch", async (source: string, init?: RequestInit) => {
     const url = new URL(source, "http://localhost");
@@ -198,7 +202,9 @@ function memberWorkFixture() {
         { ...stamp, id: "part", kind: "delegation", section: "tasks", state: "active", task_id: "t1", title: "核查两个样本" },
       ], "older");
     }
-    if (path === base + "/me/agent-runs") return page([]);
+    if (path === base + "/me/agent-runs") return page([chat, job]);
+    if (path === base + "/me/agent-runs/chat") return Response.json(chat);
+    if (path === base + "/me/agent-runs/job") return Response.json(job);
     if (path === base + "/me/agent-runs/past") return Response.json({
       ...scope, ...history, member_id: author.id, member_name: author.name, trust: "trusted_local",
       receipt: { state: history.state, usage: { input_tokens: 502, cache_read_tokens: 164, output_tokens: 103 } },
@@ -244,6 +250,36 @@ it("主动打开头像才按成员身份读取工作，并行运行、受托任�
   const task = within(await screen.findByRole("region", { name: "任务详情" }));
   expect(await task.findByText("修复旧版 CSV 导出列顺序")).toBeVisible();
   expect(writes).toEqual([]);
+});
+
+it("从头像直接查看选中轮次的瀑布图，关闭后继续使用同一份运行日志", async () => {
+  const { calls } = memberWorkFixture();
+  render(<App />);
+  await openChannel();
+  fireEvent.click(await screen.findByRole("button", { name: "成员头像 林青 · 前端" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: /修正列名.*追踪/ }));
+  const detail = within(await screen.findByRole("region", { name: "运行详情" }));
+  const trace = within(await detail.findByRole("dialog", { name: "追踪" }));
+  expect(trace.getByRole("button", { name: /本轮.csv/ })).toBeVisible();
+  expect(trace.queryByText(/未计时.csv/)).toBeNull();
+  expect(calls).toContain(base + "/me/agent-runs/job");
+  expect(calls).not.toContain(base + "/me/agent-runs/chat");
+  fireEvent.click(trace.getByRole("button", { name: "关闭追踪" }));
+  expect(screen.queryByRole("dialog", { name: "追踪" })).toBeNull();
+  expect(screen.getByRole("heading", { name: "运行时间线" })).toBeVisible();
+});
+
+it("已观察到工具但没有时间记录时从头像定位日志，保留手动追踪和用量缺失提示", async () => {
+  const { calls } = memberWorkFixture();
+  render(<App />);
+  await openChannel();
+  fireEvent.click(await screen.findByRole("button", { name: "成员头像 林青 · 前端" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: /对照导出结果.*追踪/ }));
+  expect(await screen.findByRole("heading", { name: "运行时间线" })).toHaveFocus();
+  expect(calls).toContain(base + "/me/agent-runs/chat");
+  expect(screen.getByText("回执未提供累计用量。")).toBeVisible();
+  expect(screen.queryByRole("dialog", { name: "追踪" })).toBeNull();
+  expect(screen.getByRole("button", { name: "查看追踪" })).toBeVisible();
 });
 
 it("从历史头像翻页后打开选中轮次的真实用量，并保留日志成员筛选", async () => {
