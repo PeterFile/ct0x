@@ -11,8 +11,12 @@ func TestTaskProgressReportsAfterSubmission(t *testing.T) {
 	f := collaborationSetup(t, false)
 	owner := f.next(t)
 	defer close(owner.release)
-	report := toolResponse[domain.WorkReport](t, f.tool(owner, domain.MemberMCPPath, "handback_work",
-		`{"idempotency_key":"report","task_id":"`+string(f.task.ID)+`","report":"仅交回导出字段检查结果"}`))
+	report, err := policyMCP[domain.WorkReport](t, f.server, owner.request.MCPToken, domain.ToolHandbackWork,
+		domain.ToolHandbackInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "report"}, TaskID: f.task.ID,
+			HandbackInput: domain.HandbackInput{Report: "仅交回导出字段检查结果"}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	coordinator := f.next(t)
 	f.submitOwnerReport(t, owner, []domain.ArtifactRef{})
 
@@ -50,7 +54,7 @@ func TestTaskProgressReportsAfterSubmission(t *testing.T) {
 	if out := read(chat, ""); out["latest_report"] != nil || out["report_id"] != nil {
 		t.Errorf("普通成员收到了报告内容 %q", out["latest_report"])
 	}
-	_, err := policyMCP[domain.ToolReadTaskProgressResult](t, f.server, chat.request.MCPToken, domain.ToolReadTaskProgress,
+	_, err = policyMCP[domain.ToolReadTaskProgressResult](t, f.server, chat.request.MCPToken, domain.ToolReadTaskProgress,
 		domain.ToolReadTaskProgressInput{TaskID: f.task.ID, ReportID: report.ID})
 	if !errors.Is(err, domain.Forbidden) {
 		t.Fatalf("普通成员按编号读取报告，得到 %v", err)
@@ -61,7 +65,11 @@ func TestTaskProgressScope(t *testing.T) {
 	f := collaborationSetup(t, false)
 	owner := f.next(t)
 	defer close(owner.release)
-	chat := teamChat(t, f, "查询进度")
+	report, err := f.s.HandbackWork(f.ctx, f.scope, f.task.ID, domain.HandbackInput{Report: "旧字段已核对"}, key("report"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat := f.next(t)
 	defer close(chat.release)
 	project, err := f.s.CreateProject(f.ctx, domain.ProjectInput{Name: "另一项目"}, key("another project"))
 	if err != nil {
@@ -88,5 +96,23 @@ func TestTaskProgressScope(t *testing.T) {
 		if !errors.Is(err, tc.want) {
 			t.Errorf("读取其他任务 %s，得到 %v，想要 %v", task.ID, err, tc.want)
 		}
+	}
+
+	read := func(id domain.ID) (domain.ToolReadTaskProgressResult, error) {
+		return policyMCP[domain.ToolReadTaskProgressResult](t, f.server, chat.request.MCPToken, domain.ToolReadTaskProgress,
+			domain.ToolReadTaskProgressInput{TaskID: f.task.ID, ReportID: id})
+	}
+	if out, err := read(report.ID); err != nil || out.LatestReport != report.Report {
+		t.Fatalf("修订前未读到原报告，错误 %v", err)
+	}
+	_, err = f.s.AddWorkInput(f.ctx, f.scope, f.task.ID, domain.WorkInput{Content: "改用新字段", Constraint: "改用新字段"}, key("revise"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := read(""); err != nil || out.ReportID != "" || out.LatestReport != "" {
+		t.Fatalf("任务修订后仍显示旧报告 %q，错误 %v", out.LatestReport, err)
+	}
+	if _, err := read(report.ID); !errors.Is(err, domain.NotFound) {
+		t.Fatalf("按编号读取过期报告，得到 %v", err)
 	}
 }
