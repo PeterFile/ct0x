@@ -164,9 +164,7 @@ func TestWorktreeChangesHistory(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(repo, "note.txt")); err != nil || string(data) != "private user edit\n" {
 		t.Fatalf("源目录已变更 %v", err)
 	}
-	if os.Getenv("AW_RUN_CHANGES_E2E") == "1" {
-		verifyChangesBrowser(t, f.s)
-	}
+	verifyChangesBrowser(t, f.s, "changes")
 	if _, err := f.s.RevokeGrant(f.ctx, f.scope, grant.ID, key("revoke changes")); err != nil {
 		t.Fatal(err)
 	}
@@ -175,8 +173,11 @@ func TestWorktreeChangesHistory(t *testing.T) {
 	}
 }
 
-func verifyChangesBrowser(t *testing.T, service *platform.Service) {
+func verifyChangesBrowser(t *testing.T, service *platform.Service, flow string) {
 	t.Helper()
+	if os.Getenv("AW_RUN_CHANGES_E2E") != "1" {
+		return
+	}
 	assets, err := webassets.Open("../../web/dist")
 	if err != nil {
 		t.Fatal(err)
@@ -197,10 +198,12 @@ func verifyChangesBrowser(t *testing.T, service *platform.Service) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), "bash", filepath.Join(scripts, "live-chat.sh"), "http://"+listener.Addr().String(), scripts, "changes")
+	cmd := exec.CommandContext(t.Context(), "bash", filepath.Join(scripts, "live-chat.sh"), "http://"+listener.Addr().String(), scripts, flow)
 	cmd.Dir = os.Getenv("AW_CHANGES_EVIDENCE")
 	if cmd.Dir == "" {
 		cmd.Dir = t.TempDir()
+	} else {
+		cmd.Dir = filepath.Join(cmd.Dir, flow)
 	}
 	if err := os.MkdirAll(cmd.Dir, 0700); err != nil {
 		t.Fatal(err)

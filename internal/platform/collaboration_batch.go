@@ -9,8 +9,6 @@ import (
 	"agentworkspace/internal/scheduler"
 )
 
-const delegationBatchIDPrefix = "delegation-batch-"
-
 type delegationOutcome struct {
 	failed         bool
 	missingHandoff bool
@@ -96,7 +94,7 @@ func scheduleDelegationBatch(tx domain.Transaction, events *[]domain.Event, auth
 	if author.State != domain.RunSucceeded {
 		return nil
 	}
-	id := domain.ID(delegationBatchIDPrefix + string(author.ID))
+	id := domain.ID(domain.DelegationBatchIDPrefix + string(author.ID))
 	if _, err := tx.Wakeup(id); !errors.Is(err, domain.NotFound) {
 		return err
 	}

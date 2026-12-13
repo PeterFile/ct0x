@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState } from "react";
 import type { FileChange, RunChanges } from "../../api/types";
 import { Icon } from "../../Icon";
+import { statuses } from "../chat/liveStatus";
 import "./changes.css";
 
 const ChangesDialog = lazy(() => import("./ChangesDialog"));
@@ -24,7 +25,10 @@ export function LineCounts({ files }: { files: FileChange[] }) {
 }
 
 export function changeSource(run: RunChanges) {
-  if (run.source === "native" || run.attribution === "observed") return "原目录 · 运行期间观察到";
+  if (run.source === "native" || run.attribution === "observed") {
+    const state = statuses[run.run_state];
+    return "原目录 · 运行期间观察到" + (state ? " · " + state : "");
+  }
   if (run.source === "workspace") return "原目录 · 已写入";
   if (run.application === "applied") return run.branch ? "已合入 " + run.branch : "已合入";
   if (run.application === "confirmed") return "合入待核对";

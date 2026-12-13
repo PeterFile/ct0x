@@ -40,7 +40,7 @@ export default function ChangesDialog({ run, onLocate, onClose }: ChangeProps & 
           <p><strong title={run.member_id}>{run.member_name || run.member_id}</strong> · <time dateTime={run.created_at}>
             {new Date(run.created_at).toLocaleString("zh-CN")}</time> · {changeSource(run)}
             {run.worktree_state === "released" && " · 工作树已释放"}</p>
-          {(run.source === "native" || run.attribution === "observed") && <p>可能包含同时进行的其他改动。</p>}
+          {(run.source === "native" || run.attribution === "observed") && <p>差异基于运行前的内容，可能包含同时进行的其他改动。</p>}
           {run.partial && <p className="change-warning">记录不完整，仅显示已保留的变更。</p>}
         </div>
         <button type="button" className="icon-button" aria-label="关闭变更" onClick={() => dialog.current?.close()}>

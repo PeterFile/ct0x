@@ -23,9 +23,10 @@ type ContextWindowObservation struct {
 type MonetaryCostBasis string
 
 const (
-	CostProviderReported MonetaryCostBasis = "provider_reported"
-	CostCLIEstimate      MonetaryCostBasis = "cli_estimate"
-	CostRateEstimate     MonetaryCostBasis = "rate_estimate"
+	CostProviderReported       MonetaryCostBasis = "provider_reported"
+	CostCLIEstimate            MonetaryCostBasis = "cli_estimate"
+	CostRateEstimate           MonetaryCostBasis = "rate_estimate"
+	CostSubscriptionEquivalent MonetaryCostBasis = "subscription_equivalent"
 )
 
 type MonetaryCost struct {
