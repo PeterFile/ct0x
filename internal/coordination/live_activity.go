@@ -236,7 +236,8 @@ func (r *liveTurn) snapshotTools(closed bool) []domain.LiveToolActivity {
 	var rows []domain.LiveToolActivity
 	for i := len(r.tools) - 1; i >= 0 && len(rows) < maxLiveTools; i-- {
 		tool := r.tools[i]
-		if tool.State == domain.LiveToolFailed || !closed && tool.State != domain.LiveToolSucceeded {
+		if tool.State != domain.LiveToolSucceeded {
+			tool.Uncertain = closed && tool.State != domain.LiveToolFailed
 			rows = append(rows, tool)
 		}
 	}

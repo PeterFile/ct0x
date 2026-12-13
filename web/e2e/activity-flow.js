@@ -115,5 +115,42 @@ async page => {
     if (await timeline.getByText(text).count()) throw new Error("停止后仍显示临时文字");
   }
   if (await pending.isVisible() || await stop.isVisible()) throw new Error("停止后仍显示等待回执或停止操作");
+  async function ask(question, answer) {
+    await input.fill(question);
+    await input.press("Enter");
+    const published = timeline.locator("[data-message]").filter({ hasText: answer });
+    await published.waitFor();
+    return published;
+  }
+  const success = await ask("请读取列名", "已读取列名。");
+  const completed = success.getByText("已完成 1 个步骤", { exact: true });
+  const read = success.getByText("读取列名", { exact: true });
+  await completed.waitFor();
+  if (await read.isVisible()) throw new Error("单步成功后仍展开");
+  await completed.press("Enter");
+  await read.waitFor();
+  await page.screenshot({ path: "mobile/15-published-steps.png" });
+  await completed.press("Enter");
+  await read.waitFor({ state: "hidden" });
+  const failed = await ask("请检查列名", "检查未通过。");
+  const plain = await ask("先讨论", "可以继续讨论。");
+  async function checkPublishedSteps() {
+    await failed.getByText("检查列名", { exact: true }).waitFor();
+    await failed.getByText("结果待核对", { exact: true }).waitFor();
+    await plain.waitFor();
+    await completed.waitFor();
+    if (await plain.getByLabel("回复步骤").count() || await read.isVisible()) throw new Error("空步骤占位或成功步骤未收起");
+    if (await timeline.getByText("检查列名", { exact: true }).count() !== 1) throw new Error("失败步骤重复");
+    if ((await timeline.innerText()).includes("private-")) throw new Error("公开步骤泄漏了内部调用标识");
+    if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) throw new Error("回复步骤横向溢出");
+  }
+  await checkPublishedSteps();
+  await page.reload();
+  await checkPublishedSteps();
+  await page.screenshot({ path: "mobile/16-reloaded-steps.png" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await completed.press("Enter");
+  await read.waitFor();
+  await page.screenshot({ path: "desktop/16-reloaded-steps.png" });
   return { result: "activity-flow-e2e passed", messageY };
 }

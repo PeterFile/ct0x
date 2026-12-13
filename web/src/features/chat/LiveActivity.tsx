@@ -3,11 +3,12 @@ import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { api, channelPath, errorText, request } from "../../api/client";
 import { useQuery } from "../../api/queries";
-import type { LivePart, LiveRunActivity, LiveTool } from "../../api/liveActivity";
+import { publicTool, type LivePart, type LiveRunActivity, type LiveTool } from "../../api/liveActivity";
 import type { AgentRun, Attempt, Member, Message } from "../../api/types";
 import { MessageContent } from "./MessageContent";
 import type { PreviewReference } from "./MessageContent";
 import { recipientNames } from "./mentions";
+import type { PublishedSteps } from "./replies";
 import "./live.css";
 
 const statuses = {
@@ -68,15 +69,15 @@ function segments(activity: ReadonlyMap<string, LiveRunActivity>, history: reado
   return result.sort((a, b) => a.slot - b.slot || a.first.order - b.first.order);
 }
 
-export function Tools({ tools }: { tools: LiveTool[] }) {
-  const rows = tools.map(tool => {
+function ToolRows({ tools }: { tools: LiveTool[] }) {
+  return tools.map(tool => {
     const name = tool.name || actions[tool.kind];
     return <details className="live-tool" key={tool.index} data-state={tool.state} aria-label={`工具操作 · ${name}`}>
       <summary>
         <Icon name={icons[tool.kind]} size={16} />
         <span>{name}</span>
         {tool.summary && <span>{tool.summary}</span>}
-        <span>{toolStatus[tool.state]}</span>
+        <span>{tool.uncertain ? "结果待核对" : toolStatus[tool.state]}</span>
         <Icon name="down" size={12} />
       </summary>
       <p>{actions[tool.kind]} · 第 {tool.index} 项
@@ -84,10 +85,40 @@ export function Tools({ tools }: { tools: LiveTool[] }) {
       </p>
     </details>;
   });
-  if (tools.length === 1 || tools.some(tool => tool.state !== "succeeded")) return rows;
+}
+
+function Tools({ tools }: { tools: LiveTool[] }) {
+  if (tools.length === 1 || tools.some(tool => tool.state !== "succeeded")) return <ToolRows tools={tools} />;
   return <details className="live-successes">
     <summary><Icon name="down" size={16} />已完成 {tools.length} 项工具操作</summary>
-    {rows}
+    <ToolRows tools={tools} />
+  </details>;
+}
+
+export function ReplyProgress({ message, steps }: { message: Message; steps: PublishedSteps }) {
+  const attention = steps.state !== "succeeded" || !!steps.failed || !!steps.uncertain;
+  const [open, setOpen] = useState(attention);
+  const [retry, setRetry] = useState(0);
+  const { data, error } = useQuery<AgentRun>(open && !steps.tools
+    ? `${api}/me/agent-runs/${encodeURIComponent(steps.turn_id)}` : "", retry);
+  const reply = data?.reply_message_id ?? data?.reply?.id ?? data?.messages?.[0]?.id;
+  const matched = data && data.id === steps.turn_id && data.member_id === message.sender_id &&
+    channelPath(data) === channelPath(message) && reply === message.id;
+  const tools = steps.tools ?? (matched ? data.receipt?.tools : undefined);
+  const summary = [
+    steps.cropped ? `已记录 ${steps.count} 个步骤，部分省略` : `${attention ? "共" : "已完成"} ${steps.count} 个步骤`,
+    statuses[steps.state],
+    steps.failed && `${steps.failed} 项失败`,
+    steps.uncertain && `${steps.uncertain} 项待核对`,
+  ].filter(Boolean).join(" · ");
+  return <details className="live-successes reply-progress" aria-label="回复步骤" open={open}
+    onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary><Icon name="down" size={16} />{summary}</summary>
+    {open && (tools?.length === steps.count ? <ToolRows tools={tools.map(raw => ({
+      ...publicTool(raw), uncertain: raw.state === "running" || raw.state === "pending",
+    }))} /> : error || data ? <p role="alert">
+      无法核对本轮步骤。<button type="button" onClick={() => setRetry(n => n + 1)}>重试</button>
+    </p> : <p role="status">正在读取步骤…</p>)}
   </details>;
 }
 

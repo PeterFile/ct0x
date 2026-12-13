@@ -215,7 +215,17 @@ export interface RerouteMessageInput {
   recipient_member_ids?: ID[];
 }
 
+export interface ReplySteps {
+  state: RunState;
+  turn_id: ID;
+  count: number;
+  failed?: number;
+  uncertain?: number;
+  cropped?: boolean;
+}
+
 export interface Message extends Scope {
+  reply_steps?: ReplySteps;
   id: ID;
   sequence: number;
   sender_id: ID;

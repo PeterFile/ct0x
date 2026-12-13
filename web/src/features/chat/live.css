@@ -22,7 +22,7 @@
 .live-controls .live-actions { margin-inline-start: 4px; }
 .live-run:is(:hover, :focus-within) { background: var(--color-hover); }
 .live-run > .avatar-art { margin-top: 2px; }
-.live-run header, .live-progress, .live-actions, .live-actions button, .live-status, .live-successes summary {
+.live-run header, .live-progress, .live-actions, .live-actions button, .live-status, .live-successes > summary {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -83,10 +83,11 @@
 .live-tool:not([data-state="failed"]) summary :is(svg, span + span) { color: var(--color-muted); }
 .live-tool[open] > summary svg:last-child { transform: rotate(180deg); }
 .live-tool > p { font-size: var(--text-meta); margin: 2px 0; }
-.message-body .live-tool { margin-top: 6px; }
-.live-successes summary { min-height: 26px; cursor: pointer; color: var(--color-accent); }
-.live-successes summary::-webkit-details-marker { display: none; }
-.live-successes:not([open]) summary svg { transform: rotate(-90deg); }
+.message-body .reply-progress { margin-top: 6px; overflow-wrap: anywhere; }
+.reply-progress p { color: var(--color-muted); margin: 2px 0; }
+.live-successes > summary { min-height: 26px; cursor: pointer; color: var(--color-accent); }
+.live-successes > summary::-webkit-details-marker { display: none; }
+.live-successes:not([open]) > summary svg { transform: rotate(-90deg); }
 .live-successes .live-tool { border: 0; padding-inline-start: 0; }
 .live-run .chat-markdown + :is(.live-tool, .live-successes),
 .live-run :is(.live-tool, .live-successes) + .chat-markdown { margin-block-start: 4px; }

@@ -368,6 +368,15 @@ type MessageRouteReceipt struct {
 	QueueState         string             `json:"queue_state,omitempty"`
 }
 
+type ReplySteps struct {
+	State     RunState `json:"state"`
+	TurnID    ID       `json:"turn_id"`
+	Count     int      `json:"count"`
+	Failed    int      `json:"failed,omitempty"`
+	Uncertain int      `json:"uncertain,omitempty"`
+	Cropped   bool     `json:"cropped,omitempty"`
+}
+
 type Message struct {
 	ID       ID    `json:"id"`
 	Sequence int64 `json:"sequence"`
@@ -383,6 +392,7 @@ type Message struct {
 	CreatedAt          time.Time            `json:"created_at"`
 	WorkHold           bool                 `json:"-"`
 	Route              *MessageRouteReceipt `json:"route,omitempty"`
+	ReplySteps         *ReplySteps          `json:"reply_steps,omitempty"`
 }
 
 type DeliveryState string
@@ -413,11 +423,12 @@ type MessageResult struct {
 
 type HistoryQuery struct {
 	PageQuery
-	Text            string
-	AfterSequence   int64
-	ThroughSequence int64
-	MessageID       ID
-	SourceKinds     []SourceKind
+	Text              string
+	AfterSequence     int64
+	ThroughSequence   int64
+	MessageID         ID
+	SourceKinds       []SourceKind
+	IncludeReplySteps bool
 }
 
 type TurnExecutionRoot struct {

@@ -88,6 +88,14 @@ func TestFailedMessageCallSurvivesSuccessfulReply(t *testing.T) {
 	if err != nil || len(history.Items) != 2 {
 		t.Fatalf("expected only question and reply: %d err=%v", len(history.Items), err)
 	}
+	var published domain.Page[domain.Message]
+	consoleREST(t, f, channelAPI(f.scope)+"/messages", &published)
+	if len(published.Items) != 2 || published.Items[0].ID != run.Reply.ID || published.Items[1].ReplySteps != nil {
+		t.Fatalf("invalid reply history: %+v", published)
+	}
+	if steps := published.Items[0].ReplySteps; steps == nil || steps.TurnID != turn || steps.Count != 1 || steps.Failed != 1 {
+		t.Fatalf("missing failed operation: %+v", steps)
+	}
 	if err := f.s.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -106,6 +114,10 @@ func TestFailedMessageCallSurvivesSuccessfulReply(t *testing.T) {
 	defer restarted.Close()
 	if err := restarted.Start(f.ctx); err != nil {
 		t.Fatal(err)
+	}
+	history, err = restarted.History(f.ctx, f.scope, domain.HistoryQuery{MessageID: run.Reply.ID})
+	if err != nil || len(history.Items) != 1 || history.Items[0].ReplySteps == nil || *history.Items[0].ReplySteps != *published.Items[0].ReplySteps {
+		t.Fatalf("reply steps lost on restart: %+v, err=%v", history, err)
 	}
 	restored, err := restarted.AgentRun(f.ctx, turn)
 	if err != nil || restored.Receipt == nil || len(restored.Receipt.Tools) != 1 || restored.Receipt.Tools[0] != tool || restored.Reply == nil || restored.Reply.ID != run.Reply.ID {

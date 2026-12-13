@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -59,6 +60,7 @@ func TestActivityFlowBrowser(t *testing.T) {
 		{Phase: domain.LiveResponding, Text: "我会排查失败原因。"},
 	}
 	advance := make(chan struct{})
+	var rounds atomic.Int32
 	f.p.run = func(ctx context.Context, _ domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 		started := time.Now().UTC()
 		result := domain.ExecutionReceipt{State: domain.RunUnknown, Process: process, NativeSessionID: "fixture"}
@@ -70,6 +72,32 @@ func TestActivityFlowBrowser(t *testing.T) {
 			}
 		}
 		result.AcceptedAt = &started
+		if round := rounds.Add(1); round > 1 {
+			var actions []domain.ProviderActivity
+			switch round {
+			case 2:
+				result.Text = "已读取列名。"
+				actions = []domain.ProviderActivity{tool("private-read", "读取列名", "列名.csv", domain.LiveRead, domain.LiveToolSucceeded)}
+			case 3:
+				result.Text = "检查未通过。"
+				actions = []domain.ProviderActivity{
+					tool("private-fail", "检查列名", "", domain.LiveCommand, domain.LiveToolFailed),
+					tool("private-wait", "比较样本", "", domain.LiveRead, domain.LiveToolRunning),
+				}
+			case 4:
+				result.Text = "可以继续讨论。"
+			default:
+				t.Errorf("重复运行，轮次 %d", round)
+			}
+			for _, action := range actions {
+				if err := emit(domain.ProviderEvent{Activity: &action}); err != nil {
+					return result, err
+				}
+			}
+			finished := time.Now().UTC()
+			result.State, result.FinishedAt = domain.RunSucceeded, &finished
+			return result, nil
+		}
 		for _, step := range steps {
 			if err := emit(domain.ProviderEvent{Activity: &step}); err != nil {
 				return result, err
@@ -172,10 +200,16 @@ func TestActivityFlowBrowser(t *testing.T) {
 		t.Fatalf("运行活动浏览器验收失败，证据目录 %s，错误 %v\n%s\n%s", evidence, err, output, receipt)
 	}
 	runs, err := f.s.AgentRuns(f.ctx, f.scope, "", domain.PageQuery{})
-	if err != nil || len(runs.Items) != 1 {
-		t.Fatalf("重连后应只有一次运行，实际 %d，错误 %v", len(runs.Items), err)
+	if err != nil || len(runs.Items) != 4 {
+		t.Fatalf("重连及刷新后应有四次运行，实际 %d，错误 %v", len(runs.Items), err)
 	}
-	run := runs.Items[0]
+	for i, count := range []int{0, 2, 1} {
+		run := runs.Items[i]
+		if run.State != domain.RunSucceeded || run.Receipt == nil || len(run.Receipt.Tools) != count || run.Reply == nil {
+			t.Fatalf("运行 %s 的步骤或答复不符", run.ID)
+		}
+	}
+	run := runs.Items[3]
 	if run.State != domain.RunAborted || run.Receipt == nil || run.Receipt.State != domain.RunAborted || run.CancelRequestedAt == nil || run.Reply != nil {
 		t.Fatalf("停止回执异常，状态 %s，有回执 %t，有回复 %t", run.State, run.Receipt != nil, run.Reply != nil)
 	}
