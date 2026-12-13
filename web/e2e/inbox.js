@@ -33,6 +33,10 @@ async page => {
   await select(page, settlement);
   await status("未读消息：12").waitFor();
   await status("待我处理：12").waitFor();
+  for (const project of [payment, settlement]) {
+    if (await button(page, project).getAttribute("aria-description") !== "6 条未读") throw Error(project + "未读数量错误");
+  }
+  if (await button(page, "日常").getAttribute("aria-description") !== "1 条未读，1 项待决") throw Error("日常频道的未读和待决数量错误");
   const source = timeline.getByRole("article").filter({ hasText: question });
   await source.hover();
   await button(source, "回复").click();
@@ -69,6 +73,8 @@ async page => {
   if (historyReads.length) throw Error("收件箱额外拉取了频道历史");
   await button(inbox, "查看原消息").click();
   await text(timeline.locator('[data-located="true"]'), question).waitFor();
+  if (await button(page, payment).getAttribute("aria-current") !== "page" ||
+    await button(page, "日常").getAttribute("aria-current") !== "page") throw Error("原消息没有定位到支付团队的日常频道");
   await trigger.click();
   await inbox.waitFor();
   await page.goBack();
