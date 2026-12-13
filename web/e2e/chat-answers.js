@@ -56,5 +56,14 @@ async page => {
   await openQuestions();
   if (await waiting.getByRole("menuitem").count() !== 1) throw Error("成员面板仍列出已回答的问题");
   await page.screenshot({ path: "member-remaining.png" });
+  await page.keyboard.press("Escape");
+  await button(panel, "关闭详情").click();
+  await button(page, "收件箱").click();
+  const inbox = page.getByRole("dialog", { name: "收件箱" });
+  await button(inbox, "已答回执").click();
+  await inbox.getByText("工作已恢复 · 我选 CSV", { exact: true }).waitFor();
+  await inbox.getByText("工作已恢复 · 只看工作日", { exact: true }).click();
+  await inbox.getByText("纳入周末样本吗？", { exact: true }).waitFor();
+  await page.screenshot({ path: "answer-receipts.png" });
   return "chat-answers-e2e passed";
 }

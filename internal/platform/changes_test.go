@@ -2,6 +2,7 @@ package platform_test
 
 import (
 	"context"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,8 +11,10 @@ import (
 	"time"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/httpapi"
 	"agentworkspace/internal/platform"
 	"agentworkspace/internal/store"
+	"agentworkspace/internal/webassets"
 )
 
 func TestWorktreeChangesHistory(t *testing.T) {
@@ -161,10 +164,51 @@ func TestWorktreeChangesHistory(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(repo, "note.txt")); err != nil || string(data) != "private user edit\n" {
 		t.Fatalf("源目录已变更 %v", err)
 	}
+	verifyChangesBrowser(t, f.s, "changes")
 	if _, err := f.s.RevokeGrant(f.ctx, f.scope, grant.ID, key("revoke changes")); err != nil {
 		t.Fatal(err)
 	}
 	if len(list("")) != 0 || libraryRequest(t, api, "GET", path+filePath, "", "", nil).Code != 404 {
 		t.Fatal("撤权后仍能访问变更")
+	}
+}
+
+func verifyChangesBrowser(t *testing.T, service *platform.Service, flow string) {
+	t.Helper()
+	if os.Getenv("AW_RUN_CHANGES_E2E") != "1" {
+		return
+	}
+	assets, err := webassets.Open("../../web/dist")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer assets.Close()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	server, err := httpapi.NewServerWithConfig(httpapi.Config{Address: listener.Addr().String()}, service, assets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = server.Serve(listener) }()
+	defer server.Close()
+	scripts, err := filepath.Abs("../../web/e2e")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "bash", filepath.Join(scripts, "live-chat.sh"), "http://"+listener.Addr().String(), scripts, flow)
+	cmd.Dir = os.Getenv("AW_CHANGES_EVIDENCE")
+	if cmd.Dir == "" {
+		cmd.Dir = t.TempDir()
+	} else {
+		cmd.Dir = filepath.Join(cmd.Dir, flow)
+	}
+	if err := os.MkdirAll(cmd.Dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("浏览器验收失败 %v\n%s", err, out)
 	}
 }

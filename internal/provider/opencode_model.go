@@ -146,13 +146,17 @@ func (model *openCodeLocalModel) broker(token string, delivered *atomic.Bool) (*
 		WriteTimeout: openCodeModelTimeout + 5*time.Second, IdleTimeout: 5 * time.Second, MaxHeaderBytes: 32 << 10}, transport
 }
 
-func openCodeModelConfig(model string, port uint16) []byte {
+func openCodeModelConfig(model string, port uint16, questions bool) []byte {
 	base := netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), port)
+	permission := json.RawMessage(`{"*":"deny","read":"allow"}`)
+	if questions {
+		permission = json.RawMessage(`{"*":"deny","read":"allow","question":"allow"}`)
+	}
 	encoded, _ := json.Marshal(map[string]any{
 		"model":      openCodeModelPrefix + model,
 		"autoupdate": false,
 		"share":      "disabled",
-		"permission": json.RawMessage(`{"*":"deny","read":"allow"}`),
+		"permission": permission,
 		"providers": map[string]any{"local": map[string]any{
 			"name":    "Local model",
 			"package": "@opencode/ai/providers/openai-compatible",
