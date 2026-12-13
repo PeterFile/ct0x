@@ -45,7 +45,6 @@ func splitTask(tx domain.Transaction, events *[]domain.Event, a access, in domai
 		}
 	}
 	in.AssigneeMemberID = a.member.ID
-	in.VerificationRequired = parent.VerificationRequired
 	notice, err := recordMessage(tx, events, scope, a.member.ID, domain.SourceMember,
 		preparationNoticeText(in.Title, in.Description, in.Acceptance))
 	if err != nil {

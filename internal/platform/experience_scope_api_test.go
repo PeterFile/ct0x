@@ -16,8 +16,8 @@ func TestProjectExperienceUsesScopedSubmissionAndReview(t *testing.T) {
 	foreign := f
 	foreign.scope = f.fixtureChannel(t, "另一导出频道", "foreign channel")
 	messages := func(f fixture, suffix string) (domain.Message, domain.Message) {
-		original := storedVerificationSource(t, f, domain.MessageInput{Content: "核对旧版导出"}, key("source "+suffix))
-		confirmation := storedVerificationSource(t, f, domain.MessageInput{Content: "确认保留旧版表头", ReplyToMessageID: original.ID}, key("confirm "+suffix))
+		original := storedSourceMessage(t, f, domain.MessageInput{Content: "核对旧版导出"}, key("source "+suffix))
+		confirmation := storedSourceMessage(t, f, domain.MessageInput{Content: "确认保留旧版表头", ReplyToMessageID: original.ID}, key("confirm "+suffix))
 		return original, confirmation
 	}
 	localOriginal, localConfirmation := messages(f, "local")
@@ -115,7 +115,7 @@ func TestProjectExperienceUsesScopedSubmissionAndReview(t *testing.T) {
 	if item.ChannelID != f.scope.ChannelID || item.SubmissionID != current.sub.ID || item.ReviewID != current.review.ID || item.Artifact == nil || *item.Artifact != pin {
 		t.Fatalf("saved experience lost the exact source receipt: %+v", item)
 	}
-	localRetirement := storedVerificationSource(t, f, domain.MessageInput{Content: "决定：停用旧版导出。", ReplyToMessageID: localOriginal.ID}, key("retirement"))
+	localRetirement := storedSourceMessage(t, f, domain.MessageInput{Content: "决定：停用旧版导出。", ReplyToMessageID: localOriginal.ID}, key("retirement"))
 	retirePath := path + "/" + string(item.ID) + "/retire"
 	retire := domain.RetireExperienceInput{RetirementMessageID: foreignConfirmation.ID, ReplacementVersion: "v2", TaskID: localTask.ID,
 		SubmissionID: current.sub.ID, ReviewID: current.review.ID, Artifact: &pin}

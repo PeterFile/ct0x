@@ -12,13 +12,12 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const systemPrompt = "你是 Agent Workspace 的协作成员。仅使用本轮授权的范围、资料和工具。以最新有效事实与任务约束为准。未经用户授权，不得开工或扩大权限。用户接纳前，交付和验证均不表示任务已完成。"
+const systemPrompt = "你是 Agent Workspace 的协作成员。仅使用本轮授权的范围、资料和工具。以最新有效事实与任务约束为准。未经用户授权，不得开工或扩大权限。根据任务需要自行检查和测试。"
 const maxPromptBytes = 64 << 10
 
 type preparedRun struct {
 	request        domain.RunRequest
 	nativeBaseline domain.NativeInventoryReference
-	pinnedVerifier *preparedPinnedVerification
 	sequence       int64
 	revision       string
 	session        domain.Session
@@ -36,14 +35,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		req.SessionID = job.turn.ID
 		req.SingleUse = true
 		req.PromptCacheKey = string(job.wakeup.ID)
-		verifying := strings.HasPrefix(job.wakeup.Reason, verifierPrefix)
-		if verifying {
-			req.MCPURL = s.verifierMCPURL()
-			if req.MCPURL == "" {
-				return plan, domain.Unavailable
-			}
-		}
-		err = s.prepareCollaborationRun(ctx, job.wakeup, req, verifying)
+		err = s.prepareCollaborationRun(ctx, job.wakeup, req)
 		return plan, err
 	}
 	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
@@ -441,7 +433,7 @@ func workspacePermissions(r domain.Reader, a access, grants []domain.WorkspaceGr
 	return permissions, target, nil
 }
 
-func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, req *domain.RunRequest, verifying bool) error {
+func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, req *domain.RunRequest) error {
 	return s.read(ctx, func(r domain.Reader) error {
 		task, err := r.Task(w.Scope, w.TaskID)
 		if err != nil {
@@ -461,14 +453,6 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 		}
 		member, err := r.Member(w.Scope, w.MemberID)
 		if err != nil {
-			return err
-		}
-		if verifying {
-			work, err := verificationForWake(r, w, task, p, member)
-			if err != nil {
-				return err
-			}
-			req.Prompt, err = verificationPrompt(r, w.Scope, task, work.submission, work.tree != nil)
 			return err
 		}
 		d, err := s.delegationForLaunch(r, w, task, p, member)
@@ -546,26 +530,6 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 		req.Prompt, err = renderTaskLocalPrompt(instruction, snapshot)
 		return err
 	})
-}
-
-func verificationPrompt(r domain.Reader, scope domain.Scope, task domain.TaskDetails, sub domain.Submission, pinnedCode bool) (string, error) {
-	input, err := loadVerificationContext(r, scope, task, sub)
-	if err != nil {
-		return "", err
-	}
-	snapshot := struct {
-		TaskID       domain.ID            `json:"task_id"`
-		TaskRevision int64                `json:"task_revision"`
-		SubmissionID domain.ID            `json:"submission_id,omitempty"`
-		Summary      string               `json:"summary,omitempty"`
-		Artifacts    []domain.ArtifactRef `json:"artifacts,omitempty"`
-		verificationContext
-	}{TaskID: task.ID, TaskRevision: task.Revision, SubmissionID: sub.ID, Summary: sub.Summary, Artifacts: sub.Artifacts, verificationContext: input}
-	instruction := "你负责独立验证此提交。用 read_artifact 读取所列固定版本。返回 next_offset 时，用它作为 offset 并沿用 revision 读完，按 encoding 解码每一页。对照任务说明、验收条件、已确认约束和本版任务补充输入，再用 record_verification 登记结论和证据。"
-	if pinnedCode {
-		instruction += "当前目录是只读的固定提交。请在该目录运行与验收条件对应的测试，把构建缓存和临时文件写入私有目录。登记通过前必须已取得成功退出的验证命令。依赖缺失或测试无法执行时，如实登记。"
-	}
-	return renderTaskLocalPrompt(instruction, snapshot)
 }
 
 func renderTaskLocalPrompt(instruction string, snapshot any) (string, error) {

@@ -46,14 +46,6 @@ export function useSubmissionReceipts(path: string, messages: Message[], revisio
   return { latest, visible, ...(result?.path === path ? result : {}), retry: () => setAttempt(n => n + 1) };
 }
 
-export function verificationLabel(outcomes: SubmissionReceipt["verifications"]) {
-  const results = outcomes.filter(outcome => outcome !== "pending");
-  if (results.length > 1) return "独立验证结论不一致";
-  if (!results.length) return outcomes.length ? "独立验证尚无结论" : "独立验证结果未知";
-  const label = { passed: "独立验证通过", failed: "独立验证未通过", inconclusive: "独立验证结论不明" }[results[0]];
-  return outcomes.includes("pending") ? label + "，另有验证待定" : label;
-}
-
 export function Receipt({ receipt, message, visible }: {
   receipt: SubmissionReceipt; message: Message; visible: ReadonlySet<string>;
 }) {
@@ -64,7 +56,6 @@ export function Receipt({ receipt, message, visible }: {
     review.repair ? "用户已拒收并发起修复" : "用户已拒收";
   return <div className="submission-receipt">
     {!answer && <span>{receipt.pending ? "任务已提交，等待验收" : "任务已提交"}</span>}
-    {(!answer || !visible.has(receipt.source_message_id)) && <span>{verificationLabel(receipt.verifications)}</span>}
     {showReview && <span data-review={review?.outcome}>{outcome}</span>}
     <span title={receipt.submission_id}>任务版本 {receipt.task_revision} · 提交 {receipt.submission_id.slice(0, 8)}</span>
     {showReview && review?.reason && review.reason !== message.content && <p>{review.reason}</p>}
