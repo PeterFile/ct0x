@@ -11,6 +11,8 @@ import { inlineDecisionKind } from "../inbox/inboxData";
 import { useQuestionReceipts } from "../inbox/QuestionCard";
 import { MemberAvatar } from "../members/MemberAvatar";
 import { useFeed, useTimeline } from "./history";
+import { ChangeSummary } from "../changes/ChangeSummary";
+import { useReplyChanges, type ChangeScope } from "../changes/useReplyChanges";
 import { Receipt, useSubmissionReceipts } from "./SubmissionReceipts";
 import { LiveActivity, RunControls, Tools } from "./LiveActivity";
 import { useReplies } from "./replies";
@@ -70,6 +72,7 @@ type Props = {
   members: Member[];
   messageRevision: number;
   receiptRevision?: number;
+  changes?: ChangeScope;
   policyRevision?: number;
   visible: boolean;
   readOnly?: boolean;
@@ -92,7 +95,15 @@ type Props = {
   onSent: (result: MessageResult) => void;
 };
 
-export function Chat({ channelName, administratorId, path, members, messageRevision, receiptRevision = 0, policyRevision = 0, visible, readOnly = false, jump, mention, decisionsByMessage, activity, activityFresh = false, attachment, onAttached, uploads, onUpload, onRetryUpload, onRemoveUpload, onDecision, onAnswer, taskReference, onTaskReferenced, onOpenTask, onSent }: Props) {
+export function Chat({
+  channelName, administratorId, path, members, messageRevision,
+  changes,
+  receiptRevision = 0, policyRevision = 0, visible, readOnly = false,
+  jump, mention, decisionsByMessage, activity, activityFresh = false,
+  attachment, onAttached, uploads, onUpload, onRetryUpload, onRemoveUpload,
+  onDecision, onAnswer,
+  taskReference, onTaskReferenced, onOpenTask, onSent,
+}: Props) {
   const draftKey = draftStorageKey(path);
   const messagesPath = `${path}/messages`;
   const [draft, setDraft] = useState(() => readLocal(draftKey, emptyDraft));
@@ -108,6 +119,7 @@ export function Chat({ channelName, administratorId, path, members, messageRevis
   const answeredScope = feed.items.find(item => item.source_kind === "local_user_policy" && item.reply_to_message_id);
   const answered = useQuestionReceipts(onAnswer && !readOnly ? answeredScope : undefined, receiptRevision);
   const questionReceipts = useMemo(() => new Map(answered?.map(item => [item.source_message_id, item])), [answered]);
+  const changed = useReplyChanges(changes, feed.items, receiptRevision, activityFresh);
   const receipts = useSubmissionReceipts(path, feed.items, receiptRevision, activityFresh);
   const quoteContent = draft.quote?.content;
   const replyPreview = useMemo(() => quoteContent && plainMessageExcerpt(quoteContent).slice(0, 160), [quoteContent]);
@@ -338,6 +350,7 @@ export function Chat({ channelName, administratorId, path, members, messageRevis
           <p>{rows.length ? "这里是频道消息的起点。" : "暂无消息"}</p>
         </div>}
         {feed.failure && <p role="alert">{feed.failure}</p>}
+        {changed.error && <div role="alert">无法读取文件变更。<button type="button" onClick={changed.retry}>重试读取变更</button></div>}
         <LiveActivity history={rows} activity={replies.visible} path={path} names={memberById} administratorId={administratorId} onPreview={setPreview}>
           {({ message, divider, grouped: consecutive, time, stamp, quoted, excerpt }, interrupted) => {
             const grouped = consecutive && !interrupted;
@@ -375,6 +388,8 @@ export function Chat({ channelName, administratorId, path, members, messageRevis
                   {message.task_id && receipts.latest.get(message.task_id) === message.id && <button type="button" className="message-task" onClick={() => onOpenTask(message.task_id!)}>
                     <Icon name="tasks" size={15} />查看关联任务
                   </button>}
+                  {changed.byMessage.get(message.id)?.map(run =>
+                    <ChangeSummary key={run.run_id} run={run} onLocate={timeline.locate} />)}
                   {(message.route?.status !== "clarification" || !decisionsByMessage || decision) &&
                     <MessageRouting message={message} members={activeMembers} memberNames={names} path={messagesPath} readOnly={readOnly}
                       onRerouted={result => { add([result.message]); onSent(result); }} />}

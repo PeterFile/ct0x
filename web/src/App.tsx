@@ -442,6 +442,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       </header>
       {status === "offline" && <div className="connection-warning" role="status">连接中断，正在重连</div>}
       {path ? <Chat key={`${path}:${restoredChat}`} path={path} channelName={channel?.name} readOnly={scopeArchived} members={members.data ?? emptyMembers}
+        changes={scope && !scopeArchived ? { ...scope, grantRevision: revision("grant", scope) } : undefined}
         receiptRevision={revision("task", scope) + revision("decision", scope) + revision("turn", scope)}
         policyRevision={revision("policy", scope)}
         messageRevision={revision("message", scope) + revision("delivery", scope) + revision("turn", scope)}
