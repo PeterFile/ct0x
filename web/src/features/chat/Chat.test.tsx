@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { Member, Message } from "../../api/types";
+import type { Decision, Member, Message } from "../../api/types";
 import { applyLiveActivity } from "../../api/liveActivity";
 import { stubDialogMethods } from "../../test/dialog";
 import { Chat } from "./Chat";
@@ -616,6 +616,39 @@ it("正式消息先到但原轮核对失败时，重合片段可展开，正文�
   fireEvent.click(detail);
   expect(screen.getByText(frame.text)).toBeVisible();
   expect(screen.getByRole("button", { name: "重新核对回复" })).toBeEnabled();
+});
+
+it("同轮的一个问题仍待答时保留步骤，过期、其他成员和历史问题不算", async () => {
+  const steps = { turn_id: "checking", state: "succeeded" as const, count: 1,
+    tools: [{ index: 1, kind: "read" as const, name: "读取列名", state: "succeeded" as const }] };
+  const completed = { ...message, task_id: "task", reply_steps: steps };
+  const question = { ...scope, id: "q1", version: 1, source_message_id: "source", author_turn_id: steps.turn_id,
+    author_member_id: member.id, owner_member_id: member.id, kind: "decision" as const, task_id: "task", relay: "task_owner" as const,
+    status: "open" as const, question: { text: "要导出哪一列？" } };
+  const read = vi.fn().mockResolvedValueOnce(page(completed));
+  vi.stubGlobal("fetch", read);
+  const show = (...questions: Decision[]) =>
+    <Chat {...chat([member]).props} decisionsByMessage={new Map(questions.map(item => [item.source_message_id, item]))} />;
+  const view = render(show());
+  const progress = (await screen.findByText("已完成 1 个步骤")).closest("details")!;
+  for (const invalid of [
+    { status: "answered" as const }, { author_turn_id: "another" }, { channel_id: "another" }, { project_id: "another" },
+    { owner_member_id: "another" }, { author_member_id: "another" }, { task_id: "another" }, { kind: "authorization" as const },
+    { expires_at: "2001-02-03T00:00:00Z" },
+  ]) {
+    view.rerender(show({ ...question, ...invalid }));
+    expect(progress).not.toHaveAttribute("open");
+  }
+  const other = { ...question, id: "q2", source_message_id: "second", question: { ...question.question, action: "native_reply" as const } };
+  view.rerender(show(question, other));
+  expect(await screen.findByText("读取列名")).toBeVisible();
+  expect(screen.getByText(/等待回答/)).toBeVisible();
+  view.rerender(show(other));
+  expect(screen.getByText("读取列名")).toBeVisible();
+  view.rerender(show());
+  await waitFor(() => expect(screen.queryByText("读取列名")).toBeNull());
+  expect(screen.getByText("已完成 1 个步骤")).toBeVisible();
+  expect(read).toHaveBeenCalledTimes(1);
 });
 
 it("只有真实步骤才显示摘要，全部成功后收起，展开时只展示本轮的公开内容", async () => {
