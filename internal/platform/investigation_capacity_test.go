@@ -819,7 +819,11 @@ func TestQueuedInvestigationPromptIncludesFullScopedSourceReport(t *testing.T) {
 	}
 	blockerID := blockerMsg.Task.ID
 
-	prompts := make(chan domain.RunRequest, 8)
+	type taskRequest struct {
+		taskID domain.ID
+		prompt string
+	}
+	requests := make(chan taskRequest, 1)
 	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 		at := time.Now().UTC()
 		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at, NativeSessionID: "inv-" + string(req.SessionID)}); err != nil {
@@ -829,7 +833,7 @@ func TestQueuedInvestigationPromptIncludesFullScopedSourceReport(t *testing.T) {
 		if err != nil {
 			return domain.ExecutionReceipt{}, err
 		}
-		if id.MemberID == reporter.ID && strings.Contains(req.Prompt, "请报告发现的现象。") {
+		if id.MemberID == reporter.ID {
 			report, err := publishInvestigationReport(ctx, f.s, id, longReport, "long-clue")
 			if err != nil {
 				return domain.ExecutionReceipt{}, err
@@ -838,8 +842,8 @@ func TestQueuedInvestigationPromptIncludesFullScopedSourceReport(t *testing.T) {
 				return domain.ExecutionReceipt{}, err
 			}
 		}
-		if id.MemberID == worker.ID {
-			prompts <- req
+		if id.MemberID == worker.ID && id.TaskID != "" {
+			requests <- taskRequest{taskID: id.TaskID, prompt: req.Prompt}
 		}
 		return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, NativeSessionID: "inv-" + string(req.SessionID), AcceptedAt: &at, FinishedAt: &at}, nil
 	}
@@ -850,39 +854,47 @@ func TestQueuedInvestigationPromptIncludesFullScopedSourceReport(t *testing.T) {
 
 	requestInvestigationReport(t, f, scope, reporter.ID, "请报告发现的现象。", "ask-reporter")
 	waitProviderRun(t, f, reporter.ID, domain.RunSucceeded)
+	var queued []domain.DispatchIntent
 	waitFor(t, func() bool {
-		var queued int
-		_ = f.db.View(f.ctx, func(r domain.Reader) error {
-			items, err := r.DispatchQueue(10, 0)
-			if err == nil {
-				for _, item := range items {
-					if item.Investigation != nil {
-						queued++
-					}
-				}
-			}
+		if err := f.db.View(f.ctx, func(r domain.Reader) error {
+			var err error
+			queued, err = r.DispatchQueue(10, 0)
 			return err
-		})
-		return queued == 1
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return len(queued) == 1 && queued[0].Investigation != nil && queued[0].Investigation.Condition >= 0
 	})
+	reportID := queued[0].MessageID
 
-	for i := range 55 {
-		f.message(t, domain.MessageInput{
-			Content: fmt.Sprintf("后续无关进展消息 %02d", i+1),
-		}, key(fmt.Sprintf("noise-%02d", i+1)))
+	chat := f.message(t, domain.MessageInput{
+		Content: "后续无关进展消息 01", RecipientMemberIDs: []domain.ID{worker.ID},
+	}, key("noise-01"))
+	if run := waitForContextRun(t, f, scope, worker.ID, chat.Message.ID); run.TaskID != "" {
+		t.Fatalf("ordinary chat unexpectedly ran as task %s", run.TaskID)
+	}
+	for i := 2; i <= 55; i++ {
+		runtimeFixtureTimelineNote(t, f, scope, fmt.Sprintf("后续无关进展消息 %02d", i))
 	}
 
 	if _, err := f.s.CancelTask(f.ctx, scope, blockerID, "释放调查容量", key("release-inv-cap")); err != nil {
 		t.Fatal(err)
 	}
 
-	var workerReq domain.RunRequest
 	select {
-	case workerReq = <-prompts:
+	case req := <-requests:
+		task, err := f.s.Task(f.ctx, scope, req.taskID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if task.Mandate == nil || task.Mandate.OriginMessageID != reportID {
+			t.Fatalf("worker task %s did not originate from queued report %s", req.taskID, reportID)
+		}
+		t.Logf("worker %s completed chat %s before investigation task %s for report %s", worker.ID, chat.Message.ID, req.taskID, reportID)
+		if !strings.Contains(req.prompt, tailEvidence) {
+			t.Fatalf("queued investigation task %s omitted tail evidence from report %s beyond the 240-character excerpt and 50-message history window", req.taskID, reportID)
+		}
 	case <-time.After(6 * time.Second):
 		t.Fatal("queued read-only investigation did not start after capacity released")
-	}
-	if !strings.Contains(workerReq.Prompt, tailEvidence) {
-		t.Fatalf("queued investigation prompt omitted tail report evidence beyond 240 chars and 50-message history window: %s", workerReq.Prompt)
 	}
 }
