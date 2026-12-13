@@ -31,6 +31,7 @@ const (
 	openCodeReadMarker   = "private-run-fixture-2026"
 	openCodePrivateCall  = "call_open_code_private"
 	openCodeOutsideCall  = "call_open_code_outside"
+	openCodeQuestionCall = "call_open_code_question"
 	openCodeHostMarker   = "host-only-credential-fixture"
 )
 
@@ -186,7 +187,46 @@ func TestWorkspaceRunsOpenCodeThroughPrivateModel(t *testing.T) {
 	if !selected.Capabilities.ContextWindow || selected.Capabilities.Resume || selected.Capabilities.Usage {
 		t.Fatalf("OpenCode observed capabilities do not match its context window evidence: %+v", selected)
 	}
+	checkOpenCodeQuestion(t, client, origin, channelURL, member.ID)
 	p.stop(t, false)
+}
+
+func checkOpenCodeQuestion(t *testing.T, client *http.Client, origin, channelURL string, member domain.ID) {
+	t.Helper()
+	var sent domain.MessageResult
+	offlineHTTP(t, client, http.MethodPost, channelURL+"/messages", fmt.Sprintf(`{"content":"请询问 AW_OPEN_CODE_CHOICE 选择哪种格式","recipient_member_ids":[%q]}`, member), "opencode-question", http.StatusCreated, &sent)
+	requirePendingOfflineChat(t, sent)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	turn := waitOpenCodeActiveTurn(t, ctx, client, origin, sent.Message.ID)
+	var question domain.Decision
+	for question.ID == "" {
+		var pending domain.Page[domain.Decision]
+		offlineHTTP(t, client, http.MethodGet, origin+"/api/v1/me/pending-decisions", "", "", http.StatusOK, &pending)
+		for _, item := range pending.Items {
+			if item.AuthorTurnID == turn && item.OwnerMemberID == member && item.Question.Action == domain.NativeReply {
+				question = item
+			}
+		}
+		if question.ID == "" {
+			select {
+			case <-ctx.Done():
+				t.Fatal("未收到当前 OpenCode 工作的原生问题")
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+	}
+	if len(question.Question.Items) != 1 || len(question.Question.Items[0].Options) != 2 || question.Question.Items[0].Options[0].Label != "CSV" {
+		t.Fatal("原生问题选项不匹配")
+	}
+	item := question.Question.Items[0]
+	answer, _ := json.Marshal(domain.AnswerInput{Version: question.Version, Answers: []domain.QuestionAnswer{{QuestionID: item.ID, OptionIDs: []domain.ID{item.Options[0].ID}, Text: "保留表头"}}})
+	var answered domain.Decision
+	offlineHTTP(t, client, http.MethodPost, origin+"/api/v1/me/decisions/"+string(question.ID)+"/answer", string(answer), "opencode-answer", http.StatusOK, &answered)
+	run := waitOfflineRun(t, client, origin, sent.Message.ID)
+	if answered.Status != domain.DecisionAnswered || run.ID != turn || run.State != domain.RunSucceeded || run.Reply == nil || run.Reply.Content != "原轮已收到选择" {
+		t.Fatal("原轮没有收到准确答复")
+	}
 }
 
 func waitOpenCodeActiveTurn(t *testing.T, ctx context.Context, client *http.Client, endpoint string, message domain.ID) domain.ID {
@@ -236,7 +276,9 @@ func workspaceOpenCodeFixture(t *testing.T, dir, outside string, seen [2]chan st
 			return
 		}
 		var exerciseRead, availableRead, readResult, outsideResult bool
+		var exerciseQuestion, availableQuestion, questionResult bool
 		for _, msg := range request.Messages {
+			exerciseQuestion = exerciseQuestion || msg.Role == "user" && strings.Contains(string(msg.Content), "AW_OPEN_CODE_CHOICE")
 			exerciseRead = exerciseRead || msg.Role == "user" && strings.Contains(string(msg.Content), "AW_OPEN_CODE_PRIVATE_READ")
 			if strings.Contains(string(msg.Content), openCodeHostMarker) || strings.Contains(string(msg.Content), "synthetic-host-credential") {
 				t.Error("host-only credential reached the model")
@@ -245,6 +287,11 @@ func workspaceOpenCodeFixture(t *testing.T, dir, outside string, seen [2]chan st
 				continue
 			}
 			switch msg.Tool {
+			case openCodeQuestionCall:
+				questionResult = true
+				if !strings.Contains(string(msg.Content), "CSV") || !strings.Contains(string(msg.Content), "保留表头") {
+					t.Error("模型未收到单选及补充")
+				}
 			case openCodePrivateCall:
 				readResult = true
 				positive.Store(strings.Contains(string(msg.Content), openCodeReadMarker))
@@ -254,12 +301,20 @@ func workspaceOpenCodeFixture(t *testing.T, dir, outside string, seen [2]chan st
 			}
 		}
 		for _, tool := range request.Tools {
+			availableQuestion = availableQuestion || tool.Function.Name == "question"
 			availableRead = availableRead || tool.Function.Name == "read"
 		}
 		var deltas []map[string]any
 		reason := "stop"
 		reply := readResult && outsideResult
 		switch {
+		case questionResult:
+			deltas = []map[string]any{{"role": "assistant", "content": "原轮已收到选择"}}
+		case exerciseQuestion && availableQuestion:
+			args := `{"questions":[{"header":"格式","question":"请选择导出格式","options":[{"label":"CSV","description":"便于查看"},{"label":"ZIP","description":"压缩归档"}]}]}`
+			call := map[string]any{"index": 0, "id": openCodeQuestionCall, "type": "function", "function": map[string]string{"name": "question", "arguments": args}}
+			deltas = []map[string]any{{"role": "assistant", "tool_calls": []any{call}}}
+			reason = "tool_calls"
 		case reply:
 			deltas = []map[string]any{{"role": "assistant", "content": openCodeFirstReply}, {"content": openCodeRestOfReply}}
 		case exerciseRead && availableRead:

@@ -486,7 +486,7 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 	var fence *sandboxFence
 	var err error
 	if openCodeModel != "" {
-		launch, err = prepareOpenCodeLaunch(ctx, d)
+		launch, err = prepareOpenCodeLaunch(ctx, d, req.OpenQuestion != nil)
 		if err != nil {
 			return receipt, err
 		}
