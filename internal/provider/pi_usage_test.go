@@ -12,7 +12,7 @@ import (
 
 func TestPiUsageLedger(t *testing.T) {
 	var state piState
-	if err := json.Unmarshal([]byte(`{"sessionId":"native-1","model":{"provider":"test","id":"m","cost":{"input":1,"output":3,"cacheRead":0.1,"cacheWrite":2,"tiers":[{"inputTokensAbove":100,"input":2,"output":6,"cacheRead":0.2,"cacheWrite":4}]}}}`), &state); err != nil {
+	if err := json.Unmarshal([]byte(`{"sessionId":"native-1","model":{"provider":"test","id":"m","api":"openai-codex-responses","baseUrl":"https://chatgpt.com/backend-api","cost":{"input":1,"output":3,"cacheRead":0.1,"cacheWrite":2,"tiers":[{"inputTokensAbove":100,"input":2,"output":6,"cacheRead":0.2,"cacheWrite":4}]}}}`), &state); err != nil {
 		t.Fatal(err)
 	}
 	state.SessionFile = filepath.Join(t.TempDir(), "session.jsonl")

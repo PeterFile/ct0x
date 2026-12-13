@@ -25,7 +25,7 @@ func TestAggregateUsageCosts(t *testing.T) {
 		{Amount: "NaN", Currency: "USD", Basis: domain.CostProviderReported},
 		nil,
 	} {
-		ledger.Record(domain.UsageReceipt{ID: domain.ID(fmt.Sprint(i)), Time: time.Now(),
+		ledger.Record(domain.UsageReceipt{ID: domain.ID(fmt.Sprint(i)), Model: "shared-model", Time: time.Now(),
 			UsageSource: domain.UsageSource{RunID: "run", TaskID: "task", TaskTitle: "任务"},
 			Accounting:  &domain.InferenceAccounting{Cost: cost, Usage: &domain.Usage{InputTokens: 27, CacheReadTokens: 10, OutputTokens: 5}, CacheWriteTokens: &write, Complete: true}})
 	}
@@ -33,6 +33,9 @@ func TestAggregateUsageCosts(t *testing.T) {
 	want := domain.UsageTotals{UsageTokens: domain.UsageTokens{Input: 70, Output: 35, CacheRead: 70, CacheWrite: 49}, Aggregates: 7, ActualUSD: 0.15, EstimatedUSD: 0.1, SubscriptionUSD: 0.25, UnknownCosts: 3}
 	if report.Totals != want || len(report.Rankings["task"]) != 1 || report.Rankings["task"][0].UsageTotals != want {
 		t.Fatalf("usage or price = %+v", report)
+	}
+	if models := report.Rankings["model"]; len(models) != 1 || models[0].ID != "shared-model" || models[0].UsageTotals != want {
+		t.Fatalf("cost sources for one model = %+v", models)
 	}
 }
 

@@ -549,7 +549,7 @@ func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionRec
 					return err
 				}
 			}
-			if call, ok := msg.Usage.call(state); ok {
+			if call, ok := msg.Usage.call(model.Model, state.Model.Cost); ok {
 				key := piCallKey{msg.ResponseID, string(msg.Timestamp), call.UsageTokens}
 				if key.responseID != "" {
 					if seen[key] {

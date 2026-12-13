@@ -1,7 +1,6 @@
 package provider
 
 import (
-	"strings"
 	"time"
 
 	"agentworkspace/internal/domain"
@@ -19,7 +18,7 @@ type piCallUsage struct {
 	Cost                                 struct{ Total *float64 }
 }
 
-func (u *piCallUsage) call(state piState) (domain.UsageCall, bool) {
+func (u *piCallUsage) call(model string, price usage.Price) (domain.UsageCall, bool) {
 	if u == nil || u.Input == nil || u.Output == nil || u.CacheRead == nil || u.CacheWrite == nil {
 		return domain.UsageCall{}, false
 	}
@@ -27,12 +26,9 @@ func (u *piCallUsage) call(state piState) (domain.UsageCall, bool) {
 	if !usage.ValidTokens(tokens) || tokens == (domain.UsageTokens{}) {
 		return domain.UsageCall{}, false
 	}
-	call := domain.UsageCall{Model: state.Model.ID, Time: time.Now().UTC(), UsageTokens: tokens, CostBasis: domain.UsageUnknown}
-	if cost := state.Model.Cost.Estimate(tokens, u.CacheWrite1h, u.Cost.Total); cost != nil {
+	call := domain.UsageCall{Model: model, Time: time.Now().UTC(), UsageTokens: tokens, CostBasis: domain.UsageUnknown}
+	if cost := price.Estimate(tokens, u.CacheWrite1h, u.Cost.Total); cost != nil {
 		call.CostBasis, call.CostUSD = domain.UsageEstimated, cost
-		if state.Model.API == "openai-codex-responses" && strings.HasPrefix(state.Model.BaseURL, "https://chatgpt.com/") {
-			call.CostBasis = domain.UsageSubscription
-		}
 	}
 	return call, true
 }
