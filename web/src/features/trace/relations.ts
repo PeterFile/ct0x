@@ -1,5 +1,10 @@
 import type { AgentRun, RunState, Scope } from "../../api/types";
 
+export type TraceStats = {
+  elapsed_ms?: number;
+  failed_runs: number;
+};
+
 export type TraceRun = {
   id: string;
   task_id?: string;
@@ -9,6 +14,7 @@ export type TraceRun = {
   created_at: string;
   accepted_at?: string;
   finished_at?: string;
+  stats: TraceStats;
 };
 
 type TraceLink = {
@@ -26,6 +32,7 @@ export interface RunTrace extends Scope {
   task_id?: string;
   runs: TraceRun[];
   links: TraceLink[];
+  stats: TraceStats;
   partial?: boolean;
 }
 

@@ -88,6 +88,9 @@ func allowPublicEgress(req domain.RunRequest) bool {
 
 func codexAppServerArgs(req domain.RunRequest) []string {
 	args := []string{}
+	if req.OpenQuestion != nil {
+		args = append(args, "-c", "features.default_mode_request_user_input=true")
+	}
 	for _, feature := range strings.Fields("apps hooks shell_tool unified_exec multi_agent multi_agent_v2 code_mode code_mode_only code_mode_only_strict_3p_tools code_mode_host tool_suggest") {
 		args = append(args, "-c", "features."+feature+"=false")
 	}
@@ -113,6 +116,9 @@ func nativeCodexTOMLConfig(req domain.RunRequest, extraFeatures, extraSections s
 	webSearch, plugins := `"disabled"`, "false"
 	if allowPublicEgress(req) {
 		webSearch, plugins = `"live"`, "true"
+	}
+	if req.OpenQuestion != nil {
+		extraFeatures += "default_mode_request_user_input = true\n"
 	}
 	return fmt.Sprintf(`approval_policy = "never"
 check_for_update_on_startup = false
@@ -210,9 +216,13 @@ func (env codexEnvironment) matches(want codexEnvironment) bool {
 }
 
 type codexFrame struct {
-	ID                    *int
+	ID                    json.RawMessage
 	Method                string
 	Error, Result, Params json.RawMessage
+}
+
+func (f codexFrame) matchesID(id int) bool {
+	return string(f.ID) == strconv.Itoa(id)
 }
 
 type codexProtocol struct {
@@ -254,7 +264,7 @@ func (c *codexProtocol) callResponse(method string, params any, consume func(cod
 		}
 		if frame.Method != "" {
 			if frame.ID != nil {
-				if err := c.w.send(map[string]any{"id": frame.ID, "error": map[string]any{"code": -32601, "message": "提供方客户端请求未获授权"}}); err != nil {
+				if err := c.rejectRequest(frame.ID); err != nil {
 					return codexFrame{}, err
 				}
 			} else if consume != nil {
@@ -264,7 +274,7 @@ func (c *codexProtocol) callResponse(method string, params any, consume func(cod
 			}
 			continue
 		}
-		if frame.ID != nil && *frame.ID == c.id {
+		if frame.matchesID(c.id) {
 			return frame, nil
 		}
 	}
@@ -497,7 +507,6 @@ func (t *codexTurnEvents) recordVerificationCommand(item codexItem) error {
 }
 
 func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceipt, event func(domain.ProviderEvent) error, compact, warm bool) error {
-	w := c.w
 	if !warm {
 		if err := c.initialize(); err != nil {
 			return err
@@ -649,20 +658,11 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 			}
 		}
 	}
-	if c.steering != nil {
-		if err := c.observeSteerableTurn(&t); err != nil {
-			return err
-		}
-	} else {
-		for t.terminal == nil {
-			var frame codexFrame
-			if err := w.read(&frame); err != nil {
-				return err
-			}
-			if err := c.consumeTurnFrame(&t, frame); err != nil {
-				return err
-			}
-		}
+	if compact {
+		req.OpenQuestion = nil
+	}
+	if err := c.observeTurn(&t, req.OpenQuestion); err != nil {
+		return err
 	}
 	if c.requireWorker != nil {
 		if err := c.requireWorker(); err != nil {
@@ -717,13 +717,6 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 
 func codexTextInput(text string) []map[string]any {
 	return []map[string]any{{"type": "text", "text": text, "text_elements": []any{}}}
-}
-
-func (c *codexProtocol) consumeTurnFrame(t *codexTurnEvents, frame codexFrame) error {
-	if frame.ID != nil && frame.Method != "" {
-		return c.w.send(map[string]any{"id": frame.ID, "error": map[string]any{"code": -32601, "message": "提供方客户端请求未获授权"}})
-	}
-	return t.consume(frame)
 }
 
 func (c *codexProtocol) ready(baseline func(codexFrame) error, warm bool, toolCount int) error {

@@ -1,9 +1,10 @@
 import { type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Avatar } from "../../Avatar";
 import { Icon, type IconName } from "../../Icon";
+import { request } from "../../api/client";
 import type { AgentRun } from "../../api/types";
 import { id, type PanelContext, useRead } from "../operations/shared";
-import { matchesRun, type RunTrace } from "./relations";
+import { matchesRun, relatedTrace, type RunTrace } from "./relations";
 import { collaborationTrace, duration, runTrace, type TraceStep } from "./trace";
 import "./trace.css";
 
@@ -77,14 +78,16 @@ function Playback({ span, timeline }: { span: number; timeline: RefObject<HTMLOL
 
 type Props = {
   run: AgentRun;
-  context: PanelContext;
+  context?: PanelContext;
   graph?: RunTrace;
-  initialRunID: string;
+  initialRunID?: string;
   memberLabel?: string;
   onClose: () => void;
 };
 
-export function TraceDialog({ run, context, graph, initialRunID, memberLabel, onClose }: Props) {
+const standalone: PanelContext = { request, revision: 0, members: [] };
+
+export function TraceDialog({ run, context = standalone, graph: supplied, initialRunID = run.id, memberLabel, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const title = useId();
@@ -92,6 +95,9 @@ export function TraceDialog({ run, context, graph, initialRunID, memberLabel, on
   const [opened, setOpened] = useState<string>();
   const [chosen, setChosen] = useState(initialRunID);
   const selector = useRef<HTMLSelectElement>(null);
+  const relations = useRead<RunTrace>(context, context === standalone && !supplied && run.channel_id ?
+    "/api/v1/me/agent-runs/" + id(run.id) + "/trace" : undefined);
+  const graph = supplied ?? relatedTrace(run, relations.data);
   const overview = useMemo(() => graph && collaborationTrace(graph), [graph]);
   const entry = graph?.runs.find(item => item.id === chosen);
   const full = !!overview && !entry;
@@ -158,6 +164,7 @@ type BoardProps = {
 function TraceBoard({ trace, run, memberLabel, query, opened, setOpened, clearSearch, inspect }: BoardProps) {
   const selected = useRef<HTMLButtonElement>(null);
   const { rows, longest, errors, span, from } = trace;
+  const clock = "clock" in trace ? trace.clock : span;
   const filter = query.trim().toLowerCase();
   const visible = rows.filter(row => [row.name, row.detail, row.source, row.state].join(" ").toLowerCase().includes(filter));
   const percent = (value: number) => span ? 100 * (value - from) / span : 0;
@@ -193,7 +200,7 @@ function TraceBoard({ trace, run, memberLabel, query, opened, setOpened, clearSe
       </div>
       <div className="trace-axis">
         <span>实际步骤 · {visible.length}</span>
-        <div>{span ? ticks.map(tick => <span key={tick}>{duration(span * tick)}</span>) : "未记录时间范围"}</div>
+        <div>{clock ? ticks.map(tick => <span key={tick}>{duration(clock * tick)}</span>) : "未记录时间范围"}</div>
         <span>时长</span>
       </div>
       <ol ref={timeline} className="trace-rows" aria-label="实际步骤">
@@ -208,7 +215,7 @@ function TraceBoard({ trace, run, memberLabel, query, opened, setOpened, clearSe
                 {row.targets ? <small>{row.state}</small> : row.failed ? <small>失败</small> : row.state === "结果待核对" && <small>待核对</small>}
               </span>
               <span className="trace-track" aria-hidden="true">
-                {row.at !== undefined && <i style={{ left: percent(row.at) + "%", width: (span ? (row.elapsed ?? 0) / span * 100 : 0) + "%" }} />}
+                {row.at !== undefined && <i style={{ left: percent(row.at) + "%", width: (span ? (row.interval ?? 0) / span * 100 : 0) + "%" }} />}
               </span>
               <span className="trace-time">{rowTime(row)}{row === longest && <small>最慢</small>}</span>
             </button>
@@ -222,6 +229,6 @@ function TraceBoard({ trace, run, memberLabel, query, opened, setOpened, clearSe
         <span className="trace-wait">等待</span><span>失败</span>
       </div>
     </div>
-    <Playback key={span} span={trace.canReplay ? span : 0} timeline={timeline} />
+    <Playback key={clock} span={trace.canReplay ? clock : 0} timeline={timeline} />
   </>;
 }

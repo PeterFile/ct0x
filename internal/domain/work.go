@@ -501,6 +501,7 @@ type Decision struct {
 	WithdrawnAt         *time.Time        `json:"withdrawn_at,omitempty"`
 
 	UnavailableOptionIndices []int                  `json:"unavailable_option_indices,omitempty"`
+	NativeReplyState         NativeReplyState       `json:"native_reply_state,omitempty"`
 	AnswerReview             *DecisionReviewReceipt `json:"answer_review,omitempty"`
 }
 

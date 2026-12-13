@@ -45,6 +45,9 @@ func (s *Service) Start(ctx context.Context) error {
 	var recovery []domain.Turn
 	var unlaunchedDarwin []domain.DarwinVerificationRecord
 	if err := s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
+		if err := tx.WithdrawNativeQuestions(now()); err != nil {
+			return err
+		}
 		active, err := tx.ActiveTurns()
 		if err != nil {
 			return err
@@ -765,6 +768,11 @@ func (s *Service) execute(ctx context.Context, job run) {
 		}
 	}
 	if err == nil {
+		if !usesTaskLocalContext(job.wakeup.Reason) && memberAllowsTool(job.member, domain.ToolProposeTaskDecision) {
+			plan.request.OpenQuestion = func(ctx context.Context, question domain.NativeQuestion) (domain.NativePrompt, error) {
+				return s.openNativeQuestion(ctx, job, question)
+			}
+		}
 		receipt, err = job.node.Transport.Run(ctx, plan.request, func(e domain.ProviderEvent) error {
 			if e.Activity != nil && e.Process == nil && e.AcceptedAt == nil && e.NativeWorker == nil &&
 				e.WorktreeVolumeLease == nil && e.VerificationCommand == nil && e.DarwinVerification == nil {

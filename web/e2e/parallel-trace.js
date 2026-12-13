@@ -27,7 +27,11 @@ async page => {
   const entries = rows.getByRole("listitem");
   const values = await dialog.locator(".trace-metrics > div").evaluateAll(items =>
     Object.fromEntries(items.map(el => [el.querySelector("dt").textContent, el.querySelector("dd").textContent])));
-  if (values["已认领轮次"] !== "3" || values["成员"] !== "2" || values["失败轮次"] !== "1" ||
+  const elapsed = graph.stats.elapsed_ms;
+  const amount = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
+  const duration = elapsed > 0 && elapsed < 1000 ? amount.format(elapsed) + " 毫秒" : amount.format(elapsed / 1000) + " 秒";
+  if (graph.stats.usage.aggregates !== 3 || graph.stats.usage.calls !== 0 || values["全程耗时"] !== duration ||
+      values["已认领轮次"] !== "3" || values["成员"] !== "2" || values["失败轮次"] !== String(graph.stats.failed_runs) ||
       await entries.count() !== 4 || /内部样本|private-read/.test(await dialog.innerText())) throw Error("全程统计或公开记录有误");
   const marks = await rows.locator(".trace-track i").evaluateAll(bars => bars.map(bar => ({
     label: bar.closest("button").innerText, from: parseFloat(bar.style.left), width: parseFloat(bar.style.width),
@@ -55,6 +59,7 @@ async page => {
   if (!(await page.locator(":focus").innerText()).includes("样本检查")) throw Error("未定位并行成员的错误");
   await page.setViewportSize({ width: 390, height: 844 });
   const slider = dialog.getByRole("slider", { name: "回放位置" });
+  if (Number(await slider.getAttribute("max")) !== elapsed) throw Error("回放范围与真实全程耗时不符");
   await slider.press("Home");
   await slider.press("PageUp");
   if (Number(await slider.inputValue()) <= 0 || await dialog.evaluate(el =>
@@ -65,7 +70,8 @@ async page => {
   await page.screenshot({ path: "mobile.png" });
   await button(dialog.getByLabel("步骤详情"), /样本检查/).press("Enter");
   await button(rows, /样本.csv/).waitFor();
-  if (await select.inputValue() !== failed.id || (await dialog.innerText()).includes("private-read")) throw Error("未按对应轮次读取公开回执");
+  if (await select.inputValue() !== failed.id || (await dialog.innerText()).includes("private-read") ||
+      await dialog.getByText("模型调用", { exact: true }).evaluate(el => el.nextElementSibling.textContent) !== "未知") throw Error("未按对应轮次读取公开回执");
   await page.screenshot({ path: "member.png" });
   await button(dialog, "协作全程").click();
   await button(rows, /等待回答/).click();

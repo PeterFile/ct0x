@@ -189,8 +189,16 @@ func TestOpenCodeLiveInstalledBinaryInSandbox(t *testing.T) {
 		receipt.Process != procID || procID.PID <= 1 || receipt.Provider == nil || receipt.Provider.Trust != domain.ProviderSandbox {
 		t.Fatalf("live opencode Run = %+v, err = %v", receipt, err)
 	}
-	if runtime.GOOS == "darwin" && (receipt.Usage == nil || receipt.Usage.InputTokens <= 0 || receipt.Usage.OutputTokens <= 0) {
-		t.Fatalf("expected opencode usage, got %+v", receipt.Usage)
+	if receipt.Usage == nil || *receipt.Usage != (domain.Usage{InputTokens: 35, CacheReadTokens: 2, OutputTokens: 5}) {
+		t.Fatalf("synthetic OpenCode usage = %+v", receipt.Usage)
+	}
+	if runtime.GOOS == "darwin" {
+		if len(receipt.UsageCalls) != 1 || receipt.UsageCalls[0].UsageTokens != (domain.UsageTokens{Input: 33, CacheRead: 2, Output: 5}) ||
+			receipt.UsageCalls[0].Model != "aw-fixture/fixture-chat" || receipt.UsageCalls[0].CostBasis != domain.UsageUnknown {
+			t.Fatalf("NDJSON calls = %+v", receipt.UsageCalls)
+		}
+	} else if len(receipt.UsageCalls) != 0 || receipt.Accounting == nil {
+		t.Fatalf("ACP aggregate = %+v, calls = %+v", receipt.Accounting, receipt.UsageCalls)
 	}
 	if n := modelCalls.Load(); n == 0 {
 		t.Fatal("run did not reach the synthetic model")

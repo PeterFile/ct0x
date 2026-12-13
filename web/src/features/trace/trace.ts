@@ -18,6 +18,7 @@ export type TraceStep = {
   id: string;
   kind: "phase" | "wait" | "tool" | "file" | "result" | "run" | "handoff";
   memberID?: string;
+  recordedMS?: number;
   targets?: { id: string; label: string }[];
   name: string;
   state: string;
@@ -52,9 +53,15 @@ function costLabel(cost: NonNullable<ExecutionReceipt["accounting"]>["cost"]) {
   return prices[cost.basis] + " " + (cost.currency === "USD" ? "$" : cost.currency + " ") + cost.amount;
 }
 
+function count(value?: number): value is number {
+  return value !== undefined && Number.isSafeInteger(value) && value >= 0;
+}
+
 function timeline(steps: TraceStep[], created?: number, finished?: number) {
-  const rows = steps.map(step => ({ ...step, at: step.start ?? step.end, elapsed: elapsed(step.start, step.end) }))
-    .sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
+  const rows = steps.map(step => {
+    const interval = elapsed(step.start, step.end);
+    return { ...step, at: step.start ?? step.end, interval, elapsed: step.recordedMS ?? interval };
+  }).sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
   const times = [created, finished, ...rows.flatMap(row => [row.start, row.end])].filter((t): t is number => t !== undefined);
   const from = times.length ? Math.min(...times) : 0;
   const span = times.length ? Math.max(...times) - from : 0;
@@ -123,7 +130,6 @@ export function runTrace(run: AgentRun) {
   const truncated = receipt?.tools_cropped || run.active_tools_cropped;
   const tokens = usage && usage.input_tokens + usage.output_tokens;
   const write = accounting?.cache_write_tokens;
-  const count = (value: number | undefined) => value !== undefined && Number.isSafeInteger(value) && value >= 0;
   const valid = usage && count(usage.input_tokens) && count(usage.cache_read_tokens) && count(usage.output_tokens) &&
     usage.cache_read_tokens <= usage.input_tokens && count(tokens);
   const metrics = [
@@ -156,10 +162,11 @@ export function collaborationTrace(graph: RunTrace) {
   const members = new Set(graph.runs.map(run => run.member_id));
   const steps: TraceStep[] = graph.runs.map((entry, index) => {
     const target = choices[index];
+    const recordedMS = entry.state !== "unknown" && count(entry.stats?.elapsed_ms) ? entry.stats.elapsed_ms : undefined;
     return {
       id: "run-" + entry.id, kind: "run", memberID: entry.member_id, name: target.label, targets: [target],
       source: "运行认领记录", state: runStates[entry.state], failed: entry.state === "failed" || entry.state === "failed_reconciled",
-      start: timestamp(entry.created_at), end: entry.state === "unknown" ? undefined : timestamp(entry.finished_at),
+      start: timestamp(entry.created_at), end: recordedMS === undefined ? undefined : timestamp(entry.finished_at), recordedMS,
     };
   });
   for (const link of graph.links) {
@@ -177,10 +184,11 @@ export function collaborationTrace(graph: RunTrace) {
     });
   }
   const trace = timeline(steps);
-  const complete = !graph.partial && trace.rows.every(row => row.elapsed !== undefined);
+  const stats = graph.stats;
+  const total = !graph.partial && count(stats?.elapsed_ms) ? stats.elapsed_ms : undefined;
   const metrics = [
-    ["全程耗时", complete ? duration(trace.span) : "未知"], ["成员", String(members.size)],
-    ["已认领轮次", String(choices.length)], ["失败轮次", String(trace.errors.length)],
+    ["全程耗时", total === undefined ? "未知" : duration(total)], ["成员", String(members.size)],
+    ["已认领轮次", String(choices.length)], ["失败轮次", count(stats?.failed_runs) ? String(stats.failed_runs) : "未知"],
   ];
-  return { ...trace, metrics, choices, partial: graph.partial };
+  return { ...trace, metrics, choices, partial: graph.partial, clock: total ?? trace.span };
 }

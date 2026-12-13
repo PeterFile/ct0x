@@ -398,6 +398,7 @@ type Transaction interface {
 	InsertArtifactVersion(Scope, ArtifactVersion) error
 	MarkInboxRead(ID, InboxBoundary) error
 	SaveDecision(Decision) error
+	WithdrawNativeQuestions(time.Time) error
 	InsertSkill(SkillSnapshot) error
 	SkillSourceLatest(Scope, SkillSource, string) (ID, time.Time, error)
 	TouchSkill(Scope, ID, time.Time) error

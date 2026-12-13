@@ -49,6 +49,7 @@ type Service struct {
 	probeMu             sync.Mutex
 	providers           []domain.ProviderStatus
 	providerRuns        sync.Map
+	nativeQuestions     sync.Map
 	routeWake           chan struct{}
 	investigationActive atomic.Bool
 	terminalMu          sync.Mutex

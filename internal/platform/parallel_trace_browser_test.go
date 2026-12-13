@@ -24,8 +24,10 @@ func TestParallelTraceBrowser(t *testing.T) {
 	api := collaborationFixture{fixture: f, server: libraryAPI(t, f), running: make(chan taskRun, 4), wait: 10 * time.Second}
 	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 		start := time.Now().UTC()
-		result := domain.ExecutionReceipt{Process: process, AcceptedAt: &start}
-		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &start}); err != nil {
+		native := "trace-" + string(req.SessionID)
+		result := domain.ExecutionReceipt{Process: process, AcceptedAt: &start, NativeSessionID: native,
+			Usage: &domain.Usage{InputTokens: 40, CacheReadTokens: 8, OutputTokens: 5}}
+		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &start, NativeSessionID: native}); err != nil {
 			return result, err
 		}
 		id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
@@ -77,6 +79,9 @@ func TestParallelTraceBrowser(t *testing.T) {
 	trace := getTrace(t, api, next)
 	if len(trace.Runs) != 3 || len(trace.Links) != 1 || trace.Links[0].ToRunID != next.identity.TurnID || trace.Links[0].FromRunID != first.identity.TurnID || trace.Links[0].State != "answered" {
 		t.Fatalf("待答与恢复记录不符 %+v", trace)
+	}
+	if trace.Stats.ElapsedMS == nil || trace.Stats.FailedRuns != 1 || trace.Stats.Usage.Aggregates != 3 || trace.Stats.Usage.Calls != 0 {
+		t.Fatalf("追踪缺少真实耗时、失败或整轮用量 %+v", trace.Stats)
 	}
 	evidence := os.Getenv("AW_PARALLEL_TRACE_EVIDENCE")
 	if evidence == "" {
