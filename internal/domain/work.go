@@ -487,6 +487,14 @@ type DecisionWorktree struct {
 	Revision  string `json:"revision"`
 }
 
+type AnswerProgress string
+
+const (
+	AnswerSaved    AnswerProgress = "saved"
+	AnswerReceived AnswerProgress = "received"
+	AnswerResumed  AnswerProgress = "resumed"
+)
+
 type Decision struct {
 	AuthorName string `json:"author_name,omitempty"`
 	ID         ID     `json:"id"`
@@ -509,6 +517,7 @@ type Decision struct {
 	Version             int64             `json:"version"`
 	Question            DecisionQuestion  `json:"question"`
 	AnswerID            ID                `json:"answer_id,omitempty"`
+	AnswerProgress      AnswerProgress    `json:"answer_progress,omitempty"`
 	AnswerText          string            `json:"answer_text,omitempty"`
 	AnswerOptionIndex   *int              `json:"answer_option_index,omitempty"`
 	AnswerMessageID     ID                `json:"answer_message_id,omitempty"`

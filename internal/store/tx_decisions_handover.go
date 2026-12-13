@@ -7,6 +7,7 @@ import (
 )
 
 const decisionColumns = `d.id,d.project_id,d.channel_id,p.name,c.name,
+	CASE WHEN d.status='answered' THEN ` + answerProgress + ` ELSE '' END,
 	COALESCE((SELECT cm.name FROM channel_members cm WHERE cm.id=d.author_member_id AND cm.project_id=d.project_id AND cm.channel_id=d.channel_id),''),COALESCE(d.task_id,''),
 	COALESCE(d.task_revision,0),COALESCE(d.assignment_id,''),COALESCE(d.mandate_id,''),COALESCE(d.authority_generation,0),
 	COALESCE(d.owner_member_id,''),d.kind,d.relay,d.status,d.source_message_id,d.author_member_id,COALESCE(d.author_turn_id,''),
@@ -27,7 +28,7 @@ const decisionFrom = ` FROM decisions d
 const decisionSelect = `SELECT ` + decisionColumns + `,NULL,NULL` + decisionFrom
 
 func scanDecision(row scanner) (d domain.Decision, err error) {
-	err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.ProjectName, &d.ChannelName, &d.AuthorName, &d.TaskID, &d.TaskRevision, &d.AssignmentID,
+	err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.ProjectName, &d.ChannelName, &d.AnswerProgress, &d.AuthorName, &d.TaskID, &d.TaskRevision, &d.AssignmentID,
 		&d.MandateID, &d.AuthorityGeneration, &d.OwnerMemberID, &d.Kind, &d.Relay, &d.Status, &d.SourceMessageID, &d.AuthorMemberID,
 		&d.AuthorTurnID, &d.Version, jsonInto(&d.Question), &d.AnswerID, &d.AnswerText, &d.AnswerOptionIndex, &d.AnswerMessageID,
 		when(&d.CreatedAt), maybeWhen(&d.AnsweredAt), maybeWhen(&d.WithdrawnAt), jsonInto(&d.Worktree), jsonInto(&d.UnavailableOptionIndices), jsonInto(&d.AnswerReview))

@@ -4,7 +4,7 @@ import { Icon } from "../../Icon";
 import { ApiError, api, channelPath, errorText, pendingWrites, projectPath, readLocal, request, writeLocal, type ApiRequest, type Write } from "../../api/client";
 import { useCatalog } from "../../api/queries";
 import type { AnswerInput, Decision, InboxChannel, Member, Project, ReviewInput, Scope } from "../../api/types";
-import { Data, TechnicalFacts, usePage, useWrite } from "../operations/shared";
+import { Data, query, TechnicalFacts, usePage, useWrite } from "../operations/shared";
 import { projectMarks, type ProjectMark } from "../workspace/ProjectTree";
 import { groupInbox, type InboxRow, type InboxSummary, type InboxTab } from "./inboxData";
 import { InboxMessages } from "./InboxMessages";
@@ -36,7 +36,8 @@ function receiptSummary(decision: Decision) {
   const option = decision.question.options?.[decision.answer_option_index ?? -1];
   const outcome = review ? reviewLabel(review) : option?.label;
   const note = review?.reason || decision.answer_text;
-  return ["答复已保存", outcome, note === outcome ? undefined : note].filter(Boolean).join(" · ");
+  const stages = { saved: "答复已保存", received: "答复已接收", resumed: "工作已恢复" };
+  return [stages[decision.answer_progress ?? "saved"], outcome, note === outcome ? undefined : note].filter(Boolean).join(" · ");
 }
 
 type Props = {
@@ -73,7 +74,7 @@ export function DecisionCard({ decision, members, focused, onOrigin, onOriginal,
   const path = getAnswerPath(decision.id);
   const pending = pendingDecisionAnswer(decision, pendingWrites());
   const pendingAnswer = pending?.body as AnswerInput | undefined;
-  const receipt = saved ?? decision;
+  const receipt = decision.status === "open" && saved?.id === decision.id && saved.version === decision.version ? saved : decision;
   const question = decision.question;
   const handover = decision.kind === "handover";
   const review = question.action === "review_submission";
@@ -135,12 +136,7 @@ export function DecisionCard({ decision, members, focused, onOrigin, onOriginal,
     } finally { setBusy(false); }
   }
 
-  return <article className="decision-card" ref={card} tabIndex={-1}>
-    {(origin || onOrigin) && <header className="decision-origin">
-      {origin && <span><Icon name={decision.channel_id ? "hash" : "folder"} size={17} />{origin}</span>}
-      {onOriginal && <button type="button" onClick={onOriginal}>查看原消息</button>}
-      {onOrigin && <button type="button" onClick={onOrigin}>{decision.status === "answered" && decision.answer_message_id ? "查看原频道答复" : "打开来源频道"}</button>}
-    </header>}
+  const body = (
     <div className="decision-body">
       <div className="decision-author">
         <Avatar id={authorId || decision.id} kind={kind} size={36} />
@@ -212,15 +208,44 @@ export function DecisionCard({ decision, members, focused, onOrigin, onOriginal,
             <button type="button" disabled={!question.submission_id} onClick={() => void answer("rejected", true)}>{reviewLabels.repair}</button>
           </div> : <button disabled={!canAnswer}>提交答复</button>}
       </form>}
-      {answered && <div className="decision-receipt" role="status">
-        <Icon name="check" size={18} />
-        <p>{receiptSummary(receipt)}</p>
-        {receipt.answered_at && <time dateTime={receipt.answered_at}>{receiptTime.format(new Date(receipt.answered_at))}</time>}
-      </div>}
       {receipt.status === "withdrawn" && <p className="muted">事项已撤回</p>}
       {failure && <p role="alert">{failure}</p>}
     </div>
+  );
+  return <article className="decision-card" ref={card} tabIndex={-1}>
+    {(origin || onOrigin) && <header className="decision-origin">
+      {origin && <span><Icon name={decision.channel_id ? "hash" : "folder"} size={17} />{origin}</span>}
+      {onOriginal && <button type="button" onClick={onOriginal}>查看原消息</button>}
+      {onOrigin && <button type="button" onClick={onOrigin}>{decision.status === "answered" && decision.answer_message_id ? "查看原频道答复" : "打开来源频道"}</button>}
+    </header>}
+    {answered ? <details className="decision-receipt">
+      <summary>
+        <Icon name="check" size={18} />
+        <span role="status">{receiptSummary(receipt)}</span>
+        <Icon name="down" size={16} />
+        {receipt.answered_at && <time dateTime={receipt.answered_at}>答复于 {receiptTime.format(new Date(receipt.answered_at))}</time>}
+      </summary>
+      {body}
+    </details> : body}
   </article>;
+}
+
+export function ChannelReceipts({ scope, revision, members, onOrigin, onAnswer }: {
+  scope: Scope; revision: number; members?: Member[]; onOrigin: (decision: Decision) => void; onAnswer: Props["onAnswer"];
+}) {
+  const [open, setOpen] = useState(false);
+  const receipts = usePage<Decision>({ members: [], request, revision }, open ? query(`${api}/me/pending-decisions`, {
+    project_id: scope.project_id, channel_id: scope.channel_id, status: "answered",
+  }) : "");
+  return <details className="channel-receipts" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>本频道已答回执</summary>
+    {open && <Data data={receipts.data} error={receipts.error}>
+      {!receipts.data?.items.length && <p className="muted">暂无已答回执</p>}
+      {receipts.data?.items.map(item => <DecisionCard key={item.id} decision={item} members={members}
+        onOrigin={() => onOrigin(item)} onAnswer={onAnswer} />)}
+      {receipts.controls}
+    </Data>}
+  </details>;
 }
 
 function InboxWorktreeReview({ decision, worktree, request, onWrite, onClose }: {

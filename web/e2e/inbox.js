@@ -133,12 +133,6 @@ async page => {
     await button(inbox, "关闭收件箱").click();
     await status("未读消息：1").waitFor();
     await status("待我处理：12").waitFor();
-    const reconnected = page.waitForResponse(response => new URL(response.url()).pathname === "/api/v1/events" && response.ok());
-    await page.evaluate(async () => {
-      if (!(await fetch("/__fixture/disconnect", { method: "POST" })).ok) throw Error("未能主动断开事件流");
-    });
-    await reconnected;
-    await status("未读消息：1").waitFor();
     await page.reload();
     await status("未读消息：1").waitFor();
     await status("待我处理：12").waitFor();
@@ -170,12 +164,34 @@ async page => {
     ]);
     const replies = await Promise.all([a.json(), b.json()]);
     if (!a.ok() || !b.ok() || !replies[0].answer_id || replies[0].answer_id !== replies[1].answer_id) throw Error("双入口没有复用同一答复回执");
-    await text(other, "已按决定继续核对").waitFor();
     await channel(payment).waitFor({ state: "hidden" });
     await channel(settlement).click();
     await text(inbox.getByRole("article").filter({ hasText: "结算团队 / 日常" }), question).waitFor();
     await button(inbox, "已答回执").click();
-    await text(inbox, "答复已保存 · 只看工作日").waitFor();
+    const receipt = text(inbox, "答复已接收 · 只看工作日");
+    await receipt.waitFor();
+    if (await text(inbox, question).isVisible()) throw Error("已答问题没有默认折叠");
+    await receipt.click();
+    await text(inbox, question).waitFor();
+    const channelPanel = other.getByRole("complementary", { name: "频道详情" });
+    await text(channelPanel, "本频道已答回执").click();
+    await text(channelPanel, "答复已接收 · 只看工作日").waitFor();
+    await page.screenshot({ path: "received.png" });
+    const reconnected = page.waitForResponse(response => new URL(response.url()).pathname === "/api/v1/events" && response.ok());
+    await page.evaluate(async () => {
+      if (!(await fetch("/__fixture/disconnect", { method: "POST" })).ok) throw Error("未能主动断开事件流");
+    });
+    await reconnected;
+    await status("未读消息：1").waitFor();
+    await receipt.waitFor();
+    await text(inbox, question).waitFor();
+    await page.evaluate(async () => {
+      if (!(await fetch("/__fixture/continue", { method: "POST" })).ok) throw Error("无法继续执行");
+    });
+    await text(other, "已按决定继续核对").waitFor();
+    await text(channelPanel, "工作已恢复 · 只看工作日").waitFor();
+    await text(inbox, "工作已恢复 · 只看工作日").waitFor();
+    await text(inbox, question).waitFor();
     await page.screenshot({ path: "receipt.png" });
     await button(inbox, "查看原频道答复").click();
     await text(timeline.locator('[data-located="true"]'), "只看工作日").waitFor();
