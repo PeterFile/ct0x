@@ -72,7 +72,7 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 	}
 	account := binding.piAccount
 	verifier := req.NativeScope == nil && strings.HasSuffix(req.MCPURL, domain.VerifierMCPPath)
-	if compact || verifier || req.DarwinVerification != nil {
+	if compact || verifier {
 		req.OpenQuestion = nil
 	}
 	if verifier && account.profile != (piProfile{}) {
