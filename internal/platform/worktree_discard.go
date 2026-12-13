@@ -25,6 +25,45 @@ func discardTerminal(state domain.RunState) bool {
 	return scheduler.ProvenTerminal(state) || state == domain.RunFailedReconciled || state == domain.RunAbortedAfterCrash
 }
 
+func checkWorktreeIdle(r domain.Reader, state worktreeReviewState) error {
+	taskAttempt, turn := state.attempt, state.turn
+	if turn.ProjectID != taskAttempt.ProjectID || turn.ChannelID != taskAttempt.ChannelID ||
+		taskAttempt.Worktree.State != domain.WorktreeActive || !discardTerminal(taskAttempt.State) ||
+		!discardTerminal(turn.State) || (turn.Receipt == nil && scheduler.ProvenTerminal(turn.State) && turn.State != domain.RunNotStarted) {
+		return domain.Problem{Code: domain.PreconditionFailed, Message: "工作树执行尚未确认停止，已保留"}
+	}
+	if state.application.State == domain.WorktreeApplicationConfirmed {
+		return domain.Problem{Code: domain.PreconditionRequired, Message: "工作树还有待对账的合回，请先完成对账"}
+	}
+	native, err := r.NativeWorkerRecord(turn.Scope, turn.ID)
+	reconciled := turn.State == domain.RunFailedReconciled || turn.State == domain.RunAbortedAfterCrash
+	if err == nil && !reconciled && (turn.Receipt == nil || turn.Receipt.NativeWorker == nil ||
+		!turn.Receipt.NativeWorker.Drained || turn.Receipt.NativeWorker.Lease != native.Lease) {
+		return domain.Problem{Code: domain.PreconditionRequired, Message: "原生工作进程的终态尚未确认，已保留工作树"}
+	}
+	if err != nil && !errors.Is(err, domain.NotFound) {
+		return err
+	}
+	claims, err := r.Claims(turn.ID)
+	if err != nil {
+		return err
+	}
+	if len(claims) != 0 {
+		return domain.Problem{Code: domain.PreconditionRequired, Message: "工作树仍有执行资源锁，已保留"}
+	}
+	operations, err := r.Operations(turn.ID)
+	if err != nil {
+		return err
+	}
+	for _, op := range operations {
+		confirmed := reconciled && op.Outcome == domain.OperationUnknown && op.ErrorCode == "changed_confirmed" && op.FinishedAt != nil
+		if scheduler.PendingWrite(op.Outcome) && !confirmed {
+			return domain.Problem{Code: domain.PreconditionRequired, Message: "工作树仍有未对账写入，已保留"}
+		}
+	}
+	return nil
+}
+
 func readDiscardWorktreeState(r domain.Reader, projectID, attemptID domain.ID) (discardWorktreeState, error) {
 	var out discardWorktreeState
 	state, err := readWorktreeReview(r, projectID, attemptID)
@@ -32,41 +71,10 @@ func readDiscardWorktreeState(r domain.Reader, projectID, attemptID domain.ID) (
 		return out, err
 	}
 	out.worktreeReviewState = state
+	if err := checkWorktreeIdle(r, state); err != nil {
+		return out, err
+	}
 	taskAttempt, turn := state.attempt, state.turn
-	if turn.ProjectID != taskAttempt.ProjectID || turn.ChannelID != taskAttempt.ChannelID ||
-		taskAttempt.Worktree.State != domain.WorktreeActive || !discardTerminal(taskAttempt.State) ||
-		!discardTerminal(turn.State) || (turn.Receipt == nil && scheduler.ProvenTerminal(turn.State) && turn.State != domain.RunNotStarted) {
-		return out, domain.Problem{Code: domain.PreconditionFailed, Message: "工作树执行尚未确认停止，已保留"}
-	}
-	if state.application.State == domain.WorktreeApplicationConfirmed {
-		return out, domain.Problem{Code: domain.PreconditionRequired, Message: "工作树还有待对账的合回，请先完成对账"}
-	}
-	native, err := r.NativeWorkerRecord(turn.Scope, turn.ID)
-	reconciled := turn.State == domain.RunFailedReconciled || turn.State == domain.RunAbortedAfterCrash
-	if err == nil && !reconciled && (turn.Receipt == nil || turn.Receipt.NativeWorker == nil ||
-		!turn.Receipt.NativeWorker.Drained || turn.Receipt.NativeWorker.Lease != native.Lease) {
-		return out, domain.Problem{Code: domain.PreconditionRequired, Message: "原生工作进程的终态尚未确认，已保留工作树"}
-	}
-	if err != nil && !errors.Is(err, domain.NotFound) {
-		return out, err
-	}
-	claims, err := r.Claims(turn.ID)
-	if err != nil {
-		return out, err
-	}
-	if len(claims) != 0 {
-		return out, domain.Problem{Code: domain.PreconditionRequired, Message: "工作树仍有执行资源锁，已保留"}
-	}
-	operations, err := r.Operations(turn.ID)
-	if err != nil {
-		return out, err
-	}
-	for _, op := range operations {
-		confirmed := reconciled && op.Outcome == domain.OperationUnknown && op.ErrorCode == "changed_confirmed" && op.FinishedAt != nil
-		if scheduler.PendingWrite(op.Outcome) && !confirmed {
-			return out, domain.Problem{Code: domain.PreconditionRequired, Message: "工作树仍有未对账写入，已保留"}
-		}
-	}
 	out.project, err = r.Project(projectID)
 	if err != nil {
 		return out, err

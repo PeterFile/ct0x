@@ -1,4 +1,4 @@
-import type { ArtifactVersion, ErrorResponse, Scope } from "./types";
+import type { Attachment, ErrorResponse, Scope } from "./types";
 
 export type RequestOptions = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; key?: string; signal?: AbortSignal };
 export type ApiRequest = <T>(path: string, options?: RequestOptions) => Promise<T>;
@@ -83,8 +83,8 @@ function fetchJSON<T>(path: string, { body, ...options }: RequestOptions): Promi
   return sendJSON<T>(path, body == null ? options : { ...options, body: JSON.stringify(body), contentType: "application/json" });
 }
 
-export function uploadChatArtifact(path: string, file: File, key: string) {
-  return sendJSON<ArtifactVersion>(query(path + "/artifacts/uploads", { name: file.name }), {
+export function uploadAttachment(path: string, file: File, key: string) {
+  return sendJSON<Attachment>(query(path + "/attachments", { name: file.name }), {
     method: "POST", body: file, contentType: "application/octet-stream", key,
   });
 }

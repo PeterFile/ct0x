@@ -246,7 +246,7 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 		}
 	}
 
-	args := piRPCArgs(sessionDir, thinExtension)
+	args := piRPCArgs(sessionDir, thinExtension, run.questions)
 	args = append(args, "-e", toolExtension)
 	args, err = appendPiSessionArgs(args, sessionDir, req.NativeSessionID)
 	if err != nil {
@@ -385,10 +385,6 @@ func (r *piKernelRun) allowModelDestination(dest string) {
 func (r *piKernelRun) command() *exec.Cmd { return r.cmd }
 
 func (r *piKernelRun) start(ctx context.Context, notify func(domain.ProviderEvent) error) error {
-	if r.req.NativeScope != nil && strings.HasSuffix(r.req.MCPURL, domain.VerifierMCPPath) &&
-		len(r.req.NativeScope.Roots) == 1 && !r.req.NativeScope.Roots[0].Writable && r.req.NativeScope.Roots[0].Path == r.req.CWD {
-		r.tools.verification = &piNativeVerification{cwd: r.req.CWD, notify: notify}
-	}
 	return r.tools.startWithRelay(ctx, r.req, r.spec, r.publicRelay, nil, notify)
 }
 

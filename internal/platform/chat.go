@@ -13,7 +13,7 @@ const maxChatMessageBytes = 256 << 10
 
 func validMessageInput(in domain.MessageInput) bool {
 	return len(in.Content) <= maxChatMessageBytes && utf8.ValidString(in.Content) && strings.TrimSpace(in.Content) != "" &&
-		len(in.RecipientMemberIDs) <= 64
+		len(in.RecipientMemberIDs) <= 64 && len(in.AttachmentIDs) <= 64
 }
 
 func (s *Service) SendMessage(ctx context.Context, scope domain.Scope, in domain.MessageInput, m domain.Mutation) (domain.MessageResult, error) {
@@ -21,6 +21,14 @@ func (s *Service) SendMessage(ctx context.Context, scope domain.Scope, in domain
 		sent, err := sendMessage(tx, events, scope, in, domain.LocalUser, domain.SourceUser)
 		if err != nil {
 			return sent, err
+		}
+		for _, id := range in.AttachmentIDs {
+			if !strings.Contains(in.Content, attachmentURL(scope, id)) {
+				return sent, domain.Invalid
+			}
+			if err := tx.BindAttachment(scope, id, sent.Message.ID); err != nil {
+				return sent, err
+			}
 		}
 		sent.Message.Route = &domain.MessageRouteReceipt{Status: domain.MessageRoutePending}
 		if in.SteerTurnID != "" {

@@ -16,9 +16,17 @@ func usageReportForReceipt(t *testing.T, receipt domain.ExecutionReceipt) domain
 	if err != nil {
 		t.Fatal(err)
 	}
-	ledger.Record(domain.UsageReceipt{ID: "turn", UsageSource: domain.UsageSource{RunID: "turn"}, Time: time.Now(),
-		Calls: receipt.UsageCalls, Usage: receipt.Usage, Accounting: receipt.Accounting})
-	return ledger.Report()
+	source := domain.UsageReceipt{ID: "turn", UsageSource: domain.UsageSource{RunID: "turn"}, Time: time.Now(),
+		Calls: receipt.UsageCalls, Usage: receipt.Usage, Accounting: receipt.Accounting}
+	ledger.Record(source)
+	report := ledger.Report()
+	var trace domain.UsageTotals
+	calls := 0
+	run := usage.SummarizeRun(source, &trace, func(domain.UsageCall) { calls++ })
+	if run != report.Totals || trace != report.Totals || calls != run.Calls {
+		t.Fatalf("trace usage = %+v, calls = %d, ledger = %+v", trace, calls, report.Totals)
+	}
+	return report
 }
 
 func TestACPEndTurnUsage(t *testing.T) {
@@ -79,7 +87,7 @@ func TestOpenCodeStepUsage(t *testing.T) {
 	}
 	report := usageReportForReceipt(t, receipt)
 	if report.Totals != (domain.UsageTotals{UsageTokens: domain.UsageTokens{Input: 129, Output: 20, CacheRead: 8, CacheWrite: 3},
-		Calls: 3, EstimatedUSD: 0.25, UnknownCosts: 1}) {
+		Calls: 3, EstimatedCosts: 2, EstimatedUSD: 0.25, UnknownCosts: 1}) {
 		t.Fatalf("ledger = %+v", report.Totals)
 	}
 	if list := report.Rankings["model"]; len(list) != 2 {

@@ -24,10 +24,13 @@ func addRow(t *domain.UsageTotals, r domain.UsageRow) {
 	}
 	switch r.CostBasis {
 	case domain.UsageActual:
+		t.ActualCosts++
 		t.ActualUSD += *r.CostUSD
 	case domain.UsageEstimated:
+		t.EstimatedCosts++
 		t.EstimatedUSD += *r.CostUSD
 	case domain.UsageSubscription:
+		t.SubscriptionCosts++
 		t.SubscriptionUSD += *r.CostUSD
 	default:
 		t.UnknownCosts++
@@ -48,7 +51,17 @@ func (l *Ledger) count(r domain.UsageRow) {
 			l.shares[by] = m
 		}
 		if m[id] == nil {
-			m[id] = &domain.UsageShare{ID: id, Name: name}
+			entry := &domain.UsageShare{ID: id, Name: name}
+			if by != "model" && by != "project" {
+				entry.ProjectID, entry.ProjectName = r.ProjectID, r.ProjectName
+				if by != "channel" {
+					entry.ChannelName = r.ChannelName
+				}
+				if by == "session" {
+					entry.MemberName = r.MemberName
+				}
+			}
+			m[id] = entry
 		}
 		addRow(&m[id].UsageTotals, r)
 	}

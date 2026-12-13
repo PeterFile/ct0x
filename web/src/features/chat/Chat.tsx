@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { FormEvent, KeyboardEvent } from "react";
+import type { FormEvent, KeyboardEvent, ReactNode } from "react";
 import { ApiError, errorText, getAnswerPath, pendingWrites, readLocal, request, writeLocal } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { LiveRunActivity } from "../../api/liveActivity";
@@ -10,16 +10,17 @@ import { DecisionCard, pendingDecisionAnswer, useDecisionExpiry } from "../inbox
 import { inlineDecisionKind } from "../inbox/inboxData";
 import { MemberAvatar } from "../members/MemberAvatar";
 import { useFeed, useTimeline } from "./history";
+import { useMessageRecovery } from "./MessageRecovery";
 import { ChangeSummary } from "../changes/ChangeSummary";
 import { useReplyChanges, type ChangeScope } from "../changes/useReplyChanges";
 import { Receipt, useSubmissionReceipts } from "./SubmissionReceipts";
 import { LiveActivity, RunControls, ReplyProgress } from "./LiveActivity";
 import { useReplies } from "./replies";
 import { recipientNames, type RecipientNames } from "./mentions";
-import { ArtifactPreview, MessageContent, plainMessageExcerpt } from "./MessageContent";
+import { FilePreview, MessageContent, plainMessageExcerpt } from "./MessageContent";
 import type { PreviewReference } from "./MessageContent";
 import { answerQuote, canReply, clearSentAnswer, hasMention, matchAnswer, pendingChatWrite, plainReply } from "./answers";
-import { appendDraftAttachment, clearSentDraft, draftChanged, draftContent, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "./draft";
+import { appendDraftAttachment, attachmentText, clearSentDraft, draftAttachmentIDs, draftChanged, draftContent, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "./draft";
 import type { Draft, Quote, TaskReference } from "./draft";
 import type { ChatUpload } from "./uploads";
 import "./chat.css";
@@ -154,6 +155,7 @@ export function Chat({
   const memberById = useMemo(() => new Map(members.map(member => [member.id, member])), [members]);
   const activeMembers = useMemo(() => members.filter(member => member.status === "active"), [members]);
   const names = useMemo(() => recipientNames(members), [members]);
+  const recovery = useMessageRecovery(path, feed.items, names, messageRevision, activityFresh && !readOnly);
   const eligible = useMemo(() => {
     const allowed = policy.data?.allowed_worker_ids;
     return activeMembers.filter(member => !member.task_id &&
@@ -303,6 +305,7 @@ export function Chat({
       }
       const body: MessageInput = original ?? {
         content: draftContent(draft),
+        attachment_ids: draftAttachmentIDs(draft),
         reply_to_message_id: draft.quote?.id,
         recipient_member_ids: draft.recipients.length ? draft.recipients : undefined,
         task_id: draft.task?.id,
@@ -373,7 +376,7 @@ export function Chat({
                 data-grouped={grouped} data-replying={draft.quote?.id === message.id}>
                 {message.reply_to_message_id && <MessageQuote id={message.reply_to_message_id} path={path} excerpt={excerpt}
                   source={message.quoted_source_kind} quoted={quoted} locate={timeline.locate} label={label} />}
-                {grouped ? timestamp : sender && !readOnly ? <MemberAvatar member={sender} onRecipient={() => choose(sender)} /> :
+                {grouped ? timestamp : sender ? <MemberAvatar member={sender} onRecipient={() => choose(sender)} /> :
                   <Avatar id={message.sender_id} kind={avatarKind(message.source_kind)} />}
                 <div className="message-body">
                   {grouped ? <span className="sr-only">{label(message)}</span> : <header>
@@ -395,7 +398,7 @@ export function Chat({
                   {changed.byMessage.get(message.id)?.map(run =>
                     <ChangeSummary key={run.run_id} run={run} onLocate={timeline.locate} />)}
                   {(message.route?.status !== "clarification" || !decisionsByMessage || decision) &&
-                    <MessageRouting message={message} members={activeMembers} memberNames={names} path={messagesPath} readOnly={readOnly}
+                    <MessageRouting recovery={recovery.get(message.id)} message={message} members={activeMembers} memberNames={names} path={messagesPath} readOnly={readOnly}
                       onRerouted={result => { add([result.message]); onSent(result); }} />}
                   {cardKind === "authorization" && card}
                   {!readOnly && decision && !questionCard && <button type="button" className="message-decision" onClick={() => onDecision(decision)}>
@@ -502,14 +505,18 @@ export function Chat({
             </div>}
             {!checkFailed && !!invalid.length && <p role="alert">收件人{invalid.map(recipientName).join("、")}当前无法指定，请移除或重新选择。</p>}
             {!!draft.attachments?.length && <ul className="chat-attachments" aria-label="随消息发送的附件">
-              {draft.attachments.map(markdown => <li key={markdown}>
-                <MessageContent content={markdown} path={path} onPreview={setPreview} />
+              {draft.attachments.map(file => <li key={attachmentText(file)}>
+                <MessageContent content={attachmentText(file)} path={path} onPreview={setPreview} />
                 <button type="button" className="icon-button remove-attachment" aria-label="移除附件" title="移除附件"
-                  onClick={() => storeDraft({ ...draft, attachments: draft.attachments?.filter(item => item !== markdown) })}>
+                  onClick={() => storeDraft({ ...draft, attachments: draft.attachments?.filter(item => item !== file) })}>
                   <Icon name="trash" size={18} />
                 </button>
               </li>)}
             </ul>}
+            {draftAttachmentIDs(draft) && <small>
+              {retryAnswer ? "重试原答复时，附件会保留在草稿中。" : draft.quote?.answer && "带附件的回复将作为普通消息发送。"}
+              发送后，获准的收件成员和关联任务负责人可读取附件。
+            </small>}
             {!!uploads.length && <ul className="chat-attachments" aria-label="附件上传">
               {uploads.map(entry => <li key={entry.key} className="upload-progress">
                 <span><Icon name="file" /> {entry.file.name}</span>
@@ -583,7 +590,7 @@ export function Chat({
           </div>
         </form>}
     </div>
-    {preview && <ArtifactPreview reference={preview} onClose={() => setPreview(undefined)} />}
+    {preview && <FilePreview reference={preview} onClose={() => setPreview(undefined)} />}
   </div>;
 }
 
@@ -643,7 +650,8 @@ const steerLabels = {
   unknown: "等待确认",
 };
 
-function MessageRouting({ message, members, memberNames, path, readOnly, onRerouted }: {
+function MessageRouting({ message, recovery, members, memberNames, path, readOnly, onRerouted }: {
+  recovery?: ReactNode;
   message: Message;
   members: Member[];
   memberNames: RecipientNames;
@@ -663,10 +671,10 @@ function MessageRouting({ message, members, memberNames, path, readOnly, onRerou
   if (!label) {
     if (route.status === "unavailable") label = "安排未完成";
     else if (route.status === "clarification") label = "等待用户决定";
-    else if (route.queue_state === "awaiting_reconciliation") label = "等待对账";
+    else if (route.queue_state === "awaiting_reconciliation" && !recovery) label = "等待对账";
     else if (route.queue_state === "queued") label = names ? `${names} · 排队中` : "排队中";
   }
-  if (!label && !route?.detail) return null;
+  if (!label && !route.detail && !recovery) return null;
 
   async function reroute(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -689,7 +697,10 @@ function MessageRouting({ message, members, memberNames, path, readOnly, onRerou
   }
 
   return <>
-    <p className="message-route" aria-label="消息路由状态" data-status={route.status} data-queue={route.queue_state}>{[label, route?.detail].filter(Boolean).join(" · ")}</p>
+    {(label || route.detail) && <p className="message-route" aria-label="消息路由状态" data-status={route.status} data-queue={route.queue_state}>
+      {[label, route.detail].filter(Boolean).join(" · ")}
+    </p>}
+    {recovery}
     {!readOnly && route?.status === "unavailable" && !(route.steer_state && ["pending", "sending", "unknown"].includes(route.steer_state)) &&
       (open ? <form className="ws-form message-reroute" onSubmit={reroute}>
         <label>重新安排给<select name="recipient" defaultValue="">

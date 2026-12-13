@@ -150,13 +150,26 @@ async page => {
   if (!await face.evaluate(node => getComputedStyle(node, "::after").content.includes("正在思考"))) throw new Error("悬停未显示当前动作");
   await page.screenshot({ path: "desktop/avatar-thinking.png" });
   await face.press("Enter");
-  await page.getByRole("menu").getByText("正在思考", { exact: true }).waitFor();
+  const menu = page.getByRole("menu", { name: /^导出开发/ });
+  await menu.getByText("正在思考", { exact: true }).waitFor();
+  await menu.getByRole("group", { name: "当前运行" }).getByText(prompt, { exact: true }).waitFor();
+  await menu.getByRole("menuitem", { name: "用量 · " + prompt }).waitFor();
+  await page.screenshot({ path: "desktop/member-work.png" });
   await page.keyboard.press("Escape");
   await input.hover();
   if (!await face.evaluate(node => node === document.activeElement && getComputedStyle(node, "::after").content.includes("正在思考"))) {
     throw new Error("键盘聚焦头像时未显示当前动作");
   }
   await panel.getByRole("button", { name: "关闭详情" }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await avatar.click();
+  await menu.getByText(prompt, { exact: true }).waitFor();
+  const bounds = await menu.boundingBox();
+  if (!bounds || bounds.x < 0 || bounds.x + bounds.width > 390 || bounds.y < 0 || bounds.y + bounds.height > 844) {
+    throw new Error("窄屏成员面板超出可视范围");
+  }
+  await page.screenshot({ path: "mobile/member-work.png" });
+  await menu.getByRole("menuitem", { name: "关闭成员资料" }).click();
   await input.fill(draft);
   await capture("01-thinking", ["导出开发", "正在思考"], "正在思考");
   await advance("02-first-character", "我", ["导出开发", "我"], "正在回复");

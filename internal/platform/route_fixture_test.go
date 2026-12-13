@@ -22,17 +22,17 @@ type fixtureRouteKey struct{}
 var fixtureRoutes sync.Map
 
 type fixtureRouteSpec struct {
-	Intent          routeproposal.Intent
-	TaskTitle       string
-	Goal            string
-	Need            routeproposal.WorkspaceNeed
-	Target          routeproposal.TargetKind
-	RootLabel       string
-	SpeakerNames    []string
-	Limit           routeproposal.DirectoryLimit
-	ObjectiveText   string
-	AcceptanceText  string
-	AcceptanceQuote string
+	Intent           routeproposal.Intent
+	TaskTitle        string
+	Goal             string
+	Need             routeproposal.WorkspaceNeed
+	Target           routeproposal.TargetKind
+	RootLabel        string
+	SpeakerNames     []string
+	Limit            routeproposal.DirectoryLimit
+	ObjectiveText    string
+	RequirementText  string
+	RequirementQuote string
 }
 
 func (f fixture) startLegacyChannel(t *testing.T) {
@@ -315,21 +315,21 @@ func fixtureDiscussion(ctx context.Context, req routeproposal.Request) (routepro
 		}
 		objective = ref
 	}
-	var criterion any
-	if spec.AcceptanceQuote != "" {
+	var requirement any
+	if spec.RequirementQuote != "" {
 		ref := input.CurrentMessageRef
-		if spec.AcceptanceText != "" {
-			ref = textRef(spec.AcceptanceText)
+		if spec.RequirementText != "" {
+			ref = textRef(spec.RequirementText)
 		}
 		if ref == "" {
-			return routeproposal.Proposal{}, fmt.Errorf("测试验收要求 %q 不在候选中", spec.AcceptanceText)
+			return routeproposal.Proposal{}, fmt.Errorf("测试补充要求 %q 不在候选中", spec.RequirementText)
 		}
-		criterion = map[string]any{"source_ref": ref, "quote": spec.AcceptanceQuote}
+		requirement = map[string]any{"source_ref": ref, "quote": spec.RequirementQuote}
 	}
 	raw, err := json.Marshal(map[string]any{
 		"action": spec.Intent, "task_ref": taskRef, "goal_summary": spec.Goal, "speaker_ref": speaker, "reason": "固定测试提议",
 		"workspace_need": spec.Need, "clarification": clarification, "workspace_target": target, "directory_limit": spec.Limit,
-		"objective_ref": objective, "acceptance_criterion": criterion,
+		"objective_ref": objective, "supplemental_requirement": requirement,
 	})
 	if err != nil {
 		return routeproposal.Proposal{}, err

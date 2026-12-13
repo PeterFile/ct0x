@@ -159,7 +159,7 @@ func testInstalledPiMachineRouteAndSummary(t *testing.T, executable string) {
 		if x == 2 {
 			reply = strings.TrimSuffix(reply, "}") + `,"filesystem_grant":true}`
 		}
-		if shape.Schema.Properties[expected] == nil {
+		if shape.Schema.Properties[expected] == nil || (x <= 2 && shape.Schema.Properties["supplemental_requirement"] == nil) {
 			t.Error("the wrong purpose-specific schema was used")
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -203,7 +203,7 @@ func testInstalledPiMachineRouteAndSummary(t *testing.T, executable string) {
 	route := func(marker string) routeproposal.Request {
 		t.Helper()
 		req, err := routeproposal.Build(routeproposal.Input{
-			Message: "只讨论下一步。验收条件：全部回归检查通过。 " + marker,
+			Message: "只讨论下一步。保留原有测试。 " + marker,
 			Project: routeproposal.Project{Name: "合成项目"},
 		})
 		if err != nil {
@@ -212,7 +212,7 @@ func testInstalledPiMachineRouteAndSummary(t *testing.T, executable string) {
 		return req
 	}
 	got, err := router.ProposeMessageRoute(t.Context(), route(firstRouteSource))
-	if err != nil || got.Intent != routeproposal.Discuss || got.Acceptance == nil || got.Acceptance.Quote != "全部回归检查通过" {
+	if err != nil || got.Intent != routeproposal.Discuss || got.Requirement == nil || got.Requirement.Quote != "保留原有测试" {
 		t.Fatalf("valid Pi route did not bind: %+v, %v", got, err)
 	}
 	worker := r.protectedRoutes.worker

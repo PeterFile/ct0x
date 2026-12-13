@@ -301,7 +301,6 @@ type ExecutionReceipt struct {
 	FinishedAt                  *time.Time                   `json:"finished_at,omitempty"`
 	Provider                    *ProviderRunEvidence         `json:"provider,omitempty"`
 	NativeWorker                *NativeWorkerReceipt         `json:"native_worker,omitempty"`
-	DarwinVerification          *DarwinVerificationReceipt   `json:"darwin_verification,omitempty"`
 	WorktreeVolumeLease         *WorktreeVolumeLease         `json:"worktree_volume_lease,omitempty"`
 	WorktreeVolumeLaunchStopped *WorktreeVolumeLaunchStopped `json:"worktree_volume_launch_stopped,omitempty"`
 }
@@ -340,35 +339,32 @@ func (trust TrustLevel) Sandboxed() bool {
 }
 
 type RunRequest struct {
-	OpenQuestion       OpenQuestion
-	ProviderID         string
-	Model              string
-	ThinkingLevel      string
-	SessionID          ID
-	NativeSessionID    string
-	ContextGeneration  string
-	SingleUse          bool
-	PromptCacheKey     string
-	SystemPrompt       string
-	Prompt             string
-	CWD                string
-	MCPURL             string
-	MCPToken           string
-	ClaimToken         string
-	Trust              TrustLevel
-	NetworkMode        NetworkMode
-	OrdinaryKernel     bool
-	NativeScope        *NativeExecutionScope
-	DarwinVerification *NativeVerificationTarget
-	WorktreeVolume     *WorktreeVolumeExecution
-	BindCompaction     func(ProviderEvent) error
+	OpenQuestion      OpenQuestion
+	ProviderID        string
+	Model             string
+	ThinkingLevel     string
+	SessionID         ID
+	NativeSessionID   string
+	ContextGeneration string
+	SingleUse         bool
+	PromptCacheKey    string
+	SystemPrompt      string
+	Prompt            string
+	CWD               string
+	MCPURL            string
+	MCPToken          string
+	ClaimToken        string
+	Trust             TrustLevel
+	NetworkMode       NetworkMode
+	OrdinaryKernel    bool
+	NativeScope       *NativeExecutionScope
+	WorktreeVolume    *WorktreeVolumeExecution
+	BindCompaction    func(ProviderEvent) error
 }
 
 type ProviderEvent struct {
 	NativeWorker        *NativeWorkerLease
-	DarwinVerification  *DarwinVerificationLease
 	WorktreeVolumeLease *WorktreeVolumeLease
-	VerificationCommand *NativeVerificationCommand
 	Activity            *ProviderActivity
 	Process             *ProcessIdentity
 	AcceptedAt          *time.Time
@@ -610,7 +606,8 @@ type ReconcileResult struct {
 
 type UnknownAttempt struct {
 	Attempt
-	Process ProcessIdentity `json:"process"`
+	TriggerMessageID ID              `json:"trigger_message_id,omitempty"`
+	Process          ProcessIdentity `json:"process"`
 }
 
 type OperationOutcome string

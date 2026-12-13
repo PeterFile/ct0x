@@ -115,19 +115,18 @@ const decisionGrantCurrent = `NOT (` + decisionDirectoryAuthorization + `)
 const decisionUnavailableOptions = `CASE WHEN ` + decisionDirectoryAuthorization + ` THEN (
 	SELECT json_group_array(opt.key ORDER BY opt.key)` + decisionGrantOptions + ` AND NOT ` + decisionDirectoryOptionCurrent + `) END`
 
-const decisionReviewReceipt = `(SELECT json_object('outcome',r.outcome,'reason',r.reason,'repair',json(
-	CASE WHEN EXISTS(SELECT 1 FROM task_lineage l WHERE l.parent_task_id=r.task_id AND l.kind='repair'
-		AND l.parent_review_id=r.id AND l.parent_submission_id=r.submission_id AND l.authorization_kind='review_request'
-		AND l.project_id=r.project_id AND l.channel_id=r.channel_id) THEN 'true' ELSE 'false' END))
+const decisionReviewReceipt = `(SELECT json_object('outcome',r.outcome,'reason',r.reason)
 	FROM reviews r WHERE d.question_json->>'action'='review_submission' AND r.submission_id=d.question_json->>'submission_id'
 	AND r.task_id=d.task_id AND r.task_revision=d.task_revision AND r.project_id=d.project_id AND r.channel_id=d.channel_id
 	AND r.reviewed_by='user')`
 
-func (r repository) PendingDecisions(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Decision], error) {
-	query, args := decisionScope(`SELECT `+decisionColumns+`,`+decisionUnavailableOptions+`,NULL`+decisionFrom+` WHERE d.recipient_id='user' AND d.status='open'
+const pendingDecisionFilter = `d.recipient_id='user' AND d.status='open'
 		AND p.archived_at IS NULL AND c.archived_at IS NULL AND (d.expires_at IS NULL OR d.expires_at>?)
-		AND `+decisionPolicyCurrent+` AND (`+decisionTaskCurrent+`) AND (`+decisionOwnerCurrent+`)
-		AND (`+decisionSourceCurrent+`) AND (`+decisionGrantCurrent+`)`, s)
+		AND ` + decisionPolicyCurrent + ` AND (` + decisionTaskCurrent + `) AND (` + decisionOwnerCurrent + `)
+		AND (` + decisionSourceCurrent + `) AND (` + decisionGrantCurrent + `)`
+
+func (r repository) PendingDecisions(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Decision], error) {
+	query, args := decisionScope(`SELECT `+decisionColumns+`,`+decisionUnavailableOptions+`,NULL`+decisionFrom+` WHERE `+pendingDecisionFilter, s)
 	return readPage(r, scanDecision, q, func(d domain.Decision) []string { return timeKey(d.CreatedAt, d.ID) }, query, "d.created_at, d.id", append([]any{nowUTC()}, args...)...)
 }
 
@@ -259,13 +258,15 @@ func (r repository) SaveDecision(d domain.Decision) error {
 		d.AnswerOptionIndex, nullZero(d.AnswerMessageID), stamp(d.CreatedAt), optionalTime(d.ExpiresAt), optionalTime(d.AnsweredAt), optionalTime(d.WithdrawnAt))
 }
 
+const delegationStatus = `CASE WHEN EXISTS(SELECT 1 FROM task_work_reports
+		WHERE delegation_id=d.id AND kind='delivered') THEN 'reported'
+		WHEN EXISTS(SELECT 1 FROM wakeups w WHERE w.delivery_id=d.delivery_id AND w.state='suppressed')
+		THEN 'suppressed' ELSE 'active' END`
+
 const delegationSelect = `SELECT d.id,d.project_id,d.channel_id,d.task_id,d.task_revision,d.assignment_id,d.mandate_id,
 		d.authority_generation,d.owner_member_id,COALESCE(d.parent_delegation_id,''),d.delegator_member_id,d.depth,
 		notice.sender_id,d.author_turn_id,COALESCE(d.author_attempt_id,''),d.member_id,d.question,d.artifact_versions_json,
-		delivery.message_id,d.delivery_id,d.max_delegations,CASE WHEN EXISTS(SELECT 1 FROM task_work_reports
-		WHERE delegation_id=d.id AND kind='delivered') THEN 'reported'
-        WHEN EXISTS(SELECT 1 FROM wakeups w WHERE w.delivery_id=d.delivery_id AND w.state='suppressed')
-        THEN 'suppressed' ELSE 'active' END,d.created_at,
+		delivery.message_id,d.delivery_id,d.max_delegations,` + delegationStatus + `,d.created_at,
 		COALESCE(dr.grant_id,''),COALESCE(dr.relative_path,''),COALESCE(dr.parent_root,''),COALESCE(dr.parent_key,''),COALESCE(dr.root_key,''),
 		COALESCE(dr.resolved_root,''),COALESCE(dr.node_id,''),COALESCE(dr.writable,0)
 		FROM task_work_delegations d JOIN deliveries delivery ON delivery.id=d.delivery_id
