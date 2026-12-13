@@ -457,7 +457,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         decisionsByMessage={decisions.data && !decisions.error ? decisionsByMessage : undefined} onAnswer={refreshDecisions} onDecision={decision => {
           if (Operations && decision.kind === "authorization" && decision.question.action === "authorize_work") openAuthorization(decision);
           else reopenDecision(decision);
-        }} onAnswer={refreshDecisions} onSent={sendResult} /> :
+        }} onSent={sendResult} /> :
         <div className="channel-empty">
           <Icon name={project ? "hash" : "folder"} size={38} />
           <h2>{project?.name ?? workspace.data?.name ?? "协作工作台"}</h2>
