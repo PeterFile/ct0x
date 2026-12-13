@@ -106,6 +106,7 @@ func (r repository) AgentRunTrace(id domain.ID) (domain.RunTrace, error) {
 	if err := r.linkTrace(&trace, rows); err != nil {
 		return domain.RunTrace{}, err
 	}
+	summarizeTrace(&trace)
 	slices.SortFunc(trace.Links, func(a, b domain.TraceLink) int {
 		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.SourceID, b.SourceID), cmp.Compare(a.ToRunID, b.ToRunID))
 	})
@@ -153,6 +154,9 @@ func (r repository) linkTrace(trace *domain.RunTrace, rows []traceRow) error {
 					ToRunID: row.ID, MemberID: row.MemberID, State: "claimed", CreatedAt: row.queued, FinishedAt: &row.CreatedAt})
 			}
 		}
+	}
+	if err := r.traceStats(trace, ids); err != nil {
+		return err
 	}
 	if err := r.traceQuestions(trace, ids, answers); err != nil || trace.TaskID == "" {
 		return err

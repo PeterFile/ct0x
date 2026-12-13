@@ -78,17 +78,13 @@ func TestOrdinaryKernelSettlementKeepsPrelaunchWithdrawal(t *testing.T) {
 	}
 }
 
-func TestOrdinaryKernelSettlementBindsVerifierWithoutSourceTree(t *testing.T) {
+func TestOrdinaryKernelSettlementBindsDelegation(t *testing.T) {
 	process := domain.ProcessIdentity{PID: 902, PGID: 902, BootID: "fixture-boot", StartedAt: "fixture-start"}
 	selection := domain.ProviderSelection{ID: "fixture", Path: "/fixture/cli", Version: "1", Transport: "rpc", ExecutableIdentity: "fixture-id"}
 	job := run{turn: domain.Turn{ClaimToken: "claim"}, member: domain.Member{MemberInput: domain.MemberInput{ProviderID: selection.ID}},
-		wakeup: domain.Wakeup{Reason: verifierPrefix + "no-source-tree"}}
+		wakeup: domain.Wakeup{Reason: delegationPrefix + "check"}}
 	service := &Service{}
 	event := domain.ProviderEvent{Process: &process, Selection: selection}
-	service.bindProviderRun(job, event, false)
-	if _, found := service.providerRuns.Load(job.turn.ClaimToken); found {
-		t.Fatal("ordinary verifier binding changed on the legacy path")
-	}
 	service.bindProviderRun(job, event, true)
 	now := time.Now()
 	turn := domain.Turn{State: domain.RunRunning, Process: process, AcceptedAt: &now}
@@ -96,6 +92,6 @@ func TestOrdinaryKernelSettlementBindsVerifierWithoutSourceTree(t *testing.T) {
 		Provider: &domain.ProviderRunEvidence{Selection: selection, Trust: domain.TrustedLocal}}
 	if !service.settleOrdinaryExit(job, turn, ordinaryKernelExit{process: process, absent: true}, &receipt) ||
 		receipt.Provider.Trust != domain.OSKernelSandbox {
-		t.Fatal("the verifier's bound ordinary sandbox could not settle")
+		t.Fatal("the delegate's bound ordinary sandbox could not settle")
 	}
 }

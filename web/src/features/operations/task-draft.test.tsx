@@ -53,13 +53,13 @@ async function start() {
   click("任务");
   click("新建任务");
   change("任务目标", goal);
-  fireEvent.click(screen.getByText("说明、负责人、验证和依赖"));
+  fireEvent.click(screen.getByText("说明、负责人和依赖"));
   change("负责成员", member.id);
   fireEvent.click(screen.getByText("任务依赖"));
   const form = within(screen.getByRole("region", { name: "新建任务" }));
   await form.findByRole("option", { name: task.title });
   change("上游任务", task.id);
-  change("依赖就绪条件", "verified");
+  change("依赖就绪条件", "submitted");
   return fixture;
 }
 
@@ -107,7 +107,7 @@ it("切换成员、搜索、频道和项目可恢复新建任务及聊天引用�
   expect(screen.getByLabelText("任务目标")).toHaveValue(goal);
   expect(screen.getByLabelText("负责成员")).toHaveValue("one");
   await waitFor(() => expect(screen.getByLabelText("上游任务")).toHaveValue("upstream"));
-  expect(screen.getByLabelText("依赖就绪条件")).toHaveValue("verified");
+  expect(screen.getByLabelText("依赖就绪条件")).toHaveValue("submitted");
   expect(writes).toHaveLength(0);
   click("丢弃草稿");
   click("继续编辑");
@@ -140,7 +140,7 @@ it("恢复时上游和成员已失效，保留文本并要求修正，不提交�
   fireEvent.click(submit());
   await screen.findByText("任务已登记。");
   expect(writes).toHaveLength(1);
-  expect(writes[0].body).toStrictEqual({ title: goal, kind: "general", verification_required: false });
+  expect(writes[0].body).toStrictEqual({ title: goal, kind: "general" });
   click("成员");
   click("任务");
   expect(screen.queryByLabelText("任务目标")).toBeNull();
@@ -150,7 +150,7 @@ it("恢复分页钉选和可选项，版本失效时不可沿用旧选择提交"
   const fixture = await start();
   change("任务类型", "coding");
   change("说明与约束", "只检查导出模块");
-  fireEvent.click(screen.getByLabelText("要求独立验证"));
+  expect(screen.queryByLabelText("要求独立验证")).toBeNull();
   expect(screen.queryByLabelText("请求工作区写入")).toBeNull();
   fireEvent.click(screen.getByLabelText("钉选上游提交版本"));
   fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
@@ -161,7 +161,6 @@ it("恢复分页钉选和可选项，版本失效时不可沿用旧选择提交"
   expect(await screen.findByLabelText("上游提交版本")).toHaveValue(option.value);
   expect(screen.getByLabelText("说明与约束")).toHaveValue("只检查导出模块");
   expect(screen.getByLabelText("任务类型")).toHaveValue("coding");
-  expect(screen.getByLabelText("要求独立验证")).toBeChecked();
   expect(screen.queryByLabelText("请求工作区写入")).toBeNull();
   expect(submit()).toBeEnabled();
   click("成员");
@@ -190,7 +189,7 @@ it.each([false, true])("请求中断时保留草稿，重试原请求只清理�
   expect(fixture.writes[0].key).toBeTruthy();
   expect(fixture.writes[0]).toEqual(fixture.writes[1]);
   expect(fixture.writes[0].body).toMatchObject({ title: goal, assignee_member_id: "one",
-    dependencies: [{ dependency_task_id: "upstream", ready_when: "verified" }] });
+    dependencies: [{ dependency_task_id: "upstream", ready_when: "submitted" }] });
   click("聊天");
   click("任务");
   if (edited) expect(screen.getByLabelText("任务目标")).toHaveValue("修改后的目标");
@@ -198,9 +197,8 @@ it.each([false, true])("请求中断时保留草稿，重试原请求只清理�
   expect(screen.getByLabelText("消息")).toHaveValue("聊天也保留");
 });
 
-it.each(["submitted", "verified"])("恢复时保留历史钉选，但 %s 条件不能使用同版已被取代的提交", async condition => {
+it("恢复时保留历史钉选，但已提交条件不能使用同版已被取代的提交", async () => {
   const fixture = await start();
-  change("依赖就绪条件", condition);
   fireEvent.click(screen.getByLabelText("钉选上游提交版本"));
   fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
   const option = await screen.findByRole<HTMLOptionElement>("option", { name: /保留第一列/ });

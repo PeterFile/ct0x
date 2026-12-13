@@ -343,7 +343,7 @@ func acpFixture(mode string) int {
 	}
 	child := map[string]any{"opencode/child-session": map[string]any{"id": "child", "parentID": fixtureSession}}
 	switch mode {
-	case "context-current", "context-no-model", "context-claim-model", "context-no-generation", "context-unclean-exit", "context-refusal":
+	case "context-end-turn-usage", "context-current", "context-no-model", "context-claim-model", "context-no-generation", "context-unclean-exit", "context-refusal":
 		usageUpdate(fixtureSession, 9_000, 16_000)
 		usageUpdate(fixtureSession, 12_001, 16_000)
 		usageUpdate("foreign-session", 1, 16_000)
@@ -429,6 +429,26 @@ func acpFixture(mode string) int {
 		stopField = "STOPREASON"
 	}
 	result := map[string]any{stopField: stop}
+	switch mode {
+	case "context-end-turn-usage":
+		notify("sessionId", fixtureSession, map[string]any{
+			"sessionUpdate": "usage_update", "used": 80, "size": 16000,
+			"cost": map[string]any{"amount": 3.25, "currency": "USD"},
+		})
+		result["usage"] = map[string]int{"totalTokens": 120, "inputTokens": 99, "outputTokens": 6,
+			"thoughtTokens": 9, "cachedReadTokens": 4, "cachedWriteTokens": 2}
+	case "end-turn-usage", "end-turn-invalid-sum", "end-turn-child-usage", "end-turn-overflow":
+		u := map[string]int64{"inputTokens": 99, "outputTokens": 6, "thoughtTokens": 9, "cachedReadTokens": 6, "totalTokens": 120}
+		switch mode {
+		case "end-turn-invalid-sum":
+			u["totalTokens"] = 115
+		case "end-turn-child-usage":
+			result["_meta"] = map[string]string{"opencode/child-session": "other"}
+		case "end-turn-overflow":
+			u["outputTokens"] = 1<<63 - 1
+		}
+		result["usage"] = u
+	}
 	frame := map[string]any{rpcField: version, "id": id, "result": result}
 	if mode == "extensions" {
 		frame["fixtureExtension"] = []string{"protocol extension"}

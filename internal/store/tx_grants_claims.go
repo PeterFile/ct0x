@@ -109,14 +109,6 @@ func (r repository) ActiveSubmissionArtifactGrants(s domain.Scope, member domain
 		` ORDER BY g.artifact_id,g.version_id,g.id`, jsonArray(refs), s.ProjectID, s.ChannelID, member)
 }
 
-func (r repository) SealedSubmissionArtifactGrants(s domain.Scope, member, submission domain.ID, refs []domain.ArtifactRef) ([]domain.ArtifactReadReference, error) {
-	return readList(r, scanArtifactReadReference, `SELECT g.artifact_id,g.version_id,MIN(g.id)`+submissionArtifactGrantMatches+`
-		AND g.id IN (SELECT original.value FROM audit_events a JOIN json_each(a.payload_json,'$.grant_ids') original
-			WHERE a.id=?5 AND a.entity_type='submission' AND a.entity_id=a.id AND a.event_type=?6
-			AND a.project_id=?2 AND a.channel_id=?3 AND a.actor_id=?4)`+groupArtifactReadReferences,
-		jsonArray(refs), s.ProjectID, s.ChannelID, member, submission, domain.SubmissionArtifactGrantsEvent)
-}
-
 func (r repository) InsertArtifactGrant(g domain.ArtifactReadGrant) error {
 	source, err := g.SourceChannel.Resolve(domain.Scope{ProjectID: g.ProjectID, ChannelID: g.ChannelID})
 	if err != nil {

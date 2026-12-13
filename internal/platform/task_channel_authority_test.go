@@ -21,7 +21,6 @@ func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 	f := newCSVFixture(t)
 	owner := f.member(t, "A", domain.Permanent)
 	buddy := f.member(t, "B", domain.Permanent)
-	verifier := f.member(t, "CSV 独立验证", domain.Permanent)
 	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true,
 		AllowPreparation: true, AllowAutoText: true, CoordinatorMemberID: owner.ID}, csvKey("csv policy")); err != nil {
 		t.Fatal(err)
@@ -36,7 +35,6 @@ func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 	}
 	opened := make(chan result, 1)
 	ownerRuns := make(chan taskRun, 2)
-	verifierRuns := make(chan taskRun, 2)
 	var source domain.ID
 	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 		at := time.Now().UTC()
@@ -46,28 +44,17 @@ func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 			finished := time.Now().UTC()
 			return domain.ExecutionReceipt{State: domain.RunNotStarted, FinishedAt: &finished}, err
 		}
-		verify := strings.HasSuffix(req.MCPURL, domain.VerifierMCPPath)
-		if !verify {
-			if err := emit(domain.ProviderEvent{AcceptedAt: &at, NativeSessionID: native}); err != nil {
-				return receipt, err
-			}
+		if err := emit(domain.ProviderEvent{AcceptedAt: &at, NativeSessionID: native}); err != nil {
+			return receipt, err
 		}
-		authenticate := f.s.AuthenticateMember
-		if verify {
-			authenticate = f.s.AuthenticateVerifier
-		}
-		identity, err := authenticate(ctx, req.MCPToken)
+		identity, err := f.s.AuthenticateMember(ctx, req.MCPToken)
 		if err != nil {
 			return receipt, err
 		}
-		if verify || (identity.MemberID == buddy.ID && identity.TaskID != "") {
-			target := ownerRuns
-			if verify {
-				target = verifierRuns
-			}
+		if identity.MemberID == buddy.ID && identity.TaskID != "" {
 			run := taskRun{request: req, identity: identity, release: make(chan struct{})}
 			select {
-			case target <- run:
+			case ownerRuns <- run:
 			case <-ctx.Done():
 				return receipt, ctx.Err()
 			}
@@ -249,12 +236,11 @@ func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 	var firstSubmission domain.ID
 	for _, tc := range []struct {
 		key, text  string
-		check      domain.VerificationOutcome
 		review     domain.ReviewOutcome
 		taskStatus domain.TaskStatus
 	}{
-		{"csv v1", "amount,name\n1,example\n", domain.VerificationFailed, domain.ReviewRejected, domain.TaskOpen},
-		{"csv v2", "name,amount\nexample,1\n", domain.VerificationPassed, domain.ReviewAccepted, domain.TaskAccepted},
+		{"csv v1", "amount,name\n1,example\n", domain.ReviewRejected, domain.TaskOpen},
+		{"csv v2", "name,amount\nexample,1\n", domain.ReviewAccepted, domain.TaskAccepted},
 	} {
 		if previous.ID != "" {
 			if _, err := f.s.StartAttempt(f.ctx, f.scope, work.ID, domain.AttemptInput{}, csvKey("continue rejected CSV")); err != nil {
@@ -279,31 +265,11 @@ func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 		}
 		finish()
 
-		request, err := f.s.RequestVerification(f.ctx, f.scope, work.ID,
-			domain.VerificationRequestInput{SubmissionID: submission.ID, VerifierMemberID: verifier.ID}, csvKey(tc.key+" independent verify"))
-		if err != nil {
-			t.Fatal(err)
+		content, err := f.s.ArtifactContent(f.ctx, f.scope, ref)
+		if err != nil || content.Version.ID != published.ID ||
+			content.Content != tc.text || published.BlobHash != csvKey(tc.text).PayloadSHA256 {
+			t.Fatalf("unexpected CSV version: %+v %v", content, err)
 		}
-		check, finishCheck := waitRun(verifierRuns, verifier.ID)
-		read, err := f.s.CallVerifierTool(f.ctx, check.identity, domain.MemberCall{Name: domain.ToolReadArtifact,
-			Input: domain.ToolVerifierReadArtifactInput{ArtifactRef: ref}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		content := read.(domain.ToolReadArtifactResult)
-		if content.ArtifactContent == nil || content.ArtifactContent.Version.ID != published.ID ||
-			content.ArtifactContent.Content != tc.text || published.BlobHash != csvKey(tc.text).PayloadSHA256 {
-			t.Fatalf("verifier received unexpected CSV version: %+v", content)
-		}
-		verdict := domain.ToolRecordVerificationInput{ToolWrite: domain.ToolWrite{IdempotencyKey: tc.key + " verdict"},
-			Outcome: tc.check, Evidence: "已读取固定样例并核对旧版列顺序"}
-		reply, err := f.s.CallVerifierTool(f.ctx, check.identity, domain.MemberCall{Name: domain.ToolRecordVerification,
-			Input: verdict, PayloadSHA256: csvKey(verdict.IdempotencyKey).PayloadSHA256})
-		if err != nil || reply.(domain.Verification).RequestID != request.ID {
-			t.Fatalf("verification receipt: %+v %v", reply, err)
-		}
-		finishCheck()
-
 		pending, err := f.s.PendingDecisions(f.ctx, f.scope, domain.PageQuery{Limit: 20})
 		if err != nil {
 			t.Fatal(err)
@@ -324,8 +290,8 @@ func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 		if err != nil || detail.Status != tc.taskStatus {
 			t.Fatalf("CSV task after user review: %+v %v", detail, err)
 		}
-		t.Logf("task=%s submission=%s artifact_version=%s sha256=%s verifier_request=%s user_decision=%s review=%s",
-			work.ID, submission.ID, published.ID, published.BlobHash, request.ID, answer.ID, answer.AnswerReview.Outcome)
+		t.Logf("task=%s submission=%s artifact_version=%s sha256=%s user_decision=%s review=%s",
+			work.ID, submission.ID, published.ID, published.BlobHash, answer.ID, answer.AnswerReview.Outcome)
 		previous = published
 	}
 	history, err := f.s.Submissions(f.ctx, f.scope, work.ID, domain.PageQuery{Limit: 10})

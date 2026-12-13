@@ -69,8 +69,8 @@ func experiencePath(f fixture) string {
 
 func experienceMessages(t *testing.T, f fixture) (domain.Message, domain.Message) {
 	t.Helper()
-	origin := storedVerificationSource(t, f, domain.MessageInput{Content: "CSV-725 导出旧格式。"}, key("library origin"))
-	confirmation := storedVerificationSource(t, f, domain.MessageInput{Content: "确认：适用旧导出器。", ReplyToMessageID: origin.ID}, key("library confirmation"))
+	origin := storedSourceMessage(t, f, domain.MessageInput{Content: "CSV-725 导出旧格式。"}, key("library origin"))
+	confirmation := storedSourceMessage(t, f, domain.MessageInput{Content: "确认：适用旧导出器。", ReplyToMessageID: origin.ID}, key("library confirmation"))
 	return origin, confirmation
 }
 
@@ -118,7 +118,7 @@ func TestLibraryAPIRetireExperienceProvenanceBoundary(t *testing.T) {
 	scope := origin.Scope
 	first := libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", path, "exp-1", "", experienceInput(origin, confirmation, "纯文字停用边界")), 201)
 	second := libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", path, "exp-2", "", experienceInput(origin, confirmation, "仅决定消息停用")), 201)
-	retirement := storedVerificationSource(t, f, domain.MessageInput{Content: "决定：停用旧版导出结论。", ReplyToMessageID: origin.ID}, key("retire boundary decision"))
+	retirement := storedSourceMessage(t, f, domain.MessageInput{Content: "决定：停用旧版导出结论。", ReplyToMessageID: origin.ID}, key("retire boundary decision"))
 
 	if _, err := f.s.SavePolicy(f.ctx, scope, domain.PolicyInput{Tier: domain.ChatOnly, Enabled: true,
 		AllowPreparation: true, AllowAutoText: true}, key("allow provenance text tasks")); err != nil {
@@ -704,16 +704,16 @@ func TestLibraryAPISharesSelectedExperienceWithChannelMember(t *testing.T) {
 	f := newFixture(t)
 	server, path := libraryAPI(t, f), experiencePath(f)
 	origin, confirmation := experienceMessages(t, f)
-	unrelated := storedVerificationSource(t, f, domain.MessageInput{Content: "同频道的日常交流。"}, key("unrelated history"))
+	unrelated := storedSourceMessage(t, f, domain.MessageInput{Content: "同频道的日常交流。"}, key("unrelated history"))
 	selected := libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", path, "shared", "", experienceInput(origin, confirmation, "要交接的旧版结论")), 201)
 	active := libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", path, "active", "", experienceInput(origin, confirmation, "仍可使用的结论")), 201)
-	retirement := storedVerificationSource(t, f, domain.MessageInput{Content: "决定：旧版结论已停用。", ReplyToMessageID: origin.ID}, key("retirement"))
+	retirement := storedSourceMessage(t, f, domain.MessageInput{Content: "决定：旧版结论已停用。", ReplyToMessageID: origin.ID}, key("retirement"))
 	libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", path+"/"+string(selected.ID)+"/retire", "retire", "",
 		domain.RetireExperienceInput{RetirementMessageID: retirement.ID}), 200)
 	member := f.member(t, "接手人", domain.Permanent)
 	outside := f
 	outside.scope = f.fixtureChannel(t, "其他频道", "other channel")
-	other := storedVerificationSource(t, outside, domain.MessageInput{Content: "来自其他频道的原话。"}, key("other channel message"))
+	other := storedSourceMessage(t, outside, domain.MessageInput{Content: "来自其他频道的原话。"}, key("other channel message"))
 	ready, release := make(chan struct{}, 1), make(chan struct{}, 1)
 	t.Cleanup(func() { close(release) })
 	f.p.run = func(ctx context.Context, req domain.RunRequest, events func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
