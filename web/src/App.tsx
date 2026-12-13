@@ -16,7 +16,7 @@ import { useChatUploads } from "./features/chat/uploads";
 import { HistorySearch, type HistorySession } from "./features/chat/HistorySearch";
 import { captureReadingPosition } from "./features/chat/history";
 import { summarizeInbox } from "./features/inbox/inboxData";
-import { DecisionCard, Inbox, InboxTrigger, pendingDecisionAnswer, useDecisionReminders } from "./features/inbox/Inbox";
+import { ChannelReceipts, DecisionCard, Inbox, InboxTrigger, pendingDecisionAnswer, useDecisionReminders } from "./features/inbox/Inbox";
 import { Members, Profiles } from "./features/members/People";
 import OperationsPanel from "./features/operations";
 import type { PanelContext } from "./features/operations/shared";
@@ -61,7 +61,7 @@ const operationEvents: Record<OperationsSection, readonly EventType[]> = {
   policy: ["policy", "decision", "agent_profile", "grant"],
   tasks: ["task", "turn", "decision", "artifact", "member", "provider", "policy", "grant"],
   changes: ["turn", "task", "member"],
-  artifacts: ["artifact", "grant"], sessions: ["session", "turn"], experiences: ["experience", "message", "task", "artifact"],
+  artifacts: ["artifact", "grant"], sessions: ["session", "turn"], experiences: ["experience", "message", "task"],
   runs: ["turn", "delivery", "workspace_operation", "session", "task"], providers: ["provider"], terminal: ["terminal", "provider"],
   skills: ["skill"], reconcile: ["turn", "workspace_operation", "task"],
 };
@@ -127,6 +127,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const profiles = useCatalog<AgentProfile>(page === "profiles" || memberPanel ? `${api}/agent-profiles` : "", revision("agent_profile"));
   const providers = useQuery<ProviderStatus[]>(page === "profiles" || memberPanel ? `${api}/providers` : "", revision("provider"));
   const decisionRevision = revision("decision") + projectRevision + revision("channel") + revision("grant");
+  const receiptRevision = decisionRevision + revision("turn") + revision("delivery") + revision("workspace_operation") + Number(status === "live");
   const inboxRevision = projectRevision + revision("channel") + revision("message") + revision("inbox");
   const unread = useQuery<InboxChannel[]>(`${api}/me/inbox`, inboxRevision);
   const summary = useMemo(() => summarizeInbox(unread.error ? undefined : unread.data), [unread.data, unread.error]);
@@ -393,7 +394,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     page={page === "profiles" ? <Profiles profiles={profiles.data} providers={providers.data ?? []} error={profiles.error} onMutation={() => invalidate("agent_profile")} /> :
       page === "journal" ? <Journal onRetry={onRecovered} /> : page ? operationPanel : null}
     notice={inbox ? <Inbox items={unresolved} count={actionable?.length ?? 0} waiting={waiting} error={decisions.error} revision={decisionRevision}
-      messageRevision={inboxRevision} summary={summary} projects={availableProjects} loading={!unread.data} messageError={unread.error}
+      receiptRevision={receiptRevision} messageRevision={inboxRevision} summary={summary} projects={availableProjects} loading={!unread.data} messageError={unread.error}
       focused={inbox.focused} onClose={() => history.back()} onRead={() => invalidate("inbox")} onJump={jumpFromInbox}
       onOrigin={item => jumpFromInbox(item, item.answer_message_id ?? item.source_message_id, item.status === "open" ? item.id : undefined)}
       onAnswer={refreshDecisions} feedback={answerNotice} /> : answerNotice || (reminder.items.length > 0 ? <section className="ws-decision-notice" aria-label="待决提醒">
@@ -489,6 +490,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
             {decisions.error && <p role="alert">{decisions.error}</p>}
             {decisions.data && !channelItems.length && <p className="muted">本频道暂无待决事项</p>}
             {channelItems.map(decision => <DecisionCard key={`${decision.id}:${decision.version}`} decision={decision} members={members.data} focused={focusedDecision === decision.id} onAnswer={refreshDecisions} />)}
+            {scope?.channel_id && <ChannelReceipts key={path} scope={scope} members={members.data} revision={receiptRevision}
+              onOrigin={reopenDecision} onAnswer={refreshDecisions} />}
           </div> : null}
       </div>
     </> : undefined}

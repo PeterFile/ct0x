@@ -30,6 +30,7 @@ type acpConnection struct {
 	activity        *activitySink
 	openCodeModel   string
 	expectedVersion string
+	questions       acpQuestions
 }
 
 type acpRequest struct {
@@ -102,9 +103,12 @@ type acpInitialization struct {
 
 func (a *acpConnection) initialize(agentInfo bool) (acpInitialization, error) {
 	params := struct {
-		ProtocolVersion    int      `json:"protocolVersion"`
-		ClientCapabilities struct{} `json:"clientCapabilities"`
-	}{ProtocolVersion: acpVersion}
+		ProtocolVersion    int            `json:"protocolVersion"`
+		ClientCapabilities map[string]any `json:"clientCapabilities"`
+	}{ProtocolVersion: acpVersion, ClientCapabilities: map[string]any{}}
+	if a.questions.open != nil {
+		params.ClientCapabilities["elicitation"] = map[string]struct{}{"form": {}}
+	}
 	var result acpInitialization
 	init := acpFields{
 		"protocolVersion": &result.protocolVersion,
@@ -121,6 +125,10 @@ func (a *acpConnection) initialize(agentInfo bool) (acpInitialization, error) {
 
 func (a *acpConnection) run(req domain.RunRequest, mcp *acpMCPServer) (adapterResult, error) {
 	a.generation = req.ContextGeneration
+	if req.OpenQuestion != nil {
+		a.questions = acpQuestions{open: req.OpenQuestion, claim: req.ClaimToken, token: req.MCPToken}
+		defer a.questions.close()
+	}
 	init, err := a.initialize(a.openCodeModel != "")
 	if err != nil {
 		return acpSetupError(err)
@@ -194,6 +202,11 @@ func (a *acpConnection) run(req domain.RunRequest, mcp *acpMCPServer) (adapterRe
 	}
 	switch stopReason {
 	case "end_turn":
+		if acpParentMetadata(promptMeta) {
+			if err := a.resumeForm(); err != nil {
+				return adapterResult{}, err
+			}
+		}
 		out.state = domain.RunSucceeded
 	case "max_tokens", "max_turn_requests":
 		out.state, out.reason = domain.RunTruncated, "ACP 提供方已达到本轮限制"
@@ -230,8 +243,9 @@ func (a *acpConnection) call(method string, params any, result json.Unmarshaler)
 		return err
 	}
 	for {
-		raw, err := a.w.next(a.cancel)
+		raw, err := a.nextFrame()
 		if errors.Is(err, errAdapterCancelRequested) && method == "session/prompt" {
+			a.questions.close()
 			params := map[string]string{"sessionId": a.session}
 			if err := a.w.send(acpRequest{JSONRPC: acpJSONRPC, Method: "session/cancel", Params: params}); err != nil {
 				return err
@@ -247,7 +261,14 @@ func (a *acpConnection) call(method string, params any, result json.Unmarshaler)
 			return err
 		}
 		if frame.Method != "" {
-			if frame.ID != nil {
+			if method == "session/prompt" && frame.Method == "elicitation/create" && frame.ID != nil {
+				err = a.openForm(frame)
+			} else if method == "session/prompt" && frame.Method == "$/cancel_request" && frame.ID == nil {
+				err = a.cancelForm(frame)
+			} else if frame.ID != nil {
+				if q := a.questions.request; q != nil && q.requestID == acpRequestID(frame.ID) {
+					return protocolError
+				}
 				err = a.replyToRequest(frame)
 			} else if method == "session/prompt" {
 				err = a.applyUpdate(frame, true)
@@ -351,6 +372,11 @@ func (a *acpConnection) applyUpdate(frame acpFrame, live bool) error {
 		return nil
 	case "tool_call", "tool_call_update":
 		if live {
+			if a.cancel != nil && !cancelRequested(a.cancel) && acpParentMetadata(envelopeMeta) && acpParentMetadata(updateMeta) {
+				if err := a.observeFormTool(kind, toolID, toolName, toolKind, toolStatus); err != nil {
+					return err
+				}
+			}
 			return a.publishTool(kind, toolID, toolName, toolKind, toolStatus, toolLocations, toolInput)
 		}
 		return nil
@@ -378,6 +404,11 @@ func (a *acpConnection) applyUpdate(frame acpFrame, live bool) error {
 	}
 	a.text.WriteString(*chunk)
 	if live && *chunk != "" {
+		if acpParentMetadata(envelopeMeta) && acpParentMetadata(updateMeta) {
+			if err := a.resumeForm(); err != nil {
+				return err
+			}
+		}
 		return a.activity.emit(domain.ProviderActivity{Text: *chunk, Phase: domain.LiveResponding})
 	}
 	return nil

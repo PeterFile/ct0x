@@ -853,42 +853,27 @@ CREATE TABLE project_experiences (
     conditions TEXT NOT NULL DEFAULT '',
     original_message_id TEXT NOT NULL,
     confirmation_message_id TEXT,
-    review_id TEXT,
-    submission_id TEXT,
     task_id TEXT,
-    artifact_id TEXT,
-    version_id TEXT,
+    report_id TEXT,
     confirmed_at TEXT NOT NULL CHECK(confirmed_at <> ''),
     selected_at TEXT NOT NULL CHECK(selected_at <> ''),
     retirement_id TEXT UNIQUE,
     retired_at TEXT,
     retirement_message_id TEXT,
     replacement_version TEXT NOT NULL DEFAULT '',
-    retirement_review_id TEXT,
-    retirement_submission_id TEXT,
     retirement_task_id TEXT,
-    retirement_artifact_id TEXT,
-    retirement_version_id TEXT,
-    retirement_witness_json TEXT CHECK(retirement_witness_json IS NULL OR json_valid(retirement_witness_json)),
+    retirement_report_id TEXT,
+    CHECK(report_id IS NULL OR task_id IS NOT NULL),
+    CHECK(retirement_report_id IS NULL OR retirement_task_id IS NOT NULL),
     CHECK((retired_at IS NULL AND retirement_id IS NULL AND retirement_message_id IS NULL AND replacement_version = ''
-           AND retirement_review_id IS NULL AND retirement_submission_id IS NULL AND retirement_task_id IS NULL
-           AND retirement_artifact_id IS NULL AND retirement_version_id IS NULL AND retirement_witness_json IS NULL)
-       OR (retired_at IS NOT NULL AND retirement_id IS NOT NULL AND retirement_message_id IS NOT NULL
-           AND ((retirement_review_id IS NULL AND retirement_submission_id IS NULL AND retirement_task_id IS NULL
-                 AND retirement_artifact_id IS NULL AND retirement_version_id IS NULL)
-             OR (retirement_review_id IS NOT NULL AND retirement_submission_id IS NOT NULL AND retirement_task_id IS NOT NULL
-                 AND retirement_artifact_id IS NOT NULL AND retirement_version_id IS NOT NULL AND trim(replacement_version) <> '')))),
+           AND retirement_task_id IS NULL AND retirement_report_id IS NULL)
+       OR (retired_at IS NOT NULL AND retirement_id IS NOT NULL AND retirement_message_id IS NOT NULL)),
     FOREIGN KEY(channel_id, project_id) REFERENCES channels(id, project_id) ON DELETE RESTRICT,
     FOREIGN KEY(original_message_id, project_id, channel_id) REFERENCES messages(id, project_id, channel_id) ON DELETE RESTRICT,
     FOREIGN KEY(confirmation_message_id, project_id, channel_id) REFERENCES messages(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(review_id, project_id, channel_id) REFERENCES reviews(id, project_id, channel_id) ON DELETE RESTRICT,
     FOREIGN KEY(task_id, project_id, channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(submission_id, artifact_id, version_id) REFERENCES submission_artifacts(submission_id, artifact_id, version_id) ON DELETE RESTRICT,
     FOREIGN KEY(retirement_message_id, project_id, channel_id) REFERENCES messages(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(retirement_review_id, project_id, channel_id) REFERENCES reviews(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(retirement_task_id, project_id, channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(retirement_submission_id, retirement_artifact_id, retirement_version_id)
-        REFERENCES submission_artifacts(submission_id, artifact_id, version_id) ON DELETE RESTRICT
+    FOREIGN KEY(retirement_task_id, project_id, channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE idempotency_keys (
