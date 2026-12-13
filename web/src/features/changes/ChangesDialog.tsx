@@ -1,0 +1,77 @@
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { projectPath, query } from "../../api/client";
+import { useQuery } from "../../api/queries";
+import type { FileChange, RunChanges, WorktreeDiffPage } from "../../api/types";
+import { Icon } from "../../Icon";
+import { changeSource, LineCounts, type ChangeProps } from "./ChangeSummary";
+import { changeLabels, Patch } from "./Patch";
+import "../operations/worktree-review.css";
+
+function RecordedDiff({ run, file }: { run: RunChanges; file: FileChange }) {
+  const [retry, setRetry] = useState(0);
+  const path = projectPath(run.project_id) + "/changes/" + encodeURIComponent(run.run_id) + "/file";
+  const { data, error } = useQuery<WorktreeDiffPage>(file.binary ? "" : query(path, { key: file.key }), retry);
+  return <section className="worktree-review-diff" aria-label="文件差异" tabIndex={0}>
+    <h3>{file.path}</h3>
+    {file.old_path && <p>原路径 <code>{file.old_path}</code></p>}
+    {file.preexisting && <p className="change-warning">原目录已有改动。{run.source === "worktree" && "差异仅显示本次工作树变更。"}</p>}
+    {file.preexisting === undefined && <p className="muted">无法确认该文件在运行前是否已有改动。</p>}
+    {(file.partial || data?.partial) && <p className="change-warning">差异记录不完整。</p>}
+    {file.binary ? <p>二进制文件，无法显示文本差异。</p> : error ?
+      <p role="alert">{error} <button type="button" onClick={() => setRetry(n => n + 1)}>重试读取差异</button></p>
+      : data ? <Patch data={data} /> : <p role="status">正在读取差异…</p>}
+  </section>;
+}
+
+export default function ChangesDialog({ run, onLocate, onClose }: ChangeProps & { onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [selected, setSelected] = useState<string>();
+  const current = run.files.find(file => file.key === selected) ?? run.files[0];
+  useEffect(() => {
+    if (!dialog.current?.open) dialog.current?.showModal();
+  }, []);
+
+  return createPortal(<dialog ref={dialog} className="worktree-review changes-dialog" aria-label="本次变更" onClose={onClose}>
+    <div className="worktree-review-layout">
+      <header className="worktree-review-header">
+        <div>
+          <h2>本次变更 <LineCounts files={run.files} /></h2>
+          <p><strong title={run.member_id}>{run.member_name || run.member_id}</strong> · <time dateTime={run.created_at}>
+            {new Date(run.created_at).toLocaleString("zh-CN")}</time> · {changeSource(run)}
+            {run.worktree_state === "released" && " · 工作树已释放"}</p>
+          {(run.source === "native" || run.attribution === "observed") && <p>可能包含同时进行的其他改动。</p>}
+          {run.partial && <p className="change-warning">记录不完整，仅显示已保留的变更。</p>}
+        </div>
+        <button type="button" className="icon-button" aria-label="关闭变更" onClick={() => dialog.current?.close()}>
+          <Icon name="close" />
+        </button>
+      </header>
+      <div className="worktree-review-body">
+        <nav className="worktree-review-files" aria-label="变更文件">
+          <h3>{run.files.length} 个文件</h3>
+          <ul>{run.files.map(file => <li key={file.key}>
+            <button type="button" aria-pressed={current.key === file.key} onClick={() => setSelected(file.key)}>
+              <span className="change-path">{file.old_path && <span>{file.old_path} → </span>}{file.path}</span>
+              <small data-change={file.type}>{changeLabels[file.type]}</small>
+              {file.binary ? <small>二进制</small> : <LineCounts files={[file]} />}
+            </button>
+          </li>)}</ul>
+        </nav>
+        <RecordedDiff key={current.key} run={run} file={current} />
+      </div>
+      <footer className="changes-origin">
+        {onLocate && run.trigger_message_id && <button type="button" onClick={() => {
+          dialog.current?.close();
+          onLocate(run.trigger_message_id);
+        }}>定位来源消息</button>}
+        <details><summary>查看来源</summary>
+          <dl>{[
+            ["任务", run.task_id], ["运行", run.run_id], ["执行尝试", run.attempt_id],
+            ["来源消息", run.trigger_message_id], ["回复", run.reply_message_id], ["起始提交", run.base_commit],
+          ].map(([label, value]) => value && <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+        </details>
+      </footer>
+    </div>
+  </dialog>, document.body);
+}

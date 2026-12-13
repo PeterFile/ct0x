@@ -8,6 +8,8 @@ import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { MemberAvatar } from "../members/MemberAvatar";
 import { useFeed, useTimeline } from "./history";
+import { ChangeSummary } from "../changes/ChangeSummary";
+import { useReplyChanges, type ChangeScope } from "../changes/useReplyChanges";
 import { Receipt, useSubmissionReceipts } from "./SubmissionReceipts";
 import { LiveActivity, RunControls, Tools } from "./LiveActivity";
 import { useReplies } from "./replies";
@@ -66,6 +68,7 @@ type Props = {
   members: Member[];
   messageRevision: number;
   receiptRevision?: number;
+  changes?: ChangeScope;
   policyRevision?: number;
   visible: boolean;
   readOnly?: boolean;
@@ -87,7 +90,7 @@ type Props = {
   onSent: (result: MessageResult) => void;
 };
 
-export function Chat({ channelName, administratorId, path, members, messageRevision, receiptRevision = 0, policyRevision = 0, visible, readOnly = false, jump, mention, decisionsByMessage, activity, activityFresh = false, attachment, onAttached, uploads, onUpload, onRetryUpload, onRemoveUpload, onDecision, taskReference, onTaskReferenced, onOpenTask, onSent }: Props) {
+export function Chat({ channelName, administratorId, path, members, messageRevision, changes, receiptRevision = 0, policyRevision = 0, visible, readOnly = false, jump, mention, decisionsByMessage, activity, activityFresh = false, attachment, onAttached, uploads, onUpload, onRetryUpload, onRemoveUpload, onDecision, taskReference, onTaskReferenced, onOpenTask, onSent }: Props) {
   const draftKey = draftStorageKey(path);
   const messagesPath = `${path}/messages`;
   const [draft, setDraft] = useState(() => readLocal(draftKey, emptyDraft));
@@ -100,6 +103,7 @@ export function Chat({ channelName, administratorId, path, members, messageRevis
   const policy = useQuery<Policy>(policyAttempt ? path + "/policy" : "", policyRevision + policyAttempt);
   const feed = useFeed(path, messageRevision, activityFresh);
   const timeline = useTimeline(path, visible, feed, jump);
+  const changed = useReplyChanges(changes, feed.items, receiptRevision, activityFresh);
   const receipts = useSubmissionReceipts(path, feed.items, receiptRevision, activityFresh);
   const quoteContent = draft.quote?.content;
   const replyPreview = useMemo(() => quoteContent && plainMessageExcerpt(quoteContent).slice(0, 160), [quoteContent]);
@@ -296,6 +300,7 @@ export function Chat({ channelName, administratorId, path, members, messageRevis
           <p>{rows.length ? "这里是频道消息的起点。" : "暂无消息"}</p>
         </div>}
         {feed.failure && <p role="alert">{feed.failure}</p>}
+        {changed.error && <div role="alert">无法读取文件变更。<button type="button" onClick={changed.retry}>重试读取变更</button></div>}
         <LiveActivity history={rows} activity={replies.visible} path={path} names={memberById} administratorId={administratorId} onPreview={setPreview}>
           {({ message, divider, grouped: consecutive, time, stamp, quoted, excerpt }, interrupted) => {
             const grouped = consecutive && !interrupted;
@@ -322,6 +327,8 @@ export function Chat({ channelName, administratorId, path, members, messageRevis
                   </header>}
                   <MessageContent content={message.content} path={path} onPreview={setPreview} recipients={message.recipient_member_ids} names={names} />
                   {failedTools && <Tools tools={failedTools} />}
+                  {changed.byMessage.get(message.id)?.map(run =>
+                    <ChangeSummary key={run.run_id} run={run} onLocate={timeline.locate} />)}
                   {receipt && receipt.task_id === message.task_id && <Receipt receipt={receipt} message={message} visible={receipts.visible} />}
                   {receipts.failedAt === message.id && <div className="submission-receipt" role="alert">
                     <span>未能读取回执，验收结果未知。</span>
