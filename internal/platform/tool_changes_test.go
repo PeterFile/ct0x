@@ -96,6 +96,7 @@ func TestWorkspaceToolChanges(t *testing.T) {
 	if len(list("")) != 0 {
 		t.Fatal("退出前不应发布记录")
 	}
+	question := consoleQuestion(t, f, run.identity, task.ID, "已有草稿", "ask before reply")
 	finish()
 	awaitWorkspaceMCPWriteState(t, f, run.identity.TurnID, domain.RunSucceeded)
 	rows := list("?task_id=" + string(task.ID))
@@ -104,6 +105,9 @@ func TestWorkspaceToolChanges(t *testing.T) {
 	}
 	if len(list("?message_ids="+string(rows[0].ReplyMessageID))) != 1 || len(list("?channel_id=other")) != 0 {
 		t.Fatal("变更查询范围不符")
+	}
+	if len(list("?message_ids="+string(question.SourceMessageID))) != 0 {
+		t.Fatal("有正式答复时不应在提问下重复显示变更")
 	}
 	files := map[string]domain.FileChange{}
 	for _, file := range rows[0].Files {
