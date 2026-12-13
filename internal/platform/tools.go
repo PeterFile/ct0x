@@ -339,6 +339,12 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) {
 			return memberHistory(r, a, domain.HistoryQuery{PageQuery: toolPage(in)})
 		})
+	case domain.ToolReadAttachment:
+		in, ok := call.Input.(domain.ToolReadAttachmentInput)
+		if !ok || in.AttachmentID == "" || in.Offset < 0 || in.Length < 0 || in.Length > domain.MaxWorkspaceReadChunkBytes {
+			return nil, domain.Invalid
+		}
+		return s.readAttachment(ctx, id, in)
 	case domain.ToolReadHistory:
 		in, ok := call.Input.(domain.ToolReadHistoryInput)
 		if !ok {

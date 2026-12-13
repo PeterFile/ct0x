@@ -202,7 +202,29 @@ export interface ArtifactReadGrant extends ArtifactReadGrantInput {
   revoked_at?: Timestamp;
 }
 
+export interface Attachment extends Scope {
+  id: ID;
+  name: string;
+  media_type: string;
+  size: number;
+  author_id: ID;
+  source_message_id?: ID;
+  created_at: Timestamp;
+}
+
+export interface FileContent {
+  content: string;
+  encoding: "utf-8" | "base64";
+}
+
+export interface AttachmentContent extends FileContent {
+  attachment: Attachment;
+  offset?: number;
+  next_offset?: number;
+}
+
 export interface MessageInput {
+  attachment_ids?: ID[];
   content: string;
   reply_to_message_id?: ID;
   recipient_member_ids?: ID[];
@@ -482,10 +504,8 @@ export interface ArtifactVersion {
   created_at: Timestamp;
 }
 
-export interface ArtifactContent {
+export interface ArtifactContent extends FileContent {
   version: ArtifactVersion;
-  content: string;
-  encoding: "utf-8" | "base64";
 }
 
 export interface ArtifactDiff {
@@ -1220,7 +1240,8 @@ export type REST = {
   & Record<`POST ${TaskPath}/reviews`, Command<ReviewInput, Review>>
   & Record<`GET ${ChannelPath}/artifacts`, Paged<Artifact>>
   & Record<`POST ${ChannelPath}/artifacts`, Command<PublishInput, ArtifactVersion>>
-  & Record<`POST ${ChannelPath}/artifacts/uploads`, Command<Blob, ArtifactVersion> & { query: { name: string } }>
+  & Record<`POST ${ChannelPath}/attachments`, Command<Blob, Attachment> & { query: { name: string } }>
+  & Record<`GET ${ChannelPath}/attachments/{attachment}/content`, Response<AttachmentContent>>
   & Record<`GET ${ChannelPath}/artifacts/{artifact}/versions`, Paged<ArtifactVersion>>
   & Record<`GET ${VersionPath}/content`, Response<ArtifactContent>>
   & Record<`GET ${VersionPath}/diff`, Query<{ against: ID }, ArtifactDiff>>
@@ -1320,9 +1341,10 @@ interface WorkspaceFileReceipt {
 export interface MemberTools {
   list_members: Command<PageQuery, Page<Member>>;
   create_member: Command<ToolWrite & Pick<MemberInput, "name" | "role" | "profile_id" | "task_id">, Member>;
-  send_message: Command<ToolWrite & Omit<MessageInput, "task_id" | "steer_turn_id">, MessageResult>;
+  send_message: Command<ToolWrite & Omit<MessageInput, "task_id" | "steer_turn_id" | "attachment_ids">, MessageResult>;
   read_channel: Command<PageQuery, Page<Message>>;
   search_history: Command<PageQuery & { query: string }, Page<Message>>;
+  read_attachment: Command<{ attachment_id: ID; offset?: number; length?: number }, AttachmentContent>;
   read_history: Command<PageQuery & { message_id?: ID }, Page<Message>>;
   publish_run_explanation: Command<ToolWrite & { text: string }, { turn_id: ID; text: string; created_at: Timestamp }>;
   create_task: Command<ToolWrite & Pick<TaskInput, "title" | "description" | "acceptance"> & {
