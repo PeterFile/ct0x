@@ -31,6 +31,6 @@ export function PiModelSelect({ models, initial, label, automatic, inherited, na
       </select>
     </label>
     {manual && children}
-    {local && <small>请仅使用可信的本机 HTTP 服务。平台核对配置和模型 ID，无法验证服务进程身份。</small>}
+    {local && <small>HTTP 会明文传输消息和凭据，请仅使用可信的服务和网络。平台核对配置和模型 ID，无法验证服务进程身份。</small>}
   </>;
 }

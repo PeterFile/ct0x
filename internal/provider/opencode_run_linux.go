@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -66,14 +67,14 @@ func probeOpenCodeVersionOffline(ctx context.Context, _ string, binding *executa
 		"OPENCODE_DISABLE_AUTOUPDATE=true", "OPENCODE_DISABLE_MODELS_FETCH=true",
 		"OPENCODE_DISABLE_DEFAULT_PLUGINS=true", "DO_NOT_TRACK=1",
 	}
-	init, err := observeLinuxOpenCodeACP(ctx, claudeSandboxLaunch{cmd: cmd, fence: fence}, binding, "", "", nil)
+	init, err := observeLinuxOpenCodeACP(ctx, claudeSandboxLaunch{cmd: cmd, fence: fence}, binding, "", openCodeHostConfig{}, nil)
 	if err != nil || init.protocolVersion != acpVersion || init.name != openCodeAdapterName {
 		return ""
 	}
 	return openCodeVersionExtract.FindString(init.version)
 }
 
-func observeLinuxOpenCodeACP(ctx context.Context, launch claudeSandboxLaunch, binding *executableBinding, work, configuredModel string, probe *openCodeProbe) (acpInitialization, error) {
+func observeLinuxOpenCodeACP(ctx context.Context, launch claudeSandboxLaunch, binding *executableBinding, work string, hostCfg openCodeHostConfig, probe *openCodeProbe) (acpInitialization, error) {
 	w, err := startWire(ctx, launch.cmd, binding.launchGate(nil))
 	if err != nil {
 		return acpInitialization{}, err
@@ -86,12 +87,13 @@ func observeLinuxOpenCodeACP(ctx context.Context, launch claudeSandboxLaunch, bi
 	conn := acpConnection{w: w, cancel: ctx.Done()}
 	init, initErr := conn.initialize(true)
 	configured := false
-	if initErr == nil && init.protocolVersion == acpVersion && init.name == openCodeAdapterName && configuredModel != "" {
+	if initErr == nil && init.protocolVersion == acpVersion && init.name == openCodeAdapterName && hostCfg.usesConfiguredModel() {
 		var session json.RawMessage
 		params := map[string]any{"cwd": work, "mcpServers": []acpMCPServer{}}
 		if err := conn.call("session/new", params, &session); err == nil {
 			options, err := readACPConfig(session, true)
-			configured = err == nil && selectACPConfig(options, "model").current == configuredModel
+			model := selectACPConfig(options, "model")
+			configured = err == nil && (hostCfg.matchesConfiguredModel(model.current) || hostCfg.defaultModel == "" && slices.ContainsFunc(model.values, hostCfg.matchesConfiguredModel))
 		}
 	}
 	exit, absent, _ := w.finish(nil)
@@ -149,6 +151,7 @@ func (p *Provider) runOpenCodePlatform(ctx context.Context, selection domain.Pro
 
 	proxyCfg := adapterProxyConfig{
 		modelHTTPSHosts:     hostCfg.httpsHosts,
+		openCodeModel:       hostCfg.httpModel,
 		modelLoopbackTarget: hostCfg.loopbackTarget,
 		allowPublicEgress:   req.NetworkMode == domain.NetworkPublicEgress,
 	}
@@ -162,8 +165,8 @@ func (p *Provider) runOpenCodePlatform(ctx context.Context, selection domain.Pro
 		proxyCfg.mcpToken = req.MCPToken
 	}
 	proxyPort := linuxAdapterProxyPort
-	if hostCfg.loopbackTarget != nil && hostCfg.loopbackTarget.Port() != "" {
-		if parsed, parseErr := strconv.ParseUint(hostCfg.loopbackTarget.Port(), 10, 16); parseErr == nil && parsed > 0 {
+	if target := hostCfg.httpTarget(); target != nil && target.Port() != "" {
+		if parsed, parseErr := strconv.ParseUint(target.Port(), 10, 16); parseErr == nil && parsed > 0 {
 			proxyPort = uint16(parsed)
 		}
 	}
@@ -286,11 +289,7 @@ func (p *Provider) runOpenCodePlatform(ctx context.Context, selection domain.Pro
 	cmd, fence := acpLaunch.cmd, acpLaunch.fence
 	defer fence.close()
 	if probe != nil {
-		var configuredModel string
-		if hostCfg.usesConfiguredModel() {
-			configuredModel = hostCfg.defaultModel
-		}
-		init, initErr := observeLinuxOpenCodeACP(ctx, acpLaunch, binding, workDir, configuredModel, probe)
+		init, initErr := observeLinuxOpenCodeACP(ctx, acpLaunch, binding, workDir, hostCfg, probe)
 		probe.mcp = initErr == nil && init.protocolVersion == acpVersion &&
 			init.name == openCodeAdapterName && init.version == selection.Version && init.httpMCP
 		return r, initErr

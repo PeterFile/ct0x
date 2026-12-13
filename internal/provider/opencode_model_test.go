@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"agentworkspace/internal/domain"
 )
@@ -104,9 +106,9 @@ func TestOpenCodeProductionConfig(t *testing.T) {
 	}
 	for _, invalid := range []struct{ key, value string }{
 		{"profile", ""}, {"profile", "generic-account"}, {"version", ""}, {"version", " 3.1.0"}, {"transport", "non-interactive"},
-		{"model_id", ""}, {"model_id", "external/model"}, {"model_endpoint", "http://127.0.0.1:8341/"},
-		{"model_endpoint", "http://user:token@127.0.0.1:8341"}, {"model_endpoint", "http://localhost:8341"},
-		{"model_endpoint", "http://[::1]:8341"}, {"model_endpoint", "http://127.0.0.2:8341"},
+		{"model_id", ""}, {"model_id", "external/model"}, {"model_endpoint", "http://127.0.0.1:8341/../v1"},
+		{"model_endpoint", "http://user:token@127.0.0.1:8341"}, {"model_endpoint", "http://localhost.example:8341"},
+		{"model_endpoint", "http://[::]:8341"}, {"model_endpoint", "http://169.254.169.254:8341"},
 		{"model_endpoint", "http://127.0.0.1:0"}, {"model_endpoint", "https://127.0.0.1:8341"},
 	} {
 		old := entry[invalid.key]
@@ -237,4 +239,159 @@ func TestOpenCodeACPVersionFixtureProcess(t *testing.T) {
 		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"jsonrpc": acpJSONRPC, "id": req.ID, "result": result})
 	}
 	os.Exit(0)
+}
+
+func TestOpenCodeConfiguredHTTPModelEndpoints(t *testing.T) {
+	for _, endpoint := range []string{
+		"http://localhost:8341", "http://127.0.0.1:8341/", "http://[::1]:8341", "http://127.0.0.2:8341",
+		"http://192.168.1.45:8080/custom/api", "http://203.0.113.42:80/v1", "http://[fc00::1]/v1",
+	} {
+		if _, err := parseOpenCodeLocalModel(endpoint, "fixture-chat"); err != nil {
+			t.Errorf("registration %s: %v", endpoint, err)
+		}
+		raw, _ := json.Marshal(map[string]any{"model": "local/fixture-chat", "providers": map[string]any{"local": map[string]any{"settings": map[string]any{"baseURL": endpoint}}}})
+		var cfg openCodeHostConfig
+		parseOpenCodeConfigJSON(raw, &cfg, func(string) {}, func(string) {})
+		if !cfg.usesConfiguredModel() {
+			t.Errorf("discovery %s: model unavailable", endpoint)
+		}
+	}
+}
+
+func TestOpenCodeConfiguredBrokerUsesBasePath(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RequestURI() != "/custom/api/chat/completions" || r.Method != http.MethodPost || r.Header.Get("Authorization") != "" {
+			t.Error("unexpected upstream path or credential")
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	defer upstream.Close()
+	model, err := parseOpenCodeLocalModel(strings.Replace(upstream.URL, "127.0.0.1", "localhost", 1)+"/custom/api/", "fixture-chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var delivered atomic.Bool
+	broker, transport := model.broker("private-token", &delivered)
+	defer transport.CloseIdleConnections()
+	r := httptest.NewRequest(http.MethodPost, openCodeModelRoute, strings.NewReader(`{"model":"fixture-chat","stream":true}`))
+	r.Header.Set("Authorization", "Bearer private-token")
+	rec := httptest.NewRecorder()
+	broker.Handler.ServeHTTP(rec, r)
+	if rec.Code != http.StatusOK || !delivered.Load() {
+		t.Fatalf("relay = %d, delivered = %t", rec.Code, delivered.Load())
+	}
+}
+
+func TestOpenCodeManagedHTTPModelScope(t *testing.T) {
+	var calls, other atomic.Int32
+	fallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { other.Add(1) }))
+	defer fallback.Close()
+	const route = "/openai/api/chat/completions"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.RequestURI != route || r.Method != "POST" || r.Header.Get("Authorization") != "Bearer synthetic" ||
+			r.Header.Get("X-Private") != "" || r.Header.Get("Cookie") != "" || r.Header.Get("Proxy-Authorization") != "" {
+			t.Error("wrong request scope")
+		}
+		if calls.Add(1) == 2 {
+			http.Redirect(w, r, fallback.URL, http.StatusTemporaryRedirect)
+			return
+		}
+		fmt.Fprint(w, "selected")
+	}))
+	defer upstream.Close()
+	cfg := openCodeHostConfig{defaultModel: "selected/alias"}
+	raw := fmt.Sprintf(`{"model":"fallback/default","providers":{"fallback":{"settings":{"baseURL":%q}},"selected":{"settings":{"baseURL":%q},"models":{"alias":{"modelID":"group/one"}}}}}`, fallback.URL, strings.Replace(upstream.URL, "127.0.0.1", "localhost", 1)+"/openai/api")
+	parseOpenCodeConfigJSON([]byte(raw), &cfg, func(string) {}, func(string) {})
+	proxy := adapterProxy{cfg: adapterProxyConfig{openCodeModel: cfg.httpModel, mcpToken: "workspace-only", requestTimeout: 5 * time.Second}}
+	for _, tc := range []struct {
+		path, id, auth string
+		want           int
+	}{
+		{route + "?x", "group/one", "synthetic", 403},
+		{route + "/other", "group/one", "synthetic", 403},
+		{fallback.URL + route, "group/one", "synthetic", 403},
+		{route, "group/wrong", "synthetic", 400},
+		{route, "alias", "synthetic", 400},
+		{route, "group/one", "workspace-only", 403},
+		{route, "group/one", "synthetic", 200},
+		{route, "group/one", "synthetic", 400},
+	} {
+		req := httptest.NewRequest("POST", tc.path, strings.NewReader(fmt.Sprintf(`{"model":%q}`, tc.id)))
+		req.Header.Set("Authorization", "Bearer "+tc.auth)
+		req.Header.Set("Cookie", "synthetic")
+		req.Header.Set("X-Private", "synthetic")
+		req.Header.Set("Proxy-Authorization", "synthetic")
+		w := httptest.NewRecorder()
+		proxy.handle(w, req)
+		if w.Code != tc.want || w.Header().Get("Location") != "" || w.Code == 200 && w.Body.String() != "selected" {
+			t.Errorf("request %s: response %d, want %d", tc.path, w.Code, tc.want)
+		}
+	}
+	upstream.Close()
+	req := httptest.NewRequest("POST", route, strings.NewReader(`{"model":"group/one"}`))
+	w := httptest.NewRecorder()
+	proxy.handle(w, req)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "无法连接已选择的 OpenCode 模型服务") {
+		t.Fatalf("expected offline service error, got %d %q", w.Code, w.Body.String())
+	}
+	if calls.Load() != 2 || other.Load() != 0 {
+		t.Errorf("selected calls=%d unexpected calls=%d", calls.Load(), other.Load())
+	}
+}
+
+func TestOpenCodeManagedLoopbackProtocols(t *testing.T) {
+	var calls atomic.Int32
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/responses" && r.URL.Path != "/v1/messages" || r.Header.Get("X-Protocol") != "fixture" || r.Method != "POST" {
+			t.Error("unexpected protocol request")
+		}
+		calls.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer service.Close()
+	for _, tc := range []struct {
+		pkg, endpoint, route string
+		status               int
+	}{
+		{"@opencode/ai/providers/openai", service.URL, "/v1/responses", 204},
+		{"@opencode/ai/providers/anthropic", service.URL, "/v1/messages", 204},
+		{"@opencode/ai/providers/anthropic", service.URL, "/other", 403},
+		{"@opencode/ai/providers/openai-compatible", service.URL, "/v1/responses", 403},
+		{"@opencode/ai/providers/openai-compatible", "http://192.168.1.10:9012", "/v1/messages", 403},
+		{"@opencode/ai/providers/anthropic", "http://192.168.1.10:9012", "/v1/messages", 403},
+	} {
+		cfg := openCodeHostConfig{}
+		raw := fmt.Sprintf(`{"model":"p/group/one","providers":{"p":{"package":%q,"settings":{"baseURL":%q}}}}`, tc.pkg, tc.endpoint+"/v1")
+		parseOpenCodeConfigJSON([]byte(raw), &cfg, func(string) {}, func(string) {})
+		if tc.endpoint != service.URL && cfg.loopbackTarget != nil {
+			t.Fatal("non-loopback address got unrestricted proxy")
+		}
+		proxy := adapterProxy{cfg: adapterProxyConfig{modelLoopbackTarget: cfg.loopbackTarget, openCodeModel: cfg.httpModel, requestTimeout: time.Second}, transport: &http.Transport{}}
+		request := httptest.NewRequest("POST", tc.route, strings.NewReader(`{"model":"group/one"}`))
+		request.Header.Set("X-Protocol", "fixture")
+		rec := httptest.NewRecorder()
+		proxy.handle(rec, request)
+		proxy.transport.CloseIdleConnections()
+		if rec.Code != tc.status {
+			t.Errorf("%s %s %s: %d, want %d", tc.pkg, tc.endpoint, tc.route, rec.Code, tc.status)
+		}
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("allowed calls = %d", calls.Load())
+	}
+}
+
+func TestOpenCodeNoDefaultModelNeedsNativeCandidate(t *testing.T) {
+	raw := []byte(`{"providers":{"p":{"package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"http://localhost:8080/custom"},"models":{"group/one":{},"two":{}}}}}`)
+	var cfg openCodeHostConfig
+	parseOpenCodeConfigJSON(raw, &cfg, func(string) {}, func(string) {})
+	if !cfg.usesConfiguredModel() || cfg.httpTarget() != nil || !cfg.confirmsConfiguredModel([]byte("other/model\np/group/one\n")) || cfg.confirmsConfiguredModel([]byte("other/two\np/unknown\n")) {
+		t.Fatal("probe did not require an explicitly configured native candidate")
+	}
+	active := openCodeHostConfig{defaultModel: "p/group/one"}
+	parseOpenCodeConfigJSON(raw, &active, func(string) {}, func(string) {})
+	if active.httpModel == nil || active.httpModel.id != "group/one" || active.httpModel.Path != "/custom" {
+		t.Fatal("member selection did not bind the configured endpoint")
+	}
 }

@@ -25,6 +25,7 @@ type adapterProxyConfig struct {
 	modelHTTPSHost      string
 	modelHTTPSHosts     []string
 	modelLoopbackTarget *url.URL
+	openCodeModel       *openCodeLocalModel
 	mcpURL              string
 	mcpToken            string
 	allowPublicEgress   bool
@@ -142,6 +143,10 @@ func (p *adapterProxy) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if p.mcpEndpoint != nil && r.URL.Path == p.mcpEndpoint.Path && r.URL.RawQuery == "" {
 		p.handleMCP(w, r)
+		return
+	}
+	if p.cfg.openCodeModel != nil {
+		p.handleOpenCodeModel(w, r)
 		return
 	}
 	if p.cfg.modelLoopbackTarget != nil && p.allowedModelPath(r.URL.Path) {
@@ -269,6 +274,42 @@ func (p *adapterProxy) handleMCP(w http.ResponseWriter, r *http.Request) {
 	p.forwardHTTP(w, r, target, false)
 }
 
+func (p *adapterProxy) handleOpenCodeModel(w http.ResponseWriter, r *http.Request) {
+	model := p.cfg.openCodeModel
+	if r.Method != http.MethodPost || r.RequestURI != model.Path+"/chat/completions" || r.Header.Get("Content-Encoding") != "" {
+		http.Error(w, "请求不在本轮模型范围内", http.StatusForbidden)
+		return
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 32<<20))
+	if err != nil || !matchesModelID(data, model.id) {
+		http.Error(w, "OpenCode 请求与所选模型不一致", http.StatusBadRequest)
+		return
+	}
+	if token := p.cfg.mcpToken; token != "" {
+		for _, name := range []string{"Authorization", "X-Api-Key", "Accept"} {
+			if strings.Contains(r.Header.Get(name), token) {
+				http.Error(w, "工作台凭据不能用于请求模型", http.StatusForbidden)
+				return
+			}
+		}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), p.cfg.requestTimeout)
+	defer cancel()
+	transport := &http.Transport{DialContext: model.dial, DisableCompression: true, DisableKeepAlives: true, MaxResponseHeaderBytes: 64 << 10}
+	resp, err := model.post(ctx, transport, data, r.Header)
+	if err != nil {
+		model.unreachable.Store(true)
+		http.Error(w, openCodeUnreachable, http.StatusBadRequest)
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		http.Error(w, "OpenCode 模型服务返回了未授权的重定向", http.StatusBadRequest)
+		return
+	}
+	writeAdapterResponse(w, resp)
+}
+
 func (p *adapterProxy) handleLoopbackModel(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost && r.Method != http.MethodGet {
 		http.Error(w, "请求方法不受支持", http.StatusMethodNotAllowed)
@@ -314,6 +355,10 @@ func (p *adapterProxy) forwardHTTP(w http.ResponseWriter, in *http.Request, targ
 		return
 	}
 	defer resp.Body.Close()
+	writeAdapterResponse(w, resp)
+}
+
+func writeAdapterResponse(w http.ResponseWriter, resp *http.Response) {
 	for k, values := range resp.Header {
 		if isHopHeader(k) {
 			continue

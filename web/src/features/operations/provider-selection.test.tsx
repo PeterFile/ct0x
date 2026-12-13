@@ -303,7 +303,7 @@ it("Pi 候选保留带斜杠的 ID，切换和恢复自动选择不覆盖最近�
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
   const selection = await screen.findByLabelText("Pi 模型选择");
   expect(selection).toHaveValue("");
-  expect(screen.getByText(/无法验证服务进程身份/)).toBeVisible();
+  expect(screen.getByText(/HTTP 会明文传输消息和凭据.*无法验证服务进程身份/)).toBeVisible();
   expect(screen.getByText("最近实际模型").nextElementSibling).toHaveTextContent("local/folder/group/two");
   expect(screen.getByText("最近模型回执").nextElementSibling).toHaveTextContent("2026-12-02T00:16:00Z");
   expect(screen.getByText("暂不支持结构化选人")).toBeVisible();
