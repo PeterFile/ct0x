@@ -14,7 +14,7 @@ import (
 )
 
 func TestNativeDirectoryChanges(t *testing.T) {
-	for _, mode := range []string{"completed", "no-change", "failed", "undrained", "lease-mismatch", "revoked", "corrupt-baseline"} {
+	for _, mode := range []string{"completed", "mixed", "no-change", "failed", "undrained", "lease-mismatch", "revoked", "corrupt-baseline"} {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()
 			write := func(name, value string) {
@@ -34,7 +34,7 @@ func TestNativeDirectoryChanges(t *testing.T) {
 			f.executor = &projectProbeProvider{testProvider: f.p, stopped: make(chan string, 1)}
 			reopenFixture(t, &f)
 			task, grant := f.authorizeWrite(t, worker, root)
-			author := make(chan domain.ExecutionIdentity, 1)
+			author := make(chan taskRun, 1)
 			finish := make(chan struct{})
 			f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 				receipt := domain.ExecutionReceipt{State: domain.RunUnknown, Process: process}
@@ -57,7 +57,7 @@ func TestNativeDirectoryChanges(t *testing.T) {
 				if err != nil {
 					return receipt, err
 				}
-				author <- id
+				author <- taskRun{identity: id, request: req}
 				select {
 				case <-finish:
 				case <-ctx.Done():
@@ -78,8 +78,10 @@ func TestNativeDirectoryChanges(t *testing.T) {
 				t.Fatal(err)
 			}
 			var actor domain.ExecutionIdentity
+			var token string
 			select {
-			case actor = <-author:
+			case run := <-author:
+				actor, token = run.identity, run.request.MCPToken
 			case <-time.After(10 * time.Second):
 				t.Fatal("原生执行未启动")
 			}
@@ -90,7 +92,16 @@ func TestNativeDirectoryChanges(t *testing.T) {
 				return libraryResponse[domain.Page[domain.RunChanges]](t, libraryRequest(t, api, "GET", path+filter, "", "", nil), 200).Items
 			}
 			if mode != "no-change" {
-				write("note.txt", final)
+				if mode == "mixed" {
+					got, err := policyMCP[domain.ToolWriteWorkspaceFileResult](t, api, token, domain.ToolWriteWorkspaceFile, domain.ToolWriteWorkspaceFileInput{
+						ToolWrite: domain.ToolWrite{IdempotencyKey: "mixed"}, WriteGrantID: grant.ID, Path: "note.txt", ExpectedHash: key(original).PayloadSHA256, Content: final})
+					if err != nil || got.OperationID == "" {
+						t.Fatalf("原生轮次的工具写入失败 %v", err)
+					}
+					write("note.txt", final+"其他进程写入\n")
+				} else {
+					write("note.txt", final)
+				}
 				write("added.txt", "新建\n")
 				write("binary", "\x00\x01")
 				if err := os.Rename(filepath.Join(root, "before.txt"), filepath.Join(root, "新名字.txt")); err != nil {
@@ -144,7 +155,7 @@ func TestNativeDirectoryChanges(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if mode != "completed" && mode != "failed" {
+			if mode != "completed" && mode != "mixed" && mode != "failed" {
 				if len(read("")) != 0 {
 					t.Fatal("没有可信差异或已撤权时泄漏了变更")
 				}
@@ -163,6 +174,9 @@ func TestNativeDirectoryChanges(t *testing.T) {
 				files[file.Path] = file
 			}
 			note := files["note.txt"]
+			if mode == "mixed" && (note.Attribution != "confirmed" || files["added.txt"].Attribution == "confirmed") {
+				t.Fatalf("未区分工具写入和观察到的变化 %+v", files)
+			}
 			if note.Type != "modify" || note.Additions != 2 || note.Deletions != 1 || files["added.txt"].Additions != 1 ||
 				files["新名字.txt"].Type != "rename" || files["新名字.txt"].OldPath != "before.txt" || !files["binary"].Binary || files["remove.txt"].Deletions != 1 {
 				t.Fatalf("原目录变更不符 %+v", files)
@@ -175,7 +189,7 @@ func TestNativeDirectoryChanges(t *testing.T) {
 			api = libraryAPI(t, f)
 			fileURL := path + "/" + string(actor.TurnID) + "/file?key=" + note.Key
 			patch := libraryResponse[domain.WorktreeDiffPage](t, libraryRequest(t, api, "GET", fileURL, "", "", nil), 200)
-			if patch.Partial || !strings.Contains(patch.Patch, "-旧行\n+改写\n+补充\n") || strings.Contains(patch.Patch, "+用户已有草稿") || strings.Contains(patch.Patch, "执行后另行修改") {
+			if patch.Partial || !strings.Contains(patch.Patch, "-旧行\n+改写\n+补充\n") || strings.Contains(patch.Patch, "+用户已有草稿") || strings.Contains(patch.Patch, "执行后另行修改") || strings.Contains(patch.Patch, "其他进程写入") {
 				t.Fatalf("未保留执行结束时相对草稿的差异 %q", patch.Patch)
 			}
 			replay := t.TempDir()
