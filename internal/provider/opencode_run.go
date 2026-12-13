@@ -333,19 +333,14 @@ func buildOpenCodeConfigOverlay(hostCfg openCodeHostConfig, proxyAddr string, re
 		"share":      "disabled",
 	}
 	if req.MCPURL != "" && proxyAddr != "" {
-		parsed, err := url.Parse(req.MCPURL)
-		if err != nil || req.MCPToken == "" {
-			return nil, domain.Invalid
-		}
-		name := domain.MemberMCPName
-		if parsed.Path == domain.VerifierMCPPath {
-			name = domain.VerifierMCPName
+		if _, err := memberMCPBinding(req.MCPURL, req.MCPToken); err != nil {
+			return nil, err
 		}
 		doc["mcp"] = map[string]any{
 			"servers": map[string]any{
-				name: map[string]any{
+				domain.MemberMCPName: map[string]any{
 					"type": "remote",
-					"url":  "http://" + proxyAddr + parsed.Path,
+					"url":  "http://" + proxyAddr + domain.MemberMCPPath,
 					"headers": map[string]string{
 						"Authorization": "Bearer {env:AW_OPENCODE_MCP_TOKEN}",
 					},

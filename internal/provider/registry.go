@@ -442,6 +442,16 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 		(req.NetworkMode != "" && !req.NetworkMode.Valid()) {
 		return receipt, domain.Invalid
 	}
+	var mcp *acpMCPServer
+	if req.MCPURL != "" || req.MCPToken != "" {
+		binding, err := acpLoopbackMCP(req)
+		if err != nil {
+			return receipt, err
+		}
+		if d.hasMCPToolRoute() {
+			mcp = binding
+		}
+	}
 	if d.Transport == TransportPTY {
 		return r.runPTYAgent(ctx, d, req, event)
 	}
@@ -454,14 +464,6 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 		}
 		if !d.production.available() {
 			return receipt, domain.Problem{Code: domain.Unavailable, Message: "本地 OpenCode 需要 Linux amd64、bubblewrap 与 Landlock"}
-		}
-	}
-	var mcp *acpMCPServer
-	if d.hasMCPToolRoute() && (req.MCPURL != "" || req.MCPToken != "") {
-		var err error
-		mcp, err = acpLoopbackMCP(req)
-		if err != nil {
-			return receipt, err
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, d.Timeout)

@@ -23,13 +23,29 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func TestNativeCodexControlPlanRejectsCustomMCPPath(t *testing.T) {
+	for _, raw := range []string{
+		`{"MCP":true,"PiMCPPath":"` + retiredMCPPath + `"}`,
+		`{"MCP":true}{}`,
+	} {
+		if _, err := decodeNativeControlPlan(raw); !errors.Is(err, domain.Invalid) {
+			t.Fatalf("invalid control plan accepted: %v", err)
+		}
+	}
+	plan, err := decodeNativeControlPlan(`{"MCP":true}`)
+	if err != nil || !plan.MCP {
+		t.Fatal("member tool binding was lost")
+	}
+}
+
 func TestNativeCodexControlMCPURL(t *testing.T) {
 	for _, test := range []struct {
 		endpoint string
 		want     string
 	}{
 		{"http://127.0.0.1:6373" + domain.MemberMCPPath, "http://" + nativeControlAddress(nativeControlMCPPort) + domain.MemberMCPPath},
-		{"http://[::1]:80" + domain.VerifierMCPPath, "http://" + nativeControlAddress(nativeControlMCPPort) + domain.VerifierMCPPath},
+		{"http://[::1]:80" + domain.MemberMCPPath, "http://" + nativeControlAddress(nativeControlMCPPort) + domain.MemberMCPPath},
+		{"http://127.0.0.1:6373" + retiredMCPPath, ""},
 		{"http://localhost:6373" + domain.MemberMCPPath, ""},
 		{"http://192.0.2.1:6373" + domain.MemberMCPPath, ""},
 		{"http://127.0.0.1" + domain.MemberMCPPath, ""},
@@ -86,7 +102,7 @@ func TestNativeCodexControlMCPBridgeChecksTargetAndStopsStreams(t *testing.T) {
 		status             int
 		bearers            []string
 	}{
-		{http.MethodPost, domain.VerifierMCPPath, "", http.StatusNotFound, nil},
+		{http.MethodPost, retiredMCPPath, "", http.StatusNotFound, nil},
 		{http.MethodPost, domain.MemberMCPPath + "?scope=other", "", http.StatusNotFound, nil},
 		{http.MethodPost, domain.MemberMCPPath, "incorrect.fixture.invalid", http.StatusForbidden, nil},
 		{http.MethodGet, domain.MemberMCPPath, "", http.StatusMethodNotAllowed, nil},

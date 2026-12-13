@@ -164,11 +164,7 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 	readOnly := !hasWritableNativeRoot(req.NativeScope)
 	plan := nativeControlPlan{Profile: profile, Egress: true, PiReadOnly: readOnly, PiStage: run.dir, PiFixtureCA: len(options.modelCA) > 0}
 	if req.MCPURL != "" {
-		endpoint, err := nativeControlMCPEndpoint(req.MCPURL)
-		if err != nil {
-			return nil, err
-		}
-		plan.MCP, plan.PiMCPPath = true, endpoint.Path
+		plan.MCP = true
 		mcpSocket := filepath.Join(stage, "member.sock")
 		ker.mcp, err = startNativeControlMCPBridge(ctx, mcpSocket, req.MCPURL)
 		if err != nil {
@@ -370,7 +366,7 @@ func nativePiControlEnv(plan nativeControlPlan, cert string) []string {
 		env = append(env, "AW_PI_NATIVE_READ_ONLY=1")
 	}
 	if plan.MCP {
-		env = append(env, "AW_MEMBER_MCP_URL=http://"+nativeControlAddress(nativeControlMCPPort)+plan.PiMCPPath,
+		env = append(env, "AW_MEMBER_MCP_URL=http://"+nativeControlAddress(nativeControlMCPPort)+domain.MemberMCPPath,
 			"AW_MEMBER_MCP_BINDING_FILE="+filepath.Join(plan.PiStage, "member-binding"))
 	}
 	return env
@@ -385,10 +381,6 @@ func (r *piKernelRun) allowModelDestination(dest string) {
 func (r *piKernelRun) command() *exec.Cmd { return r.cmd }
 
 func (r *piKernelRun) start(ctx context.Context, notify func(domain.ProviderEvent) error) error {
-	if r.req.NativeScope != nil && strings.HasSuffix(r.req.MCPURL, domain.VerifierMCPPath) &&
-		len(r.req.NativeScope.Roots) == 1 && !r.req.NativeScope.Roots[0].Writable && r.req.NativeScope.Roots[0].Path == r.req.CWD {
-		r.tools.verification = &piNativeVerification{cwd: r.req.CWD, notify: notify}
-	}
 	return r.tools.startWithRelay(ctx, r.req, r.spec, r.publicRelay, nil, notify)
 }
 

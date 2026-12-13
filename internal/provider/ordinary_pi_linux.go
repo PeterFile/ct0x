@@ -99,10 +99,6 @@ func prepareOrdinaryPi(ctx context.Context, binding *executableBinding, req doma
 		}
 	}
 	if spec.bindingFile != "" {
-		endpoint, err := nativeControlMCPEndpoint(req.MCPURL)
-		if err != nil {
-			return nil, err
-		}
 		dir := filepath.Dir(spec.bindingFile)
 		if nativeControlOverlap(cwd, dir) {
 			return nil, domain.Forbidden
@@ -119,7 +115,7 @@ func prepareOrdinaryPi(ctx context.Context, binding *executableBinding, req doma
 			return nil, err
 		}
 		model.piBypass = []string{nativeControlAddress(nativeControlMCPPort)}
-		plan.MCP, plan.PiMCPPath, plan.PiBinding = true, endpoint.Path, spec.bindingFile
+		plan.MCP, plan.PiBinding = true, spec.bindingFile
 	}
 	if len(options.modelCA) != 0 {
 		if err := stageNativePiFile(&plan, stage, "fixture-ca.pem", nativePiModelCA, options.modelCA); err != nil {

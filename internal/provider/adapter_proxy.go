@@ -52,11 +52,10 @@ type adapterProxy struct {
 
 func newAdapterProxyOnListener(parent context.Context, listener net.Listener, cfg adapterProxyConfig) (*adapterProxy, error) {
 	if cfg.mcpURL != "" {
-		parsed, err := url.Parse(cfg.mcpURL)
-		if err != nil || parsed.Scheme != "http" || parsed.Host == "" || !mcpLoopback(parsed.Hostname()) || cfg.mcpToken == "" {
-			return nil, errors.Join(domain.Invalid, listener.Close())
+		parsed, err := memberMCPBinding(cfg.mcpURL, cfg.mcpToken)
+		if err != nil {
+			return nil, errors.Join(err, listener.Close())
 		}
-		cfg.mcpURL = parsed.String()
 		ctx, cancel := context.WithCancel(parent)
 		proxy := newAdapterProxyInstance(ctx, cancel, listener, parsed, cfg)
 		return proxy, nil
@@ -141,7 +140,7 @@ func (p *adapterProxy) handle(w http.ResponseWriter, r *http.Request) {
 		p.handleConnect(w, r)
 		return
 	}
-	if p.mcpEndpoint != nil && r.URL.Path == p.mcpEndpoint.Path && r.URL.RawQuery == "" {
+	if p.mcpEndpoint != nil && r.RequestURI == domain.MemberMCPPath {
 		p.handleMCP(w, r)
 		return
 	}

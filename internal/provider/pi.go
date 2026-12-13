@@ -65,7 +65,7 @@ func (p *Provider) AlternateModelCandidate(selection domain.ProviderSelection) f
 	return func(ref string) bool { return binding.alternateModel(ref).Valid() }
 }
 
-func (b *executableBinding) verifierModel(ctx context.Context, ref string) (domain.PiModel, error) {
+func (b *executableBinding) piAccountModel(ctx context.Context, ref string) (domain.PiModel, error) {
 	account := b.piAccount
 	if b.accountReady && (ref == "" || account.model.MatchesReference(ref, b.piModels)) {
 		return account.model, nil
@@ -98,7 +98,7 @@ func (p *Provider) CheckModelAccount(ctx context.Context, selection domain.Provi
 	if binding == nil || binding.selection != selection {
 		return domain.Unavailable
 	}
-	model, err := binding.verifierModel(ctx, ref)
+	model, err := binding.piAccountModel(ctx, ref)
 	if err != nil {
 		return err
 	}

@@ -3,7 +3,6 @@ package provider
 import (
 	"encoding/json"
 	"errors"
-	"net/url"
 	"strconv"
 	"strings"
 
@@ -75,22 +74,10 @@ type acpMCPServer struct {
 }
 
 func acpLoopbackMCP(req domain.RunRequest) (*acpMCPServer, error) {
-	u, err := url.Parse(req.MCPURL)
-	if err != nil || u.Scheme != "http" || u.User != nil || u.Fragment != "" || u.ForceQuery || u.RawQuery != "" ||
-		!mcpLoopback(u.Hostname()) || req.MCPToken != req.ClaimToken ||
-		strings.ContainsAny(req.MCPToken, "\r\n\x00") {
+	if _, err := memberMCPBinding(req.MCPURL, req.MCPToken); err != nil || req.MCPToken != req.ClaimToken {
 		return nil, domain.Invalid
 	}
-	var name string
-	switch u.EscapedPath() {
-	case domain.MemberMCPPath:
-		name = domain.MemberMCPName
-	case domain.VerifierMCPPath:
-		name = domain.VerifierMCPName
-	default:
-		return nil, domain.Invalid
-	}
-	return &acpMCPServer{Type: "http", Name: name, URL: req.MCPURL,
+	return &acpMCPServer{Type: "http", Name: domain.MemberMCPName, URL: req.MCPURL,
 		Headers: []acpHeader{{Name: "Authorization", Value: "Bearer " + req.MCPToken}}}, nil
 }
 

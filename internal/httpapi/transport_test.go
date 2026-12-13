@@ -341,6 +341,12 @@ func TestMemberMCPLoopbackBoundary(t *testing.T) {
 	if foreign.Code != http.StatusForbidden || foreign.Header().Get("WWW-Authenticate") != "" {
 		t.Fatalf("development origin reached member authentication: %d %s", foreign.Code, foreign.Body.String())
 	}
+	for _, path := range []string{"/api/v1/%6dember-tools/mcp", domain.MemberMCPPath + "?", domain.MemberMCPPath + "?member_id=other"} {
+		res := callHTTP(t, server, "POST", path, body, nil)
+		if res.Code != http.StatusBadRequest || res.Header().Get("WWW-Authenticate") != "" {
+			t.Fatalf("non-canonical member endpoint reached authentication: %d", res.Code)
+		}
+	}
 	local := callHTTP(t, server, "POST", domain.MemberMCPPath, body, http.Header{"Origin": {"http://" + server.Addr}})
 	if local.Code != http.StatusUnauthorized || local.Header().Get("WWW-Authenticate") != `Bearer realm="aw_member"` {
 		t.Fatalf("same-origin request did not reach member authentication: %d %s", local.Code, local.Body.String())

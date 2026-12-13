@@ -89,12 +89,10 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 	if req.NetworkMode != "" && !req.NetworkMode.Valid() {
 		return nil, domain.Invalid
 	}
-	readOnly := req.DarwinVerification != nil || !hasWritableNativeRoot(req.NativeScope)
+	readOnly := !hasWritableNativeRoot(req.NativeScope)
 	switch {
 	case req.DarwinVerification != nil:
-		if err := verifyDarwinPinnedRequest(req, run.dir, "pi"); err != nil {
-			return nil, err
-		}
+		return nil, domain.PreconditionFailed
 	case req.WorktreeVolume != nil:
 		if err := verifyDarwinVolumeRequest(req, "pi"); err != nil {
 			return nil, err

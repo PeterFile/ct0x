@@ -92,9 +92,6 @@ const MemberMCPName = "aw_member"
 const MemberMCPPath = "/api/v1/member-tools/mcp"
 const MemberMCPVersion = "2025-06-18"
 const MemberToolCount = 27
-const VerifierMCPName = "aw_verifier"
-const VerifierMCPPath = "/api/v1/verifier-tools/mcp"
-const VerifierToolCount = 2
 
 type ToolName string
 

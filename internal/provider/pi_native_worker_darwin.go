@@ -35,9 +35,7 @@ func (run *darwinPiRun) start(ctx context.Context, notify func(domain.ProviderEv
 	}
 	switch {
 	case run.request.DarwinVerification != nil:
-		if err := verifyDarwinPinnedRequest(run.request, run.scratch, "pi"); err != nil {
-			return err
-		}
+		return domain.PreconditionFailed
 	case run.request.WorktreeVolume != nil:
 		if err := verifyDarwinVolumeRequest(run.request, "pi"); err != nil {
 			return err

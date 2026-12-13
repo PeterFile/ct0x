@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -285,7 +284,7 @@ initialize_timeout_sec = 8.0
 func verifyDarwinCodexRequest(req domain.RunRequest, scratch string) error {
 	switch {
 	case req.DarwinVerification != nil:
-		return verifyDarwinPinnedRequest(req, scratch, "codex")
+		return domain.PreconditionFailed
 	case req.WorktreeVolume != nil:
 		return verifyDarwinVolumeRequest(req, "codex")
 	default:
@@ -374,37 +373,6 @@ func verifyDarwinNativeScopeRequest(req domain.RunRequest, scratch, providerID s
 	}
 	if !cwdGranted {
 		return domain.PreconditionFailed
-	}
-	return nil
-}
-
-func verifyDarwinPinnedRequest(req domain.RunRequest, scratch, providerID string) error {
-	if req.DarwinVerification == nil {
-		return domain.PreconditionFailed
-	}
-	target, scope := *req.DarwinVerification, req.NativeScope
-	endpoint, err := url.Parse(req.MCPURL)
-	if err != nil || endpoint.Path != domain.VerifierMCPPath || req.MCPToken == "" || req.ProviderID != providerID ||
-		req.WorktreeVolume != nil || req.NativeSessionID != "" || !validDarwinVerificationTarget(target) || scope == nil ||
-		scope.NodeID == "" || scope.WorkingDir != req.CWD || scope.GitControlFile != "" || len(scope.Roots) != 1 {
-		return domain.PreconditionFailed
-	}
-	root := scope.Roots[0]
-	if root.Writable || root.Path != req.CWD || root.GrantID != target.RequestID || darwinPathsOverlap(root.Path, scratch) {
-		return domain.PreconditionFailed
-	}
-	path, key, info, err := workspacefs.ResolveRoot(root.Path)
-	if err != nil || path != root.Path || key != root.ResourceKey || info.Mode().Perm()&0077 != 0 {
-		return domain.PreconditionFailed
-	}
-	protected, err := workspacefs.NativeHostCredentialPaths()
-	if err != nil {
-		return err
-	}
-	for _, private := range protected {
-		if darwinPathsOverlap(path, private) {
-			return domain.Forbidden
-		}
 	}
 	return nil
 }
@@ -523,15 +491,9 @@ func startDarwinNativeMCP(ctx context.Context, raw string) (*http.Server, *url.U
 }
 
 func startDarwinMCPBridge(ctx context.Context, raw, requiredToken string) (*http.Server, *url.URL, error) {
-	target, err := url.Parse(raw)
-	if err != nil || target.Scheme != "http" || target.User != nil || target.Fragment != "" ||
-		target.RawQuery != "" || target.ForceQuery || target.RawPath != "" || !mcpLoopback(target.Hostname()) ||
-		(target.Path != domain.MemberMCPPath && target.Path != domain.VerifierMCPPath) {
-		return nil, nil, domain.Invalid
-	}
-	port, err := strconv.Atoi(target.Port())
-	if err != nil || port < 1 || port > 65535 {
-		return nil, nil, domain.Invalid
+	target, err := memberMCPEndpoint(raw)
+	if err != nil {
+		return nil, nil, err
 	}
 	listener, err := newDarwinLoopbackListener()
 	if err != nil {
