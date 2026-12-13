@@ -2,6 +2,7 @@ package platform_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -29,9 +30,9 @@ func (f answerWorkspace) git(t *testing.T, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func newAnswerWorkspace(t *testing.T, manual bool) answerWorkspace {
+func newAnswerWorkspace(t *testing.T, manual bool) *answerWorkspace {
 	t.Helper()
-	f := answerWorkspace{root: t.TempDir()}
+	f := &answerWorkspace{root: t.TempDir()}
 	f.git(t, "init", "-q")
 	f.git(t, "commit", "--allow-empty", "-qm", "base")
 	f.fixture = newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), f.root)
@@ -137,6 +138,10 @@ func TestWorktreeAnswerContinuation(t *testing.T) {
 	if err != nil || len(review.Files) != 2 {
 		t.Fatalf("累计预览 %+v %v", review, err)
 	}
+	reopenFixture(t, &f.fixture)
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
 	f.answer(t, q2)
 	third := f.next(t)
 	read(third.request.CWD, "format", "csv")
@@ -169,5 +174,126 @@ func TestWorktreeAnswerContinuation(t *testing.T) {
 	read(f.root, "draft", "user")
 	if f.git(t, "status", "--porcelain") != "?? draft" {
 		t.Fatal("未经手动确认不应合入")
+	}
+}
+
+func TestWorktreeAnswerBoundary(t *testing.T) {
+	for _, kind := range []string{"tamper", "head", "branch", "missing_native_receipt", "unrelated_attempt", "confirmed", "discard", "applied", "revoked", "scope"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newAnswerWorkspace(t, false)
+			first := f.next(t)
+			file := filepath.Join(first.request.CWD, "pending.txt")
+			if err := os.WriteFile(file, []byte("first"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			q := f.ask(t, first, "保留改动吗")
+			f.complete(t, first)
+			switch kind {
+			case "tamper":
+				if err := os.WriteFile(file, []byte("other"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "head":
+				f.git(t, "commit", "--allow-empty", "-qm", "changed")
+			case "branch":
+				f.git(t, "checkout", "-qb", "another")
+			case "missing_native_receipt":
+				if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+					return tx.InsertAudit(domain.AuditEvent{ID: "armed", Scope: f.scope, ActorID: domain.Platform,
+						Type: "native_worker_armed", EntityType: "turn", EntityID: first.identity.TurnID, Payload: []byte("{}"), CreatedAt: time.Now().UTC()})
+				}); err != nil {
+					t.Fatal(err)
+				}
+			case "unrelated_attempt":
+				if _, err := f.s.StartAttempt(f.ctx, f.scope, f.task.ID, domain.AttemptInput{}, key("another")); err != nil {
+					t.Fatal(err)
+				}
+				other := f.next(t)
+				f.complete(t, other)
+			case "confirmed", "applied":
+				payload, err := json.Marshal(domain.WorktreeApplication{State: domain.WorktreeApplicationState(kind)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+					return tx.InsertAudit(domain.AuditEvent{ID: "existing", Scope: f.scope, ActorID: domain.LocalUser,
+						Type: "worktree_application", EntityType: "worktree", EntityID: first.identity.AttemptID, Payload: payload, CreatedAt: time.Now().UTC()})
+				}); err != nil {
+					t.Fatal(err)
+				}
+			case "discard":
+				preview, err := f.s.WorktreeDiscardPreview(f.ctx, f.scope.ProjectID, first.identity.AttemptID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.s.DiscardWorktree(f.ctx, f.scope.ProjectID, first.identity.AttemptID, domain.WorktreeDiscardInput{
+					Revision: preview.Revision, Confirmation: preview.Confirmation}, key("discard")); err != nil {
+					t.Fatal(err)
+				}
+			case "revoked":
+				if _, err := f.s.RevokeGrant(f.ctx, f.scope, f.grant.ID, key("revoke")); err != nil {
+					t.Fatal(err)
+				}
+				f.answer(t, q)
+				waitFor(t, func() bool {
+					var queued []domain.Wakeup
+					err := f.db.View(f.ctx, func(r domain.Reader) error {
+						var err error
+						queued, err = r.WakeupQueue(1, domain.Wakeup{}, domain.WakeupProvider{ID: "test"})
+						return err
+					})
+					return err == nil && len(queued) == 0
+				})
+				if task, err := f.s.Task(f.ctx, f.scope, f.task.ID); err != nil || task.ActiveAttemptID != first.identity.AttemptID || len(f.running) != 0 {
+					t.Fatalf("撤销授权后仍启动了续办 %v", err)
+				}
+				if _, err := f.s.StartAttempt(f.ctx, f.scope, f.task.ID, domain.AttemptInput{}, key("retry")); err == nil {
+					t.Fatal("授权已撤销仍能启动")
+				}
+				if rows, err := f.s.Changes(f.ctx, f.scope, domain.ChangesQuery{TaskID: f.task.ID}); err != nil || len(rows.Items) != 0 {
+					t.Fatalf("撤权后仍可查看 %v %v", rows, err)
+				}
+				return
+			case "scope":
+				other := f.fixtureChannel(t, "另一个频道", "other")
+				if _, err := f.s.AnswerDecision(f.ctx, q.ID, domain.AnswerInput{Version: q.Version, Text: "是", ChatSource: &domain.ChatAnswerSource{Scope: other, MessageID: q.SourceMessageID}}, key("other")); err == nil {
+					t.Fatal("跨频道作答")
+				}
+				return
+			}
+			f.answer(t, q)
+			if kind == "applied" || kind == "discard" {
+				next := f.next(t)
+				if _, err := os.Stat(filepath.Join(next.request.CWD, "pending.txt")); !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("重新引入已处理的文件")
+				}
+				f.complete(t, next)
+				return
+			}
+			waitFor(t, func() bool {
+				task, err := f.s.Task(f.ctx, f.scope, f.task.ID)
+				if err != nil || task.ActiveAttemptID == "" || task.ActiveAttemptID == first.identity.AttemptID {
+					return false
+				}
+				rows, err := f.s.Attempts(f.ctx, f.scope, f.task.ID, domain.PageQuery{})
+				if err != nil {
+					return false
+				}
+				for _, a := range rows.Items {
+					if a.ID != task.ActiveAttemptID || a.State != domain.RunNotStarted {
+						continue
+					}
+					run, err := f.s.AgentRun(f.ctx, a.TurnID)
+					return err == nil && strings.Contains(run.Reason, "上一轮")
+				}
+				return false
+			})
+			if len(f.running) != 0 {
+				t.Fatal("未核对封存就启动了运行器")
+			}
+			if _, err := os.Stat(file); err != nil {
+				t.Fatal("原工作树丢失")
+			}
+		})
 	}
 }

@@ -281,6 +281,8 @@ type Reader interface {
 	Changes(Scope, ChangesQuery) (Page[RunChanges], error)
 	ChangeFile(ID, ID, string) (WorktreeDiffPage, error)
 	WorktreeRevision(ID, ID) (string, error)
+	InterruptedAnswerWorktree(Attempt) (ID, error)
+	WorktreeAnswerMatches(Wakeup, Attempt) (bool, error)
 	SubmissionWorktreeRevision(ID, ID) (string, error)
 	WorktreeApplication(ID, ID) (WorktreeApplication, error)
 	WorktreeDiscard(ID, ID) (WorktreeDiscardRecord, error)
