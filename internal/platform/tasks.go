@@ -117,7 +117,7 @@ func assignAuthorized(tx domain.Transaction, scope domain.Scope, task domain.Tas
 					continue
 				}
 				if g.TaskOnly && auth.kind != domain.ExplicitAuthority {
-					return m, a, domain.Problem{Code: domain.PreconditionFailed, Message: "项目访问仅限原任务。请先拒收，再在原任务重新尝试，或为新任务单独确认。"}
+					return m, a, domain.Problem{Code: domain.PreconditionFailed, Message: "项目访问仅限原任务。请为新任务单独确认。"}
 				}
 				if g.GrantInput.Scope == domain.ReadWrite {
 					hasWrite = true
@@ -364,23 +364,6 @@ func rebind(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 	if err != nil {
 		return out, err
 	}
-	if submission.TaskID != dep {
-		if previous == nil && out.SourceChannel.Crosses(scope) {
-			return out, domain.PreconditionFailed
-		}
-		if !slices.ContainsFunc(upstream.Lineage, func(link domain.TaskLineage) bool {
-			if link.ChildTaskID != submission.TaskID || link.ParentTaskID != dep {
-				return false
-			}
-			if previous == nil {
-				return link.Kind == "repair"
-			}
-			return link.ParentSubmissionID == previous.SubmissionID
-		}) {
-			return out, domain.PreconditionFailed
-		}
-		out.DependencyTaskID = submission.TaskID
-	}
 	at := now()
 	out.ReboundFromVersionID = ""
 	if previous != nil {
@@ -409,7 +392,7 @@ func rebind(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 		}
 	}
 	emit(events, domain.EventTask, scope, id)
-	return out, tx.RebindDependency(scope, dep, out)
+	return out, tx.RebindDependency(scope, out)
 }
 
 func loadPinSubmission(tx domain.Reader, dep domain.Dependency) (domain.Submission, error) {

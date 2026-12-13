@@ -1163,7 +1163,6 @@ it("已答回执从保存的选项和终审结果区分同样的答复文字", a
   const reviews = ([
     { outcome: "accepted", reason: "相同的验收意见" },
     { outcome: "rejected", reason: "相同的验收意见" },
-    { outcome: "rejected", reason: "相同的验收意见", repair: true },
   ] as const).map((answer_review, index) => ({ ...review, id: `review-${index}`, answer_review }));
   items.splice(0, items.length, ...authorizations, ...reviews, { ...review, id: "legacy-review" });
   render(<App />);
@@ -1172,7 +1171,7 @@ it("已答回执从保存的选项和终审结果区分同样的答复文字", a
   const cards = await within(screen.getByRole("dialog", { name: "收件箱" })).findAllByRole("article");
   const summaries = [
     "授权本次 · 同意", "持续允许此类任务 · 同意", "接纳提交 · 相同的验收意见",
-    "拒收 · 相同的验收意见", "拒收并发起修复 · 相同的验收意见", "提交终审决定",
+    "拒收 · 相同的验收意见", "提交终审决定",
   ];
   expect(cards).toHaveLength(summaries.length);
   for (const [i, summary] of summaries.entries()) {
