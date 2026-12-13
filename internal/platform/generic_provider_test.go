@@ -245,10 +245,10 @@ func TestGenericRegistryDelegationReportsThroughMemberMCP(t *testing.T) {
 func registryFixtureTextTask(t *testing.T, f fixture, owner domain.Member) domain.MessageResult {
 	t.Helper()
 	work := f.routedMessage(t, domain.MessageInput{Content: "请提交确定结果"}, key("start"),
-		fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "提交确定结果", SpeakerNames: []string{owner.Name}, AcceptanceQuote: "提交确定结果"})
+		fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "提交确定结果", SpeakerNames: []string{owner.Name}, RequirementQuote: "提交确定结果"})
 	task := approveFixtureTask(t, f, work, "authorize registry task")
 	if task.AssigneeMemberID != owner.ID || task.Acceptance != "提交确定结果" {
-		t.Fatalf("fixture did not bind the worker and acceptance source: %+v", task)
+		t.Fatalf("fixture did not bind the worker and requirement source: %+v", task)
 	}
 	work.Task = &task
 	return work
