@@ -175,6 +175,7 @@ var memberTools = [domain.MemberToolCount]toolDefinition{
 	makeTool[domain.ToolSendMessageInput](domain.ToolSendMessage, "在当前频道发言。需要队友回复时，用 list_members 查成员 ID，再传入 recipient_member_ids"),
 	makeTool[domain.ToolPage](domain.ToolReadChannel, "读取当前频道"),
 	makeTool[domain.ToolSearchHistoryInput](domain.ToolSearchHistory, "检索当前频道的历史消息"),
+	makeTool[domain.ToolReadAttachmentInput](domain.ToolReadAttachment, "读取已投递给你的聊天消息或本任务来源消息中的附件。从附件链接 /attachments/{attachment_id}/content 取得标识。若有 next_offset，传为 offset 继续读取。按 encoding 解码每页 content。"),
 	makeTool[domain.ToolReadHistoryInput](domain.ToolReadHistory, "读取当前频道的历史消息"),
 	makeTool[domain.ToolExplanationInput](domain.ToolPublishRunExplanation, "发布本轮的运行说明"),
 	makeTool[domain.ToolCreateTaskInput](domain.ToolCreateTask, "根据本轮收到的用户原话提出任务。已有只读调查预授权时，先发本轮报告，再用 source_message_id 指向报告并指定 workspace_need 为 read_only_investigation。开工由服务端校验授权"),

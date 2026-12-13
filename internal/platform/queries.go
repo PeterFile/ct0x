@@ -41,7 +41,17 @@ func (s *Service) MemberDirectory(ctx context.Context, scope domain.Scope, q dom
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Member], error) { return r.MemberDirectory(scope, q) })
 }
 
+func (s *Service) MemberWork(ctx context.Context, scope domain.Scope, id domain.ID, q domain.PageQuery) (domain.Page[domain.MemberWorkItem], error) {
+	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.MemberWorkItem], error) {
+		if _, err := r.Member(scope, id); err != nil {
+			return domain.Page[domain.MemberWorkItem]{}, err
+		}
+		return r.MemberWork(scope, id, q)
+	})
+}
+
 func (s *Service) History(ctx context.Context, scope domain.Scope, q domain.HistoryQuery) (domain.Page[domain.Message], error) {
+	q.IncludeReplySteps = true
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Message], error) { return r.History(scope, q) })
 }
 

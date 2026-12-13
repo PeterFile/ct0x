@@ -32,6 +32,7 @@ const paths = {
   terminal: "m4 5 7 7-7 7m9 0h7",
   changes: "M14 2H5v20h14V7zM14 2v6h5m-10 3h5m-2.5-2.5v5M9 17h5",
   experiences: "M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14",
+  usage: "M4 3v17h17M9 15v-4m5 4V5m5 10V8",
   runs: "M2 12h5l3-9 4 18 3-9h5",
   reconcile: "M3 8h17l-5-5m6 13H4l5 5",
   providers: "M3 3h18v7H3zM3 14h18v7H3zM7 6.5h1M7 17.5h1",

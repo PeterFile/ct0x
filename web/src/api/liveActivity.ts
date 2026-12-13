@@ -105,7 +105,7 @@ function publicLabel(value: string | undefined, limit: number) {
 
 const platformActions = new Map(Object.entries({
   list_members: "查看成员", create_member: "添加成员", send_message: "发送消息", read_channel: "读取频道",
-  search_history: "搜索历史消息", read_history: "读取历史消息", publish_run_explanation: "发布运行说明",
+  search_history: "搜索历史消息", read_history: "读取历史消息", read_attachment: "读取聊天附件", publish_run_explanation: "发布运行说明",
   create_task: "提出任务", confirm_work_input: "确认任务输入", read_task_progress: "查看任务进度",
   propose_task_decision: "请求决定", delegate_work: "委派工作", handback_work: "交回工作",
   submit_result: "提交成果", publish_artifact: "发布成果版本", edit_workspace_file: "修改工作区文件",
@@ -225,12 +225,13 @@ function nextParts(previous: LiveRunActivity | undefined, frame: Frame, order: n
   }
   for (const tool of tools.slice(split)) mergeTool(tool);
   if (frame.closed) {
-    parts = parts.filter(part => part.kind === "tool" && (part.tool.state === "failed" ||
-      (frame.state !== "succeeded" && part.tool.state === "succeeded")));
+    parts = parts.filter(part => part.kind === "tool" && (part.tool.state !== "succeeded" || frame.state !== "succeeded"))
+      .map(part => part.kind === "tool" && (part.tool.state === "pending" || part.tool.state === "running")
+        ? { ...part, tool: { ...part.tool, uncertain: true } } : part);
     const reason = frame.reason && !/[\/\\\p{Cc}]/u.test(frame.reason) ? frame.reason : undefined;
     const discardedText = previous?.parts.some(part => part.kind === "text" || (part.kind === "receipt" && part.discardedText)) ?? false;
-    const receiptAt = previous ? at : parts.at(-1)?.at ?? at;
-    parts.push({ order: ++order, at: receiptAt, kind: "receipt", reason, discardedText });
+    const receipt = last?.kind === "receipt" ? last : { order: ++order, at: previous ? at : parts.at(-1)?.at ?? at };
+    parts.push({ ...receipt, kind: "receipt", reason, discardedText });
     return parts;
   }
   if (!parts.length || (!delta && beforeTools === parts.length && (last?.kind === "phase" ||

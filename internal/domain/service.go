@@ -123,10 +123,6 @@ type OrdinaryKernelProvider interface {
 	OrdinaryKernelRun(providerID string) bool
 }
 
-type NativeVerificationProvider interface {
-	SupportsNativeVerification(providerID string) bool
-}
-
 type GatedLaunchProvider interface {
 	Provider
 	LaunchBootID() (string, error)
@@ -159,6 +155,7 @@ type Service interface {
 	ArchiveProfile(context.Context, ID, Mutation) (AgentProfile, error)
 	Members(context.Context, Scope, PageQuery) (Page[Member], error)
 	MemberDirectory(context.Context, Scope, PageQuery) (Page[Member], error)
+	MemberWork(context.Context, Scope, ID, PageQuery) (Page[MemberWorkItem], error)
 	SaveMember(context.Context, Scope, ID, MemberInput, Mutation) (Member, error)
 	LeaveMember(context.Context, Scope, ID, Mutation) (Member, error)
 	History(context.Context, Scope, HistoryQuery) (Page[Message], error)
@@ -210,7 +207,8 @@ type Service interface {
 	Review(context.Context, Scope, ID, ReviewInput, Mutation) (Review, error)
 	Artifacts(context.Context, Scope, PageQuery) (Page[Artifact], error)
 	PublishArtifact(context.Context, Scope, PublishInput, Mutation) (ArtifactVersion, error)
-	UploadArtifact(context.Context, Scope, string, io.Reader, string) (ArtifactVersion, error)
+	UploadAttachment(context.Context, Scope, string, io.Reader, string) (Attachment, error)
+	AttachmentContent(context.Context, Scope, ID) (AttachmentContent, error)
 	ArtifactVersions(context.Context, Scope, ID, PageQuery) (Page[ArtifactVersion], error)
 	ArtifactContent(context.Context, Scope, ArtifactRef) (ArtifactContent, error)
 	GrantedArtifactContent(context.Context, Scope, ArtifactRef, ID) (ArtifactContent, error)

@@ -19,7 +19,7 @@ function panel(request: ApiRequest): PanelContext {
   return { scope, request, revision: 0, members: [], onMessageJump: vi.fn() };
 }
 
-it("项目按需翻页，保留其他频道来源，不跨项目，不为缺失的回复生成链接", async () => {
+it("项目按需翻页，保留其他频道来源，不跨项目，不为缺失的成员消息生成链接", async () => {
   const sibling = { ...run, channel_id: "docs", channel_name: "文档", member_name: "文档成员" };
   const request = vi.fn(async (path: string) => path.includes("before=")
     ? { items: [{ ...run, reply_message_id: undefined }], next_cursor: "" }
@@ -32,14 +32,14 @@ it("项目按需翻页，保留其他频道来源，不跨项目，不为缺失�
   expect(row).toHaveTextContent("文档成员");
   expect(row).toHaveTextContent("已合入 main");
   expect(row.querySelector("time")).toHaveAttribute("datetime", run.created_at);
-  fireEvent.click(within(row).getByText("定位回复"));
+  fireEvent.click(within(row).getByText("定位成员消息"));
   fireEvent.click(within(row).getByText("定位触发消息"));
   expect(context.onMessageJump).toHaveBeenNthCalledWith(1, { project_id: "p", channel_id: "docs", message_id: "reply" });
   expect(context.onMessageJump).toHaveBeenNthCalledWith(2, { project_id: "p", channel_id: "docs", message_id: "ask" });
   fireEvent.click(screen.getByText("下一页"));
   await screen.findByText("#开发 · 改进搜索");
   expect(request.mock.calls[1][0]).toContain("before=p%2B%2F%3D");
-  expect(screen.queryByText("定位回复")).toBeNull();
+  expect(screen.queryByText("定位成员消息")).toBeNull();
   expect(screen.getByText("定位触发消息")).toBeVisible();
   fireEvent.click(screen.getByText("回到第一页"));
   expect(await screen.findByText("文档成员")).toBeVisible();

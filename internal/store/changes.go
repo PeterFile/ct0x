@@ -42,7 +42,16 @@ func (r repository) InsertRunChanges(c domain.RunChanges, grantID domain.ID, add
 	if err := r.exec(`INSERT INTO run_changes(turn_id,project_id,channel_id,attempt_id,grant_id,reply_message_id,
 		source,revision,files_json,partial,created_at) VALUES (?,?,?,?,?,COALESCE(NULLIF(?,''),(
 			SELECT json_extract(a.payload_json,'$.message_id') FROM audit_events a
-			WHERE `+runAuditScope+` AND a.event_type='run_message' ORDER BY a.seq DESC LIMIT 1),''),
+			WHERE `+runAuditScope+` AND a.event_type='run_message' ORDER BY a.seq DESC LIMIT 1),(
+			SELECT m.id FROM decisions d
+			JOIN turns t ON t.id=d.author_turn_id AND t.task_id=d.task_id AND t.member_id=d.author_member_id
+			JOIN attempts r ON r.id=?4 AND r.turn_id=t.id AND r.task_id=d.task_id
+				AND r.task_revision=d.task_revision AND r.assignment_id=d.assignment_id
+			JOIN messages m ON m.id=d.source_message_id AND m.project_id=d.project_id AND m.channel_id=d.channel_id
+				AND m.task_id=d.task_id AND m.sender_id=d.author_member_id AND m.source_kind='member'
+			WHERE d.project_id=?2 AND d.channel_id=?3 AND d.author_turn_id=?1 AND d.author_member_id=?10
+				AND d.kind='decision' AND d.owner_member_id=d.author_member_id
+			ORDER BY m.sequence DESC LIMIT 1),''),
 			?,?,?,?,?)`, c.RunID, c.ProjectID, c.ChannelID, c.AttemptID, grantID, c.ReplyMessageID,
 		c.RunID, c.ProjectID, c.ChannelID, c.MemberID, c.Source, c.Revision, asJSON(c.Files), c.Partial, stamp(c.CreatedAt)); err != nil {
 		return err

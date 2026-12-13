@@ -116,6 +116,18 @@ async page => {
   await page.getByRole("dialog").getByText("空导出应保留表头。").waitFor();
   await page.keyboard.press("Escape");
 
+  await timeline.getByRole("button", { name: "导出截图.png", exact: true }).click();
+  const imagePreview = page.getByRole("dialog", { name: "导出截图.png" });
+  const image = imagePreview.getByRole("img", { name: "导出截图.png" });
+  await image.waitFor();
+  if (await image.evaluate(async element => { await element.decode(); return element.naturalWidth; }) !== 3) {
+    throw new Error("the file preview did not recover the PNG");
+  }
+  const downloadEvent = page.waitForEvent("download");
+  await imagePreview.getByRole("link", { name: "下载附件" }).click();
+  if ((await downloadEvent).suggestedFilename() !== "导出截图.png") throw new Error("wrong downloaded filename");
+  await page.keyboard.press("Escape");
+
   await input.fill("请检查失败后的答复");
   await input.press("Enter");
   const answer = "检查命令未成功，请查看日志后再试。";
@@ -162,24 +174,6 @@ async page => {
     await channelTools.getByRole("button", { name: "任务", exact: true }).click();
     await page.getByRole("region", { name: "任务", exact: true }).waitFor();
   }
-  await more.click();
-  await channelTools.getByRole("button", { name: "成果", exact: true }).click();
-  const library = page.getByRole("region", { name: "成果" });
-  await library.getByRole("button", { name: "导出截图.png", exact: true }).click();
-  if (await library.getByText("版本正文（Base64）").count()) throw new Error("the image was shown as Base64");
-  await library.getByRole("button", { name: "预览或下载" }).click();
-  const imagePreview = page.getByRole("dialog", { name: "导出截图.png" });
-  const image = imagePreview.getByRole("img", { name: "导出截图.png" });
-  await image.waitFor();
-  if (await image.evaluate(async element => { await element.decode(); return element.naturalWidth; }) !== 3) {
-    throw new Error("the file preview did not recover the PNG");
-  }
-  const downloadEvent = page.waitForEvent("download");
-  await imagePreview.getByRole("link", { name: "下载附件" }).click();
-  if ((await downloadEvent).suggestedFilename() !== "导出截图.png") throw new Error("wrong downloaded filename");
-  await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "关闭详情", exact: true }).click();
-
   await page.setViewportSize({ width: 1440, height: 900 });
   const csvRequest = "请开始修复导出列顺序，必须兼容旧版 CSV";
   const csvSummary = "旧版 CSV 列顺序已经修复";
@@ -207,8 +201,7 @@ async page => {
   await taskDetail.getByRole("region", { name: "人工验收" }).getByText("尚无人工验收。", { exact: true }).waitFor();
   await page.screenshot({ path: "task-records.png" });
   const count = taskDetail.getByRole("region", { name: "提交记录" }).getByText("固定成果版本数");
-  await count.waitFor();
-  if (await count.evaluate(label => label.nextElementSibling?.textContent) !== "1") throw new Error("本次提交应当固定一个成果版本");
+  if (await count.count()) throw new Error("聊天附件不应成为提交成果");
   await taskDetail.getByText("任务内协作", { exact: true }).click();
   const handback = taskDetail.getByRole("region", { name: "报告与回交" });
   await handback.scrollIntoViewIfNeeded();

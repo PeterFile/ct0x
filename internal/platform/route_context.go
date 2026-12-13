@@ -56,15 +56,15 @@ func (snap routeSnapshot) matchesTaskText(p routeproposal.Proposal, current stri
 		strings.TrimSpace(lookup(p.ObjectiveMessageID)) == "") {
 		return false
 	}
-	if p.Acceptance == nil {
+	if p.Requirement == nil {
 		return true
 	}
-	if !routeproposal.CanProposeCriterion(p.Intent) {
+	if !routeproposal.CanProposeRequirement(p.Intent) {
 		return false
 	}
 	body := current
-	if p.Acceptance.MessageID != "" {
-		body = lookup(p.Acceptance.MessageID)
+	if p.Requirement.MessageID != "" {
+		body = lookup(p.Requirement.MessageID)
 	}
-	return routeproposal.CriterionMatchesSource(p.Acceptance.Quote, body)
+	return routeproposal.RequirementMatchesSource(p.Requirement.Quote, body)
 }

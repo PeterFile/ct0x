@@ -54,7 +54,7 @@ function History({ context, taskId }: Props & { taskId?: string }) {
             <p className="muted">#{run.channel_name || run.channel_id} · {run.task_title || run.task_id}</p>}
           <ChangeSummary run={run} onLocate={locate} />
           {locate && <div className="ops-actions">
-            {reply_message_id && <button type="button" onClick={() => locate(reply_message_id)}>定位回复</button>}
+            {reply_message_id && <button type="button" onClick={() => locate(reply_message_id)}>定位成员消息</button>}
             {trigger_message_id && <button type="button" onClick={() => locate(trigger_message_id)}>定位触发消息</button>}
           </div>}
         </article>;

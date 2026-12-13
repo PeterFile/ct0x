@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,9 +9,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
@@ -32,6 +35,14 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 	}))
 	defer other.Close()
 	var rejectRoute, read, returned atomic.Bool
+	var question atomic.Int32
+	questions := []string{
+		`{"method":"select","question":"文件格式","options":[{"label":"CSV","impact":"方便导入","recommended_reason":"表格默认"},{"label":"JSON"}]}`,
+		`{"method":"confirm","question":"保留表头吗？"}`,
+		`{"method":"input","question":"文件名称"}`,
+		`{"method":"editor","question":"补充说明"}`,
+	}
+	replies := []string{"CSV，带日期", "否，使用原值", "每月统计", "首行摘要\n第二行数据"}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == "GET" && r.RequestURI == "/v1/models" && r.Header.Get("Authorization") == "":
@@ -60,7 +71,37 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 		content := "固定本机回执"
 		var delta any
 		finish := "stop"
-		if req.Format.Type != "" {
+		n := int(question.Load())
+		hasQuestion, hasMembers := false, false
+		for _, raw := range req.Tools {
+			var tool struct{ Function struct{ Name string } }
+			_ = json.Unmarshal(raw, &tool)
+			hasQuestion = hasQuestion || tool.Function.Name == "aw_ask_user"
+			hasMembers = hasMembers || tool.Function.Name == "mcp__aw_member__list_members"
+			if n > 0 && tool.Function.Name != "aw_ask_user" && tool.Function.Name != "mcp__aw_member__list_members" && tool.Function.Name != "read" && tool.Function.Name != "bash" {
+				t.Error("unexpected extension tool")
+			}
+		}
+		if hasQuestion != (n > 0) || hasMembers != (n > 0) {
+			t.Errorf("unexpected Pi question availability: %t, step %d", hasQuestion, n)
+		}
+		if n > 0 && hasQuestion {
+			var messages []struct {
+				Role    string
+				Content json.RawMessage
+			}
+			if n > 1 {
+				var text string
+				if n > len(replies)+1 || json.Unmarshal(req.Messages, &messages) != nil || len(messages) == 0 || messages[len(messages)-1].Role != "tool" || json.Unmarshal(messages[len(messages)-1].Content, &text) != nil || text != replies[n-2] {
+					t.Errorf("missing Pi tool reply at step %d", n)
+				}
+			}
+			if n <= len(questions) {
+				finish = "tool_calls"
+				delta = map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": fmt.Sprintf("fixture-choice-%d", n), "type": "function", "function": map[string]any{"name": "aw_ask_user", "arguments": questions[n-1]}}}}
+			}
+			question.Add(1)
+		} else if req.Format.Type != "" {
 			if req.Format.Type != "json_schema" || len(req.Tools) > 0 || req.Model != "group/deepseek" {
 				t.Error("unbound route")
 			}
@@ -161,6 +202,75 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 		req.Model, req.SessionID, req.OrdinaryKernel, req.NetworkMode = "magpie/group/deepseek", "gateway-native", false, domain.NetworkOffline
 		read.Store(true)
 		run(t, req, "group/deepseek")
+	})
+	t.Run("questions", func(t *testing.T) {
+		const claim = "synthetic-pi-question-claim"
+		mcp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != domain.MemberMCPPath || r.Header.Get("Authorization") != "Bearer "+claim {
+				t.Error("unexpected question MCP binding")
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			writePiPromptCacheFixtureMCP(w, r)
+		}))
+		defer mcp.Close()
+		for _, kernel := range []bool{false, true} {
+			runReq := req
+			runReq.MCPURL, runReq.MCPToken, runReq.ClaimToken = mcp.URL+domain.MemberMCPPath, claim, claim
+			runReq.SessionID = domain.ID(fmt.Sprintf("pi-question-%t", kernel))
+			if !kernel {
+				runReq.NativeScope = nil
+				runReq.OrdinaryKernel = true
+			}
+			question.Store(1)
+			opened, claimed, closed := 0, 0, 0
+			var session string
+			var recorded []domain.NativeReplyState
+			runReq.OpenQuestion = func(ctx context.Context, q domain.NativeQuestion) (domain.NativePrompt, error) {
+				if session == "" || q.NativeSessionID != session || opened >= len(questions) || !strings.Contains(questions[opened], q.Text) {
+					return domain.NativePrompt{}, domain.Invalid
+				}
+				i := opened
+				var answer domain.NativeAnswer
+				switch i {
+				case 0, 1:
+					if len(q.Items) != 1 || len(q.Items[0].Options) != 2 {
+						return domain.NativePrompt{}, domain.Invalid
+					}
+					item := q.Items[0]
+					if i == 0 && (item.Kind != domain.QuestionSingle || item.Options[0].Impact != "方便导入" || item.Options[0].RecommendedReason != "表格默认") || i == 1 && item.Kind != domain.QuestionYesNo {
+						return domain.NativePrompt{}, domain.Invalid
+					}
+					answer.Answers = []domain.QuestionAnswer{{QuestionID: item.ID, OptionIDs: []domain.ID{item.Options[i].ID}, Text: strings.Split(replies[i], "，")[1]}}
+				default:
+					answer.Text = replies[i]
+				}
+				opened++
+				ready := make(chan struct{})
+				close(ready)
+				return domain.NativePrompt{Ready: ready, Claim: func(context.Context) (domain.NativeAnswer, error) { claimed++; return answer, nil }, Record: func(_ context.Context, state domain.NativeReplyState) error {
+					recorded = append(recorded, state)
+					return nil
+				}, Close: func() { closed++ }}, nil
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+			receipt, err := p.Run(ctx, runReq, func(e domain.ProviderEvent) error {
+				if e.AcceptedAt != nil {
+					session = e.NativeSessionID
+				}
+				return nil
+			})
+			cancel()
+			rounds := question.Swap(0)
+			var want []domain.NativeReplyState
+			for range questions {
+				want = append(want, domain.NativeReceived, domain.NativeResumed)
+			}
+			if err != nil || receipt.State != domain.RunSucceeded || receipt.Text != "固定本机回执" || opened != len(questions) || claimed != opened || closed != opened || !slices.Equal(want, recorded) || int(rounds) != len(questions)+2 || kernel && (receipt.NativeWorker == nil || !receipt.NativeWorker.Drained) {
+				t.Fatalf("native=%t state=%s err=%v calls=%d opened=%d claimed=%d closed=%d progress=%v", kernel, receipt.State, err, rounds-1, opened, claimed, closed, recorded)
+			}
+			t.Logf("native=%t calls=%d opened=%d claimed=%d closed=%d progress=%v", kernel, rounds-1, opened, claimed, closed, recorded)
+		}
 	})
 	if handshakes.Load() != requests.Load() {
 		t.Fatalf("model requests=%d handshake=%d", requests.Load(), handshakes.Load())

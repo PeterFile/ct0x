@@ -33,7 +33,7 @@ async page => {
       await docs.locator("time").getAttribute("datetime") !== guide.created_at ||
       !(await summary(docs).innerText()).includes("工作树未合入")) throw new Error("项目范围、来源或按需读取有误");
   await page.screenshot({ path: "project.png" });
-  await button(docs, "定位回复").press("Enter");
+  await button(docs, "定位成员消息").press("Enter");
   await message(guide.reply_message_id).getByText("文档修改", { exact: true }).waitFor();
   await page.screenshot({ path: "located-reply.png" });
   await button(page, "查看项目变更").click();
@@ -58,7 +58,7 @@ async page => {
   await page.screenshot({ path: "diff-mobile.png" });
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });
-  await button(task.getByRole("article").last(), "定位回复").press("Enter");
+  await button(task.getByRole("article").last(), "定位成员消息").press("Enter");
   await message(first.reply_message_id).getByText("第一轮修改", { exact: true }).waitFor();
   await page.reload();
   await page.getByLabel("更多", { exact: true }).click();

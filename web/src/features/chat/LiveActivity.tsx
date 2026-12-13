@@ -1,17 +1,19 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useMemo, useState, type ReactNode } from "react";
 import { Avatar, MemberName } from "../../Avatar";
-import { ActiveAvatar } from "../members/MemberActivity";
+import { ActiveAvatar } from "../members/MemberAvatar";
 import { liveStatusLabel, phases, statuses } from "./liveStatus";
 import { Icon } from "../../Icon";
 import { api, channelPath, errorText, request } from "../../api/client";
 import { useQuery } from "../../api/queries";
-import type { LivePart, LiveRunActivity, LiveTool } from "../../api/liveActivity";
+import { publicTool, type LivePart, type LiveRunActivity, type LiveTool } from "../../api/liveActivity";
 import type { AgentRun, Attempt, Member, Message } from "../../api/types";
 import { MessageContent } from "./MessageContent";
 import type { PreviewReference } from "./MessageContent";
 import { recipientNames } from "./mentions";
+import type { PublishedSteps } from "./replies";
 import "./live.css";
 
+const TraceDialog = lazy(() => import("../trace/TraceDialog").then(module => ({ default: module.TraceDialog })));
 const actions = { read: "读取文件", write: "写入文件", edit: "编辑文件", command: "运行命令", connector: "调用连接器", tool: "调用工具" };
 const icons = { read: "file", write: "artifacts", edit: "edit", command: "terminal", connector: "providers", tool: "settings" } as const;
 const toolStatus = { pending: "等待执行", running: "进行中", succeeded: "已完成", failed: "失败" };
@@ -49,15 +51,15 @@ function segments(activity: ReadonlyMap<string, LiveRunActivity>, history: reado
   return result.sort((a, b) => a.slot - b.slot || a.first.order - b.first.order);
 }
 
-export function Tools({ tools }: { tools: LiveTool[] }) {
-  const rows = tools.map(tool => {
+function ToolRows({ tools }: { tools: LiveTool[] }) {
+  return tools.map(tool => {
     const name = tool.name || actions[tool.kind];
     return <details className="live-tool" key={tool.index} data-state={tool.state} aria-label={`工具操作 · ${name}`}>
       <summary>
         <Icon name={icons[tool.kind]} size={16} />
         <span>{name}</span>
         {tool.summary && <span>{tool.summary}</span>}
-        <span>{toolStatus[tool.state]}</span>
+        <span>{tool.uncertain ? "结果待核对" : toolStatus[tool.state]}</span>
         <Icon name="down" size={12} />
       </summary>
       <p>{actions[tool.kind]} · 第 {tool.index} 项
@@ -65,10 +67,54 @@ export function Tools({ tools }: { tools: LiveTool[] }) {
       </p>
     </details>;
   });
-  if (tools.length === 1 || tools.some(tool => tool.state !== "succeeded")) return rows;
+}
+
+function Tools({ tools }: { tools: LiveTool[] }) {
+  if (tools.length === 1 || tools.some(tool => tool.state !== "succeeded")) return <ToolRows tools={tools} />;
   return <details className="live-successes">
     <summary><Icon name="down" size={16} />已完成 {tools.length} 项工具操作</summary>
-    {rows}
+    <ToolRows tools={tools} />
+  </details>;
+}
+
+export function ReplyProgress({ message, steps, memberLabel }: { message: Message; steps: PublishedSteps; memberLabel: string }) {
+  const attention = steps.state !== "succeeded" || !!steps.failed || !!steps.uncertain;
+  const [open, setOpen] = useState(attention);
+  const [retry, setRetry] = useState(0);
+  const [tracing, setTracing] = useState(false);
+  const { data, error } = useQuery<AgentRun>(open && (!steps.tools || tracing)
+    ? `${api}/me/agent-runs/${encodeURIComponent(steps.turn_id)}` : "", retry);
+  const reply = data?.reply_message_id ?? data?.reply?.id ?? data?.messages?.[0]?.id;
+  const matched = data && data.id === steps.turn_id && data.member_id === message.sender_id &&
+    channelPath(data) === channelPath(message) && reply === message.id;
+  const run = matched && data.receipt?.tools?.length === steps.count ? data : undefined;
+  const tools = run?.receipt?.tools ?? steps.tools;
+  const failure = <p role="alert">
+    无法核对本轮步骤。<button type="button" onClick={() => setRetry(n => n + 1)}>重试</button>
+  </p>;
+  const summary = [
+    steps.cropped ? `已记录 ${steps.count} 个步骤，部分省略` : `${attention ? "共" : "已完成"} ${steps.count} 个步骤`,
+    statuses[steps.state],
+    steps.failed && `${steps.failed} 项失败`,
+    steps.uncertain && `${steps.uncertain} 项待核对`,
+  ].filter(Boolean).join(" · ");
+  return <details className="live-successes reply-progress" aria-label="回复步骤" open={open}
+    onToggle={event => {
+      setOpen(event.currentTarget.open);
+      if (!event.currentTarget.open) setTracing(false);
+    }}>
+    <summary><Icon name="down" size={16} />{summary}</summary>
+    {open && (tools?.length === steps.count ? <>
+      <ToolRows tools={tools.map(raw => ({
+        ...publicTool(raw), uncertain: raw.state === "running" || raw.state === "pending",
+      }))} />
+      <button type="button" className="trace-open" onClick={() => setTracing(true)}>
+        <Icon name="runs" size={16} />查看追踪
+      </button>
+      {tracing && (run ? <Suspense fallback={<p role="status">正在读取追踪…</p>}>
+        <TraceDialog run={run} memberLabel={memberLabel} onClose={() => setTracing(false)} />
+      </Suspense> : error || data ? failure : <p role="status">正在读取追踪…</p>)}
+    </> : error || data ? failure : <p role="status">正在读取步骤…</p>)}
   </details>;
 }
 
@@ -119,7 +165,7 @@ export function RunControls({ activity, fresh, path, names, onSteer, steerMember
       const ongoing = stopping !== "waiting" && (run.state === "starting" || run.state === "running");
       const status = liveStatusLabel(run, fresh, stopping === "waiting");
       return <div key={run.turn_id} className="live-progress" role="group" aria-label={target}>
-        <ActiveAvatar id={run.member_id} name={member} size={22} />
+        <ActiveAvatar member={names.get(run.member_id)} id={run.member_id} name={member} size={22} />
         <MemberName id={run.member_id}>{target}</MemberName>
         <span role="status" className="live-status">
           {status === phases.thinking && <span className="live-thinking" aria-hidden="true"><i /><i /><i /></span>}
@@ -151,7 +197,7 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, admi
     const hasText = rows.some(row => row.kind === "text");
     return <article className="live-run" data-state={run.state} data-turn={run.turn_id} data-part={first.order} data-compact={!hasText}
       key={run.turn_id + "-" + first.order}>
-      {hasText && (run.closed ? <Avatar id={run.member_id} /> : <ActiveAvatar id={run.member_id} name={member} />)}
+      {hasText && (run.closed ? <Avatar id={run.member_id} /> : <ActiveAvatar member={names.get(run.member_id)} id={run.member_id} name={member} />)}
       <div>
         <header>
           <MemberName id={run.member_id}>{member}</MemberName>

@@ -58,7 +58,7 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 		mode string
 		want string
 	}{
-		{"pi-warm", "first tools/call,second tools/list,second tools/call,third tools/call"},
+		{"pi-warm", "first tools/call,second tools/list,second tools/call,third tools/call,fourth tools/call"},
 		{"pi-warm-ordinary", "first tools/call,second tools/call"},
 		{"pi-warm-no-ready", "first tools/call,second tools/list,second tools/call"},
 		{"pi-warm-uncertain", "first tools/call,second tools/list,second tools/call"},
@@ -210,6 +210,10 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 					t.Fatalf("kernel continuation process: state=%s err=%v", state, err)
 				}
 				req.Prompt, req.MCPURL, req.MCPToken, req.ClaimToken = "", "", "", ""
+				req.OpenQuestion = func(context.Context, domain.NativeQuestion) (domain.NativePrompt, error) {
+					t.Error("压缩会话时不能发起成员提问")
+					return domain.NativePrompt{}, domain.Forbidden
+				}
 				var launch domain.ProcessIdentity
 				req.BindCompaction = func(event domain.ProviderEvent) error {
 					launch = *event.Process
@@ -269,6 +273,20 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 					t.Fatalf("changed execution directory reused the process: %#v %v", third, err)
 				}
 				bindings = append(bindings, third.Process)
+				req.ClaimToken, req.MCPToken = "fourth", "fourth"
+				req.OpenQuestion = func(context.Context, domain.NativeQuestion) (domain.NativePrompt, error) {
+					return domain.NativePrompt{}, domain.Forbidden
+				}
+				fourth, err := p.Run(ctx, req, func(e domain.ProviderEvent) error {
+					if e.Process != nil {
+						fenced("fourth")
+					}
+					return nil
+				})
+				if err != nil || fourth.State != domain.RunSucceeded || fourth.Process == third.Process || fourth.NativeSessionID != third.NativeSessionID {
+					t.Fatalf("提问能力改变后应在同一会话启用新进程 %v %v", fourth.State, err)
+				}
+				bindings = append(bindings, fourth.Process)
 			}
 			mu.Lock()
 			actual := strings.Join(received, ",")
