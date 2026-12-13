@@ -2,6 +2,7 @@ package platform_test
 
 import (
 	"context"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,8 +11,10 @@ import (
 	"time"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/httpapi"
 	"agentworkspace/internal/platform"
 	"agentworkspace/internal/store"
+	"agentworkspace/internal/webassets"
 )
 
 func TestWorktreeChangesHistory(t *testing.T) {
@@ -61,6 +64,12 @@ func TestWorktreeChangesHistory(t *testing.T) {
 		at := time.Now().UTC()
 		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at, NativeSessionID: "native"}); err != nil {
 			return domain.ExecutionReceipt{}, err
+		}
+		if strings.Contains(r.CWD, "/worktrees/") {
+			tool := domain.ProviderToolActivity{Key: "private-edit", Kind: domain.LiveEdit, State: domain.LiveToolSucceeded}
+			if err := emit(domain.ProviderEvent{Activity: &domain.ProviderActivity{Phase: domain.LiveWorking, Tool: &tool}}); err != nil {
+				return domain.ExecutionReceipt{}, err
+			}
 		}
 		return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at, FinishedAt: &at, Text: "结束"}, nil
 	}
@@ -154,6 +163,14 @@ func TestWorktreeChangesHistory(t *testing.T) {
 	}
 	defer f.s.Close()
 	api = libraryAPI(t, f)
+	history := channelAPI(f.scope) + "/history?message_id=" + string(item.ReplyMessageID)
+	messages := libraryResponse[domain.Page[domain.Message]](t, libraryRequest(t, api, "GET", history, "", "", nil), 200).Items
+	if len(messages) != 1 || messages[0].ID != item.ReplyMessageID || messages[0].SenderID != item.MemberID {
+		t.Fatalf("重启后未能定位文件变更对应的答复 %+v", messages)
+	}
+	if steps := messages[0].ReplySteps; steps == nil || steps.TurnID != item.RunID || steps.Count != 1 || steps.State != domain.RunSucceeded {
+		t.Fatalf("答复步骤与文件变更未关联同一轮运行 %+v", steps)
+	}
 	patch := libraryResponse[domain.WorktreeDiffPage](t, libraryRequest(t, api, "GET", path+filePath, "", "", nil), 200)
 	if patch.Patch != want || patch.Partial {
 		t.Fatalf("历史差异与执行结束时 Git 不符 %q，预期 %q", patch.Patch, want)
@@ -161,10 +178,55 @@ func TestWorktreeChangesHistory(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(repo, "note.txt")); err != nil || string(data) != "private user edit\n" {
 		t.Fatalf("源目录已变更 %v", err)
 	}
+	verifyChangesBrowser(t, f.s, "changes")
 	if _, err := f.s.RevokeGrant(f.ctx, f.scope, grant.ID, key("revoke changes")); err != nil {
 		t.Fatal(err)
 	}
+	messages = libraryResponse[domain.Page[domain.Message]](t, libraryRequest(t, api, "GET", history, "", "", nil), 200).Items
+	if len(messages) != 1 || messages[0].ReplySteps != nil {
+		t.Fatal("撤权后应保留答复并移除步骤入口")
+	}
 	if len(list("")) != 0 || libraryRequest(t, api, "GET", path+filePath, "", "", nil).Code != 404 {
 		t.Fatal("撤权后仍能访问变更")
+	}
+}
+
+func verifyChangesBrowser(t *testing.T, service *platform.Service, flow string) {
+	t.Helper()
+	if os.Getenv("AW_RUN_CHANGES_E2E") != "1" {
+		return
+	}
+	assets, err := webassets.Open("../../web/dist")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer assets.Close()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	server, err := httpapi.NewServerWithConfig(httpapi.Config{Address: listener.Addr().String()}, service, assets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = server.Serve(listener) }()
+	defer server.Close()
+	scripts, err := filepath.Abs("../../web/e2e")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "bash", filepath.Join(scripts, "live-chat.sh"), "http://"+listener.Addr().String(), scripts, flow)
+	cmd.Dir = os.Getenv("AW_CHANGES_EVIDENCE")
+	if cmd.Dir == "" {
+		cmd.Dir = t.TempDir()
+	} else {
+		cmd.Dir = filepath.Join(cmd.Dir, flow)
+	}
+	if err := os.MkdirAll(cmd.Dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("浏览器验收失败 %v\n%s", err, out)
 	}
 }

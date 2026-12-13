@@ -50,26 +50,22 @@ type SkillSourceChange struct {
 type ExperienceInput struct {
 	ChannelID ID `json:"channel_id"`
 
-	Problem               string       `json:"problem"`
-	Decision              string       `json:"decision"`
-	Component             string       `json:"component"`
-	ApplicableVersion     string       `json:"applicable_version"`
-	Conditions            string       `json:"conditions,omitempty"`
-	OriginalMessageID     ID           `json:"original_message_id"`
-	ConfirmationMessageID ID           `json:"confirmation_message_id,omitempty"`
-	ReviewID              ID           `json:"review_id,omitempty"`
-	SubmissionID          ID           `json:"submission_id,omitempty"`
-	TaskID                ID           `json:"task_id,omitempty"`
-	Artifact              *ArtifactRef `json:"artifact,omitempty"`
+	Problem               string `json:"problem"`
+	Decision              string `json:"decision"`
+	Component             string `json:"component"`
+	ApplicableVersion     string `json:"applicable_version"`
+	Conditions            string `json:"conditions,omitempty"`
+	OriginalMessageID     ID     `json:"original_message_id"`
+	ConfirmationMessageID ID     `json:"confirmation_message_id,omitempty"`
+	TaskID                ID     `json:"task_id,omitempty"`
+	ReportID              ID     `json:"report_id,omitempty"`
 }
 
 type RetireExperienceInput struct {
-	RetirementMessageID ID           `json:"retirement_message_id"`
-	ReplacementVersion  string       `json:"replacement_version,omitempty"`
-	ReviewID            ID           `json:"review_id,omitempty"`
-	SubmissionID        ID           `json:"submission_id,omitempty"`
-	TaskID              ID           `json:"task_id,omitempty"`
-	Artifact            *ArtifactRef `json:"artifact,omitempty"`
+	RetirementMessageID ID     `json:"retirement_message_id"`
+	ReplacementVersion  string `json:"replacement_version,omitempty"`
+	TaskID              ID     `json:"task_id,omitempty"`
+	ReportID            ID     `json:"report_id,omitempty"`
 }
 
 type ShareExperienceInput struct {
@@ -126,7 +122,6 @@ const (
 	ToolSearchExperiences      ToolName = "search_project_experiences"
 	ToolRecordExperience       ToolName = "record_project_experience"
 	ToolCreateSkillDraft       ToolName = "create_skill_draft"
-	ToolRecordVerification     ToolName = "record_verification"
 )
 
 type ToolPage struct {
@@ -305,12 +300,6 @@ type WorkReport struct {
 	AuthorityGeneration int64         `json:"authority_generation"`
 }
 
-type ToolRecordVerificationInput struct {
-	ToolWrite
-	Outcome  VerificationOutcome `json:"outcome"`
-	Evidence string              `json:"evidence"`
-}
-
 type ToolSubmitInput struct {
 	ToolWrite
 	TaskAssertion *ID           `json:"task_id,omitempty"`
@@ -385,20 +374,8 @@ type ToolReadWorkspaceFileInput struct {
 	Revision    string `json:"revision,omitempty"`
 }
 
-type ToolVerifierReadArtifactInput struct {
-	ArtifactRef
-	Offset   *int64 `json:"offset,omitempty"`
-	Length   int    `json:"length,omitempty"`
-	Encoding string `json:"encoding,omitempty"`
-	Revision string `json:"revision,omitempty"`
-}
-
 type ToolReadArtifactResult struct {
 	*ArtifactContent
-	ChunkSHA256 string `json:"chunk_sha256,omitempty"`
-	Revision    string `json:"revision,omitempty"`
-	Offset      *int64 `json:"offset,omitempty"`
-	NextOffset  *int64 `json:"next_offset,omitempty"`
 }
 
 type ToolReadWorkspaceFileResult struct {
@@ -468,17 +445,15 @@ type ToolSearchExperiencesInput struct {
 
 type ToolRecordExperienceInput struct {
 	ToolWrite
-	Problem               string       `json:"problem"`
-	Decision              string       `json:"decision"`
-	Component             string       `json:"component"`
-	ApplicableVersion     string       `json:"applicable_version"`
-	Conditions            string       `json:"conditions,omitempty"`
-	OriginalMessageID     ID           `json:"original_message_id"`
-	ConfirmationMessageID ID           `json:"confirmation_message_id,omitempty"`
-	ReviewID              ID           `json:"review_id,omitempty"`
-	SubmissionID          ID           `json:"submission_id,omitempty"`
-	TaskID                ID           `json:"task_id,omitempty"`
-	Artifact              *ArtifactRef `json:"artifact,omitempty"`
+	Problem               string `json:"problem"`
+	Decision              string `json:"decision"`
+	Component             string `json:"component"`
+	ApplicableVersion     string `json:"applicable_version"`
+	Conditions            string `json:"conditions,omitempty"`
+	OriginalMessageID     ID     `json:"original_message_id"`
+	ConfirmationMessageID ID     `json:"confirmation_message_id,omitempty"`
+	TaskID                ID     `json:"task_id,omitempty"`
+	ReportID              ID     `json:"report_id,omitempty"`
 }
 
 type ToolRecordExperienceResult struct {

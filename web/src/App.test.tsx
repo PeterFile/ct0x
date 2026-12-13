@@ -139,6 +139,7 @@ function setup() {
     }
     if (path.endsWith("/members")) return page(path.startsWith(c("p1")) ? roster : []);
     if (path.endsWith("/policy")) return response({ ...scope, tier: "chat_only", revision: 0, id: "default-policy" });
+    if (path.endsWith("/changes")) return page([]);
     if (path === `${c("p1")}/artifacts`) return page([]);
     if (path === `${c("p1")}/artifact-read-grants`) return page(artifactGrants);
     if (path.endsWith("/messages")) {

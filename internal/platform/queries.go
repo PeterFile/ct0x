@@ -42,6 +42,7 @@ func (s *Service) MemberDirectory(ctx context.Context, scope domain.Scope, q dom
 }
 
 func (s *Service) History(ctx context.Context, scope domain.Scope, q domain.HistoryQuery) (domain.Page[domain.Message], error) {
+	q.IncludeReplySteps = true
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Message], error) { return r.History(scope, q) })
 }
 
@@ -71,10 +72,6 @@ func (s *Service) WorkInputs(ctx context.Context, scope domain.Scope, id domain.
 
 func (s *Service) Submissions(ctx context.Context, scope domain.Scope, id domain.ID, q domain.PageQuery) (domain.Page[domain.Submission], error) {
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Submission], error) { return r.Submissions(scope, id, q) })
-}
-
-func (s *Service) Verifications(ctx context.Context, scope domain.Scope, id domain.ID, q domain.PageQuery) (domain.Page[domain.Verification], error) {
-	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Verification], error) { return r.Verifications(scope, id, q) })
 }
 
 func (s *Service) Reviews(ctx context.Context, scope domain.Scope, id domain.ID, q domain.PageQuery) (domain.Page[domain.Review], error) {

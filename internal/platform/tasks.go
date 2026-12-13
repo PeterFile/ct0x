@@ -30,7 +30,7 @@ func createTaskWithDependencies(tx domain.Transaction, events *[]domain.Event, s
 		if input.ReadyWhen == "" {
 			input.ReadyWhen = domain.DependencyAccepted
 		}
-		if input.DependencyTaskID == "" {
+		if input.DependencyTaskID == "" || (input.ReadyWhen != domain.DependencySubmitted && input.ReadyWhen != domain.DependencyAccepted) {
 			return t, domain.Invalid
 		}
 		source, err := input.SourceChannel.Resolve(scope)
@@ -529,18 +529,9 @@ func (r *dependencyReadiness) readyPin(dep domain.Dependency) (*domain.Dependenc
 
 func (r *dependencyReadiness) checkSubmission(source domain.Scope, condition domain.DependencyCondition, sub domain.Submission, upstream domain.TaskDetails) error {
 	switch condition {
-	case domain.DependencySubmitted, domain.DependencyVerified:
+	case domain.DependencySubmitted:
 		if upstream.Status == domain.TaskCancelled || upstream.Revision != sub.TaskRevision || upstream.CurrentSubmissionID != sub.ID {
 			return domain.Conflict
-		}
-		if condition == domain.DependencyVerified {
-			passed, err := hasPassingVerification(r.tx, source, sub, upstream)
-			if err != nil {
-				return err
-			}
-			if !passed {
-				return domain.Conflict
-			}
 		}
 		return r.checkPins(upstream)
 	case domain.DependencyAccepted:
@@ -712,7 +703,7 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 				return w, err
 			}
 		}
-		notice, err := recordTaskMessage(tx, events, scope, id, domain.Platform, domain.SourcePlatform, "任务约束已更新，旧版本计划与验证需要重新确认")
+		notice, err := recordTaskMessage(tx, events, scope, id, domain.Platform, domain.SourcePlatform, "任务约束已更新，请按最新要求继续工作")
 		if err != nil {
 			return w, err
 		}

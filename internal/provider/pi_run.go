@@ -54,6 +54,7 @@ type piRun struct {
 	expires         time.Time
 	cancelled       bool
 	retired         bool
+	questions       bool
 	kernel          nativePiRun
 	ordinary        *ordinaryPiControl
 	egress          *nativeModelEgress
@@ -76,6 +77,9 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 	}
 	account := binding.piAccount
 	verifier := req.NativeScope == nil && strings.HasSuffix(req.MCPURL, domain.VerifierMCPPath)
+	if compact || verifier || req.DarwinVerification != nil {
+		req.OpenQuestion = nil
+	}
 	if verifier && account.profile != (piProfile{}) {
 		account.profile.auth = piProfileRevision(account.source).auth
 	}
@@ -149,7 +153,7 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 			p.runMu.Unlock()
 			return r, domain.Conflict
 		}
-		warm = !run.retired && reusable && time.Now().Before(run.expires) && run.scope == scope && run.native == req.NativeSessionID
+		warm = !run.retired && reusable && time.Now().Before(run.expires) && run.scope == scope && run.questions == (req.OpenQuestion != nil) && run.native == req.NativeSessionID
 		if warm {
 			run.idle.Stop()
 			run.idle = nil
@@ -162,7 +166,7 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 		}
 	}
 	if run == nil {
-		run = &piRun{scope: scope}
+		run = &piRun{scope: scope, questions: req.OpenQuestion != nil}
 		p.piRuns[id] = run
 	}
 	run.claim = claim
@@ -320,7 +324,7 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 			r.State = domain.RunUnknown
 			return r, rebindErr
 		}
-		run = &piRun{scope: scope, claim: claim}
+		run = &piRun{scope: scope, claim: claim, questions: req.OpenQuestion != nil}
 		p.piRuns[id] = run
 		p.runMu.Unlock()
 		r.Process = domain.ProcessIdentity{}
@@ -343,7 +347,7 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 		run.egress.piLocal.Store(gateway)
 	}
 	cache := run.armPromptCache(req.PromptCacheKey)
-	err = runPi(run.wire, req, state, &r, event, compact)
+	err = runPi(run.wire, req, state, &r, event, compact, run.kernel)
 	if r.Provider != nil {
 		r.Provider.PiConfigRevision = account.revision()
 	}

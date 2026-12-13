@@ -4,7 +4,6 @@ import (
 	"errors"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"agentworkspace/internal/domain"
@@ -215,7 +214,6 @@ func (r repository) runSubmission(t domain.Turn, attempt domain.ID) (*domain.Run
 	}
 	for _, receipt := range receipts {
 		if receipt.SubmissionID == submission.SubmissionID {
-			submission.Verifications = receipt.Verifications
 			if receipt.AnswerReview != nil {
 				submission.Review = receipt.AnswerReview.Outcome
 			}
@@ -233,48 +231,6 @@ func (r repository) RunPublishedMessage(turn domain.Turn, message domain.ID) (bo
 		turn.ID, turn.ProjectID, turn.ChannelID, turn.MemberID, message)
 }
 
-func (r repository) ArtifactReadCompleted(id domain.ExecutionIdentity, ref domain.ArtifactRef, hash string, size int64) (bool, error) {
-	return readOne(r, func(row scanner) (complete bool, err error) {
-		err = row.Scan(&complete)
-		return
-	}, `WITH reads AS (
-		SELECT a.event_type,a.payload_json
-		FROM audit_events a INDEXED BY idx_audit_events_entity
-		WHERE `+runAuditScope+` AND a.event_type IN ('artifact_read','artifact_read_chunk')
-		AND a.payload_json->>'artifact_id'=? AND a.payload_json->>'version_id'=?
-	), ranges AS (
-		SELECT CASE WHEN json_type(payload_json,'$.start')='integer' THEN payload_json->>'start' END AS chunk_start,
-			CASE WHEN json_type(payload_json,'$.end')='integer' THEN payload_json->>'end' END AS chunk_end
-		FROM reads
-		WHERE event_type='artifact_read_chunk' AND payload_json->>'blob_hash'=?
-		AND NOT EXISTS (SELECT 1 FROM reads WHERE event_type='artifact_read')
-	), coverage AS (
-		SELECT chunk_start,chunk_end,COALESCE(MAX(chunk_end) OVER (
-			ORDER BY chunk_start,chunk_end ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
-		),0) AS prior_end
-		FROM ranges
-	)
-		SELECT COALESCE(MAX(chunk_end)=? AND COUNT(*) FILTER (
-			WHERE typeof(chunk_start)<>'integer' OR typeof(chunk_end)<>'integer'
-			OR chunk_start<0 OR chunk_end<chunk_start OR chunk_start>prior_end
-		)=0,0)
-		FROM coverage`, id.TurnID, id.ProjectID, id.ChannelID, id.MemberID, ref.ArtifactID, ref.VersionID, hash, size)
-}
-
-func (r repository) SubmissionArtifactReadSequence(t domain.Turn, submission domain.ID) (int64, error) {
-	return readOne(r, func(row scanner) (seq int64, err error) {
-		err = row.Scan(&seq)
-		return
-	}, `WITH reads AS (
-		SELECT a.payload_json->>'artifact_id' AS artifact_id,a.payload_json->>'version_id' AS version_id,MIN(a.seq) AS first_seq
-		FROM audit_events a INDEXED BY idx_audit_events_entity
-		WHERE `+runAuditScope+` AND a.event_type='artifact_read' GROUP BY 1,2
-	)
-		SELECT COALESCE(CASE WHEN COUNT(*)=COUNT(r.first_seq) THEN MAX(r.first_seq) END,0)
-		FROM submission_artifacts s LEFT JOIN reads r ON r.artifact_id=s.artifact_id AND r.version_id=s.version_id
-		WHERE s.submission_id=?`, t.ID, t.ProjectID, t.ChannelID, t.MemberID, submission)
-}
-
 func (r repository) AgentRunActivity(id domain.ID, q domain.PageQuery) (domain.RunActivity, error) {
 	t, err := r.Turn(id)
 	if err != nil {
@@ -284,10 +240,6 @@ func (r repository) AgentRunActivity(id domain.ID, q domain.PageQuery) (domain.R
 }
 
 func (r repository) runActivity(t domain.Turn, q domain.PageQuery) (domain.RunActivity, error) {
-	verification, verdictSequence, err := r.runVerification(t)
-	if err != nil {
-		return domain.RunActivity{}, err
-	}
 	type auditEntry struct {
 		seq  int64
 		kind string
@@ -299,7 +251,7 @@ func (r repository) runActivity(t domain.Turn, q domain.PageQuery) (domain.RunAc
 	}, q, func(entry auditEntry) []string { return []string{strconv.FormatInt(entry.seq, 10)} },
 		`SELECT a.seq,a.event_type FROM audit_events a INDEXED BY idx_audit_events_entity WHERE `+runAuditScope+
 			` AND a.event_type IN ('run_message','artifact_read','workspace_read')`, "a.seq", args...)
-	out := domain.RunActivity{NextCursor: page.NextCursor, Verification: verification}
+	out := domain.RunActivity{NextCursor: page.NextCursor}
 	if err != nil || len(page.Items) == 0 {
 		return out, err
 	}
@@ -315,27 +267,10 @@ func (r repository) runActivity(t domain.Turn, q domain.PageQuery) (domain.RunAc
 		}
 	}
 	if slices.ContainsFunc(page.Items, func(entry auditEntry) bool { return entry.kind == "artifact_read" }) {
-		var proofSequence int64
-		var proofArtifacts map[domain.ArtifactRef]bool
-		if verification != nil && verification.Outcome == domain.VerificationPassed && verification.ArtifactReadSequence > 0 {
-			proofSequence = verification.ArtifactReadSequence
-			proofArtifacts = make(map[domain.ArtifactRef]bool, len(verification.Artifacts))
-			for _, ref := range verification.Artifacts {
-				proofArtifacts[ref] = true
-			}
-		}
 		out.ArtifactReads, err = readList(r, func(row scanner) (read domain.ArtifactRead, err error) {
-			var seq int64
-			err = row.Scan(jsonInto(&read.ArtifactRef), &read.ID, when(&read.CreatedAt), &seq)
-			read.SupportsVerdict = seq <= proofSequence && proofArtifacts[read.ArtifactRef]
-			if verdictSequence > 0 {
-				read.VerdictPosition = domain.BeforeVerdict
-				if seq > verdictSequence {
-					read.VerdictPosition = domain.AfterVerdict
-				}
-			}
+			err = row.Scan(jsonInto(&read.ArtifactRef), &read.ID, when(&read.CreatedAt))
 			return
-		}, `SELECT a.payload_json,a.id,a.created_at,a.seq FROM audit_events a INDEXED BY idx_audit_events_entity
+		}, `SELECT a.payload_json,a.id,a.created_at FROM audit_events a INDEXED BY idx_audit_events_entity
 			WHERE `+runAuditScope+` AND a.event_type='artifact_read' AND a.seq BETWEEN ? AND ? ORDER BY a.seq DESC`, window...)
 		if err != nil {
 			return out, err
@@ -349,34 +284,6 @@ func (r repository) runActivity(t domain.Turn, q domain.PageQuery) (domain.RunAc
 			WHERE `+runAuditScope+` AND a.event_type='workspace_read' AND a.seq BETWEEN ? AND ? ORDER BY a.seq DESC`, window...)
 	}
 	return out, err
-}
-
-func (r repository) runVerification(t domain.Turn) (*domain.Verification, int64, error) {
-	wake, err := r.Wakeup(t.WakeupID)
-	if err != nil {
-		return nil, 0, err
-	}
-	request, verifying := strings.CutPrefix(wake.Reason, domain.VerifierWakeupPrefix)
-	if !verifying {
-		return nil, 0, nil
-	}
-	var seq int64
-	verdict, err := readOne(r, func(row scanner) (out domain.Verification, err error) {
-		err = scanVerificationColumns(row, &out, &seq)
-		return
-	}, verificationColumns+`,COALESCE((SELECT a.seq FROM audit_events a
-		WHERE a.id=v.id AND `+runAuditScope+` AND a.event_type=?),0)`+verificationTables+verificationScope+
-		` AND v.task_id=? AND v.verifier_id=? AND v.outcome<>'pending'
-		AND v.evidence_json->>'request_id'=? AND v.evidence_json->>'turn_id'=?`,
-		t.ID, t.ProjectID, t.ChannelID, t.MemberID, domain.VerificationRecordedEvent,
-		t.ProjectID, t.ChannelID, wake.TaskID, t.MemberID, request, t.ID)
-	if errors.Is(err, domain.NotFound) {
-		return nil, 0, nil
-	}
-	if err != nil {
-		return nil, 0, err
-	}
-	return &verdict, seq, nil
 }
 
 func (r repository) AgentRuns(s domain.Scope, member domain.ID, q domain.PageQuery) (domain.Page[domain.AgentRun], error) {

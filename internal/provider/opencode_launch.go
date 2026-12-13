@@ -32,7 +32,7 @@ type openCodeLaunch struct {
 	delivered atomic.Bool
 }
 
-func prepareOpenCodeLaunch(ctx context.Context, d registeredAdapter) (*openCodeLaunch, error) {
+func prepareOpenCodeLaunch(ctx context.Context, d registeredAdapter, questions bool) (*openCodeLaunch, error) {
 	p := d.production
 	if err := os.MkdirAll(p.root, 0700); err != nil {
 		return nil, err
@@ -62,7 +62,7 @@ func prepareOpenCodeLaunch(ctx context.Context, d registeredAdapter) (*openCodeL
 		}
 	}
 	config := filepath.Join(profile, "opencode.json")
-	if err := os.WriteFile(config, openCodeModelConfig(p.openCode.id, openCodeRelayPort), 0400); err != nil {
+	if err := os.WriteFile(config, openCodeModelConfig(p.openCode.id, openCodeRelayPort, questions), 0400); err != nil {
 		return nil, err
 	}
 	binary := filepath.Join(dir, "opencode")

@@ -314,8 +314,6 @@ func TestRepositoryPersistsTaskExecutionAndArtifactReceipts(t *testing.T) {
 		requireOK(t, tx.InsertArtifactGrant(domain.ArtifactReadGrant{ID: "artifact-grant", ProjectID: s.ProjectID, ChannelID: s.ChannelID,
 			ArtifactReadGrantInput: domain.ArtifactReadGrantInput{RecipientMemberID: "worker", ArtifactID: ref.ArtifactID, VersionID: ref.VersionID}, CreatedAt: at}))
 		requireOK(t, tx.InsertSubmission(s, submission))
-		requireOK(t, tx.InsertVerification(s, domain.Verification{ID: "verification", TaskID: task.ID, VerifierID: "worker", CreatedAt: at,
-			VerificationInput: domain.VerificationInput{SubmissionID: submission.ID, Kind: "manual", Outcome: domain.VerificationPassed, Evidence: "已验证"}}))
 		requireOK(t, tx.InsertReview(s, domain.Review{ID: "review", TaskID: task.ID, TaskRevision: 1, ReviewedBy: domain.LocalUser, CreatedAt: at,
 			ReviewInput: domain.ReviewInput{SubmissionID: submission.ID, Outcome: domain.ReviewAccepted}}))
 		child := task
@@ -323,10 +321,6 @@ func TestRepositoryPersistsTaskExecutionAndArtifactReceipts(t *testing.T) {
 		requireOK(t, tx.SaveTask(child))
 		requireOK(t, tx.SaveDependency(s, domain.Dependency{TaskID: child.ID, DependencyInput: domain.DependencyInput{DependencyTaskID: task.ID,
 			ReadyWhen: domain.DependencyAccepted, Pin: &domain.DependencyPin{ArtifactRef: ref, SubmissionID: submission.ID, TaskRevision: 1}}, CreatedAt: at}))
-		x := domain.ProjectExperience{ID: "experience", ProjectID: s.ProjectID, ConfirmedAt: at, SelectedAt: at,
-			ExperienceInput: domain.ExperienceInput{ChannelID: s.ChannelID, Problem: "问题", Decision: "决定", Component: "模块",
-				ApplicableVersion: "1", OriginalMessageID: m.ID, ReviewID: "review", SubmissionID: submission.ID, TaskID: task.ID, Artifact: &ref}}
-		requireOK(t, tx.SaveExperience(x))
 		d := domain.Decision{ID: "decision", Scope: s, Kind: domain.GeneralDecision, Relay: "origin_channel", Status: domain.DecisionOpen,
 			SourceMessageID: m.ID, AuthorMemberID: domain.Platform, Version: 1,
 			Question: domain.DecisionQuestion{Text: "继续？"}, CreatedAt: at}
@@ -339,6 +333,10 @@ func TestRepositoryPersistsTaskExecutionAndArtifactReceipts(t *testing.T) {
 		d.Status, d.AnswerID, d.AnswerText, d.AnswerMessageID, d.AnsweredAt = domain.DecisionAnswered, "answer", "继续", n.ID, &at
 		requireOK(t, tx.SaveDecision(d))
 		requireOK(t, tx.InsertWorkReport(report))
+		x := domain.ProjectExperience{ID: "experience", ProjectID: s.ProjectID, ConfirmedAt: at, SelectedAt: at,
+			ExperienceInput: domain.ExperienceInput{ChannelID: s.ChannelID, Problem: "问题", Decision: "决定", Component: "模块",
+				ApplicableVersion: "1", OriginalMessageID: m.ID, TaskID: task.ID, ReportID: report.ID}}
+		requireOK(t, tx.SaveExperience(x))
 		delegationNotice, err := tx.InsertMessage(f.message("delegate-notice"))
 		requireOK(t, err)
 		requireOK(t, tx.InsertDelivery(domain.Delivery{ID: "delegate-delivery", Scope: s, MessageID: delegationNotice.ID,
@@ -360,6 +358,11 @@ func TestRepositoryPersistsTaskExecutionAndArtifactReceipts(t *testing.T) {
 		requireOK(t, err)
 		if !reflect.DeepEqual(result.Artifacts, submission.Artifacts) {
 			t.Fatalf("submission = %+v", result)
+		}
+		experience, err := r.Experience(s.ProjectID, "experience")
+		requireOK(t, err)
+		if experience.TaskID != task.ID || experience.ReportID != report.ID {
+			t.Fatalf("missing task report on experience: %+v", experience)
 		}
 		d, err := r.Decision("decision")
 		requireOK(t, err)

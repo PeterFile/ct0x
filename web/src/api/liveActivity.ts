@@ -113,12 +113,12 @@ const platformActions = new Map(Object.entries({
   delete_workspace_file: "删除工作区文件", rename_workspace_file: "重命名工作区文件", read_artifact: "读取成果",
   list_workspace_directory: "查看工作区目录", search_skills: "搜索技能", load_skill: "加载技能",
   search_project_experiences: "搜索项目经验", record_project_experience: "登记项目经验",
-  create_skill_draft: "创建技能草稿", record_verification: "登记验证结论",
+  create_skill_draft: "创建技能草稿",
 }));
 
 export function publicTool({ index, kind, state, name, summary, source, operation, sequence }: LiveTool): LiveTool {
   if (!source && name) {
-    const legacy = name.replace(/^mcp__aw_(member|verifier)__/, "");
+    const legacy = name.replace(/^mcp__aw_member__/, "");
     if (platformActions.has(legacy) && (legacy !== name || kind === "connector")) operation = legacy;
   }
   const action = operation && platformActions.get(operation);
@@ -225,8 +225,9 @@ function nextParts(previous: LiveRunActivity | undefined, frame: Frame, order: n
   }
   for (const tool of tools.slice(split)) mergeTool(tool);
   if (frame.closed) {
-    parts = parts.filter(part => part.kind === "tool" && (part.tool.state === "failed" ||
-      (frame.state !== "succeeded" && part.tool.state === "succeeded")));
+    parts = parts.filter(part => part.kind === "tool" && (part.tool.state !== "succeeded" || frame.state !== "succeeded"))
+      .map(part => part.kind === "tool" && (part.tool.state === "pending" || part.tool.state === "running")
+        ? { ...part, tool: { ...part.tool, uncertain: true } } : part);
     const reason = frame.reason && !/[\/\\\p{Cc}]/u.test(frame.reason) ? frame.reason : undefined;
     const discardedText = previous?.parts.some(part => part.kind === "text" || (part.kind === "receipt" && part.discardedText)) ?? false;
     const receiptAt = previous ? at : parts.at(-1)?.at ?? at;
