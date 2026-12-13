@@ -22,6 +22,7 @@ type FileChange struct {
 type RunChanges struct {
 	Scope
 	RunID            ID                       `json:"run_id"`
+	RunState         RunState                 `json:"run_state"`
 	AttemptID        ID                       `json:"attempt_id"`
 	TaskID           ID                       `json:"task_id"`
 	MemberID         ID                       `json:"member_id"`
@@ -30,6 +31,7 @@ type RunChanges struct {
 	ReplyMessageID   ID                       `json:"reply_message_id,omitempty"`
 	CreatedAt        time.Time                `json:"created_at"`
 	Source           string                   `json:"source"`
+	Attribution      string                   `json:"attribution,omitempty"`
 	BaseCommit       string                   `json:"base_commit,omitempty"`
 	Revision         string                   `json:"revision,omitempty"`
 	WorktreeState    WorktreeState            `json:"worktree_state,omitempty"`

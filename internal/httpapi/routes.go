@@ -11,6 +11,7 @@ const worktreeDiscardPath = attemptPath + "/worktree/discard"
 
 func restRoutes(s domain.Service) []Route {
 	return []Route{
+		usageRoute(s),
 		read("/api/v1/workspace", "", func(q request) (domain.Workspace, error) {
 			return s.Workspace(q.ctx)
 		}),
@@ -61,6 +62,9 @@ func restRoutes(s domain.Service) []Route {
 		}),
 		read("/api/v1/me/agent-runs/{run}", "", func(q request) (domain.AgentRun, error) {
 			return s.AgentRun(q.ctx, q.id("run"))
+		}),
+		read("/api/v1/me/agent-runs/{run}/trace", "", func(q request) (domain.RunTrace, error) {
+			return s.AgentRunTrace(q.ctx, q.id("run"))
 		}),
 		read("/api/v1/me/agent-runs/{run}/activity", pageFields, func(q request) (domain.RunActivity, error) {
 			return s.AgentRunActivity(q.ctx, q.id("run"), q.page)
@@ -138,6 +142,9 @@ func restRoutes(s domain.Service) []Route {
 		}),
 		read(channelPath+"/sessions", pageFields, func(q request) (domain.Page[domain.Session], error) {
 			return s.Sessions(q.ctx, q.scope, q.page)
+		}),
+		read(channelPath+"/sessions/{session}/context", pageFields, func(q request) (domain.SessionContext, error) {
+			return s.SessionContext(q.ctx, q.scope, q.id("session"), q.page)
 		}),
 		read(channelPath+"/tasks", pageFields, func(q request) (domain.Page[domain.Task], error) {
 			return s.Tasks(q.ctx, q.scope, q.page)

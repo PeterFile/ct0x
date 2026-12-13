@@ -489,6 +489,7 @@ export interface DecisionQuestion {
   recommended?: number;
   action?: "continue_work" | "authorize_work" | "rebind_dependency" | "review_submission" | "handover_task" | "confirm_experience";
   policy_revision?: number;
+  policy_operation?: PolicyOperation;
   requested_task?: TaskInput;
   submission_id?: ID;
   dependency_task_id?: ID;
@@ -523,6 +524,7 @@ export interface Decision extends Scope {
   answer_review?: Omit<ReviewInput, "submission_id">;
   answer_message_id?: ID;
   created_at: Timestamp;
+  expires_at?: Timestamp;
   answered_at?: Timestamp;
   withdrawn_at?: Timestamp;
 }
@@ -564,8 +566,36 @@ export interface Session extends Scope {
   compaction_requested_at?: Timestamp;
   compaction_completed_at?: Timestamp;
   compaction_error?: string;
+  archived_at?: Timestamp;
   created_at: Timestamp;
   updated_at: Timestamp;
+}
+
+export interface SessionWindow {
+  model: string;
+  basis: "sampled" | "estimated";
+  window_tokens: number;
+  latest_tokens?: number;
+  peak_tokens?: number;
+  observed_at: Timestamp;
+}
+
+export interface CompactionRecord {
+  request_id: ID;
+  trigger?: "manual" | "automatic";
+  mode?: "native" | "structured";
+  state: CompactionState;
+  requested_at: Timestamp;
+  native_failed_at?: Timestamp;
+  finished_at?: Timestamp;
+  unknown?: boolean;
+  before?: SessionWindow;
+  first_after?: SessionWindow;
+}
+
+export interface SessionContext extends Page<CompactionRecord> {
+  session_id: ID;
+  window?: SessionWindow;
 }
 
 export interface Worktree {
@@ -694,6 +724,12 @@ export interface ExecutionReceipt {
   reason?: string;
   usage?: Usage;
   first_call_usage?: Usage;
+  accounting?: {
+    usage?: Usage;
+    cache_write_tokens?: number;
+    complete: boolean;
+    cost?: { amount: string; currency: string; basis: "provider_reported" | "cli_estimate" | "rate_estimate" | "subscription_equivalent" };
+  };
   accepted_at?: Timestamp;
   finished_at?: Timestamp;
   provider?: ProviderRunEvidence;
@@ -1092,6 +1128,7 @@ export type REST = {
   & Record<`POST ${ChannelPath}/artifact-read-grants`, Command<ArtifactReadGrantInput, ArtifactReadGrant>>
   & Record<`DELETE ${ChannelPath}/artifact-read-grants/{grant}`, Command<null, ArtifactReadGrant>>
   & Record<`GET ${ChannelPath}/sessions`, Paged<Session>>
+  & Record<`GET ${ChannelPath}/sessions/{session}/context`, Query<PageQuery, SessionContext>>
   & Record<`POST ${ChannelPath}/sessions/{session}/compact`, Command<null, Session>>
   & Record<`GET ${ChannelPath}/tasks`, Paged<Task>>
   & Record<`POST ${ChannelPath}/tasks`, Command<TaskInput, Task>>

@@ -1,6 +1,7 @@
 import { lazy, Suspense, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
+import { DecisionCard } from "../inbox/Inbox";
 import type {
   Attempt, AttemptInput, Dependency, DependencyInput, Review, ReviewInput, Scope, Submission, SubmissionInput,
   Task, TaskDetails, TaskInput, TaskStatus, TaskWorkInput, WorkInput,
@@ -255,6 +256,9 @@ function TaskDetailsView(props: TaskProps) {
       </div>
     </div>
     {task.description && <p className="ops-prose">{task.description}</p>}
+    {!done && context.taskAuthorizations?.filter(item => item.task_id === task.id && item.task_revision === task.revision)
+      .map(item => <DecisionCard key={`${item.id}:${item.version}`} decision={item} members={context.members}
+        request={context.request} onAnswer={() => context.onDecisionChange?.()} />)}
     <Facts rows={[
       ["补充要求", task.acceptance],
       ["负责成员", task.assignee_member_id && <MemberName id={task.assignee_member_id} distinguish>

@@ -37,18 +37,67 @@ async page => {
   const task = await response.json();
   if (task.title !== title || task.acceptance || task.active_attempt_id) throw new Error("任务自动补写了要求或开始执行");
   await page.getByRole("region", { name: "任务详情" }).getByRole("heading", { name: title, exact: true }).waitFor();
-  await button("本频道待决").click();
+  await button("关闭详情").click();
+  const timeline = page.getByRole("region", { name: "消息时间线" });
+  const permission = timeline.getByRole("group", { name: "权限申请" });
+  const inbox = page.getByRole("dialog", { name: "收件箱" });
   const input = page.getByRole("textbox", { name: "消息", exact: true });
+  await input.fill("请只读调查项目中的样本");
+  await input.press("Enter");
+  await permission.getByText("当前项目 · 只读调查", { exact: true }).waitFor();
+  const pending = await page.evaluate(async () => {
+    const result = await (await fetch("/api/v1/me/pending-decisions")).json();
+    return result.items.find(item => item.kind === "authorization");
+  });
+  if (!pending) throw new Error("未找到待确认的只读权限");
+  await permission.getByTitle(pending.project_id).filter({ hasText: "工作区试验 · " + pending.project_id.slice(0, 8) }).waitFor();
+  const answerPath = `/api/v1/me/decisions/${pending.id}/answer`;
+  for (const [body, expected] of [
+    [{ version: pending.version, text: "同意" }, 400],
+    [{ version: pending.version + 1, option_index: 0 }, 412],
+  ]) {
+    const invalid = await page.request.post(new URL(answerPath, page.url()).href, {
+      headers: { "Idempotency-Key": "reject-invalid-" + expected, "Origin": new URL(page.url()).origin },
+      data: body,
+    });
+    if (invalid.status() !== expected) throw new Error("权限请求校验失败 " + invalid.status());
+  }
+  const dismiss = page.waitForResponse(result => result.request().method() === "POST" && result.url().endsWith(answerPath));
+  await permission.getByRole("button", { name: "拒绝并继续讨论" }).click();
+  const declined = await (await dismiss).json();
+  if (!declined.answer_id || declined.question.options[declined.answer_option_index].effect !== "dismiss") {
+    throw new Error("未保存拒绝答复");
+  }
+  await permission.waitFor({ state: "detached" });
+  await button("收件箱").click();
+  await inbox.getByRole("button", { name: "已答回执" }).click();
+  await inbox.getByText("答复已保存 · 继续讨论", { exact: true }).waitFor();
+  await button("关闭收件箱").click();
   for (const [request, action, summary, name] of [
     ["请只读调查项目中的样本", "只读调查", "已核对项目样本", "read"],
     ["请修改项目样本并测试", "修改并测试", "已写入验证文件", "write"],
   ]) {
     await input.fill(request);
     await input.press("Enter");
-    const choice = page.getByRole("radio", { name: new RegExp(action + "当前项目") });
-    await choice.check();
+    await permission.getByText("当前项目 · " + action, { exact: true }).waitFor();
+    await permission.getByText("仅本任务，可随时撤销", { exact: true }).waitFor();
+    await permission.getByText(/项目成员 · 分析/).waitFor();
     await page.screenshot({ path: name + "-decision.png" });
-    await choice.locator("xpath=ancestor::form").getByRole("button", { name: "提交答复" }).click();
+    if (name === "read") {
+      await button("收件箱").click();
+      await inbox.getByRole("button", { name: "待我处理" }).click();
+      await inbox.getByRole("radio", { name: new RegExp(action + "当前项目") }).check();
+      await inbox.getByRole("button", { name: "提交答复" }).click();
+      await permission.waitFor({ state: "detached" });
+      await button("关闭收件箱").click();
+    } else {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await permission.getByText("继续讨论，不授权开工", { exact: true }).waitFor();
+      await page.screenshot({ path: "permission-mobile.png" });
+      await permission.getByRole("button", { name: "允许修改并测试", exact: true }).click();
+      await permission.waitFor({ state: "detached" });
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
     await page.getByRole("region", { name: "消息时间线" }).getByText("已提交供你验收：" + summary, { exact: true }).waitFor();
   }
   if (manual !== 0) throw new Error("手工添加了项目目录");

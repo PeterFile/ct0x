@@ -131,6 +131,10 @@ func (s *Service) AgentRun(ctx context.Context, id domain.ID) (domain.AgentRun, 
 	return run, err
 }
 
+func (s *Service) AgentRunTrace(ctx context.Context, id domain.ID) (domain.RunTrace, error) {
+	return view(ctx, s, func(r domain.Reader) (domain.RunTrace, error) { return r.AgentRunTrace(id) })
+}
+
 func (s *Service) AgentRunActivity(ctx context.Context, id domain.ID, q domain.PageQuery) (domain.RunActivity, error) {
 	return view(ctx, s, func(r domain.Reader) (domain.RunActivity, error) { return r.AgentRunActivity(id, q) })
 }
