@@ -367,13 +367,25 @@ type MessageRouteReceipt struct {
 	QueueState         string             `json:"queue_state,omitempty"`
 }
 
+type ReplyTool struct {
+	Index     int            `json:"index"`
+	Kind      LiveToolKind   `json:"kind"`
+	State     LiveToolState  `json:"state"`
+	Source    LiveToolSource `json:"source,omitempty"`
+	Operation ToolName       `json:"operation,omitempty"`
+	Name      string         `json:"name,omitempty"`
+}
+
 type ReplySteps struct {
-	State     RunState `json:"state"`
-	TurnID    ID       `json:"turn_id"`
-	Count     int      `json:"count"`
-	Failed    int      `json:"failed,omitempty"`
-	Uncertain int      `json:"uncertain,omitempty"`
-	Cropped   bool     `json:"cropped,omitempty"`
+	TaskID            ID          `json:"task_id,omitempty"`
+	QuestionMessageID ID          `json:"question_message_id,omitempty"`
+	Tools             []ReplyTool `json:"tools,omitempty"`
+	State             RunState    `json:"state"`
+	TurnID            ID          `json:"turn_id"`
+	Count             int         `json:"count"`
+	Failed            int         `json:"failed,omitempty"`
+	Uncertain         int         `json:"uncertain,omitempty"`
+	Cropped           bool        `json:"cropped,omitempty"`
 }
 
 type Message struct {

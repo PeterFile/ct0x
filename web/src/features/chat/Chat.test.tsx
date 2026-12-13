@@ -619,9 +619,9 @@ it("正式消息先到但原轮核对失败时，重合片段可展开，正文�
 });
 
 it("同轮的一个问题仍待答时保留步骤，过期、其他成员和历史问题不算", async () => {
-  const steps = { turn_id: "checking", state: "succeeded" as const, count: 1,
+  const steps = { turn_id: "checking", task_id: "task", state: "succeeded" as const, count: 1,
     tools: [{ index: 1, kind: "read" as const, name: "读取列名", state: "succeeded" as const }] };
-  const completed = { ...message, task_id: "task", reply_steps: steps };
+  const completed = { ...message, reply_steps: steps };
   const question = { ...scope, id: "q1", version: 1, source_message_id: "source", author_turn_id: steps.turn_id,
     author_member_id: member.id, owner_member_id: member.id, kind: "decision" as const, task_id: "task", relay: "task_owner" as const,
     status: "open" as const, question: { text: "要导出哪一列？" } };
@@ -648,7 +648,66 @@ it("同轮的一个问题仍待答时保留步骤，过期、其他成员和历�
   view.rerender(show());
   await waitFor(() => expect(screen.queryByText("读取列名")).toBeNull());
   expect(screen.getByText("已完成 1 个步骤")).toBeVisible();
+  vi.useFakeTimers();
+  try {
+    view.rerender(show({ ...question, expires_at: new Date(Date.now() + 60000).toISOString() }));
+    expect(screen.getByText(/等待回答/)).toBeVisible();
+    act(() => { vi.advanceTimersByTime(60001); });
+    expect(screen.queryByText(/等待回答/)).toBeNull();
+    expect(screen.getByText("已完成 1 个步骤")).toBeVisible();
+  } finally {
+    vi.useRealTimers();
+  }
   expect(read).toHaveBeenCalledTimes(1);
+});
+
+it("运行结束后才到的待答目录能找到只有问题的步骤，不发起第二次核对", async () => {
+  const frame = { ...scope, turn_id: "finished", member_id: member.id, sequence: 1, replace: true, state: "running",
+    tools: [{ index: 1, kind: "read", state: "running", name: "核对列名" }] };
+  const live = applyLiveActivity(new Map(), JSON.stringify(frame), "p1", "c1");
+  const tools = [{ ...frame.tools[0], state: "succeeded" }];
+  const closed = applyLiveActivity(live, JSON.stringify({ ...frame, sequence: 2, tools, state: "succeeded", closed: true }), "p1", "c1");
+  const read = vi.fn(async (url: string) => url.endsWith("/agent-runs/finished")
+    ? Response.json({ ...scope, id: "finished", state: "succeeded", member_id: member.id, receipt: { tools } })
+    : page(message));
+  vi.stubGlobal("fetch", read);
+  const base = chat([member]).props;
+  const view = render(<Chat {...base} activity={live} activityFresh />);
+  const row = within((await screen.findByText(message.content)).closest("article")!);
+  view.rerender(<Chat {...base} activity={closed} activityFresh />);
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  const decision: Decision = { ...scope, id: "pending", version: 1, source_message_id: message.id, author_turn_id: frame.turn_id,
+    author_member_id: member.id, owner_member_id: member.id, kind: "decision", relay: "origin_channel", status: "open",
+    question: { text: message.content } };
+  view.rerender(<Chat {...base} activity={closed} activityFresh decisionsByMessage={new Map([[message.id, decision]])} />);
+  expect(await row.findByText(/等待回答/)).toBeVisible();
+  expect(row.getByText("核对列名")).toBeVisible();
+  view.rerender(<Chat {...base} activity={closed} activityFresh decisionsByMessage={new Map()} />);
+  expect(await row.findByText("已完成 1 个步骤")).toBeVisible();
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("长轮次只展示最近的步骤预览，按需打开完整追踪", async () => {
+  const tools = Array.from({ length: 13 }, (_, i) => ({
+    index: i + 1, name: "工具 " + (i + 1), kind: "read" as const, state: "succeeded" as const,
+  }));
+  const published = { ...message, reply_steps: { turn_id: "long", state: "succeeded" as const, count: 13, tools: tools.slice(-12) } };
+  const question: Decision = { ...scope, id: "pending", version: 1, source_message_id: "question", author_turn_id: "long",
+    author_member_id: member.id, owner_member_id: member.id, kind: "decision", relay: "origin_channel", status: "open",
+    question: { text: "是否继续？" } };
+  const read = vi.fn(async (url: string) => url.endsWith("/agent-runs/long")
+    ? Response.json({ ...scope, id: "long", state: "succeeded", member_id: member.id, reply_message_id: message.id, receipt: { tools } })
+    : page(published));
+  vi.stubGlobal("fetch", read);
+  render(<Chat {...chat([member]).props} decisionsByMessage={new Map([["question", question]])} />);
+  expect(await screen.findByText(/显示最近 12 项/)).toBeVisible();
+  expect(screen.getByText("工具 13")).toBeVisible();
+  expect(screen.queryByText("工具 1")).toBeNull();
+  expect(read).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "查看追踪" }));
+  const trace = await screen.findByRole("dialog", { name: "追踪" }, { timeout: 5000 });
+  expect(within(trace).getByText("工具 1", { exact: true })).toBeVisible();
+  expect(read.mock.calls.filter(([url]) => url.endsWith("/agent-runs/long"))).toHaveLength(1);
 });
 
 it("只有真实步骤才显示摘要，全部成功后收起，展开时只展示本轮的公开内容", async () => {

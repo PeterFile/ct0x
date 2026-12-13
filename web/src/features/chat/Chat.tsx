@@ -119,7 +119,7 @@ export function Chat({
   const quoteContent = draft.quote?.content;
   const replyPreview = useMemo(() => quoteContent && plainMessageExcerpt(quoteContent).slice(0, 160), [quoteContent]);
   const { add } = feed;
-  const replies = useReplies(path, activity, feed.items, add, activityFresh);
+  const replies = useReplies(path, activity, feed.items, add, activityFresh, readOnly ? undefined : decisionsByMessage);
   const rows = useMemo(() => groupMessages(replies.items, timeline.unread), [replies.items, timeline.unread]);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -368,7 +368,8 @@ export function Chat({
                   </header>}
                   <MessageContent content={message.content} path={path} onPreview={setPreview} recipients={message.recipient_member_ids} names={names} />
                   {message.source_kind === "member" && steps && steps.count > 0 &&
-                    <ReplyProgress key={steps.turn_id} steps={steps} message={message} memberLabel={label(message)} />}
+                    <ReplyProgress key={steps.turn_id} steps={steps} message={message} memberLabel={label(message)}
+                      waitingUntil={replies.waitingUntil(message, steps)} />}
                   {receipt && receipt.task_id === message.task_id && <Receipt receipt={receipt} message={message} visible={receipts.visible} />}
                   {receipts.failedAt === message.id && <div className="submission-receipt" role="alert">
                     <span>未能读取回执，验收结果未知。</span>
