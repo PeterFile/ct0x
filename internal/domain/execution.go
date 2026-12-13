@@ -283,6 +283,7 @@ type Usage struct {
 }
 
 type ExecutionReceipt struct {
+	UsageCalls                  []UsageCall                  `json:"usage_calls,omitempty"`
 	Tools                       []LiveToolActivity           `json:"tools,omitempty"`
 	ToolsCropped                bool                         `json:"tools_cropped,omitempty"`
 	State                       RunState                     `json:"state"`

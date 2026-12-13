@@ -11,6 +11,7 @@ const worktreeDiscardPath = attemptPath + "/worktree/discard"
 
 func restRoutes(s domain.Service) []Route {
 	return []Route{
+		usageRoute(s),
 		read("/api/v1/workspace", "", func(q request) (domain.Workspace, error) {
 			return s.Workspace(q.ctx)
 		}),

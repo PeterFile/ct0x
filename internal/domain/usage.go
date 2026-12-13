@@ -1,0 +1,97 @@
+package domain
+
+import "time"
+
+type UsageCostBasis string
+
+const (
+	UsageActual       UsageCostBasis = "actual"
+	UsageEstimated    UsageCostBasis = "estimated"
+	UsageSubscription UsageCostBasis = "subscription"
+	UsageUnknown      UsageCostBasis = "unknown"
+)
+
+type UsageTokens struct {
+	Input      int64 `json:"input"`
+	Output     int64 `json:"output"`
+	CacheRead  int64 `json:"cache_read"`
+	CacheWrite int64 `json:"cache_write"`
+}
+
+type UsageCall struct {
+	Time  time.Time `json:"time"`
+	Model string    `json:"model"`
+	UsageTokens
+	CostBasis UsageCostBasis `json:"cost_basis"`
+	CostUSD   *float64       `json:"cost_usd,omitempty"`
+}
+
+type UsageQuery struct {
+	PageQuery
+	Scope
+	TaskID, MemberID, SessionID, RunID ID
+	Model                              string
+	From, To                           time.Time
+}
+
+type UsageSource struct {
+	Scope
+	ProjectName    string `json:"project_name"`
+	ChannelName    string `json:"channel_name"`
+	TaskID         ID     `json:"task_id,omitempty"`
+	TaskTitle      string `json:"task_title,omitempty"`
+	MemberID       ID     `json:"member_id"`
+	MemberName     string `json:"member_name"`
+	SessionID      ID     `json:"session_id"`
+	RunID          ID     `json:"run_id,omitempty"`
+	MessageID      ID     `json:"message_id,omitempty"`
+	ReplyMessageID ID     `json:"reply_message_id,omitempty"`
+	ProviderID     string `json:"provider_id"`
+}
+
+type UsageReceipt struct {
+	UsageSource
+	ID         ID
+	Time       time.Time
+	Model      string
+	Calls      []UsageCall
+	Usage      *Usage
+	Accounting *InferenceAccounting
+}
+
+type UsageRow struct {
+	UsageSource
+	UsageCall
+	ID                string `json:"id"`
+	Kind              string `json:"kind"`
+	CacheWriteUnknown bool   `json:"cache_write_unknown,omitempty"`
+}
+
+type UsageTotals struct {
+	UsageTokens
+	Calls              int     `json:"calls"`
+	Aggregates         int     `json:"aggregates"`
+	UnknownCosts       int     `json:"unknown_costs"`
+	UnknownCacheWrites int     `json:"unknown_cache_writes"`
+	ActualUSD          float64 `json:"actual_usd"`
+	EstimatedUSD       float64 `json:"estimated_usd"`
+	SubscriptionUSD    float64 `json:"subscription_usd"`
+}
+
+type UsageDay struct {
+	Date string `json:"date"`
+	UsageTotals
+}
+
+type UsageShare struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	UsageTotals
+}
+
+type UsageReport struct {
+	Page[UsageRow]
+	Totals   UsageTotals             `json:"totals"`
+	Days     []UsageDay              `json:"days"`
+	Rankings map[string][]UsageShare `json:"rankings"`
+}

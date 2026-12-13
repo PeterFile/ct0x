@@ -248,6 +248,7 @@ type Reader interface {
 	ActiveTerminals() ([]TerminalRun, error)
 	CountActiveTerminals() (int, error)
 	AgentRuns(Scope, ID, PageQuery) (Page[AgentRun], error)
+	UsageReceipts(UsageQuery, func(UsageReceipt)) error
 	AgentRun(ID) (AgentRun, error)
 	AgentRunActivity(ID, PageQuery) (RunActivity, error)
 	RunPublishedMessage(Turn, ID) (bool, error)
