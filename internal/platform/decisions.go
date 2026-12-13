@@ -29,22 +29,28 @@ func saveProposedDecision(tx domain.Transaction, events *[]domain.Event, d domai
 		current.Version++
 		d = current
 	case errors.Is(err, domain.NotFound):
-		var taskID domain.ID
-		if d.Kind == domain.GeneralDecision {
-			taskID = d.TaskID
-		}
-		source, err := recordTaskMessage(tx, events, d.Scope, taskID, d.AuthorMemberID, domain.SourceMember, questionMessage(d.Question))
-		if err != nil {
-			return d, err
-		}
-		d.SourceMessageID = source.ID
-		if taskID != "" {
-			if err := linkTaskMessage(tx, d.Scope, taskID, source.ID, d.AuthorMemberID, "decision_question"); err != nil {
-				return d, err
-			}
-		}
+		return saveNewDecision(tx, events, d)
 	default:
 		return d, err
+	}
+	emit(events, domain.EventDecision, d.Scope, d.ID)
+	return d, tx.SaveDecision(d)
+}
+
+func saveNewDecision(tx domain.Transaction, events *[]domain.Event, d domain.Decision) (domain.Decision, error) {
+	var taskID domain.ID
+	if d.Kind == domain.GeneralDecision {
+		taskID = d.TaskID
+	}
+	source, err := recordTaskMessage(tx, events, d.Scope, taskID, d.AuthorMemberID, domain.SourceMember, questionMessage(d.Question))
+	if err != nil {
+		return d, err
+	}
+	d.SourceMessageID = source.ID
+	if taskID != "" {
+		if err := linkTaskMessage(tx, d.Scope, taskID, source.ID, d.AuthorMemberID, "decision_question"); err != nil {
+			return d, err
+		}
 	}
 	emit(events, domain.EventDecision, d.Scope, d.ID)
 	return d, tx.SaveDecision(d)
@@ -222,6 +228,10 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 			worker = in.MemberID
 		}
 		switch d.Question.Action {
+		case domain.NativeReply:
+			if err := s.checkNativeReply(tx, d, in); err != nil {
+				return d, err
+			}
 		case domain.AuthorizeWork:
 			op := d.Question.PolicyOperation
 			if d.Question.RequestedTask != nil && d.Question.RequestedTask.WorkspaceWrite {

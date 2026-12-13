@@ -339,6 +339,7 @@ func (trust TrustLevel) Sandboxed() bool {
 }
 
 type RunRequest struct {
+	OpenQuestion       OpenQuestion
 	ProviderID         string
 	Model              string
 	ThinkingLevel      string
