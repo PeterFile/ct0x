@@ -42,6 +42,7 @@ func (s *Service) MemberDirectory(ctx context.Context, scope domain.Scope, q dom
 }
 
 func (s *Service) History(ctx context.Context, scope domain.Scope, q domain.HistoryQuery) (domain.Page[domain.Message], error) {
+	q.IncludeReplySteps = true
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Message], error) { return r.History(scope, q) })
 }
 
