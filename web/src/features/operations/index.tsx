@@ -5,7 +5,8 @@ import { type PanelContext, useWrite } from "./shared";
 import { PolicySettings } from "./policy";
 import { Tasks } from "./tasks";
 import { Artifacts, Experiences, Skills } from "./library";
-import { Providers, Reconcile, Runs, Sessions } from "./runtime";
+import { Providers, Reconcile, Runs } from "./runtime";
+import { Sessions } from "./Sessions";
 import "./operations.css";
 
 const WorkspaceUsage = lazy(() => import("../usage/WorkspaceUsage"));

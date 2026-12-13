@@ -27,6 +27,7 @@ type run struct {
 	grants           []domain.WorkspaceGrant
 	worktreeEligible bool
 	preexisting      map[string]bool
+	nativeBefore     *workspacefs.NativeSamples
 }
 
 func (s *Service) Start(ctx context.Context) error {
@@ -44,6 +45,9 @@ func (s *Service) Start(ctx context.Context) error {
 	var recovery []domain.Turn
 	var unlaunchedDarwin []domain.DarwinVerificationRecord
 	if err := s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
+		if err := tx.WithdrawNativeQuestions(now()); err != nil {
+			return err
+		}
 		active, err := tx.ActiveTurns()
 		if err != nil {
 			return err
@@ -742,7 +746,10 @@ func (s *Service) execute(ctx context.Context, job run) {
 		plan.request.CWD = scope.WorkingDir
 		err = s.validateNativeScopeRoots(scope, privateRoot)
 		if err == nil {
-			plan.nativeBaseline, err = s.captureNativeBaseline(ctx, job.turn, scope)
+			if job.attempt.Worktree == nil && len(nativeInventoryRoots(scope)) > 0 {
+				job.nativeBefore = &workspacefs.NativeSamples{}
+			}
+			plan.nativeBaseline, err = s.captureNativeBaseline(ctx, job.turn, scope, job.nativeBefore)
 		}
 	}
 	if err == nil && plan.pinnedVerifier != nil && plan.pinnedVerifier.darwin {
@@ -761,6 +768,11 @@ func (s *Service) execute(ctx context.Context, job run) {
 		}
 	}
 	if err == nil {
+		if !usesTaskLocalContext(job.wakeup.Reason) && memberAllowsTool(job.member, domain.ToolProposeTaskDecision) {
+			plan.request.OpenQuestion = func(ctx context.Context, question domain.NativeQuestion) (domain.NativePrompt, error) {
+				return s.openNativeQuestion(ctx, job, question)
+			}
+		}
 		receipt, err = job.node.Transport.Run(ctx, plan.request, func(e domain.ProviderEvent) error {
 			if e.Activity != nil && e.Process == nil && e.AcceptedAt == nil && e.NativeWorker == nil &&
 				e.WorktreeVolumeLease == nil && e.VerificationCommand == nil && e.DarwinVerification == nil {
@@ -1209,6 +1221,10 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			slog.Error("非工作树固定代码快照保存失败", "attempt_id", job.attempt.ID, "error", err)
 		}
 	}
+	var nativeGrants []domain.ID
+	if job.nativeBefore != nil && workerDrained && receipt.NativeWorker != nil && receipt.State != domain.RunNotStarted && scheduler.ProvenTerminal(receipt.State) {
+		changes, nativeGrants = s.captureNativeChanges(ctx, job, receipt, plan)
+	}
 	var ordinary ordinaryKernelExit
 	if plan.request.OrdinaryKernel {
 		ordinary, err = s.observeOrdinaryExit(ctx, job)
@@ -1381,6 +1397,12 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			return err
 		}
 		if terminal {
+			if len(nativeGrants) > 0 && len(changes.Files) > 0 && nativeChangesAuthorized(tx, job, *plan.request.NativeScope) {
+				changes.ReplyMessageID, changes.CreatedAt = t.ReplyMessageID, t.UpdatedAt
+				if err := tx.InsertRunChanges(changes, nativeGrants[0], nativeGrants[1:]...); err != nil {
+					return err
+				}
+			}
 			if receipt.State == domain.RunSucceeded {
 				if job.attempt.Worktree != nil && seal.Revision != "" {
 					if err := insertWorktreeSeal(tx, t, job.attempt.ID, seal); err != nil {

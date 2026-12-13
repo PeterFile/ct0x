@@ -15,6 +15,8 @@ const (
 	WakeupSuppressed WakeupState = "suppressed"
 )
 
+const DelegationBatchIDPrefix = "delegation-batch-"
+
 type Wakeup struct {
 	ID ID
 	Scope
@@ -236,6 +238,8 @@ type Reader interface {
 	PendingAuthorizedWorkWakeups(Attempt, ID) ([]Wakeup, error)
 	HasCanceledUnclaimedAttempt(Wakeup) (bool, error)
 	Sessions(Scope, PageQuery) (Page[Session], error)
+	LatestContextWindow(Session) (*ContextWindowObservation, error)
+	SessionCompactions(Scope, ID, PageQuery) (Page[CompactionRecord], error)
 	Session(Scope, ID) (Session, error)
 	MemberSession(Scope, ID, ID) (Session, error)
 	PendingChatWakeups(Scope, ID, int) ([]Wakeup, error)
@@ -251,6 +255,7 @@ type Reader interface {
 	UsageReceipts(UsageQuery, func(UsageReceipt)) error
 	AgentRun(ID) (AgentRun, error)
 	AgentRunActivity(ID, PageQuery) (RunActivity, error)
+	AgentRunTrace(ID) (RunTrace, error)
 	RunPublishedMessage(Turn, ID) (bool, error)
 	ArtifactReadCompleted(ExecutionIdentity, ArtifactRef, string, int64) (bool, error)
 	SubmissionArtifactReadSequence(Turn, ID) (int64, error)
@@ -361,7 +366,7 @@ type Transaction interface {
 	SaveSession(Session) error
 	MarkInterruptedCompactions(time.Time, string) error
 	InsertTurn(Turn) error
-	InsertRunChanges(RunChanges, ID) error
+	InsertRunChanges(RunChanges, ID, ...ID) error
 	InsertTurnWakeup(ID, ID) error
 	UpdateTurn(Turn, string) error
 	InsertTerminal(TerminalRun) error
@@ -393,6 +398,7 @@ type Transaction interface {
 	InsertArtifactVersion(Scope, ArtifactVersion) error
 	MarkInboxRead(ID, InboxBoundary) error
 	SaveDecision(Decision) error
+	WithdrawNativeQuestions(time.Time) error
 	InsertSkill(SkillSnapshot) error
 	SkillSourceLatest(Scope, SkillSource, string) (ID, time.Time, error)
 	TouchSkill(Scope, ID, time.Time) error

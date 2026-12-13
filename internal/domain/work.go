@@ -501,6 +501,7 @@ type Decision struct {
 	WithdrawnAt         *time.Time        `json:"withdrawn_at,omitempty"`
 
 	UnavailableOptionIndices []int                  `json:"unavailable_option_indices,omitempty"`
+	NativeReplyState         NativeReplyState       `json:"native_reply_state,omitempty"`
 	AnswerReview             *DecisionReviewReceipt `json:"answer_review,omitempty"`
 }
 
@@ -518,11 +519,12 @@ type DecisionReport struct {
 }
 
 type AnswerInput struct {
-	Answers     []QuestionAnswer `json:"answers,omitempty"`
-	Version     int64            `json:"version"`
-	Text        string           `json:"text,omitempty"`
-	OptionIndex *int             `json:"option_index,omitempty"`
-	MemberID    ID               `json:"member_id,omitempty"`
-	Permanent   bool             `json:"permanent,omitempty"`
-	Review      *ReviewInput     `json:"review,omitempty"`
+	ChatSource  *ChatAnswerSource `json:"chat_source,omitempty"`
+	Answers     []QuestionAnswer  `json:"answers,omitempty"`
+	Version     int64             `json:"version"`
+	Text        string            `json:"text,omitempty"`
+	OptionIndex *int              `json:"option_index,omitempty"`
+	MemberID    ID                `json:"member_id,omitempty"`
+	Permanent   bool              `json:"permanent,omitempty"`
+	Review      *ReviewInput      `json:"review,omitempty"`
 }

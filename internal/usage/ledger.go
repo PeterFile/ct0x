@@ -46,13 +46,39 @@ func NewLedger(q domain.UsageQuery) (*Ledger, error) {
 }
 
 func (l *Ledger) Record(r domain.UsageReceipt) {
+	visitReceipt(r, l.add)
+}
+
+func SummarizeRun(r domain.UsageReceipt, total *domain.UsageTotals, visit func(domain.UsageCall)) domain.UsageTotals {
+	var run domain.UsageTotals
+	visitReceipt(r, func(row domain.UsageRow) {
+		addRow(&run, row)
+		addRow(total, row)
+		if row.Kind == "call" {
+			visit(row.UsageCall)
+		}
+	})
+	return run
+}
+
+func visitReceipt(r domain.UsageReceipt, visit func(domain.UsageRow)) {
+	add := func(row domain.UsageRow) {
+		if row.Time.IsZero() || !ValidTokens(row.UsageTokens) {
+			return
+		}
+		if row.CostUSD == nil || !validCost(*row.CostUSD) || (row.CostBasis != domain.UsageActual && row.CostBasis != domain.UsageEstimated && row.CostBasis != domain.UsageSubscription) {
+			row.CostBasis, row.CostUSD = domain.UsageUnknown, nil
+		}
+		visit(row)
+	}
 	if len(r.Calls) > 0 {
 		for i, call := range r.Calls {
-			l.add(domain.UsageRow{ID: fmt.Sprintf("%s:%08d", r.ID, i+1), Kind: "call", UsageSource: r.UsageSource, UsageCall: call})
+			add(domain.UsageRow{ID: fmt.Sprintf("%s:%08d", r.ID, i+1), Kind: "call", UsageSource: r.UsageSource, UsageCall: call})
 		}
 		return
 	}
-	row := domain.UsageRow{ID: string(r.ID), Kind: "turn", UsageSource: r.UsageSource, CacheWriteUnknown: true}
+	row := domain.UsageRow{ID: string(r.ID), Kind: "turn", UsageSource: r.UsageSource}
+	row.CacheWriteUnknown = true
 	if r.RunID == "" {
 		row.Kind = "compaction"
 	}
@@ -74,7 +100,7 @@ func (l *Ledger) Record(r domain.UsageReceipt) {
 	row.Input = u.InputTokens - u.CacheReadTokens - row.CacheWrite
 	row.CacheRead = u.CacheReadTokens
 	row.Output = u.OutputTokens
-	l.add(row)
+	add(row)
 }
 
 func compareRows(a, b domain.UsageRow) int {
@@ -83,12 +109,9 @@ func compareRows(a, b domain.UsageRow) int {
 
 func (l *Ledger) add(r domain.UsageRow) {
 	q := l.query
-	if r.Time.IsZero() || r.Time.Before(q.From) || (!q.To.IsZero() && !r.Time.Before(q.To.AddDate(0, 0, 1))) ||
-		((q.Model != "" || q.MissingModel) && r.Model != q.Model) || !ValidTokens(r.UsageTokens) {
+	if r.Time.Before(q.From) || (!q.To.IsZero() && !r.Time.Before(q.To.AddDate(0, 0, 1))) ||
+		((q.Model != "" || q.MissingModel) && r.Model != q.Model) {
 		return
-	}
-	if r.CostUSD == nil || !validCost(*r.CostUSD) || (r.CostBasis != domain.UsageActual && r.CostBasis != domain.UsageEstimated && r.CostBasis != domain.UsageSubscription) {
-		r.CostBasis, r.CostUSD = domain.UsageUnknown, nil
 	}
 	l.count(r)
 	if q.Before != "" && compareRows(r, l.cursor) <= 0 {
