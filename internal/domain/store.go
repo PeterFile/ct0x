@@ -236,6 +236,8 @@ type Reader interface {
 	PendingAuthorizedWorkWakeups(Attempt, ID) ([]Wakeup, error)
 	HasCanceledUnclaimedAttempt(Wakeup) (bool, error)
 	Sessions(Scope, PageQuery) (Page[Session], error)
+	LatestContextWindow(Session) (*ContextWindowObservation, error)
+	SessionCompactions(Scope, ID, PageQuery) (Page[CompactionRecord], error)
 	Session(Scope, ID) (Session, error)
 	MemberSession(Scope, ID, ID) (Session, error)
 	PendingChatWakeups(Scope, ID, int) ([]Wakeup, error)

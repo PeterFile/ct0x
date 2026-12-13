@@ -4,10 +4,10 @@ import { Avatar } from "../../Avatar";
 import { Icon } from "../../Icon";
 import type {
   AgentRun, Attempt, NativeReconcileReview, ProcessIdentity, ProviderInstallations, ProviderStatus, ReconcileDetail, ReconcileHash, ReconcileInput, WorkspacePathState,
-  ReconcileResult, RunActivity, Scope, Session, UnknownAttempt, Usage,
+  ReconcileResult, RunActivity, UnknownAttempt, Usage,
 } from "../../api/types";
 import {
-  channelPath, Check, Data, Facts, failure, Field, Form, id, PickList, projectPath, query, RecordView, scopedQuery,
+  Check, Data, Facts, failure, Field, Form, id, PickList, projectPath, query, RecordView, scopedQuery,
   Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 import { verificationStates, versionNames } from "./task-collaboration";
@@ -162,45 +162,6 @@ function ProviderSelector({ group, write }: { group: ProviderInstallations; writ
       <Submit label="保存选择" busy={!canSave} />
     </Form>
   </>;
-}
-
-const compactionStates = { idle: "未请求", requested: "已请求，等待回执", completed: "已完成", failed: "失败", replaced: "已建立替代会话" };
-
-export function Sessions({ context, write }: ViewProps) {
-  const path = channelPath(context.scope as Scope) + "/sessions";
-  const sessions = usePage<Session>(context, path);
-  const members = new Map(context.members.map(member => [member.id, member.name]));
-  return <Data {...sessions}>
-    {sessions.data?.items.length ? sessions.data.items.map(session => <article key={session.id}>
-      <h3 className="ops-subject"><Avatar id={session.member_id} size={32} />
-        {members.get(session.member_id) || "成员不可见"} · {session.provider_id}
-      </h3>
-      <Facts rows={[
-        ["任务 ID", session.task_id], ["上下文版本", session.context_revision],
-        ["已交付到消息序号", session.delivered_through_sequence],
-        ["压缩状态", session.compaction_state === "requested" && session.compaction_error ? "终态未知" : compactionStates[session.compaction_state]],
-        ["压缩覆盖序号", session.compacted_through_sequence], ["请求时间", session.compaction_requested_at],
-        [session.compaction_state === "replaced" ? "替代时间" : "完成时间", session.compaction_completed_at], ["错误", session.compaction_error],
-      ]} />
-      <TechnicalFacts rows={[
-        ["成员 ID", session.member_id], ["会话 ID", session.id], ["会话代次", session.generation],
-        ["原生会话 ID", session.native_session_id], ["延续自", session.resumed_from_session_id], ["压缩覆盖消息 ID", session.compacted_through_message_id],
-      ]} />
-      {session.compaction_state === "requested" && session.compaction_error && <div className="ops-actions">
-        <button type="button" disabled={write.busy} onClick={() => void write.send<Session>(
-          path + "/" + id(session.id) + "/recover-compaction", "POST", null,
-          "已建立替代会话。可继续执行，原记录与覆盖锚点已保留。",
-        )}>建立替代会话并继续</button>
-      </div>}
-      {session.compaction_state !== "requested" && session.compaction_state !== "replaced" && <div className="ops-actions">
-        <button type="button" disabled={write.busy} onClick={() => void write.send<Session>(
-          path + "/" + id(session.id) + "/compact", "POST", null,
-          result => `会话压缩状态：${compactionStates[result.compaction_state]}。`,
-        )}>请求压缩会话</button>
-      </div>}
-    </article>) : <p className="ops-empty"><Icon name="sessions" size={30} />当前频道没有会话。</p>}
-    {sessions.controls}
-  </Data>;
 }
 
 const operationStates = {

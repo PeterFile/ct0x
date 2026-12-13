@@ -115,6 +115,9 @@ func restRoutes(s domain.Service) []Route {
 		read(channelPath+"/sessions", pageFields, func(q request) (domain.Page[domain.Session], error) {
 			return s.Sessions(q.ctx, q.scope, q.page)
 		}),
+		read(channelPath+"/sessions/{session}/context", pageFields, func(q request) (domain.SessionContext, error) {
+			return s.SessionContext(q.ctx, q.scope, q.id("session"), q.page)
+		}),
 		read(channelPath+"/tasks", pageFields, func(q request) (domain.Page[domain.Task], error) {
 			return s.Tasks(q.ctx, q.scope, q.page)
 		}),
