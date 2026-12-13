@@ -506,6 +506,7 @@ waitServe:
 		return event(e)
 	}}
 	acc := openCodeEventAccumulator{
+		sessionID:     req.NativeSessionID,
 		hasClaim:      hasClaim,
 		activity:      &activity,
 		generation:    req.ContextGeneration,
@@ -572,6 +573,7 @@ waitServe:
 	if acc.sessionID != "" && r.NativeSessionID == "" && !hasClaim(acc.sessionID) {
 		r.NativeSessionID = acc.sessionID
 	}
+	acc.record(&r)
 	if streamErr != nil || (acc.failReason != "" && clientExit == 0) {
 		if acc.failReason != "" {
 			r.State = domain.RunFailed
@@ -609,7 +611,6 @@ waitServe:
 	if req.MCPToken != "" {
 		r.Text = strings.ReplaceAll(r.Text, req.MCPToken, "[已脱敏]")
 	}
-	r.Usage = acc.usage
 	r.ContextWindow = acc.contextWindow
 	now := time.Now().UTC()
 	r.FinishedAt = &now

@@ -43,6 +43,7 @@ async page => {
   if (await answer(message).inputValue() !== "按中文排序") throw Error("切换频道后草稿丢失");
   await button(chat(page), "查看关联任务").click();
   if (await answer(form(task)).inputValue() !== "按中文排序") throw Error("任务与聊天草稿不一致");
+  if (await task.getByText(/独立验证|验证约定/).count()) throw Error("任务详情仍显示独立验证");
   await last(form(task));
   if (await answer(message).inputValue() !== "日期用本地时间") throw Error("任务输入未同步到聊天");
   await page.screenshot({ path: "task.png" });

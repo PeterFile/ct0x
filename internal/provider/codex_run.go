@@ -55,6 +55,7 @@ type ordinaryCodexLaunch struct {
 }
 
 type codexRun struct {
+	questions bool
 	protocol  codexProtocol
 	steering  *codexSteering
 	dir       string
@@ -95,7 +96,7 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 			p.runMu.Unlock()
 			return r, domain.Conflict
 		}
-		warm = reusable && run.scope == scope && run.protocol.thread == req.NativeSessionID && run.claim != claim
+		warm = reusable && run.scope == scope && run.questions == (req.OpenQuestion != nil) && run.protocol.thread == req.NativeSessionID && run.claim != claim
 		run.idle.Stop()
 		run.idle = nil
 		if !warm {
@@ -107,7 +108,7 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 		}
 	}
 	if run == nil {
-		run = &codexRun{scope: scope}
+		run = &codexRun{scope: scope, questions: req.OpenQuestion != nil}
 		p.codexRuns[req.SessionID] = run
 	}
 	run.claim = claim

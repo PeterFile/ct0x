@@ -22,8 +22,9 @@ type UsageCall struct {
 	Time  time.Time `json:"time"`
 	Model string    `json:"model"`
 	UsageTokens
-	CostBasis UsageCostBasis `json:"cost_basis"`
-	CostUSD   *float64       `json:"cost_usd,omitempty"`
+	CacheWriteUnknown bool           `json:"cache_write_unknown,omitempty"`
+	CostBasis         UsageCostBasis `json:"cost_basis"`
+	CostUSD           *float64       `json:"cost_usd,omitempty"`
 }
 
 type UsageQuery struct {
@@ -62,9 +63,8 @@ type UsageReceipt struct {
 type UsageRow struct {
 	UsageSource
 	UsageCall
-	ID                string `json:"id"`
-	Kind              string `json:"kind"`
-	CacheWriteUnknown bool   `json:"cache_write_unknown,omitempty"`
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
 }
 
 type UsageTotals struct {
