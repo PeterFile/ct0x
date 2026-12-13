@@ -391,17 +391,24 @@ func (s *Service) routeWithoutModel(tx domain.Transaction, events *[]domain.Even
 	return true, completeRoutedChat(tx, events, intent, source, proposal, domain.MessageRouteResolved, detail, members)
 }
 
+const planConfirmation = `我(?:确认|批准|同意)(?:方案|计划)?`
 const currentWorkPrefix = `(?:(?:本次|本轮|这次|这轮|现在|目前|暂时|暂且|请|先)\s*)*`
 
 var workPauseDirective = regexp.MustCompile(`^` + currentWorkPrefix + `(?:(?:不要|别|暂停|不)(?:执行|动手|开工|开始(?:做|修|执行)|派工)(?:[吧呀]|一下|(?:本次|这次|这项|该)?(?:任务|工作|修复))?$|(?:等我|待我)(?:确认|批准|同意)(?:后|之后)?再(?:执行|动手|开工|开始(?:做|修|执行)|派工)(?:[吧呀])?$)`)
-var discussionOnlyDirective = regexp.MustCompile(`^` + currentWorkPrefix + `(?:只讨论|仅讨论|只做讨论)`)
+var discussionOnlyDirective = regexp.MustCompile(`^(?:@\S+\s+)*` + currentWorkPrefix + `(?:我们|咱们|大家)?(?:只讨论|仅讨论|只做讨论|先(?:一起)?讨论)`)
+var planHoldDirective = regexp.MustCompile(`^` + currentWorkPrefix + `(?:(?:等待?|待)` + planConfirmation +
+	`|(?:等待?|待)?` + planConfirmation + `(?:之?后)?再(?:开始)?(?:执行|动手|开工|做|实施|开发))$`)
+var planStartDirective = regexp.MustCompile(`^(?:我(?:已)?确认(?:方案|计划)[，,。]\s*)?(?:请|现在|立即|请立即)?(?:开工|开始做|开始执行|开始实施|开始开发|按(?:这个|原|刚才的)?(?:方案|计划)(?:开工|执行|实施|做))吧?[。!！]?$`)
 
 func explicitDiscussionOnly(text string) bool {
 	if executionPermissionQuestion(text) {
 		return true
 	}
+	mentionsPlan := false
 	return currentWorkClause(text, func(clause string) bool {
-		return discussionOnlyDirective.MatchString(clause) || strings.HasPrefix(clause, "discussion only") ||
+		mentionsPlan = mentionsPlan || strings.Contains(clause, "方案") || strings.Contains(clause, "计划")
+		return discussionOnlyDirective.MatchString(clause) || (mentionsPlan && planHoldDirective.MatchString(clause)) ||
+			strings.HasPrefix(clause, "discussion only") || strings.HasPrefix(clause, "let's discuss first") ||
 			strings.HasPrefix(clause, "just discuss") || strings.HasPrefix(clause, "let's only discuss")
 	})
 }
@@ -473,8 +480,11 @@ func explicitlyContinuesHeldWork(source domain.Message) bool {
 		return true
 	}
 	directive := firstWorkDirective(source.Content)
-	if isProgressOnly(source.Content) || strings.HasSuffix(directive, "吗") {
+	if isProgressOnly(source.Content) || strings.ContainsAny(source.Content, "？?") || strings.HasSuffix(directive, "吗") {
 		return false
+	}
+	if planStartDirective.MatchString(strings.TrimSpace(source.Content)) {
+		return true
 	}
 	for _, prefix := range []string{"请开始执行", "现在开始执行", "请立即执行", "请开始修", "现在开始修",
 		"按刚才讨论的开始执行", "按刚才讨论的开始修", "按刚才讨论的开始做"} {

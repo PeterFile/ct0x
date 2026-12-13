@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Decision } from "../../api/types";
 import { DecisionCard } from "./Inbox";
@@ -46,6 +46,32 @@ it.each([["platform", "平台"], ["user", "你"], ["member", "验证者"]])("按
   render(<DecisionCard decision={decision} onAnswer={vi.fn()} />);
   expect(screen.getByText(name)).toBeVisible();
   expect(screen.getByText("事项版本 3")).toBeVisible();
+});
+
+it("权限申请不能仅凭文字同意，选中后过期也不能提交", () => {
+  const item: Decision = {
+    project_id: "p", channel_id: "c", id: "permission", author_member_id: "user", source_message_id: "m",
+    kind: "authorization", relay: "origin_channel", version: 3, status: "open", created_at: "2026-12-01T00:00:00Z",
+    question: {
+      action: "authorize_work", text: "允许只读调查吗？", policy_operation: "read_only_investigation",
+      requested_task: { title: "检查样本" }, options: [{ label: "获准目录", effect: "authorize", member_id: "a" }],
+    },
+    expires_at: new Date(Date.now() + 60000).toISOString(),
+  };
+  const request = vi.fn();
+  vi.useFakeTimers();
+  try {
+    render(<DecisionCard decision={item} members={[]} onAnswer={vi.fn()} request={request} />);
+    expect(screen.getByText("所选目录 · 只读调查")).toBeVisible();
+    fireEvent.change(screen.getByLabelText("答复"), { target: { value: "同意" } });
+    expect(screen.getByRole("button", { name: "提交答复" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("radio", { name: "获准目录" }));
+    expect(screen.getByRole("button", { name: "提交答复" })).toBeEnabled();
+    act(() => vi.advanceTimersByTime(61000));
+    expect(screen.getByText("申请已过期，请重新发起。")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "提交答复" })).toBeNull();
+    expect(request).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
 });
 
 it("回执默认收起，新的接收与续办凭据优先于本地保存结果", async () => {

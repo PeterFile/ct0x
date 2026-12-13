@@ -12,7 +12,11 @@ const decisionColumns = `d.id,d.project_id,d.channel_id,p.name,c.name,
 	COALESCE(d.task_revision,0),COALESCE(d.assignment_id,''),COALESCE(d.mandate_id,''),COALESCE(d.authority_generation,0),
 	COALESCE(d.owner_member_id,''),d.kind,d.relay,d.status,d.source_message_id,d.author_member_id,COALESCE(d.author_turn_id,''),
 	d.version,d.question_json,COALESCE(d.answer_id,''),COALESCE(d.answer_text,''),d.answer_option_index,COALESCE(d.answer_reply_message_id,''),
-	d.created_at,d.answered_at,d.withdrawn_at,
+	d.created_at,d.expires_at,d.answered_at,d.withdrawn_at,
+	CASE WHEN d.status='answered' AND json_type(d.question_json,'$.items')='array' THEN (
+		SELECT result_json->'answers' FROM idempotency_keys
+		WHERE operation='record_decision_answer' AND actor_id='user' AND scope_id=d.id AND idempotency_key='answer'
+	) END,
 	(SELECT json_object('attempt_id',a.id,'revision',seal.payload_json->>'revision')
 		FROM submissions sub JOIN attempts a ON a.id=sub.attempt_id
 		JOIN audit_events seal ON seal.project_id=sub.project_id AND seal.channel_id=sub.channel_id AND seal.entity_id=sub.id
@@ -31,7 +35,7 @@ func scanDecision(row scanner) (d domain.Decision, err error) {
 	err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.ProjectName, &d.ChannelName, &d.AnswerProgress, &d.AuthorName, &d.TaskID, &d.TaskRevision, &d.AssignmentID,
 		&d.MandateID, &d.AuthorityGeneration, &d.OwnerMemberID, &d.Kind, &d.Relay, &d.Status, &d.SourceMessageID, &d.AuthorMemberID,
 		&d.AuthorTurnID, &d.Version, jsonInto(&d.Question), &d.AnswerID, &d.AnswerText, &d.AnswerOptionIndex, &d.AnswerMessageID,
-		when(&d.CreatedAt), maybeWhen(&d.AnsweredAt), maybeWhen(&d.WithdrawnAt), jsonInto(&d.Worktree), jsonInto(&d.UnavailableOptionIndices), jsonInto(&d.AnswerReview))
+		when(&d.CreatedAt), maybeWhen(&d.ExpiresAt), maybeWhen(&d.AnsweredAt), maybeWhen(&d.WithdrawnAt), jsonInto(&d.Answers), jsonInto(&d.Worktree), jsonInto(&d.UnavailableOptionIndices), jsonInto(&d.AnswerReview))
 	return
 }
 
@@ -104,10 +108,10 @@ const decisionReviewReceipt = `(SELECT json_object('outcome',r.outcome,'reason',
 
 func (r repository) PendingDecisions(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Decision], error) {
 	query, args := decisionScope(`SELECT `+decisionColumns+`,`+decisionUnavailableOptions+`,NULL`+decisionFrom+` WHERE d.recipient_id='user' AND d.status='open'
-		AND p.archived_at IS NULL AND c.archived_at IS NULL
+		AND p.archived_at IS NULL AND c.archived_at IS NULL AND (d.expires_at IS NULL OR d.expires_at>?)
 		AND `+decisionPolicyCurrent+` AND (`+decisionTaskCurrent+`) AND (`+decisionOwnerCurrent+`)
 		AND (`+decisionSourceCurrent+`) AND (`+decisionGrantCurrent+`)`, s)
-	return readPage(r, scanDecision, q, func(d domain.Decision) []string { return timeKey(d.CreatedAt, d.ID) }, query, "d.created_at, d.id", args...)
+	return readPage(r, scanDecision, q, func(d domain.Decision) []string { return timeKey(d.CreatedAt, d.ID) }, query, "d.created_at, d.id", append([]any{nowUTC()}, args...)...)
 }
 
 func (r repository) DecisionReceipts(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Decision], error) {
@@ -173,14 +177,14 @@ func (r repository) MatchingPendingDecision(d domain.Decision) (domain.Decision,
 	return readOne(r, scanDecision, decisionSelect+` WHERE d.recipient_id='user' AND d.status='open'
 		AND d.project_id=? AND d.channel_id=? AND d.kind=? AND d.relay=?
 		AND d.task_id IS ? AND d.task_revision IS ? AND d.assignment_id IS ? AND d.mandate_id IS ?
-		AND d.authority_generation IS ?
+		AND d.authority_generation IS ? AND d.expires_at IS ? AND (d.expires_at IS NULL OR d.expires_at>?)
 		AND ((d.owner_member_id IS ? AND (d.question_json=? OR (? AND d.author_turn_id=?) OR (d.task_id IS NOT NULL AND d.kind<>'decision')))
 			OR (? AND (`+ordinaryDecisionGap+`) AND (`+decisionOwnerCurrent+`) AND d.question_json=?))
 		AND d.question_json->>'text'=? AND COALESCE(d.question_json->>'policy_revision',0)=?
 		AND (`+decisionGrantCurrent+`)
 		ORDER BY (d.question_json=?) DESC,d.created_at DESC,d.id DESC LIMIT 1`, d.ProjectID, d.ChannelID, d.Kind, d.Relay,
 		nullZero(d.TaskID), nullZero(d.TaskRevision), nullZero(d.AssignmentID), nullZero(d.MandateID),
-		nullZero(d.AuthorityGeneration), nullZero(d.OwnerMemberID), question, d.AuthorTurnID != "", nullZero(d.AuthorTurnID),
+		nullZero(d.AuthorityGeneration), optionalTime(d.ExpiresAt), nowUTC(), nullZero(d.OwnerMemberID), question, d.AuthorTurnID != "", nullZero(d.AuthorTurnID),
 		d.OwnerMemberID != "" && d.AuthorTurnID != "", question,
 		d.Question.Text, d.Question.PolicyRevision, question)
 }
@@ -216,8 +220,8 @@ func (r repository) SaveDecision(d domain.Decision) error {
 	}
 	return r.change(`INSERT INTO decisions(id,project_id,channel_id,task_id,task_revision,assignment_id,mandate_id,
 		authority_generation,owner_member_id,kind,relay,recipient_id,status,source_message_id,author_member_id,author_turn_id,
-		version,question_json,answer_id,answer_actor_id,answer_text,answer_option_index,answer_reply_message_id,created_at,answered_at,withdrawn_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,'user',?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		version,question_json,answer_id,answer_actor_id,answer_text,answer_option_index,answer_reply_message_id,created_at,expires_at,answered_at,withdrawn_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,'user',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET version=excluded.version,question_json=excluded.question_json,status=excluded.status,
 		version_history_json=CASE WHEN excluded.version>version THEN `+appendDecisionVersion+` ELSE version_history_json END,
 		answer_id=excluded.answer_id,answer_actor_id=excluded.answer_actor_id,answer_text=excluded.answer_text,
@@ -228,7 +232,7 @@ func (r repository) SaveDecision(d domain.Decision) error {
 		domain.Conflict, d.ID, d.ProjectID, d.ChannelID, nullZero(d.TaskID), nullZero(d.TaskRevision), nullZero(d.AssignmentID),
 		nullZero(d.MandateID), nullZero(d.AuthorityGeneration), nullZero(d.OwnerMemberID), d.Kind, d.Relay, d.Status, d.SourceMessageID,
 		d.AuthorMemberID, nullZero(d.AuthorTurnID), d.Version, asJSON(d.Question), nullZero(d.AnswerID), actor, nullZero(d.AnswerText),
-		d.AnswerOptionIndex, nullZero(d.AnswerMessageID), stamp(d.CreatedAt), optionalTime(d.AnsweredAt), optionalTime(d.WithdrawnAt))
+		d.AnswerOptionIndex, nullZero(d.AnswerMessageID), stamp(d.CreatedAt), optionalTime(d.ExpiresAt), optionalTime(d.AnsweredAt), optionalTime(d.WithdrawnAt))
 }
 
 const delegationSelect = `SELECT d.id,d.project_id,d.channel_id,d.task_id,d.task_revision,d.assignment_id,d.mandate_id,

@@ -51,11 +51,11 @@ func TestProviderToolReceiptsPreserveOnlyScopedDetails(t *testing.T) {
 		job := run{turn: domain.Turn{ID: id, Scope: scope}, member: domain.Member{ID: "m"}, wakeup: domain.Wakeup{Reason: reason}, attempt: domain.Attempt{ID: "a"}}
 		s.publishProviderActivity(job, domain.ProviderEvent{Activity: &domain.ProviderActivity{Text: "restricted", Phase: domain.LiveResponding,
 			Tool: &domain.ProviderToolActivity{Key: "private", State: domain.LiveToolFailed, Kind: domain.LiveRead, LiveToolDetails: domain.LiveToolDetails{Name: "read", Summary: "file.md"}}}})
-		tools, _ := s.events.ToolReceipts(scope, id, "m", "a")
+		tools := s.events.ActivityReceipt(scope, id, "m", "a", nil).Tools
 		if len(tools) != 1 || tools[0].Kind != domain.LiveRead || tools[0].State != domain.LiveToolFailed || (tools[0].Summary != "") != (id == "owner") {
 			t.Fatalf("receipt %s: %+v", id, tools)
 		}
-		if wrong, _ := s.events.ToolReceipts(other, id, "m", "a"); len(wrong) != 0 {
+		if wrong := s.events.ActivityReceipt(other, id, "m", "a", nil); len(wrong.Tools) != 0 || len(wrong.Phases) != 0 {
 			t.Fatal("cross-channel disclosure")
 		}
 		s.events.FinishLiveActivity(id, domain.RunSucceeded, "")

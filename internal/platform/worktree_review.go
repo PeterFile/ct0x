@@ -152,19 +152,6 @@ func worktreeBranch(ref string) string {
 	return strings.TrimPrefix(ref, "refs/heads/")
 }
 
-func (s *Service) captureWorktreeSeal(ctx context.Context, job run) (domain.WorktreeSeal, error) {
-	directory, err := job.node.ResolveRoot(job.project.RootPath)
-	if err != nil {
-		return domain.WorktreeSeal{}, err
-	}
-	state := worktreeReviewState{attempt: job.attempt, root: directory.LocalPath}
-	preview, err := s.previewAttemptWorktree(ctx, state)
-	if err != nil {
-		return domain.WorktreeSeal{}, err
-	}
-	return worktreeSealFromPreview(state.attempt.ID, preview, nil), nil
-}
-
 func (s *Service) previewAttemptWorktree(ctx context.Context, state worktreeReviewState) (workspacefs.WorktreePreview, error) {
 	return s.visitAttemptWorktree(ctx, state, false, nil)
 }

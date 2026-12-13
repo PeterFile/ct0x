@@ -82,9 +82,9 @@ func workspaceRead[T any](ctx context.Context, s *Service, id domain.ExecutionId
 	return result, nil
 }
 
-func (s *Service) toolWorkspaceRead(ctx context.Context, id domain.ExecutionIdentity, in domain.ToolReadArtifactInput) (domain.ToolReadArtifactResult, error) {
+func (s *Service) toolWorkspaceRead(ctx context.Context, id domain.ExecutionIdentity, in domain.ToolReadWorkspaceFileInput) (domain.ToolReadWorkspaceFileResult, error) {
 	if in.Length < 0 || in.Length > domain.MaxWorkspaceReadChunkBytes || (in.Encoding != "" && in.Encoding != "base64") {
-		return domain.ToolReadArtifactResult{}, domain.Invalid
+		return domain.ToolReadWorkspaceFileResult{}, domain.Invalid
 	}
 	length := in.Length
 	if length == 0 {
@@ -94,15 +94,15 @@ func (s *Service) toolWorkspaceRead(ctx context.Context, id domain.ExecutionIden
 	if in.Offset != nil {
 		offset = *in.Offset
 	}
-	return workspaceRead(ctx, s, id, domain.ToolReadArtifact, in.ReadGrantID, "workspace_read",
-		func(root *workspacefs.Root, grant workspaceReadBinding) (domain.ToolReadArtifactResult, any, error) {
+	return workspaceRead(ctx, s, id, domain.ToolReadWorkspaceFile, in.ReadGrantID, "workspace_read",
+		func(root *workspacefs.Root, grant workspaceReadBinding) (domain.ToolReadWorkspaceFileResult, any, error) {
 			chunk, err := root.ReadChunk(ctx, in.Path, offset, length, in.Revision)
 			if err != nil {
-				return domain.ToolReadArtifactResult{}, nil, err
+				return domain.ToolReadWorkspaceFileResult{}, nil, err
 			}
 			raw := string(chunk.Data)
 			sha := hash(raw)
-			out := domain.ToolReadArtifactResult{Path: in.Path, FileSize: &chunk.Size, ChunkSHA256: sha, Revision: chunk.Revision}
+			out := domain.ToolReadWorkspaceFileResult{Path: in.Path, FileSize: chunk.Size, ChunkSHA256: sha, Revision: chunk.Revision}
 			size := int64(len(chunk.Data))
 			if next := offset + size; next < chunk.Size {
 				out.NextOffset = &next
