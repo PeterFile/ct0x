@@ -1,13 +1,11 @@
 package platform
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"strings"
 
 	"agentworkspace/internal/domain"
-	"agentworkspace/internal/workspacefs"
 )
 
 func authorizedGrant(r domain.Reader, a access, id domain.ID, write bool) (domain.WorkspaceGrant, error) {
@@ -179,23 +177,18 @@ func (s *Service) toolPublish(ctx context.Context, id domain.ExecutionIdentity, 
 		release := s.guardFiles("artifact:" + string(in.ArtifactID))
 		defer release()
 	}
-	if in.WriteGrantID != "" {
-		return s.writeArtifact(ctx, id, call, in)
-	}
-	var a access
 	prior, err := view(ctx, s, func(r domain.Reader) (*domain.IdempotencyRecord, error) {
-		var err error
-		a, err = boundMemberAccess(r, id, call.Name)
+		a, err := boundMemberAccess(r, id, call.Name)
 		if err != nil {
 			return nil, err
 		}
 		if prior, err := r.Idempotency(request); err != nil || prior != nil {
 			return prior, err
 		}
-		if !in.HasSingleSource() || in.WritePath != "" || in.ExpectedHash != "" {
+		if in.Content == nil {
 			return nil, domain.Invalid
 		}
-		a, err = currentMemberAccess(r, a, call.Name, true)
+		_, err = currentMemberAccess(r, a, call.Name, true)
 		return nil, err
 	})
 	if err != nil {
@@ -208,11 +201,7 @@ func (s *Service) toolPublish(ctx context.Context, id domain.ExecutionIdentity, 
 		err = json.Unmarshal(prior.Result, &out)
 		return out, err
 	}
-	data, err := s.artifactBytes(ctx, a, in.PublishInput)
-	if err != nil {
-		return out, err
-	}
-	blob, err := s.blobs.Put(bytes.NewReader(data))
+	blob, err := s.blobs.Put(strings.NewReader(*in.Content))
 	if err != nil {
 		return out, err
 	}
@@ -224,7 +213,7 @@ func (s *Service) toolPublish(ctx context.Context, id domain.ExecutionIdentity, 
 		if err := writableArtifact(tx, a, in.PublishInput); err != nil {
 			return out, err
 		}
-		return publishArtifact(tx, events, a.turn.Scope, in.PublishInput, blob, a.member.ID, "")
+		return publishArtifact(tx, events, a.turn.Scope, in.PublishInput, blob, a.member.ID)
 	})
 }
 
@@ -253,31 +242,4 @@ func writableArtifact(r domain.Reader, a access, in domain.PublishInput) error {
 		return domain.Forbidden
 	}
 	return nil
-}
-
-func (s *Service) artifactBytes(ctx context.Context, a access, in domain.PublishInput) ([]byte, error) {
-	if in.Content != nil {
-		return []byte(*in.Content), nil
-	}
-	if a.attempt.Worktree == nil || a.attempt.Worktree.State != domain.WorktreeActive {
-		return nil, domain.Forbidden
-	}
-	node, err := s.scopedExecutionNode(ctx, a.turn.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-	directory, err := node.ResolveRoot(a.attempt.Worktree.Path)
-	if err != nil || directory.Path != a.attempt.Worktree.Path {
-		return nil, domain.PreconditionFailed
-	}
-	root, err := workspacefs.Open(directory.LocalPath, directory.Identity)
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	snapshot, exists, err := root.ObserveBytes(ctx, in.Path, s.blobs.MaxBytes())
-	if err == nil && !exists {
-		return nil, domain.NotFound
-	}
-	return snapshot.Data, workspaceFileError(err)
 }

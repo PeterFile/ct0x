@@ -6,6 +6,7 @@ import { eventKey, useEvents } from "./api/events";
 import { useCatalog, useQuery } from "./api/queries";
 import type { AgentProfile, Channel, Decision, EventType, InboxChannel, Member, MessageResult, Project, ProviderStatus, Scope, ScopeDeleteReceipt, Task, Workspace } from "./api/types";
 import { MemberIdentities } from "./Avatar";
+import { MemberActivity } from "./features/members/MemberActivity";
 import { Icon } from "./Icon";
 import { AppShell } from "./shell/AppShell";
 import { Chat } from "./features/chat/Chat";
@@ -467,7 +468,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         <button className="icon-button" aria-label="关闭详情" title="关闭详情" onClick={() => setPanel(undefined)}><Icon name="close" /></button>
       </header>
       <div className="im-context-body" key={`${path}:${panel}`}>
-        {memberPanel ? <Members path={path} activity={activityFresh ? activity : undefined}
+        {memberPanel ? <Members path={path}
           onInviteDone={panel === "invite" ? () => setPanel(current => current === "invite" ? "members" : current) : undefined}
           members={members.data ?? emptyMembers} error={members.error} profiles={profiles.data ?? []}
           providers={providers.data ?? []} onMention={id => {
@@ -483,5 +484,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       </div>
     </> : undefined}
   />;
-  return <MemberIdentities members={members.data ?? emptyMembers}>{shell}</MemberIdentities>;
+  return <MemberIdentities members={members.data ?? emptyMembers}>
+    <MemberActivity runs={activity} fresh={activityFresh} offline={status === "offline"}
+      decisions={decisions.error ? [] : channelDecisions}>{shell}</MemberActivity>
+  </MemberIdentities>;
 }

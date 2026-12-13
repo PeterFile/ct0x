@@ -17,7 +17,7 @@ import (
 )
 
 func (s *Service) PublishArtifact(ctx context.Context, scope domain.Scope, in domain.PublishInput, m domain.Mutation) (domain.ArtifactVersion, error) {
-	if in.Content == nil || in.Path != "" || in.WriteGrantID != "" || in.WritePath != "" {
+	if in.Content == nil {
 		return domain.ArtifactVersion{}, domain.Invalid
 	}
 	if in.ArtifactID != "" {
@@ -29,7 +29,7 @@ func (s *Service) PublishArtifact(ctx context.Context, scope domain.Scope, in do
 		return domain.ArtifactVersion{}, err
 	}
 	return mutateScope(ctx, s, "publish_artifact", domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.ArtifactVersion, error) {
-		return publishArtifact(tx, events, scope, in, blob, domain.LocalUser, "")
+		return publishArtifact(tx, events, scope, in, blob, domain.LocalUser)
 	})
 }
 
@@ -52,12 +52,12 @@ func (s *Service) UploadArtifact(ctx context.Context, scope domain.Scope, name s
 		if err := requireActiveScope(tx, scope); err != nil {
 			return domain.ArtifactVersion{}, err
 		}
-		return publishArtifact(tx, events, scope, domain.PublishInput{Name: name}, blob, domain.LocalUser, "")
+		return publishArtifact(tx, events, scope, domain.PublishInput{Name: name}, blob, domain.LocalUser)
 	})
 }
 
-func publishArtifact(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, in domain.PublishInput, blob artifactfs.Blob, actor, op domain.ID) (domain.ArtifactVersion, error) {
-	v := domain.ArtifactVersion{ID: newID(), ArtifactID: in.ArtifactID, SourceTaskID: in.SourceTaskID, SourceOperationID: op,
+func publishArtifact(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, in domain.PublishInput, blob artifactfs.Blob, actor domain.ID) (domain.ArtifactVersion, error) {
+	v := domain.ArtifactVersion{ID: newID(), ArtifactID: in.ArtifactID, SourceTaskID: in.SourceTaskID,
 		AuthorID: actor, BlobHash: blob.Hash, Size: blob.Size, ExpectedVersionID: in.ExpectedVersionID, CreatedAt: now()}
 	if in.SourceTaskID != "" {
 		if _, err := tx.Task(scope, in.SourceTaskID); err != nil {

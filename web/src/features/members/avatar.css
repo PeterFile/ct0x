@@ -71,3 +71,56 @@
 .avatar-editor label span { width: 24px; height: 24px; border-radius: 50%; }
 .avatar-editor button { padding-inline: 8px; }
 .avatar-editor button:first-child { margin-right: auto; background: transparent; border-color: transparent; color: var(--color-accent); }
+
+.active-avatar { display: inline-flex; flex: none; border-radius: 50%; }
+.live-run > .active-avatar { margin-top: 2px; align-self: start; }
+.member-action-hint { color: var(--color-muted); padding: 4px 8px 8px; overflow-wrap: anywhere; }
+:is(.member-avatar, .active-avatar)[data-action] { position: relative; }
+:is(.member-avatar, .active-avatar)[data-action]:is(:hover, :focus-visible)::after {
+  content: attr(data-action);
+  position: absolute;
+  z-index: 4;
+  left: calc(100% + 6px);
+  top: 50%;
+  transform: translateY(-50%);
+  background: #101014;
+  color: var(--color-heading);
+  border: var(--border-rule);
+  border-radius: var(--radius-control);
+  padding: 5px 9px;
+  font-size: var(--text-meta);
+  line-height: 1.5;
+  white-space: nowrap;
+  width: max-content;
+  max-width: min(200px, 100vw - 110px);
+  text-overflow: ellipsis;
+  overflow: hidden;
+  pointer-events: none;
+}
+.member-row .member-avatar[data-action]::after, .live-run .active-avatar[data-action]::after {
+  top: auto;
+  bottom: calc(100% + 5px);
+  left: 0;
+  transform: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .avatar-figure, .avatar-eyes, .avatar-mouth, .avatar-mark { transform-box: fill-box; transform-origin: center; }
+  [data-mood=idle] .avatar-eyes { animation: avatar-blink 5s infinite; }
+  [data-mood=thinking] .avatar-eyes { animation: avatar-glance 2.2s ease-in-out infinite; }
+  [data-mood=working] .avatar-figure { animation: avatar-work .9s ease-in-out infinite alternate; }
+  [data-mood=responding] .avatar-mouth { animation: avatar-talk .38s ease-in-out infinite alternate; }
+  [data-mood=waiting] .avatar-figure { animation: avatar-breathe 1.8s ease-in-out infinite alternate; }
+  [data-mood=question] .avatar-mark { animation: avatar-attention 1.8s ease-out infinite; }
+  [data-mood=blocked] .avatar-figure { animation: avatar-shake .5s ease-out; }
+  [data-mood=completed] .avatar-figure { animation: avatar-hop .65s ease-out; }
+  [data-mood=unknown] .avatar-figure { animation: avatar-tilt .5s ease-out forwards; }
+}
+@keyframes avatar-blink { 0%, 94%, 100% { transform: scaleY(1); } 97% { transform: scaleY(.15); } }
+@keyframes avatar-glance { 25%, 50% { transform: translate(-2px, -1px); } 70% { transform: translateX(1px); } }
+@keyframes avatar-work { to { transform: translateY(1px) rotate(7deg); } }
+@keyframes avatar-talk { to { transform: scale(1.25, .3); } }
+@keyframes avatar-breathe { to { transform: translateY(1.5px) scaleY(.94); } }
+@keyframes avatar-attention { 20%, 40% { transform: translateY(-2px) scale(1.1); } }
+@keyframes avatar-shake { 25% { transform: translateX(-2px); } 75% { transform: translateX(2px); } }
+@keyframes avatar-hop { 35% { transform: translateY(-3px); } 70% { transform: scale(1.05, .93); } }
+@keyframes avatar-tilt { to { transform: rotate(-9deg); } }

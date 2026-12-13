@@ -112,11 +112,11 @@ func (s *Service) delegationEligibility(r domain.Reader, member domain.Member, t
 		!memberAllowsTool(member, domain.ToolHandbackWork) {
 		return domain.Forbidden
 	}
-	if (directoryRead || directoryWrite) && (!memberAllowsTool(member, domain.ToolReadArtifact) || !memberAllowsTool(member, domain.ToolListWorkspaceDirectory)) {
+	if (directoryRead || directoryWrite) && (!memberAllowsTool(member, domain.ToolReadWorkspaceFile) || !memberAllowsTool(member, domain.ToolListWorkspaceDirectory)) {
 		return domain.Problem{Code: domain.Forbidden, Message: "目录委派需要协作成员有读取文件和列目录权限"}
 	}
-	if directoryWrite && !memberAllowsTool(member, domain.ToolEditWorkspaceFile) {
-		return domain.Problem{Code: domain.Forbidden, Message: "目录写委派需要协作成员有编辑工作区文件权限"}
+	if directoryWrite && !memberAllowsTool(member, domain.ToolEditWorkspaceFile) && !memberAllowsTool(member, domain.ToolWriteWorkspaceFile) {
+		return domain.Problem{Code: domain.Forbidden, Message: "目录写委派需要协作成员有写入或编辑工作区文件权限"}
 	}
 	node, err := s.projectExecutionNode(r, member.ProjectID)
 	if err != nil {
