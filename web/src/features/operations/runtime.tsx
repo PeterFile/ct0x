@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
 import { PiModelSelect, piModelRef } from "../PiModelSelect";
 import { Avatar } from "../../Avatar";
 import { Icon } from "../../Icon";
@@ -212,6 +212,7 @@ const trustLabels = { trusted_local: "受信本地执行", provider_sandbox: "�
 const reconcilable = (state: AgentRun["state"]) => state === "unknown" || state === "cancel_requested";
 const runTime = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "medium" });
 const runsPath = "/api/v1/me/agent-runs";
+const TraceDialog = lazy(() => import("../trace/TraceDialog").then(module => ({ default: module.TraceDialog })));
 
 export function Runs({ context, write }: ViewProps) {
   const [selected, setSelected] = useState<string>();
@@ -264,11 +265,20 @@ export function Runs({ context, write }: ViewProps) {
 }
 
 function RunDetails({ run, context, write, memberLabel }: { run: AgentRun; context: PanelContext; write: Write; memberLabel?: string }) {
+  const [tracing, setTracing] = useState(false);
+  const hasSteps = run.receipt?.tools?.length || run.active_tools?.length || run.receipt?.phases?.length ||
+    run.active_phases?.length || run.reads?.length || run.operations?.length;
   const cancelPath = projectPath(run) + "/attempts/" + id(run.attempt?.id ?? run.id) + "/cancel";
   return <>
     <h3 className="ops-subject"><Avatar id={run.member_id} size={32} />
       {memberLabel || run.member_name || "成员不可见"}
+      {!!hasSteps && <button type="button" className="trace-open" onClick={() => setTracing(true)}>
+        <Icon name="runs" size={16} />查看追踪
+      </button>}
     </h3>
+    {tracing && <Suspense fallback={<p role="status">正在读取追踪…</p>}>
+      <TraceDialog run={run} memberLabel={memberLabel} onClose={() => setTracing(false)} />
+    </Suspense>}
     <Facts rows={[
       ["状态", <strong data-state={run.state}>{runStates[run.state]}</strong>],
       ["信任边界", trustLabels[run.trust]],
@@ -409,7 +419,7 @@ function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext })
       <ol aria-label="运行时间线" className="ops-timeline">
         {entries.map(entry => <li key={entry.id}>
           <div className="ops-timeline-meta">
-            {entry.at ? <time dateTime={entry.at} title={entry.at}>{runTime.format(new Date(entry.at))}</time> : <small>未记录时间</small>}
+            {entry.at && Number.isFinite(Date.parse(entry.at)) ? <time dateTime={entry.at} title={entry.at}>{runTime.format(new Date(entry.at))}</time> : <small>未记录时间</small>}
             {entry.state && <small>{entry.state}</small>}
           </div>
           {entry.evidence ? <details><summary>{entry.title}</summary>{entry.evidence}</details> : <strong>{entry.title}</strong>}

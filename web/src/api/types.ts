@@ -732,6 +732,12 @@ export interface ExecutionReceipt {
   reason?: string;
   usage?: Usage;
   first_call_usage?: Usage;
+  accounting?: {
+    usage?: Usage;
+    cache_write_tokens?: number;
+    complete: boolean;
+    cost?: { amount: string; currency: string; basis: "provider_reported" | "cli_estimate" | "rate_estimate" | "subscription_equivalent" };
+  };
   accepted_at?: Timestamp;
   finished_at?: Timestamp;
   provider?: ProviderRunEvidence;
