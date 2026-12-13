@@ -96,6 +96,20 @@ func (r repository) ActiveTurns() ([]domain.Turn, error) {
 	return readList(r, scanTurn, turnSelect+` WHERE state IN `+activeRunStates+` ORDER BY state,member_id,id`)
 }
 
+func (r repository) HasRetiredExecution(scope domain.Scope, turnID domain.ID) (bool, error) {
+	var retired bool
+	err := r.tx.QueryRowContext(r.ctx, `SELECT EXISTS(
+		SELECT 1 FROM audit_events INDEXED BY idx_audit_events_entity
+		WHERE entity_type='turn' AND entity_id=?1 AND project_id=?2 AND channel_id=?3 AND actor_id=?4
+		AND event_type IN ('darwin_verification_record','native_verification_command')
+	) OR EXISTS(
+		SELECT 1 FROM turns t JOIN turn_wakeups tw ON tw.turn_id=t.id JOIN wakeups w ON w.id=tw.wakeup_id
+		WHERE t.id=?1 AND t.project_id=?2 AND t.channel_id=?3
+		AND (w.reason GLOB 'verification:*' OR json_type(NULLIF(t.receipt_json,''),'$.darwin_verification') IS NOT NULL)
+	)`, turnID, scope.ProjectID, scope.ChannelID, domain.Platform).Scan(&retired)
+	return retired, dbError(err)
+}
+
 func (r repository) InsertTurn(t domain.Turn) error {
 	receipt := ""
 	if t.Receipt != nil {
