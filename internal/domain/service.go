@@ -238,6 +238,7 @@ type Service interface {
 	SelectPiModel(context.Context, PiModel, Mutation) (PiModel, error)
 	UnknownAttempts(context.Context, Scope, PageQuery) (Page[UnknownAttempt], error)
 	AgentRuns(context.Context, Scope, ID, PageQuery) (Page[AgentRun], error)
+	Usage(context.Context, UsageQuery) (UsageReport, error)
 	AgentRun(context.Context, ID) (AgentRun, error)
 	AgentRunActivity(context.Context, ID, PageQuery) (RunActivity, error)
 	AuthenticateMember(context.Context, string) (ExecutionIdentity, error)
