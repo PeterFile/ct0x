@@ -11,10 +11,11 @@ const usageSources = `
 const usageFields = `SELECT s.project_id,p.name,s.channel_id,c.name,COALESCE(s.task_id,''),COALESCE(t.title,''),
 	s.member_id,m.name,s.id,`
 
-const turnUsage = usageFields + `s.provider_id,r.id,r.id,d.message_id,r.reply_message_id,
-	COALESCE(r.receipt_json->>'$.finished_at', r.updated_at),
+const runUsageEvidence = `COALESCE(r.receipt_json->>'$.finished_at', r.updated_at),
 	COALESCE(r.receipt_json->>'$.provider.pi_model.model',r.receipt_json->>'$.context_window.model',''),
-	r.receipt_json->'$.usage_calls',r.receipt_json->'$.usage',r.receipt_json->'$.accounting'
+	r.receipt_json->'$.usage_calls',r.receipt_json->'$.usage',r.receipt_json->'$.accounting'`
+
+const turnUsage = usageFields + `s.provider_id,r.id,r.id,d.message_id,r.reply_message_id,` + runUsageEvidence + `
 	FROM turns r
 	JOIN sessions s ON s.id=r.session_id AND s.project_id=r.project_id AND s.channel_id=r.channel_id AND s.member_id=r.member_id
 	JOIN deliveries d ON d.id=r.delivery_id AND d.project_id=r.project_id AND d.channel_id=r.channel_id AND d.recipient_member_id=r.member_id` +
