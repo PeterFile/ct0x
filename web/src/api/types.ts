@@ -679,7 +679,11 @@ export interface WorktreeDiffFile {
   old_path?: string;
 }
 
+export type ChangeAttribution = "observed" | "confirmed";
+
 export interface FileChange extends WorktreeDiffFile {
+  attribution?: ChangeAttribution;
+  interleaved?: boolean;
   additions: number;
   deletions: number;
   binary?: boolean;
@@ -698,7 +702,7 @@ export interface RunChanges extends Scope {
   reply_message_id?: ID;
   created_at: Timestamp;
   source: "worktree" | "workspace" | "native";
-  attribution?: "observed";
+  attribution?: ChangeAttribution;
   base_commit?: string;
   revision?: string;
   worktree_state?: "active" | "released";
