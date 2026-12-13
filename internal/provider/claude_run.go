@@ -478,6 +478,7 @@ func (p *Provider) runClaudeOnce(ctx context.Context, selection domain.ProviderS
 		"-p",
 		"--input-format", "stream-json",
 		"--output-format", "stream-json",
+		"--include-partial-messages",
 		"--verbose",
 		"--strict-mcp-config",
 		"--mcp-config", mcpCfgPath,
@@ -706,6 +707,10 @@ func (p *Provider) runClaudeOnce(ctx context.Context, selection domain.ProviderS
 	}
 	r.State, r.Text, r.Reason = res.state, res.text, res.reason
 	r.Usage, r.ContextWindow = res.usage, res.contextWindow
+	r.UsageCalls, r.Accounting = res.calls, res.accounting
+	if len(res.calls) > 0 {
+		r.FirstCallUsage = claudeUsage(res.calls[0].UsageTokens)
+	}
 	if r.NativeSessionID == "" && conn.sessionID != "" && nativeID.MatchString(conn.sessionID) && !hasClaim(conn.sessionID) {
 		r.NativeSessionID = conn.sessionID
 	}
