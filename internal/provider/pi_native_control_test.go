@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -76,19 +75,6 @@ func TestPiOptionalModelsJSON(t *testing.T) {
 	}
 	if _, err := piOptionalModelsJSON(root); err == nil {
 		t.Fatal("world-readable models.json was accepted")
-	}
-}
-
-func TestProviderSupportsPiVerification(t *testing.T) {
-	p := New("", "", t.TempDir())
-	switch runtime.GOOS {
-	case "linux", "darwin":
-		if !p.SupportsNativeVerification("pi") {
-			t.Fatal("Pi should support native verification on Darwin and Linux")
-		}
-		if got := p.SupportsDarwinVerification("pi"); got != (runtime.GOOS == "darwin") {
-			t.Fatalf("SupportsDarwinVerification(pi) = %t, want %t", got, runtime.GOOS == "darwin")
-		}
 	}
 }
 

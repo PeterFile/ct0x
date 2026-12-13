@@ -15,9 +15,6 @@ import (
 )
 
 func TestCodexPolicyDrivenFlagsAndConfig(t *testing.T) {
-	verifier := &domain.NativeVerificationTarget{
-		RequestID: "req-1", SubmissionID: "sub-1", Revision: strings.Repeat("a", 64),
-	}
 	cases := []struct {
 		name     string
 		req      domain.RunRequest
@@ -41,16 +38,6 @@ func TestCodexPolicyDrivenFlagsAndConfig(t *testing.T) {
 			req:      domain.RunRequest{NetworkMode: domain.NetworkPublicEgress, MCPURL: "http://127.0.0.1:8080" + domain.MemberMCPPath},
 			wantWeb:  "live",
 			wantPlug: true,
-		},
-		{
-			name: "darwin-verification-forces-offline",
-			req: domain.RunRequest{
-				NetworkMode:        domain.NetworkPublicEgress,
-				MCPURL:             "http://127.0.0.1:8080" + domain.MemberMCPPath,
-				DarwinVerification: verifier,
-			},
-			wantWeb:  "disabled",
-			wantPlug: false,
 		},
 	}
 

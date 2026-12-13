@@ -247,6 +247,7 @@ type Reader interface {
 	LastDeliveryTurn(Scope, ID) (Turn, error)
 	Turn(ID) (Turn, error)
 	ActiveTurns() ([]Turn, error)
+	HasRetiredExecution(Scope, ID) (bool, error)
 	Terminal(Scope, ID) (TerminalRun, error)
 	Terminals(Scope) ([]TerminalRun, error)
 	ActiveTerminals() ([]TerminalRun, error)
@@ -258,10 +259,7 @@ type Reader interface {
 	AgentRunTrace(ID) (RunTrace, error)
 	RunPublishedMessage(Turn, ID) (bool, error)
 	NativeVerificationTree(Scope, ID) (NativeVerificationTree, error)
-	NativeVerificationTarget(Scope, ID) (NativeVerificationTarget, error)
 	NativeVerificationSubmission(Scope, ID) (NativeVerificationTarget, error)
-	DarwinVerificationRecord(Scope, ID) (DarwinVerificationRecord, error)
-	SuccessfulNativeVerificationCommand(Scope, ID, ID) (bool, error)
 
 	UnknownAttempts(Scope, PageQuery) (Page[UnknownAttempt], error)
 	Claims(ID) ([]ResourceClaim, error)

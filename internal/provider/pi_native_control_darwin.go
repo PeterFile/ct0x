@@ -37,7 +37,6 @@ type darwinPiRun struct {
 	workerErr      error
 	lease          *domain.WorktreeVolumeLease
 	nativeLease    *domain.NativeWorkerLease
-	verification   *domain.DarwinVerificationLease
 	permitTried    bool
 	workerAbsent   bool
 	broker         *piNativeBroker
@@ -90,17 +89,8 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 		return nil, domain.Invalid
 	}
 	readOnly := !hasWritableNativeRoot(req.NativeScope)
-	switch {
-	case req.DarwinVerification != nil:
-		return nil, domain.PreconditionFailed
-	case req.WorktreeVolume != nil:
-		if err := verifyDarwinVolumeRequest(req, "pi"); err != nil {
-			return nil, err
-		}
-	default:
-		if err := verifyDarwinNativeScopeRequest(req, run.dir, "pi"); err != nil {
-			return nil, err
-		}
+	if err := verifyDarwinNativeRequest(req, run.dir, "pi"); err != nil {
+		return nil, err
 	}
 	executable := run.scope.binding.selection.Path
 	if err := checkDarwinInstallationOverlap(filepath.Dir(executable), req); err != nil {

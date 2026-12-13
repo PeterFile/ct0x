@@ -39,6 +39,9 @@ func (s *Service) reconcileInterruptedChats(ctx context.Context) {
 
 func (s *Service) reconcileInterruptedChat(ctx context.Context, expected domain.Turn) error {
 	node, err := view(ctx, s, func(r domain.Reader) (*executionNode, error) {
+		if err := requireRecoverableExecution(r, expected.Scope, expected.ID); err != nil {
+			return nil, err
+		}
 		return s.projectExecutionNode(r, expected.ProjectID)
 	})
 	if err != nil {
@@ -61,6 +64,9 @@ func (s *Service) reconcileInterruptedChat(ctx context.Context, expected domain.
 		if turn.State != domain.RunUnknown || turn.TaskID != "" || turn.SessionID != expected.SessionID ||
 			turn.Process != expected.Process || turn.ClaimToken != expected.ClaimToken {
 			return domain.PreconditionFailed
+		}
+		if err := requireRecoverableExecution(tx, turn.Scope, turn.ID); err != nil {
+			return err
 		}
 		if _, err := tx.NativeWorkerRecord(turn.Scope, turn.ID); !errors.Is(err, domain.NotFound) {
 			if err != nil {
