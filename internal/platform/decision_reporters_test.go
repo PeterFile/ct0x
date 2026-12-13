@@ -28,7 +28,8 @@ func sharedGapRuns(t *testing.T) (collaborationFixture, taskRun, taskRun) {
 	api := collaborationFixture{fixture: f, server: server, running: make(chan taskRun, 4)}
 	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 		at := time.Now().UTC()
-		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at}); err != nil {
+		native := "stub-" + string(req.SessionID)
+		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at, NativeSessionID: native}); err != nil {
 			return domain.ExecutionReceipt{}, err
 		}
 		id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
@@ -42,7 +43,7 @@ func sharedGapRuns(t *testing.T) (collaborationFixture, taskRun, taskRun) {
 		case <-ctx.Done():
 		}
 		finished := time.Now().UTC()
-		return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at, FinishedAt: &finished}, nil
+		return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, NativeSessionID: native, AcceptedAt: &at, FinishedAt: &finished}, nil
 	}
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)

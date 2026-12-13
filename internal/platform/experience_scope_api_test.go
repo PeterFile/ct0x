@@ -19,8 +19,8 @@ func TestProjectExperienceUsesScopedMessagesAndReports(t *testing.T) {
 	foreign := f
 	foreign.scope = f.fixtureChannel(t, "另一导出频道", "foreign channel")
 	messages := func(f fixture, suffix string) (domain.Message, domain.Message) {
-		original := storedVerificationSource(t, f, domain.MessageInput{Content: "核对旧版导出"}, key("source "+suffix))
-		confirmation := storedVerificationSource(t, f, domain.MessageInput{Content: "确认保留旧版表头", ReplyToMessageID: original.ID}, key("confirm "+suffix))
+		original := storedSourceMessage(t, f, domain.MessageInput{Content: "核对旧版导出"}, key("source "+suffix))
+		confirmation := storedSourceMessage(t, f, domain.MessageInput{Content: "确认保留旧版表头", ReplyToMessageID: original.ID}, key("confirm "+suffix))
 		return original, confirmation
 	}
 	localOriginal, localConfirmation := messages(f, "local")
@@ -61,7 +61,7 @@ func TestProjectExperienceUsesScopedMessagesAndReports(t *testing.T) {
 	if reply := libraryRequest(t, server, "POST", retirePath, "foreign-retirement", "", retire); reply.Code != http.StatusNotFound {
 		t.Fatalf("foreign retirement returned HTTP %d", reply.Code)
 	}
-	retire.RetirementMessageID = storedVerificationSource(t, f, domain.MessageInput{Content: "停用初版。", ReplyToMessageID: localOriginal.ID}, key("retire message")).ID
+	retire.RetirementMessageID = storedSourceMessage(t, f, domain.MessageInput{Content: "停用初版。", ReplyToMessageID: localOriginal.ID}, key("retire message")).ID
 	libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", retirePath, "retire", "", retire), 200)
 	list := libraryResponse[domain.Page[domain.ProjectExperience]](t, libraryRequest(t, server, "GET", path, "", "", nil), 200)
 	if len(list.Items) != 1 || list.Items[0].ExperienceInput != input || list.Items[0].Retirement == nil || *list.Items[0].Retirement != retire {

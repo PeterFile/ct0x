@@ -14,11 +14,11 @@ func TestExperiencePromptScopesTaskMessagesAndRetiredEvidence(t *testing.T) {
 	f := newFixture(t)
 	author := f.member(t, "修复成员", domain.Permanent)
 	member := f.member(t, "接手成员", domain.Permanent)
-	origin := storedVerificationSource(t, f, domain.MessageInput{Content: "导出兼容故障。"}, key("origin"))
+	origin := storedSourceMessage(t, f, domain.MessageInput{Content: "导出兼容故障。"}, key("origin"))
 	outside := f
 	outside.scope = f.fixtureChannel(t, "无关告警", "other-channel")
 	outsideMember := outside.member(t, member.Name, domain.Permanent)
-	confirmation := storedVerificationSource(t, f, domain.MessageInput{
+	confirmation := storedSourceMessage(t, f, domain.MessageInput{
 		Content: "确认：临时采用旧版。", ReplyToMessageID: origin.ID,
 	}, key("confirmation"))
 	experience, err := f.s.SaveExperience(f.ctx, f.scope.ProjectID, domain.ExperienceInput{
@@ -54,7 +54,7 @@ func TestExperiencePromptScopesTaskMessagesAndRetiredEvidence(t *testing.T) {
 		})
 		return req, completed
 	}
-	goal := storedVerificationSource(t, f, domain.MessageInput{
+	goal := storedSourceMessage(t, f, domain.MessageInput{
 		Content: "目标：修复旧版 CSV 导出兼容。", ReplyToMessageID: origin.ID,
 	}, key("repair goal"))
 	work := f.routedMessage(t, domain.MessageInput{
@@ -77,7 +77,7 @@ func TestExperiencePromptScopesTaskMessagesAndRetiredEvidence(t *testing.T) {
 	}
 	linked := saveWorkExperience(goal, "核对旧版 CSV 的表头")
 	unlinked := saveWorkExperience(origin, "独立讨论的导出故障")
-	unlinkedRetirement := storedVerificationSource(t, f, domain.MessageInput{
+	unlinkedRetirement := storedSourceMessage(t, f, domain.MessageInput{
 		Content: "频道说明：停用原核对方法。", ReplyToMessageID: origin.ID,
 	}, key("unlinked retirement"))
 	if _, err := f.s.RetireExperience(f.ctx, f.scope.ProjectID, linked.ID, domain.RetireExperienceInput{
@@ -106,7 +106,7 @@ func TestExperiencePromptScopesTaskMessagesAndRetiredEvidence(t *testing.T) {
 	if attemptRun.Attempt == nil {
 		t.Fatal("repair task has no completed attempt")
 	}
-	retirement := storedVerificationSource(t, f, domain.MessageInput{
+	retirement := storedSourceMessage(t, f, domain.MessageInput{
 		Content: "决定停用旧版。", ReplyToMessageID: origin.ID,
 	}, key("retirement"))
 	if _, err := f.s.RetireExperience(f.ctx, f.scope.ProjectID, experience.ID, domain.RetireExperienceInput{

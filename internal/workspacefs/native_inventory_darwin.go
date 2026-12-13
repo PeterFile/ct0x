@@ -130,7 +130,7 @@ func (s *darwinInventory) visit(f *os.File, relative string, start unix.Stat_t, 
 			return err
 		}
 		digest := sha256.New()
-		n, err := io.CopyBuffer(digest, nativeInventoryReader{ctx: s.ctx, src: io.LimitReader(f, current.Size+1)}, s.buffer)
+		n, err := io.CopyBuffer(s.budget.samples.capture(digest, s.tree.Root.ResourceKey, relative, current.Size), nativeInventoryReader{ctx: s.ctx, src: io.LimitReader(f, current.Size+1)}, s.buffer)
 		if err != nil || n != current.Size {
 			return errors.Join(ErrConflict, err)
 		}

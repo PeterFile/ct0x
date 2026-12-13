@@ -66,7 +66,7 @@ func (s *Service) validateNativeInventoryRoots(roots []workspacefs.NativeInvento
 	return nil
 }
 
-func (s *Service) captureNativeBaseline(ctx context.Context, turn domain.Turn, scope domain.NativeExecutionScope) (domain.NativeInventoryReference, error) {
+func (s *Service) captureNativeBaseline(ctx context.Context, turn domain.Turn, scope domain.NativeExecutionScope, samples *workspacefs.NativeSamples) (domain.NativeInventoryReference, error) {
 	roots := nativeInventoryRoots(scope)
 	if len(roots) == 0 {
 		return domain.NativeInventoryReference{}, nil
@@ -74,7 +74,7 @@ func (s *Service) captureNativeBaseline(ctx context.Context, turn domain.Turn, s
 	if err := s.validateNativeInventoryRoots(roots); err != nil {
 		return domain.NativeInventoryReference{}, err
 	}
-	inventory, err := workspacefs.CaptureNativeInventory(ctx, nativeInventoryBinding(turn, scope), roots)
+	inventory, err := workspacefs.CaptureNativeInventoryWithSamples(ctx, nativeInventoryBinding(turn, scope), roots, samples)
 	if err != nil {
 		return domain.NativeInventoryReference{}, domain.Problem{Code: domain.PreconditionFailed, Message: err.Error()}
 	}

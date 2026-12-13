@@ -393,7 +393,7 @@ func interruptProtectedModel(protocol *codexProtocol, turn protectedModelTurn) {
 		}); err == nil {
 			for {
 				var frame codexFrame
-				if err := protocol.w.read(&frame); err != nil || (frame.ID != nil && *frame.ID == protocol.id) {
+				if err := protocol.w.read(&frame); err != nil || frame.matchesID(protocol.id) {
 					break
 				}
 			}

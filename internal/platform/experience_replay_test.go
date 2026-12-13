@@ -67,7 +67,7 @@ func TestProjectExperienceReplayAfterTaskRevision(t *testing.T) {
 		}
 	}
 
-	origin := storedVerificationSource(t, f, domain.MessageInput{Content: "目标：核对旧版 CSV 导出"}, key("experience goal"))
+	origin := storedSourceMessage(t, f, domain.MessageInput{Content: "目标：核对旧版 CSV 导出"}, key("experience goal"))
 	if _, err := f.s.SavePolicy(f.ctx, origin.Scope, domain.PolicyInput{Tier: domain.ChatOnly, Enabled: true,
 		AllowPreparation: true, AllowAutoText: true}, key("allow experience text task")); err != nil {
 		t.Fatal(err)
@@ -83,7 +83,7 @@ func TestProjectExperienceReplayAfterTaskRevision(t *testing.T) {
 
 	otherChannel := f
 	otherChannel.scope = f.fixtureChannel(t, "另一期导出", "foreign experience channel")
-	foreignSource := storedVerificationSource(t, otherChannel, domain.MessageInput{Content: "旧导出器仍供旧版工具使用"}, key("foreign source"))
+	foreignSource := storedSourceMessage(t, otherChannel, domain.MessageInput{Content: "旧导出器仍供旧版工具使用"}, key("foreign source"))
 	foreignArgs := args
 	foreignArgs.IdempotencyKey, foreignArgs.OriginalMessageID = "foreign-source", foreignSource.ID
 	denied("proposal from another channel", call(token, domain.ToolRecordExperience, foreignArgs), domain.NotFound)
