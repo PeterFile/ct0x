@@ -289,7 +289,7 @@ export interface Dependency extends DependencyInput {
 export interface TaskInput {
   title: string;
   description?: string;
-  acceptance: string;
+  acceptance?: string;
   assignee_member_id?: ID;
   kind?: TaskKind;
   verification_required?: boolean;
@@ -320,7 +320,7 @@ export interface Mandate extends Scope {
   origin_message_id?: ID;
   objective: string;
   description?: string;
-  acceptance: string;
+  acceptance?: string;
   assignee_member_id?: ID;
   grant_ids?: ID[];
   status: "active" | "revoked" | "superseded";

@@ -149,7 +149,7 @@ func loadTaskPromptText(r domain.Reader, scope domain.Scope, task domain.TaskDet
 }
 
 func chatTaskPromptText(r domain.Reader, scope domain.Scope, request domain.Message, sources domain.TaskTextSources) (taskPromptText, error) {
-	out := taskPromptText{Title: taskRouteTitle(request.Content), Description: request.Content, Acceptance: chatAcceptanceDefault,
+	out := taskPromptText{Title: taskRouteTitle(request.Content), Description: request.Content,
 		DescriptionSources: []domain.ID{request.ID}}
 	goal, err := verificationSource(r, scope, sources.ObjectiveMessageID)
 	if err == nil && goal.ID != "" && sources.GoalSummary != "" {

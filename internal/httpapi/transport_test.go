@@ -428,7 +428,7 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 	if !names[string(domain.ToolReadArtifact)] || !names[string(domain.ToolListWorkspaceDirectory)] {
 		t.Fatalf("workspace read and list tools must both be advertised: %v", names)
 	}
-	parameters := `"idempotency_key":"write-1","title":"题目","acceptance":"标准"`
+	parameters := `"idempotency_key":"write-1","title":"题目"`
 	call := func(tool, args string) *httptest.ResponseRecorder {
 		return post(fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":%q,"arguments":{%s}}}`, tool, args))
 	}

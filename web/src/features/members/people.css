@@ -23,7 +23,7 @@
 }
 .member-row:is(:hover, :focus-within), .profile-row:is(:hover, :focus-within) { background: var(--color-hover); }
 .member-row .member-avatar-menu { padding-top: 2px; }
-.member-row .member-avatar, .member-row .avatar-art {
+.member-row .member-avatar, .member-row .member-avatar .avatar-art {
   width: 32px;
   height: 32px;
   padding: 0;

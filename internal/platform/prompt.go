@@ -386,7 +386,7 @@ func taskPromptFacts(r domain.Reader, scope domain.Scope, task domain.TaskDetail
 		}
 		if text.AcceptanceSourceID != "" {
 			facts = append(facts, domain.ContextFact{Scope: scope, TaskID: task.ID, TaskRevision: task.Revision, Revision: facts[goal].Revision,
-				Kind: domain.FactConstraint, Content: "验收条件：" + text.Acceptance, SourceMessageID: text.AcceptanceSourceID,
+				Kind: domain.FactConstraint, Content: "补充要求：" + text.Acceptance, SourceMessageID: text.AcceptanceSourceID,
 				SourceSequence: text.acceptanceSequence, ConfirmedAt: facts[goal].ConfirmedAt})
 		}
 		return facts, nil
@@ -398,8 +398,15 @@ func taskPromptFacts(r domain.Reader, scope domain.Scope, task domain.TaskDetail
 	if err != nil {
 		return nil, err
 	}
+	content := text.Title
+	if text.Description != "" {
+		content += "\n" + text.Description
+	}
+	if text.Acceptance != "" {
+		content += "\n补充要求：" + text.Acceptance
+	}
 	return append(facts, domain.ContextFact{Scope: scope, TaskID: task.ID, TaskRevision: task.Revision, Revision: 1,
-		Kind: domain.FactGoal, Content: text.Title + "\n" + text.Description + "\n验收条件：" + text.Acceptance, SourceMessageID: origin,
+		Kind: domain.FactGoal, Content: content, SourceMessageID: origin,
 		SourceSequence: message.Sequence, ConfirmedAt: task.Mandate.CreatedAt}), nil
 }
 

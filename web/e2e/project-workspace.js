@@ -22,9 +22,21 @@ async page => {
   await more.click();
   await button("任务").click();
   await button("新建任务").click();
-  await page.getByLabel("任务目标", { exact: true }).waitFor();
+  const goal = page.getByLabel("任务目标", { exact: true });
+  await goal.waitFor();
+  if (await page.getByLabel("验收条件").count()) throw new Error("任务仍要求验收条件");
   if (await page.getByLabel("请求工作区写入").count()) throw new Error("任务仍有写入勾选");
+  const title = "核对导出字段";
+  await goal.fill(title);
   await page.screenshot({ path: "task.png" });
+  const created = page.waitForResponse(response =>
+    response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/tasks"));
+  await button("创建任务").click();
+  const response = await created;
+  if (response.status() !== 201) throw new Error("只填目标未能创建任务");
+  const task = await response.json();
+  if (task.title !== title || task.acceptance || task.active_attempt_id) throw new Error("任务自动补写了要求或开始执行");
+  await page.getByRole("region", { name: "任务详情" }).getByRole("heading", { name: title, exact: true }).waitFor();
   await button("本频道待决").click();
   const input = page.getByRole("textbox", { name: "消息", exact: true });
   for (const [request, action, summary, name] of [
@@ -44,8 +56,8 @@ async page => {
   await button("策略").click();
   const saved = page.waitForResponse(response => response.url().endsWith("/policy") && response.request().method() === "PUT");
   await button("保存频道策略").click();
-  const response = await saved;
-  if (!response.ok() || "auto_verifier_member_id" in response.request().postDataJSON() || "auto_verifier_member_id" in await response.json()) {
+  const policyResponse = await saved;
+  if (!policyResponse.ok() || "auto_verifier_member_id" in policyResponse.request().postDataJSON() || "auto_verifier_member_id" in await policyResponse.json()) {
     throw new Error("频道策略保存失败或仍包含自动验证设置");
   }
   await page.getByText(/已保存策略版本/).waitFor();
