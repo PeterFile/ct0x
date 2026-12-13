@@ -15,7 +15,7 @@ func createTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scop
 }
 
 func createTaskWithDependencies(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, in domain.TaskInput, authorizer domain.ID) (domain.Task, error) {
-	if strings.TrimSpace(in.Title) == "" || strings.TrimSpace(in.Acceptance) == "" {
+	if strings.TrimSpace(in.Title) == "" {
 		return domain.Task{}, domain.Invalid
 	}
 	if in.Kind == "" {

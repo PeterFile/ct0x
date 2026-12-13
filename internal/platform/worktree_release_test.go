@@ -113,6 +113,9 @@ func testProductWorktreeCleanup(t *testing.T, discard bool) {
 		return domain.Attempt{}
 	}
 	waitFor(t, func() bool { return attempt().State == domain.RunSucceeded })
+	if changes, err := f.s.Changes(f.ctx, f.scope, domain.ChangesQuery{TaskID: task.ID}); err != nil || len(changes.Items) != 0 {
+		t.Fatalf("工作树无变更时出现历史记录 %+v %v", changes, err)
+	}
 	if attempt().Worktree == nil || attempt().Worktree.BaseCommit != base {
 		t.Fatalf("worktree did not select current Git HEAD: %+v", attempt().Worktree)
 	}

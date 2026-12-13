@@ -53,5 +53,38 @@ async page => {
     throw new Error("改选未持久化");
   }
   await page.screenshot({ path: "changed.png" });
+  await button("关闭").click();
+  await button("成员").click();
+  const panel = page.getByRole("complementary", { name: "频道详情" });
+  const avatar = panel.getByRole("button", { name: /^成员头像 codex/ });
+  const edit = async () => {
+    await panel.getByRole("button", { name: /^成员操作 codex/ }).click();
+    await page.getByRole("menuitem", { name: "更换头像" }).click();
+  };
+  await edit();
+  const shape = await panel.getByRole("radio", { name: "尖耳" }).isChecked() ? "云朵" : "尖耳";
+  const tint = await panel.getByRole("radio", { name: "薄荷绿" }).isChecked() ? "藤紫" : "薄荷绿";
+  const previous = await avatar.innerHTML();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await panel.getByRole("radio", { name: shape }).check();
+  await panel.getByRole("radio", { name: tint }).check();
+  await panel.getByRole("img", { name: "预览 " + tint + shape }).waitFor();
+  await page.screenshot({ path: "avatar-mobile.png" });
+  if (await avatar.innerHTML() !== previous) throw new Error("预览影响已保存头像");
+  await button("保存头像").click();
+  const chosen = await avatar.innerHTML();
+  if (chosen === previous) throw new Error("成员外观未更新");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.reload();
+  const sender = article.getByRole("button", { name: /^成员头像 codex/ });
+  if (await sender.innerHTML() !== chosen) throw new Error("重开后的消息头像未保留");
+  await button("成员").click();
+  if (await avatar.innerHTML() !== chosen) throw new Error("重开后的名单头像未保留");
+  await edit();
+  await panel.getByRole("img", { name: "预览 " + tint + shape }).waitFor();
+  await page.screenshot({ path: "avatar-desktop.png" });
+  await button("恢复默认").click();
+  await button("保存头像").click();
+  if (await sender.innerHTML() !== previous) throw new Error("未恢复默认头像");
   return "channel-relay-e2e passed";
 }

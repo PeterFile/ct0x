@@ -1,9 +1,9 @@
 import { useState, useSyncExternalStore } from "react";
 import type { DependencyInput, Task, TaskInput } from "../../api/types";
-import type { TaskSources } from "./TaskSources";
+import type { TaskSource } from "./TaskSources";
 import type { ChannelSelection } from "./ChannelScopePicker";
 
-export type TaskDraft = Omit<TaskInput, "dependencies"> & {
+export type TaskDraft = Omit<TaskInput, "dependencies" | "acceptance"> & {
   selection?: ChannelSelection;
   upstream?: Pick<Task, "id" | "title">;
   condition?: DependencyInput["ready_when"];
@@ -12,7 +12,7 @@ export type TaskDraft = Omit<TaskInput, "dependencies"> & {
   versionPage?: string;
   expanded?: boolean;
   showOptions?: boolean;
-  sources?: TaskSources;
+  source?: TaskSource;
   scrollTop?: number;
   cursor?: { field: string; start: number; end: number };
   submitted?: string;
