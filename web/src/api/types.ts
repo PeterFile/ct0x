@@ -139,7 +139,6 @@ export interface PolicyInput {
   default_provider_id?: string;
   default_model?: string;
   coordinator_member_id?: ID;
-  auto_verifier_member_id?: ID;
   allowed_worker_ids?: ID[];
   max_admissions: number;
   max_invite_hops: number;
@@ -542,6 +541,7 @@ export interface DecisionQuestion {
   recommended?: number;
   action?: "continue_work" | "authorize_work" | "rebind_dependency" | "review_submission" | "handover_task" | "confirm_experience";
   policy_revision?: number;
+  policy_operation?: PolicyOperation;
   requested_task?: TaskInput;
   submission_id?: ID;
   dependency_task_id?: ID;
@@ -576,6 +576,7 @@ export interface Decision extends Scope {
   answer_review?: Omit<ReviewInput, "submission_id">;
   answer_message_id?: ID;
   created_at: Timestamp;
+  expires_at?: Timestamp;
   answered_at?: Timestamp;
   withdrawn_at?: Timestamp;
 }

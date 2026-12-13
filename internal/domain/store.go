@@ -15,6 +15,8 @@ const (
 	WakeupSuppressed WakeupState = "suppressed"
 )
 
+const DelegationBatchIDPrefix = "delegation-batch-"
+
 type Wakeup struct {
 	ID ID
 	Scope
@@ -250,8 +252,10 @@ type Reader interface {
 	ActiveTerminals() ([]TerminalRun, error)
 	CountActiveTerminals() (int, error)
 	AgentRuns(Scope, ID, PageQuery) (Page[AgentRun], error)
+	UsageReceipts(UsageQuery, func(UsageReceipt)) error
 	AgentRun(ID) (AgentRun, error)
 	AgentRunActivity(ID, PageQuery) (RunActivity, error)
+	AgentRunTrace(ID) (RunTrace, error)
 	RunPublishedMessage(Turn, ID) (bool, error)
 	ArtifactReadCompleted(ExecutionIdentity, ArtifactRef, string, int64) (bool, error)
 	SubmissionArtifactReadSequence(Turn, ID) (int64, error)
@@ -293,9 +297,6 @@ type Reader interface {
 	SubmissionSealSequence(Scope, ID) (int64, error)
 	Verifications(Scope, ID, PageQuery) (Page[Verification], error)
 	Verification(Scope, ID) (Verification, error)
-	AutomaticVerificationQueue(after int64, limit int) ([]AutomaticVerification, error)
-	HasVerificationRequest(AutomaticVerification) (bool, error)
-	InProgressAutomaticVerification(Scope, ExecutionNodeID, ID, ID, VerificationRequestInput) (Verification, error)
 	Reviews(Scope, ID, PageQuery) (Page[Review], error)
 	Artifacts(Scope, PageQuery) (Page[Artifact], error)
 	Artifact(Scope, ID) (Artifact, error)
@@ -394,8 +395,6 @@ type Transaction interface {
 	InsertConstraintImpact(Scope, ConstraintImpact) error
 	InsertSubmission(Scope, Submission) error
 	InsertVerification(Scope, Verification) error
-	EnqueueAutomaticVerification(AutomaticVerification) error
-	FinishAutomaticVerification(AutomaticVerification) error
 	InsertReview(Scope, Review) error
 	SaveArtifact(Artifact) error
 	InsertArtifactVersion(Scope, ArtifactVersion) error
