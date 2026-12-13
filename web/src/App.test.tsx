@@ -272,7 +272,7 @@ describe("原生工作台", () => {
   });
 
   it("折叠分区保留当前频道，切换项目后恢复独立草稿与上次频道", async () => {
-    setup();
+    const { writes } = setup();
     render(<App />);
     const input = await openChannel("支付", "规划");
     fireEvent.change(input, { target: { value: "准备修订计划" } });
@@ -280,10 +280,43 @@ describe("原生工作台", () => {
     expect(screen.queryByRole("button", { name: "告警" })).toBeNull();
     expect(screen.getByRole("button", { name: "规划" })).toHaveAttribute("aria-current", "page");
     fireEvent.click(screen.getByRole("button", { name: "结算" }));
-    expect(await screen.findByRole("textbox", { name: "消息" })).toHaveValue("");
+    const settlement = await screen.findByPlaceholderText("给 #告警 发消息");
+    expect(settlement).toHaveValue("");
+    fireEvent.change(settlement, { target: { value: "核对结算金额" } });
     fireEvent.click(screen.getByRole("button", { name: "支付" }));
-    expect(await screen.findByRole("textbox", { name: "消息" })).toHaveValue("准备修订计划");
+    const restored = await screen.findByPlaceholderText("给 #规划 发消息");
+    expect(restored).toHaveValue("准备修订计划");
     expect(screen.getByRole("button", { name: "规划" })).toHaveAttribute("aria-current", "page");
+    fireEvent.keyDown(restored, { key: "Enter" });
+    await waitFor(() => expect(restored).toHaveValue(""));
+    expect(writes).toMatchObject([{ path: c("p1", "c2") + "/messages", body: { content: "准备修订计划" } }]);
+    fireEvent.click(screen.getByRole("button", { name: "结算" }));
+    expect(await screen.findByPlaceholderText("给 #告警 发消息")).toHaveValue("核对结算金额");
+    fireEvent.click(screen.getByRole("button", { name: "支付" }));
+    expect(await screen.findByPlaceholderText("给 #规划 发消息")).toHaveValue("");
+  });
+
+  it("新项目的默认频道一显示就切回，仍停在原项目的上次频道", async () => {
+    setup();
+    render(<App />);
+    const input = await openChannel("支付", "规划");
+    fireEvent.change(input, { target: { value: "准备修订计划" } });
+    const payment = screen.getByRole("button", { name: "支付" });
+    const switchBack = new MutationObserver(() => {
+      if (!screen.queryByPlaceholderText("给 #告警 发消息")) return;
+      switchBack.disconnect();
+      fireEvent.click(payment);
+    });
+    switchBack.observe(document.body, { childList: true, subtree: true });
+    try {
+      const settlement = screen.getByRole("button", { name: "结算" });
+      fireEvent.click(settlement);
+      expect(settlement).toHaveAttribute("aria-current", "page");
+      expect(await screen.findByPlaceholderText("给 #规划 发消息")).toHaveValue("准备修订计划");
+      expect(payment).toHaveAttribute("aria-current", "page");
+    } finally {
+      switchBack.disconnect();
+    }
   });
 
   it("从频道顶栏切换详情时可以继续输入并用 Escape 返回", async () => {

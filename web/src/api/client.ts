@@ -55,6 +55,7 @@ async function sendJSON<T>(path: string, options: Omit<RequestOptions, "body"> &
   try {
     response = await fetch(path, {
       method, signal, mode: "same-origin", redirect: "error",
+      referrerPolicy: method === "GET" ? undefined : "strict-origin",
       headers: {
         Accept: "application/json",
         ...(contentType ? { "Content-Type": contentType } : {}),
