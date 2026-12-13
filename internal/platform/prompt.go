@@ -130,7 +130,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				return err
 			}
 			input.Facts = facts
-			req.SystemPrompt += " 当本轮提供 work_inputs 时，逐项调用 confirm_work_input 确认后再按修订执行。"
+			req.SystemPrompt += " 在授权范围内自主规划、检查和测试。仅在用户明确要求时等待方案确认。当本轮提供 work_inputs 时，逐项调用 confirm_work_input 确认后再按修订执行。"
 			if preparationAllowed(delegationPolicy(p, task)) && memberAllowsTool(job.member, domain.ToolDelegateWork) {
 				req.SystemPrompt += " 需要分工时按本次所需最小范围用 delegate_work 委派。可结束本轮，平台在本批全部交回或有失败时通知你汇总。"
 				if p.CoordinatorMemberID != "" && p.CoordinatorMemberID != job.member.ID && teamCoordinator(p, p.CoordinatorMemberID) && memberAllowsTool(job.member, domain.ToolSendMessage) {
@@ -169,7 +169,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		} else if len(job.grants) > 0 {
 			req.SystemPrompt += " 仅在本次任务授权范围内使用原生工具或文件工具。只读调查不得修改文件，无法访问时说明限制。"
 		} else if job.wakeup.TaskID == "" {
-			req.SystemPrompt += " 普通聊天不能直接读写项目。用户要求分析项目或修改并测试时，通过 create_task 指向用户原话，分别选择 read_only_investigation 或 workspace_write。只讨论时不派工。"
+			req.SystemPrompt += " 普通聊天不能直接读写项目。用户要求分析项目或修改并测试时，通过 create_task 指向用户原话，分别选择 read_only_investigation 或 workspace_write。用户要求先讨论或明确要求等待方案确认时，只在频道回复，不派工。受邀 Review 时在频道回复检查意见。"
 		}
 		experiences, err := memberExperiences(tx, access{turn: job.turn, member: job.member, task: task}, "", domain.PageQuery{Limit: 12})
 		if err != nil {
