@@ -20,6 +20,7 @@ func TestModelTraceBrowser(t *testing.T) {
 	}
 	f := newFixture(t)
 	member := f.member(t, "表格分析", domain.Permanent)
+	f.fixtureChannel(t, "另一个频道", "trace-origin")
 	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 		result, err := noNativeFixture(ctx, req, emit)
 		if err != nil {
@@ -44,6 +45,7 @@ func TestModelTraceBrowser(t *testing.T) {
 		}
 		result.FirstCallUsage = &domain.Usage{InputTokens: 1558, CacheReadTokens: 318, OutputTokens: 117}
 		end := start.Add(time.Second)
+		result.Text = "样本已核对。"
 		result.FinishedAt = &end
 		return result, nil
 	}
@@ -53,7 +55,8 @@ func TestModelTraceBrowser(t *testing.T) {
 	m := f.message(t, domain.MessageInput{Content: "核对这份样本", RecipientMemberIDs: []domain.ID{member.ID}}, key("model-trace"))
 	run := waitForContextRun(t, f, f.scope, member.ID, m.Message.ID)
 	trace, err := f.s.AgentRunTrace(f.ctx, run.ID)
-	if err != nil || len(trace.Runs) != 1 || len(trace.Runs[0].UsageCalls) != 4 || trace.Runs[0].UsageCalls[3].Model != "" ||
+	if err != nil || len(trace.Runs) != 1 || trace.Runs[0].MessageID != m.Message.ID || trace.Runs[0].ReplyMessageID == "" ||
+		trace.Runs[0].ReplyMessageID != run.ReplyMessageID || len(trace.Runs[0].UsageCalls) != 4 || trace.Runs[0].UsageCalls[3].Model != "" ||
 		trace.Stats.ToolCalls != 1 || trace.Stats.FailedTools != 1 || trace.Stats.FailedRuns != 0 ||
 		trace.Stats.Usage.Input != 1402 || trace.Stats.Usage.Output != 201 || trace.Stats.Usage.CacheRead != 1258 ||
 		trace.Stats.Usage.CacheWrite != 95 || trace.Stats.Usage.UnknownCosts != 1 {

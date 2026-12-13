@@ -56,6 +56,9 @@
 }
 .ops-prose { white-space: pre-wrap; font-size: var(--text-body); }
 .ops-author, .ops-actions { flex-wrap: wrap; }
+.run-message-links button { color: var(--color-accent); background: transparent; font-size: var(--text-small); }
+.run-message-links button:enabled:hover { background: var(--color-hover); }
+.trace-dialog .run-message-links { padding: 8px var(--trace-gap) 0; }
 .ops-author time, .ops-author small { font-size: var(--text-meta); }
 .ops-author time { margin-inline-start: auto; }
 .ops :where([data-state=accepted], [data-state=passed], [data-state=succeeded], [data-state=available], [data-state=logged_in], [data-state=installed]) { color: var(--color-success); }

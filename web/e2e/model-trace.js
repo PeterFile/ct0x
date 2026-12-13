@@ -3,7 +3,7 @@ async page => {
   const button = (root, name) => root.getByRole("button", { name, exact: typeof name === "string" });
   await page.setViewportSize({ width: 1440, height: 900 });
   await button(page, "测试").click();
-  await button(page, "群").click();
+  await button(page, "另一个频道").click();
   await button(page, "Agent 运行日志").click();
   const list = page.getByRole("region", { name: "运行列表" });
   const requests = [];
@@ -66,8 +66,30 @@ async page => {
   await page.screenshot({ path: "mobile.png" });
   await button(dialog, "定位错误").click();
   if (!(await page.locator(":focus").innerText()).includes("失败")) throw Error("错误未定位到原始工具");
-  await page.keyboard.press("Escape");
+  if (!run.reply || run.reply_message_id !== record.reply_message_id || record.message_id !== run.trigger?.id) {
+    throw Error("回复或触发消息无实际来源");
+  }
+  await button(dialog, "定位成员回复").press("Enter");
   await dialog.waitFor({ state: "detached" });
   if (requests.length !== 1 || requests[0] !== "GET") throw Error("本轮追踪重复读取或写入");
+  const timeline = page.getByRole("region", { name: "消息时间线" });
+  const located = timeline.locator('[data-located="true"]');
+  await located.getByText(run.reply.content, { exact: true }).waitFor();
+  if (await located.getAttribute("data-message") !== run.reply.id) throw Error("未回到发出答复的频道");
+  await page.screenshot({ path: "reply-mobile.png" });
+  const steps = located.getByLabel("回复步骤");
+  await button(steps, "查看追踪").press("Enter");
+  await dialog.getByRole("button", { name: /失败/ }).first().waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button(page, "Agent 运行日志").click();
+  await button(list, /^已完成/).first().click();
+  await button(page, "定位触发消息").press("Enter");
+  await located.getByText(run.trigger.content, { exact: true }).waitFor();
+  if (await located.getAttribute("data-message") !== run.trigger.id || requests.some(method => method !== "GET")) {
+    throw Error("运行日志未只读定位触发消息");
+  }
+  await page.screenshot({ path: "trigger-desktop.png" });
   return { result: "model-trace-e2e passed", metrics, marks, requests };
 }
