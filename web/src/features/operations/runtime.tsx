@@ -12,6 +12,7 @@ import {
 } from "./shared";
 import { verificationStates, versionNames } from "./task-collaboration";
 import { runStates } from "./tasks";
+import { relatedTrace, type RunTrace } from "../trace/relations";
 import { publicTool } from "../../api/liveActivity";
 import { verificationLabel } from "../chat/SubmissionReceipts";
 
@@ -229,16 +230,18 @@ function RunDetails({ run, context, write, memberLabel }: { run: AgentRun; conte
   const [tracing, setTracing] = useState(false);
   const hasSteps = run.receipt?.tools?.length || run.active_tools?.length || run.receipt?.phases?.length ||
     run.active_phases?.length || run.reads?.length || run.operations?.length;
+  const relations = useRead<RunTrace>(context, (tracing || !hasSteps) && run.channel_id ? runsPath + "/" + id(run.id) + "/trace" : undefined);
+  const graph = relatedTrace(run, relations.data);
   const cancelPath = projectPath(run) + "/attempts/" + id(run.attempt?.id ?? run.id) + "/cancel";
   return <>
     <h3 className="ops-subject"><Avatar id={run.member_id} size={32} />
       {memberLabel || run.member_name || "成员不可见"}
-      {!!hasSteps && <button type="button" className="trace-open" onClick={() => setTracing(true)}>
+      {(!!hasSteps || !!graph) && <button type="button" className="trace-open" onClick={() => setTracing(true)}>
         <Icon name="runs" size={16} />查看追踪
       </button>}
     </h3>
     {tracing && <Suspense fallback={<p role="status">正在读取追踪…</p>}>
-      <TraceDialog run={run} memberLabel={memberLabel} onClose={() => setTracing(false)} />
+      <TraceDialog run={run} context={context} graph={graph} initialRunID={hasSteps ? run.id : ""} memberLabel={memberLabel} onClose={() => setTracing(false)} />
     </Suspense>}
     <Facts rows={[
       ["状态", <strong data-state={run.state}>{runStates[run.state]}</strong>],
