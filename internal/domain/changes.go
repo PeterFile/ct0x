@@ -11,6 +11,8 @@ type ChangesQuery struct {
 
 type FileChange struct {
 	WorktreeDiffFile
+	Attribution string `json:"attribution,omitempty"`
+	Interleaved bool   `json:"interleaved,omitempty"`
 	Additions   int    `json:"additions"`
 	Deletions   int    `json:"deletions"`
 	Binary      bool   `json:"binary,omitempty"`

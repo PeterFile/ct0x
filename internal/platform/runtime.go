@@ -26,7 +26,7 @@ type run struct {
 	node             *executionNode
 	grants           []domain.WorkspaceGrant
 	worktreeEligible bool
-	preexisting      map[string]bool
+	preexisting      map[string]map[string]bool
 	nativeBefore     *workspacefs.NativeSamples
 }
 
@@ -45,6 +45,9 @@ func (s *Service) Start(ctx context.Context) error {
 	var recovery []domain.Turn
 	var unlaunchedDarwin []domain.DarwinVerificationRecord
 	if err := s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
+		if err := tx.WithdrawNativeQuestions(now()); err != nil {
+			return err
+		}
 		active, err := tx.ActiveTurns()
 		if err != nil {
 			return err
@@ -306,33 +309,28 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		if err != nil {
 			return err
 		}
-		verifying := strings.HasPrefix(w.Reason, verifierPrefix)
 		suppress := func() error {
-			if verifying {
-				emit(events, domain.EventTask, w.Scope, w.TaskID)
-			}
 			if err := suppressWake(tx, w); err != nil {
 				return err
 			}
 			return settleSuppressedDelegation(tx, events, w)
 		}
-		if !verifying && (member.Status != domain.MemberActive || (member.TaskID != "" && member.TaskID != w.TaskID)) {
+		if member.Status != domain.MemberActive || (member.TaskID != "" && member.TaskID != w.TaskID) {
 			return suppress()
 		}
 		var (
-			task           domain.TaskDetails
-			attempt        domain.Attempt
-			pinnedVerifier bool
-			delegated      *domain.WorkDelegation
-			delegatedNode  domain.ExecutionNodeID
-			delegatedDir   NodeRoot
+			task          domain.TaskDetails
+			attempt       domain.Attempt
+			delegated     *domain.WorkDelegation
+			delegatedNode domain.ExecutionNodeID
+			delegatedDir  NodeRoot
 		)
 		if w.TaskID != "" {
 			task, err = tx.Task(w.Scope, w.TaskID)
 			if err != nil {
 				return err
 			}
-			if (!verifying && task.Status != domain.TaskOpen) || task.Assignment == nil || task.Mandate == nil ||
+			if task.Status != domain.TaskOpen || task.Assignment == nil || task.Mandate == nil ||
 				task.Assignment.ID != w.AssignmentID || task.Assignment.MandateID != task.Mandate.ID {
 				return suppress()
 			}
@@ -342,17 +340,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			} else if err != nil {
 				return err
 			}
-			switch {
-			case verifying:
-				work, err := verificationForWake(tx, w, task, p, member)
-				if err != nil {
-					if errors.Is(err, domain.NotFound) || errors.Is(err, domain.Forbidden) || errors.Is(err, domain.PreconditionFailed) {
-						return suppress()
-					}
-					return err
-				}
-				pinnedVerifier = work.tree != nil
-			case task.Assignment.MemberID != member.ID:
+			if task.Assignment.MemberID != member.ID {
 				d, err := s.delegationForLaunch(tx, w, task, p, member)
 				if errors.Is(err, domain.Conflict) {
 					return domain.Conflict
@@ -368,7 +356,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 					}
 				}
 				delegated = &d
-			default:
+			} else {
 				if w.Reason == "authorized_work" && w.AttemptID == "" {
 					canceled, err := tx.HasCanceledUnclaimedAttempt(w)
 					if err != nil {
@@ -400,15 +388,13 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 					return suppress()
 				}
 			}
-			if !verifying {
-				if err := readyDependencies(tx, events, w.Scope, task, task.Assignment.MemberID); err != nil {
-					if errors.Is(err, domain.Forbidden) {
-						return domain.Conflict
-					}
-					return err
+			if err := readyDependencies(tx, events, w.Scope, task, task.Assignment.MemberID); err != nil {
+				if errors.Is(err, domain.Forbidden) {
+					return domain.Conflict
 				}
+				return err
 			}
-			if !verifying && task.ActiveAttemptID != "" && task.ActiveAttemptID != w.AttemptID && task.Assignment.MemberID == member.ID {
+			if task.ActiveAttemptID != "" && task.ActiveAttemptID != w.AttemptID && task.Assignment.MemberID == member.ID {
 				attempt, err := tx.Attempt(w.ProjectID, task.ActiveAttemptID)
 				if err != nil {
 					return err
@@ -422,17 +408,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			}
 		}
 		status := s.nodeProviderStatus(node, member.ProviderID)
-		if verifying {
-			if pinnedVerifier && !supportsPinnedVerifier(node.Transport, status) {
-				return suppress()
-			}
-			if _, err := s.verifierProviderAccount(node, status, member.Model); err != nil {
-				if !readyProvider(status) {
-					return domain.Conflict
-				}
-				return suppress()
-			}
-		} else if !canScheduleMemberOn(node.Transport, status, member.Model) {
+		if !canScheduleMemberOn(node.Transport, status, member.Model) {
 			return domain.Conflict
 		}
 		del, err := tx.Delivery(w.Scope, w.DeliveryID)
@@ -530,7 +506,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			return err
 		}
 		delegatedWrite := delegated != nil && delegated.DirectoryWrite != nil
-		if w.TaskID != "" && (verifying || task.Assignment.MemberID == member.ID || delegatedWrite) {
+		if w.TaskID != "" && (task.Assignment.MemberID == member.ID || delegatedWrite) {
 			if attempt.ID == "" {
 				attempt = domain.Attempt{ID: newID(), ProjectID: w.ProjectID, ChannelID: w.ChannelID, TaskID: w.TaskID,
 					TaskRevision: task.Revision, AssignmentID: w.AssignmentID, ActorID: w.MemberID, State: domain.RunStarting, CreatedAt: at, UpdatedAt: at}
@@ -539,7 +515,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			if err := tx.SaveAttempt(attempt); err != nil {
 				return err
 			}
-			if !verifying && !delegatedWrite {
+			if !delegatedWrite {
 				task.ActiveAttemptID = attempt.ID
 				if err := tx.SaveTask(task.Task); err != nil {
 					return err
@@ -597,7 +573,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		emit(events, domain.EventTurn, w.Scope, turn.ID)
 		job = run{turn: turn, wakeup: w, member: member, attempt: attempt, session: session, project: project, grants: grants,
 			node:             node,
-			worktreeEligible: !verifying && !delegatedWrite && task.Kind == domain.CodingTask && task.WorkspaceWrite && task.Assignment != nil && task.Assignment.MemberID == member.ID}
+			worktreeEligible: !delegatedWrite && task.Kind == domain.CodingTask && task.WorkspaceWrite && task.Assignment != nil && task.Assignment.MemberID == member.ID}
 		return nil
 	})
 	return job, err
@@ -702,11 +678,11 @@ func (s *Service) execute(ctx context.Context, job run) {
 	if job.wakeup.UseWorktree || job.worktreeEligible {
 		useVolume = supportsWorktreeVolume(job.node.Transport, job.member.ProviderID)
 		job.attempt.Worktree, err = s.prepareWorktree(ctx, job, useVolume)
-		if err == nil && job.attempt.Worktree != nil {
-			job.preexisting = job.sourceChanges(ctx)
-		}
 	}
 	if err == nil {
+		if len(job.grants) > 0 && job.attempt.ID != "" {
+			job.preexisting = job.sourceChanges(ctx)
+		}
 		plan, err = s.prepareRun(ctx, job)
 		if err == nil && plan.session.ID != "" {
 			job.session, job.turn.SessionID = plan.session, plan.session.ID
@@ -721,18 +697,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 		privateRoot = job.attempt.Worktree.Path
 	}
 	if err == nil {
-		if strings.HasPrefix(job.wakeup.Reason, verifierPrefix) {
-			plan.pinnedVerifier, plan.request.NativeScope, err = s.preparePinnedVerifier(ctx, job)
-			if plan.pinnedVerifier != nil {
-				plan.pinnedVerifier.darwin = supportsDarwinVerification(job.node.Transport, job.member.ProviderID)
-				privateRoot = plan.pinnedVerifier.tree.Path
-				defer func() {
-					cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-					defer cancel()
-					s.releasePinnedVerifier(cleanup, job.turn.ID, plan.pinnedVerifier)
-				}()
-			}
-		} else if job.attempt.Worktree != nil && useVolume {
+		if job.attempt.Worktree != nil && useVolume {
 			err = s.prepareWorktreeVolumeLaunch(ctx, job, &plan.request)
 		} else if native, ok := job.node.Transport.(domain.NativeExecutionProvider); ok && native.SupportsNativeExecution(job.member.ProviderID) {
 			plan.request.NativeScope, err = s.nativeExecutionScope(ctx, job)
@@ -749,12 +714,6 @@ func (s *Service) execute(ctx context.Context, job run) {
 			plan.nativeBaseline, err = s.captureNativeBaseline(ctx, job.turn, scope, job.nativeBefore)
 		}
 	}
-	if err == nil && plan.pinnedVerifier != nil && plan.pinnedVerifier.darwin {
-		err = s.prepareDarwinVerification(ctx, job, *plan.pinnedVerifier)
-		if err == nil {
-			plan.request.DarwinVerification = &plan.pinnedVerifier.target
-		}
-	}
 	if err == nil && plan.request.CWD == "" {
 		plan.request.CWD = filepath.Join(s.cfg.DataDir, "execution", string(plan.request.SessionID))
 		err = os.MkdirAll(plan.request.CWD, 0700)
@@ -765,6 +724,11 @@ func (s *Service) execute(ctx context.Context, job run) {
 		}
 	}
 	if err == nil {
+		if !usesTaskLocalContext(job.wakeup.Reason) && memberAllowsTool(job.member, domain.ToolProposeTaskDecision) {
+			plan.request.OpenQuestion = func(ctx context.Context, question domain.NativeQuestion) (domain.NativePrompt, error) {
+				return s.openNativeQuestion(ctx, job, question)
+			}
+		}
 		receipt, err = job.node.Transport.Run(ctx, plan.request, func(e domain.ProviderEvent) error {
 			if e.Activity != nil && e.Process == nil && e.AcceptedAt == nil && e.NativeWorker == nil &&
 				e.WorktreeVolumeLease == nil && e.VerificationCommand == nil && e.DarwinVerification == nil {
@@ -1051,24 +1015,16 @@ func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.Pro
 		if err := acceptVolumeProviderEvent(tx, job, t, plan.request, e); err != nil {
 			return err
 		}
-		if e.DarwinVerification != nil {
-			if plan.request.DarwinVerification == nil || plan.pinnedVerifier == nil {
-				return domain.PreconditionFailed
-			}
-			if err := armDarwinVerification(tx, job, t, *plan.pinnedVerifier, *e.DarwinVerification); err != nil {
-				return err
-			}
+		if e.DarwinVerification != nil || e.VerificationCommand != nil {
+			return domain.PreconditionFailed
 		}
 		if e.NativeWorker != nil {
-			if plan.request.WorktreeVolume != nil || plan.request.DarwinVerification != nil {
+			if plan.request.WorktreeVolume != nil {
 				return domain.PreconditionFailed
 			}
-			if err := armNativeWorker(tx, job, plan.request.NativeScope, *e.NativeWorker, plan.nativeBaseline, plan.pinnedVerifier); err != nil {
+			if err := armNativeWorker(tx, job, plan.request.NativeScope, *e.NativeWorker, plan.nativeBaseline); err != nil {
 				return err
 			}
-		}
-		if e.VerificationCommand != nil {
-			return recordNativeVerificationCommand(tx, job, plan.pinnedVerifier, *e.VerificationCommand)
 		}
 		if e.Process != nil {
 			if plan.request.OrdinaryKernel && t.Process != *e.Process && !stoppedBeforeLaunch(t) {
@@ -1077,15 +1033,6 @@ func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.Pro
 			t.Process = *e.Process
 		}
 		if e.AcceptedAt != nil {
-			if plan.request.DarwinVerification != nil {
-				record, err := tx.DarwinVerificationRecord(t.Scope, t.ID)
-				if err != nil {
-					return err
-				}
-				if record.Lease == nil || record.Lease.Control != t.Process {
-					return domain.PreconditionFailed
-				}
-			}
 			if t.State != domain.RunCancelRequested {
 				t.State = domain.RunRunning
 			}
@@ -1217,6 +1164,11 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 	if job.nativeBefore != nil && workerDrained && receipt.NativeWorker != nil && receipt.State != domain.RunNotStarted && scheduler.ProvenTerminal(receipt.State) {
 		changes, nativeGrants = s.captureNativeChanges(ctx, job, receipt, plan)
 	}
+	var toolRoots []domain.TurnExecutionRoot
+	if job.attempt.ID != "" && receipt.State != domain.RunNotStarted && scheduler.ProvenTerminal(receipt.State) &&
+		(job.attempt.Worktree == nil || len(job.grants) > 1) && (job.nativeBefore == nil || len(nativeGrants) > 0) {
+		changes, toolRoots = s.withToolChanges(ctx, job, changes)
+	}
 	var ordinary ordinaryKernelExit
 	if plan.request.OrdinaryKernel {
 		ordinary, err = s.observeOrdinaryExit(ctx, job)
@@ -1243,7 +1195,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		if t.ClaimToken != job.turn.ClaimToken || t.SessionID != job.session.ID || t.State == domain.RunUnknown || !scheduler.Active(t.State) {
 			return domain.PreconditionFailed
 		}
-		if !plan.request.OrdinaryKernel && volume.before == nil && plan.request.DarwinVerification == nil && receipt.Process != (domain.ProcessIdentity{}) {
+		if !plan.request.OrdinaryKernel && volume.before == nil && receipt.Process != (domain.ProcessIdentity{}) {
 			if t.Process.PID != 0 && t.Process != receipt.Process {
 				receipt.State, receipt.Reason = domain.RunUnknown, "进程回执与原执行不符，等待核对"
 			} else {
@@ -1272,17 +1224,6 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 				receipt.Reason = volume.reason
 			}
 			if workerTerminal && volume.after.Lease != nil && receipt.Provider != nil {
-				receipt.Provider.Trust = domain.OSKernelSandbox
-			}
-		} else if plan.request.DarwinVerification != nil {
-			record, err := tx.DarwinVerificationRecord(t.Scope, t.ID)
-			if err != nil {
-				return err
-			}
-			workerTerminal = record.Target == *plan.request.DarwinVerification && darwinVerificationTerminal(record, t, &receipt)
-			if !workerTerminal {
-				receipt.Reason = "macOS 独立验证未确认全部进程退出，保留运行目录等待对账"
-			} else if record.Lease != nil && receipt.Provider != nil {
 				receipt.Provider.Trust = domain.OSKernelSandbox
 			}
 		} else {
@@ -1389,9 +1330,8 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			return err
 		}
 		if terminal {
-			if len(nativeGrants) > 0 && len(changes.Files) > 0 && nativeChangesAuthorized(tx, job, *plan.request.NativeScope) {
-				changes.ReplyMessageID, changes.CreatedAt = t.ReplyMessageID, t.UpdatedAt
-				if err := tx.InsertRunChanges(changes, nativeGrants[0], nativeGrants[1:]...); err != nil {
+			if len(changes.Files) > 0 && (len(nativeGrants) == 0 || nativeChangesAuthorized(tx, job, *plan.request.NativeScope)) {
+				if err := saveFileChanges(tx, job, t, changes, nativeGrants, toolRoots); err != nil {
 					return err
 				}
 			}
@@ -1399,12 +1339,6 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 				if job.attempt.Worktree != nil && seal.Revision != "" {
 					if err := insertWorktreeSeal(tx, t, job.attempt.ID, seal); err != nil {
 						return err
-					}
-					if len(changes.Files) > 0 {
-						changes.ReplyMessageID, changes.CreatedAt = t.ReplyMessageID, t.UpdatedAt
-						if err := tx.InsertRunChanges(changes, job.worktreeSourceGrant().ID); err != nil {
-							return err
-						}
 					}
 				}
 				if authorTree.Pack.SHA256 != "" {

@@ -25,19 +25,6 @@ type volumeFixtureProvider struct {
 	*testProvider
 	kernel        *provider.Provider
 	volumeSupport func() bool
-	verifier      bool
-}
-
-func (p *volumeFixtureProvider) Probe(ctx context.Context) ([]domain.ProviderStatus, error) {
-	out, err := p.testProvider.Probe(ctx)
-	if err == nil && p.verifier {
-		out[0].NativeExecution = &domain.NativeExecutionReadiness{Ready: true}
-	}
-	return out, err
-}
-
-func (p *volumeFixtureProvider) SupportsNativeVerification(id string) bool {
-	return p.verifier && id == "test"
 }
 
 func (p *volumeFixtureProvider) SupportsWorktreeVolumeExecution(id string) bool {
@@ -90,7 +77,7 @@ func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
 	backfill := scenario == "backfill"
 	f := newFixture(t)
 	kernel := provider.New("", "", t.TempDir())
-	adapter := &volumeFixtureProvider{testProvider: f.p, kernel: kernel, verifier: backfill}
+	adapter := &volumeFixtureProvider{testProvider: f.p, kernel: kernel}
 	if scenario == "readiness-changed" {
 		var observed atomic.Bool
 		observed.Store(true)
@@ -513,25 +500,7 @@ func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
 		if err := os.Remove(packPath); err != nil {
 			t.Fatal(err)
 		}
-		verifier := f.member(t, "独立验证者", domain.Permanent)
-		candidates, err := service.VerificationCandidates(f.ctx, f.scope, task.ID, submission.ID, domain.PageQuery{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		found := false
-		for _, entry := range candidates.Page.Items {
-			if entry.ID == verifier.ID {
-				found = true
-			}
-		}
-		if !found {
-			t.Fatal("sealed APFS submission is missing a candidate before publication of the pack")
-		}
-		if _, err := service.RequestVerification(f.ctx, f.scope, task.ID, domain.VerificationRequestInput{SubmissionID: submission.ID, VerifierMemberID: verifier.ID}, key("verify pre-existing sealed author volume")); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := f.db.View(f.ctx, func(r domain.Reader) error {
+	} else if err := f.db.View(f.ctx, func(r domain.Reader) error {
 		turn, err := r.Turn(result.runID)
 		if err != nil {
 			return err

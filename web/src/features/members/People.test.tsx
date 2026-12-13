@@ -102,7 +102,7 @@ it("Pi 模板可覆盖模型或沿用运行器，切换运行器不带入旧模�
   const onMutation = vi.fn();
   render(<Profiles profiles={[profile]} providers={[{
     id: "pi", name: "Pi", install: "installed", account: "logged_in", connectivity: "unchecked", transport: "rpc",
-    trust: "trusted_local", verifier_tools: false, checked_at: created_at,
+    trust: "trusted_local", mcp_tool_route: false, checked_at: created_at,
     capabilities: { resume: false, append_input: false, compact: false, usage: false, sandbox: false, mcp: false },
     pi_models: [{ provider: "magpie", model: "group/deepseek" }, { provider: "magpie", model: "group/second" }],
   }]} onMutation={onMutation} />);
