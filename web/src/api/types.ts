@@ -514,12 +514,27 @@ export interface DecisionOption {
   member_id?: ID;
 }
 
+export interface QuestionOption {
+  id: ID;
+  label: string;
+  impact?: string;
+  recommended_reason?: string;
+}
+
+export interface QuestionItem {
+  id: ID;
+  text: string;
+  kind: "yes_no" | "single" | "multiple";
+  options: QuestionOption[];
+}
+
 export interface DecisionQuestion {
+  items?: QuestionItem[];
   text: string;
   facts?: string;
   options?: DecisionOption[];
   recommended?: number;
-  action?: "continue_work" | "authorize_work" | "rebind_dependency" | "review_submission" | "handover_task" | "confirm_experience";
+  action?: "native_reply" | "continue_work" | "authorize_work" | "rebind_dependency" | "review_submission" | "handover_task" | "confirm_experience";
   policy_revision?: number;
   policy_operation?: PolicyOperation;
   requested_task?: TaskInput;
@@ -555,6 +570,7 @@ export interface Decision extends Scope {
   answer_option_index?: number;
   answer_review?: Omit<ReviewInput, "submission_id">;
   answer_message_id?: ID;
+  expires_at?: Timestamp;
   created_at: Timestamp;
   expires_at?: Timestamp;
   answered_at?: Timestamp;
@@ -573,6 +589,7 @@ export interface SubmissionReceipt {
 }
 
 export interface AnswerInput {
+  chat_source?: Scope & { message_id: ID };
   version: number;
   text?: string;
   option_index?: number;
