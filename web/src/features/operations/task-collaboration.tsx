@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Icon } from "../../Icon";
 import { useCatalog } from "../../api/queries";
 import type {
-  AgentRun, ArtifactRef, Attempt, DelegationInput, HandbackInput, Member, MemberToolName, Policy, ProviderStatus, RunState, Scope, TaskDetails, Verification, VerificationCandidatePage, VerificationRequestInput, WorkDelegation, WorkReport,
+  AgentRun, ArtifactRef, Attempt, DelegationInput, HandbackInput, Member, MemberToolName, Policy, ProviderStatus, RunState, Scope, TaskDetails, WorkDelegation, WorkReport,
 } from "../../api/types";
 import {
   artifactRef, channelPath, Data, Facts, Field, Form, id, memberOptions, RecordAuthor, Select, Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
@@ -10,27 +10,6 @@ import {
 import { ArtifactVersionPicker, type ArtifactVersionSelection } from "./ArtifactVersionPicker";
 
 const reportKinds = { progress: "进度", question: "提问", blocked: "受阻", delivered: "委派报告", handback: "回交协调员" } as const;
-export const verificationStates = { pending: "已安排", passed: "验证通过", failed: "验证失败", inconclusive: "结论不明" } as const;
-const verificationExecutionStates: Record<RunState, string> = {
-  starting: "验证正在启动",
-  running: "验证执行中",
-  cancel_requested: "已请求取消验证",
-  unknown: "验证执行结果未知",
-  not_started: "验证未启动",
-  succeeded: "验证轮次已结束",
-  failed: "验证执行失败",
-  aborted: "验证执行已终止",
-  truncated: "验证执行输出截断",
-  failed_reconciled: "验证执行经对账确认失败",
-  aborted_after_crash: "验证执行经对账确认终止",
-};
-
-export function verificationRequestStatus(check: Verification) {
-  if (check.id !== check.request_id || check.outcome !== "pending") return;
-  if (check.verdict_id) return "已收到验证结论";
-  return check.execution_state ? `${verificationExecutionStates[check.execution_state]}，尚无验证结论` : "已安排";
-}
-
 export function versionNames(artifacts?: ArtifactRef[]) {
   return artifacts?.map(ref => `${ref.artifact_id} / ${ref.version_id}`).join("，");
 }
@@ -86,16 +65,7 @@ export function TaskCollaboration({ context, write, path, task }: {
   const [loaded, setLoaded] = useState(false);
   const delegations = usePage<WorkDelegation>(context, loaded ? path + "/delegations" : "");
   const reports = usePage<WorkReport>(context, loaded ? path + "/reports" : "");
-  const verifications = usePage<Verification>(context, loaded ? path + "/verifications" : "");
-  const currentSubmission = task.status === "submitted" ? task.current_submission_id : undefined;
-  const [candidateRetry, setCandidateRetry] = useState(0);
-  const candidates = usePage<Member, VerificationCandidatePage>({ ...context, revision: context.revision + candidateRetry },
-    loaded && currentSubmission ? path + "/verification-candidates?submission_id=" + id(currentSubmission) : "");
-  const verifierOptions = [
-    ...memberOptions(candidates.data?.items ?? []),
-    ...memberOptions(candidates.data?.pending_items ?? []).map(([id, name]) => [id, `${name}（安排时核验）`] as const),
-  ];
-  const providers = useRead<Pick<ProviderStatus, "id" | "verifier_tools">[]>(context,
+  const providers = useRead<Pick<ProviderStatus, "id" | "mcp_tool_route">[]>(context,
     loaded && task.status === "open" ? "/api/v1/providers" : undefined);
   const attemptPath = loaded && task.active_attempt_id && task.mandate && task.assignment?.mandate_id === task.mandate.id &&
     (task.status === "open" || task.status === "submitted") ? path + "/attempts" : "";
@@ -121,13 +91,12 @@ export function TaskCollaboration({ context, write, path, task }: {
     policy.data.allow_preparation === true && policy.data.discussion_budget > 0;
   const providersWithMCP = new Set<string>();
   for (const provider of providers.data ?? []) {
-    if (provider.verifier_tools) providersWithMCP.add(provider.id);
+    if (provider.mcp_tool_route) providersWithMCP.add(provider.id);
   }
   const delegateMembers = canDelegate ? context.members.filter(member => member.status === "active" && member.id !== owner &&
     member.provider_id && providersWithMCP.has(member.provider_id) &&
     (!member.task_id || member.task_id === task.id) &&
     memberAllowsTool(member, "handback_work")) : [];
-  const checks = verifications.data?.items.filter(item => item.request_id) ?? [];
   const memberName = (id?: string) => id === "user" ? "本地用户" :
     id && (context.members.find(member => member.id === id)?.name || "成员不可见");
 
@@ -184,39 +153,6 @@ export function TaskCollaboration({ context, write, path, task }: {
         </Data>
         {policy.error && <p role="alert">{policy.error}</p>}
         {canHandBack && <HandbackForm key={turnID} context={context} scope={task} path={path} write={write} />}
-      </section>
-      <section aria-label="成员独立验证">
-        <h4>成员独立验证</h4>
-        <Data {...verifications}>
-          {checks.length ? checks.map(item => <article key={item.id}>
-            <RecordAuthor members={context.members} id={item.verifier_id} at={item.created_at} label="验证成员" />
-            <p data-state={item.outcome}>{verificationRequestStatus(item) ?? verificationStates[item.outcome]}</p>
-            {item.evidence && <p className="ops-prose">{item.evidence}</p>}
-            <Facts rows={[
-              ["任务版本", item.task_revision],
-              ["执行状态", item.verdict_id && item.execution_state ? verificationExecutionStates[item.execution_state] : undefined],
-              ["固定成果版本数", item.artifacts?.length],
-            ]} />
-            <TechnicalFacts rows={[
-              ["对应提交", item.submission_id], ["验证请求", item.request_id], ["验证轮次", item.turn_id],
-              ["验证执行", item.attempt_id], ["成果版本", versionNames(item.artifacts)],
-            ]} />
-          </article>) : <p>没有成员独立验证记录。</p>}
-          {verifications.controls}
-        </Data>
-        {currentSubmission && <Data error={candidates.error} data={candidates.error ? undefined : candidates.data}>
-          {candidates.data?.checks_incomplete && <p role="status">本页部分成员尚未完成核验。</p>}
-          {verifierOptions.length ? <Form key={currentSubmission} onSubmit={data => {
-            const body: VerificationRequestInput = { verifier_member_id: value(data, "verifier"), submission_id: currentSubmission };
-            return write.send(path + "/verification-requests", "POST", body, "独立验证已排队。");
-          }}>
-            <Select label="独立验证成员" name="verifier" people={[...(candidates.data?.items ?? []), ...(candidates.data?.pending_items ?? [])]}
-              options={verifierOptions} placeholder="选择当前提交的验证成员" required />
-            <Submit label="安排独立验证" busy={write.busy} />
-          </Form> : !candidates.data?.checks_incomplete && <p>本页没有可用的独立验证成员。</p>}
-          {candidates.data?.checks_incomplete && <button type="button" onClick={() => setCandidateRetry(retry => retry + 1)}>重试核验</button>}
-          {candidates.controls}
-        </Data>}
       </section>
     </>}
   </details>;

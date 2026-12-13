@@ -82,100 +82,28 @@ it("运行时间线显示实际读取的成果版本，重新打开详情后仍�
   await openReceipt();
 });
 
-it("运行时间线在失败回执旁保留已登记的独立验证结论", async () => {
-  const verification = {
-    id: "verdict", outcome: "passed", evidence: "固定提交与验收要求一致",
-    submission_id: "pinned-submission", request_id: "verification-request", created_at: at(4),
-    artifacts: [{ artifact_id: "artifact", version_id: "verified-version" }],
-  };
+it("运行时间线显示失败回执和更早的进度", async () => {
   const detail = {
-    ...run, state: "failed", verification, activity_next_cursor: "earlier",
+    ...run, state: "failed", activity_next_cursor: "earlier",
     receipt: { state: "failed", finished_at: at(5) },
   };
   const request = api({
     ["GET " + runPath]: page(detail),
     ["GET " + runPath + "/turn"]: detail,
     ["GET " + runPath + "/turn/activity?before=earlier&limit=200"]: {
-      verification, messages: [{ id: "progress", content: "核对固定成果", created_at: at(3) }],
+      messages: [{ id: "progress", content: "核对固定成果", created_at: at(3) }],
     },
   });
   render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: /^失败/ }));
   const timeline = within(await screen.findByRole("list", { name: "运行时间线" }));
-  const heading = timeline.getByText("独立验证结论");
-  const entry = within(heading.closest("li")!);
-  expect(entry.getByText("验证通过")).toBeVisible();
-  expect(entry.getByText("固定提交与验收要求一致")).toBeVisible();
-  fireEvent.click(heading);
-  expect(entry.getByText("pinned-submission")).toBeVisible();
-  expect(entry.getByText("verification-request")).toBeVisible();
-  expect(entry.getByText("verified-version", { exact: false })).toBeVisible();
   const receipt = within(timeline.getByText("执行回执").closest("li")!);
   expect(receipt.getByText("失败")).toBeVisible();
-  expect(timeline.getAllByRole("listitem").map(item => item.querySelector("time")?.dateTime)).toEqual([2, 4, 5].map(at));
+  expect(timeline.getAllByRole("listitem").map(item => item.querySelector("time")?.dateTime)).toEqual([2, 5].map(at));
   fireEvent.click(screen.getByRole("button", { name: "更早的活动" }));
   expect(await screen.findByText("核对固定成果")).toBeVisible();
   const earlier = within(screen.getByRole("list", { name: "运行时间线" }));
-  expect(earlier.getAllByText("独立验证结论")).toHaveLength(1);
-  expect(earlier.getAllByRole("listitem").map(item => item.querySelector("time")?.dateTime)).toEqual([2, 3, 4, 5].map(at));
-});
-
-it("时钟回拨后运行时间线在裁决前展示验证依据，保留迟读的显示位置", async () => {
-  const artifact = { artifact_id: "artifact", version_id: "pinned-version" };
-  const otherArtifact = { artifact_id: "other-artifact", version_id: "other-version" };
-  const verification = { id: "verdict", outcome: "passed", evidence: "固定版本已核对", created_at: at(4),
-    submission_id: "pinned-submission", artifacts: [artifact, otherArtifact] };
-  const detail = { ...run, verification, activity_next_cursor: "earlier", artifact_reads: [
-    { ...artifact, id: "late-read", created_at: at(5) },
-    { ...artifact, id: "proof-read", created_at: at(9), supports_verdict: true },
-  ] };
-  const request = api({
-    ["GET " + runPath]: page(run), ["GET " + runPath + "/turn"]: detail,
-    ["GET " + runPath + "/turn/activity?before=earlier&limit=200"]: { verification,
-      artifact_reads: [{ ...otherArtifact, id: "earlier-proof", created_at: at(8), supports_verdict: true }] },
-  });
-  render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
-  fireEvent.click(await screen.findByRole("button", { name: /运行中/ }));
-  const timeline = within(await screen.findByRole("list", { name: "运行时间线" }));
-  const entries = timeline.getAllByRole("listitem");
-  expect(entries.map(entry => entry.querySelector("time")?.dateTime)).toEqual([2, 9, 4, 5].map(at));
-  expect(within(entries[1]).getByText("读取成果")).toBeVisible();
-  expect(within(entries[2]).getByText("独立验证结论")).toBeVisible();
-  expect(within(entries[3]).getByText("读取成果")).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "更早的活动" }));
-  expect(await screen.findByText("earlier-proof")).toBeInTheDocument();
-  const earlier = within(screen.getByRole("list", { name: "运行时间线" }));
-  expect(earlier.getAllByRole("listitem").map(entry => entry.querySelector("time")?.dateTime)).toEqual([2, 8, 4].map(at));
-});
-
-it("时间线按登记顺序区分裁决前后的重读和证据读取", async () => {
-  const artifact = { artifact_id: "artifact", version_id: "pinned-version" };
-  const otherArtifact = { artifact_id: "other-artifact", version_id: "other-version" };
-  const verification = { id: "verdict", outcome: "passed", evidence: "固定版本已核对", created_at: at(4),
-    submission_id: "pinned-submission", artifacts: [artifact, otherArtifact] };
-  const reads = [
-    { ...artifact, id: "after-verdict", created_at: at(3), verdict_position: "after" },
-    { ...artifact, id: "reread-before-verdict", created_at: at(8), verdict_position: "before" },
-    { ...artifact, id: "proof-read", created_at: at(9), verdict_position: "before", supports_verdict: true },
-  ];
-  const request = api({
-    ["GET " + runPath]: page(run),
-    ["GET " + runPath + "/turn"]: { ...run, verification, artifact_reads: reads, activity_next_cursor: "older" },
-    ["GET " + runPath + "/turn/activity?before=older&limit=200"]: { verification, artifact_reads: [
-      { ...otherArtifact, id: "older-proof", created_at: at(7), verdict_position: "before", supports_verdict: true },
-    ] },
-  });
-  render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
-  fireEvent.click(await screen.findByRole("button", { name: /运行中/ }));
-  const timeline = () => within(screen.getByRole("list", { name: "运行时间线" }));
-  const displayedTimes = () => timeline().getAllByRole("listitem").map(entry => entry.querySelector("time")?.dateTime);
-  await screen.findByText("固定版本已核对");
-  expect(displayedTimes()).toEqual([2, 9, 8, 4, 3].map(at));
-  expect(timeline().getAllByRole("listitem")[3]).toHaveTextContent("独立验证结论");
-
-  fireEvent.click(screen.getByRole("button", { name: "更早的活动" }));
-  await screen.findByText("older-proof");
-  expect(displayedTimes()).toEqual([2, 7, 4].map(at));
+  expect(earlier.getAllByRole("listitem").map(item => item.querySelector("time")?.dateTime)).toEqual([2, 3, 5].map(at));
 });
 
 it("第 201 条成员发言可沿同一运行时间线回看", async () => {
@@ -369,19 +297,16 @@ it("运行正常结束仍能核对失败和未决操作，日志只展示一次�
 });
 
 it.each([
-  { verifications: [], review: undefined, verified: "独立验证结果未知", accepted: "暂无验收记录" },
-  { verifications: ["passed"], review: undefined, verified: "独立验证通过", accepted: "暂无验收记录" },
-  { verifications: ["passed"], review: "accepted", verified: "独立验证通过", accepted: "已验收" },
-  { verifications: ["failed"], review: "rejected", verified: "独立验证未通过", accepted: "已拒收" },
-  { verifications: ["failed", "passed"], review: undefined, verified: "独立验证结论不一致", accepted: "暂无验收记录" },
-  { verifications: ["passed", "pending"], review: undefined, verified: "独立验证通过，另有验证待定", accepted: "暂无验收记录" },
-])("交付单独展示提交、验证和用户验收 $verified $accepted", async ({ verifications, review, verified, accepted }) => {
-  const detail = { ...run, state: "succeeded", submission: { submission_id: "s1", verifications, review } };
+  { review: undefined, accepted: "暂无验收记录" },
+  { review: "accepted", accepted: "已验收" },
+  { review: "rejected", accepted: "已拒收" },
+])("交付单独展示提交和用户验收 $accepted", async ({ review, accepted }) => {
+  const detail = { ...run, state: "succeeded", submission: { submission_id: "s1", review } };
   const request = api({ ["GET " + runPath]: page(detail), ["GET " + runPath + "/turn"]: detail });
   render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: /已完成/ }));
   const heading = await screen.findByRole("heading", { name: "本次交付" });
   expect(heading.closest("article")).toHaveTextContent("已提交");
-  expect(heading.closest("article")).toHaveTextContent(verified);
+  expect(heading.closest("article")).not.toHaveTextContent("独立验证");
   expect(heading.closest("article")).toHaveTextContent(accepted);
 });

@@ -230,7 +230,7 @@ type codexProtocol struct {
 	id                   int
 	thread, previousTurn string
 	model                string
-	total                *domain.Usage
+	total                codexReading
 	catalog              [32]byte
 	requireWorker        func() error
 	steering             *codexSteering
@@ -321,21 +321,19 @@ type codexItem struct {
 	ExitCode               *int
 }
 type codexTurnEvents struct {
-	thread, turn        string
-	terminal            *codexTurn
-	compacted           bool
-	items               map[string]string
-	text                []string
-	first, rawFirst     *domain.Usage
-	baseline, lastTotal *domain.Usage
-	responses           map[string]bool
-	activity            activitySink
-	agentItem           string
-	verifyCWD           string
-	verifyEvent         func(domain.ProviderEvent) error
-	verifiedCommands    map[string]bool
-	window              codexContextWindow
-	modelRerouted       bool
+	thread, turn     string
+	terminal         *codexTurn
+	compacted        bool
+	items            map[string]string
+	text             []string
+	meter            codexMeter
+	activity         activitySink
+	agentItem        string
+	verifyCWD        string
+	verifyEvent      func(domain.ProviderEvent) error
+	verifiedCommands map[string]bool
+	window           codexContextWindow
+	modelRerouted    bool
 }
 
 type codexEvent struct {
@@ -369,9 +367,7 @@ func (t *codexTurnEvents) captureBaseline(frame codexFrame) error {
 		return protocolError
 	}
 	if e.ThreadID == t.thread && nativeID.MatchString(e.TurnID) {
-		if total := e.TokenUsage.Total.observation(); total != nil {
-			t.baseline = total
-		}
+		t.meter.resume(e.TokenUsage.Total)
 	}
 	return nil
 }
@@ -414,10 +410,8 @@ func (t *codexTurnEvents) consume(frame codexFrame) error {
 		return nil
 	}
 	if e.TurnID != t.turn {
-		if t.lastTotal == nil && frame.Method == "thread/tokenUsage/updated" {
-			if total := e.TokenUsage.Total.observation(); total != nil {
-				t.baseline = total
-			}
+		if frame.Method == "thread/tokenUsage/updated" {
+			t.meter.resume(e.TokenUsage.Total)
 		}
 		return nil
 	}
@@ -464,28 +458,12 @@ func (t *codexTurnEvents) consume(frame codexFrame) error {
 			}
 		}
 	case "rawResponse/completed":
-		if e.ResponseID != "" && !t.responses[e.ResponseID] {
-			if len(t.responses) == 0 {
-				t.rawFirst = e.Usage.observation()
-			}
-			t.responses[e.ResponseID] = true
-		}
+		t.meter.response(e.ResponseID, e.Usage)
 	case "thread/tokenUsage/updated":
 		if e.Turn == nil {
 			t.window.record(e.TokenUsage)
 		}
-		total := e.TokenUsage.Total.observation()
-		if total == nil {
-			return nil
-		}
-		if t.lastTotal == nil && e.TokenUsage.Last != nil {
-			delta, last := usageDelta(total, t.baseline), e.TokenUsage.Last.codexUsage.observation()
-			if delta != nil && last != nil && *delta == *last {
-				t.first = last
-			}
-		}
-		t.lastTotal = total
-
+		t.meter.update(e.TokenUsage)
 	case "model/rerouted":
 		t.modelRerouted = true
 	}
@@ -536,25 +514,19 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 	} else {
 		args["experimentalRawEvents"] = true
 	}
-	t := codexTurnEvents{thread: req.NativeSessionID, items: make(map[string]string), responses: make(map[string]bool)}
+	t := codexTurnEvents{thread: req.NativeSessionID, items: make(map[string]string)}
 	if req.NativeScope != nil && strings.HasSuffix(req.MCPURL, domain.VerifierMCPPath) {
 		t.verifyCWD, t.verifyEvent, t.verifiedCommands = req.CWD, event, make(map[string]bool)
 	}
 	if req.NativeSessionID == "" {
-		t.baseline = &domain.Usage{}
+		t.meter.baseline = codexReading{usage: &domain.Usage{}, writes: new(int64)}
 	}
 	if !compact {
 		t.activity = activitySink{event: event, token: req.MCPToken, cwd: req.CWD}
 	}
 	defer func() {
-		r.Usage = usageDelta(t.lastTotal, t.baseline)
-		if t.lastTotal != nil {
-			c.total = t.lastTotal
-		}
-		r.FirstCallUsage = t.first
-		if len(t.responses) > 0 {
-			r.FirstCallUsage = t.rawFirst
-		}
+		t.meter.record(r, c.model, !compact && !t.modelRerouted)
+		c.total = t.meter.latest
 	}()
 	if !warm {
 		data, err := c.call(method, args, t.captureBaseline)
@@ -582,7 +554,7 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 		c.thread = started.Thread.ID
 		c.model = codexObservedModel(started.Model, started.Thread.Model)
 	} else {
-		t.baseline = c.total
+		t.meter.baseline = c.total
 	}
 	t.thread = c.thread
 	r.NativeSessionID = c.thread

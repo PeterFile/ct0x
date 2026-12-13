@@ -25,14 +25,18 @@ async page => {
       requests.some(([, path]) => path.endsWith("/" + failed.id))) throw Error("未核对实际轮次或提前读取成员详情");
   const rows = dialog.getByRole("list", { name: "实际步骤" });
   const entries = rows.getByRole("listitem");
-  const values = await dialog.locator(".trace-metrics > div").evaluateAll(items =>
+  const metrics = () => dialog.locator(".trace-metrics > div, .trace-billing > div").evaluateAll(items =>
     Object.fromEntries(items.map(el => [el.querySelector("dt").textContent, el.querySelector("dd").textContent])));
+  const values = await metrics();
   const elapsed = graph.stats.elapsed_ms;
   const amount = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
   const duration = elapsed > 0 && elapsed < 1000 ? amount.format(elapsed) + " 毫秒" : amount.format(elapsed / 1000) + " 秒";
-  if (graph.stats.usage.aggregates !== 3 || graph.stats.usage.calls !== 0 || values["全程耗时"] !== duration ||
+  if (graph.stats.usage.aggregates !== 2 || graph.stats.usage.calls !== 2 || values["全程耗时"] !== duration ||
+      values["Token"] !== "130" || values["输入"] !== "82" || values["输出"] !== "16" ||
+      values["缓存读取"] !== "29" || values["缓存写入"] !== "≥ 3" || values["模型调用"] !== "≥ 2" ||
+      !["实报 $0.0015", "估算 $0.002", "未知 2 条"].every(label => values["费用"].includes(label)) ||
       values["已认领轮次"] !== "3" || values["成员"] !== "2" || values["失败轮次"] !== String(graph.stats.failed_runs) ||
-      await entries.count() !== 4 || /内部样本|private-read/.test(await dialog.innerText())) throw Error("全程统计或公开记录有误");
+      await entries.count() !== 4 || /内部样本|private-read/.test(await dialog.innerText())) throw Error("全程统计或公开记录有误 " + JSON.stringify(values));
   const marks = await rows.locator(".trace-track i").evaluateAll(bars => bars.map(bar => ({
     label: bar.closest("button").innerText, from: parseFloat(bar.style.left), width: parseFloat(bar.style.width),
   })));
@@ -70,14 +74,29 @@ async page => {
   await page.screenshot({ path: "mobile.png" });
   await button(dialog.getByLabel("步骤详情"), /样本检查/).press("Enter");
   await button(rows, /样本.csv/).waitFor();
+  const member = await metrics();
   if (await select.inputValue() !== failed.id || (await dialog.innerText()).includes("private-read") ||
-      await dialog.getByText("模型调用", { exact: true }).evaluate(el => el.nextElementSibling.textContent) !== "未知") throw Error("未按对应轮次读取公开回执");
+      member["Token"] !== "40" || member["缓存读取"] !== "13" || member["缓存写入"] !== "3" ||
+      member["模型调用"] !== "2" || member["费用"].includes("未知") || member["运行失败"] !== "1") {
+    throw Error("未按对应轮次读取公开回执 " + JSON.stringify(member));
+  }
+  await search.fill("swift");
+  await button(rows, /swift/).click();
+  if (await entries.count() !== 1 || !await dialog.getByLabel("步骤详情").getByText("估算 $0.002").isVisible()) {
+    throw Error("未核对目标轮次的模型观测点");
+  }
   await page.screenshot({ path: "member.png" });
   await button(dialog, "协作全程").click();
   await button(rows, /等待回答/).click();
   await button(dialog.getByLabel("步骤详情"), /第 3 轮/).click();
-  if (await select.inputValue() !== resumed.id || requests.some(([method]) => method !== "GET")) throw Error("追踪触发了写入或打开了错误的接续轮次");
+  await dialog.getByText(/仅有整轮用量/).waitFor();
+  const next = await metrics();
+  const traces = requests.filter(([, path]) => path.endsWith("/trace"));
+  if (next["Token"] !== "45" || next["模型调用"] !== "未知" || await rows.locator('li[data-kind="model"]').count() ||
+      traces.length !== 1 || await select.inputValue() !== resumed.id || requests.some(([method]) => method !== "GET")) {
+    throw Error("追踪重复读取或接续轮次错误 " + JSON.stringify(next));
+  }
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });
-  return { result: "parallel-trace-e2e passed", values, marks, requests: requests.length };
+  return { result: "parallel-trace-e2e passed", values, marks, member, next, traceReads: traces.length, requests: requests.length };
 }

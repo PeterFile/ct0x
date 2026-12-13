@@ -15,6 +15,9 @@ const nativeAnswerProgress = `COALESCE(CASE WHEN d.status='answered' AND d.quest
 		ORDER BY e.seq DESC LIMIT 1) END,'')`
 
 const decisionColumns = `d.id,d.project_id,d.channel_id,p.name,c.name,
+	CASE WHEN d.status<>'answered' THEN ''
+		WHEN d.question_json->>'action'='native_reply' THEN 'saved'
+		ELSE ` + answerProgress + ` END,
 	COALESCE((SELECT cm.name FROM channel_members cm WHERE cm.id=d.author_member_id AND cm.project_id=d.project_id AND cm.channel_id=d.channel_id),''),COALESCE(d.task_id,''),
 	COALESCE(d.task_revision,0),COALESCE(d.assignment_id,''),COALESCE(d.mandate_id,''),COALESCE(d.authority_generation,0),
 	COALESCE(d.owner_member_id,''),d.kind,d.relay,d.status,d.source_message_id,d.author_member_id,COALESCE(d.author_turn_id,''),
@@ -40,10 +43,16 @@ const decisionFrom = ` FROM decisions d
 const decisionSelect = `SELECT ` + decisionColumns + `,NULL,NULL` + decisionFrom
 
 func scanDecision(row scanner) (d domain.Decision, err error) {
-	err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.ProjectName, &d.ChannelName, &d.AuthorName, &d.TaskID, &d.TaskRevision, &d.AssignmentID,
+	err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.ProjectName, &d.ChannelName, &d.AnswerProgress, &d.AuthorName, &d.TaskID, &d.TaskRevision, &d.AssignmentID,
 		&d.MandateID, &d.AuthorityGeneration, &d.OwnerMemberID, &d.Kind, &d.Relay, &d.Status, &d.SourceMessageID, &d.AuthorMemberID,
 		&d.AuthorTurnID, &d.Version, jsonInto(&d.Question), &d.AnswerID, &d.AnswerText, &d.AnswerOptionIndex, &d.AnswerMessageID,
 		when(&d.CreatedAt), maybeWhen(&d.ExpiresAt), maybeWhen(&d.AnsweredAt), maybeWhen(&d.WithdrawnAt), &d.NativeReplyState, jsonInto(&d.Answers), jsonInto(&d.Worktree), jsonInto(&d.UnavailableOptionIndices), jsonInto(&d.AnswerReview))
+	switch d.NativeReplyState {
+	case domain.NativeReceived:
+		d.AnswerProgress = domain.AnswerReceived
+	case domain.NativeResumed:
+		d.AnswerProgress = domain.AnswerResumed
+	}
 	return
 }
 
@@ -350,19 +359,6 @@ func (r repository) WorkReports(s domain.Scope, task domain.ID, q domain.PageQue
 			&w.CoordinatorMemberID, &w.Kind, &w.Report, jsonInto(&w.Artifacts), &w.NoticeMessageID, &w.DeliveryID, when(&w.CreatedAt))
 		return
 	}, q, func(w domain.WorkReport) []string { return timeKey(w.CreatedAt, w.ID) }, query, "created_at, id", args...)
-}
-
-func (r repository) DeliveredWorkReportAuthors(s domain.Scope, task domain.ID, revision int64) ([]domain.ID, error) {
-	return readList(r, func(row scanner) (member domain.ID, err error) {
-		err = row.Scan(&member)
-		return
-	}, `SELECT DISTINCT d.member_id FROM task_work_delegations d
-		WHERE d.project_id=?1 AND d.channel_id=?2 AND d.task_id=?3 AND d.task_revision=?4
-		AND EXISTS(SELECT 1 FROM task_work_reports r WHERE r.delegation_id=d.id AND r.kind='delivered')
-		UNION
-		SELECT DISTINCT member_id FROM workspace_operations
-		WHERE project_id=?1 AND channel_id=?2 AND task_id=?3 AND task_revision=?4`,
-		s.ProjectID, s.ChannelID, task, revision)
 }
 
 func (r repository) InsertDelegation(d domain.WorkDelegation) error {

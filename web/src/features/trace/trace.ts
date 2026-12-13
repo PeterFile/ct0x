@@ -1,7 +1,7 @@
 import { publicTool } from "../../api/liveActivity";
 import type { AgentRun, ExecutionReceipt } from "../../api/types";
 import { runStates } from "../operations/tasks";
-import type { RunTrace } from "./relations";
+import { modelMetrics, publicModel, type MeasuredRun, type RunTrace, type UsageCall } from "./models";
 
 const phases = {
   thinking: "模型思考", responding: "组织回复", working: "执行工作",
@@ -16,7 +16,8 @@ const outcomes = {
 
 export type TraceStep = {
   id: string;
-  kind: "phase" | "wait" | "tool" | "file" | "result" | "run" | "handoff";
+  kind: "phase" | "wait" | "tool" | "file" | "result" | "run" | "handoff" | "model";
+  call?: UsageCall;
   memberID?: string;
   recordedMS?: number;
   targets?: { id: string; label: string }[];
@@ -73,10 +74,16 @@ function timeline(steps: TraceStep[], created?: number, finished?: number) {
   return { from, span, rows, errors, longest, canReplay };
 }
 
-export function runTrace(run: AgentRun) {
+export function runTrace(run: AgentRun, measurement?: MeasuredRun) {
   const receipt = run.receipt;
   const tools = receipt?.tools ?? run.active_tools ?? [];
   const steps: TraceStep[] = [];
+  for (const [index, call] of (measurement?.usage_calls ?? []).entries()) {
+    steps.push({
+      id: "model-" + index, kind: "model", name: "模型调用 " + (index + 1), detail: publicModel(call.model),
+      source: "模型用量回执", state: "已记录", end: timestamp(call.time), point: true, call,
+    });
+  }
   for (const phase of receipt?.phases ?? run.active_phases ?? []) {
     const end = timestamp(phase.finished_at);
     const wait = phase.phase === "awaiting_receipt" || phase.phase === "checking_receipt";
@@ -123,7 +130,7 @@ export function runTrace(run: AgentRun) {
   }
   const created = timestamp(run.created_at);
   const finished = receipt?.state === "unknown" ? undefined : timestamp(receipt?.finished_at);
-  const total = elapsed(created, finished);
+  const total = measurement ? measurement.stats.elapsed_ms : elapsed(created, finished);
   const trace = timeline(steps, created, finished);
   const accounting = receipt?.accounting;
   const usage = accounting?.usage ?? receipt?.usage;
@@ -132,8 +139,10 @@ export function runTrace(run: AgentRun) {
   const write = accounting?.cache_write_tokens;
   const valid = usage && count(usage.input_tokens) && count(usage.cache_read_tokens) && count(usage.output_tokens) &&
     usage.cache_read_tokens <= usage.input_tokens && count(tokens);
-  const metrics = [
-    ["耗时", total === undefined ? "未知" : duration(total)],
+  const time = count(total) ? duration(total) : "未知";
+  const counts = measurement && modelMetrics(measurement.stats, measurement.usage_calls ?? [], time);
+  const metrics = counts?.metrics ?? [
+    ["耗时", time],
     ["费用", costLabel(accounting?.cost)],
     ["Token", valid && tokens !== undefined ? number.format(tokens) : "未知"],
     ["缓存读取", valid ? number.format(usage.cache_read_tokens) : "未知"],
@@ -142,8 +151,9 @@ export function runTrace(run: AgentRun) {
     ["工具调用", (truncated ? "≥ " : "") + tools.length],
     ["失败步骤", String(trace.errors.length)],
   ];
-  const partial = truncated || receipt?.phases_cropped || run.active_phases_cropped || run.activity_next_cursor || accounting?.complete === false;
-  return { ...trace, metrics, partial };
+  const partial = truncated || receipt?.phases_cropped || run.active_phases_cropped || run.activity_next_cursor ||
+    (measurement ? measurement.stats.incomplete_usage_runs > 0 || measurement.stats.incomplete_tool_runs > 0 : accounting?.complete === false);
+  return { ...trace, metrics, counts, partial, measurement, clock: total ?? trace.span };
 }
 
 const links = {
@@ -162,10 +172,13 @@ export function collaborationTrace(graph: RunTrace) {
   const members = new Set(graph.runs.map(run => run.member_id));
   const steps: TraceStep[] = graph.runs.map((entry, index) => {
     const target = choices[index];
+    const failed = entry.state === "failed" || entry.state === "failed_reconciled";
+    const toolError = entry.stats.failed_tools > 0;
     const recordedMS = entry.state !== "unknown" && count(entry.stats?.elapsed_ms) ? entry.stats.elapsed_ms : undefined;
     return {
       id: "run-" + entry.id, kind: "run", memberID: entry.member_id, name: target.label, targets: [target],
-      source: "运行认领记录", state: runStates[entry.state], failed: entry.state === "failed" || entry.state === "failed_reconciled",
+      source: "运行认领记录", state: toolError && !failed ? runStates[entry.state] + " · 有工具失败" : runStates[entry.state],
+      failed: failed || toolError,
       start: timestamp(entry.created_at), end: recordedMS === undefined ? undefined : timestamp(entry.finished_at), recordedMS,
     };
   });
@@ -186,9 +199,8 @@ export function collaborationTrace(graph: RunTrace) {
   const trace = timeline(steps);
   const stats = graph.stats;
   const total = !graph.partial && count(stats?.elapsed_ms) ? stats.elapsed_ms : undefined;
-  const metrics = [
-    ["全程耗时", total === undefined ? "未知" : duration(total)], ["成员", String(members.size)],
-    ["已认领轮次", String(choices.length)], ["失败轮次", count(stats?.failed_runs) ? String(stats.failed_runs) : "未知"],
-  ];
-  return { ...trace, metrics, choices, partial: graph.partial, clock: total ?? trace.span };
+  const counts = modelMetrics(stats, graph.runs.flatMap(run => run.usage_calls ?? []),
+    total === undefined ? "未知" : duration(total), "全程耗时");
+  const partial = graph.partial || stats.incomplete_usage_runs > 0 || stats.incomplete_tool_runs > 0;
+  return { ...trace, metrics: counts.metrics, counts, choices, members: members.size, partial, clock: total ?? trace.span };
 }

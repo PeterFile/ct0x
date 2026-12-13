@@ -51,6 +51,14 @@ func TestParallelTraceBrowser(t *testing.T) {
 		}
 		finish := time.Now().UTC()
 		result.FinishedAt = &finish
+		if id.MemberID == peer.ID {
+			actual, estimated := .0015, .002
+			result.Usage = &domain.Usage{InputTokens: 34, CacheReadTokens: 13, OutputTokens: 6}
+			result.UsageCalls = []domain.UsageCall{
+				{Time: start, Model: "demo/atlas", UsageTokens: domain.UsageTokens{Input: 13, Output: 4, CacheRead: 6, CacheWrite: 1}, CostBasis: domain.UsageActual, CostUSD: &actual},
+				{Time: finish, Model: "demo/swift", UsageTokens: domain.UsageTokens{Input: 5, Output: 2, CacheRead: 7, CacheWrite: 2}, CostBasis: domain.UsageEstimated, CostUSD: &estimated},
+			}
+		}
 		return result, nil
 	}
 	if err := f.s.Start(f.ctx); err != nil {
@@ -80,7 +88,9 @@ func TestParallelTraceBrowser(t *testing.T) {
 	if len(trace.Runs) != 3 || len(trace.Links) != 1 || trace.Links[0].ToRunID != next.identity.TurnID || trace.Links[0].FromRunID != first.identity.TurnID || trace.Links[0].State != "answered" {
 		t.Fatalf("待答与恢复记录不符 %+v", trace)
 	}
-	if trace.Stats.ElapsedMS == nil || trace.Stats.FailedRuns != 1 || trace.Stats.Usage.Aggregates != 3 || trace.Stats.Usage.Calls != 0 {
+	totals := trace.Stats.Usage
+	if trace.Stats.ElapsedMS == nil || trace.Stats.FailedRuns != 1 || totals.Aggregates != 2 || totals.Calls != 2 ||
+		totals.Input != 82 || totals.Output != 16 || totals.CacheRead != 29 || totals.CacheWrite != 3 || totals.UnknownCosts != 2 {
 		t.Fatalf("追踪缺少真实耗时、失败或整轮用量 %+v", trace.Stats)
 	}
 	evidence := os.Getenv("AW_PARALLEL_TRACE_EVIDENCE")

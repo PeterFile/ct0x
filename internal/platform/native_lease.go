@@ -7,17 +7,11 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func armNativeWorker(tx domain.Transaction, job run, planned *domain.NativeExecutionScope, lease domain.NativeWorkerLease, baseline domain.NativeInventoryReference, verifier *preparedPinnedVerification) error {
+func armNativeWorker(tx domain.Transaction, job run, planned *domain.NativeExecutionScope, lease domain.NativeWorkerLease, baseline domain.NativeInventoryReference) error {
 	if planned == nil || !lease.Worker.Valid() {
 		return domain.PreconditionFailed
 	}
-	var current *domain.NativeExecutionScope
-	var err error
-	if verifier != nil {
-		current, _, err = revalidatePinnedVerifier(tx, job, *verifier)
-	} else {
-		current, err = currentNativeExecutionScope(tx, job)
-	}
+	current, err := currentNativeExecutionScope(tx, job)
 	if err != nil {
 		return err
 	}

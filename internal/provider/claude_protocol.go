@@ -33,35 +33,41 @@ type claudeConnection struct {
 }
 
 type claudeFrame struct {
-	Type      string          `json:"type"`
-	Subtype   string          `json:"subtype"`
-	SessionID string          `json:"session_id"`
-	RequestID string          `json:"request_id"`
-	IsError   bool            `json:"is_error"`
-	Result    string          `json:"result"`
-	Response  json.RawMessage `json:"response"`
-	Message   json.RawMessage `json:"message"`
-	Usage     *claudeRawUsage `json:"usage"`
-	ModelUsage map[string]claudeModelUsage `json:"modelUsage"`
+	Type         string                      `json:"type"`
+	Subtype      string                      `json:"subtype"`
+	SessionID    string                      `json:"session_id"`
+	RequestID    string                      `json:"request_id"`
+	IsError      bool                        `json:"is_error"`
+	Result       string                      `json:"result"`
+	Response     json.RawMessage             `json:"response"`
+	Message      json.RawMessage             `json:"message"`
+	Event        json.RawMessage             `json:"event"`
+	ParentToolID string                      `json:"parent_tool_use_id"`
+	TotalCostUSD json.RawMessage             `json:"total_cost_usd"`
+	Usage        *claudeRawUsage             `json:"usage"`
+	ModelUsage   map[string]claudeModelUsage `json:"modelUsage"`
 }
 
 type claudeRawUsage struct {
-	InputTokens              int64 `json:"input_tokens"`
-	OutputTokens             int64 `json:"output_tokens"`
-	CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
-	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+	InputTokens              *int64 `json:"input_tokens"`
+	OutputTokens             *int64 `json:"output_tokens"`
+	CacheReadInputTokens     *int64 `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens *int64 `json:"cache_creation_input_tokens"`
 }
 
 type claudeModelUsage struct {
-	InputTokens              int64 `json:"inputTokens"`
-	OutputTokens             int64 `json:"outputTokens"`
-	CacheReadInputTokens     int64 `json:"cacheReadInputTokens"`
-	CacheCreationInputTokens int64 `json:"cacheCreationInputTokens"`
-	ContextWindow            int64 `json:"contextWindow"`
+	CostUSD                  json.RawMessage `json:"costUSD"`
+	InputTokens              int64           `json:"inputTokens"`
+	OutputTokens             int64           `json:"outputTokens"`
+	CacheReadInputTokens     int64           `json:"cacheReadInputTokens"`
+	CacheCreationInputTokens *int64          `json:"cacheCreationInputTokens"`
+	ContextWindow            int64           `json:"contextWindow"`
 }
 
 type claudeTurnResult struct {
 	adapterResult
+	calls               []domain.UsageCall
+	accounting          *domain.InferenceAccounting
 	promptCacheRejected bool
 	cancelledBySignal   bool
 }
@@ -128,6 +134,7 @@ func (c *claudeConnection) initialize() (claudeInitInfo, error) {
 
 func (c *claudeConnection) runTurn(req domain.RunRequest) (claudeTurnResult, error) {
 	var out claudeTurnResult
+	var calls claudeCallStream
 	if cancelRequested(c.cancel) {
 		out.state = domain.RunAborted
 		return out, nil
@@ -144,13 +151,16 @@ func (c *claudeConnection) runTurn(req domain.RunRequest) (claudeTurnResult, err
 	if err := c.w.send(payload); err != nil {
 		return out, err
 	}
+	var questions claudeQuestions
+	defer questions.close()
 	cancel := c.cancel
 	signalled := false
 	read := func() (json.RawMessage, error) {
-		raw, err := c.w.next(cancel)
+		raw, err := questions.next(c, cancel)
 		if !errors.Is(err, errAdapterCancelRequested) {
 			return raw, err
 		}
+		questions.close()
 		cancel = nil
 		signalled = true
 		_ = c.w.send(map[string]any{
@@ -187,15 +197,31 @@ func (c *claudeConnection) runTurn(req domain.RunRequest) (claudeTurnResult, err
 			c.sessionID = frame.SessionID
 		}
 		switch frame.Type {
+		case "control_request", "control_cancel_request":
+			if err := questions.control(c, &req, frame, raw); err != nil {
+				return out, err
+			}
 		case "system":
 			if frame.Subtype == "init" && c.validSessionID(frame.SessionID) {
 				c.sessionID = frame.SessionID
+			}
+		case "stream_event":
+			if frame.ParentToolID == "" && frame.SessionID == c.sessionID && c.sessionID != "" {
+				calls.observe(&frame, &req)
 			}
 		case "assistant":
 			if err := c.handleAssistant(frame); err != nil {
 				return out, err
 			}
+			if req.OpenQuestion != nil && !signalled {
+				if err := questions.assistant(c, frame, raw); err != nil {
+					return out, err
+				}
+			}
 		case "user":
+			if err := questions.receipt(c.w.ctx, frame, raw); err != nil {
+				return out, err
+			}
 			if err := c.handleUserToolResults(frame); err != nil {
 				return out, err
 			}
@@ -214,7 +240,7 @@ func (c *claudeConnection) runTurn(req domain.RunRequest) (claudeTurnResult, err
 			if out.text == "" {
 				out.text = c.text.String()
 			}
-			out.usage = buildClaudeUsage(frame.Usage, frame.ModelUsage)
+			out.setUsage(frame, calls, req.NativeSessionID != "")
 			out.contextWindow = c.buildContextWindow(req.ContextGeneration, frame.ModelUsage)
 			if signalled {
 				out.state = domain.RunAborted
@@ -225,10 +251,15 @@ func (c *claudeConnection) runTurn(req domain.RunRequest) (claudeTurnResult, err
 				out.state = domain.RunFailed
 				out.exitCode = 0
 				out.reason = "Claude Code 报告执行失败"
-				if strings.Contains(strings.ToLower(out.text), "prompt_cache_key") {
+				if len(questions.requests) == 0 && strings.Contains(strings.ToLower(out.text), "prompt_cache_key") {
 					out.promptCacheRejected = true
 				}
 			} else {
+				if p := questions.pending; p != nil && p.received && frame.SessionID == questions.session {
+					if err := p.prompt.Record(c.w.ctx, domain.NativeResumed); err != nil {
+						return out, err
+					}
+				}
 				out.state = domain.RunSucceeded
 				out.exitCode = 0
 			}
@@ -268,7 +299,8 @@ func (c *claudeConnection) handleAssistant(frame claudeFrame) error {
 		c.lastModel = msg.Model
 	}
 	if msg.Usage != nil {
-		total := msg.Usage.InputTokens + msg.Usage.CacheReadInputTokens + msg.Usage.CacheCreationInputTokens
+		counts := msg.Usage.tokens()
+		total := counts.Input + counts.CacheRead + counts.CacheWrite
 		if total >= 0 {
 			c.latestContextTokens = &total
 		}
@@ -404,29 +436,6 @@ func (c *claudeConnection) describeTool(name string, rawInput json.RawMessage) (
 	}
 }
 
-func buildClaudeUsage(raw *claudeRawUsage, models map[string]claudeModelUsage) *domain.Usage {
-	if raw != nil {
-		totalIn := raw.InputTokens + raw.CacheReadInputTokens + raw.CacheCreationInputTokens
-		if totalIn > 0 || raw.OutputTokens > 0 || raw.CacheReadInputTokens > 0 {
-			return &domain.Usage{
-				InputTokens:     totalIn,
-				CacheReadTokens: raw.CacheReadInputTokens,
-				OutputTokens:    raw.OutputTokens,
-			}
-		}
-	}
-	var in, cacheRead, out int64
-	for _, m := range models {
-		in += m.InputTokens + m.CacheReadInputTokens + m.CacheCreationInputTokens
-		cacheRead += m.CacheReadInputTokens
-		out += m.OutputTokens
-	}
-	if in == 0 && cacheRead == 0 && out == 0 {
-		return nil
-	}
-	return &domain.Usage{InputTokens: in, CacheReadTokens: cacheRead, OutputTokens: out}
-}
-
 func (c *claudeConnection) buildContextWindow(generation string, models map[string]claudeModelUsage) *domain.ContextWindowObservation {
 	if generation == "" || len(models) == 0 || c.sessionID == "" {
 		return nil
@@ -450,7 +459,8 @@ func (c *claudeConnection) buildContextWindow(generation string, models map[stri
 		v := *c.latestContextTokens
 		latest = &v
 	} else {
-		total := selected.InputTokens + selected.CacheReadInputTokens + selected.CacheCreationInputTokens
+		t := selected.tokens()
+		total := t.Input + t.CacheRead + t.CacheWrite
 		if total > 0 {
 			latest = &total
 		}

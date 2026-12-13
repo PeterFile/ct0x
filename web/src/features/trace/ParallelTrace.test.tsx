@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { AgentRun } from "../../api/types";
 import { TraceDialog } from "./TraceDialog";
+import type { TraceStats } from "./models";
 import { stubDialogMethods } from "../../test/dialog";
 import OperationsPanel from "../operations";
 import type { ApiRequest } from "../operations/shared";
@@ -11,14 +12,19 @@ stubDialogMethods();
 const at = (second: number) => new Date(Date.UTC(2026, 1, 7, 6, 0, second)).toISOString();
 const path = "/api/v1/me/agent-runs";
 const scope = { project_id: "p", channel_id: "c", task_id: "t" };
+const totals: TraceStats = {
+  tool_calls: 0, failed_tools: 0, failed_runs: 0, incomplete_tool_runs: 0, incomplete_usage_runs: 0,
+  usage: { input: 12, output: 6, cache_read: 8, cache_write: 3, calls: 0, aggregates: 1,
+    actual_usd: 0, estimated_usd: 0, subscription_usd: 0, unknown_costs: 1, unknown_cache_writes: 0 },
+};
 const anchor = {
   ...scope, id: "root", member_id: "m1", member_name: "小林", state: "succeeded", trust: "trusted_local",
-  created_at: at(0), finished_at: at(6), stats: { elapsed_ms: 6000, failed_runs: 0 },
+  created_at: at(0), finished_at: at(6), stats: { ...totals, elapsed_ms: 6000, failed_runs: 0 },
 };
-const peer = { ...anchor, id: "peer", member_id: "m2", member_name: "复核", state: "failed", created_at: at(1), finished_at: at(5), stats: { elapsed_ms: 4000, failed_runs: 1 } };
-const continuation = { ...anchor, id: "back", created_at: at(7), finished_at: at(10), stats: { elapsed_ms: 3000, failed_runs: 0 } };
+const peer = { ...anchor, id: "peer", member_id: "m2", member_name: "复核", state: "failed", created_at: at(1), finished_at: at(5), stats: { ...totals, elapsed_ms: 4000, failed_runs: 1 } };
+const continuation = { ...anchor, id: "back", created_at: at(7), finished_at: at(10), stats: { ...totals, elapsed_ms: 3000, failed_runs: 0 } };
 const graph = {
-  ...scope, run_id: anchor.id, runs: [anchor, peer, continuation], stats: { elapsed_ms: 10000, failed_runs: 1 },
+  ...scope, run_id: anchor.id, runs: [anchor, peer, continuation], stats: { ...totals, elapsed_ms: 10000, failed_runs: 1 },
   links: [
     { kind: "delegation", source_id: "internal-task", from_run_id: "root", to_run_id: "peer", created_at: at(1), finished_at: at(4), state: "reported" },
     { kind: "report", source_id: "internal-report", from_run_id: "peer", to_run_id: "back", created_at: at(4), finished_at: at(7), state: "delivered" },
@@ -111,14 +117,15 @@ it("切换轮次丢弃迟到的成功响应，跨频道详情不可用，权限�
   fireEvent.click(trace.getByRole("button", { name: "协作全程" }));
   snapshot.channel_id = "foreign";
   refresh();
-  expect(await screen.findByText("本轮没有公开步骤")).toBeVisible();
-  expect(trace.queryByLabelText("切换追踪轮次")).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(await screen.findByRole("alert")).toHaveTextContent("不可用");
+  expect(screen.queryByLabelText("切换追踪轮次")).toBeNull();
   expect(screen.queryByRole("button", { name: "查看追踪" })).toBeNull();
 });
 
 it("未取得可信终点时，不把更新时间或整轮汇总当作时长和模型调用", async () => {
-  panel({ ...graph, stats: { failed_runs: 1, usage: { calls: 0, aggregates: 3 } },
-    runs: [{ ...anchor, stats: { failed_runs: 0 } }, peer, continuation] });
+  panel({ ...graph, stats: { ...totals, failed_runs: 1, usage: { ...totals.usage, aggregates: 3 } },
+    runs: [{ ...anchor, stats: totals }, peer, continuation] });
   const trace = await openTrace();
   expect(trace.getByText("全程耗时").nextElementSibling).toHaveTextContent("未知");
   expect(trace.getByRole("button", { name: /^小林.*第 1 轮/ })).toHaveTextContent("耗时未知");
@@ -133,7 +140,7 @@ it("从独立消息的追踪按钮进入时保留单轮步骤，并能用键盘�
     const detail = { ...anchor, reads: [{ id: "public", path: "周末.csv", created_at: at(1) }] };
     render(<TraceDialog run={detail as unknown as AgentRun} memberLabel="范围核对" onClose={() => {}} />);
     const trace = within(await screen.findByRole("dialog"));
-    expect(trace.getByRole("button", { name: /周末.csv/ })).toBeVisible();
+    expect(await trace.findByRole("button", { name: /周末.csv/ })).toBeVisible();
     const choice = await trace.findByLabelText("切换追踪轮次");
     expect(choice).toHaveValue("root");
     fireEvent.click(trace.getByRole("button", { name: "协作全程" }));
@@ -147,11 +154,43 @@ it("从独立消息的追踪按钮进入时保留单轮步骤，并能用键盘�
 
 it("服务端对整段取整后，摘要、时间轴和回放终点使用同一毫秒数", async () => {
   const first = { ...anchor, created_at: "2026-02-07T06:00:00.000900Z", finished_at: "2026-02-07T06:00:00.100100Z",
-    stats: { elapsed_ms: 99, failed_runs: 0 } };
+    stats: { ...totals, elapsed_ms: 99, failed_runs: 0 } };
   panel({ ...graph, runs: [first, { ...peer, created_at: first.created_at, finished_at: first.finished_at,
-    stats: { elapsed_ms: 99, failed_runs: 1 } }], links: [], stats: { failed_runs: 1, elapsed_ms: 99 } });
+    stats: { ...totals, elapsed_ms: 99, failed_runs: 1 } }], links: [], stats: { ...totals, failed_runs: 1, elapsed_ms: 99 } });
   const trace = await openTrace();
   expect(trace.getByText("全程耗时").nextElementSibling).toHaveTextContent("99 毫秒");
   expect(trace.getByRole("slider")).toHaveAttribute("max", "99");
   expect(trace.queryByText("100 毫秒")).toBeNull();
+});
+
+it("全程与成员复用一份授权追踪，分别核对整轮、调用点、失败和费用", async () => {
+  const measured = { ...peer, state: "succeeded", stats: {
+    ...totals, elapsed_ms: 4000, tool_calls: 2, failed_tools: 1,
+    usage: { ...totals.usage, calls: 1, aggregates: 0, unknown_costs: 0, subscription_usd: 0.006 },
+  }, usage_calls: [{ time: at(2), model: "provider/atlas", input: 12, output: 6, cache_read: 8,
+    cache_write: 3, cost_basis: "subscription", cost_usd: 0.006 }] };
+  const { request } = panel({ ...graph, runs: [anchor, measured, continuation],
+    stats: { ...totals, tool_calls: 2, failed_tools: 1, elapsed_ms: 10000, usage: {
+      ...totals.usage, input: 36, output: 18, cache_read: 24, cache_write: 9, calls: 1,
+      aggregates: 2, subscription_usd: 0.006, unknown_costs: 2,
+    } } }, () => ({ ...measured, receipt: { state: "succeeded", finished_at: at(5) } }));
+  const trace = await openTrace();
+  expect(trace.getByText("Token").nextElementSibling).toHaveTextContent("87");
+  expect(trace.getByText("模型调用").nextElementSibling).toHaveTextContent("≥ 1");
+  expect(trace.getByText("工具失败").nextElementSibling).toHaveTextContent("1");
+  expect(trace.getByText("失败轮次").nextElementSibling).toHaveTextContent("0");
+  expect(trace.getByText("未知 2 条")).toBeVisible();
+  expect(trace.getByText("订阅等价 $0.006")).toBeVisible();
+  expect(trace.queryByText(/provider\/atlas/)).toBeNull();
+  fireEvent.click(trace.getByRole("button", { name: "定位错误" }));
+  expect(trace.getByRole("button", { name: /复核.*有工具失败/ })).toHaveFocus();
+  fireEvent.click(within(trace.getByLabelText("步骤详情")).getByRole("button", { name: /复核/ }));
+  const model = await trace.findByRole("button", { name: /provider\/atlas/ });
+  expect(trace.getByText("Token").nextElementSibling).toHaveTextContent("29");
+  expect(trace.queryByText("未知 2 条")).toBeNull();
+  fireEvent.click(model);
+  expect(within(trace.getByLabelText("步骤详情")).getByText("订阅等价 $0.006")).toBeVisible();
+  fireEvent.click(trace.getByRole("button", { name: "协作全程" }));
+  expect(trace.getByText("Token").nextElementSibling).toHaveTextContent("87");
+  expect(request.mock.calls.filter(([url]) => url.endsWith("/trace"))).toHaveLength(1);
 });

@@ -19,7 +19,7 @@ func TestProviderActivityStaysWithinChatVisibility(t *testing.T) {
 			},
 		},
 	}
-	for id, reason := range map[domain.ID]string{"ordinary": "chat", "delegation": delegationPrefix + "work", "verifier": verifierPrefix + "check"} {
+	for id, reason := range map[domain.ID]string{"ordinary": "chat", "delegation": delegationPrefix + "work", "report": delegationReportPrefix + "check"} {
 		job := run{turn: domain.Turn{ID: id, Scope: scope}, member: domain.Member{ID: "member"},
 			wakeup: domain.Wakeup{Reason: reason}, attempt: domain.Attempt{ID: "bound"}}
 		s.publishProviderActivity(job, event)
@@ -47,7 +47,7 @@ func TestProviderToolReceiptsPreserveOnlyScopedDetails(t *testing.T) {
 	s := Service{events: coordination.NewEvents()}
 	scope := domain.Scope{ProjectID: "p", ChannelID: "source"}
 	other := domain.Scope{ProjectID: "p", ChannelID: "other"}
-	for id, reason := range map[domain.ID]string{"owner": "chat", "child": delegationPrefix + "restricted", "verify": verifierPrefix + "restricted"} {
+	for id, reason := range map[domain.ID]string{"owner": "chat", "child": delegationPrefix + "restricted", "report": delegationReportPrefix + "restricted"} {
 		job := run{turn: domain.Turn{ID: id, Scope: scope}, member: domain.Member{ID: "m"}, wakeup: domain.Wakeup{Reason: reason}, attempt: domain.Attempt{ID: "a"}}
 		s.publishProviderActivity(job, domain.ProviderEvent{Activity: &domain.ProviderActivity{Text: "restricted", Phase: domain.LiveResponding,
 			Tool: &domain.ProviderToolActivity{Key: "private", State: domain.LiveToolFailed, Kind: domain.LiveRead, LiveToolDetails: domain.LiveToolDetails{Name: "read", Summary: "file.md"}}}})
