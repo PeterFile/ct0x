@@ -1,0 +1,73 @@
+async page => {
+  page.setDefaultTimeout(8000);
+  const button = (root, name) => root.getByRole("button", { name, exact: typeof name === "string" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button(page, "测试").click();
+  await button(page, "群").click();
+  await button(page, "Agent 运行日志").click();
+  const list = page.getByRole("region", { name: "运行列表" });
+  const requests = [];
+  page.on("request", request => {
+    if (new URL(request.url()).pathname.endsWith("/trace")) requests.push(request.method());
+  });
+  const detail = page.waitForResponse(r => /\/me\/agent-runs\/[^/]+$/.test(new URL(r.url()).pathname) && r.ok());
+  const traced = page.waitForResponse(r => r.url().endsWith("/trace") && r.ok());
+  await button(list, /^已完成/).first().click();
+  const run = await (await detail).json();
+  await button(page, "查看追踪").click();
+  const dialog = page.getByRole("dialog", { name: "追踪" });
+  await dialog.waitFor();
+  const graph = await (await traced).json();
+  const record = graph.runs.find(entry => entry.id === run.id);
+  if (record?.member_id !== run.member_id || graph.project_id !== run.project_id || graph.channel_id !== run.channel_id) {
+    throw Error("展示轮次与所选成员不符");
+  }
+  const calls = record.usage_calls;
+  const rows = dialog.getByRole("list", { name: "实际步骤" });
+  const points = rows.locator('li[data-kind="model"]');
+  const metrics = await dialog.locator("dl > div").evaluateAll(items =>
+    Object.fromEntries(items.map(item => [item.querySelector("dt").textContent, item.querySelector("dd").textContent])));
+  const tokens = calls.reduce((sum, c) => sum + c.input + c.output + c.cache_read + c.cache_write, 0);
+  if (tokens !== 2956 || metrics["Token"] !== tokens.toLocaleString("zh-CN") ||
+      metrics["模型调用"] !== "4" || metrics["工具调用"] !== "≥ 1" || metrics["工具失败"] !== "≥ 1" || metrics["运行失败"] !== "0" ||
+      metrics["缓存读取"] !== "1,258" || metrics["缓存写入"] !== "95" || await points.count() !== 4 ||
+      !["实报 $0.011", "估算 $0.0015", "订阅等价 $0.0063", "未知 1 条"].every(label => metrics["费用"].includes(label))) {
+    throw Error("统计与真实调用分量不符 " + JSON.stringify(metrics));
+  }
+  if (/内部样本|内部编号|invalid\.test/.test(await dialog.innerText())) throw Error("公开步骤出现私有字段");
+  const marks = await points.locator(".trace-track i").evaluateAll(nodes => nodes.map(node => ({
+    left: parseFloat(node.style.left), width: parseFloat(node.style.width),
+  })));
+  const start = Date.parse(run.created_at), end = Date.parse(run.receipt.finished_at);
+  for (const [i, call] of calls.entries()) {
+    if (marks[i].width !== 0 || Math.abs(marks[i].left - 100 * (Date.parse(call.time) - start) / (end - start)) > 0.01) {
+      throw Error("模型用量不是对应时刻的观测点");
+    }
+  }
+  await page.screenshot({ path: "desktop.png" });
+  await page.keyboard.press("Control+f");
+  const search = dialog.getByRole("searchbox", { name: "搜索步骤" });
+  await search.fill("demo/swift");
+  await button(rows, /demo\/swift/).click();
+  const details = dialog.getByLabel("步骤详情");
+  if (await points.count() !== 1 || !await details.getByText("记录时间").isVisible() ||
+      !await details.getByText("订阅等价 $0.0063").isVisible() || !await details.getByText("55", { exact: true }).isVisible()) {
+    throw Error("搜索模型或逐次用量核对失败");
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  const slider = dialog.getByRole("slider", { name: "回放位置" });
+  await slider.press("Home");
+  await slider.press("PageUp");
+  if (Number(await slider.inputValue()) <= 0 || await dialog.evaluate(el =>
+    [el, el.querySelector(".trace-scroll")].some(item => item.scrollWidth > item.clientWidth) ||
+    [...el.querySelectorAll("button, select, input")].some(item => item.getBoundingClientRect().right > window.innerWidth))) {
+    throw Error("窄屏无法回放或内容越界");
+  }
+  await page.screenshot({ path: "mobile.png" });
+  await button(dialog, "定位错误").click();
+  if (!(await page.locator(":focus").innerText()).includes("失败")) throw Error("错误未定位到原始工具");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  if (requests.length !== 1 || requests[0] !== "GET") throw Error("本轮追踪重复读取或写入");
+  return { result: "model-trace-e2e passed", metrics, marks, requests };
+}

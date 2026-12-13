@@ -67,28 +67,37 @@ export function scopedQuery(path: string, scope?: Scope) {
   return query(path, { project_id: scope?.project_id, channel_id: scope?.channel_id });
 }
 
-export function useRead<T>(context: PanelContext, path?: string) {
-  const [result, setResult] = useState<{ path: string; data: T }>();
-  const [error, setError] = useState<{ path: string; text: string }>();
+export function useRead<T>(context: PanelContext, path?: string, fresh = false) {
+  const [result, setResult] = useState<{ path: string; revision: number; data: T }>();
+  const [error, setError] = useState<{ path: string; revision: number; text: string }>();
   const { request, revision } = context;
   useEffect(() => {
-    if (!path) return;
+    if (!path) {
+      if (fresh) {
+        setResult(undefined);
+        setError(undefined);
+      }
+      return;
+    }
     const controller = new AbortController();
     request<T>(path, { signal: controller.signal }).then(
       data => {
         if (controller.signal.aborted) return;
-        setResult({ path, data });
+        setResult({ path, revision, data });
         setError(undefined);
       },
       cause => {
         if (controller.signal.aborted) return;
         setResult(previous => previous?.path === path ? undefined : previous);
-        setError({ path, text: errorText(cause) });
+        setError({ path, revision, text: errorText(cause) });
       },
     );
     return () => controller.abort();
-  }, [path, request, revision]);
-  return { data: result?.path === path ? result?.data : undefined, error: error?.path === path ? error?.text : undefined };
+  }, [path, request, revision, fresh]);
+  return {
+    data: result && result.path === path && (!fresh || result.revision === revision) ? result.data : undefined,
+    error: error && error.path === path && (!fresh || error.revision === revision) ? error.text : undefined,
+  };
 }
 
 export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelContext, path: string, initialBefore?: string) {

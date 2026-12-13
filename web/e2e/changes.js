@@ -15,6 +15,34 @@ async page => {
       !(await summary.innerText()).includes("−2")) throw new Error("回复变更摘要或按需读取不符");
   const answer = timeline.getByRole("article").filter({ hasText: "5 个文件有变更" });
   if (!(await answer.innerText()).includes("结束")) throw new Error("变更未关联到本次回复");
+  const steps = answer.getByText("已完成 1 个步骤", { exact: true });
+  await steps.waitFor();
+  if (await answer.count() !== 1 || await answer.getByLabel("回复步骤").count() !== 1) throw new Error("同一回复的步骤或变更重复");
+  const input = page.getByRole("textbox", { name: "消息", exact: true });
+  const draft = "核对这次修改后再补充";
+  await input.fill(draft);
+  const names = ["列名.txt", "表头.txt"];
+  await page.locator('input[type="file"]').setInputFiles(names.map(name => ({
+    name, mimeType: "text/plain", buffer: Buffer.from("待核对"),
+  })));
+  const attachments = page.getByRole("list", { name: "随消息发送的附件" });
+  const checkDraft = async () => {
+    for (const name of names) await attachments.getByRole("button", { name, exact: true }).waitFor();
+    if (await input.inputValue() !== draft || await attachments.getByRole("button", { name: "移除附件" }).count() !== 2) {
+      throw new Error("中文草稿或待发附件丢失");
+    }
+  };
+  await checkDraft();
+  await steps.press("Enter");
+  const traceButton = answer.getByRole("button", { name: "查看追踪" });
+  await traceButton.press("Enter");
+  const trace = page.getByRole("dialog", { name: "追踪" });
+  await trace.waitFor();
+  if ((await trace.innerText()).includes("private-edit")) throw new Error("追踪泄漏内部编号");
+  await page.keyboard.press("Escape");
+  await trace.waitFor({ state: "detached" });
+  if (!await traceButton.evaluate(el => el === document.activeElement)) throw new Error("关闭追踪后焦点没有返回原消息");
+  await checkDraft();
   await page.screenshot({ path: "changes-reply.png" });
   await summary.press("Enter");
   const dialog = page.getByRole("dialog", { name: "本次变更" });
@@ -48,7 +76,14 @@ async page => {
   if (patches.length !== 4) throw new Error("二进制不得额外加载补丁");
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });
+  if (!await summary.evaluate(el => el === document.activeElement) || !await traceButton.isVisible()) {
+    throw new Error("关闭变更后未保留焦点或展开的步骤");
+  }
+  await checkDraft();
   await page.reload();
+  await steps.waitFor();
+  if (await traceButton.isVisible()) throw new Error("重载后成功步骤未收起");
+  await checkDraft();
   await summary.click();
   await dialog.getByRole("button", { name: "定位来源消息" }).click();
   await timeline.locator('[data-located="true"]').waitFor();

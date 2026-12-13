@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -187,6 +188,54 @@ func TestOpenCodeCredentialsZeroCopyAndDBCoupling(t *testing.T) {
 			t.Fatalf("overlay missing proxy rewrite or env token placeholder: %s", overlayStr)
 		}
 	})
+}
+
+func TestOpenCodeQuestionOverlay(t *testing.T) {
+	for _, canAsk := range []bool{false, true} {
+		req := domain.RunRequest{MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath, MCPToken: "fixture-only"}
+		if canAsk {
+			req.OpenQuestion = func(context.Context, domain.NativeQuestion) (domain.NativePrompt, error) {
+				t.Fatal("生成配置不应发起提问")
+				return domain.NativePrompt{}, nil
+			}
+		}
+		raw, err := buildOpenCodeConfigOverlay(openCodeHostConfig{}, "127.0.0.1:50001", req, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var overlay struct {
+			Permission map[string]string
+			MCP        struct {
+				Servers map[string]struct {
+					Protocol string
+					CodeMode *bool
+				}
+			}
+		}
+		if json.Unmarshal(raw, &overlay) != nil || strings.Contains(string(raw), req.MCPToken) {
+			t.Fatal("OpenCode 配置无效或含原始凭据")
+		}
+		server, ok := overlay.MCP.Servers[domain.MemberMCPName]
+		if !ok {
+			t.Fatal("成员 MCP 未配置")
+		}
+		if openCodeTransport() != "opencode-serve" {
+			if overlay.Permission != nil || server.CodeMode != nil || server.Protocol != "" {
+				t.Fatal("非交互设置影响了 ACP")
+			}
+			continue
+		}
+		if overlay.Permission["question"] != "deny" {
+			t.Fatal("非交互客户端仍提供会被自动取消的问题")
+		}
+		if canAsk {
+			if len(overlay.Permission) != 1 || server.CodeMode == nil || *server.CodeMode || server.Protocol != "legacy" {
+				t.Fatal("已授权的成员未直接收到平台提问工具")
+			}
+		} else if overlay.Permission["aw_member_propose_task_decision"] != "deny" || server.CodeMode != nil || server.Protocol != "" {
+			t.Fatal("未授权的运行获得了提问能力")
+		}
+	}
 }
 
 func TestOpenCodeNDJSONAccumulator(t *testing.T) {

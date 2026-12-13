@@ -182,7 +182,8 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
     {onOriginal && <button type="button" onClick={onOriginal}>查看原消息</button>}
     {onOrigin && <button type="button" onClick={onOrigin}>{decision.status === "answered" && decision.answer_message_id ? "查看原频道答复" : "打开来源频道"}</button>}
   </header>;
-  if (cardKind === "question" && !answered) return <article className="decision-card question-card" ref={card} tabIndex={-1}>
+  const Card = inline ? "section" : "article";
+  if (cardKind === "question" && !answered) return <Card className="decision-card question-card" ref={card} tabIndex={-1}>
     {!inline && source}
     {!inline && <div className="decision-author">
       <Avatar id={authorId || decision.id} kind={kind} size={24} />
@@ -191,7 +192,7 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
     <QuestionCard decision={receipt} inline={inline} draft={draft.question} update={question => update({ ...draft, question })}
       busy={busy} pending={pendingAnswer} invalid={invalid} expired={expired} submit={body => void sendAnswer(body)} />
     {failure && <p role="alert">{failure}</p>}
-  </article>;
+  </Card>;
 
   const details = authorization && !answered && <PermissionFacts decision={decision} members={members}
     selected={pendingAnswer?.option_index ?? (inline ? undefined : optionIndex)} />;
@@ -299,7 +300,7 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
       {failure && <p role="alert">{failure}</p>}
     </div>
   );
-  return <article className="decision-card" ref={card} tabIndex={-1}>
+  return <Card className="decision-card" ref={card} tabIndex={-1}>
     {!inline && source}
     {answered ? <details className="decision-receipt">
       <summary>
@@ -310,7 +311,7 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
       </summary>
       {body}
     </details> : body}
-  </article>;
+  </Card>;
 }
 
 export function ChannelReceipts({ scope, revision, members, onOrigin, onAnswer }: {

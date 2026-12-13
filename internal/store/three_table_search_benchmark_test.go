@@ -103,7 +103,7 @@ func skillSearchLegacyShort(r repository, s domain.Scope, text string, q domain.
 
 func experienceSearchLiteral(r repository, s domain.Scope, text string, q domain.PageQuery) (domain.Page[domain.ProjectExperience], error) {
 	query := `SELECT ` + experienceColumns + ` FROM project_experiences e INDEXED BY idx_project_experiences_scope
-		WHERE e.project_id=?` + experienceVisible + ` AND e.channel_id=? AND NOT EXISTS(SELECT 1 FROM json_each(?) term
+		WHERE e.project_id=? AND e.channel_id=? AND NOT EXISTS(SELECT 1 FROM json_each(?) term
 		WHERE instr(lower(e.component),lower(term.value))=0
 		AND instr(lower(e.problem),lower(term.value))=0
 		AND instr(lower(e.decision),lower(term.value))=0

@@ -179,7 +179,7 @@ it("查看同一条成员消息的变更后，保留对原问题的答复草稿"
   } }]);
 });
 
-it("同条回复打开变更再返回，原生问题的选项与补充仍可提交", async () => {
+it("同条回复展开步骤与差异后，问题答案、中文草稿和两份附件均保留", async () => {
   const question: Decision = {
     ...scope, id: "native", version: 1, status: "open", relay: "origin_channel", kind: "decision",
     source_message_id: reply.id, author_member_id: run.member_id, owner_member_id: run.member_id,
@@ -187,19 +187,36 @@ it("同条回复打开变更再返回，原生问题的选项与补充仍可提�
       { id: "format", kind: "yes_no", text: "是否保留原格式？", options: [{ id: "yes", label: "是" }, { id: "no", label: "否" }] },
     ] },
   };
+  const path = "/api/v1/projects/a/channels/c";
+  const attachments = ["列名.csv", "表头.csv"].map((name, i) => `[${name}](${path}/artifacts/f${i}/versions/v1/content)`);
+  localStorage.setItem("aw:v1:draft:" + path, JSON.stringify({ content: "后续问题", recipients: [], attachments }));
   vi.stubGlobal("fetch", async (source: string) => {
     const { pathname } = new URL(source, "http://localhost");
-    if (pathname.endsWith("/messages")) return Response.json({ items: [{ ...reply, content: question.question.text }] });
+    if (pathname.endsWith("/messages")) return Response.json({ items: [{
+      ...reply, content: question.question.text, reply_steps: { turn_id: run.run_id, count: 1, state: "succeeded" },
+    }] });
+    if (pathname.endsWith("/agent-runs/turn")) return Response.json({
+      ...scope, id: run.run_id, member_id: reply.sender_id, state: "succeeded", reply_message_id: reply.id,
+      receipt: { tools: [{ index: 1, kind: "edit", name: "调整格式", summary: "表头.csv", state: "succeeded" }] },
+    });
     if (pathname.endsWith("/changes")) return Response.json({ items: [run] });
     return Response.json({ patch: "" });
   });
   render(chat(0, question));
   const summary = await screen.findByRole("button", { name: /文件有变更/ });
-  const card = within(summary.closest("article")!).getByRole("form", { name: question.question.text });
+  const row = within(screen.getByRole("article"));
+  expect(row.getByRole("button", { name: /文件有变更/ })).toBe(summary);
+  const card = row.getByRole("form", { name: question.question.text });
   fireEvent.click(within(card).getByRole("radio", { name: "是" }));
   fireEvent.change(within(card).getByRole("textbox"), { target: { value: "保留中文表头" } });
+  fireEvent.click(row.getByText("已完成 1 个步骤"));
+  fireEvent.click(await row.findByRole("button", { name: "查看追踪" }));
+  fireEvent.click(await screen.findByRole("button", { name: "关闭追踪" }));
   fireEvent.click(summary);
   fireEvent.click(await screen.findByRole("button", { name: "关闭变更" }));
+  expect(row.getByText("调整格式")).toBeVisible();
+  expect(screen.getByRole("textbox", { name: "消息" })).toHaveValue("后续问题");
+  expect(screen.getAllByRole("button", { name: "移除附件" })).toHaveLength(2);
   expect(screen.getByRole("radio", { name: "是" })).toBeChecked();
   expect(screen.getByRole("textbox", { name: "自定义或补充" })).toHaveValue("保留中文表头");
   expect(screen.getByRole("button", { name: "提交答复" })).toBeEnabled();

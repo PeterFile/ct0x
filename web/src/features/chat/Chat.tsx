@@ -13,7 +13,7 @@ import { useFeed, useTimeline } from "./history";
 import { ChangeSummary } from "../changes/ChangeSummary";
 import { useReplyChanges, type ChangeScope } from "../changes/useReplyChanges";
 import { Receipt, useSubmissionReceipts } from "./SubmissionReceipts";
-import { LiveActivity, RunControls, Tools } from "./LiveActivity";
+import { LiveActivity, RunControls, ReplyProgress } from "./LiveActivity";
 import { useReplies } from "./replies";
 import { recipientNames, type RecipientNames } from "./mentions";
 import { ArtifactPreview, MessageContent, plainMessageExcerpt } from "./MessageContent";
@@ -356,7 +356,7 @@ export function Chat({
         <LiveActivity history={rows} activity={replies.visible} path={path} names={memberById} administratorId={administratorId} onPreview={setPreview}>
           {({ message, divider, grouped: consecutive, time, stamp, quoted, excerpt }, interrupted) => {
             const grouped = consecutive && !interrupted;
-            const failedTools = replies.attached.get(message.id);
+            const steps = replies.attached.get(message.id) ?? message.reply_steps;
             const sender = message.source_kind === "member" ? memberById.get(message.sender_id) : undefined;
             const answered = answersByMessage?.get(message.id);
             const decision = answered ?? decisionsByMessage?.get(message.id);
@@ -382,7 +382,8 @@ export function Chat({
                     {timestamp}
                   </header>}
                   {questionCard || <MessageContent content={message.content} path={path} onPreview={setPreview} recipients={message.recipient_member_ids} names={names} />}
-                  {failedTools && <Tools tools={failedTools} />}
+                  {message.source_kind === "member" && steps && steps.count > 0 &&
+                    <ReplyProgress key={steps.turn_id} steps={steps} message={message} memberLabel={label(message)} />}
                   {receipt && receipt.task_id === message.task_id && <Receipt receipt={receipt} message={message} visible={receipts.visible} />}
                   {receipts.failedAt === message.id && <div className="submission-receipt" role="alert">
                     <span>未能读取回执，验收结果未知。</span>
