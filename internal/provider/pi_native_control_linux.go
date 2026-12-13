@@ -246,7 +246,7 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 		}
 	}
 
-	args := piRPCArgs(sessionDir, thinExtension)
+	args := piRPCArgs(sessionDir, thinExtension, run.questions)
 	args = append(args, "-e", toolExtension)
 	args, err = appendPiSessionArgs(args, sessionDir, req.NativeSessionID)
 	if err != nil {

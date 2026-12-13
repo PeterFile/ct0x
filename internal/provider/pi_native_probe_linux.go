@@ -310,7 +310,7 @@ func handshakeLinuxPiControl(ctx context.Context, binding *executableBinding) bo
 	if err := addLinuxPiExecutableAndLoader(ctx, &plan, binding); err != nil {
 		return false
 	}
-	args := append(piRPCArgs(sessions, thin), "-e", tools)
+	args := append(piRPCArgs(sessions, thin, false), "-e", tools)
 	cmd, err := nativeControlCommand(executable, args, cwd, plan)
 	if err != nil {
 		return false
