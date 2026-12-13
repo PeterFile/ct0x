@@ -1,0 +1,113 @@
+package store
+
+import (
+	"errors"
+	"strings"
+
+	"agentworkspace/internal/domain"
+)
+
+const changesSchema = `
+CREATE TABLE IF NOT EXISTS run_changes (
+	turn_id TEXT PRIMARY KEY NOT NULL,
+	project_id TEXT NOT NULL,
+	channel_id TEXT NOT NULL,
+	attempt_id TEXT NOT NULL,
+	grant_id TEXT NOT NULL REFERENCES workspace_grants(id) ON DELETE CASCADE,
+	reply_message_id TEXT NOT NULL,
+	source TEXT NOT NULL,
+	revision TEXT NOT NULL,
+	files_json TEXT NOT NULL CHECK(json_valid(files_json) AND json_array_length(files_json)>0),
+	partial INTEGER NOT NULL,
+	created_at TEXT NOT NULL,
+	FOREIGN KEY(turn_id,project_id,channel_id) REFERENCES turns(id,project_id,channel_id) ON DELETE CASCADE,
+	FOREIGN KEY(attempt_id,project_id,channel_id) REFERENCES attempts(id,project_id,channel_id) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_changes_project ON run_changes(project_id,created_at,turn_id);
+CREATE INDEX IF NOT EXISTS idx_changes_reply ON run_changes(project_id,channel_id,reply_message_id);
+CREATE TABLE IF NOT EXISTS run_change_patches (
+	turn_id TEXT NOT NULL REFERENCES run_changes(turn_id) ON DELETE CASCADE,
+	file_key TEXT NOT NULL,
+	patch TEXT NOT NULL,
+	partial INTEGER NOT NULL,
+	PRIMARY KEY(turn_id,file_key)
+) STRICT, WITHOUT ROWID;`
+
+func (r repository) InsertRunChanges(c domain.RunChanges, grantID domain.ID) error {
+	if err := r.exec(`INSERT INTO run_changes(turn_id,project_id,channel_id,attempt_id,grant_id,reply_message_id,
+		source,revision,files_json,partial,created_at) VALUES (?,?,?,?,?,COALESCE(NULLIF(?,''),(
+			SELECT json_extract(a.payload_json,'$.message_id') FROM audit_events a
+			WHERE `+runAuditScope+` AND a.event_type='run_message' ORDER BY a.seq DESC LIMIT 1),''),
+			?,?,?,?,?)`, c.RunID, c.ProjectID, c.ChannelID, c.AttemptID, grantID, c.ReplyMessageID,
+		c.RunID, c.ProjectID, c.ChannelID, c.MemberID, c.Source, c.Revision, asJSON(c.Files), c.Partial, stamp(c.CreatedAt)); err != nil {
+		return err
+	}
+	for _, file := range c.Files {
+		if err := r.exec(`INSERT INTO run_change_patches(turn_id,file_key,patch,partial) VALUES (?,?,?,?)`,
+			c.RunID, file.Key, file.Patch, file.Partial); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+const visibleChanges = ` FROM run_changes x
+	JOIN projects p ON p.id=x.project_id AND p.archived_at IS NULL
+	JOIN channels c ON c.id=x.channel_id AND c.project_id=x.project_id AND c.archived_at IS NULL
+	JOIN turns t ON t.id=x.turn_id AND t.project_id=x.project_id AND t.channel_id=x.channel_id
+	JOIN attempts a ON a.id=x.attempt_id AND a.turn_id=t.id AND a.task_id=t.task_id
+	JOIN workspace_grants g ON g.id=x.grant_id AND g.project_id=t.project_id AND g.channel_id=t.channel_id
+		AND g.member_id=t.member_id AND g.status='active'`
+
+func (r repository) Changes(scope domain.Scope, q domain.ChangesQuery) (domain.Page[domain.RunChanges], error) {
+	query := `SELECT x.project_id,x.channel_id,x.turn_id,x.attempt_id,t.task_id,t.member_id,m.name,d.message_id,
+		x.reply_message_id,x.created_at,x.source,COALESCE(a.worktree_base_commit,''),x.revision,COALESCE(a.worktree_state,''),x.files_json,x.partial` +
+		visibleChanges + `
+		JOIN channel_members m ON m.id=t.member_id AND m.project_id=t.project_id AND m.channel_id=t.channel_id
+		JOIN deliveries d ON d.id=t.delivery_id AND d.project_id=t.project_id AND d.channel_id=t.channel_id
+		WHERE x.project_id=?`
+	query, args := optionalFilter(query, "x.channel_id", scope.ChannelID, []any{scope.ProjectID})
+	query, args = optionalFilter(query, "t.task_id", q.TaskID, args)
+	query, args = optionalFilter(query, "x.turn_id", q.RunID, args)
+	if len(q.MessageIDs) > 0 {
+		query += " AND x.reply_message_id IN (" + placeholders(len(q.MessageIDs)) + ")"
+		for _, id := range q.MessageIDs {
+			args = append(args, id)
+		}
+	}
+	page, err := readPage(r, func(row scanner) (c domain.RunChanges, err error) {
+		err = row.Scan(&c.ProjectID, &c.ChannelID, &c.RunID, &c.AttemptID, &c.TaskID, &c.MemberID, &c.MemberName, &c.TriggerMessageID,
+			&c.ReplyMessageID, when(&c.CreatedAt), &c.Source, &c.BaseCommit, &c.Revision, &c.WorktreeState, jsonInto(&c.Files), &c.Partial)
+		return
+	}, q.PageQuery, func(c domain.RunChanges) []string { return timeKey(c.CreatedAt, c.RunID) }, query, "x.created_at, x.turn_id", args...)
+	if err != nil {
+		return page, err
+	}
+	for i := range page.Items {
+		c := &page.Items[i]
+		if c.WorktreeState == "" {
+			continue
+		}
+		applied, err := r.WorktreeApplication(c.ProjectID, c.AttemptID)
+		if errors.Is(err, domain.NotFound) {
+			continue
+		}
+		if err != nil {
+			return domain.Page[domain.RunChanges]{}, err
+		}
+		if applied.Revision == c.Revision {
+			c.Application = applied.State
+			c.Branch = strings.TrimPrefix(applied.Branch, "refs/heads/")
+		}
+	}
+	return page, nil
+}
+
+func (r repository) ChangeFile(project, run domain.ID, key string) (domain.WorktreeDiffPage, error) {
+	return readOne(r, func(row scanner) (page domain.WorktreeDiffPage, err error) {
+		err = row.Scan(&page.Patch, &page.Partial)
+		return
+	}, `SELECT f.patch,f.partial`+visibleChanges+`
+		JOIN run_change_patches f ON f.turn_id=x.turn_id
+		WHERE x.project_id=? AND x.turn_id=? AND f.file_key=?`, project, run, key)
+}

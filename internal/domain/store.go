@@ -277,6 +277,8 @@ type Reader interface {
 	TasksByAssignee(Scope, ID) ([]Task, error)
 	Attempts(Scope, ID, PageQuery) (Page[Attempt], error)
 	Attempt(ID, ID) (Attempt, error)
+	Changes(Scope, ChangesQuery) (Page[RunChanges], error)
+	ChangeFile(ID, ID, string) (WorktreeDiffPage, error)
 	WorktreeRevision(ID, ID) (string, error)
 	SubmissionWorktreeRevision(ID, ID) (string, error)
 	WorktreeApplication(ID, ID) (WorktreeApplication, error)
@@ -365,6 +367,7 @@ type Transaction interface {
 	SaveSession(Session) error
 	MarkInterruptedCompactions(time.Time, string) error
 	InsertTurn(Turn) error
+	InsertRunChanges(RunChanges, ID) error
 	InsertTurnWakeup(ID, ID) error
 	UpdateTurn(Turn, string) error
 	InsertTerminal(TerminalRun) error
