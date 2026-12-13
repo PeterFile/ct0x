@@ -13,6 +13,7 @@ import { clearSentDraft } from "./features/chat/draft";
 import { useChatUploads } from "./features/chat/uploads";
 import { HistorySearch, type HistorySession } from "./features/chat/HistorySearch";
 import { captureReadingPosition } from "./features/chat/history";
+import { isQuestion } from "./features/inbox/QuestionCard";
 import { summarizeInbox } from "./features/inbox/inboxData";
 import { DecisionCard, Inbox, InboxTrigger, pendingDecisionAnswer, useDecisionReminders } from "./features/inbox/Inbox";
 import { Members, Profiles } from "./features/members/People";
@@ -137,13 +138,14 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const channelDecisions = useMemo(() => channelItems.filter(item => !waiting.has(item.id)), [channelItems, waiting]);
   const decisionsByMessage = useMemo(() => {
     const byMessage = new Map<string, Decision>();
-    for (const decision of channelDecisions) {
+    for (const decision of channelItems) {
+      if (waiting.has(decision.id) && !isQuestion(decision)) continue;
       if (!byMessage.has(decision.source_message_id)) {
         byMessage.set(decision.source_message_id, decision);
       }
     }
     return byMessage;
-  }, [channelDecisions]);
+  }, [channelItems, waiting]);
   const reminder = useDecisionReminders(unresolved, waiting, !!inbox, contextPanel === "decisions" ? path : undefined);
   const queued = writes.length;
 
@@ -350,6 +352,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     } : undefined}
     focusedDecision={operations === "policy" ? policyPreview : undefined}
     previewDecision={operations === "policy" && policyPreview ? channelDecisions.find(item => item.id === policyPreview) : undefined}
+    taskQuestions={operations === "tasks" && !decisions.error && !scopeArchived ? channelItems.filter(isQuestion) : undefined}
     onDecisionChange={refreshDecisions}
     revision={operationEvents[operations].reduce((total, type) => total + revision(type, page || type === "agent_profile" || type === "provider" ? undefined : scope), 0)}
     request={request} closeLabel={scopedPage ? "关闭详情" : undefined}
@@ -449,7 +452,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         uploads={chatUploads.uploads.filter(entry => entry.path === path)} onUpload={files => chatUploads.add(path, files)}
         onRetryUpload={entry => void chatUploads.retry(entry)} onRemoveUpload={chatUploads.remove}
         activity={activity} activityFresh={activityFresh} administratorId={channel?.default_chat_member_id}
-        decisionsByMessage={decisions.data && !decisions.error ? decisionsByMessage : undefined} onDecision={decision => {
+        decisionsByMessage={decisions.data && !decisions.error ? decisionsByMessage : undefined} onAnswer={refreshDecisions} onDecision={decision => {
           if (Operations && decision.kind === "authorization" && decision.question.action === "authorize_work") openAuthorization(decision);
           else reopenDecision(decision);
         }} onSent={sendResult} /> :

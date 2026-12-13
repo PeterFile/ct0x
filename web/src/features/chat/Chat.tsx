@@ -6,6 +6,8 @@ import type { LiveRunActivity } from "../../api/liveActivity";
 import type { Decision, Member, Message, MessageInput, MessageResult, Policy, RerouteMessageInput } from "../../api/types";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
+import { DecisionCard } from "../inbox/Inbox";
+import { isQuestion, useQuestionReceipts } from "../inbox/QuestionCard";
 import { MemberAvatar } from "../members/MemberAvatar";
 import { useFeed, useTimeline } from "./history";
 import { Receipt, useSubmissionReceipts } from "./SubmissionReceipts";
@@ -81,13 +83,14 @@ type Props = {
   onRetryUpload: (entry: ChatUpload) => void;
   onRemoveUpload: (key: string) => void;
   onDecision: (decision: Decision) => void;
+  onAnswer?: (receipt?: Decision, issue?: string) => void;
   taskReference?: { ticket: number; task: TaskReference };
   onTaskReferenced?: (ticket: number) => void;
   onOpenTask: (id: string) => void;
   onSent: (result: MessageResult) => void;
 };
 
-export function Chat({ channelName, administratorId, path, members, messageRevision, receiptRevision = 0, policyRevision = 0, visible, readOnly = false, jump, mention, decisionsByMessage, activity, activityFresh = false, attachment, onAttached, uploads, onUpload, onRetryUpload, onRemoveUpload, onDecision, taskReference, onTaskReferenced, onOpenTask, onSent }: Props) {
+export function Chat({ channelName, administratorId, path, members, messageRevision, receiptRevision = 0, policyRevision = 0, visible, readOnly = false, jump, mention, decisionsByMessage, activity, activityFresh = false, attachment, onAttached, uploads, onUpload, onRetryUpload, onRemoveUpload, onDecision, onAnswer, taskReference, onTaskReferenced, onOpenTask, onSent }: Props) {
   const draftKey = draftStorageKey(path);
   const messagesPath = `${path}/messages`;
   const [draft, setDraft] = useState(() => readLocal(draftKey, emptyDraft));
@@ -100,6 +103,9 @@ export function Chat({ channelName, administratorId, path, members, messageRevis
   const policy = useQuery<Policy>(policyAttempt ? path + "/policy" : "", policyRevision + policyAttempt);
   const feed = useFeed(path, messageRevision, activityFresh);
   const timeline = useTimeline(path, visible, feed, jump);
+  const answeredScope = feed.items.find(item => item.source_kind === "local_user_policy" && item.reply_to_message_id);
+  const answered = useQuestionReceipts(onAnswer && !readOnly ? answeredScope : undefined, receiptRevision);
+  const questionReceipts = useMemo(() => new Map(answered?.map(item => [item.source_message_id, item])), [answered]);
   const receipts = useSubmissionReceipts(path, feed.items, receiptRevision, activityFresh);
   const quoteContent = draft.quote?.content;
   const replyPreview = useMemo(() => quoteContent && plainMessageExcerpt(quoteContent).slice(0, 160), [quoteContent]);
@@ -301,7 +307,8 @@ export function Chat({ channelName, administratorId, path, members, messageRevis
             const grouped = consecutive && !interrupted;
             const failedTools = replies.attached.get(message.id);
             const sender = message.source_kind === "member" ? memberById.get(message.sender_id) : undefined;
-            const decision = decisionsByMessage?.get(message.id);
+            const decision = questionReceipts.get(message.id) ?? decisionsByMessage?.get(message.id);
+            const interactive = !readOnly && decision && isQuestion(decision) && onAnswer;
             const receipt = receipts.byMessage?.get(message.id);
             const authorization = decision?.kind === "authorization" && decision.question.action === "authorize_work";
             const timestamp = <time dateTime={message.created_at} title={stamp}>{time}</time>;
@@ -320,7 +327,9 @@ export function Chat({ channelName, administratorId, path, members, messageRevis
                     {message.source_kind === "member" && <span className="app-badge">{sender && sender.id === administratorId ? "管理员" : "应用"}</span>}
                     {timestamp}
                   </header>}
-                  <MessageContent content={message.content} path={path} onPreview={setPreview} recipients={message.recipient_member_ids} names={names} />
+                  {interactive ? <DecisionCard inline key={`${decision.id}:${decision.version}`}
+                    decision={decision} members={members} onAnswer={onAnswer} /> :
+                    <MessageContent content={message.content} path={path} onPreview={setPreview} recipients={message.recipient_member_ids} names={names} />}
                   {failedTools && <Tools tools={failedTools} />}
                   {receipt && receipt.task_id === message.task_id && <Receipt receipt={receipt} message={message} visible={receipts.visible} />}
                   {receipts.failedAt === message.id && <div className="submission-receipt" role="alert">
@@ -333,7 +342,7 @@ export function Chat({ channelName, administratorId, path, members, messageRevis
                   {(message.route?.status !== "clarification" || !decisionsByMessage || decision) &&
                     <MessageRouting message={message} members={activeMembers} memberNames={names} path={messagesPath} readOnly={readOnly}
                       onRerouted={result => { add([result.message]); onSent(result); }} />}
-                  {!readOnly && decision && <button type="button" className="message-decision" onClick={() => onDecision(decision)}>
+                  {!readOnly && decision && !interactive && <button type="button" className="message-decision" onClick={() => onDecision(decision)}>
                     <Icon name="decisions" size={16} />{authorization ? "查看授权预览" : "查看待决事项"}
                   </button>}
                 </div>

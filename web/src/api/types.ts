@@ -519,12 +519,33 @@ export interface DecisionOption {
   member_id?: ID;
 }
 
+export interface QuestionOption {
+  id: ID;
+  label: string;
+  impact?: string;
+  recommended_reason?: string;
+}
+
+export interface QuestionItem {
+  id: ID;
+  text: string;
+  kind: "yes_no" | "single" | "multiple";
+  options: QuestionOption[];
+}
+
+export interface QuestionAnswer {
+  question_id: ID;
+  option_ids?: ID[];
+  text?: string;
+}
+
 export interface DecisionQuestion {
+  items?: QuestionItem[];
   text: string;
   facts?: string;
   options?: DecisionOption[];
   recommended?: number;
-  action?: "continue_work" | "authorize_work" | "rebind_dependency" | "review_submission" | "handover_task" | "confirm_experience";
+  action?: "native_reply" | "continue_work" | "authorize_work" | "rebind_dependency" | "review_submission" | "handover_task" | "confirm_experience";
   policy_revision?: number;
   requested_task?: TaskInput;
   submission_id?: ID;
@@ -556,6 +577,8 @@ export interface Decision extends Scope {
   unavailable_option_indices?: number[];
   answer_id?: ID;
   answer_text?: string;
+  answers?: QuestionAnswer[];
+  expires_at?: Timestamp;
   answer_option_index?: number;
   answer_review?: Omit<ReviewInput, "submission_id">;
   answer_message_id?: ID;
@@ -576,6 +599,7 @@ export interface SubmissionReceipt {
 }
 
 export interface AnswerInput {
+  answers?: QuestionAnswer[];
   version: number;
   text?: string;
   option_index?: number;
@@ -1251,7 +1275,7 @@ export interface MemberTools {
     task_id: ID;
     latest_report?: string;
   }>;
-  propose_task_decision: Command<ToolWrite & { task_id?: ID; question: string; facts?: string; options?: DecisionOption[]; recommended?: number }, Decision>;
+  propose_task_decision: Command<ToolWrite & { task_id?: ID; question: string; facts?: string; items?: QuestionItem[]; options?: DecisionOption[]; recommended?: number }, Decision>;
   delegate_work: Command<ToolWrite & DelegationInput & { task_id: ID }, WorkDelegation>;
   handback_work: Command<ToolWrite & HandbackInput & { task_id: ID; delegation_id?: ID }, WorkReport>;
   submit_result: Command<ToolWrite & Omit<SubmissionInput, "attempt_id">, Submission>;

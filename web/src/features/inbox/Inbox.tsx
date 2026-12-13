@@ -9,6 +9,7 @@ import { projectMarks, type ProjectMark } from "../workspace/ProjectTree";
 import { groupInbox, type InboxRow, type InboxSummary, type InboxTab } from "./inboxData";
 import { InboxMessages } from "./InboxMessages";
 import "./inbox.css";
+import { isQuestion, QuestionCard, restoreQuestionDraft, type QuestionDraft } from "./QuestionCard";
 
 const labels: Record<Decision["kind"], string> = { decision: "业务决定", authorization: "授权", unblock: "解除阻塞", clarification: "澄清", handover: "任务交接" };
 const effects: Record<string, string> = {
@@ -16,7 +17,12 @@ const effects: Record<string, string> = {
   continue_work: "继续工作", rebind_dependency: "改绑依赖", review_submission: "验收提交",
 };
 const reviewLabels = { accepted: "接纳提交", rejected: "拒收", repair: "拒收并发起修复" };
-const initial = { text: "", option: "", member: "", permanent: false };
+const initial = { text: "", option: "", member: "", permanent: false, question: undefined as QuestionDraft | undefined };
+function readDraft(key: string, decision: Decision) {
+  const draft = readLocal(key, initial);
+  return isQuestion(decision) ? { ...initial, question: restoreQuestionDraft(decision.question, draft?.question) } : draft;
+}
+
 const getAnswerPath = (id: string) => `${api}/me/decisions/${encodeURIComponent(id)}/answer`;
 const WorktreeReviewDialog = lazy(() => import("../operations/WorktreeReviewDialog"));
 const receiptTime = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "medium" });
@@ -42,6 +48,7 @@ function receiptSummary(decision: Decision) {
 type Props = {
   decision: Decision;
   members?: Member[];
+  inline?: boolean;
   focused?: boolean;
   onOrigin?: () => void;
   onOriginal?: () => void;
@@ -49,21 +56,22 @@ type Props = {
   request?: ApiRequest;
 };
 
-export function DecisionCard({ decision, members, focused, onOrigin, onOriginal, onAnswer, request: send = request }: Props) {
+export function DecisionCard({ decision, members, inline, focused, onOrigin, onOriginal, onAnswer, request: send = request }: Props) {
   const localKey = `aw:v1:answer:${decision.id}:${decision.version}`;
-  const [draft, setDraft] = useState(() => readLocal(localKey, initial));
+  const [draft, setDraft] = useState(() => readDraft(localKey, decision));
   const card = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const synchronize = (event: Event) => {
-      if (event.target !== card.current) setDraft(readLocal(localKey, initial));
+      if (event.target !== card.current) setDraft(readDraft(localKey, decision));
     };
     window.addEventListener(localKey, synchronize);
     return () => window.removeEventListener(localKey, synchronize);
-  }, [localKey]);
+  }, [localKey, decision]);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const [choosing, setChoosing] = useState(false);
   const [saved, setSaved] = useState<Decision>();
+  const [invalid, setInvalid] = useState(false);
   const [reviewingWorktree, setReviewingWorktree] = useState(false);
   useEffect(() => {
     if (focused) card.current?.focus();
@@ -73,7 +81,7 @@ export function DecisionCard({ decision, members, focused, onOrigin, onOriginal,
   const path = getAnswerPath(decision.id);
   const pending = pendingDecisionAnswer(decision, pendingWrites());
   const pendingAnswer = pending?.body as AnswerInput | undefined;
-  const receipt = saved ?? decision;
+  const receipt = decision.status === "open" && saved?.id === decision.id && saved.version === decision.version ? saved : decision;
   const question = decision.question;
   const handover = decision.kind === "handover";
   const review = question.action === "review_submission";
@@ -116,6 +124,11 @@ export function DecisionCard({ decision, members, focused, onOrigin, onOriginal,
         }
       }
     }
+    await sendAnswer(body);
+  }
+
+  async function sendAnswer(body: AnswerInput) {
+    if (busy || receipt.status !== "open" || invalid) return;
     setBusy(true);
     setFailure("");
     try {
@@ -130,17 +143,31 @@ export function DecisionCard({ decision, members, focused, onOrigin, onOriginal,
     } catch (error) {
       setFailure(errorText(error));
       if (error instanceof ApiError && [403, 404, 409, 412].includes(error.status)) {
+        if (isQuestion(decision)) setInvalid(true);
         onAnswer(undefined, "本次答复未生效，请核对最新事项和已答回执。" + errorText(error));
       }
     } finally { setBusy(false); }
   }
 
+  const source = (origin || onOrigin) && <header className="decision-origin">
+    {origin && <span><Icon name={decision.channel_id ? "hash" : "folder"} size={17} />{origin}</span>}
+    {onOriginal && <button type="button" onClick={onOriginal}>查看原消息</button>}
+    {onOrigin && <button type="button" onClick={onOrigin}>{decision.status === "answered" && decision.answer_message_id ? "查看原频道答复" : "打开来源频道"}</button>}
+  </header>;
+  if (isQuestion(decision)) return <article className="decision-card question-card" ref={card} tabIndex={-1}>
+    {!inline && source}
+    {!inline && <div className="decision-author">
+      <Avatar id={authorId || decision.id} kind={kind} size={24} />
+      <MemberName id={authorId} distinguish>{author}</MemberName>
+    </div>}
+    <QuestionCard decision={receipt} draft={draft.question} update={question => update({ ...draft, question })}
+      busy={busy} pending={pendingAnswer} invalid={invalid} submit={body => void sendAnswer(body)}
+      receiptLabel={receiptSummary({ ...receipt, answer_text: undefined })} />
+    {failure && <p role="alert">{failure}</p>}
+  </article>;
+
   return <article className="decision-card" ref={card} tabIndex={-1}>
-    {(origin || onOrigin) && <header className="decision-origin">
-      {origin && <span><Icon name={decision.channel_id ? "hash" : "folder"} size={17} />{origin}</span>}
-      {onOriginal && <button type="button" onClick={onOriginal}>查看原消息</button>}
-      {onOrigin && <button type="button" onClick={onOrigin}>{decision.status === "answered" && decision.answer_message_id ? "查看原频道答复" : "打开来源频道"}</button>}
-    </header>}
+    {source}
     <div className="decision-body">
       <div className="decision-author">
         <Avatar id={authorId || decision.id} kind={kind} size={36} />

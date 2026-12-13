@@ -1,0 +1,136 @@
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import type { Decision } from "../../api/types";
+import { ApiError, type ApiRequest } from "../../api/client";
+import { DecisionCard } from "./Inbox";
+
+const item: Decision = {
+  id: "d", project_id: "p", channel_id: "c", task_id: "t", task_revision: 4, author_member_id: "author", source_message_id: "m",
+  version: 3, status: "open", relay: "task_owner", kind: "decision", created_at: "2026-12-01T00:00:00Z",
+  question: { text: "确认导出范围", items: [
+    { id: "when", text: "纳入周末吗？", kind: "yes_no", options: [
+      { id: "yes", label: "是", impact: "补查两天" }, { id: "no", label: "否", recommended_reason: "现有记录只有工作日" },
+    ] },
+    { id: "format", text: "导出格式", kind: "single", options: [{ id: "c", label: "CSV" }, { id: "j", label: "JSON" }] },
+    { id: "fields", text: "保留哪些列？", kind: "multiple", options: [{ id: "name", label: "名称" }, { id: "date", label: "日期" }] },
+  ] },
+};
+const receipt = { ...item, status: "answered" as const, answer_text: "只看工作日", answer_id: "receipt" };
+const button = (name: string) => screen.getByRole("button", { name });
+const click = (name: string) => fireEvent.click(button(name));
+const change = (name: string, value: string) => fireEvent.change(screen.getByRole("textbox", { name }), { target: { value } });
+afterEach(() => { localStorage.clear(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+it("按题保留选项和补充，重开、切换作答方式和回看不丢草稿", async () => {
+  const send = vi.fn().mockResolvedValue(receipt);
+  const card = <DecisionCard decision={item} onAnswer={vi.fn()} request={send} />;
+  const view = render(card);
+  expect(screen.getByText("补查两天")).toBeVisible();
+  expect(screen.getByText(/现有记录只有工作日/)).toBeVisible();
+  expect(button("下一题")).toBeDisabled();
+  fireEvent.click(screen.getByRole("radio", { name: "否" }));
+  click("下一题");
+  fireEvent.click(screen.getByRole("radio", { name: "CSV" }));
+  click("清除选择");
+  change("自定义或补充", "改用表格");
+  view.unmount();
+  render(card);
+  expect(screen.getByRole("textbox", { name: "自定义或补充" })).toHaveValue("改用表格");
+  click("下一题");
+  fireEvent.click(screen.getByRole("checkbox", { name: "日期" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "名称" }));
+  change("自定义或补充", "日期用本地时间");
+  click("直接回复");
+  change("回复全部问题", "切换时保留两种草稿");
+  click("逐题作答");
+  click("上一题");
+  click("下一题");
+  click("提交答复");
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send.mock.calls[0][1].body).toEqual({ version: 3, answers: [
+    { question_id: "when", option_ids: ["no"] },
+    { question_id: "format", text: "改用表格" },
+    { question_id: "fields", option_ids: ["name", "date"], text: "日期用本地时间" },
+  ] });
+  const summary = await screen.findByText("答复已保存");
+  expect(summary.closest("details")).not.toHaveAttribute("open");
+  fireEvent.click(summary);
+  expect(screen.getByText("只看工作日")).toBeVisible();
+  expect(localStorage.getItem("aw:v1:answer:d:3")).toBeNull();
+});
+
+it("同一版本在多个入口同步，中文输入法确认不提交，换版不沿用", async () => {
+  const send = vi.fn().mockResolvedValue(receipt);
+  const card = <DecisionCard decision={item} onAnswer={vi.fn()} request={send} />;
+  const view = render(<>{card}{card}</>);
+  const [first, second] = screen.getAllByRole("article").map(node => within(node));
+  fireEvent.click(first.getByRole("button", { name: "直接回复" }));
+  const input = second.getByRole("textbox", { name: "回复全部问题" });
+  fireEvent.compositionStart(input);
+  fireEvent.change(input, { target: { value: "只看工作日" } });
+  fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+  fireEvent.compositionEnd(input);
+  expect(send).not.toHaveBeenCalled();
+  expect(first.getByRole("textbox", { name: "回复全部问题" })).toHaveValue("只看工作日");
+  fireEvent.click(first.getByRole("button", { name: "提交答复" }));
+  expect(send.mock.calls[0][1].body).toEqual({ version: 3, text: "只看工作日" });
+  await screen.findByText("答复已保存");
+  view.rerender(<DecisionCard key="new" decision={{ ...item, version: 4 }} onAnswer={vi.fn()} />);
+  expect(button("下一题")).toBeDisabled();
+});
+
+it("截止时收回按钮，不能提交已撤销或服务器拒绝的旧问题", async () => {
+  vi.useFakeTimers();
+  const send = vi.fn();
+  const view = render(<DecisionCard decision={{ ...item, expires_at: new Date(Date.now() + 500).toISOString() }} request={send} onAnswer={vi.fn()} />);
+  act(() => vi.advanceTimersByTime(501));
+  expect(screen.getByText(/问题已过期/)).toBeVisible();
+  expect(screen.queryByRole("radio")).toBeNull();
+  vi.useRealTimers();
+  view.rerender(<DecisionCard decision={{ ...item, status: "withdrawn" }} onAnswer={vi.fn()} />);
+  expect(screen.queryByRole("button", { name: "提交答复" })).toBeNull();
+  send.mockRejectedValue(new ApiError(412, { code: "precondition_failed", message: "问题版本失效" }));
+  view.rerender(<DecisionCard key="reopened" decision={item} request={send as ApiRequest} onAnswer={vi.fn()} />);
+  click("直接回复");
+  change("回复全部问题", "全部");
+  click("提交答复");
+  await screen.findByText(/问题版本失效/);
+  expect(screen.queryByRole("button", { name: "提交答复" })).toBeNull();
+});
+
+it("原生文字问题直接作答，网络中断只能按原键重试", async () => {
+  const question: Decision = { ...item, question: { text: "写入哪个文件？", action: "native_reply" } };
+  const writes: RequestInit[] = [];
+  vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
+    writes.push(init);
+    if (writes.length === 1) throw new TypeError("断线");
+    return Response.json({ ...receipt, question: question.question, answer_text: "报告.txt" });
+  });
+  render(<DecisionCard decision={question} onAnswer={vi.fn()} />);
+  change("回复全部问题", "报告.txt");
+  click("提交答复");
+  fireEvent.click(await screen.findByRole("button", { name: "重试原答复" }));
+  await screen.findByText("答复已保存");
+  expect(writes).toHaveLength(2);
+  expect(writes[1].body).toEqual(writes[0].body);
+  expect(new Headers(writes[1].headers).get("Idempotency-Key")).toEqual(new Headers(writes[0].headers).get("Idempotency-Key"));
+});
+
+it("读取损坏的本地草稿时只保留当前问题有效的选项和文字", () => {
+  const key = "aw:v1:answer:d:3";
+  localStorage.setItem(key, JSON.stringify({ question: {
+    index: 99, text: 52, direct: "true",
+    answers: [null, { question_id: "old", text: "旧" },
+      { question_id: "when", option_ids: ["old", "no"], text: "工作日优先" },
+      { question_id: "format", option_ids: "c", text: {} }],
+  } }));
+  const view = render(<DecisionCard decision={item} onAnswer={vi.fn()} />);
+  expect(screen.getByRole("radio", { name: "否" })).toBeChecked();
+  expect(screen.getByRole("textbox", { name: "自定义或补充" })).toHaveValue("工作日优先");
+  click("下一题");
+  expect(button("下一题")).toBeDisabled();
+  view.unmount();
+  localStorage.setItem(key, JSON.stringify({ question: { answers: {}, direct: true, text: "保留中文" } }));
+  render(<DecisionCard decision={item} onAnswer={vi.fn()} />);
+  expect(screen.getByRole("textbox", { name: "回复全部问题" })).toHaveValue("保留中文");
+});

@@ -26,6 +26,7 @@ export interface PanelContext {
   onDiscussTask?: (task: Pick<Task, "id" | "title">) => void;
   focusedDecision?: string;
   previewDecision?: Decision;
+  taskQuestions?: Decision[];
   onDecisionChange?: () => void;
   revision: number;
   request: ApiRequest;
