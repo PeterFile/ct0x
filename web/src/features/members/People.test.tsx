@@ -34,7 +34,7 @@ it("在成员头像上用键盘打开菜单、返回原头像并按身份选择�
 it("编辑模板隐藏目录设置，保留原访问限制和工具权限", async () => {
   const profile: AgentProfile = {
     id: "template", workspace_id: "w", name: "林青", role: "开发", provider_id: "p",
-    permission_requirements: ["read_only"], tools: ["search_history"], created_at, updated_at: created_at,
+    permission_requirements: ["read_only"], tools: ["search_history", "read_workspace_file"], created_at, updated_at: created_at,
   };
   const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json(profile));
   vi.stubGlobal("fetch", save);
@@ -43,6 +43,8 @@ it("编辑模板隐藏目录设置，保留原访问限制和工具权限", asyn
   fireEvent.click(screen.getByRole("button", { name: "编辑模板" }));
   fireEvent.click(screen.getByText("工具权限"));
   expect(screen.getByRole("checkbox", { name: "搜索历史" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "读取工作区文件" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "写入工作区文件" })).not.toBeChecked();
   fireEvent.click(screen.getByRole("checkbox", { name: "读取频道" }));
   expect(screen.queryByRole("checkbox", { name: /只读|读写/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "保存模板" }));
@@ -50,7 +52,7 @@ it("编辑模板隐藏目录设置，保留原访问限制和工具权限", asyn
   const [path, init] = save.mock.calls[0];
   expect(path).toBe("/api/v1/agent-profiles/template");
   expect(init.method).toBe("PUT");
-  expect(JSON.parse(String(init.body))).toMatchObject({ tools: ["read_channel", "search_history"], permission_requirements: ["read_only"] });
+  expect(JSON.parse(String(init.body))).toMatchObject({ tools: ["read_channel", "search_history", "read_workspace_file"], permission_requirements: ["read_only"] });
 });
 
 it("成员操作按键盘顺序打开、取消移出并返回同一人，已退出成员不显示操作", () => {

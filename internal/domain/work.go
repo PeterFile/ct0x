@@ -299,16 +299,6 @@ type VerificationRequestInput struct {
 	VerifierMemberID ID `json:"verifier_member_id"`
 }
 
-type AutomaticVerification struct {
-	Scope
-	VerificationRequestInput
-	NodeID         ExecutionNodeID
-	Sequence       int64
-	TaskID         ID
-	PolicyID       ID
-	PolicyRevision int64
-}
-
 const VerifierWakeupPrefix = "verification:"
 
 type Verification struct {
@@ -327,7 +317,6 @@ type Verification struct {
 	PolicyID             ID            `json:"-"`
 	DeliveryID           ID            `json:"-"`
 	ArtifactReadSequence int64         `json:"-"`
-	Automatic            bool          `json:"-"`
 }
 
 type ReviewOutcome string
@@ -357,17 +346,9 @@ type Review struct {
 type PublishInput struct {
 	ArtifactID        ID      `json:"artifact_id,omitempty"`
 	Name              string  `json:"name"`
-	Content           *string `json:"content,omitempty"`
-	Path              string  `json:"path,omitempty"`
+	Content           *string `json:"content"`
 	ExpectedVersionID ID      `json:"expected_version_id,omitempty"`
 	SourceTaskID      ID      `json:"task_id,omitempty"`
-	WriteGrantID      ID      `json:"write_grant_id,omitempty"`
-	WritePath         string  `json:"write_path,omitempty"`
-	ExpectedHash      string  `json:"expected_hash,omitempty"`
-}
-
-func (in PublishInput) HasSingleSource() bool {
-	return (in.Content != nil) != (in.Path != "")
 }
 
 type Artifact struct {
@@ -444,6 +425,7 @@ type DecisionOption struct {
 }
 
 type DecisionQuestion struct {
+	Items            []QuestionItem          `json:"items,omitempty"`
 	Text             string                  `json:"text"`
 	Facts            string                  `json:"facts,omitempty"`
 	Options          []DecisionOption        `json:"options,omitempty"`
@@ -511,8 +493,10 @@ type Decision struct {
 	AnswerID            ID                `json:"answer_id,omitempty"`
 	AnswerText          string            `json:"answer_text,omitempty"`
 	AnswerOptionIndex   *int              `json:"answer_option_index,omitempty"`
+	Answers             []QuestionAnswer  `json:"answers,omitempty"`
 	AnswerMessageID     ID                `json:"answer_message_id,omitempty"`
 	CreatedAt           time.Time         `json:"created_at"`
+	ExpiresAt           *time.Time        `json:"expires_at,omitempty"`
 	AnsweredAt          *time.Time        `json:"answered_at,omitempty"`
 	WithdrawnAt         *time.Time        `json:"withdrawn_at,omitempty"`
 
@@ -534,10 +518,11 @@ type DecisionReport struct {
 }
 
 type AnswerInput struct {
-	Version     int64        `json:"version"`
-	Text        string       `json:"text,omitempty"`
-	OptionIndex *int         `json:"option_index,omitempty"`
-	MemberID    ID           `json:"member_id,omitempty"`
-	Permanent   bool         `json:"permanent,omitempty"`
-	Review      *ReviewInput `json:"review,omitempty"`
+	Answers     []QuestionAnswer `json:"answers,omitempty"`
+	Version     int64            `json:"version"`
+	Text        string           `json:"text,omitempty"`
+	OptionIndex *int             `json:"option_index,omitempty"`
+	MemberID    ID               `json:"member_id,omitempty"`
+	Permanent   bool             `json:"permanent,omitempty"`
+	Review      *ReviewInput     `json:"review,omitempty"`
 }

@@ -6,6 +6,7 @@ import { eventKey, useEvents } from "./api/events";
 import { useCatalog, useQuery } from "./api/queries";
 import type { AgentProfile, Channel, Decision, EventType, InboxChannel, Member, MessageResult, Project, ProviderStatus, Scope, ScopeDeleteReceipt, Task, Workspace } from "./api/types";
 import { MemberIdentities } from "./Avatar";
+import { MemberActivity } from "./features/members/MemberActivity";
 import { Icon } from "./Icon";
 import { AppShell } from "./shell/AppShell";
 import { Chat } from "./features/chat/Chat";
@@ -137,13 +138,14 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const channelDecisions = useMemo(() => channelItems.filter(item => !waiting.has(item.id)), [channelItems, waiting]);
   const decisionsByMessage = useMemo(() => {
     const byMessage = new Map<string, Decision>();
-    for (const decision of channelDecisions) {
+    for (const decision of channelItems) {
+      if (waiting.has(decision.id) && decision.kind !== "authorization") continue;
       if (!byMessage.has(decision.source_message_id)) {
         byMessage.set(decision.source_message_id, decision);
       }
     }
     return byMessage;
-  }, [channelDecisions]);
+  }, [channelItems, waiting]);
   const reminder = useDecisionReminders(unresolved, waiting, !!inbox, contextPanel === "decisions" ? path : undefined);
   const queued = writes.length;
 
@@ -340,6 +342,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     terminalLocation={operations === "terminal" ? [project?.name, channel?.name].filter(Boolean).join(" / ") : undefined}
     members={page ? emptyMembers : members.data ?? emptyMembers}
     focusedTask={operations === "tasks" ? focusedTask : undefined}
+    taskAuthorizations={operations === "tasks" && !decisions.error && !scopeArchived ? channelItems.filter(item => item.kind === "authorization" && item.question.action === "authorize_work") : undefined}
     messageRevision={operations === "tasks" ? revision("message", scope) : undefined}
     onOpenArtifacts={operations === "tasks" ? () => setPanel("artifacts") : undefined}
     taskDrafts={taskDrafts} loadingMembers={!members.data && !members.error}
@@ -450,7 +453,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         uploads={chatUploads.uploads.filter(entry => entry.path === path)} onUpload={files => chatUploads.add(path, files)}
         onRetryUpload={entry => void chatUploads.retry(entry)} onRemoveUpload={chatUploads.remove}
         activity={activity} activityFresh={activityFresh} administratorId={channel?.default_chat_member_id}
-        decisionsByMessage={decisions.data && !decisions.error ? decisionsByMessage : undefined} onDecision={decision => {
+        decisionsByMessage={decisions.data && !decisions.error ? decisionsByMessage : undefined} onAnswer={refreshDecisions} onDecision={decision => {
           if (Operations && decision.kind === "authorization" && decision.question.action === "authorize_work") openAuthorization(decision);
           else reopenDecision(decision);
         }} onSent={sendResult} /> :
@@ -468,7 +471,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         <button className="icon-button" aria-label="关闭详情" title="关闭详情" onClick={() => setPanel(undefined)}><Icon name="close" /></button>
       </header>
       <div className="im-context-body" key={`${path}:${panel}`}>
-        {memberPanel ? <Members path={path} activity={activityFresh ? activity : undefined}
+        {memberPanel ? <Members path={path}
           onInviteDone={panel === "invite" ? () => setPanel(current => current === "invite" ? "members" : current) : undefined}
           members={members.data ?? emptyMembers} error={members.error} profiles={profiles.data ?? []}
           providers={providers.data ?? []} onMention={id => {
@@ -484,5 +487,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       </div>
     </> : undefined}
   />;
-  return <MemberIdentities members={members.data ?? emptyMembers}>{shell}</MemberIdentities>;
+  return <MemberIdentities members={members.data ?? emptyMembers}>
+    <MemberActivity runs={activity} fresh={activityFresh} offline={status === "offline"}
+      decisions={decisions.error ? [] : channelDecisions}>{shell}</MemberActivity>
+  </MemberIdentities>;
 }

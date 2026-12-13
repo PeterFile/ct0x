@@ -124,13 +124,13 @@ func TestWorkspaceMCPReadsBothPagesOnTheGrantedExecutionNode(t *testing.T) {
 	}
 	tokenA, tokenB := wait(readyA, a.scope), wait(readyB, b.scope)
 	api := libraryAPI(t, a)
-	read := func(token string, in domain.ToolReadArtifactInput) (domain.ToolReadArtifactResult, error) {
-		return policyMCP[domain.ToolReadArtifactResult](t, api, token, domain.ToolReadArtifact, in)
+	read := func(token string, in domain.ToolReadWorkspaceFileInput) (domain.ToolReadWorkspaceFileResult, error) {
+		return policyMCP[domain.ToolReadWorkspaceFileResult](t, api, token, domain.ToolReadWorkspaceFile, in)
 	}
 	list := func(token string, in domain.ToolListWorkspaceDirectoryInput) (domain.ToolListWorkspaceDirectoryResult, error) {
 		return policyMCP[domain.ToolListWorkspaceDirectoryResult](t, api, token, domain.ToolListWorkspaceDirectory, in)
 	}
-	reads := make([]domain.ToolReadArtifactInput, 0, 2)
+	reads := make([]domain.ToolReadWorkspaceFileInput, 0, 2)
 	lists := make([]domain.ToolListWorkspaceDirectoryInput, 0, 2)
 	for _, tc := range []struct {
 		token                string
@@ -140,7 +140,7 @@ func TestWorkspaceMCPReadsBothPagesOnTheGrantedExecutionNode(t *testing.T) {
 		{tokenA, grantA.ID, "A1", "-only-a", "only-a.txt"},
 		{tokenB, grantB.ID, "B2", "-only-b", "only-b.txt"},
 	} {
-		request := domain.ToolReadArtifactInput{ReadGrantID: tc.grant, Path: "note.txt", Length: 2}
+		request := domain.ToolReadWorkspaceFileInput{ReadGrantID: tc.grant, Path: "note.txt", Length: 2}
 		first, err := read(tc.token, request)
 		if err != nil || first.Text == nil || *first.Text != tc.first || first.NextOffset == nil {
 			t.Fatalf("first file chunk = %+v, %v, want %q", first, err, tc.first)
@@ -165,7 +165,7 @@ func TestWorkspaceMCPReadsBothPagesOnTheGrantedExecutionNode(t *testing.T) {
 		lists = append(lists, query)
 	}
 
-	denyRead := func(in domain.ToolReadArtifactInput, want error) {
+	denyRead := func(in domain.ToolReadWorkspaceFileInput, want error) {
 		t.Helper()
 		if got, err := read(tokenA, in); !errors.Is(err, want) || got.Text != nil || got.Base64 != nil {
 			t.Fatalf("denied file request returned %+v, %v, want %v", got, err, want)
@@ -177,12 +177,12 @@ func TestWorkspaceMCPReadsBothPagesOnTheGrantedExecutionNode(t *testing.T) {
 			t.Fatalf("denied list request returned %+v, %v, want %v", got, err, want)
 		}
 	}
-	denyRead(domain.ToolReadArtifactInput{ReadGrantID: grantB.ID, Path: "note.txt"}, domain.Forbidden)
+	denyRead(domain.ToolReadWorkspaceFileInput{ReadGrantID: grantB.ID, Path: "note.txt"}, domain.Forbidden)
 	denyList(domain.ToolListWorkspaceDirectoryInput{ReadGrantID: grantB.ID}, domain.Forbidden)
 	reads[1].ReadGrantID, lists[1].ReadGrantID = grantA.ID, grantA.ID
 	denyRead(reads[1], domain.Conflict)
 	denyList(lists[1], domain.Conflict)
-	denyRead(domain.ToolReadArtifactInput{ReadGrantID: grantA.ID, Path: "ungranted-link"}, domain.Forbidden)
+	denyRead(domain.ToolReadWorkspaceFileInput{ReadGrantID: grantA.ID, Path: "ungranted-link"}, domain.Forbidden)
 	denyList(domain.ToolListWorkspaceDirectoryInput{ReadGrantID: grantA.ID, Path: "ungranted-link"}, domain.Forbidden)
 
 	rebound.Store(true)
@@ -211,11 +211,11 @@ func TestWorkspaceMCPReadsBothPagesOnTheGrantedExecutionNode(t *testing.T) {
 	if _, err := s.RevokeGrant(ctx, a.scope, grantA.ID, key("revoke node a read access")); err != nil {
 		t.Fatal(err)
 	}
-	denyRead(domain.ToolReadArtifactInput{ReadGrantID: grantA.ID, Path: "note.txt"}, domain.PreconditionFailed)
+	denyRead(domain.ToolReadWorkspaceFileInput{ReadGrantID: grantA.ID, Path: "note.txt"}, domain.PreconditionFailed)
 	denyRead(reads[0], domain.PreconditionFailed)
 	denyList(domain.ToolListWorkspaceDirectoryInput{ReadGrantID: grantA.ID}, domain.PreconditionFailed)
 	denyList(lists[0], domain.PreconditionFailed)
-	if got, err := read(tokenB, domain.ToolReadArtifactInput{ReadGrantID: grantB.ID, Path: "note.txt"}); err != nil || got.Text == nil || *got.Text != "B2-only-b" {
+	if got, err := read(tokenB, domain.ToolReadWorkspaceFileInput{ReadGrantID: grantB.ID, Path: "note.txt"}); err != nil || got.Text == nil || *got.Text != "B2-only-b" {
 		t.Fatalf("revoking A affected B: %+v, %v", got, err)
 	}
 }

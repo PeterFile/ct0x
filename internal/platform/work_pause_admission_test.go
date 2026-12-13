@@ -137,11 +137,11 @@ func TestWorkspaceWriteAdmissionWithConfirmationQuestions(t *testing.T) {
 					}
 					run := startOfflineTask(t, f, work.ID)
 					replacement := updated
-					version, err := policyMCP[domain.ArtifactVersion](t, api, run.request.MCPToken, domain.ToolPublishArtifact,
-						domain.ToolPublishInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "fixture-write"},
-							PublishInput: domain.PublishInput{Name: path, Content: &replacement, WriteGrantID: grant.ID, WritePath: path,
-								ExpectedHash: key(original).PayloadSHA256}})
-					if err != nil || version.SourceOperationID == "" {
+					written, err := policyMCP[domain.ToolWriteWorkspaceFileResult](t, api, run.request.MCPToken, domain.ToolWriteWorkspaceFile,
+						domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "fixture-write"},
+							Content: replacement, WriteGrantID: grant.ID, Path: path,
+							ExpectedHash: key(original).PayloadSHA256})
+					if err != nil || written.OperationID == "" {
 						t.Fatalf("authorized fixture write failed: %v", err)
 					}
 					wantContent = updated

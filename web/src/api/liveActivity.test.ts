@@ -49,3 +49,17 @@ it("刷新后每份回执留在所属工具的时间位置，后续失败不会�
   }
   expect([...runs.values()].flatMap(run => run.parts.map(part => part.at))).toEqual([1, 1, 2, 2]);
 });
+
+it("重连按首次观测排序，只有终态时不假定开始时间", () => {
+  const pending = new Date(3).toISOString();
+  const running = new Date(4).toISOString();
+  const finished = new Date(5).toISOString();
+  const result = update(new Map(), { sequence: 3, replace: true, tools: [
+    { ...send, pending_at: pending, started_at: running, finished_at: finished, state: "succeeded" },
+    { ...send, index: 2, finished_at: finished, state: "failed" },
+  ] });
+  expect(result.get("t1")?.parts.map(part => part.at)).toEqual([3, 5]);
+  for (const stamp of [{ pending_at: "invalid" }, { finished_at: 5 }]) {
+    expect(update(result, { sequence: 4, replace: true, tools: [{ ...send, ...stamp }] })).toBe(result);
+  }
+});

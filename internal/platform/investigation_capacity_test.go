@@ -291,8 +291,8 @@ func TestInvestigationRetriesAfterCapacityReceipt(t *testing.T) {
 					}
 				case worker.ID:
 					receipt.Reason = "offline investigation success receipt"
-					_, err = f.s.CallMemberTool(ctx, id, domain.MemberCall{Name: domain.ToolReadArtifact,
-						Input: domain.ToolReadArtifactInput{ReadGrantID: grant.ID, Path: "sample.csv"}})
+					_, err = f.s.CallMemberTool(ctx, id, domain.MemberCall{Name: domain.ToolReadWorkspaceFile,
+						Input: domain.ToolReadWorkspaceFileInput{ReadGrantID: grant.ID, Path: "sample.csv"}})
 					if err != nil {
 						return receipt, err
 					}
