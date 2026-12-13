@@ -194,6 +194,16 @@ type Member struct {
 	CreatedAt       time.Time    `json:"created_at"`
 }
 
+type MemberWorkItem struct {
+	ID        ID        `json:"id"`
+	Kind      string    `json:"kind"`
+	Section   string    `json:"section"`
+	TaskID    ID        `json:"task_id,omitempty"`
+	Title     string    `json:"title"`
+	State     string    `json:"state"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 type PolicyInput struct {
 	Tier                  PolicyTier         `json:"tier"`
 	NetworkMode           *NetworkMode       `json:"network_mode,omitempty"`

@@ -7,6 +7,7 @@ import { useCatalog, useQuery } from "./api/queries";
 import type { AgentProfile, AnswerInput, Channel, Decision, EventType, InboxChannel, Member, MessageResult, Project, ProviderStatus, Scope, ScopeDeleteReceipt, Task, Workspace } from "./api/types";
 import { MemberIdentities } from "./Avatar";
 import { MemberActivity } from "./features/members/MemberActivity";
+import { MemberWork } from "./features/members/MemberWork";
 import { Icon } from "./Icon";
 import { AppShell } from "./shell/AppShell";
 import { Chat } from "./features/chat/Chat";
@@ -75,6 +76,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [mention, setMention] = useState<Target>();
   const [taskReference, setTaskReference] = useState<{ path: string; ticket: number; task: Pick<Task, "id" | "title"> }>();
   const [focusedTask, setFocusedTask] = useState<string>();
+  const [focusedRun, setFocusedRun] = useState<PanelContext["focusedRun"]>();
   const [attachment, setAttachment] = useState<{ path: string; ticket: number; markdown: string }>();
   const chatUploads = useChatUploads();
   const taskDrafts = useTaskDrafts();
@@ -283,6 +285,21 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setPane("chat");
   }
 
+  function openQuestion(decision: Decision) {
+    if (Operations && decision.kind === "authorization" && decision.question.action === "authorize_work") openAuthorization(decision);
+    else reopenDecision(decision);
+  }
+
+  function openTask(id: string) {
+    setFocusedTask(id);
+    setPanel("tasks");
+  }
+
+  function mentionMember(id: string) {
+    setMention({ path, id, ticket: ++ticket.current });
+    setPanel(undefined);
+  }
+
   function refreshDecisions(_receipt?: Decision, issue = "") {
     setAnswerIssue(issue);
     invalidate("decision");
@@ -346,6 +363,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     terminalLocation={operations === "terminal" ? [project?.name, channel?.name].filter(Boolean).join(" / ") : undefined}
     members={page ? emptyMembers : members.data ?? emptyMembers}
     focusedTask={operations === "tasks" ? focusedTask : undefined}
+    focusedRun={operations === "runs" ? focusedRun : undefined}
     taskAuthorizations={operations === "tasks" && !decisions.error && !scopeArchived ? channelItems.filter(item => item.kind === "authorization" && item.question.action === "authorize_work") : undefined}
     messageRevision={operations === "tasks" ? revision("message", scope) : undefined}
     onOpenArtifacts={operations === "tasks" ? () => setPanel("artifacts") : undefined}
@@ -383,7 +401,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       {origins.length > 0 && <button type="button" className="notification-button inbox-back" aria-label="返回原频道" onClick={() => history.back()}><Icon name="back" size={16} /><span>返回原频道</span></button>}
       <InboxTrigger count={actionable?.length ?? 0} summary={summary} open={!!inbox} onOpen={() => openInbox()} />
     </>}
-    onNavigate={id => { setPage(id as GlobalPage); setPanel(undefined); }} onList={() => showWorkspace("list")} onChat={() => showWorkspace("chat")}
+    onNavigate={id => { setFocusedRun(undefined); setPage(id as GlobalPage); setPanel(undefined); }} onList={() => showWorkspace("list")} onChat={() => showWorkspace("chat")}
     projects={<ProjectTree inbox={summary} decisions={actionable} hasTaskDraft={path => taskDrafts.items.has(path + "/tasks")}
       onMembers={path ? () => { setPanel("invite"); setPane("chat"); } : undefined} workspace={workspace.data?.name} projects={availableProjects} channels={availableChannels}
       projectId={projectId} channelId={channelId} error={projects.error || channels.error || workspace.error}
@@ -452,15 +470,12 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         mention={mention?.path === path ? mention : undefined} attachment={attachment?.path === path ? attachment : undefined}
         taskReference={taskReference?.path === path ? taskReference : undefined}
         onTaskReferenced={ticket => setTaskReference(current => current?.ticket === ticket ? undefined : current)}
-        onOpenTask={id => { setFocusedTask(id); setPanel("tasks"); }}
+        onOpenTask={openTask}
         onAttached={ticket => setAttachment(current => current?.ticket === ticket ? undefined : current)}
         uploads={chatUploads.uploads.filter(entry => entry.path === path)} onUpload={files => chatUploads.add(path, files)}
         onRetryUpload={entry => void chatUploads.retry(entry)} onRemoveUpload={chatUploads.remove}
         activity={activity} activityFresh={activityFresh} administratorId={channel?.default_chat_member_id}
-        decisionsByMessage={decisions.data && !decisions.error ? decisionsByMessage : undefined} onAnswer={refreshDecisions} onDecision={decision => {
-          if (Operations && decision.kind === "authorization" && decision.question.action === "authorize_work") openAuthorization(decision);
-          else reopenDecision(decision);
-        }} onSent={sendResult} /> :
+        decisionsByMessage={decisions.data && !decisions.error ? decisionsByMessage : undefined} onAnswer={refreshDecisions} onDecision={openQuestion} onSent={sendResult} /> :
         <div className="channel-empty">
           <Icon name={project ? "hash" : "folder"} size={38} />
           <h2>{project?.name ?? workspace.data?.name ?? "协作工作台"}</h2>
@@ -478,9 +493,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         {memberPanel ? <Members path={path}
           onInviteDone={panel === "invite" ? () => setPanel(current => current === "invite" ? "members" : current) : undefined}
           members={members.data ?? emptyMembers} error={members.error} profiles={profiles.data ?? []}
-          providers={providers.data ?? []} onMention={id => {
-            setMention({ path, id, ticket: ++ticket.current }); setPanel(undefined);
-          }} onMutation={() => { invalidate("member"); invalidate("decision"); }} /> :
+          providers={providers.data ?? []} onMention={mentionMember} onMutation={() => { invalidate("member"); invalidate("decision"); }} /> :
           panel === "history" ? <HistorySearch path={path} members={members.data} channelName={channel?.name} revision={revision("message", scope)}
             inputRef={historyInput} sessions={historySessions} onJump={channelJump} /> :
           panel === "decisions" ? <div className="ws-stack">
@@ -495,6 +508,14 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   />;
   return <MemberIdentities members={members.data ?? emptyMembers}>
     <MemberActivity runs={activity} fresh={activityFresh} offline={status === "offline"}
-      decisions={decisions.error ? [] : channelDecisions}>{shell}</MemberActivity>
+      decisions={decisions.error ? [] : channelDecisions}>
+      <MemberWork value={{ revision: revision("task", scope) + revision("turn", scope), readOnly: scopeArchived,
+        decisionError: decisions.error, onMention: mentionMember, onQuestion: openQuestion, onTask: openTask,
+        onRun: (member, id, target) => {
+          setFocusedRun({ member: member.id, name: member.name || "成员", id, target });
+          setPage("runs");
+          setPanel(undefined);
+        } }}>{shell}</MemberWork>
+    </MemberActivity>
   </MemberIdentities>;
 }

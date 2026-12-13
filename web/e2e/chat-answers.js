@@ -20,6 +20,17 @@ async page => {
   await input.press("Enter");
   await question.waitFor();
   await page.getByRole("status", { name: "待我处理：2" }).waitFor();
+  const panel = page.getByRole("complementary", { name: "频道详情" });
+  const waiting = page.getByRole("menu").getByRole("group", { name: "待答问题" });
+  async function openQuestions() {
+    await button(page, "成员").click();
+    await panel.getByRole("button", { name: /^成员头像 导出成员/ }).click();
+    await waiting.getByRole("menuitem", { name: "是否另外备份？" }).waitFor();
+  }
+  await openQuestions();
+  await waiting.getByRole("menuitem", { name: "纳入周末样本吗？" }).click();
+  await panel.getByRole("heading", { name: "纳入周末样本吗？" }).waitFor();
+  await button(panel, "关闭详情").click();
   await input.fill("只看工作日");
   if (await button(page, "发送答复").count()) throw Error("并行问题被错误选择");
   await question.hover();
@@ -42,6 +53,11 @@ async page => {
   await button(answer, "纳入周末样本吗？").waitFor();
   await answer.getByText("你", { exact: true }).waitFor();
   await page.screenshot({ path: "resumed.png" });
+  await openQuestions();
+  if (await waiting.getByRole("menuitem").count() !== 1) throw Error("成员面板仍列出已回答的问题");
+  await page.screenshot({ path: "member-remaining.png" });
+  await page.keyboard.press("Escape");
+  await button(panel, "关闭详情").click();
   await button(page, "收件箱").click();
   const inbox = page.getByRole("dialog", { name: "收件箱" });
   await button(inbox, "已答回执").click();

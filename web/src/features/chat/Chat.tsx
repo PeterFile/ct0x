@@ -360,7 +360,7 @@ export function Chat({
                 data-grouped={grouped} data-replying={draft.quote?.id === message.id}>
                 {message.reply_to_message_id && <MessageQuote id={message.reply_to_message_id} path={path} excerpt={excerpt}
                   source={message.quoted_source_kind} quoted={quoted} locate={timeline.locate} label={label} />}
-                {grouped ? timestamp : sender && !readOnly ? <MemberAvatar member={sender} onRecipient={() => choose(sender)} /> :
+                {grouped ? timestamp : sender ? <MemberAvatar member={sender} onRecipient={() => choose(sender)} /> :
                   <Avatar id={message.sender_id} kind={avatarKind(message.source_kind)} />}
                 <div className="message-body">
                   {grouped ? <span className="sr-only">{label(message)}</span> : <header>

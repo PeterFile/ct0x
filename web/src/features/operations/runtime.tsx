@@ -1,4 +1,5 @@
-import { lazy, Suspense, useState, type ReactNode } from "react";
+import { lazy, Suspense, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { runTrace } from "../trace/trace";
 import { PiModelSelect, piModelRef } from "../PiModelSelect";
 import { Avatar } from "../../Avatar";
 import { Icon } from "../../Icon";
@@ -175,10 +176,13 @@ const runsPath = "/api/v1/me/agent-runs";
 const TraceDialog = lazy(() => import("../trace/TraceDialog").then(module => ({ default: module.TraceDialog })));
 
 export function Runs({ context, write }: ViewProps) {
-  const [selected, setSelected] = useState<string>();
-  const [filter, setFilter] = useState<{ member: string; options: Map<string, string> }>();
+  const initial = context.focusedRun;
+  const [selected, setSelected] = useState<{ id: string; focus?: PanelContext["focusedRun"] } | undefined>(
+    initial && { id: initial.id, focus: initial },
+  );
+  const [filter, setFilter] = useState(() => initial && { member: initial.member, options: new Map([[initial.member, initial.name]]) });
   const runs = usePage<AgentRun>(context, query(runsPath, { ...context.scope, member_id: filter?.member }));
-  const detail = useRead<AgentRun>(context, selected ? runsPath + "/" + id(selected) : undefined);
+  const detail = useRead<AgentRun>(context, selected ? runsPath + "/" + id(selected.id) : undefined);
   const options = new Map(filter?.options ?? context.members.map(member => [member.id, member.name || "成员不可见"] as const));
   const groups = new Map<string, AgentRun[]>();
   for (const run of runs.data?.items ?? []) {
@@ -196,7 +200,7 @@ export function Runs({ context, write }: ViewProps) {
     nameSequence.set(name, sequence);
     memberLabels.set(id, (nameCounts.get(name) ?? 0) > 1 ? `${name} · ${sequence}` : name);
   }
-  return <RecordView listLabel="运行列表" detailLabel="运行详情" selected={selected} onSelect={() => setSelected(undefined)}
+  return <RecordView listLabel="运行列表" detailLabel="运行详情" selected={selected?.id} onSelect={() => setSelected(undefined)}
     list={<>
       <label>按成员筛选<select value={filter?.member ?? ""} onChange={event => {
         const member = event.target.value;
@@ -209,7 +213,7 @@ export function Runs({ context, write }: ViewProps) {
       <Data {...runs}>
         {groups.size ? [...groups].map(([member, items]) => <section key={member}>
           <h3 className="ops-subject"><Avatar id={member} size={28} />{memberLabels.get(member)}</h3>
-          <PickList items={items} selected={selected} onPick={item => setSelected(item.id)}
+          <PickList items={items} selected={selected?.id} onPick={item => setSelected({ id: item.id })}
             render={item => <>
               <span data-state={item.state}>{runStates[item.state]}</span>
               <time dateTime={item.created_at}> · {runTime.format(new Date(item.created_at))}</time>
@@ -220,12 +224,24 @@ export function Runs({ context, write }: ViewProps) {
       </Data>
     </>}>
     <Data {...detail}>{detail.data && <RunDetails key={detail.data.id} context={context} run={detail.data}
-      memberLabel={memberLabels.get(detail.data.member_id)} write={write} />}</Data>
+      focusedRun={selected?.focus} memberLabel={memberLabels.get(detail.data.member_id)} write={write} />}</Data>
   </RecordView>;
 }
 
-function RunDetails({ run, context, write, memberLabel }: { run: AgentRun; context: PanelContext; write: Write; memberLabel?: string }) {
-  const [tracing, setTracing] = useState(false);
+function RunDetails({ run, context, write, memberLabel, focusedRun }: {
+  run: AgentRun; context: PanelContext; write: Write; memberLabel?: string; focusedRun?: PanelContext["focusedRun"];
+}) {
+  const timeline = useRef<HTMLHeadingElement>(null);
+  const usage = useRef<HTMLHeadingElement>(null);
+  const target = focusedRun?.id === run.id && focusedRun.member === run.member_id ? focusedRun.target : undefined;
+  useLayoutEffect(() => {
+    if (!target) return;
+    const heading = target === "usage" ? usage.current : timeline.current;
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView?.({ block: "center" });
+  }, [target]);
+  const [tracing, setTracing] = useState(() => target === "timeline" &&
+    runTrace(run).rows.some(row => row.kind !== "result" && row.at !== undefined));
   const hasSteps = run.receipt?.tools?.length || run.active_tools?.length || run.receipt?.phases?.length ||
     run.active_phases?.length || run.reads?.length || run.operations?.length;
   const trace = useRead<RunTrace>(context, run.channel_id && (tracing || !hasSteps) ? runsPath + "/" + id(run.id) + "/trace" : undefined, true);
@@ -271,11 +287,11 @@ function RunDetails({ run, context, write, memberLabel }: { run: AgentRun; conte
       ]} />
       <TechnicalFacts rows={[["提交 ID", run.submission.submission_id]]} />
     </article>}
-    <h4>运行时间线</h4>
+    <h4 ref={timeline} tabIndex={-1}>运行时间线</h4>
     {!!run.active_tools?.length && <p>操作状态截至最近一次读取运行详情时。</p>}
     {run.receipt?.tools_cropped && <p>操作较多，仅保留前 {run.receipt.tools?.length} 项记录。</p>}
     <RunTimeline run={run} context={context} />
-    <article><h3>用量</h3>
+    <article><h3 ref={usage} tabIndex={-1}>用量</h3>
       {run.receipt?.usage ? <UsageFacts usage={run.receipt.usage} /> : <p>回执未提供累计用量。</p>}
       <h4>首次调用</h4>
       {run.receipt?.first_call_usage ? <UsageFacts usage={run.receipt.first_call_usage} /> : <p>回执未提供首次调用用量。</p>}

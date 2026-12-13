@@ -155,6 +155,7 @@ type Service interface {
 	ArchiveProfile(context.Context, ID, Mutation) (AgentProfile, error)
 	Members(context.Context, Scope, PageQuery) (Page[Member], error)
 	MemberDirectory(context.Context, Scope, PageQuery) (Page[Member], error)
+	MemberWork(context.Context, Scope, ID, PageQuery) (Page[MemberWorkItem], error)
 	SaveMember(context.Context, Scope, ID, MemberInput, Mutation) (Member, error)
 	LeaveMember(context.Context, Scope, ID, Mutation) (Member, error)
 	History(context.Context, Scope, HistoryQuery) (Page[Message], error)

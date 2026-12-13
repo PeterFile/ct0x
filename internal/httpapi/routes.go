@@ -115,6 +115,9 @@ func restRoutes(s domain.Service) []Route {
 				return domain.Page[domain.Member]{}, domain.Invalid
 			}
 		}),
+		read(channelPath+"/members/{member}/work", pageFields, func(q request) (domain.Page[domain.MemberWorkItem], error) {
+			return s.MemberWork(q.ctx, q.scope, q.id("member"), q.page)
+		}),
 		read(messagesPath, pageFields+" q message_id after_sequence", func(q request) (domain.Page[domain.Message], error) {
 			return s.History(q.ctx, q.scope, q.history)
 		}),
