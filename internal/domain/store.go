@@ -363,7 +363,7 @@ type Transaction interface {
 	SaveSession(Session) error
 	MarkInterruptedCompactions(time.Time, string) error
 	InsertTurn(Turn) error
-	InsertRunChanges(RunChanges, ID) error
+	InsertRunChanges(RunChanges, ID, ...ID) error
 	InsertTurnWakeup(ID, ID) error
 	UpdateTurn(Turn, string) error
 	InsertTerminal(TerminalRun) error
