@@ -258,7 +258,7 @@ func TestSummaryModelFixtureProcess(t *testing.T) {
 					t.Fatal("missing host RPC rejection")
 				}
 				var denied codexFrame
-				if json.Unmarshal(input.Bytes(), &denied) != nil || denied.ID == nil || *denied.ID != 93 ||
+				if json.Unmarshal(input.Bytes(), &denied) != nil || !denied.matchesID(93) ||
 					!bytes.Contains(denied.Error, []byte("-32601")) {
 					t.Fatal("host RPC was not rejected")
 				}

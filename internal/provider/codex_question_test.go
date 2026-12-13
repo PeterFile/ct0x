@@ -1,0 +1,261 @@
+package provider
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"agentworkspace/internal/domain"
+)
+
+const codexAskFrame = `{"id":"request-01","method":"item/tool/requestUserInput","params":{"threadId":"session","turnId":"turn","itemId":"internal-item","isBlocking":false,"questions":[{"id":"format-id","header":"选项","question":"选择格式","options":[{"label":"文本","description":"方便直接查看"},{"label":"表格","description":"方便排序"}]},{"id":"days-id","header":"区间","question":"包含周末吗","options":[{"label":"包含","description":"查询七天"},{"label":"不包含","description":"查询五天"}]}]}}`
+const codexResolved = `{"method":"serverRequest/resolved","params":{"threadId":"session","requestId":"request-01"}}`
+const codexCompleted = `{"method":"turn/completed","params":{"threadId":"session","turn":{"id":"turn","status":"completed"}}}`
+
+func codexQuestionWire(t *testing.T) (*codexProtocol, *codexTurnEvents, *json.Decoder) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	t.Cleanup(cancel)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close(); w.Close() })
+	if err := r.SetReadDeadline(time.Now().Add(4 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	protocol := &codexProtocol{w: &wire{ctx: ctx, input: w, incoming: make(chan json.RawMessage, 16)}}
+	turn := &codexTurnEvents{thread: "session", turn: "turn", items: make(map[string]string)}
+	return protocol, turn, json.NewDecoder(r)
+}
+
+func TestCodexQuestionOnlyAcceptsBoundUserInput(t *testing.T) {
+	c, turn, replies := codexQuestionWire(t)
+	open := func(ctx context.Context, in domain.NativeQuestion) (domain.NativePrompt, error) {
+		t.Fatal("未绑定的问题或审批进入原生问答")
+		return domain.NativePrompt{}, nil
+	}
+	for _, bad := range [][2]string{
+		{"item/tool/requestUserInput", "item/commandExecution/requestApproval"},
+		{"item/tool/requestUserInput", "item/fileChange/requestApproval"},
+		{"item/tool/requestUserInput", "item/permissions/requestApproval"},
+		{"session", "foreign-session"}, {`"turn"`, `"foreign-turn"`},
+		{"days-id", "format-id"},
+		{`"isBlocking":false`, `"autoResolutionMs":0`},
+		{`"isBlocking":false`, `"autoResolutionMs":-1`},
+		{`"id":"days-id"`, `"id":"days-id","isSecret":true`},
+		{`"id":"days-id"`, `"id":"days-id","isSecret":"false"`},
+		{`"id":"days-id"`, `"id":"days-id","options":["invalid"]`},
+	} {
+		var q codexQuestion
+		var frame codexFrame
+		if err := json.Unmarshal([]byte(strings.Replace(codexAskFrame, bad[0], bad[1], 1)), &frame); err != nil {
+			t.Fatal(err)
+		}
+		if err := q.requestFrame(c, turn, frame, open); err != nil {
+			t.Fatal(err)
+		}
+		var result codexFrame
+		if err := replies.Decode(&result); err != nil || string(result.ID) != `"request-01"` || len(result.Error) == 0 || result.Result != nil {
+			t.Fatalf("未明确拒绝 %s, %v", bad[1], err)
+		}
+	}
+	for _, enabled := range []bool{false, true} {
+		var req domain.RunRequest
+		if enabled {
+			req.OpenQuestion = open
+		}
+		args := codexAppServerArgs(req)
+		cfg := nativeCodexTOMLConfig(req, "", "")
+		if slices.Contains(args, "features.default_mode_request_user_input=true") != enabled || strings.Contains(cfg, "default_mode_request_user_input = true") != enabled ||
+			!slices.Contains(args, `approval_policy="never"`) || !strings.Contains(cfg, `approval_policy = "never"`) ||
+			!slices.Contains(args, `sandbox_mode="read-only"`) || !slices.Contains(args, "features.shell_tool=false") {
+			t.Fatal("原生提问改变了启动权限或未绑定能力")
+		}
+	}
+}
+
+func TestCodexQuestionStringIDAndReceipts(t *testing.T) {
+	for _, scenario := range []string{"continued", "lost", "interrupted", "foreign", "write-failed", "unknown-option"} {
+		t.Run(scenario, func(t *testing.T) {
+			c, turn, replies := codexQuestionWire(t)
+			var q codexQuestion
+			defer q.close()
+			var states []domain.NativeReplyState
+			var opens, closed, claims int
+			open := func(ctx context.Context, in domain.NativeQuestion) (domain.NativePrompt, error) {
+				opens++
+				if len(in.Items) != 2 || in.Items[0].ID == "format-id" || in.Items[1].ID == "days-id" ||
+					in.Items[0].Options[0].Impact != "方便直接查看" || in.NativeSessionID != turn.thread {
+					t.Fatal("选项、会话或公开标识不符")
+				}
+				return domain.NativePrompt{Ready: make(chan struct{}),
+					Claim: func(context.Context) (domain.NativeAnswer, error) {
+						claims++
+						chosen := in.Items[0].Options[1].ID
+						if scenario == "unknown-option" {
+							chosen = "stale"
+						}
+						return domain.NativeAnswer{Answers: []domain.QuestionAnswer{
+							{QuestionID: in.Items[0].ID, OptionIDs: []domain.ID{chosen}, Text: "加入日期"},
+							{QuestionID: in.Items[1].ID, Text: "从周三到下周三"},
+						}}, nil
+					},
+					Record: func(ctx context.Context, state domain.NativeReplyState) error {
+						states = append(states, state)
+						return nil
+					},
+					Close: func() { closed++ },
+				}, nil
+			}
+			var frame codexFrame
+			if err := json.Unmarshal([]byte(codexAskFrame), &frame); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if err := q.requestFrame(c, turn, frame, open); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario == "write-failed" || scenario == "unknown-option" {
+				if scenario == "write-failed" {
+					c.w.input.Close()
+				}
+				if q.reply(c) == nil || claims != 1 || len(states) > 0 || q.prompt.Ready == nil {
+					t.Fatal("写入失败或选项不明却显示已发送")
+				}
+				return
+			}
+			if err := q.reply(c); err != nil {
+				t.Fatal(err)
+			}
+			var reply struct {
+				ID     string
+				Result struct {
+					Answers map[string]map[string][]string
+				}
+			}
+			if err := replies.Decode(&reply); err != nil || reply.ID != "request-01" || !reflect.DeepEqual(reply.Result.Answers, map[string]map[string][]string{
+				"format-id": {"answers": {"表格", "加入日期"}}, "days-id": {"answers": {"从周三到下周三"}},
+			}) || len(states) != 0 {
+				t.Fatalf("未按原请求和原题目回填，或写入即显示接收 %v", err)
+			}
+			observe := func(raw string) {
+				t.Helper()
+				var f codexFrame
+				if err := json.Unmarshal([]byte(raw), &f); err != nil {
+					t.Fatal(err)
+				}
+				if err := turn.consume(f); err != nil {
+					t.Fatal(err)
+				}
+				if err := q.observe(c, turn, f); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario == "foreign" {
+				observe(strings.Replace(codexResolved, "session", "other", 1))
+				observe(strings.Replace(codexResolved, "request-01", "request-02", 1))
+			} else if scenario != "lost" {
+				observe(codexResolved)
+			}
+			if len(states) > 0 {
+				t.Fatal("仅收到请求解决通知就推定已恢复")
+			}
+			if scenario == "interrupted" {
+				observe(strings.Replace(codexCompleted, `"status":"completed"`, `"status":"interrupted"`, 1))
+			} else {
+				observe(codexCompleted)
+			}
+			var expected []domain.NativeReplyState
+			if scenario == "continued" {
+				expected = []domain.NativeReplyState{domain.NativeReceived, domain.NativeResumed}
+			}
+			if opens != 1 || claims != 1 || closed != 1 || !slices.Equal(states, expected) {
+				t.Fatalf("错误记录回执 %d %d %d %v", opens, claims, closed, states)
+			}
+		})
+	}
+}
+
+func TestCodexQuestionKeepsReadingWhileWaiting(t *testing.T) {
+	for _, end := range []string{"resolved", "cancel", "eof", "ready-and-resolved"} {
+		t.Run(end, func(t *testing.T) {
+			c, turn, _ := codexQuestionWire(t)
+			ready := make(chan struct{})
+			closed := 0
+			c.w.incoming <- json.RawMessage(codexAskFrame)
+			if end == "eof" {
+				close(c.w.incoming)
+			} else {
+				if end != "cancel" {
+					c.w.incoming <- json.RawMessage(codexResolved)
+				}
+				c.w.incoming <- json.RawMessage(strings.Replace(codexCompleted, `"status":"completed"`, `"status":"interrupted"`, 1))
+			}
+			open := func(ctx context.Context, in domain.NativeQuestion) (domain.NativePrompt, error) {
+				if end == "ready-and-resolved" {
+					close(ready)
+				}
+				return domain.NativePrompt{Ready: ready, Claim: func(context.Context) (domain.NativeAnswer, error) {
+					t.Fatal("已停止或撤回的问题仍在发送")
+					return domain.NativeAnswer{}, domain.Invalid
+				}, Close: func() { closed++ }}, nil
+			}
+			err := c.observeTurn(turn, open)
+			if closed != 1 || (end == "eof" && !errors.Is(err, domain.Unavailable)) || (end != "eof" && err != nil) {
+				t.Fatalf("未及时撤回 %v %d", err, closed)
+			}
+		})
+	}
+}
+
+func TestCodexQuestionPlainTextAndWorkerLoss(t *testing.T) {
+	c, turn, replies := codexQuestionWire(t)
+	var q codexQuestion
+	defer q.close()
+	var frame codexFrame
+	if err := json.Unmarshal([]byte(`{"id":17,"method":"item/tool/requestUserInput","params":{"threadId":"session","turnId":"turn","itemId":"private-item","isBlocking":true,"questions":[{"id":"private-id","header":"限制","question":"还有什么要求？","options":null}]}}`), &frame); err != nil {
+		t.Fatal(err)
+	}
+	var claims int
+	open := func(ctx context.Context, in domain.NativeQuestion) (domain.NativePrompt, error) {
+		if len(in.Items) != 0 || in.Text != "还有什么要求？" {
+			t.Fatal("纯文本问题被改写")
+		}
+		return domain.NativePrompt{Ready: make(chan struct{}), Claim: func(context.Context) (domain.NativeAnswer, error) {
+			claims++
+			return domain.NativeAnswer{Text: "保留日期"}, nil
+		}, Close: func() {}}, nil
+	}
+	c.requireWorker = func() error { return domain.PreconditionFailed }
+	if err := q.requestFrame(c, turn, frame, open); !errors.Is(err, domain.PreconditionFailed) || q.id != nil {
+		t.Fatal("隔离进程失联仍发出问题")
+	}
+	c.requireWorker = nil
+	if err := q.requestFrame(c, turn, frame, open); err != nil {
+		t.Fatal(err)
+	}
+	c.requireWorker = func() error { return domain.PreconditionFailed }
+	if err := q.reply(c); !errors.Is(err, domain.PreconditionFailed) || claims != 0 {
+		t.Fatal("隔离进程失联仍获取答案")
+	}
+	q.close()
+	c.requireWorker = nil
+	if err := q.requestFrame(c, turn, frame, open); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.reply(c); err != nil {
+		t.Fatal(err)
+	}
+	var reply codexFrame
+	if err := replies.Decode(&reply); err != nil || !reply.matchesID(17) || string(reply.Result) != `{"answers":{"private-id":{"answers":["保留日期"]}}}` {
+		t.Fatal("原文或协议编号未按预期交付")
+	}
+}
