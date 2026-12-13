@@ -189,7 +189,7 @@ func handshakeDarwinPiControl(ctx context.Context, binding *executableBinding) b
 		"AW_PI_NATIVE_URL=http://127.0.0.1:9" + piNativeToolPath,
 		"AW_PI_NATIVE_TOKEN_FILE=" + tokenFile, "AW_PI_NATIVE_ACK_FILE=" + ackFile,
 	}
-	args := append(piRPCArgs(sessions, thin), "-e", tools)
+	args := append(piRPCArgs(sessions, thin, false), "-e", tools)
 	cmd, err := profile.sandboxedCommand(filepath.Join(root, "probe.sbpl"), executable, root, env, args)
 	if err != nil {
 		return false
