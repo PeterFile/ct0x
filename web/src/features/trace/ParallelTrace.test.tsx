@@ -202,11 +202,11 @@ it("全程按账本条数区分真实零金额与未知费用，不依靠已截�
   panel({ ...graph, runs: [anchor, priced, continuation], stats: { ...graph.stats,
     usage: { ...totals.usage, calls: 1, aggregates: 2, unknown_costs: 2, actual_costs: 1 } } });
   const trace = await openTrace();
-  expect(trace.getByText("实报 $0")).toBeVisible();
+  expect(trace.getByText("实报 $0.00")).toBeVisible();
   expect(trace.getByText("未知 2 条")).toBeVisible();
-  expect(trace.queryByText("估算 $0")).toBeNull();
+  expect(trace.queryByText("估算 $0.00")).toBeNull();
   fireEvent.change(trace.getByLabelText("切换追踪轮次"), { target: { value: peer.id } });
-  expect(await trace.findByText("实报 $0")).toBeVisible();
+  expect(await trace.findByText("实报 $0.00")).toBeVisible();
   expect(trace.getByText(/逐次明细已截断/)).toBeVisible();
   expect(trace.queryByText("未知 2 条")).toBeNull();
 });
