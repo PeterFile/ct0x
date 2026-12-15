@@ -47,7 +47,7 @@ func reopenTask(tx domain.Transaction, scope domain.Scope, task domain.TaskDetai
 			return err
 		}
 		task.AssigneeMemberID = owner
-		auth := admissionAuthority{source: task.Mandate.OriginMessageID, kind: domain.ExplicitAuthority, generation: task.Mandate.AuthorityGeneration + 1, parent: task.Mandate.ParentMandateID}
+		auth := admissionAuthority{source: task.Mandate.OriginMessageID, kind: domain.ExplicitAuthority, generation: task.Mandate.AuthorityGeneration + 1}
 		_, next, err := assignAuthorized(tx, scope, task.Task, owner, p, auth)
 		if err != nil {
 			return err

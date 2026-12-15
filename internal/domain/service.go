@@ -229,6 +229,7 @@ type Service interface {
 	AgentRunActivity(context.Context, ID, PageQuery) (RunActivity, error)
 	AgentRunTrace(context.Context, ID) (RunTrace, error)
 	AuthenticateMember(context.Context, string) (ExecutionIdentity, error)
+	ListMemberTools(context.Context, ExecutionIdentity) ([]ToolName, error)
 	CallMemberTool(context.Context, ExecutionIdentity, MemberCall) (any, error)
 	ObserveMCP(context.Context, ExecutionIdentity)
 }

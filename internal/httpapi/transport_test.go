@@ -46,6 +46,14 @@ func (s apiStub) ChannelByName(_ context.Context, p domain.ID, name string) (dom
 func (s apiStub) AuthenticateMember(_ context.Context, token string) (domain.ExecutionIdentity, error) {
 	return s.auth(token)
 }
+func (apiStub) ListMemberTools(context.Context, domain.ExecutionIdentity) ([]domain.ToolName, error) {
+	var names []domain.ToolName
+	for _, tool := range memberTools {
+		names = append(names, tool.Name)
+	}
+	return names, nil
+}
+
 func (s apiStub) CallMemberTool(_ context.Context, identity domain.ExecutionIdentity, call domain.MemberCall) (any, error) {
 	return s.tool(identity, call)
 }
@@ -428,7 +436,7 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 		}
 		names[tool.Name] = true
 		if tool.Name == string(domain.ToolCreateTask) {
-			for _, field := range []string{"requirement", "requirement_quote", "requirement_message_id"} {
+			for _, field := range []string{"requirement_quote", "requirement_message_id"} {
 				if tool.InputSchema.Properties[field] == nil {
 					t.Fatalf("建任务工具缺少 %s", field)
 				}
@@ -474,6 +482,8 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 		{"read_workspace_file", `"read_grant_id":"grant","path":"data","version_id":"v"`},
 		{"write_workspace_file", `"idempotency_key":"write-1","write_grant_id":"grant","path":"data"`},
 		{"write_workspace_file", `"idempotency_key":"write-1","write_grant_id":"grant","path":"data","content":"x","artifact_id":"a"`},
+		{"create_task", parameters + `,"description":"子任务说明"`},
+		{"create_task", parameters + `,"requirement":"自拟要求"`},
 		{"create_task", parameters + `,"acceptance":"标准"`},
 		{"create_task", parameters + `,"acceptance_quote":"标准"`},
 		{"create_task", parameters + `,"acceptance_message_id":"message"`},

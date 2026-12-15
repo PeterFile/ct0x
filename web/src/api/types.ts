@@ -1239,7 +1239,7 @@ export interface MemberTools {
     message_id?: ID; source_id?: ID; query?: string; kind?: HistoryRecord["kind"]; around?: number; offset?: number;
   }, Page<HistoryRecord>>;
   publish_run_explanation: Command<ToolWrite & { text: string }, { turn_id: ID; text: string; created_at: Timestamp }>;
-  create_task: Command<ToolWrite & Pick<TaskInput, "title" | "description" | "requirement"> & {
+  create_task: Command<ToolWrite & Pick<TaskInput, "title"> & {
     source_message_id?: ID;
     objective_message_id?: ID;
     requirement_message_id?: ID;

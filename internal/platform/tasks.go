@@ -40,14 +40,13 @@ type admissionAuthority struct {
 	kind       domain.AuthorityKind
 	generation int64
 	grants     []domain.ID
-	parent     domain.ID
 	revising   bool
 }
 
 func assignAuthorized(tx domain.Transaction, scope domain.Scope, task domain.Task, member domain.ID, p domain.Policy, auth admissionAuthority) (domain.Mandate, domain.Assignment, error) {
 	var a domain.Assignment
 	m := domain.Mandate{ID: newID(), Scope: scope, TaskID: task.ID, TaskRevision: task.Revision, AuthorityGeneration: auth.generation,
-		AuthorityKind: auth.kind, PolicyRevision: p.Revision, OriginMessageID: auth.source, ParentMandateID: auth.parent, Objective: task.Title, Description: task.Description,
+		AuthorityKind: auth.kind, PolicyRevision: p.Revision, OriginMessageID: auth.source, Objective: task.Title, Description: task.Description,
 		Requirement: task.Requirement, AssigneeMemberID: member, Status: domain.MandateActive, CreatedAt: now()}
 	if member != "" {
 		worker, err := tx.Member(scope, member)
@@ -392,7 +391,7 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 			return w, err
 		}
 		carry := admissionAuthority{source: t.Mandate.OriginMessageID, kind: t.Mandate.AuthorityKind,
-			generation: t.Mandate.AuthorityGeneration + 1, grants: t.Mandate.GrantIDs, parent: t.Mandate.ParentMandateID, revising: true}
+			generation: t.Mandate.AuthorityGeneration + 1, grants: t.Mandate.GrantIDs, revising: true}
 		mandate, assignment, err := assignAuthorized(tx, scope, t.Task, previous.MemberID, p, carry)
 		if err != nil {
 			return w, err

@@ -403,17 +403,21 @@ func TestChannelAdministratorProposesWorkForEligibleMembers(t *testing.T) {
 			}
 			input.SourceMessageID = msg.Message.ID
 			result, err := f.s.CallMemberTool(f.ctx, actor.id, domain.MemberCall{Name: domain.ToolCreateTask, Input: input, PayloadSHA256: key("propose").PayloadSHA256})
-			if err != nil {
-				t.Fatal(err)
-			}
 			actor.finish <- ""
-			received := result.(domain.MessageResult)
 			if tc.offline {
-				if received.Task != nil || received.Decision == nil || len(received.Decision.Question.Options) != 1 || received.Decision.Question.Options[0].Effect != "dismiss" {
-					t.Fatalf("不应改派其他人 %+v", received)
+				if !errors.Is(err, domain.Forbidden) {
+					t.Fatalf("失效成员不应继续派工 %v", err)
+				}
+				tasks, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
+				if err != nil || len(tasks.Items) != 0 {
+					t.Fatalf("不应改派其他人 %+v %v", tasks, err)
 				}
 				return
 			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			received := result.(domain.MessageResult)
 			want := admin.ID
 			if tc.write {
 				want = worker.ID
@@ -541,14 +545,20 @@ func TestChannelAdministratorProposesAndApprovesWorkWithoutModelRouting(t *testi
 	sent := f.message(t, domain.MessageInput{Content: "请整理导出说明，验收需保留表头"}, key("request"))
 	turn := takeBudgetedDiscussionRuns(t, ready, f.scope, admin)[admin.ID]
 	input := domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "proposal"}, SourceMessageID: sent.Message.ID, Title: "整理导出说明", RequirementQuote: "保留表头"}
-	for _, bad := range []domain.ToolCreateTaskInput{
-		{Title: input.Title, SourceMessageID: sent.Message.ID, Requirement: "自行增加的要求"},
-		{Title: input.Title, SourceMessageID: sent.Message.ID, RequirementMessageID: sent.Message.ID},
+	for _, invalid := range []struct {
+		quote string
+		id    domain.ID
+		want  domain.Code
+	}{
+		{quote: "自行增加的要求", want: domain.PreconditionFailed},
+		{id: sent.Message.ID, want: domain.Invalid},
 	} {
+		bad := input
+		bad.RequirementQuote, bad.RequirementMessageID = invalid.quote, invalid.id
 		bad.IdempotencyKey = "invalid-" + string(bad.RequirementMessageID)
 		_, err := f.s.CallMemberTool(f.ctx, turn.id, domain.MemberCall{Name: domain.ToolCreateTask, Input: bad, PayloadSHA256: key(bad.IdempotencyKey).PayloadSHA256})
-		if !errors.Is(err, domain.Invalid) {
-			t.Fatalf("未拒绝无原话的补充要求 %v", err)
+		if !errors.Is(err, invalid.want) {
+			t.Fatalf("未拒绝无原话的补充要求 %v，应为 %v", err, invalid.want)
 		}
 	}
 	raw, err := f.s.CallMemberTool(f.ctx, turn.id, domain.MemberCall{Name: domain.ToolCreateTask, Input: input, PayloadSHA256: key("proposal").PayloadSHA256})

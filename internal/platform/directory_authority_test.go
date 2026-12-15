@@ -744,13 +744,13 @@ func TestProjectWorkspaceApprovalDoesNotTransferToOtherWork(t *testing.T) {
 					t.Fatalf("text delegation: %v", err)
 				}
 			case "split":
-				result, err := call(domain.ToolCreateTask, domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "split"}, Title: "准备调查提纲", Description: "列出核对点"})
-				if err != nil {
-					t.Fatal(err)
+				_, err := call(domain.ToolCreateTask, domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "split"}, Title: "准备调查提纲"})
+				if !errors.Is(err, domain.Forbidden) {
+					t.Fatalf("负责人不能创建嵌套任务 %v", err)
 				}
-				child, err := f.s.Task(f.ctx, f.scope, result.(domain.Task).ID)
-				if err != nil || child.Mandate == nil || len(child.Mandate.GrantIDs) != 0 || child.WorkspaceWrite {
-					t.Fatalf("child inherited access: %+v %v", child.Mandate, err)
+				items, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
+				if err != nil || len(items.Items) != 1 || items.Items[0].ID != task.ID {
+					t.Fatal("拒绝后任务列表发生变化", err)
 				}
 			}
 		})

@@ -80,22 +80,18 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 	}
 }
 
-func TestPreparationSplitReplaysAfterParentRevision(t *testing.T) {
+func TestOwnerMessageReplaysAfterRevisionWithoutCreatingTasks(t *testing.T) {
 	f, owner, fixtureListener := newExperiencePreparationFixture(t, domain.ToolCreateTask, domain.ToolSendMessage)
 	api := libraryAPI(t, f)
 	_, _, parent := approvePreparationParent(t, f, api)
 	turn := fixtureListener.next(t)
-	args := domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "split"}, Title: "核对准备事项", Description: "列出核对结果"}
-	first := turn.call(t, domain.ToolCreateTask, args, false)
-	child := toolResponse[domain.Task](t, first)
+	input := domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "forbidden-task"}, Title: "准备核对样本"}
+	result := turn.call(t, domain.ToolCreateTask, input, false)
+	if got := libraryToolPayload[domain.Problem](t, libraryResponse[libraryRPCResult](t, result, http.StatusOK), true); got.Code != domain.Forbidden {
+		t.Fatalf("负责人不能另建子区，得到 %v", got.Code)
+	}
 	channel := channelAPI(f.scope)
 	parentPath := channel + "/tasks/" + string(parent.ID)
-	childPath := channel + "/tasks/" + string(child.ID)
-	detail := libraryResponse[domain.TaskDetails](t, libraryRequest(t, api, http.MethodGet, childPath, "", "", nil), http.StatusOK)
-	if detail.Mandate == nil || detail.Mandate.ParentTaskID != parent.ID || detail.Mandate.ParentMandateID == "" ||
-		child.ChannelID != parent.ChannelID || child.WorkspaceWrite {
-		t.Fatalf("preparation split has incorrect authority: %+v", detail)
-	}
 	message := domain.ToolSendMessageInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "message"}, Content: "已列出准备事项"}
 	sent := turn.call(t, domain.ToolSendMessage, message, false)
 	toolResponse[domain.MessageResult](t, sent)
@@ -104,13 +100,6 @@ func TestPreparationSplitReplaysAfterParentRevision(t *testing.T) {
 	if updated.TaskRevision != parent.Revision+1 {
 		t.Fatalf("parent task work input advanced to revision %d, want %d", updated.TaskRevision, parent.Revision+1)
 	}
-	replay := turn.call(t, domain.ToolCreateTask, args, false)
-	if replay.Code != first.Code || !bytes.Equal(replay.Body.Bytes(), first.Body.Bytes()) {
-		got := libraryToolPayload[domain.Problem](t, libraryResponse[libraryRPCResult](t, replay, http.StatusOK), true)
-		t.Errorf("split replay after parent revision returned %s, want the original receipt", string(got.Code))
-	} else {
-		t.Log("split replay after parent revision returned the original MCP response byte for byte")
-	}
 	denied := func(label string, reply *httptest.ResponseRecorder, want domain.Code) {
 		t.Helper()
 		got := libraryToolPayload[domain.Problem](t, libraryResponse[libraryRPCResult](t, reply, http.StatusOK), true)
@@ -118,27 +107,26 @@ func TestPreparationSplitReplaysAfterParentRevision(t *testing.T) {
 			t.Errorf("%s returned %s, want %s", label, string(got.Code), string(want))
 		}
 	}
-	changed := args
-	changed.Title = "不同的准备事项"
-	denied("changed split payload", turn.call(t, domain.ToolCreateTask, changed, false), domain.Conflict)
-	changed.IdempotencyKey = "new-split"
-	denied("new split from the stale turn", turn.call(t, domain.ToolCreateTask, changed, false), domain.PreconditionFailed)
 	if got := turn.call(t, domain.ToolSendMessage, message, false); got.Code != sent.Code || !bytes.Equal(got.Body.Bytes(), sent.Body.Bytes()) {
-		t.Errorf("send_message replay after parent revision = HTTP %d %s, want the original response", got.Code, got.Body)
+		t.Fatalf("原键重试应返回同一回执，得到 %d", got.Code)
 	}
+	changed := message
+	changed.Content = "变更内容"
+	denied("changed message payload", turn.call(t, domain.ToolSendMessage, changed, false), domain.Conflict)
 	message.IdempotencyKey = "new-message"
 	denied("new send_message from the stale turn", turn.call(t, domain.ToolSendMessage, message, false), domain.PreconditionFailed)
-	if got := turn.call(t, domain.ToolCreateTask, args, true); got.Code != http.StatusUnauthorized {
-		t.Errorf("split replay with an invalid bearer returned HTTP %d, want HTTP 401", got.Code)
+	message.IdempotencyKey = "message"
+	if got := turn.call(t, domain.ToolSendMessage, message, true); got.Code != http.StatusUnauthorized {
+		t.Fatalf("无效令牌重试不应成功，得到 %d", got.Code)
 	}
 	revoked := owner.MemberInput
-	revoked.Tools = []domain.ToolName{domain.ToolSendMessage}
+	revoked.Tools = []domain.ToolName{domain.ToolReadHistory}
 	libraryResponse[domain.Member](t, libraryRequest(t, api, http.MethodPatch, channel+"/members/"+string(owner.ID), "revoke", "", revoked), http.StatusOK)
-	denied("split replay with the tool revoked", turn.call(t, domain.ToolCreateTask, args, false), domain.Forbidden)
+	denied("message replay with tool revoked", turn.call(t, domain.ToolSendMessage, message, false), domain.Forbidden)
 	persisted := libraryResponse[domain.Page[domain.Task]](t, libraryRequest(t, api, http.MethodGet,
 		channel+"/tasks", "", "", nil), http.StatusOK)
-	if len(persisted.Items) != 2 || !slices.ContainsFunc(persisted.Items, func(task domain.Task) bool { return task.ID == child.ID }) {
-		t.Error("task list did not preserve exactly one committed child")
+	if len(persisted.Items) != 1 || persisted.Items[0].ID != parent.ID {
+		t.Fatal("负责人发言额外创建了任务")
 	}
 	turn.finish(t)
 }

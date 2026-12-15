@@ -315,7 +315,7 @@ func (s *Service) answerTaskHandover(tx domain.Transaction, events *[]domain.Eve
 		return err
 	}
 	authority := admissionAuthority{source: t.Mandate.OriginMessageID, kind: domain.ExplicitAuthority,
-		generation: t.Mandate.AuthorityGeneration + 1, grants: grants, parent: t.Mandate.ParentMandateID}
+		generation: t.Mandate.AuthorityGeneration + 1, grants: grants}
 	_, assignment, err := assignAuthorized(tx, d.Scope, t.Task, worker, p, authority)
 	if err != nil {
 		return err

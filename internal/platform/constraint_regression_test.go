@@ -178,12 +178,12 @@ func TestLinkedTaskConstraintCannotBeBypassedBySupplement(t *testing.T) {
 	}
 }
 
-func TestPreauthorizedSplitInheritsAllCurrentTaskConstraints(t *testing.T) {
+func TestHandoverPreservesAllCurrentTaskConstraints(t *testing.T) {
 	f := newFixture(t)
 	api := libraryAPI(t, f)
 	first := f.member(t, "初始负责人", domain.Temporary)
 	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true,
-		AllowPreparation: true, AllowAutoText: true}, key("split policy")); err != nil {
+		AllowPreparation: true, AllowAutoText: true}, key("collaboration policy")); err != nil {
 		t.Fatal(err)
 	}
 	parent := f.routedMessage(t, domain.MessageInput{Content: "请整理样本报告"}, key("parent"),
@@ -226,24 +226,25 @@ func TestPreauthorizedSplitInheritsAllCurrentTaskConstraints(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := startOfflineTask(t, f, parent.Task.ID)
-	child, err := policyMCP[domain.Task](t, api, run.request.MCPToken, domain.ToolCreateTask, domain.ToolCreateTaskInput{
-		ToolWrite: domain.ToolWrite{IdempotencyKey: "split"}, Title: "核对样本", Requirement: "列出引用",
-	})
-	if err != nil || child.ID == "" || child.WorkspaceWrite {
-		t.Fatalf("authorized preparation failed: %+v, %v", child, err)
+	if run.identity.MemberID != worker.ID {
+		t.Fatal("新负责人没有收到本轮工作")
 	}
-	facts := taskContextFacts(t, f, scope, child.ID)
+	task, err := f.s.Task(f.ctx, scope, parent.Task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts := taskContextFacts(t, f, scope, task.ID)
 	for _, source := range []domain.Message{prohibition, supplement, later} {
 		if !slices.ContainsFunc(facts, func(fact domain.ContextFact) bool {
-			return fact.TaskID == child.ID && fact.TaskRevision == child.Revision && fact.Kind == domain.FactConstraint &&
+			return fact.TaskID == task.ID && fact.TaskRevision == task.Revision && fact.Kind == domain.FactConstraint &&
 				fact.SourceMessageID == source.ID && fact.SourceSequence == source.Sequence && fact.Content == source.Content
 		}) {
-			t.Errorf("split lost confirmed constraint %q", source.Content)
+			t.Errorf("handover lost confirmed constraint %q", source.Content)
 		}
 	}
 	if slices.ContainsFunc(facts, func(fact domain.ContextFact) bool {
-		return fact.TaskID == child.ID && fact.SourceMessageID == old.ID
+		return fact.TaskID == task.ID && fact.SourceMessageID == old.ID
 	}) {
-		t.Error("split inherited an explicitly replaced constraint")
+		t.Error("handover inherited an explicitly replaced constraint")
 	}
 }

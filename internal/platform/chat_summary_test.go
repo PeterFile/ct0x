@@ -72,10 +72,6 @@ func (r subareaResultReader) History(scope domain.Scope, q domain.HistoryQuery) 
 	return domain.Page[domain.Message]{Items: []domain.Message{r.latest}}, nil
 }
 
-func (r subareaResultReader) PreparationNotices(domain.Scope, []domain.ID) ([]domain.PreparationNotice, error) {
-	return nil, nil
-}
-
 func TestSubareaQuestionRetainsPreviousResultBeyondRecentHistory(t *testing.T) {
 	scope := domain.Scope{ProjectID: "p", ChannelID: "c"}
 	result := domain.Message{ID: "old", Scope: scope, Sequence: 1, SubareaID: "a", SourceKind: domain.SourceMember, Content: "导出支持空表头"}

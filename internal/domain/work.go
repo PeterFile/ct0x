@@ -93,8 +93,6 @@ type Mandate struct {
 	AuthorityKind       AuthorityKind `json:"authority_kind"`
 	PolicyRevision      int64         `json:"policy_revision"`
 	OriginMessageID     ID            `json:"origin_message_id,omitempty"`
-	ParentTaskID        ID            `json:"parent_task_id,omitempty"`
-	ParentMandateID     ID            `json:"parent_mandate_id,omitempty"`
 	Objective           string        `json:"objective"`
 	Description         string        `json:"description,omitempty"`
 	Requirement         string        `json:"requirement,omitempty"`
@@ -189,31 +187,20 @@ type TaskDetails struct {
 const TaskTextSourcesEvent = "task_text_sources"
 
 type TaskTextSources struct {
-	PriorRequestID         ID     `json:"prior_request_id,omitempty"`
-	ObjectiveMessageID     ID     `json:"objective_message_id,omitempty"`
-	ObjectiveRevision      int64  `json:"objective_revision,omitempty"`
-	GoalSummary            string `json:"goal_summary,omitempty"`
-	RequirementMessageID   ID     `json:"requirement_message_id,omitempty"`
-	RequirementRevision    int64  `json:"requirement_revision,omitempty"`
-	RequirementQuote       string `json:"requirement_quote,omitempty"`
-	PreparationDescription string `json:"preparation_description,omitempty"`
+	PriorRequestID       ID     `json:"prior_request_id,omitempty"`
+	ObjectiveMessageID   ID     `json:"objective_message_id,omitempty"`
+	ObjectiveRevision    int64  `json:"objective_revision,omitempty"`
+	GoalSummary          string `json:"goal_summary,omitempty"`
+	RequirementMessageID ID     `json:"requirement_message_id,omitempty"`
+	RequirementRevision  int64  `json:"requirement_revision,omitempty"`
+	RequirementQuote     string `json:"requirement_quote,omitempty"`
 }
 
 type TaskTextOrigin struct {
 	AuthorityKind AuthorityKind
 	MessageID     ID
 	ApprovedDraft bool
-	Preparation   bool
-	ParentTaskID  ID
 	TaskTextSources
-}
-
-type PreparationNotice struct {
-	MessageID ID
-
-	Title       string
-	Description string
-	Requirement string
 }
 
 type DecisionKind string

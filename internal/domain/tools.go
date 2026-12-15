@@ -2,6 +2,7 @@ package domain
 
 import (
 	"encoding/json"
+	"slices"
 	"time"
 )
 
@@ -116,18 +117,18 @@ const (
 	ToolCreateSkillDraft       ToolName = "create_skill_draft"
 )
 
-func (t ToolName) Valid() bool {
-	switch t {
-	case ToolChannelTodos, ToolListMembers, ToolCreateMember, ToolSendMessage,
+func MemberToolNames() []ToolName {
+	return []ToolName{ToolChannelTodos, ToolListMembers, ToolCreateMember, ToolSendMessage,
 		ToolReadAttachment, ToolReadHistory, ToolPublishRunExplanation,
 		ToolCreateTask, ToolCoordinateTask, ToolConfirmWorkInput, ToolReadTaskProgress, ToolProposeTaskDecision,
 		ToolDelegateWork, ToolHandbackWork, ToolReadWorkspaceFile, ToolWriteWorkspaceFile,
 		ToolEditWorkspaceFile, ToolDeleteWorkspaceFile, ToolRenameWorkspaceFile, ToolListWorkspaceDirectory,
 		ToolSearchSkills, ToolLoadSkill,
-		ToolCreateSkillDraft:
-		return true
-	}
-	return false
+		ToolCreateSkillDraft}
+}
+
+func (t ToolName) Valid() bool {
+	return slices.Contains(MemberToolNames(), t)
 }
 
 type ToolPage struct {
@@ -204,8 +205,6 @@ type ToolCreateTaskInput struct {
 	WorkspaceNeed        PolicyOperation `json:"workspace_need,omitempty"`
 	GrantID              ID              `json:"grant_id,omitempty"`
 	Title                string          `json:"title"`
-	Description          string          `json:"description,omitempty"`
-	Requirement          string          `json:"requirement,omitempty"`
 }
 
 type ToolProposeDecisionInput struct {

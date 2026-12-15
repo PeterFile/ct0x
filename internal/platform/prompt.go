@@ -184,7 +184,10 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			}
 			req.SystemPrompt += " 仅在本次任务授权范围内使用原生工具或文件工具。只读调查不得修改文件，无法访问时说明限制。"
 		} else if job.wakeup.TaskID == "" {
-			req.SystemPrompt += " 普通聊天不能直接读写项目。用户要求分析项目或修改并测试时，通过 create_task 指向用户原话，分别选择 read_only_investigation 或 workspace_write。用户要求先讨论或明确要求等待方案确认时，只在频道回复，不派工。受邀 Review 时在频道回复检查意见。"
+			req.SystemPrompt += " 普通聊天不能直接读写项目。用户要求先讨论或明确要求等待方案确认时，只在频道回复，不派工。受邀 Review 时在频道回复检查意见。"
+			if input.SubareaID == "" && teamCoordinator(p, job.member.ID) && !isDiscussionWake(job.wakeup.Reason) && job.wakeup.Reason != "work_handback" && memberAllowsTool(job.member, domain.ToolCreateTask) {
+				req.SystemPrompt += " 用户要求分析项目或修改并测试时，通过 create_task 指向用户原话，分别选择 read_only_investigation 或 workspace_write。"
+			}
 			req.SystemPrompt += " 讨论方案时可用单独一行“## 方案”开头，换行写建议和理由。仅在用户明确要求时等待方案确认。"
 		}
 		reader := access{turn: job.turn, member: job.member, task: task}
@@ -365,14 +368,6 @@ func taskPromptFacts(r domain.Reader, scope domain.Scope, task domain.TaskDetail
 			return slices.Delete(facts, goal, goal+1), nil
 		}
 		facts[goal].Content = text.Title
-		if text.parentTaskID != "" {
-			facts[goal].Content, err = preparationGoal(r, scope, text)
-			if err != nil {
-				return nil, err
-			}
-		} else if text.includeDescription && text.Description != "" {
-			facts[goal].Content = text.Title + "\n" + text.Description
-		}
 		if text.RequirementSourceID != "" {
 			facts = append(facts, domain.ContextFact{Scope: scope, TaskID: task.ID, TaskRevision: task.Revision, Revision: facts[goal].Revision,
 				Kind: domain.FactConstraint, Content: "补充要求：" + text.Requirement, SourceMessageID: text.RequirementSourceID,
