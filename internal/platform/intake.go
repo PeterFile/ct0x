@@ -122,7 +122,7 @@ func decideChatAdmission(tx domain.Transaction, events *[]domain.Event, source d
 	}
 	block := candidate.directoryBlock
 	if block == "" && len(choice.requested) != 0 && len(workers) == 0 {
-		block = "指定成员暂不能交付，请检查其工具和运行器，或明确选择其他负责人"
+		block = "指定成员暂时无法接单，请检查执行名单和运行器，或指定其他负责人"
 	}
 	question, options, err := authorizationOptions(tx, source.Scope, op, workers, false, block, &candidate.target)
 	if err != nil {
@@ -358,7 +358,7 @@ func eligibleWorker(r domain.Reader, scope domain.Scope, p domain.Policy, task d
 	}
 	return func(m domain.Member) bool {
 		return m.Status == domain.MemberActive && (m.TaskID == "" || m.TaskID == task) && policyWorkerAllowed(p, m.ID) &&
-			memberAllowsTool(m, domain.ToolSubmitResult) && nodes.workerAvailable(project.NodeID, m)
+			nodes.workerAvailable(project.NodeID, m)
 	}, nil
 }
 

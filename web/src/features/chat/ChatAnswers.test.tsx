@@ -261,18 +261,27 @@ it("输入框作答成功只清除该版问题的卡片草稿", async () => {
   expect(localStorage.getItem("aw:v1:answer:one:4")).toBe("另一个版本");
 });
 
-it("填写中的引用问题到期时，原卡和聊天输入框同时停止接收答复", async () => {
-  const { view, writes } = setup();
-  const mounted = render(view(decision));
+it("引用问题到期时，原卡和输入框同时停止接收答复，成功步骤自动收起", async () => {
+  const pending = { ...decision, author_turn_id: "export" };
+  const { view, writes } = setup({ items: [{ ...question, reply_steps: {
+    turn_id: pending.author_turn_id, state: "succeeded", count: 1,
+    tools: [{ index: 1, kind: "read", name: "读取列名", state: "succeeded" }],
+  } }] });
+  const mounted = render(view(pending));
   await screen.findByText(question.content);
   reply();
   change("导出表格");
   expect(submit()).toBeEnabled();
   vi.useFakeTimers();
   try {
-    mounted.rerender(view({ ...decision, expires_at: new Date(Date.now() + 500).toISOString() }));
+    mounted.rerender(view({ ...pending, expires_at: new Date(Date.now() + 500).toISOString() }));
+    const progress = screen.getByLabelText("回复步骤");
+    expect(progress).toHaveAttribute("open");
+    expect(progress).toHaveTextContent("等待回答");
     act(() => vi.advanceTimersByTime(501));
     expect(screen.getByText(/问题已过期/)).toBeVisible();
+    expect(progress).not.toHaveAttribute("open");
+    expect(progress).toHaveTextContent("已完成 1 个步骤");
     expect(submit()).toBeDisabled();
     enter();
     expect(writes).toEqual([]);

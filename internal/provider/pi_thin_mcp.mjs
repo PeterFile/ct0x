@@ -81,12 +81,16 @@ export default function (pi) {
     throw new Error("缺少成员工具会话配置");
   }
   const endpoint = new URL(url);
-  const loopback = endpoint.hostname.startsWith("127.") || endpoint.hostname === "[::1]";
-  if (endpoint.protocol !== "http:" || !loopback) {
-    throw new Error("成员工具地址必须位于本机");
+  const loopback = /^127\.\d+\.\d+\.\d+$/.test(endpoint.hostname) || endpoint.hostname === "[::1]";
+  const memberURL = "http://" + endpoint.hostname + ":" + (endpoint.port || "80") + "/api/v1/member-tools/mcp";
+  if (!loopback || endpoint.port === "0" || url !== memberURL) {
+    throw new Error("成员工具地址无效");
   }
   const register = () => {
     const current = readFileSync(binding, "utf8");
+    if (!current || /[\r\n\0]/.test(current)) {
+      throw new Error("成员工具凭据无效");
+    }
     pi.registerMcpServer("aw_member", {
       url,
       headers: {
@@ -98,13 +102,12 @@ export default function (pi) {
     });
     return current;
   };
-  const tool = endpoint.pathname === "/api/v1/verifier-tools/mcp" ? "record_verification" : "list_members";
   pi.registerCommand("aw-member-rebind", {
     description: "刷新本轮成员工具",
     handler: async () => {
       const deadline = Date.now() + 3000;
       const awaitCatalog = async (present) => {
-        while (pi.getActiveTools().includes("mcp__aw_member__" + tool) !== present) {
+        while (pi.getActiveTools().includes("mcp__aw_member__list_members") !== present) {
           if (Date.now() >= deadline) {
             throw new Error("成员工具目录未就绪");
           }

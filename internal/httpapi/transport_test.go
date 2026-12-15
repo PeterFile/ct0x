@@ -352,6 +352,12 @@ func TestMemberMCPLoopbackBoundary(t *testing.T) {
 	if foreign.Code != http.StatusForbidden || foreign.Header().Get("WWW-Authenticate") != "" {
 		t.Fatalf("development origin reached member authentication: %d %s", foreign.Code, foreign.Body.String())
 	}
+	for _, path := range []string{"/api/v1/%6dember-tools/mcp", domain.MemberMCPPath + "?", domain.MemberMCPPath + "?member_id=other"} {
+		res := callHTTP(t, server, "POST", path, body, nil)
+		if res.Code != http.StatusBadRequest || res.Header().Get("WWW-Authenticate") != "" {
+			t.Fatalf("non-canonical member endpoint reached authentication: %d", res.Code)
+		}
+	}
 	local := callHTTP(t, server, "POST", domain.MemberMCPPath, body, http.Header{"Origin": {"http://" + server.Addr}})
 	if local.Code != http.StatusUnauthorized || local.Header().Get("WWW-Authenticate") != `Bearer realm="aw_member"` {
 		t.Fatalf("same-origin request did not reach member authentication: %d %s", local.Code, local.Body.String())
@@ -429,9 +435,13 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 			}
 		}
 	}
+	if names[""] || names["record_verification"] {
+		t.Fatal("成员工具目录包含空名称或已停用的工具")
+	}
 	if !names[string(domain.ToolReadAttachment)] || !names[string(domain.ToolReadWorkspaceFile)] || !names[string(domain.ToolWriteWorkspaceFile)] || !names[string(domain.ToolListWorkspaceDirectory)] {
 		t.Fatalf("attachment and workspace read, write and list tools must all be advertised: %v", names)
 	}
+	t.Logf("成员工具目录包含 %d 个不同的工具，已提供 read_attachment", len(names))
 	parameters := `"idempotency_key":"write-1","title":"题目"`
 	call := func(tool, args string) *httptest.ResponseRecorder {
 		return post(fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":%q,"arguments":{%s}}}`, tool, args))

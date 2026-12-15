@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -487,15 +486,9 @@ func startDarwinNativeMCP(ctx context.Context, raw string) (*http.Server, *url.U
 }
 
 func startDarwinMCPBridge(ctx context.Context, raw, requiredToken string) (*http.Server, *url.URL, error) {
-	target, err := url.Parse(raw)
-	if err != nil || target.Scheme != "http" || target.User != nil || target.Fragment != "" ||
-		target.RawQuery != "" || target.ForceQuery || target.RawPath != "" || !mcpLoopback(target.Hostname()) ||
-		(target.Path != domain.MemberMCPPath && target.Path != domain.VerifierMCPPath) {
-		return nil, nil, domain.Invalid
-	}
-	port, err := strconv.Atoi(target.Port())
-	if err != nil || port < 1 || port > 65535 {
-		return nil, nil, domain.Invalid
+	target, err := memberMCPEndpoint(raw)
+	if err != nil {
+		return nil, nil, err
 	}
 	listener, err := newDarwinLoopbackListener()
 	if err != nil {

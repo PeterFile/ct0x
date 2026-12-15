@@ -1,0 +1,34 @@
+async page => {
+  const button = (root, name) => root.getByRole("button", { name, exact: typeof name === "string" });
+  const usage = page.getByRole("region", { name: "工作区用量", exact: true });
+  const summary = usage.getByRole("group", { name: "累计用量" });
+  const included = "已计入 1 轮差额（估算 $0.375），未拆分到单次调用。";
+  await page.setViewportSize({ width: 1360, height: 940 });
+  await button(page, "工作区用量").click();
+  await button(usage, "全部").click();
+  await summary.getByText(included, { exact: true }).waitFor();
+  await summary.getByText("$0.50", { exact: true }).waitFor();
+  await summary.getByText("1 条", { exact: true }).waitFor();
+  await page.screenshot({ path: "cost-total.png" });
+
+  await usage.getByLabel("排行维度").selectOption("model");
+  await button(usage.getByRole("region", { name: "用量排行" }), /first/).click();
+  await summary.getByText("1 轮仅部分覆盖，未补入差额。").waitFor();
+  await summary.getByText("$0.125", { exact: true }).waitFor();
+  if (await summary.getByText(included).count()) throw Error("模型筛选后仍显示整轮差额");
+  await page.screenshot({ path: "cost-partial.png" });
+
+  await button(page, "Agent 运行日志").click();
+  const list = page.getByRole("region", { name: "运行列表" });
+  await button(list, /^已完成/).click();
+  await button(page, "查看追踪").click();
+  const trace = page.getByRole("dialog", { name: "追踪" });
+  await trace.getByText("估算 $0.5", { exact: true }).waitFor();
+  await trace.getByText(included, { exact: true }).waitFor();
+  await button(trace, /second/).click();
+  await trace.getByLabel("步骤详情").getByText("未知", { exact: true }).waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  if (await trace.evaluate(el => el.scrollWidth > el.clientWidth)) throw Error("窄屏追踪费用说明越界");
+  await page.screenshot({ path: "cost-trace.png" });
+  return "turn-cost-e2e passed";
+}

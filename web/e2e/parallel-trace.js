@@ -28,6 +28,9 @@ async page => {
   const metrics = () => dialog.locator(".trace-metrics > div, .trace-billing > div").evaluateAll(items =>
     Object.fromEntries(items.map(el => [el.querySelector("dt").textContent, el.querySelector("dd").textContent])));
   const values = await metrics();
+  if (await button(dialog, "定位触发消息").count() || await button(dialog, "定位成员回复").count()) {
+    throw Error("协作全程显示了单轮消息入口");
+  }
   const elapsed = graph.stats.elapsed_ms;
   const amount = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
   const duration = elapsed > 0 && elapsed < 1000 ? amount.format(elapsed) + " 毫秒" : amount.format(elapsed / 1000) + " 秒";
@@ -97,7 +100,15 @@ async page => {
       traces.length !== 1 || await select.inputValue() !== resumed.id || requests.some(([method]) => method !== "GET")) {
     throw Error("追踪重复读取或接续轮次错误 " + JSON.stringify(next));
   }
-  await page.keyboard.press("Escape");
+  await select.selectOption(failed.id);
+  await button(rows, /样本.csv/).waitFor();
+  await button(dialog, "定位触发消息").press("Enter");
   await dialog.waitFor({ state: "detached" });
+  const located = page.getByRole("region", { name: "消息时间线" }).locator('[data-located="true"]');
+  await located.getByText("请分别核对工作日和周末样本", { exact: true }).waitFor();
+  if (!failed.message_id || await located.getAttribute("data-message") !== failed.message_id) {
+    throw Error("切换成员后未定位该轮实际触发消息");
+  }
+  await page.screenshot({ path: "peer-trigger.png" });
   return { result: "parallel-trace-e2e passed", values, marks, member, next, traceReads: traces.length, requests: requests.length };
 }

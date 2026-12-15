@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Avatar, MemberName } from "../../Avatar";
 import { ActiveAvatar } from "../members/MemberAvatar";
 import { liveStatusLabel, phases, statuses } from "./liveStatus";
@@ -6,11 +6,11 @@ import { Icon } from "../../Icon";
 import { api, channelPath, errorText, request } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import { publicTool, type LivePart, type LiveRunActivity, type LiveTool } from "../../api/liveActivity";
-import type { AgentRun, Attempt, Member, Message } from "../../api/types";
+import type { AgentRun, Attempt, Member, Message, ReplySteps } from "../../api/types";
 import { MessageContent } from "./MessageContent";
 import type { PreviewReference } from "./MessageContent";
 import { recipientNames } from "./mentions";
-import type { PublishedSteps } from "./replies";
+import { useDecisionExpiry } from "../inbox/Inbox";
 import "./live.css";
 
 const TraceDialog = lazy(() => import("../trace/TraceDialog").then(module => ({ default: module.TraceDialog })));
@@ -77,24 +77,30 @@ function Tools({ tools }: { tools: LiveTool[] }) {
   </details>;
 }
 
-export function ReplyProgress({ message, steps, memberLabel }: { message: Message; steps: PublishedSteps; memberLabel: string }) {
-  const attention = steps.state !== "succeeded" || !!steps.failed || !!steps.uncertain;
+export function ReplyProgress({ message, steps, memberLabel, waitingUntil }: {
+  message: Message; steps: ReplySteps; memberLabel: string; waitingUntil: number;
+}) {
+  const waiting = !useDecisionExpiry(waitingUntil);
+  const attention = waiting || steps.state !== "succeeded" || !!steps.failed || !!steps.uncertain;
   const [open, setOpen] = useState(attention);
+  useEffect(() => setOpen(attention), [attention]);
   const [retry, setRetry] = useState(0);
   const [tracing, setTracing] = useState(false);
   const { data, error } = useQuery<AgentRun>(open && (!steps.tools || tracing)
     ? `${api}/me/agent-runs/${encodeURIComponent(steps.turn_id)}` : "", retry);
-  const reply = data?.reply_message_id ?? data?.reply?.id ?? data?.messages?.[0]?.id;
+  const reply = data?.reply_message_id ?? data?.reply?.id ?? data?.messages?.[0]?.id ??
+    (data?.task_id === message.task_id && !data?.activity_next_cursor ? steps.question_message_id : undefined);
   const matched = data && data.id === steps.turn_id && data.member_id === message.sender_id &&
     channelPath(data) === channelPath(message) && reply === message.id;
   const run = matched && data.receipt?.tools?.length === steps.count ? data : undefined;
-  const tools = run?.receipt?.tools ?? steps.tools;
+  const tools = run?.receipt?.tools ?? (waiting ? steps.tools?.slice(-12) : steps.tools);
   const failure = <p role="alert">
     无法核对本轮步骤。<button type="button" onClick={() => setRetry(n => n + 1)}>重试</button>
   </p>;
   const summary = [
     steps.cropped ? `已记录 ${steps.count} 个步骤，部分省略` : `${attention ? "共" : "已完成"} ${steps.count} 个步骤`,
     statuses[steps.state],
+    waiting && "等待回答",
     steps.failed && `${steps.failed} 项失败`,
     steps.uncertain && `${steps.uncertain} 项待核对`,
   ].filter(Boolean).join(" · ");
@@ -104,7 +110,8 @@ export function ReplyProgress({ message, steps, memberLabel }: { message: Messag
       if (!event.currentTarget.open) setTracing(false);
     }}>
     <summary><Icon name="down" size={16} />{summary}</summary>
-    {open && (tools?.length === steps.count ? <>
+    {open && (tools?.length && tools.length <= steps.count ? <>
+      {tools.length < steps.count && <p>显示最近 {tools.length} 项，查看追踪可核对其余步骤。</p>}
       <ToolRows tools={tools.map(raw => ({
         ...publicTool(raw), uncertain: raw.state === "running" || raw.state === "pending",
       }))} />

@@ -480,3 +480,65 @@ func TestProductionRegistryPreservesNativeExecution(t *testing.T) {
 		t.Fatalf("native worker inspection was not forwarded: %s, %v, %+v", state, err, base.worker)
 	}
 }
+
+func TestAdapterProxyForwardsOnlyBoundMemberRequests(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.RequestURI != domain.MemberMCPPath || r.Header.Get("Authorization") != "Bearer "+fixtureClaim {
+			t.Error("unexpected upstream member request")
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	start := func(path string) (*adapterProxy, error) {
+		t.Helper()
+		listener, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return newAdapterProxyOnListener(t.Context(), listener, adapterProxyConfig{mcpURL: server.URL + path, mcpToken: fixtureClaim})
+	}
+	if proxy, err := start(retiredMCPPath); !errors.Is(err, domain.Invalid) || proxy != nil {
+		t.Fatal("retired upstream was accepted")
+	}
+	proxy, err := start(domain.MemberMCPPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proxy.Close()
+	client := &http.Client{Transport: &http.Transport{}, Timeout: 5 * time.Second}
+	defer client.CloseIdleConnections()
+	for _, tc := range []struct {
+		path   string
+		claims []string
+		status int
+	}{
+		{retiredMCPPath, []string{fixtureClaim}, http.StatusForbidden},
+		{domain.MemberMCPPath + "?", []string{fixtureClaim}, http.StatusForbidden},
+		{"/api/v1/%6dember-tools/mcp", []string{fixtureClaim}, http.StatusForbidden},
+		{domain.MemberMCPPath, nil, http.StatusUnauthorized},
+		{domain.MemberMCPPath, []string{"other"}, http.StatusUnauthorized},
+		{domain.MemberMCPPath, []string{fixtureClaim, "other"}, http.StatusUnauthorized},
+		{domain.MemberMCPPath, []string{fixtureClaim}, http.StatusOK},
+	} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+proxy.listener.Addr().String()+tc.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, claim := range tc.claims {
+			req.Header.Add("Authorization", "Bearer "+claim)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != tc.status {
+			t.Fatalf("POST %s returned %d, want %d", tc.path, resp.StatusCode, tc.status)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("received %d upstream requests, want just the authorized call", calls.Load())
+	}
+}

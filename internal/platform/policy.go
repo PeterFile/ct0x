@@ -143,7 +143,7 @@ func assessPolicy(r domain.Reader, scope domain.Scope, p domain.Policy, op domai
 	if len(workers) != 1 {
 		out.Reason = "需要确定一位合适的执行成员"
 		if len(workers) == 0 {
-			out.Reason = "没有可用的执行成员，请检查成员名单、工具和运行器"
+			out.Reason = "没有可用的执行成员，请检查执行名单和运行器"
 		}
 		return out, workers, nil
 	}

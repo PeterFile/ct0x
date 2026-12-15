@@ -440,13 +440,7 @@ func (p *Provider) runClaudeOnce(ctx context.Context, selection domain.ProviderS
 		modelLoopbackTarget: hostCfg.loopbackTarget,
 		allowPublicEgress:   req.NetworkMode == domain.NetworkPublicEgress,
 	}
-	var mcpEndpoint *url.URL
 	if req.MCPURL != "" {
-		parsed, err := url.Parse(req.MCPURL)
-		if err != nil || req.MCPToken == "" {
-			return r, false, domain.Invalid
-		}
-		mcpEndpoint = parsed
 		proxyCfg.mcpURL = req.MCPURL
 		proxyCfg.mcpToken = req.MCPToken
 	}
@@ -456,14 +450,10 @@ func (p *Provider) runClaudeOnce(ctx context.Context, selection domain.ProviderS
 	}
 	defer func() { _ = proxy.Close() }()
 
-	if mcpEndpoint != nil {
-		name := domain.MemberMCPName
-		if mcpEndpoint.Path == domain.VerifierMCPPath {
-			name = domain.VerifierMCPName
-		}
-		mcpMap[name] = map[string]any{
+	if req.MCPURL != "" {
+		mcpMap[domain.MemberMCPName] = map[string]any{
 			"type":    "http",
-			"url":     "http://" + proxyAddr + mcpEndpoint.Path,
+			"url":     "http://" + proxyAddr + domain.MemberMCPPath,
 			"headers": map[string]string{"Authorization": "Bearer " + req.MCPToken},
 		}
 	}

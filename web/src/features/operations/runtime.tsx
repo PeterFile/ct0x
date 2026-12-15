@@ -12,6 +12,7 @@ import {
   Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 import { runStates } from "./tasks";
+import { RunMessageLinks } from "./RunMessageLinks";
 import { hasRelations, measuredRun, type RunTrace } from "../trace/models";
 import { publicTool } from "../../api/liveActivity";
 
@@ -183,6 +184,11 @@ export function Runs({ context, write }: ViewProps) {
   const [filter, setFilter] = useState(() => initial && { member: initial.member, options: new Map([[initial.member, initial.name]]) });
   const runs = usePage<AgentRun>(context, query(runsPath, { ...context.scope, member_id: filter?.member }));
   const detail = useRead<AgentRun>(context, selected ? runsPath + "/" + id(selected.id) : undefined);
+  const listed = runs.data?.items.find(item => item.id === selected?.id);
+  const run = detail.data;
+  const mismatch = run && (run.id !== selected?.id || (selected.focus && selected.focus.member !== run.member_id) ||
+    (listed && (listed.project_id !== run.project_id || listed.channel_id !== run.channel_id ||
+      listed.member_id !== run.member_id || listed.task_id !== run.task_id)));
   const options = new Map(filter?.options ?? context.members.map(member => [member.id, member.name || "成员不可见"] as const));
   const groups = new Map<string, AgentRun[]>();
   for (const run of runs.data?.items ?? []) {
@@ -223,8 +229,9 @@ export function Runs({ context, write }: ViewProps) {
         {runs.controls}
       </Data>
     </>}>
-    <Data {...detail}>{detail.data && <RunDetails key={detail.data.id} context={context} run={detail.data}
-      focusedRun={selected?.focus} memberLabel={memberLabels.get(detail.data.member_id)} write={write} />}</Data>
+    <Data {...detail}>{mismatch ? <p role="alert">无法核对所选运行。</p> : run &&
+      <RunDetails key={run.id} context={context} run={run} focusedRun={selected?.focus}
+        memberLabel={memberLabels.get(run.member_id)} write={write} />}</Data>
   </RecordView>;
 }
 
@@ -257,6 +264,8 @@ function RunDetails({ run, context, write, memberLabel, focusedRun }: {
         <Icon name="runs" size={16} />{tracing && !verified ? "收起追踪" : "查看追踪"}
       </button>}
     </h3>
+    {!tracing && (measurement || (!!hasSteps && !trace.error && !trace.data)) &&
+      <RunMessageLinks key={context.revision} run={run} context={context} measurement={measurement} />}
     {tracing && (verified ? <Suspense fallback={<p role="status">正在读取追踪…</p>}>
       <TraceDialog run={run} graph={trace.data} context={context} initialRunID={local ? run.id : ""}
         memberLabel={memberLabel} onClose={() => setTracing(false)} />

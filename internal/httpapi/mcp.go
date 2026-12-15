@@ -41,8 +41,8 @@ type rpcResult struct {
 func memberMCP(s domain.Service) http.HandlerFunc {
 	const name = domain.MemberMCPName
 	return func(w http.ResponseWriter, r *http.Request) {
-		if _, err := readRequest(r, ""); err != nil {
-			writeProblem(w, err)
+		if r.URL.EscapedPath() != domain.MemberMCPPath || r.URL.RawQuery != "" || r.URL.ForceQuery {
+			writeProblem(w, domain.Invalid)
 			return
 		}
 		auth := r.Header.Values("Authorization")
