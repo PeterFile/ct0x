@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -133,7 +134,7 @@ func TestFailedMessageCallSurvivesSuccessfulReply(t *testing.T) {
 		t.Fatal(err)
 	}
 	history, err = restarted.History(f.ctx, f.scope, domain.HistoryQuery{MessageID: run.Reply.ID})
-	if err != nil || len(history.Items) != 1 || history.Items[0].ReplySteps == nil || *history.Items[0].ReplySteps != *published.Items[0].ReplySteps {
+	if err != nil || len(history.Items) != 1 || history.Items[0].ReplySteps == nil || !reflect.DeepEqual(history.Items[0].ReplySteps, published.Items[0].ReplySteps) {
 		t.Fatalf("reply steps lost on restart: %+v, err=%v", history, err)
 	}
 	restored, err := restarted.AgentRun(f.ctx, turn)

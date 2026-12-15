@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, channelPath, request } from "../../api/client";
 import type { LivePart, LiveRunActivity, LiveTool } from "../../api/liveActivity";
-import type { AgentRun, Message, ReplySteps, RunState } from "../../api/types";
+import type { AgentRun, Decision, Message, ReplySteps, RunState } from "../../api/types";
 
 type Runs = ReadonlyMap<string, LiveRunActivity>;
 type Check = { member: string; through: number; waiting: boolean };
-export type PublishedSteps = ReplySteps & { tools?: LiveTool[] };
-type Publication = Check & { state: RunState; reply?: string; sent?: string; steps?: PublishedSteps };
+type Waiting = { author: string; task?: string; deadline: number; source?: Message };
+type Publication = Check & { state: RunState; reply?: string; sent?: string; steps?: ReplySteps; more?: boolean };
 
-function summarize(turn_id: string, state: RunState, tools?: LiveTool[], cropped = false): PublishedSteps | undefined {
+function summarize(turn_id: string, state: RunState, tools?: LiveTool[], cropped = false): ReplySteps | undefined {
   if (!tools?.length) return;
   const failed = tools.filter(tool => tool.state === "failed").length;
   const uncertain = tools.filter(tool => tool.state === "pending" || tool.state === "running").length;
@@ -17,6 +17,24 @@ function summarize(turn_id: string, state: RunState, tools?: LiveTool[], cropped
 
 function published(message: Message | undefined, member: string, path: string) {
   return message?.source_kind === "member" && message.sender_id === member && channelPath(message) === path;
+}
+
+function waitingQuestions(path: string, messages: Map<string, Message>, decisions?: ReadonlyMap<string, Decision>) {
+  const result = new Map<string, Waiting>();
+  if (!decisions) return result;
+  for (const [id, d] of decisions) {
+    const turn = d.author_turn_id;
+    const deadline = d.expires_at ? Date.parse(d.expires_at) : Infinity;
+    const source = messages.get(id);
+    if (!turn || d.status !== "open" || d.kind !== "decision" || d.source_message_id !== id ||
+        d.owner_member_id !== d.author_member_id || channelPath(d) !== path || !(deadline > Date.now()) ||
+        (d.question.action && d.question.action !== "native_reply") ||
+        (source && (!published(source, d.author_member_id, path) || source.task_id !== d.task_id))) continue;
+    const other = result.get(turn);
+    result.set(turn, { author: d.author_member_id, task: d.task_id, deadline: Math.max(deadline, other?.deadline ?? 0),
+      source: (source?.sequence ?? 0) > (other?.source?.sequence ?? 0) ? source : other?.source });
+  }
+  return result;
 }
 
 function unresolved(part: LivePart): part is Extract<LivePart, { kind: "tool" }> {
@@ -30,7 +48,7 @@ function pendingReply(run: LiveRunActivity, stream: LiveRunActivity) {
   return { ...run, closed: true, parts: [...text, ...issues.values()] };
 }
 
-function reconcile(steps: PublishedSteps, state?: RunState): PublishedSteps {
+function reconcile(steps: ReplySteps, state?: RunState): ReplySteps {
   if (steps.state === "unknown" && (state === "failed_reconciled" || state === "aborted_after_crash")) return { ...steps, state };
   return steps;
 }
@@ -77,18 +95,20 @@ function usePublications(path: string, checks: Map<string, Check>, add: (message
         const reply = record.reply_message_id ?? record.reply?.id;
         const sent = record.messages?.find(item => published(item, check.member, path))?.id;
         const steps = summarize(id, record.state, record.receipt?.tools, record.receipt?.tools_cropped);
+        if (steps) steps.task_id = record.task_id;
         if (record.reply && record.reply.id === reply && published(record.reply, check.member, path)) {
           add([{ ...record.reply, reply_steps: steps }]);
         }
         pending.delete(id);
-        setRecords(previous => new Map([...previous, [id, { ...check, state: record.state, reply, sent, steps }] as const].slice(-64)));
+        setRecords(previous => new Map([...previous, [id, { ...check, state: record.state, reply, sent, steps, more: !!record.activity_next_cursor }] as const].slice(-64)));
       }).catch(failed);
     }
   });
   return { records, errors, retry: () => setErrors(new Set()) };
 }
 
-export function useReplies(path: string, activity: Runs | undefined, items: Message[], add: (messages: Message[]) => void, fresh: boolean) {
+export function useReplies(path: string, activity: Runs | undefined, items: Message[], add: (messages: Message[]) => void, fresh: boolean,
+  decisions?: ReadonlyMap<string, Decision>) {
   const [streams, setStreams] = useState<Runs>(new Map());
   useEffect(() => {
     if (!activity?.size) return;
@@ -104,12 +124,24 @@ export function useReplies(path: string, activity: Runs | undefined, items: Mess
   }, [activity]);
 
   const messages = useMemo(() => new Map(items.map(item => [item.id, item])), [items]);
+  const questions = useMemo(() => waitingQuestions(path, messages, decisions), [path, messages, decisions]);
   const posted = useMemo(() => new Map(items.flatMap(item =>
     item.reply_steps ? [[item.reply_steps.turn_id, item] as const] : [])), [items]);
   const checks = new Map<string, Check>();
   const { records, errors, retry } = usePublications(path, checks, add);
+  useEffect(() => {
+    const missing: Message[] = [];
+    for (const [turn, { source, task }] of questions) {
+      const record = records.get(turn);
+      if (source && !posted.has(turn) && record?.steps && record.steps.task_id === task &&
+          record.member === source.sender_id && !active(record.state) && !record.reply && !record.sent && !record.more) {
+        missing.push({ ...source, reply_steps: { ...record.steps, question_message_id: source.id } });
+      }
+    }
+    if (missing.length) add(missing);
+  }, [questions, posted, records, add]);
   const visible = new Map<string, LiveRunActivity>();
-  const attached = new Map<string, PublishedSteps>();
+  const attached = new Map<string, ReplySteps>();
   const deferred = new Set<string>();
   const unverified = new Map<string, { member: string; text: string }>();
   const controls = new Map(activity);
@@ -175,6 +207,10 @@ export function useReplies(path: string, activity: Runs | undefined, items: Mess
     if (record.sent) deferred.delete(record.sent);
   }
   return {
+    waitingUntil(message: Message, steps: ReplySteps) {
+      const q = questions.get(steps.turn_id);
+      return q && q.author === message.sender_id && q.task === (steps.task_id ?? message.task_id) ? q.deadline : 0;
+    },
     visible, controls, attached, unverified, retry, failure: [...errors].some(id => checks.has(id)),
     items: deferred.size ? items.filter(message => !deferred.has(message.id)) : items,
   };

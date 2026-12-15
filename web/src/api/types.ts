@@ -247,6 +247,9 @@ export interface RerouteMessageInput {
 }
 
 export interface ReplySteps {
+  task_id?: ID;
+  question_message_id?: ID;
+  tools?: import("./liveActivity").LiveTool[];
   state: RunState;
   turn_id: ID;
   count: number;

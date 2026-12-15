@@ -1,0 +1,46 @@
+async page => {
+  page.setDefaultTimeout(12000);
+  const button = (root, name) => root.getByRole("button", { name, exact: true });
+  const timeline = page.getByRole("region", { name: "消息时间线" });
+  const row = text => timeline.getByRole("article").filter({ has: page.getByText(text, { exact: true }) });
+  const question = row("要导出所有列吗？");
+  const reply = row("已读取数据，等待你的选择。");
+  const reads = [];
+  page.on("request", request => {
+    if (new URL(request.url()).pathname.includes("/agent-runs/")) reads.push(request.method());
+  });
+  await page.setViewportSize({ width: 1380, height: 900 });
+  await button(page, "测试").click();
+  await button(page, "群").click();
+  const check = async () => {
+    await page.getByRole("status", { name: "待我处理：2" }).waitFor();
+    for (const target of [reply, question]) {
+      const steps = target.getByLabel("回复步骤");
+      await steps.getByText(/等待回答/).waitFor();
+      await steps.getByText("读取样本", { exact: true }).waitFor();
+    }
+    if (await timeline.getByLabel("回复步骤").count() !== 2) throw Error("同一轮步骤重复显示");
+  };
+  await check();
+  await page.screenshot({ path: "waiting.png" });
+  await page.reload();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await check();
+  if (reads.length) throw Error("待答步骤逐条请求了运行详情");
+  await page.screenshot({ path: "waiting-mobile.png" });
+  await button(question, "查看追踪").click();
+  const trace = page.getByRole("dialog", { name: "追踪" });
+  await trace.getByText(/读取样本/).first().waitFor();
+  await button(trace, "关闭追踪").click();
+  await question.hover();
+  await button(question, "回复").click();
+  const input = page.getByRole("textbox", { name: "消息", exact: true });
+  await input.fill("只导出第一列");
+  await button(page, "发送答复").click();
+  await timeline.getByText("收到答复，继续导出。", { exact: true }).waitFor();
+  await question.getByText("已完成 1 个步骤", { exact: true }).waitFor();
+  if (await question.getByText("读取样本", { exact: true }).isVisible()) throw Error("已答轮的成功步骤没有收起");
+  await reply.getByText(/等待回答/).waitFor();
+  await page.screenshot({ path: "answered.png" });
+  return "waiting-steps-e2e passed";
+}
