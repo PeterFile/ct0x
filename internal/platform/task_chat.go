@@ -57,6 +57,15 @@ func applyChatTask(tx domain.Transaction, events *[]domain.Event, source domain.
 	if err != nil {
 		return nil, nil, err
 	}
+	if t.Status == domain.TaskCompleted && action == "continue" {
+		if err := reopenTask(tx, source.Scope, t, handoverMemberID); err != nil {
+			return nil, nil, err
+		}
+		t, err = tx.Task(source.Scope, taskID)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	if t.Mandate == nil || t.Mandate.Status != domain.MandateActive || t.Assignment == nil ||
 		t.Assignment.Status != domain.AssignmentActive || t.Assignment.MandateID != t.Mandate.ID ||
 		t.Status != domain.TaskOpen {

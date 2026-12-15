@@ -22,7 +22,15 @@ func (r repository) WorktreeContinuationMatches(w domain.Wakeup, previous domain
 		JOIN assignments a ON a.id=w.assignment_id AND a.task_id=w.task_id AND a.worker_member_id=w.member_id AND a.status='active'
 		JOIN mandates g ON g.id=a.mandate_id AND g.task_id=w.task_id AND g.status='active'
 		WHERE w.project_id=?2 AND w.channel_id=?3 AND w.member_id=?4 AND w.task_id=?5 AND w.assignment_id=?6
-			AND w.id=?8 AND w.delivery_id=?9 AND w.attempt_id=?10 AND w.state='claimed' AND (
+			AND w.id=?8 AND w.delivery_id=?9 AND w.attempt_id=?10 AND w.state='claimed'
+			AND (w.assignment_id=?12 OR (w.reason='task_input' AND EXISTS(
+				SELECT 1 FROM audit_events e INDEXED BY idx_audit_events_entity
+				JOIN assignments prior ON prior.id=?12 AND prior.task_id=w.task_id AND prior.status='completed'
+				WHERE e.entity_type='task' AND e.entity_id=w.task_id AND e.event_type='task_reopened'
+					AND e.project_id=w.project_id AND e.channel_id=w.channel_id AND e.actor_id='user'
+					AND e.payload_json->>'previous_attempt_id'=?1 AND e.payload_json->>'previous_owner'=prior.worker_member_id
+					AND e.payload_json->>'owner'=w.member_id AND e.payload_json->>'assignment_id'=w.assignment_id)))
+			AND (
 			(w.reason='decision_answer' AND m.sender_id='user' AND m.source_kind='local_user_policy' AND m.task_id=w.task_id AND EXISTS(
 				SELECT 1 FROM decisions d
 				JOIN messages q ON q.id=d.source_message_id AND q.sender_id=d.author_member_id AND q.task_id=d.task_id
@@ -43,7 +51,7 @@ func (r repository) WorktreeContinuationMatches(w domain.Wakeup, previous domain
 				AND d.assignment_id=a.id AND d.task_revision=?7 AND d.mandate_id=g.id AND d.authority_generation=g.authority_generation
 				AND d.parent_delegation_id IS NULL AND d.owner_member_id=w.member_id AND w.id=?11||d.author_turn_id))
 		))`, previous.ID, w.ProjectID, w.ChannelID, w.MemberID, w.TaskID, w.AssignmentID, previous.TaskRevision,
-		w.ID, w.DeliveryID, w.AttemptID, domain.DelegationBatchIDPrefix)
+		w.ID, w.DeliveryID, w.AttemptID, domain.DelegationBatchIDPrefix, previous.AssignmentID)
 }
 
 func (r repository) InterruptedWorktreeSource(a domain.Attempt) (domain.ID, error) {

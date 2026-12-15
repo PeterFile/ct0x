@@ -16,7 +16,7 @@ import (
 
 func TestWorktreeCompletion(t *testing.T) {
 	for _, scenario := range []string{"sealed", "pending", "answered", "revoked", "replaced", "cancelled", "owner_left",
-		"new_attempt", "input", "dispatch", "revised", "tampered", "missing_receipt"} {
+		"new_attempt", "dispatch", "revised", "tampered", "missing_receipt"} {
 		t.Run(scenario, func(t *testing.T) {
 			ask := scenario == "pending" || scenario == "answered" || scenario == "cancelled"
 			f := sealedWorktree(t, ask, scenario == "missing_receipt")
@@ -53,9 +53,6 @@ func TestWorktreeCompletion(t *testing.T) {
 			case "new_attempt":
 				want = domain.Forbidden
 				_, err = f.s.StartAttempt(f.ctx, f.scope, task.ID, domain.AttemptInput{}, key("new attempt"))
-			case "input":
-				want = domain.Conflict
-				_, err = f.s.AddWorkInput(f.ctx, f.scope, task.ID, domain.WorkInput{Content: "保留原有标题"}, key("input"))
 			case "revised":
 				want = domain.Conflict
 				_, err = f.s.AddWorkInput(f.ctx, f.scope, task.ID, domain.WorkInput{Content: "只改标题", Constraint: "只改标题"}, key("new constraints"))

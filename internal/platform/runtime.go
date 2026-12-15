@@ -509,7 +509,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		if session.CompactionState == domain.CompactionRequested {
 			return domain.Conflict
 		}
-		if session.ID == "" || (session.ProviderID != member.ProviderID && !usesTaskLocalContext(w.Reason)) {
+		if session.ID == "" || session.ArchivedAt != nil || (session.ProviderID != member.ProviderID && !usesTaskLocalContext(w.Reason)) {
 			session = domain.Session{ID: newID(), Scope: w.Scope, MemberID: w.MemberID, TaskID: w.TaskID, ProviderID: member.ProviderID,
 				Generation: session.Generation + 1, CompactionState: domain.CompactionIdle, ResumedFromID: session.ID, CreatedAt: at, UpdatedAt: at}
 			if err := tx.SaveSession(session); err != nil {
