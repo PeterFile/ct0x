@@ -127,7 +127,7 @@ func TestSubareaReadAndQuote(t *testing.T) {
 	}
 }
 
-func TestSubareaGuestQuestionAndAnswer(t *testing.T) {
+func TestSubareaGuestAndOwnerQuestion(t *testing.T) {
 	f := collaborationSetup(t, false)
 	owner := f.next(t)
 	defer close(owner.release)
@@ -145,22 +145,26 @@ func TestSubareaGuestQuestionAndAnswer(t *testing.T) {
 	if guestRun.identity.MemberID != f.child.ID || guestRun.identity.TaskID != "" {
 		t.Fatal("临时发言变更了负责人")
 	}
-	guestQuestion := consoleQuestion(t, f.fixture, guestRun.identity, "", "相同问题", "guest question")
-	if guestQuestion.ID == question.ID || guestQuestion.SubareaID != f.task.ID || guestQuestion.TaskID != "" {
+	_, err := f.s.CallMemberTool(f.ctx, guestRun.identity, domain.MemberCall{Name: domain.ToolProposeTaskDecision, Input: domain.ToolProposeDecisionInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "guest-question"}, Question: "相同问题"}, PayloadSHA256: key("guest-question").PayloadSHA256})
+	if !errors.Is(err, domain.Forbidden) {
+		t.Fatal("临时发言者不能代负责人提问", err)
+	}
+	areaQuestion := consoleQuestion(t, f.fixture, owner.identity, f.task.ID, "相同问题", "owner question")
+	if areaQuestion.ID == question.ID || areaQuestion.SubareaID != f.task.ID || areaQuestion.TaskID != f.task.ID {
 		t.Fatal("跨区问题被合并或提问改变了任务关联")
 	}
-	input := domain.AnswerInput{Version: guestQuestion.Version, Text: "只看工作日", ChatSource: &domain.ChatAnswerSource{Scope: f.scope, MessageID: guestQuestion.SourceMessageID, SubareaID: "other"}}
-	if _, err := f.s.AnswerDecision(f.ctx, guestQuestion.ID, input, key("wrong answer")); !errors.Is(err, domain.PreconditionFailed) {
+	input := domain.AnswerInput{Version: areaQuestion.Version, Text: "只看工作日", ChatSource: &domain.ChatAnswerSource{Scope: f.scope, MessageID: areaQuestion.SourceMessageID, SubareaID: "other"}}
+	if _, err := f.s.AnswerDecision(f.ctx, areaQuestion.ID, input, key("wrong answer")); !errors.Is(err, domain.PreconditionFailed) {
 		t.Fatalf("跨区来源未被拒绝 %v", err)
 	}
 	input.ChatSource.SubareaID = f.task.ID
-	answer, err := f.s.AnswerDecision(f.ctx, guestQuestion.ID, input, key("guest answer"))
+	answer, err := f.s.AnswerDecision(f.ctx, areaQuestion.ID, input, key("guest answer"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var page domain.Page[domain.Message]
 	consoleREST(t, f.fixture, channelAPI(f.scope)+"/messages?subarea_id="+string(f.task.ID), &page)
-	if len(page.Items) < 3 || page.Items[0].ID != answer.AnswerMessageID || page.Items[0].ReplyToMessageID != guestQuestion.SourceMessageID || page.Items[1].ID != guestQuestion.SourceMessageID || page.Items[2].ID != guest.Message.ID {
+	if len(page.Items) < 3 || page.Items[0].ID != answer.AnswerMessageID || page.Items[0].ReplyToMessageID != areaQuestion.SourceMessageID || page.Items[1].ID != areaQuestion.SourceMessageID || page.Items[2].ID != guest.Message.ID {
 		t.Fatalf("临时发言及答复不在原处，共 %d 条", len(page.Items))
 	}
 	task, err := f.s.Task(f.ctx, f.scope, f.task.ID)
