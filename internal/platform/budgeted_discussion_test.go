@@ -15,8 +15,9 @@ import (
 )
 
 type budgetedDiscussionRun struct {
-	id     domain.ExecutionIdentity
-	finish chan string
+	request domain.RunRequest
+	id      domain.ExecutionIdentity
+	finish  chan string
 }
 
 func budgetedDiscussionProvider(f fixture) <-chan budgetedDiscussionRun {
@@ -30,7 +31,7 @@ func budgetedDiscussionProvider(f fixture) <-chan budgetedDiscussionRun {
 		if err != nil {
 			return domain.ExecutionReceipt{}, err
 		}
-		run := budgetedDiscussionRun{id: id, finish: make(chan string, 1)}
+		run := budgetedDiscussionRun{request: req, id: id, finish: make(chan string, 1)}
 		select {
 		case ready <- run:
 		case <-ctx.Done():

@@ -161,7 +161,7 @@ var memberTools = [...]toolDefinition{
 	makeTool[domain.ToolReadAttachmentInput](domain.ToolReadAttachment, "读取已投递给你的聊天消息或本任务来源消息中的附件。从附件链接 /attachments/{attachment_id}/content 取得标识。若有 next_offset，传为 offset 继续读取。按 encoding 解码每页 content。"),
 	makeTool[domain.ToolReadHistoryInput](domain.ToolReadHistory, "检索本频道及全部子区原话。query 全文搜索，kind 可选 message、task、report、execution、experience。用命中的 source_id 或原话 message_id 回读，around 可取同一对话或执行前后各 1 至 10 条。长文按 source_id 和返回的 next_offset 传 offset 续读。"),
 	makeTool[domain.ToolExplanationInput](domain.ToolPublishRunExplanation, "发布本轮的运行说明"),
-	makeTool[domain.ToolCreateTaskInput](domain.ToolCreateTask, "主频道默认接话人根据本轮收到的用户原话创建子区。无需补写要求。聊天中有明确补充时，requirement_quote 必须逐字引用，引用本频道中更早的用户原话时附 requirement_message_id。指定负责人时填写 assignee_member_id。"),
+	makeTool[domain.ToolCreateTaskInput](domain.ToolCreateTask, "主频道默认接话人根据本轮收到的用户原话创建子区。无需补写要求。聊天中有明确补充时，requirement_quote 必须逐字引用，引用本频道中更早的用户原话时附 requirement_message_id。指定负责人时填写 assignee_member_id。已有进展写入 handoff，handoff_files 只填项目原目录下相关文件的相对路径。"),
 	makeTool[domain.ToolCoordinateTaskInput](domain.ToolCoordinateTask, "对本频道任务操作。append 将本轮 source_message_id 对应的用户原话追加给负责人，仅明确要求续改才重开已完成任务。pause 请求暂停，可用 correction 留下纠偏说明。resume 在用户明确要求后恢复。查询、讨论和引用不使用本工具。"),
 	makeTool[domain.ToolConfirmWorkInputArgs](domain.ToolConfirmWorkInput, "确认已核对本轮任务输入的原话及约束"),
 	makeTool[domain.ToolReadTaskProgressInput](domain.ToolReadTaskProgress, "按 task_id 查询当前频道的任务进展。默认附上当前修订中最近一条可读的工作报告和来源，可用 report_id 指定报告。"),

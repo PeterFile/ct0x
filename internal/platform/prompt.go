@@ -116,7 +116,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 						req.SystemPrompt += " 带本轮 source_message_id 用 coordinate_task append 追加到相关活跃子区。纠偏用 pause 和 correction，核实暂停回执，不取消。"
 					}
 					if memberAllowsTool(job.member, domain.ToolCreateTask) {
-						req.SystemPrompt += " 独立重活用 create_task 分派。小活变重时交接原话和已有改动的位置，不能把已有草稿当成本次工作。"
+						req.SystemPrompt += " 独立重活用 create_task 分派。小活变重时用 handoff 说明已有进展、剩余工作，用 handoff_files 引用原目录的相关文件。保留用户草稿。"
 					}
 					if memberAllowsTool(job.member, domain.ToolCreateMember) {
 						req.SystemPrompt += " 可用 create_member 组队。"
@@ -145,7 +145,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				return err
 			}
 			input.Facts = facts
-			req.SystemPrompt += " 你是子区负责人，自主规划、检查和测试，负责提问和汇报。逐项处理 work_inputs，实际处理完每项后再用 confirm_work_input 确认，勿仅因收到就确认或重复派工。"
+			req.SystemPrompt += " 你是子区负责人，自主规划、检查和测试，负责提问和汇报。主频道交接时核对原目录进展，仅承接可分清的改动，勿重复开工或整份复制草稿。逐项处理 work_inputs，实际处理完每项后再用 confirm_work_input 确认，勿仅因收到就确认或重复派工。"
 			if preparationAllowed(delegationPolicy(p, task)) && memberAllowsTool(job.member, domain.ToolDelegateWork) {
 				req.SystemPrompt += " 需要分工时按本次所需最小范围用 delegate_work 委派。可结束本轮，平台在本批全部交回或有失败时通知你汇总。"
 				if p.CoordinatorMemberID != "" && p.CoordinatorMemberID != job.member.ID && teamCoordinator(p, p.CoordinatorMemberID) && memberAllowsTool(job.member, domain.ToolSendMessage) {
