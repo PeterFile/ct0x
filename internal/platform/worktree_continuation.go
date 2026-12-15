@@ -17,7 +17,7 @@ func (s *Service) prepareWorktree(ctx context.Context, job *run, useVolume bool)
 	unlock := s.guardFiles("worktree:" + string(job.previousWorktree))
 	defer unlock()
 	state, err := view(ctx, s, func(r domain.Reader) (worktreeReviewState, error) {
-		return readAnswerWorktree(r, *job)
+		return readContinuationWorktree(r, *job)
 	})
 	if err != nil {
 		return nil, worktreeContinuationBlocked
@@ -54,7 +54,7 @@ func (s *Service) prepareWorktree(ctx context.Context, job *run, useVolume bool)
 	return tree, nil
 }
 
-func readAnswerWorktree(r domain.Reader, job run) (worktreeReviewState, error) {
+func readContinuationWorktree(r domain.Reader, job run) (worktreeReviewState, error) {
 	state, err := readWorktreeReview(r, job.turn.ProjectID, job.previousWorktree)
 	if err != nil {
 		return state, err
@@ -70,7 +70,7 @@ func readAnswerWorktree(r domain.Reader, job run) (worktreeReviewState, error) {
 		return state, nil
 	}
 	source := job.worktreeSourceGrant()
-	if job.wakeup.Reason != "decision_answer" || source.ID == "" || source.ResolvedRoot != state.nodeRoot || a.Worktree.State != domain.WorktreeActive || state.revision == "" ||
+	if source.ID == "" || source.ResolvedRoot != state.nodeRoot || a.Worktree.State != domain.WorktreeActive || state.revision == "" ||
 		t.Scope != job.turn.Scope || t.MemberID != job.member.ID || a.ProjectID != t.ProjectID || a.ChannelID != t.ChannelID ||
 		a.TaskID != job.turn.TaskID || a.TaskID != t.TaskID || a.TaskRevision != job.attempt.TaskRevision || a.AssignmentID != job.attempt.AssignmentID ||
 		a.State != domain.RunSucceeded || t.State != domain.RunSucceeded || t.Receipt == nil || t.Receipt.State != domain.RunSucceeded ||
@@ -89,14 +89,14 @@ func readAnswerWorktree(r domain.Reader, job run) (worktreeReviewState, error) {
 		(a.ActorID != t.MemberID && (a.ActorID != domain.LocalUser || wake.Reason != "start_attempt")) {
 		return state, domain.PreconditionFailed
 	}
-	match, err := r.WorktreeAnswerMatches(job.wakeup, a)
+	match, err := r.WorktreeContinuationMatches(job.wakeup, a)
 	if err != nil || !match {
 		return state, domain.PreconditionFailed
 	}
-	return state, verifyAnswerWorktreeRoots(r, state, source)
+	return state, verifyContinuationRoots(r, state, source)
 }
 
-func verifyAnswerWorktreeRoots(r domain.Reader, state worktreeReviewState, source domain.WorkspaceGrant) error {
+func verifyContinuationRoots(r domain.Reader, state worktreeReviewState, source domain.WorkspaceGrant) error {
 	a, t := state.attempt, state.turn
 	roots, err := r.TurnExecutionRoots(t.ID)
 	if err != nil {
