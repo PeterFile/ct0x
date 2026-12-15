@@ -99,10 +99,8 @@ func TestHeldDiscussionRepliesDoNotAdmitInvestigation(t *testing.T) {
 			if mode == "discussion relay" {
 				responder = f.member(t, "受邀讨论成员", domain.Permanent)
 			}
-			grant := writeGrant(t, f, worker.ID, "investigation directory")
 			background := f.message(t, domain.MessageInput{Content: "已有记录：导出表头", RecipientMemberIDs: []domain.ID{"unavailable-history-recipient"}}, key("hold history")).Message
-			if _, err := f.s.SavePolicy(f.ctx, background.Scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true, MaxInviteHops: 1, DiscussionBudget: 1,
-				Investigation: &domain.InvestigationRule{Keywords: []string{"只有表头"}, MemberID: worker.ID, ReadGrantIDs: []domain.ID{grant.ID}}}, key("investigation rule")); err != nil {
+			if _, err := f.s.SavePolicy(f.ctx, background.Scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true, MaxInviteHops: 1, DiscussionBudget: 1}, key("discussion policy")); err != nil {
 				t.Fatal(err)
 			}
 			const reply = "收到，先不调查‘只有表头’。"
@@ -160,15 +158,6 @@ func TestHeldDiscussionRepliesDoNotAdmitInvestigation(t *testing.T) {
 			}
 			if tc.modelSpeaker {
 				reopenFixture(t, &f)
-			}
-			if err := f.db.View(f.ctx, func(r domain.Reader) error {
-				blocked, err := r.InvestigationSourceBlocked(background.Scope, background.ID, background)
-				if err == nil && blocked != tc.pause {
-					t.Errorf("persisted investigation hold = %t, want %t", blocked, tc.pause)
-				}
-				return err
-			}); err != nil {
-				t.Fatal(err)
 			}
 			if err := f.s.Start(f.ctx); err != nil {
 				t.Fatal(err)

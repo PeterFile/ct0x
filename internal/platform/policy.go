@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
-	"unicode/utf8"
 
 	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
@@ -70,42 +68,6 @@ func readPreparationAllowed(p domain.Policy) bool {
 
 func policyWorkerAllowed(p domain.Policy, member domain.ID) bool {
 	return len(p.AllowedWorkerIDs) == 0 || slices.Contains(p.AllowedWorkerIDs, member)
-}
-
-func validateInvestigationRule(r domain.Reader, scope domain.Scope, p domain.Policy) error {
-	rule := p.Investigation
-	if rule == nil {
-		return nil
-	}
-	if rule.MemberID == "" || len(rule.Keywords) == 0 || len(rule.Keywords) > 16 || len(rule.ReadGrantIDs) > 16 {
-		return domain.Invalid
-	}
-	for _, keyword := range rule.Keywords {
-		if strings.TrimSpace(keyword) == "" || utf8.RuneCountInString(keyword) > 128 {
-			return domain.Invalid
-		}
-	}
-	worker, err := r.Member(scope, rule.MemberID)
-	if err != nil {
-		return err
-	}
-	if worker.TaskID != "" ||
-		(readPreparationAllowed(p) && (worker.Status != domain.MemberActive || !policyWorkerAllowed(p, worker.ID))) {
-		return domain.Forbidden
-	}
-	for i, id := range rule.ReadGrantIDs {
-		if id == "" || slices.Contains(rule.ReadGrantIDs[:i], id) {
-			return domain.Invalid
-		}
-		g, err := r.Grant(scope, id)
-		if err != nil {
-			return err
-		}
-		if g.TaskOnly || g.MemberID != worker.ID || (readPreparationAllowed(p) && !usableGrant(g, worker.ID, false)) {
-			return domain.Forbidden
-		}
-	}
-	return nil
 }
 
 type workerChoice struct {

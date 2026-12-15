@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"agentworkspace/internal/artifactfs"
@@ -19,13 +18,12 @@ import (
 )
 
 type Config struct {
-	DataDir                 string
-	MaxActive               int
-	MCPURL                  string
-	MessageRouter           MessageRouter
-	InvestigationClassifier InvestigationClassifier
-	SummaryGateway          SummaryGateway
-	ExecutionNodes          []ExecutionNode
+	DataDir        string
+	MaxActive      int
+	MCPURL         string
+	MessageRouter  MessageRouter
+	SummaryGateway SummaryGateway
+	ExecutionNodes []ExecutionNode
 }
 
 type Service struct {
@@ -37,29 +35,28 @@ type Service struct {
 	events      *coordination.Events
 	blobs       *artifactfs.Store
 
-	fileGuards          sync.Mutex
-	heldFiles           map[string]*fileGuard
-	commit              sync.Mutex
-	workspaceAdmission  sync.Mutex
-	executionAdmission  sync.Mutex
-	activeCompactions   int
-	reprobeMu           sync.Mutex
-	probeMu             sync.Mutex
-	providers           []domain.ProviderStatus
-	providerRuns        sync.Map
-	nativeQuestions     sync.Map
-	routeWake           chan struct{}
-	investigationActive atomic.Bool
-	terminalMu          sync.Mutex
-	terminals           map[domain.ID]*terminalRuntime
-	finishedTerminals   []domain.ID
-	lifecycle           sync.Mutex
-	runtime             context.Context
-	cancel              context.CancelFunc
-	closed              bool
-	wg                  sync.WaitGroup
-	wake                chan struct{}
-	steerWake           chan struct{}
+	fileGuards         sync.Mutex
+	heldFiles          map[string]*fileGuard
+	commit             sync.Mutex
+	workspaceAdmission sync.Mutex
+	executionAdmission sync.Mutex
+	activeCompactions  int
+	reprobeMu          sync.Mutex
+	probeMu            sync.Mutex
+	providers          []domain.ProviderStatus
+	providerRuns       sync.Map
+	nativeQuestions    sync.Map
+	routeWake          chan struct{}
+	terminalMu         sync.Mutex
+	terminals          map[domain.ID]*terminalRuntime
+	finishedTerminals  []domain.ID
+	lifecycle          sync.Mutex
+	runtime            context.Context
+	cancel             context.CancelFunc
+	closed             bool
+	wg                 sync.WaitGroup
+	wake               chan struct{}
+	steerWake          chan struct{}
 }
 
 func New(cfg Config, db domain.Store, provider domain.Provider) (*Service, error) {

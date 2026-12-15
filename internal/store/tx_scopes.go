@@ -160,8 +160,7 @@ func (r repository) SaveMember(m domain.Member) error {
 const currentPolicy = `cp.is_current=1`
 
 type policyRules struct {
-	Investigation *domain.InvestigationRule `json:"investigation,omitempty"`
-	NetworkMode   *domain.NetworkMode       `json:"network_mode,omitempty"`
+	NetworkMode *domain.NetworkMode `json:"network_mode,omitempty"`
 }
 
 const policySelect = `SELECT cp.id, cp.project_id, cp.channel_id, cp.revision, cp.tier, cp.enabled, cp.allow_preparation,
@@ -177,7 +176,6 @@ func scanPolicy(s scanner) (p domain.Policy, err error) {
 		&p.AllowAutoText, &p.AllowWorkspaceChanges, &p.AllowZeroMemberPreset, &p.AllowZeroMemberCreate,
 		&p.PreferredProfileID, &p.DefaultProviderID, &p.DefaultModel, &p.CoordinatorMemberID, jsonInto(&p.AllowedWorkerIDs),
 		&p.MaxAdmissions, &p.MaxInviteHops, &p.MaxMembers, &p.DiscussionBudget, when(&p.CreatedAt), &p.OriginMessageID, jsonInto(&rules))
-	p.Investigation = rules.Investigation
 	p.NetworkMode = rules.NetworkMode
 	return
 }
@@ -208,5 +206,5 @@ func (r repository) InsertPolicy(p domain.Policy) error {
 		p.AllowAutoText, p.AllowWorkspaceChanges, p.AllowZeroMemberPreset, p.AllowZeroMemberCreate, nullZero(p.PreferredProfileID),
 		p.DefaultProviderID, p.DefaultModel, nil, jsonArray(p.AllowedWorkerIDs), p.MaxAdmissions,
 		p.MaxInviteHops, p.MaxMembers, p.DiscussionBudget, stamp(p.CreatedAt), nullZero(p.OriginMessageID),
-		asJSON(policyRules{Investigation: p.Investigation, NetworkMode: p.NetworkMode}))
+		asJSON(policyRules{NetworkMode: p.NetworkMode}))
 }

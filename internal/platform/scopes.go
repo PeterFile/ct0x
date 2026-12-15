@@ -298,9 +298,6 @@ func (s *Service) SavePolicy(ctx context.Context, scope domain.Scope, in domain.
 		if err != nil {
 			return p, err
 		}
-		if err := validateInvestigationRule(tx, scope, p); err != nil {
-			return p, err
-		}
 		if p.CoordinatorMemberID != "" && previous.CoordinatorMemberID != "" && p.CoordinatorMemberID != previous.CoordinatorMemberID {
 			return p, domain.Problem{Code: domain.Conflict, Message: "默认接话人已由频道管理，请在频道设置中改选"}
 		}

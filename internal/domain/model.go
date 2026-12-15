@@ -183,30 +183,23 @@ type MemberWorkItem struct {
 }
 
 type PolicyInput struct {
-	Tier                  PolicyTier         `json:"tier"`
-	NetworkMode           *NetworkMode       `json:"network_mode,omitempty"`
-	Enabled               bool               `json:"enabled"`
-	AllowPreparation      bool               `json:"allow_preparation"`
-	AllowAutoText         bool               `json:"allow_auto_text"`
-	AllowWorkspaceChanges bool               `json:"allow_workspace_changes"`
-	AllowZeroMemberPreset bool               `json:"allow_zero_member_preset"`
-	AllowZeroMemberCreate bool               `json:"allow_zero_member_create"`
-	PreferredProfileID    ID                 `json:"preferred_profile_id,omitempty"`
-	DefaultProviderID     string             `json:"default_provider_id,omitempty"`
-	DefaultModel          string             `json:"default_model,omitempty"`
-	CoordinatorMemberID   ID                 `json:"coordinator_member_id,omitempty"`
-	AllowedWorkerIDs      []ID               `json:"allowed_worker_ids,omitempty"`
-	MaxAdmissions         int                `json:"max_admissions"`
-	MaxInviteHops         int                `json:"max_invite_hops"`
-	MaxMembers            int                `json:"max_members"`
-	DiscussionBudget      int                `json:"discussion_budget"`
-	Investigation         *InvestigationRule `json:"investigation,omitempty"`
-}
-
-type InvestigationRule struct {
-	Keywords     []string `json:"keywords"`
-	MemberID     ID       `json:"member_id"`
-	ReadGrantIDs []ID     `json:"read_grant_ids,omitempty"`
+	Tier                  PolicyTier   `json:"tier"`
+	NetworkMode           *NetworkMode `json:"network_mode,omitempty"`
+	Enabled               bool         `json:"enabled"`
+	AllowPreparation      bool         `json:"allow_preparation"`
+	AllowAutoText         bool         `json:"allow_auto_text"`
+	AllowWorkspaceChanges bool         `json:"allow_workspace_changes"`
+	AllowZeroMemberPreset bool         `json:"allow_zero_member_preset"`
+	AllowZeroMemberCreate bool         `json:"allow_zero_member_create"`
+	PreferredProfileID    ID           `json:"preferred_profile_id,omitempty"`
+	DefaultProviderID     string       `json:"default_provider_id,omitempty"`
+	DefaultModel          string       `json:"default_model,omitempty"`
+	CoordinatorMemberID   ID           `json:"coordinator_member_id,omitempty"`
+	AllowedWorkerIDs      []ID         `json:"allowed_worker_ids,omitempty"`
+	MaxAdmissions         int          `json:"max_admissions"`
+	MaxInviteHops         int          `json:"max_invite_hops"`
+	MaxMembers            int          `json:"max_members"`
+	DiscussionBudget      int          `json:"discussion_budget"`
 }
 
 type Policy struct {
