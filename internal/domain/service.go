@@ -158,6 +158,7 @@ type Service interface {
 	MemberWork(context.Context, Scope, ID, PageQuery) (Page[MemberWorkItem], error)
 	SaveMember(context.Context, Scope, ID, MemberInput, Mutation) (Member, error)
 	LeaveMember(context.Context, Scope, ID, Mutation) (Member, error)
+	ReferenceFiles(context.Context, Scope, ID, string) (ReferenceFiles, error)
 	History(context.Context, Scope, HistoryQuery) (Page[Message], error)
 	SendMessage(context.Context, Scope, MessageInput, Mutation) (MessageResult, error)
 	RerouteMessage(context.Context, Scope, ID, RerouteMessageInput, Mutation) (MessageResult, error)

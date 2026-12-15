@@ -92,6 +92,11 @@ func TestWorktreeChangesHistory(t *testing.T) {
 		t.Fatal("工作树执行未启动")
 	}
 	write(root, "note.txt", "after\nsecond\n")
+	choices, err := f.s.ReferenceFiles(f.ctx, f.scope, task.ID, "note.txt")
+	if err != nil || len(choices.Items) != 2 || choices.Items[0].Path != choices.Items[1].Path ||
+		choices.Items[0].CopyID == choices.Items[1].CopyID || choices.Items[0].CopyName == choices.Items[1].CopyName {
+		t.Fatalf("未区分原目录和工作树的同名文件 %+v %v", choices, err)
+	}
 	write(root, "added.txt", "new\n")
 	write(root, "bin.dat", "\x00\x01")
 	if err := os.Rename(filepath.Join(root, "old.txt"), filepath.Join(root, "新名字.txt")); err != nil {

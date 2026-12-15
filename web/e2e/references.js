@@ -1,0 +1,29 @@
+async page => {
+  await page.setViewportSize({ width: 1366, height: 820 });
+  const button = name => page.getByRole("button", { name, exact: true });
+  await button("测试").click();
+  await button("群").click();
+  const message = page.getByRole("textbox", { name: "消息", exact: true });
+  await message.fill("只讨论这项工作的背景");
+  await button("引用文件或任务").click();
+  await page.getByRole("searchbox", { name: "搜索项目文件" }).fill("导出");
+  await button("项目原目录 · docs/导出.md").click();
+  await button("移除引用 项目原目录 · docs/导出.md").click();
+  await button("引用文件或任务").click();
+  await button("项目原目录 · docs/导出.md").click();
+  await button("引用文件或任务").click();
+  await button("历史任务").click();
+  await page.getByRole("searchbox", { name: "搜索历史任务" }).fill("CSV");
+  await page.getByRole("dialog").getByRole("button", { name: /旧版 CSV/ }).click();
+  await page.reload();
+  await button("移除引用 任务 · 旧版 CSV").waitFor();
+  await button("移除引用 项目原目录 · docs/导出.md").waitFor();
+  await page.screenshot({ path: "references.png" });
+  const sent = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/messages") && response.request().method() === "POST");
+  await button("发送").click();
+  const response = await sent;
+  const body = response.request().postDataJSON();
+  if (!response.ok() || body.task_id || body.subarea_id || body.references?.length !== 2 || body.content !== "只讨论这项工作的背景") throw Error("引用改变了消息位置、原话或执行目标");
+  await page.getByRole("article").filter({ hasText: body.content }).getByText("项目原目录 · docs/导出.md").waitFor();
+  return "references-e2e passed";
+}

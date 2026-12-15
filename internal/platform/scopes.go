@@ -25,19 +25,20 @@ func (s *Service) createProjectOn(ctx context.Context, target domain.ExecutionNo
 	if in.PolicyTier == "" {
 		in.PolicyTier = domain.ChatOnly
 	}
+	var rootKey string
 	if in.RootPath != "" {
 		root, err := node.ResolveRoot(in.RootPath)
 		if err != nil {
 			return domain.Project{}, domain.Problem{Code: domain.Invalid, Message: "项目目录无法解析"}
 		}
-		in.RootPath = root.Path
+		in.RootPath, rootKey = root.Path, root.ResourceKey
 	}
 	return mutate(ctx, s, "create_project", domain.LocalUser, "workspace", m, func(tx domain.Transaction, events *[]domain.Event) (domain.Project, error) {
 		workspace, err := tx.Workspace()
 		if err != nil {
 			return domain.Project{}, err
 		}
-		project := domain.Project{ID: newID(), WorkspaceID: workspace.ID, ProjectInput: in, NodeID: node.ID, CreatedAt: now()}
+		project := domain.Project{ID: newID(), WorkspaceID: workspace.ID, ProjectInput: in, RootResourceKey: rootKey, NodeID: node.ID, CreatedAt: now()}
 		if err := tx.InsertProject(project); err != nil {
 			return project, err
 		}

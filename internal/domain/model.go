@@ -2,7 +2,7 @@ package domain
 
 import "time"
 
-const SchemaRevision = "r24-todos"
+const SchemaRevision = "r24-refs"
 
 type ExecutionNodeID string
 
@@ -61,8 +61,9 @@ type ProjectInput struct {
 }
 
 type Project struct {
-	ID          ID `json:"id"`
-	WorkspaceID ID `json:"workspace_id"`
+	RootResourceKey string `json:"-"`
+	ID              ID     `json:"id"`
+	WorkspaceID     ID     `json:"workspace_id"`
 	ProjectInput
 	NodeID           ExecutionNodeID `json:"node_id"`
 	CreatedAt        time.Time       `json:"created_at"`
@@ -300,10 +301,27 @@ const (
 	SourcePlatform SourceKind = "platform"
 )
 
+type ReferenceFiles struct {
+	Items   []MessageReference `json:"items"`
+	Partial bool               `json:"partial,omitempty"`
+}
+
+type MessageReference struct {
+	Kind     string `json:"kind"`
+	TaskID   ID     `json:"task_id,omitempty"`
+	Title    string `json:"title,omitempty"`
+	Revision int64  `json:"revision,omitempty"`
+	Excerpt  string `json:"excerpt,omitempty"`
+	Path     string `json:"path,omitempty"`
+	CopyID   ID     `json:"copy_id,omitempty"`
+	CopyName string `json:"copy_name,omitempty"`
+}
+
 type MessageInput struct {
-	SubareaID     ID     `json:"subarea_id,omitempty"`
-	AttachmentIDs []ID   `json:"attachment_ids,omitempty"`
-	Content       string `json:"content"`
+	References    []MessageReference `json:"references,omitempty"`
+	SubareaID     ID                 `json:"subarea_id,omitempty"`
+	AttachmentIDs []ID               `json:"attachment_ids,omitempty"`
+	Content       string             `json:"content"`
 
 	ReplyToMessageID   ID   `json:"reply_to_message_id,omitempty"`
 	RecipientMemberIDs []ID `json:"recipient_member_ids,omitempty"`
@@ -354,11 +372,12 @@ type ReplySteps struct {
 }
 
 type Message struct {
-	SubareaEntry bool  `json:"subarea_entry,omitempty"`
-	Background   bool  `json:"-"`
-	SubareaID    ID    `json:"subarea_id,omitempty"`
-	ID           ID    `json:"id"`
-	Sequence     int64 `json:"sequence"`
+	References   []MessageReference `json:"references,omitempty"`
+	SubareaEntry bool               `json:"subarea_entry,omitempty"`
+	Background   bool               `json:"-"`
+	SubareaID    ID                 `json:"subarea_id,omitempty"`
+	ID           ID                 `json:"id"`
+	Sequence     int64              `json:"sequence"`
 	Scope
 	SenderID           ID                   `json:"sender_id"`
 	SourceKind         SourceKind           `json:"source_kind"`

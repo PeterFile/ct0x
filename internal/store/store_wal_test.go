@@ -451,6 +451,10 @@ func TestRejectPreSubareaSchemaWithoutChangingWAL(t *testing.T) {
 	checkRejectedRevisionWAL(t, "r23")
 }
 
+func TestRejectPreReferenceSchemaWithoutChangingWAL(t *testing.T) {
+	checkRejectedRevisionWAL(t, "r24-todos")
+}
+
 func checkRejectedRevisionWAL(t *testing.T, revision string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "workspace.db")

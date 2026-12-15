@@ -709,7 +709,7 @@ describe("原生工作台", () => {
     expect(screen.getAllByText(pending.content)).toHaveLength(1);
   });
 
-  it("在频道引用 CSV 任务提问时只发送一条关联消息", async () => {
+  it("在频道引用 CSV 任务时只传背景，不指定执行任务", async () => {
     const { writes } = setup();
     render(<App />);
     const input = await openChannel();
@@ -722,8 +722,8 @@ describe("原生工作台", () => {
     fireEvent.click(screen.getByRole("button", { name: "发送" }));
     const timeline = within(screen.getByRole("region", { name: "消息时间线" }));
     const sent = within((await timeline.findByText("修到哪了")).closest("article")!);
-    expect(writes).toMatchObject([{ path: `${c("p1")}/messages`, method: "POST", body: { content: "修到哪了", task_id: "t1" } }]);
-    fireEvent.click(sent.getByRole("button", { name: "查看关联任务" }));
+    expect(writes).toMatchObject([{ path: `${c("p1")}/messages`, method: "POST", body: { content: "修到哪了", references: [{ kind: "task", task_id: "t1" }] } }]);
+    fireEvent.click(sent.getByRole("button", { name: "任务 · 修复旧版 CSV 导出列顺序" }));
     expect(await screen.findByRole("heading", { name: "修复旧版 CSV 导出列顺序" })).toBeVisible();
   });
 
