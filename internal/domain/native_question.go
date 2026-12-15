@@ -7,7 +7,15 @@ import (
 
 const NativeReply DecisionAction = "native_reply"
 
+type NativePermission string
+
+const (
+	AllowOnce NativePermission = "allow_once"
+	DenyOnce  NativePermission = "deny_once"
+)
+
 type NativeQuestion struct {
+	Permission      bool
 	Key             string
 	NativeSessionID string
 	Text            string
@@ -16,8 +24,9 @@ type NativeQuestion struct {
 }
 
 type NativeAnswer struct {
-	Text    string
-	Answers []QuestionAnswer
+	Permission NativePermission
+	Text       string
+	Answers    []QuestionAnswer
 }
 
 type NativeReplyState string

@@ -235,6 +235,7 @@ type DecisionOption struct {
 }
 
 type DecisionQuestion struct {
+	Permission      bool                    `json:"permission,omitempty"`
 	Items           []QuestionItem          `json:"items,omitempty"`
 	Text            string                  `json:"text"`
 	Facts           string                  `json:"facts,omitempty"`
@@ -312,6 +313,7 @@ type DecisionReport struct {
 }
 
 type AnswerInput struct {
+	Permission  NativePermission  `json:"permission,omitempty"`
 	ChatSource  *ChatAnswerSource `json:"chat_source,omitempty"`
 	Answers     []QuestionAnswer  `json:"answers,omitempty"`
 	Version     int64             `json:"version"`

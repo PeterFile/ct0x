@@ -418,6 +418,7 @@ export interface QuestionAnswer {
 }
 
 export interface DecisionQuestion {
+  permission?: boolean;
   items?: QuestionItem[];
   text: string;
   facts?: string;
@@ -463,6 +464,7 @@ export interface Decision extends Scope {
 }
 
 export interface AnswerInput {
+  permission?: "allow_once" | "deny_once";
   answers?: QuestionAnswer[];
   chat_source?: Scope & { message_id: ID };
   version: number;

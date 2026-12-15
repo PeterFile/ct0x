@@ -66,6 +66,26 @@ export function QuestionCard({ decision, inline, draft = restoreQuestionDraft(de
   const details = useId();
   const title = useRef<HTMLHeadingElement>(null);
 
+  if (question.permission) {
+    const unavailable = !question.facts || invalid || expired || decision.status !== "open";
+    return <section className="question-form" aria-label={question.text}>
+      <div className="question-heading"><h3>{question.text}</h3></div>
+      {unavailable ? <p role="status">无法核实当前操作，请查看运行记录。</p> : <>
+        <code className="native-operation">{question.facts}</code>
+        <p>确认只对这一次操作有效。普通消息不会批准操作。</p>
+        {busy ? <p role="status">正在发送确认…</p> : pending ? <div className="decision-retry">
+          <p>尚未收到确认回执。</p>
+          {pending.permission && <button type="button" onClick={() => submit(pending)}>
+            {pending.permission === "allow_once" ? "重试仅允许本次" : "重试拒绝本次"}
+          </button>}
+        </div> : <div className="question-actions">
+          <button type="button" onClick={() => submit({ version, permission: "deny_once" })}>拒绝本次</button>
+          <button type="button" onClick={() => submit({ version, permission: "allow_once" })}>仅允许本次</button>
+        </div>}
+      </>}
+    </section>;
+  }
+
   function setAnswer(fields: Partial<QuestionAnswer>) {
     const answers = [...draft.answers];
     answers[draft.index] = { ...answer, ...fields };

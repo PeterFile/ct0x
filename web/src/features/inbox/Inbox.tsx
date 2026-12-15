@@ -215,7 +215,7 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
       <div className="decision-author">
         <Avatar id={authorId || decision.id} kind={kind} size={36} />
         <MemberName id={kind === "member" ? authorId : undefined} distinguish>{author}</MemberName>
-        <span>{labels[decision.kind]}</span>
+        <span>{question.permission ? "CLI 操作确认" : labels[decision.kind]}</span>
         {decision.created_at && <time dateTime={decision.created_at}>{receiptTime.format(new Date(decision.created_at))}</time>}
       </div>
       {receipt.answers?.length ? <p className="question-answers">{receipt.answer_text}</p> : <h3>{question.text}</h3>}

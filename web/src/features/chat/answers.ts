@@ -6,7 +6,7 @@ export const answerDraftKey = ({ id, version }: Pick<Decision, "id" | "version">
 
 export function canReply(path: string, quote: Quote, decision?: Decision): decision is Decision {
   return !!decision && decision.kind === "decision" && decision.status === "open" &&
-    (!decision.question.action || decision.question.action === "native_reply") &&
+    !decision.question.permission && (!decision.question.action || decision.question.action === "native_reply") &&
     (!decision.expires_at || Date.parse(decision.expires_at) > Date.now()) &&
     channelPath(decision) === path && decision.source_message_id === quote.id &&
     quote.source_kind === "member" && quote.sender_id === decision.author_member_id && !!decision.owner_member_id;
