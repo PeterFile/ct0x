@@ -1346,8 +1346,9 @@ export interface MemberTools {
     grant_id?: ID;
   }, MessageResult>;
   confirm_work_input: Command<ToolWrite & { work_input_id: ID }, TaskWorkInput>;
-  read_task_progress: Command<{ task_id: ID }, Pick<Task, "title" | "status" | "assignee_member_id" | "current_submission_id"> & {
+  read_task_progress: Command<{ task_id: ID; report_id?: ID }, Pick<Task, "title" | "status" | "assignee_member_id"> & {
     task_id: ID;
+    report_id?: ID;
     latest_report?: string;
   }>;
   propose_task_decision: Command<ToolWrite & { task_id?: ID; question: string; facts?: string; items?: QuestionItem[]; options?: DecisionOption[]; recommended?: number }, Decision>;

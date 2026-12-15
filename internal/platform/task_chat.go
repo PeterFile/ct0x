@@ -214,17 +214,7 @@ func readTaskProgress(r domain.Reader, a access, in domain.ToolReadTaskProgressI
 		return out, err
 	}
 	out = domain.ToolReadTaskProgressResult{TaskID: t.ID, Title: t.Title, Status: t.Status,
-		AssigneeMemberID: t.AssigneeMemberID, CurrentSubmissionID: t.CurrentSubmissionID}
-	if t.CurrentSubmissionID != "" && in.ReportID == "" {
-		report, err := r.Submission(a.turn.Scope, t.CurrentSubmissionID)
-		if err != nil {
-			return out, err
-		}
-		if !report.Pending && report.TaskID == taskID {
-			out.LatestReport = report.Summary
-		}
-		return out, nil
-	}
+		AssigneeMemberID: t.AssigneeMemberID}
 	owner := a.task.ID == taskID
 	if !owner {
 		p, err := policy(r, a.turn.Scope)
