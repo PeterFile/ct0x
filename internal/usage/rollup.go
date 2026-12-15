@@ -9,7 +9,10 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func addRow(t *domain.UsageTotals, r domain.UsageRow) {
+func (groups receiptGroups) addRow(t *domain.UsageTotals, r domain.UsageRow) {
+	if groups != nil {
+		groups[t]++
+	}
 	if r.Kind == "call" {
 		t.Calls++
 	} else {
@@ -22,25 +25,32 @@ func addRow(t *domain.UsageTotals, r domain.UsageRow) {
 	if r.CacheWriteUnknown {
 		t.UnknownCacheWrites++
 	}
+	addCost(t, r.UsageCall)
+}
+
+func addCost(t *domain.UsageTotals, r domain.UsageCall) {
 	switch r.CostBasis {
 	case domain.UsageActual:
+		t.ActualCosts++
 		t.ActualUSD += *r.CostUSD
 	case domain.UsageEstimated:
+		t.EstimatedCosts++
 		t.EstimatedUSD += *r.CostUSD
 	case domain.UsageSubscription:
+		t.SubscriptionCosts++
 		t.SubscriptionUSD += *r.CostUSD
 	default:
 		t.UnknownCosts++
 	}
 }
 
-func (l *Ledger) count(r domain.UsageRow) {
-	addRow(&l.report.Totals, r)
+func (l *Ledger) count(r domain.UsageRow, groups receiptGroups) {
+	groups.addRow(&l.report.Totals, r)
 	date := r.Time.Local().Format(time.DateOnly)
 	if l.days[date] == nil {
 		l.days[date] = &domain.UsageDay{Date: date}
 	}
-	addRow(&l.days[date].UsageTotals, r)
+	groups.addRow(&l.days[date].UsageTotals, r)
 	share := func(by, id, name string) {
 		m := l.shares[by]
 		if m == nil {
@@ -48,9 +58,19 @@ func (l *Ledger) count(r domain.UsageRow) {
 			l.shares[by] = m
 		}
 		if m[id] == nil {
-			m[id] = &domain.UsageShare{ID: id, Name: name}
+			entry := &domain.UsageShare{ID: id, Name: name}
+			if by != "model" && by != "project" {
+				entry.ProjectID, entry.ProjectName = r.ProjectID, r.ProjectName
+				if by != "channel" {
+					entry.ChannelName = r.ChannelName
+				}
+				if by == "session" {
+					entry.MemberName = r.MemberName
+				}
+			}
+			m[id] = entry
 		}
-		addRow(&m[id].UsageTotals, r)
+		groups.addRow(&m[id].UsageTotals, r)
 	}
 	share("project", string(r.ProjectID), r.ProjectName)
 	share("channel", string(r.ChannelID), r.ChannelName)

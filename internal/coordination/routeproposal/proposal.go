@@ -28,16 +28,16 @@ var responseSchema []byte
 
 func (r Request) Schema() []byte {
 	objectives := []any{nil}
-	criteria := []string{currentMessageRef}
+	sources := []string{currentMessageRef}
 	for i := 1; i < len(r.sources); i++ {
 		ref := historyReference(i)
 		objectives = append(objectives, ref)
-		criteria = append(criteria, ref)
+		sources = append(sources, ref)
 	}
 	objectiveJSON, _ := json.Marshal(objectives)
-	criterionJSON, _ := json.Marshal(criteria)
+	sourceJSON, _ := json.Marshal(sources)
 	schema := bytes.ReplaceAll(responseSchema, []byte(`["$objectives"]`), objectiveJSON)
-	schema = bytes.ReplaceAll(schema, []byte(`["$criteria"]`), criterionJSON)
+	schema = bytes.ReplaceAll(schema, []byte(`["$sources"]`), sourceJSON)
 	schema = bytes.ReplaceAll(schema, []byte(`["$tasks"]`), referenceEnum(r.tasks))
 	return bytes.ReplaceAll(schema, []byte(`["$speakers"]`), referenceEnum(r.speakers))
 }
@@ -122,7 +122,7 @@ type Proposal struct {
 	Reason             string
 	GoalSummary        string
 	ObjectiveMessageID domain.ID
-	Acceptance         *AcceptanceCriterion
+	Requirement        *SupplementalRequirement
 	Speakers           []Speaker
 	Workspace          Workspace
 	Clarification      string

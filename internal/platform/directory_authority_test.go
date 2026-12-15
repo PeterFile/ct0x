@@ -675,7 +675,7 @@ func TestProjectWorkspaceConcurrentApprovalsSerializeSameRoot(t *testing.T) {
 }
 
 func TestProjectWorkspaceApprovalDoesNotTransferToOtherWork(t *testing.T) {
-	for _, mode := range []string{"delegate", "split", "repair"} {
+	for _, mode := range []string{"delegate", "split", "reject"} {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()
 			f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
@@ -731,22 +731,18 @@ func TestProjectWorkspaceApprovalDoesNotTransferToOtherWork(t *testing.T) {
 				if err != nil || child.Mandate == nil || len(child.Mandate.GrantIDs) != 0 || child.WorkspaceWrite {
 					t.Fatalf("child inherited access: %+v %v", child.Mandate, err)
 				}
-			case "repair":
+			case "reject":
 				result, err := call(domain.ToolSubmitResult, domain.ToolSubmitInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "submit"}, Summary: "修改结果"})
 				if err != nil {
 					t.Fatal(err)
 				}
-				review := domain.ReviewInput{Outcome: domain.ReviewRejected, SubmissionID: result.(domain.Submission).ID, Reason: "请补充校验", Repair: true}
-				if _, err := f.s.Review(f.ctx, f.scope, task.ID, review, key("repair")); !errors.Is(err, domain.PreconditionFailed) {
-					t.Fatalf("repair inherited project scope: %v", err)
-				}
-				review.Repair = false
+				review := domain.ReviewInput{Outcome: domain.ReviewRejected, SubmissionID: result.(domain.Submission).ID, Reason: "请补充校验"}
 				if _, err := f.s.Review(f.ctx, f.scope, task.ID, review, key("reject")); err != nil {
 					t.Fatalf("could not reject original submission: %v", err)
 				}
 				all, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
-				if err != nil || len(all.Items) != 1 || all.Items[0].Status != domain.TaskOpen {
-					t.Fatalf("repair left a separate task: %+v %v", all.Items, err)
+				if err != nil || len(all.Items) != 1 || all.Items[0].ID != task.ID || all.Items[0].Status != domain.TaskOpen {
+					t.Fatalf("rejection changed the original task identity: %+v %v", all.Items, err)
 				}
 			}
 		})

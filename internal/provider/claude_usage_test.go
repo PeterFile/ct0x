@@ -52,7 +52,7 @@ func TestClaudeUsageLedger(t *testing.T) {
 	}
 	ledger.Record(domain.UsageReceipt{ID: "workspace-turn", Time: time.Now(), Usage: receipt.Usage, Calls: receipt.UsageCalls, Accounting: receipt.Accounting})
 	report := ledger.Report()
-	if len(report.Items) != 2 || len(report.Rankings["model"]) != 2 || report.Totals != (domain.UsageTotals{UsageTokens: domain.UsageTokens{Input: 20, Output: 14, CacheRead: 12, CacheWrite: 4}, Calls: 2, EstimatedUSD: 0.012}) {
+	if len(report.Items) != 2 || len(report.Rankings["model"]) != 2 || report.Totals != (domain.UsageTotals{UsageTokens: domain.UsageTokens{Input: 20, Output: 14, CacheRead: 12, CacheWrite: 4}, Calls: 2, EstimatedCosts: 2, EstimatedUSD: 0.012}) {
 		t.Fatalf("ledger=%+v", report)
 	}
 	for i, model := range []string{"model-a", "model-b"} {
@@ -88,7 +88,7 @@ func TestClaudeUsageRequiresCompleteCurrentEvidence(t *testing.T) {
 			ledger, _ := usage.NewLedger(domain.UsageQuery{})
 			ledger.Record(domain.UsageReceipt{ID: "workspace-turn", UsageSource: domain.UsageSource{RunID: "run"}, Time: time.Now(), Usage: res.usage, Calls: res.calls, Accounting: res.accounting})
 			report := ledger.Report()
-			if len(report.Items) != 1 || report.Items[0].Kind != "turn" || report.Totals != (domain.UsageTotals{UsageTokens: domain.UsageTokens{Input: 10, Output: 7, CacheRead: 6, CacheWrite: 2}, Aggregates: 1, EstimatedUSD: 0.004}) {
+			if len(report.Items) != 1 || report.Items[0].Kind != "turn" || report.Totals != (domain.UsageTotals{UsageTokens: domain.UsageTokens{Input: 10, Output: 7, CacheRead: 6, CacheWrite: 2}, Aggregates: 1, EstimatedCosts: 1, EstimatedUSD: 0.004}) {
 				t.Fatalf("report=%+v", report)
 			}
 		})
@@ -130,6 +130,16 @@ func TestClaudeUsageWholeEstimateStaysOnTurn(t *testing.T) {
 		if call.CostUSD != nil || call.CostBasis != domain.UsageUnknown {
 			t.Fatalf("whole estimate allocated to call: %+v", call)
 		}
+	}
+	ledger, err := usage.NewLedger(domain.UsageQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ledger.Record(domain.UsageReceipt{ID: "turn", Calls: res.calls, Usage: res.usage, Accounting: res.accounting})
+	got := ledger.Report()
+	if got.Totals.EstimatedUSD != 0.004 || got.Totals.TurnCosts.EstimatedUSD != 0.004 ||
+		got.Totals.UnknownCosts != 2 || got.Totals.Calls != 2 || len(got.Items) != 2 {
+		t.Fatalf("whole estimate not retained in usage: %+v", got)
 	}
 }
 

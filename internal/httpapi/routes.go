@@ -115,6 +115,9 @@ func restRoutes(s domain.Service) []Route {
 				return domain.Page[domain.Member]{}, domain.Invalid
 			}
 		}),
+		read(channelPath+"/members/{member}/work", pageFields, func(q request) (domain.Page[domain.MemberWorkItem], error) {
+			return s.MemberWork(q.ctx, q.scope, q.id("member"), q.page)
+		}),
 		read(messagesPath, pageFields+" q message_id after_sequence", func(q request) (domain.Page[domain.Message], error) {
 			return s.History(q.ctx, q.scope, q.history)
 		}),
@@ -353,7 +356,10 @@ func restRoutes(s domain.Service) []Route {
 		change(http.MethodPost, channelPath+"/artifacts", "", http.StatusCreated, func(q request, body domain.PublishInput, mutation domain.Mutation) (domain.ArtifactVersion, error) {
 			return s.PublishArtifact(q.ctx, q.scope, body, mutation)
 		}),
-		artifactUploadRoute(s),
+		attachmentUploadRoute(s),
+		read(channelPath+"/attachments/{attachment}/content", "", func(q request) (domain.AttachmentContent, error) {
+			return s.AttachmentContent(q.ctx, q.scope, q.id("attachment"))
+		}),
 		change(http.MethodPost, worktreeDiscardPath, "", http.StatusOK, func(q request, body domain.WorktreeDiscardInput, mutation domain.Mutation) (domain.Attempt, error) {
 			return s.DiscardWorktree(q.ctx, q.id("project"), q.id("attempt"), body, mutation)
 		}),

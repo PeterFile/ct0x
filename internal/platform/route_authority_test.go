@@ -72,7 +72,7 @@ func (route directoryRouter) ProposeMessageRoute(_ context.Context, request rout
 	}
 	frame, err := json.Marshal(map[string]any{
 		"action": spec.intent, "task_ref": nil, "speaker_ref": nil, "reason": "匹配测试请求",
-		"objective_ref": nil, "acceptance_criterion": nil,
+		"objective_ref": nil, "supplemental_requirement": nil,
 		"goal_summary": "测试记录中的自然语言请求", "workspace_need": need,
 		"workspace_target": map[string]any{"kind": spec.target, "root_ref": root}, "directory_limit": spec.limit, "clarification": clarification,
 	})

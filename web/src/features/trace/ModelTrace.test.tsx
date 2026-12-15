@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import { stubDialogMethods } from "../../test/dialog";
 import OperationsPanel from "../operations";
 import type { ApiRequest } from "../operations/shared";
-import type { MeasuredRun, RunTrace, TraceStats } from "./models";
+import type { TraceRun, RunTrace, TraceStats } from "./models";
 
 stubDialogMethods();
 
@@ -17,20 +17,20 @@ const receipt = {
   accounting: { cost: { basis: "provider_reported", amount: "127", currency: "USD" } },
   phases: [{ sequence: 1, phase: "thinking", started_at: at(1), finished_at: at(4) }],
 };
-const item = { ...scope, id: "turn", member_id: "worker", member_name: "分析成员", trust: "trusted_local", state: "succeeded", created_at: at(0) };
+const item = { ...scope, id: "turn", member_id: "worker", member_name: "分析成员", trust: "trusted_local", state: "succeeded" as const, created_at: at(0) };
 const stats: TraceStats = {
   usage: { input: 10, output: 6, cache_read: 20, cache_write: 2, calls: 2, aggregates: 0, unknown_costs: 1, unknown_cache_writes: 0,
-    actual_usd: 0, estimated_usd: 0, subscription_usd: 0 },
+    actual_costs: 1, estimated_costs: 0, subscription_costs: 0, actual_usd: 0, estimated_usd: 0, subscription_usd: 0 },
   tool_calls: 0, failed_tools: 0, failed_runs: 0, elapsed_ms: 10000, incomplete_usage_runs: 0, incomplete_tool_runs: 0,
 };
-const sample: MeasuredRun = {
-  ...item, stats,
+const sample: TraceRun = {
+  ...item, stats, finished_at: at(10),
   usage_calls: [
     { time: at(2), model: "provider/atlas", input: 1, output: 4, cache_read: 2, cache_write: 1, cost_basis: "actual", cost_usd: 0 },
     { time: at(4), model: "https://invalid.test/内部", input: 9, output: 2, cache_read: 18, cache_write: 1, cost_basis: "unknown" },
   ],
 };
-const graph: RunTrace = { ...scope, run_id: "turn", runs: [sample] };
+const graph: RunTrace = { ...scope, run_id: "turn", runs: [sample], links: [], stats };
 
 async function open(read: () => Promise<RunTrace>, detail: object = receipt) {
   const request = vi.fn(async (path: string) => {
@@ -72,7 +72,7 @@ it("只在核对当前轮后显示模型点，零费用与未知分列，搜索�
 });
 
 it("整轮用量不生成调用点或推断模型调用，读写未知时保留真实输入", async () => {
-  const usage = { ...stats.usage, calls: 0, aggregates: 1, unknown_costs: 0, estimated_usd: 0.0007, cache_write: 0, unknown_cache_writes: 1 };
+  const usage = { ...stats.usage, calls: 0, aggregates: 1, unknown_costs: 0, actual_costs: 0, estimated_costs: 1, estimated_usd: 0.0007, cache_write: 0, unknown_cache_writes: 1 };
   const { section, request } = await open(async () => ({ ...graph, runs: [{ ...sample, model: "vendor/model", usage_calls: undefined,
     stats: { ...stats, usage } }] }));
   expect(request.mock.calls.some(([url]) => url.endsWith("/trace"))).toBe(false);
@@ -91,7 +91,7 @@ it("整轮用量不生成调用点或推断模型调用，读写未知时保留�
 
 it("截断时仍使用本轮全部统计，未执行的工具不纳入实际调用", async () => {
   const entry = { ...sample, usage_calls_cropped: true, usage_calls: sample.usage_calls!.slice(0, 1),
-    stats: { ...stats, tool_calls: 1, failed_tools: 1, incomplete_tool_runs: 1, usage: { ...stats.usage, calls: 531 } } };
+    stats: { ...stats, tool_calls: 1, failed_tools: 1, incomplete_tool_runs: 1, usage: { ...stats.usage, calls: 531, estimated_costs: 529 } } };
   const { section } = await open(async () => ({ ...graph, runs: [entry] }),
     { ...receipt, tools: [{ index: 1, kind: "read", state: "failed" }, { index: 2, kind: "read", state: "pending" }] });
   fireEvent.click(section.getByRole("button", { name: "查看追踪" }));
@@ -99,13 +99,14 @@ it("截断时仍使用本轮全部统计，未执行的工具不纳入实际调�
   expect(trace.getByText(/逐次明细已截断/)).toBeVisible();
   expect(trace.getByText(/记录不完整/)).toBeVisible();
   expect(trace.getByText("模型调用").nextElementSibling).toHaveTextContent("531");
+  expect(trace.getByText("费用").nextElementSibling).toHaveTextContent("估算 $0");
   expect(trace.getByText("工具调用").nextElementSibling).toHaveTextContent("≥ 1");
   expect(trace.getByText("工具失败").nextElementSibling).toHaveTextContent("≥ 1");
   expect(trace.getByText("运行失败").nextElementSibling).toHaveTextContent("0");
 });
 
 it("未提供任何用量时不把首调和计划当成调用明细", async () => {
-  const usage = { ...stats.usage, calls: 0, unknown_costs: 0 };
+  const usage = { ...stats.usage, calls: 0, actual_costs: 0, unknown_costs: 0 };
   const { section } = await open(async () => ({ ...graph, runs: [{ ...sample, usage_calls: undefined,
     stats: { ...stats, usage, incomplete_usage_runs: 1 } }] }));
   fireEvent.click(section.getByRole("button", { name: "查看追踪" }));

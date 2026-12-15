@@ -1,6 +1,8 @@
-import { modelMetrics, publicModel, type MeasuredRun, type UsageCall } from "./models";
+import type { UsageCall } from "../../api/usage";
 import { publicTool } from "../../api/liveActivity";
 import type { AgentRun, ExecutionReceipt } from "../../api/types";
+import { runStates } from "../operations/tasks";
+import { modelMetrics, publicModel, type MeasuredRun, type RunTrace } from "./models";
 
 const phases = {
   thinking: "模型思考", responding: "组织回复", working: "执行工作",
@@ -15,8 +17,11 @@ const outcomes = {
 
 export type TraceStep = {
   id: string;
-  kind: "phase" | "wait" | "tool" | "file" | "result" | "model";
+  kind: "phase" | "wait" | "tool" | "file" | "result" | "run" | "handoff" | "model";
   call?: UsageCall;
+  memberID?: string;
+  recordedMS?: number;
+  targets?: { id: string; label: string }[];
   name: string;
   state: string;
   detail?: string;
@@ -48,6 +53,26 @@ const prices = { provider_reported: "实报", cli_estimate: "估算", rate_estim
 function costLabel(cost: NonNullable<ExecutionReceipt["accounting"]>["cost"]) {
   if (!cost || !Object.hasOwn(prices, cost.basis) || !/^\d+(\.\d+)?$/.test(cost.amount) || !/^[A-Z]{3}$/.test(cost.currency)) return "未知";
   return prices[cost.basis] + " " + (cost.currency === "USD" ? "$" : cost.currency + " ") + cost.amount;
+}
+
+function count(value?: number): value is number {
+  return value !== undefined && Number.isSafeInteger(value) && value >= 0;
+}
+
+function timeline(steps: TraceStep[], created?: number, finished?: number) {
+  const rows = steps.map(step => {
+    const interval = elapsed(step.start, step.end);
+    return { ...step, at: step.start ?? step.end, interval, elapsed: step.recordedMS ?? interval };
+  }).sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
+  const times = [created, finished, ...rows.flatMap(row => [row.start, row.end])].filter((t): t is number => t !== undefined);
+  const from = times.length ? Math.min(...times) : 0;
+  const span = times.length ? Math.max(...times) - from : 0;
+  const canReplay = span > 0 && rows.some(row => row.end !== undefined);
+  const errors = rows.filter(row => row.failed);
+  const longest = rows.reduce<typeof rows[number] | undefined>((best, row) =>
+    (row.elapsed ?? 0) > (best?.elapsed ?? 0) ? row : best, undefined);
+
+  return { from, span, rows, errors, longest, canReplay };
 }
 
 export function runTrace(run: AgentRun, measurement?: MeasuredRun) {
@@ -104,29 +129,19 @@ export function runTrace(run: AgentRun, measurement?: MeasuredRun) {
     steps.push({ id: "failure", kind: "result", name: "运行失败", source: "执行回执", state: "失败",
       end: timestamp(receipt?.finished_at), point: true, failed: true });
   }
-  const rows = steps.map(step => ({ ...step, at: step.start ?? step.end, elapsed: elapsed(step.start, step.end) }))
-    .sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
   const created = timestamp(run.created_at);
   const finished = receipt?.state === "unknown" ? undefined : timestamp(receipt?.finished_at);
-  const times = [created, finished, ...rows.flatMap(row => [row.start, row.end])].filter((t): t is number => t !== undefined);
-  const from = times.length ? Math.min(...times) : 0;
-  const span = times.length ? Math.max(...times) - from : 0;
-  const canReplay = span > 0 && rows.some(row => row.end !== undefined);
   const total = measurement ? measurement.stats.elapsed_ms : elapsed(created, finished);
-  const errors = rows.filter(row => row.failed);
-  const longest = rows.reduce<typeof rows[number] | undefined>((best, row) =>
-    (row.elapsed ?? 0) > (best?.elapsed ?? 0) ? row : best, undefined);
-
+  const trace = timeline(steps, created, finished);
   const accounting = receipt?.accounting;
   const usage = accounting?.usage ?? receipt?.usage;
   const truncated = receipt?.tools_cropped || run.active_tools_cropped;
   const tokens = usage && usage.input_tokens + usage.output_tokens;
   const write = accounting?.cache_write_tokens;
-  const count = (value: number | undefined) => value !== undefined && Number.isSafeInteger(value) && value >= 0;
   const valid = usage && count(usage.input_tokens) && count(usage.cache_read_tokens) && count(usage.output_tokens) &&
     usage.cache_read_tokens <= usage.input_tokens && count(tokens);
-  const time = total === undefined ? "未知" : duration(total);
-  const counts = measurement && modelMetrics(measurement, time);
+  const time = count(total) ? duration(total) : "未知";
+  const counts = measurement && modelMetrics(measurement.stats, time);
   const metrics = counts?.metrics ?? [
     ["耗时", time],
     ["费用", costLabel(accounting?.cost)],
@@ -135,9 +150,57 @@ export function runTrace(run: AgentRun, measurement?: MeasuredRun) {
     ["缓存写入", valid && write !== undefined && count(write) && write <= usage.input_tokens - usage.cache_read_tokens ? number.format(write) : "未知"],
     ["模型调用", receipt?.first_call_usage ? "≥ 1" : "未知"],
     ["工具调用", (truncated ? "≥ " : "") + tools.length],
-    ["失败步骤", String(errors.length)],
+    ["失败步骤", String(trace.errors.length)],
   ];
   const partial = truncated || receipt?.phases_cropped || run.active_phases_cropped || run.activity_next_cursor ||
     (measurement ? measurement.stats.incomplete_usage_runs > 0 || measurement.stats.incomplete_tool_runs > 0 : accounting?.complete === false);
-  return { from, span, rows, metrics, counts, errors, longest, partial, canReplay };
+  return { ...trace, metrics, counts, partial, measurement, clock: total ?? trace.span };
+}
+
+const links = {
+  delegation: "委派", report: "交回", question: "等待回答", retry: "重试", discussion: "讨论接力", resume: "汇总续办",
+};
+const status = new Map(Object.entries({
+  pending: "等待重试", claimed: "已认领", delivered: "已交回", active: "已委派", reported: "已汇报", suppressed: "已中止",
+  open: "待回答", answered: "已回答", expired: "已过期", withdrawn: "已撤回",
+}));
+
+export function collaborationTrace(graph: RunTrace) {
+  const choices = graph.runs.map((run, index) => ({
+    id: run.id, label: (run.member_name || "成员不可见") + " · 第 " + (index + 1) + " 轮",
+  }));
+  const byID = new Map(choices.map(choice => [choice.id, choice]));
+  const members = new Set(graph.runs.map(run => run.member_id));
+  const steps: TraceStep[] = graph.runs.map((entry, index) => {
+    const target = choices[index];
+    const failed = entry.state === "failed" || entry.state === "failed_reconciled";
+    const toolError = entry.stats.failed_tools > 0;
+    const recordedMS = entry.state !== "unknown" && count(entry.stats?.elapsed_ms) ? entry.stats.elapsed_ms : undefined;
+    return {
+      id: "run-" + entry.id, kind: "run", memberID: entry.member_id, name: target.label, targets: [target],
+      source: "运行认领记录", state: toolError && !failed ? runStates[entry.state] + " · 有工具失败" : runStates[entry.state],
+      failed: failed || toolError,
+      start: timestamp(entry.created_at), end: recordedMS === undefined ? undefined : timestamp(entry.finished_at), recordedMS,
+    };
+  });
+  for (const link of graph.links) {
+    const source = byID.get(link.from_run_id);
+    const target = link.to_run_id ? byID.get(link.to_run_id) : undefined;
+    if (!source || !Object.hasOwn(links, link.kind)) continue;
+    const waiting = link.kind === "question" || link.kind === "retry";
+    steps.push({
+      id: link.kind + "-" + link.source_id, kind: waiting ? "wait" : "handoff", name: links[link.kind],
+      detail: link.kind === "question" ? source.label : (target ?? source).label,
+      source: target ? source.label + " → " + target.label : source.label,
+      state: link.kind === "delegation" && !target && link.state === "active" ? "未见认领" : status.get(link.state) ?? "状态未知",
+      targets: target ? [source, target] : [source],
+      start: timestamp(link.created_at), end: timestamp(link.finished_at),
+    });
+  }
+  const trace = timeline(steps);
+  const stats = graph.stats;
+  const total = !graph.partial && count(stats?.elapsed_ms) ? stats.elapsed_ms : undefined;
+  const counts = modelMetrics(stats, total === undefined ? "未知" : duration(total), "全程耗时");
+  const partial = graph.partial || stats.incomplete_usage_runs > 0 || stats.incomplete_tool_runs > 0;
+  return { ...trace, metrics: counts.metrics, counts, choices, members: members.size, partial, clock: total ?? trace.span };
 }
