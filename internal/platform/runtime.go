@@ -159,10 +159,6 @@ func (s *Service) schedule(ctx context.Context) {
 				if routeAfter > routeThrough {
 					break
 				}
-				if intent.Investigation != nil && intent.Investigation.Condition == domain.InvestigationUnclassified {
-					s.scheduleInvestigationEvaluation(ctx, intent)
-					continue
-				}
 				if err := s.dispatch(ctx, intent); err != nil && !errors.Is(err, domain.Unavailable) && !errors.Is(err, domain.Conflict) && ctx.Err() == nil {
 					slog.Warn("频道路由失败", "message_id", intent.MessageID, "error", err)
 				}

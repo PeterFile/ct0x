@@ -59,39 +59,11 @@ func (s *Service) dispatch(ctx context.Context, intent domain.DispatchIntent) er
 		if err := requireActiveScope(tx, intent.Scope); err != nil {
 			return err
 		}
-		source, err := tx.Message(intent.Scope, intent.MessageID)
-		if err != nil {
-			return err
-		}
 		at := now()
 		intent.CompletedAt = &at
-		if intent.Investigation != nil {
-			return replayInvestigation(tx, events, intent, source)
-		}
 		intent.State = "superseded"
 		return tx.SaveDispatch(intent)
 	})
-}
-
-func replayInvestigation(tx domain.Transaction, events *[]domain.Event, intent domain.DispatchIntent, source domain.Message) error {
-	turn, err := tx.Turn(intent.Investigation.TurnID)
-	if err != nil && !errors.Is(err, domain.NotFound) {
-		return err
-	}
-	if err == nil {
-		state, err := readInvestigationState(tx, intent.Scope, source.ID)
-		if err != nil {
-			return err
-		}
-		if state.evaluation != nil && state.evaluation.Outcome == "classified" {
-			task, err := evaluateInvestigation(tx, events, turn, source, intent, *state.evaluation)
-			if err != nil || task != nil {
-				return err
-			}
-		}
-	}
-	intent.State = "superseded"
-	return tx.SaveDispatch(intent)
 }
 
 func allowPresetJoin(p domain.Policy) bool {

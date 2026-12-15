@@ -3,7 +3,6 @@ package store
 import (
 	"encoding/json"
 	"strconv"
-	"strings"
 	"time"
 
 	"agentworkspace/internal/domain"
@@ -313,13 +312,6 @@ func (r repository) InsertMessage(m domain.Message) (domain.Message, error) {
 	return m, dbError(err)
 }
 
-func (r repository) InvestigationSourceBlocked(s domain.Scope, source domain.ID, trigger domain.Message) (bool, error) {
-	return readOne(r, scanBool, `SELECT EXISTS(SELECT 1 FROM messages m WHERE m.project_id=? AND m.channel_id=? AND m.sequence>?
-		AND m.source_kind=? AND m.sender_id=? AND m.command_source_id=?||m.id
-		AND (m.task_id IS NULL OR m.task_id=(SELECT task_id FROM messages WHERE id=?)))`,
-		s.ProjectID, s.ChannelID, trigger.Sequence, domain.SourceUser, domain.LocalUser, workHoldSourcePrefix, source)
-}
-
 func (r repository) Delivery(s domain.Scope, id domain.ID) (domain.Delivery, error) {
 	return readOne(r, func(row scanner) (d domain.Delivery, err error) {
 		err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.MessageID, &d.RecipientMemberID, &d.State, &d.Error,
@@ -385,19 +377,6 @@ func (r repository) SaveWakeup(w domain.Wakeup) error {
 		w.UseWorktree, w.BaseCommit, w.Reason, w.State, stamp(w.CreatedAt), stamp(w.UpdatedAt), w.RetryCount, optionalTime(w.NotBefore), nullZero(w.RetryOfTurnID))
 }
 
-const investigationDispatchPrefix = "investigation:"
-
-func investigationDispatchKey(i *domain.InvestigationDispatch) string {
-	return investigationDispatchPrefix + string(i.PolicyID) + ":" + strconv.Itoa(i.Condition) + ":"
-}
-
-func dispatchSourceKey(d domain.DispatchIntent) string {
-	if d.Investigation == nil {
-		return string(d.SourceID)
-	}
-	return investigationDispatchKey(d.Investigation) + string(d.Investigation.TurnID) + ":" + string(d.SourceID)
-}
-
 func (r repository) DispatchQueueTail() (int64, error) {
 	return readOne(r, func(row scanner) (sequence int64, err error) {
 		err = row.Scan(&sequence)
@@ -419,18 +398,6 @@ func scanDispatch(row scanner) (d domain.DispatchIntent, err error) {
 	}
 	if proposal != "null" {
 		d.Proposal = json.RawMessage(proposal)
-	}
-	if raw, ok := strings.CutPrefix(string(d.SourceID), investigationDispatchPrefix); err == nil && ok && d.Input == nil {
-		parts := strings.SplitN(raw, ":", 4)
-		if len(parts) != 4 || parts[0] == "" || parts[2] == "" || domain.ID(parts[3]) != d.MessageID {
-			return d, domain.Invalid
-		}
-		index, parseErr := strconv.Atoi(parts[1])
-		if parseErr != nil || index < domain.InvestigationUnclassified {
-			return d, domain.Invalid
-		}
-		d.SourceID = d.MessageID
-		d.Investigation = &domain.InvestigationDispatch{PolicyID: domain.ID(parts[0]), TurnID: domain.ID(parts[2]), Condition: index}
 	}
 	return
 }
@@ -467,25 +434,6 @@ func (r repository) RecentChatResponders(s domain.Scope, n int) ([]domain.ID, er
 		ORDER BY MAX(reply.sequence) DESC,t.member_id LIMIT ?`, s.ProjectID, s.ChannelID, limit(n))
 }
 
-func (r repository) EarlierInvestigations(d domain.DispatchIntent) (bool, bool, error) {
-	type earlier struct{ pending, duplicate bool }
-	const matching = `SELECT 1 FROM channel_dispatch_intents WHERE project_id=? AND channel_id=?
-		AND state='pending' AND sequence<? AND source_id GLOB ?`
-	const overlapping = `SELECT 1 FROM channel_dispatch_intents i
-		JOIN wakeups w ON w.delivery_id=i.delivery_id JOIN tasks t ON t.id=w.task_id
-		WHERE i.project_id=? AND i.channel_id=?
-		AND i.state='routed' AND i.sequence<? AND i.source_id GLOB ?
-		AND COALESCE(t.cancelled_at,t.completed_at,i.completed_at)>=?`
-	result, err := readOne(r, func(row scanner) (found earlier, err error) {
-		err = row.Scan(&found.pending, &found.duplicate)
-		return
-	}, `SELECT EXISTS(`+matching+`), EXISTS(`+matching+`) OR EXISTS(`+overlapping+`)`,
-		d.ProjectID, d.ChannelID, d.Sequence, investigationDispatchPrefix+"*",
-		d.ProjectID, d.ChannelID, d.Sequence, investigationDispatchKey(d.Investigation)+"*",
-		d.ProjectID, d.ChannelID, d.Sequence, investigationDispatchKey(d.Investigation)+"*", stamp(d.CreatedAt))
-	return result.pending, result.duplicate, err
-}
-
 func (r repository) SaveDispatch(d domain.DispatchIntent) error {
 	return r.change(`INSERT INTO channel_dispatch_intents(sequence,source_id,message_id,project_id,channel_id,
 		state,delivery_id,recipient_member_id,route_kind,join_notice_message_id,completed_at,created_at,
@@ -497,29 +445,9 @@ func (r repository) SaveDispatch(d domain.DispatchIntent) error {
 		completed_at=excluded.completed_at,snapshot_json=excluded.snapshot_json,proposal_json=excluded.proposal_json,
 		detail=excluded.detail,attempts=excluded.attempts WHERE sequence=excluded.sequence AND message_id=excluded.message_id
 		AND project_id=excluded.project_id AND channel_id=excluded.channel_id AND state='pending' AND attempts<=excluded.attempts`, domain.PreconditionFailed,
-		dispatchSourceKey(d), d.State, nullZero(d.DeliveryID), nullZero(d.MemberID), nullZero(d.RouteKind), nullZero(d.JoinNoticeID),
+		d.SourceID, d.State, nullZero(d.DeliveryID), nullZero(d.MemberID), nullZero(d.RouteKind), nullZero(d.JoinNoticeID),
 		optionalTime(d.CompletedAt), stamp(d.CreatedAt), nullableJSON(d.Input), nullZero(string(d.Snapshot)),
 		nullZero(string(d.Proposal)), d.Detail, d.Attempts, d.MessageID, d.ProjectID, d.ChannelID, d.Sequence, d.Sequence)
-}
-
-func (r repository) BindInvestigationCondition(d domain.DispatchIntent, condition int) error {
-	previous := dispatchSourceKey(d)
-	investigation := *d.Investigation
-	investigation.Condition = condition
-	d.Investigation = &investigation
-	return r.change(`UPDATE channel_dispatch_intents SET source_id=?
-		WHERE sequence=? AND source_id=? AND state='pending'
-		AND project_id=? AND channel_id=?`, domain.PreconditionFailed,
-		dispatchSourceKey(d), d.Sequence, previous, d.ProjectID, d.ChannelID)
-}
-
-func (r repository) RouteInvestigation(d domain.DispatchIntent, notice, member domain.ID, at time.Time) error {
-	return r.change(`UPDATE channel_dispatch_intents AS i SET state='routed',delivery_id=dl.id,
-		recipient_member_id=dl.recipient_member_id,route_kind='existing',completed_at=?
-		FROM deliveries dl WHERE i.sequence=? AND i.source_id=? AND i.state='pending'
-		AND dl.project_id=i.project_id AND dl.channel_id=i.channel_id
-		AND dl.message_id=? AND dl.recipient_member_id=?`, domain.PreconditionFailed,
-		stamp(at), d.Sequence, dispatchSourceKey(d), notice, member)
 }
 
 func nullableJSON[T any](v *T) any {

@@ -81,12 +81,6 @@ func newFixture(t *testing.T, adapters ...provider.AdapterDescriptor) fixture {
 
 func newFixtureWithRouter(t *testing.T, router platform.MessageRouter, projectRoot string, adapters ...provider.AdapterDescriptor) fixture {
 	t.Helper()
-	return newFixtureWithInvestigationClassifier(t, router, projectRoot, fixtureInvestigationClassifier{}, adapters...)
-}
-
-func newFixtureWithInvestigationClassifier(t *testing.T, router platform.MessageRouter, projectRoot string,
-	classifier platform.InvestigationClassifier, adapters ...provider.AdapterDescriptor) fixture {
-	t.Helper()
 	dir := t.TempDir()
 	if projectRoot == "" {
 		projectRoot = dir
@@ -106,7 +100,7 @@ func newFixtureWithInvestigationClassifier(t *testing.T, router platform.Message
 	if len(adapters) > 0 {
 		executor = newGenericEvidenceRegistry(t, p, adapters...)
 	}
-	config := platform.Config{DataDir: filepath.Join(dir, "data"), MaxActive: 2, MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath, MessageRouter: router, InvestigationClassifier: classifier}
+	config := platform.Config{DataDir: filepath.Join(dir, "data"), MaxActive: 2, MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath, MessageRouter: router}
 	s, err := platform.New(config, db, executor)
 	if err != nil {
 		t.Fatal(err)

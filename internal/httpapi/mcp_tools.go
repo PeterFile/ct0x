@@ -170,7 +170,7 @@ var memberTools = [domain.MemberToolCount]toolDefinition{
 	makeTool[domain.ToolReadAttachmentInput](domain.ToolReadAttachment, "读取已投递给你的聊天消息或本任务来源消息中的附件。从附件链接 /attachments/{attachment_id}/content 取得标识。若有 next_offset，传为 offset 继续读取。按 encoding 解码每页 content。"),
 	makeTool[domain.ToolReadHistoryInput](domain.ToolReadHistory, "读取当前频道的历史消息"),
 	makeTool[domain.ToolExplanationInput](domain.ToolPublishRunExplanation, "发布本轮的运行说明"),
-	makeTool[domain.ToolCreateTaskInput](domain.ToolCreateTask, "根据本轮收到的用户原话提出任务。无需补写要求。聊天中有明确补充时，requirement_quote 必须逐字引用，引用本频道中更早的用户原话时附 requirement_message_id。仅在任务内拆分准备工作时用 requirement 说明子任务要求。已有只读调查预授权时，先发本轮报告，再用 source_message_id 指向报告并指定 workspace_need 为 read_only_investigation。开工由服务端校验授权"),
+	makeTool[domain.ToolCreateTaskInput](domain.ToolCreateTask, "根据本轮收到的用户原话提出任务。无需补写要求。聊天中有明确补充时，requirement_quote 必须逐字引用，引用本频道中更早的用户原话时附 requirement_message_id。仅在任务内拆分准备工作时用 requirement 说明子任务要求。不能用成员报告代替用户原话。开工由服务端校验授权"),
 	makeTool[domain.ToolConfirmWorkInputArgs](domain.ToolConfirmWorkInput, "确认已核对本轮任务输入的原话及约束"),
 	makeTool[domain.ToolReadTaskProgressInput](domain.ToolReadTaskProgress, "按 task_id 查询当前频道的任务进展。默认附上当前修订中最近一条可读的工作报告和来源，可用 report_id 指定报告。"),
 	makeTool[domain.ToolProposeDecisionInput](domain.ToolProposeTaskDecision, "仅在需要用户取舍时提问。question 写总问题，items 可合并多题，题目和选项各有稳定 id。yes_no 给两项，single 单选，multiple 多选。用 impact 说明影响，推荐项填写 recommended_reason。工作中传当前 task_id，成功后结束本轮，答复会送回。普通选择不授予权限。"),

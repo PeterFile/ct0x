@@ -51,22 +51,13 @@ type DispatchIntent struct {
 	SourceID  ID
 	MessageID ID
 	Scope
-	State         string
-	DeliveryID    ID
-	MemberID      ID
-	RouteKind     string
-	JoinNoticeID  ID
-	CompletedAt   *time.Time
-	CreatedAt     time.Time
-	Investigation *InvestigationDispatch
-}
-
-const InvestigationUnclassified = -1
-
-type InvestigationDispatch struct {
-	TurnID    ID
-	PolicyID  ID
-	Condition int
+	State        string
+	DeliveryID   ID
+	MemberID     ID
+	RouteKind    string
+	JoinNoticeID ID
+	CompletedAt  *time.Time
+	CreatedAt    time.Time
 }
 
 type TaskFactHead struct {
@@ -218,10 +209,7 @@ type Reader interface {
 	Delivery(Scope, ID) (Delivery, error)
 	DispatchQueueTail() (int64, error)
 	DispatchQueue(int, int64) ([]DispatchIntent, error)
-	EarlierInvestigations(DispatchIntent) (bool, bool, error)
-	InvestigationEvents(Scope, ID) ([]AuditEvent, error)
 	CompactionProcessEvents(Scope, ID) ([]AuditEvent, error)
-	InvestigationSourceBlocked(Scope, ID, Message) (bool, error)
 	WakeupQueue(n int, after Wakeup, providers ...WakeupProvider) ([]Wakeup, error)
 	Wakeup(ID) (Wakeup, error)
 	PendingAttemptWakeup(Attempt) (Wakeup, error)
@@ -340,8 +328,6 @@ type Transaction interface {
 	AcceptDelivery(ID, time.Time) error
 	SaveWakeup(Wakeup) error
 	SaveDispatch(DispatchIntent) error
-	BindInvestigationCondition(DispatchIntent, int) error
-	RouteInvestigation(DispatchIntent, ID, ID, time.Time) error
 	SaveSession(Session) error
 	MarkInterruptedCompactions(time.Time, string) error
 	InsertTurn(Turn) error

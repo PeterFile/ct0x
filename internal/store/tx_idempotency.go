@@ -142,10 +142,6 @@ func (r repository) MessageRouteEvents(scope domain.Scope, id domain.ID) ([]doma
 	return r.scopedAuditEvents(scope, "message_route", id, true)
 }
 
-func (r repository) InvestigationEvents(scope domain.Scope, id domain.ID) ([]domain.AuditEvent, error) {
-	return r.scopedAuditEvents(scope, "investigation_evaluation", id, false)
-}
-
 func (r repository) CompactionProcessEvents(scope domain.Scope, id domain.ID) ([]domain.AuditEvent, error) {
 	return r.scopedAuditEvents(scope, "compaction_process", id, false)
 }

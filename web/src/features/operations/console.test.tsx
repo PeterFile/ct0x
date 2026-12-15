@@ -260,23 +260,16 @@ it("在策略影子预览上直接按原事项版本作答", async () => {
   expect(request).toHaveBeenCalledWith(answer, expect.objectContaining({ method: "POST", body: { version: 2, option_index: 1 } }));
 });
 
-it("保存调查设置保留原有首选预设且不重新提交管理员身份", async () => {
+it("频道策略保留当前层级并移除按报告启动调查的配置", async () => {
   const request = api({
-    ["GET " + channel + "/policy"]: { ...policy, preferred_profile_id: "research", coordinator_member_id: "old" },
-    ["PUT " + channel + "/policy"]: { ...policy, revision: 8 },
+    ["GET " + channel + "/policy"]: { ...policy, investigation: { member_id: "old", keywords: ["故障"] } },
   });
   render(<OperationsPanel section="policy" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
-  const submit = await screen.findByRole("button", { name: "保存频道策略" });
-  expect(screen.queryByLabelText("首选预设")).toBeNull();
-  expect(screen.queryByLabelText("协调成员")).toBeNull();
-  fireEvent.click(submit);
-  expect(await screen.findByText("已保存策略版本 8。")).toBeVisible();
-  expect(request).toHaveBeenCalledWith(channel + "/policy", expect.objectContaining({
-    method: "PUT", body: expect.objectContaining({ preferred_profile_id: "research" }),
-  }));
-  expect(request).not.toHaveBeenCalledWith(channel + "/policy", expect.objectContaining({
-    method: "PUT", body: expect.objectContaining({ coordinator_member_id: "old" }),
-  }));
+  await screen.findByText("当前层级");
+  expect(screen.queryByLabelText("配置只读调查规则")).toBeNull();
+  expect(screen.queryByLabelText("调查成员")).toBeNull();
+  expect(screen.queryByRole("button", { name: "保存频道策略" })).toBeNull();
+  expect(request).not.toHaveBeenCalledWith(channel + "/policy", expect.objectContaining({ method: "PUT" }));
 });
 
 it("运行正常结束仍能核对失败和未决操作，日志只展示一次已发送的答复", async () => {

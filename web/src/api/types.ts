@@ -149,11 +149,6 @@ export interface PolicyInput {
   max_invite_hops: number;
   max_members: number;
   discussion_budget: number;
-  investigation?: {
-    keywords: string[];
-    member_id: ID;
-    read_grant_ids?: ID[];
-  };
 }
 
 export interface Policy extends PolicyInput, Scope {

@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { Icon } from "../../Icon";
-import type { Decision, GrantScope, Policy, PolicyInput, PolicyTier, Scope, WorkspaceGrant } from "../../api/types";
+import type { Decision, GrantScope, Policy, PolicyTier, Scope, WorkspaceGrant } from "../../api/types";
 import { useCatalog } from "../../api/queries";
 import { DecisionCard } from "../inbox/Inbox";
 import {
-  channelPath, Data, Facts, Form, id, memberOptions, PickList, query, RecordView, Select,
+  channelPath, Data, Facts, Form, id, PickList, query, RecordView,
   Submit, usePage, useRead, type PanelContext, type Write,
 } from "./shared";
 
@@ -55,79 +55,9 @@ export function PolicySettings({ context, write }: ViewProps) {
           ["策略版本", policy.data.revision],
         ]} />
       </div>
-      <PolicyForm key={path + ":" + policy.data.revision} policy={policy.data}
-        grants={grants.data} grantsError={grants.error} context={context} path={path} write={write} />
+      {grants.error && <p role="alert">{grants.error}</p>}
     </>}</Data>
   </>;
-}
-
-function PolicyForm({ policy, context, path, write, grants, grantsError }: ViewProps & {
-  policy: Policy; path: string;
-  grants?: WorkspaceGrant[]; grantsError?: string;
-}) {
-  const [investigation, setInvestigation] = useState<{ configured: boolean; memberId: string; grantIds?: string[]; keywords?: string }>(() => ({
-    configured: !!policy.investigation,
-    memberId: policy.investigation?.member_id ?? "",
-    grantIds: policy.investigation?.read_grant_ids,
-  }));
-  const investigationMembers = memberOptions(context.members.filter(member =>
-    member.project_id === context.scope?.project_id && member.channel_id === context.scope?.channel_id &&
-    !member.task_id));
-  const hasInvestigator = investigationMembers.some(([key]) => key === investigation.memberId);
-  const readableGrants = grants?.filter(grant => grant.member_id === investigation.memberId && grant.status === "active") ?? [];
-  const readableIds = new Set(readableGrants.map(grant => grant.id));
-  const staleGrants = investigation.grantIds?.some(key => !readableIds.has(key));
-
-  function save() {
-    const body: PolicyInput = {
-      tier: policy.tier,
-      enabled: policy.enabled,
-      allow_preparation: policy.allow_preparation,
-      allow_auto_text: policy.allow_auto_text,
-      allow_workspace_changes: policy.allow_workspace_changes,
-      allow_zero_member_preset: policy.allow_zero_member_preset,
-      allow_zero_member_create: policy.allow_zero_member_create,
-      preferred_profile_id: policy.preferred_profile_id,
-      default_provider_id: policy.default_provider_id,
-      default_model: policy.default_model,
-      allowed_worker_ids: policy.allowed_worker_ids,
-      max_admissions: policy.max_admissions,
-      max_invite_hops: policy.max_invite_hops,
-      max_members: policy.max_members,
-      discussion_budget: policy.discussion_budget,
-      investigation: investigation.configured ? {
-        keywords: investigation.keywords?.split("\n").map(keyword => keyword.trim()).filter(Boolean) ?? policy.investigation?.keywords ?? [],
-        member_id: investigation.memberId,
-        read_grant_ids: investigation.grantIds,
-      } : undefined,
-    };
-    return write.send<Policy>(path, "PUT", body, result => `已保存策略版本 ${result.revision}。`);
-  }
-  return <Form onSubmit={save}>
-    <label className="ops-check"><input type="checkbox" checked={investigation.configured} onChange={event => {
-      const configured = event.currentTarget.checked;
-      setInvestigation(previous => ({ ...previous, configured }));
-    }} />配置只读调查规则</label>
-    {investigation.configured && <>
-      <label>调查条件（每行一个）<textarea required value={investigation.keywords ?? policy.investigation?.keywords.join("\n") ?? ""}
-        onChange={event => {
-          const keywords = event.currentTarget.value;
-          setInvestigation(previous => ({ ...previous, keywords }));
-        }} /></label>
-      <Select label="调查成员" name="investigation_member" options={investigationMembers} selected={investigation.memberId}
-        placeholder="选择调查成员" required={!investigation.memberId}
-        onChange={memberId => setInvestigation(previous => ({ ...previous, memberId, grantIds: undefined }))} />
-      {investigation.memberId && !hasInvestigator && <p role="alert">已选的调查成员不可用，请重新选择。</p>}
-      {grants && staleGrants && <div className="ops-actions">
-        <p role="alert">调查所需的工作区访问已失效。</p>
-        <button type="button" onClick={() => setInvestigation(previous => ({
-          ...previous, grantIds: previous.grantIds?.filter(key => readableIds.has(key)),
-        }))}>移除失效授权</button>
-      </div>}
-    </>}
-    {grantsError && <p role="alert">{grantsError}</p>}
-    <Submit label="保存频道策略" busy={write.busy} />
-  </Form>;
 }
 
 const access: [GrantScope, string][] = [["read_only", "只读"], ["read_write", "读写"]];
