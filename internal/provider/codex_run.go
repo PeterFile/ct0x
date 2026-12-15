@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"os"
-	"os/exec"
 	"runtime"
 	"syscall"
 	"time"
@@ -22,13 +21,6 @@ type nativeScope struct {
 	cwd, model, effort, instructions, cacheKey, mcpURL string
 	networkMode                                        domain.NetworkMode
 	trust                                              domain.TrustLevel
-}
-
-type nativeCodexRun interface {
-	command() *exec.Cmd
-	start(context.Context, func(domain.ProviderEvent) error) error
-	requireWorker() error
-	close() (*domain.NativeWorkerReceipt, error)
 }
 
 type codexRun struct {

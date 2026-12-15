@@ -22,10 +22,6 @@ type linuxIsolatedPolicy struct {
 	Offline   bool     `json:"offline,omitempty"`
 }
 
-func isolatedCommand(path string, args, readOnly, writable, protected []string) *exec.Cmd {
-	return linuxIsolatedCommand(path, args, readOnly, writable, false)
-}
-
 func piIsolatedCommand(path string, args, readOnly, writable, protected []string, home, authTarget string) *exec.Cmd {
 	return linuxIsolatedCommand(path, args, readOnly, writable, false)
 }

@@ -1,7 +1,6 @@
 package provider
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"io"
 	"net/http"
@@ -24,65 +23,6 @@ func linuxLandlockABI(t *testing.T) int {
 	var unused unix.LandlockRulesetAttr
 	_ = unsafe.Sizeof(unused)
 	return int(abi)
-}
-
-func TestLinuxIsolatedCommandKernelBoundaries(t *testing.T) {
-	_ = linuxLandlockABI(t)
-	base := canonicalPath(t.TempDir())
-	home := filepath.Join(base, "home")
-	sshDir := filepath.Join(home, ".ssh")
-	siblings := filepath.Join(base, "siblings")
-	readDir := filepath.Join(base, "read-only")
-	writeDir := filepath.Join(base, "writable")
-	authDir := filepath.Join(base, "auth-host")
-	for _, d := range []string{sshDir, siblings, readDir, writeDir, authDir} {
-		if err := os.MkdirAll(d, 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	sshSecret := filepath.Join(sshDir, "id_rsa")
-	if err := os.WriteFile(sshSecret, []byte("PRIVATE-SSH-KEY"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	authFile := filepath.Join(authDir, "auth.json")
-	authBytes := []byte(`{"token":"synthetic-secret"}`)
-	if err := os.WriteFile(authFile, authBytes, 0600); err != nil {
-		t.Fatal(err)
-	}
-	authBefore := sha256.Sum256(authBytes)
-	siblingFile := filepath.Join(siblings, "secret.txt")
-	if err := os.WriteFile(siblingFile, []byte("sibling-secret"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	readOnlyFile := filepath.Join(readDir, "project.txt")
-	if err := os.WriteFile(readOnlyFile, []byte("project-data\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	writtenFile := filepath.Join(writeDir, "output.txt")
-
-	cmd := isolatedCommand("/bin/sh", []string{
-		"-c", `
-if cat "$1" 2>/dev/null; then exit 51; fi
-if cat "$2" 2>/dev/null; then exit 52; fi
-if (printf mutated > "$3") 2>/dev/null; then exit 53; fi
-if (printf mutated > "$4") 2>/dev/null; then exit 54; fi
-if (printf mutated > "$5/escape.txt") 2>/dev/null; then exit 55; fi
-IFS= read -r ro < "$6" || exit 56
-[ "$ro" = "project-data" ] || exit 57
-printf ok > "$7" || exit 58
-`, "fixture", sshSecret, siblingFile, authFile, readOnlyFile, siblings, readOnlyFile, writtenFile,
-	}, []string{readDir, authFile}, []string{writeDir}, []string{authDir, authFile, readDir})
-	cmd.Dir = writeDir
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + home, "TMPDIR=" + writeDir, "LC_ALL=C"}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("linux isolatedCommand boundary check failed: %v\n%s", err, out)
-	}
-	if got, err := os.ReadFile(writtenFile); err != nil || string(got) != "ok" {
-		t.Fatalf("writable file mismatch: %q, %v", got, err)
-	}
-	if got, err := os.ReadFile(authFile); err != nil || sha256.Sum256(got) != authBefore || !bytes.Equal(got, authBytes) {
-		t.Fatalf("host auth.json was altered: %v", err)
-	}
 }
 
 func TestLinuxPiProbeIsolatedCommandKernelBoundaries(t *testing.T) {

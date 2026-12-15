@@ -43,11 +43,6 @@ type nativeWorker struct {
 	gitView     *workspacefs.NativeWorktreeGitView
 }
 
-func startNativeWorker(ctx context.Context, request domain.RunRequest, executable string, args []string,
-	spec localsandbox.Spec, in, out, diagnostics *os.File, notify func(domain.ProviderEvent) error, inherited ...*os.File) (*nativeWorker, error) {
-	return startNativeWorkerWithRelay(ctx, request, executable, args, spec, nil, in, out, diagnostics, notify, inherited...)
-}
-
 func startNativeWorkerWithRelay(ctx context.Context, request domain.RunRequest, executable string, args []string,
 	spec localsandbox.Spec, relay *localsandbox.PrivateLoopback, in, out, diagnostics *os.File, notify func(domain.ProviderEvent) error, inherited ...*os.File) (worker *nativeWorker, err error) {
 	if request.NativeScope == nil || notify == nil {
