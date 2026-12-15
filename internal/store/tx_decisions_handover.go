@@ -252,30 +252,16 @@ const delegationStatus = `CASE WHEN EXISTS(SELECT 1 FROM task_work_reports
 const delegationSelect = `SELECT d.id,d.project_id,d.channel_id,d.task_id,d.task_revision,d.assignment_id,d.mandate_id,
 		d.authority_generation,d.owner_member_id,COALESCE(d.parent_delegation_id,''),d.delegator_member_id,d.depth,
 		notice.sender_id,d.author_turn_id,COALESCE(d.author_attempt_id,''),d.member_id,d.question,
-		delivery.message_id,d.delivery_id,d.max_delegations,` + delegationStatus + `,d.created_at,
-		COALESCE(dr.grant_id,''),COALESCE(dr.relative_path,''),COALESCE(dr.parent_root,''),COALESCE(dr.parent_key,''),COALESCE(dr.root_key,''),
-		COALESCE(dr.resolved_root,''),COALESCE(dr.node_id,''),COALESCE(dr.writable,0)
+		delivery.message_id,d.delivery_id,d.max_delegations,` + delegationStatus + `,d.created_at
 		FROM task_work_delegations d JOIN deliveries delivery ON delivery.id=d.delivery_id
 		JOIN messages notice ON notice.id=delivery.message_id
-		LEFT JOIN task_delegation_directory_reads dr ON dr.delegation_id=d.id
 		WHERE d.project_id=? AND d.channel_id=?`
 
 func scanDelegation(row scanner) (d domain.WorkDelegation, err error) {
-	var dir domain.DelegationDirectoryRead
-	var writable int
 	err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.TaskID, &d.TaskRevision, &d.AssignmentID, &d.MandateID,
 		&d.AuthorityGeneration, &d.OwnerMemberID, &d.ParentDelegationID, &d.DelegatorMemberID, &d.Depth,
 		&d.AuthorID, &d.AuthorTurnID, &d.AuthorAttemptID, &d.DelegateMemberID, &d.Question,
-		&d.NoticeMessageID, &d.DeliveryID, &d.MaxDelegations, &d.Status, when(&d.CreatedAt),
-		&dir.GrantID, &dir.Path, &dir.ParentRoot, &dir.ParentKey, &dir.RootKey, &dir.ResolvedRoot, &dir.NodeID, &writable)
-	if err == nil && dir.GrantID != "" {
-		dir.Writable = writable != 0
-		if dir.Writable {
-			d.DirectoryWrite = &dir
-		} else {
-			d.DirectoryRead = &dir
-		}
-	}
+		&d.NoticeMessageID, &d.DeliveryID, &d.MaxDelegations, &d.Status, when(&d.CreatedAt))
 	return
 }
 
@@ -356,7 +342,7 @@ func (r repository) InsertDelegation(d domain.WorkDelegation) error {
 	if depth <= 0 {
 		depth = 1
 	}
-	if err := r.change(`INSERT INTO task_work_delegations(id,project_id,channel_id,task_id,task_revision,assignment_id,mandate_id,
+	return r.change(`INSERT INTO task_work_delegations(id,project_id,channel_id,task_id,task_revision,assignment_id,mandate_id,
 		authority_generation,owner_member_id,parent_delegation_id,delegator_member_id,depth,author_turn_id,author_attempt_id,member_id,question,
 		max_delegations,ordinal,delivery_id,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
 		(SELECT COALESCE(MAX(ordinal),0)+1 FROM task_work_delegations WHERE project_id=? AND channel_id=? AND task_id=?),dl.id,?
@@ -366,27 +352,7 @@ func (r repository) InsertDelegation(d domain.WorkDelegation) error {
 		nullZero(d.ParentDelegationID), d.DirectDelegator(), depth, d.AuthorTurnID, nullZero(d.AuthorAttemptID),
 		d.DelegateMemberID, d.Question, d.MaxDelegations, d.ProjectID, d.ChannelID, d.TaskID,
 		stamp(d.CreatedAt), d.DeliveryID, d.ProjectID, d.ChannelID, d.DelegateMemberID,
-		nullZero(d.NoticeMessageID), d.NoticeMessageID); err != nil {
-		return err
-	}
-	dir := d.Directory()
-	if dir == nil {
-		return nil
-	}
-	writable := 0
-	if d.DirectoryWrite != nil || dir.Writable {
-		writable = 1
-	}
-	return r.change(`INSERT INTO task_delegation_directory_reads(delegation_id,grant_id,relative_path,parent_root,parent_key,root_key,resolved_root,node_id,writable)
-		SELECT d.id,g.id,?,?,?,?,
-			CASE WHEN ?<>'' THEN ? WHEN ?='.' THEN ? ELSE rtrim(?,'/')||'/'||? END,
-			COALESCE(NULLIF(?,''),g.node_id),?
-		FROM task_work_delegations d JOIN workspace_grants g ON g.id=?
-		AND d.project_id=g.project_id AND d.channel_id=g.channel_id AND d.owner_member_id=g.member_id
-		WHERE d.id=? AND g.status='active' AND (?=0 OR g.scope='read_write')`,
-		domain.PreconditionFailed, dir.Path, dir.ParentRoot, dir.ParentKey, dir.RootKey,
-		dir.ResolvedRoot, dir.ResolvedRoot, dir.Path, dir.ParentRoot, dir.ParentRoot, dir.Path,
-		string(dir.NodeID), writable, dir.GrantID, d.ID, writable)
+		nullZero(d.NoticeMessageID), d.NoticeMessageID)
 }
 
 func (r repository) InsertWorkReport(w domain.WorkReport) error {

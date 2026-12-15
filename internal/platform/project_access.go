@@ -2,10 +2,13 @@ package platform
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/workspacefs"
 )
 
 func projectAccessOptions(r domain.Reader, scope domain.Scope, p domain.Policy, target routedDirectory, workers []domain.Member, write bool) ([]domain.DecisionOption, error) {
@@ -119,7 +122,7 @@ func (s *Service) approveProjectAccess(tx domain.Transaction, events *[]domain.E
 	if err := s.validateNativeScopeRoots(domain.NativeExecutionScope{Roots: []domain.NativeExecutionRoot{{Path: root.LocalPath}}}, ""); err != nil {
 		return "", err
 	}
-	if err := checkDelegationCredentialOverlap(root.LocalPath, root.Identity); err != nil {
+	if err := checkProjectCredentialOverlap(root.LocalPath, root.Identity); err != nil {
 		return "", err
 	}
 	if choices[0].GrantID != "" {
@@ -188,4 +191,55 @@ func revokeWorkspaceAccess(tx domain.Transaction, events *[]domain.Event, scope 
 		signals = append(signals, turn)
 	}
 	return signals, nil
+}
+
+func checkProjectCredentialOverlap(local string, identity os.FileInfo) error {
+	protected, err := workspacefs.NativeHostCredentialPaths()
+	if err != nil {
+		return domain.PreconditionFailed
+	}
+	for _, credential := range protected {
+		overlap, err := credentialDirectoryOverlap(local, identity, credential)
+		if err != nil {
+			return domain.PreconditionFailed
+		}
+		if overlap {
+			return domain.Forbidden
+		}
+	}
+	return nil
+}
+
+func credentialDirectoryOverlap(dir string, identity os.FileInfo, protected string) (bool, error) {
+	if containsPath(dir, protected) || containsPath(protected, dir) {
+		return true, nil
+	}
+	if overlap, err := hasPhysicalAncestor(protected, identity); overlap || err != nil {
+		return overlap, err
+	}
+	credential, err := os.Stat(protected)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil || !credential.IsDir() {
+		return false, err
+	}
+	return hasPhysicalAncestor(dir, credential)
+}
+
+func hasPhysicalAncestor(path string, identity os.FileInfo) (bool, error) {
+	for {
+		current, err := os.Stat(path)
+		if err == nil && os.SameFile(current, identity) {
+			return true, nil
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return false, nil
+		}
+		path = parent
+	}
 }

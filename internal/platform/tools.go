@@ -213,9 +213,7 @@ func currentMemberAccess(r domain.Reader, a access, tool domain.ToolName, write 
 		}
 		if a.task.Assignment.MemberID != a.member.ID {
 			switch tool {
-			case domain.ToolReadHistory, domain.ToolHandbackWork, domain.ToolListWorkspaceDirectory,
-				domain.ToolDelegateWork, domain.ToolReadWorkspaceFile, domain.ToolWriteWorkspaceFile,
-				domain.ToolEditWorkspaceFile, domain.ToolDeleteWorkspaceFile, domain.ToolRenameWorkspaceFile:
+			case domain.ToolReadHistory, domain.ToolHandbackWork, domain.ToolDelegateWork:
 			default:
 				return a, domain.Forbidden
 			}
@@ -223,22 +221,7 @@ func currentMemberAccess(r domain.Reader, a access, tool domain.ToolName, write 
 			if err != nil {
 				return a, err
 			}
-			switch tool {
-			case domain.ToolWriteWorkspaceFile, domain.ToolEditWorkspaceFile, domain.ToolDeleteWorkspaceFile, domain.ToolRenameWorkspaceFile:
-				if d.DirectoryWrite == nil {
-					return a, domain.Forbidden
-				}
-			}
 			a.delegation = &d
-			if a.wakeup.AttemptID != "" {
-				a.attempt, err = r.TurnAttempt(t.ID)
-				if err != nil {
-					return a, err
-				}
-				if a.attempt.ID != a.wakeup.AttemptID || a.attempt.TaskRevision != a.task.Revision || a.attempt.AssignmentID != a.task.Assignment.ID {
-					return a, domain.PreconditionFailed
-				}
-			}
 		} else {
 			a.attempt, err = r.TurnAttempt(t.ID)
 			if err != nil {

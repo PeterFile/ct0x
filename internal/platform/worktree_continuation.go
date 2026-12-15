@@ -126,7 +126,7 @@ func verifyContinuationRoots(r domain.Reader, state worktreeReviewState, source 
 	bound := func(path, key string) bool {
 		return slices.ContainsFunc(roots, func(root domain.TurnExecutionRoot) bool {
 			return root.Scope == t.Scope && root.AttemptID == a.ID && root.MemberID == t.MemberID && root.NodeID == source.NodeID &&
-				root.SourceGrantID == source.ID && root.DelegationID == "" && root.ResolvedRoot == path && root.ResourceKey == key
+				root.SourceGrantID == source.ID && root.ResolvedRoot == path && root.ResourceKey == key
 		})
 	}
 	if !bound(source.ResolvedRoot, source.ResourceKey) {

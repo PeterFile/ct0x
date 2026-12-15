@@ -2,7 +2,7 @@ package domain
 
 import "time"
 
-const SchemaRevision = "r24-changes"
+const SchemaRevision = "r24-delegate"
 
 type ExecutionNodeID string
 
@@ -440,7 +440,6 @@ type TurnExecutionRoot struct {
 	AttemptID     ID        `json:"attempt_id"`
 	MemberID      ID        `json:"member_id"`
 	SourceGrantID ID        `json:"source_grant_id,omitempty"`
-	DelegationID  ID        `json:"delegation_id,omitempty"`
 	ResolvedRoot  string    `json:"resolved_root"`
 	CreatedAt     time.Time `json:"created_at"`
 }

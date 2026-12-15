@@ -1152,16 +1152,9 @@ export const memberMCP = {
 
 type ToolWrite = { idempotency_key: string };
 
-export interface DelegationDirectoryInput {
-  grant_id: ID;
-  path: string;
-}
-
 export interface DelegationInput {
   delegate_member_id: ID;
   question: string;
-  directory_read?: DelegationDirectoryInput;
-  directory_write?: DelegationDirectoryInput;
 }
 
 export interface WorkDelegation extends Scope, DelegationInput {

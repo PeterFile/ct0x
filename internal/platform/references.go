@@ -41,7 +41,7 @@ func fileCopy(r domain.Reader, scope domain.Scope, id domain.ID) (referenceCopy,
 		}
 		index := slices.IndexFunc(roots, func(root domain.TurnExecutionRoot) bool {
 			return root.Scope == scope && root.NodeID == project.NodeID && root.AttemptID == a.ID && root.SourceGrantID != "" && root.MemberID == task.AssigneeMemberID &&
-				root.ResolvedRoot == a.Worktree.Path && root.DelegationID == ""
+				root.ResolvedRoot == a.Worktree.Path
 		})
 		if index < 0 {
 			return referenceCopy{}, staleReference
