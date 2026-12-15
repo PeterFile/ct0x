@@ -20,7 +20,7 @@ const Activity = createContext<{
 }>({ actions: new Map(), fallback: idle, decisions: [], runs: new Map(), fresh: false });
 
 export function decisionMember(decision: Decision) {
-  return decision.owner_member_id || decision.question.requested_task?.assignee_member_id || decision.author_member_id;
+  return decision.owner_member_id || decision.author_member_id;
 }
 
 export function runAction(run: LiveRunActivity): MemberAction {
@@ -65,7 +65,7 @@ export function MemberActivity({ runs, fresh, offline, decisions, children }: {
     }
     for (const decision of decisions) {
       const blocked = decision.kind === "unblock" || decision.kind === "handover";
-      const label = blocked ? "任务受阻" : decision.kind === "authorization" ? "等待你授权" : "等你回答";
+      const label = blocked ? "任务受阻" : "等你回答";
       offer(decisionMember(decision), { mood: blocked ? "blocked" : "question", label, detail: label + " · " + decision.question.text });
     }
   }

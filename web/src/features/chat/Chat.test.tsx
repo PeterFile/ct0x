@@ -636,7 +636,7 @@ it("同轮的一个问题仍待答时保留步骤，过期、其他成员和历�
   const progress = (await screen.findByText("已完成 1 个步骤")).closest("details")!;
   for (const invalid of [
     { status: "answered" as const }, { author_turn_id: "another" }, { channel_id: "another" }, { project_id: "another" },
-    { owner_member_id: "another" }, { author_member_id: "another" }, { task_id: "another" }, { kind: "authorization" as const },
+    { owner_member_id: "another" }, { author_member_id: "another" }, { task_id: "another" }, { kind: "handover" as const },
     { expires_at: "2001-02-03T00:00:00Z" },
   ]) {
     view.rerender(show({ ...question, ...invalid }));

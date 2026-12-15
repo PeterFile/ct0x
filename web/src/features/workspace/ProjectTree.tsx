@@ -133,7 +133,7 @@ export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembe
       } else {
         const root_path = form === "folder" ? rootPath : undefined;
         if (form === "folder" && !root_path) return setFailure("请选择本机目录。");
-        const body: ProjectInput = { name, description, root_path, default_policy_tier: "chat_only", create_default_channel: true };
+        const body: ProjectInput = { name, description, root_path, create_default_channel: true };
         const project = await request<Project>(`${api}/projects`, { method: "POST", body });
         onMutation("project");
         if (project.default_channel_id) onChannel(project.id, project.default_channel_id);
@@ -304,8 +304,7 @@ export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembe
         <label>名称<input name="name" required autoFocus /></label>
         {form === "folder" && <DirectoryField label="本机目录路径" path={rootPath} onSelect={setRootPath} />}
         <label>简介<input name="description" /></label>
-        {form === "project" && <small>默认仅聊天。</small>}
-        {form === "folder" && <small>选择文件夹只指定项目位置。平台按协作授权安排任务和工作目录。各 CLI 的原生工具遵循本机配置。独立工作副本不提供操作系统级隔离。</small>}
+        {form === "folder" && <small>主频道的小改动会直接写入此文件夹。文件和命令权限由所选 CLI 管理。</small>}
         <div className="button-row"><button disabled={busy || (form === "folder" && !rootPath)}>创建</button><button type="button" onClick={() => show(null)}>关闭</button></div>
         {failure && <p role="alert">{failure}</p>}
       </form>}

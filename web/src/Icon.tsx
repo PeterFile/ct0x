@@ -26,8 +26,6 @@ const paths = {
   journal: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9-5v6l3 2",
   skills: "M4 3v18M9 3v18m5-17 3-1 5 16-3 1z",
   write: "M4 5v15h16V8l-5-5H6a2 2 0 0 0-2 2zm10-2v6h6m-12 3h8m-8 4h6",
-  policy: "M12 2 3 6q0 12 9 16 9-4 9-16zM8 12l3 3 5-6",
-  grants: "M14 14a6 6 0 1 0-4-4l-8 8v4h4v-3h3v-2l3-3ZM16 7h.1",
   sessions: "M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-2-2V6q0-2 3-2ZM7 9h9m-9 4h6",
   terminal: "m4 5 7 7-7 7m9 0h7",
   changes: "M14 2H5v20h14V7zM14 2v6h5m-10 3h5m-2.5-2.5v5M9 17h5",

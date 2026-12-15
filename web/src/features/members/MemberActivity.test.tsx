@@ -34,7 +34,7 @@ it("只在观察到的运行完成后短暂提示，重放旧回执不再次显�
   expect(screen.getByRole("img")).toHaveAccessibleName("周一 · 空闲");
 });
 
-it("任务受阻和授权先于并行工作，按实际负责人显示，不挪用其他成员的待答状态", () => {
+it("任务受阻和待答先于并行工作，按实际负责人显示，不挪用其他成员的待答状态", () => {
   const running = receive(new Map(), { sequence: 1, replace: true, state: "starting" });
   const decision: Decision = {
     ...actor, id: "d", author_member_id: "helper", owner_member_id: "m", task_id: "task", source_message_id: "msg",
@@ -43,8 +43,8 @@ it("任务受阻和授权先于并行工作，按实际负责人显示，不挪�
   };
   const { rerender } = render(display(running, [decision]));
   expect(screen.getByRole("img")).toHaveAccessibleName("周一 · 任务受阻 · 缺少资料，如何继续？");
-  rerender(display(running, [decision, { ...decision, id: "other", kind: "authorization", question: { text: "允许读取此目录？" } }]));
-  expect(screen.getByRole("img")).toHaveAccessibleName("周一 · 等待你授权 · 允许读取此目录？");
+  rerender(display(running, [decision, { ...decision, id: "other", kind: "decision", question: { text: "选择哪种格式？" } }]));
+  expect(screen.getByRole("img")).toHaveAccessibleName("周一 · 等你回答 · 选择哪种格式？");
   rerender(display(running, [{ ...decision, owner_member_id: "helper" }]));
   expect(screen.getByRole("img")).toHaveAccessibleName("周一 · 等待启动");
   const unknown = receive(running, { sequence: 2, closed: true, state: "unknown" });

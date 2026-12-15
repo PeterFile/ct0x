@@ -8,7 +8,7 @@ import { plainMessageExcerpt } from "./MessageContent";
 import "./history-search.css";
 
 const sourceLabels: Record<Message["source_kind"], string> = {
-  local_user_chat: "你", local_user_policy: "用户策略", member: "成员", platform: "平台", unknown: "来源未知",
+  local_user_chat: "你", local_user_policy: "你", member: "成员", platform: "平台", unknown: "来源未知",
 };
 const timestamp = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "short" });
 

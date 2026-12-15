@@ -3,14 +3,14 @@ import { channelPath, projectPath, query } from "../../api/client";
 import { readPages } from "../../api/queries";
 import type { Message, RunChanges, Scope } from "../../api/types";
 
-export type ChangeScope = Scope & { grantRevision: number };
+export type ChangeScope = Scope & { scopeRevision: number };
 type ChangeIndex = Map<string, RunChanges[]>;
 
 export function useReplyChanges(scope: ChangeScope | undefined, items: Message[], revision: number, live: boolean) {
   const path = scope?.channel_id ? channelPath(scope) : "";
   const project = scope?.project_id;
   const channel = scope?.channel_id;
-  const access = scope?.grantRevision;
+  const access = scope?.scopeRevision;
   const members = useMemo(() => new Map(items.filter(message => message.source_kind === "member" && channelPath(message) === path)
     .map(message => [message.id, message.sender_id])), [items, path]);
   const ids = [...members.keys()].join(",");

@@ -4,7 +4,6 @@ import OperationsPanel from ".";
 import type { ApiRequest } from "./shared";
 
 const root = "/api/v1";
-const channel = root + "/projects/project/channels/channel";
 const scope = { project_id: "project", channel_id: "channel" };
 const runPath = root + "/me/agent-runs";
 const at = (seconds: number) => `2026-12-02T00:00:${String(seconds).padStart(2, "0")}Z`;
@@ -158,42 +157,6 @@ it("未启动取消恢复不显示执行对账，仅正式对账展示审计证�
   const evidence = within(entry.closest("li")!);
   expect(evidence.getByText("audit-rec-1")).toBeVisible();
   expect(evidence.getByText("boot-evidence")).toBeVisible();
-});
-
-const policy = { ...scope, id: "policy", tier: "chat_only", revision: 7, max_admissions: 4, max_members: 10, max_invite_hops: 2, discussion_budget: 1 };
-const decision = {
-  ...scope, id: "need-write", kind: "authorization", status: "open", version: 2, source_message_id: "message",
-  question: { text: "允许保存计划吗？", action: "authorize_work", policy_revision: 7, options: [{ label: "授权本次", effect: "authorize" }, { label: "永久放行", effect: "authorize_permanent" }], requested_task: { title: "保存计划", requirement: "计划写入授权目录", workspace_write: true } },
-};
-
-it("在策略影子预览上直接按原事项版本作答", async () => {
-  const pending = root + "/me/pending-decisions?project_id=project&channel_id=channel";
-  const answer = root + "/me/decisions/need-write/answer";
-  const request = api({
-    ["GET " + channel + "/policy"]: policy, ["GET " + pending]: page(decision),
-    ["POST " + answer]: { ...decision, status: "answered", answer_text: "永久放行" },
-  });
-  render(<OperationsPanel section="policy" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
-  const preview = within(screen.getByRole("region", { name: "越级授权预览" }));
-  await preview.findByText("计划写入授权目录");
-  const choice = preview.queryByRole("radio", { name: "永久放行" });
-  expect(choice).not.toBeNull();
-  fireEvent.click(choice!);
-  fireEvent.click(preview.getByRole("button", { name: "提交答复" }));
-  expect(await preview.findByText("答复已保存 · 永久放行")).toBeVisible();
-  expect(request).toHaveBeenCalledWith(answer, expect.objectContaining({ method: "POST", body: { version: 2, option_index: 1 } }));
-});
-
-it("频道策略保留当前层级并移除按报告启动调查的配置", async () => {
-  const request = api({
-    ["GET " + channel + "/policy"]: { ...policy, investigation: { member_id: "old", keywords: ["故障"] } },
-  });
-  render(<OperationsPanel section="policy" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
-  await screen.findByText("当前层级");
-  expect(screen.queryByLabelText("配置只读调查规则")).toBeNull();
-  expect(screen.queryByLabelText("调查成员")).toBeNull();
-  expect(screen.queryByRole("button", { name: "保存频道策略" })).toBeNull();
-  expect(request).not.toHaveBeenCalledWith(channel + "/policy", expect.objectContaining({ method: "PUT" }));
 });
 
 it("运行正常结束仍能核对失败和未决操作，日志只展示一次已发送的答复", async () => {

@@ -261,29 +261,3 @@ article.decision-card, .message-body .decision-card, .ops .decision-card {
   .decision-author .avatar-art { position: absolute; top: 16px; left: 16px; }
   .decision-body > :is(p, h3) { font-size: var(--text-body); }
 }
-
-.permission-request {
-  display: grid;
-  gap: 8px;
-  max-width: 34rem;
-  margin-top: 6px;
-  padding: 12px;
-  border-left: 3px solid var(--color-brand);
-  border-radius: 6px;
-  background: var(--color-raised);
-  font-size: var(--text-small);
-  overflow-wrap: anywhere;
-}
-.permission-request > strong { color: var(--color-heading); }
-.permission-request dl {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 4px 12px;
-  margin: 0;
-}
-.permission-request dt { color: var(--color-muted); }
-.permission-request .button-row { justify-content: start; flex-wrap: wrap; }
-.permission-request button { min-height: 38px; height: auto; white-space: normal; }
-@media (pointer: coarse) {
-  .permission-request button { min-height: 44px; }
-}

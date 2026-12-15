@@ -2,7 +2,6 @@ import { channelPath, streamKey } from "../../api/client";
 import type { Decision, InboxChannel, Scope } from "../../api/types";
 
 export function inlineDecisionKind({ kind, question }: Decision) {
-  if (kind === "authorization" && question.action === "authorize_work") return "authorization";
   if (kind === "decision" && (question.action === "native_reply" || (!question.action && question.items?.length))) return "question";
 }
 

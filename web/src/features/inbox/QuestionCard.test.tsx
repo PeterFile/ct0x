@@ -142,22 +142,6 @@ it("读取损坏的本地草稿时只保留当前问题有效的选项和文字"
   expect(screen.getByRole("textbox", { name: "回复全部问题" })).toHaveValue("保留中文");
 });
 
-it("权限申请不会进入多题直答，断线重试也不能只凭文字授权", async () => {
-  const permission: Decision = { ...item, kind: "authorization", question: {
-    ...item.question, action: "authorize_work", options: [{ label: "允许本次", effect: "authorize" }],
-  } };
-  const send = vi.fn().mockResolvedValue({ ...permission, status: "answered" });
-  localStorage.setItem("aw:v1:writes", JSON.stringify([{
-    method: "POST", path: "/api/v1/me/decisions/d/answer", key: "pending", body: { version: 3, text: "同意" },
-  }]));
-  render(<DecisionCard inline decision={permission} onAnswer={vi.fn()} request={send} />);
-  expect(screen.getByRole("group", { name: "权限申请" })).toBeVisible();
-  expect(screen.queryByRole("button", { name: "直接回复" })).toBeNull();
-  click("重试原答复");
-  expect(send).not.toHaveBeenCalled();
-  expect(await screen.findByRole("alert")).toHaveTextContent("授权需要明确选择");
-});
-
 it("待确认的答复没有进度回执，已发给运行器也不代表接收或恢复", async () => {
   const unconfirmed = { ...item, answer_progress: "resumed" as const };
   const send = vi.fn().mockResolvedValue(unconfirmed);

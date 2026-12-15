@@ -32,7 +32,7 @@ type Mention = { start: number; end: number; filter: string };
 type Picker = { mention?: Mention; selected?: string };
 
 const sourceLabels: Record<Message["source_kind"], string> = {
-  local_user_chat: "你", local_user_policy: "用户策略", member: "成员", platform: "平台", unknown: "来源未知",
+  local_user_chat: "你", local_user_policy: "你", member: "成员", platform: "平台", unknown: "来源未知",
 };
 
 const dayFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "long" });
@@ -382,9 +382,8 @@ export function Chat({
             const answered = answersByMessage?.get(message.id);
             const decision = answered ?? decisionsByMessage?.get(message.id);
             const cardKind = answered ? "question" : decision && inlineDecisionKind(decision);
-            const card = !readOnly && decision && cardKind && onAnswer && <DecisionCard inline key={`${decision.id}:${decision.version}`}
+            const questionCard = !readOnly && decision && cardKind && onAnswer && <DecisionCard inline key={`${decision.id}:${decision.version}`}
               decision={decision} members={members} onAnswer={onAnswer} />;
-            const questionCard = cardKind === "question" && card;
             const timestamp = <time dateTime={message.created_at} title={stamp}>{time}</time>;
             return <Fragment key={message.id}>
               {separators}
@@ -414,9 +413,8 @@ export function Chat({
                   {(message.route?.status !== "clarification" || !decisionsByMessage || decision) &&
                     <MessageRouting recovery={recovery.get(message.id)} message={message} members={activeMembers} memberNames={names} path={messagesPath} readOnly={readOnly}
                       onRerouted={result => { add([result.message]); onSent(result); }} />}
-                  {cardKind === "authorization" && card}
                   {!readOnly && decision && !questionCard && <button type="button" className="message-decision" onClick={() => onDecision(decision)}>
-                    <Icon name="decisions" size={16} />{cardKind === "authorization" ? "查看授权预览" : "查看待决事项"}
+                    <Icon name="decisions" size={16} />查看待决事项
                   </button>}
                 </div>
                 <MessageActions content={message.content} extra={!readOnly && <CollectExperience message={message} items={feed.items} />}

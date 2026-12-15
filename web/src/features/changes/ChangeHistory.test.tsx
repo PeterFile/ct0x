@@ -61,7 +61,7 @@ it("任务面板展开才读取，重试仍限定同频道同任务，折叠即�
   await waitFor(() => expect(screen.queryByText("search.ts")).toBeNull());
 });
 
-it("权限变化时先移除已打开的差异和来源，再等待新范围返回", async () => {
+it("项目归档时先移除已打开的差异和来源，再等待新范围返回", async () => {
   let complete: (value: unknown) => void;
   const request = vi.fn().mockResolvedValueOnce({ items: [run] })
     .mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
