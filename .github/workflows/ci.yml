@@ -26,6 +26,7 @@ jobs:
         run: |
           python3 .github/scripts/check_tracked_files.py
           python3 -m unittest discover -s .github/scripts -p test_tracked_files.py
+          python3 -m unittest discover -s .github/scripts -p 'test_go_*.py'
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
