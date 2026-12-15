@@ -307,7 +307,7 @@ type codexTurn struct {
 }
 type codexItem struct {
 	ID, Type, Text, Status string
-	Command                string
+	Command, CWD           string
 	Tool, Server           string
 	Success                *bool
 	Error                  json.RawMessage
@@ -316,16 +316,19 @@ type codexItem struct {
 	ExitCode               *int
 }
 type codexTurnEvents struct {
-	thread, turn  string
-	terminal      *codexTurn
-	compacted     bool
-	items         map[string]string
-	text          []string
-	meter         codexMeter
-	activity      activitySink
-	agentItem     string
-	window        codexContextWindow
-	modelRerouted bool
+	thread, turn      string
+	permissionBlocked bool
+	commands          map[string]commandOperation
+	approvalIDs       map[string][sha256.Size]byte
+	terminal          *codexTurn
+	compacted         bool
+	items             map[string]string
+	text              []string
+	meter             codexMeter
+	activity          activitySink
+	agentItem         string
+	window            codexContextWindow
+	modelRerouted     bool
 }
 
 type codexEvent struct {
@@ -369,7 +372,7 @@ func (t *codexTurnEvents) consume(frame codexFrame) error {
 	switch frame.Method {
 	case "turn/started", "item/completed", "turn/completed", "thread/tokenUsage/updated", "rawResponse/completed", "model/rerouted":
 	default:
-		if !transient || t.activity.event == nil {
+		if !transient || t.activity.event == nil && frame.Method != "item/started" {
 			return nil
 		}
 	}
@@ -406,6 +409,22 @@ func (t *codexTurnEvents) consume(frame codexFrame) error {
 			t.meter.resume(e.TokenUsage.Total)
 		}
 		return nil
+	}
+	if e.Item.Type == "commandExecution" && nativeID.MatchString(e.Item.ID) {
+		if frame.Method == "item/started" && e.Item.Status == "inProgress" {
+			if t.commands == nil {
+				t.commands = make(map[string]commandOperation)
+			}
+			if len(t.commands) < 256 {
+				if _, exists := t.commands[e.Item.ID]; exists {
+					t.commands[e.Item.ID] = commandOperation{}
+				} else {
+					t.commands[e.Item.ID] = commandOperation{command: e.Item.Command, cwd: e.Item.CWD}
+				}
+			}
+		} else if frame.Method == "item/completed" {
+			delete(t.commands, e.Item.ID)
+		}
 	}
 	if transient {
 		if t.terminal == nil {
@@ -608,6 +627,11 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 		if err := c.requireWorker(); err != nil {
 			return err
 		}
+	}
+	if t.permissionBlocked {
+		r.State = domain.RunFailed
+		r.Reason = approvalBlocked
+		return nil
 	}
 	c.previousTurn = t.terminal.ID
 	if t.modelRerouted {

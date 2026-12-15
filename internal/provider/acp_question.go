@@ -13,6 +13,7 @@ import (
 type acpQuestions struct {
 	open         domain.OpenQuestion
 	tools        map[string]bool
+	commands     map[string]commandOperation
 	seen         map[string][sha256.Size]byte
 	request      *acpQuestion
 	claim, token string
@@ -22,6 +23,7 @@ type acpQuestion struct {
 	id              json.RawMessage
 	requestID, tool string
 	form            acpForm
+	permission      *acpPermission
 	prompt          domain.NativePrompt
 	stage           domain.NativeReplyState
 }
@@ -33,7 +35,7 @@ func (q *acpQuestions) close() {
 	}
 }
 
-func acpRequestID(id json.RawMessage) string {
+func rpcRequestID(id json.RawMessage) string {
 	if len(id) == 0 || len(id) > 512 || bytes.Equal(id, []byte("null")) {
 		return ""
 	}
@@ -87,26 +89,34 @@ func (a *acpConnection) formResult(id json.RawMessage, action string, content ma
 	return a.w.send(map[string]any{"jsonrpc": acpJSONRPC, "id": id, "result": result})
 }
 
-func (a *acpConnection) openForm(frame acpFrame) error {
-	q := &a.questions
-	id := acpRequestID(frame.ID)
+func (q *acpQuestions) remember(frame acpFrame) (string, bool, error) {
+	id := rpcRequestID(frame.ID)
 	if id == "" {
-		return protocolError
+		return "", false, protocolError
 	}
-	digest := sha256.Sum256(frame.Params)
+	digest := sha256.Sum256(append([]byte(frame.Method), frame.Params...))
 	if previous, ok := q.seen[id]; ok {
 		if previous != digest {
-			return protocolError
+			return "", false, protocolError
 		}
-		return nil
+		return id, true, nil
 	}
 	if q.seen == nil {
 		q.seen = make(map[string][sha256.Size]byte)
 	}
 	if len(q.seen) >= 256 {
-		return protocolError
+		return "", false, protocolError
 	}
 	q.seen[id] = digest
+	return id, false, nil
+}
+
+func (a *acpConnection) openForm(frame acpFrame) error {
+	q := &a.questions
+	id, duplicate, err := q.remember(frame)
+	if err != nil || duplicate {
+		return err
+	}
 	var session, mode, message, tool string
 	var toolID json.RawMessage
 	var schema json.RawMessage
@@ -178,14 +188,33 @@ func (a *acpConnection) answerForm() error {
 	if cancelRequested(a.cancel) {
 		return errAdapterCancelRequested
 	}
-	answer, err := req.prompt.Claim(a.w.ctx)
-	if err != nil {
-		a.questions.close()
-		return a.formResult(req.id, "cancel", nil)
+	if p := req.permission; p != nil {
+		if p.chosen == "" {
+			answer, err := req.prompt.Claim(a.w.ctx)
+			p.chosen = p.reject
+			if err == nil && allowOnce(answer) {
+				p.chosen = p.allow
+			} else if err != nil || answer.Permission != domain.DenyOnce {
+				a.blocked = true
+			}
+		}
+		if cancelRequested(a.cancel) || a.w.ctx.Err() != nil {
+			return errAdapterCancelRequested
+		}
+		if len(a.w.incoming) != 0 {
+			return nil
+		}
+		req.stage = domain.NativeSending
+		return a.permissionResult(req.id, p.chosen)
 	}
+	answer, err := req.prompt.Claim(a.w.ctx)
 	if cancelRequested(a.cancel) || a.w.ctx.Err() != nil {
 		a.questions.close()
 		return errAdapterCancelRequested
+	}
+	if err != nil {
+		a.questions.close()
+		return a.formResult(req.id, "cancel", nil)
 	}
 	content, err := req.form.answer(answer)
 	if err != nil {
@@ -209,17 +238,20 @@ func (a *acpConnection) cancelForm(frame acpFrame) error {
 		return nil
 	}
 	var id json.RawMessage
-	if (acpFields{"requestId": &id}).UnmarshalJSON(frame.Params) != nil || acpRequestID(id) != req.requestID {
+	if (acpFields{"requestId": &id}).UnmarshalJSON(frame.Params) != nil || rpcRequestID(id) != req.requestID {
 		return nil
 	}
 	a.questions.close()
 	if req.stage == "" {
+		if req.permission != nil {
+			return a.permissionResult(req.id, "")
+		}
 		return a.formResult(req.id, "cancel", nil)
 	}
 	return nil
 }
 
-func (a *acpConnection) observeFormTool(kind string, rawID, rawName, rawKind, rawStatus json.RawMessage) error {
+func (a *acpConnection) observeFormTool(kind string, rawID, rawName, rawKind, rawStatus, rawInput json.RawMessage) error {
 	q := &a.questions
 	if q.open == nil {
 		return nil
@@ -231,9 +263,23 @@ func (a *acpConnection) observeFormTool(kind string, rawID, rawName, rawKind, ra
 	if rawStatus != nil && json.Unmarshal(rawStatus, &status) != nil {
 		return nil
 	}
+	if kind == "tool_call_update" && status == "in_progress" && rawInput != nil {
+		if _, ok := q.commands[id]; ok {
+			q.commands[id] = shellInput(rawInput, true)
+		}
+	}
 	if kind == "tool_call" && (status == "" || status == "pending" || status == "in_progress") {
 		var toolKind string
-		if json.Unmarshal(rawName, &name) != nil || name != "question" || rawKind != nil && (json.Unmarshal(rawKind, &toolKind) != nil || toolKind != "other") {
+		_ = json.Unmarshal(rawName, &name)
+		_ = json.Unmarshal(rawKind, &toolKind)
+		delete(q.commands, id)
+		if name == "shell" && toolKind == "execute" && len(q.commands) < 256 {
+			if q.commands == nil {
+				q.commands = make(map[string]commandOperation)
+			}
+			q.commands[id] = shellInput(rawInput, true)
+		}
+		if name != "question" || rawKind != nil && toolKind != "other" {
 			delete(q.tools, id)
 			if q.request != nil && q.request.tool == id {
 				q.close()
@@ -252,11 +298,12 @@ func (a *acpConnection) observeFormTool(kind string, rawID, rawName, rawKind, ra
 		return nil
 	}
 	delete(q.tools, id)
+	delete(q.commands, id)
 	req := q.request
 	if req == nil || req.tool != id {
 		return nil
 	}
-	if status == "failed" || req.stage == "" {
+	if status == "failed" && req.permission == nil || req.stage == "" {
 		q.close()
 		return nil
 	}

@@ -44,6 +44,8 @@ func New(piPath, codexPath, runtimeDir string) *Provider {
 		managedRuns: make(map[domain.ProcessIdentity]*adapterExecution)}
 }
 
+const approvalBlocked = "运行器请求原生操作确认，当前通道无法安全转达。请在原 CLI 中确认后继续。"
+
 var nativeID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
 func (p *Provider) Run(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
