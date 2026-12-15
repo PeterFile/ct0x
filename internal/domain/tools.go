@@ -86,7 +86,7 @@ type ProjectExperience struct {
 const MemberMCPName = "aw_member"
 const MemberMCPPath = "/api/v1/member-tools/mcp"
 const MemberMCPVersion = "2025-06-18"
-const MemberToolCount = 25
+const MemberToolCount = 23
 
 type ToolName string
 
@@ -113,8 +113,6 @@ const (
 	ToolListWorkspaceDirectory ToolName = "list_workspace_directory"
 	ToolSearchSkills           ToolName = "search_skills"
 	ToolLoadSkill              ToolName = "load_skill"
-	ToolSearchExperiences      ToolName = "search_project_experiences"
-	ToolRecordExperience       ToolName = "record_project_experience"
 	ToolCreateSkillDraft       ToolName = "create_skill_draft"
 )
 
@@ -125,7 +123,7 @@ func (t ToolName) Valid() bool {
 		ToolCreateTask, ToolCoordinateTask, ToolConfirmWorkInput, ToolReadTaskProgress, ToolProposeTaskDecision,
 		ToolDelegateWork, ToolHandbackWork, ToolReadWorkspaceFile, ToolWriteWorkspaceFile,
 		ToolEditWorkspaceFile, ToolDeleteWorkspaceFile, ToolRenameWorkspaceFile, ToolListWorkspaceDirectory,
-		ToolSearchSkills, ToolLoadSkill, ToolSearchExperiences, ToolRecordExperience,
+		ToolSearchSkills, ToolLoadSkill,
 		ToolCreateSkillDraft:
 		return true
 	}
@@ -437,29 +435,6 @@ type ToolLoadSkillResult struct {
 	Skill    SkillSnapshot `json:"skill"`
 	Resource string        `json:"resource,omitempty"`
 	Content  string        `json:"content"`
-}
-
-type ToolSearchExperiencesInput struct {
-	ToolPage
-	Query string `json:"query,omitempty"`
-}
-
-type ToolRecordExperienceInput struct {
-	ToolWrite
-	Problem               string `json:"problem"`
-	Decision              string `json:"decision"`
-	Component             string `json:"component"`
-	ApplicableVersion     string `json:"applicable_version"`
-	Conditions            string `json:"conditions,omitempty"`
-	OriginalMessageID     ID     `json:"original_message_id"`
-	ConfirmationMessageID ID     `json:"confirmation_message_id,omitempty"`
-	TaskID                ID     `json:"task_id,omitempty"`
-	ReportID              ID     `json:"report_id,omitempty"`
-}
-
-type ToolRecordExperienceResult struct {
-	*ProjectExperience
-	PendingConfirmation *Decision `json:"pending_confirmation,omitempty"`
 }
 
 type ToolCreateSkillDraftInput struct {

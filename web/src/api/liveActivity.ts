@@ -112,7 +112,6 @@ const platformActions = new Map(Object.entries({
   read_workspace_file: "读取工作区文件", write_workspace_file: "写入工作区文件",
   delete_workspace_file: "删除工作区文件", rename_workspace_file: "重命名工作区文件",
   list_workspace_directory: "查看工作区目录", search_skills: "搜索技能", load_skill: "加载技能",
-  search_project_experiences: "搜索项目经验", record_project_experience: "登记项目经验",
   create_skill_draft: "创建技能草稿",
 }));
 

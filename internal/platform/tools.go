@@ -107,7 +107,7 @@ func boundAccess(r domain.Reader, id domain.ExecutionIdentity) (access, error) {
 }
 
 func requiresExplicitToolGrant(tool domain.ToolName) bool {
-	return tool == domain.ToolRecordExperience || tool == domain.ToolCreateSkillDraft
+	return tool == domain.ToolCreateSkillDraft
 }
 
 func memberAllowsTool(member domain.Member, tool domain.ToolName) bool {
@@ -477,22 +477,6 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, err
 		}
 		return s.loadArchive(record, in.Resource)
-	case domain.ToolSearchExperiences:
-		in, ok := call.Input.(domain.ToolSearchExperiencesInput)
-		if !ok || len(in.Query) > 2048 {
-			return nil, domain.Invalid
-		}
-		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) {
-			return memberExperiences(r, a, in.Query, toolPage(in.ToolPage))
-		})
-	case domain.ToolRecordExperience:
-		in, ok := call.Input.(domain.ToolRecordExperienceInput)
-		if !ok {
-			return nil, domain.Invalid
-		}
-		return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.ToolRecordExperienceResult, error) {
-			return recordMemberExperience(tx, events, a, in)
-		})
 	case domain.ToolCreateSkillDraft:
 		in, ok := call.Input.(domain.ToolCreateSkillDraftInput)
 		if !ok {

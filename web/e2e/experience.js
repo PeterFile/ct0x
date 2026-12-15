@@ -38,5 +38,17 @@ async page => {
   await page.getByText("v2", { exact: true }).waitFor();
   await button("查看原始消息").click();
   await page.getByRole("region", { name: "消息时间线" }).locator('article[data-located="true"]').getByText("CSV-725 导出旧格式。", { exact: true }).waitFor();
+  const action = page.getByRole("region", { name: "消息时间线" }).locator('article[data-located="true"]');
+  await action.hover();
+  await action.getByRole("button", { name: "收录项目经验" }).click();
+  const dialog = page.getByRole("dialog", { name: "收录项目经验" });
+  await dialog.getByRole("button", { name: "取消" }).click();
+  await action.hover();
+  await action.getByRole("button", { name: "收录项目经验" }).click();
+  await dialog.getByRole("checkbox", { name: /确认适用旧导出器/ }).check();
+  await page.screenshot({ path: "collect-experience.png" });
+  await dialog.getByRole("button", { name: /确认收录/ }).click();
+  await dialog.getByText(/已收录 2 条/).waitFor();
+  await dialog.getByRole("button", { name: "关闭" }).click();
   return "experience-e2e passed";
 }

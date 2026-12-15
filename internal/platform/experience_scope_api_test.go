@@ -67,7 +67,7 @@ func TestProjectExperienceUsesScopedMessagesAndReports(t *testing.T) {
 	if len(list.Items) != 1 || list.Items[0].ExperienceInput != input || list.Items[0].Retirement == nil || *list.Items[0].Retirement != retire {
 		t.Fatalf("retired experience lost the exact reports: %+v", list.Items)
 	}
-	coordinatorSearch := toolResponse[domain.Page[domain.ProjectExperience]](t, c.tool(coordinator, domain.MemberMCPPath, "search_project_experiences", "{}"))
+	coordinatorSearch := toolResponse[domain.Page[domain.HistoryRecord]](t, c.tool(coordinator, domain.MemberMCPPath, "read_history", `{"kind":"experience"}`))
 	if len(coordinatorSearch.Items) != 1 || coordinatorSearch.Items[0].ReportID != report.ID {
 		t.Fatalf("coordinator cannot read own report reference: %+v", coordinatorSearch)
 	}
@@ -75,32 +75,9 @@ func TestProjectExperienceUsesScopedMessagesAndReports(t *testing.T) {
 		domain.ShareExperienceInput{RecipientMemberID: c.child.ID}); got.Code != http.StatusForbidden {
 		t.Fatalf("sharing report with non-coordinator returned HTTP %d", got.Code)
 	}
-	tools := c.coordinator.MemberInput
-	tools.Tools = []domain.ToolName{domain.ToolSendMessage, domain.ToolRecordExperience, domain.ToolSearchExperiences, domain.ToolReadTaskProgress}
-	if _, err := f.s.SaveMember(f.ctx, f.scope, c.coordinator.ID, tools, key("allow references")); err != nil {
-		t.Fatal(err)
-	}
-	proposal := domain.ToolRecordExperienceInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "propose-with-report"},
-		OriginalMessageID: localOriginal.ID, Problem: "核对导出", Decision: "保留原列顺序", Component: "CSV", ApplicableVersion: "v1",
-		TaskID: c.task.ID, ReportID: report.ID}
-	proposed := libraryRequest(t, server, "POST", domain.MemberMCPPath, "", coordinator.request.MCPToken, map[string]any{
-		"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": domain.ToolRecordExperience, "arguments": proposal},
-	})
-	pending := pendingExperienceConfirmation(t, proposed, localOriginal, proposal)
-	if pending.Question.Experience.Candidate.ReportID != report.ID {
-		t.Fatal("proposal lost its report reference")
-	}
-	tools.Tools = tools.Tools[:3]
-	if _, err := f.s.SaveMember(f.ctx, f.scope, c.coordinator.ID, tools, key("revoke report access")); err != nil {
-		t.Fatal(err)
-	}
-	if got := libraryRequest(t, server, "POST", experienceConfirmationAnswerPath(pending.ID), "stale-confirmation", "",
-		domain.AnswerInput{Version: pending.Version, OptionIndex: new(int)}); got.Code != http.StatusForbidden {
-		t.Fatalf("report access was revoked before confirmation, got HTTP %d: %s", got.Code, got.Body)
-	}
-	hidden := toolResponse[domain.Page[domain.ProjectExperience]](t, c.tool(coordinator, domain.MemberMCPPath, "search_project_experiences", "{}"))
-	if len(hidden.Items) != 0 {
-		t.Fatalf("report reference remained visible after revocation: %+v", hidden.Items)
+	result := toolResponse[domain.Page[domain.HistoryRecord]](t, c.tool(coordinator, domain.MemberMCPPath, "read_history", `{"kind":"report","query":"初版表头"}`))
+	if len(result.Items) != 1 || result.Items[0].ID != report.ID || result.Items[0].TaskID != report.TaskID || result.Items[0].Content != report.Report {
+		t.Fatal("report source missing in channel history")
 	}
 	t.Run("message authority", func(t *testing.T) {
 		for _, entry := range []struct {

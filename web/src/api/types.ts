@@ -425,11 +425,10 @@ export interface DecisionQuestion {
   facts?: string;
   options?: DecisionOption[];
   recommended?: number;
-  action?: "native_reply" | "continue_work" | "authorize_work" | "handover_task" | "confirm_experience";
+  action?: "native_reply" | "continue_work" | "authorize_work" | "handover_task";
   policy_revision?: number;
   policy_operation?: PolicyOperation;
   requested_task?: TaskInput;
-  experience?: { candidate: ExperienceInput };
 }
 
 export interface Decision extends Scope {
@@ -1263,8 +1262,6 @@ export interface MemberTools {
   rename_workspace_file: Command<WorkspaceFileWrite & { revision: string; destination: string }, WorkspaceFileReceipt & { destination: string }>;
   search_skills: Command<PageQuery & { query?: string }, Page<SkillSnapshot>>;
   load_skill: Command<{ snapshot_id: ID; resource?: string }, { skill: SkillSnapshot; resource?: string; content: string }>;
-  search_project_experiences: Command<PageQuery & { query?: string }, Page<ProjectExperience>>;
-  record_project_experience: Command<ToolWrite & Omit<ExperienceInput, "channel_id">, ProjectExperience>;
   create_skill_draft: Command<ToolWrite & Pick<SkillInput, "name" | "content">, SkillSnapshot>;
 }
 

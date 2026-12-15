@@ -17,17 +17,17 @@ func (s *Service) SaveExperience(ctx context.Context, project domain.ID, in doma
 		if err := requireActiveScope(tx, scope); err != nil {
 			return domain.ProjectExperience{}, err
 		}
-		return saveExperience(tx, events, scope, domain.LocalUser, in)
+		return saveExperience(tx, events, scope, in)
 	})
 }
 
-func saveExperience(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, actor domain.ID, in domain.ExperienceInput) (domain.ProjectExperience, error) {
+func saveExperience(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, in domain.ExperienceInput) (domain.ProjectExperience, error) {
 	var out domain.ProjectExperience
 	original, err := validateExperienceCandidate(tx, scope, in)
 	if err != nil {
 		return out, err
 	}
-	confirmation, answer, err := experienceConfirmation(tx, scope, in.ConfirmationMessageID)
+	confirmation, _, err := experienceConfirmation(tx, scope, in.ConfirmationMessageID)
 	if err != nil {
 		return out, err
 	}
@@ -35,20 +35,7 @@ func saveExperience(tx domain.Transaction, events *[]domain.Event, scope domain.
 		return out, domain.PreconditionFailed
 	}
 	at := now()
-	if actor == domain.LocalUser {
-		return insertExperience(tx, events, scope, newID(), in, at, at)
-	}
-	if d := answer; d != nil && d.Question.Action == domain.ConfirmExperience && d.AuthorMemberID == domain.Platform &&
-		d.AnswerOptionIndex != nil && *d.AnswerOptionIndex == 0 {
-		item, err := tx.Experience(scope.ProjectID, d.ID)
-		if err != nil && !errors.Is(err, domain.NotFound) {
-			return out, err
-		}
-		if err == nil && item.ExperienceInput == in {
-			return item, nil
-		}
-	}
-	return out, domain.Problem{Code: domain.PreconditionFailed, Message: "请使用该经验的用户确认回执"}
+	return insertExperience(tx, events, scope, newID(), in, at, at)
 }
 
 func validateExperienceWork(r domain.Reader, scope domain.Scope, task, report domain.ID) error {
@@ -142,44 +129,6 @@ func requireExperienceAccess(r domain.Reader, a access, task, report domain.ID, 
 	}
 	_, err := readTaskProgress(r, a, domain.ToolReadTaskProgressInput{TaskID: task, ReportID: report})
 	return err
-}
-
-func recordMemberExperience(tx domain.Transaction, events *[]domain.Event, a access, in domain.ToolRecordExperienceInput) (domain.ToolRecordExperienceResult, error) {
-	var out domain.ToolRecordExperienceResult
-	scope := a.turn.Scope
-	if a.delegation != nil || (a.task.ID != "" && in.TaskID != "" && in.TaskID != a.task.ID) {
-		return out, domain.Forbidden
-	}
-	task := a.task
-	if task.ID == "" && in.TaskID != "" {
-		var err error
-		task, err = tx.Task(scope, in.TaskID)
-		if err != nil {
-			return out, err
-		}
-	}
-	if err := requireExperienceAccess(tx, a, task.ID, in.ReportID, in.OriginalMessageID, in.ConfirmationMessageID); err != nil {
-		return out, err
-	}
-	candidate := domain.ExperienceInput{
-		ChannelID: scope.ChannelID, Problem: in.Problem, Decision: in.Decision,
-		Component: in.Component, ApplicableVersion: in.ApplicableVersion, Conditions: in.Conditions,
-		OriginalMessageID: in.OriginalMessageID, ConfirmationMessageID: in.ConfirmationMessageID,
-		TaskID: task.ID, ReportID: in.ReportID,
-	}
-	if in.ConfirmationMessageID == "" {
-		decision, err := proposeExperienceConfirmation(tx, events, a, task, candidate)
-		if err == nil {
-			decision.Question.Facts = ""
-			out.PendingConfirmation = &decision
-		}
-		return out, err
-	}
-	item, err := saveExperience(tx, events, scope, a.member.ID, candidate)
-	if err == nil {
-		out.ProjectExperience = &item
-	}
-	return out, err
 }
 
 func (s *Service) RetireExperience(ctx context.Context, project, id domain.ID, in domain.RetireExperienceInput, m domain.Mutation) (domain.ProjectExperience, error) {

@@ -225,7 +225,7 @@ func TestSharedExperienceDoesNotGrantAttachmentAccess(t *testing.T) {
 		domain.ShareExperienceInput{RecipientMemberID: member.ID}), http.StatusCreated)
 	startConsoleProvider(t, f)
 	run := nextConsoleRun(t, f)
-	items, err := policyMCP[domain.Page[domain.ProjectExperience]](t, api, run.ClaimToken, domain.ToolSearchExperiences, domain.ToolSearchExperiencesInput{})
+	items, err := policyMCP[domain.Page[domain.HistoryRecord]](t, api, run.ClaimToken, domain.ToolReadHistory, domain.ToolReadHistoryInput{Kind: "experience"})
 	if err != nil || run.MemberID != member.ID || len(items.Items) != 1 || items.Items[0].OriginalMessageID != source.ID {
 		t.Fatalf("未取得分享的经验及原消息引用：%+v %v", items, err)
 	}
