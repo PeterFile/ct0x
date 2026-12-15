@@ -116,7 +116,9 @@ jobs:
           python3 .github/scripts/go_required.py --race --timeout 6m ./internal/provider \
             TestNativeDefaultsAndProjectContext TestInstalledCodexProjectConfiguration \
             TestCodexSessionClaimRotationAndShutdown TestPiNativeInstalledLocalGateway \
-            TestPiProjectUsesPrivateSettings TestPiWarmClaimRotationAndShutdown/pi-warm
+            TestPiWarmClaimRotationAndShutdown/pi-warm
+          python3 .github/scripts/go_required.py --race --timeout 6m ./internal/platform \
+            TestChatProjectChanges TestChatProjectSerializesSharedRoot TestChatAlongsidePrivateProjectCopies
       - name: Verify isolated adapters, model routing and durable recovery
         env:
           AW_REQUIRE_LINUX_SANDBOX: '1'

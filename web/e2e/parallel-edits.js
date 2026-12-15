@@ -1,0 +1,57 @@
+async page => {
+  const button = (root, name) => root.getByRole("button", { name, exact: true });
+  const area = page.getByRole("region", { name: "当前子区" });
+  const timeline = page.getByRole("region", { name: "消息时间线" });
+  const create = async (title, owner) => {
+    await button(page, "子区").click();
+    const menu = page.getByRole("dialog", { name: "子区", exact: true });
+    await button(menu, "创建").click();
+    await menu.getByLabel("子区名称", { exact: true }).fill(title);
+    await menu.getByLabel("需求", { exact: true }).fill("修改 note.txt 第一行");
+    await menu.getByRole("combobox", { name: "负责人" }).selectOption({ label: owner });
+    await button(menu, "创建并开始").click();
+    await area.getByText(owner + " · 执行中").waitFor();
+    await button(area, "返回主频道").click();
+  };
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button(page, "测试").click();
+  await button(page, "群").click();
+  await create("修改标题甲", "小李");
+  await create("修改标题乙", "小陈");
+  await page.getByRole("textbox", { name: "消息", exact: true }).fill("两个子区在哪里修改？");
+  await button(page, "发送").click();
+  await timeline.getByText("两份修改都在独立工作树中。", { exact: true }).waitFor();
+  await timeline.getByRole("button", { name: /修改标题甲.*已完成/ }).waitFor();
+  await timeline.getByRole("button", { name: /修改标题乙.*已完成/ }).waitFor();
+  await page.screenshot({ path: "parallel.png" });
+  await button(page, "任务").click();
+  const dialog = page.getByRole("dialog", { name: "审阅工作树变更" });
+  const preview = async (title, text) => {
+    await button(page, title + " · 已完成").click();
+    await page.getByText("执行记录与工作树", { exact: true }).click();
+    await button(page, "查看变更").click();
+    const diff = dialog.getByRole("region", { name: "文件差异" });
+    await diff.getByText("原始标题", { exact: true }).waitFor();
+    await diff.getByText(text, { exact: true }).waitFor();
+    await page.screenshot({ path: text + ".png" });
+    await button(dialog, "合回分支").click();
+    await dialog.getByLabel("合入方式").selectOption("three_way");
+  };
+  const confirm = button(dialog, "确认合回");
+  await preview("修改标题甲", "甲方文案");
+  await dialog.getByLabel("提交作者").fill("Test");
+  await dialog.getByLabel("作者邮箱").fill("test@example.invalid");
+  await dialog.getByLabel("提交说明").fill("合回甲方文案");
+  await confirm.click();
+  await dialog.getByText(/^已合回 .+。$/).waitFor();
+  await button(dialog, "关闭审阅").click();
+  await button(page, "返回任务列表").click();
+  await preview("修改标题乙", "乙方文案");
+  await dialog.getByRole("navigation", { name: "冲突文件" }).getByText("note.txt").click();
+  const conflict = dialog.getByRole("region", { name: "冲突差异" });
+  await conflict.getByText("甲方文案", { exact: true }).waitFor();
+  await conflict.getByText("乙方文案", { exact: true }).waitFor();
+  if (!await confirm.isDisabled()) throw Error("冲突未解决时仍能确认合回");
+  await page.screenshot({ path: "conflict.png" });
+  return "parallel-edits-e2e passed";
+}

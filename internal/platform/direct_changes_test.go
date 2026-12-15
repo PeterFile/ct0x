@@ -2,6 +2,7 @@ package platform_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -166,5 +167,229 @@ func TestChatProjectSerializesSharedRoot(t *testing.T) {
 	})
 	if rows, err := f.s.Changes(f.ctx, f.scope, domain.ChangesQuery{}); err != nil || len(rows.Items) != 0 {
 		t.Fatalf("聊天生成空变更 %+v %v", rows, err)
+	}
+}
+
+func TestDirectProjectBrowser(t *testing.T) {
+	if os.Getenv("AW_RUN_CHANGES_E2E") != "1" {
+		t.Skip("需要浏览器")
+	}
+	root := directProjectRoot(t)
+	other := t.TempDir()
+	git := func(path, stdin string, args ...string) (string, error) {
+		cmd := exec.Command("git", append([]string{"-C", path, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "user.name=test", "-c", "user.email=test@example.invalid"}, args...)...)
+		cmd.Stdin = strings.NewReader(stdin)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	check := func(args ...string) string {
+		t.Helper()
+		out, err := git(root, "", args...)
+		if err != nil {
+			t.Fatalf("git %s: %v", out, err)
+		}
+		return out
+	}
+	check("init", "-q")
+	const base = "旧说明\n1\n2\n3\n4\n旧标题\n"
+	const draft = "我的草稿\n1\n2\n3\n4\n旧标题\n"
+	const edited = "我的草稿\n1\n2\n3\n4\n新标题\n"
+	name := filepath.Join(root, "copy.txt")
+	if err := os.WriteFile(name, []byte(base), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("add", "copy.txt")
+	check("commit", "-qm", "base")
+	if err := os.WriteFile(name, []byte(draft), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "scratch.txt"), []byte("私人笔记"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
+	member := f.member(t, "执行成员", domain.Permanent)
+	if _, err := f.s.UpdateChannel(f.ctx, f.scope, domain.ScopeUpdate{DefaultChatMemberID: &member.ID}, key("choose default")); err != nil {
+		t.Fatal(err)
+	}
+	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		at := time.Now().UTC()
+		receipt := domain.ExecutionReceipt{State: domain.RunFailed, Process: process, AcceptedAt: &at, NativeSessionID: "direct", FinishedAt: &at}
+		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at, NativeSessionID: "direct"}); err != nil {
+			return receipt, err
+		}
+		if req.CWD != root {
+			return receipt, errors.New("主频道没有进入原目录")
+		}
+		switch {
+		case strings.Contains(req.Prompt, "把旧说明改成新说明"):
+			path := filepath.Join(other, "conflict")
+			if _, err := git(root, "", "worktree", "add", "-q", "-b", "conflict", path, "HEAD"); err != nil {
+				return receipt, err
+			}
+			patch := "--- a/copy.txt\n+++ b/copy.txt\n@@ -1,4 +1,4 @@\n-我的草稿\n+新说明\n 1\n 2\n 3\n"
+			if out, err := git(path, patch, "apply", "--check", "--index", "-"); err == nil || !strings.Contains(out, "copy.txt") {
+				return receipt, errors.New("重叠修改未识别")
+			}
+			receipt.Text = "说明行和用户草稿冲突，未提交"
+		case strings.Contains(req.Prompt, "单独开树提交"):
+			path := filepath.Join(other, "selected")
+			if _, err := git(root, "", "worktree", "add", "-q", "-b", "selected", path, "HEAD"); err != nil {
+				return receipt, err
+			}
+			patch := "--- a/copy.txt\n+++ b/copy.txt\n@@ -3,4 +3,4 @@\n 2\n 3\n 4\n-旧标题\n+新标题\n"
+			if _, err := git(path, patch, "apply", "--index", "-"); err != nil {
+				return receipt, err
+			}
+			if _, err := git(path, "", "commit", "-qm", "selected"); err != nil {
+				return receipt, err
+			}
+			receipt.Text = "已单独提交标题"
+		case strings.Contains(req.Prompt, "把标题改成新标题"):
+			if err := os.WriteFile(name, []byte(edited), 0600); err != nil {
+				return receipt, err
+			}
+			receipt.Text = "标题已更新"
+		default:
+			return receipt, errors.New("意外请求")
+		}
+		done := time.Now().UTC()
+		receipt.FinishedAt, receipt.State = &done, domain.RunSucceeded
+		return receipt, nil
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	verifyChangesBrowser(t, f.s, "direct-project")
+	if actual := check("show", "selected:copy.txt"); actual != strings.Replace(base, "旧标题", "新标题", 1) {
+		t.Fatalf("单独提交包含其他改动 %q", actual)
+	}
+	if check("diff", "--name-only", "HEAD", "selected") != "copy.txt\n" || check("diff", "--cached") != "" || check("rev-parse", "conflict") != check("rev-parse", "HEAD") {
+		t.Fatal("原目录或冲突树产生未授权提交")
+	}
+	if actual, err := os.ReadFile(name); err != nil || string(actual) != edited {
+		t.Fatalf("原文案或草稿丢失 %q %v", actual, err)
+	}
+	if actual, err := os.ReadFile(filepath.Join(root, "scratch.txt")); err != nil || string(actual) != "私人笔记" {
+		t.Fatal("无关草稿丢失")
+	}
+	t.Logf("临时仓库提交差异 %s，原目录差异 %s", check("diff", "--unified=0", "HEAD", "selected"), check("diff", "--unified=0"))
+}
+
+func TestChatAlongsidePrivateProjectCopies(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := answerWorkspace{root: root}
+	repo.git(t, "init", "-q")
+	write := func(dir, file, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(root, "note.txt", "base\n")
+	repo.git(t, "add", "note.txt")
+	repo.git(t, "commit", "-qm", "base")
+	write(root, "draft.txt", "private draft\n")
+	f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
+	f.serviceConfig.MaxActive = 3
+	reopenFixture(t, &f)
+	owner := f.member(t, "负责人", domain.Permanent)
+	finish := make(chan struct{})
+	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		at := time.Now().UTC()
+		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at, NativeSessionID: string(req.SessionID)}); err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
+		select {
+		case <-finish:
+		case <-ctx.Done():
+			return domain.ExecutionReceipt{}, ctx.Err()
+		}
+		done := time.Now().UTC()
+		return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at, FinishedAt: &done, NativeSessionID: string(req.SessionID), Text: "已处理"}, nil
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	next := func() string {
+		t.Helper()
+		select {
+		case req := <-f.p.runs:
+			return req.CWD
+		case <-time.After(24 * time.Second):
+			t.Fatal("并行轮次未启动")
+			return ""
+		}
+	}
+	copies := map[domain.ID]string{}
+	seen := map[string]bool{root: true}
+	for _, body := range []string{"版本甲", "版本乙"} {
+		task, err := f.s.CreateTask(f.ctx, f.scope, domain.TaskInput{Title: body, AssigneeMemberID: owner.ID, Kind: domain.CodingTask}, key(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := next()
+		if dir == "" || seen[dir] {
+			t.Fatal("任务没有使用独立副本")
+		}
+		seen[dir] = true
+		if _, err := os.Stat(filepath.Join(dir, "draft.txt")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("工作树带入了用户草稿")
+		}
+		write(dir, "note.txt", body+"\n")
+		copies[task.ID] = body
+	}
+	f.message(t, domain.MessageInput{Content: "只查进度", RecipientMemberIDs: []domain.ID{owner.ID}}, key("parallel chat"))
+	if next() != root {
+		t.Fatal("两个任务工作时聊天切换了项目目录")
+	}
+	close(finish)
+	var changes []domain.RunChanges
+	for deadline := time.Now().Add(25 * time.Second); ; {
+		page, err := f.s.Changes(f.ctx, f.scope, domain.ChangesQuery{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Items) == 2 {
+			changes = page.Items
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("两份独立差异未到达 %+v", page)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	for _, run := range changes {
+		if run.Source != "worktree" || len(run.Files) != 1 || run.Files[0].Path != "note.txt" || copies[run.TaskID] == "" {
+			t.Fatalf("工作树差异来源错误 %+v", run)
+		}
+		patch, err := f.s.ChangeFile(f.ctx, f.scope.ProjectID, run.RunID, run.Files[0].Key)
+		if err != nil || !strings.Contains(patch.Patch, "+"+copies[run.TaskID]) {
+			t.Fatalf("任务读取了别人的修改 %q %v", patch.Patch, err)
+		}
+		delete(copies, run.TaskID)
+	}
+	first, second := changes[0], changes[1]
+	in := domain.WorktreeApplyInput{Revision: first.Revision, Message: "合回一份修改", Author: domain.WorktreeAuthor{Name: "Test", Email: "test@example.invalid"}}
+	if result, err := f.s.ApplyWorktree(f.ctx, f.scope.ProjectID, first.AttemptID, in, key("dirty apply")); !errors.Is(err, domain.Conflict) || result.Applied {
+		t.Fatalf("存在未跟踪草稿时直接合回没有受阻 %+v %v", result, err)
+	}
+	ready, err := f.s.WorktreeThreeWay(f.ctx, f.scope.ProjectID, first.AttemptID, first.Revision)
+	if err != nil || ready.State != domain.WorktreeMergeReady {
+		t.Fatalf("无关草稿不应妨碍三方合回 %+v %v", ready, err)
+	}
+	in.Mode, in.MergeVersion = domain.WorktreeApplyThreeWay, ready.Version
+	result, err := f.s.ApplyWorktree(f.ctx, f.scope.ProjectID, first.AttemptID, in, key("apply"))
+	if err != nil || !result.Applied {
+		t.Fatalf("首个任务未合回 %+v %v", result, err)
+	}
+	plan, err := f.s.WorktreeThreeWay(f.ctx, f.scope.ProjectID, second.AttemptID, second.Revision)
+	if err != nil || plan.State != domain.WorktreeMergeConflict || len(plan.Paths) != 1 || plan.Paths[0].Path != "note.txt" {
+		t.Fatalf("同一行冲突未识别 %+v %v", plan, err)
+	}
+	if draft, err := os.ReadFile(filepath.Join(root, "draft.txt")); err != nil || string(draft) != "private draft\n" {
+		t.Fatal("用户草稿已改变")
 	}
 }
