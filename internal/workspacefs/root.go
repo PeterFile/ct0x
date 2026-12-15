@@ -1,20 +1,22 @@
 //go:build unix
 
-// Package workspacefs provides bounded byte IO under a trusted root.
-// Root identities and snapshots are observations, not business authorization.
-// See README.md for the stable-ancestor, external-writer and unknown-result contract.
 package workspacefs
 
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
 	"syscall"
 )
 
+const stagingDirName = ".workspacefs-staging"
+
 var (
+	ErrStage       = errors.New("私有暂存目录或文件身份无效或已改变")
+	ErrProtected   = fmt.Errorf("禁止访问宿主凭据文件: %w", fs.ErrPermission)
 	ErrRootChanged = errors.New("工作目录物理身份已改变或句柄无效")
 	ErrClosed      = errors.New("工作目录句柄已关闭")
 )
@@ -28,19 +30,11 @@ type Root struct {
 	path     string
 	identity os.FileInfo
 	root     *os.Root
-	io       writeIO
 	closed   bool
 }
 
 // Open verifies expected against both the current absolute path and a new handle.
 // expected must be obtained by the trusted caller from the actual directory.
-// The caller must keep the directory's ancestors trusted and stable, and reserve
-// .workspacefs-staging below writable directories exclusively for this protocol.
-// Open walks resolved root ancestors; public paths and listings also reject the
-// same physical namespace entry under filesystem-equivalent names.
-// Public operations cannot address or list that namespace. Nonprotocol writers
-// must be excluded from it for the whole write, using OS-level exclusivity if
-// needed; this package does not isolate arbitrary same-UID processes.
 func Open(path string, expected os.FileInfo) (*Root, error) {
 	if !filepath.IsAbs(path) || expected == nil || !expected.IsDir() {
 		return nil, ErrRootChanged
@@ -74,7 +68,6 @@ func Open(path string, expected os.FileInfo) (*Root, error) {
 	}
 	r := &Root{
 		path: path, identity: expected, root: handle,
-		io: writeIO{publish: publish, sync: (*os.File).Sync},
 	}
 	if err := r.checkRoot(); err != nil {
 		return nil, errors.Join(err, handle.Close())
@@ -124,35 +117,41 @@ func ResolveRoot(path string) (canonical, resourceKey string, identity os.FileIn
 	return canonical, resourceKey, identity, err
 }
 
-func (r *Root) ResolveDirectory(name string) (localPath, resourceKey string, identity os.FileInfo, err error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if !validPath(name, true) {
-		return "", "", nil, ErrPath
-	}
-	if err := r.checkRoot(); err != nil {
-		return "", "", nil, err
-	}
-	child, err := r.openDir(name)
-	if err != nil {
-		return "", "", nil, err
-	}
-	defer child.Close()
-	identity, err = child.Stat(".")
-	if err != nil {
-		return "", "", nil, err
-	}
-	if err := r.verifyDir(name, child); err != nil {
-		return "", "", nil, err
-	}
-	resourceKey, err = directoryResourceKey(identity)
-	return filepath.Join(r.path, filepath.FromSlash(name)), resourceKey, identity, err
-}
-
 func directoryResourceKey(identity os.FileInfo) (string, error) {
 	stat, ok := identity.Sys().(*syscall.Stat_t)
 	if !ok {
 		return "", ErrRootChanged
 	}
 	return fmt.Sprintf("workspace:%d:%d", stat.Dev, stat.Ino), nil
+}
+
+func privateStageDir(info os.FileInfo) bool {
+	if info == nil || !info.IsDir() || info.Mode().Perm() != 0700 {
+		return false
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	return ok && stat.Uid == uint32(os.Geteuid())
+}
+
+func removeStage(root *os.Root, name string, owned os.FileInfo) error {
+	current, err := root.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil || owned == nil || !os.SameFile(owned, current) {
+		return errors.Join(ErrStage, err)
+	}
+	return root.Remove(name)
+}
+
+func openRootVerified(canonical string, info os.FileInfo) (*os.Root, error) {
+	root, err := os.OpenRoot(canonical)
+	if err != nil {
+		return nil, err
+	}
+	actual, err := root.Stat(".")
+	if err != nil || !actual.IsDir() || !os.SameFile(info, actual) {
+		return nil, errors.Join(ErrRootChanged, err, root.Close())
+	}
+	return root, nil
 }

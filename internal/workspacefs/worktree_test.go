@@ -90,7 +90,8 @@ func TestCodingWorktreePreservesSourceAndDirtyOutput(t *testing.T) {
 }
 
 func TestPhysicalRootKeyAndPresence(t *testing.T) {
-	r, dir := fixture(t)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	must(t, err)
 	alias := filepath.Join(t.TempDir(), "alias")
 	must(t, os.Symlink(dir, alias))
 	canonical, key, identity, err := ResolveRoot(alias)
@@ -100,15 +101,18 @@ func TestPhysicalRootKeyAndPresence(t *testing.T) {
 	if canonical != dir || direct != key || !os.SameFile(identity, trustedInfo(t, dir)) {
 		t.Fatalf("physical root=%q %q, direct=%q", canonical, key, direct)
 	}
-	if _, present, err := r.ObserveBytes(context.Background(), "missing", fixtureByteBudget); err != nil || present {
-		t.Fatalf("missing=%v, %v", present, err)
+	if IsReferenceFile(dir, identity, "missing") {
+		t.Fatal("不存在的文件可以被引用")
 	}
 	must(t, os.WriteFile(filepath.Join(dir, "empty"), nil, 0600))
-	if snapshot, present, err := r.ObserveBytes(context.Background(), "empty", fixtureByteBudget); err != nil || !present || snapshot.SHA256 != digest("") {
-		t.Fatalf("empty=%+v %v, %v", snapshot, present, err)
+	if !IsReferenceFile(dir, identity, "empty") {
+		t.Fatal("空文件未能被引用")
 	}
 	must(t, os.Symlink("missing", filepath.Join(dir, "broken")))
-	if _, present, err := r.ObserveBytes(context.Background(), "broken", fixtureByteBudget); err == nil || present {
-		t.Fatalf("broken link=%v,%v", present, err)
+	if IsReferenceFile(dir, identity, "broken") {
+		t.Fatal("无效链接可以被引用")
+	}
+	if IsReferenceFile(dir, trustedInfo(t, t.TempDir()), "empty") {
+		t.Fatal("目录身份不符仍可引用")
 	}
 }

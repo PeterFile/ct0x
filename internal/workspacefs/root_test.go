@@ -23,16 +23,6 @@ func trustedInfo(t testing.TB, path string) os.FileInfo {
 	return info
 }
 
-func fixture(t testing.TB) (*Root, string) {
-	t.Helper()
-	path, err := filepath.EvalSymlinks(t.TempDir())
-	must(t, err)
-	r, err := Open(path, trustedInfo(t, path))
-	must(t, err)
-	t.Cleanup(func() { must(t, r.Close()) })
-	return r, path
-}
-
 func TestRootBinding(t *testing.T) {
 	path := t.TempDir()
 	identity := trustedInfo(t, path)
@@ -64,5 +54,44 @@ func TestRootBinding(t *testing.T) {
 				t.Fatalf("Open = %v, want ErrRootChanged", err)
 			}
 		})
+	}
+}
+
+func TestRootKeepsTrustedPublicAncestorSymlink(t *testing.T) {
+	parent := t.TempDir()
+	public := filepath.Join(parent, "public")
+	must(t, os.MkdirAll(filepath.Join(public, "child"), 0700))
+	must(t, os.WriteFile(filepath.Join(public, "child", "text"), []byte("public"), 0600))
+	alias := filepath.Join(parent, "shortcut")
+	must(t, os.Symlink(public, alias))
+	rootPath := filepath.Join(alias, "child")
+	if !IsReferenceFile(rootPath, trustedInfo(t, rootPath), "text") {
+		t.Fatal("文件选择器未能读取受信任的上级目录链接")
+	}
+}
+
+func TestReferenceRootRejectsStagingAliases(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, stagingDirName)
+	must(t, os.Mkdir(dir, 0700))
+	for _, name := range []string{stagingDirName, ".WORKSPACEFS-STAGING", ".worKspacefs-staging", ".workſpacefs-staging"} {
+		handle, err := Open(filepath.Join(parent, name), trustedInfo(t, dir))
+		if handle != nil {
+			must(t, handle.Close())
+		}
+		if !errors.Is(err, ErrPath) {
+			t.Errorf("Open(%q) = %v, want ErrPath", name, err)
+		}
+	}
+	alias := filepath.Join(parent, "shortcut")
+	must(t, os.Symlink(dir, alias))
+	must(t, os.Mkdir(filepath.Join(dir, "child"), 0700))
+	child := filepath.Join(alias, "child")
+	handle, err := Open(child, trustedInfo(t, child))
+	if handle != nil {
+		must(t, handle.Close())
+	}
+	if !errors.Is(err, ErrPath) {
+		t.Fatalf("Open(%q) = %v, want ErrPath", child, err)
 	}
 }
