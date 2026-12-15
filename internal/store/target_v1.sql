@@ -68,6 +68,7 @@ CREATE TABLE projects (
     description TEXT NOT NULL DEFAULT '',
     -- Deliberately NOT UNIQUE: multiple distinct projects may target the exact same directory.
     root_path TEXT NOT NULL DEFAULT '',
+    root_resource_key TEXT NOT NULL DEFAULT '',
     node_id TEXT NOT NULL,
     -- Decision 2C: default policy template is `chat_only` ("opening a folder != granting permissions").
     default_policy_tier TEXT NOT NULL DEFAULT 'chat_only'
@@ -218,6 +219,7 @@ CREATE TABLE messages (
     task_id TEXT,
     subarea_id TEXT,
     background INTEGER NOT NULL DEFAULT 0 CHECK(background IN (0,1)),
+    references_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(references_json) AND json_type(references_json) = 'array'),
     recipient_member_ids_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(recipient_member_ids_json) AND json_type(recipient_member_ids_json) = 'array'),
     sender_id TEXT NOT NULL CHECK(sender_id <> ''),
     source_kind TEXT NOT NULL DEFAULT 'unknown'

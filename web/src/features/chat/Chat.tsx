@@ -22,6 +22,7 @@ import { answerQuote, canReply, clearSentAnswer, hasMention, matchAnswer, pendin
 import { attachmentText, clearSentDraft, draftAttachmentIDs, draftChanged, draftContent, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "./draft";
 import type { Draft, Quote, TaskReference } from "./draft";
 import type { ChatUpload } from "./uploads";
+import { ReferenceList, ReferencePicker } from "./References";
 import "./chat.css";
 
 const shortcutKey = "aw:v1:composer-shortcut";
@@ -65,6 +66,7 @@ function groupMessages(items: Message[], unread?: string) {
 }
 
 type Props = {
+  subareaId?: string;
   channelName?: string;
   administratorId?: string;
   path: string;
@@ -95,7 +97,7 @@ type Props = {
 };
 
 export function Chat({
-  channelName, administratorId, path, members, messageRevision,
+  channelName, administratorId, path, members, messageRevision, subareaId,
   changes,
   receiptRevision = 0, policyRevision = 0, visible, readOnly = false,
   jump, mention, decisionsByMessage, answersByMessage, onAnswerHistory, activity, activityFresh = false,
@@ -216,7 +218,10 @@ export function Chat({
   useEffect(() => {
     if (readOnly || !taskReference || taskReference.ticket === handledTaskReference.current) return;
     handledTaskReference.current = taskReference.ticket;
-    storeDraft({ ...draft, task: taskReference.task });
+    const { id, title } = taskReference.task;
+    if (!draft.references?.some(item => item.kind === "task" && item.task_id === id)) {
+      storeDraft({ ...draft, references: [...(draft.references ?? []), { kind: "task", task_id: id, title }] });
+    }
     onTaskReferenced?.(taskReference.ticket);
     textarea.current?.focus();
   }, [draft, onTaskReferenced, readOnly, storeDraft, taskReference]);
@@ -302,7 +307,7 @@ export function Chat({
         attachment_ids: draftAttachmentIDs(draft),
         reply_to_message_id: draft.quote?.id,
         recipient_member_ids: draft.recipients.length ? draft.recipients : undefined,
-        task_id: draft.task?.id,
+        references: draft.references?.length ? draft.references : undefined,
         steer_turn_id,
       };
       if (!body.content) return;
@@ -323,7 +328,7 @@ export function Chat({
   }
 
   const steerMember = draft.recipients[0] ?? (draft.quote?.source_kind === "member" ? draft.quote.sender_id : undefined);
-  const canSteer = !readOnly && !answering && !pending && !draft.task && draft.recipients.length <= 1;
+  const canSteer = !readOnly && !answering && !pending && !draft.references?.length && draft.recipients.length <= 1;
   const canSend = !writing && !stale && !uploadBlocked && Boolean(pending || (!recipientBlocked && draftContent(draft)));
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -335,7 +340,7 @@ export function Chat({
   const actionLabel = pending && !writing ? (retryAnswer ? "重试原答复" : "重试原消息")
     : writing ? "发送中…" : answering ? "发送答复" : "发送";
   const placeholder = channelName ? `给 #${channelName} 发消息` : "给频道发消息";
-  const hasContext = draft.quote || draft.task || plainMention || draft.recipients.length || draft.attachments?.length ||
+  const hasContext = draft.quote || draft.references?.length || plainMention || draft.recipients.length || draft.attachments?.length ||
     uploads.length || (pending && !writing) || failure;
 
   return <div className="discussion-feed">
@@ -379,6 +384,7 @@ export function Chat({
                   </header>}
                   {questionCard || <MessageContent content={message.content} path={path} onPreview={setPreview} recipients={message.recipient_member_ids} names={names}
                     discussion={message.source_kind === "member" && !message.task_id && !decision} />}
+                  <ReferenceList items={message.references} onOpenTask={onOpenTask} />
                   {message.source_kind === "member" && steps && steps.count > 0 &&
                     <ReplyProgress key={steps.turn_id} steps={steps} message={message} memberLabel={label(message)}
                       waitingUntil={replies.waitingUntil(message, steps)} />}
@@ -395,10 +401,11 @@ export function Chat({
                     <Icon name="decisions" size={16} />{cardKind === "authorization" ? "查看授权预览" : "查看待决事项"}
                   </button>}
                 </div>
-                <MessageActions content={message.content} onReply={readOnly ? undefined : () => {
-                  storeDraft({ ...draft, ordinary: undefined, quote: canReply(path, message, decision) ? answerQuote(message, decision) : message });
-                  textarea.current?.focus();
-                }} />
+                <MessageActions content={message.content}
+                  onReply={readOnly ? undefined : () => {
+                    storeDraft({ ...draft, ordinary: undefined, quote: canReply(path, message, decision) ? answerQuote(message, decision) : message });
+                    textarea.current?.focus();
+                  }} />
               </article>
             </Fragment>;
           }}
@@ -472,12 +479,8 @@ export function Chat({
                 textarea.current?.focus();
               }}>作为普通消息</button>
             </div>}
-            {draft.task && <div className="composer-quote">
-              <button type="button" onClick={() => onOpenTask(draft.task!.id)}><Icon name="tasks" size={16} /><span>任务 · {draft.task.title}</span></button>
-              <button type="button" className="icon-button" aria-label="取消任务引用" title="取消任务引用" onClick={() => storeDraft({ ...draft, task: undefined })}>
-                <Icon name="close" size={16} />
-              </button>
-            </div>}
+            <ReferenceList items={draft.references} onOpenTask={onOpenTask}
+              onRemove={item => storeDraft({ ...draft, references: draft.references?.filter(ref => ref !== item) })} />
             {plainMention && <div className="mention-hint">未指定收件人，正文中的 @ 仅作文字。
               <button type="button" onClick={() => { openPicker(); textarea.current?.focus(); }}>选择收件人</button>
             </div>}
@@ -524,6 +527,7 @@ export function Chat({
             </div>}
             {original && !writing && <div className="pending-message"><strong>待确认的原消息</strong>
               {!!original.recipient_member_ids?.length && <p>原收件人 · {original.recipient_member_ids.map(recipientName).join("、")}</p>}
+              <ReferenceList items={original.references} />
               <MessageContent content={original.content} path={path} onPreview={setPreview} />
               {!failure && <p role="alert">发送结果未知。可重试原消息。</p>}
             </div>}
@@ -533,6 +537,9 @@ export function Chat({
             <button type="button" className="icon-button" aria-label="添加附件" title="添加附件" onClick={() => fileInput.current?.click()}>
               <Icon name="plus" size={22} />
             </button>
+            <ReferencePicker path={path} subareaId={subareaId} selected={draft.references}
+              onSelect={item => storeDraft({ ...draft, references: [...(draft.references ?? []), item],
+                quote: draft.quote?.answer?.automatic ? undefined : draft.quote })} />
             <input ref={fileInput} type="file" multiple hidden aria-label="选择附件文件" onChange={event => {
               const input = event.currentTarget;
               if (input.files?.length) onUpload(input.files);

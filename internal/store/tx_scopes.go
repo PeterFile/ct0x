@@ -20,11 +20,11 @@ func (r repository) Workspace() (domain.Workspace, error) {
 	}, `SELECT id, name FROM workspaces WHERE id = ? AND is_default = 1`, defaultWorkspaceID)
 }
 
-const projectSelect = `SELECT id, workspace_id, name, description, root_path, node_id, default_policy_tier, created_at, archived_at
+const projectSelect = `SELECT id, workspace_id, name, description, root_path, root_resource_key, node_id, default_policy_tier, created_at, archived_at
 	FROM projects WHERE workspace_id = ?`
 
 func scanProject(s scanner) (p domain.Project, err error) {
-	err = s.Scan(&p.ID, &p.WorkspaceID, &p.Name, &p.Description, &p.RootPath, &p.NodeID, &p.PolicyTier, when(&p.CreatedAt), maybeWhen(&p.ArchivedAt))
+	err = s.Scan(&p.ID, &p.WorkspaceID, &p.Name, &p.Description, &p.RootPath, &p.RootResourceKey, &p.NodeID, &p.PolicyTier, when(&p.CreatedAt), maybeWhen(&p.ArchivedAt))
 	return
 }
 
@@ -38,8 +38,8 @@ func (r repository) Project(id domain.ID) (domain.Project, error) {
 }
 
 func (r repository) InsertProject(p domain.Project) error {
-	return r.exec(`INSERT INTO projects(id, workspace_id, name, description, root_path, node_id, default_policy_tier, created_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?)`, p.ID, p.WorkspaceID, p.Name, p.Description, p.RootPath, p.NodeID, p.PolicyTier, stamp(p.CreatedAt))
+	return r.exec(`INSERT INTO projects(id, workspace_id, name, description, root_path, root_resource_key, node_id, default_policy_tier, created_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`, p.ID, p.WorkspaceID, p.Name, p.Description, p.RootPath, p.RootResourceKey, p.NodeID, p.PolicyTier, stamp(p.CreatedAt))
 }
 
 const administratorEligibility = ` AND m.project_id=c.project_id AND m.channel_id=c.id

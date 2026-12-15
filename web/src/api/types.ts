@@ -200,7 +200,12 @@ export interface AttachmentContent extends FileContent {
   next_offset?: number;
 }
 
+export type MessageReference =
+  | { kind: "task"; task_id: ID; title: string; revision?: number; excerpt?: string }
+  | { kind: "file"; path: string; copy_id: ID; copy_name: string };
+
 export interface MessageInput {
+  references?: MessageReference[];
   attachment_ids?: ID[];
   content: string;
   reply_to_message_id?: ID;
@@ -236,6 +241,7 @@ export interface ReplySteps {
 }
 
 export interface Message extends Scope {
+  references?: MessageReference[];
   reply_steps?: ReplySteps;
   id: ID;
   sequence: number;
@@ -1070,6 +1076,7 @@ export type REST = {
   & Record<`POST ${ChannelPath}/members` | `PATCH ${ChannelPath}/members/{member}`, Command<MemberInput, Member>>
   & Record<`DELETE ${ChannelPath}/members/{member}`, Command<null, Member>>
   & Record<`GET ${ChannelPath}/messages` | `GET ${ChannelPath}/history`, Query<HistoryQuery, Page<Message>>>
+  & Record<`GET ${ChannelPath}/references`, Query<{ task_id?: ID; q?: string }, { items: MessageReference[]; partial?: boolean }>>
   & Record<`POST ${ChannelPath}/messages`, Command<MessageInput, MessageResult>>
   & Record<`POST ${ChannelPath}/messages/{message}/reroute`, Command<RerouteMessageInput, MessageResult>>
   & Record<`GET ${ChannelPath}/policy`, Response<Policy>>
@@ -1203,7 +1210,7 @@ export interface MemberTools {
     }, ChannelTodo>;
   list_members: Command<PageQuery, Page<Member>>;
   create_member: Command<ToolWrite & Pick<MemberInput, "name" | "role" | "profile_id" | "task_id">, Member>;
-  send_message: Command<ToolWrite & Omit<MessageInput, "task_id" | "steer_turn_id" | "attachment_ids">, MessageResult>;
+  send_message: Command<ToolWrite & Omit<MessageInput, "references" | "task_id" | "steer_turn_id" | "attachment_ids">, MessageResult>;
   read_channel: Command<PageQuery, Page<Message>>;
   search_history: Command<PageQuery & { query: string }, Page<Message>>;
   read_attachment: Command<{ attachment_id: ID; offset?: number; length?: number }, AttachmentContent>;

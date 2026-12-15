@@ -112,6 +112,15 @@ func sendMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Sco
 	m := quotedMessage(scope, actor, kind, in.Content, quote)
 	m.RecipientMemberIDs = discussionRecipients(in.RecipientMemberIDs)
 	m.TaskID, m.SubareaID = in.TaskID, in.SubareaID
+	if len(in.References) != 0 {
+		if kind != domain.SourceUser || in.SteerTurnID != "" || len(in.References) > 16 {
+			return out, domain.Invalid
+		}
+		m.References, err = messageReferences(tx, scope, in.References)
+		if err != nil {
+			return out, err
+		}
+	}
 	m.WorkHold = kind == domain.SourceUser && explicitWorkHold(in.Content)
 	out.Message, err = insertMessage(tx, events, m)
 	return out, err
