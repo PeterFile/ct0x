@@ -304,7 +304,6 @@ type Reader interface {
 	Inbox(ID) ([]InboxChannel, error)
 	InboxMessages(ID, Scope, bool, PageQuery) (Page[InboxMessage], error)
 	PendingDecisions(Scope, PageQuery) (Page[Decision], error)
-	SubmissionReceipts(Scope, []ID) ([]SubmissionReceipt, error)
 	DecisionReceipts(Scope, PageQuery) (Page[Decision], error)
 	Decision(ID) (Decision, error)
 	Skills(Scope, string, PageQuery) (Page[SkillSnapshot], error)

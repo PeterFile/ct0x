@@ -13,7 +13,6 @@ import { useFeed, useTimeline } from "./history";
 import { useMessageRecovery } from "./MessageRecovery";
 import { ChangeSummary } from "../changes/ChangeSummary";
 import { useReplyChanges, type ChangeScope } from "../changes/useReplyChanges";
-import { Receipt, useSubmissionReceipts } from "./SubmissionReceipts";
 import { LiveActivity, RunControls, ReplyProgress } from "./LiveActivity";
 import { useReplies } from "./replies";
 import { recipientNames, type RecipientNames } from "./mentions";
@@ -123,7 +122,13 @@ export function Chat({
     if (hasAnswers && !readOnly) onAnswerHistory?.(path);
   }, [hasAnswers, readOnly, onAnswerHistory, path]);
   const changed = useReplyChanges(changes, feed.items, receiptRevision, activityFresh);
-  const receipts = useSubmissionReceipts(path, feed.items, receiptRevision, activityFresh);
+  const latestTaskMessages = useMemo(() => {
+    const latest = new Map<string, string>();
+    for (const message of feed.items) {
+      if (message.task_id) latest.set(message.task_id, message.id);
+    }
+    return latest;
+  }, [feed.items]);
   const quoteContent = draft.quote?.content;
   const replyPreview = useMemo(() => quoteContent && plainMessageExcerpt(quoteContent).slice(0, 160), [quoteContent]);
   const { add } = feed;
@@ -367,7 +372,6 @@ export function Chat({
             const card = !readOnly && decision && cardKind && onAnswer && <DecisionCard inline key={`${decision.id}:${decision.version}`}
               decision={decision} members={members} onAnswer={onAnswer} />;
             const questionCard = cardKind === "question" && card;
-            const receipt = receipts.byMessage?.get(message.id);
             const timestamp = <time dateTime={message.created_at} title={stamp}>{time}</time>;
             return <Fragment key={message.id}>
               {divider && <div className="message-date" role="separator" aria-label={divider}>{divider}</div>}
@@ -389,12 +393,7 @@ export function Chat({
                   {message.source_kind === "member" && steps && steps.count > 0 &&
                     <ReplyProgress key={steps.turn_id} steps={steps} message={message} memberLabel={label(message)}
                       waitingUntil={replies.waitingUntil(message, steps)} />}
-                  {receipt && receipt.task_id === message.task_id && <Receipt receipt={receipt} message={message} visible={receipts.visible} />}
-                  {receipts.failedAt === message.id && <div className="submission-receipt" role="alert">
-                    <span>未能读取回执，验收结果未知。</span>
-                    <button type="button" onClick={receipts.retry}>重试读取回执</button>
-                  </div>}
-                  {message.task_id && receipts.latest.get(message.task_id) === message.id && <button type="button" className="message-task" onClick={() => onOpenTask(message.task_id!)}>
+                  {message.task_id && latestTaskMessages.get(message.task_id) === message.id && <button type="button" className="message-task" onClick={() => onOpenTask(message.task_id!)}>
                     <Icon name="tasks" size={15} />查看关联任务
                   </button>}
                   {changed.byMessage.get(message.id)?.map(run =>
