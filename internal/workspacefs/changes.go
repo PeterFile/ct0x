@@ -9,12 +9,14 @@ import (
 )
 
 func WorktreeSourceChanges(ctx context.Context, source, base string) (map[string]bool, error) {
-	current, err := ResolveWorktreeBase(ctx, source)
-	if err != nil {
-		return nil, err
-	}
-	if current != base {
-		return nil, ErrWorktreeReviewChanged
+	if base != "" {
+		current, err := ResolveWorktreeBase(ctx, source)
+		if err != nil {
+			return nil, err
+		}
+		if current != base {
+			return nil, ErrWorktreeReviewChanged
+		}
 	}
 	if err := checkWorktreeFilters(ctx, source); err != nil {
 		return nil, err

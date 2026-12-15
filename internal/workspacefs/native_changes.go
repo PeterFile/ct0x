@@ -32,7 +32,7 @@ type NativeSamples struct {
 func privateChangePath(path string) bool {
 	for part := range strings.SplitSeq(strings.ToLower(path), "/") {
 		switch part {
-		case ".git", ".ssh", ".config", ".aws", ".gnupg", ".kube", ".netrc", ".git-credentials", ".gitconfig", ".codex", ".pi", ".npmrc", ".env":
+		case ".git", ".ssh", ".config", ".aws", ".gnupg", ".kube", ".netrc", ".git-credentials", ".gitconfig", ".codex", ".pi", ".npmrc", ".env", ".claude", ".opencode", "auth.json", "credentials.json", ".credentials.json":
 			return true
 		}
 		if strings.HasPrefix(part, ".env.") {
@@ -78,6 +78,10 @@ func NativeFileChanges(ctx context.Context, before, after NativeInventory, prior
 			prefix[tree.Root.ResourceKey] = "目录 " + strconv.Itoa(i+1) + "/"
 		}
 	}
+	return nativePatches(ctx, changes, prefix, prior, current)
+}
+
+func nativePatches(ctx context.Context, changes []NativeInventoryChange, prefix map[string]string, prior, current *NativeSamples) ([]domain.FileChange, bool, error) {
 	type move struct {
 		removed       *NativeInventoryEntry
 		adds, deletes int
