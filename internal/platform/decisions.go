@@ -365,16 +365,6 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 			if err := s.answerTaskHandover(tx, events, d, p, t, option, in, answer, worker); err != nil {
 				return d, err
 			}
-		case domain.RebindDependency:
-			if option.Effect == "dismiss" {
-				break
-			}
-			if d.Question.Pin == nil {
-				return d, domain.Invalid
-			}
-			if _, err := rebind(tx, events, d.Scope, d.TaskID, d.Question.DependencyTaskID, *d.Question.Pin); err != nil {
-				return d, err
-			}
 		case domain.ConfirmExperience:
 			if err := answerExperienceConfirmation(tx, events, d, p, t, option, in, answer); err != nil {
 				return d, err

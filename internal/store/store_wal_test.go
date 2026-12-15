@@ -427,8 +427,12 @@ func TestStoreRejectsRepairSchemaWithoutChangingWAL(t *testing.T) {
 	checkRejectedRevisionWAL(t, "r17")
 }
 
-func TestRejectReportPinsRevisionWithoutChangingWAL(t *testing.T) {
+func TestStoreRejectsPreviousTaskDependencySchemaWithoutChangingWAL(t *testing.T) {
 	checkRejectedRevisionWAL(t, "r18")
+}
+
+func TestRejectReportPinsRevisionWithoutChangingWAL(t *testing.T) {
+	checkRejectedRevisionWAL(t, "r19")
 }
 
 func checkRejectedRevisionWAL(t *testing.T, revision string) {

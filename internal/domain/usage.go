@@ -68,6 +68,15 @@ type UsageRow struct {
 	Kind string `json:"kind"`
 }
 
+type UsageTurnCosts struct {
+	Applied         int     `json:"applied"`
+	Partial         int     `json:"partial"`
+	Conflicts       int     `json:"conflicts"`
+	ActualUSD       float64 `json:"actual_usd"`
+	EstimatedUSD    float64 `json:"estimated_usd"`
+	SubscriptionUSD float64 `json:"subscription_usd"`
+}
+
 type UsageTotals struct {
 	UsageTokens
 	Calls              int     `json:"calls"`
@@ -80,6 +89,8 @@ type UsageTotals struct {
 	ActualUSD          float64 `json:"actual_usd"`
 	EstimatedUSD       float64 `json:"estimated_usd"`
 	SubscriptionUSD    float64 `json:"subscription_usd"`
+
+	TurnCosts UsageTurnCosts `json:"turn_costs,omitzero"`
 }
 
 type UsageDay struct {

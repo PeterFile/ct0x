@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../../App";
 import { stubDialogMethods } from "../../test/dialog";
@@ -19,7 +19,7 @@ async function start() {
   const message = { ...scope, id: "origin", sequence: 1, sender_id: member.id, source_kind: "member", content: "请核对列顺序",
     created_at: "2026-12-12T01:00:00Z", task_id: task.id };
   const writes: { path: string; body: unknown; key: string | null }[] = [];
-  const fixture = { writes, member, tasks: [task], fail: false, version: 2 };
+  const fixture = { writes, member, tasks: [task], fail: false };
   const page = (items: unknown[]) => Response.json({ items });
   vi.stubGlobal("fetch", async (source: string, init?: RequestInit) => {
     const path = new URL(source, "http://localhost").pathname;
@@ -39,10 +39,6 @@ async function start() {
     if (path.endsWith("/messages")) return page([message]);
     if (path.endsWith("/tasks")) return page(fixture.tasks);
     if (path.endsWith("/tasks/upstream")) return Response.json(fixture.tasks[0] ?? {}, { status: fixture.tasks.length ? 200 : 404 });
-    if (path.endsWith("/tasks/upstream/submissions")) {
-      if (!source.includes("before=older")) return Response.json({ items: [], next_cursor: "older" });
-      return page([{ id: "submission", task_id: task.id, task_revision: fixture.version, summary: "保留第一列" }]);
-    }
     if (path.endsWith("/tasks/created")) return Response.json({ ...scope, title: goal, id: "created", status: "open" });
     return page([]);
   });
@@ -53,13 +49,8 @@ async function start() {
   click("任务");
   click("新建任务");
   change("任务目标", goal);
-  fireEvent.click(screen.getByText("说明、负责人和依赖"));
+  fireEvent.click(screen.getByText("说明、类型和负责人"));
   change("负责成员", member.id);
-  fireEvent.click(screen.getByText("任务依赖"));
-  const form = within(screen.getByRole("region", { name: "新建任务" }));
-  await form.findByRole("option", { name: task.title });
-  change("上游任务", task.id);
-  change("依赖就绪条件", "submitted");
   return fixture;
 }
 
@@ -106,8 +97,6 @@ it("切换成员、搜索、频道和项目可恢复新建任务及聊天引用�
   click("任务");
   expect(screen.getByLabelText("任务目标")).toHaveValue(goal);
   expect(screen.getByLabelText("负责成员")).toHaveValue("one");
-  await waitFor(() => expect(screen.getByLabelText("上游任务")).toHaveValue("upstream"));
-  expect(screen.getByLabelText("依赖就绪条件")).toHaveValue("submitted");
   expect(writes).toHaveLength(0);
   click("丢弃草稿");
   click("继续编辑");
@@ -121,7 +110,7 @@ it("切换成员、搜索、频道和项目可恢复新建任务及聊天引用�
   expect(screen.getByLabelText("任务目标")).toHaveValue("另一份草稿");
 });
 
-it("恢复时上游和成员已失效，保留文本并要求修正，不提交失效数据", async () => {
+it("恢复时成员已失效，保留文本并要求修正，不提交失效数据", async () => {
   const { writes, tasks, member } = await start();
   member.status = "left";
   tasks.length = 0;
@@ -130,12 +119,10 @@ it("恢复时上游和成员已失效，保留文本并要求修正，不提交�
   await screen.findByText("请核对列顺序");
   click("任务");
   expect(await screen.findByText(/负责成员已不可用/)).toBeVisible();
-  expect(await screen.findByText(/上游任务已不可用/)).toBeVisible();
   expect(submit()).toBeDisabled();
   fireEvent.submit(submit().closest("form")!);
   expect(writes).toHaveLength(0);
   change("负责成员", "");
-  change("上游任务", "");
   expect(submit()).toBeEnabled();
   fireEvent.click(submit());
   await screen.findByText("任务已登记。");
@@ -146,29 +133,21 @@ it("恢复时上游和成员已失效，保留文本并要求修正，不提交�
   expect(screen.queryByLabelText("任务目标")).toBeNull();
 });
 
-it("恢复分页钉选和可选项，版本失效时不可沿用旧选择提交", async () => {
+it("恢复可选项时无需选择上游任务", async () => {
   const fixture = await start();
   change("任务类型", "coding");
   change("说明与约束", "只检查导出模块");
   expect(screen.queryByLabelText("要求独立验证")).toBeNull();
   expect(screen.queryByLabelText("请求工作区写入")).toBeNull();
-  fireEvent.click(screen.getByLabelText("钉选上游提交版本"));
-  fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
-  const option = await screen.findByRole<HTMLOptionElement>("option", { name: /保留第一列/ });
-  change("上游提交版本", option.value);
   click("成员");
   click("任务");
-  expect(await screen.findByLabelText("上游提交版本")).toHaveValue(option.value);
   expect(screen.getByLabelText("说明与约束")).toHaveValue("只检查导出模块");
   expect(screen.getByLabelText("任务类型")).toHaveValue("coding");
+  expect(screen.queryByText("任务依赖")).toBeNull();
+  expect(screen.queryByLabelText("上游任务")).toBeNull();
+  expect(screen.queryByLabelText("要求独立验证")).toBeNull();
   expect(screen.queryByLabelText("请求工作区写入")).toBeNull();
   expect(submit()).toBeEnabled();
-  click("成员");
-  fixture.version = 3;
-  click("任务");
-  expect(await screen.findByText(/找不到原提交版本/)).toBeVisible();
-  expect(submit()).toBeDisabled();
-  fireEvent.submit(submit().closest("form")!);
   expect(fixture.writes).toHaveLength(0);
 });
 
@@ -188,30 +167,13 @@ it.each([false, true])("请求中断时保留草稿，重试原请求只清理�
   expect(fixture.writes).toHaveLength(2);
   expect(fixture.writes[0].key).toBeTruthy();
   expect(fixture.writes[0]).toEqual(fixture.writes[1]);
-  expect(fixture.writes[0].body).toMatchObject({ title: goal, assignee_member_id: "one",
-    dependencies: [{ dependency_task_id: "upstream", ready_when: "submitted" }] });
+  expect(fixture.writes[0].body).toMatchObject({ title: goal, assignee_member_id: "one" });
+  expect(fixture.writes[0].body).not.toHaveProperty("dependencies");
+  expect(fixture.writes[0].body).not.toHaveProperty("acceptance");
+  expect(fixture.writes[0].body).not.toHaveProperty("verification_required");
   click("聊天");
   click("任务");
   if (edited) expect(screen.getByLabelText("任务目标")).toHaveValue("修改后的目标");
   else expect(screen.queryByLabelText("任务目标")).toBeNull();
   expect(screen.getByLabelText("消息")).toHaveValue("聊天也保留");
-});
-
-it("恢复时保留历史钉选，但已提交条件不能使用同版已被取代的提交", async () => {
-  const fixture = await start();
-  fireEvent.click(screen.getByLabelText("钉选上游提交版本"));
-  fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
-  const option = await screen.findByRole<HTMLOptionElement>("option", { name: /保留第一列/ });
-  change("上游提交版本", option.value);
-  expect(submit()).toBeEnabled();
-  click("成员");
-  fixture.tasks[0].current_submission_id = "replacement";
-  click("任务");
-  expect(await screen.findByLabelText("上游提交版本")).toHaveValue(option.value);
-  expect(submit()).toBeDisabled();
-  expect(screen.getByRole("alert")).toHaveTextContent("上游任务的当前提交已变化");
-  fireEvent.submit(submit().closest("form")!);
-  expect(fixture.writes).toHaveLength(0);
-  fireEvent.click(screen.getByLabelText("钉选上游提交版本"));
-  expect(submit()).toBeEnabled();
 });

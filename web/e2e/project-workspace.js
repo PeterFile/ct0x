@@ -26,6 +26,7 @@ async page => {
   await goal.waitFor();
   if (await page.getByLabel("验收条件").count()) throw new Error("任务仍要求验收条件");
   if (await page.getByLabel("请求工作区写入").count()) throw new Error("任务仍有写入勾选");
+  if (await page.getByText("任务依赖", { exact: true }).count() || await page.getByLabel("上游任务").count()) throw new Error("新建任务仍要求选择上游");
   const title = "核对导出字段";
   await goal.fill(title);
   await page.screenshot({ path: "task.png" });
