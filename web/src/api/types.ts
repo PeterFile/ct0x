@@ -312,6 +312,7 @@ export interface TaskInput {
 }
 
 export interface Task extends TaskInput {
+  pause_state?: "requested" | "paused";
   id: ID;
   project_id: ID;
   channel_id: ID;
@@ -1100,6 +1101,7 @@ export type REST = {
   & Record<`GET ${ChannelPath}/messages` | `GET ${ChannelPath}/history`, Query<HistoryQuery, Page<Message>>>
   & Record<`GET ${ChannelPath}/references`, Query<{ task_id?: ID; q?: string }, { items: MessageReference[]; partial?: boolean }>>
   & Record<`POST ${ChannelPath}/messages`, Command<MessageInput, MessageResult>>
+  & Record<`POST ${ChannelPath}/messages/{message}/sync`, Command<{ task_id: ID }, TaskWorkInput>>
   & Record<`POST ${ChannelPath}/messages/{message}/reroute`, Command<RerouteMessageInput, MessageResult>>
   & Record<`GET ${ChannelPath}/policy`, Response<Policy>>
   & Record<`PUT ${ChannelPath}/policy`, Command<PolicyInput, Policy>>
@@ -1114,6 +1116,7 @@ export type REST = {
   & Record<`POST ${ChannelPath}/tasks`, Command<TaskInput, Task>>
   & Record<`POST ${ChannelPath}/subareas`, Command<SubareaInput, Task>>
   & Record<`GET ${TaskPath}`, Response<TaskDetails>>
+  & Record<`POST ${TaskPath}/pause` | `POST ${TaskPath}/resume`, Command<Record<string, never>, Task>>
   & Record<`POST ${TaskPath}/cancel`, Command<{ reason?: string }, Task>>
   & Record<`GET ${TaskPath}/attempts`, Paged<Attempt>>
   & Record<`POST ${TaskPath}/attempts`, Command<AttemptInput, Attempt>>
@@ -1227,6 +1230,7 @@ export interface ChannelTodo {
 }
 
 export interface MemberTools {
+  coordinate_task: Command<ToolWrite & { task_id: ID; action: "append" | "pause" | "resume"; source_message_id?: ID; correction?: string }, Task>;
   channel_todos: Command<PageQuery & { action: "list" }, Page<ChannelTodo>>
     | Command<ToolWrite & ({ action: "add"; title: string } | { action: "update"; todo_id: ID; title?: string }) & {
       task_id?: ID; done?: boolean;

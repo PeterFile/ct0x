@@ -2,6 +2,8 @@ import { clearSentSubarea } from "./Subareas";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { App } from "../../App";
+import { SubareaBar } from "./Subareas";
+import type { Task } from "../../api/types";
 import { stubDialogMethods } from "../../test/dialog";
 
 stubDialogMethods();
@@ -162,6 +164,31 @@ it("创建子区的草稿独立保存，指定负责人后进入新消息流", a
   expect(composer()).toHaveValue("");
   fireEvent.click(button("返回主频道"));
   expect(composer()).toHaveValue("尚未发送");
+});
+
+it("暂停和恢复以执行回执为准，已请求暂停期间不允许继续", async () => {
+  const onRefresh = vi.fn();
+  const context = {
+    path, readOnly: false, members: [], questions: [], receipts: [], unread: new Map(),
+    onAnswer: vi.fn(), onOpen: vi.fn(), onRefresh,
+  };
+  const bar = (pause_state?: Task["pause_state"], readOnly = false) =>
+    <SubareaBar task={{ ...task, status: pause_state === "paused" ? "blocked" : "running", pause_state }}
+      context={{ ...context, readOnly }} onDetails={vi.fn()} />;
+  const view = render(bar());
+  fireEvent.click(button("请求暂停"));
+  await waitFor(() => expect(onRefresh).toHaveBeenCalledOnce());
+  expect(writes).toEqual([{ url: path + "/tasks/a/pause", body: {} }]);
+  view.rerender(bar("requested"));
+  expect(screen.getByText(/已请求暂停/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: /请求暂停|继续工作/ })).toBeNull();
+  view.rerender(bar("paused", true));
+  expect(screen.getByText(/已暂停/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "继续工作" })).toBeNull();
+  view.rerender(bar("paused"));
+  fireEvent.click(button("继续工作"));
+  await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(2));
+  expect(writes[1]).toEqual({ url: path + "/tasks/a/resume", body: {} });
 });
 
 it("只清理已收到回执且未再编辑的创建草稿", () => {

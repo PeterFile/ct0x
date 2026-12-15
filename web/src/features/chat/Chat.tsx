@@ -23,7 +23,7 @@ import { answerQuote, canReply, clearSentAnswer, hasMention, matchAnswer, pendin
 import { attachmentText, clearSentDraft, draftAttachmentIDs, draftChanged, draftContent, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "./draft";
 import type { Draft, Quote, TaskReference } from "./draft";
 import type { ChatUpload } from "./uploads";
-import { ReferenceList, ReferencePicker } from "./References";
+import { ReferenceList, ReferencePicker, SyncMessage } from "./References";
 import "./chat.css";
 
 const shortcutKey = "aw:v1:composer-shortcut";
@@ -114,6 +114,7 @@ export function Chat({
   const [draft, setDraft] = useState(() => readLocal(draftKey, emptyDraft));
   const [failure, setFailure] = useState("");
   const [shortcut, setShortcut] = useState(() => readLocal<SendShortcut>(shortcutKey, "enter"));
+  const [syncId, setSyncId] = useState<string>();
   const [preview, setPreview] = useState<PreviewReference>();
   const [writing, setWriting] = useState(false);
   const [picker, setPicker] = useState<Picker | null>(null);
@@ -419,6 +420,7 @@ export function Chat({
                   </button>}
                 </div>
                 <MessageActions content={message.content} extra={!readOnly && <CollectExperience message={message} items={feed.items} />}
+                  onSync={!readOnly && !subareaId && !message.subarea_id && message.source_kind === "local_user_chat" ? () => setSyncId(message.id) : undefined}
                   onReply={readOnly ? undefined : () => {
                     storeDraft({ ...draft, ordinary: undefined, quote: canReply(path, message, decision) ? answerQuote(message, decision) : message });
                     textarea.current?.focus();
@@ -604,6 +606,7 @@ export function Chat({
           </div>
         </form>}
     </div>
+    {syncId && <SyncMessage names={names} path={path} messageId={syncId} close={() => setSyncId(undefined)} />}
     {preview && <FilePreview reference={preview} onClose={() => setPreview(undefined)} />}
   </div>;
 }
@@ -628,7 +631,7 @@ function MessageQuote({ id, path, source, excerpt, quoted, label, locate }: {
   </button>;
 }
 
-function MessageActions({ content, onReply, extra }: { content: string; extra?: ReactNode; onReply?: () => void }) {
+function MessageActions({ content, onReply, onSync, extra }: { content: string; extra?: ReactNode; onReply?: () => void; onSync?: () => void }) {
   const [feedback, setFeedback] = useState("");
   useEffect(() => {
     if (!feedback) return;
@@ -649,6 +652,9 @@ function MessageActions({ content, onReply, extra }: { content: string; extra?: 
     {feedback && <span role="status">{feedback}</span>}
     {onReply && <button type="button" className="icon-button" onClick={onReply} aria-label="回复" title="回复">
       <Icon name="reply" size={18} />
+    </button>}
+    {onSync && <button type="button" className="icon-button" onClick={onSync} aria-label="同步到子区" title="同步到子区">
+      <Icon name="reconcile" size={17} />
     </button>}
     <button type="button" className="icon-button" onClick={() => void copy()} aria-label="复制消息" title="复制消息">
       <Icon name={feedback === "消息已复制" ? "check" : "copy"} size={17} />

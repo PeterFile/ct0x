@@ -11,7 +11,7 @@ import {
   projectPath, RecordView, Select, Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 import { ChannelTodos } from "../chat/ChannelTodos";
-import { taskStates } from "./task-status";
+import { taskStates, taskStatusLabel } from "./task-status";
 import { useTaskDrafts, type TaskDraft, type TaskDrafts } from "./task-draft";
 import { TaskSourceLink, TaskSourcePicker } from "./TaskSources";
 import { TaskCollaboration } from "./task-collaboration";
@@ -48,7 +48,7 @@ export function Tasks({ context, write }: ViewProps) {
       <PickList items={page.data?.items ?? []} selected={selected} onPick={item => setSelected(item.id)}
         render={item => <>
           {item.assignee_member_id ? <Avatar id={item.assignee_member_id} size={32} /> : <Icon name="tasks" size={24} />}
-          <span>{item.title} <small data-state={item.status}>· {taskStates[item.status]}</small></span>
+          <span>{item.title} <small data-state={item.status}>· {taskStatusLabel(item)}</small></span>
         </>} empty="当前频道没有任务。" />
       {page.controls}
     </Data>}>
@@ -173,7 +173,7 @@ function TaskDetailsView(props: TaskProps) {
       {task.assignee_member_id ? <Avatar id={task.assignee_member_id} /> : <Icon name="tasks" size={32} />}
       <div>
         <h3>{task.title}</h3>
-        <span data-state={task.status}>{taskStates[task.status]}</span>
+        <span data-state={task.status}>{taskStatusLabel(task)}</span>
         <span className="muted"> · 任务版本 {task.revision}</span>
       </div>
     </div>
