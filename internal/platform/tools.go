@@ -636,7 +636,17 @@ func proposeChatWork(tx domain.Transaction, events *[]domain.Event, a access, in
 		}
 		source.RecipientMemberIDs = []domain.ID{owner}
 	}
-	out.Decision, out.Task, err = admitChatProposal(tx, events, source, []domain.ID{owner}, proposal)
+	var handoff *domain.Message
+	if progress := strings.TrimSpace(in.Handoff); progress != "" || len(in.HandoffFiles) > 0 {
+		if progress == "" || len(progress) > 4096 || len(in.HandoffFiles) > 16 {
+			return out, domain.Invalid
+		}
+		handoff = &domain.Message{SenderID: a.member.ID, SourceKind: domain.SourceMember, Content: "主频道交接：" + progress}
+		for _, path := range in.HandoffFiles {
+			handoff.References = append(handoff.References, domain.MessageReference{Kind: "file", CopyID: source.ProjectID, Path: path})
+		}
+	}
+	out.Decision, out.Task, err = admitChatProposal(tx, events, source, []domain.ID{owner}, proposal, handoff)
 	if err == nil && in.AssigneeMemberID != "" && out.Task != nil && out.Task.AssigneeMemberID != owner {
 		return out, domain.Conflict
 	}

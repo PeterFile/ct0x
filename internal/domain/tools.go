@@ -189,12 +189,14 @@ type RunExplanation struct {
 
 type ToolCreateTaskInput struct {
 	ToolWrite
-	SourceMessageID      ID     `json:"source_message_id,omitempty"`
-	ObjectiveMessageID   ID     `json:"objective_message_id,omitempty"`
-	RequirementMessageID ID     `json:"requirement_message_id,omitempty"`
-	RequirementQuote     string `json:"requirement_quote,omitempty"`
-	AssigneeMemberID     ID     `json:"assignee_member_id,omitempty"`
-	Title                string `json:"title"`
+	Handoff              string   `json:"handoff,omitempty"`
+	HandoffFiles         []string `json:"handoff_files,omitempty"`
+	SourceMessageID      ID       `json:"source_message_id,omitempty"`
+	ObjectiveMessageID   ID       `json:"objective_message_id,omitempty"`
+	RequirementMessageID ID       `json:"requirement_message_id,omitempty"`
+	RequirementQuote     string   `json:"requirement_quote,omitempty"`
+	AssigneeMemberID     ID       `json:"assignee_member_id,omitempty"`
+	Title                string   `json:"title"`
 }
 
 type ToolProposeDecisionInput struct {

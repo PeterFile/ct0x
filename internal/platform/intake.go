@@ -34,7 +34,7 @@ func taskRouteSource(r domain.Reader, source domain.Message) (routeproposal.Prop
 	return admitted.Route, err == nil, err
 }
 
-func admitChatProposal(tx domain.Transaction, events *[]domain.Event, source domain.Message, recipients []domain.ID, route routeproposal.Proposal) (*domain.Decision, *domain.Task, error) {
+func admitChatProposal(tx domain.Transaction, events *[]domain.Event, source domain.Message, recipients []domain.ID, route routeproposal.Proposal, handoff *domain.Message) (*domain.Decision, *domain.Task, error) {
 	if !localRouteTextInScope(source.Scope, source) || route.Intent == routeproposal.DiscussOnly || route.Intent == routeproposal.HoldWork {
 		return nil, nil, domain.Forbidden
 	}
@@ -59,6 +59,19 @@ func admitChatProposal(tx domain.Transaction, events *[]domain.Event, source dom
 	result.Decision, result.Task, err = decideChatAdmission(tx, events, source, recipients, route)
 	if err != nil {
 		return nil, nil, err
+	}
+	if handoff != nil && result.Task != nil {
+		handoff.References, err = messageReferences(tx, source.Scope, handoff.References)
+		if err != nil {
+			return nil, nil, err
+		}
+		handoff.ID, handoff.Scope, handoff.TaskID, handoff.SubareaID, handoff.CreatedAt = newID(), source.Scope, result.Task.ID, result.Task.ID, now()
+		if _, err = insertMessage(tx, events, *handoff); err != nil {
+			return nil, nil, err
+		}
+		if err = linkTaskMessage(tx, source.Scope, result.Task.ID, handoff.ID, handoff.SenderID, "handoff"); err != nil {
+			return nil, nil, err
+		}
 	}
 	record.Result, err = json.Marshal(result)
 	if err != nil {

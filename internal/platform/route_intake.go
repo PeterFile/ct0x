@@ -583,7 +583,7 @@ func (s *Service) commitProposedRoute(tx domain.Transaction, events *[]domain.Ev
 		if err := insertMessageRouteEvent(tx, source, "chat_work_proposed", facts); err != nil {
 			return err
 		}
-		decision, task, err := admitChatProposal(tx, events, source, recipients, *proposal)
+		decision, task, err := admitChatProposal(tx, events, source, recipients, *proposal, nil)
 		if err != nil {
 			return err
 		}

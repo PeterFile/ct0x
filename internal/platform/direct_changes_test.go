@@ -393,3 +393,78 @@ func TestChatAlongsidePrivateProjectCopies(t *testing.T) {
 		t.Fatal("用户草稿已改变")
 	}
 }
+
+func TestChatWorkHandoff(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := answerWorkspace{root: root}
+	repo.git(t, "init", "-q")
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("label.txt", "before")
+	repo.git(t, "add", "label.txt")
+	repo.git(t, "commit", "-qm", "base")
+	write("draft.txt", "private draft")
+	f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
+	admin := f.member(t, "默认接话人", domain.Permanent)
+	owner := f.member(t, "接手成员", domain.Permanent)
+	setChatDefault(t, f, admin.ID, "default")
+	ready := budgetedDiscussionProvider(f)
+	if err = f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	source := f.message(t, domain.MessageInput{Content: "修复导出文案并核对关联页面"}, key("source")).Message
+	chat := takeBudgetedDiscussionRuns(t, ready, f.scope, admin)[admin.ID]
+	if chat.request.CWD != root {
+		t.Fatal("主频道没有使用项目原目录")
+	}
+	write("label.txt", "after")
+	in := domain.ToolCreateTaskInput{SourceMessageID: source.ID, Title: "导出文案", AssigneeMemberID: owner.ID, Handoff: "已调整导出按钮，待同步详情页", HandoffFiles: []string{"label.txt"}}
+	call := func(k string) (domain.ID, error) {
+		in.IdempotencyKey = k
+		raw, err := f.s.CallMemberTool(f.ctx, chat.id, domain.MemberCall{Name: domain.ToolCreateTask, Input: in, PayloadSHA256: key(k).PayloadSHA256})
+		if err != nil {
+			return "", err
+		}
+		task := raw.(domain.MessageResult).Task
+		if task == nil {
+			t.Fatal("没有创建子区")
+		}
+		return task.ID, nil
+	}
+	in.HandoffFiles = []string{"../label.txt"}
+	if _, err := call("unsafe"); !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("未拒绝项目外路径 %v", err)
+	}
+	in.HandoffFiles = []string{"label.txt"}
+	first, err := call("create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := call("retry")
+	if err != nil || first != again {
+		t.Fatalf("重复交接 %v", err)
+	}
+	chat.finish <- ""
+	select {
+	case work := <-ready:
+		defer func() { work.finish <- "" }()
+		req := work.request
+		if work.id.TaskID != first || work.id.MemberID != owner.ID || req.CWD == root || !strings.Contains(req.Prompt, source.Content) || strings.Count(req.Prompt, in.Handoff) != 1 || !strings.Contains(req.Prompt, "label.txt") || !strings.Contains(req.Prompt, root) {
+			t.Fatal("负责人没有收到独立工作树、原话与唯一的原目录文件交接")
+		}
+		if _, err := os.Stat(filepath.Join(req.CWD, "draft.txt")); !os.IsNotExist(err) {
+			t.Fatal("工作树混入用户草稿")
+		}
+		if body, err := os.ReadFile(filepath.Join(root, "label.txt")); err != nil || string(body) != "after" {
+			t.Fatal("原目录进展丢失")
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("未收到交接任务")
+	}
+}

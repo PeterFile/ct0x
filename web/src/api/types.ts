@@ -1164,6 +1164,8 @@ export interface MemberTools {
   }, Page<HistoryRecord>>;
   publish_run_explanation: Command<ToolWrite & { text: string }, { turn_id: ID; text: string; created_at: Timestamp }>;
   create_task: Command<ToolWrite & Pick<TaskInput, "title"> & {
+    handoff?: string;
+    handoff_files?: string[];
     source_message_id?: ID;
     objective_message_id?: ID;
     requirement_message_id?: ID;
