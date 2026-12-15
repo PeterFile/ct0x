@@ -14,11 +14,15 @@ case "${1:-}" in
     ;;
   worktree-browser)
     (cd web && npm run build)
-    AW_RUN_WORKTREE_E2E=1 exec go test -count=1 -run '^Test(WorktreeWriteUsesPrivateAttemptRoot|ProjectWorkspaceBrowser)$' ./internal/platform
+    export AW_RUN_WORKTREE_E2E=1
+    exec python3 .github/scripts/go_required.py ./internal/platform \
+      TestWorktreeWriteUsesPrivateAttemptRoot TestProjectWorkspaceBrowser
     ;;
   chat-browser)
     (cd web && npm run build)
-    AW_RUN_LIVE_CHAT_E2E=1 exec go test -count=1 -run '^TestLiveChatBrowser$' ./internal/platform
+    export AW_RUN_LIVE_CHAT_E2E=1
+    exec python3 .github/scripts/go_required.py ./internal/platform \
+      TestLiveChatBrowser
     ;;
   ci-duration)
     gh run view "${2:?requires a PR run ID}" --json createdAt,event,jobs | jq -er '
