@@ -175,6 +175,7 @@ type Service interface {
 	ChannelTodos(context.Context, Scope, PageQuery) (Page[ChannelTodo], error)
 	Tasks(context.Context, Scope, PageQuery) (Page[Task], error)
 	Task(context.Context, Scope, ID) (TaskDetails, error)
+	CreateSubarea(context.Context, Scope, SubareaInput, Mutation) (Task, error)
 	CreateTask(context.Context, Scope, TaskInput, Mutation) (Task, error)
 	CancelTask(context.Context, Scope, ID, string, Mutation) (Task, error)
 	Attempts(context.Context, Scope, ID, PageQuery) (Page[Attempt], error)

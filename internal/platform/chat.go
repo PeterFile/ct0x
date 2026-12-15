@@ -161,7 +161,7 @@ func queueChatMessage(tx domain.Transaction, events *[]domain.Event, m domain.Me
 }
 
 func enqueue(tx domain.Transaction, events *[]domain.Event, m domain.Message, member domain.ID, w domain.Wakeup) (domain.Delivery, error) {
-	d := domain.Delivery{ID: newID(), Scope: m.Scope, MessageID: m.ID, RecipientMemberID: member, State: domain.DeliveryQueued, CreatedAt: now()}
+	d := domain.Delivery{ID: newID(), Scope: m.Scope, MessageID: m.ID, RecipientMemberID: member, TaskInput: w.Reason == "task_input", State: domain.DeliveryQueued, CreatedAt: now()}
 	if err := tx.InsertDelivery(d); err != nil {
 		return d, err
 	}

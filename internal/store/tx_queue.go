@@ -31,7 +31,12 @@ const readyWakeupScopes = ` AND (project_id,channel_id,member_id) IN (
 
 const modelWakeupScopes = ` OR (model <> '' AND provider_id IN (SELECT value FROM json_each(?)))`
 
-var wakeupLaneTail = ` AND ` + activeQueueScope("wakeups") + ` AND NOT EXISTS(SELECT 1 FROM turns t WHERE t.state IN ` + activeRunStates + `
+var wakeupLaneTail = ` AND ` + activeQueueScope("wakeups") + `
+	AND (wakeups.reason<>'task_input' OR NOT EXISTS(SELECT 1 FROM wakeups seed
+		WHERE seed.project_id=wakeups.project_id AND seed.channel_id=wakeups.channel_id AND seed.task_id=wakeups.task_id
+			AND seed.assignment_id=wakeups.assignment_id AND seed.member_id=wakeups.member_id
+			AND seed.reason='authorized_work' AND seed.state='pending'))
+	AND NOT EXISTS(SELECT 1 FROM turns t WHERE t.state IN ` + activeRunStates + `
 	AND (t.project_id,t.channel_id,t.member_id) =
 		(wakeups.project_id,wakeups.channel_id,wakeups.member_id) AND t.task_id IS wakeups.task_id)
 	ORDER BY created_at,id LIMIT ?`

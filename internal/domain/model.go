@@ -2,7 +2,7 @@ package domain
 
 import "time"
 
-const SchemaRevision = "r24-refs"
+const SchemaRevision = "r24-dispatch"
 
 type ExecutionNodeID string
 
@@ -343,6 +343,7 @@ const (
 )
 
 type MessageRouteReceipt struct {
+	WorkInputState     string             `json:"work_input_state,omitempty"`
 	Status             MessageRouteStatus `json:"status"`
 	Detail             string             `json:"detail,omitempty"`
 	RecipientMemberIDs []ID               `json:"recipient_member_ids,omitempty"`
@@ -406,6 +407,7 @@ type Delivery struct {
 	Scope
 	MessageID         ID            `json:"message_id"`
 	RecipientMemberID ID            `json:"recipient_member_id"`
+	TaskInput         bool          `json:"-"`
 	State             DeliveryState `json:"state"`
 	Error             string        `json:"error,omitempty"`
 	CreatedAt         time.Time     `json:"created_at"`

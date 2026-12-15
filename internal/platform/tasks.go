@@ -325,7 +325,7 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 		if err != nil {
 			return w, err
 		}
-		if localRouteTextInScope(scope, quoted) {
+		if localRouteTextInScope(scope, quoted) && !(source.SubareaID == id && source.Content == quoted.Content) {
 			if err := linkTaskMessage(tx, scope, id, quoted.ID, domain.LocalUser, "linked_user_message"); err != nil {
 				return w, err
 			}

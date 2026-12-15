@@ -2,6 +2,7 @@ package platform
 
 import (
 	"errors"
+	"strings"
 
 	"agentworkspace/internal/domain"
 )
@@ -120,6 +121,19 @@ func completeTaskIfReady(tx domain.Transaction, events *[]domain.Event, scope do
 	task.Status, task.CompletedAttemptID, task.CompletedAt = domain.TaskCompleted, owner.ID, &at
 	task.ActiveAttemptID = ""
 	if err := tx.SaveTask(task.Task); err != nil {
+		return err
+	}
+	summary := "已完成：" + task.Title
+	if turn.ReplyMessageID != "" {
+		reply, err := tx.Message(scope, turn.ReplyMessageID)
+		if err != nil {
+			return err
+		}
+		if reply.SenderID == task.AssigneeMemberID && reply.SourceKind == domain.SourceMember && strings.TrimSpace(reply.Content) != "" {
+			summary += "。" + strings.Join(strings.Fields(reply.Content), " ")
+		}
+	}
+	if _, err := recordAnnouncement(tx, events, scope, task.ID, task.AssigneeMemberID, domain.SourceMember, textExcerpt(summary, 240)); err != nil {
 		return err
 	}
 	if err := releaseTaskTeam(tx, events, scope, task.ID); err != nil {

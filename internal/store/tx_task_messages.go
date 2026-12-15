@@ -32,28 +32,3 @@ func (r repository) TaskMessages(s domain.Scope, task domain.ID, after, through 
 		WHERE l.project_id=? AND l.channel_id=? AND l.task_id=?
 		AND l.sequence>? AND (?=0 OR l.sequence<=?) ORDER BY l.sequence`, s.ProjectID, s.ChannelID, task, after, through, through)
 }
-
-func (r repository) TaskForWorkMessage(s domain.Scope, id domain.ID) (domain.ID, error) {
-	ids, err := readList(r, func(row scanner) (id domain.ID, err error) {
-		err = row.Scan(&id)
-		return
-	}, `SELECT a.task_id FROM messages m
-		JOIN turns t ON t.reply_message_id=m.id AND t.project_id=m.project_id AND t.channel_id=m.channel_id
-		JOIN attempts a ON a.turn_id=t.id AND a.task_id=t.task_id AND a.project_id=t.project_id AND a.channel_id=t.channel_id
-		JOIN wakeups q ON q.id=t.wakeup_id AND q.task_id=t.task_id AND q.member_id=t.member_id AND q.assignment_id=a.assignment_id
-		JOIN tasks w ON w.id=a.task_id AND w.revision=a.task_revision AND w.assignee_member_id=t.member_id
-		JOIN assignments x ON x.id=a.assignment_id AND x.task_id=w.id AND x.worker_member_id=t.member_id AND x.status='completed'
-		WHERE m.id=?1 AND m.project_id=?2 AND m.channel_id=?3 AND m.sender_id=t.member_id
-		AND m.source_kind='member' AND t.state='succeeded' AND a.state='succeeded' AND NULLIF(t.receipt_json,'')->>'$.text'=m.content
-		UNION
-		SELECT l.task_id FROM task_message_links l JOIN messages m ON m.id=l.message_id
-		WHERE l.message_id=?1 AND l.project_id=?2 AND l.channel_id=?3 AND m.source_kind='local_user_chat'
-		AND m.sender_id='user' AND l.linked_by='platform' AND l.reason IN ('task_admission','user_request') LIMIT 2`, id, s.ProjectID, s.ChannelID)
-	if err != nil || len(ids) == 0 {
-		return "", err
-	}
-	if len(ids) != 1 {
-		return "", domain.PreconditionFailed
-	}
-	return ids[0], nil
-}

@@ -296,6 +296,9 @@ func restRoutes(s domain.Service) []Route {
 		change(http.MethodPost, channelPath+"/tasks", "", http.StatusCreated, func(q request, body domain.TaskInput, mutation domain.Mutation) (domain.Task, error) {
 			return s.CreateTask(q.ctx, q.scope, body, mutation)
 		}),
+		change(http.MethodPost, channelPath+"/subareas", "", http.StatusCreated, func(q request, body domain.SubareaInput, mutation domain.Mutation) (domain.Task, error) {
+			return s.CreateSubarea(q.ctx, q.scope, body, mutation)
+		}),
 		change(http.MethodPost, taskPath+"/cancel", "", http.StatusAccepted, func(q request, body cancelTaskInput, mutation domain.Mutation) (domain.Task, error) {
 			return s.CancelTask(q.ctx, q.scope, q.id("task"), body.Reason, mutation)
 		}),

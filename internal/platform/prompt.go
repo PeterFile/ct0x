@@ -105,7 +105,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				if guest {
 					req.SystemPrompt += " 你受邀在本子区临时发言。只回答本次问题，不接手、不修改代码。"
 				} else {
-					req.SystemPrompt += " 你仍是本子区负责人。追问旧结果只答复。"
+					req.SystemPrompt += " 你仍是本子区负责人。结合上下文判断用户意图。追问旧结果、讨论和供参考的信息只答复。明确续改时用 coordinate_task 的 append 向本区追加本轮 source_message_id，不重投已排队的输入。"
 				}
 			} else if err := loadChatBoard(tx, job, p, &input); err != nil {
 				return err

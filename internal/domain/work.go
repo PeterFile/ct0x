@@ -37,6 +37,11 @@ type TaskInput struct {
 	WorkspaceWrite   bool     `json:"workspace_write,omitempty"`
 }
 
+type SubareaInput struct {
+	TaskInput
+	References []MessageReference `json:"references,omitempty"`
+}
+
 type Task struct {
 	ID        ID `json:"id"`
 	ProjectID ID `json:"project_id"`

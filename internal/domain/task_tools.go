@@ -1,5 +1,12 @@
 package domain
 
+type ToolCoordinateTaskInput struct {
+	ToolWrite
+	TaskID          ID     `json:"task_id"`
+	Action          string `json:"action"`
+	SourceMessageID ID     `json:"source_message_id,omitempty"`
+}
+
 type ToolConfirmWorkInputArgs struct {
 	ToolWrite
 	WorkInputID ID `json:"work_input_id"`

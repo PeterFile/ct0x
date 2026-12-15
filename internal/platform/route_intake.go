@@ -43,7 +43,6 @@ type chatRouteSetup struct {
 	policy      domain.Policy
 	quote       domain.Message
 	workBlocked bool
-	followup    *workReference
 }
 
 func (r chatRouteSetup) channelScope() domain.Scope {
@@ -80,14 +79,6 @@ func (s *Service) chatRouteSetup(r domain.Reader, m domain.Message) (setup chatR
 		return setup, err
 	}
 	setup.workBlocked, err = chatWorkBlocked(r, m)
-	if err != nil || setup.workBlocked || (m.TaskID == "" && setup.quote.ID == "") {
-		return setup, err
-	}
-	setup.followup, err = completedWorkReference(r, m, setup.quote)
-	if setup.followup != nil && !asksForChange(m.Content) {
-		setup.workBlocked = true
-		setup.followup = nil
-	}
 	return setup, err
 }
 
@@ -307,15 +298,15 @@ func (s *Service) failUserRoute(ctx context.Context, intent domain.DispatchInten
 }
 
 func (s *Service) routeWithoutModel(tx domain.Transaction, events *[]domain.Event, intent domain.DispatchIntent, source domain.Message, setup chatRouteSetup) (bool, error) {
-	if setup.followup != nil {
-		return false, nil
+	if source.SubareaID != "" {
+		return true, s.routeSubarea(tx, events, intent, source, setup)
 	}
 	targets := intent.Input.RecipientMemberIDs
 	kind := "explicit"
 	explicit := len(targets) != 0
 	if !explicit {
 		kind = "quote"
-		if setup.quote.SourceKind == domain.SourceMember && source.TaskID == "" && source.SubareaID == "" {
+		if setup.quote.SourceKind == domain.SourceMember && setup.quote.SubareaID == "" && setup.quote.TaskID == "" && source.TaskID == "" {
 			targets = []domain.ID{setup.quote.SenderID}
 		}
 	}
@@ -478,7 +469,7 @@ func chatOnlyMessage(source domain.Message) bool {
 }
 
 func chatWorkBlocked(r domain.Reader, source domain.Message) (bool, error) {
-	if chatOnlyMessage(source) {
+	if chatOnlyMessage(source) || discussionFollowup(source) {
 		return true, nil
 	}
 	if source.ReplyToMessageID == "" || explicitlyContinuesHeldWork(source) {
@@ -532,8 +523,8 @@ func referencesChatOnlyMessage(r domain.Reader, source domain.Message) (bool, er
 }
 
 func linkedTaskAction(source domain.Message) string {
-	body := strings.TrimSpace(source.Content)
-	if source.TaskID == "" || chatOnlyMessage(source) || strings.ContainsAny(body, "？?") {
+	body := strings.TrimSpace(directoryQuotes.ReplaceAllString(source.Content, " "))
+	if source.TaskID == "" || chatOnlyMessage(source) || discussionFollowup(source) {
 		return ""
 	}
 	for _, clause := range strings.FieldsFunc(body, func(r rune) bool {
@@ -565,32 +556,7 @@ func linkedTaskAction(source domain.Message) string {
 
 func (s *Service) commitProposedRoute(tx domain.Transaction, events *[]domain.Event, intent domain.DispatchIntent, source domain.Message, setup chatRouteSetup, eval messageRouteEvaluation) error {
 	proposal := eval.Proposal
-	if ref := setup.followup; ref != nil {
-		if proposal == nil || proposal.Intent != routeproposal.NewWork || proposal.TaskID != "" {
-			question := "请说明这次要调整的内容和范围"
-			if proposal != nil && proposal.Intent == routeproposal.Clarify {
-				question = proposal.Clarification
-			}
-			return clarifyMessageRoute(tx, events, intent, source, setup.policy, question, nil)
-		}
-		targets := intent.Input.RecipientMemberIDs
-		if len(targets) == 0 {
-			targets = []domain.ID{ref.owner}
-		}
-		if len(targets) != 1 {
-			return clarifyMessageRoute(tx, events, intent, source, setup.policy, "请指定一位处理这次修改的成员", nil)
-		}
-		members, unavailable, err := s.chatRecipients(tx, setup, targets)
-		if err != nil {
-			return err
-		}
-		if unavailable {
-			return finishMessageRoute(tx, events, intent, source, nil, domain.MessageRouteUnavailable, "原负责人或指定成员当前不可用，请重新安排", nil)
-		}
-		source.RecipientMemberIDs = members
-		proposal.Speakers = []routeproposal.Speaker{{ID: members[0], Kind: routeproposal.MemberSpeaker}}
-		proposal.ObjectiveMessageID = ""
-	} else if proposal != nil && source.TaskID != "" && linkedTaskAction(source) == "" &&
+	if proposal != nil && source.TaskID != "" && linkedTaskAction(source) == "" &&
 		(proposal.Intent == routeproposal.NewWork || proposal.Intent == routeproposal.ContinueTask) {
 		proposal = &routeproposal.Proposal{Intent: routeproposal.Discuss, TaskID: source.TaskID,
 			Speakers: proposal.Speakers, Workspace: routeproposal.Workspace{Need: routeproposal.NoWorkspaceNeed, Target: routeproposal.NoTarget, Limit: routeproposal.Unchanged}}
@@ -615,7 +581,7 @@ func (s *Service) commitProposedRoute(tx domain.Transaction, events *[]domain.Ev
 		if err := insertMessageRouteEvent(tx, source, "chat_work_proposed", facts); err != nil {
 			return err
 		}
-		decision, task, err := admitChatProposal(tx, events, source, recipients, *proposal, setup.followup)
+		decision, task, err := admitChatProposal(tx, events, source, recipients, *proposal)
 		if err != nil {
 			return err
 		}
@@ -704,6 +670,9 @@ func finishMessageRoute(tx domain.Transaction, events *[]domain.Event, intent do
 		return err
 	}
 	emitMessage(events, source)
+	if source.SubareaID != "" {
+		return completeTaskIfReady(tx, events, source.Scope, source.SubareaID)
+	}
 	return completeTaskIfReady(tx, events, source.Scope, source.TaskID)
 }
 
