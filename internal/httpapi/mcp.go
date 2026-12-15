@@ -6,6 +6,7 @@ import (
 	"errors"
 	"mime"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -128,9 +129,20 @@ func memberMCP(s domain.Service) http.HandlerFunc {
 				writeRPCResult(w, call.ID, struct{}{}, observe)
 				return
 			}
+			names, err := s.ListMemberTools(r.Context(), identity)
+			if err != nil {
+				writeProblem(w, err)
+				return
+			}
+			tools := make([]toolDefinition, 0, len(names))
+			for _, tool := range memberTools {
+				if slices.Contains(names, tool.Name) {
+					tools = append(tools, tool)
+				}
+			}
 			writeRPCResult(w, call.ID, struct {
 				Tools []toolDefinition `json:"tools"`
-			}{memberTools[:]}, observe)
+			}{tools}, observe)
 		case "tools/call":
 			var params toolParams
 			if !decodeObject(call.Params, &params, false) {

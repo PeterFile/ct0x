@@ -447,8 +447,6 @@ CREATE TABLE mandates (
     authority_generation INTEGER NOT NULL DEFAULT 1 CHECK(authority_generation > 0),
     routing_decision_id TEXT NOT NULL DEFAULT '',
     routing_kind TEXT NOT NULL DEFAULT 'create_new' CHECK(routing_kind IN ('create_new', 'link_existing')),
-    routing_reason TEXT NOT NULL DEFAULT '',
-    origin_trigger_id TEXT NOT NULL DEFAULT '',
     origin_message_id TEXT,
     authority_kind TEXT NOT NULL DEFAULT 'local_user_explicit'
         CHECK(authority_kind IN ('local_user_explicit', 'project_policy_preauth')),
@@ -871,8 +869,6 @@ WHEN OLD.status IN ('revoked', 'superseded')
   OR NEW.authority_generation <> OLD.authority_generation
   OR NEW.routing_decision_id <> OLD.routing_decision_id
   OR NEW.routing_kind <> OLD.routing_kind
-  OR NEW.routing_reason <> OLD.routing_reason
-  OR NEW.origin_trigger_id <> OLD.origin_trigger_id
   OR NEW.origin_message_id IS NOT OLD.origin_message_id
   OR NEW.authority_kind <> OLD.authority_kind
   OR NEW.authorized_by <> OLD.authorized_by

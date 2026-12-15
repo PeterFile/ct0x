@@ -2,7 +2,7 @@ package domain
 
 import "time"
 
-const SchemaRevision = "r24-dispatch"
+const SchemaRevision = "r24-roles"
 
 type ExecutionNodeID string
 

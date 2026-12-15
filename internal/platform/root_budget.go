@@ -102,17 +102,7 @@ func rootBudgetForWake(r domain.Reader, wake domain.Wakeup) (domain.RootBudgetAc
 	if err != nil || task.Mandate == nil {
 		return activity, false, err
 	}
-	mandate := *task.Mandate
-	if mandate.ParentMandateID != "" {
-		parent, _, err := r.SplitParentAuthority(wake.Scope, mandate.ParentMandateID)
-		if err != nil && !errors.Is(err, domain.NotFound) {
-			return activity, false, err
-		}
-		if err == nil {
-			mandate = parent
-		}
-	}
-	origin, err := authoritySourceCurrent(r, wake.Scope, mandate.OriginMessageID)
+	origin, err := authoritySourceCurrent(r, wake.Scope, task.Mandate.OriginMessageID)
 	if err != nil {
 		return activity, false, err
 	}

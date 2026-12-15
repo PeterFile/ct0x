@@ -118,6 +118,7 @@ func TestMCPDraftApprovalPinsOnlyTheSelectedReadGrant(t *testing.T) {
 				return directoryRoute{intent: routeproposal.Discuss}
 			}), "")
 			worker := f.member(t, "调查负责人", domain.Permanent)
+			setChatDefault(t, f, worker.ID, "draft-default")
 			grant, err := f.s.SaveGrant(f.ctx, f.scope, "", domain.GrantInput{MemberID: worker.ID, Root: t.TempDir(), Scope: domain.ReadOnly}, key("read directory"))
 			if err != nil {
 				t.Fatal(err)

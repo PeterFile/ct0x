@@ -447,6 +447,10 @@ func TestRejectPreRequirementSchemaWithoutChangingWAL(t *testing.T) {
 	checkRejectedRevisionWAL(t, "r22")
 }
 
+func TestRejectNestedTaskSchemaWithoutChangingWAL(t *testing.T) {
+	checkRejectedRevisionWAL(t, "r24-dispatch")
+}
+
 func TestRejectPreSubareaSchemaWithoutChangingWAL(t *testing.T) {
 	checkRejectedRevisionWAL(t, "r23")
 }

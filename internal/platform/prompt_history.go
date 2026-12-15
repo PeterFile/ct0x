@@ -182,9 +182,6 @@ func loadRunHistory(r domain.Reader, job run, assignment domain.ID, input *conte
 		}
 		return 0
 	})
-	if _, err := sanitizePreparationMessages(r, job.turn.Scope, input.Pending, input.History); err != nil {
-		return nil, err
-	}
 	return positions, nil
 }
 
@@ -250,9 +247,6 @@ func loadTaskHistory(r domain.Reader, job run, assignment domain.ID, input *cont
 				m.ReplyToMessageID, m.QuoteExcerpt, m.QuotedSourceKind = "", "", ""
 			}
 		}
-	}
-	if _, err := sanitizePreparationMessages(r, job.turn.Scope, input.Pending, input.History); err != nil {
-		return nil, err
 	}
 	return positions, nil
 }

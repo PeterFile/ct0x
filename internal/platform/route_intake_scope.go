@@ -76,9 +76,7 @@ func loadRouteQuote(r domain.Reader, scope domain.Scope, id domain.ID) (domain.M
 	if m.Background {
 		return domain.Message{}, domain.NotFound
 	}
-	msgs := []domain.Message{m}
-	_, err = sanitizePreparationMessages(r, scope, msgs)
-	return msgs[0], err
+	return m, nil
 }
 
 func (s *Service) routeSnapshot(r domain.Reader, source domain.Message, setup chatRouteSetup) (snap routeSnapshot, err error) {

@@ -261,9 +261,6 @@ func exactSummaryEvidence(r domain.Reader, session domain.Session, taskID domain
 		}
 		messages = filtered
 	}
-	if _, err := sanitizePreparationMessages(r, scope, messages); err != nil {
-		return nil, err
-	}
 	out := make([]contextpack.SummaryEvidence, 0, len(messages))
 	for _, message := range messages {
 		out = append(out, contextpack.SummaryEvidence{Message: message, TaskID: taskID, TaskRevision: taskRevision})

@@ -221,28 +221,11 @@ func currentTaskAuthority(r domain.Reader, scope domain.Scope, task domain.TaskD
 	if err := mandateAuthority(r, scope, p, *m, task.WorkspaceWrite); err != nil {
 		return p, err
 	}
-	var parent domain.Mandate
-	var parentWrite bool
-	if m.ParentMandateID != "" {
-		parent, parentWrite, err = r.SplitParentAuthority(scope, m.ParentMandateID)
-		if errors.Is(err, domain.NotFound) {
-			return p, domain.PreconditionFailed
-		}
-		if err != nil {
-			return p, err
-		}
-		if err := mandateAuthority(r, scope, p, parent, parentWrite); err != nil {
-			return p, err
-		}
-	}
 	if !enforceDirectoryConstraints {
 		return p, nil
 	}
 	if len(m.GrantIDs) > 0 {
-		return p, checkDirectoryConstraints(r, scope, task.Task, task.WorkspaceWrite || parentWrite)
-	}
-	if len(parent.GrantIDs) > 0 {
-		return p, checkDirectoryConstraints(r, scope, domain.Task{}, parentWrite)
+		return p, checkDirectoryConstraints(r, scope, task.Task, task.WorkspaceWrite)
 	}
 	return p, nil
 }

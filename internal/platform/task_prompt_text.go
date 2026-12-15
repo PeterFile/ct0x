@@ -14,8 +14,6 @@ type taskPromptText struct {
 	DescriptionSources  []domain.ID `json:"description_sources,omitempty"`
 	RequirementSourceID domain.ID   `json:"requirement_source_id,omitempty"`
 	requirementSequence int64
-	includeDescription  bool
-	parentTaskID        domain.ID
 }
 
 func loadTaskPromptText(r domain.Reader, scope domain.Scope, task domain.TaskDetails) (out taskPromptText, err error) {
@@ -36,14 +34,8 @@ func loadTaskPromptText(r domain.Reader, scope domain.Scope, task domain.TaskDet
 	if err != nil || request.ID == "" {
 		return out, err
 	}
-	switch {
-	case origin.Preparation && request.SourceKind == domain.SourceMember:
-		return taskPromptText{Title: task.Title, Description: origin.PreparationDescription, Requirement: task.Requirement,
-			parentTaskID: origin.ParentTaskID}, nil
-	case request.SourceKind == domain.SourceUser && request.SenderID == domain.LocalUser:
+	if request.SourceKind == domain.SourceUser && request.SenderID == domain.LocalUser {
 		return chatTaskPromptText(r, scope, request, origin.TaskTextSources)
-	case origin.AuthorityKind == domain.PolicyAuthority && request.SourceKind == domain.SourceMember:
-		return taskPromptText{Title: task.Title, Description: request.Content, Requirement: task.Requirement, DescriptionSources: []domain.ID{request.ID}, includeDescription: true}, nil
 	}
 	return out, nil
 }

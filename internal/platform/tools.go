@@ -125,6 +125,37 @@ func memberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain.Tool
 	return currentMemberAccess(r, a, tool, write)
 }
 
+func (s *Service) ListMemberTools(ctx context.Context, id domain.ExecutionIdentity) ([]domain.ToolName, error) {
+	return view(ctx, s, func(r domain.Reader) ([]domain.ToolName, error) {
+		a, err := boundMemberAccess(r, id, domain.ToolReadHistory)
+		if err != nil {
+			return nil, err
+		}
+		canCreate, err := canCreateTask(r, a)
+		if err != nil {
+			return nil, err
+		}
+		return slices.DeleteFunc(domain.MemberToolNames(), func(tool domain.ToolName) bool {
+			return tool == domain.ToolCreateTask && !canCreate || !memberAllowsTool(a.member, tool)
+		}), nil
+	})
+}
+
+func canCreateTask(r domain.Reader, a access) (bool, error) {
+	if a.wakeup.TaskID != "" || isDiscussionWake(a.wakeup.Reason) || a.wakeup.Reason == "work_handback" {
+		return false, nil
+	}
+	area, err := turnSubarea(r, a.turn)
+	if err != nil || area != "" {
+		return false, err
+	}
+	p, err := policy(r, a.turn.Scope)
+	if err != nil {
+		return false, err
+	}
+	return teamCoordinator(p, a.member.ID), nil
+}
+
 func boundMemberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain.ToolName) (access, error) {
 	a, err := boundAccess(r, id)
 	if err != nil {
@@ -139,6 +170,15 @@ func boundMemberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain
 		(a.member.TaskID != "" && a.member.TaskID != a.wakeup.TaskID) ||
 		!memberAllowsTool(a.member, tool) {
 		return a, domain.Forbidden
+	}
+	if tool == domain.ToolCreateTask {
+		allowed, err := canCreateTask(r, a)
+		if err != nil {
+			return a, err
+		}
+		if !allowed {
+			return a, domain.Forbidden
+		}
 	}
 	if tool == domain.ToolChannelTodos && a.wakeup.TaskID != "" {
 		return a, domain.Forbidden
@@ -342,15 +382,6 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		in, ok := call.Input.(domain.ToolCreateTaskInput)
 		if !ok {
 			return nil, domain.Invalid
-		}
-		if id.TaskID != "" {
-			return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.Task, error) {
-				if in.RequirementMessageID != "" || in.RequirementQuote != "" {
-					return domain.Task{}, domain.Invalid
-				}
-				input := domain.TaskInput{Title: in.Title, Description: in.Description, Requirement: in.Requirement}
-				return splitTask(tx, events, a, input)
-			})
 		}
 		return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.MessageResult, error) {
 			return proposeChatWork(tx, events, a, in)
@@ -638,7 +669,7 @@ func proposeChatWork(tx domain.Transaction, events *[]domain.Event, a access, in
 	if a.wakeup.TaskID != "" || strings.TrimSpace(in.Title) == "" || !toolActive(a.turn) || a.turn.AcceptedAt == nil {
 		return out, domain.Forbidden
 	}
-	if in.Requirement != "" || (in.RequirementMessageID != "" && in.RequirementQuote == "") {
+	if in.RequirementMessageID != "" && in.RequirementQuote == "" {
 		return out, domain.Invalid
 	}
 	wakeups, err := tx.TurnWakeups(a.turn.ID)

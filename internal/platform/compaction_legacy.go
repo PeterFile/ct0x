@@ -2,7 +2,6 @@ package platform
 
 import (
 	"errors"
-	"unicode/utf8"
 
 	"agentworkspace/internal/contextpack"
 	"agentworkspace/internal/domain"
@@ -116,29 +115,6 @@ statements:
 	}
 	if latest.ID == "" {
 		return nil, nil, nil
-	}
-	notices, err := sanitizePreparationMessages(r, session.Scope, evidence)
-	if err != nil {
-		return nil, nil, err
-	}
-	for i, statement := range kept {
-		for _, source := range statement.Sources {
-			if notice, restricted := notices[source.ID]; restricted {
-				kept[i].Text = "历史消息原文见来源"
-				if len(statement.Sources) == 1 {
-					text := preparationNoticeText(notice.Title, notice.Description, notice.Requirement)
-					if len(text) > 256 {
-						cut := 256
-						for !utf8.RuneStart(text[cut]) {
-							cut--
-						}
-						text = text[:cut] + "…"
-					}
-					kept[i].Text = "历史消息摘录：" + text
-				}
-				break
-			}
-		}
 	}
 	summary.Statements, summary.CoverageAnchor = kept, latest
 	return summary, evidence, nil
