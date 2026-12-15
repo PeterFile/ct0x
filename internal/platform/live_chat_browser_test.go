@@ -32,6 +32,38 @@ const (
 	liveCSVSummary    = "旧版 CSV 列顺序已经修复"
 )
 
+func mountBrowserReconnect(t *testing.T, mux *http.ServeMux, original http.Handler) {
+	t.Helper()
+	streams, disconnect := context.WithCancel(t.Context())
+	t.Cleanup(disconnect)
+	reconnect := make(chan struct{})
+	var reconnected sync.Once
+	mux.HandleFunc("GET /api/v1/events", func(w http.ResponseWriter, r *http.Request) {
+		if streams.Err() == nil {
+			ctx, cancel := context.WithCancel(r.Context())
+			defer cancel()
+			stop := context.AfterFunc(streams, cancel)
+			defer stop()
+			r = r.WithContext(ctx)
+		} else {
+			select {
+			case <-reconnect:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		original.ServeHTTP(w, r)
+	})
+	mux.HandleFunc("POST /__fixture/disconnect-events", func(w http.ResponseWriter, _ *http.Request) {
+		disconnect()
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /__fixture/reconnect-events", func(w http.ResponseWriter, _ *http.Request) {
+		reconnected.Do(func() { close(reconnect) })
+		w.WriteHeader(http.StatusNoContent)
+	})
+}
+
 func TestLiveChatBrowser(t *testing.T) {
 	if os.Getenv("AW_RUN_LIVE_CHAT_E2E") != "1" {
 		t.Skip("set AW_RUN_LIVE_CHAT_E2E=1 to run the local Chromium flow")
@@ -210,13 +242,9 @@ func TestLiveChatBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	original := server.Handler
-	streams, disconnect := context.WithCancel(f.ctx)
-	t.Cleanup(disconnect)
-	reconnect := make(chan struct{})
-	var reconnected sync.Once
 	mux := http.NewServeMux()
-	mux.Handle("/", original)
+	mux.Handle("/", server.Handler)
+	mountBrowserReconnect(t, mux, server.Handler)
 	for action, gate := range map[string]chan struct{}{"start-tool": toolStart, "finish-failure": finishFailure} {
 		release := sync.OnceFunc(func() { close(gate) })
 		mux.HandleFunc("POST /__fixture/"+action, func(w http.ResponseWriter, _ *http.Request) {
@@ -224,30 +252,6 @@ func TestLiveChatBrowser(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 		})
 	}
-	mux.HandleFunc("GET /api/v1/events", func(w http.ResponseWriter, r *http.Request) {
-		if streams.Err() == nil {
-			ctx, cancel := context.WithCancel(r.Context())
-			defer cancel()
-			stop := context.AfterFunc(streams, cancel)
-			defer stop()
-			r = r.WithContext(ctx)
-		} else {
-			select {
-			case <-reconnect:
-			case <-r.Context().Done():
-				return
-			}
-		}
-		original.ServeHTTP(w, r)
-	})
-	mux.HandleFunc("POST /__fixture/disconnect-events", func(w http.ResponseWriter, _ *http.Request) {
-		disconnect()
-		w.WriteHeader(http.StatusNoContent)
-	})
-	mux.HandleFunc("POST /__fixture/reconnect-events", func(w http.ResponseWriter, _ *http.Request) {
-		reconnected.Do(func() { close(reconnect) })
-		w.WriteHeader(http.StatusNoContent)
-	})
 	mux.HandleFunc("POST /__fixture/advance", func(w http.ResponseWriter, r *http.Request) {
 		advanced.Do(func() { close(advance) })
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
