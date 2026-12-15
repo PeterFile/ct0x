@@ -10,7 +10,7 @@
     "reason",
     "goal_summary",
     "objective_ref",
-    "acceptance_criterion",
+    "supplemental_requirement",
     "workspace_need",
     "clarification",
     "workspace_target",
@@ -43,7 +43,7 @@
     "objective_ref": {
       "enum": ["$objectives"]
     },
-    "acceptance_criterion": {
+    "supplemental_requirement": {
       "type": [
         "object",
         "null"
@@ -55,7 +55,7 @@
       ],
       "properties": {
         "source_ref": {
-          "enum": ["$criteria"]
+          "enum": ["$sources"]
         },
         "quote": {
           "type": "string",

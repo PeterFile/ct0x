@@ -49,7 +49,7 @@ func TestDarwinInstalledMessageRoute(t *testing.T) {
 	if mode != "sse-retry" && mode != "unauthorized" {
 		t.Fatal("AW_ROUTE_LOOPBACK_TRANSPORT must be sse-retry or unauthorized")
 	}
-	fixture := darwinModelFixtureReply{proposal: routeFixtureProposal, schemaFields: []string{"acceptance_criterion", "objective_ref"}}
+	fixture := darwinModelFixtureReply{proposal: routeFixtureProposal, schemaFields: []string{"supplemental_requirement", "objective_ref"}}
 	runDarwinInstalledModel(t, fixture, mode, func(ctx context.Context, prepare func(context.Context) (routeLaunch, error)) error {
 		router := NewMessageRouter(fixtureCodexMachineModels(prepare))
 		proposal, err := router.ProposeMessageRoute(ctx, fixtureRouteRequest(t))
@@ -59,7 +59,7 @@ func TestDarwinInstalledMessageRoute(t *testing.T) {
 			}
 			return nil
 		}
-		if err != nil || proposal.GoalSummary != "只讨论" || proposal.Acceptance == nil || proposal.Acceptance.Quote != "全部回归检查通过" {
+		if err != nil || proposal.GoalSummary != "只讨论" || proposal.Requirement == nil || proposal.Requirement.Quote != "保留原有测试" {
 			return fmt.Errorf("synthetic route proposal did not validate: %v", err)
 		}
 		return nil

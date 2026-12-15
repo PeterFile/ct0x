@@ -25,12 +25,28 @@
 .change-counts > :first-child { color: var(--color-success); }
 .change-counts > :last-child { color: var(--color-danger); }
 .change-summary small, .changes-dialog .change-warning { color: var(--color-warning); }
-.changes-dialog .worktree-review-header h2 { display: flex; align-items: center; gap: 12px; }
+.change-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-small);
+}
+.changes-dialog .worktree-review-header h2 { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
 .changes-dialog .worktree-review-header > div { min-width: 0; overflow-wrap: anywhere; }
 .changes-dialog .worktree-review-files button { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
 .changes-dialog .worktree-review-files button > :last-child { grid-column: 2; justify-self: end; }
 .changes-dialog .worktree-review-files button .change-path { grid-row: span 2; align-self: center; }
 .changes-dialog .change-path span { color: var(--color-muted); }
+.changes-dialog .change-path small {
+  display: block;
+  color: var(--color-muted);
+  font: var(--text-meta)/1.5 var(--font-ui);
+}
+.changes-dialog .worktree-review-diff > p + p { padding-block-start: 0; }
+.changes-dialog .worktree-review-diff h4 {
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--text-small);
+}
 .changes-dialog .worktree-review-diff h3,
 .changes-dialog .worktree-review-diff code { overflow-wrap: anywhere; }
 .changes-origin {
@@ -57,6 +73,7 @@
     grid-template-columns: minmax(0, 1fr) auto auto;
   }
   .changes-dialog .worktree-review-files button .change-path { grid-row: auto; }
+  .changes-dialog .change-path small { display: inline-block; margin-inline-start: var(--space-2); }
   .changes-dialog .worktree-review-files button > :last-child { grid-column: auto; }
   .changes-origin { flex-wrap: wrap; gap: 4px 12px; }
 }

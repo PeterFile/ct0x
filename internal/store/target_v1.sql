@@ -441,7 +441,7 @@ CREATE TABLE mandates (
     origin_trigger_id TEXT NOT NULL DEFAULT '',
     origin_message_id TEXT,
     authority_kind TEXT NOT NULL DEFAULT 'local_user_explicit'
-        CHECK(authority_kind IN ('local_user_explicit', 'project_policy_preauth', 'review_repair')),
+        CHECK(authority_kind IN ('local_user_explicit', 'project_policy_preauth')),
     authorized_by TEXT NOT NULL DEFAULT 'user' CHECK(authorized_by = 'user'),
     strength TEXT NOT NULL DEFAULT 'explicit' CHECK(strength IN ('explicit', 'preauthorized')),
     policy_revision TEXT NOT NULL CHECK(policy_revision <> ''),
@@ -464,39 +464,6 @@ CREATE TABLE mandates (
         REFERENCES messages(id, project_id, channel_id) ON DELETE RESTRICT,
     FOREIGN KEY(assignee_member_id, project_id, channel_id)
         REFERENCES channel_members(id, project_id, channel_id) ON DELETE RESTRICT
-) STRICT, WITHOUT ROWID;
-
-CREATE TABLE task_lineage (
-    id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
-    project_id TEXT NOT NULL,
-    channel_id TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK(kind IN ('repair', 'successor')),
-    child_task_id TEXT NOT NULL UNIQUE,
-    parent_task_id TEXT NOT NULL CHECK(parent_task_id <> child_task_id),
-    parent_task_revision INTEGER NOT NULL CHECK(parent_task_revision > 0),
-    parent_submission_id TEXT NOT NULL,
-    parent_review_id TEXT NOT NULL,
-    parent_mandate_id TEXT NOT NULL,
-    child_mandate_id TEXT NOT NULL,
-    authorization_kind TEXT NOT NULL DEFAULT 'review_request'
-        CHECK(authorization_kind IN ('review_request', 'original_agreement', 'chat_request', 'successor_continuation')),
-    authorization_source_kind TEXT NOT NULL DEFAULT 'local_user_review'
-        CHECK(authorization_source_kind IN ('local_user_review', 'local_user_chat', 'local_user_policy')),
-    authorization_source_id TEXT NOT NULL DEFAULT '',
-    authorization_message_id TEXT,
-    policy_revision INTEGER NOT NULL DEFAULT 1 CHECK(policy_revision > 0),
-    parent_artifact_versions_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(parent_artifact_versions_json)),
-    created_at TEXT NOT NULL CHECK(created_at <> ''),
-    FOREIGN KEY(child_task_id, project_id, channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(parent_task_id, project_id, channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(parent_submission_id, project_id, channel_id) REFERENCES submissions(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(parent_review_id, project_id, channel_id) REFERENCES reviews(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(parent_mandate_id, parent_task_id, project_id, channel_id)
-        REFERENCES mandates(id, task_id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(child_mandate_id, child_task_id, project_id, channel_id)
-        REFERENCES mandates(id, task_id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(authorization_message_id, project_id, channel_id)
-        REFERENCES messages(id, project_id, channel_id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE assignments (
@@ -954,7 +921,6 @@ CREATE INDEX idx_tasks_scope_status           ON tasks(project_id, channel_id, s
 
 CREATE INDEX idx_mandates_task_status         ON mandates(task_id, status, authority_generation);
 
-CREATE INDEX idx_task_lineage_parent          ON task_lineage(parent_task_id, kind);
 
 CREATE INDEX idx_assignments_task_status      ON assignments(task_id, status, created_at);
 
@@ -1396,13 +1362,12 @@ WHEN NEW.task_id <> OLD.task_id OR NEW.project_id <> OLD.project_id OR NEW.chann
   OR NEW.source_project_id <> OLD.source_project_id OR NEW.source_channel_id <> OLD.source_channel_id
   OR NEW.cross_scope_authorized_by IS NOT OLD.cross_scope_authorized_by
   OR NEW.ready_when <> OLD.ready_when OR NEW.created_at <> OLD.created_at
-  OR (OLD.pinned_submission_id IS NULL AND NEW.dependency_task_id <> OLD.dependency_task_id)
+  OR NEW.dependency_task_id <> OLD.dependency_task_id
   OR (OLD.pinned_submission_id IS NOT NULL AND (
       NEW.pinned_dependency_revision IS NOT OLD.pinned_dependency_revision
       OR NEW.pinned_submission_id IS NOT OLD.pinned_submission_id
       OR NEW.pinned_artifact_id IS NOT OLD.pinned_artifact_id
       OR NEW.pinned_version_id IS NOT OLD.pinned_version_id
-      OR NEW.dependency_task_id <> OLD.dependency_task_id
   ) AND (NEW.rebound_by IS NOT 'user' OR NEW.rebound_at IS OLD.rebound_at
          OR NEW.rebound_from_version_id IS NOT OLD.pinned_version_id))
 BEGIN SELECT RAISE(ABORT, 'task dependency pins require a local-user rebind'); END;

@@ -8,7 +8,7 @@ import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import { errorText, request } from "../../api/client";
-import type { ArtifactContent } from "../../api/types";
+import type { FileContent } from "../../api/types";
 import { highlightMentions, type RecipientNames } from "./mentions";
 import { Icon } from "../../Icon";
 import { planCard } from "./planCard";
@@ -19,14 +19,19 @@ const remarkPlugins = [remarkGfm];
 const markdown = unified().use(remarkParse).use(remarkPlugins);
 const rehypePlugins = [rehypeHighlight];
 const planPlugins = [...rehypePlugins, planCard];
-const artifactID = /^[A-Za-z0-9_-]{1,160}$/;
+const fileID = /^[A-Za-z0-9_-]{1,160}$/;
 const maximumText = 128_000;
 
-function artifactURL(path: string, url?: string) {
+function previewURL(path: string, url?: string) {
+  const attachments = `${path}/attachments/`;
+  if (url?.startsWith(attachments)) {
+    const [id, content, ...extra] = url.slice(attachments.length).split("/");
+    return fileID.test(id) && content === "content" && !extra.length ? url : undefined;
+  }
   const prefix = `${path}/artifacts/`;
   if (!url?.startsWith(prefix)) return;
   const [artifact, relation, version, content, ...remainder] = url.slice(prefix.length).split("/");
-  if (relation === "versions" && content === "content" && remainder.length === 0 && artifactID.test(artifact) && artifactID.test(version)) return url;
+  if (relation === "versions" && content === "content" && remainder.length === 0 && fileID.test(artifact) && fileID.test(version)) return url;
 }
 
 function readableText(node: Nodes): string {
@@ -64,9 +69,9 @@ function PreviewButton({ url, name, onPreview }: PreviewReference & { onPreview:
     const observer = new IntersectionObserver(([entry]) => {
       if (!entry.isIntersecting) return;
       observer.disconnect();
-      void request<ArtifactContent>(url, { signal: controller.signal }).then(artifact => {
-        if (controller.signal.aborted || artifact.encoding !== "base64") return;
-        const data = previewData(artifact);
+      void request<FileContent>(url, { signal: controller.signal }).then(file => {
+        if (controller.signal.aborted || file.encoding !== "base64") return;
+        const data = previewData(file);
         thumbnail = data.url;
         if (data.image) setImage(data.url);
       }).catch(() => {});
@@ -123,10 +128,10 @@ export const MessageContent = memo(function MessageContent({ content, path, onPr
   const plugins = discussion && /^## 方案[ \t]*\r?\n/.test(content) ? planPlugins : rehypePlugins;
   return <div className="chat-markdown">
     <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={recipients?.length && names ? [...plugins, highlightMentions(recipients, names)] : plugins} skipHtml
-      urlTransform={(url, key) => artifactURL(path, url) ?? webURL(url) ?? (key === "href" && url.startsWith("#") ? url : "")}
+      urlTransform={(url, key) => previewURL(path, url) ?? webURL(url) ?? (key === "href" && url.startsWith("#") ? url : "")}
       components={{
         a: ({ href, children }) => {
-          const preview = artifactURL(path, href);
+          const preview = previewURL(path, href);
           if (preview) {
             const name = typeof children === "string" && children !== href ? children : "附件";
             return <PreviewButton url={preview} name={name} onPreview={onPreview} />;
@@ -136,7 +141,7 @@ export const MessageContent = memo(function MessageContent({ content, path, onPr
         },
         img: ({ src, alt }) => {
           const name = alt || "图片";
-          const preview = artifactURL(path, typeof src === "string" ? src : undefined);
+          const preview = previewURL(path, typeof src === "string" ? src : undefined);
           if (preview) return <PreviewButton url={preview} name={name} onPreview={onPreview} />;
           return <span>{name}</span>;
         },
@@ -160,12 +165,12 @@ function imageType(bytes: Uint8Array) {
   return undefined;
 }
 
-function previewData(content: ArtifactContent): PreviewData {
+function previewData(content: FileContent): PreviewData {
   if (content.encoding === "utf-8") {
     const url = URL.createObjectURL(new Blob([content.content], { type: "text/plain; charset=utf-8" }));
     return { url, text: content.content.slice(0, maximumText), image: false, cropped: content.content.length > maximumText };
   }
-  if (content.encoding !== "base64") throw new Error("Invalid artifact encoding");
+  if (content.encoding !== "base64") throw new Error("无法识别附件编码");
   const binary = atob(content.content);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
@@ -173,9 +178,9 @@ function previewData(content: ArtifactContent): PreviewData {
   return { url: URL.createObjectURL(new Blob([bytes], { type: type ?? "application/octet-stream" })), image: !!type, cropped: false };
 }
 
-export function ArtifactPreview({ reference, content, onClose }: {
+export function FilePreview({ reference, content, onClose }: {
   reference: PreviewReference;
-  content?: ArtifactContent;
+  content?: FileContent;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -190,10 +195,10 @@ export function ArtifactPreview({ reference, content, onClose }: {
   useEffect(() => {
     const controller = new AbortController();
     let objectURL: string | undefined;
-    const load = content ? Promise.resolve(content) : request<ArtifactContent>(reference.url, { signal: controller.signal });
-    void load.then(artifact => {
+    const load = content ? Promise.resolve(content) : request<FileContent>(reference.url, { signal: controller.signal });
+    void load.then(file => {
       if (controller.signal.aborted) return;
-      const data = previewData(artifact);
+      const data = previewData(file);
       objectURL = data.url;
       setPreview(data);
     }).catch(failure => {

@@ -204,7 +204,11 @@ func TestNativeDirectoryChanges(t *testing.T) {
 			if data, err := os.ReadFile(filepath.Join(replay, "note.txt")); err != nil || string(data) != final {
 				t.Fatalf("重放内容不符 %q %v", data, err)
 			}
-			verifyChangesBrowser(t, f.s, "native-changes")
+			if mode == "mixed" {
+				verifyChangesBrowser(t, f.s, "mixed-changes")
+			} else {
+				verifyChangesBrowser(t, f.s, "native-changes")
+			}
 			if _, err := f.s.RevokeGrant(f.ctx, f.scope, grant.ID, key("withdraw history")); err != nil {
 				t.Fatal(err)
 			}

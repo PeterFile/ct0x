@@ -1,27 +1,48 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon, type IconName } from "../../Icon";
 import type { Member } from "../../api/types";
-import type { MemberAction } from "./MemberActivity";
+import { useMemberActivity, type MemberAction } from "./MemberActivity";
+import { MemberWork, WorkMenu } from "./MemberWork";
 import "./avatar.css";
 
 type Action = { label: string; icon?: IconName; danger?: boolean; run: (trigger: HTMLButtonElement) => void };
 
-export function MemberAvatar({ member, onRecipient, activity }: { member: Member; onRecipient: () => void; activity?: MemberAction }) {
-  return <MemberMenu member={member} avatar activity={activity} actions={[{ label: "设为消息接收者", icon: "at", run: onRecipient }]} />;
+export function ActiveAvatar({ member, id, name, size }: { member?: Member; id: string; name: string; size?: number }) {
+  const { actions, fallback } = useMemberActivity();
+  const work = useContext(MemberWork);
+  const action = actions.get(id) ?? fallback;
+  const hint = name + " · " + (action.detail ?? action.label);
+  if (member && member.id === id && work) return <MemberMenu member={member} activity={action} live={{ hint, size }} onRecipient={() => work.onMention(id)} />;
+  return <span className="active-avatar" role="img" aria-label={hint} data-action={hint} tabIndex={0}>
+    <Avatar id={id} mood={action.mood} size={size} />
+  </span>;
 }
 
-export function MemberMenu({ member, actions, avatar = false, busy, autoFocus, activity }: {
-  member: Member; actions: Action[]; avatar?: boolean; busy?: boolean; autoFocus?: boolean; activity?: MemberAction;
-}) {
+export function MemberAvatar({ member, onRecipient, activity }: { member: Member; onRecipient: () => void; activity?: MemberAction }) {
+  return <MemberMenu member={member} onRecipient={onRecipient} activity={activity} />;
+}
+
+type MenuProps = {
+  member: Member; busy?: boolean; autoFocus?: boolean; activity?: MemberAction;
+  live?: { hint: string; size?: number };
+} & ({ actions: Action[]; onRecipient?: never } | { actions?: never; onRecipient: () => void });
+
+export function MemberMenu({ member, actions, onRecipient, busy, autoFocus, activity, live }: MenuProps) {
+  const avatar = !!onRecipient;
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const name = member.name?.trim() || "成员";
   const identity = member.role ? `${name} · ${member.role}` : name;
-  const hint = activity?.detail ?? activity?.label;
+  const hint = live?.hint ?? activity?.detail ?? activity?.label;
   const enabled = !busy && member.status === "active";
+
+  function close() {
+    setOpen(false);
+    trigger.current?.focus({ preventScroll: true });
+  }
 
   useLayoutEffect(() => {
     const anchor = trigger.current, popup = menu.current;
@@ -38,24 +59,42 @@ export function MemberMenu({ member, actions, avatar = false, busy, autoFocus, a
         }
       }
       const { height, width } = popup.getBoundingClientRect();
-      const y = bottom + height + 14 <= window.innerHeight ? bottom + 6 : top - height - 6;
-      popup.style.top = `${Math.max(8, y)}px`;
-      popup.style.left = `${Math.max(8, Math.min(avatar ? left : right - width, window.innerWidth - width - 8))}px`;
+      if (avatar && window.innerWidth < 480) {
+        popup.style.top = "auto";
+        popup.style.bottom = "8px";
+        popup.style.left = `${(window.innerWidth - width) / 2}px`;
+        return;
+      }
+      popup.style.bottom = "auto";
+      const side = avatar && (right + width + 14 <= window.innerWidth || left >= width + 14);
+      const x = side ? right + width + 14 <= window.innerWidth ? right + 6 : left - width - 6 : avatar ? left : right - width;
+      const y = side ? top : bottom + height + 14 <= window.innerHeight ? bottom + 6 : top - height - 6;
+      popup.style.top = `${Math.max(8, Math.min(y, window.innerHeight - height - 8))}px`;
+      popup.style.left = `${Math.max(8, Math.min(x, window.innerWidth - width - 8))}px`;
     };
+    function dismiss(event: PointerEvent) {
+      const target = event.target;
+      if (target instanceof Node && !popup?.contains(target) && !anchor?.contains(target)) setOpen(false);
+    }
     position();
     popup.querySelector("button")?.focus({ preventScroll: true });
+    const resize = typeof ResizeObserver !== "undefined" && new ResizeObserver(() => position());
+    if (resize) resize.observe(popup);
+    window.addEventListener("pointerdown", dismiss, true);
     window.addEventListener("scroll", position, true);
     window.addEventListener("resize", position);
     return () => {
+      if (resize) resize.disconnect();
+      window.removeEventListener("pointerdown", dismiss, true);
       window.removeEventListener("scroll", position, true);
       window.removeEventListener("resize", position);
     };
-  }, [open, enabled, avatar, hint]);
+  }, [open, enabled, avatar]);
 
   return <div className={avatar ? "member-avatar-menu" : "member-actions"} onBlur={event => {
-    if (!event.currentTarget.contains(event.relatedTarget) && !menu.current?.contains(event.relatedTarget)) setOpen(false);
+    if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget) && !menu.current?.contains(event.relatedTarget)) setOpen(false);
   }}>
-    <button type="button" className={avatar ? "member-avatar" : "icon-button"} ref={trigger} disabled={!enabled} autoFocus={autoFocus}
+    <button type="button" className={live ? "active-avatar" : avatar ? "member-avatar" : "icon-button"} ref={trigger} disabled={!enabled} autoFocus={autoFocus}
       aria-label={`${avatar ? "成员头像" : "成员操作"} ${identity}`} title={hint ? undefined : avatar ? identity : `管理${name}`}
       aria-description={hint} data-action={!open ? hint : undefined}
       aria-haspopup="menu" aria-expanded={open && enabled}
@@ -65,13 +104,13 @@ export function MemberMenu({ member, actions, avatar = false, busy, autoFocus, a
         if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10") || event.key === "ArrowDown") {
           event.preventDefault(); if (enabled) setOpen(true);
         }
-      }}>{avatar ? <Avatar id={member.id} mood={activity?.mood} /> : <Icon name="more" />}</button>
-    {open && enabled && createPortal(<div ref={menu} className="member-popup" role="menu" aria-label={identity} onKeyDown={event => {
+      }}>{live ? <span role="img" aria-label={live.hint}><Avatar id={member.id} mood={activity?.mood} size={live.size} /></span>
+        : avatar ? <Avatar id={member.id} mood={activity?.mood} /> : <Icon name="more" />}</button>
+    {open && enabled && createPortal(<div ref={menu} className={avatar ? "member-popup member-work" : "member-popup"} role="menu" aria-label={identity} onKeyDown={event => {
       if (event.key === "Escape" || event.key === "Tab") {
         if (event.key === "Escape") event.preventDefault();
         event.stopPropagation();
-        setOpen(false);
-        trigger.current?.focus({ preventScroll: true });
+        close();
       } else if (["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
         event.preventDefault();
         const buttons = Array.from(event.currentTarget.querySelectorAll("button"));
@@ -81,13 +120,14 @@ export function MemberMenu({ member, actions, avatar = false, busy, autoFocus, a
         buttons[next].focus();
       }
     }}>
-      <p role="presentation"><MemberName id={member.id}>{name}</MemberName>{member.role && <span>{member.role}</span>}</p>
-      {hint && <div role="presentation" className="member-action-hint">{hint}</div>}
-      {actions.map(({ label, icon, danger, run }) => <button key={label} type="button" role="menuitem" tabIndex={-1}
-        className={danger ? "danger" : undefined} onClick={() => {
-          setOpen(false);
-          if (trigger.current) run(trigger.current);
-        }}>{label}{icon && <Icon name={icon} size={18} />}</button>)}
+      {onRecipient ? <WorkMenu member={member} onRecipient={onRecipient} close={close} /> : <>
+        <p role="presentation"><MemberName id={member.id}>{name}</MemberName>{member.role && <span>{member.role}</span>}</p>
+        {actions.map(({ label, icon, danger, run }) => <button key={label} type="button" role="menuitem" tabIndex={-1}
+          className={danger ? "danger" : undefined} onClick={() => {
+            setOpen(false);
+            if (trigger.current) run(trigger.current);
+          }}>{label}{icon && <Icon name={icon} size={18} />}</button>)}
+      </>}
     </div>, document.body)}
   </div>;
 }

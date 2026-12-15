@@ -210,6 +210,10 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 					t.Fatalf("kernel continuation process: state=%s err=%v", state, err)
 				}
 				req.Prompt, req.MCPURL, req.MCPToken, req.ClaimToken = "", "", "", ""
+				req.OpenQuestion = func(context.Context, domain.NativeQuestion) (domain.NativePrompt, error) {
+					t.Error("压缩会话时不能发起成员提问")
+					return domain.NativePrompt{}, domain.Forbidden
+				}
 				var launch domain.ProcessIdentity
 				req.BindCompaction = func(event domain.ProviderEvent) error {
 					launch = *event.Process
