@@ -148,3 +148,46 @@ func TestWorktreeInputBoundary(t *testing.T) {
 		})
 	}
 }
+
+func TestWorktreeReviewRejectsReplacedProjectRoot(t *testing.T) {
+	f := newAnswerWorkspace(t, false)
+	run := f.next(t)
+	if err := os.WriteFile(filepath.Join(run.request.CWD, "pending.txt"), []byte("pending"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.complete(t, run)
+	review := func() (domain.WorktreeReview, error) {
+		return f.s.WorktreeReview(f.ctx, f.scope.ProjectID, run.identity.AttemptID, domain.WorktreeReviewQuery{})
+	}
+	before, err := review()
+	if err != nil || !before.ApplyAllowed || len(before.Files) != 1 {
+		t.Fatalf("原目录无法预览工作树 %+v，%v", before, err)
+	}
+	move := func(from, to string) {
+		t.Helper()
+		if err := os.Rename(from, to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	parent := t.TempDir()
+	original := filepath.Join(parent, "original")
+	move(f.root, original)
+	if err := os.Mkdir(f.root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	move(filepath.Join(original, ".git"), filepath.Join(f.root, ".git"))
+	if _, err := review(); !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("同路径、同仓库的新目录仍可预览 %v", err)
+	}
+	input := domain.WorktreeApplyInput{Revision: before.Revision, Author: domain.WorktreeAuthor{Name: "Test", Email: "test@example.invalid"}}
+	if _, err := f.s.ApplyWorktree(f.ctx, f.scope.ProjectID, run.identity.AttemptID, input, key("apply replaced")); !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("沿用旧预览向替换后的目录合回 %v", err)
+	}
+	move(filepath.Join(f.root, ".git"), filepath.Join(original, ".git"))
+	move(f.root, filepath.Join(parent, "replacement"))
+	move(original, f.root)
+	after, err := review()
+	if err != nil || !after.ApplyAllowed || after.Revision != before.Revision {
+		t.Fatalf("恢复原目录后未找回原差异 %+v，%v", after, err)
+	}
+}
