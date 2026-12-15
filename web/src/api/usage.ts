@@ -57,6 +57,14 @@ export interface UsageTotals extends UsageTokens {
   actual_usd: number;
   estimated_usd: number;
   subscription_usd: number;
+  turn_costs?: {
+    applied: number;
+    partial: number;
+    conflicts: number;
+    actual_usd: number;
+    estimated_usd: number;
+    subscription_usd: number;
+  };
 }
 
 export interface UsageShare extends UsageTotals {

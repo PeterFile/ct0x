@@ -43,6 +43,7 @@ it("工作区金额按来源列出，缺少金额和实际为零分别展示，�
   expect(screen.getByText("8 次调用 · 2 条汇总")).toBeVisible();
   expect(screen.getByText("$0.00")).toBeVisible();
   expect(screen.getByText("未提供")).toBeVisible();
+  expect(screen.queryByText(/轮差额/)).toBeNull();
   expect(screen.getByText("$0.0011")).toBeVisible();
   expect(screen.getByText("3 条")).toBeVisible();
   expect(screen.getByText("16 Token")).toBeVisible();
@@ -52,6 +53,24 @@ it("工作区金额按来源列出，缺少金额和实际为零分别展示，�
   press("查看答复");
   press("定位消息");
   expect(jump.mock.calls).toEqual(["answer", "original"].map(message_id => [{ project_id: "p2", channel_id: "c7", message_id }]));
+});
+
+it("合计已含整轮差额，部分覆盖和费用冲突各自说明，单次价格仍可未知", async () => {
+  const turn_costs = { applied: 2, actual_usd: 0, estimated_usd: 0.005, subscription_usd: 0.001, partial: 3, conflicts: 1 };
+  openUsage(async () => ({ ...report, totals: { ...totals, turn_costs } }));
+  const summary = within(await screen.findByRole("group", { name: "累计用量" }));
+  expect(summary.getByText("估算费用").nextElementSibling).toHaveTextContent(/^\$0\.03$/);
+  expect(summary.getByText("订阅等价").nextElementSibling).toHaveTextContent(/^\$0\.0011$/);
+  expect(summary.getByText("费用未知").nextElementSibling).toHaveTextContent("3 条");
+  expect(summary.getByText("已计入 2 轮差额（估算 $0.005、订阅等价 $0.001），未拆分到单次调用。")).toBeVisible();
+  expect(summary.getByText("3 轮仅部分覆盖，未补入差额。")).toBeVisible();
+  expect(summary.getByText("1 轮费用冲突，未补入差额。")).toBeVisible();
+});
+
+it("明确的整轮零差额与没有整轮费用分开", async () => {
+  const turn_costs = { applied: 1, actual_usd: 0, estimated_usd: 0, subscription_usd: 0, partial: 0, conflicts: 0 };
+  openUsage(async () => ({ ...report, totals: { ...totals, turn_costs } }));
+  expect(await screen.findByText("已计入 1 轮差额（$0.00），未拆分到单次调用。")).toBeVisible();
 });
 
 it("从六维排名按标识组合筛选，同名频道带正确项目，空模型单独查询", async () => {

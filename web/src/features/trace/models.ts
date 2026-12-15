@@ -1,5 +1,6 @@
 import type { AgentRun, RunState, Scope } from "../../api/types";
 import { totalTokens as tokenSum, type UsageCall, type UsageTokens, type UsageTotals } from "../../api/usage";
+import { turnCostNotes } from "../usage/costs";
 
 const prices = { actual: "实报", estimated: "估算", subscription: "订阅等价" };
 type Basis = keyof typeof prices;
@@ -119,7 +120,7 @@ export function modelMetrics(stats: TraceStats, elapsed: string, label = "耗时
       ["模型调用", usage.calls ? recorded(usage.calls, incomplete || usage.aggregates > 0) : "未知"],
       ["工具调用", recorded(stats.tool_calls, stats.incomplete_tool_runs > 0)],
     ],
-    costs: costs.length ? costs : ["未知"],
+    costs: [...(costs.length ? costs : ["未知"]), ...turnCostNotes(usage.turn_costs)],
     failedTools: recorded(stats.failed_tools, stats.incomplete_tool_runs > 0),
     failedRuns: tokenCount(stats.failed_runs),
   };
