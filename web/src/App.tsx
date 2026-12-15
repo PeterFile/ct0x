@@ -361,8 +361,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   function onRecovered(write: Write, result: unknown) {
     if (write.path.endsWith("/answer") && result) clearSentAnswer(write.path, write.body as AnswerInput);
     if (write.path.endsWith("/messages") && result) clearSentDraft(write.path, write.body);
-    if (write.method === "POST" && write.path.endsWith("/subareas") && result) clearSentSubarea(write.path, write.body);
-    if (write.method === "POST" && write.path.endsWith("/tasks") && result) taskDrafts.clear(write.path, write.body);
+    if (write.method === "POST" && write.path.endsWith("/subareas") && result) {
+      if (!taskDrafts.clear(write.path, write.body)) clearSentSubarea(write.path, write.body);
+    }
     if (write.method === "DELETE" && /^\/api\/v1\/projects\/[^/]+(?:\/channels\/[^/]+)?$/.test(write.path) && result) {
       scopeDeleted((result as ScopeDeleteReceipt).scope);
       return;
@@ -451,7 +452,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       <InboxTrigger count={actionable?.length ?? 0} summary={summary} open={!!inbox} onOpen={() => openInbox()} />
     </>}
     onNavigate={id => { setFocusedRun(undefined); setPage(id as GlobalPage); setPanel(undefined); }} onList={() => showWorkspace("list")} onChat={() => showWorkspace("chat")}
-    projects={<ProjectTree inbox={summary} decisions={actionable} hasTaskDraft={path => taskDrafts.items.has(path + "/tasks")}
+    projects={<ProjectTree inbox={summary} decisions={actionable} hasTaskDraft={path => taskDrafts.items.has(path + "/subareas")}
       onMembers={path ? () => { setPanel("invite"); setPane("chat"); } : undefined} workspace={workspace.data?.name} projects={availableProjects} channels={availableChannels}
       projectId={projectId} channelId={channelId} error={projects.error || channels.error || workspace.error}
       onProject={id => navigate(id)} onChannel={(project, channel) => navigate(project, channel)} onMutation={invalidate} onDeleted={scopeDeleted} />}
