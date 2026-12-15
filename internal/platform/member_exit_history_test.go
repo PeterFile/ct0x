@@ -16,7 +16,7 @@ func TestTemporaryMemberExitPreservesSpeechFileAndUnsettledAttempt(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	authorizeReplayWriteTask(t, f, f.scope, member, "请修改报告文件")
+	routeReplayTask(t, f, member, "请修改报告文件")
 	startConsoleProvider(t, f)
 	id := nextConsoleRun(t, f)
 

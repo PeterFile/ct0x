@@ -47,7 +47,7 @@ func TestNativeExecutionScopePinsMatchingTerminalTree(t *testing.T) {
 	}
 	f.scope = domain.Scope{ProjectID: project.ID, ChannelID: channel.ID}
 	writer := f.member(t, "作者", domain.Permanent)
-	task, _ := f.authorizeWrite(t, writer, repo)
+	task, _ := f.startCodingTask(t, writer)
 	a, err := service.StartAttempt(f.ctx, f.scope, task.ID, domain.AttemptInput{}, key("pinned author"))
 	if err != nil {
 		t.Fatal(err)

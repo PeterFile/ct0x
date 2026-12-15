@@ -56,7 +56,7 @@ func testProductWorktreeCleanup(t *testing.T, discard bool) {
 	}
 	f.scope = domain.Scope{ProjectID: project.ID, ChannelID: channel.ID}
 	worker := f.member(t, "编码", domain.Permanent)
-	task, _ := f.authorizeWrite(t, worker, repo)
+	task, _ := f.startCodingTask(t, worker)
 	in := domain.AttemptInput{}
 	a, err := f.s.StartAttempt(f.ctx, f.scope, task.ID, in, key("first tree"))
 	if err != nil {
@@ -208,7 +208,7 @@ func TestAutomaticWorktreeRejectsReplacedProjectRoot(t *testing.T) {
 	}
 	f.scope = domain.Scope{ProjectID: project.ID, ChannelID: channel.ID}
 	worker := f.member(t, "编码", domain.Permanent)
-	task, _ := f.authorizeWrite(t, worker, repo)
+	task, _ := f.startCodingTask(t, worker)
 	a, err := f.s.StartAttempt(f.ctx, f.scope, task.ID, domain.AttemptInput{}, key("queue worktree before root replacement"))
 	if err != nil || a.State != domain.RunStarting || a.Worktree != nil {
 		t.Fatalf("could not queue an attempt against the original directory: %+v, %v", a, err)

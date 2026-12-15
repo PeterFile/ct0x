@@ -132,7 +132,7 @@ func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
 	}
 	f.scope = domain.Scope{ProjectID: project.ID, ChannelID: channel.ID}
 	member := f.member(t, "卷内执行", domain.Permanent)
-	task, _ := f.authorizeWrite(t, member, repo)
+	task, _ := f.startCodingTask(t, member)
 	attempt, err := service.StartAttempt(f.ctx, f.scope, task.ID, domain.AttemptInput{}, key("run in volume"))
 	if err != nil {
 		t.Fatal(err)
@@ -327,7 +327,7 @@ func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
 		if scenario == "no-worker" {
 			actual := waitAttempt(domain.RunNotStarted)
 			assertFixtureVolumeClaimCount(t, f, actual.TurnID, 0)
-			t.Log("verified stopped controller with no worker and retired its write grant")
+			t.Log("verified stopped controller with no worker and released its resource claim")
 			return
 		}
 		actual := waitAttempt(domain.RunUnknown)

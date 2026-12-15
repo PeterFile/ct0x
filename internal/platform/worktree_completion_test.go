@@ -99,7 +99,6 @@ func TestWorktreeCompletion(t *testing.T) {
 type sealedWorktreeFixture struct {
 	fixture
 	task    domain.Task
-	grant   domain.ProjectRoot
 	attempt domain.Attempt
 	note    string
 	git     func(...string) string
@@ -129,7 +128,7 @@ func sealedWorktree(t *testing.T, ask, incomplete bool) sealedWorktreeFixture {
 	base := git("rev-parse", "HEAD")
 
 	f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), repo)
-	task, grant := f.authorizeWrite(t, f.member(t, "成员", domain.Permanent), repo)
+	task, _ := f.startCodingTask(t, f.member(t, "成员", domain.Permanent))
 	attempt, err := f.s.StartAttempt(f.ctx, f.scope, task.ID, domain.AttemptInput{}, key("start"))
 	if err != nil {
 		t.Fatal(err)
@@ -172,5 +171,5 @@ func sealedWorktree(t *testing.T, ask, incomplete bool) sealedWorktreeFixture {
 		t.Fatal("执行结束时原仓库应保持不变")
 	}
 	reopenFixture(t, &f)
-	return sealedWorktreeFixture{fixture: f, task: task, grant: grant, attempt: attempt, note: note, git: git}
+	return sealedWorktreeFixture{fixture: f, task: task, attempt: attempt, note: note, git: git}
 }
