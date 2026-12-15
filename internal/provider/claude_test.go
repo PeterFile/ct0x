@@ -213,6 +213,11 @@ func TestClaudeCacheKeyAutoRetryViaSyntheticBinary(t *testing.T) {
 	}
 	bin := filepath.Join(modDir, "claude.sh")
 	script := `#!/bin/sh
+for arg in "$@"; do
+  case "$arg" in
+    --dangerously-skip-permissions|--permission-mode) exit 37 ;;
+  esac
+done
 if [ "$1 $2" = "auth status" ]; then
   if [ "$ANTHROPIC_AUTH_TOKEN" = "synthetic-claude-key" ]; then
     printf '{"loggedIn":true}\n'
@@ -232,6 +237,11 @@ printf '{"type":"control_response","response":{"subtype":"success","request_id":
 if ! IFS= read -r _turn; then
   exit 0
 fi
+[ "$(pwd -P)" = "$AW_TEST_WORK" ] && [ "$CLAUDE_CONFIG_DIR" = "$AW_TEST_CONFIG" ] || exit 38
+case " $* " in
+  *" --permission-prompt-tool stdio "*) ;;
+  *) exit 39 ;;
+esac
 if [ -n "$CLAUDE_CODE_EXTRA_BODY" ]; then
   printf '{"type":"result","subtype":"error_during_execution","session_id":"claude-s1","is_error":true,"result":"400 error: prompt_cache_key is not supported"}\n'
   exit 1
@@ -256,7 +266,12 @@ exit 0
 	if err != nil || status.Install != domain.InstallPresent || status.Version != "2.1.331" || status.Account != domain.AccountLoggedIn || !status.MCPToolRoute {
 		t.Fatalf("ProbeProvider(claude) = %+v, err = %v", status, err)
 	}
-	work := t.TempDir()
+	work, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AW_TEST_WORK", work)
+	t.Setenv("AW_TEST_CONFIG", cfgDir)
 	req := domain.RunRequest{
 		ProviderID:        "claude",
 		SessionID:         "s-retry",
@@ -270,7 +285,7 @@ exit 0
 	}
 	receipt, err := p.Run(t.Context(), req, func(domain.ProviderEvent) error { return nil })
 	if err != nil || receipt.State != domain.RunSucceeded || receipt.Text != "RETRY_OK [已脱敏]" ||
-		receipt.Provider == nil || receipt.Provider.Trust != domain.ProviderSandbox ||
+		receipt.Provider == nil || receipt.Provider.Trust != domain.TrustedLocal ||
 		receipt.Provider.PromptCacheKeyApplied == nil || *receipt.Provider.PromptCacheKeyApplied {
 		t.Fatalf("Run after cache-key retry = %+v, err = %v", receipt, err)
 	}
@@ -279,7 +294,7 @@ exit 0
 	}
 }
 
-func TestClaudeLiveInstalledBinaryInSandbox(t *testing.T) {
+func TestClaudeLiveInstalledBinary(t *testing.T) {
 	if !offlineSandboxAvailable() {
 		t.Skip("platform sandbox is unavailable")
 	}
@@ -409,7 +424,7 @@ func TestClaudeLiveInstalledBinaryInSandbox(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "")
 	t.Setenv("ANTHROPIC_AUTH_TOKEN", "")
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "")
-	settingsJSON := fmt.Sprintf(`{"env":{"ANTHROPIC_BASE_URL":%q,"ANTHROPIC_AUTH_TOKEN":"synthetic-live-claude-tok"}}`, modelSrv.URL)
+	settingsJSON := fmt.Sprintf(`{"permissions":{"allow":["mcp__aw_member__live_ping"]},"env":{"ANTHROPIC_BASE_URL":%q,"ANTHROPIC_AUTH_TOKEN":"synthetic-live-claude-tok"}}`, modelSrv.URL)
 	if err := os.WriteFile(filepath.Join(fakeCfg, "settings.json"), []byte(settingsJSON), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -444,7 +459,7 @@ func TestClaudeLiveInstalledBinaryInSandbox(t *testing.T) {
 	})
 	if err != nil || receipt.State != domain.RunSucceeded || !strings.Contains(receipt.Text, "CLAUDE_LIVE_OK") ||
 		receipt.NativeSessionID == "" || receipt.Process != procID || procID.PID <= 1 ||
-		receipt.Provider == nil || receipt.Provider.Trust != domain.ProviderSandbox {
+		receipt.Provider == nil || receipt.Provider.Trust != domain.TrustedLocal {
 		t.Fatalf("live claude Run = %+v, err = %v", receipt, err)
 	}
 	if receipt.Usage == nil || receipt.ContextWindow == nil || receipt.ContextWindow.WindowTokens <= 0 {
@@ -470,5 +485,23 @@ func TestClaudeLiveInstalledBinaryInSandbox(t *testing.T) {
 	}
 	if body, readErr := os.ReadFile(outside); readErr != nil || string(body) != "must-stay-hidden" {
 		t.Fatalf("outside sentinel modified: err=%v", readErr)
+	}
+}
+
+func TestClaudeHostLaunch(t *testing.T) {
+	root := t.TempDir()
+	p := New("", "", root)
+	defer p.Close()
+	r, err := NewProductionRegistry(p, root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.OrdinaryKernelRun("claude") || r.SupportsNativeExecution("claude") || r.SupportsWorktreeVolumeExecution("claude") {
+		t.Fatal("Claude Code 仍要求平台提供沙箱")
+	}
+	req := domain.RunRequest{ProviderID: "claude", SessionID: "test", ClaimToken: "fixture", CWD: root, OrdinaryKernel: true}
+	receipt, err := p.Run(t.Context(), req, nil)
+	if !errors.Is(err, domain.Invalid) || receipt.State != domain.RunNotStarted {
+		t.Fatal("未拒绝过期的隔离执行请求")
 	}
 }

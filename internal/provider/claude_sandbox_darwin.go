@@ -1,20 +1,10 @@
 package provider
 
 import (
-	"context"
-	"net/url"
 	"path/filepath"
 
 	"agentworkspace/internal/domain"
 )
-
-func startClaudeProxy(ctx context.Context, _ string, cfg adapterProxyConfig, _ *url.URL) (*adapterProxy, string, string, uint16, error) {
-	proxy, addr, err := startDarwinAdapterProxy(ctx, cfg)
-	if err != nil {
-		return nil, "", "", 0, err
-	}
-	return proxy, addr, "", 0, nil
-}
 
 func buildClaudeSandboxCommand(spec claudeSandboxSpec) (claudeSandboxLaunch, error) {
 	if !offlineSandboxAvailable() {
@@ -43,27 +33,16 @@ func buildClaudeSandboxCommand(spec claudeSandboxSpec) (claudeSandboxLaunch, err
 		readFiles = append(readFiles, spec.mcpConfig)
 		denyWrites = append(denyWrites, spec.mcpConfig)
 	}
-	if spec.systemPromptFile != "" {
-		readFiles = append(readFiles, spec.systemPromptFile)
-		denyWrites = append(denyWrites, spec.systemPromptFile)
-	}
 	writeTrees := []string{spec.homeDir, spec.configDir, spec.tmpDir}
-	if spec.writableCWD {
-		writeTrees = append(writeTrees, spec.workDir)
-	}
-	var loopback []string
-	if spec.proxyAddr != "" {
-		loopback = append(loopback, spec.proxyAddr)
-	}
 	policyPath := filepath.Join(spec.dir, "claude.sb")
 	denyWrites = append(denyWrites, policyPath)
 
 	profile := darwinNativeProfile{
-		readTrees:    readTrees,
-		readFiles:    readFiles,
-		writeTrees:   writeTrees,
-		denyWrites:   denyWrites,
-		loopback:     loopback,
+		readTrees:  readTrees,
+		readFiles:  readFiles,
+		writeTrees: writeTrees,
+		denyWrites: denyWrites,
+
 		cfprefsRead:  true,
 		keychainRead: spec.allowKeychain,
 	}

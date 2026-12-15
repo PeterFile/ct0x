@@ -304,7 +304,8 @@ export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembe
         <label>名称<input name="name" required autoFocus /></label>
         {form === "folder" && <DirectoryField label="本机目录路径" path={rootPath} onSelect={setRootPath} />}
         <label>简介<input name="description" /></label>
-        {form !== "channel" && <small>默认仅聊天。选择文件夹不会授予读写权限。</small>}
+        {form === "project" && <small>默认仅聊天。</small>}
+        {form === "folder" && <small>选择文件夹只指定项目位置。平台按协作授权安排任务和工作目录。各 CLI 的原生工具遵循本机配置。独立工作副本不提供操作系统级隔离。</small>}
         <div className="button-row"><button disabled={busy || (form === "folder" && !rootPath)}>创建</button><button type="button" onClick={() => show(null)}>关闭</button></div>
         {failure && <p role="alert">{failure}</p>}
       </form>}

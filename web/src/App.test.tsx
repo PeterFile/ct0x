@@ -939,6 +939,7 @@ describe("原生工作台", () => {
     options.historyPaged = true;
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: /打开(?:已有)?文件夹/ }));
+    expect(screen.getByText(/选择文件夹只指定项目位置/)).toHaveTextContent(/协作授权.*工作目录.*CLI.*本机配置.*工作副本不提供操作系统级隔离/);
     fireEvent.change(screen.getByRole("textbox", { name: "名称" }), { target: { value: "调查" } });
     fireEvent.click(screen.getByRole("button", { name: "浏览本机目录" }));
     const picker = screen.getByRole("dialog", { name: "选择本机目录" });
@@ -1430,6 +1431,7 @@ it("频道只保留策略入口，访问变更会刷新撤销记录", async () =
   fireEvent.click(within(screen.getByRole("navigation", { name: "频道工具" })).getByText("更多"));
   fireEvent.click(screen.getByRole("button", { name: "策略" }));
   expect(screen.queryByText("目录授权")).toBeNull();
+  expect(await screen.findByText(/协作授权限定平台/)).toHaveTextContent(/工作目录.*CLI.*本机配置.*工作副本不提供操作系统级隔离/);
   const grantReads = () => reads.filter(path => path.startsWith(`${c("p1")}/workspace-grants`)).length;
   await waitFor(() => expect(grantReads()).toBeGreaterThan(0));
   const before = grantReads();

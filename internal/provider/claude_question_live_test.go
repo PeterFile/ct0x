@@ -20,7 +20,7 @@ import (
 
 const claudeQuestionBody = `{"questions":[{"header":"格式","question":"选择格式？","multiSelect":true,"options":[{"label":"CSV","description":"便于排序"},{"label":"JSON","description":"保留嵌套字段"}]},{"header":"编码","question":"选择编码？","multiSelect":false,"options":[{"label":"UTF-8 (Recommended)","description":"支持中文"},{"label":"ASCII","description":"仅英文"}]}]}`
 
-func TestClaudeQuestionInstalledInSandbox(t *testing.T) {
+func TestClaudeQuestionInstalled(t *testing.T) {
 	if !offlineSandboxAvailable() || proc.FindTool("claude") == "" {
 		t.Skip("需要已安装的 Claude Code 和本机沙箱")
 	}
@@ -146,7 +146,7 @@ func TestClaudeQuestionInstalledInSandbox(t *testing.T) {
 		return nil
 	})
 	if err != nil || receipt.State != domain.RunSucceeded || receipt.NativeSessionID != accepted || !strings.Contains(receipt.Text, "格式已确定") ||
-		receipt.Provider == nil || receipt.Provider.Trust != domain.ProviderSandbox || calls.Load() != 3 || opened != 2 || claimed != 2 || closed != 2 ||
+		receipt.Provider == nil || receipt.Provider.Trust != domain.TrustedLocal || calls.Load() != 3 || opened != 2 || claimed != 2 || closed != 2 ||
 		!slices.Equal(states, []domain.NativeReplyState{domain.NativeReceived, domain.NativeResumed, domain.NativeReceived, domain.NativeResumed}) {
 		t.Fatalf("原轮答复结果不符，state=%s err=%v calls=%d opened=%d claimed=%d closed=%d progress=%v", receipt.State, err, calls.Load(), opened, claimed, closed, states)
 	}
