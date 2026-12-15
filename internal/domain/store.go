@@ -201,6 +201,7 @@ type Reader interface {
 	MessageRouteEvents(Scope, ID) ([]AuditEvent, error)
 	MessageRouteGrantGeneration(Scope) ([2]int64, error)
 	WorkInputDirectoryLimit(Scope, ID) (WorkDirectoryLimit, error)
+	ChannelHistory(Scope, ToolReadHistoryInput) (Page[HistoryRecord], error)
 	History(Scope, HistoryQuery) (Page[Message], error)
 	TaskHistory(Scope, ID, HistoryQuery) (Page[Message], error)
 	TaskForWorkMessage(Scope, ID) (ID, error)

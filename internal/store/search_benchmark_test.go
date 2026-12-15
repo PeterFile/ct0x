@@ -134,7 +134,7 @@ func TestHistorySearchPlans(t *testing.T) {
 				checkHistorySearch(t, err)
 				plan := explainHistorySearch(t, db, query, args)
 				t.Logf("%s plan = %s", cursor.name, plan)
-				if !strings.Contains(query, tc.table) || !strings.Contains(plan, "VIRTUAL TABLE INDEX") ||
+				if !strings.Contains(query, tc.table) || !strings.Contains(plan, tc.table+" VIRTUAL TABLE INDEX") ||
 					(!strings.Contains(plan, "idx_messages_channel_seq") && !strings.Contains(plan, "sqlite_autoindex_messages_1")) ||
 					strings.Contains(plan, "USE TEMP B-TREE") {
 					t.Fatalf("%s plan does not use bounded FTS and indexed message lookup: %s", cursor.name, plan)
@@ -174,17 +174,16 @@ func TestHistorySearchPlans(t *testing.T) {
 			}
 		})
 	}
-	for _, q := range []domain.HistoryQuery{
-		{Text: "迁移闩锁", MessageID: "search-message-211"},
-	} {
-		query, args, err := historyStatement(historySearchBenchmarkScope, q)
-		checkHistorySearch(t, err)
-		plan := explainHistorySearch(t, db, query, args)
-		if strings.Contains(plan, "VIRTUAL TABLE INDEX") {
-			t.Fatalf("query %+v should use the bounded relational lookup: %s", q, plan)
-		}
-		checkHistorySearchResult(t, db, historySearchBenchmarkScope, q)
+	q := domain.HistoryQuery{Text: "迁移闩锁", MessageID: "search-message-211"}
+	query, args, err := historyStatement(historySearchBenchmarkScope, q)
+	checkHistorySearch(t, err)
+	plan := explainHistorySearch(t, db, query, args)
+	t.Logf("exact message plan = %s", plan)
+	lookup, _, _ := strings.Cut(plan, "\n")
+	if !strings.HasPrefix(lookup, "SEARCH m USING INDEX ") || !strings.Contains(lookup, "(id=?") || strings.Contains(plan, "search_message_") {
+		t.Fatalf("query %+v should use the bounded relational lookup: %s", q, plan)
 	}
+	checkHistorySearchResult(t, db, historySearchBenchmarkScope, q)
 }
 
 func explainHistorySearch(t *testing.T, db *Store, query string, args []any) string {

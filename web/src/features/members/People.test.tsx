@@ -52,16 +52,16 @@ it.each(["成员", "模板"])("原%s仅有停用工具时不能在保存时自�
   fireEvent.click(screen.getByText("工具权限"));
   expect(screen.queryByRole("checkbox", { name: /提交成果|发布成果|读取成果/ })).toBeNull();
   expect(screen.getByRole("checkbox", { name: "读取聊天附件" })).not.toBeChecked();
-  fireEvent.click(screen.getByRole("checkbox", { name: "读取频道" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "读取聊天附件" }));
   fireEvent.click(button);
   await waitFor(() => expect(save).toHaveBeenCalledOnce());
-  expect(JSON.parse(String(save.mock.calls[0][1].body)).tools).toEqual(["read_channel"]);
+  expect(JSON.parse(String(save.mock.calls[0][1].body)).tools).toEqual(["read_attachment"]);
 });
 
 it("编辑模板隐藏目录设置，保留原访问限制和工具权限", async () => {
   const profile: AgentProfile = {
     id: "template", workspace_id: "w", name: "林青", role: "开发", provider_id: "p",
-    permission_requirements: ["read_only"], tools: ["search_history", "read_workspace_file"], created_at, updated_at: created_at,
+    permission_requirements: ["read_only"], tools: ["list_members", "read_workspace_file"], created_at, updated_at: created_at,
   };
   const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json(profile));
   vi.stubGlobal("fetch", save);
@@ -69,21 +69,20 @@ it("编辑模板隐藏目录设置，保留原访问限制和工具权限", asyn
   render(<Profiles profiles={[profile]} providers={[]} onMutation={onMutation} />);
   fireEvent.click(screen.getByRole("button", { name: "编辑模板" }));
   fireEvent.click(screen.getByText("工具权限"));
-  expect(screen.getByRole("checkbox", { name: "搜索历史" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "查看成员" })).toBeChecked();
   const attachment = screen.getByRole("checkbox", { name: "读取聊天附件" });
   expect(attachment).not.toBeChecked();
   fireEvent.click(attachment);
   fireEvent.click(screen.getByRole("checkbox", { name: "维护频道待办" }));
   expect(screen.getByRole("checkbox", { name: "读取工作区文件" })).toBeChecked();
   expect(screen.getByRole("checkbox", { name: "写入工作区文件" })).not.toBeChecked();
-  fireEvent.click(screen.getByRole("checkbox", { name: "读取频道" }));
   expect(screen.queryByRole("checkbox", { name: /只读|读写/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "保存模板" }));
   await waitFor(() => expect(onMutation).toHaveBeenCalledOnce());
   const [path, init] = save.mock.calls[0];
   expect(path).toBe("/api/v1/agent-profiles/template");
   expect(init.method).toBe("PUT");
-  expect(JSON.parse(String(init.body))).toMatchObject({ tools: ["read_channel", "search_history", "read_attachment", "channel_todos", "read_workspace_file"], permission_requirements: ["read_only"] });
+  expect(JSON.parse(String(init.body))).toMatchObject({ tools: ["list_members", "read_attachment", "channel_todos", "read_workspace_file"], permission_requirements: ["read_only"] });
 });
 
 it("成员操作按键盘顺序打开、取消移出并返回同一人，已退出成员不显示操作", () => {

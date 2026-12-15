@@ -654,13 +654,19 @@ func TestLibraryAPISharesSelectedExperienceWithChannelMember(t *testing.T) {
 	case <-time.After(4 * time.Second):
 		t.Fatal("share run did not expose an active MCP identity")
 	}
-	read := func(id domain.ID) domain.Page[domain.Message] {
+	read := func(id domain.ID) domain.Page[domain.HistoryRecord] {
 		t.Helper()
 		response := libraryResponse[libraryRPCResult](t, libraryRequest(t, server, "POST", domain.MemberMCPPath, "", run.MCPToken, map[string]any{
 			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
 			"params": map[string]any{"name": "read_history", "arguments": map[string]any{"message_id": id}},
 		}), 200)
-		return libraryToolPayload[domain.Page[domain.Message]](t, response, false)
+		if id == other.ID {
+			if got := libraryToolPayload[domain.Problem](t, response, true); got.Code != domain.NotFound {
+				t.Fatalf("跨频道原话返回 %s", got.Code)
+			}
+			return domain.Page[domain.HistoryRecord]{}
+		}
+		return libraryToolPayload[domain.Page[domain.HistoryRecord]](t, response, false)
 	}
 	if page := read(retirement.ID); len(page.Items) != 1 || page.Items[0].ID != retirement.ID {
 		t.Fatal("shared retirement message could not be verified by exact ID")
@@ -668,9 +674,7 @@ func TestLibraryAPISharesSelectedExperienceWithChannelMember(t *testing.T) {
 	if page := read(unrelated.ID); len(page.Items) != 1 || page.Items[0].ID != unrelated.ID {
 		t.Fatal("ordinary same-channel history cannot be read during targeted sharing")
 	}
-	if page := read(other.ID); len(page.Items) != 0 {
-		t.Fatal("share granted access to another channel")
-	}
+	read(other.ID)
 	release <- struct{}{}
 	f.message(t, domain.MessageInput{Content: "请核对本频道的结论。",
 		RecipientMemberIDs: []domain.ID{member.ID}}, key("ordinary reply"))

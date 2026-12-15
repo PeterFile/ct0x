@@ -86,7 +86,7 @@ type ProjectExperience struct {
 const MemberMCPName = "aw_member"
 const MemberMCPPath = "/api/v1/member-tools/mcp"
 const MemberMCPVersion = "2025-06-18"
-const MemberToolCount = 26
+const MemberToolCount = 24
 
 type ToolName string
 
@@ -95,8 +95,6 @@ const (
 	ToolListMembers            ToolName = "list_members"
 	ToolCreateMember           ToolName = "create_member"
 	ToolSendMessage            ToolName = "send_message"
-	ToolReadChannel            ToolName = "read_channel"
-	ToolSearchHistory          ToolName = "search_history"
 	ToolReadAttachment         ToolName = "read_attachment"
 	ToolReadHistory            ToolName = "read_history"
 	ToolPublishRunExplanation  ToolName = "publish_run_explanation"
@@ -121,8 +119,8 @@ const (
 
 func (t ToolName) Valid() bool {
 	switch t {
-	case ToolChannelTodos, ToolListMembers, ToolCreateMember, ToolSendMessage, ToolReadChannel,
-		ToolSearchHistory, ToolReadAttachment, ToolReadHistory, ToolPublishRunExplanation,
+	case ToolChannelTodos, ToolListMembers, ToolCreateMember, ToolSendMessage,
+		ToolReadAttachment, ToolReadHistory, ToolPublishRunExplanation,
 		ToolCreateTask, ToolConfirmWorkInput, ToolReadTaskProgress, ToolProposeTaskDecision,
 		ToolDelegateWork, ToolHandbackWork, ToolReadWorkspaceFile, ToolWriteWorkspaceFile,
 		ToolEditWorkspaceFile, ToolDeleteWorkspaceFile, ToolRenameWorkspaceFile, ToolListWorkspaceDirectory,
@@ -159,14 +157,32 @@ type ToolSendMessageInput struct {
 	RecipientMemberIDs []ID   `json:"recipient_member_ids,omitempty"`
 }
 
-type ToolSearchHistoryInput struct {
-	ToolPage
-	Query string `json:"query"`
+type HistoryRecord struct {
+	NextOffset        int       `json:"next_offset,omitempty"`
+	ID                ID        `json:"id"`
+	Kind              string    `json:"kind"`
+	SourceID          string    `json:"source_id"`
+	Content           string    `json:"content"`
+	CreatedAt         time.Time `json:"created_at"`
+	SenderID          ID        `json:"sender_id,omitempty"`
+	TaskID            ID        `json:"task_id,omitempty"`
+	SubareaID         ID        `json:"subarea_id,omitempty"`
+	TurnID            ID        `json:"turn_id,omitempty"`
+	OriginalMessageID ID        `json:"original_message_id,omitempty"`
+	ReportID          ID        `json:"report_id,omitempty"`
+	Redacted          bool      `json:"redacted,omitempty"`
+	Incomplete        bool      `json:"incomplete,omitempty"`
+	Truncated         bool      `json:"truncated,omitempty"`
 }
 
 type ToolReadHistoryInput struct {
 	ToolPage
-	MessageID ID `json:"message_id,omitempty"`
+	Offset    int    `json:"offset,omitempty"`
+	Kind      string `json:"kind,omitempty"`
+	Query     string `json:"query,omitempty"`
+	SourceID  string `json:"source_id,omitempty"`
+	Around    int    `json:"around,omitempty"`
+	MessageID ID     `json:"message_id,omitempty"`
 }
 
 type ToolExplanationInput struct {

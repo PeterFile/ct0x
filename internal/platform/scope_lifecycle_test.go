@@ -486,7 +486,10 @@ func TestChannelHandoverPreservesToolRestrictions(t *testing.T) {
 	if _, err := f.s.CallMemberTool(f.ctx, run.identity, domain.MemberCall{Name: domain.ToolListMembers, Input: domain.ToolPage{}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.s.CallMemberTool(f.ctx, run.identity, domain.MemberCall{Name: domain.ToolReadChannel, Input: domain.ToolPage{}}); !errors.Is(err, domain.Forbidden) {
+	if _, err := f.s.CallMemberTool(f.ctx, run.identity, domain.MemberCall{Name: domain.ToolReadHistory, Input: domain.ToolReadHistoryInput{}}); err != nil {
+		t.Fatal("接手成员无法检索频道原话", err)
+	}
+	if _, err := f.s.CallMemberTool(f.ctx, run.identity, domain.MemberCall{Name: domain.ToolReadTaskProgress, Input: domain.ToolReadTaskProgressInput{TaskID: f.task.ID}}); !errors.Is(err, domain.Forbidden) {
 		t.Fatalf("接手后不得调用未授权工具 %v", err)
 	}
 }

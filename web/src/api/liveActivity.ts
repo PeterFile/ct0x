@@ -104,8 +104,8 @@ function publicLabel(value: string | undefined, limit: number) {
 }
 
 const platformActions = new Map(Object.entries({
-  channel_todos: "频道待办", list_members: "查看成员", create_member: "添加成员", send_message: "发送消息", read_channel: "读取频道",
-  search_history: "搜索历史消息", read_history: "读取历史消息", read_attachment: "读取聊天附件", publish_run_explanation: "发布运行说明",
+  channel_todos: "频道待办", list_members: "查看成员", create_member: "添加成员", send_message: "发送消息",
+  read_history: "检索与回读历史", read_attachment: "读取聊天附件", publish_run_explanation: "发布运行说明",
   create_task: "提出任务", confirm_work_input: "确认任务输入", read_task_progress: "查看任务进度",
   propose_task_decision: "请求决定", delegate_work: "委派工作", handback_work: "交回工作",
   edit_workspace_file: "修改工作区文件",
