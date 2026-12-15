@@ -5,6 +5,7 @@ import { App } from "./App";
 import type { ArtifactReadGrant, Decision, Member, Message } from "./api/types";
 import { DecisionCard } from "./features/inbox/Inbox";
 import { stubDialogMethods } from "./test/dialog";
+import { traceResponse } from "./test/trace";
 
 stubDialogMethods();
 
@@ -184,7 +185,7 @@ function memberWorkFixture() {
   const fixture = setup();
   const fallback = globalThis.fetch;
   const history = { ...stamp, id: "past", section: "history", kind: "turn", title: "昨天的讨论", state: "succeeded" };
-  const chat = { ...scope, ...stamp, id: "chat", member_id: author.id, member_name: author.name, state: "running", trust: "trusted_local",
+  const chat = { ...scope, ...stamp, id: "chat", member_id: author.id, member_name: author.name, state: "running" as const, trust: "trusted_local",
     active_tools: [{ index: 1, kind: "read", state: "running", summary: "未计时.csv" }] };
   const job = { ...chat, id: "job", task_id: "t1",
     active_tools: [{ index: 1, kind: "read", state: "running", summary: "本轮.csv", started_at: now }] };
@@ -206,6 +207,7 @@ function memberWorkFixture() {
     if (path === base + "/me/agent-runs") return page([chat, job]);
     if (path === base + "/me/agent-runs/chat") return Response.json(chat);
     if (path === base + "/me/agent-runs/job") return Response.json(job);
+    if (path === base + "/me/agent-runs/job/trace") return traceResponse(job, author.name!);
     if (path === base + "/me/agent-runs/past") return Response.json({
       ...scope, ...history, member_id: author.id, member_name: author.name, trust: "trusted_local",
       receipt: { state: history.state, usage: { input_tokens: 502, cache_read_tokens: 164, output_tokens: 103 } },
@@ -264,6 +266,7 @@ it("从头像直接查看选中轮次的瀑布图，关闭后继续使用同一�
   expect(trace.getByRole("button", { name: /本轮.csv/ })).toBeVisible();
   expect(trace.queryByText(/未计时.csv/)).toBeNull();
   expect(calls).toContain(base + "/me/agent-runs/job");
+  expect(calls.filter(path => path.endsWith("/trace"))).toEqual([base + "/me/agent-runs/job/trace"]);
   expect(calls).not.toContain(base + "/me/agent-runs/chat");
   fireEvent.click(trace.getByRole("button", { name: "关闭追踪" }));
   expect(screen.queryByRole("dialog", { name: "追踪" })).toBeNull();
