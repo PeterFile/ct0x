@@ -315,9 +315,9 @@ it("回交只发送文字报告并拒绝执行已换代的陈旧请求", async (
   rejectStaleAttempt = true;
   fireEvent.click(submit);
   expect(await screen.findByRole("alert")).toHaveTextContent("执行已换代");
-  expect(request).toHaveBeenLastCalledWith(path + "/handbacks", {
-    method: "POST", body: { report: "交回工作" },
-  });
+  const writes = request.mock.calls.filter(([, options]) => options?.method === "POST");
+  const expected = [path + "/handbacks", { method: "POST", body: { report: "交回工作" } }];
+  expect(writes).toEqual([expected, expected]);
 });
 
 it.each(["unknown", "cancel_requested"] as const)("负责人执行处于 %s 冻结状态时隐藏委派和回交表单", async frozenState => {
