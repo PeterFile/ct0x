@@ -104,7 +104,7 @@ func memberMCPBinding(raw, token string) (*url.URL, error) {
 
 func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (r domain.ExecutionReceipt, err error) {
 	r.State = domain.RunNotStarted
-	if req.ProviderID == "claude" && req.OrdinaryKernel {
+	if (req.ProviderID == "claude" || req.ProviderID == "codex") && req.OrdinaryKernel {
 		return r, domain.Invalid
 	}
 	if req.NativeScope != nil || req.WorktreeVolume != nil {
@@ -295,7 +295,7 @@ func (p *Provider) Cancel(ctx context.Context, id domain.ProcessIdentity, claimT
 	}
 	for _, run := range p.codexRuns {
 		if run.identity == id {
-			if run.idle != nil || run.retired || run.claim != claim {
+			if run.retired || run.claim != claim {
 				return domain.PreconditionFailed
 			}
 			run.cancelled = true

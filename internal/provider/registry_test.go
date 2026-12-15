@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 
@@ -86,9 +85,8 @@ func TestRegistryForwardsWorktreeVolumeExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"codex", "pi", "offline-acp", "unregistered"} {
-		want := runtime.GOOS == "darwin" && id == "codex"
-		if got := registry.SupportsWorktreeVolumeExecution(id); got != want {
-			t.Errorf("SupportsWorktreeVolumeExecution(%q) = %t, want %t", id, got, want)
+		if registry.SupportsWorktreeVolumeExecution(id) {
+			t.Errorf("%s 不应启动平台工作卷", id)
 		}
 	}
 }

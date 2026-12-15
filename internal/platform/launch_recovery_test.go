@@ -174,7 +174,7 @@ func TestProviderLaunchCrashFixture(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(pkgRoot, "package.json"), []byte(manifest), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\n: > \"$TMPDIR/native-started\"\nexec /bin/sleep 120\n"), 0700); err != nil {
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n: > \"$0.started\"\nexec /bin/sleep 120\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	block := func(identity domain.ProcessIdentity) error {
@@ -289,8 +289,8 @@ func TestProviderLaunchCrashFixture(t *testing.T) {
 }
 
 func nativeLaunchMarker(dir string) bool {
-	matches, _ := filepath.Glob(filepath.Join(dir, "provider", "codex-*", "native-started"))
-	return len(matches) != 0
+	_, err := os.Stat(filepath.Join(dir, "node_modules", "@openai", "codex", "bin", "codex.started"))
+	return err == nil
 }
 
 func TestProviderLaunchCrashRecovery(t *testing.T) {

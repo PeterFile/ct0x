@@ -3,10 +3,8 @@ package provider
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/tls"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,6 +16,9 @@ import (
 
 	"agentworkspace/internal/domain"
 )
+
+const darwinOrdinaryFixtureReply = "Darwin ordinary Codex synthetic response"
+const darwinOrdinaryTestModel = "gpt-5.5"
 
 func TestInstalledCodexSteer(t *testing.T) {
 	executable := os.Getenv("AW_NATIVE_CODEX_EXECUTABLE")
@@ -50,6 +51,7 @@ func TestInstalledCodexSteer(t *testing.T) {
 			if err := os.Mkdir(host, 0700); err != nil {
 				t.Fatal(err)
 			}
+			t.Setenv("GIT_ALLOW_PROTOCOL", "file")
 			t.Setenv("CODEX_HOME", host)
 			const token = "sk-synthetic-ordinary-codex-steer"
 			if err := os.WriteFile(filepath.Join(host, "auth.json"), []byte(`{"OPENAI_API_KEY":"`+token+`"}`), 0600); err != nil {
@@ -57,22 +59,39 @@ func TestInstalledCodexSteer(t *testing.T) {
 			}
 			modelContact := make(chan struct{})
 			finishModel := make(chan struct{})
-			model, options := darwinCodexSteerModel(t, ctx, token, modelContact, finishModel)
+			model := darwinCodexSteerModel(t, ctx, token, modelContact, finishModel)
 			defer model.Close()
+			t.Setenv("HOME", root)
+			t.Setenv("AW_SYNTHETIC_KEY", token)
+			config := fmt.Sprintf(`model_provider="fixture"
+model="gpt-5.5"
+approval_policy="on-request"
+sandbox_mode="workspace-write"
+[features]
+plugins=false
+[model_providers.fixture]
+name="fixture"
+base_url="%s/v1"
+wire_api="responses"
+env_key="AW_SYNTHETIC_KEY"
+`, model.URL)
+			if err := os.WriteFile(filepath.Join(host, "config.toml"), []byte(config), 0600); err != nil {
+				t.Fatal(err)
+			}
 			defer cancel()
 
 			req := domain.RunRequest{
 				ProviderID: "codex", CWD: root, SessionID: "steer-fixture", ClaimToken: "steer-fixture-claim",
-				Model: darwinOrdinaryTestModel, OrdinaryKernel: true, Prompt: "Test the synthetic first input",
+				Model: darwinOrdinaryTestModel, Prompt: "Test the synthetic first input",
 			}
-			probe, stopProbe := startDarwinSteerFixture(t, ctx, binding, root, req, options)
+			probe, stopProbe := startDarwinSteerFixture(t, ctx, binding, root, req)
 			challenge := codexProtocol{w: probe}
 			if err := challenge.initialize(); err != nil {
 				t.Fatal(err)
 			}
 			binding.codexSteer = probeCodexSteer(&challenge)
 			stopProbe()
-			server, stopServer := startDarwinSteerFixture(t, ctx, binding, root, req, options)
+			server, stopServer := startDarwinSteerFixture(t, ctx, binding, root, req)
 			steering := newCodexSteering(binding, req, false)
 			if steering == nil {
 				t.Fatal("ordinary verified executable is not steerable")
@@ -204,25 +223,20 @@ func TestInstalledCodexSteer(t *testing.T) {
 	}
 }
 
-func startDarwinSteerFixture(t *testing.T, ctx context.Context, binding *executableBinding, root string,
-	req domain.RunRequest, options darwinOrdinaryCodexOptions) (*wire, func()) {
+func startDarwinSteerFixture(t *testing.T, ctx context.Context, binding *executableBinding, root string, req domain.RunRequest) (*wire, func()) {
 	t.Helper()
-	stage, err := os.MkdirTemp(root, "steer-run-")
+	cmd, err := codexCommand(binding.selection.Path, t.TempDir(), root, req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	launch, err := prepareDarwinOrdinaryCodex(ctx, binding, stage, req, options)
+	w, err := startWire(ctx, cmd, func(domain.ProviderEvent) error { return nil })
 	if err != nil {
-		t.Fatal(err)
-	}
-	w, err := startWire(ctx, launch.command, func(domain.ProviderEvent) error { return nil })
-	if err != nil {
-		_ = launch.close(true)
+
 		t.Fatal(err)
 	}
 	stop := sync.OnceFunc(func() {
 		_, absent, wireErr := w.finish(nil)
-		if err := launch.close(absent); err != nil || wireErr != nil || !absent {
+		if wireErr != nil || !absent {
 			t.Errorf("fixture did not drain the native process group: absent=%t wire=%v launch=%v", absent, wireErr, err)
 		}
 	})
@@ -264,12 +278,8 @@ func dropNativeSteerResponse(ctx context.Context, w *wire) (*wire, <-chan string
 	return &wire{ctx: w.ctx, input: w.input, incoming: frames}, dropped
 }
 
-func darwinCodexSteerModel(t *testing.T, ctx context.Context, token string, contacted chan<- struct{}, finish <-chan struct{}) (*httptest.Server, darwinOrdinaryCodexOptions) {
+func darwinCodexSteerModel(t *testing.T, ctx context.Context, token string, contacted chan<- struct{}, finish <-chan struct{}) *httptest.Server {
 	t.Helper()
-	cert, ca, err := nativeControlTLSFor([]string{"api.openai.com", "chatgpt.com"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var calls atomic.Int32
 	model := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
@@ -308,15 +318,6 @@ func darwinCodexSteerModel(t *testing.T, ctx context.Context, token string, cont
 			_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event["type"], data)
 		}
 	}))
-	model.TLS = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
-	model.StartTLS()
-	return model, darwinOrdinaryCodexOptions{
-		modelCA: ca,
-		dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-			if network != "tcp" || (address != "api.openai.com:443" && address != "chatgpt.com:443") {
-				return nil, domain.Forbidden
-			}
-			return (&net.Dialer{}).DialContext(ctx, "tcp4", model.Listener.Addr().String())
-		},
-	}
+	model.Start()
+	return model
 }

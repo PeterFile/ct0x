@@ -72,10 +72,7 @@ func TestCodexQuestionOnlyAcceptsBoundUserInput(t *testing.T) {
 			req.OpenQuestion = open
 		}
 		args := codexAppServerArgs(req)
-		cfg := nativeCodexTOMLConfig(req, "", "")
-		if slices.Contains(args, "features.default_mode_request_user_input=true") != enabled || strings.Contains(cfg, "default_mode_request_user_input = true") != enabled ||
-			!slices.Contains(args, `approval_policy="never"`) || !strings.Contains(cfg, `approval_policy = "never"`) ||
-			!slices.Contains(args, `sandbox_mode="read-only"`) || !slices.Contains(args, "features.shell_tool=false") {
+		if slices.Contains(args, "features.default_mode_request_user_input=true") != enabled || strings.Contains(strings.Join(args, " "), "approval_policy") || strings.Contains(strings.Join(args, " "), "sandbox") {
 			t.Fatal("原生提问改变了启动权限或未绑定能力")
 		}
 	}
@@ -216,7 +213,7 @@ func TestCodexQuestionKeepsReadingWhileWaiting(t *testing.T) {
 	}
 }
 
-func TestCodexQuestionPlainTextAndWorkerLoss(t *testing.T) {
+func TestCodexQuestionPlainText(t *testing.T) {
 	c, turn, replies := codexQuestionWire(t)
 	var q codexQuestion
 	defer q.close()
@@ -234,25 +231,11 @@ func TestCodexQuestionPlainTextAndWorkerLoss(t *testing.T) {
 			return domain.NativeAnswer{Text: "保留日期"}, nil
 		}, Close: func() {}}, nil
 	}
-	c.requireWorker = func() error { return domain.PreconditionFailed }
-	if err := q.requestFrame(c, turn, frame, open); !errors.Is(err, domain.PreconditionFailed) || q.id != nil {
-		t.Fatal("隔离进程失联仍发出问题")
-	}
-	c.requireWorker = nil
 	if err := q.requestFrame(c, turn, frame, open); err != nil {
 		t.Fatal(err)
 	}
-	c.requireWorker = func() error { return domain.PreconditionFailed }
-	if err := q.reply(c); !errors.Is(err, domain.PreconditionFailed) || claims != 0 {
-		t.Fatal("隔离进程失联仍获取答案")
-	}
-	q.close()
-	c.requireWorker = nil
-	if err := q.requestFrame(c, turn, frame, open); err != nil {
-		t.Fatal(err)
-	}
-	if err := q.reply(c); err != nil {
-		t.Fatal(err)
+	if err := q.reply(c); err != nil || claims != 1 {
+		t.Fatalf("答复认领次数 %d，错误 %v", claims, err)
 	}
 	var reply codexFrame
 	if err := replies.Decode(&reply); err != nil || !reply.matchesID(17) || string(reply.Result) != `{"answers":{"private-id":{"answers":["保留日期"]}}}` {

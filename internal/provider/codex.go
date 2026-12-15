@@ -19,26 +19,6 @@ func codexHome(dir string, session domain.ID) string {
 	return filepath.Join(filepath.Dir(dir), "codex-sessions", fmt.Sprintf("%x", sha256.Sum256([]byte(session))))
 }
 
-func codexConfig(dir string, req domain.RunRequest) error {
-	if req.MCPURL == "" {
-		return nil
-	}
-	tmp, err := os.CreateTemp(dir, "codex-config-")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	_, err = tmp.WriteString(codexMCPConfig(req))
-	closeErr := tmp.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return os.Rename(tmp.Name(), filepath.Join(dir, "config.toml"))
-}
-
 func codexMCPConfig(req domain.RunRequest) string {
 	return fmt.Sprintf(`[mcp_servers.aw_member]
 url = %s
@@ -50,64 +30,37 @@ http_headers = { Authorization = %s }
 		strconv.Quote(req.MCPURL), strconv.Quote("Bearer "+req.MCPToken))
 }
 
-func codexCommand(path, dir string, req domain.RunRequest) (*exec.Cmd, error) {
-	home := codexHome(dir, req.SessionID)
-	if err := os.MkdirAll(home, 0700); err != nil {
-		return nil, err
-	}
-	source := hostDir("CODEX_HOME", ".codex")
-	protected := []string{source}
-	var readOnly []string
-	if req.CWD != "" {
-		readOnly = append(readOnly, req.CWD)
-	}
-	auth := filepath.Join(home, "auth.json")
-	if target, err := filepath.EvalSymlinks(filepath.Join(source, "auth.json")); err == nil {
-		if err := os.Symlink(target, auth); err != nil && !os.IsExist(err) {
-			return nil, err
-		}
-		link, err := os.Readlink(auth)
-		if err != nil || link != target {
-			return nil, protocolError
-		}
-		readOnly = append(readOnly, target)
-		protected = append(protected, target, auth)
-	}
-	if err := setCodexSessionConfig(dir, home, req); err != nil {
-		return nil, err
-	}
-	cmd := isolatedCommand(path, codexAppServerArgs(req), readOnly, []string{dir, home}, protected)
-	cmd.Env = append(os.Environ(), "PATH="+proc.UserPath(), "CODEX_HOME="+home, "TMPDIR="+dir, "AW_MEMBER_MCP_TOKEN=")
-	return cmd, nil
-}
-
 func allowPublicEgress(req domain.RunRequest) bool {
 	return req.NetworkMode == domain.NetworkPublicEgress
 }
 
+func codexHistory(root string, session domain.ID) string {
+	return filepath.Join(root, "codex-sessions", fmt.Sprintf("%x", sha256.Sum256([]byte(session))), "sessions")
+}
+
+func codexCommand(path, dir, root string, req domain.RunRequest) (*exec.Cmd, error) {
+	if err := snapshotProfile(hostDir("CODEX_HOME", ".codex"), dir, "config.toml", "auth.json", "AGENTS.md", "AGENTS.override.md", "rules", "agents", "skills", "hooks.json", "prompts", "requirements.toml", "plugins", "vendor_imports"); err != nil {
+		return nil, err
+	}
+	history := codexHistory(root, req.SessionID)
+	if err := os.MkdirAll(history, 0700); err != nil {
+		return nil, err
+	}
+	if err := os.Symlink(history, filepath.Join(dir, "sessions")); err != nil {
+		return nil, err
+	}
+
+	cmd := exec.Command(path, codexAppServerArgs(req)...)
+	cmd.Dir = req.CWD
+	cmd.Env = append(os.Environ(), "PATH="+proc.UserPath(), "CODEX_HOME="+dir, "CODEX_INTERNAL_ORIGINATOR_OVERRIDE=agent_workspace")
+	return cmd, nil
+}
+
 func codexAppServerArgs(req domain.RunRequest) []string {
-	args := []string{}
+	var args []string
 	if req.OpenQuestion != nil {
 		args = append(args, "-c", "features.default_mode_request_user_input=true")
 	}
-	for _, feature := range strings.Fields("apps hooks shell_tool unified_exec multi_agent multi_agent_v2 code_mode code_mode_only code_mode_only_strict_3p_tools code_mode_host tool_suggest") {
-		args = append(args, "-c", "features."+feature+"=false")
-	}
-	pluginsFlag, webSearch := "features.plugins=false", `web_search="disabled"`
-	if allowPublicEgress(req) {
-		pluginsFlag, webSearch = "features.plugins=true", `web_search="live"`
-	}
-	args = append(args,
-		"-c", pluginsFlag,
-		"-c", "features.view_image=true",
-		"-c", "agents.enabled=false",
-		"-c", webSearch,
-		"-c", `cli_auth_credentials_store="file"`,
-		"-c", "analytics.enabled=false",
-		"-c", "notify=[]",
-		"-c", "project_doc_max_bytes=0",
-		"-c", `approval_policy="never"`,
-		"-c", `sandbox_mode="read-only"`)
 	return append(args, "app-server", "--listen", "stdio://")
 }
 
@@ -151,41 +104,6 @@ func codexWorkerShellConfig(inherit string, env []string) string {
 		fmt.Fprintf(&config, "%s = %q\n", key, value)
 	}
 	return config.String()
-}
-
-func setCodexSessionConfig(dir, home string, req domain.RunRequest) error {
-	link := filepath.Join(home, "config.toml")
-	if stale, err := os.Readlink(link); err == nil {
-		staleDir := filepath.Dir(stale)
-		if !filepath.IsAbs(stale) || filepath.Clean(stale) != stale || filepath.Base(stale) != "config.toml" ||
-			filepath.Dir(staleDir) != filepath.Dir(dir) || !strings.HasPrefix(filepath.Base(staleDir), "codex-") {
-			return protocolError
-		}
-		if info, err := os.Lstat(staleDir); err == nil {
-			if !info.IsDir() {
-				return protocolError
-			}
-			if err := os.Remove(stale); err != nil && !os.IsNotExist(err) {
-				return err
-			}
-		} else if !os.IsNotExist(err) {
-			return err
-		}
-		if err := os.Remove(link); err != nil {
-			return err
-		}
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-	if req.MCPURL != "" {
-		if err := codexConfig(dir, req); err != nil {
-			return err
-		}
-		if err := os.Symlink(filepath.Join(dir, "config.toml"), link); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 const codexWorkerEnvironment = "workspace-worker"
@@ -484,19 +402,18 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 			return err
 		}
 	}
-	args := map[string]any{"cwd": req.CWD, "sandbox": "read-only", "approvalPolicy": "never"}
-	var environment *codexEnvironment
-	if req.NativeScope != nil {
-		environment = nativeCodexEnvironment(req.NativeScope)
-		delete(args, "sandbox")
-		if req.NativeSessionID == "" {
-			args["environments"] = []codexEnvironment{*environment}
-		} else {
-			args["runtimeWorkspaceRoots"] = environment.Roots
-		}
+	args := map[string]any{"cwd": req.CWD}
+	if req.MCPURL != "" {
+		args["config"] = map[string]any{"mcp_servers": map[string]any{
+			domain.MemberMCPName: map[string]any{
+				"url": req.MCPURL, "required": true,
+				"http_headers":    map[string]string{"Authorization": "Bearer " + req.MCPToken},
+				"omit_tools_from": []string{"deferred", "code_mode"},
+			},
+		}}
 	}
 	if req.SystemPrompt != "" {
-		args["baseInstructions"] = req.SystemPrompt
+		args["developerInstructions"] = req.SystemPrompt
 	}
 	if req.Model != "" {
 		args["model"] = req.Model
@@ -530,16 +447,11 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 				ID, CWD, Model string
 				Ephemeral      *bool
 				Status         struct{ Type string }
-				Environments   []codexEnvironment
 			}
 		}
 		if json.Unmarshal(data, &started) != nil || !nativeID.MatchString(started.Thread.ID) ||
 			started.Thread.Ephemeral == nil || *started.Thread.Ephemeral || started.Thread.Status.Type != "idle" ||
 			(req.NativeSessionID != "" && started.Thread.ID != req.NativeSessionID) {
-			return protocolError
-		}
-		if environment != nil && (len(started.Thread.Environments) != 1 ||
-			!started.Thread.Environments[0].matches(*environment)) {
 			return protocolError
 		}
 		c.thread = started.Thread.ID
@@ -561,11 +473,6 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 		}
 	} else {
 		params := map[string]any{"threadId": c.thread, "input": codexTextInput(req.Prompt)}
-		if environment != nil {
-			params["environments"] = []codexEnvironment{*environment}
-			params["approvalPolicy"] = "never"
-			params["sandboxPolicy"] = map[string]string{"type": "externalSandbox", "networkAccess": "restricted"}
-		}
 		if req.ThinkingLevel != "" && req.ThinkingLevel != "off" {
 			params["effort"] = req.ThinkingLevel
 		}
@@ -622,11 +529,6 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 	}
 	if err := c.observeTurn(&t, req.OpenQuestion); err != nil {
 		return err
-	}
-	if c.requireWorker != nil {
-		if err := c.requireWorker(); err != nil {
-			return err
-		}
 	}
 	if t.permissionBlocked {
 		r.State = domain.RunFailed
@@ -715,8 +617,13 @@ func (c *codexProtocol) ready(baseline func(codexFrame) error, warm bool) error 
 		}
 	}
 	if err != nil || json.Unmarshal(data, &result) != nil || len(result.Data) != 1 || result.Data[0].Name != domain.MemberMCPName ||
-		result.Data[0].RuntimeStatus != "connected" || len(result.Data[0].Tools) != domain.MemberToolCount || (warm && !ready) {
+		result.Data[0].RuntimeStatus != "connected" || result.Data[0].Tools == nil || (warm && !ready) {
 		return protocolError
+	}
+	for name := range result.Data[0].Tools {
+		if !domain.ToolName(name).Valid() {
+			return protocolError
+		}
 	}
 	catalog, err := json.Marshal(result.Data[0].Tools)
 	if err != nil {

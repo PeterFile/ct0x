@@ -48,7 +48,7 @@ type darwinCodexRun struct {
 	closeErr        error
 }
 
-func (*Provider) SupportsNativeExecution(id string) bool { return id == "codex" || id == "pi" }
+func (*Provider) SupportsNativeExecution(id string) bool { return id == "pi" }
 
 func (p *Provider) InspectNativeWorker(ctx context.Context, want domain.NativeWorkerIdentity) (domain.ProcessState, error) {
 	if err := ctx.Err(); err != nil {
