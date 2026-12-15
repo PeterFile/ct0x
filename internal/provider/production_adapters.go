@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -269,14 +268,7 @@ func (d registeredAdapter) policyCommand(ctx context.Context, req domain.RunRequ
 	var proxyPort uint16
 	if wantMCP || wantPublic {
 		proxyCfg := adapterProxyConfig{allowPublicEgress: wantPublic}
-		var mcpEndpoint *url.URL
 		if wantMCP {
-			parsed, err := url.Parse(req.MCPURL)
-			if err != nil {
-				cleanup()
-				return nil, req, nil, domain.Invalid
-			}
-			mcpEndpoint = parsed
 			proxyCfg.mcpURL, proxyCfg.mcpToken = req.MCPURL, req.MCPToken
 		}
 		var proxy *adapterProxy
@@ -300,7 +292,7 @@ func (d registeredAdapter) policyCommand(ctx context.Context, req domain.RunRequ
 			return nil, req, nil, err
 		}
 		if wantMCP {
-			req.MCPURL = "http://" + addr + mcpEndpoint.Path
+			req.MCPURL = "http://" + addr + domain.MemberMCPPath
 		}
 		if wantPublic {
 			proxyEnv := []string{
@@ -459,4 +451,3 @@ func itoa(v int) string {
 	}
 	return string(buf[i:])
 }
-

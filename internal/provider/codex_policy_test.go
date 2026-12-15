@@ -39,15 +39,6 @@ func TestCodexPolicyDrivenFlagsAndConfig(t *testing.T) {
 			wantWeb:  "live",
 			wantPlug: true,
 		},
-		{
-			name: "verifier-mcp-forces-offline",
-			req: domain.RunRequest{
-				NetworkMode: domain.NetworkPublicEgress,
-				MCPURL:      "http://127.0.0.1:8080" + domain.VerifierMCPPath,
-			},
-			wantWeb:  "disabled",
-			wantPlug: false,
-		},
 	}
 
 	for _, tc := range cases {

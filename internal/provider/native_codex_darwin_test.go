@@ -230,7 +230,7 @@ func testDarwinNativeCodexInstalledVolumeRun(t *testing.T, mode domain.NetworkMo
 	version, _ := proc.ExecutableMetadata("codex", executable)
 	selection := domain.ProviderSelection{ID: "codex", Version: version,
 		Path: executable, Transport: "app-server", ExecutableIdentity: "installed-synthetic-test"}
-	mcp, mcpURL := startDarwinNativeMCPFixture(t, dir, domain.MemberMCPPath)
+	mcp, mcpURL := startDarwinNativeMCPFixture(t, dir)
 	req := domain.RunRequest{ProviderID: "codex", SessionID: "fixture", Prompt: "Execute the deterministic local fixture",
 		MCPURL: mcpURL, MCPToken: mcp.token, Model: "gpt-6-luna", CWD: project, NetworkMode: mode, NativeScope: &domain.NativeExecutionScope{WorkingDir: project, NodeID: "local",
 			Roots: []domain.NativeExecutionRoot{{GrantID: "test", ResourceKey: resource, Path: project, Writable: true}}},
@@ -557,7 +557,6 @@ func assertDarwinStoppedLaunchFixture(t *testing.T, ctx context.Context, scratch
 type darwinMCPFixture struct {
 	domain.Service
 	token    string
-	endpoint string
 	identity domain.ExecutionIdentity
 	observed atomic.Int32
 	mu       sync.Mutex
@@ -591,17 +590,13 @@ func (fixture *darwinMCPFixture) AuthenticateMember(_ context.Context, token str
 	return fixture.identity, nil
 }
 
-func (fixture *darwinMCPFixture) AuthenticateVerifier(ctx context.Context, token string) (domain.ExecutionIdentity, error) {
-	return fixture.AuthenticateMember(ctx, token)
-}
-
 func (fixture *darwinMCPFixture) ObserveMCP(_ context.Context, identity domain.ExecutionIdentity) {
 	if identity == fixture.identity {
 		fixture.observed.Add(1)
 	}
 }
 
-func startDarwinNativeMCPFixture(t *testing.T, dir, endpoint string) (*darwinMCPFixture, string) {
+func startDarwinNativeMCPFixture(t *testing.T, dir string) (*darwinMCPFixture, string) {
 	t.Helper()
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -609,7 +604,7 @@ func startDarwinNativeMCPFixture(t *testing.T, dir, endpoint string) (*darwinMCP
 	}
 	t.Cleanup(func() { _ = listener.Close() })
 	host := listener.Addr().String()
-	fixture := &darwinMCPFixture{token: strings.Repeat("b", 64), endpoint: endpoint,
+	fixture := &darwinMCPFixture{token: strings.Repeat("b", 64),
 		identity: domain.ExecutionIdentity{Scope: domain.Scope{ProjectID: "synthetic", ChannelID: "peer"},
 			MemberID: "worker", SessionID: "fixture", TurnID: "turn", Generation: 1}}
 	server, err := httpapi.NewServerWithConfig(httpapi.Config{Address: host, DataDir: dir}, fixture, nil)
@@ -637,7 +632,7 @@ func startDarwinNativeMCPFixture(t *testing.T, dir, endpoint string) (*darwinMCP
 	})
 	t.Cleanup(func() { _ = server.Close() })
 	go func() { _ = server.Serve(listener) }()
-	return fixture, "http://" + host + endpoint
+	return fixture, "http://" + host + domain.MemberMCPPath
 }
 
 func (fixture *darwinMCPFixture) checkHandshake(t *testing.T) {
@@ -651,7 +646,7 @@ func (fixture *darwinMCPFixture) checkHandshake(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Logf("MCP %s", sanitized)
-		if request.Path != fixture.endpoint || !request.AuthorityMatch || !request.TokenMatch {
+		if request.Path != domain.MemberMCPPath || !request.AuthorityMatch || !request.TokenMatch {
 			t.Fatal("the fixed bridge did not preserve the route, upstream authority and execution bearer")
 		}
 		if request.Status == http.StatusOK {
@@ -659,11 +654,11 @@ func (fixture *darwinMCPFixture) checkHandshake(t *testing.T) {
 		}
 	}
 	if !accepted["initialize"] || !accepted["tools/list"] || fixture.observed.Load() < 2 {
-		t.Fatalf("the real Codex did not complete the MCP handshake at %s: %v, observations=%d", fixture.endpoint, accepted, fixture.observed.Load())
+		t.Fatalf("the real Codex did not complete the MCP handshake at %s: %v, observations=%d", domain.MemberMCPPath, accepted, fixture.observed.Load())
 	}
 }
 
-func darwinSyntheticCodexModel(t *testing.T, command string, verifierOutput chan<- string) (*httptest.Server, []byte) {
+func darwinSyntheticCodexModel(t *testing.T, command string, readOnlyOutput chan<- string) (*httptest.Server, []byte) {
 	t.Helper()
 	cert, ca, err := nativeControlTLSFor([]string{"api.openai.com", "chatgpt.com"}, nil)
 	if err != nil {
@@ -696,7 +691,7 @@ func darwinSyntheticCodexModel(t *testing.T, command string, verifierOutput chan
 			encoded, _ := json.Marshal(map[string]any{"cmd": command, "yield_time_ms": 10000})
 			item = map[string]any{"type": "custom_tool_call", "name": "exec", "call_id": "synthetic-shell",
 				"input": "text(JSON.stringify(await tools.exec_command(" + string(encoded) + ")));"}
-		case n == 2 && verifierOutput == nil:
+		case n == 2 && readOnlyOutput == nil:
 			shellDone := false
 			for _, input := range body.Input {
 				if input.Type == "custom_tool_call_output" && bytes.Contains(input.Output, []byte("controlled-shell-completed")) {
@@ -712,7 +707,7 @@ func darwinSyntheticCodexModel(t *testing.T, command string, verifierOutput chan
 		default:
 			item = map[string]any{"type": "message", "role": "assistant", "id": "synthetic-message",
 				"content": []any{map[string]any{"type": "output_text", "text": "synthetic native completed"}}}
-			if verifierOutput != nil {
+			if readOnlyOutput != nil {
 				var latest string
 				var sessionID int
 				for _, input := range body.Input {
@@ -722,7 +717,7 @@ func darwinSyntheticCodexModel(t *testing.T, command string, verifierOutput chan
 					latest, sessionID = darwinSyntheticCodeModeOutput(input.Output)
 				}
 				select {
-				case verifierOutput <- latest:
+				case readOnlyOutput <- latest:
 				default:
 				}
 				if sessionID != 0 && n < 10 {
@@ -968,13 +963,13 @@ func TestDarwinNativeCodexNonWorktreeScopes(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			var verifierOut chan string
+			var readOnlyOut chan string
 			var egress *darwinCodexEgressFixture
 			var publicDial *darwinPublicEgressDial
 			var command string
 			siblingFile := filepath.Join(sibling, "foreign.txt")
 			if !tc.writable {
-				verifierOut = make(chan string, 2)
+				readOnlyOut = make(chan string, 2)
 				command = "test \"$(/bin/cat source.txt)\" = 'codex-non-worktree-source' || exit 50; " +
 					"if (printf bad > blocked.txt) 2>/dev/null; then exit 51; fi; " +
 					"if /bin/cat " + darwinCodexFixtureQuote(auth) + " >/dev/null 2>&1; then exit 52; fi; " +
@@ -989,7 +984,7 @@ func TestDarwinNativeCodexNonWorktreeScopes(t *testing.T) {
 					"printf worker-only > shell-proof.txt && printf controlled-shell-completed"
 			}
 
-			model, ca := darwinSyntheticCodexModel(t, command, verifierOut)
+			model, ca := darwinSyntheticCodexModel(t, command, readOnlyOut)
 			defer model.Close()
 			dial := func(ctx context.Context, network, destination string) (net.Conn, error) {
 				if destination != "api.openai.com:443" && destination != "chatgpt.com:443" {
@@ -1004,7 +999,7 @@ func TestDarwinNativeCodexNonWorktreeScopes(t *testing.T) {
 			version, _ := proc.ExecutableMetadata("codex", executable)
 			selection := domain.ProviderSelection{ID: "codex", Version: version,
 				Path: executable, Transport: "app-server", ExecutableIdentity: "installed-synthetic-test"}
-			mcp, mcpURL := startDarwinNativeMCPFixture(t, subDir, domain.MemberMCPPath)
+			mcp, mcpURL := startDarwinNativeMCPFixture(t, subDir)
 			scope := &domain.NativeExecutionScope{
 				NodeID:     "local",
 				WorkingDir: project,
@@ -1084,7 +1079,7 @@ func TestDarwinNativeCodexNonWorktreeScopes(t *testing.T) {
 			mcp.checkHandshake(t)
 			if !tc.writable {
 				select {
-				case out := <-verifierOut:
+				case out := <-readOnlyOut:
 					if !strings.Contains(out, "codex-readonly-ok") {
 						t.Fatalf("readonly shell output missing marker: %q", out)
 					}

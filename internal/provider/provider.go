@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -76,6 +77,29 @@ func mcpLoopback(host string) bool {
 	return ip.IsLoopback() && (strings.HasPrefix(host, "127.") || host == "::1")
 }
 
+func memberMCPEndpoint(raw string) (*url.URL, error) {
+	endpoint, err := url.Parse(raw)
+	if err != nil || !mcpLoopback(endpoint.Hostname()) {
+		return nil, domain.Invalid
+	}
+	port, err := strconv.ParseUint(endpoint.Port(), 10, 16)
+	if err != nil || port == 0 {
+		return nil, domain.Invalid
+	}
+	authority := net.JoinHostPort(endpoint.Hostname(), strconv.FormatUint(port, 10))
+	if raw != "http://"+authority+domain.MemberMCPPath {
+		return nil, domain.Invalid
+	}
+	return endpoint, nil
+}
+
+func memberMCPBinding(raw, token string) (*url.URL, error) {
+	if token == "" || strings.ContainsAny(token, "\r\n\x00") {
+		return nil, domain.Invalid
+	}
+	return memberMCPEndpoint(raw)
+}
+
 func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (r domain.ExecutionReceipt, err error) {
 	r.State = domain.RunNotStarted
 	if req.NativeScope != nil || req.WorktreeVolume != nil {
@@ -97,14 +121,8 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 		return r, domain.Invalid
 	}
 	if req.MCPURL != "" || req.MCPToken != "" {
-		endpoint, e := url.Parse(req.MCPURL)
-		if e != nil || endpoint.Scheme != "http" || endpoint.User != nil || endpoint.Fragment != "" ||
-			endpoint.RawQuery != "" || (endpoint.Path != domain.MemberMCPPath && endpoint.Path != domain.VerifierMCPPath) ||
-			!mcpLoopback(endpoint.Hostname()) || req.MCPToken == "" || strings.ContainsAny(req.MCPToken, "\r\n\x00") {
-			return r, domain.Invalid
-		}
-		if req.NativeScope != nil && endpoint.Path != domain.MemberMCPPath {
-			return r, domain.Invalid
+		if _, err := memberMCPBinding(req.MCPURL, req.MCPToken); err != nil {
+			return r, err
 		}
 	}
 	choice := p.choice(req.ProviderID)

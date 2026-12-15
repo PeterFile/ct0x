@@ -85,7 +85,6 @@ type nativeControlPlan struct {
 	PiProbe                 bool
 	PiReadOnly              bool
 	PiStage                 string
-	PiMCPPath               string
 	PiFixtureCA             bool
 	CodeMode                bool
 	CodeModeMainFingerprint string
@@ -369,12 +368,22 @@ func nativeControlOverlap(a, b string) bool {
 	return a == "/" || b == "/" || a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
 }
 
+func decodeNativeControlPlan(raw string) (nativeControlPlan, error) {
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	var plan nativeControlPlan
+	if decoder.Decode(&plan) != nil || decoder.Decode(new(any)) != io.EOF {
+		return nativeControlPlan{}, domain.Invalid
+	}
+	return plan, nil
+}
+
 func init() {
 	if len(os.Args) < 4 || os.Args[0] != nativeControlProgram {
 		return
 	}
-	var plan nativeControlPlan
-	if json.Unmarshal([]byte(os.Args[2]), &plan) != nil || !filepath.IsAbs(os.Args[3]) {
+	plan, err := decodeNativeControlPlan(os.Args[2])
+	if err != nil || !filepath.IsAbs(os.Args[3]) {
 		os.Exit(125)
 	}
 	switch os.Args[1] {
@@ -544,7 +553,7 @@ func runNativeControl(plan nativeControlPlan) error {
 		}
 		if plan.PiOrdinary && plan.MCP {
 			cmd.Env = append(cmd.Env, "NO_PROXY="+nativeControlAddress(nativeControlMCPPort),
-				"AW_MEMBER_MCP_URL=http://"+nativeControlAddress(nativeControlMCPPort)+plan.PiMCPPath,
+				"AW_MEMBER_MCP_URL=http://"+nativeControlAddress(nativeControlMCPPort)+domain.MemberMCPPath,
 				"AW_MEMBER_MCP_BINDING_FILE="+plan.PiBinding)
 		}
 	}
@@ -589,21 +598,8 @@ func nativeControlAddress(port int) string {
 	return net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 }
 
-func nativeControlMCPEndpoint(endpoint string) (*url.URL, error) {
-	parsed, err := url.Parse(endpoint)
-	if err != nil || parsed.Scheme != "http" || parsed.User != nil || parsed.Fragment != "" ||
-		parsed.RawQuery != "" || parsed.ForceQuery || parsed.RawPath != "" ||
-		(parsed.Path != domain.MemberMCPPath && parsed.Path != domain.VerifierMCPPath) || !mcpLoopback(parsed.Hostname()) {
-		return nil, domain.Invalid
-	}
-	if port, err := strconv.ParseUint(parsed.Port(), 10, 16); err != nil || port == 0 {
-		return nil, domain.Invalid
-	}
-	return parsed, nil
-}
-
 func nativeControlMCPURL(endpoint string) (string, error) {
-	parsed, err := nativeControlMCPEndpoint(endpoint)
+	parsed, err := memberMCPEndpoint(endpoint)
 	if err != nil {
 		return "", err
 	}
@@ -622,7 +618,7 @@ func startNativeControlMCPBridge(ctx context.Context, socketPath, endpoint strin
 }
 
 func startNativeControlSessionMCPBridge(ctx context.Context, socketPath, endpoint, token string) (*nativeControlMCPBridge, error) {
-	parsed, err := nativeControlMCPEndpoint(endpoint)
+	parsed, err := memberMCPEndpoint(endpoint)
 	if err != nil {
 		return nil, err
 	}

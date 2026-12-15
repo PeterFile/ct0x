@@ -66,7 +66,6 @@ func TestGenericAdapterReceipts(t *testing.T) {
 		{"acp", "malformed-message-null-content", domain.RunUnknown, "", true, true},
 		{"acp", "malformed-message-missing-type", domain.RunUnknown, "", true, true},
 		{"acp", "mcp", domain.RunSucceeded, "hello world", true, false},
-		{"acp", "mcp-verifier", domain.RunSucceeded, "hello world", true, false},
 		{"acp", "permission-denied", domain.RunSucceeded, "hello world", true, false},
 		{"acp", "mcp-unsupported", domain.RunNotStarted, "", false, true},
 		{"acp", "version", domain.RunNotStarted, "", false, true},
@@ -132,9 +131,6 @@ func TestGenericAdapterReceipts(t *testing.T) {
 		t.Run(tc.transport+"/"+tc.mode, func(t *testing.T) {
 			p, req := genericFixture(t, tc.transport, tc.mode)
 			req.PromptCacheKey = fixturePromptCacheKey
-			if tc.mode == "mcp-verifier" {
-				req.MCPURL = fixtureVerifierMCPURL
-			}
 			var process domain.ProcessIdentity
 			var accepted bool
 			got, err := p.Run(context.Background(), req, func(e domain.ProviderEvent) error {
@@ -467,17 +463,30 @@ func TestGenericAdapterRequiresSelectionAndBinding(t *testing.T) {
 	}
 }
 
+type invalidMemberBinding struct{ name, url, token string }
+
+var invalidMemberBindings = []invalidMemberBinding{
+	{"retired", "http://127.0.0.1:7310" + retiredMCPPath, fixtureClaim},
+	{"no-endpoint", "", fixtureClaim},
+	{"no-token", fixtureMCPURL, ""},
+	{"invalid-token", fixtureMCPURL, fixtureClaim + "\r\n"},
+	{"query", fixtureMCPURL + "?member_id=another-member", fixtureClaim},
+	{"empty-query", fixtureMCPURL + "?", fixtureClaim},
+	{"fragment", fixtureMCPURL + "#", fixtureClaim},
+	{"trailing-slash", fixtureMCPURL + "/", fixtureClaim},
+	{"escaped-path", "http://127.0.0.1:7310/api/v1/%6dember-tools/mcp", fixtureClaim},
+	{"external-host", "http://192.0.2.1:7310" + domain.MemberMCPPath, fixtureClaim},
+	{"hostname", "http://localhost:7310" + domain.MemberMCPPath, fixtureClaim},
+	{"userinfo", "http://user@127.0.0.1:7310" + domain.MemberMCPPath, fixtureClaim},
+	{"no-port", "http://127.0.0.1" + domain.MemberMCPPath, fixtureClaim},
+	{"zero-port", "http://127.0.0.1:0" + domain.MemberMCPPath, fixtureClaim},
+	{"invalid-port", "http://127.0.0.1:65536" + domain.MemberMCPPath, fixtureClaim},
+	{"scheme", "https://127.0.0.1:7310" + domain.MemberMCPPath, fixtureClaim},
+	{"other-endpoint", "http://127.0.0.1:7310/api/v1/other-tools/mcp", fixtureClaim},
+}
+
 func TestGenericAdapterRejectsForgedMCPBinding(t *testing.T) {
-	for _, tc := range []struct{ name, url, token string }{
-		{"member-token", fixtureMCPURL, "another-execution"},
-		{"member-query", fixtureMCPURL + "?member_id=another-member", fixtureClaim},
-		{"verifier-token", fixtureVerifierMCPURL, "another-execution"},
-		{"verifier-query", fixtureVerifierMCPURL + "?verification_id=another-run", fixtureClaim},
-		{"verifier-trailing-slash", fixtureVerifierMCPURL + "/", fixtureClaim},
-		{"verifier-escaped-path", "http://127.0.0.1:7310/api/v1/%76erifier-tools/mcp", fixtureClaim},
-		{"verifier-external-host", "http://192.0.2.1:7310" + domain.VerifierMCPPath, fixtureClaim},
-		{"other-endpoint", "http://127.0.0.1:7310/api/v1/other-tools/mcp", fixtureClaim},
-	} {
+	for _, tc := range append(invalidMemberBindings, invalidMemberBinding{"member-token", fixtureMCPURL, "another-execution"}) {
 		t.Run(tc.name, func(t *testing.T) {
 			p, req := genericFixture(t, "acp", "mcp")
 			req.MCPURL, req.MCPToken = tc.url, tc.token
@@ -489,6 +498,18 @@ func TestGenericAdapterRejectsForgedMCPBinding(t *testing.T) {
 				t.Fatal("expected invalid binding to be rejected before launch")
 			}
 		})
+	}
+}
+
+func TestRetiredMCPRequestDoesNotBecomePlainAdapterTurn(t *testing.T) {
+	p, req := genericFixture(t, "acp", "end")
+	req.MCPURL = "http://127.0.0.1:7310" + retiredMCPPath
+	got, err := p.Run(t.Context(), req, func(domain.ProviderEvent) error {
+		t.Error("retired binding reached an adapter without member tools")
+		return nil
+	})
+	if !errors.Is(err, domain.Invalid) || got.State != domain.RunNotStarted || got.Process.PID != 0 {
+		t.Fatal("retired request was downgraded to an ordinary turn")
 	}
 }
 

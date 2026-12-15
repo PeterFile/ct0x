@@ -45,7 +45,7 @@ func TestNativeSingleUsePreservesWarmChat(t *testing.T) {
 
 			once := req
 			once.SingleUse = true
-			endpoints := []string{fixtureVerifierMCPURL, fixtureMCPURL}
+			endpoints := []string{"http://127.0.0.1:7311" + domain.MemberMCPPath, fixtureMCPURL}
 			for i := range nativeIdleLimit {
 				once.SessionID = domain.ID(fmt.Sprintf("turn-%d", i))
 				once.PromptCacheKey = fmt.Sprintf("wakeup-%d", i)

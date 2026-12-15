@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -178,11 +177,7 @@ func (p *Provider) runOpenCodePlatform(ctx context.Context, selection domain.Pro
 	defer func() { _ = proxy.Close() }()
 	proxyAddr := "127.0.0.1:" + strconv.Itoa(int(proxyPort))
 	if req.MCPURL != "" {
-		parsedMCP, parseErr := url.Parse(req.MCPURL)
-		if parseErr != nil {
-			return r, domain.Invalid
-		}
-		acpReq.MCPURL = "http://" + proxyAddr + parsedMCP.Path
+		acpReq.MCPURL = "http://" + proxyAddr + domain.MemberMCPPath
 		mcp, err = acpLoopbackMCP(acpReq)
 		if err != nil {
 			return r, err
