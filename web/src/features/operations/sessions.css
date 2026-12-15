@@ -73,3 +73,7 @@
 .session-history .session-stats { margin-top: var(--space-2); }
 .session-history [data-state=completed] { color: var(--color-success); }
 .session-history [data-state=requested] { color: var(--color-warning); }
+
+.session-usage { border-bottom: var(--border-rule); padding-block: var(--space-2); }
+.session-usage .usage-overview strong { font-size: var(--text-brand); }
+.session-usage > details > summary { min-height: var(--target-min); }
