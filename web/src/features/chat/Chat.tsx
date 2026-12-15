@@ -369,7 +369,8 @@ export function Chat({
                     {message.source_kind === "member" && <span className="app-badge">{sender && sender.id === administratorId ? "管理员" : "应用"}</span>}
                     {timestamp}
                   </header>}
-                  <MessageContent content={message.content} path={path} onPreview={setPreview} recipients={message.recipient_member_ids} names={names} />
+                  <MessageContent content={message.content} path={path} onPreview={setPreview} recipients={message.recipient_member_ids} names={names}
+                    discussion={message.source_kind === "member" && !message.task_id && !decision} />
                   {message.source_kind === "member" && steps && steps.count > 0 &&
                     <ReplyProgress key={steps.turn_id} steps={steps} message={message} memberLabel={label(message)} />}
                   {receipt && receipt.task_id === message.task_id && <Receipt receipt={receipt} message={message} visible={receipts.visible} />}

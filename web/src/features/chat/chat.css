@@ -383,6 +383,22 @@
 .chat-markdown > :first-child { margin-block-start: 0; }
 .chat-markdown > :last-child { margin-block-end: 0; }
 
+.message-plan {
+  width: fit-content;
+  max-width: min(100%, 38rem);
+  padding: 10px 14px 12px;
+  border-inline-start: 3px solid var(--color-indicator);
+  border-radius: var(--radius-control);
+  background: var(--color-raised);
+}
+.message-plan > h2:first-child {
+  margin: 0 0 4px;
+  color: var(--color-accent);
+  font-size: var(--text-small);
+}
+.message-plan > p + p { margin-top: 8px; }
+.message-plan li::marker { color: var(--color-muted); }
+
 .chat-markdown :is(pre, code),
 .chat-file-preview pre {
   font-family: var(--font-mono);

@@ -25,9 +25,14 @@ async page => {
   await dialog.getByRole("button", { name: /^读取样例/ }).waitFor();
   await dialog.getByRole("button", { name: /运行测试/ }).waitFor();
   await page.screenshot({ path: "mobile/member-trace.png" });
-  await page.keyboard.press("Escape");
+  await dialog.getByRole("button", { name: "定位触发消息" }).press("Enter");
   await dialog.waitFor({ state: "detached" });
-  await chat.click();
+  const located = page.getByRole("region", { name: "消息时间线" }).locator('[data-located="true"]');
+  await located.getByText(prompt, { exact: true }).waitFor();
+  if (await located.getAttribute("data-message") !== run.trigger?.id || await input.inputValue() !== draft) {
+    throw new Error("头像追踪没有定位本轮触发消息或未保留草稿");
+  }
+  await page.screenshot({ path: "mobile/member-origin.png" });
   if (await openHistory() !== id) throw new Error("头像再次打开后轮次不一致");
   await history.getByRole("menuitem", { name: "用量 · " + prompt }).click();
   const usage = page.getByRole("heading", { name: "用量", exact: true });

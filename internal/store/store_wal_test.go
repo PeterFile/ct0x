@@ -427,6 +427,10 @@ func TestStoreRejectsRepairSchemaWithoutChangingWAL(t *testing.T) {
 	checkRejectedRevisionWAL(t, "r17")
 }
 
+func TestStoreRejectsPreviousTaskDependencySchemaWithoutChangingWAL(t *testing.T) {
+	checkRejectedRevisionWAL(t, "r18")
+}
+
 func checkRejectedRevisionWAL(t *testing.T, revision string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "workspace.db")
