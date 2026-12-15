@@ -131,6 +131,16 @@ func TestClaudeUsageWholeEstimateStaysOnTurn(t *testing.T) {
 			t.Fatalf("whole estimate allocated to call: %+v", call)
 		}
 	}
+	ledger, err := usage.NewLedger(domain.UsageQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ledger.Record(domain.UsageReceipt{ID: "turn", Calls: res.calls, Usage: res.usage, Accounting: res.accounting})
+	got := ledger.Report()
+	if got.Totals.EstimatedUSD != 0.004 || got.Totals.TurnCosts.EstimatedUSD != 0.004 ||
+		got.Totals.UnknownCosts != 2 || got.Totals.Calls != 2 || len(got.Items) != 2 {
+		t.Fatalf("whole estimate not retained in usage: %+v", got)
+	}
 }
 
 func TestClaudeUsageResultMustMatchSession(t *testing.T) {
