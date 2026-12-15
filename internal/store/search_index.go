@@ -86,6 +86,7 @@ func (r repository) indexPendingMessages() error {
 			return err
 		}
 		for _, d := range batch {
+			d.body = publicHistory(d.body)
 			scope := searchScopeHash(d.project, d.channel)
 			if err := r.exec(`INSERT OR REPLACE INTO search_message_trigram(rowid,body,scope) VALUES(?,lower(?),?)`, d.sequence, d.body, trigramScopeTerm(scope)); err != nil {
 				return err
@@ -126,6 +127,7 @@ func (r repository) indexSkillDocument(d skillSearchDocument) error {
 	if !d.present {
 		return r.deleteSearchDocument("search_skill_documents", "skill_id", "search_skill_trigram", "search_skill_short", d.id)
 	}
+	d.name, d.description = publicHistory(d.name), publicHistory(d.description)
 	rowID, err := r.searchDocumentID("search_skill_documents", "skill_id", d.id)
 	if err != nil {
 		return err
@@ -164,6 +166,9 @@ func (r repository) indexPendingExperiences() error {
 func (r repository) indexExperienceDocument(d experienceSearchDocument) error {
 	if !d.present {
 		return r.deleteSearchDocument("search_experience_documents", "experience_id", "search_experience_trigram", "search_experience_short", d.id)
+	}
+	for i, value := range d.fields {
+		d.fields[i] = publicHistory(value)
 	}
 	rowID, err := r.searchDocumentID("search_experience_documents", "experience_id", d.id)
 	if err != nil {

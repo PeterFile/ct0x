@@ -86,7 +86,7 @@ func TestZeroMemberSelectionReusesPermittedConfiguration(t *testing.T) {
 func TestZeroMemberPresetRequiresExplicitMutationGrants(t *testing.T) {
 	f := newFixture(t)
 	origin, _ := experienceMessages(t, f)
-	tools := []domain.ToolName{domain.ToolReadChannel, domain.ToolRecordExperience, domain.ToolCreateSkillDraft}
+	tools := []domain.ToolName{domain.ToolReadHistory, domain.ToolRecordExperience, domain.ToolCreateSkillDraft}
 	profile, err := f.s.SaveProfile(f.ctx, "", domain.ProfileInput{Name: "导出顾问", Role: "CSV 导出", ProviderID: "test", Tools: tools}, key("global preset"))
 	if err != nil {
 		t.Fatal(err)
@@ -116,7 +116,7 @@ func TestZeroMemberPresetRequiresExplicitMutationGrants(t *testing.T) {
 		page.Items[0].ID != id.MemberID || page.Items[0].ProfileID != profile.ID {
 		t.Fatalf("run did not bind the member onboarded from the preset: %v / %v", err, listErr)
 	}
-	if _, err := f.s.CallMemberTool(f.ctx, id, domain.MemberCall{Name: domain.ToolReadChannel, Input: domain.ToolPage{}}); err != nil {
+	if _, err := f.s.CallMemberTool(f.ctx, id, domain.MemberCall{Name: domain.ToolReadHistory, Input: domain.ToolReadHistoryInput{}}); err != nil {
 		t.Fatalf("preset member lost its ordinary read tool: %v", err)
 	}
 	calls := []domain.MemberCall{

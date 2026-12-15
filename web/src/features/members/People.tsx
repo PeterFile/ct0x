@@ -12,7 +12,7 @@ import "./people.css";
 
 const tools: ReadonlyArray<[MemberToolName, string]> = [
   ["list_members", "查看成员"], ["create_member", "创建成员"], ["send_message", "发送消息"],
-  ["read_channel", "读取频道"], ["search_history", "搜索历史"], ["read_history", "读取历史"], ["read_attachment", "读取聊天附件"], ["channel_todos", "维护频道待办"],
+  ["read_attachment", "读取聊天附件"], ["channel_todos", "维护频道待办"],
   ["publish_run_explanation", "公布运行说明"], ["create_task", "建立任务"], ["propose_task_decision", "提出待决事项"],
   ["confirm_work_input", "确认收到任务输入"], ["read_task_progress", "查看任务进展"],
   ["delegate_work", "协作委派"], ["handback_work", "回交工作"],
@@ -50,6 +50,7 @@ function Fields({ item, providers, focusName }: { item?: MemberInput | ProfileIn
     <label>技能（以逗号或换行分隔）<textarea name="skills" defaultValue={item?.skills?.join("\n")} rows={2} /></label>
     <details className="people-tools">
       <summary>工具权限</summary>
+      <p className="muted">频道成员都可检索与回读本频道的历史。</p>
       <div className="people-switches">{tools.map(([tool, label]) => <label key={tool}>
         {label}<input type="checkbox" name="tools" value={tool} defaultChecked={item?.tools?.includes(tool)} />
       </label>)}</div>
@@ -60,7 +61,7 @@ function Fields({ item, providers, focusName }: { item?: MemberInput | ProfileIn
 const missingTools = "原工具权限包含已停用的工具，请明确选择可用的工具后保存。";
 
 function peopleInput(data: FormData, previous?: MemberInput | ProfileInput) {
-  if (!data.has("tools") && previous?.tools?.some(name => !tools.some(([key]) => key === name))) return;
+  if (!data.has("tools") && previous?.tools?.some(name => name !== "read_history" && !tools.some(([key]) => key === name))) return;
   return {
     name: text(data, "name"),
     role: text(data, "role"),
@@ -68,7 +69,7 @@ function peopleInput(data: FormData, previous?: MemberInput | ProfileInput) {
     model: String(data.get("model") ?? "").trim(),
     thinking_level: String(data.get("thinking") ?? "").trim(),
     skills: skills(data),
-    tools: data.getAll("tools") as MemberToolName[],
+    tools: !data.has("tools") && previous?.tools?.includes("read_history") ? ["read_history" as const] : data.getAll("tools") as MemberToolName[],
   };
 }
 

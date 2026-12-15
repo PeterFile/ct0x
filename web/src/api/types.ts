@@ -959,6 +959,24 @@ export interface SkillSnapshot {
   created_at: Timestamp;
 }
 
+export interface HistoryRecord {
+  next_offset?: number;
+  id: ID;
+  kind: "message" | "task" | "report" | "execution" | "experience";
+  source_id: string;
+  content: string;
+  created_at: Timestamp;
+  sender_id?: ID;
+  task_id?: ID;
+  subarea_id?: ID;
+  turn_id?: ID;
+  original_message_id?: ID;
+  report_id?: ID;
+  redacted?: boolean;
+  incomplete?: boolean;
+  truncated?: boolean;
+}
+
 export interface ExperienceInput {
   channel_id: ID;
   problem: string;
@@ -1206,10 +1224,10 @@ export interface MemberTools {
   list_members: Command<PageQuery, Page<Member>>;
   create_member: Command<ToolWrite & Pick<MemberInput, "name" | "role" | "profile_id" | "task_id">, Member>;
   send_message: Command<ToolWrite & Omit<MessageInput, "references" | "task_id" | "steer_turn_id" | "attachment_ids">, MessageResult>;
-  read_channel: Command<PageQuery, Page<Message>>;
-  search_history: Command<PageQuery & { query: string }, Page<Message>>;
   read_attachment: Command<{ attachment_id: ID; offset?: number; length?: number }, AttachmentContent>;
-  read_history: Command<PageQuery & { message_id?: ID }, Page<Message>>;
+  read_history: Command<PageQuery & {
+    message_id?: ID; source_id?: ID; query?: string; kind?: HistoryRecord["kind"]; around?: number; offset?: number;
+  }, Page<HistoryRecord>>;
   publish_run_explanation: Command<ToolWrite & { text: string }, { turn_id: ID; text: string; created_at: Timestamp }>;
   create_task: Command<ToolWrite & Pick<TaskInput, "title" | "description" | "requirement"> & {
     source_message_id?: ID;

@@ -111,7 +111,7 @@ func requiresExplicitToolGrant(tool domain.ToolName) bool {
 }
 
 func memberAllowsTool(member domain.Member, tool domain.ToolName) bool {
-	if len(member.Tools) == 0 {
+	if tool == domain.ToolReadHistory || len(member.Tools) == 0 {
 		return !requiresExplicitToolGrant(tool)
 	}
 	return slices.Contains(member.Tools, tool)
@@ -173,7 +173,7 @@ func currentMemberAccess(r domain.Reader, a access, tool domain.ToolName, write 
 		}
 		if a.task.Assignment.MemberID != a.member.ID {
 			switch tool {
-			case domain.ToolHandbackWork, domain.ToolListWorkspaceDirectory,
+			case domain.ToolReadHistory, domain.ToolHandbackWork, domain.ToolListWorkspaceDirectory,
 				domain.ToolDelegateWork, domain.ToolReadWorkspaceFile, domain.ToolWriteWorkspaceFile,
 				domain.ToolEditWorkspaceFile, domain.ToolDeleteWorkspaceFile, domain.ToolRenameWorkspaceFile:
 			default:
@@ -265,14 +265,6 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			}
 			return page, err
 		})
-	case domain.ToolReadChannel:
-		in, ok := call.Input.(domain.ToolPage)
-		if !ok {
-			return nil, domain.Invalid
-		}
-		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) {
-			return memberHistory(r, a, domain.HistoryQuery{PageQuery: toolPage(in)})
-		})
 	case domain.ToolReadAttachment:
 		in, ok := call.Input.(domain.ToolReadAttachmentInput)
 		if !ok || in.AttachmentID == "" || in.Offset < 0 || in.Length < 0 || in.Length > domain.MaxWorkspaceReadChunkBytes {
@@ -285,15 +277,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, domain.Invalid
 		}
 		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) {
-			return memberHistory(r, a, domain.HistoryQuery{PageQuery: toolPage(in.ToolPage), MessageID: in.MessageID})
-		})
-	case domain.ToolSearchHistory:
-		in, ok := call.Input.(domain.ToolSearchHistoryInput)
-		if !ok || strings.TrimSpace(in.Query) == "" {
-			return nil, domain.Invalid
-		}
-		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) {
-			return memberHistory(r, a, domain.HistoryQuery{PageQuery: toolPage(in.ToolPage), Text: in.Query})
+			return r.ChannelHistory(a.turn.Scope, in)
 		})
 	case domain.ToolReadTaskProgress:
 		in, ok := call.Input.(domain.ToolReadTaskProgressInput)
@@ -655,18 +639,6 @@ func requireTaskHistoryMessage(r domain.Reader, scope domain.Scope, task, messag
 		return domain.NotFound
 	}
 	return nil
-}
-
-func memberHistory(r domain.Reader, a access, q domain.HistoryQuery) (domain.Page[domain.Message], error) {
-	if a.task.ID == "" {
-		return modelHistory(r, a.turn.Scope, q)
-	}
-	page, err := r.TaskHistory(a.turn.Scope, a.task.ID, q)
-	if err != nil {
-		return page, err
-	}
-	_, err = sanitizePreparationMessages(r, a.turn.Scope, page.Items)
-	return page, err
 }
 
 func proposeChatWork(tx domain.Transaction, events *[]domain.Event, a access, in domain.ToolCreateTaskInput) (domain.MessageResult, error) {
