@@ -1,17 +1,13 @@
-//go:build (darwin && cgo) || linux
-
 package provider
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -21,8 +17,7 @@ import (
 	"agentworkspace/internal/proc"
 )
 
-func TestOpenCodeLiveInstalledBinaryInSandbox(t *testing.T) {
-	requireProductionOfflineSandbox(t)
+func TestOpenCodeLiveInstalledACP(t *testing.T) {
 	if bin := proc.FindTool("opencode"); bin == "" {
 		if os.Getenv("AW_REQUIRE_OPENCODE_MANAGED_TEST") == "1" {
 			t.Fatal("native OpenCode fixture is required")
@@ -69,6 +64,7 @@ func TestOpenCodeLiveInstalledBinaryInSandbox(t *testing.T) {
 	defer mcpSrv.Close()
 
 	var modelCalls atomic.Int32
+	var sawMemberTool atomic.Bool
 	modelSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		modelCalls.Add(1)
 		if strings.Split(r.URL.Path, "?")[0] != "/v1/chat/completions" {
@@ -77,10 +73,16 @@ func TestOpenCodeLiveInstalledBinaryInSandbox(t *testing.T) {
 		}
 		var body struct {
 			Model string `json:"model"`
+			Tools []struct{ Function struct{ Name string } }
 		}
 		if json.NewDecoder(r.Body).Decode(&body) != nil {
 			http.Error(w, "bad json", http.StatusBadRequest)
 			return
+		}
+		for _, tool := range body.Tools {
+			if tool.Function.Name == "aw_member_oc_check" {
+				sawMemberTool.Store(true)
+			}
 		}
 		model := body.Model
 		if model == "" {
@@ -113,13 +115,6 @@ func TestOpenCodeLiveInstalledBinaryInSandbox(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(cfgHome, "opencode"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	dummyDB := filepath.Join(dataHome, "opencode", "opencode.db")
-	dummyBytes := []byte("synthetic-host-opencode-db-untouched")
-	if err := os.WriteFile(dummyDB, dummyBytes, 0600); err != nil {
-		t.Fatal(err)
-	}
-	beforeSum := sha256.Sum256(dummyBytes)
-
 	cfgJSON := fmt.Sprintf(`{
 		"model": "aw-fixture/fixture-chat",
 		"autoupdate": false,
@@ -148,6 +143,8 @@ func TestOpenCodeLiveInstalledBinaryInSandbox(t *testing.T) {
 	}
 
 	t.Setenv("HOME", home)
+	t.Setenv("OPENCODE_CONFIG", "")
+	t.Setenv("OPENCODE_CONFIG_CONTENT", "")
 	t.Setenv("XDG_DATA_HOME", dataHome)
 	t.Setenv("XDG_CONFIG_HOME", cfgHome)
 	for _, entry := range openCodeEnvProviderHosts {
@@ -186,18 +183,13 @@ func TestOpenCodeLiveInstalledBinaryInSandbox(t *testing.T) {
 		return nil
 	})
 	if err != nil || receipt.State != domain.RunSucceeded || !strings.Contains(receipt.Text, "OPENCODE_LIVE_OK") ||
-		receipt.Process != procID || procID.PID <= 1 || receipt.Provider == nil || receipt.Provider.Trust != domain.ProviderSandbox {
+		receipt.Process != procID || procID.PID <= 1 || receipt.Provider == nil || receipt.Provider.Trust != domain.TrustedLocal {
 		t.Fatalf("live opencode Run = %+v, err = %v", receipt, err)
 	}
 	if receipt.Usage == nil || *receipt.Usage != (domain.Usage{InputTokens: 35, CacheReadTokens: 2, OutputTokens: 5}) {
 		t.Fatalf("synthetic OpenCode usage = %+v", receipt.Usage)
 	}
-	if runtime.GOOS == "darwin" {
-		if len(receipt.UsageCalls) != 1 || receipt.UsageCalls[0].UsageTokens != (domain.UsageTokens{Input: 33, CacheRead: 2, Output: 5}) ||
-			receipt.UsageCalls[0].Model != "aw-fixture/fixture-chat" || receipt.UsageCalls[0].CostBasis != domain.UsageUnknown {
-			t.Fatalf("NDJSON calls = %+v", receipt.UsageCalls)
-		}
-	} else if len(receipt.UsageCalls) != 0 || receipt.Accounting == nil {
+	if len(receipt.UsageCalls) != 0 || receipt.Accounting == nil {
 		t.Fatalf("ACP aggregate = %+v, calls = %+v", receipt.Accounting, receipt.UsageCalls)
 	}
 	if n := modelCalls.Load(); n == 0 {
@@ -207,13 +199,27 @@ func TestOpenCodeLiveInstalledBinaryInSandbox(t *testing.T) {
 		t.Fatal("managed run did not initialize its assigned MCP route")
 	}
 
-	afterBytes, err := os.ReadFile(dummyDB)
-	if err != nil || sha256.Sum256(afterBytes) != beforeSum {
-		t.Fatalf("host opencode.db modified: err=%v", err)
+	if supported(status.Version, [3]int{2, 5, 1}) && !sawMemberTool.Load() {
+		t.Fatal("OpenCode 已初始化，但模型首轮未收到成员工具")
+	}
+	if files, err := filepath.Glob(filepath.Join(rt, "opencode-*", "members.json")); err != nil || len(files) > 0 {
+		t.Fatal("本轮临时成员凭据未清理")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	if state, inspectErr := p.Inspect(ctx, procID); inspectErr != nil || state != domain.ProcessAbsent {
 		t.Fatalf("opencode live process still active: state=%s err=%v", state, inspectErr)
+	}
+}
+
+func TestManagedOpenCodeUsesNativeACP(t *testing.T) {
+	root := t.TempDir()
+	registry, err := NewProductionRegistry(New("", "", root), root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = registry.Close() })
+	if openCodeTransport() != string(TransportACP) || registry.OrdinaryKernelRun("opencode") {
+		t.Fatal("内置 OpenCode 应直接运行原生 ACP")
 	}
 }

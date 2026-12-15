@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os/exec"
 	"strings"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -67,7 +66,7 @@ func executeProtectedModel(ctx context.Context, prepare func(context.Context) (r
 		if ctx.Err() != nil {
 			interruptProtectedModel(protocol, turn)
 		}
-		stop := context.AfterFunc(ctx, func() { killProtectedModelProcess(wire) })
+		stop := context.AfterFunc(ctx, wire.killGroup)
 		defer stop()
 		_, absent, _ := wire.finish(nil)
 		if launcher.kernel {
@@ -399,12 +398,5 @@ func interruptProtectedModel(protocol *codexProtocol, turn protectedModelTurn) {
 			}
 		}
 	}
-	killProtectedModelProcess(protocol.w)
-}
-
-func killProtectedModelProcess(w *wire) {
-	want := w.identity
-	if live, err := identify(want.PID); err == nil && live == want {
-		_ = syscall.Kill(-want.PGID, syscall.SIGKILL)
-	}
+	protocol.w.killGroup()
 }

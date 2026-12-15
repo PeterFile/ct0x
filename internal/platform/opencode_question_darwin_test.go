@@ -30,6 +30,12 @@ func TestOpenCodeHeadlessQuestionResumesOnce(t *testing.T) {
 	if os.Getenv("AW_RUN_OPENCODE_QUESTION_E2E") != "1" {
 		t.Skip("设置 AW_RUN_OPENCODE_QUESTION_E2E=1 使用本机 OpenCode 验证平台提问")
 	}
+	for _, mode := range []string{"allow", "deny"} {
+		t.Run(mode, func(t *testing.T) { openCodeQuestionRoundTrip(t, mode) })
+	}
+}
+
+func openCodeQuestionRoundTrip(t *testing.T, mode string) {
 	const tool = "aw_member_propose_task_decision"
 	var asked, received, answered atomic.Int32
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -57,7 +63,7 @@ func TestOpenCodeHeadlessQuestionResumesOnce(t *testing.T) {
 		delta := map[string]any{"role": "assistant", "content": "导出说明"}
 		finish := "stop"
 		if len(body.Tools) > 0 {
-			if native || !platform {
+			if native != (mode == "allow") || !platform {
 				t.Errorf("可见原生问题=%t，平台提问=%t", native, platform)
 			}
 			switch {
@@ -96,7 +102,7 @@ func TestOpenCodeHeadlessQuestionResumesOnce(t *testing.T) {
 	if err := os.MkdirAll(cfg, 0700); err != nil {
 		t.Fatal(err)
 	}
-	config := fmt.Sprintf(`{"model":"local/export","permission":{"*":"deny","question":"allow","aw_member_propose_task_decision":"allow"},"providers":{"local":{"name":"本地","package":"@opencode/ai/providers/openai-compatible","settings":{"apiKey":"fixture","baseURL":%q},"models":{"export":{"name":"export","limit":{"context":16000,"output":2000},"capabilities":{"toolCall":true}}}}}}`, model.URL+"/v1")
+	config := fmt.Sprintf(`{"model":"local/export","permission":{"*":"deny","question":%q,"aw_member_propose_task_decision":"allow"},"providers":{"local":{"name":"本地","package":"@opencode/ai/providers/openai-compatible","settings":{"apiKey":"fixture","baseURL":%q},"models":{"export":{"name":"export","limit":{"context":16000,"output":2000},"capabilities":{"toolCall":true}}}}}}`, mode, model.URL+"/v1")
 	if err := os.WriteFile(filepath.Join(cfg, "opencode.json"), []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
