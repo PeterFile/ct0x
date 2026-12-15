@@ -13,19 +13,19 @@ func (r repository) RetiringMemberCount(s domain.Scope) (int, error) {
  OR EXISTS(SELECT 1 FROM tasks t WHERE t.project_id=m.project_id AND t.channel_id=m.channel_id
   AND t.assignee_member_id=m.id AND t.status='handover_pending')
  OR EXISTS(SELECT 1 FROM workspace_operations w WHERE w.project_id=m.project_id AND w.channel_id=m.channel_id AND w.member_id=m.id
-  AND w.outcome IN ('pending','unknown','applied_sync_error'))
+  AND `+pendingWorkspaceWrite+`)
  OR EXISTS(SELECT 1 FROM wakeups w WHERE w.member_id=m.id AND w.state IN ('pending','claimed') AND w.reason LIKE 'delegation%'))`, s.ProjectID, s.ChannelID)
 }
 
 func (r repository) SettledTeamMembers(s domain.Scope, task domain.ID) ([]domain.Member, error) {
 	return readList(r, scanMember, memberSelect+`
  AND task_id=? AND lifecycle='temporary' AND status='active' AND join_kind='create'
- AND EXISTS(SELECT 1 FROM tasks t WHERE t.id=channel_members.task_id AND t.status IN ('accepted','cancelled'))
+ AND EXISTS(SELECT 1 FROM tasks t WHERE t.id=channel_members.task_id AND t.status IN ('completed','cancelled'))
  AND NOT EXISTS(SELECT 1 FROM turns t WHERE t.task_id=channel_members.task_id AND t.state IN `+activeRunStates+`)
  AND NOT EXISTS(SELECT 1 FROM attempts a WHERE a.task_id=channel_members.task_id AND a.state IN `+activeRunStates+`)
  AND NOT EXISTS(SELECT 1 FROM assignments a WHERE a.task_id=channel_members.task_id AND a.status='active')
  AND NOT EXISTS(SELECT 1 FROM workspace_operations w WHERE w.project_id=channel_members.project_id AND w.channel_id=channel_members.channel_id
-  AND w.task_id=channel_members.task_id AND w.outcome IN ('pending','unknown','applied_sync_error'))`, s.ProjectID, s.ChannelID, task)
+  AND w.task_id=channel_members.task_id AND `+pendingWorkspaceWrite+`)`, s.ProjectID, s.ChannelID, task)
 }
 
 func (r repository) PendingMemberDelegations(s domain.Scope, member domain.ID) ([]domain.Wakeup, error) {

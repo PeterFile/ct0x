@@ -191,16 +191,6 @@ func TestTeamBatchFailureLateReportAndRestart(t *testing.T) {
 	if one.ID == "" || one.ID != retry.ID || one.MemberID != second.ID {
 		t.Fatal("迟到的交回未持久去重")
 	}
-	close(late.release)
-	waitFor(t, func() bool {
-		for _, run := range []taskRun{late, summary, status} {
-			current, err := f.s.AgentRun(f.ctx, run.identity.TurnID)
-			if err != nil || current.State != domain.RunSucceeded {
-				return false
-			}
-		}
-		return true
-	})
 	f.message(t, domain.MessageInput{TaskID: f.task.ID, Content: "请接手修复", RecipientMemberIDs: []domain.ID{f.child.ID}}, key("handover"))
 	var handover domain.Decision
 	waitFor(t, func() bool {
@@ -215,6 +205,16 @@ func TestTeamBatchFailureLateReportAndRestart(t *testing.T) {
 			}
 		}
 		return false
+	})
+	close(late.release)
+	waitFor(t, func() bool {
+		for _, run := range []taskRun{late, summary, status} {
+			current, err := f.s.AgentRun(f.ctx, run.identity.TurnID)
+			if err != nil || current.State != domain.RunSucceeded {
+				return false
+			}
+		}
+		return true
 	})
 	accept := 0
 	if _, err := f.s.AnswerDecision(f.ctx, handover.ID, domain.AnswerInput{Version: handover.Version, OptionIndex: &accept}, key("accept")); err != nil {
@@ -239,8 +239,9 @@ func TestTeamBatchFailureLateReportAndRestart(t *testing.T) {
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.s.CancelTask(f.ctx, f.scope, f.task.ID, "停止后续修复", key("stop")); err != nil {
-		t.Fatal(err)
+	current, err := f.s.Task(f.ctx, f.scope, f.task.ID)
+	if err != nil || current.Status != domain.TaskCompleted || current.CompletedAttemptID != next.identity.AttemptID || current.Assignment != nil {
+		t.Fatalf("接手结果未在重启后保持完成状态 %v", err)
 	}
 	directory, err := f.s.MemberDirectory(f.ctx, f.scope, domain.PageQuery{})
 	if err != nil {
@@ -488,13 +489,8 @@ func TestTeamCompletionRetiresTemporaryMember(t *testing.T) {
 	chat := teamChat(t, f, "请同事检查措辞")
 	member := teamTool(t, f, chat, domain.ToolCreateMemberInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "editor"}, Role: "检查措辞", TaskID: f.task.ID}, nil)
 	close(chat.release)
-	submission := f.submitOwnerReport(t, owner, []domain.ArtifactRef{})
 	close(owner.release)
 	f.waitForSettled(t, owner.identity.TurnID)
-	review, err := f.s.Review(f.ctx, f.scope, f.task.ID, domain.ReviewInput{SubmissionID: submission.ID, Outcome: domain.ReviewAccepted}, key("accept task"))
-	if err != nil || review.ReviewedBy != domain.LocalUser {
-		t.Fatalf("用户验收 %v", err)
-	}
 	status := func() domain.MemberStatus {
 		t.Helper()
 		roster, err := f.s.MemberDirectory(f.ctx, f.scope, domain.PageQuery{})

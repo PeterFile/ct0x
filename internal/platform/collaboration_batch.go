@@ -22,7 +22,7 @@ func settleDelegationBatches(tx domain.Transaction, events *[]domain.Event, turn
 	if err != nil {
 		return err
 	}
-	if task.Status == domain.TaskAccepted || task.Status == domain.TaskCancelled {
+	if task.Status == domain.TaskCompleted || task.Status == domain.TaskCancelled {
 		return releaseTaskTeam(tx, events, turn.Scope, task.ID)
 	}
 	if task.Status != domain.TaskOpen || task.Assignment == nil || task.Mandate == nil ||

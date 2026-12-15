@@ -7,8 +7,7 @@ type TaskStatus string
 const (
 	TaskOpen            TaskStatus = "open"
 	TaskHandoverPending TaskStatus = "handover_pending"
-	TaskSubmitted       TaskStatus = "submitted"
-	TaskAccepted        TaskStatus = "accepted"
+	TaskCompleted       TaskStatus = "completed"
 	TaskCancelled       TaskStatus = "cancelled"
 )
 
@@ -39,13 +38,14 @@ type Task struct {
 	ProjectID ID `json:"project_id"`
 	ChannelID ID `json:"channel_id"`
 	TaskInput
-	Status              TaskStatus `json:"status"`
-	Revision            int64      `json:"revision"`
-	ActiveAttemptID     ID         `json:"active_attempt_id,omitempty"`
-	CurrentSubmissionID ID         `json:"current_submission_id,omitempty"`
-	CancelledAt         *time.Time `json:"cancelled_at,omitempty"`
-	CancelReason        string     `json:"cancel_reason,omitempty"`
-	CreatedAt           time.Time  `json:"created_at"`
+	Status             TaskStatus `json:"status"`
+	Revision           int64      `json:"revision"`
+	ActiveAttemptID    ID         `json:"active_attempt_id,omitempty"`
+	CompletedAttemptID ID         `json:"completed_attempt_id,omitempty"`
+	CompletedAt        *time.Time `json:"completed_at,omitempty"`
+	CancelledAt        *time.Time `json:"cancelled_at,omitempty"`
+	CancelReason       string     `json:"cancel_reason,omitempty"`
+	CreatedAt          time.Time  `json:"created_at"`
 }
 
 type MandateStatus string
@@ -193,44 +193,6 @@ type PreparationNotice struct {
 	Acceptance  string
 }
 
-type SubmissionInput struct {
-	AttemptID ID            `json:"attempt_id"`
-	Summary   string        `json:"summary"`
-	Artifacts []ArtifactRef `json:"artifacts,omitempty"`
-}
-
-type Submission struct {
-	ID      ID   `json:"id"`
-	Pending bool `json:"pending,omitempty"`
-	SubmissionInput
-	TaskID       ID        `json:"task_id"`
-	TaskRevision int64     `json:"task_revision"`
-	SubmittedBy  ID        `json:"submitted_by"`
-	CreatedAt    time.Time `json:"created_at"`
-}
-
-type ReviewOutcome string
-
-const (
-	ReviewAccepted ReviewOutcome = "accepted"
-	ReviewRejected ReviewOutcome = "rejected"
-)
-
-type ReviewInput struct {
-	SubmissionID ID            `json:"submission_id"`
-	Outcome      ReviewOutcome `json:"outcome"`
-	Reason       string        `json:"reason,omitempty"`
-}
-
-type Review struct {
-	ID ID `json:"id"`
-	ReviewInput
-	TaskID       ID        `json:"task_id"`
-	TaskRevision int64     `json:"task_revision"`
-	ReviewedBy   ID        `json:"reviewed_by"`
-	CreatedAt    time.Time `json:"created_at"`
-}
-
 type PublishInput struct {
 	ArtifactID        ID      `json:"artifact_id,omitempty"`
 	Name              string  `json:"name"`
@@ -292,7 +254,6 @@ type DecisionAction string
 const (
 	ContinueWork      DecisionAction = "continue_work"
 	AuthorizeWork     DecisionAction = "authorize_work"
-	ReviewSubmission  DecisionAction = "review_submission"
 	ConfirmExperience DecisionAction = "confirm_experience"
 	HandoverTask      DecisionAction = "handover_task"
 )
@@ -315,7 +276,6 @@ type DecisionQuestion struct {
 	PolicyRevision  int64                   `json:"policy_revision,omitempty"`
 	PolicyOperation PolicyOperation         `json:"policy_operation,omitempty"`
 	RequestedTask   *TaskInput              `json:"requested_task,omitempty"`
-	SubmissionID    ID                      `json:"submission_id,omitempty"`
 	Experience      *ExperienceConfirmation `json:"experience,omitempty"`
 }
 
@@ -324,16 +284,6 @@ type ExperienceConfirmation struct {
 	SourceCorrection int64           `json:"source_correction"`
 	PolicyID         ID              `json:"policy_id,omitempty"`
 	TaskRevision     int64           `json:"task_revision,omitempty"`
-}
-
-type DecisionReviewReceipt struct {
-	Outcome ReviewOutcome `json:"outcome"`
-	Reason  string        `json:"reason,omitempty"`
-}
-
-type DecisionWorktree struct {
-	AttemptID ID     `json:"attempt_id"`
-	Revision  string `json:"revision"`
 }
 
 type AnswerProgress string
@@ -348,37 +298,35 @@ type Decision struct {
 	AuthorName string `json:"author_name,omitempty"`
 	ID         ID     `json:"id"`
 	Scope
-	ProjectName         string            `json:"project_name,omitempty"`
-	ChannelName         string            `json:"channel_name,omitempty"`
-	TaskID              ID                `json:"task_id,omitempty"`
-	TaskRevision        int64             `json:"task_revision,omitempty"`
-	Worktree            *DecisionWorktree `json:"worktree,omitempty"`
-	AssignmentID        ID                `json:"assignment_id,omitempty"`
-	MandateID           ID                `json:"mandate_id,omitempty"`
-	AuthorityGeneration int64             `json:"authority_generation,omitempty"`
-	OwnerMemberID       ID                `json:"owner_member_id,omitempty"`
-	Kind                DecisionKind      `json:"kind"`
-	Relay               string            `json:"relay"`
-	Status              DecisionStatus    `json:"status"`
-	SourceMessageID     ID                `json:"source_message_id"`
-	AuthorMemberID      ID                `json:"author_member_id"`
-	AuthorTurnID        ID                `json:"author_turn_id,omitempty"`
-	Version             int64             `json:"version"`
-	Question            DecisionQuestion  `json:"question"`
-	AnswerID            ID                `json:"answer_id,omitempty"`
-	AnswerProgress      AnswerProgress    `json:"answer_progress,omitempty"`
-	AnswerText          string            `json:"answer_text,omitempty"`
-	AnswerOptionIndex   *int              `json:"answer_option_index,omitempty"`
-	Answers             []QuestionAnswer  `json:"answers,omitempty"`
-	AnswerMessageID     ID                `json:"answer_message_id,omitempty"`
-	CreatedAt           time.Time         `json:"created_at"`
-	ExpiresAt           *time.Time        `json:"expires_at,omitempty"`
-	AnsweredAt          *time.Time        `json:"answered_at,omitempty"`
-	WithdrawnAt         *time.Time        `json:"withdrawn_at,omitempty"`
+	ProjectName         string           `json:"project_name,omitempty"`
+	ChannelName         string           `json:"channel_name,omitempty"`
+	TaskID              ID               `json:"task_id,omitempty"`
+	TaskRevision        int64            `json:"task_revision,omitempty"`
+	AssignmentID        ID               `json:"assignment_id,omitempty"`
+	MandateID           ID               `json:"mandate_id,omitempty"`
+	AuthorityGeneration int64            `json:"authority_generation,omitempty"`
+	OwnerMemberID       ID               `json:"owner_member_id,omitempty"`
+	Kind                DecisionKind     `json:"kind"`
+	Relay               string           `json:"relay"`
+	Status              DecisionStatus   `json:"status"`
+	SourceMessageID     ID               `json:"source_message_id"`
+	AuthorMemberID      ID               `json:"author_member_id"`
+	AuthorTurnID        ID               `json:"author_turn_id,omitempty"`
+	Version             int64            `json:"version"`
+	Question            DecisionQuestion `json:"question"`
+	AnswerID            ID               `json:"answer_id,omitempty"`
+	AnswerProgress      AnswerProgress   `json:"answer_progress,omitempty"`
+	AnswerText          string           `json:"answer_text,omitempty"`
+	AnswerOptionIndex   *int             `json:"answer_option_index,omitempty"`
+	Answers             []QuestionAnswer `json:"answers,omitempty"`
+	AnswerMessageID     ID               `json:"answer_message_id,omitempty"`
+	CreatedAt           time.Time        `json:"created_at"`
+	ExpiresAt           *time.Time       `json:"expires_at,omitempty"`
+	AnsweredAt          *time.Time       `json:"answered_at,omitempty"`
+	WithdrawnAt         *time.Time       `json:"withdrawn_at,omitempty"`
 
-	UnavailableOptionIndices []int                  `json:"unavailable_option_indices,omitempty"`
-	NativeReplyState         NativeReplyState       `json:"native_reply_state,omitempty"`
-	AnswerReview             *DecisionReviewReceipt `json:"answer_review,omitempty"`
+	UnavailableOptionIndices []int            `json:"unavailable_option_indices,omitempty"`
+	NativeReplyState         NativeReplyState `json:"native_reply_state,omitempty"`
 }
 
 type DecisionRef struct {
@@ -402,5 +350,4 @@ type AnswerInput struct {
 	OptionIndex *int              `json:"option_index,omitempty"`
 	MemberID    ID                `json:"member_id,omitempty"`
 	Permanent   bool              `json:"permanent,omitempty"`
-	Review      *ReviewInput      `json:"review,omitempty"`
 }

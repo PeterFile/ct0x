@@ -140,7 +140,7 @@ func freezeAssignedTasks(tx domain.Transaction, events *[]domain.Event, scope do
 		return err
 	}
 	for _, t := range tasks {
-		if t.Status != domain.TaskOpen && t.Status != domain.TaskSubmitted {
+		if t.Status != domain.TaskOpen {
 			continue
 		}
 		ts := domain.Scope{ProjectID: t.ProjectID, ChannelID: t.ChannelID}
@@ -200,7 +200,7 @@ func freezeAssignedTasks(tx domain.Transaction, events *[]domain.Event, scope do
 }
 
 func cancelTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, t domain.TaskDetails, reason string) (domain.Task, error) {
-	if t.Status == domain.TaskAccepted || t.Status == domain.TaskCancelled {
+	if t.Status == domain.TaskCompleted || t.Status == domain.TaskCancelled {
 		return t.Task, domain.Conflict
 	}
 	at := now()
@@ -210,7 +210,7 @@ func cancelTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scop
 			return t.Task, err
 		}
 		if unclaimedAttempt(a) {
-			if _, err := cancelUnclaimedAttempt(tx, &a, at); err != nil {
+			if _, err := cancelUnclaimedAttempt(tx, events, &a, at); err != nil {
 				return t.Task, err
 			}
 		}
@@ -292,7 +292,7 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 	if err != nil {
 		return w, err
 	}
-	if (t.Status != domain.TaskOpen && t.Status != domain.TaskSubmitted) || t.Mandate == nil || t.Assignment == nil ||
+	if t.Status != domain.TaskOpen || t.Mandate == nil || t.Assignment == nil ||
 		t.Assignment.Status != domain.AssignmentActive || t.Assignment.MandateID != t.Mandate.ID {
 		return w, domain.Conflict
 	}
@@ -340,7 +340,6 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 	if !validWorkDirectoryLimit(in.DirectoryLimit) {
 		return w, domain.Invalid
 	}
-	previousSubmission := t.CurrentSubmissionID
 	if in.Constraint != "" {
 		in.DirectoryLimit = stricterDirectoryLimit(in.DirectoryLimit, explicitDirectoryLimit(source.Content))
 		in.DirectoryLimit = stricterDirectoryLimit(in.DirectoryLimit, explicitDirectoryLimit(in.Constraint))
@@ -355,7 +354,7 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 			return w, domain.Problem{Code: domain.PreconditionFailed, Message: "任务约束版本已变化，请重新查看后补充"}
 		}
 		t.Revision++
-		t.ActiveAttemptID, t.CurrentSubmissionID, t.Status = "", "", domain.TaskOpen
+		t.ActiveAttemptID, t.Status = "", domain.TaskOpen
 		if err := tx.SaveTask(t.Task); err != nil {
 			return w, err
 		}
@@ -397,12 +396,6 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 		return w, err
 	}
 	if in.Constraint != "" {
-		if previousSubmission != "" {
-			if err := tx.InsertConstraintImpact(scope, domain.ConstraintImpact{ID: newID(), InputID: w.ID, TaskID: id,
-				TaskRevision: t.Revision, Kind: "stale_submission", RefID: previousSubmission, CreatedAt: now()}); err != nil {
-				return w, err
-			}
-		}
 		notice, err := recordTaskMessage(tx, events, scope, id, domain.Platform, domain.SourcePlatform, "任务约束已更新，请按最新要求继续工作")
 		if err != nil {
 			return w, err

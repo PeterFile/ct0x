@@ -237,10 +237,6 @@ article.decision-card, .message-body .decision-card, .ops .decision-card {
 .decision-retry p { color: #f2c879; }
 .decision-form.ws-form .button-row { gap: 6px; justify-content: flex-start; }
 .decision-form .button-row button { padding-inline: 10px; }
-.decision-form .decision-accept { background: #217b50; color: white; border-color: transparent; }
-.decision-form .decision-accept:hover { background: #18623e; }
-.decision-form .decision-reject { background: #ba3542; color: white; border-color: transparent; }
-.decision-form .decision-reject:hover { background: #a12632; }
 .decision-receipt > summary {
   cursor: pointer;
   display: grid;

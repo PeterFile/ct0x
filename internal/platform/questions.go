@@ -78,7 +78,7 @@ func questionMessage(q domain.DecisionQuestion) string {
 }
 
 func bindQuestionAnswers(items []domain.QuestionItem, in domain.AnswerInput) (domain.AnswerInput, error) {
-	if len(items) == 0 || in.OptionIndex != nil || in.MemberID != "" || in.Permanent || in.Review != nil {
+	if len(items) == 0 || in.OptionIndex != nil || in.MemberID != "" || in.Permanent {
 		return in, domain.Invalid
 	}
 	in.Text = strings.TrimSpace(in.Text)

@@ -11,7 +11,7 @@ const resources: [string, string][] = [
   ["projects", "项目"], ["channels", "频道"], ["members", "成员"], ["agent-profiles", "预设模板"],
   ["messages", "消息"], ["answer", "待决答复"], ["policy", "策略"],
   ["workspace-grants", "工作区访问"], ["artifact-read-grants", "成果读取授权"], ["tasks", "任务"],
-  ["cancel", "取消请求"], ["reviews", "验收"], ["artifacts", "成果"], ["skills", "技能"],
+  ["cancel", "取消请求"], ["artifacts", "成果"], ["skills", "技能"],
   ["project-experiences", "项目经验"], ["reconcile", "执行对账"], ["compact", "会话压缩"],
 ];
 
@@ -23,7 +23,7 @@ function describe(write: Write) {
 
 function summary(write: Write) {
   if (write.path.endsWith("/messages")) return (write.body as MessageInput).content;
-  if (write.path.endsWith("/answer")) return (write.body as AnswerInput).text || (write.body as AnswerInput).review?.reason;
+  if (write.path.endsWith("/answer")) return (write.body as AnswerInput).text;
   const body = write.body as { name?: string; title?: string } | null | undefined;
   return body?.name || body?.title;
 }

@@ -18,7 +18,7 @@ func TestProjectExperienceReplayAfterTaskRevision(t *testing.T) {
 	f := newFixture(t)
 	server := libraryAPI(t, f)
 	member := domain.MemberInput{Name: "任务负责人", ProviderID: "test", Lifecycle: domain.Permanent,
-		Tools: []domain.ToolName{domain.ToolRecordExperience, domain.ToolSearchExperiences, domain.ToolSubmitResult}}
+		Tools: []domain.ToolName{domain.ToolRecordExperience, domain.ToolSearchExperiences}}
 	owner, err := f.s.SaveMember(f.ctx, f.scope, "", member, key("experience owner"))
 	if err != nil {
 		t.Fatal(err)
@@ -123,7 +123,7 @@ func TestProjectExperienceReplayAfterTaskRevision(t *testing.T) {
 
 	memberPath := channelAPI(f.scope) + "/members/" + string(owner.ID)
 	revoked := member
-	revoked.Tools = []domain.ToolName{domain.ToolSubmitResult}
+	revoked.Tools = []domain.ToolName{domain.ToolSearchExperiences}
 	libraryResponse[domain.Member](t, libraryRequest(t, server, http.MethodPatch, memberPath, "revoke", "", revoked), http.StatusOK)
 	denied("replay with the experience tool revoked", call(token, domain.ToolRecordExperience, args), domain.Forbidden)
 	libraryResponse[domain.Member](t, libraryRequest(t, server, http.MethodPatch, memberPath, "restore", "", member), http.StatusOK)

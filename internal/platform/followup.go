@@ -42,7 +42,7 @@ func completedWorkReference(r domain.Reader, source, quote domain.Message) (*wor
 		return nil, nil
 	}
 	task, err := r.Task(source.Scope, id)
-	if err != nil || task.Status != domain.TaskAccepted {
+	if err != nil || task.Status != domain.TaskCompleted {
 		return nil, err
 	}
 	origin, err := r.TaskTextOrigin(source.Scope, id)

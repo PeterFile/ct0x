@@ -15,7 +15,7 @@ async function start() {
   localStorage.clear();
   const scope = { project_id: "studio", channel_id: "chat" };
   const member = { ...scope, id: "one", name: "林间", status: "active" };
-  const task = { ...scope, id: "upstream", title: "核对旧版订单样本", status: "submitted", revision: 2, current_submission_id: "submission" };
+  const task = { ...scope, id: "upstream", title: "核对旧版订单样本", status: "completed", revision: 2, completed_attempt_id: "previous" };
   const message = { ...scope, id: "origin", sequence: 1, sender_id: member.id, source_kind: "member", content: "请核对列顺序",
     created_at: "2026-12-12T01:00:00Z", task_id: task.id };
   const writes: { path: string; body: unknown; key: string | null }[] = [];

@@ -129,20 +129,19 @@ func awaitMemberReplayFixture(t *testing.T, f fixture, member domain.ID, active 
 	}
 }
 
-func TestSkillDraftReplayAfterAcceptance(t *testing.T) {
+func TestSkillDraftReplayAfterTaskRevision(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("HOME", root)
 	f, owner, active, finish := prepareMemberReplayFixture(t, root, domain.ToolCreateSkillDraft, skillDraftReplayInput())
 	server := libraryAPI(t, f)
 	memberPath := channelAPI(f.scope) + "/members/" + string(owner.ID)
 	member := owner.MemberInput
-	member.Tools = []domain.ToolName{domain.ToolCreateSkillDraft, domain.ToolSubmitResult}
+	member.Tools = []domain.ToolName{domain.ToolCreateSkillDraft}
 	libraryResponse[domain.Member](t, libraryRequest(t, server, http.MethodPatch, memberPath, "grant", "", member), http.StatusOK)
 	f.startLegacyChannel(t)
 	work := f.routedMessage(t, domain.MessageInput{Content: "请整理核对结果"}, key("start"),
 		fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: "整理核对结果", SpeakerNames: []string{owner.Name}})
 	task := approveFixtureTask(t, f, work, "authorize skill draft task")
-	work.Task = &task
 	binding := awaitMemberReplayFixture(t, f, owner.ID, active)
 	var first libraryRPCResult
 	if err := json.Unmarshal([]byte(binding.Receipt), &first); err != nil {
@@ -154,20 +153,21 @@ func TestSkillDraftReplayAfterAcceptance(t *testing.T) {
 	}
 	dataDir := filepath.Join(root, "data")
 	files := libraryFileHashes(t, dataDir)
-	submission := toolResponse[domain.Submission](t, memberReplayFixtureMCP(t, binding, domain.ToolSubmitResult,
-		map[string]any{"idempotency_key": "result", "summary": "整理完成"}))
-	taskPath := channelAPI(f.scope) + "/tasks/" + string(work.Task.ID)
-	libraryResponse[domain.Review](t, libraryRequest(t, server, http.MethodPost, taskPath+"/reviews", "accept", "",
-		domain.ReviewInput{SubmissionID: submission.ID, Outcome: domain.ReviewAccepted}), http.StatusCreated)
+	taskPath := channelAPI(f.scope) + "/tasks/" + string(task.ID)
+	updated := libraryResponse[domain.TaskWorkInput](t, libraryRequest(t, server, http.MethodPost, taskPath+"/work-inputs", "revise", "",
+		domain.WorkInput{Content: "只整理第一项", Constraint: "只整理第一项"}), http.StatusCreated)
+	if updated.TaskRevision != task.Revision+1 {
+		t.Fatal("任务修订未生效")
+	}
 
 	args := skillDraftReplayInput()
 	call := func(in domain.ToolCreateSkillDraftInput) *httptest.ResponseRecorder {
 		return memberReplayFixtureMCP(t, binding, domain.ToolCreateSkillDraft, in)
 	}
 	if got := call(args); got.Code != http.StatusOK || got.Body.String() != binding.Receipt {
-		t.Errorf("draft replay after acceptance = HTTP %d %s, want original receipt %s", got.Code, got.Body.String(), binding.Receipt)
+		t.Errorf("draft replay after task revision = HTTP %d %s, want original receipt %s", got.Code, got.Body.String(), binding.Receipt)
 	} else {
-		t.Log("draft replay after acceptance returned the original response byte for byte")
+		t.Log("draft replay after task revision returned the original response byte for byte")
 	}
 	denied := func(label string, in domain.ToolCreateSkillDraftInput, want domain.Code) {
 		t.Helper()
@@ -178,12 +178,12 @@ func TestSkillDraftReplayAfterAcceptance(t *testing.T) {
 	}
 	changed := args
 	changed.Content = skillMarkdown(args.Name, "另一份草稿")
-	denied("changed payload after acceptance", changed, domain.Conflict)
+	denied("changed payload after task revision", changed, domain.Conflict)
 	changed.IdempotencyKey = "new-draft"
-	denied("new draft after acceptance", changed, domain.PreconditionFailed)
+	denied("new draft after task revision", changed, domain.PreconditionFailed)
 
 	revoked := member
-	revoked.Tools = []domain.ToolName{domain.ToolSubmitResult}
+	revoked.Tools = []domain.ToolName{domain.ToolListMembers}
 	libraryResponse[domain.Member](t, libraryRequest(t, server, http.MethodPatch, memberPath, "revoke", "", revoked), http.StatusOK)
 	denied("replay after removing the draft tool", args, domain.Forbidden)
 	libraryResponse[domain.Member](t, libraryRequest(t, server, http.MethodPatch, memberPath, "restore", "", member), http.StatusOK)

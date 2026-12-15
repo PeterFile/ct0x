@@ -11,80 +11,77 @@ import (
 	"agentworkspace/internal/store"
 )
 
-func TestConsoleDecisionReceiptShowsPersistedReviewOutcome(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		outcome domain.ReviewOutcome
-	}{
-		{"accepted", domain.ReviewAccepted},
-		{"rejected", domain.ReviewRejected},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f, task, sub := submitTaskFixture(t, false)
-			scope := f.scope
-			scoped := scopedDecisionList(scope)
-			api := libraryAPI(t, f)
-			pending := libraryResponse[domain.Page[domain.Decision]](t, libraryRequest(t, api, http.MethodGet, scoped, "", "", nil), http.StatusOK)
-			if len(pending.Items) != 1 || pending.Items[0].Question.Action != domain.ReviewSubmission ||
-				pending.Items[0].Question.SubmissionID != sub.ID {
-				t.Fatalf("expected a decision for the submitted version, got %+v", pending.Items)
-			}
-			d := pending.Items[0]
-			const note = "同一条验收意见"
-			input := domain.AnswerInput{Version: d.Version, Review: &domain.ReviewInput{SubmissionID: sub.ID, Outcome: tc.outcome, Reason: note}}
-			answerPath := "/api/v1/me/decisions/" + string(d.ID) + "/answer"
-			if tc.outcome == domain.ReviewRejected {
-				legacy := map[string]any{"submission_id": sub.ID, "outcome": tc.outcome, "reason": note, "repair": true}
-				reviewPath := channelAPI(scope) + "/tasks/" + string(task.ID) + "/reviews"
-				sliceRequest(t, api.Handler, http.MethodPost, reviewPath, legacy, "legacy review", http.StatusBadRequest, nil)
-				sliceRequest(t, api.Handler, http.MethodPost, answerPath, map[string]any{
-					"version": d.Version, "review": legacy,
-				}, "legacy answer", http.StatusBadRequest, nil)
-			}
-			type receipt struct {
-				domain.Decision
-				Review *struct {
-					Outcome domain.ReviewOutcome `json:"outcome"`
-					Reason  string               `json:"reason"`
-				} `json:"answer_review"`
-			}
-			check := func(answer receipt) {
-				t.Helper()
-				if answer.ID != d.ID || answer.Status != domain.DecisionAnswered || answer.AnswerText != "提交终审决定" {
-					t.Fatalf("unexpected answered decision: %+v", answer.Decision)
-				}
-				if answer.Review == nil || answer.Review.Outcome != tc.outcome || answer.Review.Reason != note {
-					t.Errorf("review receipt = %+v, want %s with the user note", answer.Review, tc.outcome)
-				}
-			}
-			answer := libraryResponse[receipt](t, libraryRequest(t, api, http.MethodPost, answerPath, "review", "", input), http.StatusOK)
-			check(answer)
-			replay := libraryResponse[receipt](t, libraryRequest(t, api, http.MethodPost, answerPath, "review", "", input), http.StatusOK)
-			check(replay)
-			if answer.AnswerID == "" || replay.AnswerID != answer.AnswerID || replay.AnswerMessageID != answer.AnswerMessageID {
+func TestConsoleDecisionReceiptsKeepOriginalTurnsAfterRestart(t *testing.T) {
+	f, a, b := sharedGapRuns(t)
+	other := sliceChannel(t, f.fixture, false)
+	first := reportSharedGap(t, f, a, "财务样本", "ask finance")
+	second := reportSharedGap(t, f, b, "客服样本", "ask support")
+	if first.ID == second.ID || first.SourceMessageID == second.SourceMessageID || first.AuthorTurnID != a.identity.TurnID || second.AuthorTurnID != b.identity.TurnID {
+		t.Fatal("同文不同来源的问题没有保留各自的消息和运行")
+	}
+	close(a.release)
+	close(b.release)
+	f.waitForSettled(t, a.identity.TurnID)
+	f.waitForSettled(t, b.identity.TurnID)
+	const text = "只看工作日"
+	replies := make(map[domain.ID]domain.Decision)
+	for i, question := range []domain.Decision{first, second} {
+		path := "/api/v1/me/decisions/" + string(question.ID) + "/answer"
+		send := func(key string) domain.Decision {
+			t.Helper()
+			in := domain.AnswerInput{Version: question.Version, Text: text}
+			return libraryResponse[domain.Decision](t, libraryRequest(t, f.server, http.MethodPost, path, key, "", in), http.StatusOK)
+		}
+		answer := send("chat")
+		for _, retry := range []domain.Decision{send("chat"), send("inbox")} {
+			if answer.AnswerID == "" || answer.AnswerMessageID == "" || retry.AnswerID != answer.AnswerID || retry.AnswerMessageID != answer.AnswerMessageID {
 				t.Fatal("重复作答未复用原回执")
 			}
-			api = reopenDecisionREST(t, f)
-			receipts := libraryResponse[domain.Page[receipt]](t, libraryRequest(t, api, http.MethodGet, scoped+"&status=answered", "", "", nil), http.StatusOK)
-			i := slices.IndexFunc(receipts.Items, func(r receipt) bool { return r.ID == d.ID })
-			if i < 0 || receipts.Items[i].AnswerID != answer.AnswerID {
-				t.Fatalf("answer lost after restart: %+v", receipts.Items)
+		}
+		changed := domain.AnswerInput{Version: question.Version, Text: "也看周末"}
+		if res := libraryRequest(t, f.server, http.MethodPost, path, "chat", "", changed); res.Code != http.StatusConflict {
+			t.Fatalf("同键异载荷返回 %d", res.Code)
+		}
+		if i == 0 {
+			if pending := sharedGapInbox(t, f); len(pending) != 1 || pending[0].ID != second.ID {
+				t.Fatal("答复第一项改变了另一项待答问题")
 			}
-			check(receipts.Items[i])
-			if receipts.Items[i].AnswerProgress != domain.AnswerSaved {
-				t.Fatalf("单独记录意见不表示已续办，得到 %s", receipts.Items[i].AnswerProgress)
-			}
-			tasksPath := channelAPI(scope) + "/tasks"
-			tasks := libraryResponse[domain.Page[domain.Task]](t, libraryRequest(t, api, http.MethodGet, tasksPath, "", "", nil), http.StatusOK)
-			if len(tasks.Items) != 1 || tasks.Items[0].ID != task.ID {
-				t.Fatalf("重复作答后任务发生变化，得到 %+v", tasks.Items)
-			}
-			reviewPath := tasksPath + "/" + string(task.ID) + "/reviews"
-			reviews := libraryResponse[domain.Page[domain.Review]](t, libraryRequest(t, api, http.MethodGet, reviewPath, "", "", nil), http.StatusOK)
-			if len(reviews.Items) != 1 || reviews.Items[0].ReviewInput != *input.Review {
-				t.Fatalf("expected one review, got %+v", reviews.Items)
-			}
-		})
+		}
+		next := f.next(t)
+		if next.identity.MemberID != question.OwnerMemberID || next.identity.Scope != question.Scope {
+			t.Fatal("答复投递给了其他成员或频道")
+		}
+		close(next.release)
+		f.waitForSettled(t, next.identity.TurnID)
+		replies[question.ID] = answer
+	}
+	if replies[first.ID].AnswerID == replies[second.ID].AnswerID || replies[first.ID].AnswerMessageID == replies[second.ID].AnswerMessageID {
+		t.Fatal("同文答复共用了回执")
+	}
+	api := reopenDecisionREST(t, f.fixture)
+	read := func(scope domain.Scope) []domain.Decision {
+		t.Helper()
+		req := libraryRequest(t, api, http.MethodGet, scopedDecisionList(scope)+"&status=answered", "", "", nil)
+		return libraryResponse[domain.Page[domain.Decision]](t, req, http.StatusOK).Items
+	}
+	if len(read(other.scope)) != 0 {
+		t.Fatal("其他频道读到了问题回执")
+	}
+	receipts := read(f.scope)
+	if len(receipts) != 2 {
+		t.Fatalf("重启后应仅有两条回执，得到 %d", len(receipts))
+	}
+	for _, q := range []domain.Decision{first, second} {
+		idx := slices.IndexFunc(receipts, func(r domain.Decision) bool { return r.ID == q.ID })
+		if idx < 0 {
+			t.Fatal("重启后缺失原问题")
+		}
+		got, answer := receipts[idx], replies[q.ID]
+		if got.SourceMessageID != q.SourceMessageID || got.AuthorTurnID != q.AuthorTurnID || got.OwnerMemberID != q.OwnerMemberID ||
+			got.AnswerID != answer.AnswerID || got.AnswerMessageID != answer.AnswerMessageID || got.AnswerText != text ||
+			got.Status != domain.DecisionAnswered || got.AnswerProgress != domain.AnswerResumed {
+			t.Fatal("答复回执与原消息、成员或实际运行不一致")
+		}
 	}
 }
 

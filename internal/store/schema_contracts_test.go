@@ -93,8 +93,7 @@ func TestDDLContractTaskCancelledAndMandateNoUnrevoke(t *testing.T) {
 		`INSERT INTO tasks(id, project_id, channel_id, title, description, acceptance, assignee_member_id, status, revision, created_at) VALUES('tsk2','p1','c1','Down Task','','Verified','m_temp','open',1,'` + stamp + `')`,
 		`INSERT INTO assignments(id, project_id, channel_id, task_id, worker_member_id, status, created_at) VALUES('asn1','p1','c1','tsk2','m_temp','active','` + stamp + `')`,
 		`INSERT INTO attempts(id, project_id, channel_id, task_id, task_revision, assignment_id, actor_id, turn_id, state, created_at, updated_at) VALUES('att1','p1','c1','tsk2',1,'asn1','m_temp','trn1','cancel_requested','` + stamp + `','` + stamp + `')`,
-		`INSERT INTO submissions(id, project_id, channel_id, task_id, task_revision, attempt_id, summary, submitted_by, created_at) VALUES('sub1','p1','c1','tsk2',1,'att1','Draft','m_temp','` + stamp + `')`,
-		`UPDATE tasks SET active_attempt_id='att1', current_submission_id='sub1', status='submitted' WHERE id='tsk2'`,
+		`UPDATE tasks SET active_attempt_id='att1' WHERE id='tsk2'`,
 		`UPDATE tasks SET status='handover_pending' WHERE id='tsk2'`,
 		`INSERT INTO mandates(id, project_id, channel_id, task_id, task_revision_at_admission, authority_generation, policy_revision, objective, acceptance, status, created_at) VALUES('mnd1','p1','c1','tsk2',1,1,'local-user-explicit/v1','Build report','Verified','active','` + stamp + `')`,
 		`INSERT INTO mandates(id, project_id, channel_id, task_id, task_revision_at_admission, authority_generation, policy_revision, objective, acceptance, status, created_at) VALUES('mnd2','p1','c1','tsk2',1,2,'local-user-explicit/v1','Build report v2','Verified','active','` + stamp + `')`,
@@ -102,6 +101,20 @@ func TestDDLContractTaskCancelledAndMandateNoUnrevoke(t *testing.T) {
 		if _, err := st.writeDB.ExecContext(ctx, q); err != nil {
 			t.Fatalf("setup (%s) failed: %v", q, err)
 		}
+	}
+	for _, q := range []string{
+		`UPDATE tasks SET status='submitted' WHERE id='tsk2'`,
+		`UPDATE tasks SET status='completed',active_attempt_id=NULL WHERE id='tsk2'`,
+		`UPDATE tasks SET status='completed',completed_attempt_id='att1',completed_at='` + stamp + `' WHERE id='tsk2'`,
+		`UPDATE tasks SET status='completed',active_attempt_id=NULL,completed_attempt_id='att1',completed_at='` + stamp + `',revision=2 WHERE id='tsk2'`,
+	} {
+		if _, err := st.writeDB.ExecContext(ctx, q); err == nil {
+			t.Fatalf("缺少、混用或错配完成记录时仍可变更状态 %s", q)
+		}
+	}
+	var legacy int
+	if err := st.writeDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('submissions','submission_artifacts','reviews')`).Scan(&legacy); err != nil || legacy != 0 {
+		t.Fatalf("旧提交与评审表仍然存在 %d %v", legacy, err)
 	}
 	if _, err := st.writeDB.ExecContext(ctx, `UPDATE mandates SET authority_generation=99 WHERE id='mnd1'`); err == nil {
 		t.Fatalf("expected mandate core mutation of authority_generation to fail")

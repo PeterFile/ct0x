@@ -1,6 +1,7 @@
 package platform_test
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -16,6 +17,20 @@ func TestTaskOwnerPromptUsesCurrentGoalScope(t *testing.T) {
 	task, goal := delegationPromptChat(t, f, owner, goalText)
 	a := goal.Scope
 	const noise = "与任务无关的消息"
+	finish := make(chan struct{})
+	recorder := &testProvider{runs: make(chan domain.RunRequest, 2)}
+	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		receipt, err := recorder.Run(ctx, req, emit)
+		if err != nil {
+			return receipt, err
+		}
+		select {
+		case <-ctx.Done():
+			return receipt, ctx.Err()
+		case <-finish:
+			return receipt, nil
+		}
+	}
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +53,7 @@ func TestTaskOwnerPromptUsesCurrentGoalScope(t *testing.T) {
 	}) {
 		t.Fatalf("initial owner prompt omitted its original goal: %+v", initialPacket.ContextState.Facts)
 	}
-	first := waitProviderRun(t, f, owner.ID, domain.RunSucceeded)
+	first := waitProviderRun(t, f, owner.ID, domain.RunRunning)
 	if first.Attempt == nil || first.Attempt.TaskID != task.ID || first.Trigger == nil {
 		t.Fatalf("chat did not start the owner's task: %+v", first)
 	}
@@ -49,7 +64,12 @@ func TestTaskOwnerPromptUsesCurrentGoalScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	close(finish)
 	req := nextRun(t, f.p)
+	first, err = f.s.AgentRun(f.ctx, first.ID)
+	if err != nil || first.State != domain.RunSucceeded {
+		t.Fatalf("首轮没有正常结束 %v", err)
+	}
 	var packet taskPacket
 	if err := json.Unmarshal([]byte(req.Prompt), &packet); err != nil || packet.Scope != a {
 		t.Fatalf("task did not obtain context for the current lane: scope %+v, native %q, error %v", packet.Scope, req.NativeSessionID, err)

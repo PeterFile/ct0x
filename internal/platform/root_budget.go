@@ -41,7 +41,7 @@ func prepareRootBudgetBatch(tx domain.Transaction, events *[]domain.Event, batch
 			if err := recordRootBudgetStop(tx, events, activity, wake.TaskID, reason, usage); err != nil {
 				return nil, err
 			}
-			if err := suppressWake(tx, wake); err != nil {
+			if err := suppressWake(tx, events, wake); err != nil {
 				return nil, err
 			}
 			if i == 0 {

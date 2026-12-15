@@ -351,7 +351,7 @@ func TestInvestigationRetriesAfterCapacityReceipt(t *testing.T) {
 			consoleREST(t, f, path+"/tasks/"+string(admitted.ID), &task)
 			if task.WorkspaceWrite || task.Title != "只读调查："+capacityClue || task.Mandate == nil || task.Mandate.OriginMessageID != clue.ID ||
 				task.Mandate.PolicyRevision != policy.Revision || task.Mandate.AuthorityKind != domain.PolicyAuthority ||
-				!slices.Equal(task.Mandate.GrantIDs, []domain.ID{grant.ID}) || task.Assignment == nil || task.Assignment.MemberID != worker.ID {
+				!slices.Equal(task.Mandate.GrantIDs, []domain.ID{grant.ID}) || task.AssigneeMemberID != worker.ID || task.Mandate.AssigneeMemberID != worker.ID {
 				t.Fatalf("released capacity changed the source, policy, assignee or directory: %+v", task)
 			}
 			executed := waitForInvestigationWorkerRun(t, 1, func() []domain.AgentRun {
@@ -367,10 +367,13 @@ func TestInvestigationRetriesAfterCapacityReceipt(t *testing.T) {
 				t.Fatalf("the investigation did not run with the original clue and expected scoped read: %+v", detail)
 			}
 			t.Logf("task %s and successful run %s are visible with original source %s and one scoped file read", admitted.ID, executed.ID, clue.ID)
-			cancelCapacityTask(t, f, path, admitted.ID)
+			task, err = f.s.Task(f.ctx, scope, admitted.ID)
+			if err != nil || task.Status != domain.TaskCompleted || task.Assignment != nil || task.CompletedAttemptID != executed.Attempt.ID {
+				t.Fatalf("调查结束后仍占用容量 %v", err)
+			}
 			time.Sleep(600 * time.Millisecond)
 			if len(tasks()) != 2 || len(runs(worker.ID)) != 1 {
-				t.Fatal("the consumed clue admitted or ran another task after cancellation")
+				t.Fatal("the consumed clue admitted or ran another task after completion")
 			}
 		})
 	}
@@ -508,31 +511,26 @@ func TestInvestigationCapacityReplayUsesCurrentScopeAndAuthority(t *testing.T) {
 			}
 			path := fmt.Sprintf("/api/v1/projects/%s/channels/%s", scope.ProjectID, scope.ChannelID)
 			cancelCapacityTask(t, f, path, blocker.ID)
-			for i, source := range want {
-				run := waitForInvestigationWorkerRun(t, i+1, func() []domain.AgentRun {
+			if len(want) > 0 {
+				var completed []domain.AgentRun
+				waitForInvestigationWorkerRun(t, len(want), func() []domain.AgentRun {
 					runs, err := f.s.AgentRuns(f.ctx, scope, worker.ID, domain.PageQuery{})
 					if err != nil {
 						t.Fatal(err)
 					}
-					return runs.Items
+					completed = runs.Items
+					return completed
 				})
-				if run.Attempt == nil || run.Trigger == nil || run.Trigger.ReplyToMessageID != source {
-					t.Fatalf("investigation %d ran out of order or used the wrong clue: %+v", i, run)
-				}
-				t.Logf("source %s generated task %s and run %s in order", source, run.Attempt.TaskID, run.ID)
-				if scenario == "restart and FIFO" && i == 0 {
-					submission, err := f.s.Submit(f.ctx, scope, run.Attempt.TaskID, domain.SubmissionInput{AttemptID: run.Attempt.ID,
-						Summary: "调查结果和证据"}, key("submit first investigation"))
-					if err != nil {
-						t.Fatal(err)
+				for i, source := range want {
+					run := completed[len(completed)-1-i]
+					if run.State != domain.RunSucceeded || run.Attempt == nil || run.Trigger == nil || run.Trigger.ReplyToMessageID != source {
+						t.Fatalf("调查次序或来源错误 %d", i)
 					}
-					if _, err := f.s.Review(f.ctx, scope, run.Attempt.TaskID, domain.ReviewInput{SubmissionID: submission.ID,
-						Outcome: domain.ReviewAccepted}, key("accept first investigation")); err != nil {
-						t.Fatal(err)
+					task, err := f.s.Task(f.ctx, scope, run.Attempt.TaskID)
+					if err != nil || task.Status != domain.TaskCompleted || task.Assignment != nil || task.CompletedAttemptID != run.Attempt.ID {
+						t.Fatalf("调查未按当前尝试完成 %d，%v", i, err)
 					}
-					continue
 				}
-				cancelCapacityTask(t, f, path, run.Attempt.TaskID)
 			}
 			waitFor(t, func() bool { return len(queue()) == 0 })
 			var tasks domain.Page[domain.Task]
@@ -551,6 +549,12 @@ func TestInvestigationCapacityReplayUsesCurrentScopeAndAuthority(t *testing.T) {
 			t.Logf("after the queue settled, API shows %d investigation tasks and %d worker runs", len(tasks.Items)-1, len(runs.Items))
 		})
 	}
+}
+
+func holdInvestigationCapacity(ctx context.Context, s *platform.Service, id domain.ExecutionIdentity) error {
+	input := domain.ToolProposeDecisionInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "wait-for-capacity"}, TaskID: id.TaskID, Question: "是否保留原始样本？"}
+	_, err := s.CallMemberTool(ctx, id, domain.MemberCall{Name: domain.ToolProposeTaskDecision, PayloadSHA256: key("wait-for-capacity").PayloadSHA256, Input: input})
+	return err
 }
 
 func TestDeferredInvestigationRespectsDiscussionHoldAfterRestart(t *testing.T) {
@@ -598,6 +602,9 @@ func TestDeferredInvestigationRespectsDiscussionHoldAfterRestart(t *testing.T) {
 					return domain.ExecutionReceipt{}, err
 				}
 				receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at, FinishedAt: &at, Text: "收到。"}
+				if id.TaskID == blocker.ID {
+					return receipt, holdInvestigationCapacity(ctx, f.s, id)
+				}
 				if id.MemberID == reporter.ID && strings.Contains(req.Prompt, "记录已知现象。") {
 					report, err := publishInvestigationReport(ctx, f.s, id, capacityClue, "hold-report")
 					if err != nil {
@@ -832,6 +839,11 @@ func TestQueuedInvestigationPromptIncludesFullScopedSourceReport(t *testing.T) {
 		id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
 		if err != nil {
 			return domain.ExecutionReceipt{}, err
+		}
+		if id.TaskID == blockerID {
+			if err := holdInvestigationCapacity(ctx, f.s, id); err != nil {
+				return domain.ExecutionReceipt{}, err
+			}
 		}
 		if id.MemberID == reporter.ID {
 			report, err := publishInvestigationReport(ctx, f.s, id, longReport, "long-clue")

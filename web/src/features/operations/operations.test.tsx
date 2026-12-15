@@ -69,7 +69,7 @@ async function openWorktreeReview(
   const tasks = channel + "/tasks";
   const path = tasks + "/task";
   const endpoint = project + "/attempts/attempt";
-  const task = { id: "task", title: "修复导出", kind: "coding", status: "accepted", revision: 3 };
+  const task = { id: "task", title: "修复导出", kind: "coding", status: "completed", revision: 3 };
   const attempt = { ...channelScope, id: "attempt", state: "succeeded", task_revision: 3,
     worktree: { state: "active", path: "/private/worktrees/hidden", base_commit: "hidden-base-commit" } };
   const paneRequest = stub({
@@ -77,8 +77,6 @@ async function openWorktreeReview(
     ["GET " + path]: task,
     ["GET " + path + "/attempts"]: { ...empty, items: [attempt] },
     ["GET " + path + "/work-inputs"]: empty,
-    ["GET " + path + "/submissions"]: empty,
-    ["GET " + path + "/reviews"]: empty,
     ["POST " + endpoint + "/apply-worktree"]: apply,
     ...Object.fromEntries(Object.entries(mergeReads ?? {}).map(([path, result]) => ["GET " + endpoint + "/worktree/three-way" + path, result])),
   });
@@ -102,7 +100,7 @@ async function openWorktreeReview(
     return paneRequest(uri, options);
   });
   render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[member]} request={request as ApiRequest} />);
-  fireEvent.click(await screen.findByRole("button", { name: "修复导出 · 已接纳" }));
+  fireEvent.click(await screen.findByRole("button", { name: "修复导出 · 已完成" }));
   fireEvent.click(await screen.findByText("执行记录与工作树"));
   fireEvent.click(await screen.findByRole("button", { name: "查看变更" }));
   const dialog = within(await screen.findByRole("dialog", { name: "审阅工作树变更" }));
@@ -140,18 +138,16 @@ function discardAttempt(state: Attempt["state"] = "succeeded"): Attempt {
 async function showDiscardAttempts(attempts: Attempt[], routes: Parameters<typeof stub>[0] = {}) {
   const tasks = channel + "/tasks";
   const path = tasks + "/task";
-  const task = { id: "task", title: "修复导出", kind: "coding", status: "accepted", revision: 3 };
+  const task = { id: "task", title: "修复导出", kind: "coding", status: "completed", revision: 3 };
   const request = stub({
     ["GET " + tasks]: { ...empty, items: [task] },
     ["GET " + path]: task,
     ["GET " + path + "/attempts"]: () => ({ ...empty, items: attempts }),
     ["GET " + path + "/work-inputs"]: empty,
-    ["GET " + path + "/submissions"]: empty,
-    ["GET " + path + "/reviews"]: empty,
     ...routes,
   });
   render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[member]} request={request as ApiRequest} />);
-  fireEvent.click(await screen.findByRole("button", { name: "修复导出 · 已接纳" }));
+  fireEvent.click(await screen.findByRole("button", { name: "修复导出 · 已完成" }));
   fireEvent.click(await screen.findByText("执行记录与工作树"));
   return request;
 }
@@ -399,17 +395,15 @@ describe("运维面板出站请求", () => {
     } });
   });
 
-  it("上一轮终态后为编码任务提交新的工作树执行", async () => {
+  it("上一轮失败后可为编码任务重新启动执行", async () => {
     const tasks = channel + "/tasks";
     const path = tasks + "/task";
     const task = { id: "task", title: "修复导出", kind: "coding", status: "open", revision: 3, active_attempt_id: "previous" };
     const request = stub({
       ["GET " + tasks]: { ...empty, items: [task] },
       ["GET " + path]: task,
-      ["GET " + path + "/attempts"]: { ...empty, items: [{ id: "previous", state: "succeeded" }] },
+      ["GET " + path + "/attempts"]: { ...empty, items: [{ id: "previous", state: "failed" }] },
       ["GET " + path + "/work-inputs"]: empty,
-      ["GET " + path + "/submissions"]: empty,
-      ["GET " + path + "/reviews"]: empty,
       ["POST " + path + "/attempts"]: { state: "starting" },
     });
     const onClose = vi.fn();
@@ -616,9 +610,9 @@ describe("运维面板出站请求", () => {
   it("展示服务端的合回条件，允许继续审阅当前差异", async () => {
     const { dialog } = await openWorktreeReview(() => ({
       branch: "master", revision: "preview", patch: worktreePatch, apply_allowed: false, applied: false,
-      apply_reason: "请先完成当前提交的人工验收。",
+      apply_reason: "本次任务仍有待处理的工作或待核对的写入",
     }), vi.fn());
-    expect(await dialog.findByText("请先完成当前提交的人工验收。")).toBeVisible();
+    expect(await dialog.findByText("本次任务仍有待处理的工作或待核对的写入")).toBeVisible();
     expect(await dialog.findByText("second visible change")).toBeVisible();
     expect(dialog.queryByRole("button", { name: "合回分支" })).toBeNull();
   });

@@ -31,6 +31,32 @@ it("在成员头像上用键盘打开菜单、返回原头像并按身份选择�
   expect(screen.queryByRole("menu")).toBeNull();
 });
 
+it.each(["成员", "模板"])("原%s仅有停用工具时不能在保存时自动恢复默认权限", async kind => {
+  const original = { id: "item", name: "林青", role: "开发", provider_id: "p", created_at, tools: ["retired_tool"] as unknown as Member["tools"] };
+  const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json(original));
+  vi.stubGlobal("fetch", save);
+  if (kind === "成员") {
+    const member: Member = { ...original, project_id: "p", channel_id: "c", status: "active", join_kind: "manual" };
+    render(<Members path="/channel" providers={[]} members={[member]} profiles={[]} onMention={vi.fn()} onMutation={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /成员操作 林青/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /编辑林青/ }));
+  } else {
+    const profile: AgentProfile = { ...original, workspace_id: "w", updated_at: created_at };
+    render(<Profiles profiles={[profile]} providers={[]} onMutation={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "编辑模板" }));
+  }
+  const button = screen.getByRole("button", { name: kind === "成员" ? "保存" : "保存模板" });
+  fireEvent.click(button);
+  expect(screen.getByRole("alert")).toHaveTextContent("请明确选择可用的工具");
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("工具权限"));
+  expect(screen.queryByRole("checkbox", { name: "提交成果" })).toBeNull();
+  fireEvent.click(screen.getByRole("checkbox", { name: "读取频道" }));
+  fireEvent.click(button);
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(JSON.parse(String(save.mock.calls[0][1].body)).tools).toEqual(["read_channel"]);
+});
+
 it("编辑模板隐藏目录设置，保留原访问限制和工具权限", async () => {
   const profile: AgentProfile = {
     id: "template", workspace_id: "w", name: "林青", role: "开发", provider_id: "p",

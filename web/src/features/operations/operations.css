@@ -61,8 +61,8 @@
 .trace-dialog .run-message-links { padding: 8px var(--trace-gap) 0; }
 .ops-author time, .ops-author small { font-size: var(--text-meta); }
 .ops-author time { margin-inline-start: auto; }
-.ops :where([data-state=accepted], [data-state=passed], [data-state=succeeded], [data-state=available], [data-state=logged_in], [data-state=installed]) { color: var(--color-success); }
-.ops :where([data-state=running], [data-state=submitted], [data-state=handover_pending]) { color: var(--color-accent); }
+.ops :where([data-state=completed], [data-state=passed], [data-state=succeeded], [data-state=available], [data-state=logged_in], [data-state=installed]) { color: var(--color-success); }
+.ops :where([data-state=running], [data-state=handover_pending]) { color: var(--color-accent); }
 .ops :where([data-state=failed], [data-state=rejected], [data-state=unknown], [data-state=aborted], [data-state=unavailable], [data-state=incompatible]) { color: var(--color-danger); }
 .ops :where(section, article, form) > button { justify-self: start; }
 .ops :where(article + article, details > section + section, form > h4) {
@@ -299,8 +299,7 @@
 }
 .ops .ops-search button[type=submit]:hover { background: var(--color-hover); color: var(--color-heading); }
 .ops button[type=submit].danger, .ops button[type=submit].danger:hover { background: #b52e41; }
-.ops button[type=submit].accept, .ops button[type=submit].accept:hover { background: #18744b; }
-.ops button[type=submit]:is(.danger, .accept):not(:disabled):hover { filter: brightness(1.12); }
+.ops button[type=submit].danger:not(:disabled):hover { filter: brightness(1.12); }
 .ops-timeline {
   list-style: none;
   display: grid;

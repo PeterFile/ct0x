@@ -55,7 +55,7 @@ func proposeExperienceConfirmation(tx domain.Transaction, events *[]domain.Event
 
 func answerExperienceConfirmation(tx domain.Transaction, events *[]domain.Event, d domain.Decision, p domain.Policy, activeTask domain.TaskDetails,
 	option domain.DecisionOption, answer domain.AnswerInput, message domain.Message) error {
-	if answer.OptionIndex == nil || answer.Text != "" || answer.MemberID != "" || answer.Permanent || answer.Review != nil {
+	if answer.OptionIndex == nil || answer.Text != "" || answer.MemberID != "" || answer.Permanent {
 		return domain.Invalid
 	}
 	switch option.Effect {

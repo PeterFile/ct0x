@@ -138,29 +138,31 @@ func TestInboxReadRequiresEveryMessageInItsOriginalScope(t *testing.T) {
 	}
 }
 
-func TestInboxReadDoesNotAcceptSubmission(t *testing.T) {
-	f, task, sub := submitTaskFixture(t, false)
+func TestInboxReadDoesNotAnswerTaskQuestion(t *testing.T) {
+	f := collaborationSetup(t, false)
+	owner := f.next(t)
+	q := consoleQuestion(t, f.fixture, owner.identity, f.task.ID, "已核对工作日", "task inbox question")
+	close(owner.release)
+	f.waitForSettled(t, owner.identity.TurnID)
 	list, err := f.s.Inbox(f.ctx)
-	if err != nil || len(list) == 0 {
-		t.Fatalf("缺少成员交付消息 %+v %v", list, err)
+	if err != nil || len(list) != 1 || list[0].ThroughMessageID != q.SourceMessageID {
+		t.Fatalf("未读边界没有指向提问消息 %v", err)
 	}
-	before, err := f.s.PendingDecisions(f.ctx, f.scope, domain.PageQuery{})
-	if err != nil || len(before.Items) != 1 || before.Items[0].SourceMessageID != list[0].ThroughMessageID || before.Items[0].Question.SubmissionID != sub.ID {
-		t.Fatalf("已读边界没有包含本次提交对应的验收提醒 %+v %v", before, err)
-	}
-	if _, err = f.s.MarkInboxRead(f.ctx, domain.InboxReadInput{Channels: []domain.InboxBoundary{list[0].InboxBoundary}}, key("read submission")); err != nil {
+	in := domain.InboxReadInput{Channels: []domain.InboxBoundary{list[0].InboxBoundary}}
+	if _, err := f.s.MarkInboxRead(f.ctx, in, key("read task question")); err != nil {
 		t.Fatal(err)
 	}
-	pending, err := f.s.PendingDecisions(f.ctx, f.scope, domain.PageQuery{})
-	if err != nil || len(pending.Items) != 1 || pending.Items[0].Question.SubmissionID != sub.ID {
-		t.Fatalf("验收待决变化 %+v %v", pending, err)
-	}
 	if remaining, err := f.s.Inbox(f.ctx); err != nil || len(remaining) != 0 {
-		t.Fatalf("验收提醒未变为已读 %+v %v", remaining, err)
+		t.Fatalf("待答消息未标记已读 %v", err)
 	}
-	reviews, err := f.s.Reviews(f.ctx, f.scope, task.ID, domain.PageQuery{})
-	if err != nil || len(reviews.Items) != 0 {
-		t.Fatalf("标已读产生验收 %+v %v", reviews, err)
+	pending, err := f.s.PendingDecisions(f.ctx, f.scope, domain.PageQuery{})
+	if err != nil || len(pending.Items) != 1 || pending.Items[0].ID != q.ID || pending.Items[0].AnswerID != "" ||
+		pending.Items[0].TaskID != f.task.ID || pending.Items[0].AuthorTurnID != owner.identity.TurnID {
+		t.Fatalf("已读改变了原轮待答问题 %v", err)
+	}
+	task, err := f.s.Task(f.ctx, f.scope, f.task.ID)
+	if err != nil || task.Status == domain.TaskCompleted || task.CompletedAttemptID != "" {
+		t.Fatalf("标记已读让任务提前完成 %v", err)
 	}
 }
 

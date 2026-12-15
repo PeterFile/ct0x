@@ -435,6 +435,10 @@ func TestRejectReportPinsRevisionWithoutChangingWAL(t *testing.T) {
 	checkRejectedRevisionWAL(t, "r19")
 }
 
+func TestRejectPreCompletionSchemaWithoutChangingWAL(t *testing.T) {
+	checkRejectedRevisionWAL(t, "r20")
+}
+
 func checkRejectedRevisionWAL(t *testing.T, revision string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "workspace.db")

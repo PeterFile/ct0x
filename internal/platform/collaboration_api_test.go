@@ -211,10 +211,10 @@ func TestTaskCollaborationRESTAndChildMCP(t *testing.T) {
 		t.Errorf("delegation provider session = %q, single-use = %t, want single-use session %q", child.request.SessionID, child.request.SingleUse, child.identity.TurnID)
 	}
 	args := fmt.Sprintf(`{"idempotency_key":"report","task_id":%q,"delegation_id":%q,"report":"样本无缺失"}`, f.task.ID, created.ID)
-	toolError := response[libraryRPCResult](t, f.tool(child, domain.MemberMCPPath, "submit_result",
-		`{"idempotency_key":"submit","summary":"越权提交"}`), http.StatusOK)
+	toolError := response[libraryRPCResult](t, f.tool(child, domain.MemberMCPPath, "confirm_work_input",
+		`{"idempotency_key":"confirm","work_input_id":"other"}`), http.StatusOK)
 	if problem := libraryToolPayload[domain.Problem](t, toolError, true); problem.Code != domain.Forbidden {
-		t.Fatalf("child submit returned %s, want forbidden", problem.Code)
+		t.Fatalf("受托成员代替负责人确认补充要求，期望拒绝，实际 %s", problem.Code)
 	}
 	report := toolResponse[domain.WorkReport](t, f.tool(child, domain.MemberMCPPath, "handback_work", args))
 	if report.ID == "" || report.DelegationID != created.ID || report.MemberID != f.child.ID || report.AuthorTurnID != child.identity.TurnID {
@@ -305,7 +305,7 @@ func TestDelegationRequiresHandbackPermission(t *testing.T) {
 	owner := f.next(t)
 	defer close(owner.release)
 	child := f.child.MemberInput
-	child.Tools = []domain.ToolName{domain.ToolReadArtifact}
+	child.Tools = []domain.ToolName{domain.ToolReadTaskProgress}
 	if _, err := f.s.SaveMember(f.ctx, f.scope, f.child.ID, child, key("omit handback tool")); err != nil {
 		t.Fatal(err)
 	}
@@ -493,16 +493,6 @@ func (f collaborationFixture) requestDelegation(t *testing.T) {
 	response[domain.WorkDelegation](t, f.request("POST", f.path()+"/delegations", body, "delegate", ""), 201)
 }
 
-func (f collaborationFixture) submitOwnerReport(t *testing.T, owner taskRun, refs []domain.ArtifactRef) domain.Submission {
-	t.Helper()
-	artifacts, err := json.Marshal(refs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	args := fmt.Sprintf(`{"idempotency_key":"submit","summary":"已交付","artifacts":%s}`, artifacts)
-	return toolResponse[domain.Submission](t, f.tool(owner, domain.MemberMCPPath, "submit_result", args))
-}
-
 func (f collaborationFixture) waitForSettled(t *testing.T, turn domain.ID) {
 	t.Helper()
 	waitFor(t, func() bool {
@@ -536,6 +526,10 @@ func TestTasksRejectManualVerification(t *testing.T) {
 		{"POST", f.path() + "/verification-requests"},
 		{"GET", f.path() + "/verifications"},
 		{"POST", f.path() + "/verifications"},
+		{"GET", f.path() + "/submissions"},
+		{"POST", f.path() + "/submissions"},
+		{"GET", f.path() + "/reviews"},
+		{"POST", f.path() + "/reviews"},
 		{"POST", "/api/v1/verifier-tools/mcp"},
 	} {
 		res := f.request(item.method, item.path, "", "retired-route", owner.request.MCPToken)
@@ -543,9 +537,14 @@ func TestTasksRejectManualVerification(t *testing.T) {
 			t.Fatalf("%s %s returned HTTP %d", item.method, item.path, res.Code)
 		}
 	}
-	result := response[struct{ Error struct{ Code int } }](t, f.tool(owner, domain.MemberMCPPath, "record_verification", `{}`), http.StatusOK)
-	if result.Error.Code != -32602 {
-		t.Fatal("member tools accepted a verifier verdict")
+	for _, retired := range []struct{ tool, input string }{
+		{"record_verification", `{}`},
+		{"submit_result", `{"idempotency_key":"submit","summary":"旧提交"}`},
+	} {
+		result := response[struct{ Error struct{ Code int } }](t, f.tool(owner, domain.MemberMCPPath, retired.tool, retired.input), http.StatusOK)
+		if result.Error.Code != -32602 {
+			t.Fatalf("已停用的成员工具仍可调用 %s", retired.tool)
+		}
 	}
 	f.requestDelegation(t)
 	child := f.next(t)

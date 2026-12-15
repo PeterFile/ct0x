@@ -28,13 +28,6 @@ type DarwinVerificationAuthor struct {
 	Snapshot     string `json:"snapshot"`
 }
 
-type NativeVerificationTarget struct {
-	SubmissionID ID                  `json:"submission_id"`
-	Revision     string              `json:"revision"`
-	Pack         VerificationTreeRef `json:"pack"`
-}
-
 const (
-	NativeVerificationTreeEvent       = "native_verification_tree"
-	NativeVerificationSubmissionEvent = "native_verification_submission"
+	NativeVerificationTreeEvent = "native_verification_tree"
 )

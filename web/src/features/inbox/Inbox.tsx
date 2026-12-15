@@ -1,9 +1,9 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
-import { ApiError, api, channelPath, errorText, getAnswerPath, pendingWrites, projectPath, readLocal, request, writeLocal, type ApiRequest, type Write } from "../../api/client";
+import { ApiError, api, channelPath, errorText, getAnswerPath, pendingWrites, readLocal, request, writeLocal, type ApiRequest, type Write } from "../../api/client";
 import { useCatalog } from "../../api/queries";
-import type { AnswerInput, Decision, InboxChannel, Member, Project, ReviewInput, Scope } from "../../api/types";
+import type { AnswerInput, Decision, InboxChannel, Member, Project, Scope } from "../../api/types";
 import { answerDraftKey, clearSentAnswer } from "../chat/answers";
 import { Data, query, TechnicalFacts, usePage, useWrite } from "../operations/shared";
 import { projectMarks, type ProjectMark } from "../workspace/ProjectTree";
@@ -16,9 +16,8 @@ import "./inbox.css";
 const labels: Record<Decision["kind"], string> = { decision: "业务决定", authorization: "授权", unblock: "解除阻塞", clarification: "澄清", handover: "任务交接" };
 const effects: Record<string, string> = {
   authorize: "授权本次", authorize_permanent: "持续授权", dismiss: "继续讨论", cancel: "取消任务", handover: "任务交接",
-  continue_work: "继续工作", review_submission: "验收提交",
+  continue_work: "继续工作",
 };
-const reviewLabels = { accepted: "接纳提交", rejected: "拒收" };
 const initial = { text: "", option: "", member: "", permanent: false, question: undefined as QuestionDraft | undefined };
 function readDraft(key: string, decision: Decision) {
   const draft = readLocal(key, initial);
@@ -35,7 +34,6 @@ export function useDecisionExpiry(deadline: number) {
   return !(deadline > now);
 }
 
-const WorktreeReviewDialog = lazy(() => import("../operations/WorktreeReviewDialog"));
 const receiptTime = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "medium" });
 
 export function pendingDecisionAnswer(decision: Decision, writes: Write[]) {
@@ -45,10 +43,9 @@ export function pendingDecisionAnswer(decision: Decision, writes: Write[]) {
 }
 
 function receiptSummary(decision: Decision) {
-  const review = decision.answer_review;
   const option = decision.question.options?.[decision.answer_option_index ?? -1];
-  const outcome = review ? reviewLabels[review.outcome] : option?.label;
-  const note = decision.answers?.length ? decision.question.text : review?.reason || decision.answer_text;
+  const outcome = option?.label;
+  const note = decision.answers?.length ? decision.question.text : decision.answer_text;
   const stages = { saved: "答复已保存", received: "答复已接收", resumed: "工作已恢复" };
   return [stages[decision.answer_progress ?? "saved"], outcome, note === outcome ? undefined : note].filter(Boolean).join(" · ");
 }
@@ -80,7 +77,6 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
   const [choosing, setChoosing] = useState(false);
   const [saved, setSaved] = useState<Decision>();
   const [invalid, setInvalid] = useState(false);
-  const [reviewingWorktree, setReviewingWorktree] = useState(false);
   useEffect(() => {
     if (focused) card.current?.focus();
   }, [focused]);
@@ -96,7 +92,6 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
   const receipt = decision.status === "open" && saved?.id === decision.id && saved.version === decision.version ? saved : decision;
   const question = decision.question;
   const handover = decision.kind === "handover";
-  const review = question.action === "review_submission";
   const experienceConfirmation = question.action === "confirm_experience";
   const experience = experienceConfirmation ? question.experience?.candidate : undefined;
   const unavailable = new Set(decision.unavailable_option_indices);
@@ -118,7 +113,7 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
     card.current?.dispatchEvent(new Event(localKey, { bubbles: true }));
   }
 
-  async function answer(outcome?: ReviewInput["outcome"], permissionIndex?: number) {
+  async function answer(permissionIndex?: number) {
     if (busy || receipt.status !== "open" || !(deadline > Date.now())) return;
     const body: AnswerInput = pendingAnswer ?? { version: decision.version };
     if (!pending) {
@@ -126,9 +121,6 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
         if (!authorization || unavailable.has(permissionIndex) || !question.options?.[permissionIndex]) return;
         body.option_index = permissionIndex;
         if (text) body.text = text;
-      } else if (review) {
-        if (!outcome || !question.submission_id) return;
-        body.review = { submission_id: question.submission_id, outcome, reason: text || undefined };
       } else {
         if (!canAnswer) return;
         if (text && !experienceConfirmation) body.text = text;
@@ -210,7 +202,7 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
         <div className="button-row">
           {question.options?.map((option, index) => unavailable.has(index) ? null :
             <button key={index} type="button" className={option.effect === "dismiss" ? undefined : "primary"}
-              onClick={() => void answer(undefined, index)}>
+              onClick={() => void answer(index)}>
               {permissionLabel(option, members, { single: approvalCount === 1, write: taskWrite })}
             </button>)}
         </div>)}
@@ -234,7 +226,6 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
         {experience.applicable_version && <><dt>适用版本</dt><dd>{experience.applicable_version}</dd></>}
         {experience.conditions && <><dt>适用条件</dt><dd>{experience.conditions}</dd></>}
       </dl>}
-      {review && !answered && <p className="decision-facts">接纳后将结束此任务。拒收后可在原任务继续。</p>}
       {details}
       {question.facts && <p className="decision-facts">{question.facts}</p>}
       {!authorization && question.requested_task && <dl>
@@ -250,19 +241,11 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
         <TechnicalFacts rows={[
           ["事项 ID", decision.id], ["项目 ID", decision.project_id], ["频道 ID", decision.channel_id],
           ["任务 ID", decision.task_id],
-          ["提交版本", question.submission_id],
         ]} />
       </div>}
-      {review && decision.worktree && <>
-        <button type="button" onClick={() => setReviewingWorktree(true)}>查看工作树变更</button>
-        {reviewingWorktree && <Suspense fallback={<p role="status">正在打开差异…</p>}>
-          <InboxWorktreeReview decision={decision} worktree={decision.worktree} request={send}
-            onWrite={onAnswer} onClose={() => setReviewingWorktree(false)} />
-        </Suspense>}
-      </>}
       {expiration}
       {receipt.status === "open" && !expired && <form className="ws-form decision-form" onSubmit={event => { event.preventDefault(); void answer(); }}>
-        {!review && !!question.options?.length && <fieldset><legend>选项</legend>
+        {!!question.options?.length && <fieldset><legend>选项</legend>
           {question.options.map((option, index) => unavailable.has(index) ? null : <label key={index} className="decision-option">
             <input type="radio" disabled={busy || !!pending} name="option" checked={optionIndex === index} onChange={() => update({ ...draft, option: String(index), member: "" })} />
             <span>{authorization ? permissionLabel(option, members) : option.label}{question.recommended === index && <strong>（建议）</strong>}
@@ -278,18 +261,14 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
           {available && <label>改派给<select disabled={busy || !!pending} value={draft.member} onChange={event => update({ ...draft, member: event.target.value, option: "" })}><option value="">选择成员</option>{available.map(member => <option key={member.id} value={member.id}>{member.name || "未命名成员"}</option>)}</select></label>}
           {chosenMember && <label><input type="checkbox" disabled={busy || !!pending} checked={draft.permanent} onChange={event => update({ ...draft, permanent: event.target.checked })} /> 转为固定成员</label>}
         </div>}
-        {!experienceConfirmation && <label>{review ? "验收意见" : "答复"}
-          <textarea readOnly={busy || !!pending} value={pendingAnswer?.review?.reason ?? pendingAnswer?.text ?? draft.text}
+        {!experienceConfirmation && <label>答复
+          <textarea readOnly={busy || !!pending} value={pendingAnswer?.text ?? draft.text}
             onChange={event => update({ ...draft, text: event.target.value })} rows={2} />
         </label>}
         {busy ? <p role="status">正在提交答复…</p> : pending ? <div className="decision-retry">
-          <p>上次答复{pendingAnswer?.review && `「${reviewLabels[pendingAnswer.review.outcome]}」`}尚未确认，重试会原样发送。</p>
+          <p>上次答复尚未确认，重试会原样发送。</p>
           <button className="primary">重试原答复</button>
-        </div> : review ?
-          <div className="button-row">
-            <button className="decision-accept" type="button" disabled={!question.submission_id} onClick={() => void answer("accepted")}>{reviewLabels.accepted}</button>
-            <button className="decision-reject" type="button" disabled={!question.submission_id} onClick={() => void answer("rejected")}>{reviewLabels.rejected}</button>
-          </div> : <button disabled={!canAnswer}>提交答复</button>}
+        </div> : <button disabled={!canAnswer}>提交答复</button>}
       </form>}
       {receipt.status === "withdrawn" && <p className="muted">事项已撤回</p>}
       {failure && <p role="alert">{failure}</p>}
@@ -325,15 +304,6 @@ export function ChannelReceipts({ scope, revision, members, onOrigin, onAnswer }
       {receipts.controls}
     </Data>}
   </details>;
-}
-
-function InboxWorktreeReview({ decision, worktree, request, onWrite, onClose }: {
-  decision: Decision; worktree: NonNullable<Decision["worktree"]>; request: ApiRequest; onWrite: () => void; onClose: () => void;
-}) {
-  const write = useWrite(request, onWrite);
-  const endpoint = projectPath(decision.project_id) + "/attempts/" + encodeURIComponent(worktree.attempt_id);
-  return <WorktreeReviewDialog endpoint={endpoint} running={false} expectedRevision={worktree.revision}
-    context={{ request, revision: decision.version, members: [] }} write={write} onClose={onClose} />;
 }
 
 const tabs = { unread: "未读消息", mentions: "提及", pending: "待我处理", answered: "已答回执" };

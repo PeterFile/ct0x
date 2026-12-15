@@ -379,13 +379,12 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 			if !reflect.DeepEqual(got, identity) || len(call.PayloadSHA256) != 64 {
 				t.Fatalf("call identity = %+v, call = %+v", got, call)
 			}
-			if call.Name == domain.ToolSubmitResult {
-				in, ok := call.Input.(domain.ToolSubmitInput)
-				if !ok || in.Summary != "已修复" || in.IdempotencyKey != "submit-1" || len(in.Artifacts) != 0 ||
-					(in.TaskAssertion != nil && *in.TaskAssertion != "bound-task") {
-					t.Fatalf("typed submission = %#v", call.Input)
+			if call.Name == domain.ToolSendMessage {
+				in, ok := call.Input.(domain.ToolSendMessageInput)
+				if !ok || in.Content != "已修复" || in.IdempotencyKey != "message-1" {
+					t.Fatalf("typed message = %#v", call.Input)
 				}
-				return domain.Submission{ID: "submission"}, nil
+				return domain.Message{ID: "message"}, nil
 			}
 			in, ok := call.Input.(domain.ToolCreateTaskInput)
 			if call.Name != domain.ToolCreateTask || !ok || in.Title != "题目" || in.IdempotencyKey != "write-1" {
@@ -428,15 +427,9 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 			t.Fatalf("open or duplicate schema: %+v", tool)
 		}
 		names[tool.Name] = true
-		if tool.Name == string(domain.ToolSubmitResult) {
-			properties := tool.InputSchema.Properties
-			if len(properties) != 3 || properties["summary"] == nil || properties["idempotency_key"] == nil || properties["artifacts"] == nil {
-				t.Fatalf("submission schema exposes unexpected arguments: %v", properties)
-			}
+		if tool.Name == "submit_result" {
+			t.Fatal("removed tool still advertised")
 		}
-	}
-	if names[""] || names["record_verification"] {
-		t.Fatal("成员工具目录包含空名称或已停用的工具")
 	}
 	if !names[string(domain.ToolReadAttachment)] || !names[string(domain.ToolReadWorkspaceFile)] || !names[string(domain.ToolWriteWorkspaceFile)] || !names[string(domain.ToolListWorkspaceDirectory)] {
 		t.Fatalf("attachment and workspace read, write and list tools must all be advertised: %v", names)
@@ -478,6 +471,7 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 		{"write_workspace_file", `"idempotency_key":"write-1","write_grant_id":"grant","path":"data"`},
 		{"write_workspace_file", `"idempotency_key":"write-1","write_grant_id":"grant","path":"data","content":"x","artifact_id":"a"`},
 		{"create_task", `"title":"题目","acceptance":"标准"`},
+		{"submit_result", `"idempotency_key":"submit-1","summary":"已修复"`},
 		{"unknown", ``},
 	} {
 		w := call(bad.tool, bad.args)
@@ -489,18 +483,15 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 	if calls != 1 || ok.Code != 200 || !strings.Contains(ok.Body.String(), `"isError":false`) {
 		t.Fatalf("tool calls=%d: %d %s", calls, ok.Code, ok.Body.String())
 	}
-	submission := `"idempotency_key":"submit-1","summary":"已修复"`
-	for _, field := range []string{"attempt_id", "member_id", "owner_id", "project_id", "channel_id", "write_grant_id"} {
-		w := call("submit_result", submission+fmt.Sprintf(",%q:\"forged\"", field))
-		if w.Code != 200 || !strings.Contains(w.Body.String(), `"code":-32602`) {
-			t.Fatalf("submission with %s: %d %s", field, w.Code, w.Body.String())
+	message := `"idempotency_key":"message-1","content":"已修复"`
+	for _, field := range []string{"attempt_id", "member_id", "owner_id", "project_id", "channel_id", "write_grant_id", "turn_id", "task_id"} {
+		w := call("send_message", message+fmt.Sprintf(",%q:\"forged\"", field))
+		if calls != 1 || w.Code != 200 || !strings.Contains(w.Body.String(), `"code":-32602`) {
+			t.Fatalf("send_message with %s: %d %s", field, w.Code, w.Body.String())
 		}
 	}
-	if w := call("submit_result", submission); calls != 2 || w.Code != 200 || !strings.Contains(w.Body.String(), `"isError":false`) {
-		t.Fatalf("bound submission calls=%d: %d %s", calls, w.Code, w.Body.String())
-	}
-	if w := call("submit_result", submission+`,"task_id":"bound-task"`); calls != 3 || w.Code != 200 || !strings.Contains(w.Body.String(), `"isError":false`) {
-		t.Fatalf("cached submission schema calls=%d: %d %s", calls, w.Code, w.Body.String())
+	if w := call("send_message", message); calls != 2 || w.Code != 200 || !strings.Contains(w.Body.String(), `"isError":false`) {
+		t.Fatalf("bound message calls=%d: %d %s", calls, w.Code, w.Body.String())
 	}
 	headers.Set("Authorization", "Bearer forged")
 	if w := post(`{"jsonrpc":"2.0","id":3,"method":"ping"}`); w.Code != 401 || w.Header().Get("WWW-Authenticate") == "" {

@@ -33,7 +33,7 @@ func requeueUnstartedTurn(tx domain.Transaction, events *[]domain.Event, t domai
 	if err := tx.UpdateTurn(t, t.ClaimToken); err != nil {
 		return err
 	}
-	if err := requeueRunBatch(tx, t, state, nil); err != nil {
+	if err := requeueRunBatch(tx, events, t, state, nil); err != nil {
 		return err
 	}
 	if err := tx.ReleaseClaims(t.ID); err != nil {
@@ -46,7 +46,7 @@ func requeueUnstartedTurn(tx domain.Transaction, events *[]domain.Event, t domai
 	return nil
 }
 
-func requeueRunBatch(tx domain.Transaction, t domain.Turn, state domain.WakeupState, retryAt *time.Time) error {
+func requeueRunBatch(tx domain.Transaction, events *[]domain.Event, t domain.Turn, state domain.WakeupState, retryAt *time.Time) error {
 	a, err := tx.TurnAttempt(t.ID)
 	if err != nil && !errors.Is(err, domain.NotFound) {
 		return err
@@ -62,6 +62,9 @@ func requeueRunBatch(tx domain.Transaction, t domain.Turn, state domain.WakeupSt
 		if err != nil {
 			return err
 		}
+	}
+	if state == domain.WakeupSuppressed {
+		return settleRunBatch(tx, events, t, state)
 	}
 	wakeups, err := tx.TurnWakeups(t.ID)
 	if err != nil {
@@ -165,7 +168,7 @@ func unclaimedAttempt(a domain.Attempt) bool {
 	return a.TurnID == "" && (a.State == domain.RunStarting || a.State == domain.RunCancelRequested)
 }
 
-func cancelUnclaimedAttempt(tx domain.Transaction, a *domain.Attempt, at time.Time) (domain.Scope, error) {
+func cancelUnclaimedAttempt(tx domain.Transaction, events *[]domain.Event, a *domain.Attempt, at time.Time) (domain.Scope, error) {
 	w, err := tx.PendingAttemptWakeup(*a)
 	if err != nil {
 		return w.Scope, err
@@ -182,7 +185,7 @@ func cancelUnclaimedAttempt(tx domain.Transaction, a *domain.Attempt, at time.Ti
 		return w.Scope, err
 	}
 	for _, pending := range append(duplicates, w) {
-		if err := suppressWake(tx, pending); err != nil {
+		if err := suppressWake(tx, events, pending); err != nil {
 			return w.Scope, err
 		}
 	}
@@ -210,7 +213,7 @@ func (s *Service) CancelAttempt(ctx context.Context, project, id domain.ID, m do
 			if !unclaimedAttempt(a) {
 				return a, domain.PreconditionFailed
 			}
-			scope, err := cancelUnclaimedAttempt(tx, &a, at)
+			scope, err := cancelUnclaimedAttempt(tx, events, &a, at)
 			if err != nil {
 				return a, err
 			}
@@ -542,7 +545,7 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 		if err := updateAttempt(tx, t); err != nil {
 			return out, err
 		}
-		if err := settleRunBatch(tx, t, domain.WakeupSettled); err != nil {
+		if err := settleRunBatch(tx, events, t, domain.WakeupSettled); err != nil {
 			return out, err
 		}
 		wake, err := tx.Wakeup(t.WakeupID)
@@ -553,6 +556,9 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 			return out, err
 		}
 		if err := tx.ReleaseClaims(t.ID); err != nil {
+			return out, err
+		}
+		if err := completeTaskIfReady(tx, events, t.Scope, t.TaskID); err != nil {
 			return out, err
 		}
 		a.State, a.UpdatedAt = t.State, at

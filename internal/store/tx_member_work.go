@@ -14,7 +14,7 @@ const memberWorkSelect = `WITH delegated AS (
 	LEFT JOIN tasks t ON t.id=r.task_id
 	WHERE r.project_id=? AND r.channel_id=? AND r.member_id=?
 	UNION ALL
-	SELECT id,'task',CASE WHEN status IN ('open','submitted','handover_pending') THEN 'tasks' ELSE 'history' END,
+	SELECT id,'task',CASE WHEN status IN ('open','handover_pending') THEN 'tasks' ELSE 'history' END,
 		id,substr(title,1,140),status,created_at
 	FROM tasks WHERE project_id=? AND channel_id=? AND assignee_member_id=?
 	UNION ALL

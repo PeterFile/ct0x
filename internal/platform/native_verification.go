@@ -13,7 +13,7 @@ import (
 	"agentworkspace/internal/workspacefs"
 )
 
-var nativeVerificationUnavailable = domain.Problem{Code: domain.PreconditionFailed, Message: "当前提交尚无同一版本的内核执行终态与固定代码快照"}
+var nativeVerificationUnavailable = domain.Problem{Code: domain.PreconditionFailed, Message: "当前轮次的内核终态与代码快照尚未核对一致"}
 
 func snapshotBinding(scope domain.Scope, taskID, attemptID domain.ID) workspacefs.PinnedVerificationBinding {
 	return workspacefs.PinnedVerificationBinding{Scope: scope, TaskID: taskID, AttemptID: attemptID}
@@ -197,7 +197,7 @@ func (s *Service) captureNonWorktreeVerificationTree(ctx context.Context, job ru
 			return err
 		}
 		if task.Mandate == nil || len(task.Mandate.GrantIDs) == 0 ||
-			(task.Status != domain.TaskOpen && task.Status != domain.TaskSubmitted) ||
+			task.Status != domain.TaskOpen ||
 			task.Assignment == nil || task.Assignment.MemberID != turn.MemberID ||
 			task.ActiveAttemptID != job.attempt.ID || task.Revision != job.attempt.TaskRevision {
 			return nil
@@ -251,55 +251,8 @@ func (s *Service) captureNonWorktreeVerificationTree(ctx context.Context, job ru
 	}, nil
 }
 
-func writeNativeVerificationSubmission(tx domain.Transaction, scope domain.Scope, sub domain.Submission, tree domain.NativeVerificationTree) error {
-	if tree.Scope != scope || tree.AttemptID != sub.AttemptID || tree.TaskID != sub.TaskID || tree.TaskRevision != sub.TaskRevision {
-		return nativeVerificationUnavailable
-	}
-	if tree.SnapshotKind == "" {
-		revision, err := tx.SubmissionWorktreeRevision(scope.ProjectID, sub.ID)
-		if err != nil || revision != tree.Seal.Revision {
-			return err
-		}
-	}
-	pin := domain.NativeVerificationTarget{SubmissionID: sub.ID, Revision: tree.Seal.Revision, Pack: tree.Pack}
-	return insertNativeVerificationAudit(tx, scope, "submission", sub.ID, domain.NativeVerificationSubmissionEvent, pin)
-}
-
 func writeTerminalNativeVerificationTree(tx domain.Transaction, scope domain.Scope, tree domain.NativeVerificationTree) error {
-	if err := insertNativeVerificationAudit(tx, scope, "worktree", tree.AttemptID, domain.NativeVerificationTreeEvent, tree); err != nil {
-		return err
-	}
-	task, err := tx.Task(scope, tree.TaskID)
-	if err != nil {
-		return err
-	}
-	if task.Revision != tree.TaskRevision || task.ActiveAttemptID != tree.AttemptID ||
-		task.Status != domain.TaskSubmitted || task.CurrentSubmissionID == "" {
-		return nil
-	}
-	sub, err := tx.Submission(scope, task.CurrentSubmissionID)
-	if err != nil {
-		return err
-	}
-	return writeNativeVerificationSubmission(tx, scope, sub, tree)
-}
-
-func attachNativeVerificationSubmission(tx domain.Transaction, attempt domain.Attempt, sub domain.Submission) error {
-	if attempt.State != domain.RunSucceeded || attempt.TurnID == "" {
-		return nil
-	}
-	turn, err := tx.Turn(attempt.TurnID)
-	if err != nil {
-		return err
-	}
-	tree, err := tx.NativeVerificationTree(turn.Scope, attempt.ID)
-	if errors.Is(err, domain.NotFound) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	return writeNativeVerificationSubmission(tx, turn.Scope, sub, tree)
+	return insertNativeVerificationAudit(tx, scope, "worktree", tree.AttemptID, domain.NativeVerificationTreeEvent, tree)
 }
 
 func insertNativeVerificationAudit(tx domain.Transaction, scope domain.Scope, entity string, id domain.ID, kind string, data any) error {

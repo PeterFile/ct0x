@@ -109,7 +109,7 @@ func (s *Service) reconcileInterruptedChat(ctx context.Context, expected domain.
 		if err := tx.UpdateTurn(turn, turn.ClaimToken); err != nil {
 			return err
 		}
-		if err := settleRunBatch(tx, turn, domain.WakeupSettled); err != nil {
+		if err := settleRunBatch(tx, events, turn, domain.WakeupSettled); err != nil {
 			return err
 		}
 		emit(events, domain.EventTurn, turn.Scope, turn.ID)

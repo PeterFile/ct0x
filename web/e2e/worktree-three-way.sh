@@ -74,7 +74,7 @@ browser run-code "async page => { const [project, channel, task, evidence, state
     await review.getByLabel("新分支名称").waitFor();
     return "three-way preview passed";
   }
-  const message = "三方合并验收提交";
+  const message = "三方合并确认提交";
   await review.getByLabel("提交说明").fill(message);
   const apply = page.waitForResponse(response =>
     new URL(response.url()).pathname.endsWith("/apply-worktree") && response.request().method() === "POST");

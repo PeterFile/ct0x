@@ -269,44 +269,9 @@ func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
 			}
 			t.Log("live worktree reported two hunks before the execution fence")
 		}
-		input := domain.ToolSubmitInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "submit"}, Summary: "合成修复"}
-		call := domain.MemberCall{Name: domain.ToolSubmitResult, PayloadSHA256: key("submit volume worktree").PayloadSHA256}
-		for _, assertion := range []*domain.ID{&task.ID, nil} {
-			input.TaskAssertion = assertion
-			call.Input = input
-			staged, err := service.CallMemberTool(ctx, identity, call)
-			entry, ok := staged.(domain.Submission)
-			if err != nil || !ok || !entry.Pending || entry.ID != "" || entry.TaskID != task.ID || entry.AttemptID != attempt.ID || entry.SubmittedBy != member.ID {
-				return receipt, fmt.Errorf("defer and replay submission until the worktree is sealed: %+v, %w", staged, err)
-			}
-		}
-		if scenario == "native-edit" {
-			for _, wrong := range []domain.ID{"other-task", ""} {
-				input.TaskAssertion = &wrong
-				call.Input = input
-				if _, err := service.CallMemberTool(ctx, identity, call); !errors.Is(err, domain.Forbidden) {
-					return receipt, fmt.Errorf("conflicting task assertion must be rejected before replay: %w", err)
-				}
-			}
-			input.TaskAssertion, input.Summary = nil, "改变原摘要"
-			call.Input = input
-			if _, err := service.CallMemberTool(ctx, identity, call); !errors.Is(err, domain.Conflict) {
-				return receipt, fmt.Errorf("changed request reused a submission idempotency key: %w", err)
-			}
-			legacyHash := key(fmt.Sprintf(`{"idempotency_key":"submit","task_id":%q,"summary":"合成修复"}`, task.ID)).PayloadSHA256
-			if err := f.db.View(ctx, func(r domain.Reader) error {
-				prior, err := r.Idempotency(domain.IdempotencyRecord{Operation: "mcp:submit_result", ScopeID: identity.TurnID,
-					ActorID: member.ID, Key: "submit", PayloadSHA256: legacyHash})
-				if err != nil || prior == nil || len(prior.Result) == 0 {
-					return fmt.Errorf("stored submission cannot replay the legacy digest: %+v, %w", prior, err)
-				}
-				return nil
-			}); err != nil {
-				return receipt, err
-			}
-		}
-		if rows, err := service.Submissions(ctx, f.scope, task.ID, domain.PageQuery{}); err != nil || len(rows.Items) != 0 {
-			return receipt, fmt.Errorf("unsealed worktree must not create a submission: %+v, %w", rows, err)
+		current, err := service.Task(ctx, f.scope, task.ID)
+		if err != nil || current.ActiveAttemptID != attempt.ID || current.CompletedAttemptID != "" || current.CompletedAt != nil {
+			return receipt, fmt.Errorf("unsealed author work cannot complete: %+v %v", current, err)
 		}
 		if busy {
 			result.stopWorker = stopWorker
@@ -459,8 +424,9 @@ func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
 		if err != nil || settled.Attempt.State != domain.RunFailedReconciled || claimCount() != 0 {
 			t.Fatalf("reconcile sealed volume: %+v %v", settled, err)
 		}
-		if rows, err := service.Submissions(f.ctx, f.scope, task.ID, domain.PageQuery{}); err != nil || len(rows.Items) != 0 {
-			t.Fatalf("unconfirmed run must not publish the pending submission: %+v, %v", rows, err)
+		current, err := service.Task(f.ctx, f.scope, task.ID)
+		if err != nil || current.Status == domain.TaskCompleted || current.CompletedAttemptID != "" || current.CompletedAt != nil {
+			t.Fatalf("reconciled failure cannot complete the task: %+v %v", current, err)
 		}
 		t.Logf("busy write lease retained, then recovered snapshot %s", in.NativeRevision)
 		return
@@ -477,13 +443,10 @@ func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
 		}
 		t.Fatalf("file on review volume is writable: %v", err)
 	}
-	rows, err := service.Submissions(f.ctx, f.scope, task.ID, domain.PageQuery{})
-	if err != nil || len(rows.Items) != 1 || rows.Items[0].Pending || rows.Items[0].SubmittedBy != member.ID || rows.Items[0].AttemptID != attempt.ID {
-		t.Fatalf("expected sealed author submission: %+v, %v", rows, err)
-	}
-	submission := rows.Items[0]
-	if scenario == "native-edit" && len(submission.Artifacts) != 0 {
-		t.Fatalf("native-edit submission required a published artifact: %+v", submission.Artifacts)
+	completed, err := service.Task(f.ctx, f.scope, task.ID)
+	if err != nil || completed.Status != domain.TaskCompleted || completed.CompletedAttemptID != attempt.ID ||
+		completed.CompletedAt == nil || completed.Assignment != nil || completed.Revision != attempt.TaskRevision {
+		t.Fatalf("expected completed volume author attempt: %+v %v", completed, err)
 	}
 	if backfill {
 		err := f.db.View(f.ctx, func(r domain.Reader) error {
@@ -509,20 +472,20 @@ func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
 		if err != nil {
 			return err
 		}
-		pin, err := r.NativeVerificationSubmission(turn.Scope, submission.ID)
+		revision, err := r.WorktreeRevision(project.ID, attempt.ID)
 		if err != nil {
 			return err
 		}
-		if tree.AuthorVolume.Generation != record.Generation || tree.AuthorVolume.Snapshot != record.Snapshot || tree.Pack.Tree != record.Tree ||
-			pin.SubmissionID != submission.ID || pin.Revision != tree.Seal.Revision || pin.Pack != tree.Pack {
-			return errors.New("pending submission lost its sealed APFS verification pack")
+		if tree.Scope != f.scope || tree.AuthorTurnID != result.runID || tree.TaskID != task.ID ||
+			tree.TaskRevision != attempt.TaskRevision || tree.AttemptID != attempt.ID || tree.Seal.Revision == "" ||
+			tree.Seal.Revision != revision || tree.Seal.BaseCommit != base || tree.Seal.Tree != record.Tree ||
+			tree.AuthorVolume.Generation != record.Generation || tree.AuthorVolume.Snapshot != record.Snapshot ||
+			tree.AuthorVolume.VolumeUUID != record.VolumeUUID || tree.AuthorVolume.RootIdentity != record.RootIdentity ||
+			tree.AuthorVolume.Fence != record.Fence || tree.Pack.Tree != record.Tree || tree.Pack.SHA256 == "" {
+			return errors.New("sealed APFS snapshot does not match the author attempt")
 		}
 		return nil
 	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := service.Review(f.ctx, f.scope, task.ID, domain.ReviewInput{SubmissionID: submission.ID, Outcome: domain.ReviewAccepted},
-		key("accept volume worktree")); err != nil {
 		t.Fatal(err)
 	}
 	review, err := service.WorktreeReview(f.ctx, project.ID, attempt.ID, domain.WorktreeReviewQuery{})

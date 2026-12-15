@@ -160,7 +160,7 @@ func (q *nativeQuestion) wait(events <-chan domain.Event, ready chan<- struct{})
 }
 
 func (s *Service) checkNativeReply(tx domain.Transaction, d domain.Decision, in domain.AnswerInput) error {
-	if d.Kind != domain.GeneralDecision || len(in.Text) > maxChatMessageBytes || in.MemberID != "" || in.Permanent || in.Review != nil || in.OptionIndex != nil {
+	if d.Kind != domain.GeneralDecision || len(in.Text) > maxChatMessageBytes || in.MemberID != "" || in.Permanent || in.OptionIndex != nil {
 		return domain.Invalid
 	}
 	active, ok := s.nativeQuestions.Load(d.ID)

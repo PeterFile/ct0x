@@ -230,7 +230,7 @@ it.each([
 });
 
 it("按负责人当前任务执行提供委派和回交", async () => {
-  const linkedTask = { ...task, revision: 2, current_submission_id: "earlier-submission" };
+  const linkedTask = { ...task, revision: 2 };
   const originMember = { ...member("other-task", "另一任务专属成员"), task_id: "other-task" };
   const executionMember = { ...member("execution-only", "本任务的 ACP 成员"), task_id: task.id, provider_id: "acp" };
   const unavailable: Member[] = [
@@ -243,9 +243,6 @@ it("按负责人当前任务执行提供委派和回交", async () => {
     if (endpoint === tasks) return { items: [linkedTask] };
     if (endpoint === path) return linkedTask;
     if (endpoint === "/api/v1/providers") return providers;
-    if (endpoint === path + "/submissions") return { items: [{
-      ...provenance, id: "earlier-submission", attempt_id: "earlier-attempt", submitted_by: "owner", summary: "旧轮次提交",
-    }] };
     if (endpoint === path + "/attempts?limit=100") return { items: [
       { ...ownerAttempt, id: "earlier-attempt", turn_id: "earlier-turn" },
       { ...ownerAttempt, task_revision: linkedTask.revision, turn_id: ownerTurn.id },

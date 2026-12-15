@@ -675,11 +675,11 @@ func TestProjectWorkspaceConcurrentApprovalsSerializeSameRoot(t *testing.T) {
 }
 
 func TestProjectWorkspaceApprovalDoesNotTransferToOtherWork(t *testing.T) {
-	for _, mode := range []string{"delegate", "split", "reject"} {
+	for _, mode := range []string{"delegate", "split", "completed"} {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()
 			f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
-			f.member(t, "负责人", domain.Permanent)
+			owner := f.member(t, "负责人", domain.Permanent)
 			_, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true, AllowPreparation: true, AllowWorkspaceChanges: true, DiscussionBudget: 4}, key("policy"))
 			if err != nil {
 				t.Fatal(err)
@@ -697,6 +697,27 @@ func TestProjectWorkspaceApprovalDoesNotTransferToOtherWork(t *testing.T) {
 			grants, err := f.s.Grants(f.ctx, f.scope, domain.PageQuery{})
 			if err != nil || len(grants.Items) != 1 || !grants.Items[0].TaskOnly {
 				t.Fatal("missing task-only project access")
+			}
+			if mode == "completed" {
+				if err := f.s.Start(f.ctx); err != nil {
+					t.Fatal(err)
+				}
+				run := waitProviderRun(t, f, owner.ID, domain.RunSucceeded)
+				done, err := f.s.Task(f.ctx, f.scope, task.ID)
+				if err != nil || run.TaskID != task.ID || run.Attempt == nil || done.Status != domain.TaskCompleted ||
+					done.CompletedAttemptID != run.Attempt.ID || done.Assignment != nil {
+					t.Fatalf("task-only work did not close: %+v %v", done.Task, err)
+				}
+				reopenFixture(t, &f)
+				next := requestProjectWork(t, f, "another request", true)
+				if next.ID == decision.ID || next.Question.Options[0].GrantID != grants.Items[0].ID {
+					t.Fatal("new work did not ask separately for the same project directory")
+				}
+				all, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
+				if err != nil || len(all.Items) != 1 || all.Items[0].ID != task.ID || all.Items[0].Status != domain.TaskCompleted {
+					t.Fatalf("unapproved work reused a task or its directory: %+v %v", all.Items, err)
+				}
+				return
 			}
 			target := f.member(t, "队友", domain.Permanent)
 			run := startOfflineTask(t, f, task.ID)
@@ -723,26 +744,13 @@ func TestProjectWorkspaceApprovalDoesNotTransferToOtherWork(t *testing.T) {
 					t.Fatalf("text delegation: %v", err)
 				}
 			case "split":
-				result, err := call(domain.ToolCreateTask, domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "split"}, Title: "准备调查提纲", Acceptance: "列出核对点"})
+				result, err := call(domain.ToolCreateTask, domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "split"}, Title: "准备调查提纲", Description: "列出核对点"})
 				if err != nil {
 					t.Fatal(err)
 				}
 				child, err := f.s.Task(f.ctx, f.scope, result.(domain.Task).ID)
 				if err != nil || child.Mandate == nil || len(child.Mandate.GrantIDs) != 0 || child.WorkspaceWrite {
 					t.Fatalf("child inherited access: %+v %v", child.Mandate, err)
-				}
-			case "reject":
-				result, err := call(domain.ToolSubmitResult, domain.ToolSubmitInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "submit"}, Summary: "修改结果"})
-				if err != nil {
-					t.Fatal(err)
-				}
-				review := domain.ReviewInput{Outcome: domain.ReviewRejected, SubmissionID: result.(domain.Submission).ID, Reason: "请补充校验"}
-				if _, err := f.s.Review(f.ctx, f.scope, task.ID, review, key("reject")); err != nil {
-					t.Fatalf("could not reject original submission: %v", err)
-				}
-				all, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
-				if err != nil || len(all.Items) != 1 || all.Items[0].ID != task.ID || all.Items[0].Status != domain.TaskOpen {
-					t.Fatalf("rejection changed the original task identity: %+v %v", all.Items, err)
 				}
 			}
 		})

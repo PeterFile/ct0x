@@ -148,12 +148,12 @@ func (r repository) deleteScopeRows(scope domain.Scope) error {
 	for _, table := range []string{
 		"message_steers", "turn_execution_roots",
 		"artifact_read_grants", "workspace_grants", "workspace_operations",
-		"reviews", "submission_artifacts", "project_experiences", "decisions",
+		"project_experiences", "decisions",
 		"task_message_links", "task_work_inputs", "task_constraint_impacts",
 		"task_work_delegations", "task_work_reports", "task_work_handbacks", "run_explanations",
 		"channel_dispatch_intents", "channel_discussions", "channel_discussion_events",
 		"context_facts", "skill_snapshots",
-		"artifact_versions", "artifacts", "submissions", "attempts", "assignments", "mandates", "tasks",
+		"artifact_versions", "artifacts", "attempts", "assignments", "mandates", "tasks",
 		"terminal_runs", "turns", "wakeups", "deliveries", "messages", "sessions", "channel_members",
 		"channel_policies",
 	} {

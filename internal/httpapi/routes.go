@@ -124,6 +124,7 @@ func restRoutes(s domain.Service) []Route {
 		read(channelPath+"/history", pageFields+" q message_id after_sequence", func(q request) (domain.Page[domain.Message], error) {
 			return s.History(q.ctx, q.scope, q.history)
 		}),
+
 		read(channelPath+"/policy", "", func(q request) (domain.Policy, error) {
 			return s.Policy(q.ctx, q.scope)
 		}),
@@ -204,12 +205,7 @@ func restRoutes(s domain.Service) []Route {
 		read(taskPath+"/reports/{report}", "", func(q request) (domain.WorkReport, error) {
 			return s.WorkReport(q.ctx, q.scope, q.id("task"), q.id("report"))
 		}),
-		read(taskPath+"/submissions", pageFields, func(q request) (domain.Page[domain.Submission], error) {
-			return s.Submissions(q.ctx, q.scope, q.id("task"), q.page)
-		}),
-		read(taskPath+"/reviews", pageFields, func(q request) (domain.Page[domain.Review], error) {
-			return s.Reviews(q.ctx, q.scope, q.id("task"), q.page)
-		}),
+
 		read(channelPath+"/artifacts", pageFields, func(q request) (domain.Page[domain.Artifact], error) {
 			return s.Artifacts(q.ctx, q.scope, q.page)
 		}),
@@ -331,12 +327,7 @@ func restRoutes(s domain.Service) []Route {
 		change(http.MethodPost, taskPath+"/handbacks", "", http.StatusCreated, func(q request, body domain.HandbackInput, mutation domain.Mutation) (domain.WorkReport, error) {
 			return s.HandbackWork(q.ctx, q.scope, q.id("task"), body, mutation)
 		}),
-		change(http.MethodPost, taskPath+"/submissions", "", http.StatusCreated, func(q request, body domain.SubmissionInput, mutation domain.Mutation) (domain.Submission, error) {
-			return s.Submit(q.ctx, q.scope, q.id("task"), body, mutation)
-		}),
-		change(http.MethodPost, taskPath+"/reviews", "", http.StatusCreated, func(q request, body domain.ReviewInput, mutation domain.Mutation) (domain.Review, error) {
-			return s.Review(q.ctx, q.scope, q.id("task"), body, mutation)
-		}),
+
 		change(http.MethodPost, channelPath+"/artifacts", "", http.StatusCreated, func(q request, body domain.PublishInput, mutation domain.Mutation) (domain.ArtifactVersion, error) {
 			return s.PublishArtifact(q.ctx, q.scope, body, mutation)
 		}),

@@ -61,7 +61,7 @@ func verifyThreeWayApplication(t *testing.T, f fixture, receipts *worktreeReceip
 		return got
 	}
 	input := domain.WorktreeApplyInput{Revision: reviewed.Revision, Mode: domain.WorktreeApplyThreeWay,
-		Message: "三方合并验收提交", Author: domain.WorktreeAuthor{Name: "三方提交作者", Email: "merge@example.invalid"}}
+		Message: "三方合并确认提交", Author: domain.WorktreeAuthor{Name: "三方提交作者", Email: "merge@example.invalid"}}
 	apply := func(name string) (domain.WorktreeApplyResult, error) {
 		return f.s.ApplyWorktree(f.ctx, project.ID, attempt.ID, input, key(name))
 	}
@@ -207,7 +207,7 @@ func verifyThreeWayBrowser(t *testing.T, service *platform.Service, project, cha
 		t.Fatal(err)
 	}
 	command := exec.CommandContext(t.Context(), "bash", script, "http://"+listener.Addr().String(), project, channel,
-		title+" · 已接纳", evidence, state, conflict)
+		title+" · 已完成", evidence, state, conflict)
 	command.Dir = evidence
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("Chromium 三方合并验收失败：%v\n%s", err, output)

@@ -74,12 +74,12 @@ func TestTerminalOwnerRejectsNewRESTDelegation(t *testing.T) {
 
 			next := response[domain.Attempt](t, f.request("POST", f.path()+"/attempts", "{}", "restart", ""), http.StatusCreated)
 			newOwner := f.next(t)
-			close(newOwner.release)
-			waitProviderRun(t, f.fixture, f.owner.ID, domain.RunSucceeded)
 			after := response[domain.WorkDelegation](t, f.request("POST", path, body, "new", ""), http.StatusCreated)
 			if next.ID == owner.identity.AttemptID || after.AuthorAttemptID != next.ID || after.AuthorTurnID != newOwner.identity.TurnID {
-				t.Fatalf("new delegation did not bind to the new successful attempt: %+v", after)
+				t.Fatalf("new delegation did not bind to the current attempt: %+v", after)
 			}
+			close(newOwner.release)
+			waitProviderRun(t, f.fixture, f.owner.ID, domain.RunSucceeded)
 			worker := f.next(t)
 			close(worker.release)
 			if worker.identity.MemberID != f.child.ID || worker.identity.TaskID != f.task.ID {

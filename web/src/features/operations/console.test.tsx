@@ -278,7 +278,6 @@ it("保存调查设置保留原有首选预设且不重新提交管理员身份"
 it("运行正常结束仍能核对失败和未决操作，日志只展示一次已发送的答复", async () => {
   const text = "尚未联系上队友。";
   const detail = { ...run, state: "succeeded", reply: { id: "answer", content: text, created_at: at(7) },
-    submission: { submission_id: "s1", review: "accepted" },
     receipt: { state: "succeeded", text, finished_at: at(6), tools: [
       { index: 1, kind: "read", state: "succeeded", source: "native", name: "read", summary: "notes.md", started_at: at(3) },
       { index: 2, kind: "connector", operation: "send_message", source: "platform", state: "failed", started_at: at(4) },

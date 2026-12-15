@@ -87,8 +87,6 @@ const artifactReadReferenceMatches = ` FROM artifact_read_grants g
 	JOIN json_each(?1) ref ON g.artifact_id=ref.value->>'artifact_id' AND g.version_id=ref.value->>'version_id'
 	WHERE g.project_id=?2 AND g.channel_id=?3 AND g.recipient_member_id=?4` + activeArtifactGrant
 
-const submissionArtifactGrantMatches = artifactReadReferenceMatches + ` AND g.source_project_id=g.project_id AND g.source_channel_id=g.channel_id`
-
 const groupArtifactReadReferences = ` GROUP BY g.artifact_id,g.version_id ORDER BY g.artifact_id,g.version_id`
 
 func scanArtifactReadReference(row scanner) (ref domain.ArtifactReadReference, err error) {
@@ -102,11 +100,6 @@ func (r repository) ArtifactReadReferences(s domain.Scope, member domain.ID, ref
 	}
 	return readList(r, scanArtifactReadReference, `SELECT g.artifact_id,g.version_id,MIN(g.id)`+artifactReadReferenceMatches+groupArtifactReadReferences,
 		jsonArray(refs), s.ProjectID, s.ChannelID, member)
-}
-
-func (r repository) ActiveSubmissionArtifactGrants(s domain.Scope, member domain.ID, refs []domain.ArtifactRef) ([]domain.ArtifactReadReference, error) {
-	return readList(r, scanArtifactReadReference, `SELECT g.artifact_id,g.version_id,g.id`+submissionArtifactGrantMatches+
-		` ORDER BY g.artifact_id,g.version_id,g.id`, jsonArray(refs), s.ProjectID, s.ChannelID, member)
 }
 
 func (r repository) InsertArtifactGrant(g domain.ArtifactReadGrant) error {
