@@ -82,13 +82,6 @@ func Summarize(scope domain.Scope, prior *Summary, messages []domain.Message) (S
 	return summary, nil
 }
 
-type TextDependency struct {
-	TaskID       domain.ID `json:"task_id"`
-	SubmissionID domain.ID `json:"submission_id"`
-	TaskRevision int64     `json:"task_revision"`
-	Summary      string    `json:"summary"`
-}
-
 type WorktreeTarget struct {
 	Path         string    `json:"path"`
 	WriteGrantID domain.ID `json:"write_grant_id,omitempty"`
@@ -149,7 +142,6 @@ type Input struct {
 	ProtectedFacts   []ProtectedFact
 	Experience       []domain.ProjectExperience
 	ArtifactReads    []domain.ArtifactReadReference
-	TextDependencies []TextDependency
 	AfterSequence    int64
 	MaxBytes         int
 
@@ -168,10 +160,9 @@ func (e *BudgetError) Error() string {
 }
 
 type contextState struct {
-	Facts            []domain.ContextFact           `json:"facts"`
-	Experience       []domain.ProjectExperience     `json:"experience,omitempty"`
-	ArtifactReads    []domain.ArtifactReadReference `json:"artifact_reads,omitempty"`
-	TextDependencies []TextDependency               `json:"text_dependencies,omitempty"`
+	Facts         []domain.ContextFact           `json:"facts"`
+	Experience    []domain.ProjectExperience     `json:"experience,omitempty"`
+	ArtifactReads []domain.ArtifactReadReference `json:"artifact_reads,omitempty"`
 }
 
 type packet struct {
@@ -226,7 +217,7 @@ func Build(in Input) ([]byte, error) {
 			}
 		}
 		p.Responsibility, p.Permissions, p.Worktree = in.Responsibility, &permissions, in.Worktree
-		p.State = &contextState{Facts: []domain.ContextFact{}, ArtifactReads: in.ArtifactReads, TextDependencies: in.TextDependencies}
+		p.State = &contextState{Facts: []domain.ContextFact{}, ArtifactReads: in.ArtifactReads}
 		for _, f := range in.Facts {
 			if f.Scope != in.Scope || f.TaskID != in.TaskID || f.TaskRevision != in.TaskRevision {
 				continue

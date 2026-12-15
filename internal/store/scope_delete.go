@@ -41,10 +41,6 @@ func (r repository) PurgeScope(event domain.AuditEvent, confirmation string) err
 	if err := r.exec(`PRAGMA defer_foreign_keys=ON`); err != nil {
 		return err
 	}
-	if err := r.exec(`UPDATE task_dependencies SET source_loss_receipt=?3 WHERE `+foreignScopeReference,
-		scope.ProjectID, scope.ChannelID, event.ID); err != nil {
-		return err
-	}
 	if err := r.exec(`UPDATE artifact_read_grants SET source_loss_receipt=?3,status='revoked',
 		revoked_at=COALESCE(revoked_at,?4) WHERE `+foreignScopeReference,
 		scope.ProjectID, scope.ChannelID, event.ID, stamp(event.CreatedAt)); err != nil {
@@ -81,12 +77,6 @@ func (r repository) checkScopePurge(scope domain.Scope) error {
 			EXISTS(SELECT 1 FROM resource_claims WHERE `+purgeScope+`)
 			OR EXISTS(SELECT 1 FROM attempts WHERE `+purgeScope+` AND (
 				state IN ('running','cancel_requested','unknown') OR (state='starting' AND turn_id IS NOT NULL)))
-			OR EXISTS(SELECT 1 FROM task_dependencies d
-				JOIN attempts a ON a.task_id=d.task_id AND a.project_id=d.project_id AND a.channel_id=d.channel_id
-				WHERE d.source_project_id=?1 AND (?2='' OR d.source_channel_id=?2)
-				AND NOT (d.project_id=?1 AND (?2='' OR d.channel_id=?2))
-				AND d.source_loss_receipt IS NULL AND (
-					a.state IN ('running','cancel_requested','unknown') OR (a.state='starting' AND a.turn_id IS NOT NULL)))
 			OR EXISTS(SELECT 1 FROM artifact_read_grants g
 				JOIN turns t ON t.project_id=g.project_id AND t.channel_id=g.channel_id
  AND t.member_id=g.recipient_member_id
@@ -157,7 +147,7 @@ func (r repository) deleteScopeRows(scope domain.Scope) error {
 	}
 	for _, table := range []string{
 		"message_steers", "turn_execution_roots",
-		"artifact_read_grants", "task_dependencies", "workspace_grants", "workspace_operations",
+		"artifact_read_grants", "workspace_grants", "workspace_operations",
 		"reviews", "submission_artifacts", "project_experiences", "decisions",
 		"task_message_links", "task_work_inputs", "task_constraint_impacts",
 		"task_work_delegations", "task_work_reports", "task_work_handbacks", "run_explanations",

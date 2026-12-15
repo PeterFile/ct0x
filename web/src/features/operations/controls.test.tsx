@@ -111,7 +111,7 @@ it("任务只从同频道用户原话预填，编辑后再提交，失败时目�
   expect(screen.queryByRole("button", { name: "填入验收条件" })).toBeNull();
   expect(screen.queryByLabelText("验收条件")).toBeNull();
   fireEvent.change(title, { target: { value: "核对四月导出" } });
-  fireEvent.click(screen.getByText("说明、负责人和依赖"));
+  fireEvent.click(screen.getByText("说明、类型和负责人"));
   fireEvent.change(screen.getByLabelText("说明与约束"), { target: { value: "保留旧版列顺序" } });
   fireEvent.change(screen.getByLabelText("任务类型"), { target: { value: "coding" } });
   expect(request.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(0);

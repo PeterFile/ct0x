@@ -16,7 +16,7 @@ import "./inbox.css";
 const labels: Record<Decision["kind"], string> = { decision: "业务决定", authorization: "授权", unblock: "解除阻塞", clarification: "澄清", handover: "任务交接" };
 const effects: Record<string, string> = {
   authorize: "授权本次", authorize_permanent: "持续授权", dismiss: "继续讨论", cancel: "取消任务", handover: "任务交接",
-  continue_work: "继续工作", rebind_dependency: "改绑依赖", review_submission: "验收提交",
+  continue_work: "继续工作", review_submission: "验收提交",
 };
 const reviewLabels = { accepted: "接纳提交", rejected: "拒收" };
 const initial = { text: "", option: "", member: "", permanent: false, question: undefined as QuestionDraft | undefined };
@@ -250,7 +250,7 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
         <TechnicalFacts rows={[
           ["事项 ID", decision.id], ["项目 ID", decision.project_id], ["频道 ID", decision.channel_id],
           ["任务 ID", decision.task_id],
-          ["目标成果版本", question.pin?.version_id], ["提交版本", question.submission_id],
+          ["提交版本", question.submission_id],
         ]} />
       </div>}
       {review && decision.worktree && <>
