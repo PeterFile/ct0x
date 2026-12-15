@@ -172,7 +172,7 @@ func TestRunTimelinePagesWorkspaceReads(t *testing.T) {
 	}
 	latest := get(runPath)
 	checkReads(latest.Reads, 2, 201)
-	if latest.Scope != run.identity.Scope || latest.MemberID != member.ID || len(latest.Messages) != 0 || len(latest.ArtifactReads) != 0 {
+	if latest.Scope != run.identity.Scope || latest.MemberID != member.ID || len(latest.Messages) != 0 {
 		t.Fatal("workspace-only detail has the wrong scope, actor, or activity")
 	}
 	if latest.NextCursor == "" {
@@ -183,7 +183,7 @@ func TestRunTimelinePagesWorkspaceReads(t *testing.T) {
 		t.Helper()
 		old := get(oldPath)
 		checkReads(old.Reads, 1, 1)
-		if old.Reads[0] != exact.Reads[199] || old.NextCursor != "" || len(old.Messages) != 0 || len(old.ArtifactReads) != 0 {
+		if old.Reads[0] != exact.Reads[199] || old.NextCursor != "" || len(old.Messages) != 0 {
 			t.Fatal("the original cursor did not return the original oldest workspace read")
 		}
 	}
@@ -195,25 +195,18 @@ func TestRunTimelinePagesWorkspaceReads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	version := slicePublish(t, api.Handler, f, *start.Task, "供调查核对的成果", domain.ArtifactVersion{})
-	ref := domain.ArtifactRef{ArtifactID: version.ArtifactID, VersionID: version.ID}
-	result, err := policyMCP[domain.ToolReadArtifactResult](t, api, run.request.MCPToken, domain.ToolReadArtifact, domain.ToolReadArtifactInput{ArtifactRef: ref})
-	if err != nil || result.ArtifactContent == nil || result.Version.ID != ref.VersionID {
-		t.Fatalf("artifact read via MCP returned %+v, %v", result, err)
-	}
 	readFile(202)
 	assertOld()
 	mixedPath := runPath + "/activity?limit=2"
 	mixed := get(mixedPath)
 	checkReads(mixed.Reads, 202, 202)
-	if len(mixed.Messages) != 0 || len(mixed.ArtifactReads) != 1 || mixed.ArtifactReads[0].ArtifactRef != ref || mixed.NextCursor == "" {
-		t.Fatalf("mixed latest page contains %+v, want one workspace read and one artifact read", mixed.RunActivity)
+	if len(mixed.Messages) != 1 || mixed.Messages[0].ID != message.Message.ID || mixed.NextCursor == "" {
+		t.Fatalf("mixed latest page contains %+v, want one workspace read and one member message", mixed.RunActivity)
 	}
 	previous := get(mixedPath + "&before=" + url.QueryEscape(mixed.NextCursor))
-	checkReads(previous.Reads, 201, 201)
-	if len(previous.Messages) != 1 || previous.Messages[0].ID != message.Message.ID || len(previous.ArtifactReads) != 0 ||
-		previous.Reads[0] != latest.Reads[0] || previous.NextCursor == "" {
-		t.Fatalf("mixed earlier page contains %+v, want the prior workspace read and member message", previous.RunActivity)
+	checkReads(previous.Reads, 200, 201)
+	if len(previous.Messages) != 0 || previous.Reads[0] != latest.Reads[0] || previous.NextCursor == "" {
+		t.Fatalf("mixed earlier page contains %+v, want the prior workspace reads", previous.RunActivity)
 	}
 	t.Log("REST returned workspace reads 002 through 201 and read 001 through the continuation. The cursor stayed valid after more activity, and mixed pages followed audit order.")
 }

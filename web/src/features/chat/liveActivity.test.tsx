@@ -68,9 +68,9 @@ it("applies scoped live increments without advancing or dropping the durable cur
   expect(localStorage.getItem("aw:v1:event-cursor")).toBe('"durable-1"');
 });
 
-it("renders markdown and only offers preview for the selected channel's artifact versions", () => {
+it("renders markdown and only offers preview for the selected channel's attachments", () => {
   const path = "/api/v1/projects/p1/channels/c1";
-  const attachment = path + "/artifacts/a1/versions/v1/content";
+  const attachment = path + "/attachments/a1/content";
   const open = vi.fn();
   const content = [
     "**测试完成**",

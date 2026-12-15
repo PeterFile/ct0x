@@ -426,12 +426,12 @@ func TestWorkspaceMCPTextWriteUsesFilePermissionsAndReceipts(t *testing.T) {
 			domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: id},
 				WriteGrantID: grant.ID, Path: name, Revision: revision, Content: ""})
 	}
-	setTools("artifact permissions", domain.ToolReadArtifact, domain.ToolPublishArtifact)
+	setTools("chat permissions", domain.ToolReadAttachment, domain.ToolSendMessage)
 	if r, err := read(); !errors.Is(err, domain.Forbidden) || r.Text != nil {
-		t.Fatalf("artifact permission exposed a workspace file: %+v %v", r, err)
+		t.Fatalf("chat permission exposed a workspace file: %+v %v", r, err)
 	}
 	if _, err := write("forbidden", ""); !errors.Is(err, domain.Forbidden) {
-		t.Fatalf("artifact permission allowed writing a workspace file: %v", err)
+		t.Fatalf("chat permission allowed writing a workspace file: %v", err)
 	}
 	setTools("file permissions", domain.ToolReadWorkspaceFile, domain.ToolWriteWorkspaceFile)
 	observed, err := read()
@@ -456,7 +456,5 @@ func TestWorkspaceMCPTextWriteUsesFilePermissionsAndReceipts(t *testing.T) {
 		record.Operations[0].PreimageHash != key(before).PayloadSHA256 || record.Operations[0].AfterHash != written.SHA256 {
 		t.Fatalf("file operation missing its before or after evidence: %+v %v", record.Operations, err)
 	}
-	if published, err := f.s.Artifacts(f.ctx, f.scope, domain.PageQuery{}); err != nil || len(published.Items) != 0 {
-		t.Fatalf("file write published an artifact: %+v %v", published, err)
-	}
+
 }

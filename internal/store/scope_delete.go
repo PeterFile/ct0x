@@ -8,8 +8,6 @@ import (
 )
 
 const purgeScope = `project_id=?1 AND (?2='' OR channel_id=?2)`
-const purgeSource = `source_project_id=?1 AND (?2='' OR source_channel_id=?2)`
-const foreignScopeReference = purgeSource + ` AND NOT (` + purgeScope + `) AND source_loss_receipt IS NULL`
 
 func (r repository) PurgeScope(event domain.AuditEvent, confirmation string) error {
 	scope := event.Scope
@@ -39,11 +37,6 @@ func (r repository) PurgeScope(event domain.AuditEvent, confirmation string) err
 		return err
 	}
 	if err := r.exec(`PRAGMA defer_foreign_keys=ON`); err != nil {
-		return err
-	}
-	if err := r.exec(`UPDATE artifact_read_grants SET source_loss_receipt=?3,status='revoked',
-		revoked_at=COALESCE(revoked_at,?4) WHERE `+foreignScopeReference,
-		scope.ProjectID, scope.ChannelID, event.ID, stamp(event.CreatedAt)); err != nil {
 		return err
 	}
 	if err := r.eraseScopeReplays(scope, event.ID); err != nil {
@@ -76,14 +69,7 @@ func (r repository) checkScopePurge(scope domain.Scope) error {
 		busy, err = readOne(r, scanBool, `SELECT
 			EXISTS(SELECT 1 FROM resource_claims WHERE `+purgeScope+`)
 			OR EXISTS(SELECT 1 FROM attempts WHERE `+purgeScope+` AND (
-				state IN ('running','cancel_requested','unknown') OR (state='starting' AND turn_id IS NOT NULL)))
-			OR EXISTS(SELECT 1 FROM artifact_read_grants g
-				JOIN turns t ON t.project_id=g.project_id AND t.channel_id=g.channel_id
- AND t.member_id=g.recipient_member_id
-					AND (g.delivery_id IS NULL OR g.delivery_id=t.delivery_id)
-				WHERE g.source_project_id=?1 AND (?2='' OR g.source_channel_id=?2)
-				AND NOT (g.project_id=?1 AND (?2='' OR g.channel_id=?2))
-				AND g.source_loss_receipt IS NULL AND t.state IN `+activeRunStates+`)`, scope.ProjectID, scope.ChannelID)
+				state IN ('running','cancel_requested','unknown') OR (state='starting' AND turn_id IS NOT NULL)))`, scope.ProjectID, scope.ChannelID)
 		if err != nil {
 			return err
 		}
@@ -127,7 +113,6 @@ func (r repository) eraseScopeReplays(scope domain.Scope, receipt domain.ID) err
 		OR (json_extract(result_json,'$.project_id')=?1 AND (?2='' OR json_extract(result_json,'$.channel_id')=?2))
 		OR (json_extract(result_json,'$.scope.project_id')=?1 AND (?2='' OR json_extract(result_json,'$.scope.channel_id')=?2))
 		OR (json_extract(result_json,'$.message.project_id')=?1 AND (?2='' OR json_extract(result_json,'$.message.channel_id')=?2))
-		OR (json_extract(result_json,'$.source_project_id')=?1 AND (?2='' OR json_extract(result_json,'$.source_channel_id')=?2))
 	)`, scope.ProjectID, scope.ChannelID, receipt)
 }
 
@@ -147,13 +132,13 @@ func (r repository) deleteScopeRows(scope domain.Scope) error {
 	}
 	for _, table := range []string{
 		"message_steers", "turn_execution_roots",
-		"artifact_read_grants", "workspace_grants", "workspace_operations",
+		"workspace_grants", "workspace_operations",
 		"project_experiences", "decisions",
 		"task_message_links", "task_work_inputs", "task_constraint_impacts",
 		"task_work_delegations", "task_work_reports", "task_work_handbacks", "run_explanations",
 		"channel_dispatch_intents", "channel_discussions", "channel_discussion_events",
 		"context_facts", "skill_snapshots",
-		"artifact_versions", "artifacts", "attempts", "assignments", "mandates", "tasks",
+		"attempts", "assignments", "mandates", "tasks",
 		"terminal_runs", "turns", "wakeups", "deliveries", "messages", "sessions", "channel_members",
 		"channel_policies",
 	} {

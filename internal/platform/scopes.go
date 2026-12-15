@@ -88,7 +88,7 @@ func (s *Service) insertChannel(tx domain.Transaction, events *[]domain.Event, p
 }
 
 func (s *Service) SaveProfile(ctx context.Context, id domain.ID, in domain.ProfileInput, m domain.Mutation) (domain.AgentProfile, error) {
-	if strings.TrimSpace(in.Name) == "" || in.ProviderID == "" {
+	if strings.TrimSpace(in.Name) == "" || in.ProviderID == "" || !validMemberTools(in.Tools) {
 		return domain.AgentProfile{}, domain.Invalid
 	}
 	key := id
@@ -133,9 +133,18 @@ func (s *Service) ArchiveProfile(ctx context.Context, id domain.ID, m domain.Mut
 	})
 }
 
+func validMemberTools(tools []domain.ToolName) bool {
+	for _, tool := range tools {
+		if !tool.Valid() {
+			return false
+		}
+	}
+	return true
+}
+
 func profileTools(profile domain.AgentProfile) ([]domain.ToolName, bool) {
 	tools := slices.DeleteFunc(slices.Clone(profile.Tools), requiresExplicitToolGrant)
-	return tools, len(tools) != 0 || len(profile.Tools) == 0
+	return tools, validMemberTools(tools) && (len(tools) != 0 || len(profile.Tools) == 0)
 }
 
 func fillProfile(in *domain.MemberInput, profile domain.AgentProfile) error {
@@ -202,7 +211,7 @@ func saveMember(tx domain.Transaction, scope domain.Scope, id, creator domain.ID
 			return member, err
 		}
 	}
-	if strings.TrimSpace(in.Name) == "" || in.ProviderID == "" {
+	if strings.TrimSpace(in.Name) == "" || in.ProviderID == "" || !validMemberTools(in.Tools) {
 		return member, domain.Invalid
 	}
 	if strings.TrimSpace(in.Role) == "" {
@@ -384,56 +393,6 @@ func (s *Service) RevokeGrant(ctx context.Context, scope domain.Scope, id domain
 		s.signalCancellation(ctx, signals)
 	}
 	return result, err
-}
-
-func (s *Service) GrantArtifactRead(ctx context.Context, scope domain.Scope, in domain.ArtifactReadGrantInput, m domain.Mutation) (domain.ArtifactReadGrant, error) {
-	return mutateScope(ctx, s, "grant_artifact", domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.ArtifactReadGrant, error) {
-		var g domain.ArtifactReadGrant
-		if in.RecipientMemberID == "" || in.ArtifactID == "" || in.VersionID == "" {
-			return g, domain.Invalid
-		}
-		source, err := in.SourceChannel.Resolve(scope)
-		if err != nil {
-			return g, err
-		}
-		member, err := tx.Member(scope, in.RecipientMemberID)
-		if err != nil {
-			return g, err
-		}
-		if member.Status != domain.MemberActive {
-			return g, domain.Forbidden
-		}
-		if _, err := tx.ArtifactVersion(source.Scope(), domain.ArtifactRef{ArtifactID: in.ArtifactID, VersionID: in.VersionID}); err != nil {
-			return g, err
-		}
-		in.SourceChannel = source
-		g = domain.ArtifactReadGrant{ID: newID(), ProjectID: scope.ProjectID, ChannelID: scope.ChannelID,
-			ArtifactReadGrantInput: in, Status: domain.GrantActive, CreatedAt: now()}
-		emit(events, domain.EventGrant, scope, g.ID)
-		return g, tx.InsertArtifactGrant(g)
-	})
-}
-
-func (s *Service) ArtifactGrants(ctx context.Context, scope domain.Scope, q domain.PageQuery) (domain.Page[domain.ArtifactReadGrant], error) {
-	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.ArtifactReadGrant], error) {
-		return r.ArtifactGrants(scope, q)
-	})
-}
-
-func (s *Service) RevokeArtifactRead(ctx context.Context, scope domain.Scope, id domain.ID, m domain.Mutation) (domain.ArtifactReadGrant, error) {
-	return mutateScope(ctx, s, "revoke_artifact_grant:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.ArtifactReadGrant, error) {
-		g, err := tx.ArtifactGrantRecord(scope, id)
-		if err != nil || g.Status == domain.GrantRevoked {
-			return g, err
-		}
-		at := now()
-		if err := tx.RevokeArtifactGrant(scope, id, at); err != nil {
-			return g, err
-		}
-		g.Status, g.RevokedAt = domain.GrantRevoked, &at
-		emit(events, domain.EventGrant, scope, id)
-		return g, nil
-	})
 }
 
 func containsPath(root, path string) bool {

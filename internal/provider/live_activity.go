@@ -45,18 +45,8 @@ func (s *activitySink) tool(key string, kind domain.LiveToolKind, state domain.L
 
 func (s *activitySink) connector(key, server, name string, state domain.LiveToolState) error {
 	tool := domain.ProviderToolActivity{Key: key, Kind: domain.LiveConnector, State: state}
-	if server == domain.MemberMCPName {
-		switch op := domain.ToolName(name); op {
-		case domain.ToolListMembers, domain.ToolCreateMember, domain.ToolSendMessage, domain.ToolReadChannel,
-			domain.ToolSearchHistory, domain.ToolReadHistory, domain.ToolReadAttachment, domain.ToolPublishRunExplanation, domain.ToolCreateTask,
-			domain.ToolConfirmWorkInput, domain.ToolReadTaskProgress, domain.ToolProposeTaskDecision, domain.ToolDelegateWork,
-			domain.ToolHandbackWork, domain.ToolPublishArtifact,
-			domain.ToolReadWorkspaceFile, domain.ToolWriteWorkspaceFile, domain.ToolEditWorkspaceFile,
-			domain.ToolDeleteWorkspaceFile, domain.ToolRenameWorkspaceFile, domain.ToolReadArtifact, domain.ToolListWorkspaceDirectory,
-			domain.ToolSearchSkills, domain.ToolLoadSkill, domain.ToolSearchExperiences, domain.ToolRecordExperience,
-			domain.ToolCreateSkillDraft:
-			tool.Operation = op
-		}
+	if op := domain.ToolName(name); server == domain.MemberMCPName && op.Valid() {
+		tool.Operation = op
 	}
 	return s.publishTool(tool)
 }

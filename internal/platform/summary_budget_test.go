@@ -31,21 +31,6 @@ func TestOverbudgetSummaryReusesNativeDelta(t *testing.T) {
 		}
 	}
 
-	source := sliceChannel(t, f, true).scope
-	const secret = "单独授权的成果正文"
-	content := secret
-	version, err := f.s.PublishArtifact(f.ctx, source, domain.PublishInput{Name: "限域成果", Content: &content}, key("source version"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ref := domain.ArtifactRef{ArtifactID: version.ArtifactID, VersionID: version.ID}
-	grant, err := f.s.GrantArtifactRead(f.ctx, scope, domain.ArtifactReadGrantInput{
-		SourceChannel:     domain.SourceChannel{SourceProjectID: source.ProjectID, SourceChannelID: source.ChannelID},
-		RecipientMemberID: worker.ID, ArtifactID: ref.ArtifactID, VersionID: ref.VersionID,
-	}, key("grant source version"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	ready, release := make(chan struct{}, 1), make(chan struct{})
 	var calls atomic.Int32
 	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
@@ -66,6 +51,8 @@ func TestOverbudgetSummaryReusesNativeDelta(t *testing.T) {
 	}
 	startStructuredFixture(t, &f, summaryGatewayFunc(fixtureSummary))
 	h := sliceRoutes(t, f)
+	const secret = "曾获准读取的附件正文"
+	initialInput, file := chatWithAttachment(t, f, worker, "生成讨论摘要", secret)
 
 	const budget = 64 << 10
 	const largeRequest = 63 << 10
@@ -87,7 +74,12 @@ func TestOverbudgetSummaryReusesNativeDelta(t *testing.T) {
 		if scope == otherChannel.scope {
 			member = otherMember
 		}
-		m := target.message(t, domain.MessageInput{Content: text, RecipientMemberIDs: []domain.ID{member.ID}}, key(label)).Message
+		msg := domain.MessageInput{Content: text, RecipientMemberIDs: []domain.ID{member.ID}}
+		if label == "生成讨论摘要" {
+			msg = initialInput
+			text = msg.Content
+		}
+		m := target.message(t, msg, key(label)).Message
 		req := nextRun(t, f.p)
 		select {
 		case <-ready:
@@ -102,7 +94,7 @@ func TestOverbudgetSummaryReusesNativeDelta(t *testing.T) {
 			len(input.Pending) != 1 || input.Pending[0].ID != m.ID || input.Pending[0].Content != text {
 			t.Fatalf("%s: invalid scope, cache key, budget or pending message", label)
 		}
-		body := sliceMCP(t, h, req.MCPToken, domain.ToolReadArtifactInput{ArtifactRef: ref, ReadGrantID: grant.ID})
+		body := sliceMCP(t, h, req.MCPToken, domain.ToolReadAttachmentInput{AttachmentID: file.ID})
 		if strings.Contains(body, secret) != canRead || strings.Contains(body, `"isError":true`) == canRead {
 			t.Fatalf("%s: canRead=%t, got %s", label, canRead, body)
 		}
@@ -147,12 +139,13 @@ func TestOverbudgetSummaryReusesNativeDelta(t *testing.T) {
 	}
 	t.Logf("repeat overflow after channel switch: native=%q cache=%q after=%d", continued, next.PromptCacheKey, delta.AfterSequence)
 
-	if revoked, err := f.s.RevokeArtifactRead(f.ctx, scope, grant.ID, key("revoke source version")); err != nil || revoked.Status != domain.GrantRevoked {
-		t.Fatalf("revocation state=%s err=%v", revoked.Status, err)
+	worker.Tools = []domain.ToolName{domain.ToolReadHistory}
+	if _, err := f.s.SaveMember(f.ctx, scope, worker.ID, worker.MemberInput, key("disable source attachment")); err != nil {
+		t.Fatal(err)
 	}
 	reset, revoked, newNative := run(scope, "撤权后的长输入", largeRequest, false)
 	if reset.NativeSessionID != "" || newNative != "overflow-native-5" || reset.PromptCacheKey == first.PromptCacheKey ||
-		revoked.AfterSequence != 0 || revoked.Responsibility != worker.Role || revoked.Summary != nil || strings.Contains(reset.Prompt, string(grant.ID)) {
+		revoked.AfterSequence != 0 || revoked.Responsibility != worker.Role || revoked.Summary != nil || strings.Contains(reset.Prompt, secret) {
 		t.Fatalf("revocation did not reset the overbudget context: native request=%q receipt=%q after=%d", reset.NativeSessionID, newNative, revoked.AfterSequence)
 	}
 	again, afterRevoke, _ := run(scope, "撤权后继续长输入", largeRequest, false)
@@ -164,13 +157,13 @@ func TestOverbudgetSummaryReusesNativeDelta(t *testing.T) {
 	small, restored, restoredNative := run(scope, "预算恢复", 0, false)
 	if small.NativeSessionID != newNative || restoredNative != newNative ||
 		restored.AfterSequence != 0 ||
-		strings.Contains(small.Prompt, foreign.Content) || strings.Contains(small.Prompt, string(grant.ID)) {
-		t.Fatal("budget recovery left the authorized channel or restored a revoked artifact grant")
+		strings.Contains(small.Prompt, foreign.Content) || strings.Contains(small.Prompt, secret) {
+		t.Fatal("budget recovery left the authorized channel or restored restricted content")
 	}
 	follow, tail, _ := run(scope, "继续普通讨论", 0, false)
 	if follow.NativeSessionID != restoredNative || follow.PromptCacheKey != reset.PromptCacheKey ||
 		tail.AfterSequence != restored.Pending[0].Sequence || tail.Summary != nil || tail.Responsibility != "" {
 		t.Fatal("restored summary context did not resume with a delta")
 	}
-	t.Logf("revocation denied the version and reset to native=%q; channel resumed on native=%q", newNative, restoredNative)
+	t.Logf("revocation denied the attachment and reset to native=%q; channel resumed on native=%q", newNative, restoredNative)
 }

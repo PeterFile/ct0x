@@ -147,11 +147,6 @@ type ResourceClaim struct {
 	CreatedAt time.Time
 }
 
-type ArtifactReadReference struct {
-	ArtifactRef
-	ReadGrantID ID `json:"read_grant_id"`
-}
-
 type IdempotencyRecord struct {
 	Operation     string
 	ActorID       ID
@@ -205,11 +200,6 @@ type Reader interface {
 	Policy(Scope) (Policy, error)
 	Grants(Scope, PageQuery) (Page[WorkspaceGrant], error)
 	Grant(Scope, ID) (WorkspaceGrant, error)
-	ArtifactGrants(Scope, PageQuery) (Page[ArtifactReadGrant], error)
-	ArtifactGrantRecord(Scope, ID) (ArtifactReadGrant, error)
-	ArtifactGrant(Scope, ID, ArtifactRef) (ArtifactReadGrant, error)
-	ArtifactGrantState(Scope, ID) (string, error)
-	ArtifactReadReferences(Scope, ID, []ArtifactRef) ([]ArtifactReadReference, error)
 	ContextFacts(Scope, ID) ([]ContextFact, error)
 	DirectoryConstraintSources(Scope, ID) ([]ContextFact, error)
 	Attachment(Scope, ID) (Attachment, error)
@@ -290,10 +280,6 @@ type Reader interface {
 	TaskWorkPending(Attempt) (bool, error)
 	TaskForDiscussionWake(Wakeup) (ID, error)
 	WorkInputs(Scope, ID, PageQuery) (Page[TaskWorkInput], error)
-	Artifacts(Scope, PageQuery) (Page[Artifact], error)
-	Artifact(Scope, ID) (Artifact, error)
-	ArtifactVersions(Scope, ID, PageQuery) (Page[ArtifactVersion], error)
-	ArtifactVersion(Scope, ArtifactRef) (ArtifactVersion, error)
 	Inbox(ID) ([]InboxChannel, error)
 	InboxMessages(ID, Scope, bool, PageQuery) (Page[InboxMessage], error)
 	PendingDecisions(Scope, PageQuery) (Page[Decision], error)
@@ -343,8 +329,6 @@ type Transaction interface {
 	InsertDecisionReport(DecisionReport) error
 	InsertGrant(WorkspaceGrant) error
 	RevokeGrant(Scope, ID, time.Time) error
-	InsertArtifactGrant(ArtifactReadGrant) error
-	RevokeArtifactGrant(Scope, ID, time.Time) error
 	TaskFactHead(Scope, ID) (TaskFactHead, error)
 	InsertContextFact(ContextFact) error
 	InsertAttachment(Attachment) error
@@ -379,8 +363,6 @@ type Transaction interface {
 	InsertWorkInput(TaskWorkInput) error
 	ConsumeWorkInput(Scope, ID, ID, ID, time.Time) error
 	InsertConstraintImpact(Scope, ConstraintImpact) error
-	SaveArtifact(Artifact) error
-	InsertArtifactVersion(Scope, ArtifactVersion) error
 	MarkInboxRead(ID, InboxBoundary) error
 	SaveDecision(Decision) error
 	WithdrawNativeQuestions(time.Time) error

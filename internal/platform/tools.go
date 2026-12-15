@@ -170,7 +170,7 @@ func currentMemberAccess(r domain.Reader, a access, tool domain.ToolName, write 
 		}
 		if a.task.Assignment.MemberID != a.member.ID {
 			switch tool {
-			case domain.ToolHandbackWork, domain.ToolReadArtifact, domain.ToolPublishArtifact, domain.ToolListWorkspaceDirectory,
+			case domain.ToolHandbackWork, domain.ToolListWorkspaceDirectory,
 				domain.ToolDelegateWork, domain.ToolReadWorkspaceFile, domain.ToolWriteWorkspaceFile,
 				domain.ToolEditWorkspaceFile, domain.ToolDeleteWorkspaceFile, domain.ToolRenameWorkspaceFile:
 			default:
@@ -385,12 +385,6 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			}
 			return handbackWork(tx, events, a, a.member.ID, in.DelegationID, in.HandbackInput)
 		})
-	case domain.ToolPublishArtifact:
-		in, ok := call.Input.(domain.ToolPublishInput)
-		if !ok {
-			return nil, domain.Invalid
-		}
-		return s.toolPublish(ctx, id, call, in)
 	case domain.ToolWriteWorkspaceFile:
 		in, ok := call.Input.(domain.ToolWriteWorkspaceFileInput)
 		if !ok {
@@ -419,12 +413,6 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		return s.mutateWorkspaceFilePath(ctx, id, call, domain.ToolDeleteWorkspaceFileInput{
 			ToolWrite: in.ToolWrite, WriteGrantID: in.WriteGrantID, Path: in.Path, Revision: in.Revision,
 		}, in.Destination)
-	case domain.ToolReadArtifact:
-		in, ok := call.Input.(domain.ToolReadArtifactInput)
-		if !ok {
-			return nil, domain.Invalid
-		}
-		return s.toolReadArtifact(ctx, id, in, call.DeferReceipt)
 	case domain.ToolReadWorkspaceFile:
 		in, ok := call.Input.(domain.ToolReadWorkspaceFileInput)
 		if !ok {

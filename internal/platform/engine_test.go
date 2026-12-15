@@ -386,43 +386,6 @@ func TestDiscussionOnlyUnknownReconcileChecksIdentity(t *testing.T) {
 	}
 }
 
-func TestArtifactConflictsPreserveVersionsAndScopes(t *testing.T) {
-	f := newFixture(t)
-	publish := func(in domain.PublishInput, k string) domain.ArtifactVersion {
-		t.Helper()
-		v, err := f.s.PublishArtifact(f.ctx, f.scope, in, key(k))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return v
-	}
-	first, second, third := "base", "first update", "conflicting update"
-	a := publish(domain.PublishInput{Name: "成果", Content: &first}, "one")
-	b := publish(domain.PublishInput{ArtifactID: a.ArtifactID, ExpectedVersionID: a.ID, Content: &second}, "two")
-	c := publish(domain.PublishInput{ArtifactID: a.ArtifactID, ExpectedVersionID: a.ID, Content: &third}, "three")
-	if !b.Applied || c.Applied || c.ObservedVersionID != b.ID {
-		t.Fatalf("versions %+v %+v %+v", a, b, c)
-	}
-	ref := domain.ArtifactRef{ArtifactID: a.ArtifactID, VersionID: c.ID}
-	value, err := f.s.ArtifactContent(f.ctx, f.scope, ref)
-	if err != nil || value.Content != third {
-		t.Fatalf("content %+v %v", value, err)
-	}
-	h := sliceRoutes(t, f)
-	path := versionAPI(f.scope, c)
-	var conflict domain.ArtifactContent
-	sliceRequest(t, h, "GET", path, nil, "", 200, &conflict)
-	if conflict.Content != third || conflict.Version.ID != c.ID {
-		t.Fatalf("冲突版本正文不符 %+v", conflict)
-	}
-	sliceRequest(t, h, "GET", strings.TrimSuffix(path, "/content")+"/diff?against="+string(b.ID), nil, "", 404, nil)
-	other := f.scope
-	other.ChannelID = "another-channel"
-	if _, err := f.s.ArtifactContent(f.ctx, other, ref); !errors.Is(err, domain.NotFound) {
-		t.Fatalf("cross scope %v", err)
-	}
-}
-
 func TestMemberBearerIsBoundToRunAndFencesAfterClose(t *testing.T) {
 	f := newFixture(t)
 	one := f.member(t, "甲", domain.Permanent)

@@ -287,10 +287,6 @@ func compactionAuthority(r domain.Reader, session domain.Session, taskID domain.
 	if err != nil {
 		return "", err
 	}
-	artifacts, err := r.ArtifactGrantState(session.Scope, session.MemberID)
-	if err != nil {
-		return "", err
-	}
 	var mandate domain.ID
 	var workspace []domain.WorkspaceGrant
 	if taskID != "" {
@@ -321,9 +317,9 @@ func compactionAuthority(r domain.Reader, session domain.Session, taskID domain.
 		Task, Assignment domain.ID
 		Revision         int64
 		Mandate          domain.ID
-		Artifacts        string
+		ToolRevision     int64
 		Workspace        []domain.WorkspaceGrant
-	}{session.Scope, p, member.ID, member.ProviderID, member.Model, member.Tools, taskID, assignment, taskRevision, mandate, artifacts, workspace})
+	}{session.Scope, p, member.ID, member.ProviderID, member.Model, member.Tools, taskID, assignment, taskRevision, mandate, member.ToolRevision, workspace})
 	if err != nil {
 		return "", err
 	}

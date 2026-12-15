@@ -7,62 +7,6 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const artifactSelect = `SELECT a.id,a.project_id,a.channel_id,a.name,a.current_version_id,a.created_at
-	FROM artifacts a WHERE a.project_id=? AND a.channel_id=?`
-
-func scanArtifact(row scanner) (a domain.Artifact, err error) {
-	err = row.Scan(&a.ID, &a.ProjectID, &a.ChannelID, &a.Name, &a.CurrentVersionID, when(&a.CreatedAt))
-	return
-}
-
-func (r repository) Artifacts(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Artifact], error) {
-	return readPage(r, scanArtifact, q, func(a domain.Artifact) []string { return timeKey(a.CreatedAt, a.ID) },
-		artifactSelect, "a.created_at, a.id", s.ProjectID, s.ChannelID)
-}
-
-func (r repository) Artifact(s domain.Scope, id domain.ID) (domain.Artifact, error) {
-	a, err := readOne(r, scanArtifact, artifactSelect+` AND a.id=?`, s.ProjectID, s.ChannelID, id)
-	if err != nil {
-		return a, err
-	}
-	page, err := r.ArtifactVersions(s, id, domain.PageQuery{Limit: maxLimit})
-	a.Versions = page.Items
-	return a, err
-}
-
-func (r repository) SaveArtifact(a domain.Artifact) error {
-	return r.change(`INSERT INTO artifacts(id,project_id,channel_id,name,current_version_id,created_at)
-		VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,current_version_id=excluded.current_version_id
-		WHERE project_id=excluded.project_id AND channel_id=excluded.channel_id`, domain.NotFound,
-		a.ID, a.ProjectID, a.ChannelID, a.Name, a.CurrentVersionID, stamp(a.CreatedAt))
-}
-
-const versionSelect = `SELECT id,artifact_id,COALESCE(source_task_id,''),COALESCE(source_operation_id,''),author_id,blob_hash,size,
-	COALESCE(expected_version_id,''),COALESCE(observed_version_id,''),applied,created_at
-	FROM artifact_versions WHERE project_id=? AND channel_id=? AND artifact_id=?`
-
-func scanVersion(row scanner) (v domain.ArtifactVersion, err error) {
-	err = row.Scan(&v.ID, &v.ArtifactID, &v.SourceTaskID, &v.SourceOperationID, &v.AuthorID, &v.BlobHash, &v.Size,
-		&v.ExpectedVersionID, &v.ObservedVersionID, &v.Applied, when(&v.CreatedAt))
-	return
-}
-
-func (r repository) ArtifactVersions(s domain.Scope, id domain.ID, q domain.PageQuery) (domain.Page[domain.ArtifactVersion], error) {
-	return readPage(r, scanVersion, q, func(v domain.ArtifactVersion) []string { return timeKey(v.CreatedAt, v.ID) },
-		versionSelect, "created_at, id", s.ProjectID, s.ChannelID, id)
-}
-
-func (r repository) ArtifactVersion(s domain.Scope, ref domain.ArtifactRef) (domain.ArtifactVersion, error) {
-	return readOne(r, scanVersion, versionSelect+` AND id=?`, s.ProjectID, s.ChannelID, ref.ArtifactID, ref.VersionID)
-}
-
-func (r repository) InsertArtifactVersion(s domain.Scope, v domain.ArtifactVersion) error {
-	return r.exec(`INSERT INTO artifact_versions(id,artifact_id,project_id,channel_id,source_task_id,source_operation_id,author_id,
-		blob_hash,size,expected_version_id,observed_version_id,applied,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		v.ID, v.ArtifactID, s.ProjectID, s.ChannelID, nullZero(v.SourceTaskID), nullZero(v.SourceOperationID), v.AuthorID, v.BlobHash,
-		v.Size, nullZero(v.ExpectedVersionID), nullZero(v.ObservedVersionID), v.Applied, stamp(v.CreatedAt))
-}
-
 type skillMetadata struct {
 	Description   string   `json:"description"`
 	Compatibility string   `json:"compatibility"`

@@ -110,6 +110,7 @@ CREATE TABLE channel_members (
     preset_template_id TEXT REFERENCES agent_profiles(id) ON DELETE RESTRICT,
     skills_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(skills_json) AND json_type(skills_json) = 'array'),
     tools_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(tools_json) AND json_type(tools_json) = 'array'),
+    tool_revision INTEGER NOT NULL DEFAULT 0 CHECK(tool_revision >= 0),
     task_id TEXT,
     origin_message_id TEXT,
     created_at TEXT NOT NULL CHECK(created_at <> ''),
@@ -588,47 +589,6 @@ CREATE TABLE task_constraint_impacts (
     FOREIGN KEY(input_id, project_id, channel_id) REFERENCES task_work_inputs(id, project_id, channel_id) ON DELETE RESTRICT,
     FOREIGN KEY(task_id, project_id, channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT,
     FOREIGN KEY(notice_message_id, project_id, channel_id) REFERENCES messages(id, project_id, channel_id) ON DELETE RESTRICT
-) STRICT, WITHOUT ROWID;
-
-CREATE TABLE artifacts (
-    id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
-    project_id TEXT NOT NULL,
-    channel_id TEXT NOT NULL,
-    name TEXT NOT NULL CHECK(trim(name) <> ''),
-    current_version_id TEXT NOT NULL CHECK(current_version_id <> ''),
-    created_at TEXT NOT NULL CHECK(created_at <> ''),
-    UNIQUE(id, project_id, channel_id),
-    FOREIGN KEY(channel_id, project_id) REFERENCES channels(id, project_id) ON DELETE RESTRICT,
-    FOREIGN KEY(current_version_id, id, project_id, channel_id)
-        REFERENCES artifact_versions(id, artifact_id, project_id, channel_id) DEFERRABLE INITIALLY DEFERRED
-) STRICT, WITHOUT ROWID;
-
-CREATE TABLE artifact_versions (
-    id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
-    artifact_id TEXT NOT NULL,
-    project_id TEXT NOT NULL,
-    channel_id TEXT NOT NULL,
-    source_task_id TEXT,
-    source_operation_id TEXT,
-    publication_idempotency_key TEXT NOT NULL DEFAULT '',
-    author_id TEXT NOT NULL CHECK(trim(author_id) <> ''),
-    blob_hash TEXT NOT NULL CHECK(length(blob_hash) = 64 AND blob_hash NOT GLOB '*[^0-9a-f]*'),
-    size INTEGER NOT NULL CHECK(size >= 0),
-    expected_version_id TEXT CHECK(expected_version_id IS NULL OR expected_version_id <> id),
-    observed_version_id TEXT CHECK(observed_version_id IS NULL OR observed_version_id <> id),
-    applied INTEGER NOT NULL CHECK(applied IN (0, 1)),
-    created_at TEXT NOT NULL CHECK(created_at <> ''),
-    UNIQUE(id, project_id, channel_id),
-    UNIQUE(id, artifact_id, project_id, channel_id),
-    CHECK((applied = 1 AND expected_version_id IS observed_version_id)
-       OR (applied = 0 AND expected_version_id IS NOT NULL AND observed_version_id IS NOT NULL AND expected_version_id <> observed_version_id)),
-    FOREIGN KEY(artifact_id, project_id, channel_id) REFERENCES artifacts(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(source_task_id, project_id, channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(source_operation_id, project_id, channel_id) REFERENCES workspace_operations(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(expected_version_id, artifact_id, project_id, channel_id)
-        REFERENCES artifact_versions(id, artifact_id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(observed_version_id, artifact_id, project_id, channel_id)
-        REFERENCES artifact_versions(id, artifact_id, project_id, channel_id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE decisions (
@@ -1212,35 +1172,6 @@ CREATE TABLE audit_events (
     FOREIGN KEY(project_id, channel_id) REFERENCES audit_channels(project_id, channel_id) ON DELETE RESTRICT
 ) STRICT;
 
-CREATE TABLE artifact_read_grants (
-    id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
-    project_id TEXT NOT NULL,
-    channel_id TEXT NOT NULL,
-    delivery_id TEXT,
-    message_id TEXT,
-    recipient_member_id TEXT NOT NULL,
-    source_project_id TEXT NOT NULL,
-    source_channel_id TEXT NOT NULL,
-    artifact_id TEXT NOT NULL,
-    version_id TEXT NOT NULL,
-    authorized_by TEXT NOT NULL DEFAULT 'user' CHECK(authorized_by = 'user'),
-    status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'revoked')),
-    created_at TEXT NOT NULL CHECK(created_at <> ''),
-    revoked_at TEXT,
-    source_loss_receipt TEXT REFERENCES audit_events(id) ON DELETE RESTRICT,
-    live_version_id TEXT GENERATED ALWAYS AS (CASE WHEN source_loss_receipt IS NULL THEN version_id END) VIRTUAL,
-    CHECK(source_loss_receipt IS NULL OR status = 'revoked'),
-    CHECK((status = 'revoked') = (revoked_at IS NOT NULL)),
-    FOREIGN KEY(delivery_id, project_id, channel_id, recipient_member_id)
-        REFERENCES deliveries(id, project_id, channel_id, recipient_member_id) ON DELETE RESTRICT,
-    FOREIGN KEY(message_id, project_id, channel_id)
-        REFERENCES messages(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(recipient_member_id, project_id, channel_id)
-        REFERENCES channel_members(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(live_version_id, artifact_id, source_project_id, source_channel_id)
-        REFERENCES artifact_versions(id, artifact_id, project_id, channel_id) ON DELETE RESTRICT
-) STRICT, WITHOUT ROWID;
-
 CREATE INDEX idx_audit_events_entity          ON audit_events(entity_type, entity_id, seq);
 
 CREATE INDEX idx_audit_events_project         ON audit_events(project_id, seq);
@@ -1250,12 +1181,6 @@ BEGIN SELECT RAISE(ABORT, 'audit_events is append-only and immutable'); END;
 
 CREATE TRIGGER audit_events_no_update BEFORE UPDATE ON audit_events
 BEGIN SELECT RAISE(ABORT, 'audit_events is append-only and immutable'); END;
-
-CREATE INDEX idx_artifact_read_grants_active_recipient ON artifact_read_grants
-    (project_id, channel_id, recipient_member_id, artifact_id, version_id)
-    WHERE status = 'active' AND delivery_id IS NULL AND message_id IS NULL;
-
-CREATE INDEX idx_artifact_read_grants_scope ON artifact_read_grants(project_id, channel_id, created_at, id);
 
 CREATE TABLE scope_purge_permits (
 	receipt TEXT PRIMARY KEY NOT NULL REFERENCES audit_events(id) ON DELETE RESTRICT,
@@ -1295,47 +1220,6 @@ WHEN NOT EXISTS(
 	AND receipt.actor_id='user' AND receipt.event_type='scope_hard_deleted'
 	WHERE permit.project_id=OLD.project_id
 			AND (permit.channel_id='' OR permit.channel_id=OLD.channel_id)) BEGIN SELECT RAISE(ABORT, 'workspace_grants cannot be deleted'); END;
-
-CREATE TRIGGER artifact_read_grants_no_delete BEFORE DELETE ON artifact_read_grants
-WHEN NOT EXISTS(
-	SELECT 1 FROM scope_purge_permits permit JOIN audit_events receipt
-	ON receipt.id=permit.receipt AND receipt.project_id=permit.project_id
-	AND COALESCE(receipt.channel_id,'')=permit.channel_id
-	AND receipt.actor_id='user' AND receipt.event_type='scope_hard_deleted'
-	WHERE permit.project_id=OLD.project_id
-			AND (permit.channel_id='' OR permit.channel_id=OLD.channel_id)) BEGIN SELECT RAISE(ABORT, 'artifact_read_grants cannot be deleted'); END;
-
-CREATE TRIGGER artifact_read_grants_no_unrevoke_or_core_mutate BEFORE UPDATE ON artifact_read_grants
-WHEN (OLD.status='revoked' AND NOT(NEW.status='revoked' AND NEW.revoked_at IS OLD.revoked_at
-			AND OLD.source_loss_receipt IS NULL AND NEW.source_loss_receipt IS NOT NULL))
-  OR NEW.project_id <> OLD.project_id
-  OR NEW.channel_id <> OLD.channel_id
-  OR NEW.delivery_id IS NOT OLD.delivery_id
-  OR NEW.message_id IS NOT OLD.message_id
-  OR NEW.recipient_member_id <> OLD.recipient_member_id
-  OR NEW.source_project_id <> OLD.source_project_id
-  OR NEW.source_channel_id <> OLD.source_channel_id
-  OR NEW.artifact_id <> OLD.artifact_id
-  OR NEW.version_id <> OLD.version_id
-  OR NEW.authorized_by <> OLD.authorized_by
-  OR NEW.created_at <> OLD.created_at
-BEGIN SELECT RAISE(ABORT, 'artifact_read_grants core terms are immutable and revoked grants cannot be restored'); END;
-
-CREATE TRIGGER artifact_read_grants_source_loss BEFORE UPDATE ON artifact_read_grants
-			WHEN OLD.source_loss_receipt IS NOT NULL
-				OR (NEW.source_loss_receipt IS NOT NULL AND NOT EXISTS(
-	SELECT 1 FROM scope_purge_permits permit JOIN audit_events receipt
-	ON receipt.id=permit.receipt AND receipt.project_id=permit.project_id
-	AND COALESCE(receipt.channel_id,'')=permit.channel_id
-	AND receipt.actor_id='user' AND receipt.event_type='scope_hard_deleted'
-	WHERE
-					permit.receipt=NEW.source_loss_receipt AND permit.project_id=OLD.source_project_id
-					AND (permit.channel_id='' OR permit.channel_id=OLD.source_channel_id)))
-			BEGIN SELECT RAISE(ABORT, 'the deleted source receipt is immutable'); END;
-
-CREATE TRIGGER artifact_read_grants_new_source_loss BEFORE INSERT ON artifact_read_grants
-			WHEN NEW.source_loss_receipt IS NOT NULL
-			BEGIN SELECT RAISE(ABORT, 'a new record requires an existing source'); END;
 
 CREATE TRIGGER keep_messages_sequence AFTER INSERT ON messages
 			BEGIN UPDATE sequence_high_water SET value=max(value,NEW.sequence) WHERE name='messages'; END;

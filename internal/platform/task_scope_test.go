@@ -1,7 +1,6 @@
 package platform_test
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -16,10 +15,6 @@ import (
 
 func channelAPI(scope domain.Scope) string {
 	return fmt.Sprintf("/api/v1/projects/%s/channels/%s", scope.ProjectID, scope.ChannelID)
-}
-
-func versionAPI(scope domain.Scope, v domain.ArtifactVersion) string {
-	return fmt.Sprintf("%s/artifacts/%s/versions/%s/content", channelAPI(scope), v.ArtifactID, v.ID)
 }
 
 func sliceRoutes(t *testing.T, f fixture) http.Handler {
@@ -125,88 +120,10 @@ func sliceAssign(t *testing.T, f fixture, task domain.Task, member domain.Member
 	return attempt
 }
 
-func slicePublish(t *testing.T, h http.Handler, f fixture, task domain.Task, label string, prior domain.ArtifactVersion) domain.ArtifactVersion {
-	t.Helper()
-	var version domain.ArtifactVersion
-	sliceRequest(t, h, "POST", channelAPI(f.scope)+"/artifacts", domain.PublishInput{Name: "交付成果", Content: &label,
-		SourceTaskID: task.ID, ArtifactID: prior.ArtifactID, ExpectedVersionID: prior.ID}, label, 201, &version)
-	return version
-}
-
-func sliceGrant(source domain.Scope, _ domain.Task, member domain.Member, v domain.ArtifactVersion) map[string]any {
-	in := map[string]any{"recipient_member_id": member.ID, "artifact_id": v.ArtifactID, "version_id": v.ID}
-	if source.ProjectID != "" {
-		in["source_project_id"], in["source_channel_id"] = source.ProjectID, source.ChannelID
-	}
-	return in
-}
-
-func TestArtifactReadGrantRevocationAPI(t *testing.T) {
-	for _, tc := range []struct {
-		name         string
-		crossChannel bool
-		crossProject bool
-	}{{"same channel", false, false}, {"other channel", true, false}, {"other project", true, true}} {
-		t.Run(tc.name, func(t *testing.T) {
-			recipient := newFixture(t)
-			h := sliceRoutes(t, recipient)
-			source, sourceBody := recipient, domain.Scope{}
-			if tc.crossChannel {
-				source = sliceChannel(t, recipient, tc.crossProject)
-				sourceBody = source.scope
-			}
-			task := sliceTask(t, h, recipient, "接收方")
-			upstream := sliceTask(t, h, source, "来源")
-			v := slicePublish(t, h, source, upstream, "仅分享此版本正文", domain.ArtifactVersion{})
-			newer := slicePublish(t, h, source, upstream, "未授权版本正文", v)
-			member := recipient.member(t, "接收成员", domain.Permanent)
-			grantPath := channelAPI(recipient.scope) + "/artifact-read-grants"
-			var grant domain.ArtifactReadGrant
-			in := sliceGrant(sourceBody, task, member, v)
-			sliceRequest(t, h, "POST", grantPath, in, "grant", 201, &grant)
-			path := versionAPI(recipient.scope, v)
-			q := "?read_grant_id=" + string(grant.ID)
-			if tc.crossChannel {
-				if body := sliceRequest(t, h, "GET", path+q, nil, "", 200, nil); !strings.Contains(body, "仅分享此版本正文") {
-					t.Fatal("authorized version body was not returned")
-				}
-				sliceRequest(t, h, "GET", path, nil, "", 404, nil)
-				sliceRequest(t, h, "GET", versionAPI(recipient.scope, newer)+q, nil, "", 404, nil)
-				sliceRequest(t, h, "GET", path+"?thread_id=removed&read_grant_id="+string(grant.ID), nil, "", 400, nil)
-				sliceRequest(t, h, "DELETE", channelAPI(source.scope)+"/artifact-read-grants/"+string(grant.ID), nil, "wrong-channel-revoke", 404, nil)
-				sliceRequest(t, h, "POST", grantPath, sliceGrant(recipient.scope, task, member, v), "wrong source", 404, nil)
-				wrongMember := source.member(t, "来源成员", domain.Permanent)
-				sliceRequest(t, h, "POST", grantPath, sliceGrant(sourceBody, task, wrongMember, v), "wrong member", 404, nil)
-			}
-			var revoked struct {
-				Status    domain.GrantStatus `json:"status"`
-				RevokedAt *time.Time         `json:"revoked_at"`
-			}
-			revokePath := grantPath + "/" + string(grant.ID)
-			first := sliceRequest(t, h, "DELETE", revokePath, nil, "revoke", 200, &revoked)
-			if revoked.Status != domain.GrantRevoked || revoked.RevokedAt == nil {
-				t.Fatal("revoke did not return a durable revoked status")
-			}
-			if first != sliceRequest(t, h, "DELETE", revokePath, nil, "revoke", 200, nil) {
-				t.Fatal("retried revoke did not return the original result")
-			}
-			var listed domain.Page[domain.ArtifactReadGrant]
-			sliceRequest(t, h, "GET", grantPath, nil, "", 200, &listed)
-			if len(listed.Items) != 1 || listed.Items[0].ID != grant.ID {
-				t.Fatal("list did not retain the exact revoked grant")
-			}
-			sliceRequest(t, h, "GET", path+q, nil, "", 404, nil)
-			sliceRequest(t, h, "POST", grantPath, in, "grant", 201, nil)
-			sliceRequest(t, h, "GET", path+q, nil, "", 404, nil)
-			sliceRequest(t, h, "GET", versionAPI(source.scope, v), nil, "", 200, nil)
-		})
-	}
-}
-
-func sliceMCP(t *testing.T, h http.Handler, token string, args any) string {
+func sliceMCP(t *testing.T, h http.Handler, token string, args domain.ToolReadAttachmentInput) string {
 	t.Helper()
 	raw, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-		"params": map[string]any{"name": "read_artifact", "arguments": args}})
+		"params": map[string]any{"name": "read_attachment", "arguments": args}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,62 +137,6 @@ func sliceMCP(t *testing.T, h http.Handler, token string, args any) string {
 		t.Fatalf("MCP status = %d: %s", resp.Code, resp.Body)
 	}
 	return resp.Body.String()
-}
-
-func sliceHoldRun(f fixture) <-chan string {
-	ready := make(chan string, 4)
-	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
-		at := time.Now().UTC()
-		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at, NativeSessionID: "stub"}); err != nil {
-			return domain.ExecutionReceipt{}, err
-		}
-		ready <- req.MCPToken
-		<-ctx.Done()
-		return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at, FinishedAt: &at}, nil
-	}
-	return ready
-}
-
-func sliceRunToken(t *testing.T, ready <-chan string) string {
-	t.Helper()
-	select {
-	case token := <-ready:
-		return token
-	case <-time.After(4 * time.Second):
-		t.Fatal("offline provider did not run")
-		return ""
-	}
-}
-
-func TestIndependentTaskNeedsGrantToReadAnotherTaskArtifact(t *testing.T) {
-	f := newFixture(t)
-	h := sliceRoutes(t, f)
-	source := sliceTask(t, h, f, "上游")
-	v := slicePublish(t, h, f, source, "仅分享此版本正文", domain.ArtifactVersion{})
-	ref := domain.ArtifactRef{ArtifactID: v.ArtifactID, VersionID: v.ID}
-	task := sliceTask(t, h, f, "下游")
-	member := f.member(t, "接收成员", domain.Permanent)
-	sliceAssign(t, f, task, member, false)
-	sliceRequest(t, h, "POST", channelAPI(f.scope)+"/tasks/"+string(task.ID)+"/attempts", domain.AttemptInput{}, "schedule", 201, nil)
-	ready := sliceHoldRun(f)
-	if err := f.s.Start(f.ctx); err != nil {
-		t.Fatal(err)
-	}
-	token := sliceRunToken(t, ready)
-	if got := sliceMCP(t, h, token, ref); strings.Contains(got, "仅分享此版本正文") {
-		t.Fatal("independent task disclosed the artifact without a read grant")
-	}
-	var grant domain.ArtifactReadGrant
-	path := channelAPI(f.scope) + "/artifact-read-grants"
-	sliceRequest(t, h, "POST", path, sliceGrant(domain.Scope{}, task, member, v), "grant live", 201, &grant)
-	in := domain.ToolReadArtifactInput{ArtifactRef: ref, ReadGrantID: grant.ID}
-	if got := sliceMCP(t, h, token, in); !strings.Contains(got, "仅分享此版本正文") {
-		t.Fatal("active read grant did not resolve the exact artifact")
-	}
-	sliceRequest(t, h, "DELETE", path+"/"+string(grant.ID), nil, "revoke live", 200, nil)
-	if got := sliceMCP(t, h, token, in); strings.Contains(got, "仅分享此版本正文") {
-		t.Fatal("revoked grant still disclosed the artifact to a live execution")
-	}
 }
 
 func TestTaskStartUsesOnlyItsOwnAssignmentAndConstraints(t *testing.T) {
@@ -326,7 +187,10 @@ func TestStoppedTaskDoesNotGateIndependentStart(t *testing.T) {
 	h := sliceRoutes(t, f)
 	tasks := channelAPI(f.scope) + "/tasks"
 	source := sliceTask(t, h, f, "核对原有数据")
-	version := slicePublish(t, h, f, source, "未获授权的原始数据", domain.ArtifactVersion{})
+	file, err := f.s.UploadAttachment(f.ctx, f.scope, "未公开.txt", strings.NewReader("未获授权的原始数据"), "private-input")
+	if err != nil {
+		t.Fatal(err)
+	}
 	work := sliceTask(t, h, f, "分析独立样本")
 	member := f.member(t, "分析成员", domain.Permanent)
 	sliceAssign(t, f, work, member, false)
@@ -337,8 +201,8 @@ func TestStoppedTaskDoesNotGateIndependentStart(t *testing.T) {
 	var attempt domain.Attempt
 	sliceRequest(t, h, "POST", path+"/attempts", domain.AttemptInput{}, "start independent", 201, &attempt)
 	run := startOfflineTask(t, f, work.ID)
-	if run.identity.AttemptID != attempt.ID || run.identity.MemberID != member.ID || strings.Contains(run.request.Prompt, string(version.ID)) {
-		t.Fatal("另一个任务停止后，独立工作未按原分派执行或引用了未授权的版本")
+	if run.identity.AttemptID != attempt.ID || run.identity.MemberID != member.ID || strings.Contains(run.request.Prompt, string(file.ID)) || strings.Contains(run.request.Prompt, "未获授权的原始数据") {
+		t.Fatal("另一个任务停止后，独立工作未按原分派执行或引用了未授权的附件")
 	}
 	var page domain.Page[domain.Task]
 	sliceRequest(t, h, "GET", tasks, nil, "", 200, &page)
@@ -347,50 +211,24 @@ func TestStoppedTaskDoesNotGateIndependentStart(t *testing.T) {
 	}
 }
 
-func TestRevokingCrossProjectGrantKeepsQueuedTaskIndependent(t *testing.T) {
+func TestOtherProjectRevocationKeepsQueuedTaskIndependent(t *testing.T) {
 	f := newFixture(t)
 	h := sliceRoutes(t, f)
 	source := sliceChannel(t, f, true)
-	upstream := sliceTask(t, h, source, "其他项目资料")
-	v := slicePublish(t, h, source, upstream, "仅分享此版本正文", domain.ArtifactVersion{})
+	owner := source.member(t, "其他项目成员", domain.Permanent)
+	grant := writeGrant(t, source, owner.ID, "source directory")
 	work := sliceTask(t, h, f, "独立任务")
 	member := f.member(t, "接收成员", domain.Permanent)
-	other := f.member(t, "其他成员", domain.Permanent)
 	sliceAssign(t, f, work, member, false)
-	path := channelAPI(f.scope)
-	grants := path + "/artifact-read-grants"
-	in := sliceGrant(source.scope, work, member, v)
-	var granted domain.ArtifactReadGrant
-	sliceRequest(t, h, "POST", grants, in, "original grant", 201, &granted)
 	var queued domain.Attempt
-	sliceRequest(t, h, "POST", path+"/tasks/"+string(work.ID)+"/attempts", domain.AttemptInput{}, "schedule", 201, &queued)
-	sliceRequest(t, h, "DELETE", grants+"/"+string(granted.ID), nil, "revoke before claim", 200, nil)
-	ready := sliceHoldRun(f)
-	if err := f.s.Start(f.ctx); err != nil {
-		t.Fatal(err)
+	sliceRequest(t, h, "POST", channelAPI(f.scope)+"/tasks/"+string(work.ID)+"/attempts", domain.AttemptInput{}, "schedule", 201, &queued)
+	var revoked domain.WorkspaceGrant
+	sliceRequest(t, h, "DELETE", channelAPI(source.scope)+"/workspace-grants/"+string(grant.ID), nil, "revoke before claim", 200, &revoked)
+	if revoked.ID != grant.ID || revoked.Status != domain.GrantRevoked {
+		t.Fatal("另一项目的授权未撤销")
 	}
-	token := sliceRunToken(t, ready)
-	identity, err := f.s.AuthenticateMember(f.ctx, token)
-	if err != nil || identity.AttemptID != queued.ID || identity.MemberID != member.ID {
-		t.Fatal("撤销资料读取授权影响了独立任务的启动")
-	}
-	args := map[string]any{"artifact_id": v.ArtifactID, "version_id": v.ID, "read_grant_id": granted.ID}
-	if got := sliceMCP(t, h, token, args); strings.Contains(got, "仅分享此版本正文") {
-		t.Fatal("启动前撤销的跨项目授权仍可读取资料")
-	}
-	var active domain.ArtifactReadGrant
-	sliceRequest(t, h, "POST", grants, in, "fresh grant", 201, &active)
-	args["read_grant_id"] = active.ID
-	if got := sliceMCP(t, h, token, args); !strings.Contains(got, "仅分享此版本正文") {
-		t.Fatal("接收成员无法通过新授权读取资料")
-	}
-	f.message(t, domain.MessageInput{Content: "请核对普通消息", RecipientMemberIDs: []domain.ID{other.ID}}, key("witness"))
-	witness := sliceRunToken(t, ready)
-	if got := sliceMCP(t, h, witness, args); strings.Contains(got, "仅分享此版本正文") {
-		t.Fatal("其他成员使用了不属于自己的资料授权")
-	}
-	args["project_id"] = source.scope.ProjectID
-	if got := sliceMCP(t, h, token, args); !strings.Contains(got, "-32602") {
-		t.Fatal("运行器可覆盖资料来源项目")
+	run := startOfflineTask(t, f, work.ID)
+	if run.identity.AttemptID != queued.ID || run.identity.MemberID != member.ID || strings.Contains(run.request.Prompt, string(grant.ID)) {
+		t.Fatal("其他项目撤权影响了独立工作的分派或泄漏来源授权")
 	}
 }

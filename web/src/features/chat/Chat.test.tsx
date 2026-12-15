@@ -475,7 +475,9 @@ it("阅读旧消息时新发言跨过未读分隔，回到底部后才继续归�
 
 it("输入区保留多附件和待重试文件，换行和上传失败时均不误发", async () => {
   const path = "/api/v1/projects/p1/channels/c1";
-  const attachments = ["甲.csv", "乙.csv"].map((file, index) => `[${file}](${path}/artifacts/a${index}/versions/v1/content)`);
+  const attachments = ["甲.csv", "乙.csv"].map((file, index) => ({
+    id: `a${index}`, markdown: `[${file}](${path}/attachments/a${index}/content)`,
+  }));
   localStorage.setItem("aw:v1:draft:" + path, JSON.stringify({ content: "保留\n换行", recipients: [], attachments }));
   const upload = { file: new File(["失败"], "未完成.txt"), error: "暂时无法上传", path, key: "upload" };
   const retry = vi.fn();

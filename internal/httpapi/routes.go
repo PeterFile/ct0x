@@ -131,9 +131,6 @@ func restRoutes(s domain.Service) []Route {
 		read(channelPath+"/workspace-grants", pageFields, func(q request) (domain.Page[domain.WorkspaceGrant], error) {
 			return s.Grants(q.ctx, q.scope, q.page)
 		}),
-		read(channelPath+"/artifact-read-grants", pageFields, func(q request) (domain.Page[domain.ArtifactReadGrant], error) {
-			return s.ArtifactGrants(q.ctx, q.scope, q.page)
-		}),
 		read(channelPath+"/sessions", pageFields, func(q request) (domain.Page[domain.Session], error) {
 			return s.Sessions(q.ctx, q.scope, q.page)
 		}),
@@ -206,19 +203,6 @@ func restRoutes(s domain.Service) []Route {
 			return s.WorkReport(q.ctx, q.scope, q.id("task"), q.id("report"))
 		}),
 
-		read(channelPath+"/artifacts", pageFields, func(q request) (domain.Page[domain.Artifact], error) {
-			return s.Artifacts(q.ctx, q.scope, q.page)
-		}),
-		read(channelPath+"/artifacts/{artifact}/versions", pageFields, func(q request) (domain.Page[domain.ArtifactVersion], error) {
-			return s.ArtifactVersions(q.ctx, q.scope, q.id("artifact"), q.page)
-		}),
-		read(versionPath+"/content", "read_grant_id", func(q request) (domain.ArtifactContent, error) {
-			ref := domain.ArtifactRef{ArtifactID: q.id("artifact"), VersionID: q.id("version")}
-			if q.query.Has("read_grant_id") {
-				return s.GrantedArtifactContent(q.ctx, q.scope, ref, domain.ID(q.query.Get("read_grant_id")))
-			}
-			return s.ArtifactContent(q.ctx, q.scope, ref)
-		}),
 		read(projectPath+"/project-experiences", pageFields+" "+"q"+" "+"channel_id", func(q request) (domain.Page[domain.ProjectExperience], error) {
 			return s.Experiences(q.ctx, q.scope, q.query.Get("q"), q.page)
 		}),
@@ -297,12 +281,6 @@ func restRoutes(s domain.Service) []Route {
 		change(http.MethodDelete, channelPath+"/workspace-grants/{grant}", "", http.StatusOK, func(q request, _ noBody, mutation domain.Mutation) (domain.WorkspaceGrant, error) {
 			return s.RevokeGrant(q.ctx, q.scope, q.id("grant"), mutation)
 		}),
-		change(http.MethodPost, channelPath+"/artifact-read-grants", "", http.StatusCreated, func(q request, body domain.ArtifactReadGrantInput, mutation domain.Mutation) (domain.ArtifactReadGrant, error) {
-			return s.GrantArtifactRead(q.ctx, q.scope, body, mutation)
-		}),
-		change(http.MethodDelete, channelPath+"/artifact-read-grants/{grant}", "", http.StatusOK, func(q request, _ noBody, mutation domain.Mutation) (domain.ArtifactReadGrant, error) {
-			return s.RevokeArtifactRead(q.ctx, q.scope, q.id("grant"), mutation)
-		}),
 		change(http.MethodPost, channelPath+"/sessions/{session}/compact", "", http.StatusOK, func(q request, _ noBody, mutation domain.Mutation) (domain.Session, error) {
 			return s.CompactSession(q.ctx, q.scope, q.id("session"), mutation)
 		}),
@@ -328,9 +306,6 @@ func restRoutes(s domain.Service) []Route {
 			return s.HandbackWork(q.ctx, q.scope, q.id("task"), body, mutation)
 		}),
 
-		change(http.MethodPost, channelPath+"/artifacts", "", http.StatusCreated, func(q request, body domain.PublishInput, mutation domain.Mutation) (domain.ArtifactVersion, error) {
-			return s.PublishArtifact(q.ctx, q.scope, body, mutation)
-		}),
 		attachmentUploadRoute(s),
 		read(channelPath+"/attachments/{attachment}/content", "", func(q request) (domain.AttachmentContent, error) {
 			return s.AttachmentContent(q.ctx, q.scope, q.id("attachment"))

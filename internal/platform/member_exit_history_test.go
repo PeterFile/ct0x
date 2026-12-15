@@ -1,13 +1,15 @@
 package platform_test
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
 	"agentworkspace/internal/domain"
 )
 
-func TestTemporaryMemberExitPreservesSpeechArtifactAndUnsettledAttempt(t *testing.T) {
+func TestTemporaryMemberExitPreservesSpeechFileAndUnsettledAttempt(t *testing.T) {
 	f := newFixture(t)
 	member := f.member(t, "临时调查员", domain.Temporary)
 	grant := writeGrant(t, f, member.ID, "member directory")
@@ -22,13 +24,13 @@ func TestTemporaryMemberExitPreservesSpeechArtifactAndUnsettledAttempt(t *testin
 		t.Fatal(err)
 	}
 	body := "报告正文"
-	result, err := f.s.CallMemberTool(f.ctx, id, domain.MemberCall{Name: domain.ToolPublishArtifact, PayloadSHA256: key("report").PayloadSHA256,
-		Input: domain.ToolPublishInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "report"},
-			PublishInput: domain.PublishInput{Name: "report.txt", Content: &body}}})
+	result, err := f.s.CallMemberTool(f.ctx, id, domain.MemberCall{Name: domain.ToolWriteWorkspaceFile, PayloadSHA256: key("report").PayloadSHA256,
+		Input: domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "report"},
+			WriteGrantID: grant.ID, Path: "report.txt", Content: body}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	version := result.(domain.ArtifactVersion)
+	written := result.(domain.ToolWriteWorkspaceFileResult)
 	if _, err := f.s.CancelAttempt(f.ctx, id.ProjectID, id.AttemptID, key("cancel")); err != nil {
 		t.Fatal(err)
 	}
@@ -43,9 +45,14 @@ func TestTemporaryMemberExitPreservesSpeechArtifactAndUnsettledAttempt(t *testin
 	}) {
 		t.Fatalf("member speech missing after exit: %v", err)
 	}
-	content, err := f.s.ArtifactContent(f.ctx, id.Scope, domain.ArtifactRef{ArtifactID: version.ArtifactID, VersionID: version.ID})
-	if err != nil || content.Content != body || content.Version.AuthorID != member.ID {
-		t.Fatalf("member artifact after exit = %+v, %v", content, err)
+	data, err := os.ReadFile(filepath.Join(grant.ResolvedRoot, "report.txt"))
+	if err != nil || string(data) != body {
+		t.Fatalf("成员退出后文件不一致 %v", err)
+	}
+	run, err := f.s.AgentRun(f.ctx, id.TurnID)
+	if err != nil || run.MemberID != member.ID || len(run.Operations) != 1 ||
+		run.Operations[0].ID != written.OperationID || run.Operations[0].AfterHash != key(body).PayloadSHA256 {
+		t.Fatalf("成员退出后丢失文件写入记录 %v", err)
 	}
 	pending, err := f.s.UnknownAttempts(f.ctx, id.Scope, domain.PageQuery{})
 	if err != nil || !slices.ContainsFunc(pending.Items, func(a domain.UnknownAttempt) bool {

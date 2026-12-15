@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"mime"
 	"net/http"
 	"strconv"
@@ -151,20 +150,10 @@ func memberMCP(s domain.Service) http.HandlerFunc {
 					writeRPCError(w, 200, call.ID, -32602, "工具参数无效")
 					return
 				}
-				var receipt domain.ToolResponseReceipt
 				result, err := s.CallMemberTool(r.Context(), identity, domain.MemberCall{
 					Name: tool.Name, Input: input, PayloadSHA256: canonicalSHA(input),
-					DeferReceipt: func(record domain.ToolResponseReceipt) { receipt = record },
 				})
-				writeToolResult(w, call.ID, result, err, func() {
-					observe()
-					if receipt == nil {
-						return
-					}
-					if err := receipt(deliveryCtx); err != nil {
-						slog.Error("MCP 工具响应回执落盘失败", "turn_id", identity.TurnID, "tool", tool.Name, "error", err)
-					}
-				})
+				writeToolResult(w, call.ID, result, err, observe)
 				return
 			}
 			writeRPCError(w, 200, call.ID, -32602, "未定义此成员工具")

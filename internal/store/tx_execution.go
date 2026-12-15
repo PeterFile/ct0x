@@ -226,7 +226,7 @@ func (r repository) runActivity(t domain.Turn, q domain.PageQuery) (domain.RunAc
 		return
 	}, q, func(entry auditEntry) []string { return []string{strconv.FormatInt(entry.seq, 10)} },
 		`SELECT a.seq,a.event_type FROM audit_events a INDEXED BY idx_audit_events_entity WHERE `+runAuditScope+
-			` AND a.event_type IN ('run_message','artifact_read','workspace_read')`, "a.seq", args...)
+			` AND a.event_type IN ('run_message','workspace_read')`, "a.seq", args...)
 	out := domain.RunActivity{NextCursor: page.NextCursor}
 	if err != nil || len(page.Items) == 0 {
 		return out, err
@@ -238,16 +238,6 @@ func (r repository) runActivity(t domain.Turn, q domain.PageQuery) (domain.RunAc
 			AND json_extract(a.payload_json,'$.message_id')=m.id
 			WHERE `+runAuditScope+` AND a.event_type='run_message' AND a.seq BETWEEN ? AND ?
 			AND m.source_kind='member' ORDER BY a.seq DESC`, window...)
-		if err != nil {
-			return out, err
-		}
-	}
-	if slices.ContainsFunc(page.Items, func(entry auditEntry) bool { return entry.kind == "artifact_read" }) {
-		out.ArtifactReads, err = readList(r, func(row scanner) (read domain.ArtifactRead, err error) {
-			err = row.Scan(jsonInto(&read.ArtifactRef), &read.ID, when(&read.CreatedAt))
-			return
-		}, `SELECT a.payload_json,a.id,a.created_at FROM audit_events a INDEXED BY idx_audit_events_entity
-			WHERE `+runAuditScope+` AND a.event_type='artifact_read' AND a.seq BETWEEN ? AND ? ORDER BY a.seq DESC`, window...)
 		if err != nil {
 			return out, err
 		}

@@ -22,7 +22,6 @@ const (
 	messagesPath      = channelPath + "/messages"
 	channelByNamePath = projectPath + "/channels/by-name/{name}"
 	taskPath          = channelPath + "/tasks/{task}"
-	versionPath       = channelPath + "/artifacts/{artifact}/versions/{version}"
 	attemptPath       = projectPath + "/attempts/{attempt}"
 	pageFields        = "before limit"
 	scopeFields       = "project_id channel_id"
@@ -58,7 +57,7 @@ func readRequest(r *http.Request, fields string) (request, error) {
 		}
 	}
 	q.query = values
-	for _, name := range strings.Fields("project channel profile provider skill decision run member grant message task dep attempt attachment artifact version experience report session name") {
+	for _, name := range strings.Fields("project channel profile provider skill decision run member grant message task dep attempt attachment experience report session name") {
 		if !bounded(r.PathValue(name), 256) {
 			return q, domain.Invalid
 		}
@@ -94,7 +93,7 @@ func readRequest(r *http.Request, fields string) (request, error) {
 			return q, domain.Invalid
 		}
 	}
-	for _, name := range []string{"member_id", "message_id", "read_grant_id"} {
+	for _, name := range []string{"member_id", "message_id"} {
 		if !bounded(values.Get(name), 256) {
 			return q, domain.Invalid
 		}

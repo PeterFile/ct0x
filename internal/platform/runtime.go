@@ -1131,10 +1131,6 @@ func recordAcceptedInput(tx domain.Transaction, events *[]domain.Event, turn *do
 		}
 		return err
 	}
-	grants, err := artifactGrantRevisionPrefix(tx, turn.Scope, turn.MemberID)
-	if err != nil || !strings.HasPrefix(plan.revision, grants) {
-		return err
-	}
 	return saveContextProgress(tx, *turn, native, plan.sequence, plan.revision, job.session)
 }
 

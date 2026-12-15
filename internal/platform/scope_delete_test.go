@@ -122,36 +122,33 @@ func TestHardDeleteScopeRetainsAuditAndProtectsLiveReferences(t *testing.T) {
 	}
 }
 
-func TestHardDeleteScopeRevokesCrossScopeGrantsWithoutBlockingOtherTasks(t *testing.T) {
+func TestHardDeleteScopeRemovesAttachmentsWithoutBlockingOtherTasks(t *testing.T) {
 	f := newFixture(t)
 	h := sliceRoutes(t, f)
 	source := sliceChannel(t, f, true)
-	upstream := sliceTask(t, h, source, "上游待删除")
-	version := slicePublish(t, h, source, upstream, "即将删除的授权版本", domain.ArtifactVersion{})
-	downstream := sliceTask(t, h, f, "独立任务")
+	file, err := f.s.UploadAttachment(f.ctx, source.scope, "源资料.txt", strings.NewReader("仅属于源项目"), "source-file")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := attachmentAPI(source.scope, file)
+	sliceRequest(t, h, http.MethodGet, path, nil, "", 200, nil)
+	work := sliceTask(t, h, f, "独立任务")
 	member := f.member(t, "接收者", domain.Permanent)
-	sliceAssign(t, f, downstream, member, false)
-	destination := channelAPI(f.scope)
-	grantPath := destination + "/artifact-read-grants"
-	in := sliceGrant(source.scope, downstream, member, version)
-	var grant domain.ArtifactReadGrant
-	sliceRequest(t, h, http.MethodPost, grantPath, in, "shared-grant", 201, &grant)
-
-	sourcePath := "/api/v1/projects/" + string(source.scope.ProjectID)
+	sliceAssign(t, f, work, member, false)
 	var receipt domain.ScopeDeleteReceipt
-	sliceRequest(t, h, http.MethodDelete, sourcePath, domain.ScopeDeleteInput{ConfirmName: "来源项目"}, "purge-source", 200, &receipt)
-	path := destination + "/tasks/" + string(downstream.ID)
-	sliceRequest(t, h, http.MethodPost, path+"/attempts", domain.AttemptInput{}, "unrelated-start", 201, nil)
-	sliceRequest(t, h, http.MethodPost, grantPath, in, "shared-grant", 404, nil)
+	sliceRequest(t, h, http.MethodDelete, "/api/v1/projects/"+string(source.scope.ProjectID), domain.ScopeDeleteInput{ConfirmName: "来源项目"}, "purge-source", 200, &receipt)
+	if receipt.AuditID == "" || receipt.Scope.ProjectID != source.scope.ProjectID {
+		t.Fatal("缺少源项目删除回执")
+	}
+	sliceRequest(t, h, http.MethodGet, path, nil, "", 404, nil)
 	raw, err := sql.Open("sqlite", f.databasePath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer raw.Close()
-	var state string
-	var lost domain.ID
-	if err := raw.QueryRowContext(t.Context(), `SELECT status,source_loss_receipt FROM artifact_read_grants WHERE id=?`, grant.ID).
-		Scan(&state, &lost); err != nil || state != "revoked" || lost != receipt.AuditID {
-		t.Fatalf("lost grant status=%q receipt=%q err=%v", state, lost, err)
+	var files, foreignKeys int
+	if err := raw.QueryRowContext(t.Context(), `SELECT (SELECT count(*) FROM chat_attachments WHERE id=?), (SELECT count(*) FROM pragma_foreign_key_check)`, file.ID).Scan(&files, &foreignKeys); err != nil || files != 0 || foreignKeys != 0 {
+		t.Fatalf("删除项目后附件记录=%d 外键错误=%d err=%v", files, foreignKeys, err)
 	}
+	sliceRequest(t, h, http.MethodPost, channelAPI(f.scope)+"/tasks/"+string(work.ID)+"/attempts", domain.AttemptInput{}, "unrelated-start", 201, nil)
 }

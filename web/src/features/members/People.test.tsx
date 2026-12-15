@@ -32,7 +32,7 @@ it("在成员头像上用键盘打开菜单、返回原头像并按身份选择�
 });
 
 it.each(["成员", "模板"])("原%s仅有停用工具时不能在保存时自动恢复默认权限", async kind => {
-  const original = { id: "item", name: "林青", role: "开发", provider_id: "p", created_at, tools: ["retired_tool"] as unknown as Member["tools"] };
+  const original = { id: "item", name: "林青", role: "开发", provider_id: "p", created_at, tools: ["publish_artifact", "read_artifact"] as unknown as Member["tools"] };
   const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json(original));
   vi.stubGlobal("fetch", save);
   if (kind === "成员") {
@@ -50,7 +50,8 @@ it.each(["成员", "模板"])("原%s仅有停用工具时不能在保存时自�
   expect(screen.getByRole("alert")).toHaveTextContent("请明确选择可用的工具");
   expect(save).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText("工具权限"));
-  expect(screen.queryByRole("checkbox", { name: "提交成果" })).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: /提交成果|发布成果|读取成果/ })).toBeNull();
+  expect(screen.getByRole("checkbox", { name: "读取聊天附件" })).not.toBeChecked();
   fireEvent.click(screen.getByRole("checkbox", { name: "读取频道" }));
   fireEvent.click(button);
   await waitFor(() => expect(save).toHaveBeenCalledOnce());

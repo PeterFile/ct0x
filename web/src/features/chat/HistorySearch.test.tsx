@@ -10,7 +10,7 @@ it("在匹配片段中保留大小写、隐藏附件地址并跳到原消息", a
   const member: Member = { ...scope, id: "a", name: "林青", status: "active", join_kind: "manual" };
   const message: Message = {
     ...scope, id: "message", sequence: 1, source_kind: "member", sender_id: member.id,
-    content: "旧记录".repeat(200) + "已核对 CSV[1] [报告](/api/v1/projects/p1/artifacts/report/versions/1/content)",
+    content: "旧记录".repeat(200) + "已核对 CSV[1] [报告](/api/v1/projects/p1/channels/c1/attachments/report/content)",
   };
   vi.stubGlobal("fetch", async () => Response.json({ items: [message] }));
   const onJump = vi.fn();
@@ -26,7 +26,7 @@ it("在匹配片段中保留大小写、隐藏附件地址并跳到原消息", a
 });
 
 it("先提取正文再高亮，粗体、列表、内联代码与链接不会泄漏标记或地址", async () => {
-  const content = "- **十二月订单.csv**\n- `count * 2` [说明](https://example.test/guide) [附件](/api/v1/projects/p1/artifacts/a/versions/v1/content)";
+  const content = "- **十二月订单.csv**\n- `count * 2` [说明](https://example.test/guide) [附件](/api/v1/projects/p1/channels/c1/attachments/a/content)";
   vi.stubGlobal("fetch", async () => Response.json({ items: [{ id: "m", sender_id: "platform", created_at: "2026-12-01", source_kind: "platform", content }] }));
   render(<HistorySearch path="/channel" revision={1} onJump={vi.fn()} />);
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "订单.csv" } });

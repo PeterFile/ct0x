@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -62,7 +63,6 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			req.SystemPrompt += " 当前回合是定向讨论，请在原频道直接回答原问题。没有新问题时不要再次唤醒队友。"
 		}
 		var assignment domain.ID
-		var artifactRefs []domain.ArtifactRef
 		var task domain.TaskDetails
 		if job.turn.TaskID == "" {
 			req.SystemPrompt += " 用户希望指定队友本人回答时，结合原话和上下文，通过 list_members 确认唯一成员 ID，用 send_message 的 recipient_member_ids 定向邀请一次并引用原问题。检查 deliveries 是否有目标投递。已投递时让对方直接回答，不代答、不建任务。未投递时说明原因，不声称对方已收到。"
@@ -161,14 +161,6 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			input.SharedExperienceID = shared.ID
 			input.Experience = append([]domain.ProjectExperience{shared}, input.Experience...)
 		}
-		input.ArtifactReads, err = tx.ArtifactReadReferences(scope, job.member.ID, artifactRefs)
-		if err != nil {
-			return err
-		}
-		grantRevision, err := artifactGrantRevisionPrefix(tx, scope, job.member.ID)
-		if err != nil {
-			return err
-		}
 		var skillIDs []domain.ID
 		if len(job.member.Skills) != 0 {
 			type skillSourceKey struct {
@@ -233,10 +225,9 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			Account       string
 			Model         string
 			ThinkingLevel string
-			ArtifactReads []domain.ArtifactReadReference `json:"ArtifactReads,omitempty"`
-			Summary       *contextpack.Summary           `json:"Summary,omitempty"`
-			Worktree      *contextpack.WorktreeTarget    `json:"Worktree,omitempty"`
-		}{p.ID, p.CoordinatorMemberID, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Permissions, input.Facts, input.Experience, skillIDs, job.node.ID, status.Selection(), status.PiAccountProvider, req.Model, req.ThinkingLevel, input.ArtifactReads, input.Summary, input.Worktree})
+			Summary       *contextpack.Summary        `json:"Summary,omitempty"`
+			Worktree      *contextpack.WorktreeTarget `json:"Worktree,omitempty"`
+		}{p.ID, p.CoordinatorMemberID, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Permissions, input.Facts, input.Experience, skillIDs, job.node.ID, status.Selection(), status.PiAccountProvider, req.Model, req.ThinkingLevel, input.Summary, input.Worktree})
 		if err != nil {
 			return err
 		}
@@ -269,11 +260,11 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			plan.sequence, err = confirmedContextThrough(packed, input.AfterSequence, deliveredThrough)
 			return packed, err
 		}
-		packed, err := build(grantRevision + hash(string(serialized)))
+		packed, err := build(toolRevisionPrefix(job.member) + hash(string(serialized)))
 		var budget *contextpack.BudgetError
 		if input.Summary != nil && input.AfterSequence == 0 && errors.As(err, &budget) {
 			input.Summary, input.SummaryEvidence, input.SummarySnapshot, input.SummaryManifest = nil, nil, nil, nil
-			packed, err = build(grantRevision + hash("without compaction summary\n"+string(serialized)))
+			packed, err = build(toolRevisionPrefix(job.member) + hash("without compaction summary\n"+string(serialized)))
 		}
 		if err != nil {
 			return err
@@ -306,7 +297,8 @@ func runtimeMemberCurrent(r domain.Reader, job run) error {
 	}
 	if member.Status != domain.MemberActive || member.ProviderID != job.member.ProviderID ||
 		member.Model != job.member.Model || member.ThinkingLevel != job.member.ThinkingLevel ||
-		member.TaskID != "" && member.TaskID != job.turn.TaskID || !slices.Equal(member.Tools, job.member.Tools) ||
+		member.TaskID != "" && member.TaskID != job.turn.TaskID || member.ToolRevision != job.member.ToolRevision ||
+		!slices.Equal(member.Tools, job.member.Tools) ||
 		!slices.Equal(member.Skills, job.member.Skills) {
 		return domain.PreconditionFailed
 	}
@@ -371,7 +363,7 @@ func workspacePermissions(r domain.Reader, a access, grants []domain.WorkspaceGr
 	var target *contextpack.WorktreeTarget
 	if tree := a.attempt.Worktree; tree != nil {
 		target = &contextpack.WorktreeTarget{Path: tree.Path,
-			Instruction: "本轮在此 Git 工作树内修改和验证。完成后说明改动和检查结果。平台会封存工作树，用户可查看差异并手动合回，无需为合回提交成果。用 read_workspace_file 读取工作树文件，用 write_workspace_file 写入完整正文。读取时将这里的 write_grant_id 填入 read_grant_id，写入时沿用 write_grant_id。path 填工作树内的相对路径。"}
+			Instruction: "本轮在此 Git 工作树内修改和验证。完成后说明改动和检查结果。平台会封存工作树，用户可查看差异并手动合回。用 read_workspace_file 读取工作树文件，用 write_workspace_file 写入完整正文。读取时将这里的 write_grant_id 填入 read_grant_id，写入时沿用 write_grant_id。path 填工作树内的相对路径。"}
 	}
 	for _, g := range grants {
 		if target != nil {
@@ -513,12 +505,8 @@ func messageOrder(a, b domain.Message) int {
 	return 0
 }
 
-func artifactGrantRevisionPrefix(r domain.Reader, scope domain.Scope, member domain.ID) (string, error) {
-	state, err := r.ArtifactGrantState(scope, member)
-	if err != nil {
-		return "", err
-	}
-	return "grants:" + hash(state) + ":", nil
+func toolRevisionPrefix(member domain.Member) string {
+	return "tools:" + strconv.FormatInt(member.ToolRevision, 10) + ":"
 }
 
 func skillObservedAt(s domain.SkillSnapshot) time.Time {

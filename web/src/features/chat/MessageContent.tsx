@@ -24,14 +24,9 @@ const maximumText = 128_000;
 
 function previewURL(path: string, url?: string) {
   const attachments = `${path}/attachments/`;
-  if (url?.startsWith(attachments)) {
-    const [id, content, ...extra] = url.slice(attachments.length).split("/");
-    return fileID.test(id) && content === "content" && !extra.length ? url : undefined;
-  }
-  const prefix = `${path}/artifacts/`;
-  if (!url?.startsWith(prefix)) return;
-  const [artifact, relation, version, content, ...remainder] = url.slice(prefix.length).split("/");
-  if (relation === "versions" && content === "content" && remainder.length === 0 && fileID.test(artifact) && fileID.test(version)) return url;
+  if (!url?.startsWith(attachments)) return;
+  const [id, content, ...extra] = url.slice(attachments.length).split("/");
+  return fileID.test(id) && content === "content" && !extra.length ? url : undefined;
 }
 
 function readableText(node: Nodes): string {
@@ -178,9 +173,8 @@ function previewData(content: FileContent): PreviewData {
   return { url: URL.createObjectURL(new Blob([bytes], { type: type ?? "application/octet-stream" })), image: !!type, cropped: false };
 }
 
-export function FilePreview({ reference, content, onClose }: {
+export function FilePreview({ reference, onClose }: {
   reference: PreviewReference;
-  content?: FileContent;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -195,8 +189,7 @@ export function FilePreview({ reference, content, onClose }: {
   useEffect(() => {
     const controller = new AbortController();
     let objectURL: string | undefined;
-    const load = content ? Promise.resolve(content) : request<FileContent>(reference.url, { signal: controller.signal });
-    void load.then(file => {
+    void request<FileContent>(reference.url, { signal: controller.signal }).then(file => {
       if (controller.signal.aborted) return;
       const data = previewData(file);
       objectURL = data.url;
@@ -208,7 +201,7 @@ export function FilePreview({ reference, content, onClose }: {
       controller.abort();
       if (objectURL) URL.revokeObjectURL(objectURL);
     };
-  }, [content, reference.url]);
+  }, [reference.url]);
 
   return createPortal(<dialog ref={dialog} className="chat-file-preview" aria-label={reference.name} onClose={onClose}>
     <header>

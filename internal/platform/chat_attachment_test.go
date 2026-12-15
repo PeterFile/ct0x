@@ -77,10 +77,8 @@ func TestChatAttachmentUpload(t *testing.T) {
 	if independent.ID == first.ID {
 		t.Fatalf("the same key exposed another channel's file: %+v", independent)
 	}
-	var listed domain.Page[domain.Artifact]
-	sliceRequest(t, handler, http.MethodGet, channelAPI(f.scope)+"/artifacts", nil, "", http.StatusOK, &listed)
-	if len(listed.Items) != 0 {
-		t.Fatalf("unexpected artifact list: %+v", listed.Items)
+	for _, old := range []string{"/artifacts", "/artifact-read-grants", "/artifacts/a/versions/v/content"} {
+		sliceRequest(t, handler, http.MethodGet, channelAPI(f.scope)+old, nil, "", http.StatusNotFound, nil)
 	}
 
 	message := domain.MessageInput{Content: "[原稿](" + attachmentAPI(f.scope, first) + ")", AttachmentIDs: []domain.ID{first.ID}}
@@ -235,4 +233,55 @@ func TestSharedExperienceDoesNotGrantAttachmentAccess(t *testing.T) {
 		domain.ToolReadAttachmentInput{AttachmentID: file.ID}); !errors.Is(err, domain.Forbidden) {
 		t.Fatalf("分享经验不应授予原消息附件的读取权限：%v", err)
 	}
+}
+
+func TestRetiredToolsCannotBroadenPermissions(t *testing.T) {
+	f := newFixture(t)
+	member, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{Name: "限定成员", ProviderID: "test", Tools: []domain.ToolName{domain.ToolReadHistory}}, key("restricted member"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, err := f.s.SaveProfile(f.ctx, "", domain.ProfileInput{Name: "限定档案", Role: "只读", ProviderID: "test", Tools: []domain.ToolName{domain.ToolReadHistory}}, key("restricted profile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tools := range [][]domain.ToolName{{"read_artifact"}, {"publish_artifact"}, {domain.ToolReadAttachment, "read_artifact"}, {domain.ToolReadHistory, "unknown_tool"}} {
+		m, p := member.MemberInput, profile.ProfileInput
+		m.Tools, p.Tools = tools, tools
+		name := string(tools[0])
+		if _, err := f.s.SaveMember(f.ctx, f.scope, member.ID, m, key("member "+name)); !errors.Is(err, domain.Invalid) {
+			t.Fatalf("成员接受了未知工具 %v, %v", tools, err)
+		}
+		if _, err := f.s.SaveProfile(f.ctx, profile.ID, p, key("profile "+name)); !errors.Is(err, domain.Invalid) {
+			t.Fatalf("档案接受了未知工具 %v, %v", tools, err)
+		}
+		if err := f.db.View(f.ctx, func(r domain.Reader) error {
+			savedMember, err := r.Member(f.scope, member.ID)
+			if err != nil {
+				return err
+			}
+			savedProfile, err := r.Profile(profile.ID)
+			if err != nil {
+				return err
+			}
+			for _, saved := range [][]domain.ToolName{savedMember.Tools, savedProfile.Tools} {
+				if len(saved) != 1 || saved[0] != domain.ToolReadHistory {
+					t.Fatalf("拒绝未知工具后权限变化 %v", saved)
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func chatWithAttachment(t *testing.T, f fixture, worker domain.Member, text, content string) (domain.MessageInput, domain.Attachment) {
+	t.Helper()
+	file, err := f.s.UploadAttachment(f.ctx, f.scope, "样本.txt", strings.NewReader(content), "context-input")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return domain.MessageInput{Content: text + " [样本](" + attachmentAPI(f.scope, file) + ")",
+		RecipientMemberIDs: []domain.ID{worker.ID}, AttachmentIDs: []domain.ID{file.ID}}, file
 }

@@ -427,7 +427,7 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 			t.Fatalf("open or duplicate schema: %+v", tool)
 		}
 		names[tool.Name] = true
-		if tool.Name == "submit_result" {
+		if tool.Name == "submit_result" || tool.Name == "publish_artifact" || tool.Name == "read_artifact" {
 			t.Fatal("removed tool still advertised")
 		}
 	}
@@ -454,11 +454,8 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 		{"list_members", `"Limit":1`},
 		{"list_workspace_directory", `"read_grant_id":"grant","project_id":"forged"`},
 		{"list_workspace_directory", `"path":"."`},
-		{"read_artifact", `"read_grant_id":"grant","path":"data"`},
-		{"publish_artifact", `"idempotency_key":"v1","name":"data","path":"private.txt"`},
-		{"publish_artifact", `"idempotency_key":"v1","name":"data","path":"private.txt","content":"x"`},
-		{"publish_artifact", `"idempotency_key":"v1","name":"data"`},
-		{"publish_artifact", `"idempotency_key":"v1","name":"data","write_grant_id":"grant","write_path":"data","content":"x"`},
+		{"read_artifact", `"artifact_id":"a","version_id":"v"`},
+		{"publish_artifact", `"idempotency_key":"v1","name":"data","content":"x"`},
 		{"read_attachment", `"attachment_id":"file","read_grant_id":"grant","path":"data"`},
 		{"read_attachment", `"attachment_id":"file","report_id":"report"`},
 		{"record_project_experience", `"idempotency_key":"remember","original_message_id":"message","problem":"格式","decision":"保留","component":"csv","applicable_version":"v1","attachment_id":"file"`},
@@ -496,5 +493,35 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 	headers.Set("Authorization", "Bearer forged")
 	if w := post(`{"jsonrpc":"2.0","id":3,"method":"ping"}`); w.Code != 401 || w.Header().Get("WWW-Authenticate") == "" {
 		t.Fatalf("auth: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestOversizeToolPayloadDoesNotReportDelivery(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		delivered  bool
+	}{
+		{"within limit", "样本", true},
+		{"escaped payload above limit", strings.Repeat("<", domain.MaxMCPToolPayloadBytes/6+1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			observed := 0
+			writeToolResult(w, json.RawMessage("1"), tc.body, nil, func() { observed++ })
+			var reply struct {
+				Result json.RawMessage
+				Error  *struct{ Code int }
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || w.Code != http.StatusOK {
+				t.Fatalf("HTTP %d %v", w.Code, err)
+			}
+			if tc.delivered {
+				if observed != 1 || len(reply.Result) == 0 || reply.Error != nil {
+					t.Fatal("工具响应未送达")
+				}
+			} else if observed != 0 || len(reply.Result) != 0 || reply.Error == nil || reply.Error.Code != -32603 {
+				t.Fatal("超限响应不应有成功回执或正文")
+			}
+		})
 	}
 }
