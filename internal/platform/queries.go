@@ -111,10 +111,6 @@ func (s *Service) Skill(ctx context.Context, scope domain.Scope, id domain.ID) (
 	return view(ctx, s, func(r domain.Reader) (domain.SkillSnapshot, error) { return r.Skill(scope, id) })
 }
 
-func (s *Service) SubmissionReceipts(ctx context.Context, scope domain.Scope, ids []domain.ID) ([]domain.SubmissionReceipt, error) {
-	return view(ctx, s, func(r domain.Reader) ([]domain.SubmissionReceipt, error) { return r.SubmissionReceipts(scope, ids) })
-}
-
 func (s *Service) PendingDecisions(ctx context.Context, scope domain.Scope, q domain.PageQuery) (domain.Page[domain.Decision], error) {
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Decision], error) { return r.PendingDecisions(scope, q) })
 }

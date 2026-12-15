@@ -48,19 +48,3 @@ func (r repository) InsertReview(s domain.Scope, x domain.Review) error {
 		VALUES(?,?,?,?,?,?,?,?,?,?)`, x.ID, s.ProjectID, s.ChannelID, x.TaskID, x.TaskRevision, x.SubmissionID, x.Outcome,
 		x.ReviewedBy, x.Reason, stamp(x.CreatedAt))
 }
-
-func (r repository) SubmissionReceipts(s domain.Scope, ids []domain.ID) ([]domain.SubmissionReceipt, error) {
-	return readList(r, func(row scanner) (x domain.SubmissionReceipt, err error) {
-		err = row.Scan(&x.TaskID, &x.TaskRevision, &x.SubmissionID, &x.SourceMessageID, &x.AnswerMessageID, &x.Pending, jsonInto(&x.AnswerReview))
-		return
-	}, `WITH requested AS (SELECT value FROM json_each(?))
-		SELECT d.task_id,d.task_revision,s.id AS submission_id,d.source_message_id,
-			COALESCE(d.answer_reply_message_id,'') AS answer_message_id,
-			d.status='open' AND (`+decisionPolicyCurrent+`) AND (`+decisionTaskCurrent+`) AS pending,
-			`+decisionReviewReceipt+` AS answer_review
-		FROM decisions d JOIN submissions s ON s.id=d.question_json->>'submission_id'
-			AND s.task_id=d.task_id AND s.task_revision=d.task_revision AND s.project_id=d.project_id AND s.channel_id=d.channel_id
-		WHERE d.project_id=? AND d.channel_id=? AND d.recipient_id='user' AND d.question_json->>'action'='review_submission'
-			AND (d.source_message_id IN requested OR d.answer_reply_message_id IN requested)
-	`, jsonArray(ids), s.ProjectID, s.ChannelID)
-}

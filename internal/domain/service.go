@@ -219,7 +219,6 @@ type Service interface {
 	InboxMessages(context.Context, Scope, bool, PageQuery) (Page[InboxMessage], error)
 	MarkInboxRead(context.Context, InboxReadInput, Mutation) (int, error)
 	PendingDecisions(context.Context, Scope, PageQuery) (Page[Decision], error)
-	SubmissionReceipts(context.Context, Scope, []ID) ([]SubmissionReceipt, error)
 	DecisionReceipts(context.Context, Scope, PageQuery) (Page[Decision], error)
 	AnswerDecision(context.Context, ID, AnswerInput, Mutation) (Decision, error)
 	Skills(context.Context, Scope, string, PageQuery) (Page[SkillSnapshot], error)
