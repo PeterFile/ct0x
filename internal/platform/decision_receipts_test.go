@@ -14,8 +14,8 @@ import (
 func TestConsoleDecisionReceiptsKeepOriginalTurnsAfterRestart(t *testing.T) {
 	f, a, b := sharedGapRuns(t)
 	other := sliceChannel(t, f.fixture, false)
-	first := reportSharedGap(t, f, a, "财务样本", "ask finance")
-	second := reportSharedGap(t, f, b, "客服样本", "ask support")
+	first := reportSharedGap(t, f, a, "财务样本", "ask-finance")
+	second := reportSharedGap(t, f, b, "客服样本", "ask-support")
 	if first.ID == second.ID || first.SourceMessageID == second.SourceMessageID || first.AuthorTurnID != a.identity.TurnID || second.AuthorTurnID != b.identity.TurnID {
 		t.Fatal("同文不同来源的问题没有保留各自的消息和运行")
 	}
