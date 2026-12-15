@@ -180,7 +180,7 @@ var memberTools = [domain.MemberToolCount]toolDefinition{
 	makeTool[domain.ToolExplanationInput](domain.ToolPublishRunExplanation, "发布本轮的运行说明"),
 	makeTool[domain.ToolCreateTaskInput](domain.ToolCreateTask, "根据本轮收到的用户原话提出任务。已有只读调查预授权时，先发本轮报告，再用 source_message_id 指向报告并指定 workspace_need 为 read_only_investigation。开工由服务端校验授权"),
 	makeTool[domain.ToolConfirmWorkInputArgs](domain.ToolConfirmWorkInput, "确认已核对本轮任务输入的原话及约束"),
-	makeTool[domain.ToolReadTaskProgressInput](domain.ToolReadTaskProgress, "只读查询当前频道的任务进展。用 task_id 和 report_id 回查获准的报告原文、成员和来源轮次"),
+	makeTool[domain.ToolReadTaskProgressInput](domain.ToolReadTaskProgress, "按 task_id 查询当前频道的任务进展。默认附上当前修订中最近一条可读的工作报告和来源，可用 report_id 指定报告。"),
 	makeTool[domain.ToolProposeDecisionInput](domain.ToolProposeTaskDecision, "仅在需要用户取舍时提问。question 写总问题，items 可合并多题，题目和选项各有稳定 id。yes_no 给两项，single 单选，multiple 多选。用 impact 说明影响，推荐项填写 recommended_reason。工作中传当前 task_id，成功后结束本轮，答复会送回。普通选择不授予权限。"),
 	makeTool[domain.ToolDelegateInput](domain.ToolDelegateWork, "委派工作。directory_read 可将获准目录中的相对目录以只读方式下放；directory_write 可在不超出自身写权限前提下将相对子目录写权限下放给受托成员（等待当前写执行结算后唤醒）。"),
 	makeTool[domain.ToolHandbackInput](domain.ToolHandbackWork, "用 report 交回工作结论和依据。受托成员同时提供 task_id 和 delegation_id"),
