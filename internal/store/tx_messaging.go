@@ -124,7 +124,7 @@ const messageQueueState = `COALESCE((SELECT CASE MAX(CASE
 
 const messageBaseColumns = `m.id,m.sequence,m.project_id,m.channel_id,m.sender_id,m.source_kind,m.content,`
 
-const messageContextColumns = `COALESCE(m.task_id,''),
+const messageContextColumns = `COALESCE(m.task_id,''),COALESCE(m.subarea_id,''),m.background,(m.command_source_id='subarea_entry:'||m.id),
 	m.recipient_member_ids_json,m.created_at,(m.command_source_id='hold_work:'||m.id),
 	COALESCE((SELECT json_object(
 		'status',CASE
@@ -160,7 +160,7 @@ func scanMessage(row scanner) (domain.Message, error) {
 
 func scanMessageFields(row scanner, fields []any) (m domain.Message, err error) {
 	err = row.Scan(append(fields, &m.ID, &m.Sequence, &m.ProjectID, &m.ChannelID, &m.SenderID, &m.SourceKind, &m.Content,
-		&m.ReplyToMessageID, &m.QuoteExcerpt, &m.QuotedSourceKind, &m.TaskID,
+		&m.ReplyToMessageID, &m.QuoteExcerpt, &m.QuotedSourceKind, &m.TaskID, &m.SubareaID, &m.Background, &m.SubareaEntry,
 		jsonInto(&m.RecipientMemberIDs), when(&m.CreatedAt), &m.WorkHold, jsonInto(&m.Route))...)
 	return
 }
@@ -220,6 +220,11 @@ func historyStatement(s domain.Scope, q domain.HistoryQuery, tasks ...domain.ID)
 	}
 	query := `SELECT ` + columns + from + ` WHERE m.project_id=? AND m.channel_id=?`
 	args = append(args, s.ProjectID, s.ChannelID)
+	query += " AND m.background=0"
+	if q.SubareaID != nil {
+		query += " AND m.subarea_id IS ?"
+		args = append(args, nullZero(*q.SubareaID))
+	}
 	if table != "" {
 		query += ` AND ` + table + ` MATCH ?`
 		args = append(args, match)
@@ -294,11 +299,13 @@ func (r repository) InsertMessage(m domain.Message) (domain.Message, error) {
 	var commandSourceID string
 	if m.WorkHold {
 		commandSourceID = workHoldSourcePrefix + string(m.ID)
+	} else if m.SubareaEntry {
+		commandSourceID = "subarea_entry:" + string(m.ID)
 	}
-	err := r.tx.QueryRowContext(r.ctx, `INSERT INTO messages(sequence,id,project_id,channel_id,task_id,recipient_member_ids_json,sender_id,source_kind,
+	err := r.tx.QueryRowContext(r.ctx, `INSERT INTO messages(sequence,id,project_id,channel_id,task_id,subarea_id,background,recipient_member_ids_json,sender_id,source_kind,
 		command_source_id,content,reply_to_message_id,quote_excerpt,quoted_source_kind,created_at)
-		VALUES((SELECT value+1 FROM sequence_high_water WHERE name='messages'),?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING sequence`,
-		m.ID, m.ProjectID, m.ChannelID, nullZero(m.TaskID), jsonArray(m.RecipientMemberIDs), m.SenderID, m.SourceKind, commandSourceID, m.Content, nullZero(m.ReplyToMessageID),
+		VALUES((SELECT value+1 FROM sequence_high_water WHERE name='messages'),?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING sequence`,
+		m.ID, m.ProjectID, m.ChannelID, nullZero(m.TaskID), nullZero(m.SubareaID), m.Background, jsonArray(m.RecipientMemberIDs), m.SenderID, m.SourceKind, commandSourceID, m.Content, nullZero(m.ReplyToMessageID),
 		m.QuoteExcerpt, m.QuotedSourceKind, stamp(m.CreatedAt)).Scan(&m.Sequence)
 	if err == nil {
 		*r.searchDirty = true

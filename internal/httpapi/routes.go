@@ -36,10 +36,10 @@ func restRoutes(s domain.Service) []Route {
 		read("/api/v1/me/inbox", "", func(q request) ([]domain.InboxChannel, error) {
 			return s.Inbox(q.ctx)
 		}),
-		read(channelPath+"/inbox", pageFields+" mentions", func(q request) (domain.Page[domain.InboxMessage], error) {
+		read(channelPath+"/inbox", pageFields+" mentions subarea_id", func(q request) (domain.Page[domain.InboxMessage], error) {
 			switch q.query.Get("mentions") {
 			case "", "false", "true":
-				return s.InboxMessages(q.ctx, q.scope, q.query.Get("mentions") == "true", q.page)
+				return s.InboxMessages(q.ctx, q.scope, domain.ID(q.query.Get("subarea_id")), q.query.Get("mentions") == "true", q.page)
 			default:
 				return domain.Page[domain.InboxMessage]{}, domain.Invalid
 			}
@@ -118,10 +118,10 @@ func restRoutes(s domain.Service) []Route {
 		read(channelPath+"/members/{member}/work", pageFields, func(q request) (domain.Page[domain.MemberWorkItem], error) {
 			return s.MemberWork(q.ctx, q.scope, q.id("member"), q.page)
 		}),
-		read(messagesPath, pageFields+" q message_id after_sequence", func(q request) (domain.Page[domain.Message], error) {
+		read(messagesPath, pageFields+" q message_id after_sequence subarea_id", func(q request) (domain.Page[domain.Message], error) {
 			return s.History(q.ctx, q.scope, q.history)
 		}),
-		read(channelPath+"/history", pageFields+" q message_id after_sequence", func(q request) (domain.Page[domain.Message], error) {
+		read(channelPath+"/history", pageFields+" q message_id after_sequence subarea_id", func(q request) (domain.Page[domain.Message], error) {
 			return s.History(q.ctx, q.scope, q.history)
 		}),
 

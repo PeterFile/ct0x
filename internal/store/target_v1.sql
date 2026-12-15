@@ -216,6 +216,8 @@ CREATE TABLE messages (
     project_id TEXT NOT NULL,
     channel_id TEXT NOT NULL,
     task_id TEXT,
+    subarea_id TEXT,
+    background INTEGER NOT NULL DEFAULT 0 CHECK(background IN (0,1)),
     recipient_member_ids_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(recipient_member_ids_json) AND json_type(recipient_member_ids_json) = 'array'),
     sender_id TEXT NOT NULL CHECK(sender_id <> ''),
     source_kind TEXT NOT NULL DEFAULT 'unknown'
@@ -231,6 +233,7 @@ CREATE TABLE messages (
     CHECK(reply_to_message_id IS NOT NULL OR (quote_excerpt = '' AND quoted_source_kind = '')),
     FOREIGN KEY(channel_id, project_id) REFERENCES channels(id, project_id) ON DELETE RESTRICT,
     FOREIGN KEY(task_id, project_id, channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT,
+    FOREIGN KEY(subarea_id, project_id, channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT,
     FOREIGN KEY(reply_to_message_id, project_id, channel_id)
         REFERENCES messages(id, project_id, channel_id) ON DELETE RESTRICT
 ) STRICT;
@@ -799,6 +802,8 @@ CREATE INDEX idx_projects_root_path           ON projects(root_path) WHERE root_
 CREATE INDEX idx_channel_members_scope        ON channel_members(project_id, channel_id, status);
 
 CREATE INDEX idx_messages_channel_seq         ON messages(project_id, channel_id, sequence);
+
+CREATE INDEX idx_messages_stream_seq ON messages(project_id, channel_id, subarea_id, sequence) WHERE background=0;
 
 CREATE INDEX idx_messages_reply_to            ON messages(reply_to_message_id) WHERE reply_to_message_id IS NOT NULL;
 

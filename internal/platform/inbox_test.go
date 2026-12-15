@@ -2,6 +2,7 @@ package platform_test
 
 import (
 	"net/http"
+	"slices"
 	"testing"
 
 	"agentworkspace/internal/domain"
@@ -141,19 +142,23 @@ func TestInboxReadRequiresEveryMessageInItsOriginalScope(t *testing.T) {
 func TestInboxReadDoesNotAnswerTaskQuestion(t *testing.T) {
 	f := collaborationSetup(t, false)
 	owner := f.next(t)
+	before, err := f.s.Inbox(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	q := consoleQuestion(t, f.fixture, owner.identity, f.task.ID, "已核对工作日", "task inbox question")
 	close(owner.release)
 	f.waitForSettled(t, owner.identity.TurnID)
 	list, err := f.s.Inbox(f.ctx)
-	if err != nil || len(list) != 1 || list[0].ThroughMessageID != q.SourceMessageID {
+	if err != nil || len(list) != len(before)+1 || list[0].SubareaID != f.task.ID || list[0].Unread != 1 || list[0].ThroughMessageID != q.SourceMessageID {
 		t.Fatalf("未读边界没有指向提问消息 %v", err)
 	}
 	in := domain.InboxReadInput{Channels: []domain.InboxBoundary{list[0].InboxBoundary}}
 	if _, err := f.s.MarkInboxRead(f.ctx, in, key("read task question")); err != nil {
 		t.Fatal(err)
 	}
-	if remaining, err := f.s.Inbox(f.ctx); err != nil || len(remaining) != 0 {
-		t.Fatalf("待答消息未标记已读 %v", err)
+	if remaining, err := f.s.Inbox(f.ctx); err != nil || !slices.Equal(remaining, before) {
+		t.Fatalf("读子区问题后其他位置的未读发生改变 %v", err)
 	}
 	pending, err := f.s.PendingDecisions(f.ctx, f.scope, domain.PageQuery{})
 	if err != nil || len(pending.Items) != 1 || pending.Items[0].ID != q.ID || pending.Items[0].AnswerID != "" ||

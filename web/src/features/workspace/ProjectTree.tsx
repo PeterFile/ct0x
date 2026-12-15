@@ -216,7 +216,7 @@ export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembe
   function renderChannel(channel: Channel) {
     const path = channelLocation(channel);
     const count = counts.get(channel.id) ?? 0;
-    const unread = inbox?.byPath.get(path)?.unread ?? 0;
+    const unread = inbox?.channelUnread.get(path) ?? 0;
     const chatDraft = chatDrafts.has(channel.id);
     const taskDraft = hasTaskDraft?.(path);
     const archived = Boolean(current?.archived_at || channel.archived_at);

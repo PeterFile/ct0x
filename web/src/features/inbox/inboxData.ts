@@ -1,4 +1,4 @@
-import { channelPath } from "../../api/client";
+import { channelPath, streamKey } from "../../api/client";
 import type { Decision, InboxChannel, Scope } from "../../api/types";
 
 export function inlineDecisionKind({ kind, question }: Decision) {
@@ -8,22 +8,25 @@ export function inlineDecisionKind({ kind, question }: Decision) {
 
 export function summarizeInbox(channels: InboxChannel[] = []) {
   const projects = new Map<string, number>();
+  const channelUnread = new Map<string, number>();
   const byPath = new Map<string, InboxChannel>();
   let unread = 0;
   let mentions = 0;
   for (const channel of channels) {
     projects.set(channel.project_id, (projects.get(channel.project_id) ?? 0) + channel.unread);
-    byPath.set(channelPath(channel), channel);
+    const path = channelPath(channel);
+    channelUnread.set(path, (channelUnread.get(path) ?? 0) + channel.unread);
+    byPath.set(streamKey(path, channel.subarea_id), channel);
     unread += channel.unread;
     mentions += channel.mentions;
   }
-  return { channels, byPath, projects, unread, mentions };
+  return { channels, channelUnread, byPath, projects, unread, mentions };
 }
 
 export type InboxSummary = ReturnType<typeof summarizeInbox>;
 export type InboxTab = "unread" | "mentions" | "pending" | "answered";
 
-type Location = Scope & { project_name?: string; channel_name?: string };
+type Location = Scope & { subarea_id?: string; subarea_name?: string; project_name?: string; channel_name?: string };
 export type InboxRow = { origin: Location; count: number; decisions: Decision[] };
 type Section = { name: string; count: number; rows: Map<string, InboxRow> };
 
@@ -31,7 +34,7 @@ export function groupInbox(tab: InboxTab, summary: InboxSummary, decisions: Deci
   const sections = new Map<string, Section>();
   function add(origin: Location, count: number, decision?: Decision) {
     const id = origin.project_id;
-    const path = channelPath(origin);
+    const path = streamKey(channelPath(origin), decision ? undefined : origin.subarea_id);
     const group = sections.get(id) ?? { name: origin.project_name || "未命名项目", count: 0, rows: new Map<string, InboxRow>() };
     const row: InboxRow = group.rows.get(path) ?? { origin, count: 0, decisions: [] };
     if (decision) row.decisions.push(decision);

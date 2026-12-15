@@ -263,6 +263,7 @@ const (
 )
 
 type Decision struct {
+	SubareaID  ID     `json:"subarea_id,omitempty"`
 	AuthorName string `json:"author_name,omitempty"`
 	ID         ID     `json:"id"`
 	Scope

@@ -153,7 +153,7 @@ func scheduleDelegationBatch(tx domain.Transaction, events *[]domain.Event, auth
 	if outcome.missingHandoff {
 		summary += "有执行结束后缺少正式交回。"
 	}
-	message, err := recordTaskMessage(tx, events, author.Scope, task.ID, domain.Platform, domain.SourcePlatform, summary)
+	message, err := tx.InsertMessage(domain.Message{ID: newID(), Scope: author.Scope, SubareaID: task.ID, TaskID: task.ID, SenderID: domain.Platform, SourceKind: domain.SourcePlatform, Content: summary, CreatedAt: now(), Background: true})
 	if err != nil {
 		return err
 	}

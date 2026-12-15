@@ -372,15 +372,15 @@ function ChannelRow({ row, expanded, mark, onMark, children }: {
     observer.observe(node);
     return () => observer.disconnect();
   }, [open]);
-  const { project_name: project, channel_name: name } = row.origin;
-  const label = [project, name].filter(Boolean).join(" / ");
+  const { project_name: project, channel_name: name, subarea_name: area } = row.origin;
+  const label = [project, name, area].filter(Boolean).join(" / ");
   return <div className="inbox-channel" ref={container}>
     <div className="inbox-row">
       <button type="button" className="inbox-expand" aria-label={label} title={label} aria-expanded={open}
         aria-description={row.count ? `${row.count} 项` : "写入待确认"} onClick={() => { reveal.current = !open; setOpen(!open); }}>
         <span className="inbox-avatar" style={{ backgroundColor: mark?.color }}>{mark?.text ?? project?.slice(0, 2)}</span>
         <span className="inbox-headings">
-          <span><Icon name={name ? "hash" : "folder"} size={16} /><strong>{name ?? project}</strong>
+          <span><Icon name={name ? "hash" : "folder"} size={16} /><strong>{name ?? project}{area && " / " + area}</strong>
             {row.count ? <span className="notification-count">{row.count}</span> : <small>待确认</small>}
           </span>
           <small>{project}</small>
@@ -422,7 +422,7 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
   }, []);
 
   function markRead(channels: InboxChannel[]) {
-    const body = { channels: channels.map(({ project_id, channel_id, through_message_id }) => ({ project_id, channel_id, through_message_id })) };
+    const body = { channels: channels.map(({ project_id, channel_id, subarea_id, through_message_id }) => ({ project_id, channel_id, subarea_id, through_message_id })) };
     void write.send(`${api}/me/inbox/read`, "POST", body, "已标为已读", error => {
       if (error instanceof ApiError && [403, 404, 409].includes(error.status)) onRead();
     });

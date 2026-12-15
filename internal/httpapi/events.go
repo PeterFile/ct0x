@@ -18,7 +18,7 @@ const (
 func events(s domain.Service) http.HandlerFunc {
 	slots := make(chan struct{}, 32)
 	return func(w http.ResponseWriter, r *http.Request) {
-		q, err := readRequest(r, "project_id channel_id after activity_project_id activity_channel_id")
+		q, err := readRequest(r, "project_id channel_id after activity_project_id activity_channel_id activity_subarea_id")
 		if err != nil {
 			writeProblem(w, err)
 			return
@@ -26,6 +26,12 @@ func events(s domain.Service) http.HandlerFunc {
 		activityScope, err := activityStreamScope(q)
 		if err != nil {
 			writeProblem(w, err)
+			return
+		}
+		subarea := domain.ID(q.query.Get("activity_subarea_id"))
+		filterArea := q.query.Has("activity_subarea_id")
+		if subarea != "" && activityScope.ChannelID == "" {
+			writeProblem(w, domain.Invalid)
 			return
 		}
 		after := q.query.Get("after")
@@ -65,7 +71,7 @@ func events(s domain.Service) http.HandlerFunc {
 				return
 			}
 			for _, existing := range live.LiveActivityFrames(activityScope, nil) {
-				if existing.Closed && existing.State == domain.RunSucceeded && len(existing.Tools) == 0 {
+				if (!filterArea || existing.SubareaID == subarea) && existing.Closed && existing.State == domain.RunSucceeded && len(existing.Tools) == 0 {
 					activityCursor[existing.TurnID] = existing.Sequence
 				}
 			}
@@ -109,6 +115,12 @@ func events(s domain.Service) http.HandlerFunc {
 				}
 				notices, activityReady = updates, nil
 				for _, update := range live.LiveActivityFrames(activityScope, activityCursor) {
+					if update.Closed && update.State == "" && activityCursor[update.TurnID] > 0 {
+						update.SubareaID = subarea
+					}
+					if filterArea && update.SubareaID != subarea {
+						continue
+					}
 					data, err := json.Marshal(update)
 					if err != nil || len(data) > 4096 || !send(fmt.Sprintf("event: activity\ndata: %s\n\n", data)) {
 						return

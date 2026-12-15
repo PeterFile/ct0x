@@ -122,17 +122,11 @@ func admitTask(tx domain.Transaction, events *[]domain.Event, p domain.Policy, i
 }
 
 func recordMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, actor domain.ID, source domain.SourceKind, content string) (domain.Message, error) {
-	m, err := tx.InsertMessage(domain.Message{ID: newID(), Scope: scope, SenderID: actor, SourceKind: source, Content: content, CreatedAt: now()})
-	emit(events, domain.EventMessage, scope, m.ID)
-	return m, err
+	return recordAnnouncement(tx, events, scope, "", actor, source, content)
 }
 
 func recordTaskMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, task, actor domain.ID, source domain.SourceKind, content string) (domain.Message, error) {
-	m, err := tx.InsertMessage(domain.Message{ID: newID(), Scope: scope, TaskID: task, SenderID: actor, SourceKind: source, Content: content, CreatedAt: now()})
-	if err == nil {
-		emit(events, domain.EventMessage, scope, m.ID)
-	}
-	return m, err
+	return insertMessage(tx, events, domain.Message{ID: newID(), Scope: scope, SubareaID: task, TaskID: task, SenderID: actor, SourceKind: source, Content: content, CreatedAt: now()})
 }
 
 func freezeAssignedTasks(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, member domain.Member) error {
@@ -306,7 +300,7 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 		return w, err
 	}
 	if source.ID == "" {
-		source, err = recordMessage(tx, events, scope, domain.LocalUser, domain.SourceUser, in.Content)
+		source, err = recordTaskMessage(tx, events, scope, id, domain.LocalUser, domain.SourceUser, in.Content)
 		if err != nil {
 			return w, err
 		}

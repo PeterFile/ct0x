@@ -11,11 +11,11 @@ const time = new Intl.DateTimeFormat("zh-CN", { timeStyle: "short", hour12: fals
 
 export function InboxMessages({ scope, mentions, revision, onJump, decisions, onDecision }: {
   decisions?: Decision[]; onDecision: (id: string) => void;
-  scope: Scope; mentions: boolean; revision: number; onJump: (scope: Scope, message: string) => void;
+  scope: Scope & { subarea_id?: string }; mentions: boolean; revision: number; onJump: (scope: Scope, message: string) => void;
 }) {
   const path = channelPath(scope);
   const [preview, setPreview] = useState<PreviewReference>();
-  const page = usePage<InboxMessage>({ members: [], request, revision }, query(path + "/inbox", { limit: 10, mentions }));
+  const page = usePage<InboxMessage>({ members: [], request, revision }, query(path + "/inbox", { limit: 10, mentions, subarea_id: scope.subarea_id }));
   return <Data {...page}>
     {page.data?.items.map((message, index, items) => {
       const created = new Date(message.created_at);

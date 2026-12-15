@@ -262,6 +262,8 @@ export interface Delivery extends Scope {
 }
 
 export interface InboxChannel extends Scope {
+  subarea_name?: string;
+  subarea_id?: ID;
   channel_id: ID;
   project_name: string;
   channel_name: string;

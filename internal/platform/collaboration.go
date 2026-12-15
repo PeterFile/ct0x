@@ -215,7 +215,7 @@ func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a 
 	if reason != "" {
 		return domain.WorkDelegation{TaskID: a.task.ID, Scope: a.turn.Scope, Status: "budget_exhausted", Notice: reason}, nil
 	}
-	notice, err := collaborationMessage(tx, events, a.turn.Scope, author, in.Question)
+	notice, err := collaborationMessage(tx, a.turn.Scope, a.task.ID, author, in.Question)
 	if err != nil {
 		return out, err
 	}
@@ -256,7 +256,7 @@ func handbackWork(tx domain.Transaction, events *[]domain.Event, a access, autho
 	if strings.TrimSpace(in.Report) == "" || len(in.Report) > 8192 {
 		return out, domain.Invalid
 	}
-	notice, err := collaborationMessage(tx, events, a.turn.Scope, author, "成员已交回工作报告")
+	notice, err := collaborationMessage(tx, a.turn.Scope, a.task.ID, author, "成员已交回工作报告")
 	if err != nil {
 		return out, err
 	}
@@ -303,12 +303,12 @@ func handbackWork(tx domain.Transaction, events *[]domain.Event, a access, autho
 	return out, nil
 }
 
-func collaborationMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, author domain.ID, content string) (domain.Message, error) {
+func collaborationMessage(tx domain.Transaction, scope domain.Scope, task, author domain.ID, content string) (domain.Message, error) {
 	source := domain.SourceMember
 	if author == domain.LocalUser {
 		source = domain.SourcePolicy
 	}
-	return recordMessage(tx, events, scope, author, source, content)
+	return tx.InsertMessage(domain.Message{ID: newID(), Scope: scope, SubareaID: task, TaskID: task, SenderID: author, SourceKind: source, Content: content, CreatedAt: now(), Background: true})
 }
 
 func delegationLineage(r domain.Reader, d domain.WorkDelegation) ([]domain.WorkDelegation, error) {

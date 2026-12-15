@@ -281,7 +281,7 @@ type Reader interface {
 	TaskForDiscussionWake(Wakeup) (ID, error)
 	WorkInputs(Scope, ID, PageQuery) (Page[TaskWorkInput], error)
 	Inbox(ID) ([]InboxChannel, error)
-	InboxMessages(ID, Scope, bool, PageQuery) (Page[InboxMessage], error)
+	InboxMessages(ID, Scope, ID, bool, PageQuery) (Page[InboxMessage], error)
 	PendingDecisions(Scope, PageQuery) (Page[Decision], error)
 	DecisionReceipts(Scope, PageQuery) (Page[Decision], error)
 	Decision(ID) (Decision, error)

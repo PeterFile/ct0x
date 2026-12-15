@@ -72,7 +72,7 @@ func TestLiveActivitySSESharesFactsAndResumesSelectedChannel(t *testing.T) {
 	client := &http.Client{Timeout: 4 * time.Second}
 	open := func(after string) (*http.Response, *bufio.Scanner) {
 		t.Helper()
-		url := "http://" + server.Addr + eventsPath + "?activity_project_id=p&activity_channel_id=c"
+		url := "http://" + server.Addr + eventsPath + "?activity_project_id=p&activity_channel_id=c&activity_subarea_id=work"
 		req, err := http.NewRequest(http.MethodGet, url, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -93,15 +93,16 @@ func TestLiveActivitySSESharesFactsAndResumesSelectedChannel(t *testing.T) {
 
 	bus.PublishLiveActivity(otherProject, "foreign-run", "another-member", domain.ProviderActivity{State: domain.RunRunning, Text: "项目外草稿"})
 	bus.PublishLiveActivity(otherChannel, "foreign-channel-run", "another-member", domain.ProviderActivity{State: domain.RunRunning, Text: "频道外草稿"})
+	bus.PublishLiveActivity(selected, "main", "member", domain.ProviderActivity{State: domain.RunRunning, Text: "主频道"})
 	const toolKey = "provider-private-tool-key"
 	bus.PublishLiveActivity(selected, "run", "member", domain.ProviderActivity{
-		State: domain.RunRunning, Phase: domain.LiveWorking, Text: "执行中",
+		SubareaID: "work", State: domain.RunRunning, Phase: domain.LiveWorking, Text: "执行中",
 		Tool: &domain.ProviderToolActivity{Key: toolKey, Kind: domain.LiveCommand, State: domain.LiveToolRunning},
 	})
 	res, scanner := open("")
 	frame := readLiveSSEFrame(t, scanner)
 	view := readLiveActivity(t, frame)
-	if view.TurnID != "run" || view.Scope != selected || view.MemberID != "member" || view.State != domain.RunRunning ||
+	if view.SubareaID != "work" || view.TurnID != "run" || view.Scope != selected || view.MemberID != "member" || view.State != domain.RunRunning ||
 		view.Phase != domain.LiveWorking || view.Text != "执行中" || !view.Replace || view.Sequence == 0 ||
 		len(view.Tools) != 1 || view.Tools[0].Kind != domain.LiveCommand || view.Tools[0].State != domain.LiveToolRunning ||
 		strings.Contains(frame.data, toolKey) {
@@ -141,7 +142,7 @@ func TestLiveActivitySSESharesFactsAndResumesSelectedChannel(t *testing.T) {
 	}
 	_ = res.Body.Close()
 
-	bus.PublishLiveActivity(selected, "failed-run", "member", domain.ProviderActivity{State: domain.RunRunning})
+	bus.PublishLiveActivity(selected, "failed-run", "member", domain.ProviderActivity{SubareaID: "work", State: domain.RunRunning})
 	bus.FinishLiveActivity("failed-run", domain.RunFailed, "本频道执行失败")
 	bus.PublishLiveActivity(otherChannel, "foreign-channel-run", "another-member", domain.ProviderActivity{State: domain.RunRunning})
 	bus.FinishLiveActivity("foreign-channel-run", domain.RunFailed, "其它频道执行失败")
@@ -169,13 +170,13 @@ func TestLiveActivitySSESharesFactsAndResumesSelectedChannel(t *testing.T) {
 	if !gotFailure || !gotReplay {
 		t.Fatal("reconnected stream did not deliver both the selected terminal activity and the missed fact")
 	}
-	bus.PublishLiveActivity(selected, "new-run", "member", domain.ProviderActivity{State: domain.RunRunning})
+	bus.PublishLiveActivity(selected, "new-run", "member", domain.ProviderActivity{SubareaID: "work", State: domain.RunRunning})
 	next := readLiveActivity(t, readLiveSSEFrame(t, scanner))
 	if next.TurnID != "new-run" || next.Scope != selected || next.Closed {
 		t.Fatalf("unexpected activity after reconnect: %+v", next)
 	}
 	_ = res.Body.Close()
-	bus.PublishLiveActivity(selected, "failed-tool", "member", domain.ProviderActivity{Tool: &domain.ProviderToolActivity{
+	bus.PublishLiveActivity(selected, "failed-tool", "member", domain.ProviderActivity{SubareaID: "work", Tool: &domain.ProviderToolActivity{
 		Key: "internal-call-key", Kind: domain.LiveConnector, Operation: domain.ToolSendMessage, State: domain.LiveToolFailed,
 	}})
 	bus.FinishLiveActivity("failed-tool", domain.RunSucceeded, "")
@@ -204,6 +205,7 @@ func TestLiveActivitySSESharesFactsAndResumesSelectedChannel(t *testing.T) {
 func TestLiveActivitySSERejectsInvalidScope(t *testing.T) {
 	server := serverFor(t, apiStub{bus: coordination.NewEvents()}, DefaultAddress)
 	for _, query := range []string{
+		"activity_subarea_id=missing",
 		"activity_project_id=p",
 		"activity_channel_id=c",
 		"activity_project_id=&activity_channel_id=c",

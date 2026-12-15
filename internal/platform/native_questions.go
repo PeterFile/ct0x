@@ -77,6 +77,7 @@ func (s *Service) openNativeQuestion(ctx context.Context, job run, in domain.Nat
 		if a.task.ID != "" {
 			d.Relay, d.AssignmentID, d.MandateID, d.AuthorityGeneration = "task_owner", a.task.Assignment.ID, a.task.Mandate.ID, a.task.Mandate.AuthorityGeneration
 		}
+		d.SubareaID = job.subareaID
 		_, err = saveNewDecision(tx, events, d)
 		return err
 	})

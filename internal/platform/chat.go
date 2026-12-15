@@ -74,7 +74,7 @@ func (s *Service) RerouteMessage(ctx context.Context, scope domain.Scope, id dom
 			return out, err
 		}
 		source.Route = &domain.MessageRouteReceipt{Status: domain.MessageRoutePending}
-		emit(events, domain.EventMessage, scope, source.ID)
+		emitMessage(events, source)
 		out.Message, out.Deliveries = source, []domain.Delivery{}
 		return out, nil
 	})
@@ -102,39 +102,29 @@ func sendMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Sco
 	if err != nil {
 		return out, err
 	}
-	taskID := in.TaskID
-	if taskID == "" {
-		taskID = quote.TaskID
-	}
-	if taskID != "" {
-		if _, err := tx.Task(scope, taskID); err != nil {
-			return out, err
+	for _, id := range []domain.ID{in.SubareaID, in.TaskID} {
+		if id != "" {
+			if _, err := tx.Task(scope, id); err != nil {
+				return out, err
+			}
 		}
 	}
 	m := quotedMessage(scope, actor, kind, in.Content, quote)
 	m.RecipientMemberIDs = discussionRecipients(in.RecipientMemberIDs)
-	m.TaskID = taskID
+	m.TaskID, m.SubareaID = in.TaskID, in.SubareaID
 	m.WorkHold = kind == domain.SourceUser && explicitWorkHold(in.Content)
-	out.Message, err = tx.InsertMessage(m)
-	if err == nil {
-		emit(events, domain.EventMessage, scope, out.Message.ID)
-	}
+	out.Message, err = insertMessage(tx, events, m)
 	return out, err
 }
 
-func recordReply(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, actor domain.ID, text string, replyTo domain.ID) (domain.Message, error) {
-	if replyTo == "" {
-		return recordMessage(tx, events, scope, actor, domain.SourceMember, text)
-	}
-	quote, err := loadRouteQuote(tx, scope, replyTo)
+func recordReply(tx domain.Transaction, events *[]domain.Event, t domain.Turn, subarea domain.ID, text string, replyTo domain.ID) (domain.Message, error) {
+	quote, err := loadRouteQuote(tx, t.Scope, replyTo)
 	if err != nil {
 		return domain.Message{}, err
 	}
-	m, err := tx.InsertMessage(quotedMessage(scope, actor, domain.SourceMember, text, quote))
-	if err == nil {
-		emit(events, domain.EventMessage, scope, m.ID)
-	}
-	return m, err
+	m := quotedMessage(t.Scope, t.MemberID, domain.SourceMember, text, quote)
+	m.SubareaID, m.TaskID = subarea, t.TaskID
+	return insertMessage(tx, events, m)
 }
 
 func quotedMessage(scope domain.Scope, actor domain.ID, kind domain.SourceKind, text string, quote domain.Message) domain.Message {
@@ -151,7 +141,7 @@ func saveMessageRoute(tx domain.Transaction, m domain.Message, recipients []doma
 	return tx.SaveDispatch(domain.DispatchIntent{
 		Sequence: m.Sequence, SourceID: newID(), MessageID: m.ID, Scope: m.Scope, State: "pending", CreatedAt: now(),
 		Input: &domain.MessageInput{
-			Content: m.Content, ReplyToMessageID: m.ReplyToMessageID, RecipientMemberIDs: recipients, TaskID: m.TaskID,
+			Content: m.Content, ReplyToMessageID: m.ReplyToMessageID, RecipientMemberIDs: recipients, TaskID: m.TaskID, SubareaID: m.SubareaID,
 		},
 	})
 }

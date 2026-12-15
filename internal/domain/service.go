@@ -88,8 +88,9 @@ const (
 )
 
 type Event struct {
-	ID   string    `json:"id"`
-	Type EventType `json:"type"`
+	SubareaID ID        `json:"subarea_id,omitempty"`
+	ID        string    `json:"id"`
+	Type      EventType `json:"type"`
 	Scope
 	EntityID ID        `json:"entity_id,omitempty"`
 	At       time.Time `json:"at"`
@@ -203,7 +204,7 @@ type Service interface {
 	RetireExperience(context.Context, ID, ID, RetireExperienceInput, Mutation) (ProjectExperience, error)
 	ShareExperience(context.Context, ID, ID, ShareExperienceInput, Mutation) (MessageResult, error)
 	Inbox(context.Context) ([]InboxChannel, error)
-	InboxMessages(context.Context, Scope, bool, PageQuery) (Page[InboxMessage], error)
+	InboxMessages(context.Context, Scope, ID, bool, PageQuery) (Page[InboxMessage], error)
 	MarkInboxRead(context.Context, InboxReadInput, Mutation) (int, error)
 	PendingDecisions(context.Context, Scope, PageQuery) (Page[Decision], error)
 	DecisionReceipts(context.Context, Scope, PageQuery) (Page[Decision], error)

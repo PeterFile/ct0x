@@ -73,6 +73,9 @@ func loadRouteQuote(r domain.Reader, scope domain.Scope, id domain.ID) (domain.M
 	if err != nil {
 		return m, err
 	}
+	if m.Background {
+		return domain.Message{}, domain.NotFound
+	}
 	msgs := []domain.Message{m}
 	_, err = sanitizePreparationMessages(r, scope, msgs)
 	return msgs[0], err

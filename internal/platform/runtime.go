@@ -17,6 +17,7 @@ import (
 )
 
 type run struct {
+	subareaID        domain.ID
 	turn             domain.Turn
 	wakeup           domain.Wakeup
 	member           domain.Member
@@ -107,7 +108,7 @@ func (s *Service) Start(ctx context.Context) error {
 		return err
 	}
 	for _, t := range recovery {
-		s.events.PublishLiveActivity(t.Scope, t.ID, t.MemberID, domain.ProviderActivity{State: domain.RunStarting})
+		s.publishTurnState(ctx, t, domain.RunStarting)
 		s.events.FinishLiveActivity(t.ID, t.State, liveRunReason(t, "", ""))
 	}
 	ctx, s.cancel = context.WithCancel(ctx)
@@ -599,7 +600,11 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			return err
 		}
 		emit(events, domain.EventTurn, w.Scope, turn.ID)
-		job = run{turn: turn, wakeup: w, member: member, attempt: attempt, session: session, project: project, grants: grants,
+		subarea := w.TaskID
+		if subarea == "" {
+			subarea = trigger.SubareaID
+		}
+		job = run{subareaID: subarea, turn: turn, wakeup: w, member: member, attempt: attempt, session: session, project: project, grants: grants,
 			node:             node,
 			previousWorktree: previousWorktree,
 			worktreeEligible: !delegatedWrite && task.Kind == domain.CodingTask && task.WorkspaceWrite && task.Assignment != nil && task.Assignment.MemberID == member.ID}
@@ -699,7 +704,7 @@ func updateAttempt(tx domain.Transaction, t domain.Turn) error {
 
 func (s *Service) execute(ctx context.Context, job run) {
 	defer s.providerRuns.Delete(job.turn.ClaimToken)
-	s.events.PublishLiveActivity(job.turn.Scope, job.turn.ID, job.member.ID, domain.ProviderActivity{AttemptID: job.attempt.ID, State: domain.RunStarting})
+	s.events.PublishLiveActivity(job.turn.Scope, job.turn.ID, job.member.ID, domain.ProviderActivity{SubareaID: job.subareaID, AttemptID: job.attempt.ID, State: domain.RunStarting})
 	receipt := domain.ExecutionReceipt{State: domain.RunNotStarted}
 	var plan preparedRun
 	var err error
@@ -829,7 +834,7 @@ func (s *Service) publishProviderActivity(job run, event domain.ProviderEvent) {
 			update.Tool = &tool
 		}
 	}
-	update.AttemptID, update.State = job.attempt.ID, ""
+	update.SubareaID, update.AttemptID, update.State = job.subareaID, job.attempt.ID, ""
 	if event.AcceptedAt != nil {
 		update.State = domain.RunRunning
 	}
@@ -1323,7 +1328,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 					}
 				}
 				if current {
-					message, err := recordReply(tx, events, t.Scope, t.MemberID, receipt.Text, replyTo)
+					message, err := recordReply(tx, events, t, job.subareaID, receipt.Text, replyTo)
 					if err != nil {
 						return err
 					}
