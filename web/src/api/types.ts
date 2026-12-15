@@ -199,7 +199,12 @@ export type MessageReference =
   | { kind: "task"; task_id: ID; title: string; revision?: number; excerpt?: string }
   | { kind: "file"; path: string; copy_id: ID; copy_name: string };
 
+export interface SubareaInput extends TaskInput {
+  references?: MessageReference[];
+}
+
 export interface MessageInput {
+  subarea_id?: ID;
   references?: MessageReference[];
   attachment_ids?: ID[];
   content: string;
@@ -210,6 +215,7 @@ export interface MessageInput {
 }
 
 export interface MessageRoute {
+  work_input_state?: "queued" | "received" | "processed";
   status: "pending" | "resolved" | "clarification" | "unavailable";
   detail?: string;
   recipient_member_ids?: ID[];
@@ -236,6 +242,8 @@ export interface ReplySteps {
 }
 
 export interface Message extends Scope {
+  subarea_id?: ID;
+  subarea_entry?: boolean;
   references?: MessageReference[];
   reply_steps?: ReplySteps;
   id: ID;
@@ -285,6 +293,7 @@ export interface MessageResult {
 }
 
 export interface HistoryQuery extends PageQuery {
+  subarea_id?: ID;
   q?: string;
   message_id?: ID;
   after_sequence?: number;
@@ -433,6 +442,7 @@ export interface DecisionQuestion {
 }
 
 export interface Decision extends Scope {
+  subarea_id?: ID;
   author_name?: string;
   id: ID;
   project_name?: string;
@@ -467,7 +477,7 @@ export interface Decision extends Scope {
 export interface AnswerInput {
   permission?: "allow_once" | "deny_once";
   answers?: QuestionAnswer[];
-  chat_source?: Scope & { message_id: ID };
+  chat_source?: Scope & { message_id: ID; subarea_id?: ID };
   version: number;
   text?: string;
   option_index?: number;
@@ -1103,6 +1113,7 @@ export type REST = {
   & Record<`GET ${ChannelPath}/todos`, Paged<ChannelTodo>>
   & Record<`GET ${ChannelPath}/tasks`, Paged<Task>>
   & Record<`POST ${ChannelPath}/tasks`, Command<TaskInput, Task>>
+  & Record<`POST ${ChannelPath}/subareas`, Command<SubareaInput, Task>>
   & Record<`GET ${TaskPath}`, Response<TaskDetails>>
   & Record<`POST ${TaskPath}/cancel`, Command<{ reason?: string }, Task>>
   & Record<`GET ${TaskPath}/attempts`, Paged<Attempt>>
@@ -1223,7 +1234,7 @@ export interface MemberTools {
     }, ChannelTodo>;
   list_members: Command<PageQuery, Page<Member>>;
   create_member: Command<ToolWrite & Pick<MemberInput, "name" | "role" | "profile_id" | "task_id">, Member>;
-  send_message: Command<ToolWrite & Omit<MessageInput, "references" | "task_id" | "steer_turn_id" | "attachment_ids">, MessageResult>;
+  send_message: Command<ToolWrite & Omit<MessageInput, "references" | "subarea_id" | "task_id" | "steer_turn_id" | "attachment_ids">, MessageResult>;
   read_attachment: Command<{ attachment_id: ID; offset?: number; length?: number }, AttachmentContent>;
   read_history: Command<PageQuery & {
     message_id?: ID; source_id?: ID; query?: string; kind?: HistoryRecord["kind"]; around?: number; offset?: number;

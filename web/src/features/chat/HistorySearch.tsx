@@ -3,7 +3,7 @@ import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { query } from "../../api/client";
 import { useQuery } from "../../api/queries";
-import type { Member, Message, Page } from "../../api/types";
+import type { Member, Message, Page, Task } from "../../api/types";
 import { plainMessageExcerpt } from "./MessageContent";
 import "./history-search.css";
 
@@ -25,8 +25,9 @@ const Excerpt = memo(function Excerpt({ content, search }: { content: string; se
 type SearchPage = { search: string; cursors: string[] };
 export type HistorySession = { input?: string; page?: SearchPage; scrollTop?: number; selected?: string; revealSelected?: boolean };
 
-export function HistorySearch({ path, revision, onJump, members, channelName, inputRef, sessions }: {
+export function HistorySearch({ path, revision, onJump, onLocate, tasks, members, channelName, inputRef, sessions }: {
   path: string; revision: number; onJump: (id: string) => void; members?: Member[]; channelName?: string;
+  onLocate?: (message: Message) => void; tasks?: ReadonlyMap<string, Task>;
   inputRef?: Ref<HTMLInputElement>; sessions?: Map<string, HistorySession>;
 }) {
   const [initial] = useState(() => sessions?.get(path));
@@ -87,12 +88,14 @@ export function HistorySearch({ path, revision, onJump, members, channelName, in
             return <button key={message.id} className="history-hit" aria-current={restored?.selected === message.id || undefined}
               onClick={() => {
                 remember({ selected: message.id, scrollTop: results.current?.scrollTop, revealSelected: true });
-                onJump(message.id);
+                if (onLocate) onLocate(message);
+                else onJump(message.id);
               }}>
               <Avatar id={sender} size={34} kind={kind} />
               <span>
                 <span className="history-author">
                   <MemberName id={kind === "member" ? sender : undefined} distinguish>{name || sourceLabels[source]}</MemberName>
+                  {message.subarea_id && <small>{tasks?.get(message.subarea_id)?.title ?? "子区"}</small>}
                   <time dateTime={message.created_at}>{timestamp.format(new Date(message.created_at))}</time>
                 </span>
                 <span className="history-excerpt"><Excerpt content={message.content} search={search ?? ""} /></span>

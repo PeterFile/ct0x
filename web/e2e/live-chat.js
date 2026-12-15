@@ -176,7 +176,7 @@ async page => {
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   const csvRequest = "请开始修复导出列顺序，必须兼容旧版 CSV";
-  const csvSummary = "旧版 CSV 列顺序已经修复";
+  const csvSummary = "已完成：" + csvRequest + "。旧版 CSV 列顺序已经修复";
   await input.fill(csvRequest);
   await input.press("Enter");
   await timeline.getByText(csvSummary, { exact: true }).waitFor();

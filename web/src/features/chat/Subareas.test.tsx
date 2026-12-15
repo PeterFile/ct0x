@@ -1,0 +1,174 @@
+import { clearSentSubarea } from "./Subareas";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+import { App } from "../../App";
+import { stubDialogMethods } from "../../test/dialog";
+
+stubDialogMethods();
+const path = "/api/v1/projects/p/channels/c";
+const scope = { project_id: "p", channel_id: "c" };
+const now = "2026-12-13T11:12:00Z";
+const common = { ...scope, created_at: now, sender_id: "m", source_kind: "member" };
+const task = { ...scope, id: "a", status: "waiting_answer", title: "整理目录", revision: 1, assignee_member_id: "m", created_at: now };
+const tasks = [task, { ...task, title: "重排目录", id: "b", status: "failed" }, { ...task, id: "c", title: "校对目录", status: "completed" }];
+const entry = { ...common, id: "100", sequence: 100, task_id: "a", subarea_entry: true, source_kind: "platform", sender_id: "platform", content: "已安排任务：整理目录" };
+const question = { ...common, id: "101", sequence: 101, task_id: "a", subarea_id: "a", content: "保留分组吗？" };
+const main = { ...common, id: "102", sequence: 102, content: "频道最新答复" };
+const quote = { ...common, id: "103", sequence: 103, source_kind: "local_user_chat", sender_id: "user", reply_to_message_id: "101",
+  quote_excerpt: question.content, quoted_source_kind: "member", content: "先讨论这个问题" };
+const inbox = { ...scope, project_name: "测试", channel_name: "编辑", unread: 1, mentions: 0 };
+const decision = { ...scope, id: "d", task_id: "a", subarea_id: "a", task_revision: 1, status: "open", version: 2,
+  created_at: now, kind: "decision", author_member_id: "m", owner_member_id: "m", source_message_id: "101",
+  question: { text: question.content, items: [{ id: "q", text: question.content, kind: "single",
+    options: [{ id: "yes", label: "按原分组" }, { id: "no", label: "取消分组" }] }] } };
+const writes: { url: string; body: unknown }[] = [];
+const reads: string[] = [];
+let source: EventTarget;
+let subscription: string;
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const composer = () => screen.getByRole("textbox", { name: "消息" });
+const timeline = () => within(screen.getByRole("region", { name: "消息时间线" }));
+
+beforeEach(() => {
+  writes.length = reads.length = 0;
+  localStorage.clear();
+  localStorage.setItem("aw:v1:selection", JSON.stringify({ projectId: "p", channels: { p: "c" } }));
+  vi.stubGlobal("EventSource", class extends EventTarget {
+    constructor(url: string) { super(); source = this; subscription = url; }
+    close() {}
+  });
+  let answered = false;
+  const page = (items: unknown[], next_cursor = "") => Response.json({ items, next_cursor });
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    const { pathname, searchParams } = new URL(url, "http://localhost");
+    const id = searchParams.get("subarea_id");
+    if (init?.method === "POST") {
+      const body = JSON.parse(String(init.body));
+      writes.push({ url, body });
+      if (url.endsWith("/subareas")) return Response.json({ ...tasks[1], ...body });
+      if (url.endsWith("/answer")) {
+        answered = true;
+        return Response.json({ ...decision, status: "answered", answer_text: "按原分组", answer_progress: "saved" });
+      }
+      if (url.endsWith("/messages")) return Response.json({ message: { ...main, ...body, sequence: 104, id: "104" } });
+      return Response.json({});
+    }
+    reads.push(url);
+    if (pathname.endsWith("/workspace")) return Response.json({ name: "工作区" });
+    if (pathname.endsWith("/projects")) return page([{ id: "p", name: "测试" }]);
+    if (pathname.endsWith("/channels")) return page([{ ...scope, name: "编辑", id: "c" }]);
+    if (pathname.endsWith("/members")) return page([{ ...scope, name: "小林", id: "m", status: "active" }]);
+    if (pathname.endsWith("/tasks")) return page(tasks);
+    if (pathname.endsWith("/me/inbox")) return Response.json([{ ...inbox, subarea_id: "a", subarea_name: task.title, through_message_id: "101" },
+      { ...inbox, through_message_id: "102" }]);
+    if (pathname.endsWith("/inbox")) return page(id === "a" ? [question] : [main]);
+    if (pathname.endsWith("/pending-decisions")) {
+      if (searchParams.get("status") === "answered") return page(answered ? [{ ...decision, status: "answered",
+        answer_text: "按原分组", answer_progress: "resumed" }] : []);
+      return page(answered ? [] : [decision]);
+    }
+    if (pathname.endsWith("/messages")) {
+      if (searchParams.get("after_sequence")) return page([]);
+      if (searchParams.get("before") === "prior") return page([{ ...question, id: "90", sequence: 90, content: "更早的子区消息" }]);
+      return id === "a" ? page([question], "prior") : id ? page([]) : page([entry, main, quote]);
+    }
+    if (pathname.endsWith("/history")) return page([question]);
+    return page([]);
+  });
+});
+
+it("主频道和子区分别恢复输入，引用跳转、翻页和实时补读只进入目标消息流", async () => {
+  const app = render(<App />);
+  await screen.findByText(main.content, {}, { timeout: 5000 });
+  expect(timeline().queryByText(question.content, { selector: "h3" })).toBeNull();
+  fireEvent.change(composer(), { target: { value: "主频道草稿" } });
+  fireEvent.click(button(question.content));
+  await screen.findByRole("form", { name: question.content });
+  expect(timeline().queryByText(main.content)).toBeNull();
+  expect(composer()).toHaveValue("");
+  fireEvent.click(button("加载更早的消息"));
+  expect(await screen.findByText("更早的子区消息")).toBeVisible();
+  expect(reads.some(url => url.includes("/messages?") && url.includes("subarea_id=a") && url.includes("before=prior"))).toBe(true);
+  fireEvent.change(composer(), { target: { value: "子区草稿" } });
+  app.unmount();
+  render(<App />);
+  await screen.findByRole("form", { name: question.content });
+  expect(composer()).toHaveValue("子区草稿");
+  expect(subscription).toContain("activity_subarea_id=a");
+  act(() => source.dispatchEvent(new MessageEvent("message", { lastEventId: "new", data: JSON.stringify({ ...scope, type: "message", id: "new", at: now }) })));
+  await waitFor(() => expect(reads.some(url => url.includes("after_sequence=101") && url.includes("subarea_id=a"))).toBe(true));
+  fireEvent.click(button("发送"));
+  await waitFor(() => expect(writes).toEqual([{ url: path + "/messages", body: { content: "子区草稿", subarea_id: "a" } }]));
+  fireEvent.click(button("返回主频道"));
+  expect(await screen.findByText(main.content, {}, { timeout: 5000 })).toBeVisible();
+  expect(composer()).toHaveValue("主频道草稿");
+  expect(subscription).not.toContain("activity_subarea_id");
+});
+
+it("子区按名称筛选，失败可查，主频道入口和弹窗原位回答同一问题", async () => {
+  render(<App />);
+  await screen.findByText(main.content, {}, { timeout: 5000 });
+  const entry = timeline();
+  fireEvent.click(await entry.findByRole("button", { name: "整理目录，1 项待答" }));
+  fireEvent.click(entry.getByLabelText("按原分组"));
+  fireEvent.click(button("子区"));
+  const menu = within(screen.getByRole("dialog", { name: "子区" }));
+  expect(menu.getByRole("region", { name: "活跃" })).toHaveTextContent("重排目录");
+  expect(menu.getByRole("region", { name: "已完成" })).not.toHaveTextContent("重排目录");
+  fireEvent.change(menu.getByRole("searchbox"), { target: { value: "整理" } });
+  expect(menu.queryByText("校对目录")).toBeNull();
+  fireEvent.click(menu.getByRole("button", { name: "整理目录，1 项待答" }));
+  expect(menu.getByLabelText("按原分组")).toBeChecked();
+  fireEvent.click(menu.getByRole("button", { name: "提交答复" }));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].body).toEqual({ version: 2, answers: [{ question_id: "q", option_ids: ["yes"] }] });
+  expect(await entry.findByText(/工作已恢复/)).toBeVisible();
+});
+
+it("收件箱独立列出子区并只提交该区已读上界", async () => {
+  render(<App />);
+  await screen.findByText(main.content, {}, { timeout: 5000 });
+  fireEvent.click(button("收件箱"));
+  fireEvent.click(button("未读消息"));
+  fireEvent.click(button("测试 / 编辑 / 整理目录"));
+  await waitFor(() => expect(reads.some(url => url.includes("/inbox?") && url.includes("subarea_id=a"))).toBe(true));
+  fireEvent.click(button("标为已读 测试 / 编辑 / 整理目录"));
+  await waitFor(() => expect(writes[0].body).toEqual({ channels: [{ ...scope, subarea_id: "a", through_message_id: "101" }] }));
+});
+
+it("创建子区的草稿独立保存，指定负责人后进入新消息流", async () => {
+  render(<App />);
+  await screen.findByText(main.content, {}, { timeout: 5000 });
+  fireEvent.change(composer(), { target: { value: "尚未发送" } });
+  fireEvent.click(button("子区"));
+  fireEvent.click(button("创建"));
+  fireEvent.change(screen.getByLabelText("子区名称"), { target: { value: "重排目录" } });
+  fireEvent.change(screen.getByLabelText("需求"), { target: { value: "按日期排序" } });
+  fireEvent.change(screen.getByLabelText("负责人"), { target: { value: "m" } });
+  const create = within(screen.getByRole("dialog", { name: "子区" }));
+  fireEvent.click(create.getByRole("button", { name: "引用文件或任务" }));
+  fireEvent.click(button("历史任务"));
+  fireEvent.click(await screen.findByRole("button", { name: /校对目录/ }));
+  fireEvent.click(button("关闭子区"));
+  fireEvent.click(button("子区"));
+  fireEvent.click(button("创建"));
+  expect(screen.getByLabelText("需求")).toHaveValue("按日期排序");
+  fireEvent.click(button("创建并开始"));
+  await screen.findByRole("region", { name: "当前子区" });
+  expect(writes).toEqual([{ url: path + "/subareas", body: {
+    title: "重排目录", description: "按日期排序", assignee_member_id: "m",
+    references: [{ kind: "task", task_id: "c", title: "校对目录", revision: 1 }],
+  } }]);
+  expect(composer()).toHaveValue("");
+  fireEvent.click(button("返回主频道"));
+  expect(composer()).toHaveValue("尚未发送");
+});
+
+it("只清理已收到回执且未再编辑的创建草稿", () => {
+  const key = "aw:v1:create:" + path;
+  localStorage.setItem(key, JSON.stringify({ title: "  追加目标 ", description: "已编辑" }));
+  clearSentSubarea(path + "/subareas", { title: "追加目标" });
+  expect(localStorage.getItem(key)).toContain("已编辑");
+  clearSentSubarea(path + "/subareas", { title: "追加目标", description: "已编辑" });
+  expect(localStorage.getItem(key)).toBeNull();
+});

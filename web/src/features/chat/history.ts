@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { errorText, query, readLocal, request, writeLocal } from "../../api/client";
+import { errorText, query, readLocal, request, streamKey, writeLocal } from "../../api/client";
 import type { HistoryQuery, Message, Page } from "../../api/types";
 
 const limit = 50;
@@ -12,7 +12,7 @@ function merge(first: Message[], second: Message[]) {
   return [...new Map([...first, ...second].map(message => [message.id, message])).values()].sort((a, b) => a.sequence - b.sequence);
 }
 
-export function useFeed(path: string, messageRevision: number, live: boolean) {
+export function useFeed(path: string, messageRevision: number, live: boolean, subarea_id?: string) {
   const [feed, setFeed] = useState<{ items: Message[]; cursor: string; ready: boolean }>({ items: [], cursor: "", ready: false });
   const [failure, setFailure] = useState("");
   const [paging, setPaging] = useState(false);
@@ -22,14 +22,16 @@ export function useFeed(path: string, messageRevision: number, live: boolean) {
   const alive = useRef(false);
   const add = useCallback((items: Message[]) => {
     if (!alive.current) return;
+    items = items.filter(item => item.subarea_id === subarea_id);
+    if (!items.length) return;
     for (const item of items) {
-      if (item.route?.status === "pending" || item.route?.queue_state === "queued" ||
+      if (item.route?.work_input_state === "queued" || item.route?.work_input_state === "received" || item.route?.status === "pending" || item.route?.queue_state === "queued" ||
           item.route?.queue_state === "processing" || item.route?.queue_state === "awaiting_reconciliation" ||
           item.route?.steer_state === "pending" || item.route?.steer_state === "sending" || item.route?.steer_state === "unknown") unsettled.current.add(item.id);
       else unsettled.current.delete(item.id);
     }
     setFeed(previous => ({ ...previous, items: merge(previous.items, items) }));
-  }, []);
+  }, [subarea_id]);
 
   useEffect(() => {
     alive.current = true;
@@ -40,7 +42,7 @@ export function useFeed(path: string, messageRevision: number, live: boolean) {
     async function refresh() {
       try {
         if (!ready.current) {
-          const page = await history(`${path}/messages`, {}, controller.signal);
+          const page = await history(`${path}/messages`, { subarea_id }, controller.signal);
           if (controller.signal.aborted) return;
           ready.current = true;
           for (const item of page.items ?? []) latest.current = Math.max(latest.current, item.sequence);
@@ -51,7 +53,7 @@ export function useFeed(path: string, messageRevision: number, live: boolean) {
           let before = "";
           let highWater = latest.current;
           do {
-            const page = await history(`${path}/messages`, { after_sequence: wasEmpty ? undefined : latest.current, before }, controller.signal);
+            const page = await history(`${path}/messages`, { subarea_id, after_sequence: wasEmpty ? undefined : latest.current, before }, controller.signal);
             if (controller.signal.aborted) return;
             for (const item of page.items ?? []) highWater = Math.max(highWater, item.sequence);
             add(page.items ?? []);
@@ -86,13 +88,13 @@ export function useFeed(path: string, messageRevision: number, live: boolean) {
     void refreshUnsettled();
     void refresh();
     return () => controller.abort();
-  }, [path, messageRevision, live, add]);
+  }, [path, messageRevision, live, add, subarea_id]);
 
   async function loadOlder() {
     if (!feed.cursor || paging) return;
     setPaging(true);
     try {
-      const page = await history(`${path}/messages`, { before: feed.cursor });
+      const page = await history(`${path}/messages`, { subarea_id, before: feed.cursor });
       if (!alive.current) return;
       setFeed(previous => ({ ...previous, cursor: page.next_cursor === previous.cursor ? "" : page.next_cursor }));
       add(page.items ?? []);
@@ -120,9 +122,11 @@ export function captureReadingPosition(path: string) {
   return () => writeLocal(key, position);
 }
 
-export function useTimeline(path: string, visible: boolean, feed: ReturnType<typeof useFeed>, jump?: { id: string; ticket: number }) {
+export function useTimeline(path: string, visible: boolean, feed: ReturnType<typeof useFeed>, jump?: { id: string; ticket: number },
+  subareaId?: string, onLocate?: (message: Message) => void) {
   const { ready, items, add } = feed;
-  const key = `aw:v1:position:${path}`;
+  const location = streamKey(path, subareaId);
+  const key = `aw:v1:position:${location}`;
   const [saved] = useState(() => readLocal<MessageAnchor | "latest">(key, "latest"));
   const position = useRef<Position>(saved);
   const restoredTop = useRef<number | null>(null);
@@ -130,7 +134,7 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
   const list = useRef<HTMLDivElement>(null);
   const stream = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(saved === "latest");
-  const readKey = `aw:v1:read:${path}`;
+  const readKey = `aw:v1:read:${location}`;
   const [readThrough, setReadThrough] = useState(() => readLocal(readKey, 0));
   const last = items.at(-1)?.sequence ?? 0;
   const unread = !following && readThrough ? items.find(item => item.sequence > readThrough)?.id : undefined;
@@ -196,7 +200,13 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
     const controller = new AbortController();
     void history(`${path}/history`, { message_id: missing }, controller.signal).then(page => {
       if (controller.signal.aborted) return;
-      if (page.items?.some(item => item.id === missing)) {
+      const source = page.items?.find(item => item.id === missing);
+      if (source && source.subarea_id !== subareaId && onLocate) {
+        setTarget(null);
+        onLocate(source);
+        return;
+      }
+      if (source && source.subarea_id === subareaId) {
         add(page.items);
         return;
       }
@@ -208,7 +218,7 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
       setTarget(null);
     });
     return () => controller.abort();
-  }, [path, missing, add]);
+  }, [path, missing, add, subareaId, onLocate]);
 
   function restore() {
     const node = list.current;

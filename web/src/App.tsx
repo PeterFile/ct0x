@@ -1,15 +1,16 @@
-import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import type { ComponentType } from "react";
-import { api, channelPath, pendingWrites, projectPath, readLocal, request, writeLocal } from "./api/client";
+import { api, channelPath, pendingWrites, projectPath, readLocal, request, streamKey, writeLocal } from "./api/client";
 import type { Write } from "./api/client";
 import { eventKey, useEvents } from "./api/events";
 import { useCatalog, useQuery } from "./api/queries";
-import type { AgentProfile, AnswerInput, Channel, Decision, EventType, InboxChannel, Member, MessageResult, Project, ProviderStatus, Scope, ScopeDeleteReceipt, Task, Workspace } from "./api/types";
+import type { AgentProfile, AnswerInput, Channel, Decision, EventType, InboxChannel, Member, Message, MessageResult, Project, ProviderStatus, Scope, ScopeDeleteReceipt, Task, Workspace } from "./api/types";
 import { MemberIdentities } from "./Avatar";
 import { MemberActivity } from "./features/members/MemberActivity";
 import { MemberWork } from "./features/members/MemberWork";
 import { Icon } from "./Icon";
 import { AppShell } from "./shell/AppShell";
+import { clearSentSubarea, SubareaBar, SubareaEntry, Subareas, type SubareaContext } from "./features/chat/Subareas";
 import { Chat } from "./features/chat/Chat";
 import { clearSentAnswer } from "./features/chat/answers";
 import { clearSentDraft } from "./features/chat/draft";
@@ -38,7 +39,7 @@ type OperationsSection = keyof typeof globalOperations | keyof typeof channelOpe
 type OperationsProps = PanelContext & { section: OperationsSection; onClose?: () => void; closeLabel?: string };
 type Panel = keyof typeof channelPanels;
 type GlobalPage = "profiles" | "journal" | keyof typeof globalOperations;
-type Selection = { projectId?: string; channels: Record<string, string> };
+type Selection = { projectId?: string; subareaId?: string; channels: Record<string, string> };
 type Target = { path: string; id: string; ticket: number };
 const selectionKey = "aw:v1:selection";
 const emptyMembers: Member[] = [];
@@ -91,6 +92,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const returnFocus = useRef<{ path: string; composer: boolean } | null>(null);
   const [answerIssue, setAnswerIssue] = useState("");
   const [answerChannel, setAnswerChannel] = useState("");
+  const [subareaChannel, setSubareaChannel] = useState("");
   const [policyPreview, setPolicyPreview] = useState<string>();
   const [removedScopes, markRemoved] = useReducer((current: ReadonlySet<string>, path: string) => new Set(current).add(path), new Set<string>());
   const ticket = useRef(0);
@@ -103,7 +105,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const layout = capacity === "split" && !panel ? "full" : capacity;
   const mobile = layout === "single";
   const { changes, status, activity, activityFresh } = useEvents(selection.projectId && selection.channels[selection.projectId]
-    ? { project_id: selection.projectId, channel_id: selection.channels[selection.projectId] } : undefined);
+    ? { project_id: selection.projectId, channel_id: selection.channels[selection.projectId], subarea_id: selection.subareaId } : undefined);
   const projectRevision = revision("project");
   const projects = useCatalog<Project>(`${api}/projects`, projectRevision);
   const availableProjects = useMemo(() => projects.data?.filter(item => !removedScopes.has(projectPath(item.id))), [projects.data, removedScopes]);
@@ -123,6 +125,12 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const channelId = channel?.id;
   const scope: Scope | undefined = projectId ? { project_id: projectId, channel_id: channelId } : undefined;
   const path = scope?.channel_id ? channelPath(scope) : "";
+  const subareaId = selection.projectId === projectId && channelId === rememberedChannel ? selection.subareaId : undefined;
+  const location = streamKey(path, subareaId);
+  const showSubareas = subareaId || path === subareaChannel || panel === "history";
+  const tasks = useCatalog<Task>(path && showSubareas ? path + "/tasks" : "", revision("task", scope) + revision("turn", scope) + Number(status === "live"));
+  const taskById = useMemo(() => new Map(tasks.data?.map(task => [task.id, task])), [tasks.data]);
+  const activeTask = subareaId ? taskById.get(subareaId) : undefined;
   const scopedPage = !page && path && panel && panel in channelOperations ? panel as keyof typeof channelOperations : undefined;
   const contextPanel = !page && panel && panel in contextPanels ? panel as keyof typeof contextPanels : undefined;
   const workspace = useQuery<Workspace>(`${api}/workspace`, 0);
@@ -134,7 +142,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const receiptRevision = decisionRevision + revision("turn") + revision("delivery") + revision("workspace_operation") + Number(status === "live");
   const answerRevision = revision("decision", scope) + revision("turn", scope) + revision("delivery", scope) +
     revision("workspace_operation", scope) + revision("grant", scope) + Number(status === "live");
-  const answers = useQuestionReceipts(!scopeArchived && (path === answerChannel || scopedPage === "tasks") ? scope : undefined, answerRevision);
+  const answers = useQuestionReceipts(!scopeArchived && (path === answerChannel || path === subareaChannel || scopedPage === "tasks") ? scope : undefined, answerRevision);
   const answersByMessage = useMemo(() => new Map(answers?.map(item => [item.source_message_id, item])), [answers]);
   const inboxRevision = projectRevision + revision("channel") + revision("message") + revision("inbox");
   const unread = useQuery<InboxChannel[]>(`${api}/me/inbox`, inboxRevision);
@@ -162,13 +170,13 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const decisionsByMessage = useMemo(() => {
     const byMessage = new Map<string, Decision>();
     for (const decision of channelItems) {
-      if (waiting.has(decision.id) && !inlineDecisionKind(decision)) continue;
+      if (decision.subarea_id !== subareaId || waiting.has(decision.id) && !inlineDecisionKind(decision)) continue;
       if (!byMessage.has(decision.source_message_id)) {
         byMessage.set(decision.source_message_id, decision);
       }
     }
     return byMessage;
-  }, [channelItems, waiting]);
+  }, [channelItems, waiting, subareaId]);
   const reminder = useDecisionReminders(unresolved, waiting, !!inbox, contextPanel === "decisions" ? path : undefined);
   const queued = writes.length;
 
@@ -192,8 +200,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     };
   }, []);
 
-  function navigate(project_id?: string, channel_id?: string, origin?: string, channelsByProject = selection.channels) {
-    const next = { projectId: project_id, channels: project_id && channel_id ? { ...channelsByProject, [project_id]: channel_id } : channelsByProject };
+  function navigate(project_id?: string, channel_id?: string, origin?: string, channelsByProject = selection.channels, subareaId?: string) {
+    const next = { projectId: project_id, subareaId, channels: project_id && channel_id ? { ...channelsByProject, [project_id]: channel_id } : channelsByProject };
     writeLocal(selectionKey, next);
     setSelection(next);
     setPage(undefined);
@@ -206,6 +214,22 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setJump(project_id && channel_id && origin ? { path: channelPath({ project_id, channel_id }), id: origin, ticket: ++ticket.current } : undefined);
     setPane(channel_id ? "chat" : "list");
   }
+
+  const openSubarea = useCallback((id?: string, origin?: string) => {
+    const next = { ...selection, subareaId: id };
+    writeLocal(selectionKey, next);
+    setSelection(next);
+    setPane("chat");
+    setPanel(undefined);
+    setFocusedTask(undefined);
+    setMention(undefined);
+    setTaskReference(undefined);
+    setJump(origin ? { path, ticket: ++ticket.current, id: origin } : undefined);
+  }, [path, selection]);
+
+  const locateMessage = useCallback((message: Message) => {
+    if (message.project_id === projectId && message.channel_id === channelId) openSubarea(message.subarea_id, message.id);
+  }, [projectId, channelId, openSubarea]);
 
   function scopeDeleted(deleted: Scope) {
     markRemoved(deleted.channel_id ? channelPath(deleted) : projectPath(deleted.project_id));
@@ -242,11 +266,11 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setInbox({ focused, prior: document.activeElement });
   }
 
-  function jumpFromInbox(target: Scope, message: string, decision?: string) {
+  function jumpFromInbox(target: Scope & { subarea_id?: string }, message: string, decision?: string) {
     if (!target.channel_id || !inbox) return;
-    setOrigins([...origins, { selection, pane, panel, page, path, prior: inbox.prior, restorePosition: captureReadingPosition(path) }]);
+    setOrigins([...origins, { selection, pane, panel, page, path, prior: inbox.prior, restorePosition: captureReadingPosition(location) }]);
     setInbox(undefined);
-    navigate(target.project_id, target.channel_id, message);
+    navigate(target.project_id, target.channel_id, message, selection.channels, target.subarea_id);
     if (decision) {
       setFocusedDecision(decision);
       setPanel("decisions");
@@ -289,10 +313,10 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   function reopenDecision(decision: Decision) {
     if (!decision.channel_id) return;
     if (decision.status === "answered") {
-      navigate(decision.project_id, decision.channel_id, decision.answer_message_id ?? decision.source_message_id);
+      navigate(decision.project_id, decision.channel_id, decision.answer_message_id ?? decision.source_message_id, selection.channels, decision.subarea_id);
       return;
     }
-    navigate(decision.project_id, decision.channel_id, decision.source_message_id);
+    navigate(decision.project_id, decision.channel_id, decision.source_message_id, selection.channels, decision.subarea_id);
     setFocusedDecision(decision.id);
     setPanel("decisions");
   }
@@ -337,6 +361,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   function onRecovered(write: Write, result: unknown) {
     if (write.path.endsWith("/answer") && result) clearSentAnswer(write.path, write.body as AnswerInput);
     if (write.path.endsWith("/messages") && result) clearSentDraft(write.path, write.body);
+    if (write.method === "POST" && write.path.endsWith("/subareas") && result) clearSentSubarea(write.path, write.body);
     if (write.method === "POST" && write.path.endsWith("/tasks") && result) taskDrafts.clear(write.path, write.body);
     if (write.method === "DELETE" && /^\/api\/v1\/projects\/[^/]+(?:\/channels\/[^/]+)?$/.test(write.path) && result) {
       scopeDeleted((result as ScopeDeleteReceipt).scope);
@@ -407,6 +432,12 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     <p role="alert">{answerIssue}</p>
     <button type="button" className="icon-button" aria-label="关闭答复提示" onClick={() => setAnswerIssue("")}><Icon name="close" size={15} /></button>
   </section>;
+  const subareas: SubareaContext = {
+    path, tasks: tasks.data, error: tasks.error, current: subareaId, members: members.data ?? emptyMembers,
+    readOnly: scopeArchived, unread: summary.byPath,
+    questions: decisions.error || scopeArchived ? [] : channelItems, receipts: answers ?? [],
+    onAnswer: refreshDecisions, onOpen: openSubarea, onRefresh: () => { invalidate("task"); invalidate("message"); },
+  };
   const shell = <AppShell pane={pane} navigation={globalItems} layout={layout} pageId={page} contextId={path ? memberPanel ? "members" : panel : undefined}
     projectTools={Operations && path ? <section className="project-tools" aria-label="项目资料">
       {channelTool("changes", "project")}
@@ -446,6 +477,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           {channel?.description && <p title={channel.description}>{channel.description}</p>}
         </div>
         {path && <nav className="channel-nav" aria-label="频道工具">
+          <Subareas key={path} context={subareas} onBrowse={() => setSubareaChannel(path)} />
           {Operations && channelTool("tasks")}
           {channelTool("decisions")}
           {channelTool("members")}
@@ -479,7 +511,13 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         </nav>}
       </header>
       {status === "offline" && <div className="connection-warning" role="status">连接中断，正在重连</div>}
-      {path ? <Chat key={`${path}:${restoredChat}`} path={path} channelName={channel?.name} readOnly={scopeArchived} members={members.data ?? emptyMembers}
+      {path && subareaId && <SubareaBar key={location} context={subareas} task={activeTask} onDetails={openTask} />}
+      {path ? <Chat key={`${location}:${restoredChat}`} path={path} subareaId={subareaId} onLocate={locateMessage}
+        renderSubarea={id => {
+          const task = taskById.get(id);
+          return task && <SubareaEntry task={task} context={subareas} />;
+        }}
+        channelName={activeTask?.title ?? channel?.name} readOnly={scopeArchived} members={members.data ?? emptyMembers}
         changes={scope && !scopeArchived ? { ...scope, grantRevision: revision("grant", scope) } : undefined}
         receiptRevision={revision("task", scope) + revision("decision", scope) + revision("turn", scope)}
         policyRevision={revision("policy", scope)}
@@ -489,10 +527,10 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         taskReference={taskReference?.path === path ? taskReference : undefined}
         onTaskReferenced={ticket => setTaskReference(current => current?.ticket === ticket ? undefined : current)}
         onOpenTask={openTask}
-        uploads={chatUploads.uploads.filter(entry => entry.path === path)} onUpload={files => chatUploads.add(path, files)}
+        uploads={chatUploads.uploads.filter(entry => entry.path === path && entry.subareaId === subareaId)} onUpload={files => chatUploads.add(path, files, subareaId)}
         onRetryUpload={entry => void chatUploads.retry(entry)} onRemoveUpload={chatUploads.remove}
         activity={activity} activityFresh={activityFresh} administratorId={channel?.default_chat_member_id}
-        answersByMessage={answersByMessage} onAnswerHistory={setAnswerChannel}
+        answersByMessage={answersByMessage} onAnswerHistory={setAnswerChannel} onSubareaHistory={setSubareaChannel}
         decisionsByMessage={decisions.data && !decisions.error ? decisionsByMessage : undefined} onAnswer={refreshDecisions} onDecision={openQuestion} onSent={sendResult} /> :
         <div className="channel-empty">
           <Icon name={project ? "hash" : "folder"} size={38} />
@@ -513,7 +551,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           members={members.data ?? emptyMembers} error={members.error} profiles={profiles.data ?? []}
           providers={providers.data ?? []} onMention={mentionMember} onMutation={() => { invalidate("member"); invalidate("decision"); }} /> :
           panel === "history" ? <HistorySearch path={path} members={members.data} channelName={channel?.name} revision={revision("message", scope)}
-            inputRef={historyInput} sessions={historySessions} onJump={channelJump} /> :
+            inputRef={historyInput} sessions={historySessions} tasks={taskById} onJump={channelJump} onLocate={locateMessage} /> :
           panel === "decisions" ? <div className="ws-stack">
             {decisions.error && <p role="alert">{decisions.error}</p>}
             {decisions.data && !channelItems.length && <p className="muted">本频道暂无待决事项</p>}

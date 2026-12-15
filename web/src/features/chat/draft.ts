@@ -1,4 +1,4 @@
-import { readLocal, writeLocal } from "../../api/client";
+import { readLocal, streamKey, writeLocal } from "../../api/client";
 import type { Message, MessageInput, MessageReference, Task } from "../../api/types";
 
 export type Quote = Pick<Message, "id" | "content" | "sender_id" | "source_kind" | "quoted_source_kind"> & {
@@ -43,7 +43,7 @@ export function appendDraftAttachment(path: string, attachment: DraftAttachment)
 
 export function clearSentDraft(path: string, input: unknown) {
   const body = input as MessageInput;
-  const key = draftStorageKey(path.slice(0, -"/messages".length));
+  const key = draftStorageKey(streamKey(path.slice(0, -"/messages".length), body.subarea_id));
   const draft = readLocal(key, emptyDraft);
   if (JSON.stringify(draftAttachmentIDs(draft)) !== JSON.stringify(body.attachment_ids) ||
       draftContent(draft) !== body.content || draft.quote?.id !== body.reply_to_message_id ||

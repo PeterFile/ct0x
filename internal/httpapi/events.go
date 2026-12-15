@@ -29,7 +29,6 @@ func events(s domain.Service) http.HandlerFunc {
 			return
 		}
 		subarea := domain.ID(q.query.Get("activity_subarea_id"))
-		filterArea := q.query.Has("activity_subarea_id")
 		if subarea != "" && activityScope.ChannelID == "" {
 			writeProblem(w, domain.Invalid)
 			return
@@ -71,7 +70,7 @@ func events(s domain.Service) http.HandlerFunc {
 				return
 			}
 			for _, existing := range live.LiveActivityFrames(activityScope, nil) {
-				if (!filterArea || existing.SubareaID == subarea) && existing.Closed && existing.State == domain.RunSucceeded && len(existing.Tools) == 0 {
+				if existing.SubareaID == subarea && existing.Closed && existing.State == domain.RunSucceeded && len(existing.Tools) == 0 {
 					activityCursor[existing.TurnID] = existing.Sequence
 				}
 			}
@@ -118,7 +117,7 @@ func events(s domain.Service) http.HandlerFunc {
 					if update.Closed && update.State == "" && activityCursor[update.TurnID] > 0 {
 						update.SubareaID = subarea
 					}
-					if filterArea && update.SubareaID != subarea {
+					if update.SubareaID != subarea {
 						continue
 					}
 					data, err := json.Marshal(update)

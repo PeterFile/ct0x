@@ -103,6 +103,7 @@ export function AppShell({
     <a className="skip-link" href={`#${sectionId}`}>跳到当前内容</a>
     <header className="ws-titlebar">
       <div className="ws-title"><Icon name={pageId ? "settings" : "folder"} size={15} /><span>{pageId ? "工作区" : title}</span></div>
+      {!pageId && projectTools}
       <nav aria-label="工作区通知">
         {!pageId && navigation.filter(item => item.id === "journal").map(item => navButton(item, true))}
         {inbox}
@@ -111,7 +112,6 @@ export function AppShell({
     </header>
     <aside id="project-list" className="ws-sidebar" aria-label="项目列表" tabIndex={-1} hidden={!projectsVisible}>
       {projects}
-      {projectTools}
       <div className="ws-account">
         <div className="account-face" data-status={status}><Avatar kind="user" id="me" size={34} /></div>
         <div className="account-name"><strong>本地用户</strong><small>{connection[status]}</small></div>
