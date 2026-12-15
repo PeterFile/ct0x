@@ -115,10 +115,7 @@ const decisionGrantCurrent = `NOT (` + decisionDirectoryAuthorization + `)
 const decisionUnavailableOptions = `CASE WHEN ` + decisionDirectoryAuthorization + ` THEN (
 	SELECT json_group_array(opt.key ORDER BY opt.key)` + decisionGrantOptions + ` AND NOT ` + decisionDirectoryOptionCurrent + `) END`
 
-const decisionReviewReceipt = `(SELECT json_object('outcome',r.outcome,'reason',r.reason,'repair',json(
-	CASE WHEN EXISTS(SELECT 1 FROM task_lineage l WHERE l.parent_task_id=r.task_id AND l.kind='repair'
-		AND l.parent_review_id=r.id AND l.parent_submission_id=r.submission_id AND l.authorization_kind='review_request'
-		AND l.project_id=r.project_id AND l.channel_id=r.channel_id) THEN 'true' ELSE 'false' END))
+const decisionReviewReceipt = `(SELECT json_object('outcome',r.outcome,'reason',r.reason)
 	FROM reviews r WHERE d.question_json->>'action'='review_submission' AND r.submission_id=d.question_json->>'submission_id'
 	AND r.task_id=d.task_id AND r.task_revision=d.task_revision AND r.project_id=d.project_id AND r.channel_id=d.channel_id
 	AND r.reviewed_by='user')`

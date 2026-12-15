@@ -5,6 +5,7 @@ import { App } from "./App";
 import type { ArtifactReadGrant, Decision, Member, Message } from "./api/types";
 import { DecisionCard } from "./features/inbox/Inbox";
 import { stubDialogMethods } from "./test/dialog";
+import { traceResponse } from "./test/trace";
 
 stubDialogMethods();
 
@@ -184,7 +185,7 @@ function memberWorkFixture() {
   const fixture = setup();
   const fallback = globalThis.fetch;
   const history = { ...stamp, id: "past", section: "history", kind: "turn", title: "昨天的讨论", state: "succeeded" };
-  const chat = { ...scope, ...stamp, id: "chat", member_id: author.id, member_name: author.name, state: "running", trust: "trusted_local",
+  const chat = { ...scope, ...stamp, id: "chat", member_id: author.id, member_name: author.name, state: "running" as const, trust: "trusted_local",
     active_tools: [{ index: 1, kind: "read", state: "running", summary: "未计时.csv" }] };
   const job = { ...chat, id: "job", task_id: "t1",
     active_tools: [{ index: 1, kind: "read", state: "running", summary: "本轮.csv", started_at: now }] };
@@ -206,17 +207,7 @@ function memberWorkFixture() {
     if (path === base + "/me/agent-runs") return page([chat, job]);
     if (path === base + "/me/agent-runs/chat") return Response.json(chat);
     if (path === base + "/me/agent-runs/job") return Response.json(job);
-    if (path === base + "/me/agent-runs/job/trace") {
-      const stats = {
-        usage: { input: 0, output: 0, cache_read: 0, cache_write: 0, calls: 0, aggregates: 0,
-          actual_costs: 0, estimated_costs: 0, subscription_costs: 0, unknown_costs: 0,
-          actual_usd: 0, estimated_usd: 0, subscription_usd: 0, unknown_cache_writes: 0 },
-        incomplete_usage_runs: 1, tool_calls: 1, failed_tools: 0, failed_runs: 0, incomplete_tool_runs: 1,
-      };
-      const { id, member_id, member_name, task_id, created_at, state } = job;
-      return Response.json({ ...scope, run_id: id, task_id, links: [], stats,
-        runs: [{ id, member_id, member_name, task_id, created_at, state, stats }] });
-    }
+    if (path === base + "/me/agent-runs/job/trace") return traceResponse(job, author.name!);
     if (path === base + "/me/agent-runs/past") return Response.json({
       ...scope, ...history, member_id: author.id, member_name: author.name, trust: "trusted_local",
       receipt: { state: history.state, usage: { input_tokens: 502, cache_read_tokens: 164, output_tokens: 103 } },
@@ -1175,7 +1166,6 @@ it("已答回执从保存的选项和终审结果区分同样的答复文字", a
   const reviews = ([
     { outcome: "accepted", reason: "相同的验收意见" },
     { outcome: "rejected", reason: "相同的验收意见" },
-    { outcome: "rejected", reason: "相同的验收意见", repair: true },
   ] as const).map((answer_review, index) => ({ ...review, id: `review-${index}`, answer_review }));
   items.splice(0, items.length, ...authorizations, ...reviews, { ...review, id: "legacy-review" });
   render(<App />);
@@ -1184,7 +1174,7 @@ it("已答回执从保存的选项和终审结果区分同样的答复文字", a
   const cards = await within(screen.getByRole("dialog", { name: "收件箱" })).findAllByRole("article");
   const summaries = [
     "授权本次 · 同意", "持续允许此类任务 · 同意", "接纳提交 · 相同的验收意见",
-    "拒收 · 相同的验收意见", "拒收并发起修复 · 相同的验收意见", "提交终审决定",
+    "拒收 · 相同的验收意见", "提交终审决定",
   ];
   expect(cards).toHaveLength(summaries.length);
   for (const [i, summary] of summaries.entries()) {

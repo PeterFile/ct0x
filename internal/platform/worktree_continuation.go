@@ -1,0 +1,136 @@
+package platform
+
+import (
+	"context"
+	"slices"
+
+	"agentworkspace/internal/domain"
+	"agentworkspace/internal/workspacefs"
+)
+
+var worktreeContinuationBlocked = domain.Problem{Code: domain.PreconditionFailed, Message: "无法核实上一轮的工作树、授权或 Git 基线，已保留原记录并停止本次续办"}
+
+func (s *Service) prepareWorktree(ctx context.Context, job *run, useVolume bool) (*domain.Worktree, error) {
+	if job.previousWorktree == "" {
+		return s.createWorktree(ctx, *job, useVolume)
+	}
+	unlock := s.guardFiles("worktree:" + string(job.previousWorktree))
+	defer unlock()
+	state, err := view(ctx, s, func(r domain.Reader) (worktreeReviewState, error) {
+		return readAnswerWorktree(r, *job)
+	})
+	if err != nil {
+		return nil, worktreeContinuationBlocked
+	}
+	if state.application.State == domain.WorktreeApplicationApplied || state.attempt.Worktree.State == domain.WorktreeReleased {
+		job.previousWorktree = ""
+		return s.createWorktree(ctx, *job, useVolume)
+	}
+	if (state.volume != nil) != useVolume {
+		return nil, worktreeContinuationBlocked
+	}
+	if state.turn.Receipt.NativeWorker != nil {
+		provider, ok := job.node.Transport.(domain.NativeExecutionProvider)
+		if !ok || !provider.SupportsNativeExecution(job.member.ProviderID) {
+			return nil, worktreeContinuationBlocked
+		}
+	}
+	_, err = s.visitAttemptWorktree(ctx, state, false, func(preview workspacefs.WorktreePreview, diff workspacefs.WorktreeDiff) error {
+		if worktreeSealFromPreview(state.attempt.ID, preview, state.volume).Revision != state.revision {
+			return workspacefs.ErrWorktreeReviewChanged
+		}
+		next, err := diff.Continuation(s.cfg.DataDir, preview.Branch)
+		job.continuation = next
+		return err
+	})
+	if err != nil {
+		return nil, worktreeContinuationBlocked
+	}
+	tree, err := s.createWorktree(ctx, *job, useVolume)
+	if err != nil || tree == nil {
+		return nil, worktreeContinuationBlocked
+	}
+	return tree, nil
+}
+
+func readAnswerWorktree(r domain.Reader, job run) (worktreeReviewState, error) {
+	state, err := readWorktreeReview(r, job.turn.ProjectID, job.previousWorktree)
+	if err != nil {
+		return state, err
+	}
+	a, t := state.attempt, state.turn
+	if err := requireNoPendingWorktreeDiscard(r, a.ProjectID, a.ID); err != nil {
+		return state, err
+	}
+	if state.application.State == domain.WorktreeApplicationConfirmed {
+		return state, domain.PreconditionFailed
+	}
+	if a.Worktree.State == domain.WorktreeReleased || state.application.State == domain.WorktreeApplicationApplied {
+		return state, nil
+	}
+	source := job.worktreeSourceGrant()
+	if job.wakeup.Reason != "decision_answer" || source.ID == "" || source.ResolvedRoot != state.nodeRoot || a.Worktree.State != domain.WorktreeActive || state.revision == "" ||
+		t.Scope != job.turn.Scope || t.MemberID != job.member.ID || a.ProjectID != t.ProjectID || a.ChannelID != t.ChannelID ||
+		a.TaskID != job.turn.TaskID || a.TaskID != t.TaskID || a.TaskRevision != job.attempt.TaskRevision || a.AssignmentID != job.attempt.AssignmentID ||
+		a.State != domain.RunSucceeded || t.State != domain.RunSucceeded || t.Receipt == nil || t.Receipt.State != domain.RunSucceeded ||
+		t.Receipt.FinishedAt == nil || t.AcceptedAt == nil || a.CancelRequestedAt != nil || t.CancelRequestedAt != nil {
+		return state, domain.PreconditionFailed
+	}
+	if err := verifyWorktreeLaunch(r, job, source); err != nil {
+		return state, err
+	}
+	if err := checkWorktreeIdle(r, state); err != nil {
+		return state, err
+	}
+	wake, err := r.Wakeup(t.WakeupID)
+	if err != nil || wake.Scope != t.Scope || wake.State != domain.WakeupSettled || wake.AttemptID != a.ID || wake.TaskID != a.TaskID ||
+		wake.MemberID != t.MemberID || wake.AssignmentID != a.AssignmentID || wake.DeliveryID != t.DeliveryID ||
+		(a.ActorID != t.MemberID && (a.ActorID != domain.LocalUser || wake.Reason != "start_attempt")) {
+		return state, domain.PreconditionFailed
+	}
+	match, err := r.WorktreeAnswerMatches(job.wakeup, a)
+	if err != nil || !match {
+		return state, domain.PreconditionFailed
+	}
+	return state, verifyAnswerWorktreeRoots(r, state, source)
+}
+
+func verifyAnswerWorktreeRoots(r domain.Reader, state worktreeReviewState, source domain.WorkspaceGrant) error {
+	a, t := state.attempt, state.turn
+	roots, err := r.TurnExecutionRoots(t.ID)
+	if err != nil {
+		return err
+	}
+	bound := func(path, key string) bool {
+		return slices.ContainsFunc(roots, func(root domain.TurnExecutionRoot) bool {
+			return root.Scope == t.Scope && root.AttemptID == a.ID && root.MemberID == t.MemberID && root.NodeID == source.NodeID &&
+				root.SourceGrantID == source.ID && root.DelegationID == "" && root.ResolvedRoot == path && root.ResourceKey == key
+		})
+	}
+	if !bound(source.ResolvedRoot, source.ResourceKey) {
+		return domain.Forbidden
+	}
+	if state.volume != nil {
+		if !matchingDarwinAuthor(t, a, *state.volume, t.Receipt) || !bound(a.Worktree.Path, state.volume.ResourceKey) {
+			return domain.Forbidden
+		}
+	} else {
+		path, key, _, err := workspacefs.ResolveRoot(a.Worktree.Path)
+		if err != nil || path != a.Worktree.Path || !bound(path, key) {
+			return domain.Forbidden
+		}
+		if t.Receipt.NativeWorker != nil {
+			worker, err := matchedNativeWorker(r, t, t.Receipt)
+			if err != nil || !workerOwnsVerificationSource(worker, path) {
+				return domain.Forbidden
+			}
+			tree, err := r.NativeVerificationTree(t.Scope, a.ID)
+			if err != nil || tree.AuthorTurnID != t.ID || tree.AttemptID != a.ID || tree.Seal.Revision != state.revision {
+				return domain.PreconditionFailed
+			}
+		} else if t.Receipt.WorktreeVolumeLease != nil {
+			return domain.PreconditionFailed
+		}
+	}
+	return nil
+}

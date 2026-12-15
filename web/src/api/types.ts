@@ -356,7 +356,7 @@ export interface Mandate extends Scope {
   task_id: ID;
   task_revision: number;
   authority_generation: number;
-  authority_kind: "local_user_explicit" | "project_policy_preauth" | "review_repair";
+  authority_kind: "local_user_explicit" | "project_policy_preauth";
   policy_revision: number;
   origin_message_id?: ID;
   objective: string;
@@ -382,21 +382,6 @@ export interface Assignment {
   ended_at?: Timestamp;
 }
 
-export interface TaskLineage extends Scope {
-  id: ID;
-  kind: string;
-  child_task_id: ID;
-  parent_task_id: ID;
-  parent_task_revision: number;
-  parent_submission_id: ID;
-  parent_review_id: ID;
-  parent_mandate_id: ID;
-  child_mandate_id: ID;
-  policy_revision: number;
-  artifact_versions: ArtifactRef[];
-  created_at: Timestamp;
-}
-
 export interface ConstraintImpact {
   id: ID;
   input_id: ID;
@@ -414,7 +399,6 @@ export interface TaskDetails extends Task {
   mandate?: Mandate;
   assignment?: Assignment;
   pins: Dependency[];
-  lineage: TaskLineage[];
   impacts: ConstraintImpact[];
 }
 
@@ -460,7 +444,6 @@ export interface ReviewInput {
   submission_id: ID;
   outcome: "accepted" | "rejected";
   reason?: string;
-  repair?: boolean;
 }
 
 export interface Review extends ReviewInput {
@@ -468,7 +451,6 @@ export interface Review extends ReviewInput {
   task_id: ID;
   task_revision: number;
   reviewed_by: ID;
-  repair_task_id?: ID;
   created_at: Timestamp;
 }
 
@@ -1356,8 +1338,9 @@ export interface MemberTools {
     grant_id?: ID;
   }, MessageResult>;
   confirm_work_input: Command<ToolWrite & { work_input_id: ID }, TaskWorkInput>;
-  read_task_progress: Command<{ task_id: ID }, Pick<Task, "title" | "status" | "assignee_member_id" | "current_submission_id"> & {
+  read_task_progress: Command<{ task_id: ID; report_id?: ID }, Pick<Task, "title" | "status" | "assignee_member_id"> & {
     task_id: ID;
+    report_id?: ID;
     latest_report?: string;
   }>;
   propose_task_decision: Command<ToolWrite & { task_id?: ID; question: string; facts?: string; options?: DecisionOption[]; recommended?: number }, Decision>;

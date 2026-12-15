@@ -127,3 +127,24 @@ it.each(["worker", "another"])("头像直达的轮次未在第一页时也按成
   expect(jump).toHaveBeenCalledWith({ ...scope, message_id: reply.id });
   expect(request.mock.calls.filter(([path]) => path.endsWith("/trace"))).toHaveLength(1);
 });
+
+it("同文的队友回复只定位到选中轮次，返回协作全程后收起入口", async () => {
+  const jump = vi.fn();
+  const peer = { ...measurement, id: "peer", member_id: "reviewer", member_name: "复核", reply_message_id: "peer-reply" };
+  const request = vi.fn(async (path: string) => {
+    if (path.endsWith("/turn/trace")) return { ...graph, links: [], stats: measurement.stats, runs: [measurement, peer] };
+    if (path.endsWith("/turn")) return detail;
+    if (path.endsWith("/peer")) return { ...peer, trigger, reply: { ...reply, id: peer.reply_message_id, sender_id: peer.member_id } };
+    return { items: [item] };
+  });
+  render(<OperationsPanel section="runs" members={[]} request={request as ApiRequest} revision={1} onMessageJump={jump} />);
+  fireEvent.click(await screen.findByRole("button", { name: /已完成/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "查看追踪" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "追踪" }));
+  fireEvent.change(dialog.getByLabelText("切换追踪轮次"), { target: { value: peer.id } });
+  fireEvent.click(await dialog.findByRole("button", { name: "定位成员回复" }));
+  expect(jump).toHaveBeenCalledExactlyOnceWith({ ...scope, message_id: peer.reply_message_id });
+  fireEvent.click(dialog.getByRole("button", { name: "协作全程" }));
+  expect(dialog.queryByRole("button", { name: /定位成员回复|定位触发消息/ })).toBeNull();
+  expect(request.mock.calls.filter(([path]) => path.endsWith("/trace"))).toHaveLength(1);
+});

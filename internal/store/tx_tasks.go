@@ -70,13 +70,6 @@ func (r repository) Task(s domain.Scope, id domain.ID) (domain.TaskDetails, erro
 	for _, dep := range out.Pins {
 		out.Dependencies = append(out.Dependencies, dep.DependencyInput)
 	}
-	out.Lineage, err = readList(r, scanLineage, `SELECT id,project_id,channel_id,kind,child_task_id,parent_task_id,parent_task_revision,
-		parent_submission_id,parent_review_id,parent_mandate_id,child_mandate_id,policy_revision,parent_artifact_versions_json,created_at
-		FROM task_lineage WHERE project_id=? AND channel_id=? AND (child_task_id=? OR parent_task_id=?) ORDER BY created_at,id`,
-		s.ProjectID, s.ChannelID, id, id)
-	if err != nil {
-		return out, err
-	}
 	out.Impacts, err = readList(r, scanImpact, `SELECT id,input_id,task_id,task_revision,source_task_id,kind,ref_id,COALESCE(notice_message_id,''),
 		COALESCE(affected_submission_id,''),created_at FROM task_constraint_impacts WHERE project_id=? AND channel_id=? AND task_id=?
 		UNION ALL
@@ -105,10 +98,10 @@ func (r repository) SaveTask(t domain.Task) error {
 
 func (r repository) TaskTextOrigin(s domain.Scope, id domain.ID) (domain.TaskTextOrigin, error) {
 	return readOne(r, func(row scanner) (origin domain.TaskTextOrigin, err error) {
-		err = row.Scan(&origin.MandateID, &origin.AuthorityKind, &origin.MessageID, &origin.ApprovedDraft,
+		err = row.Scan(&origin.AuthorityKind, &origin.MessageID, &origin.ApprovedDraft,
 			&origin.Preparation, &origin.ParentTaskID, jsonInto(&origin.TaskTextSources))
 		return
-	}, `SELECT m.id,m.authority_kind,COALESCE(d.source_message_id,m.origin_message_id,''),COALESCE(d.task_id=m.task_id,0),
+	}, `SELECT m.authority_kind,COALESCE(d.source_message_id,m.origin_message_id,''),COALESCE(d.task_id=m.task_id,0),
 		m.routing_reason='task_split',COALESCE(parent.task_id,''),COALESCE(a.payload_json,'{}')
 		FROM mandates m
 		LEFT JOIN mandates parent ON m.routing_reason='task_split' AND parent.id=m.origin_trigger_id AND parent.project_id=m.project_id
@@ -258,54 +251,13 @@ func (r repository) PinDependency(s domain.Scope, d domain.Dependency) error {
 		d.TaskID, d.DependencyTaskID, s.ProjectID, s.ChannelID, d.SourceProjectID, d.SourceChannelID)
 }
 
-func (r repository) RebindDependency(s domain.Scope, previous domain.ID, d domain.Dependency) error {
-	const original = `WITH RECURSIVE required(task_id,project_id,channel_id) AS (
-		SELECT ?,?,? UNION
-		SELECT d.dependency_task_id,d.source_project_id,d.source_channel_id FROM task_dependencies d
-		JOIN required r ON r.task_id=d.task_id AND r.project_id=d.project_id AND r.channel_id=d.channel_id
-	), original AS (
-		SELECT d.* FROM task_dependencies d WHERE d.task_id=? AND d.dependency_task_id=?
-		AND d.project_id=? AND d.channel_id=? AND d.source_project_id=? AND d.source_channel_id=?
-		AND d.pinned_version_id IS ?
-		AND NOT EXISTS(SELECT 1 FROM required r WHERE r.task_id=d.task_id
-			AND r.project_id=d.project_id AND r.channel_id=d.channel_id)
-	)
-	`
-	args := []any{d.DependencyTaskID, d.SourceProjectID, d.SourceChannelID, d.TaskID, previous, s.ProjectID, s.ChannelID,
-		d.SourceProjectID, d.SourceChannelID, nullZero(d.ReboundFromVersionID), d.DependencyTaskID, d.Pin.TaskRevision,
-		d.Pin.SubmissionID, nullZero(d.Pin.ArtifactID), nullZero(d.Pin.VersionID), optionalTime(d.ReboundAt)}
-	if previous != d.DependencyTaskID && d.ReboundFromVersionID == "" {
-		err := r.change(original+`INSERT INTO task_dependencies(task_id,dependency_task_id,project_id,channel_id,source_project_id,
-			source_channel_id,cross_scope_authorized_by,ready_when,pinned_dependency_revision,pinned_submission_id,pinned_artifact_id,
-			pinned_version_id,rebound_by,rebound_at,created_at)
-		SELECT task_id,?,project_id,channel_id,source_project_id,source_channel_id,cross_scope_authorized_by,ready_when,
-			?,?,?,?,'user',?,created_at FROM original WHERE pinned_submission_id IS NULL`, domain.NotFound, args...)
-		if err == nil {
-			return r.change(`DELETE FROM task_dependencies WHERE task_id=? AND dependency_task_id=?
-				AND project_id=? AND channel_id=? AND pinned_submission_id IS NULL`, domain.PreconditionFailed,
-				d.TaskID, previous, s.ProjectID, s.ChannelID)
-		}
-		if !errors.Is(err, domain.NotFound) {
-			return err
-		}
-	}
-	return r.change(original+`UPDATE task_dependencies SET dependency_task_id=?,pinned_dependency_revision=?,
-		pinned_submission_id=?,pinned_artifact_id=?,pinned_version_id=?,rebound_from_version_id=pinned_version_id,
-		rebound_by='user',rebound_at=? WHERE (task_id,dependency_task_id) IN (SELECT task_id,dependency_task_id FROM original)`,
-		domain.PreconditionFailed, args...)
-}
-
-func scanLineage(s scanner) (l domain.TaskLineage, err error) {
-	err = s.Scan(&l.ID, &l.ProjectID, &l.ChannelID, &l.Kind, &l.ChildTaskID, &l.ParentTaskID, &l.ParentTaskRevision,
-		&l.ParentSubmissionID, &l.ParentReviewID, &l.ParentMandateID, &l.ChildMandateID, &l.PolicyRevision, jsonInto(&l.ArtifactVersions), when(&l.CreatedAt))
-	return
-}
-
-func (r repository) InsertLineage(l domain.TaskLineage) error {
-	return r.exec(`INSERT INTO task_lineage(id,project_id,channel_id,kind,child_task_id,parent_task_id,parent_task_revision,
-		parent_submission_id,parent_review_id,parent_mandate_id,child_mandate_id,policy_revision,parent_artifact_versions_json,created_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, l.ID, l.ProjectID, l.ChannelID, l.Kind, l.ChildTaskID, l.ParentTaskID,
-		l.ParentTaskRevision, l.ParentSubmissionID, l.ParentReviewID, l.ParentMandateID, l.ChildMandateID, l.PolicyRevision, jsonArray(l.ArtifactVersions), stamp(l.CreatedAt))
+func (r repository) RebindDependency(s domain.Scope, d domain.Dependency) error {
+	return r.change(`UPDATE task_dependencies SET pinned_dependency_revision=?,pinned_submission_id=?,
+		pinned_artifact_id=?,pinned_version_id=?,rebound_from_version_id=pinned_version_id,rebound_by='user',rebound_at=?
+		WHERE task_id=? AND dependency_task_id=? AND project_id=? AND channel_id=? AND source_project_id=? AND source_channel_id=?
+		AND pinned_version_id IS ?`, domain.PreconditionFailed, d.Pin.TaskRevision, d.Pin.SubmissionID, nullZero(d.Pin.ArtifactID),
+		nullZero(d.Pin.VersionID), optionalTime(d.ReboundAt), d.TaskID, d.DependencyTaskID, s.ProjectID, s.ChannelID,
+		d.SourceProjectID, d.SourceChannelID, nullZero(d.ReboundFromVersionID))
 }
 
 const attemptColumns = `a.id,a.project_id,a.channel_id,a.task_id,a.task_revision,COALESCE(a.assignment_id,''),a.actor_id,COALESCE(a.turn_id,''),
