@@ -197,9 +197,6 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI, timeout time.Dur
 			}
 		}
 		out.ExecutableIdentity = binding.identity(binding.contentSHA256)
-		if out.ID == "codex" {
-			out.NativeExecution = codexInstalledNativeReadiness(ctx, out.Version, path, p.runtimeDir)
-		}
 		if remember {
 			if selected && binding.fromMetadata {
 				out.DiscoveredExecutableIdentity = binding.identity("")
@@ -278,7 +275,10 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI, timeout time.Dur
 		}
 		cmd, err = piProbeCommand(path, dir, source, modelArgs...)
 	} else {
-		cmd, err = codexCommand(path, dir, req)
+		cmd, err = codexCommand(path, dir, root, req)
+		if err == nil {
+			cmd.Env = append(cmd.Env, "TMPDIR="+dir)
+		}
 	}
 	if err != nil {
 		s.Evidence = "无法准备只读探测环境"

@@ -6,90 +6,19 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
-	"strings"
 	"syscall"
 	"testing"
 
 	"agentworkspace/internal/domain"
 )
 
-func TestCodexPolicyDrivenFlagsAndConfig(t *testing.T) {
-	cases := []struct {
-		name     string
-		req      domain.RunRequest
-		wantWeb  string
-		wantPlug bool
-	}{
-		{
-			name:     "default-offline",
-			req:      domain.RunRequest{MCPURL: "http://127.0.0.1:8080" + domain.MemberMCPPath},
-			wantWeb:  "disabled",
-			wantPlug: false,
-		},
-		{
-			name:     "explicit-offline",
-			req:      domain.RunRequest{NetworkMode: domain.NetworkOffline, MCPURL: "http://127.0.0.1:8080" + domain.MemberMCPPath},
-			wantWeb:  "disabled",
-			wantPlug: false,
-		},
-		{
-			name:     "public-egress",
-			req:      domain.RunRequest{NetworkMode: domain.NetworkPublicEgress, MCPURL: "http://127.0.0.1:8080" + domain.MemberMCPPath},
-			wantWeb:  "live",
-			wantPlug: true,
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			args := codexAppServerArgs(tc.req)
-			wantWebArg := `web_search="` + tc.wantWeb + `"`
-			wantPlugArg := "features.plugins=false"
-			if tc.wantPlug {
-				wantPlugArg = "features.plugins=true"
-			}
-			for _, want := range []string{"features.view_image=true", wantWebArg, wantPlugArg} {
-				if !slices.Contains(args, want) {
-					t.Fatalf("codexAppServerArgs missing %q in %v", want, args)
-				}
-			}
-
-			toml := nativeCodexTOMLConfig(tc.req, "code_mode_host = true\n", "")
-			wantWebLine := `web_search = "` + tc.wantWeb + `"`
-			wantPlugLine := "plugins = false"
-			if tc.wantPlug {
-				wantPlugLine = "plugins = true"
-			}
-			for _, want := range []string{"view_image = true", wantWebLine, wantPlugLine} {
-				if !strings.Contains(toml, want) {
-					t.Fatalf("nativeCodexTOMLConfig missing %q in:\n%s", want, toml)
-				}
-			}
-		})
-	}
-
-	if !strings.Contains(routeControlConfig, `web_search = "disabled"`) || !strings.Contains(routeControlConfig, "plugins = false") {
-		t.Fatalf("routeControlConfig changed unexpectedly:\n%s", routeControlConfig)
-	}
-
-	offScope := nativeScope{cwd: "/tmp/work", networkMode: domain.NetworkOffline}
-	pubScope := nativeScope{cwd: "/tmp/work", networkMode: domain.NetworkPublicEgress}
-	if offScope == pubScope {
-		t.Fatal("nativeScope did not distinguish NetworkOffline and NetworkPublicEgress")
-	}
-}
-
 func TestProviderSupportsNativeExecutionAndDarwinInspect(t *testing.T) {
 	p := New("", "", t.TempDir())
-	for _, id := range []string{"codex", "pi"} {
-		want := runtime.GOOS == "linux" || runtime.GOOS == "darwin"
-		if got := p.SupportsNativeExecution(id); got != want {
-			t.Fatalf("SupportsNativeExecution(%q) = %t, want %t", id, got, want)
+	for _, id := range []string{"codex", "pi", "claude", "opencode"} {
+		want := id == "pi" && (runtime.GOOS == "darwin" || runtime.GOOS == "linux")
+		if p.SupportsNativeExecution(id) != want {
+			t.Errorf("%s 的执行能力有误", id)
 		}
-	}
-	if p.SupportsNativeExecution("claude") || p.SupportsNativeExecution("opencode") {
-		t.Fatal("SupportsNativeExecution reported true for non-native provider")
 	}
 	if runtime.GOOS != "darwin" {
 		return

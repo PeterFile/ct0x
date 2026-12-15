@@ -89,11 +89,6 @@ func (q *codexQuestion) requestFrame(c *codexProtocol, t *codexTurnEvents, frame
 	}
 	switch frame.Method {
 	case "item/commandExecution/requestApproval":
-		if c.requireWorker != nil {
-			if err := c.requireWorker(); err != nil {
-				return err
-			}
-		}
 		if q.resolved {
 			if err := q.resumed(c); err != nil {
 				return err
@@ -125,11 +120,6 @@ func (q *codexQuestion) requestFrame(c *codexProtocol, t *codexTurnEvents, frame
 			return c.rejectRequest(frame.ID)
 		}
 		if err := q.resumed(c); err != nil {
-			return err
-		}
-	}
-	if c.requireWorker != nil {
-		if err := c.requireWorker(); err != nil {
 			return err
 		}
 	}
@@ -183,11 +173,6 @@ func (q *codexQuestion) openPermission(c *codexProtocol, t *codexTurnEvents, fra
 }
 
 func (q *codexQuestion) reply(c *codexProtocol) error {
-	if c.requireWorker != nil {
-		if err := c.requireWorker(); err != nil {
-			return err
-		}
-	}
 	if t := q.permission; t != nil {
 		if q.decision == "" {
 			answer, err := q.prompt.Claim(c.w.ctx)

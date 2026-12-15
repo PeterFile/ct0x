@@ -39,8 +39,12 @@ func TestNativeSingleUsePreservesWarmChat(t *testing.T) {
 			req := domain.RunRequest{ProviderID: id, SessionID: "chat", CWD: t.TempDir(), Prompt: "only new input",
 				PromptCacheKey: "chat", MCPURL: fixtureMCPURL, ClaimToken: "chat-claim", MCPToken: "chat-claim"}
 			chat := run(req)
-			if state, err := p.Inspect(ctx, chat.Process); err != nil || state != domain.ProcessMatching {
-				t.Fatalf("chat process after completion = %s, %v, want matching", state, err)
+			expected := domain.ProcessMatching
+			if id == "codex" {
+				expected = domain.ProcessAbsent
+			}
+			if state, err := p.Inspect(ctx, chat.Process); err != nil || state != expected {
+				t.Fatalf("chat process after completion = %s, %v, want %s", state, err, expected)
 			}
 
 			once := req
@@ -57,8 +61,8 @@ func TestNativeSingleUsePreservesWarmChat(t *testing.T) {
 					t.Errorf("single-use %q process after completion = %s, %v, want absent", once.SessionID, state, err)
 				}
 			}
-			if state, err := p.Inspect(ctx, chat.Process); err != nil || state != domain.ProcessMatching {
-				t.Errorf("chat process after %d single-use turns = %s, %v, want matching", nativeIdleLimit, state, err)
+			if state, err := p.Inspect(ctx, chat.Process); err != nil || state != expected {
+				t.Errorf("chat process after %d single-use turns = %s, %v, want %s", nativeIdleLimit, state, err, expected)
 			}
 		})
 	}

@@ -229,6 +229,7 @@ func discoveryHome(t *testing.T) string {
 	t.Setenv("HOME", root)
 	t.Setenv("PATH", filepath.Join(root, "path"))
 	t.Setenv("BUN_INSTALL", filepath.Join(root, ".bun"))
+	t.Setenv("NVM_DIR", filepath.Join(root, ".nvm"))
 	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(root, "pi"))
 	t.Setenv("CODEX_HOME", filepath.Join(root, "codex"))
 	return root

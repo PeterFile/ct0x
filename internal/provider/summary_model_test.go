@@ -215,13 +215,13 @@ func TestSummaryModelFixtureProcess(t *testing.T) {
 		case "thread/start":
 			var params map[string]json.RawMessage
 			if json.Unmarshal(frame.Params, &params) != nil || string(params["ephemeral"]) != "true" ||
-				params["model"] != nil || string(params["approvalPolicy"]) != `"never"` ||
+				params["model"] != nil || params["approvalPolicy"] != nil ||
 				string(params["environments"]) != "[]" || bytes.Contains(frame.Params, []byte("mcpServers")) ||
 				bytes.Contains(frame.Params, []byte("合成原文")) {
 				t.Fatalf("unexpected thread start %s", frame.Params)
 			}
 			reply(map[string]any{
-				"model": summaryFixtureModel, "modelProvider": "openai", "approvalPolicy": "never",
+				"model": summaryFixtureModel, "modelProvider": "openai",
 				"sandbox": map[string]any{"type": "readOnly", "networkAccess": false},
 				"thread": map[string]any{"id": summaryFixtureThread, "model": summaryFixtureModel, "cwd": dir,
 					"ephemeral": true, "environments": []string{}, "status": map[string]string{"type": "idle"}},
@@ -336,7 +336,7 @@ func verifySummaryFixtureTurn(t *testing.T, raw json.RawMessage) {
 		}
 	}
 	if json.Unmarshal(raw, &turn) != nil || turn.ThreadID != summaryFixtureThread ||
-		turn.Environments == nil || len(turn.Environments) != 0 || turn.ApprovalPolicy != "never" ||
+		turn.Environments == nil || len(turn.Environments) != 0 || turn.ApprovalPolicy != "" ||
 		len(turn.Input) != 1 || turn.Input[0].Type != "text" || turn.Input[0].Text != summaryFixturePrompt {
 		t.Fatalf("unsafe turn request %s", raw)
 	}

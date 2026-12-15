@@ -69,7 +69,7 @@ func TestMessageRouteRejectsUnavailableOrUntrustedProviderOutput(t *testing.T) {
 		want error
 	}{
 		{"offline", domain.Unavailable},
-		{"login_drift", domain.Unavailable},
+		{"network_drift", domain.Unavailable},
 		{"local_environment", domain.Unavailable},
 		{"thread_environment", domain.Unavailable},
 		{"account_logged_out", domain.Unavailable},
@@ -245,7 +245,7 @@ func TestMessageRouteFixtureProcess(t *testing.T) {
 			var args map[string]json.RawMessage
 			if json.Unmarshal(f.Params, &args) != nil || args["model"] != nil ||
 				string(args["environments"]) != "[]" || string(args["ephemeral"]) != "true" ||
-				string(args["approvalPolicy"]) != `"never"` || !bytes.Contains(args["baseInstructions"], []byte("workspace_target")) ||
+				args["approvalPolicy"] != nil || !bytes.Contains(args["baseInstructions"], []byte("workspace_target")) ||
 				bytes.Contains(f.Params, []byte("mcpServers")) {
 				t.Fatalf("unsafe thread/start %s", f.Params)
 			}
@@ -263,13 +263,9 @@ func TestMessageRouteFixtureProcess(t *testing.T) {
 			if mode == "wrong_provider" {
 				provider = "synthetic-provider"
 			}
-			approval := "never"
-			if mode == "login_drift" {
-				approval = "on-request"
-			}
 			reply(map[string]any{
-				"model": model, "modelProvider": provider, "approvalPolicy": approval,
-				"sandbox": map[string]any{"type": "readOnly", "networkAccess": false},
+				"model": model, "modelProvider": provider,
+				"sandbox": map[string]any{"type": "readOnly", "networkAccess": mode == "network_drift"},
 				"thread": map[string]any{"id": threadID, "model": threadModel, "cwd": os.Getenv("AW_ROUTE_CWD"), "ephemeral": true,
 					"environments": envs, "status": map[string]string{"type": "idle"}},
 			})

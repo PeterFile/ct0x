@@ -157,6 +157,23 @@ func readOnlyLinks(source, dir string, names ...string) ([]string, error) {
 	return protected, nil
 }
 
+func snapshotProfile(source, dir, settings string, names ...string) error {
+	if source == "" {
+		return nil
+	}
+	if _, err := readOnlyLinks(source, dir, names...); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(filepath.Join(source, settings))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, settings), data, 0600)
+}
+
 type ordinaryPiControl struct {
 	command *exec.Cmd
 	target  func(string)

@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -98,14 +97,8 @@ func TestProviderFixture(t *testing.T) {
 		emit(map[string]string{"status": "ready", "provider": "openai-codex", "authType": "oauth"})
 		os.Exit(0)
 	}
-	if launchURL := os.Getenv("AW_FIXTURE_LAUNCH_URL"); launchURL != "" {
-		launched := os.Getenv("AW_MEMBER_MCP_BINDING_FILE") != ""
-		if !launched {
-			if cfg, err := os.ReadFile(filepath.Join(os.Getenv("CODEX_HOME"), "config.toml")); err == nil && strings.Contains(string(cfg), "Bearer launch-fixture") {
-				launched = true
-			}
-		}
-		if launched {
+	markLaunch := func() {
+		if launchURL := os.Getenv("AW_FIXTURE_LAUNCH_URL"); launchURL != "" {
 			resp, err := http.Post(launchURL, "text/plain", strings.NewReader(os.Getenv("AW_FIXTURE_LAUNCH_LABEL")))
 			if err != nil {
 				os.Exit(11)
@@ -115,6 +108,9 @@ func TestProviderFixture(t *testing.T) {
 				os.Exit(11)
 			}
 		}
+	}
+	if os.Getenv("AW_MEMBER_MCP_BINDING_FILE") != "" {
+		markLaunch()
 	}
 	if mode == "invalid" {
 		fmt.Println("{}")
@@ -183,65 +179,29 @@ func TestProviderFixture(t *testing.T) {
 			if method == "thread/resume" && params["threadId"] != "native-1" {
 				os.Exit(12)
 			}
-			if strings.HasPrefix(mode, "native-") {
-				if params["sandbox"] != nil || params["approvalPolicy"] != "never" {
-					os.Exit(23)
-				}
-				var environments []any
-				if method == "thread/start" {
-					var ok bool
-					environments, ok = params["environments"].([]any)
-					if !ok || len(environments) != 1 {
-						os.Exit(25)
-					}
-				} else {
-					roots, ok := params["runtimeWorkspaceRoots"].([]any)
-					if !ok || params["environments"] != nil {
-						os.Exit(26)
-					}
-					environments = []any{map[string]any{"environmentId": codexWorkerEnvironment, "cwd": params["cwd"], "runtimeWorkspaceRoots": roots}}
-				}
-				if mode == "native-wrong-environment" {
-					environments[0].(map[string]any)["environmentId"] = "local"
-				}
-				thread["thread"].(map[string]any)["environments"] = environments
+			if params["sandbox"] != nil || params["approvalPolicy"] != nil {
+				os.Exit(23)
+			}
+			if cfg, ok := params["config"].(map[string]any); ok {
+				markLaunch()
+				server := cfg["mcp_servers"].(map[string]any)["aw_member"].(map[string]any)
+				endpoint = server["url"].(string)
+				authorization = server["http_headers"].(map[string]any)["Authorization"].(string)
 			}
 			result(thread)
 			if method == "thread/resume" {
 				resuming = true
 				event("thread/tokenUsage/updated", map[string]any{"turnId": "old-turn", "tokenUsage": map[string]any{"total": billing, "last": billing}})
 			}
-		case "config/mcpServer/reload":
-			if turns != 1 {
-				os.Exit(21)
-			}
-			result(map[string]any{})
-			if mode != "warm-no-ready" {
-				event("mcpServer/startupStatus/updated", map[string]any{"name": "aw_member", "status": "starting"})
-				event("mcpServer/startupStatus/updated", map[string]any{"name": "aw_member", "status": "ready"})
-			}
 		case "mcpServerStatus/list":
-			cfg, err := os.ReadFile(filepath.Join(os.Getenv("CODEX_HOME"), "config.toml"))
-			if err != nil || os.Getenv("AW_MEMBER_MCP_TOKEN") != "" || !strings.Contains(string(cfg), "[mcp_servers.aw_member]") {
+			if endpoint == "" || authorization == "" {
 				os.Exit(13)
-			}
-			for _, line := range strings.Split(string(cfg), "\n") {
-				if value, ok := strings.CutPrefix(line, "url = "); ok {
-					endpoint, _ = strconv.Unquote(value)
-				}
-				if value, ok := strings.CutPrefix(line, "http_headers = { Authorization = "); ok {
-					authorization, _ = strconv.Unquote(strings.TrimSuffix(value, " }"))
-				}
 			}
 			if strings.HasPrefix(mode, "warm") && !fixtureMCP(endpoint, authorization, "initialize") {
 				os.Exit(20)
 			}
-			tools := map[string]any{}
-			for i := range domain.MemberToolCount {
-				tools[fmt.Sprint(i)] = map[string]any{}
-			}
+			tools := map[string]any{"read_history": map[string]any{}}
 			if mode == "warm-schema-changed" {
-				delete(tools, "0")
 				properties := map[string]any{"content": map[string]any{"type": "string"}}
 				if authorization == "Bearer first-claim" {
 					properties["task_id"] = map[string]any{"type": "string"}
@@ -254,14 +214,8 @@ func TestProviderFixture(t *testing.T) {
 			if params["promptCacheKey"] != nil || params["prompt_cache_key"] != nil {
 				os.Exit(12)
 			}
-			if strings.HasPrefix(mode, "native-") {
-				environments, ok := params["environments"].([]any)
-				sandbox, sandboxed := params["sandboxPolicy"].(map[string]any)
-				if !ok || len(environments) != 1 || environments[0].(map[string]any)["environmentId"] != codexWorkerEnvironment ||
-					!sandboxed || sandbox["type"] != "externalSandbox" || sandbox["networkAccess"] != "restricted" ||
-					params["approvalPolicy"] != "never" || os.WriteFile("turn-observed", []byte("remote-worker"), 0600) != nil {
-					os.Exit(24)
-				}
+			if params["sandboxPolicy"] != nil || params["approvalPolicy"] != nil {
+				os.Exit(24)
 			}
 			input := params["input"].([]any)
 			if len(input) != 1 || input[0].(map[string]any)["text"] != "only new input" {
@@ -309,7 +263,7 @@ func TestProviderFixture(t *testing.T) {
 					"error": map[string]any{"message": "connection failed in model service", "codexErrorInfo": report}}})
 				continue
 			}
-			if mode == "lost" || (mode == "warm-uncertain" && turns == 2) {
+			if mode == "lost" {
 				os.Exit(0)
 			}
 			total := billing
@@ -451,7 +405,7 @@ func TestProviderFixture(t *testing.T) {
 }
 
 func TestProviderDiscoveryZeroPaidProbesAndHostAuthUnmodified(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	discoveryHome(t)
 	t.Setenv("PATH", "/usr/bin:/bin")
 	root := t.TempDir()
 	t.Setenv("PI_CODING_AGENT_DIR", root)
@@ -486,7 +440,7 @@ func TestProviderDiscoveryZeroPaidProbesAndHostAuthUnmodified(t *testing.T) {
 }
 
 func TestProviderCapabilitiesDefaultFalseWithoutProbeEvidence(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	discoveryHome(t)
 	t.Setenv("PATH", "/usr/bin:/bin")
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	t.Setenv("CODEX_HOME", t.TempDir())
@@ -641,8 +595,8 @@ func fixtureMCP(endpoint, authorization, method string) bool {
 	return res.StatusCode == http.StatusOK
 }
 
-func TestCodexWarmClaimRotationAndShutdown(t *testing.T) {
-	for _, mode := range []string{"warm", "warm-no-ready", "warm-schema-changed", "warm-uncertain"} {
+func TestCodexSessionClaimRotationAndShutdown(t *testing.T) {
+	for _, mode := range []string{"warm", "warm-schema-changed"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv("CODEX_HOME", t.TempDir())
 			var mu sync.Mutex
@@ -679,8 +633,8 @@ func TestCodexWarmClaimRotationAndShutdown(t *testing.T) {
 				t.Fatalf("first receipt %#v: %v", r, err)
 			}
 			first := r.Process
-			if state, err := p.Inspect(ctx, first); err != nil || state != domain.ProcessMatching {
-				t.Fatalf("expected idle process: %s %v", state, err)
+			if state, err := p.Inspect(ctx, first); err != nil || state != domain.ProcessAbsent {
+				t.Fatalf("expected stopped process: %s %v", state, err)
 			}
 			if mode == "warm" {
 				if status, err := p.ProbeProvider(ctx, "codex"); err != nil || status.Account != domain.AccountLoggedIn {
@@ -705,31 +659,18 @@ func TestCodexWarmClaimRotationAndShutdown(t *testing.T) {
 				}
 				return nil
 			})
-			if mode == "warm-uncertain" {
-				if err == nil || r.State != domain.RunUnknown || r.Process != first || r.AcceptedAt == nil || len(bound) != 1 {
-					t.Fatalf("uncertain receipt %#v, bindings %#v: %v", r, bound, err)
-				}
-				return
-			}
 			if err != nil || r.State != domain.RunSucceeded || r.NativeSessionID != req.NativeSessionID || r.Usage == nil ||
 				r.FirstCallUsage == nil || *r.Usage != (domain.Usage{InputTokens: 100, CacheReadTokens: 75, OutputTokens: 6}) ||
 				*r.FirstCallUsage != *r.Usage {
 				t.Fatalf("second receipt %#v: %v", r, err)
 			}
-			if mode == "warm" && (r.Process != first || len(bound) != 1) {
-				t.Fatalf("warm generation restarted: bindings %#v", bound)
-			}
-			coldResume := mode == "warm-no-ready" || mode == "warm-schema-changed"
-			if coldResume && (r.Process == first || len(bound) != 2 || bound[0] != first || bound[1] != r.Process) {
-				t.Fatalf("unconfirmed or changed reload did not resume cold: bindings %#v", bound)
+			if r.Process == first || len(bound) != 1 || bound[0] != r.Process {
+				t.Fatal("原生成员会话未重新绑定工具")
 			}
 			mu.Lock()
 			actual := strings.Join(received, ",")
 			mu.Unlock()
 			want := "first-claim initialize,first-claim tools/call,second-claim initialize,second-claim tools/call"
-			if coldResume {
-				want = "first-claim initialize,first-claim tools/call,second-claim initialize,second-claim initialize,second-claim tools/call"
-			}
 			if actual != want {
 				t.Fatalf("ingress %s", actual)
 			}

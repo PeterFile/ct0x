@@ -124,15 +124,15 @@ func runProtectedModelTurn(protocol *codexProtocol, turn *protectedModelTurn, di
 	}
 	data, err := protocol.call("thread/start", map[string]any{
 		"cwd": dir, "ephemeral": true,
-		"environments": []any{}, "approvalPolicy": "never", "baseInstructions": request.instructions,
+		"environments": []any{}, "baseInstructions": request.instructions,
 		"developerInstructions": request.developer,
 	}, nil)
 	if err != nil {
 		return "", err
 	}
 	var started struct {
-		Model, ModelProvider, ApprovalPolicy string
-		Sandbox                              struct {
+		Model, ModelProvider string
+		Sandbox              struct {
 			Type          string
 			NetworkAccess *bool
 		}
@@ -148,8 +148,7 @@ func runProtectedModelTurn(protocol *codexProtocol, turn *protectedModelTurn, di
 		started.Thread.Model != started.Model || started.ModelProvider != "openai" ||
 		started.Thread.Ephemeral == nil || !*started.Thread.Ephemeral || started.Thread.CWD != dir ||
 		started.Thread.Environments == nil || len(*started.Thread.Environments) != 0 || started.Thread.Status.Type != "idle" ||
-		started.Sandbox.Type != "readOnly" || started.Sandbox.NetworkAccess == nil || *started.Sandbox.NetworkAccess ||
-		started.ApprovalPolicy != "never" {
+		started.Sandbox.Type != "readOnly" || started.Sandbox.NetworkAccess == nil || *started.Sandbox.NetworkAccess {
 		return "", protocolError
 	}
 	if _, alreadyUsed := used[started.Thread.ID]; alreadyUsed {
@@ -167,7 +166,7 @@ func runProtectedModelTurn(protocol *codexProtocol, turn *protectedModelTurn, di
 	turn.dispatched = true
 	response, err := protocol.callResponse("turn/start", map[string]any{
 		"threadId": turn.thread, "input": []any{map[string]any{"type": "text", "text": request.prompt}},
-		"environments": []any{}, "approvalPolicy": "never", "outputSchema": schema,
+		"environments": []any{}, "outputSchema": schema,
 	}, turn.consume)
 	if err != nil {
 		return "", err

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"agentworkspace/internal/domain"
+
 	"golang.org/x/sys/unix"
 )
 
@@ -23,7 +24,7 @@ func (p *Provider) reconcileColdCodexSteer(ctx context.Context, req domain.Steer
 	if err != nil {
 		return unknown
 	}
-	history := filepath.Join(codexHome(filepath.Join(runtimeDir, "history"), req.SessionID), "sessions")
+	history := codexHistory(runtimeDir, req.SessionID)
 	canonical, err := filepath.EvalSymlinks(history)
 	if err != nil || canonical != history {
 		return unknown

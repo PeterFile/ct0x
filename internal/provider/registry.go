@@ -395,6 +395,9 @@ func (r *Registry) OrdinaryKernelRun(id string) bool {
 	if d, registered := r.selected[id]; registered {
 		return d.production != nil && (d.Transport != TransportPTY || d.production.ptyAgent)
 	}
+	if id == "codex" {
+		return false
+	}
 	_, managed := managedCLIByID(id)
 	return managed && id != "opencode"
 }

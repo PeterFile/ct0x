@@ -30,7 +30,7 @@ type codexSteerCall struct {
 
 func newCodexSteering(binding *executableBinding, req domain.RunRequest, compact bool) *codexSteering {
 	if binding == nil || !binding.codexSteer || binding.selection.Transport != "app-server" ||
-		!binding.selection.Bound() || !req.OrdinaryKernel ||
+		!binding.selection.Bound() ||
 		compact || req.SingleUse || req.ClaimToken == "" {
 		return nil
 	}
@@ -56,7 +56,7 @@ func (p *Provider) codexSteerRun(id domain.ID, claimToken string) *codexSteering
 	p.runMu.Lock()
 	defer p.runMu.Unlock()
 	run := p.codexRuns[id]
-	if p.closed || run == nil || run.idle != nil || run.retired || run.cancelled ||
+	if p.closed || run == nil || run.retired || run.cancelled ||
 		run.claim != sha256.Sum256([]byte(claimToken)) {
 		return nil
 	}
