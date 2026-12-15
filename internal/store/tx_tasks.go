@@ -10,7 +10,12 @@ import (
 const taskBeforeStatus = `SELECT t.id,t.project_id,t.channel_id,t.title,t.description,t.requirement,t.kind,
 	t.workspace_write,COALESCE(t.assignee_member_id,''),`
 const taskAfterStatus = `,t.revision,COALESCE(t.active_attempt_id,''),COALESCE(t.completed_attempt_id,''),t.completed_at,
-	t.cancelled_at,t.cancel_reason,t.created_at
+	t.cancelled_at,t.cancel_reason,t.created_at,
+	CASE WHEN t.status='open' AND (` + taskPauseEvent + `)='pause_requested' THEN
+		CASE WHEN EXISTS(SELECT 1 FROM turns x WHERE x.task_id=t.id AND x.state IN ` + activeRunStates + `)
+			OR EXISTS(SELECT 1 FROM resource_claims c JOIN turns x ON x.id=c.turn_id WHERE x.task_id=t.id)
+			THEN 'requested' ELSE 'paused' END
+		ELSE '' END
 	FROM tasks t WHERE t.project_id=? AND t.channel_id=?`
 
 const taskSelect = taskBeforeStatus + "t.status" + taskAfterStatus
@@ -20,7 +25,7 @@ func scanTask(row scanner) (t domain.Task, err error) {
 	err = row.Scan(&t.ID, &t.ProjectID, &t.ChannelID, &t.Title, &t.Description, &t.Requirement, &t.Kind,
 		&t.WorkspaceWrite, &t.AssigneeMemberID, &t.Status, &t.Revision, &t.ActiveAttemptID,
 		&t.CompletedAttemptID, maybeWhen(&t.CompletedAt),
-		maybeWhen(&t.CancelledAt), &t.CancelReason, when(&t.CreatedAt))
+		maybeWhen(&t.CancelledAt), &t.CancelReason, when(&t.CreatedAt), &t.PauseState)
 	return
 }
 

@@ -16,6 +16,8 @@ const taskWakeupPending = `(EXISTS (
 	AND w.state IN ('pending','claimed') AND a.task_id=t.id AND a.status='active')
 	OR (t.active_attempt_id IS NOT NULL AND EXISTS (SELECT 1 ` + taskDiscussionScope + ` AND w.state='pending')))`
 
+const taskPauseEvent = `SELECT event_type FROM audit_events WHERE entity_type='task_pause' AND entity_id=t.id ORDER BY seq DESC LIMIT 1`
+
 const taskPhase = `CASE
 	WHEN t.status='completed' THEN 'completed'
 	WHEN t.status='cancelled' THEN 'stopped'
@@ -49,6 +51,7 @@ const taskPhase = `CASE
 				SELECT 1 FROM json_each(m.grant_ids_json) ref LEFT JOIN workspace_grants g
 				ON g.id=ref.value AND g.project_id=t.project_id AND g.channel_id=t.channel_id
 				AND g.member_id=a.worker_member_id AND g.status='active' WHERE g.id IS NULL))) THEN 'blocked'
+	WHEN (` + taskPauseEvent + `)='pause_requested' THEN 'blocked'
 	WHEN ` + taskWakeupPending + ` THEN 'queued'
 	WHEN EXISTS (SELECT 1 FROM attempts a WHERE a.id=t.active_attempt_id AND a.state IN (
 		'not_started','failed','aborted','truncated','failed_reconciled','aborted_after_crash')) THEN 'failed'

@@ -2,6 +2,7 @@ package domain
 
 type ToolCoordinateTaskInput struct {
 	ToolWrite
+	Correction      string `json:"correction,omitempty"`
 	TaskID          ID     `json:"task_id"`
 	Action          string `json:"action"`
 	SourceMessageID ID     `json:"source_message_id,omitempty"`

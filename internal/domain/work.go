@@ -42,10 +42,22 @@ type SubareaInput struct {
 	References []MessageReference `json:"references,omitempty"`
 }
 
+type SyncMessageInput struct {
+	TaskID ID `json:"task_id"`
+}
+
+type TaskPauseState string
+
+const (
+	TaskPauseRequested TaskPauseState = "requested"
+	TaskPaused         TaskPauseState = "paused"
+)
+
 type Task struct {
-	ID        ID `json:"id"`
-	ProjectID ID `json:"project_id"`
-	ChannelID ID `json:"channel_id"`
+	PauseState TaskPauseState `json:"pause_state,omitempty"`
+	ID         ID             `json:"id"`
+	ProjectID  ID             `json:"project_id"`
+	ChannelID  ID             `json:"channel_id"`
 	TaskInput
 	Status             TaskStatus `json:"status"`
 	Revision           int64      `json:"revision"`

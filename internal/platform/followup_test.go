@@ -238,3 +238,39 @@ func TestSubareaDiscussionCannotBecomeWork(t *testing.T) {
 		})
 	}
 }
+func TestSubareaManualSyncReusesAutomaticInput(t *testing.T) {
+	f := newFixture(t)
+	owner := f.member(t, "李", domain.Permanent)
+	setChatDefault(t, f, owner.ID, "default")
+	task := openSubarea(t, f, "修导出", owner.ID)
+	for i, text := range []string{"继续修改导出", "补充约束：保留金额列"} {
+		msg := f.routedMessage(t, domain.MessageInput{TaskID: task.ID, Content: text}, key(text), fixtureRouteSpec{})
+		synced, err := f.s.SyncMessage(f.ctx, f.scope, msg.Message.ID, domain.SyncMessageInput{TaskID: task.ID}, key("sync"+text))
+		if err != nil || synced.SourceMessageID != msg.Message.ID {
+			t.Fatalf("同步未沿用原话 %+v %v", synced, err)
+		}
+		inputs, err := f.s.WorkInputs(f.ctx, f.scope, task.ID, domain.PageQuery{})
+		if err != nil || len(inputs.Items) != i+1 || inputs.Items[0].ID != synced.ID {
+			t.Fatalf("自动追加和手动同步产生重复输入 %+v %v", inputs, err)
+		}
+	}
+}
+
+func TestSubareaAutomaticInputReusesEarlierSync(t *testing.T) {
+	f := newFixture(t)
+	owner := f.member(t, "李", domain.Permanent)
+	setChatDefault(t, f, owner.ID, "default")
+	task := openSubarea(t, f, "修导出", owner.ID)
+	msg := f.message(t, domain.MessageInput{TaskID: task.ID, Content: "继续修改导出"}, key("send"))
+	synced, err := f.s.SyncMessage(f.ctx, f.scope, msg.Message.ID, domain.SyncMessageInput{TaskID: task.ID}, key("sync"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.completeFixtureRoute(f.ctx, msg); err != nil {
+		t.Fatal(err)
+	}
+	inputs, err := f.s.WorkInputs(f.ctx, f.scope, task.ID, domain.PageQuery{})
+	if err != nil || len(inputs.Items) != 1 || inputs.Items[0].ID != synced.ID {
+		t.Fatalf("先同步后路由产生重复输入 %+v %v", inputs, err)
+	}
+}
