@@ -54,7 +54,7 @@ it("只在核对当前轮后显示模型点，零费用与未知分列，搜索�
   const trace = within(dialog);
   expect(dialog).not.toHaveTextContent(/内部|invalid|私有回执|127|拟调查预算|777/);
   expect(trace.getByText("Token").nextElementSibling).toHaveTextContent("38");
-  expect(trace.getByText("费用").nextElementSibling).toHaveTextContent("实报 $0");
+  expect(trace.getByText("费用").nextElementSibling).toHaveTextContent("实报 $0.00");
   expect(trace.getByText("未知 1 条")).toBeVisible();
   expect(trace.getByText("模型调用").nextElementSibling).toHaveTextContent("2");
   expect(trace.getByRole("button", { name: /未知模型/ })).toBeVisible();
@@ -66,9 +66,19 @@ it("只在核对当前轮后显示模型点，零费用与未知分列，搜索�
   expect(info.getByText("记录时间")).toBeVisible();
   expect(info.queryByText("开始时间")).toBeNull();
   expect(info.getByText("缓存写入").nextElementSibling).toHaveTextContent("1");
-  expect(info.getByText("实报 $0")).toBeVisible();
+  expect(info.getByText("实报 $0.00")).toBeVisible();
   fireEvent.change(trace.getByRole("slider"), { target: { value: "2000" } });
   expect(request.mock.calls.filter(([url]) => url.endsWith("/trace"))).toHaveLength(1);
+});
+
+it("费用合计不显示浮点尾数，极小的订阅等价费用与零可区分", async () => {
+  const usage = { ...stats.usage, actual_costs: 0, estimated_costs: 2, estimated_usd: 0.004 + 0.005,
+    subscription_costs: 1, subscription_usd: 0.000000001, unknown_costs: 0, calls: 3 };
+  const { section } = await open(async () => ({ ...graph, runs: [{ ...sample, stats: { ...stats, usage } }] }));
+  fireEvent.click(section.getByRole("button", { name: "查看追踪" }));
+  const trace = within(await screen.findByRole("dialog"));
+  expect(trace.getByText("估算 $0.009")).toBeVisible();
+  expect(trace.getByText("订阅等价 < $0.00000001")).toBeVisible();
 });
 
 it("追踪展示整轮差额的来源，保留总额与未计价的模型点", async () => {
@@ -111,7 +121,7 @@ it("截断时仍使用本轮全部统计，未执行的工具不纳入实际调�
   expect(trace.getByText(/逐次明细已截断/)).toBeVisible();
   expect(trace.getByText(/记录不完整/)).toBeVisible();
   expect(trace.getByText("模型调用").nextElementSibling).toHaveTextContent("531");
-  expect(trace.getByText("费用").nextElementSibling).toHaveTextContent("估算 $0");
+  expect(trace.getByText("费用").nextElementSibling).toHaveTextContent("估算 $0.00");
   expect(trace.getByText("工具调用").nextElementSibling).toHaveTextContent("≥ 1");
   expect(trace.getByText("工具失败").nextElementSibling).toHaveTextContent("≥ 1");
   expect(trace.getByText("运行失败").nextElementSibling).toHaveTextContent("0");
