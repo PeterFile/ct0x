@@ -3,10 +3,7 @@ package platform_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -124,11 +121,6 @@ func TestMCPDraftApprovalPinsOnlyTheSelectedReadGrant(t *testing.T) {
 				t.Fatal(err)
 			}
 			other := writeGrant(t, f, worker.ID, "unselected directory")
-			for _, g := range []domain.WorkspaceGrant{grant, other} {
-				if err := os.WriteFile(filepath.Join(g.Root, "sample.txt"), []byte(g.ID), 0600); err != nil {
-					t.Fatal(err)
-				}
-			}
 			origin := f.message(t, domain.MessageInput{Content: "先草拟任务。目标：" + tc.goal + "。" + tc.description + "，列出结论",
 				RecipientMemberIDs: []domain.ID{worker.ID}}, key("draft discussion")).Message
 			finishDiscussion := make(chan struct{})
@@ -161,13 +153,7 @@ func TestMCPDraftApprovalPinsOnlyTheSelectedReadGrant(t *testing.T) {
 				_, err := f.s.AuthenticateMember(f.ctx, discussion.MCPToken)
 				return err == nil
 			})
-			readSample := func(req domain.RunRequest, grantID domain.ID) (domain.ToolReadWorkspaceFileResult, error) {
-				return policyMCP[domain.ToolReadWorkspaceFileResult](t, api, req.MCPToken, domain.ToolReadWorkspaceFile,
-					domain.ToolReadWorkspaceFileInput{Path: "sample.txt", ReadGrantID: grantID})
-			}
-			if _, err := readSample(discussion, grant.ID); !errors.Is(err, domain.Forbidden) {
-				t.Fatalf("discussion received workspace access before approval: %v", err)
-			}
+			checkRunGrant(t, discussion, grant.ID, domain.TextWork)
 			proposal := domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "propose"},
 				SourceMessageID: origin.ID, Title: tc.goal, RequirementQuote: "列出结论"}
 			if tc.read {
@@ -235,26 +221,12 @@ func TestMCPDraftApprovalPinsOnlyTheSelectedReadGrant(t *testing.T) {
 				identity, err = f.s.AuthenticateMember(f.ctx, run.MCPToken)
 				return err == nil && identity.TaskID == work.ID
 			})
-			read, err := readSample(run, grant.ID)
 			if tc.read {
-				if err != nil || read.Text == nil || *read.Text != string(grant.ID) {
-					t.Errorf("approved MCP read of the selected directory failed: %v", err)
-				}
-			} else if !errors.Is(err, domain.Forbidden) {
-				t.Errorf("text-only draft received a workspace read: %v", err)
+				checkRunGrant(t, run, grant.ID, domain.ReadOnlyInvestigation)
+			} else {
+				checkRunGrant(t, run, grant.ID, domain.TextWork)
 			}
-			if _, err := readSample(run, other.ID); !errors.Is(err, domain.Forbidden) {
-				t.Errorf("unselected directory was readable: %v", err)
-			}
-			content := "越权写入"
-			if _, err := policyMCP[domain.ToolWriteWorkspaceFileResult](t, api, run.MCPToken, domain.ToolWriteWorkspaceFile,
-				domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "write-outside-mandate"},
-					Content: content, WriteGrantID: other.ID, Path: "changed.txt"}); !errors.Is(err, domain.Forbidden) {
-				t.Errorf("read-only task could write in the workspace: %v", err)
-			}
-			if _, err := os.Stat(filepath.Join(other.Root, "changed.txt")); !errors.Is(err, os.ErrNotExist) {
-				t.Errorf("the denied tool call had a filesystem effect: %v", err)
-			}
+			checkRunGrant(t, run, other.ID, domain.TextWork)
 		})
 	}
 }

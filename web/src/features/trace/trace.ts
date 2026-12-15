@@ -111,12 +111,6 @@ export function runTrace(run: AgentRun, measurement?: MeasuredRun) {
       start: tool.state === "pending" ? pending : start, end: timestamp(raw.finished_at), failed: tool.state === "failed",
     });
   }
-  for (const read of run.reads ?? []) {
-    steps.push({
-      id: "read-" + read.id, kind: "file", name: "读取文件", state: "已读取", source: "文件读取回执",
-      detail: read.path, end: timestamp(read.created_at), point: true,
-    });
-  }
   for (const op of run.operations ?? []) {
     const target = op.kind === "rename" ? op.effects?.find(effect => effect.path !== op.path)?.path : undefined;
     steps.push({

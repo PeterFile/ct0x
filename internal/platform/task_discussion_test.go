@@ -2,8 +2,6 @@ package platform_test
 
 import (
 	"errors"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -32,10 +30,6 @@ func TestTaskOwnerCanStartBoundedDiscussionWithoutSharingGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	const file, secret = "authorized.txt", "仅任务负责人可读的文件内容"
-	if err := os.WriteFile(filepath.Join(root, file), []byte(secret), 0600); err != nil {
-		t.Fatal(err)
-	}
 	task, grant := f.authorizeWrite(t, owner, root)
 	ready := budgetedDiscussionProvider(f)
 	if err := f.s.Start(f.ctx); err != nil {
@@ -60,14 +54,6 @@ func TestTaskOwnerCanStartBoundedDiscussionWithoutSharingGrant(t *testing.T) {
 	if _, err := post(run.MCPToken, "invalid-recipient", "这条越界邀请不应保存", foreign.ID); !errors.Is(err, domain.Forbidden) {
 		t.Fatalf("cross-channel recipient: %v", err)
 	}
-	read := func(token string) (domain.ToolReadWorkspaceFileResult, error) {
-		return policyMCP[domain.ToolReadWorkspaceFileResult](t, api, token, domain.ToolReadWorkspaceFile, domain.ToolReadWorkspaceFileInput{
-			ReadGrantID: grant.ID, Path: file,
-		})
-	}
-	if value, err := read(run.MCPToken); err != nil || value.Text == nil || *value.Text != secret {
-		t.Fatalf("owner could not use the task grant: %v", err)
-	}
 	const message = "请对照导出样例和预期行为"
 	invite, err := post(run.MCPToken, "owner-invitation", message, first.ID)
 	if err != nil {
@@ -89,9 +75,6 @@ func TestTaskOwnerCanStartBoundedDiscussionWithoutSharingGrant(t *testing.T) {
 
 	firstRequest := nextRun(t, f.p)
 	firstRun := takeBudgetedDiscussionRuns(t, ready, scope, first)[first.ID]
-	if _, err := read(firstRequest.MCPToken); !errors.Is(err, domain.Forbidden) {
-		t.Fatalf("discussion participant could access the owner's workspace grant: %v", err)
-	}
 	relay, err := post(firstRequest.MCPToken, "first-relay", "请继续核对兼容行为", second.ID)
 	if err != nil {
 		t.Fatal(err)

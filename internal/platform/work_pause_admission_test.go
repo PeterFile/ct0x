@@ -39,7 +39,7 @@ func TestWorkspaceWriteAdmissionWithConfirmationQuestions(t *testing.T) {
 	type effects struct {
 		tasks, mandates, decisions, deliveries, dispatches, wakeups, operations int
 	}
-	write := effects{tasks: 1, mandates: 1, deliveries: 1, wakeups: 1, operations: 1}
+	write := effects{tasks: 1, mandates: 1, deliveries: 1, wakeups: 1}
 	chat := effects{deliveries: 1, wakeups: 1}
 	blocked := effects{decisions: 1}
 	writeProject := fixtureRouteSpec{Intent: routeproposal.NewWork, Need: routeproposal.WorkspaceWrite, Target: routeproposal.CurrentProjectRoot}
@@ -136,13 +136,9 @@ func TestWorkspaceWriteAdmissionWithConfirmationQuestions(t *testing.T) {
 						t.Fatal("affirmative write did not pin the message, policy, directory, and member")
 					}
 					run := startOfflineTask(t, f, work.ID)
-					replacement := updated
-					written, err := policyMCP[domain.ToolWriteWorkspaceFileResult](t, api, run.request.MCPToken, domain.ToolWriteWorkspaceFile,
-						domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "fixture-write"},
-							Content: replacement, WriteGrantID: grant.ID, Path: path,
-							ExpectedHash: key(original).PayloadSHA256})
-					if err != nil || written.OperationID == "" {
-						t.Fatalf("authorized fixture write failed: %v", err)
+					checkRunGrant(t, run.request, grant.ID, domain.WorkspaceWrite)
+					if err := os.WriteFile(file, []byte(updated), 0600); err != nil {
+						t.Fatal(err)
 					}
 					wantContent = updated
 				}

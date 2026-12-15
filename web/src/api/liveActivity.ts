@@ -110,10 +110,7 @@ const platformActions = new Map(Object.entries({
   read_history: "检索与回读历史", read_attachment: "读取聊天附件", publish_run_explanation: "发布运行说明",
   create_task: "提出任务", confirm_work_input: "确认任务输入", read_task_progress: "查看任务进度",
   propose_task_decision: "请求决定", delegate_work: "委派工作", handback_work: "交回工作",
-  edit_workspace_file: "修改工作区文件",
-  read_workspace_file: "读取工作区文件", write_workspace_file: "写入工作区文件",
-  delete_workspace_file: "删除工作区文件", rename_workspace_file: "重命名工作区文件",
-  list_workspace_directory: "查看工作区目录", search_skills: "搜索技能", load_skill: "加载技能",
+  search_skills: "搜索技能", load_skill: "加载技能",
   create_skill_draft: "创建技能草稿",
 }));
 

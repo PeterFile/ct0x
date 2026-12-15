@@ -38,7 +38,6 @@ it("只按实际回执定位步骤、搜索和查看详情，保留并行和缺�
   const detail = await open({ receipt,
     public_explanation: "计划查询所有余额",
     operations: [{ id: "op", kind: "rename", path: "旧表.txt", effects: [{ path: "新表.txt" }], outcome: "done", created_at: at(4), finished_at: at(6) }],
-    reads: [{ id: "log", path: "操作日志", created_at: at(8) }],
   });
   fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
   const dialog = await screen.findByRole("dialog", { name: "追踪" });
@@ -53,7 +52,6 @@ it("只按实际回执定位步骤、搜索和查看详情，保留并行和缺�
   expect(trace.getByText("失败步骤").nextElementSibling).toHaveTextContent("1");
   expect(trace.getByRole("button", { name: /等待执行.*读取文件/ })).toHaveTextContent("1 秒");
   expect(trace.getByRole("button", { name: /调用连接器/ })).toHaveTextContent("待核对");
-  expect(trace.getByRole("button", { name: /操作日志/ })).toHaveTextContent("仅记录时刻");
   const search = trace.getByRole("searchbox", { name: "搜索步骤" });
   fireEvent.change(search, { target: { value: "新表" } });
   expect(trace.queryByText("模型思考")).toBeNull();

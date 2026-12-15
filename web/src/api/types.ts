@@ -902,19 +902,8 @@ export interface WorkspaceOperation {
   effects?: WorkspaceOperationEffect[];
 }
 
-export interface WorkspaceRead {
-  id: ID;
-  path: string;
-  resource_key: string;
-  grant_id: ID;
-  sha256: string;
-  size: number;
-  created_at: Timestamp;
-}
-
 export interface RunActivity {
   messages?: Message[];
-  reads?: WorkspaceRead[];
   activity_next_cursor?: string;
 }
 
@@ -1201,18 +1190,6 @@ export interface WorkReport extends Scope, HandbackInput {
   created_at: Timestamp;
 }
 
-interface WorkspaceFileWrite extends ToolWrite {
-  write_grant_id: ID;
-  path: string;
-}
-
-interface WorkspaceFileReceipt {
-  operation_id: ID;
-  path: string;
-  sha256: string;
-  size: number;
-}
-
 export interface ChannelTodo {
   id: ID;
   title: string;
@@ -1256,18 +1233,6 @@ export interface MemberTools {
   propose_task_decision: Command<ToolWrite & { task_id?: ID; question: string; facts?: string; items?: QuestionItem[]; options?: DecisionOption[]; recommended?: number }, Decision>;
   delegate_work: Command<ToolWrite & DelegationInput & { task_id: ID }, WorkDelegation>;
   handback_work: Command<ToolWrite & HandbackInput & { task_id: ID; delegation_id?: ID }, WorkReport>;
-  list_workspace_directory: Command<{ read_grant_id: ID; path?: string; limit?: number; after?: string; revision?: string }, {
-    path: string; items: { name: string; kind: string; size: number }[]; revision: string; next_after?: string;
-  }>;
-  read_workspace_file: Command<{ read_grant_id: ID; path: string; offset?: number; length?: number; encoding?: "base64"; revision?: string }, {
-    path: string; file_size: number; chunk_sha256: string; revision: string; next_offset?: number;
-  } & ({ chunk_encoding: "utf-8"; text: string } | { chunk_encoding: "base64"; base64: string })>;
-  write_workspace_file: Command<WorkspaceFileWrite & { expected_hash?: string; revision?: string; content: string }, WorkspaceFileReceipt>;
-  edit_workspace_file: Command<WorkspaceFileWrite & {
-    expected_hash?: string; revision?: string; offset?: number; delete_bytes?: number; base64: string;
-  }, WorkspaceFileReceipt>;
-  delete_workspace_file: Command<WorkspaceFileWrite & { revision: string }, WorkspaceFileReceipt>;
-  rename_workspace_file: Command<WorkspaceFileWrite & { revision: string; destination: string }, WorkspaceFileReceipt & { destination: string }>;
   search_skills: Command<PageQuery & { query?: string }, Page<SkillSnapshot>>;
   load_skill: Command<{ snapshot_id: ID; resource?: string }, { skill: SkillSnapshot; resource?: string; content: string }>;
   create_skill_draft: Command<ToolWrite & Pick<SkillInput, "name" | "content">, SkillSnapshot>;

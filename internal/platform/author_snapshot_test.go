@@ -15,20 +15,10 @@ import (
 )
 
 func TestNonWorktreeWriteTaskPinsTerminalSnapshot(t *testing.T) {
-	for _, tc := range []struct {
-		name         string
-		nativeAuthor bool
-	}{
-		{name: "native_author", nativeAuthor: true},
-		{name: "mcp_author"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if tc.nativeAuthor && runtime.GOOS != "linux" {
-				t.Skip("raw non-volume writable native execution requires Linux baseline inventory")
-			}
-			testNonWorktreePinnedSnapshot(t, tc.nativeAuthor)
-		})
+	if runtime.GOOS != "linux" {
+		t.Skip("raw non-volume writable native execution requires Linux baseline inventory")
 	}
+	testNonWorktreePinnedSnapshot(t)
 }
 
 type snapshotAuthorProvider struct {
@@ -85,7 +75,7 @@ func waitSnapshotAuthorState(t *testing.T, service *platform.Service, id domain.
 	t.Fatalf("run %s did not reach %s", id, state)
 }
 
-func testNonWorktreePinnedSnapshot(t *testing.T, nativeAuthor bool) {
+func testNonWorktreePinnedSnapshot(t *testing.T) {
 	f := newFixture(t)
 	workspace := t.TempDir()
 	if err := os.WriteFile(filepath.Join(workspace, "app.txt"), []byte("initial content"), 0600); err != nil {
@@ -93,7 +83,7 @@ func testNonWorktreePinnedSnapshot(t *testing.T, nativeAuthor bool) {
 	}
 
 	provider := snapshotAuthorProvider{
-		testProvider: f.p, nativeAuthor: nativeAuthor,
+		testProvider: f.p, nativeAuthor: true,
 	}
 	cfg := f.serviceConfig
 	cfg.DataDir = t.TempDir()
@@ -114,7 +104,7 @@ func testNonWorktreePinnedSnapshot(t *testing.T, nativeAuthor bool) {
 	}
 	f.scope = domain.Scope{ProjectID: project.ID, ChannelID: channel.ID}
 	writer := f.member(t, "作者", domain.Permanent)
-	task, grant := f.authorizeWrite(t, writer, workspace)
+	task, _ := f.authorizeWrite(t, writer, workspace)
 	a, err := service.StartAttempt(f.ctx, f.scope, task.ID, domain.AttemptInput{}, key("non-wt attempt"))
 	if err != nil {
 		t.Fatal(err)
@@ -123,7 +113,6 @@ func testNonWorktreePinnedSnapshot(t *testing.T, nativeAuthor bool) {
 		t.Fatalf("expected non-worktree attempt, got %+v", a.Worktree)
 	}
 
-	api := libraryAPI(t, f)
 	authorReady := make(chan snapshotAuthorRun, 1)
 	authorRelease := make(chan struct{})
 	f.p.run = func(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
@@ -132,32 +121,22 @@ func testNonWorktreePinnedSnapshot(t *testing.T, nativeAuthor bool) {
 		if err := event(domain.ProviderEvent{Process: &process}); err != nil {
 			return receipt, err
 		}
-		if nativeAuthor {
-			if req.NativeScope == nil {
-				return receipt, errors.New("expected native scope for native author")
-			}
-			lease := domain.NativeWorkerLease{ScopeHash: req.NativeScope.Fingerprint(), Worker: domain.NativeWorkerIdentity{
-				PID: 97, BootID: process.BootID, StartedAt: "author", PIDNamespace: "3", NetworkNamespace: "4", LandlockABI: 6,
-			}}
-			if err := event(domain.ProviderEvent{NativeWorker: &lease}); err != nil {
-				return receipt, err
-			}
-			receipt.NativeWorker = &domain.NativeWorkerReceipt{Lease: lease, Drained: true}
-		} else if req.NativeScope != nil {
-			return receipt, errors.New("unexpected native scope for MCP-only author")
+		if req.NativeScope == nil {
+			return receipt, errors.New("expected native scope for native author")
 		}
+		lease := domain.NativeWorkerLease{ScopeHash: req.NativeScope.Fingerprint(), Worker: domain.NativeWorkerIdentity{
+			PID: 97, BootID: process.BootID, StartedAt: "author", PIDNamespace: "3", NetworkNamespace: "4", LandlockABI: 6,
+		}}
+		if err := event(domain.ProviderEvent{NativeWorker: &lease}); err != nil {
+			return receipt, err
+		}
+		receipt.NativeWorker = &domain.NativeWorkerReceipt{Lease: lease, Drained: true}
 		if err := event(domain.ProviderEvent{AcceptedAt: &at, NativeSessionID: "author-session"}); err != nil {
 			return receipt, err
 		}
 		identity, err := service.AuthenticateMember(ctx, req.MCPToken)
 		if err == nil {
-			if nativeAuthor {
-				err = os.WriteFile(filepath.Join(workspace, "app.txt"), []byte("frozen non-worktree bytes"), 0600)
-			} else {
-				_, err = policyMCP[domain.ToolEditWorkspaceFileResult](t, api, req.MCPToken, domain.ToolEditWorkspaceFile, domain.ToolEditWorkspaceFileInput{
-					ToolWrite: domain.ToolWrite{IdempotencyKey: "mcp-write-nonwt"}, WriteGrantID: grant.ID, Path: "created.txt", Base64: "ZnJvemVuIG1jcA==",
-				})
-			}
+			err = os.WriteFile(filepath.Join(workspace, "app.txt"), []byte("frozen non-worktree bytes"), 0600)
 		}
 		authorReady <- snapshotAuthorRun{request: req, identity: identity, err: err}
 		select {
@@ -181,15 +160,7 @@ func testNonWorktreePinnedSnapshot(t *testing.T, nativeAuthor bool) {
 	if err := os.WriteFile(filepath.Join(workspace, "app.txt"), []byte("live tamper after exit"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(workspace, "created.txt"), []byte("tampered mcp file"), 0600); err != nil {
-		t.Fatal(err)
-	}
-
-	name, expected := "app.txt", "frozen non-worktree bytes"
-	if !nativeAuthor {
-		name, expected = "created.txt", "frozen mcp"
-	}
-	checkAuthorSnapshot(t, f, cfg.DataDir, a, author.identity.TurnID, name, expected)
+	checkAuthorSnapshot(t, f, cfg.DataDir, a, author.identity.TurnID, "app.txt", "frozen non-worktree bytes")
 }
 
 func checkSnapshotPending(t *testing.T, f fixture, a domain.Attempt) {

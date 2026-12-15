@@ -106,14 +106,14 @@ it("切换轮次丢弃迟到的成功响应，跨频道详情不可用，权限�
   let deliver!: (result: unknown) => void;
   const waiting = new Promise(resolve => { deliver = resolve; });
   const snapshot = { ...graph };
-  const { refresh } = panel(snapshot, id => id === peer.id ? waiting : { ...continuation, channel_id: "other", reads: [{ path: "异域.txt" }] });
+  const { refresh } = panel(snapshot, id => id === peer.id ? waiting : { ...continuation, channel_id: "other", active_tools: [{ index: 1, kind: "read", source: "native", state: "succeeded", summary: "异域.txt", finished_at: at(1) }] });
   const trace = await openTrace();
   const choice = trace.getByLabelText("切换追踪轮次");
   fireEvent.change(choice, { target: { value: peer.id } });
   expect(trace.getByRole("status")).toHaveTextContent("正在读取本轮步骤");
   fireEvent.change(choice, { target: { value: continuation.id } });
   expect(await trace.findByRole("alert")).toHaveTextContent("无法查看");
-  await act(async () => deliver({ ...peer, reads: [{ path: "迟到.txt" }] }));
+  await act(async () => deliver({ ...peer, active_tools: [{ index: 1, kind: "read", source: "native", state: "succeeded", summary: "迟到.txt", finished_at: at(1) }] }));
   expect(screen.getByRole("dialog")).not.toHaveTextContent(/迟到.txt|异域.txt/);
   fireEvent.click(trace.getByRole("button", { name: "协作全程" }));
   snapshot.channel_id = "foreign";
@@ -138,7 +138,7 @@ it("从独立消息的追踪按钮进入时保留单轮步骤，并能用键盘�
   const fetchGraph = vi.fn(async () => new Response(JSON.stringify(graph), { status: 200 }));
   vi.stubGlobal("fetch", fetchGraph);
   try {
-    const detail = { ...anchor, reads: [{ id: "public", path: "周末.csv", created_at: at(1) }] };
+    const detail = { ...anchor, active_tools: [{ index: 1, kind: "read", source: "native", state: "succeeded", summary: "周末.csv", finished_at: at(1) }] };
     render(<TraceDialog run={detail as unknown as AgentRun} memberLabel="范围核对" onClose={() => {}} />);
     const trace = within(await screen.findByRole("dialog"));
     expect(await trace.findByRole("button", { name: /周末.csv/ })).toBeVisible();

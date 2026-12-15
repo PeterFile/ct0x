@@ -132,7 +132,7 @@ func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
 	}
 	f.scope = domain.Scope{ProjectID: project.ID, ChannelID: channel.ID}
 	member := f.member(t, "卷内执行", domain.Permanent)
-	task, grant := f.authorizeWrite(t, member, repo)
+	task, _ := f.authorizeWrite(t, member, repo)
 	attempt, err := service.StartAttempt(f.ctx, f.scope, task.ID, domain.AttemptInput{}, key("run in volume"))
 	if err != nil {
 		t.Fatal(err)
@@ -242,20 +242,8 @@ func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
 		if err != nil {
 			return receipt, err
 		}
-		if scenario == "native-edit" {
-			if err := os.WriteFile(filepath.Join(req.CWD, "fixture.txt"), []byte(next), 0600); err != nil {
-				return receipt, err
-			}
-		} else {
-			call := domain.MemberCall{Name: domain.ToolWriteWorkspaceFile, PayloadSHA256: key("write volume text").PayloadSHA256,
-				Input: domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "write"}, Content: next, WriteGrantID: grant.ID, Path: "fixture.txt", ExpectedHash: key(old).PayloadSHA256}}
-			value, err := service.CallMemberTool(ctx, identity, call)
-			if err != nil {
-				return receipt, err
-			}
-			if output, ok := value.(domain.ToolWriteWorkspaceFileResult); !ok || output.OperationID == "" || output.SHA256 != key(next).PayloadSHA256 {
-				return receipt, fmt.Errorf("unexpected workspace write receipt: %+v", value)
-			}
+		if err := os.WriteFile(filepath.Join(req.CWD, "fixture.txt"), []byte(next), 0600); err != nil {
+			return receipt, err
 		}
 		result.runID = identity.TurnID
 		if !busy {

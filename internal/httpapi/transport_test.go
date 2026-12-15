@@ -446,8 +446,13 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 			t.Fatal("removed tool still advertised")
 		}
 	}
-	if !names[string(domain.ToolChannelTodos)] || !names[string(domain.ToolReadAttachment)] || !names[string(domain.ToolReadWorkspaceFile)] || !names[string(domain.ToolWriteWorkspaceFile)] || !names[string(domain.ToolListWorkspaceDirectory)] {
-		t.Fatalf("attachment and workspace read, write and list tools must all be advertised: %v", names)
+	if !names[string(domain.ToolChannelTodos)] || !names[string(domain.ToolReadAttachment)] {
+		t.Fatalf("缺少待办或附件工具 %v", names)
+	}
+	for _, removed := range []string{"list_workspace_directory", "read_workspace_file", "write_workspace_file", "edit_workspace_file", "delete_workspace_file", "rename_workspace_file"} {
+		if names[removed] {
+			t.Fatalf("仍暴露工作区文件工具 %s", removed)
+		}
 	}
 	t.Logf("成员工具目录包含 %d 个不同的工具，已提供 read_attachment", len(names))
 	parameters := `"idempotency_key":"write-1","title":"题目"`
@@ -467,23 +472,15 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 		{"list_members", `"limit":1,"limit":2`},
 		{"list_members", `"limit":null`},
 		{"list_members", `"Limit":1`},
-		{"list_workspace_directory", `"read_grant_id":"grant","project_id":"forged"`},
-		{"list_workspace_directory", `"path":"."`},
 		{"read_artifact", `"artifact_id":"a","version_id":"v"`},
 		{"publish_artifact", `"idempotency_key":"v1","name":"data","content":"x"`},
 		{"read_attachment", `"attachment_id":"file","read_grant_id":"grant","path":"data"`},
 		{"read_attachment", `"attachment_id":"file","report_id":"report"`},
 		{"record_project_experience", `"idempotency_key":"remember","original_message_id":"message","problem":"格式","decision":"保留","component":"csv","applicable_version":"v1","attachment_id":"file"`},
-		{"read_workspace_file", `"read_grant_id":"grant","path":"data","attachment_id":"file"`},
-		{"write_workspace_file", `"idempotency_key":"write-1","write_grant_id":"grant","path":"data","content":"x","attachment_id":"file"`},
-		{"read_workspace_file", `"read_grant_id":"grant","path":"data","caller_id":"forged"`},
-		{"read_workspace_file", `"read_grant_id":"grant","path":"data","offset":-1`},
-		{"read_workspace_file", `"path":"data"`},
-		{"read_workspace_file", `"read_grant_id":"grant","path":"data","version_id":"v"`},
-		{"write_workspace_file", `"idempotency_key":"write-1","write_grant_id":"grant","path":"data"`},
-		{"write_workspace_file", `"idempotency_key":"write-1","write_grant_id":"grant","path":"data","content":"x","artifact_id":"a"`},
 		{"create_task", parameters + `,"description":"子任务说明"`},
 		{"create_task", parameters + `,"requirement":"自拟要求"`},
+		{"read_workspace_file", `"read_grant_id":"grant","path":"data"`},
+		{"write_workspace_file", `"idempotency_key":"write-1","write_grant_id":"grant","path":"data","content":"x"`},
 		{"create_task", parameters + `,"acceptance":"标准"`},
 		{"create_task", parameters + `,"acceptance_quote":"标准"`},
 		{"create_task", parameters + `,"acceptance_message_id":"message"`},

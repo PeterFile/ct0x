@@ -597,31 +597,14 @@ func testReviewedWorktreeApplication(t *testing.T, mode string) {
 		t.Fatalf("identity %+v %v", id, err)
 	}
 	newText := "new contents"
-	in := domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "write"}, Content: newText, WriteGrantID: g.ID, Path: "note.txt", ExpectedHash: key("old").PayloadSHA256}
-	call := domain.MemberCall{Name: domain.ToolWriteWorkspaceFile, Input: in, PayloadSHA256: key("write payload").PayloadSHA256}
-	v, err := f.s.CallMemberTool(f.ctx, id, call)
-	if err != nil {
+	if err := os.WriteFile(filepath.Join(request.CWD, "note.txt"), []byte(newText), 0600); err != nil {
 		t.Fatal(err)
-	}
-	first := v.(domain.ToolWriteWorkspaceFileResult)
-	replay, err := f.s.CallMemberTool(f.ctx, id, call)
-	if err != nil || replay.(domain.ToolWriteWorkspaceFileResult) != first || first.OperationID == "" {
-		t.Fatalf("write %+v %v", replay, err)
 	}
 	for path, want := range map[string]string{repo: "old", request.CWD: newText} {
 		text, err := os.ReadFile(filepath.Join(path, "note.txt"))
 		if err != nil || string(text) != want {
 			t.Fatalf("file %q %s %v", path, text, err)
 		}
-	}
-	read, err := f.s.CallMemberTool(f.ctx, id, domain.MemberCall{Name: domain.ToolReadWorkspaceFile, Input: domain.ToolReadWorkspaceFileInput{ReadGrantID: g.ID, Path: "note.txt"}})
-	if err != nil || *read.(domain.ToolReadWorkspaceFileResult).Text != newText {
-		t.Fatalf("read %+v %v", read, err)
-	}
-	run, err := f.s.AgentRun(f.ctx, id.TurnID)
-	if err != nil || len(run.Reads) != 1 || run.Reads[0].Path != "note.txt" || run.Reads[0].SHA256 != key(newText).PayloadSHA256 ||
-		run.Reads[0].GrantID != g.ID || run.Reads[0].ResourceKey == g.ResourceKey {
-		t.Fatalf("workspace read evidence %+v %v", run.Reads, err)
 	}
 	live, err := f.s.WorktreeReview(f.ctx, proj.ID, a.ID, domain.WorktreeReviewQuery{})
 	if err != nil || live.ApplyAllowed || len(live.Files) != 1 || live.Files[0].Path != "note.txt" {

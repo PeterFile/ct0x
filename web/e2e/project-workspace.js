@@ -133,14 +133,14 @@ async page => {
   const read = page.getByRole("checkbox", { name: "读取工作区文件" });
   const write = page.getByRole("checkbox", { name: "写入工作区文件" });
   await openTools();
-  await read.check();
+  await attachment.check();
   await button("保存模板").click();
   await button("编辑模板").waitFor();
   await page.reload();
   await button("预设模板").click();
   await openTools();
-  if (!await read.isChecked() || await write.isChecked() || await attachment.isChecked()) throw new Error("工作区文件读写和附件权限未独立保存");
-  await read.evaluate(node => node.scrollIntoView({ block: "center" }));
+  if (await read.count() || await write.count() || !await attachment.isChecked()) throw new Error("附件权限未保存或仍有项目文件工具");
+  await attachment.evaluate(node => node.scrollIntoView({ block: "center" }));
   await page.screenshot({ path: "file-permissions.png" });
   return "project-workspace-e2e passed";
 }

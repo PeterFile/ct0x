@@ -2,7 +2,6 @@ package platform_test
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -183,15 +182,10 @@ func checkReadInvestigation(t *testing.T, f fixture, api *http.Server, worker do
 	case <-time.After(4 * time.Second):
 		t.Fatal("offline investigation did not acquire an execution session")
 	}
-	read, err := policyMCP[domain.ToolReadWorkspaceFileResult](t, api, req.MCPToken, domain.ToolReadWorkspaceFile,
-		domain.ToolReadWorkspaceFileInput{ReadGrantID: grant.ID, Path: "sample.txt"})
-	t.Logf("HTTP chat auto-admitted=%t, Mandate grants=%d, MCP read returned sample=%t, error=%v", request.Task != nil, len(work.Mandate.GrantIDs), read.Text != nil, err)
 	if wantRead {
-		if err != nil || read.Text == nil || *read.Text != investigationSample {
-			t.Fatalf("authorized read did not return the sample: %v", err)
-		}
-	} else if !errors.Is(err, domain.Forbidden) || read.Text != nil {
-		t.Errorf("excluded directory was readable through MCP: sample=%t, error=%v", read.Text != nil, err)
+		checkRunGrant(t, req, grant.ID, domain.ReadOnlyInvestigation)
+	} else {
+		checkRunGrant(t, req, grant.ID, domain.TextWork)
 	}
 }
 

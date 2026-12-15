@@ -399,46 +399,6 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			}
 			return handbackWork(tx, events, a, a.member.ID, in.DelegationID, in.HandbackInput)
 		})
-	case domain.ToolWriteWorkspaceFile:
-		in, ok := call.Input.(domain.ToolWriteWorkspaceFileInput)
-		if !ok {
-			return nil, domain.Invalid
-		}
-		return s.writeWorkspace(ctx, id, call, in.IdempotencyKey, workspaceWriteInput{
-			grantID: in.WriteGrantID, path: in.Path, expected: in.ExpectedHash, revision: in.Revision, data: []byte(in.Content),
-		})
-	case domain.ToolEditWorkspaceFile:
-		in, ok := call.Input.(domain.ToolEditWorkspaceFileInput)
-		if !ok {
-			return nil, domain.Invalid
-		}
-		return s.toolEditWorkspaceFile(ctx, id, call, in)
-	case domain.ToolDeleteWorkspaceFile:
-		in, ok := call.Input.(domain.ToolDeleteWorkspaceFileInput)
-		if !ok {
-			return nil, domain.Invalid
-		}
-		return s.mutateWorkspaceFilePath(ctx, id, call, in, "")
-	case domain.ToolRenameWorkspaceFile:
-		in, ok := call.Input.(domain.ToolRenameWorkspaceFileInput)
-		if !ok || in.Destination == "" {
-			return nil, domain.Invalid
-		}
-		return s.mutateWorkspaceFilePath(ctx, id, call, domain.ToolDeleteWorkspaceFileInput{
-			ToolWrite: in.ToolWrite, WriteGrantID: in.WriteGrantID, Path: in.Path, Revision: in.Revision,
-		}, in.Destination)
-	case domain.ToolReadWorkspaceFile:
-		in, ok := call.Input.(domain.ToolReadWorkspaceFileInput)
-		if !ok {
-			return nil, domain.Invalid
-		}
-		return s.toolWorkspaceRead(ctx, id, in)
-	case domain.ToolListWorkspaceDirectory:
-		in, ok := call.Input.(domain.ToolListWorkspaceDirectoryInput)
-		if !ok {
-			return nil, domain.Invalid
-		}
-		return s.toolWorkspaceList(ctx, id, in)
 	case domain.ToolSearchSkills:
 		in, ok := call.Input.(domain.ToolSearchSkillsInput)
 		if !ok {

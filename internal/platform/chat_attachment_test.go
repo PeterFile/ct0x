@@ -163,7 +163,7 @@ func TestAttachmentRequiresDeliveryAndCurrentToolPermission(t *testing.T) {
 	if err != nil || end.Content != "内容" || end.NextOffset != nil {
 		t.Fatalf("附件续读不符：%+v %v", end, err)
 	}
-	reader.Tools = []domain.ToolName{domain.ToolReadHistory, domain.ToolReadWorkspaceFile, domain.ToolWriteWorkspaceFile}
+	reader.Tools = []domain.ToolName{domain.ToolReadHistory}
 	if _, err := f.s.SaveMember(f.ctx, f.scope, reader.ID, reader.MemberInput, key("disable attachment reads")); err != nil {
 		t.Fatal(err)
 	}
