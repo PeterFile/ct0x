@@ -36,7 +36,7 @@ func TestHardDeleteScopeRetainsAuditAndProtectsLiveReferences(t *testing.T) {
 	sliceRequest(t, h, http.MethodDelete, channel, deleteChannel, "", 400, nil)
 
 	worker := f.member(t, "合成运行成员", domain.Permanent)
-	upstream := sliceTask(t, h, f, "目标任务", nil)
+	upstream := sliceTask(t, h, f, "目标任务")
 	attempt := sliceAssign(t, f, upstream, worker, true)
 	raw, err := sql.Open("sqlite", f.databasePath)
 	if err != nil {
@@ -122,15 +122,13 @@ func TestHardDeleteScopeRetainsAuditAndProtectsLiveReferences(t *testing.T) {
 	}
 }
 
-func TestHardDeleteScopeFreezesCrossScopePinsAndGrants(t *testing.T) {
+func TestHardDeleteScopeRevokesCrossScopeGrantsWithoutBlockingOtherTasks(t *testing.T) {
 	f := newFixture(t)
 	h := sliceRoutes(t, f)
 	source := sliceChannel(t, f, true)
-	upstream := sliceTask(t, h, source, "上游待删除", nil)
+	upstream := sliceTask(t, h, source, "上游待删除")
 	version := slicePublish(t, h, source, upstream, "即将删除的授权版本", domain.ArtifactVersion{})
-	submission := sliceSubmit(t, h, source, upstream, version)
-	pin := slicePin(submission, version)
-	downstream := sliceTask(t, h, f, "冻结下游", sliceDependency(source.scope, upstream, &pin))
+	downstream := sliceTask(t, h, f, "独立任务")
 	member := f.member(t, "接收者", domain.Permanent)
 	sliceAssign(t, f, downstream, member, false)
 	destination := channelAPI(f.scope)
@@ -143,16 +141,7 @@ func TestHardDeleteScopeFreezesCrossScopePinsAndGrants(t *testing.T) {
 	var receipt domain.ScopeDeleteReceipt
 	sliceRequest(t, h, http.MethodDelete, sourcePath, domain.ScopeDeleteInput{ConfirmName: "来源项目"}, "purge-source", 200, &receipt)
 	path := destination + "/tasks/" + string(downstream.ID)
-	var refreshed domain.TaskDetails
-	sliceRequest(t, h, http.MethodGet, path, nil, "", 200, &refreshed)
-	if len(refreshed.Pins) != 1 || refreshed.Pins[0].SourceLossReceipt != receipt.AuditID ||
-		refreshed.Pins[0].Pin == nil || *refreshed.Pins[0].Pin != pin {
-		t.Fatalf("lost source fact not retained exactly: %+v", refreshed.Pins)
-	}
-	body := sliceRequest(t, h, http.MethodPost, path+"/attempts", domain.AttemptInput{}, "blocked-start", 409, nil)
-	if !strings.Contains(body, "来源已永久删除") {
-		t.Fatalf("missing downstream conflict detail: %s", body)
-	}
+	sliceRequest(t, h, http.MethodPost, path+"/attempts", domain.AttemptInput{}, "unrelated-start", 201, nil)
 	sliceRequest(t, h, http.MethodPost, grantPath, in, "shared-grant", 404, nil)
 	raw, err := sql.Open("sqlite", f.databasePath)
 	if err != nil {

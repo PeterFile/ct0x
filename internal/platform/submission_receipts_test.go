@@ -69,7 +69,7 @@ func TestChatSubmissionReceipts(t *testing.T) {
 func TestChatSubmissionReceiptsSeparateAttempts(t *testing.T) {
 	f := newFixture(t)
 	api := sliceRoutes(t, f)
-	task := sliceTask(t, api, f, "导出字段", nil)
+	task := sliceTask(t, api, f, "导出字段")
 	first := sliceSubmit(t, api, f, task)
 	pending, err := f.s.PendingDecisions(f.ctx, f.scope, domain.PageQuery{})
 	if err != nil || len(pending.Items) != 1 {
