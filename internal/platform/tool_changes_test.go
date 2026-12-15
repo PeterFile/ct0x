@@ -96,6 +96,7 @@ func TestWorkspaceToolChanges(t *testing.T) {
 	if len(list("")) != 0 {
 		t.Fatal("退出前不应发布记录")
 	}
+	question := consoleQuestion(t, f, run.identity, task.ID, "已有草稿", "ask before reply")
 	finish()
 	awaitWorkspaceMCPWriteState(t, f, run.identity.TurnID, domain.RunSucceeded)
 	rows := list("?task_id=" + string(task.ID))
@@ -104,6 +105,9 @@ func TestWorkspaceToolChanges(t *testing.T) {
 	}
 	if len(list("?message_ids="+string(rows[0].ReplyMessageID))) != 1 || len(list("?channel_id=other")) != 0 {
 		t.Fatal("变更查询范围不符")
+	}
+	if len(list("?message_ids="+string(question.SourceMessageID))) != 0 {
+		t.Fatal("有正式答复时不应在提问下重复显示变更")
 	}
 	files := map[string]domain.FileChange{}
 	for _, file := range rows[0].Files {
@@ -189,11 +193,22 @@ func TestWorkspaceToolChangesPreexisting(t *testing.T) {
 	task, grant := f.authorizeWrite(t, member, root)
 	run, finish := startWorkspaceMCPWriteRun(t, f, task.ID)
 	api := libraryAPI(t, f)
-	_, err := policyMCP[domain.ToolWriteWorkspaceFileResult](t, api, run.request.MCPToken, domain.ToolWriteWorkspaceFile, domain.ToolWriteWorkspaceFileInput{
-		ToolWrite: domain.ToolWrite{IdempotencyKey: "additional"}, WriteGrantID: grant.ID, Path: "draft.txt", ExpectedHash: key(before).PayloadSHA256, Content: before + "成员添加\n"})
-	if err != nil {
+	write := func(id, prior, next string) {
+		t.Helper()
+		_, err := policyMCP[domain.ToolWriteWorkspaceFileResult](t, api, run.request.MCPToken, domain.ToolWriteWorkspaceFile, domain.ToolWriteWorkspaceFileInput{
+			ToolWrite: domain.ToolWrite{IdempotencyKey: id}, WriteGrantID: grant.ID, Path: "draft.txt", ExpectedHash: key(prior).PayloadSHA256, Content: next})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const first = before + "成员添加\n"
+	write("first", before, first)
+	const between = first + "用户续改\n"
+	if err := os.WriteFile(name, []byte(between), 0600); err != nil {
 		t.Fatal(err)
 	}
+	const final = between + "成员再添加\n"
+	write("second", between, final)
 	finish()
 	awaitWorkspaceMCPWriteState(t, f, run.identity.TurnID, domain.RunSucceeded)
 	rows, err := f.s.Changes(f.ctx, f.scope, domain.ChangesQuery{})
@@ -202,7 +217,12 @@ func TestWorkspaceToolChangesPreexisting(t *testing.T) {
 	}
 	file := rows.Items[0].Files[0]
 	patch, err := f.s.ChangeFile(f.ctx, f.scope.ProjectID, run.identity.TurnID, file.Key)
-	if err != nil || file.Preexisting == nil || !*file.Preexisting || file.Additions != 1 || file.Deletions != 0 || !strings.Contains(patch.Patch, "+成员添加\n") || strings.Contains(patch.Patch, "+用户先改") || !strings.Contains(git("diff", "--no-ext-diff", "--no-textconv"), "+用户先改") {
-		t.Fatalf("原有草稿被算入成员差异 %+v %q %v", file, patch.Patch, err)
+	if err != nil || !file.Interleaved || file.Preexisting == nil || !*file.Preexisting || file.Additions != 2 || file.Deletions != 0 ||
+		!strings.Contains(patch.Patch, "+成员添加\n") || !strings.Contains(patch.Patch, "+成员再添加\n") || strings.Contains(patch.Patch, "+用户") {
+		t.Fatalf("原有草稿或两次操作之间的改动被算入成员差异 %+v %q %v", file, patch.Patch, err)
 	}
+	if data, err := os.ReadFile(name); err != nil || string(data) != final || !strings.Contains(git("diff", "--no-ext-diff", "--no-textconv", "--numstat"), "4\t1\tdraft.txt") {
+		t.Fatalf("磁盘内容或 Git 总增删行不符 %q %v", data, err)
+	}
+	verifyChangesBrowser(t, f.s, "tool-changes")
 }

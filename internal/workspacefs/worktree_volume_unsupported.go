@@ -36,6 +36,10 @@ func MaterializeWorktreeVolume(context.Context, string, domain.ID, string, strin
 	return WorktreeVolumeCheckout{}, ErrWorktreeVolumeUnknown
 }
 
+func MaterializeWorktreeVolumeFrom(context.Context, string, domain.ID, string, string, string, *WorktreeContinuation) (WorktreeVolumeCheckout, error) {
+	return WorktreeVolumeCheckout{}, ErrWorktreeVolumeUnknown
+}
+
 func InspectWritableWorktreeVolumeCheckout(context.Context, string, domain.ID, string) (WorktreeVolumeCheckout, error) {
 	return WorktreeVolumeCheckout{}, ErrWorktreeVolumeUnknown
 }

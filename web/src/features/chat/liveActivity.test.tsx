@@ -469,3 +469,16 @@ it("同名并行时根据选择的成员和轮次停止或补充，失联后不�
   expect(dev.getByRole("button", { name: "停止运行" })).toBeDisabled();
   expect(dev.queryByText("补充到当前回复")).toBeNull();
 });
+
+it("重连后的核对结果原位更新，旧运行失败不会排在新答复之后", () => {
+  const history = [{ at: 1, text: "第一次提问" }, { at: 3, text: "后续输入" }, { at: 4, text: "后续答复" }];
+  const pending = applyLiveActivity(new Map(), JSON.stringify({ ...frame, sequence: 1, replace: true,
+    closed: true, state: "unknown" }), "p1", "c1", undefined, 2);
+  const settled = applyLiveActivity(new Map(), JSON.stringify({ ...frame, sequence: 2, replace: true,
+    closed: true, state: "failed_reconciled" }), "p1", "c1", pending, 5);
+  render(<LiveActivity {...props} history={history} activity={settled}>{row => <article key={row.at}>{row.text}</article>}</LiveActivity>);
+  const rows = screen.getAllByRole("article");
+  expect(rows[1]).toHaveTextContent("运行失败");
+  expect(rows.at(-1)).toHaveTextContent("后续答复");
+  expect(screen.queryByText("运行结果待核对")).toBeNull();
+});

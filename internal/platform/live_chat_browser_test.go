@@ -53,7 +53,7 @@ func TestLiveChatBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	content := "空导出应保留表头。"
-	artifact, err := f.s.PublishArtifact(f.ctx, f.scope, domain.PublishInput{Name: "导出说明.txt", Content: &content}, key("live export attachment"))
+	file, err := f.s.UploadAttachment(f.ctx, f.scope, "导出说明.txt", strings.NewReader(content), "live-export-attachment")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,12 +61,13 @@ func TestLiveChatBrowser(t *testing.T) {
 	if err := png.Encode(&imageBuffer, image.NewRGBA(image.Rect(0, 0, 3, 2))); err != nil {
 		t.Fatal(err)
 	}
-	imageContent := imageBuffer.String()
-	if _, err := f.s.PublishArtifact(f.ctx, f.scope, domain.PublishInput{Name: "导出截图.png", Content: &imageContent}, key("live export image")); err != nil {
+	imageFile, err := f.s.UploadAttachment(f.ctx, f.scope, "导出截图.png", &imageBuffer, "live-export-image")
+	if err != nil {
 		t.Fatal(err)
 	}
-	attachment := fmt.Sprintf("/api/v1/projects/%s/channels/%s/artifacts/%s/versions/%s/content",
-		f.scope.ProjectID, f.scope.ChannelID, artifact.ArtifactID, artifact.ID)
+	link := func(a domain.Attachment) string {
+		return fmt.Sprintf("[%s](/api/v1/projects/%s/channels/%s/attachments/%s/content)", a.Name, a.ProjectID, a.ChannelID, a.ID)
+	}
 	reviewer := f.member(t, "导出复核", domain.Permanent)
 	toolStart := make(chan struct{})
 	finishFailure := make(chan struct{})
@@ -180,7 +181,7 @@ func TestLiveChatBrowser(t *testing.T) {
 				return result, err
 			}
 			result.State = domain.RunSucceeded
-			result.Text = "已完成 `go test`。 [导出说明.txt](" + attachment + ")\n\n```bash\ngo test ./...\n```"
+			result.Text = "已完成 `go test`。 " + link(file) + " " + link(imageFile) + "\n\n```bash\ngo test ./...\n```"
 			if strings.Contains(request.Prompt, liveQueuedMessage) {
 				result.Text = liveQueuedReply
 			} else if strings.Contains(request.Prompt, "离线直接投递") {
@@ -310,8 +311,8 @@ func TestLiveChatBrowser(t *testing.T) {
 	}
 	taskID := tasks.Items[0].ID
 	submissions, err := f.s.Submissions(f.ctx, f.scope, taskID, domain.PageQuery{})
-	if err != nil || len(submissions.Items) != 1 || len(submissions.Items[0].Artifacts) != 1 {
-		t.Fatalf("提交的固定成果版本：%+v %v", submissions.Items, err)
+	if err != nil || len(submissions.Items) != 1 || len(submissions.Items[0].Artifacts) != 0 {
+		t.Fatalf("聊天附件不应成为提交成果：%+v %v", submissions.Items, err)
 	}
 	reviews, err := f.s.Reviews(f.ctx, f.scope, taskID, domain.PageQuery{})
 	if err != nil || len(reviews.Items) != 1 || reviews.Items[0].SubmissionID != submissions.Items[0].ID ||
@@ -346,18 +347,8 @@ func performLiveCSVWork(ctx context.Context, f fixture, request domain.RunReques
 		}
 		return true, nil
 	}
-	content := "城市,地区\n北京,华北\n"
-	published, err := call(domain.ToolPublishArtifact, domain.ToolPublishInput{
-		ToolWrite:    domain.ToolWrite{IdempotencyKey: "publish-csv"},
-		PublishInput: domain.PublishInput{Name: "旧版导出样本.csv", Content: &content},
-	})
-	if err != nil {
-		return false, err
-	}
-	artifact := published.(domain.ArtifactVersion)
 	_, err = call(domain.ToolSubmitResult, domain.ToolSubmitInput{
 		ToolWrite: domain.ToolWrite{IdempotencyKey: "submit-csv"}, Summary: liveCSVSummary,
-		Artifacts: []domain.ArtifactRef{{ArtifactID: artifact.ArtifactID, VersionID: artifact.ID}},
 	})
 	return err == nil, err
 }

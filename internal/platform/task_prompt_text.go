@@ -41,8 +41,6 @@ func loadTaskPromptText(r domain.Reader, scope domain.Scope, task domain.TaskDet
 	case origin.Preparation && request.SourceKind == domain.SourceMember:
 		return taskPromptText{Title: task.Title, Description: origin.PreparationDescription, Acceptance: task.Acceptance,
 			parentTaskID: origin.ParentTaskID}, nil
-	case origin.AuthorityKind == domain.RepairAuthority && request.SourceKind == domain.SourcePolicy && request.SenderID == domain.LocalUser:
-		return repairTaskPromptText(r, scope, task, origin.MandateID, request)
 	case request.SourceKind == domain.SourceUser && request.SenderID == domain.LocalUser:
 		return chatTaskPromptText(r, scope, request, origin.TaskTextSources)
 	case origin.AuthorityKind == domain.PolicyAuthority && request.SourceKind == domain.SourceMember:
@@ -75,14 +73,14 @@ func chatTaskPromptText(r domain.Reader, scope domain.Scope, request domain.Mess
 		if sources.AcceptanceMessageID == "" {
 			return out, nil
 		}
-		acceptance, revision, err := currentRouteCriterion(r, request, routeproposal.AcceptanceCriterion{
+		original, revision, err := currentRouteRequirement(r, request, routeproposal.SupplementalRequirement{
 			MessageID: sources.AcceptanceMessageID, Quote: sources.AcceptanceQuote,
 		})
 		if errors.Is(err, domain.PreconditionFailed) || (err == nil && revision != sources.AcceptanceRevision) {
 			return out, nil
 		}
 		if err == nil {
-			out.Acceptance, out.AcceptanceSourceID, out.acceptanceSequence = sources.AcceptanceQuote, acceptance.ID, acceptance.Sequence
+			out.Acceptance, out.AcceptanceSourceID, out.acceptanceSequence = sources.AcceptanceQuote, original.ID, original.Sequence
 		}
 		return out, err
 	}
@@ -91,30 +89,6 @@ func chatTaskPromptText(r domain.Reader, scope domain.Scope, request domain.Mess
 		out.Acceptance, out.AcceptanceSourceID, out.acceptanceSequence = acceptance.Content, acceptance.ID, acceptance.Sequence
 	}
 	return out, err
-}
-
-func repairTaskPromptText(r domain.Reader, scope domain.Scope, task domain.TaskDetails, mandateID domain.ID, request domain.Message) (taskPromptText, error) {
-	out := taskPromptText{Title: "修复任务", Description: request.Content, DescriptionSources: []domain.ID{request.ID}}
-	for _, link := range task.Lineage {
-		if link.Kind != "repair" || link.Scope != scope || link.ChildTaskID != task.ID || link.ChildMandateID != mandateID {
-			continue
-		}
-		parent, err := r.Task(scope, link.ParentTaskID)
-		if err != nil {
-			return out, err
-		}
-		text, err := loadTaskPromptText(r, scope, parent)
-		if text.Title != "" {
-			out.Title = "修复：" + text.Title
-		}
-		if text.Description != "" {
-			out.Description = text.Description + "\n" + out.Description
-			out.DescriptionSources = append(text.DescriptionSources, request.ID)
-		}
-		out.Acceptance, out.AcceptanceSourceID, out.acceptanceSequence = text.Acceptance, text.AcceptanceSourceID, text.acceptanceSequence
-		return out, err
-	}
-	return out, nil
 }
 
 func taskPromptSource(r domain.Reader, scope domain.Scope, id domain.ID) (domain.Message, error) {

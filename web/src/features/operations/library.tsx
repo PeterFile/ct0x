@@ -11,7 +11,7 @@ import {
   projectPath, query, RecordView, scopedQuery, Search, Select, Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 import { ChannelScopePicker, selectedChannelScope, sourceChannelFields, type ChannelSelection } from "./ChannelScopePicker";
-import { ArtifactPreview } from "../chat/MessageContent";
+import { FilePreview } from "../chat/MessageContent";
 
 type ViewProps = { context: PanelContext; write: Write };
 
@@ -144,7 +144,7 @@ function ArtifactVersions({ artifact, path, context, write }: ViewProps & { arti
           <Icon name="expand" size={16} /> 预览或下载
         </button>}
       </div>}
-      {versionEndpoint && previewVersion === version && content.data.encoding !== "utf-8" && <ArtifactPreview key={version}
+      {versionEndpoint && previewVersion === version && content.data.encoding !== "utf-8" && <FilePreview key={version}
         reference={{ url: versionEndpoint + "/content", name: artifact.name }}
         content={content.data} onClose={() => setPreviewVersion(undefined)} />}
       <details className="technical-facts">

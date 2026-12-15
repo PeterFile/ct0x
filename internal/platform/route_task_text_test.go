@@ -26,13 +26,13 @@ func TestTaskGoalAloneDoesNotGrantAuthority(t *testing.T) {
 	}
 }
 
-func TestExplicitChatWorkNeedsNoAcceptanceCriterion(t *testing.T) {
+func TestExplicitChatWorkNeedsNoSupplementalRequirement(t *testing.T) {
 	f := newFixture(t)
 	worker := f.member(t, "导出开发", domain.Permanent)
 	out := f.routedMessage(t, domain.MessageInput{Content: "请开始执行导出字段核对。"}, key("start by goal"),
 		fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "核对导出字段", SpeakerNames: []string{worker.Name}})
 	if out.Task == nil || out.Decision != nil || out.Task.Acceptance != "" {
-		t.Fatalf("明确开工无需补充验收条件，得到 %+v", out)
+		t.Fatalf("明确开工无需补充要求，得到 %+v", out)
 	}
 	saved, err := f.s.Task(f.ctx, f.scope, out.Task.ID)
 	if err != nil || saved.Mandate == nil || saved.Mandate.OriginMessageID != out.Message.ID ||
@@ -42,18 +42,18 @@ func TestExplicitChatWorkNeedsNoAcceptanceCriterion(t *testing.T) {
 	}
 }
 
-func TestRoutedTaskTextSnapshotsCurrentUserCriterion(t *testing.T) {
+func TestRoutedTaskTextSnapshotsCurrentRequirement(t *testing.T) {
 	f := newFixture(t)
 	owner := f.member(t, "样本报告负责人", domain.Permanent)
 	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowAutoText: true, AllowPreparation: true}, key("source policy")); err != nil {
 		t.Fatal(err)
 	}
-	const criterion = "每项都要能追溯到原始记录"
+	const requirement = "每项都要能追溯到原始记录"
 	const goal = "整理样本登记表"
 	out := f.routedMessage(t, domain.MessageInput{
-		Content: "请整理样本。验收：" + criterion,
-	}, key("current message criterion"), fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: goal, AcceptanceQuote: criterion, SpeakerNames: []string{owner.Name}})
-	if out.Task == nil || out.Task.Acceptance != criterion || !strings.Contains(out.Task.Description, "目标摘要："+goal) {
+		Content: "请整理样本。" + requirement,
+	}, key("current message requirement"), fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: goal, RequirementQuote: requirement, SpeakerNames: []string{owner.Name}})
+	if out.Task == nil || out.Task.Acceptance != requirement || !strings.Contains(out.Task.Description, "目标摘要："+goal) {
 		t.Fatalf("missing task text snapshot: %+v", out)
 	}
 	if err := f.db.View(f.ctx, func(r domain.Reader) error {
@@ -61,14 +61,15 @@ func TestRoutedTaskTextSnapshotsCurrentUserCriterion(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if origin.GoalSummary != goal || origin.AcceptanceMessageID != out.Message.ID || origin.AcceptanceQuote != criterion {
+		if origin.GoalSummary != goal || origin.AcceptanceMessageID != out.Message.ID ||
+			origin.AcceptanceRevision != out.Message.Sequence || origin.AcceptanceQuote != requirement {
 			t.Errorf("source record did not bind the current local user's message: %+v", origin)
 		}
 		task, err := r.Task(f.scope, out.Task.ID)
 		if err != nil {
 			return err
 		}
-		if task.Mandate == nil || task.Mandate.Acceptance != criterion || task.Mandate.Description != out.Task.Description {
+		if task.Mandate == nil || task.Mandate.Acceptance != requirement || task.Mandate.Description != out.Task.Description {
 			t.Errorf("mandate lost task text snapshot: %+v", task.Mandate)
 		}
 		return nil
@@ -79,7 +80,7 @@ func TestRoutedTaskTextSnapshotsCurrentUserCriterion(t *testing.T) {
 
 func TestRoutedTaskTextExcludesOtherChannelAndAgentSources(t *testing.T) {
 	const quote = "其他话题的内部审批原话"
-	const memberQuote = "Agent 提议使用的验收策略"
+	const memberQuote = "Agent 建议的补充要求"
 	var selected domain.Message
 	f := newFixtureWithRouter(t, testMessageRouter(func(_ context.Context, req routeproposal.Request) (routeproposal.Proposal, error) {
 		var input struct {
@@ -95,8 +96,8 @@ func TestRoutedTaskTextExcludesOtherChannelAndAgentSources(t *testing.T) {
 		}
 		return routeproposal.Proposal{
 			Intent: routeproposal.NewWork, GoalSummary: "生成本话题报表",
-			Workspace:  routeproposal.Workspace{Need: routeproposal.NoWorkspaceNeed, Target: routeproposal.NoTarget, Limit: routeproposal.Unchanged},
-			Acceptance: &routeproposal.AcceptanceCriterion{MessageID: selected.ID, Quote: selected.Content},
+			Workspace:   routeproposal.Workspace{Need: routeproposal.NoWorkspaceNeed, Target: routeproposal.NoTarget, Limit: routeproposal.Unchanged},
+			Requirement: &routeproposal.SupplementalRequirement{MessageID: selected.ID, Quote: selected.Content},
 		}, nil
 	}), "")
 	owner := f.member(t, "任务执行者", domain.Permanent)
@@ -107,11 +108,11 @@ func TestRoutedTaskTextExcludesOtherChannelAndAgentSources(t *testing.T) {
 	}
 	foreignFixture := f
 	foreignFixture.scope.ChannelID = other.ID
-	foreign := foreignFixture.message(t, domain.MessageInput{Content: quote}, key("foreign criterion")).Message
+	foreign := foreignFixture.message(t, domain.MessageInput{Content: quote}, key("foreign requirement")).Message
 	var member domain.Message
 	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
 		var err error
-		member, err = tx.InsertMessage(domain.Message{ID: "member-criterion", Scope: current, SenderID: owner.ID,
+		member, err = tx.InsertMessage(domain.Message{ID: "member-requirement", Scope: current, SenderID: owner.ID,
 			SourceKind: domain.SourceMember, Content: memberQuote, CreatedAt: foreign.CreatedAt})
 		return err
 	}); err != nil {
@@ -124,7 +125,7 @@ func TestRoutedTaskTextExcludesOtherChannelAndAgentSources(t *testing.T) {
 		selected = source
 		out := f.routedMessage(t, domain.MessageInput{Content: "请按这次要求汇总"}, key("untrusted "+string(source.ID)), fixtureRouteSpec{Intent: routeproposal.NewWork})
 		if out.Task != nil || out.Decision != nil || out.Message.Route == nil || out.Message.Route.Status != domain.MessageRouteUnavailable {
-			t.Fatalf("untrusted criterion %d survived engine snapshot validation: %+v", i, out)
+			t.Fatalf("untrusted requirement %d survived engine snapshot validation: %+v", i, out)
 		}
 	}
 }
