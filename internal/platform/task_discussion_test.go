@@ -30,7 +30,7 @@ func TestTaskOwnerCanStartBoundedDiscussionWithoutSharingGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	task, _ := f.authorizeWrite(t, owner, root)
+	task, grant := f.authorizeWrite(t, owner, root)
 	ready := budgetedDiscussionProvider(f)
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)

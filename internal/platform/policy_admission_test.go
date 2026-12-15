@@ -200,6 +200,11 @@ func TestOrdinaryChatDistinguishesWriteDirectiveFromIncident(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			const path, original = "settings.txt", "当前配置"
+			file := filepath.Join(grant.Root, path)
+			if err := os.WriteFile(file, []byte(original), 0600); err != nil {
+				t.Fatal(err)
+			}
 			channel := channelAPI(f.scope)
 			need := routeproposal.WorkspaceRead
 			if tc.write || tc.block {
