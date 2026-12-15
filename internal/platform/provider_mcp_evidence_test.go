@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +12,6 @@ import (
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/httpapi"
 	"agentworkspace/internal/platform"
-	"agentworkspace/internal/store"
 )
 
 func TestProviderMCPRequiresSuccessfulTurn(t *testing.T) {
@@ -60,47 +58,6 @@ func TestProviderMCPRequiresSuccessfulTurn(t *testing.T) {
 	if got := mcpEvidenceStatus(t, handler).CapabilityObservedAt; got == nil || !got.Equal(time.Unix(120, 0)) {
 		t.Errorf("capability observed at %v, want successful turn at 120", got)
 	}
-}
-
-func TestProviderMCPRequiresSettledWriteTurn(t *testing.T) {
-	p, bound, finish := mcpEvidenceTestProvider(t)
-	f, root, _ := prepareProviderStatusFixture(t, p)
-	member := f.member(t, "执行者", domain.Permanent)
-	f.startLegacyChannel(t)
-	task, grant := f.authorizeWrite(t, member, t.TempDir())
-	handler := mcpEvidenceHandler(t, f.s)
-	req := nextRun(t, f.p)
-	requestBoundMCPTools(t, handler, req, bound)
-	identity, err := f.s.AuthenticateMember(f.ctx, req.MCPToken)
-	if err != nil || identity.TaskID != task.ID || identity.AttemptID == "" {
-		t.Fatalf("bound task = %q, attempt = %q, error = %v", identity.TaskID, identity.AttemptID, err)
-	}
-	db, err := store.Open(filepath.Join(root, "workspace.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := db.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	if err := db.Update(f.ctx, func(tx domain.Transaction) error {
-		_, err := tx.SaveOperation(domain.WorkspaceOperation{
-			ID: "pending-write", ProjectID: identity.ProjectID, ChannelID: identity.ChannelID, TaskID: task.ID, TaskRevision: task.Revision,
-			AssignmentID: identity.AssignmentID, AttemptID: identity.AttemptID, TurnID: identity.TurnID, MemberID: member.ID, ResourceKey: grant.ResourceKey,
-			IdempotencyKey: "pending-write", Path: "note.txt", Kind: "create", AfterHash: key("notes").PayloadSHA256, AfterSize: 5,
-			Outcome: domain.OperationPending, CreatedAt: time.Now().UTC(),
-		})
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	finish <- mcpEvidenceReceipt(domain.RunSucceeded, domain.ModelResponse, 110)
-	run := waitProviderRun(t, f, member.ID, domain.RunUnknown)
-	if run.Receipt == nil || run.Receipt.State != domain.RunSucceeded {
-		t.Fatalf("unknown turn receipt = %+v, want successful provider receipt", run.Receipt)
-	}
-	assertProviderObservation(t, mcpEvidenceStatus(t, handler), domain.ConnectivityAvailable, false, false, false, false)
 }
 
 func mcpEvidenceTestProvider(t *testing.T) (*statusTestProvider, <-chan struct{}, chan<- domain.ExecutionReceipt) {

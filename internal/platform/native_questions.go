@@ -132,7 +132,7 @@ func (q *nativeQuestion) current(r domain.Reader) (access, error) {
 	if err := checkRunAuthorization(r, q.job); err != nil {
 		return a, err
 	}
-	return memberAccess(r, executionIdentity(t, q.job.wakeup), domain.ToolProposeTaskDecision, true)
+	return memberAccess(r, executionIdentity(t, q.job.wakeup), domain.ToolProposeTaskDecision)
 }
 
 func (q *nativeQuestion) wait(events <-chan domain.Event, ready chan<- struct{}) {

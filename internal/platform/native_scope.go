@@ -111,7 +111,7 @@ func nativeExecutionRoots(r domain.Reader, project domain.Project, worktree *dom
 	if err != nil {
 		return nil, err
 	}
-	root := domain.NativeExecutionRoot{GrantID: source.ID, ResourceKey: source.ResourceKey, Path: directory.LocalPath, Writable: true}
+	root := domain.NativeExecutionRoot{ProjectID: source.ID, ResourceKey: source.ResourceKey, Path: directory.LocalPath, Writable: true}
 	scope := domain.NativeExecutionScope{NodeID: project.NodeID}
 	if worktree != nil {
 		path, key, _, err := workspacefs.ResolveRoot(worktree.Path)

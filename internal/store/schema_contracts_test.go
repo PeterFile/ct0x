@@ -315,16 +315,21 @@ func TestDDLContractGroupBAndGroupDWorkReturn(t *testing.T) {
 	}
 }
 
-func TestDDLContractMultiDirGrantsAndDecisionsCheck(t *testing.T) {
+func TestDDLContractRetiredTablesAndDecisions(t *testing.T) {
 	t.Parallel()
-	st := seedContractFixture(t, filepath.Join(t.TempDir(), "ddl_grants_dec.db"))
+	st := seedContractFixture(t, filepath.Join(t.TempDir(), "ddl_decisions.db"))
 	defer st.Close()
 	ctx := context.Background()
 	stamp := nowUTC()
 
 	var removed int
-	if err := st.writeDB.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('workspace_grants','task_delegation_directory_reads','artifacts','artifact_versions','artifact_read_grants','submission_artifacts')`).Scan(&removed); err != nil || removed != 0 {
-		t.Fatalf("仍有旧成果表 %d %v", removed, err)
+	if err := st.writeDB.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN (
+		'workspace_grants','task_delegation_directory_reads','workspace_operations','workspace_operation_effects',
+		'artifacts','artifact_versions','artifact_read_grants','submission_artifacts')`).Scan(&removed); err != nil || removed != 0 {
+		t.Fatalf("仍有已停用的授权、文件操作或成果表 %d %v", removed, err)
+	}
+	if err := st.writeDB.QueryRowContext(ctx, `SELECT count(*) FROM sequence_high_water WHERE name='workspace_operations'`).Scan(&removed); err != nil || removed != 0 {
+		t.Fatalf("仍有已停用的文件操作序列 %d %v", removed, err)
 	}
 	// Decisions status/answer consistency CHECK.
 	if _, err := st.writeDB.ExecContext(ctx,

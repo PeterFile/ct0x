@@ -415,28 +415,6 @@ func (s *Service) fenceUnallocatedWorktreeVolume(ctx context.Context, id domain.
 	return record, nil
 }
 
-func (s *Service) observeVolumeOperation(ctx context.Context, turn domain.Turn, record domain.WorktreeVolumeRecord, op domain.WorkspaceOperation, confirmed bool) (observation, error) {
-	var out observation
-	if op.ResourceKey != record.ResourceKey || op.MemberID != turn.MemberID {
-		return out, domain.PreconditionFailed
-	}
-	path, _, identity, err := workspacefs.ResolveRoot(record.ReviewRoot)
-	if err != nil || path != record.ReviewRoot {
-		return out, errors.Join(workspacefs.ErrWorktreeVolumeChanged, err)
-	}
-	root, err := workspacefs.Open(path, identity)
-	if err != nil {
-		return out, err
-	}
-	defer root.Close()
-	opts := workspacefs.FileMutationObserveOptions{
-		QuarantineRoot:       filepath.Join(filepath.Dir(filepath.Dir(record.ReviewRoot)), ".aw-delete-quarantine"),
-		AllowRemountedVolume: true,
-		ReadOnlyMount:        true,
-	}
-	return observeWorkspaceOperationWithOptions(ctx, root, op, s.blobs.MaxBytes(), confirmed, opts)
-}
-
 func (s *Service) sealVolumeWorktree(ctx context.Context, attemptID domain.ID, record domain.WorktreeVolumeRecord, recovery bool) (domain.WorktreeVolumeRecord, workspacefs.WorktreeVolumeSnapshot, error) {
 	var empty workspacefs.WorktreeVolumeSnapshot
 	if record.Generation == "" || record.VolumeUUID == "" || record.RootIdentity == "" {

@@ -234,7 +234,6 @@ type Reader interface {
 	Claims(ID) ([]ResourceClaim, error)
 	TurnExecutionRoots(ID) ([]TurnExecutionRoot, error)
 	AllClaimedExecutionRoots() ([]TurnExecutionRoot, error)
-	Operations(ID) ([]WorkspaceOperation, error)
 	ChannelTodos(Scope, PageQuery) (Page[ChannelTodo], error)
 	ChannelTodo(Scope, ID) (ChannelTodo, error)
 	Tasks(Scope, PageQuery) (Page[Task], error)
@@ -330,7 +329,6 @@ type Transaction interface {
 	InsertTurnExecutionRoot(TurnExecutionRoot) error
 	MoveStartingClaim(ResourceClaim, string) error
 	ReleaseClaims(ID) error
-	SaveOperation(WorkspaceOperation) (WorkspaceOperation, error)
 	SaveChannelTodo(Scope, ChannelTodo) error
 	SaveTask(Task) error
 	ReopenTask(Task, Attempt, ID) error

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"math/rand/v2"
-
 	"os"
 	"path/filepath"
 	"strings"
@@ -1146,9 +1145,10 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			slog.Error("非工作树固定代码快照保存失败", "attempt_id", job.attempt.ID, "error", err)
 		}
 	}
-	var nativeSources []domain.ID
+	var observedScope *domain.NativeExecutionScope
 	if job.nativeBefore != nil && workerDrained && receipt.NativeWorker != nil && receipt.State != domain.RunNotStarted && scheduler.ProvenTerminal(receipt.State) {
-		changes, nativeSources = s.captureNativeChanges(ctx, job, receipt, plan)
+		observedScope = plan.request.NativeScope
+		changes = s.captureNativeChanges(ctx, job, receipt, plan)
 	}
 	if job.projectBefore != nil && receipt.State != domain.RunNotStarted && scheduler.ProvenTerminal(receipt.State) {
 		files, partial, err := job.projectBefore.Changes(ctx, job.preexisting)
@@ -1192,10 +1192,6 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			}
 		}
 		t.UpdatedAt, t.Reason = now(), receipt.Reason
-		ops, err := tx.Operations(t.ID)
-		if err != nil {
-			return err
-		}
 		if receipt.Provider != nil && receipt.Provider.Trust == domain.OSKernelSandbox {
 			evidence := *receipt.Provider
 			evidence.Trust = domain.TrustedLocal
@@ -1223,19 +1219,13 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		}
 		t.Reason = receipt.Reason
 		terminal := workerTerminal && scheduler.ProvenTerminal(receipt.State)
-		for _, op := range ops {
-			if scheduler.PendingWrite(op.Outcome) {
-				terminal = false
-				break
-			}
-		}
 		if !terminal {
 			t.State = domain.RunUnknown
 			if scheduler.ProvenTerminal(receipt.State) || receipt.AcceptedAt != nil || receipt.Usage != nil || receipt.FirstCallUsage != nil || len(receipt.Tools) > 0 || len(receipt.Phases) > 0 {
 				t.Receipt = &receipt
 			}
 			if t.Reason == "" {
-				t.Reason = "执行或文件写入终态未确认，等待对账"
+				t.Reason = "执行终态未确认，等待对账"
 			}
 		} else {
 			t.State, t.Receipt = receipt.State, &receipt
@@ -1301,7 +1291,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			return err
 		}
 		retry := terminal && receipt.State == domain.RunNotStarted && t.AcceptedAt == nil && t.CancelRequestedAt == nil &&
-			len(ops) == 0 && job.attempt.Worktree == nil && plan.request.NativeScope == nil && job.wakeup.RetryCount < 3 &&
+			!changes.Partial && len(changes.Files) == 0 && job.attempt.Worktree == nil && plan.request.NativeScope == nil && job.wakeup.RetryCount < 3 &&
 			receipt.Provider != nil && (receipt.Provider.Outcome == domain.ModelNetworkFailure || receipt.Provider.Outcome == domain.ModelRateLimited)
 		if retry {
 			delay := time.Second * (1 << job.wakeup.RetryCount)
@@ -1314,7 +1304,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			return err
 		}
 		if terminal {
-			if len(changes.Files) > 0 && (len(nativeSources) == 0 || nativeChangesAuthorized(tx, job, *plan.request.NativeScope)) {
+			if len(changes.Files) > 0 && (observedScope == nil || nativeChangesAuthorized(tx, job, *observedScope)) {
 				changes.ReplyMessageID, changes.CreatedAt = t.ReplyMessageID, t.UpdatedAt
 				if err := tx.InsertRunChanges(changes); err != nil {
 					return err

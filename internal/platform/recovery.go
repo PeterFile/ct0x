@@ -1,30 +1,15 @@
 package platform
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/scheduler"
-	"agentworkspace/internal/workspacefs"
 )
-
-const workspaceExchangePending = "exchange_pending"
-const workspaceExchangedWrongPreimage = "exchange_displaced_preimage"
-const workspaceMoveDisplaced = "file_move_displaced"
-
-func exchangePreimageUnverified(code string) bool {
-	return code == workspaceExchangePending || code == workspaceExchangedWrongPreimage
-}
-
-func (s *Service) deleteQuarantineDir() string {
-	return filepath.Join(s.cfg.DataDir, "file-delete-quarantine")
-}
 
 const gatedLaunchBootPrefix = "launch-gated:"
 
@@ -267,21 +252,11 @@ func (s *Service) signalCancellation(ctx context.Context, turns []domain.Turn) {
 	}
 }
 
-type observation struct {
-	detail     domain.ReconcileDetail
-	size       int64
-	effects    []domain.WorkspaceOperationEffect
-	sameBefore bool
-	sameAfter  bool
-}
-
 type reconciliation struct {
-	turn       domain.Turn
-	node       *executionNode
-	operations []domain.WorkspaceOperation
-	sources    []domain.ProjectRoot
-	native     *domain.NativeWorkerRecord
-	volume     *domain.WorktreeVolumeRecord
+	turn   domain.Turn
+	node   *executionNode
+	native *domain.NativeWorkerRecord
+	volume *domain.WorktreeVolumeRecord
 }
 
 func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, in domain.ReconcileInput, m domain.Mutation) (domain.ReconcileResult, error) {
@@ -325,53 +300,11 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 		if snapshot.native != nil && snapshot.volume != nil {
 			return snapshot, domain.PreconditionFailed
 		}
-		ops, err := r.Operations(t.ID)
-		if err != nil {
-			return snapshot, err
-		}
-		keys := make(map[string]domain.ID)
-		for _, op := range ops {
-			if scheduler.PendingWrite(op.Outcome) {
-				snapshot.operations = append(snapshot.operations, op)
-				keys[op.ResourceKey] = op.MemberID
-			}
-		}
-		if len(keys) > 0 {
-			roots, err := r.TurnExecutionRoots(t.ID)
-			if err != nil {
-				return snapshot, err
-			}
-			for _, er := range roots {
-				if er.NodeID != snapshot.node.ID || keys[er.ResourceKey] != er.MemberID {
-					continue
-				}
-				delete(keys, er.ResourceKey)
-				snapshot.sources = append(snapshot.sources, domain.ProjectRoot{MemberID: er.MemberID, ResourceKey: er.ResourceKey, ResolvedRoot: er.ResolvedRoot, NodeID: er.NodeID})
-			}
-		}
-		if a.Worktree != nil && len(keys) > 0 {
-			claims, err := r.Claims(t.ID)
-			if err != nil {
-				return snapshot, err
-			}
-			for _, claim := range claims {
-				if claim.NodeID != snapshot.node.ID || keys[claim.Key] != claim.MemberID || claim.AttemptID != a.ID {
-					continue
-				}
-				delete(keys, claim.Key)
-				snapshot.sources = append(snapshot.sources, domain.ProjectRoot{MemberID: claim.MemberID, ResourceKey: claim.Key, ResolvedRoot: a.Worktree.Path, NodeID: claim.NodeID})
-			}
-		}
-		if len(keys) > 0 {
-			return snapshot, domain.PreconditionFailed
-		}
 		return snapshot, nil
 	})
 	if err != nil {
 		return out, err
 	}
-	var observed []observation
-	var details []domain.ReconcileDetail
 	var probeErr error
 	var nativeReview *domain.NativeReconcileReview
 	var fencedVolume domain.WorktreeVolumeRecord
@@ -388,25 +321,8 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 				probeErr = domain.PreconditionFailed
 			}
 		}
-		if probeErr == nil {
-			for _, op := range snapshot.operations {
-				var o observation
-				var err error
-				confirmed := in.Mode == domain.ReconcileConfirmedWrite
-				if snapshot.volume != nil {
-					o, err = s.observeVolumeOperation(ctx, snapshot.turn, fencedVolume, op, confirmed)
-				} else {
-					o, err = s.observeOperation(ctx, snapshot.sources, op, confirmed)
-				}
-				if err != nil {
-					probeErr = err
-					break
-				}
-				observed, details = append(observed, o), append(details, o.detail)
-			}
-		}
 	}
-	const reason = "已核对进程与文件证据"
+	const reason = "已核对执行记录"
 	result, err := mutate(ctx, s, "reconcile_attempt:"+string(id), domain.LocalUser, project, m, func(tx domain.Transaction, events *[]domain.Event) (domain.ReconcileResult, error) {
 		a, t, err := execution(tx, project, id)
 		if err != nil {
@@ -438,92 +354,19 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 				return out, err
 			}
 		}
-		ops, err := tx.Operations(t.ID)
-		if err != nil {
-			return out, err
-		}
-		pending := make([]domain.WorkspaceOperation, 0, len(snapshot.operations))
-		for _, op := range ops {
-			if scheduler.PendingWrite(op.Outcome) {
-				pending = append(pending, op)
+		if nativeReview != nil {
+			if in.Mode != domain.ReconcileConfirmedWrite || in.NativeRevision != nativeReview.Revision {
+				return out, domain.Problem{Code: domain.PreconditionRequired, NativeReview: nativeReview, Message: "请核对原生执行期间的目录变更并再次确认"}
 			}
-		}
-		if len(pending) != len(snapshot.operations) {
-			return out, domain.PreconditionFailed
-		}
-		for i, op := range pending {
-			if string(auditPayload(op)) != string(auditPayload(snapshot.operations[i])) ||
-				!bytes.Equal(op.FileMovePlan, snapshot.operations[i].FileMovePlan) {
-				return out, domain.PreconditionFailed
-			}
-		}
-
-		if len(pending) > 0 || nativeReview != nil {
-			confirm := make(map[domain.ID]domain.ReconcileHash, len(in.Confirmations))
-			for _, c := range in.Confirmations {
-				confirm[c.OperationID] = c
-			}
-			valid := in.Mode == domain.ReconcileConfirmedWrite && len(confirm) == len(pending) && len(confirm) == len(in.Confirmations)
-			for _, d := range details {
-				e, ok := confirm[d.OperationID]
-				if !ok || d.EffectsIncomplete || e.PreimageHash != d.PreimageHash || e.PreimageExists != d.PreimageExists ||
-					e.ObservedHash != d.ObservedHash || e.ObservedExists != d.ObservedExists ||
-					e.EffectsRevision != d.EffectsRevision {
-					valid = false
-				}
-			}
-			if nativeReview == nil {
-				valid = valid && in.NativeRevision == ""
-			} else {
-				valid = valid && in.NativeRevision == nativeReview.Revision
-			}
-			if !valid {
-				problem := domain.Problem{Code: domain.PreconditionRequired, Writes: details, NativeReview: nativeReview}
-				if nativeReview != nil {
-					problem.Message = "请核对原生执行造成的目录变更并再次确认"
-				}
-				for _, detail := range details {
-					if detail.EffectsIncomplete {
-						problem.Message = "路径操作的预像或目标未得到完整核验，执行锁仍保留"
-						break
-					}
-					if detail.PreimageUnverified {
-						problem.Message = "换出的文件预像尚未核实，请核对磁盘和暂存证据后再次确认"
-						break
-					}
-				}
-				return out, problem
-			}
-		} else if in.Mode != domain.ReconcileNoWriteOps || len(in.Confirmations) != 0 || in.NativeRevision != "" {
+		} else if in.Mode != domain.ReconcileNoWriteOps || in.NativeRevision != "" {
 			return out, domain.Invalid
 		}
 		at := now()
-		for i, op := range pending {
-			o := observed[i]
-			op.ObservedHash, op.ObservedSize, op.FinishedAt = o.detail.ObservedHash, o.size, &at
-			op.Effects = o.effects
-			switch {
-			case op.ErrorCode == workspaceExchangedWrongPreimage:
-				op.Outcome = domain.OperationUnknown
-			case o.sameAfter && !exchangePreimageUnverified(op.ErrorCode):
-				op.Outcome = domain.OperationDone
-			case o.sameBefore:
-				op.Outcome = domain.OperationUnchanged
-			default:
-				op.Outcome = domain.OperationUnknown
-				op.ErrorCode = "changed_confirmed"
-			}
-			if _, err := tx.SaveOperation(op); err != nil {
-				return out, err
-			}
-			emit(events, domain.EventOperation, t.Scope, op.ID)
-		}
 		payload, err := json.Marshal(struct {
 			Process domain.ProcessIdentity        `json:"process"`
 			Mode    domain.ReconcileMode          `json:"mode"`
-			Writes  []domain.ReconcileDetail      `json:"writes"`
 			Native  *domain.NativeReconcileReview `json:"native_review,omitempty"`
-		}{in.Process, in.Mode, details, nativeReview})
+		}{in.Process, in.Mode, nativeReview})
 		if err != nil {
 			return out, err
 		}
@@ -563,37 +406,8 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 	})
 	if err == nil {
 		s.events.FinishLiveActivity(first.ID, result.Attempt.State, reason)
-		if snapshot.volume == nil {
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			s.cleanupReconciledDeletes(cleanup, snapshot.sources, snapshot.operations)
-			cancel()
-		}
 	}
 	return result, err
-}
-
-func (s *Service) cleanupReconciledDeletes(ctx context.Context, sources []domain.ProjectRoot, ops []domain.WorkspaceOperation) {
-	quarantine := s.deleteQuarantineDir()
-	for _, op := range ops {
-		if op.Kind != "delete" || len(op.FileMovePlan) == 0 {
-			continue
-		}
-		var plan workspacefs.FileMutationPlan
-		if json.Unmarshal(op.FileMovePlan, &plan) != nil {
-			continue
-		}
-		for _, sourceRoot := range sources {
-			if sourceRoot.ResourceKey != op.ResourceKey || sourceRoot.MemberID != op.MemberID {
-				continue
-			}
-			root, err := s.openExecutionRoot(sourceRoot)
-			if err == nil {
-				_ = root.CleanupMutationStage(ctx, plan, quarantine)
-				_ = root.Close()
-			}
-			break
-		}
-	}
 }
 
 func reconcilable(t domain.Turn, process domain.ProcessIdentity) bool {
@@ -616,32 +430,4 @@ func requireRecoverableExecution(r domain.Reader, scope domain.Scope, id domain.
 
 func reconcilableAttempt(t domain.Turn, process domain.ProcessIdentity, volume *domain.WorktreeVolumeRecord) bool {
 	return reconcilable(t, process) || volume != nil && t.Process == process && unlaunchedVolumeAttempt(t, *volume)
-}
-
-func (s *Service) observeOperation(ctx context.Context, sources []domain.ProjectRoot, op domain.WorkspaceOperation, confirmed bool) (observation, error) {
-	out := observation{detail: domain.ReconcileDetail{OperationID: op.ID, Path: op.Path, PreimageHash: op.PreimageHash, PreimageExists: op.PreimageExists, PreimageUnverified: exchangePreimageUnverified(op.ErrorCode)}}
-	for _, sourceRoot := range sources {
-		if sourceRoot.ResourceKey != op.ResourceKey || sourceRoot.MemberID != op.MemberID {
-			continue
-		}
-		root, err := s.openExecutionRoot(sourceRoot)
-		if err != nil {
-			return out, err
-		}
-		defer root.Close()
-		return observeWorkspaceOperationWithOptions(ctx, root, op, s.blobs.MaxBytes(), confirmed, workspacefs.FileMutationObserveOptions{QuarantineRoot: s.deleteQuarantineDir()})
-	}
-	return out, domain.PreconditionFailed
-}
-
-func (s *Service) openExecutionRoot(g domain.ProjectRoot) (*workspacefs.Root, error) {
-	node, err := s.executionNode(g.NodeID)
-	if err != nil {
-		return nil, err
-	}
-	directory, err := node.ResolveRoot(g.ResolvedRoot)
-	if err != nil || directory.ResourceKey != g.ResourceKey || directory.Path != g.ResolvedRoot {
-		return nil, domain.PreconditionFailed
-	}
-	return workspacefs.Open(directory.LocalPath, directory.Identity)
 }

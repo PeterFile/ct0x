@@ -193,7 +193,6 @@ func TestExecutionNodesIsolateClaimsAndReconcileOnOwningTransport(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	beforeHash, afterHash, otherHash := key(before).PayloadSHA256, key(after).PayloadSHA256, key(other).PayloadSHA256
 	startedA := make(chan domain.ExecutionIdentity, 2)
 	startedB := make(chan domain.ExecutionIdentity, 1)
 	providerA.run = func(ctx context.Context, request domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
@@ -203,17 +202,6 @@ func TestExecutionNodesIsolateClaimsAndReconcileOnOwningTransport(t *testing.T) 
 		}
 		if id.ProjectID == a.scope.ProjectID {
 			if err := os.WriteFile(filepath.Join(rootA, "note.txt"), []byte(after), 0600); err != nil {
-				return domain.ExecutionReceipt{}, err
-			}
-			operation := domain.WorkspaceOperation{ID: "node-a-pending-write", ProjectID: id.ProjectID, ChannelID: id.ChannelID,
-				TaskID: id.TaskID, TaskRevision: 1, AssignmentID: id.AssignmentID, AttemptID: id.AttemptID, TurnID: id.TurnID,
-				MemberID: id.MemberID, ResourceKey: nodeBehaviorResourceKey, IdempotencyKey: "node-a-write", Path: "note.txt",
-				Kind: "replace", ExpectedHash: beforeHash, AfterHash: afterHash, AfterSize: int64(len(after)), PreimageExists: true,
-				PreimageHash: beforeHash, PreimageSize: int64(len(before)), Outcome: domain.OperationPending, CreatedAt: time.Now().UTC()}
-			if err := db.Update(ctx, func(tx domain.Transaction) error {
-				_, err := tx.SaveOperation(operation)
-				return err
-			}); err != nil {
 				return domain.ExecutionReceipt{}, err
 			}
 		}
@@ -267,23 +255,13 @@ func TestExecutionNodesIsolateClaimsAndReconcileOnOwningTransport(t *testing.T) 
 	assertNodeBehaviorClaim(t, b, idB, nodeB)
 
 	providerA.inspect.Store(domain.ProcessAbsent)
-	_, err = s.ReconcileAttempt(ctx, idA.ProjectID, idA.AttemptID, in, key("node-a-needs-write-confirmation"))
-	var problem domain.Problem
-	if !errors.As(err, &problem) || problem.Code != domain.PreconditionRequired || len(problem.Writes) != 1 ||
-		problem.Writes[0].PreimageHash != beforeHash || problem.Writes[0].ObservedHash != afterHash {
-		t.Fatalf("node A reconciliation did not require its own file evidence: %+v, %v", problem, err)
+	if data, err := os.ReadFile(filepath.Join(rootA, "note.txt")); err != nil || string(data) != after {
+		t.Fatal("未保留节点甲的原生编辑")
 	}
-	in.Mode = domain.ReconcileConfirmedWrite
-	in.Confirmations = []domain.ReconcileHash{{OperationID: problem.Writes[0].OperationID,
-		PreimageHash: beforeHash, PreimageExists: true, ObservedHash: otherHash, ObservedExists: true}}
-	if _, err := s.ReconcileAttempt(ctx, idA.ProjectID, idA.AttemptID, in, key("node-b-file-is-not-confirmation")); !errors.Is(err, domain.PreconditionRequired) {
-		t.Fatalf("reconciliation accepted the hash from node B: %v", err)
+	if data, err := os.ReadFile(filepath.Join(rootB, "note.txt")); err != nil || string(data) != other {
+		t.Fatal("其他执行节点受到影响")
 	}
-	assertNodeBehaviorClaim(t, a, idA, nodeA)
-	assertNodeBehaviorClaim(t, b, idB, nodeB)
-
-	in.Confirmations[0].ObservedHash = afterHash
-	reconciled, err := s.ReconcileAttempt(ctx, idA.ProjectID, idA.AttemptID, in, key("node-a-file-confirmed"))
+	reconciled, err := s.ReconcileAttempt(ctx, idA.ProjectID, idA.AttemptID, in, key("node-a-exit-confirmed"))
 	if err != nil || reconciled.AuditID == "" || reconciled.Attempt.State != domain.RunFailedReconciled {
 		t.Fatalf("node A confirmation: %+v, %v", reconciled, err)
 	}

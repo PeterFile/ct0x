@@ -51,16 +51,6 @@ func checkWorktreeIdle(r domain.Reader, state worktreeReviewState) error {
 	if len(claims) != 0 {
 		return domain.Problem{Code: domain.PreconditionRequired, Message: "工作树仍有执行资源锁，已保留"}
 	}
-	operations, err := r.Operations(turn.ID)
-	if err != nil {
-		return err
-	}
-	for _, op := range operations {
-		confirmed := reconciled && op.Outcome == domain.OperationUnknown && op.ErrorCode == "changed_confirmed" && op.FinishedAt != nil
-		if scheduler.PendingWrite(op.Outcome) && !confirmed {
-			return domain.Problem{Code: domain.PreconditionRequired, Message: "工作树仍有未对账写入，已保留"}
-		}
-	}
 	return nil
 }
 

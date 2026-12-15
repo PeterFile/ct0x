@@ -19,12 +19,3 @@ func ProvenTerminal(state domain.RunState) bool {
 		return false
 	}
 }
-
-func PendingWrite(outcome domain.OperationOutcome) bool {
-	switch outcome {
-	case domain.OperationPending, domain.OperationUnknown, domain.OperationSyncError:
-		return true
-	default:
-		return false
-	}
-}

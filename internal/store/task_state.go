@@ -24,9 +24,7 @@ const taskPhase = `CASE
 	WHEN EXISTS (SELECT 1 FROM turns x WHERE x.project_id=t.project_id AND x.channel_id=t.channel_id
 		AND x.task_id=t.id AND x.state='unknown')
 		OR (t.active_attempt_id IS NOT NULL AND EXISTS (SELECT 1 ` + taskDiscussionScope + `
-			AND w.state='claimed' AND EXISTS (SELECT 1 FROM turns y WHERE y.wakeup_id=w.id AND y.state='unknown')))
-		OR EXISTS (SELECT 1 FROM workspace_operations w WHERE w.project_id=t.project_id
-			AND w.channel_id=t.channel_id AND w.task_id=t.id AND ` + writeNeedsReconciliation + `) THEN 'blocked'
+			AND w.state='claimed' AND EXISTS (SELECT 1 FROM turns y WHERE y.wakeup_id=w.id AND y.state='unknown'))) THEN 'blocked'
 	WHEN EXISTS (SELECT 1` + decisionFrom + ` WHERE d.project_id=t.project_id AND d.channel_id=t.channel_id
 		AND d.task_id=t.id AND d.task_revision=t.revision AND ` + pendingDecisionFilter + `) THEN 'waiting_answer'
 	WHEN t.status='handover_pending' THEN 'blocked'
@@ -39,8 +37,6 @@ const taskPhase = `CASE
 	WHEN EXISTS (SELECT 1 FROM turns x WHERE x.project_id=t.project_id AND x.channel_id=t.channel_id
 		AND x.task_id=t.id AND x.state IN ('starting','running','cancel_requested'))
 		OR (t.active_attempt_id IS NOT NULL AND EXISTS (SELECT 1 ` + taskDiscussionScope + ` AND w.state='claimed')) THEN 'running'
-	WHEN EXISTS (SELECT 1 FROM workspace_operations op WHERE op.project_id=t.project_id
-		AND op.channel_id=t.channel_id AND op.task_id=t.id AND op.outcome='pending') THEN 'blocked'
 	WHEN EXISTS (SELECT 1 FROM assignments a JOIN mandates m ON m.id=a.mandate_id
 		WHERE a.task_id=t.id AND a.status='active' AND (m.status<>'active' OR
 			m.task_revision_at_admission<>t.revision OR m.assignee_member_id IS NOT a.worker_member_id)) THEN 'blocked'

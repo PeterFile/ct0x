@@ -281,10 +281,6 @@ func (r repository) runDetails(t domain.Turn) (domain.AgentRun, error) {
 		return run, dbError(err)
 	}
 	run.Skills, err = r.TurnSkills(t.ID)
-	if err != nil {
-		return run, err
-	}
-	run.Operations, err = r.Operations(t.ID)
 	return run, err
 }
 

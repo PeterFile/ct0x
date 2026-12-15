@@ -636,49 +636,6 @@ CREATE TABLE resource_claims (
     FOREIGN KEY(project_id, node_id) REFERENCES projects(id, node_id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
 
-CREATE TABLE workspace_operations (
-    sequence INTEGER NOT NULL UNIQUE CHECK(sequence > 0),
-    id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
-    project_id TEXT NOT NULL,
-    channel_id TEXT NOT NULL,
-    task_id TEXT NOT NULL,
-    task_revision INTEGER NOT NULL CHECK(task_revision > 0),
-    assignment_id TEXT NOT NULL,
-    attempt_id TEXT NOT NULL,
-    turn_id TEXT NOT NULL,
-    member_id TEXT NOT NULL,
-    resource_key TEXT NOT NULL CHECK(resource_key LIKE 'workspace:%'),
-    idempotency_key TEXT NOT NULL CHECK(idempotency_key <> ''),
-    relative_path TEXT NOT NULL CHECK(relative_path <> ''),
-    kind TEXT NOT NULL CHECK(kind IN ('create', 'replace', 'delete', 'rename')),
-    expected_hash TEXT NOT NULL DEFAULT '',
-    after_hash TEXT NOT NULL CHECK((kind = 'delete' AND after_hash = '' AND after_size = 0)
-        OR (kind <> 'delete' AND length(after_hash) = 64 AND after_hash NOT GLOB '*[^0-9a-f]*')),
-    after_size INTEGER NOT NULL CHECK(after_size >= 0),
-    preimage_exists INTEGER NOT NULL CHECK(preimage_exists IN (0, 1)),
-    preimage_hash TEXT NOT NULL DEFAULT '',
-    preimage_size INTEGER NOT NULL CHECK(preimage_size >= 0),
-    outcome TEXT NOT NULL DEFAULT 'pending' CHECK(outcome IN ('pending', 'unchanged', 'done', 'unknown', 'applied_sync_error')),
-    observed_hash TEXT NOT NULL DEFAULT '',
-    observed_size INTEGER NOT NULL DEFAULT 0 CHECK(observed_size >= 0),
-    error_code TEXT NOT NULL DEFAULT '',
-    file_move_plan TEXT CHECK(CASE WHEN kind IN ('delete','rename') THEN file_move_plan IS NOT NULL
-        AND json_valid(file_move_plan) AND json_extract(file_move_plan,'$.Kind') IS kind
-        AND json_extract(file_move_plan,'$.SourceBefore.Path') IS relative_path
-        AND (kind <> 'rename' OR (json_type(file_move_plan,'$.Destination') IS 'text' AND length(json_extract(file_move_plan,'$.Destination'))>0))
-        AND (kind <> 'delete' OR json_type(file_move_plan,'$.Stage') IS 'object')
-        ELSE file_move_plan IS NULL END),
-    created_at TEXT NOT NULL CHECK(created_at <> ''),
-    finished_at TEXT,
-    UNIQUE(id, project_id, channel_id),
-    UNIQUE(project_id, channel_id, member_id, idempotency_key),
-    FOREIGN KEY(task_id, project_id, channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(assignment_id, project_id, channel_id) REFERENCES assignments(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(attempt_id, project_id, channel_id) REFERENCES attempts(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(turn_id, project_id, channel_id) REFERENCES turns(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(member_id, project_id, channel_id) REFERENCES channel_members(id, project_id, channel_id) ON DELETE RESTRICT
-) STRICT;
-
 CREATE TABLE project_experiences (
     id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
     workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE RESTRICT,
@@ -808,10 +765,6 @@ CREATE INDEX idx_resource_claims_turn         ON resource_claims(turn_id);
 CREATE INDEX idx_resource_claims_attempt      ON resource_claims(attempt_id) WHERE attempt_id IS NOT NULL;
 
 CREATE INDEX idx_decisions_scope_status       ON decisions(project_id, channel_id, status, created_at);
-
-CREATE INDEX idx_workspace_ops_scope          ON workspace_operations(project_id, channel_id, task_id, sequence);
-
-CREATE INDEX idx_workspace_ops_turn_outcome   ON workspace_operations(turn_id, outcome);
 
 CREATE INDEX idx_project_experiences_scope    ON project_experiences(project_id, channel_id, component, confirmed_at);
 
@@ -1141,20 +1094,6 @@ WHEN NOT EXISTS(
 CREATE TRIGGER keep_messages_sequence AFTER INSERT ON messages
 			BEGIN UPDATE sequence_high_water SET value=max(value,NEW.sequence) WHERE name='messages'; END;
 
-CREATE TRIGGER keep_workspace_operations_sequence AFTER INSERT ON workspace_operations
-			BEGIN UPDATE sequence_high_water SET value=max(value,NEW.sequence) WHERE name='workspace_operations'; END;
-
-CREATE TABLE workspace_operation_effects (
-	operation_id TEXT NOT NULL REFERENCES workspace_operations(id) ON DELETE RESTRICT,
-	ordinal INTEGER NOT NULL CHECK(ordinal >= 0),
-	relative_path TEXT NOT NULL CHECK(relative_path <> ''),
-	before_state TEXT NOT NULL CHECK(json_valid(before_state) AND coalesce(json_extract(before_state, '$.kind'),'') IN ('absent','file','directory')),
-	after_state TEXT NOT NULL CHECK(json_valid(after_state) AND coalesce(json_extract(after_state, '$.kind'),'') IN ('absent','file','directory')),
-	observed_state TEXT CHECK(observed_state IS NULL OR (json_valid(observed_state) AND coalesce(json_extract(observed_state, '$.kind'),'') IN ('absent','file','directory'))),
-	PRIMARY KEY(operation_id, ordinal),
-	UNIQUE(operation_id, relative_path)
-) STRICT, WITHOUT ROWID;
-
 CREATE TABLE terminal_runs (
 	id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
 	project_id TEXT NOT NULL,
@@ -1178,7 +1117,7 @@ CREATE UNIQUE INDEX terminal_active_provider
 CREATE INDEX terminal_channel_history
 	ON terminal_runs(project_id, channel_id, created_at DESC, id DESC);
 
-INSERT INTO sequence_high_water(name,value) VALUES('messages',0),('workspace_operations',0);
+INSERT INTO sequence_high_water(name,value) VALUES('messages',0);
 
 CREATE UNIQUE INDEX idx_turns_active_chat ON turns(project_id,channel_id,member_id)
     WHERE task_id IS NULL AND state IN ('starting','running','cancel_requested','unknown');

@@ -4,11 +4,9 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"slices"
 	"time"
 
 	"agentworkspace/internal/domain"
-	"agentworkspace/internal/scheduler"
 )
 
 func (s *Service) reconcileInterruptedChats(ctx context.Context) {
@@ -78,13 +76,7 @@ func (s *Service) reconcileInterruptedChat(ctx context.Context, expected domain.
 		if err != nil {
 			return err
 		}
-		ops, err := tx.Operations(turn.ID)
-		if err != nil {
-			return err
-		}
-		if len(claims) != 0 || slices.ContainsFunc(ops, func(op domain.WorkspaceOperation) bool {
-			return scheduler.PendingWrite(op.Outcome)
-		}) {
+		if len(claims) != 0 {
 			return domain.PreconditionFailed
 		}
 		batch, err := tx.TurnWakeups(turn.ID)
