@@ -3,6 +3,7 @@ package platform_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -33,6 +34,7 @@ func TestQuestionCardsBrowser(t *testing.T) {
 			resumed = f.next(t)
 		} else {
 			close(resumed.release)
+			f.waitForSettled(t, resumed.identity.TurnID)
 		}
 	})
 	var packet struct{ Pending []domain.Message }
@@ -40,7 +42,7 @@ func TestQuestionCardsBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	if resumed.identity.TaskID != f.task.ID || resumed.identity.MemberID != owner.identity.MemberID || len(packet.Pending) != 1 ||
-		packet.Pending[0].ID != receipt.AnswerMessageID || packet.Pending[0].ReplyToMessageID != d.SourceMessageID {
+		packet.Pending[0].SubareaID != f.task.ID || packet.Pending[0].ID != receipt.AnswerMessageID || packet.Pending[0].ReplyToMessageID != d.SourceMessageID {
 		t.Fatal("续办轮次没有收到原任务与唯一答复")
 	}
 }
@@ -81,6 +83,15 @@ func TestNativeQuestionCardsBrowser(t *testing.T) {
 	if answer.Text != receipt.AnswerText || !reflect.DeepEqual(answer.Answers, receipt.Answers) {
 		t.Fatal("原轮领取的答复与回执不符")
 	}
+	if _, err := prompt.Claim(f.ctx); !errors.Is(err, domain.Conflict) {
+		t.Fatalf("同一原轮重复领取答复 %v", err)
+	}
+	if err := prompt.Record(f.ctx, domain.NativeReceived); !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("迟到的接收回执没有被拒绝 %v", err)
+	}
+	if answerFor(t, f.server, f.scope, d.ID).AnswerProgress != domain.AnswerResumed {
+		t.Fatal("迟到回执使进度回退")
+	}
 	noNativeWake(t, f, receipt)
 }
 
@@ -101,12 +112,23 @@ func runQuestionCardsBrowser(t *testing.T, f collaborationFixture, d domain.Deci
 	if err != nil {
 		t.Fatal(err)
 	}
-	stages := make(chan domain.AnswerProgress)
+	type stageRequest struct {
+		progress domain.AnswerProgress
+		done     chan struct{}
+	}
+	stages := make(chan stageRequest)
 	mux := http.NewServeMux()
 	mux.Handle("/", server.Handler)
+	mountBrowserReconnect(t, mux, server.Handler)
 	mux.HandleFunc("POST /__fixture/{stage}", func(w http.ResponseWriter, r *http.Request) {
+		request := stageRequest{progress: domain.AnswerProgress(r.PathValue("stage")), done: make(chan struct{})}
 		select {
-		case stages <- domain.AnswerProgress(r.PathValue("stage")):
+		case stages <- request:
+		case <-r.Context().Done():
+			return
+		}
+		select {
+		case <-request.done:
 			w.WriteHeader(http.StatusNoContent)
 		case <-r.Context().Done():
 		}
@@ -140,11 +162,15 @@ func runQuestionCardsBrowser(t *testing.T, f collaborationFixture, d domain.Deci
 	for _, stage := range []domain.AnswerProgress{domain.AnswerReceived, domain.AnswerResumed} {
 		select {
 		case requested := <-stages:
-			if requested != stage || answerFor(t, f.server, f.scope, d.ID).AnswerProgress != previous {
+			if requested.progress != stage || answerFor(t, f.server, f.scope, d.ID).AnswerProgress != previous {
 				t.Fatalf("答复进度与运行凭据不符，期望从 %s 推进到 %s", previous, stage)
 			}
-			t.Logf("聊天、任务和收件箱已核对 %s", previous)
+			t.Logf("子区、任务详情和收件箱已核对 %s", previous)
 			advance(stage)
+			if answerFor(t, f.server, f.scope, d.ID).AnswerProgress != stage {
+				t.Fatalf("运行器回执未推进至 %s", stage)
+			}
+			close(requested.done)
 			previous = stage
 		case err := <-done:
 			t.Fatalf("浏览器未完成 %s 阶段 %v\n%s", previous, err, output.String())
@@ -153,7 +179,7 @@ func runQuestionCardsBrowser(t *testing.T, f collaborationFixture, d domain.Deci
 	if err := <-done; err != nil {
 		t.Fatalf("浏览器验证失败 %v\n%s", err, output.String())
 	}
-	t.Log("聊天、任务和收件箱已核对 resumed")
+	t.Log("子区、任务详情和收件箱已核对 resumed")
 	receipts, err := f.s.DecisionReceipts(f.ctx, f.scope, domain.PageQuery{})
 	if err != nil {
 		t.Fatal(err)
@@ -167,8 +193,21 @@ func runQuestionCardsBrowser(t *testing.T, f collaborationFixture, d domain.Deci
 			saved = receipt
 		}
 	}
-	if saved.AnswerProgress != domain.AnswerResumed || saved.AnswerID == "" || saved.AnswerMessageID == "" || len(saved.Answers) != 3 || saved.Answers[2].Text != "日期用本地时间" {
+	if saved.SubareaID != f.task.ID || saved.AnswerProgress != domain.AnswerResumed || saved.AnswerID == "" || saved.AnswerMessageID == "" || len(saved.Answers) != 3 || saved.Answers[2].Text != "日期用本地时间" {
 		t.Fatal("多题答复与回执不一致")
 	}
+	late := domain.AnswerInput{Version: d.Version, Text: "改成 JSON"}
+	if _, err := f.s.AnswerDecision(f.ctx, d.ID, late, key("late conflicting answer")); !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("迟到的不同答复未被拒绝 %v", err)
+	}
+	want := 2
+	if d.Question.Action == domain.NativeReply {
+		want = 1
+	}
+	runs, err := f.s.AgentRuns(f.ctx, f.scope, f.owner.ID, domain.PageQuery{})
+	if err != nil || len(runs.Items) != want {
+		t.Fatalf("负责人运行次数 %d，期望 %d，错误 %v", len(runs.Items), want, err)
+	}
+	t.Logf("负责人运行 %d 次，迟到答复已拒绝", want)
 	return saved
 }
