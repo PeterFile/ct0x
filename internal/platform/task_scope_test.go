@@ -82,13 +82,13 @@ func sliceTask(t *testing.T, h http.Handler, f fixture, name string) domain.Task
 	return task
 }
 
-func sliceAssign(t *testing.T, f fixture, task domain.Task, member domain.Member, completedAttempt bool, grants ...domain.ID) domain.Attempt {
+func sliceAssign(t *testing.T, f fixture, task domain.Task, member domain.Member, completedAttempt bool) domain.Attempt {
 	t.Helper()
 	scope := domain.Scope{ProjectID: task.ProjectID, ChannelID: task.ChannelID}
 	at := time.Now().UTC()
 	mandate := domain.Mandate{ID: task.ID + "-mandate", Scope: scope, TaskID: task.ID, TaskRevision: task.Revision,
 		AuthorityGeneration: 1, AuthorityKind: domain.ExplicitAuthority, PolicyRevision: 1,
-		Objective: task.Title, Requirement: task.Requirement, AssigneeMemberID: member.ID, GrantIDs: grants, Status: domain.MandateActive, CreatedAt: at}
+		Objective: task.Title, Requirement: task.Requirement, AssigneeMemberID: member.ID, Status: domain.MandateActive, CreatedAt: at}
 	assignment := domain.Assignment{ID: task.ID + "-assignment", ProjectID: scope.ProjectID, ChannelID: scope.ChannelID,
 		TaskID: task.ID, MandateID: mandate.ID, MemberID: member.ID, Status: domain.AssignmentActive, CreatedAt: at}
 	var attempt domain.Attempt
@@ -208,27 +208,5 @@ func TestStoppedTaskDoesNotGateIndependentStart(t *testing.T) {
 	sliceRequest(t, h, "GET", tasks, nil, "", 200, &page)
 	if len(page.Items) != 2 {
 		t.Fatal("停止任务后出现了额外的任务")
-	}
-}
-
-func TestOtherProjectRevocationKeepsQueuedTaskIndependent(t *testing.T) {
-	f := newFixture(t)
-	h := sliceRoutes(t, f)
-	source := sliceChannel(t, f, true)
-	owner := source.member(t, "其他项目成员", domain.Permanent)
-	grant := writeGrant(t, source, owner.ID, "source directory")
-	work := sliceTask(t, h, f, "独立任务")
-	member := f.member(t, "接收成员", domain.Permanent)
-	sliceAssign(t, f, work, member, false)
-	var queued domain.Attempt
-	sliceRequest(t, h, "POST", channelAPI(f.scope)+"/tasks/"+string(work.ID)+"/attempts", domain.AttemptInput{}, "schedule", 201, &queued)
-	var revoked domain.WorkspaceGrant
-	sliceRequest(t, h, "DELETE", channelAPI(source.scope)+"/workspace-grants/"+string(grant.ID), nil, "revoke before claim", 200, &revoked)
-	if revoked.ID != grant.ID || revoked.Status != domain.GrantRevoked {
-		t.Fatal("另一项目的授权未撤销")
-	}
-	run := startOfflineTask(t, f, work.ID)
-	if run.identity.AttemptID != queued.ID || run.identity.MemberID != member.ID || strings.Contains(run.request.Prompt, string(grant.ID)) {
-		t.Fatal("其他项目撤权影响了独立工作的分派或泄漏来源授权")
 	}
 }

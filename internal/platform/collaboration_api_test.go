@@ -45,7 +45,14 @@ func collaborationSetupWithDescription(t *testing.T, workspaceWrite bool, descri
 
 func collaborationSetupWithWait(t *testing.T, workspaceWrite bool, description string, wait time.Duration, adapters ...provider.AdapterDescriptor) collaborationFixture {
 	t.Helper()
-	f := collaborationFixture{fixture: newFixture(t, adapters...), running: make(chan taskRun, 8), wait: wait}
+	var root string
+	if workspaceWrite {
+		root = t.TempDir()
+		repo := answerWorkspace{root: root}
+		repo.git(t, "init", "-q")
+		repo.git(t, "commit", "--allow-empty", "-qm", "base")
+	}
+	f := collaborationFixture{fixture: newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root, adapters...), running: make(chan taskRun, 8), wait: wait}
 	f.owner = f.member(t, "任务负责人", domain.Permanent)
 	f.child = f.member(t, "协作成员", domain.Permanent)
 	f.coordinator = f.member(t, "协调员", domain.Permanent)
@@ -54,48 +61,16 @@ func collaborationSetupWithWait(t *testing.T, workspaceWrite bool, description s
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true,
+	_, err = f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Enabled: true, AllowPreparation: true,
 		CoordinatorMemberID: f.coordinator.ID, DiscussionBudget: 4}, key("collaboration policy"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if workspaceWrite {
-		_, err = f.s.SaveGrant(f.ctx, f.scope, "", domain.GrantInput{MemberID: f.owner.ID, Root: t.TempDir(), Scope: domain.ReadWrite}, key("owner write grant"))
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
 	f.task, err = f.s.CreateTask(f.ctx, f.scope, domain.TaskInput{Title: "核查固定版本", Description: description, Requirement: "有一条可复核证据",
-		AssigneeMemberID: f.owner.ID, WorkspaceWrite: workspaceWrite}, key("collaboration draft"))
+		AssigneeMemberID: f.owner.ID}, key("collaboration draft"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.startCollaborationRuns(t)
-	f.message(t, domain.MessageInput{RecipientMemberIDs: []domain.ID{f.owner.ID},
-		Content: "讨论此草稿，先提请授权"}, key("discuss collaboration draft"))
-	discussion := f.next(t)
-	defer close(discussion.release)
-	if discussion.identity.MemberID != f.owner.ID || discussion.identity.TaskID != "" {
-		t.Fatalf("expected the owner's discussion run, got member %q task %q", discussion.identity.MemberID, discussion.identity.TaskID)
-	}
-	ask := domain.ToolProposeDecisionInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "ask"}, TaskID: f.task.ID, Question: "授权这项工作"}
-	result, err := f.s.CallMemberTool(f.ctx, discussion.identity, domain.MemberCall{Name: domain.ToolProposeTaskDecision, Input: ask, PayloadSHA256: key("ask").PayloadSHA256})
-	if err != nil {
-		t.Fatalf("propose task authorization: %v", err)
-	}
-	decision, ok := result.(domain.Decision)
-	if !ok || decision.Kind != domain.AuthorizationDecision || decision.TaskID != f.task.ID || decision.Status != domain.DecisionOpen {
-		t.Fatalf("expected a pending authorization for task %q, got %+v", f.task.ID, result)
-	}
-	approve := 0
-	if _, err := f.s.AnswerDecision(f.ctx, decision.ID, domain.AnswerInput{Version: decision.Version, OptionIndex: &approve}, key("authorize collaboration task")); err != nil {
-		t.Fatal(err)
-	}
-	return f
-}
-
-func (f collaborationFixture) startCollaborationRuns(t *testing.T) {
-	t.Helper()
 	var runCount atomic.Int64
 	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 		at := time.Now().UTC()
@@ -103,24 +78,11 @@ func (f collaborationFixture) startCollaborationRuns(t *testing.T) {
 		if native == "" {
 			native = fmt.Sprintf("stub-%d", runCount.Add(1))
 		}
-		var worker *domain.NativeWorkerReceipt
 		event := domain.ProviderEvent{Process: &process, AcceptedAt: &at, NativeSessionID: native}
-		if req.NativeScope != nil {
-			if err := emit(domain.ProviderEvent{Process: &process}); err != nil {
-				return domain.ExecutionReceipt{}, err
-			}
-			lease := domain.NativeWorkerLease{ScopeHash: req.NativeScope.Fingerprint(), Worker: domain.NativeWorkerIdentity{
-				PID: process.PID + 1, BootID: process.BootID, StartedAt: "native", PIDNamespace: "123", NetworkNamespace: "456", LandlockABI: 8}}
-			if err := emit(domain.ProviderEvent{NativeWorker: &lease}); err != nil {
-				return domain.ExecutionReceipt{}, err
-			}
-			event.Process = nil
-			worker = &domain.NativeWorkerReceipt{Lease: lease, Drained: true}
-		}
 		if err := emit(event); err != nil {
 			return domain.ExecutionReceipt{}, err
 		}
-		receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, NativeWorker: worker, NativeSessionID: native, AcceptedAt: &at, FinishedAt: &at}
+		receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, NativeSessionID: native, AcceptedAt: &at, FinishedAt: &at}
 		run := taskRun{request: req, release: make(chan struct{}), outcome: make(chan domain.RunState, 1)}
 		id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
 		if err != nil {
@@ -138,6 +100,7 @@ func (f collaborationFixture) startCollaborationRuns(t *testing.T) {
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
+	return f
 }
 
 func (f collaborationFixture) next(t *testing.T) taskRun {
@@ -219,7 +182,7 @@ func TestTaskCollaborationRESTAndChildMCP(t *testing.T) {
 	response[any](t, f.request("POST", path+"/delegations", strings.TrimSuffix(body, "}")+`,"owner_member_id":"forged"}`, "forge", ""), 400)
 
 	child := f.next(t)
-	if child.request.NetworkMode != domain.NetworkOffline {
+	if child.request.NetworkMode != "" {
 		t.Fatalf("delegation network mode = %q", child.request.NetworkMode)
 	}
 	if child.identity.MemberID != f.child.ID || child.identity.TaskID != f.task.ID || child.identity.AttemptID != "" {

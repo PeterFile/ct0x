@@ -56,6 +56,9 @@ func schemaFor(t reflect.Type) toolSchema {
 				continue
 			}
 			name, options, _ := strings.Cut(field.Tag.Get("json"), ",")
+			if name == "-" {
+				continue
+			}
 			child := schemaFor(field.Type)
 			if field.Type == reflect.TypeFor[domain.QuestionKind]() {
 				child.Enum = []string{string(domain.QuestionYesNo), string(domain.QuestionSingle), string(domain.QuestionMultiple)}
@@ -71,16 +74,7 @@ func schemaFor(t reflect.Type) toolSchema {
 				child.Minimum, child.Maximum = 1, domain.MaxWorkspaceReadChunkBytes
 			case "idempotency_key":
 				child.validate = validKey
-			case "policy_operation":
-				child.Enum = []string{string(domain.TextWork), string(domain.ReadOnlyInvestigation), string(domain.WorkspaceWrite)}
-				child.validate = func(value string) bool {
-					switch domain.PolicyOperation(value) {
-					case domain.TextWork, domain.ReadOnlyInvestigation, domain.WorkspaceWrite:
-						return true
-					default:
-						return false
-					}
-				}
+
 			}
 			fields[name] = child
 			if options != "omitempty" {
@@ -159,7 +153,7 @@ func (s toolSchema) accepts(decoder *json.Decoder) bool {
 	}
 }
 
-var memberTools = [domain.MemberToolCount]toolDefinition{
+var memberTools = [...]toolDefinition{
 	makeTool[domain.ToolChannelTodoInput](domain.ToolChannelTodos, "频道共有待办。action=list 分页查看，add 传 title 只记录不开工，update 传 todo_id。写入需 idempotency_key。可用 task_id 关联本频道子区并自动跟随状态，未关联时可传 done。"),
 	makeTool[domain.ToolPage](domain.ToolListMembers, "列出当前频道成员"),
 	makeTool[domain.ToolCreateMemberInput](domain.ToolCreateMember, "管理员按职责组队。可指定已有 invite_member_id 或获准 profile_id，为已准入工作提供 task_id。多条聊天请求时传本轮 source_message_id。增员不派工，任务负责人用 delegate_work 分工"),
@@ -167,12 +161,12 @@ var memberTools = [domain.MemberToolCount]toolDefinition{
 	makeTool[domain.ToolReadAttachmentInput](domain.ToolReadAttachment, "读取已投递给你的聊天消息或本任务来源消息中的附件。从附件链接 /attachments/{attachment_id}/content 取得标识。若有 next_offset，传为 offset 继续读取。按 encoding 解码每页 content。"),
 	makeTool[domain.ToolReadHistoryInput](domain.ToolReadHistory, "检索本频道及全部子区原话。query 全文搜索，kind 可选 message、task、report、execution、experience。用命中的 source_id 或原话 message_id 回读，around 可取同一对话或执行前后各 1 至 10 条。长文按 source_id 和返回的 next_offset 传 offset 续读。"),
 	makeTool[domain.ToolExplanationInput](domain.ToolPublishRunExplanation, "发布本轮的运行说明"),
-	makeTool[domain.ToolCreateTaskInput](domain.ToolCreateTask, "主频道默认接话人根据本轮收到的用户原话提出任务。无需补写要求。聊天中有明确补充时，requirement_quote 必须逐字引用，引用本频道中更早的用户原话时附 requirement_message_id。不能用成员报告代替用户原话。开工由服务端校验授权"),
+	makeTool[domain.ToolCreateTaskInput](domain.ToolCreateTask, "主频道默认接话人根据本轮收到的用户原话创建子区。无需补写要求。聊天中有明确补充时，requirement_quote 必须逐字引用，引用本频道中更早的用户原话时附 requirement_message_id。指定负责人时填写 assignee_member_id。"),
 	makeTool[domain.ToolCoordinateTaskInput](domain.ToolCoordinateTask, "对本频道任务操作。append 将本轮 source_message_id 对应的用户原话追加给负责人，仅明确要求续改才重开已完成任务。pause 请求暂停，可用 correction 留下纠偏说明。resume 在用户明确要求后恢复。查询、讨论和引用不使用本工具。"),
 	makeTool[domain.ToolConfirmWorkInputArgs](domain.ToolConfirmWorkInput, "确认已核对本轮任务输入的原话及约束"),
 	makeTool[domain.ToolReadTaskProgressInput](domain.ToolReadTaskProgress, "按 task_id 查询当前频道的任务进展。默认附上当前修订中最近一条可读的工作报告和来源，可用 report_id 指定报告。"),
 	makeTool[domain.ToolProposeDecisionInput](domain.ToolProposeTaskDecision, "仅在需要用户取舍时提问。question 写总问题，items 可合并多题，题目和选项各有稳定 id。yes_no 给两项，single 单选，multiple 多选。用 impact 说明影响，推荐项填写 recommended_reason。工作中传当前 task_id，成功后结束本轮，答复会送回。普通选择不授予权限。"),
-	makeTool[domain.ToolDelegateInput](domain.ToolDelegateWork, "委派后台工作，指定受托成员和问题，由受托成员交回文字报告。"),
+	makeTool[domain.ToolDelegateInput](domain.ToolDelegateWork, "将局部问题交给同频道的队友处理，由负责人汇总答复。"),
 	makeTool[domain.ToolHandbackInput](domain.ToolHandbackWork, "用 report 交回工作结论和依据。受托成员同时提供 task_id 和 delegation_id"),
 	makeTool[domain.ToolSearchSkillsInput](domain.ToolSearchSkills, "检索可用技能"),
 	makeTool[domain.ToolLoadSkillInput](domain.ToolLoadSkill, "加载指定技能或资源"),

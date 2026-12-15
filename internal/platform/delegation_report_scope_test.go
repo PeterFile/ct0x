@@ -69,30 +69,12 @@ func TestDelegatedReportsStayWithinTask(t *testing.T) {
 	if otherTask.ID == f.task.ID || otherTask.ChannelID != f.task.ChannelID {
 		t.Fatalf("expected a different task in the same channel, got task %s in channel %s", otherTask.ID, otherTask.ChannelID)
 	}
-	libraryResponse[domain.MessageResult](t, request(http.MethodPost, channel+"/messages", "second-discussion", domain.MessageInput{
-		RecipientMemberIDs: []domain.ID{f.owner.ID}, Content: "讨论第二项草稿，先提请授权",
-	}), http.StatusCreated)
-	discussion := f.next(t)
-	if discussion.identity.TaskID == f.task.ID {
-		release(discussion)()
-		f.waitForSettled(t, discussion.identity.TurnID)
-		discussion = f.next(t)
-	}
-	stopDiscussion := release(discussion)
-	if discussion.identity.TaskID != "" || discussion.identity.MemberID != f.owner.ID {
-		t.Fatalf("expected the owner's channel discussion, got %+v", discussion.identity)
-	}
-	decision, err := policyMCP[domain.Decision](t, f.server, discussion.request.MCPToken, domain.ToolProposeTaskDecision, domain.ToolProposeDecisionInput{
-		ToolWrite: domain.ToolWrite{IdempotencyKey: "ask-second-authorization"}, TaskID: otherTask.ID, Question: "授权核查另一批样本",
-	})
-	if err != nil || decision.Kind != domain.AuthorizationDecision || decision.TaskID != otherTask.ID {
-		t.Fatalf("expected authorization for the second task: %+v, %v", decision, err)
-	}
-	approve := 0
-	libraryResponse[domain.Decision](t, request(http.MethodPost, "/api/v1/me/decisions/"+string(decision.ID)+"/answer", "authorize-second-task",
-		domain.AnswerInput{Version: decision.Version, OptionIndex: &approve}), http.StatusOK)
-	stopDiscussion()
 	otherOwner := f.next(t)
+	if otherOwner.identity.TaskID == f.task.ID {
+		release(otherOwner)()
+		f.waitForSettled(t, otherOwner.identity.TurnID)
+		otherOwner = f.next(t)
+	}
 	release(otherOwner)
 	otherDelegate, secondID := delegate(otherTask, otherOwner)
 	release(otherDelegate)

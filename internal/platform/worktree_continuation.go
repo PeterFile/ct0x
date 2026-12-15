@@ -89,7 +89,7 @@ func readContinuationWorktree(r domain.Reader, job run) (worktreeReviewState, er
 	if a.Worktree.State == domain.WorktreeReleased || state.application.State == domain.WorktreeApplicationApplied {
 		return state, nil
 	}
-	source := job.worktreeSourceGrant()
+	source := job.worktreeSourceRoot()
 	if source.ID == "" || source.ResolvedRoot != state.nodeRoot || a.Worktree.State != domain.WorktreeActive || state.revision == "" ||
 		t.Scope != job.turn.Scope || (a.AssignmentID == job.attempt.AssignmentID && t.MemberID != job.member.ID) ||
 		a.ProjectID != t.ProjectID || a.ChannelID != t.ChannelID ||
@@ -117,7 +117,7 @@ func readContinuationWorktree(r domain.Reader, job run) (worktreeReviewState, er
 	return state, verifyContinuationRoots(r, state, source)
 }
 
-func verifyContinuationRoots(r domain.Reader, state worktreeReviewState, source domain.WorkspaceGrant) error {
+func verifyContinuationRoots(r domain.Reader, state worktreeReviewState, source domain.ProjectRoot) error {
 	a, t := state.attempt, state.turn
 	roots, err := r.TurnExecutionRoots(t.ID)
 	if err != nil {
@@ -126,7 +126,7 @@ func verifyContinuationRoots(r domain.Reader, state worktreeReviewState, source 
 	bound := func(path, key string) bool {
 		return slices.ContainsFunc(roots, func(root domain.TurnExecutionRoot) bool {
 			return root.Scope == t.Scope && root.AttemptID == a.ID && root.MemberID == t.MemberID && root.NodeID == source.NodeID &&
-				root.SourceGrantID == source.ID && root.ResolvedRoot == path && root.ResourceKey == key
+				root.SourceRootID == source.ID && root.DelegationID == "" && root.ResolvedRoot == path && root.ResourceKey == key
 		})
 	}
 	if !bound(source.ResolvedRoot, source.ResourceKey) {

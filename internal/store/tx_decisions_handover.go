@@ -57,8 +57,6 @@ const decisionTaskCurrent = `d.task_id IS NULL OR EXISTS(
 	AND t.revision=d.task_revision AND t.status NOT IN ('cancelled','completed')
 	AND ((d.kind='handover' AND t.status IN ('open','handover_pending'))
 		OR (d.kind<>'handover' AND t.status<>'handover_pending'))
-	AND (COALESCE(d.question_json->>'action','')<>'authorize_work' OR
-		(t.status='open' AND NOT EXISTS(SELECT 1 FROM mandates m WHERE m.task_id=t.id AND m.status='active')))
 	AND (d.mandate_id IS NULL OR EXISTS(SELECT 1 FROM mandates m WHERE m.id=d.mandate_id
 		AND m.task_id=t.id AND m.authority_generation=d.authority_generation AND m.status='active'))
 	AND (d.assignment_id IS NULL OR d.kind='handover' OR EXISTS(SELECT 1 FROM assignments a
@@ -81,37 +79,13 @@ const decisionSource = `SELECT 1 FROM messages source
 
 const decisionSourceCurrent = `EXISTS(` + decisionSource + `)`
 
-const decisionRequiresWrite = `(COALESCE(d.question_json->>'policy_operation','')='workspace_write'
-	OR COALESCE(d.question_json->>'$.requested_task.workspace_write',0)=1)`
-
-const decisionDirectoryAuthorization = `COALESCE(d.question_json->>'action','')='authorize_work'
-	AND (` + decisionRequiresWrite + ` OR COALESCE(d.question_json->>'policy_operation','')='read_only_investigation')`
-
-const decisionGrantOptions = ` FROM json_each(d.question_json,'$.options') opt
-	WHERE opt.value->>'effect' IN ('authorize','authorize_permanent','authorize_project')`
-
-const decisionDirectoryOptionCurrent = `((opt.value->>'effect'='authorize_project' AND COALESCE(opt.value->>'grant_id','')=''
-    AND EXISTS(SELECT 1 FROM channel_members cm WHERE cm.id=opt.value->>'member_id' AND ` + decisionMemberCurrent + `))
-    OR EXISTS(SELECT 1 FROM workspace_grants g
-	JOIN channel_members cm ON cm.id=g.member_id
-	WHERE g.id=opt.value->>'grant_id' AND g.project_id=d.project_id AND g.channel_id=d.channel_id
-	AND g.member_id=opt.value->>'member_id' AND g.status='active'
-	AND ` + decisionMemberCurrent + ` AND (g.scope='read_write' OR NOT ` + decisionRequiresWrite + `)))`
-
-const decisionGrantCurrent = `NOT (` + decisionDirectoryAuthorization + `)
-	OR NOT EXISTS(SELECT 1` + decisionGrantOptions + ` AND (COALESCE(opt.value->>'grant_id','')<>'' OR opt.value->>'effect'='authorize_project'))
-	OR EXISTS(SELECT 1` + decisionGrantOptions + ` AND ` + decisionDirectoryOptionCurrent + `)`
-
-const decisionUnavailableOptions = `CASE WHEN ` + decisionDirectoryAuthorization + ` THEN (
-	SELECT json_group_array(opt.key ORDER BY opt.key)` + decisionGrantOptions + ` AND NOT ` + decisionDirectoryOptionCurrent + `) END`
-
 const pendingDecisionFilter = `d.recipient_id='user' AND d.status='open'
 		AND p.archived_at IS NULL AND c.archived_at IS NULL AND (d.expires_at IS NULL OR d.expires_at>?)
 		AND ` + decisionPolicyCurrent + ` AND (` + decisionTaskCurrent + `) AND (` + decisionOwnerCurrent + `)
-		AND (` + decisionSourceCurrent + `) AND (` + decisionGrantCurrent + `)`
+		AND (` + decisionSourceCurrent + `)`
 
 func (r repository) PendingDecisions(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Decision], error) {
-	query, args := decisionScope(`SELECT `+decisionColumns+`,`+decisionUnavailableOptions+decisionFrom+` WHERE `+pendingDecisionFilter, s)
+	query, args := decisionScope(`SELECT `+decisionColumns+`,NULL`+decisionFrom+` WHERE `+pendingDecisionFilter, s)
 	return readPage(r, scanDecision, q, func(d domain.Decision) []string { return timeKey(d.CreatedAt, d.ID) }, query, "d.created_at, d.id", append([]any{nowUTC()}, args...)...)
 }
 
@@ -184,7 +158,6 @@ func (r repository) MatchingPendingDecision(d domain.Decision) (domain.Decision,
 			OR (? AND (`+ordinaryDecisionGap+`) AND (`+decisionOwnerCurrent+`) AND d.question_json=?))
 		AND (SELECT subarea_id FROM messages WHERE id=d.source_message_id) IS ?
 		AND d.question_json->>'text'=? AND COALESCE(d.question_json->>'policy_revision',0)=?
-		AND (`+decisionGrantCurrent+`)
 		ORDER BY (d.question_json=?) DESC,d.created_at DESC,d.id DESC LIMIT 1`, d.ProjectID, d.ChannelID, d.Kind, d.Relay,
 		nullZero(d.TaskID), nullZero(d.TaskRevision), nullZero(d.AssignmentID), nullZero(d.MandateID),
 		nullZero(d.AuthorityGeneration), optionalTime(d.ExpiresAt), nowUTC(), nullZero(d.OwnerMemberID), question, d.AuthorTurnID != "", nullZero(d.AuthorTurnID),
@@ -253,7 +226,7 @@ const delegationSelect = `SELECT d.id,d.project_id,d.channel_id,d.task_id,d.task
 		d.authority_generation,d.owner_member_id,COALESCE(d.parent_delegation_id,''),d.delegator_member_id,d.depth,
 		notice.sender_id,d.author_turn_id,COALESCE(d.author_attempt_id,''),d.member_id,d.question,
 		delivery.message_id,d.delivery_id,d.max_delegations,` + delegationStatus + `,d.created_at
-		FROM task_work_delegations d JOIN deliveries delivery ON delivery.id=d.delivery_id
+ FROM task_work_delegations d JOIN deliveries delivery ON delivery.id=d.delivery_id
 		JOIN messages notice ON notice.id=delivery.message_id
 		WHERE d.project_id=? AND d.channel_id=?`
 
@@ -342,7 +315,7 @@ func (r repository) InsertDelegation(d domain.WorkDelegation) error {
 	if depth <= 0 {
 		depth = 1
 	}
-	return r.change(`INSERT INTO task_work_delegations(id,project_id,channel_id,task_id,task_revision,assignment_id,mandate_id,
+	if err := r.change(`INSERT INTO task_work_delegations(id,project_id,channel_id,task_id,task_revision,assignment_id,mandate_id,
 		authority_generation,owner_member_id,parent_delegation_id,delegator_member_id,depth,author_turn_id,author_attempt_id,member_id,question,
 		max_delegations,ordinal,delivery_id,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
 		(SELECT COALESCE(MAX(ordinal),0)+1 FROM task_work_delegations WHERE project_id=? AND channel_id=? AND task_id=?),dl.id,?
@@ -352,7 +325,10 @@ func (r repository) InsertDelegation(d domain.WorkDelegation) error {
 		nullZero(d.ParentDelegationID), d.DirectDelegator(), depth, d.AuthorTurnID, nullZero(d.AuthorAttemptID),
 		d.DelegateMemberID, d.Question, d.MaxDelegations, d.ProjectID, d.ChannelID, d.TaskID,
 		stamp(d.CreatedAt), d.DeliveryID, d.ProjectID, d.ChannelID, d.DelegateMemberID,
-		nullZero(d.NoticeMessageID), d.NoticeMessageID)
+		nullZero(d.NoticeMessageID), d.NoticeMessageID); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (r repository) InsertWorkReport(w domain.WorkReport) error {

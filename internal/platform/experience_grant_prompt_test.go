@@ -30,7 +30,7 @@ func TestExperiencePromptScopesTaskMessagesAndRetiredEvidence(t *testing.T) {
 	}
 
 	scope := f.scope
-	if _, err := f.s.SavePolicy(f.ctx, scope, domain.PolicyInput{Enabled: true, AllowPreparation: true, AllowAutoText: true},
+	if _, err := f.s.SavePolicy(f.ctx, scope, domain.PolicyInput{Enabled: true, AllowPreparation: true},
 		key("permit text repair")); err != nil {
 		t.Fatal(err)
 	}

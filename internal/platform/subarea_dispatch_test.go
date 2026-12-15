@@ -168,35 +168,6 @@ func TestSubareaOwnerGuestAndInputReceipts(t *testing.T) {
 	}
 }
 
-func TestSubareaDirectoryAuthority(t *testing.T) {
-	f := newFixture(t)
-	owner := f.member(t, "李", domain.Permanent)
-	setChatDefault(t, f, owner.ID, "default")
-	in := domain.SubareaInput{TaskInput: domain.TaskInput{Title: "整理订单", WorkspaceWrite: true}}
-	if _, err := f.s.CreateSubarea(f.ctx, f.scope, in, key("reject")); !errors.Is(err, domain.Forbidden) {
-		t.Fatalf("创建子区不能自行授权写目录 %v", err)
-	}
-	in.WorkspaceWrite = false
-	task, err := f.s.CreateSubarea(f.ctx, f.scope, in, key("create"))
-	if err != nil || task.AssigneeMemberID != owner.ID {
-		t.Fatalf("缺少默认负责人 %+v %v", task, err)
-	}
-	tasks, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
-	if err != nil || len(tasks.Items) != 1 {
-		t.Fatalf("拒绝写入后留下了任务 %+v %v", tasks, err)
-	}
-	msg := f.routedMessage(t, domain.MessageInput{SubareaID: task.ID, Content: "补充约束：不要读取工作区。"}, key("restrict"), fixtureRouteSpec{})
-	if err := f.db.View(f.ctx, func(r domain.Reader) error {
-		limit, err := r.WorkInputDirectoryLimit(f.scope, msg.Message.ID)
-		if err != nil || limit != domain.WorkNoDirectory {
-			t.Fatalf("子区补充遗漏目录限制 %q %v", limit, err)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestSubareaCompletionReport(t *testing.T) {
 	f, task, owner, admin, _ := closedSubarea(t)
 	main := domain.ID("")

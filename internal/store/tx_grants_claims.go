@@ -3,42 +3,9 @@ package store
 import (
 	"database/sql"
 	"encoding/json"
-	"time"
 
 	"agentworkspace/internal/domain"
 )
-
-const grantSelect = `SELECT id,project_id,channel_id,member_id,root,scope,resolved_root,resource_key,node_id,status,created_at,revoked_at,
-    EXISTS (SELECT 1 FROM audit_events a WHERE a.entity_type='workspace_grant' AND a.entity_id=workspace_grants.id
-        AND a.event_type='task_workspace_approved' AND a.project_id=workspace_grants.project_id AND a.channel_id=workspace_grants.channel_id)
-    FROM workspace_grants WHERE project_id=? AND channel_id=?`
-
-func scanGrant(s scanner) (g domain.WorkspaceGrant, err error) {
-	err = s.Scan(&g.ID, &g.ProjectID, &g.ChannelID, &g.MemberID, &g.Root, &g.Scope, &g.ResolvedRoot, &g.ResourceKey, &g.NodeID, &g.Status,
-		when(&g.CreatedAt), maybeWhen(&g.RevokedAt), &g.TaskOnly)
-	return
-}
-
-func (r repository) Grants(s domain.Scope, q domain.PageQuery) (domain.Page[domain.WorkspaceGrant], error) {
-	return readPage(r, scanGrant, q, func(g domain.WorkspaceGrant) []string { return []string{string(g.ID)} },
-		grantSelect, "id", s.ProjectID, s.ChannelID)
-}
-
-func (r repository) Grant(s domain.Scope, id domain.ID) (domain.WorkspaceGrant, error) {
-	return readOne(r, scanGrant, grantSelect+` AND id=?`, s.ProjectID, s.ChannelID, id)
-}
-
-func (r repository) InsertGrant(g domain.WorkspaceGrant) error {
-	return r.exec(`INSERT INTO workspace_grants(id,project_id,channel_id,member_id,root,scope,resolved_root,resource_key,node_id,
-		status,created_at,revoked_at,revoked_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,CASE WHEN ?='revoked' THEN 'user' END)`,
-		g.ID, g.ProjectID, g.ChannelID, g.MemberID, g.Root, g.Scope, g.ResolvedRoot, g.ResourceKey, g.NodeID, g.Status,
-		stamp(g.CreatedAt), optionalTime(g.RevokedAt), g.Status)
-}
-
-func (r repository) RevokeGrant(s domain.Scope, id domain.ID, at time.Time) error {
-	return r.change(`UPDATE workspace_grants SET status='revoked',revoked_by='user',revoked_at=?
-		WHERE id=? AND project_id=? AND channel_id=? AND status='active'`, domain.PreconditionFailed, stamp(at), id, s.ProjectID, s.ChannelID)
-}
 
 func (r repository) Claims(turn domain.ID) ([]domain.ResourceClaim, error) {
 	return readList(r, func(row scanner) (c domain.ResourceClaim, err error) {
@@ -72,40 +39,37 @@ func (r repository) MoveStartingClaim(c domain.ResourceClaim, previous string) e
 
 func scanTurnExecutionRoot(row scanner) (root domain.TurnExecutionRoot, err error) {
 	err = row.Scan(&root.TurnID, &root.NodeID, &root.ResourceKey, &root.ProjectID, &root.ChannelID,
-		&root.AttemptID, &root.MemberID, &root.SourceGrantID, &root.ResolvedRoot, when(&root.CreatedAt))
+		&root.AttemptID, &root.MemberID, &root.SourceRootID, &root.DelegationID, &root.ResolvedRoot, when(&root.CreatedAt))
 	return
 }
 
 func (r repository) InsertTurnExecutionRoot(root domain.TurnExecutionRoot) error {
 	return r.change(`INSERT INTO turn_execution_roots(turn_id,node_id,resource_key,project_id,channel_id,
-		attempt_id,member_id,source_grant_id,resolved_root,created_at)
-		SELECT t.id,p.node_id,?,t.project_id,t.channel_id,a.id,t.member_id,?,?,?
+		attempt_id,member_id,source_root_id,delegation_id,resolved_root,created_at)
+		SELECT t.id,p.node_id,?,t.project_id,t.channel_id,a.id,t.member_id,?,?,?,?
 		FROM turns t
 		JOIN projects p ON p.id=t.project_id
-		JOIN attempts a ON a.id=? AND a.project_id=t.project_id AND a.channel_id=t.channel_id AND a.turn_id=t.id
-		WHERE t.id=? AND t.project_id=? AND t.channel_id=? AND t.member_id=?
+		LEFT JOIN attempts a ON a.id=? AND a.project_id=t.project_id AND a.channel_id=t.channel_id AND a.turn_id=t.id AND a.task_id=t.task_id
+		WHERE (a.id IS NOT NULL OR (t.task_id IS NULL AND ? IS NULL))
+		AND t.id=? AND t.project_id=? AND t.channel_id=? AND t.member_id=?
 		AND p.node_id=? AND t.state IN `+activeRunStates,
-		domain.PreconditionFailed, root.ResourceKey, nullZero(root.SourceGrantID),
-		root.ResolvedRoot, stamp(root.CreatedAt), root.AttemptID, root.TurnID, root.ProjectID, root.ChannelID,
+		domain.PreconditionFailed, root.ResourceKey, nullZero(root.SourceRootID), nullZero(root.DelegationID),
+		root.ResolvedRoot, stamp(root.CreatedAt), root.AttemptID, nullZero(root.AttemptID), root.TurnID, root.ProjectID, root.ChannelID,
 		root.MemberID, root.NodeID)
 }
 
 func (r repository) TurnExecutionRoots(turn domain.ID) ([]domain.TurnExecutionRoot, error) {
 	return readList(r, scanTurnExecutionRoot, `SELECT turn_id,node_id,resource_key,project_id,channel_id,
-		attempt_id,member_id,COALESCE(source_grant_id,''),resolved_root,created_at
+		COALESCE(attempt_id,''),member_id,COALESCE(source_root_id,''),COALESCE(delegation_id,''),resolved_root,created_at
 		FROM turn_execution_roots WHERE turn_id=? ORDER BY created_at,node_id,resource_key`, turn)
 }
 
 func (r repository) AllClaimedExecutionRoots() ([]domain.TurnExecutionRoot, error) {
 	return readList(r, scanTurnExecutionRoot, `SELECT c.turn_id,c.node_id,c.resource_key,c.project_id,c.channel_id,
-		COALESCE(r.attempt_id,c.attempt_id,''),c.holder_member_id,COALESCE(r.source_grant_id,''),
+		COALESCE(r.attempt_id,c.attempt_id,''),c.holder_member_id,COALESCE(r.source_root_id,''),COALESCE(r.delegation_id,''),
 		COALESCE(r.resolved_root,
 			(SELECT a.worktree_path FROM attempts a WHERE a.id=c.attempt_id AND a.project_id=c.project_id AND a.worktree_path IS NOT NULL),
-			(SELECT g.resolved_root FROM workspace_grants g WHERE g.project_id=c.project_id AND g.channel_id=c.channel_id
-				AND g.member_id=c.holder_member_id AND g.node_id=c.node_id AND g.resource_key=c.resource_key AND g.status='active' LIMIT 1),
-			(SELECT g.resolved_root FROM workspace_grants g WHERE g.project_id=c.project_id AND g.channel_id=c.channel_id
-				AND g.member_id=c.holder_member_id AND g.node_id=c.node_id AND g.resource_key=c.resource_key
-				ORDER BY g.created_at DESC, g.id DESC LIMIT 1),
+			(SELECT p.root_path FROM projects p WHERE p.id=c.project_id AND p.node_id=c.node_id),
 			''),
 		c.acquired_at
 		FROM resource_claims c

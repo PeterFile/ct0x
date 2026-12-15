@@ -8,7 +8,7 @@ import (
 )
 
 const taskBeforeStatus = `SELECT t.id,t.project_id,t.channel_id,t.title,t.description,t.requirement,t.kind,
-	t.workspace_write,COALESCE(t.assignee_member_id,''),`
+	COALESCE(t.assignee_member_id,''),`
 const taskAfterStatus = `,t.revision,COALESCE(t.active_attempt_id,''),COALESCE(t.completed_attempt_id,''),t.completed_at,
 	t.cancelled_at,t.cancel_reason,t.created_at,
 	CASE WHEN t.status='open' AND (` + taskPauseEvent + `)='pause_requested' THEN
@@ -23,7 +23,7 @@ const taskViewSelect = taskBeforeStatus + taskPhase + taskAfterStatus
 
 func scanTask(row scanner) (t domain.Task, err error) {
 	err = row.Scan(&t.ID, &t.ProjectID, &t.ChannelID, &t.Title, &t.Description, &t.Requirement, &t.Kind,
-		&t.WorkspaceWrite, &t.AssigneeMemberID, &t.Status, &t.Revision, &t.ActiveAttemptID,
+		&t.AssigneeMemberID, &t.Status, &t.Revision, &t.ActiveAttemptID,
 		&t.CompletedAttemptID, maybeWhen(&t.CompletedAt),
 		maybeWhen(&t.CancelledAt), &t.CancelReason, when(&t.CreatedAt), &t.PauseState)
 	return
@@ -76,15 +76,15 @@ func (r repository) Task(s domain.Scope, id domain.ID) (domain.TaskDetails, erro
 }
 
 func (r repository) SaveTask(t domain.Task) error {
-	return r.change(`INSERT INTO tasks(id,project_id,channel_id,title,description,requirement,kind,workspace_write,
+	return r.change(`INSERT INTO tasks(id,project_id,channel_id,title,description,requirement,kind,
 		assignee_member_id,status,revision,active_attempt_id,completed_attempt_id,completed_at,cancelled_at,cancel_reason,created_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,description=excluded.description,
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,description=excluded.description,
 		requirement=excluded.requirement,kind=excluded.kind,
-		workspace_write=excluded.workspace_write,assignee_member_id=excluded.assignee_member_id,status=excluded.status,revision=excluded.revision,
+		assignee_member_id=excluded.assignee_member_id,status=excluded.status,revision=excluded.revision,
 		active_attempt_id=excluded.active_attempt_id,completed_attempt_id=excluded.completed_attempt_id,completed_at=excluded.completed_at,
 		cancelled_at=excluded.cancelled_at,cancel_reason=excluded.cancel_reason WHERE project_id=excluded.project_id
 		AND channel_id=excluded.channel_id AND excluded.revision>=revision AND status NOT IN ('completed','cancelled')`,
-		domain.PreconditionFailed, t.ID, t.ProjectID, t.ChannelID, t.Title, t.Description, t.Requirement, t.Kind, t.WorkspaceWrite,
+		domain.PreconditionFailed, t.ID, t.ProjectID, t.ChannelID, t.Title, t.Description, t.Requirement, t.Kind,
 		nullZero(t.AssigneeMemberID), t.Status, t.Revision, nullZero(t.ActiveAttemptID), nullZero(t.CompletedAttemptID), optionalTime(t.CompletedAt), optionalTime(t.CancelledAt),
 		t.CancelReason, stamp(t.CreatedAt))
 }
@@ -98,8 +98,8 @@ func (r repository) TaskTextOrigin(s domain.Scope, id domain.ID) (domain.TaskTex
 		COALESCE(a.payload_json,'{}')
 		FROM mandates m
 		LEFT JOIN decisions d ON d.answer_reply_message_id=m.origin_message_id AND d.project_id=m.project_id
-			AND d.channel_id=m.channel_id AND d.kind='authorization'
-			AND d.status='answered' AND d.answer_actor_id='user' AND d.question_json->>'action'='authorize_work'
+			AND d.channel_id=m.channel_id AND d.kind='clarification'
+			AND d.status='answered' AND d.answer_actor_id='user' AND d.question_json->>'action'='choose_owner'
 			AND (d.task_id=m.task_id OR (d.task_id IS NULL AND d.author_member_id='user'))
 		LEFT JOIN audit_events a ON a.entity_type='message' AND a.entity_id=COALESCE(d.source_message_id,m.origin_message_id)
 			AND a.project_id=m.project_id AND a.channel_id=m.channel_id AND a.event_type=? AND a.actor_id='platform'
@@ -120,24 +120,24 @@ func (r repository) TaskTextSources(s domain.Scope, message domain.ID) (domain.T
 
 const mandateSelect = `SELECT id,project_id,channel_id,task_id,task_revision_at_admission,authority_generation,
 	authority_kind,CAST(policy_revision AS INTEGER),COALESCE(origin_message_id,''),objective,description,requirement,
-	COALESCE(assignee_member_id,''),grant_ids_json,status,revoked_at,revoke_reason,created_at FROM mandates`
+	COALESCE(assignee_member_id,''),status,revoked_at,revoke_reason,created_at FROM mandates`
 
 func scanMandate(s scanner) (m domain.Mandate, err error) {
 	err = s.Scan(&m.ID, &m.ProjectID, &m.ChannelID, &m.TaskID, &m.TaskRevision, &m.AuthorityGeneration, &m.AuthorityKind,
-		&m.PolicyRevision, &m.OriginMessageID, &m.Objective, &m.Description, &m.Requirement, &m.AssigneeMemberID, jsonInto(&m.GrantIDs),
+		&m.PolicyRevision, &m.OriginMessageID, &m.Objective, &m.Description, &m.Requirement, &m.AssigneeMemberID,
 		&m.Status, maybeWhen(&m.RevokedAt), &m.RevokeReason, when(&m.CreatedAt))
 	return
 }
 
 func (r repository) InsertMandate(m domain.Mandate) error {
 	return r.exec(`INSERT INTO mandates(id,project_id,channel_id,task_id,task_revision_at_admission,authority_generation,
-		authority_kind,strength,policy_revision,origin_message_id,objective,description,requirement,assignee_member_id,grant_ids_json,
+		authority_kind,policy_revision,origin_message_id,objective,description,requirement,assignee_member_id,
 		status,revoked_at,revoked_by,revoke_reason,created_at)
-		VALUES(?,?,?,?,?,?,?,CASE WHEN ?='project_policy_preauth' THEN 'preauthorized' ELSE 'explicit' END,
-		CAST(? AS TEXT),?,?,?,?,?,?,?,?,CASE WHEN ?='revoked' THEN 'user' END,?,?)`,
-		m.ID, m.ProjectID, m.ChannelID, m.TaskID, m.TaskRevision, m.AuthorityGeneration, m.AuthorityKind, m.AuthorityKind,
+		VALUES(?,?,?,?,?,?,?,
+		CAST(? AS TEXT),?,?,?,?,?,?,?,CASE WHEN ?='revoked' THEN 'user' END,?,?)`,
+		m.ID, m.ProjectID, m.ChannelID, m.TaskID, m.TaskRevision, m.AuthorityGeneration, m.AuthorityKind,
 		m.PolicyRevision, nullZero(m.OriginMessageID), m.Objective, m.Description, m.Requirement, nullZero(m.AssigneeMemberID),
-		jsonArray(m.GrantIDs), m.Status, optionalTime(m.RevokedAt), m.Status, m.RevokeReason, stamp(m.CreatedAt))
+		m.Status, optionalTime(m.RevokedAt), m.Status, m.RevokeReason, stamp(m.CreatedAt))
 }
 
 func (r repository) EndMandate(s domain.Scope, id domain.ID, status domain.MandateStatus, reason string, at time.Time) error {

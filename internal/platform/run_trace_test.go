@@ -154,29 +154,6 @@ func TestRunTraceQuestionResume(t *testing.T) {
 	response[any](t, f.request(http.MethodGet, traceURL(author), "", "", ""), http.StatusNotFound)
 }
 
-func TestRunTraceRevokedAccess(t *testing.T) {
-	f := collaborationSetup(t, true)
-	run := f.next(t)
-	close(run.release)
-	waitFor(t, func() bool {
-		record, err := f.s.AgentRun(f.ctx, run.identity.TurnID)
-		return err == nil && record.State == domain.RunSucceeded
-	})
-	if trace := getTrace(t, f, run); len(trace.Runs) == 0 {
-		t.Fatal("授权有效时运行不可见")
-	}
-	response[any](t, f.request(http.MethodGet, traceURL(run)+"?channel_id=foreign", "", "", ""), http.StatusBadRequest)
-	response[any](t, f.request(http.MethodGet, "/api/v1/me/agent-runs/missing/trace", "", "", ""), http.StatusNotFound)
-	grants, err := f.s.Grants(f.ctx, f.scope, domain.PageQuery{})
-	if err != nil || len(grants.Items) != 1 {
-		t.Fatalf("授权数量 %d, %v", len(grants.Items), err)
-	}
-	if _, err := f.s.RevokeGrant(f.ctx, f.scope, grants.Items[0].ID, key("revoke-trace")); err != nil {
-		t.Fatal(err)
-	}
-	response[any](t, f.request(http.MethodGet, traceURL(run), "", "", ""), http.StatusNotFound)
-}
-
 func TestRunTraceDiscussion(t *testing.T) {
 	f := newFixture(t)
 	first := f.member(t, "北辰", domain.Permanent)

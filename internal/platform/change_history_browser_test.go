@@ -29,7 +29,7 @@ func TestProjectAndTaskChangeHistory(t *testing.T) {
 	other.scope = f.fixtureChannel(t, "文档", "history channel")
 	developer := f.member(t, "开发成员", domain.Permanent)
 	documenter := other.member(t, "文档成员", domain.Permanent)
-	first, grant := f.authorizeWrite(t, developer, repo)
+	first, _ := f.authorizeWrite(t, developer, repo)
 	second, _ := other.authorizeWrite(t, documenter, repo)
 	type edit struct {
 		request  domain.RunRequest
@@ -153,10 +153,11 @@ func TestProjectAndTaskChangeHistory(t *testing.T) {
 		t.Fatalf("跨项目查询泄漏记录 %v", err)
 	}
 	verifyChangesBrowser(t, f.s, "change-history")
-	if _, err := f.s.RevokeGrant(f.ctx, f.scope, grant.ID, key("revoke first")); err != nil {
+	archived := true
+	if _, err := f.s.UpdateChannel(f.ctx, f.scope, domain.ScopeUpdate{Archived: &archived}, key("archive first")); err != nil {
 		t.Fatal(err)
 	}
 	if len(changes(first.ID, "", 10).Items) != 0 {
-		t.Fatal("任务撤权后仍可读取")
+		t.Fatal("频道归档后仍可读取任务变更")
 	}
 }

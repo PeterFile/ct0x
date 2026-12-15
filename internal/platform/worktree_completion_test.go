@@ -15,7 +15,7 @@ import (
 )
 
 func TestWorktreeCompletion(t *testing.T) {
-	for _, scenario := range []string{"sealed", "pending", "answered", "revoked", "replaced", "cancelled", "owner_left",
+	for _, scenario := range []string{"sealed", "pending", "answered", "cancelled", "owner_left",
 		"new_attempt", "dispatch", "revised", "tampered", "missing_receipt"} {
 		t.Run(scenario, func(t *testing.T) {
 			ask := scenario == "pending" || scenario == "answered" || scenario == "cancelled"
@@ -40,10 +40,6 @@ func TestWorktreeCompletion(t *testing.T) {
 				}
 				q := questions.Items[0]
 				_, err = f.s.AnswerDecision(f.ctx, q.ID, domain.AnswerInput{Version: q.Version, Text: "不用调整"}, key("answer"))
-			case "revoked":
-				_, err = f.s.RevokeGrant(f.ctx, f.scope, f.grant.ID, key("revoke"))
-			case "replaced":
-				_, err = f.s.SaveGrant(f.ctx, f.scope, f.grant.ID, f.grant.GrantInput, key("replace"))
 			case "cancelled":
 				_, err = f.s.CancelTask(f.ctx, f.scope, task.ID, "停止修改", key("cancel"))
 			case "owner_left":
@@ -103,7 +99,7 @@ func TestWorktreeCompletion(t *testing.T) {
 type sealedWorktreeFixture struct {
 	fixture
 	task    domain.Task
-	grant   domain.WorkspaceGrant
+	grant   domain.ProjectRoot
 	attempt domain.Attempt
 	note    string
 	git     func(...string) string
@@ -164,7 +160,7 @@ func sealedWorktree(t *testing.T, ask, incomplete bool) sealedWorktreeFixture {
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool {
+	waitForLaunchTest(t, func() bool {
 		runs, err := f.s.Attempts(f.ctx, f.scope, task.ID, domain.PageQuery{})
 		if err != nil || len(runs.Items) != 1 || runs.Items[0].State != domain.RunSucceeded {
 			return false

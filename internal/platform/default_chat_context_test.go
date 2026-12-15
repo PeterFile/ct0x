@@ -45,5 +45,8 @@ func TestDefaultFollowupRebuildRetainsRecentAndQuotedMessages(t *testing.T) {
 	if strings.Contains(req.Prompt, "过去的闲聊0") || strings.Contains(req.Prompt, strings.Repeat("具体输出。", 64)) {
 		t.Fatal("带入了陈旧闲聊或整段输出")
 	}
+	if strings.Contains(req.SystemPrompt, "普通聊天不能直接读写项目") || !strings.Contains(req.SystemPrompt, "单独开树") {
+		t.Fatal("主频道仍要求额外授权或未限制单独提交的范围")
+	}
 	t.Logf("followup_prompt_bytes=%d system_bytes=%d", len(req.Prompt), len(req.SystemPrompt))
 }

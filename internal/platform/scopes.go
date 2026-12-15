@@ -22,9 +22,6 @@ func (s *Service) createProjectOn(ctx context.Context, target domain.ExecutionNo
 	if in.Name == "" {
 		return domain.Project{}, domain.Invalid
 	}
-	if in.PolicyTier == "" {
-		in.PolicyTier = domain.ChatOnly
-	}
 	var rootKey string
 	if in.RootPath != "" {
 		root, err := node.ResolveRoot(in.RootPath)
@@ -273,11 +270,6 @@ func (s *Service) LeaveMember(ctx context.Context, scope domain.Scope, id domain
 }
 
 func (s *Service) SavePolicy(ctx context.Context, scope domain.Scope, in domain.PolicyInput, m domain.Mutation) (domain.Policy, error) {
-	if in.NetworkMode != nil {
-		if err := validateNetworkMode(*in.NetworkMode); err != nil {
-			return domain.Policy{}, err
-		}
-	}
 	defaultPolicyLimits(&in)
 	return mutateScope(ctx, s, "save_policy", domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Policy, error) {
 		var p domain.Policy
@@ -286,19 +278,6 @@ func (s *Service) SavePolicy(ctx context.Context, scope domain.Scope, in domain.
 			return p, err
 		}
 		p = domain.Policy{ID: newID(), Scope: scope, PolicyInput: in, CreatedAt: now()}
-		if p.Tier == "" {
-			p.Tier = previous.Tier
-		}
-		switch {
-		case p.NetworkMode == nil:
-			p.NetworkMode = previous.NetworkMode
-		case *p.NetworkMode == "":
-			p.NetworkMode = nil
-		}
-		p.EffectiveNetworkMode, err = policyNetworkMode(tx, p)
-		if err != nil {
-			return p, err
-		}
 		if p.CoordinatorMemberID != "" && previous.CoordinatorMemberID != "" && p.CoordinatorMemberID != previous.CoordinatorMemberID {
 			return p, domain.Problem{Code: domain.Conflict, Message: "默认接话人已由频道管理，请在频道设置中改选"}
 		}
@@ -335,62 +314,6 @@ func (s *Service) SavePolicy(ctx context.Context, scope domain.Scope, in domain.
 		}
 		return p, publishPolicyChange(tx, events, p)
 	})
-}
-
-func (s *Service) SaveGrant(ctx context.Context, scope domain.Scope, id domain.ID, in domain.GrantInput, m domain.Mutation) (domain.WorkspaceGrant, error) {
-	var signals []domain.Turn
-	result, err := mutateScope(ctx, s, "save_grant:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.WorkspaceGrant, error) {
-		var g domain.WorkspaceGrant
-		node, err := s.projectExecutionNode(tx, scope.ProjectID)
-		if err != nil {
-			return g, err
-		}
-		root, err := node.ResolveRoot(in.Root)
-		if err != nil {
-			return g, domain.Problem{Code: domain.Invalid, Message: "授权目录无法解析"}
-		}
-		if containsPath(root.LocalPath, s.cfg.DataDir) || containsPath(s.cfg.DataDir, root.LocalPath) {
-			return g, domain.Forbidden
-		}
-		g = domain.WorkspaceGrant{ID: newID(), ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, GrantInput: in,
-			ResolvedRoot: root.Path, ResourceKey: root.ResourceKey, NodeID: node.ID, Status: domain.GrantActive, CreatedAt: now()}
-		if id != "" {
-			signals, err = revokeWorkspaceAccess(tx, events, scope, id, g.CreatedAt)
-			if err != nil {
-				return g, err
-			}
-			emit(events, domain.EventDecision, domain.Scope{ProjectID: g.ProjectID, ChannelID: g.ChannelID}, id)
-		}
-		emit(events, domain.EventGrant, scope, g.ID)
-		return g, tx.InsertGrant(g)
-	})
-	if err == nil {
-		s.signalCancellation(ctx, signals)
-	}
-	return result, err
-}
-
-func (s *Service) RevokeGrant(ctx context.Context, scope domain.Scope, id domain.ID, m domain.Mutation) (domain.WorkspaceGrant, error) {
-	var signals []domain.Turn
-	result, err := mutateScope(ctx, s, "revoke_grant:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.WorkspaceGrant, error) {
-		g, err := tx.Grant(scope, id)
-		if err != nil || g.Status == domain.GrantRevoked {
-			return g, err
-		}
-		at := now()
-		signals, err = revokeWorkspaceAccess(tx, events, scope, id, at)
-		if err != nil {
-			return g, err
-		}
-		g.Status, g.RevokedAt = domain.GrantRevoked, &at
-		emit(events, domain.EventGrant, scope, id)
-		emit(events, domain.EventDecision, domain.Scope{ProjectID: g.ProjectID, ChannelID: g.ChannelID}, id)
-		return g, nil
-	})
-	if err == nil {
-		s.signalCancellation(ctx, signals)
-	}
-	return result, err
 }
 
 func containsPath(root, path string) bool {

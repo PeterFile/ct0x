@@ -285,7 +285,7 @@ func compactionAuthority(r domain.Reader, session domain.Session, taskID domain.
 		return "", err
 	}
 	var mandate domain.ID
-	var workspace []domain.WorkspaceGrant
+	var workspace []domain.ProjectRoot
 	if taskID != "" {
 		task, err := r.Task(session.Scope, taskID)
 		if err != nil {
@@ -299,11 +299,11 @@ func compactionAuthority(r domain.Reader, session domain.Session, taskID domain.
 			return "", err
 		}
 		mandate = task.Mandate.ID
-		workspace, err = taskGrants(r, session.Scope, task, session.MemberID)
+		workspace, err = taskProjectRoots(r, session.Scope, task, session.MemberID)
 		if err != nil {
 			return "", err
 		}
-		slices.SortFunc(workspace, func(a, b domain.WorkspaceGrant) int { return strings.Compare(string(a.ID), string(b.ID)) })
+		slices.SortFunc(workspace, func(a, b domain.ProjectRoot) int { return strings.Compare(string(a.ID), string(b.ID)) })
 	}
 	payload, err := json.Marshal(struct {
 		Scope            domain.Scope
@@ -315,7 +315,7 @@ func compactionAuthority(r domain.Reader, session domain.Session, taskID domain.
 		Revision         int64
 		Mandate          domain.ID
 		ToolRevision     int64
-		Workspace        []domain.WorkspaceGrant
+		Workspace        []domain.ProjectRoot
 	}{session.Scope, p, member.ID, member.ProviderID, member.Model, member.Tools, taskID, assignment, taskRevision, mandate, member.ToolRevision, workspace})
 	if err != nil {
 		return "", err

@@ -51,8 +51,6 @@ CREATE TABLE agent_profiles (
     thinking_level TEXT NOT NULL DEFAULT '',
     skills_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(skills_json) AND json_type(skills_json) = 'array'),
     tools_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(tools_json) AND json_type(tools_json) = 'array'),
-    permission_requirements_json TEXT NOT NULL DEFAULT '[]'
-        CHECK(json_valid(permission_requirements_json) AND json_type(permission_requirements_json) = 'array'),
     created_at TEXT NOT NULL CHECK(created_at <> ''),
     updated_at TEXT NOT NULL CHECK(updated_at <> ''),
     archived_at TEXT
@@ -70,9 +68,6 @@ CREATE TABLE projects (
     root_path TEXT NOT NULL DEFAULT '',
     root_resource_key TEXT NOT NULL DEFAULT '',
     node_id TEXT NOT NULL,
-    -- Decision 2C: default policy template is `chat_only` ("opening a folder != granting permissions").
-    default_policy_tier TEXT NOT NULL DEFAULT 'chat_only'
-        CHECK(default_policy_tier IN ('chat_only', 'read_only_collab', 'authorized_write')),
     created_at TEXT NOT NULL CHECK(created_at <> ''),
     archived_at TEXT,
     UNIQUE(id, node_id),
@@ -131,14 +126,8 @@ CREATE TABLE channel_policies (
 
     revision INTEGER NOT NULL CHECK(revision > 0),
     is_current INTEGER NOT NULL DEFAULT 1 CHECK(is_current IN (0, 1)),
-    tier TEXT NOT NULL DEFAULT 'chat_only'
-        CHECK(tier IN ('chat_only', 'read_only_collab', 'authorized_write')),
     enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0, 1)),
     allow_preparation INTEGER NOT NULL DEFAULT 0 CHECK(allow_preparation IN (0, 1)),
-    allow_auto_text INTEGER NOT NULL DEFAULT 0 CHECK(allow_auto_text IN (0, 1)),
-    allow_workspace_changes INTEGER NOT NULL DEFAULT 0 CHECK(allow_workspace_changes IN (0, 1)),
-    investigation_scope_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(investigation_scope_json)),
-    max_admissions INTEGER NOT NULL DEFAULT 4 CHECK(max_admissions BETWEEN 1 AND 100),
     max_invite_hops INTEGER NOT NULL DEFAULT 2 CHECK(max_invite_hops BETWEEN 0 AND 2),
     max_members INTEGER NOT NULL DEFAULT 20 CHECK(max_members BETWEEN 1 AND 200),
     allow_zero_member_preset INTEGER NOT NULL DEFAULT 0 CHECK(allow_zero_member_preset IN (0, 1)),
@@ -149,36 +138,12 @@ CREATE TABLE channel_policies (
     discussion_budget INTEGER NOT NULL DEFAULT 0 CHECK(discussion_budget BETWEEN 0 AND 20),
     coordinator_member_id TEXT,
     allowed_worker_ids_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(allowed_worker_ids_json)),
-    preauthorization_message_id TEXT,
     command_source_id TEXT NOT NULL DEFAULT '',
     authorized_by TEXT NOT NULL DEFAULT 'user' CHECK(authorized_by = 'user'),
     created_at TEXT NOT NULL CHECK(created_at <> ''),
     FOREIGN KEY(channel_id, project_id) REFERENCES channels(id, project_id) ON DELETE RESTRICT,
     FOREIGN KEY(coordinator_member_id, project_id, channel_id)
-        REFERENCES channel_members(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(preauthorization_message_id, project_id, channel_id)
-        REFERENCES messages(id, project_id, channel_id) DEFERRABLE INITIALLY DEFERRED
-) STRICT, WITHOUT ROWID;
-
-CREATE TABLE workspace_grants (
-    id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
-    project_id TEXT NOT NULL,
-    channel_id TEXT NOT NULL,
-    member_id TEXT NOT NULL,
-    root TEXT NOT NULL CHECK(root <> ''),
-    resolved_root TEXT NOT NULL CHECK(resolved_root <> ''),
-    resource_key TEXT NOT NULL CHECK(resource_key LIKE 'workspace:%'),
-    scope TEXT NOT NULL CHECK(scope IN ('read_only', 'read_write')),
-    node_id TEXT NOT NULL,
-    authorized_by TEXT NOT NULL DEFAULT 'user' CHECK(authorized_by = 'user'),
-    status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'revoked')),
-    created_at TEXT NOT NULL CHECK(created_at <> ''),
-    revoked_at TEXT,
-    revoked_by TEXT,
-    CHECK((status = 'revoked') = (revoked_at IS NOT NULL)),
-    FOREIGN KEY(member_id, project_id, channel_id)
-        REFERENCES channel_members(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(project_id, node_id) REFERENCES projects(id, node_id) ON DELETE RESTRICT
+        REFERENCES channel_members(id, project_id, channel_id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE context_facts (
@@ -217,9 +182,9 @@ CREATE TABLE messages (
     project_id TEXT NOT NULL,
     channel_id TEXT NOT NULL,
     task_id TEXT,
+    references_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(references_json) AND json_type(references_json) = 'array'),
     subarea_id TEXT,
     background INTEGER NOT NULL DEFAULT 0 CHECK(background IN (0,1)),
-    references_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(references_json) AND json_type(references_json) = 'array'),
     recipient_member_ids_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(recipient_member_ids_json) AND json_type(recipient_member_ids_json) = 'array'),
     sender_id TEXT NOT NULL CHECK(sender_id <> ''),
     source_kind TEXT NOT NULL DEFAULT 'unknown'
@@ -410,7 +375,6 @@ CREATE TABLE tasks (
     description TEXT NOT NULL DEFAULT '',
     requirement TEXT NOT NULL DEFAULT '',
     kind TEXT NOT NULL DEFAULT 'general' CHECK(kind IN ('general', 'coding')),
-    workspace_write INTEGER NOT NULL DEFAULT 0 CHECK(workspace_write IN (0, 1)),
     assignee_member_id TEXT,
     status TEXT NOT NULL DEFAULT 'open'
         CHECK(status IN ('open', 'handover_pending', 'completed', 'cancelled')),
@@ -449,15 +413,13 @@ CREATE TABLE mandates (
     routing_kind TEXT NOT NULL DEFAULT 'create_new' CHECK(routing_kind IN ('create_new', 'link_existing')),
     origin_message_id TEXT,
     authority_kind TEXT NOT NULL DEFAULT 'local_user_explicit'
-        CHECK(authority_kind IN ('local_user_explicit', 'project_policy_preauth')),
+        CHECK(authority_kind = 'local_user_explicit'),
     authorized_by TEXT NOT NULL DEFAULT 'user' CHECK(authorized_by = 'user'),
-    strength TEXT NOT NULL DEFAULT 'explicit' CHECK(strength IN ('explicit', 'preauthorized')),
     policy_revision TEXT NOT NULL CHECK(policy_revision <> ''),
     objective TEXT NOT NULL CHECK(trim(objective) <> ''),
     description TEXT NOT NULL DEFAULT '',
     requirement TEXT NOT NULL DEFAULT '',
     assignee_member_id TEXT,
-    grant_ids_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(grant_ids_json) AND json_type(grant_ids_json) = 'array'),
     status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'revoked', 'superseded')),
     revoked_at TEXT,
     revoked_by TEXT,
@@ -605,7 +567,7 @@ CREATE TABLE decisions (
     mandate_id TEXT,
     authority_generation INTEGER CHECK(authority_generation IS NULL OR authority_generation > 0),
     owner_member_id TEXT,
-    kind TEXT NOT NULL CHECK(kind IN ('decision', 'authorization', 'unblock', 'clarification', 'handover')),
+    kind TEXT NOT NULL CHECK(kind IN ('decision', 'unblock', 'clarification', 'handover')),
     relay TEXT NOT NULL CHECK(relay IN ('task_owner', 'origin_channel')),
     recipient_id TEXT NOT NULL CHECK(recipient_id = 'user'),
     source_message_id TEXT NOT NULL,
@@ -780,10 +742,6 @@ CREATE UNIQUE INDEX idx_channel_policies_channel_current
     ON channel_policies(project_id, channel_id)
     WHERE is_current = 1;
 
-CREATE UNIQUE INDEX idx_workspace_grants_active_member_scope
-    ON workspace_grants(project_id, channel_id, member_id, resource_key, scope)
-    WHERE status = 'active';
-
 CREATE UNIQUE INDEX idx_context_fact_head
     ON context_facts(project_id, channel_id, task_id, task_revision, slot)
     WHERE is_head = 1;
@@ -872,33 +830,17 @@ WHEN OLD.status IN ('revoked', 'superseded')
   OR NEW.origin_message_id IS NOT OLD.origin_message_id
   OR NEW.authority_kind <> OLD.authority_kind
   OR NEW.authorized_by <> OLD.authorized_by
-  OR NEW.strength <> OLD.strength
   OR NEW.policy_revision <> OLD.policy_revision
   OR NEW.objective <> OLD.objective
   OR NEW.description <> OLD.description
   OR NEW.requirement <> OLD.requirement
   OR NEW.assignee_member_id IS NOT OLD.assignee_member_id
-  OR NEW.grant_ids_json <> OLD.grant_ids_json
   OR NEW.created_at <> OLD.created_at
 BEGIN SELECT RAISE(ABORT, 'mandates core terms are immutable and revoked/superseded mandates cannot mutate'); END;
 
 CREATE TRIGGER project_execution_node_immutable BEFORE UPDATE OF node_id ON projects
 WHEN NEW.node_id <> OLD.node_id
 BEGIN SELECT RAISE(ABORT, 'project execution node is immutable'); END;
-
-CREATE TRIGGER workspace_grants_no_unrevoke_or_core_mutate BEFORE UPDATE ON workspace_grants
-WHEN OLD.status = 'revoked'
-  OR NEW.project_id <> OLD.project_id
-  OR NEW.channel_id <> OLD.channel_id
-  OR NEW.member_id <> OLD.member_id
-  OR NEW.root <> OLD.root
-  OR NEW.resolved_root <> OLD.resolved_root
-  OR NEW.resource_key <> OLD.resource_key
-  OR NEW.scope <> OLD.scope
-  OR NEW.node_id <> OLD.node_id
-  OR NEW.authorized_by <> OLD.authorized_by
-  OR NEW.created_at <> OLD.created_at
-BEGIN SELECT RAISE(ABORT, 'workspace_grants core terms are immutable and revoked grants cannot be restored'); END;
 
 CREATE TABLE channel_dispatch_intents (
     sequence INTEGER NOT NULL CHECK(sequence > 0),
@@ -991,9 +933,10 @@ CREATE TABLE turn_execution_roots (
     resource_key TEXT NOT NULL CHECK(resource_key LIKE 'workspace:%'),
     project_id TEXT NOT NULL,
     channel_id TEXT NOT NULL,
-    attempt_id TEXT NOT NULL,
+    attempt_id TEXT,
     member_id TEXT NOT NULL,
-    source_grant_id TEXT,
+    source_root_id TEXT,
+    delegation_id TEXT,
     resolved_root TEXT NOT NULL CHECK(resolved_root <> ''),
     created_at TEXT NOT NULL CHECK(created_at <> ''),
     PRIMARY KEY(turn_id, node_id, resource_key),
@@ -1001,7 +944,7 @@ CREATE TABLE turn_execution_roots (
         REFERENCES turns(id, project_id, channel_id, member_id) ON DELETE RESTRICT,
     FOREIGN KEY(attempt_id, project_id, channel_id)
         REFERENCES attempts(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(source_grant_id) REFERENCES workspace_grants(id) ON DELETE RESTRICT
+    FOREIGN KEY(delegation_id) REFERENCES task_work_delegations(id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX idx_turn_execution_roots_node ON turn_execution_roots(node_id, resource_key);
@@ -1194,15 +1137,6 @@ WHEN NOT EXISTS(
 	AND receipt.actor_id='user' AND receipt.event_type='scope_hard_deleted'
 	WHERE permit.project_id=OLD.project_id
 			AND (permit.channel_id='' OR permit.channel_id=OLD.channel_id)) BEGIN SELECT RAISE(ABORT, 'mandates is immutable and cannot be deleted'); END;
-
-CREATE TRIGGER workspace_grants_no_delete BEFORE DELETE ON workspace_grants
-WHEN NOT EXISTS(
-	SELECT 1 FROM scope_purge_permits permit JOIN audit_events receipt
-	ON receipt.id=permit.receipt AND receipt.project_id=permit.project_id
-	AND COALESCE(receipt.channel_id,'')=permit.channel_id
-	AND receipt.actor_id='user' AND receipt.event_type='scope_hard_deleted'
-	WHERE permit.project_id=OLD.project_id
-			AND (permit.channel_id='' OR permit.channel_id=OLD.channel_id)) BEGIN SELECT RAISE(ABORT, 'workspace_grants cannot be deleted'); END;
 
 CREATE TRIGGER keep_messages_sequence AFTER INSERT ON messages
 			BEGIN UPDATE sequence_high_water SET value=max(value,NEW.sequence) WHERE name='messages'; END;

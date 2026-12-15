@@ -28,7 +28,7 @@ func TestZeroMemberSelectionReusesPermittedConfiguration(t *testing.T) {
 				}
 				return p.ID
 			}
-			restricted := saveProfile(domain.ProfileInput{Name: "ZZZ", Role: "导出故障", ProviderID: "test", Model: "restricted", PermissionRequirements: []domain.GrantScope{domain.ReadOnly}})
+			restricted := saveProfile(domain.ProfileInput{Name: "ZZZ", Role: "导出故障", ProviderID: "offline", Model: "restricted"})
 			saveProfile(domain.ProfileInput{Name: "YYY", Role: "导出故障", ProviderID: "offline", Model: "offline"})
 			var specialist domain.ID
 			if tc.addSpecialist {

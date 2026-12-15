@@ -174,7 +174,7 @@ func TestRunTraceStatsUncertainRetry(t *testing.T) {
 }
 
 func TestRunTraceStatsVisibleWindow(t *testing.T) {
-	f := collaborationSetup(t, true)
+	f := collaborationSetup(t, false)
 	owner := f.next(t)
 	close(owner.release)
 	waitFor(t, func() bool {
@@ -212,12 +212,5 @@ func TestRunTraceStatsVisibleWindow(t *testing.T) {
 		trace.Stats.ElapsedMS != nil || trace.Stats.Usage.Calls != 597 || trace.Stats.Usage.Output != 597 {
 		t.Fatalf("超限追踪未只统计可见轮次 %d %d %+v", len(trace.Runs), points, trace.Stats)
 	}
-	grants, err := f.s.Grants(f.ctx, f.scope, domain.PageQuery{})
-	if err != nil || len(grants.Items) != 1 {
-		t.Fatalf("授权数量 %d, %v", len(grants.Items), err)
-	}
-	if _, err := f.s.RevokeGrant(f.ctx, f.scope, grants.Items[0].ID, key("revoke-trace-usage")); err != nil {
-		t.Fatal(err)
-	}
-	response[any](t, f.request("GET", traceURL(owner), "", "", ""), http.StatusNotFound)
+
 }

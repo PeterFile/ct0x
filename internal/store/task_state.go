@@ -43,14 +43,7 @@ const taskPhase = `CASE
 		AND op.channel_id=t.channel_id AND op.task_id=t.id AND op.outcome='pending') THEN 'blocked'
 	WHEN EXISTS (SELECT 1 FROM assignments a JOIN mandates m ON m.id=a.mandate_id
 		WHERE a.task_id=t.id AND a.status='active' AND (m.status<>'active' OR
-			m.task_revision_at_admission<>t.revision OR m.assignee_member_id IS NOT a.worker_member_id OR (
-				(m.authority_kind='project_policy_preauth' OR t.workspace_write OR json_array_length(m.grant_ids_json)>0)
-				AND CAST(m.policy_revision AS INTEGER)<>COALESCE((SELECT cp.revision FROM channel_policies cp
-					WHERE cp.project_id=t.project_id AND cp.channel_id=t.channel_id AND ` + currentPolicy + `),0))
-			OR EXISTS (
-				SELECT 1 FROM json_each(m.grant_ids_json) ref LEFT JOIN workspace_grants g
-				ON g.id=ref.value AND g.project_id=t.project_id AND g.channel_id=t.channel_id
-				AND g.member_id=a.worker_member_id AND g.status='active' WHERE g.id IS NULL))) THEN 'blocked'
+			m.task_revision_at_admission<>t.revision OR m.assignee_member_id IS NOT a.worker_member_id)) THEN 'blocked'
 	WHEN (` + taskPauseEvent + `)='pause_requested' THEN 'blocked'
 	WHEN ` + taskWakeupPending + ` THEN 'queued'
 	WHEN EXISTS (SELECT 1 FROM attempts a WHERE a.id=t.active_attempt_id AND a.state IN (

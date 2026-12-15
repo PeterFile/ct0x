@@ -188,7 +188,7 @@ func (r repository) runWorkspaceAccess(run domain.AgentRun) (string, error) {
 	}
 	record, err := r.NativeWorkerRecord(run.Scope, run.ID)
 	if errors.Is(err, domain.NotFound) {
-		return "本轮未记录原生工作区。", nil
+		return "本轮未记录原生工作区，文件工具按任务权限单独核验。", nil
 	}
 	if err != nil {
 		return "", err
@@ -196,7 +196,7 @@ func (r repository) runWorkspaceAccess(run domain.AgentRun) (string, error) {
 	if slices.ContainsFunc(record.Scope.Roots, func(root domain.NativeExecutionRoot) bool { return root.Writable }) {
 		return "本轮原生执行按任务授权读写，写入范围由物理目录锁限定。", nil
 	}
-	return "本轮原生执行只读，不能修改项目。", nil
+	return "本轮原生执行只读，命令和文件工具均不能修改项目。", nil
 }
 
 const runAuditScope = `a.entity_type='turn' AND a.entity_id=? AND a.project_id=? AND a.channel_id=? AND a.actor_id=?`

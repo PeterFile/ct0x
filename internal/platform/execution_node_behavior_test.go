@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/platform"
 	"agentworkspace/internal/store"
@@ -65,7 +64,7 @@ func nodeBehaviorProject(t *testing.T, db *store.Store, s *platform.Service, nod
 			return err
 		}
 		return tx.InsertProject(domain.Project{ID: project, WorkspaceID: ws.ID, NodeID: node,
-			ProjectInput: domain.ProjectInput{Name: suffix, PolicyTier: domain.ChatOnly}, CreatedAt: time.Now().UTC()})
+			ProjectInput: domain.ProjectInput{Name: suffix, RootPath: "/repo"}, RootResourceKey: nodeBehaviorResourceKey, CreatedAt: time.Now().UTC()})
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -77,36 +76,9 @@ func nodeBehaviorProject(t *testing.T, db *store.Store, s *platform.Service, nod
 	return fixture{ctx: ctx, db: db, s: s, scope: domain.Scope{ProjectID: project, ChannelID: ch.ID}}
 }
 
-func authorizeNodeBehaviorWrite(t *testing.T, f fixture, member domain.Member, root string) (domain.Task, domain.WorkspaceGrant) {
+func authorizeNodeBehaviorWrite(t *testing.T, f fixture, member domain.Member, root string) (domain.Task, domain.ProjectRoot) {
 	t.Helper()
-	grant, err := f.s.SaveGrant(f.ctx, f.scope, "", domain.GrantInput{MemberID: member.ID, Root: root, Scope: domain.ReadWrite}, key("node write grant"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	spec := fixtureDirectoryRoute(routeproposal.RequestWork, routeproposal.WorkspaceWrite, grant)
-	spec.SpeakerNames = []string{member.Name}
-	content := "请修改文件并发布结果，执行人为" + member.Name + "。"
-	fixtureRoutes.Store(content, spec)
-	defer fixtureRoutes.Delete(content)
-	sent := f.message(t, domain.MessageInput{Content: content}, key("node write request"))
-	routeMessage(t, f, sent.Message.ID, domain.MessageRouteClarification)
-	decisions, err := f.s.PendingDecisions(f.ctx, f.scope, domain.PageQuery{})
-	if err != nil || len(decisions.Items) != 1 {
-		t.Fatalf("pending write decision: %+v, %v", decisions, err)
-	}
-	decision := decisions.Items[0]
-	if decision.SourceMessageID != sent.Message.ID || decision.Question.RequestedTask == nil || !decision.Question.RequestedTask.WorkspaceWrite {
-		t.Fatalf("write authorization for %s: %+v", sent.Message.ID, decision)
-	}
-	choice := grantDecisionChoice(t, &decision, grant)
-	if _, err := f.s.AnswerDecision(f.ctx, decision.ID, domain.AnswerInput{Version: decision.Version, OptionIndex: &choice}, key("node allow write")); err != nil {
-		t.Fatal(err)
-	}
-	tasks, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
-	if err != nil || len(tasks.Items) != 1 {
-		t.Fatalf("approved node task: %+v, %v", tasks, err)
-	}
-	return tasks.Items[0], grant
+	return f.authorizeWrite(t, member, root)
 }
 
 func nodeBehaviorRun(ctx context.Context, s *platform.Service, request domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionIdentity, error) {
@@ -267,7 +239,7 @@ func TestExecutionNodesIsolateClaimsAndReconcileOnOwningTransport(t *testing.T) 
 	aliasTask, aliasGrant := authorizeNodeBehaviorWrite(t, alias, memberAlias, "/alias")
 	sharedTask, _ := authorizeNodeBehaviorWrite(t, shared, memberShared, "/repo")
 	_, grantB := authorizeNodeBehaviorWrite(t, b, memberB, "/repo")
-	if aliasGrant.Root != "/alias" || aliasGrant.ResolvedRoot != grantA.ResolvedRoot || aliasGrant.NodeID != grantA.NodeID ||
+	if aliasGrant.ResolvedRoot != grantA.ResolvedRoot || aliasGrant.NodeID != grantA.NodeID ||
 		aliasGrant.ResourceKey != grantA.ResourceKey || grantB.NodeID != nodeB || grantB.ResolvedRoot != grantA.ResolvedRoot ||
 		grantB.ResourceKey != grantA.ResourceKey {
 		t.Fatalf("expected scoped aliases and matching cross-node resource keys: A=%+v alias=%+v B=%+v", grantA, aliasGrant, grantB)

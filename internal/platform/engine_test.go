@@ -81,10 +81,8 @@ func newFixture(t *testing.T, adapters ...provider.AdapterDescriptor) fixture {
 
 func newFixtureWithRouter(t *testing.T, router platform.MessageRouter, projectRoot string, adapters ...provider.AdapterDescriptor) fixture {
 	t.Helper()
+	t.Helper()
 	dir := t.TempDir()
-	if projectRoot == "" {
-		projectRoot = dir
-	}
 	databasePath := filepath.Join(dir, "workspace.db")
 	db, err := store.Open(databasePath)
 	if err != nil {
@@ -114,9 +112,6 @@ func newFixtureWithRouter(t *testing.T, router platform.MessageRouter, projectRo
 	pr, err := s.CreateProject(ctx, domain.ProjectInput{Name: "测试", RootPath: projectRoot}, key("project"))
 	if err != nil {
 		t.Fatal(err)
-	}
-	if pr.PolicyTier != domain.ChatOnly {
-		t.Fatalf("project %+v", pr)
 	}
 	ch, err := s.CreateChannel(ctx, pr.ID, domain.ChannelInput{Name: "群"}, key("channel"))
 	if err != nil {
@@ -290,10 +285,10 @@ func TestNativeDeltaAndAcceptedUsage(t *testing.T) {
 	})
 }
 
-func TestCreateTaskGrantsNothingAndTemporaryLeaveHasHandover(t *testing.T) {
+func TestUnassignedTaskWaitsAndTemporaryLeaveHasHandover(t *testing.T) {
 	f := newFixture(t)
 	one := f.member(t, "甲", domain.Temporary)
-	unapproved, err := f.s.CreateTask(f.ctx, f.scope, domain.TaskInput{Title: "待办", AssigneeMemberID: one.ID}, key("draft"))
+	unapproved, err := f.s.CreateTask(f.ctx, f.scope, domain.TaskInput{Title: "待办"}, key("draft"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,12 +297,8 @@ func TestCreateTaskGrantsNothingAndTemporaryLeaveHasHandover(t *testing.T) {
 	}
 	result := f.routedMessage(t, domain.MessageInput{Content: "请写一份报告"}, key("request"),
 		fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "写一份报告", SpeakerNames: []string{one.Name}})
-	if result.Decision == nil || result.Decision.Question.RequestedTask == nil {
+	if result.Task == nil || result.Decision != nil {
 		t.Fatalf("request %+v", result)
-	}
-	choice := 0
-	if _, err := f.s.AnswerDecision(f.ctx, result.Decision.ID, domain.AnswerInput{Version: 1, OptionIndex: &choice}, key("authorize")); err != nil {
-		t.Fatal(err)
 	}
 	if _, err := f.s.LeaveMember(f.ctx, f.scope, one.ID, key("leave")); err != nil {
 		t.Fatal(err)
@@ -429,35 +420,17 @@ func TestMemberBearerIsBoundToRunAndFencesAfterClose(t *testing.T) {
 	})
 }
 
-func (f fixture) authorizeWrite(t *testing.T, member domain.Member, root string) (domain.Task, domain.WorkspaceGrant) {
+func (f fixture) authorizeWrite(t *testing.T, member domain.Member, root string) (domain.Task, domain.ProjectRoot) {
 	t.Helper()
-	g, err := f.s.SaveGrant(f.ctx, f.scope, "", domain.GrantInput{MemberID: member.ID, Root: root, Scope: domain.ReadWrite}, key("write grant"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	project, err := f.s.Project(f.ctx, f.scope.ProjectID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec := fixtureDirectoryRoute(routeproposal.RequestWork, routeproposal.WorkspaceWrite, g)
-	spec.Goal = "修改文件并发布结果"
-	spec.SpeakerNames = []string{member.Name}
-	if project.RootPath == g.ResolvedRoot {
-		spec.Target, spec.RootLabel = routeproposal.CurrentProjectRoot, ""
-	}
-	r := f.routedMessage(t, domain.MessageInput{Content: "请修改文件并发布结果"}, key("write request"), spec)
-	if r.Decision == nil || r.Decision.Question.RequestedTask == nil || !r.Decision.Question.RequestedTask.WorkspaceWrite {
-		t.Fatalf("authorization %+v", r)
-	}
-	choice := grantDecisionChoice(t, r.Decision, g)
-	if _, err := f.s.AnswerDecision(f.ctx, r.Decision.ID, domain.AnswerInput{Version: r.Decision.Version, OptionIndex: &choice}, key("allow write")); err != nil {
+	task, err := f.s.CreateTask(f.ctx, f.scope, domain.TaskInput{Title: "请修改文件并发布结果", AssigneeMemberID: member.ID, Kind: domain.CodingTask}, key("write request"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	tasks, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
-	if err != nil || len(tasks.Items) != 1 {
-		t.Fatalf("tasks %+v %v", tasks, err)
-	}
-	return tasks.Items[0], g
+	return task, domain.ProjectRoot{ID: project.ID, NodeID: project.NodeID, MemberID: member.ID, ResolvedRoot: project.RootPath, ResourceKey: project.RootResourceKey}
 }
 
 const (
@@ -554,7 +527,7 @@ func testReviewedWorktreeApplication(t *testing.T, mode string) {
 	}
 	f.scope = domain.Scope{ProjectID: proj.ID, ChannelID: ch.ID}
 	worker := f.member(t, "编码", domain.Permanent)
-	task, g := f.authorizeWrite(t, worker, repo)
+	task, _ := f.authorizeWrite(t, worker, repo)
 	a, err := f.s.StartAttempt(f.ctx, f.scope, task.ID, domain.AttemptInput{}, key("start worktree"))
 	if err != nil {
 		t.Fatal(err)
@@ -710,9 +683,7 @@ func testReviewedWorktreeApplication(t *testing.T, mode string) {
 		if _, err := f.s.ApplyWorktree(f.ctx, proj.ID, a.ID, input, key("apply reviewed worktree")); !errors.Is(err, domain.Unavailable) {
 			t.Fatalf("simulated loss of merge receipt: %v", err)
 		}
-		if _, err := f.s.RevokeGrant(f.ctx, f.scope, g.ID, key("revoke after Git merge before receipt")); err != nil {
-			t.Fatal(err)
-		}
+
 		pending, err = f.s.WorktreeReview(f.ctx, proj.ID, a.ID, domain.WorktreeReviewQuery{})
 		if err != nil || !pending.ReconcileNeeded || pending.ApplyAllowed || pending.Revision != approved.Revision || runGit("rev-parse", "HEAD") != pin {
 			t.Fatalf("lost merge receipt could not be reconciled: %+v %v", pending, err)
@@ -747,8 +718,8 @@ func testReviewedWorktreeApplication(t *testing.T, mode string) {
 }
 
 func TestUnknownWriteUsesExactPreimageAndDiskEvidence(t *testing.T) {
-	f := newFixture(t)
 	root := t.TempDir()
+	f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
 	worker := f.member(t, "编码", domain.Permanent)
 	_, g := f.authorizeWrite(t, worker, root)
 	release := make(chan struct{})
@@ -889,8 +860,7 @@ func TestNaturalAuthorizationRetainsScopeAcrossChannelNoise(t *testing.T) {
 	input := func(id, content string, mode domain.WorkConstraintMode) domain.TaskWorkInput {
 		t.Helper()
 		added, err := f.s.AddWorkInput(f.ctx, f.scope, task.ID, domain.WorkInput{
-			Content: content, Constraint: content, ConstraintMode: mode, DirectoryLimit: domain.WorkDirectoryUnchanged,
-		}, key(id))
+			Content: content, Constraint: content, ConstraintMode: mode}, key(id))
 		if err != nil {
 			t.Fatal(err)
 		}

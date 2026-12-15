@@ -42,7 +42,7 @@ func TestElapsedBudgetStopsDerivedWakeups(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	f.s = s
-	if _, err := s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true,
+	if _, err := s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Enabled: true,
 		DiscussionBudget: 5, MaxInviteHops: 2, CoordinatorMemberID: a.ID, AllowPreparation: true}, key("enable discussion")); err != nil {
 		t.Fatal(err)
 	}

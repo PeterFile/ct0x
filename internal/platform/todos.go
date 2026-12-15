@@ -1,10 +1,9 @@
 package platform
 
 import (
+	"agentworkspace/internal/domain"
 	"context"
 	"strings"
-
-	"agentworkspace/internal/domain"
 )
 
 func (s *Service) ChannelTodos(ctx context.Context, scope domain.Scope, q domain.PageQuery) (domain.Page[domain.ChannelTodo], error) {

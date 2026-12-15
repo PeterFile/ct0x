@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/httpapi"
 	"agentworkspace/internal/webassets"
@@ -56,23 +55,6 @@ func TestChatAnswerSourceAndReplay(t *testing.T) {
 		run.Trigger.ID != first.AnswerMessageID || run.Trigger.ReplyToMessageID != d.SourceMessageID || run.Trigger.Content != text {
 		t.Fatalf("续办的任务没有收到原问题及答复 %v", err)
 	}
-}
-
-func TestChatAnswerDoesNotGrantAccess(t *testing.T) {
-	f := newFixture(t)
-	member := f.member(t, "执行成员", domain.Permanent)
-	grant := writeGrant(t, f, member.ID, "current grant")
-	proposal := policyDirectoryProposal(grant, routeproposal.WorkspaceWrite)
-	proposal.SpeakerNames = []string{member.Name}
-	request := f.routedMessage(t, domain.MessageInput{Content: "请修改文件 GRANT-101。"}, key("request"), proposal)
-	choice := grantDecisionChoice(t, request.Decision, grant)
-	d := request.Decision
-	path := "/api/v1/me/decisions/" + string(d.ID) + "/answer"
-	body := map[string]any{"version": d.Version, "option_index": choice, "text": "同意", "chat_source": map[string]any{
-		"project_id": d.ProjectID, "channel_id": d.ChannelID, "message_id": d.SourceMessageID,
-	}}
-	libraryResponse[domain.Problem](t, libraryRequest(t, libraryAPI(t, f), http.MethodPost, path, "forged", "", body), http.StatusPreconditionFailed)
-	assertOnlyGrantDecisionPending(t, f, d.ID)
 }
 
 func TestChatAnswersBrowser(t *testing.T) {

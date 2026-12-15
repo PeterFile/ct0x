@@ -190,9 +190,6 @@ func TestChannelAdministratorCreationTransferAndRecovery(t *testing.T) {
 	if _, err := f.s.ReprobeProviders(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.s.SaveProfile(f.ctx, "", domain.ProfileInput{Name: "受限", Role: "写入", ProviderID: "test", PermissionRequirements: []domain.GrantScope{domain.ReadWrite}}, key("restricted preset")); err != nil {
-		t.Fatal(err)
-	}
 	noCandidate := f.fixtureChannel(t, "暂无人选", "empty channel")
 	if c, err := f.s.Channel(f.ctx, noCandidate); err != nil || c.DefaultChatMemberID != "" {
 		t.Fatalf("不应授予受限预设管理权 %+v %v", c, err)
@@ -218,10 +215,7 @@ func TestChannelAdministratorCreationTransferAndRecovery(t *testing.T) {
 		if err != nil || len(members.Items) != 1 || members.Items[0].ID != c.DefaultChatMemberID || members.Items[0].ProfileID != preset.ID {
 			t.Fatalf("预设未复用 %+v %v", members, err)
 		}
-		grants, err := f.s.Grants(f.ctx, scope, domain.PageQuery{})
-		if err != nil || len(grants.Items) != 0 {
-			t.Fatalf("管理权附带目录授权 %+v %v", grants, err)
-		}
+
 	}
 	f.scope = noCandidate
 	a, b := f.member(t, "首位可用成员", domain.Permanent), f.member(t, "另一位可用成员", domain.Permanent)
@@ -311,51 +305,6 @@ func TestChannelAdministratorConcurrentChangesKeepAssignments(t *testing.T) {
 	}
 }
 
-func TestChannelAdministratorHasNoWorkerPreferenceOrExemption(t *testing.T) {
-	f := newFixture(t)
-	if _, err := f.s.ReprobeProviders(f.ctx); err != nil {
-		t.Fatal(err)
-	}
-	admin, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{Name: "只有发言工具", ProviderID: "test", Tools: []domain.ToolName{domain.ToolSendMessage}}, key("speaker"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	offline, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{Name: "不可用", ProviderID: "gone"}, key("offline"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	worker := f.member(t, "执行成员", domain.Permanent)
-	in := domain.PolicyInput{Enabled: true, AllowPreparation: true, AllowAutoText: true, CoordinatorMemberID: admin.ID}
-	if _, err := f.s.SavePolicy(f.ctx, f.scope, in, key("allow text")); err != nil {
-		t.Fatal(err)
-	}
-	check := func(member, want domain.ID) {
-		t.Helper()
-		got, err := f.s.PreviewPolicy(f.ctx, f.scope, domain.PolicyPreviewInput{Operation: domain.TextWork, MemberID: member})
-		if err != nil || got.Eligible != (want != "") || got.MemberID != want || (!got.Eligible && got.Reason == "") {
-			t.Fatalf("预览 %+v %v", got, err)
-		}
-	}
-	check("", "")
-	check(admin.ID, admin.ID)
-	check(worker.ID, worker.ID)
-	check(offline.ID, "")
-	second := f.member(t, "复核成员", domain.Permanent)
-	setChatDefault(t, f, worker.ID, "change")
-	check("", "")
-	check(second.ID, second.ID)
-	in.CoordinatorMemberID = ""
-	in.AllowedWorkerIDs = []domain.ID{second.ID}
-	if _, err := f.s.SavePolicy(f.ctx, f.scope, in, key("restrict")); err != nil {
-		t.Fatal(err)
-	}
-	check(worker.ID, "")
-	check("", second.ID)
-	if _, err := f.s.UpdateChannel(f.ctx, f.scope, domain.ScopeUpdate{DefaultChatMemberID: &worker.ID}, key("bypass")); !errors.Is(err, domain.Invalid) {
-		t.Fatal(err)
-	}
-}
-
 func TestChannelAdministratorProposesWorkForEligibleMembers(t *testing.T) {
 	for _, tc := range []struct {
 		name                     string
@@ -364,7 +313,7 @@ func TestChannelAdministratorProposesWorkForEligibleMembers(t *testing.T) {
 		{name: "仅有建任务工具"},
 		{name: "用户指名受限成员", explicit: true},
 		{name: "用户指名的成员运行器失效", explicit: true, offline: true},
-		{name: "只有队友有目标目录授权", write: true},
+		{name: "指定队友处理项目任务", write: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), t.TempDir())
@@ -381,13 +330,7 @@ func TestChannelAdministratorProposesWorkForEligibleMembers(t *testing.T) {
 				in.RecipientMemberIDs = []domain.ID{admin.ID}
 			}
 			if tc.write {
-				project, err := f.s.Project(f.ctx, f.scope.ProjectID)
-				if err != nil {
-					t.Fatal(err)
-				}
-				grantDirectoryForRoute(t, f, worker.ID, project.RootPath, "approved worker")
-				in.Content = "允许本次写入当前项目目录，核对 CSV。验收保留表头"
-				input.WorkspaceNeed = domain.WorkspaceWrite
+				input.AssigneeMemberID = worker.ID
 			}
 			if err := f.s.Start(f.ctx); err != nil {
 				t.Fatal(err)
@@ -431,28 +374,6 @@ func TestChannelAdministratorProposesWorkForEligibleMembers(t *testing.T) {
 				t.Fatalf("分派与授权不符 %+v %v", details, err)
 			}
 		})
-	}
-}
-
-func TestChannelAuthorizationRechecksWorkerCapability(t *testing.T) {
-	f := newFixture(t)
-	worker := f.member(t, "原执行成员", domain.Permanent)
-	result := f.routedMessage(t, domain.MessageInput{Content: "请写一份报告"}, key("request"), fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "写一份报告", SpeakerNames: []string{worker.Name}})
-	if result.Decision == nil || result.Decision.Question.RequestedTask == nil || result.Decision.Question.RequestedTask.AssigneeMemberID != worker.ID {
-		t.Fatalf("未生成待决 %+v", result)
-	}
-	edited := worker.MemberInput
-	edited.ProviderID = "gone"
-	if _, err := f.s.SaveMember(f.ctx, f.scope, worker.ID, edited, key("provider offline")); err != nil {
-		t.Fatal(err)
-	}
-	option := 0
-	if _, err := f.s.AnswerDecision(f.ctx, result.Decision.ID, domain.AnswerInput{Version: result.Decision.Version, OptionIndex: &option}, key("stale approval")); !errors.Is(err, domain.PreconditionFailed) {
-		t.Fatalf("已失效负责人仍可接单 %v", err)
-	}
-	tasks, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
-	if err != nil || len(tasks.Items) != 0 {
-		t.Fatalf("拒绝后遗留任务 %+v %v", tasks, err)
 	}
 }
 
@@ -518,7 +439,7 @@ func TestChannelHandoverRechecksWorkerCapability(t *testing.T) {
 	}
 }
 
-func TestChannelAdministratorProposesAndApprovesWorkWithoutModelRouting(t *testing.T) {
+func TestChannelAdministratorStartsWorkWithoutModelRouting(t *testing.T) {
 	var calls atomic.Int32
 	f := newFixtureWithRouter(t, testMessageRouter(func(context.Context, routeproposal.Request) (routeproposal.Proposal, error) {
 		calls.Add(1)
@@ -567,16 +488,8 @@ func TestChannelAdministratorProposesAndApprovesWorkWithoutModelRouting(t *testi
 	}
 	turn.finish <- ""
 	proposal := raw.(domain.MessageResult)
-	d := proposal.Decision
-	if proposal.Task != nil || d == nil || d.SourceMessageID != sent.Message.ID || d.Question.Action != domain.AuthorizeWork || d.Question.RequestedTask == nil || d.Question.RequestedTask.AssigneeMemberID != admin.ID || d.Question.RequestedTask.Requirement != "保留表头" {
-		t.Fatalf("提议未绑定原话、补充要求和可执行成员 %+v", d)
-	}
-	if tasks, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{}); err != nil || len(tasks.Items) != 0 {
-		t.Fatalf("用户批准前已开工 %+v %v", tasks, err)
-	}
-	choice := 0
-	if _, err := f.s.AnswerDecision(f.ctx, d.ID, domain.AnswerInput{Version: d.Version, OptionIndex: &choice}, key("authorize")); err != nil {
-		t.Fatal(err)
+	if proposal.Decision != nil || proposal.Task == nil || proposal.Task.AssigneeMemberID != admin.ID || proposal.Task.Requirement != "保留表头" {
+		t.Fatalf("没有按原话派工 %+v", proposal)
 	}
 	select {
 	case run := <-ready:
@@ -585,6 +498,6 @@ func TestChannelAdministratorProposesAndApprovesWorkWithoutModelRouting(t *testi
 			t.Fatalf("工作分派错误，成员 %q，任务 %q，调用选人 %d", run.id.MemberID, run.id.TaskID, calls.Load())
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("批准后没有启动任务")
+		t.Fatal("没有启动任务")
 	}
 }

@@ -13,8 +13,7 @@ func TestTaskConstraintReplacementKeepsOriginalSources(t *testing.T) {
 	add := func(text string, mode domain.WorkConstraintMode) domain.TaskWorkInput {
 		t.Helper()
 		input, err := f.s.AddWorkInput(f.ctx, scope, task.ID, domain.WorkInput{
-			Content: text, Constraint: text, ConstraintMode: mode, DirectoryLimit: domain.WorkDirectoryUnchanged,
-		}, key(text))
+			Content: text, Constraint: text, ConstraintMode: mode}, key(text))
 		if err != nil {
 			t.Fatal(err)
 		}

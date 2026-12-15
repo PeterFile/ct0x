@@ -37,7 +37,7 @@ func TestExplicitChatWorkNeedsNoSupplementalRequirement(t *testing.T) {
 	saved, err := f.s.Task(f.ctx, f.scope, out.Task.ID)
 	if err != nil || saved.Mandate == nil || saved.Mandate.OriginMessageID != out.Message.ID ||
 		saved.Mandate.AuthorityKind != domain.ExplicitAuthority || saved.Mandate.Requirement != "" ||
-		len(saved.Mandate.GrantIDs) != 0 || saved.AssigneeMemberID != worker.ID {
+		saved.AssigneeMemberID != worker.ID {
 		t.Fatalf("应仅按这次原话授权文字任务，得到 %+v，错误 %v", saved, err)
 	}
 }
@@ -45,7 +45,7 @@ func TestExplicitChatWorkNeedsNoSupplementalRequirement(t *testing.T) {
 func TestRoutedTaskTextSnapshotsCurrentRequirement(t *testing.T) {
 	f := newFixture(t)
 	owner := f.member(t, "样本报告负责人", domain.Permanent)
-	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowAutoText: true, AllowPreparation: true}, key("source policy")); err != nil {
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Enabled: true, AllowPreparation: true}, key("source policy")); err != nil {
 		t.Fatal(err)
 	}
 	const requirement = "每项都要能追溯到原始记录"
@@ -123,7 +123,7 @@ func TestRoutedTaskTextExcludesOtherChannelAndAgentSources(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowAutoText: true}, key("text scope policy")); err != nil {
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Enabled: true}, key("text scope policy")); err != nil {
 		t.Fatal(err)
 	}
 	for i, source := range []domain.Message{foreign, member} {

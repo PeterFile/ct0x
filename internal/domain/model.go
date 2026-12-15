@@ -2,7 +2,7 @@ package domain
 
 import "time"
 
-const SchemaRevision = "r24-delegate"
+const SchemaRevision = "r24-project"
 
 type ExecutionNodeID string
 
@@ -33,14 +33,6 @@ type Workspace struct {
 	Name string `json:"name"`
 }
 
-type PolicyTier string
-
-const (
-	ChatOnly        PolicyTier = "chat_only"
-	ReadOnlyCollab  PolicyTier = "read_only_collab"
-	AuthorizedWrite PolicyTier = "authorized_write"
-)
-
 type NetworkMode string
 
 const (
@@ -53,11 +45,10 @@ func (m NetworkMode) Valid() bool {
 }
 
 type ProjectInput struct {
-	Name                 string     `json:"name"`
-	Description          string     `json:"description,omitempty"`
-	RootPath             string     `json:"root_path,omitempty"`
-	PolicyTier           PolicyTier `json:"default_policy_tier,omitempty"`
-	CreateDefaultChannel bool       `json:"create_default_channel,omitempty"`
+	Name                 string `json:"name"`
+	Description          string `json:"description,omitempty"`
+	RootPath             string `json:"root_path,omitempty"`
+	CreateDefaultChannel bool   `json:"create_default_channel,omitempty"`
 }
 
 type Project struct {
@@ -102,14 +93,13 @@ type ScopeDeleteReceipt struct {
 }
 
 type ProfileInput struct {
-	Name                   string       `json:"name"`
-	Role                   string       `json:"role"`
-	ProviderID             string       `json:"provider_id"`
-	Model                  string       `json:"model,omitempty"`
-	ThinkingLevel          string       `json:"thinking_level,omitempty"`
-	Skills                 []string     `json:"skills,omitempty"`
-	Tools                  []ToolName   `json:"tools,omitempty"`
-	PermissionRequirements []GrantScope `json:"permission_requirements,omitempty"`
+	Name          string     `json:"name"`
+	Role          string     `json:"role"`
+	ProviderID    string     `json:"provider_id"`
+	Model         string     `json:"model,omitempty"`
+	ThinkingLevel string     `json:"thinking_level,omitempty"`
+	Skills        []string   `json:"skills,omitempty"`
+	Tools         []ToolName `json:"tools,omitempty"`
 }
 
 type AgentProfile struct {
@@ -184,88 +174,34 @@ type MemberWorkItem struct {
 }
 
 type PolicyInput struct {
-	Tier                  PolicyTier   `json:"tier"`
-	NetworkMode           *NetworkMode `json:"network_mode,omitempty"`
-	Enabled               bool         `json:"enabled"`
-	AllowPreparation      bool         `json:"allow_preparation"`
-	AllowAutoText         bool         `json:"allow_auto_text"`
-	AllowWorkspaceChanges bool         `json:"allow_workspace_changes"`
-	AllowZeroMemberPreset bool         `json:"allow_zero_member_preset"`
-	AllowZeroMemberCreate bool         `json:"allow_zero_member_create"`
-	PreferredProfileID    ID           `json:"preferred_profile_id,omitempty"`
-	DefaultProviderID     string       `json:"default_provider_id,omitempty"`
-	DefaultModel          string       `json:"default_model,omitempty"`
-	CoordinatorMemberID   ID           `json:"coordinator_member_id,omitempty"`
-	AllowedWorkerIDs      []ID         `json:"allowed_worker_ids,omitempty"`
-	MaxAdmissions         int          `json:"max_admissions"`
-	MaxInviteHops         int          `json:"max_invite_hops"`
-	MaxMembers            int          `json:"max_members"`
-	DiscussionBudget      int          `json:"discussion_budget"`
+	Enabled               bool   `json:"enabled"`
+	AllowPreparation      bool   `json:"allow_preparation"`
+	AllowZeroMemberPreset bool   `json:"allow_zero_member_preset"`
+	AllowZeroMemberCreate bool   `json:"allow_zero_member_create"`
+	PreferredProfileID    ID     `json:"preferred_profile_id,omitempty"`
+	DefaultProviderID     string `json:"default_provider_id,omitempty"`
+	DefaultModel          string `json:"default_model,omitempty"`
+	CoordinatorMemberID   ID     `json:"coordinator_member_id,omitempty"`
+	AllowedWorkerIDs      []ID   `json:"allowed_worker_ids,omitempty"`
+	MaxInviteHops         int    `json:"max_invite_hops"`
+	MaxMembers            int    `json:"max_members"`
+	DiscussionBudget      int    `json:"discussion_budget"`
 }
 
 type Policy struct {
 	ID ID `json:"id"`
 	Scope
 	PolicyInput
-	EffectiveNetworkMode NetworkMode `json:"effective_network_mode,omitempty"`
-	Revision             int64       `json:"revision"`
-	CreatedAt            time.Time   `json:"created_at"`
-	OriginMessageID      ID          `json:"origin_message_id,omitempty"`
+	Revision  int64     `json:"revision"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
-type PolicyOperation string
-
-const (
-	TextWork              PolicyOperation = "text_work"
-	ReadOnlyInvestigation PolicyOperation = "read_only_investigation"
-	WorkspaceWrite        PolicyOperation = "workspace_write"
-)
-
-type PolicyPreviewInput struct {
-	Operation PolicyOperation `json:"operation"`
-	MemberID  ID              `json:"member_id,omitempty"`
-}
-
-type PolicyPreview struct {
-	Eligible       bool   `json:"eligible"`
-	PolicyRevision int64  `json:"policy_revision"`
-	MemberID       ID     `json:"member_id,omitempty"`
-	GrantIDs       []ID   `json:"grant_ids"`
-	Reason         string `json:"reason,omitempty"`
-}
-
-type GrantScope string
-
-const (
-	ReadOnly  GrantScope = "read_only"
-	ReadWrite GrantScope = "read_write"
-)
-
-type GrantInput struct {
-	MemberID ID         `json:"member_id"`
-	Root     string     `json:"root"`
-	Scope    GrantScope `json:"scope"`
-}
-
-type GrantStatus string
-
-const (
-	GrantActive  GrantStatus = "active"
-	GrantRevoked GrantStatus = "revoked"
-)
-
-type WorkspaceGrant struct {
-	ID        ID `json:"id"`
-	ProjectID ID `json:"project_id"`
-	ChannelID ID `json:"channel_id"`
-	GrantInput
-	ResolvedRoot string          `json:"resolved_root"`
-	ResourceKey  string          `json:"resource_key"`
-	TaskOnly     bool            `json:"task_only,omitempty"`
-	NodeID       ExecutionNodeID `json:"node_id"`
-	Status       GrantStatus     `json:"status"`
-	CreatedAt    time.Time       `json:"created_at"`
-	RevokedAt    *time.Time      `json:"revoked_at,omitempty"`
+type ProjectRoot struct {
+	ID           ID
+	NodeID       ExecutionNodeID
+	MemberID     ID
+	ResolvedRoot string
+	ResourceKey  string
 }
 
 type ContextFactKind string
@@ -437,9 +373,10 @@ type TurnExecutionRoot struct {
 	NodeID      ExecutionNodeID `json:"node_id"`
 	ResourceKey string          `json:"resource_key"`
 	Scope
-	AttemptID     ID        `json:"attempt_id"`
-	MemberID      ID        `json:"member_id"`
-	SourceGrantID ID        `json:"source_grant_id,omitempty"`
-	ResolvedRoot  string    `json:"resolved_root"`
-	CreatedAt     time.Time `json:"created_at"`
+	AttemptID    ID        `json:"attempt_id"`
+	MemberID     ID        `json:"member_id"`
+	SourceRootID ID        `json:"source_root_id,omitempty"`
+	DelegationID ID        `json:"delegation_id,omitempty"`
+	ResolvedRoot string    `json:"resolved_root"`
+	CreatedAt    time.Time `json:"created_at"`
 }

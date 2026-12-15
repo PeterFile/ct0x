@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -271,14 +270,10 @@ func TestFallbackCompactionPersistsScopedContext(t *testing.T) {
 				t.Fatal(err)
 			}
 			waitFor(t, func() bool { return len(sessions()) == 2 })
-			project, err := f.s.Project(f.ctx, scope.ProjectID)
-			if err != nil {
-				t.Fatal(err)
-			}
 			if err := errors.Join(f.s.Close(), f.db.Close()); err != nil {
 				t.Fatal(err)
 			}
-			reopened, err := store.Open(filepath.Join(project.RootPath, "workspace.db"))
+			reopened, err := store.Open(f.databasePath)
 			if err != nil {
 				t.Fatal(err)
 			}

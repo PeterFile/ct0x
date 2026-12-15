@@ -25,12 +25,12 @@ func TestTaskOwnerCanStartBoundedDiscussionWithoutSharingGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{
-		Tier: domain.AuthorizedWrite, Enabled: true, MaxInviteHops: 2, DiscussionBudget: 2,
+		Enabled: true, MaxInviteHops: 2, DiscussionBudget: 2,
 	}, key("task discussion policy")); err != nil {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	task, grant := f.authorizeWrite(t, owner, root)
+	task, _ := f.authorizeWrite(t, owner, root)
 	ready := budgetedDiscussionProvider(f)
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
@@ -96,7 +96,6 @@ func TestTaskOwnerCanStartBoundedDiscussionWithoutSharingGrant(t *testing.T) {
 	const stale = "旧任务讨论的执行轮次不应再发言"
 	if _, err := f.s.AddWorkInput(f.ctx, scope, task.ID, domain.WorkInput{
 		Content: "改用更新后的验收样例", Constraint: "只比较当前样例",
-		DirectoryLimit: domain.WorkDirectoryUnchanged,
 	}, key("revise task during discussion")); err != nil {
 		t.Fatal(err)
 	}
@@ -117,10 +116,6 @@ func TestTaskOwnerCanStartBoundedDiscussionWithoutSharingGrant(t *testing.T) {
 	if err != nil || len(tasks.Items) != 1 || tasks.Items[0].ID != task.ID {
 		t.Fatalf("discussion produced another task: %+v, %v", tasks, err)
 	}
-	grants, err := f.s.Grants(f.ctx, scope, domain.PageQuery{})
-	if err != nil || len(grants.Items) != 1 || grants.Items[0].ID != grant.ID {
-		t.Fatalf("discussion changed the workspace grants: %+v, %v", grants, err)
-	}
 	ownerRun.finish <- ""
 }
 
@@ -131,7 +126,7 @@ func TestCompletionWaitsForTaskDiscussion(t *testing.T) {
 	second := f.member(t, "兼容性核对", domain.Permanent)
 	last := f.member(t, "文档核对", domain.Permanent)
 	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{
-		Tier: domain.AuthorizedWrite, Enabled: true, MaxInviteHops: 2, DiscussionBudget: 3,
+		Enabled: true, MaxInviteHops: 2, DiscussionBudget: 3,
 	}, key("discussion policy")); err != nil {
 		t.Fatal(err)
 	}

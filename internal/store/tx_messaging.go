@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"strconv"
+
 	"time"
 
 	"agentworkspace/internal/domain"
@@ -14,14 +15,6 @@ const contextFactSource = `JOIN messages m ON m.sequence=f.source_sequence AND m
 	AND (f.source_message_id IS NULL OR m.id=f.source_message_id)`
 
 func (r repository) ContextFacts(s domain.Scope, task domain.ID) ([]domain.ContextFact, error) {
-	return r.currentContextFacts(s, task, "f.content", "")
-}
-
-func (r repository) DirectoryConstraintSources(s domain.Scope, task domain.ID) ([]domain.ContextFact, error) {
-	return r.currentContextFacts(s, task, "''", " WHERE f.kind='constraint'")
-}
-
-func (r repository) currentContextFacts(s domain.Scope, task domain.ID, textField, filter string) ([]domain.ContextFact, error) {
 	return readList(r, func(row scanner) (f domain.ContextFact, err error) {
 		err = row.Scan(&f.ProjectID, &f.ChannelID, &f.TaskID, &f.TaskRevision, &f.Revision, &f.Kind, &f.Content,
 			&f.SourceMessageID, &f.SourceSequence, &f.CoveredThroughMessageID, &f.CoveredThroughSequence, when(&f.ConfirmedAt), &f.Slot)
@@ -53,10 +46,10 @@ func (r repository) currentContextFacts(s domain.Scope, task domain.ID, textFiel
 		AND f.task_revision=CASE WHEN ?3='' THEN 0 ELSE 1 END AND f.revision>b.replacement AND f.revision<=b.initial_addition
 		WHERE f.slot=4 AND f.kind='constraint'
 	)
-	SELECT f.project_id,f.channel_id,f.task_id,(SELECT task_revision FROM current_version),f.revision,f.kind,`+textField+`,COALESCE(f.source_message_id,''),
+	SELECT f.project_id,f.channel_id,f.task_id,(SELECT task_revision FROM current_version),f.revision,f.kind,f.content,COALESCE(f.source_message_id,''),
 		f.source_sequence,COALESCE(f.covered_through_message_id,''),COALESCE(f.covered_through_sequence,0),f.confirmed_at,f.slot
 	FROM current_facts k CROSS JOIN context_facts f ON `+contextFactScope+` AND f.task_revision=k.task_revision AND f.revision=k.revision
-	`+contextFactSource+filter+` ORDER BY f.revision DESC`,
+	`+contextFactSource+` ORDER BY f.revision DESC`,
 		s.ProjectID, s.ChannelID, task)
 }
 
@@ -385,6 +378,7 @@ func scanDispatch(row scanner) (d domain.DispatchIntent, err error) {
 	if proposal != "null" {
 		d.Proposal = json.RawMessage(proposal)
 	}
+
 	return
 }
 

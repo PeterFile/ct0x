@@ -27,8 +27,8 @@ func TestRootBudgetSharesDiscussionAndDelegation(t *testing.T) {
 			owner := f.member(t, "导出开发", domain.Permanent)
 			peer := f.member(t, "兼容验证", domain.Permanent)
 			other := f.member(t, "历史版本维护", domain.Permanent)
-			policy := domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true,
-				AllowAutoText: true, CoordinatorMemberID: owner.ID, MaxInviteHops: 2, DiscussionBudget: scenario.limit}
+			policy := domain.PolicyInput{Enabled: true, AllowPreparation: true,
+				CoordinatorMemberID: owner.ID, MaxInviteHops: 2, DiscussionBudget: scenario.limit}
 			if _, err := f.s.SavePolicy(f.ctx, f.scope, policy, csvKey("root budget policy")); err != nil {
 				t.Fatal(err)
 			}

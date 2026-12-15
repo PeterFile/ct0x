@@ -5,12 +5,21 @@ async page => {
   await button("群").click();
   const timeline = page.getByRole("region", { name: "消息时间线" });
   const questions = timeline.getByRole("article").filter({ hasText: "要保留周末的样本吗？" });
-  const summary = questions.getByRole("button", { name: /1 个文件有变更/ });
-  await summary.waitFor();
-  if (await questions.count() !== 2 || await timeline.locator(".change-summary").count() !== 1) {
-    throw new Error("同文提问的文件变更重复或缺失");
+  await questions.waitFor();
+  const mainSource = await questions.getAttribute("data-message");
+  if (!mainSource || await timeline.locator(".change-summary").count()) {
+    throw new Error("主频道同文提问误带了负责人的变更");
   }
+  await button("子区").click();
+  const areas = page.getByRole("dialog", { name: "子区", exact: true });
+  await areas.getByText("核查固定版本", { exact: true }).click();
   const owner = questions.filter({ has: page.getByRole("button", { name: /1 个文件有变更/ }) });
+  const summary = owner.getByRole("button", { name: /1 个文件有变更/ });
+  await summary.waitFor();
+  const source = await owner.getAttribute("data-message");
+  if (!source || source === mainSource || await questions.count() !== 1 || await timeline.locator(".change-summary").count() !== 1) {
+    throw new Error("子区提问的来源或文件变更不符");
+  }
   const input = page.getByRole("textbox", { name: "消息", exact: true });
   const draft = "周末请只保留有效样本";
   await owner.hover();
@@ -20,7 +29,6 @@ async page => {
   await target.waitFor();
   await button("发送答复").waitFor();
   await page.screenshot({ path: "question-changes.png" });
-  const source = await summary.evaluate(button => button.closest("article").dataset.message);
   await summary.press("Enter");
   const dialog = page.getByRole("dialog", { name: "本次变更" });
   await dialog.getByRole("region", { name: "文件差异" }).getByText("样本预览", { exact: true }).waitFor();
@@ -33,10 +41,16 @@ async page => {
       await input.inputValue() !== draft || !await button("发送答复").isEnabled()) {
     throw new Error("关闭变更后焦点、待答对象或草稿发生变化");
   }
+  await button("返回主频道").click();
+  await timeline.locator('[data-message="' + mainSource + '"]').waitFor();
+  if (await input.inputValue()) throw new Error("子区答复草稿串入了主频道");
   await button("查看项目变更").click();
   const history = page.getByRole("region", { name: "项目变更记录" });
   await history.getByRole("button", { name: "定位成员消息" }).press("Enter");
   await timeline.locator('[data-message="' + source + '"][data-located="true"]').getByRole("button", { name: /1 个文件有变更/ }).waitFor();
+  await button("返回主频道").waitFor();
+  await target.waitFor();
+  if (await input.inputValue() !== draft) throw new Error("从项目变更定位后丢失了子区草稿");
   await page.screenshot({ path: "question-history.png" });
   return "question-changes-e2e passed";
 }

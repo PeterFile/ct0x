@@ -73,16 +73,13 @@ async page => {
     await other.goto(page.url());
     await button(other, "测试").click();
     await button(other, "文档").click();
-    await other.getByLabel("更多", { exact: true }).click();
-    await button(other, "策略").click();
-    await other.getByText("工作区访问", { exact: true }).click();
-    await other.getByRole("button", { name: /文档成员 · 读写/ }).click();
-    await button(other, "确认撤销访问").click();
-    await other.getByText("工作区访问已撤销。").waitFor();
+    await button(other, "管理频道 文档").click();
+    await button(other, "归档").click();
+    await other.getByText("已归档，历史只读。恢复后可继续协作。", { exact: true }).waitFor();
     await dialog.waitFor({ state: "detached" });
     await rows.first().waitFor();
-    if (await docs.count() || await rows.count() !== 2) throw new Error("跨频道撤权后历史未同步");
-    await page.screenshot({ path: "revoked.png" });
+    if (await docs.count() || await rows.count() !== 2) throw new Error("归档频道后历史未同步");
+    await page.screenshot({ path: "archived.png" });
   } finally {
     await other.close();
   }

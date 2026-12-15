@@ -105,7 +105,7 @@ func TestSchedulerDoesNotLaunchDelegationWhileOwnerIsFrozen(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = s.Close() })
-			pr, err := s.CreateProject(ctx, domain.ProjectInput{Name: "冻结委派", RootPath: dir}, key("project"))
+			pr, err := s.CreateProject(ctx, domain.ProjectInput{Name: "冻结委派"}, key("project"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -126,7 +126,7 @@ func TestSchedulerDoesNotLaunchDelegationWhileOwnerIsFrozen(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.SavePolicy(ctx, scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true, DiscussionBudget: 4}, key("policy")); err != nil {
+			if _, err := s.SavePolicy(ctx, scope, domain.PolicyInput{Enabled: true, AllowPreparation: true, DiscussionBudget: 4}, key("policy")); err != nil {
 				t.Fatal(err)
 			}
 			task, err := s.CreateTask(ctx, scope, domain.TaskInput{Title: "主任务", Requirement: "完成核对", AssigneeMemberID: owner.ID}, key("task"))
@@ -137,30 +137,6 @@ func TestSchedulerDoesNotLaunchDelegationWhileOwnerIsFrozen(t *testing.T) {
 				t.Fatal(err)
 			}
 			if err := s.Start(ctx); err != nil {
-				t.Fatal(err)
-			}
-			discussion, err := s.SendMessage(ctx, scope, domain.MessageInput{
-				RecipientMemberIDs: []domain.ID{owner.ID}, Content: "讨论后请求授权"}, key("discuss"))
-			if err != nil || discussion.Message.ID == "" {
-				t.Fatalf("send authorization discussion: %+v, %v", discussion, err)
-			}
-			discRun := next("authorization discussion")
-			discID, err := s.AuthenticateMember(ctx, discRun.request.MCPToken)
-			if err != nil {
-				t.Fatal(err)
-			}
-			prop, err := s.CallMemberTool(ctx, discID, domain.MemberCall{Name: domain.ToolProposeTaskDecision,
-				PayloadSHA256: key("ask").PayloadSHA256,
-				Input:         domain.ToolProposeDecisionInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "ask"}, TaskID: task.ID, Question: "授权主任务"}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			decision := prop.(domain.Decision)
-			close(discRun.release)
-			waitProviderRun(t, fixture{ctx: ctx, s: s, scope: scope}, owner.ID, domain.RunSucceeded)
-
-			approve := 0
-			if _, err := s.AnswerDecision(ctx, decision.ID, domain.AnswerInput{Version: decision.Version, OptionIndex: &approve}, key("approve")); err != nil {
 				t.Fatal(err)
 			}
 			ownerRun := next("authorized owner attempt")

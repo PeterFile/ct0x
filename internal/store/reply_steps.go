@@ -66,7 +66,7 @@ func (r repository) attachReplySteps(scope domain.Scope, items []domain.Message)
 			(SELECT key,value FROM json_each(t.receipt_json,'$.tools') ORDER BY key DESC LIMIT 12) item) END
 	FROM linked l CROSS JOIN turns t ON t.id=l.turn_id
 	CROSS JOIN wakeups w ON w.id=t.wakeup_id CROSS JOIN json_each(NULLIF(t.receipt_json,''),'$.tools') tool
-	WHERE t.project_id=?2 AND t.channel_id=?3 AND `+activeQueueScope("t")+` AND `+traceGrantAccess+`
+	WHERE t.project_id=?2 AND t.channel_id=?3 AND `+activeQueueScope("t")+`
 	GROUP BY l.message_id,t.id`, jsonArray(ids), scope.ProjectID, scope.ChannelID, nowUTC())
 	for _, row := range rows {
 		if m := messages[row.message]; m != nil && m.SenderID == row.member {

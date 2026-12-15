@@ -26,9 +26,9 @@ func TestChatStartRequiresTheUsersAffirmativeInstruction(t *testing.T) {
 		{"quoted across a line", "负责人刚才说：\n开始做。", routeproposal.Discuss, true, false, "", false},
 		{"quoted", "负责人刚才说：“按刚才讨论的开始做。” 我转述一下。", routeproposal.Discuss, true, false, "", false},
 		{"reported without quotes", "负责人刚才说，按刚才讨论的开始做。", routeproposal.Discuss, true, false, "", false},
-		{"accept plan", "就按这个方案办吧，现在交给你做。", routeproposal.NewWork, true, true, domain.AuthorizationDecision, true},
-		{"resume discussion", "按刚才讨论的开始做。", routeproposal.NewWork, true, true, domain.AuthorizationDecision, true},
-		{"synonym", "那就照约定落实吧。", routeproposal.NewWork, true, true, domain.AuthorizationDecision, true},
+		{"accept plan", "就按这个方案办吧，现在交给你做。", routeproposal.NewWork, true, true, "", true},
+		{"resume discussion", "按刚才讨论的开始做。", routeproposal.NewWork, true, true, "", true},
+		{"synonym", "那就照约定落实吧。", routeproposal.NewWork, true, true, "", true},
 		{"missing objective", "按刚才讨论的开始做。", routeproposal.Clarify, false, false, domain.ClarificationDecision, true},
 		{"discussion only", "只讨论旧版 CSV 的原因，先别开工。", routeproposal.NewWork, true, false, "", false},
 	}
@@ -46,26 +46,10 @@ func TestChatStartRequiresTheUsersAffirmativeInstruction(t *testing.T) {
 				}
 			}
 			res := f.routedMessage(t, in, key("instruction"), spec)
-			if res.Task != nil {
-				t.Fatalf("model proposal itself admitted a task: %+v", res.Task)
+			if (res.Task != nil) != tc.authorize {
+				t.Fatalf("任务分派与用户要求不符 %+v", res.Task)
 			}
 			if err := f.db.View(f.ctx, func(r domain.Reader) error {
-				tasks, err := r.Tasks(f.scope, domain.PageQuery{})
-				if err != nil {
-					return err
-				}
-				if len(tasks.Items) != 0 {
-					t.Errorf("model proposal persisted tasks before authorization: %+v", tasks)
-				}
-				if tc.noDiscussion {
-					wakeups, err := r.WakeupQueue(20, domain.Wakeup{})
-					if err != nil {
-						return err
-					}
-					if len(res.Deliveries)+len(wakeups) != 0 {
-						t.Errorf("额外的讨论投递 %d 条，唤醒 %d 次", len(res.Deliveries), len(wakeups))
-					}
-				}
 				if res.Decision != nil {
 					d, err := r.Decision(res.Decision.ID)
 					if err != nil {
@@ -82,11 +66,6 @@ func TestChatStartRequiresTheUsersAffirmativeInstruction(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.authorize {
-				choice := 0
-				answer, err := f.s.AnswerDecision(f.ctx, res.Decision.ID, domain.AnswerInput{Version: res.Decision.Version, OptionIndex: &choice}, key("authorize"))
-				if err != nil {
-					t.Fatal(err)
-				}
 				if err := f.db.View(f.ctx, func(r domain.Reader) error {
 					tasks, err := r.Tasks(f.scope, domain.PageQuery{})
 					if err != nil {
@@ -100,7 +79,7 @@ func TestChatStartRequiresTheUsersAffirmativeInstruction(t *testing.T) {
 						return err
 					}
 					if persisted.Mandate == nil || persisted.Assignment == nil ||
-						persisted.Mandate.OriginMessageID != answer.AnswerMessageID || persisted.Mandate.AuthorityKind != domain.ExplicitAuthority ||
+						persisted.Mandate.OriginMessageID != res.Message.ID || persisted.Mandate.AuthorityKind != domain.ExplicitAuthority ||
 						persisted.Assignment.MemberID != owner.ID || !strings.Contains(persisted.Description, "核对旧版 CSV") {
 						t.Errorf("human authority or objective lost: %+v", persisted)
 					}

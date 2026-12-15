@@ -77,7 +77,7 @@ func budgetedDiscussionChannel(t *testing.T, f fixture, limit int, recipients ..
 	t.Helper()
 	scope := f.scope
 	in := domain.PolicyInput{
-		Tier: domain.ChatOnly, Enabled: true, MaxInviteHops: 2, DiscussionBudget: limit, AllowedWorkerIDs: recipients,
+		Enabled: true, MaxInviteHops: 2, DiscussionBudget: limit, AllowedWorkerIDs: recipients,
 	}
 	if _, err := f.s.SavePolicy(f.ctx, scope, in, key("discussion policy")); err != nil {
 		t.Fatal(err)
@@ -163,10 +163,7 @@ func awaitBudgetedDiscussionLedger(t *testing.T, f fixture, root domain.Message,
 	if err != nil || len(tasks.Items) != 0 {
 		t.Fatalf("discussion left tasks: %+v, %v", tasks, err)
 	}
-	grants, err := f.s.Grants(f.ctx, root.Scope, domain.PageQuery{})
-	if err != nil || len(grants.Items) != 0 {
-		t.Fatalf("discussion left workspace grants: %+v, %v", grants, err)
-	}
+
 }
 
 func TestBudgetedDiscussionFanoutUsesCausalBranchDepth(t *testing.T) {
@@ -354,7 +351,7 @@ func TestBudgetedDiscussionExcludesOtherScopesAndRechecksQueuedWakes(t *testing.
 		t.Fatal(err)
 	}
 	if _, err := f.s.SavePolicy(f.ctx, scope, domain.PolicyInput{
-		Tier: domain.ChatOnly, Enabled: true, MaxInviteHops: 2, DiscussionBudget: 3, AllowedWorkerIDs: []domain.ID{excluded.ID},
+		Enabled: true, MaxInviteHops: 2, DiscussionBudget: 3, AllowedWorkerIDs: []domain.ID{excluded.ID},
 	}, key("revoke old fanout policy")); err != nil {
 		t.Fatal(err)
 	}
@@ -451,7 +448,7 @@ func TestDefaultChannelRelayQuotesOriginalQuestion(t *testing.T) {
 				t.Fatalf("回复未引用原问题 %+v", answer)
 			}
 			p, err := f.s.Policy(f.ctx, f.scope)
-			if err != nil || p.ID != "" || p.Enabled || p.AllowPreparation || p.AllowAutoText || p.AllowWorkspaceChanges {
+			if err != nil || p.ID != "" || p.Enabled || p.AllowPreparation {
 				t.Fatalf("讨论修改了执行授权 %+v %v", p, err)
 			}
 			next := f.message(t, domain.MessageInput{Content: "请再补充", ReplyToMessageID: answer.ID, RecipientMemberIDs: []domain.ID{b.ID, b.ID}}, key("quote and mention"))

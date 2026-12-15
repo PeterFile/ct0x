@@ -124,7 +124,7 @@ func (s *Service) StartAttempt(ctx context.Context, scope domain.Scope, id domai
 		if _, err := taskAuthority(tx, scope, t); err != nil {
 			return a, err
 		}
-		if _, err := taskGrants(tx, scope, t, t.Assignment.MemberID); err != nil {
+		if err := checkAttemptRoot(tx, scope, t); err != nil {
 			return a, err
 		}
 		a = domain.Attempt{ID: newID(), ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, TaskID: id, TaskRevision: t.Revision,
@@ -279,7 +279,7 @@ type reconciliation struct {
 	turn       domain.Turn
 	node       *executionNode
 	operations []domain.WorkspaceOperation
-	grants     []domain.WorkspaceGrant
+	sources    []domain.ProjectRoot
 	native     *domain.NativeWorkerRecord
 	volume     *domain.WorktreeVolumeRecord
 }
@@ -346,25 +346,8 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 					continue
 				}
 				delete(keys, er.ResourceKey)
-				snapshot.grants = append(snapshot.grants, domain.WorkspaceGrant{GrantInput: domain.GrantInput{MemberID: er.MemberID}, ResourceKey: er.ResourceKey, ResolvedRoot: er.ResolvedRoot, NodeID: er.NodeID})
+				snapshot.sources = append(snapshot.sources, domain.ProjectRoot{MemberID: er.MemberID, ResourceKey: er.ResourceKey, ResolvedRoot: er.ResolvedRoot, NodeID: er.NodeID})
 			}
-		}
-		for q := (domain.PageQuery{Limit: 100}); len(keys) > 0; {
-			page, err := r.Grants(t.Scope, q)
-			if err != nil {
-				return snapshot, err
-			}
-			for _, grant := range page.Items {
-				if grant.NodeID != snapshot.node.ID || keys[grant.ResourceKey] != grant.MemberID {
-					continue
-				}
-				delete(keys, grant.ResourceKey)
-				snapshot.grants = append(snapshot.grants, grant)
-			}
-			if page.NextCursor == "" {
-				break
-			}
-			q.Before = page.NextCursor
 		}
 		if a.Worktree != nil && len(keys) > 0 {
 			claims, err := r.Claims(t.ID)
@@ -376,7 +359,7 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 					continue
 				}
 				delete(keys, claim.Key)
-				snapshot.grants = append(snapshot.grants, domain.WorkspaceGrant{GrantInput: domain.GrantInput{MemberID: claim.MemberID}, ResourceKey: claim.Key, ResolvedRoot: a.Worktree.Path, NodeID: claim.NodeID})
+				snapshot.sources = append(snapshot.sources, domain.ProjectRoot{MemberID: claim.MemberID, ResourceKey: claim.Key, ResolvedRoot: a.Worktree.Path, NodeID: claim.NodeID})
 			}
 		}
 		if len(keys) > 0 {
@@ -413,7 +396,7 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 				if snapshot.volume != nil {
 					o, err = s.observeVolumeOperation(ctx, snapshot.turn, fencedVolume, op, confirmed)
 				} else {
-					o, err = s.observeOperation(ctx, snapshot.grants, op, confirmed)
+					o, err = s.observeOperation(ctx, snapshot.sources, op, confirmed)
 				}
 				if err != nil {
 					probeErr = err
@@ -582,14 +565,14 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 		s.events.FinishLiveActivity(first.ID, result.Attempt.State, reason)
 		if snapshot.volume == nil {
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			s.cleanupReconciledDeletes(cleanup, snapshot.grants, snapshot.operations)
+			s.cleanupReconciledDeletes(cleanup, snapshot.sources, snapshot.operations)
 			cancel()
 		}
 	}
 	return result, err
 }
 
-func (s *Service) cleanupReconciledDeletes(ctx context.Context, grants []domain.WorkspaceGrant, ops []domain.WorkspaceOperation) {
+func (s *Service) cleanupReconciledDeletes(ctx context.Context, sources []domain.ProjectRoot, ops []domain.WorkspaceOperation) {
 	quarantine := s.deleteQuarantineDir()
 	for _, op := range ops {
 		if op.Kind != "delete" || len(op.FileMovePlan) == 0 {
@@ -599,11 +582,11 @@ func (s *Service) cleanupReconciledDeletes(ctx context.Context, grants []domain.
 		if json.Unmarshal(op.FileMovePlan, &plan) != nil {
 			continue
 		}
-		for _, grant := range grants {
-			if grant.ResourceKey != op.ResourceKey || grant.MemberID != op.MemberID {
+		for _, sourceRoot := range sources {
+			if sourceRoot.ResourceKey != op.ResourceKey || sourceRoot.MemberID != op.MemberID {
 				continue
 			}
-			root, err := s.openGrant(grant)
+			root, err := s.openExecutionRoot(sourceRoot)
 			if err == nil {
 				_ = root.CleanupMutationStage(ctx, plan, quarantine)
 				_ = root.Close()
@@ -635,13 +618,13 @@ func reconcilableAttempt(t domain.Turn, process domain.ProcessIdentity, volume *
 	return reconcilable(t, process) || volume != nil && t.Process == process && unlaunchedVolumeAttempt(t, *volume)
 }
 
-func (s *Service) observeOperation(ctx context.Context, grants []domain.WorkspaceGrant, op domain.WorkspaceOperation, confirmed bool) (observation, error) {
+func (s *Service) observeOperation(ctx context.Context, sources []domain.ProjectRoot, op domain.WorkspaceOperation, confirmed bool) (observation, error) {
 	out := observation{detail: domain.ReconcileDetail{OperationID: op.ID, Path: op.Path, PreimageHash: op.PreimageHash, PreimageExists: op.PreimageExists, PreimageUnverified: exchangePreimageUnverified(op.ErrorCode)}}
-	for _, grant := range grants {
-		if grant.ResourceKey != op.ResourceKey || grant.MemberID != op.MemberID {
+	for _, sourceRoot := range sources {
+		if sourceRoot.ResourceKey != op.ResourceKey || sourceRoot.MemberID != op.MemberID {
 			continue
 		}
-		root, err := s.openGrant(grant)
+		root, err := s.openExecutionRoot(sourceRoot)
 		if err != nil {
 			return out, err
 		}
@@ -651,7 +634,7 @@ func (s *Service) observeOperation(ctx context.Context, grants []domain.Workspac
 	return out, domain.PreconditionFailed
 }
 
-func (s *Service) openGrant(g domain.WorkspaceGrant) (*workspacefs.Root, error) {
+func (s *Service) openExecutionRoot(g domain.ProjectRoot) (*workspacefs.Root, error) {
 	node, err := s.executionNode(g.NodeID)
 	if err != nil {
 		return nil, err

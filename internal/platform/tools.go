@@ -497,7 +497,7 @@ func proposeDecision(tx domain.Transaction, events *[]domain.Event, a access, in
 		return d, domain.Invalid
 	}
 	if len(in.Items) != 0 {
-		if len(in.Options) != 0 || in.Recommended != nil || in.PolicyOperation != "" || (a.task.ID == "" && in.TaskID != "") ||
+		if len(in.Options) != 0 || in.Recommended != nil || (a.task.ID == "" && in.TaskID != "") ||
 			len(in.Question)+len(auditPayload(in.Items)) > maxChatMessageBytes {
 			return d, domain.Invalid
 		}
@@ -505,19 +505,8 @@ func proposeDecision(tx domain.Transaction, events *[]domain.Event, a access, in
 			return d, err
 		}
 	}
-	if a.delegation != nil || (a.task.ID != "" && in.TaskID != a.task.ID) {
+	if a.delegation != nil || in.TaskID != a.task.ID {
 		return d, domain.Forbidden
-	}
-	var draft *domain.TaskDetails
-	if a.task.ID == "" && in.TaskID != "" {
-		t, err := tx.Task(a.turn.Scope, in.TaskID)
-		if err != nil {
-			return d, err
-		}
-		if t.Mandate != nil || t.Assignment != nil || t.Status != domain.TaskOpen {
-			return d, domain.Forbidden
-		}
-		draft = &t
 	}
 	p, err := policy(tx, a.turn.Scope)
 	if err != nil {
@@ -534,37 +523,6 @@ func proposeDecision(tx domain.Transaction, events *[]domain.Event, a access, in
 	}
 	if a.task.ID != "" {
 		d.Relay, d.AssignmentID, d.MandateID, d.AuthorityGeneration = "task_owner", a.task.Assignment.ID, a.task.Mandate.ID, a.task.Mandate.AuthorityGeneration
-	}
-	if draft == nil && in.PolicyOperation != "" {
-		return d, domain.Invalid
-	}
-	if draft != nil {
-		d.Kind, d.TaskID, d.TaskRevision = domain.AuthorizationDecision, draft.ID, draft.Revision
-		d.Question.Action, d.Question.RequestedTask = domain.AuthorizeWork, &draft.TaskInput
-		d.Question.Options = []domain.DecisionOption{{Label: "授权本次", Effect: "authorize", MemberID: a.member.ID}, {Label: "继续讨论", Effect: "dismiss"}}
-		op := in.PolicyOperation
-		if op == "" {
-			op = domain.TextWork
-			if draft.WorkspaceWrite {
-				op = domain.WorkspaceWrite
-			}
-		}
-		if (op != domain.TextWork && op != domain.ReadOnlyInvestigation && op != domain.WorkspaceWrite) ||
-			(op == domain.WorkspaceWrite) != draft.WorkspaceWrite {
-			return d, domain.Invalid
-		}
-		if op != domain.TextWork {
-			directoryBlock, err := channelDirectoryRestriction(tx, d.Scope, op == domain.WorkspaceWrite)
-			if err != nil {
-				return d, err
-			}
-			d.Question.PolicyOperation = op
-			d.Question.Text, d.Question.Options, err = authorizationOptions(tx, d.Scope, op, []domain.Member{a.member}, op == domain.WorkspaceWrite, directoryBlock, nil)
-			if err != nil {
-				return d, err
-			}
-		}
-		d.Question.Recommended = nil
 	}
 	d.SubareaID, err = turnSubarea(tx, a.turn)
 	if err != nil {
@@ -667,33 +625,22 @@ func proposeChatWork(tx domain.Transaction, events *[]domain.Event, a access, in
 	}
 
 	work := routeproposal.Workspace{Need: routeproposal.NoWorkspaceNeed, Limit: routeproposal.Unchanged, Target: routeproposal.NoTarget}
-	switch in.WorkspaceNeed {
-	case "", domain.TextWork:
-		if in.GrantID != "" {
-			return out, domain.Invalid
-		}
-	case domain.ReadOnlyInvestigation, domain.WorkspaceWrite:
-		work.Need, work.Target = routeproposal.WorkspaceRead, routeproposal.CurrentProjectRoot
-		if in.WorkspaceNeed == domain.WorkspaceWrite {
-			work.Need = routeproposal.WorkspaceWrite
-		}
-		if in.GrantID != "" {
-			work.Target, work.RootID = routeproposal.CandidateRoot, in.GrantID
-		}
-	default:
-		return out, domain.Invalid
-	}
-	switch explicitDirectoryLimit(source.Content) {
-	case domain.WorkNoDirectory:
-		work.Limit = routeproposal.NoAccess
-	case domain.WorkReadOnly:
-		work.Limit = routeproposal.ReadOnly
-	}
 	proposal := routeproposal.Proposal{Intent: routeproposal.NewWork, GoalSummary: in.Title, ObjectiveMessageID: in.ObjectiveMessageID, Workspace: work}
 	if in.RequirementQuote != "" {
 		proposal.Requirement = &routeproposal.SupplementalRequirement{MessageID: in.RequirementMessageID, Quote: in.RequirementQuote}
 	}
-	out.Decision, out.Task, err = admitChatProposal(tx, events, source, []domain.ID{a.member.ID}, proposal)
+	owner := a.member.ID
+	if in.AssigneeMemberID != "" {
+		owner = in.AssigneeMemberID
+		if member, err := tx.Member(source.Scope, owner); err != nil || member.Status != domain.MemberActive || member.TaskID != "" {
+			return out, domain.Forbidden
+		}
+		source.RecipientMemberIDs = []domain.ID{owner}
+	}
+	out.Decision, out.Task, err = admitChatProposal(tx, events, source, []domain.ID{owner}, proposal)
+	if err == nil && in.AssigneeMemberID != "" && out.Task != nil && out.Task.AssigneeMemberID != owner {
+		return out, domain.Conflict
+	}
 	return out, err
 }
 

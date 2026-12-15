@@ -10,21 +10,24 @@ import (
 )
 
 func TestTemporaryMemberExitPreservesSpeechFileAndUnsettledAttempt(t *testing.T) {
-	f := newFixture(t)
+	f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), t.TempDir())
 	member := f.member(t, "临时调查员", domain.Temporary)
-	grant := writeGrant(t, f, member.ID, "member directory")
-	authorizeReplayWriteTask(t, f, f.scope, member, grant, "请修改报告文件")
+	project, err := f.s.Project(f.ctx, f.scope.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authorizeReplayWriteTask(t, f, f.scope, member, "请修改报告文件")
 	startConsoleProvider(t, f)
 	id := nextConsoleRun(t, f)
 
 	const progress = "已核对本期报告"
-	_, err := f.s.CallMemberTool(f.ctx, id, domain.MemberCall{Name: domain.ToolSendMessage, PayloadSHA256: key("progress").PayloadSHA256,
+	_, err = f.s.CallMemberTool(f.ctx, id, domain.MemberCall{Name: domain.ToolSendMessage, PayloadSHA256: key("progress").PayloadSHA256,
 		Input: domain.ToolSendMessageInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "progress"}, Content: progress}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	body := "报告正文"
-	if err := os.WriteFile(filepath.Join(grant.ResolvedRoot, "report.txt"), []byte(body), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(project.RootPath, "report.txt"), []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.s.CancelAttempt(f.ctx, id.ProjectID, id.AttemptID, key("cancel")); err != nil {
@@ -41,7 +44,7 @@ func TestTemporaryMemberExitPreservesSpeechFileAndUnsettledAttempt(t *testing.T)
 	}) {
 		t.Fatalf("member speech missing after exit: %v", err)
 	}
-	data, err := os.ReadFile(filepath.Join(grant.ResolvedRoot, "report.txt"))
+	data, err := os.ReadFile(filepath.Join(project.RootPath, "report.txt"))
 	if err != nil || string(data) != body {
 		t.Fatalf("成员退出后文件不一致 %v", err)
 	}

@@ -13,7 +13,10 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const systemPrompt = "你是 Agent Workspace 的协作成员。仅使用本轮授权的范围、资料和工具。以最新有效事实与任务约束为准。未经用户授权，不得开工或扩大权限。根据任务需要自行检查和测试。"
+const systemPrompt = "按用户原话和有效要求工作。用原生 CLI 操作文件、执行命令，遵循本机配置，业务答复不批准操作。引用只作背景，不转派、不开工、不复制未合回代码。文件先核对工作副本。仅用户明确要求时等待方案确认。"
+const mainChatPrompt = " 讨论、查进度、Review 或记待办不派工。小活直改当前项目，不因忙闲换树。要求单独开树提交时用 Git 只带指定改动。保留草稿，不整目录提交或清理，来源不明指出冲突。"
+const coordinatorPrompt = " 尊重指定人选和位置，否则按工作量、持续性和已有工作判断。交接已有进展，勿重复执行。多处匹配请用户选择。"
+const historyPrompt = " excerpt_only 为短摘。用 read_history 按 query 检索、message_id 回读原话或 source_id 和 around 查上下文。"
 const maxPromptBytes = 64 << 10
 
 type preparedRun struct {
@@ -52,15 +55,14 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if err != nil {
 			return err
 		}
-		req.NetworkMode, err = policyNetworkMode(tx, p)
-		if err != nil {
-			return err
-		}
 		if isDiscussionWake(job.wakeup.Reason) {
 			if err := checkDiscussionWake(tx, job.wakeup); err != nil {
 				return err
 			}
 			req.SystemPrompt += " 当前回合是定向讨论，请在原频道直接回答原问题。没有新问题时不要再次唤醒队友。"
+		}
+		if memberAllowsTool(job.member, domain.ToolReadHistory) {
+			req.SystemPrompt += historyPrompt
 		}
 		input.Pending, err = runBatchMessages(tx, job.turn)
 		if err != nil {
@@ -81,23 +83,6 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			if err != nil {
 				return err
 			}
-			mainChat := input.SubareaID == "" && !isDiscussionWake(job.wakeup.Reason) && job.wakeup.Reason != "work_handback"
-			if mainChat {
-				req.SystemPrompt += " 用户希望指定队友本人回答时，结合原话和上下文，通过 list_members 确认唯一成员 ID，用 send_message 的 recipient_member_ids 定向邀请一次并引用原问题。检查 deliveries 是否有目标投递。已投递时让对方直接回答，不代答、不建任务。未投递时说明原因，不声称对方已收到。"
-			}
-			if mainChat && teamCoordinator(p, job.member.ID) && memberAllowsTool(job.member, domain.ToolChannelTodos) {
-				req.SystemPrompt += " 用 channel_todos 管理共有待办。只记待办时不派工。"
-			}
-			if (mainChat || job.wakeup.Reason == "work_handback") && teamCoordinator(p, job.member.ID) && memberAllowsTool(job.member, domain.ToolCreateMember) {
-				if p.ID == "" {
-					req.SystemPrompt += " 可为用户明确授权的任务用 create_member 传入 task_id 组队。执行分工由负责人决定。"
-				} else if preparationAllowed(p) {
-					req.SystemPrompt += " 你可按需用 create_member 为频道或已准入的 task_id 组队。执行分工由任务负责人决定。"
-				}
-			}
-			if memberAllowsTool(job.member, domain.ToolReadHistory) {
-				req.SystemPrompt += " 历史中 excerpt_only 是短摘，用 read_history 按 message_id 核对原文。"
-			}
 			if input.SubareaID != "" {
 				area, err := subareaCard(tx, scope, input.SubareaID)
 				if err != nil {
@@ -116,9 +101,23 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 					}
 				}
 			} else {
-				if mainChat && teamCoordinator(p, job.member.ID) && memberAllowsTool(job.member, domain.ToolCoordinateTask) {
-					req.SystemPrompt += " 相关追加用 coordinate_task 的 append 指向已有 task_id 和本轮 source_message_id。发现偏差可用 pause 请求暂停并用 correction 说明原因。根据回执区分已请求暂停和已暂停。用户明确要求后才用 resume 恢复。"
+				req.SystemPrompt += mainChatPrompt
+				if teamCoordinator(p, job.member.ID) && !isDiscussionWake(job.wakeup.Reason) {
+					req.SystemPrompt += coordinatorPrompt
+					if memberAllowsTool(job.member, domain.ToolChannelTodos) {
+						req.SystemPrompt += " 用 channel_todos 管理共有待办。"
+					}
+					if memberAllowsTool(job.member, domain.ToolCoordinateTask) {
+						req.SystemPrompt += " 带本轮 source_message_id 用 coordinate_task append 追加到相关活跃子区。纠偏用 pause 和 correction，核实暂停回执，不取消。"
+					}
+					if memberAllowsTool(job.member, domain.ToolCreateTask) {
+						req.SystemPrompt += " 独立重活用 create_task 分派。小活变重时交接原话和已有改动的位置，不能把已有草稿当成本次工作。"
+					}
+					if memberAllowsTool(job.member, domain.ToolCreateMember) {
+						req.SystemPrompt += " 可用 create_member 组队。"
+					}
 				}
+				req.SystemPrompt += " 指定队友回答时用 list_members 核对 ID，再用 send_message 引用原问题并定向投递一次，按 deliveries 核对结果。讨论方案可另起一行写“## 方案”。"
 				if err := loadChatBoard(tx, job, p, &input); err != nil {
 					return err
 				}
@@ -141,7 +140,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				return err
 			}
 			input.Facts = facts
-			req.SystemPrompt += " 在授权范围内自主规划、检查和测试。仅在用户明确要求时等待方案确认。逐项处理 work_inputs，实际处理完每项后再用 confirm_work_input 确认，勿仅因收到就确认或重复派工。"
+			req.SystemPrompt += " 你是子区负责人，自主规划、检查和测试，负责提问和汇报。逐项处理 work_inputs，实际处理完每项后再用 confirm_work_input 确认，勿仅因收到就确认或重复派工。"
 			if preparationAllowed(delegationPolicy(p, task)) && memberAllowsTool(job.member, domain.ToolDelegateWork) {
 				req.SystemPrompt += " 需要分工时按本次所需最小范围用 delegate_work 委派。可结束本轮，平台在本批全部交回或有失败时通知你汇总。"
 				if p.CoordinatorMemberID != "" && p.CoordinatorMemberID != job.member.ID && teamCoordinator(p, p.CoordinatorMemberID) && memberAllowsTool(job.member, domain.ToolSendMessage) {
@@ -171,32 +170,15 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				}
 			}
 		}
-		input.Permissions, input.Worktree, err = workspacePermissions(tx, access{turn: job.turn, member: job.member, task: task, attempt: job.attempt}, job.grants)
-		if err != nil {
-			return err
-		}
-		if input.Worktree != nil {
-			req.CWD = input.Worktree.Path
-		} else if len(job.grants) > 0 {
-			if req.ProviderID == "pi" {
-				roots, err := currentNativeExecutionScope(tx, job)
-				if err != nil {
-					return err
-				}
-				if roots != nil {
-					if err := s.validateNativeScopeRoots(*roots, ""); err != nil {
-						return err
-					}
-					req.CWD = roots.WorkingDir
-				}
+		if tree := job.attempt.Worktree; tree != nil {
+			req.CWD = tree.Path
+			input.Worktree = &contextpack.WorktreeTarget{Path: tree.Path, Instruction: "本轮使用独立 Git 工作树。请用原生工具在这里修改和验证，完成后说明结果。用户可查看差异并手动合回。"}
+		} else if job.project.RootPath != "" {
+			root, err := checkedNodeRoot(job.node.ResolveRoot, job.project.RootPath, job.project.RootResourceKey)
+			if err != nil {
+				return err
 			}
-			req.SystemPrompt += " 仅在本次任务授权范围内使用原生工具。只读调查不得修改文件，无法访问时说明限制。"
-		} else if job.wakeup.TaskID == "" {
-			req.SystemPrompt += " 普通聊天不能直接读写项目。用户要求先讨论或明确要求等待方案确认时，只在频道回复，不派工。受邀 Review 时在频道回复检查意见。"
-			if input.SubareaID == "" && teamCoordinator(p, job.member.ID) && !isDiscussionWake(job.wakeup.Reason) && job.wakeup.Reason != "work_handback" && memberAllowsTool(job.member, domain.ToolCreateTask) {
-				req.SystemPrompt += " 用户要求分析项目或修改并测试时，通过 create_task 指向用户原话，分别选择 read_only_investigation 或 workspace_write。"
-			}
-			req.SystemPrompt += " 讨论方案时可用单独一行“## 方案”开头，换行写建议和理由。仅在用户明确要求时等待方案确认。"
+			req.CWD = root.LocalPath
 		}
 		reader := access{turn: job.turn, member: job.member, task: task}
 		experiences, err := memberExperiences(tx, reader, "", domain.PageQuery{Limit: 12})
@@ -261,7 +243,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		}
 		status := s.nodeProviderStatus(job.node, job.member.ProviderID)
 		if !guest && job.wakeup.Reason != "work_handback" && s.supportsMCPTools(status) && memberAllowsTool(job.member, domain.ToolProposeTaskDecision) {
-			req.SystemPrompt += " 能自行判断就继续。确有取舍时用 propose_task_decision 的 items 一次问清，列出选项、影响和推荐理由。提问成功后结束本轮，收到回答再继续。普通回答不能代替授权。"
+			req.SystemPrompt += " 确有取舍用 propose_task_decision 的 items 合并提问并说明选项影响，待回答后继续。"
 		}
 		serialized, err := json.Marshal(struct {
 			Policy        domain.ID
@@ -402,34 +384,6 @@ func taskPromptFacts(r domain.Reader, scope domain.Scope, task domain.TaskDetail
 		SourceSequence: message.Sequence, ConfirmedAt: task.Mandate.CreatedAt}), nil
 }
 
-func workspacePermissions(r domain.Reader, a access, grants []domain.WorkspaceGrant) ([]string, *contextpack.WorktreeTarget, error) {
-	var permissions []string
-	var target *contextpack.WorktreeTarget
-	if tree := a.attempt.Worktree; tree != nil {
-		target = &contextpack.WorktreeTarget{Path: tree.Path,
-			Instruction: "本轮在此 Git 工作树内修改和验证。完成后说明改动和检查结果。平台会封存工作树，用户可查看差异并手动合回。使用原生工具读写文件和运行命令。"}
-	}
-	for _, g := range grants {
-		if target != nil {
-			effective, err := authorizedGrant(r, a, g.ID, true)
-			if errors.Is(err, domain.Forbidden) {
-				effective, err = authorizedGrant(r, a, g.ID, false)
-				effective.GrantInput.Scope = domain.ReadOnly
-			}
-			if err != nil {
-				return nil, nil, err
-			}
-			g = effective
-			if g.ResolvedRoot == target.Path && g.GrantInput.Scope == domain.ReadWrite && (target.WriteGrantID == "" || g.ID < target.WriteGrantID) {
-				target.WriteGrantID = g.ID
-			}
-		}
-		permissions = append(permissions, string(g.GrantInput.Scope)+":"+string(g.ID))
-	}
-	slices.Sort(permissions)
-	return permissions, target, nil
-}
-
 func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, req *domain.RunRequest) error {
 	return s.read(ctx, func(r domain.Reader) error {
 		task, err := r.Task(w.Scope, w.TaskID)
@@ -441,10 +395,6 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 			return domain.PreconditionFailed
 		}
 		p, err := taskAuthority(r, w.Scope, task)
-		if err != nil {
-			return err
-		}
-		req.NetworkMode, err = policyNetworkMode(r, p)
 		if err != nil {
 			return err
 		}

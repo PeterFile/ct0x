@@ -189,18 +189,13 @@ type Reader interface {
 	SettledTeamMembers(Scope, ID) ([]Member, error)
 	Member(Scope, ID) (Member, error)
 	Policy(Scope) (Policy, error)
-	Grants(Scope, PageQuery) (Page[WorkspaceGrant], error)
-	Grant(Scope, ID) (WorkspaceGrant, error)
 	ContextFacts(Scope, ID) ([]ContextFact, error)
-	DirectoryConstraintSources(Scope, ID) ([]ContextFact, error)
 	Attachment(Scope, ID) (Attachment, error)
 	AttachmentDelivered(Scope, ID, ID) (bool, error)
 	Message(Scope, ID) (Message, error)
 	LatestMessageDispatch(Scope, ID) (DispatchIntent, error)
 	PendingChannelRoutes(int) ([]DispatchIntent, error)
 	MessageRouteEvents(Scope, ID) ([]AuditEvent, error)
-	MessageRouteGrantGeneration(Scope) ([2]int64, error)
-	WorkInputDirectoryLimit(Scope, ID) (WorkDirectoryLimit, error)
 	ChannelHistory(Scope, ToolReadHistoryInput) (Page[HistoryRecord], error)
 	History(Scope, HistoryQuery) (Page[Message], error)
 	TaskHistory(Scope, ID, HistoryQuery) (Page[Message], error)
@@ -313,8 +308,6 @@ type Transaction interface {
 	MatchingPendingDecision(Decision) (Decision, error)
 	CurrentDecisionReport(ID, ID) (DecisionReport, error)
 	InsertDecisionReport(DecisionReport) error
-	InsertGrant(WorkspaceGrant) error
-	RevokeGrant(Scope, ID, time.Time) error
 	TaskFactHead(Scope, ID) (TaskFactHead, error)
 	InsertContextFact(ContextFact) error
 	InsertAttachment(Attachment) error
@@ -327,7 +320,7 @@ type Transaction interface {
 	SaveSession(Session) error
 	MarkInterruptedCompactions(time.Time, string) error
 	InsertTurn(Turn) error
-	InsertRunChanges(RunChanges, ID, ...ID) error
+	InsertRunChanges(RunChanges) error
 	InsertTurnWakeup(ID, ID) error
 	UpdateTurn(Turn, string) error
 	InsertTerminal(TerminalRun) error

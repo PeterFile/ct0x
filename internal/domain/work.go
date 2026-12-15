@@ -34,7 +34,6 @@ type TaskInput struct {
 
 	AssigneeMemberID ID       `json:"assignee_member_id,omitempty"`
 	Kind             TaskKind `json:"kind,omitempty"`
-	WorkspaceWrite   bool     `json:"workspace_write,omitempty"`
 }
 
 type SubareaInput struct {
@@ -81,7 +80,6 @@ type AuthorityKind string
 
 const (
 	ExplicitAuthority AuthorityKind = "local_user_explicit"
-	PolicyAuthority   AuthorityKind = "project_policy_preauth"
 )
 
 type Mandate struct {
@@ -97,7 +95,6 @@ type Mandate struct {
 	Description         string        `json:"description,omitempty"`
 	Requirement         string        `json:"requirement,omitempty"`
 	AssigneeMemberID    ID            `json:"assignee_member_id,omitempty"`
-	GrantIDs            []ID          `json:"grant_ids,omitempty"`
 	Status              MandateStatus `json:"status"`
 	RevokedAt           *time.Time    `json:"revoked_at,omitempty"`
 	RevokeReason        string        `json:"revoke_reason,omitempty"`
@@ -131,19 +128,10 @@ const (
 	ReplaceWorkConstraint WorkConstraintMode = "replace"
 )
 
-type WorkDirectoryLimit string
-
-const (
-	WorkDirectoryUnchanged WorkDirectoryLimit = "unchanged"
-	WorkReadOnly           WorkDirectoryLimit = "read_only"
-	WorkNoDirectory        WorkDirectoryLimit = "no_access"
-)
-
 type WorkInput struct {
 	Content        string             `json:"content"`
 	Constraint     string             `json:"constraint,omitempty"`
 	ConstraintMode WorkConstraintMode `json:"constraint_mode,omitempty"`
-	DirectoryLimit WorkDirectoryLimit `json:"directory_limit,omitempty"`
 }
 
 type TaskWorkInput struct {
@@ -207,7 +195,6 @@ type DecisionKind string
 
 const (
 	GeneralDecision       DecisionKind = "decision"
-	AuthorizationDecision DecisionKind = "authorization"
 	UnblockDecision       DecisionKind = "unblock"
 	ClarificationDecision DecisionKind = "clarification"
 	HandoverDecision      DecisionKind = "handover"
@@ -224,30 +211,27 @@ const (
 type DecisionAction string
 
 const (
-	ContinueWork  DecisionAction = "continue_work"
-	AuthorizeWork DecisionAction = "authorize_work"
-	HandoverTask  DecisionAction = "handover_task"
+	ContinueWork DecisionAction = "continue_work"
+	ChooseOwner  DecisionAction = "choose_owner"
+	HandoverTask DecisionAction = "handover_task"
 )
 
 type DecisionOption struct {
-	Label              string `json:"label"`
-	Effect             string `json:"effect,omitempty"`
-	MemberID           ID     `json:"member_id,omitempty"`
-	GrantID            ID     `json:"grant_id,omitempty"`
-	ProjectFingerprint string `json:"project_fingerprint,omitempty"`
+	Label    string `json:"label"`
+	Effect   string `json:"effect,omitempty"`
+	MemberID ID     `json:"member_id,omitempty"`
 }
 
 type DecisionQuestion struct {
-	Permission      bool             `json:"permission,omitempty"`
-	Items           []QuestionItem   `json:"items,omitempty"`
-	Text            string           `json:"text"`
-	Facts           string           `json:"facts,omitempty"`
-	Options         []DecisionOption `json:"options,omitempty"`
-	Recommended     *int             `json:"recommended,omitempty"`
-	Action          DecisionAction   `json:"action,omitempty"`
-	PolicyRevision  int64            `json:"policy_revision,omitempty"`
-	PolicyOperation PolicyOperation  `json:"policy_operation,omitempty"`
-	RequestedTask   *TaskInput       `json:"requested_task,omitempty"`
+	Permission     bool             `json:"permission,omitempty"`
+	Items          []QuestionItem   `json:"items,omitempty"`
+	Text           string           `json:"text"`
+	Facts          string           `json:"facts,omitempty"`
+	Options        []DecisionOption `json:"options,omitempty"`
+	Recommended    *int             `json:"recommended,omitempty"`
+	Action         DecisionAction   `json:"action,omitempty"`
+	PolicyRevision int64            `json:"policy_revision,omitempty"`
+	RequestedTask  *TaskInput       `json:"requested_task,omitempty"`
 }
 
 type AnswerProgress string

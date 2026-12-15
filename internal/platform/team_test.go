@@ -98,7 +98,7 @@ func TestTeamRespectsProfilesCapacityAndRequestRoots(t *testing.T) {
 	profile := func(name string, forbidden bool) domain.AgentProfile {
 		in := domain.ProfileInput{Name: name, Role: name, Model: "approved", ProviderID: "test"}
 		if forbidden {
-			in.PermissionRequirements = []domain.GrantScope{domain.ReadOnly}
+			in.ProviderID = "missing"
 		}
 		p, err := f.s.SaveProfile(f.ctx, "", in, key(name))
 		if err != nil {
@@ -108,7 +108,7 @@ func TestTeamRespectsProfilesCapacityAndRequestRoots(t *testing.T) {
 	}
 	approved := profile("格式复审", false)
 	blocked := profile("受限预设", true)
-	p := domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true, CoordinatorMemberID: f.coordinator.ID, DiscussionBudget: 4, MaxMembers: 5}
+	p := domain.PolicyInput{Enabled: true, AllowPreparation: true, CoordinatorMemberID: f.coordinator.ID, DiscussionBudget: 4, MaxMembers: 5}
 	_, err := f.s.SavePolicy(f.ctx, f.scope, p, key("cap"))
 	if err != nil {
 		t.Fatal(err)
@@ -266,7 +266,7 @@ func TestTeamBatchFailureLateReportAndRestart(t *testing.T) {
 	for _, check := range []struct {
 		member domain.ID
 		total  int
-	}{{f.owner.ID, 3}, {f.coordinator.ID, 2}, {f.child.ID, 1}} {
+	}{{f.owner.ID, 2}, {f.coordinator.ID, 2}, {f.child.ID, 1}} {
 		runs, err := f.s.AgentRuns(f.ctx, f.scope, check.member, domain.PageQuery{})
 		if err != nil || len(runs.Items) != check.total {
 			t.Fatalf("重复或错误唤醒，期望 %d，实际 %d，错误 %v", check.total, len(runs.Items), err)
@@ -277,7 +277,7 @@ func TestTeamBatchFailureLateReportAndRestart(t *testing.T) {
 func TestTeamExitHoldsCapacityUntilFinishing(t *testing.T) {
 	f := collaborationSetup(t, false)
 	owner := f.next(t)
-	_, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true, CoordinatorMemberID: f.coordinator.ID, DiscussionBudget: 4, MaxMembers: 4}, key("capacity"))
+	_, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Enabled: true, AllowPreparation: true, CoordinatorMemberID: f.coordinator.ID, DiscussionBudget: 4, MaxMembers: 4}, key("capacity"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -381,7 +381,7 @@ func TestTeamExplicitWriteCanDelegateWithoutSharingDirectory(t *testing.T) {
 	f := newFixture(t)
 	owner := f.member(t, "代码维护", domain.Permanent)
 	tester := f.member(t, "功能复核", domain.Permanent)
-	task, grant := f.authorizeWrite(t, owner, t.TempDir())
+	task, _ := f.authorizeWrite(t, owner, t.TempDir())
 	initial := startDelegationPromptOwner(t, f)
 	waitProviderRun(t, f, owner.ID, domain.RunRunning)
 	in := domain.DelegationInput{DelegateMemberID: tester.ID, Question: "复核列顺序"}
@@ -392,7 +392,7 @@ func TestTeamExplicitWriteCanDelegateWithoutSharingDirectory(t *testing.T) {
 	}
 	req := nextRun(t, f.p)
 	readDelegationPrompt(t, req, dispatch)
-	if strings.Contains(req.Prompt, string(grant.ID)) || strings.Contains(req.Prompt, grant.ResolvedRoot) || strings.Contains(req.Prompt, "directory_read") || strings.Contains(req.Prompt, "directory_write") {
+	if strings.Contains(req.Prompt, "directory_read") || strings.Contains(req.Prompt, "directory_write") {
 		t.Fatal("受托人收到负责人目录权限")
 	}
 }
@@ -462,7 +462,7 @@ func TestTeamCoordinatorReportRechecksCurrentRole(t *testing.T) {
 	if _, err := f.s.UpdateChannel(f.ctx, f.scope, domain.ScopeUpdate{DefaultChatMemberID: &f.child.ID}, key("replace default")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true, CoordinatorMemberID: f.child.ID, DiscussionBudget: 4}, key("replace")); err != nil {
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Enabled: true, AllowPreparation: true, CoordinatorMemberID: f.child.ID, DiscussionBudget: 4}, key("replace")); err != nil {
 		t.Fatal(err)
 	}
 	teamTool(t, f, chat, request, domain.Forbidden)
