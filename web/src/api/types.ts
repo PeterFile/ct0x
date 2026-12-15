@@ -689,6 +689,8 @@ export interface FileChange extends WorktreeDiffFile {
 
 export interface RunChanges extends Scope {
   run_id: ID;
+  channel_name?: string;
+  task_title?: string;
   run_state: RunState;
   attempt_id: ID;
   task_id: ID;

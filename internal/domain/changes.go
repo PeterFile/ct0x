@@ -30,6 +30,8 @@ type WorktreeDestination struct {
 type RunChanges struct {
 	Scope
 	RunID            ID                       `json:"run_id"`
+	ChannelName      string                   `json:"channel_name,omitempty"`
+	TaskTitle        string                   `json:"task_title,omitempty"`
 	RunState         RunState                 `json:"run_state"`
 	AttemptID        ID                       `json:"attempt_id"`
 	TaskID           ID                       `json:"task_id"`
