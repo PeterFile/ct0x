@@ -79,14 +79,6 @@ func (s *Service) WorkInputs(ctx context.Context, scope domain.Scope, id domain.
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.TaskWorkInput], error) { return r.WorkInputs(scope, id, q) })
 }
 
-func (s *Service) Submissions(ctx context.Context, scope domain.Scope, id domain.ID, q domain.PageQuery) (domain.Page[domain.Submission], error) {
-	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Submission], error) { return r.Submissions(scope, id, q) })
-}
-
-func (s *Service) Reviews(ctx context.Context, scope domain.Scope, id domain.ID, q domain.PageQuery) (domain.Page[domain.Review], error) {
-	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Review], error) { return r.Reviews(scope, id, q) })
-}
-
 func (s *Service) Artifacts(ctx context.Context, scope domain.Scope, q domain.PageQuery) (domain.Page[domain.Artifact], error) {
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Artifact], error) { return r.Artifacts(scope, q) })
 }

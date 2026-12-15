@@ -73,7 +73,7 @@ func localCollaboration(r domain.Reader, scope domain.Scope, id domain.ID) (a ac
 		return a, err
 	}
 	t := a.task
-	if (t.Status != domain.TaskOpen && t.Status != domain.TaskSubmitted) || t.Assignment == nil || t.Mandate == nil ||
+	if t.Status != domain.TaskOpen || t.Assignment == nil || t.Mandate == nil ||
 		t.Assignment.MandateID != t.Mandate.ID || t.ActiveAttemptID == "" {
 		return a, domain.PreconditionFailed
 	}

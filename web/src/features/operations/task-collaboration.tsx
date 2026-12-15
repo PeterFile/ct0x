@@ -41,7 +41,7 @@ export function TaskCollaboration({ context, write, path, task }: {
   const providers = useRead<Pick<ProviderStatus, "id" | "mcp_tool_route">[]>(context,
     loaded && task.status === "open" ? "/api/v1/providers" : undefined);
   const attemptPath = loaded && task.active_attempt_id && task.mandate && task.assignment?.mandate_id === task.mandate.id &&
-    (task.status === "open" || task.status === "submitted") ? path + "/attempts" : "";
+    task.status === "open" ? path + "/attempts" : "";
   const attempts = useCatalog<Attempt>(attemptPath, context.revision, context.request);
   const currentAttempt = attempts.data?.find(attempt => attempt.id === task.active_attempt_id &&
     attempt.task_revision === task.revision && attempt.assignment_id === task.assignment?.id);

@@ -17,34 +17,27 @@ func requireCompletedTaskAttempt(r domain.Reader, task domain.TaskDetails, a dom
 		return domain.PreconditionFailed
 	}
 	switch task.Status {
-	case domain.TaskOpen, domain.TaskSubmitted:
+	case domain.TaskOpen:
 		if task.ActiveAttemptID != a.ID || task.Assignment == nil || task.Assignment.Status != domain.AssignmentActive ||
 			task.Assignment.ID != a.AssignmentID || task.Assignment.TaskID != task.ID ||
 			task.Assignment.MemberID != turn.MemberID || task.Assignment.MandateID != task.Mandate.ID {
 			return domain.PreconditionFailed
 		}
-		member, err := r.Member(turn.Scope, turn.MemberID)
-		if err != nil {
-			return err
-		}
-		if member.Status != domain.MemberActive {
-			return domain.PreconditionFailed
-		}
-	case domain.TaskAccepted:
-		if task.CurrentSubmissionID == "" {
+	case domain.TaskCompleted:
+		if task.CompletedAttemptID != a.ID || task.CompletedAt == nil || task.Assignment != nil {
 			return domain.PreconditionFailed
 		}
 	default:
 		return domain.PreconditionFailed
 	}
-	if task.CurrentSubmissionID != "" {
-		sub, err := r.Submission(turn.Scope, task.CurrentSubmissionID)
-		if err != nil {
-			return err
-		}
-		if sub.AttemptID != a.ID {
-			return domain.PreconditionFailed
-		}
+	member, err := r.Member(turn.Scope, turn.MemberID)
+	if err != nil {
+		return err
+	}
+	retired := task.Status == domain.TaskCompleted && member.Status == domain.MemberLeft &&
+		member.TaskID == task.ID && member.JoinKind == domain.CreatedJoin && member.Lifecycle == domain.Temporary
+	if member.Status != domain.MemberActive && !retired {
+		return domain.PreconditionFailed
 	}
 	if err := requireActiveScope(r, turn.Scope); err != nil {
 		if errors.Is(err, archivedScope) {
@@ -87,5 +80,51 @@ func requireCompletedTaskAttempt(r domain.Reader, task domain.TaskDetails, a dom
 	if pending {
 		return domain.Problem{Code: domain.PreconditionFailed, Message: "本次任务仍有待处理的工作或待核对的写入"}
 	}
+	return nil
+}
+
+func completeTaskIfReady(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, taskID domain.ID) error {
+	if taskID == "" {
+		return nil
+	}
+	task, err := tx.Task(scope, taskID)
+	if err != nil || task.Status != domain.TaskOpen || task.ActiveAttemptID == "" {
+		return err
+	}
+	owner, err := tx.Attempt(task.ProjectID, task.ActiveAttemptID)
+	if err != nil || owner.State != domain.RunSucceeded || owner.TurnID == "" {
+		return err
+	}
+	turn, err := tx.Turn(owner.TurnID)
+	if err != nil {
+		return err
+	}
+	if err := requireCompletedTaskAttempt(tx, task, owner, turn); err != nil {
+		if errors.Is(err, domain.PreconditionFailed) || errors.Is(err, domain.Forbidden) || errors.Is(err, domain.NotFound) {
+			return nil
+		}
+		return err
+	}
+	if owner.Worktree != nil {
+		revision, err := tx.WorktreeRevision(task.ProjectID, owner.ID)
+		if err != nil || revision == "" {
+			return err
+		}
+	}
+	at := now()
+	assignment := *task.Assignment
+	assignment.Status, assignment.EndedAt = domain.AssignmentCompleted, &at
+	if err := tx.SaveAssignment(assignment); err != nil {
+		return err
+	}
+	task.Status, task.CompletedAttemptID, task.CompletedAt = domain.TaskCompleted, owner.ID, &at
+	task.ActiveAttemptID = ""
+	if err := tx.SaveTask(task.Task); err != nil {
+		return err
+	}
+	if err := releaseTaskTeam(tx, events, scope, task.ID); err != nil {
+		return err
+	}
+	emit(events, domain.EventTask, scope, task.ID)
 	return nil
 }

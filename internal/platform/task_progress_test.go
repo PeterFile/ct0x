@@ -7,10 +7,9 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func TestTaskProgressReportsAfterSubmission(t *testing.T) {
+func TestTaskProgressReportsAcrossCompletion(t *testing.T) {
 	f := collaborationSetup(t, false)
 	owner := f.next(t)
-	defer close(owner.release)
 	report, err := policyMCP[domain.WorkReport](t, f.server, owner.request.MCPToken, domain.ToolHandbackWork,
 		domain.ToolHandbackInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "report"}, TaskID: f.task.ID,
 			HandbackInput: domain.HandbackInput{Report: "仅交回导出字段检查结果"}})
@@ -18,7 +17,9 @@ func TestTaskProgressReportsAfterSubmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	coordinator := f.next(t)
-	f.submitOwnerReport(t, owner, []domain.ArtifactRef{})
+	if coordinator.identity.MemberID != f.coordinator.ID || coordinator.identity.TaskID != "" {
+		t.Fatal("报告没有送到当前协调员的独立聊天")
+	}
 
 	read := func(run taskRun, id domain.ID) map[string]any {
 		t.Helper()
@@ -36,8 +37,17 @@ func TestTaskProgressReportsAfterSubmission(t *testing.T) {
 		return out
 	}
 	for _, run := range []taskRun{owner, coordinator} {
+		want := domain.TaskOpen
+		if run.identity.MemberID == f.coordinator.ID {
+			close(owner.release)
+			f.waitForSettled(t, owner.identity.TurnID)
+			want = domain.TaskCompleted
+		}
 		for _, id := range []domain.ID{"", report.ID} {
 			out := read(run, id)
+			if out["status"] != string(want) {
+				t.Fatalf("报告查询得到任务状态 %v，期望 %s", out["status"], want)
+			}
 			if out["report_member_id"] != string(report.MemberID) || out["report_turn_id"] != string(report.AuthorTurnID) ||
 				out["report_delegation_id"] != nil || out["artifacts"] != nil {
 				t.Fatalf("负责人交回报告的来源不完整或包含多余字段 %v", out)

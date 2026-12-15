@@ -192,12 +192,34 @@ func TestGenericRegistryReplacementEarnsItsOwnEvidence(t *testing.T) {
 	}
 }
 
+type heldDelegationRegistry struct {
+	*provider.Registry
+	ready <-chan struct{}
+}
+
+func (r heldDelegationRegistry) Run(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+	receipt, err := r.Registry.Run(ctx, req, event)
+	if err != nil {
+		return receipt, err
+	}
+	select {
+	case <-ctx.Done():
+		return receipt, ctx.Err()
+	case <-r.ready:
+		return receipt, nil
+	}
+}
+
 func TestGenericRegistryDelegationReportsThroughMemberMCP(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("HOME", root)
 	d := genericEvidenceDescriptor(t, root, "delegation-report", provider.TransportACP)
 	d.NoAccount = true
-	s, _ := prepareGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, d))
+	ready := make(chan struct{})
+	registry := heldDelegationRegistry{newGenericEvidenceRegistry(t, genericEvidenceBase{}, d), ready}
+	s, _ := prepareGenericEvidenceService(t, root, registry)
+	release := sync.OnceFunc(func() { close(ready) })
+	defer release()
 	f, owner := genericEvidenceMember(t, s, d.ID)
 	f.startLegacyChannel(t)
 	if _, err := s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true,
@@ -205,7 +227,7 @@ func TestGenericRegistryDelegationReportsThroughMemberMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	work := registryFixtureTextTask(t, f, owner)
-	waitProviderRun(t, f, owner.ID, domain.RunSucceeded)
+	ownerRun := waitProviderRun(t, f, owner.ID, domain.RunRunning)
 	delegate, err := s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{Name: "协作者", ProviderID: d.ID,
 		Tools: []domain.ToolName{domain.ToolHandbackWork}}, key("delegate member"))
 	if err != nil {
@@ -228,6 +250,10 @@ func TestGenericRegistryDelegationReportsThroughMemberMCP(t *testing.T) {
 	var created domain.WorkDelegation
 	sliceRequest(t, h, "POST", path+"/delegations", domain.DelegationInput{DelegateMemberID: delegate.ID, Question: "复核离线样本"},
 		"delegate", http.StatusCreated, &created)
+	if created.AuthorTurnID != ownerRun.ID {
+		t.Fatal("委派没有绑定当前负责人轮次")
+	}
+	release()
 	delegateRun := waitProviderRun(t, f, delegate.ID, domain.RunSucceeded)
 	var reports domain.Page[domain.WorkReport]
 	sliceRequest(t, h, "GET", path+"/reports", nil, "", http.StatusOK, &reports)
@@ -387,7 +413,7 @@ func openGenericEvidenceService(t *testing.T, root string, registry *provider.Re
 	return s, closeService
 }
 
-func prepareGenericEvidenceService(t *testing.T, root string, registry *provider.Registry, routers ...platform.MessageRouter) (*platform.Service, func()) {
+func prepareGenericEvidenceService(t *testing.T, root string, registry domain.Provider, routers ...platform.MessageRouter) (*platform.Service, func()) {
 	t.Helper()
 	server := httptest.NewUnstartedServer(nil)
 	t.Cleanup(server.Close)

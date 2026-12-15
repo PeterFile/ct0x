@@ -35,16 +35,15 @@ const (
 )
 
 var (
-	ErrPinnedVerificationInvalid = errors.New("独立验证的提交快照或授权绑定不一致")
-	ErrPinnedVerificationLimit   = errors.New("提交快照超过独立验证的文件或容量上限")
-	ErrPinnedVerificationEntry   = errors.New("提交快照包含独立验证无法安全物化的路径")
+	ErrPinnedVerificationInvalid = errors.New("执行快照与授权记录不一致")
+	ErrPinnedVerificationLimit   = errors.New("执行快照超过文件数或容量上限")
+	ErrPinnedVerificationEntry   = errors.New("执行快照中有无法安全还原的路径")
 )
 
 type PinnedVerificationBinding struct {
-	Scope        domain.Scope `json:"scope"`
-	TaskID       domain.ID    `json:"task_id"`
-	AttemptID    domain.ID    `json:"attempt_id"`
-	SubmissionID domain.ID    `json:"submission_id"`
+	Scope     domain.Scope `json:"scope"`
+	TaskID    domain.ID    `json:"task_id"`
+	AttemptID domain.ID    `json:"attempt_id"`
 }
 
 type PinnedVerificationRef struct {
@@ -375,8 +374,7 @@ func openPinnedVerificationPrivateRoot(path string) (*os.Root, error) {
 
 func validPinnedVerificationBinding(b PinnedVerificationBinding) bool {
 	return worktreeID.MatchString(string(b.Scope.ProjectID)) && worktreeID.MatchString(string(b.Scope.ChannelID)) &&
-		worktreeID.MatchString(string(b.TaskID)) && worktreeID.MatchString(string(b.AttemptID)) &&
-		(b.SubmissionID == "" || worktreeID.MatchString(string(b.SubmissionID)))
+		worktreeID.MatchString(string(b.TaskID)) && worktreeID.MatchString(string(b.AttemptID))
 }
 
 func pinnedVerificationObjectFormat(oid string) string {

@@ -299,7 +299,7 @@ func TestNativeDeltaAndAcceptedUsage(t *testing.T) {
 func TestCreateTaskGrantsNothingAndTemporaryLeaveHasHandover(t *testing.T) {
 	f := newFixture(t)
 	one := f.member(t, "甲", domain.Temporary)
-	unapproved, err := f.s.CreateTask(f.ctx, f.scope, domain.TaskInput{Title: "待办", Acceptance: "用户验收", AssigneeMemberID: one.ID}, key("draft"))
+	unapproved, err := f.s.CreateTask(f.ctx, f.scope, domain.TaskInput{Title: "待办", AssigneeMemberID: one.ID}, key("draft"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -679,28 +679,25 @@ func testReviewedWorktreeApplication(t *testing.T, mode string) {
 		result, err := f.s.AgentRun(f.ctx, id.TurnID)
 		return err == nil && result.Attempt != nil && result.Attempt.State == domain.RunSucceeded
 	})
-	submission, err := f.s.Submit(f.ctx, f.scope, task.ID, domain.SubmissionInput{AttemptID: a.ID,
-		Summary: "提交工作树改动"}, key("submit worktree"))
-	if err != nil {
-		t.Fatal(err)
+	completed, err := f.s.Task(f.ctx, f.scope, task.ID)
+	if err != nil || completed.Status != domain.TaskCompleted || completed.CompletedAttemptID != a.ID ||
+		completed.CompletedAt == nil || completed.Assignment != nil || completed.ActiveAttemptID != "" {
+		t.Fatalf("worktree completion: %+v %v", completed.Task, err)
 	}
-	decisions, err := f.s.PendingDecisions(f.ctx, f.scope, domain.PageQuery{Limit: 20})
-	if err != nil {
-		t.Fatal(err)
+	decisions, err := f.s.PendingDecisions(f.ctx, f.scope, domain.PageQuery{})
+	if err != nil || len(decisions.Items) != 0 {
+		t.Fatalf("completed work left pending decisions: %d %v", len(decisions.Items), err)
 	}
-	var reviewDecision domain.Decision
-	for _, decision := range decisions.Items {
-		if decision.Question.Action == domain.ReviewSubmission && decision.Question.SubmissionID == submission.ID {
-			reviewDecision = decision
-		}
+	var sealed string
+	if err := f.db.View(f.ctx, func(r domain.Reader) error {
+		var err error
+		sealed, err = r.WorktreeRevision(proj.ID, completed.CompletedAttemptID)
+		return err
+	}); err != nil || sealed == "" || sealed != live.Revision {
+		t.Fatalf("completed attempt did not retain the exact worktree: %v", err)
 	}
-	if reviewDecision.Worktree == nil || reviewDecision.Worktree.AttemptID != a.ID || reviewDecision.Worktree.Revision != live.Revision {
-		t.Fatalf("review decision did not point to its exact worktree: %+v", reviewDecision.Worktree)
-	}
-	accept := domain.AnswerInput{Version: reviewDecision.Version,
-		Review: &domain.ReviewInput{SubmissionID: submission.ID, Outcome: domain.ReviewAccepted}}
-	if receipt, err := f.s.AnswerDecision(f.ctx, reviewDecision.ID, accept, key("accept worktree submission")); err != nil || receipt.Status != domain.DecisionAnswered {
-		t.Fatalf("accept via decision: %+v %v", receipt, err)
+	if text, err := os.ReadFile(filepath.Join(repo, "note.txt")); err != nil || string(text) != "old" || runGit("rev-list", "--count", "HEAD") != "1" {
+		t.Fatalf("completion applied changes without a user request: %q %v", text, err)
 	}
 	approved, err := f.s.WorktreeReview(f.ctx, proj.ID, a.ID, domain.WorktreeReviewQuery{})
 	wantAuthor := domain.WorktreeAuthor{Name: "源仓库作者", Email: "source@example.invalid"}
@@ -721,9 +718,9 @@ func testReviewedWorktreeApplication(t *testing.T, mode string) {
 	if err := os.WriteFile(name, []byte("changed after execution"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	pinned := domain.WorktreeReviewQuery{Revision: reviewDecision.Worktree.Revision}
+	pinned := domain.WorktreeReviewQuery{Revision: sealed}
 	if _, err := f.s.WorktreeReview(f.ctx, proj.ID, a.ID, pinned); !errors.Is(err, domain.Conflict) {
-		t.Fatalf("review decision loaded a different version: %v", err)
+		t.Fatalf("sealed attempt loaded different contents: %v", err)
 	}
 	var exported strings.Builder
 	if err := f.s.WriteWorktreePatch(f.ctx, proj.ID, a.ID, approved.Revision, &exported); !errors.Is(err, domain.Conflict) || exported.Len() != 0 {
@@ -1185,8 +1182,13 @@ func TestConstraintInputRequiresExplicitConfirmation(t *testing.T) {
 		t.Fatalf("confirmation was not committed: %+v", current)
 	}
 	close(providerComplete)
+	waitFor(t, func() bool {
+		run, err := f.s.AgentRun(f.ctx, identity.TurnID)
+		return err == nil && run.State == domain.RunSucceeded
+	})
 	detail, err := f.s.Task(f.ctx, request.Message.Scope, task.ID)
-	if err != nil || detail.Revision != 2 || detail.Assignment.MemberID != worker.ID || len(detail.Impacts) == 0 {
+	if err != nil || detail.Revision != 2 || detail.AssigneeMemberID != worker.ID || detail.Assignment != nil ||
+		detail.Status != domain.TaskCompleted || detail.CompletedAttemptID != identity.AttemptID || len(detail.Impacts) == 0 {
 		t.Fatalf("constraints %+v %v", detail, err)
 	}
 }

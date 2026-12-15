@@ -87,7 +87,7 @@ type ProjectExperience struct {
 const MemberMCPName = "aw_member"
 const MemberMCPPath = "/api/v1/member-tools/mcp"
 const MemberMCPVersion = "2025-06-18"
-const MemberToolCount = 28
+const MemberToolCount = 27
 
 type ToolName string
 
@@ -106,7 +106,6 @@ const (
 	ToolProposeTaskDecision    ToolName = "propose_task_decision"
 	ToolDelegateWork           ToolName = "delegate_work"
 	ToolHandbackWork           ToolName = "handback_work"
-	ToolSubmitResult           ToolName = "submit_result"
 	ToolPublishArtifact        ToolName = "publish_artifact"
 	ToolReadWorkspaceFile      ToolName = "read_workspace_file"
 	ToolWriteWorkspaceFile     ToolName = "write_workspace_file"
@@ -292,13 +291,6 @@ type WorkReport struct {
 	DeliveryID          ID        `json:"delivery_id,omitempty"`
 	CoordinatorMemberID ID        `json:"coordinator_member_id,omitempty"`
 	AuthorityGeneration int64     `json:"authority_generation"`
-}
-
-type ToolSubmitInput struct {
-	ToolWrite
-	TaskAssertion *ID           `json:"task_id,omitempty"`
-	Summary       string        `json:"summary"`
-	Artifacts     []ArtifactRef `json:"artifacts,omitempty"`
 }
 
 type ToolPublishInput struct {

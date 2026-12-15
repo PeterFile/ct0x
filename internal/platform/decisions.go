@@ -156,7 +156,7 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 				in.ChatSource.Scope != d.Scope || in.ChatSource.MessageID != d.SourceMessageID {
 				return d, domain.PreconditionFailed
 			}
-			if len(in.Answers) > 0 || in.OptionIndex != nil || in.MemberID != "" || in.Permanent || in.Review != nil ||
+			if len(in.Answers) > 0 || in.OptionIndex != nil || in.MemberID != "" || in.Permanent ||
 				len(in.Text) > maxChatMessageBytes || strings.TrimSpace(in.Text) == "" {
 				return d, domain.Invalid
 			}
@@ -181,7 +181,7 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 		if d.ExpiresAt != nil && !d.ExpiresAt.After(now()) {
 			return d, domain.PreconditionFailed
 		}
-		if d.OwnerMemberID != "" && d.Kind != domain.HandoverDecision && d.Question.Action != domain.ReviewSubmission {
+		if d.OwnerMemberID != "" && d.Kind != domain.HandoverDecision {
 			owner, err := tx.Member(d.Scope, d.OwnerMemberID)
 			if err != nil && !errors.Is(err, domain.NotFound) {
 				return d, err
@@ -203,7 +203,7 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 			if err != nil {
 				return d, err
 			}
-			if t.Revision != d.TaskRevision || t.Status == domain.TaskCancelled || t.Status == domain.TaskAccepted ||
+			if t.Revision != d.TaskRevision || t.Status == domain.TaskCancelled || t.Status == domain.TaskCompleted ||
 				(d.MandateID != "" && (t.Mandate == nil || t.Mandate.ID != d.MandateID || t.Mandate.AuthorityGeneration != d.AuthorityGeneration)) ||
 				(d.AssignmentID != "" && d.Kind != domain.HandoverDecision && (t.Assignment == nil || t.Assignment.ID != d.AssignmentID)) {
 				return d, domain.PreconditionFailed
@@ -224,9 +224,6 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 		}
 		if text == "" && in.MemberID != "" {
 			text = "确认交接"
-		}
-		if text == "" && in.Review != nil {
-			text = "提交终审决定"
 		}
 		if text == "" {
 			return d, domain.Invalid
@@ -369,15 +366,6 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 			if err := answerExperienceConfirmation(tx, events, d, p, t, option, in, answer); err != nil {
 				return d, err
 			}
-		case domain.ReviewSubmission:
-			if in.Review == nil || in.Review.SubmissionID != d.Question.SubmissionID {
-				return d, domain.Invalid
-			}
-			out, err := review(tx, events, d.Scope, d.TaskID, *in.Review)
-			if err != nil {
-				return d, err
-			}
-			d.AnswerReview = &domain.DecisionReviewReceipt{Outcome: out.Outcome, Reason: out.Reason}
 		default:
 			if d.OwnerMemberID != "" {
 				if _, err := enqueue(tx, events, answer, d.OwnerMemberID, domain.Wakeup{Reason: "decision_answer", TaskID: d.TaskID, AssignmentID: d.AssignmentID}); err != nil {
@@ -397,6 +385,9 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 		}
 		if changedPolicy != nil {
 			return d, publishPolicyChange(tx, events, *changedPolicy)
+		}
+		if d.Question.Action == domain.HandoverTask && option.Effect == "dismiss" || d.Question.Action == domain.ConfirmExperience {
+			return d, completeTaskIfReady(tx, events, d.Scope, d.TaskID)
 		}
 		return d, nil
 	})

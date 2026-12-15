@@ -27,26 +27,18 @@ const decisionColumns = `d.id,d.project_id,d.channel_id,p.name,c.name,
 	CASE WHEN d.status='answered' AND json_type(d.question_json,'$.items')='array' THEN (
 		SELECT result_json->'answers' FROM idempotency_keys
 		WHERE operation='record_decision_answer' AND actor_id='user' AND scope_id=d.id AND idempotency_key='answer'
-	) END,
-	(SELECT json_object('attempt_id',a.id,'revision',seal.payload_json->>'revision')
-		FROM submissions sub JOIN attempts a ON a.id=sub.attempt_id
-		JOIN audit_events seal ON seal.project_id=sub.project_id AND seal.channel_id=sub.channel_id AND seal.entity_id=sub.id
-			AND seal.entity_type='submission' AND seal.event_type='submission_worktree'
-		WHERE d.question_json->>'action'='review_submission' AND sub.id=d.question_json->>'submission_id'
-		AND sub.project_id=d.project_id AND sub.channel_id=d.channel_id AND sub.task_id=d.task_id
-		AND sub.task_revision=d.task_revision AND a.worktree_state='active'
-		ORDER BY seal.seq DESC LIMIT 1)`
+	) END`
 
 const decisionFrom = ` FROM decisions d
 	JOIN projects p ON p.id=d.project_id JOIN channels c ON c.id=d.channel_id AND c.project_id=d.project_id`
 
-const decisionSelect = `SELECT ` + decisionColumns + `,NULL,NULL` + decisionFrom
+const decisionSelect = `SELECT ` + decisionColumns + `,NULL` + decisionFrom
 
 func scanDecision(row scanner) (d domain.Decision, err error) {
 	err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.ProjectName, &d.ChannelName, &d.AnswerProgress, &d.AuthorName, &d.TaskID, &d.TaskRevision, &d.AssignmentID,
 		&d.MandateID, &d.AuthorityGeneration, &d.OwnerMemberID, &d.Kind, &d.Relay, &d.Status, &d.SourceMessageID, &d.AuthorMemberID,
 		&d.AuthorTurnID, &d.Version, jsonInto(&d.Question), &d.AnswerID, &d.AnswerText, &d.AnswerOptionIndex, &d.AnswerMessageID,
-		when(&d.CreatedAt), maybeWhen(&d.ExpiresAt), maybeWhen(&d.AnsweredAt), maybeWhen(&d.WithdrawnAt), &d.NativeReplyState, jsonInto(&d.Answers), jsonInto(&d.Worktree), jsonInto(&d.UnavailableOptionIndices), jsonInto(&d.AnswerReview))
+		when(&d.CreatedAt), maybeWhen(&d.ExpiresAt), maybeWhen(&d.AnsweredAt), maybeWhen(&d.WithdrawnAt), &d.NativeReplyState, jsonInto(&d.Answers), jsonInto(&d.UnavailableOptionIndices))
 	switch d.NativeReplyState {
 	case domain.NativeReceived:
 		d.AnswerProgress = domain.AnswerReceived
@@ -62,11 +54,9 @@ const decisionPolicyCurrent = `COALESCE(json_extract(d.question_json,'$.policy_r
 
 const decisionTaskCurrent = `d.task_id IS NULL OR EXISTS(
 	SELECT 1 FROM tasks t WHERE t.id=d.task_id AND t.project_id=d.project_id AND t.channel_id=d.channel_id
-	AND t.revision=d.task_revision AND t.status NOT IN ('cancelled','accepted')
-	AND ((d.kind='handover' AND t.status IN ('open','submitted','handover_pending'))
+	AND t.revision=d.task_revision AND t.status NOT IN ('cancelled','completed')
+	AND ((d.kind='handover' AND t.status IN ('open','handover_pending'))
 		OR (d.kind<>'handover' AND t.status<>'handover_pending'))
-	AND (COALESCE(d.question_json->>'action','')<>'review_submission' OR
-		(t.status='submitted' AND t.current_submission_id=d.question_json->>'submission_id'))
 	AND (COALESCE(d.question_json->>'action','')<>'authorize_work' OR
 		(t.status='open' AND NOT EXISTS(SELECT 1 FROM mandates m WHERE m.task_id=t.id AND m.status='active')))
 	AND (d.mandate_id IS NULL OR EXISTS(SELECT 1 FROM mandates m WHERE m.id=d.mandate_id
@@ -76,7 +66,7 @@ const decisionTaskCurrent = `d.task_id IS NULL OR EXISTS(
 
 const decisionMemberCurrent = `cm.project_id=d.project_id AND cm.channel_id=d.channel_id AND cm.status='active'`
 
-const decisionOwnerCurrent = `d.owner_member_id IS NULL OR d.kind='handover' OR COALESCE(d.question_json->>'action','')='review_submission'
+const decisionOwnerCurrent = `d.owner_member_id IS NULL OR d.kind='handover'
 	OR EXISTS(SELECT 1 FROM channel_members cm WHERE cm.id=d.owner_member_id AND ` + decisionMemberCurrent + `)`
 
 const ordinaryDecisionGap = `d.kind='decision' AND d.relay='origin_channel' AND d.task_id IS NULL AND d.task_revision IS NULL
@@ -115,23 +105,18 @@ const decisionGrantCurrent = `NOT (` + decisionDirectoryAuthorization + `)
 const decisionUnavailableOptions = `CASE WHEN ` + decisionDirectoryAuthorization + ` THEN (
 	SELECT json_group_array(opt.key ORDER BY opt.key)` + decisionGrantOptions + ` AND NOT ` + decisionDirectoryOptionCurrent + `) END`
 
-const decisionReviewReceipt = `(SELECT json_object('outcome',r.outcome,'reason',r.reason)
-	FROM reviews r WHERE d.question_json->>'action'='review_submission' AND r.submission_id=d.question_json->>'submission_id'
-	AND r.task_id=d.task_id AND r.task_revision=d.task_revision AND r.project_id=d.project_id AND r.channel_id=d.channel_id
-	AND r.reviewed_by='user')`
-
 const pendingDecisionFilter = `d.recipient_id='user' AND d.status='open'
 		AND p.archived_at IS NULL AND c.archived_at IS NULL AND (d.expires_at IS NULL OR d.expires_at>?)
 		AND ` + decisionPolicyCurrent + ` AND (` + decisionTaskCurrent + `) AND (` + decisionOwnerCurrent + `)
 		AND (` + decisionSourceCurrent + `) AND (` + decisionGrantCurrent + `)`
 
 func (r repository) PendingDecisions(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Decision], error) {
-	query, args := decisionScope(`SELECT `+decisionColumns+`,`+decisionUnavailableOptions+`,NULL`+decisionFrom+` WHERE `+pendingDecisionFilter, s)
+	query, args := decisionScope(`SELECT `+decisionColumns+`,`+decisionUnavailableOptions+decisionFrom+` WHERE `+pendingDecisionFilter, s)
 	return readPage(r, scanDecision, q, func(d domain.Decision) []string { return timeKey(d.CreatedAt, d.ID) }, query, "d.created_at, d.id", append([]any{nowUTC()}, args...)...)
 }
 
 func (r repository) DecisionReceipts(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Decision], error) {
-	query, args := decisionScope(`SELECT `+decisionColumns+`,NULL,`+decisionReviewReceipt+decisionFrom+` WHERE d.recipient_id='user' AND d.status='answered'`, s)
+	query, args := decisionScope(`SELECT `+decisionColumns+`,NULL`+decisionFrom+` WHERE d.recipient_id='user' AND d.status='answered'`, s)
 	return readPage(r, scanDecision, q, func(d domain.Decision) []string { return timeKey(*d.AnsweredAt, d.ID) }, query, "d.answered_at, d.id", args...)
 }
 

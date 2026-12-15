@@ -140,3 +140,91 @@ func TestTaskOwnerCanStartBoundedDiscussionWithoutSharingGrant(t *testing.T) {
 	}
 	ownerRun.finish <- ""
 }
+
+func TestCompletionWaitsForTaskDiscussion(t *testing.T) {
+	f := newFixture(t)
+	owner := f.member(t, "负责人", domain.Permanent)
+	first := f.member(t, "样例核对", domain.Permanent)
+	second := f.member(t, "兼容性核对", domain.Permanent)
+	last := f.member(t, "文档核对", domain.Permanent)
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{
+		Tier: domain.AuthorizedWrite, Enabled: true, MaxInviteHops: 2, DiscussionBudget: 3,
+	}, key("discussion policy")); err != nil {
+		t.Fatal(err)
+	}
+	task, _ := f.authorizeWrite(t, owner, t.TempDir())
+	ready := budgetedDiscussionProvider(f)
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	var root budgetedDiscussionRun
+	select {
+	case root = <-ready:
+	case <-time.After(4 * time.Second):
+		t.Fatal("负责人未启动")
+	}
+	invite := mustBudgetedDiscussionPost(t, f, root, "invite", "请对照导出样例", first.ID)
+	guest := takeBudgetedDiscussionRuns(t, ready, f.scope, first)[first.ID]
+	checkOpen := func() {
+		t.Helper()
+		current, err := f.s.Task(f.ctx, f.scope, task.ID)
+		if err != nil || current.Status != domain.TaskOpen || current.ActiveAttemptID != root.id.AttemptID {
+			t.Errorf("讨论尚未结束，任务状态 %q，%v", current.Status, err)
+		}
+	}
+	root.finish <- ""
+	awaitWorkspaceMCPWriteState(t, f, root.id.TurnID, domain.RunSucceeded)
+	checkOpen()
+	relay := mustBudgetedDiscussionPost(t, f, guest, "relay", "请分别核对兼容性和文档", second.ID, last.ID)
+	checkBudgetedDiscussionAudience(t, relay, second.ID, last.ID)
+	guest.finish <- ""
+	runs := takeBudgetedDiscussionRuns(t, ready, f.scope, second, last)
+	runs[second.ID].finish <- "兼容性没问题"
+	awaitWorkspaceMCPWriteState(t, f, runs[second.ID].id.TurnID, domain.RunSucceeded)
+	checkOpen()
+	const reply = "文档和样例不一致"
+	runs[last.ID].finish <- reply
+	awaitDiscussionLedger(t, f, invite.Message, 3)
+	page, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{Text: reply})
+	if err != nil || len(page.Items) != 1 || page.Items[0].SenderID != last.ID {
+		t.Fatalf("未保存最后一名成员的答复 %v", err)
+	}
+	current, err := f.s.Task(f.ctx, f.scope, task.ID)
+	if err != nil || current.Status != domain.TaskCompleted || current.CompletedAttemptID != root.id.AttemptID || current.Assignment != nil {
+		t.Fatalf("讨论已结束，任务状态 %q，%v", current.Status, err)
+	}
+}
+
+func TestCompletionWaitsForTaskDiscussionQueue(t *testing.T) {
+	for _, mode := range []string{"suppressed", "reconciled"} {
+		t.Run(mode, func(t *testing.T) {
+			f := collaborationSetup(t, false)
+			owner := f.next(t)
+			f.message(t, domain.MessageInput{Content: "请先回答另一个问题", RecipientMemberIDs: []domain.ID{f.child.ID}}, key("busy"))
+			busy := f.next(t)
+			invite, err := budgetedDiscussionPost(f.fixture, owner.identity, "invite", "请核对格式", f.child.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkBudgetedDiscussionAudience(t, invite, f.child.ID)
+			close(owner.release)
+			f.waitForSettled(t, owner.identity.TurnID)
+			expectCompletion(t, f, "")
+			if mode == "suppressed" {
+				if _, err := f.s.LeaveMember(f.ctx, f.scope, f.child.ID, key("leave")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			close(busy.release)
+			if mode == "reconciled" {
+				guest := f.next(t)
+				guest.outcome <- domain.RunUnknown
+				awaitWorkspaceMCPWriteState(t, f.fixture, guest.identity.TurnID, domain.RunUnknown)
+				expectCompletion(t, f, "")
+				f.p.inspect.Store(domain.ProcessAbsent)
+			}
+			awaitDiscussionLedger(t, f.fixture, invite.Message, 1)
+			expectCompletion(t, f, owner.identity.AttemptID)
+		})
+	}
+}

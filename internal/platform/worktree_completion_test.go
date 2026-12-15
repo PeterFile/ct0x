@@ -2,6 +2,7 @@ package platform_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"os/exec"
@@ -15,13 +16,13 @@ import (
 
 func TestWorktreeCompletion(t *testing.T) {
 	for _, scenario := range []string{"sealed", "pending", "answered", "revoked", "replaced", "cancelled", "owner_left",
-		"rejected", "submitted", "new_attempt", "input", "dispatch", "revised", "tampered", "missing_receipt"} {
+		"new_attempt", "input", "dispatch", "revised", "tampered", "missing_receipt"} {
 		t.Run(scenario, func(t *testing.T) {
-			ask := scenario == "pending" || scenario == "answered"
+			ask := scenario == "pending" || scenario == "answered" || scenario == "cancelled"
 			f := sealedWorktree(t, ask, scenario == "missing_receipt")
 			task, attempt := f.task, f.attempt
 			base := f.git("rev-parse", "HEAD")
-			var err error
+			var err, want error
 			api := libraryAPI(t, f.fixture)
 			path := "/api/v1/projects/" + string(f.scope.ProjectID) + "/attempts/" + string(attempt.ID)
 			preview := func() domain.WorktreeReview {
@@ -49,31 +50,32 @@ func TestWorktreeCompletion(t *testing.T) {
 				_, err = f.s.LeaveMember(f.ctx, f.scope, task.AssigneeMemberID, key("leave"))
 			case "dispatch":
 				_, err = f.s.SendMessage(f.ctx, f.scope, domain.MessageInput{TaskID: task.ID, Content: "先保留标题"}, key("dispatch"))
-			case "rejected", "submitted":
-				sub, submitErr := f.s.Submit(f.ctx, f.scope, task.ID, domain.SubmissionInput{AttemptID: attempt.ID, Summary: "已处理文件"}, key("submit"))
-				if submitErr != nil {
-					t.Fatal(submitErr)
-				}
-				if scenario == "rejected" {
-					_, err = f.s.Review(f.ctx, f.scope, task.ID, domain.ReviewInput{SubmissionID: sub.ID, Outcome: domain.ReviewRejected, Reason: "修改内容"}, key("reject"))
-				}
 			case "new_attempt":
+				want = domain.Forbidden
 				_, err = f.s.StartAttempt(f.ctx, f.scope, task.ID, domain.AttemptInput{}, key("new attempt"))
 			case "input":
+				want = domain.Conflict
 				_, err = f.s.AddWorkInput(f.ctx, f.scope, task.ID, domain.WorkInput{Content: "保留原有标题"}, key("input"))
 			case "revised":
+				want = domain.Conflict
 				_, err = f.s.AddWorkInput(f.ctx, f.scope, task.ID, domain.WorkInput{Content: "只改标题", Constraint: "只改标题"}, key("new constraints"))
 			case "tampered":
 				err = os.WriteFile(filepath.Join(attempt.Worktree.Path, "note.txt"), []byte("late"), 0600)
 			}
-			if err != nil {
-				t.Fatal(err)
+			if !errors.Is(err, want) {
+				t.Fatalf("操作失败 %v，预期 %v", err, want)
 			}
 			review := preview()
+			if want != nil {
+				if !review.ApplyAllowed || review.Revision != initial.Revision || f.git("rev-parse", "HEAD") != base {
+					t.Fatal("已经拒绝的修改要求改变了封存或原仓库")
+				}
+				return
+			}
 			apply := func() int {
 				return libraryRequest(t, api, "POST", path+"/apply-worktree", "apply", "", domain.WorktreeApplyInput{Revision: initial.Revision}).Code
 			}
-			if scenario != "sealed" && scenario != "submitted" {
+			if scenario != "sealed" {
 				status := apply()
 				if review.ApplyAllowed || (status != http.StatusPreconditionFailed && status != http.StatusConflict) || f.git("rev-parse", "HEAD") != base {
 					t.Fatalf("工作已变化却可合回 %+v HTTP %d", review, status)
@@ -86,20 +88,16 @@ func TestWorktreeCompletion(t *testing.T) {
 			if !review.ApplyAllowed || review.Revision != initial.Revision {
 				t.Fatalf("终态差异不可合回 %+v", review)
 			}
-			if scenario == "sealed" {
-				verifyWorktreeBrowser(t, f.s, "测试", "群", task.Title, review.Branch, "sealed")
-			}
+			verifyWorktreeBrowser(t, f.s, "测试", "群", task.Title, review.Branch, "sealed")
 			if apply() != http.StatusOK || apply() != http.StatusOK || f.git("rev-list", "--count", "HEAD") != "2" {
 				t.Fatal("手动合回应只创建一个提交")
 			}
 			if data, err := os.ReadFile(f.note); err != nil || string(data) != "new contents" {
 				t.Fatalf("原文件内容不符 %q %v", data, err)
 			}
-			if scenario == "sealed" {
-				current, err := f.s.Task(f.ctx, f.scope, task.ID)
-				if err != nil || current.CurrentSubmissionID != "" || current.Status != domain.TaskOpen {
-					t.Fatalf("合回不应改变任务状态 %+v %v", current, err)
-				}
+			current, err := f.s.Task(f.ctx, f.scope, task.ID)
+			if err != nil || current.CompletedAttemptID != attempt.ID || current.Status != domain.TaskCompleted {
+				t.Fatalf("合回改变了任务完成记录 %v", err)
 			}
 		})
 	}

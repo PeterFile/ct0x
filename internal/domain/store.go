@@ -163,8 +163,6 @@ type IdempotencyRecord struct {
 	CreatedAt     time.Time
 }
 
-const SubmissionArtifactGrantsEvent = "submission_artifact_grants"
-
 type AuditEvent struct {
 	ID ID
 	Scope
@@ -212,7 +210,6 @@ type Reader interface {
 	ArtifactGrant(Scope, ID, ArtifactRef) (ArtifactReadGrant, error)
 	ArtifactGrantState(Scope, ID) (string, error)
 	ArtifactReadReferences(Scope, ID, []ArtifactRef) ([]ArtifactReadReference, error)
-	ActiveSubmissionArtifactGrants(Scope, ID, []ArtifactRef) ([]ArtifactReadReference, error)
 	ContextFacts(Scope, ID) ([]ContextFact, error)
 	DirectoryConstraintSources(Scope, ID) ([]ContextFact, error)
 	Attachment(Scope, ID) (Attachment, error)
@@ -262,7 +259,6 @@ type Reader interface {
 	AgentRunTrace(ID) (RunTrace, error)
 	RunPublishedMessage(Turn, ID) (bool, error)
 	NativeVerificationTree(Scope, ID) (NativeVerificationTree, error)
-	NativeVerificationSubmission(Scope, ID) (NativeVerificationTarget, error)
 
 	UnknownAttempts(Scope, PageQuery) (Page[UnknownAttempt], error)
 	Claims(ID) ([]ResourceClaim, error)
@@ -285,18 +281,14 @@ type Reader interface {
 	WorktreeRevision(ID, ID) (string, error)
 	InterruptedWorktreeSource(Attempt) (ID, error)
 	WorktreeContinuationMatches(Wakeup, Attempt) (bool, error)
-	SubmissionWorktreeRevision(ID, ID) (string, error)
 	WorktreeApplication(ID, ID) (WorktreeApplication, error)
 	WorktreeDiscard(ID, ID) (WorktreeDiscardRecord, error)
 	WorktreeVolumeRecord(ID, ID) (WorktreeVolumeRecord, error)
-	WorktreeVolumeSubmission(Scope, ID) (WorktreeVolumeSubmission, error)
 	NativeWorkerRecord(Scope, ID) (NativeWorkerRecord, error)
 	TurnAttempt(ID) (Attempt, error)
 	TaskWorkPending(Attempt) (bool, error)
+	TaskForDiscussionWake(Wakeup) (ID, error)
 	WorkInputs(Scope, ID, PageQuery) (Page[TaskWorkInput], error)
-	Submissions(Scope, ID, PageQuery) (Page[Submission], error)
-	Submission(Scope, ID) (Submission, error)
-	Reviews(Scope, ID, PageQuery) (Page[Review], error)
 	Artifacts(Scope, PageQuery) (Page[Artifact], error)
 	Artifact(Scope, ID) (Artifact, error)
 	ArtifactVersions(Scope, ID, PageQuery) (Page[ArtifactVersion], error)
@@ -386,8 +378,6 @@ type Transaction interface {
 	InsertWorkInput(TaskWorkInput) error
 	ConsumeWorkInput(Scope, ID, ID, ID, time.Time) error
 	InsertConstraintImpact(Scope, ConstraintImpact) error
-	InsertSubmission(Scope, Submission) error
-	InsertReview(Scope, Review) error
 	SaveArtifact(Artifact) error
 	InsertArtifactVersion(Scope, ArtifactVersion) error
 	MarkInboxRead(ID, InboxBoundary) error

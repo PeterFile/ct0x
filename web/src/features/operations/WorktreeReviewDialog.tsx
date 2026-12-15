@@ -53,7 +53,7 @@ function FileDiff({ path, file, context, conflict = false }: {
   </div>;
 }
 
-type Props = { endpoint: string; running: boolean; expectedRevision?: string; context: PanelContext; write: Write; onClose: () => void };
+type Props = { endpoint: string; running: boolean; context: PanelContext; write: Write; onClose: () => void };
 type Preview = { data?: WorktreePreview; error?: string };
 type MergePreview = { path: string; data: WorktreeThreeWayPlan; error?: never } | { path: string; data?: never; error: string };
 type Confirmation = {
@@ -66,7 +66,7 @@ type Confirmation = {
   email: string;
 };
 
-export default function WorktreeReviewDialog({ endpoint, running, expectedRevision, context, write, onClose }: Props) {
+export default function WorktreeReviewDialog({ endpoint, running, context, write, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const copyRequest = useRef<AbortController>(undefined);
   const title = useId();
@@ -93,7 +93,7 @@ export default function WorktreeReviewDialog({ endpoint, running, expectedRevisi
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function read() {
       try {
-        const data = await request<WorktreePreview>(query(endpoint + "/worktree", { start: fileStart || undefined, revision: expectedRevision }), { signal: controller.signal });
+        const data = await request<WorktreePreview>(query(endpoint + "/worktree", { start: fileStart || undefined }), { signal: controller.signal });
         if (!controller.signal.aborted) setPreview({ data });
         if (data.applied) return;
       } catch (error) {
@@ -106,7 +106,7 @@ export default function WorktreeReviewDialog({ endpoint, running, expectedRevisi
       controller.abort();
       clearTimeout(timer);
     };
-  }, [endpoint, request, revision, refresh, running, fileStart, expectedRevision]);
+  }, [endpoint, request, revision, refresh, running, fileStart]);
 
   const current = preview.data;
   const files = current?.files ?? [];

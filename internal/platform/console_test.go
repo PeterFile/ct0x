@@ -75,28 +75,56 @@ func consoleREST(t *testing.T, f fixture, path string, out any) {
 }
 
 func TestConsoleTaskRunReportsExecution(t *testing.T) {
-	f, task, sub := submitTaskFixture(t, true)
-	var id domain.ID
-	waitFor(t, func() bool {
-		page, err := f.s.Attempts(f.ctx, f.scope, task.ID, domain.PageQuery{})
-		if err != nil || len(page.Items) != 1 || page.Items[0].ID != sub.AttemptID || page.Items[0].State != domain.RunSucceeded {
-			return false
-		}
-		id = page.Items[0].TurnID
-		return id != ""
-	})
+	f := collaborationSetup(t, false)
+	owner := f.next(t)
+	close(owner.release)
+	f.waitForSettled(t, owner.identity.TurnID)
+	task, err := f.s.Task(f.ctx, f.scope, f.task.ID)
+	if err != nil || task.Status != domain.TaskCompleted || task.CompletedAttemptID != owner.identity.AttemptID {
+		t.Fatalf("成功回执没有结束当前任务 %v", err)
+	}
 	var got struct {
 		domain.AgentRun
 		Submission json.RawMessage `json:"submission"`
 	}
-	consoleREST(t, f, "/api/v1/me/agent-runs/"+string(id), &got)
-	if got.ID != id || got.TaskID != task.ID || got.Attempt == nil || got.Attempt.ID != sub.AttemptID ||
-		got.Receipt == nil || got.Receipt.State != domain.RunSucceeded || got.Trigger == nil || got.WorkspaceAccess == "" {
+	consoleREST(t, f.fixture, "/api/v1/me/agent-runs/"+string(owner.identity.TurnID), &got)
+	if got.ID != owner.identity.TurnID || got.TaskID != f.task.ID || got.MemberID != f.owner.ID ||
+		got.Attempt == nil || got.Attempt.ID != task.CompletedAttemptID || got.Receipt == nil ||
+		got.Receipt.State != domain.RunSucceeded || got.Trigger == nil || got.WorkspaceAccess == "" {
 		t.Fatal("任务运行详情缺少执行来源、回执或工作区权限")
 	}
 	if got.Submission != nil {
 		t.Fatal("运行详情仍返回任务交付记录")
 	}
+	pending, err := f.s.PendingDecisions(f.ctx, f.scope, domain.PageQuery{})
+	if err != nil || len(pending.Items) != 0 {
+		t.Fatalf("完成后仍有待处理事项 %v", err)
+	}
+}
+
+func TestConsoleCompletedTraceRespectsRevocationAfterRestart(t *testing.T) {
+	f := collaborationSetup(t, true)
+	owner := f.next(t)
+	close(owner.release)
+	f.waitForSettled(t, owner.identity.TurnID)
+	grants, err := f.s.Grants(f.ctx, f.scope, domain.PageQuery{})
+	if err != nil || len(grants.Items) != 1 || grants.Items[0].MemberID != f.owner.ID {
+		t.Fatalf("负责人应持有唯一的目录授权 %v", err)
+	}
+	grant := grants.Items[0]
+	other := sliceChannel(t, f.fixture, false)
+	if _, err := f.s.RevokeGrant(f.ctx, other.scope, grant.ID, key("foreign revoke")); !errors.Is(err, domain.NotFound) {
+		t.Fatalf("其他频道不能撤销当前授权 %v", err)
+	}
+	getTrace(t, f, owner)
+	for range 2 {
+		revoked, err := f.s.RevokeGrant(f.ctx, f.scope, grant.ID, key("revoke completed grant"))
+		if err != nil || revoked.Status != domain.GrantRevoked || revoked.RevokedAt == nil {
+			t.Fatalf("撤权或同键重试失败 %v", err)
+		}
+	}
+	f.server = reopenDecisionREST(t, f.fixture)
+	response[any](t, f.request(http.MethodGet, traceURL(owner), "", "", ""), http.StatusNotFound)
 }
 
 func TestConsoleRunPersistsMemberSpeechOnceAndNamesRunMember(t *testing.T) {
@@ -297,7 +325,7 @@ func TestConsoleTwoMembersCoalesceOneScopedGap(t *testing.T) {
 		visible.SourceMessageID != first.SourceMessageID || second.OwnerMemberID != firstRun.MemberID {
 		t.Fatal("the second report changed the original decision, source or routing owner")
 	}
-	draft, err := f.s.CreateTask(f.ctx, firstRun.Scope, domain.TaskInput{Title: "周末样本验证", Acceptance: "核对样本"}, key("sample draft"))
+	draft, err := f.s.CreateTask(f.ctx, firstRun.Scope, domain.TaskInput{Title: "周末样本验证"}, key("sample draft"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -418,60 +446,6 @@ func TestConsolePolicyRevisionWithdrawsOnlyItsPendingAuthorization(t *testing.T)
 	}
 }
 
-func TestConsoleManualReviewClosesOnlyItsSubmissionDecision(t *testing.T) {
-	for _, outcome := range []domain.ReviewOutcome{domain.ReviewAccepted, domain.ReviewRejected} {
-		t.Run(string(outcome), func(t *testing.T) {
-			f, task, sub := submitTaskFixture(t, false)
-			scope := f.scope
-			other := f.routedMessage(t, domain.MessageInput{Content: "请写一份独立的规划记录。"},
-				key("unrelated review decision"), fixtureRouteSpec{Intent: routeproposal.RequestWork})
-			pending, err := f.s.PendingDecisions(f.ctx, scope, domain.PageQuery{})
-			if err != nil || other.Decision == nil || len(pending.Items) != 2 {
-				t.Fatalf("expected submission and unrelated decisions: %d %v", len(pending.Items), err)
-			}
-			var decision domain.Decision
-			for _, d := range pending.Items {
-				if d.Question.SubmissionID == sub.ID && d.Question.Action == domain.ReviewSubmission {
-					decision = d
-				}
-			}
-			if decision.ID == "" {
-				t.Fatal("missing pending submission review")
-			}
-			events := consoleEvents(t, f, scope)
-			in := domain.ReviewInput{SubmissionID: sub.ID, Outcome: outcome, Reason: "本次终审核对"}
-			review, err := f.s.Review(f.ctx, scope, task.ID, in, key("manual review"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			reviews, err := f.s.Reviews(f.ctx, scope, task.ID, domain.PageQuery{})
-			if err != nil || len(reviews.Items) != 1 || reviews.Items[0].ID != review.ID || review.ReviewInput != in || review.ReviewedBy != domain.LocalUser {
-				t.Fatalf("unexpected review receipt: %+v %v", reviews, err)
-			}
-			pending, err = f.s.PendingDecisions(f.ctx, scope, domain.PageQuery{})
-			if err != nil || len(pending.Items) != 1 || pending.Items[0].ID != other.Decision.ID {
-				t.Fatalf("manual review should close only the submission decision: %+v %v", pending, err)
-			}
-			if err := f.db.View(f.ctx, func(r domain.Reader) error {
-				withdrawn, err := r.Decision(decision.ID)
-				if err == nil && (withdrawn.Status != domain.DecisionWithdrawn || withdrawn.WithdrawnAt == nil ||
-					withdrawn.SourceMessageID != decision.SourceMessageID || withdrawn.AnswerID != "") {
-					t.Fatalf("manual review did not withdraw its decision with source intact: %+v", withdrawn)
-				}
-				return err
-			}); err != nil {
-				t.Fatal(err)
-			}
-			if updates := countConsoleDecisionEvents(events, task.ID); updates != 1 {
-				t.Fatalf("manual review published %d automatic decision updates for the task, want 1", updates)
-			}
-			if _, err = f.s.AnswerDecision(f.ctx, decision.ID, domain.AnswerInput{Version: decision.Version, Review: &in}, key("answer closed review")); !errors.Is(err, domain.PreconditionFailed) {
-				t.Fatalf("answer to the reviewed submission returned %v, want precondition failure", err)
-			}
-		})
-	}
-}
-
 type unavailableInboxReads struct{ domain.Store }
 
 func (s unavailableInboxReads) Update(ctx context.Context, fn func(domain.Transaction) error) error {
@@ -486,9 +460,16 @@ func (unavailableInboxTx) PendingDecisions(domain.Scope, domain.PageQuery) (doma
 	return domain.Page[domain.Decision]{}, domain.Unavailable
 }
 
-func TestConsoleManualReviewDoesNotDependOnInboxPage(t *testing.T) {
-	f, task, sub := submitTaskFixture(t, false)
-	s, err := platform.New(platform.Config{DataDir: t.TempDir()}, unavailableInboxReads{f.db}, f.p)
+func TestConsoleCompletionDoesNotDependOnInboxPage(t *testing.T) {
+	f := newFixture(t)
+	owner := f.member(t, "负责人", domain.Permanent)
+	request := f.routedMessage(t, domain.MessageInput{Content: "请写一份报告"}, key("request report"),
+		fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "写一份报告", SpeakerNames: []string{owner.Name}})
+	task := approveFixtureTask(t, f, request, "authorize report")
+	if err := f.s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := platform.New(f.serviceConfig, unavailableInboxReads{f.db}, f.executor)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -497,11 +478,13 @@ func TestConsoleManualReviewDoesNotDependOnInboxPage(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	in := domain.ReviewInput{SubmissionID: sub.ID, Outcome: domain.ReviewAccepted}
-	out, err := s.Review(f.ctx, f.scope, task.ID, in, key("review when inbox page is unavailable"))
-	if err != nil || out.ID == "" {
-		t.Fatalf("manual review should persist with an unavailable inbox page, got %v", err)
+	if err := s.Start(f.ctx); err != nil {
+		t.Fatal(err)
 	}
+	waitFor(t, func() bool {
+		got, err := s.Task(f.ctx, f.scope, task.ID)
+		return err == nil && got.Status == domain.TaskCompleted && got.CompletedAttemptID != ""
+	})
 }
 
 func consoleEvents(t *testing.T, f fixture, scope domain.Scope) <-chan domain.Event {
@@ -569,7 +552,7 @@ func TestConsoleAnswerReceiptSurvivesRefreshWithoutReenteringPending(t *testing.
 func TestConsoleCancelledTaskWithdrawsItsPendingDecision(t *testing.T) {
 	f := newFixture(t)
 	identity := startConsoleRun(t, f)
-	task, err := f.s.CreateTask(f.ctx, identity.Scope, domain.TaskInput{Title: "待授权任务", Acceptance: "交付记录"}, key("console task"))
+	task, err := f.s.CreateTask(f.ctx, identity.Scope, domain.TaskInput{Title: "待授权任务"}, key("console task"))
 	if err != nil {
 		t.Fatal(err)
 	}

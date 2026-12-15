@@ -242,11 +242,11 @@ func TestProviderFixture(t *testing.T) {
 			}
 			if mode == "warm-schema-changed" {
 				delete(tools, "0")
-				properties := map[string]any{"summary": map[string]any{"type": "string"}}
+				properties := map[string]any{"content": map[string]any{"type": "string"}}
 				if authorization == "Bearer first-claim" {
 					properties["task_id"] = map[string]any{"type": "string"}
 				}
-				tools["submit_result"] = map[string]any{"inputSchema": map[string]any{"properties": properties}}
+				tools["send_message"] = map[string]any{"inputSchema": map[string]any{"properties": properties}}
 			}
 			result(map[string]any{"data": []any{map[string]any{"name": "aw_member", "runtimeStatus": "connected", "tools": tools}}})
 		case "turn/start":

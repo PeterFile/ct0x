@@ -15,7 +15,7 @@ const tools: ReadonlyArray<[MemberToolName, string]> = [
   ["read_channel", "读取频道"], ["search_history", "搜索历史"], ["read_history", "读取历史"], ["read_attachment", "读取聊天附件"],
   ["publish_run_explanation", "公布运行说明"], ["create_task", "建立任务"], ["propose_task_decision", "提出待决事项"],
   ["confirm_work_input", "确认收到任务输入"], ["read_task_progress", "查看任务进展"],
-  ["delegate_work", "协作委派"], ["handback_work", "回交工作"], ["submit_result", "提交成果"],
+  ["delegate_work", "协作委派"], ["handback_work", "回交工作"],
   ["list_workspace_directory", "查看工作区目录"], ["read_workspace_file", "读取工作区文件"], ["write_workspace_file", "写入工作区文件"],
   ["edit_workspace_file", "编辑工作区文件"], ["rename_workspace_file", "重命名工作区文件"], ["delete_workspace_file", "删除工作区文件"],
   ["publish_artifact", "发布成果"], ["read_artifact", "读取成果"], ["search_skills", "搜索技能"], ["load_skill", "加载技能"],
@@ -57,7 +57,10 @@ function Fields({ item, providers, focusName }: { item?: MemberInput | ProfileIn
   </>;
 }
 
-function peopleInput(data: FormData) {
+const missingTools = "原工具权限包含已停用的工具，请明确选择可用的工具后保存。";
+
+function peopleInput(data: FormData, previous?: MemberInput | ProfileInput) {
+  if (!data.has("tools") && previous?.tools?.some(name => !tools.some(([key]) => key === name))) return;
   return {
     name: text(data, "name"),
     role: text(data, "role"),
@@ -138,8 +141,10 @@ export function Members({ path, members, profiles, providers, error, onMention, 
       event.preventDefault();
       if (unavailable) return;
       const data = new FormData(event.currentTarget);
+      const input = peopleInput(data, editing ?? selected);
+      if (!input) return setFailure(missingTools);
       const body: MemberInput = {
-        ...peopleInput(data),
+        ...input,
         profile_id: editing?.profile_id ?? (template || undefined),
         lifecycle: data.get("lifecycle") === "temporary" ? "temporary" : "permanent",
         workspace: editing?.workspace,
@@ -243,7 +248,9 @@ export function Profiles({ profiles, providers, error, onMutation }: {
     {editor && <form className="ws-form people-editor" key={editing?.id ?? "new"} onSubmit={event => {
       event.preventDefault();
       const data = new FormData(event.currentTarget);
-      const { name, role, provider_id, ...optional } = peopleInput(data);
+      const input = peopleInput(data, editing);
+      if (!input) return setFailure(missingTools);
+      const { name, role, provider_id, ...optional } = input;
       if (!name || !role || !provider_id) { setFailure("请输入名称、角色和运行器。"); return; }
       const body: ProfileInput = { name, role, provider_id, ...optional, permission_requirements: editing?.permission_requirements };
       void mutate(() => request<AgentProfile>(editing ? `${path}/${encodeURIComponent(editing.id)}` : path, { method: editing ? "PUT" : "POST", body }));

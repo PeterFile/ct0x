@@ -318,7 +318,7 @@ func discussionTaskCurrent(r domain.Reader, d domain.Discussion) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if task.Revision != attempt.TaskRevision || (task.Status != domain.TaskOpen && task.Status != domain.TaskSubmitted) ||
+	if task.Revision != attempt.TaskRevision || task.Status != domain.TaskOpen ||
 		task.Assignment == nil || task.Mandate == nil || task.Assignment.ID != attempt.AssignmentID ||
 		task.Assignment.MemberID != d.RootInviterID || task.Assignment.MandateID != task.Mandate.ID {
 		return false, nil

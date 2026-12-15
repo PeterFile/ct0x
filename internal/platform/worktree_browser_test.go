@@ -95,11 +95,13 @@ func TestProjectWorkspaceBrowser(t *testing.T) {
 		if err := events(domain.ProviderEvent{Process: &process, AcceptedAt: &at}); err != nil {
 			return receipt, err
 		}
-		if err := performWorkspaceOperation(ctx, f, req); err != nil {
+		summary, err := performWorkspaceOperation(ctx, f, req)
+		if err != nil {
 			t.Errorf("工作区操作失败：%v", err)
 			return receipt, err
 		}
-		receipt.State = domain.RunSucceeded
+		finished := time.Now().UTC()
+		receipt.State, receipt.Text, receipt.FinishedAt = domain.RunSucceeded, summary, &finished
 		return receipt, nil
 	}
 	if err := f.s.Start(f.ctx); err != nil {
@@ -148,10 +150,10 @@ func TestProjectWorkspaceBrowser(t *testing.T) {
 	}
 }
 
-func performWorkspaceOperation(ctx context.Context, f fixture, req domain.RunRequest) error {
+func performWorkspaceOperation(ctx context.Context, f fixture, req domain.RunRequest) (string, error) {
 	identity, err := f.s.AuthenticateMember(ctx, req.MCPToken)
 	if err != nil {
-		return err
+		return "", err
 	}
 	call := func(name domain.ToolName, in any) (any, error) {
 		return f.s.CallMemberTool(ctx, identity, domain.MemberCall{Name: name, Input: in, PayloadSHA256: key(string(name)).PayloadSHA256})
@@ -159,10 +161,10 @@ func performWorkspaceOperation(ctx context.Context, f fixture, req domain.RunReq
 	if identity.TaskID == "" {
 		run, err := f.s.AgentRun(ctx, identity.TurnID)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if run.Trigger == nil {
-			return errors.New("缺少触发消息")
+			return "", errors.New("缺少触发消息")
 		}
 		need := domain.ReadOnlyInvestigation
 		if run.Trigger.Content == "请修改项目样本并测试" {
@@ -170,27 +172,27 @@ func performWorkspaceOperation(ctx context.Context, f fixture, req domain.RunReq
 		}
 		result, err := call(domain.ToolCreateTask, domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "request"}, SourceMessageID: run.Trigger.ID, Title: run.Trigger.Content, WorkspaceNeed: need})
 		if err != nil {
-			return err
+			return "", err
 		}
 		if result.(domain.MessageResult).Decision == nil {
-			return errors.New("未经确认便获准访问陌生项目")
+			return "", errors.New("未经确认便获准访问陌生项目")
 		}
-		return nil
+		return "", nil
 	}
 	task, err := f.s.Task(ctx, identity.Scope, identity.TaskID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if task.Mandate == nil || len(task.Mandate.GrantIDs) != 1 {
-		return errors.New("缺少本任务的项目权限")
+		return "", errors.New("缺少本任务的项目权限")
 	}
 	grant := task.Mandate.GrantIDs[0]
 	read, err := call(domain.ToolReadWorkspaceFile, domain.ToolReadWorkspaceFileInput{ReadGrantID: grant, Path: "sample.txt"})
 	if err != nil {
-		return err
+		return "", err
 	}
 	if data := read.(domain.ToolReadWorkspaceFileResult); data.Text == nil || *data.Text != investigationSample {
-		return errors.New("样本内容不符")
+		return "", errors.New("样本内容不符")
 	}
 	write := func(path string) error {
 		body := "核对通过"
@@ -198,18 +200,17 @@ func performWorkspaceOperation(ctx context.Context, f fixture, req domain.RunReq
 		return err
 	}
 	if write("../outside.txt") == nil {
-		return errors.New("项目外写入未被拒绝")
+		return "", errors.New("项目外写入未被拒绝")
 	}
 	err = write("checked.txt")
 	summary := "已核对项目样本"
 	if task.WorkspaceWrite {
 		if err != nil {
-			return err
+			return "", err
 		}
 		summary = "已写入验证文件"
 	} else if !errors.Is(err, domain.Forbidden) {
-		return errors.New("只读任务的写入未被拒绝")
+		return "", errors.New("只读任务的写入未被拒绝")
 	}
-	_, err = call(domain.ToolSubmitResult, domain.ToolSubmitInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "submit"}, Summary: summary})
-	return err
+	return summary, nil
 }

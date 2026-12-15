@@ -89,15 +89,6 @@ func worktreeApplyGrant(r domain.Reader, state worktreeReviewState) (domain.Work
 			return grant, err
 		}
 	}
-	if task.CurrentSubmissionID != "" {
-		pinned, err := r.SubmissionWorktreeRevision(a.ProjectID, task.CurrentSubmissionID)
-		if err != nil {
-			return grant, err
-		}
-		if pinned != state.revision {
-			return grant, domain.Problem{Code: domain.PreconditionFailed, Message: "记录的工作树与执行终态不一致，不能合回"}
-		}
-	}
 	if state.volume != nil && (state.volume.Fence == "" || state.volume.Snapshot == "" || state.volume.Lease == nil ||
 		!sameVolumeLease(state.turn.Receipt.WorktreeVolumeLease, state.volume.Lease)) {
 		return grant, domain.PreconditionFailed
@@ -192,43 +183,6 @@ func nativeWorktreeSeal(r domain.Reader, state worktreeReviewState) (domain.Work
 		return domain.WorktreeSeal{}, domain.PreconditionFailed
 	}
 	return tree.Seal, nil
-}
-
-func (s *Service) submissionWorktreeSeal(ctx context.Context, projectID, taskID, attemptID domain.ID) (domain.WorktreeSeal, func(), error) {
-	var seal domain.WorktreeSeal
-	if attemptID == "" {
-		return seal, func() {}, nil
-	}
-	a, err := view(ctx, s, func(r domain.Reader) (domain.Attempt, error) { return r.Attempt(projectID, attemptID) })
-	if errors.Is(err, domain.NotFound) {
-		return seal, func() {}, nil
-	}
-	if err != nil {
-		return seal, nil, err
-	}
-	if a.TaskID != taskID || a.Worktree == nil {
-		return seal, func() {}, nil
-	}
-	unlock := s.guardFiles("turn:" + string(a.TurnID))
-	state, err := view(ctx, s, func(r domain.Reader) (worktreeReviewState, error) {
-		state, err := readWorktreeReview(r, projectID, attemptID)
-		if err != nil || state.volume != nil || state.turn.State != domain.RunSucceeded || state.attempt.State != domain.RunSucceeded ||
-			state.turn.Receipt == nil || state.turn.Receipt.NativeWorker == nil {
-			return state, err
-		}
-		seal, err = nativeWorktreeSeal(r, state)
-		return state, err
-	})
-	if err == nil && seal.Revision == "" {
-		var preview workspacefs.WorktreePreview
-		preview, err = s.previewAttemptWorktree(ctx, state)
-		seal = worktreeSealFromPreview(attemptID, preview, state.volume)
-	}
-	if err != nil {
-		unlock()
-		return seal, nil, worktreeReviewError(err)
-	}
-	return seal, unlock, nil
 }
 
 func insertWorktreeSeal(tx domain.Transaction, turn domain.Turn, attemptID domain.ID, seal domain.WorktreeSeal) error {

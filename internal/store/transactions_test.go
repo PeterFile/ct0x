@@ -252,8 +252,6 @@ func TestRepositoryPersistsTaskExecutionAndArtifactReceipts(t *testing.T) {
 		Worktree: &domain.Worktree{Path: "/tmp/work", BaseCommit: "base", State: domain.WorktreeActive}, CreatedAt: at, UpdatedAt: at}
 	artifact := domain.Artifact{ID: "artifact", ProjectID: s.ProjectID, ChannelID: s.ChannelID, Name: "成果", CurrentVersionID: "version", CreatedAt: at}
 	ref := domain.ArtifactRef{ArtifactID: artifact.ID, VersionID: artifact.CurrentVersionID}
-	submission := domain.Submission{ID: "submission", TaskID: task.ID, TaskRevision: 1, SubmittedBy: "owner", CreatedAt: at,
-		SubmissionInput: domain.SubmissionInput{AttemptID: attempt.ID, Summary: "证据", Artifacts: []domain.ArtifactRef{ref}}}
 	grant := domain.WorkspaceGrant{ID: "grant", ProjectID: s.ProjectID, ChannelID: s.ChannelID,
 		GrantInput:   domain.GrantInput{MemberID: "owner", Root: "/tmp/work", Scope: domain.ReadWrite},
 		ResolvedRoot: "/tmp/work", ResourceKey: "workspace:physical", Status: domain.GrantActive, CreatedAt: at}
@@ -313,9 +311,6 @@ func TestRepositoryPersistsTaskExecutionAndArtifactReceipts(t *testing.T) {
 			SourceTaskID: task.ID, SourceOperationID: op.ID, BlobHash: op.AfterHash, Applied: true, CreatedAt: at}))
 		requireOK(t, tx.InsertArtifactGrant(domain.ArtifactReadGrant{ID: "artifact-grant", ProjectID: s.ProjectID, ChannelID: s.ChannelID,
 			ArtifactReadGrantInput: domain.ArtifactReadGrantInput{RecipientMemberID: "worker", ArtifactID: ref.ArtifactID, VersionID: ref.VersionID}, CreatedAt: at}))
-		requireOK(t, tx.InsertSubmission(s, submission))
-		requireOK(t, tx.InsertReview(s, domain.Review{ID: "review", TaskID: task.ID, TaskRevision: 1, ReviewedBy: domain.LocalUser, CreatedAt: at,
-			ReviewInput: domain.ReviewInput{SubmissionID: submission.ID, Outcome: domain.ReviewAccepted}}))
 		d := domain.Decision{ID: "decision", Scope: s, Kind: domain.GeneralDecision, Relay: "origin_channel", Status: domain.DecisionOpen,
 			SourceMessageID: m.ID, AuthorMemberID: domain.Platform, Version: 1,
 			Question: domain.DecisionQuestion{Text: "继续？"}, CreatedAt: at}
@@ -348,11 +343,6 @@ func TestRepositoryPersistsTaskExecutionAndArtifactReceipts(t *testing.T) {
 			x.PublicExplanation != "说明" || len(x.Skills) != 1 || x.Skills[0].Content != "技能" ||
 			len(x.Operations) != 1 || x.Operations[0].Outcome != domain.OperationDone {
 			t.Fatalf("run = %+v", x)
-		}
-		result, err := r.Submission(s, submission.ID)
-		requireOK(t, err)
-		if !reflect.DeepEqual(result.Artifacts, submission.Artifacts) {
-			t.Fatalf("submission = %+v", result)
 		}
 		experience, err := r.Experience(s.ProjectID, "experience")
 		requireOK(t, err)

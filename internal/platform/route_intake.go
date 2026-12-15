@@ -704,7 +704,7 @@ func finishMessageRoute(tx domain.Transaction, events *[]domain.Event, intent do
 		return err
 	}
 	emit(events, domain.EventMessage, source.Scope, source.ID)
-	return nil
+	return completeTaskIfReady(tx, events, source.Scope, source.TaskID)
 }
 
 func insertMessageRouteEvent(tx domain.Transaction, source domain.Message, event string, facts messageRouteFacts) error {

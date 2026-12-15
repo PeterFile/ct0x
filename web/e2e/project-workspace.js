@@ -109,7 +109,7 @@ async page => {
       await permission.waitFor({ state: "detached" });
       await page.setViewportSize({ width: 1440, height: 900 });
     }
-    await page.getByRole("region", { name: "消息时间线" }).getByText("已提交供你验收：" + summary, { exact: true }).waitFor();
+    await page.getByRole("region", { name: "消息时间线" }).getByText(summary, { exact: true }).waitFor();
   }
   if (manual !== 0) throw new Error("手工添加了项目目录");
   await more.click();

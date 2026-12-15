@@ -156,6 +156,10 @@ func TestWorktreeAnswerContinuation(t *testing.T) {
 		}
 	}
 	f.complete(t, last)
+	task, err := f.s.Task(f.ctx, f.scope, f.task.ID)
+	if err != nil || task.Status != domain.TaskCompleted || task.CompletedAttemptID != last.identity.AttemptID || task.Assignment != nil {
+		t.Fatalf("答复续办未按最后一次负责人尝试完成 %v", err)
+	}
 	changes, err := f.s.Changes(f.ctx, f.scope, domain.ChangesQuery{TaskID: f.task.ID})
 	if err != nil || len(changes.Items) != 3 {
 		t.Fatalf("增量记录 %+v %v", changes, err)

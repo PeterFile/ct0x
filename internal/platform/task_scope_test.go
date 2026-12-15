@@ -128,19 +128,6 @@ func slicePublish(t *testing.T, h http.Handler, f fixture, task domain.Task, lab
 	return version
 }
 
-func sliceSubmit(t *testing.T, h http.Handler, f fixture, task domain.Task, versions ...domain.ArtifactVersion) domain.Submission {
-	t.Helper()
-	worker := f.member(t, task.Title+"执行者", domain.Permanent)
-	attempt := sliceAssign(t, f, task, worker, true)
-	in := domain.SubmissionInput{AttemptID: attempt.ID, Summary: "上游交付"}
-	for _, v := range versions {
-		in.Artifacts = append(in.Artifacts, domain.ArtifactRef{ArtifactID: v.ArtifactID, VersionID: v.ID})
-	}
-	var out domain.Submission
-	sliceRequest(t, h, "POST", channelAPI(f.scope)+"/tasks/"+string(task.ID)+"/submissions", in, task.Title+"-submit", 201, &out)
-	return out
-}
-
 func sliceGrant(source domain.Scope, _ domain.Task, member domain.Member, v domain.ArtifactVersion) map[string]any {
 	in := map[string]any{"recipient_member_id": member.ID, "artifact_id": v.ArtifactID, "version_id": v.ID}
 	if source.ProjectID != "" {
@@ -329,30 +316,29 @@ func TestTaskStartUsesOnlyItsOwnAssignmentAndConstraints(t *testing.T) {
 	}
 }
 
-func TestRejectedTaskDoesNotGateIndependentStart(t *testing.T) {
+func TestStoppedTaskDoesNotGateIndependentStart(t *testing.T) {
 	f := newFixture(t)
 	h := sliceRoutes(t, f)
 	tasks := channelAPI(f.scope) + "/tasks"
 	source := sliceTask(t, h, f, "核对原有数据")
 	version := slicePublish(t, h, f, source, "未获授权的原始数据", domain.ArtifactVersion{})
-	sub := sliceSubmit(t, h, f, source, version)
 	work := sliceTask(t, h, f, "分析独立样本")
 	member := f.member(t, "分析成员", domain.Permanent)
 	sliceAssign(t, f, work, member, false)
-	sliceRequest(t, h, "POST", tasks+"/"+string(source.ID)+"/reviews", domain.ReviewInput{
-		SubmissionID: sub.ID, Outcome: domain.ReviewRejected, Reason: "数据缺失",
-	}, "reject source", 201, nil)
+	if _, err := f.s.CancelTask(f.ctx, f.scope, source.ID, "不再核对", key("stop source")); err != nil {
+		t.Fatal(err)
+	}
 	path := tasks + "/" + string(work.ID)
 	var attempt domain.Attempt
 	sliceRequest(t, h, "POST", path+"/attempts", domain.AttemptInput{}, "start independent", 201, &attempt)
 	run := startOfflineTask(t, f, work.ID)
 	if run.identity.AttemptID != attempt.ID || run.identity.MemberID != member.ID || strings.Contains(run.request.Prompt, string(version.ID)) {
-		t.Fatal("另一个任务被拒收后，独立工作未按原分派执行或引用了未授权的版本")
+		t.Fatal("另一个任务停止后，独立工作未按原分派执行或引用了未授权的版本")
 	}
 	var page domain.Page[domain.Task]
 	sliceRequest(t, h, "GET", tasks, nil, "", 200, &page)
 	if len(page.Items) != 2 {
-		t.Fatal("拒收后新增了返修任务")
+		t.Fatal("停止任务后出现了额外的任务")
 	}
 }
 

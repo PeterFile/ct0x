@@ -230,14 +230,14 @@ func TestNativeToolCorrelationAndErrorSignals(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := events.consume(codexFrame{Method: "turn/completed", Params: json.RawMessage(`{"threadId":"chat","turn":{"id":"turn","status":"completed","items":[{"id":"f","type":"mcpToolCall","server":"aw_member","tool":"submit_result","status":"failed"}]}}`)}); err != nil {
+	if err := events.consume(codexFrame{Method: "turn/completed", Params: json.RawMessage(`{"threadId":"chat","turn":{"id":"turn","status":"completed","items":[{"id":"f","type":"mcpToolCall","server":"aw_member","tool":"send_message","status":"failed"}]}}`)}); err != nil {
 		t.Fatal(err)
 	}
 	if len(seen) != 9 || seen[0].Key != seen[1].Key || seen[1].State != domain.LiveToolFailed || seen[1].Operation != domain.ToolSendMessage ||
 		seen[2].Operation != "" || seen[2].Name != "" || seen[2].Kind != domain.LiveConnector || seen[3].Summary != "" ||
 		seen[4].Operation != domain.ToolSendMessage || seen[4].State != domain.LiveToolFailed || seen[5].Operation != "" || seen[5].Name != "" ||
 		seen[6].Kind != domain.LiveRead || seen[6].Summary != "notes.md" || seen[7].State != domain.LiveToolFailed || seen[7].Name != "" ||
-		seen[8].Operation != domain.ToolSubmitResult || seen[8].State != domain.LiveToolFailed {
+		seen[8].Operation != domain.ToolSendMessage || seen[8].State != domain.LiveToolFailed {
 		t.Fatalf("native activity = %+v", seen)
 	}
 }

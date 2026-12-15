@@ -259,6 +259,7 @@ func TestInvestigationDeduplicatesReportsOverlappingAClosedTask(t *testing.T) {
 	second := "同一份导出只剩表头。"
 	third := "新的导出再次缺少数据。"
 	classifying := make(chan struct{}, 1)
+	finish := make(chan struct{})
 	release := make(chan struct{})
 	classifier := investigationClassifierFunc(func(ctx context.Context, req routeproposal.InvestigationRequest) (string, error) {
 		var input struct {
@@ -294,6 +295,13 @@ func TestInvestigationDeduplicatesReportsOverlappingAClosedTask(t *testing.T) {
 			return receipt, err
 		}
 		id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
+		if err == nil && id.MemberID == worker.ID {
+			select {
+			case <-ctx.Done():
+				return receipt, ctx.Err()
+			case <-finish:
+			}
+		}
 		if err == nil && id.MemberID == reporter.ID {
 			current := reports.Add(1)
 			if previous := prior.Load(); previous != nil {
@@ -329,17 +337,10 @@ func TestInvestigationDeduplicatesReportsOverlappingAClosedTask(t *testing.T) {
 	case <-time.After(4 * time.Second):
 		t.Fatal("second report is not being classified")
 	}
-	if _, err := f.s.CancelTask(f.ctx, topic, task.ID, "调查结束", key("close first investigation")); err != nil {
-		t.Fatal(err)
-	}
+	close(finish)
 	waitFor(t, func() bool {
-		return f.db.View(f.ctx, func(r domain.Reader) error {
-			active, err := r.ActiveTasks(topic)
-			if err == nil && len(active) > 0 {
-				return domain.Unavailable
-			}
-			return err
-		}) == nil
+		closed, err := f.s.Task(f.ctx, topic, task.ID)
+		return err == nil && closed.Status == domain.TaskCompleted && closed.CompletedAttemptID != ""
 	})
 	close(release)
 	waitFor(t, func() bool {

@@ -1148,7 +1148,7 @@ it("服务端渲染待决卡片时只提供有效选项，并兼容没有选项�
   }
 });
 
-it("已答回执从保存的选项和终审结果区分同样的答复文字", async () => {
+it("已答回执按保存的授权选项区分同样的答复文字", async () => {
   const { items } = setup();
   const answered = {
     ...decision("p1", "saved"), status: "answered" as const, answered_at: now, answer_message_id: "internal-answer-id",
@@ -1159,27 +1159,16 @@ it("已答回执从保存的选项和终审结果区分同样的答复文字", a
     ...answered, id: `authorization-${index}`, answer_option_index: index, answer_text: "同意",
     question: { text: option.label + "的申请", action: "authorize_work" as const, options },
   }));
-  const review = {
-    ...answered, answer_text: "提交终审决定",
-    question: { text: "请验收交付", action: "review_submission" as const, submission_id: "internal-submission-id" },
-  };
-  const reviews = ([
-    { outcome: "accepted", reason: "相同的验收意见" },
-    { outcome: "rejected", reason: "相同的验收意见" },
-  ] as const).map((answer_review, index) => ({ ...review, id: `review-${index}`, answer_review }));
-  items.splice(0, items.length, ...authorizations, ...reviews, { ...review, id: "legacy-review" });
+  items.splice(0, items.length, ...authorizations);
   render(<App />);
   fireEvent.click(screen.getByRole("button", { name: "收件箱" }));
   fireEvent.click(screen.getByRole("button", { name: "已答回执" }));
   const cards = await within(screen.getByRole("dialog", { name: "收件箱" })).findAllByRole("article");
-  const summaries = [
-    "授权本次 · 同意", "持续允许此类任务 · 同意", "接纳提交 · 相同的验收意见",
-    "拒收 · 相同的验收意见", "提交终审决定",
-  ];
+  const summaries = ["授权本次 · 同意", "持续允许此类任务 · 同意"];
   expect(cards).toHaveLength(summaries.length);
   for (const [i, summary] of summaries.entries()) {
     expect.soft(cards[i]).toHaveTextContent(`答复已保存 · ${summary}`);
-    expect.soft(cards[i]).not.toHaveTextContent(/internal-(task|submission|answer)-id/);
+    expect.soft(cards[i]).not.toHaveTextContent(/internal-(task|answer)-id/);
   }
 });
 

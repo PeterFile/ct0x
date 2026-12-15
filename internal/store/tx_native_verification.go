@@ -14,12 +14,6 @@ func (r repository) NativeVerificationTree(scope domain.Scope, attemptID domain.
 	return out, err
 }
 
-func (r repository) NativeVerificationSubmission(scope domain.Scope, submissionID domain.ID) (domain.NativeVerificationTarget, error) {
-	var out domain.NativeVerificationTarget
-	err := r.readNativeVerificationAudit(scope, "submission", submissionID, domain.NativeVerificationSubmissionEvent, &out)
-	return out, err
-}
-
 func (r repository) readNativeVerificationAudit(scope domain.Scope, entity string, id domain.ID, kind string, out any) error {
 	var raw string
 	err := r.tx.QueryRowContext(r.ctx, `SELECT payload_json->'data' FROM audit_events INDEXED BY idx_audit_events_entity

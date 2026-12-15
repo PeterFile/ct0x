@@ -64,14 +64,11 @@ func completedWork(t *testing.T, manual bool) completedExample {
 		}
 		return false
 	})
-	sub, err := f.s.Submit(f.ctx, f.scope, task.ID, domain.SubmissionInput{AttemptID: run.Attempt.ID, Summary: "已整理导出字段"}, key("original output"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = f.s.Review(f.ctx, f.scope, task.ID, domain.ReviewInput{SubmissionID: sub.ID, Outcome: domain.ReviewAccepted}, key("finish original")); err != nil {
-		t.Fatal(err)
-	}
 	reopenFixture(t, &f)
+	closed, err := f.s.Task(f.ctx, f.scope, task.ID)
+	if err != nil || closed.Status != domain.TaskCompleted || closed.CompletedAttemptID != run.Attempt.ID || closed.Assignment != nil {
+		t.Fatalf("未保留负责人实际完成记录 %v", err)
+	}
 	history, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{MessageID: d.SourceMessageID})
 	if err != nil || len(history.Items) != 1 {
 		t.Fatalf("missing original request: %v", err)
@@ -127,7 +124,7 @@ func TestCompletedWorkFollowup(t *testing.T) {
 					t.Fatal(err)
 				}
 				if item.ID == f.task.ID {
-					if detail.Status != domain.TaskAccepted || detail.Assignment != nil {
+					if detail.Status != domain.TaskCompleted || detail.Assignment != nil {
 						t.Fatal("old task reopened")
 					}
 					if _, err := f.s.AddWorkInput(f.ctx, f.scope, item.ID, domain.WorkInput{Content: "追加"}, key("edit old")); !errors.Is(err, domain.Conflict) {
@@ -188,7 +185,7 @@ func TestCompletedWorkDiscussion(t *testing.T) {
 		}
 	}
 	closed, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
-	if err != nil || len(closed.Items) != 1 || closed.Items[0].Status != domain.TaskAccepted {
+	if err != nil || len(closed.Items) != 1 || closed.Items[0].Status != domain.TaskCompleted {
 		t.Fatalf("discussion changed the task: %+v, %v", closed, err)
 	}
 }

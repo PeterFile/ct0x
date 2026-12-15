@@ -5,6 +5,7 @@ import { channelPath, query } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { Decision, Member, MemberWorkItem, Page } from "../../api/types";
 import { statuses } from "../chat/liveStatus";
+import { taskStates } from "../operations/task-status";
 import { decisionMember, runAction, useMemberActivity } from "./MemberActivity";
 
 type WorkContext = {
@@ -21,12 +22,11 @@ export const MemberWork = createContext<WorkContext | undefined>(undefined);
 
 const groups = { turns: "当前运行", tasks: "负责和受托的任务", history: "历史记录" } as const;
 const date = new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
-const taskLabels = { open: "进行中", handover_pending: "待交接", submitted: "已提交", accepted: "已结束", cancelled: "已取消" };
 const delegationLabels = { active: "已委派", reported: "已回报", suppressed: "已停止" };
 const kinds = { turn: "追踪", task: "负责", delegation: "受托" };
 
 function workStatus(item: MemberWorkItem, memberId: string, activity: ReturnType<typeof useMemberActivity>) {
-  if (item.kind === "task") return taskLabels[item.state];
+  if (item.kind === "task") return taskStates[item.state];
   if (item.kind === "delegation") return delegationLabels[item.state];
   if (item.section === "turns") {
     if (activity.fallback.mood === "unknown") return "状态未知";

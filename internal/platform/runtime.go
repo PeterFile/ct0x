@@ -281,7 +281,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			return domain.Conflict
 		}
 		if strings.HasPrefix(w.Reason, "verification:") {
-			return suppressWake(tx, w)
+			return suppressWake(tx, events, w)
 		}
 		if w.RetryOfTurnID != "" {
 			retired, err := tx.HasRetiredExecution(w.Scope, w.RetryOfTurnID)
@@ -289,7 +289,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 				return err
 			}
 			if retired {
-				return suppressWake(tx, w)
+				return suppressWake(tx, events, w)
 			}
 		}
 		if err := requireActiveScope(tx, w.Scope); err != nil {
@@ -314,7 +314,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 				return err
 			}
 			if !allowed {
-				return suppressWake(tx, w)
+				return suppressWake(tx, events, w)
 			}
 		}
 		member, err := tx.Member(w.Scope, w.MemberID)
@@ -322,7 +322,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			return err
 		}
 		suppress := func() error {
-			if err := suppressWake(tx, w); err != nil {
+			if err := suppressWake(tx, events, w); err != nil {
 				return err
 			}
 			return settleSuppressedDelegation(tx, events, w)
@@ -664,7 +664,7 @@ func rejectOverlappingExecutionRoots(tx domain.Reader, pending []domain.TurnExec
 	return nil
 }
 
-func suppressWake(tx domain.Transaction, w domain.Wakeup) error {
+func suppressWake(tx domain.Transaction, events *[]domain.Event, w domain.Wakeup) error {
 	w.State, w.UpdatedAt = domain.WakeupSuppressed, now()
 	if w.AttemptID != "" {
 		a, err := tx.Attempt(w.ProjectID, w.AttemptID)
@@ -682,7 +682,7 @@ func suppressWake(tx domain.Transaction, w domain.Wakeup) error {
 			}
 		}
 	}
-	return tx.SaveWakeup(w)
+	return saveFinishedWake(tx, events, w)
 }
 
 func updateAttempt(tx domain.Transaction, t domain.Turn) error {
@@ -1343,11 +1343,6 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 				}
 			}
 		}
-		if terminal && receipt.State == domain.RunSucceeded && volume.sealed && seal.Revision != "" {
-			if err := finishWorktreeVolumeSubmission(tx, events, job, t, volume.after, seal); err != nil {
-				return err
-			}
-		}
 		if err := tx.UpdateTurn(t, job.turn.ClaimToken); err != nil {
 			return err
 		}
@@ -1358,7 +1353,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			delay := time.Second * (1 << job.wakeup.RetryCount)
 			jitter := rand.N(delay / 4)
 			next := t.UpdatedAt.Add(delay + jitter)
-			if err := requeueRunBatch(tx, t, domain.WakeupPending, &next); err != nil {
+			if err := requeueRunBatch(tx, events, t, domain.WakeupPending, &next); err != nil {
 				return err
 			}
 		} else if err := updateAttempt(tx, t); err != nil {
@@ -1390,7 +1385,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 				}
 			}
 			if !retry {
-				if err := settleRunBatch(tx, t, domain.WakeupSettled); err != nil {
+				if err := settleRunBatch(tx, events, t, domain.WakeupSettled); err != nil {
 					return err
 				}
 				if err := settleDelegationBatches(tx, events, t, job.wakeup, t.State); err != nil {
@@ -1399,6 +1394,11 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			}
 			if err := tx.ReleaseClaims(t.ID); err != nil {
 				return err
+			}
+			if !retry {
+				if err := completeTaskIfReady(tx, events, t.Scope, t.TaskID); err != nil {
+					return err
+				}
 			}
 			compact, err = s.automaticCompaction(tx, events, job, t, receipt, plan)
 			if err != nil {

@@ -2,7 +2,6 @@ package platform_test
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,14 +13,6 @@ import (
 )
 
 func TestNativeExecutionScopePinsMatchingTerminalTree(t *testing.T) {
-	for _, earlySubmission := range []bool{true, false} {
-		t.Run(fmt.Sprintf("early_submission_%t", earlySubmission), func(t *testing.T) {
-			testNativeAuthorTree(t, earlySubmission)
-		})
-	}
-}
-
-func testNativeAuthorTree(t *testing.T, earlySubmission bool) {
 	f := newFixture(t)
 	repo := t.TempDir()
 	runGit := func(args ...string) {
@@ -84,7 +75,7 @@ func testNativeAuthorTree(t *testing.T, earlySubmission bool) {
 		}
 		identity, err := service.AuthenticateMember(ctx, req.MCPToken)
 		if err == nil {
-			err = os.WriteFile(filepath.Join(req.CWD, "note.txt"), []byte("submitted frozen source"), 0600)
+			err = os.WriteFile(filepath.Join(req.CWD, "note.txt"), []byte("frozen author source"), 0600)
 		}
 		authorReady <- snapshotAuthorRun{request: req, identity: identity, err: err}
 		select {
@@ -100,24 +91,11 @@ func testNativeAuthorTree(t *testing.T, earlySubmission bool) {
 	if author.identity.AttemptID != a.ID {
 		t.Fatalf("unexpected author attempt: %+v", author.identity)
 	}
-	input := domain.SubmissionInput{AttemptID: a.ID, Summary: "代码验收"}
-	var sub domain.Submission
-	if earlySubmission {
-		sub, err = service.Submit(f.ctx, f.scope, task.ID, input, key("pinned submit"))
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
+	checkSnapshotPending(t, f, a)
 	close(authorRelease)
 	waitSnapshotAuthorState(t, service, author.identity.TurnID, domain.RunSucceeded)
 	if err := os.WriteFile(filepath.Join(author.request.CWD, "note.txt"), []byte("later author mutation"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if !earlySubmission {
-		sub, err = service.Submit(f.ctx, f.scope, task.ID, input, key("pinned submit"))
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	checkAuthorSnapshot(t, f, dataDir, sub, author.identity.TurnID, "note.txt", "submitted frozen source")
+	checkAuthorSnapshot(t, f, dataDir, a, author.identity.TurnID, "note.txt", "frozen author source")
 }

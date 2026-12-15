@@ -59,7 +59,7 @@ func applyChatTask(tx domain.Transaction, events *[]domain.Event, source domain.
 	}
 	if t.Mandate == nil || t.Mandate.Status != domain.MandateActive || t.Assignment == nil ||
 		t.Assignment.Status != domain.AssignmentActive || t.Assignment.MandateID != t.Mandate.ID ||
-		(t.Status != domain.TaskOpen && t.Status != domain.TaskSubmitted) {
+		t.Status != domain.TaskOpen {
 		return nil, nil, domain.Problem{Code: domain.PreconditionFailed, Message: "任务当前没有可继续使用的分派与授权"}
 	}
 	switch action {
@@ -259,7 +259,7 @@ func (s *Service) answerTaskHandover(tx domain.Transaction, events *[]domain.Eve
 	option domain.DecisionOption, in domain.AnswerInput, answer domain.Message, worker domain.ID) error {
 	if d.AuthorMemberID == domain.LocalUser {
 		if t.Assignment == nil || t.Assignment.Status != domain.AssignmentActive || t.Assignment.ID != d.AssignmentID ||
-			(t.Status != domain.TaskOpen && t.Status != domain.TaskSubmitted) {
+			t.Status != domain.TaskOpen {
 			return domain.PreconditionFailed
 		}
 		if option.Effect == "dismiss" && in.MemberID == "" {
@@ -326,7 +326,7 @@ func (s *Service) answerTaskHandover(tx domain.Transaction, events *[]domain.Eve
 	if err := tx.EndMandate(d.Scope, t.Mandate.ID, domain.MandateSuperseded, answer.Content, answer.CreatedAt); err != nil {
 		return err
 	}
-	t.Status, t.AssigneeMemberID, t.CurrentSubmissionID, t.ActiveAttemptID = domain.TaskOpen, worker, "", ""
+	t.Status, t.AssigneeMemberID, t.ActiveAttemptID = domain.TaskOpen, worker, ""
 	if err := tx.SaveTask(t.Task); err != nil {
 		return err
 	}

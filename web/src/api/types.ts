@@ -310,7 +310,7 @@ export interface HistoryQuery extends PageQuery {
   after_sequence?: number;
 }
 
-export type TaskStatus = "open" | "handover_pending" | "submitted" | "accepted" | "cancelled";
+export type TaskStatus = "open" | "handover_pending" | "completed" | "cancelled";
 export type TaskKind = "general" | "coding";
 
 export interface TaskInput {
@@ -329,7 +329,8 @@ export interface Task extends TaskInput {
   status: TaskStatus;
   revision: number;
   active_attempt_id?: ID;
-  current_submission_id?: ID;
+  completed_attempt_id?: ID;
+  completed_at?: Timestamp;
   cancelled_at?: Timestamp;
   cancel_reason?: string;
   created_at: Timestamp;
@@ -407,34 +408,6 @@ export interface TaskWorkInput extends WorkInput {
   created_at: Timestamp;
 }
 
-export interface SubmissionInput {
-  attempt_id: ID;
-  summary: string;
-  artifacts?: ArtifactRef[];
-}
-
-export interface Submission extends SubmissionInput {
-  id: ID;
-  task_id: ID;
-  task_revision: number;
-  submitted_by: ID;
-  created_at: Timestamp;
-}
-
-export interface ReviewInput {
-  submission_id: ID;
-  outcome: "accepted" | "rejected";
-  reason?: string;
-}
-
-export interface Review extends ReviewInput {
-  id: ID;
-  task_id: ID;
-  task_revision: number;
-  reviewed_by: ID;
-  created_at: Timestamp;
-}
-
 export interface PublishInput {
   artifact_id?: ID;
   name: string;
@@ -505,17 +478,15 @@ export interface DecisionQuestion {
   facts?: string;
   options?: DecisionOption[];
   recommended?: number;
-  action?: "native_reply" | "continue_work" | "authorize_work" | "review_submission" | "handover_task" | "confirm_experience";
+  action?: "native_reply" | "continue_work" | "authorize_work" | "handover_task" | "confirm_experience";
   policy_revision?: number;
   policy_operation?: PolicyOperation;
   requested_task?: TaskInput;
-  submission_id?: ID;
   experience?: { candidate: ExperienceInput };
 }
 
 export interface Decision extends Scope {
   author_name?: string;
-  worktree?: { attempt_id: ID; revision: string };
   id: ID;
   project_name?: string;
   channel_name?: string;
@@ -539,7 +510,6 @@ export interface Decision extends Scope {
   answer_text?: string;
   answers?: QuestionAnswer[];
   answer_option_index?: number;
-  answer_review?: Omit<ReviewInput, "submission_id">;
   answer_message_id?: ID;
   created_at: Timestamp;
   expires_at?: Timestamp;
@@ -555,7 +525,6 @@ export interface AnswerInput {
   option_index?: number;
   member_id?: ID;
   permanent?: boolean;
-  review?: ReviewInput;
 }
 
 export type CompactionState = "idle" | "requested" | "completed" | "failed" | "replaced";
@@ -1187,10 +1156,6 @@ export type REST = {
   & Record<`GET ${TaskPath}/reports`, Paged<WorkReport>>
   & Record<`GET ${TaskPath}/reports/{report}`, Response<WorkReport>>
   & Record<`POST ${TaskPath}/handbacks`, Command<HandbackInput, WorkReport>>
-  & Record<`GET ${TaskPath}/submissions`, Paged<Submission>>
-  & Record<`POST ${TaskPath}/submissions`, Command<SubmissionInput, Submission>>
-  & Record<`GET ${TaskPath}/reviews`, Paged<Review>>
-  & Record<`POST ${TaskPath}/reviews`, Command<ReviewInput, Review>>
   & Record<`GET ${ChannelPath}/artifacts`, Paged<Artifact>>
   & Record<`POST ${ChannelPath}/artifacts`, Command<PublishInput, ArtifactVersion>>
   & Record<`POST ${ChannelPath}/attachments`, Command<Blob, Attachment> & { query: { name: string } }>
@@ -1317,7 +1282,6 @@ export interface MemberTools {
   propose_task_decision: Command<ToolWrite & { task_id?: ID; question: string; facts?: string; items?: QuestionItem[]; options?: DecisionOption[]; recommended?: number }, Decision>;
   delegate_work: Command<ToolWrite & DelegationInput & { task_id: ID }, WorkDelegation>;
   handback_work: Command<ToolWrite & HandbackInput & { task_id: ID; delegation_id?: ID }, WorkReport>;
-  submit_result: Command<ToolWrite & Omit<SubmissionInput, "attempt_id">, Submission>;
   publish_artifact: Command<ToolWrite & PublishInput, ArtifactVersion>;
   read_artifact: Command<ArtifactRef & { read_grant_id?: ID }, ArtifactContent>;
   list_workspace_directory: Command<{ read_grant_id: ID; path?: string; limit?: number; after?: string; revision?: string }, {

@@ -21,15 +21,17 @@ import (
 
 func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 	f, owner, fixtureListener := newExperiencePreparationFixture(t, domain.ToolRecordExperience, domain.ToolSearchExperiences,
-		domain.ToolSubmitResult, domain.ToolProposeTaskDecision)
+		domain.ToolProposeTaskDecision)
 	api := libraryAPI(t, f)
 	origin, approval, task := approvePreparationParent(t, f, api)
 	if approval.Question.RequestedTask == nil || approval.Question.RequestedTask.Title != "目标：核对旧版 CSV 导出" {
 		t.Fatalf("expected work approval for the CSV investigation, got %+v", approval.Question.RequestedTask)
 	}
 	turn := fixtureListener.next(t)
-	turn.finish(t)
-	waitProviderRun(t, f, owner.ID, domain.RunSucceeded)
+	if err := turn.out.Encode(experienceFixtureCall{StopReason: "refusal"}); err != nil {
+		t.Fatal(err)
+	}
+	waitProviderRun(t, f, owner.ID, domain.RunFailed)
 
 	channel := channelAPI(f.scope)
 	taskPath := channel + "/tasks/" + string(task.ID)
@@ -192,6 +194,11 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 	}
 
 	turn.finish(t)
+	waitProviderRun(t, f, owner.ID, domain.RunSucceeded)
+	finished, err := f.s.Task(f.ctx, f.scope, task.ID)
+	if err != nil || finished.Status != domain.TaskCompleted || finished.Assignment != nil {
+		t.Fatalf("本轮结束后工作未完成 %v", err)
+	}
 	later := libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channel+"/messages", "follow-up", "",
 		domain.MessageInput{Content: "整理这次 CSV 核对的经验", RecipientMemberIDs: []domain.ID{owner.ID}}), http.StatusCreated).Message
 	if _, err := f.s.ReprobeProviders(f.ctx); err != nil {
@@ -320,11 +327,11 @@ func pendingExperienceConfirmation(t *testing.T, response *httptest.ResponseReco
 }
 
 func TestPreparationSplitReplaysAfterParentRevision(t *testing.T) {
-	f, owner, fixtureListener := newExperiencePreparationFixture(t, domain.ToolCreateTask, domain.ToolSendMessage, domain.ToolSubmitResult)
+	f, owner, fixtureListener := newExperiencePreparationFixture(t, domain.ToolCreateTask, domain.ToolSendMessage)
 	api := libraryAPI(t, f)
 	_, _, parent := approvePreparationParent(t, f, api)
 	turn := fixtureListener.next(t)
-	args := domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "split"}, Title: "核对准备事项", Acceptance: "列出核对结果"}
+	args := domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "split"}, Title: "核对准备事项", Description: "列出核对结果"}
 	first := turn.call(t, domain.ToolCreateTask, args, false)
 	child := toolResponse[domain.Task](t, first)
 	channel := channelAPI(f.scope)
@@ -421,6 +428,7 @@ const experiencePreparationGate = "AW_EXPERIENCE_PREPARATION_GATE"
 type experienceFixtureCall struct {
 	Payload    json.RawMessage `json:"payload,omitempty"`
 	WrongToken bool
+	StopReason string
 }
 
 type experienceFixtureReply struct {
@@ -438,6 +446,11 @@ type experienceFixtureTools struct {
 
 func newExperiencePreparationFixture(t *testing.T, names ...domain.ToolName) (fixture, domain.Member, experienceFixtureListener) {
 	t.Helper()
+	return experiencePreparationFixture(t, false, names...)
+}
+
+func experiencePreparationFixture(t *testing.T, cancelUnavailable bool, names ...domain.ToolName) (fixture, domain.Member, experienceFixtureListener) {
+	t.Helper()
 	root := t.TempDir()
 	t.Setenv("HOME", root)
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
@@ -450,7 +463,11 @@ func newExperiencePreparationFixture(t *testing.T, names ...domain.ToolName) (fi
 	d.Env = append(d.Env, experiencePreparationGate+"="+listener.Addr().String())
 	d.NoAccount = true
 	d.Timeout = 20 * time.Second
-	s, _ := prepareGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, d))
+	registry := newGenericEvidenceRegistry(t, genericEvidenceBase{}, d)
+	if cancelUnavailable {
+		registry = newGenericEvidenceRegistry(t, acpCancelUnavailable{registry})
+	}
+	s, _ := prepareGenericEvidenceService(t, root, registry)
 	f, owner := genericEvidenceMember(t, s, d.ID)
 	member := owner.MemberInput
 	member.Tools = names
@@ -547,8 +564,8 @@ func TestExperiencePreparationFixtureProcess(t *testing.T) {
 				t.Fatalf("ACP did not receive the prompt: %v", err)
 			}
 			server := setup.MCPServers[0]
-			runExperiencePreparationCalls(t, gate, server.URL, server.Headers[0].Value, prompt.Prompt[len(prompt.Prompt)-1].Text)
-			result = map[string]string{"stopReason": "end_turn"}
+			reason := runExperiencePreparationCalls(t, gate, server.URL, server.Headers[0].Value, prompt.Prompt[len(prompt.Prompt)-1].Text)
+			result = map[string]string{"stopReason": reason}
 		}
 		if err := output.Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result}); err != nil {
 			t.Fatal(err)
@@ -560,7 +577,7 @@ func TestExperiencePreparationFixtureProcess(t *testing.T) {
 	os.Exit(0)
 }
 
-func runExperiencePreparationCalls(t *testing.T, gate, endpoint, auth, prompt string) {
+func runExperiencePreparationCalls(t *testing.T, gate, endpoint, auth, prompt string) string {
 	t.Helper()
 	control, err := net.DialTimeout("tcp4", gate, 5*time.Second)
 	if err != nil {
@@ -578,7 +595,10 @@ func runExperiencePreparationCalls(t *testing.T, gate, endpoint, auth, prompt st
 			t.Fatal(err)
 		}
 		if len(call.Payload) == 0 {
-			return
+			if call.StopReason != "" {
+				return call.StopReason
+			}
+			return "end_turn"
 		}
 		req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(call.Payload))
 		if err != nil {

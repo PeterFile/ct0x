@@ -466,10 +466,9 @@ func (r repository) EarlierInvestigations(d domain.DispatchIntent) (bool, bool, 
 		AND state='pending' AND sequence<? AND source_id GLOB ?`
 	const overlapping = `SELECT 1 FROM channel_dispatch_intents i
 		JOIN wakeups w ON w.delivery_id=i.delivery_id JOIN tasks t ON t.id=w.task_id
-		LEFT JOIN reviews rv ON rv.submission_id=t.current_submission_id AND rv.outcome='accepted'
 		WHERE i.project_id=? AND i.channel_id=?
 		AND i.state='routed' AND i.sequence<? AND i.source_id GLOB ?
-		AND COALESCE(t.cancelled_at,rv.created_at,i.completed_at)>=?`
+		AND COALESCE(t.cancelled_at,t.completed_at,i.completed_at)>=?`
 	result, err := readOne(r, func(row scanner) (found earlier, err error) {
 		err = row.Scan(&found.pending, &found.duplicate)
 		return

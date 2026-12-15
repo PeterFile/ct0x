@@ -70,6 +70,7 @@ func TestProjectAndTaskChangeHistory(t *testing.T) {
 		}
 		return page
 	}
+	var question domain.Decision
 	expected := make(map[domain.ID]string)
 	execute := func(filename, text string) {
 		t.Helper()
@@ -83,11 +84,24 @@ func TestProjectAndTaskChangeHistory(t *testing.T) {
 				filename, text = "guide.txt", "文档修改"
 			}
 			root := edit.request.CWD
+			if filename == "second.txt" {
+				if data, err := os.ReadFile(filepath.Join(root, "first.txt")); err != nil || string(data) != "第一轮修改\n" {
+					t.Fatalf("答复后没有沿用第一份文件 %v", err)
+				}
+			}
 			if err := os.WriteFile(filepath.Join(root, filename), []byte(text+"\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
 			git(root, "add", filename)
 			expected[id.AttemptID] = git(root, "diff", "--cached", "--no-color", "--no-ext-diff", "--no-textconv", "HEAD", "--", filename)
+			if id.TaskID == first.ID && filename == "first.txt" {
+				input := domain.ToolProposeDecisionInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "continue-history"}, TaskID: first.ID, Question: "需要继续修改第二份文件吗？"}
+				result, err := f.s.CallMemberTool(f.ctx, id, domain.MemberCall{Name: domain.ToolProposeTaskDecision, PayloadSHA256: key("continue-history").PayloadSHA256, Input: input})
+				if err != nil {
+					t.Fatal(err)
+				}
+				question = result.(domain.Decision)
+			}
 			edit.response <- text
 			waitFor(t, func() bool {
 				rows := changes(id.TaskID, "", 1).Items
@@ -100,7 +114,10 @@ func TestProjectAndTaskChangeHistory(t *testing.T) {
 	for range 2 {
 		execute("first.txt", "第一轮修改")
 	}
-	if _, err := f.s.StartAttempt(f.ctx, f.scope, first.ID, domain.AttemptInput{}, key("next round")); err != nil {
+	if question.ID == "" {
+		t.Fatal("缺少第一轮的续办问题")
+	}
+	if _, err := f.s.AnswerDecision(f.ctx, question.ID, domain.AnswerInput{Version: question.Version, Text: "继续处理第二份文件"}, key("next round")); err != nil {
 		t.Fatal(err)
 	}
 	execute("second.txt", "第二轮修改")
@@ -111,6 +128,10 @@ func TestProjectAndTaskChangeHistory(t *testing.T) {
 		latest.Items[0].TaskID != first.ID || latest.Items[1].TaskID == older.Items[0].TaskID ||
 		len(changes(first.ID, "", 10).Items) != 2 || len(changes(second.ID, "", 10).Items) != 1 {
 		t.Fatal("重启后项目分页或任务范围错误")
+	}
+	finished, err := f.s.Task(f.ctx, f.scope, first.ID)
+	if err != nil || finished.Status != domain.TaskCompleted || finished.CompletedAttemptID != latest.Items[0].AttemptID {
+		t.Fatalf("重启后续办来源与任务完成凭据不符 %v", err)
 	}
 	for _, run := range append(latest.Items, older.Items...) {
 		scope, channel, member, task := f.scope, "群", "开发成员", first

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -18,11 +19,21 @@ import (
 )
 
 func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
-	f := newCSVFixture(t)
+	root := t.TempDir()
+	f := newCSVFixtureAt(t, root)
 	owner := f.member(t, "A", domain.Permanent)
 	buddy := f.member(t, "B", domain.Permanent)
-	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true,
-		AllowPreparation: true, AllowAutoText: true, CoordinatorMemberID: owner.ID}, csvKey("csv policy")); err != nil {
+	grant := func(member domain.Member) domain.WorkspaceGrant {
+		t.Helper()
+		g, err := f.s.SaveGrant(f.ctx, f.scope, "", domain.GrantInput{Root: root, MemberID: member.ID, Scope: domain.ReadWrite}, csvKey("csv access "+member.Name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	original, replacement := grant(owner), grant(buddy)
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true,
+		AllowWorkspaceChanges: true, AllowPreparation: true, AllowAutoText: true, CoordinatorMemberID: owner.ID}, csvKey("csv policy")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.s.UpdateChannel(f.ctx, f.scope, domain.ScopeUpdate{DefaultChatMemberID: &owner.ID}, csvKey("default A")); err != nil {
@@ -51,7 +62,7 @@ func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 		if err != nil {
 			return receipt, err
 		}
-		if identity.MemberID == buddy.ID && identity.TaskID != "" {
+		if identity.TaskID != "" {
 			run := taskRun{request: req, identity: identity, release: make(chan struct{})}
 			select {
 			case ownerRuns <- run:
@@ -66,7 +77,7 @@ func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 		} else if source != "" {
 			if identity.MemberID == owner.ID && identity.TaskID == "" {
 				input := domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "propose csv work"},
-					SourceMessageID: source, Title: "修复旧版 CSV 导出列顺序", AcceptanceQuote: "必须兼容旧版 CSV"}
+					SourceMessageID: source, Title: "修复旧版 CSV 导出列顺序", WorkspaceNeed: domain.WorkspaceWrite, GrantID: original.ID, AcceptanceQuote: "必须兼容旧版 CSV"}
 				reply, err := f.s.CallMemberTool(ctx, identity, domain.MemberCall{Name: domain.ToolCreateTask, Input: input, PayloadSHA256: csvKey("csv proposed input").PayloadSHA256})
 				admitted := result{err: err}
 				if err == nil {
@@ -82,7 +93,7 @@ func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 		receipt.FinishedAt = &finished
 		return receipt, nil
 	}
-	request := f.message(t, domain.MessageInput{Content: "请开始修复导出列顺序，必须兼容旧版 CSV"}, csvKey("csv original")).Message
+	request := f.message(t, domain.MessageInput{Content: "请开始修改当前项目目录的 sample.csv 导出列顺序，必须兼容旧版 CSV"}, csvKey("csv original")).Message
 	source = request.ID
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
@@ -105,9 +116,53 @@ func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 		}
 		t.Fatalf("CSV proposal was not admitted: route=%+v (%v), runs=%+v (%v), provider=%+v", route, firstErr, runs.Items, secondErr, status)
 	}
-	if work.AssigneeMemberID != owner.ID || work.Acceptance != "必须兼容旧版 CSV" {
+	if work.AssigneeMemberID != owner.ID || !work.WorkspaceWrite || work.Acceptance != "必须兼容旧版 CSV" {
 		t.Fatalf("CSV task: %+v", work)
 	}
+	waitRun := func(member domain.ID) (taskRun, func()) {
+		t.Helper()
+		run := nextTaskRun(t, ownerRuns)
+		release := sync.OnceFunc(func() { close(run.release) })
+		t.Cleanup(release)
+		if run.identity.MemberID != member || run.identity.TaskID != work.ID {
+			t.Fatalf("unexpected CSV member or task: %s %s", run.identity.MemberID, run.identity.TaskID)
+		}
+		return run, release
+	}
+	memberCall := func(run taskRun, tool domain.ToolName, input any, key string) any {
+		t.Helper()
+		out, err := f.s.CallMemberTool(f.ctx, run.identity, domain.MemberCall{Name: tool, Input: input, PayloadSHA256: csvKey(key).PayloadSHA256})
+		if err != nil {
+			t.Fatalf("%s: %v", tool, err)
+		}
+		return out
+	}
+	consume := func(run taskRun, source domain.Message) {
+		t.Helper()
+		inputs, err := f.s.WorkInputs(f.ctx, f.scope, work.ID, domain.PageQuery{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, input := range inputs.Items {
+			if input.SourceMessageID != source.ID {
+				continue
+			}
+			if input.Status != "pending" || input.AssignmentID != run.identity.AssignmentID || input.WorkerMemberID != owner.ID || input.TaskRevision != 2 {
+				t.Fatalf("unexpected CSV input: %+v", input)
+			}
+			key := "confirm-" + string(input.ID)
+			in := domain.ToolConfirmWorkInputArgs{ToolWrite: domain.ToolWrite{IdempotencyKey: key}, WorkInputID: input.ID}
+			for range 2 {
+				got := memberCall(run, domain.ToolConfirmWorkInput, in, key).(domain.TaskWorkInput)
+				if got.ID != input.ID || got.Status != "consumed" {
+					t.Fatalf("wrong input receipt: %+v", got)
+				}
+			}
+			return
+		}
+		t.Fatalf("missing input for %q", source.Content)
+	}
+	_, releaseOriginal := waitRun(owner.ID)
 	progress := f.message(t, domain.MessageInput{TaskID: work.ID, Content: "修到哪了？"}, csvKey("csv progress")).Message
 	waitForCSV(t, func() bool {
 		page, err := f.s.AgentRuns(f.ctx, f.scope, owner.ID, domain.PageQuery{Limit: 20})
@@ -132,6 +187,9 @@ func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 		}
 		return len(items.Items) == 1 && items.Items[0].SourceMessageID == supplement.ID
 	})
+	releaseOriginal()
+	revised, releaseRevised := waitRun(owner.ID)
+	consume(revised, supplement)
 	notice := f.message(t, domain.MessageInput{TaskID: work.ID, Content: "A 继续修，@B 知会", RecipientMemberIDs: []domain.ID{buddy.ID}},
 		csvKey("csv notify B")).Message
 	waitForCSV(t, func() bool {
@@ -146,23 +204,18 @@ func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 		}
 		return false
 	})
+	waitForCSV(t, func() bool {
+		inputs, err := f.s.WorkInputs(f.ctx, f.scope, work.ID, domain.PageQuery{})
+		return err == nil && len(inputs.Items) == 2
+	})
+	releaseRevised()
+	continued, releaseContinued := waitRun(owner.ID)
+	consume(continued, notice)
 	before, err := f.s.Task(f.ctx, f.scope, work.ID)
-	if err != nil || before.Assignment == nil || before.Mandate == nil || before.Assignment.MemberID != owner.ID || before.Revision != 2 {
+	if err != nil || before.Assignment == nil || before.Mandate == nil || before.Assignment.MemberID != owner.ID || before.Revision != 2 ||
+		len(before.Mandate.GrantIDs) != 1 || before.Mandate.GrantIDs[0] != original.ID {
 		t.Fatalf("continued original assignment: %+v %v", before, err)
 	}
-	waitForCSV(t, func() bool {
-		page, err := f.s.AgentRuns(f.ctx, f.scope, owner.ID, domain.PageQuery{Limit: 20})
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, run := range page.Items {
-			if run.TaskID == work.ID && run.Trigger != nil && run.Trigger.ID == notice.ID {
-				return run.State == domain.RunSucceeded
-			}
-		}
-		return false
-	})
-
 	reassign := f.message(t, domain.MessageInput{TaskID: work.ID, Content: "@B，你接手修", RecipientMemberIDs: []domain.ID{buddy.ID}},
 		csvKey("csv takeover")).Message
 	var decision domain.Decision
@@ -179,7 +232,12 @@ func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 		}
 		return false
 	})
-	if current, _ := f.s.Task(f.ctx, f.scope, work.ID); current.AssigneeMemberID != owner.ID {
+	releaseContinued()
+	waitForCSV(t, func() bool {
+		run, err := f.s.AgentRun(f.ctx, continued.identity.TurnID)
+		return err == nil && run.Trigger != nil && run.Trigger.ID == notice.ID && run.State == domain.RunSucceeded
+	})
+	if current, _ := f.s.Task(f.ctx, f.scope, work.ID); current.AssigneeMemberID != owner.ID || current.Assignment == nil || current.Status == domain.TaskCompleted {
 		t.Fatalf("assignment moved before confirmation: %+v", current)
 	}
 	first := 0
@@ -189,7 +247,7 @@ func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 	}
 	after, err := f.s.Task(f.ctx, f.scope, work.ID)
 	if err != nil || after.Assignment == nil || after.Mandate == nil || after.Assignment.MemberID != buddy.ID ||
-		after.Mandate.AuthorityGeneration != before.Mandate.AuthorityGeneration+1 {
+		len(after.Mandate.GrantIDs) != 1 || after.Mandate.GrantIDs[0] != replacement.ID || after.Mandate.AuthorityGeneration != before.Mandate.AuthorityGeneration+1 {
 		t.Fatalf("new assignment: %+v %v", after, err)
 	}
 	if receipt, err := f.s.AnswerDecision(f.ctx, decision.ID, ans, csvKey("csv retry handoff")); err != nil || receipt.Status != domain.DecisionAnswered {
@@ -200,104 +258,37 @@ func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 		t.Fatalf("replay changed the assignment: %v", err)
 	}
 
-	waitRun := func(queue chan taskRun, member domain.ID) (taskRun, func()) {
-		t.Helper()
-		run := nextTaskRun(t, queue)
-		release := sync.OnceFunc(func() { close(run.release) })
-		t.Cleanup(release)
-		if run.identity.MemberID != member || run.identity.TaskID != work.ID {
-			t.Fatalf("unexpected execution for CSV task: %+v", run.identity)
-		}
-		return run, func() {
-			release()
-			waitForCSV(t, func() bool {
-				runs, err := f.s.AgentRuns(f.ctx, f.scope, member, domain.PageQuery{Limit: 10})
-				if err != nil {
-					t.Fatal(err)
-				}
-				for _, current := range runs.Items {
-					if current.ID == run.identity.TurnID {
-						return current.State == domain.RunSucceeded
-					}
-				}
-				return false
-			})
-		}
+	run, finish := waitRun(buddy.ID)
+	if run.identity.AssignmentID != after.Assignment.ID || !strings.Contains(run.request.Prompt, supplement.Content) {
+		t.Fatal("replacement did not receive the updated CSV requirements")
 	}
-	memberCall := func(run taskRun, tool domain.ToolName, input any, key string) any {
-		t.Helper()
-		out, err := f.s.CallMemberTool(f.ctx, run.identity, domain.MemberCall{Name: tool, Input: input, PayloadSHA256: csvKey(key).PayloadSHA256})
-		if err != nil {
-			t.Fatalf("%s: %v", tool, err)
-		}
-		return out
+	const csv = "name,amount\nexample,1\n"
+	write := domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "write-csv"}, Path: "sample.csv", Content: csv, WriteGrantID: replacement.ID}
+	firstWrite := memberCall(run, domain.ToolWriteWorkspaceFile, write, write.IdempotencyKey).(domain.ToolWriteWorkspaceFileResult)
+	replay := memberCall(run, domain.ToolWriteWorkspaceFile, write, write.IdempotencyKey).(domain.ToolWriteWorkspaceFileResult)
+	if firstWrite.OperationID == "" || firstWrite != replay {
+		t.Fatal("CSV write replay did not return the original receipt")
 	}
-	var previous domain.ArtifactVersion
-	var firstSubmission domain.ID
-	for _, tc := range []struct {
-		key, text  string
-		review     domain.ReviewOutcome
-		taskStatus domain.TaskStatus
-	}{
-		{"csv v1", "amount,name\n1,example\n", domain.ReviewRejected, domain.TaskOpen},
-		{"csv v2", "name,amount\nexample,1\n", domain.ReviewAccepted, domain.TaskAccepted},
-	} {
-		if previous.ID != "" {
-			if _, err := f.s.StartAttempt(f.ctx, f.scope, work.ID, domain.AttemptInput{}, csvKey("continue rejected CSV")); err != nil {
-				t.Fatal(err)
-			}
-		}
-		run, finish := waitRun(ownerRuns, buddy.ID)
-		file := domain.ToolPublishInput{
-			ToolWrite:    domain.ToolWrite{IdempotencyKey: tc.key + " publish"},
-			PublishInput: domain.PublishInput{Name: "sample.csv", Content: &tc.text, ArtifactID: previous.ArtifactID, ExpectedVersionID: previous.ID},
-		}
-		published := memberCall(run, domain.ToolPublishArtifact, file, file.IdempotencyKey).(domain.ArtifactVersion)
-		ref := domain.ArtifactRef{ArtifactID: published.ArtifactID, VersionID: published.ID}
-		submit := domain.ToolSubmitInput{ToolWrite: domain.ToolWrite{IdempotencyKey: tc.key + " submit"},
-			Summary: "旧版 CSV 列顺序样例", Artifacts: []domain.ArtifactRef{ref}}
-		submission := memberCall(run, domain.ToolSubmitResult, submit, submit.IdempotencyKey).(domain.Submission)
-		if submission.SubmittedBy != buddy.ID || submission.TaskRevision != after.Revision {
-			t.Fatalf("unexpected submission: %+v", submission)
-		}
-		if firstSubmission == "" {
-			firstSubmission = submission.ID
-		}
-		finish()
-
-		content, err := f.s.ArtifactContent(f.ctx, f.scope, ref)
-		if err != nil || content.Version.ID != published.ID ||
-			content.Content != tc.text || published.BlobHash != csvKey(tc.text).PayloadSHA256 {
-			t.Fatalf("unexpected CSV version: %+v %v", content, err)
-		}
-		pending, err := f.s.PendingDecisions(f.ctx, f.scope, domain.PageQuery{Limit: 20})
-		if err != nil {
-			t.Fatal(err)
-		}
-		var review domain.Decision
-		for _, entry := range pending.Items {
-			if entry.TaskID == work.ID && entry.Question.Action == domain.ReviewSubmission && entry.Question.SubmissionID == submission.ID {
-				review = entry
-			}
-		}
-		answer, err := f.s.AnswerDecision(f.ctx, review.ID, domain.AnswerInput{Version: review.Version, Review: &domain.ReviewInput{
-			SubmissionID: submission.ID, Outcome: tc.review, Reason: "核对 CSV 旧版表头顺序",
-		}}, csvKey(tc.key+" user review"))
-		if err != nil || answer.AnswerReview == nil || answer.AnswerReview.Outcome != tc.review {
-			t.Fatalf("user review receipt: %+v %v", answer, err)
-		}
+	finish()
+	waitForCSV(t, func() bool {
 		detail, err := f.s.Task(f.ctx, f.scope, work.ID)
-		if err != nil || detail.Status != tc.taskStatus {
-			t.Fatalf("CSV task after user review: %+v %v", detail, err)
-		}
-		t.Logf("task=%s submission=%s artifact_version=%s sha256=%s user_decision=%s review=%s",
-			work.ID, submission.ID, published.ID, published.BlobHash, answer.ID, answer.AnswerReview.Outcome)
-		previous = published
+		return err == nil && detail.Status == domain.TaskCompleted && detail.CompletedAttemptID == run.identity.AttemptID && detail.Assignment == nil
+	})
+	data, err := os.ReadFile(filepath.Join(root, "sample.csv"))
+	if err != nil || string(data) != csv {
+		t.Fatalf("CSV data %q: %v", data, err)
 	}
-	history, err := f.s.Submissions(f.ctx, f.scope, work.ID, domain.PageQuery{Limit: 10})
-	if err != nil || len(history.Items) != 2 || history.Items[1].ID != firstSubmission ||
-		len(history.Items[0].Artifacts) != 1 || history.Items[0].Artifacts[0].VersionID != previous.ID {
-		t.Fatalf("CSV submission history: %+v %v", history, err)
+	saved, err := f.s.AgentRun(f.ctx, run.identity.TurnID)
+	if err != nil || saved.MemberID != buddy.ID || saved.State != domain.RunSucceeded || len(saved.Operations) != 1 || saved.Operations[0].ID != firstWrite.OperationID {
+		t.Fatalf("unexpected CSV write evidence: %v", err)
+	}
+	inputs, err := f.s.WorkInputs(f.ctx, f.scope, work.ID, domain.PageQuery{})
+	if err != nil || len(inputs.Items) != 2 || inputs.Items[0].Status != "consumed" || inputs.Items[1].Status != "consumed" {
+		t.Fatalf("unconsumed or repeated inputs: %+v %v", inputs.Items, err)
+	}
+	pending, err := f.s.PendingDecisions(f.ctx, f.scope, domain.PageQuery{})
+	if err != nil || len(pending.Items) != 0 {
+		t.Fatalf("completed CSV left pending decisions: %d %v", len(pending.Items), err)
 	}
 }
 

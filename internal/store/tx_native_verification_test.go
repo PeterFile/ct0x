@@ -14,7 +14,6 @@ func TestNativeVerificationAuditRequiresExactScope(t *testing.T) {
 	f.seed(t)
 	tree := domain.NativeVerificationTree{Scope: f.scope, TaskID: "task", TaskRevision: 1, AttemptID: "attempt", AuthorTurnID: "author",
 		Pack: domain.VerificationTreeRef{SHA256: strings.Repeat("b", 64), Size: 2, Tree: strings.Repeat("d", 40)}}
-	submit := domain.NativeVerificationTarget{SubmissionID: "submission", Revision: "revision", Pack: tree.Pack}
 	write := func(tx domain.Transaction, id, entityID domain.ID, entity, kind string, payload any) {
 		t.Helper()
 		raw, err := json.Marshal(payload)
@@ -25,7 +24,6 @@ func TestNativeVerificationAuditRequiresExactScope(t *testing.T) {
 	wrap := func(data any) map[string]any { return map[string]any{"data": data} }
 	requireOK(t, f.db.Update(f.ctx, func(tx domain.Transaction) error {
 		write(tx, "tree", "attempt", "worktree", domain.NativeVerificationTreeEvent, wrap(tree))
-		write(tx, "submission", "submission", "submission", domain.NativeVerificationSubmissionEvent, wrap(submit))
 		return nil
 	}))
 	requireOK(t, f.db.View(f.ctx, func(r domain.Reader) error {
@@ -33,17 +31,13 @@ func TestNativeVerificationAuditRequiresExactScope(t *testing.T) {
 		if err != nil || out != tree {
 			t.Fatalf("tree: %+v %v", out, err)
 		}
-		pin, err := r.NativeVerificationSubmission(f.scope, "submission")
-		if err != nil || pin != submit {
-			t.Fatalf("submission: %+v %v", pin, err)
-		}
 		other := f.scope
 		other.ChannelID = "another"
 		if _, err := r.NativeVerificationTree(other, "attempt"); !errors.Is(err, domain.NotFound) {
 			t.Fatalf("tree crossed channel: %v", err)
 		}
-		if _, err := r.NativeVerificationSubmission(other, "submission"); !errors.Is(err, domain.NotFound) {
-			t.Fatalf("submission crossed channel: %v", err)
+		if _, err := r.NativeVerificationTree(f.scope, "other-attempt"); !errors.Is(err, domain.NotFound) {
+			t.Fatalf("tree crossed attempt: %v", err)
 		}
 		return nil
 	}))

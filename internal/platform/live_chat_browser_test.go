@@ -151,12 +151,13 @@ func TestLiveChatBrowser(t *testing.T) {
 			return result, err
 		}
 		if strings.Contains(request.Prompt, liveCSVRequest) {
-			handled, err := performLiveCSVWork(ctx, f, request)
+			summary, handled, err := performLiveCSVWork(ctx, f, request)
 			if err != nil {
 				t.Errorf("CSV 夹具执行失败：%v", err)
 				return result, err
 			}
 			if handled {
+				result.Text = summary
 				finished := time.Now().UTC()
 				result.State, result.FinishedAt = domain.RunSucceeded, &finished
 				return result, nil
@@ -306,26 +307,31 @@ func TestLiveChatBrowser(t *testing.T) {
 		t.Fatal("缺少复核成员停止请求")
 	}
 	tasks, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
-	if err != nil || len(tasks.Items) != 1 || tasks.Items[0].Status != domain.TaskAccepted {
-		t.Fatalf("待决接纳后的任务状态：%+v %v", tasks.Items, err)
+	if err != nil || len(tasks.Items) != 1 || tasks.Items[0].Status != domain.TaskCompleted ||
+		tasks.Items[0].CompletedAt == nil || tasks.Items[0].CompletedAttemptID == "" {
+		t.Fatalf("负责人执行后任务未完成：%+v %v", tasks.Items, err)
 	}
-	taskID := tasks.Items[0].ID
-	submissions, err := f.s.Submissions(f.ctx, f.scope, taskID, domain.PageQuery{})
-	if err != nil || len(submissions.Items) != 1 || len(submissions.Items[0].Artifacts) != 0 {
-		t.Fatalf("聊天附件不应成为提交成果：%+v %v", submissions.Items, err)
+	task := tasks.Items[0]
+	attempts, err := f.s.Attempts(f.ctx, f.scope, task.ID, domain.PageQuery{})
+	if err != nil || len(attempts.Items) != 1 || attempts.Items[0].ID != task.CompletedAttemptID ||
+		attempts.Items[0].State != domain.RunSucceeded {
+		t.Fatalf("任务缺少对应的成功执行：%+v %v", attempts.Items, err)
 	}
-	reviews, err := f.s.Reviews(f.ctx, f.scope, taskID, domain.PageQuery{})
-	if err != nil || len(reviews.Items) != 1 || reviews.Items[0].SubmissionID != submissions.Items[0].ID ||
-		reviews.Items[0].Outcome != domain.ReviewAccepted || reviews.Items[0].Reason != "已核对旧版 CSV 列名和顺序" {
-		t.Fatalf("提交对应的用户验收：%+v %v", reviews.Items, err)
+	run, err := f.s.AgentRun(f.ctx, attempts.Items[0].TurnID)
+	if err != nil || run.MemberID != worker.ID || run.TaskID != task.ID || run.ReplyMessageID == "" {
+		t.Fatalf("负责人答复与完成工作不符：%v", err)
+	}
+	pending, err := f.s.PendingDecisions(f.ctx, f.scope, domain.PageQuery{})
+	if err != nil || len(pending.Items) != 0 {
+		t.Fatalf("任务完成后仍有待答事项：%d %v", len(pending.Items), err)
 	}
 	t.Logf("聊天浏览器验收通过，证据目录 %s", evidence)
 }
 
-func performLiveCSVWork(ctx context.Context, f fixture, request domain.RunRequest) (bool, error) {
+func performLiveCSVWork(ctx context.Context, f fixture, request domain.RunRequest) (string, bool, error) {
 	identity, err := f.s.AuthenticateMember(ctx, request.MCPToken)
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
 	call := func(name domain.ToolName, input any) (any, error) {
 		return f.s.CallMemberTool(ctx, identity, domain.MemberCall{Name: name, Input: input, PayloadSHA256: key(string(name)).PayloadSHA256})
@@ -333,22 +339,19 @@ func performLiveCSVWork(ctx context.Context, f fixture, request domain.RunReques
 	if identity.TaskID == "" {
 		run, err := f.s.AgentRun(ctx, identity.TurnID)
 		if err != nil || run.Trigger == nil || run.Trigger.Content != liveCSVRequest {
-			return false, err
+			return "", false, err
 		}
 		out, err := call(domain.ToolCreateTask, domain.ToolCreateTaskInput{
 			ToolWrite: domain.ToolWrite{IdempotencyKey: "propose-csv"}, SourceMessageID: run.Trigger.ID,
 			Title: "修复导出列顺序", AcceptanceQuote: "必须兼容旧版 CSV",
 		})
 		if err != nil {
-			return false, err
+			return "", false, err
 		}
 		if out.(domain.MessageResult).Task == nil {
-			return false, errors.New("CSV 请求未准入")
+			return "", false, errors.New("CSV 请求未准入")
 		}
-		return true, nil
+		return "", true, nil
 	}
-	_, err = call(domain.ToolSubmitResult, domain.ToolSubmitInput{
-		ToolWrite: domain.ToolWrite{IdempotencyKey: "submit-csv"}, Summary: liveCSVSummary,
-	})
-	return err == nil, err
+	return liveCSVSummary, true, nil
 }

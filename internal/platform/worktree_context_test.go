@@ -102,7 +102,11 @@ func TestProviderUsesCurrentWorktreeGrantAcrossAttempts(t *testing.T) {
 		case <-run.release:
 		case <-ctx.Done():
 		}
-		return domain.ExecutionReceipt{State: domain.RunSucceeded, NativeSessionID: native, Process: process, FinishedAt: &at, Text: "已处理"}, nil
+		state := domain.RunSucceeded
+		if sessions.Load() == 1 {
+			state = domain.RunFailed
+		}
+		return domain.ExecutionReceipt{State: state, NativeSessionID: native, Process: process, FinishedAt: &at, Text: "已处理"}, nil
 	}
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
@@ -161,7 +165,11 @@ func TestProviderUsesCurrentWorktreeGrantAcrossAttempts(t *testing.T) {
 	toolResponse[domain.ToolWriteWorkspaceFileResult](t, write(first, root.ID, "first", "base"))
 	checkFile(first.request.CWD, "first")
 	checkFile(repo, "base")
-	settle(first)
+	close(first.release)
+	waitFor(t, func() bool {
+		previous, err := f.s.AgentRun(f.ctx, first.identity.TurnID)
+		return err == nil && previous.State == domain.RunFailed
+	})
 	if err := os.WriteFile(filepath.Join(repo, name), []byte("new base"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -206,22 +214,21 @@ func TestProviderUsesCurrentWorktreeGrantAcrossAttempts(t *testing.T) {
 	checkFile(checkout.Path, "worktree")
 	checkFile(repo, "new base")
 	checkFile(first.request.CWD, "first")
-	args := `{"idempotency_key":"submit","summary":"此版本已经提交"}`
-	submitted := toolResponse[domain.Submission](t, f.tool(tree, domain.MemberMCPPath, "submit_result", args))
-	if err := os.WriteFile(filepath.Join(checkout.Path, name), []byte("changed after submission"), 0600); err != nil {
+	settle(tree)
+	closed, err := f.s.Task(f.ctx, f.scope, task.ID)
+	if err != nil || closed.Status != domain.TaskCompleted || closed.CompletedAttemptID != current.Attempt.ID {
+		t.Fatalf("未记录最终负责人尝试 %v %v", closed.Status, err)
+	}
+	if err := os.WriteFile(filepath.Join(checkout.Path, name), []byte("changed after seal"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	settle(tree)
-	if _, err := f.s.Review(f.ctx, f.scope, task.ID, domain.ReviewInput{SubmissionID: submitted.ID, Outcome: domain.ReviewAccepted}, key("accept submitted version")); !errors.Is(err, domain.PreconditionFailed) {
-		t.Fatalf("accepted an out-of-date worktree submission: %v", err)
-	}
 	preview, err := f.s.WorktreeReview(f.ctx, project.ID, current.Attempt.ID, domain.WorktreeReviewQuery{})
-	if err != nil || preview.ApplyAllowed || !strings.Contains(preview.ApplyReason, "终态不一致") {
-		t.Fatalf("changes after submission were eligible for merge: %+v %v", preview, err)
+	if err != nil || preview.ApplyAllowed || !strings.Contains(preview.ApplyReason, "执行结束时的记录不一致") {
+		t.Fatalf("changes after sealing were eligible for merge: %+v %v", preview, err)
 	}
 	_, err = f.s.ApplyWorktree(f.ctx, project.ID, current.Attempt.ID, domain.WorktreeApplyInput{Revision: preview.Revision}, key("apply changed version"))
-	if !errors.Is(err, domain.PreconditionFailed) {
-		t.Fatalf("changes after submission were applied: %v", err)
+	if !errors.Is(err, domain.Conflict) {
+		t.Fatalf("changes after sealing were applied: %v", err)
 	}
 	checkFile(repo, "new base")
 }

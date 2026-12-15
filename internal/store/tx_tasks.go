@@ -8,13 +8,14 @@ import (
 )
 
 const taskSelect = `SELECT t.id,t.project_id,t.channel_id,t.title,t.description,t.acceptance,t.kind,
-	t.workspace_write,COALESCE(t.assignee_member_id,''),t.status,t.revision,COALESCE(t.active_attempt_id,''),
-	COALESCE(t.current_submission_id,''),t.cancelled_at,t.cancel_reason,t.created_at
+	t.workspace_write,COALESCE(t.assignee_member_id,''),t.status,t.revision,COALESCE(t.active_attempt_id,''),COALESCE(t.completed_attempt_id,''),t.completed_at,
+	t.cancelled_at,t.cancel_reason,t.created_at
 	FROM tasks t WHERE t.project_id=? AND t.channel_id=?`
 
 func scanTask(row scanner) (t domain.Task, err error) {
 	err = row.Scan(&t.ID, &t.ProjectID, &t.ChannelID, &t.Title, &t.Description, &t.Acceptance, &t.Kind,
-		&t.WorkspaceWrite, &t.AssigneeMemberID, &t.Status, &t.Revision, &t.ActiveAttemptID, &t.CurrentSubmissionID,
+		&t.WorkspaceWrite, &t.AssigneeMemberID, &t.Status, &t.Revision, &t.ActiveAttemptID,
+		&t.CompletedAttemptID, maybeWhen(&t.CompletedAt),
 		maybeWhen(&t.CancelledAt), &t.CancelReason, when(&t.CreatedAt))
 	return
 }
@@ -25,7 +26,7 @@ func (r repository) Tasks(s domain.Scope, q domain.PageQuery) (domain.Page[domai
 }
 
 func (r repository) ActiveTasks(s domain.Scope) ([]domain.Task, error) {
-	query, args := taskSelect+` AND (t.status IN ('open','submitted','handover_pending') OR EXISTS(
+	query, args := taskSelect+` AND (t.status IN ('open','handover_pending') OR EXISTS(
 		SELECT 1 FROM turns run
 		WHERE run.project_id=t.project_id AND run.channel_id=t.channel_id AND run.state IN `+activeRunStates+`
 		AND run.task_id=t.id))`, []any{s.ProjectID, s.ChannelID}
@@ -67,15 +68,15 @@ func (r repository) Task(s domain.Scope, id domain.ID) (domain.TaskDetails, erro
 
 func (r repository) SaveTask(t domain.Task) error {
 	return r.change(`INSERT INTO tasks(id,project_id,channel_id,title,description,acceptance,kind,workspace_write,
-		assignee_member_id,status,revision,active_attempt_id,current_submission_id,cancelled_at,cancel_reason,created_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,description=excluded.description,
+		assignee_member_id,status,revision,active_attempt_id,completed_attempt_id,completed_at,cancelled_at,cancel_reason,created_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,description=excluded.description,
 		acceptance=excluded.acceptance,kind=excluded.kind,
 		workspace_write=excluded.workspace_write,assignee_member_id=excluded.assignee_member_id,status=excluded.status,revision=excluded.revision,
-		active_attempt_id=excluded.active_attempt_id,current_submission_id=excluded.current_submission_id,
+		active_attempt_id=excluded.active_attempt_id,completed_attempt_id=excluded.completed_attempt_id,completed_at=excluded.completed_at,
 		cancelled_at=excluded.cancelled_at,cancel_reason=excluded.cancel_reason WHERE project_id=excluded.project_id
-		AND channel_id=excluded.channel_id AND excluded.revision>=revision AND status NOT IN ('accepted','cancelled')`,
+		AND channel_id=excluded.channel_id AND excluded.revision>=revision AND status NOT IN ('completed','cancelled')`,
 		domain.PreconditionFailed, t.ID, t.ProjectID, t.ChannelID, t.Title, t.Description, t.Acceptance, t.Kind, t.WorkspaceWrite,
-		nullZero(t.AssigneeMemberID), t.Status, t.Revision, nullZero(t.ActiveAttemptID), nullZero(t.CurrentSubmissionID), optionalTime(t.CancelledAt),
+		nullZero(t.AssigneeMemberID), t.Status, t.Revision, nullZero(t.ActiveAttemptID), nullZero(t.CompletedAttemptID), optionalTime(t.CompletedAt), optionalTime(t.CancelledAt),
 		t.CancelReason, stamp(t.CreatedAt))
 }
 
@@ -146,7 +147,7 @@ func (r repository) SplitParentAuthority(s domain.Scope, id domain.ID) (domain.M
 		COALESCE(m.assignee_member_id,''),m.grant_ids_json,m.status,t.workspace_write FROM mandates m JOIN tasks t
 		ON t.id=m.task_id AND t.project_id=m.project_id AND t.channel_id=m.channel_id
 		WHERE m.id=? AND m.project_id=? AND m.channel_id=?
-		AND m.status='active' AND t.status IN ('open','submitted','accepted') AND t.revision=m.task_revision_at_admission`,
+		AND m.status='active' AND t.status IN ('open','completed') AND t.revision=m.task_revision_at_admission`,
 		id, s.ProjectID, s.ChannelID)
 	return parent, workspaceWrite, err
 }

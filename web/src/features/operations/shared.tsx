@@ -3,7 +3,7 @@ import { Icon, type IconName } from "../../Icon";
 import { Avatar, MemberName } from "../../Avatar";
 import { PeoplePicker, type Choice, type Person } from "./PeoplePicker";
 import type { TaskDrafts } from "./task-draft";
-import type { ArtifactRef, Decision, ErrorResponse, Member, Page, Scope, Task } from "../../api/types";
+import type { Decision, ErrorResponse, Member, Page, Scope, Task } from "../../api/types";
 
 type MessageOrigin = { project_id: string; channel_id: string; message_id: string };
 
@@ -160,7 +160,7 @@ export function Data({ data, error, children }: { data: unknown; error?: string;
   </>;
 }
 
-export function Submit({ label, busy, tone }: { label: string; busy: boolean; tone?: "danger" | "accept" }) {
+export function Submit({ label, busy, tone }: { label: string; busy: boolean; tone?: "danger" }) {
   return <button type="submit" className={tone} disabled={busy}>{label}</button>;
 }
 
@@ -284,10 +284,4 @@ export function PickList<T extends { id: string }>({ items, selected, onPick, re
       <Icon name="back" size={16} />
     </button></li>)}
   </ul> : <p className="ops-empty">{icon && <Icon name={icon} size={30} />}{empty}</p>;
-}
-
-export function artifactRef(data: FormData): ArtifactRef | undefined {
-  const artifact_id = value(data, "artifact_id");
-  const version_id = value(data, "version_id");
-  return artifact_id && version_id ? { artifact_id, version_id } : undefined;
 }

@@ -118,14 +118,25 @@ func acceptRunBatch(tx domain.Transaction, events *[]domain.Event, turn domain.T
 	return nil
 }
 
-func settleRunBatch(tx domain.Transaction, turn domain.Turn, state domain.WakeupState) error {
+func saveFinishedWake(tx domain.Transaction, events *[]domain.Event, wake domain.Wakeup) error {
+	if err := tx.SaveWakeup(wake); err != nil || !isDiscussionWake(wake.Reason) {
+		return err
+	}
+	taskID, err := tx.TaskForDiscussionWake(wake)
+	if err != nil {
+		return err
+	}
+	return completeTaskIfReady(tx, events, wake.Scope, taskID)
+}
+
+func settleRunBatch(tx domain.Transaction, events *[]domain.Event, turn domain.Turn, state domain.WakeupState) error {
 	wakeups, err := tx.TurnWakeups(turn.ID)
 	if err != nil {
 		return err
 	}
 	for _, wake := range wakeups {
 		wake.State, wake.UpdatedAt = state, turn.UpdatedAt
-		if err := tx.SaveWakeup(wake); err != nil {
+		if err := saveFinishedWake(tx, events, wake); err != nil {
 			return err
 		}
 	}

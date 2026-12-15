@@ -271,7 +271,7 @@ func suppressTeamDelegations(tx domain.Transaction, events *[]domain.Event, scop
 		return err
 	}
 	for _, wake := range pending {
-		if err := suppressWake(tx, wake); err != nil {
+		if err := suppressWake(tx, events, wake); err != nil {
 			return err
 		}
 		if err := settleSuppressedDelegation(tx, events, wake); err != nil {

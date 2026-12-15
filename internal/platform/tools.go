@@ -2,9 +2,7 @@ package platform
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"slices"
 	"strconv"
@@ -162,7 +160,7 @@ func currentMemberAccess(r domain.Reader, a access, tool domain.ToolName, write 
 		if err != nil {
 			return a, err
 		}
-		if (a.task.Status != domain.TaskOpen && a.task.Status != domain.TaskSubmitted) || a.task.Assignment == nil || a.task.Mandate == nil ||
+		if a.task.Status != domain.TaskOpen || a.task.Assignment == nil || a.task.Mandate == nil ||
 			a.task.Assignment.ID != a.wakeup.AssignmentID || a.task.Assignment.MandateID != a.task.Mandate.ID {
 			return a, domain.PreconditionFailed
 		}
@@ -240,75 +238,6 @@ func memberMutation[T any](ctx context.Context, s *Service, id domain.ExecutionI
 			return out, err
 		}
 		return fn(tx, events, a)
-	})
-}
-
-func (s *Service) toolSubmit(ctx context.Context, id domain.ExecutionIdentity, call domain.MemberCall, in domain.ToolSubmitInput) (domain.Submission, error) {
-	var out domain.Submission
-	var a access
-	record := memberIdempotency(id, call, in.IdempotencyKey)
-	if !validIdempotency(record) {
-		return out, domain.Invalid
-	}
-	prior, err := view(ctx, s, func(r domain.Reader) (*domain.IdempotencyRecord, error) {
-		bound, err := boundMemberAccess(r, id, call.Name)
-		if err != nil {
-			return nil, err
-		}
-		taskID := bound.wakeup.TaskID
-		if taskID == "" || (in.TaskAssertion != nil && *in.TaskAssertion != taskID) {
-			return nil, domain.Forbidden
-		}
-		payload := in
-		payload.TaskAssertion = &taskID
-		body, err := json.Marshal(payload)
-		if err != nil {
-			return nil, err
-		}
-		digest := sha256.Sum256(body)
-		call.PayloadSHA256 = hex.EncodeToString(digest[:])
-		record.PayloadSHA256 = call.PayloadSHA256
-		if prior, err := r.Idempotency(record); err != nil || prior != nil {
-			return prior, err
-		}
-		a, err = currentMemberAccess(r, bound, call.Name, true)
-		return nil, err
-	})
-	if err != nil {
-		return out, err
-	}
-	if prior != nil {
-		err = json.Unmarshal(prior.Result, &out)
-		return out, err
-	}
-	taskID, attemptID := a.task.ID, a.attempt.ID
-	if taskID == "" || attemptID == "" {
-		return out, domain.Forbidden
-	}
-	if a.attempt.Worktree != nil {
-		volume, err := view(ctx, s, func(r domain.Reader) (*domain.WorktreeVolumeRecord, error) {
-			return readWorktreeVolume(r, a.turn, a.attempt.ID)
-		})
-		if err != nil {
-			return out, err
-		}
-		if volume != nil {
-			return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, _ *[]domain.Event, a access) (domain.Submission, error) {
-				return queueWorktreeVolumeSubmission(tx, a, in)
-			})
-		}
-	}
-	seal, unlock, err := s.submissionWorktreeSeal(ctx, a.turn.ProjectID, taskID, attemptID)
-	if err != nil {
-		return out, err
-	}
-	defer unlock()
-	return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.Submission, error) {
-		if a.task.ID != taskID || a.attempt.ID != attemptID {
-			return domain.Submission{}, domain.Forbidden
-		}
-		input := domain.SubmissionInput{AttemptID: a.attempt.ID, Summary: in.Summary, Artifacts: in.Artifacts}
-		return submit(tx, events, a.turn.Scope, a.task.ID, input, a.member.ID, seal)
 	})
 }
 
@@ -456,12 +385,6 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			}
 			return handbackWork(tx, events, a, a.member.ID, in.DelegationID, in.HandbackInput)
 		})
-	case domain.ToolSubmitResult:
-		in, ok := call.Input.(domain.ToolSubmitInput)
-		if !ok {
-			return nil, domain.Invalid
-		}
-		return s.toolSubmit(ctx, id, call, in)
 	case domain.ToolPublishArtifact:
 		in, ok := call.Input.(domain.ToolPublishInput)
 		if !ok {
