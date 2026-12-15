@@ -1017,7 +1017,6 @@ export interface AgentRun extends Turn, RunActivity {
   active_tools_cropped?: boolean;
   active_phases?: ObservedPhase[];
   active_phases_cropped?: boolean;
-  submission?: { submission_id: ID; review?: Review["outcome"] };
   trigger?: Message;
   reply?: Message;
   public_explanation?: string;
