@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 
 	"agentworkspace/internal/domain"
@@ -32,9 +31,6 @@ var discoveryCLIs = []struct{ id, name string }{
 }
 
 func openCodeTransport() string {
-	if runtime.GOOS == "darwin" {
-		return "opencode-serve"
-	}
 	return string(TransportACP)
 }
 

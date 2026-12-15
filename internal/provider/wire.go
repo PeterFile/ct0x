@@ -163,6 +163,13 @@ func (w *wire) close() bool {
 	return exit == 0 && absent
 }
 
+func (w *wire) killGroup() {
+	want := w.identity
+	if live, err := identify(want.PID); err == nil && live == want {
+		_ = syscall.Kill(-want.PGID, syscall.SIGKILL)
+	}
+}
+
 func (w *wire) finish(onFrame func(json.RawMessage) error) (exit int, absent bool, frameErr error) {
 	w.input.Close()
 	result := make(chan error, 1)
@@ -193,10 +200,7 @@ drain:
 		case <-timer.C:
 			exit = -1
 			if wait != nil {
-				live, err := identify(w.identity.PID)
-				if err == nil && live == w.identity {
-					_ = syscall.Kill(-w.identity.PGID, syscall.SIGKILL)
-				}
+				w.killGroup()
 				select {
 				case <-wait:
 					wait = nil
@@ -208,5 +212,18 @@ drain:
 	}
 	close(w.done)
 	w.output.Close()
-	return exit, wait == nil && errors.Is(syscall.Kill(-w.identity.PGID, 0), syscall.ESRCH), frameErr
+	if wait == nil {
+		deadline := time.Now().Add(time.Second)
+		for {
+			err := syscall.Kill(-w.identity.PGID, 0)
+			if errors.Is(err, syscall.ESRCH) {
+				return exit, true, frameErr
+			}
+			if err != nil || time.Now().After(deadline) {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	return exit, false, frameErr
 }

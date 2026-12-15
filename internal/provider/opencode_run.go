@@ -18,8 +18,6 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const openCodeDBCoupledMessage = "OpenCode 宿主机凭据与可写 opencode.db 耦合，受上游限制无法零复制隔离；请改用 auth.json、opencode.json 或环境变量凭据"
-
 var openCodeVersionExtract = regexp.MustCompile(`([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)`)
 
 var openCodeDefaultHTTPSHosts = map[string]string{
@@ -46,13 +44,13 @@ var openCodeEnvProviderHosts = []struct {
 }
 
 type openCodeHostConfig struct {
-	authJSONReal       string
-	configJSONReal     string
-	hasAuthJSON        bool
-	hasConfigAuth      bool
-	hasEnvAuth         bool
-	hasHostDB          bool
-	dbCoupledOnly      bool
+	authJSONReal   string
+	configJSONReal string
+	hasAuthJSON    bool
+	hasConfigAuth  bool
+	hasEnvAuth     bool
+	hasHostDB      bool
+
 	defaultModel       string
 	httpModel          *openCodeLocalModel
 	loopbackTarget     *url.URL
@@ -180,7 +178,6 @@ func inspectOpenCodeCredentials(requestedModel string) openCodeHostConfig {
 			addEnvVar(entry.envVar)
 		}
 	}
-	cfg.dbCoupledOnly = cfg.hasHostDB && !cfg.hasAuthJSON && !cfg.hasConfigAuth && !cfg.hasEnvAuth && !cfg.usesConfiguredModel()
 	return cfg
 }
 
@@ -327,51 +324,6 @@ func parseOpenCodeConfigJSON(raw []byte, cfg *openCodeHostConfig, addHTTPSHost f
 	inspectBlock("provider", doc.Provider)
 }
 
-func buildOpenCodeConfigOverlay(hostCfg openCodeHostConfig, proxyAddr string, req domain.RunRequest, systemPromptPath string) ([]byte, error) {
-	doc := map[string]any{
-		"autoupdate": false,
-		"share":      "disabled",
-	}
-	headless := openCodeTransport() == "opencode-serve"
-	if headless {
-		permissions := map[string]string{"question": "deny"}
-		if req.OpenQuestion == nil {
-			permissions[domain.MemberMCPName+"_"+string(domain.ToolProposeTaskDecision)] = "deny"
-		}
-		doc["permission"] = permissions
-	}
-	if req.MCPURL != "" && proxyAddr != "" {
-		if _, err := memberMCPBinding(req.MCPURL, req.MCPToken); err != nil {
-			return nil, err
-		}
-		server := map[string]any{
-			"type": "remote",
-			"url":  "http://" + proxyAddr + domain.MemberMCPPath,
-			"headers": map[string]string{
-				"Authorization": "Bearer {env:AW_OPENCODE_MCP_TOKEN}",
-			},
-		}
-		if headless && req.OpenQuestion != nil {
-			server["protocol"] = "legacy"
-			server["codemode"] = false
-		}
-		doc["mcp"] = map[string]any{"servers": map[string]any{domain.MemberMCPName: server}}
-	}
-	if target := hostCfg.httpTarget(); target != nil && proxyAddr != "" {
-		doc[hostCfg.httpTopKey] = map[string]any{
-			hostCfg.httpProviderKey: map[string]any{
-				hostCfg.httpNestedKey: map[string]any{
-					"baseURL": "http://" + proxyAddr + target.Path,
-				},
-			},
-		}
-	}
-	if systemPromptPath != "" {
-		doc["instructions"] = []string{systemPromptPath}
-	}
-	return json.Marshal(doc)
-}
-
 func (p *Provider) probeOpenCode(ctx context.Context, path string, binding *executableBinding, s *domain.ProviderStatus) {
 	if s.Version == "" {
 		s.Version = probeOpenCodeVersionOffline(ctx, path, binding)
@@ -382,18 +334,13 @@ func (p *Provider) probeOpenCode(ctx context.Context, path string, binding *exec
 	}
 	s.Install = domain.InstallPresent
 	hostCfg := inspectOpenCodeCredentials("")
-	switch {
-	case hostCfg.dbCoupledOnly:
-		s.Account = domain.AccountUnknown
-		s.Evidence = openCodeDBCoupledMessage
-		return
-	case !hostCfg.hasAuthJSON && !hostCfg.hasConfigAuth && !hostCfg.hasEnvAuth && !hostCfg.usesConfiguredModel():
+	s.Account = domain.AccountUnknown
+	s.Evidence = "尚未获得 OpenCode 原生账户回执"
+	if !hostCfg.hasHostDB && !hostCfg.hasAuthJSON && !hostCfg.hasConfigAuth && !hostCfg.hasEnvAuth && !hostCfg.usesConfiguredModel() && os.Getenv("OPENCODE_CONFIG") == "" && os.Getenv("OPENCODE_CONFIG_CONTENT") == "" {
 		s.Account = domain.AccountLoggedOut
-		s.Evidence = "OpenCode 已检测但宿主机未配置可用的只读凭据"
+		s.Evidence = "OpenCode 尚未配置模型或账户"
 		return
 	}
-	s.Account = domain.AccountUnknown
-	s.Evidence = "OpenCode 已找到凭据配置，尚未获得原生账户回执"
 	if binding == nil || binding.check() != nil {
 		return
 	}
@@ -459,204 +406,9 @@ func (p *Provider) executeOpenCode(ctx context.Context, selection domain.Provide
 		return r, *executableChanged
 	}
 	hostCfg := inspectOpenCodeCredentials(req.Model)
-	if hostCfg.dbCoupledOnly {
-		r.Reason = openCodeDBCoupledMessage
-		return r, domain.Problem{Code: domain.Unavailable, Message: openCodeDBCoupledMessage}
-	}
-	if !hostCfg.hasAuthJSON && !hostCfg.hasConfigAuth && !hostCfg.hasEnvAuth && hostCfg.httpTarget() == nil {
-		r.Reason = "OpenCode 未检测到可用的只读凭据"
-		if len(hostCfg.httpCandidates) > 0 {
-			r.Reason = "请为成员指定已配置的 OpenCode 模型"
-		}
-		return r, domain.Problem{Code: domain.Unavailable, Message: r.Reason}
-	}
 	r, err := p.runOpenCodePlatform(ctx, selection, binding, hostCfg, req, event, nil)
 	if r.State == domain.RunFailed && hostCfg.httpModel != nil && hostCfg.httpModel.unreachable.Load() {
 		r.Reason = openCodeUnreachable
 	}
 	return r, err
-}
-
-type openCodeEventAccumulator struct {
-	sessionID string
-	hasClaim  func(string) bool
-	accept    func(string) error
-	activity  *activitySink
-	accepted  bool
-	text      strings.Builder
-	openCodeUsage
-	contextWindow *domain.ContextWindowObservation
-	generation    string
-	defaultModel  string
-	contextLimits map[string]int64
-	finishedStop  bool
-	failReason    string
-	tools         map[string]openCodeToolMeta
-}
-
-type openCodeToolMeta struct {
-	name    string
-	kind    domain.LiveToolKind
-	summary string
-}
-
-type openCodeNDJSONFrame struct {
-	Type      string          `json:"type"`
-	SessionID string          `json:"sessionID"`
-	Part      json.RawMessage `json:"part"`
-	Error     json.RawMessage `json:"error"`
-}
-
-func (a *openCodeEventAccumulator) acceptSession(sessionID string) error {
-	if sessionID != "" && nativeID.MatchString(sessionID) && (a.hasClaim == nil || !a.hasClaim(sessionID)) {
-		a.sessionID = sessionID
-	}
-	if !a.accepted && a.accept != nil {
-		if err := a.accept(a.sessionID); err != nil {
-			return err
-		}
-		a.accepted = true
-	}
-	return nil
-}
-
-func (a *openCodeEventAccumulator) apply(raw json.RawMessage) error {
-	var frame openCodeNDJSONFrame
-	if json.Unmarshal(raw, &frame) != nil || frame.Type == "" {
-		return protocolError
-	}
-	if a.sessionID != "" && frame.SessionID != "" && frame.SessionID != a.sessionID {
-		return nil
-	}
-	if frame.SessionID != "" && nativeID.MatchString(frame.SessionID) && (a.hasClaim == nil || !a.hasClaim(frame.SessionID)) {
-		a.sessionID = frame.SessionID
-	}
-	switch frame.Type {
-	case "step_start":
-		delete(a.seen, "")
-		return a.acceptSession(a.sessionID)
-	case "text":
-		var part struct {
-			Text string `json:"text"`
-		}
-		if len(frame.Part) == 0 || json.Unmarshal(frame.Part, &part) != nil {
-			return protocolError
-		}
-		if err := a.acceptSession(a.sessionID); err != nil {
-			return err
-		}
-		a.text.WriteString(part.Text)
-		if a.activity != nil && part.Text != "" {
-			return a.activity.emit(domain.ProviderActivity{Text: part.Text, Phase: domain.LiveResponding})
-		}
-		return nil
-	case "tool_use":
-		var part struct {
-			CallID string `json:"callID"`
-			Tool   string `json:"tool"`
-			State  struct {
-				Status string          `json:"status"`
-				Input  json.RawMessage `json:"input"`
-			} `json:"state"`
-		}
-		if len(frame.Part) == 0 || json.Unmarshal(frame.Part, &part) != nil {
-			return nil
-		}
-		if err := a.acceptSession(a.sessionID); err != nil {
-			return err
-		}
-		if a.activity == nil || part.CallID == "" {
-			return nil
-		}
-		kind, state, details := a.describeTool(part.CallID, part.Tool, part.State.Status, part.State.Input)
-		return a.activity.tool(part.CallID, kind, state, details)
-	case "step_finish":
-		return a.finishStep(frame)
-	case "error":
-		var msg struct {
-			Data struct {
-				Message string `json:"message"`
-			} `json:"data"`
-			Message string `json:"message"`
-		}
-		if len(frame.Error) > 0 && json.Unmarshal(frame.Error, &msg) == nil {
-			if msg.Data.Message != "" {
-				a.failReason = msg.Data.Message
-			} else if msg.Message != "" {
-				a.failReason = msg.Message
-			}
-		}
-		if a.failReason == "" {
-			a.failReason = "OpenCode 报告执行错误"
-		}
-		return nil
-	default:
-		return nil
-	}
-}
-
-func (a *openCodeEventAccumulator) describeTool(id, name, rawStatus string, rawInput json.RawMessage) (domain.LiveToolKind, domain.LiveToolState, domain.LiveToolDetails) {
-	if a.tools == nil {
-		a.tools = make(map[string]openCodeToolMeta)
-	}
-	meta, seen := a.tools[id]
-	if !seen {
-		meta.name = name
-		switch strings.ToLower(name) {
-		case "read", "glob", "grep", "list":
-			meta.kind = domain.LiveRead
-		case "edit", "write", "patch", "multiedit":
-			meta.kind = domain.LiveEdit
-		case "bash", "shell":
-			meta.kind = domain.LiveCommand
-		default:
-			meta.kind = domain.LiveTool
-		}
-		if len(rawInput) > 0 && len(rawInput) <= 4096 {
-			if meta.kind == domain.LiveCommand {
-				var in struct {
-					Command string `json:"command"`
-				}
-				if json.Unmarshal(rawInput, &in) == nil {
-					meta.summary = commandActivitySummary(in.Command)
-				}
-			} else if meta.kind == domain.LiveRead || meta.kind == domain.LiveEdit {
-				var in struct {
-					FilePath string `json:"filePath"`
-					Path     string `json:"path"`
-				}
-				if json.Unmarshal(rawInput, &in) == nil {
-					target := in.FilePath
-					if target == "" {
-						target = in.Path
-					}
-					meta.summary = a.activity.fileSummary(target)
-				}
-			}
-		}
-		a.tools[id] = meta
-	}
-	state := domain.LiveToolRunning
-	switch rawStatus {
-	case "pending":
-		state = domain.LiveToolPending
-	case "running", "in_progress":
-		state = domain.LiveToolRunning
-	case "completed", "succeeded":
-		state = domain.LiveToolSucceeded
-	case "error", "failed":
-		state = domain.LiveToolFailed
-	}
-	return meta.kind, state, domain.LiveToolDetails{Name: meta.name, Summary: meta.summary}
-}
-
-func stopOpenCodeProcessGroup(w *wire) error {
-	if w == nil || w.identity.PGID <= 1 {
-		return nil
-	}
-	return signalIdentity(w.identity)
-}
-
-func errorsIsCanceled(err error) bool {
-	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }

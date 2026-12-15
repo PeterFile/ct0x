@@ -128,7 +128,7 @@ func runPiMachineModel(ctx context.Context, plan piMachinePlan, current func() b
 	}
 	defer func() {
 		if runtime.GOOS == "darwin" || ctx.Err() != nil {
-			killProtectedModelProcess(w)
+			w.killGroup()
 		}
 		_, absent, _ := w.finish(nil)
 		launch.release(absent)
@@ -164,7 +164,7 @@ func piProtectedRoute(plan piMachinePlan, current func() bool, req protectedMode
 			return func(req protectedModelRequest) (machineModelReply, bool, error) {
 				reply, err := exchangePiMachineSession(w, plan, current, req, &session)
 				if w.ctx.Err() != nil {
-					killProtectedModelProcess(w)
+					w.killGroup()
 				}
 				return reply, err == nil, err
 			}, nil

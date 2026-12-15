@@ -151,10 +151,6 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 			return r, *executableChanged
 		}
 		if req.ProviderID != "pi" && req.MCPToken != "" && !binding.accountReady {
-			if req.ProviderID == "opencode" && inspectOpenCodeCredentials(req.Model).dbCoupledOnly {
-				r.Reason = openCodeDBCoupledMessage
-				return r, domain.Problem{Code: domain.Unavailable, Message: openCodeDBCoupledMessage}
-			}
 			r.Reason = "所选提供方的账户尚未就绪，请重新检测"
 			return r, domain.Problem{Code: domain.Unavailable, Message: r.Reason}
 		}

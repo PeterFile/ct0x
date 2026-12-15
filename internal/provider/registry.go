@@ -396,7 +396,7 @@ func (r *Registry) OrdinaryKernelRun(id string) bool {
 		return d.production != nil && (d.Transport != TransportPTY || d.production.ptyAgent)
 	}
 	_, managed := managedCLIByID(id)
-	return managed
+	return managed && id != "opencode"
 }
 
 func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {

@@ -142,10 +142,10 @@ jobs:
           set -euo pipefail
           fixture=$(bash .github/scripts/install_opencode_acp_fixture.sh "$RUNNER_TEMP/aw-opencode-acp")
           export AW_TEST_OPENCODE_ACP_BINARY="$fixture"
-          go test -race -count=1 -timeout 5m -v -run '^TestWorkspaceRunsOpenCodeThroughPrivateModel$' ./cmd/workspace
+          python3 .github/scripts/go_required.py --race --timeout 5m ./cmd/workspace TestWorkspaceRunsOpenCodeThroughPrivateModel
           export PATH="$(dirname "$fixture"):$PATH"
-          export AW_REQUIRE_OFFLINE_SANDBOX_TEST=1 AW_REQUIRE_OPENCODE_MANAGED_TEST=1
-          go test -race -count=1 -timeout 2m -v -run '^TestOpenCodeLiveInstalledBinaryInSandbox$' ./internal/provider
+          export AW_REQUIRE_OPENCODE_MANAGED_TEST=1
+          python3 .github/scripts/go_required.py --race --timeout 2m ./internal/provider TestOpenCodeLiveInstalledACP TestACPOpenCodeQuestionInstalled
 
   pr_policy:
     name: PR policy
