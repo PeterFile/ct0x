@@ -16,10 +16,10 @@ import { Receipt, useSubmissionReceipts } from "./SubmissionReceipts";
 import { LiveActivity, RunControls, ReplyProgress } from "./LiveActivity";
 import { useReplies } from "./replies";
 import { recipientNames, type RecipientNames } from "./mentions";
-import { ArtifactPreview, MessageContent, plainMessageExcerpt } from "./MessageContent";
+import { FilePreview, MessageContent, plainMessageExcerpt } from "./MessageContent";
 import type { PreviewReference } from "./MessageContent";
 import { answerQuote, canReply, clearSentAnswer, hasMention, matchAnswer, pendingChatWrite, plainReply } from "./answers";
-import { appendDraftAttachment, clearSentDraft, draftChanged, draftContent, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "./draft";
+import { appendDraftAttachment, attachmentText, clearSentDraft, draftAttachmentIDs, draftChanged, draftContent, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "./draft";
 import type { Draft, Quote, TaskReference } from "./draft";
 import type { ChatUpload } from "./uploads";
 import "./chat.css";
@@ -294,6 +294,7 @@ export function Chat({
       }
       const body: MessageInput = original ?? {
         content: draftContent(draft),
+        attachment_ids: draftAttachmentIDs(draft),
         reply_to_message_id: draft.quote?.id,
         recipient_member_ids: draft.recipients.length ? draft.recipients : undefined,
         task_id: draft.task?.id,
@@ -490,14 +491,18 @@ export function Chat({
             </div>}
             {!checkFailed && !!invalid.length && <p role="alert">收件人{invalid.map(recipientName).join("、")}当前无法指定，请移除或重新选择。</p>}
             {!!draft.attachments?.length && <ul className="chat-attachments" aria-label="随消息发送的附件">
-              {draft.attachments.map(markdown => <li key={markdown}>
-                <MessageContent content={markdown} path={path} onPreview={setPreview} />
+              {draft.attachments.map(file => <li key={attachmentText(file)}>
+                <MessageContent content={attachmentText(file)} path={path} onPreview={setPreview} />
                 <button type="button" className="icon-button remove-attachment" aria-label="移除附件" title="移除附件"
-                  onClick={() => storeDraft({ ...draft, attachments: draft.attachments?.filter(item => item !== markdown) })}>
+                  onClick={() => storeDraft({ ...draft, attachments: draft.attachments?.filter(item => item !== file) })}>
                   <Icon name="trash" size={18} />
                 </button>
               </li>)}
             </ul>}
+            {draftAttachmentIDs(draft) && <small>
+              {retryAnswer ? "重试原答复时，附件会保留在草稿中。" : draft.quote?.answer && "带附件的回复将作为普通消息发送。"}
+              发送后，获准的收件成员和关联任务负责人可读取附件。
+            </small>}
             {!!uploads.length && <ul className="chat-attachments" aria-label="附件上传">
               {uploads.map(entry => <li key={entry.key} className="upload-progress">
                 <span><Icon name="file" /> {entry.file.name}</span>
@@ -571,7 +576,7 @@ export function Chat({
           </div>
         </form>}
     </div>
-    {preview && <ArtifactPreview reference={preview} onClose={() => setPreview(undefined)} />}
+    {preview && <FilePreview reference={preview} onClose={() => setPreview(undefined)} />}
   </div>;
 }
 

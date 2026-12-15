@@ -18,7 +18,7 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const routeFixtureProposal = `{"action":"discuss","task_ref":null,"reason":"明确只讨论","goal_summary":"只讨论","objective_ref":null,"acceptance_criterion":{"source_ref":"U0","quote":"全部回归检查通过"},"speaker_ref":null,"workspace_need":"none","clarification":null,"workspace_target":{"kind":"none","root_ref":null},"directory_limit":"no_access"}`
+const routeFixtureProposal = `{"action":"discuss","task_ref":null,"reason":"明确只讨论","goal_summary":"只讨论","objective_ref":null,"supplemental_requirement":{"source_ref":"U0","quote":"保留原有测试"},"speaker_ref":null,"workspace_need":"none","clarification":null,"workspace_target":{"kind":"none","root_ref":null},"directory_limit":"no_access"}`
 
 func fixtureCodexMachineModels(prepare func(context.Context) (routeLaunch, error)) *MachineModelGateway {
 	return &MachineModelGateway{run: func(ctx context.Context, request protectedModelRequest) (machineModelReply, error) {
@@ -29,7 +29,7 @@ func fixtureCodexMachineModels(prepare func(context.Context) (routeLaunch, error
 func fixtureRouteRequest(t *testing.T) routeproposal.Request {
 	t.Helper()
 	request, err := routeproposal.Build(routeproposal.Input{
-		Message: "只讨论下一步。验收条件：全部回归检查通过。", Project: routeproposal.Project{Name: "合成项目"},
+		Message: "只讨论下一步。保留原有测试。", Project: routeproposal.Project{Name: "合成项目"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -55,7 +55,7 @@ func TestMessageRouteRunsBoundedEphemeralTurn(t *testing.T) {
 			router, cmd, _ := fixtureMessageRouter(t, mode)
 			p, err := router.ProposeMessageRoute(t.Context(), fixtureRouteRequest(t))
 			if err != nil || p.Intent != routeproposal.Discuss || p.Workspace.Limit != routeproposal.NoAccess ||
-				p.Acceptance == nil || p.Acceptance.MessageID != "" || p.Acceptance.Quote != "全部回归检查通过" ||
+				p.Requirement == nil || p.Requirement.MessageID != "" || p.Requirement.Quote != "保留原有测试" ||
 				cmd.ProcessState == nil || !cmd.ProcessState.Success() {
 				t.Fatalf("proposal=%+v, process=%v, error=%v", p, cmd.ProcessState, err)
 			}
@@ -292,7 +292,7 @@ func TestMessageRouteFixtureProcess(t *testing.T) {
 				!json.Valid([]byte(args.Input[0].Text)) || args.OutputSchema["$schema"] != nil ||
 				!bytes.Contains(args.OutputSchema["properties"], []byte("workspace_target")) ||
 				!bytes.Contains(args.OutputSchema["required"], []byte(`"objective_ref"`)) ||
-				!bytes.Contains(args.OutputSchema["required"], []byte(`"acceptance_criterion"`)) {
+				!bytes.Contains(args.OutputSchema["required"], []byte(`"supplemental_requirement"`)) {
 				t.Fatalf("unsafe turn/start %s", f.Params)
 			}
 			accept := func() { reply(map[string]any{"turn": map[string]string{"id": turnID, "status": "inProgress"}}) }

@@ -356,7 +356,10 @@ func restRoutes(s domain.Service) []Route {
 		change(http.MethodPost, channelPath+"/artifacts", "", http.StatusCreated, func(q request, body domain.PublishInput, mutation domain.Mutation) (domain.ArtifactVersion, error) {
 			return s.PublishArtifact(q.ctx, q.scope, body, mutation)
 		}),
-		artifactUploadRoute(s),
+		attachmentUploadRoute(s),
+		read(channelPath+"/attachments/{attachment}/content", "", func(q request) (domain.AttachmentContent, error) {
+			return s.AttachmentContent(q.ctx, q.scope, q.id("attachment"))
+		}),
 		change(http.MethodPost, worktreeDiscardPath, "", http.StatusOK, func(q request, body domain.WorktreeDiscardInput, mutation domain.Mutation) (domain.Attempt, error) {
 			return s.DiscardWorktree(q.ctx, q.id("project"), q.id("attempt"), body, mutation)
 		}),

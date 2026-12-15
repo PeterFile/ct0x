@@ -11,12 +11,11 @@ type ToolReadTaskProgressInput struct {
 }
 
 type ToolReadTaskProgressResult struct {
-	ReportID            ID            `json:"report_id,omitempty"`
-	Artifacts           []ArtifactRef `json:"artifacts,omitempty"`
-	TaskID              ID            `json:"task_id"`
-	Title               string        `json:"title"`
-	Status              TaskStatus    `json:"status"`
-	AssigneeMemberID    ID            `json:"assignee_member_id,omitempty"`
-	CurrentSubmissionID ID            `json:"current_submission_id,omitempty"`
-	LatestReport        string        `json:"latest_report,omitempty"`
+	ReportID         ID            `json:"report_id,omitempty"`
+	Artifacts        []ArtifactRef `json:"artifacts,omitempty"`
+	TaskID           ID            `json:"task_id"`
+	Title            string        `json:"title"`
+	Status           TaskStatus    `json:"status"`
+	AssigneeMemberID ID            `json:"assignee_member_id,omitempty"`
+	LatestReport     string        `json:"latest_report,omitempty"`
 }

@@ -114,7 +114,7 @@ func TestReplayHistoricalWorkspaceFields(t *testing.T) {
 				speaker = speakers[0]
 			}
 			wire := map[string]any{"action": "new_work", "task_ref": nil, "speaker_ref": speaker, "reason": "历史样本的目录字段",
-				"objective_ref": nil, "acceptance_criterion": nil}
+				"objective_ref": nil, "supplemental_requirement": nil}
 			for _, field := range []string{"goal_summary", "workspace_need", "clarification", "workspace_target", "directory_limit"} {
 				wire[field] = previous[field]
 			}

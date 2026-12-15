@@ -2,7 +2,7 @@ package domain
 
 import "time"
 
-const SchemaRevision = "r17"
+const SchemaRevision = "r18"
 
 type ExecutionNodeID string
 
@@ -348,7 +348,8 @@ const (
 )
 
 type MessageInput struct {
-	Content string `json:"content"`
+	AttachmentIDs []ID   `json:"attachment_ids,omitempty"`
+	Content       string `json:"content"`
 
 	ReplyToMessageID   ID   `json:"reply_to_message_id,omitempty"`
 	RecipientMemberIDs []ID `json:"recipient_member_ids,omitempty"`

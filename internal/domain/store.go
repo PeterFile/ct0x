@@ -215,6 +215,8 @@ type Reader interface {
 	ActiveSubmissionArtifactGrants(Scope, ID, []ArtifactRef) ([]ArtifactReadReference, error)
 	ContextFacts(Scope, ID) ([]ContextFact, error)
 	DirectoryConstraintSources(Scope, ID) ([]ContextFact, error)
+	Attachment(Scope, ID) (Attachment, error)
+	AttachmentDelivered(Scope, ID, ID) (bool, error)
 	Message(Scope, ID) (Message, error)
 	LatestMessageDispatch(Scope, ID) (DispatchIntent, error)
 	PendingChannelRoutes(int) ([]DispatchIntent, error)
@@ -281,6 +283,8 @@ type Reader interface {
 	Changes(Scope, ChangesQuery) (Page[RunChanges], error)
 	ChangeFile(ID, ID, string) (WorktreeDiffPage, error)
 	WorktreeRevision(ID, ID) (string, error)
+	InterruptedAnswerWorktree(Attempt) (ID, error)
+	WorktreeAnswerMatches(Wakeup, Attempt) (bool, error)
 	SubmissionWorktreeRevision(ID, ID) (string, error)
 	WorktreeApplication(ID, ID) (WorktreeApplication, error)
 	WorktreeDiscard(ID, ID) (WorktreeDiscardRecord, error)
@@ -351,6 +355,8 @@ type Transaction interface {
 	RevokeArtifactGrant(Scope, ID, time.Time) error
 	TaskFactHead(Scope, ID) (TaskFactHead, error)
 	InsertContextFact(ContextFact) error
+	InsertAttachment(Attachment) error
+	BindAttachment(Scope, ID, ID) error
 	InsertMessage(Message) (Message, error)
 	InsertDelivery(Delivery) error
 	AcceptDelivery(ID, time.Time) error
@@ -379,9 +385,8 @@ type Transaction interface {
 	SaveAssignment(Assignment) error
 	SaveDependency(Scope, Dependency) error
 	PinDependency(Scope, Dependency) error
-	RebindDependency(Scope, ID, Dependency) error
+	RebindDependency(Scope, Dependency) error
 	AffectedTaskPins(Scope, ID, int64) ([]AffectedTaskPin, error)
-	InsertLineage(TaskLineage) error
 	SaveAttempt(Attempt) error
 	InsertWorkInput(TaskWorkInput) error
 	ConsumeWorkInput(Scope, ID, ID, ID, time.Time) error

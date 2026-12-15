@@ -9,14 +9,13 @@ import (
 
 func TestChatSubmissionReceipts(t *testing.T) {
 	for _, tc := range []struct {
-		name           string
-		outcome        domain.ReviewOutcome
-		repair, direct bool
+		name    string
+		outcome domain.ReviewOutcome
+		direct  bool
 	}{
-		{"accepted", domain.ReviewAccepted, false, false},
-		{"rejected", domain.ReviewRejected, false, false},
-		{"with repair", domain.ReviewRejected, true, false},
-		{"from task", domain.ReviewAccepted, false, true},
+		{"accepted", domain.ReviewAccepted, false},
+		{"rejected", domain.ReviewRejected, false},
+		{"from task", domain.ReviewAccepted, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, task, sub := submitTaskFixture(t, true)
@@ -39,7 +38,7 @@ func TestChatSubmissionReceipts(t *testing.T) {
 			if r := load(source); !r.Pending || r.AnswerReview != nil {
 				t.Fatalf("new submission: %+v", r)
 			}
-			in := domain.ReviewInput{SubmissionID: sub.ID, Outcome: tc.outcome, Repair: tc.repair, Reason: "已核对样本"}
+			in := domain.ReviewInput{SubmissionID: sub.ID, Outcome: tc.outcome, Reason: "已核对样本"}
 			var answer domain.ID
 			if tc.direct {
 				if _, err := f.s.Review(f.ctx, f.scope, task.ID, in, key("review")); err != nil {
@@ -59,7 +58,7 @@ func TestChatSubmissionReceipts(t *testing.T) {
 			}
 			for _, ids := range batches {
 				r := load(ids)
-				if r.Pending || r.AnswerMessageID != answer || r.AnswerReview == nil || r.AnswerReview.Outcome != in.Outcome || r.AnswerReview.Reason != in.Reason || r.AnswerReview.Repair != tc.repair {
+				if r.Pending || r.AnswerMessageID != answer || r.AnswerReview == nil || r.AnswerReview.Outcome != in.Outcome || r.AnswerReview.Reason != in.Reason {
 					t.Fatalf("unexpected receipt after restart: %+v %+v", r, r.AnswerReview)
 				}
 			}
