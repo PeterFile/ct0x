@@ -48,15 +48,37 @@ func subareaCard(r domain.Reader, scope domain.Scope, id domain.ID) (contextpack
 		return contextpack.TaskCard{}, err
 	}
 	card := contextpack.TaskCard{ID: area.ID, Title: textExcerpt(area.Title, 240), Status: area.Status, OwnerID: area.AssigneeMemberID}
-	if area.CompletedAttemptID == "" {
+	id = area.ActiveAttemptID
+	if id == "" {
+		id = area.CompletedAttemptID
+	}
+	if id == "" {
 		return card, nil
 	}
-	attempt, err := r.Attempt(scope.ProjectID, area.CompletedAttemptID)
+	attempt, err := r.Attempt(scope.ProjectID, id)
 	if err != nil {
 		return card, err
 	}
 	if attempt.TaskID != area.ID || attempt.ChannelID != scope.ChannelID {
 		return card, domain.PreconditionFailed
+	}
+	if tree := attempt.Worktree; tree != nil && tree.State == domain.WorktreeActive {
+		app, err := r.WorktreeApplication(scope.ProjectID, id)
+		if err != nil && !errors.Is(err, domain.NotFound) {
+			return card, err
+		}
+		if app.State != domain.WorktreeApplicationApplied {
+			card.ReviewCopy = &contextpack.ReviewCopy{AttemptID: id, State: attempt.State}
+			if app.State != domain.WorktreeApplicationConfirmed {
+				if source, err := fileCopy(r, scope, id); err == nil {
+					card.ReviewCopy.Path = source.root
+					card.ReviewCopy.BaseCommit = tree.BaseCommit
+				}
+			}
+		}
+	}
+	if id != area.CompletedAttemptID {
+		return card, nil
 	}
 	turn, err := r.Turn(attempt.TurnID)
 	if err != nil {

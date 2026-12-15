@@ -83,9 +83,8 @@ func Summarize(scope domain.Scope, prior *Summary, messages []domain.Message) (S
 }
 
 type WorktreeTarget struct {
-	Path         string    `json:"path"`
-	WriteGrantID domain.ID `json:"write_grant_id,omitempty"`
-	Instruction  string    `json:"instruction"`
+	Path        string `json:"path"`
+	Instruction string `json:"instruction"`
 }
 
 type Teammate struct {
@@ -94,7 +93,15 @@ type Teammate struct {
 	Role string    `json:"role"`
 }
 
+type ReviewCopy struct {
+	AttemptID  domain.ID       `json:"attempt_id"`
+	Path       string          `json:"path,omitempty"`
+	BaseCommit string          `json:"base_commit,omitempty"`
+	State      domain.RunState `json:"state"`
+}
+
 type TaskCard struct {
+	ReviewCopy      *ReviewCopy       `json:"review_copy,omitempty"`
 	ResultMessageID domain.ID         `json:"result_message_id,omitempty"`
 	ID              domain.ID         `json:"id"`
 	Title           string            `json:"title"`
@@ -122,6 +129,7 @@ type WorkInput struct {
 }
 
 type Input struct {
+	ReferenceRoots   map[domain.ID]string
 	SubareaID        domain.ID
 	RecentChat       bool
 	Scope            domain.Scope
@@ -166,24 +174,25 @@ type contextState struct {
 }
 
 type packet struct {
-	AfterSequence  int64            `json:"after_sequence,omitempty"`
-	Scope          domain.Scope     `json:"scope"`
-	Responsibility string           `json:"responsibility,omitempty"`
-	Permissions    *[]string        `json:"permissions,omitempty"`
-	Worktree       *WorktreeTarget  `json:"worktree,omitempty"`
-	State          *contextState    `json:"context_state,omitempty"`
-	TaskID         domain.ID        `json:"task_id,omitempty"`
-	TaskRevision   int64            `json:"task_revision,omitempty"`
-	Teammates      []Teammate       `json:"teammates,omitempty"`
-	TaskBoard      []TaskCard       `json:"task_board,omitempty"`
-	Reports        []Report         `json:"reports,omitempty"`
-	WorkInputs     []WorkInput      `json:"work_inputs,omitempty"`
-	ProtectedFacts []ProtectedFact  `json:"protected_facts,omitempty"`
-	Summary        *Summary         `json:"summary,omitempty"`
-	Retained       []domain.Message `json:"retained,omitempty"`
-	History        []HistoryMessage `json:"history"`
-	Overflow       []Source         `json:"overflow"`
-	Pending        []domain.Message `json:"pending"`
+	ReferenceRoots map[domain.ID]string `json:"reference_roots,omitempty"`
+	AfterSequence  int64                `json:"after_sequence,omitempty"`
+	Scope          domain.Scope         `json:"scope"`
+	Responsibility string               `json:"responsibility,omitempty"`
+	Permissions    *[]string            `json:"permissions,omitempty"`
+	Worktree       *WorktreeTarget      `json:"worktree,omitempty"`
+	State          *contextState        `json:"context_state,omitempty"`
+	TaskID         domain.ID            `json:"task_id,omitempty"`
+	TaskRevision   int64                `json:"task_revision,omitempty"`
+	Teammates      []Teammate           `json:"teammates,omitempty"`
+	TaskBoard      []TaskCard           `json:"task_board,omitempty"`
+	Reports        []Report             `json:"reports,omitempty"`
+	WorkInputs     []WorkInput          `json:"work_inputs,omitempty"`
+	ProtectedFacts []ProtectedFact      `json:"protected_facts,omitempty"`
+	Summary        *Summary             `json:"summary,omitempty"`
+	Retained       []domain.Message     `json:"retained,omitempty"`
+	History        []HistoryMessage     `json:"history"`
+	Overflow       []Source             `json:"overflow"`
+	Pending        []domain.Message     `json:"pending"`
 }
 
 func Build(in Input) ([]byte, error) {
@@ -191,7 +200,7 @@ func Build(in Input) ([]byte, error) {
 		in.MaxBytes < 0 || in.AfterSequence < 0 || (in.TaskID == "") != (in.TaskRevision == 0) || in.TaskRevision < 0 {
 		return nil, ErrInvalid
 	}
-	p := packet{Scope: in.Scope, AfterSequence: in.AfterSequence, TaskID: in.TaskID, TaskRevision: in.TaskRevision,
+	p := packet{ReferenceRoots: in.ReferenceRoots, Scope: in.Scope, AfterSequence: in.AfterSequence, TaskID: in.TaskID, TaskRevision: in.TaskRevision,
 		History: []HistoryMessage{}, Overflow: []Source{}, Pending: []domain.Message{}}
 	if in.TaskID == "" {
 		p.Teammates, p.TaskBoard = in.Teammates, in.TaskBoard

@@ -146,3 +146,28 @@ func messageReferences(r domain.Reader, scope domain.Scope, refs []domain.Messag
 	}
 	return out, nil
 }
+
+func referenceRoots(r domain.Reader, scope domain.Scope, cwd string, batches ...[]domain.Message) map[domain.ID]string {
+	var roots map[domain.ID]string
+	for _, batch := range batches {
+		for _, message := range batch {
+			for _, ref := range message.References {
+				if ref.Kind != "file" {
+					continue
+				}
+				if _, seen := roots[ref.CopyID]; seen {
+					continue
+				}
+				copy, err := fileCopy(r, scope, ref.CopyID)
+				if err == nil && copy.root == cwd {
+					continue
+				}
+				if roots == nil {
+					roots = make(map[domain.ID]string)
+				}
+				roots[ref.CopyID] = copy.root
+			}
+		}
+	}
+	return roots
+}

@@ -306,7 +306,7 @@ func (s *Service) routeWithoutModel(tx domain.Transaction, events *[]domain.Even
 	explicit := len(targets) != 0
 	if !explicit {
 		kind = "quote"
-		if setup.quote.SourceKind == domain.SourceMember && setup.quote.SubareaID == "" && setup.quote.TaskID == "" && source.TaskID == "" {
+		if setup.quote.SourceKind == domain.SourceMember && setup.quote.SubareaID == "" && setup.quote.TaskID == "" && source.TaskID == "" && source.SubareaID == "" {
 			targets = []domain.ID{setup.quote.SenderID}
 		}
 	}
