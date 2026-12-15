@@ -3,7 +3,6 @@ package platform_test
 import (
 	"context"
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -572,10 +571,10 @@ func TestChannelTaskDelegationResumesWhenChildExitsWithoutHandback(t *testing.T)
 	}
 }
 
-func TestChannelTaskExperienceToolsKeepWorkEvidenceScoped(t *testing.T) {
+func TestChannelHistoryIncludesConfirmedExperienceAcrossTasks(t *testing.T) {
 	f := newCSVFixture(t)
 	owner, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{Name: "经验核对成员", ProviderID: "csv-fixture", Lifecycle: domain.Permanent,
-		Tools: []domain.ToolName{domain.ToolCreateTask, domain.ToolSearchExperiences, domain.ToolRecordExperience}}, csvKey("experience member"))
+		Tools: []domain.ToolName{domain.ToolCreateTask, domain.ToolReadHistory}}, csvKey("experience member"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -620,9 +619,9 @@ func TestChannelTaskExperienceToolsKeepWorkEvidenceScoped(t *testing.T) {
 			if !strings.Contains(req.Prompt, request.Content) {
 				return receipt, nil
 			}
-			matches, err := call(domain.ToolSearchExperiences, domain.ToolSearchExperiencesInput{Query: "csv"})
-			if err != nil || len(matches.(domain.Page[domain.ProjectExperience]).Items) != 1 ||
-				matches.(domain.Page[domain.ProjectExperience]).Items[0].ID != otherItem.ID {
+			matches, err := call(domain.ToolReadHistory, domain.ToolReadHistoryInput{Kind: "experience", Query: "csv"})
+			if err != nil || len(matches.(domain.Page[domain.HistoryRecord]).Items) != 1 ||
+				matches.(domain.Page[domain.HistoryRecord]).Items[0].ID != otherItem.ID {
 				err = fmt.Errorf("聊天泳道搜索经验：%v %v", matches, err)
 				complete <- err
 				return receipt, err
@@ -648,17 +647,10 @@ func TestChannelTaskExperienceToolsKeepWorkEvidenceScoped(t *testing.T) {
 		case <-ctx.Done():
 			return receipt, ctx.Err()
 		}
-		matches, err := call(domain.ToolSearchExperiences, domain.ToolSearchExperiencesInput{Query: "csv"})
-		if err != nil || len(matches.(domain.Page[domain.ProjectExperience]).Items) != 1 ||
-			matches.(domain.Page[domain.ProjectExperience]).Items[0].ID != want {
+		matches, err := call(domain.ToolReadHistory, domain.ToolReadHistoryInput{Kind: "experience", Query: "csv"})
+		if err != nil || len(matches.(domain.Page[domain.HistoryRecord]).Items) != 2 ||
+			matches.(domain.Page[domain.HistoryRecord]).Items[0].ID != want || matches.(domain.Page[domain.HistoryRecord]).Items[1].ID != otherItem.ID {
 			err = fmt.Errorf("工作泳道搜索经验：%v %v", matches, err)
-			complete <- err
-			return receipt, err
-		}
-		_, err = call(domain.ToolRecordExperience, domain.ToolRecordExperienceInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "unrelated source"},
-			TaskID: id.TaskID, OriginalMessageID: other.ID, Problem: "CSV 验收", Decision: "引用其他工作", Component: "csv", ApplicableVersion: "v2"})
-		if !errors.Is(err, domain.NotFound) {
-			err = fmt.Errorf("工作泳道接受未关联来源：%v", err)
 			complete <- err
 			return receipt, err
 		}

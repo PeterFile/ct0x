@@ -379,10 +379,6 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 			if err := s.answerTaskHandover(tx, events, d, p, t, option, in, answer, worker); err != nil {
 				return d, err
 			}
-		case domain.ConfirmExperience:
-			if err := answerExperienceConfirmation(tx, events, d, p, t, option, in, answer); err != nil {
-				return d, err
-			}
 		default:
 			if d.OwnerMemberID != "" {
 				if _, err := enqueue(tx, events, answer, d.OwnerMemberID, domain.Wakeup{Reason: "decision_answer", TaskID: d.TaskID, AssignmentID: d.AssignmentID}); err != nil {
@@ -403,7 +399,7 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 		if changedPolicy != nil {
 			return d, publishPolicyChange(tx, events, *changedPolicy)
 		}
-		if d.Question.Action == domain.HandoverTask && option.Effect == "dismiss" || d.Question.Action == domain.ConfirmExperience {
+		if d.Question.Action == domain.HandoverTask && option.Effect == "dismiss" {
 			return d, completeTaskIfReady(tx, events, d.Scope, d.TaskID)
 		}
 		return d, nil

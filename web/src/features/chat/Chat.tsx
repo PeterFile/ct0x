@@ -9,6 +9,7 @@ import { Icon } from "../../Icon";
 import { DecisionCard, pendingDecisionAnswer, useDecisionExpiry } from "../inbox/Inbox";
 import { inlineDecisionKind } from "../inbox/inboxData";
 import { MemberAvatar } from "../members/MemberAvatar";
+import { CollectExperience } from "./CollectExperience";
 import { useFeed, useTimeline } from "./history";
 import { useMessageRecovery } from "./MessageRecovery";
 import { ChangeSummary } from "../changes/ChangeSummary";
@@ -401,7 +402,7 @@ export function Chat({
                     <Icon name="decisions" size={16} />{cardKind === "authorization" ? "查看授权预览" : "查看待决事项"}
                   </button>}
                 </div>
-                <MessageActions content={message.content}
+                <MessageActions content={message.content} extra={!readOnly && <CollectExperience message={message} items={feed.items} />}
                   onReply={readOnly ? undefined : () => {
                     storeDraft({ ...draft, ordinary: undefined, quote: canReply(path, message, decision) ? answerQuote(message, decision) : message });
                     textarea.current?.focus();
@@ -611,7 +612,7 @@ function MessageQuote({ id, path, source, excerpt, quoted, label, locate }: {
   </button>;
 }
 
-function MessageActions({ content, onReply }: { content: string; onReply?: () => void }) {
+function MessageActions({ content, onReply, extra }: { content: string; extra?: ReactNode; onReply?: () => void }) {
   const [feedback, setFeedback] = useState("");
   useEffect(() => {
     if (!feedback) return;
@@ -636,6 +637,7 @@ function MessageActions({ content, onReply }: { content: string; onReply?: () =>
     <button type="button" className="icon-button" onClick={() => void copy()} aria-label="复制消息" title="复制消息">
       <Icon name={feedback === "消息已复制" ? "check" : "copy"} size={17} />
     </button>
+    {extra}
   </div>;
 }
 

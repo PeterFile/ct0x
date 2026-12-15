@@ -1,0 +1,26 @@
+.collect-experience {
+  width: min(32rem, 92vw);
+  padding: var(--space-4);
+  color: var(--color-text);
+  background: var(--color-raised);
+  border: var(--border-rule);
+  border-radius: 14px;
+  box-shadow: 0 16px 60px #0007;
+}
+.collect-experience::backdrop { background: #050508bc; }
+.collect-experience h3 { margin: 0; }
+.collect-experience > p { color: var(--color-muted); }
+.collect-sources { max-height: 50dvh; overflow: auto; margin: 1rem 0; }
+.collect-sources label {
+  display: flex;
+  align-items: start;
+  gap: .6rem;
+  padding: .6rem;
+  border-radius: .45rem;
+  cursor: pointer;
+}
+.collect-sources label:hover { background: #ffffff0a; }
+.collect-sources label:has(:checked) { background: #5865f22b; }
+.collect-sources span { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+.collect-sources input { flex: none; }
+.collect-experience .button-row { justify-content: end; }

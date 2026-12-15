@@ -60,7 +60,7 @@ func TestExperienceReportBrowser(t *testing.T) {
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("项目经验浏览器测试失败 %v\n%s", err, output)
 	}
-	page, err := c.s.Experiences(c.ctx, c.scope, "CSV", domain.PageQuery{})
+	page, err := c.s.Experiences(c.ctx, c.scope, "旧版导出顺序", domain.PageQuery{})
 	if err != nil || len(page.Items) != 1 {
 		t.Fatalf("经验列表读取失败 %v，返回 %d 项", err, len(page.Items))
 	}
@@ -68,5 +68,16 @@ func TestExperienceReportBrowser(t *testing.T) {
 	if item.OriginalMessageID != origin.ID || item.ConfirmationMessageID != confirmation.ID || item.ReportID != report.ID ||
 		item.TaskID != c.task.ID || item.Retirement == nil || item.Retirement.RetirementMessageID != retirement.ID || item.Retirement.ReplacementVersion != "v2" {
 		t.Fatalf("经验来源与界面选择不符 %+v", item)
+	}
+	collected, err := c.s.Experiences(c.ctx, c.scope, "频道原话", domain.PageQuery{})
+	if err != nil || len(collected.Items) != 2 {
+		t.Fatalf("勾选收录应只保存两条原话，实际 %d 条，错误 %v", len(collected.Items), err)
+	}
+	expected := map[domain.ID]string{origin.ID: origin.Content, confirmation.ID: confirmation.Content}
+	for _, item := range collected.Items {
+		if expected[item.OriginalMessageID] != item.Decision || item.ConfirmedAt.IsZero() {
+			t.Fatal("收录条目没有保留完整原话和来源")
+		}
+		delete(expected, item.OriginalMessageID)
 	}
 }
