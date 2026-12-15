@@ -44,7 +44,7 @@ func readWorktreeReview(r domain.Reader, projectID, attemptID domain.ID) (worktr
 	state.nodeRoot = p.RootPath
 	if p.RootPath != "" {
 		directory, err := resolveExecutionRoot(r, p.NodeID, p.RootPath)
-		if err != nil || directory.Path != p.RootPath {
+		if err != nil || directory.Path != p.RootPath || directory.ResourceKey != p.RootResourceKey {
 			return state, domain.PreconditionFailed
 		}
 		state.root = directory.LocalPath
