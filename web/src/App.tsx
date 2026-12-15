@@ -27,11 +27,11 @@ import { Journal } from "./features/workspace/Journal";
 import { ProjectTree } from "./features/workspace/ProjectTree";
 
 const globalOperations = { usage: "工作区用量", runs: "Agent 运行日志", skills: "技能库", providers: "运行器", reconcile: "执行对账" } as const;
-const channelOperations = { tasks: "任务", artifacts: "成果", policy: "策略", sessions: "会话", terminal: "终端", changes: "项目变更", experiences: "项目经验", skills: "项目技能" } as const;
+const channelOperations = { tasks: "任务", policy: "策略", sessions: "会话", terminal: "终端", changes: "项目变更", experiences: "项目经验", skills: "项目技能" } as const;
 const contextPanels = { invite: "成员", members: "成员", history: "搜索历史", decisions: "本频道待决" } as const;
 const channelPanels = { ...contextPanels, ...channelOperations };
 const channelToolGroups = [
-  { label: "协作", tools: ["changes", "artifacts", "experiences", "skills"] },
+  { label: "协作", tools: ["changes", "experiences", "skills"] },
   { label: "频道运维", tools: ["policy", "sessions", "terminal"] },
 ] as const satisfies ReadonlyArray<{ label: string; tools: ReadonlyArray<keyof typeof channelOperations> }>;
 type OperationsSection = keyof typeof globalOperations | keyof typeof channelOperations;
@@ -61,9 +61,9 @@ function subscribeLayout(onChange: () => void) {
 
 const operationEvents: Record<OperationsSection, readonly EventType[]> = {
   policy: ["policy", "decision", "agent_profile", "grant"],
-  tasks: ["task", "turn", "decision", "delivery", "workspace_operation", "artifact", "member", "provider", "policy", "grant"],
+  tasks: ["task", "turn", "decision", "delivery", "workspace_operation", "member", "provider", "policy", "grant"],
   changes: ["turn", "task", "member"],
-  artifacts: ["artifact", "grant"], sessions: ["session", "turn"], experiences: ["experience", "message", "task"],
+  sessions: ["session", "turn"], experiences: ["experience", "message", "task"],
   usage: ["turn", "session", "project", "channel", "member", "task"],
   runs: ["turn", "delivery", "workspace_operation", "session", "task", "grant", "project", "channel"], providers: ["provider"], terminal: ["terminal", "provider"],
   skills: ["skill"], reconcile: ["turn", "workspace_operation", "task"],
@@ -79,7 +79,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [taskReference, setTaskReference] = useState<{ path: string; ticket: number; task: Pick<Task, "id" | "title"> }>();
   const [focusedTask, setFocusedTask] = useState<string>();
   const [focusedRun, setFocusedRun] = useState<PanelContext["focusedRun"]>();
-  const [attachment, setAttachment] = useState<{ path: string; ticket: number; markdown: string }>();
   const chatUploads = useChatUploads();
   const taskDrafts = useTaskDrafts();
   const [focusedDecision, setFocusedDecision] = useState<string>();
@@ -390,7 +389,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     ] : undefined}
     changesAccessRevision={projectRevision + channelRevision + revision("grant", operationScope)}
     messageRevision={operations === "tasks" ? revision("message", scope) : undefined}
-    onOpenArtifacts={operations === "tasks" ? () => setPanel("artifacts") : undefined}
     taskDrafts={taskDrafts} loadingMembers={!members.data && !members.error}
     onDiscussTask={path && operations === "tasks" && !scopeArchived ? task => {
       setTaskReference({ path, task, ticket: ++ticket.current });
@@ -403,11 +401,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     revision={operationEvents[operations].reduce((total, type) => total + revision(type, page || type === "agent_profile" || type === "provider" ? undefined : operationScope), sessionRevision)}
     request={request} closeLabel={scopedPage ? "关闭详情" : undefined}
     onClose={page ? undefined : () => setPanel(undefined)}
-    onAttachToChat={path && !page && !scopeArchived ? markdown => {
-      setAttachment({ path, ticket: ++ticket.current, markdown });
-      setPanel(undefined);
-      setPane("chat");
-    } : undefined}
     onMessageJump={origin => navigate(origin.project_id, origin.channel_id, origin.message_id)} /> : null;
 
   const answerNotice = answerIssue && <section className="ws-decision-notice">
@@ -492,11 +485,10 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         policyRevision={revision("policy", scope)}
         messageRevision={revision("message", scope) + revision("delivery", scope) + revision("turn", scope)}
         visible={!inbox && !page && (!mobile || (pane === "chat" && !panel))} jump={jump?.path === path ? jump : undefined}
-        mention={mention?.path === path ? mention : undefined} attachment={attachment?.path === path ? attachment : undefined}
+        mention={mention?.path === path ? mention : undefined}
         taskReference={taskReference?.path === path ? taskReference : undefined}
         onTaskReferenced={ticket => setTaskReference(current => current?.ticket === ticket ? undefined : current)}
         onOpenTask={openTask}
-        onAttached={ticket => setAttachment(current => current?.ticket === ticket ? undefined : current)}
         uploads={chatUploads.uploads.filter(entry => entry.path === path)} onUpload={files => chatUploads.add(path, files)}
         onRetryUpload={entry => void chatUploads.retry(entry)} onRemoveUpload={chatUploads.remove}
         activity={activity} activityFresh={activityFresh} administratorId={channel?.default_chat_member_id}

@@ -529,7 +529,3 @@ func (s *Service) delegationForLaunch(r domain.Reader, w domain.Wakeup, task dom
 	}
 	return d, s.delegationEligibility(r, member, task.ID, d.DirectoryRead != nil, d.DirectoryWrite != nil)
 }
-
-func taskArtifact(task domain.TaskDetails, v domain.ArtifactVersion) bool {
-	return task.ID != "" && v.SourceTaskID == task.ID
-}

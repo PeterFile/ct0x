@@ -2,7 +2,7 @@ package domain
 
 import "time"
 
-const SchemaRevision = "r21"
+const SchemaRevision = "r22"
 
 type ExecutionNodeID string
 
@@ -16,29 +16,6 @@ const (
 type Scope struct {
 	ProjectID ID `json:"project_id"`
 	ChannelID ID `json:"channel_id,omitempty"`
-}
-
-type SourceChannel struct {
-	SourceProjectID ID `json:"source_project_id,omitempty"`
-	SourceChannelID ID `json:"source_channel_id,omitempty"`
-}
-
-func (s SourceChannel) Resolve(recipient Scope) (SourceChannel, error) {
-	if s.SourceProjectID == "" && s.SourceChannelID == "" {
-		return SourceChannel{SourceProjectID: recipient.ProjectID, SourceChannelID: recipient.ChannelID}, nil
-	}
-	if s.SourceProjectID == "" || s.SourceChannelID == "" {
-		return SourceChannel{}, Invalid
-	}
-	return s, nil
-}
-
-func (s SourceChannel) Scope() Scope {
-	return Scope{ProjectID: s.SourceProjectID, ChannelID: s.SourceChannelID}
-}
-
-func (s SourceChannel) Crosses(recipient Scope) bool {
-	return s.SourceProjectID != recipient.ProjectID || s.SourceChannelID != recipient.ChannelID
 }
 
 type PageQuery struct {
@@ -182,9 +159,10 @@ type MemberInput struct {
 }
 
 type Member struct {
-	ID        ID `json:"id"`
-	ProjectID ID `json:"project_id"`
-	ChannelID ID `json:"channel_id"`
+	ToolRevision int64 `json:"-"`
+	ID           ID    `json:"id"`
+	ProjectID    ID    `json:"project_id"`
+	ChannelID    ID    `json:"channel_id"`
 	MemberInput
 	Status          MemberStatus `json:"status"`
 	JoinKind        JoinKind     `json:"join_kind"`
@@ -294,24 +272,6 @@ type WorkspaceGrant struct {
 	Status       GrantStatus     `json:"status"`
 	CreatedAt    time.Time       `json:"created_at"`
 	RevokedAt    *time.Time      `json:"revoked_at,omitempty"`
-}
-
-type ArtifactReadGrantInput struct {
-	SourceChannel
-
-	RecipientMemberID ID `json:"recipient_member_id"`
-	ArtifactID        ID `json:"artifact_id"`
-	VersionID         ID `json:"version_id"`
-}
-
-type ArtifactReadGrant struct {
-	ID        ID `json:"id"`
-	ProjectID ID `json:"project_id"`
-	ChannelID ID `json:"channel_id"`
-	ArtifactReadGrantInput
-	Status    GrantStatus `json:"status"`
-	CreatedAt time.Time   `json:"created_at"`
-	RevokedAt *time.Time  `json:"revoked_at,omitempty"`
 }
 
 type ContextFactKind string

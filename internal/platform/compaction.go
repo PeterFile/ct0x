@@ -294,10 +294,7 @@ func (s *Service) compact(ctx context.Context, job sessionCompaction) error {
 		if member.Status != domain.MemberActive || member.ProviderID != session.ProviderID {
 			return domain.Forbidden
 		}
-		prefix, err = artifactGrantRevisionPrefix(r, session.Scope, session.MemberID)
-		if err != nil {
-			return err
-		}
+		prefix = toolRevisionPrefix(member)
 		p, err := policy(r, session.Scope)
 		nativePolicy = hash(string(auditPayload(p)))
 		return err
@@ -390,10 +387,6 @@ func (s *Service) completeNativeCompaction(ctx context.Context, session domain.S
 		result.Trust = receipt.Provider.Trust
 	}
 	err := s.recordCompaction(ctx, session, result, func(tx domain.Transaction, events *[]domain.Event, current domain.Session) error {
-		currentPrefix, err := artifactGrantRevisionPrefix(tx, current.Scope, current.MemberID)
-		if err != nil {
-			return err
-		}
 		member, err := tx.Member(current.Scope, current.MemberID)
 		if err != nil {
 			return err
@@ -402,7 +395,7 @@ func (s *Service) completeNativeCompaction(ctx context.Context, session domain.S
 		if err != nil {
 			return err
 		}
-		if !sameCompactionContext(current, session) || currentPrefix != prefix ||
+		if !sameCompactionContext(current, session) || toolRevisionPrefix(member) != prefix ||
 			member.Status != domain.MemberActive || member.ProviderID != current.ProviderID ||
 			member.Model != model || hash(string(auditPayload(p))) != policyRevision {
 			return domain.Forbidden

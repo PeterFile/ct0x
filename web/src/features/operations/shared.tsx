@@ -25,7 +25,6 @@ export interface PanelContext {
   taskDrafts?: TaskDrafts;
   messageRevision?: number;
   changesAccessRevision?: number;
-  onOpenArtifacts?: () => void;
   onDiscussTask?: (task: Pick<Task, "id" | "title">) => void;
   focusedDecision?: string;
   previewDecision?: Decision;
@@ -33,7 +32,6 @@ export interface PanelContext {
   revision: number;
   request: ApiRequest;
   onMessageJump?: (origin: MessageOrigin) => void;
-  onAttachToChat?: (markdown: string) => void;
 }
 
 type ApiError = { status?: number; problem?: ErrorResponse["error"] };

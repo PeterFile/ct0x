@@ -5,7 +5,7 @@ import { type PanelContext, useWrite } from "./shared";
 import { PolicySettings } from "./policy";
 import { Tasks } from "./tasks";
 import { ProjectChanges } from "../changes/ChangeHistory";
-import { Artifacts, Experiences, Skills } from "./library";
+import { Experiences, Skills } from "./library";
 import { Providers, Reconcile, Runs } from "./runtime";
 import { Sessions } from "./Sessions";
 import "./operations.css";
@@ -16,7 +16,6 @@ const TerminalRuns = lazy(() => import("./terminal").then(module => ({ default: 
 const sections = {
   policy: ["协作策略", PolicySettings, "channel"],
   tasks: ["任务", Tasks, "channel"],
-  artifacts: ["成果", Artifacts, "channel"],
   skills: ["技能库", Skills, "global"],
   changes: ["项目变更", ProjectChanges, "project"],
   experiences: ["项目经验", Experiences, "project"],

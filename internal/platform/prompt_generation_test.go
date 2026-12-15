@@ -9,25 +9,13 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func TestArtifactRevocationStartsFreshNativeGeneration(t *testing.T) {
+func TestAttachmentRevocationStartsFreshNativeGeneration(t *testing.T) {
 	f := newFixture(t)
 	member := f.member(t, "CSV 成员", domain.Permanent)
-	restricted := runtimeFixtureChannel(t, f, "CSV 受限来源")
-	value := "只获准读取的 CSV 原文"
-	version, err := f.s.PublishArtifact(f.ctx, restricted, domain.PublishInput{Name: "保留表头", Content: &value}, key("publish restricted input"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ref := domain.ArtifactRef{ArtifactID: version.ArtifactID, VersionID: version.ID}
-	grant, err := f.s.GrantArtifactRead(f.ctx, f.scope, domain.ArtifactReadGrantInput{
-		SourceChannel:     domain.SourceChannel{SourceProjectID: restricted.ProjectID, SourceChannelID: restricted.ChannelID},
-		RecipientMemberID: member.ID, ArtifactID: ref.ArtifactID, VersionID: ref.VersionID,
-	}, key("read grant before revoke"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	const value = "只获准读取的 CSV 原文"
+	input, file := chatWithAttachment(t, f, member, "读取获准的 CSV 附件", value)
 	type reading struct {
-		result domain.ToolReadArtifactResult
+		result domain.AttachmentContent
 		err    error
 	}
 	read := make(chan reading, 1)
@@ -44,11 +32,11 @@ func TestArtifactRevocationStartsFreshNativeGeneration(t *testing.T) {
 			return receipt, err
 		}
 		value, err := f.s.CallMemberTool(ctx, identity, domain.MemberCall{
-			Name: domain.ToolReadArtifact, Input: domain.ToolReadArtifactInput{ArtifactRef: ref, ReadGrantID: grant.ID},
+			Name: domain.ToolReadAttachment, Input: domain.ToolReadAttachmentInput{AttachmentID: file.ID},
 		})
-		var result domain.ToolReadArtifactResult
+		var result domain.AttachmentContent
 		if err == nil {
-			result = value.(domain.ToolReadArtifactResult)
+			result = value.(domain.AttachmentContent)
 		}
 		read <- reading{result: result, err: err}
 		return receipt, nil
@@ -58,33 +46,38 @@ func TestArtifactRevocationStartsFreshNativeGeneration(t *testing.T) {
 	}
 	run := func(text string, allowed bool) domain.RunRequest {
 		t.Helper()
-		message := runtimeFixtureSend(t, f, f.scope, domain.MessageInput{Content: text, RecipientMemberIDs: []domain.ID{member.ID}}, key(text))
+		msg := domain.MessageInput{Content: text, RecipientMemberIDs: []domain.ID{member.ID}}
+		if text == input.Content {
+			msg = input
+		}
+		message := runtimeFixtureSend(t, f, f.scope, msg, key(text))
 		req := nextRun(t, f.p)
 		select {
 		case reading := <-read:
-			content := reading.result.ArtifactContent
-			if allowed && (reading.err != nil || content == nil || content.Content != value) {
+			content := reading.result
+			if allowed && (reading.err != nil || content.Attachment.ID != file.ID || content.Content != value) {
 				t.Fatalf("authorized read failed: %+v", reading)
 			}
-			if !allowed && (content != nil || (!errors.Is(reading.err, domain.Forbidden) && !errors.Is(reading.err, domain.NotFound))) {
+			if !allowed && (content.Content != "" || !errors.Is(reading.err, domain.Forbidden)) {
 				t.Fatalf("revoked grant still allowed reading: %+v", reading)
 			}
 		case <-time.After(5 * time.Second):
-			t.Fatal("the member did not attempt to read the fixed version")
+			t.Fatal("the member did not attempt to read the attachment")
 		}
 		waitForContextRun(t, f, f.scope, member.ID, message.ID)
 		return req
 	}
-	first := run("读取获准的 CSV 版本", true)
+	first := run(input.Content, true)
 	second := run("继续核对获准的 CSV", true)
 	if first.NativeSessionID != "" || second.SessionID != first.SessionID || second.NativeSessionID != "csv-native-"+string(first.SessionID) {
 		t.Fatalf("unchanged authorization did not preserve native continuity: first=%s/%s second=%s/%s",
 			first.SessionID, first.NativeSessionID, second.SessionID, second.NativeSessionID)
 	}
-	if _, err := f.s.RevokeArtifactRead(f.ctx, f.scope, grant.ID, key("revoke CSV artifact")); err != nil {
+	member.Tools = []domain.ToolName{domain.ToolReadHistory}
+	if _, err := f.s.SaveMember(f.ctx, f.scope, member.ID, member.MemberInput, key("disable CSV attachment reads")); err != nil {
 		t.Fatal(err)
 	}
-	third := run("重新核对 CSV 版本", false)
+	third := run("重新核对 CSV 附件", false)
 	if third.SessionID == first.SessionID || third.NativeSessionID != "" {
 		t.Fatalf("revocation reused prior native context: %s/%s", third.SessionID, third.NativeSessionID)
 	}

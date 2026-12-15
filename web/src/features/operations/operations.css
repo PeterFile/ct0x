@@ -130,18 +130,6 @@
 .ops-pick small { font-size: 0.8125rem; }
 .ops[data-section=tasks] .ops-pick button > span { display: flex; align-items: center; gap: 12px; }
 .ops[data-section=tasks] .ops-pick small { display: block; }
-.ops[data-section=artifacts] .ops-index .ops-pick button {
-  background: var(--color-canvas);
-  border: var(--border-rule);
-  color: var(--color-focus);
-  min-height: 56px;
-  padding-inline: var(--space-3);
-}
-.ops[data-section=artifacts] .ops-index .ops-pick button:hover { background: var(--color-hover); }
-.ops[data-section=artifacts] .ops-index .ops-pick button > svg:first-child { color: var(--color-accent); }
-.ops-versions { max-height: 12rem; overflow: auto; padding: 4px; background: var(--color-canvas); border-radius: 8px; }
-.ops-versions button { min-height: 34px; }
-.ops-versions button[aria-pressed=true] { box-shadow: inset 3px 0 var(--color-brand); }
 .ops-facts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 0; }
 .ops-facts > div { display: grid; grid-template-columns: min(32%, 8rem) minmax(0, 1fr); gap: var(--space-2); }
 .ops-facts dt { color: var(--color-muted); }

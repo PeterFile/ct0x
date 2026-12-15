@@ -289,7 +289,7 @@ export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembe
         </>}
         {projects?.length === 0 && <div className="empty-projects">
           <h2>创建第一个项目</h2>
-          <p>在频道里讨论需求、分配任务和查看成果。</p>
+          <p>在频道里讨论需求、分配任务和查看文件变更。</p>
           <button type="button" className="primary" onClick={() => show("project")}>创建空白项目</button>
           <button type="button" onClick={() => show("folder")}>从文件夹创建</button>
         </div>}
@@ -310,7 +310,7 @@ export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembe
       </form>}
       {settings && confirmation !== undefined && <form className="ws-form" key={`delete:${settings.path}`} onSubmit={remove}>
         <h2 id="tree-title">{settings.type === "project" ? "永久删除项目" : "永久删除频道"}</h2>
-        <p>{settings.type === "project" ? "项目、频道和其中的消息、任务及成果记录将永久删除。" : "频道中的消息、任务和成果记录将永久删除。"}</p>
+        <p>{settings.type === "project" ? "项目、频道和其中的消息、任务及附件将永久删除。" : "频道中的消息、任务和附件将永久删除。"}</p>
         <p className="muted">审计记录与本机项目目录会保留。</p>
         <label>输入名称 <strong className="scope-confirm-name">{settings.target.name}</strong> 确认
           <textarea name="confirm_name" rows={1} value={confirmation} onChange={event => setConfirmation(event.target.value)} required autoFocus />

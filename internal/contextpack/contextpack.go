@@ -140,7 +140,6 @@ type Input struct {
 	SummaryManifest  []SummaryEvidence
 	ProtectedFacts   []ProtectedFact
 	Experience       []domain.ProjectExperience
-	ArtifactReads    []domain.ArtifactReadReference
 	AfterSequence    int64
 	MaxBytes         int
 
@@ -159,9 +158,8 @@ func (e *BudgetError) Error() string {
 }
 
 type contextState struct {
-	Facts         []domain.ContextFact           `json:"facts"`
-	Experience    []domain.ProjectExperience     `json:"experience,omitempty"`
-	ArtifactReads []domain.ArtifactReadReference `json:"artifact_reads,omitempty"`
+	Facts      []domain.ContextFact       `json:"facts"`
+	Experience []domain.ProjectExperience `json:"experience,omitempty"`
 }
 
 type packet struct {
@@ -216,7 +214,7 @@ func Build(in Input) ([]byte, error) {
 			}
 		}
 		p.Responsibility, p.Permissions, p.Worktree = in.Responsibility, &permissions, in.Worktree
-		p.State = &contextState{Facts: []domain.ContextFact{}, ArtifactReads: in.ArtifactReads}
+		p.State = &contextState{Facts: []domain.ContextFact{}}
 		for _, f := range in.Facts {
 			if f.Scope != in.Scope || f.TaskID != in.TaskID || f.TaskRevision != in.TaskRevision {
 				continue

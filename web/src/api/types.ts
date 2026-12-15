@@ -6,11 +6,6 @@ export interface Scope {
   channel_id?: ID;
 }
 
-export interface SourceChannel {
-  source_project_id?: ID;
-  source_channel_id?: ID;
-}
-
 export interface Page<T> {
   items: T[];
   next_cursor: string;
@@ -179,24 +174,6 @@ export interface WorkspaceGrant extends GrantInput, Scope {
   resolved_root: string;
   resource_key: string;
   node_id: string;
-  status: "active" | "revoked";
-  created_at: Timestamp;
-  revoked_at?: Timestamp;
-}
-
-export interface ArtifactRef {
-  artifact_id: ID;
-  version_id: ID;
-}
-
-export interface ArtifactReadGrantInput extends ArtifactRef, SourceChannel {
-  recipient_member_id: ID;
-}
-
-export interface ArtifactReadGrant extends ArtifactReadGrantInput {
-  id: ID;
-  project_id: ID;
-  channel_id: ID;
   status: "active" | "revoked";
   created_at: Timestamp;
   revoked_at?: Timestamp;
@@ -408,42 +385,6 @@ export interface TaskWorkInput extends WorkInput {
   after_revision?: number;
   status: string;
   created_at: Timestamp;
-}
-
-export interface PublishInput {
-  artifact_id?: ID;
-  name: string;
-  content: string;
-  expected_version_id?: ID;
-  task_id?: ID;
-}
-
-export interface Artifact {
-  id: ID;
-  project_id: ID;
-  channel_id: ID;
-  name: string;
-  current_version_id: ID;
-  versions?: ArtifactVersion[];
-  created_at: Timestamp;
-}
-
-export interface ArtifactVersion {
-  id: ID;
-  artifact_id: ID;
-  task_id?: ID;
-  source_operation_id?: ID;
-  author_id: ID;
-  blob_hash: string;
-  size: number;
-  expected_version_id?: ID;
-  observed_version_id?: ID;
-  applied: boolean;
-  created_at: Timestamp;
-}
-
-export interface ArtifactContent extends FileContent {
-  version: ArtifactVersion;
 }
 
 export type DecisionKind = "decision" | "authorization" | "unblock" | "clarification" | "handover";
@@ -956,14 +897,8 @@ export interface WorkspaceRead {
   created_at: Timestamp;
 }
 
-interface ArtifactRead extends ArtifactRef {
-  id: ID;
-  created_at: Timestamp;
-}
-
 export interface RunActivity {
   messages?: Message[];
-  artifact_reads?: ArtifactRead[];
   reads?: WorkspaceRead[];
   activity_next_cursor?: string;
 }
@@ -1055,7 +990,7 @@ export interface ProjectExperience extends ExperienceInput {
 
 export type EventType =
   | "project" | "channel" | "message" | "delivery" | "member" | "policy" | "grant"
-  | "session" | "turn" | "task" | "decision" | "inbox" | "artifact" | "workspace_operation"
+  | "session" | "turn" | "task" | "decision" | "inbox" | "workspace_operation"
   | "skill" | "experience" | "agent_profile" | "provider" | "terminal" | "reset";
 
 export interface WorkspaceEvent extends Partial<Scope> {
@@ -1092,7 +1027,6 @@ type Paged<R> = Query<PageQuery, Page<R>>;
 type ProjectPath = "/api/v1/projects/{project}";
 type ChannelPath = `${ProjectPath}/channels/{channel}`;
 type TaskPath = `${ChannelPath}/tasks/{task}`;
-type VersionPath = `${ChannelPath}/artifacts/{artifact}/versions/{version}`;
 type AttemptPath = `${ProjectPath}/attempts/{attempt}`;
 
 export type REST = {
@@ -1139,9 +1073,6 @@ export type REST = {
   & Record<`GET ${ChannelPath}/workspace-grants`, Paged<WorkspaceGrant>>
   & Record<`POST ${ChannelPath}/workspace-grants` | `PATCH ${ChannelPath}/workspace-grants/{grant}`, Command<GrantInput, WorkspaceGrant>>
   & Record<`DELETE ${ChannelPath}/workspace-grants/{grant}`, Command<null, WorkspaceGrant>>
-  & Record<`GET ${ChannelPath}/artifact-read-grants`, Paged<ArtifactReadGrant>>
-  & Record<`POST ${ChannelPath}/artifact-read-grants`, Command<ArtifactReadGrantInput, ArtifactReadGrant>>
-  & Record<`DELETE ${ChannelPath}/artifact-read-grants/{grant}`, Command<null, ArtifactReadGrant>>
   & Record<`GET ${ChannelPath}/sessions`, Paged<Session>>
   & Record<`GET ${ChannelPath}/sessions/{session}/context`, Query<PageQuery, SessionContext>>
   & Record<`POST ${ChannelPath}/sessions/{session}/compact`, Command<null, Session>>
@@ -1158,12 +1089,8 @@ export type REST = {
   & Record<`GET ${TaskPath}/reports`, Paged<WorkReport>>
   & Record<`GET ${TaskPath}/reports/{report}`, Response<WorkReport>>
   & Record<`POST ${TaskPath}/handbacks`, Command<HandbackInput, WorkReport>>
-  & Record<`GET ${ChannelPath}/artifacts`, Paged<Artifact>>
-  & Record<`POST ${ChannelPath}/artifacts`, Command<PublishInput, ArtifactVersion>>
   & Record<`POST ${ChannelPath}/attachments`, Command<Blob, Attachment> & { query: { name: string } }>
   & Record<`GET ${ChannelPath}/attachments/{attachment}/content`, Response<AttachmentContent>>
-  & Record<`GET ${ChannelPath}/artifacts/{artifact}/versions`, Paged<ArtifactVersion>>
-  & Record<`GET ${VersionPath}/content`, Response<ArtifactContent>>
   & Record<`POST ${AttemptPath}/cancel`, Command<null, Attempt>>
   & Record<`POST ${AttemptPath}/reconcile`, Command<ReconcileInput, ReconcileResult>>
   & Record<`GET ${ProjectPath}/project-experiences`, Query<PageQuery & { q?: string; channel_id?: ID }, Page<ProjectExperience>>>
@@ -1284,8 +1211,6 @@ export interface MemberTools {
   propose_task_decision: Command<ToolWrite & { task_id?: ID; question: string; facts?: string; items?: QuestionItem[]; options?: DecisionOption[]; recommended?: number }, Decision>;
   delegate_work: Command<ToolWrite & DelegationInput & { task_id: ID }, WorkDelegation>;
   handback_work: Command<ToolWrite & HandbackInput & { task_id: ID; delegation_id?: ID }, WorkReport>;
-  publish_artifact: Command<ToolWrite & PublishInput, ArtifactVersion>;
-  read_artifact: Command<ArtifactRef & { read_grant_id?: ID }, ArtifactContent>;
   list_workspace_directory: Command<{ read_grant_id: ID; path?: string; limit?: number; after?: string; revision?: string }, {
     path: string; items: { name: string; kind: string; size: number }[]; revision: string; next_after?: string;
   }>;

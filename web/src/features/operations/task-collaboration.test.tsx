@@ -90,8 +90,8 @@ it("从任务详情委派、回交并查看归档的任务内协作证据", asyn
 
 it("委派只需成员具备回交能力，更换名单后不能误派给其他人", async () => {
   const handbackOnly = { ...members[1], tools: ["handback_work"] } satisfies Member;
-  const explicit = { ...member("reader", "指定读取和回交的成员"), tools: ["handback_work", "read_artifact"] } satisfies Member;
-  const readOnly = { ...member("read-only", "只可读取的成员"), tools: ["read_artifact"] } satisfies Member;
+  const explicit = { ...member("reader", "指定读取和回交的成员"), tools: ["handback_work", "read_attachment"] } satisfies Member;
+  const readOnly = { ...member("read-only", "只可读取的成员"), tools: ["read_attachment"] } satisfies Member;
   const request = vi.fn(async (endpoint: string, options?: Parameters<ApiRequest>[1]) => {
     if (options?.method === "POST") return { id: "receipt" };
     if (endpoint === tasks) return { items: [task] };

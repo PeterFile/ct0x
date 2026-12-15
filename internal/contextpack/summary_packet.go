@@ -9,7 +9,6 @@ const (
 	ProtectedWritePending   ProtectedFactKind = "write_pending"
 	ProtectedWriteSyncError ProtectedFactKind = "write_sync_error"
 	ProtectedQueuedInput    ProtectedFactKind = "queued_input"
-	ProtectedPinnedArtifact ProtectedFactKind = "pinned_artifact"
 	ProtectedHumanDecision  ProtectedFactKind = "human_decision"
 	ProtectedUnfinishedTool ProtectedFactKind = "unfinished_tool"
 )
@@ -35,7 +34,7 @@ func selectProtectedFacts(in Input) ([]ProtectedFact, error) {
 		}
 		switch fact.Kind {
 		case ProtectedTurnUnknown, ProtectedWritePending, ProtectedWriteSyncError, ProtectedQueuedInput,
-			ProtectedPinnedArtifact, ProtectedHumanDecision, ProtectedUnfinishedTool:
+			ProtectedHumanDecision, ProtectedUnfinishedTool:
 		default:
 			return nil, ErrInvalid
 		}

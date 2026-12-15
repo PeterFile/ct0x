@@ -19,7 +19,7 @@ import { recipientNames, type RecipientNames } from "./mentions";
 import { FilePreview, MessageContent, plainMessageExcerpt } from "./MessageContent";
 import type { PreviewReference } from "./MessageContent";
 import { answerQuote, canReply, clearSentAnswer, hasMention, matchAnswer, pendingChatWrite, plainReply } from "./answers";
-import { appendDraftAttachment, attachmentText, clearSentDraft, draftAttachmentIDs, draftChanged, draftContent, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "./draft";
+import { attachmentText, clearSentDraft, draftAttachmentIDs, draftChanged, draftContent, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "./draft";
 import type { Draft, Quote, TaskReference } from "./draft";
 import type { ChatUpload } from "./uploads";
 import "./chat.css";
@@ -82,8 +82,6 @@ type Props = {
   onAnswerHistory?: (path: string) => void;
   activity?: ReadonlyMap<string, LiveRunActivity>;
   activityFresh?: boolean;
-  attachment?: { ticket: number; markdown: string };
-  onAttached?: (ticket: number) => void;
   uploads: readonly ChatUpload[];
   onUpload: (files: FileList) => void;
   onRetryUpload: (entry: ChatUpload) => void;
@@ -101,7 +99,7 @@ export function Chat({
   changes,
   receiptRevision = 0, policyRevision = 0, visible, readOnly = false,
   jump, mention, decisionsByMessage, answersByMessage, onAnswerHistory, activity, activityFresh = false,
-  attachment, onAttached, uploads, onUpload, onRetryUpload, onRemoveUpload,
+  uploads, onUpload, onRetryUpload, onRemoveUpload,
   onDecision, onAnswer,
   taskReference, onTaskReferenced, onOpenTask, onSent,
 }: Props) {
@@ -138,7 +136,6 @@ export function Chat({
   const fileInput = useRef<HTMLInputElement>(null);
   const pickerList = useRef<HTMLDivElement>(null);
   const handledMention = useRef(0);
-  const handledAttachment = useRef(0);
   const handledTaskReference = useRef(0);
   const composing = useRef<string | null>(null);
   const sending = useRef(false);
@@ -215,14 +212,6 @@ export function Chat({
       textarea.current?.focus();
     }
   }, [mention, readOnly, draft, storeDraft]);
-
-  useEffect(() => {
-    if (readOnly || !attachment || attachment.ticket === handledAttachment.current) return;
-    handledAttachment.current = attachment.ticket;
-    appendDraftAttachment(path, attachment.markdown);
-    onAttached?.(attachment.ticket);
-    textarea.current?.focus();
-  }, [attachment, onAttached, path, readOnly]);
 
   useEffect(() => {
     if (readOnly || !taskReference || taskReference.ticket === handledTaskReference.current) return;

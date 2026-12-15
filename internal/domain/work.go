@@ -27,11 +27,6 @@ const (
 	CodingTask  TaskKind = "coding"
 )
 
-type ArtifactRef struct {
-	ArtifactID ID `json:"artifact_id"`
-	VersionID  ID `json:"version_id"`
-}
-
 type TaskInput struct {
 	Title       string `json:"title"`
 	Description string `json:"description,omitempty"`
@@ -202,44 +197,6 @@ type PreparationNotice struct {
 	Title       string
 	Description string
 	Acceptance  string
-}
-
-type PublishInput struct {
-	ArtifactID        ID      `json:"artifact_id,omitempty"`
-	Name              string  `json:"name"`
-	Content           *string `json:"content"`
-	ExpectedVersionID ID      `json:"expected_version_id,omitempty"`
-	SourceTaskID      ID      `json:"task_id,omitempty"`
-}
-
-type Artifact struct {
-	ID               ID                `json:"id"`
-	ProjectID        ID                `json:"project_id"`
-	ChannelID        ID                `json:"channel_id"`
-	Name             string            `json:"name"`
-	CurrentVersionID ID                `json:"current_version_id"`
-	Versions         []ArtifactVersion `json:"versions,omitempty"`
-	CreatedAt        time.Time         `json:"created_at"`
-}
-
-type ArtifactVersion struct {
-	ID                ID        `json:"id"`
-	ArtifactID        ID        `json:"artifact_id"`
-	SourceTaskID      ID        `json:"task_id,omitempty"`
-	SourceOperationID ID        `json:"source_operation_id,omitempty"`
-	AuthorID          ID        `json:"author_id"`
-	BlobHash          string    `json:"blob_hash"`
-	Size              int64     `json:"size"`
-	ExpectedVersionID ID        `json:"expected_version_id,omitempty"`
-	ObservedVersionID ID        `json:"observed_version_id,omitempty"`
-	Applied           bool      `json:"applied"`
-	CreatedAt         time.Time `json:"created_at"`
-}
-
-type ArtifactContent struct {
-	Version  ArtifactVersion `json:"version"`
-	Content  string          `json:"content"`
-	Encoding string          `json:"encoding"`
 }
 
 type DecisionKind string

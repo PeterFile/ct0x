@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"context"
 	"encoding/json"
 	"time"
 )
@@ -87,7 +86,7 @@ type ProjectExperience struct {
 const MemberMCPName = "aw_member"
 const MemberMCPPath = "/api/v1/member-tools/mcp"
 const MemberMCPVersion = "2025-06-18"
-const MemberToolCount = 27
+const MemberToolCount = 25
 
 type ToolName string
 
@@ -106,13 +105,11 @@ const (
 	ToolProposeTaskDecision    ToolName = "propose_task_decision"
 	ToolDelegateWork           ToolName = "delegate_work"
 	ToolHandbackWork           ToolName = "handback_work"
-	ToolPublishArtifact        ToolName = "publish_artifact"
 	ToolReadWorkspaceFile      ToolName = "read_workspace_file"
 	ToolWriteWorkspaceFile     ToolName = "write_workspace_file"
 	ToolEditWorkspaceFile      ToolName = "edit_workspace_file"
 	ToolDeleteWorkspaceFile    ToolName = "delete_workspace_file"
 	ToolRenameWorkspaceFile    ToolName = "rename_workspace_file"
-	ToolReadArtifact           ToolName = "read_artifact"
 	ToolListWorkspaceDirectory ToolName = "list_workspace_directory"
 	ToolSearchSkills           ToolName = "search_skills"
 	ToolLoadSkill              ToolName = "load_skill"
@@ -120,6 +117,20 @@ const (
 	ToolRecordExperience       ToolName = "record_project_experience"
 	ToolCreateSkillDraft       ToolName = "create_skill_draft"
 )
+
+func (t ToolName) Valid() bool {
+	switch t {
+	case ToolListMembers, ToolCreateMember, ToolSendMessage, ToolReadChannel,
+		ToolSearchHistory, ToolReadAttachment, ToolReadHistory, ToolPublishRunExplanation,
+		ToolCreateTask, ToolConfirmWorkInput, ToolReadTaskProgress, ToolProposeTaskDecision,
+		ToolDelegateWork, ToolHandbackWork, ToolReadWorkspaceFile, ToolWriteWorkspaceFile,
+		ToolEditWorkspaceFile, ToolDeleteWorkspaceFile, ToolRenameWorkspaceFile, ToolListWorkspaceDirectory,
+		ToolSearchSkills, ToolLoadSkill, ToolSearchExperiences, ToolRecordExperience,
+		ToolCreateSkillDraft:
+		return true
+	}
+	return false
+}
 
 type ToolPage struct {
 	Limit  int    `json:"limit,omitempty"`
@@ -293,11 +304,6 @@ type WorkReport struct {
 	AuthorityGeneration int64     `json:"authority_generation"`
 }
 
-type ToolPublishInput struct {
-	ToolWrite
-	PublishInput
-}
-
 type ToolWriteWorkspaceFileInput struct {
 	ToolWrite
 	WriteGrantID ID     `json:"write_grant_id"`
@@ -346,11 +352,6 @@ type ToolEditWorkspaceFileResult = ToolWorkspaceFileMutationResult
 type ToolDeleteWorkspaceFileResult = ToolWorkspaceFileMutationResult
 type ToolRenameWorkspaceFileResult = ToolWorkspaceFileMutationResult
 
-type ToolReadArtifactInput struct {
-	ArtifactRef
-	ReadGrantID ID `json:"read_grant_id,omitempty"`
-}
-
 type ToolReadWorkspaceFileInput struct {
 	ReadGrantID ID     `json:"read_grant_id"`
 	Path        string `json:"path"`
@@ -358,10 +359,6 @@ type ToolReadWorkspaceFileInput struct {
 	Length      int    `json:"length,omitempty"`
 	Encoding    string `json:"encoding,omitempty"`
 	Revision    string `json:"revision,omitempty"`
-}
-
-type ToolReadArtifactResult struct {
-	*ArtifactContent
 }
 
 type ToolReadWorkspaceFileResult struct {
@@ -453,13 +450,10 @@ type ToolCreateSkillDraftInput struct {
 	Content string `json:"content"`
 }
 
-type ToolResponseReceipt func(context.Context) error
-
 type MemberCall struct {
 	Name          ToolName
 	Input         any
 	PayloadSHA256 string
-	DeferReceipt  func(ToolResponseReceipt) `json:"-"`
 }
 
 type ExecutionIdentity struct {

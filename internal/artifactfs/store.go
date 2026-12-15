@@ -20,12 +20,12 @@ import (
 )
 
 var (
-	ErrPath       = errors.New("成果源路径无效")
-	ErrHash       = errors.New("成果哈希无效")
-	ErrTooLarge   = errors.New("成果超过大小上限")
-	ErrNotRegular = errors.New("成果源不是普通文件")
-	ErrCorrupt    = errors.New("成果内容已损坏")
-	ErrClosed     = errors.New("成果文件库已关闭")
+	ErrPath       = errors.New("源文件路径无效")
+	ErrHash       = errors.New("文件哈希无效")
+	ErrTooLarge   = errors.New("文件超过大小上限")
+	ErrNotRegular = errors.New("源文件不是普通文件")
+	ErrCorrupt    = errors.New("文件内容已损坏")
+	ErrClosed     = errors.New("文件库已关闭")
 )
 
 // Blob describes bytes only; it carries no business identity or metadata version.
@@ -51,31 +51,31 @@ type Store struct {
 // Reopen with the same limit to avoid treating older, larger blobs as corrupt.
 func New(privateRoot *os.Root, maxBytes int64) (*Store, error) {
 	if privateRoot == nil || maxBytes < 0 || maxBytes == 1<<63-1 {
-		return nil, errors.New("成果文件库配置无效：需要私有根目录和有效大小上限")
+		return nil, errors.New("文件库配置无效：需要私有根目录和有效大小上限")
 	}
 	if err := privateRoot.MkdirAll("blobs", 0700); err != nil {
-		return nil, fmt.Errorf("创建成果目录失败: %w", err)
+		return nil, fmt.Errorf("创建文件库目录失败: %w", err)
 	}
 	parent, err := privateRoot.Open(".")
 	if err != nil {
-		return nil, fmt.Errorf("打开成果父目录失败: %w", err)
+		return nil, fmt.Errorf("打开文件库父目录失败: %w", err)
 	}
 	if err := errors.Join(parent.Sync(), parent.Close()); err != nil {
-		return nil, fmt.Errorf("同步或关闭成果父目录失败: %w", err)
+		return nil, fmt.Errorf("同步或关闭文件库父目录失败: %w", err)
 	}
 	root, err := privateRoot.OpenRoot("blobs")
 	if err != nil {
-		return nil, fmt.Errorf("打开成果目录失败: %w", err)
+		return nil, fmt.Errorf("打开文件库目录失败: %w", err)
 	}
 	dir, err := root.Open(".")
 	if err != nil {
 		root.Close()
-		return nil, fmt.Errorf("打开成果目录句柄失败: %w", err)
+		return nil, fmt.Errorf("打开文件库目录句柄失败: %w", err)
 	}
 	if err := dir.Chmod(0700); err != nil {
 		dir.Close()
 		root.Close()
-		return nil, fmt.Errorf("设置成果目录权限失败: %w", err)
+		return nil, fmt.Errorf("设置文件库目录权限失败: %w", err)
 	}
 	return &Store{root: root, dir: dir, maxBytes: maxBytes}, nil
 }
@@ -108,7 +108,7 @@ func (s *Store) Publish(source *os.Root, name string) (Blob, error) {
 	}
 	info, err := source.Stat(name)
 	if err != nil {
-		return Blob{}, fmt.Errorf("检查成果源文件失败: %w", err)
+		return Blob{}, fmt.Errorf("检查源文件失败: %w", err)
 	}
 	if !info.Mode().IsRegular() {
 		return Blob{}, ErrNotRegular
@@ -116,12 +116,12 @@ func (s *Store) Publish(source *os.Root, name string) (Blob, error) {
 	// Nonblocking open also prevents a raced-in FIFO from blocking before fstat.
 	in, err := source.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return Blob{}, fmt.Errorf("打开成果源文件失败: %w", err)
+		return Blob{}, fmt.Errorf("打开源文件失败: %w", err)
 	}
 	defer in.Close()
 	info, err = in.Stat()
 	if err != nil {
-		return Blob{}, fmt.Errorf("检查成果源文件句柄失败: %w", err)
+		return Blob{}, fmt.Errorf("检查源文件句柄失败: %w", err)
 	}
 	if !info.Mode().IsRegular() {
 		return Blob{}, ErrNotRegular
@@ -142,7 +142,7 @@ func (s *Store) put(in io.Reader) (blob Blob, err error) {
 	stage := ".tmp-" + rand.Text()
 	out, err := s.root.OpenFile(stage, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
-		return Blob{}, fmt.Errorf("创建成果临时文件失败: %w", err)
+		return Blob{}, fmt.Errorf("创建临时文件失败: %w", err)
 	}
 	defer func() {
 		if out != nil {
@@ -151,7 +151,7 @@ func (s *Store) put(in io.Reader) (blob Blob, err error) {
 		err = errors.Join(err, s.root.Remove(stage), s.dir.Sync())
 		if err != nil {
 			blob = Blob{}
-			err = fmt.Errorf("发布成果失败: %w", err)
+			err = fmt.Errorf("保存文件失败: %w", err)
 		}
 	}()
 	hash := sha256.New()
@@ -223,14 +223,14 @@ func (s *Store) openVerified(ctx context.Context, hash string, observer io.Write
 	}
 	info, err := s.root.Lstat(hash)
 	if err != nil {
-		return nil, fmt.Errorf("读取成果失败: %w", err)
+		return nil, fmt.Errorf("读取文件失败: %w", err)
 	}
 	if !info.Mode().IsRegular() {
 		return nil, ErrCorrupt
 	}
 	file, err := s.root.OpenFile(hash, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, fmt.Errorf("打开成果失败: %w", err)
+		return nil, fmt.Errorf("打开文件失败: %w", err)
 	}
 	info, statErr := file.Stat()
 	if statErr == nil && info.Mode().IsRegular() {
@@ -275,7 +275,7 @@ func (s *Store) Close() error {
 	}
 	s.closed = true
 	if err := errors.Join(s.dir.Close(), s.root.Close()); err != nil {
-		return fmt.Errorf("关闭成果文件库失败: %w", err)
+		return fmt.Errorf("关闭文件库失败: %w", err)
 	}
 	return nil
 }

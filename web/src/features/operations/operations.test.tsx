@@ -636,36 +636,6 @@ describe("运维面板出站请求", () => {
     expect(dialog.queryByRole("button", { name: "对账合回" })).toBeNull();
   });
 
-  it("预览冲突版本后可授权读取当前版本，不提供版本对比", async () => {
-    const path = channel + "/artifacts";
-    const versions = path + "/artifact/versions";
-    const share = channel + "/artifact-read-grants";
-    const latest = { id: "v2", applied: true, created_at, blob_hash: "sha", size: 4 };
-    const conflict = { id: "v1", applied: false, created_at };
-    const request = stub({
-      ["GET " + path]: { ...empty, items: [{ id: "artifact", name: "报告", current_version_id: "v2" }] },
-      ["GET " + versions]: { ...empty, items: [latest, conflict] },
-      ["GET " + versions + "/v2/content"]: { version: latest, content: "正文", encoding: "utf-8" },
-      ["GET " + versions + "/v1/content"]: { version: conflict, content: "冲突正文", encoding: "utf-8" },
-      ["POST " + share]: { version_id: "v2" },
-    });
-    render(<OperationsPanel section="artifacts" scope={scope} revision={0} members={[member]} request={request as ApiRequest} />);
-    fireEvent.click(await screen.findByRole("button", { name: "报告" }));
-    await screen.findByText("正文");
-    fireEvent.click(await screen.findByRole("button", { name: /^冲突版本/ }));
-    await screen.findByText("冲突正文");
-    expect(screen.queryByRole("button", { name: "查看版本差异" })).toBeNull();
-    expect(screen.queryByRole("combobox", { name: "对比基准版本" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /^当前版本/ }));
-    await screen.findByText("正文");
-    fireEvent.click(screen.getByText("授权读取此版本"));
-    fireEvent.click(await screen.findByRole("button", { name: "确认只读分享" }));
-    await screen.findByText("已授权读取所选版本。");
-    expect(request).toHaveBeenCalledWith(share, {
-      method: "POST", body: { artifact_id: "artifact", version_id: "v2", recipient_member_id: "worker" },
-    });
-  });
-
   it("先执行一级核验，再逐项确认服务端返回的磁盘哈希；412 后丢弃旧证据", async () => {
     const process = { pid: 8, pgid: 8, started_at: "2026-11-30", boot_id: "boot" };
     const attempt = { id: "attempt", project_id: scope.project_id, channel_id: scope.channel_id, state: "unknown", process };

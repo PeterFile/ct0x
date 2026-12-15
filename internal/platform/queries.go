@@ -93,16 +93,6 @@ func (s *Service) WorkInputs(ctx context.Context, scope domain.Scope, id domain.
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.TaskWorkInput], error) { return r.WorkInputs(scope, id, q) })
 }
 
-func (s *Service) Artifacts(ctx context.Context, scope domain.Scope, q domain.PageQuery) (domain.Page[domain.Artifact], error) {
-	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Artifact], error) { return r.Artifacts(scope, q) })
-}
-
-func (s *Service) ArtifactVersions(ctx context.Context, scope domain.Scope, id domain.ID, q domain.PageQuery) (domain.Page[domain.ArtifactVersion], error) {
-	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.ArtifactVersion], error) {
-		return r.ArtifactVersions(scope, id, q)
-	})
-}
-
 func (s *Service) Experiences(ctx context.Context, scope domain.Scope, component string, q domain.PageQuery) (domain.Page[domain.ProjectExperience], error) {
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.ProjectExperience], error) {
 		return r.Experiences(scope, component, q)

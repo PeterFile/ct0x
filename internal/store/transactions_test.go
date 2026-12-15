@@ -233,7 +233,7 @@ func TestAtomicPersistIdempotentRetryAndStaleClaimTokenFence(t *testing.T) {
 	}))
 }
 
-func TestRepositoryPersistsTaskExecutionAndArtifactReceipts(t *testing.T) {
+func TestRepositoryPersistsTaskExecutionAndAttachmentReceipts(t *testing.T) {
 	f := newFixture(t)
 	f.seed(t)
 	s, at := f.scope, f.at
@@ -250,8 +250,6 @@ func TestRepositoryPersistsTaskExecutionAndArtifactReceipts(t *testing.T) {
 	attempt := domain.Attempt{ID: "attempt", ProjectID: s.ProjectID, ChannelID: s.ChannelID, TaskID: task.ID, TaskRevision: 1,
 		AssignmentID: assignment.ID, ActorID: "owner", TurnID: turn.ID, State: domain.RunRunning,
 		Worktree: &domain.Worktree{Path: "/tmp/work", BaseCommit: "base", State: domain.WorktreeActive}, CreatedAt: at, UpdatedAt: at}
-	artifact := domain.Artifact{ID: "artifact", ProjectID: s.ProjectID, ChannelID: s.ChannelID, Name: "成果", CurrentVersionID: "version", CreatedAt: at}
-	ref := domain.ArtifactRef{ArtifactID: artifact.ID, VersionID: artifact.CurrentVersionID}
 	grant := domain.WorkspaceGrant{ID: "grant", ProjectID: s.ProjectID, ChannelID: s.ChannelID,
 		GrantInput:   domain.GrantInput{MemberID: "owner", Root: "/tmp/work", Scope: domain.ReadWrite},
 		ResolvedRoot: "/tmp/work", ResourceKey: "workspace:physical", Status: domain.GrantActive, CreatedAt: at}
@@ -306,11 +304,9 @@ func TestRepositoryPersistsTaskExecutionAndArtifactReceipts(t *testing.T) {
 		if final.Sequence != op.Sequence || final.Sequence <= 0 {
 			t.Fatalf("operation sequence %d -> %d", op.Sequence, final.Sequence)
 		}
-		requireOK(t, tx.SaveArtifact(artifact))
-		requireOK(t, tx.InsertArtifactVersion(s, domain.ArtifactVersion{ID: ref.VersionID, ArtifactID: ref.ArtifactID, AuthorID: "owner",
-			SourceTaskID: task.ID, SourceOperationID: op.ID, BlobHash: op.AfterHash, Applied: true, CreatedAt: at}))
-		requireOK(t, tx.InsertArtifactGrant(domain.ArtifactReadGrant{ID: "artifact-grant", ProjectID: s.ProjectID, ChannelID: s.ChannelID,
-			ArtifactReadGrantInput: domain.ArtifactReadGrantInput{RecipientMemberID: "worker", ArtifactID: ref.ArtifactID, VersionID: ref.VersionID}, CreatedAt: at}))
+		requireOK(t, tx.InsertAttachment(domain.Attachment{ID: "evidence", Scope: s, Name: "evidence.txt", MediaType: "text/plain",
+			AuthorID: domain.LocalUser, Size: 6, BlobHash: op.AfterHash, CreatedAt: at}))
+		requireOK(t, tx.BindAttachment(s, "evidence", m.ID))
 		d := domain.Decision{ID: "decision", Scope: s, Kind: domain.GeneralDecision, Relay: "origin_channel", Status: domain.DecisionOpen,
 			SourceMessageID: m.ID, AuthorMemberID: domain.Platform, Version: 1,
 			Question: domain.DecisionQuestion{Text: "继续？"}, CreatedAt: at}
@@ -343,6 +339,15 @@ func TestRepositoryPersistsTaskExecutionAndArtifactReceipts(t *testing.T) {
 			x.PublicExplanation != "说明" || len(x.Skills) != 1 || x.Skills[0].Content != "技能" ||
 			len(x.Operations) != 1 || x.Operations[0].Outcome != domain.OperationDone {
 			t.Fatalf("run = %+v", x)
+		}
+		file, err := r.Attachment(s, "evidence")
+		requireOK(t, err)
+		if file.SourceMessageID != "trigger" || file.BlobHash != x.Operations[0].AfterHash || file.Size != 6 || file.Scope != s {
+			t.Fatalf("附件关联或摘要丢失 %+v", file)
+		}
+		_, err = r.Attachment(domain.Scope{ProjectID: s.ProjectID, ChannelID: "unrelated"}, "evidence")
+		if !errors.Is(err, domain.NotFound) {
+			t.Fatalf("跨频道读到附件 %v", err)
 		}
 		experience, err := r.Experience(s.ProjectID, "experience")
 		requireOK(t, err)

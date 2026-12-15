@@ -57,10 +57,11 @@ it("运行时间线按服务端时间交错展示触发、Agent 发言、动作�
   expect(within(entries[4]).getByText("update.txt")).toBeVisible();
 });
 
-it("运行时间线显示实际读取的成果版本，重新打开详情后仍可核对回执", async () => {
+it("运行时间线显示已读取的工作区文件，重新打开详情后仍可核对回执", async () => {
   const detail = {
     ...run,
-    artifact_reads: [{ id: "read-receipt", artifact_id: "opened-artifact", version_id: "opened-version", created_at: at(3) }],
+    reads: [{ id: "read-receipt", path: "opened.csv", sha256: "opened-sha", grant_id: "directory-grant",
+      size: 130, resource_key: "directory", created_at: at(3) }],
     receipt: { state: "succeeded", finished_at: at(4) },
   };
   const request = api({ ["GET " + runPath]: page(run), ["GET " + runPath + "/turn"]: detail });
@@ -68,13 +69,13 @@ it("运行时间线显示实际读取的成果版本，重新打开详情后仍�
     const panel = render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
     fireEvent.click(await screen.findByRole("button", { name: /运行中/ }));
     const timeline = within(await screen.findByRole("list", { name: "运行时间线" }));
-    const read = timeline.getByText("读取成果");
+    const read = timeline.getByText("读取文件");
     fireEvent.click(read);
     const evidence = within(read.closest("li")!);
     expect(evidence.getByText("已读取")).toBeVisible();
-    expect(evidence.getByText("opened-artifact")).toBeVisible();
-    expect(evidence.getByText("opened-version")).toBeVisible();
-    expect(evidence.getByText("read-receipt")).toBeVisible();
+    expect(evidence.getByText("opened.csv")).toBeVisible();
+    expect(evidence.getByText("opened-sha")).toBeVisible();
+    expect(evidence.getByText("directory-grant")).toBeVisible();
     expect(timeline.getAllByRole("listitem").map(entry => entry.querySelector("time")?.dateTime)).toEqual([2, 3, 4].map(at));
     panel.unmount();
   };
@@ -91,7 +92,7 @@ it("运行时间线显示失败回执和更早的进度", async () => {
     ["GET " + runPath]: page(detail),
     ["GET " + runPath + "/turn"]: detail,
     ["GET " + runPath + "/turn/activity?before=earlier&limit=200"]: {
-      messages: [{ id: "progress", content: "核对固定成果", created_at: at(3) }],
+      messages: [{ id: "progress", content: "核对样本文件", created_at: at(3) }],
     },
   });
   render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
@@ -101,7 +102,7 @@ it("运行时间线显示失败回执和更早的进度", async () => {
   expect(receipt.getByText("失败")).toBeVisible();
   expect(timeline.getAllByRole("listitem").map(item => item.querySelector("time")?.dateTime)).toEqual([2, 5].map(at));
   fireEvent.click(screen.getByRole("button", { name: "更早的活动" }));
-  expect(await screen.findByText("核对固定成果")).toBeVisible();
+  expect(await screen.findByText("核对样本文件")).toBeVisible();
   const earlier = within(screen.getByRole("list", { name: "运行时间线" }));
   expect(earlier.getAllByRole("listitem").map(item => item.querySelector("time")?.dateTime)).toEqual([2, 3, 5].map(at));
 });
@@ -145,8 +146,10 @@ it("运行时间线翻页后展示该页的文件读取证据", async () => {
     },
     ["GET " + runPath + "/turn/activity?before=earlier&limit=200"]: {
       reads: reads.slice(200),
-      messages: [{ id: "progress", content: "调查进展", created_at: at(4) }],
-      artifact_reads: [{ id: "artifact-read", artifact_id: "artifact", version_id: "version", created_at: at(5) }],
+      messages: [
+        { id: "verified", content: "已核对样本", created_at: at(5) },
+        { id: "progress", content: "调查进展", created_at: at(4) },
+      ],
     },
   });
   render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
@@ -158,6 +161,7 @@ it("运行时间线翻页后展示该页的文件读取证据", async () => {
 
   fireEvent.click(screen.getByRole("button", { name: "更早的活动" }));
   await screen.findByText("调查进展");
+  expect(timeline().getByText("已核对样本")).toBeVisible();
   expect(timeline().getAllByText("读取文件")).toHaveLength(1);
   expect(timeline().queryByText("sample-201.txt")).toBeNull();
   const firstRead = timeline().getByText("读取文件");

@@ -53,7 +53,7 @@ it("摘要保留 Markdown 语义中的字面星号、大小写、文件名和表
     "",
     "|文件|类型|",
     "|---|---|",
-    "|![样本.png](/api/v1/projects/p1/artifacts/a/versions/v/content)|Csv|",
+    "|![样本.png](/api/v1/projects/p1/channels/c1/attachments/a/content)|Csv|",
     "",
     "```js",
     "price ** 2",
@@ -66,7 +66,7 @@ it("摘要保留 Markdown 语义中的字面星号、大小写、文件名和表
 
 it("引用在内部附件链接中途被截断时仍隐藏项目与附件地址", () => {
   const prefix = "一".repeat(185);
-  const raw = prefix + " [十二月订单.csv](/api/v1/projects/p1/channels/c1/artifacts/report/versions/v/content)";
+  const raw = prefix + " [十二月订单.csv](/api/v1/projects/p1/channels/c1/attachments/report/content)";
   expect(plainMessageExcerpt(raw.slice(0, 240))).toBe(prefix + " 十二月订单.csv");
 });
 
@@ -74,7 +74,7 @@ it.each(["普通消息", "方案卡"])("%s只预览当前项目与频道内的�
   const path = "/api/v1/projects/p1/channels/c1";
   const url = path + "/attachments/f1/content";
   const onPreview = vi.fn();
-  const links = [url, url.replace("p1", "p2"), url.replace("c1", "c2"), url + "?role=owner", url + "/tail"];
+  const links = [url, url.replace("p1", "p2"), url.replace("c1", "c2"), url + "?role=owner", url + "/tail", path + "/artifacts/a/versions/v/content"];
   const content = links.map((link, index) => `[样本${index}](${link})`).join("\n");
   const plan = kind === "方案卡";
   render(<MessageContent content={plan ? "## 方案\n\n" + content : content} discussion={plan} path={path} onPreview={onPreview} />);

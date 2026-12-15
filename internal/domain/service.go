@@ -79,7 +79,6 @@ const (
 	EventTask       EventType = "task"
 	EventInbox      EventType = "inbox"
 	EventDecision   EventType = "decision"
-	EventArtifact   EventType = "artifact"
 	EventOperation  EventType = "workspace_operation"
 	EventSkill      EventType = "skill"
 	EventExperience EventType = "experience"
@@ -167,9 +166,6 @@ type Service interface {
 	Grants(context.Context, Scope, PageQuery) (Page[WorkspaceGrant], error)
 	SaveGrant(context.Context, Scope, ID, GrantInput, Mutation) (WorkspaceGrant, error)
 	RevokeGrant(context.Context, Scope, ID, Mutation) (WorkspaceGrant, error)
-	ArtifactGrants(context.Context, Scope, PageQuery) (Page[ArtifactReadGrant], error)
-	GrantArtifactRead(context.Context, Scope, ArtifactReadGrantInput, Mutation) (ArtifactReadGrant, error)
-	RevokeArtifactRead(context.Context, Scope, ID, Mutation) (ArtifactReadGrant, error)
 	Sessions(context.Context, Scope, PageQuery) (Page[Session], error)
 	SessionContext(context.Context, Scope, ID, PageQuery) (SessionContext, error)
 	CompactSession(context.Context, Scope, ID, Mutation) (Session, error)
@@ -200,13 +196,8 @@ type Service interface {
 	WorkReport(context.Context, Scope, ID, ID) (WorkReport, error)
 	WorkReports(context.Context, Scope, ID, PageQuery) (Page[WorkReport], error)
 	HandbackWork(context.Context, Scope, ID, HandbackInput, Mutation) (WorkReport, error)
-	Artifacts(context.Context, Scope, PageQuery) (Page[Artifact], error)
-	PublishArtifact(context.Context, Scope, PublishInput, Mutation) (ArtifactVersion, error)
 	UploadAttachment(context.Context, Scope, string, io.Reader, string) (Attachment, error)
 	AttachmentContent(context.Context, Scope, ID) (AttachmentContent, error)
-	ArtifactVersions(context.Context, Scope, ID, PageQuery) (Page[ArtifactVersion], error)
-	ArtifactContent(context.Context, Scope, ArtifactRef) (ArtifactContent, error)
-	GrantedArtifactContent(context.Context, Scope, ArtifactRef, ID) (ArtifactContent, error)
 	Experiences(context.Context, Scope, string, PageQuery) (Page[ProjectExperience], error)
 	SaveExperience(context.Context, ID, ExperienceInput, Mutation) (ProjectExperience, error)
 	RetireExperience(context.Context, ID, ID, RetireExperienceInput, Mutation) (ProjectExperience, error)

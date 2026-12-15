@@ -7,103 +7,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
-	"agentworkspace/internal/artifactfs"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/skills"
 )
-
-func (s *Service) PublishArtifact(ctx context.Context, scope domain.Scope, in domain.PublishInput, m domain.Mutation) (domain.ArtifactVersion, error) {
-	if in.Content == nil {
-		return domain.ArtifactVersion{}, domain.Invalid
-	}
-	if in.ArtifactID != "" {
-		release := s.guardFiles("artifact:" + string(in.ArtifactID))
-		defer release()
-	}
-	blob, err := s.blobs.Put(strings.NewReader(*in.Content))
-	if err != nil {
-		return domain.ArtifactVersion{}, err
-	}
-	return mutateScope(ctx, s, "publish_artifact", domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.ArtifactVersion, error) {
-		return publishArtifact(tx, events, scope, in, blob, domain.LocalUser)
-	})
-}
-
-func publishArtifact(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, in domain.PublishInput, blob artifactfs.Blob, actor domain.ID) (domain.ArtifactVersion, error) {
-	v := domain.ArtifactVersion{ID: newID(), ArtifactID: in.ArtifactID, SourceTaskID: in.SourceTaskID,
-		AuthorID: actor, BlobHash: blob.Hash, Size: blob.Size, ExpectedVersionID: in.ExpectedVersionID, CreatedAt: now()}
-	if in.SourceTaskID != "" {
-		if _, err := tx.Task(scope, in.SourceTaskID); err != nil {
-			return v, err
-		}
-	}
-	if v.ArtifactID == "" {
-		if in.ExpectedVersionID != "" || strings.TrimSpace(in.Name) == "" {
-			return v, domain.Invalid
-		}
-		a := domain.Artifact{ID: newID(), ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, Name: in.Name, CurrentVersionID: v.ID, CreatedAt: v.CreatedAt}
-		v.ArtifactID, v.Applied = a.ID, true
-		if err := tx.SaveArtifact(a); err != nil {
-			return v, err
-		}
-	} else {
-		a, err := tx.Artifact(scope, v.ArtifactID)
-		if err != nil {
-			return v, err
-		}
-		v.ObservedVersionID = a.CurrentVersionID
-		if in.ExpectedVersionID == "" {
-			return v, domain.PreconditionFailed
-		}
-		v.Applied = in.ExpectedVersionID == a.CurrentVersionID
-		if v.Applied {
-			a.CurrentVersionID = v.ID
-			if err := tx.SaveArtifact(a); err != nil {
-				return v, err
-			}
-		}
-	}
-	if err := tx.InsertArtifactVersion(scope, v); err != nil {
-		return v, err
-	}
-	emit(events, domain.EventArtifact, scope, v.ArtifactID)
-	return v, nil
-}
-
-func (s *Service) ArtifactContent(ctx context.Context, scope domain.Scope, ref domain.ArtifactRef) (domain.ArtifactContent, error) {
-	v, err := view(ctx, s, func(r domain.Reader) (domain.ArtifactVersion, error) { return r.ArtifactVersion(scope, ref) })
-	if err != nil {
-		return domain.ArtifactContent{}, err
-	}
-	return s.blobs.ReadVersion(v)
-}
-
-func (s *Service) GrantedArtifactContent(ctx context.Context, scope domain.Scope, ref domain.ArtifactRef, grantID domain.ID) (domain.ArtifactContent, error) {
-	if scope.ChannelID == "" || grantID == "" {
-		return domain.ArtifactContent{}, domain.Invalid
-	}
-	v, err := view(ctx, s, func(r domain.Reader) (domain.ArtifactVersion, error) {
-		return grantedArtifactVersion(r, scope, "", ref, grantID)
-	})
-	if err != nil {
-		return domain.ArtifactContent{}, err
-	}
-	return s.blobs.ReadVersion(v)
-}
-
-func grantedArtifactVersion(r domain.Reader, scope domain.Scope, member domain.ID, ref domain.ArtifactRef, grantID domain.ID) (domain.ArtifactVersion, error) {
-	g, err := r.ArtifactGrant(scope, grantID, ref)
-	if err != nil {
-		return domain.ArtifactVersion{}, err
-	}
-	if member != "" && g.RecipientMemberID != member {
-		return domain.ArtifactVersion{}, domain.Forbidden
-	}
-	return r.ArtifactVersion(g.SourceChannel.Scope(), ref)
-}
 
 func (s *Service) SaveSkill(ctx context.Context, in domain.SkillInput, m domain.Mutation) (domain.SkillSnapshot, error) {
 	scope := domain.Scope{ProjectID: in.ProjectID, ChannelID: in.ChannelID}

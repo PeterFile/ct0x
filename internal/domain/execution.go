@@ -680,17 +680,10 @@ type WorkspaceRead struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
-type ArtifactRead struct {
-	ArtifactRef
-	ID        ID        `json:"id"`
-	CreatedAt time.Time `json:"created_at"`
-}
-
 type RunActivity struct {
-	Messages      []Message       `json:"messages,omitempty"`
-	ArtifactReads []ArtifactRead  `json:"artifact_reads,omitempty"`
-	Reads         []WorkspaceRead `json:"reads,omitempty"`
-	NextCursor    string          `json:"activity_next_cursor,omitempty"`
+	Messages   []Message       `json:"messages,omitempty"`
+	Reads      []WorkspaceRead `json:"reads,omitempty"`
+	NextCursor string          `json:"activity_next_cursor,omitempty"`
 }
 
 type RunReconciliation struct {

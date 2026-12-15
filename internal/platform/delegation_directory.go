@@ -24,7 +24,7 @@ func delegationRootGrant(r domain.Reader, owner access, id domain.ID, writable, 
 		return g, err
 	}
 	if g.TaskOnly {
-		return g, domain.Problem{Code: domain.Forbidden, Message: "当前项目访问仅限本任务负责人，委派时请使用获准的成果版本。"}
+		return g, domain.Problem{Code: domain.Forbidden, Message: "当前项目目录仅限本任务负责人访问，不能转授权给受托成员。"}
 	}
 	if !usableGrant(g, owner.member.ID, writable) {
 		return g, domain.Forbidden

@@ -120,23 +120,23 @@ func TestDelegationCanReportWithoutReadingOthersFiles(t *testing.T) {
 	owner := f.next(t)
 	defer close(owner.release)
 	content := "未公开的样本"
-	version, err := f.s.PublishArtifact(f.ctx, f.scope, domain.PublishInput{Name: "样本", Content: &content, SourceTaskID: f.task.ID}, key("owner sample"))
+	file, err := f.s.UploadAttachment(f.ctx, f.scope, "私人样本.txt", strings.NewReader(content), "owner sample")
 	if err != nil {
 		t.Fatal(err)
 	}
-	pinned := domain.ArtifactRef{ArtifactID: version.ArtifactID, VersionID: version.ID}
-	setDelegateTools(t, f, "allow-read-and-handback", domain.ToolReadArtifact, domain.ToolHandbackWork)
+	setDelegateTools(t, f, "allow-read-and-handback", domain.ToolReadAttachment, domain.ToolHandbackWork)
 	in := domain.DelegationInput{DelegateMemberID: f.child.ID, Question: "核查样本"}
 	body := delegationBody(t, domain.ToolDelegateInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "delegate"}, TaskID: f.task.ID, DelegationInput: in})
 	created := toolResponse[domain.WorkDelegation](t, f.tool(owner, domain.MemberMCPPath, "delegate_work", body))
 	child := f.next(t)
 	defer close(child.release)
-	if strings.Contains(child.request.Prompt, string(pinned.VersionID)) || strings.Contains(child.request.Prompt, "read_artifact") {
-		t.Fatal("受托者收到额外成果")
+	if strings.Contains(child.request.Prompt, string(file.ID)) || strings.Contains(child.request.Prompt, content) {
+		t.Fatal("受托者收到未投递的附件")
 	}
-	rpc := response[libraryRPCResult](t, f.tool(child, domain.MemberMCPPath, "read_artifact", delegationBody(t, pinned)), http.StatusOK)
+	rpc := response[libraryRPCResult](t, f.tool(child, domain.MemberMCPPath, "read_attachment",
+		delegationBody(t, domain.ToolReadAttachmentInput{AttachmentID: file.ID})), http.StatusOK)
 	if p := libraryToolPayload[domain.Problem](t, rpc, true); p.Code != domain.Forbidden {
-		t.Fatal("受托者能读取他人成果")
+		t.Fatal("受托者能读取未投递的附件")
 	}
 	setDelegateTools(t, f, "only-handback", domain.ToolHandbackWork)
 	report := domain.ToolHandbackInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "report"}, TaskID: f.task.ID, DelegationID: created.ID,

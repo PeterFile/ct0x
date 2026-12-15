@@ -352,35 +352,10 @@ func TestDDLContractMultiDirGrantsAndDecisionsCheck(t *testing.T) {
 		t.Fatalf("expected delete of workspace_grants to fail")
 	}
 
-	// Artifact read grants immutability and no-unrevoke.
-	shaA := strings.Repeat("a", 64)
-	if err := fixtureTx(st, ctx, func(tx *sql.Tx) error {
-		for _, q := range []string{
-			`INSERT INTO artifacts(id, project_id, channel_id, name, current_version_id, created_at) VALUES('art1','p1','c1','a.md','ver1','` + stamp + `')`,
-			`INSERT INTO artifact_versions(id, artifact_id, project_id, channel_id, author_id, blob_hash, size, applied, created_at) VALUES('ver1','art1','p1','c1','m_temp','` + shaA + `',10,1,'` + stamp + `')`,
-			`INSERT INTO artifact_read_grants(id, project_id, channel_id, delivery_id, message_id, recipient_member_id, source_project_id, source_channel_id, artifact_id, version_id, created_at) VALUES('arg1','p1','c1','del1','msg1','m_temp','p1','c1','art1','ver1','` + stamp + `')`,
-		} {
-			if _, err := tx.ExecContext(ctx, q); err != nil {
-				return err
-			}
-		}
-		return nil
-	}); err != nil {
-		t.Fatalf("artifact_read_grants setup failed: %v", err)
+	var removed int
+	if err := st.writeDB.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('artifacts','artifact_versions','artifact_read_grants','submission_artifacts')`).Scan(&removed); err != nil || removed != 0 {
+		t.Fatalf("仍有旧成果表 %d %v", removed, err)
 	}
-	if _, err := st.writeDB.ExecContext(ctx, `UPDATE artifact_read_grants SET version_id='ver2' WHERE id='arg1'`); err == nil {
-		t.Fatalf("expected artifact_read_grants core tamper to fail")
-	}
-	if _, err := st.writeDB.ExecContext(ctx, `UPDATE artifact_read_grants SET status='revoked', revoked_at=? WHERE id='arg1'`, stamp); err != nil {
-		t.Fatalf("revoke arg1 failed: %v", err)
-	}
-	if _, err := st.writeDB.ExecContext(ctx, `UPDATE artifact_read_grants SET status='active', revoked_at=NULL WHERE id='arg1'`); err == nil {
-		t.Fatalf("expected artifact_read_grants unrevoke to fail")
-	}
-	if _, err := st.writeDB.ExecContext(ctx, `DELETE FROM artifact_read_grants WHERE id='arg1'`); err == nil {
-		t.Fatalf("expected artifact_read_grants delete to fail")
-	}
-
 	// Decisions status/answer consistency CHECK.
 	if _, err := st.writeDB.ExecContext(ctx,
 		`INSERT INTO turns(id, project_id, channel_id, delivery_id, wakeup_id, session_id, member_id, claim_token, state, created_at, updated_at) VALUES('trn_dec','p1','c1','del1','wkp1','ses1','m_temp','tok_d','running',?,?)`,
