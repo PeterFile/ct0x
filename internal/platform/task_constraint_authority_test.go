@@ -135,7 +135,7 @@ func promoteOrdinaryChatConstraint(t *testing.T, f fixture, api *http.Server, sc
 	if err := errors.Join(taskErr, inputErr); err != nil {
 		t.Fatal(err)
 	}
-	if work.Revision != initial.Revision+1 || work.Status != domain.TaskOpen || !work.WorkspaceWrite || work.Mandate == nil || work.Assignment == nil ||
+	if work.Revision != initial.Revision+1 || (work.Status != domain.TaskQueued && work.Status != domain.TaskRunning) || !work.WorkspaceWrite || work.Mandate == nil || work.Assignment == nil ||
 		work.Mandate.AuthorityGeneration <= initial.Mandate.AuthorityGeneration || work.Assignment.MemberID != initial.Assignment.MemberID || len(inputs.Items) != 1 {
 		t.Fatalf("constraint did not revise the existing task while preserving its historical authority: %+v, inputs=%d", work, len(inputs.Items))
 	}

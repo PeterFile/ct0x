@@ -61,7 +61,7 @@ function subscribeLayout(onChange: () => void) {
 
 const operationEvents: Record<OperationsSection, readonly EventType[]> = {
   policy: ["policy", "decision", "agent_profile", "grant"],
-  tasks: ["task", "turn", "decision", "artifact", "member", "provider", "policy", "grant"],
+  tasks: ["task", "turn", "decision", "delivery", "workspace_operation", "artifact", "member", "provider", "policy", "grant"],
   changes: ["turn", "task", "member"],
   artifacts: ["artifact", "grant"], sessions: ["session", "turn"], experiences: ["experience", "message", "task"],
   usage: ["turn", "session", "project", "channel", "member", "task"],
@@ -147,6 +147,18 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const actionable = useMemo(() => unresolved?.filter(item => !waiting.has(item.id)), [unresolved, waiting]);
   const channelItems = useMemo(() =>
     unresolved?.filter(decision => decision.project_id === projectId && decision.channel_id === channelId) ?? [], [unresolved, projectId, channelId]);
+  useEffect(() => {
+    const now = Date.now();
+    let next = Infinity;
+    for (const item of channelItems) {
+      if (!item.task_id || !item.expires_at) continue;
+      const deadline = Date.parse(item.expires_at);
+      if (deadline > now) next = Math.min(next, deadline);
+    }
+    if (!Number.isFinite(next)) return;
+    const timer = setTimeout(() => invalidate("decision"), Math.min(next - now, 2147483647));
+    return () => clearTimeout(timer);
+  }, [channelItems]);
   const channelDecisions = useMemo(() => channelItems.filter(item => !waiting.has(item.id)), [channelItems, waiting]);
   const decisionsByMessage = useMemo(() => {
     const byMessage = new Map<string, Decision>();
@@ -374,7 +386,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     focusedTask={operations === "tasks" ? focusedTask : undefined}
     focusedRun={operations === "runs" ? focusedRun : undefined}
     taskDecisions={operations === "tasks" && !scopeArchived ? [
-      ...(decisions.error ? [] : channelItems.filter(inlineDecisionKind)), ...(answers ?? []),
+      ...(decisions.error ? [] : channelItems), ...(answers ?? []),
     ] : undefined}
     changesAccessRevision={projectRevision + channelRevision + revision("grant", operationScope)}
     messageRevision={operations === "tasks" ? revision("message", scope) : undefined}
@@ -523,7 +535,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   return <MemberIdentities members={members.data ?? emptyMembers}>
     <MemberActivity runs={activity} fresh={activityFresh} offline={status === "offline"}
       decisions={decisions.error ? [] : channelDecisions}>
-      <MemberWork value={{ revision: revision("task", scope) + revision("turn", scope), readOnly: scopeArchived,
+      <MemberWork value={{ revision: operationEvents.tasks.reduce((total, type) => total + revision(type, scope), 0), readOnly: scopeArchived,
         decisionError: decisions.error, onMention: mentionMember, onQuestion: openQuestion, onTask: openTask,
         onRun: (member, id, target) => {
           setFocusedRun({ member: member.id, name: member.name || "成员", id, target });

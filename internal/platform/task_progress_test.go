@@ -37,7 +37,7 @@ func TestTaskProgressReportsAcrossCompletion(t *testing.T) {
 		return out
 	}
 	for _, run := range []taskRun{owner, coordinator} {
-		want := domain.TaskOpen
+		want := domain.TaskRunning
 		if run.identity.MemberID == f.coordinator.ID {
 			close(owner.release)
 			f.waitForSettled(t, owner.identity.TurnID)

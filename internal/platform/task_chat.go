@@ -89,7 +89,7 @@ func applyChatTask(tx domain.Transaction, events *[]domain.Event, source domain.
 		if _, err := addWorkInput(tx, events, source.Scope, taskID, in, source); err != nil {
 			return nil, nil, err
 		}
-		updated, err := tx.Task(source.Scope, taskID)
+		updated, err := tx.TaskView(source.Scope, taskID)
 		return nil, &updated.Task, err
 	case "handoff":
 		d, err := proposeTaskHandover(tx, events, source, t, handoverMemberID)
@@ -209,7 +209,7 @@ func readTaskProgress(r domain.Reader, a access, in domain.ToolReadTaskProgressI
 	if a.task.ID != "" && a.task.ID != taskID {
 		return out, domain.Forbidden
 	}
-	t, err := r.Task(a.turn.Scope, taskID)
+	t, err := r.TaskView(a.turn.Scope, taskID)
 	if err != nil {
 		return out, err
 	}

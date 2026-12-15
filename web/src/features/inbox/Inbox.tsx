@@ -82,7 +82,7 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
   }, [focused]);
   const cardKind = inlineDecisionKind(decision);
   const authorization = cardKind === "authorization";
-  const deadline = cardKind && decision.status === "open" && decision.expires_at ? Date.parse(decision.expires_at) : Infinity;
+  const deadline = decision.status === "open" && decision.expires_at ? Date.parse(decision.expires_at) : Infinity;
   const expired = useDecisionExpiry(deadline);
   const choices = useCatalog<Member>(choosing && !members && decision.channel_id ? `${channelPath(decision)}/members` : "", decision.version);
   const available = (members ?? choices.data)?.filter(member => member.status === "active");
@@ -184,7 +184,7 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
 
   const details = authorization && !answered && <PermissionFacts decision={decision} members={members}
     selected={pendingAnswer?.option_index ?? (inline ? undefined : optionIndex)} />;
-  const expiration = expired && !answered && <p role="status">申请已过期，请重新发起。</p>;
+  const expiration = expired && !answered && <p role="status">{authorization ? "申请已过期，请重新发起。" : "问题已过期，无法作答。"}</p>;
   const approvalCount = inline ? question.options?.filter((item, index) => item.effect !== "dismiss" && !unavailable.has(index)).length : 0;
   const taskWrite = !!question.requested_task?.workspace_write || question.policy_operation === "workspace_write";
   if (inline && authorization) return <section className="permission-request" role="group" aria-label="权限申请" ref={card}>

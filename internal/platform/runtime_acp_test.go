@@ -30,7 +30,7 @@ func TestACPLateAcceptanceRecordsInputWithoutRestoringAuthority(t *testing.T) {
 	}
 
 	stopped, err := f.s.CancelTask(f.ctx, f.scope, task.ID, "停止核对", key("stop-before-acp-receipt"))
-	if err != nil || stopped.Status != domain.TaskCancelled {
+	if err != nil || stopped.Status != domain.TaskStopped {
 		t.Fatalf("ACP 收讫前未能停止工作 %v", err)
 	}
 
@@ -67,7 +67,7 @@ func TestACPLateAcceptanceRecordsInputWithoutRestoringAuthority(t *testing.T) {
 	}
 
 	afterStop, err := f.s.Task(f.ctx, f.scope, task.ID)
-	if err != nil || afterStop.Status != domain.TaskCancelled || afterStop.Assignment != nil || afterStop.CompletedAt != nil {
+	if err != nil || afterStop.Status != domain.TaskStopped || afterStop.Assignment != nil || afterStop.CompletedAt != nil {
 		t.Fatalf("迟到回执恢复了已停止的任务 %v", err)
 	}
 	sessions, err = f.s.Sessions(f.ctx, f.scope, domain.PageQuery{})

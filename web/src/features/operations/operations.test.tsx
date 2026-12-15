@@ -398,7 +398,7 @@ describe("运维面板出站请求", () => {
   it("上一轮失败后可为编码任务重新启动执行", async () => {
     const tasks = channel + "/tasks";
     const path = tasks + "/task";
-    const task = { id: "task", title: "修复导出", kind: "coding", status: "open", revision: 3, active_attempt_id: "previous" };
+    const task = { id: "task", title: "修复导出", kind: "coding", status: "failed", revision: 3, active_attempt_id: "previous", startable: true };
     const request = stub({
       ["GET " + tasks]: { ...empty, items: [task] },
       ["GET " + path]: task,
@@ -408,11 +408,11 @@ describe("运维面板出站请求", () => {
     });
     const onClose = vi.fn();
     render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[member]} request={request as ApiRequest} onClose={onClose} />);
-    fireEvent.click(await screen.findByRole("button", { name: "修复导出 · 进行中" }));
+    fireEvent.click(await screen.findByRole("button", { name: "修复导出 · 失败" }));
     fireEvent.click(await screen.findByText("执行记录与工作树"));
     expect(screen.queryByLabelText("使用 Git 工作树")).toBeNull();
     expect(screen.queryByLabelText("基础提交")).toBeNull();
-    fireEvent.click(await screen.findByRole("button", { name: "启动任务执行" }));
+    fireEvent.click(await screen.findByRole("button", { name: "重试执行" }));
     expect(await screen.findByText("执行状态：正在启动。")).toBeVisible();
     expect(request).toHaveBeenCalledWith(path + "/attempts", {
       method: "POST", body: {},

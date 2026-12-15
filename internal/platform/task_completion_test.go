@@ -469,6 +469,17 @@ func TestCompletionAfterReconciledWrite(t *testing.T) {
 				t.Fatalf("对账状态 %s，%v", result.Attempt.State, err)
 			}
 			expectCompletion(t, f, "")
+			current, err := f.s.Task(f.ctx, f.scope, id.TaskID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.writeError == "" {
+				if current.Status != domain.TaskFailed || !current.Startable {
+					t.Fatalf("已对账的失败无法重试，任务状态 %s", current.Status)
+				}
+			} else if current.Status != domain.TaskBlocked || current.Startable {
+				t.Fatalf("错误换出前像未显示受阻，任务状态 %s", current.Status)
+			}
 			retry, err := f.s.StartAttempt(f.ctx, f.scope, id.TaskID, domain.AttemptInput{}, key("retry"))
 			if err != nil {
 				t.Fatal(err)

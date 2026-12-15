@@ -11,6 +11,15 @@ const (
 	TaskCancelled       TaskStatus = "cancelled"
 )
 
+const (
+	TaskQueued        TaskStatus = "queued"
+	TaskRunning       TaskStatus = "running"
+	TaskWaitingAnswer TaskStatus = "waiting_answer"
+	TaskBlocked       TaskStatus = "blocked"
+	TaskStopped       TaskStatus = "stopped"
+	TaskFailed        TaskStatus = "failed"
+)
+
 type TaskKind string
 
 const (
@@ -158,9 +167,11 @@ type ConstraintImpact struct {
 
 type TaskDetails struct {
 	Task
-	Mandate    *Mandate           `json:"mandate,omitempty"`
-	Assignment *Assignment        `json:"assignment,omitempty"`
-	Impacts    []ConstraintImpact `json:"impacts"`
+	HandoverPending bool               `json:"handover_pending,omitempty"`
+	Startable       bool               `json:"startable"`
+	Mandate         *Mandate           `json:"mandate,omitempty"`
+	Assignment      *Assignment        `json:"assignment,omitempty"`
+	Impacts         []ConstraintImpact `json:"impacts"`
 }
 
 const TaskTextSourcesEvent = "task_text_sources"
