@@ -92,7 +92,7 @@ func TestSubareaReadAndQuote(t *testing.T) {
 		}
 	}
 	subarea := "subarea_id=" + string(f.task.ID)
-	checkPage("/messages?after_sequence=100", area.ID, main.ID, quote.ID)
+	checkPage("/messages?after_sequence=100", main.ID, quote.ID)
 	checkPage("/messages?after_sequence=100&subarea_id=", main.ID, quote.ID)
 	checkPage("/messages?before=103&limit=1", main.ID)
 	checkPage("/history?after_sequence=100&"+subarea, area.ID)

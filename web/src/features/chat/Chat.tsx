@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, ReactNode } from "react";
-import { ApiError, errorText, getAnswerPath, pendingWrites, readLocal, request, writeLocal } from "../../api/client";
+import { ApiError, errorText, getAnswerPath, pendingWrites, readLocal, request, streamKey, writeLocal } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { LiveRunActivity } from "../../api/liveActivity";
 import type { AnswerInput, Decision, Member, Message, MessageInput, MessageResult, Policy, RerouteMessageInput } from "../../api/types";
@@ -67,10 +67,12 @@ function groupMessages(items: Message[], unread?: string) {
 }
 
 type Props = {
-  subareaId?: string;
   channelName?: string;
   administratorId?: string;
   path: string;
+  subareaId?: string;
+  onLocate?: (message: Message) => void;
+  renderSubarea?: (id: string) => ReactNode;
   members: Member[];
   messageRevision: number;
   receiptRevision?: number;
@@ -83,6 +85,7 @@ type Props = {
   decisionsByMessage?: ReadonlyMap<string, Decision>;
   answersByMessage?: ReadonlyMap<string, Decision>;
   onAnswerHistory?: (path: string) => void;
+  onSubareaHistory?: (path: string) => void;
   activity?: ReadonlyMap<string, LiveRunActivity>;
   activityFresh?: boolean;
   uploads: readonly ChatUpload[];
@@ -98,15 +101,15 @@ type Props = {
 };
 
 export function Chat({
-  channelName, administratorId, path, members, messageRevision, subareaId,
+  channelName, administratorId, path, subareaId, onLocate, renderSubarea, members, messageRevision,
   changes,
   receiptRevision = 0, policyRevision = 0, visible, readOnly = false,
-  jump, mention, decisionsByMessage, answersByMessage, onAnswerHistory, activity, activityFresh = false,
+  jump, mention, decisionsByMessage, answersByMessage, onAnswerHistory, onSubareaHistory, activity, activityFresh = false,
   uploads, onUpload, onRetryUpload, onRemoveUpload,
   onDecision, onAnswer,
   taskReference, onTaskReferenced, onOpenTask, onSent,
 }: Props) {
-  const draftKey = draftStorageKey(path);
+  const draftKey = draftStorageKey(streamKey(path, subareaId));
   const messagesPath = `${path}/messages`;
   const [draft, setDraft] = useState(() => readLocal(draftKey, emptyDraft));
   const [failure, setFailure] = useState("");
@@ -116,9 +119,13 @@ export function Chat({
   const [picker, setPicker] = useState<Picker | null>(null);
   const [policyAttempt, setPolicyAttempt] = useState(draft.recipients.length ? 1 : 0);
   const policy = useQuery<Policy>(policyAttempt ? path + "/policy" : "", policyRevision + policyAttempt);
-  const feed = useFeed(path, messageRevision, activityFresh);
-  const timeline = useTimeline(path, visible, feed, jump);
+  const feed = useFeed(path, messageRevision, activityFresh, subareaId);
+  const timeline = useTimeline(path, visible, feed, jump, subareaId, onLocate);
   const hasAnswers = feed.items.some(item => item.source_kind === "local_user_policy" && item.reply_to_message_id);
+  const hasEntries = feed.items.some(item => item.subarea_entry);
+  useEffect(() => {
+    if (hasEntries) onSubareaHistory?.(path);
+  }, [hasEntries, onSubareaHistory, path]);
   useEffect(() => {
     if (hasAnswers && !readOnly) onAnswerHistory?.(path);
   }, [hasAnswers, readOnly, onAnswerHistory, path]);
@@ -143,7 +150,7 @@ export function Chat({
   const composing = useRef<string | null>(null);
   const sending = useRef(false);
   const alive = useRef(true);
-  const [pending, setPending] = useState(() => pendingChatWrite(path));
+  const [pending, setPending] = useState(() => pendingChatWrite(path, subareaId));
   const retryAnswer = pending && pending.path !== messagesPath ? pending.body as AnswerInput : undefined;
   const original = retryAnswer ? undefined : pending?.body as MessageInput | undefined;
   const target = plainReply(draft) && !original ? draft.quote?.answer : undefined;
@@ -196,7 +203,7 @@ export function Chat({
   useEffect(() => {
     alive.current = true;
     const refresh = () => setDraft(readLocal(draftKey, emptyDraft));
-    const refreshPending = () => setPending(pendingChatWrite(path));
+    const refreshPending = () => setPending(pendingChatWrite(path, subareaId));
     window.addEventListener(draftChanged, refresh);
     window.addEventListener("aw:writes", refreshPending);
     window.addEventListener("storage", refreshPending);
@@ -206,7 +213,7 @@ export function Chat({
       window.removeEventListener("aw:writes", refreshPending);
       window.removeEventListener("storage", refreshPending);
     };
-  }, [draftKey, path]);
+  }, [draftKey, path, subareaId]);
   useEffect(() => {
     if (!readOnly && mention && mention.ticket !== handledMention.current) {
       handledMention.current = mention.ticket;
@@ -290,7 +297,7 @@ export function Chat({
       if (answering) {
         const body = retryAnswer ?? (question && target && {
           version: target.version, text: draft.content.trim(),
-          chat_source: { project_id: question.project_id, channel_id: question.channel_id, message_id: question.source_message_id },
+          chat_source: { project_id: question.project_id, channel_id: question.channel_id, subarea_id: subareaId, message_id: question.source_message_id },
         });
         const url = pending?.path ?? (target && getAnswerPath(target.id));
         if (!url || !body?.text || !(deadline > Date.now())) return;
@@ -305,6 +312,7 @@ export function Chat({
       }
       const body: MessageInput = original ?? {
         content: draftContent(draft),
+        subarea_id: subareaId,
         attachment_ids: draftAttachmentIDs(draft),
         reply_to_message_id: draft.quote?.id,
         recipient_member_ids: draft.recipients.length ? draft.recipients : undefined,
@@ -340,7 +348,7 @@ export function Chat({
   const arranging = feed.items.some(message => message.route?.status === "pending" && !message.route.steer_state);
   const actionLabel = pending && !writing ? (retryAnswer ? "重试原答复" : "重试原消息")
     : writing ? "发送中…" : answering ? "发送答复" : "发送";
-  const placeholder = channelName ? `给 #${channelName} 发消息` : "给频道发消息";
+  const placeholder = subareaId ? "给子区负责人发消息" : channelName ? `给 #${channelName} 发消息` : "给频道发消息";
   const hasContext = draft.quote || draft.references?.length || plainMention || draft.recipients.length || draft.attachments?.length ||
     uploads.length || (pending && !writing) || failure;
 
@@ -351,13 +359,22 @@ export function Chat({
           {feed.paging ? "正在加载…" : "加载更早的消息"}
         </button> : feed.ready && <div className="channel-welcome">
           <span><Icon name="hash" size={42} /></span>
-          <h3>{channelName ? `欢迎来到 #${channelName}！` : "欢迎来到频道！"}</h3>
-          <p>{rows.length ? "这里是频道消息的起点。" : "暂无消息"}</p>
+          <h3>{subareaId ? channelName ?? "子区" : channelName ? `欢迎来到 #${channelName}！` : "欢迎来到频道！"}</h3>
+          <p>{rows.length ? subareaId ? "这里是子区消息的起点。" : "这里是频道消息的起点。" : "暂无消息"}</p>
         </div>}
         {feed.failure && <p role="alert">{feed.failure}</p>}
         {changed.error && <div role="alert">无法读取文件变更。<button type="button" onClick={changed.retry}>重试读取变更</button></div>}
         <LiveActivity history={rows} activity={replies.visible} path={path} names={memberById} administratorId={administratorId} onPreview={setPreview}>
           {({ message, divider, grouped: consecutive, time, stamp, quoted, excerpt }, interrupted) => {
+            const entry = message.subarea_entry && message.task_id && renderSubarea?.(message.task_id);
+            const separators = <>
+              {divider && <div className="message-date" role="separator" aria-label={divider}>{divider}</div>}
+              {timeline.unread === message.id && <div className="message-date unread" role="separator" aria-label="以下为新消息">以下为新消息</div>}
+            </>;
+            if (entry) return <Fragment key={message.id}>
+              {separators}
+              <div className="message-subarea" data-message={message.id} data-located={timeline.located === message.id}>{entry}</div>
+            </Fragment>;
             const grouped = consecutive && !interrupted;
             const steps = replies.attached.get(message.id) ?? message.reply_steps;
             const sender = message.source_kind === "member" ? memberById.get(message.sender_id) : undefined;
@@ -369,8 +386,7 @@ export function Chat({
             const questionCard = cardKind === "question" && card;
             const timestamp = <time dateTime={message.created_at} title={stamp}>{time}</time>;
             return <Fragment key={message.id}>
-              {divider && <div className="message-date" role="separator" aria-label={divider}>{divider}</div>}
-              {timeline.unread === message.id && <div className="message-date unread" role="separator" aria-label="以下为新消息">以下为新消息</div>}
+              {separators}
               <article className="message" data-message={message.id} data-located={timeline.located === message.id}
                 data-grouped={grouped} data-replying={draft.quote?.id === message.id}>
                 {message.reply_to_message_id && <MessageQuote id={message.reply_to_message_id} path={path} excerpt={excerpt}
@@ -665,7 +681,8 @@ function MessageRouting({ message, recovery, members, memberNames, path, readOnl
   if (!route) return null;
 
   let label: string | undefined;
-  if (route.steer_state) label = steerLabels[route.steer_state];
+  if (route.work_input_state) label = { queued: "补充已排队", received: "负责人已收到", processed: "负责人已处理" }[route.work_input_state];
+  else if (route.steer_state) label = steerLabels[route.steer_state];
   const names = route.recipient_member_ids?.map(id => memberNames.get(id)?.recipient || "成员").join("、");
   if (!label) {
     if (route.status === "unavailable") label = "安排未完成";

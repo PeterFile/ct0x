@@ -44,12 +44,14 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 		domain.AttemptInput{}), http.StatusCreated)
 	turn = fixtureListener.next(t)
 	history := libraryResponse[domain.Page[domain.Message]](t, libraryRequest(t, api, http.MethodGet,
-		channel+"/history", "", "", nil), http.StatusOK)
+		channel+"/history?subarea_id="+string(task.ID), "", "", nil), http.StatusOK)
 	idx := slices.IndexFunc(history.Items, func(m domain.Message) bool { return strings.HasPrefix(m.Content, "开始执行任务：") })
 	if idx < 0 || history.Items[idx].SenderID != domain.LocalUser || history.Items[idx].SourceKind != domain.SourcePolicy {
 		t.Fatal("starting the attempt did not produce the platform's user-labeled start notice")
 	}
 	notice := history.Items[idx]
+	history = libraryResponse[domain.Page[domain.Message]](t, libraryRequest(t, api, http.MethodGet,
+		channel+"/history?message_id="+string(approval.AnswerMessageID), "", "", nil), http.StatusOK)
 	if idx := slices.IndexFunc(history.Items, func(m domain.Message) bool {
 		return m.ID == approval.AnswerMessageID && m.SourceKind == domain.SourcePolicy
 	}); idx < 0 {

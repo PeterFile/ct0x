@@ -1,0 +1,54 @@
+.subarea-trigger {
+  position: relative;
+  background: none;
+  border: 0;
+  padding: 0 8px;
+  color: var(--color-text);
+  white-space: nowrap;
+}
+.subarea-trigger:hover, .subarea-trigger[aria-expanded=true] { background: var(--color-hover); }
+.subarea-dialog { width: min(520px, calc(100vw - 24px)); padding: 0; }
+.subarea-dialog > div { display: grid; gap: 15px; min-width: 0; padding: 18px; }
+.subarea-dialog header, .subarea-dialog .primary, .subarea-row, .subarea-bar, .subarea-row button, .subarea-bar button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.subarea-dialog h2 { margin-right: auto; font-size: 18px; }
+.subarea-dialog h3 { font-size: 13px; color: var(--color-muted); margin: 0 0 6px; }
+.subarea-dialog section, .subarea-dialog input, .subarea-row, .subarea-entry { min-width: 0; }
+.subarea-dialog input[type=search] { width: 100%; }
+.subarea-row { font-size: 13px; border-radius: 7px; }
+.subarea-row:hover, .subarea-row:has([aria-current=true]) { background: var(--color-hover); }
+.subarea-row button, .subarea-bar button { border: 0; background: none; padding: 5px 7px; font-size: 13px; white-space: nowrap; }
+.subarea-row button:hover, .subarea-bar button:hover { background: var(--color-control); }
+.subarea-open { min-width: 0; flex: 1; color: var(--color-muted); }
+.subarea-open strong, .subarea-bar strong, .subarea-owner {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+.subarea-open strong, .subarea-bar strong { flex: 1; font-size: 14px; color: var(--color-heading); }
+.subarea-owner { max-width: 22%; }
+.subarea-open [data-state=completed] { color: var(--color-success); }
+.subarea-open [data-state=failed] { color: var(--color-danger); }
+.subarea-open [data-state=running], .subarea-unread { color: var(--color-accent); }
+.subarea-unread { font-weight: 600; }
+.subarea-row .subarea-questions { color: var(--color-muted); }
+.subarea-row .subarea-questions[data-pending=true] { color: var(--color-warning); }
+.message-subarea { margin: 4px 16px 4px 64px; background: var(--color-raised); border-radius: 7px; }
+.message-subarea[data-located=true] { box-shadow: inset 3px 0 var(--color-indicator); }
+.subarea-entry .decision-card { margin: 6px; }
+.subarea-bar { flex-wrap: wrap; border-bottom: var(--border-rule); font-size: 13px; padding: 5px 10px; color: var(--color-muted); }
+.subarea-bar > span { overflow-wrap: anywhere; }
+.subarea-bar > p { width: 100%; }
+@container chat (max-width: 520px) {
+  .message-subarea { margin-inline: 8px; }
+  .subarea-bar strong { min-width: 45%; }
+  .subarea-bar > span { flex: 1 0 40%; }
+}
+@media (max-width: 440px) {
+  .subarea-owner { display: none; }
+  .subarea-dialog > div { padding: 12px; }
+}

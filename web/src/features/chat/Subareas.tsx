@@ -1,0 +1,180 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import { readLocal, request, streamKey, writeLocal } from "../../api/client";
+import type { Decision, InboxChannel, Member, Task, SubareaInput } from "../../api/types";
+import { Icon } from "../../Icon";
+import { DecisionCard } from "../inbox/Inbox";
+import { taskStates } from "../operations/task-status";
+import { useWrite } from "../operations/shared";
+import { ReferenceList, ReferencePicker } from "./References";
+import { recipientNames } from "./mentions";
+import "./subareas.css";
+
+export type SubareaContext = {
+  path: string;
+  tasks?: Task[];
+  error?: string;
+  current?: string;
+  members: Member[];
+  readOnly: boolean;
+  unread: ReadonlyMap<string, InboxChannel>;
+  questions: Decision[];
+  receipts: Decision[];
+  onAnswer: (receipt?: Decision, issue?: string) => void;
+  onOpen: (id?: string) => void;
+  onRefresh: () => void;
+};
+
+function owner(task: Task, context: SubareaContext) {
+  const member = context.members.find(item => item.id === task.assignee_member_id);
+  if (!member) return task.assignee_member_id ? "负责人不可用" : "待分派";
+  return member.name + (member.status === "active" ? "" : "（不可用）");
+}
+
+export function SubareaEntry({ task, context }: { task: Task; context: SubareaContext }) {
+  const [expanded, setExpanded] = useState(false);
+  const questions = context.questions.filter(item => item.subarea_id === task.id);
+  const receipts = context.receipts.filter(item => item.subarea_id === task.id);
+  const count = questions.length;
+  const action = count ? count + " 项待答" : "已答回执";
+  const unread = context.unread.get(streamKey(context.path, task.id))?.unread;
+  return <div className="subarea-entry">
+    <div className="subarea-row">
+      <button type="button" className="subarea-open" aria-current={context.current === task.id || undefined}
+        onClick={() => context.onOpen(task.id)} title={task.title}>
+        <Icon name="hash" size={17} />
+        <strong>{task.title}</strong>
+        <span className="subarea-owner">{owner(task, context)}</span>
+        <span data-state={task.status}>{taskStates[task.status]}</span>
+        {!!unread && <span className="subarea-unread" aria-label={unread + " 条未读"}>{unread}</span>}
+      </button>
+      {(count > 0 || receipts.length > 0) && <button type="button" aria-label={task.title + "，" + action}
+        className="subarea-questions" data-pending={count > 0} aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}>{action}<Icon name="down" size={14} /></button>}
+    </div>
+    {expanded && [...questions, ...receipts].map(item =>
+      <DecisionCard key={item.id + ":" + item.version} decision={item} members={context.members} onAnswer={context.onAnswer} inline />)}
+  </div>;
+}
+
+function creationBody(draft: SubareaInput) {
+  return { ...draft, title: draft.title.trim(), description: draft.description?.trim() || undefined };
+}
+
+export function clearSentSubarea(path: string, body: unknown) {
+  const key = "aw:v1:create:" + path.slice(0, -"/subareas".length);
+  const draft = readLocal<SubareaInput | null>(key, null);
+  if (draft && typeof draft.title === "string" && JSON.stringify(creationBody(draft)) === JSON.stringify(body)) localStorage.removeItem(key);
+}
+
+function CreateSubarea({ context, onBack }: { context: SubareaContext; onBack: () => void }) {
+  const key = "aw:v1:create:" + context.path;
+  const [draft, setDraft] = useState(() => readLocal<SubareaInput>(key, { title: "" }));
+  const write = useWrite(request, context.onRefresh);
+  const names = recipientNames(context.members);
+  const members = context.members.filter(item => !item.task_id && item.status === "active");
+  const missing = draft.assignee_member_id && !members.some(item => item.id === draft.assignee_member_id);
+  const form = useRef<HTMLFormElement>(null);
+  function change(fields: Partial<SubareaInput>) {
+    const next = { ...draft, ...fields };
+    setDraft(next);
+    writeLocal(key, next);
+  }
+
+  async function create() {
+    if (missing || !draft.title.trim() || write.busy) return;
+    const task = await write.send<Task>(context.path + "/subareas", "POST", creationBody(draft), "");
+    if (!task) return;
+    if (localStorage.getItem(key) === JSON.stringify(draft)) localStorage.removeItem(key);
+    if (form.current) context.onOpen(task.id);
+  }
+
+  return <form className="ws-form" ref={form} onSubmit={event => {
+    event.preventDefault();
+    void create();
+  }}>
+    <label>子区名称<input required autoFocus value={draft.title} disabled={write.busy} placeholder="要完成什么？"
+      onChange={event => change({ title: event.target.value })} /></label>
+    <label>需求<textarea rows={4} value={draft.description ?? ""} disabled={write.busy} placeholder="补充目标、背景或约束"
+      onChange={event => change({ description: event.target.value })} /></label>
+    <label>负责人<select value={draft.assignee_member_id ?? ""} disabled={write.busy}
+      onChange={event => change({ assignee_member_id: event.target.value || undefined })}>
+      <option value="">频道默认接话人</option>
+      {missing && <option value={draft.assignee_member_id}>原负责人不可用，请重新选择</option>}
+      {members.map(item => <option key={item.id} value={item.id}>{names.get(item.id)?.recipient}</option>)}
+    </select></label>
+    <ReferenceList items={draft.references} onRemove={item => change({ references: draft.references?.filter(other => other !== item) })} />
+    <ReferencePicker path={context.path} selected={draft.references}
+      onSelect={item => change({ references: [...draft.references ?? [], item] })} />
+    {write.feedback}
+    <div className="button-row">
+      <button type="button" disabled={write.busy} onClick={onBack}>返回列表</button>
+      <button className="primary" disabled={write.busy || !draft.title.trim() || !!missing}>创建并开始</button>
+    </div>
+  </form>;
+}
+
+export function Subareas({ context, onBrowse }: { context: SubareaContext; onBrowse: () => void }) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [creating, setCreating] = useState(false);
+  const [query, setQuery] = useState("");
+  const dialog = useRef<HTMLDialogElement>(null);
+  const count = context.questions.filter(item => item.subarea_id).length;
+  useLayoutEffect(() => {
+    if (!open) return;
+    dialog.current?.showModal();
+    dialog.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+  }, [open]);
+  const keyword = query.trim().toLocaleLowerCase();
+  const results = context.tasks?.filter(task => task.title.toLocaleLowerCase().includes(keyword));
+  const groups = [
+    { label: "活跃", tasks: results?.filter(task => task.status !== "completed") },
+    { label: "已完成", tasks: results?.filter(task => task.status === "completed") },
+  ];
+  const inDialog = { ...context, onOpen: (id?: string) => {
+    dialog.current?.close();
+    context.onOpen(id);
+  } };
+  return <>
+    <button ref={trigger} type="button" className="subarea-trigger" aria-label="子区" title="子区" aria-haspopup="dialog" aria-expanded={open}
+      aria-description={count ? count + " 项待答" : undefined} onClick={() => {
+        setCreating(false);
+        setQuery("");
+        onBrowse();
+        setOpen(true);
+      }}>子区{count > 0 && <span className="notification-count">{count}</span>}</button>
+    {open && <dialog ref={dialog} className="tree-modal subarea-dialog" aria-label="子区" onClose={() => { setOpen(false); trigger.current?.focus(); }}
+      onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
+      <div>
+        <header>
+          <h2>{creating ? "创建子区" : "子区"}</h2>
+          {!context.readOnly && !creating && <button type="button" className="primary" onClick={() => setCreating(true)}><Icon name="plus" size={15} />创建</button>}
+          <button type="button" className="icon-button" aria-label="关闭子区" onClick={() => dialog.current?.close()}><Icon name="close" /></button>
+        </header>
+        {creating && !context.readOnly ? <CreateSubarea context={inDialog} onBack={() => setCreating(false)} /> : <>
+          <input type="search" autoFocus aria-label="搜索子区" placeholder="按名称搜索" value={query} onChange={event => setQuery(event.target.value)} />
+          {context.error && <p role="alert">{context.error}</p>}
+          {!results && !context.error && <p role="status">正在读取子区…</p>}
+          {results && !results.length && <p className="muted">{keyword ? "没有匹配的子区" : "暂无子区"}</p>}
+          {groups.map(group => group.tasks?.length ? <section key={group.label} aria-label={group.label}>
+            <h3>{group.label} · {group.tasks.length}</h3>
+            {group.tasks.map(task => <SubareaEntry key={task.id} task={task} context={inDialog} />)}
+          </section> : null)}
+        </>}
+      </div>
+    </dialog>}
+  </>;
+}
+
+export function SubareaBar({ task, context, onDetails }: {
+  task?: Task; context: SubareaContext; onDetails: (id: string) => void;
+}) {
+  return <section aria-label="当前子区" className="subarea-bar">
+    <button type="button" aria-label="返回主频道" title="返回主频道" onClick={() => context.onOpen()}><Icon name="back" size={18} />主频道</button>
+    {task ? <>
+      <strong title={task.title}>{task.title}</strong>
+      <span>{owner(task, context)} · {taskStates[task.status]}</span>
+      <button type="button" onClick={() => onDetails(task.id)}>详情</button>
+    </> : <span>{context.error || (context.tasks ? "无法找到子区" : "正在读取子区…")}</span>}
+  </section>;
+}

@@ -1,5 +1,5 @@
-import { channelPath, getAnswerPath, pendingWrites, readLocal } from "../../api/client";
-import type { AnswerInput, Decision, Message } from "../../api/types";
+import { channelPath, getAnswerPath, pendingWrites, readLocal, streamKey } from "../../api/client";
+import type { AnswerInput, Decision, Message, MessageInput } from "../../api/types";
 import { clearSentDraft, draftStorageKey, emptyDraft, type Draft, type Quote } from "./draft";
 
 export const answerDraftKey = ({ id, version }: Pick<Decision, "id" | "version">) => `aw:v1:answer:${id}:${version}`;
@@ -40,12 +40,12 @@ export function matchAnswer(path: string, draft: Draft, latest?: Message, decisi
   if (labels?.filter(option => option.label.trim() === choice).length === 1) return answerQuote(latest, d, true);
 }
 
-export function pendingChatWrite(path: string) {
+export function pendingChatWrite(path: string, subareaId?: string) {
   return pendingWrites().find(write => {
     if (write.method !== "POST") return false;
-    if (write.path === path + "/messages") return true;
+    if (write.path === path + "/messages") return (write.body as MessageInput | undefined)?.subarea_id === subareaId;
     const source = (write.body as AnswerInput | undefined)?.chat_source;
-    return !!source && write.path.endsWith("/answer") && channelPath(source) === path;
+    return !!source && write.path.endsWith("/answer") && channelPath(source) === path && source.subarea_id === subareaId;
   });
 }
 
@@ -53,10 +53,10 @@ export function clearSentAnswer(url: string, body: AnswerInput) {
   const source = body.chat_source;
   if (!source) return false;
   const path = channelPath(source);
-  const draft = readLocal(draftStorageKey(path), emptyDraft);
+  const draft = readLocal(draftStorageKey(streamKey(path, source.subarea_id)), emptyDraft);
   const target = draft.quote?.answer;
   if (!target || target.version !== body.version || getAnswerPath(target.id) !== url) return false;
-  const cleared = clearSentDraft(path + "/messages", { content: body.text, reply_to_message_id: source.message_id });
+  const cleared = clearSentDraft(path + "/messages", { content: body.text, subarea_id: source.subarea_id, reply_to_message_id: source.message_id });
   if (cleared) localStorage.removeItem(answerDraftKey(target));
   return cleared;
 }

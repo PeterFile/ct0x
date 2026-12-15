@@ -138,14 +138,19 @@
 }
 
 .project-tools {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 104px), 1fr));
+  display: flex;
   gap: var(--space-1);
-  margin: 0 var(--space-2) var(--space-2) 80px;
-  border-top: var(--border-rule);
-  padding-top: var(--space-2);
+  margin-right: auto;
 }
-.project-tools .channel-tool { gap: 6px; font-size: 13px; color: var(--color-muted); justify-content: center; }
-.project-tools .channel-tool:first-child { grid-column: 1 / -1; }
+.project-tools .channel-tool {
+  gap: 6px;
+  font-size: 13px;
+  color: var(--color-muted);
+  justify-content: center;
+  min-height: 26px;
+  padding: 0 6px;
+  width: auto;
+}
+@media (max-width: 54rem) { .project-tools { display: none; } }
 .project-tools .channel-tool:hover { color: var(--color-heading); }
 .tree-modal .ws-form :is(select, input) { min-height: 38px; }

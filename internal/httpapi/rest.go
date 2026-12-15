@@ -87,7 +87,7 @@ func readRequest(r *http.Request, fields string) (request, error) {
 		}
 	}
 	q.history = domain.HistoryQuery{PageQuery: q.page, Text: values.Get("q"), MessageID: domain.ID(values.Get("message_id"))}
-	if values.Has("subarea_id") {
+	if values.Has("subarea_id") || (q.history.Text == "" && q.history.MessageID == "") {
 		subarea := domain.ID(values.Get("subarea_id"))
 		q.history.SubareaID = &subarea
 	}

@@ -27,6 +27,7 @@ export type LiveTool = {
 };
 
 type Frame = {
+  subarea_id?: string;
   project_id: string;
   channel_id: string;
   turn_id: string;
@@ -53,7 +54,7 @@ export type LivePart = { order: number; at: number } & (
   | { kind: "receipt"; reason?: string; discardedText: boolean }
 );
 
-export type LiveRunActivity = Pick<Frame, "turn_id" | "attempt_id" | "sequence" | "phase" | "state"> & {
+export type LiveRunActivity = Pick<Frame, "subarea_id" | "turn_id" | "attempt_id" | "sequence" | "phase" | "state"> & {
   member_id: string;
   steerable: boolean;
   text: string;
@@ -75,6 +76,7 @@ function parseFrame(data: string, project: string, channel: string) {
       typeof frame.turn_id !== "string" || !frame.turn_id || !Number.isSafeInteger(frame.sequence) || frame.sequence <= 0 ||
       (frame.text_sequence !== undefined && (!Number.isSafeInteger(frame.text_sequence) || frame.text_sequence < 1 || frame.text_sequence > frame.sequence)) ||
       (frame.base_sequence !== undefined && (!Number.isSafeInteger(frame.base_sequence) || frame.base_sequence < 0)) ||
+      (frame.subarea_id !== undefined && typeof frame.subarea_id !== "string") ||
       (frame.attempt_id !== undefined && typeof frame.attempt_id !== "string") ||
       (frame.member_id !== undefined && typeof frame.member_id !== "string") ||
       (frame.steerable !== undefined && typeof frame.steerable !== "boolean") ||
@@ -245,7 +247,8 @@ export function applyLiveActivity(runs: Runs, data: string, project: string, cha
   if (!frame) return runs;
   const current = runs.get(frame.turn_id);
   const previous = current ?? prior?.get(frame.turn_id);
-  if (previous && ((previous.member_id && frame.member_id && frame.member_id !== previous.member_id) ||
+  if (previous && ((frame.subarea_id && frame.subarea_id !== previous.subarea_id) ||
+      (previous.member_id && frame.member_id && frame.member_id !== previous.member_id) ||
       (previous.attempt_id && frame.attempt_id && frame.attempt_id !== previous.attempt_id))) return runs;
   if (!frame.closed && !frame.replace && frame.base_sequence !== (current?.sequence ?? 0)) return runs;
   const restarted = !current && !previous?.closed && frame.closed && frame.state === "unknown";
@@ -272,6 +275,7 @@ export function applyLiveActivity(runs: Runs, data: string, project: string, cha
   if (frame.closed) result.delete(frame.turn_id);
   result.set(frame.turn_id, {
     turn_id: frame.turn_id,
+    subarea_id: frame.subarea_id ?? previous?.subarea_id,
     member_id: frame.member_id ?? previous?.member_id ?? "",
     attempt_id: frame.attempt_id ?? previous?.attempt_id,
     steerable: state === "running" && frame.steerable === true,

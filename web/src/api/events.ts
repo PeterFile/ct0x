@@ -17,10 +17,11 @@ const emptyActivity: ReadonlyMap<string, LiveRunActivity> = new Map();
 export type Changes = { revision: number; reset: number; events: ReadonlyMap<string, { event: WorkspaceEvent; revision: number }> };
 export const eventKey = (type: EventType, scope?: Partial<Scope>) => JSON.stringify([type, scope?.project_id ?? "", scope?.channel_id ?? ""]);
 
-export function useEvents(activityScope?: Pick<Scope, "project_id" | "channel_id">) {
+export function useEvents(activityScope?: Scope & { subarea_id?: string }) {
   const project = activityScope?.project_id ?? "";
   const channel = activityScope?.channel_id ?? "";
-  const selection = JSON.stringify([project, channel]);
+  const area = activityScope?.subarea_id;
+  const selection = JSON.stringify([project, channel, area]);
   const [changes, setChanges] = useState<Changes>({ revision: 0, reset: 0, events: new Map() });
   const [status, setStatus] = useState<"connecting" | "live" | "offline">("connecting");
   const [activity, setActivity] = useState({ selection, runs: emptyActivity, prior: emptyActivity, fresh: false });
@@ -92,6 +93,7 @@ export function useEvents(activityScope?: Pick<Scope, "project_id" | "channel_id
         after: durable.cursor,
         activity_project_id: channel ? project : "",
         activity_channel_id: project ? channel : "",
+        activity_subarea_id: project && channel ? area : undefined,
       }));
       source = connection;
       let closed = false;
@@ -134,6 +136,6 @@ export function useEvents(activityScope?: Pick<Scope, "project_id" | "channel_id
       source.close();
       clearTimeout(retry);
     };
-  }, [project, channel, selection, durable]);
+  }, [project, channel, area, selection, durable]);
   return { changes, status, activity: activity.selection === selection ? activity.runs : emptyActivity, activityFresh: activity.selection === selection && activity.fresh };
 }
