@@ -343,7 +343,7 @@ func performLiveCSVWork(ctx context.Context, f fixture, request domain.RunReques
 		}
 		out, err := call(domain.ToolCreateTask, domain.ToolCreateTaskInput{
 			ToolWrite: domain.ToolWrite{IdempotencyKey: "propose-csv"}, SourceMessageID: run.Trigger.ID,
-			Title: "修复导出列顺序", AcceptanceQuote: "必须兼容旧版 CSV",
+			Title: "修复导出列顺序", RequirementQuote: "必须兼容旧版 CSV",
 		})
 		if err != nil {
 			return "", false, err

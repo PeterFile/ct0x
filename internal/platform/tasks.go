@@ -48,7 +48,7 @@ func assignAuthorized(tx domain.Transaction, scope domain.Scope, task domain.Tas
 	var a domain.Assignment
 	m := domain.Mandate{ID: newID(), Scope: scope, TaskID: task.ID, TaskRevision: task.Revision, AuthorityGeneration: auth.generation,
 		AuthorityKind: auth.kind, PolicyRevision: p.Revision, OriginMessageID: auth.source, ParentMandateID: auth.parent, Objective: task.Title, Description: task.Description,
-		Acceptance: task.Acceptance, AssigneeMemberID: member, Status: domain.MandateActive, CreatedAt: now()}
+		Requirement: task.Requirement, AssigneeMemberID: member, Status: domain.MandateActive, CreatedAt: now()}
 	if member != "" {
 		worker, err := tx.Member(scope, member)
 		if err != nil {

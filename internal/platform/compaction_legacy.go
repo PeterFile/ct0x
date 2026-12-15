@@ -110,7 +110,7 @@ statements:
 			if notice, restricted := notices[source.ID]; restricted {
 				kept[i].Text = "历史消息原文见来源"
 				if len(statement.Sources) == 1 {
-					text := preparationNoticeText(notice.Title, notice.Description, notice.Acceptance)
+					text := preparationNoticeText(notice.Title, notice.Description, notice.Requirement)
 					if len(text) > 256 {
 						cut := 256
 						for !utf8.RuneStart(text[cut]) {

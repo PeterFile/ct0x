@@ -181,15 +181,15 @@ type RunExplanation struct {
 
 type ToolCreateTaskInput struct {
 	ToolWrite
-	SourceMessageID     ID              `json:"source_message_id,omitempty"`
-	ObjectiveMessageID  ID              `json:"objective_message_id,omitempty"`
-	AcceptanceMessageID ID              `json:"acceptance_message_id,omitempty"`
-	AcceptanceQuote     string          `json:"acceptance_quote,omitempty"`
-	WorkspaceNeed       PolicyOperation `json:"workspace_need,omitempty"`
-	GrantID             ID              `json:"grant_id,omitempty"`
-	Title               string          `json:"title"`
-	Description         string          `json:"description,omitempty"`
-	Acceptance          string          `json:"acceptance,omitempty"`
+	SourceMessageID      ID              `json:"source_message_id,omitempty"`
+	ObjectiveMessageID   ID              `json:"objective_message_id,omitempty"`
+	RequirementMessageID ID              `json:"requirement_message_id,omitempty"`
+	RequirementQuote     string          `json:"requirement_quote,omitempty"`
+	WorkspaceNeed        PolicyOperation `json:"workspace_need,omitempty"`
+	GrantID              ID              `json:"grant_id,omitempty"`
+	Title                string          `json:"title"`
+	Description          string          `json:"description,omitempty"`
+	Requirement          string          `json:"requirement,omitempty"`
 }
 
 type ToolProposeDecisionInput struct {

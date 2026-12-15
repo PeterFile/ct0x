@@ -37,9 +37,9 @@ func TestScopeDeleteCleansDelegationTreeAndExecutionRoots(t *testing.T) {
 		requireOK(t, tx.SaveSession(domain.Session{ID: "sess-owner", Scope: s, MemberID: "owner", ProviderID: "codex", CompactionState: domain.CompactionIdle, CreatedAt: at, UpdatedAt: at}))
 		requireOK(t, tx.InsertTurn(domain.Turn{ID: "t-owner", Scope: s, MemberID: "owner", SessionID: "sess-owner", DeliveryID: "d-owner", WakeupID: "w-owner", ClaimToken: "t1", State: domain.RunSucceeded, CreatedAt: at, UpdatedAt: at}))
 		requireOK(t, tx.SaveTask(domain.Task{ID: "task-tree", ProjectID: s.ProjectID, ChannelID: s.ChannelID, Revision: 1,
-			TaskInput: domain.TaskInput{Title: "委派树", Acceptance: "验收", AssigneeMemberID: "owner", Kind: domain.CodingTask, WorkspaceWrite: true}, Status: domain.TaskOpen, CreatedAt: at}))
+			TaskInput: domain.TaskInput{Title: "委派树", Requirement: "验收", AssigneeMemberID: "owner", Kind: domain.CodingTask, WorkspaceWrite: true}, Status: domain.TaskOpen, CreatedAt: at}))
 		requireOK(t, tx.InsertMandate(domain.Mandate{ID: "man-tree", Scope: s, TaskID: "task-tree", TaskRevision: 1, AuthorityGeneration: 1,
-			AuthorityKind: domain.ExplicitAuthority, PolicyRevision: 1, Objective: "委派树", Acceptance: "验收", AssigneeMemberID: "owner", Status: domain.MandateActive, CreatedAt: at}))
+			AuthorityKind: domain.ExplicitAuthority, PolicyRevision: 1, Objective: "委派树", Requirement: "验收", AssigneeMemberID: "owner", Status: domain.MandateActive, CreatedAt: at}))
 		requireOK(t, tx.SaveAssignment(domain.Assignment{ID: "asn-tree", ProjectID: s.ProjectID, ChannelID: s.ChannelID,
 			TaskID: "task-tree", MandateID: "man-tree", MemberID: "owner", Status: domain.AssignmentActive, CreatedAt: at}))
 		requireOK(t, tx.SaveAttempt(domain.Attempt{ID: "att-owner", ProjectID: s.ProjectID, ChannelID: s.ChannelID,
@@ -183,9 +183,9 @@ func TestTwoConnectionConcurrentDirectoryWriteLockContention(t *testing.T) {
 			requireOK(t, tx.InsertTurn(domain.Turn{ID: "turn-" + id, Scope: scope, MemberID: id, SessionID: "sess-" + id, DeliveryID: "del-" + id, WakeupID: "wake-" + id, ClaimToken: "tok-" + string(id), State: domain.RunStarting, CreatedAt: at, UpdatedAt: at}))
 		}
 		requireOK(t, tx.SaveTask(domain.Task{ID: "task-lock", ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, Revision: 1,
-			TaskInput: domain.TaskInput{Title: "并发锁", Acceptance: "验收", AssigneeMemberID: "w1", Kind: domain.CodingTask, WorkspaceWrite: true}, Status: domain.TaskOpen, CreatedAt: at}))
+			TaskInput: domain.TaskInput{Title: "并发锁", Requirement: "验收", AssigneeMemberID: "w1", Kind: domain.CodingTask, WorkspaceWrite: true}, Status: domain.TaskOpen, CreatedAt: at}))
 		requireOK(t, tx.InsertMandate(domain.Mandate{ID: "man-lock", Scope: scope, TaskID: "task-lock", TaskRevision: 1, AuthorityGeneration: 1,
-			AuthorityKind: domain.ExplicitAuthority, PolicyRevision: 1, Objective: "并发锁", Acceptance: "验收", AssigneeMemberID: "w1", Status: domain.MandateActive, CreatedAt: at}))
+			AuthorityKind: domain.ExplicitAuthority, PolicyRevision: 1, Objective: "并发锁", Requirement: "验收", AssigneeMemberID: "w1", Status: domain.MandateActive, CreatedAt: at}))
 		requireOK(t, tx.SaveAssignment(domain.Assignment{ID: "asn-lock", ProjectID: scope.ProjectID, ChannelID: scope.ChannelID,
 			TaskID: "task-lock", MandateID: "man-lock", MemberID: "w1", Status: domain.AssignmentActive, CreatedAt: at}))
 		for _, id := range []domain.ID{"w1", "w2", "w3", "w4"} {
@@ -281,10 +281,10 @@ func TestScopeDeleteCleansDelegationDirectoryReads(t *testing.T) {
 	f.seed(t)
 	s, at := f.scope, f.at
 	task := domain.Task{ID: "task", ProjectID: s.ProjectID, ChannelID: s.ChannelID,
-		TaskInput: domain.TaskInput{Title: "任务", Acceptance: "完成", AssigneeMemberID: "owner", Kind: domain.CodingTask},
+		TaskInput: domain.TaskInput{Title: "任务", Requirement: "完成", AssigneeMemberID: "owner", Kind: domain.CodingTask},
 		Revision:  1, Status: domain.TaskOpen, CreatedAt: at}
 	mandate := domain.Mandate{ID: "mandate", Scope: s, TaskID: task.ID, TaskRevision: 1, AuthorityGeneration: 1,
-		AuthorityKind: domain.ExplicitAuthority, PolicyRevision: 1, Objective: "任务", Acceptance: "完成",
+		AuthorityKind: domain.ExplicitAuthority, PolicyRevision: 1, Objective: "任务", Requirement: "完成",
 		AssigneeMemberID: "owner", Status: domain.MandateActive, CreatedAt: at}
 	assignment := domain.Assignment{ID: "assignment", ProjectID: s.ProjectID, ChannelID: s.ChannelID, TaskID: task.ID, MandateID: mandate.ID,
 		MemberID: "owner", Status: domain.AssignmentActive, CreatedAt: at}

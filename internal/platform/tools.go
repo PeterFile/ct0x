@@ -348,7 +348,10 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		}
 		if id.TaskID != "" {
 			return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.Task, error) {
-				input := domain.TaskInput{Title: in.Title, Description: in.Description, Acceptance: in.Acceptance}
+				if in.RequirementMessageID != "" || in.RequirementQuote != "" {
+					return domain.Task{}, domain.Invalid
+				}
+				input := domain.TaskInput{Title: in.Title, Description: in.Description, Requirement: in.Requirement}
 				return splitTask(tx, events, a, input)
 			})
 		}
@@ -658,6 +661,9 @@ func proposeChatWork(tx domain.Transaction, events *[]domain.Event, a access, in
 	if a.wakeup.TaskID != "" || strings.TrimSpace(in.Title) == "" || !toolActive(a.turn) || a.turn.AcceptedAt == nil {
 		return out, domain.Forbidden
 	}
+	if in.Requirement != "" || (in.RequirementMessageID != "" && in.RequirementQuote == "") {
+		return out, domain.Invalid
+	}
 	if in.WorkspaceNeed == domain.ReadOnlyInvestigation && in.SourceMessageID != "" {
 		source, err := tx.Message(a.turn.Scope, in.SourceMessageID)
 		if err != nil {
@@ -723,12 +729,8 @@ func proposeChatWork(tx domain.Transaction, events *[]domain.Event, a access, in
 		work.Limit = routeproposal.ReadOnly
 	}
 	proposal := routeproposal.Proposal{Intent: routeproposal.NewWork, GoalSummary: in.Title, ObjectiveMessageID: in.ObjectiveMessageID, Workspace: work}
-	requirement := in.AcceptanceQuote
-	if requirement == "" {
-		requirement = in.Acceptance
-	}
-	if requirement != "" {
-		proposal.Requirement = &routeproposal.SupplementalRequirement{MessageID: in.AcceptanceMessageID, Quote: requirement}
+	if in.RequirementQuote != "" {
+		proposal.Requirement = &routeproposal.SupplementalRequirement{MessageID: in.RequirementMessageID, Quote: in.RequirementQuote}
 	}
 	out.Decision, out.Task, err = admitChatProposal(tx, events, source, []domain.ID{a.member.ID}, proposal, nil)
 	return out, err

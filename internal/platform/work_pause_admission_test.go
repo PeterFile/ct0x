@@ -226,7 +226,7 @@ func TestRoutedSupplementalRequirementCannotAuthorizeWriting(t *testing.T) {
 	result := readInvestigationChat(t, routeFixtureAPI(f, libraryAPI(t, f), route), f.scope, "work-with-quote",
 		domain.MessageInput{Content: "请修复当前项目的 CSV 导出。", ReplyToMessageID: prior.Message.ID})
 	if result.Task != nil || result.Decision == nil || result.Decision.SourceMessageID != result.Message.ID ||
-		result.Decision.Question.RequestedTask == nil || result.Decision.Question.RequestedTask.Acceptance != route.RequirementQuote {
+		result.Decision.Question.RequestedTask == nil || result.Decision.Question.RequestedTask.Requirement != route.RequirementQuote {
 		t.Fatalf("引用旧消息作为补充要求后，本次写入仍须等待授权，得到 %+v", result)
 	}
 }

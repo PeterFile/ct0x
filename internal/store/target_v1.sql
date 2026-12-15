@@ -402,7 +402,7 @@ CREATE TABLE tasks (
     channel_id TEXT NOT NULL,
     title TEXT NOT NULL CHECK(trim(title) <> ''),
     description TEXT NOT NULL DEFAULT '',
-    acceptance TEXT NOT NULL DEFAULT '',
+    requirement TEXT NOT NULL DEFAULT '',
     kind TEXT NOT NULL DEFAULT 'general' CHECK(kind IN ('general', 'coding')),
     workspace_write INTEGER NOT NULL DEFAULT 0 CHECK(workspace_write IN (0, 1)),
     assignee_member_id TEXT,
@@ -451,7 +451,7 @@ CREATE TABLE mandates (
     policy_revision TEXT NOT NULL CHECK(policy_revision <> ''),
     objective TEXT NOT NULL CHECK(trim(objective) <> ''),
     description TEXT NOT NULL DEFAULT '',
-    acceptance TEXT NOT NULL DEFAULT '',
+    requirement TEXT NOT NULL DEFAULT '',
     assignee_member_id TEXT,
     grant_ids_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(grant_ids_json) AND json_type(grant_ids_json) = 'array'),
     status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'revoked', 'superseded')),
@@ -872,7 +872,7 @@ WHEN OLD.status IN ('revoked', 'superseded')
   OR NEW.policy_revision <> OLD.policy_revision
   OR NEW.objective <> OLD.objective
   OR NEW.description <> OLD.description
-  OR NEW.acceptance <> OLD.acceptance
+  OR NEW.requirement <> OLD.requirement
   OR NEW.assignee_member_id IS NOT OLD.assignee_member_id
   OR NEW.grant_ids_json <> OLD.grant_ids_json
   OR NEW.created_at <> OLD.created_at

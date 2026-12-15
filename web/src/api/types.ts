@@ -293,7 +293,7 @@ export type TaskKind = "general" | "coding";
 export interface TaskInput {
   title: string;
   description?: string;
-  acceptance?: string;
+  requirement?: string;
   assignee_member_id?: ID;
   kind?: TaskKind;
   workspace_write?: boolean;
@@ -323,7 +323,7 @@ export interface Mandate extends Scope {
   origin_message_id?: ID;
   objective: string;
   description?: string;
-  acceptance?: string;
+  requirement?: string;
   assignee_member_id?: ID;
   grant_ids?: ID[];
   status: "active" | "revoked" | "superseded";
@@ -1191,11 +1191,11 @@ export interface MemberTools {
   read_attachment: Command<{ attachment_id: ID; offset?: number; length?: number }, AttachmentContent>;
   read_history: Command<PageQuery & { message_id?: ID }, Page<Message>>;
   publish_run_explanation: Command<ToolWrite & { text: string }, { turn_id: ID; text: string; created_at: Timestamp }>;
-  create_task: Command<ToolWrite & Pick<TaskInput, "title" | "description" | "acceptance"> & {
+  create_task: Command<ToolWrite & Pick<TaskInput, "title" | "description" | "requirement"> & {
     source_message_id?: ID;
     objective_message_id?: ID;
-    acceptance_message_id?: ID;
-    acceptance_quote?: string;
+    requirement_message_id?: ID;
+    requirement_quote?: string;
     workspace_need?: PolicyOperation;
     grant_id?: ID;
   }, MessageResult>;

@@ -238,10 +238,10 @@ func TestRepositoryPersistsTaskExecutionAndAttachmentReceipts(t *testing.T) {
 	f.seed(t)
 	s, at := f.scope, f.at
 	task := domain.Task{ID: "task", ProjectID: s.ProjectID, ChannelID: s.ChannelID,
-		TaskInput: domain.TaskInput{Title: "任务", Acceptance: "完成", AssigneeMemberID: "owner", Kind: domain.CodingTask},
+		TaskInput: domain.TaskInput{Title: "任务", Requirement: "完成", AssigneeMemberID: "owner", Kind: domain.CodingTask},
 		Revision:  1, Status: domain.TaskOpen, CreatedAt: at}
 	mandate := domain.Mandate{ID: "mandate", Scope: s, TaskID: task.ID, TaskRevision: 1, AuthorityGeneration: 1,
-		AuthorityKind: domain.ExplicitAuthority, PolicyRevision: 1, Objective: "任务", Acceptance: "完成",
+		AuthorityKind: domain.ExplicitAuthority, PolicyRevision: 1, Objective: "任务", Requirement: "完成",
 		AssigneeMemberID: "owner", Status: domain.MandateActive, CreatedAt: at}
 	assignment := domain.Assignment{ID: "assignment", ProjectID: s.ProjectID, ChannelID: s.ChannelID, TaskID: task.ID, MandateID: mandate.ID,
 		MemberID: "owner", Status: domain.AssignmentActive, CreatedAt: at}

@@ -88,7 +88,7 @@ func sliceAssign(t *testing.T, f fixture, task domain.Task, member domain.Member
 	at := time.Now().UTC()
 	mandate := domain.Mandate{ID: task.ID + "-mandate", Scope: scope, TaskID: task.ID, TaskRevision: task.Revision,
 		AuthorityGeneration: 1, AuthorityKind: domain.ExplicitAuthority, PolicyRevision: 1,
-		Objective: task.Title, Acceptance: task.Acceptance, AssigneeMemberID: member.ID, GrantIDs: grants, Status: domain.MandateActive, CreatedAt: at}
+		Objective: task.Title, Requirement: task.Requirement, AssigneeMemberID: member.ID, GrantIDs: grants, Status: domain.MandateActive, CreatedAt: at}
 	assignment := domain.Assignment{ID: task.ID + "-assignment", ProjectID: scope.ProjectID, ChannelID: scope.ChannelID,
 		TaskID: task.ID, MandateID: mandate.ID, MemberID: member.ID, Status: domain.AssignmentActive, CreatedAt: at}
 	var attempt domain.Attempt

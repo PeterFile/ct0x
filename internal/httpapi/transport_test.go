@@ -427,6 +427,13 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 			t.Fatalf("open or duplicate schema: %+v", tool)
 		}
 		names[tool.Name] = true
+		if tool.Name == string(domain.ToolCreateTask) {
+			for _, field := range []string{"requirement", "requirement_quote", "requirement_message_id"} {
+				if tool.InputSchema.Properties[field] == nil {
+					t.Fatalf("建任务工具缺少 %s", field)
+				}
+			}
+		}
 		if tool.Name == "submit_result" || tool.Name == "publish_artifact" || tool.Name == "read_artifact" {
 			t.Fatal("removed tool still advertised")
 		}
@@ -467,7 +474,9 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 		{"read_workspace_file", `"read_grant_id":"grant","path":"data","version_id":"v"`},
 		{"write_workspace_file", `"idempotency_key":"write-1","write_grant_id":"grant","path":"data"`},
 		{"write_workspace_file", `"idempotency_key":"write-1","write_grant_id":"grant","path":"data","content":"x","artifact_id":"a"`},
-		{"create_task", `"title":"题目","acceptance":"标准"`},
+		{"create_task", parameters + `,"acceptance":"标准"`},
+		{"create_task", parameters + `,"acceptance_quote":"标准"`},
+		{"create_task", parameters + `,"acceptance_message_id":"message"`},
 		{"submit_result", `"idempotency_key":"submit-1","summary":"已修复"`},
 		{"unknown", ``},
 	} {

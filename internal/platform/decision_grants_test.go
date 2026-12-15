@@ -500,7 +500,7 @@ func TestConsoleWorkspaceGrantProposalCoalescesOnlyWhileCurrent(t *testing.T) {
 	f := newFixture(t)
 	identity := startConsoleRun(t, f)
 	old := writeGrant(t, f, identity.MemberID, "old draft grant")
-	draft, err := f.s.CreateTask(f.ctx, identity.Scope, domain.TaskInput{Title: "目录更新", Acceptance: "通过复核", WorkspaceWrite: true}, key("draft"))
+	draft, err := f.s.CreateTask(f.ctx, identity.Scope, domain.TaskInput{Title: "目录更新", Requirement: "通过复核", WorkspaceWrite: true}, key("draft"))
 	if err != nil {
 		t.Fatal(err)
 	}

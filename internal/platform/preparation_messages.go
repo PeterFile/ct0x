@@ -36,10 +36,10 @@ func sanitizePreparationMessages(r domain.Reader, scope domain.Scope, batches ..
 		for i := range messages {
 			m := &messages[i]
 			if n, ok := notices[m.ID]; ok {
-				m.Content = preparationNoticeText(n.Title, n.Description, n.Acceptance)
+				m.Content = preparationNoticeText(n.Title, n.Description, n.Requirement)
 			}
 			if n, ok := notices[m.ReplyToMessageID]; ok {
-				quote := []rune(preparationNoticeText(n.Title, n.Description, n.Acceptance))
+				quote := []rune(preparationNoticeText(n.Title, n.Description, n.Requirement))
 				m.QuoteExcerpt = string(quote[:min(len(quote), 240)])
 			}
 		}

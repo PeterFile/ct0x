@@ -43,7 +43,7 @@ func linkTaskOrigin(tx domain.Transaction, scope domain.Scope, taskID domain.ID,
 	if err := linkTaskMessage(tx, scope, taskID, input.ObjectiveMessageID, domain.Platform, "objective"); err != nil {
 		return err
 	}
-	return linkTaskMessage(tx, scope, taskID, input.AcceptanceMessageID, domain.Platform, "acceptance")
+	return linkTaskMessage(tx, scope, taskID, input.RequirementMessageID, domain.Platform, "requirement")
 }
 
 func applyChatTask(tx domain.Transaction, events *[]domain.Event, source domain.Message, taskID domain.ID, action string, handoverMemberID domain.ID) (*domain.Decision, *domain.Task, error) {

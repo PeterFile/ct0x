@@ -239,7 +239,7 @@ it("未启动取消恢复不显示执行对账，仅正式对账展示审计证�
 const policy = { ...scope, id: "policy", tier: "chat_only", revision: 7, max_admissions: 4, max_members: 10, max_invite_hops: 2, discussion_budget: 1 };
 const decision = {
   ...scope, id: "need-write", kind: "authorization", status: "open", version: 2, source_message_id: "message",
-  question: { text: "允许保存计划吗？", action: "authorize_work", policy_revision: 7, options: [{ label: "授权本次", effect: "authorize" }, { label: "永久放行", effect: "authorize_permanent" }], requested_task: { title: "保存计划", acceptance: "计划写入授权目录", workspace_write: true } },
+  question: { text: "允许保存计划吗？", action: "authorize_work", policy_revision: 7, options: [{ label: "授权本次", effect: "authorize" }, { label: "永久放行", effect: "authorize_permanent" }], requested_task: { title: "保存计划", requirement: "计划写入授权目录", workspace_write: true } },
 };
 
 it("在策略影子预览上直接按原事项版本作答", async () => {

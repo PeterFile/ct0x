@@ -1,6 +1,7 @@
 package platform_test
 
 import (
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -41,14 +42,23 @@ func TestPreparationSplitUsesCurrentParentSources(t *testing.T) {
 	}
 	api := libraryAPI(t, f)
 	in := domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "split-preparation"},
-		Title: "准备可复核的条目表", Description: "从北区样本整理登记页", Acceptance: "清单各项可以回查"}
+		Title: "准备可复核的条目表", Description: "从北区样本整理登记页", Requirement: "清单各项可以回查"}
+	forged := in
+	forged.IdempotencyKey = "forged-requirement"
+	forged.RequirementMessageID, forged.RequirementQuote = goal.ID, "保留登记日期"
+	rejected := libraryRequest(t, api, http.MethodPost, domain.MemberMCPPath, "", run.request.MCPToken, map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": domain.ToolCreateTask, "arguments": forged},
+	})
+	if got := libraryResponse[libraryRPCResult](t, rejected, http.StatusOK); got.Error.Code != -32602 {
+		t.Fatalf("拆分准备工作不能伪装成用户要求，错误码 %d", got.Error.Code)
+	}
 	child, err := policyMCP[domain.Task](t, api, run.request.MCPToken, domain.ToolCreateTask, in)
-	if err != nil || child.ID == "" || child.WorkspaceWrite {
+	if err != nil || child.ID == "" || child.WorkspaceWrite || child.Requirement != in.Requirement {
 		t.Fatalf("authorized preparation = %+v, %v", child, err)
 	}
 	childDetail, err := f.s.Task(f.ctx, f.scope, child.ID)
 	if err != nil || childDetail.Assignment == nil || childDetail.Assignment.MemberID != owner.ID ||
-		childDetail.Mandate == nil || childDetail.Mandate.ParentTaskID != parent.ID ||
+		childDetail.Mandate == nil || childDetail.Mandate.ParentTaskID != parent.ID || childDetail.Mandate.Requirement != in.Requirement ||
 		childDetail.Mandate.PolicyRevision != policy.Revision || len(childDetail.Mandate.GrantIDs) != 0 {
 		t.Fatalf("child did not inherit scoped preparation authority: %+v, %v", childDetail, err)
 	}

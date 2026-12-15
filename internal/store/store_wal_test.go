@@ -443,6 +443,10 @@ func TestRejectArtifactVersionSchemaWithoutChangingWAL(t *testing.T) {
 	checkRejectedRevisionWAL(t, "r21")
 }
 
+func TestRejectPreRequirementSchemaWithoutChangingWAL(t *testing.T) {
+	checkRejectedRevisionWAL(t, "r22")
+}
+
 func checkRejectedRevisionWAL(t *testing.T, revision string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "workspace.db")

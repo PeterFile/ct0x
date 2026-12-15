@@ -168,7 +168,7 @@ func TestMCPDraftApprovalPinsOnlyTheSelectedReadGrant(t *testing.T) {
 				t.Fatalf("discussion received workspace access before approval: %v", err)
 			}
 			proposal := domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "propose"},
-				SourceMessageID: origin.ID, Title: tc.goal, AcceptanceQuote: "列出结论"}
+				SourceMessageID: origin.ID, Title: tc.goal, RequirementQuote: "列出结论"}
 			if tc.read {
 				proposal.WorkspaceNeed, proposal.GrantID = domain.ReadOnlyInvestigation, grant.ID
 			}

@@ -129,7 +129,7 @@ func TestSchedulerDoesNotLaunchDelegationWhileOwnerIsFrozen(t *testing.T) {
 			if _, err := s.SavePolicy(ctx, scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true, DiscussionBudget: 4}, key("policy")); err != nil {
 				t.Fatal(err)
 			}
-			task, err := s.CreateTask(ctx, scope, domain.TaskInput{Title: "主任务", Acceptance: "完成核对", AssigneeMemberID: owner.ID}, key("task"))
+			task, err := s.CreateTask(ctx, scope, domain.TaskInput{Title: "主任务", Requirement: "完成核对", AssigneeMemberID: owner.ID}, key("task"))
 			if err != nil {
 				t.Fatal(err)
 			}

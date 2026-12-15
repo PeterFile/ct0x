@@ -2,7 +2,7 @@ import { useState, useSyncExternalStore } from "react";
 import type { TaskInput } from "../../api/types";
 import type { TaskSource } from "./TaskSources";
 
-export type TaskDraft = Omit<TaskInput, "acceptance"> & {
+export type TaskDraft = Omit<TaskInput, "requirement"> & {
   showOptions?: boolean;
   source?: TaskSource;
   scrollTop?: number;

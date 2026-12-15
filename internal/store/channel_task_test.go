@@ -22,7 +22,7 @@ func TestChannelAndTaskLanesClaimConcurrently(t *testing.T) {
 	requireOK(t, f.db.Update(f.ctx, func(tx domain.Transaction) error {
 		for _, id := range []domain.ID{"csv", "report"} {
 			task := domain.Task{ID: id, ProjectID: s.ProjectID, ChannelID: s.ChannelID,
-				TaskInput: domain.TaskInput{Title: string(id), Acceptance: "完成", Kind: domain.CodingTask},
+				TaskInput: domain.TaskInput{Title: string(id), Requirement: "完成", Kind: domain.CodingTask},
 				Revision:  1, Status: domain.TaskOpen, CreatedAt: at}
 			requireOK(t, tx.SaveTask(task))
 		}
@@ -109,7 +109,7 @@ func TestTaskMessagesReadLateLinksOnceAndFenceScope(t *testing.T) {
 	var first domain.TaskMessageLink
 	requireOK(t, f.db.Update(f.ctx, func(tx domain.Transaction) error {
 		requireOK(t, tx.SaveTask(domain.Task{ID: "csv", ProjectID: s.ProjectID, ChannelID: s.ChannelID,
-			TaskInput: domain.TaskInput{Title: "CSV", Acceptance: "保留表头", Kind: domain.CodingTask},
+			TaskInput: domain.TaskInput{Title: "CSV", Requirement: "保留表头", Kind: domain.CodingTask},
 			Revision:  1, Status: domain.TaskOpen, CreatedAt: f.at}))
 		var err error
 		m := f.message("original")
@@ -169,7 +169,7 @@ func TestClosedTaskArchivesOnlyItsWorkSessions(t *testing.T) {
 	f.seed(t)
 	s := f.scope
 	task := domain.Task{ID: "csv", ProjectID: s.ProjectID, ChannelID: s.ChannelID,
-		TaskInput: domain.TaskInput{Title: "CSV", Acceptance: "保留表头", Kind: domain.CodingTask},
+		TaskInput: domain.TaskInput{Title: "CSV", Requirement: "保留表头", Kind: domain.CodingTask},
 		Revision:  1, Status: domain.TaskOpen, CreatedAt: f.at}
 	requireOK(t, f.db.Update(f.ctx, func(tx domain.Transaction) error {
 		requireOK(t, tx.SaveTask(task))
@@ -245,7 +245,7 @@ func TestTaskHistoryQuoteFollowsTaskLinkAuthorization(t *testing.T) {
 	s := f.scope
 	requireOK(t, f.db.Update(f.ctx, func(tx domain.Transaction) error {
 		requireOK(t, tx.SaveTask(domain.Task{ID: "csv", ProjectID: s.ProjectID, ChannelID: s.ChannelID,
-			TaskInput: domain.TaskInput{Title: "CSV", Acceptance: "保留表头", Kind: domain.CodingTask},
+			TaskInput: domain.TaskInput{Title: "CSV", Requirement: "保留表头", Kind: domain.CodingTask},
 			Revision:  1, Status: domain.TaskOpen, CreatedAt: f.at}))
 		unlinked := f.message("unlinked")
 		unlinked.Content = "频道闲聊详情"

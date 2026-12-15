@@ -22,11 +22,11 @@ func TestMemberCanChatWithTwoIndependentTasksRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	type taskSource struct {
-		title, acceptance string
+		title, requirement string
 	}
 	sources := make(map[domain.ID]taskSource, 2)
 	for _, source := range []taskSource{{"修复导出列顺序", "必须兼容旧版 CSV"}, {"检查重复列", "必须列出重复表头"}} {
-		content := "请开始" + source.title + "，" + source.acceptance
+		content := "请开始" + source.title + "，" + source.requirement
 		message := f.message(t, domain.MessageInput{Content: content}, csvKey(content)).Message
 		sources[message.ID] = source
 	}
@@ -80,7 +80,7 @@ func TestMemberCanChatWithTwoIndependentTasksRunning(t *testing.T) {
 			}
 			mutation := csvKey("admit " + source.title)
 			input := domain.ToolCreateTaskInput{
-				ToolWrite: domain.ToolWrite{IdempotencyKey: mutation.Key}, SourceMessageID: message.ID, Title: source.title, AcceptanceQuote: source.acceptance,
+				ToolWrite: domain.ToolWrite{IdempotencyKey: mutation.Key}, SourceMessageID: message.ID, Title: source.title, RequirementQuote: source.requirement,
 			}
 			reply, err := f.s.CallMemberTool(ctx, identity, domain.MemberCall{
 				Name: domain.ToolCreateTask, Input: input, PayloadSHA256: mutation.PayloadSHA256,

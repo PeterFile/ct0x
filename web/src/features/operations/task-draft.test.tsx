@@ -169,6 +169,7 @@ it.each([false, true])("请求中断时保留草稿，重试原请求只清理�
   expect(fixture.writes[0]).toEqual(fixture.writes[1]);
   expect(fixture.writes[0].body).toMatchObject({ title: goal, assignee_member_id: "one" });
   expect(fixture.writes[0].body).not.toHaveProperty("dependencies");
+  expect(fixture.writes[0].body).not.toHaveProperty("requirement");
   expect(fixture.writes[0].body).not.toHaveProperty("acceptance");
   expect(fixture.writes[0].body).not.toHaveProperty("verification_required");
   click("聊天");

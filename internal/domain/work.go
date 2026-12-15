@@ -30,7 +30,7 @@ const (
 type TaskInput struct {
 	Title       string `json:"title"`
 	Description string `json:"description,omitempty"`
-	Acceptance  string `json:"acceptance,omitempty"`
+	Requirement string `json:"requirement,omitempty"`
 
 	AssigneeMemberID ID       `json:"assignee_member_id,omitempty"`
 	Kind             TaskKind `json:"kind,omitempty"`
@@ -80,7 +80,7 @@ type Mandate struct {
 	ParentMandateID     ID            `json:"parent_mandate_id,omitempty"`
 	Objective           string        `json:"objective"`
 	Description         string        `json:"description,omitempty"`
-	Acceptance          string        `json:"acceptance,omitempty"`
+	Requirement         string        `json:"requirement,omitempty"`
 	AssigneeMemberID    ID            `json:"assignee_member_id,omitempty"`
 	GrantIDs            []ID          `json:"grant_ids,omitempty"`
 	Status              MandateStatus `json:"status"`
@@ -176,9 +176,9 @@ type TaskTextSources struct {
 	ObjectiveMessageID     ID     `json:"objective_message_id,omitempty"`
 	ObjectiveRevision      int64  `json:"objective_revision,omitempty"`
 	GoalSummary            string `json:"goal_summary,omitempty"`
-	AcceptanceMessageID    ID     `json:"acceptance_message_id,omitempty"`
-	AcceptanceRevision     int64  `json:"acceptance_revision,omitempty"`
-	AcceptanceQuote        string `json:"acceptance_quote,omitempty"`
+	RequirementMessageID   ID     `json:"requirement_message_id,omitempty"`
+	RequirementRevision    int64  `json:"requirement_revision,omitempty"`
+	RequirementQuote       string `json:"requirement_quote,omitempty"`
 	PreparationDescription string `json:"preparation_description,omitempty"`
 }
 
@@ -196,7 +196,7 @@ type PreparationNotice struct {
 
 	Title       string
 	Description string
-	Acceptance  string
+	Requirement string
 }
 
 type DecisionKind string

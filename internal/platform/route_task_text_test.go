@@ -21,7 +21,7 @@ func TestTaskGoalAloneDoesNotGrantAuthority(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved, err := f.s.Task(f.ctx, f.scope, task.ID)
-	if err != nil || saved.Title != "核对导出字段" || saved.Acceptance != "" || saved.Assignment != nil || saved.Mandate != nil {
+	if err != nil || saved.Title != "核对导出字段" || saved.Requirement != "" || saved.Assignment != nil || saved.Mandate != nil {
 		t.Fatalf("只填目标应只登记任务，得到 %+v，错误 %v", saved, err)
 	}
 }
@@ -31,12 +31,12 @@ func TestExplicitChatWorkNeedsNoSupplementalRequirement(t *testing.T) {
 	worker := f.member(t, "导出开发", domain.Permanent)
 	out := f.routedMessage(t, domain.MessageInput{Content: "请开始执行导出字段核对。"}, key("start by goal"),
 		fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "核对导出字段", SpeakerNames: []string{worker.Name}})
-	if out.Task == nil || out.Decision != nil || out.Task.Acceptance != "" {
+	if out.Task == nil || out.Decision != nil || out.Task.Requirement != "" {
 		t.Fatalf("明确开工无需补充要求，得到 %+v", out)
 	}
 	saved, err := f.s.Task(f.ctx, f.scope, out.Task.ID)
 	if err != nil || saved.Mandate == nil || saved.Mandate.OriginMessageID != out.Message.ID ||
-		saved.Mandate.AuthorityKind != domain.ExplicitAuthority || saved.Mandate.Acceptance != "" ||
+		saved.Mandate.AuthorityKind != domain.ExplicitAuthority || saved.Mandate.Requirement != "" ||
 		len(saved.Mandate.GrantIDs) != 0 || saved.AssigneeMemberID != worker.ID {
 		t.Fatalf("应仅按这次原话授权文字任务，得到 %+v，错误 %v", saved, err)
 	}
@@ -53,7 +53,7 @@ func TestRoutedTaskTextSnapshotsCurrentRequirement(t *testing.T) {
 	out := f.routedMessage(t, domain.MessageInput{
 		Content: "请整理样本。" + requirement,
 	}, key("current message requirement"), fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: goal, RequirementQuote: requirement, SpeakerNames: []string{owner.Name}})
-	if out.Task == nil || out.Task.Acceptance != requirement || !strings.Contains(out.Task.Description, "目标摘要："+goal) {
+	if out.Task == nil || out.Task.Requirement != requirement || !strings.Contains(out.Task.Description, "目标摘要："+goal) {
 		t.Fatalf("missing task text snapshot: %+v", out)
 	}
 	if err := f.db.View(f.ctx, func(r domain.Reader) error {
@@ -61,15 +61,20 @@ func TestRoutedTaskTextSnapshotsCurrentRequirement(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if origin.GoalSummary != goal || origin.AcceptanceMessageID != out.Message.ID ||
-			origin.AcceptanceRevision != out.Message.Sequence || origin.AcceptanceQuote != requirement {
+		raw, err := json.Marshal(origin.TaskTextSources)
+		if err != nil || !strings.Contains(string(raw), `"requirement_message_id":"`+string(out.Message.ID)+`"`) ||
+			!strings.Contains(string(raw), `"requirement_quote":"`+requirement+`"`) || strings.Contains(string(raw), `"acceptance`) {
+			t.Fatalf("补充要求未保留原话来源 %s %v", raw, err)
+		}
+		if origin.GoalSummary != goal || origin.RequirementMessageID != out.Message.ID ||
+			origin.RequirementRevision != out.Message.Sequence || origin.RequirementQuote != requirement {
 			t.Errorf("source record did not bind the current local user's message: %+v", origin)
 		}
 		task, err := r.Task(f.scope, out.Task.ID)
 		if err != nil {
 			return err
 		}
-		if task.Mandate == nil || task.Mandate.Acceptance != requirement || task.Mandate.Description != out.Task.Description {
+		if task.Mandate == nil || task.Mandate.Requirement != requirement || task.Mandate.Description != out.Task.Description {
 			t.Errorf("mandate lost task text snapshot: %+v", task.Mandate)
 		}
 		return nil

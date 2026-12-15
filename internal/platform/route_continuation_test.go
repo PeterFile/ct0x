@@ -60,7 +60,7 @@ func TestTaskContinuationReusesOnlyCurrentMandate(t *testing.T) {
 			p, err := f.s.Policy(f.ctx, scope)
 			if err != nil || oldTask.Mandate.PolicyRevision != p.Revision || oldTask.Mandate.AuthorityKind != domain.ExplicitAuthority ||
 				oldTask.Mandate.OriginMessageID != answer.AnswerMessageID ||
-				!slices.Equal(oldTask.Mandate.GrantIDs, []domain.ID{grant.ID}) || oldTask.Acceptance != requirement {
+				!slices.Equal(oldTask.Mandate.GrantIDs, []domain.ID{grant.ID}) || oldTask.Requirement != requirement {
 				t.Fatalf("approval did not pin source, policy, grant and requirement: %+v, %v", oldTask, err)
 			}
 			text := "继续处理已确认的导出器工作"
