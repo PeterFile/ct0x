@@ -299,7 +299,7 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 					return d, err
 				}
 				if !eligible(member) {
-					return d, domain.Problem{Code: domain.PreconditionFailed, Message: "原执行成员已不具备交付资格，请重新选择负责人"}
+					return d, domain.Problem{Code: domain.PreconditionFailed, Message: "原执行成员已无法接单，请重新选择负责人"}
 				}
 			}
 			request.AssigneeMemberID = worker

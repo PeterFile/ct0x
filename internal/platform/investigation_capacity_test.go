@@ -797,7 +797,7 @@ func TestQueuedInvestigationPromptIncludesFullScopedSourceReport(t *testing.T) {
 	discussant := f.member(t, "占位执行员", domain.Permanent)
 	worker, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{
 		Name: "只读调查员", Role: "调查", ProviderID: "test", Lifecycle: domain.Permanent,
-		Tools: []domain.ToolName{domain.ToolSubmitResult},
+		Tools: []domain.ToolName{domain.ToolReadTaskProgress},
 	}, key("inv-worker-no-history"))
 	if err != nil {
 		t.Fatal(err)
