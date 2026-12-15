@@ -1,5 +1,6 @@
 import type { AgentRun, Scope } from "../../api/types";
 import { totalTokens as tokenSum, type UsageCall, type UsageTokens, type UsageTotals } from "../../api/usage";
+import { turnCostNotes } from "../usage/costs";
 
 const prices = { actual: "实报", estimated: "估算", subscription: "订阅等价" };
 type Basis = keyof typeof prices;
@@ -75,7 +76,6 @@ export function modelMetrics({ stats }: MeasuredRun, elapsed: string) {
       }
     }
     if (usage.unknown_costs) costs.push("未知 " + tokenCount(usage.unknown_costs) + " 条");
-    if (!costs.length && !usage.unknown_costs) costs.push("$0");
   }
   return {
     metrics: [
@@ -88,7 +88,7 @@ export function modelMetrics({ stats }: MeasuredRun, elapsed: string) {
       ["模型调用", usage.calls ? recorded(usage.calls, incomplete) : "未知"],
       ["工具调用", recorded(stats.tool_calls, stats.incomplete_tool_runs > 0)],
     ],
-    costs: costs.length ? costs : ["未知"],
+    costs: [...(costs.length ? costs : ["未知"]), ...turnCostNotes(usage.turn_costs)],
     failedTools: recorded(stats.failed_tools, stats.incomplete_tool_runs > 0),
     failedRuns: tokenCount(stats.failed_runs),
   };

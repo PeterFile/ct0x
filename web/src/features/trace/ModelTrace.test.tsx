@@ -71,6 +71,18 @@ it("只在核对当前轮后显示模型点，零费用与未知分列，搜索�
   expect(request.mock.calls.filter(([url]) => url.endsWith("/trace"))).toHaveLength(1);
 });
 
+it("追踪展示整轮差额的来源，保留总额与未计价的模型点", async () => {
+  const turn_costs = { applied: 1, actual_usd: 0.375, estimated_usd: 0, subscription_usd: 0, partial: 0, conflicts: 0 };
+  const usage = { ...stats.usage, actual_usd: 0.375, turn_costs };
+  const { section } = await open(async () => ({ ...graph, runs: [{ ...sample, stats: { ...stats, usage } }] }));
+  fireEvent.click(section.getByRole("button", { name: "查看追踪" }));
+  const trace = within(await screen.findByRole("dialog"));
+  expect(trace.getByText("实报 $0.375")).toBeVisible();
+  expect(trace.getByText("已计入 1 轮差额（实际 $0.375），未拆分到单次调用。")).toBeVisible();
+  fireEvent.click(trace.getByRole("button", { name: /未知模型/ }));
+  expect(within(trace.getByLabelText("步骤详情")).getByText("费用").nextElementSibling).toHaveTextContent("未知");
+});
+
 it("整轮用量不生成调用点或推断模型调用，读写未知时保留真实输入", async () => {
   const usage = { ...stats.usage, calls: 0, aggregates: 1, unknown_costs: 0, actual_costs: 0, estimated_costs: 1, estimated_usd: 0.0007, cache_write: 0, unknown_cache_writes: 1 };
   const { section, request } = await open(async () => ({ ...graph, runs: [{ ...sample, model: "vendor/model", usage_calls: undefined,

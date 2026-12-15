@@ -76,6 +76,11 @@ func TestWorkspaceUsageBrowser(t *testing.T) {
 		t.Fatalf("工作区原始回执与账本不一致 %v %+v", err, report.Totals)
 	}
 	t.Logf("账本 %+v", report.Totals)
+	verifyUsageBrowser(t, f, "usage", os.Getenv("AW_USAGE_E2E_EVIDENCE"))
+}
+
+func verifyUsageBrowser(t *testing.T, f fixture, flow, evidence string) {
+	t.Helper()
 	assets, err := webassets.Open("../../web/dist")
 	if err != nil {
 		t.Fatal(err)
@@ -92,7 +97,6 @@ func TestWorkspaceUsageBrowser(t *testing.T) {
 	}
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(func() { _ = server.Close() })
-	evidence := os.Getenv("AW_USAGE_E2E_EVIDENCE")
 	if evidence == "" {
 		evidence = t.TempDir()
 	}
@@ -103,7 +107,7 @@ func TestWorkspaceUsageBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	command := exec.CommandContext(t.Context(), "bash", filepath.Join(root, "live-chat.sh"), "http://"+listener.Addr().String(), root, "usage")
+	command := exec.CommandContext(t.Context(), "bash", filepath.Join(root, "live-chat.sh"), "http://"+listener.Addr().String(), root, flow)
 	command.Dir = evidence
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("工作区用量浏览器验收失败：%v\n%s", err, output)
