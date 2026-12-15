@@ -37,7 +37,7 @@ func (r repository) TaskWorkPending(a domain.Attempt) (bool, error) {
 			AND `+pendingWorkspaceWrite+`)
 		OR EXISTS(SELECT 1 FROM wakeups WHERE task_id=?1 AND assignment_id=?4 AND state IN ('pending','claimed'))
 		OR EXISTS(SELECT 1 FROM channel_dispatch_intents WHERE state='pending' AND project_id=?2 AND channel_id=?3
-			AND input_json->>'task_id'=?1)
+			AND COALESCE(NULLIF(input_json->>'subarea_id',''),input_json->>'task_id')=?1)
 		OR EXISTS(SELECT 1 FROM task_work_inputs WHERE task_id=?1 AND assignment_id=?4 AND task_revision=?5 AND status='pending')
 		OR EXISTS(SELECT 1 `+taskDiscussionWakes+` WHERE a.task_id=?1 AND a.project_id=?2 AND a.channel_id=?3
 			AND a.assignment_id=?4 AND a.task_revision=?5 AND w.state IN ('pending','claimed'))

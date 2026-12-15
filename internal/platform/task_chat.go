@@ -2,6 +2,7 @@ package platform
 
 import (
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -53,68 +54,42 @@ func applyChatTask(tx domain.Transaction, events *[]domain.Event, source domain.
 	if action == "progress" || action == "discuss" || source.WorkHold || (action == "continue" && isProgressOnly(source.Content)) {
 		return nil, nil, nil
 	}
-	t, err := tx.Task(source.Scope, taskID)
-	if err != nil {
-		return nil, nil, err
-	}
-	if t.Status == domain.TaskCompleted && action == "continue" {
-		if err := reopenTask(tx, source.Scope, t, handoverMemberID); err != nil {
-			return nil, nil, err
-		}
-		t, err = tx.Task(source.Scope, taskID)
-		if err != nil {
-			return nil, nil, err
-		}
-	}
-	if t.Mandate == nil || t.Mandate.Status != domain.MandateActive || t.Assignment == nil ||
-		t.Assignment.Status != domain.AssignmentActive || t.Assignment.MandateID != t.Mandate.ID ||
-		t.Status != domain.TaskOpen {
-		return nil, nil, domain.Problem{Code: domain.PreconditionFailed, Message: "任务当前没有可继续使用的分派与授权"}
-	}
 	switch action {
 	case "supplement", "continue":
-		if action == "continue" {
-			if _, err := taskAuthority(tx, source.Scope, t); err != nil {
-				return nil, nil, err
-			}
-		}
-		member, err := tx.Member(source.Scope, t.Assignment.MemberID)
-		if err != nil {
-			return nil, nil, err
-		}
-		if member.Status != domain.MemberActive {
-			return nil, nil, domain.PreconditionFailed
-		}
-		in := domain.WorkInput{Content: source.Content}
-		if action == "supplement" {
-			in.Constraint, in.ConstraintMode = source.Content, domain.AppendWorkConstraint
-			in.DirectoryLimit = domain.WorkDirectoryUnchanged
-			if p, found, err := messageRouteProposal(tx, source); err != nil {
-				return nil, nil, err
-			} else if found {
-				in.DirectoryLimit = workDirectoryLimit(p.Workspace.Limit)
-			}
-		}
-		if _, err := addWorkInput(tx, events, source.Scope, taskID, in, source); err != nil {
+		if _, err := appendChatInput(tx, events, source, taskID, action, handoverMemberID); err != nil {
 			return nil, nil, err
 		}
 		updated, err := tx.TaskView(source.Scope, taskID)
 		return nil, &updated.Task, err
 	case "handoff":
-		d, err := proposeTaskHandover(tx, events, source, t, handoverMemberID)
+		task, err := tx.Task(source.Scope, taskID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := activeChatAssignment(task); err != nil {
+			return nil, nil, err
+		}
+		d, err := proposeTaskHandover(tx, events, source, task, handoverMemberID)
 		return d, nil, err
 	default:
 		return nil, nil, domain.Invalid
 	}
 }
 
-func isProgressOnly(text string) bool {
-	for _, phrase := range []string{"进展", "修到哪", "做到了哪", "完成了吗", "进度", "怎么样了"} {
-		if strings.Contains(text, phrase) && !strings.Contains(text, "继续") && !strings.Contains(text, "接手") && !strings.Contains(text, "补充") {
-			return true
-		}
+func activeChatAssignment(t domain.TaskDetails) error {
+	if t.Mandate == nil || t.Mandate.Status != domain.MandateActive || t.Assignment == nil ||
+		t.Assignment.Status != domain.AssignmentActive || t.Assignment.MandateID != t.Mandate.ID ||
+		t.Status != domain.TaskOpen {
+		return domain.Problem{Code: domain.PreconditionFailed, Message: "任务当前没有可继续使用的分派"}
 	}
-	return false
+	return nil
+}
+
+var progressQuery = regexp.MustCompile(`(?:进展|进度|修到哪|做到了哪|完成了吗|怎么样了)(?:如何|怎么样|怎样|到哪|多少|了|儿|里|呢|啊|呀|吗|现在|还有|大概|目前|\s)*[。？?！!]*$`)
+
+func isProgressOnly(text string) bool {
+	text = strings.TrimSpace(text)
+	return progressQuery.MatchString(text) && !constraintDirective(text) && !strings.Contains(text, "继续") && !strings.Contains(text, "接手") && !strings.Contains(text, "补充")
 }
 
 func proposeTaskHandover(tx domain.Transaction, events *[]domain.Event, source domain.Message, task domain.TaskDetails, given domain.ID) (*domain.Decision, error) {

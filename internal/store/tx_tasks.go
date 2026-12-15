@@ -320,7 +320,7 @@ func (r repository) ConsumeWorkInput(scope domain.Scope, inputID, turnID, attemp
 	return r.exec(`UPDATE wakeups AS w SET state='suppressed',updated_at=?
 		FROM task_work_inputs i
 		JOIN deliveries d ON (d.project_id,d.channel_id,d.message_id,d.recipient_member_id)=
-			(i.project_id,i.channel_id,i.source_message_id,i.worker_member_id)
+			(i.project_id,i.channel_id,i.source_message_id,i.worker_member_id) AND d.task_input=1
 		WHERE i.id=? AND i.project_id=? AND i.channel_id=?
 		AND (w.delivery_id,w.project_id,w.channel_id,w.member_id,w.task_id,w.assignment_id)=
 			(d.id,i.project_id,i.channel_id,i.worker_member_id,i.task_id,i.assignment_id)

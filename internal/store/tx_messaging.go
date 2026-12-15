@@ -105,7 +105,7 @@ func (r repository) InsertContextFact(f domain.ContextFact) error {
 }
 
 const messageRecipientIDs = `json((SELECT json_group_array(recipients.recipient_member_id)
-	FROM (SELECT d.recipient_member_id FROM deliveries d WHERE d.message_id=m.id ORDER BY d.recipient_member_id) recipients))`
+	FROM (SELECT DISTINCT d.recipient_member_id FROM deliveries d WHERE d.message_id=m.id ORDER BY d.recipient_member_id) recipients))`
 
 const messageQueueState = `COALESCE((SELECT CASE MAX(CASE
 	WHEN t.state='unknown' AND w.state IN ('pending','claimed') THEN 4
@@ -121,6 +121,16 @@ const messageQueueState = `COALESCE((SELECT CASE MAX(CASE
 		AND t.task_id IS w.task_id AND t.state IN ('starting','running','cancel_requested','unknown')
 	WHERE d.message_id=m.id),'')`
 
+const workInputState = `(SELECT CASE WHEN i.status='consumed' THEN 'processed'
+	WHEN EXISTS(SELECT 1 FROM turns t JOIN attempts a ON a.turn_id=t.id
+		JOIN idempotency_keys k ON k.operation='delivered_context_v2' AND k.actor_id='platform'
+			AND k.scope_id=t.channel_id AND k.idempotency_key=t.id AND k.record_id=t.session_id
+		JOIN json_each(k.result_json,'$.work_input_ids') delivered ON delivered.value=i.id
+		WHERE t.task_id=i.task_id AND t.project_id=i.project_id AND t.channel_id=i.channel_id
+			AND t.member_id=i.worker_member_id AND t.accepted_at IS NOT NULL
+			AND a.assignment_id=i.assignment_id AND a.task_revision=i.task_revision) THEN 'received'
+	ELSE 'queued' END FROM task_work_inputs i WHERE i.source_id=m.id AND i.source_message_id=m.id)`
+
 const messageBaseColumns = `m.id,m.sequence,m.project_id,m.channel_id,m.sender_id,m.source_kind,m.content,`
 
 const messageContextColumns = `COALESCE(m.task_id,''),COALESCE(m.subarea_id,''),m.background,(m.command_source_id='subarea_entry:'||m.id),
@@ -135,10 +145,12 @@ const messageContextColumns = `COALESCE(m.task_id,''),COALESCE(m.subarea_id,''),
 		FROM message_steers s WHERE s.message_id=m.id),
 	(SELECT json_object(
 		'status',CASE i.state WHEN 'routed' THEN 'resolved' ELSE i.state END,
-		'detail',i.detail,'recipient_member_ids',` + messageRecipientIDs + `,'queue_state',` + messageQueueState + `)
+		'work_input_state',` + workInputState + `,'detail',i.detail,'recipient_member_ids',` + messageRecipientIDs + `,'queue_state',` + messageQueueState + `)
 		FROM channel_dispatch_intents i
 		WHERE i.message_id=m.id AND i.input_json IS NOT NULL
-		ORDER BY i.created_at DESC,i.source_id DESC LIMIT 1),'null')`
+		ORDER BY i.created_at DESC,i.source_id DESC LIMIT 1),
+	(SELECT json_object('status','resolved','work_input_state',` + workInputState + `,'recipient_member_ids',` + messageRecipientIDs + `)
+		FROM task_work_inputs w WHERE w.source_id=m.id AND w.source_message_id=m.id),'null')`
 
 const messageColumns = messageBaseColumns + `COALESCE(m.reply_to_message_id,''),m.quote_excerpt,m.quoted_source_kind,` + messageContextColumns
 
@@ -314,16 +326,16 @@ func (r repository) InsertMessage(m domain.Message) (domain.Message, error) {
 
 func (r repository) Delivery(s domain.Scope, id domain.ID) (domain.Delivery, error) {
 	return readOne(r, func(row scanner) (d domain.Delivery, err error) {
-		err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.MessageID, &d.RecipientMemberID, &d.State, &d.Error,
+		err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.MessageID, &d.RecipientMemberID, &d.TaskInput, &d.State, &d.Error,
 			when(&d.CreatedAt), maybeWhen(&d.AckedAt))
 		return
-	}, `SELECT id,project_id,channel_id,message_id,recipient_member_id,state,error,created_at,acked_at
+	}, `SELECT id,project_id,channel_id,message_id,recipient_member_id,task_input,state,error,created_at,acked_at
 		FROM deliveries WHERE project_id=? AND channel_id=? AND id=?`, s.ProjectID, s.ChannelID, id)
 }
 
 func (r repository) InsertDelivery(d domain.Delivery) error {
-	return r.exec(`INSERT INTO deliveries(id,project_id,channel_id,message_id,recipient_member_id,state,error,created_at,acked_at)
-		VALUES(?,?,?,?,?,?,?,?,?)`, d.ID, d.ProjectID, d.ChannelID, d.MessageID, d.RecipientMemberID,
+	return r.exec(`INSERT INTO deliveries(id,project_id,channel_id,message_id,recipient_member_id,task_input,state,error,created_at,acked_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?)`, d.ID, d.ProjectID, d.ChannelID, d.MessageID, d.RecipientMemberID, d.TaskInput,
 		d.State, d.Error, stamp(d.CreatedAt), optionalTime(d.AckedAt))
 }
 

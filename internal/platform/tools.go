@@ -287,6 +287,14 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) {
 			return readTaskProgress(r, a, in)
 		})
+	case domain.ToolCoordinateTask:
+		in, ok := call.Input.(domain.ToolCoordinateTaskInput)
+		if !ok {
+			return nil, domain.Invalid
+		}
+		return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.Task, error) {
+			return coordinateTask(tx, events, a, in)
+		})
 	case domain.ToolConfirmWorkInput:
 		in, ok := call.Input.(domain.ToolConfirmWorkInputArgs)
 		if !ok {
@@ -708,7 +716,7 @@ func proposeChatWork(tx domain.Transaction, events *[]domain.Event, a access, in
 	if in.RequirementQuote != "" {
 		proposal.Requirement = &routeproposal.SupplementalRequirement{MessageID: in.RequirementMessageID, Quote: in.RequirementQuote}
 	}
-	out.Decision, out.Task, err = admitChatProposal(tx, events, source, []domain.ID{a.member.ID}, proposal, nil)
+	out.Decision, out.Task, err = admitChatProposal(tx, events, source, []domain.ID{a.member.ID}, proposal)
 	return out, err
 }
 

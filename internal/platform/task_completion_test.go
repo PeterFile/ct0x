@@ -287,6 +287,10 @@ func TestCompletionWaitsForMessageRoute(t *testing.T) {
 		return fixtureDiscussion(ctx, req)
 	}), "")
 	scope, task, _ := ordinaryChatWriteTask(t, f, libraryAPI(t, f))
+	other, err := f.s.CreateTask(f.ctx, scope, domain.TaskInput{Title: "另一个子区", AssigneeMemberID: task.Assignment.MemberID}, key("other"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 		at := time.Now().UTC()
 		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at}); err != nil {
@@ -309,6 +313,7 @@ func TestCompletionWaitsForMessageRoute(t *testing.T) {
 	case <-time.After(4 * time.Second):
 		t.Fatal("未收到任务进度查询")
 	}
+	cross := f.message(t, domain.MessageInput{TaskID: task.ID, SubareaID: other.ID, Content: "仅讨论上次导出结果", RecipientMemberIDs: []domain.ID{task.Assignment.MemberID}}, key("cross"))
 	close(finish)
 	awaitWorkspaceMCPWriteState(t, f, run.ID, domain.RunSucceeded)
 	current, err := f.s.Task(f.ctx, scope, task.ID)
@@ -317,6 +322,10 @@ func TestCompletionWaitsForMessageRoute(t *testing.T) {
 	}
 	close(resume)
 	routeMessage(t, f, msg.Message.ID, domain.MessageRouteResolved)
+	discussion := routeMessage(t, f, cross.Message.ID, domain.MessageRouteResolved)
+	if discussion.SubareaID != other.ID || discussion.TaskID != task.ID || discussion.Route.WorkInputState != "" {
+		t.Fatalf("跨区讨论变更了发言位置或触发了追加 %+v", discussion)
+	}
 	current, err = f.s.Task(f.ctx, scope, task.ID)
 	if err != nil || current.Status != domain.TaskCompleted || current.CompletedAttemptID != run.Attempt.ID {
 		t.Fatalf("普通进度讨论不应使任务停留在 %q，%v", current.Status, err)

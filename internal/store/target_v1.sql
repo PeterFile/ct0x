@@ -250,7 +250,8 @@ CREATE TABLE deliveries (
     error TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL CHECK(created_at <> ''),
     acked_at TEXT,
-    UNIQUE(message_id, recipient_member_id),
+    task_input INTEGER NOT NULL DEFAULT 0 CHECK(task_input IN (0, 1)),
+    UNIQUE(message_id, recipient_member_id, task_input),
     UNIQUE(id, project_id, channel_id, recipient_member_id),
     FOREIGN KEY(message_id, project_id, channel_id)
         REFERENCES messages(id, project_id, channel_id) ON DELETE RESTRICT,
@@ -919,7 +920,7 @@ CREATE TABLE channel_dispatch_intents (
     recipient_member_id TEXT,
     route_kind TEXT CHECK(route_kind IS NULL OR route_kind IN ('existing', 'preset', 'create')
         OR (input_json IS NOT NULL AND route_kind IN (
-            'explicit', 'quote', 'channel_default', 'model', 'recent_response',
+            'explicit', 'quote', 'channel_default', 'subarea_owner', 'model', 'recent_response',
             'task_supplement', 'task_continue', 'task_handoff'
         ))),
     join_notice_message_id TEXT UNIQUE,

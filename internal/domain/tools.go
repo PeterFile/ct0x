@@ -86,7 +86,7 @@ type ProjectExperience struct {
 const MemberMCPName = "aw_member"
 const MemberMCPPath = "/api/v1/member-tools/mcp"
 const MemberMCPVersion = "2025-06-18"
-const MemberToolCount = 24
+const MemberToolCount = 25
 
 type ToolName string
 
@@ -99,6 +99,7 @@ const (
 	ToolReadHistory            ToolName = "read_history"
 	ToolPublishRunExplanation  ToolName = "publish_run_explanation"
 	ToolCreateTask             ToolName = "create_task"
+	ToolCoordinateTask         ToolName = "coordinate_task"
 	ToolConfirmWorkInput       ToolName = "confirm_work_input"
 	ToolReadTaskProgress       ToolName = "read_task_progress"
 	ToolProposeTaskDecision    ToolName = "propose_task_decision"
@@ -121,7 +122,7 @@ func (t ToolName) Valid() bool {
 	switch t {
 	case ToolChannelTodos, ToolListMembers, ToolCreateMember, ToolSendMessage,
 		ToolReadAttachment, ToolReadHistory, ToolPublishRunExplanation,
-		ToolCreateTask, ToolConfirmWorkInput, ToolReadTaskProgress, ToolProposeTaskDecision,
+		ToolCreateTask, ToolCoordinateTask, ToolConfirmWorkInput, ToolReadTaskProgress, ToolProposeTaskDecision,
 		ToolDelegateWork, ToolHandbackWork, ToolReadWorkspaceFile, ToolWriteWorkspaceFile,
 		ToolEditWorkspaceFile, ToolDeleteWorkspaceFile, ToolRenameWorkspaceFile, ToolListWorkspaceDirectory,
 		ToolSearchSkills, ToolLoadSkill, ToolSearchExperiences, ToolRecordExperience,
