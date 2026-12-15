@@ -2,16 +2,6 @@ package store
 
 import "agentworkspace/internal/domain"
 
-const writeNeedsReconciliation = `(w.outcome='applied_sync_error' OR (w.outcome='unknown' AND NOT EXISTS(
-	SELECT 1 FROM turns r JOIN attempts a ON a.turn_id=r.id AND a.state=r.state
-	WHERE w.error_code='changed_confirmed' AND NULLIF(w.finished_at,'') IS NOT NULL
-	AND r.id=w.turn_id AND r.project_id=w.project_id AND r.channel_id=w.channel_id
-	AND r.task_id=w.task_id AND r.member_id=w.member_id AND r.state IN ('failed_reconciled','aborted_after_crash')
-	AND a.id=w.attempt_id AND a.task_id=w.task_id AND a.task_revision=w.task_revision AND a.assignment_id=w.assignment_id
-	AND NOT EXISTS(SELECT 1 FROM resource_claims c WHERE c.turn_id=r.id))))`
-
-const pendingWorkspaceWrite = `(w.outcome='pending' OR ` + writeNeedsReconciliation + `)`
-
 const taskDiscussionWakes = `FROM channel_discussion_events e
 	JOIN channel_discussion_events root ON root.origin_message_id=e.origin_message_id AND root.step=1
 	JOIN attempts a ON a.turn_id=root.message_json->>'task_turn_id' AND a.project_id=e.project_id AND a.channel_id=e.channel_id
@@ -33,8 +23,6 @@ func (r repository) TaskWorkPending(a domain.Attempt) (bool, error) {
 	}, `SELECT EXISTS(SELECT 1 FROM turns WHERE task_id=?1 AND state IN `+activeRunStates+`)
 		OR EXISTS(SELECT 1 FROM attempts WHERE task_id=?1 AND state IN `+activeRunStates+`)
 		OR EXISTS(SELECT 1 FROM resource_claims c JOIN turns t ON t.id=c.turn_id WHERE t.task_id=?1)
-		OR EXISTS(SELECT 1 FROM workspace_operations w WHERE w.task_id=?1 AND w.project_id=?2 AND w.channel_id=?3
-			AND `+pendingWorkspaceWrite+`)
 		OR EXISTS(SELECT 1 FROM wakeups WHERE task_id=?1 AND assignment_id=?4 AND state IN ('pending','claimed'))
 		OR EXISTS(SELECT 1 FROM channel_dispatch_intents WHERE state='pending' AND project_id=?2 AND channel_id=?3
 			AND COALESCE(NULLIF(input_json->>'subarea_id',''),input_json->>'task_id')=?1)

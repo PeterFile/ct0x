@@ -26,7 +26,7 @@ func (scope NativeExecutionScope) Fingerprint() string {
 }
 
 type NativeExecutionRoot struct {
-	GrantID     ID
+	ProjectID   ID
 	ResourceKey string
 	Path        string
 	Writable    bool

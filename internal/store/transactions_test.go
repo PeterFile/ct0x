@@ -286,19 +286,8 @@ func TestRepositoryPersistsTaskExecutionAndAttachmentReceipts(t *testing.T) {
 		requireOK(t, tx.InsertWorkInput(input))
 		requireOK(t, tx.InsertConstraintImpact(s, domain.ConstraintImpact{ID: "impact", InputID: input.ID, TaskID: task.ID, TaskRevision: 1,
 			Kind: "cancel_requested", RefID: attempt.ID, CreatedAt: at}))
-		op, err := tx.SaveOperation(domain.WorkspaceOperation{ID: "op", ProjectID: s.ProjectID, ChannelID: s.ChannelID, TaskID: task.ID,
-			TaskRevision: 1, AssignmentID: assignment.ID, AttemptID: attempt.ID, TurnID: turn.ID, MemberID: "owner", ResourceKey: "workspace:physical",
-			IdempotencyKey: "write", Path: "note", Kind: "create", AfterHash: strings.Repeat("a", 64), Outcome: domain.OperationPending, CreatedAt: at})
-		requireOK(t, err)
-		op.Outcome = domain.OperationDone
-		op.FinishedAt = &at
-		final, err := tx.SaveOperation(op)
-		requireOK(t, err)
-		if final.Sequence != op.Sequence || final.Sequence <= 0 {
-			t.Fatalf("operation sequence %d -> %d", op.Sequence, final.Sequence)
-		}
 		requireOK(t, tx.InsertAttachment(domain.Attachment{ID: "evidence", Scope: s, Name: "evidence.txt", MediaType: "text/plain",
-			AuthorID: domain.LocalUser, Size: 6, BlobHash: op.AfterHash, CreatedAt: at}))
+			AuthorID: domain.LocalUser, Size: 6, BlobHash: strings.Repeat("a", 64), CreatedAt: at}))
 		requireOK(t, tx.BindAttachment(s, "evidence", m.ID))
 		d := domain.Decision{ID: "decision", Scope: s, Kind: domain.GeneralDecision, Relay: "origin_channel", Status: domain.DecisionOpen,
 			SourceMessageID: m.ID, AuthorMemberID: domain.Platform, Version: 1,
@@ -329,13 +318,12 @@ func TestRepositoryPersistsTaskExecutionAndAttachmentReceipts(t *testing.T) {
 		x, err := r.AgentRun(turn.ID)
 		requireOK(t, err)
 		if x.Trust != domain.TrustedLocal || x.Attempt == nil || !reflect.DeepEqual(x.Attempt.Worktree, attempt.Worktree) ||
-			x.PublicExplanation != "说明" || len(x.Skills) != 1 || x.Skills[0].Content != "技能" ||
-			len(x.Operations) != 1 || x.Operations[0].Outcome != domain.OperationDone {
+			x.PublicExplanation != "说明" || len(x.Skills) != 1 || x.Skills[0].Content != "技能" {
 			t.Fatalf("run = %+v", x)
 		}
 		file, err := r.Attachment(s, "evidence")
 		requireOK(t, err)
-		if file.SourceMessageID != "trigger" || file.BlobHash != x.Operations[0].AfterHash || file.Size != 6 || file.Scope != s {
+		if file.SourceMessageID != "trigger" || file.BlobHash != strings.Repeat("a", 64) || file.Size != 6 || file.Scope != s {
 			t.Fatalf("附件关联或摘要丢失 %+v", file)
 		}
 		_, err = r.Attachment(domain.Scope{ProjectID: s.ProjectID, ChannelID: "unrelated"}, "evidence")

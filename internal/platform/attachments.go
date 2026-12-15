@@ -84,7 +84,7 @@ func (s *Service) attachmentPage(ctx context.Context, file domain.Attachment, of
 
 func (s *Service) readAttachment(ctx context.Context, id domain.ExecutionIdentity, in domain.ToolReadAttachmentInput) (domain.AttachmentContent, error) {
 	authorize := func(r domain.Reader) (domain.Attachment, error) {
-		a, err := memberAccess(r, id, domain.ToolReadAttachment, false)
+		a, err := memberAccess(r, id, domain.ToolReadAttachment)
 		if err != nil {
 			return domain.Attachment{}, err
 		}

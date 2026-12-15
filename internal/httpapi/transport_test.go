@@ -104,7 +104,7 @@ func TestRESTMutationAndReconcileStatus(t *testing.T) {
 			if in.Process.PID == 1 {
 				return domain.ReconcileResult{}, domain.PreconditionFailed
 			}
-			return domain.ReconcileResult{}, &domain.Problem{Code: domain.PreconditionRequired, Writes: []domain.ReconcileDetail{{OperationID: "write-1", ObservedHash: "new", PreimageHash: "old"}}}
+			return domain.ReconcileResult{}, &domain.Problem{Code: domain.PreconditionRequired, NativeReview: &domain.NativeReconcileReview{Revision: "tree-1", Count: 1, Paths: []string{"note.txt"}}}
 		},
 	}
 	s := serverFor(t, stub, DefaultAddress)
@@ -131,13 +131,17 @@ func TestRESTMutationAndReconcileStatus(t *testing.T) {
 	if cancel.Code != 202 || !strings.Contains(cancel.Body.String(), `"state":"cancel_requested"`) {
 		t.Fatalf("cancel: %d %s", cancel.Code, cancel.Body.String())
 	}
+	retired := callHTTP(t, s, "POST", "/api/v1/projects/p/attempts/a/reconcile", `{"process":{"pid":2},"mode":"secondary_write_hash_confirmed","confirmations":[{"operation_id":"retired"}]}`, nil)
+	if retired.Code != http.StatusBadRequest {
+		t.Fatalf("旧文件代理确认仍可提交 %d", retired.Code)
+	}
 	for _, pid := range []int{1, 2} {
 		response := callHTTP(t, s, "POST", "/api/v1/projects/p/attempts/a/reconcile", fmt.Sprintf(`{"process":{"pid":%d},"mode":"failed_reconciled"}`, pid), nil)
 		status := 412
 		if pid == 2 {
 			status = 428
 		}
-		if response.Code != status || pid == 2 && !strings.Contains(response.Body.String(), `"writes":[{"operation_id":"write-1"`) {
+		if response.Code != status || pid == 2 && !strings.Contains(response.Body.String(), `"native_review":{"revision":"tree-1"`) {
 			t.Fatalf("reconcile: %d %s", response.Code, response.Body.String())
 		}
 	}
@@ -172,7 +176,7 @@ func TestRESTWrappedDomainErrors(t *testing.T) {
 	const privateDetail = "private SQLite detail"
 	const identityMessage = "工作树路径或 Git 登记已变化，记录已保留"
 	const confirmMessage = "请先核对当前磁盘上的文件"
-	writes := []domain.ReconcileDetail{{OperationID: "write-1", ObservedHash: "new", PreimageHash: "old"}}
+	review := &domain.NativeReconcileReview{Revision: "tree-1", Count: 1, Paths: []string{"note.txt"}}
 	internal := domain.Problem{Code: domain.Internal, Message: "内部错误"}
 	cases := []struct {
 		name   string
@@ -187,16 +191,16 @@ func TestRESTWrappedDomainErrors(t *testing.T) {
 			want:   domain.Problem{Code: domain.PreconditionFailed, Message: identityMessage},
 		},
 		{
-			name:   "pointer problem with writes",
-			err:    &domain.Problem{Code: domain.PreconditionRequired, Message: confirmMessage, Writes: writes},
+			name:   "pointer problem with review",
+			err:    &domain.Problem{Code: domain.PreconditionRequired, Message: confirmMessage, NativeReview: review},
 			status: http.StatusPreconditionRequired,
-			want:   domain.Problem{Code: domain.PreconditionRequired, Message: confirmMessage, Writes: writes},
+			want:   domain.Problem{Code: domain.PreconditionRequired, Message: confirmMessage, NativeReview: review},
 		},
 		{
 			name:   "default problem message",
-			err:    &domain.Problem{Code: domain.PreconditionRequired, Writes: writes},
+			err:    &domain.Problem{Code: domain.PreconditionRequired, NativeReview: review},
 			status: http.StatusPreconditionRequired,
-			want:   domain.Problem{Code: domain.PreconditionRequired, Message: "请核对写入前后的文件哈希并再次确认", Writes: writes},
+			want:   domain.Problem{Code: domain.PreconditionRequired, Message: "请先核对本轮执行记录", NativeReview: review},
 		},
 		{
 			name:   "code",
@@ -212,13 +216,13 @@ func TestRESTWrappedDomainErrors(t *testing.T) {
 		},
 		{
 			name:   "internal problem",
-			err:    domain.Problem{Code: domain.Internal, Message: privateDetail, Writes: writes},
+			err:    domain.Problem{Code: domain.Internal, Message: privateDetail, NativeReview: review},
 			status: http.StatusInternalServerError,
 			want:   internal,
 		},
 		{
 			name:   "unknown problem code",
-			err:    domain.Problem{Code: "unknown", Message: privateDetail, Writes: writes},
+			err:    domain.Problem{Code: "unknown", Message: privateDetail, NativeReview: review},
 			status: http.StatusInternalServerError,
 			want:   internal,
 		},

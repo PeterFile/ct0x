@@ -95,7 +95,7 @@ func TestNativeExecutionScopeRemapsOnlyAuthorizedWorktree(t *testing.T) {
 	if scope.NodeID != "local" || scope.WorkingDir != r.attempt.Worktree.Path || len(scope.Roots) != 1 {
 		t.Fatalf("unexpected execution scope: %+v", scope)
 	}
-	wantWrite := domain.NativeExecutionRoot{GrantID: r.project.ID, ResourceKey: r.claims[0].Key, Path: r.attempt.Worktree.Path, Writable: true}
+	wantWrite := domain.NativeExecutionRoot{ProjectID: r.project.ID, ResourceKey: r.claims[0].Key, Path: r.attempt.Worktree.Path, Writable: true}
 	if scope.Roots[0] != wantWrite {
 		t.Fatalf("unexpected execution roots: %+v", scope.Roots)
 	}

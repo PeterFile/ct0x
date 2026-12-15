@@ -37,7 +37,7 @@ func (c Code) Error() string {
 	case PreconditionFailed:
 		return "当前执行身份或状态与记录不符"
 	case PreconditionRequired:
-		return "请核对写入前后的文件哈希并再次确认"
+		return "请先核对本轮执行记录"
 	default:
 		return "内部错误"
 	}
@@ -46,7 +46,6 @@ func (c Code) Error() string {
 type Problem struct {
 	Code         Code                   `json:"code"`
 	Message      string                 `json:"message"`
-	Writes       []ReconcileDetail      `json:"writes,omitempty"`
 	NativeReview *NativeReconcileReview `json:"native_review,omitempty"`
 }
 
@@ -78,7 +77,6 @@ const (
 	EventTask       EventType = "task"
 	EventInbox      EventType = "inbox"
 	EventDecision   EventType = "decision"
-	EventOperation  EventType = "workspace_operation"
 	EventSkill      EventType = "skill"
 	EventExperience EventType = "experience"
 	EventProfile    EventType = "agent_profile"

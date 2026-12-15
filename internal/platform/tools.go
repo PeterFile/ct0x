@@ -10,7 +10,6 @@ import (
 
 	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
-	"agentworkspace/internal/scheduler"
 )
 
 type access struct {
@@ -117,12 +116,12 @@ func memberAllowsTool(member domain.Member, tool domain.ToolName) bool {
 	return slices.Contains(member.Tools, tool)
 }
 
-func memberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain.ToolName, write bool) (access, error) {
+func memberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain.ToolName) (access, error) {
 	a, err := boundMemberAccess(r, id, tool)
 	if err != nil {
 		return a, err
 	}
-	return currentMemberAccess(r, a, write)
+	return currentMemberAccess(r, a)
 }
 
 func (s *Service) ListMemberTools(ctx context.Context, id domain.ExecutionIdentity) ([]domain.ToolName, error) {
@@ -131,7 +130,7 @@ func (s *Service) ListMemberTools(ctx context.Context, id domain.ExecutionIdenti
 		if err != nil {
 			return nil, err
 		}
-		_, err = currentMemberAccess(r, a, false)
+		_, err = currentMemberAccess(r, a)
 		return tools, err
 	})
 }
@@ -214,7 +213,7 @@ func grantedTools(member domain.Member, tools []domain.ToolName) []domain.ToolNa
 	})
 }
 
-func currentMemberAccess(r domain.Reader, a access, write bool) (access, error) {
+func currentMemberAccess(r domain.Reader, a access) (access, error) {
 	t := a.turn
 	if a.wakeup.TaskID != "" {
 		var err error
@@ -251,17 +250,6 @@ func currentMemberAccess(r domain.Reader, a access, write bool) (access, error) 
 			}
 		}
 	}
-	if write {
-		ops, err := r.Operations(t.ID)
-		if err != nil {
-			return a, err
-		}
-		for _, op := range ops {
-			if scheduler.PendingWrite(op.Outcome) {
-				return a, domain.PreconditionRequired
-			}
-		}
-	}
 	return a, nil
 }
 
@@ -277,7 +265,7 @@ func memberMutation[T any](ctx context.Context, s *Service, id domain.ExecutionI
 		return err
 	}, func(tx domain.Transaction, events *[]domain.Event) (T, error) {
 		var err error
-		a, err = currentMemberAccess(tx, a, true)
+		a, err = currentMemberAccess(tx, a)
 		if err != nil {
 			var out T
 			return out, err
@@ -437,7 +425,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		}
 		var record domain.SkillSnapshot
 		err := s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
-			a, err := memberAccess(tx, id, call.Name, false)
+			a, err := memberAccess(tx, id, call.Name)
 			if err != nil {
 				return err
 			}
@@ -483,7 +471,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 
 func (s *Service) readTool(ctx context.Context, id domain.ExecutionIdentity, name domain.ToolName, fn func(domain.Reader, access) (any, error)) (any, error) {
 	return view(ctx, s, func(r domain.Reader) (any, error) {
-		a, err := memberAccess(r, id, name, false)
+		a, err := memberAccess(r, id, name)
 		if err != nil {
 			return nil, err
 		}

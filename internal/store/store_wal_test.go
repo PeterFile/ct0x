@@ -518,3 +518,7 @@ func TestRejectPreChatChangesSchemaWithoutChangingWAL(t *testing.T) {
 func TestRejectPreProjectSchemaWithoutChangingWAL(t *testing.T) {
 	checkRejectedRevisionWAL(t, "r24-delegate")
 }
+
+func TestRejectPreNativeOnlySchemaWithoutChangingWAL(t *testing.T) {
+	checkRejectedRevisionWAL(t, "r24-project")
+}

@@ -41,7 +41,7 @@ func nativeChangesAuthorized(r domain.Reader, job run, scope domain.NativeExecut
 	return err == nil && current.Fingerprint() == scope.Fingerprint()
 }
 
-func (s *Service) captureNativeChanges(ctx context.Context, job run, receipt domain.ExecutionReceipt, plan preparedRun) (domain.RunChanges, []domain.ID) {
+func (s *Service) captureNativeChanges(ctx context.Context, job run, receipt domain.ExecutionReceipt, plan preparedRun) domain.RunChanges {
 	var empty domain.RunChanges
 	scope := *plan.request.NativeScope
 	if deadline, ok := ctx.Deadline(); ok {
@@ -65,30 +65,24 @@ func (s *Service) captureNativeChanges(ctx context.Context, job run, receipt dom
 	})
 	roots := nativeInventoryRoots(scope)
 	if err != nil || s.validateNativeInventoryRoots(roots) != nil {
-		return empty, nil
+		return empty
 	}
 	binding := nativeInventoryBinding(job.turn, scope)
 	before, err := workspacefs.LoadNativeInventory(ctx, s.nativeInventoryDir(), workspacefs.NativeInventoryRef(plan.nativeBaseline), binding)
 	if err != nil {
 		slog.Warn("无法核对原生执行前的目录证据", "attempt_id", job.attempt.ID)
-		return empty, nil
+		return empty
 	}
 	var samples workspacefs.NativeSamples
 	after, err := workspacefs.CaptureNativeInventoryWithSamples(ctx, binding, roots, &samples)
 	if err != nil {
 		slog.Warn("无法采集原生执行后的目录证据", "attempt_id", job.attempt.ID)
-		return empty, nil
+		return empty
 	}
 	files, partial, err := workspacefs.NativeFileChanges(ctx, before, after, job.nativeBefore, &samples)
 	if err != nil || len(files) == 0 {
-		return empty, nil
-	}
-	var sources []domain.ID
-	for _, root := range scope.Roots {
-		if root.Writable {
-			sources = append(sources, root.GrantID)
-		}
+		return empty
 	}
 	return domain.RunChanges{Scope: job.turn.Scope, RunID: job.turn.ID, AttemptID: job.attempt.ID, MemberID: job.turn.MemberID,
-		Source: "native", Files: files, Partial: partial}, sources
+		Source: "native", Files: files, Partial: partial}
 }

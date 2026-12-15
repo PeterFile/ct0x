@@ -4,8 +4,6 @@ const answerProgress = `COALESCE((
 	SELECT CASE WHEN (t.state='succeeded' AND t.receipt_json<>'')
 		OR EXISTS(SELECT 1 FROM audit_events e WHERE e.entity_type='turn' AND e.entity_id=t.id
 			AND e.event_type='run_message' AND e.actor_id=t.member_id AND e.project_id=t.project_id AND e.channel_id=t.channel_id)
-		OR EXISTS(SELECT 1 FROM workspace_operations op WHERE op.turn_id=t.id AND op.member_id=t.member_id
-			AND op.assignment_id=w.assignment_id AND op.outcome='done')
 		THEN 'resumed' ELSE 'received' END
 	FROM wakeups w JOIN deliveries v ON v.id=w.delivery_id
 	JOIN turn_wakeups tw ON tw.wakeup_id=w.id JOIN turns t ON t.id=tw.turn_id
