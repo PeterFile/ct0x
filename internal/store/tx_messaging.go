@@ -377,13 +377,6 @@ func (r repository) SaveWakeup(w domain.Wakeup) error {
 		w.UseWorktree, w.BaseCommit, w.Reason, w.State, stamp(w.CreatedAt), stamp(w.UpdatedAt), w.RetryCount, optionalTime(w.NotBefore), nullZero(w.RetryOfTurnID))
 }
 
-func (r repository) DispatchQueueTail() (int64, error) {
-	return readOne(r, func(row scanner) (sequence int64, err error) {
-		err = row.Scan(&sequence)
-		return
-	}, `SELECT COALESCE(MAX(sequence),0) FROM channel_dispatch_intents WHERE state='pending' AND input_json IS NULL`)
-}
-
 const dispatchSelect = `SELECT sequence,source_id,message_id,project_id,channel_id,state,COALESCE(delivery_id,''),COALESCE(recipient_member_id,''),
 	COALESCE(route_kind,''),COALESCE(join_notice_message_id,''),completed_at,created_at,COALESCE(input_json,'null'),
 	COALESCE(snapshot_json,'null'),COALESCE(proposal_json,'null'),detail,attempts FROM channel_dispatch_intents`
@@ -400,11 +393,6 @@ func scanDispatch(row scanner) (d domain.DispatchIntent, err error) {
 		d.Proposal = json.RawMessage(proposal)
 	}
 	return
-}
-
-func (r repository) DispatchQueue(n int, after int64) ([]domain.DispatchIntent, error) {
-	return readList(r, scanDispatch, dispatchSelect+`
-		WHERE state='pending' AND input_json IS NULL AND sequence>? AND `+activeQueueScope("channel_dispatch_intents")+` ORDER BY sequence LIMIT ?`, after, limit(n))
 }
 
 func (r repository) PendingChannelRoutes(n int) ([]domain.DispatchIntent, error) {

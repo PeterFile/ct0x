@@ -1,7 +1,6 @@
 package platform
 
 import (
-	"context"
 	"errors"
 
 	"agentworkspace/internal/coordination/routeproposal"
@@ -52,18 +51,6 @@ func (s *Service) providerStatus(id string) domain.ProviderStatus {
 		}
 	}
 	return domain.ProviderStatus{}
-}
-
-func (s *Service) dispatch(ctx context.Context, intent domain.DispatchIntent) error {
-	return s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
-		if err := requireActiveScope(tx, intent.Scope); err != nil {
-			return err
-		}
-		at := now()
-		intent.CompletedAt = &at
-		intent.State = "superseded"
-		return tx.SaveDispatch(intent)
-	})
 }
 
 func allowPresetJoin(p domain.Policy) bool {

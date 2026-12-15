@@ -53,25 +53,23 @@ type wakeupCycleReader struct {
 }
 
 func (r wakeupCycleReader) WakeupQueue(n int, after domain.Wakeup, providers ...domain.WakeupProvider) ([]domain.Wakeup, error) {
+	if after.ID == "" {
+		counts := wakeupCycleCounts{reads: r.store.reads.Load(), claims: r.store.claims.Load()}
+		select {
+		case r.store.boundary <- counts:
+		case <-r.ctx.Done():
+			return nil, r.ctx.Err()
+		}
+		select {
+		case <-r.store.advance:
+		case <-r.ctx.Done():
+			return nil, r.ctx.Err()
+		}
+		r.store.reads.Store(0)
+		r.store.claims.Store(0)
+	}
 	r.store.reads.Add(1)
 	return r.Reader.WakeupQueue(n, after, providers...)
-}
-
-func (r wakeupCycleReader) DispatchQueue(n int, after int64) ([]domain.DispatchIntent, error) {
-	counts := wakeupCycleCounts{reads: r.store.reads.Load(), claims: r.store.claims.Load()}
-	select {
-	case r.store.boundary <- counts:
-	case <-r.ctx.Done():
-		return nil, r.ctx.Err()
-	}
-	select {
-	case <-r.store.advance:
-	case <-r.ctx.Done():
-		return nil, r.ctx.Err()
-	}
-	r.store.reads.Store(0)
-	r.store.claims.Store(0)
-	return r.Reader.DispatchQueue(n, after)
 }
 
 type wakeupCycleTx struct {
@@ -174,6 +172,7 @@ func TestSchedulerSkipsOfflineProviderBacklogUntilReprobe(t *testing.T) {
 	if statuses, err := s.ReprobeProviders(f.ctx); err != nil || len(statuses) != 2 || statuses[1].ID != "transitioning" || statuses[1].Account != domain.AccountLoggedIn {
 		t.Fatalf("provider did not become ready: %v, %v", statuses, err)
 	}
+	cycle("queue opened before re-probe", 1, 0)
 	cycle("verified ready", 2, 1)
 	assertRun("transitioning", first)
 	cycle("both sessions still active", 1, 0)

@@ -208,8 +208,6 @@ type Reader interface {
 	RecentChatResponders(Scope, int) ([]ID, error)
 	PreparationNotices(Scope, []ID) ([]PreparationNotice, error)
 	Delivery(Scope, ID) (Delivery, error)
-	DispatchQueueTail() (int64, error)
-	DispatchQueue(int, int64) ([]DispatchIntent, error)
 	CompactionProcessEvents(Scope, ID) ([]AuditEvent, error)
 	WakeupQueue(n int, after Wakeup, providers ...WakeupProvider) ([]Wakeup, error)
 	Wakeup(ID) (Wakeup, error)
