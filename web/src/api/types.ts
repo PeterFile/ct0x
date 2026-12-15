@@ -773,49 +773,17 @@ export interface ProviderInstallations {
   candidates: ProviderCandidate[];
 }
 
-export type ReconcileMode = "one_click_no_write_ops" | "secondary_write_hash_confirmed";
-
-export interface ReconcileHash {
-  operation_id: ID;
-  observed_hash: string;
-  observed_exists: boolean;
-  preimage_hash: string;
-  preimage_exists: boolean;
-  effects_revision?: string;
-}
-
-export interface WorkspacePathState {
-  kind: "absent" | "directory" | "file";
-  sha256?: string;
-  entries?: string[];
-}
-
-export interface WorkspaceOperationEffect {
-  path: string;
-  before: WorkspacePathState;
-  after: WorkspacePathState;
-  observed?: WorkspacePathState;
-}
-
-export interface ReconcileDetail extends ReconcileHash {
-  path: string;
-  preimage_unverified?: boolean;
-  effects?: WorkspaceOperationEffect[];
-  effects_incomplete?: boolean;
-}
-
 export interface NativeReconcileReview {
   revision: string;
   count: number;
   paths: string[];
 }
 
-export interface ReconcileInput {
-  process: ProcessIdentity;
-  mode: ReconcileMode;
-  confirmations?: ReconcileHash[];
-  native_revision?: string;
-}
+export type ReconcileInput =
+  | { process: ProcessIdentity; mode: "one_click_no_write_ops" }
+  | { process: ProcessIdentity; mode: "secondary_write_hash_confirmed"; native_revision: string };
+
+export type ReconcileMode = ReconcileInput["mode"];
 
 export interface ReconcileResult {
   attempt: Attempt;
@@ -826,35 +794,6 @@ export interface ReconcileResult {
 export interface UnknownAttempt extends Attempt {
   trigger_message_id?: ID;
   process: ProcessIdentity;
-}
-
-export interface WorkspaceOperation {
-  id: ID;
-  sequence: number;
-  project_id: ID;
-  channel_id: ID;
-  task_id: ID;
-  task_revision: number;
-  assignment_id: ID;
-  attempt_id: ID;
-  turn_id: ID;
-  member_id: ID;
-  resource_key: string;
-  path: string;
-  kind: string;
-  expected_hash?: string;
-  after_hash: string;
-  after_size: number;
-  preimage_exists: boolean;
-  preimage_hash?: string;
-  preimage_size: number;
-  outcome: "pending" | "unchanged" | "done" | "unknown" | "applied_sync_error";
-  observed_hash?: string;
-  observed_size: number;
-  error_code?: string;
-  created_at: Timestamp;
-  finished_at?: Timestamp;
-  effects?: WorkspaceOperationEffect[];
 }
 
 export interface RunActivity {
@@ -881,7 +820,6 @@ export interface AgentRun extends Turn, RunActivity {
   public_explanation?: string;
   public_explanation_at?: Timestamp;
   skills: SkillSnapshot[];
-  operations: WorkspaceOperation[];
   trust: ProviderTrust;
   reconciliation?: RunReconciliation;
 }
@@ -966,7 +904,7 @@ export interface ProjectExperience extends ExperienceInput {
 
 export type EventType =
   | "project" | "channel" | "message" | "delivery" | "member" | "policy"
-  | "session" | "turn" | "task" | "decision" | "inbox" | "workspace_operation"
+  | "session" | "turn" | "task" | "decision" | "inbox"
   | "skill" | "experience" | "agent_profile" | "provider" | "terminal" | "reset";
 
 export interface WorkspaceEvent extends Partial<Scope> {
@@ -984,7 +922,6 @@ export interface ErrorResponse {
   error: {
     code: ErrorCode;
     message: string;
-    writes?: ReconcileDetail[];
     native_review?: NativeReconcileReview;
   };
 }

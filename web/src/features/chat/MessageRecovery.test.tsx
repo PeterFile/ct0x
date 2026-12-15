@@ -35,11 +35,10 @@ afterEach(() => {
   localStorage.clear();
 });
 
-it("只在异常原消息核对同一频道、任务和成员，保留逐项核对写入以及二次确认", async () => {
+it("只在异常原消息核对同一频道、任务和成员，核对原生执行变更后仅确认当前版本", async () => {
   const submit = vi.fn((body: unknown) => {
     if ((body as { mode: string }).mode === "one_click_no_write_ops") {
-      return Response.json({ error: { code: "precondition_required", writes: [{ operation_id: "write", path: "导出.csv",
-        observed_exists: true, observed_hash: "new", preimage_exists: true, preimage_hash: "old" }] } }, { status: 428 });
+      return Response.json({ error: { code: "precondition_required", native_review: { revision: "seen", count: 1, paths: ["导出.csv"] } } }, { status: 428 });
     }
     return Response.json({ attempt: { ...unknown, state: "failed_reconciled" }, audit_id: "audit" });
   });
@@ -56,7 +55,8 @@ it("只在异常原消息核对同一频道、任务和成员，保留逐项核�
   expect(submit).not.toHaveBeenCalled();
   fireEvent.click(open);
   fireEvent.click(within(origin).getByRole("button", { name: /核验进程/ }));
-  const check = await screen.findByRole("checkbox", { name: /导出.csv/ });
+  expect(await screen.findByText("导出.csv")).toBeVisible();
+  const check = screen.getByRole("checkbox", { name: /已复核原生执行变更/ });
   expect(submit).toHaveBeenCalledWith({ process: identity, mode: "one_click_no_write_ops" });
   const confirm = screen.getByRole("button", { name: "确认二级对账" });
   fireEvent.click(confirm);
@@ -64,9 +64,7 @@ it("只在异常原消息核对同一频道、任务和成员，保留逐项核�
   fireEvent.click(check);
   fireEvent.click(confirm);
   await screen.findByText(/小林 · 已核对/);
-  expect(submit).toHaveBeenLastCalledWith({ process: identity, mode: "secondary_write_hash_confirmed", confirmations: [
-    { operation_id: "write", observed_exists: true, observed_hash: "new", preimage_exists: true, preimage_hash: "old" },
-  ] });
+  expect(submit).toHaveBeenLastCalledWith({ process: identity, mode: "secondary_write_hash_confirmed", native_revision: "seen" });
   expect(submit).toHaveBeenCalledTimes(2);
   expect(screen.queryByText("小林 · 核对运行")).toBeNull();
 });

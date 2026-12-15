@@ -10,14 +10,10 @@ const phases = {
 };
 const actions = { read: "读取文件", write: "写入文件", edit: "编辑文件", command: "运行命令", connector: "调用连接器", tool: "调用工具" };
 const states = { pending: "等待执行", running: "进行中", succeeded: "操作成功", failed: "操作失败" };
-const operations: Record<string, string> = { create: "创建文件", replace: "替换文件", delete: "删除文件", rename: "重命名文件" };
-const outcomes = {
-  done: "已完成", pending: "待确认", applied_sync_error: "同步失败", unknown: "结果未知", unchanged: "未变更",
-};
 
 export type TraceStep = {
   id: string;
-  kind: "phase" | "wait" | "tool" | "file" | "result" | "run" | "handoff" | "model";
+  kind: "phase" | "wait" | "tool" | "result" | "run" | "handoff" | "model";
   call?: UsageCall;
   memberID?: string;
   recordedMS?: number;
@@ -109,14 +105,6 @@ export function runTrace(run: AgentRun, measurement?: MeasuredRun) {
       source: source + " · 第 " + tool.index + " 次", detail: tool.summary,
       state: raw.uncertain ? "结果待核对" : states[tool.state],
       start: tool.state === "pending" ? pending : start, end: timestamp(raw.finished_at), failed: tool.state === "failed",
-    });
-  }
-  for (const op of run.operations ?? []) {
-    const target = op.kind === "rename" ? op.effects?.find(effect => effect.path !== op.path)?.path : undefined;
-    steps.push({
-      id: "file-" + op.id, kind: "file", name: operations[op.kind] ?? "文件操作",
-      source: "工作区操作回执", detail: target ? op.path + " → " + target : op.path, state: outcomes[op.outcome],
-      start: timestamp(op.created_at), end: timestamp(op.finished_at), failed: op.outcome === "applied_sync_error",
     });
   }
   if (steps.length && (run.state === "failed" || run.state === "failed_reconciled") && !steps.some(s => s.failed)) {

@@ -11,7 +11,7 @@ import "./trace.css";
 
 type Row = ReturnType<typeof runTrace>["rows"][number];
 
-const icons: Record<TraceStep["kind"], IconName> = { model: "providers", phase: "runs", wait: "journal", tool: "terminal", file: "file", result: "stop", run: "members", handoff: "reconcile" };
+const icons: Record<TraceStep["kind"], IconName> = { model: "providers", phase: "runs", wait: "journal", tool: "terminal", result: "stop", run: "members", handoff: "reconcile" };
 const time = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3, hour12: false });
 const ticks = [0, 0.25, 0.5, 0.75, 1];
 
@@ -260,7 +260,6 @@ function TraceBoard({ context, trace, run, memberLabel, query, opened, setOpened
       <div className="trace-legend">
         <span hidden={!rows.some(row => row.kind === "phase" || row.kind === "run")}>{overview ? "运行" : "公开阶段"}</span>
         <span hidden={!rows.some(row => row.kind === "tool")}>工具</span>
-        <span hidden={!rows.some(row => row.kind === "file")} className="trace-file">文件回执</span>
         <span hidden={!rows.some(row => row.kind === "handoff")} className="trace-handoff">交接</span>
         <span hidden={!rows.some(row => row.kind === "wait")} className="trace-wait">等待</span>
         <span hidden={!rows.some(row => row.kind === "model")} className="trace-point-key">模型记录点</span>

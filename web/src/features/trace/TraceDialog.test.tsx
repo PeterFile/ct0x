@@ -35,9 +35,11 @@ const receipt = {
 };
 
 it("只按实际回执定位步骤、搜索和查看详情，保留并行和缺少时间的记录", async () => {
-  const detail = await open({ receipt,
+  const detail = await open({
+    receipt: { ...receipt, tools: [...receipt.tools,
+      { index: 4, kind: "edit", source: "native", state: "succeeded", summary: "新表.txt", started_at: at(4), finished_at: at(6) },
+    ] },
     public_explanation: "计划查询所有余额",
-    operations: [{ id: "op", kind: "rename", path: "旧表.txt", effects: [{ path: "新表.txt" }], outcome: "done", created_at: at(4), finished_at: at(6) }],
   });
   fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
   const dialog = await screen.findByRole("dialog", { name: "追踪" });
@@ -47,7 +49,7 @@ it("只按实际回执定位步骤、搜索和查看详情，保留并行和缺�
   expect(trace.getByText("缓存读取").nextElementSibling).toHaveTextContent("49");
   expect(trace.getByText("缓存写入").nextElementSibling).toHaveTextContent("17");
   expect(trace.getByText("费用").nextElementSibling).toHaveTextContent("估算 $0.003");
-  expect(trace.getByText("工具调用").nextElementSibling).toHaveTextContent("3");
+  expect(trace.getByText("工具调用").nextElementSibling).toHaveTextContent("4");
   expect(trace.getByText("模型调用").nextElementSibling).toHaveTextContent("≥ 1");
   expect(trace.getByText("失败步骤").nextElementSibling).toHaveTextContent("1");
   expect(trace.getByRole("button", { name: /等待执行.*读取文件/ })).toHaveTextContent("1 秒");
@@ -55,7 +57,7 @@ it("只按实际回执定位步骤、搜索和查看详情，保留并行和缺�
   const search = trace.getByRole("searchbox", { name: "搜索步骤" });
   fireEvent.change(search, { target: { value: "新表" } });
   expect(trace.queryByText("模型思考")).toBeNull();
-  expect(trace.getByRole("button", { name: /重命名文件/ })).toHaveTextContent("2 秒");
+  expect(trace.getByRole("button", { name: /编辑文件/ })).toHaveTextContent("2 秒");
   fireEvent.click(trace.getByRole("button", { name: "最慢步骤" }));
   expect(search).toHaveValue("");
   const slowest = trace.getByRole("button", { name: /^读取文件.*销售/ });

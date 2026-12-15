@@ -41,7 +41,7 @@ export function failure(error: unknown): ApiError {
 export function errorText(error: unknown) {
   const { status, problem } = failure(error);
   if (status === 412) return problem?.message || "进程身份或写入证据已变化，未完成对账。请重新读取证据后核对。";
-  if (status === 428) return "存在未决写入，请核对每项磁盘状态后再次确认。";
+  if (status === 428) return problem?.message || "请核对原生执行变更后再次确认。";
   return problem?.message || "请求未取得确认，请重试。";
 }
 
