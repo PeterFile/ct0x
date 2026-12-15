@@ -16,8 +16,7 @@ import (
 
 type answerWorkspace struct {
 	collaborationFixture
-	root  string
-	grant domain.ProjectRoot
+	root string
 }
 
 func (f answerWorkspace) git(t *testing.T, args ...string) string {
@@ -39,7 +38,7 @@ func newAnswerWorkspace(t *testing.T, manual bool) *answerWorkspace {
 	f.running = make(chan taskRun, 1)
 	f.wait = 20 * time.Second
 	f.owner = f.member(t, "负责人", domain.Permanent)
-	f.task, f.grant = f.authorizeWrite(t, f.owner, f.root)
+	f.task, _ = f.startCodingTask(t, f.owner)
 	if manual {
 		if _, err := f.s.StartAttempt(f.ctx, f.scope, f.task.ID, domain.AttemptInput{}, key("start")); err != nil {
 			t.Fatal(err)

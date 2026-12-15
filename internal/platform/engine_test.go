@@ -419,7 +419,7 @@ func TestMemberBearerIsBoundToRunAndFencesAfterClose(t *testing.T) {
 	})
 }
 
-func (f fixture) authorizeWrite(t *testing.T, member domain.Member, root string) (domain.Task, domain.ProjectRoot) {
+func (f fixture) startCodingTask(t *testing.T, member domain.Member) (domain.Task, domain.ProjectRoot) {
 	t.Helper()
 	project, err := f.s.Project(f.ctx, f.scope.ProjectID)
 	if err != nil {
@@ -526,7 +526,7 @@ func testReviewedWorktreeApplication(t *testing.T, mode string) {
 	}
 	f.scope = domain.Scope{ProjectID: proj.ID, ChannelID: ch.ID}
 	worker := f.member(t, "编码", domain.Permanent)
-	task, _ := f.authorizeWrite(t, worker, repo)
+	task, _ := f.startCodingTask(t, worker)
 	a, err := f.s.StartAttempt(f.ctx, f.scope, task.ID, domain.AttemptInput{}, key("start worktree"))
 	if err != nil {
 		t.Fatal(err)

@@ -45,7 +45,7 @@ func TestWorktreeChangesHistory(t *testing.T) {
 	write(repo, "my-draft.txt", "private user draft\n")
 	f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), repo)
 	worker := f.member(t, "编码", domain.Permanent)
-	task, _ := f.authorizeWrite(t, worker, repo)
+	task, _ := f.startCodingTask(t, worker)
 	a, err := f.s.StartAttempt(f.ctx, f.scope, task.ID, domain.AttemptInput{}, key("start changes"))
 	if err != nil {
 		t.Fatal(err)

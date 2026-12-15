@@ -47,7 +47,7 @@ func TestProviderUsesCurrentWorktreeGrantAcrossAttempts(t *testing.T) {
 	}
 	f.scope = domain.Scope{ProjectID: project.ID, ChannelID: channel.ID}
 	previous := f.member(t, "原负责人", domain.Temporary)
-	task, _ := f.authorizeWrite(t, previous, repo)
+	task, _ := f.startCodingTask(t, previous)
 	worker := f.member(t, "编码成员", domain.Permanent)
 	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Enabled: true,
 		AllowPreparation: true, AllowedWorkerIDs: []domain.ID{worker.ID}}, key("permit replacement under current policy")); err != nil {

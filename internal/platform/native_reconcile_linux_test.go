@@ -49,7 +49,7 @@ func TestNativeReconcileBindsDiskEvidenceBeforeReleasingClaims(t *testing.T) {
 		t.Fatal(err)
 	}
 	member := f.member(t, "原生编码", domain.Permanent)
-	f.authorizeWrite(t, member, root)
+	f.startCodingTask(t, member)
 	accepted := make(chan domain.ExecutionIdentity, 1)
 	f.p.run = func(ctx context.Context, req domain.RunRequest, events func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 		receipt := domain.ExecutionReceipt{State: domain.RunNotStarted, Process: process}

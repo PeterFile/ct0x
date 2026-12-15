@@ -29,8 +29,8 @@ func TestProjectAndTaskChangeHistory(t *testing.T) {
 	other.scope = f.fixtureChannel(t, "文档", "history channel")
 	developer := f.member(t, "开发成员", domain.Permanent)
 	documenter := other.member(t, "文档成员", domain.Permanent)
-	first, _ := f.authorizeWrite(t, developer, repo)
-	second, _ := other.authorizeWrite(t, documenter, repo)
+	first, _ := f.startCodingTask(t, developer)
+	second, _ := other.startCodingTask(t, documenter)
 	type edit struct {
 		request  domain.RunRequest
 		response chan string

@@ -8,7 +8,7 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func TestTaskOwnerCanStartBoundedDiscussionWithoutSharingGrant(t *testing.T) {
+func TestTaskOwnerCanStartBoundedDiscussionWithoutReassignment(t *testing.T) {
 	f := newFixture(t)
 	api := libraryAPI(t, f)
 	owner := f.member(t, "导出任务负责人", domain.Permanent)
@@ -29,8 +29,7 @@ func TestTaskOwnerCanStartBoundedDiscussionWithoutSharingGrant(t *testing.T) {
 	}, key("task discussion policy")); err != nil {
 		t.Fatal(err)
 	}
-	root := t.TempDir()
-	task, _ := f.authorizeWrite(t, owner, root)
+	task, _ := f.startCodingTask(t, owner)
 	ready := budgetedDiscussionProvider(f)
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
@@ -130,7 +129,7 @@ func TestCompletionWaitsForTaskDiscussion(t *testing.T) {
 	}, key("discussion policy")); err != nil {
 		t.Fatal(err)
 	}
-	task, _ := f.authorizeWrite(t, owner, t.TempDir())
+	task, _ := f.startCodingTask(t, owner)
 	ready := budgetedDiscussionProvider(f)
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)

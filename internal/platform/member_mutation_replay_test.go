@@ -25,14 +25,14 @@ func TestMemberMutationReplaysAfterTaskDirectoryConstraint(t *testing.T) {
 	}
 	api, channel := libraryAPI(t, f), channelAPI(f.scope)
 	scope := f.scope
-	work := authorizeReplayWriteTask(t, f, scope, owner, "请修改文件恢复默认值")
+	work := routeReplayTask(t, f, owner, "请修改文件恢复默认值")
 	if work.Task == nil {
-		t.Fatalf("chat did not admit the fixture write task after authorization: %+v", work)
+		t.Fatalf("chat did not admit the fixture coding task: %+v", work)
 	}
 	taskPath := channel + "/tasks/" + string(work.Task.ID)
 	initial := libraryResponse[domain.TaskDetails](t, libraryRequest(t, api, http.MethodGet, taskPath, "", "", nil), http.StatusOK)
 	if initial.Mandate == nil {
-		t.Fatalf("initial task lacks its write grant: %+v", initial)
+		t.Fatalf("initial task lacks its mandate: %+v", initial)
 	}
 
 	binding := awaitMemberReplayFixture(t, f, owner.ID, active)
@@ -118,7 +118,7 @@ func TestMemberMutationReplaysAfterTaskDirectoryConstraint(t *testing.T) {
 	}
 }
 
-func authorizeReplayWriteTask(t *testing.T, f fixture, scope domain.Scope, owner domain.Member, content string) domain.MessageResult {
+func routeReplayTask(t *testing.T, f fixture, owner domain.Member, content string) domain.MessageResult {
 	t.Helper()
 	work := f.routedMessage(t, domain.MessageInput{Content: content}, key("start"),
 		fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: content, SpeakerNames: []string{owner.Name}})

@@ -381,7 +381,7 @@ func TestTeamExplicitWriteCanDelegateWithoutSharingDirectory(t *testing.T) {
 	f := newFixture(t)
 	owner := f.member(t, "代码维护", domain.Permanent)
 	tester := f.member(t, "功能复核", domain.Permanent)
-	task, _ := f.authorizeWrite(t, owner, t.TempDir())
+	task, _ := f.startCodingTask(t, owner)
 	initial := startDelegationPromptOwner(t, f)
 	waitProviderRun(t, f, owner.ID, domain.RunRunning)
 	in := domain.DelegationInput{DelegateMemberID: tester.ID, Question: "复核列顺序"}

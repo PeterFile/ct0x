@@ -166,7 +166,7 @@ func TestProviderLaunchCrashFixture(t *testing.T) {
 	scope := domain.Scope{ProjectID: pr.ID, ChannelID: ch.ID}
 	f := fixture{ctx: ctx, s: s, db: db, p: p, scope: scope}
 	member := f.member(t, "执行成员", domain.Permanent)
-	f.authorizeWrite(t, member, root)
+	f.startCodingTask(t, member)
 	if err := os.MkdirAll(filepath.Dir(bin), 0700); err != nil {
 		t.Fatal(err)
 	}

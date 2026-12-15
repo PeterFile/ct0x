@@ -76,11 +76,6 @@ func nodeBehaviorProject(t *testing.T, db *store.Store, s *platform.Service, nod
 	return fixture{ctx: ctx, db: db, s: s, scope: domain.Scope{ProjectID: project, ChannelID: ch.ID}}
 }
 
-func authorizeNodeBehaviorWrite(t *testing.T, f fixture, member domain.Member, root string) (domain.Task, domain.ProjectRoot) {
-	t.Helper()
-	return f.authorizeWrite(t, member, root)
-}
-
 func nodeBehaviorRun(ctx context.Context, s *platform.Service, request domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionIdentity, error) {
 	if err := emit(domain.ProviderEvent{Process: &process}); err != nil {
 		return domain.ExecutionIdentity{}, err
@@ -219,18 +214,18 @@ func TestExecutionNodesIsolateClaimsAndReconcileOnOwningTransport(t *testing.T) 
 	if err := s.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	_, grantA := authorizeNodeBehaviorWrite(t, a, memberA, "/repo")
-	if grantA.NodeID != nodeA || grantA.ResolvedRoot != "/repo" || grantA.ResourceKey != nodeBehaviorResourceKey {
-		t.Fatalf("node A grant: %+v", grantA)
+	_, sourceA := a.startCodingTask(t, memberA)
+	if sourceA.NodeID != nodeA || sourceA.ResolvedRoot != "/repo" || sourceA.ResourceKey != nodeBehaviorResourceKey {
+		t.Fatalf("node A source: %+v", sourceA)
 	}
 	idA := awaitNodeBehaviorUnknown(t, a, startedA)
-	aliasTask, aliasGrant := authorizeNodeBehaviorWrite(t, alias, memberAlias, "/alias")
-	sharedTask, _ := authorizeNodeBehaviorWrite(t, shared, memberShared, "/repo")
-	_, grantB := authorizeNodeBehaviorWrite(t, b, memberB, "/repo")
-	if aliasGrant.ResolvedRoot != grantA.ResolvedRoot || aliasGrant.NodeID != grantA.NodeID ||
-		aliasGrant.ResourceKey != grantA.ResourceKey || grantB.NodeID != nodeB || grantB.ResolvedRoot != grantA.ResolvedRoot ||
-		grantB.ResourceKey != grantA.ResourceKey {
-		t.Fatalf("expected scoped aliases and matching cross-node resource keys: A=%+v alias=%+v B=%+v", grantA, aliasGrant, grantB)
+	aliasTask, aliasSource := alias.startCodingTask(t, memberAlias)
+	sharedTask, _ := shared.startCodingTask(t, memberShared)
+	_, sourceB := b.startCodingTask(t, memberB)
+	if aliasSource.ResolvedRoot != sourceA.ResolvedRoot || aliasSource.NodeID != sourceA.NodeID ||
+		aliasSource.ResourceKey != sourceA.ResourceKey || sourceB.NodeID != nodeB || sourceB.ResolvedRoot != sourceA.ResolvedRoot ||
+		sourceB.ResourceKey != sourceA.ResourceKey {
+		t.Fatalf("expected scoped aliases and matching cross-node resource keys: A=%+v alias=%+v B=%+v", sourceA, aliasSource, sourceB)
 	}
 	idB := awaitNodeBehaviorUnknown(t, b, startedB)
 	assertNodeBehaviorClaim(t, a, idA, nodeA)
