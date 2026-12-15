@@ -44,7 +44,7 @@ it("一批回执区分同版本重提和跨版提交，合并任务入口并保�
   ], () => Response.json([
     { ...receipt, answer_message_id: "answer", answer_review: { outcome: "rejected", reason: "表头不符" } },
     { ...receipt, source_message_id: "second", submission_id: "next", answer_message_id: "second-answer",
-      answer_review: { outcome: "rejected", repair: true } },
+      answer_review: { outcome: "rejected", reason: "列数不符" } },
     { ...receipt, task_revision: 2, source_message_id: "third", submission_id: "last", answer_message_id: "third-answer",
       answer_review: { outcome: "accepted" } },
   ]));
@@ -54,7 +54,8 @@ it("一批回执区分同版本重提和跨版提交，合并任务入口并保�
   expect(rows[1]).toHaveTextContent("用户已拒收");
   expect(rows[1]).toHaveTextContent("表头不符");
   expect(rows[1]).not.toHaveTextContent("修复");
-  expect(rows[3]).toHaveTextContent("用户已拒收并发起修复");
+  expect(rows[3]).toHaveTextContent("用户已拒收");
+  expect(rows[3]).toHaveTextContent("列数不符");
   expect(rows[5]).toHaveTextContent("用户已接纳");
   expect(rows[5]).toHaveTextContent("内容已复核");
   expect(rows[6]).not.toHaveTextContent(/用户已接纳|用户已拒收/);

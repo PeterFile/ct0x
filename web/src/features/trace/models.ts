@@ -1,4 +1,4 @@
-import type { AgentRun, Scope } from "../../api/types";
+import type { AgentRun, RunState, Scope } from "../../api/types";
 import { totalTokens as tokenSum, type UsageCall, type UsageTokens, type UsageTotals } from "../../api/usage";
 
 const prices = { actual: "实报", estimated: "估算", subscription: "订阅等价" };
@@ -24,17 +24,46 @@ export interface MeasuredRun {
   stats: TraceStats;
 }
 
+export interface TraceRun extends MeasuredRun {
+  member_name: string;
+  state: RunState;
+  created_at: string;
+  accepted_at?: string;
+  finished_at?: string;
+}
+
+type TraceLink = {
+  kind: "delegation" | "report" | "question" | "retry" | "discussion" | "resume";
+  from_run_id: string;
+  to_run_id?: string;
+  source_id: string;
+  state: string;
+  created_at: string;
+  finished_at?: string;
+};
+
 export interface RunTrace extends Scope {
   run_id: string;
   task_id?: string;
-  runs: MeasuredRun[];
+  runs: TraceRun[];
+  links: TraceLink[];
+  stats: TraceStats;
+  partial?: boolean;
+}
+
+export function matchesRun(graph: RunTrace, entry: TraceRun, run: AgentRun) {
+  return graph.project_id === run.project_id && graph.channel_id === run.channel_id && entry.id === run.id &&
+    entry.member_id === run.member_id && entry.task_id === run.task_id && !!entry.stats?.usage;
 }
 
 export function measuredRun(run: AgentRun, graph?: RunTrace) {
-  if (!graph || graph.run_id !== run.id || graph.project_id !== run.project_id ||
-      graph.channel_id !== run.channel_id || graph.task_id !== run.task_id || !Array.isArray(graph.runs)) return;
+  if (!graph || graph.run_id !== run.id || graph.task_id !== run.task_id || !Array.isArray(graph.runs)) return;
   const entry = graph.runs.find(item => item.id === run.id);
-  if (entry?.member_id === run.member_id && entry.task_id === run.task_id && entry.stats?.usage) return entry;
+  if (entry && matchesRun(graph, entry, run)) return entry;
+}
+
+export function hasRelations(graph?: RunTrace) {
+  return graph && graph.stats?.usage && Array.isArray(graph.links) && (graph.runs.length > 1 || graph.links.length > 0);
 }
 
 export function publicModel(model?: string) {
@@ -62,7 +91,7 @@ function recorded(value: number, incomplete: boolean) {
   return value > 0 ? "≥ " + tokenCount(value) : "未知";
 }
 
-export function modelMetrics({ stats }: MeasuredRun, elapsed: string) {
+export function modelMetrics(stats: TraceStats, elapsed: string, label = "耗时") {
   const { usage } = stats;
   const known = usage.calls + usage.aggregates > 0;
   const incomplete = stats.incomplete_usage_runs > 0;
@@ -75,17 +104,17 @@ export function modelMetrics({ stats }: MeasuredRun, elapsed: string) {
       }
     }
     if (usage.unknown_costs) costs.push("未知 " + tokenCount(usage.unknown_costs) + " 条");
-    if (!costs.length && !usage.unknown_costs) costs.push("$0");
   }
   return {
+    stats,
     metrics: [
-      ["耗时", elapsed],
+      [label, elapsed],
       ["Token", known ? totalTokens(usage) : "未知"],
       ["输入", known ? tokenCount(usage.input) : "未知"],
       ["输出", known ? tokenCount(usage.output) : "未知"],
       ["缓存读取", known ? tokenCount(usage.cache_read) : "未知"],
       ["缓存写入", known ? recorded(usage.cache_write, usage.unknown_cache_writes > 0) : "未知"],
-      ["模型调用", usage.calls ? recorded(usage.calls, incomplete) : "未知"],
+      ["模型调用", usage.calls ? recorded(usage.calls, incomplete || usage.aggregates > 0) : "未知"],
       ["工具调用", recorded(stats.tool_calls, stats.incomplete_tool_runs > 0)],
     ],
     costs: costs.length ? costs : ["未知"],

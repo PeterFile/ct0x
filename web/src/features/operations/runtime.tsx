@@ -12,7 +12,7 @@ import {
   Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 import { runStates } from "./tasks";
-import { measuredRun, type RunTrace } from "../trace/models";
+import { hasRelations, measuredRun, type RunTrace } from "../trace/models";
 import { publicTool } from "../../api/liveActivity";
 
 type ViewProps = { context: PanelContext; write: Write };
@@ -247,16 +247,19 @@ function RunDetails({ run, context, write, memberLabel, focusedRun }: {
   const trace = useRead<RunTrace>(context, run.channel_id && (tracing || !hasSteps) ? runsPath + "/" + id(run.id) + "/trace" : undefined, true);
   const measurement = measuredRun(run, trace.data);
   const verified = !run.channel_id || !!measurement;
+  const related = !!measurement && hasRelations(trace.data);
+  const local = !!hasSteps || !!measurement?.usage_calls?.length;
   const cancelPath = projectPath(run) + "/attempts/" + id(run.attempt?.id ?? run.id) + "/cancel";
   return <>
     <h3 className="ops-subject"><Avatar id={run.member_id} size={32} />
       {memberLabel || run.member_name || "成员不可见"}
-      {(!!hasSteps || !!measurement?.usage_calls?.length || tracing) && <button type="button" className="trace-open" onClick={() => setTracing(!tracing)}>
+      {(local || related || tracing) && <button type="button" className="trace-open" onClick={() => setTracing(!tracing)}>
         <Icon name="runs" size={16} />{tracing && !verified ? "收起追踪" : "查看追踪"}
       </button>}
     </h3>
     {tracing && (verified ? <Suspense fallback={<p role="status">正在读取追踪…</p>}>
-      <TraceDialog run={run} measurement={measurement} memberLabel={memberLabel} onClose={() => setTracing(false)} />
+      <TraceDialog run={run} graph={trace.data} context={context} initialRunID={local ? run.id : ""}
+        memberLabel={memberLabel} onClose={() => setTracing(false)} />
     </Suspense> : trace.error || trace.data ? <p role="alert">本轮追踪不可用，无法核对来源或查看权限。</p> :
       <p role="status">正在读取追踪…</p>)}
     <Facts rows={[

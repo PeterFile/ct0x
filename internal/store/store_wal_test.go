@@ -423,6 +423,10 @@ func TestRejectArtifactExperienceRevisionWithoutChangingWAL(t *testing.T) {
 	checkRejectedRevisionWAL(t, "r16")
 }
 
+func TestStoreRejectsRepairSchemaWithoutChangingWAL(t *testing.T) {
+	checkRejectedRevisionWAL(t, "r17")
+}
+
 func checkRejectedRevisionWAL(t *testing.T, revision string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "workspace.db")
