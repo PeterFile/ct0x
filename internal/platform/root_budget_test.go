@@ -96,7 +96,7 @@ func TestRootBudgetSharesDiscussionAndDelegation(t *testing.T) {
 			askPeer(chat, "root budget ask peer", "请先说说旧版 CSV 的限制")
 
 			in := domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "root budget task"},
-				SourceMessageID: request.ID, Title: "修复旧版 CSV 导出列顺序", AcceptanceQuote: "必须兼容旧版 CSV"}
+				SourceMessageID: request.ID, Title: "修复旧版 CSV 导出列顺序", RequirementQuote: "必须兼容旧版 CSV"}
 			response, err := f.s.CallMemberTool(f.ctx, chat.id, domain.MemberCall{Name: domain.ToolCreateTask, Input: in, PayloadSHA256: csvKey("root budget task").PayloadSHA256})
 			if err != nil {
 				t.Fatal(err)

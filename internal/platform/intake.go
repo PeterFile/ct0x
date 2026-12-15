@@ -262,9 +262,9 @@ func extractTask(r domain.Reader, source domain.Message, proposed routeproposal.
 		if err != nil {
 			return candidate, err
 		}
-		candidate.input.Acceptance = requirement.Quote
-		candidate.sources.AcceptanceQuote = requirement.Quote
-		candidate.sources.AcceptanceMessageID, candidate.sources.AcceptanceRevision = original.ID, revision
+		candidate.input.Requirement = requirement.Quote
+		candidate.sources.RequirementQuote = requirement.Quote
+		candidate.sources.RequirementMessageID, candidate.sources.RequirementRevision = original.ID, revision
 	}
 	_, constraints, err := effectiveWork(r, source.Scope, domain.Task{}, false)
 	if err != nil {

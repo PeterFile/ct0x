@@ -64,7 +64,7 @@ func TestDelegatedReportsStayWithinTask(t *testing.T) {
 	f.waitForSettled(t, owner.identity.TurnID)
 
 	otherTask := libraryResponse[domain.Task](t, request(http.MethodPost, channel+"/tasks", "second-task", domain.TaskInput{
-		Title: "核查另一批样本", Acceptance: "有一条可复核证据", AssigneeMemberID: f.owner.ID,
+		Title: "核查另一批样本", Requirement: "有一条可复核证据", AssigneeMemberID: f.owner.ID,
 	}), http.StatusCreated)
 	if otherTask.ID == f.task.ID || otherTask.ChannelID != f.task.ChannelID {
 		t.Fatalf("expected a different task in the same channel, got task %s in channel %s", otherTask.ID, otherTask.ChannelID)

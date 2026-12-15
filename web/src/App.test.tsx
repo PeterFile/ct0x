@@ -148,7 +148,7 @@ function setup() {
       return page([]);
     }
     if (path === `${c("p1")}/tasks` || path === `${c("p1")}/tasks/t1`) {
-      const task = { ...scope, ...stamp, id: "t1", title: "修复旧版 CSV 导出列顺序", acceptance: "兼容旧版 CSV", status: "running", revision: 1, startable: false };
+      const task = { ...scope, ...stamp, id: "t1", title: "修复旧版 CSV 导出列顺序", requirement: "兼容旧版 CSV", status: "running", revision: 1, startable: false };
       return path.endsWith("/tasks") ? page([task]) : response(task);
     }
     if (path.endsWith("/history")) {

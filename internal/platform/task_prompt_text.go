@@ -2,21 +2,20 @@ package platform
 
 import (
 	"errors"
-	"strings"
 
 	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 )
 
 type taskPromptText struct {
-	Title              string      `json:"title,omitempty"`
-	Description        string      `json:"description,omitempty"`
-	Acceptance         string      `json:"acceptance,omitempty"`
-	DescriptionSources []domain.ID `json:"description_sources,omitempty"`
-	AcceptanceSourceID domain.ID   `json:"acceptance_source_id,omitempty"`
-	acceptanceSequence int64
-	includeDescription bool
-	parentTaskID       domain.ID
+	Title               string      `json:"title,omitempty"`
+	Description         string      `json:"description,omitempty"`
+	Requirement         string      `json:"requirement,omitempty"`
+	DescriptionSources  []domain.ID `json:"description_sources,omitempty"`
+	RequirementSourceID domain.ID   `json:"requirement_source_id,omitempty"`
+	requirementSequence int64
+	includeDescription  bool
+	parentTaskID        domain.ID
 }
 
 func loadTaskPromptText(r domain.Reader, scope domain.Scope, task domain.TaskDetails) (out taskPromptText, err error) {
@@ -31,7 +30,7 @@ func loadTaskPromptText(r domain.Reader, scope domain.Scope, task domain.TaskDet
 		return out, err
 	}
 	if origin.ApprovedDraft || (origin.AuthorityKind == domain.ExplicitAuthority && origin.MessageID == "") {
-		return taskPromptText{Title: task.Title, Description: task.Description, Acceptance: task.Acceptance}, nil
+		return taskPromptText{Title: task.Title, Description: task.Description, Requirement: task.Requirement}, nil
 	}
 	request, err := taskPromptSource(r, scope, origin.MessageID)
 	if err != nil || request.ID == "" {
@@ -39,12 +38,12 @@ func loadTaskPromptText(r domain.Reader, scope domain.Scope, task domain.TaskDet
 	}
 	switch {
 	case origin.Preparation && request.SourceKind == domain.SourceMember:
-		return taskPromptText{Title: task.Title, Description: origin.PreparationDescription, Acceptance: task.Acceptance,
+		return taskPromptText{Title: task.Title, Description: origin.PreparationDescription, Requirement: task.Requirement,
 			parentTaskID: origin.ParentTaskID}, nil
 	case request.SourceKind == domain.SourceUser && request.SenderID == domain.LocalUser:
 		return chatTaskPromptText(r, scope, request, origin.TaskTextSources)
 	case origin.AuthorityKind == domain.PolicyAuthority && request.SourceKind == domain.SourceMember:
-		return taskPromptText{Title: task.Title, Description: request.Content, Acceptance: task.Acceptance, DescriptionSources: []domain.ID{request.ID}, includeDescription: true}, nil
+		return taskPromptText{Title: task.Title, Description: request.Content, Requirement: task.Requirement, DescriptionSources: []domain.ID{request.ID}, includeDescription: true}, nil
 	}
 	return out, nil
 }
@@ -69,24 +68,17 @@ func chatTaskPromptText(r domain.Reader, scope domain.Scope, request domain.Mess
 		out.Description += "\n" + goal.Content
 		out.DescriptionSources = append(out.DescriptionSources, goal.ID)
 	}
-	if sources.AcceptanceQuote != "" {
-		if sources.AcceptanceMessageID == "" {
-			return out, nil
-		}
-		original, revision, err := currentRouteRequirement(r, request, routeproposal.SupplementalRequirement{
-			MessageID: sources.AcceptanceMessageID, Quote: sources.AcceptanceQuote,
-		})
-		if errors.Is(err, domain.PreconditionFailed) || (err == nil && revision != sources.AcceptanceRevision) {
-			return out, nil
-		}
-		if err == nil {
-			out.Acceptance, out.AcceptanceSourceID, out.acceptanceSequence = sources.AcceptanceQuote, original.ID, original.Sequence
-		}
-		return out, err
+	if sources.RequirementQuote == "" || sources.RequirementMessageID == "" {
+		return out, nil
 	}
-	acceptance, err := taskPromptSource(r, scope, sources.AcceptanceMessageID)
-	if acceptance.SourceKind == domain.SourceUser && acceptance.SenderID == domain.LocalUser && strings.TrimSpace(acceptance.Content) != "" {
-		out.Acceptance, out.AcceptanceSourceID, out.acceptanceSequence = acceptance.Content, acceptance.ID, acceptance.Sequence
+	original, revision, err := currentRouteRequirement(r, request, routeproposal.SupplementalRequirement{
+		MessageID: sources.RequirementMessageID, Quote: sources.RequirementQuote,
+	})
+	if errors.Is(err, domain.PreconditionFailed) || (err == nil && revision != sources.RequirementRevision) {
+		return out, nil
+	}
+	if err == nil {
+		out.Requirement, out.RequirementSourceID, out.requirementSequence = sources.RequirementQuote, original.ID, original.Sequence
 	}
 	return out, err
 }

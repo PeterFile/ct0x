@@ -332,10 +332,10 @@ func taskPromptFacts(r domain.Reader, scope domain.Scope, task domain.TaskDetail
 		} else if text.includeDescription && text.Description != "" {
 			facts[goal].Content = text.Title + "\n" + text.Description
 		}
-		if text.AcceptanceSourceID != "" {
+		if text.RequirementSourceID != "" {
 			facts = append(facts, domain.ContextFact{Scope: scope, TaskID: task.ID, TaskRevision: task.Revision, Revision: facts[goal].Revision,
-				Kind: domain.FactConstraint, Content: "补充要求：" + text.Acceptance, SourceMessageID: text.AcceptanceSourceID,
-				SourceSequence: text.acceptanceSequence, ConfirmedAt: facts[goal].ConfirmedAt})
+				Kind: domain.FactConstraint, Content: "补充要求：" + text.Requirement, SourceMessageID: text.RequirementSourceID,
+				SourceSequence: text.requirementSequence, ConfirmedAt: facts[goal].ConfirmedAt})
 		}
 		return facts, nil
 	}
@@ -350,8 +350,8 @@ func taskPromptFacts(r domain.Reader, scope domain.Scope, task domain.TaskDetail
 	if text.Description != "" {
 		content += "\n" + text.Description
 	}
-	if text.Acceptance != "" {
-		content += "\n补充要求：" + text.Acceptance
+	if text.Requirement != "" {
+		content += "\n补充要求：" + text.Requirement
 	}
 	return append(facts, domain.ContextFact{Scope: scope, TaskID: task.ID, TaskRevision: task.Revision, Revision: 1,
 		Kind: domain.FactGoal, Content: content, SourceMessageID: origin,
@@ -435,18 +435,18 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 			ReportID     domain.ID `json:"report_id"`
 		}
 		snapshot := struct {
-			TaskID             domain.ID              `json:"task_id"`
-			TaskRevision       int64                  `json:"task_revision"`
-			DelegationID       domain.ID              `json:"delegation_id,omitempty"`
-			Question           string                 `json:"question,omitempty"`
-			Directory          *directoryContext      `json:"directory_read,omitempty"`
-			DirectoryWrite     *directoryWriteContext `json:"directory_write,omitempty"`
-			ChildReports       []childReportContext   `json:"child_reports,omitempty"`
-			Title              string                 `json:"title,omitempty"`
-			Acceptance         string                 `json:"acceptance,omitempty"`
-			AcceptanceSourceID domain.ID              `json:"acceptance_source_id,omitempty"`
-			Constraints        []domain.ContextFact   `json:"constraints,omitempty"`
-		}{TaskID: task.ID, TaskRevision: task.Revision, DelegationID: d.ID, Question: d.Question, Title: text.Title, Acceptance: text.Acceptance, AcceptanceSourceID: text.AcceptanceSourceID}
+			TaskID              domain.ID              `json:"task_id"`
+			TaskRevision        int64                  `json:"task_revision"`
+			DelegationID        domain.ID              `json:"delegation_id,omitempty"`
+			Question            string                 `json:"question,omitempty"`
+			Directory           *directoryContext      `json:"directory_read,omitempty"`
+			DirectoryWrite      *directoryWriteContext `json:"directory_write,omitempty"`
+			ChildReports        []childReportContext   `json:"child_reports,omitempty"`
+			Title               string                 `json:"title,omitempty"`
+			Requirement         string                 `json:"requirement,omitempty"`
+			RequirementSourceID domain.ID              `json:"requirement_source_id,omitempty"`
+			Constraints         []domain.ContextFact   `json:"constraints,omitempty"`
+		}{TaskID: task.ID, TaskRevision: task.Revision, DelegationID: d.ID, Question: d.Question, Title: text.Title, Requirement: text.Requirement, RequirementSourceID: text.RequirementSourceID}
 		facts, err := r.ContextFacts(w.Scope, task.ID)
 		if err != nil {
 			return err

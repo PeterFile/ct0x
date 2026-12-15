@@ -50,7 +50,7 @@ func TestProjectChannelLifecycleHTTP(t *testing.T) {
 		t.Fatalf("missing readable archive error: %s", rejected)
 	}
 	call(http.MethodPost, channel+"/messages", "archived-route", map[string]string{"content": "请运行新任务"}, http.StatusConflict)
-	call(http.MethodPost, channel+"/tasks", "archived-task", map[string]string{"title": "任务", "acceptance": "确认"}, http.StatusConflict)
+	call(http.MethodPost, channel+"/tasks", "archived-task", map[string]string{"title": "任务", "requirement": "确认"}, http.StatusConflict)
 	patch(project, "archive-project", body, http.StatusOK)
 	call(http.MethodPost, project+"/channels", "archived-channel-create", map[string]string{"name": "新频道"}, http.StatusConflict)
 	patch(channel, "restore-while-project-archived", map[string]bool{"archived": false}, http.StatusConflict)
@@ -376,7 +376,7 @@ func TestChannelAdministratorProposesWorkForEligibleMembers(t *testing.T) {
 			setChatDefault(t, f, admin.ID, "choose")
 			ready := budgetedDiscussionProvider(f)
 			in := domain.MessageInput{Content: "请开始执行 CSV 核对，验收保留表头"}
-			input := domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "proposal"}, Title: "核对 CSV", AcceptanceQuote: "保留表头"}
+			input := domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "proposal"}, Title: "核对 CSV", RequirementQuote: "保留表头"}
 			if tc.explicit {
 				in.RecipientMemberIDs = []domain.ID{admin.ID}
 			}
@@ -537,7 +537,17 @@ func TestChannelAdministratorProposesAndApprovesWorkWithoutModelRouting(t *testi
 	}
 	sent := f.message(t, domain.MessageInput{Content: "请整理导出说明，验收需保留表头"}, key("request"))
 	turn := takeBudgetedDiscussionRuns(t, ready, f.scope, admin)[admin.ID]
-	input := domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "proposal"}, SourceMessageID: sent.Message.ID, Title: "整理导出说明", AcceptanceQuote: "保留表头"}
+	input := domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "proposal"}, SourceMessageID: sent.Message.ID, Title: "整理导出说明", RequirementQuote: "保留表头"}
+	for _, bad := range []domain.ToolCreateTaskInput{
+		{Title: input.Title, SourceMessageID: sent.Message.ID, Requirement: "自行增加的要求"},
+		{Title: input.Title, SourceMessageID: sent.Message.ID, RequirementMessageID: sent.Message.ID},
+	} {
+		bad.IdempotencyKey = "invalid-" + string(bad.RequirementMessageID)
+		_, err := f.s.CallMemberTool(f.ctx, turn.id, domain.MemberCall{Name: domain.ToolCreateTask, Input: bad, PayloadSHA256: key(bad.IdempotencyKey).PayloadSHA256})
+		if !errors.Is(err, domain.Invalid) {
+			t.Fatalf("未拒绝无原话的补充要求 %v", err)
+		}
+	}
 	raw, err := f.s.CallMemberTool(f.ctx, turn.id, domain.MemberCall{Name: domain.ToolCreateTask, Input: input, PayloadSHA256: key("proposal").PayloadSHA256})
 	if err != nil {
 		t.Fatal(err)
@@ -545,8 +555,8 @@ func TestChannelAdministratorProposesAndApprovesWorkWithoutModelRouting(t *testi
 	turn.finish <- ""
 	proposal := raw.(domain.MessageResult)
 	d := proposal.Decision
-	if proposal.Task != nil || d == nil || d.SourceMessageID != sent.Message.ID || d.Question.Action != domain.AuthorizeWork || d.Question.RequestedTask == nil || d.Question.RequestedTask.AssigneeMemberID != admin.ID || d.Question.RequestedTask.Acceptance != "保留表头" {
-		t.Fatalf("提议未绑定原话、验收条件和可执行成员 %+v", d)
+	if proposal.Task != nil || d == nil || d.SourceMessageID != sent.Message.ID || d.Question.Action != domain.AuthorizeWork || d.Question.RequestedTask == nil || d.Question.RequestedTask.AssigneeMemberID != admin.ID || d.Question.RequestedTask.Requirement != "保留表头" {
+		t.Fatalf("提议未绑定原话、补充要求和可执行成员 %+v", d)
 	}
 	if tasks, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{}); err != nil || len(tasks.Items) != 0 {
 		t.Fatalf("用户批准前已开工 %+v %v", tasks, err)

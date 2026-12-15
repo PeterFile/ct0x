@@ -52,7 +52,7 @@ func TestDDLContractAssignmentHandoverPartialUnique(t *testing.T) {
 	stamp := nowUTC()
 
 	for _, q := range []string{
-		`INSERT INTO tasks(id, project_id, channel_id, title, description, acceptance, assignee_member_id, status, revision, created_at) VALUES('tsk1','p1','c1','Up Task','','Done','m_temp','open',1,'` + stamp + `')`,
+		`INSERT INTO tasks(id, project_id, channel_id, title, description, requirement, assignee_member_id, status, revision, created_at) VALUES('tsk1','p1','c1','Up Task','','Done','m_temp','open',1,'` + stamp + `')`,
 		`INSERT INTO assignments(id, project_id, channel_id, task_id, worker_member_id, status, created_at) VALUES('asn1','p1','c1','tsk1','m_temp','active','` + stamp + `')`,
 	} {
 		if _, err := st.writeDB.ExecContext(ctx, q); err != nil {
@@ -90,13 +90,13 @@ func TestDDLContractTaskCancelledAndMandateNoUnrevoke(t *testing.T) {
 
 	for _, q := range []string{
 		`INSERT INTO turns(id, project_id, channel_id, delivery_id, wakeup_id, session_id, member_id, claim_token, state, created_at, updated_at) VALUES('trn1','p1','c1','del1','wkp1','ses1','m_temp','tok1','cancel_requested','` + stamp + `','` + stamp + `')`,
-		`INSERT INTO tasks(id, project_id, channel_id, title, description, acceptance, assignee_member_id, status, revision, created_at) VALUES('tsk2','p1','c1','Down Task','','Verified','m_temp','open',1,'` + stamp + `')`,
+		`INSERT INTO tasks(id, project_id, channel_id, title, description, requirement, assignee_member_id, status, revision, created_at) VALUES('tsk2','p1','c1','Down Task','','Verified','m_temp','open',1,'` + stamp + `')`,
 		`INSERT INTO assignments(id, project_id, channel_id, task_id, worker_member_id, status, created_at) VALUES('asn1','p1','c1','tsk2','m_temp','active','` + stamp + `')`,
 		`INSERT INTO attempts(id, project_id, channel_id, task_id, task_revision, assignment_id, actor_id, turn_id, state, created_at, updated_at) VALUES('att1','p1','c1','tsk2',1,'asn1','m_temp','trn1','cancel_requested','` + stamp + `','` + stamp + `')`,
 		`UPDATE tasks SET active_attempt_id='att1' WHERE id='tsk2'`,
 		`UPDATE tasks SET status='handover_pending' WHERE id='tsk2'`,
-		`INSERT INTO mandates(id, project_id, channel_id, task_id, task_revision_at_admission, authority_generation, policy_revision, objective, acceptance, status, created_at) VALUES('mnd1','p1','c1','tsk2',1,1,'local-user-explicit/v1','Build report','Verified','active','` + stamp + `')`,
-		`INSERT INTO mandates(id, project_id, channel_id, task_id, task_revision_at_admission, authority_generation, policy_revision, objective, acceptance, status, created_at) VALUES('mnd2','p1','c1','tsk2',1,2,'local-user-explicit/v1','Build report v2','Verified','active','` + stamp + `')`,
+		`INSERT INTO mandates(id, project_id, channel_id, task_id, task_revision_at_admission, authority_generation, policy_revision, objective, requirement, status, created_at) VALUES('mnd1','p1','c1','tsk2',1,1,'local-user-explicit/v1','Build report','Verified','active','` + stamp + `')`,
+		`INSERT INTO mandates(id, project_id, channel_id, task_id, task_revision_at_admission, authority_generation, policy_revision, objective, requirement, status, created_at) VALUES('mnd2','p1','c1','tsk2',1,2,'local-user-explicit/v1','Build report v2','Verified','active','` + stamp + `')`,
 	} {
 		if _, err := st.writeDB.ExecContext(ctx, q); err != nil {
 			t.Fatalf("setup (%s) failed: %v", q, err)
@@ -284,8 +284,8 @@ func TestDDLContractGroupBAndGroupDWorkReturn(t *testing.T) {
 		`INSERT INTO channel_members(id, project_id, channel_id, name, role, provider_id, model, lifecycle, status, created_at) VALUES('m_sub','p1','c1','Sub','researcher','codex','default','temporary','active','` + stamp + `')`,
 		`INSERT INTO sessions(id, project_id, channel_id, member_id, provider_id, native_session_id, purpose, created_at, updated_at) VALUES('ses_sub','p1','c1','m_sub','codex','nat_sub','worker','` + stamp + `','` + stamp + `')`,
 		`INSERT INTO turns(id, project_id, channel_id, delivery_id, wakeup_id, session_id, member_id, claim_token, state, created_at, updated_at) VALUES('trn_owner','p1','c1','del1','wkp1','ses1','m_temp','tok_o','running','` + stamp + `','` + stamp + `')`,
-		`INSERT INTO tasks(id, project_id, channel_id, title, acceptance, assignee_member_id, status, revision, created_at) VALUES('tsk1','p1','c1','Investigate','Done','m_temp','open',1,'` + stamp + `')`,
-		`INSERT INTO mandates(id, project_id, channel_id, task_id, task_revision_at_admission, authority_generation, routing_decision_id, routing_kind, origin_trigger_id, policy_revision, objective, acceptance, assignee_member_id, status, created_at) VALUES('mnd1','p1','c1','tsk1',1,1,'rd1','create_new','trg1','pol/v1','Investigate','Done','m_temp','active','` + stamp + `')`,
+		`INSERT INTO tasks(id, project_id, channel_id, title, requirement, assignee_member_id, status, revision, created_at) VALUES('tsk1','p1','c1','Investigate','Done','m_temp','open',1,'` + stamp + `')`,
+		`INSERT INTO mandates(id, project_id, channel_id, task_id, task_revision_at_admission, authority_generation, routing_decision_id, routing_kind, origin_trigger_id, policy_revision, objective, requirement, assignee_member_id, status, created_at) VALUES('mnd1','p1','c1','tsk1',1,1,'rd1','create_new','trg1','pol/v1','Investigate','Done','m_temp','active','` + stamp + `')`,
 		`INSERT INTO assignments(id, project_id, channel_id, task_id, mandate_id, worker_member_id, status, created_at) VALUES('asn1','p1','c1','tsk1','mnd1','m_temp','active','` + stamp + `')`,
 		`INSERT INTO attempts(id, project_id, channel_id, task_id, task_revision, assignment_id, actor_id, turn_id, state, created_at, updated_at) VALUES('att1','p1','c1','tsk1',1,'asn1','m_temp','trn_owner','running','` + stamp + `','` + stamp + `')`,
 		`INSERT INTO messages(sequence, id, project_id, channel_id, sender_id, source_kind, content, created_at) VALUES(20,'msg_inv','p1','c1','m_coord','member','Discuss + delegate','` + stamp + `')`,

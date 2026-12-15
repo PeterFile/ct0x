@@ -49,7 +49,7 @@ func TestPreauthorizedSplitPinsParentAndRemainsBoundToAuthority(t *testing.T) {
 					return receipt, nil
 				}
 				input := domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "split"}, Title: "准备复核草稿",
-					Description: "核对父任务的交付内容", Acceptance: "列出可复核的检查项"}
+					Description: "核对父任务的交付内容", Requirement: "列出可复核的检查项"}
 				call := domain.MemberCall{Name: domain.ToolCreateTask, Input: input, PayloadSHA256: key("split").PayloadSHA256}
 				check := func() (domain.Task, error) {
 					forged := id

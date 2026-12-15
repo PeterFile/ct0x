@@ -179,7 +179,7 @@ function TaskDetailsView(props: TaskProps) {
     {[...decisions.values()].map(item => <DecisionCard key={`${item.id}:${item.version}`} decision={item} members={context.members}
       request={context.request} onAnswer={() => context.onDecisionChange?.()} />)}
     <Facts rows={[
-      ["补充要求", task.acceptance],
+      ["补充要求", task.requirement],
       ["负责成员", task.assignee_member_id && <MemberName id={task.assignee_member_id} distinguish>
         {context.members.find(member => member.id === task.assignee_member_id)?.name || "成员不可见"}
       </MemberName>],

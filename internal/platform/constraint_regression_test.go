@@ -227,7 +227,7 @@ func TestPreauthorizedSplitInheritsAllCurrentTaskConstraints(t *testing.T) {
 	}
 	run := startOfflineTask(t, f, parent.Task.ID)
 	child, err := policyMCP[domain.Task](t, api, run.request.MCPToken, domain.ToolCreateTask, domain.ToolCreateTaskInput{
-		ToolWrite: domain.ToolWrite{IdempotencyKey: "split"}, Title: "核对样本", Acceptance: "列出引用",
+		ToolWrite: domain.ToolWrite{IdempotencyKey: "split"}, Title: "核对样本", Requirement: "列出引用",
 	})
 	if err != nil || child.ID == "" || child.WorkspaceWrite {
 		t.Fatalf("authorized preparation failed: %+v, %v", child, err)

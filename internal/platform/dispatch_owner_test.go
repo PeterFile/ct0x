@@ -36,7 +36,7 @@ func TestTaskProgressUsesChannelChatWithoutDispatchingWork(t *testing.T) {
 	stale := assigned("等待重新分派", owner)
 	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
 		return tx.InsertMandate(domain.Mandate{ID: stale.ID + "-newer", Scope: f.scope, TaskID: stale.ID, TaskRevision: stale.Revision,
-			AuthorityGeneration: 2, AuthorityKind: domain.ExplicitAuthority, PolicyRevision: 1, Objective: stale.Title, Acceptance: stale.Acceptance,
+			AuthorityGeneration: 2, AuthorityKind: domain.ExplicitAuthority, PolicyRevision: 1, Objective: stale.Title, Requirement: stale.Requirement,
 			AssigneeMemberID: peer.ID, Status: domain.MandateActive, CreatedAt: time.Now().UTC()})
 	}); err != nil {
 		t.Fatal(err)

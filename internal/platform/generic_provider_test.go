@@ -273,7 +273,7 @@ func registryFixtureTextTask(t *testing.T, f fixture, owner domain.Member) domai
 	work := f.routedMessage(t, domain.MessageInput{Content: "请提交确定结果"}, key("start"),
 		fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "提交确定结果", SpeakerNames: []string{owner.Name}, RequirementQuote: "提交确定结果"})
 	task := approveFixtureTask(t, f, work, "authorize registry task")
-	if task.AssigneeMemberID != owner.ID || task.Acceptance != "提交确定结果" {
+	if task.AssigneeMemberID != owner.ID || task.Requirement != "提交确定结果" {
 		t.Fatalf("fixture did not bind the worker and requirement source: %+v", task)
 	}
 	work.Task = &task

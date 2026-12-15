@@ -34,7 +34,7 @@ export function PermissionFacts({ decision, members, selected }: {
     <dt>申请任务</dt><dd>{task.title}</dd>
     {task.description && task.description !== task.title && !question.facts?.includes(task.description) &&
       <><dt>工作范围</dt><dd>{task.description}</dd></>}
-    {task.acceptance && <><dt>补充要求</dt><dd>{task.acceptance}</dd></>}
+    {task.requirement && <><dt>补充要求</dt><dd>{task.requirement}</dd></>}
     {options.length > 0 && <>
       <dt>执行成员</dt><dd>{names.join("、") || "确认时核对唯一可用成员"}</dd>
       {project && <><dt>项目</dt><dd title={decision.project_id}>{decision.project_name

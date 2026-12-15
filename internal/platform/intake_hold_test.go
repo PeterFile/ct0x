@@ -242,7 +242,7 @@ func TestWorkHeldInQuotedSourceRequiresCurrentWorkDirective(t *testing.T) {
 				_, err = f.s.CallMemberTool(ctx, identity, domain.MemberCall{Name: domain.ToolCreateTask,
 					PayloadSHA256: key("try held work").PayloadSHA256,
 					Input: domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "try held work"}, SourceMessageID: follow.Message.ID,
-						Title: spec.Goal, Acceptance: "核对"}})
+						Title: spec.Goal}})
 			}
 			blockedTool <- err
 		}

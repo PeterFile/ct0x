@@ -69,17 +69,20 @@ func checkApprovedTaskText(r domain.Reader, request domain.Message, input domain
 			return taskTextStale
 		}
 	}
-	if sources.AcceptanceMessageID != "" || sources.AcceptanceQuote != "" {
-		if sources.AcceptanceMessageID == "" || sources.AcceptanceQuote == "" {
+	if input.Requirement != sources.RequirementQuote {
+		return taskTextStale
+	}
+	if sources.RequirementMessageID != "" || sources.RequirementQuote != "" {
+		if sources.RequirementMessageID == "" || sources.RequirementQuote == "" {
 			return taskTextStale
 		}
 		_, revision, err := currentRouteRequirement(r, request, routeproposal.SupplementalRequirement{
-			MessageID: sources.AcceptanceMessageID, Quote: sources.AcceptanceQuote,
+			MessageID: sources.RequirementMessageID, Quote: sources.RequirementQuote,
 		})
 		if err != nil {
 			return err
 		}
-		if revision != sources.AcceptanceRevision || input.Acceptance != sources.AcceptanceQuote {
+		if revision != sources.RequirementRevision {
 			return taskTextStale
 		}
 	}

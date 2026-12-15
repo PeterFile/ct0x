@@ -46,7 +46,7 @@ func splitTask(tx domain.Transaction, events *[]domain.Event, a access, in domai
 	}
 	in.AssigneeMemberID = a.member.ID
 	notice, err := recordMessage(tx, events, scope, a.member.ID, domain.SourceMember,
-		preparationNoticeText(in.Title, in.Description, in.Acceptance))
+		preparationNoticeText(in.Title, in.Description, in.Requirement))
 	if err != nil {
 		return domain.Task{}, err
 	}
@@ -76,13 +76,13 @@ func splitTask(tx domain.Transaction, events *[]domain.Event, a access, in domai
 	return child, nil
 }
 
-func preparationNoticeText(title, description, acceptance string) string {
+func preparationNoticeText(title, description, requirement string) string {
 	text := "准备子任务：" + title
 	if description != "" {
 		text += "\n准备事项：" + description
 	}
-	if acceptance != "" {
-		text += "\n补充要求：" + acceptance
+	if requirement != "" {
+		text += "\n补充要求：" + requirement
 	}
 	return text
 }
@@ -103,8 +103,8 @@ func preparationGoal(r domain.Reader, scope domain.Scope, child taskPromptText) 
 	if text.Description != "" {
 		lines = append(lines, "父任务要求："+text.Description)
 	}
-	if text.AcceptanceSourceID != "" {
-		lines = append(lines, "父任务补充要求："+text.Acceptance)
+	if text.RequirementSourceID != "" {
+		lines = append(lines, "父任务补充要求："+text.Requirement)
 	}
 	return strings.Join(lines, "\n"), nil
 }

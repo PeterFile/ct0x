@@ -25,7 +25,7 @@ func TestProjectExperienceUsesScopedMessagesAndReports(t *testing.T) {
 	}
 	localOriginal, localConfirmation := messages(f, "local")
 	foreignOriginal, foreignConfirmation := messages(foreign, "foreign")
-	other, err := f.s.CreateTask(f.ctx, f.scope, domain.TaskInput{Title: "另一个导出任务", Acceptance: "核对导出"}, key("other task"))
+	other, err := f.s.CreateTask(f.ctx, f.scope, domain.TaskInput{Title: "另一个导出任务", Requirement: "核对导出"}, key("other task"))
 	if err != nil {
 		t.Fatal(err)
 	}

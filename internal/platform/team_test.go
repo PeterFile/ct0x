@@ -169,7 +169,7 @@ func TestTeamBatchFailureLateReportAndRestart(t *testing.T) {
 	close(owner.release)
 	late := f.next(t)
 	if early.identity.MemberID != first.ID || late.identity.MemberID != second.ID || !late.request.SingleUse ||
-		!strings.Contains(late.request.Prompt, f.task.Acceptance) || strings.Contains(late.request.Prompt, first.Name) {
+		!strings.Contains(late.request.Prompt, f.task.Requirement) || strings.Contains(late.request.Prompt, first.Name) {
 		t.Fatal("委派材料没有按受托者隔离")
 	}
 	early.outcome <- domain.RunFailed

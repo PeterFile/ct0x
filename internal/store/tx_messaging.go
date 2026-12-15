@@ -271,9 +271,9 @@ func historySearchMatch(s domain.Scope, q domain.HistoryQuery) (table, match str
 
 func (r repository) PreparationNotices(s domain.Scope, ids []domain.ID) ([]domain.PreparationNotice, error) {
 	return readList(r, func(row scanner) (n domain.PreparationNotice, err error) {
-		err = row.Scan(&n.MessageID, &n.Title, &n.Description, &n.Acceptance)
+		err = row.Scan(&n.MessageID, &n.Title, &n.Description, &n.Requirement)
 		return
-	}, `SELECT m.id,a.objective,COALESCE(src.payload_json->>'preparation_description',''),a.acceptance
+	}, `SELECT m.id,a.objective,COALESCE(src.payload_json->>'preparation_description',''),a.requirement
 		FROM json_each(?) ids
 		CROSS JOIN messages m ON m.id=ids.value AND m.project_id=? AND m.channel_id=? AND m.source_kind='member'
 		JOIN deliveries d ON d.message_id=m.id AND d.project_id=m.project_id AND d.channel_id=m.channel_id

@@ -77,7 +77,7 @@ func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 		} else if source != "" {
 			if identity.MemberID == owner.ID && identity.TaskID == "" {
 				input := domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "propose csv work"},
-					SourceMessageID: source, Title: "修复旧版 CSV 导出列顺序", WorkspaceNeed: domain.WorkspaceWrite, GrantID: original.ID, AcceptanceQuote: "必须兼容旧版 CSV"}
+					SourceMessageID: source, Title: "修复旧版 CSV 导出列顺序", WorkspaceNeed: domain.WorkspaceWrite, GrantID: original.ID, RequirementQuote: "必须兼容旧版 CSV"}
 				reply, err := f.s.CallMemberTool(ctx, identity, domain.MemberCall{Name: domain.ToolCreateTask, Input: input, PayloadSHA256: csvKey("csv proposed input").PayloadSHA256})
 				admitted := result{err: err}
 				if err == nil {
@@ -116,7 +116,7 @@ func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 		}
 		t.Fatalf("CSV proposal was not admitted: route=%+v (%v), runs=%+v (%v), provider=%+v", route, firstErr, runs.Items, secondErr, status)
 	}
-	if work.AssigneeMemberID != owner.ID || !work.WorkspaceWrite || work.Acceptance != "必须兼容旧版 CSV" {
+	if work.AssigneeMemberID != owner.ID || !work.WorkspaceWrite || work.Requirement != "必须兼容旧版 CSV" {
 		t.Fatalf("CSV task: %+v", work)
 	}
 	waitRun := func(member domain.ID) (taskRun, func()) {
@@ -393,18 +393,18 @@ func waitForCSV(t *testing.T, f func() bool) {
 }
 
 func TestChannelTaskExplicitDirectoryAuthorizationRequiresCurrentUserWords(t *testing.T) {
-	const acceptance = "保持旧列兼容"
+	const requirement = "保持旧列兼容"
 	for _, tc := range []struct {
 		name      string
 		body      string
 		withGrant bool
 		admits    bool
 	}{
-		{name: "授权仅本次写入", body: "允许本次写入当前项目目录，修复 CSV。验收：" + acceptance, withGrant: true, admits: true},
-		{name: "未指定验收条件", body: "允许本次写入当前项目目录，修复 CSV。", withGrant: true, admits: true},
+		{name: "授权仅本次写入", body: "允许本次写入当前项目目录，修复 CSV。验收：" + requirement, withGrant: true, admits: true},
+		{name: "未指定补充要求", body: "允许本次写入当前项目目录，修复 CSV。", withGrant: true, admits: true},
 		{name: "询问能否授权", body: "允许本次写入当前项目目录吗？", withGrant: true},
-		{name: "引用旧授权", body: "引用历史记录「允许本次写入当前项目目录」。验收：" + acceptance, withGrant: true},
-		{name: "当前成员无匹配授权", body: "允许本次写入当前项目目录，修复 CSV。验收：" + acceptance},
+		{name: "引用旧授权", body: "引用历史记录「允许本次写入当前项目目录」。验收：" + requirement, withGrant: true},
+		{name: "当前成员无匹配授权", body: "允许本次写入当前项目目录，修复 CSV。验收：" + requirement},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -444,8 +444,8 @@ func TestChannelTaskExplicitDirectoryAuthorizationRequiresCurrentUserWords(t *te
 				if id.TaskID == "" {
 					in := domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "suggest explicit work"}, SourceMessageID: message.ID,
 						Title: "修复 CSV", WorkspaceNeed: domain.WorkspaceWrite, GrantID: grant.ID}
-					if strings.Contains(tc.body, acceptance) {
-						in.AcceptanceQuote = acceptance
+					if strings.Contains(tc.body, requirement) {
+						in.RequirementQuote = requirement
 					}
 					reply, err := f.s.CallMemberTool(ctx, id, domain.MemberCall{Name: domain.ToolCreateTask, Input: in, PayloadSHA256: csvKey("directory proposal").PayloadSHA256})
 					item := result{err: err}
@@ -518,7 +518,7 @@ func TestChannelTaskDelegationResumesWhenChildExitsWithoutHandback(t *testing.T)
 			switch {
 			case id.TaskID == "":
 				in := domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "batch create task"},
-					SourceMessageID: request.ID, Title: "检查 CSV", AcceptanceQuote: "保留表头"}
+					SourceMessageID: request.ID, Title: "检查 CSV", RequirementQuote: "保留表头"}
 				reply, err := f.s.CallMemberTool(ctx, id, domain.MemberCall{Name: domain.ToolCreateTask, Input: in, PayloadSHA256: csvKey("batch create payload").PayloadSHA256})
 				if err != nil {
 					return domain.ExecutionReceipt{}, err
@@ -628,7 +628,7 @@ func TestChannelTaskExperienceToolsKeepWorkEvidenceScoped(t *testing.T) {
 				return receipt, err
 			}
 			proposed, err := call(domain.ToolCreateTask, domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "experience proposal"},
-				SourceMessageID: request.ID, Title: "核对 CSV", AcceptanceQuote: "保留表头"})
+				SourceMessageID: request.ID, Title: "核对 CSV", RequirementQuote: "保留表头"})
 			if err != nil || proposed.(domain.MessageResult).Task == nil {
 				err = fmt.Errorf("经验测试任务准入：%v %v", proposed, err)
 				complete <- err

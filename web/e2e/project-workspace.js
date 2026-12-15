@@ -36,7 +36,7 @@ async page => {
   const response = await created;
   if (response.status() !== 201) throw new Error("只填目标未能创建任务");
   const task = await response.json();
-  if (task.title !== title || task.acceptance || task.active_attempt_id) throw new Error("任务自动补写了要求或开始执行");
+  if (task.title !== title || "acceptance" in task || "requirement" in task || task.active_attempt_id) throw new Error("任务自动补写了要求或开始执行");
   await page.getByRole("region", { name: "任务详情" }).getByRole("heading", { name: title, exact: true }).waitFor();
   await button("关闭详情").click();
   const timeline = page.getByRole("region", { name: "消息时间线" });

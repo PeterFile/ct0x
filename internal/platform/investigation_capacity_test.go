@@ -25,7 +25,7 @@ const capacityClue = "导出偶尔只有表头"
 func investigationInput(report domain.ID, requestKey string) domain.ToolCreateTaskInput {
 	return domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: requestKey},
 		SourceMessageID: report, WorkspaceNeed: domain.ReadOnlyInvestigation,
-		Title: "只读调查报告", Acceptance: "提交调查发现、证据来源和仍需核实的问题"}
+		Title: "只读调查报告"}
 }
 
 func proposeInvestigation(ctx context.Context, s *platform.Service, id domain.ExecutionIdentity, report domain.ID, requestKey string) error {
@@ -102,7 +102,7 @@ func TestDepartedReporterCannotAdmitInvestigation(t *testing.T) {
 			}
 			var blocker domain.Task
 			if tc.tasks > 0 {
-				blocker, err = f.s.CreateTask(f.ctx, scope, domain.TaskInput{Title: "占用调查容量", Acceptance: "提交证据"}, key("fill capacity"))
+				blocker, err = f.s.CreateTask(f.ctx, scope, domain.TaskInput{Title: "占用调查容量", Requirement: "提交证据"}, key("fill capacity"))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -415,7 +415,7 @@ func TestInvestigationCapacityReplayUsesCurrentScopeAndAuthority(t *testing.T) {
 				}
 			}
 			savePolicy("replay rule")
-			blocker, err := f.s.CreateTask(f.ctx, scope, domain.TaskInput{Title: "已占用的工作", Acceptance: "提交证据"}, key("replay cap"))
+			blocker, err := f.s.CreateTask(f.ctx, scope, domain.TaskInput{Title: "已占用的工作", Requirement: "提交证据"}, key("replay cap"))
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -65,7 +65,7 @@ func collaborationSetupWithWait(t *testing.T, workspaceWrite bool, description s
 			t.Fatal(err)
 		}
 	}
-	f.task, err = f.s.CreateTask(f.ctx, f.scope, domain.TaskInput{Title: "核查固定版本", Description: description, Acceptance: "有一条可复核证据",
+	f.task, err = f.s.CreateTask(f.ctx, f.scope, domain.TaskInput{Title: "核查固定版本", Description: description, Requirement: "有一条可复核证据",
 		AssigneeMemberID: f.owner.ID, WorkspaceWrite: workspaceWrite}, key("collaboration draft"))
 	if err != nil {
 		t.Fatal(err)
