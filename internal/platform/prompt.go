@@ -182,7 +182,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 					req.CWD = roots.WorkingDir
 				}
 			}
-			req.SystemPrompt += " 仅在本次任务授权范围内使用原生工具或文件工具。只读调查不得修改文件，无法访问时说明限制。"
+			req.SystemPrompt += " 仅在本次任务授权范围内使用原生工具。只读调查不得修改文件，无法访问时说明限制。"
 		} else if job.wakeup.TaskID == "" {
 			req.SystemPrompt += " 普通聊天不能直接读写项目。用户要求先讨论或明确要求等待方案确认时，只在频道回复，不派工。受邀 Review 时在频道回复检查意见。"
 			if input.SubareaID == "" && teamCoordinator(p, job.member.ID) && !isDiscussionWake(job.wakeup.Reason) && job.wakeup.Reason != "work_handback" && memberAllowsTool(job.member, domain.ToolCreateTask) {
@@ -399,7 +399,7 @@ func workspacePermissions(r domain.Reader, a access, grants []domain.WorkspaceGr
 	var target *contextpack.WorktreeTarget
 	if tree := a.attempt.Worktree; tree != nil {
 		target = &contextpack.WorktreeTarget{Path: tree.Path,
-			Instruction: "本轮在此 Git 工作树内修改和验证。完成后说明改动和检查结果。平台会封存工作树，用户可查看差异并手动合回。用 read_workspace_file 读取工作树文件，用 write_workspace_file 写入完整正文。读取时将这里的 write_grant_id 填入 read_grant_id，写入时沿用 write_grant_id。path 填工作树内的相对路径。"}
+			Instruction: "本轮在此 Git 工作树内修改和验证。完成后说明改动和检查结果。平台会封存工作树，用户可查看差异并手动合回。使用原生工具读写文件和运行命令。"}
 	}
 	for _, g := range grants {
 		if target != nil {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -12,6 +13,18 @@ import (
 	"agentworkspace/internal/scheduler"
 	"agentworkspace/internal/workspacefs"
 )
+
+const workspaceExchangePending = "exchange_pending"
+const workspaceExchangedWrongPreimage = "exchange_displaced_preimage"
+const workspaceMoveDisplaced = "file_move_displaced"
+
+func exchangePreimageUnverified(code string) bool {
+	return code == workspaceExchangePending || code == workspaceExchangedWrongPreimage
+}
+
+func (s *Service) deleteQuarantineDir() string {
+	return filepath.Join(s.cfg.DataDir, "file-delete-quarantine")
+}
 
 const gatedLaunchBootPrefix = "launch-gated:"
 

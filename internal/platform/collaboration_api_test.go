@@ -70,35 +70,7 @@ func collaborationSetupWithWait(t *testing.T, workspaceWrite bool, description s
 	if err != nil {
 		t.Fatal(err)
 	}
-	var runCount atomic.Int64
-	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
-		at := time.Now().UTC()
-		native := req.NativeSessionID
-		if native == "" {
-			native = fmt.Sprintf("stub-%d", runCount.Add(1))
-		}
-		event := domain.ProviderEvent{Process: &process, AcceptedAt: &at, NativeSessionID: native}
-		if err := emit(event); err != nil {
-			return domain.ExecutionReceipt{}, err
-		}
-		receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, NativeSessionID: native, AcceptedAt: &at, FinishedAt: &at}
-		run := taskRun{request: req, release: make(chan struct{}), outcome: make(chan domain.RunState, 1)}
-		id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
-		if err != nil {
-			return receipt, err
-		}
-		run.identity = id
-		f.running <- run
-		select {
-		case receipt.State = <-run.outcome:
-		case <-run.release:
-		case <-ctx.Done():
-		}
-		return receipt, nil
-	}
-	if err := f.s.Start(f.ctx); err != nil {
-		t.Fatal(err)
-	}
+	f.startCollaborationRuns(t)
 	f.message(t, domain.MessageInput{RecipientMemberIDs: []domain.ID{f.owner.ID},
 		Content: "讨论此草稿，先提请授权"}, key("discuss collaboration draft"))
 	discussion := f.next(t)
@@ -120,6 +92,52 @@ func collaborationSetupWithWait(t *testing.T, workspaceWrite bool, description s
 		t.Fatal(err)
 	}
 	return f
+}
+
+func (f collaborationFixture) startCollaborationRuns(t *testing.T) {
+	t.Helper()
+	var runCount atomic.Int64
+	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		at := time.Now().UTC()
+		native := req.NativeSessionID
+		if native == "" {
+			native = fmt.Sprintf("stub-%d", runCount.Add(1))
+		}
+		var worker *domain.NativeWorkerReceipt
+		event := domain.ProviderEvent{Process: &process, AcceptedAt: &at, NativeSessionID: native}
+		if req.NativeScope != nil {
+			if err := emit(domain.ProviderEvent{Process: &process}); err != nil {
+				return domain.ExecutionReceipt{}, err
+			}
+			lease := domain.NativeWorkerLease{ScopeHash: req.NativeScope.Fingerprint(), Worker: domain.NativeWorkerIdentity{
+				PID: process.PID + 1, BootID: process.BootID, StartedAt: "native", PIDNamespace: "123", NetworkNamespace: "456", LandlockABI: 8}}
+			if err := emit(domain.ProviderEvent{NativeWorker: &lease}); err != nil {
+				return domain.ExecutionReceipt{}, err
+			}
+			event.Process = nil
+			worker = &domain.NativeWorkerReceipt{Lease: lease, Drained: true}
+		}
+		if err := emit(event); err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
+		receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, NativeWorker: worker, NativeSessionID: native, AcceptedAt: &at, FinishedAt: &at}
+		run := taskRun{request: req, release: make(chan struct{}), outcome: make(chan domain.RunState, 1)}
+		id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
+		if err != nil {
+			return receipt, err
+		}
+		run.identity = id
+		f.running <- run
+		select {
+		case receipt.State = <-run.outcome:
+		case <-run.release:
+		case <-ctx.Done():
+		}
+		return receipt, nil
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (f collaborationFixture) next(t *testing.T) taskRun {

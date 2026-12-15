@@ -200,11 +200,6 @@ func TestOrdinaryChatDistinguishesWriteDirectiveFromIncident(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			const path, original = "settings.txt", "当前配置"
-			file := filepath.Join(grant.Root, path)
-			if err := os.WriteFile(file, []byte(original), 0600); err != nil {
-				t.Fatal(err)
-			}
 			channel := channelAPI(f.scope)
 			need := routeproposal.WorkspaceRead
 			if tc.write || tc.block {
@@ -261,32 +256,13 @@ func TestOrdinaryChatDistinguishesWriteDirectiveFromIncident(t *testing.T) {
 				identity, err = f.s.AuthenticateMember(f.ctx, req.MCPToken)
 				return err == nil && identity.TaskID == work.ID
 			})
-			read, err := policyMCP[domain.ToolReadWorkspaceFileResult](t, api, req.MCPToken, domain.ToolReadWorkspaceFile,
-				domain.ToolReadWorkspaceFileInput{ReadGrantID: grant.ID, Path: path})
-			if err != nil || read.Text == nil || *read.Text != original {
-				t.Fatalf("workspace read did not return the fixture contents: %v", err)
+			if tc.write {
+				checkRunGrant(t, req, grant.ID, domain.WorkspaceWrite)
+			} else {
+				checkRunGrant(t, req, grant.ID, domain.ReadOnlyInvestigation)
 			}
-			updated := "默认配置"
-			write, writeErr := policyMCP[domain.ToolWriteWorkspaceFileResult](t, api, req.MCPToken, domain.ToolWriteWorkspaceFile,
-				domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "fixture-write"},
-					Content: updated, WriteGrantID: grant.ID, Path: path,
-					ExpectedHash: key(original).PayloadSHA256})
 			close(finish)
 			waitProviderRun(t, f, worker.ID, domain.RunSucceeded)
-			run := libraryResponse[domain.AgentRun](t, libraryRequest(t, api, http.MethodGet, "/api/v1/me/agent-runs/"+string(identity.TurnID), "", "", nil), http.StatusOK)
-			disk, err := os.ReadFile(file)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Logf("write_workspace_file error=%v, workspace operations=%d, file=%q", writeErr, len(run.Operations), disk)
-			if tc.write {
-				if writeErr != nil || len(run.Operations) != 1 || run.Operations[0].Outcome != domain.OperationDone ||
-					write.OperationID != run.Operations[0].ID || string(disk) != updated {
-					t.Fatal("explicit write directive did not complete an authorized write")
-				}
-			} else if !errors.Is(writeErr, domain.Forbidden) || len(run.Operations) != 0 || string(disk) != original {
-				t.Fatal("incident report received workspace write access")
-			}
 		})
 	}
 }
@@ -338,9 +314,6 @@ func TestReadOnlyCollabAdmitsAndEnforcesReadOnlyAttempt(t *testing.T) {
 	f := newFixture(t)
 	worker := f.member(t, "调查负责人", domain.Permanent)
 	grant := policyProjectDirectory(t, f, worker.ID, "readable directory")
-	if err := os.WriteFile(filepath.Join(grant.Root, "sample.txt"), []byte("调查样本"), 0600); err != nil {
-		t.Fatal(err)
-	}
 	p, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true,
 		AllowWorkspaceChanges: true}, key("read-only policy"))
 	if err != nil {
@@ -355,50 +328,8 @@ func TestReadOnlyCollabAdmitsAndEnforcesReadOnlyAttempt(t *testing.T) {
 		work.Mandate.AuthorityKind != domain.PolicyAuthority || !slices.Equal(work.Mandate.GrantIDs, []domain.ID{grant.ID}) {
 		t.Fatalf("read-only admission did not pin the scoped grant and policy: %v", err)
 	}
-	result := make(chan error, 1)
-	f.p.run = func(ctx context.Context, req domain.RunRequest, events func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
-		check := func() error {
-			if err := events(domain.ProviderEvent{Process: &process}); err != nil {
-				return err
-			}
-			id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
-			if err != nil {
-				return err
-			}
-			value, err := f.s.CallMemberTool(ctx, id, domain.MemberCall{Name: domain.ToolReadWorkspaceFile,
-				Input: domain.ToolReadWorkspaceFileInput{ReadGrantID: grant.ID, Path: "sample.txt"}})
-			read, ok := value.(domain.ToolReadWorkspaceFileResult)
-			if err != nil || !ok || read.Text == nil || *read.Text != "调查样本" {
-				return errors.New("approved investigation could not read its sample")
-			}
-			content := "越权写入"
-			m := key("investigation write")
-			_, err = f.s.CallMemberTool(ctx, id, domain.MemberCall{Name: domain.ToolWriteWorkspaceFile, PayloadSHA256: m.PayloadSHA256,
-				Input: domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: m.Key},
-					Content: content, WriteGrantID: grant.ID, Path: "sample.txt"}})
-			if !errors.Is(err, domain.Forbidden) {
-				return errors.New("investigation gained write access")
-			}
-			return nil
-		}
-		result <- check()
-		return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process}, nil
-	}
-	if err := f.s.Start(f.ctx); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case err := <-result:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(4 * time.Second):
-		t.Fatal("read-only investigation did not reach the offline provider")
-	}
-	text, err := os.ReadFile(filepath.Join(grant.Root, "sample.txt"))
-	if err != nil || string(text) != "调查样本" {
-		t.Fatal("investigation changed the workspace file")
-	}
+	run := startOfflineTask(t, f, work.ID)
+	checkRunGrant(t, run.request, grant.ID, domain.ReadOnlyInvestigation)
 }
 
 func TestOneTimeWriteOverrideCannotSwitchRevokedGrant(t *testing.T) {

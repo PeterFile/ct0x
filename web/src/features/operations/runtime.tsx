@@ -250,7 +250,7 @@ function RunDetails({ run, context, write, memberLabel, focusedRun }: {
   const [tracing, setTracing] = useState(() => target === "timeline" &&
     runTrace(run).rows.some(row => row.kind !== "result" && row.at !== undefined));
   const hasSteps = run.receipt?.tools?.length || run.active_tools?.length || run.receipt?.phases?.length ||
-    run.active_phases?.length || run.reads?.length || run.operations?.length;
+    run.active_phases?.length || run.operations?.length;
   const trace = useRead<RunTrace>(context, run.channel_id && (tracing || !hasSteps) ? runsPath + "/" + id(run.id) + "/trace" : undefined, true);
   const measurement = measuredRun(run, trace.data);
   const verified = !run.channel_id || !!measurement;
@@ -334,10 +334,6 @@ function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext })
   if (run.cancel_requested_at) entries.push({ id: "cancel", title: "已请求取消", at: run.cancel_requested_at });
   for (const message of [...(activity?.messages ?? [])].reverse()) {
     entries.push({ id: message.id, title: "成员发言", at: message.created_at, content: message.content });
-  }
-  for (const read of [...(activity?.reads ?? [])].reverse()) {
-    entries.push({ id: read.id, title: "读取文件", at: read.created_at, state: "已读取",
-      evidence: <Facts rows={[["路径", read.path], ["SHA-256", read.sha256], ["字节数", read.size], ["授权 ID", read.grant_id]]} /> });
   }
   for (const operation of run.operations ?? []) {
     const names: Record<string, string> = { create: "创建文件", replace: "替换文件", delete: "删除文件", rename: "重命名文件" };

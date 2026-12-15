@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"agentworkspace/internal/coordination/routeproposal"
@@ -301,35 +302,7 @@ func runChatComposesWorkspaceWriteLimits(t *testing.T, cases []writeLimitCase) {
 			}
 
 			run := startOfflineTask(t, f, task.ID)
-			const sample = "sample.txt"
-			read, readErr := policyMCP[domain.ToolReadWorkspaceFileResult](t, api, run.request.MCPToken, domain.ToolReadWorkspaceFile,
-				domain.ToolReadWorkspaceFileInput{ReadGrantID: grant.ID, Path: sample})
-			if tc.operation == domain.TextWork {
-				if !errors.Is(readErr, domain.Forbidden) || read.Text != nil {
-					t.Errorf("text work accessed directory: got content=%t, error=%v", read.Text != nil, readErr)
-				}
-			} else if readErr != nil || read.Text == nil || *read.Text != investigationSample {
-				t.Errorf("directory task could not read original fixture: %v", readErr)
-			}
-
-			replacement := "更新后的本地样本"
-			_, writeErr := policyMCP[domain.ToolWriteWorkspaceFileResult](t, api, run.request.MCPToken, domain.ToolWriteWorkspaceFile,
-				domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "write-sample"},
-					Content: replacement, WriteGrantID: grant.ID, Path: sample,
-					ExpectedHash: key(investigationSample).PayloadSHA256})
-			bytes, err := os.ReadFile(filepath.Join(grant.Root, sample))
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Logf("want=%s, workspace_write=%t, grant_count=%d, read=%t, write_error=%v, fixture=%q",
-				tc.operation, task.WorkspaceWrite, len(task.Mandate.GrantIDs), read.Text != nil, writeErr, bytes)
-			if wantWrite {
-				if writeErr != nil || string(bytes) != replacement {
-					t.Errorf("explicit directory write did not update fixture: %v, %q", writeErr, bytes)
-				}
-			} else if !errors.Is(writeErr, domain.Forbidden) || string(bytes) != investigationSample {
-				t.Errorf("operation %s could write fixture: %v, %q", tc.operation, writeErr, bytes)
-			}
+			checkRunGrant(t, run.request, grant.ID, tc.operation)
 		})
 	}
 }
@@ -347,14 +320,7 @@ func checkComposedWriteHold(t *testing.T, f fixture, api *http.Server, member do
 	if !errors.Is(err, domain.Forbidden) {
 		t.Fatalf("the chat member could admit the held request: %v", err)
 	}
-	replacement := "更新后的本地样本"
-	_, err = policyMCP[domain.ToolWriteWorkspaceFileResult](t, api, run.request.MCPToken, domain.ToolWriteWorkspaceFile,
-		domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "held-write"},
-			Content: replacement, WriteGrantID: grant.ID, Path: "sample.txt",
-			ExpectedHash: key(investigationSample).PayloadSHA256})
-	if !errors.Is(err, domain.Forbidden) {
-		t.Fatalf("the chat member could write the held sample: %v", err)
-	}
+	checkRunGrant(t, run.request, grant.ID, domain.TextWork)
 	tasks, err := f.s.Tasks(f.ctx, result.Message.Scope, domain.PageQuery{})
 	if err != nil || len(tasks.Items) != 0 {
 		t.Fatalf("held request created an executable task: %+v, %v", tasks.Items, err)
@@ -392,12 +358,9 @@ func checkConfirmedComposedWrite(t *testing.T) {
 	}
 	run := startOfflineTask(t, f, task.ID)
 	replacement := "确认值"
-	written, err := policyMCP[domain.ToolWriteWorkspaceFileResult](t, api, run.request.MCPToken, domain.ToolWriteWorkspaceFile,
-		domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "confirmed-write"},
-			Content: replacement, WriteGrantID: grant.ID, Path: "sample.txt",
-			ExpectedHash: key(investigationSample).PayloadSHA256})
-	if err != nil || written.OperationID == "" {
-		t.Fatalf("confirmed write did not produce a receipt: %+v, %v", written, err)
+	checkRunGrant(t, run.request, grant.ID, domain.WorkspaceWrite)
+	if err := os.WriteFile(path, []byte(replacement), 0600); err != nil {
+		t.Fatal(err)
 	}
 	if disk, err := os.ReadFile(path); err != nil || string(disk) != replacement {
 		t.Fatalf("the current authorized edit did not reach disk: %q, %v", disk, err)
@@ -408,7 +371,6 @@ func TestChatWriteAdmissionRespectsRequestedScope(t *testing.T) {
 	const (
 		path     = "example.go"
 		original = "package before\n"
-		updated  = "package after\n"
 	)
 	for _, tc := range []struct {
 		name, content string
@@ -516,34 +478,20 @@ func TestChatWriteAdmissionRespectsRequestedScope(t *testing.T) {
 			}
 
 			run := startOfflineTask(t, f, work.ID)
-			replacement := updated
-			written, err := policyMCP[domain.ToolWriteWorkspaceFileResult](t, api, run.request.MCPToken, domain.ToolWriteWorkspaceFile,
-				domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "fixture-write"},
-					Content: replacement, WriteGrantID: grant.ID, Path: path,
-					ExpectedHash: key(original).PayloadSHA256})
-			var operations []domain.WorkspaceOperation
-			if dbErr := f.db.View(f.ctx, func(r domain.Reader) error {
-				var loadErr error
-				operations, loadErr = r.Operations(run.identity.TurnID)
-				return loadErr
-			}); dbErr != nil {
-				t.Fatal(dbErr)
-			}
-			wantContent := original
 			if tc.write {
-				if err != nil || len(operations) != 1 || operations[0].Path != path || operations[0].Outcome != domain.OperationDone ||
-					written.OperationID == "" || written.OperationID != operations[0].ID {
-					t.Errorf("authorized edit lacked a completed workspace operation: operations=%+v, error=%v", operations, err)
-				}
-				wantContent = updated
-			} else if !errors.Is(err, domain.Forbidden) || len(operations) != 0 {
-				t.Errorf("text task should be denied at the directory boundary: operations=%+v, error=%v", operations, err)
+				checkRunGrant(t, run.request, grant.ID, domain.WorkspaceWrite)
+			} else {
+				checkRunGrant(t, run.request, grant.ID, domain.TextWork)
 			}
-			disk, err := os.ReadFile(file)
-			if err != nil || string(disk) != wantContent {
-				t.Errorf("%s = %q, want %q: %v", path, disk, wantContent, err)
-			}
-			t.Logf("workspace operations=%d, %s=%q", len(operations), path, disk)
 		})
+	}
+}
+
+func checkRunGrant(t *testing.T, req domain.RunRequest, grant domain.ID, want domain.PolicyOperation) {
+	t.Helper()
+	read := strings.Contains(req.Prompt, string(domain.ReadOnly)+":"+string(grant))
+	write := strings.Contains(req.Prompt, string(domain.ReadWrite)+":"+string(grant))
+	if read != (want == domain.ReadOnlyInvestigation) || write != (want == domain.WorkspaceWrite) {
+		t.Fatalf("provider received read_only=%t, read_write=%t for %s, want %s", read, write, grant, want)
 	}
 }

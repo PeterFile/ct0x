@@ -188,7 +188,7 @@ func (r repository) runWorkspaceAccess(run domain.AgentRun) (string, error) {
 	}
 	record, err := r.NativeWorkerRecord(run.Scope, run.ID)
 	if errors.Is(err, domain.NotFound) {
-		return "本轮未记录原生工作区，文件工具按任务权限单独核验。", nil
+		return "本轮未记录原生工作区。", nil
 	}
 	if err != nil {
 		return "", err
@@ -196,7 +196,7 @@ func (r repository) runWorkspaceAccess(run domain.AgentRun) (string, error) {
 	if slices.ContainsFunc(record.Scope.Roots, func(root domain.NativeExecutionRoot) bool { return root.Writable }) {
 		return "本轮原生执行按任务授权读写，写入范围由物理目录锁限定。", nil
 	}
-	return "本轮原生执行只读，命令和文件工具均不能修改项目。", nil
+	return "本轮原生执行只读，不能修改项目。", nil
 }
 
 const runAuditScope = `a.entity_type='turn' AND a.entity_id=? AND a.project_id=? AND a.channel_id=? AND a.actor_id=?`
@@ -216,40 +216,13 @@ func (r repository) AgentRunActivity(id domain.ID, q domain.PageQuery) (domain.R
 }
 
 func (r repository) runActivity(t domain.Turn, q domain.PageQuery) (domain.RunActivity, error) {
-	type auditEntry struct {
-		seq  int64
-		kind string
-	}
-	args := []any{t.ID, t.ProjectID, t.ChannelID, t.MemberID}
-	page, err := readPage(r, func(row scanner) (entry auditEntry, err error) {
-		err = row.Scan(&entry.seq, &entry.kind)
-		return
-	}, q, func(entry auditEntry) []string { return []string{strconv.FormatInt(entry.seq, 10)} },
-		`SELECT a.seq,a.event_type FROM audit_events a INDEXED BY idx_audit_events_entity WHERE `+runAuditScope+
-			` AND a.event_type IN ('run_message','workspace_read')`, "a.seq", args...)
-	out := domain.RunActivity{NextCursor: page.NextCursor}
-	if err != nil || len(page.Items) == 0 {
-		return out, err
-	}
-	window := append(args, page.Items[len(page.Items)-1].seq, page.Items[0].seq)
-	if slices.ContainsFunc(page.Items, func(entry auditEntry) bool { return entry.kind == "run_message" }) {
-		out.Messages, err = readList(r, scanMessage, messageSelect+` JOIN audit_events a INDEXED BY idx_audit_events_entity
-			ON a.project_id=m.project_id AND a.channel_id=m.channel_id AND a.actor_id=m.sender_id
-			AND json_extract(a.payload_json,'$.message_id')=m.id
-			WHERE `+runAuditScope+` AND a.event_type='run_message' AND a.seq BETWEEN ? AND ?
-			AND m.source_kind='member' ORDER BY a.seq DESC`, window...)
-		if err != nil {
-			return out, err
-		}
-	}
-	if slices.ContainsFunc(page.Items, func(entry auditEntry) bool { return entry.kind == "workspace_read" }) {
-		out.Reads, err = readList(r, func(row scanner) (read domain.WorkspaceRead, err error) {
-			err = row.Scan(jsonInto(&read), &read.ID, when(&read.CreatedAt))
-			return
-		}, `SELECT a.payload_json,a.id,a.created_at FROM audit_events a INDEXED BY idx_audit_events_entity
-			WHERE `+runAuditScope+` AND a.event_type='workspace_read' AND a.seq BETWEEN ? AND ? ORDER BY a.seq DESC`, window...)
-	}
-	return out, err
+	page, err := readPage(r, scanMessage, q, func(m domain.Message) []string {
+		return []string{strconv.FormatInt(m.Sequence, 10)}
+	}, messageSelect+` JOIN audit_events a INDEXED BY idx_audit_events_entity
+		ON a.project_id=m.project_id AND a.channel_id=m.channel_id AND a.actor_id=m.sender_id
+		AND json_extract(a.payload_json,'$.message_id')=m.id
+		WHERE `+runAuditScope+` AND a.event_type='run_message' AND m.source_kind='member'`, "m.sequence", t.ID, t.ProjectID, t.ChannelID, t.MemberID)
+	return domain.RunActivity{Messages: page.Items, NextCursor: page.NextCursor}, err
 }
 
 func (r repository) AgentRuns(s domain.Scope, member domain.ID, q domain.PageQuery) (domain.Page[domain.AgentRun], error) {

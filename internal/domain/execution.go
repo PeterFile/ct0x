@@ -668,22 +668,9 @@ type WorkspaceOperationEffect struct {
 	Observed *WorkspacePathState `json:"observed,omitempty"`
 }
 
-type WorkspaceRead struct {
-	ID          ID        `json:"id"`
-	Path        string    `json:"path"`
-	ResourceKey string    `json:"resource_key"`
-	GrantID     ID        `json:"grant_id"`
-	SHA256      string    `json:"sha256"`
-	Size        int64     `json:"size"`
-	Offset      int64     `json:"offset,omitempty"`
-	FileSize    int64     `json:"file_size,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
-}
-
 type RunActivity struct {
-	Messages   []Message       `json:"messages,omitempty"`
-	Reads      []WorkspaceRead `json:"reads,omitempty"`
-	NextCursor string          `json:"activity_next_cursor,omitempty"`
+	Messages   []Message `json:"messages,omitempty"`
+	NextCursor string    `json:"activity_next_cursor,omitempty"`
 }
 
 type RunReconciliation struct {

@@ -1,6 +1,8 @@
 package platform_test
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"agentworkspace/internal/domain"
@@ -9,15 +11,20 @@ import (
 func TestQuestionChanges(t *testing.T) {
 	for _, target := range []string{"question", "message"} {
 		t.Run(target, func(t *testing.T) {
-			f := collaborationSetup(t, true)
+			root := t.TempDir()
+			f := collaborationFixture{fixture: newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root), running: make(chan taskRun, 8)}
+			f.owner = f.member(t, "任务负责人", domain.Permanent)
+			f.child = f.member(t, "协作成员", domain.Permanent)
+			f.executor = &projectProbeProvider{testProvider: f.p, stopped: make(chan string, 1)}
+			reopenFixture(t, &f.fixture)
+			f.server = libraryAPI(t, f.fixture)
+			_, grant := f.authorizeWrite(t, f.owner, root)
+			f.startCollaborationRuns(t)
 			run := f.next(t)
-			grants, err := f.s.Grants(f.ctx, f.scope, domain.PageQuery{})
-			if err != nil || len(grants.Items) != 1 {
-				t.Fatalf("授权数量 %d，%v", len(grants.Items), err)
+			if run.request.NativeScope == nil || run.request.CWD != grant.ResolvedRoot {
+				t.Fatal("原生执行未获得项目目录")
 			}
-			grant := grants.Items[0]
-			_, err = policyMCP[domain.ToolWriteWorkspaceFileResult](t, f.server, run.request.MCPToken, domain.ToolWriteWorkspaceFile,
-				domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "prepare"}, WriteGrantID: grant.ID, Path: "preview.txt", Content: "样本预览\n"})
+			err := os.WriteFile(filepath.Join(run.request.CWD, "preview.txt"), []byte("样本预览\n"), 0600)
 			if err != nil {
 				t.Fatal(err)
 			}

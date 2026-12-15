@@ -2,7 +2,6 @@ package platform_test
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -134,7 +133,7 @@ func TestDelegationCanReportWithoutReadingOthersFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	setDelegateTools(t, f, "allow-read-and-handback", domain.ToolReadAttachment, domain.ToolHandbackWork, domain.ToolListWorkspaceDirectory, domain.ToolWriteWorkspaceFile)
+	setDelegateTools(t, f, "allow-read-and-handback", domain.ToolReadAttachment, domain.ToolHandbackWork)
 	in := domain.DelegationInput{DelegateMemberID: f.child.ID, Question: "核查样本"}
 	body := delegationBody(t, domain.ToolDelegateInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "delegate"}, TaskID: f.task.ID, DelegationInput: in})
 	created := toolResponse[domain.WorkDelegation](t, f.tool(owner, domain.MemberMCPPath, "delegate_work", body))
@@ -150,15 +149,6 @@ func TestDelegationCanReportWithoutReadingOthersFiles(t *testing.T) {
 	}
 	if child.identity.AttemptID != "" {
 		t.Fatal("受托者占用了负责人执行记录")
-	}
-	for _, call := range []domain.MemberCall{
-		{Name: domain.ToolListWorkspaceDirectory, Input: domain.ToolListWorkspaceDirectoryInput{ReadGrantID: created.ID, Path: "."}},
-		{Name: domain.ToolWriteWorkspaceFile, Input: domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "write"}, WriteGrantID: created.ID, Path: "sample.txt", Content: content}},
-	} {
-		call.PayloadSHA256 = key(string(call.Name)).PayloadSHA256
-		if _, err := f.s.CallMemberTool(f.ctx, child.identity, call); !errors.Is(err, domain.Forbidden) {
-			t.Fatalf("受托者调用 %s 未被拒绝 %v", call.Name, err)
-		}
 	}
 	setDelegateTools(t, f, "only-handback", domain.ToolHandbackWork)
 	report := domain.ToolHandbackInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "report"}, TaskID: f.task.ID, DelegationID: created.ID,

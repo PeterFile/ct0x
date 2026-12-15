@@ -119,7 +119,7 @@ func TestQueuedWriteRevalidatesDirectoryGrant(t *testing.T) {
 				}
 				return state == domain.WakeupClaimed || state == domain.WakeupSuppressed
 			})
-			const file, content = "sentinel.txt", "scoped test content"
+			const file = "sentinel.txt"
 			filePath := filepath.Join(grant.Root, file)
 			if state == domain.WakeupSuppressed {
 				if tc.wantExecute {
@@ -155,23 +155,13 @@ func TestQueuedWriteRevalidatesDirectoryGrant(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			text := content
-			written, writeErr := policyMCP[domain.ToolWriteWorkspaceFileResult](t, api, request.MCPToken, domain.ToolWriteWorkspaceFile,
-				domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "write-scoped-sentinel"},
-					Content: text, WriteGrantID: grant.ID, Path: file})
-			run, runErr := f.s.AgentRun(f.ctx, identity.TurnID)
-			stored, diskErr := os.ReadFile(filePath)
-			hasGrant := strings.Contains(request.Prompt, string(domain.ReadWrite)+":"+string(grant.ID))
 			if !tc.wantExecute {
-				t.Errorf("stale authority started provider %q, exposed write grant %t, held %d claims, logged %d operations, wrote sentinel %t (tool %v, run %v, disk %v)",
-					request.ProviderID, hasGrant, len(claims), len(run.Operations), diskErr == nil, writeErr, runErr, diskErr)
-				return
+				t.Fatalf("stale authority started provider %q with %d claims", request.ProviderID, len(claims))
 			}
-			if err := errors.Join(writeErr, runErr, diskErr); err != nil || !hasGrant || len(claims) != 1 || claims[0].Key != grant.ResourceKey ||
-				len(run.Operations) != 1 || run.Operations[0].Outcome != domain.OperationDone || run.Operations[0].ID != written.OperationID || string(stored) != content {
-				t.Fatalf("current scoped write returned grant %t, %d claims and %d operations, file %t: %v", hasGrant, len(claims), len(run.Operations), string(stored) == content, err)
+			checkRunGrant(t, request, grant.ID, domain.WorkspaceWrite)
+			if len(claims) != 1 || claims[0].Key != grant.ResourceKey {
+				t.Fatalf("unexpected scoped claims: %+v", claims)
 			}
-			t.Log("current scoped authority started the offline provider and produced one claimed, receipted directory write")
 		})
 	}
 }
