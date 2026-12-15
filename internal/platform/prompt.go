@@ -62,9 +62,21 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			}
 			req.SystemPrompt += " 当前回合是定向讨论，请在原频道直接回答原问题。没有新问题时不要再次唤醒队友。"
 		}
+		input.Pending, err = runBatchMessages(tx, job.turn)
+		if err != nil {
+			return err
+		}
 		var assignment domain.ID
 		var task domain.TaskDetails
+		guest := false
 		if job.turn.TaskID == "" {
+			input.SubareaID = input.Pending[0].SubareaID
+			for _, message := range input.Pending {
+				if message.SubareaID != input.SubareaID {
+					return domain.PreconditionFailed
+				}
+			}
+			input.RecentChat = input.SubareaID != "" || teamCoordinator(p, job.member.ID)
 			req.SystemPrompt += " 用户希望指定队友本人回答时，结合原话和上下文，通过 list_members 确认唯一成员 ID，用 send_message 的 recipient_member_ids 定向邀请一次并引用原问题。检查 deliveries 是否有目标投递。已投递时让对方直接回答，不代答、不建任务。未投递时说明原因，不声称对方已收到。"
 			input.Facts, err = tx.ContextFacts(scope, "")
 			if err != nil {
@@ -80,7 +92,19 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			if memberAllowsTool(job.member, domain.ToolReadHistory) {
 				req.SystemPrompt += " 历史中 excerpt_only 是短摘，用 read_history 按 message_id 核对原文。"
 			}
-			if err := loadChatBoard(tx, job, p, &input); err != nil {
+			if input.SubareaID != "" {
+				area, err := subareaCard(tx, scope, input.SubareaID)
+				if err != nil {
+					return err
+				}
+				input.TaskBoard = []contextpack.TaskCard{area}
+				guest = area.OwnerID != job.member.ID
+				if guest {
+					req.SystemPrompt += " 你受邀在本子区临时发言。只回答本次问题，不接手、不修改代码。"
+				} else {
+					req.SystemPrompt += " 你仍是本子区负责人。追问旧结果只答复。"
+				}
+			} else if err := loadChatBoard(tx, job, p, &input); err != nil {
 				return err
 			}
 		} else {
@@ -211,6 +235,8 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		serialized, err := json.Marshal(struct {
 			Policy        domain.ID
 			Coordinator   domain.ID `json:"coordinator,omitempty"`
+			Subarea       domain.ID `json:"subarea,omitempty"`
+			Guest         bool      `json:"guest,omitempty"`
 			Task          domain.ID
 			Assignment    domain.ID
 			TaskRevision  int64
@@ -227,15 +253,10 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			ThinkingLevel string
 			Summary       *contextpack.Summary        `json:"Summary,omitempty"`
 			Worktree      *contextpack.WorktreeTarget `json:"Worktree,omitempty"`
-		}{p.ID, p.CoordinatorMemberID, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Permissions, input.Facts, input.Experience, skillIDs, job.node.ID, status.Selection(), status.PiAccountProvider, req.Model, req.ThinkingLevel, input.Summary, input.Worktree})
+		}{p.ID, p.CoordinatorMemberID, input.SubareaID, guest, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Permissions, input.Facts, input.Experience, skillIDs, job.node.ID, status.Selection(), status.PiAccountProvider, req.Model, req.ThinkingLevel, input.Summary, input.Worktree})
 		if err != nil {
 			return err
 		}
-		pending, err := runBatchMessages(tx, job.turn)
-		if err != nil {
-			return err
-		}
-		input.Pending = pending
 		resume := job.session.NativeSessionID != "" && status.Capabilities.Resume
 		build := func(revision string) ([]byte, error) {
 			plan.revision = revision

@@ -42,6 +42,32 @@ func runBatchMessages(r domain.Reader, turn domain.Turn) ([]domain.Message, erro
 	return pending, nil
 }
 
+func subareaCard(r domain.Reader, scope domain.Scope, id domain.ID) (contextpack.TaskCard, error) {
+	area, err := r.Task(scope, id)
+	if err != nil {
+		return contextpack.TaskCard{}, err
+	}
+	card := contextpack.TaskCard{ID: area.ID, Title: textExcerpt(area.Title, 240), Status: area.Status, OwnerID: area.AssigneeMemberID}
+	if area.CompletedAttemptID == "" {
+		return card, nil
+	}
+	attempt, err := r.Attempt(scope.ProjectID, area.CompletedAttemptID)
+	if err != nil {
+		return card, err
+	}
+	if attempt.TaskID != area.ID || attempt.ChannelID != scope.ChannelID {
+		return card, domain.PreconditionFailed
+	}
+	turn, err := r.Turn(attempt.TurnID)
+	if err != nil {
+		return card, err
+	}
+	if turn.Scope == scope && turn.TaskID == area.ID && turn.State == domain.RunSucceeded {
+		card.ResultMessageID = turn.ReplyMessageID
+	}
+	return card, nil
+}
+
 func loadChatBoard(r domain.Reader, job run, p domain.Policy, input *contextpack.Input) error {
 	admin := teamCoordinator(p, job.member.ID) && memberAllowsTool(job.member, domain.ToolListMembers)
 	limit := 20
@@ -85,11 +111,41 @@ func loadRunHistory(r domain.Reader, job run, assignment domain.ID, input *conte
 		return loadTaskHistory(r, job, assignment, input)
 	}
 
-	page, err := r.History(job.turn.Scope, domain.HistoryQuery{
+	query := domain.HistoryQuery{
+		SubareaID: &input.SubareaID,
 		PageQuery: domain.PageQuery{Limit: 50}, AfterSequence: input.AfterSequence, ThroughSequence: job.turn.ContextThrough,
-	})
+	}
+	if input.RecentChat {
+		query.Limit = compactionRecentMessages + len(input.Pending)
+		query.AfterSequence = 0
+	}
+	page, err := r.History(job.turn.Scope, query)
 	if err != nil {
 		return nil, err
+	}
+	if input.RecentChat {
+		page.Items = slices.DeleteFunc(page.Items, func(m domain.Message) bool { return m.Sequence <= input.AfterSequence })
+		var sources []domain.ID
+		for _, trigger := range input.Pending {
+			sources = append(sources, trigger.ReplyToMessageID)
+		}
+		if input.SubareaID != "" {
+			for _, area := range input.TaskBoard {
+				sources = append(sources, area.ResultMessageID)
+			}
+		}
+		for _, id := range sources {
+			if id == "" || slices.ContainsFunc(page.Items, func(m domain.Message) bool { return m.ID == id }) {
+				continue
+			}
+			quote, err := r.Message(job.turn.Scope, id)
+			if err != nil {
+				return nil, err
+			}
+			if quote.SubareaID == input.SubareaID && quote.Sequence > input.AfterSequence && quote.Sequence <= job.turn.ContextThrough {
+				page.Items = append(page.Items, quote)
+			}
+		}
 	}
 	page.Items, err = chatContextMessages(r, job.session, page.Items)
 	if err != nil {

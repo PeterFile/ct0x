@@ -30,6 +30,14 @@ func loadSessionSummary(r domain.Reader, session domain.Session, assignment doma
 	}
 	if summary.Version == contextpack.StructuredSummaryVersion {
 		input.Summary, input.SummarySnapshot, input.SummaryManifest, err = readStructuredSummary(r, session, input.TaskID, input.TaskRevision, assignment)
+		if input.TaskID == "" {
+			for _, source := range input.SummaryManifest {
+				if source.Message.SubareaID != input.SubareaID {
+					input.Summary, input.SummarySnapshot, input.SummaryManifest = nil, nil, nil
+					break
+				}
+			}
+		}
 		return err
 	}
 	var allowedSource domain.ID
@@ -46,6 +54,14 @@ func loadSessionSummary(r domain.Reader, session domain.Session, assignment doma
 		allowedSource = task.Mandate.OriginMessageID
 	}
 	input.Summary, input.SummaryEvidence, err = readLegacySummary(r, session, summary, allowedSource)
+	if input.TaskID == "" {
+		for _, source := range input.SummaryEvidence {
+			if source.SubareaID != input.SubareaID {
+				input.Summary, input.SummaryEvidence = nil, nil
+				break
+			}
+		}
+	}
 	return err
 }
 
