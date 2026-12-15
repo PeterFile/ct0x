@@ -3,7 +3,6 @@ package platform_test
 import (
 	"database/sql"
 	"fmt"
-	"path/filepath"
 	"testing"
 
 	"agentworkspace/internal/domain"
@@ -55,11 +54,7 @@ func TestTaskConstraintAppendsPersistEachFactOnce(t *testing.T) {
 	if len(sources) != 0 {
 		t.Fatalf("lost %d constraint sources", len(sources))
 	}
-	project, err := f.s.Project(f.ctx, scope.ProjectID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(project.RootPath, "workspace.db")+"?mode=ro")
+	db, err := sql.Open("sqlite", "file:"+f.databasePath+"?mode=ro")
 	if err != nil {
 		t.Fatal(err)
 	}

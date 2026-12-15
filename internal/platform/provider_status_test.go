@@ -318,7 +318,7 @@ func prepareProviderStatusFixture(t *testing.T, p *statusTestProvider) (fixture,
 	p.selected.Store(installedProvider)
 	s, closeService := prepareProviderStatusService(t, root, p)
 	ctx := context.Background()
-	project, err := s.CreateProject(ctx, domain.ProjectInput{Name: "提供方证据"}, key("project"))
+	project, err := s.CreateProject(ctx, domain.ProjectInput{Name: "提供方证据", RootPath: t.TempDir()}, key("project"))
 	if err != nil {
 		t.Fatal(err)
 	}

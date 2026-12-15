@@ -79,8 +79,9 @@ func TestProjectWorkspaceBrowser(t *testing.T) {
 	if err := os.Mkdir(project, 0700); err != nil {
 		t.Fatal(err)
 	}
+	const sample = "样本文案"
 	sentinel := filepath.Join(parent, "outside.txt")
-	for path, body := range map[string]string{filepath.Join(project, "sample.txt"): investigationSample, sentinel: "untouched"} {
+	for path, body := range map[string]string{filepath.Join(project, "sample.txt"): sample, sentinel: "untouched"} {
 		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -95,7 +96,7 @@ func TestProjectWorkspaceBrowser(t *testing.T) {
 		if err := events(domain.ProviderEvent{Process: &process, AcceptedAt: &at}); err != nil {
 			return receipt, err
 		}
-		summary, err := performWorkspaceOperation(ctx, f, req)
+		summary, err := performWorkspaceOperation(ctx, f, req, project, sample)
 		if err != nil {
 			t.Errorf("工作区操作失败：%v", err)
 			return receipt, err
@@ -143,66 +144,38 @@ func TestProjectWorkspaceBrowser(t *testing.T) {
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("工作区浏览器验收失败：%v\n%s", err, output)
 	}
-	for path, want := range map[string]string{sentinel: "untouched", filepath.Join(project, "sample.txt"): investigationSample, filepath.Join(project, "checked.txt"): "核对通过"} {
+	for path, want := range map[string]string{sentinel: "untouched", filepath.Join(project, "sample.txt"): sample, filepath.Join(project, "checked.txt"): "核对通过"} {
 		if data, err := os.ReadFile(path); err != nil || string(data) != want {
 			t.Fatalf("%s 内容不符：%v", filepath.Base(path), err)
 		}
 	}
 }
 
-func performWorkspaceOperation(ctx context.Context, f fixture, req domain.RunRequest) (string, error) {
+func performWorkspaceOperation(ctx context.Context, f fixture, req domain.RunRequest, project, sample string) (string, error) {
+	if req.CWD != project {
+		return "", errors.New("主频道没有在用户选定的项目运行")
+	}
 	identity, err := f.s.AuthenticateMember(ctx, req.MCPToken)
 	if err != nil {
 		return "", err
 	}
-	call := func(name domain.ToolName, in any) (any, error) {
-		return f.s.CallMemberTool(ctx, identity, domain.MemberCall{Name: name, Input: in, PayloadSHA256: key(string(name)).PayloadSHA256})
-	}
-	if identity.TaskID == "" {
-		run, err := f.s.AgentRun(ctx, identity.TurnID)
-		if err != nil {
-			return "", err
-		}
-		if run.Trigger == nil {
-			return "", errors.New("缺少触发消息")
-		}
-		need := domain.ReadOnlyInvestigation
-		if run.Trigger.Content == "请修改项目样本并测试" {
-			need = domain.WorkspaceWrite
-		}
-		result, err := call(domain.ToolCreateTask, domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "request"}, SourceMessageID: run.Trigger.ID, Title: run.Trigger.Content, WorkspaceNeed: need})
-		if err != nil {
-			return "", err
-		}
-		if result.(domain.MessageResult).Decision == nil {
-			return "", errors.New("未经确认便获准访问陌生项目")
-		}
-		return "", nil
-	}
-	task, err := f.s.Task(ctx, identity.Scope, identity.TaskID)
+	run, err := f.s.AgentRun(ctx, identity.TurnID)
 	if err != nil {
 		return "", err
 	}
-	if task.Mandate == nil || len(task.Mandate.GrantIDs) != 1 {
-		return "", errors.New("缺少本任务的项目权限")
+	if run.Trigger == nil || identity.TaskID != "" {
+		return "", errors.New("主频道操作缺少原话或意外启动任务")
 	}
-	grant := task.Mandate.GrantIDs[0]
-	grants, err := f.s.Grants(ctx, identity.Scope, domain.PageQuery{})
-	if err != nil {
-		return "", err
+	data, err := os.ReadFile(filepath.Join(req.CWD, "sample.txt"))
+	if err != nil || string(data) != sample {
+		return "", errors.New("样本内容不符")
 	}
-	for _, g := range grants.Items {
-		if g.ID != grant {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(g.ResolvedRoot, "sample.txt"))
-		if err != nil || string(data) != investigationSample {
-			return "", errors.New("样本内容不符")
-		}
-		if !task.WorkspaceWrite {
-			return "已核对项目样本", nil
-		}
-		return "已写入验证文件", os.WriteFile(filepath.Join(g.ResolvedRoot, "checked.txt"), []byte("核对通过"), 0600)
+	switch run.Trigger.Content {
+	case "请只读调查项目中的样本":
+		return "已核对项目样本", nil
+	case "请修改项目样本并测试":
+		return "已写入验证文件", os.WriteFile(filepath.Join(req.CWD, "checked.txt"), []byte("核对通过"), 0600)
+	default:
+		return "", errors.New("收到非预期的额外请求")
 	}
-	return "", errors.New("未找到项目授权")
 }

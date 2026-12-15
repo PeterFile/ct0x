@@ -14,8 +14,8 @@ import (
 func TestMemberCanChatWithTwoIndependentTasksRunning(t *testing.T) {
 	f := newCSVFixture(t)
 	member := f.member(t, "A", domain.Permanent)
-	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true,
-		AllowPreparation: true, AllowAutoText: true, CoordinatorMemberID: member.ID}, csvKey("parallel policy")); err != nil {
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Enabled: true,
+		AllowPreparation: true, CoordinatorMemberID: member.ID}, csvKey("parallel policy")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.s.UpdateChannel(f.ctx, f.scope, domain.ScopeUpdate{DefaultChatMemberID: &member.ID}, csvKey("parallel default")); err != nil {

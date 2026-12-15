@@ -102,31 +102,6 @@ func TestConsoleTaskRunReportsExecution(t *testing.T) {
 	}
 }
 
-func TestConsoleCompletedTraceRespectsRevocationAfterRestart(t *testing.T) {
-	f := collaborationSetup(t, true)
-	owner := f.next(t)
-	close(owner.release)
-	f.waitForSettled(t, owner.identity.TurnID)
-	grants, err := f.s.Grants(f.ctx, f.scope, domain.PageQuery{})
-	if err != nil || len(grants.Items) != 1 || grants.Items[0].MemberID != f.owner.ID {
-		t.Fatalf("负责人应持有唯一的目录授权 %v", err)
-	}
-	grant := grants.Items[0]
-	other := sliceChannel(t, f.fixture, false)
-	if _, err := f.s.RevokeGrant(f.ctx, other.scope, grant.ID, key("foreign revoke")); !errors.Is(err, domain.NotFound) {
-		t.Fatalf("其他频道不能撤销当前授权 %v", err)
-	}
-	getTrace(t, f, owner)
-	for range 2 {
-		revoked, err := f.s.RevokeGrant(f.ctx, f.scope, grant.ID, key("revoke completed grant"))
-		if err != nil || revoked.Status != domain.GrantRevoked || revoked.RevokedAt == nil {
-			t.Fatalf("撤权或同键重试失败 %v", err)
-		}
-	}
-	f.server = reopenDecisionREST(t, f.fixture)
-	response[any](t, f.request(http.MethodGet, traceURL(owner), "", "", ""), http.StatusNotFound)
-}
-
 func TestConsoleRunPersistsMemberSpeechOnceAndNamesRunMember(t *testing.T) {
 	f := newFixture(t)
 	identity := startConsoleRun(t, f)
@@ -325,17 +300,6 @@ func TestConsoleTwoMembersCoalesceOneScopedGap(t *testing.T) {
 		visible.SourceMessageID != first.SourceMessageID || second.OwnerMemberID != firstRun.MemberID {
 		t.Fatal("the second report changed the original decision, source or routing owner")
 	}
-	draft, err := f.s.CreateTask(f.ctx, firstRun.Scope, domain.TaskInput{Title: "周末样本验证"}, key("sample draft"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	firstAuth := consoleQuestion(t, f, firstRun, draft.ID, "需要读取样本", "first authorization")
-	secondAuth := consoleQuestion(t, f, secondRun, draft.ID, "需要读取样本", "second authorization")
-	if firstAuth.ID == secondAuth.ID || firstAuth.TaskID != draft.ID || secondAuth.TaskID != draft.ID ||
-		firstAuth.OwnerMemberID != firstRun.MemberID || secondAuth.OwnerMemberID != secondRun.MemberID ||
-		firstAuth.Kind != domain.AuthorizationDecision || secondAuth.Kind != domain.AuthorizationDecision {
-		t.Fatal("authorization proposals must keep their original owner and task")
-	}
 	other, err := f.s.CallMemberTool(f.ctx, secondRun, domain.MemberCall{Name: domain.ToolProposeTaskDecision,
 		PayloadSHA256: key("different sample gap").PayloadSHA256, Input: domain.ToolProposeDecisionInput{
 			ToolWrite: domain.ToolWrite{IdempotencyKey: "different sample gap"}, Question: "是否调整告警阈值？", Facts: "已核对工作日"}})
@@ -396,53 +360,6 @@ func TestConsoleQuestionsStaySeparateAcrossScopes(t *testing.T) {
 	second := consoleQuestion(t, f, secondRun, "", "已核对工作日", "second channel question")
 	if first.ID == second.ID || first.Scope == second.Scope || first.OwnerMemberID != firstRun.MemberID || second.OwnerMemberID != secondRun.MemberID {
 		t.Fatal("identical questions from distinct channels must keep their own scope and owner")
-	}
-}
-
-func TestConsolePolicyRevisionWithdrawsOnlyItsPendingAuthorization(t *testing.T) {
-	firstChannel := newFixture(t)
-	otherChannel := sliceChannel(t, firstChannel, true)
-	prepare := func(f fixture, issue string) fixtureRouteSpec {
-		t.Helper()
-		worker := f.member(t, "执行成员", domain.Permanent)
-		grant := writeGrant(t, f, worker.ID, issue+" directory")
-		if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{
-			Tier: domain.AuthorizedWrite, Enabled: true, AllowWorkspaceChanges: false,
-		}, key(issue+" policy")); err != nil {
-			t.Fatal(err)
-		}
-		spec := policyDirectoryProposal(grant, routeproposal.WorkspaceWrite)
-		spec.SpeakerNames = []string{worker.Name}
-		return spec
-	}
-	firstSpec, otherSpec := prepare(firstChannel, "GAP-201"), prepare(otherChannel, "GAP-202")
-	first := firstChannel.routedMessage(t, domain.MessageInput{Content: "请修改文件 GAP-201。"}, key("GAP-201"), firstSpec)
-	other := otherChannel.routedMessage(t, domain.MessageInput{Content: "请修改文件 GAP-202。"}, key("GAP-202"), otherSpec)
-	if first.Decision == nil || other.Decision == nil || first.Message.Scope == other.Message.Scope {
-		t.Fatal("expected two scoped authorization requests")
-	}
-	var pending domain.Page[domain.Decision]
-	consoleREST(t, firstChannel, "/api/v1/me/pending-decisions", &pending)
-	if len(pending.Items) != 2 {
-		t.Fatalf("expected both authorizations before policy change, got %d", len(pending.Items))
-	}
-	events := consoleEvents(t, firstChannel, first.Message.Scope)
-	if _, err := firstChannel.s.SavePolicy(firstChannel.ctx, firstChannel.scope,
-		domain.PolicyInput{Tier: domain.ChatOnly, Enabled: true}, key("disable directory policy")); err != nil {
-		t.Fatal(err)
-	}
-	consoleREST(t, firstChannel, "/api/v1/me/pending-decisions?limit=1", &pending)
-	if len(pending.Items) != 1 || pending.Items[0].ID != other.Decision.ID || pending.NextCursor != "" {
-		t.Fatalf("inbox did not preserve only the unaffected question: %+v", pending)
-	}
-	if updates := countConsoleDecisionEvents(events, first.Decision.ID); updates != 1 {
-		t.Fatalf("expected one decision update in the originating channel, got %d", updates)
-	}
-	choice := 0
-	_, err := firstChannel.s.AnswerDecision(firstChannel.ctx, first.Decision.ID,
-		domain.AnswerInput{Version: first.Decision.Version, OptionIndex: &choice}, key("answer withdrawn authorization"))
-	if !errors.Is(err, domain.PreconditionFailed) {
-		t.Fatalf("stale answer returned %v, want precondition failure", err)
 	}
 }
 
@@ -546,36 +463,6 @@ func TestConsoleAnswerReceiptSurvivesRefreshWithoutReenteringPending(t *testing.
 	consoleREST(t, f, "/api/v1/me/pending-decisions?status=answered&project_id="+string(f.scope.ProjectID)+"&channel_id="+string(other.ID), &receipts)
 	if len(receipts.Items) != 0 {
 		t.Fatal("其他频道不能查看该回执")
-	}
-}
-
-func TestConsoleCancelledTaskWithdrawsItsPendingDecision(t *testing.T) {
-	f := newFixture(t)
-	identity := startConsoleRun(t, f)
-	task, err := f.s.CreateTask(f.ctx, identity.Scope, domain.TaskInput{Title: "待授权任务"}, key("console task"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	q := consoleQuestion(t, f, identity, task.ID, "", "task question")
-	other := consoleQuestion(t, f, identity, "", "另一项讨论", "unrelated question")
-	if _, err := f.s.CancelTask(f.ctx, identity.Scope, task.ID, "不再需要", key("console cancel task")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.s.AnswerDecision(f.ctx, q.ID, domain.AnswerInput{Version: q.Version, Text: "授权本次"}, key("stale task decision")); !errors.Is(err, domain.PreconditionFailed) {
-		t.Fatalf("stale answer returned %v", err)
-	}
-	pending, err := f.s.PendingDecisions(f.ctx, identity.Scope, domain.PageQuery{})
-	if err != nil || len(pending.Items) != 1 || pending.Items[0].ID != other.ID {
-		t.Fatal("取消任务应移除原待决，同时保留同话题的无关事项")
-	}
-	if err := f.db.View(f.ctx, func(r domain.Reader) error {
-		stale, err := r.Decision(q.ID)
-		if err == nil && (stale.Status != domain.DecisionWithdrawn || stale.WithdrawnAt == nil || stale.SourceMessageID != q.SourceMessageID || stale.AnswerID != "") {
-			t.Fatal("失效待决应持久标记撤回并保留来源")
-		}
-		return err
-	}); err != nil {
-		t.Fatal(err)
 	}
 }
 

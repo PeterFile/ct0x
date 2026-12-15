@@ -19,7 +19,6 @@ type nativeScopeReader struct {
 	task    domain.TaskDetails
 	attempt domain.Attempt
 	policy  domain.Policy
-	grants  map[domain.ID]domain.WorkspaceGrant
 	claims  []domain.ResourceClaim
 	resolve func(string) (NodeRoot, error)
 }
@@ -35,15 +34,8 @@ func (r nativeScopeReader) Task(domain.Scope, domain.ID) (domain.TaskDetails, er
 func (r nativeScopeReader) Member(domain.Scope, domain.ID) (domain.Member, error) {
 	return r.member, nil
 }
-func (r nativeScopeReader) TurnAttempt(domain.ID) (domain.Attempt, error) { return r.attempt, nil }
-func (r nativeScopeReader) Policy(domain.Scope) (domain.Policy, error)    { return r.policy, nil }
-func (r nativeScopeReader) Grant(_ domain.Scope, id domain.ID) (domain.WorkspaceGrant, error) {
-	g, ok := r.grants[id]
-	if !ok {
-		return g, domain.NotFound
-	}
-	return g, nil
-}
+func (r nativeScopeReader) TurnAttempt(domain.ID) (domain.Attempt, error)    { return r.attempt, nil }
+func (r nativeScopeReader) Policy(domain.Scope) (domain.Policy, error)       { return r.policy, nil }
 func (r nativeScopeReader) Claims(domain.ID) ([]domain.ResourceClaim, error) { return r.claims, nil }
 func (r nativeScopeReader) resolveExecutionRoot(node domain.ExecutionNodeID, path string) (NodeRoot, error) {
 	if node != r.project.NodeID {
@@ -54,10 +46,6 @@ func (r nativeScopeReader) resolveExecutionRoot(node domain.ExecutionNodeID, pat
 	}
 	return localNodeRoot(path)
 }
-func (r nativeScopeReader) DirectoryConstraintSources(domain.Scope, domain.ID) ([]domain.ContextFact, error) {
-	return nil, nil
-}
-
 func newNativeScopeReader(t *testing.T) (nativeScopeReader, run) {
 	t.Helper()
 	resolve := func() (string, string) {
@@ -69,7 +57,6 @@ func newNativeScopeReader(t *testing.T) (nativeScopeReader, run) {
 		return root, key
 	}
 	source, sourceKey := resolve()
-	input, inputKey := resolve()
 	checkout, checkoutKey := resolve()
 	scope := domain.Scope{ProjectID: "project", ChannelID: "channel"}
 	turn := domain.Turn{ID: "turn", Scope: scope, TaskID: "task", MemberID: "member", WakeupID: "wake", DeliveryID: "delivery",
@@ -83,26 +70,19 @@ func newNativeScopeReader(t *testing.T) (nativeScopeReader, run) {
 	task := domain.TaskDetails{
 		Task: domain.Task{ID: attempt.TaskID, ProjectID: scope.ProjectID, ChannelID: scope.ChannelID,
 			ActiveAttemptID: attempt.ID, Revision: attempt.TaskRevision, Status: domain.TaskOpen,
-			TaskInput: domain.TaskInput{Kind: domain.CodingTask, WorkspaceWrite: true}},
+			TaskInput: domain.TaskInput{Kind: domain.CodingTask}},
 		Mandate: &domain.Mandate{ID: "mandate", Scope: scope, TaskID: attempt.TaskID, TaskRevision: attempt.TaskRevision,
-			AssigneeMemberID: member.ID, AuthorityKind: domain.PolicyAuthority, AuthorityGeneration: 1,
-			PolicyRevision: 3, Status: domain.MandateActive, GrantIDs: []domain.ID{"input", "source"}},
+			AssigneeMemberID: member.ID, AuthorityKind: domain.ExplicitAuthority, AuthorityGeneration: 1,
+			PolicyRevision: 3, Status: domain.MandateActive},
 		Assignment: &domain.Assignment{ID: attempt.AssignmentID, ProjectID: scope.ProjectID, ChannelID: scope.ChannelID,
 			TaskID: attempt.TaskID, MandateID: "mandate", MemberID: member.ID, Status: domain.AssignmentActive},
 	}
-	project := domain.Project{ID: scope.ProjectID, NodeID: "local", ProjectInput: domain.ProjectInput{RootPath: source}}
-	grants := map[domain.ID]domain.WorkspaceGrant{
-		"source": {ID: "source", ResolvedRoot: source, ResourceKey: sourceKey, NodeID: project.NodeID, Status: domain.GrantActive,
-			GrantInput: domain.GrantInput{MemberID: member.ID, Scope: domain.ReadWrite}},
-		"input": {ID: "input", ResolvedRoot: input, ResourceKey: inputKey, NodeID: project.NodeID, Status: domain.GrantActive,
-			GrantInput: domain.GrantInput{MemberID: member.ID, Scope: domain.ReadOnly}},
-	}
+	project := domain.Project{ID: scope.ProjectID, NodeID: "local", RootResourceKey: sourceKey, ProjectInput: domain.ProjectInput{RootPath: source}}
 	claim := domain.ResourceClaim{Key: checkoutKey, NodeID: project.NodeID, Scope: scope, AttemptID: attempt.ID, TurnID: turn.ID, MemberID: member.ID}
 	return nativeScopeReader{
-		turn: turn, wakeup: wake, member: member, task: task, attempt: attempt, project: project, grants: grants,
+		turn: turn, wakeup: wake, member: member, task: task, attempt: attempt, project: project,
 		policy: domain.Policy{Scope: scope, Revision: 3, PolicyInput: domain.PolicyInput{
-			Enabled: true, Tier: domain.AuthorizedWrite, AllowWorkspaceChanges: true,
-		}}, claims: []domain.ResourceClaim{claim},
+			Enabled: true}}, claims: []domain.ResourceClaim{claim},
 	}, run{turn: turn, wakeup: wake, member: member, attempt: attempt}
 }
 
@@ -112,15 +92,14 @@ func TestNativeExecutionScopeRemapsOnlyAuthorizedWorktree(t *testing.T) {
 	if err != nil || scope == nil {
 		t.Fatalf("execution scope: %+v %v", scope, err)
 	}
-	if scope.NodeID != "local" || scope.WorkingDir != r.attempt.Worktree.Path || len(scope.Roots) != 2 {
+	if scope.NodeID != "local" || scope.WorkingDir != r.attempt.Worktree.Path || len(scope.Roots) != 1 {
 		t.Fatalf("unexpected execution scope: %+v", scope)
 	}
-	wantWrite := domain.NativeExecutionRoot{GrantID: "source", ResourceKey: r.claims[0].Key, Path: r.attempt.Worktree.Path, Writable: true}
-	wantRead := domain.NativeExecutionRoot{GrantID: "input", ResourceKey: r.grants["input"].ResourceKey, Path: r.grants["input"].ResolvedRoot}
-	if scope.Roots[0] != wantWrite || scope.Roots[1] != wantRead {
+	wantWrite := domain.NativeExecutionRoot{GrantID: r.project.ID, ResourceKey: r.claims[0].Key, Path: r.attempt.Worktree.Path, Writable: true}
+	if scope.Roots[0] != wantWrite {
 		t.Fatalf("unexpected execution roots: %+v", scope.Roots)
 	}
-	r.claims[0].Key = r.grants["source"].ResourceKey
+	r.claims[0].Key = r.project.RootResourceKey
 	if scope, err := currentNativeExecutionScope(r, job); scope != nil || !errors.Is(err, domain.Forbidden) {
 		t.Fatalf("claim on original repository authorized worktree: %+v %v", scope, err)
 	}
@@ -128,7 +107,7 @@ func TestNativeExecutionScopeRemapsOnlyAuthorizedWorktree(t *testing.T) {
 
 func TestNativeExecutionScopeResolvesMappedRootOnItsNode(t *testing.T) {
 	r, _ := newNativeScopeReader(t)
-	source := r.grants["source"]
+	source := domain.ProjectRoot{ID: r.project.ID, NodeID: r.project.NodeID, ResolvedRoot: r.project.RootPath, ResourceKey: r.project.RootResourceKey}
 	physical := source.ResolvedRoot
 	r.project.RootPath, source.ResolvedRoot = "/repo", "/repo"
 	r.resolve = func(path string) (NodeRoot, error) {
@@ -139,7 +118,7 @@ func TestNativeExecutionScopeResolvesMappedRootOnItsNode(t *testing.T) {
 		root.Path = path
 		return root, err
 	}
-	got, err := nativeExecutionRoots(r, r.project, nil, []domain.WorkspaceGrant{source}, map[string]bool{source.ResourceKey: true}, true)
+	got, err := nativeExecutionRoots(r, r.project, nil, []domain.ProjectRoot{source}, map[string]bool{source.ResourceKey: true})
 	if err != nil || len(got.Roots) != 1 || got.Roots[0].Path != physical || got.WorkingDir != physical {
 		t.Fatalf("mapped scope: %+v, %v", got, err)
 	}
@@ -149,10 +128,10 @@ func TestNativeExecutionScopeUsesClaimedDirectRoot(t *testing.T) {
 	r, job := newNativeScopeReader(t)
 	r.attempt.Worktree, job.attempt.Worktree = nil, nil
 	r.wakeup.UseWorktree, r.wakeup.BaseCommit = false, ""
-	r.claims[0].Key = r.grants["source"].ResourceKey
+	r.claims[0].Key = r.project.RootResourceKey
 	scope, err := currentNativeExecutionScope(r, job)
-	if err != nil || scope == nil || scope.WorkingDir != r.project.RootPath || len(scope.Roots) != 2 ||
-		!scope.Roots[0].Writable || scope.Roots[0].ResourceKey != r.grants["source"].ResourceKey {
+	if err != nil || scope == nil || scope.WorkingDir != r.project.RootPath || len(scope.Roots) != 1 ||
+		!scope.Roots[0].Writable || scope.Roots[0].ResourceKey != r.project.RootResourceKey {
 		t.Fatalf("direct execution scope: %+v %v", scope, err)
 	}
 }
@@ -170,17 +149,7 @@ func TestNativeExecutionScopeRejectsStaleAuthorization(t *testing.T) {
 		{"mandate from another task", func(r *nativeScopeReader) { r.task.Mandate.TaskID = "other" }, domain.PreconditionFailed},
 		{"mandate from another revision", func(r *nativeScopeReader) { r.task.Mandate.TaskRevision++ }, domain.PreconditionFailed},
 		{"scope changed", func(r *nativeScopeReader) { r.claims[0].ChannelID = "other" }, domain.PreconditionFailed},
-		{"policy changed", func(r *nativeScopeReader) { r.policy.Revision++ }, domain.PreconditionFailed},
-		{"revoked input", func(r *nativeScopeReader) {
-			g := r.grants["input"]
-			g.Status = domain.GrantRevoked
-			r.grants[g.ID] = g
-		}, domain.PreconditionFailed},
-		{"source grant downgraded", func(r *nativeScopeReader) {
-			g := r.grants["source"]
-			g.GrantInput.Scope = domain.ReadOnly
-			r.grants[g.ID] = g
-		}, domain.PreconditionFailed},
+		{"revoked mandate", func(r *nativeScopeReader) { r.task.Mandate.Status = domain.MandateRevoked }, domain.PreconditionFailed},
 		{"no write claim", func(r *nativeScopeReader) { r.claims = nil }, domain.Forbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -194,12 +163,12 @@ func TestNativeExecutionScopeRejectsStaleAuthorization(t *testing.T) {
 }
 
 func TestNativeExecutionScopeRecognizesPhysicalDirectoryReplacement(t *testing.T) {
-	for _, target := range []string{"worktree", "source", "input"} {
+	for _, target := range []string{"worktree", "source"} {
 		t.Run(target, func(t *testing.T) {
 			r, job := newNativeScopeReader(t)
 			path := r.attempt.Worktree.Path
 			if target != "worktree" {
-				path = r.grants[domain.ID(target)].ResolvedRoot
+				path = r.project.RootPath
 			}
 			old := filepath.Join(t.TempDir(), "old")
 			if err := os.Rename(path, old); err != nil {
@@ -213,55 +182,5 @@ func TestNativeExecutionScopeRecognizesPhysicalDirectoryReplacement(t *testing.T
 				t.Fatalf("accepted different directory inode: %+v %v", scope, err)
 			}
 		})
-	}
-}
-
-func TestNativeExecutionScopeReadOnlyCodingAndOrdinaryChat(t *testing.T) {
-	r, job := newNativeScopeReader(t)
-	r.task.WorkspaceWrite, r.wakeup.UseWorktree = false, false
-	r.attempt.Worktree, job.attempt.Worktree, r.claims = nil, nil, nil
-	scope, err := currentNativeExecutionScope(r, job)
-	if err != nil || scope == nil || scope.WorkingDir != r.project.RootPath || len(scope.Roots) != 2 {
-		t.Fatalf("read-only execution scope: %+v %v", scope, err)
-	}
-	for _, root := range scope.Roots {
-		if root.Writable {
-			t.Fatalf("read-only task retained write capability: %+v", root)
-		}
-	}
-
-	for _, reason := range []string{"chat", delegationPrefix + "delegation", delegationReportPrefix + "report"} {
-		job.wakeup.Reason = reason
-		if reason == "chat" {
-			job.wakeup.TaskID = ""
-		} else {
-			job.wakeup.TaskID = "task"
-		}
-		scope, err := currentNativeExecutionScope(nil, job)
-		if err != nil || scope != nil {
-			t.Fatalf("%s received a native scope: %+v %v", reason, scope, err)
-		}
-	}
-}
-
-func TestNativeExecutionScopeInvestigatesWithoutWriteOrChatAccess(t *testing.T) {
-	r, job := newNativeScopeReader(t)
-	r.task.Kind, r.task.WorkspaceWrite = domain.GeneralTask, false
-	r.wakeup.UseWorktree = false
-	r.attempt.Worktree, job.attempt.Worktree, r.claims = nil, nil, nil
-	r.task.Mandate.GrantIDs = []domain.ID{"source"}
-	scope, err := currentNativeExecutionScope(r, job)
-	if err != nil || scope == nil || scope.WorkingDir != r.project.RootPath || len(scope.Roots) != 1 || scope.Roots[0].Writable {
-		t.Fatalf("expected read-only project: %+v %v", scope, err)
-	}
-	grant := r.grants["source"]
-	grant.Status = domain.GrantRevoked
-	r.grants["source"] = grant
-	if scope, err = currentNativeExecutionScope(r, job); scope != nil || !errors.Is(err, domain.PreconditionFailed) {
-		t.Fatalf("resumed revoked scope: %+v %v", scope, err)
-	}
-	r.task.Mandate.GrantIDs = nil
-	if scope, err = currentNativeExecutionScope(r, job); scope != nil || err != nil {
-		t.Fatalf("text work gained access: %+v %v", scope, err)
 	}
 }

@@ -20,11 +20,11 @@ func (r repository) Workspace() (domain.Workspace, error) {
 	}, `SELECT id, name FROM workspaces WHERE id = ? AND is_default = 1`, defaultWorkspaceID)
 }
 
-const projectSelect = `SELECT id, workspace_id, name, description, root_path, root_resource_key, node_id, default_policy_tier, created_at, archived_at
+const projectSelect = `SELECT id, workspace_id, name, description, root_path, root_resource_key, node_id, created_at, archived_at
 	FROM projects WHERE workspace_id = ?`
 
 func scanProject(s scanner) (p domain.Project, err error) {
-	err = s.Scan(&p.ID, &p.WorkspaceID, &p.Name, &p.Description, &p.RootPath, &p.RootResourceKey, &p.NodeID, &p.PolicyTier, when(&p.CreatedAt), maybeWhen(&p.ArchivedAt))
+	err = s.Scan(&p.ID, &p.WorkspaceID, &p.Name, &p.Description, &p.RootPath, &p.RootResourceKey, &p.NodeID, when(&p.CreatedAt), maybeWhen(&p.ArchivedAt))
 	return
 }
 
@@ -38,8 +38,8 @@ func (r repository) Project(id domain.ID) (domain.Project, error) {
 }
 
 func (r repository) InsertProject(p domain.Project) error {
-	return r.exec(`INSERT INTO projects(id, workspace_id, name, description, root_path, root_resource_key, node_id, default_policy_tier, created_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`, p.ID, p.WorkspaceID, p.Name, p.Description, p.RootPath, p.RootResourceKey, p.NodeID, p.PolicyTier, stamp(p.CreatedAt))
+	return r.exec(`INSERT INTO projects(id, workspace_id, name, description, root_path, root_resource_key, node_id, created_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?)`, p.ID, p.WorkspaceID, p.Name, p.Description, p.RootPath, p.RootResourceKey, p.NodeID, stamp(p.CreatedAt))
 }
 
 const administratorEligibility = ` AND m.project_id=c.project_id AND m.channel_id=c.id
@@ -78,11 +78,11 @@ func (r repository) InsertChannel(c domain.Channel) error {
 }
 
 const profileSelect = `SELECT id, workspace_id, name, role, provider_id, model, thinking_level, skills_json, tools_json,
-	permission_requirements_json, created_at, updated_at, archived_at FROM agent_profiles WHERE workspace_id = ?`
+	created_at, updated_at, archived_at FROM agent_profiles WHERE workspace_id = ?`
 
 func scanProfile(s scanner) (p domain.AgentProfile, err error) {
 	err = s.Scan(&p.ID, &p.WorkspaceID, &p.Name, &p.Role, &p.ProviderID, &p.Model, &p.ThinkingLevel,
-		jsonInto(&p.Skills), jsonInto(&p.Tools), jsonInto(&p.PermissionRequirements), when(&p.CreatedAt), when(&p.UpdatedAt), maybeWhen(&p.ArchivedAt))
+		jsonInto(&p.Skills), jsonInto(&p.Tools), when(&p.CreatedAt), when(&p.UpdatedAt), maybeWhen(&p.ArchivedAt))
 	return
 }
 
@@ -97,14 +97,14 @@ func (r repository) Profile(id domain.ID) (domain.AgentProfile, error) {
 
 func (r repository) SaveProfile(p domain.AgentProfile) error {
 	return r.change(`INSERT INTO agent_profiles(id, workspace_id, name, role, provider_id, model, thinking_level, skills_json,
-		tools_json, permission_requirements_json, created_at, updated_at, archived_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		tools_json, created_at, updated_at, archived_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET name=excluded.name, role=excluded.role, provider_id=excluded.provider_id,
 		model=excluded.model, thinking_level=excluded.thinking_level, skills_json=excluded.skills_json,
-		tools_json=excluded.tools_json, permission_requirements_json=excluded.permission_requirements_json,
+		tools_json=excluded.tools_json,
 		updated_at=excluded.updated_at, archived_at=excluded.archived_at WHERE workspace_id=excluded.workspace_id`,
 		domain.NotFound, p.ID, p.WorkspaceID, p.Name, p.Role, p.ProviderID, p.Model, p.ThinkingLevel,
-		jsonArray(p.Skills), jsonArray(p.Tools), jsonArray(p.PermissionRequirements), stamp(p.CreatedAt), stamp(p.UpdatedAt), optionalTime(p.ArchivedAt))
+		jsonArray(p.Skills), jsonArray(p.Tools), stamp(p.CreatedAt), stamp(p.UpdatedAt), optionalTime(p.ArchivedAt))
 }
 
 const memberSelect = `SELECT id, project_id, channel_id, name, role, provider_id, model, thinking_level, lifecycle,
@@ -159,24 +159,17 @@ func (r repository) SaveMember(m domain.Member) error {
 
 const currentPolicy = `cp.is_current=1`
 
-type policyRules struct {
-	NetworkMode *domain.NetworkMode `json:"network_mode,omitempty"`
-}
-
-const policySelect = `SELECT cp.id, cp.project_id, cp.channel_id, cp.revision, cp.tier, cp.enabled, cp.allow_preparation,
-	cp.allow_auto_text, cp.allow_workspace_changes, cp.allow_zero_member_preset, cp.allow_zero_member_create,
+const policySelect = `SELECT cp.id, cp.project_id, cp.channel_id, cp.revision, cp.enabled, cp.allow_preparation,
+	cp.allow_zero_member_preset, cp.allow_zero_member_create,
 	COALESCE(cp.preferred_profile_id,''), cp.default_provider_id, cp.default_model, ` + channelAdministrator + `,
-	cp.allowed_worker_ids_json, cp.max_admissions, cp.max_invite_hops, cp.max_members, cp.discussion_budget, cp.created_at,
-	COALESCE(cp.preauthorization_message_id,''), cp.investigation_scope_json
+	cp.allowed_worker_ids_json, cp.max_invite_hops, cp.max_members, cp.discussion_budget, cp.created_at
 	FROM channel_policies cp JOIN channels c ON c.project_id=cp.project_id AND c.id=cp.channel_id WHERE cp.project_id=? AND cp.channel_id=? AND ` + currentPolicy
 
 func scanPolicy(s scanner) (p domain.Policy, err error) {
-	var rules policyRules
-	err = s.Scan(&p.ID, &p.ProjectID, &p.ChannelID, &p.Revision, &p.Tier, &p.Enabled, &p.AllowPreparation,
-		&p.AllowAutoText, &p.AllowWorkspaceChanges, &p.AllowZeroMemberPreset, &p.AllowZeroMemberCreate,
+	err = s.Scan(&p.ID, &p.ProjectID, &p.ChannelID, &p.Revision, &p.Enabled, &p.AllowPreparation,
+		&p.AllowZeroMemberPreset, &p.AllowZeroMemberCreate,
 		&p.PreferredProfileID, &p.DefaultProviderID, &p.DefaultModel, &p.CoordinatorMemberID, jsonInto(&p.AllowedWorkerIDs),
-		&p.MaxAdmissions, &p.MaxInviteHops, &p.MaxMembers, &p.DiscussionBudget, when(&p.CreatedAt), &p.OriginMessageID, jsonInto(&rules))
-	p.NetworkMode = rules.NetworkMode
+		&p.MaxInviteHops, &p.MaxMembers, &p.DiscussionBudget, when(&p.CreatedAt))
 	return
 }
 
@@ -197,14 +190,13 @@ func (r repository) InsertPolicy(p domain.Policy) error {
 		p.ProjectID, p.ChannelID); err != nil {
 		return err
 	}
-	return r.exec(`INSERT INTO channel_policies(id,project_id,channel_id,revision,tier,enabled,allow_preparation,
-		allow_auto_text,allow_workspace_changes,allow_zero_member_preset,allow_zero_member_create,preferred_profile_id,
-		default_provider_id,default_model,coordinator_member_id,allowed_worker_ids_json,max_admissions,max_invite_hops,
-		max_members,discussion_budget,created_at,preauthorization_message_id,investigation_scope_json)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		p.ID, p.ProjectID, p.ChannelID, p.Revision, p.Tier, p.Enabled, p.AllowPreparation,
-		p.AllowAutoText, p.AllowWorkspaceChanges, p.AllowZeroMemberPreset, p.AllowZeroMemberCreate, nullZero(p.PreferredProfileID),
-		p.DefaultProviderID, p.DefaultModel, nil, jsonArray(p.AllowedWorkerIDs), p.MaxAdmissions,
-		p.MaxInviteHops, p.MaxMembers, p.DiscussionBudget, stamp(p.CreatedAt), nullZero(p.OriginMessageID),
-		asJSON(policyRules{NetworkMode: p.NetworkMode}))
+	return r.exec(`INSERT INTO channel_policies(id,project_id,channel_id,revision,enabled,allow_preparation,
+		allow_zero_member_preset,allow_zero_member_create,preferred_profile_id,
+		default_provider_id,default_model,coordinator_member_id,allowed_worker_ids_json,max_invite_hops,
+		max_members,discussion_budget,created_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		p.ID, p.ProjectID, p.ChannelID, p.Revision, p.Enabled, p.AllowPreparation,
+		p.AllowZeroMemberPreset, p.AllowZeroMemberCreate, nullZero(p.PreferredProfileID),
+		p.DefaultProviderID, p.DefaultModel, nil, jsonArray(p.AllowedWorkerIDs),
+		p.MaxInviteHops, p.MaxMembers, p.DiscussionBudget, stamp(p.CreatedAt))
 }

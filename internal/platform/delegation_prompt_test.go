@@ -178,13 +178,16 @@ const delegationStartRequest = "按刚才讨论的开始做"
 
 func delegationPromptChat(t *testing.T, f fixture, owner domain.Member, text string) (domain.Task, domain.Message) {
 	t.Helper()
-	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true,
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Enabled: true,
 		AllowPreparation: true, DiscussionBudget: 4}, key("delegation prompt policy")); err != nil {
 		t.Fatal(err)
 	}
 	goal := f.message(t, domain.MessageInput{Content: "目标：" + text, RecipientMemberIDs: []domain.ID{"unavailable-member"}}, key("sample goal")).Message
 	start := f.routedMessage(t, domain.MessageInput{Content: delegationStartRequest, ReplyToMessageID: goal.ID}, key("start sample task"), fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: text, SpeakerNames: []string{owner.Name}, ObjectiveText: goal.Content})
-	task, _ := approveDirectoryFixtureStart(t, libraryAPI(t, f), start, nil, "approve-sample-task")
+	task, err := f.s.Task(f.ctx, f.scope, start.Task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if task.Assignment == nil || task.Assignment.MemberID != owner.ID || !strings.Contains(task.Title, text) || !strings.Contains(task.Description, text) {
 		t.Fatalf("chat did not bind the owner and original goal: %+v", task)
 	}

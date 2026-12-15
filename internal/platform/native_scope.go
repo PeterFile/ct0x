@@ -1,10 +1,8 @@
 package platform
 
 import (
-	"cmp"
 	"context"
 	"path/filepath"
-	"slices"
 
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/workspacefs"
@@ -45,9 +43,6 @@ func currentNativeExecutionScope(r domain.Reader, job run) (*domain.NativeExecut
 	if err != nil {
 		return nil, err
 	}
-	if task.Kind != domain.CodingTask && (task.WorkspaceWrite || task.Mandate == nil || len(task.Mandate.GrantIDs) == 0) {
-		return nil, nil
-	}
 	member, err := r.Member(turn.Scope, turn.MemberID)
 	if err != nil {
 		return nil, err
@@ -74,14 +69,11 @@ func currentNativeExecutionScope(r domain.Reader, job run) (*domain.NativeExecut
 	if _, err := taskAuthority(r, turn.Scope, task); err != nil {
 		return nil, err
 	}
-	grants, err := taskGrants(r, turn.Scope, task, member.ID)
+	sources, err := taskProjectRoots(r, turn.Scope, task, member.ID)
 	if err != nil {
 		return nil, err
 	}
-	if len(grants) == 0 {
-		if task.WorkspaceWrite {
-			return nil, domain.Forbidden
-		}
+	if len(sources) == 0 {
 		return nil, nil
 	}
 	project, err := r.Project(turn.ProjectID)
@@ -107,83 +99,33 @@ func currentNativeExecutionScope(r domain.Reader, job run) (*domain.NativeExecut
 		}
 		writable[claim.Key] = true
 	}
-	return nativeExecutionRoots(r, project, attempt.Worktree, grants, writable, task.WorkspaceWrite)
+	return nativeExecutionRoots(r, project, attempt.Worktree, sources, writable)
 }
 
-func nativeExecutionRoots(r domain.Reader, project domain.Project, worktree *domain.Worktree, grants []domain.WorkspaceGrant, claimed map[string]bool, wantWrite bool) (*domain.NativeExecutionScope, error) {
+func nativeExecutionRoots(r domain.Reader, project domain.Project, worktree *domain.Worktree, sources []domain.ProjectRoot, claimed map[string]bool) (*domain.NativeExecutionScope, error) {
+	if len(sources) != 1 || sources[0].ID != project.ID || sources[0].NodeID != project.NodeID || sources[0].ResolvedRoot != project.RootPath || sources[0].ResourceKey != project.RootResourceKey {
+		return nil, domain.PreconditionFailed
+	}
+	source := sources[0]
+	directory, err := checkedProjectRoot(r, source)
+	if err != nil {
+		return nil, err
+	}
+	root := domain.NativeExecutionRoot{GrantID: source.ID, ResourceKey: source.ResourceKey, Path: directory.LocalPath, Writable: true}
 	scope := domain.NativeExecutionScope{NodeID: project.NodeID}
-	var preferred string
-	usedClaims := make(map[string]bool, len(claimed))
-	roots := make(map[string]domain.NativeExecutionRoot, len(grants))
-	for _, grant := range grants {
-		if grant.NodeID != project.NodeID || (grant.GrantInput.Scope != domain.ReadWrite && grant.GrantInput.Scope != domain.ReadOnly) {
-			return nil, domain.Forbidden
-		}
-		directory, err := checkedGrantRoot(r, grant)
-		if err != nil {
-			return nil, err
-		}
-		root := domain.NativeExecutionRoot{GrantID: grant.ID, ResourceKey: grant.ResourceKey, Path: directory.LocalPath,
-			Writable: wantWrite && grant.GrantInput.Scope == domain.ReadWrite}
-		if worktree == nil && grant.ResolvedRoot == project.RootPath {
-			preferred = root.Path
-		}
-		if worktree != nil && grant.ResolvedRoot == project.RootPath {
-			path, key, _, err := workspacefs.ResolveRoot(worktree.Path)
-			if err != nil || path != worktree.Path || key == root.ResourceKey {
-				return nil, domain.PreconditionFailed
-			}
-			root.Path, root.ResourceKey = path, key
-			if root.Writable {
-				preferred = path
-				scope.GitControlFile = filepath.Join(path, ".git")
-				scope.WorktreeGit = &domain.NativeWorktreeGit{SourceRoot: project.RootPath, BaseCommit: worktree.BaseCommit}
-			}
-		} else if worktree != nil && root.Writable &&
-			(containsPath(grant.ResolvedRoot, project.RootPath) || containsPath(project.RootPath, grant.ResolvedRoot)) {
-			return nil, domain.Problem{Code: domain.PreconditionFailed, Message: "同时授权的写入目录与源仓库重叠，无法启动独立工作树执行"}
-		}
-		if root.Writable {
-			if !claimed[root.ResourceKey] {
-				return nil, domain.Forbidden
-			}
-			usedClaims[root.ResourceKey] = true
-		}
-		prior, duplicate := roots[root.ResourceKey]
-		if duplicate && prior.Path != root.Path {
+	if worktree != nil {
+		path, key, _, err := workspacefs.ResolveRoot(worktree.Path)
+		if err != nil || path != worktree.Path || key == root.ResourceKey {
 			return nil, domain.PreconditionFailed
 		}
-		if !duplicate || compareNativeRoots(root, prior) < 0 {
-			roots[root.ResourceKey] = root
-		}
+		root.Path, root.ResourceKey = path, key
+		scope.GitControlFile = filepath.Join(path, ".git")
+		scope.WorktreeGit = &domain.NativeWorktreeGit{SourceRoot: project.RootPath, BaseCommit: worktree.BaseCommit}
 	}
-	if len(roots) == 0 || (wantWrite && len(usedClaims) == 0) || len(usedClaims) != len(claimed) ||
-		(worktree != nil && preferred == "") {
+	if len(claimed) != 1 || !claimed[root.ResourceKey] {
 		return nil, domain.Forbidden
 	}
-	for _, root := range roots {
-		scope.Roots = append(scope.Roots, root)
-	}
-	slices.SortFunc(scope.Roots, compareNativeRoots)
-	scope.WorkingDir = scope.Roots[0].Path
-	for _, root := range scope.Roots {
-		if root.Path == preferred && root.Writable == scope.Roots[0].Writable {
-			scope.WorkingDir = root.Path
-			break
-		}
-	}
+	scope.WorkingDir = root.Path
+	scope.Roots = []domain.NativeExecutionRoot{root}
 	return &scope, nil
-}
-
-func compareNativeRoots(a, b domain.NativeExecutionRoot) int {
-	if a.Writable != b.Writable {
-		if a.Writable {
-			return -1
-		}
-		return 1
-	}
-	if byPath := cmp.Compare(a.Path, b.Path); byPath != 0 {
-		return byPath
-	}
-	return cmp.Compare(a.GrantID, b.GrantID)
 }

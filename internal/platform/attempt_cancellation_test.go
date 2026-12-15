@@ -237,7 +237,7 @@ func testCancelOfflineChatAttemptBeforeTurn(t *testing.T, recordedAbort bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.s.SavePolicy(f.ctx, scope, domain.PolicyInput{Enabled: true, AllowPreparation: true, AllowAutoText: true}, key("policy")); err != nil {
+	if _, err := f.s.SavePolicy(f.ctx, scope, domain.PolicyInput{Enabled: true, AllowPreparation: true}, key("policy")); err != nil {
 		t.Fatal(err)
 	}
 	h := sliceRoutes(t, f)

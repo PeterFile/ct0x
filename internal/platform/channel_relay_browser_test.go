@@ -120,16 +120,16 @@ func TestChannelRelayBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	var messages, deliveries, wakes, tasks, policies, grants, quotes int
+	var messages, deliveries, wakes, tasks, policies, quotes int
 	err = db.QueryRow(`SELECT count(*), (SELECT count(*) FROM deliveries), (SELECT count(*) FROM wakeups),
-   (SELECT count(*) FROM tasks), (SELECT count(*) FROM channel_policies), (SELECT count(*) FROM workspace_grants),
+   (SELECT count(*) FROM tasks), (SELECT count(*) FROM channel_policies),
    count(*) FILTER(WHERE m.content='我能帮助团队编写和检查代码。' AND u.content='让 codex 自己介绍一下' AND a.name='codex')
-   FROM messages m LEFT JOIN messages u ON u.id=m.reply_to_message_id LEFT JOIN channel_members a ON m.sender_id=a.id`).Scan(&messages, &deliveries, &wakes, &tasks, &policies, &grants, &quotes)
+   FROM messages m LEFT JOIN messages u ON u.id=m.reply_to_message_id LEFT JOIN channel_members a ON m.sender_id=a.id`).Scan(&messages, &deliveries, &wakes, &tasks, &policies, &quotes)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("messages=%d deliveries=%d wakes=%d tasks=%d policies=%d grants=%d repliesWithRootQuote=%d router=%d", messages, deliveries, wakes, tasks, policies, grants, quotes, routed.Load())
-	if messages != 7 || deliveries != 4 || wakes != 4 || tasks != 0 || policies != 0 || grants != 0 || quotes != 1 || routed.Load() != 0 {
+	t.Logf("messages=%d deliveries=%d wakes=%d tasks=%d policies=%d repliesWithRootQuote=%d router=%d", messages, deliveries, wakes, tasks, policies, quotes, routed.Load())
+	if messages != 7 || deliveries != 4 || wakes != 4 || tasks != 0 || policies != 0 || quotes != 1 || routed.Load() != 0 {
 		t.Fatal("定向讨论记录不符")
 	}
 }

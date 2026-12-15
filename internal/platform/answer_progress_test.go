@@ -69,21 +69,16 @@ func TestAnswerProgressFollowsOnlyTheClaimedAnswer(t *testing.T) {
 	}
 }
 
-func TestAnswerProgressSeparatesOriginalAuthorizationAndHandover(t *testing.T) {
+func TestAnswerProgressFollowsHandover(t *testing.T) {
 	f := newFixture(t)
 	first := f.member(t, "原成员", domain.Temporary)
 	other := f.member(t, "新成员", domain.Permanent)
 	request := f.routedMessage(t, domain.MessageInput{Content: "请写一份报告"}, key("request"),
 		fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "写一份报告", SpeakerNames: []string{first.Name}})
-	if request.Decision == nil {
-		t.Fatal("缺少授权请求")
+	if request.Task == nil || request.Decision != nil {
+		t.Fatal("未直接分派")
 	}
-	index := 0
-	approved, err := f.s.AnswerDecision(f.ctx, request.Decision.ID, domain.AnswerInput{Version: request.Decision.Version, OptionIndex: &index}, key("approve"))
-	if err != nil || approved.AnswerProgress != domain.AnswerSaved {
-		t.Fatalf("仅授权未开工，得到 %s，%v", approved.AnswerProgress, err)
-	}
-	if _, err = f.s.LeaveMember(f.ctx, f.scope, first.ID, key("leave")); err != nil {
+	if _, err := f.s.LeaveMember(f.ctx, f.scope, first.ID, key("leave")); err != nil {
 		t.Fatal(err)
 	}
 	pending, err := f.s.PendingDecisions(f.ctx, f.scope, domain.PageQuery{})
@@ -103,31 +98,18 @@ func TestAnswerProgressSeparatesOriginalAuthorizationAndHandover(t *testing.T) {
 	if got := answerFor(t, api, f.scope, change.ID).AnswerProgress; got != domain.AnswerResumed {
 		t.Fatalf("交接后接手成员已执行，得到 %s", got)
 	}
-	if got := answerFor(t, api, f.scope, approved.ID).AnswerProgress; got != domain.AnswerSaved {
-		t.Fatalf("新成员的回执不能用于原分派，得到 %s", got)
-	}
-}
 
-func TestAnswerProgressAuthorizationFollowsInitialWork(t *testing.T) {
-	f := collaborationSetup(t, false)
-	run := f.next(t)
-	read := func() domain.AnswerProgress {
-		page, err := f.s.DecisionReceipts(f.ctx, f.scope, domain.PageQuery{})
-		if err != nil || len(page.Items) != 1 || page.Items[0].Kind != domain.AuthorizationDecision {
-			t.Fatalf("缺少授权回执 %v", err)
-		}
-		return page.Items[0].AnswerProgress
-	}
-	if got := read(); got != domain.AnswerReceived {
-		t.Fatalf("批准后由运行器接收，得到 %s", got)
-	}
-	close(run.release)
-	waitFor(t, func() bool { return read() == domain.AnswerResumed })
 }
 
 func TestAnswerProgressFailureAloneDoesNotProveResumption(t *testing.T) {
 	f := collaborationSetup(t, false)
 	run := f.next(t)
+	q := consoleQuestion(t, f.fixture, run.identity, f.task.ID, "选择导出顺序", "progress-failure")
+	if _, err := f.s.AnswerDecision(f.ctx, q.ID, domain.AnswerInput{Version: q.Version, Text: "按日期"}, key("date")); err != nil {
+		t.Fatal(err)
+	}
+	close(run.release)
+	run = f.next(t)
 	run.outcome <- domain.RunFailed
 	waitFor(t, func() bool {
 		turn, err := f.s.AgentRun(f.ctx, run.identity.TurnID)

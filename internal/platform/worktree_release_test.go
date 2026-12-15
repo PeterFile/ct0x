@@ -172,7 +172,7 @@ func testProductWorktreeCleanup(t *testing.T, discard bool) {
 	}
 }
 
-func TestAutomaticWorktreeRejectsReplacedGrantRoot(t *testing.T) {
+func TestAutomaticWorktreeRejectsReplacedProjectRoot(t *testing.T) {
 	f := newFixture(t)
 	parent := t.TempDir()
 	repo := filepath.Join(parent, "source")
@@ -197,7 +197,7 @@ func TestAutomaticWorktreeRejectsReplacedGrantRoot(t *testing.T) {
 		git("add", "note.txt")
 		git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "base")
 	}
-	makeRepo("authorized repository")
+	makeRepo("original repository")
 	project, err := f.s.CreateProject(f.ctx, domain.ProjectInput{Name: "工作树项目", RootPath: repo}, key("replacement project"))
 	if err != nil {
 		t.Fatal(err)
@@ -232,6 +232,9 @@ func TestAutomaticWorktreeRejectsReplacedGrantRoot(t *testing.T) {
 		}
 		return false
 	})
+	if info, err := f.s.Task(f.ctx, f.scope, task.ID); err != nil || info.Startable {
+		t.Fatalf("目录已替换，不能显示可重试 %v", err)
+	}
 	if retry, err := f.s.StartAttempt(f.ctx, f.scope, task.ID, domain.AttemptInput{}, key("deny retry with replaced root")); !errors.Is(err, domain.PreconditionFailed) || retry.ID != "" {
 		t.Fatalf("retry re-used the replaced directory: %+v, %v", retry, err)
 	}

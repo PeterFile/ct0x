@@ -19,20 +19,14 @@ import (
 
 func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 	root := t.TempDir()
+	repo := answerWorkspace{root: root}
+	repo.git(t, "init", "-q")
+	repo.git(t, "commit", "--allow-empty", "-qm", "base")
 	f := newCSVFixtureAt(t, root)
 	owner := f.member(t, "A", domain.Permanent)
 	buddy := f.member(t, "B", domain.Permanent)
-	grant := func(member domain.Member) domain.WorkspaceGrant {
-		t.Helper()
-		g, err := f.s.SaveGrant(f.ctx, f.scope, "", domain.GrantInput{Root: root, MemberID: member.ID, Scope: domain.ReadWrite}, csvKey("csv access "+member.Name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return g
-	}
-	original, replacement := grant(owner), grant(buddy)
-	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true,
-		AllowWorkspaceChanges: true, AllowPreparation: true, AllowAutoText: true, CoordinatorMemberID: owner.ID}, csvKey("csv policy")); err != nil {
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Enabled: true,
+		AllowPreparation: true, CoordinatorMemberID: owner.ID}, csvKey("csv policy")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.s.UpdateChannel(f.ctx, f.scope, domain.ScopeUpdate{DefaultChatMemberID: &owner.ID}, csvKey("default A")); err != nil {
@@ -76,7 +70,7 @@ func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 		} else if source != "" {
 			if identity.MemberID == owner.ID && identity.TaskID == "" {
 				input := domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "propose csv work"},
-					SourceMessageID: source, Title: "修复旧版 CSV 导出列顺序", WorkspaceNeed: domain.WorkspaceWrite, GrantID: original.ID, RequirementQuote: "必须兼容旧版 CSV"}
+					SourceMessageID: source, Title: "修复旧版 CSV 导出列顺序", RequirementQuote: "必须兼容旧版 CSV"}
 				reply, err := f.s.CallMemberTool(ctx, identity, domain.MemberCall{Name: domain.ToolCreateTask, Input: input, PayloadSHA256: csvKey("csv proposed input").PayloadSHA256})
 				admitted := result{err: err}
 				if err == nil {
@@ -115,7 +109,7 @@ func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 		}
 		t.Fatalf("CSV proposal was not admitted: route=%+v (%v), runs=%+v (%v), provider=%+v", route, firstErr, runs.Items, secondErr, status)
 	}
-	if work.AssigneeMemberID != owner.ID || !work.WorkspaceWrite || work.Requirement != "必须兼容旧版 CSV" {
+	if work.AssigneeMemberID != owner.ID || work.Requirement != "必须兼容旧版 CSV" {
 		t.Fatalf("CSV task: %+v", work)
 	}
 	waitRun := func(member domain.ID) (taskRun, func()) {
@@ -211,8 +205,7 @@ func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 	continued, releaseContinued := waitRun(owner.ID)
 	consume(continued, notice)
 	before, err := f.s.Task(f.ctx, f.scope, work.ID)
-	if err != nil || before.Assignment == nil || before.Mandate == nil || before.Assignment.MemberID != owner.ID || before.Revision != 2 ||
-		len(before.Mandate.GrantIDs) != 1 || before.Mandate.GrantIDs[0] != original.ID {
+	if err != nil || before.Assignment == nil || before.Mandate == nil || before.Assignment.MemberID != owner.ID || before.Revision != 2 {
 		t.Fatalf("continued original assignment: %+v %v", before, err)
 	}
 	reassign := f.message(t, domain.MessageInput{TaskID: work.ID, Content: "@B，你接手修", RecipientMemberIDs: []domain.ID{buddy.ID}},
@@ -246,7 +239,7 @@ func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 	}
 	after, err := f.s.Task(f.ctx, f.scope, work.ID)
 	if err != nil || after.Assignment == nil || after.Mandate == nil || after.Assignment.MemberID != buddy.ID ||
-		len(after.Mandate.GrantIDs) != 1 || after.Mandate.GrantIDs[0] != replacement.ID || after.Mandate.AuthorityGeneration != before.Mandate.AuthorityGeneration+1 {
+		after.Mandate.AuthorityGeneration != before.Mandate.AuthorityGeneration+1 {
 		t.Fatalf("new assignment: %+v %v", after, err)
 	}
 	if receipt, err := f.s.AnswerDecision(f.ctx, decision.ID, ans, csvKey("csv retry handoff")); err != nil || receipt.Status != domain.DecisionAnswered {
@@ -262,7 +255,10 @@ func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 		t.Fatal("replacement did not receive the updated CSV requirements")
 	}
 	const csv = "name,amount\nexample,1\n"
-	if err := os.WriteFile(filepath.Join(root, "sample.csv"), []byte(csv), 0600); err != nil {
+	if run.request.CWD == "" || run.request.CWD == root {
+		t.Fatal("负责人应在独立工作树执行")
+	}
+	if err := os.WriteFile(filepath.Join(run.request.CWD, "sample.csv"), []byte(csv), 0600); err != nil {
 		t.Fatal(err)
 	}
 	finish()
@@ -270,7 +266,10 @@ func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 		detail, err := f.s.Task(f.ctx, f.scope, work.ID)
 		return err == nil && detail.Status == domain.TaskCompleted && detail.CompletedAttemptID == run.identity.AttemptID && detail.Assignment == nil
 	})
-	data, err := os.ReadFile(filepath.Join(root, "sample.csv"))
+	if _, err := os.Stat(filepath.Join(root, "sample.csv")); !os.IsNotExist(err) {
+		t.Fatalf("工作树修改提前写入主目录 %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(run.request.CWD, "sample.csv"))
 	if err != nil || string(data) != csv {
 		t.Fatalf("CSV data %q: %v", data, err)
 	}
@@ -388,100 +387,6 @@ func waitForCSV(t *testing.T, f func() bool) {
 	t.Fatal("CSV 场景等待超时")
 }
 
-func TestChannelTaskExplicitDirectoryAuthorizationRequiresCurrentUserWords(t *testing.T) {
-	const requirement = "保持旧列兼容"
-	for _, tc := range []struct {
-		name      string
-		body      string
-		withGrant bool
-		admits    bool
-	}{
-		{name: "授权仅本次写入", body: "允许本次写入当前项目目录，修复 CSV。验收：" + requirement, withGrant: true, admits: true},
-		{name: "未指定补充要求", body: "允许本次写入当前项目目录，修复 CSV。", withGrant: true, admits: true},
-		{name: "询问能否授权", body: "允许本次写入当前项目目录吗？", withGrant: true},
-		{name: "引用旧授权", body: "引用历史记录「允许本次写入当前项目目录」。验收：" + requirement, withGrant: true},
-		{name: "当前成员无匹配授权", body: "允许本次写入当前项目目录，修复 CSV。验收：" + requirement},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
-			f := newCSVFixtureAt(t, root)
-			owner := f.member(t, "A", domain.Permanent)
-			if _, err := f.s.UpdateChannel(f.ctx, f.scope, domain.ScopeUpdate{DefaultChatMemberID: &owner.ID}, csvKey("explicit default")); err != nil {
-				t.Fatal(err)
-			}
-			var grant domain.WorkspaceGrant
-			if tc.withGrant {
-				var err error
-				grant, err = f.s.SaveGrant(f.ctx, f.scope, "", domain.GrantInput{Root: root, MemberID: owner.ID, Scope: domain.ReadWrite}, csvKey("explicit grant"))
-				if err != nil {
-					t.Fatal(err)
-				}
-			}
-			message := f.message(t, domain.MessageInput{Content: tc.body}, csvKey("explicit request")).Message
-			type result struct {
-				out domain.MessageResult
-				err error
-			}
-			outcomes := make(chan result, 1)
-			f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
-				at := time.Now().UTC()
-				if err := emit(domain.ProviderEvent{Process: &csvProcess}); err != nil {
-					return domain.ExecutionReceipt{}, err
-				}
-				native := "authorization:" + string(req.SessionID)
-				if err := emit(domain.ProviderEvent{AcceptedAt: &at, NativeSessionID: native}); err != nil {
-					return domain.ExecutionReceipt{}, err
-				}
-				id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
-				if err != nil {
-					outcomes <- result{err: err}
-					return domain.ExecutionReceipt{}, err
-				}
-				if id.TaskID == "" {
-					in := domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "suggest explicit work"}, SourceMessageID: message.ID,
-						Title: "修复 CSV", WorkspaceNeed: domain.WorkspaceWrite, GrantID: grant.ID}
-					if strings.Contains(tc.body, requirement) {
-						in.RequirementQuote = requirement
-					}
-					reply, err := f.s.CallMemberTool(ctx, id, domain.MemberCall{Name: domain.ToolCreateTask, Input: in, PayloadSHA256: csvKey("directory proposal").PayloadSHA256})
-					item := result{err: err}
-					if err == nil {
-						item.out = reply.(domain.MessageResult)
-					}
-					outcomes <- item
-				}
-				return domain.ExecutionReceipt{Process: csvProcess, State: domain.RunSucceeded, NativeSessionID: native, AcceptedAt: &at, FinishedAt: &at}, nil
-			}
-			if err := f.s.Start(f.ctx); err != nil {
-				t.Fatal(err)
-			}
-			var observed result
-			select {
-			case observed = <-outcomes:
-			case <-time.After(5 * time.Second):
-				t.Fatal("任务提议未完成")
-			}
-			if observed.err != nil {
-				t.Fatal(observed.err)
-			}
-			if !tc.admits {
-				if observed.out.Task != nil || observed.out.Decision == nil || observed.out.Decision.Kind != domain.AuthorizationDecision {
-					t.Fatalf("权限不足须待决：%+v", observed.out)
-				}
-				return
-			}
-			if observed.out.Task == nil || observed.out.Decision != nil {
-				t.Fatalf("有效原话直接准入：%+v", observed.out)
-			}
-			task, err := f.s.Task(f.ctx, f.scope, observed.out.Task.ID)
-			if err != nil || task.Mandate == nil || task.Mandate.AuthorityKind != domain.ExplicitAuthority ||
-				task.Mandate.OriginMessageID != message.ID || len(task.Mandate.GrantIDs) != 1 || task.Mandate.GrantIDs[0] != grant.ID {
-				t.Fatalf("准入与本次授权绑定：%+v %v", task, err)
-			}
-		})
-	}
-}
-
 func TestChannelTaskDelegationResumesWhenChildExitsWithoutHandback(t *testing.T) {
 	f := newCSVFixture(t)
 	owner := f.member(t, "负责成员", domain.Permanent)
@@ -489,8 +394,8 @@ func TestChannelTaskDelegationResumesWhenChildExitsWithoutHandback(t *testing.T)
 	if _, err := f.s.UpdateChannel(f.ctx, f.scope, domain.ScopeUpdate{DefaultChatMemberID: &owner.ID}, csvKey("batch default")); err != nil {
 		t.Fatal(err)
 	}
-	policy := domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true,
-		AllowAutoText: true, DiscussionBudget: 3, CoordinatorMemberID: owner.ID}
+	policy := domain.PolicyInput{Enabled: true, AllowPreparation: true,
+		DiscussionBudget: 3, CoordinatorMemberID: owner.ID}
 	if _, err := f.s.SavePolicy(f.ctx, f.scope, policy, csvKey("batch policy")); err != nil {
 		t.Fatal(err)
 	}
@@ -578,8 +483,8 @@ func TestChannelHistoryIncludesConfirmedExperienceAcrossTasks(t *testing.T) {
 	if _, err := f.s.UpdateChannel(f.ctx, f.scope, domain.ScopeUpdate{DefaultChatMemberID: &owner.ID}, csvKey("experience default")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true,
-		AllowAutoText: true, CoordinatorMemberID: owner.ID}, csvKey("experience policy")); err != nil {
+	if _, err = f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Enabled: true, AllowPreparation: true,
+		CoordinatorMemberID: owner.ID}, csvKey("experience policy")); err != nil {
 		t.Fatal(err)
 	}
 	other := f.message(t, domain.MessageInput{Content: "另外的 CSV 问题采用旧方案"}, csvKey("other csv source")).Message

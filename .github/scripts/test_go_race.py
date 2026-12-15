@@ -11,6 +11,21 @@ import go_race
 
 
 class LocalRaceTest(unittest.TestCase):
+    def test_empty_shard_stops_the_run(self):
+        with self.assertRaisesRegex(ValueError, "为空"):
+            go_race.test_pattern("platform-2", ["TestFirst"])
+
+    def test_split_packages_run_each_discovered_test_once(self):
+        tests = [f"TestSubarea{i}" for i in range(27)] + ["FuzzHistory", "ExampleAnswer"]
+        for package in go_race.SPLIT_PACKAGES:
+            with self.subTest(package=package):
+                ran = []
+                for shard, (target, _, _) in go_race.shards().items():
+                    if target == package:
+                        pattern = go_race.test_pattern(shard, tests)
+                        ran.extend(name for name in tests if re.search(pattern, name))
+                self.assertCountEqual(ran, tests)
+
     @patch("sys.platform", "linux")
     @patch.dict(os.environ, {"HOME": "/home/test"})
     @patch("go_race.remaining_packages", return_value=["./internal/httpapi"])
@@ -26,8 +41,7 @@ class LocalRaceTest(unittest.TestCase):
     @patch("subprocess.run")
     def test_all_tests_run_once_and_failed_shard_can_be_replayed(self, build):
         packages = ["internal/platform", "internal/httpapi", "internal/provider", "internal/other"]
-        tests = [name for group in go_race.PLATFORM_DEDICATED_SHARDS.values() for name in group]
-        tests += [f"TestExample{i}" for i in range(20)] + ["ExampleCheck", "FuzzCheck"]
+        tests = [f"TestExample{i}" for i in range(20)] + ["ExampleCheck", "FuzzCheck"]
         caches = {"GOCACHE": "/build", "GOMODCACHE": "/modules", "GOPATH": "/go"}
         ran = []
         remaining = []

@@ -105,39 +105,6 @@ func reconcileStaleDecisions(tx domain.Transaction, events *[]domain.Event) erro
 	return nil
 }
 
-func checkDecisionGrant(r domain.Reader, scope domain.Scope, option domain.DecisionOption, write bool) error {
-	grant, err := r.Grant(scope, option.GrantID)
-	if err != nil && !errors.Is(err, domain.NotFound) {
-		return err
-	}
-	if !usableGrant(grant, option.MemberID, write) {
-		return domain.PreconditionFailed
-	}
-	member, err := r.Member(scope, option.MemberID)
-	if err != nil && !errors.Is(err, domain.NotFound) {
-		return err
-	}
-	if member.Status != domain.MemberActive {
-		return domain.PreconditionFailed
-	}
-	return nil
-}
-
-func checkDecisionGrantOptions(r domain.Reader, d domain.Decision, write bool) error {
-	var stale error
-	for _, option := range d.Question.Options {
-		if option.GrantID == "" || (option.Effect != "authorize" && option.Effect != "authorize_permanent") {
-			continue
-		}
-		err := checkDecisionGrant(r, d.Scope, option, write)
-		if !errors.Is(err, domain.PreconditionFailed) {
-			return err
-		}
-		stale = err
-	}
-	return stale
-}
-
 func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.AnswerInput, m domain.Mutation) (domain.Decision, error) {
 	return mutate(ctx, s, "answer_decision", domain.LocalUser, id, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Decision, error) {
 		d, err := tx.Decision(id)
@@ -226,7 +193,6 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 				return d, domain.PreconditionFailed
 			}
 		}
-		var changedPolicy *domain.Policy
 		var option domain.DecisionOption
 		if in.OptionIndex != nil {
 			i := *in.OptionIndex
@@ -266,21 +232,11 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 			if err := s.checkNativeReply(tx, d, in); err != nil {
 				return d, err
 			}
-		case domain.AuthorizeWork:
-			op := d.Question.PolicyOperation
-			if d.Question.RequestedTask != nil && d.Question.RequestedTask.WorkspaceWrite {
-				op = domain.WorkspaceWrite
-			}
-			requiresGrant := op == domain.WorkspaceWrite || op == domain.ReadOnlyInvestigation
-			if option.Effect == "dismiss" {
-				if requiresGrant {
-					if err := checkDecisionGrantOptions(tx, d, op == domain.WorkspaceWrite); err != nil {
-						return d, err
-					}
-				}
+		case domain.ChooseOwner:
+			if option.Effect == "dismiss" && in.MemberID == "" {
 				break
 			}
-			if (option.Effect != "authorize" && option.Effect != "authorize_permanent" && !(requiresGrant && option.Effect == "authorize_project")) || d.Question.RequestedTask == nil {
+			if option.Effect != "assign" || worker == "" || worker != option.MemberID || d.Question.RequestedTask == nil {
 				return d, domain.Invalid
 			}
 			source, err := authoritySourceCurrent(tx, d.Scope, d.SourceMessageID)
@@ -291,88 +247,15 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 			if err := checkApprovedTaskText(tx, source, request); err != nil {
 				return d, err
 			}
-			if worker == "" {
-				worker = request.AssigneeMemberID
+			workers, err := availableWorkers(tx, d.Scope, p, []domain.ID{worker})
+			if err != nil {
+				return d, err
 			}
-			if worker == "" {
-				workers, err := availableWorkers(tx, d.Scope, p, source.RecipientMemberIDs)
-				if err != nil {
-					return d, err
-				}
-				if len(workers) != 1 {
-					return d, domain.Problem{Code: domain.Conflict, Message: "请为该工作选择有效负责人"}
-				}
-				worker = workers[0].ID
-			} else {
-				eligible, err := eligibleWorker(tx, d.Scope, p, d.TaskID)
-				if err != nil {
-					return d, err
-				}
-				member, err := tx.Member(d.Scope, worker)
-				if err != nil {
-					return d, err
-				}
-				if !eligible(member) {
-					return d, domain.Problem{Code: domain.PreconditionFailed, Message: "原执行成员已无法接单，请重新选择负责人"}
-				}
+			if len(workers) != 1 {
+				return d, domain.Problem{Code: domain.PreconditionFailed, Message: "原成员暂时无法接单，请重新选择负责人"}
 			}
 			request.AssigneeMemberID = worker
-			pinnedGrants := []domain.ID{}
-			if requiresGrant {
-				if option.Effect == "authorize_project" {
-					if option.MemberID != worker || d.AuthorMemberID != domain.LocalUser || d.TaskID != "" {
-						return d, domain.Forbidden
-					}
-					option.GrantID, err = s.approveProjectAccess(tx, events, p, d, source, option, op == domain.WorkspaceWrite)
-					if err != nil {
-						return d, err
-					}
-				}
-				if option.GrantID == "" || option.MemberID != worker {
-					return d, domain.PreconditionFailed
-				}
-				if err := checkDecisionGrant(tx, d.Scope, option, op == domain.WorkspaceWrite); err != nil {
-					return d, err
-				}
-				pinnedGrants = append(pinnedGrants, option.GrantID)
-				if err := checkDirectoryRequestGrants(tx, d.Scope, source, op == domain.WorkspaceWrite, pinnedGrants); err != nil {
-					return d, err
-				}
-			}
-			if option.Effect == "authorize_permanent" {
-				if len(pinnedGrants) != 0 {
-					return d, domain.Forbidden
-				}
-				p.Enabled, p.AllowPreparation, p.AllowAutoText = true, true, true
-				p.Scope, p.ID, p.CreatedAt, p.OriginMessageID = d.Scope, newID(), answer.CreatedAt, answer.ID
-				if p.Revision, err = tx.NextPolicyRevision(d.Scope); err != nil {
-					return d, err
-				}
-				defaultPolicyLimits(&p.PolicyInput)
-				if err := tx.InsertPolicy(p); err != nil {
-					return d, err
-				}
-				changedPolicy = &p
-			}
-			var newTask domain.Task
-			if d.TaskID == "" {
-				newTask, err = createTask(tx, events, d.Scope, request)
-			} else {
-				if t.Mandate != nil || t.Assignment != nil || t.Status != domain.TaskOpen {
-					return d, domain.PreconditionFailed
-				}
-				newTask = t.Task
-				newTask.AssigneeMemberID = worker
-				err = tx.SaveTask(newTask)
-			}
-			if err != nil {
-				return d, err
-			}
-			_, a, err := assign(tx, d.Scope, newTask, worker, p, answer.ID, domain.ExplicitAuthority, 1, pinnedGrants)
-			if err != nil {
-				return d, err
-			}
-			if err := seedTask(tx, events, d.Scope, newTask, a, answer); err != nil {
+			if _, err := admitTask(tx, events, p, request, answer, admissionAuthority{source: answer.ID, kind: domain.ExplicitAuthority, generation: 1}); err != nil {
 				return d, err
 			}
 		case domain.HandoverTask:
@@ -396,9 +279,6 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 		if err := recordDecisionAnswer(tx, d, in); err != nil {
 			return d, err
 		}
-		if changedPolicy != nil {
-			return d, publishPolicyChange(tx, events, *changedPolicy)
-		}
 		if d.Question.Action == domain.HandoverTask && option.Effect == "dismiss" {
 			return d, completeTaskIfReady(tx, events, d.Scope, d.TaskID)
 		}
@@ -419,9 +299,6 @@ func publishPolicyChange(tx domain.Transaction, events *[]domain.Event, p domain
 }
 
 func defaultPolicyLimits(in *domain.PolicyInput) {
-	if in.MaxAdmissions == 0 {
-		in.MaxAdmissions = 4
-	}
 	if in.MaxMembers == 0 {
 		in.MaxMembers = 20
 	}

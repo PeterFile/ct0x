@@ -17,7 +17,7 @@ const answerProgress = `COALESCE((
 		UNION ALL
 		SELECT work.id FROM mandates m JOIN assignments a ON a.task_id=m.task_id AND a.mandate_id=m.id
 		JOIN wakeups work ON work.assignment_id=a.id AND work.task_id=m.task_id AND work.member_id=a.worker_member_id
-		WHERE d.question_json->>'action'='authorize_work' AND work.reason='authorized_work'
+		WHERE d.question_json->>'action'='choose_owner' AND work.reason='authorized_work'
 			AND m.authority_generation=1 AND m.origin_message_id=d.answer_reply_message_id
 			AND (d.task_id IS NULL OR d.task_id=m.task_id)
 	)

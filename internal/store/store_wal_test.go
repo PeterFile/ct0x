@@ -130,7 +130,7 @@ func TestStoreConcurrentWritersAndReadersZeroSQLiteBusy(t *testing.T) {
 	stamp := nowUTC()
 	for _, q := range []string{
 		`INSERT INTO workspaces(id, name, is_default) VALUES('ws1','WS',0)`,
-		`INSERT INTO projects(id, workspace_id, name, description, root_path, node_id, default_policy_tier, created_at) VALUES('p1','ws1','P1','','/tmp/p1',(SELECT id FROM execution_nodes WHERE is_default=1),'chat_only','` + stamp + `')`,
+		`INSERT INTO projects(id, workspace_id, name, description, root_path, node_id, created_at) VALUES('p1','ws1','P1','','/tmp/p1',(SELECT id FROM execution_nodes WHERE is_default=1),'` + stamp + `')`,
 		`INSERT INTO channels(id, project_id, name, description, created_at) VALUES('c1','p1','general','','` + stamp + `')`,
 		`INSERT INTO channel_members(id, project_id, channel_id, name, role, lifecycle, status, created_at) VALUES('mem1','p1','c1','Member 1','worker','permanent','active','` + stamp + `')`,
 	} {
@@ -513,4 +513,8 @@ func TestRejectPreTodoSchemaWithoutChangingWAL(t *testing.T) {
 
 func TestRejectPreChatChangesSchemaWithoutChangingWAL(t *testing.T) {
 	checkRejectedRevisionWAL(t, "r24-roles")
+}
+
+func TestRejectPreProjectSchemaWithoutChangingWAL(t *testing.T) {
+	checkRejectedRevisionWAL(t, "r24-delegate")
 }

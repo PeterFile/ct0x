@@ -125,12 +125,7 @@ func appendChatInput(tx domain.Transaction, events *[]domain.Event, source domai
 	in := domain.WorkInput{Content: source.Content}
 	if action == "supplement" {
 		in.Constraint, in.ConstraintMode = source.Content, domain.AppendWorkConstraint
-		in.DirectoryLimit = domain.WorkDirectoryUnchanged
-		if p, found, err := messageRouteProposal(tx, source); err != nil {
-			return out, err
-		} else if found {
-			in.DirectoryLimit = workDirectoryLimit(p.Workspace.Limit)
-		}
+
 	}
 	out, err = addWorkInput(tx, events, source.Scope, target, in, input)
 	if err != nil {

@@ -64,56 +64,53 @@ func readWorktreeReview(r domain.Reader, projectID, attemptID domain.ID) (worktr
 	return state, err
 }
 
-func worktreeApplyGrant(r domain.Reader, state worktreeReviewState) (domain.WorkspaceGrant, error) {
-	var grant domain.WorkspaceGrant
+func worktreeApplyRoot(r domain.Reader, state worktreeReviewState) (domain.ProjectRoot, error) {
+	var sourceRoot domain.ProjectRoot
 	a := state.attempt
 	if a.Worktree.State != domain.WorktreeActive || state.revision == "" {
-		return grant, domain.PreconditionFailed
+		return sourceRoot, domain.PreconditionFailed
 	}
 	if err := requireNoPendingWorktreeDiscard(r, a.ProjectID, a.ID); err != nil {
-		return grant, err
+		return sourceRoot, err
 	}
 	scope := state.turn.Scope
 	task, err := r.Task(scope, a.TaskID)
 	if err != nil {
-		return grant, err
-	}
-	if task.Kind != domain.CodingTask || !task.WorkspaceWrite {
-		return grant, domain.PreconditionFailed
+		return sourceRoot, err
 	}
 	if err := requireCompletedTaskAttempt(r, task, a, state.turn); err != nil {
-		return grant, err
+		return sourceRoot, err
 	}
 	if state.turn.Receipt.NativeWorker != nil {
 		if _, err := nativeWorktreeSeal(r, state); err != nil {
-			return grant, err
+			return sourceRoot, err
 		}
 	}
 	if state.volume != nil && (state.volume.Fence == "" || state.volume.Snapshot == "" || state.volume.Lease == nil ||
 		!sameVolumeLease(state.turn.Receipt.WorktreeVolumeLease, state.volume.Lease)) {
-		return grant, domain.PreconditionFailed
+		return sourceRoot, domain.PreconditionFailed
 	}
 	roots, err := r.TurnExecutionRoots(state.turn.ID)
 	if err != nil {
-		return grant, err
+		return sourceRoot, err
 	}
-	grants, err := taskGrants(r, scope, task, state.turn.MemberID)
+	sources, err := taskProjectRoots(r, scope, task, state.turn.MemberID)
 	if err != nil {
-		return grant, err
+		return sourceRoot, err
 	}
-	for _, g := range grants {
-		if g.ResolvedRoot != state.nodeRoot || !usableGrant(g, state.turn.MemberID, true) {
+	for _, g := range sources {
+		if g.ResolvedRoot != state.nodeRoot || g.MemberID != state.turn.MemberID {
 			continue
 		}
 		for _, root := range roots {
 			if root.Scope == scope && root.AttemptID == a.ID && root.MemberID == state.turn.MemberID &&
-				root.SourceGrantID == g.ID && root.NodeID == g.NodeID &&
+				root.SourceRootID == g.ID && root.DelegationID == "" && root.NodeID == g.NodeID &&
 				root.ResourceKey == g.ResourceKey && root.ResolvedRoot == g.ResolvedRoot {
 				return g, nil
 			}
 		}
 	}
-	return grant, domain.Forbidden
+	return sourceRoot, domain.Forbidden
 }
 
 func worktreeReviewError(err error) error {
@@ -246,8 +243,8 @@ func (s *Service) WorktreeReview(ctx context.Context, projectID, attemptID domai
 		out.ApplyReason = "当前差异与执行结束时的记录不一致，不能合回"
 		return out, nil
 	}
-	_, err = view(ctx, s, func(r domain.Reader) (domain.WorkspaceGrant, error) {
-		return worktreeApplyGrant(r, state)
+	_, err = view(ctx, s, func(r domain.Reader) (domain.ProjectRoot, error) {
+		return worktreeApplyRoot(r, state)
 	})
 	if err != nil && !errors.Is(err, domain.PreconditionFailed) && !errors.Is(err, domain.Forbidden) && !errors.Is(err, domain.NotFound) {
 		return out, err
@@ -332,25 +329,25 @@ func (s *Service) visitReviewedDiff(ctx context.Context, projectID, attemptID do
 }
 
 func (s *Service) checkWorktreeApplication(ctx context.Context, state worktreeReviewState) (string, error) {
-	grant, err := view(ctx, s, func(r domain.Reader) (domain.WorkspaceGrant, error) {
-		grant, err := worktreeApplyGrant(r, state)
+	sourceRoot, err := view(ctx, s, func(r domain.Reader) (domain.ProjectRoot, error) {
+		sourceRoot, err := worktreeApplyRoot(r, state)
 		if err != nil {
-			return grant, err
+			return sourceRoot, err
 		}
 		active, err := r.ActiveTurns()
 		if err != nil {
-			return grant, err
+			return sourceRoot, err
 		}
-		return grant, rejectOverlappingClaims(r, active, []domain.WorkspaceGrant{grant})
+		return sourceRoot, rejectOverlappingClaims(r, active, []domain.ProjectRoot{sourceRoot})
 	})
 	if err != nil {
 		return "", err
 	}
-	node, err := s.executionNode(grant.NodeID)
+	node, err := s.executionNode(sourceRoot.NodeID)
 	if err != nil {
 		return "", err
 	}
-	root, err := checkedNodeRoot(node.ResolveRoot, grant.ResolvedRoot, grant.ResourceKey)
+	root, err := checkedNodeRoot(node.ResolveRoot, sourceRoot.ResolvedRoot, sourceRoot.ResourceKey)
 	if err != nil {
 		return "", err
 	}

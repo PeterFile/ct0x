@@ -3,7 +3,6 @@ package platform
 import (
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -28,12 +27,6 @@ type routeSpeaker struct {
 	Identity string
 }
 
-type routeRoot struct {
-	ID       domain.ID
-	Label    string
-	Identity string
-}
-
 type routeTextSource struct {
 	ID   domain.ID
 	Text string
@@ -51,11 +44,9 @@ type routeSnapshot struct {
 	PolicyID      domain.ID
 	PolicyVersion int64
 	DefaultMember domain.ID
-	GrantVersion  [2]int64
 	Quote         domain.Message
 	Tasks         []routeTask
 	Speakers      []routeSpeaker
-	Roots         []routeRoot
 	TextSources   []routeTextSource
 	RecentContext []routeContextSource
 }
@@ -80,7 +71,7 @@ func loadRouteQuote(r domain.Reader, scope domain.Scope, id domain.ID) (domain.M
 }
 
 func (s *Service) routeSnapshot(r domain.Reader, source domain.Message, setup chatRouteSetup) (snap routeSnapshot, err error) {
-	project, p, node := setup.project, setup.policy, setup.node
+	project, p := setup.project, setup.policy
 	snap.Project = routeproposal.Project{Name: clipRouteText(project.Name, 0, 120)}
 	snap.ProjectRoot = routeIdentity([2]string{project.RootPath, string(project.NodeID)})
 	if project.RootPath != "" {
@@ -92,10 +83,6 @@ func (s *Service) routeSnapshot(r domain.Reader, source domain.Message, setup ch
 	textSource := setup.quote
 	snap.Quote.Content = clipRouteText(snap.Quote.Content, routeproposal.MaxQuoteBytes, 0)
 	snap.Quote.Route = nil
-	snap.GrantVersion, err = r.MessageRouteGrantGeneration(source.Scope)
-	if err != nil {
-		return snap, err
-	}
 	tasks, err := r.ActiveTasks(source.Scope)
 	if err != nil {
 		return snap, err
@@ -117,19 +104,6 @@ func (s *Service) routeSnapshot(r domain.Reader, source domain.Message, setup ch
 	snap.Speakers = rankCandidates(snap.Speakers, routeproposal.MaxSpeakerCandidates, func(m routeSpeaker) int {
 		return candidateScore(source.Content, m.ID, m.Name, m.Role)
 	})
-	grants, err := r.Grants(source.Scope, domain.PageQuery{Limit: 40})
-	if err != nil {
-		return snap, err
-	}
-	for _, g := range grants.Items {
-		if g.TaskOnly || g.Status != domain.GrantActive || g.NodeID != node.ID {
-			continue
-		}
-		snap.Roots = append(snap.Roots, routeRoot{ID: g.ID, Label: clipRouteText(filepath.Base(g.ResolvedRoot), 0, 120), Identity: routeIdentity(g)})
-		if len(snap.Roots) == routeproposal.MaxRootCandidates {
-			break
-		}
-	}
 	return snap, snap.loadRecentContext(r, source, textSource)
 }
 
@@ -239,9 +213,6 @@ func (snap routeSnapshot) modelRequest(content string) (routeproposal.Request, e
 	for _, speaker := range snap.Speakers {
 		in.Speakers = append(in.Speakers, routeproposal.SpeakerCandidate{ID: speaker.ID, Kind: speaker.Kind, Name: speaker.Name, Role: speaker.Role})
 	}
-	for _, root := range snap.Roots {
-		in.Roots = append(in.Roots, routeproposal.RootCandidate{ID: root.ID, Label: root.Label})
-	}
 	for _, source := range snap.TextSources {
 		in.TextSources = append(in.TextSources, routeproposal.TextSourceCandidate{ID: source.ID, Text: source.Text})
 	}
@@ -272,9 +243,7 @@ func (snap routeSnapshot) containsProposal(p routeproposal.Proposal, content str
 	}) {
 		return false
 	}
-	if p.Workspace.Target == routeproposal.CandidateRoot && !slices.ContainsFunc(snap.Roots, func(root routeRoot) bool {
-		return root.ID == p.Workspace.RootID
-	}) {
+	if p.Workspace.Target == routeproposal.CandidateRoot {
 		return false
 	}
 	return snap.matchesTaskText(p, content)

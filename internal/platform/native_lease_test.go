@@ -35,14 +35,8 @@ func (tx *nativeLeaseTx) TurnAttempt(id domain.ID) (domain.Attempt, error) {
 func (tx *nativeLeaseTx) Policy(scope domain.Scope) (domain.Policy, error) {
 	return tx.scope.Policy(scope)
 }
-func (tx *nativeLeaseTx) Grant(scope domain.Scope, id domain.ID) (domain.WorkspaceGrant, error) {
-	return tx.scope.Grant(scope, id)
-}
 func (tx *nativeLeaseTx) Claims(id domain.ID) ([]domain.ResourceClaim, error) {
 	return tx.scope.Claims(id)
-}
-func (tx *nativeLeaseTx) DirectoryConstraintSources(scope domain.Scope, id domain.ID) ([]domain.ContextFact, error) {
-	return tx.scope.DirectoryConstraintSources(scope, id)
 }
 func (tx *nativeLeaseTx) resolveExecutionRoot(node domain.ExecutionNodeID, path string) (NodeRoot, error) {
 	return tx.scope.resolveExecutionRoot(node, path)

@@ -39,11 +39,11 @@ func (s *Service) validateNativeScopeRoots(scope domain.NativeExecutionScope, pr
 	for _, root := range scope.Roots {
 		isolatedTree := privateRoot != "" && containsPath(privateRoot, root.Path)
 		if containsPath(root.Path, s.cfg.DataDir) || (containsPath(s.cfg.DataDir, root.Path) && !isolatedTree) {
-			return domain.Problem{Code: domain.Forbidden, Message: "目录授权与工作台私有数据重叠"}
+			return domain.Problem{Code: domain.Forbidden, Message: "工作目录与工作台私有数据重叠"}
 		}
 		for _, path := range blocked {
 			if containsPath(root.Path, path) || containsPath(path, root.Path) {
-				return domain.Problem{Code: domain.Forbidden, Message: "目录授权与宿主机凭据重叠"}
+				return domain.Problem{Code: domain.Forbidden, Message: "工作目录与宿主机凭据重叠"}
 			}
 		}
 	}

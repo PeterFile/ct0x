@@ -23,7 +23,7 @@ func TestPlanCardBrowser(t *testing.T) {
 		"你好": {Intent: routeproposal.Discuss}, discuss: work, "现在开工。": launch,
 	}), "")
 	owner := f.member(t, "导出开发", domain.Permanent)
-	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true, AllowAutoText: true}, key("text policy")); err != nil {
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Enabled: true, AllowPreparation: true}, key("text policy")); err != nil {
 		t.Fatal(err)
 	}
 	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {

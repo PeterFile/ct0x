@@ -24,7 +24,7 @@ func fileCopy(r domain.Reader, scope domain.Scope, id domain.ID) (referenceCopy,
 		return referenceCopy{}, err
 	}
 	name := "项目原目录"
-	source := domain.WorkspaceGrant{NodeID: project.NodeID, ResolvedRoot: project.RootPath, ResourceKey: project.RootResourceKey}
+	source := domain.ProjectRoot{NodeID: project.NodeID, ResolvedRoot: project.RootPath, ResourceKey: project.RootResourceKey}
 	if id != project.ID {
 		a, err := r.Attempt(scope.ProjectID, id)
 		if err != nil || a.ChannelID != scope.ChannelID || a.Worktree == nil || a.Worktree.State != domain.WorktreeActive {
@@ -40,19 +40,15 @@ func fileCopy(r domain.Reader, scope domain.Scope, id domain.ID) (referenceCopy,
 			return referenceCopy{}, err
 		}
 		index := slices.IndexFunc(roots, func(root domain.TurnExecutionRoot) bool {
-			return root.Scope == scope && root.NodeID == project.NodeID && root.AttemptID == a.ID && root.SourceGrantID != "" && root.MemberID == task.AssigneeMemberID &&
-				root.ResolvedRoot == a.Worktree.Path
+			return root.Scope == scope && root.NodeID == project.NodeID && root.AttemptID == a.ID && root.SourceRootID == project.ID &&
+				root.ResolvedRoot == a.Worktree.Path && root.DelegationID == ""
 		})
 		if index < 0 {
 			return referenceCopy{}, staleReference
 		}
-		g, err := r.Grant(scope, roots[index].SourceGrantID)
-		if err != nil || !usableGrant(g, task.AssigneeMemberID, true) || g.ResolvedRoot != project.RootPath || g.ResourceKey != project.RootResourceKey {
-			return referenceCopy{}, staleReference
-		}
 		source.ResolvedRoot, source.ResourceKey = a.Worktree.Path, roots[index].ResourceKey
 	}
-	node, err := checkedGrantRoot(r, source)
+	node, err := checkedProjectRoot(r, source)
 	if err != nil {
 		return referenceCopy{}, staleReference
 	}

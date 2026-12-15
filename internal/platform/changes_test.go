@@ -45,7 +45,7 @@ func TestWorktreeChangesHistory(t *testing.T) {
 	write(repo, "my-draft.txt", "private user draft\n")
 	f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), repo)
 	worker := f.member(t, "编码", domain.Permanent)
-	task, grant := f.authorizeWrite(t, worker, repo)
+	task, _ := f.authorizeWrite(t, worker, repo)
 	a, err := f.s.StartAttempt(f.ctx, f.scope, task.ID, domain.AttemptInput{}, key("start changes"))
 	if err != nil {
 		t.Fatal(err)
@@ -184,15 +184,12 @@ func TestWorktreeChangesHistory(t *testing.T) {
 		t.Fatalf("源目录已变更 %v", err)
 	}
 	verifyChangesBrowser(t, f.s, "changes")
-	if _, err := f.s.RevokeGrant(f.ctx, f.scope, grant.ID, key("revoke changes")); err != nil {
+	archived := true
+	if _, err := f.s.UpdateChannel(f.ctx, f.scope, domain.ScopeUpdate{Archived: &archived}, key("archive changes")); err != nil {
 		t.Fatal(err)
 	}
-	messages = libraryResponse[domain.Page[domain.Message]](t, libraryRequest(t, api, "GET", history, "", "", nil), 200).Items
-	if len(messages) != 1 || messages[0].ReplySteps != nil {
-		t.Fatal("撤权后应保留答复并移除步骤入口")
-	}
 	if len(list("")) != 0 || libraryRequest(t, api, "GET", path+filePath, "", "", nil).Code != 404 {
-		t.Fatal("撤权后仍能访问变更")
+		t.Fatal("归档后仍能访问变更")
 	}
 }
 

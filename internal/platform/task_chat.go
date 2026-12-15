@@ -121,13 +121,6 @@ func proposeTaskHandover(tx domain.Transaction, events *[]domain.Event, source d
 				{Label: "保持当前负责人", Effect: "dismiss"},
 			}},
 	}
-	choices, err := handoverProjectOptions(tx, source.Scope, p, task, []domain.Member{member})
-	if err != nil {
-		return nil, err
-	}
-	if len(choices) == 1 {
-		d.Question.Options[0] = choices[0]
-	}
 	existing, err := tx.MatchingPendingDecision(d)
 	if err == nil && existing.SourceMessageID == source.ID {
 		return &existing, nil
@@ -273,33 +266,6 @@ func (s *Service) answerTaskHandover(tx domain.Transaction, events *[]domain.Eve
 	if !eligible(member) {
 		return domain.Problem{Code: domain.Forbidden, Message: "接手成员已不可用，请重新选择负责人"}
 	}
-	var grants []domain.ID
-	if option.Effect == "handover" && option.ProjectFingerprint != "" {
-		choices, err := handoverProjectOptions(tx, d.Scope, p, t, []domain.Member{member})
-		if err != nil {
-			return err
-		}
-		if !matchesProjectAccess(choices, option) {
-			return domain.PreconditionFailed
-		}
-		source, err := authoritySourceCurrent(tx, d.Scope, t.Mandate.OriginMessageID)
-		if err != nil {
-			return err
-		}
-		if err := checkDirectoryRequestGrants(tx, d.Scope, source, t.WorkspaceWrite, t.Mandate.GrantIDs); err != nil {
-			return err
-		}
-		id, err := s.approveProjectAccess(tx, events, p, d, source, option, t.WorkspaceWrite)
-		if err != nil {
-			return err
-		}
-		grants = []domain.ID{id}
-	} else {
-		grants, err = handoverDirectoryGrants(tx, d.Scope, p, t, worker)
-		if err != nil {
-			return err
-		}
-	}
 	if t.Assignment != nil && t.Assignment.Status == domain.AssignmentActive {
 		previous := *t.Assignment
 		previous.Status, previous.EndedAt = domain.AssignmentCancelled, &answer.CreatedAt
@@ -315,7 +281,7 @@ func (s *Service) answerTaskHandover(tx domain.Transaction, events *[]domain.Eve
 		return err
 	}
 	authority := admissionAuthority{source: t.Mandate.OriginMessageID, kind: domain.ExplicitAuthority,
-		generation: t.Mandate.AuthorityGeneration + 1, grants: grants}
+		generation: t.Mandate.AuthorityGeneration + 1}
 	_, assignment, err := assignAuthorized(tx, d.Scope, t.Task, worker, p, authority)
 	if err != nil {
 		return err

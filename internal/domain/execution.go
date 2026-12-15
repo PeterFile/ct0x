@@ -669,8 +669,9 @@ type WorkspaceOperationEffect struct {
 }
 
 type RunActivity struct {
-	Messages   []Message `json:"messages,omitempty"`
-	NextCursor string    `json:"activity_next_cursor,omitempty"`
+	Messages []Message `json:"messages,omitempty"`
+
+	NextCursor string `json:"activity_next_cursor,omitempty"`
 }
 
 type RunReconciliation struct {

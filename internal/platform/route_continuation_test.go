@@ -2,7 +2,7 @@ package platform_test
 
 import (
 	"errors"
-	"slices"
+
 	"testing"
 
 	"agentworkspace/internal/coordination/routeproposal"
@@ -17,8 +17,6 @@ func TestTaskContinuationReusesOnlyCurrentMandate(t *testing.T) {
 	}{
 		{"write", routeproposal.WorkspaceWrite, false},
 		{"read", routeproposal.WorkspaceRead, false},
-		{"revoked grant", routeproposal.WorkspaceWrite, true},
-		{"changed policy", routeproposal.WorkspaceWrite, true},
 		{"cancelled task", routeproposal.WorkspaceWrite, true},
 		{"progress question", routeproposal.WorkspaceWrite, true},
 		{"discussion only", routeproposal.WorkspaceWrite, true},
@@ -30,7 +28,6 @@ func TestTaskContinuationReusesOnlyCurrentMandate(t *testing.T) {
 			root := t.TempDir()
 			f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
 			worker := f.member(t, "维护成员", domain.Permanent)
-			grant := grantDirectoryForRoute(t, f, worker.ID, root, "exact route directory")
 			const requirement = "保留旧列顺序。"
 			command := "请修改当前项目里的导出器。"
 			if tc.need == routeproposal.WorkspaceRead {
@@ -39,14 +36,8 @@ func TestTaskContinuationReusesOnlyCurrentMandate(t *testing.T) {
 			origin := f.routedMessage(t, domain.MessageInput{Content: command + requirement}, key("original route"),
 				fixtureRouteSpec{Intent: routeproposal.NewWork, Need: tc.need, Target: routeproposal.CurrentProjectRoot,
 					RequirementQuote: requirement, SpeakerNames: []string{worker.Name}})
-			if origin.Task != nil || origin.Decision == nil {
-				t.Fatalf("work requested a directory without a decision: %+v", origin)
-			}
-			choice := grantDecisionChoice(t, origin.Decision, grant)
-			answer, err := f.s.AnswerDecision(f.ctx, origin.Decision.ID,
-				domain.AnswerInput{OptionIndex: &choice, Version: origin.Decision.Version}, key("approve exact grant"))
-			if err != nil {
-				t.Fatal(err)
+			if origin.Task == nil || origin.Decision != nil {
+				t.Fatalf("未直接派工 %+v", origin)
 			}
 			scope := origin.Message.Scope
 			tasks, err := f.s.Tasks(f.ctx, scope, domain.PageQuery{})
@@ -59,18 +50,12 @@ func TestTaskContinuationReusesOnlyCurrentMandate(t *testing.T) {
 			}
 			p, err := f.s.Policy(f.ctx, scope)
 			if err != nil || oldTask.Mandate.PolicyRevision != p.Revision || oldTask.Mandate.AuthorityKind != domain.ExplicitAuthority ||
-				oldTask.Mandate.OriginMessageID != answer.AnswerMessageID ||
-				!slices.Equal(oldTask.Mandate.GrantIDs, []domain.ID{grant.ID}) || oldTask.Requirement != requirement {
+				oldTask.Mandate.OriginMessageID != origin.Message.ID ||
+				oldTask.Requirement != requirement {
 				t.Fatalf("approval did not pin source, policy, grant and requirement: %+v, %v", oldTask, err)
 			}
 			text := "继续处理已确认的导出器工作"
 			switch tc.name {
-			case "revoked grant":
-				if _, err := f.s.RevokeGrant(f.ctx, scope, grant.ID, key("revoke exact directory")); err != nil {
-					t.Fatal(err)
-				}
-			case "changed policy":
-				authorizeRoutePolicy(t, f)
 			case "cancelled task":
 				if _, err := f.s.CancelTask(f.ctx, scope, oldTask.ID, "停止原任务", key("cancel original task")); err != nil {
 					t.Fatal(err)
@@ -115,7 +100,7 @@ func TestTaskContinuationReusesOnlyCurrentMandate(t *testing.T) {
 			current, err := f.s.Task(f.ctx, scope, oldTask.ID)
 			if err != nil || current.Mandate == nil || current.Mandate.ID != oldTask.Mandate.ID ||
 				current.Assignment == nil || current.Assignment.ID != oldTask.Assignment.ID ||
-				current.AssigneeMemberID != worker.ID || current.WorkspaceWrite != (tc.need == routeproposal.WorkspaceWrite) ||
+				current.AssigneeMemberID != worker.ID ||
 				len(inputs.Items) != 1 || inputs.Items[0].SourceMessageID != source.ID || inputs.Items[0].Content != text {
 				t.Fatalf("continuation escaped the original grant or lost its source: %+v, %+v, %v", current, inputs.Items, err)
 			}

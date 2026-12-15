@@ -95,13 +95,13 @@ func readDiscardWorktreeState(r domain.Reader, projectID, attemptID domain.ID) (
 		if err != nil {
 			return out, err
 		}
-		target := domain.WorkspaceGrant{NodeID: out.project.NodeID, ResolvedRoot: taskAttempt.Worktree.Path}
+		target := domain.ProjectRoot{NodeID: out.project.NodeID, ResolvedRoot: taskAttempt.Worktree.Path}
 		if state.volume != nil {
 			target.ResourceKey = state.volume.ResourceKey
 		} else if wtRoot, err := resolveExecutionRoot(r, out.project.NodeID, taskAttempt.Worktree.Path); err == nil {
 			target.ResolvedRoot, target.ResourceKey = wtRoot.Path, wtRoot.ResourceKey
 		}
-		if err := rejectOverlappingClaims(r, active, []domain.WorkspaceGrant{target}); err != nil {
+		if err := rejectOverlappingClaims(r, active, []domain.ProjectRoot{target}); err != nil {
 			return out, err
 		}
 	}

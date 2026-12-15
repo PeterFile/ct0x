@@ -16,6 +16,13 @@ import (
 func TestCompletionPersistsOwnerAndArchivesOnlyWork(t *testing.T) {
 	f := collaborationSetup(t, false)
 	owner := f.next(t)
+	f.message(t, domain.MessageInput{Content: "核对任务进度", RecipientMemberIDs: []domain.ID{f.owner.ID}}, key("owner-chat"))
+	chat := f.next(t)
+	if chat.identity.TaskID != "" || chat.identity.MemberID != f.owner.ID {
+		t.Fatal("未独立启动负责人聊天")
+	}
+	close(chat.release)
+	awaitWorkspaceMCPWriteState(t, f.fixture, chat.identity.TurnID, domain.RunSucceeded)
 	close(owner.release)
 	awaitWorkspaceMCPWriteState(t, f.fixture, owner.identity.TurnID, domain.RunSucceeded)
 	var completed time.Time
@@ -229,21 +236,6 @@ func TestCompletionRejectsUnknownAndReconciledFailure(t *testing.T) {
 	expectCompletion(t, f, "")
 }
 
-func TestCompletionRejectsRevokedAuthority(t *testing.T) {
-	f := collaborationSetup(t, true)
-	owner := f.next(t)
-	task, err := f.s.Task(f.ctx, f.scope, f.task.ID)
-	if err != nil || task.Mandate == nil || len(task.Mandate.GrantIDs) != 1 {
-		t.Fatalf("缺少目录授权 %v", err)
-	}
-	if _, err := f.s.RevokeGrant(f.ctx, f.scope, task.Mandate.GrantIDs[0], key("revoke")); err != nil {
-		t.Fatal(err)
-	}
-	close(owner.release)
-	f.waitForSettled(t, owner.identity.TurnID)
-	expectCompletion(t, f, "")
-}
-
 func TestCompletionAfterDismissedHandover(t *testing.T) {
 	f := collaborationSetup(t, false)
 	owner := f.next(t)
@@ -287,10 +279,6 @@ func TestCompletionWaitsForMessageRoute(t *testing.T) {
 		return fixtureDiscussion(ctx, req)
 	}), "")
 	scope, task, _ := ordinaryChatWriteTask(t, f, libraryAPI(t, f))
-	other, err := f.s.CreateTask(f.ctx, scope, domain.TaskInput{Title: "另一个子区", AssigneeMemberID: task.Assignment.MemberID}, key("other"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 		at := time.Now().UTC()
 		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at}); err != nil {
@@ -307,6 +295,13 @@ func TestCompletionWaitsForMessageRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := waitProviderRun(t, f, task.Assignment.MemberID, domain.RunRunning)
+	if run.Attempt == nil || run.Attempt.TaskID != task.ID {
+		t.Fatal("未定位到目标子区的执行")
+	}
+	other, err := f.s.CreateTask(f.ctx, scope, domain.TaskInput{Title: "另一个子区", AssigneeMemberID: task.Assignment.MemberID}, key("other"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	msg := f.message(t, domain.MessageInput{TaskID: task.ID, Content: "这项工作的进展如何？"}, key("progress"))
 	select {
 	case <-entered:
@@ -369,12 +364,8 @@ func TestCompletionRetiredOwnerWorktree(t *testing.T) {
 	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error { return tx.SaveMember(member) }); err != nil {
 		t.Fatal(err)
 	}
-	grant, err := f.s.SaveGrant(f.ctx, f.scope, "", domain.GrantInput{MemberID: member.ID, Root: f.root, Scope: domain.ReadWrite}, key("replacement"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true,
-		AllowPreparation: true, AllowWorkspaceChanges: true, AllowedWorkerIDs: []domain.ID{member.ID}}, key("permit replacement")); err != nil {
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Enabled: true,
+		AllowPreparation: true, AllowedWorkerIDs: []domain.ID{member.ID}}, key("permit replacement")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.s.LeaveMember(f.ctx, f.scope, f.owner.ID, key("leave")); err != nil {
@@ -411,16 +402,7 @@ func TestCompletionRetiredOwnerWorktree(t *testing.T) {
 	if err != nil || !preview.ApplyAllowed || len(preview.Files) != 1 || preview.Files[0].Path != "handover.txt" {
 		t.Fatalf("自动退场不应阻止用户核对后合回 %v, %s", err, preview.ApplyReason)
 	}
-	if _, err := f.s.RevokeGrant(f.ctx, f.scope, grant.ID, key("revoke")); err != nil {
-		t.Fatal(err)
-	}
-	_, err = f.s.ApplyWorktree(f.ctx, f.scope.ProjectID, last.identity.AttemptID, domain.WorktreeApplyInput{Revision: preview.Revision}, key("apply"))
-	if !errors.Is(err, domain.PreconditionFailed) && !errors.Is(err, domain.Forbidden) {
-		t.Fatalf("临时负责人退场后未重新核验授权 %v", err)
-	}
-	if f.git(t, "status", "--porcelain") != "" {
-		t.Fatal("撤权后合回写入了原目录")
-	}
+
 }
 
 func TestCompletionAfterReconciledWrite(t *testing.T) {
@@ -440,19 +422,18 @@ func TestCompletionAfterReconciledWrite(t *testing.T) {
 			chat := teamChat(t, f, "请安排临时协作")
 			helper := teamTool(t, f, chat, domain.ToolCreateMemberInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "helper"}, Role: "核对格式", TaskID: id.TaskID}, nil)
 			close(chat.release)
-			grants, err := f.s.Grants(f.ctx, f.scope, domain.PageQuery{})
-			if err != nil || len(grants.Items) != 1 {
-				t.Fatalf("授权数量 %d，%v", len(grants.Items), err)
+			claims := nodeBehaviorClaims(t, f.fixture, id.TurnID)
+			if len(claims) != 1 {
+				t.Fatalf("执行目录占用数量 %d", len(claims))
 			}
-			grant := grants.Items[0]
 			const before, after, observed = "old", "new", "other"
 			op := domain.WorkspaceOperation{ID: "lost", ProjectID: id.ProjectID, ChannelID: id.ChannelID, TaskID: id.TaskID,
 				TaskRevision: f.task.Revision, AssignmentID: id.AssignmentID, AttemptID: id.AttemptID, TurnID: id.TurnID,
-				MemberID: id.MemberID, ResourceKey: grant.ResourceKey, IdempotencyKey: "lost", Path: "note.txt", Kind: "replace",
+				MemberID: id.MemberID, ResourceKey: claims[0].Key, IdempotencyKey: "lost", Path: "note.txt", Kind: "replace",
 				ExpectedHash: key(before).PayloadSHA256, AfterHash: key(after).PayloadSHA256, AfterSize: int64(len(after)),
 				PreimageExists: true, PreimageHash: key(before).PayloadSHA256, PreimageSize: int64(len(before)),
 				Outcome: domain.OperationUnknown, ErrorCode: tc.writeError, CreatedAt: time.Now().UTC()}
-			if err := os.WriteFile(filepath.Join(grant.ResolvedRoot, op.Path), []byte(observed), 0600); err != nil {
+			if err := os.WriteFile(filepath.Join(owner.request.CWD, op.Path), []byte(observed), 0600); err != nil {
 				t.Fatal(err)
 			}
 			if err := f.db.Update(f.ctx, func(tx domain.Transaction) error { _, err := tx.SaveOperation(op); return err }); err != nil {

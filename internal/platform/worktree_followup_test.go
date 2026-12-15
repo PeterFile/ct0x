@@ -105,7 +105,6 @@ func TestWorktreeInputBoundary(t *testing.T) {
 			switch kind {
 			case "revision":
 				input.Constraint = "保留原格式"
-				input.DirectoryLimit = domain.WorkDirectoryUnchanged
 			case "tamper":
 				if err := os.WriteFile(file, []byte("other"), 0600); err != nil {
 					t.Fatal(err)

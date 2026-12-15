@@ -8,18 +8,6 @@ from pathlib import Path
 
 
 PLATFORM_PACKAGE = "internal/platform"
-PLATFORM_DEDICATED_SHARDS = {
-    "platform-write-limits-1": ("TestChatComposesWorkspaceWriteLimits",),
-    "platform-write-limits-2": ("TestChatComposesWorkspaceWriteLimitsApprovalsAndCoordination",),
-    "platform-write-admission": (
-        "TestChatWriteAdmissionRespectsRequestedScope",
-        "TestParentheticalWorkspaceWriteAdmission",
-    ),
-    "platform-read-exclusion": (
-        "TestChatWorkspaceReadExclusion",
-        "TestChatReadExclusionFencesReadWriteGrant",
-    ),
-}
 SPLIT_PACKAGES = {
     PLATFORM_PACKAGE: 9,
     "internal/httpapi": 2,
@@ -32,8 +20,6 @@ def shards():
     result = {
         "remaining-packages": (None, 0, 1),
     }
-    for shard, test_names in PLATFORM_DEDICATED_SHARDS.items():
-        result[shard] = (PLATFORM_PACKAGE, test_names, 1)
     for package, count in SPLIT_PACKAGES.items():
         name = package.rsplit("/", 1)[-1]
         for index in range(count):
@@ -67,18 +53,8 @@ def package_tests(package, binary=None):
 
 
 def test_pattern(shard, tests):
-    package, index, count = shards()[shard]
-    if isinstance(index, tuple):
-        present = set(tests)
-        missing = [name for name in index if name not in present]
-        if missing:
-            raise ValueError(f"竞态测试分组 {shard} 缺少用例 {', '.join(missing)}")
-        selected = list(index)
-    else:
-        if package == PLATFORM_PACKAGE:
-            excluded = {name for names in PLATFORM_DEDICATED_SHARDS.values() for name in names}
-            tests = [name for name in tests if name not in excluded]
-        selected = tests[index::count]
+    _, index, count = shards()[shard]
+    selected = tests[index::count]
     if not selected:
         raise ValueError(f"竞态测试分组 {shard} 为空")
     return "^(" + "|".join(selected) + ")$"

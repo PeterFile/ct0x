@@ -163,21 +163,3 @@ func (r repository) scopedAuditEvents(scope domain.Scope, entity string, id doma
 		return
 	}, `SELECT id,event_type,actor_id,payload_json,created_at FROM (`+query+order+`) ORDER BY seq`, entity, id, scope.ProjectID, scope.ChannelID)
 }
-
-func (r repository) MessageRouteGrantGeneration(scope domain.Scope) ([2]int64, error) {
-	return readOne(r, func(row scanner) (generation [2]int64, err error) {
-		err = row.Scan(&generation[0], &generation[1])
-		return
-	}, `SELECT COUNT(*),COUNT(*) FILTER (WHERE status='revoked') FROM workspace_grants
-        WHERE project_id=? AND channel_id=?`, scope.ProjectID, scope.ChannelID)
-}
-
-func (r repository) WorkInputDirectoryLimit(scope domain.Scope, id domain.ID) (domain.WorkDirectoryLimit, error) {
-	return readOne(r, func(row scanner) (limit domain.WorkDirectoryLimit, err error) {
-		err = row.Scan(&limit)
-		return
-	}, `SELECT payload_json->>'directory_limit' FROM audit_events INDEXED BY idx_audit_events_entity
-        WHERE entity_type='message' AND entity_id=? AND project_id=? AND channel_id=?
-          AND event_type='work_input_directory_limit' AND actor_id=?
-        ORDER BY seq DESC LIMIT 1`, id, scope.ProjectID, scope.ChannelID, domain.Platform)
-}

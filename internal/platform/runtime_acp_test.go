@@ -16,8 +16,7 @@ func (acpCancelUnavailable) Cancel(context.Context, domain.ProcessIdentity, stri
 
 func TestACPLateAcceptanceRecordsInputWithoutRestoringAuthority(t *testing.T) {
 	f, owner, listener := experiencePreparationFixture(t, true, domain.ToolProposeTaskDecision)
-	api := libraryAPI(t, f)
-	_, _, task := approvePreparationParent(t, f, api)
+	task := startPreparationParent(t, f, owner)
 	turn := listener.next(t)
 
 	projection, err := f.s.AgentRuns(f.ctx, f.scope, owner.ID, domain.PageQuery{})

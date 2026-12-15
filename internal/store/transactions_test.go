@@ -46,7 +46,7 @@ func (f testFixture) seed(t *testing.T) {
 		node, err := tx.DefaultExecutionNode()
 		requireOK(t, err)
 		for _, id := range []domain.ID{f.scope.ProjectID, "other"} {
-			requireOK(t, tx.InsertProject(domain.Project{ID: id, WorkspaceID: w.ID, ProjectInput: domain.ProjectInput{Name: string(id), PolicyTier: domain.ChatOnly},
+			requireOK(t, tx.InsertProject(domain.Project{ID: id, WorkspaceID: w.ID, ProjectInput: domain.ProjectInput{Name: string(id)},
 				NodeID: node, CreatedAt: f.at}))
 		}
 		for _, s := range []domain.Scope{f.scope, {ProjectID: "p", ChannelID: "c2"}, {ProjectID: "other", ChannelID: "oc"}} {
@@ -250,9 +250,6 @@ func TestRepositoryPersistsTaskExecutionAndAttachmentReceipts(t *testing.T) {
 	attempt := domain.Attempt{ID: "attempt", ProjectID: s.ProjectID, ChannelID: s.ChannelID, TaskID: task.ID, TaskRevision: 1,
 		AssignmentID: assignment.ID, ActorID: "owner", TurnID: turn.ID, State: domain.RunRunning,
 		Worktree: &domain.Worktree{Path: "/tmp/work", BaseCommit: "base", State: domain.WorktreeActive}, CreatedAt: at, UpdatedAt: at}
-	grant := domain.WorkspaceGrant{ID: "grant", ProjectID: s.ProjectID, ChannelID: s.ChannelID,
-		GrantInput:   domain.GrantInput{MemberID: "owner", Root: "/tmp/work", Scope: domain.ReadWrite},
-		ResolvedRoot: "/tmp/work", ResourceKey: "workspace:physical", Status: domain.GrantActive, CreatedAt: at}
 	report := domain.WorkReport{ID: "report", Scope: s, TaskID: task.ID, TaskRevision: 1, AssignmentID: assignment.ID, MandateID: mandate.ID,
 		MemberID: "owner", AuthorTurnID: turn.ID, AuthorAttemptID: attempt.ID, Report: "回交",
 		NoticeMessageID: "report-notice", CreatedAt: at, CoordinatorMemberID: "worker", AuthorityGeneration: 1}
@@ -262,7 +259,7 @@ func TestRepositoryPersistsTaskExecutionAndAttachmentReceipts(t *testing.T) {
 		requireOK(t, tx.SaveProfile(domain.AgentProfile{ID: "profile", WorkspaceID: w.ID, CreatedAt: at, UpdatedAt: at,
 			ProfileInput: domain.ProfileInput{Name: "模板", Role: "worker", ProviderID: "codex", Skills: []string{"skill"}}}))
 		requireOK(t, tx.InsertPolicy(domain.Policy{ID: "policy", Scope: s, Revision: 1, CreatedAt: at,
-			PolicyInput: domain.PolicyInput{Tier: domain.ReadOnlyCollab, MaxAdmissions: 4, MaxInviteHops: 2, MaxMembers: 10}}))
+			PolicyInput: domain.PolicyInput{MaxInviteHops: 2, MaxMembers: 10}}))
 		m, err := tx.InsertMessage(f.message("trigger"))
 		requireOK(t, err)
 		requireOK(t, tx.InsertContextFact(domain.ContextFact{Scope: s, Revision: 1, Kind: domain.FactGoal, Content: "目标",
@@ -280,10 +277,6 @@ func TestRepositoryPersistsTaskExecutionAndAttachmentReceipts(t *testing.T) {
 		requireOK(t, tx.InsertSkill(domain.SkillSnapshot{ID: "skill", ProjectID: s.ProjectID, ChannelID: s.ChannelID, Name: "skill",
 			Source: "project_draft", SourceURI: "skills/one", ContentSHA256: strings.Repeat("a", 64), Content: "技能", CreatedAt: at}))
 		requireOK(t, tx.BindSkill(turn.ID, "skill", at))
-		node, err := tx.DefaultExecutionNode()
-		requireOK(t, err)
-		grant.NodeID = node
-		requireOK(t, tx.InsertGrant(grant))
 		requireOK(t, tx.SaveTask(task))
 		requireOK(t, tx.InsertMandate(mandate))
 		requireOK(t, tx.SaveAssignment(assignment))
@@ -294,7 +287,7 @@ func TestRepositoryPersistsTaskExecutionAndAttachmentReceipts(t *testing.T) {
 		requireOK(t, tx.InsertConstraintImpact(s, domain.ConstraintImpact{ID: "impact", InputID: input.ID, TaskID: task.ID, TaskRevision: 1,
 			Kind: "cancel_requested", RefID: attempt.ID, CreatedAt: at}))
 		op, err := tx.SaveOperation(domain.WorkspaceOperation{ID: "op", ProjectID: s.ProjectID, ChannelID: s.ChannelID, TaskID: task.ID,
-			TaskRevision: 1, AssignmentID: assignment.ID, AttemptID: attempt.ID, TurnID: turn.ID, MemberID: "owner", ResourceKey: grant.ResourceKey,
+			TaskRevision: 1, AssignmentID: assignment.ID, AttemptID: attempt.ID, TurnID: turn.ID, MemberID: "owner", ResourceKey: "workspace:physical",
 			IdempotencyKey: "write", Path: "note", Kind: "create", AfterHash: strings.Repeat("a", 64), Outcome: domain.OperationPending, CreatedAt: at})
 		requireOK(t, err)
 		op.Outcome = domain.OperationDone

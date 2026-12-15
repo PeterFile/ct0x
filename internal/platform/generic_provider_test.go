@@ -222,8 +222,8 @@ func TestGenericRegistryDelegationReportsThroughMemberMCP(t *testing.T) {
 	defer release()
 	f, owner := genericEvidenceMember(t, s, d.ID)
 	f.startLegacyChannel(t)
-	if _, err := s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true,
-		AllowPreparation: true, AllowAutoText: true, DiscussionBudget: 4}, key("allow task collaboration")); err != nil {
+	if _, err := s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Enabled: true,
+		AllowPreparation: true, DiscussionBudget: 4}, key("allow task collaboration")); err != nil {
 		t.Fatal(err)
 	}
 	work := registryFixtureTextTask(t, f, owner)
@@ -347,10 +347,10 @@ func TestGenericRegistryWithholdsEvidenceForUnboundInstallations(t *testing.T) {
 	}
 	want := map[string]domain.InstallState{"pi": domain.InstallMissing, "codex": domain.InstallIncompatible,
 		missing.ID: domain.InstallMissing, unversioned.ID: domain.InstallPresent, changed.ID: domain.InstallIncompatible}
-	if len(statuses) != len(want) {
-		t.Fatalf("installed status count = %d, want %d", len(statuses), len(want))
-	}
 	for _, status := range statuses {
+		if status.ID == "claude" || status.ID == "opencode" {
+			continue
+		}
 		account := domain.AccountUnknown
 		if status.ID == unversioned.ID {
 			account = domain.AccountNotRequired
@@ -359,6 +359,10 @@ func TestGenericRegistryWithholdsEvidenceForUnboundInstallations(t *testing.T) {
 			t.Errorf("unbound installation = %+v", status)
 		}
 		assertGenericEvidence(t, status, domain.ConnectivityUnchecked, false)
+		delete(want, status.ID)
+	}
+	if len(want) != 0 {
+		t.Fatalf("缺少运行器状态 %v", want)
 	}
 	receipt, err = registry.Run(t.Context(), req, func(domain.ProviderEvent) error {
 		t.Error("replaced executable received a process binding")

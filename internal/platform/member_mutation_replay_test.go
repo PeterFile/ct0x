@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
+
 	"slices"
 	"strings"
 	"testing"
@@ -20,20 +20,19 @@ func TestMemberMutationReplaysAfterTaskDirectoryConstraint(t *testing.T) {
 	router := scriptedFixtureRoutes(map[string]fixtureRouteSpec{limit: {Intent: routeproposal.AddConstraint, Limit: routeproposal.NoAccess}})
 	f, owner, active, finish := prepareMemberReplayFixture(t, t.TempDir(), domain.ToolPublishRunExplanation, args, router)
 	f.startLegacyChannel(t)
-	grant := writeGrant(t, f, owner.ID, "configuration directory")
-	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true,
-		AllowPreparation: true, AllowAutoText: true, AllowWorkspaceChanges: true}, key("write policy")); err != nil {
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Enabled: true,
+		AllowPreparation: true}, key("write policy")); err != nil {
 		t.Fatal(err)
 	}
 	api, channel := libraryAPI(t, f), channelAPI(f.scope)
 	scope := f.scope
-	work := authorizeReplayWriteTask(t, f, scope, owner, grant, "请修改文件恢复默认值")
-	if work.Task == nil || !work.Task.WorkspaceWrite {
+	work := authorizeReplayWriteTask(t, f, scope, owner, "请修改文件恢复默认值")
+	if work.Task == nil {
 		t.Fatalf("chat did not admit the fixture write task after authorization: %+v", work)
 	}
 	taskPath := channel + "/tasks/" + string(work.Task.ID)
 	initial := libraryResponse[domain.TaskDetails](t, libraryRequest(t, api, http.MethodGet, taskPath, "", "", nil), http.StatusOK)
-	if initial.Mandate == nil || !slices.Equal(initial.Mandate.GrantIDs, []domain.ID{grant.ID}) {
+	if initial.Mandate == nil {
 		t.Fatalf("initial task lacks its write grant: %+v", initial)
 	}
 
@@ -59,7 +58,7 @@ func TestMemberMutationReplaysAfterTaskDirectoryConstraint(t *testing.T) {
 		t.Fatalf("channel discussion gained a task association: %+v", unlinked.Message)
 	}
 	input := libraryResponse[domain.TaskWorkInput](t, request(http.MethodPost, taskPath+"/work-inputs", "active-task-constraint",
-		domain.WorkInput{Content: limit, Constraint: limit, DirectoryLimit: domain.WorkNoDirectory}), http.StatusCreated)
+		domain.WorkInput{Content: limit, Constraint: limit}), http.StatusCreated)
 	inputs := libraryResponse[domain.Page[domain.TaskWorkInput]](t, request(http.MethodGet, taskPath+"/work-inputs", "", nil), http.StatusOK)
 	if !slices.ContainsFunc(inputs.Items, func(saved domain.TaskWorkInput) bool {
 		return saved.ID == input.ID && saved.Scope == scope && saved.TaskID == initial.ID &&
@@ -120,22 +119,10 @@ func TestMemberMutationReplaysAfterTaskDirectoryConstraint(t *testing.T) {
 	}
 }
 
-func authorizeReplayWriteTask(t *testing.T, f fixture, scope domain.Scope, owner domain.Member, grant domain.WorkspaceGrant, content string) domain.MessageResult {
+func authorizeReplayWriteTask(t *testing.T, f fixture, scope domain.Scope, owner domain.Member, content string) domain.MessageResult {
 	t.Helper()
 	work := f.routedMessage(t, domain.MessageInput{Content: content}, key("start"),
 		fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: content, Need: routeproposal.WorkspaceWrite, SpeakerNames: []string{owner.Name},
-			Target: routeproposal.CandidateRoot, RootLabel: filepath.Base(grant.ResolvedRoot)})
-	if work.Task != nil {
-		return work
-	}
-	choice := grantDecisionChoice(t, work.Decision, grant)
-	if _, err := f.s.AnswerDecision(f.ctx, work.Decision.ID, domain.AnswerInput{Version: work.Decision.Version, OptionIndex: &choice}, key("approve replay write")); err != nil {
-		t.Fatal(err)
-	}
-	tasks, err := f.s.Tasks(f.ctx, scope, domain.PageQuery{})
-	if err != nil || len(tasks.Items) != 1 {
-		t.Fatalf("expected one manually authorized fixture write task: %+v %v", tasks, err)
-	}
-	work.Task = &tasks.Items[0]
+			Target: routeproposal.CurrentProjectRoot})
 	return work
 }

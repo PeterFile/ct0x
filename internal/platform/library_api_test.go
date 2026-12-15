@@ -156,7 +156,7 @@ func TestLibraryAPIScansProjectSkillDraft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry := filepath.Join(project.RootPath, "data", "project-skills", string(project.ID), "disk-draft")
+	entry := filepath.Join(f.serviceConfig.DataDir, "project-skills", string(project.ID), "disk-draft")
 	if err := os.MkdirAll(entry, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -301,11 +301,7 @@ func TestLibraryMCPUsesBoundScopeAndExplicitWriteGrants(t *testing.T) {
 	})
 	t.Run("draft", func(t *testing.T) {
 		tool := "create_skill_draft"
-		project, err := f.s.Project(f.ctx, origin.ProjectID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		dataDir := filepath.Join(project.RootPath, "data")
+		dataDir := f.serviceConfig.DataDir
 		files := libraryFileHashes(t, dataDir)
 		first := call(allowed, tool, draft)
 		record := libraryToolPayload[domain.SkillSnapshot](t, first, false)

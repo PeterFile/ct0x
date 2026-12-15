@@ -1,12 +1,11 @@
 package platform
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
+
 	"strings"
 
 	"agentworkspace/internal/domain"
@@ -113,13 +112,13 @@ func checkVerificationAuthorGrant(r domain.Reader, turn domain.Turn, attempt dom
 	if _, err := taskAuthority(r, turn.Scope, task); err != nil {
 		return err
 	}
-	grants, err := taskGrants(r, turn.Scope, task, turn.MemberID)
+	sources, err := taskProjectRoots(r, turn.Scope, task, turn.MemberID)
 	if err != nil {
 		return err
 	}
-	for _, grant := range grants {
-		if grant.ResolvedRoot == source && usableGrant(grant, turn.MemberID, true) {
-			_, err := checkedGrantRoot(r, grant)
+	for _, sourceRoot := range sources {
+		if sourceRoot.ResolvedRoot == source && sourceRoot.MemberID == turn.MemberID {
+			_, err := checkedProjectRoot(r, sourceRoot)
 			return err
 		}
 	}
@@ -139,42 +138,19 @@ func nonWorktreeRevision(attemptID domain.ID, tree, manifestSHA string) string {
 	return hash(strings.Join([]string{"directory", string(attemptID), tree, manifestSHA}, "\x00"))
 }
 
-func nonWorktreeVerificationGrant(r domain.Reader, turn domain.Turn, task domain.TaskDetails, project domain.Project) (domain.WorkspaceGrant, bool, error) {
-	var empty domain.WorkspaceGrant
-	if task.Mandate == nil || len(task.Mandate.GrantIDs) == 0 {
+func nonWorktreeVerificationRoot(r domain.Reader, turn domain.Turn, task domain.TaskDetails, project domain.Project) (domain.ProjectRoot, bool, error) {
+	var empty domain.ProjectRoot
+	if task.Mandate == nil {
 		return empty, false, nil
 	}
-	grants, err := taskGrants(r, turn.Scope, task, turn.MemberID)
+	sources, err := taskProjectRoots(r, turn.Scope, task, turn.MemberID)
 	if err != nil {
 		return empty, false, err
 	}
-	usable := make([]domain.WorkspaceGrant, 0, len(grants))
-	for _, grant := range grants {
-		if usableGrant(grant, turn.MemberID, task.WorkspaceWrite) {
-			usable = append(usable, grant)
-		}
-	}
-	if len(usable) == 0 {
-		if task.WorkspaceWrite {
-			return empty, false, nativeVerificationUnavailable
-		}
+	if len(sources) == 0 {
 		return empty, false, nil
 	}
-	slices.SortFunc(usable, func(a, b domain.WorkspaceGrant) int {
-		aProject := a.ResolvedRoot == project.RootPath
-		bProject := b.ResolvedRoot == project.RootPath
-		if aProject != bProject {
-			if aProject {
-				return -1
-			}
-			return 1
-		}
-		if byPath := cmp.Compare(a.ResolvedRoot, b.ResolvedRoot); byPath != 0 {
-			return byPath
-		}
-		return cmp.Compare(a.ID, b.ID)
-	})
-	return usable[0], true, nil
+	return sources[0], true, nil
 }
 
 func (s *Service) captureNonWorktreeVerificationTree(ctx context.Context, job run, receipt domain.ExecutionReceipt, planned *domain.NativeExecutionScope) (domain.NativeVerificationTree, error) {
@@ -183,7 +159,7 @@ func (s *Service) captureNonWorktreeVerificationTree(ctx context.Context, job ru
 		return empty, nil
 	}
 	var sourceRoot NodeRoot
-	var hasGrant bool
+	var hasRoot bool
 	err := s.read(ctx, func(r domain.Reader) error {
 		turn, err := r.Turn(job.turn.ID)
 		if err != nil {
@@ -196,7 +172,7 @@ func (s *Service) captureNonWorktreeVerificationTree(ctx context.Context, job ru
 		if err != nil {
 			return err
 		}
-		if task.Mandate == nil || len(task.Mandate.GrantIDs) == 0 ||
+		if task.Mandate == nil ||
 			task.Status != domain.TaskOpen ||
 			task.Assignment == nil || task.Assignment.MemberID != turn.MemberID ||
 			task.ActiveAttemptID != job.attempt.ID || task.Revision != job.attempt.TaskRevision {
@@ -205,12 +181,12 @@ func (s *Service) captureNonWorktreeVerificationTree(ctx context.Context, job ru
 		if _, err := taskAuthority(r, turn.Scope, task); err != nil {
 			return err
 		}
-		grant, ok, err := nonWorktreeVerificationGrant(r, turn, task, job.project)
+		projectRoot, ok, err := nonWorktreeVerificationRoot(r, turn, task, job.project)
 		if err != nil || !ok {
 			return err
 		}
-		hasGrant = true
-		sourceRoot, err = checkedGrantRoot(r, grant)
+		hasRoot = true
+		sourceRoot, err = checkedProjectRoot(r, projectRoot)
 		if err != nil {
 			return err
 		}
@@ -223,7 +199,7 @@ func (s *Service) captureNonWorktreeVerificationTree(ctx context.Context, job ru
 				return nativeVerificationUnavailable
 			}
 			for _, root := range record.Scope.Roots {
-				if root.Path == sourceRoot.LocalPath && (!task.WorkspaceWrite || root.Writable) {
+				if root.Path == sourceRoot.LocalPath && root.Writable {
 					return nil
 				}
 			}
@@ -231,7 +207,7 @@ func (s *Service) captureNonWorktreeVerificationTree(ctx context.Context, job ru
 		}
 		return nil
 	})
-	if err != nil || !hasGrant {
+	if err != nil || !hasRoot {
 		return empty, err
 	}
 	store := s.verifierPackDir()

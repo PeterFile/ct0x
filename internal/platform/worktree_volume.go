@@ -52,7 +52,7 @@ func readWorktreeVolume(r domain.Reader, t domain.Turn, attemptID domain.ID) (*d
 	return &record, nil
 }
 
-func (s *Service) prepareVolumeWorktree(ctx context.Context, job run, source domain.WorkspaceGrant, base string) (*domain.Worktree, error) {
+func (s *Service) prepareVolumeWorktree(ctx context.Context, job run, source domain.ProjectRoot, base string) (*domain.Worktree, error) {
 	directory, err := checkedNodeRoot(job.node.ResolveRoot, source.ResolvedRoot, source.ResourceKey)
 	if err != nil {
 		return nil, err
@@ -113,15 +113,15 @@ func (s *Service) prepareVolumeWorktree(ctx context.Context, job run, source dom
 		}
 		if key != source.ResourceKey {
 			if err := tx.InsertTurnExecutionRoot(domain.TurnExecutionRoot{
-				TurnID:        job.turn.ID,
-				NodeID:        job.project.NodeID,
-				ResourceKey:   key,
-				Scope:         job.turn.Scope,
-				AttemptID:     a.ID,
-				MemberID:      job.member.ID,
-				SourceGrantID: source.ID,
-				ResolvedRoot:  path,
-				CreatedAt:     now(),
+				TurnID:       job.turn.ID,
+				NodeID:       job.project.NodeID,
+				ResourceKey:  key,
+				Scope:        job.turn.Scope,
+				AttemptID:    a.ID,
+				MemberID:     job.member.ID,
+				SourceRootID: source.ID,
+				ResolvedRoot: path,
+				CreatedAt:    now(),
 			}); err != nil {
 				return err
 			}
@@ -134,7 +134,7 @@ func (s *Service) prepareVolumeWorktree(ctx context.Context, job run, source dom
 	return &tree, nil
 }
 
-func (s *Service) createVolumeCheckout(ctx context.Context, job run, source domain.WorkspaceGrant, base string) (workspacefs.WorktreeVolumeCheckout, error) {
+func (s *Service) createVolumeCheckout(ctx context.Context, job run, source domain.ProjectRoot, base string) (workspacefs.WorktreeVolumeCheckout, error) {
 	s.commit.Lock()
 	defer s.commit.Unlock()
 	if err := s.read(ctx, func(r domain.Reader) error { return verifyWorktreeLaunch(r, job, source) }); err != nil {

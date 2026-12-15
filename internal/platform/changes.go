@@ -23,55 +23,40 @@ func (s *Service) ChangeFile(ctx context.Context, project, run domain.ID, key st
 	})
 }
 
-func (job run) worktreeSourceGrant() domain.WorkspaceGrant {
-	for _, g := range job.grants {
-		if g.ResolvedRoot == job.project.RootPath && usableGrant(g, job.member.ID, true) {
+func (job run) worktreeSourceRoot() domain.ProjectRoot {
+	for _, g := range job.sources {
+		if g.ResolvedRoot == job.project.RootPath && g.MemberID == job.member.ID {
 			return g
 		}
 	}
-	return domain.WorkspaceGrant{}
+	return domain.ProjectRoot{}
 }
 
-func (job run) sourceChanges(ctx context.Context) map[string]map[string]bool {
-	var existing map[string]map[string]bool
+func (job run) sourceChanges(ctx context.Context) map[string]bool {
+	source := job.worktreeSourceRoot()
+	root, err := checkedNodeRoot(job.node.ResolveRoot, source.ResolvedRoot, source.ResourceKey)
+	if err != nil {
+		return nil
+	}
+	var base string
+	if tree := job.attempt.Worktree; tree != nil {
+		base = tree.BaseCommit
+	} else if marker, err := os.Lstat(filepath.Join(root.LocalPath, ".git")); err != nil || !(marker.IsDir() || marker.Mode().IsRegular()) {
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	for _, g := range job.grants {
-		if !usableGrant(g, job.member.ID, true) {
-			continue
-		}
-		root, err := checkedNodeRoot(job.node.ResolveRoot, g.ResolvedRoot, g.ResourceKey)
-		if err != nil {
-			continue
-		}
-		var base string
-		if job.attempt.Worktree != nil && g.ResolvedRoot == job.project.RootPath {
-			base = job.attempt.Worktree.BaseCommit
-		} else {
-			if _, err := os.Lstat(filepath.Join(root.LocalPath, ".git")); err != nil {
-				continue
-			}
-			base, err = workspacefs.ResolveWorktreeBase(ctx, root.LocalPath)
-			if err != nil {
-				continue
-			}
-		}
-		paths, err := workspacefs.WorktreeSourceChanges(ctx, root.LocalPath, base)
-		if err != nil {
-			slog.Warn("未能核对原目录已有变更", "attempt_id", job.attempt.ID)
-			continue
-		}
-		if existing == nil {
-			existing = make(map[string]map[string]bool)
-		}
-		existing[g.ResourceKey] = paths
+	paths, err := workspacefs.WorktreeSourceChanges(ctx, root.LocalPath, base)
+	if err != nil {
+		slog.Warn("未能核对原目录已有变更", "turn_id", job.turn.ID)
+		return nil
 	}
-	return existing
+	return paths
 }
 
 func (s *Service) captureWorktreeChanges(ctx context.Context, job run, seal domain.WorktreeSeal, volume volumeCompletion) (domain.WorktreeSeal, domain.RunChanges) {
 	var result domain.RunChanges
-	source := job.worktreeSourceGrant()
+	source := job.worktreeSourceRoot()
 	directory, err := checkedNodeRoot(job.node.ResolveRoot, source.ResolvedRoot, source.ResourceKey)
 	if err != nil {
 		slog.Warn("原目录身份变化，未记录工作树变更", "attempt_id", job.attempt.ID)
@@ -101,7 +86,7 @@ func (s *Service) captureWorktreeChanges(ctx context.Context, job run, seal doma
 		} else if !preview.Changed {
 			return nil
 		}
-		files, partial, err := diff.Changes(job.preexisting[source.ResourceKey])
+		files, partial, err := diff.Changes(job.preexisting)
 		if err != nil {
 			return err
 		}
@@ -117,21 +102,14 @@ func (s *Service) captureWorktreeChanges(ctx context.Context, job run, seal doma
 }
 
 func (s *Service) observeProject(ctx context.Context, job *run, cwd string) error {
-	root, err := checkedNodeRoot(job.node.ResolveRoot, job.project.RootPath, job.project.RootResourceKey)
+	source := job.worktreeSourceRoot()
+	root, err := checkedNodeRoot(job.node.ResolveRoot, source.ResolvedRoot, source.ResourceKey)
 	if err != nil || root.LocalPath != cwd {
 		return domain.Problem{Code: domain.PreconditionFailed, Message: "执行目录与项目工作副本不一致"}
 	}
 	inventory := workspacefs.NativeInventoryRoot{Path: root.LocalPath, ResourceKey: root.ResourceKey}
 	if s.validateNativeInventoryRoots([]workspacefs.NativeInventoryRoot{inventory}) != nil || containsPath(s.cfg.DataDir, cwd) || containsPath(cwd, s.cfg.DataDir) {
 		return nil
-	}
-	if marker, err := os.Lstat(filepath.Join(cwd, ".git")); err == nil && (marker.IsDir() || marker.Mode().IsRegular()) {
-		check, cancel := context.WithTimeout(ctx, 2*time.Second)
-		paths, err := workspacefs.WorktreeSourceChanges(check, cwd, "")
-		cancel()
-		if err == nil {
-			job.preexisting = map[string]map[string]bool{root.ResourceKey: paths}
-		}
 	}
 	job.projectBefore, err = workspacefs.ObserveProject(ctx, inventory)
 	if err != nil {

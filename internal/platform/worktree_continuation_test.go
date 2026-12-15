@@ -17,7 +17,7 @@ import (
 type answerWorkspace struct {
 	collaborationFixture
 	root  string
-	grant domain.WorkspaceGrant
+	grant domain.ProjectRoot
 }
 
 func (f answerWorkspace) git(t *testing.T, args ...string) string {
@@ -182,7 +182,7 @@ func TestWorktreeAnswerContinuation(t *testing.T) {
 }
 
 func TestWorktreeAnswerBoundary(t *testing.T) {
-	for _, kind := range []string{"tamper", "head", "branch", "missing_native_receipt", "unrelated_attempt", "confirmed", "discard", "applied", "revoked", "scope"} {
+	for _, kind := range []string{"tamper", "head", "branch", "missing_native_receipt", "unrelated_attempt", "confirmed", "discard", "applied", "scope"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newAnswerWorkspace(t, false)
 			first := f.next(t)
@@ -234,30 +234,6 @@ func TestWorktreeAnswerBoundary(t *testing.T) {
 					Revision: preview.Revision, Confirmation: preview.Confirmation}, key("discard")); err != nil {
 					t.Fatal(err)
 				}
-			case "revoked":
-				if _, err := f.s.RevokeGrant(f.ctx, f.scope, f.grant.ID, key("revoke")); err != nil {
-					t.Fatal(err)
-				}
-				f.answer(t, q)
-				waitFor(t, func() bool {
-					var queued []domain.Wakeup
-					err := f.db.View(f.ctx, func(r domain.Reader) error {
-						var err error
-						queued, err = r.WakeupQueue(1, domain.Wakeup{}, domain.WakeupProvider{ID: "test"})
-						return err
-					})
-					return err == nil && len(queued) == 0
-				})
-				if task, err := f.s.Task(f.ctx, f.scope, f.task.ID); err != nil || task.ActiveAttemptID != first.identity.AttemptID || len(f.running) != 0 {
-					t.Fatalf("撤销授权后仍启动了续办 %v", err)
-				}
-				if _, err := f.s.StartAttempt(f.ctx, f.scope, f.task.ID, domain.AttemptInput{}, key("retry")); err == nil {
-					t.Fatal("授权已撤销仍能启动")
-				}
-				if rows, err := f.s.Changes(f.ctx, f.scope, domain.ChangesQuery{TaskID: f.task.ID}); err != nil || len(rows.Items) != 0 {
-					t.Fatalf("撤权后仍可查看 %v %v", rows, err)
-				}
-				return
 			case "scope":
 				other := f.fixtureChannel(t, "另一个频道", "other")
 				if _, err := f.s.AnswerDecision(f.ctx, q.ID, domain.AnswerInput{Version: q.Version, Text: "是", ChatSource: &domain.ChatAnswerSource{Scope: other, MessageID: q.SourceMessageID}}, key("other")); err == nil {

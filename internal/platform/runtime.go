@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"math/rand/v2"
+
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,12 +26,12 @@ type run struct {
 	session          domain.Session
 	project          domain.Project
 	node             *executionNode
-	grants           []domain.WorkspaceGrant
+	sources          []domain.ProjectRoot
 	worktreeEligible bool
 	previousWorktree domain.ID
 	previousRevision string
 	continuation     *workspacefs.WorktreeContinuation
-	preexisting      map[string]map[string]bool
+	preexisting      map[string]bool
 	nativeBefore     *workspacefs.NativeSamples
 	projectBefore    *workspacefs.ProjectSnapshot
 }
@@ -212,25 +213,35 @@ func (s *Service) scheduleWakeups(ctx context.Context, batch int) {
 	}
 }
 
-func taskGrants(tx domain.Reader, scope domain.Scope, t domain.TaskDetails, member domain.ID) ([]domain.WorkspaceGrant, error) {
-	var grants []domain.WorkspaceGrant
+func projectRoots(r domain.Reader, scope domain.Scope, member domain.ID) ([]domain.ProjectRoot, error) {
+	project, err := r.Project(scope.ProjectID)
+	if err != nil || project.RootPath == "" {
+		return nil, err
+	}
+	if project.RootResourceKey == "" {
+		return nil, domain.PreconditionFailed
+	}
+	return []domain.ProjectRoot{{ID: project.ID, NodeID: project.NodeID, MemberID: member, ResolvedRoot: project.RootPath, ResourceKey: project.RootResourceKey}}, nil
+}
+
+func taskProjectRoots(r domain.Reader, scope domain.Scope, t domain.TaskDetails, member domain.ID) ([]domain.ProjectRoot, error) {
 	if t.Mandate == nil || t.Mandate.AssigneeMemberID != member {
-		return grants, nil
+		return nil, nil
 	}
-	for _, id := range t.Mandate.GrantIDs {
-		grant, err := tx.Grant(scope, id)
-		if err != nil {
-			return nil, err
-		}
-		if !usableGrant(grant, member, false) {
-			return nil, domain.Forbidden
-		}
-		if !t.WorkspaceWrite {
-			grant.GrantInput.Scope = domain.ReadOnly
-		}
-		grants = append(grants, grant)
+	return projectRoots(r, scope, member)
+}
+
+func checkAttemptRoot(r domain.Reader, scope domain.Scope, t domain.TaskDetails) error {
+	roots, err := taskProjectRoots(r, scope, t, t.Assignment.MemberID)
+	if err != nil {
+		return err
 	}
-	return grants, nil
+	for _, source := range roots {
+		if _, err := checkedProjectRoot(r, source); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) {
@@ -364,6 +375,12 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 				if attempt.State != domain.RunStarting || attempt.TaskRevision != task.Revision || attempt.AssignmentID != task.Assignment.ID {
 					return suppress()
 				}
+				if err := checkAttemptRoot(tx, w.Scope, task); err != nil {
+					if errors.Is(err, domain.PreconditionFailed) {
+						return suppress()
+					}
+					return err
+				}
 			}
 			if task.ActiveAttemptID != "" && task.ActiveAttemptID != w.AttemptID && task.Assignment.MemberID == member.ID {
 				attempt, err := tx.Attempt(w.ProjectID, task.ActiveAttemptID)
@@ -451,17 +468,11 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			}
 			through = message.Sequence
 		}
-		var grants []domain.WorkspaceGrant
+		var sources []domain.ProjectRoot
 		if w.TaskID == "" || task.Assignment == nil || task.Assignment.MemberID == member.ID {
-			grants, err = taskGrants(tx, w.Scope, task, member.ID)
-			if errors.Is(err, domain.Forbidden) || errors.Is(err, domain.NotFound) {
-				return suppress()
-			}
+			sources, err = projectRoots(tx, w.Scope, member.ID)
 			if err != nil {
 				return err
-			}
-			if task.WorkspaceWrite && task.Assignment != nil && task.Assignment.MemberID == member.ID && len(grants) == 0 {
-				return suppress()
 			}
 		}
 		at := now()
@@ -512,22 +523,11 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			}
 		}
 		var pendingWrites []domain.TurnExecutionRoot
-		if len(grants) > 0 && task.WorkspaceWrite {
-			for _, g := range grants {
-				if g.GrantInput.Scope == domain.ReadWrite {
-					pendingWrites = append(pendingWrites, domain.TurnExecutionRoot{
-						TurnID:        turn.ID,
-						NodeID:        g.NodeID,
-						ResourceKey:   g.ResourceKey,
-						Scope:         w.Scope,
-						AttemptID:     attempt.ID,
-						MemberID:      w.MemberID,
-						SourceGrantID: g.ID,
-						ResolvedRoot:  g.ResolvedRoot,
-						CreatedAt:     at,
-					})
-				}
-			}
+		for _, g := range sources {
+			pendingWrites = append(pendingWrites, domain.TurnExecutionRoot{
+				TurnID: turn.ID, NodeID: g.NodeID, ResourceKey: g.ResourceKey, Scope: w.Scope,
+				AttemptID: attempt.ID, MemberID: w.MemberID, SourceRootID: g.ID, ResolvedRoot: g.ResolvedRoot, CreatedAt: at,
+			})
 		}
 		if len(pendingWrites) > 0 {
 			if err := rejectOverlappingExecutionRoots(tx, pendingWrites); err != nil {
@@ -551,26 +551,26 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		if subarea == "" {
 			subarea = trigger.SubareaID
 		}
-		job = run{subareaID: subarea, turn: turn, wakeup: w, member: member, attempt: attempt, session: session, project: project, grants: grants,
+		job = run{subareaID: subarea, turn: turn, wakeup: w, member: member, attempt: attempt, session: session, project: project, sources: sources,
 			node:             node,
 			previousWorktree: previousWorktree,
-			worktreeEligible: task.Kind == domain.CodingTask && task.WorkspaceWrite && task.Assignment != nil && task.Assignment.MemberID == member.ID}
+			worktreeEligible: len(sources) > 0 && task.Assignment != nil && task.Assignment.MemberID == member.ID}
 		return nil
 	})
 	return job, err
 }
 
-func rejectOverlappingClaims(tx domain.Reader, _ []domain.Turn, writes []domain.WorkspaceGrant) error {
+func rejectOverlappingClaims(tx domain.Reader, _ []domain.Turn, writes []domain.ProjectRoot) error {
 	if len(writes) == 0 {
 		return nil
 	}
 	pending := make([]domain.TurnExecutionRoot, 0, len(writes))
 	for _, g := range writes {
 		pending = append(pending, domain.TurnExecutionRoot{
-			NodeID:        g.NodeID,
-			ResourceKey:   g.ResourceKey,
-			SourceGrantID: g.ID,
-			ResolvedRoot:  g.ResolvedRoot,
+			NodeID:       g.NodeID,
+			ResourceKey:  g.ResourceKey,
+			SourceRootID: g.ID,
+			ResolvedRoot: g.ResolvedRoot,
 		})
 	}
 	return rejectOverlappingExecutionRoots(tx, pending)
@@ -664,7 +664,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 		}
 	}
 	if err == nil {
-		if len(job.grants) > 0 && job.attempt.ID != "" {
+		if len(job.sources) > 0 {
 			job.preexisting = job.sourceChanges(ctx)
 		}
 		plan, err = s.prepareRun(ctx, job)
@@ -698,7 +698,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 			plan.nativeBaseline, err = s.captureNativeBaseline(ctx, job.turn, scope, job.nativeBefore)
 		}
 	}
-	if err == nil && plan.request.NativeScope == nil && job.turn.TaskID == "" && job.subareaID == "" && plan.request.CWD != "" {
+	if err == nil && plan.request.NativeScope == nil && job.attempt.Worktree == nil && len(job.sources) > 0 {
 		err = s.observeProject(ctx, &job, plan.request.CWD)
 	}
 	if err == nil && plan.request.CWD == "" {
@@ -752,7 +752,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 	finalizeTimeout := 10 * time.Second
 	if useVolume {
 		finalizeTimeout = 2*time.Minute + 90*time.Second
-	} else if (plan.request.NativeScope != nil && job.attempt.Worktree != nil || job.attempt.Worktree == nil && len(job.grants) > 0) && receipt.State == domain.RunSucceeded {
+	} else if (plan.request.NativeScope != nil && job.attempt.Worktree != nil || job.attempt.Worktree == nil && len(job.sources) > 0) && receipt.State == domain.RunSucceeded {
 		finalizeTimeout += 90 * time.Second
 	}
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalizeTimeout)
@@ -818,7 +818,7 @@ func (s *Service) createWorktree(ctx context.Context, job run, useVolume bool) (
 	if job.attempt.ID == "" {
 		return nil, domain.Forbidden
 	}
-	source := job.worktreeSourceGrant()
+	source := job.worktreeSourceRoot()
 	if source.ID == "" {
 		if !job.wakeup.UseWorktree && job.continuation == nil {
 			return nil, nil
@@ -887,15 +887,15 @@ func (s *Service) createWorktree(ctx context.Context, job run, useVolume bool) (
 			return nil
 		}
 		return tx.InsertTurnExecutionRoot(domain.TurnExecutionRoot{
-			TurnID:        job.turn.ID,
-			NodeID:        job.project.NodeID,
-			ResourceKey:   key,
-			Scope:         job.turn.Scope,
-			AttemptID:     a.ID,
-			MemberID:      job.member.ID,
-			SourceGrantID: source.ID,
-			ResolvedRoot:  path,
-			CreatedAt:     now(),
+			TurnID:       job.turn.ID,
+			NodeID:       job.project.NodeID,
+			ResourceKey:  key,
+			Scope:        job.turn.Scope,
+			AttemptID:    a.ID,
+			MemberID:     job.member.ID,
+			SourceRootID: source.ID,
+			ResolvedRoot: path,
+			CreatedAt:    now(),
 		})
 	})
 	if err != nil {
@@ -904,7 +904,7 @@ func (s *Service) createWorktree(ctx context.Context, job run, useVolume bool) (
 	return &tree, nil
 }
 
-func (s *Service) pinWorktreeBase(ctx context.Context, job run, source domain.WorkspaceGrant, base, path string) error {
+func (s *Service) pinWorktreeBase(ctx context.Context, job run, source domain.ProjectRoot, base, path string) error {
 	return s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
 		if err := verifyWorktreeLaunch(tx, job, source); err != nil {
 			return err
@@ -927,7 +927,7 @@ func (s *Service) pinWorktreeBase(ctx context.Context, job run, source domain.Wo
 	})
 }
 
-func verifyWorktreeLaunch(r domain.Reader, job run, source domain.WorkspaceGrant) error {
+func verifyWorktreeLaunch(r domain.Reader, job run, source domain.ProjectRoot) error {
 	turn, err := r.Turn(job.turn.ID)
 	if err != nil {
 		return err
@@ -946,17 +946,17 @@ func verifyWorktreeLaunch(r domain.Reader, job run, source domain.WorkspaceGrant
 	if _, err := taskAuthority(r, turn.Scope, task); err != nil {
 		return err
 	}
-	grant, err := r.Grant(turn.Scope, source.ID)
+	project, err := r.Project(turn.ProjectID)
 	if err != nil {
 		return err
 	}
-	if grant.ResourceKey != source.ResourceKey || grant.NodeID != source.NodeID || grant.ResolvedRoot != source.ResolvedRoot || !usableGrant(grant, job.member.ID, true) {
-		return domain.Forbidden
+	if project.ID != source.ID || project.NodeID != source.NodeID || project.RootResourceKey != source.ResourceKey || project.RootPath != source.ResolvedRoot {
+		return domain.PreconditionFailed
 	}
 	return nil
 }
 
-func (s *Service) createAuthorizedWorktree(ctx context.Context, job run, source domain.WorkspaceGrant, dir, base string) (domain.Worktree, error) {
+func (s *Service) createAuthorizedWorktree(ctx context.Context, job run, source domain.ProjectRoot, dir, base string) (domain.Worktree, error) {
 	s.commit.Lock()
 	defer s.commit.Unlock()
 	if err := s.read(ctx, func(r domain.Reader) error { return verifyWorktreeLaunch(r, job, source) }); err != nil {
@@ -1146,22 +1146,17 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			slog.Error("非工作树固定代码快照保存失败", "attempt_id", job.attempt.ID, "error", err)
 		}
 	}
-	var nativeGrants []domain.ID
+	var nativeSources []domain.ID
 	if job.nativeBefore != nil && workerDrained && receipt.NativeWorker != nil && receipt.State != domain.RunNotStarted && scheduler.ProvenTerminal(receipt.State) {
-		changes, nativeGrants = s.captureNativeChanges(ctx, job, receipt, plan)
+		changes, nativeSources = s.captureNativeChanges(ctx, job, receipt, plan)
 	}
 	if job.projectBefore != nil && receipt.State != domain.RunNotStarted && scheduler.ProvenTerminal(receipt.State) {
-		files, partial, err := job.projectBefore.Changes(ctx, job.preexisting[job.project.RootResourceKey])
+		files, partial, err := job.projectBefore.Changes(ctx, job.preexisting)
 		if err != nil {
 			slog.Warn("未能核对项目运行后的文件变化", "turn_id", job.turn.ID)
 		} else {
-			changes = domain.RunChanges{Scope: job.turn.Scope, RunID: job.turn.ID, MemberID: job.member.ID, Source: "native", Files: files, Partial: partial}
+			changes = domain.RunChanges{Scope: job.turn.Scope, RunID: job.turn.ID, AttemptID: job.attempt.ID, MemberID: job.member.ID, Source: "native", Files: files, Partial: partial}
 		}
-	}
-	var toolRoots []domain.TurnExecutionRoot
-	if job.attempt.ID != "" && receipt.State != domain.RunNotStarted && scheduler.ProvenTerminal(receipt.State) &&
-		(job.attempt.Worktree == nil || len(job.grants) > 1) && (job.nativeBefore == nil || len(nativeGrants) > 0) {
-		changes, toolRoots = s.withToolChanges(ctx, job, changes)
 	}
 	var ordinary ordinaryKernelExit
 	if plan.request.OrdinaryKernel {
@@ -1319,8 +1314,9 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			return err
 		}
 		if terminal {
-			if len(changes.Files) > 0 && (len(nativeGrants) == 0 || nativeChangesAuthorized(tx, job, *plan.request.NativeScope)) {
-				if err := saveFileChanges(tx, job, t, changes, nativeGrants, toolRoots); err != nil {
+			if len(changes.Files) > 0 && (len(nativeSources) == 0 || nativeChangesAuthorized(tx, job, *plan.request.NativeScope)) {
+				changes.ReplyMessageID, changes.CreatedAt = t.ReplyMessageID, t.UpdatedAt
+				if err := tx.InsertRunChanges(changes); err != nil {
 					return err
 				}
 			}

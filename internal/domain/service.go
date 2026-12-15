@@ -73,7 +73,6 @@ const (
 	EventDelivery   EventType = "delivery"
 	EventMember     EventType = "member"
 	EventPolicy     EventType = "policy"
-	EventGrant      EventType = "grant"
 	EventSession    EventType = "session"
 	EventTurn       EventType = "turn"
 	EventTask       EventType = "task"
@@ -163,11 +162,7 @@ type Service interface {
 	SendMessage(context.Context, Scope, MessageInput, Mutation) (MessageResult, error)
 	RerouteMessage(context.Context, Scope, ID, RerouteMessageInput, Mutation) (MessageResult, error)
 	Policy(context.Context, Scope) (Policy, error)
-	PreviewPolicy(context.Context, Scope, PolicyPreviewInput) (PolicyPreview, error)
 	SavePolicy(context.Context, Scope, PolicyInput, Mutation) (Policy, error)
-	Grants(context.Context, Scope, PageQuery) (Page[WorkspaceGrant], error)
-	SaveGrant(context.Context, Scope, ID, GrantInput, Mutation) (WorkspaceGrant, error)
-	RevokeGrant(context.Context, Scope, ID, Mutation) (WorkspaceGrant, error)
 	Sessions(context.Context, Scope, PageQuery) (Page[Session], error)
 	SessionContext(context.Context, Scope, ID, PageQuery) (SessionContext, error)
 	CompactSession(context.Context, Scope, ID, Mutation) (Session, error)
@@ -228,8 +223,8 @@ type Service interface {
 	AgentRun(context.Context, ID) (AgentRun, error)
 	AgentRunActivity(context.Context, ID, PageQuery) (RunActivity, error)
 	AgentRunTrace(context.Context, ID) (RunTrace, error)
-	AuthenticateMember(context.Context, string) (ExecutionIdentity, error)
 	ListMemberTools(context.Context, ExecutionIdentity) ([]ToolName, error)
+	AuthenticateMember(context.Context, string) (ExecutionIdentity, error)
 	CallMemberTool(context.Context, ExecutionIdentity, MemberCall) (any, error)
 	ObserveMCP(context.Context, ExecutionIdentity)
 }

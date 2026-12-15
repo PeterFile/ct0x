@@ -19,7 +19,7 @@ func seedContractFixture(t *testing.T, dbPath string) *Store {
 	stmts := []string{
 		`INSERT INTO workspaces(id, name, is_default) VALUES('ws1','WS',0)`,
 		`INSERT INTO agent_profiles(id, workspace_id, name, role, provider_id, created_at, updated_at) VALUES('researcher','ws1','Researcher','researcher','pi','` + stamp + `','` + stamp + `'),('preset-general-collaborator','ws1','Analyst','researcher','pi','` + stamp + `','` + stamp + `')`,
-		`INSERT INTO projects(id, workspace_id, name, description, root_path, node_id, default_policy_tier, created_at) VALUES('p1','ws1','P1','','/tmp/p1',(SELECT id FROM execution_nodes WHERE is_default=1),'chat_only','` + stamp + `')`,
+		`INSERT INTO projects(id, workspace_id, name, description, root_path, node_id, created_at) VALUES('p1','ws1','P1','','/tmp/p1',(SELECT id FROM execution_nodes WHERE is_default=1),'` + stamp + `')`,
 		`INSERT INTO channels(id, project_id, name, description, created_at) VALUES('c1','p1','general','','` + stamp + `')`,
 		`INSERT INTO channels(id, project_id, name, description, created_at) VALUES('c2','p1','ops','','` + stamp + `')`,
 		`INSERT INTO channel_members(id, project_id, channel_id, name, role, lifecycle, status, created_at) VALUES('m_temp','p1','c1','Temp Worker','worker','temporary','active','` + stamp + `')`,
@@ -188,7 +188,7 @@ func TestDDLContractZeroMemberPresetDedup(t *testing.T) {
 	stamp := nowUTC()
 
 	if _, err := st.writeDB.ExecContext(ctx,
-		`INSERT INTO channel_policies(id, project_id, channel_id, revision, is_current, tier, enabled, allow_zero_member_preset, allow_zero_member_create, preferred_profile_id, created_at) VALUES('pol_zm_1','p1','c1',1,1,'read_only_collab',1,1,1,'researcher',?)`,
+		`INSERT INTO channel_policies(id, project_id, channel_id, revision, is_current, enabled, allow_zero_member_preset, allow_zero_member_create, preferred_profile_id, created_at) VALUES('pol_zm_1','p1','c1',1,1,1,1,1,'researcher',?)`,
 		stamp); err != nil {
 		t.Fatalf("insert channel_policies zero-member row failed: %v", err)
 	}
@@ -236,11 +236,10 @@ func TestDDLContractGroupADispatchIntentsAndPanelAllowPrep(t *testing.T) {
 	ctx := context.Background()
 	stamp := nowUTC()
 
-	// Zero-member channel c2 allows panel-authorized allow_preparation=1 without preauthorization_message_id.
 	if _, err := st.writeDB.ExecContext(ctx,
-		`INSERT INTO channel_policies(id, project_id, channel_id, revision, is_current, tier, enabled, allow_preparation, authorized_by, created_at) VALUES('pol_c2_panel','p1','c2',1,1,'read_only_collab',1,1,'user',?)`,
+		`INSERT INTO channel_policies(id, project_id, channel_id, revision, is_current, enabled, allow_preparation, authorized_by, created_at) VALUES('pol_c2_panel','p1','c2',1,1,1,1,'user',?)`,
 		stamp); err != nil {
-		t.Fatalf("expected panel-authorized allow_preparation=1 without anchor message to succeed: %v", err)
+		t.Fatalf("expected panel-authorized allow_preparation=1 to succeed: %v", err)
 	}
 
 	// Group A: zero-member channel c2 message + pending dispatch intent in one transaction.
@@ -323,37 +322,8 @@ func TestDDLContractMultiDirGrantsAndDecisionsCheck(t *testing.T) {
 	ctx := context.Background()
 	stamp := nowUTC()
 
-	// Multi-directory workspace_grants allowed for same member + scope; duplicate same directory rejected.
-	if _, err := st.writeDB.ExecContext(ctx,
-		`INSERT INTO workspace_grants(id, project_id, channel_id, member_id, root, resolved_root, resource_key, scope, node_id, created_at) VALUES('wg1','p1','c1','m_temp','/tmp/d1','/tmp/d1','workspace:/tmp/d1','read_write',(SELECT node_id FROM projects WHERE id='p1'),?)`,
-		stamp); err != nil {
-		t.Fatalf("insert wg1 failed: %v", err)
-	}
-	if _, err := st.writeDB.ExecContext(ctx,
-		`INSERT INTO workspace_grants(id, project_id, channel_id, member_id, root, resolved_root, resource_key, scope, node_id, created_at) VALUES('wg2','p1','c1','m_temp','/tmp/d2','/tmp/d2','workspace:/tmp/d2','read_write',(SELECT node_id FROM projects WHERE id='p1'),?)`,
-		stamp); err != nil {
-		t.Fatalf("multi-directory grant wg2 failed: %v", err)
-	}
-	if _, err := st.writeDB.ExecContext(ctx,
-		`INSERT INTO workspace_grants(id, project_id, channel_id, member_id, root, resolved_root, resource_key, scope, node_id, created_at) VALUES('wg_dup','p1','c1','m_temp','/tmp/d1','/tmp/d1','workspace:/tmp/d1','read_write',(SELECT node_id FROM projects WHERE id='p1'),?)`,
-		stamp); err == nil {
-		t.Fatalf("expected duplicate active grant on same directory+scope to fail")
-	}
-	if _, err := st.writeDB.ExecContext(ctx, `UPDATE workspace_grants SET scope='read_only' WHERE id='wg1'`); err == nil {
-		t.Fatalf("expected core field mutation on workspace_grants to fail")
-	}
-	if _, err := st.writeDB.ExecContext(ctx, `UPDATE workspace_grants SET status='revoked', revoked_at=?, revoked_by='user' WHERE id='wg1'`, stamp); err != nil {
-		t.Fatalf("revoke wg1 failed: %v", err)
-	}
-	if _, err := st.writeDB.ExecContext(ctx, `UPDATE workspace_grants SET status='active', revoked_at=NULL WHERE id='wg1'`); err == nil {
-		t.Fatalf("expected unrevoke of workspace_grants to fail")
-	}
-	if _, err := st.writeDB.ExecContext(ctx, `DELETE FROM workspace_grants WHERE id='wg1'`); err == nil {
-		t.Fatalf("expected delete of workspace_grants to fail")
-	}
-
 	var removed int
-	if err := st.writeDB.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('artifacts','artifact_versions','artifact_read_grants','submission_artifacts')`).Scan(&removed); err != nil || removed != 0 {
+	if err := st.writeDB.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('workspace_grants','task_delegation_directory_reads','artifacts','artifact_versions','artifact_read_grants','submission_artifacts')`).Scan(&removed); err != nil || removed != 0 {
 		t.Fatalf("仍有旧成果表 %d %v", removed, err)
 	}
 	// Decisions status/answer consistency CHECK.

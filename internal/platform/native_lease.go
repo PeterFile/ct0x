@@ -16,7 +16,7 @@ func armNativeWorker(tx domain.Transaction, job run, planned *domain.NativeExecu
 		return err
 	}
 	if current == nil || current.Fingerprint() != planned.Fingerprint() || lease.ScopeHash != current.Fingerprint() {
-		return domain.Problem{Code: domain.PreconditionFailed, Message: "执行端的目录授权或物理身份已变化"}
+		return domain.Problem{Code: domain.PreconditionFailed, Message: "执行端的工作目录或物理身份已变化"}
 	}
 	writable := len(nativeInventoryRoots(*current)) != 0
 	if writable != (len(baseline.SHA256) == 64 && baseline.Size > 0) {

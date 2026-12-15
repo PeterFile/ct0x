@@ -29,7 +29,7 @@ func TestTerminalLedgerReopensNewDatabaseAndFencesScopedRuns(t *testing.T) {
 			return err
 		}
 		project := domain.Project{ID: scope.ProjectID, WorkspaceID: defaultWorkspaceID, NodeID: node,
-			ProjectInput: domain.ProjectInput{Name: "原项目", PolicyTier: domain.ChatOnly}, CreatedAt: at}
+			ProjectInput: domain.ProjectInput{Name: "原项目"}, CreatedAt: at}
 		if err := tx.InsertProject(project); err != nil {
 			return err
 		}

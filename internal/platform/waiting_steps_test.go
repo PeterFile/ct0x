@@ -62,7 +62,7 @@ func TestWaitingReplySteps(t *testing.T) {
 func TestWaitingTaskSteps(t *testing.T) {
 	f := newFixture(t)
 	api := libraryAPI(t, f)
-	scope, task, grant := ordinaryChatWriteTask(t, f, api)
+	scope, task, _ := ordinaryChatWriteTask(t, f, api)
 	next, finish := waitingStepRuns(t, f, 13)
 	req := next()
 	question, err := policyMCP[domain.Decision](t, api, req.MCPToken, domain.ToolProposeTaskDecision, domain.ToolProposeDecisionInput{
@@ -94,12 +94,7 @@ func TestWaitingTaskSteps(t *testing.T) {
 		steps.Tools[0].Index != 2 || steps.Tools[11].Index != 13 {
 		t.Fatalf("待答步骤预览错配 %+v", steps)
 	}
-	if _, err := f.s.RevokeGrant(f.ctx, scope, grant.ID, key("revoke")); err != nil {
-		t.Fatal(err)
-	}
-	if read() != nil {
-		t.Fatal("撤权后不应再提供步骤")
-	}
+
 }
 
 func waitingStepRuns(t *testing.T, f fixture, count int) (func() domain.RunRequest, chan<- string) {

@@ -100,7 +100,7 @@ func TestHeldDiscussionRepliesDoNotAdmitInvestigation(t *testing.T) {
 				responder = f.member(t, "受邀讨论成员", domain.Permanent)
 			}
 			background := f.message(t, domain.MessageInput{Content: "已有记录：导出表头", RecipientMemberIDs: []domain.ID{"unavailable-history-recipient"}}, key("hold history")).Message
-			if _, err := f.s.SavePolicy(f.ctx, background.Scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true, MaxInviteHops: 1, DiscussionBudget: 1}, key("discussion policy")); err != nil {
+			if _, err := f.s.SavePolicy(f.ctx, background.Scope, domain.PolicyInput{Enabled: true, AllowPreparation: true, MaxInviteHops: 1, DiscussionBudget: 1}, key("discussion policy")); err != nil {
 				t.Fatal(err)
 			}
 			const reply = "收到，先不调查‘只有表头’。"
@@ -206,8 +206,8 @@ func TestWorkHeldInQuotedSourceRequiresCurrentWorkDirective(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true,
-		AllowPreparation: true, AllowAutoText: true}, key("allow planned tasks")); err != nil {
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Enabled: true,
+		AllowPreparation: true}, key("allow planned tasks")); err != nil {
 		t.Fatal(err)
 	}
 	hold := f.routedMessage(t, domain.MessageInput{Content: "先不要执行，先记录导出只有表头的情况。",
@@ -256,7 +256,8 @@ func TestWorkHeldInQuotedSourceRequiresCurrentWorkDirective(t *testing.T) {
 }
 
 func TestDiscussionFirstRejectsTaskProposalInMentionedChat(t *testing.T) {
-	f, member, _, _ := projectRootWriteFixture(t)
+	f := newFixture(t)
+	member := f.member(t, "配置负责人", domain.Permanent)
 	api := libraryAPI(t, f)
 	sent := f.routedMessage(t, domain.MessageInput{Content: "@配置负责人 我们先讨论配置修改方案", RecipientMemberIDs: []domain.ID{member.ID}}, key("discuss first"), fixtureRouteSpec{})
 	run := startOfflineTask(t, f, "")
@@ -265,7 +266,7 @@ func TestDiscussionFirstRejectsTaskProposalInMentionedChat(t *testing.T) {
 	}
 	_, err := policyMCP[domain.MessageResult](t, api, run.request.MCPToken, domain.ToolCreateTask, domain.ToolCreateTaskInput{
 		ToolWrite: domain.ToolWrite{IdempotencyKey: "premature-work"}, SourceMessageID: sent.Message.ID,
-		Title: "修改配置", WorkspaceNeed: domain.WorkspaceWrite,
+		Title: "修改配置",
 	})
 	if !errors.Is(err, domain.Forbidden) {
 		t.Fatalf("讨论期间创建任务应被拒绝，得到 %v", err)
@@ -280,8 +281,8 @@ func TestPlanDiscussionNeedsCurrentStartBeforeWork(t *testing.T) {
 	f := newFixture(t)
 	owner := f.member(t, "导出开发", domain.Permanent)
 	reviewer := f.member(t, "队友", domain.Permanent)
-	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true,
-		AllowPreparation: true, AllowAutoText: true}, key("text policy")); err != nil {
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Enabled: true,
+		AllowPreparation: true}, key("text policy")); err != nil {
 		t.Fatal(err)
 	}
 	spec := fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "整理导出说明", SpeakerNames: []string{owner.Name}}

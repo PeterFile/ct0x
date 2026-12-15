@@ -13,6 +13,11 @@ func TestMemberWorkReadsOnlyScopedRunsAssignmentsAndDelegations(t *testing.T) {
 	f := collaborationSetup(t, false)
 	owner := f.next(t)
 	defer close(owner.release)
+	const prior = "讨论导出时区"
+	f.message(t, domain.MessageInput{Content: prior, RecipientMemberIDs: []domain.ID{f.owner.ID}}, key("earlier-discussion"))
+	chat := f.next(t)
+	close(chat.release)
+	f.waitForSettled(t, chat.identity.TurnID)
 	f.requestDelegation(t)
 	child := f.next(t)
 	defer close(child.release)
@@ -46,7 +51,7 @@ func TestMemberWorkReadsOnlyScopedRunsAssignmentsAndDelegations(t *testing.T) {
 		if member == f.owner.ID {
 			history := read(member, assigned.NextCursor)
 			if assigned.NextCursor == "" || len(history.Items) != 1 || history.Items[0].Section != "history" ||
-				history.Items[0].Title != "讨论此草稿，先提请授权" || history.NextCursor != "" {
+				history.Items[0].Title != prior || history.NextCursor != "" {
 				t.Fatalf("缺少先前讨论 %+v", history)
 			}
 		} else if assigned.NextCursor != "" {

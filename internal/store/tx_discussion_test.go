@@ -259,7 +259,7 @@ func TestDiscussionRejectsAnAnchorFromAnotherMessageAndRollsBack(t *testing.T) {
 func insertTestDiscussionPolicy(t *testing.T, f testFixture, tx domain.Transaction) {
 	t.Helper()
 	requireOK(t, tx.InsertPolicy(domain.Policy{ID: "group-policy", Scope: f.scope, Revision: 1, CreatedAt: f.at,
-		PolicyInput: domain.PolicyInput{Tier: domain.ChatOnly, Enabled: true, MaxAdmissions: 4, MaxInviteHops: 2, MaxMembers: 10, DiscussionBudget: 6}}))
+		PolicyInput: domain.PolicyInput{Enabled: true, MaxInviteHops: 2, MaxMembers: 10, DiscussionBudget: 6}}))
 }
 
 func insertTestDiscussionWake(t *testing.T, f testFixture, tx domain.Transaction, message, member domain.ID, reason string) domain.Wakeup {

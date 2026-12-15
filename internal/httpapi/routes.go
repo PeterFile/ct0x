@@ -131,9 +131,7 @@ func restRoutes(s domain.Service) []Route {
 		read(channelPath+"/policy", "", func(q request) (domain.Policy, error) {
 			return s.Policy(q.ctx, q.scope)
 		}),
-		read(channelPath+"/workspace-grants", pageFields, func(q request) (domain.Page[domain.WorkspaceGrant], error) {
-			return s.Grants(q.ctx, q.scope, q.page)
-		}),
+
 		read(channelPath+"/sessions", pageFields, func(q request) (domain.Page[domain.Session], error) {
 			return s.Sessions(q.ctx, q.scope, q.page)
 		}),
@@ -275,18 +273,7 @@ func restRoutes(s domain.Service) []Route {
 		change(http.MethodPut, channelPath+"/policy", "", http.StatusOK, func(q request, body domain.PolicyInput, mutation domain.Mutation) (domain.Policy, error) {
 			return s.SavePolicy(q.ctx, q.scope, body, mutation)
 		}),
-		change(http.MethodPost, channelPath+"/policy/preview", "", http.StatusOK, func(q request, body domain.PolicyPreviewInput, _ domain.Mutation) (domain.PolicyPreview, error) {
-			return s.PreviewPolicy(q.ctx, q.scope, body)
-		}),
-		change(http.MethodPost, channelPath+"/workspace-grants", "", http.StatusCreated, func(q request, body domain.GrantInput, mutation domain.Mutation) (domain.WorkspaceGrant, error) {
-			return s.SaveGrant(q.ctx, q.scope, "", body, mutation)
-		}),
-		change(http.MethodPatch, channelPath+"/workspace-grants/{grant}", "", http.StatusOK, func(q request, body domain.GrantInput, mutation domain.Mutation) (domain.WorkspaceGrant, error) {
-			return s.SaveGrant(q.ctx, q.scope, q.id("grant"), body, mutation)
-		}),
-		change(http.MethodDelete, channelPath+"/workspace-grants/{grant}", "", http.StatusOK, func(q request, _ noBody, mutation domain.Mutation) (domain.WorkspaceGrant, error) {
-			return s.RevokeGrant(q.ctx, q.scope, q.id("grant"), mutation)
-		}),
+
 		change(http.MethodPost, channelPath+"/sessions/{session}/compact", "", http.StatusOK, func(q request, _ noBody, mutation domain.Mutation) (domain.Session, error) {
 			return s.CompactSession(q.ctx, q.scope, q.id("session"), mutation)
 		}),

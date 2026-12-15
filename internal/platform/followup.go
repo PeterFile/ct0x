@@ -70,7 +70,7 @@ func (s *Service) routeSubarea(tx domain.Transaction, events *[]domain.Event, in
 		}
 		return finishMessageRoute(tx, events, intent, source, nil, domain.MessageRouteUnavailable, reason, nil)
 	}
-	proposal := &routeproposal.Proposal{Intent: routeproposal.Discuss, TaskID: task.ID, Workspace: routeproposal.Workspace{Need: routeproposal.NoWorkspaceNeed, Target: routeproposal.NoTarget, Limit: routeproposal.Unchanged}}
+	proposal := &routeproposal.Proposal{Intent: routeproposal.Discuss, TaskID: task.ID}
 	intent.RouteKind = "subarea_owner"
 	if len(intent.Input.RecipientMemberIDs) > 0 {
 		intent.RouteKind = "explicit"
@@ -94,9 +94,7 @@ func (s *Service) routeSubarea(tx domain.Transaction, events *[]domain.Event, in
 		return completeRoutedChat(tx, events, intent, source, proposal, domain.MessageRouteResolved, "", members)
 	}
 	var nextOwner domain.ID
-	if action != "supplement" || task.Status == domain.TaskCompleted {
-		action = "continue"
-	}
+	action = "continue"
 	if handoff {
 		nextOwner = members[0]
 		if task.Status != domain.TaskCompleted {

@@ -84,10 +84,10 @@ func checkedNodeRoot(resolve func(string) (NodeRoot, error), path, key string) (
 	return root, nil
 }
 
-func checkedGrantRoot(reader domain.Reader, grant domain.WorkspaceGrant) (NodeRoot, error) {
+func checkedProjectRoot(reader domain.Reader, sourceRoot domain.ProjectRoot) (NodeRoot, error) {
 	return checkedNodeRoot(func(path string) (NodeRoot, error) {
-		return resolveExecutionRoot(reader, grant.NodeID, path)
-	}, grant.ResolvedRoot, grant.ResourceKey)
+		return resolveExecutionRoot(reader, sourceRoot.NodeID, path)
+	}, sourceRoot.ResolvedRoot, sourceRoot.ResourceKey)
 }
 
 func loadExecutionNodes(ctx context.Context, db domain.Store, provider domain.Provider, configured []ExecutionNode) (domain.ExecutionNodeID, map[domain.ExecutionNodeID]*executionNode, error) {

@@ -56,10 +56,6 @@ func (s *Service) History(ctx context.Context, scope domain.Scope, q domain.Hist
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Message], error) { return r.History(scope, q) })
 }
 
-func (s *Service) Grants(ctx context.Context, scope domain.Scope, q domain.PageQuery) (domain.Page[domain.WorkspaceGrant], error) {
-	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.WorkspaceGrant], error) { return r.Grants(scope, q) })
-}
-
 func (s *Service) Sessions(ctx context.Context, scope domain.Scope, q domain.PageQuery) (domain.Page[domain.Session], error) {
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Session], error) { return r.Sessions(scope, q) })
 }
@@ -75,7 +71,7 @@ func (s *Service) Task(ctx context.Context, scope domain.Scope, id domain.ID) (d
 			return task, err
 		}
 		if _, err = taskAuthority(r, scope, task); err == nil {
-			_, err = taskGrants(r, scope, task, task.Assignment.MemberID)
+			err = checkAttemptRoot(r, scope, task)
 		}
 		if errors.Is(err, domain.Forbidden) || errors.Is(err, domain.PreconditionFailed) || errors.Is(err, domain.NotFound) {
 			task.Startable = false
@@ -155,7 +151,6 @@ func (s *Service) Policy(ctx context.Context, scope domain.Scope) (domain.Policy
 		if err != nil {
 			return p, err
 		}
-		p.EffectiveNetworkMode, err = policyNetworkMode(r, p)
 		return p, err
 	})
 }

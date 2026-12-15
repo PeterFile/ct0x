@@ -189,8 +189,9 @@ func TestCumulativeWorktreeChanges(t *testing.T) {
 			if len(changes("?channel_id=other")) != 0 || len(changes("?task_id=other")) != 0 {
 				t.Fatal("不应跨频道或任务返回合入结果")
 			}
-			if _, err := f.s.RevokeGrant(f.ctx, f.scope, f.grant.ID, key("revoke after apply")); err != nil || len(changes("")) != 0 {
-				t.Fatalf("撤权后不应继续显示合入记录 %v", err)
+			archived := true
+			if _, err := f.s.UpdateChannel(f.ctx, f.scope, domain.ScopeUpdate{Archived: &archived}, key("archive after apply")); err != nil || len(changes("")) != 0 {
+				t.Fatalf("归档后不应继续显示合入记录 %v", err)
 			}
 		})
 	}

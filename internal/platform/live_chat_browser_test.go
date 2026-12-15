@@ -80,8 +80,8 @@ func TestLiveChatBrowser(t *testing.T) {
 	fallback.scope = f.fixtureChannel(t, "历史频道", "legacy channel without administrator")
 	fallback.member(t, "导出开发", domain.Permanent)
 	worker := f.member(t, "导出开发", domain.Permanent)
-	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true,
-		AllowPreparation: true, AllowAutoText: true, CoordinatorMemberID: worker.ID}, key("allow CSV text task")); err != nil {
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Enabled: true,
+		AllowPreparation: true, CoordinatorMemberID: worker.ID}, key("allow CSV text task")); err != nil {
 		t.Fatal(err)
 	}
 	content := "空导出应保留表头。"

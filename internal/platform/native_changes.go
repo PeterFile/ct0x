@@ -11,14 +11,14 @@ import (
 
 func nativeChangesAuthorized(r domain.Reader, job run, scope domain.NativeExecutionScope) bool {
 	task, err := r.Task(job.turn.Scope, job.attempt.TaskID)
-	if err != nil || task.ActiveAttemptID != job.attempt.ID || task.Revision != job.attempt.TaskRevision || !task.WorkspaceWrite || task.Assignment == nil ||
+	if err != nil || task.ActiveAttemptID != job.attempt.ID || task.Revision != job.attempt.TaskRevision || task.Assignment == nil ||
 		task.Assignment.ID != job.attempt.AssignmentID || task.Assignment.MemberID != job.member.ID {
 		return false
 	}
 	if _, err := taskAuthority(r, job.turn.Scope, task); err != nil {
 		return false
 	}
-	grants, err := taskGrants(r, job.turn.Scope, task, job.member.ID)
+	sources, err := taskProjectRoots(r, job.turn.Scope, task, job.member.ID)
 	if err != nil || runtimeMemberCurrent(r, job) != nil {
 		return false
 	}
@@ -37,7 +37,7 @@ func nativeChangesAuthorized(r domain.Reader, job run, scope domain.NativeExecut
 		}
 		writable[claim.Key] = true
 	}
-	current, err := nativeExecutionRoots(r, project, nil, grants, writable, true)
+	current, err := nativeExecutionRoots(r, project, nil, sources, writable)
 	return err == nil && current.Fingerprint() == scope.Fingerprint()
 }
 
@@ -83,12 +83,12 @@ func (s *Service) captureNativeChanges(ctx context.Context, job run, receipt dom
 	if err != nil || len(files) == 0 {
 		return empty, nil
 	}
-	var grants []domain.ID
+	var sources []domain.ID
 	for _, root := range scope.Roots {
 		if root.Writable {
-			grants = append(grants, root.GrantID)
+			sources = append(sources, root.GrantID)
 		}
 	}
 	return domain.RunChanges{Scope: job.turn.Scope, RunID: job.turn.ID, AttemptID: job.attempt.ID, MemberID: job.turn.MemberID,
-		Source: "native", Files: files, Partial: partial}, grants
+		Source: "native", Files: files, Partial: partial}, sources
 }

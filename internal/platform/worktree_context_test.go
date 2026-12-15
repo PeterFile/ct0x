@@ -8,7 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
+
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -49,20 +49,8 @@ func TestProviderUsesCurrentWorktreeGrantAcrossAttempts(t *testing.T) {
 	previous := f.member(t, "原负责人", domain.Temporary)
 	task, _ := f.authorizeWrite(t, previous, repo)
 	worker := f.member(t, "编码成员", domain.Permanent)
-	grant := func(root, label string) domain.WorkspaceGrant {
-		t.Helper()
-		g, err := f.s.SaveGrant(f.ctx, f.scope, "", domain.GrantInput{MemberID: worker.ID, Root: root, Scope: domain.ReadWrite}, key(label))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return g
-	}
-	root, other := grant(repo, "root grant"), grant(t.TempDir(), "other grant")
-	if err := os.WriteFile(filepath.Join(other.ResolvedRoot, name), []byte("base"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true,
-		AllowPreparation: true, AllowWorkspaceChanges: true, AllowedWorkerIDs: []domain.ID{worker.ID}}, key("permit replacement under current policy")); err != nil {
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Enabled: true,
+		AllowPreparation: true, AllowedWorkerIDs: []domain.ID{worker.ID}}, key("permit replacement under current policy")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.s.LeaveMember(f.ctx, f.scope, previous.ID, key("leave before starting")); err != nil {
@@ -113,9 +101,8 @@ func TestProviderUsesCurrentWorktreeGrantAcrossAttempts(t *testing.T) {
 		AfterSequence int64    `json:"after_sequence"`
 		Permissions   []string `json:"permissions"`
 		Worktree      *struct {
-			Path         string    `json:"path"`
-			WriteGrantID domain.ID `json:"write_grant_id"`
-			Instruction  string    `json:"instruction"`
+			Path        string `json:"path"`
+			Instruction string `json:"instruction"`
 		} `json:"worktree"`
 	}
 	prompt := func(run taskRun) providerPrompt {
@@ -157,8 +144,7 @@ func TestProviderUsesCurrentWorktreeGrantAcrossAttempts(t *testing.T) {
 	}
 	first := f.next(t)
 	firstPrompt := prompt(first)
-	rootRW, otherRW := "read_write:"+string(root.ID), "read_write:"+string(other.ID)
-	if firstPrompt.Worktree == nil || firstPrompt.Worktree.WriteGrantID != root.ID || !slices.Contains(firstPrompt.Permissions, rootRW) || slices.Contains(firstPrompt.Permissions, otherRW) {
+	if firstPrompt.Worktree == nil || firstPrompt.Worktree.Path != first.request.CWD {
 		t.Fatalf("first attempt permissions: %s", first.request.Prompt)
 	}
 	write(first, "first")
@@ -187,8 +173,8 @@ func TestProviderUsesCurrentWorktreeGrantAcrossAttempts(t *testing.T) {
 	}
 	checkFile(checkout.Path, "new base")
 	treePrompt := prompt(tree)
-	if treePrompt.Worktree == nil || treePrompt.Worktree.Path != checkout.Path || treePrompt.Worktree.WriteGrantID != root.ID {
-		t.Fatalf("worktree path and effective write grant missing from provider input (native session %q, after_sequence %d): %s",
+	if treePrompt.Worktree == nil || treePrompt.Worktree.Path != checkout.Path {
+		t.Fatalf("worktree path missing from provider input (native session %q, after_sequence %d): %s",
 			tree.request.NativeSessionID, treePrompt.AfterSequence, tree.request.Prompt)
 	}
 	for _, expected := range []string{"用户可查看差异并手动合回", "原生工具"} {
@@ -201,11 +187,7 @@ func TestProviderUsesCurrentWorktreeGrantAcrossAttempts(t *testing.T) {
 		t.Fatalf("worktree run must receive a fresh baseline and cache key: native session %q, after_sequence %d",
 			tree.request.NativeSessionID, treePrompt.AfterSequence)
 	}
-	if !slices.Contains(treePrompt.Permissions, rootRW) || slices.Contains(treePrompt.Permissions, otherRW) {
-		t.Fatalf("worktree attempt permissions: %v", treePrompt.Permissions)
-	}
 	write(tree, "worktree")
-	checkFile(other.ResolvedRoot, "base")
 	checkFile(checkout.Path, "worktree")
 	checkFile(repo, "new base")
 	checkFile(first.request.CWD, "first")

@@ -2,7 +2,6 @@ package domain
 
 import (
 	"encoding/json"
-	"slices"
 	"time"
 )
 
@@ -87,7 +86,6 @@ type ProjectExperience struct {
 const MemberMCPName = "aw_member"
 const MemberMCPPath = "/api/v1/member-tools/mcp"
 const MemberMCPVersion = "2025-06-18"
-const MemberToolCount = 17
 
 type ToolName string
 
@@ -106,21 +104,22 @@ const (
 	ToolProposeTaskDecision   ToolName = "propose_task_decision"
 	ToolDelegateWork          ToolName = "delegate_work"
 	ToolHandbackWork          ToolName = "handback_work"
-	ToolSearchSkills          ToolName = "search_skills"
-	ToolLoadSkill             ToolName = "load_skill"
-	ToolCreateSkillDraft      ToolName = "create_skill_draft"
+
+	ToolSearchSkills     ToolName = "search_skills"
+	ToolLoadSkill        ToolName = "load_skill"
+	ToolCreateSkillDraft ToolName = "create_skill_draft"
 )
 
-func MemberToolNames() []ToolName {
-	return []ToolName{ToolChannelTodos, ToolListMembers, ToolCreateMember, ToolSendMessage,
-		ToolReadAttachment, ToolReadHistory, ToolPublishRunExplanation,
-		ToolCreateTask, ToolCoordinateTask, ToolConfirmWorkInput, ToolReadTaskProgress, ToolProposeTaskDecision,
-		ToolDelegateWork, ToolHandbackWork, ToolSearchSkills, ToolLoadSkill,
-		ToolCreateSkillDraft}
-}
-
 func (t ToolName) Valid() bool {
-	return slices.Contains(MemberToolNames(), t)
+	switch t {
+	case ToolChannelTodos, ToolCoordinateTask, ToolListMembers, ToolCreateMember, ToolSendMessage,
+		ToolReadAttachment, ToolReadHistory, ToolPublishRunExplanation,
+		ToolCreateTask, ToolConfirmWorkInput, ToolReadTaskProgress, ToolProposeTaskDecision,
+		ToolDelegateWork, ToolHandbackWork, ToolSearchSkills, ToolLoadSkill,
+		ToolCreateSkillDraft:
+		return true
+	}
+	return false
 }
 
 type ToolPage struct {
@@ -190,24 +189,22 @@ type RunExplanation struct {
 
 type ToolCreateTaskInput struct {
 	ToolWrite
-	SourceMessageID      ID              `json:"source_message_id,omitempty"`
-	ObjectiveMessageID   ID              `json:"objective_message_id,omitempty"`
-	RequirementMessageID ID              `json:"requirement_message_id,omitempty"`
-	RequirementQuote     string          `json:"requirement_quote,omitempty"`
-	WorkspaceNeed        PolicyOperation `json:"workspace_need,omitempty"`
-	GrantID              ID              `json:"grant_id,omitempty"`
-	Title                string          `json:"title"`
+	SourceMessageID      ID     `json:"source_message_id,omitempty"`
+	ObjectiveMessageID   ID     `json:"objective_message_id,omitempty"`
+	RequirementMessageID ID     `json:"requirement_message_id,omitempty"`
+	RequirementQuote     string `json:"requirement_quote,omitempty"`
+	AssigneeMemberID     ID     `json:"assignee_member_id,omitempty"`
+	Title                string `json:"title"`
 }
 
 type ToolProposeDecisionInput struct {
 	ToolWrite
-	Items           []QuestionItem   `json:"items,omitempty"`
-	TaskID          ID               `json:"task_id,omitempty"`
-	Question        string           `json:"question"`
-	Facts           string           `json:"facts,omitempty"`
-	Options         []DecisionOption `json:"options,omitempty"`
-	Recommended     *int             `json:"recommended,omitempty"`
-	PolicyOperation PolicyOperation  `json:"policy_operation,omitempty"`
+	Items       []QuestionItem   `json:"items,omitempty"`
+	TaskID      ID               `json:"task_id,omitempty"`
+	Question    string           `json:"question"`
+	Facts       string           `json:"facts,omitempty"`
+	Options     []DecisionOption `json:"options,omitempty"`
+	Recommended *int             `json:"recommended,omitempty"`
 }
 
 type ToolDelegateInput struct {

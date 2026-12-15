@@ -2,7 +2,6 @@ package platform
 
 import (
 	"context"
-	"slices"
 	"strings"
 
 	"agentworkspace/internal/domain"
@@ -25,22 +24,27 @@ func createTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scop
 
 func (s *Service) CreateTask(ctx context.Context, scope domain.Scope, in domain.TaskInput, m domain.Mutation) (domain.Task, error) {
 	return mutateScope(ctx, s, "create_task", domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Task, error) {
+		if in.AssigneeMemberID != "" {
+			p, err := policy(tx, scope)
+			if err != nil {
+				return domain.Task{}, err
+			}
+			source, err := recordMessage(tx, events, scope, domain.LocalUser, domain.SourceUser, strings.Join([]string{in.Title, in.Description, in.Requirement}, "\n"))
+			if err != nil {
+				return domain.Task{}, err
+			}
+			return admitTask(tx, events, p, in, source, admissionAuthority{kind: domain.ExplicitAuthority, generation: 1})
+		}
 		task, err := createTask(tx, events, scope, in)
 		task.Status = domain.TaskQueued
 		return task, err
 	})
 }
 
-func assign(tx domain.Transaction, scope domain.Scope, task domain.Task, member domain.ID, p domain.Policy, source domain.ID, kind domain.AuthorityKind, generation int64, priorGrants []domain.ID) (domain.Mandate, domain.Assignment, error) {
-	return assignAuthorized(tx, scope, task, member, p, admissionAuthority{source: source, kind: kind, generation: generation, grants: priorGrants})
-}
-
 type admissionAuthority struct {
 	source     domain.ID
 	kind       domain.AuthorityKind
 	generation int64
-	grants     []domain.ID
-	revising   bool
 }
 
 func assignAuthorized(tx domain.Transaction, scope domain.Scope, task domain.Task, member domain.ID, p domain.Policy, auth admissionAuthority) (domain.Mandate, domain.Assignment, error) {
@@ -55,42 +59,6 @@ func assignAuthorized(tx domain.Transaction, scope domain.Scope, task domain.Tas
 		}
 		if worker.Status != domain.MemberActive || (worker.TaskID != "" && worker.TaskID != task.ID) {
 			return m, a, domain.Forbidden
-		}
-	}
-	if task.WorkspaceWrite && (member == "" || (auth.kind == domain.PolicyAuthority && !policyWriteAllowed(p, member, auth.grants))) {
-		return m, a, domain.Forbidden
-	}
-	if member != "" && (task.WorkspaceWrite || len(auth.grants) > 0) {
-		hasWrite := false
-		for q := (domain.PageQuery{Limit: 100}); ; {
-			page, err := tx.Grants(scope, q)
-			if err != nil {
-				return m, a, err
-			}
-			for _, g := range page.Items {
-				if !usableGrant(g, member, false) || !slices.Contains(auth.grants, g.ID) {
-					continue
-				}
-				if g.TaskOnly && auth.kind != domain.ExplicitAuthority {
-					return m, a, domain.Problem{Code: domain.PreconditionFailed, Message: "项目访问仅限原任务。请为新任务单独确认。"}
-				}
-				if g.GrantInput.Scope == domain.ReadWrite {
-					hasWrite = true
-				}
-				m.GrantIDs = append(m.GrantIDs, g.ID)
-			}
-			if page.NextCursor == "" {
-				break
-			}
-			q.Before = page.NextCursor
-		}
-		if len(m.GrantIDs) != len(auth.grants) || (task.WorkspaceWrite && !hasWrite) {
-			return m, a, domain.Forbidden
-		}
-		if !auth.revising && auth.kind != domain.PolicyAuthority && len(m.GrantIDs) > 0 {
-			if err := checkDirectoryConstraints(tx, scope, task, task.WorkspaceWrite); err != nil {
-				return m, a, err
-			}
 		}
 	}
 	if err := tx.InsertMandate(m); err != nil {
@@ -169,19 +137,6 @@ func freezeAssignedTasks(tx domain.Transaction, events *[]domain.Event, scope do
 		options := []domain.DecisionOption{{Label: "取消任务", Effect: "cancel"}}
 		if p.CoordinatorMemberID != "" && p.CoordinatorMemberID != member.ID {
 			options = append([]domain.DecisionOption{{Label: "转交协调员", Effect: "handover", MemberID: p.CoordinatorMemberID}}, options...)
-		}
-		if len(details.Mandate.GrantIDs) == 1 {
-			workers, err := availableWorkers(tx, ts, p, nil)
-			if err != nil {
-				return err
-			}
-			choices, err := handoverProjectOptions(tx, ts, p, details, workers)
-			if err != nil {
-				return err
-			}
-			if len(choices) > 0 {
-				options = append(choices, options[len(options)-1])
-			}
 		}
 		d := domain.Decision{ID: newID(), Scope: ts, TaskID: t.ID, TaskRevision: t.Revision, AssignmentID: a.ID, MandateID: details.Mandate.ID,
 			AuthorityGeneration: details.Mandate.AuthorityGeneration, OwnerMemberID: member.ID, Kind: domain.HandoverDecision, Relay: "task_owner",
@@ -303,7 +258,7 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 		t.Assignment.Status != domain.AssignmentActive || t.Assignment.MandateID != t.Mandate.ID {
 		return w, domain.Conflict
 	}
-	p, err := currentTaskAuthority(tx, scope, t, false)
+	p, err := taskAuthority(tx, scope, t)
 	if err != nil {
 		return w, err
 	}
@@ -332,7 +287,7 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 	}
 	w = domain.TaskWorkInput{ID: newID(), Scope: scope, Content: in.Content, TaskID: id, TaskRevision: t.Revision, AssignmentID: t.Assignment.ID,
 		MandateID: t.Mandate.ID, WorkerMemberID: t.Assignment.MemberID, SourceMessageID: source.ID, Status: "pending", CreatedAt: now()}
-	if in.Constraint == "" && (in.ConstraintMode != "" || in.DirectoryLimit != "") {
+	if in.Constraint == "" && in.ConstraintMode != "" {
 		return w, domain.Invalid
 	}
 	if in.ConstraintMode == "" {
@@ -341,15 +296,7 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 	if in.ConstraintMode != domain.AppendWorkConstraint && in.ConstraintMode != domain.ReplaceWorkConstraint {
 		return w, domain.Invalid
 	}
-	if in.DirectoryLimit == "" {
-		in.DirectoryLimit = domain.WorkNoDirectory
-	}
-	if !validWorkDirectoryLimit(in.DirectoryLimit) {
-		return w, domain.Invalid
-	}
 	if in.Constraint != "" {
-		in.DirectoryLimit = stricterDirectoryLimit(in.DirectoryLimit, explicitDirectoryLimit(source.Content))
-		in.DirectoryLimit = stricterDirectoryLimit(in.DirectoryLimit, explicitDirectoryLimit(in.Constraint))
 		if len(in.Constraint) > 1024 {
 			return w, domain.Problem{Code: domain.Invalid, Message: "约束超过 1024 字节"}
 		}
@@ -373,14 +320,6 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 			Slot: constraintSlot(in.ConstraintMode)}); err != nil {
 			return w, err
 		}
-		if err := tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: scope, ActorID: domain.Platform, Type: "work_input_directory_limit",
-			EntityType: "message", EntityID: source.ID, Payload: auditPayload(struct {
-				Limit domain.WorkDirectoryLimit `json:"directory_limit"`
-			}{in.DirectoryLimit}), CreatedAt: now()}); err != nil {
-			return w, err
-		}
-	}
-	if in.Constraint != "" {
 		previous := *t.Assignment
 		at := now()
 		previous.Status, previous.EndedAt = domain.AssignmentCompleted, &at
@@ -391,7 +330,7 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 			return w, err
 		}
 		carry := admissionAuthority{source: t.Mandate.OriginMessageID, kind: t.Mandate.AuthorityKind,
-			generation: t.Mandate.AuthorityGeneration + 1, grants: t.Mandate.GrantIDs, revising: true}
+			generation: t.Mandate.AuthorityGeneration + 1}
 		mandate, assignment, err := assignAuthorized(tx, scope, t.Task, previous.MemberID, p, carry)
 		if err != nil {
 			return w, err
