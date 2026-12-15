@@ -199,6 +199,13 @@ func TestOpenCodeQuestionOverlay(t *testing.T) {
 				return domain.NativePrompt{}, nil
 			}
 		}
+		for _, url := range []string{"http://127.0.0.1:7310" + retiredMCPPath, req.MCPURL + "?"} {
+			invalid := req
+			invalid.MCPURL = url
+			if raw, err := buildOpenCodeConfigOverlay(openCodeHostConfig{}, "127.0.0.1:50001", invalid, ""); !errors.Is(err, domain.Invalid) || raw != nil {
+				t.Fatal("非法工具地址被改写为有效的成员配置")
+			}
+		}
 		raw, err := buildOpenCodeConfigOverlay(openCodeHostConfig{}, "127.0.0.1:50001", req, "")
 		if err != nil {
 			t.Fatal(err)
@@ -207,6 +214,7 @@ func TestOpenCodeQuestionOverlay(t *testing.T) {
 			Permission map[string]string
 			MCP        struct {
 				Servers map[string]struct {
+					URL      string
 					Protocol string
 					CodeMode *bool
 				}
@@ -216,8 +224,8 @@ func TestOpenCodeQuestionOverlay(t *testing.T) {
 			t.Fatal("OpenCode 配置无效或含原始凭据")
 		}
 		server, ok := overlay.MCP.Servers[domain.MemberMCPName]
-		if !ok {
-			t.Fatal("成员 MCP 未配置")
+		if !ok || len(overlay.MCP.Servers) != 1 || server.URL != "http://127.0.0.1:50001"+domain.MemberMCPPath {
+			t.Fatal("成员 MCP 未绑定唯一的本机代理地址")
 		}
 		if openCodeTransport() != "opencode-serve" {
 			if overlay.Permission != nil || server.CodeMode != nil || server.Protocol != "" {

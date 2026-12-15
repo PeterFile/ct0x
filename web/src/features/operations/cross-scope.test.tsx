@@ -9,114 +9,14 @@ const projects = "/api/v1/projects";
 const delivery = projects + "/delivery";
 const research = projects + "/research";
 const main = delivery + "/channels/main";
-const tasks = main + "/tasks";
 const deliveryProject = { id: "delivery", name: "交付项目" };
 const researchProject = { id: "research", name: "调研项目" };
-const local = { id: "local", title: "当前频道报告", status: "open" };
-const submitted = { id: "submission-1", summary: "原始提交", task_revision: 2, artifacts: [{ artifact_id: "report", version_id: "v1" }] };
 
 async function pick(view: ReturnType<typeof within>, label: string, name: string | RegExp) {
   const select = await view.findByLabelText(label);
   const option = await within(select).findByRole<HTMLOptionElement>("option", { name });
   fireEvent.change(select, { target: { value: option.value } });
 }
-
-it.each([
-  { project: delivery, name: deliveryProject.name, projectID: deliveryProject.id },
-  { project: research, name: researchProject.name, projectID: researchProject.id },
-])("在 $name 的其他频道选择上游提交并钉选精确版本", async ({ project, name, projectID }) => {
-  const upstream = { id: "upstream", title: "调研报告", status: "submitted" };
-  const source = project + "/channels/notes/tasks";
-  const submissions = source + "/upstream/submissions";
-  const textOnly = { id: "submission-3", summary: "仅文字报告", task_revision: 4 };
-  const latestArtifact = { ...submitted, id: "submission-2", task_revision: 3, artifacts: [{ artifact_id: "report", version_id: "v2" }] };
-  const request = vi.fn(async (path: string, options?: Parameters<ApiRequest>[1]) => {
-    if (path === tasks && options?.method === "POST") return { id: "downstream" };
-    if (path === tasks) return { items: [local] };
-    if (path === projects) return projectID === "delivery" ? { items: [deliveryProject] } : { items: [deliveryProject], next_cursor: "more-projects" };
-    if (path === projects + "?before=more-projects") return { items: [researchProject] };
-    if (path === project + "/channels") return { items: [{ id: "notes", project_id: projectID, name: "资料频道" }] };
-    if (path === source) return { items: [], next_cursor: "older-tasks" };
-    if (path === source + "?before=older-tasks") return { items: [upstream] };
-    if (path === submissions) return { items: [textOnly, latestArtifact], next_cursor: "older-submissions" };
-    if (path === submissions + "?before=older-submissions") return { items: [submitted] };
-    if (path.startsWith(tasks + "/downstream")) return { id: "downstream", title: "核对调研", status: "open", items: [] };
-    throw new Error(path);
-  });
-  render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
-  fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
-  const form = within(screen.getByRole("region", { name: "新建任务" }));
-  fireEvent.click(form.getByText("说明、负责人和依赖"));
-  fireEvent.click(form.getByText("任务依赖"));
-  await form.findByRole("option", { name: local.title });
-  expect(request.mock.calls.map(([path]) => path)).toEqual([tasks]);
-  fireEvent.change(form.getByLabelText("任务目标"), { target: { value: "核对调研" } });
-  fireEvent.click(form.getByRole("checkbox", { name: "从其他频道选择上游任务" }));
-  if (projectID === "research") fireEvent.click(await form.findByRole("button", { name: "下一页" }));
-  await pick(form, "来源项目", name);
-  await pick(form, "来源频道", "资料频道");
-  fireEvent.click(await form.findByRole("button", { name: "下一页" }));
-  await pick(form, "上游任务", upstream.title);
-  const submit = form.getByRole("button", { name: "创建任务" });
-  expect(submit).toBeDisabled();
-  fireEvent.submit(submit.closest("form")!);
-  const versions = within(await form.findByLabelText("上游成果版本"));
-  expect(versions.queryByRole("option", { name: /仅文字报告/ })).toBeNull();
-  fireEvent.click(await form.findByRole("button", { name: "下一页" }));
-  await pick(form, "上游成果版本", /原始提交.*成果版本/);
-  expect(request.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(0);
-  fireEvent.click(submit);
-  expect(await screen.findByText("任务已登记。")).toBeVisible();
-  expect(request).toHaveBeenCalledWith(tasks, { method: "POST", body: expect.objectContaining({
-    dependencies: [{
-      source_project_id: projectID, source_channel_id: "notes", dependency_task_id: upstream.id, ready_when: "accepted",
-      pin: { submission_id: "submission-1", artifact_id: "report", version_id: "v1", task_revision: 2 },
-    }],
-  }) });
-});
-
-it("更换来源频道和项目会清除任务和版本，且阻止提交旧依赖", async () => {
-  const first = { id: "first", project_id: "research", name: "原资料频道" };
-  const second = { id: "second", project_id: "research", name: "新资料频道" };
-  const responses: Record<string, unknown> = {
-    [tasks]: { items: [local] },
-    [projects]: { items: [deliveryProject, researchProject] },
-    [delivery + "/channels"]: { items: [] },
-    [research + "/channels"]: { items: [first, second] },
-    [research + "/channels/first/tasks"]: { items: [{ id: "upstream", title: "原上游", status: "submitted" }] },
-    [research + "/channels/first/tasks/upstream/submissions"]: { items: [submitted] },
-    [research + "/channels/second/tasks"]: { items: [{ id: "other", title: "新上游", status: "submitted" }] },
-  };
-  const request = vi.fn(async (path: string, _options?: Parameters<ApiRequest>[1]) => responses[path]);
-  render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
-  fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
-  const form = within(screen.getByRole("region", { name: "新建任务" }));
-  fireEvent.click(form.getByText("说明、负责人和依赖"));
-  fireEvent.click(form.getByText("任务依赖"));
-  fireEvent.change(form.getByLabelText("任务目标"), { target: { value: "依赖核对" } });
-  const cross = form.getByRole("checkbox", { name: "从其他频道选择上游任务" });
-  fireEvent.click(cross);
-  await pick(form, "来源项目", researchProject.name);
-  await pick(form, "来源频道", first.name);
-  await pick(form, "上游任务", "原上游");
-  await pick(form, "上游成果版本", /原始提交/);
-  const submit = form.getByRole("button", { name: "创建任务" });
-  expect(submit).toBeEnabled();
-  await pick(form, "来源频道", second.name);
-  expect(form.queryByLabelText("上游成果版本")).toBeNull();
-  await form.findByRole("option", { name: "新上游" });
-  expect(form.getByLabelText("上游任务")).toHaveValue("");
-  expect(submit).toBeDisabled();
-  fireEvent.submit(submit.closest("form")!);
-  await pick(form, "来源项目", deliveryProject.name);
-  expect(form.queryByRole("option", { name: second.name })).toBeNull();
-  expect(submit).toBeDisabled();
-  fireEvent.submit(submit.closest("form")!);
-  expect(request.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(0);
-  fireEvent.click(cross);
-  expect(form.getByLabelText("上游任务")).toHaveValue("");
-  expect(form.getByLabelText("任务目标")).toHaveValue("依赖核对");
-});
 
 it("把所选历史成果版本授权给目标频道的活跃成员", async () => {
   const path = main + "/artifacts";

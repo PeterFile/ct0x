@@ -82,8 +82,7 @@ func codexCommand(path, dir string, req domain.RunRequest) (*exec.Cmd, error) {
 }
 
 func allowPublicEgress(req domain.RunRequest) bool {
-	return req.NetworkMode == domain.NetworkPublicEgress &&
-		!strings.HasSuffix(req.MCPURL, domain.VerifierMCPPath)
+	return req.NetworkMode == domain.NetworkPublicEgress
 }
 
 func codexAppServerArgs(req domain.RunRequest) []string {
@@ -532,11 +531,7 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 	t.thread = c.thread
 	r.NativeSessionID = c.thread
 	if req.MCPURL != "" {
-		toolCount := domain.MemberToolCount
-		if strings.HasSuffix(req.MCPURL, domain.VerifierMCPPath) {
-			toolCount = domain.VerifierToolCount
-		}
-		if err := c.ready(t.captureBaseline, warm, toolCount); err != nil {
+		if err := c.ready(t.captureBaseline, warm); err != nil {
 			return err
 		}
 	}
@@ -664,7 +659,7 @@ func codexTextInput(text string) []map[string]any {
 	return []map[string]any{{"type": "text", "text": text, "text_elements": []any{}}}
 }
 
-func (c *codexProtocol) ready(baseline func(codexFrame) error, warm bool, toolCount int) error {
+func (c *codexProtocol) ready(baseline func(codexFrame) error, warm bool) error {
 	starting, ready := false, false
 	observe := func(frame codexFrame) error {
 		if frame.Method == "mcpServer/startupStatus/updated" {
@@ -672,7 +667,7 @@ func (c *codexProtocol) ready(baseline func(codexFrame) error, warm bool, toolCo
 			if json.Unmarshal(frame.Params, &state) != nil {
 				return protocolError
 			}
-			if state.ThreadID == c.thread && state.Name == "aw_member" {
+			if state.ThreadID == c.thread && state.Name == domain.MemberMCPName {
 				switch state.Status {
 				case "starting":
 					starting, ready = true, false
@@ -688,15 +683,15 @@ func (c *codexProtocol) ready(baseline func(codexFrame) error, warm bool, toolCo
 			return err
 		}
 	}
-	data, err := c.call("mcpServerStatus/list", map[string]any{"threadId": c.thread, "serverName": "aw_member"}, observe)
+	data, err := c.call("mcpServerStatus/list", map[string]any{"threadId": c.thread, "serverName": domain.MemberMCPName}, observe)
 	var result struct {
 		Data []struct {
 			Name, RuntimeStatus string
 			Tools               map[string]json.RawMessage
 		}
 	}
-	if err != nil || json.Unmarshal(data, &result) != nil || len(result.Data) != 1 || result.Data[0].Name != "aw_member" ||
-		result.Data[0].RuntimeStatus != "connected" || len(result.Data[0].Tools) != toolCount || (warm && !ready) {
+	if err != nil || json.Unmarshal(data, &result) != nil || len(result.Data) != 1 || result.Data[0].Name != domain.MemberMCPName ||
+		result.Data[0].RuntimeStatus != "connected" || len(result.Data[0].Tools) != domain.MemberToolCount || (warm && !ready) {
 		return protocolError
 	}
 	catalog, err := json.Marshal(result.Data[0].Tools)

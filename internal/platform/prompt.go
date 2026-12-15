@@ -62,7 +62,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			req.SystemPrompt += " 当前回合是定向讨论，请在原频道直接回答原问题。没有新问题时不要再次唤醒队友。"
 		}
 		var assignment domain.ID
-		var artifactRefs, sharedDependencies []domain.ArtifactRef
+		var artifactRefs []domain.ArtifactRef
 		var task domain.TaskDetails
 		if job.turn.TaskID == "" {
 			req.SystemPrompt += " 用户希望指定队友本人回答时，结合原话和上下文，通过 list_members 确认唯一成员 ID，用 send_message 的 recipient_member_ids 定向邀请一次并引用原问题。检查 deliveries 是否有目标投递。已投递时让对方直接回答，不代答、不建任务。未投递时说明原因，不声称对方已收到。"
@@ -94,27 +94,6 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			}
 			if _, err := taskAuthority(tx, scope, task); err != nil {
 				return err
-			}
-			for _, dep := range task.Pins {
-				if dep.Pin == nil {
-					continue
-				}
-				if dep.Pin.VersionID == "" {
-					sub, err := tx.Submission(scope, dep.Pin.SubmissionID)
-					if errors.Is(err, domain.NotFound) {
-						continue
-					}
-					if err != nil {
-						return err
-					}
-					input.TextDependencies = append(input.TextDependencies, contextpack.TextDependency{TaskID: sub.TaskID,
-						SubmissionID: sub.ID, TaskRevision: sub.TaskRevision, Summary: sub.Summary})
-					continue
-				}
-				artifactRefs = append(artifactRefs, dep.Pin.ArtifactRef)
-				if dep.SourceChannel.Crosses(scope) {
-					sharedDependencies = append(sharedDependencies, dep.Pin.ArtifactRef)
-				}
 			}
 			input.TaskID, input.TaskRevision, assignment = task.ID, task.Revision, task.Assignment.ID
 			facts, err := taskPromptFacts(tx, scope, task)
@@ -162,6 +141,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			req.SystemPrompt += " 仅在本次任务授权范围内使用原生工具或文件工具。只读调查不得修改文件，无法访问时说明限制。"
 		} else if job.wakeup.TaskID == "" {
 			req.SystemPrompt += " 普通聊天不能直接读写项目。用户要求分析项目或修改并测试时，通过 create_task 指向用户原话，分别选择 read_only_investigation 或 workspace_write。用户要求先讨论或明确要求等待方案确认时，只在频道回复，不派工。受邀 Review 时在频道回复检查意见。"
+			req.SystemPrompt += " 讨论方案时可用单独一行“## 方案”开头，换行写建议和理由。仅在用户明确要求时等待方案确认。"
 		}
 		reader := access{turn: job.turn, member: job.member, task: task}
 		experiences, err := memberExperiences(tx, reader, "", domain.PageQuery{Limit: 12})
@@ -188,18 +168,6 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		grantRevision, err := artifactGrantRevisionPrefix(tx, scope, job.member.ID)
 		if err != nil {
 			return err
-		}
-		if len(input.TextDependencies) != 0 {
-			text, err := json.Marshal(input.TextDependencies)
-			if err != nil {
-				return err
-			}
-			grantRevision += "text-dependencies:" + hash(string(text)) + ":"
-		}
-		for _, ref := range sharedDependencies {
-			if !slices.ContainsFunc(input.ArtifactReads, func(read domain.ArtifactReadReference) bool { return read.ArtifactRef == ref }) {
-				return domain.Forbidden
-			}
 		}
 		var skillIDs []domain.ID
 		if len(job.member.Skills) != 0 {

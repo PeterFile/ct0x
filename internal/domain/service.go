@@ -178,7 +178,6 @@ type Service interface {
 	Task(context.Context, Scope, ID) (TaskDetails, error)
 	CreateTask(context.Context, Scope, TaskInput, Mutation) (Task, error)
 	CancelTask(context.Context, Scope, ID, string, Mutation) (Task, error)
-	RebindDependency(context.Context, Scope, ID, ID, DependencyPin, Mutation) (Dependency, error)
 	Attempts(context.Context, Scope, ID, PageQuery) (Page[Attempt], error)
 	StartAttempt(context.Context, Scope, ID, AttemptInput, Mutation) (Attempt, error)
 	Changes(context.Context, Scope, ChangesQuery) (Page[RunChanges], error)

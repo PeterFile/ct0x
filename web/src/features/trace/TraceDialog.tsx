@@ -3,6 +3,7 @@ import { Avatar } from "../../Avatar";
 import { Icon, type IconName } from "../../Icon";
 import { request } from "../../api/client";
 import type { AgentRun } from "../../api/types";
+import { RunMessageLinks } from "../operations/RunMessageLinks";
 import { id, type PanelContext, useRead } from "../operations/shared";
 import { callCost, hasRelations, matchesRun, measuredRun, publicModel, tokenCount, totalTokens, type RunTrace } from "./models";
 import { collaborationTrace, duration, runTrace, type TraceStep } from "./trace";
@@ -154,7 +155,7 @@ export function TraceDialog({ run, context = standalone, graph: supplied, initia
         </label>
         <button type="button" className="icon-button" aria-label="关闭追踪" onClick={() => dialog.current?.close()}><Icon name="close" /></button>
       </header>
-      {trace ? <TraceBoard key={selectedID} trace={trace} query={query} opened={opened} setOpened={setOpened}
+      {trace ? <TraceBoard key={selectedID} context={context} trace={trace} query={query} opened={opened} setOpened={setOpened}
         clearSearch={() => setQuery("")} inspect={inspect} run={current} memberLabel={selectedID === run.id ? memberLabel : undefined} /> :
         !graph && (relations.error || response) ? <p role="alert" className="trace-empty">本轮追踪不可用，无法核对来源或查看权限。</p> :
         linked.error || linked.data ? <p role="alert" className="trace-empty">无法查看该轮步骤，请返回协作全程。</p> :
@@ -164,6 +165,7 @@ export function TraceDialog({ run, context = standalone, graph: supplied, initia
 }
 
 type BoardProps = {
+  context: PanelContext;
   trace: ReturnType<typeof runTrace> | ReturnType<typeof collaborationTrace>;
   run?: AgentRun;
   memberLabel?: string;
@@ -174,7 +176,7 @@ type BoardProps = {
   inspect: (id: string) => void;
 };
 
-function TraceBoard({ trace, run, memberLabel, query, opened, setOpened, clearSearch, inspect }: BoardProps) {
+function TraceBoard({ context, trace, run, memberLabel, query, opened, setOpened, clearSearch, inspect }: BoardProps) {
   const selected = useRef<HTMLButtonElement>(null);
   const { rows, longest, errors, span, from } = trace;
   const { clock, counts } = trace;
@@ -220,6 +222,7 @@ function TraceBoard({ trace, run, memberLabel, query, opened, setOpened, clearSe
       {!!counts?.stats.usage.unknown_cache_writes && <p className="trace-note">未拆分的缓存写入已计入输入。</p>}
       {measurement?.usage_calls_cropped && <p className="trace-warning">逐次明细已截断，统计包含本轮全部已记录用量。</p>}
       {trace.partial && <p className="trace-warning">记录不完整，统计仅含已记录的内容。</p>}
+      {run && measurement && <RunMessageLinks key={context.revision} run={run} context={context} measurement={measurement} />}
       <div className="trace-toolbar">
         <strong>{run ? <><Avatar id={run.member_id} size={24} />{memberLabel || run.member_name || "成员不可见"}</> :
           <><Icon name="members" size={18} />协作全程</>}</strong>

@@ -71,12 +71,8 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 		return r, piAccountUnavailable
 	}
 	account := binding.piAccount
-	verifier := req.NativeScope == nil && strings.HasSuffix(req.MCPURL, domain.VerifierMCPPath)
-	if compact || verifier {
+	if compact {
 		req.OpenQuestion = nil
-	}
-	if verifier && account.profile != (piProfile{}) {
-		account.profile.auth = piProfileRevision(account.source).auth
 	}
 	if !account.current() {
 		r.Reason = piConfigChanged.Message
@@ -88,8 +84,6 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 			return r, domain.Invalid
 		}
 		account, err = nativePiAccount(binding, req)
-	} else if verifier {
-		model, err = binding.verifierModel(ctx, req.Model)
 	} else if !binding.accountReady {
 		model = binding.alternateModel(req.Model)
 		if account.source == "" || !model.Valid() {
@@ -108,7 +102,7 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 	if override && !resolveAtLaunch {
 		model = binding.qualifiedPiModel(req.Model)
 		if !model.Valid() {
-			model, err = binding.verifierModel(ctx, req.Model)
+			model, err = binding.piAccountModel(ctx, req.Model)
 		}
 		if err != nil {
 			r.Reason = err.Error()

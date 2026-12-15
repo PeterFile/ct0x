@@ -18,7 +18,7 @@ import (
 
 const fixtureClaim = "synthetic-adapter-claim"
 const fixtureMCPURL = "http://127.0.0.1:7310/api/v1/member-tools/mcp"
-const fixtureVerifierMCPURL = "http://127.0.0.1:7310/api/v1/verifier-tools/mcp"
+const retiredMCPPath = "/api/v1/verifier-tools/mcp"
 const fixtureSession = "acp-fixture-session"
 const fixturePromptCacheKey = "server-session-key"
 
@@ -45,7 +45,7 @@ func fixtureProvider(t *testing.T, id, path string, env []string, transport, mod
 	t.Helper()
 	d := AdapterDescriptor{ID: id, Path: path, Transport: AdapterTransport(transport), Env: env,
 		Args: []string{"-test.run=^TestGenericAdapterFixtureProcess$"}, Timeout: 8 * time.Second}
-	if mode == "mcp" || mode == "mcp-verifier" || mode == "mcp-unsupported" || mode == "case-mcp-http" {
+	if mode == "mcp" || mode == "mcp-unsupported" || mode == "case-mcp-http" {
 		d.Capabilities.MCP = true
 	}
 	if mode == "timeout" {
@@ -242,14 +242,10 @@ func acpFixture(mode string) int {
 	workingDir, workingErr := os.Stat(".")
 	fixtureCheck(filepath.IsAbs(setup.CWD) && requestedErr == nil && workingErr == nil &&
 		os.SameFile(requestedDir, workingDir) && setup.MCPServers != nil)
-	if mode == "mcp" || mode == "mcp-verifier" || mode == "case-mcp-http" {
-		name, endpoint := "aw_member", fixtureMCPURL
-		if mode == "mcp-verifier" {
-			name, endpoint = "aw_verifier", fixtureVerifierMCPURL
-		}
+	if mode == "mcp" || mode == "case-mcp-http" {
 		fixtureCheck(len(setup.MCPServers) == 1)
 		mcp := setup.MCPServers[0]
-		fixtureCheck(mcp.Type == "http" && mcp.Name == name && mcp.URL == endpoint && len(mcp.Headers) == 1)
+		fixtureCheck(mcp.Type == "http" && mcp.Name == domain.MemberMCPName && mcp.URL == fixtureMCPURL && len(mcp.Headers) == 1)
 		fixtureCheck(mcp.Headers[0].Name == "Authorization" && mcp.Headers[0].Value == "Bearer "+fixtureClaim)
 	} else {
 		fixtureCheck(len(setup.MCPServers) == 0)

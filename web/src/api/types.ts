@@ -247,6 +247,9 @@ export interface RerouteMessageInput {
 }
 
 export interface ReplySteps {
+  task_id?: ID;
+  question_message_id?: ID;
+  tools?: import("./liveActivity").LiveTool[];
   state: RunState;
   turn_id: ID;
   count: number;
@@ -310,24 +313,6 @@ export interface HistoryQuery extends PageQuery {
 export type TaskStatus = "open" | "handover_pending" | "submitted" | "accepted" | "cancelled";
 export type TaskKind = "general" | "coding";
 
-interface DependencyPin extends ArtifactRef {
-  submission_id: ID;
-  task_revision: number;
-}
-
-export interface DependencyInput extends SourceChannel {
-  dependency_task_id: ID;
-  ready_when: "submitted" | "accepted";
-  pin?: DependencyPin;
-}
-
-export interface Dependency extends DependencyInput {
-  task_id: ID;
-  rebound_from_version_id?: ID;
-  rebound_at?: Timestamp;
-  created_at: Timestamp;
-}
-
 export interface TaskInput {
   title: string;
   description?: string;
@@ -335,7 +320,6 @@ export interface TaskInput {
   assignee_member_id?: ID;
   kind?: TaskKind;
   workspace_write?: boolean;
-  dependencies?: DependencyInput[];
 }
 
 export interface Task extends TaskInput {
@@ -387,18 +371,15 @@ export interface ConstraintImpact {
   input_id: ID;
   task_id: ID;
   task_revision: number;
-  source_task_id: ID;
   kind: string;
   ref_id: ID;
   notice_message_id?: ID;
-  affected_submission_id?: ID;
   created_at: Timestamp;
 }
 
 export interface TaskDetails extends Task {
   mandate?: Mandate;
   assignment?: Assignment;
-  pins: Dependency[];
   impacts: ConstraintImpact[];
 }
 
@@ -524,13 +505,11 @@ export interface DecisionQuestion {
   facts?: string;
   options?: DecisionOption[];
   recommended?: number;
-  action?: "native_reply" | "continue_work" | "authorize_work" | "rebind_dependency" | "review_submission" | "handover_task" | "confirm_experience";
+  action?: "native_reply" | "continue_work" | "authorize_work" | "review_submission" | "handover_task" | "confirm_experience";
   policy_revision?: number;
   policy_operation?: PolicyOperation;
   requested_task?: TaskInput;
   submission_id?: ID;
-  dependency_task_id?: ID;
-  pin?: DependencyPin;
   experience?: { candidate: ExperienceInput };
 }
 
@@ -1208,7 +1187,6 @@ export type REST = {
   & Record<`POST ${ChannelPath}/tasks`, Command<TaskInput, Task>>
   & Record<`GET ${TaskPath}`, Response<TaskDetails>>
   & Record<`POST ${TaskPath}/cancel`, Command<{ reason?: string }, Task>>
-  & Record<`POST ${TaskPath}/dependencies/{dep}/rebind`, Command<DependencyPin, Dependency>>
   & Record<`GET ${TaskPath}/attempts`, Paged<Attempt>>
   & Record<`POST ${TaskPath}/attempts`, Command<AttemptInput, Attempt>>
   & Record<`GET ${TaskPath}/work-inputs`, Paged<TaskWorkInput>>

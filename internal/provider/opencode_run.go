@@ -341,26 +341,21 @@ func buildOpenCodeConfigOverlay(hostCfg openCodeHostConfig, proxyAddr string, re
 		doc["permission"] = permissions
 	}
 	if req.MCPURL != "" && proxyAddr != "" {
-		parsed, err := url.Parse(req.MCPURL)
-		if err != nil || req.MCPToken == "" {
-			return nil, domain.Invalid
-		}
-		name := domain.MemberMCPName
-		if parsed.Path == domain.VerifierMCPPath {
-			name = domain.VerifierMCPName
+		if _, err := memberMCPBinding(req.MCPURL, req.MCPToken); err != nil {
+			return nil, err
 		}
 		server := map[string]any{
 			"type": "remote",
-			"url":  "http://" + proxyAddr + parsed.Path,
+			"url":  "http://" + proxyAddr + domain.MemberMCPPath,
 			"headers": map[string]string{
 				"Authorization": "Bearer {env:AW_OPENCODE_MCP_TOKEN}",
 			},
 		}
-		if headless && req.OpenQuestion != nil && parsed.Path == domain.MemberMCPPath {
+		if headless && req.OpenQuestion != nil {
 			server["protocol"] = "legacy"
 			server["codemode"] = false
 		}
-		doc["mcp"] = map[string]any{"servers": map[string]any{name: server}}
+		doc["mcp"] = map[string]any{"servers": map[string]any{domain.MemberMCPName: server}}
 	}
 	if target := hostCfg.httpTarget(); target != nil && proxyAddr != "" {
 		doc[hostCfg.httpTopKey] = map[string]any{
