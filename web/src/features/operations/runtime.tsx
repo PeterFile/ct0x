@@ -1,4 +1,5 @@
-import { lazy, Suspense, useState, type ReactNode } from "react";
+import { lazy, Suspense, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { runTrace } from "../trace/trace";
 import { PiModelSelect, piModelRef } from "../PiModelSelect";
 import { Avatar } from "../../Avatar";
 import { Icon } from "../../Icon";
@@ -175,10 +176,13 @@ const runsPath = "/api/v1/me/agent-runs";
 const TraceDialog = lazy(() => import("../trace/TraceDialog").then(module => ({ default: module.TraceDialog })));
 
 export function Runs({ context, write }: ViewProps) {
-  const [selected, setSelected] = useState<string>();
-  const [filter, setFilter] = useState<{ member: string; options: Map<string, string> }>();
+  const initial = context.focusedRun;
+  const [selected, setSelected] = useState<{ id: string; focus?: PanelContext["focusedRun"] } | undefined>(
+    initial && { id: initial.id, focus: initial },
+  );
+  const [filter, setFilter] = useState(() => initial && { member: initial.member, options: new Map([[initial.member, initial.name]]) });
   const runs = usePage<AgentRun>(context, query(runsPath, { ...context.scope, member_id: filter?.member }));
-  const detail = useRead<AgentRun>(context, selected ? runsPath + "/" + id(selected) : undefined);
+  const detail = useRead<AgentRun>(context, selected ? runsPath + "/" + id(selected.id) : undefined);
   const options = new Map(filter?.options ?? context.members.map(member => [member.id, member.name || "成员不可见"] as const));
   const groups = new Map<string, AgentRun[]>();
   for (const run of runs.data?.items ?? []) {
@@ -196,7 +200,7 @@ export function Runs({ context, write }: ViewProps) {
     nameSequence.set(name, sequence);
     memberLabels.set(id, (nameCounts.get(name) ?? 0) > 1 ? `${name} · ${sequence}` : name);
   }
-  return <RecordView listLabel="运行列表" detailLabel="运行详情" selected={selected} onSelect={() => setSelected(undefined)}
+  return <RecordView listLabel="运行列表" detailLabel="运行详情" selected={selected?.id} onSelect={() => setSelected(undefined)}
     list={<>
       <label>按成员筛选<select value={filter?.member ?? ""} onChange={event => {
         const member = event.target.value;
@@ -209,7 +213,7 @@ export function Runs({ context, write }: ViewProps) {
       <Data {...runs}>
         {groups.size ? [...groups].map(([member, items]) => <section key={member}>
           <h3 className="ops-subject"><Avatar id={member} size={28} />{memberLabels.get(member)}</h3>
-          <PickList items={items} selected={selected} onPick={item => setSelected(item.id)}
+          <PickList items={items} selected={selected?.id} onPick={item => setSelected({ id: item.id })}
             render={item => <>
               <span data-state={item.state}>{runStates[item.state]}</span>
               <time dateTime={item.created_at}> · {runTime.format(new Date(item.created_at))}</time>
@@ -220,12 +224,24 @@ export function Runs({ context, write }: ViewProps) {
       </Data>
     </>}>
     <Data {...detail}>{detail.data && <RunDetails key={detail.data.id} context={context} run={detail.data}
-      memberLabel={memberLabels.get(detail.data.member_id)} write={write} />}</Data>
+      focusedRun={selected?.focus} memberLabel={memberLabels.get(detail.data.member_id)} write={write} />}</Data>
   </RecordView>;
 }
 
-function RunDetails({ run, context, write, memberLabel }: { run: AgentRun; context: PanelContext; write: Write; memberLabel?: string }) {
-  const [tracing, setTracing] = useState(false);
+function RunDetails({ run, context, write, memberLabel, focusedRun }: {
+  run: AgentRun; context: PanelContext; write: Write; memberLabel?: string; focusedRun?: PanelContext["focusedRun"];
+}) {
+  const timeline = useRef<HTMLHeadingElement>(null);
+  const usage = useRef<HTMLHeadingElement>(null);
+  const target = focusedRun?.id === run.id && focusedRun.member === run.member_id ? focusedRun.target : undefined;
+  useLayoutEffect(() => {
+    if (!target) return;
+    const heading = target === "usage" ? usage.current : timeline.current;
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView?.({ block: "center" });
+  }, [target]);
+  const [tracing, setTracing] = useState(() => target === "timeline" &&
+    runTrace(run).rows.some(row => row.kind !== "result" && row.at !== undefined));
   const hasSteps = run.receipt?.tools?.length || run.active_tools?.length || run.receipt?.phases?.length ||
     run.active_phases?.length || run.reads?.length || run.operations?.length;
   const trace = useRead<RunTrace>(context, run.channel_id && (tracing || !hasSteps) ? runsPath + "/" + id(run.id) + "/trace" : undefined, true);
@@ -264,11 +280,11 @@ function RunDetails({ run, context, write, memberLabel }: { run: AgentRun; conte
     </details>}
     {reconcilable(run.state) && <ReconcileControls key={run.attempt?.id ?? run.id}
       attempt={run.attempt ? { ...run.attempt, process: run.process } : run} write={write} />}
-    <h4>运行时间线</h4>
+    <h4 ref={timeline} tabIndex={-1}>运行时间线</h4>
     {!!run.active_tools?.length && <p>操作状态截至最近一次读取运行详情时。</p>}
     {run.receipt?.tools_cropped && <p>操作较多，仅保留前 {run.receipt.tools?.length} 项记录。</p>}
     <RunTimeline run={run} context={context} />
-    <article><h3>用量</h3>
+    <article><h3 ref={usage} tabIndex={-1}>用量</h3>
       {run.receipt?.usage ? <UsageFacts usage={run.receipt.usage} /> : <p>回执未提供累计用量。</p>}
       <h4>首次调用</h4>
       {run.receipt?.first_call_usage ? <UsageFacts usage={run.receipt.first_call_usage} /> : <p>回执未提供首次调用用量。</p>}
@@ -411,7 +427,12 @@ function pathEvidence(state?: WorkspacePathState) {
   }
 }
 
-function ReconcileControls({ attempt, write }: { attempt: Pick<UnknownAttempt, "id" | "project_id" | "process" | "state">; write: Write }) {
+export function ReconcileControls({ attempt, write, label, onSettled }: {
+  attempt: Pick<UnknownAttempt, "id" | "project_id" | "process" | "state">;
+  write: Write;
+  label?: string;
+  onSettled?: () => void;
+}) {
   const [evidence, setEvidence] = useState<WriteEvidence>();
   const [completed, setCompleted] = useState<ReconcileResult>();
   const current = evidence && attempt.process && processKey(evidence.process) === processKey(attempt.process) ? evidence : undefined;
@@ -428,7 +449,7 @@ function ReconcileControls({ attempt, write }: { attempt: Pick<UnknownAttempt, "
         }
         if (status === 412) setEvidence(undefined);
       });
-    if (result) { setEvidence(undefined); setCompleted(result); }
+    if (result) { setEvidence(undefined); setCompleted(result); onSettled?.(); }
   }
 
   if (completed) return <>
@@ -437,11 +458,12 @@ function ReconcileControls({ attempt, write }: { attempt: Pick<UnknownAttempt, "
   </>;
   if (!reconcilable(attempt.state)) return null;
   if (!attempt.process || attempt.process.pid <= 1 || attempt.process.pid !== attempt.process.pgid || !attempt.process.started_at || !attempt.process.boot_id) {
-    return <p>缺少可核验的进程身份，已有执行锁会保留。</p>;
+    return <p>{label && label + "。"}缺少可核验的进程身份，已有执行锁会保留。</p>;
   }
 
   return <details className="ops-reconcile-controls"><summary><Icon name="reconcile" />
-    {attempt.state === "cancel_requested" ? "取消请求对账" : "崩溃对账"}</summary><section>
+    {label ?? (attempt.state === "cancel_requested" ? "取消请求对账" : "崩溃对账")}</summary><section>
+    {label && <p>先核验进程是否已停止。如有未确认的写入，还需逐项核对。原消息不会重发。</p>}
     {attempt.state === "cancel_requested" && <p>服务端确认进程已停止前会保留执行锁。</p>}
     <details><summary>进程诊断</summary><Facts rows={[
       ["进程 PID", attempt.process.pid], ["进程组 PGID", attempt.process.pgid],

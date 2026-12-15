@@ -379,9 +379,9 @@ func checkConfirmedComposedWrite(t *testing.T) {
 	if !held.Message.WorkHold || held.Task != nil || held.Decision != nil {
 		t.Fatalf("the preliminary message did not hold the edit: %+v", held)
 	}
-	route.AcceptanceQuote = "样本改成确认值"
+	route.RequirementQuote = "样本改成确认值"
 	approved := readInvestigationChat(t, routeFixtureAPI(f, api, route), f.scope, "confirm-write",
-		domain.MessageInput{Content: "请开始执行并修改当前项目目录内的样本。验收：" + route.AcceptanceQuote, ReplyToMessageID: held.Message.ID})
+		domain.MessageInput{Content: "请开始执行并修改当前项目目录内的样本。验收：" + route.RequirementQuote, ReplyToMessageID: held.Message.ID})
 	if approved.Task == nil || approved.Decision != nil {
 		t.Fatalf("current, explicit confirmation did not admit work: %+v", approved)
 	}

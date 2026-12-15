@@ -27,6 +27,10 @@ type volumeCheckoutJournal struct {
 }
 
 func MaterializeWorktreeVolume(ctx context.Context, parent string, attemptID domain.ID, generation, source, base string) (WorktreeVolumeCheckout, error) {
+	return MaterializeWorktreeVolumeFrom(ctx, parent, attemptID, generation, source, base, nil)
+}
+
+func MaterializeWorktreeVolumeFrom(ctx context.Context, parent string, attemptID domain.ID, generation, source, base string, prior *WorktreeContinuation) (WorktreeVolumeCheckout, error) {
 	if !commitID.MatchString(base) {
 		return WorktreeVolumeCheckout{}, ErrWorktreeReviewChanged
 	}
@@ -51,6 +55,11 @@ func MaterializeWorktreeVolume(ctx context.Context, parent string, attemptID dom
 	if err != nil {
 		return WorktreeVolumeCheckout{}, err
 	}
+	if prior != nil {
+		if err := prior.checkSource(ctx, source, base); err != nil {
+			return WorktreeVolumeCheckout{}, err
+		}
+	}
 	if control.state.Checkout == nil {
 		control.state.Checkout = &volumeCheckoutJournal{Source: source, SourceIdentity: identity, Base: base}
 		if err := control.save(); err != nil {
@@ -64,11 +73,13 @@ func MaterializeWorktreeVolume(ctx context.Context, parent string, attemptID dom
 		if control.state.Checkout.Root != (volumeBackingIdentity{}) {
 			return WorktreeVolumeCheckout{}, ErrWorktreeVolumeChanged
 		}
-		if err := buildVolumeCheckout(ctx, gitBinary, control.dir, volume.WritablePath, source, base, format, destination); err != nil {
+		if err := buildVolumeCheckout(ctx, gitBinary, control.dir, volume.WritablePath, source, base, format, destination, prior); err != nil {
 			return WorktreeVolumeCheckout{}, err
 		}
 	} else if err != nil {
 		return WorktreeVolumeCheckout{}, err
+	} else if prior != nil {
+		return WorktreeVolumeCheckout{}, ErrWorktreeVolumeChanged
 	}
 	checked, err := checkVolumeCheckout(ctx, volume, volume.WritablePath, control.dir, *control.state.Checkout)
 	if err != nil {
@@ -249,7 +260,7 @@ func volumeSource(ctx context.Context, gitBinary, source, base, scratch string) 
 	return source, identity, format, err
 }
 
-func buildVolumeCheckout(ctx context.Context, gitBinary, scratch, volume, source, base, format, destination string) error {
+func buildVolumeCheckout(ctx context.Context, gitBinary, scratch, volume, source, base, format, destination string, prior *WorktreeContinuation) error {
 	stage, err := os.MkdirTemp(volume, ".checkout-")
 	if err != nil {
 		return err
@@ -286,6 +297,20 @@ func buildVolumeCheckout(ctx context.Context, gitBinary, scratch, volume, source
 	if _, err := worktreeGitResult(volumeGit(ctx, mirror, scratch, "worktree", "add", "--relative-paths", "--detach",
 		"--", filepath.Join(stage, "worktree"), base)); err != nil {
 		return err
+	}
+	if prior != nil {
+		temp, err := os.MkdirTemp(scratch, "resume-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(temp)
+		if err := os.Mkdir(filepath.Join(temp, "objects"), 0700); err != nil {
+			return err
+		}
+		command := volumeIndexCommand(func(args ...string) *exec.Cmd { return volumeGit(ctx, filepath.Join(stage, "worktree"), temp, args...) }, temp, mirror)
+		if err := prior.restore(base, command); err != nil {
+			return err
+		}
 	}
 	if err := os.Rename(stage, destination); err != nil {
 		return err
@@ -362,12 +387,7 @@ func inspectVolumeGitSnapshot(ctx context.Context, checked WorktreeVolumeCheckou
 	if flags.hidden {
 		return WorktreeVolumeSnapshot{}, ErrWorktreeDirty
 	}
-	command := func(args ...string) *exec.Cmd {
-		cmd := snapshotGit(args...)
-		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+filepath.Join(temp, "index"), "GIT_OBJECT_DIRECTORY="+objects,
-			"GIT_ALTERNATE_OBJECT_DIRECTORIES="+strconv.Quote(filepath.Join(checked.MirrorPath, "objects")))
-		return cmd
-	}
+	command := volumeIndexCommand(snapshotGit, temp, checked.MirrorPath)
 	for _, args := range [][]string{{"read-tree", checked.BaseCommit}, {"add", "-A", "--", "."}} {
 		if _, err := worktreeGitResult(command(args...)); err != nil {
 			return WorktreeVolumeSnapshot{}, err
@@ -400,6 +420,15 @@ func inspectVolumeGitSnapshot(ctx context.Context, checked WorktreeVolumeCheckou
 		return WorktreeVolumeSnapshot{}, err
 	}
 	return snapshot, nil
+}
+
+func volumeIndexCommand(git func(...string) *exec.Cmd, temp, mirror string) func(...string) *exec.Cmd {
+	return func(args ...string) *exec.Cmd {
+		cmd := git(args...)
+		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+filepath.Join(temp, "index"), "GIT_OBJECT_DIRECTORY="+filepath.Join(temp, "objects"),
+			"GIT_ALTERNATE_OBJECT_DIRECTORIES="+strconv.Quote(filepath.Join(mirror, "objects")))
+		return cmd
+	}
 }
 
 func scopedVolumeSnapshotGit(ctx context.Context, binary string, checked WorktreeVolumeCheckout, temp string) func(...string) *exec.Cmd {

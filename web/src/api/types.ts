@@ -127,6 +127,16 @@ export interface Member extends MemberInput, Scope {
   created_at: Timestamp;
 }
 
+export type MemberWorkItem = {
+  id: ID;
+  title: string;
+  created_at: Timestamp;
+} & (
+  | { kind: "turn"; section: "turns" | "history"; state: RunState; task_id?: ID }
+  | { kind: "task"; section: "tasks" | "history"; state: TaskStatus; task_id: ID }
+  | { kind: "delegation"; section: "tasks" | "history"; state: "active" | "reported" | "suppressed"; task_id: ID }
+);
+
 export interface PolicyInput {
   tier: PolicyTier;
   enabled: boolean;
@@ -192,7 +202,29 @@ export interface ArtifactReadGrant extends ArtifactReadGrantInput {
   revoked_at?: Timestamp;
 }
 
+export interface Attachment extends Scope {
+  id: ID;
+  name: string;
+  media_type: string;
+  size: number;
+  author_id: ID;
+  source_message_id?: ID;
+  created_at: Timestamp;
+}
+
+export interface FileContent {
+  content: string;
+  encoding: "utf-8" | "base64";
+}
+
+export interface AttachmentContent extends FileContent {
+  attachment: Attachment;
+  offset?: number;
+  next_offset?: number;
+}
+
 export interface MessageInput {
+  attachment_ids?: ID[];
   content: string;
   reply_to_message_id?: ID;
   recipient_member_ids?: ID[];
@@ -324,7 +356,7 @@ export interface Mandate extends Scope {
   task_id: ID;
   task_revision: number;
   authority_generation: number;
-  authority_kind: "local_user_explicit" | "project_policy_preauth" | "review_repair";
+  authority_kind: "local_user_explicit" | "project_policy_preauth";
   policy_revision: number;
   origin_message_id?: ID;
   objective: string;
@@ -350,21 +382,6 @@ export interface Assignment {
   ended_at?: Timestamp;
 }
 
-export interface TaskLineage extends Scope {
-  id: ID;
-  kind: string;
-  child_task_id: ID;
-  parent_task_id: ID;
-  parent_task_revision: number;
-  parent_submission_id: ID;
-  parent_review_id: ID;
-  parent_mandate_id: ID;
-  child_mandate_id: ID;
-  policy_revision: number;
-  artifact_versions: ArtifactRef[];
-  created_at: Timestamp;
-}
-
 export interface ConstraintImpact {
   id: ID;
   input_id: ID;
@@ -382,7 +399,6 @@ export interface TaskDetails extends Task {
   mandate?: Mandate;
   assignment?: Assignment;
   pins: Dependency[];
-  lineage: TaskLineage[];
   impacts: ConstraintImpact[];
 }
 
@@ -428,7 +444,6 @@ export interface ReviewInput {
   submission_id: ID;
   outcome: "accepted" | "rejected";
   reason?: string;
-  repair?: boolean;
 }
 
 export interface Review extends ReviewInput {
@@ -436,7 +451,6 @@ export interface Review extends ReviewInput {
   task_id: ID;
   task_revision: number;
   reviewed_by: ID;
-  repair_task_id?: ID;
   created_at: Timestamp;
 }
 
@@ -472,10 +486,8 @@ export interface ArtifactVersion {
   created_at: Timestamp;
 }
 
-export interface ArtifactContent {
+export interface ArtifactContent extends FileContent {
   version: ArtifactVersion;
-  content: string;
-  encoding: "utf-8" | "base64";
 }
 
 export interface ArtifactDiff {
@@ -690,7 +702,11 @@ export interface WorktreeDiffFile {
   old_path?: string;
 }
 
+export type ChangeAttribution = "observed" | "confirmed";
+
 export interface FileChange extends WorktreeDiffFile {
+  attribution?: ChangeAttribution;
+  interleaved?: boolean;
   additions: number;
   deletions: number;
   binary?: boolean;
@@ -709,7 +725,7 @@ export interface RunChanges extends Scope {
   reply_message_id?: ID;
   created_at: Timestamp;
   source: "worktree" | "workspace" | "native";
-  attribution?: "observed";
+  attribution?: ChangeAttribution;
   base_commit?: string;
   revision?: string;
   worktree_state?: "active" | "released";
@@ -952,6 +968,7 @@ export interface ReconcileResult {
 }
 
 export interface UnknownAttempt extends Attempt {
+  trigger_message_id?: ID;
   process: ProcessIdentity;
 }
 
@@ -1152,6 +1169,7 @@ export type REST = {
   "POST /api/v1/projects": Command<ProjectInput, Project>;
   "GET /api/v1/me/pending-decisions": Query<PageQuery & Partial<Scope> & { status?: "open" | "answered" }, Page<Decision>>;
   "POST /api/v1/me/decisions/{decision}/answer": Command<AnswerInput, Decision>;
+  "GET /api/v1/me/usage": Query<import("./usage").UsageQuery, import("./usage").UsageReport>;
   "GET /api/v1/me/unknown-attempts": Query<PageQuery & Partial<Scope>, Page<UnknownAttempt>>;
   "GET /api/v1/me/agent-runs": Query<PageQuery & Partial<Scope> & { member_id?: ID }, Page<AgentRun>>;
   "GET /api/v1/me/agent-runs/{run}": Response<AgentRun>;
@@ -1203,7 +1221,8 @@ export type REST = {
   & Record<`POST ${TaskPath}/reviews`, Command<ReviewInput, Review>>
   & Record<`GET ${ChannelPath}/artifacts`, Paged<Artifact>>
   & Record<`POST ${ChannelPath}/artifacts`, Command<PublishInput, ArtifactVersion>>
-  & Record<`POST ${ChannelPath}/artifacts/uploads`, Command<Blob, ArtifactVersion> & { query: { name: string } }>
+  & Record<`POST ${ChannelPath}/attachments`, Command<Blob, Attachment> & { query: { name: string } }>
+  & Record<`GET ${ChannelPath}/attachments/{attachment}/content`, Response<AttachmentContent>>
   & Record<`GET ${ChannelPath}/artifacts/{artifact}/versions`, Paged<ArtifactVersion>>
   & Record<`GET ${VersionPath}/content`, Response<ArtifactContent>>
   & Record<`GET ${VersionPath}/diff`, Query<{ against: ID }, ArtifactDiff>>
@@ -1303,9 +1322,10 @@ interface WorkspaceFileReceipt {
 export interface MemberTools {
   list_members: Command<PageQuery, Page<Member>>;
   create_member: Command<ToolWrite & Pick<MemberInput, "name" | "role" | "profile_id" | "task_id">, Member>;
-  send_message: Command<ToolWrite & Omit<MessageInput, "task_id" | "steer_turn_id">, MessageResult>;
+  send_message: Command<ToolWrite & Omit<MessageInput, "task_id" | "steer_turn_id" | "attachment_ids">, MessageResult>;
   read_channel: Command<PageQuery, Page<Message>>;
   search_history: Command<PageQuery & { query: string }, Page<Message>>;
+  read_attachment: Command<{ attachment_id: ID; offset?: number; length?: number }, AttachmentContent>;
   read_history: Command<PageQuery & { message_id?: ID }, Page<Message>>;
   publish_run_explanation: Command<ToolWrite & { text: string }, { turn_id: ID; text: string; created_at: Timestamp }>;
   create_task: Command<ToolWrite & Pick<TaskInput, "title" | "description" | "acceptance"> & {
@@ -1317,8 +1337,9 @@ export interface MemberTools {
     grant_id?: ID;
   }, MessageResult>;
   confirm_work_input: Command<ToolWrite & { work_input_id: ID }, TaskWorkInput>;
-  read_task_progress: Command<{ task_id: ID }, Pick<Task, "title" | "status" | "assignee_member_id" | "current_submission_id"> & {
+  read_task_progress: Command<{ task_id: ID; report_id?: ID }, Pick<Task, "title" | "status" | "assignee_member_id"> & {
     task_id: ID;
+    report_id?: ID;
     latest_report?: string;
   }>;
   propose_task_decision: Command<ToolWrite & { task_id?: ID; question: string; facts?: string; options?: DecisionOption[]; recommended?: number }, Decision>;

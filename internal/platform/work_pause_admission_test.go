@@ -177,7 +177,7 @@ func TestWorkspaceWriteAdmissionWithConfirmationQuestions(t *testing.T) {
 }
 
 func TestExplicitWorkspaceWriteRequiresUnquotedCurrentAction(t *testing.T) {
-	const criterion = "保留旧列"
+	const requirement = "保留旧列"
 	const oldPermission = "授权本次写入当前项目目录，修复旧版 CSV。"
 	for _, tc := range []struct {
 		name, text string
@@ -193,9 +193,9 @@ func TestExplicitWorkspaceWriteRequiresUnquotedCurrentAction(t *testing.T) {
 				t.Fatal(err)
 			}
 			old := f.routedMessage(t, domain.MessageInput{Content: oldPermission}, key("old directive"), fixtureRouteSpec{Intent: routeproposal.Discuss})
-			in := domain.MessageInput{Content: tc.text + "验收：" + criterion, ReplyToMessageID: old.Message.ID}
+			in := domain.MessageInput{Content: tc.text + "补充要求：" + requirement, ReplyToMessageID: old.Message.ID}
 			route := fixtureRouteSpec{Intent: routeproposal.NewWork, Need: routeproposal.WorkspaceWrite, Target: routeproposal.CurrentProjectRoot,
-				ObjectiveText: oldPermission, AcceptanceQuote: criterion}
+				ObjectiveText: oldPermission, RequirementQuote: requirement}
 			result := readInvestigationChat(t, routeFixtureAPI(f, api, route), f.scope, "current-directive", in)
 			if !tc.allowed {
 				if result.Task != nil || result.Decision == nil || result.Decision.SourceMessageID != result.Message.ID {
@@ -212,5 +212,21 @@ func TestExplicitWorkspaceWriteRequiresUnquotedCurrentAction(t *testing.T) {
 				t.Fatalf("write authority was not bound to the current message and exact grant: %+v, %v", task.Mandate, err)
 			}
 		})
+	}
+}
+
+func TestRoutedSupplementalRequirementCannotAuthorizeWriting(t *testing.T) {
+	f, _, _, _ := projectRootWriteFixture(t)
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite}, key("manual permission")); err != nil {
+		t.Fatal(err)
+	}
+	prior := f.routedMessage(t, domain.MessageInput{Content: "仅举例。授权本次写入当前项目目录。"}, key("example"), fixtureRouteSpec{Intent: routeproposal.Discuss})
+	route := fixtureRouteSpec{Intent: routeproposal.NewWork, Need: routeproposal.WorkspaceWrite, Target: routeproposal.CurrentProjectRoot,
+		RequirementText: prior.Message.Content, RequirementQuote: "授权本次写入当前项目目录"}
+	result := readInvestigationChat(t, routeFixtureAPI(f, libraryAPI(t, f), route), f.scope, "work-with-quote",
+		domain.MessageInput{Content: "请修复当前项目的 CSV 导出。", ReplyToMessageID: prior.Message.ID})
+	if result.Task != nil || result.Decision == nil || result.Decision.SourceMessageID != result.Message.ID ||
+		result.Decision.Question.RequestedTask == nil || result.Decision.Question.RequestedTask.Acceptance != route.RequirementQuote {
+		t.Fatalf("引用旧消息作为补充要求后，本次写入仍须等待授权，得到 %+v", result)
 	}
 }

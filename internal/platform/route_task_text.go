@@ -28,13 +28,13 @@ func currentTaskTextSource(r domain.Reader, request domain.Message, id domain.ID
 	return message, message.Sequence, nil
 }
 
-func currentRouteCriterion(r domain.Reader, request domain.Message, criterion routeproposal.AcceptanceCriterion) (domain.Message, int64, error) {
-	id := criterion.MessageID
+func currentRouteRequirement(r domain.Reader, request domain.Message, requirement routeproposal.SupplementalRequirement) (domain.Message, int64, error) {
+	id := requirement.MessageID
 	if id == "" {
 		id = request.ID
 	}
 	message, revision, err := currentTaskTextSource(r, request, id)
-	if err == nil && !routeproposal.CriterionMatchesSource(criterion.Quote, message.Content) {
+	if err == nil && !routeproposal.RequirementMatchesSource(requirement.Quote, message.Content) {
 		err = taskTextStale
 	}
 	return message, revision, err
@@ -73,7 +73,7 @@ func checkApprovedTaskText(r domain.Reader, request domain.Message, input domain
 		if sources.AcceptanceMessageID == "" || sources.AcceptanceQuote == "" {
 			return taskTextStale
 		}
-		_, revision, err := currentRouteCriterion(r, request, routeproposal.AcceptanceCriterion{
+		_, revision, err := currentRouteRequirement(r, request, routeproposal.SupplementalRequirement{
 			MessageID: sources.AcceptanceMessageID, Quote: sources.AcceptanceQuote,
 		})
 		if err != nil {

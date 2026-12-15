@@ -69,3 +69,15 @@ it("引用在内部附件链接中途被截断时仍隐藏项目与附件地址"
   const raw = prefix + " [十二月订单.csv](/api/v1/projects/p1/channels/c1/artifacts/report/versions/v/content)";
   expect(plainMessageExcerpt(raw.slice(0, 240))).toBe(prefix + " 十二月订单.csv");
 });
+
+it("附件只预览当前项目与频道内的原始文件地址", () => {
+  const path = "/api/v1/projects/p1/channels/c1";
+  const url = path + "/attachments/f1/content";
+  const onPreview = vi.fn();
+  const links = [url, url.replace("p1", "p2"), url.replace("c1", "c2"), url + "?role=owner", url + "/tail"];
+  render(<MessageContent content={links.map((link, index) => `[样本${index}](${link})`).join("\n")} path={path} onPreview={onPreview} />);
+  const buttons = screen.getAllByRole("button");
+  expect(buttons).toHaveLength(1);
+  fireEvent.click(buttons[0]);
+  expect(onPreview).toHaveBeenCalledWith({ url, name: "样本0" });
+});

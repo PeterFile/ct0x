@@ -20,6 +20,11 @@ if [[ "$flow" == inbox && "${AW_MEASURE_INBOX:-}" == 1 ]]; then
   rg -q '"samples"' inbox-timing.json
 fi
 browser run-code "$(cat "$scripts/$flow.js")" > browser-receipt.txt
+if [[ "$flow" == activity-flow ]]; then
+  rg -q "$flow-e2e passed" browser-receipt.txt
+  browser run-code "$(cat "$scripts/member-work.js")" >> browser-receipt.txt
+  rg -q "member-work-e2e passed" browser-receipt.txt
+fi
 browser console error > browser-console.log
 rg -q "$flow-e2e passed" browser-receipt.txt
 rg -q "Errors: 0" browser-console.log

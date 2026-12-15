@@ -2,7 +2,8 @@ import { act, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { applyLiveActivity, type LiveRunActivity } from "../../api/liveActivity";
 import type { Decision } from "../../api/types";
-import { ActiveAvatar, MemberActivity } from "./MemberActivity";
+import { MemberActivity } from "./MemberActivity";
+import { ActiveAvatar } from "./MemberAvatar";
 
 const actor = { project_id: "p", channel_id: "c", member_id: "m", turn_id: "turn" };
 

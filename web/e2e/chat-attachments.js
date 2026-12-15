@@ -6,7 +6,7 @@ async page => {
   const chosenName = "原稿 [一].txt";
   let releaseUpload;
   const uploadGate = new Promise(resolve => { releaseUpload = resolve; });
-  const chosenUpload = url => url.pathname.endsWith("/artifacts/uploads") && url.searchParams.get("name") === chosenName;
+  const chosenUpload = url => url.pathname.endsWith("/attachments") && url.searchParams.get("name") === chosenName;
   await page.route(chosenUpload, async route => {
     await uploadGate;
     await route.continue();
@@ -67,13 +67,18 @@ async page => {
     await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
   });
   const clipboardUpload = page.waitForResponse(response =>
-    new URL(response.url()).pathname.endsWith("/artifacts/uploads") && response.status() === 201);
+    new URL(response.url()).pathname.endsWith("/attachments") && response.status() === 201);
   await input.press("ControlOrMeta+V");
   const clipboardName = new URL((await clipboardUpload).url()).searchParams.get("name");
   if (!clipboardName?.endsWith(".png")) throw new Error("keyboard paste did not upload a clipboard image");
   await attachments.getByRole("button", { name: clipboardName, exact: true }).waitFor();
 
+  const sent = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/messages") && response.request().method() === "POST");
   await page.getByRole("button", { name: "发送", exact: true }).click();
+  const response = await sent;
+  const body = response.request().postDataJSON();
+  if (!response.ok() || new Set(body.attachment_ids).size !== 4 ||
+    !body.attachment_ids.every(id => body.content.includes("/attachments/" + id + "/content"))) throw new Error("消息缺少附件来源");
   const timeline = page.getByRole("region", { name: "消息时间线" });
   await timeline.getByText("保留草稿", { exact: true }).waitFor();
   await timeline.getByRole("button", { name: chosenName, exact: true }).click();

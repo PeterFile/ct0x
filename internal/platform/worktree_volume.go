@@ -152,7 +152,7 @@ func (s *Service) createVolumeCheckout(ctx context.Context, job run, source doma
 	if err != nil {
 		return workspacefs.WorktreeVolumeCheckout{}, err
 	}
-	return workspacefs.MaterializeWorktreeVolume(ctx, dir, job.attempt.ID, volume.Generation, root.LocalPath, base)
+	return workspacefs.MaterializeWorktreeVolumeFrom(ctx, dir, job.attempt.ID, volume.Generation, root.LocalPath, base, job.continuation)
 }
 
 func (s *Service) prepareWorktreeVolumeLaunch(ctx context.Context, job run, request *domain.RunRequest) error {
