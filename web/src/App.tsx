@@ -63,7 +63,7 @@ const operationEvents: Record<OperationsSection, readonly EventType[]> = {
   tasks: ["task", "turn", "decision", "artifact", "member", "provider", "policy", "grant"],
   artifacts: ["artifact", "grant"], sessions: ["session", "turn"], experiences: ["experience", "message", "task"],
   usage: ["turn", "session", "project", "channel", "member", "task"],
-  runs: ["turn", "delivery", "workspace_operation", "session", "task"], providers: ["provider"], terminal: ["terminal", "provider"],
+  runs: ["turn", "delivery", "workspace_operation", "session", "task", "grant", "project", "channel"], providers: ["provider"], terminal: ["terminal", "provider"],
   skills: ["skill"], reconcile: ["turn", "workspace_operation", "task"],
 };
 
@@ -358,6 +358,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   ];
 
   const operations = Operations && (page && page in globalOperations ? page as OperationsSection : scopedPage);
+  const sessionRevision = operations === "sessions" ? projectRevision + channelRevision + revision("grant", scope) + Number(status === "live") : 0;
   const operationPanel = Operations && operations ? <Operations key={`${operations}:${page ? "" : path}`} section={operations}
     scope={page ? undefined : scope}
     terminalLocation={operations === "terminal" ? [project?.name, channel?.name].filter(Boolean).join(" / ") : undefined}
@@ -376,7 +377,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     focusedDecision={operations === "policy" ? policyPreview : undefined}
     previewDecision={operations === "policy" && policyPreview ? channelDecisions.find(item => item.id === policyPreview) : undefined}
     onDecisionChange={refreshDecisions}
-    revision={operationEvents[operations].reduce((total, type) => total + revision(type, page || type === "agent_profile" || type === "provider" ? undefined : scope), 0)}
+    revision={operationEvents[operations].reduce((total, type) => total + revision(type, page || type === "agent_profile" || type === "provider" ? undefined : scope), sessionRevision)}
     request={request} closeLabel={scopedPage ? "关闭详情" : undefined}
     onClose={page ? undefined : () => setPanel(undefined)}
     onAttachToChat={path && !page && !scopeArchived ? markdown => {

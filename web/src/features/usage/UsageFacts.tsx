@@ -1,18 +1,14 @@
 import { totalTokens, type UsageRow, type UsageTokens, type UsageTotals } from "../../api/usage";
 import type { PanelContext } from "../operations/shared";
+import { money, turnCostNotes } from "./costs";
 import "./usage.css";
 
 const number = new Intl.NumberFormat("zh-CN");
-const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 8 });
 const time = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "medium" });
 const kinds = { call: "模型调用", turn: "整轮汇总", compaction: "会话压缩" };
 const bases = { actual: "实际", estimated: "估算", subscription: "订阅等价", unknown: "费用未知" };
 
 export const count = number.format;
-
-function money(value: number) {
-  return value > 0 && value < 1e-8 ? "< $0.00000001" : dollars.format(value);
-}
 
 export function TokenBreakdown({ value, unknownWrites = 0 }: { value: UsageTokens; unknownWrites?: number }) {
   return <dl className="usage-numbers">
@@ -37,6 +33,7 @@ export function UsageSummary({ totals }: { totals: UsageTotals }) {
       <div><dt>订阅等价</dt><dd>{totals.subscription_costs ? money(totals.subscription_usd) : "未提供"}</dd></div>
       <div><dt>费用未知</dt><dd>{count(totals.unknown_costs)} 条</dd></div>
     </dl>
+    {turnCostNotes(totals.turn_costs).map(note => <small key={note}>{note}</small>)}
   </div>;
 }
 

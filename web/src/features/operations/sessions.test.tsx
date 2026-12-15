@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import OperationsPanel from ".";
 import type { ApiRequest } from "./shared";
+import type { UsageReport, UsageRow } from "../../api/usage";
 
 const scope = { project_id: "p", channel_id: "c" };
 const path = "/api/v1/projects/p/channels/c/sessions";
@@ -9,10 +10,25 @@ const at = "2026-11-18T04:12:15Z";
 const base = { id: "first", member_id: "worker", provider_id: "测试运行器", compaction_state: "idle", updated_at: at, generation: 1 };
 const sample = { model: "测试模型", basis: "sampled", window_tokens: 100000, latest_tokens: 42000, peak_tokens: 51000, observed_at: at };
 
+const usage = "/api/v1/me/usage?project_id=p&channel_id=c&session_id=";
+const firstUsage = usage + "first&limit=5";
+const row: UsageRow = {
+  ...scope, id: "receipt", kind: "call", member_id: base.member_id, member_name: "小雨", project_name: "工作", channel_name: "聊天",
+  session_id: base.id, provider_id: base.provider_id, time: at, model: "A", message_id: "request", reply_message_id: "reply", run_id: "run",
+  input: 24, output: 8, cache_read: 5, cache_write: 2, cost_basis: "actual", cost_usd: 0,
+};
+const report: UsageReport = {
+  totals: { input: 50, output: 10, cache_read: 8, cache_write: 2, unknown_cache_writes: 1, calls: 1, aggregates: 1,
+    actual_usd: 0, actual_costs: 1, estimated_usd: 0, estimated_costs: 0, subscription_usd: 0, subscription_costs: 0, unknown_costs: 1 },
+  items: [row], days: [], rankings: {}, next_cursor: "page+2?",
+};
+
 it("只请求当前选择的会话，缺失窗口不能沿用上一会话的占用量", async () => {
   const other = { ...base, id: "second", generation: 2, updated_at: "2026-11-18T02:12:15Z" };
   const request = vi.fn(async (url: string) => {
     if (url === path) return { items: [other, base] };
+    if (url === firstUsage) return report;
+    if (url === usage + "second&limit=5") return { ...report, items: [], totals: { calls: 0, aggregates: 0 }, next_cursor: "" };
     if (url === path + "/first/context?limit=10") return { session_id: "first", items: [], window: sample };
     if (url === path + "/second/context?limit=10") return { session_id: "second", items: [] };
     throw new Error(url);
@@ -23,7 +39,8 @@ it("只请求当前选择的会话，缺失窗口不能沿用上一会话的占�
   expect(screen.getByRole("meter", { name: "上下文占用" })).toHaveAttribute("value", "42000");
   expect(screen.getByText("51,000")).toBeVisible();
   expect(screen.getByText("实测")).toBeVisible();
-  expect(request.mock.calls.map(([url]) => url)).toEqual([path, path + "/first/context?limit=10"]);
+  expect(await screen.findByText("70")).toBeVisible();
+  expect(request.mock.calls.map(([url]) => url)).toEqual([path, path + "/first/context?limit=10", firstUsage]);
   other.updated_at = "2026-11-18T09:12:15Z";
   rerender(<OperationsPanel {...props} revision={1} />);
   await waitFor(() => expect(request.mock.calls.filter(([url]) => url === path)).toHaveLength(2));
@@ -33,11 +50,14 @@ it("只请求当前选择的会话，缺失窗口不能沿用上一会话的占�
   expect(screen.queryByRole("meter")).toBeNull();
   expect(screen.queryByText("42%")).toBeNull();
   expect(screen.getByText("暂无压缩记录")).toBeVisible();
+  expect(await screen.findByText("本代会话暂无用量记录。")).toBeVisible();
+  expect(screen.queryByText("70")).toBeNull();
 });
 
 it("按真实回执区分零值、缺失峰值、替代、失败和等待对账", async () => {
   const request = vi.fn(async (url: string) => {
     if (url === path) return { items: [{ ...base, compaction_state: "requested", compaction_error: "等待对账" }] };
+    if (url === firstUsage) return report;
     if (url === path + "/first/recover-compaction") return { ...base, compaction_state: "replaced" };
     if (url === path + "/first/context?limit=10&before=cursor") return { session_id: "first", items: [
       { request_id: "2", state: "replaced", mode: "structured", trigger: "automatic", requested_at: at, native_failed_at: at, finished_at: at },
@@ -61,4 +81,90 @@ it("按真实回执区分零值、缺失峰值、替代、失败和等待对账"
   expect(history.getByText(/原生压缩失败/)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "建立替代会话并继续" }));
   await waitFor(() => expect(request).toHaveBeenCalledWith(path + "/first/recover-compaction", { method: "POST", body: null }));
+});
+
+it("累计消耗来自本代整本账，翻页只换明细，调用可返回原消息或答复", async () => {
+  const request = vi.fn(async (url: string) => {
+    if (url === path) return { items: [base] };
+    if (url === path + "/first/context?limit=10") return { session_id: base.id, items: [], window: sample };
+    if (url === firstUsage) return report;
+    if (url === firstUsage + "&before=page%2B2%3F") return { ...report, next_cursor: "", items: [{
+      ...row, id: "older", kind: "compaction", message_id: undefined, reply_message_id: undefined, run_id: undefined,
+      input: 26, output: 2, cache_read: 3, cache_write: 0, cache_write_unknown: true, cost_basis: "unknown", cost_usd: undefined,
+    }] };
+    throw new Error(url);
+  });
+  const jump = vi.fn();
+  const props = { section: "sessions" as const, scope, members: [], request: request as ApiRequest, onMessageJump: jump };
+  const { rerender } = render(<OperationsPanel {...props} revision={0} />);
+  const section = within(await screen.findByRole("region", { name: "累计消耗" }));
+  expect(await section.findByText("70")).toBeVisible();
+  expect(section.getByText("1 次调用 · 1 条汇总")).toBeVisible();
+  expect(section.getByText("$0.00")).toBeVisible();
+  expect(section.getAllByText("未提供")).toHaveLength(2);
+  expect(section.getByText("1 条")).toBeVisible();
+  fireEvent.click(section.getByText(/用量明细/));
+  fireEvent.click(section.getByRole("button", { name: "定位消息" }));
+  fireEvent.click(section.getByText(/模型调用/));
+  expect(section.getByText("运行 · run")).toBeVisible();
+  fireEvent.click(section.getByRole("button", { name: "查看答复" }));
+  expect(jump.mock.calls).toEqual([[{ ...scope, message_id: "request" }], [{ ...scope, message_id: "reply" }]]);
+  fireEvent.click(section.getByRole("button", { name: "下一页" }));
+  expect(await section.findByText(/会话压缩/)).toBeVisible();
+  expect(section.queryByRole("button", { name: "定位消息" })).toBeNull();
+  expect(section.getByText("70")).toBeVisible();
+  expect(screen.getByText("42%")).toBeVisible();
+  expect(request.mock.calls.filter(([url]) => url.includes("/context"))).toHaveLength(1);
+  rerender(<OperationsPanel {...props} revision={1} />);
+  expect(screen.queryByText("70")).toBeNull();
+  expect(await screen.findByText(/会话压缩/)).toBeVisible();
+  fireEvent.click(section.getByRole("button", { name: "回到第一页" }));
+  expect(await section.findByText(/模型调用/)).toBeVisible();
+  expect(request.mock.calls.filter(([url]) => url.includes("/context"))).toHaveLength(2);
+});
+
+it("迟到的上一代账本与权限变更前的回执不能覆盖当前会话", async () => {
+  let release!: (result: UsageReport) => void;
+  const delayed = new Promise<UsageReport>(resolve => { release = resolve; });
+  const other = { ...base, id: "second", generation: 2, resumed_from_session_id: base.id };
+  let archived = false;
+  const request = vi.fn(async (url: string) => {
+    if (url === path) return { items: [base, other] };
+    if (url === firstUsage) return delayed;
+    if (url === usage + "second&limit=5") return { ...report, items: [{ ...row, session_id: other.id, model: "本代模型" }] };
+    if (archived) throw { status: 409, problem: { message: "频道已归档" } };
+    return { session_id: url.includes("/first/") ? base.id : other.id, items: [] };
+  });
+  const props = { section: "sessions" as const, scope, members: [], request: request as ApiRequest };
+  const { rerender } = render(<OperationsPanel {...props} revision={0} />);
+  await waitFor(() => expect(request.mock.calls.map(([url]) => url)).toContain(firstUsage));
+  fireEvent.change(screen.getByLabelText("选择会话"), { target: { value: other.id } });
+  expect(await screen.findByText("70")).toBeVisible();
+  await act(async () => release({ ...report, totals: { ...report.totals, input: 9000 } }));
+  expect(screen.queryByText("9,020")).toBeNull();
+  fireEvent.click(screen.getByText(/用量明细/));
+  expect(screen.getByText(/本代模型/)).toBeVisible();
+  archived = true;
+  rerender(<OperationsPanel {...props} revision={1} />);
+  expect(screen.queryByText("70")).toBeNull();
+  expect(await screen.findByText("频道已归档")).toBeVisible();
+  expect(screen.queryByText(/本代模型/)).toBeNull();
+  expect(request.mock.calls.filter(([url]) => url.startsWith(usage))).toHaveLength(2);
+});
+
+it("用量读失败时仍可查看压缩记录并单独重试账本", async () => {
+  const ledger = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(report);
+  const request = vi.fn(async (url: string) => {
+    if (url === path) return { items: [base] };
+    if (url === firstUsage) return ledger();
+    return { session_id: base.id, items: [], window: sample };
+  });
+  render(<OperationsPanel section="sessions" scope={scope} members={[]} request={request as ApiRequest} revision={0} />);
+  const retry = await screen.findByRole("button", { name: "重试读取用量" });
+  expect(screen.getByText("42%")).toBeVisible();
+  expect(screen.getByText("暂无压缩记录")).toBeVisible();
+  fireEvent.click(retry);
+  expect(await screen.findByText("70")).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(request.mock.calls.filter(([url]) => url.includes("/context"))).toHaveLength(1);
 });

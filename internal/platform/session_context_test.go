@@ -30,20 +30,32 @@ func contextSampleFixture(t *testing.T) (fixture, domain.Member) {
 		latest, peak := int64(42_000), int64(51_000)
 		observation := &domain.ContextWindowObservation{NativeSessionID: "native", Generation: req.ContextGeneration,
 			Model: "example-model", Basis: domain.ContextWindowSampled, WindowTokens: 100_000, LatestTokens: &latest, PeakTokens: &peak, ObservedAt: at}
+		receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at, FinishedAt: &at, NativeSessionID: "native",
+			Text: "收到", FirstCallUsage: &domain.Usage{InputTokens: 101}, Usage: &domain.Usage{InputTokens: 812345, CacheReadTokens: 245}}
 		switch calls.Add(1) {
 		case 2:
 			latest, observation.PeakTokens, observation.Basis = 13_000, nil, domain.ContextWindowEstimated
+			actual, estimate, subscription := 0.0, 0.0045, 0.001
+			receipt.Usage = &domain.Usage{InputTokens: 40, OutputTokens: 10, CacheReadTokens: 7}
+			receipt.UsageCalls = []domain.UsageCall{
+				{Time: at, Model: "model-a", UsageTokens: domain.UsageTokens{Input: 5, Output: 1, CacheRead: 2, CacheWrite: 2}, CostBasis: domain.UsageActual, CostUSD: &actual},
+				{Time: at, Model: "model-b", UsageTokens: domain.UsageTokens{Input: 10, Output: 5, CacheRead: 2, CacheWrite: 3}, CostBasis: domain.UsageEstimated, CostUSD: &estimate},
+				{Time: at, Model: "model-c", UsageTokens: domain.UsageTokens{Input: 13, Output: 4, CacheRead: 3}, CostBasis: domain.UsageSubscription, CostUSD: &subscription},
+			}
 		case 3:
 			observation.Generation = "older-generation"
 		case 4:
 			observation = nil
 		}
-		return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at, FinishedAt: &at, NativeSessionID: "native",
-			Text: "收到", ContextWindow: observation, Usage: &domain.Usage{InputTokens: 812345}}, err
+		receipt.ContextWindow = observation
+		return receipt, err
 	}
-	if err := f.s.Start(f.ctx); err != nil {
-		t.Fatal(err)
-	}
+	f.executor = compactionProvider{testProvider: f.p, compact: func(context.Context) domain.CompactionReceipt {
+		write := int64(1)
+		return domain.CompactionReceipt{State: domain.CompactionCompleted, NativeSessionID: "native",
+			Accounting: &domain.InferenceAccounting{Usage: &domain.Usage{InputTokens: 20, OutputTokens: 5, CacheReadTokens: 3}, CacheWriteTokens: &write, Complete: true}}
+	}}
+	startStructuredFixture(t, &f, nil)
 	return f, worker
 }
 
@@ -157,7 +169,16 @@ func TestSessionContextBrowser(t *testing.T) {
 		page, err := f.s.Sessions(f.ctx, f.scope, domain.PageQuery{})
 		return err == nil && len(page.Items) == 1 && page.Items[0].CompactionState == domain.CompactionCompleted
 	})
-	postCompactionHistory(t, f, f.scope, worker.ID, "后续首轮", 1, false)
+	messages, second := postCompactionHistory(t, f, f.scope, worker.ID, "后续首轮", 1, false)
+	report, err := f.s.Usage(f.ctx, domain.UsageQuery{Scope: f.scope, SessionID: first.SessionID})
+	want := domain.UsageTotals{Calls: 3, Aggregates: 2, ActualCosts: 1, EstimatedCosts: 1, SubscriptionCosts: 1,
+		EstimatedUSD: 0.0045, SubscriptionUSD: 0.001, UnknownCosts: 2, UnknownCacheWrites: 1,
+		UsageTokens: domain.UsageTokens{Input: 812144, Output: 15, CacheRead: 255, CacheWrite: 6}}
+	if err != nil || first.SessionID != second.SessionID || report.Totals != want || len(report.Items) != 5 ||
+		report.Items[0].MessageID != messages[0].ID || report.Items[3].Kind != "compaction" {
+		t.Fatalf("会话账本与运行或压缩回执不符 %+v %v", report, err)
+	}
+	t.Logf("会话 %s 原消息 %s 账本 %+v", first.SessionID, messages[0].ID, report.Totals)
 	assets, err := webassets.Open("../../web/dist")
 	if err != nil {
 		t.Fatal(err)

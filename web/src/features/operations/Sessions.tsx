@@ -2,7 +2,9 @@ import { useState } from "react";
 import { Avatar } from "../../Avatar";
 import { Icon } from "../../Icon";
 import type { CompactionRecord, Scope, Session, SessionContext, SessionWindow } from "../../api/types";
-import { channelPath, Data, id, TechnicalFacts, usePage, type PanelContext, type Write } from "./shared";
+import type { UsageReport, UsageRow } from "../../api/usage";
+import { count, UsageRecords, UsageSummary } from "../usage/UsageFacts";
+import { channelPath, Data, id, query, TechnicalFacts, usePage, type PanelContext, type Write } from "./shared";
 import "./sessions.css";
 
 const compactionStates = { idle: "未请求", requested: "已请求，等待回执", completed: "已完成", failed: "失败", replaced: "已建立替代会话" };
@@ -65,8 +67,34 @@ function Compaction({ entry }: { entry: CompactionRecord }) {
   </li>;
 }
 
+function SessionUsage({ session, context, ready }: { session: Session; context: PanelContext; ready: boolean }) {
+  const [retry, setRetry] = useState(0);
+  const path = ready ? query("/api/v1/me/usage", {
+    project_id: context.scope?.project_id, channel_id: context.scope?.channel_id, session_id: session.id, limit: "5",
+  }) : "";
+  const { data, error, controls } = usePage<UsageRow, UsageReport>({ ...context, revision: context.revision + retry }, path, undefined, true);
+  const total = data ? data.totals.calls + data.totals.aggregates : 0;
+  return <section className="session-usage" aria-label="累计消耗" hidden={!ready}>
+    <div className="session-line">
+      <h4>累计消耗</h4>
+      <small>仅第 {session.generation} 代 · 含本代压缩用量</small>
+    </div>
+    <Data data={data} error={error}>
+      {data && (total ? <UsageSummary totals={data.totals} /> :
+        <p className="session-note">本代会话暂无用量记录。</p>)}
+    </Data>
+    {error && <button type="button" onClick={() => setRetry(retry + 1)}>重试读取用量</button>}
+    <details hidden={!total}>
+      <summary>用量明细 · {count(total)} 条</summary>
+      {data && <UsageRecords rows={data.items} onMessageJump={context.onMessageJump} />}
+      {data && !data.items.length && <p className="session-note">此页已无记录。</p>}
+      {controls}
+    </details>
+  </section>;
+}
+
 function SessionDetail({ session, path, context, write }: { session: Session; path: string; context: PanelContext; write: Write }) {
-  const history = usePage<CompactionRecord, SessionContext>(context, path + "/context?limit=10");
+  const history = usePage<CompactionRecord, SessionContext>(context, path + "/context?limit=10", undefined, true);
   const pending = session.compaction_state === "requested";
   const recovered = session.compaction_state === "replaced";
   return <article className="session-detail">
@@ -78,6 +106,7 @@ function SessionDetail({ session, path, context, write }: { session: Session; pa
     <Data {...history}>
       <WindowMeter sample={history.data?.window} />
     </Data>
+    <SessionUsage context={context} session={session} ready={history.data?.session_id === session.id} />
     <section className="session-history" aria-label="压缩历史">
       <div className="session-line">
         <h4>压缩历史</h4>

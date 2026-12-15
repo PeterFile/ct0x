@@ -3,6 +3,7 @@ package platform_test
 import (
 	"context"
 	"net/http"
+	"os"
 	"testing"
 	"time"
 
@@ -62,5 +63,8 @@ func TestWorkspaceTurnCostHTTP(t *testing.T) {
 	trace := libraryResponse[domain.RunTrace](t, libraryRequest(t, server, http.MethodGet, "/api/v1/me/agent-runs/"+string(run.ID)+"/trace", "", "", nil), http.StatusOK)
 	if trace.Stats.Usage != total || len(trace.Runs) != 1 || trace.Runs[0].Stats.Usage != total || len(trace.Runs[0].UsageCalls) != 2 || trace.Runs[0].UsageCalls[1].CostUSD != nil {
 		t.Fatalf("trace mismatch = %+v", trace)
+	}
+	if os.Getenv("AW_RUN_TURN_COST_E2E") == "1" {
+		verifyUsageBrowser(t, f, "turn-cost", os.Getenv("AW_TURN_COST_EVIDENCE"))
 	}
 }
