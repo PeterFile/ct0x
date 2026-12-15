@@ -28,9 +28,6 @@ func queueWorktreeVolumeSubmission(tx domain.Transaction, a access, in domain.To
 	}
 	out = domain.Submission{Pending: true, TaskID: a.task.ID, TaskRevision: a.task.Revision, SubmittedBy: a.member.ID, CreatedAt: now(),
 		SubmissionInput: domain.SubmissionInput{AttemptID: a.attempt.ID, Summary: in.Summary, Artifacts: in.Artifacts}}
-	if err := requireCurrentDependencies(tx, a.task); err != nil {
-		return domain.Submission{}, err
-	}
 	if _, err := submissionArtifactGrantIDs(tx, a.turn.Scope, out); err != nil {
 		return domain.Submission{}, err
 	}
@@ -61,9 +58,6 @@ func finishWorktreeVolumeSubmission(tx domain.Transaction, events *[]domain.Even
 		a.attempt.ID != pending.AttemptID || a.attempt.AssignmentID != staged.AssignmentID ||
 		a.task.Mandate.AuthorityGeneration != staged.AuthorityGeneration || a.task.ActiveAttemptID != a.attempt.ID) {
 		err = domain.PreconditionFailed
-	}
-	if err == nil {
-		err = requireCurrentDependencies(tx, a.task)
 	}
 	if err == nil {
 		_, err = submissionArtifactGrantIDs(tx, turn.Scope, pending)

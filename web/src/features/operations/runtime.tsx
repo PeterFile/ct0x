@@ -12,7 +12,8 @@ import {
   Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 import { runStates } from "./tasks";
-import { measuredRun, type RunTrace } from "../trace/models";
+import { RunMessageLinks } from "./RunMessageLinks";
+import { hasRelations, measuredRun, type RunTrace } from "../trace/models";
 import { publicTool } from "../../api/liveActivity";
 
 type ViewProps = { context: PanelContext; write: Write };
@@ -183,6 +184,11 @@ export function Runs({ context, write }: ViewProps) {
   const [filter, setFilter] = useState(() => initial && { member: initial.member, options: new Map([[initial.member, initial.name]]) });
   const runs = usePage<AgentRun>(context, query(runsPath, { ...context.scope, member_id: filter?.member }));
   const detail = useRead<AgentRun>(context, selected ? runsPath + "/" + id(selected.id) : undefined);
+  const listed = runs.data?.items.find(item => item.id === selected?.id);
+  const run = detail.data;
+  const mismatch = run && (run.id !== selected?.id || (selected.focus && selected.focus.member !== run.member_id) ||
+    (listed && (listed.project_id !== run.project_id || listed.channel_id !== run.channel_id ||
+      listed.member_id !== run.member_id || listed.task_id !== run.task_id)));
   const options = new Map(filter?.options ?? context.members.map(member => [member.id, member.name || "成员不可见"] as const));
   const groups = new Map<string, AgentRun[]>();
   for (const run of runs.data?.items ?? []) {
@@ -223,8 +229,9 @@ export function Runs({ context, write }: ViewProps) {
         {runs.controls}
       </Data>
     </>}>
-    <Data {...detail}>{detail.data && <RunDetails key={detail.data.id} context={context} run={detail.data}
-      focusedRun={selected?.focus} memberLabel={memberLabels.get(detail.data.member_id)} write={write} />}</Data>
+    <Data {...detail}>{mismatch ? <p role="alert">无法核对所选运行。</p> : run &&
+      <RunDetails key={run.id} context={context} run={run} focusedRun={selected?.focus}
+        memberLabel={memberLabels.get(run.member_id)} write={write} />}</Data>
   </RecordView>;
 }
 
@@ -247,16 +254,21 @@ function RunDetails({ run, context, write, memberLabel, focusedRun }: {
   const trace = useRead<RunTrace>(context, run.channel_id && (tracing || !hasSteps) ? runsPath + "/" + id(run.id) + "/trace" : undefined, true);
   const measurement = measuredRun(run, trace.data);
   const verified = !run.channel_id || !!measurement;
+  const related = !!measurement && hasRelations(trace.data);
+  const local = !!hasSteps || !!measurement?.usage_calls?.length;
   const cancelPath = projectPath(run) + "/attempts/" + id(run.attempt?.id ?? run.id) + "/cancel";
   return <>
     <h3 className="ops-subject"><Avatar id={run.member_id} size={32} />
       {memberLabel || run.member_name || "成员不可见"}
-      {(!!hasSteps || !!measurement?.usage_calls?.length || tracing) && <button type="button" className="trace-open" onClick={() => setTracing(!tracing)}>
+      {(local || related || tracing) && <button type="button" className="trace-open" onClick={() => setTracing(!tracing)}>
         <Icon name="runs" size={16} />{tracing && !verified ? "收起追踪" : "查看追踪"}
       </button>}
     </h3>
+    {!tracing && (measurement || (!!hasSteps && !trace.error && !trace.data)) &&
+      <RunMessageLinks key={context.revision} run={run} context={context} measurement={measurement} />}
     {tracing && (verified ? <Suspense fallback={<p role="status">正在读取追踪…</p>}>
-      <TraceDialog run={run} measurement={measurement} memberLabel={memberLabel} onClose={() => setTracing(false)} />
+      <TraceDialog run={run} graph={trace.data} context={context} initialRunID={local ? run.id : ""}
+        memberLabel={memberLabel} onClose={() => setTracing(false)} />
     </Suspense> : trace.error || trace.data ? <p role="alert">本轮追踪不可用，无法核对来源或查看权限。</p> :
       <p role="status">正在读取追踪…</p>)}
     <Facts rows={[

@@ -51,9 +51,9 @@ func (l *Ledger) Record(r domain.UsageReceipt) {
 
 func SummarizeRun(r domain.UsageReceipt, total *domain.UsageTotals, visit func(domain.UsageCall)) domain.UsageTotals {
 	var run domain.UsageTotals
-	visitReceipt(r, func(row domain.UsageRow) {
-		addRow(&run, row)
-		addRow(total, row)
+	visitReceipt(r, func(row domain.UsageRow, groups receiptGroups) {
+		groups.addRow(&run, row)
+		groups.addRow(total, row)
 		if row.Kind == "call" {
 			visit(row.UsageCall)
 		}
@@ -61,7 +61,8 @@ func SummarizeRun(r domain.UsageReceipt, total *domain.UsageTotals, visit func(d
 	return run
 }
 
-func visitReceipt(r domain.UsageReceipt, visit func(domain.UsageRow)) {
+func visitReceipt(r domain.UsageReceipt, visit func(domain.UsageRow, receiptGroups)) {
+	var groups receiptGroups
 	add := func(row domain.UsageRow) {
 		if row.Time.IsZero() || !ValidTokens(row.UsageTokens) {
 			return
@@ -69,11 +70,17 @@ func visitReceipt(r domain.UsageReceipt, visit func(domain.UsageRow)) {
 		if row.CostUSD == nil || !validCost(*row.CostUSD) || (row.CostBasis != domain.UsageActual && row.CostBasis != domain.UsageEstimated && row.CostBasis != domain.UsageSubscription) {
 			row.CostBasis, row.CostUSD = domain.UsageUnknown, nil
 		}
-		visit(row)
+		visit(row, groups)
 	}
 	if len(r.Calls) > 0 {
+		if r.Accounting != nil && r.Accounting.Cost != nil {
+			groups = make(receiptGroups)
+		}
 		for i, call := range r.Calls {
 			add(domain.UsageRow{ID: fmt.Sprintf("%s:%08d", r.ID, i+1), Kind: "call", UsageSource: r.UsageSource, UsageCall: call})
+		}
+		if len(groups) != 0 {
+			groups.reconcile(r)
 		}
 		return
 	}
@@ -107,13 +114,13 @@ func compareRows(a, b domain.UsageRow) int {
 	return cmp.Or(b.Time.Compare(a.Time), strings.Compare(b.ID, a.ID))
 }
 
-func (l *Ledger) add(r domain.UsageRow) {
+func (l *Ledger) add(r domain.UsageRow, groups receiptGroups) {
 	q := l.query
 	if r.Time.Before(q.From) || (!q.To.IsZero() && !r.Time.Before(q.To.AddDate(0, 0, 1))) ||
 		((q.Model != "" || q.MissingModel) && r.Model != q.Model) {
 		return
 	}
-	l.count(r)
+	l.count(r, groups)
 	if q.Before != "" && compareRows(r, l.cursor) <= 0 {
 		return
 	}

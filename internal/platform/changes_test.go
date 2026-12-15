@@ -196,6 +196,11 @@ func verifyChangesBrowser(t *testing.T, service *platform.Service, flow string) 
 	if os.Getenv("AW_RUN_CHANGES_E2E") != "1" {
 		return
 	}
+	runChatBrowser(t, service, os.Getenv("AW_CHANGES_EVIDENCE"), flow)
+}
+
+func runChatBrowser(t *testing.T, service *platform.Service, evidence, flow string) {
+	t.Helper()
 	assets, err := webassets.Open("../../web/dist")
 	if err != nil {
 		t.Fatal(err)
@@ -217,7 +222,7 @@ func verifyChangesBrowser(t *testing.T, service *platform.Service, flow string) 
 		t.Fatal(err)
 	}
 	cmd := exec.CommandContext(t.Context(), "bash", filepath.Join(scripts, "live-chat.sh"), "http://"+listener.Addr().String(), scripts, flow)
-	cmd.Dir = os.Getenv("AW_CHANGES_EVIDENCE")
+	cmd.Dir = evidence
 	if cmd.Dir == "" {
 		cmd.Dir = t.TempDir()
 	} else {
