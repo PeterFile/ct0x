@@ -27,6 +27,7 @@ type run struct {
 	grants           []domain.WorkspaceGrant
 	worktreeEligible bool
 	previousWorktree domain.ID
+	previousRevision string
 	continuation     *workspacefs.WorktreeContinuation
 	preexisting      map[string]map[string]bool
 	nativeBefore     *workspacefs.NativeSamples
@@ -1378,6 +1379,13 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 				if job.attempt.Worktree != nil && seal.Revision != "" {
 					if err := insertWorktreeSeal(tx, t, job.attempt.ID, seal); err != nil {
 						return err
+					}
+					if job.continuation != nil {
+						link := map[string]string{"source_revision": job.previousRevision, "attempt_id": string(job.attempt.ID), "revision": seal.Revision}
+						if err := tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: t.Scope, ActorID: t.MemberID, Type: "worktree_continued",
+							EntityType: "worktree", EntityID: job.previousWorktree, Payload: auditPayload(link), CreatedAt: now()}); err != nil {
+							return err
+						}
 					}
 				}
 				if authorTree.Pack.SHA256 != "" {

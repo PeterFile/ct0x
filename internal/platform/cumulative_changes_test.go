@@ -1,25 +1,35 @@
 package platform_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/platform"
 )
 
-type linkedChange struct {
-	domain.RunChanges
-	Continuation *struct {
-		AttemptID   domain.ID                       `json:"attempt_id"`
-		Application domain.WorktreeApplicationState `json:"application"`
-		Branch      string                          `json:"branch"`
-	} `json:"continuation"`
+func recordApplicationState(t *testing.T, f *answerWorkspace, id domain.ID, revision string, state domain.WorktreeApplicationState) {
+	t.Helper()
+	payload, err := json.Marshal(domain.WorktreeApplication{
+		Revision: revision, State: state, Branch: "refs/heads/work/recorded",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		return tx.InsertAudit(domain.AuditEvent{ID: domain.ID(state), Scope: f.scope, ActorID: domain.LocalUser,
+			Type: "worktree_application", EntityType: "worktree", EntityID: id, Payload: payload, CreatedAt: time.Now().UTC()})
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestCumulativeWorktreeChanges(t *testing.T) {
-	for _, mode := range []string{"unchanged", "overwrite", "delete", "discard", "collision"} {
+	for _, mode := range []string{"unchanged", "overwrite", "delete", "already_applied", "discard", "collision"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newAnswerWorkspace(t, false)
 			f.git(t, "config", "--local", "user.name", "Test")
@@ -35,18 +45,25 @@ func TestCumulativeWorktreeChanges(t *testing.T) {
 			q := f.ask(t, first, "继续处理吗？")
 			f.complete(t, first)
 			project := "/api/v1/projects/" + string(f.scope.ProjectID)
-			changes := func(query string) []linkedChange {
+			changes := func(query string) []domain.RunChanges {
 				t.Helper()
 				res := libraryRequest(t, libraryAPI(t, f.fixture), "GET", project+"/changes"+query, "", "", nil)
-				return libraryResponse[domain.Page[linkedChange]](t, res, http.StatusOK).Items
+				return libraryResponse[domain.Page[domain.RunChanges]](t, res, http.StatusOK).Items
 			}
-			original := func() linkedChange {
+			var direct domain.WorktreeApplicationState
+			var directBranch string
+			original := func() domain.RunChanges {
 				t.Helper()
 				items := changes("?message_ids=" + string(q.SourceMessageID) + "&channel_id=" + string(f.scope.ChannelID))
-				if len(items) != 1 || items[0].AttemptID != first.identity.AttemptID || items[0].Application != "" || items[0].Branch != "" {
-					t.Fatalf("首轮工作树未直接合入，历史记录不符 %+v", items)
+				if len(items) != 1 || items[0].AttemptID != first.identity.AttemptID || items[0].Application != direct || items[0].Branch != directBranch {
+					t.Fatalf("首轮工作树合入状态不符 %+v", items)
 				}
 				return items[0]
+			}
+			if mode == "already_applied" {
+				prior := original()
+				direct, directBranch = domain.WorktreeApplicationApplied, "work/recorded"
+				recordApplicationState(t, f, prior.AttemptID, prior.Revision, direct)
 			}
 			if mode == "discard" {
 				preview, err := f.s.WorktreeDiscardPreview(f.ctx, f.scope.ProjectID, first.identity.AttemptID)
@@ -73,7 +90,7 @@ func TestCumulativeWorktreeChanges(t *testing.T) {
 					t.Fatal(err)
 				}
 				write(last.request.CWD, "last.txt", "新增\n")
-			case "discard":
+			case "discard", "already_applied":
 				write(last.request.CWD, "last.txt", "独立修改\n")
 			}
 			f.complete(t, last)
@@ -88,6 +105,14 @@ func TestCumulativeWorktreeChanges(t *testing.T) {
 			branch := f.git(t, "branch", "--show-current")
 			in := domain.WorktreeApplyInput{Revision: review.Revision}
 			if mode == "unchanged" {
+				recordApplicationState(t, f, id, review.Revision, domain.WorktreeApplicationConfirmed)
+				if dst := original().Continuation; dst == nil || dst.Application != domain.WorktreeApplicationConfirmed {
+					t.Fatalf("待核对的续办合入状态不符 %+v", dst)
+				}
+				recordApplicationState(t, f, id, review.Revision, domain.WorktreeApplicationUnapplied)
+				if original().Continuation != nil {
+					t.Fatal("不能回退到已失效的合入确认")
+				}
 				branch = "review/continued"
 				in.Mode, in.NewBranch = domain.WorktreeApplyNewBranch, branch
 			}
@@ -104,6 +129,25 @@ func TestCumulativeWorktreeChanges(t *testing.T) {
 				}
 				return
 			}
+			if mode == "overwrite" {
+				if err := f.s.Close(); err != nil {
+					t.Fatal(err)
+				}
+				receipts := &worktreeReceiptStore{Store: f.db}
+				service, err := platform.New(f.serviceConfig, receipts, f.executor)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = service.Close() })
+				f.s = service
+				receipts.fail.Store(worktreeLostAppliedReceipt)
+				if code := apply(); code != http.StatusServiceUnavailable || f.git(t, "rev-list", "--count", branch) != "2" {
+					t.Fatalf("未复现 Git 已写入但合入回执丢失，HTTP %d", code)
+				}
+				if dst := original().Continuation; dst == nil || dst.Application != domain.WorktreeApplicationConfirmed || dst.Branch != branch {
+					t.Fatalf("丢失回执时只能显示待核对 %+v", dst)
+				}
+			}
 			if a, b := apply(), apply(); a != http.StatusOK || b != http.StatusOK || f.git(t, "rev-list", "--count", branch) != "2" {
 				t.Fatalf("重复合入应只新增一次提交，HTTP %d %d", a, b)
 			}
@@ -113,9 +157,9 @@ func TestCumulativeWorktreeChanges(t *testing.T) {
 			reopenFixture(t, &f.fixture)
 			prior := original()
 			rows := changes("?task_id=" + string(f.task.ID))
-			if mode == "discard" {
+			if mode == "discard" || mode == "already_applied" {
 				if prior.Continuation != nil || len(rows) != 2 || rows[0].Application != domain.WorktreeApplicationApplied {
-					t.Fatalf("已丢弃的工作树不能继承另一次合入 %+v", rows)
+					t.Fatalf("跳过的工作树不能继承另一次合入 %+v", rows)
 				}
 				return
 			}
@@ -137,6 +181,10 @@ func TestCumulativeWorktreeChanges(t *testing.T) {
 					mode == "delete" && f.git(t, "ls-tree", "--name-only", "HEAD") != "last.txt" {
 					t.Fatal("最终提交包含不应保留的首轮内容")
 				}
+			}
+			other := libraryRequest(t, libraryAPI(t, f.fixture), "GET", "/api/v1/projects/other/changes?message_ids="+string(q.SourceMessageID), "", "", nil)
+			if len(libraryResponse[domain.Page[domain.RunChanges]](t, other, http.StatusOK).Items) != 0 {
+				t.Fatal("不应跨项目返回合入结果")
 			}
 			if len(changes("?channel_id=other")) != 0 || len(changes("?task_id=other")) != 0 {
 				t.Fatal("不应跨频道或任务返回合入结果")
