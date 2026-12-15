@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import { stubDialogMethods } from "../../test/dialog";
 import OperationsPanel from "../operations";
 import type { ApiRequest } from "../operations/shared";
-import type { MeasuredRun, RunTrace, TraceStats } from "./models";
+import type { TraceRun, RunTrace, TraceStats } from "./models";
 
 stubDialogMethods();
 
@@ -17,20 +17,20 @@ const receipt = {
   accounting: { cost: { basis: "provider_reported", amount: "127", currency: "USD" } },
   phases: [{ sequence: 1, phase: "thinking", started_at: at(1), finished_at: at(4) }],
 };
-const item = { ...scope, id: "turn", member_id: "worker", member_name: "分析成员", trust: "trusted_local", state: "succeeded", created_at: at(0) };
+const item = { ...scope, id: "turn", member_id: "worker", member_name: "分析成员", trust: "trusted_local", state: "succeeded" as const, created_at: at(0) };
 const stats: TraceStats = {
   usage: { input: 10, output: 6, cache_read: 20, cache_write: 2, calls: 2, aggregates: 0, unknown_costs: 1, unknown_cache_writes: 0,
     actual_costs: 1, estimated_costs: 0, subscription_costs: 0, actual_usd: 0, estimated_usd: 0, subscription_usd: 0 },
   tool_calls: 0, failed_tools: 0, failed_runs: 0, elapsed_ms: 10000, incomplete_usage_runs: 0, incomplete_tool_runs: 0,
 };
-const sample: MeasuredRun = {
-  ...item, stats,
+const sample: TraceRun = {
+  ...item, stats, finished_at: at(10),
   usage_calls: [
     { time: at(2), model: "provider/atlas", input: 1, output: 4, cache_read: 2, cache_write: 1, cost_basis: "actual", cost_usd: 0 },
     { time: at(4), model: "https://invalid.test/内部", input: 9, output: 2, cache_read: 18, cache_write: 1, cost_basis: "unknown" },
   ],
 };
-const graph: RunTrace = { ...scope, run_id: "turn", runs: [sample] };
+const graph: RunTrace = { ...scope, run_id: "turn", runs: [sample], links: [], stats };
 
 async function open(read: () => Promise<RunTrace>, detail: object = receipt) {
   const request = vi.fn(async (path: string) => {

@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { Decision, Member, Message } from "../../api/types";
 import { applyLiveActivity } from "../../api/liveActivity";
 import { stubDialogMethods } from "../../test/dialog";
+import { traceResponse } from "../../test/trace";
 import { Chat } from "./Chat";
 
 stubDialogMethods();
@@ -621,12 +622,13 @@ it("正式消息先到但原轮核对失败时，重合片段可展开，正文�
 it("只有真实步骤才显示摘要，全部成功后收起，展开时只展示本轮的公开内容", async () => {
   const completed = { ...message, reply_steps: { turn_id: "finished", state: "succeeded" as const, count: 1 } };
   const plain = { ...message, id: "plain", content: "继续讨论", sequence: 2 };
-  const record = { ...scope, id: "finished", member_id: member.id, state: "succeeded", reply_message_id: completed.id,
+  const record = { ...scope, id: "finished", member_id: member.id, state: "succeeded" as const, reply_message_id: completed.id,
     receipt: { tools: [{ index: 1, kind: "read", name: "读取表头", summary: "表头.csv", state: "succeeded",
       key: "private-native-call", output: "private-result" }], text: "private-diagnostic" } };
   const read = vi.fn().mockResolvedValueOnce(page(completed, plain))
     .mockResolvedValueOnce(Response.json({ ...record, reply_message_id: plain.id }))
-    .mockResolvedValueOnce(Response.json(record));
+    .mockResolvedValueOnce(Response.json(record))
+    .mockResolvedValueOnce(traceResponse(record, member.name!));
   vi.stubGlobal("fetch", read);
   openChat();
   const summary = await screen.findByText("已完成 1 个步骤");
@@ -643,12 +645,14 @@ it("只有真实步骤才显示摘要，全部成功后收起，展开时只展�
   expect(summary.closest("article")).not.toHaveTextContent("private-");
   fireEvent.click(screen.getByRole("button", { name: "查看追踪" }));
   const dialog = await screen.findByRole("dialog", { name: "追踪" }, { timeout: 5000 });
+  await within(dialog).findByRole("button", { name: /读取表头.*表头.csv/ });
   expect(dialog).toHaveTextContent("林青");
   expect(dialog).toHaveTextContent("读取表头 · 表头.csv");
   expect(dialog).not.toHaveTextContent(/private-|继续讨论/);
   fireEvent.click(within(dialog).getByRole("button", { name: "关闭追踪" }));
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(read.mock.calls.slice(1).map(([url]) => url)).toEqual(Array(2).fill("/api/v1/me/agent-runs/finished"));
+  const path = "/api/v1/me/agent-runs/finished";
+  expect(read.mock.calls.slice(1).map(([url]) => url)).toEqual([path, path, path + "/trace"]);
 });
 
 it.each(["failed", "unknown", "succeeded"] as const)("重连后 %s 轮次中结果不明的操作只出现在已发布的对应消息下", async state => {
