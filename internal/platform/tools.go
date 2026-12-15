@@ -111,7 +111,7 @@ func requiresExplicitToolGrant(tool domain.ToolName) bool {
 }
 
 func memberAllowsTool(member domain.Member, tool domain.ToolName) bool {
-	if tool == domain.ToolReadHistory || len(member.Tools) == 0 {
+	if tool == domain.ToolReadHistory || tool == domain.ToolConfirmWorkInput || len(member.Tools) == 0 {
 		return !requiresExplicitToolGrant(tool)
 	}
 	return slices.Contains(member.Tools, tool)
@@ -122,87 +122,102 @@ func memberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain.Tool
 	if err != nil {
 		return a, err
 	}
-	return currentMemberAccess(r, a, tool, write)
+	return currentMemberAccess(r, a, write)
 }
 
 func (s *Service) ListMemberTools(ctx context.Context, id domain.ExecutionIdentity) ([]domain.ToolName, error) {
 	return view(ctx, s, func(r domain.Reader) ([]domain.ToolName, error) {
-		a, err := boundMemberAccess(r, id, domain.ToolReadHistory)
+		a, tools, err := memberCatalog(r, id)
 		if err != nil {
 			return nil, err
 		}
-		canCreate, err := canCreateTask(r, a)
-		if err != nil {
-			return nil, err
-		}
-		return slices.DeleteFunc(domain.MemberToolNames(), func(tool domain.ToolName) bool {
-			return tool == domain.ToolCreateTask && !canCreate || !memberAllowsTool(a.member, tool)
-		}), nil
+		_, err = currentMemberAccess(r, a, false)
+		return tools, err
 	})
 }
 
-func canCreateTask(r domain.Reader, a access) (bool, error) {
-	if a.wakeup.TaskID != "" || isDiscussionWake(a.wakeup.Reason) || a.wakeup.Reason == "work_handback" {
-		return false, nil
+func boundMemberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain.ToolName) (access, error) {
+	a, tools, err := memberCatalog(r, id)
+	if err == nil && !slices.Contains(tools, tool) {
+		return a, domain.Forbidden
 	}
-	area, err := turnSubarea(r, a.turn)
-	if err != nil || area != "" {
-		return false, err
-	}
-	p, err := policy(r, a.turn.Scope)
-	if err != nil {
-		return false, err
-	}
-	return teamCoordinator(p, a.member.ID), nil
+	return a, err
 }
 
-func boundMemberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain.ToolName) (access, error) {
+func memberCatalog(r domain.Reader, id domain.ExecutionIdentity) (access, []domain.ToolName, error) {
 	a, err := boundAccess(r, id)
 	if err != nil {
-		return a, err
+		return a, nil, err
 	}
-	t := a.turn
-	a.member, err = r.Member(t.Scope, t.MemberID)
+	a.member, err = r.Member(a.turn.Scope, a.turn.MemberID)
 	if err != nil {
-		return a, err
+		return a, nil, err
 	}
-	if a.member.Status != domain.MemberActive ||
-		(a.member.TaskID != "" && a.member.TaskID != a.wakeup.TaskID) ||
-		!memberAllowsTool(a.member, tool) {
-		return a, domain.Forbidden
+	if a.member.Status != domain.MemberActive || (a.member.TaskID != "" && a.member.TaskID != a.wakeup.TaskID) {
+		return a, nil, domain.Forbidden
 	}
-	if tool == domain.ToolCreateTask {
-		allowed, err := canCreateTask(r, a)
+	tools := []domain.ToolName{domain.ToolReadHistory}
+	if a.wakeup.TaskID != "" {
+		a.task, err = r.Task(a.turn.Scope, a.wakeup.TaskID)
 		if err != nil {
-			return a, err
+			return a, nil, err
 		}
-		if !allowed {
-			return a, domain.Forbidden
+		if a.task.AssigneeMemberID != a.member.ID {
+			tools = append(tools, domain.ToolHandbackWork)
+			return a, grantedTools(a.member, tools), nil
 		}
-	}
-	if tool == domain.ToolChannelTodos && a.wakeup.TaskID != "" {
-		return a, domain.Forbidden
-	}
-	if tool == domain.ToolCreateMember || tool == domain.ToolChannelTodos {
-		a.policy, err = policy(r, t.Scope)
+		tools = append(tools, domain.ToolConfirmWorkInput, domain.ToolDelegateWork, domain.ToolHandbackWork)
+	} else {
+		area, err := turnSubarea(r, a.turn)
 		if err != nil {
-			return a, err
+			return a, nil, err
 		}
-		if !teamCoordinator(a.policy, a.member.ID) {
-			return a, domain.Forbidden
+		if a.wakeup.Reason == "work_handback" {
+			a.policy, err = policy(r, a.turn.Scope)
+			if err != nil {
+				return a, nil, err
+			}
+			tools = append(tools, domain.ToolReadTaskProgress)
+			if teamCoordinator(a.policy, a.member.ID) {
+				tools = append(tools, domain.ToolCreateMember)
+			}
+			return a, grantedTools(a.member, tools), nil
+		}
+		if area != "" {
+			task, err := r.Task(a.turn.Scope, area)
+			if err != nil {
+				return a, nil, err
+			}
+			if task.AssigneeMemberID != a.member.ID || isDiscussionWake(a.wakeup.Reason) {
+				tools = append(tools, domain.ToolReadAttachment, domain.ToolSendMessage)
+				return a, grantedTools(a.member, tools), nil
+			}
+			tools = append(tools, domain.ToolCoordinateTask)
+		} else if !isDiscussionWake(a.wakeup.Reason) {
+			a.policy, err = policy(r, a.turn.Scope)
+			if err != nil {
+				return a, nil, err
+			}
+			if teamCoordinator(a.policy, a.member.ID) {
+				tools = append(tools, domain.ToolCreateMember, domain.ToolCreateTask, domain.ToolChannelTodos, domain.ToolCoordinateTask)
+			}
 		}
 	}
-	return a, nil
+	tools = append(tools, domain.ToolListMembers, domain.ToolSendMessage, domain.ToolReadAttachment, domain.ToolReadTaskProgress,
+		domain.ToolProposeTaskDecision, domain.ToolPublishRunExplanation, domain.ToolSearchSkills, domain.ToolLoadSkill, domain.ToolCreateSkillDraft)
+	return a, grantedTools(a.member, tools), nil
 }
 
-func currentMemberAccess(r domain.Reader, a access, tool domain.ToolName, write bool) (access, error) {
+func grantedTools(member domain.Member, tools []domain.ToolName) []domain.ToolName {
+	return slices.DeleteFunc(tools, func(t domain.ToolName) bool {
+		return !memberAllowsTool(member, t)
+	})
+}
+
+func currentMemberAccess(r domain.Reader, a access, write bool) (access, error) {
 	t := a.turn
 	if a.wakeup.TaskID != "" {
 		var err error
-		a.task, err = r.Task(t.Scope, a.wakeup.TaskID)
-		if err != nil {
-			return a, err
-		}
 		if a.task.Status != domain.TaskOpen || a.task.Assignment == nil || a.task.Mandate == nil ||
 			a.task.Assignment.ID != a.wakeup.AssignmentID || a.task.Assignment.MandateID != a.task.Mandate.ID {
 			return a, domain.PreconditionFailed
@@ -212,16 +227,20 @@ func currentMemberAccess(r domain.Reader, a access, tool domain.ToolName, write 
 			return a, err
 		}
 		if a.task.Assignment.MemberID != a.member.ID {
-			switch tool {
-			case domain.ToolReadHistory, domain.ToolHandbackWork, domain.ToolDelegateWork:
-			default:
-				return a, domain.Forbidden
-			}
 			d, err := delegatedWake(r, a.wakeup, a.task, a.policy)
 			if err != nil {
 				return a, err
 			}
 			a.delegation = &d
+			if a.wakeup.AttemptID != "" {
+				a.attempt, err = r.TurnAttempt(t.ID)
+				if err != nil {
+					return a, err
+				}
+				if a.attempt.ID != a.wakeup.AttemptID || a.attempt.TaskRevision != a.task.Revision || a.attempt.AssignmentID != a.task.Assignment.ID {
+					return a, domain.PreconditionFailed
+				}
+			}
 		} else {
 			a.attempt, err = r.TurnAttempt(t.ID)
 			if err != nil {
@@ -258,7 +277,7 @@ func memberMutation[T any](ctx context.Context, s *Service, id domain.ExecutionI
 		return err
 	}, func(tx domain.Transaction, events *[]domain.Event) (T, error) {
 		var err error
-		a, err = currentMemberAccess(tx, a, call.Name, true)
+		a, err = currentMemberAccess(tx, a, true)
 		if err != nil {
 			var out T
 			return out, err

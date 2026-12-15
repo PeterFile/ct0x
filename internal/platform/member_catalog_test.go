@@ -1,6 +1,7 @@
 package platform_test
 
 import (
+	"fmt"
 	"net/http"
 	"slices"
 	"testing"
@@ -29,7 +30,7 @@ func TestTurnMemberCatalog(t *testing.T) {
 				t.Errorf("%s 缺少 %s", role, name)
 			}
 		}
-		for _, name := range hidden {
+		for _, name := range append(hidden, "list_workspace_directory", "write_workspace_file", "edit_workspace_file", "rename_workspace_file", "delete_workspace_file", "read_workspace_file") {
 			if slices.Contains(names, name) {
 				t.Errorf("%s 暴露 %s", role, name)
 			}
@@ -47,13 +48,13 @@ func TestTurnMemberCatalog(t *testing.T) {
 			t.Errorf("%s 无法检索历史", role)
 		}
 	}
-	check("接话人", admin, []string{"channel_todos", "create_member", "create_task", "read_task_progress", "read_attachment"}, nil)
-	check("负责人", work, []string{"delegate_work", "handback_work", "confirm_work_input", "propose_task_decision"}, []string{"create_task"})
+	check("接话人", admin, []string{"channel_todos", "coordinate_task", "create_member", "create_task", "read_task_progress", "read_attachment"}, []string{"delegate_work", "handback_work", "confirm_work_input"})
+	check("负责人", work, []string{"delegate_work", "handback_work", "confirm_work_input", "propose_task_decision"}, []string{"create_member", "create_task"})
 	close(admin.release)
 	f.waitForSettled(t, admin.identity.TurnID)
 	f.message(t, domain.MessageInput{Content: "请点评这个思路", RecipientMemberIDs: []domain.ID{f.child.ID}}, key("guest"))
 	guest := f.next(t)
-	check("临时发言", guest, []string{"send_message"}, []string{"create_task"})
+	check("临时发言", guest, []string{"send_message"}, []string{"create_member", "create_task", "delegate_work", "handback_work", "confirm_work_input"})
 	close(guest.release)
 	f.waitForSettled(t, guest.identity.TurnID)
 	f.message(t, domain.MessageInput{SubareaID: f.task.ID, Content: "请评审目前的修改", RecipientMemberIDs: []domain.ID{f.coordinator.ID}}, key("invited-admin"))
@@ -61,7 +62,23 @@ func TestTurnMemberCatalog(t *testing.T) {
 	if invited.identity.MemberID != f.coordinator.ID || invited.identity.TaskID != "" {
 		t.Fatal("受邀成员以错误身份进入子区")
 	}
-	check("子区受邀接话人", invited, []string{"send_message"}, []string{"create_task"})
+	check("子区受邀接话人", invited, []string{"send_message"}, []string{"create_member", "create_task", "channel_todos", "coordinate_task", "propose_task_decision"})
 	close(invited.release)
 	f.waitForSettled(t, invited.identity.TurnID)
+	f.message(t, domain.MessageInput{SubareaID: f.task.ID, Content: "现在进度怎么样了？"}, key("owner-status"))
+	discussion := f.next(t)
+	if discussion.identity.MemberID != f.owner.ID || discussion.identity.TaskID != "" {
+		t.Fatal("查询进度应由原负责人回答")
+	}
+	check("子区负责人讨论", discussion, []string{"coordinate_task", "read_task_progress"}, []string{"create_member", "create_task", "channel_todos", "delegate_work", "handback_work"})
+	close(discussion.release)
+	f.waitForSettled(t, discussion.identity.TurnID)
+	f.requestDelegation(t)
+	helper := f.next(t)
+	defer close(helper.release)
+	check("后台协作", helper, []string{"handback_work"}, []string{"propose_task_decision", "send_message", "create_member", "confirm_work_input", "create_task"})
+	args := fmt.Sprintf(`{"idempotency_key":"forbidden","task_id":%q,"question":"请确认"}`, f.task.ID)
+	if got := libraryToolPayload[domain.Problem](t, response[libraryRPCResult](t, f.tool(helper, domain.MemberMCPPath, "propose_task_decision", args), http.StatusOK), true); got.Code != domain.Forbidden {
+		t.Fatalf("受托成员可以越权提问 %s", got.Code)
+	}
 }

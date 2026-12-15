@@ -70,7 +70,7 @@ func (s *Service) toolCreateSkillDraft(ctx context.Context, id domain.ExecutionI
 		if prior, err := r.Idempotency(request); err != nil || prior != nil {
 			return prior, err
 		}
-		_, err = currentMemberAccess(r, a, call.Name, true)
+		_, err = currentMemberAccess(r, a, true)
 		return nil, err
 	})
 	if err != nil {

@@ -77,15 +77,18 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				}
 			}
 			input.RecentChat = input.SubareaID != "" || teamCoordinator(p, job.member.ID)
-			req.SystemPrompt += " 用户希望指定队友本人回答时，结合原话和上下文，通过 list_members 确认唯一成员 ID，用 send_message 的 recipient_member_ids 定向邀请一次并引用原问题。检查 deliveries 是否有目标投递。已投递时让对方直接回答，不代答、不建任务。未投递时说明原因，不声称对方已收到。"
 			input.Facts, err = tx.ContextFacts(scope, "")
 			if err != nil {
 				return err
 			}
-			if teamCoordinator(p, job.member.ID) && memberAllowsTool(job.member, domain.ToolChannelTodos) {
+			mainChat := input.SubareaID == "" && !isDiscussionWake(job.wakeup.Reason) && job.wakeup.Reason != "work_handback"
+			if mainChat {
+				req.SystemPrompt += " 用户希望指定队友本人回答时，结合原话和上下文，通过 list_members 确认唯一成员 ID，用 send_message 的 recipient_member_ids 定向邀请一次并引用原问题。检查 deliveries 是否有目标投递。已投递时让对方直接回答，不代答、不建任务。未投递时说明原因，不声称对方已收到。"
+			}
+			if mainChat && teamCoordinator(p, job.member.ID) && memberAllowsTool(job.member, domain.ToolChannelTodos) {
 				req.SystemPrompt += " 用 channel_todos 管理共有待办。只记待办时不派工。"
 			}
-			if teamCoordinator(p, job.member.ID) && memberAllowsTool(job.member, domain.ToolCreateMember) {
+			if (mainChat || job.wakeup.Reason == "work_handback") && teamCoordinator(p, job.member.ID) && memberAllowsTool(job.member, domain.ToolCreateMember) {
 				if p.ID == "" {
 					req.SystemPrompt += " 可为用户明确授权的任务用 create_member 传入 task_id 组队。执行分工由负责人决定。"
 				} else if preparationAllowed(p) {
@@ -101,14 +104,19 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 					return err
 				}
 				input.TaskBoard = []contextpack.TaskCard{area}
-				guest = area.OwnerID != job.member.ID
-				if guest {
+				guest = area.OwnerID != job.member.ID || isDiscussionWake(job.wakeup.Reason)
+				if job.wakeup.Reason == "work_handback" {
+					req.SystemPrompt += " 负责人向你交回了工作报告。用 read_task_progress 查看报告，不重复派工。"
+				} else if guest {
 					req.SystemPrompt += " 你受邀在本子区临时发言。只回答本次问题，不接手、不修改代码。"
 				} else {
-					req.SystemPrompt += " 你仍是本子区负责人。结合上下文判断用户意图。追问旧结果、讨论和供参考的信息只答复。明确续改时用 coordinate_task 的 append 向本区追加本轮 source_message_id，不重投已排队的输入。"
+					req.SystemPrompt += " 你仍是本子区负责人。结合上下文判断用户意图。追问旧结果、讨论和供参考的信息只答复。"
+					if memberAllowsTool(job.member, domain.ToolCoordinateTask) {
+						req.SystemPrompt += " 明确续改时用 coordinate_task 的 append 向本区追加本轮 source_message_id，不重投已排队的输入。"
+					}
 				}
 			} else {
-				if teamCoordinator(p, job.member.ID) && memberAllowsTool(job.member, domain.ToolCoordinateTask) {
+				if mainChat && teamCoordinator(p, job.member.ID) && memberAllowsTool(job.member, domain.ToolCoordinateTask) {
 					req.SystemPrompt += " 相关追加用 coordinate_task 的 append 指向已有 task_id 和本轮 source_message_id。发现偏差可用 pause 请求暂停并用 correction 说明原因。根据回执区分已请求暂停和已暂停。用户明确要求后才用 resume 恢复。"
 				}
 				if err := loadChatBoard(tx, job, p, &input); err != nil {
@@ -133,7 +141,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				return err
 			}
 			input.Facts = facts
-			req.SystemPrompt += " 在授权范围内自主规划、检查和测试。仅在用户明确要求时等待方案确认。当本轮提供 work_inputs 时，逐项调用 confirm_work_input 确认后再按修订执行。"
+			req.SystemPrompt += " 在授权范围内自主规划、检查和测试。仅在用户明确要求时等待方案确认。逐项处理 work_inputs，实际处理完每项后再用 confirm_work_input 确认，勿仅因收到就确认或重复派工。"
 			if preparationAllowed(delegationPolicy(p, task)) && memberAllowsTool(job.member, domain.ToolDelegateWork) {
 				req.SystemPrompt += " 需要分工时按本次所需最小范围用 delegate_work 委派。可结束本轮，平台在本批全部交回或有失败时通知你汇总。"
 				if p.CoordinatorMemberID != "" && p.CoordinatorMemberID != job.member.ID && teamCoordinator(p, p.CoordinatorMemberID) && memberAllowsTool(job.member, domain.ToolSendMessage) {
@@ -252,7 +260,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			return err
 		}
 		status := s.nodeProviderStatus(job.node, job.member.ProviderID)
-		if s.supportsMCPTools(status) && memberAllowsTool(job.member, domain.ToolProposeTaskDecision) {
+		if !guest && job.wakeup.Reason != "work_handback" && s.supportsMCPTools(status) && memberAllowsTool(job.member, domain.ToolProposeTaskDecision) {
 			req.SystemPrompt += " 能自行判断就继续。确有取舍时用 propose_task_decision 的 items 一次问清，列出选项、影响和推荐理由。提问成功后结束本轮，收到回答再继续。普通回答不能代替授权。"
 		}
 		serialized, err := json.Marshal(struct {

@@ -96,6 +96,11 @@ func TestCompletedWorkUnavailableOwner(t *testing.T) {
 
 func TestCompletedWorkDirectContinuation(t *testing.T) {
 	f, task, owner, _, _ := closedSubarea(t)
+	restricted := owner.MemberInput
+	restricted.Tools = []domain.ToolName{domain.ToolSendMessage}
+	if _, err := f.s.SaveMember(f.ctx, f.scope, owner.ID, restricted, key("restrict-owner")); err != nil {
+		t.Fatal(err)
+	}
 	in := domain.MessageInput{SubareaID: task.ID, Content: "继续修改导出字段，给日期列加上时区"}
 	msg := f.routedMessage(t, in, key("resume"), fixtureRouteSpec{})
 	if msg.Decision != nil || msg.Message.Route.Status != domain.MessageRouteResolved {
