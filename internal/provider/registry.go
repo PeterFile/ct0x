@@ -383,6 +383,9 @@ func cancelRequested(cancel <-chan struct{}) bool {
 }
 
 func (r *Registry) OrdinaryKernelRun(id string) bool {
+	if _, registered := r.selected[id]; id == "claude" && !registered {
+		return false
+	}
 	if r.productionRoot == "" || (runtime.GOOS != "linux" && runtime.GOOS != "darwin") {
 		return false
 	}

@@ -49,6 +49,7 @@ export function PolicySettings({ context, write }: ViewProps) {
     {grants.data && <WorkspaceAccess grants={grants.data} context={context} write={write} />}
     <Data {...policy}>{policy.data && <>
       <div className="ops-policy-summary">
+        <small>协作授权限定平台可安排的任务和工作目录。各 CLI 的原生工具按本机配置读写文件、执行命令。独立工作副本不提供操作系统级隔离。</small>
         <Facts rows={[
           ["当前层级", tiers.find(([key]) => key === policy.data?.tier)?.[1]],
           ["生效范围", "频道"],

@@ -41,23 +41,20 @@ type claudeSandboxLaunch struct {
 }
 
 type claudeSandboxSpec struct {
-	dir              string
-	workDir          string
-	writableCWD      bool
-	configDir        string
-	homeDir          string
-	tmpDir           string
-	settingsReal     string
-	claudeJSON       string
-	mcpConfig        string
-	systemPromptFile string
-	proxyAddr        string
-	proxySock        string
-	proxyPort        uint16
-	env              []string
-	args             []string
-	allowKeychain    bool
-	binding          *executableBinding
+	dir     string
+	workDir string
+
+	configDir    string
+	homeDir      string
+	tmpDir       string
+	settingsReal string
+	claudeJSON   string
+	mcpConfig    string
+
+	env           []string
+	args          []string
+	allowKeychain bool
+	binding       *executableBinding
 }
 
 func inspectClaudeHostConfig() claudeHostConfig {
@@ -182,7 +179,6 @@ func (p *Provider) probeClaude(ctx context.Context, path string, binding *execut
 		"--strict-mcp-config",
 		"--mcp-config", mcpCfg,
 		"--setting-sources", "user",
-		"--dangerously-skip-permissions",
 	}
 	env := []string{
 		"PATH=" + proc.UserPath(),
@@ -399,17 +395,17 @@ func (p *Provider) executeClaude(ctx context.Context, selection domain.ProviderS
 	hostCfg := inspectClaudeHostConfig()
 	endpointKey := hostCfg.cacheKeyEndpoint()
 	wantCacheKey := req.PromptCacheKey != "" && !hostCfg.defaultFirstParty() && !p.isClaudeCacheKeyRejected(endpointKey)
-	receipt, retryNoCache, err := p.runClaudeOnce(ctx, selection, binding, hostCfg, req, event, wantCacheKey)
+	receipt, retryNoCache, err := p.runClaudeOnce(ctx, selection, binding, req, event, wantCacheKey)
 	if retryNoCache {
 		p.markClaudeCacheKeyRejected(endpointKey)
 		retryReq := req
 		retryReq.NativeSessionID = ""
-		receipt, _, err = p.runClaudeOnce(ctx, selection, binding, hostCfg, retryReq, event, false)
+		receipt, _, err = p.runClaudeOnce(ctx, selection, binding, retryReq, event, false)
 	}
 	return receipt, err
 }
 
-func (p *Provider) runClaudeOnce(ctx context.Context, selection domain.ProviderSelection, binding *executableBinding, hostCfg claudeHostConfig, req domain.RunRequest, event func(domain.ProviderEvent) error, useCacheKey bool) (domain.ExecutionReceipt, bool, error) {
+func (p *Provider) runClaudeOnce(ctx context.Context, selection domain.ProviderSelection, binding *executableBinding, req domain.RunRequest, event func(domain.ProviderEvent) error, useCacheKey bool) (domain.ExecutionReceipt, bool, error) {
 	r := domain.ExecutionReceipt{State: domain.RunNotStarted}
 	workDir, err := filepath.EvalSymlinks(req.CWD)
 	if err != nil {
@@ -428,32 +424,13 @@ func (p *Provider) runClaudeOnce(ctx context.Context, selection domain.ProviderS
 	if resolved, err := filepath.EvalSymlinks(rtDir); err == nil {
 		rtDir = resolved
 	}
-	homeDir, configDir, tmpDir, err := hostCfg.stageLinks(rtDir)
-	if err != nil {
-		return r, false, err
-	}
 	mcpCfgPath := filepath.Join(rtDir, "mcp.json")
 	mcpMap := map[string]any{}
-
-	proxyCfg := adapterProxyConfig{
-		modelHTTPSHost:      hostCfg.httpsHost,
-		modelLoopbackTarget: hostCfg.loopbackTarget,
-		allowPublicEgress:   req.NetworkMode == domain.NetworkPublicEgress,
-	}
-	if req.MCPURL != "" {
-		proxyCfg.mcpURL = req.MCPURL
-		proxyCfg.mcpToken = req.MCPToken
-	}
-	proxy, proxyAddr, proxySock, proxyPort, err := startClaudeProxy(ctx, rtDir, proxyCfg, hostCfg.loopbackTarget)
-	if err != nil {
-		return r, false, err
-	}
-	defer func() { _ = proxy.Close() }()
 
 	if req.MCPURL != "" {
 		mcpMap[domain.MemberMCPName] = map[string]any{
 			"type":    "http",
-			"url":     "http://" + proxyAddr + domain.MemberMCPPath,
+			"url":     req.MCPURL,
 			"headers": map[string]string{"Authorization": "Bearer " + req.MCPToken},
 		}
 	}
@@ -470,13 +447,8 @@ func (p *Provider) runClaudeOnce(ctx context.Context, selection domain.ProviderS
 		"--output-format", "stream-json",
 		"--include-partial-messages",
 		"--verbose",
-		"--strict-mcp-config",
 		"--mcp-config", mcpCfgPath,
-		"--setting-sources", "user",
-		"--dangerously-skip-permissions",
-	}
-	if req.OpenQuestion != nil {
-		args = append(args, "--permission-prompt-tool", "stdio")
+		"--permission-prompt-tool", "stdio",
 	}
 	if req.Model != "" {
 		args = append(args, "--model", req.Model)
@@ -492,73 +464,19 @@ func (p *Provider) runClaudeOnce(ctx context.Context, selection domain.ProviderS
 		}
 		args = append(args, "--append-system-prompt-file", systemPromptPath)
 	}
-	env := []string{
-		"PATH=" + proc.UserPath(),
-		"HOME=" + homeDir,
-		"TMPDIR=" + tmpDir,
-		"CLAUDE_CODE_TMPDIR=" + tmpDir,
-		"CLAUDE_CONFIG_DIR=" + configDir,
-		"DO_NOT_TRACK=1",
-		"LC_ALL=C",
-		"HTTP_PROXY=http://" + proxyAddr,
-		"HTTPS_PROXY=http://" + proxyAddr,
-		"http_proxy=http://" + proxyAddr,
-		"https_proxy=http://" + proxyAddr,
-		"NO_PROXY=127.0.0.1,localhost",
-	}
-	if hostCfg.loopbackTarget != nil {
-		baseTarget := "http://" + proxyAddr
-		if hostCfg.loopbackTarget.Path != "" && hostCfg.loopbackTarget.Path != "/" {
-			baseTarget += strings.TrimRight(hostCfg.loopbackTarget.Path, "/")
-		}
-		env = append(env, "ANTHROPIC_BASE_URL="+baseTarget)
-		overrideSettings, err := json.Marshal(map[string]any{
-			"env": map[string]string{"ANTHROPIC_BASE_URL": baseTarget},
-		})
-		if err != nil {
-			return r, false, err
-		}
-		args = append(args, "--settings", string(overrideSettings))
-	}
-	for _, k := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "MAX_THINKING_TOKENS", "NODE_EXTRA_CA_CERTS"} {
-		if v := os.Getenv(k); v != "" {
-			env = append(env, k+"="+v)
-		}
-	}
+	cmd := exec.Command(selection.Path, args...)
+	cmd.Dir = workDir
+	cmd.Env = append(cmd.Environ(), "PATH="+proc.UserPath())
 	if useCacheKey && req.PromptCacheKey != "" {
 		extra, err := json.Marshal(map[string]string{"prompt_cache_key": req.PromptCacheKey})
 		if err != nil {
 			return r, false, err
 		}
-		env = append(env, "CLAUDE_CODE_EXTRA_BODY="+string(extra))
+		cmd.Env = append(cmd.Env, "CLAUDE_CODE_EXTRA_BODY="+string(extra))
 	}
-
-	launch, err := buildClaudeSandboxCommand(claudeSandboxSpec{
-		dir:              rtDir,
-		workDir:          workDir,
-		writableCWD:      true,
-		configDir:        configDir,
-		homeDir:          homeDir,
-		tmpDir:           tmpDir,
-		settingsReal:     hostCfg.settingsReal,
-		claudeJSON:       hostCfg.claudeJSONReal,
-		mcpConfig:        mcpCfgPath,
-		systemPromptFile: systemPromptPath,
-		proxyAddr:        proxyAddr,
-		proxySock:        proxySock,
-		proxyPort:        proxyPort,
-		env:              env,
-		args:             args,
-		allowKeychain:    hostCfg.allowKeychain,
-		binding:          binding,
-	})
-	if err != nil {
-		return r, false, err
-	}
-	defer launch.fence.close()
 
 	execRun := &adapterExecution{claim: sha256.Sum256([]byte(req.ClaimToken)), cancel: make(chan struct{})}
-	w, err := startWire(ctx, launch.cmd, binding.launchGate(func(e domain.ProviderEvent) error {
+	w, err := startWire(ctx, cmd, binding.launchGate(func(e domain.ProviderEvent) error {
 		id := *e.Process
 		p.runMu.Lock()
 		if p.closed {
@@ -600,34 +518,6 @@ func (p *Provider) runClaudeOnce(ctx context.Context, selection domain.ProviderS
 		}
 		return r, false, err
 	}
-	if err := launch.fence.armAndPermit(ctx, func() error {
-		p.runMu.Lock()
-		defer p.runMu.Unlock()
-		switch {
-		case cancelRequested(execRun.cancel):
-			return errAdapterCancelRequested
-		case p.closed:
-			return domain.Unavailable
-		default:
-			return ctx.Err()
-		}
-	}); err != nil {
-		drained := launch.fence.drained()
-		_, absent, _ := w.finish(nil)
-		if drained && absent {
-			forgetRun()
-			if errors.Is(err, errAdapterCancelRequested) {
-				now := time.Now().UTC()
-				r.State, r.FinishedAt = domain.RunAborted, &now
-				return r, false, nil
-			}
-		} else {
-			cleanRuntime = false
-		}
-		r.State, r.Reason = domain.RunUnknown, "Claude Code 沙箱启动身份需要对账"
-		return r, false, err
-	}
-
 	hasClaim := func(value string) bool { return req.ClaimToken != "" && strings.Contains(value, req.ClaimToken) }
 	activity := activitySink{token: req.MCPToken, cwd: workDir, event: func(e domain.ProviderEvent) error {
 		if event == nil {
@@ -650,8 +540,8 @@ func (p *Provider) runClaudeOnce(ctx context.Context, selection domain.ProviderS
 	}
 	if _, err := conn.initialize(); err != nil {
 		exitCode, absent, _ := w.finish(nil)
-		drained := launch.fence.drained()
-		if absent && drained {
+
+		if absent {
 			forgetRun()
 			if errors.Is(err, errAdapterCancelRequested) {
 				now := time.Now().UTC()
@@ -669,8 +559,8 @@ func (p *Provider) runClaudeOnce(ctx context.Context, selection domain.ProviderS
 	}
 	res, turnErr := conn.runTurn(req)
 	exitCode, absent, _ := w.finish(nil)
-	drained := launch.fence.drained()
-	if absent && drained {
+
+	if absent {
 		forgetRun()
 	} else {
 		cleanRuntime = false
@@ -679,16 +569,16 @@ func (p *Provider) runClaudeOnce(ctx context.Context, selection domain.ProviderS
 		r.State, r.Reason = domain.RunUnknown, "Claude Code 执行超时或上下文取消，等待对账"
 		return r, false, ctx.Err()
 	}
-	if res.promptCacheRejected && absent && drained {
+	if res.promptCacheRejected && absent {
 		return r, true, nil
 	}
-	if res.cancelledBySignal && absent && drained {
+	if res.cancelledBySignal && absent {
 		now := time.Now().UTC()
 		r.State, r.FinishedAt = domain.RunAborted, &now
 		return r, false, nil
 	}
 	validExit := res.state != "" && ((res.state == domain.RunSucceeded && exitCode == 0) || (res.state == domain.RunFailed && (exitCode == 0 || exitCode == 1)))
-	if turnErr != nil || !absent || !drained || activity.err != nil || !validExit {
+	if turnErr != nil || !absent || activity.err != nil || !validExit {
 		r.State, r.Reason = domain.RunUnknown, "Claude Code 未返回可核验的终态，需对账"
 		if activity.err != nil {
 			return r, false, activity.err
@@ -713,7 +603,7 @@ func (p *Provider) runClaudeOnce(ctx context.Context, selection domain.ProviderS
 		applied := useCacheKey && req.PromptCacheKey != ""
 		r.Provider = &domain.ProviderRunEvidence{
 			Selection:             selection,
-			Trust:                 domain.ProviderSandbox,
+			Trust:                 domain.TrustedLocal,
 			ObservedAt:            now,
 			PromptCacheKeyApplied: &applied,
 		}
