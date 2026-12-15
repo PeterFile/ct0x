@@ -788,7 +788,6 @@ func TestBoundedRedelegationDirectHandbackDepthBudgetCycleAndZeroEscalation(t *t
 			t.Fatalf("cycle C->B returned %v, want Forbidden", err)
 		}
 
-		// C edits services/api/v1.txt, publishes artifact, and hands back directly to B!
 		readV1, err := policyMCP[domain.ToolReadWorkspaceFileResult](t, api, cRun.request.MCPToken, domain.ToolReadWorkspaceFile, domain.ToolReadWorkspaceFileInput{
 			ReadGrantID: d2.ID,
 			Path:        "v1.txt",
@@ -806,21 +805,13 @@ func TestBoundedRedelegationDirectHandbackDepthBudgetCycleAndZeroEscalation(t *t
 		}); err != nil {
 			t.Fatalf("C edit v1.txt failed: %v", err)
 		}
-		artBody := "API 更新说明"
-		artC, err := policyMCP[domain.ArtifactVersion](t, api, cRun.request.MCPToken, domain.ToolPublishArtifact, domain.ToolPublishInput{
-			ToolWrite:    domain.ToolWrite{IdempotencyKey: "c-publish"},
-			PublishInput: domain.PublishInput{Name: "api-report", Content: &artBody, SourceTaskID: task.ID},
-		})
-		if err != nil {
-			t.Fatalf("C publish artifact failed: %v", err)
-		}
-		artRef := domain.ArtifactRef{ArtifactID: artC.ArtifactID, VersionID: artC.ID}
-		if _, err := policyMCP[domain.WorkReport](t, api, cRun.request.MCPToken, domain.ToolHandbackWork, domain.ToolHandbackInput{
+		childReport, err := policyMCP[domain.WorkReport](t, api, cRun.request.MCPToken, domain.ToolHandbackWork, domain.ToolHandbackInput{
 			ToolWrite:     domain.ToolWrite{IdempotencyKey: "c-handback"},
 			TaskID:        task.ID,
 			DelegationID:  d2.ID,
-			HandbackInput: domain.HandbackInput{Report: "v1 已更新为 v2", Artifacts: []domain.ArtifactRef{artRef}},
-		}); err != nil {
+			HandbackInput: domain.HandbackInput{Report: "v1 已更新为 v2"},
+		})
+		if err != nil {
 			t.Fatalf("C handback failed: %v", err)
 		}
 		close(cRun.release)
@@ -834,25 +825,18 @@ func TestBoundedRedelegationDirectHandbackDepthBudgetCycleAndZeroEscalation(t *t
 		_, bBody, _ := strings.Cut(bRun2.request.Prompt, "\n")
 		var reportPacket struct {
 			ChildReports []struct {
-				DelegationID domain.ID            `json:"delegation_id"`
-				MemberID     domain.ID            `json:"member_id"`
-				Report       string               `json:"report"`
-				Artifacts    []domain.ArtifactRef `json:"artifacts"`
+				DelegationID domain.ID `json:"delegation_id"`
+				MemberID     domain.ID `json:"member_id"`
+				Report       string    `json:"report"`
+				ReportID     domain.ID `json:"report_id"`
 			} `json:"child_reports"`
 		}
 		if err := json.Unmarshal([]byte(bBody), &reportPacket); err != nil {
 			t.Fatalf("decode B followup prompt: %v", err)
 		}
-		if len(reportPacket.ChildReports) != 1 || reportPacket.ChildReports[0].DelegationID != d2.ID ||
+		if len(reportPacket.ChildReports) != 1 || reportPacket.ChildReports[0].ReportID != childReport.ID || reportPacket.ChildReports[0].DelegationID != d2.ID ||
 			reportPacket.ChildReports[0].MemberID != c.ID || reportPacket.ChildReports[0].Report != "v1 已更新为 v2" {
 			t.Fatalf("B wakeup missing child_reports: %+v", reportPacket.ChildReports)
-		}
-
-		// B can read C's handed-back artifact.
-		if _, err := policyMCP[domain.ToolReadArtifactResult](t, api, bRun2.request.MCPToken, domain.ToolReadArtifact, domain.ToolReadArtifactInput{
-			ArtifactRef: artRef,
-		}); err != nil {
-			t.Fatalf("B reading child artifact failed: %v", err)
 		}
 
 		// Whole-tree budget limit: already have 2 delegations (d1, d2), max is 4 -> 3rd & 4th succeed, 5th hits Conflict!
@@ -878,12 +862,11 @@ func TestBoundedRedelegationDirectHandbackDepthBudgetCycleAndZeroEscalation(t *t
 			t.Fatalf("5th delegation exceeding tree budget returned %v, want Conflict", err)
 		}
 
-		// B forwards artifact in its handback to root owner A.
 		if _, err := policyMCP[domain.WorkReport](t, api, bRun2.request.MCPToken, domain.ToolHandbackWork, domain.ToolHandbackInput{
 			ToolWrite:     domain.ToolWrite{IdempotencyKey: "b-handback"},
 			TaskID:        task.ID,
 			DelegationID:  d1.ID,
-			HandbackInput: domain.HandbackInput{Report: "services 与 api 全部完成", Artifacts: []domain.ArtifactRef{artRef}},
+			HandbackInput: domain.HandbackInput{Report: "services 与 api 全部完成"},
 		}); err != nil {
 			t.Fatalf("B handback failed: %v", err)
 		}

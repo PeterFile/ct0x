@@ -241,9 +241,7 @@ func readTaskProgress(r domain.Reader, a access, in domain.ToolReadTaskProgressI
 				continue
 			}
 			out.ReportID, out.LatestReport = report.ID, report.Report
-			if owner {
-				out.Artifacts = report.Artifacts
-			}
+			out.ReportMemberID, out.ReportTurnID, out.ReportDelegationID = report.MemberID, report.AuthorTurnID, report.DelegationID
 			return out, nil
 		}
 		if reports.NextCursor == "" {

@@ -38,6 +38,10 @@ func TestTaskProgressReportsAfterSubmission(t *testing.T) {
 	for _, run := range []taskRun{owner, coordinator} {
 		for _, id := range []domain.ID{"", report.ID} {
 			out := read(run, id)
+			if out["report_member_id"] != string(report.MemberID) || out["report_turn_id"] != string(report.AuthorTurnID) ||
+				out["report_delegation_id"] != nil || out["artifacts"] != nil {
+				t.Fatalf("负责人交回报告的来源不完整或包含多余字段 %v", out)
+			}
 			if out["report_id"] != string(report.ID) || out["latest_report"] != report.Report {
 				t.Errorf("未收到实际交回的工作报告，查询报告编号 %q，返回 %q", id, out["latest_report"])
 			}
@@ -51,7 +55,8 @@ func TestTaskProgressReportsAfterSubmission(t *testing.T) {
 	if chat.identity.MemberID != f.child.ID || chat.identity.TaskID != "" {
 		t.Fatal("需要普通成员的聊天轮次")
 	}
-	if out := read(chat, ""); out["latest_report"] != nil || out["report_id"] != nil {
+	if out := read(chat, ""); out["latest_report"] != nil || out["report_id"] != nil ||
+		out["report_member_id"] != nil || out["report_turn_id"] != nil || out["report_delegation_id"] != nil {
 		t.Errorf("普通成员收到了报告内容 %q", out["latest_report"])
 	}
 	_, err = policyMCP[domain.ToolReadTaskProgressResult](t, f.server, chat.request.MCPToken, domain.ToolReadTaskProgress,
@@ -109,7 +114,8 @@ func TestTaskProgressScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out, err := read(""); err != nil || out.ReportID != "" || out.LatestReport != "" {
+	if out, err := read(""); err != nil || out.ReportID != "" || out.LatestReport != "" ||
+		out.ReportMemberID != "" || out.ReportTurnID != "" || out.ReportDelegationID != "" {
 		t.Fatalf("任务修订后仍显示旧报告 %q，错误 %v", out.LatestReport, err)
 	}
 	if _, err := read(report.ID); !errors.Is(err, domain.NotFound) {

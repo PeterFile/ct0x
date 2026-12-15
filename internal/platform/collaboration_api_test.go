@@ -243,6 +243,21 @@ func TestTaskCollaborationRESTAndChildMCP(t *testing.T) {
 	if len(delegations.Items) != 1 || delegations.Items[0].ID != created.ID || delegations.Items[0].Status != "reported" {
 		t.Fatalf("delegations = %+v", delegations)
 	}
+	workPath := channelAPI(f.scope) + "/members/" + string(f.child.ID) + "/work"
+	work := response[domain.Page[domain.MemberWorkItem]](t, f.request("GET", workPath, "", "", ""), http.StatusOK)
+	matched := 0
+	for _, item := range work.Items {
+		if item.Kind != "delegation" || item.ID != created.ID {
+			continue
+		}
+		matched++
+		if item.TaskID != f.task.ID || item.State != delegations.Items[0].Status || item.Section != "history" {
+			t.Fatalf("工作面板与已交回的委派状态不一致 %+v", item)
+		}
+	}
+	if matched != 1 {
+		t.Fatalf("重复交回后，成员工作历史应只保留一条对应委派，实际有 %d 条", matched)
+	}
 	provenance := response[domain.Page[struct {
 		AuthorID domain.ID `json:"author_id"`
 	}]](t, f.request("GET", path+"/delegations", "", "", ""), 200)
@@ -258,11 +273,19 @@ func TestTaskCollaborationRESTAndChildMCP(t *testing.T) {
 		older.Items[0].MandateID != report.MandateID {
 		t.Fatalf("reports next page = %+v", older)
 	}
+	for _, item := range []domain.WorkReport{handback, report} {
+		saved := response[domain.WorkReport](t, f.request("GET", path+"/reports/"+string(item.ID), "", "", ""), http.StatusOK)
+		if saved.Report != item.Report || saved.MemberID != item.MemberID || saved.DelegationID != item.DelegationID ||
+			saved.AuthorTurnID != item.AuthorTurnID || saved.NoticeMessageID != item.NoticeMessageID || saved.CoordinatorMemberID != item.CoordinatorMemberID {
+			t.Fatalf("按报告 ID 回查时正文或来源不一致 %+v", saved)
+		}
+	}
 	for _, prefix := range []string{
 		strings.Replace(path, "/channels/"+string(f.scope.ChannelID), "/channels/other", 1),
 		strings.Replace(path, "/projects/"+string(f.scope.ProjectID), "/projects/other", 1),
 	} {
 		response[any](t, f.request("GET", prefix+"/reports", "", "", ""), 404)
+		response[any](t, f.request("GET", prefix+"/reports/"+string(report.ID), "", "", ""), 404)
 		response[any](t, f.request("POST", prefix+"/delegations", body, "cross-scope", ""), 404)
 	}
 	detail := response[domain.TaskDetails](t, f.request("GET", path, "", "", ""), 200)

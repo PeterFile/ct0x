@@ -1236,7 +1236,6 @@ export interface DelegationDirectoryInput {
 export interface DelegationInput {
   delegate_member_id: ID;
   question: string;
-  artifacts?: ArtifactRef[];
   directory_read?: DelegationDirectoryInput;
   directory_write?: DelegationDirectoryInput;
 }
@@ -1264,7 +1263,6 @@ export interface WorkDelegation extends Scope, DelegationInput {
 
 export interface HandbackInput {
   report: string;
-  artifacts?: ArtifactRef[];
 }
 
 export interface WorkReport extends Scope, HandbackInput {
@@ -1319,6 +1317,9 @@ export interface MemberTools {
   read_task_progress: Command<{ task_id: ID; report_id?: ID }, Pick<Task, "title" | "status" | "assignee_member_id"> & {
     task_id: ID;
     report_id?: ID;
+    report_member_id?: ID;
+    report_turn_id?: ID;
+    report_delegation_id?: ID;
     latest_report?: string;
   }>;
   propose_task_decision: Command<ToolWrite & { task_id?: ID; question: string; facts?: string; options?: DecisionOption[]; recommended?: number }, Decision>;
