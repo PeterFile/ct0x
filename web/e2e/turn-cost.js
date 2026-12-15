@@ -23,7 +23,7 @@ async page => {
   await button(list, /^已完成/).click();
   await button(page, "查看追踪").click();
   const trace = page.getByRole("dialog", { name: "追踪" });
-  await trace.getByText("估算 $0.5", { exact: true }).waitFor();
+  await trace.getByText("估算 $0.50", { exact: true }).waitFor();
   await trace.getByText(included, { exact: true }).waitFor();
   await button(trace, /second/).click();
   await trace.getByLabel("步骤详情").getByText("未知", { exact: true }).waitFor();

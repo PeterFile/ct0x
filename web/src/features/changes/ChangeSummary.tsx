@@ -39,9 +39,13 @@ function changeSource(run: RunChanges, origin?: Origin) {
     const label = origin === "observed" ? "运行期间观察到" : origin && originLabels[origin];
     return ["原目录", label, statuses[run.run_state]].filter(Boolean).join(" · ");
   }
-  if (run.application === "applied") return run.branch ? "工作树已合入 " + run.branch : "工作树已合入";
-  if (run.application === "confirmed") return "工作树合入待核对";
-  return "工作树未合入";
+  let direct = "工作树未合入";
+  if (run.application === "applied") direct = run.branch ? "工作树已合入 " + run.branch : "工作树已合入";
+  if (run.application === "confirmed") direct = "工作树合入待核对";
+  if (!run.continuation) return direct;
+  const { application, branch } = run.continuation;
+  const current = run.application === "applied" || run.application === "confirmed" ? "本轮" + direct : "本轮未直接合入";
+  return current + " · " + (application === "applied" ? "续办工作树已合入 " + branch : "续办工作树合入待核对");
 }
 
 export function changeOverview(run: RunChanges) {

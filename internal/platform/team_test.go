@@ -184,9 +184,8 @@ func TestTeamBatchFailureLateReportAndRestart(t *testing.T) {
 		t.Fatal("进度查询改变负责人或状态")
 	}
 	close(status.release)
-	artifact := toolResponse[domain.ArtifactVersion](t, f.tool(late, domain.MemberMCPPath, "publish_artifact", `{"idempotency_key":"publish","name":"check.csv","content":"header"}`))
-	body := "版本已核对" + strings.Repeat("验", 220) + "原报告尾部"
-	args := fmt.Sprintf(`{"idempotency_key":"late","task_id":%q,"delegation_id":%q,"report":%q,"artifacts":[{"artifact_id":%q,"version_id":%q}]}`, f.task.ID, lateJob.ID, body, artifact.ArtifactID, artifact.ID)
+	body := "表头已核对" + strings.Repeat("验", 220) + "原报告尾部"
+	args := fmt.Sprintf(`{"idempotency_key":"late","task_id":%q,"delegation_id":%q,"report":%q}`, f.task.ID, lateJob.ID, body)
 	one := toolResponse[domain.WorkReport](t, f.tool(late, domain.MemberMCPPath, "handback_work", args))
 	retry := toolResponse[domain.WorkReport](t, f.tool(late, domain.MemberMCPPath, "handback_work", args))
 	if one.ID == "" || one.ID != retry.ID || one.MemberID != second.ID {
@@ -223,11 +222,11 @@ func TestTeamBatchFailureLateReportAndRestart(t *testing.T) {
 	}
 	next := f.next(t)
 	if next.identity.MemberID != f.child.ID || next.identity.TaskID != f.task.ID || !strings.Contains(next.request.Prompt, string(one.ID)) ||
-		!strings.Contains(next.request.Prompt, string(artifact.ID)) || strings.Contains(next.request.Prompt, "原报告尾部") {
-		t.Fatal("接手后缺少同修订报告短摘或固定版本")
+		!strings.Contains(next.request.Prompt, string(lateJob.ID)) || !strings.Contains(next.request.Prompt, "表头已核对") || strings.Contains(next.request.Prompt, "原报告尾部") {
+		t.Fatal("接手后缺少同修订报告短摘或委派来源")
 	}
 	full := toolResponse[domain.ToolReadTaskProgressResult](t, f.tool(next, domain.MemberMCPPath, "read_task_progress", fmt.Sprintf(`{"task_id":%q,"report_id":%q}`, f.task.ID, one.ID)))
-	if full.LatestReport != body || len(full.Artifacts) != 1 || full.Artifacts[0].VersionID != artifact.ID {
+	if full.LatestReport != body || full.ReportMemberID != second.ID || full.ReportTurnID != late.identity.TurnID || full.ReportDelegationID != lateJob.ID {
 		t.Fatal("接手人不能回查完整交回")
 	}
 	close(next.release)
@@ -260,9 +259,8 @@ func TestTeamBatchFailureLateReportAndRestart(t *testing.T) {
 	if err != nil || len(reports.Items) != 1 || reports.Items[0].ID != one.ID || reports.Items[0].Report != body {
 		t.Fatalf("重启后报告异常 %v", err)
 	}
-	content, err := f.s.ArtifactContent(f.ctx, f.scope, one.Artifacts[0])
-	if err != nil || content.Content != "header" || content.Version.AuthorID != second.ID {
-		t.Fatalf("退出后成果异常 %v", err)
+	if reports.Items[0].MemberID != second.ID || reports.Items[0].AuthorTurnID != late.identity.TurnID || reports.Items[0].DelegationID != lateJob.ID {
+		t.Fatal("退出后报告丢失来源")
 	}
 	for _, check := range []struct {
 		member domain.ID
@@ -467,7 +465,7 @@ func TestTeamCoordinatorReportRechecksCurrentRole(t *testing.T) {
 	read := func() (domain.ToolReadTaskProgressResult, error) {
 		return policyMCP[domain.ToolReadTaskProgressResult](t, f.server, chat.request.MCPToken, domain.ToolReadTaskProgress, domain.ToolReadTaskProgressInput{TaskID: f.task.ID, ReportID: report.ID})
 	}
-	if out, err := read(); err != nil || out.LatestReport != report.Report {
+	if out, err := read(); err != nil || out.LatestReport != report.Report || out.ReportMemberID != f.owner.ID || out.ReportTurnID != owner.identity.TurnID {
 		t.Fatalf("管理员未收到明确交回的原报告 %v", err)
 	}
 	request := domain.ToolCreateMemberInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "before replacement"}, TaskID: f.task.ID, Role: "数据比对"}

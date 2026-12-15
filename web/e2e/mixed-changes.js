@@ -29,5 +29,17 @@ async page => {
     throw new Error("切换文件后误标成员或窄屏溢出");
   }
   await page.screenshot({ path: "mixed-mobile.png" });
+  await button("关闭变更").click();
+  await page.getByLabel("更多", { exact: true }).click();
+  await button("项目变更").click();
+  const history = page.getByRole("region", { name: "项目变更记录" });
+  const entry = history.getByRole("button", { name: /5 个文件有变更/ });
+  if ((await entry.innerText()).replace(/\s/g, "") !== text || await history.evaluate(el => el.scrollWidth > el.clientWidth)) {
+    throw new Error("项目历史的来源分组与原消息不一致或窄屏溢出");
+  }
+  await page.screenshot({ path: "mixed-history.png" });
+  await entry.press("Enter");
+  await files.getByRole("button", { name: /note.txt.*成员写入/ }).waitFor();
+  await files.getByRole("button", { name: /added.txt.*仅观察到/ }).waitFor();
   return "mixed-changes-e2e passed";
 }

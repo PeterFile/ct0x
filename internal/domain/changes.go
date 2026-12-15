@@ -21,9 +21,17 @@ type FileChange struct {
 	Patch       string `json:"-"`
 }
 
+type WorktreeDestination struct {
+	AttemptID   ID                       `json:"attempt_id"`
+	Application WorktreeApplicationState `json:"application"`
+	Branch      string                   `json:"branch"`
+}
+
 type RunChanges struct {
 	Scope
 	RunID            ID                       `json:"run_id"`
+	ChannelName      string                   `json:"channel_name,omitempty"`
+	TaskTitle        string                   `json:"task_title,omitempty"`
 	RunState         RunState                 `json:"run_state"`
 	AttemptID        ID                       `json:"attempt_id"`
 	TaskID           ID                       `json:"task_id"`
@@ -39,6 +47,7 @@ type RunChanges struct {
 	WorktreeState    WorktreeState            `json:"worktree_state,omitempty"`
 	Application      WorktreeApplicationState `json:"application,omitempty"`
 	Branch           string                   `json:"branch,omitempty"`
+	Continuation     *WorktreeDestination     `json:"continuation,omitempty"`
 	Files            []FileChange             `json:"files"`
 	Partial          bool                     `json:"partial,omitempty"`
 }

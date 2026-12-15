@@ -50,6 +50,7 @@ func (s *Service) prepareWorktree(ctx context.Context, job *run, useVolume bool)
 	if err != nil || tree == nil {
 		return nil, worktreeContinuationBlocked
 	}
+	job.previousRevision = state.revision
 	return tree, nil
 }
 

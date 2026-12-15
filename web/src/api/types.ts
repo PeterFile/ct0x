@@ -471,12 +471,6 @@ export interface ArtifactContent extends FileContent {
   version: ArtifactVersion;
 }
 
-export interface ArtifactDiff {
-  base_version_id: ID;
-  version_id: ID;
-  diff: string;
-}
-
 export type DecisionKind = "decision" | "authorization" | "unblock" | "clarification" | "handover";
 
 export interface DecisionOption {
@@ -703,6 +697,8 @@ export interface FileChange extends WorktreeDiffFile {
 
 export interface RunChanges extends Scope {
   run_id: ID;
+  channel_name?: string;
+  task_title?: string;
   run_state: RunState;
   attempt_id: ID;
   task_id: ID;
@@ -717,6 +713,7 @@ export interface RunChanges extends Scope {
   revision?: string;
   worktree_state?: "active" | "released";
   application?: "confirmed" | "applied" | "unapplied";
+  continuation?: { attempt_id: ID; application: "confirmed" | "applied"; branch: string };
   branch?: string;
   files: FileChange[];
   partial?: boolean;
@@ -1024,7 +1021,6 @@ export interface AgentRun extends Turn, RunActivity {
   active_tools_cropped?: boolean;
   active_phases?: ObservedPhase[];
   active_phases_cropped?: boolean;
-  submission?: { submission_id: ID; review?: Review["outcome"] };
   trigger?: Message;
   reply?: Message;
   public_explanation?: string;
@@ -1212,7 +1208,6 @@ export type REST = {
   & Record<`GET ${ChannelPath}/attachments/{attachment}/content`, Response<AttachmentContent>>
   & Record<`GET ${ChannelPath}/artifacts/{artifact}/versions`, Paged<ArtifactVersion>>
   & Record<`GET ${VersionPath}/content`, Response<ArtifactContent>>
-  & Record<`GET ${VersionPath}/diff`, Query<{ against: ID }, ArtifactDiff>>
   & Record<`POST ${AttemptPath}/cancel`, Command<null, Attempt>>
   & Record<`POST ${AttemptPath}/reconcile`, Command<ReconcileInput, ReconcileResult>>
   & Record<`GET ${ProjectPath}/project-experiences`, Query<PageQuery & { q?: string; channel_id?: ID }, Page<ProjectExperience>>>
@@ -1244,7 +1239,6 @@ export interface DelegationDirectoryInput {
 export interface DelegationInput {
   delegate_member_id: ID;
   question: string;
-  artifacts?: ArtifactRef[];
   directory_read?: DelegationDirectoryInput;
   directory_write?: DelegationDirectoryInput;
 }
@@ -1272,7 +1266,6 @@ export interface WorkDelegation extends Scope, DelegationInput {
 
 export interface HandbackInput {
   report: string;
-  artifacts?: ArtifactRef[];
 }
 
 export interface WorkReport extends Scope, HandbackInput {
@@ -1327,6 +1320,9 @@ export interface MemberTools {
   read_task_progress: Command<{ task_id: ID; report_id?: ID }, Pick<Task, "title" | "status" | "assignee_member_id"> & {
     task_id: ID;
     report_id?: ID;
+    report_member_id?: ID;
+    report_turn_id?: ID;
+    report_delegation_id?: ID;
     latest_report?: string;
   }>;
   propose_task_decision: Command<ToolWrite & { task_id?: ID; question: string; facts?: string; items?: QuestionItem[]; options?: DecisionOption[]; recommended?: number }, Decision>;

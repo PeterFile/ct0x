@@ -27,11 +27,11 @@ import { Journal } from "./features/workspace/Journal";
 import { ProjectTree } from "./features/workspace/ProjectTree";
 
 const globalOperations = { usage: "工作区用量", runs: "Agent 运行日志", skills: "技能库", providers: "运行器", reconcile: "执行对账" } as const;
-const channelOperations = { tasks: "任务", artifacts: "成果", policy: "策略", sessions: "会话", terminal: "终端", experiences: "项目经验", skills: "项目技能" } as const;
+const channelOperations = { tasks: "任务", artifacts: "成果", policy: "策略", sessions: "会话", terminal: "终端", changes: "项目变更", experiences: "项目经验", skills: "项目技能" } as const;
 const contextPanels = { invite: "成员", members: "成员", history: "搜索历史", decisions: "本频道待决" } as const;
 const channelPanels = { ...contextPanels, ...channelOperations };
 const channelToolGroups = [
-  { label: "协作", tools: ["artifacts", "experiences", "skills"] },
+  { label: "协作", tools: ["changes", "artifacts", "experiences", "skills"] },
   { label: "频道运维", tools: ["policy", "sessions", "terminal"] },
 ] as const satisfies ReadonlyArray<{ label: string; tools: ReadonlyArray<keyof typeof channelOperations> }>;
 type OperationsSection = keyof typeof globalOperations | keyof typeof channelOperations;
@@ -62,6 +62,7 @@ function subscribeLayout(onChange: () => void) {
 const operationEvents: Record<OperationsSection, readonly EventType[]> = {
   policy: ["policy", "decision", "agent_profile", "grant"],
   tasks: ["task", "turn", "decision", "artifact", "member", "provider", "policy", "grant"],
+  changes: ["turn", "task", "member"],
   artifacts: ["artifact", "grant"], sessions: ["session", "turn"], experiences: ["experience", "message", "task"],
   usage: ["turn", "session", "project", "channel", "member", "task"],
   runs: ["turn", "delivery", "workspace_operation", "session", "task", "grant", "project", "channel"], providers: ["provider"], terminal: ["terminal", "provider"],
@@ -364,6 +365,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   ];
 
   const operations = Operations && (page && page in globalOperations ? page as OperationsSection : scopedPage);
+  const operationScope = operations === "changes" ? { project_id: projectId } : scope;
   const sessionRevision = operations === "sessions" ? projectRevision + channelRevision + revision("grant", scope) + Number(status === "live") : 0;
   const operationPanel = Operations && operations ? <Operations key={`${operations}:${page ? "" : path}`} section={operations}
     scope={page ? undefined : scope}
@@ -374,6 +376,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     taskDecisions={operations === "tasks" && !scopeArchived ? [
       ...(decisions.error ? [] : channelItems.filter(inlineDecisionKind)), ...(answers ?? []),
     ] : undefined}
+    changesAccessRevision={projectRevision + channelRevision + revision("grant", operationScope)}
     messageRevision={operations === "tasks" ? revision("message", scope) : undefined}
     onOpenArtifacts={operations === "tasks" ? () => setPanel("artifacts") : undefined}
     taskDrafts={taskDrafts} loadingMembers={!members.data && !members.error}
@@ -385,7 +388,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     focusedDecision={operations === "policy" ? policyPreview : undefined}
     previewDecision={operations === "policy" && policyPreview ? channelDecisions.find(item => item.id === policyPreview) : undefined}
     onDecisionChange={refreshDecisions}
-    revision={operationEvents[operations].reduce((total, type) => total + revision(type, page || type === "agent_profile" || type === "provider" ? undefined : scope), sessionRevision)}
+    revision={operationEvents[operations].reduce((total, type) => total + revision(type, page || type === "agent_profile" || type === "provider" ? undefined : operationScope), sessionRevision)}
     request={request} closeLabel={scopedPage ? "关闭详情" : undefined}
     onClose={page ? undefined : () => setPanel(undefined)}
     onAttachToChat={path && !page && !scopeArchived ? markdown => {
@@ -401,6 +404,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   </section>;
   const shell = <AppShell pane={pane} navigation={globalItems} layout={layout} pageId={page} contextId={path ? memberPanel ? "members" : panel : undefined}
     projectTools={Operations && path ? <section className="project-tools" aria-label="项目资料">
+      {channelTool("changes", "project")}
       {channelTool("experiences", "project")}
       {channelTool("skills", "project")}
     </section> : undefined}

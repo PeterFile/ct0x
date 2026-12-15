@@ -78,6 +78,25 @@ it("只在同频道同成员的正式回复下显示本轮，按需读文件，�
   expect(screen.queryByRole("button", { name: /文件有变更/ })).toBeNull();
 });
 
+it("区分本轮差异和续办工作树的合入去向，待核对时不报成功", async () => {
+  const pending = { ...run, application: undefined, branch: undefined,
+    continuation: { attempt_id: "continued", application: "confirmed" as const, branch: "work/result" } };
+  const view = render(<ChangeSummary run={pending} />);
+  const summary = screen.getByRole("button", { name: /3 个文件有变更/ });
+  expect(summary).toHaveTextContent("续办工作树合入待核对");
+  expect(summary).not.toHaveTextContent("已合入");
+  const applied = { ...pending, continuation: { ...pending.continuation, application: "applied" as const } };
+  view.rerender(<ChangeSummary run={applied} />);
+  expect(summary).toHaveTextContent("本轮未直接合入");
+  expect(summary).toHaveTextContent("续办工作树已合入 work/result");
+  vi.stubGlobal("fetch", async () => Response.json({ patch: "首轮差异" }));
+  fireEvent.click(summary);
+  const dialog = await screen.findByRole("dialog", { name: "本次变更" });
+  expect(dialog).toHaveTextContent("续办时可能已修改或删除本轮内容");
+  expect(dialog).toHaveTextContent("续办尝试continued");
+  expect(dialog).toHaveTextContent("执行尝试attempt");
+});
+
 it("按接口上限分批读取，不给普通聊天放空摘要", async () => {
   const batches: string[][] = [];
   vi.stubGlobal("fetch", async (source: string) => {

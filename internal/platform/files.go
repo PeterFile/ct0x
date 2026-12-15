@@ -140,11 +140,7 @@ func (s *Service) toolReadArtifact(ctx context.Context, id domain.ExecutionIdent
 		}
 		allowed := memberCanReadArtifact(v, a.member.ID, a.task.ID)
 		if a.delegation != nil {
-			var err error
-			allowed, err = delegationCanAccessArtifact(r, a, in.ArtifactRef, v)
-			if err != nil {
-				return domain.ArtifactVersion{}, err
-			}
+			allowed = v.AuthorID == a.member.ID && taskArtifact(a.task, v)
 		}
 		if !allowed {
 			return domain.ArtifactVersion{}, domain.Forbidden

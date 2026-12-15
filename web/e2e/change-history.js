@@ -1,0 +1,90 @@
+async page => {
+  const button = (root, name) => root.getByRole("button", { name, exact: true });
+  const region = name => page.getByRole("region", { name, exact: true });
+  const history = region("项目变更记录");
+  const task = region("任务变更记录");
+  const timeline = region("消息时间线");
+  const dialog = page.getByRole("dialog", { name: "本次变更" });
+  const docs = history.getByRole("article").filter({ hasText: "文档成员" });
+  const rows = history.getByRole("article");
+  const summary = row => row.getByRole("button", { name: /1 个文件有变更/ });
+  const message = id => timeline.locator('[data-located="true"][data-message="' + id + '"]');
+  let patches = 0;
+  let taskReads = 0;
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith("/changes") && url.searchParams.has("task_id")) taskReads++;
+    if (url.pathname.includes("/changes/") && url.pathname.endsWith("/file")) patches++;
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button(page, "测试").click();
+  await button(page, "群").click();
+  const projectRead = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname.endsWith("/changes") && !url.searchParams.has("channel_id");
+  });
+  await button(page, "查看项目变更").press("Enter");
+  const { items } = await (await projectRead).json();
+  const guide = items.find(run => run.channel_name === "文档");
+  const first = items.find(run => run.files[0].path === "first.txt");
+  await docs.waitFor();
+  if (items.length !== 3 || await rows.count() !== 3 || patches || taskReads ||
+      !(await docs.innerText()).includes("#文档 · " + guide.task_title) ||
+      await docs.locator("time").getAttribute("datetime") !== guide.created_at ||
+      !(await summary(docs).innerText()).includes("工作树未合入")) throw new Error("项目范围、来源或按需读取有误");
+  await page.screenshot({ path: "project.png" });
+  await button(docs, "定位成员消息").press("Enter");
+  await message(guide.reply_message_id).getByText("文档修改", { exact: true }).waitFor();
+  await page.screenshot({ path: "located-reply.png" });
+  await button(page, "查看项目变更").click();
+  await button(rows.first(), "定位触发消息").click();
+  await message(items[0].trigger_message_id).waitFor();
+  await page.screenshot({ path: "located-source.png" });
+  await button(page, "任务").click();
+  await region("任务列表").getByRole("button", { name: /修改文件/ }).click();
+  const expand = region("任务详情").getByText("任务变更", { exact: true });
+  await expand.waitFor();
+  if (taskReads || patches) throw new Error("任务详情提前读取变更");
+  await expand.press("Enter");
+  await task.getByText("first.txt").waitFor();
+  if (await task.getByRole("article").count() !== 2 || (await task.innerText()).includes("文档成员")) throw new Error("任务范围错误");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await task.scrollIntoViewIfNeeded();
+  if (await task.evaluate(el => el.scrollWidth > el.clientWidth)) throw new Error("任务变更窄屏溢出");
+  await page.screenshot({ path: "task-mobile.png" });
+  await summary(task.getByRole("article").first()).press("Enter");
+  await dialog.getByText("第二轮修改", { exact: true }).waitFor();
+  if (patches !== 1 || (await dialog.innerText()).includes("第一轮修改")) throw new Error("所选轮次与补丁不符");
+  await page.screenshot({ path: "diff-mobile.png" });
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await button(task.getByRole("article").last(), "定位成员消息").press("Enter");
+  await message(first.reply_message_id).getByText("第一轮修改", { exact: true }).waitFor();
+  await page.reload();
+  await page.getByLabel("更多", { exact: true }).click();
+  await button(page, "项目变更").click();
+  await docs.waitFor();
+  if (await history.evaluate(el => el.scrollWidth > el.clientWidth)) throw new Error("项目变更窄屏溢出");
+  await page.screenshot({ path: "project-mobile.png" });
+  await summary(docs).click();
+  await dialog.getByText("文档修改", { exact: true }).waitFor();
+  const other = await page.context().browser().newPage();
+  try {
+    await other.goto(page.url());
+    await button(other, "测试").click();
+    await button(other, "文档").click();
+    await other.getByLabel("更多", { exact: true }).click();
+    await button(other, "策略").click();
+    await other.getByText("工作区访问", { exact: true }).click();
+    await other.getByRole("button", { name: /文档成员 · 读写/ }).click();
+    await button(other, "确认撤销访问").click();
+    await other.getByText("工作区访问已撤销。").waitFor();
+    await dialog.waitFor({ state: "detached" });
+    await rows.first().waitFor();
+    if (await docs.count() || await rows.count() !== 2) throw new Error("跨频道撤权后历史未同步");
+    await page.screenshot({ path: "revoked.png" });
+  } finally {
+    await other.close();
+  }
+  return "change-history-e2e passed";
+}

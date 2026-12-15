@@ -408,6 +408,14 @@ func TestArtifactConflictsPreserveVersionsAndScopes(t *testing.T) {
 	if err != nil || value.Content != third {
 		t.Fatalf("content %+v %v", value, err)
 	}
+	h := sliceRoutes(t, f)
+	path := versionAPI(f.scope, c)
+	var conflict domain.ArtifactContent
+	sliceRequest(t, h, "GET", path, nil, "", 200, &conflict)
+	if conflict.Content != third || conflict.Version.ID != c.ID {
+		t.Fatalf("冲突版本正文不符 %+v", conflict)
+	}
+	sliceRequest(t, h, "GET", strings.TrimSuffix(path, "/content")+"/diff?against="+string(b.ID), nil, "", 404, nil)
 	other := f.scope
 	other.ChannelID = "another-channel"
 	if _, err := f.s.ArtifactContent(f.ctx, other, ref); !errors.Is(err, domain.NotFound) {

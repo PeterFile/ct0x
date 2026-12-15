@@ -46,6 +46,7 @@ export default function ChangesDialog({ run, onLocate, onClose }: ChangeProps & 
           <p><strong title={run.member_id}>{run.member_name || run.member_id}</strong> · <time dateTime={run.created_at}>
             {new Date(run.created_at).toLocaleString("zh-CN")}</time> · {source}
             {run.worktree_state === "released" && " · 工作树已释放"}</p>
+          {run.continuation && <p className="muted">这里显示本轮差异。续办时可能已修改或删除本轮内容。</p>}
           {run.partial && <p className="change-warning">记录不完整，仅显示已保留的变更。</p>}
         </div>
         <button type="button" className="icon-button" aria-label="关闭变更" onClick={() => dialog.current?.close()}>
@@ -76,6 +77,7 @@ export default function ChangesDialog({ run, onLocate, onClose }: ChangeProps & 
         <details><summary>查看来源</summary>
           <dl>{[
             ["任务", run.task_id], ["运行", run.run_id], ["执行尝试", run.attempt_id],
+            ["续办尝试", run.continuation?.attempt_id],
             ["来源消息", run.trigger_message_id], ["回复", run.reply_message_id], ["起始提交", run.base_commit],
           ].map(([label, value]) => value && <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
         </details>

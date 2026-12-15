@@ -146,5 +146,6 @@
   padding-top: var(--space-2);
 }
 .project-tools .channel-tool { gap: 6px; font-size: 13px; color: var(--color-muted); justify-content: center; }
+.project-tools .channel-tool:first-child { grid-column: 1 / -1; }
 .project-tools .channel-tool:hover { color: var(--color-heading); }
 .tree-modal .ws-form :is(select, input) { min-height: 38px; }

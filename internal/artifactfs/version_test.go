@@ -107,7 +107,7 @@ func TestReadVersionPageVerifiesWholeBlobAndDescriptorSize(t *testing.T) {
 	}
 }
 
-func TestConflictPreservesThreeImmutableVersionsAndDiff(t *testing.T) {
+func TestConflictPreservesThreeImmutableVersions(t *testing.T) {
 	s, _, _ := fixture(t, 4096)
 	version := func(id, content string) domain.ArtifactVersion {
 		t.Helper()
@@ -129,10 +129,6 @@ func TestConflictPreservesThreeImmutableVersionsAndDiff(t *testing.T) {
 		if err != nil || got.Content != item.content || got.Version != item.version || got.Encoding != "utf-8" {
 			t.Fatalf("read %+v: %+v %v", item, got, err)
 		}
-	}
-	diff, err := s.DiffVersions(current, conflict)
-	if err != nil || diff.BaseVersionID != current.ID || diff.VersionID != conflict.ID || !strings.Contains(diff.Diff, "-accepted\n+other proposal\n") || strings.Contains(diff.Diff, "-shared") {
-		t.Fatalf("diff=%+v %v", diff, err)
 	}
 	wrongSize := current
 	wrongSize.Size++

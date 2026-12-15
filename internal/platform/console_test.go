@@ -74,6 +74,31 @@ func consoleREST(t *testing.T, f fixture, path string, out any) {
 	}
 }
 
+func TestConsoleTaskRunReportsExecution(t *testing.T) {
+	f, task, sub := submitTaskFixture(t, true)
+	var id domain.ID
+	waitFor(t, func() bool {
+		page, err := f.s.Attempts(f.ctx, f.scope, task.ID, domain.PageQuery{})
+		if err != nil || len(page.Items) != 1 || page.Items[0].ID != sub.AttemptID || page.Items[0].State != domain.RunSucceeded {
+			return false
+		}
+		id = page.Items[0].TurnID
+		return id != ""
+	})
+	var got struct {
+		domain.AgentRun
+		Submission json.RawMessage `json:"submission"`
+	}
+	consoleREST(t, f, "/api/v1/me/agent-runs/"+string(id), &got)
+	if got.ID != id || got.TaskID != task.ID || got.Attempt == nil || got.Attempt.ID != sub.AttemptID ||
+		got.Receipt == nil || got.Receipt.State != domain.RunSucceeded || got.Trigger == nil || got.WorkspaceAccess == "" {
+		t.Fatal("任务运行详情缺少执行来源、回执或工作区权限")
+	}
+	if got.Submission != nil {
+		t.Fatal("运行详情仍返回任务交付记录")
+	}
+}
+
 func TestConsoleRunPersistsMemberSpeechOnceAndNamesRunMember(t *testing.T) {
 	f := newFixture(t)
 	identity := startConsoleRun(t, f)

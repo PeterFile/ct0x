@@ -2,18 +2,13 @@ import { useState } from "react";
 import { Icon } from "../../Icon";
 import { useCatalog } from "../../api/queries";
 import type {
-  AgentRun, ArtifactRef, Attempt, DelegationInput, HandbackInput, Member, MemberToolName, Policy, ProviderStatus, RunState, Scope, TaskDetails, WorkDelegation, WorkReport,
+  AgentRun, Attempt, DelegationInput, HandbackInput, Member, MemberToolName, Policy, ProviderStatus, RunState, TaskDetails, WorkDelegation, WorkReport,
 } from "../../api/types";
 import {
-  artifactRef, channelPath, Data, Facts, Field, Form, id, memberOptions, RecordAuthor, Select, Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
+  channelPath, Data, Facts, Field, Form, id, memberOptions, RecordAuthor, Select, Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
-import { ArtifactVersionPicker, type ArtifactVersionSelection } from "./ArtifactVersionPicker";
 
 const reportKinds = { progress: "进度", question: "提问", blocked: "受阻", delivered: "委派报告", handback: "回交协调员" } as const;
-export function versionNames(artifacts?: ArtifactRef[]) {
-  return artifacts?.map(ref => `${ref.artifact_id} / ${ref.version_id}`).join("，");
-}
-
 function memberAllowsTool(member: Member, tool: MemberToolName) {
   return !member.tools?.length || member.tools.includes(tool);
 }
@@ -22,40 +17,18 @@ function terminatedDelegationOwnerState(state?: RunState) {
   return state === "aborted" || state === "aborted_after_crash" || state === "failed_reconciled";
 }
 
-type CollaborationFormProps = { context: PanelContext; scope: Scope; path: string; write: Write };
-
-function DelegationForm({ context, scope, members, path, write }: CollaborationFormProps & { members: Member[] }) {
+function DelegationForm({ members, path, write }: { members: Member[]; path: string; write: Write }) {
   const [memberID, setMemberID] = useState("");
-  const [selection, setSelection] = useState<ArtifactVersionSelection>();
-  const incompletePin = !!selection && !selection.version;
-  const candidates = selection?.version ? members.filter(member => memberAllowsTool(member, "read_artifact")) : members;
-  const selected = candidates.some(member => member.id === memberID) ? memberID : "";
+  const selected = members.some(member => member.id === memberID) ? memberID : "";
   return <Form onSubmit={data => {
-    const ref = artifactRef(data);
-    if (!selected || (selection && !ref)) return;
-    const body: DelegationInput = { delegate_member_id: selected, question: value(data, "question"), artifacts: ref ? [ref] : undefined };
+    if (!selected) return;
+    const body: DelegationInput = { delegate_member_id: selected, question: value(data, "question") };
     return write.send(path + "/delegations", "POST", body, "委派已登记。");
   }}>
-    <Select label="协作成员" name="member" people={candidates} options={memberOptions(candidates)} placeholder="选择本任务的协作成员"
+    <Select label="协作成员" name="member" people={members} options={memberOptions(members)} placeholder="选择本任务的协作成员"
       selected={selected} onChange={setMemberID} required />
     <Field label="委派问题" name="question" multiline required />
-    <ArtifactVersionPicker context={context} scope={scope} summary="附上委派成果版本" selection={selection} onSelect={setSelection} />
-    {selection?.version && !candidates.length && <p role="status">当前没有可读取成果并回交工作的协作成员。</p>}
-    <Submit label="委派工作" busy={write.busy || incompletePin || Boolean(selection?.version && !selected)} />
-  </Form>;
-}
-
-function HandbackForm({ context, scope, path, write }: CollaborationFormProps) {
-  const [selection, setSelection] = useState<ArtifactVersionSelection>();
-  return <Form onSubmit={data => {
-    const ref = artifactRef(data);
-    if (selection && !ref) return;
-    const body: HandbackInput = { report: value(data, "report"), artifacts: ref ? [ref] : undefined };
-    return write.send(path + "/handbacks", "POST", body, "工作已回交。");
-  }}>
-    <Field label="回交说明" name="report" multiline required />
-    <ArtifactVersionPicker context={context} scope={scope} summary="附上回交成果版本" selection={selection} onSelect={setSelection} />
-    <Submit label="回交协调员" busy={write.busy || Boolean(selection && !selection.version)} />
+    <Submit label="委派工作" busy={write.busy} />
   </Form>;
 }
 
@@ -119,19 +92,18 @@ export function TaskCollaboration({ context, write, path, task }: {
             <Facts rows={[
               ["状态", item.status === "reported" ? "已回报" : "待回报"],
               ["负责人", memberName(item.owner_member_id)],
-              ["登记人", memberName(item.author_id)], ["任务版本", item.task_revision], ["固定成果版本数", item.artifacts?.length],
+              ["登记人", memberName(item.author_id)], ["任务版本", item.task_revision],
             ]} />
             <TechnicalFacts rows={[
               ["委派 ID", item.id], ["分派 ID", item.assignment_id], ["授权 ID", item.mandate_id], ["授权代次", item.authority_generation],
               ["关联轮次", item.author_turn_id], ["关联执行", item.author_attempt_id], ["通知消息", item.notice_message_id],
-              ["成果版本", versionNames(item.artifacts)],
             ]} />
           </article>) : <p>没有委派记录。</p>}
           {delegations.controls}
         </Data>
         {canDelegate && providers.error && <p role="alert">{providers.error}</p>}
         {delegateMembers.length > 0 &&
-          <DelegationForm key={turnID} context={context} scope={task} members={delegateMembers} path={path} write={write} />}
+          <DelegationForm key={turnID} members={delegateMembers} path={path} write={write} />}
       </section>
       <section aria-label="报告与回交">
         <h4>报告与回交</h4>
@@ -141,18 +113,24 @@ export function TaskCollaboration({ context, write, path, task }: {
             <p className="ops-prose">{item.report}</p>
             <Facts rows={[
               ["登记人", memberName(item.author_id)],
-              ["接收协调员", memberName(item.coordinator_member_id)], ["任务版本", item.task_revision], ["固定成果版本数", item.artifacts?.length],
+              ["接收协调员", memberName(item.coordinator_member_id)], ["任务版本", item.task_revision],
             ]} />
             <TechnicalFacts rows={[
               ["关联委派", item.delegation_id], ["分派 ID", item.assignment_id], ["授权 ID", item.mandate_id],
               ["授权代次", item.authority_generation], ["关联轮次", item.author_turn_id], ["关联执行", item.author_attempt_id],
-              ["通知消息", item.notice_message_id], ["成果版本", versionNames(item.artifacts)],
+              ["通知消息", item.notice_message_id], ["报告 ID", item.id],
             ]} />
           </article>) : <p>没有报告或回交记录。</p>}
           {reports.controls}
         </Data>
         {policy.error && <p role="alert">{policy.error}</p>}
-        {canHandBack && <HandbackForm key={turnID} context={context} scope={task} path={path} write={write} />}
+        {canHandBack && <Form key={turnID} onSubmit={data => {
+          const body: HandbackInput = { report: value(data, "report") };
+          return write.send(path + "/handbacks", "POST", body, "工作已回交。");
+        }}>
+          <Field label="回交说明" name="report" multiline required />
+          <Submit label="回交协调员" busy={write.busy} />
+        </Form>}
       </section>
     </>}
   </details>;

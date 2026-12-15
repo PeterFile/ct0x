@@ -1,0 +1,28 @@
+async page => {
+  const button = name => page.getByRole("button", { name, exact: true });
+  await button("测试").click();
+  await button("群").click();
+  const timeline = page.getByRole("region", { name: "消息时间线" });
+  const question = timeline.getByRole("article").filter({ hasText: "继续处理吗？" });
+  const summary = question.getByRole("button", { name: /1 个文件有变更/ });
+  await summary.waitFor();
+  const text = await summary.innerText();
+  if (await timeline.locator(".change-summary").count() !== 1 || !text.includes("本轮未直接合入") || !text.includes("续办工作树已合入 review/continued")) {
+    throw new Error("未能区分本轮工作树与续办工作树的合入状态");
+  }
+  await page.screenshot({ path: "summary.png" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await summary.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "本次变更" });
+  await dialog.getByRole("region", { name: "文件差异" }).getByText("提问前的内容", { exact: true }).waitFor();
+  await page.screenshot({ path: "diff-mobile.png" });
+  await dialog.getByText("查看来源", { exact: true }).click();
+  await dialog.getByText("续办尝试", { exact: true }).waitFor();
+  if (!(await dialog.innerText()).includes("续办工作树已合入 review/continued") ||
+      await dialog.evaluate(el => el.scrollWidth > el.clientWidth)) throw new Error("窄屏续办去向不完整");
+  await page.screenshot({ path: "dialog-mobile.png" });
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  return "cumulative-changes-e2e passed";
+}

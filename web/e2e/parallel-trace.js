@@ -38,7 +38,7 @@ async page => {
       values["Token"] !== "130" || values["输入"] !== "82" || values["输出"] !== "16" ||
       values["缓存读取"] !== "29" || values["缓存写入"] !== "≥ 3" || values["模型调用"] !== "≥ 2" ||
       graph.stats.usage.actual_costs !== 1 || graph.stats.usage.actual_usd !== 0 ||
-      !["实报 $0", "估算 $0.002", "未知 2 条"].every(label => values["费用"].includes(label)) ||
+      !["实报 $0.00", "估算 $0.002", "未知 2 条"].every(label => values["费用"].includes(label)) ||
       values["已认领轮次"] !== "3" || values["成员"] !== "2" || values["失败轮次"] !== String(graph.stats.failed_runs) ||
       await entries.count() !== 4 || /内部样本|private-read/.test(await dialog.innerText())) throw Error("全程统计或公开记录有误 " + JSON.stringify(values));
   const marks = await rows.locator(".trace-track i").evaluateAll(bars => bars.map(bar => ({
@@ -81,7 +81,7 @@ async page => {
   const member = await metrics();
   if (await select.inputValue() !== failed.id || (await dialog.innerText()).includes("private-read") ||
       member["Token"] !== "40" || member["缓存读取"] !== "13" || member["缓存写入"] !== "3" ||
-      member["模型调用"] !== "2" || !member["费用"].includes("实报 $0") || member["费用"].includes("未知") || member["运行失败"] !== "1") {
+      member["模型调用"] !== "2" || !member["费用"].includes("实报 $0.00") || member["费用"].includes("未知") || member["运行失败"] !== "1") {
     throw Error("未按对应轮次读取公开回执 " + JSON.stringify(member));
   }
   await search.fill("swift");

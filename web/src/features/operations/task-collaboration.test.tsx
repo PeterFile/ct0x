@@ -20,12 +20,6 @@ const providers = [
   { id: "non-interactive", mcp_tool_route: false, capabilities: { mcp: false } },
   { id: "acp-without-route", mcp_tool_route: false, capabilities: { mcp: true } },
 ];
-const artifact = { artifact_id: "report", version_id: "pinned-v1" };
-const artifactPath = channel + "/artifacts";
-const listedArtifact = { ...scope, id: artifact.artifact_id, name: "样本报告", current_version_id: artifact.version_id, created_at };
-const otherArtifact = { ...listedArtifact, id: "other-report", name: "交接摘要", current_version_id: "other-v1" };
-const listedVersion = { ...artifact, id: artifact.version_id, applied: true, created_at };
-const otherVersion = { artifact_id: otherArtifact.id, id: otherArtifact.current_version_id, applied: true, created_at };
 const task = {
   ...scope, id: "task", title: "核查样本", status: "open", revision: 1, assignee_member_id: "owner", active_attempt_id: "owner-attempt",
   mandate: { id: "mandate", status: "active", authority_generation: 1 },
@@ -40,11 +34,11 @@ const preparationPolicy: CollaborationPolicy = { enabled: true, allow_preparatio
 const delegation = {
   ...provenance, id: "delegation", delegate_member_id: "worker", owner_member_id: "owner", author_id: "user",
   author_turn_id: "owner-turn", author_attempt_id: "owner-attempt", notice_message_id: "delegation-message",
-  question: "核查周末样本", artifacts: [artifact], status: "reported",
+  question: "核查周末样本", status: "reported",
 };
 const report = {
   ...provenance, id: "report", member_id: "worker", author_id: "worker", author_turn_id: "child-turn", notice_message_id: "child-message",
-  delegation_id: delegation.id, report: "样本的来源已核对", artifacts: [artifact],
+  delegation_id: delegation.id, report: "样本的来源已核对",
 };
 const handback = {
   ...provenance, id: "handback", member_id: "owner", author_id: "user", author_turn_id: "owner-turn",
@@ -76,7 +70,9 @@ it("从任务详情委派、回交并查看归档的任务内协作证据", asyn
   expect(details.getByText("child-turn")).not.toBeVisible();
   fireEvent.click(within(details.getByText("样本的来源已核对").closest("article")!).getByText("查看技术标识"));
   expect(details.getByText("child-turn")).toBeVisible();
-  expect(details.getAllByText("report / pinned-v1")).toHaveLength(2);
+  expect(details.getByText(report.id)).toBeVisible();
+  expect(details.queryByText("附上委派成果版本")).toBeNull();
+  expect(details.queryByText("附上回交成果版本")).toBeNull();
   fireEvent.change(await details.findByLabelText("协作成员"), { target: { value: "worker" } });
   fireEvent.change(details.getByLabelText("委派问题"), { target: { value: "核查工作日样本" } });
   fireEvent.click(details.getByRole("button", { name: "委派工作" }));
@@ -92,7 +88,7 @@ it("从任务详情委派、回交并查看归档的任务内协作证据", asyn
   });
 });
 
-it("仅向能读取所附固定版本并回交的成员提供带成果委派", async () => {
+it("委派只需成员具备回交能力，更换名单后不能误派给其他人", async () => {
   const handbackOnly = { ...members[1], tools: ["handback_work"] } satisfies Member;
   const explicit = { ...member("reader", "指定读取和回交的成员"), tools: ["handback_work", "read_artifact"] } satisfies Member;
   const readOnly = { ...member("read-only", "只可读取的成员"), tools: ["read_artifact"] } satisfies Member;
@@ -104,10 +100,6 @@ it("仅向能读取所附固定版本并回交的成员提供带成果委派", a
     if (endpoint === path + "/attempts?limit=100") return { items: [{ ...ownerAttempt, turn_id: ownerTurn.id }] };
     if (endpoint === "/api/v1/me/agent-runs/" + ownerTurn.id) return ownerTurn;
     if (endpoint === executionPolicyPath) return preparationPolicy;
-    if (endpoint === artifactPath) return { items: [listedArtifact, { ...otherArtifact, channel_id: "other-channel" }], next_cursor: "older" };
-    if (endpoint === artifactPath + "?before=older") return { items: [otherArtifact] };
-    if (endpoint === artifactPath + "/report/versions") return { items: [listedVersion] };
-    if (endpoint === artifactPath + "/other-report/versions") return { items: [otherVersion] };
     return { items: [] };
   });
   const panel = (channelMembers: Member[]) => <OperationsPanel section="tasks" scope={scope} revision={0}
@@ -128,47 +120,14 @@ it("仅向能读取所附固定版本并回交的成员提供带成果委派", a
   fireEvent.click(submit);
   expect(await screen.findByText("委派已登记。")).toBeVisible();
   expect(request).toHaveBeenCalledWith(path + "/delegations", {
-    method: "POST", body: { delegate_member_id: handbackOnly.id, question: "请核查描述", artifacts: undefined },
+    method: "POST", body: { delegate_member_id: handbackOnly.id, question: "请核查描述" },
   });
 
-  fireEvent.click(delegation.getByText("附上委派成果版本"));
-  const artifactID = await delegation.findByLabelText("成果");
-  expect(within(artifactID).getByRole("option", { name: "样本报告" })).toBeInTheDocument();
-  expect(within(artifactID).queryByRole("option", { name: "交接摘要" })).not.toBeInTheDocument();
-  fireEvent.change(artifactID, { target: { value: artifact.artifact_id } });
-  expect.soft(submit).toBeDisabled();
-  const versionID = await delegation.findByLabelText("固定版本");
-  expect(within(versionID).getByRole("option", { name: /^当前版本 · / })).toBeInTheDocument();
-  expect(within(versionID).queryByRole("option", { name: artifact.version_id })).not.toBeInTheDocument();
-  fireEvent.change(versionID, { target: { value: artifact.version_id } });
-  expect(targetOptions.queryByRole("option", { name: handbackOnly.name })).not.toBeInTheDocument();
-  expect(targetOptions.getByRole("option", { name: explicit.name })).toBeInTheDocument();
-  expect(targetOptions.getByRole("option", { name: members[2].name })).toBeInTheDocument();
+  rerender(panel([members[0], members[2], explicit, readOnly]));
   expect(selector).toHaveValue("");
-  expect(submit).toBeDisabled();
-  fireEvent.change(selector, { target: { value: explicit.id } });
-  fireEvent.change(question, { target: { value: "请核查固定版本" } });
-  fireEvent.click(submit);
-  expect(await screen.findByText("委派已登记。")).toBeVisible();
-  expect(request).toHaveBeenCalledWith(path + "/delegations", {
-    method: "POST", body: { delegate_member_id: explicit.id, question: "请核查固定版本", artifacts: [artifact] },
-  });
-
-  rerender(panel([members[0], handbackOnly, readOnly]));
-  expect(targetOptions.queryByRole("option", { name: handbackOnly.name })).not.toBeInTheDocument();
-  expect(submit).toBeDisabled();
-  fireEvent.click(delegation.getByRole("button", { name: "下一页" }));
-  await within(artifactID).findByRole("option", { name: "交接摘要" });
-  expect(artifactID).toHaveValue(artifact.artifact_id);
-  fireEvent.change(artifactID, { target: { value: otherArtifact.id } });
-  expect(submit).toBeDisabled();
-  const replacement = await delegation.findByLabelText("固定版本");
-  expect(replacement).toHaveValue("");
-  expect(within(replacement).queryByRole("option", { name: artifact.version_id })).not.toBeInTheDocument();
-  fireEvent.change(artifactID, { target: { value: "" } });
-  expect(delegation.queryByLabelText("固定版本")).not.toBeInTheDocument();
-  expect(targetOptions.getByRole("option", { name: handbackOnly.name })).toBeInTheDocument();
-  expect(submit).toBeEnabled();
+  expect(targetOptions.getByRole("option", { name: explicit.name })).toBeVisible();
+  fireEvent.submit(submit.closest("form")!);
+  expect(request.mock.calls.filter(([endpoint, options]) => endpoint === path + "/delegations" && options?.method === "POST")).toHaveLength(1);
 });
 
 it("当前执行排队时等待负责人轮次，确认策略后才开放委派和回交", async () => {
@@ -263,7 +222,8 @@ it.each([
   fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 进行中" }));
   const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
   fireEvent.click(await taskDetails.findByText("任务内协作"));
-  expect(await taskDetails.findByRole("button", { name: "回交协调员" })).toBeEnabled();
+  const handback = within(await taskDetails.findByRole("region", { name: "报告与回交" }));
+  expect(await handback.findByRole("button", { name: "回交协调员" })).toBeEnabled();
   const delegation = within(taskDetails.getByRole("region", { name: "任务委派" }));
   expect(delegation.queryByRole("button", { name: "委派工作" })).not.toBeInTheDocument();
   expect(delegation.queryByLabelText("委派问题")).not.toBeInTheDocument();
@@ -322,7 +282,7 @@ it("按负责人当前任务执行提供委派和回交", async () => {
   });
 });
 
-it("回交表单阻止半填成果版本并拒绝执行已换代的陈旧提交", async () => {
+it("回交只发送文字报告并拒绝执行已换代的陈旧请求", async () => {
   const linkedTask = task;
   let rejectStaleAttempt = false;
   const request = vi.fn(async (endpoint: string, options?: Parameters<ApiRequest>[1]) => {
@@ -338,8 +298,6 @@ it("回交表单阻止半填成果版本并拒绝执行已换代的陈旧提交"
     if (endpoint === path + "/attempts?limit=100") return { items: [{ ...ownerAttempt, turn_id: ownerTurn.id }] };
     if (endpoint === "/api/v1/me/agent-runs/" + ownerTurn.id) return ownerTurn;
     if (endpoint === executionPolicyPath) return { ...preparationPolicy, coordinator_member_id: members[2].id };
-    if (endpoint === artifactPath) return { items: [listedArtifact] };
-    if (endpoint === artifactPath + "/report/versions") return { items: [listedVersion] };
     return { items: [] };
   });
   render(<OperationsPanel section="tasks" scope={scope} revision={0}
@@ -350,35 +308,18 @@ it("回交表单阻止半填成果版本并拒绝执行已换代的陈旧提交"
   const handback = within(await taskDetails.findByRole("region", { name: "报告与回交" }));
   const reportInput = await handback.findByLabelText("回交说明");
   const submit = handback.getByRole("button", { name: "回交协调员" });
-  const form = submit.closest("form")!;
-
   fireEvent.change(reportInput, { target: { value: "交回工作" } });
-  fireEvent.click(handback.getByText("附上回交成果版本"));
-  const artifactID = await handback.findByLabelText("成果");
-
-  fireEvent.change(artifactID, { target: { value: artifact.artifact_id } });
-  expect(submit).toBeDisabled();
-  fireEvent.submit(form);
-  expect(request).not.toHaveBeenCalledWith(expect.stringContaining("/handbacks"), expect.anything());
-
-  const versionID = await handback.findByLabelText("固定版本");
-  expect(versionID).toBeRequired();
-  expect(versionID).toHaveValue("");
-  fireEvent.change(versionID, { target: { value: artifact.version_id } });
-  expect(submit).toBeEnabled();
   fireEvent.click(submit);
   expect(await screen.findByText("工作已回交。")).toBeVisible();
   expect(request).toHaveBeenCalledWith(path + "/handbacks", {
-    method: "POST", body: { report: "交回工作", artifacts: [artifact] },
+    method: "POST", body: { report: "交回工作" },
   });
 
-  fireEvent.change(artifactID, { target: { value: "" } });
-  expect(handback.queryByLabelText("固定版本")).not.toBeInTheDocument();
   rejectStaleAttempt = true;
   fireEvent.click(submit);
   expect(await screen.findByRole("alert")).toHaveTextContent("执行已换代");
   expect(request).toHaveBeenLastCalledWith(path + "/handbacks", {
-    method: "POST", body: { report: "交回工作", artifacts: undefined },
+    method: "POST", body: { report: "交回工作" },
   });
 });
 

@@ -1,6 +1,6 @@
 import type { AgentRun, RunState, Scope } from "../../api/types";
 import { totalTokens as tokenSum, type UsageCall, type UsageTokens, type UsageTotals } from "../../api/usage";
-import { turnCostNotes } from "../usage/costs";
+import { money, turnCostNotes } from "../usage/costs";
 
 const prices = { actual: "实报", estimated: "估算", subscription: "订阅等价" };
 type Basis = keyof typeof prices;
@@ -82,7 +82,7 @@ export function totalTokens(value: UsageTokens) {
 }
 
 function amount(basis: Basis, price: number) {
-  return Object.hasOwn(prices, basis) && Number.isFinite(price) && price >= 0 ? prices[basis] + " $" + price : "未知";
+  return Object.hasOwn(prices, basis) && Number.isFinite(price) && price >= 0 ? prices[basis] + " " + money(price) : "未知";
 }
 
 export function callCost(call: UsageCall) {
