@@ -709,6 +709,7 @@ export interface RunChanges extends Scope {
   revision?: string;
   worktree_state?: "active" | "released";
   application?: "confirmed" | "applied" | "unapplied";
+  continuation?: { attempt_id: ID; application: "confirmed" | "applied"; branch: string };
   branch?: string;
   files: FileChange[];
   partial?: boolean;

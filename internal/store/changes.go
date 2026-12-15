@@ -1,7 +1,6 @@
 package store
 
 import (
-	"errors"
 	"strings"
 
 	"agentworkspace/internal/domain"
@@ -70,6 +69,11 @@ func (r repository) InsertRunChanges(c domain.RunChanges, grantID domain.ID, add
 	return nil
 }
 
+const extraChangeGrantsVisible = `NOT EXISTS (SELECT 1 FROM run_change_grants other LEFT JOIN workspace_grants extra
+			ON extra.id=other.grant_id AND extra.project_id=t.project_id AND extra.channel_id=t.channel_id
+			AND extra.member_id=t.member_id AND extra.status='active'
+			WHERE other.turn_id=t.id AND extra.id IS NULL)`
+
 const visibleChanges = ` FROM run_changes x
 	JOIN projects p ON p.id=x.project_id AND p.archived_at IS NULL
 	JOIN channels c ON c.id=x.channel_id AND c.project_id=x.project_id AND c.archived_at IS NULL
@@ -85,10 +89,7 @@ const visibleChanges = ` FROM run_changes x
 				JOIN task_delegation_directory_reads dr ON dr.delegation_id=w.id AND dr.grant_id=g.id
 					AND dr.writable=1 AND dr.root_key=er.resource_key AND dr.node_id=g.node_id
 				WHERE er.turn_id=t.id AND er.attempt_id=a.id AND er.source_grant_id=g.id AND er.node_id=g.node_id)))
-		AND NOT EXISTS (SELECT 1 FROM run_change_grants other LEFT JOIN workspace_grants extra
-			ON extra.id=other.grant_id AND extra.project_id=t.project_id AND extra.channel_id=t.channel_id
-			AND extra.member_id=t.member_id AND extra.status='active'
-			WHERE other.turn_id=x.turn_id AND extra.id IS NULL)`
+		AND ` + extraChangeGrantsVisible
 
 func (r repository) Changes(scope domain.Scope, q domain.ChangesQuery) (domain.Page[domain.RunChanges], error) {
 	query := `SELECT x.project_id,x.channel_id,x.turn_id,x.attempt_id,t.task_id,t.member_id,m.name,d.message_id,
@@ -114,6 +115,8 @@ func (r repository) Changes(scope domain.Scope, q domain.ChangesQuery) (domain.P
 	if err != nil {
 		return page, err
 	}
+	var ids []domain.ID
+	byRun := make(map[domain.ID]*domain.RunChanges)
 	for i := range page.Items {
 		c := &page.Items[i]
 		switch c.Source {
@@ -122,22 +125,75 @@ func (r repository) Changes(scope domain.Scope, q domain.ChangesQuery) (domain.P
 		case "workspace":
 			c.Attribution = "confirmed"
 		}
-		if c.WorktreeState == "" {
-			continue
+		if c.WorktreeState != "" {
+			ids = append(ids, c.RunID)
+			byRun[c.RunID] = c
 		}
-		applied, err := r.WorktreeApplication(c.ProjectID, c.AttemptID)
-		if errors.Is(err, domain.NotFound) {
-			continue
-		}
-		if err != nil {
-			return domain.Page[domain.RunChanges]{}, err
-		}
-		if applied.Revision == c.Revision {
-			c.Application = applied.State
-			c.Branch = strings.TrimPrefix(applied.Branch, "refs/heads/")
+	}
+	if len(ids) == 0 {
+		return page, nil
+	}
+	destinations, err := r.worktreeDestinations(ids)
+	if err != nil {
+		return domain.Page[domain.RunChanges]{}, err
+	}
+	for _, row := range destinations {
+		c := byRun[row.run]
+		app := row.application
+		branch := strings.TrimPrefix(app.Branch, "refs/heads/")
+		if row.attempt == c.AttemptID {
+			c.Application, c.Branch = app.State, branch
+		} else if app.State == domain.WorktreeApplicationConfirmed || app.State == domain.WorktreeApplicationApplied && app.Commit != "" && branch != "" {
+			c.Continuation = &domain.WorktreeDestination{AttemptID: row.attempt, Application: app.State, Branch: branch}
 		}
 	}
 	return page, nil
+}
+
+type changeApplication struct {
+	run, attempt domain.ID
+	application  domain.WorktreeApplication
+}
+
+func (r repository) worktreeDestinations(ids []domain.ID) ([]changeApplication, error) {
+	return readList(r, func(row scanner) (v changeApplication, err error) {
+		err = row.Scan(&v.run, &v.attempt, jsonInto(&v.application))
+		return
+	}, `WITH RECURSIVE lineage(source,attempt,revision) AS (
+		SELECT x.turn_id,x.attempt_id,x.revision FROM json_each(?) ids
+		CROSS JOIN run_changes x ON x.turn_id=ids.value
+		UNION
+		SELECT l.source,a.id,e.payload_json->>'revision' FROM lineage l
+		CROSS JOIN audit_events e INDEXED BY idx_audit_events_entity
+			ON e.entity_type='worktree' AND e.entity_id=l.attempt AND e.event_type='worktree_continued'
+			AND e.payload_json->>'source_revision'=l.revision
+		JOIN run_changes x ON x.turn_id=l.source AND x.source='worktree'
+			AND x.project_id=e.project_id AND x.channel_id=e.channel_id
+		JOIN attempts first ON first.id=x.attempt_id
+		JOIN attempts a ON a.id=e.payload_json->>'attempt_id' AND a.state='succeeded'
+			AND a.project_id=x.project_id AND a.channel_id=x.channel_id
+			AND a.task_id=first.task_id AND a.task_revision=first.task_revision AND a.assignment_id=first.assignment_id
+			AND a.worktree_base_commit=first.worktree_base_commit
+		JOIN workspace_grants g ON g.id=x.grant_id AND g.member_id=e.actor_id AND g.status='active' AND g.scope='read_write'
+		JOIN turns t ON t.id=a.turn_id AND t.task_id=a.task_id AND t.member_id=g.member_id AND t.state='succeeded'
+			AND t.project_id=x.project_id AND t.channel_id=x.channel_id AND `+extraChangeGrantsVisible+`
+		JOIN turn_execution_roots root ON root.turn_id=a.turn_id AND root.attempt_id=a.id AND root.member_id=g.member_id
+			AND root.project_id=x.project_id AND root.channel_id=x.channel_id
+			AND root.source_grant_id=g.id AND root.delegation_id IS NULL
+			AND root.node_id=g.node_id AND root.resource_key=g.resource_key AND root.resolved_root=g.resolved_root
+		JOIN audit_events seal INDEXED BY idx_audit_events_entity ON seal.entity_type='worktree'
+			AND seal.entity_id=a.id AND seal.event_type='worktree_seal' AND seal.seq<e.seq
+			AND seal.actor_id=e.actor_id AND seal.project_id=e.project_id AND seal.channel_id=e.channel_id
+			AND seal.payload_json->>'revision'=e.payload_json->>'revision'
+	)
+	SELECT l.source,l.attempt,app.payload_json FROM lineage l
+	CROSS JOIN run_changes x ON x.turn_id=l.source
+	CROSS JOIN audit_events app ON app.seq=(
+		SELECT seq FROM audit_events INDEXED BY idx_audit_events_entity
+		WHERE entity_type='worktree' AND entity_id=l.attempt AND event_type='worktree_application'
+			AND project_id=x.project_id AND channel_id=x.channel_id AND actor_id='user'
+		ORDER BY seq DESC LIMIT 1)
+	WHERE app.payload_json->>'revision'=l.revision`, jsonArray(ids))
 }
 
 func (r repository) ChangeFile(project, run domain.ID, key string) (domain.WorktreeDiffPage, error) {
