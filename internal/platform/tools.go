@@ -592,6 +592,10 @@ func proposeDecision(tx domain.Transaction, events *[]domain.Event, a access, in
 		}
 		d.Question.Recommended = nil
 	}
+	d.SubareaID, err = turnSubarea(tx, a.turn)
+	if err != nil {
+		return d, err
+	}
 	return saveProposedDecision(tx, events, d)
 }
 
@@ -618,7 +622,11 @@ func (s *Service) memberMessage(tx domain.Transaction, events *[]domain.Event, a
 	if err := requireTaskHistoryMessage(tx, a.turn.Scope, a.task.ID, in.ReplyToMessageID); err != nil {
 		return domain.MessageResult{}, err
 	}
-	sent, err := sendMessage(tx, events, a.turn.Scope, domain.MessageInput{Content: in.Content, ReplyToMessageID: in.ReplyToMessageID,
+	subarea, err := turnSubarea(tx, a.turn)
+	if err != nil {
+		return domain.MessageResult{}, err
+	}
+	sent, err := sendMessage(tx, events, a.turn.Scope, domain.MessageInput{SubareaID: subarea, Content: in.Content, ReplyToMessageID: in.ReplyToMessageID,
 		RecipientMemberIDs: recipients, TaskID: a.task.ID}, a.member.ID, domain.SourceMember)
 	if err != nil {
 		return sent, err

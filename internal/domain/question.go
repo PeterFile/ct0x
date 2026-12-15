@@ -29,6 +29,7 @@ type QuestionAnswer struct {
 }
 
 type ChatAnswerSource struct {
+	SubareaID ID `json:"subarea_id,omitempty"`
 	Scope
 	MessageID ID `json:"message_id"`
 }

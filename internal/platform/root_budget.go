@@ -203,14 +203,14 @@ func recordRootBudgetStop(tx domain.Transaction, events *[]domain.Event, activit
 	if _, err := tx.Message(activity.Scope, id); !errors.Is(err, domain.NotFound) {
 		return err
 	}
-	m, err := tx.InsertMessage(domain.Message{ID: id, Scope: activity.Scope, TaskID: task, SenderID: domain.Platform,
+	m, err := tx.InsertMessage(domain.Message{ID: id, Scope: activity.Scope, SubareaID: task, TaskID: task, SenderID: domain.Platform,
 		SourceKind: domain.SourcePlatform, ReplyToMessageID: activity.RootMessageID, CreatedAt: now(),
 		Content: fmt.Sprintf("%s，已停止安排新的活动。已有 %d 次运行结束，已安排 %d 次定向唤醒。可查看已有结果，再决定是否继续。",
 			reason, usage.FinishedTurns, usage.DirectedWakeups)})
 	if err != nil {
 		return err
 	}
-	emit(events, domain.EventMessage, m.Scope, m.ID)
+	emitMessage(events, m)
 	return nil
 }
 

@@ -87,13 +87,17 @@ func readRequest(r *http.Request, fields string) (request, error) {
 		}
 	}
 	q.history = domain.HistoryQuery{PageQuery: q.page, Text: values.Get("q"), MessageID: domain.ID(values.Get("message_id"))}
+	if values.Has("subarea_id") {
+		subarea := domain.ID(values.Get("subarea_id"))
+		q.history.SubareaID = &subarea
+	}
 	if values.Has("after_sequence") {
 		q.history.AfterSequence, err = strconv.ParseInt(values.Get("after_sequence"), 10, 64)
 		if err != nil || q.history.AfterSequence < 0 {
 			return q, domain.Invalid
 		}
 	}
-	for _, name := range []string{"member_id", "message_id"} {
+	for _, name := range []string{"member_id", "message_id", "subarea_id", "activity_subarea_id"} {
 		if !bounded(values.Get(name), 256) {
 			return q, domain.Invalid
 		}

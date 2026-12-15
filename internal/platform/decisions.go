@@ -42,7 +42,7 @@ func saveNewDecision(tx domain.Transaction, events *[]domain.Event, d domain.Dec
 	if d.Kind == domain.GeneralDecision {
 		taskID = d.TaskID
 	}
-	source, err := recordTaskMessage(tx, events, d.Scope, taskID, d.AuthorMemberID, domain.SourceMember, questionMessage(d.Question))
+	source, err := insertMessage(tx, events, domain.Message{ID: newID(), Scope: d.Scope, TaskID: taskID, SubareaID: d.SubareaID, SenderID: d.AuthorMemberID, SourceKind: domain.SourceMember, Content: questionMessage(d.Question), CreatedAt: now()})
 	if err != nil {
 		return d, err
 	}
@@ -61,7 +61,7 @@ func recordDecisionReport(tx domain.Transaction, events *[]domain.Event, current
 	if !errors.Is(err, domain.NotFound) {
 		return err
 	}
-	source, err := recordMessage(tx, events, proposed.Scope, proposed.AuthorMemberID, domain.SourceMember, questionMessage(proposed.Question))
+	source, err := insertMessage(tx, events, domain.Message{ID: newID(), Scope: proposed.Scope, SubareaID: proposed.SubareaID, SenderID: proposed.AuthorMemberID, SourceKind: domain.SourceMember, Content: questionMessage(proposed.Question), CreatedAt: now()})
 	if err != nil {
 		return err
 	}
@@ -153,7 +153,7 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 		quote := domain.Message{ID: d.SourceMessageID}
 		if in.ChatSource != nil {
 			if d.Kind != domain.GeneralDecision || d.OwnerMemberID == "" || (d.Question.Action != "" && d.Question.Action != "native_reply") ||
-				in.ChatSource.Scope != d.Scope || in.ChatSource.MessageID != d.SourceMessageID {
+				in.ChatSource.Scope != d.Scope || (in.ChatSource.SubareaID != "" && in.ChatSource.SubareaID != d.SubareaID) || in.ChatSource.MessageID != d.SourceMessageID {
 				return d, domain.PreconditionFailed
 			}
 			if len(in.Answers) > 0 || in.OptionIndex != nil || in.MemberID != "" || in.Permanent ||
@@ -229,12 +229,12 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 			return d, domain.Invalid
 		}
 		reply := quotedMessage(d.Scope, domain.LocalUser, domain.SourcePolicy, text, quote)
-		reply.TaskID = d.TaskID
-		answer, err := tx.InsertMessage(reply)
+		reply.TaskID, reply.SubareaID = d.TaskID, d.SubareaID
+		answer, err := insertMessage(tx, events, reply)
 		if err != nil {
 			return d, err
 		}
-		emit(events, domain.EventMessage, d.Scope, answer.ID)
+
 		if d.TaskID != "" && d.Question.Action != domain.HandoverTask {
 			if err := linkTaskMessage(tx, d.Scope, d.TaskID, answer.ID, domain.LocalUser, "decision_answer"); err != nil {
 				return d, err
@@ -429,7 +429,7 @@ func seedTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scope,
 	notice := source
 	if source.SourceKind != domain.SourcePlatform || source.SenderID != domain.Platform {
 		var err error
-		notice, err = recordTaskMessage(tx, events, scope, t.ID, domain.Platform, domain.SourcePlatform, "已安排任务："+t.Title)
+		notice, err = recordAnnouncement(tx, events, scope, t.ID, domain.Platform, domain.SourcePlatform, "已安排任务："+t.Title)
 		if err != nil {
 			return err
 		}

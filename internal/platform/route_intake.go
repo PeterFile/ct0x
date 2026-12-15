@@ -315,7 +315,7 @@ func (s *Service) routeWithoutModel(tx domain.Transaction, events *[]domain.Even
 	explicit := len(targets) != 0
 	if !explicit {
 		kind = "quote"
-		if setup.quote.SourceKind == domain.SourceMember && source.TaskID == "" {
+		if setup.quote.SourceKind == domain.SourceMember && source.TaskID == "" && source.SubareaID == "" {
 			targets = []domain.ID{setup.quote.SenderID}
 		}
 	}
@@ -703,7 +703,7 @@ func finishMessageRoute(tx domain.Transaction, events *[]domain.Event, intent do
 	if err := insertMessageRouteEvent(tx, source, messageRouteReceipt, facts); err != nil {
 		return err
 	}
-	emit(events, domain.EventMessage, source.Scope, source.ID)
+	emitMessage(events, source)
 	return completeTaskIfReady(tx, events, source.Scope, source.TaskID)
 }
 

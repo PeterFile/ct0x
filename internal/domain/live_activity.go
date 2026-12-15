@@ -33,6 +33,7 @@ const (
 )
 
 type ProviderActivity struct {
+	SubareaID   ID
 	AttemptID   ID
 	State       RunState
 	Text        string
@@ -84,6 +85,7 @@ type ObservedPhase struct {
 }
 
 type LiveActivityFrame struct {
+	SubareaID ID `json:"subarea_id,omitempty"`
 	Scope
 	State        RunState           `json:"state,omitempty"`
 	Reason       string             `json:"reason,omitempty"`

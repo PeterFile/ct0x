@@ -244,6 +244,7 @@ func inspectTargetSchema(db schemaQueries) error {
 	var validLayout bool
 	err := db.QueryRow(`SELECT
 		EXISTS(SELECT 1 FROM pragma_table_info('channels') WHERE name='default_chat_member_id')
+		AND EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='subarea_id')
 		AND EXISTS(SELECT 1 FROM pragma_table_info('sessions') WHERE name='generation')
 		AND EXISTS(SELECT 1 FROM pragma_table_info('turns') WHERE name='task_id')
 		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='task_message_links')

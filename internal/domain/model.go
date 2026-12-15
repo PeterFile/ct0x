@@ -2,7 +2,7 @@ package domain
 
 import "time"
 
-const SchemaRevision = "r23"
+const SchemaRevision = "r24-stream"
 
 type ExecutionNodeID string
 
@@ -308,6 +308,7 @@ const (
 )
 
 type MessageInput struct {
+	SubareaID     ID     `json:"subarea_id,omitempty"`
 	AttachmentIDs []ID   `json:"attachment_ids,omitempty"`
 	Content       string `json:"content"`
 
@@ -360,8 +361,11 @@ type ReplySteps struct {
 }
 
 type Message struct {
-	ID       ID    `json:"id"`
-	Sequence int64 `json:"sequence"`
+	SubareaEntry bool  `json:"subarea_entry,omitempty"`
+	Background   bool  `json:"-"`
+	SubareaID    ID    `json:"subarea_id,omitempty"`
+	ID           ID    `json:"id"`
+	Sequence     int64 `json:"sequence"`
 	Scope
 	SenderID           ID                   `json:"sender_id"`
 	SourceKind         SourceKind           `json:"source_kind"`
@@ -404,6 +408,7 @@ type MessageResult struct {
 }
 
 type HistoryQuery struct {
+	SubareaID *ID
 	PageQuery
 	Text              string
 	AfterSequence     int64

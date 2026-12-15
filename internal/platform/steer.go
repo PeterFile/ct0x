@@ -18,6 +18,13 @@ func (s *Service) reserveMessageSteer(tx domain.Transaction, message domain.Mess
 		message.TaskID != "" || message.SenderID != domain.LocalUser || message.SourceKind != domain.SourceUser {
 		return domain.Forbidden
 	}
+	subarea, err := turnSubarea(tx, turn)
+	if err != nil {
+		return err
+	}
+	if subarea != message.SubareaID {
+		return domain.Forbidden
+	}
 	for _, recipient := range message.RecipientMemberIDs {
 		if recipient != turn.MemberID {
 			return domain.Invalid
@@ -80,7 +87,11 @@ func recoverMessageSteers(tx domain.Transaction, events *[]domain.Event) error {
 			if err := tx.UpdateMessageSteer(record.MessageID, record.State, domain.SteerStateUnknown, now()); err != nil {
 				return err
 			}
-			emit(events, domain.EventMessage, record.Scope, record.MessageID)
+			message, err := tx.Message(record.Scope, record.MessageID)
+			if err != nil {
+				return err
+			}
+			emitMessage(events, message)
 		}
 	}
 }
@@ -281,13 +292,13 @@ func (s *Service) finishSteer(ctx context.Context, record domain.SteerRecord, ex
 		if err := tx.UpdateMessageSteer(record.MessageID, expected, outcome, now()); err != nil {
 			return err
 		}
-		emit(events, domain.EventMessage, record.Scope, record.MessageID)
-		if outcome == domain.SteerStateUnknown {
-			return nil
-		}
 		message, err := tx.Message(record.Scope, record.MessageID)
 		if err != nil {
 			return err
+		}
+		emitMessage(events, message)
+		if outcome == domain.SteerStateUnknown {
+			return nil
 		}
 		if outcome == domain.SteerStateRejected {
 			eligible, err := steerRecipientAvailable(tx, record)

@@ -14,7 +14,7 @@ const nativeAnswerProgress = `COALESCE(CASE WHEN d.status='answered' AND d.quest
 		AND e.event_type IN ('native_reply_sending','native_reply_received','native_reply_resumed')
 		ORDER BY e.seq DESC LIMIT 1) END,'')`
 
-const decisionColumns = `d.id,d.project_id,d.channel_id,p.name,c.name,
+const decisionColumns = `d.id,d.project_id,d.channel_id,p.name,c.name,COALESCE((SELECT subarea_id FROM messages WHERE id=d.source_message_id),''),
 	CASE WHEN d.status<>'answered' THEN ''
 		WHEN d.question_json->>'action'='native_reply' THEN 'saved'
 		ELSE ` + answerProgress + ` END,
@@ -35,7 +35,7 @@ const decisionFrom = ` FROM decisions d
 const decisionSelect = `SELECT ` + decisionColumns + `,NULL` + decisionFrom
 
 func scanDecision(row scanner) (d domain.Decision, err error) {
-	err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.ProjectName, &d.ChannelName, &d.AnswerProgress, &d.AuthorName, &d.TaskID, &d.TaskRevision, &d.AssignmentID,
+	err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.ProjectName, &d.ChannelName, &d.SubareaID, &d.AnswerProgress, &d.AuthorName, &d.TaskID, &d.TaskRevision, &d.AssignmentID,
 		&d.MandateID, &d.AuthorityGeneration, &d.OwnerMemberID, &d.Kind, &d.Relay, &d.Status, &d.SourceMessageID, &d.AuthorMemberID,
 		&d.AuthorTurnID, &d.Version, jsonInto(&d.Question), &d.AnswerID, &d.AnswerText, &d.AnswerOptionIndex, &d.AnswerMessageID,
 		when(&d.CreatedAt), maybeWhen(&d.ExpiresAt), maybeWhen(&d.AnsweredAt), maybeWhen(&d.WithdrawnAt), &d.NativeReplyState, jsonInto(&d.Answers), jsonInto(&d.UnavailableOptionIndices))
@@ -182,13 +182,14 @@ func (r repository) MatchingPendingDecision(d domain.Decision) (domain.Decision,
 		AND d.authority_generation IS ? AND d.expires_at IS ? AND (d.expires_at IS NULL OR d.expires_at>?)
 		AND ((d.owner_member_id IS ? AND (d.question_json=? OR (? AND d.author_turn_id=?) OR (d.task_id IS NOT NULL AND d.kind<>'decision')))
 			OR (? AND (`+ordinaryDecisionGap+`) AND (`+decisionOwnerCurrent+`) AND d.question_json=?))
+		AND (SELECT subarea_id FROM messages WHERE id=d.source_message_id) IS ?
 		AND d.question_json->>'text'=? AND COALESCE(d.question_json->>'policy_revision',0)=?
 		AND (`+decisionGrantCurrent+`)
 		ORDER BY (d.question_json=?) DESC,d.created_at DESC,d.id DESC LIMIT 1`, d.ProjectID, d.ChannelID, d.Kind, d.Relay,
 		nullZero(d.TaskID), nullZero(d.TaskRevision), nullZero(d.AssignmentID), nullZero(d.MandateID),
 		nullZero(d.AuthorityGeneration), optionalTime(d.ExpiresAt), nowUTC(), nullZero(d.OwnerMemberID), question, d.AuthorTurnID != "", nullZero(d.AuthorTurnID),
 		d.OwnerMemberID != "" && d.AuthorTurnID != "", question,
-		d.Question.Text, d.Question.PolicyRevision, question)
+		nullZero(d.SubareaID), d.Question.Text, d.Question.PolicyRevision, question)
 }
 
 func (r repository) CurrentDecisionReport(id, member domain.ID) (domain.DecisionReport, error) {

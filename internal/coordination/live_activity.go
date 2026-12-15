@@ -38,6 +38,7 @@ type liveRevision struct {
 }
 
 type liveTurn struct {
+	subareaID         domain.ID
 	scope             domain.Scope
 	memberID          domain.ID
 	attemptID         domain.ID
@@ -79,7 +80,7 @@ func (b *Events) PublishLiveActivity(scope domain.Scope, turnID, memberID domain
 		if len(b.liveTurns) >= maxLiveTurns {
 			return
 		}
-		run = &liveTurn{scope: scope, memberID: memberID}
+		run = &liveTurn{scope: scope, subareaID: update.SubareaID, memberID: memberID}
 	}
 	if run.scope != scope || run.memberID != memberID || !run.apply(update) {
 		return
@@ -360,7 +361,7 @@ func (b *Events) FinishLiveActivity(turnID domain.ID, state domain.RunState, rea
 	}
 	b.liveOrder++
 	b.closedLiveTurns[turnID] = closedLiveTurn{order: b.liveOrder, firstTextSequence: run.firstTextSequence, frame: domain.LiveActivityFrame{
-		Scope: run.scope, TurnID: turnID, MemberID: run.memberID, AttemptID: run.attemptID,
+		Scope: run.scope, SubareaID: run.subareaID, TurnID: turnID, MemberID: run.memberID, AttemptID: run.attemptID,
 		Sequence: run.sequence + 1, Tools: run.snapshotTools(true), State: state, Reason: reason, Closed: true, Text: run.firstText,
 	}}
 	b.notifyActivity(run.scope)
@@ -452,7 +453,7 @@ func (b *Events) liveActivityFrames(scope domain.Scope, after map[domain.ID]uint
 			continue
 		}
 		f := domain.LiveActivityFrame{
-			Scope: r.scope, TurnID: id, MemberID: r.memberID, AttemptID: r.attemptID, State: r.state, Phase: r.phase,
+			Scope: r.scope, SubareaID: r.subareaID, TurnID: id, MemberID: r.memberID, AttemptID: r.attemptID, State: r.state, Phase: r.phase,
 			Sequence: r.sequence, TextSequence: r.textSequence, Tools: r.snapshotTools(false), Text: r.text, Replace: true, Cropped: r.cropped, Steerable: r.steerable,
 		}
 		if previous := after[id]; previous > 0 && previous >= r.textReset && !r.cropped {

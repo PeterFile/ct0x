@@ -74,6 +74,9 @@ func pendingRunBatch(r domain.Reader, first domain.Wakeup, trigger domain.Messag
 		if err != nil {
 			return nil, 0, err
 		}
+		if message.SubareaID != trigger.SubareaID {
+			break
+		}
 		body, err := json.Marshal(message)
 		if err != nil {
 			return nil, 0, err

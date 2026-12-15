@@ -123,7 +123,7 @@ func (s *Service) StartAttempt(ctx context.Context, scope domain.Scope, id domai
 		if err := tx.SaveTask(t.Task); err != nil {
 			return a, err
 		}
-		message, err := recordMessage(tx, events, scope, domain.LocalUser, domain.SourcePolicy, "开始执行任务："+t.Title)
+		message, err := recordTaskMessage(tx, events, scope, t.ID, domain.LocalUser, domain.SourcePolicy, "开始执行任务："+t.Title)
 		if err != nil {
 			return a, err
 		}
@@ -245,7 +245,7 @@ func (s *Service) signalCancellation(ctx context.Context, turns []domain.Turn) {
 	signalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
 	for _, turn := range turns {
-		s.events.PublishLiveActivity(turn.Scope, turn.ID, turn.MemberID, domain.ProviderActivity{State: domain.RunCancelRequested})
+		s.publishTurnState(signalCtx, turn, domain.RunCancelRequested)
 		if turn.Process.PID > 1 {
 			if node, err := s.scopedExecutionNode(signalCtx, turn.ProjectID); err == nil {
 				_ = node.Transport.Cancel(signalCtx, turn.Process, turn.ClaimToken)

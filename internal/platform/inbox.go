@@ -12,12 +12,12 @@ func (s *Service) Inbox(ctx context.Context) ([]domain.InboxChannel, error) {
 	})
 }
 
-func (s *Service) InboxMessages(ctx context.Context, scope domain.Scope, mentions bool, q domain.PageQuery) (domain.Page[domain.InboxMessage], error) {
+func (s *Service) InboxMessages(ctx context.Context, scope domain.Scope, subarea domain.ID, mentions bool, q domain.PageQuery) (domain.Page[domain.InboxMessage], error) {
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.InboxMessage], error) {
 		if err := requireActiveScope(r, scope); err != nil {
 			return domain.Page[domain.InboxMessage]{}, err
 		}
-		return r.InboxMessages(domain.LocalUser, scope, mentions, q)
+		return r.InboxMessages(domain.LocalUser, scope, subarea, mentions, q)
 	})
 }
 
@@ -26,12 +26,17 @@ func (s *Service) MarkInboxRead(ctx context.Context, in domain.InboxReadInput, m
 		if len(in.Channels) == 0 {
 			return 0, domain.Invalid
 		}
-		seen := make(map[domain.Scope]bool)
+		type stream struct {
+			domain.Scope
+			subarea domain.ID
+		}
+		seen := make(map[stream]bool)
 		for _, boundary := range in.Channels {
-			if boundary.ProjectID == "" || boundary.ChannelID == "" || boundary.ThroughMessageID == "" || seen[boundary.Scope] {
+			key := stream{boundary.Scope, boundary.SubareaID}
+			if boundary.ProjectID == "" || boundary.ChannelID == "" || boundary.ThroughMessageID == "" || seen[key] {
 				return 0, domain.Invalid
 			}
-			seen[boundary.Scope] = true
+			seen[key] = true
 			if err := tx.MarkInboxRead(domain.LocalUser, boundary); err != nil {
 				return 0, err
 			}

@@ -88,3 +88,26 @@ it("只标指定项目并在边界失效时刷新，提及只查询存在相应�
   expect(screen.queryByRole("button", { name: "支付 / 日常" })).toBeNull();
   await waitFor(() => expect(calls).toEqual(["/api/v1/me/inbox/read", "/api/v1/projects/p2/channels/c1/inbox?limit=10&mentions=true"]));
 });
+
+it("主频道和子区分别预览与标记已读，频道徽标汇总两处未读", async () => {
+  const calls: string[] = [];
+  const area = { ...first, subarea_id: "export", subarea_name: "导出", unread: 2, through_message_id: "b" };
+  const refresh = vi.fn();
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    calls.push(url);
+    if (init.method === "POST") {
+      expect(JSON.parse(String(init.body))).toEqual({ channels: [
+        { project_id: "p1", channel_id: "c1", subarea_id: "export", through_message_id: "b" },
+      ] });
+    }
+    return Response.json({ items: [] });
+  });
+  expect(summarizeInbox([first, area]).channelUnread.get("/api/v1/projects/p1/channels/c1")).toBe(3);
+  render(panel([first, area], 1, vi.fn(), refresh));
+  fireEvent.click(button("支付 / 日常 / 导出"));
+  expect(button("支付 / 日常")).toHaveAttribute("aria-expanded", "false");
+  await waitFor(() => expect(calls).toEqual(["/api/v1/projects/p1/channels/c1/inbox?limit=10&mentions=false&subarea_id=export"]));
+  fireEvent.click(button("标为已读 支付 / 日常 / 导出"));
+  await waitFor(() => expect(refresh).toHaveBeenCalled());
+  expect(calls.at(-1)).toBe("/api/v1/me/inbox/read");
+});

@@ -31,6 +31,7 @@ export const api = "/api/v1";
 export const getAnswerPath = (id: string) => `${api}/me/decisions/${encodeURIComponent(id)}/answer`;
 export const projectPath = (id: string) => `${api}/projects/${encodeURIComponent(id)}`;
 export const channelPath = (scope: Scope) => `${projectPath(scope.project_id)}/channels/${encodeURIComponent(scope.channel_id ?? "")}`;
+export const streamKey = (path: string, subareaId?: string) => subareaId ? path + "/subareas/" + encodeURIComponent(subareaId) : path;
 export function query(path: string, values: object) {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(values)) {

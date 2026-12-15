@@ -11,6 +11,7 @@ import (
 
 func (snap *routeSnapshot) loadRecentContext(r domain.Reader, source, quote domain.Message) error {
 	page, err := modelHistory(r, source.Scope, domain.HistoryQuery{
+		SubareaID:   &source.SubareaID,
 		PageQuery:   domain.PageQuery{Limit: routeproposal.MaxRecentMessages, Before: strconv.FormatInt(source.Sequence, 10)},
 		SourceKinds: []domain.SourceKind{domain.SourceUser, domain.SourceMember},
 	})
