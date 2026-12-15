@@ -406,12 +406,13 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 				if err != nil {
 					return err
 				}
-				if w.Reason == "decision_answer" {
+				switch w.Reason {
+				case "decision_answer", "task_input", "delegation_report":
 					if attempt.Worktree != nil {
 						previousWorktree = attempt.ID
 					}
 					if attempt.State == domain.RunNotStarted {
-						prior, err := tx.InterruptedAnswerWorktree(attempt)
+						prior, err := tx.InterruptedWorktreeSource(attempt)
 						if err != nil {
 							return err
 						}

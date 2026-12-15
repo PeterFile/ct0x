@@ -2,36 +2,51 @@ package store
 
 import "agentworkspace/internal/domain"
 
-func (r repository) WorktreeAnswerMatches(w domain.Wakeup, previous domain.Attempt) (bool, error) {
+func (r repository) WorktreeContinuationMatches(w domain.Wakeup, previous domain.Attempt) (bool, error) {
 	return readOne(r, func(row scanner) (matches bool, err error) {
 		err = row.Scan(&matches)
 		return
 	}, `WITH RECURSIVE sources(id) AS (
-		SELECT ?
+		SELECT ?1
 		UNION
 		SELECT e.payload_json->>'continued_from' FROM sources s
 		CROSS JOIN audit_events e INDEXED BY idx_audit_events_entity ON e.entity_type='worktree' AND e.entity_id=s.id AND e.event_type='worktree_answer_source'
-		WHERE e.project_id=? AND e.channel_id=? AND e.actor_id=? AND e.payload_json->>'continued_from' IS NOT NULL
+		WHERE e.project_id=?2 AND e.channel_id=?3 AND e.actor_id=?4 AND e.payload_json->>'continued_from' IS NOT NULL
+	), owners AS (
+		SELECT id,turn_id FROM attempts WHERE id IN sources AND task_id=?5 AND assignment_id=?6
+			AND task_revision=?7 AND state='succeeded'
 	)
-	SELECT EXISTS(SELECT 1 FROM deliveries v
+	SELECT EXISTS(SELECT 1 FROM wakeups w
+		JOIN deliveries v ON v.id=w.delivery_id AND v.project_id=w.project_id AND v.channel_id=w.channel_id AND v.recipient_member_id=w.member_id
 		JOIN messages m ON m.id=v.message_id AND m.project_id=v.project_id AND m.channel_id=v.channel_id
-		JOIN decisions d ON d.answer_reply_message_id=m.id AND d.project_id=m.project_id AND d.channel_id=m.channel_id
-			AND d.task_id=m.task_id AND d.source_message_id=m.reply_to_message_id
-		JOIN messages q ON q.id=d.source_message_id AND q.sender_id=d.author_member_id AND q.task_id=d.task_id
-		JOIN assignments a ON a.id=d.assignment_id AND a.task_id=d.task_id AND a.mandate_id=d.mandate_id
-		JOIN mandates g ON g.id=a.mandate_id AND g.authority_generation=d.authority_generation
-		JOIN attempts t ON t.turn_id=d.author_turn_id AND t.task_id=d.task_id AND t.assignment_id=d.assignment_id
-			AND t.task_revision=d.task_revision AND t.state='succeeded' AND (t.id=? OR t.id IN sources)
-		WHERE v.id=? AND v.project_id=? AND v.channel_id=? AND v.recipient_member_id=?
-		AND m.sender_id='user' AND m.source_kind='local_user_policy' AND q.source_kind='member'
-		AND d.kind='decision' AND d.relay='task_owner' AND d.status='answered' AND d.answer_actor_id='user'
-		AND COALESCE(d.question_json->>'action','')='' AND d.task_id=? AND d.assignment_id=? AND d.task_revision=?
-		AND d.owner_member_id=v.recipient_member_id AND d.author_member_id=d.owner_member_id
-		AND a.worker_member_id=d.owner_member_id AND a.status='active' AND g.status='active')`,
-		previous.ID, w.ProjectID, w.ChannelID, w.MemberID, previous.ID, w.DeliveryID, w.ProjectID, w.ChannelID, w.MemberID, w.TaskID, w.AssignmentID, previous.TaskRevision)
+		JOIN assignments a ON a.id=w.assignment_id AND a.task_id=w.task_id AND a.worker_member_id=w.member_id AND a.status='active'
+		JOIN mandates g ON g.id=a.mandate_id AND g.task_id=w.task_id AND g.status='active'
+		WHERE w.project_id=?2 AND w.channel_id=?3 AND w.member_id=?4 AND w.task_id=?5 AND w.assignment_id=?6
+			AND w.id=?8 AND w.delivery_id=?9 AND w.attempt_id=?10 AND w.state='claimed' AND (
+			(w.reason='decision_answer' AND m.sender_id='user' AND m.source_kind='local_user_policy' AND m.task_id=w.task_id AND EXISTS(
+				SELECT 1 FROM decisions d
+				JOIN messages q ON q.id=d.source_message_id AND q.sender_id=d.author_member_id AND q.task_id=d.task_id
+				JOIN owners t ON t.turn_id=d.author_turn_id
+				WHERE d.answer_reply_message_id=m.id AND d.project_id=m.project_id AND d.channel_id=m.channel_id
+				AND d.source_message_id=m.reply_to_message_id AND q.source_kind='member' AND d.task_id=w.task_id
+				AND d.kind='decision' AND d.relay='task_owner' AND d.status='answered' AND d.answer_actor_id='user'
+				AND COALESCE(d.question_json->>'action','')='' AND d.assignment_id=a.id AND d.task_revision=?7
+				AND d.owner_member_id=w.member_id AND d.author_member_id=d.owner_member_id
+				AND d.mandate_id=g.id AND d.authority_generation=g.authority_generation))
+			OR (w.reason='task_input' AND m.sender_id='user' AND m.source_kind='local_user_chat' AND EXISTS(
+				SELECT 1 FROM task_work_inputs i WHERE i.source_message_id=m.id AND i.project_id=w.project_id AND i.channel_id=w.channel_id
+				AND i.task_id=w.task_id AND i.assignment_id=a.id AND i.task_revision=?7 AND i.mandate_id=g.id
+				AND i.worker_member_id=w.member_id AND i.status='pending'))
+			OR (w.reason='delegation_report' AND m.sender_id='platform' AND m.source_kind='platform' AND m.task_id=w.task_id AND EXISTS(
+				SELECT 1 FROM task_work_delegations d JOIN owners t ON t.id=d.author_attempt_id AND t.turn_id=d.author_turn_id
+				WHERE d.project_id=w.project_id AND d.channel_id=w.channel_id AND d.task_id=w.task_id
+				AND d.assignment_id=a.id AND d.task_revision=?7 AND d.mandate_id=g.id AND d.authority_generation=g.authority_generation
+				AND d.parent_delegation_id IS NULL AND d.owner_member_id=w.member_id AND w.id=?11||d.author_turn_id))
+		))`, previous.ID, w.ProjectID, w.ChannelID, w.MemberID, w.TaskID, w.AssignmentID, previous.TaskRevision,
+		w.ID, w.DeliveryID, w.AttemptID, domain.DelegationBatchIDPrefix)
 }
 
-func (r repository) InterruptedAnswerWorktree(a domain.Attempt) (domain.ID, error) {
+func (r repository) InterruptedWorktreeSource(a domain.Attempt) (domain.ID, error) {
 	return readOne(r, func(row scanner) (id domain.ID, err error) {
 		err = row.Scan(&id)
 		return
