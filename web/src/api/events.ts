@@ -6,7 +6,7 @@ import type { LiveRunActivity } from "./liveActivity";
 import type { EventType, Scope, WorkspaceEvent } from "./types";
 
 const eventTypes: readonly EventType[] = [
-  "project", "channel", "message", "delivery", "member", "policy", "grant",
+  "project", "channel", "message", "delivery", "member", "policy",
   "session", "turn", "task", "decision", "inbox", "workspace_operation", "skill",
   "experience", "agent_profile", "provider", "terminal", "reset",
 ];

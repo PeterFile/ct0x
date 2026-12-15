@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { Attempt, Member, Policy, Scope, WorktreeDiscardPreview, WorktreeThreeWayPlan, WorkspaceGrant } from "../../api/types";
+import type { Attempt, Member, Scope, WorktreeDiscardPreview, WorktreeThreeWayPlan } from "../../api/types";
 import { stubDialogMethods } from "../../test/dialog";
 import OperationsPanel from ".";
 import type { ApiRequest } from "./shared";
@@ -14,17 +14,6 @@ const channel = project + "/channels/channel";
 const empty = { items: [], next_cursor: "" };
 const created_at = "2026-12-02T00:00:00Z";
 const member: Member = { ...channelScope, created_at, id: "worker", name: "研发成员", status: "active", join_kind: "manual" };
-const investigator: Member = {
-  ...channelScope, created_at, id: "researcher", name: "频道调查员", status: "active", join_kind: "manual",
-};
-const investigationPolicy: Policy = {
-  ...scope, created_at, id: "investigation-policy", revision: 5, tier: "read_only_collab", enabled: true,
-  allow_preparation: true, allow_auto_text: true, allow_workspace_changes: false, allow_zero_member_preset: true,
-  allow_zero_member_create: false, max_admissions: 2, max_invite_hops: 1, max_members: 10, discussion_budget: 20,
-};
-const investigationPath = channel + "/policy";
-const directoryPage = channel + "/workspace-grants?limit=100";
-const pendingInChannel = "/api/v1/me/pending-decisions?project_id=project%2FA&channel_id=channel";
 const worktreePatch = `diff --git a/server.go b/server.go
 index 1111111..2222222 100644
 --- a/server.go
@@ -43,11 +32,6 @@ index 1111111..2222222 100644
 -previous note
 +updated note
 `;
-
-function investigationGrant(id: string, root: string, overrides: Partial<WorkspaceGrant> = {}): WorkspaceGrant {
-  return { ...channelScope, id, root, resolved_root: root, resource_key: id, node_id: "local", created_at,
-    member_id: investigator.id, scope: "read_only", status: "active", ...overrides };
-}
 
 function stub(routes: Record<string, unknown | ((options?: Parameters<ApiRequest>[1]) => unknown)>) {
   return vi.fn(async (path: string, options?: Parameters<ApiRequest>[1]) => {
@@ -535,27 +519,5 @@ describe("运维面板出站请求", () => {
     expect(request).toHaveBeenCalledWith(path + "/session/compact", { method: "POST", body: null });
     rerender(<OperationsPanel {...props} revision={3} />);
     await waitFor(() => expect(request.mock.calls.filter(([endpoint]) => endpoint === path).length).toBeGreaterThanOrEqual(3));
-  });
-});
-
-describe("工作区访问与撤销", () => {
-  it("策略面板仅允许撤销已生效的工作区访问", async () => {
-    const grant = investigationGrant("original", "/retained", { task_only: true });
-    const request = stub({
-      ["GET " + investigationPath]: investigationPolicy,
-      ["GET " + pendingInChannel]: empty,
-      "GET /api/v1/agent-profiles?limit=100": empty,
-      ["GET " + directoryPage]: { ...empty, items: [grant, investigationGrant("old", "/old", { status: "revoked" })] },
-      ["DELETE " + channel + "/workspace-grants/original"]: { ...grant, status: "revoked" },
-    });
-    render(<OperationsPanel section="policy" scope={scope} revision={0} members={[investigator]} request={request as ApiRequest} />);
-    fireEvent.click(await screen.findByText("工作区访问"));
-    expect(screen.getByText("/retained · 仅限已确认的任务")).toBeVisible();
-    expect(screen.queryByText(/旧权限|\/old/)).toBeNull();
-    expect(screen.queryByRole("button", { name: "新增目录授权" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /频道调查员.*只读/ }));
-    fireEvent.click(screen.getByRole("button", { name: "确认撤销访问" }));
-    await screen.findByText("工作区访问已撤销。");
-    expect(request).toHaveBeenCalledWith(channel + "/workspace-grants/original", { method: "DELETE", body: null });
   });
 });

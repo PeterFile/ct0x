@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState } from "react";
-import type { ChangeAttribution, FileChange, RunChanges } from "../../api/types";
+import type { FileChange, RunChanges } from "../../api/types";
 import { Icon } from "../../Icon";
 import { statuses } from "../chat/liveStatus";
 import "./changes.css";
@@ -24,21 +24,8 @@ export function LineCounts({ files }: { files: FileChange[] }) {
   </span> : null;
 }
 
-type Origin = ChangeAttribution | "worktree";
-export const originLabels = { confirmed: "成员写入", observed: "仅观察到", worktree: "工作树" };
-
-export function fileOrigin(run: RunChanges, file: FileChange): Origin {
-  if (file.attribution) return file.attribution;
-  if (run.attribution) return run.attribution;
-  if (run.source === "workspace") return "confirmed";
-  return run.source === "native" ? "observed" : "worktree";
-}
-
-function changeSource(run: RunChanges, origin?: Origin) {
-  if (run.source !== "worktree") {
-    const label = origin === "observed" ? "运行期间观察到" : origin && originLabels[origin];
-    return ["原目录", label, statuses[run.run_state]].filter(Boolean).join(" · ");
-  }
+function changeSource(run: RunChanges) {
+  if (run.source === "native") return ["原目录", "运行期间观察到", statuses[run.run_state]].filter(Boolean).join(" · ");
   let direct = "工作树未合入";
   if (run.application === "applied") direct = run.branch ? "工作树已合入 " + run.branch : "工作树已合入";
   if (run.application === "confirmed") direct = "工作树合入待核对";
@@ -49,20 +36,7 @@ function changeSource(run: RunChanges, origin?: Origin) {
 }
 
 export function changeOverview(run: RunChanges) {
-  const groups = new Map<Origin, FileChange[]>();
-  for (const file of run.files) {
-    const origin = fileOrigin(run, file);
-    const group = groups.get(origin);
-    if (group) group.push(file);
-    else groups.set(origin, [file]);
-  }
-  const mixed = groups.size > 1;
-  const [first] = groups.keys();
-  const source = changeSource(run, mixed ? undefined : first);
-  const counts = mixed ? Array.from(groups, ([origin, files]) => <span className="change-group" key={origin}>
-    {originLabels[origin]} {files.length} 个 <LineCounts files={files} />
-  </span>) : <LineCounts files={run.files} />;
-  return { source, counts };
+  return { source: changeSource(run), counts: <LineCounts files={run.files} /> };
 }
 
 export function ChangeSummary({ run, onLocate }: ChangeProps) {

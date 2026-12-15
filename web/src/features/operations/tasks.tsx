@@ -170,7 +170,6 @@ function TaskDetailsView(props: TaskProps) {
         item.project_id === task.project_id && item.channel_id === task.channel_id) decisions.set(item.id, item);
   }
   const originMessage = task.mandate?.origin_message_id;
-  const mandateStates = { active: "有效", revoked: "已撤销", superseded: "已替代" };
   return <>
     <div className="ops-subject">
       {task.assignee_member_id ? <Avatar id={task.assignee_member_id} /> : <Icon name="tasks" size={32} />}
@@ -188,7 +187,7 @@ function TaskDetailsView(props: TaskProps) {
       ["负责成员", task.assignee_member_id && <MemberName id={task.assignee_member_id} distinguish>
         {context.members.find(member => member.id === task.assignee_member_id)?.name || "成员不可见"}
       </MemberName>],
-      ["授权状态", task.mandate && mandateStates[task.mandate.status]], ["完成时间", task.completed_at && new Date(task.completed_at).toLocaleString("zh-CN")],
+      ["完成时间", task.completed_at && new Date(task.completed_at).toLocaleString("zh-CN")],
       ["交接", !done && task.handover_pending ? "等待指定接手成员" : undefined],
       ["停止原因", task.cancel_reason],
     ]} />
@@ -203,15 +202,14 @@ function TaskDetailsView(props: TaskProps) {
     </div>}
     <TechnicalFacts rows={[
       ["任务 ID", task.id], ["当前执行", task.active_attempt_id], ["完成执行", task.completed_attempt_id],
-      ["授权代次", task.mandate?.authority_generation], ["授权策略版本", task.mandate?.policy_revision],
-      ["授权 ID", task.mandate?.id], ["分派 ID", task.assignment?.id],
+      ["分派 ID", task.assignment?.id],
     ]} />
     <div className="ops-disclosures">
       <TaskChanges context={context} taskId={task.id} />
       <TaskCollaboration {...props} assigned={assigned} />
       <Attempts {...props} />
       <Inputs {...props} assigned={assigned} />
-      {!done && <details><summary className="danger"><Icon name="stop" />停止任务并撤销授权</summary>
+      {!done && <details><summary className="danger"><Icon name="stop" />停止任务</summary>
         <Form onSubmit={data => write.send<Task>(path + "/cancel", "POST", { reason: optional(data, "reason") },
           result => `任务状态：${taskStates[result.status]}。执行资源以终态回执为准。`)}>
           <Field name="reason" label="停止原因" />
@@ -317,17 +315,12 @@ function Inputs({ context, write, path, task, assigned }: TaskProps & { assigned
         if (constraint.trim()) {
           body.constraint = constraint.trim();
           body.constraint_mode = value(data, "constraint_mode") === "replace" ? "replace" : "append";
-          const limit = value(data, "directory_limit");
-          body.directory_limit = limit === "read_only" || limit === "no_access" ? limit : "unchanged";
         }
         return write.send(endpoint, "POST", body, "工作输入已记录。");
       }}>
         <Field name="content" label="补充输入" multiline required />
         <label>任务约束<textarea value={constraint} onChange={event => setConstraint(event.currentTarget.value)} /></label>
-        {constraint.trim() && <>
-          <Select name="constraint_mode" label="约束处理" options={[["append", "追加约束"], ["replace", "替换当前约束"]]} />
-          <Select name="directory_limit" label="目录限制" placeholder="选择目录限制" required options={[["unchanged", "不增加目录限制"], ["read_only", "仅允许读取获准目录"], ["no_access", "禁止访问目录"]]} />
-        </>}
+        {constraint.trim() && <Select name="constraint_mode" label="约束处理" options={[["append", "追加约束"], ["replace", "替换当前约束"]]} />}
         <Submit busy={write.busy} label="提交工作输入" />
       </Form>}
     </section>

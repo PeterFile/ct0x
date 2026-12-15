@@ -2,7 +2,6 @@ import { lazy, Suspense, useState } from "react";
 import { Icon } from "../../Icon";
 import type { Scope } from "../../api/types";
 import { type PanelContext, useWrite } from "./shared";
-import { PolicySettings } from "./policy";
 import { Tasks } from "./tasks";
 import { ProjectChanges } from "../changes/ChangeHistory";
 import { Experiences, Skills } from "./library";
@@ -14,7 +13,6 @@ const WorkspaceUsage = lazy(() => import("../usage/WorkspaceUsage"));
 const TerminalRuns = lazy(() => import("./terminal").then(module => ({ default: module.TerminalRuns })));
 
 const sections = {
-  policy: ["协作策略", PolicySettings, "channel"],
   tasks: ["任务", Tasks, "channel"],
   skills: ["技能库", Skills, "global"],
   changes: ["项目变更", ProjectChanges, "project"],
@@ -31,7 +29,7 @@ type Props = PanelContext & { section: keyof typeof sections; onClose?: () => vo
 
 export default function OperationsPanel(props: Props) {
   const { section, scope } = props;
-  return <OperationsView key={JSON.stringify([section, scope?.project_id, scope?.channel_id, props.focusedDecision, props.focusedTask, props.focusedRun?.id])} {...props} />;
+  return <OperationsView key={JSON.stringify([section, scope?.project_id, scope?.channel_id, props.focusedTask, props.focusedRun?.id])} {...props} />;
 }
 
 function OperationsView({ section, onClose, closeLabel, ...context }: Props) {

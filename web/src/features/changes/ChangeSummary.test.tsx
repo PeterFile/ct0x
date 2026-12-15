@@ -19,8 +19,8 @@ const run: RunChanges = {
   ]
 };
 
-function chat(grantRevision = 0, question?: Decision) {
-  return <Chat path="/api/v1/projects/a/channels/c" messageRevision={0} changes={{ ...scope, grantRevision }} visible
+function chat(scopeRevision = 0, question?: Decision) {
+  return <Chat path="/api/v1/projects/a/channels/c" messageRevision={0} changes={{ ...scope, scopeRevision }} visible
     decisionsByMessage={question && new Map([[question.source_message_id, question]])}
     members={[]} uploads={[]} onUpload={vi.fn()} onRemoveUpload={vi.fn()} onRetryUpload={vi.fn()}
     onDecision={vi.fn()} onAnswer={vi.fn()} onOpenTask={vi.fn()} onSent={vi.fn()} />;
@@ -31,7 +31,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-it("只在同频道同成员的正式回复下显示本轮，按需读文件，撤权后关闭差异", async () => {
+it("只在同频道同成员的正式回复下显示本轮，按需读文件，归档后关闭差异", async () => {
   const calls: URL[] = [];
   let revoked = false;
   vi.stubGlobal("fetch", async (source: string) => {
@@ -118,7 +118,7 @@ it("按接口上限分批读取，不给普通聊天放空摘要", async () => {
 it("原目录观察不声称全部归属成员，超限部分不冒充零行，保留来源", async () => {
   const onLocate = vi.fn();
   vi.stubGlobal("fetch", async () => Response.json({ partial: true, patch: "未完整保存的内容" }));
-  render(<ChangeSummary run={{ ...run, source: "native", attribution: "observed", run_state: "failed", partial: true,
+  render(<ChangeSummary run={{ ...run, source: "native", attribution: "observed", task_id: "", attempt_id: "", run_state: "failed", partial: true,
     files: [{ ...run.files[0], additions: 0, deletions: 0, partial: true }] }} onLocate={onLocate} />);
   const toggle = screen.getByRole("button", { name: /文件有变更/ });
   expect(toggle).not.toHaveTextContent("+0");
@@ -133,7 +133,7 @@ it("原目录观察不声称全部归属成员，超限部分不冒充零行，�
   expect(onLocate).toHaveBeenCalledWith("original");
 });
 
-it("原目录下同名文件按目录切换，任一授权撤销后立即清除整轮", async () => {
+it("原目录下同名文件按目录切换，归档后立即清除整轮", async () => {
   const directories = ["目录 1", "目录 2"];
   const observed: RunChanges = {
     ...run, source: "native", attribution: "observed",
@@ -198,72 +198,7 @@ it("查看同一条成员消息的变更后，保留对原问题的答复草稿"
   } }]);
 });
 
-it("混合来源分别统计，选中文件后仅提示对应的归属和上下文", async () => {
-  const mixed: RunChanges = {
-    ...run, source: "native", attribution: "observed", run_state: "failed",
-    files: [
-      { ...run.files[0], attribution: "confirmed", interleaved: true, deletions: 0 },
-      { key: "b", path: "other.txt", type: "modify", additions: 3, deletions: 1 },
-    ],
-  };
-  const header = "diff --git a/note.txt b/note.txt\n--- a/note.txt\n+++ b/note.txt\n";
-  vi.stubGlobal("fetch", async (source: string) => Response.json({
-    patch: source.endsWith("key=a") ?
-      header + "@@ -1 +1,2 @@\n 用户草稿\n+第一段内容\n" +
-      header + "@@ -3 +3,2 @@\n 用户续改\n+第二段内容\n" : "",
-  }));
-  render(<ChangeSummary run={mixed} />);
-  const button = screen.getByRole("button", { name: /2 个文件有变更/ });
-  expect(button).toHaveAccessibleName(/成员写入 1 个.*\+2.*−0.*仅观察到 1 个.*\+3.*−1.*运行失败/);
-  expect(button).not.toHaveTextContent("+5");
-  fireEvent.click(button);
-  const dialog = await screen.findByRole("dialog");
-  const diff = within(dialog).getByRole("region", { name: "文件差异" });
-  expect(await within(diff).findByText("第二段内容")).toBeVisible();
-  expect(within(diff).getByText("第一段内容")).toBeVisible();
-  expect(within(diff).getAllByRole("heading", { level: 4 }).map(h => h.textContent)).toEqual(["第 1 段写入", "第 2 段写入"]);
-  expect(diff).toHaveTextContent("仅统计成员");
-  expect(diff).toHaveTextContent("运行前原目录已有改动");
-  expect(diff).toHaveTextContent("两次写入之间另有改动");
-  expect(diff).not.toHaveTextContent("可能包含");
-  fireEvent.click(within(dialog).getByRole("button", { name: /other.txt.*仅观察到/ }));
-  const other = within(dialog).getByRole("region", { name: "文件差异" });
-  expect(await within(other).findByText(/没有可显示的文本差异/)).toBeVisible();
-  expect(other).toHaveTextContent("可能包含同时进行的其他改动");
-  expect(other).toHaveTextContent("无法确认");
-  expect(other).not.toHaveTextContent("仅统计成员");
-  expect(other).not.toHaveTextContent("两次写入");
-});
-
-it("同轮原目录写入不套用工作树合入状态或草稿说明", async () => {
-  vi.stubGlobal("fetch", async () => Response.json({ patch: "" }));
-  render(<ChangeSummary run={{ ...run, files: [
-    run.files[0], { ...run.files[0], path: "目录 2/note.txt", key: "b", attribution: "confirmed" },
-  ] }} />);
-  const summary = screen.getByRole("button", { name: /2 个文件有变更/ });
-  expect(summary).toHaveAccessibleName(/工作树 1 个.*成员写入 1 个.*工作树已合入 fix/);
-  fireEvent.click(summary);
-  const dialog = await screen.findByRole("dialog");
-  expect(dialog).toHaveTextContent("差异仅显示本次工作树变更");
-  fireEvent.click(within(dialog).getByRole("button", { name: /目录 2.*成员写入/ }));
-  expect(await within(dialog).findByText(/仅统计成员/)).toBeVisible();
-  expect(dialog).not.toHaveTextContent("差异仅显示本次工作树变更");
-});
-
-it("本轮已确认写入时只标出成员实际变更，单份不完整补丁仍按原文显示", async () => {
-  vi.stubGlobal("fetch", async () => Response.json({ partial: true, patch: "未完成的补丁" }));
-  render(<ChangeSummary run={{ ...run, source: "workspace", attribution: "confirmed",
-    files: [{ ...run.files[0], interleaved: true, partial: true }] }} />);
-  fireEvent.click(screen.getByRole("button", { name: /原目录 · 成员写入/ }));
-  const dialog = await screen.findByRole("dialog");
-  expect(await within(dialog).findByText("未完成的补丁")).toBeVisible();
-  expect(dialog).not.toHaveTextContent("工作树");
-  expect(dialog).not.toHaveTextContent("仅观察到");
-  expect(dialog).toHaveTextContent("差异记录不完整");
-  expect(dialog).not.toHaveTextContent("第 1 段写入");
-});
-
-it("同条回复展开步骤与混合来源差异后，问题答案、中文草稿和两份附件均保留", async () => {
+it("同条回复展开步骤与运行期间差异后，问题答案、中文草稿和两份附件均保留", async () => {
   const question: Decision = {
     ...scope, id: "native", version: 1, status: "open", relay: "origin_channel", kind: "decision",
     source_message_id: reply.id, author_member_id: run.member_id, owner_member_id: run.member_id,
@@ -271,9 +206,9 @@ it("同条回复展开步骤与混合来源差异后，问题答案、中文草�
       { id: "format", kind: "yes_no", text: "是否保留原格式？", options: [{ id: "yes", label: "是" }, { id: "no", label: "否" }] },
     ] },
   };
-  const mixed: RunChanges = {
+  const observed: RunChanges = {
     ...run, source: "native", attribution: "observed",
-    files: [{ ...run.files[0], attribution: "confirmed" }, run.files[1]],
+    files: [run.files[0], run.files[1]],
   };
   const path = "/api/v1/projects/a/channels/c";
   const attachments = ["列名.csv", "表头.csv"].map((name, i) => ({
@@ -289,13 +224,13 @@ it("同条回复展开步骤与混合来源差异后，问题答案、中文草�
       ...scope, id: run.run_id, member_id: reply.sender_id, state: "succeeded", reply_message_id: reply.id,
       receipt: { tools: [{ index: 1, kind: "edit", name: "调整格式", summary: "表头.csv", state: "succeeded" }] },
     });
-    if (pathname.endsWith("/changes")) return Response.json({ items: [mixed] });
+    if (pathname.endsWith("/changes")) return Response.json({ items: [observed] });
     return Response.json({ patch: "" });
   });
   render(chat(0, question));
   const summary = await screen.findByRole("button", { name: /文件有变更/ });
   const row = within(screen.getByRole("article"));
-  expect(row.getByRole("button", { name: /成员写入 1 个.*仅观察到 1 个/ })).toBe(summary);
+  expect(row.getByRole("button", { name: /2 个文件有变更.*运行期间观察到/ })).toBe(summary);
   const card = row.getByRole("form", { name: question.question.text });
   fireEvent.click(within(card).getByRole("radio", { name: "是" }));
   fireEvent.change(within(card).getByRole("textbox"), { target: { value: "保留中文表头" } });
@@ -304,7 +239,7 @@ it("同条回复展开步骤与混合来源差异后，问题答案、中文草�
   fireEvent.click(await screen.findByRole("button", { name: "关闭追踪" }));
   fireEvent.click(summary);
   const dialog = within(await screen.findByRole("dialog", { name: "本次变更" }));
-  expect(dialog.getByText(/仅统计成员/)).toBeVisible();
+  expect(dialog.getByText(/运行前原目录已有改动/)).toBeVisible();
   fireEvent.click(dialog.getByRole("button", { name: /new.txt.*仅观察到/ }));
   expect(dialog.getByText(/可能包含同时进行的其他改动/)).toBeVisible();
   fireEvent.click(dialog.getByRole("button", { name: "关闭变更" }));

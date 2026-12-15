@@ -95,7 +95,7 @@ export function TaskCollaboration({ context, write, path, task, assigned }: {
               ["登记人", memberName(item.author_id)], ["任务版本", item.task_revision],
             ]} />
             <TechnicalFacts rows={[
-              ["委派 ID", item.id], ["分派 ID", item.assignment_id], ["授权 ID", item.mandate_id], ["授权代次", item.authority_generation],
+              ["委派 ID", item.id], ["分派 ID", item.assignment_id],
               ["关联轮次", item.author_turn_id], ["关联执行", item.author_attempt_id], ["通知消息", item.notice_message_id],
             ]} />
           </article>) : <p>没有委派记录。</p>}
@@ -116,8 +116,8 @@ export function TaskCollaboration({ context, write, path, task, assigned }: {
               ["接收协调员", memberName(item.coordinator_member_id)], ["任务版本", item.task_revision],
             ]} />
             <TechnicalFacts rows={[
-              ["关联委派", item.delegation_id], ["分派 ID", item.assignment_id], ["授权 ID", item.mandate_id],
-              ["授权代次", item.authority_generation], ["关联轮次", item.author_turn_id], ["关联执行", item.author_attempt_id],
+              ["关联委派", item.delegation_id], ["分派 ID", item.assignment_id],
+              ["关联轮次", item.author_turn_id], ["关联执行", item.author_attempt_id],
               ["通知消息", item.notice_message_id], ["报告 ID", item.id],
             ]} />
           </article>) : <p>没有报告或回交记录。</p>}

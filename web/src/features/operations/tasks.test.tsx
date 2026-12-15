@@ -27,7 +27,7 @@ it.each([["completed", "已完成"], ["stopped", "已停止"]])("任务%s只保�
   const page = within(detail);
   expect(await page.findByText(label)).toBeVisible();
   expect(page.getByText(status === "completed" ? "完成时间" : "已暂停需求")).toBeVisible();
-  expect(page.queryByText(/修复来源|依赖与版本钉选|提交与验收|人工验收|提交任务结果|停止任务并撤销授权/)).toBeNull();
+  expect(page.queryByText(/修复来源|依赖与版本钉选|提交与验收|人工验收|提交任务结果|停止任务/)).toBeNull();
   fireEvent.click(page.getByText("任务内协作"));
   expect(await page.findByText("没有委派记录。")).toBeVisible();
   expect(page.queryByText(/独立验证|等待负责人开始执行/)).toBeNull();
@@ -64,7 +64,7 @@ it.each([
   fireEvent.click(await screen.findByRole("button", { name: "核对样例 · " + label }));
   const pane = within(screen.getByRole("region", { name: "任务详情" }));
   expect(await pane.findByText(label)).toBeVisible();
-  expect(pane.getByText("停止任务并撤销授权")).toBeVisible();
+  expect(pane.getByText("停止任务")).toBeVisible();
   fireEvent.click(pane.getByText("执行记录与工作树"));
   await pane.findByText("没有执行记录。");
   const action = pane.queryByRole("button", { name: /启动任务执行|重试执行/ });

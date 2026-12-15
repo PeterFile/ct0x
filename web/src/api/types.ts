@@ -16,9 +16,6 @@ export interface PageQuery {
   limit?: number;
 }
 
-export type PolicyOperation = "text_work" | "read_only_investigation" | "workspace_write";
-export type PolicyTier = "chat_only" | "read_only_collab" | "authorized_write";
-export type GrantScope = "read_only" | "read_write";
 export type MemberLifecycle = "permanent" | "temporary";
 export type SourceKind = "local_user_chat" | "local_user_policy" | "member" | "platform" | "unknown";
 export type RunState =
@@ -35,7 +32,6 @@ export interface ProjectInput {
   name: string;
   description?: string;
   root_path?: string;
-  default_policy_tier?: PolicyTier;
   create_default_channel?: boolean;
 }
 
@@ -85,7 +81,6 @@ export interface ProfileInput {
   thinking_level?: string;
   skills?: string[];
   tools?: MemberToolName[];
-  permission_requirements?: GrantScope[];
 }
 
 export interface AgentProfile extends ProfileInput {
@@ -132,46 +127,15 @@ export type MemberWorkItem = {
   | { kind: "delegation"; section: "tasks" | "history"; state: "active" | "reported" | "suppressed"; task_id: ID }
 );
 
-export interface PolicyInput {
-  tier: PolicyTier;
+export interface Policy extends Scope {
   enabled: boolean;
   allow_preparation: boolean;
-  allow_auto_text: boolean;
-  allow_workspace_changes: boolean;
-  allow_zero_member_preset: boolean;
-  allow_zero_member_create: boolean;
-  preferred_profile_id?: ID;
-  default_provider_id?: string;
-  default_model?: string;
   coordinator_member_id?: ID;
   allowed_worker_ids?: ID[];
-  max_admissions: number;
-  max_invite_hops: number;
-  max_members: number;
   discussion_budget: number;
-}
-
-export interface Policy extends PolicyInput, Scope {
   id: ID;
   revision: number;
   created_at: Timestamp;
-}
-
-export interface GrantInput {
-  member_id: ID;
-  root: string;
-  scope: GrantScope;
-}
-
-export interface WorkspaceGrant extends GrantInput, Scope {
-  task_only?: boolean;
-  id: ID;
-  resolved_root: string;
-  resource_key: string;
-  node_id: string;
-  status: "active" | "revoked";
-  created_at: Timestamp;
-  revoked_at?: Timestamp;
 }
 
 export interface Attachment extends Scope {
@@ -308,7 +272,6 @@ export interface TaskInput {
   requirement?: string;
   assignee_member_id?: ID;
   kind?: TaskKind;
-  workspace_write?: boolean;
 }
 
 export interface Task extends TaskInput {
@@ -331,14 +294,11 @@ export interface Mandate extends Scope {
   task_id: ID;
   task_revision: number;
   authority_generation: number;
-  authority_kind: "local_user_explicit" | "project_policy_preauth";
-  policy_revision: number;
   origin_message_id?: ID;
   objective: string;
   description?: string;
   requirement?: string;
   assignee_member_id?: ID;
-  grant_ids?: ID[];
   status: "active" | "revoked" | "superseded";
   revoked_at?: Timestamp;
   revoke_reason?: string;
@@ -380,7 +340,6 @@ export interface WorkInput {
   content: string;
   constraint?: string;
   constraint_mode?: "append" | "replace";
-  directory_limit?: "unchanged" | "read_only" | "no_access";
 }
 
 export interface TaskWorkInput extends WorkInput {
@@ -400,7 +359,7 @@ export interface TaskWorkInput extends WorkInput {
   created_at: Timestamp;
 }
 
-export type DecisionKind = "decision" | "authorization" | "unblock" | "clarification" | "handover";
+export type DecisionKind = "decision" | "unblock" | "clarification" | "handover";
 
 export interface DecisionOption {
   label: string;
@@ -435,10 +394,7 @@ export interface DecisionQuestion {
   facts?: string;
   options?: DecisionOption[];
   recommended?: number;
-  action?: "native_reply" | "continue_work" | "authorize_work" | "handover_task";
-  policy_revision?: number;
-  policy_operation?: PolicyOperation;
-  requested_task?: TaskInput;
+  action?: "native_reply" | "continue_work" | "handover_task";
 }
 
 export interface Decision extends Scope {
@@ -600,11 +556,10 @@ export interface WorktreeDiffFile {
   old_path?: string;
 }
 
-export type ChangeAttribution = "observed" | "confirmed";
+export type ChangeAttribution = "observed";
 
 export interface FileChange extends WorktreeDiffFile {
   attribution?: ChangeAttribution;
-  interleaved?: boolean;
   additions: number;
   deletions: number;
   binary?: boolean;
@@ -624,7 +579,7 @@ export interface RunChanges extends Scope {
   trigger_message_id: ID;
   reply_message_id?: ID;
   created_at: Timestamp;
-  source: "worktree" | "workspace" | "native";
+  source: "worktree" | "native";
   attribution?: ChangeAttribution;
   base_commit?: string;
   revision?: string;
@@ -929,7 +884,6 @@ export interface AgentRun extends Turn, RunActivity {
   operations: WorkspaceOperation[];
   trust: ProviderTrust;
   reconciliation?: RunReconciliation;
-  workspace_access?: string;
 }
 
 export interface SkillInput {
@@ -1011,7 +965,7 @@ export interface ProjectExperience extends ExperienceInput {
 }
 
 export type EventType =
-  | "project" | "channel" | "message" | "delivery" | "member" | "policy" | "grant"
+  | "project" | "channel" | "message" | "delivery" | "member" | "policy"
   | "session" | "turn" | "task" | "decision" | "inbox" | "workspace_operation"
   | "skill" | "experience" | "agent_profile" | "provider" | "terminal" | "reset";
 
@@ -1093,10 +1047,6 @@ export type REST = {
   & Record<`POST ${ChannelPath}/messages/{message}/sync`, Command<{ task_id: ID }, TaskWorkInput>>
   & Record<`POST ${ChannelPath}/messages/{message}/reroute`, Command<RerouteMessageInput, MessageResult>>
   & Record<`GET ${ChannelPath}/policy`, Response<Policy>>
-  & Record<`PUT ${ChannelPath}/policy`, Command<PolicyInput, Policy>>
-  & Record<`GET ${ChannelPath}/workspace-grants`, Paged<WorkspaceGrant>>
-  & Record<`POST ${ChannelPath}/workspace-grants` | `PATCH ${ChannelPath}/workspace-grants/{grant}`, Command<GrantInput, WorkspaceGrant>>
-  & Record<`DELETE ${ChannelPath}/workspace-grants/{grant}`, Command<null, WorkspaceGrant>>
   & Record<`GET ${ChannelPath}/sessions`, Paged<Session>>
   & Record<`GET ${ChannelPath}/sessions/{session}/context`, Query<PageQuery, SessionContext>>
   & Record<`POST ${ChannelPath}/sessions/{session}/compact`, Command<null, Session>>
@@ -1218,8 +1168,7 @@ export interface MemberTools {
     objective_message_id?: ID;
     requirement_message_id?: ID;
     requirement_quote?: string;
-    workspace_need?: PolicyOperation;
-    grant_id?: ID;
+    assignee_member_id?: ID;
   }, MessageResult>;
   confirm_work_input: Command<ToolWrite & { work_input_id: ID }, TaskWorkInput>;
   read_task_progress: Command<{ task_id: ID; report_id?: ID }, Pick<Task, "title" | "status" | "assignee_member_id"> & {

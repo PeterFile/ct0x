@@ -106,9 +106,10 @@ function publicLabel(value: string | undefined, limit: number) {
 }
 
 const platformActions = new Map(Object.entries({
-  channel_todos: "频道待办", list_members: "查看成员", create_member: "添加成员", send_message: "发送消息",
+  list_members: "查看成员", create_member: "添加成员", send_message: "发送消息",
   read_history: "检索与回读历史", read_attachment: "读取聊天附件", publish_run_explanation: "发布运行说明",
-  create_task: "提出任务", confirm_work_input: "确认任务输入", read_task_progress: "查看任务进度",
+  channel_todos: "频道待办", coordinate_task: "协调子区工作",
+  create_task: "创建子区", confirm_work_input: "确认任务输入", read_task_progress: "查看任务进度",
   propose_task_decision: "请求决定", delegate_work: "委派工作", handback_work: "交回工作",
   search_skills: "搜索技能", load_skill: "加载技能",
   create_skill_draft: "创建技能草稿",

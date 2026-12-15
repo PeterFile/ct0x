@@ -58,10 +58,10 @@ it.each(["成员", "模板"])("原%s仅有停用工具时不能在保存时自�
   expect(JSON.parse(String(save.mock.calls[0][1].body)).tools).toEqual(["read_attachment"]);
 });
 
-it("编辑模板隐藏目录设置，保留原访问限制和工具权限", async () => {
+it("编辑模板仅保留协作工具选择", async () => {
   const profile: AgentProfile = {
     id: "template", workspace_id: "w", name: "林青", role: "开发", provider_id: "p",
-    permission_requirements: ["read_only"], tools: ["list_members"], created_at, updated_at: created_at,
+    tools: ["list_members"], created_at, updated_at: created_at,
   };
   const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json(profile));
   vi.stubGlobal("fetch", save);
@@ -70,10 +70,12 @@ it("编辑模板隐藏目录设置，保留原访问限制和工具权限", asyn
   fireEvent.click(screen.getByRole("button", { name: "编辑模板" }));
   fireEvent.click(screen.getByText("工具权限"));
   expect(screen.getByRole("checkbox", { name: "查看成员" })).toBeChecked();
+  expect(screen.getByText(/负责人可确认自己已处理的追加/)).toBeVisible();
   const attachment = screen.getByRole("checkbox", { name: "读取聊天附件" });
   expect(attachment).not.toBeChecked();
   fireEvent.click(attachment);
   fireEvent.click(screen.getByRole("checkbox", { name: "维护频道待办" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "协调子区工作" }));
   expect(screen.queryByRole("checkbox", { name: "读取工作区文件" })).toBeNull();
   expect(screen.queryByRole("checkbox", { name: "写入工作区文件" })).toBeNull();
   expect(screen.queryByRole("checkbox", { name: /只读|读写/ })).toBeNull();
@@ -82,7 +84,8 @@ it("编辑模板隐藏目录设置，保留原访问限制和工具权限", asyn
   const [path, init] = save.mock.calls[0];
   expect(path).toBe("/api/v1/agent-profiles/template");
   expect(init.method).toBe("PUT");
-  expect(JSON.parse(String(init.body))).toMatchObject({ tools: ["list_members", "read_attachment", "channel_todos"], permission_requirements: ["read_only"] });
+  expect(JSON.parse(String(init.body))).not.toHaveProperty("permission_requirements");
+  expect(JSON.parse(String(init.body))).toMatchObject({ tools: ["list_members", "read_attachment", "channel_todos", "coordinate_task"] });
 });
 
 it("成员操作按键盘顺序打开、取消移出并返回同一人，已退出成员不显示操作", () => {
@@ -125,7 +128,7 @@ it("成员操作按键盘顺序打开、取消移出并返回同一人，已退�
 it("Pi 模板可覆盖模型或沿用运行器，切换运行器不带入旧模型", async () => {
   const profile: AgentProfile = {
     id: "template", workspace_id: "w", name: "林青", role: "开发", provider_id: "pi", model: "magpie/group/second",
-    permission_requirements: [], tools: [], created_at, updated_at: created_at,
+    tools: [], created_at, updated_at: created_at,
   };
   const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json(profile));
   vi.stubGlobal("fetch", save);

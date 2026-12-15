@@ -106,22 +106,22 @@ it.each([true, false])("附带文件的选择按普通消息发送，只保留�
   expect(onAnswer).not.toHaveBeenCalled();
 });
 
-it("引用答复只提交一次，同一频道的权限申请仍需单独审批", async () => {
-  const request = { ...question, id: "request", sequence: 2, content: "需要读取项目文件" };
-  const permission: Decision = {
-    ...decision, id: "permission", kind: "authorization", source_message_id: request.id,
-    question: { text: "允许读取吗？", action: "authorize_work", options: [{ label: "允许只读调查", effect: "authorize_project" }] },
+it("引用答复只提交一次，同一频道的交接事项独立处理", async () => {
+  const request = { ...question, id: "request", sequence: 2, content: "由谁接手？" };
+  const handover: Decision = {
+    ...decision, id: "handover", kind: "handover", source_message_id: request.id,
+    question: { text: request.content, action: "handover_task" },
   };
   const { view, writes, onAnswer } = setup({ items: [question, request] });
-  render(view(decision, permission));
-  await screen.findByRole("button", { name: "允许只读调查" });
+  render(view(decision, handover));
+  await screen.findByRole("button", { name: "查看待决事项" });
   reply();
   change("我选 CSV");
   enter();
   await waitFor(() => expect(onAnswer).toHaveBeenCalledTimes(1));
   expect(writes).toHaveLength(1);
   expect(writes[0]).toMatchObject({ url: "/api/v1/me/decisions/one/answer", body: { text: "我选 CSV" } });
-  expect(screen.getByRole("button", { name: "允许只读调查" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "查看待决事项" })).toBeEnabled();
 });
 
 it("只把唯一问题的完整选择识别为直答，用户可切回普通消息", async () => {
@@ -161,7 +161,7 @@ it("引用的题目更新或被他处作答时不能把旧草稿投给新版本�
   expect(writes).toEqual([]);
 });
 
-it("并行同文、多题、过期、授权和其他频道的问题都不能靠未引用的文字自动作答", async () => {
+it("并行同文、多题、过期、交接和其他频道的问题都不能靠未引用的文字自动作答", async () => {
   const { view } = setup();
   const mounted = render(view(decision, { ...decision, id: "other", source_message_id: "else" }));
   await screen.findByText(question.content);
@@ -169,8 +169,8 @@ it("并行同文、多题、过期、授权和其他频道的问题都不能靠�
   expect(submit()).toBeNull();
   for (const other of [
     { ...decision, channel_id: "else" }, { ...decision, expires_at: "2020-01-01T00:00:00Z" },
-    { ...decision, kind: "authorization" as const },
-    { ...decision, question: { ...decision.question, action: "authorize_work" as const } },
+    { ...decision, kind: "handover" as const },
+    { ...decision, question: { ...decision.question, action: "handover_task" as const } },
     { ...decision, question: { ...decision.question, items: [...decision.question.items!, ...decision.question.items!] } },
   ]) {
     mounted.rerender(view(other));

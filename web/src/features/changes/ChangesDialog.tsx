@@ -4,28 +4,24 @@ import { projectPath, query } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { FileChange, RunChanges, WorktreeDiffPage } from "../../api/types";
 import { Icon } from "../../Icon";
-import { changeOverview, fileOrigin, LineCounts, originLabels, type ChangeProps } from "./ChangeSummary";
+import { changeOverview, LineCounts, type ChangeProps } from "./ChangeSummary";
 import { changeLabels, Patch } from "./Patch";
 import "../operations/worktree-review.css";
 
 function RecordedDiff({ run, file }: { run: RunChanges; file: FileChange }) {
-  const origin = fileOrigin(run, file);
-  const interleaved = origin === "confirmed" && file.interleaved;
   const [retry, setRetry] = useState(0);
   const path = projectPath(run.project_id) + "/changes/" + encodeURIComponent(run.run_id) + "/file";
   const { data, error } = useQuery<WorktreeDiffPage>(file.binary ? "" : query(path, { key: file.key }), retry);
   return <section className="worktree-review-diff" aria-label="文件差异" tabIndex={0}>
     <h3>{file.path}</h3>
     {file.old_path && <p>原路径 <code>{file.old_path}</code></p>}
-    {origin === "observed" && <p className="muted">仅观察到运行前后的差异，可能包含同时进行的其他改动。</p>}
-    {origin === "confirmed" && <p className="muted">仅统计成员通过文件工具写入的改动。</p>}
-    {interleaved && <p className="change-warning">两次写入之间另有改动，未计入成员增删行。</p>}
-    {file.preexisting && <p className="change-warning">运行前原目录已有改动。{origin === "worktree" && "差异仅显示本次工作树变更。"}</p>}
+    {run.source === "native" && <p className="muted">仅观察到运行前后的差异，可能包含同时进行的其他改动。</p>}
+    {file.preexisting && <p className="change-warning">运行前原目录已有改动。{run.source === "worktree" && "差异仅显示本次工作树变更。"}</p>}
     {file.preexisting === undefined && <p className="muted">无法确认该文件在运行前是否已有改动。</p>}
     {(file.partial || data?.partial) && <p className="change-warning">差异记录不完整。</p>}
     {file.binary ? <p>二进制文件，无法显示文本差异。</p> : error ?
       <p role="alert">{error} <button type="button" onClick={() => setRetry(n => n + 1)}>重试读取差异</button></p>
-      : data ? <Patch data={data} interleaved={interleaved} /> : <p role="status">正在读取差异…</p>}
+      : data ? <Patch data={data} /> : <p role="status">正在读取差异…</p>}
   </section>;
 }
 
@@ -60,7 +56,7 @@ export default function ChangesDialog({ run, onLocate, onClose }: ChangeProps & 
             <button type="button" aria-pressed={current.key === file.key} onClick={() => setSelected(file.key)}>
               <span className="change-path">
                 {file.old_path && <span>{file.old_path} → </span>}{file.path}
-                <small>{originLabels[fileOrigin(run, file)]}</small>
+                <small>{run.source === "native" ? "仅观察到" : "工作树"}</small>
               </span>
               <small data-change={file.type}>{changeLabels[file.type]}</small>
               {file.binary ? <small>二进制</small> : <LineCounts files={[file]} />}
