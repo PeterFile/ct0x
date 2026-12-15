@@ -41,8 +41,8 @@ func TestTerminalOwnerRejectsNewRESTDelegation(t *testing.T) {
 			}
 			waitProviderRun(t, f.fixture, f.owner.ID, state)
 			detail := response[domain.TaskDetails](t, f.request("GET", f.path(), "", "", ""), http.StatusOK)
-			if detail.Status != domain.TaskOpen || detail.ActiveAttemptID != owner.identity.AttemptID {
-				t.Fatalf("expected an open task with its original current attempt, got %s with attempt %q", detail.Status, detail.ActiveAttemptID)
+			if detail.Status != domain.TaskRunning || detail.ActiveAttemptID != owner.identity.AttemptID {
+				t.Fatalf("expected active delegated work with its original current attempt, got %s with attempt %q", detail.Status, detail.ActiveAttemptID)
 			}
 			if replay := response[domain.WorkDelegation](t, f.request("POST", path, firstBody, "first", ""), http.StatusCreated); replay.ID != first.ID {
 				t.Errorf("delegation replay ID = %q, want %q", replay.ID, first.ID)

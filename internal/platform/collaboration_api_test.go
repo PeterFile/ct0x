@@ -289,7 +289,7 @@ func TestTaskCollaborationRESTAndChildMCP(t *testing.T) {
 		response[any](t, f.request("POST", prefix+"/delegations", body, "cross-scope", ""), 404)
 	}
 	detail := response[domain.TaskDetails](t, f.request("GET", path, "", "", ""), 200)
-	if detail.Status != domain.TaskOpen || detail.Assignment.MemberID != f.owner.ID || detail.ActiveAttemptID != owner.identity.AttemptID {
+	if detail.Status != domain.TaskRunning || detail.Assignment.MemberID != f.owner.ID || detail.ActiveAttemptID != owner.identity.AttemptID {
 		t.Fatalf("collaboration changed task ownership: %+v", detail)
 	}
 	memberDelegation := toolResponse[domain.WorkDelegation](t, f.tool(owner, domain.MemberMCPPath, "delegate_work",

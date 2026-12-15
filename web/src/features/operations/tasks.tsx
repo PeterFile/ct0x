@@ -158,7 +158,9 @@ function CreateTaskForm({ context, write, path, drafts, onSelect }: ViewProps & 
 
 function TaskDetailsView(props: TaskProps) {
   const { task, path, write, context } = props;
-  const done = task.status === "completed" || task.status === "cancelled";
+  const done = task.status === "completed" || task.status === "stopped";
+  const assigned = !done && !task.handover_pending && task.mandate?.status === "active" &&
+    task.assignment?.status === "active" && task.assignment.mandate_id === task.mandate.id;
   const decisions = new Map<string, Decision>();
   for (const item of context.taskDecisions ?? []) {
     if (done && item.status !== "answered") continue;
@@ -185,6 +187,7 @@ function TaskDetailsView(props: TaskProps) {
         {context.members.find(member => member.id === task.assignee_member_id)?.name || "成员不可见"}
       </MemberName>],
       ["授权状态", task.mandate && mandateStates[task.mandate.status]], ["完成时间", task.completed_at && new Date(task.completed_at).toLocaleString("zh-CN")],
+      ["交接", !done && task.handover_pending ? "等待指定接手成员" : undefined],
       ["停止原因", task.cancel_reason],
     ]} />
     {(context.onDiscussTask || (originMessage && context.onMessageJump)) && <div className="button-row">
@@ -203,14 +206,14 @@ function TaskDetailsView(props: TaskProps) {
     ]} />
     <div className="ops-disclosures">
       <TaskChanges context={context} taskId={task.id} />
-      <TaskCollaboration {...props} />
+      <TaskCollaboration {...props} assigned={assigned} />
       <Attempts {...props} />
-      <Inputs {...props} />
-      {!done && <details><summary className="danger"><Icon name="stop" />取消任务并撤销授权</summary>
+      <Inputs {...props} assigned={assigned} />
+      {!done && <details><summary className="danger"><Icon name="stop" />停止任务并撤销授权</summary>
         <Form onSubmit={data => write.send<Task>(path + "/cancel", "POST", { reason: optional(data, "reason") },
           result => `任务状态：${taskStates[result.status]}。执行资源以终态回执为准。`)}>
-          <Field name="reason" label="取消原因" />
-          <Submit busy={write.busy} label="确认取消任务" tone="danger" />
+          <Field name="reason" label="停止原因" />
+          <Submit busy={write.busy} label="确认停止任务" tone="danger" />
         </Form>
       </details>}
     </div>
@@ -227,8 +230,7 @@ function Attempts({ context, write, path, task }: TaskProps) {
   const endpoint = path + "/attempts";
   const attempts = usePage<Attempt>(context, endpoint);
   const [worktreeDialog, setWorktreeDialog] = useState<OpenWorktreeDialog>();
-  const current = attempts.data?.items.find(item => item.id === task.active_attempt_id);
-  const canStart = !task.active_attempt_id || (current && !activeAttemptStates.includes(current.state));
+  const canStart = task.startable && !task.handover_pending && (task.status === "queued" || task.status === "failed");
   return <details><summary><Icon name="runs" />执行记录与工作树</summary>
     <section>
       <Data {...attempts}>
@@ -270,17 +272,17 @@ function Attempts({ context, write, path, task }: TaskProps) {
         </article>) : <p>没有执行记录。</p>}
         {attempts.controls}
       </Data>
-      {task.status === "open" && canStart && <Form onSubmit={() => {
+      {canStart && <Form onSubmit={() => {
         const body: AttemptInput = {};
         return write.send<Attempt>(endpoint, "POST", body, result => `执行状态：${runStates[result.state]}。`);
       }}>
-        <Submit busy={write.busy} label="启动任务执行" />
+        <Submit busy={write.busy} label={task.status === "failed" ? "重试执行" : "启动任务执行"} />
       </Form>}
     </section>
   </details>;
 }
 
-function Inputs({ context, write, path, task }: TaskProps) {
+function Inputs({ context, write, path, task, assigned }: TaskProps & { assigned: boolean }) {
   const endpoint = path + "/work-inputs";
   const [constraint, setConstraint] = useState("");
   const inputs = usePage<TaskWorkInput>(context, endpoint);
@@ -308,7 +310,7 @@ function Inputs({ context, write, path, task }: TaskProps) {
           ["受影响任务", impact.task_id], ["通知消息", impact.notice_message_id],
         ]} />
       </article>)}
-      {task.status === "open" && <Form onSubmit={data => {
+      {assigned && <Form onSubmit={data => {
         const body: WorkInput = { content: value(data, "content") };
         if (constraint.trim()) {
           body.constraint = constraint.trim();

@@ -310,7 +310,7 @@ export interface HistoryQuery extends PageQuery {
   after_sequence?: number;
 }
 
-export type TaskStatus = "open" | "handover_pending" | "completed" | "cancelled";
+export type TaskStatus = "queued" | "running" | "waiting_answer" | "blocked" | "completed" | "stopped" | "failed";
 export type TaskKind = "general" | "coding";
 
 export interface TaskInput {
@@ -379,6 +379,8 @@ export interface ConstraintImpact {
 }
 
 export interface TaskDetails extends Task {
+  handover_pending?: boolean;
+  startable: boolean;
   mandate?: Mandate;
   assignment?: Assignment;
   impacts: ConstraintImpact[];

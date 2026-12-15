@@ -324,7 +324,7 @@ func TestCreateTaskGrantsNothingAndTemporaryLeaveHasHandover(t *testing.T) {
 	}
 	found := false
 	for _, task := range tasks.Items {
-		if task.ID != unapproved.ID && task.Status == domain.TaskHandoverPending {
+		if task.ID != unapproved.ID && task.Status == domain.TaskWaitingAnswer {
 			found = true
 		}
 	}
@@ -341,7 +341,7 @@ func TestCreateTaskGrantsNothingAndTemporaryLeaveHasHandover(t *testing.T) {
 		t.Fatal(err)
 	}
 	assigned, err := f.s.Task(f.ctx, f.scope, decision.TaskID)
-	if err != nil || assigned.Status != domain.TaskOpen || assigned.Assignment == nil || assigned.Assignment.MemberID != next.ID ||
+	if err != nil || assigned.Status != domain.TaskQueued || assigned.Assignment == nil || assigned.Assignment.MemberID != next.ID ||
 		assigned.Mandate == nil || assigned.Mandate.AuthorityGeneration != 2 {
 		t.Fatalf("reassigned %+v %v", assigned, err)
 	}

@@ -107,7 +107,7 @@ func TestTaskOwnerCanStartBoundedDiscussionWithoutSharingGrant(t *testing.T) {
 	}
 	checkBudgetedDiscussionAudience(t, exhausted)
 	current, err := f.s.Task(f.ctx, scope, task.ID)
-	if err != nil || current.ActiveAttemptID != ownerRun.id.AttemptID || current.Status != domain.TaskOpen {
+	if err != nil || current.ActiveAttemptID != ownerRun.id.AttemptID || current.Status != domain.TaskRunning {
 		t.Fatalf("discussion changed the task execution: %+v, %v", current.Task, err)
 	}
 	const stale = "旧任务讨论的执行轮次不应再发言"
@@ -168,7 +168,7 @@ func TestCompletionWaitsForTaskDiscussion(t *testing.T) {
 	checkOpen := func() {
 		t.Helper()
 		current, err := f.s.Task(f.ctx, f.scope, task.ID)
-		if err != nil || current.Status != domain.TaskOpen || current.ActiveAttemptID != root.id.AttemptID {
+		if err != nil || current.Status != domain.TaskRunning || current.ActiveAttemptID != root.id.AttemptID {
 			t.Errorf("讨论尚未结束，任务状态 %q，%v", current.Status, err)
 		}
 	}
@@ -210,6 +210,10 @@ func TestCompletionWaitsForTaskDiscussionQueue(t *testing.T) {
 			close(owner.release)
 			f.waitForSettled(t, owner.identity.TurnID)
 			expectCompletion(t, f, "")
+			queued, err := f.s.Task(f.ctx, f.scope, f.task.ID)
+			if err != nil || queued.Status != domain.TaskQueued || queued.Startable {
+				t.Fatalf("讨论还在排队时不允许重复启动 %q %v", queued.Status, err)
+			}
 			if mode == "suppressed" {
 				if _, err := f.s.LeaveMember(f.ctx, f.scope, f.child.ID, key("leave")); err != nil {
 					t.Fatal(err)
@@ -221,6 +225,10 @@ func TestCompletionWaitsForTaskDiscussionQueue(t *testing.T) {
 				guest.outcome <- domain.RunUnknown
 				awaitWorkspaceMCPWriteState(t, f.fixture, guest.identity.TurnID, domain.RunUnknown)
 				expectCompletion(t, f, "")
+				blocked, err := f.s.Task(f.ctx, f.scope, f.task.ID)
+				if err != nil || blocked.Status != domain.TaskBlocked || blocked.Startable {
+					t.Fatalf("讨论待对账时任务应受阻 %q %v", blocked.Status, err)
+				}
 				f.p.inspect.Store(domain.ProcessAbsent)
 			}
 			awaitDiscussionLedger(t, f.fixture, invite.Message, 1)

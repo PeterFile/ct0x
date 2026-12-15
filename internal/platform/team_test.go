@@ -180,7 +180,7 @@ func TestTeamBatchFailureLateReportAndRestart(t *testing.T) {
 	close(summary.release)
 	status := teamChat(t, f, "另一位还在核对吗？")
 	info := toolResponse[domain.ToolReadTaskProgressResult](t, f.tool(status, domain.MemberMCPPath, "read_task_progress", fmt.Sprintf(`{"task_id":%q}`, f.task.ID)))
-	if info.AssigneeMemberID != f.owner.ID || info.Status != domain.TaskOpen {
+	if info.AssigneeMemberID != f.owner.ID || info.Status != domain.TaskRunning {
 		t.Fatal("进度查询改变负责人或状态")
 	}
 	close(status.release)

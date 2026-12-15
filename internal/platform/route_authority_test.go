@@ -352,7 +352,7 @@ func TestRoutedHandoverTransfersOnlyMatchingDirectoryGrant(t *testing.T) {
 				t.Fatalf("task authority snapshot missing: %+v, %v", work, taskErr)
 			}
 			if !tc.hasMatching {
-				if !errors.Is(err, domain.PreconditionFailed) || work.Status != domain.TaskHandoverPending ||
+				if !errors.Is(err, domain.PreconditionFailed) || !work.HandoverPending || work.Status != domain.TaskWaitingAnswer ||
 					work.Mandate.AuthorityGeneration != 1 || work.Assignment != nil || work.Mandate.AssigneeMemberID != previous.ID {
 					t.Fatalf("ungranted handover changed authorization: %v, %+v", err, work)
 				}

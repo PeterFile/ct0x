@@ -113,7 +113,7 @@ func testCancelOfflineAttemptBeforeTurn(t *testing.T, enclosingTask bool) {
 		cancelBody = map[string]string{"reason": "停止任务"}
 		var canceled domain.Task
 		cancelReply = sliceRequest(t, h, http.MethodPost, cancelPath, cancelBody, "cancel", http.StatusAccepted, &canceled)
-		if canceled.ID != task.ID || canceled.Status != domain.TaskCancelled || canceled.CancelledAt == nil {
+		if canceled.ID != task.ID || canceled.Status != domain.TaskStopped || canceled.CancelledAt == nil {
 			t.Fatalf("task cancellation = %+v, want the cancelled task", canceled)
 		}
 		t.Logf("POST task cancel 202: status=%s", canceled.Status)

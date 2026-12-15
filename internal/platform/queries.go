@@ -3,6 +3,7 @@ package platform
 import (
 	"agentworkspace/internal/domain"
 	"context"
+	"errors"
 )
 
 func (s *Service) Workspace(ctx context.Context) (domain.Workspace, error) {
@@ -68,7 +69,20 @@ func (s *Service) Tasks(ctx context.Context, scope domain.Scope, q domain.PageQu
 }
 
 func (s *Service) Task(ctx context.Context, scope domain.Scope, id domain.ID) (domain.TaskDetails, error) {
-	return view(ctx, s, func(r domain.Reader) (domain.TaskDetails, error) { return r.Task(scope, id) })
+	return view(ctx, s, func(r domain.Reader) (domain.TaskDetails, error) {
+		task, err := r.TaskView(scope, id)
+		if err != nil || !task.Startable {
+			return task, err
+		}
+		if _, err = taskAuthority(r, scope, task); err == nil {
+			_, err = taskGrants(r, scope, task, task.Assignment.MemberID)
+		}
+		if errors.Is(err, domain.Forbidden) || errors.Is(err, domain.PreconditionFailed) || errors.Is(err, domain.NotFound) {
+			task.Startable = false
+			return task, nil
+		}
+		return task, err
+	})
 }
 
 func (s *Service) Attempts(ctx context.Context, scope domain.Scope, id domain.ID, q domain.PageQuery) (domain.Page[domain.Attempt], error) {

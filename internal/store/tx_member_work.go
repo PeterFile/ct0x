@@ -15,8 +15,8 @@ const memberWorkSelect = `WITH delegated AS (
 	WHERE r.project_id=? AND r.channel_id=? AND r.member_id=?
 	UNION ALL
 	SELECT id,'task',CASE WHEN status IN ('open','handover_pending') THEN 'tasks' ELSE 'history' END,
-		id,substr(title,1,140),status,created_at
-	FROM tasks WHERE project_id=? AND channel_id=? AND assignee_member_id=?
+		id,substr(title,1,140),` + taskPhase + `,created_at
+	FROM tasks t WHERE project_id=? AND channel_id=? AND assignee_member_id=?
 	UNION ALL
 	SELECT id,'delegation',CASE WHEN state='active' AND assignment_status='active' THEN 'tasks' ELSE 'history' END,
 		task_id,substr(question,1,140),state,created_at FROM delegated
@@ -29,5 +29,5 @@ func (r repository) MemberWork(s domain.Scope, member domain.ID, q domain.PageQu
 	}, q, func(item domain.MemberWorkItem) []string {
 		return []string{item.Section, stamp(item.CreatedAt), item.Kind, string(item.ID)}
 	}, memberWorkSelect, "section, created_at, kind, id",
-		s.ProjectID, s.ChannelID, member, s.ProjectID, s.ChannelID, member, s.ProjectID, s.ChannelID, member)
+		s.ProjectID, s.ChannelID, member, s.ProjectID, s.ChannelID, member, nowUTC(), s.ProjectID, s.ChannelID, member)
 }

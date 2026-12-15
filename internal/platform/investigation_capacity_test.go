@@ -589,7 +589,7 @@ func TestDeferredInvestigationRespectsDiscussionHoldAfterRestart(t *testing.T) {
 			request := f.routedMessage(t, domain.MessageInput{Content: "请整理已知情况，只引用群消息。"}, key("fill capacity"), fixtureRouteSpec{Intent: routeproposal.NewWork, SpeakerNames: []string{discussant.Name}})
 			setChatDefault(t, f, discussant.ID, "choose after admission")
 			blocker := request.Task
-			if blocker == nil || blocker.Status != domain.TaskOpen {
+			if blocker == nil || blocker.Status != domain.TaskQueued {
 				t.Fatalf("admission capacity was not occupied by open work: %+v", request)
 			}
 			f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
@@ -707,7 +707,7 @@ func TestDeferredInvestigationRespectsDiscussionHoldAfterRestart(t *testing.T) {
 				t.Fatal(err)
 			}
 			if cancelled, err := f.s.CancelTask(f.ctx, scope, blocker.ID, "释放测试容量", key("release capacity")); err != nil ||
-				cancelled.Status != domain.TaskCancelled {
+				cancelled.Status != domain.TaskStopped {
 				t.Fatalf("failed to release admission capacity: %+v, %v", cancelled, err)
 			}
 			if err := f.s.Start(f.ctx); err != nil {

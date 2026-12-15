@@ -27,7 +27,7 @@ async function start() {
       const body = JSON.parse(String(init.body));
       writes.push({ path, body, key: new Headers(init.headers).get("Idempotency-Key") });
       if (fixture.fail) throw new TypeError("connection reset");
-      return Response.json({ ...body, ...scope, id: "created", status: "open" });
+      return Response.json({ ...body, ...scope, id: "created", status: "queued" });
     }
     if (path === "/api/v1/me/inbox") return Response.json([]);
     if (path === "/api/v1/workspace") return Response.json({ name: "工作台" });
@@ -39,7 +39,7 @@ async function start() {
     if (path.endsWith("/messages")) return page([message]);
     if (path.endsWith("/tasks")) return page(fixture.tasks);
     if (path.endsWith("/tasks/upstream")) return Response.json(fixture.tasks[0] ?? {}, { status: fixture.tasks.length ? 200 : 404 });
-    if (path.endsWith("/tasks/created")) return Response.json({ ...scope, title: goal, id: "created", status: "open" });
+    if (path.endsWith("/tasks/created")) return Response.json({ ...scope, title: goal, id: "created", status: "queued" });
     return page([]);
   });
   await act(async () => { render(<App />); });

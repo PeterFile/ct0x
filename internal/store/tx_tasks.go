@@ -7,10 +7,14 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const taskSelect = `SELECT t.id,t.project_id,t.channel_id,t.title,t.description,t.acceptance,t.kind,
-	t.workspace_write,COALESCE(t.assignee_member_id,''),t.status,t.revision,COALESCE(t.active_attempt_id,''),COALESCE(t.completed_attempt_id,''),t.completed_at,
+const taskBeforeStatus = `SELECT t.id,t.project_id,t.channel_id,t.title,t.description,t.acceptance,t.kind,
+	t.workspace_write,COALESCE(t.assignee_member_id,''),`
+const taskAfterStatus = `,t.revision,COALESCE(t.active_attempt_id,''),COALESCE(t.completed_attempt_id,''),t.completed_at,
 	t.cancelled_at,t.cancel_reason,t.created_at
 	FROM tasks t WHERE t.project_id=? AND t.channel_id=?`
+
+const taskSelect = taskBeforeStatus + "t.status" + taskAfterStatus
+const taskViewSelect = taskBeforeStatus + taskPhase + taskAfterStatus
 
 func scanTask(row scanner) (t domain.Task, err error) {
 	err = row.Scan(&t.ID, &t.ProjectID, &t.ChannelID, &t.Title, &t.Description, &t.Acceptance, &t.Kind,
@@ -21,7 +25,7 @@ func scanTask(row scanner) (t domain.Task, err error) {
 }
 
 func (r repository) Tasks(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Task], error) {
-	query, args := taskSelect, []any{s.ProjectID, s.ChannelID}
+	query, args := taskViewSelect, []any{nowUTC(), s.ProjectID, s.ChannelID}
 	return readPage(r, scanTask, q, func(t domain.Task) []string { return timeKey(t.CreatedAt, t.ID) }, query, "t.created_at, t.id", args...)
 }
 

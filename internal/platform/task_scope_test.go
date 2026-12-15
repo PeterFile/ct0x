@@ -104,6 +104,11 @@ func sliceAssign(t *testing.T, f fixture, task domain.Task, member domain.Member
 		if err := tx.SaveAssignment(assignment); err != nil {
 			return err
 		}
+		stored, err := tx.Task(scope, task.ID)
+		if err != nil {
+			return err
+		}
+		task = stored.Task
 		task.AssigneeMemberID = member.ID
 		if completedAttempt {
 			attempt = domain.Attempt{ID: task.ID + "-completed", ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, TaskID: task.ID,

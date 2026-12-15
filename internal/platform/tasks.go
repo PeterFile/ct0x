@@ -25,7 +25,9 @@ func createTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scop
 
 func (s *Service) CreateTask(ctx context.Context, scope domain.Scope, in domain.TaskInput, m domain.Mutation) (domain.Task, error) {
 	return mutateScope(ctx, s, "create_task", domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Task, error) {
-		return createTask(tx, events, scope, in)
+		task, err := createTask(tx, events, scope, in)
+		task.Status = domain.TaskQueued
+		return task, err
 	})
 }
 
@@ -114,7 +116,9 @@ func admitTask(tx domain.Transaction, events *[]domain.Event, p domain.Policy, i
 	if err != nil {
 		return t, err
 	}
-	return t, seedTask(tx, events, notice.Scope, t, a, notice)
+	err = seedTask(tx, events, notice.Scope, t, a, notice)
+	t.Status = domain.TaskQueued
+	return t, err
 }
 
 func recordMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, actor domain.ID, source domain.SourceKind, content string) (domain.Message, error) {
@@ -272,6 +276,7 @@ func (s *Service) CancelTask(ctx context.Context, scope domain.Scope, id domain.
 			emit(events, domain.EventTurn, turn.Scope, turn.ID)
 			signals = append(signals, turn)
 		}
+		result.Status = domain.TaskStopped
 		return result, nil
 	})
 	if err == nil {
