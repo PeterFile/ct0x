@@ -6,9 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
-	"strings"
 	"syscall"
 	"time"
 
@@ -31,15 +29,6 @@ type nativeCodexRun interface {
 	start(context.Context, func(domain.ProviderEvent) error) error
 	requireWorker() error
 	close() (*domain.NativeWorkerReceipt, error)
-}
-
-type codexNativeController interface {
-	bindControl(domain.ProcessIdentity)
-}
-
-type codexVolumeRun interface {
-	volumeLease() *domain.WorktreeVolumeLease
-	volumeLaunchStopped(context.Context) *domain.WorktreeVolumeLaunchStopped
 }
 
 type codexRun struct {
@@ -120,28 +109,6 @@ func (p *Provider) SupportsWorktreeVolumeExecution(id string) bool {
 		return nativePiCandidate(binding)
 	}
 	return false
-}
-
-func clearCodexVolumeEnvironment(dir string, session domain.ID) error {
-	if runtime.GOOS != "darwin" {
-		return nil
-	}
-	link := filepath.Join(codexHome(dir, session), "environments.toml")
-	stale, err := os.Readlink(link)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return protocolError
-	}
-	stage := filepath.Dir(stale)
-	prior := filepath.Dir(stage)
-	if !filepath.IsAbs(stale) || filepath.Clean(stale) != stale || filepath.Base(stale) != "environments.toml" ||
-		filepath.Base(stage) != "control" || !strings.HasPrefix(filepath.Base(prior), "codex-") ||
-		filepath.Dir(prior) != filepath.Dir(dir) {
-		return protocolError
-	}
-	return os.Remove(link)
 }
 
 func (p *Provider) closeCodex(id domain.ID, run *codexRun) bool {
