@@ -4,7 +4,7 @@ import { PiModelSelect, piModelRef } from "../PiModelSelect";
 import { Avatar } from "../../Avatar";
 import { Icon } from "../../Icon";
 import type {
-  AgentRun, Attempt, NativeReconcileReview, ProcessIdentity, ProviderInstallations, ProviderStatus, ReconcileDetail, ReconcileHash, ReconcileInput, WorkspacePathState,
+  AgentRun, Attempt, NativeReconcileReview, ProcessIdentity, ProviderInstallations, ProviderStatus, ReconcileInput,
   ReconcileResult, RunActivity, UnknownAttempt, Usage,
 } from "../../api/types";
 import {
@@ -165,10 +165,6 @@ function ProviderSelector({ group, write }: { group: ProviderInstallations; writ
   </>;
 }
 
-const operationStates = {
-  pending: "待确认", unchanged: "未变更", done: "已完成",
-  unknown: "结果未知", applied_sync_error: "已应用，同步失败",
-};
 const trustLabels = { trusted_local: "受信本地执行", provider_sandbox: "运行器沙箱", os_kernel_sandbox: "操作系统沙箱" };
 
 const reconcilable = (state: AgentRun["state"]) => state === "unknown" || state === "cancel_requested";
@@ -249,8 +245,7 @@ function RunDetails({ run, context, write, memberLabel, focusedRun }: {
   }, [target]);
   const [tracing, setTracing] = useState(() => target === "timeline" &&
     runTrace(run).rows.some(row => row.kind !== "result" && row.at !== undefined));
-  const hasSteps = run.receipt?.tools?.length || run.active_tools?.length || run.receipt?.phases?.length ||
-    run.active_phases?.length || run.operations?.length;
+  const hasSteps = run.receipt?.tools?.length || run.active_tools?.length || run.receipt?.phases?.length || run.active_phases?.length;
   const trace = useRead<RunTrace>(context, run.channel_id && (tracing || !hasSteps) ? runsPath + "/" + id(run.id) + "/trace" : undefined, true);
   const measurement = measuredRun(run, trace.data);
   const verified = !run.channel_id || !!measurement;
@@ -334,15 +329,6 @@ function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext })
   for (const message of [...(activity?.messages ?? [])].reverse()) {
     entries.push({ id: message.id, title: "成员发言", at: message.created_at, content: message.content });
   }
-  for (const operation of run.operations ?? []) {
-    const names: Record<string, string> = { create: "创建文件", replace: "替换文件", delete: "删除文件", rename: "重命名文件" };
-    const title = names[operation.kind] ?? "工作区操作";
-    const destination = operation.kind === "rename" ? operation.effects?.find(effect => effect.path !== operation.path)?.path : undefined;
-    entries.push({ id: operation.id, title, at: operation.created_at, state: operationStates[operation.outcome], evidence: <Facts rows={[
-      ["路径", operation.path], ["目标路径", destination], ["操作 ID", operation.id], ["预期哈希", operation.expected_hash], ["预像哈希", operation.preimage_hash],
-      ["结果哈希", operation.after_hash], ["观测哈希", operation.observed_hash], ["错误码", operation.error_code], ["回执时间", operation.finished_at],
-    ]} /> });
-  }
   for (const raw of run.receipt?.tools ?? run.active_tools ?? []) {
     const tool = publicTool(raw);
     const platform = tool.source === "platform";
@@ -359,7 +345,7 @@ function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext })
     state: runStates[run.receipt.state],
     content: run.receipt.text && run.receipt.text !== run.reply?.content ? <pre>{run.receipt.text}</pre> : undefined });
   if (run.reconciliation) {
-    const modeLabel = run.reconciliation.mode === "secondary_write_hash_confirmed" ? "二级对账 · 核对写入证据" : "一级对账 · 核验进程";
+    const modeLabel = run.reconciliation.mode === "secondary_write_hash_confirmed" ? "二级对账 · 核对原生执行变更" : "一级对账 · 核验进程";
     entries.push({
       id: "reconciled", title: "执行对账", at: run.reconciliation.created_at, state: runStates[run.state], content: run.reason,
       evidence: <Facts rows={[
@@ -415,19 +401,10 @@ export function Reconcile({ context, write }: ViewProps) {
   </Data>;
 }
 
-type WriteEvidence = { process: ProcessIdentity; writes: ReconcileDetail[]; nativeReview?: NativeReconcileReview; version: number };
+type ReviewEvidence = { process: ProcessIdentity; review: NativeReconcileReview; version: number };
 
 function processKey(process: ProcessIdentity) {
   return JSON.stringify([process.pid, process.pgid, process.started_at, process.boot_id]);
-}
-
-function pathEvidence(state?: WorkspacePathState) {
-  switch (state?.kind) {
-    case "absent": return "不存在";
-    case "directory": return state.entries?.length ? `目录，直接条目 ${state.entries.join("、")}` : "空目录";
-    case "file": return `文件 SHA-256 ${state.sha256}`;
-    default: return "待核对";
-  }
 }
 
 export function ReconcileControls({ attempt, write, label, onSettled }: {
@@ -436,7 +413,7 @@ export function ReconcileControls({ attempt, write, label, onSettled }: {
   label?: string;
   onSettled?: () => void;
 }) {
-  const [evidence, setEvidence] = useState<WriteEvidence>();
+  const [evidence, setEvidence] = useState<ReviewEvidence>();
   const [completed, setCompleted] = useState<ReconcileResult>();
   const current = evidence && attempt.process && processKey(evidence.process) === processKey(attempt.process) ? evidence : undefined;
   const path = projectPath(attempt) + "/attempts/" + id(attempt.id) + "/reconcile";
@@ -446,9 +423,8 @@ export function ReconcileControls({ attempt, write, label, onSettled }: {
       receipt => `对账回执：${runStates[receipt.attempt.state]}。`, error => {
         const { status, problem } = failure(error);
         if (status === 428) {
-          const writes = problem?.writes ?? [];
-          const nativeReview = problem?.native_review;
-          setEvidence(previous => writes.length || nativeReview ? { process: body.process, writes, nativeReview, version: (previous?.version ?? 0) + 1 } : undefined);
+          const review = problem?.native_review;
+          setEvidence(previous => review?.revision ? { process: body.process, review, version: (previous?.version ?? 0) + 1 } : undefined);
         }
         if (status === 412) setEvidence(undefined);
       });
@@ -466,51 +442,21 @@ export function ReconcileControls({ attempt, write, label, onSettled }: {
 
   return <details className="ops-reconcile-controls"><summary><Icon name="reconcile" />
     {label ?? (attempt.state === "cancel_requested" ? "取消请求对账" : "崩溃对账")}</summary><section>
-    {label && <p>先核验进程是否已停止。如有未确认的写入，还需逐项核对。原消息不会重发。</p>}
+    {label && <p>先核验进程是否已停止。如有原生执行变更，请核对后确认。原消息不会重发。</p>}
     {attempt.state === "cancel_requested" && <p>服务端确认进程已停止前会保留执行锁。</p>}
     <details><summary>进程诊断</summary><Facts rows={[
       ["进程 PID", attempt.process.pid], ["进程组 PGID", attempt.process.pgid],
       ["进程启动时间", attempt.process.started_at], ["启动标识", attempt.process.boot_id],
     ]} /></details>
     {current ? <Form key={current.version} onSubmit={data => {
-      const confirmations: ReconcileHash[] = current.writes.map(item => ({
-        operation_id: item.operation_id,
-        observed_exists: item.observed_exists,
-        observed_hash: item.observed_hash,
-        preimage_exists: item.preimage_exists,
-        preimage_hash: item.preimage_hash,
-        effects_revision: item.effects_revision,
-      }));
-      if (!confirmations.every(item => data.has(item.operation_id)) || (current.nativeReview && !data.has("native-review"))) return;
-      return reconcile({ process: current.process, mode: "secondary_write_hash_confirmed", confirmations, native_revision: current.nativeReview?.revision });
+      if (!data.has("native-review")) return;
+      return reconcile({ process: current.process, mode: "secondary_write_hash_confirmed", native_revision: current.review.revision });
     }}>
-      <h4>二级对账 · 核对未决写入</h4>
-      {current.nativeReview && <section>
-        <h5>原生执行变更 · {current.nativeReview.count} 项</h5>
-        <ul>{current.nativeReview.paths.map((path, index) => <li key={index}>{path}</li>)}</ul>
-        {current.nativeReview.count > current.nativeReview.paths.length && <p>此处显示前 {current.nativeReview.paths.length} 项。可在项目工作树中查看完整变更。</p>}
-        <Check name="native-review" label="已复核原生执行变更，允许释放执行锁" required />
-      </section>}
-      {current.writes.map(item => <article key={item.operation_id}>
-        <h4>{item.path}</h4>
-        <Facts rows={[
-          ["写入前", item.preimage_exists ? "文件存在" : "文件不存在"],
-          ["磁盘观测", item.observed_exists ? "文件存在" : "文件不存在"],
-          ["哈希核验", item.preimage_exists && item.observed_exists ?
-            (item.preimage_hash === item.observed_hash ? "哈希一致" : "哈希不同") : undefined],
-        ]} />
-        <TechnicalFacts rows={[
-          ["操作 ID", item.operation_id], ["写入前 SHA-256", item.preimage_hash], ["磁盘 SHA-256", item.observed_hash],
-        ]} />
-        {item.preimage_unverified && <p>原文件版本缺少核验回执，确认后将保留未知结果记录。</p>}
-        {item.effects?.map(effect => <section key={effect.path}>
-          <h5>{effect.path}</h5>
-          <Facts rows={[["写入前", pathEvidence(effect.before)], ["预期结果", pathEvidence(effect.after)], ["磁盘观测", pathEvidence(effect.observed)]]} />
-        </section>)}
-        {item.effects_incomplete ? <p className="danger">路径证据未核验完整，执行锁仍保留。</p> :
-          <Check name={item.operation_id} label={item.effects?.length ? "已核对以上所有路径的预期及磁盘观测" : `已核对 ${item.path} 的存在状态及哈希`} required />}
-      </article>)}
-      {!current.writes.some(item => item.effects_incomplete) && <Submit label="确认二级对账" busy={write.busy} />}
+      <h4>原生执行变更 · {current.review.count} 项</h4>
+      <ul>{current.review.paths.map((path, index) => <li key={index}>{path}</li>)}</ul>
+      {current.review.count > current.review.paths.length && <p>此处显示前 {current.review.paths.length} 项。请在本次执行的工作目录中核对完整变更。</p>}
+      <Check name="native-review" label="已复核原生执行变更，允许释放执行锁" required />
+      <Submit label="确认二级对账" busy={write.busy} />
       <button type="button" disabled={write.busy} onClick={() => setEvidence(undefined)}>返回一级对账</button>
     </Form> : <Form onSubmit={() => reconcile({ process: attempt.process, mode: "one_click_no_write_ops" })}>
       <Submit label="一级对账 · 核验进程" busy={write.busy} />

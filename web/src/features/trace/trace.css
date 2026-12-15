@@ -93,7 +93,6 @@
 .trace-rows { list-style: none; padding: 0; margin: 0; }
 .trace-rows li, .trace-legend span { --bar: #b9b9c2; }
 .trace-rows [data-kind=run], .trace-rows [data-kind=phase], .trace-legend span:first-child { --bar: var(--color-accent); }
-.trace-rows [data-kind=file], .trace-legend .trace-file { --bar: var(--color-success); }
 .trace-rows [data-kind=wait], .trace-legend .trace-wait {
   --bar: repeating-linear-gradient(135deg, #42434f 0 3px, #828391 3px 6px);
 }

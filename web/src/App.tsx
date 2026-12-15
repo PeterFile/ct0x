@@ -61,12 +61,12 @@ function subscribeLayout(onChange: () => void) {
 }
 
 const operationEvents: Record<OperationsSection, readonly EventType[]> = {
-  tasks: ["task", "turn", "decision", "delivery", "workspace_operation", "member", "provider", "policy"],
+  tasks: ["task", "turn", "decision", "delivery", "member", "provider", "policy"],
   changes: ["turn", "task", "member"],
   sessions: ["session", "turn"], experiences: ["experience", "message", "task"],
   usage: ["turn", "session", "project", "channel", "member", "task"],
-  runs: ["turn", "delivery", "workspace_operation", "session", "task", "project", "channel"], providers: ["provider"], terminal: ["terminal", "provider"],
-  skills: ["skill"], reconcile: ["turn", "workspace_operation", "task"],
+  runs: ["turn", "delivery", "session", "task", "project", "channel"], providers: ["provider"], terminal: ["terminal", "provider"],
+  skills: ["skill"], reconcile: ["turn", "task"],
 };
 
 export function App({ Operations = OperationsPanel }: { Operations?: ComponentType<OperationsProps> } = {}) {
@@ -137,9 +137,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const profiles = useCatalog<AgentProfile>(page === "profiles" || memberPanel ? `${api}/agent-profiles` : "", revision("agent_profile"));
   const providers = useQuery<ProviderStatus[]>(page === "profiles" || memberPanel ? `${api}/providers` : "", revision("provider"));
   const decisionRevision = revision("decision") + projectRevision + revision("channel");
-  const receiptRevision = decisionRevision + revision("turn") + revision("delivery") + revision("workspace_operation") + Number(status === "live");
-  const answerRevision = revision("decision", scope) + revision("turn", scope) + revision("delivery", scope) +
-    revision("workspace_operation", scope) + Number(status === "live");
+  const receiptRevision = decisionRevision + revision("turn") + revision("delivery") + Number(status === "live");
+  const answerRevision = revision("decision", scope) + revision("turn", scope) + revision("delivery", scope) + Number(status === "live");
   const answers = useQuestionReceipts(!scopeArchived && (path === answerChannel || path === subareaChannel || scopedPage === "tasks") ? scope : undefined, answerRevision);
   const answersByMessage = useMemo(() => new Map(answers?.map(item => [item.source_message_id, item])), [answers]);
   const inboxRevision = projectRevision + revision("channel") + revision("message") + revision("inbox");

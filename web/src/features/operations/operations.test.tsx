@@ -458,19 +458,18 @@ describe("运维面板出站请求", () => {
     expect(dialog.queryByRole("button", { name: "对账合回" })).toBeNull();
   });
 
-  it("先执行一级核验，再逐项确认服务端返回的磁盘哈希；412 后丢弃旧证据", async () => {
+  it("核对原生执行变更，版本更新时重新确认，进程失效时丢弃证据", async () => {
     const process = { pid: 8, pgid: 8, started_at: "2026-11-30", boot_id: "boot" };
     const attempt = { id: "attempt", project_id: scope.project_id, channel_id: scope.channel_id, state: "unknown", process };
     const missing = { ...attempt, id: "missing-identity", process: { pid: 0, pgid: 0, started_at: "", boot_id: "" } };
     const path = project + "/attempts/attempt/reconcile";
-    const writes = [
-      { operation_id: "op-1", path: "/one", preimage_hash: "before", preimage_exists: true, observed_hash: "on-disk", observed_exists: true },
-      { operation_id: "op-2", path: "/two", preimage_hash: "removed", preimage_exists: true, observed_hash: "", observed_exists: false },
-    ];
+    let version = 0;
     const request = stub({
       "GET /api/v1/me/unknown-attempts": { ...empty, items: [attempt, missing] },
-      ["POST " + path]: (options?: Parameters<ApiRequest>[1]) => {
-        if ((options?.body as { mode: string }).mode === "one_click_no_write_ops") throw { status: 428, problem: { writes } };
+      ["POST " + path]: () => {
+        if (++version < 3) throw { status: 428, problem: {
+          native_review: { revision: "r" + version, paths: ["变更" + version + ".txt"], count: 3 },
+        } };
         throw { status: 412 };
       },
     });
@@ -479,27 +478,23 @@ describe("运维面板出站请求", () => {
     expect(within(held.closest("article") as HTMLElement).queryByText("崩溃对账")).toBeNull();
     fireEvent.click(await screen.findByText("崩溃对账"));
     fireEvent.click(screen.getByRole("button", { name: "一级对账 · 核验进程" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("存在未决写入");
-    const first = screen.getByRole("checkbox", { name: "已核对 /one 的存在状态及哈希" });
-    const second = screen.getByRole("checkbox", { name: "已核对 /two 的存在状态及哈希" });
-    const confirm = screen.getByRole("button", { name: "确认二级对账" });
-    fireEvent.click(first);
-    fireEvent.click(confirm);
+    expect(await screen.findByRole("alert")).toHaveTextContent("核对原生执行变更");
+    expect(screen.getByText("变更1.txt")).toBeVisible();
+    expect(screen.getByText(/此处显示前 1 项/)).toBeVisible();
+    const check = () => screen.getByRole("checkbox", { name: /已复核原生执行变更/ });
+    const confirm = () => fireEvent.click(screen.getByRole("button", { name: "确认二级对账" }));
+    confirm();
     expect(request.mock.calls.filter(([endpoint]) => endpoint === path)).toHaveLength(1);
-    const evidence = within(first.closest("article") as HTMLElement);
-    expect(evidence.getByText("哈希不同")).toBeVisible();
-    expect(evidence.getByText("on-disk")).not.toBeVisible();
-    fireEvent.click(evidence.getByText("查看技术标识"));
-    expect(evidence.getByText("on-disk")).toBeVisible();
-    fireEvent.click(second);
-    fireEvent.click(confirm);
+    fireEvent.click(check());
+    confirm();
+    expect(await screen.findByText("变更2.txt")).toBeVisible();
+    expect(check()).not.toBeChecked();
+    expect(screen.queryByText("变更1.txt")).toBeNull();
+    fireEvent.click(check());
+    confirm();
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("进程身份或写入证据已变化"));
     expect(request).toHaveBeenCalledWith(path, { method: "POST", body: {
-      process, mode: "secondary_write_hash_confirmed",
-      confirmations: [
-        { operation_id: "op-1", preimage_hash: "before", preimage_exists: true, observed_hash: "on-disk", observed_exists: true },
-        { operation_id: "op-2", preimage_hash: "removed", preimage_exists: true, observed_hash: "", observed_exists: false },
-      ],
+      process, mode: "secondary_write_hash_confirmed", native_revision: "r2",
     } });
     expect(screen.queryByRole("button", { name: "确认二级对账" })).toBeNull();
   });

@@ -8,7 +8,7 @@ const scope = { project_id: "project", channel_id: "channel" };
 const runPath = root + "/me/agent-runs";
 const at = (seconds: number) => `2026-12-02T00:00:${String(seconds).padStart(2, "0")}Z`;
 const page = (...items: unknown[]) => ({ items, next_cursor: "" });
-const run = { ...scope, id: "turn", member_id: "worker", member_name: "数据成员", state: "running", created_at: at(2), trust: "trusted_local", skills: [], operations: [] };
+const run = { ...scope, id: "turn", member_id: "worker", member_name: "数据成员", state: "running", created_at: at(2), trust: "trusted_local", skills: [] };
 
 function api(routes: Record<string, unknown>) {
   return vi.fn(async (path: string, options?: Parameters<ApiRequest>[1]) =>
@@ -35,8 +35,10 @@ it("运行时间线按服务端时间交错展示触发、Agent 发言、动作�
     trigger: { id: "trigger", content: "开始核对", created_at: at(1) },
     reply: { id: "reply", content: "已回复结果", created_at: at(8) },
     messages: [{ id: "progress", content: "发现新资料", created_at: at(4) }],
-    active_tools: [{ index: 1, kind: "read", source: "native", state: "succeeded", summary: "sample.txt", started_at: at(3) }],
-    operations: [{ id: "op", path: "update.txt", kind: "replace", outcome: "unknown", created_at: at(5), finished_at: at(6) }],
+    active_tools: [
+      { index: 1, kind: "read", source: "native", state: "succeeded", summary: "sample.txt", started_at: at(3) },
+      { index: 2, kind: "edit", source: "native", state: "running", uncertain: true, summary: "update.txt", started_at: at(5) },
+    ],
     public_explanation: "依据已公开", public_explanation_at: at(7),
     receipt: { state: "unknown", text: "等待核对回执", finished_at: at(9) },
   };
@@ -50,9 +52,10 @@ it("运行时间线按服务端时间交错展示触发、Agent 发言、动作�
   expect(entries.map(entry => entry.querySelector("time")?.dateTime)).toEqual([1, 2, 3, 4, 5, 7, 8, 9].map(at));
   expect(entries.map(entry => entry.textContent)).toEqual(expect.arrayContaining([
     expect.stringContaining("开始核对"), expect.stringContaining("读取文件"), expect.stringContaining("发现新资料"),
-    expect.stringContaining("替换文件"), expect.stringContaining("结果未知"), expect.stringContaining("等待核对回执"),
+    expect.stringContaining("编辑文件"), expect.stringContaining("结果待核对"), expect.stringContaining("等待核对回执"),
   ]));
-  fireEvent.click(within(entries[4]).getByText("替换文件"));
+  fireEvent.click(within(entries[4]).getByText("编辑文件"));
+  expect(within(entries[4]).getByText("原生工具")).toBeVisible();
   expect(within(entries[4]).getByText("update.txt")).toBeVisible();
 });
 
