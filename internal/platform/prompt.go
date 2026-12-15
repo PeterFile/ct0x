@@ -71,6 +71,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		var assignment domain.ID
 		var task domain.TaskDetails
 		guest := false
+		var reviewCopy *contextpack.ReviewCopy
 		if job.turn.TaskID == "" {
 			input.SubareaID = input.Pending[0].SubareaID
 			for _, message := range input.Pending {
@@ -89,6 +90,10 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 					return err
 				}
 				input.TaskBoard = []contextpack.TaskCard{area}
+				reviewCopy = area.ReviewCopy
+				if reviewCopy != nil {
+					req.SystemPrompt += " 评审时只读 review_copy 指明的工作副本，按 base_commit 核对改动。执行中的内容可能变化。缺少路径或无法读取时说明原因，不要把原目录当成未合回的结果。"
+				}
 				guest = area.OwnerID != job.member.ID || isDiscussionWake(job.wakeup.Reason)
 				if job.wakeup.Reason == "work_handback" {
 					req.SystemPrompt += " 负责人向你交回了工作报告。用 read_task_progress 查看报告，不重复派工。"
@@ -247,9 +252,10 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		}
 		serialized, err := json.Marshal(struct {
 			Policy        domain.ID
-			Coordinator   domain.ID `json:"coordinator,omitempty"`
-			Subarea       domain.ID `json:"subarea,omitempty"`
-			Guest         bool      `json:"guest,omitempty"`
+			Coordinator   domain.ID               `json:"coordinator,omitempty"`
+			Subarea       domain.ID               `json:"subarea,omitempty"`
+			Guest         bool                    `json:"guest,omitempty"`
+			ReviewCopy    *contextpack.ReviewCopy `json:"review_copy,omitempty"`
 			Task          domain.ID
 			Assignment    domain.ID
 			TaskRevision  int64
@@ -266,7 +272,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			ThinkingLevel string
 			Summary       *contextpack.Summary        `json:"Summary,omitempty"`
 			Worktree      *contextpack.WorktreeTarget `json:"Worktree,omitempty"`
-		}{p.ID, p.CoordinatorMemberID, input.SubareaID, guest, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Permissions, input.Facts, input.Experience, skillIDs, job.node.ID, status.Selection(), status.PiAccountProvider, req.Model, req.ThinkingLevel, input.Summary, input.Worktree})
+		}{p.ID, p.CoordinatorMemberID, input.SubareaID, guest, reviewCopy, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Permissions, input.Facts, input.Experience, skillIDs, job.node.ID, status.Selection(), status.PiAccountProvider, req.Model, req.ThinkingLevel, input.Summary, input.Worktree})
 		if err != nil {
 			return err
 		}
@@ -287,6 +293,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			if err != nil {
 				return nil, err
 			}
+			input.ReferenceRoots = referenceRoots(tx, scope, req.CWD, input.Pending, input.History)
 			packed, err := contextpack.Build(input)
 			if err != nil {
 				return nil, err
@@ -318,6 +325,9 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			return err
 		}
 		req.ContextGeneration = contextGeneration(job.session, plan.revision)
+		if len(input.ReferenceRoots) > 0 {
+			req.SystemPrompt += " 按 copy_id 查 reference_roots 核对其他副本的根目录。空值表示来源失效，不能改用当前目录的同名文件。"
+		}
 		req.Prompt = string(packed)
 		return nil
 	})

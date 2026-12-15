@@ -1,6 +1,7 @@
 package platform_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -130,7 +131,13 @@ func TestReferenceCopiesVerifyIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := nextRun(t, f.p)
-	if strings.Contains(run.Prompt, f.attempt.Worktree.Path) || !strings.Contains(run.Prompt, string(f.attempt.ID)) || run.CWD == f.attempt.Worktree.Path {
-		t.Fatal("引用必须只传副本标识，不切换工作目录或转授读取权限")
+	var packet struct {
+		Roots map[domain.ID]string `json:"reference_roots"`
+	}
+	if err := json.Unmarshal([]byte(run.Prompt), &packet); err != nil {
+		t.Fatal(err)
+	}
+	if len(packet.Roots) != 1 || packet.Roots[f.attempt.ID] != f.attempt.Worktree.Path || run.CWD == f.attempt.Worktree.Path {
+		t.Fatal("未向运行器提供其他副本的已核实位置，或切换了当前工作目录")
 	}
 }
