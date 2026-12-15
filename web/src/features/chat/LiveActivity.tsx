@@ -10,7 +10,7 @@ import type { AgentRun, Attempt, Member, Message, ReplySteps } from "../../api/t
 import { MessageContent } from "./MessageContent";
 import type { PreviewReference } from "./MessageContent";
 import { recipientNames } from "./mentions";
-import { usePermissionExpiry } from "../inbox/PermissionFacts";
+import { useDecisionExpiry } from "../inbox/Inbox";
 import "./live.css";
 
 const TraceDialog = lazy(() => import("../trace/TraceDialog").then(module => ({ default: module.TraceDialog })));
@@ -80,7 +80,7 @@ function Tools({ tools }: { tools: LiveTool[] }) {
 export function ReplyProgress({ message, steps, memberLabel, waitingUntil }: {
   message: Message; steps: ReplySteps; memberLabel: string; waitingUntil: number;
 }) {
-  const waiting = !usePermissionExpiry(waitingUntil);
+  const waiting = !useDecisionExpiry(waitingUntil);
   const attention = waiting || steps.state !== "succeeded" || !!steps.failed || !!steps.uncertain;
   const [open, setOpen] = useState(attention);
   useEffect(() => setOpen(attention), [attention]);

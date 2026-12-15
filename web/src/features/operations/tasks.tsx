@@ -3,7 +3,7 @@ import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { DecisionCard } from "../inbox/Inbox";
 import type {
-  Attempt, AttemptInput, Review, ReviewInput, Scope, Submission, SubmissionInput,
+  Attempt, AttemptInput, Decision, Review, ReviewInput, Scope, Submission, SubmissionInput,
   Task, TaskDetails, TaskInput, TaskStatus, TaskWorkInput, WorkInput,
 } from "../../api/types";
 import {
@@ -163,6 +163,12 @@ function CreateTaskForm({ context, write, path, drafts, onSelect }: ViewProps & 
 function TaskDetailsView(props: TaskProps) {
   const { task, path, write, context } = props;
   const done = task.status === "accepted" || task.status === "cancelled";
+  const decisions = new Map<string, Decision>();
+  for (const item of context.taskDecisions ?? []) {
+    if (done && item.status !== "answered") continue;
+    if (item.task_id === task.id && item.task_revision === task.revision &&
+        item.project_id === task.project_id && item.channel_id === task.channel_id) decisions.set(item.id, item);
+  }
   const originMessage = task.mandate?.origin_message_id;
   const mandateStates = { active: "有效", revoked: "已撤销", superseded: "已替代" };
   return <>
@@ -175,9 +181,8 @@ function TaskDetailsView(props: TaskProps) {
       </div>
     </div>
     {task.description && <p className="ops-prose">{task.description}</p>}
-    {!done && context.taskAuthorizations?.filter(item => item.task_id === task.id && item.task_revision === task.revision)
-      .map(item => <DecisionCard key={`${item.id}:${item.version}`} decision={item} members={context.members}
-        request={context.request} onAnswer={() => context.onDecisionChange?.()} />)}
+    {[...decisions.values()].map(item => <DecisionCard key={`${item.id}:${item.version}`} decision={item} members={context.members}
+      request={context.request} onAnswer={() => context.onDecisionChange?.()} />)}
     <Facts rows={[
       ["补充要求", task.acceptance],
       ["负责成员", task.assignee_member_id && <MemberName id={task.assignee_member_id} distinguish>

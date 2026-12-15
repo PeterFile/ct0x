@@ -1,0 +1,49 @@
+.question-form {
+  max-width: 36rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  border-radius: var(--radius-control);
+  border-inline-start: 3px solid var(--color-brand);
+  background: var(--color-raised);
+  font-size: var(--text-small);
+  line-height: var(--leading-body);
+}
+.question-card .decision-author .avatar-art { position: static; }
+.message-body .question-card { margin-block: 6px; }
+.question-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 14px;
+}
+.question-heading, .question-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.question-heading { justify-content: space-between; }
+.question-heading h3 { margin: 0; font-size: var(--text-body); color: var(--color-heading); }
+.question-heading > span, .question-form legend span { flex: none; color: var(--color-muted); font-size: var(--text-meta); }
+.question-form p, .question-form ol, .question-answers { margin: 0; white-space: pre-wrap; }
+.question-form p, .question-form ol { color: var(--color-muted); }
+.question-form ol { padding-left: 20px; }
+.question-form fieldset { margin: 0; padding: 0; border: none; min-width: 0; }
+.question-form legend { padding: 0; font-weight: 600; max-width: 100%; }
+.question-form .decision-option { min-height: 42px; }
+.question-form .decision-option small { color: var(--color-muted); }
+.question-form .decision-option strong { display: block; }
+.question-card .question-form textarea { width: 100%; min-height: 40px; line-height: var(--leading-body); padding: 9px; resize: vertical; }
+.question-form fieldset textarea { margin-top: 8px; }
+.question-actions { flex-wrap: wrap; justify-content: end; }
+.question-form button { min-height: 36px; padding-inline: 10px; }
+.question-form .question-link { background: transparent; border: 0; padding-inline: 0; color: var(--color-accent); margin-right: auto; }
+.question-form .question-link:hover { text-decoration: underline; }
+.message-body .decision-receipt { max-width: 36rem; margin-block: 6px; font-size: var(--text-small); }
+.message-body .decision-receipt .decision-author { display: none; }
+.message-body .decision-receipt .decision-body { padding: 12px; }
+.ops .decision-receipt > summary::after { content: none; }
+@container (max-width: 300px) {
+  .question-form { padding: 10px; }
+  .question-form button { padding-inline: 6px; }
+  .question-form .question-link { padding-inline: 0; }
+}

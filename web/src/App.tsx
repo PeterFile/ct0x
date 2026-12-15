@@ -16,8 +16,9 @@ import { clearSentDraft } from "./features/chat/draft";
 import { useChatUploads } from "./features/chat/uploads";
 import { HistorySearch, type HistorySession } from "./features/chat/HistorySearch";
 import { captureReadingPosition } from "./features/chat/history";
-import { summarizeInbox } from "./features/inbox/inboxData";
+import { inlineDecisionKind, summarizeInbox } from "./features/inbox/inboxData";
 import { ChannelReceipts, DecisionCard, Inbox, InboxTrigger, pendingDecisionAnswer, useDecisionReminders } from "./features/inbox/Inbox";
+import { useQuestionReceipts } from "./features/inbox/QuestionCard";
 import { Members, Profiles } from "./features/members/People";
 import OperationsPanel from "./features/operations";
 import type { PanelContext } from "./features/operations/shared";
@@ -90,6 +91,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [restoredChat, setRestoredChat] = useState(0);
   const returnFocus = useRef<{ path: string; composer: boolean } | null>(null);
   const [answerIssue, setAnswerIssue] = useState("");
+  const [answerChannel, setAnswerChannel] = useState("");
   const [policyPreview, setPolicyPreview] = useState<string>();
   const [removedScopes, markRemoved] = useReducer((current: ReadonlySet<string>, path: string) => new Set(current).add(path), new Set<string>());
   const ticket = useRef(0);
@@ -131,6 +133,10 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const providers = useQuery<ProviderStatus[]>(page === "profiles" || memberPanel ? `${api}/providers` : "", revision("provider"));
   const decisionRevision = revision("decision") + projectRevision + revision("channel") + revision("grant");
   const receiptRevision = decisionRevision + revision("turn") + revision("delivery") + revision("workspace_operation") + Number(status === "live");
+  const answerRevision = revision("decision", scope) + revision("turn", scope) + revision("delivery", scope) +
+    revision("workspace_operation", scope) + revision("grant", scope) + Number(status === "live");
+  const answers = useQuestionReceipts(!scopeArchived && (path === answerChannel || scopedPage === "tasks") ? scope : undefined, answerRevision);
+  const answersByMessage = useMemo(() => new Map(answers?.map(item => [item.source_message_id, item])), [answers]);
   const inboxRevision = projectRevision + revision("channel") + revision("message") + revision("inbox");
   const unread = useQuery<InboxChannel[]>(`${api}/me/inbox`, inboxRevision);
   const summary = useMemo(() => summarizeInbox(unread.error ? undefined : unread.data), [unread.data, unread.error]);
@@ -145,7 +151,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const decisionsByMessage = useMemo(() => {
     const byMessage = new Map<string, Decision>();
     for (const decision of channelItems) {
-      if (waiting.has(decision.id) && decision.kind !== "authorization") continue;
+      if (waiting.has(decision.id) && !inlineDecisionKind(decision)) continue;
       if (!byMessage.has(decision.source_message_id)) {
         byMessage.set(decision.source_message_id, decision);
       }
@@ -287,7 +293,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }
 
   function openQuestion(decision: Decision) {
-    if (Operations && decision.kind === "authorization" && decision.question.action === "authorize_work") openAuthorization(decision);
+    if (Operations && inlineDecisionKind(decision) === "authorization") openAuthorization(decision);
     else reopenDecision(decision);
   }
 
@@ -367,7 +373,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     members={page ? emptyMembers : members.data ?? emptyMembers}
     focusedTask={operations === "tasks" ? focusedTask : undefined}
     focusedRun={operations === "runs" ? focusedRun : undefined}
-    taskAuthorizations={operations === "tasks" && !decisions.error && !scopeArchived ? channelItems.filter(item => item.kind === "authorization" && item.question.action === "authorize_work") : undefined}
+    taskDecisions={operations === "tasks" && !scopeArchived ? [
+      ...(decisions.error ? [] : channelItems.filter(inlineDecisionKind)), ...(answers ?? []),
+    ] : undefined}
     changesAccessRevision={projectRevision + channelRevision + revision("grant", operationScope)}
     messageRevision={operations === "tasks" ? revision("message", scope) : undefined}
     onOpenArtifacts={operations === "tasks" ? () => setPanel("artifacts") : undefined}
@@ -480,6 +488,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         uploads={chatUploads.uploads.filter(entry => entry.path === path)} onUpload={files => chatUploads.add(path, files)}
         onRetryUpload={entry => void chatUploads.retry(entry)} onRemoveUpload={chatUploads.remove}
         activity={activity} activityFresh={activityFresh} administratorId={channel?.default_chat_member_id}
+        answersByMessage={answersByMessage} onAnswerHistory={setAnswerChannel}
         decisionsByMessage={decisions.data && !decisions.error ? decisionsByMessage : undefined} onAnswer={refreshDecisions} onDecision={openQuestion} onSent={sendResult} /> :
         <div className="channel-empty">
           <Icon name={project ? "hash" : "folder"} size={38} />

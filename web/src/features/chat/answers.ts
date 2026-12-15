@@ -2,6 +2,8 @@ import { channelPath, getAnswerPath, pendingWrites, readLocal } from "../../api/
 import type { AnswerInput, Decision, Message } from "../../api/types";
 import { clearSentDraft, draftStorageKey, emptyDraft, type Draft, type Quote } from "./draft";
 
+export const answerDraftKey = ({ id, version }: Pick<Decision, "id" | "version">) => `aw:v1:answer:${id}:${version}`;
+
 export function canReply(path: string, quote: Quote, decision?: Decision): decision is Decision {
   return !!decision && decision.kind === "decision" && decision.status === "open" &&
     (!decision.question.action || decision.question.action === "native_reply") &&
@@ -54,5 +56,7 @@ export function clearSentAnswer(url: string, body: AnswerInput) {
   const draft = readLocal(draftStorageKey(path), emptyDraft);
   const target = draft.quote?.answer;
   if (!target || target.version !== body.version || getAnswerPath(target.id) !== url) return false;
-  return clearSentDraft(path + "/messages", { content: body.text, reply_to_message_id: source.message_id });
+  const cleared = clearSentDraft(path + "/messages", { content: body.text, reply_to_message_id: source.message_id });
+  if (cleared) localStorage.removeItem(answerDraftKey(target));
+  return cleared;
 }

@@ -152,7 +152,7 @@
 .inbox-empty { text-align: center; margin: 48px auto; color: var(--color-muted); }
 .inbox-empty p { margin-top: 12px; color: var(--color-heading); }
 
-article.decision-card, .ops .decision-card {
+article.decision-card, .message-body .decision-card, .ops .decision-card {
   display: grid;
   gap: 6px;
   min-width: 0;

@@ -229,3 +229,62 @@ it("从收件箱重试输入框原答复后只清除对应草稿", async () => {
   await screen.findByText(question.content);
   expect(input()).toHaveValue("");
 });
+
+it("问题卡待确认时输入框不能另发一份答复，重试原选项后保留输入框文字", async () => {
+  const { view, writes, onAnswer } = setup({ failOnce: true });
+  render(view(decision));
+  fireEvent.click(await screen.findByRole("radio", { name: "CSV" }));
+  fireEvent.click(screen.getByRole("button", { name: "提交答复" }));
+  const retry = await screen.findByRole("button", { name: "重试原答复" });
+  reply();
+  change("第二条草稿");
+  expect(submit()).toBeDisabled();
+  enter();
+  expect(writes).toHaveLength(1);
+  fireEvent.click(retry);
+  await waitFor(() => expect(onAnswer).toHaveBeenCalledTimes(1));
+  expect(writes[1]).toEqual(writes[0]);
+  expect(input()).toHaveValue("第二条草稿");
+});
+
+it("输入框作答成功只清除该版问题的卡片草稿", async () => {
+  const { view, onAnswer } = setup();
+  localStorage.setItem("aw:v1:answer:one:4", "另一个版本");
+  render(view(decision));
+  fireEvent.click(await screen.findByRole("radio", { name: "CSV" }));
+  expect(localStorage.getItem("aw:v1:answer:one:3")).toBeTruthy();
+  reply();
+  change("另存为表格");
+  enter();
+  await waitFor(() => expect(onAnswer).toHaveBeenCalledTimes(1));
+  expect(localStorage.getItem("aw:v1:answer:one:3")).toBeNull();
+  expect(localStorage.getItem("aw:v1:answer:one:4")).toBe("另一个版本");
+});
+
+it("引用问题到期时，原卡和输入框同时停止接收答复，成功步骤自动收起", async () => {
+  const pending = { ...decision, author_turn_id: "export" };
+  const { view, writes } = setup({ items: [{ ...question, reply_steps: {
+    turn_id: pending.author_turn_id, state: "succeeded", count: 1,
+    tools: [{ index: 1, kind: "read", name: "读取列名", state: "succeeded" }],
+  } }] });
+  const mounted = render(view(pending));
+  await screen.findByText(question.content);
+  reply();
+  change("导出表格");
+  expect(submit()).toBeEnabled();
+  vi.useFakeTimers();
+  try {
+    mounted.rerender(view({ ...pending, expires_at: new Date(Date.now() + 500).toISOString() }));
+    const progress = screen.getByLabelText("回复步骤");
+    expect(progress).toHaveAttribute("open");
+    expect(progress).toHaveTextContent("等待回答");
+    act(() => vi.advanceTimersByTime(501));
+    expect(screen.getByText(/问题已过期/)).toBeVisible();
+    expect(progress).not.toHaveAttribute("open");
+    expect(progress).toHaveTextContent("已完成 1 个步骤");
+    expect(submit()).toBeDisabled();
+    enter();
+    expect(writes).toEqual([]);
+    expect(input()).toHaveValue("导出表格");
+  } finally { vi.useRealTimers(); }
+});

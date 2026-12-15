@@ -4,12 +4,13 @@ import { Icon } from "../../Icon";
 import { ApiError, api, channelPath, errorText, getAnswerPath, pendingWrites, projectPath, readLocal, request, writeLocal, type ApiRequest, type Write } from "../../api/client";
 import { useCatalog } from "../../api/queries";
 import type { AnswerInput, Decision, InboxChannel, Member, Project, ReviewInput, Scope } from "../../api/types";
-import { clearSentAnswer } from "../chat/answers";
+import { answerDraftKey, clearSentAnswer } from "../chat/answers";
 import { Data, query, TechnicalFacts, usePage, useWrite } from "../operations/shared";
 import { projectMarks, type ProjectMark } from "../workspace/ProjectTree";
-import { groupInbox, type InboxRow, type InboxSummary, type InboxTab } from "./inboxData";
+import { groupInbox, inlineDecisionKind, type InboxRow, type InboxSummary, type InboxTab } from "./inboxData";
 import { InboxMessages } from "./InboxMessages";
-import { PermissionFacts, permissionLabel, usePermissionExpiry } from "./PermissionFacts";
+import { PermissionFacts, permissionLabel } from "./PermissionFacts";
+import { QuestionCard, restoreQuestionDraft, type QuestionDraft } from "./QuestionCard";
 import "./inbox.css";
 
 const labels: Record<Decision["kind"], string> = { decision: "业务决定", authorization: "授权", unblock: "解除阻塞", clarification: "澄清", handover: "任务交接" };
@@ -18,7 +19,22 @@ const effects: Record<string, string> = {
   continue_work: "继续工作", review_submission: "验收提交",
 };
 const reviewLabels = { accepted: "接纳提交", rejected: "拒收" };
-const initial = { text: "", option: "", member: "", permanent: false };
+const initial = { text: "", option: "", member: "", permanent: false, question: undefined as QuestionDraft | undefined };
+function readDraft(key: string, decision: Decision) {
+  const draft = readLocal(key, initial);
+  return inlineDecisionKind(decision) === "question" ? { ...initial, question: restoreQuestionDraft(decision.question, draft?.question) } : draft;
+}
+
+export function useDecisionExpiry(deadline: number) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!Number.isFinite(deadline) || deadline <= now) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(deadline - Date.now(), 2147483647));
+    return () => clearTimeout(timer);
+  }, [deadline, now]);
+  return !(deadline > now);
+}
+
 const WorktreeReviewDialog = lazy(() => import("../operations/WorktreeReviewDialog"));
 const receiptTime = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "medium" });
 
@@ -32,7 +48,7 @@ function receiptSummary(decision: Decision) {
   const review = decision.answer_review;
   const option = decision.question.options?.[decision.answer_option_index ?? -1];
   const outcome = review ? reviewLabels[review.outcome] : option?.label;
-  const note = review?.reason || decision.answer_text;
+  const note = decision.answers?.length ? decision.question.text : review?.reason || decision.answer_text;
   const stages = { saved: "答复已保存", received: "答复已接收", resumed: "工作已恢复" };
   return [stages[decision.answer_progress ?? "saved"], outcome, note === outcome ? undefined : note].filter(Boolean).join(" · ");
 }
@@ -49,27 +65,29 @@ type Props = {
 };
 
 export function DecisionCard({ decision, members, inline, focused, onOrigin, onOriginal, onAnswer, request: send = request }: Props) {
-  const localKey = `aw:v1:answer:${decision.id}:${decision.version}`;
-  const [draft, setDraft] = useState(() => readLocal(localKey, initial));
+  const localKey = answerDraftKey(decision);
+  const [draft, setDraft] = useState(() => readDraft(localKey, decision));
   const card = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const synchronize = (event: Event) => {
-      if (event.target !== card.current) setDraft(readLocal(localKey, initial));
+      if (event.target !== card.current) setDraft(readDraft(localKey, decision));
     };
     window.addEventListener(localKey, synchronize);
     return () => window.removeEventListener(localKey, synchronize);
-  }, [localKey]);
+  }, [localKey, decision]);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const [choosing, setChoosing] = useState(false);
   const [saved, setSaved] = useState<Decision>();
+  const [invalid, setInvalid] = useState(false);
   const [reviewingWorktree, setReviewingWorktree] = useState(false);
   useEffect(() => {
     if (focused) card.current?.focus();
   }, [focused]);
-  const authorization = decision.kind === "authorization" && decision.question.action === "authorize_work";
-  const deadline = authorization && decision.status === "open" && decision.expires_at ? Date.parse(decision.expires_at) : Infinity;
-  const expired = usePermissionExpiry(deadline);
+  const cardKind = inlineDecisionKind(decision);
+  const authorization = cardKind === "authorization";
+  const deadline = cardKind && decision.status === "open" && decision.expires_at ? Date.parse(decision.expires_at) : Infinity;
+  const expired = useDecisionExpiry(deadline);
   const choices = useCatalog<Member>(choosing && !members && decision.channel_id ? `${channelPath(decision)}/members` : "", decision.version);
   const available = (members ?? choices.data)?.filter(member => member.status === "active");
   const path = getAnswerPath(decision.id);
@@ -121,6 +139,19 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
         }
       }
     }
+    await sendAnswer(body);
+  }
+
+  async function sendAnswer(body: AnswerInput) {
+    if (busy || receipt.status !== "open" || invalid || !(deadline > Date.now())) return;
+    if (decision.kind === "authorization" || question.action === "authorize_work") {
+      const index = body.option_index;
+      if (!authorization || index === undefined || !Number.isInteger(index) || unavailable.has(index) ||
+          !question.options?.[index] || body.answers?.length || body.chat_source) {
+        setFailure("授权需要明确选择当前可用的选项，请核对原申请。");
+        return;
+      }
+    }
     setBusy(true);
     setFailure("");
     try {
@@ -136,10 +167,28 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
     } catch (error) {
       setFailure(errorText(error));
       if (error instanceof ApiError && [403, 404, 409, 412].includes(error.status)) {
+        if (cardKind === "question") setInvalid(true);
         onAnswer(undefined, "本次答复未生效，请核对最新事项和已答回执。" + errorText(error));
       }
     } finally { setBusy(false); }
   }
+
+  const source = (origin || onOrigin) && <header className="decision-origin">
+    {origin && <span><Icon name={decision.channel_id ? "hash" : "folder"} size={17} />{origin}</span>}
+    {onOriginal && <button type="button" onClick={onOriginal}>查看原消息</button>}
+    {onOrigin && <button type="button" onClick={onOrigin}>{decision.status === "answered" && decision.answer_message_id ? "查看原频道答复" : "打开来源频道"}</button>}
+  </header>;
+  const Card = inline ? "section" : "article";
+  if (cardKind === "question" && !answered) return <Card className="decision-card question-card" ref={card} tabIndex={-1}>
+    {!inline && source}
+    {!inline && <div className="decision-author">
+      <Avatar id={authorId || decision.id} kind={kind} size={24} />
+      <MemberName id={authorId} distinguish>{author}</MemberName>
+    </div>}
+    <QuestionCard decision={receipt} inline={inline} draft={draft.question} update={question => update({ ...draft, question })}
+      busy={busy} pending={pendingAnswer} invalid={invalid} expired={expired} submit={body => void sendAnswer(body)} />
+    {failure && <p role="alert">{failure}</p>}
+  </Card>;
 
   const details = authorization && !answered && <PermissionFacts decision={decision} members={members}
     selected={pendingAnswer?.option_index ?? (inline ? undefined : optionIndex)} />;
@@ -177,7 +226,7 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
         <span>{labels[decision.kind]}</span>
         {decision.created_at && <time dateTime={decision.created_at}>{receiptTime.format(new Date(decision.created_at))}</time>}
       </div>
-      <h3>{question.text}</h3>
+      {receipt.answers?.length ? <p className="question-answers">{receipt.answer_text}</p> : <h3>{question.text}</h3>}
       {experience && <dl>
         <dt>问题</dt><dd>{experience.problem}</dd>
         <dt>结论</dt><dd>{experience.decision}</dd>
@@ -246,12 +295,8 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
       {failure && <p role="alert">{failure}</p>}
     </div>
   );
-  return <article className="decision-card" ref={card} tabIndex={-1}>
-    {(origin || onOrigin) && <header className="decision-origin">
-      {origin && <span><Icon name={decision.channel_id ? "hash" : "folder"} size={17} />{origin}</span>}
-      {onOriginal && <button type="button" onClick={onOriginal}>查看原消息</button>}
-      {onOrigin && <button type="button" onClick={onOrigin}>{decision.status === "answered" && decision.answer_message_id ? "查看原频道答复" : "打开来源频道"}</button>}
-    </header>}
+  return <Card className="decision-card" ref={card} tabIndex={-1}>
+    {!inline && source}
     {answered ? <details className="decision-receipt">
       <summary>
         <Icon name="check" size={18} />
@@ -261,7 +306,7 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
       </summary>
       {body}
     </details> : body}
-  </article>;
+  </Card>;
 }
 
 export function ChannelReceipts({ scope, revision, members, onOrigin, onAnswer }: {

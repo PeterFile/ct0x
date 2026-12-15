@@ -493,6 +493,12 @@ export interface QuestionItem {
   options: QuestionOption[];
 }
 
+export interface QuestionAnswer {
+  question_id: ID;
+  option_ids?: ID[];
+  text?: string;
+}
+
 export interface DecisionQuestion {
   items?: QuestionItem[];
   text: string;
@@ -531,6 +537,7 @@ export interface Decision extends Scope {
   answer_id?: ID;
   answer_progress?: "saved" | "received" | "resumed";
   answer_text?: string;
+  answers?: QuestionAnswer[];
   answer_option_index?: number;
   answer_review?: Omit<ReviewInput, "submission_id">;
   answer_message_id?: ID;
@@ -551,6 +558,7 @@ export interface SubmissionReceipt {
 }
 
 export interface AnswerInput {
+  answers?: QuestionAnswer[];
   chat_source?: Scope & { message_id: ID };
   version: number;
   text?: string;
@@ -1317,7 +1325,7 @@ export interface MemberTools {
     report_delegation_id?: ID;
     latest_report?: string;
   }>;
-  propose_task_decision: Command<ToolWrite & { task_id?: ID; question: string; facts?: string; options?: DecisionOption[]; recommended?: number }, Decision>;
+  propose_task_decision: Command<ToolWrite & { task_id?: ID; question: string; facts?: string; items?: QuestionItem[]; options?: DecisionOption[]; recommended?: number }, Decision>;
   delegate_work: Command<ToolWrite & DelegationInput & { task_id: ID }, WorkDelegation>;
   handback_work: Command<ToolWrite & HandbackInput & { task_id: ID; delegation_id?: ID }, WorkReport>;
   submit_result: Command<ToolWrite & Omit<SubmissionInput, "attempt_id">, Submission>;

@@ -1,15 +1,4 @@
-import { useEffect, useState } from "react";
 import type { Decision, DecisionOption, Member } from "../../api/types";
-
-export function usePermissionExpiry(deadline: number) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!Number.isFinite(deadline) || deadline <= now) return;
-    const timer = setTimeout(() => setNow(Date.now()), Math.min(deadline - Date.now(), 2147483647));
-    return () => clearTimeout(timer);
-  }, [deadline, now]);
-  return !(deadline > now);
-}
 
 export function permissionLabel(option: DecisionOption, members?: Member[], inline?: { single: boolean; write: boolean }) {
   if (inline && option.effect === "dismiss") return "拒绝并继续讨论";

@@ -6,7 +6,8 @@ import type { LiveRunActivity } from "../../api/liveActivity";
 import type { AnswerInput, Decision, Member, Message, MessageInput, MessageResult, Policy, RerouteMessageInput } from "../../api/types";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
-import { DecisionCard } from "../inbox/Inbox";
+import { DecisionCard, pendingDecisionAnswer, useDecisionExpiry } from "../inbox/Inbox";
+import { inlineDecisionKind } from "../inbox/inboxData";
 import { MemberAvatar } from "../members/MemberAvatar";
 import { useFeed, useTimeline } from "./history";
 import { useMessageRecovery } from "./MessageRecovery";
@@ -78,6 +79,8 @@ type Props = {
   jump?: { id: string; ticket: number };
   mention?: { id: string; ticket: number };
   decisionsByMessage?: ReadonlyMap<string, Decision>;
+  answersByMessage?: ReadonlyMap<string, Decision>;
+  onAnswerHistory?: (path: string) => void;
   activity?: ReadonlyMap<string, LiveRunActivity>;
   activityFresh?: boolean;
   attachment?: { ticket: number; markdown: string };
@@ -98,7 +101,7 @@ export function Chat({
   channelName, administratorId, path, members, messageRevision,
   changes,
   receiptRevision = 0, policyRevision = 0, visible, readOnly = false,
-  jump, mention, decisionsByMessage, activity, activityFresh = false,
+  jump, mention, decisionsByMessage, answersByMessage, onAnswerHistory, activity, activityFresh = false,
   attachment, onAttached, uploads, onUpload, onRetryUpload, onRemoveUpload,
   onDecision, onAnswer,
   taskReference, onTaskReferenced, onOpenTask, onSent,
@@ -115,6 +118,10 @@ export function Chat({
   const policy = useQuery<Policy>(policyAttempt ? path + "/policy" : "", policyRevision + policyAttempt);
   const feed = useFeed(path, messageRevision, activityFresh);
   const timeline = useTimeline(path, visible, feed, jump);
+  const hasAnswers = feed.items.some(item => item.source_kind === "local_user_policy" && item.reply_to_message_id);
+  useEffect(() => {
+    if (hasAnswers && !readOnly) onAnswerHistory?.(path);
+  }, [hasAnswers, readOnly, onAnswerHistory, path]);
   const changed = useReplyChanges(changes, feed.items, receiptRevision, activityFresh);
   const receipts = useSubmissionReceipts(path, feed.items, receiptRevision, activityFresh);
   const quoteContent = draft.quote?.content;
@@ -135,9 +142,13 @@ export function Chat({
   const retryAnswer = pending && pending.path !== messagesPath ? pending.body as AnswerInput : undefined;
   const original = retryAnswer ? undefined : pending?.body as MessageInput | undefined;
   const target = plainReply(draft) && !original ? draft.quote?.answer : undefined;
-  const question = draft.quote && decisionsByMessage?.get(draft.quote.id);
+  const questionId = retryAnswer?.chat_source?.message_id ?? draft.quote?.id;
+  const question = questionId ? decisionsByMessage?.get(questionId) : undefined;
   const answering = !!target || !!retryAnswer;
-  const stale = !retryAnswer && target && (!draft.quote || !canReply(path, draft.quote, question) ||
+  const deadline = answering && question?.expires_at ? Date.parse(question.expires_at) : Infinity;
+  const expired = useDecisionExpiry(deadline);
+  const waitingForCard = !retryAnswer && target && question && pendingDecisionAnswer(question, pendingWrites());
+  const stale = expired || waitingForCard || !retryAnswer && target && (!draft.quote || !canReply(path, draft.quote, question) ||
     question.id !== target.id || question.version !== target.version ||
     (target.automatic && (decisionsByMessage?.size !== 1 || feed.items.at(-1)?.id !== draft.quote.id)));
   const uploadBlocked = uploads.length > 0 && !pending;
@@ -282,7 +293,7 @@ export function Chat({
           chat_source: { project_id: question.project_id, channel_id: question.channel_id, message_id: question.source_message_id },
         });
         const url = pending?.path ?? (target && getAnswerPath(target.id));
-        if (!url || !body?.text) return;
+        if (!url || !body?.text || !(deadline > Date.now())) return;
         const receipt = await request<Decision>(url, { method: "POST", body, key: pending?.key });
         if (receipt.status !== "answered") {
           setFailure("服务尚未确认作答。");
@@ -350,9 +361,13 @@ export function Chat({
             const grouped = consecutive && !interrupted;
             const steps = replies.attached.get(message.id) ?? message.reply_steps;
             const sender = message.source_kind === "member" ? memberById.get(message.sender_id) : undefined;
-            const decision = decisionsByMessage?.get(message.id);
+            const answered = answersByMessage?.get(message.id);
+            const decision = answered ?? decisionsByMessage?.get(message.id);
+            const cardKind = answered ? "question" : decision && inlineDecisionKind(decision);
+            const card = !readOnly && decision && cardKind && onAnswer && <DecisionCard inline key={`${decision.id}:${decision.version}`}
+              decision={decision} members={members} onAnswer={onAnswer} />;
+            const questionCard = cardKind === "question" && card;
             const receipt = receipts.byMessage?.get(message.id);
-            const authorization = decision?.kind === "authorization" && decision.question.action === "authorize_work";
             const timestamp = <time dateTime={message.created_at} title={stamp}>{time}</time>;
             return <Fragment key={message.id}>
               {divider && <div className="message-date" role="separator" aria-label={divider}>{divider}</div>}
@@ -369,8 +384,8 @@ export function Chat({
                     {message.source_kind === "member" && <span className="app-badge">{sender && sender.id === administratorId ? "管理员" : "应用"}</span>}
                     {timestamp}
                   </header>}
-                  <MessageContent content={message.content} path={path} onPreview={setPreview} recipients={message.recipient_member_ids} names={names}
-                    discussion={message.source_kind === "member" && !message.task_id && !decision} />
+                  {questionCard || <MessageContent content={message.content} path={path} onPreview={setPreview} recipients={message.recipient_member_ids} names={names}
+                    discussion={message.source_kind === "member" && !message.task_id && !decision} />}
                   {message.source_kind === "member" && steps && steps.count > 0 &&
                     <ReplyProgress key={steps.turn_id} steps={steps} message={message} memberLabel={label(message)}
                       waitingUntil={replies.waitingUntil(message, steps)} />}
@@ -387,10 +402,9 @@ export function Chat({
                   {(message.route?.status !== "clarification" || !decisionsByMessage || decision) &&
                     <MessageRouting recovery={recovery.get(message.id)} message={message} members={activeMembers} memberNames={names} path={messagesPath} readOnly={readOnly}
                       onRerouted={result => { add([result.message]); onSent(result); }} />}
-                  {!readOnly && authorization && onAnswer && <DecisionCard inline key={`${decision.id}:${decision.version}`}
-                    decision={decision} members={members} onAnswer={onAnswer} />}
-                  {!readOnly && decision && <button type="button" className="message-decision" onClick={() => onDecision(decision)}>
-                    <Icon name="decisions" size={16} />{authorization ? "查看授权预览" : "查看待决事项"}
+                  {cardKind === "authorization" && card}
+                  {!readOnly && decision && !questionCard && <button type="button" className="message-decision" onClick={() => onDecision(decision)}>
+                    <Icon name="decisions" size={16} />{cardKind === "authorization" ? "查看授权预览" : "查看待决事项"}
                   </button>}
                 </div>
                 <MessageActions content={message.content} onReply={readOnly ? undefined : () => {
@@ -464,7 +478,7 @@ export function Chat({
               </button>
             </div>}
             {target && !pending && <div className="mention-hint">
-              {stale ? "问题已变化或暂时无法核对，请重新选择。" : "发送后将答复这个问题。"}
+              {waitingForCard ? "原答复尚未确认，请在问题卡重试。" : stale ? "问题已变化或暂时无法核对，请重新选择。" : "发送后将答复这个问题。"}
               <button type="button" onClick={() => {
                 storeDraft({ ...draft, ordinary: true, quote: target.automatic ? undefined : { ...draft.quote!, answer: undefined } });
                 textarea.current?.focus();
