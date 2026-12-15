@@ -107,8 +107,13 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				} else {
 					req.SystemPrompt += " 你仍是本子区负责人。结合上下文判断用户意图。追问旧结果、讨论和供参考的信息只答复。明确续改时用 coordinate_task 的 append 向本区追加本轮 source_message_id，不重投已排队的输入。"
 				}
-			} else if err := loadChatBoard(tx, job, p, &input); err != nil {
-				return err
+			} else {
+				if teamCoordinator(p, job.member.ID) && memberAllowsTool(job.member, domain.ToolCoordinateTask) {
+					req.SystemPrompt += " 相关追加用 coordinate_task 的 append 指向已有 task_id 和本轮 source_message_id。发现偏差可用 pause 请求暂停并用 correction 说明原因。根据回执区分已请求暂停和已暂停。用户明确要求后才用 resume 恢复。"
+				}
+				if err := loadChatBoard(tx, job, p, &input); err != nil {
+					return err
+				}
 			}
 		} else {
 			task, err = tx.Task(scope, job.turn.TaskID)

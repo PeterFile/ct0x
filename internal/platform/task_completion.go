@@ -8,7 +8,7 @@ import (
 )
 
 func requireCompletedTaskAttempt(r domain.Reader, task domain.TaskDetails, a domain.Attempt, turn domain.Turn) error {
-	if task.ProjectID != turn.ProjectID || task.ChannelID != turn.ChannelID || a.ProjectID != turn.ProjectID || a.ChannelID != turn.ChannelID ||
+	if task.PauseState != "" || task.ProjectID != turn.ProjectID || task.ChannelID != turn.ChannelID || a.ProjectID != turn.ProjectID || a.ChannelID != turn.ChannelID ||
 		task.ID != a.TaskID || task.Revision != a.TaskRevision ||
 		a.TurnID != turn.ID || turn.TaskID != task.ID || task.AssigneeMemberID != turn.MemberID ||
 		a.State != domain.RunSucceeded || turn.State != domain.RunSucceeded || turn.Receipt == nil ||

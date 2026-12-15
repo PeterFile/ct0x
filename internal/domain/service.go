@@ -176,6 +176,8 @@ type Service interface {
 	Tasks(context.Context, Scope, PageQuery) (Page[Task], error)
 	Task(context.Context, Scope, ID) (TaskDetails, error)
 	CreateSubarea(context.Context, Scope, SubareaInput, Mutation) (Task, error)
+	SyncMessage(context.Context, Scope, ID, SyncMessageInput, Mutation) (TaskWorkInput, error)
+	SetTaskPause(context.Context, Scope, ID, bool, Mutation) (Task, error)
 	CreateTask(context.Context, Scope, TaskInput, Mutation) (Task, error)
 	CancelTask(context.Context, Scope, ID, string, Mutation) (Task, error)
 	Attempts(context.Context, Scope, ID, PageQuery) (Page[Attempt], error)

@@ -315,6 +315,9 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			if err != nil {
 				return err
 			}
+			if task.PauseState != "" {
+				return domain.Conflict
+			}
 			if task.Status != domain.TaskOpen || task.Assignment == nil || task.Mandate == nil ||
 				task.Assignment.ID != w.AssignmentID || task.Assignment.MandateID != task.Mandate.ID {
 				return suppress()
@@ -379,7 +382,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 					return err
 				}
 				switch w.Reason {
-				case "decision_answer", "task_input", "delegation_report":
+				case "decision_answer", "task_input", "delegation_report", "task_resume":
 					if attempt.Worktree != nil {
 						previousWorktree = attempt.ID
 					}

@@ -41,6 +41,10 @@ func (r repository) WorktreeContinuationMatches(w domain.Wakeup, previous domain
 				AND COALESCE(d.question_json->>'action','')='' AND d.assignment_id=a.id AND d.task_revision=?7
 				AND d.owner_member_id=w.member_id AND d.author_member_id=d.owner_member_id
 				AND d.mandate_id=g.id AND d.authority_generation=g.authority_generation))
+			OR (w.reason='task_resume' AND m.sender_id='platform' AND m.source_kind='platform' AND m.task_id=w.task_id AND EXISTS(
+				SELECT 1 FROM audit_events e WHERE e.entity_type='task_pause' AND e.entity_id=w.task_id AND e.event_type='resumed'
+				AND e.project_id=w.project_id AND e.channel_id=w.channel_id AND e.payload_json->>'notice_id'=m.id
+				AND e.payload_json->>'assignment_id'=w.assignment_id))
 			OR (w.reason='task_input' AND m.sender_id='user' AND m.source_kind='local_user_chat' AND EXISTS(
 				SELECT 1 FROM task_work_inputs i WHERE i.source_message_id=m.id AND i.project_id=w.project_id AND i.channel_id=w.channel_id
 				AND i.task_id=w.task_id AND i.assignment_id=a.id AND i.task_revision=?7 AND i.mandate_id=g.id

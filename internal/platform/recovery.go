@@ -96,7 +96,7 @@ func (s *Service) StartAttempt(ctx context.Context, scope domain.Scope, id domai
 		if err != nil {
 			return a, err
 		}
-		if t.Status != domain.TaskOpen || t.Assignment == nil || t.Mandate == nil || t.Mandate.ID != t.Assignment.MandateID {
+		if t.PauseState != "" || t.Status != domain.TaskOpen || t.Assignment == nil || t.Mandate == nil || t.Mandate.ID != t.Assignment.MandateID {
 			return a, domain.Forbidden
 		}
 		if t.ActiveAttemptID != "" {

@@ -53,6 +53,19 @@ func (s *Service) CreateSubarea(ctx context.Context, scope domain.Scope, in doma
 
 var ownerUnavailable = domain.Problem{Code: domain.PreconditionFailed, Message: "原负责人当前不可用，请检查成员和运行器，或明确指定接手人"}
 
+func (s *Service) SyncMessage(ctx context.Context, scope domain.Scope, id domain.ID, in domain.SyncMessageInput, m domain.Mutation) (domain.TaskWorkInput, error) {
+	return mutateScope(ctx, s, "sync_message:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.TaskWorkInput, error) {
+		source, err := tx.Message(scope, id)
+		if err != nil {
+			return domain.TaskWorkInput{}, err
+		}
+		if !localRouteTextInScope(scope, source) || source.SubareaID != "" {
+			return domain.TaskWorkInput{}, domain.Forbidden
+		}
+		return appendChatInput(tx, events, source, in.TaskID, "sync", "")
+	})
+}
+
 func appendChatInput(tx domain.Transaction, events *[]domain.Event, source domain.Message, target domain.ID, action string, nextOwner domain.ID) (domain.TaskWorkInput, error) {
 	var out domain.TaskWorkInput
 	record := domain.IdempotencyRecord{Operation: "forward_task_input", ActorID: domain.LocalUser, ScopeID: target, Key: string(source.ID), PayloadSHA256: hash(source.Content), CreatedAt: now()}
@@ -80,6 +93,9 @@ func appendChatInput(tx domain.Transaction, events *[]domain.Event, source domai
 			return out, err
 		}
 	}
+	if task.Status != domain.TaskOpen && action == "sync" {
+		return out, domain.Problem{Code: domain.Conflict, Message: "请选择活跃的子区"}
+	}
 	if err := activeChatAssignment(task); err != nil {
 		return out, err
 	}
@@ -94,7 +110,7 @@ func appendChatInput(tx domain.Transaction, events *[]domain.Event, source domai
 		return out, domain.PreconditionFailed
 	}
 	input := source
-	if action == "append" && source.SubareaID != target {
+	if (action == "sync" || action == "append") && source.SubareaID != target {
 		input = quotedMessage(source.Scope, domain.LocalUser, domain.SourceUser, source.Content, source)
 		input.SubareaID, input.TaskID = target, target
 		input.References, err = messageReferences(tx, source.Scope, source.References)
@@ -127,11 +143,80 @@ func appendChatInput(tx domain.Transaction, events *[]domain.Event, source domai
 	return out, tx.CompleteIdempotency(record)
 }
 
+func (s *Service) SetTaskPause(ctx context.Context, scope domain.Scope, id domain.ID, paused bool, m domain.Mutation) (domain.Task, error) {
+	action := "resume"
+	if paused {
+		action = "pause"
+	}
+	return mutateScope(ctx, s, action+"_task:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Task, error) {
+		task, err := tx.Task(scope, id)
+		if err != nil {
+			return task.Task, err
+		}
+		return setTaskPause(tx, events, scope, task, domain.LocalUser, paused, "")
+	})
+}
+
+func setTaskPause(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, task domain.TaskDetails, actor domain.ID, paused bool, correction string) (domain.Task, error) {
+	if task.Status != domain.TaskOpen || task.Assignment == nil {
+		return task.Task, domain.Conflict
+	}
+	if !paused && task.PauseState == domain.TaskPauseRequested {
+		return task.Task, domain.Problem{Code: domain.PreconditionFailed, Message: "已请求暂停，请等到子区已暂停后再继续工作"}
+	}
+	if len(correction) > 8192 {
+		return task.Task, domain.Invalid
+	}
+	if correction != "" {
+		note, err := recordTaskMessage(tx, events, scope, task.ID, actor, domain.SourceMember, correction)
+		if err != nil {
+			return task.Task, err
+		}
+		if err := linkTaskMessage(tx, scope, task.ID, note.ID, actor, "correction"); err != nil {
+			return task.Task, err
+		}
+	}
+	if (task.PauseState != "") != paused {
+		event := "resumed"
+		if paused {
+			event = "pause_requested"
+		}
+		var notice domain.Message
+		if !paused && task.ActiveAttemptID != "" {
+			previous, err := tx.Attempt(scope.ProjectID, task.ActiveAttemptID)
+			if err != nil {
+				return task.Task, err
+			}
+			if previous.State == domain.RunSucceeded {
+				pending, err := tx.TaskWorkPending(previous)
+				if err != nil {
+					return task.Task, err
+				}
+				if !pending {
+					notice, err = recordTaskMessage(tx, events, scope, task.ID, domain.Platform, domain.SourcePlatform, "已恢复，请按子区中的补充说明继续工作")
+					if err != nil {
+						return task.Task, err
+					}
+					if _, err := enqueue(tx, events, notice, task.AssigneeMemberID, domain.Wakeup{Reason: "task_resume", TaskID: task.ID, AssignmentID: task.Assignment.ID}); err != nil {
+						return task.Task, err
+					}
+				}
+			}
+		}
+		if err := tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: scope, ActorID: actor, Type: event, EntityType: "task_pause", EntityID: task.ID, Payload: auditPayload(map[string]domain.ID{"notice_id": notice.ID, "assignment_id": task.Assignment.ID}), CreatedAt: now()}); err != nil {
+			return task.Task, err
+		}
+		emit(events, domain.EventTask, scope, task.ID)
+	}
+	updated, err := tx.TaskView(scope, task.ID)
+	return updated.Task, err
+}
+
 func coordinateTask(tx domain.Transaction, events *[]domain.Event, a access, in domain.ToolCoordinateTaskInput) (domain.Task, error) {
 	if a.wakeup.TaskID != "" || a.turn.AcceptedAt == nil {
 		return domain.Task{}, domain.Forbidden
 	}
-	if in.TaskID == "" || in.Action != "append" {
+	if in.TaskID == "" || in.Correction != "" && in.Action != "pause" {
 		return domain.Task{}, domain.Invalid
 	}
 	messages, err := runBatchMessages(tx, a.turn)
@@ -160,6 +245,9 @@ func coordinateTask(tx domain.Transaction, events *[]domain.Event, a access, in 
 			source = item
 		}
 	}
+	if in.Action == "pause" {
+		return setTaskPause(tx, events, scope, task, a.member.ID, true, strings.TrimSpace(in.Correction))
+	}
 	if source.ID == "" {
 		return task.Task, domain.Forbidden
 	}
@@ -170,28 +258,37 @@ func coordinateTask(tx domain.Transaction, events *[]domain.Event, a access, in 
 	if blocked {
 		return task.Task, domain.Forbidden
 	}
-	record := admissionRecord(source)
-	prior, err := tx.ReserveIdempotency(record)
-	if err != nil {
-		return task.Task, err
-	}
-	if prior != nil {
-		var admitted chatAdmission
-		if err := json.Unmarshal(prior.Result, &admitted); err != nil {
+	switch in.Action {
+	case "cancel":
+		return task.Task, domain.Forbidden
+	case "resume":
+		return setTaskPause(tx, events, scope, task, a.member.ID, false, "")
+	case "append":
+		record := admissionRecord(source)
+		prior, err := tx.ReserveIdempotency(record)
+		if err != nil {
 			return task.Task, err
 		}
-		if admitted.Task == nil || admitted.Task.ID != task.ID {
-			return task.Task, domain.Problem{Code: domain.Conflict, Message: "这条原话已有任务安排，请勿重复派工"}
+		if prior != nil {
+			var admitted chatAdmission
+			if err := json.Unmarshal(prior.Result, &admitted); err != nil {
+				return task.Task, err
+			}
+			if admitted.Task == nil || admitted.Task.ID != task.ID {
+				return task.Task, domain.Problem{Code: domain.Conflict, Message: "这条原话已有任务安排，请勿重复派工"}
+			}
+			return *admitted.Task, nil
 		}
-		return *admitted.Task, nil
+		if _, err := appendChatInput(tx, events, source, task.ID, "append", ""); err != nil {
+			return task.Task, err
+		}
+		updated, err := tx.TaskView(scope, in.TaskID)
+		if err != nil {
+			return task.Task, err
+		}
+		record.Result = auditPayload(chatAdmission{Route: routeproposal.Proposal{Intent: routeproposal.ContinueTask, TaskID: task.ID}, Task: &updated.Task})
+		return updated.Task, tx.CompleteIdempotency(record)
+	default:
+		return task.Task, domain.Invalid
 	}
-	if _, err := appendChatInput(tx, events, source, task.ID, "append", ""); err != nil {
-		return task.Task, err
-	}
-	updated, err := tx.TaskView(scope, in.TaskID)
-	if err != nil {
-		return task.Task, err
-	}
-	record.Result = auditPayload(chatAdmission{Route: routeproposal.Proposal{Intent: routeproposal.ContinueTask, TaskID: task.ID}, Task: &updated.Task})
-	return updated.Task, tx.CompleteIdempotency(record)
 }
