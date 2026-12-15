@@ -174,9 +174,6 @@ func extractTask(r domain.Reader, source domain.Message, proposed routeproposal.
 	if len(constraints) != 0 {
 		candidate.input.Description += "\n" + strings.Join(constraints, "\n")
 	}
-	if route.Workspace.Need == routeproposal.WorkspaceWrite {
-		candidate.input.Kind = domain.CodingTask
-	}
 	return candidate, nil
 }
 

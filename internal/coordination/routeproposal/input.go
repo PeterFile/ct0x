@@ -16,7 +16,6 @@ const (
 	MaxInputBytes        = 24 * 1024
 	MaxTaskCandidates    = 12
 	MaxSpeakerCandidates = 12
-	MaxRootCandidates    = 8
 	MaxRecentMessages    = 5
 	maxTitleRunes        = 120
 	maxGoalRunes         = 400
@@ -29,14 +28,12 @@ type Input struct {
 	Quote         *Quote
 	Tasks         []TaskCandidate
 	Speakers      []SpeakerCandidate
-	Roots         []RootCandidate
 	TextSources   []TextSourceCandidate
 	RecentContext []ContextCandidate
 }
 
 type Project struct {
-	Name             string `json:"name"`
-	DefaultRootLabel string `json:"default_root_label,omitempty"`
+	Name string `json:"name"`
 }
 
 type Quote struct {
@@ -57,11 +54,6 @@ type SpeakerCandidate struct {
 	Role string
 }
 
-type RootCandidate struct {
-	ID    domain.ID `json:"-"`
-	Label string
-}
-
 type TextSourceCandidate struct {
 	ID   domain.ID `json:"-"`
 	Text string
@@ -77,7 +69,6 @@ type Request struct {
 	prompt   string
 	tasks    map[string]domain.ID
 	speakers map[string]Speaker
-	roots    map[string]domain.ID
 	sources  map[string]TextSourceCandidate
 }
 
@@ -88,7 +79,6 @@ type routeInput struct {
 	CurrentMessageRef string            `json:"current_message_ref"`
 	Quote             *quoteInput       `json:"quoted_in_reply,omitempty"`
 	Project           Project           `json:"current_project"`
-	Roots             []rootInput       `json:"visible_root_candidates"`
 	TextSources       []textSourceInput `json:"text_sources"`
 	RecentContext     []contextInput    `json:"recent_context,omitempty"`
 }
@@ -110,11 +100,6 @@ type quoteInput struct {
 	Message string `json:"message"`
 }
 
-type rootInput struct {
-	Ref   string `json:"ref"`
-	Label string `json:"label"`
-}
-
 type textSourceInput struct {
 	Ref  string `json:"ref"`
 	Text string `json:"text"`
@@ -128,18 +113,17 @@ type contextInput struct {
 
 func Build(in Input) (Request, error) {
 	if len(in.Message) > MaxMessageBytes || len(in.Tasks) > MaxTaskCandidates ||
-		len(in.Speakers) > MaxSpeakerCandidates || len(in.Roots) > MaxRootCandidates || len(in.RecentContext) > MaxRecentMessages ||
+		len(in.Speakers) > MaxSpeakerCandidates || len(in.RecentContext) > MaxRecentMessages ||
 		(in.Quote != nil && len(in.Quote.Message) > MaxQuoteBytes) {
 		return Request{}, ErrInputTooLarge
 	}
 	if !utf8.ValidString(in.Message) || strings.TrimSpace(in.Message) == "" ||
-		!validLabel(in.Project.Name, true, maxTitleRunes) || !validLabel(in.Project.DefaultRootLabel, false, maxTitleRunes) {
+		!validLabel(in.Project.Name, true, maxTitleRunes) {
 		return Request{}, ErrInvalidInput
 	}
 	request := Request{
 		tasks:    make(map[string]domain.ID, len(in.Tasks)),
 		speakers: make(map[string]Speaker, len(in.Speakers)),
-		roots:    make(map[string]domain.ID, len(in.Roots)),
 		sources:  make(map[string]TextSourceCandidate, len(in.TextSources)+1),
 	}
 	request.sources[currentMessageRef] = TextSourceCandidate{Text: in.Message}
@@ -149,7 +133,6 @@ func Build(in Input) (Request, error) {
 		Project:           in.Project,
 		Tasks:             make([]taskInput, 0, len(in.Tasks)),
 		Speakers:          make([]speakerInput, 0, len(in.Speakers)),
-		Roots:             make([]rootInput, 0, len(in.Roots)),
 		TextSources:       make([]textSourceInput, 0, len(in.TextSources)),
 	}
 	seenTasks := make(map[domain.ID]string, len(in.Tasks))
@@ -183,16 +166,6 @@ func Build(in Input) (Request, error) {
 		ref := "S" + strconv.Itoa(i+1)
 		seenSpeakers[speaker], request.speakers[ref] = struct{}{}, speaker
 		payload.Speakers = append(payload.Speakers, speakerInput{Ref: ref, Name: candidate.Name, Role: candidate.Role})
-	}
-	seenRoots := make(map[domain.ID]struct{}, len(in.Roots))
-	for i, root := range in.Roots {
-		_, duplicate := seenRoots[root.ID]
-		if !validID(root.ID) || duplicate || !validLabel(root.Label, true, maxTitleRunes) {
-			return Request{}, fmt.Errorf("%w，目录候选无效或重复", ErrInvalidInput)
-		}
-		ref := "R" + strconv.Itoa(i+1)
-		seenRoots[root.ID], request.roots[ref] = struct{}{}, root.ID
-		payload.Roots = append(payload.Roots, rootInput{Ref: ref, Label: root.Label})
 	}
 	seenSources := make(map[domain.ID]bool, len(in.TextSources))
 	for i, source := range in.TextSources {

@@ -82,40 +82,6 @@ type Speaker struct {
 	ID   domain.ID
 }
 
-type WorkspaceNeed string
-
-const (
-	NoWorkspaceNeed WorkspaceNeed = "none"
-	WorkspaceRead   WorkspaceNeed = "read"
-	WorkspaceWrite  WorkspaceNeed = "write"
-	UnclearNeed     WorkspaceNeed = "unclear"
-)
-
-type TargetKind string
-
-const (
-	NoTarget           TargetKind = "none"
-	CurrentProjectRoot TargetKind = "current_project"
-	CandidateRoot      TargetKind = "candidate_root"
-	OutsideRoot        TargetKind = "outside"
-	UnclearRoot        TargetKind = "unclear"
-)
-
-type DirectoryLimit string
-
-const (
-	Unchanged DirectoryLimit = "unchanged"
-	ReadOnly  DirectoryLimit = "read_only"
-	NoAccess  DirectoryLimit = "no_access"
-)
-
-type Workspace struct {
-	Need   WorkspaceNeed
-	Target TargetKind
-	RootID domain.ID
-	Limit  DirectoryLimit
-}
-
 type Proposal struct {
 	Intent             Intent
 	TaskID             domain.ID
@@ -124,6 +90,5 @@ type Proposal struct {
 	ObjectiveMessageID domain.ID
 	Requirement        *SupplementalRequirement
 	Speakers           []Speaker
-	Workspace          Workspace
 	Clarification      string
 }

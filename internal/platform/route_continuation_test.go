@@ -2,7 +2,6 @@ package platform_test
 
 import (
 	"errors"
-
 	"testing"
 
 	"agentworkspace/internal/coordination/routeproposal"
@@ -12,17 +11,16 @@ import (
 func TestTaskContinuationReusesOnlyCurrentMandate(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
-		need    routeproposal.WorkspaceNeed
 		blocked bool
 	}{
-		{"write", routeproposal.WorkspaceWrite, false},
-		{"read", routeproposal.WorkspaceRead, false},
-		{"cancelled task", routeproposal.WorkspaceWrite, true},
-		{"progress question", routeproposal.WorkspaceWrite, true},
-		{"discussion only", routeproposal.WorkspaceWrite, true},
-		{"discuss first", routeproposal.WorkspaceWrite, true},
-		{"foreign channel", routeproposal.WorkspaceWrite, true},
-		{"foreign project", routeproposal.WorkspaceWrite, true},
+		{"write", false},
+		{"read", false},
+		{"cancelled task", true},
+		{"progress question", true},
+		{"discussion only", true},
+		{"discuss first", true},
+		{"foreign channel", true},
+		{"foreign project", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -30,11 +28,11 @@ func TestTaskContinuationReusesOnlyCurrentMandate(t *testing.T) {
 			worker := f.member(t, "维护成员", domain.Permanent)
 			const requirement = "保留旧列顺序。"
 			command := "请修改当前项目里的导出器。"
-			if tc.need == routeproposal.WorkspaceRead {
+			if tc.name == "read" {
 				command = "请只读检查当前项目里的导出器。"
 			}
 			origin := f.routedMessage(t, domain.MessageInput{Content: command + requirement}, key("original route"),
-				fixtureRouteSpec{Intent: routeproposal.NewWork, Need: tc.need, Target: routeproposal.CurrentProjectRoot,
+				fixtureRouteSpec{Intent: routeproposal.NewWork,
 					RequirementQuote: requirement, SpeakerNames: []string{worker.Name}})
 			if origin.Task == nil || origin.Decision != nil {
 				t.Fatalf("未直接派工 %+v", origin)
@@ -42,17 +40,17 @@ func TestTaskContinuationReusesOnlyCurrentMandate(t *testing.T) {
 			scope := origin.Message.Scope
 			tasks, err := f.s.Tasks(f.ctx, scope, domain.PageQuery{})
 			if err != nil || len(tasks.Items) != 1 {
-				t.Fatalf("approval produced no original task: %+v, %v", tasks, err)
+				t.Fatalf("dispatch produced no original task: %+v, %v", tasks, err)
 			}
 			oldTask, err := f.s.Task(f.ctx, scope, tasks.Items[0].ID)
 			if err != nil || oldTask.Mandate == nil || oldTask.Assignment == nil {
-				t.Fatalf("approved task has no mandate or assignment: %+v, %v", oldTask, err)
+				t.Fatalf("task has no current assignment: %+v, %v", oldTask, err)
 			}
 			p, err := f.s.Policy(f.ctx, scope)
 			if err != nil || oldTask.Mandate.PolicyRevision != p.Revision || oldTask.Mandate.AuthorityKind != domain.ExplicitAuthority ||
 				oldTask.Mandate.OriginMessageID != origin.Message.ID ||
 				oldTask.Requirement != requirement {
-				t.Fatalf("approval did not pin source, policy, grant and requirement: %+v, %v", oldTask, err)
+				t.Fatalf("assignment lost source or requirement: %+v, %v", oldTask, err)
 			}
 			text := "继续处理已确认的导出器工作"
 			switch tc.name {
@@ -102,7 +100,7 @@ func TestTaskContinuationReusesOnlyCurrentMandate(t *testing.T) {
 				current.Assignment == nil || current.Assignment.ID != oldTask.Assignment.ID ||
 				current.AssigneeMemberID != worker.ID ||
 				len(inputs.Items) != 1 || inputs.Items[0].SourceMessageID != source.ID || inputs.Items[0].Content != text {
-				t.Fatalf("continuation escaped the original grant or lost its source: %+v, %+v, %v", current, inputs.Items, err)
+				t.Fatalf("continuation changed the assignment or lost its source: %+v, %+v, %v", current, inputs.Items, err)
 			}
 		})
 	}

@@ -25,11 +25,7 @@ type fixtureRouteSpec struct {
 	Intent           routeproposal.Intent
 	TaskTitle        string
 	Goal             string
-	Need             routeproposal.WorkspaceNeed
-	Target           routeproposal.TargetKind
-	RootLabel        string
 	SpeakerNames     []string
-	Limit            routeproposal.DirectoryLimit
 	ObjectiveText    string
 	RequirementText  string
 	RequirementQuote string
@@ -221,10 +217,6 @@ func fixtureDiscussion(ctx context.Context, req routeproposal.Request) (routepro
 			Ref  string
 			Name string
 		} `json:"visible_speakers"`
-		Roots []struct {
-			Ref   string
-			Label string
-		} `json:"visible_root_candidates"`
 		CurrentMessageRef string `json:"current_message_ref"`
 		TextSources       []struct {
 			Ref  string
@@ -246,15 +238,6 @@ func fixtureDiscussion(ctx context.Context, req routeproposal.Request) (routepro
 	if spec.Goal == "" {
 		spec.Goal = "交流并记录当前请求"
 	}
-	if spec.Need == "" {
-		spec.Need = routeproposal.NoWorkspaceNeed
-	}
-	if spec.Target == "" {
-		spec.Target = routeproposal.NoTarget
-	}
-	if spec.Limit == "" {
-		spec.Limit = routeproposal.Unchanged
-	}
 	var taskRef any
 	for _, candidate := range input.Tasks {
 		if candidate.Title == spec.TaskTitle {
@@ -267,18 +250,6 @@ func fixtureDiscussion(ctx context.Context, req routeproposal.Request) (routepro
 	}
 	if spec.Intent == routeproposal.ContinueTask && taskRef == nil {
 		spec.Intent = routeproposal.NewWork
-	}
-	target := map[string]any{"kind": spec.Target, "root_ref": nil}
-	if spec.Target == routeproposal.CandidateRoot {
-		for _, candidate := range input.Roots {
-			if candidate.Label == spec.RootLabel {
-				target["root_ref"] = candidate.Ref
-				break
-			}
-		}
-		if target["root_ref"] == nil {
-			return routeproposal.Proposal{}, fmt.Errorf("测试目录 %q 不在候选中", spec.RootLabel)
-		}
 	}
 	var clarification any
 	if spec.Intent == routeproposal.Clarify {
@@ -328,7 +299,7 @@ func fixtureDiscussion(ctx context.Context, req routeproposal.Request) (routepro
 	}
 	raw, err := json.Marshal(map[string]any{
 		"action": spec.Intent, "task_ref": taskRef, "goal_summary": spec.Goal, "speaker_ref": speaker, "reason": "固定测试提议",
-		"workspace_need": spec.Need, "clarification": clarification, "workspace_target": target, "directory_limit": spec.Limit,
+		"clarification": clarification,
 		"objective_ref": objective, "supplemental_requirement": requirement,
 	})
 	if err != nil {

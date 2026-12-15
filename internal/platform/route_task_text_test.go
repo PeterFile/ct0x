@@ -101,7 +101,6 @@ func TestRoutedTaskTextExcludesOtherChannelAndAgentSources(t *testing.T) {
 		}
 		return routeproposal.Proposal{
 			Intent: routeproposal.NewWork, GoalSummary: "生成本话题报表",
-			Workspace:   routeproposal.Workspace{Need: routeproposal.NoWorkspaceNeed, Target: routeproposal.NoTarget, Limit: routeproposal.Unchanged},
 			Requirement: &routeproposal.SupplementalRequirement{MessageID: selected.ID, Quote: selected.Content},
 		}, nil
 	}), "")

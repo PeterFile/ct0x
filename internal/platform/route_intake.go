@@ -333,8 +333,7 @@ func (s *Service) routeWithoutModel(tx domain.Transaction, events *[]domain.Even
 			}
 		}
 	}
-	proposal := &routeproposal.Proposal{Intent: routeproposal.Discuss, TaskID: source.TaskID,
-		Workspace: routeproposal.Workspace{Need: routeproposal.NoWorkspaceNeed, Target: routeproposal.NoTarget, Limit: routeproposal.Unchanged}}
+	proposal := &routeproposal.Proposal{Intent: routeproposal.Discuss, TaskID: source.TaskID}
 	var action string
 	if setup.workBlocked {
 		proposal.Intent = routeproposal.DiscussOnly
@@ -563,14 +562,13 @@ func (s *Service) commitProposedRoute(tx domain.Transaction, events *[]domain.Ev
 	if proposal != nil && source.TaskID != "" && linkedTaskAction(source) == "" &&
 		(proposal.Intent == routeproposal.NewWork || proposal.Intent == routeproposal.ContinueTask) {
 		proposal = &routeproposal.Proposal{Intent: routeproposal.Discuss, TaskID: source.TaskID,
-			Speakers: proposal.Speakers, Workspace: routeproposal.Workspace{Need: routeproposal.NoWorkspaceNeed, Target: routeproposal.NoTarget, Limit: routeproposal.Unchanged}}
+			Speakers: proposal.Speakers}
 	}
 	if proposal != nil && proposal.Intent == routeproposal.Clarify && !setup.workBlocked {
 		return clarifyMessageRoute(tx, events, intent, source, setup.policy, proposal.Clarification, proposal)
 	}
 	if setup.workBlocked {
-		proposal = &routeproposal.Proposal{Intent: routeproposal.DiscussOnly, TaskID: source.TaskID,
-			Workspace: routeproposal.Workspace{Need: routeproposal.NoWorkspaceNeed, Target: routeproposal.NoTarget, Limit: routeproposal.Unchanged}}
+		proposal = &routeproposal.Proposal{Intent: routeproposal.DiscussOnly, TaskID: source.TaskID}
 		if eval.Proposal != nil {
 			proposal.Speakers = eval.Proposal.Speakers
 		}

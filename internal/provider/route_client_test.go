@@ -18,7 +18,7 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const routeFixtureProposal = `{"action":"discuss","task_ref":null,"reason":"明确只讨论","goal_summary":"只讨论","objective_ref":null,"supplemental_requirement":{"source_ref":"U0","quote":"保留原有测试"},"speaker_ref":null,"workspace_need":"none","clarification":null,"workspace_target":{"kind":"none","root_ref":null},"directory_limit":"no_access"}`
+const routeFixtureProposal = `{"action":"discuss","task_ref":null,"reason":"明确只讨论","goal_summary":"只讨论","objective_ref":null,"supplemental_requirement":{"source_ref":"U0","quote":"保留原有测试"},"speaker_ref":null,"clarification":null}`
 
 func fixtureCodexMachineModels(prepare func(context.Context) (routeLaunch, error)) *MachineModelGateway {
 	return &MachineModelGateway{run: func(ctx context.Context, request protectedModelRequest) (machineModelReply, error) {
@@ -54,7 +54,7 @@ func TestMessageRouteRunsBoundedEphemeralTurn(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			router, cmd, _ := fixtureMessageRouter(t, mode)
 			p, err := router.ProposeMessageRoute(t.Context(), fixtureRouteRequest(t))
-			if err != nil || p.Intent != routeproposal.Discuss || p.Workspace.Limit != routeproposal.NoAccess ||
+			if err != nil || p.Intent != routeproposal.Discuss ||
 				p.Requirement == nil || p.Requirement.MessageID != "" || p.Requirement.Quote != "保留原有测试" ||
 				cmd.ProcessState == nil || !cmd.ProcessState.Success() {
 				t.Fatalf("proposal=%+v, process=%v, error=%v", p, cmd.ProcessState, err)
@@ -245,7 +245,7 @@ func TestMessageRouteFixtureProcess(t *testing.T) {
 			var args map[string]json.RawMessage
 			if json.Unmarshal(f.Params, &args) != nil || args["model"] != nil ||
 				string(args["environments"]) != "[]" || string(args["ephemeral"]) != "true" ||
-				args["approvalPolicy"] != nil || !bytes.Contains(args["baseInstructions"], []byte("workspace_target")) ||
+				args["approvalPolicy"] != nil || !bytes.Contains(args["baseInstructions"], []byte("supplemental_requirement")) ||
 				bytes.Contains(f.Params, []byte("mcpServers")) {
 				t.Fatalf("unsafe thread/start %s", f.Params)
 			}
@@ -286,7 +286,7 @@ func TestMessageRouteFixtureProcess(t *testing.T) {
 			if json.Unmarshal(f.Params, &args) != nil || args.ThreadID != threadID ||
 				args.Environments == nil || len(args.Environments) != 0 || len(args.Input) != 1 || args.Input[0].Type != "text" ||
 				!json.Valid([]byte(args.Input[0].Text)) || args.OutputSchema["$schema"] != nil ||
-				!bytes.Contains(args.OutputSchema["properties"], []byte("workspace_target")) ||
+				!bytes.Contains(args.OutputSchema["properties"], []byte("supplemental_requirement")) ||
 				!bytes.Contains(args.OutputSchema["required"], []byte(`"objective_ref"`)) ||
 				!bytes.Contains(args.OutputSchema["required"], []byte(`"supplemental_requirement"`)) {
 				t.Fatalf("unsafe turn/start %s", f.Params)

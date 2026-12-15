@@ -74,9 +74,6 @@ func (s *Service) routeSnapshot(r domain.Reader, source domain.Message, setup ch
 	project, p := setup.project, setup.policy
 	snap.Project = routeproposal.Project{Name: clipRouteText(project.Name, 0, 120)}
 	snap.ProjectRoot = routeIdentity([2]string{project.RootPath, string(project.NodeID)})
-	if project.RootPath != "" {
-		snap.Project.DefaultRootLabel = "当前项目目录"
-	}
 	snap.PolicyID, snap.PolicyVersion = p.ID, p.Revision
 	snap.DefaultMember = setup.channel.DefaultChatMemberID
 	snap.Quote = setup.quote
@@ -241,9 +238,6 @@ func (snap routeSnapshot) containsProposal(p routeproposal.Proposal, content str
 	if len(p.Speakers) > 1 || len(p.Speakers) == 1 && !slices.ContainsFunc(snap.Speakers, func(speaker routeSpeaker) bool {
 		return speaker.ID == p.Speakers[0].ID && speaker.Kind == p.Speakers[0].Kind
 	}) {
-		return false
-	}
-	if p.Workspace.Target == routeproposal.CandidateRoot {
 		return false
 	}
 	return snap.matchesTaskText(p, content)
