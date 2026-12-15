@@ -33,7 +33,8 @@ func (p *nativeReconcileProvider) InspectNativeWorker(_ context.Context, worker 
 }
 
 func TestNativeReconcileBindsDiskEvidenceBeforeReleasingClaims(t *testing.T) {
-	f := newFixture(t)
+	root := t.TempDir()
+	f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
 	adapter := &nativeReconcileProvider{testProvider: f.p}
 	config := f.serviceConfig
 	config.DataDir, config.MaxActive = t.TempDir(), 1
@@ -43,7 +44,6 @@ func TestNativeReconcileBindsDiskEvidenceBeforeReleasingClaims(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = service.Close() })
 	f.s = service
-	root := t.TempDir()
 	target := filepath.Join(root, "report.txt")
 	if err := os.WriteFile(target, []byte("before"), 0600); err != nil {
 		t.Fatal(err)

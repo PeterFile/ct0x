@@ -81,7 +81,6 @@ func newFixture(t *testing.T, adapters ...provider.AdapterDescriptor) fixture {
 
 func newFixtureWithRouter(t *testing.T, router platform.MessageRouter, projectRoot string, adapters ...provider.AdapterDescriptor) fixture {
 	t.Helper()
-	t.Helper()
 	dir := t.TempDir()
 	databasePath := filepath.Join(dir, "workspace.db")
 	db, err := store.Open(databasePath)

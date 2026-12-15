@@ -279,10 +279,6 @@ func TestCompletionWaitsForMessageRoute(t *testing.T) {
 		return fixtureDiscussion(ctx, req)
 	}), "")
 	scope, task, _ := ordinaryChatWriteTask(t, f, libraryAPI(t, f))
-	other, err := f.s.CreateTask(f.ctx, scope, domain.TaskInput{Title: "另一个子区", AssigneeMemberID: task.Assignment.MemberID}, key("other"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 		at := time.Now().UTC()
 		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at}); err != nil {
@@ -299,6 +295,13 @@ func TestCompletionWaitsForMessageRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := waitProviderRun(t, f, task.Assignment.MemberID, domain.RunRunning)
+	if run.Attempt == nil || run.Attempt.TaskID != task.ID {
+		t.Fatal("未定位到目标子区的执行")
+	}
+	other, err := f.s.CreateTask(f.ctx, scope, domain.TaskInput{Title: "另一个子区", AssigneeMemberID: task.Assignment.MemberID}, key("other"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	msg := f.message(t, domain.MessageInput{TaskID: task.ID, Content: "这项工作的进展如何？"}, key("progress"))
 	select {
 	case <-entered:
