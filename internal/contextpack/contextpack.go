@@ -95,11 +95,12 @@ type Teammate struct {
 }
 
 type TaskCard struct {
-	ID      domain.ID         `json:"id"`
-	Title   string            `json:"title"`
-	Status  domain.TaskStatus `json:"status"`
-	OwnerID domain.ID         `json:"owner_id,omitempty"`
-	Team    []Teammate        `json:"team,omitempty"`
+	ResultMessageID domain.ID         `json:"result_message_id,omitempty"`
+	ID              domain.ID         `json:"id"`
+	Title           string            `json:"title"`
+	Status          domain.TaskStatus `json:"status"`
+	OwnerID         domain.ID         `json:"owner_id,omitempty"`
+	Team            []Teammate        `json:"team,omitempty"`
 }
 
 type HistoryMessage struct {
@@ -121,6 +122,8 @@ type WorkInput struct {
 }
 
 type Input struct {
+	SubareaID        domain.ID
+	RecentChat       bool
 	Scope            domain.Scope
 	Responsibility   string
 	Permissions      []string
@@ -251,7 +254,7 @@ func Build(in Input) ([]byte, error) {
 	for i, messages := range [][]domain.Message{in.History, in.Pending} {
 		var previous int64
 		for _, m := range messages {
-			if m.Scope != in.Scope {
+			if m.Scope != in.Scope || (in.TaskID == "" && m.SubareaID != in.SubareaID) {
 				continue
 			}
 			if m.Sequence <= previous || m.ID == "" || ids[m.ID] || sequences[m.Sequence] ||
@@ -323,18 +326,6 @@ func Build(in Input) ([]byte, error) {
 	p.History = history[cut:]
 	for i := len(refs) - 1; i >= len(history)-cut; i-- {
 		p.Overflow = append(p.Overflow, refs[i])
-	}
-	if in.TaskID == "" && len(p.Pending) > 0 && p.Pending[0].TaskID != "" {
-		focus := p.Pending[0].TaskID
-		if !slices.ContainsFunc(p.Pending, func(m domain.Message) bool { return m.TaskID != focus }) {
-			p.History = slices.DeleteFunc(p.History, func(m HistoryMessage) bool {
-				if m.SourceKind != domain.SourceMember || m.TaskID == "" || m.TaskID == focus || slices.ContainsFunc(p.Pending, func(trigger domain.Message) bool { return trigger.ReplyToMessageID == m.ID }) {
-					return false
-				}
-				p.Overflow = append(p.Overflow, Source{Scope: in.Scope, ID: m.ID, Sequence: m.Sequence})
-				return true
-			})
-		}
 	}
 	return json.Marshal(p)
 }

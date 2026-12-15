@@ -1,0 +1,49 @@
+package platform_test
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"agentworkspace/internal/domain"
+)
+
+func TestDefaultFollowupRebuildRetainsRecentAndQuotedMessages(t *testing.T) {
+	f := newFixture(t)
+	member := f.member(t, "接话人", domain.Permanent)
+	setChatDefault(t, f, member.ID, "default")
+	f.p.run = func(_ context.Context, _ domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		at := time.Now().UTC()
+		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at}); err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
+		return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at, FinishedAt: &at, Text: "已检查。" + strings.Repeat("具体输出。", 256)}, nil
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	send := func(content string, quote domain.ID) (domain.Message, domain.RunRequest) {
+		t.Helper()
+		m := f.message(t, domain.MessageInput{Content: content, ReplyToMessageID: quote}, key(content)).Message
+		req := nextRun(t, f.p)
+		waitForContextRun(t, f, f.scope, member.ID, m.ID)
+		return m, req
+	}
+	first, _ := send(strings.Repeat("标题", 160)+"引文末尾", "")
+	for i := range 6 {
+		send(fmt.Sprintf("过去的闲聊%d", i), "")
+	}
+	latest, _ := send("改一下入口文案", "")
+	trigger, req := send("对比第一段和刚才的入口文案", first.ID)
+	for _, want := range []string{trigger.Content, latest.Content, "引文末尾", "已检查。", `"excerpt_only":true`} {
+		if !strings.Contains(req.Prompt, want) {
+			t.Errorf("缺少 %s", want)
+		}
+	}
+	if strings.Contains(req.Prompt, "过去的闲聊0") || strings.Contains(req.Prompt, strings.Repeat("具体输出。", 64)) {
+		t.Fatal("带入了陈旧闲聊或整段输出")
+	}
+	t.Logf("followup_prompt_bytes=%d system_bytes=%d", len(req.Prompt), len(req.SystemPrompt))
+}

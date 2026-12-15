@@ -44,13 +44,13 @@ func TestTeamPreviewIsNotAFullDelivery(t *testing.T) {
 		{Scope: scope, ID: "long", Sequence: 1, Content: strings.Repeat("背景", 300) + "历史末尾", SourceKind: domain.SourceMember},
 		{Scope: scope, ID: "quoted", Sequence: 2, Content: strings.Repeat("引用", 300) + "引用末尾", SourceKind: domain.SourceMember},
 		{Scope: scope, ID: "user", Sequence: 3, Content: strings.Repeat("原话", 300) + "用户末尾", SourceKind: domain.SourceUser},
-		{Scope: scope, ID: "other-source", Sequence: 4, TaskID: "another", SourceKind: domain.SourceMember, Content: "无关任务摘要"},
+		{Scope: scope, ID: "other-source", Sequence: 4, TaskID: "another", SubareaID: "another", SourceKind: domain.SourceMember, Content: "无关任务摘要"},
 	}
 	data, err := contextpack.Build(contextpack.Input{Scope: scope, Responsibility: "协调", History: history, Pending: []domain.Message{pending}, MaxBytes: 64 << 10})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(data), "无关任务摘要") || !strings.Contains(string(data), "other-source") || strings.Contains(string(data), "历史末尾") || !strings.Contains(string(data), `"excerpt_only":true`) || !strings.Contains(string(data), pending.Content) || !strings.Contains(string(data), "用户末尾") || !strings.Contains(string(data), "引用末尾") {
+	if strings.Contains(string(data), "无关任务摘要") || strings.Contains(string(data), "other-source") || strings.Contains(string(data), "历史末尾") || !strings.Contains(string(data), `"excerpt_only":true`) || !strings.Contains(string(data), pending.Content) || !strings.Contains(string(data), "用户末尾") || !strings.Contains(string(data), "引用末尾") {
 		t.Fatal("长文本短摘丢失了用户原话或引用")
 	}
 	proof, err := describeDeliveredContext(data, job, "", 0, "")
