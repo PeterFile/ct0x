@@ -3,7 +3,7 @@ import { readLocal, request, streamKey, writeLocal } from "../../api/client";
 import type { Decision, InboxChannel, Member, Task, SubareaInput } from "../../api/types";
 import { Icon } from "../../Icon";
 import { DecisionCard } from "../inbox/Inbox";
-import { taskStates } from "../operations/task-status";
+import { taskStatusLabel } from "../operations/task-status";
 import { useWrite } from "../operations/shared";
 import { ReferenceList, ReferencePicker } from "./References";
 import { recipientNames } from "./mentions";
@@ -44,7 +44,7 @@ export function SubareaEntry({ task, context }: { task: Task; context: SubareaCo
         <Icon name="hash" size={17} />
         <strong>{task.title}</strong>
         <span className="subarea-owner">{owner(task, context)}</span>
-        <span data-state={task.status}>{taskStates[task.status]}</span>
+        <span data-state={task.status}>{taskStatusLabel(task)}</span>
         {!!unread && <span className="subarea-unread" aria-label={unread + " 条未读"}>{unread}</span>}
       </button>
       {(count > 0 || receipts.length > 0) && <button type="button" aria-label={task.title + "，" + action}
@@ -128,8 +128,8 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
   const keyword = query.trim().toLocaleLowerCase();
   const results = context.tasks?.filter(task => task.title.toLocaleLowerCase().includes(keyword));
   const groups = [
-    { label: "活跃", tasks: results?.filter(task => task.status !== "completed") },
-    { label: "已完成", tasks: results?.filter(task => task.status === "completed") },
+    { label: "活跃", tasks: results?.filter(task => task.status !== "completed" || !!task.pause_state) },
+    { label: "已完成", tasks: results?.filter(task => task.status === "completed" && !task.pause_state) },
   ];
   const inDialog = { ...context, onOpen: (id?: string) => {
     dialog.current?.close();
@@ -169,12 +169,19 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
 export function SubareaBar({ task, context, onDetails }: {
   task?: Task; context: SubareaContext; onDetails: (id: string) => void;
 }) {
+  const write = useWrite(request, context.onRefresh);
+  const action = task?.pause_state === "paused" ? "resume" : "pause";
   return <section aria-label="当前子区" className="subarea-bar">
     <button type="button" aria-label="返回主频道" title="返回主频道" onClick={() => context.onOpen()}><Icon name="back" size={18} />主频道</button>
     {task ? <>
       <strong title={task.title}>{task.title}</strong>
-      <span>{owner(task, context)} · {taskStates[task.status]}</span>
+      <span>{owner(task, context)} · {taskStatusLabel(task)}</span>
+      {!context.readOnly && task.assignee_member_id && task.pause_state !== "requested" && !["failed", "completed", "stopped"].includes(task.status) &&
+        <button type="button" disabled={write.busy} onClick={() => void write.send<Task>(
+          context.path + "/tasks/" + encodeURIComponent(task.id) + "/" + action, "POST", {}, "",
+        )}>{action === "resume" ? "继续工作" : "请求暂停"}</button>}
       <button type="button" onClick={() => onDetails(task.id)}>详情</button>
+      {write.feedback}
     </> : <span>{context.error || (context.tasks ? "无法找到子区" : "正在读取子区…")}</span>}
   </section>;
 }

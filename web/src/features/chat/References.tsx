@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { query } from "../../api/client";
+import { errorText, pendingWrites, query, request } from "../../api/client";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { MessageReference, Task } from "../../api/types";
 import { Icon } from "../../Icon";
+import { taskStatusLabel } from "../operations/task-status";
+import type { RecipientNames } from "./mentions";
 import "./references.css";
 
 function refKey(item: MessageReference) {
@@ -44,23 +46,27 @@ function PickerDialog({ title, children, close }: { title: string; children: Rea
   </dialog>, document.body);
 }
 
-function TaskChoices({ path, selected, choose }: {
+function TaskChoices({ path, names, selected, choose }: {
   path: string;
+  names?: RecipientNames;
   selected?: MessageReference[];
   choose: (task: Task) => void;
 }) {
   const [search, setSearch] = useState("");
   const { data, error } = useCatalog<Task>(path + "/tasks", 0);
-  const matches = data?.filter(task => task.title.toLowerCase().includes(search.trim().toLowerCase()));
-  const title = "搜索历史任务";
+  const activeOnly = !!names;
+  const matches = data?.filter(task => (!activeOnly || (task.assignee_member_id && ["queued", "running", "waiting_answer", "blocked"].includes(task.status))) &&
+    task.title.toLowerCase().includes(search.trim().toLowerCase()));
+  const title = activeOnly ? "搜索活跃子区" : "搜索历史任务";
   return <>
     <input autoFocus type="search" aria-label={title} placeholder={title} value={search} onChange={event => setSearch(event.target.value)} />
     <div className="reference-choices">
       {error ? <p role="alert">{error}</p> : !matches ? <p role="status">正在读取…</p> :
-        !matches.length ? <p>没有匹配的任务</p> :
+        !matches.length ? <p>{activeOnly ? "没有匹配的活跃子区" : "没有匹配的任务"}</p> :
         matches.map(task => <button key={task.id} type="button" onClick={() => choose(task)}
           disabled={selected?.some(item => item.kind === "task" && item.task_id === task.id)}>
-          {task.title}<small>{task.id.slice(0, 8)}</small>
+          {task.title}<small>{names && task.assignee_member_id &&
+            (names.get(task.assignee_member_id)?.recipient ?? "负责人") + " · " + taskStatusLabel(task) + " · "}{task.id.slice(0, 8)}</small>
         </button>)}
     </div>
   </>;
@@ -113,4 +119,31 @@ export function ReferencePicker(props: PickerProps) {
           choose({ kind: "task", task_id: task.id, title: task.title, revision: task.revision })} />}
     </PickerDialog>}
   </>;
+}
+
+export function SyncMessage({ path, names, messageId, close }: { path: string; names: RecipientNames; messageId: string; close: () => void }) {
+  const [target, setTarget] = useState<Task>();
+  const [status, setStatus] = useState("");
+  const [failure, setFailure] = useState("");
+  const url = path + "/messages/" + encodeURIComponent(messageId) + "/sync";
+  const pending = pendingWrites().find(item => item.path === url);
+  const retryId = (pending?.body as { task_id?: string })?.task_id;
+  async function submit(id: string, title: string) {
+    setFailure("");
+    setStatus("正在同步…");
+    try {
+      await request(url, { method: "POST", body: { task_id: id }, key: pending?.key });
+      setStatus("已同步到" + title);
+    } catch (error) {
+      setStatus("");
+      setFailure(errorText(error));
+    }
+  }
+  return <PickerDialog title="同步到子区" close={close}>
+    {failure && <p role="alert">{failure}</p>}
+    {status ? <p role="status">{status}</p> : retryId ?
+      <button type="button" onClick={() => void submit(retryId, target?.title ?? "原子区")}>重试同步</button> :
+      <><p>选择一个活跃子区，直接将原话发送给负责人。</p>
+        <TaskChoices path={path} names={names} choose={task => { setTarget(task); void submit(task.id, task.title); }} /></>}
+  </PickerDialog>;
 }
