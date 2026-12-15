@@ -16,6 +16,8 @@ export interface TraceStats {
 
 export interface MeasuredRun {
   id: string;
+  message_id?: string;
+  reply_message_id?: string;
   member_id: string;
   task_id?: string;
   model?: string;

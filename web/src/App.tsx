@@ -63,7 +63,7 @@ const operationEvents: Record<OperationsSection, readonly EventType[]> = {
   tasks: ["task", "turn", "decision", "artifact", "member", "provider", "policy", "grant"],
   artifacts: ["artifact", "grant"], sessions: ["session", "turn"], experiences: ["experience", "message", "task"],
   usage: ["turn", "session", "project", "channel", "member", "task"],
-  runs: ["turn", "delivery", "workspace_operation", "session", "task"], providers: ["provider"], terminal: ["terminal", "provider"],
+  runs: ["turn", "delivery", "workspace_operation", "session", "task", "grant", "project", "channel"], providers: ["provider"], terminal: ["terminal", "provider"],
   skills: ["skill"], reconcile: ["turn", "workspace_operation", "task"],
 };
 
