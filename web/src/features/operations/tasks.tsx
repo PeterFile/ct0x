@@ -35,11 +35,13 @@ type ViewProps = { context: PanelContext; write: Write };
 type TaskProps = ViewProps & { path: string; task: TaskDetails };
 
 export function Tasks({ context, write }: ViewProps) {
-  const path = channelPath(context.scope as Scope) + "/tasks";
+  const channel = channelPath(context.scope as Scope);
+  const path = channel + "/tasks";
+  const createPath = channel + "/subareas";
   const page = usePage<Task>(context, path);
   const localDrafts = useTaskDrafts();
   const drafts = context.taskDrafts ?? localDrafts;
-  const [selected, setSelected] = useState<string | null | undefined>(context.focusedTask ?? (drafts.items.has(path) ? null : undefined));
+  const [selected, setSelected] = useState<string | null | undefined>(context.focusedTask ?? (drafts.items.has(createPath) ? null : undefined));
   const taskPath = selected ? path + "/" + id(selected) : undefined;
   const detail = useRead<TaskDetails>(context, taskPath);
   return <RecordView listLabel="任务列表" detailLabel={selected ? "任务详情" : "新建任务"} createLabel="新建任务"
@@ -54,7 +56,7 @@ export function Tasks({ context, write }: ViewProps) {
     </Data>}>
     {taskPath ? <Data {...detail}>
       {detail.data && <TaskDetailsView key={detail.data.id} context={context} write={write} path={taskPath} task={detail.data} />}
-    </Data> : <CreateTaskForm context={context} write={write} path={path} drafts={drafts} onSelect={setSelected} />}
+    </Data> : <CreateTaskForm context={context} write={write} path={createPath} drafts={drafts} onSelect={setSelected} />}
   </RecordView>;
 }
 
@@ -99,7 +101,7 @@ function CreateTaskForm({ context, write, path, drafts, onSelect }: ViewProps & 
       kind: draft.kind ?? "general", assignee_member_id: assignee || undefined,
     };
     drafts.save(path, { ...draft, submitted: JSON.stringify(body) });
-    const result = await write.send<Task>(path, "POST", body, "任务已登记。");
+    const result = await write.send<Task>(path, "POST", body, "子区已创建。");
     if (result && drafts.clear(path, body) && form.current) onSelect(result.id);
   }
 
@@ -111,8 +113,8 @@ function CreateTaskForm({ context, write, path, drafts, onSelect }: ViewProps & 
     <label>说明与约束<textarea name="description" value={draft.description ?? ""} onChange={event => change({ description: event.target.value })} /></label>
     <Select name="kind" label="任务类型" options={[["general", "通用"], ["coding", "编码"]]} selected={draft.kind ?? "general"}
       onChange={kind => change({ kind: kind === "coding" ? "coding" : "general" })} />
-    <small>编码任务在符合执行条件时可使用隔离工作树。任务类型不会授予权限。</small>
-    <Select people={people} name="assignee_member_id" label="负责成员" selected={assignee ?? ""} placeholder="未指定"
+    <small>独立工作树用于分开编辑。文件和命令权限由 CLI 管理。</small>
+    <Select people={people} name="assignee_member_id" label="负责成员" selected={assignee ?? ""} placeholder="频道默认接话人"
       options={missingMember ? [[assignee, context.loadingMembers ? "正在核对成员…" : "原成员不可用"], ...members] : members}
       onChange={id => change({ assignee_member_id: id })} />
   </details>;
@@ -135,7 +137,8 @@ function CreateTaskForm({ context, write, path, drafts, onSelect }: ViewProps & 
     <label>任务目标<input name="title" value={draft.title} required placeholder="要完成什么？" onChange={event => change({ title: event.target.value })} /></label>
     <TaskSourceLink context={context} source={draft.source} />
     {taskOptions}
-    {missingMember && !context.loadingMembers && <p role="alert">负责成员已不可用，请重新选择或改为未指定。</p>}
+    <small>创建后将在子区开始工作。未指定负责人时由频道默认接话人负责。</small>
+    {missingMember && !context.loadingMembers && <p role="alert">负责成员已不可用，请重新选择或改用频道默认接话人。</p>}
     <div className="button-row task-create-actions">
       <button type="button" disabled={write.busy} onClick={() => discard.current?.showModal()}>丢弃草稿</button>
       <Submit busy={write.busy || !canSubmit} label="创建任务" />

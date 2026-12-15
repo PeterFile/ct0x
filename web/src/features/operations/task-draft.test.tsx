@@ -125,8 +125,9 @@ it("恢复时成员已失效，保留文本并要求修正，不提交失效数�
   change("负责成员", "");
   expect(submit()).toBeEnabled();
   fireEvent.click(submit());
-  await screen.findByText("任务已登记。");
+  await screen.findByText("子区已创建。");
   expect(writes).toHaveLength(1);
+  expect(writes[0].path).toBe("/api/v1/projects/studio/channels/chat/subareas");
   expect(writes[0].body).toStrictEqual({ title: goal, kind: "general" });
   click("成员");
   click("任务");
@@ -163,7 +164,7 @@ it.each([false, true])("请求中断时保留草稿，重试原请求只清理�
   fixture.fail = false;
   click("写入待确认");
   click("重试原请求");
-  await screen.findByText("已收到任务请求的回执。");
+  await screen.findByText("已收到子区请求的回执。");
   expect(fixture.writes).toHaveLength(2);
   expect(fixture.writes[0].key).toBeTruthy();
   expect(fixture.writes[0]).toEqual(fixture.writes[1]);

@@ -119,6 +119,7 @@ it("任务只从同频道用户原话预填，编辑后再提交，失败时目�
   expect(await screen.findByRole("alert")).toHaveTextContent("任务未保存");
   const writes = request.mock.calls.filter(([, options]) => options?.method === "POST");
   expect(writes).toHaveLength(1);
+  expect(writes[0][0]).toMatch(/\/subareas$/);
   expect(writes[0][1]?.body).toMatchObject({ title: "核对四月导出", description: "保留旧版列顺序", kind: "coding" });
   expect(title).toHaveValue("核对四月导出");
   expect(screen.getByLabelText("说明与约束")).toHaveValue("保留旧版列顺序");
