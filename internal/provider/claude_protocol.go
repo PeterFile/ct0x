@@ -33,7 +33,11 @@ type claudeConnection struct {
 }
 
 type claudeFrame struct {
-	Type         string                      `json:"type"`
+	Type    string `json:"type"`
+	Request struct {
+		Subtype string
+		Tool    string `json:"tool_name"`
+	} `json:"request"`
 	Subtype      string                      `json:"subtype"`
 	SessionID    string                      `json:"session_id"`
 	RequestID    string                      `json:"request_id"`
@@ -245,6 +249,10 @@ func (c *claudeConnection) runTurn(req domain.RunRequest) (claudeTurnResult, err
 			if signalled {
 				out.state = domain.RunAborted
 				out.cancelledBySignal = true
+				return out, nil
+			}
+			if questions.blocked {
+				out.state, out.reason = domain.RunFailed, approvalBlocked
 				return out, nil
 			}
 			if frame.IsError || frame.Subtype != "success" {

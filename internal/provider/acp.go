@@ -15,6 +15,7 @@ const acpJSONRPC = "2.0"
 var errACPRejected = errors.New("ACP 提供方拒绝请求")
 
 type acpConnection struct {
+	blocked         bool
 	w               *wire
 	cancel          <-chan struct{}
 	session         string
@@ -194,7 +195,11 @@ func (a *acpConnection) run(req domain.RunRequest, mcp *acpMCPServer) (adapterRe
 				return adapterResult{}, err
 			}
 		}
-		out.state = domain.RunSucceeded
+		if a.blocked {
+			out.state, out.reason = domain.RunFailed, approvalBlocked
+		} else {
+			out.state = domain.RunSucceeded
+		}
 	case "max_tokens", "max_turn_requests":
 		out.state, out.reason = domain.RunTruncated, "ACP 提供方已达到本轮限制"
 	case "refusal":
@@ -250,10 +255,12 @@ func (a *acpConnection) call(method string, params any, result json.Unmarshaler)
 		if frame.Method != "" {
 			if method == "session/prompt" && frame.Method == "elicitation/create" && frame.ID != nil {
 				err = a.openForm(frame)
+			} else if method == "session/prompt" && frame.Method == "session/request_permission" && frame.ID != nil {
+				err = a.openPermission(frame)
 			} else if method == "session/prompt" && frame.Method == "$/cancel_request" && frame.ID == nil {
 				err = a.cancelForm(frame)
 			} else if frame.ID != nil {
-				if q := a.questions.request; q != nil && q.requestID == acpRequestID(frame.ID) {
+				if q := a.questions.request; q != nil && q.requestID == rpcRequestID(frame.ID) {
 					return protocolError
 				}
 				err = a.replyToRequest(frame)
@@ -360,7 +367,7 @@ func (a *acpConnection) applyUpdate(frame acpFrame, live bool) error {
 	case "tool_call", "tool_call_update":
 		if live {
 			if a.cancel != nil && !cancelRequested(a.cancel) && acpParentMetadata(envelopeMeta) && acpParentMetadata(updateMeta) {
-				if err := a.observeFormTool(kind, toolID, toolName, toolKind, toolStatus); err != nil {
+				if err := a.observeFormTool(kind, toolID, toolName, toolKind, toolStatus, toolInput); err != nil {
 					return err
 				}
 			}
@@ -460,27 +467,6 @@ func (a *acpConnection) publishTool(updateKind string, rawID, rawName, rawKind, 
 
 func (a *acpConnection) replyToRequest(frame acpFrame) error {
 	reply := map[string]any{"jsonrpc": acpJSONRPC, "id": frame.ID}
-	if frame.Method == "session/request_permission" && a.session != "" {
-		var params struct {
-			SessionID string `json:"sessionId"`
-			Options   []struct {
-				ID   string `json:"optionId"`
-				Kind string `json:"kind"`
-			} `json:"options"`
-		}
-		if json.Unmarshal(frame.Params, &params) == nil && params.SessionID == a.session {
-			if a.cancel == nil {
-				reply["result"] = map[string]any{"outcome": map[string]string{"outcome": "cancelled"}}
-				return a.w.send(reply)
-			}
-			for _, option := range params.Options {
-				if option.Kind == "reject_once" && option.ID != "" {
-					reply["result"] = map[string]any{"outcome": map[string]string{"outcome": "selected", "optionId": option.ID}}
-					return a.w.send(reply)
-				}
-			}
-		}
-	}
 	reply["error"] = map[string]any{"code": -32601, "message": "ACP 客户端请求未获授权"}
 	return a.w.send(reply)
 }

@@ -81,9 +81,11 @@ func runACPQuestion(t *testing.T, enabled bool, answer domain.NativeAnswer, clai
 }
 
 func (run *acpQuestionRun) send(raw string) { run.input <- json.RawMessage(raw) }
+
 func (run *acpQuestionRun) ask(id, params string) {
 	run.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"method":"elicitation/create","params":%s}`, id, params))
 }
+
 func (run *acpQuestionRun) expect(t *testing.T, parts ...string) {
 	t.Helper()
 	var raw json.RawMessage
@@ -96,6 +98,7 @@ func (run *acpQuestionRun) expect(t *testing.T, parts ...string) {
 		}
 	}
 }
+
 func (run *acpQuestionRun) question(t *testing.T) domain.NativeQuestion {
 	t.Helper()
 	select {
@@ -106,6 +109,7 @@ func (run *acpQuestionRun) question(t *testing.T) domain.NativeQuestion {
 	}
 	return domain.NativeQuestion{}
 }
+
 func (run *acpQuestionRun) verify(t *testing.T, claims, closed int, states ...domain.NativeReplyState) {
 	t.Helper()
 	select {
@@ -152,7 +156,7 @@ func TestACPFormQuestionRoundTrip(t *testing.T) {
 			run.ask(`"selection"`, acpMultiForm)
 			run.send(acpEndPrompt)
 			run.verify(t, 1, 1, domain.NativeReceived, domain.NativeResumed)
-			if run.err != nil || run.result.state != domain.RunSucceeded {
+			if run.err != nil || run.result.state != domain.RunFailed || run.result.reason != approvalBlocked {
 				t.Fatalf("原轮未继续 %v", run.err)
 			}
 		})
@@ -315,6 +319,7 @@ func TestACPFormRequestIdentity(t *testing.T) {
 		})
 	}
 }
+
 func TestACPFormConsecutive(t *testing.T) {
 	run := runACPQuestion(t, true, domain.NativeAnswer{Text: "一次原话"}, nil)
 	close(run.ready)
@@ -332,6 +337,7 @@ func TestACPFormConsecutive(t *testing.T) {
 		t.Fatal("不同请求合并")
 	}
 }
+
 func TestACPQuestionPermissionConfig(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		var config struct{ Permission map[string]string }

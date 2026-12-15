@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -11,10 +12,12 @@ import (
 )
 
 type codexQuestion struct {
-	id       json.RawMessage
-	prompt   domain.NativePrompt
-	request  codexInput
-	resolved bool
+	id               json.RawMessage
+	prompt           domain.NativePrompt
+	request          codexInput
+	resolved         bool
+	permission       *codexTurnEvents
+	reject, decision string
 }
 
 type codexInput struct {
@@ -78,6 +81,31 @@ func (q *codexQuestion) requestFrame(c *codexProtocol, t *codexTurnEvents, frame
 		(json.Unmarshal(frame.ID, &number) != nil && (json.Unmarshal(frame.ID, &text) != nil || text == "")) {
 		return protocolError
 	}
+	if digest, exists := t.approvalIDs[rpcRequestID(frame.ID)]; exists {
+		if frame.Method != "item/commandExecution/requestApproval" || sha256.Sum256(frame.Params) != digest {
+			return protocolError
+		}
+		return nil
+	}
+	switch frame.Method {
+	case "item/commandExecution/requestApproval":
+		if c.requireWorker != nil {
+			if err := c.requireWorker(); err != nil {
+				return err
+			}
+		}
+		if q.resolved {
+			if err := q.resumed(c); err != nil {
+				return err
+			}
+		}
+		if q.openPermission(c, t, frame, open) {
+			return nil
+		}
+		t.permissionBlocked = true
+	case "item/fileChange/requestApproval", "item/permissions/requestApproval", "execCommandApproval", "applyPatchApproval":
+		t.permissionBlocked = true
+	}
 	if open == nil || frame.Method != "item/tool/requestUserInput" {
 		return c.rejectRequest(frame.ID)
 	}
@@ -113,11 +141,71 @@ func (q *codexQuestion) requestFrame(c *codexProtocol, t *codexTurnEvents, frame
 	return nil
 }
 
+func (q *codexQuestion) openPermission(c *codexProtocol, t *codexTurnEvents, frame codexFrame, open domain.OpenQuestion) bool {
+	var kind, environment, thread, turn, item string
+	var ignore json.RawMessage
+	var options []json.RawMessage
+	var op commandOperation
+	key := rpcRequestID(frame.ID)
+	if key == "" || q.id != nil || t.terminal != nil || len(t.approvalIDs) >= 256 || decodeExactJSONObject(frame.Params, map[string]any{
+		"threadId": &thread, "turnId": &turn, "itemId": &item, "kind": &kind, "environmentId": &environment, "command": &op.command, "cwd": &op.cwd, "availableDecisions": &options,
+		"startedAtMs": &ignore, "reason": &ignore, "commandActions": &ignore, "proposedExecpolicyAmendment": &ignore,
+	}, false) != nil || thread != t.thread || turn != t.turn || kind != "command" || environment != "local" || op.command == "" || t.commands[item] != op {
+		return false
+	}
+	allow, deny := false, ""
+	for _, option := range options {
+		switch string(option) {
+		case `"accept"`:
+			allow = true
+		case `"decline"`:
+			deny = "decline"
+		case `"cancel"`:
+			if deny == "" {
+				deny = "cancel"
+			}
+		}
+	}
+	if !allow || deny == "" {
+		return false
+	}
+	prompt, err := op.prompt(c.w.ctx, open, thread, "codex-permission:"+turn+":"+item, "Codex", t.activity.token)
+	if err != nil {
+		return false
+	}
+	if t.approvalIDs == nil {
+		t.approvalIDs = make(map[string][sha256.Size]byte)
+	}
+	t.approvalIDs[key] = sha256.Sum256(frame.Params)
+	t.commands[item] = commandOperation{}
+	*q = codexQuestion{id: frame.ID, request: codexInput{ItemID: item}, prompt: prompt, permission: t, reject: deny}
+	return true
+}
+
 func (q *codexQuestion) reply(c *codexProtocol) error {
 	if c.requireWorker != nil {
 		if err := c.requireWorker(); err != nil {
 			return err
 		}
+	}
+	if t := q.permission; t != nil {
+		if q.decision == "" {
+			answer, err := q.prompt.Claim(c.w.ctx)
+			q.decision = q.reject
+			if err == nil && allowOnce(answer) {
+				q.decision = "accept"
+			} else if err != nil || answer.Permission != domain.DenyOnce {
+				t.permissionBlocked = true
+			}
+		}
+		if err := c.w.ctx.Err(); err != nil {
+			return err
+		}
+		if len(c.w.incoming) != 0 {
+			return nil
+		}
+		q.prompt.Ready = nil
+		return c.w.send(map[string]any{"id": q.id, "result": map[string]string{"decision": q.decision}})
 	}
 	answer, err := q.prompt.Claim(c.w.ctx)
 	if err != nil {
@@ -176,6 +264,13 @@ func (q *codexQuestion) observe(c *codexProtocol, t *codexTurnEvents, frame code
 			} else {
 				q.resolved = true
 			}
+		}
+	}
+	if q.permission != nil && q.prompt.Ready != nil && frame.Method == "item/completed" {
+		var event codexEvent
+		if json.Unmarshal(frame.Params, &event) == nil && event.ThreadID == t.thread && event.TurnID == t.turn && event.Item.ID == q.request.ItemID {
+			q.close()
+			return nil
 		}
 	}
 	if q.resolved && frame.Method == "item/completed" {

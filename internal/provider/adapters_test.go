@@ -66,7 +66,7 @@ func TestGenericAdapterReceipts(t *testing.T) {
 		{"acp", "malformed-message-null-content", domain.RunUnknown, "", true, true},
 		{"acp", "malformed-message-missing-type", domain.RunUnknown, "", true, true},
 		{"acp", "mcp", domain.RunSucceeded, "hello world", true, false},
-		{"acp", "permission-denied", domain.RunSucceeded, "hello world", true, false},
+		{"acp", "permission-denied", domain.RunFailed, "hello world", true, false},
 		{"acp", "mcp-unsupported", domain.RunNotStarted, "", false, true},
 		{"acp", "version", domain.RunNotStarted, "", false, true},
 		{"acp", "auth-required", domain.RunNotStarted, "", false, true},

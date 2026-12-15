@@ -121,7 +121,14 @@ func TestClaudeQuestionOnlyAllowsMatchedControl(t *testing.T) {
 					}
 				}
 			}
-			if err != nil || out.state != domain.RunSucceeded || opened != 0 || read.Decode(&user) != nil || read.Decode(&reply) != nil ||
+			want := domain.RunSucceeded
+			if tt.name == "command" {
+				want = domain.RunFailed
+				if out.reason != approvalBlocked {
+					t.Error("没有说明原生确认受阻")
+				}
+			}
+			if err != nil || out.state != want || opened != 0 || read.Decode(&user) != nil || read.Decode(&reply) != nil ||
 				reply.Response.ID != "request-1" || reply.Response.Response.Behavior != "deny" || reply.Response.Response.UpdatedInput != nil {
 				t.Fatalf("错误或无权请求未拒绝，opened=%d state=%v err=%v", opened, out.state, err)
 			}
