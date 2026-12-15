@@ -355,6 +355,7 @@ type Transaction interface {
 	ReleaseClaims(ID) error
 	SaveOperation(WorkspaceOperation) (WorkspaceOperation, error)
 	SaveTask(Task) error
+	ReopenTask(Task, Attempt, ID) error
 	LinkTaskMessage(TaskMessageLink) (TaskMessageLink, error)
 	InsertMandate(Mandate) error
 	EndMandate(Scope, ID, MandateStatus, string, time.Time) error

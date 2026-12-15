@@ -2,13 +2,15 @@ package platform
 
 import (
 	"context"
+	"fmt"
 	"slices"
+	"strings"
 
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/workspacefs"
 )
 
-var worktreeContinuationBlocked = domain.Problem{Code: domain.PreconditionFailed, Message: "无法核实上一轮的工作树、授权或 Git 基线，已保留原记录并停止本次续办"}
+var worktreeContinuationBlocked = domain.Problem{Code: domain.PreconditionFailed, Message: "无法核实上一轮的工作树封存、来源或执行回执，已保留原记录并停止本次续做"}
 
 func (s *Service) prepareWorktree(ctx context.Context, job *run, useVolume bool) (*domain.Worktree, error) {
 	if job.previousWorktree == "" {
@@ -35,8 +37,23 @@ func (s *Service) prepareWorktree(ctx context.Context, job *run, useVolume bool)
 			return nil, worktreeContinuationBlocked
 		}
 	}
+	var reason string
 	_, err = s.visitAttemptWorktree(ctx, state, false, func(preview workspacefs.WorktreePreview, diff workspacefs.WorktreeDiff) error {
 		if worktreeSealFromPreview(state.attempt.ID, preview, state.volume).Revision != state.revision {
+			return workspacefs.ErrWorktreeReviewChanged
+		}
+		if head, err := workspacefs.ResolveWorktreeBase(ctx, state.root); err == nil && head != preview.BaseCommit {
+			reason = fmt.Sprintf("上一轮 Git 基线为 %.12s，当前项目为 %.12s。请核对变更后再续做。", preview.BaseCommit, head)
+			_ = diff.VisitThreeWay(ctx, state.root, preview.Branch, func(merged workspacefs.WorktreeThreeWay, _ workspacefs.WorktreeMergeDiff) error {
+				if len(merged.Conflicts) > 0 {
+					var paths []string
+					for _, conflict := range merged.Conflicts[:min(3, len(merged.Conflicts))] {
+						paths = append(paths, textExcerpt(strings.ReplaceAll(conflict.Path, "/", " › "), 120))
+					}
+					reason += fmt.Sprintf("有 %d 处冲突，涉及 %s。", len(merged.Conflicts), strings.Join(paths, "、"))
+				}
+				return nil
+			})
 			return workspacefs.ErrWorktreeReviewChanged
 		}
 		next, err := diff.Continuation(s.cfg.DataDir, preview.Branch)
@@ -44,6 +61,9 @@ func (s *Service) prepareWorktree(ctx context.Context, job *run, useVolume bool)
 		return err
 	})
 	if err != nil {
+		if reason != "" {
+			return nil, domain.Problem{Code: domain.PreconditionFailed, Message: reason}
+		}
 		return nil, worktreeContinuationBlocked
 	}
 	tree, err := s.createWorktree(ctx, *job, useVolume)
@@ -71,8 +91,9 @@ func readContinuationWorktree(r domain.Reader, job run) (worktreeReviewState, er
 	}
 	source := job.worktreeSourceGrant()
 	if source.ID == "" || source.ResolvedRoot != state.nodeRoot || a.Worktree.State != domain.WorktreeActive || state.revision == "" ||
-		t.Scope != job.turn.Scope || t.MemberID != job.member.ID || a.ProjectID != t.ProjectID || a.ChannelID != t.ChannelID ||
-		a.TaskID != job.turn.TaskID || a.TaskID != t.TaskID || a.TaskRevision != job.attempt.TaskRevision || a.AssignmentID != job.attempt.AssignmentID ||
+		t.Scope != job.turn.Scope || (a.AssignmentID == job.attempt.AssignmentID && t.MemberID != job.member.ID) ||
+		a.ProjectID != t.ProjectID || a.ChannelID != t.ChannelID ||
+		a.TaskID != job.turn.TaskID || a.TaskID != t.TaskID || a.TaskRevision != job.attempt.TaskRevision ||
 		a.State != domain.RunSucceeded || t.State != domain.RunSucceeded || t.Receipt == nil || t.Receipt.State != domain.RunSucceeded ||
 		t.Receipt.FinishedAt == nil || t.AcceptedAt == nil || a.CancelRequestedAt != nil || t.CancelRequestedAt != nil {
 		return state, domain.PreconditionFailed

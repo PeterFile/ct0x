@@ -297,6 +297,15 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 	if err != nil {
 		return w, err
 	}
+	if t.Status == domain.TaskCompleted && source.ID == "" && in.Constraint == "" {
+		if err := reopenTask(tx, scope, t, ""); err != nil {
+			return w, err
+		}
+		t, err = tx.Task(scope, id)
+		if err != nil {
+			return w, err
+		}
+	}
 	if t.Status != domain.TaskOpen || t.Mandate == nil || t.Assignment == nil ||
 		t.Assignment.Status != domain.AssignmentActive || t.Assignment.MandateID != t.Mandate.ID {
 		return w, domain.Conflict

@@ -80,6 +80,10 @@ func TestCompletedWorkFollowup(t *testing.T) {
 	for _, via := range []string{"reply", "task", "original", "manual"} {
 		t.Run(via, func(t *testing.T) {
 			f := completedWork(t, via == "manual")
+			completed, err := f.s.Task(f.ctx, f.scope, f.task.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
 			setChatDefault(t, f.fixture, f.owner.ID, "set default")
 			in := domain.MessageInput{Content: "继续修改导出字段，给日期列加上时区"}
 			switch via {
@@ -127,8 +131,9 @@ func TestCompletedWorkFollowup(t *testing.T) {
 					if detail.Status != domain.TaskCompleted || detail.Assignment != nil {
 						t.Fatal("old task reopened")
 					}
-					if _, err := f.s.AddWorkInput(f.ctx, f.scope, item.ID, domain.WorkInput{Content: "追加"}, key("edit old")); !errors.Is(err, domain.Conflict) {
-						t.Fatalf("closed task changed: %v", err)
+					inputs, err := f.s.WorkInputs(f.ctx, f.scope, item.ID, domain.PageQuery{})
+					if err != nil || len(inputs.Items) != 0 || detail.CompletedAttemptID != completed.CompletedAttemptID {
+						t.Fatalf("引用旧任务时改变了完成记录或追加了输入，输入数 %d，错误 %v", len(inputs.Items), err)
 					}
 					continue
 				}
