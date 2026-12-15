@@ -140,7 +140,10 @@ func boundMemberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain
 		!memberAllowsTool(a.member, tool) {
 		return a, domain.Forbidden
 	}
-	if tool == domain.ToolCreateMember {
+	if tool == domain.ToolChannelTodos && a.wakeup.TaskID != "" {
+		return a, domain.Forbidden
+	}
+	if tool == domain.ToolCreateMember || tool == domain.ToolChannelTodos {
 		a.policy, err = policy(r, t.Scope)
 		if err != nil {
 			return a, err
@@ -247,6 +250,8 @@ func toolPage(q domain.ToolPage) domain.PageQuery {
 
 func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentity, call domain.MemberCall) (any, error) {
 	switch call.Name {
+	case domain.ToolChannelTodos:
+		return s.channelTodoTool(ctx, id, call)
 	case domain.ToolListMembers:
 		in, ok := call.Input.(domain.ToolPage)
 		if !ok {

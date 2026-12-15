@@ -10,6 +10,7 @@ import {
   channelPath, Data, Facts, Field, Form, id, memberOptions, optional, PickList,
   projectPath, RecordView, Select, Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
+import { ChannelTodos } from "../chat/ChannelTodos";
 import { taskStates } from "./task-status";
 import { useTaskDrafts, type TaskDraft, type TaskDrafts } from "./task-draft";
 import { TaskSourceLink, TaskSourcePicker } from "./TaskSources";
@@ -43,6 +44,7 @@ export function Tasks({ context, write }: ViewProps) {
   const detail = useRead<TaskDetails>(context, taskPath);
   return <RecordView listLabel="任务列表" detailLabel={selected ? "任务详情" : "新建任务"} createLabel="新建任务"
     selected={selected} onSelect={setSelected} list={<Data {...page}>
+      <ChannelTodos key={path} path={channelPath(context.scope as Scope)} revision={context.revision} onOpenTask={setSelected} />
       <PickList items={page.data?.items ?? []} selected={selected} onPick={item => setSelected(item.id)}
         render={item => <>
           {item.assignee_member_id ? <Avatar id={item.assignee_member_id} size={32} /> : <Icon name="tasks" size={24} />}

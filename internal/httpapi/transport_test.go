@@ -438,7 +438,7 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 			t.Fatal("removed tool still advertised")
 		}
 	}
-	if !names[string(domain.ToolReadAttachment)] || !names[string(domain.ToolReadWorkspaceFile)] || !names[string(domain.ToolWriteWorkspaceFile)] || !names[string(domain.ToolListWorkspaceDirectory)] {
+	if !names[string(domain.ToolChannelTodos)] || !names[string(domain.ToolReadAttachment)] || !names[string(domain.ToolReadWorkspaceFile)] || !names[string(domain.ToolWriteWorkspaceFile)] || !names[string(domain.ToolListWorkspaceDirectory)] {
 		t.Fatalf("attachment and workspace read, write and list tools must all be advertised: %v", names)
 	}
 	t.Logf("成员工具目录包含 %d 个不同的工具，已提供 read_attachment", len(names))

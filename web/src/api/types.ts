@@ -1080,6 +1080,7 @@ export type REST = {
   & Record<`GET ${ChannelPath}/sessions`, Paged<Session>>
   & Record<`GET ${ChannelPath}/sessions/{session}/context`, Query<PageQuery, SessionContext>>
   & Record<`POST ${ChannelPath}/sessions/{session}/compact`, Command<null, Session>>
+  & Record<`GET ${ChannelPath}/todos`, Paged<ChannelTodo>>
   & Record<`GET ${ChannelPath}/tasks`, Paged<Task>>
   & Record<`POST ${ChannelPath}/tasks`, Command<TaskInput, Task>>
   & Record<`GET ${TaskPath}`, Response<TaskDetails>>
@@ -1186,7 +1187,20 @@ interface WorkspaceFileReceipt {
   size: number;
 }
 
+export interface ChannelTodo {
+  id: ID;
+  title: string;
+  done: boolean;
+  created_at: Timestamp;
+  task_id?: ID;
+  status?: TaskStatus;
+}
+
 export interface MemberTools {
+  channel_todos: Command<PageQuery & { action: "list" }, Page<ChannelTodo>>
+    | Command<ToolWrite & ({ action: "add"; title: string } | { action: "update"; todo_id: ID; title?: string }) & {
+      task_id?: ID; done?: boolean;
+    }, ChannelTodo>;
   list_members: Command<PageQuery, Page<Member>>;
   create_member: Command<ToolWrite & Pick<MemberInput, "name" | "role" | "profile_id" | "task_id">, Member>;
   send_message: Command<ToolWrite & Omit<MessageInput, "task_id" | "steer_turn_id" | "attachment_ids">, MessageResult>;

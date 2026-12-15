@@ -82,6 +82,9 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			if err != nil {
 				return err
 			}
+			if teamCoordinator(p, job.member.ID) && memberAllowsTool(job.member, domain.ToolChannelTodos) {
+				req.SystemPrompt += " 用 channel_todos 管理共有待办。只记待办时不派工。"
+			}
 			if teamCoordinator(p, job.member.ID) && memberAllowsTool(job.member, domain.ToolCreateMember) {
 				if p.ID == "" {
 					req.SystemPrompt += " 可为用户明确授权的任务用 create_member 传入 task_id 组队。执行分工由负责人决定。"
