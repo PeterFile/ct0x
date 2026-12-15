@@ -119,9 +119,12 @@ func saveFileChanges(tx domain.Transaction, job run, t domain.Turn, changes doma
 			grants = append(grants, root.SourceGrantID)
 		}
 	}
+	changes.ReplyMessageID, changes.CreatedAt = t.ReplyMessageID, t.UpdatedAt
 	if len(grants) == 0 {
+		if job.projectBefore != nil && t.TaskID == "" && changes.Source == "native" {
+			return tx.InsertRunChanges(changes, "")
+		}
 		return nil
 	}
-	changes.ReplyMessageID, changes.CreatedAt = t.ReplyMessageID, t.UpdatedAt
 	return tx.InsertRunChanges(changes, grants[0], grants[1:]...)
 }
