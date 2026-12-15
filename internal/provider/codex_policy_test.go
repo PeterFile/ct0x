@@ -15,9 +15,8 @@ import (
 func TestProviderSupportsNativeExecutionAndDarwinInspect(t *testing.T) {
 	p := New("", "", t.TempDir())
 	for _, id := range []string{"codex", "pi", "claude", "opencode"} {
-		want := id == "pi" && (runtime.GOOS == "darwin" || runtime.GOOS == "linux")
-		if p.SupportsNativeExecution(id) != want {
-			t.Errorf("%s 的执行能力有误", id)
+		if p.SupportsNativeExecution(id) {
+			t.Errorf("%s 不应启动平台沙箱进程", id)
 		}
 	}
 	if runtime.GOOS != "darwin" {

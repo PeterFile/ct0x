@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -59,7 +60,7 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 		want string
 	}{
 		{"pi-warm", "first tools/call,second tools/list,second tools/call,third tools/call,fourth tools/call"},
-		{"pi-warm-ordinary", "first tools/call,second tools/call"},
+		{"pi-warm-single-use", "first tools/call,second tools/call"},
 		{"pi-warm-no-ready", "first tools/call,second tools/list,second tools/call"},
 		{"pi-warm-uncertain", "first tools/call,second tools/list,second tools/call"},
 		{"pi-warm-control-started", "first tools/call,second tools/list"},
@@ -87,26 +88,9 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 
 			root := t.TempDir()
 			executable := fixture(t, "pi", tc.mode)
-			if tc.mode == "pi-warm-ordinary" {
-				if !ordinaryPiIsolationAvailable() {
-					requireProductionOfflineSandbox(t)
-					t.Skip("ordinary Pi kernel launcher is unavailable")
-				}
-				base := filepath.Join(canonicalPath(t.TempDir()), "pi-ordinary-rpc-fixture")
-				executable = packageFixtureAt(t, base, "pi", "")
-				copyDiscoveryExecutable(t, executable)
-			}
 			p := New(executable, "", root)
 			run := p.Run
 			compact := p.Compact
-			if tc.mode == "pi-warm-ordinary" {
-				registry, err := NewProductionRegistry(p, root, "")
-				if err != nil {
-					t.Fatal(err)
-				}
-				run = registry.Run
-				compact = registry.Compact
-			}
 			t.Cleanup(func() {
 				if err := p.Close(); err != nil {
 					t.Error(err)
@@ -122,6 +106,7 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 			req := domain.RunRequest{ProviderID: "pi", SessionID: "warm-session", CWD: t.TempDir(),
 				Prompt: "only new input", MCPURL: srv.URL + "/api/v1/member-tools/mcp",
 				ClaimToken: "first", MCPToken: "first"}
+			req.SingleUse = tc.mode == "pi-warm-single-use"
 			if strings.HasPrefix(tc.mode, "pi-warm-stats-") {
 				req.ContextGeneration = "context-generation"
 			}
@@ -148,7 +133,7 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 			}
 			fenced("")
 			wantProcess := domain.ProcessMatching
-			if tc.mode == "pi-warm-ordinary" || tc.mode == "pi-warm-stats-disconnect" || tc.mode == "pi-warm-stats-timeout" {
+			if tc.mode == "pi-warm-single-use" || tc.mode == "pi-warm-stats-disconnect" || tc.mode == "pi-warm-stats-timeout" {
 				wantProcess = domain.ProcessAbsent
 			}
 			if state, err := p.Inspect(ctx, first.Process); err != nil || state != wantProcess {
@@ -201,13 +186,13 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 			assertNoBinding()
 
 			switch tc.mode {
-			case "pi-warm-ordinary":
+			case "pi-warm-single-use":
 				if err != nil || second.State != domain.RunSucceeded || second.Process == first.Process ||
 					second.NativeSessionID != first.NativeSessionID || len(bindings) != 1 {
-					t.Fatalf("kernel continuation: receipt=%+v bindings=%+v err=%v", second, bindings, err)
+					t.Fatalf("single-use continuation: receipt=%+v bindings=%+v err=%v", second, bindings, err)
 				}
 				if state, err := p.Inspect(ctx, second.Process); err != nil || state != domain.ProcessAbsent {
-					t.Fatalf("kernel continuation process: state=%s err=%v", state, err)
+					t.Fatalf("single-use continuation process: state=%s err=%v", state, err)
 				}
 				req.Prompt, req.MCPURL, req.MCPToken, req.ClaimToken = "", "", "", ""
 				req.OpenQuestion = func(context.Context, domain.NativeQuestion) (domain.NativePrompt, error) {
@@ -219,17 +204,17 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 					launch = *event.Process
 					state, err := p.Inspect(ctx, launch)
 					if err != nil || state != domain.ProcessMatching || !event.Selection.Bound() {
-						t.Fatalf("kernel compaction launch: state=%s selection=%+v err=%v", state, event.Selection, err)
+						t.Fatalf("single-use compaction launch: state=%s selection=%+v err=%v", state, event.Selection, err)
 					}
 					return nil
 				}
 				compacted, err := compact(ctx, req)
 				if err != nil || compacted.State != domain.CompactionCompleted || compacted.Process != launch ||
 					compacted.Provider == nil || compacted.Provider.Selection.ID != "pi" {
-					t.Fatalf("kernel native compaction: receipt=%+v err=%v", compacted, err)
+					t.Fatalf("single-use native compaction: receipt=%+v err=%v", compacted, err)
 				}
 				if state, err := p.Inspect(ctx, launch); err != nil || state != domain.ProcessAbsent {
-					t.Fatalf("kernel compaction exit: state=%s err=%v", state, err)
+					t.Fatalf("single-use compaction exit: state=%s err=%v", state, err)
 				}
 			case "pi-warm-control-started":
 				if err == nil || second.State != domain.RunUnknown || second.Process != first.Process || second.AcceptedAt != nil ||
@@ -307,5 +292,35 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPiProjectUsesPrivateSettings(t *testing.T) {
+	root, source, project := t.TempDir(), t.TempDir(), t.TempDir()
+	original := []byte(`{"defaultProvider":"local","defaultModel":"fixture"}`)
+	if err := os.WriteFile(filepath.Join(source, "settings.json"), original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := New("", "", root)
+	req := domain.RunRequest{ProviderID: "pi", SessionID: "test", CWD: project}
+	account := piAccountBinding{source: source, model: domain.PiModel{Provider: "local", Model: "fixture"}}
+	run := &piRun{dir: t.TempDir(), scope: nativeScope{binary: domain.ProviderSelection{Path: "/bin/echo"}}}
+	cmd, err := p.piCommand(run, req, account, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := filepath.Join(run.dir, "profile")
+	if cmd.Path != "/bin/echo" || cmd.Dir != project || !slices.Contains(cmd.Env, "PI_CODING_AGENT_DIR="+profile) {
+		t.Fatal("Pi 未从项目目录加载本轮配置")
+	}
+	path := filepath.Join(profile, "settings.json")
+	if got, err := os.ReadFile(path); err != nil || string(got) != string(original) {
+		t.Fatal("没有加载原生设置")
+	}
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(source, "settings.json")); err != nil || string(got) != string(original) {
+		t.Fatal("修改了用户设置")
 	}
 }

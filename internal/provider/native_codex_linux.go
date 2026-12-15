@@ -10,21 +10,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func (*Provider) SupportsNativeExecution(id string) bool {
-	return id == "pi"
-}
-
-func linuxCodexKernelReadiness() *domain.NativeExecutionReadiness {
-	if _, err := os.Stat("/usr/bin/bwrap"); err != nil {
-		return &domain.NativeExecutionReadiness{Reason: "未找到 Linux 内核执行所需的 bubblewrap"}
-	}
-	abi, _, err := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
-	if err != 0 || abi < 4 {
-		return &domain.NativeExecutionReadiness{Reason: "Linux 内核执行需要 Landlock ABI 4 或更新版本"}
-	}
-	return &domain.NativeExecutionReadiness{Ready: true}
-}
-
 func (*Provider) InspectNativeWorker(ctx context.Context, want domain.NativeWorkerIdentity) (domain.ProcessState, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err

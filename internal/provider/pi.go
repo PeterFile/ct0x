@@ -138,30 +138,30 @@ func hostDir(env string, parts ...string) string {
 	return filepath.Join(append([]string{home}, parts...)...)
 }
 
-func readOnlyLinks(source, dir string, names ...string) ([]string, error) {
-	protected := []string{source}
+func linkProfileFiles(source, dir string, names ...string) error {
+	if source == "" {
+		return nil
+	}
 	for _, name := range names {
-		target := filepath.Join(source, name)
-		resolved, err := filepath.EvalSymlinks(target)
+		target, err := filepath.EvalSymlinks(filepath.Join(source, name))
 		if os.IsNotExist(err) {
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if err := os.Symlink(resolved, filepath.Join(dir, name)); err != nil {
-			return nil, err
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			return err
 		}
-		protected = append(protected, resolved)
 	}
-	return protected, nil
+	return nil
 }
 
 func snapshotProfile(source, dir, settings string, names ...string) error {
 	if source == "" {
 		return nil
 	}
-	if _, err := readOnlyLinks(source, dir, names...); err != nil {
+	if err := linkProfileFiles(source, dir, names...); err != nil {
 		return err
 	}
 	data, err := os.ReadFile(filepath.Join(source, settings))
@@ -174,75 +174,38 @@ func snapshotProfile(source, dir, settings string, names ...string) error {
 	return os.WriteFile(filepath.Join(dir, settings), data, 0600)
 }
 
-type ordinaryPiControl struct {
-	command *exec.Cmd
-	target  func(string)
-	egress  *nativeModelEgress
-	close   func()
-}
-
-type ordinaryPiSpec struct {
-	dir, home, auth, sessionDir, bindingFile, extension, prompt string
-	readOnly, protected                                         []string
-	model                                                       domain.PiModel
-}
-
-func (p *Provider) piCommand(ctx context.Context, run *piRun, req domain.RunRequest, account piAccountBinding, binding string,
-	options nativePiOptions) (*exec.Cmd, func(), error) {
+func (p *Provider) piCommand(run *piRun, req domain.RunRequest, account piAccountBinding, binding string) (*exec.Cmd, error) {
 	path, dir := run.scope.binary.Path, run.dir
-	source := account.source
-	home, authTarget, cleanup, err := preparePiHome(dir, source)
-	if err != nil {
-		return nil, nil, err
+	profile := filepath.Join(dir, "profile")
+	if err := os.Mkdir(profile, 0700); err != nil {
+		return nil, err
 	}
-	success := false
-	defer func() {
-		if !success {
-			cleanup()
-		}
-	}()
-	protected, err := readOnlyLinks(source, home, "models.json", "settings.json")
-	if err != nil {
-		return nil, nil, err
-	}
-	readOnly := append([]string(nil), protected[1:]...)
-	if req.CWD != "" {
-		readOnly = append(readOnly, req.CWD)
-	}
-	if authTarget != "" {
-		readOnly = append(readOnly, authTarget)
-		protected = append(protected, authTarget, filepath.Join(home, "auth.json"))
+	if err := snapshotProfile(account.source, profile, "settings.json", "auth.json", "models.json", "mcp.json", "AGENTS.md", "SYSTEM.md", "APPEND_SYSTEM.md", "extensions", "skills", "prompts", "themes", "packages", "node_modules"); err != nil {
+		return nil, err
 	}
 	extension := filepath.Join(dir, "pi_thin_mcp.mjs")
-	if binding != "" {
-		readOnly = append(readOnly, filepath.Dir(binding))
-		protected = append(protected, filepath.Dir(binding), extension)
-	}
 	if err := os.WriteFile(extension, piExtension, 0400); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	data, err := os.ReadFile(extension)
 	if err != nil || sha256.Sum256(data) != sha256.Sum256(piExtension) {
-		return nil, nil, protocolError
-	}
-	if err := os.WriteFile(filepath.Join(home, "mcp.json"), []byte(`{"mcpServers":{},"autoEnableCodemode":false}`), 0400); err != nil {
-		return nil, nil, err
+		return nil, protocolError
 	}
 	sessionDir, err := preparePiSessionDir(p.runtimeDir, req.SessionID)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	args, err := appendPiSessionArgs(piRPCArgs(sessionDir, extension, run.questions), sessionDir, req.NativeSessionID)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	var system string
 	if req.SystemPrompt != "" {
 		system = filepath.Join(dir, "instructions.md")
 		if err := os.WriteFile(system, []byte(req.SystemPrompt), 0400); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		args = append(args, "--system-prompt", system)
+		args = append(args, "--append-system-prompt", system)
 	}
 	if req.Model != "" && !account.model.MatchesReference(req.Model, run.scope.binding.piModels) {
 		args = append(args, "--model", req.Model)
@@ -252,33 +215,17 @@ func (p *Provider) piCommand(ctx context.Context, run *piRun, req domain.RunRequ
 	if req.ThinkingLevel != "" {
 		args = append(args, "--thinking", req.ThinkingLevel)
 	}
-	if req.OrdinaryKernel {
-		launch, err := prepareOrdinaryPi(ctx, run.scope.binding, req, args, ordinaryPiSpec{
-			dir: dir, home: home, auth: authTarget, sessionDir: sessionDir, bindingFile: binding,
-			extension: extension, prompt: system, readOnly: readOnly, protected: protected, model: account.model,
-		}, options)
-		if err != nil {
-			return nil, nil, err
-		}
-		run.ordinary = launch
-		run.egress = launch.egress
-		success = true
-		return launch.command, cleanup, nil
-	}
-	cmd := piIsolatedCommand(path, args, readOnly, []string{dir, home, sessionDir}, protected, home, authTarget)
-	if cmd.Env == nil {
-		cmd.Env = os.Environ()
-	}
-	cmd.Env = append(cmd.Env, "PATH="+proc.UserPath(), "PI_CODING_AGENT_DIR="+home, "PI_OFFLINE=1", "TMPDIR="+dir,
-		"AW_PI_NATIVE_URL=", "AW_MEMBER_MCP_URL="+req.MCPURL, "AW_MEMBER_MCP_TOKEN=", "AW_MEMBER_MCP_BINDING_FILE="+binding)
+	cmd := exec.Command(path, args...)
+	cmd.Dir = req.CWD
+	cmd.Env = append(os.Environ(), "PATH="+proc.UserPath(), "PI_CODING_AGENT_DIR="+profile,
+		"AW_MEMBER_MCP_URL="+req.MCPURL, "AW_MEMBER_MCP_TOKEN=", "AW_MEMBER_MCP_BINDING_FILE="+binding)
 	if strings.HasPrefix(account.baseURL, "http://") {
 		cmd.Env, err = run.warmGateway(cmd.Env, req.MCPURL)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	}
-	success = true
-	return cmd, cleanup, nil
+	return cmd, nil
 }
 
 func preparePiSessionDir(runtimeDir string, id domain.ID) (string, error) {
@@ -287,9 +234,7 @@ func preparePiSessionDir(runtimeDir string, id domain.ID) (string, error) {
 }
 
 func piRPCArgs(sessionDir, extension string, questions bool) []string {
-	args := []string{"--mode", "rpc", "--offline", "--no-approve", "--no-context-files",
-		"--no-skills", "--no-prompt-templates", "--no-themes", "--no-extensions",
-		"--session-dir", sessionDir, "-e", "builtin:mcp", "-e", extension}
+	args := []string{"--mode", "rpc", "--session-dir", sessionDir, "-e", "builtin:mcp", "-e", extension}
 	if questions {
 		args = append(args, "--aw-questions")
 	}
@@ -446,7 +391,7 @@ func samplePiContextWindow(w *wire, state piState, generation string) (*domain.C
 	}, nil
 }
 
-func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionReceipt, event func(domain.ProviderEvent) error, compact bool, kernel nativePiRun) error {
+func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionReceipt, event func(domain.ProviderEvent) error, compact bool) error {
 	model := state.model()
 	r.NativeSessionID = state.SessionID
 	r.Provider = &domain.ProviderRunEvidence{PiModel: model, PiAccountProvider: model.Provider, ObservedAt: time.Now().UTC()}
@@ -474,8 +419,13 @@ func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionRec
 	accepted, sawAssistant := false, false
 	seen := make(map[piCallKey]bool)
 	activity := activitySink{event: event, token: req.MCPToken, cwd: req.CWD}
-	questions := piQuestions{session: state.SessionID, open: req.OpenQuestion, kernel: kernel}
+	questions := piQuestions{session: state.SessionID, open: req.OpenQuestion}
 	defer questions.close()
+	defer func() {
+		if questions.blocked && r.State == domain.RunSucceeded {
+			r.State, r.Reason = domain.RunFailed, approvalBlocked
+		}
+	}()
 	var liveStarted, liveAssistant, newText bool
 	for !accepted || settled == nil {
 		var frame piFrame

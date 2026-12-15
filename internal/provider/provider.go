@@ -104,20 +104,8 @@ func memberMCPBinding(raw, token string) (*url.URL, error) {
 
 func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (r domain.ExecutionReceipt, err error) {
 	r.State = domain.RunNotStarted
-	if (req.ProviderID == "claude" || req.ProviderID == "codex") && req.OrdinaryKernel {
+	if req.NativeScope != nil || req.WorktreeVolume != nil || req.OrdinaryKernel {
 		return r, domain.Invalid
-	}
-	if req.NativeScope != nil || req.WorktreeVolume != nil {
-		if compact || req.NativeScope == nil || event == nil || req.CWD != req.NativeScope.WorkingDir {
-			return r, domain.Invalid
-		}
-		if req.WorktreeVolume != nil {
-			if !p.SupportsWorktreeVolumeExecution(req.ProviderID) {
-				return r, domain.Invalid
-			}
-		} else if !p.SupportsNativeExecution(req.ProviderID) {
-			return r, domain.Invalid
-		}
 	}
 	if req.NativeSessionID != "" && !nativeID.MatchString(req.NativeSessionID) {
 		return r, domain.Invalid

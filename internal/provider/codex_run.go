@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"os"
-	"runtime"
 	"syscall"
 	"time"
 
@@ -92,16 +91,9 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 	return r, err
 }
 
-func (p *Provider) SupportsWorktreeVolumeExecution(id string) bool {
-	if runtime.GOOS != "darwin" {
-		return false
-	}
-	if id == "pi" {
-		binding, _ := p.observedExecutable(id)
-		return nativePiCandidate(binding)
-	}
-	return false
-}
+func (*Provider) SupportsWorktreeVolumeExecution(string) bool { return false }
+
+func (*Provider) SupportsNativeExecution(string) bool { return false }
 
 func (p *Provider) closeCodex(id domain.ID, run *codexRun) bool {
 	if run.protocol.w != nil {

@@ -20,11 +20,11 @@ func TestProbeDoesNotClaimAppendInputFromHistory(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	t.Setenv("CODEX_HOME", t.TempDir())
 	p := New(fixture(t, "pi", "ok"), fixture(t, "codex", "ok"), t.TempDir())
-	got, err := p.Probe(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, status := range got {
+	for _, id := range []string{"pi", "codex"} {
+		status, err := p.ProbeProvider(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if !status.Capabilities.Resume {
 			t.Fatalf("%s: local history handshake did not complete", status.ID)
 		}
@@ -97,12 +97,12 @@ func TestPiProbeAccountUsesActiveModel(t *testing.T) {
 			script := fmt.Sprintf("#!/bin/sh\nexec %q -test.run '^TestPiAccountProbeFixture$' -- \"$@\"\n", os.Args[0])
 			executable := packageFixture(t, "pi", script)
 			p := New(executable, filepath.Join(root, "no-codex"), t.TempDir())
-			got, err := p.Probe(context.Background())
+			got, err := p.ProbeProvider(context.Background(), "pi")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got[0].Account != tc.want || got[0].Connectivity != domain.ConnectivityUnchecked {
-				t.Errorf("account=%s connectivity=%s, want account=%s connectivity=unchecked", got[0].Account, got[0].Connectivity, tc.want)
+			if got.Account != tc.want || got.Connectivity != domain.ConnectivityUnchecked {
+				t.Errorf("account=%s connectivity=%s, want account=%s connectivity=unchecked", got.Account, got.Connectivity, tc.want)
 			}
 		})
 	}
@@ -158,7 +158,7 @@ func TestProviderEvidenceUsesLaunchedExecutableOnReprobe(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := New(filepath.Join(root, "no-pi"), selected, t.TempDir())
-	statuses, err := p.Probe(ctx)
+	statuses, err := p.ProbeProvider(ctx, "codex")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestProviderEvidenceUsesLaunchedExecutableOnReprobe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if statuses[1].Path != physical {
+	if statuses.Path != physical {
 		t.Errorf("probe reported a symlink instead of the executable")
 	}
 	retargeted := false
@@ -183,7 +183,7 @@ func TestProviderEvidenceUsesLaunchedExecutableOnReprobe(t *testing.T) {
 				return err
 			}
 			retargeted = true
-			_, err := p.Probe(ctx)
+			_, err := p.ProbeProvider(ctx, "codex")
 			return err
 		})
 	if !retargeted || err != nil || r.State != domain.RunSucceeded {
@@ -246,7 +246,7 @@ func TestProviderProbeDoesNotBindAnExecutableReplacedDuringHandshake(t *testing.
 		errCh <- fmt.Errorf("timed out waiting for probe handshake marker")
 	}()
 
-	got, err := p.Probe(context.Background())
+	got, err := p.ProbeProvider(context.Background(), "codex")
 	<-done
 	select {
 	case replErr := <-errCh:
@@ -256,9 +256,9 @@ func TestProviderProbeDoesNotBindAnExecutableReplacedDuringHandshake(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got[1].Install == domain.InstallPresent || got[1].Account != domain.AccountUnknown ||
-		got[1].Capabilities != (domain.AdapterCapabilities{}) {
-		t.Errorf("probe bound a replaced executable: install=%s account=%s resume=%t", got[1].Install, got[1].Account, got[1].Capabilities.Resume)
+	if got.Install == domain.InstallPresent || got.Account != domain.AccountUnknown ||
+		got.Capabilities != (domain.AdapterCapabilities{}) {
+		t.Errorf("probe bound a replaced executable: install=%s account=%s resume=%t", got.Install, got.Account, got.Capabilities.Resume)
 	}
 }
 
@@ -274,7 +274,7 @@ func TestProviderConnectivityUsesTypedCodexTerminalErrors(t *testing.T) {
 			t.Setenv("CODEX_HOME", t.TempDir())
 			p := New(filepath.Join(t.TempDir(), "no-pi"), fixture(t, "codex", tc.mode), t.TempDir())
 			ctx := context.Background()
-			if _, err := p.Probe(ctx); err != nil {
+			if _, err := p.ProbeProvider(ctx, "codex"); err != nil {
 				t.Fatal(err)
 			}
 			r, err := p.Run(ctx, domain.RunRequest{ProviderID: "codex", SessionID: "run", CWD: t.TempDir(), Prompt: "only new input"}, nil)

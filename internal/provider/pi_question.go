@@ -21,7 +21,7 @@ const piQuestionTool = "aw_ask_user"
 type piQuestions struct {
 	session  string
 	open     domain.OpenQuestion
-	kernel   nativePiRun
+	blocked  bool
 	offers   map[string]bool
 	seen     map[string]bool
 	current  *piQuestion
@@ -217,13 +217,11 @@ func (q *piQuestions) dialog(w *wire, raw json.RawMessage, id string) error {
 	}
 	q.seen[id] = true
 	a := q.current
+	if a == nil && d.Method == "confirm" {
+		q.blocked = true
+	}
 	if err != nil || a == nil || d.ID != id || d.Prefill != "" || d.Placeholder != "" {
 		return cancelPiDialog(w, id)
-	}
-	if q.kernel != nil {
-		if err := q.kernel.requireWorker(); err != nil {
-			return err
-		}
 	}
 	if a.confirmText != "" && d.Method == "input" && d.Title == a.confirmText && d.Message == "" && len(d.Options) == 0 {
 		a.confirmText = ""
@@ -265,11 +263,6 @@ func (q *piQuestions) answer(w *wire) error {
 	a := q.current
 	if err := w.ctx.Err(); err != nil {
 		return err
-	}
-	if q.kernel != nil {
-		if err := q.kernel.requireWorker(); err != nil {
-			return err
-		}
 	}
 	if a.input.ExpiresAt != nil && !a.input.ExpiresAt.After(time.Now()) {
 		a.prompt.Close()

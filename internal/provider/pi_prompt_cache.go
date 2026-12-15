@@ -24,9 +24,6 @@ func (r *piRun) armPromptCache(key string) *piPromptCache {
 		return nil
 	}
 	dir := r.dir
-	if r.kernel != nil {
-		dir = r.bindingDir
-	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil

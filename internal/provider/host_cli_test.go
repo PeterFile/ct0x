@@ -36,17 +36,23 @@ func TestNativeDefaultsAndProjectContext(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(home, "config.toml")); err != nil || string(data) != string(config) {
 		t.Fatal("修改了用户配置")
 	}
+	for _, arg := range piRPCArgs(root, "fixture", true) {
+		switch arg {
+		case "--no-context-files", "--no-extensions", "--no-approve", "--approve", "--no-skills":
+			t.Errorf("Pi 覆盖了原生设置 %q", arg)
+		}
+	}
+	if strings.Contains(string(piExtension), "setActiveTools") {
+		t.Error("Pi 关闭了原生工具")
+	}
 	p := New("", "", root)
 	r, err := NewProductionRegistry(p, root, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"codex", "claude", "opencode"} {
+	for _, id := range []string{"codex", "pi", "claude", "opencode"} {
 		if r.OrdinaryKernelRun(id) || r.SupportsNativeExecution(id) || r.SupportsWorktreeVolumeExecution(id) {
 			t.Errorf("%s 仍启动平台沙箱", id)
 		}
-	}
-	if !r.OrdinaryKernelRun("pi") {
-		t.Fatal("Pi 的运行策略发生变化")
 	}
 }

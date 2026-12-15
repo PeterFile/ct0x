@@ -19,11 +19,6 @@ type linuxIsolatedPolicy struct {
 	ReadOnly  []string `json:"ro,omitempty"`
 	ReadExec  []string `json:"rx,omitempty"`
 	ReadWrite []string `json:"rw,omitempty"`
-	Offline   bool     `json:"offline,omitempty"`
-}
-
-func piIsolatedCommand(path string, args, readOnly, writable, protected []string, home, authTarget string) *exec.Cmd {
-	return linuxIsolatedCommand(path, args, readOnly, writable, false)
 }
 
 func piProbeIsolatedCommand(path string, args []string, dir, source string) *exec.Cmd {
@@ -36,13 +31,10 @@ func piProbeIsolatedCommand(path string, args []string, dir, source string) *exe
 			}
 		}
 	}
-	return linuxIsolatedCommand(path, args, readOnly, []string{dir}, true)
-}
-
-func linuxIsolatedCommand(path string, args, readOnly, writable []string, offline bool) *exec.Cmd {
+	writable := []string{dir}
 	installTrees, installFiles := isolatedInstallRoots(path)
 	var policy linuxIsolatedPolicy
-	policy.Offline = offline
+
 	addUnique := func(dst *[]string, items ...string) {
 		seen := make(map[string]bool, len(*dst)+len(items)*2)
 		for _, existing := range *dst {
@@ -91,8 +83,8 @@ func applyLinuxIsolation(policy linuxIsolatedPolicy) error {
 		return errno
 	}
 	const (
-		fsRead = unix.LANDLOCK_ACCESS_FS_READ_FILE | unix.LANDLOCK_ACCESS_FS_READ_DIR
-		fsExec = unix.LANDLOCK_ACCESS_FS_EXECUTE
+		fsRead      = unix.LANDLOCK_ACCESS_FS_READ_FILE | unix.LANDLOCK_ACCESS_FS_READ_DIR
+		fsExec      = unix.LANDLOCK_ACCESS_FS_EXECUTE
 		fsBaseWrite = unix.LANDLOCK_ACCESS_FS_WRITE_FILE |
 			unix.LANDLOCK_ACCESS_FS_REMOVE_DIR | unix.LANDLOCK_ACCESS_FS_REMOVE_FILE |
 			unix.LANDLOCK_ACCESS_FS_MAKE_CHAR | unix.LANDLOCK_ACCESS_FS_MAKE_DIR |
@@ -114,9 +106,7 @@ func applyLinuxIsolation(policy linuxIsolatedPolicy) error {
 	size := unsafe.Offsetof(attrs.Handled_access_net)
 	if abi >= 4 {
 		size = unsafe.Offsetof(attrs.Scoped)
-		if policy.Offline {
-			attrs.Handled_access_net = unix.LANDLOCK_ACCESS_NET_BIND_TCP | unix.LANDLOCK_ACCESS_NET_CONNECT_TCP
-		}
+		attrs.Handled_access_net = unix.LANDLOCK_ACCESS_NET_BIND_TCP | unix.LANDLOCK_ACCESS_NET_CONNECT_TCP
 	}
 	ruleset, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, uintptr(unsafe.Pointer(&attrs)), size, 0)
 	if errno != 0 {
