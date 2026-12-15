@@ -498,3 +498,7 @@ func TestOpenRecoversTargetWithCommittedWAL(t *testing.T) {
 		return nil
 	}))
 }
+
+func TestRejectPreTodoSchemaWithoutChangingWAL(t *testing.T) {
+	checkRejectedRevisionWAL(t, "r24-stream")
+}

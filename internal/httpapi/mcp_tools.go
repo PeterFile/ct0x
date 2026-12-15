@@ -161,6 +161,7 @@ func (s toolSchema) accepts(decoder *json.Decoder) bool {
 }
 
 var memberTools = [domain.MemberToolCount]toolDefinition{
+	makeTool[domain.ToolChannelTodoInput](domain.ToolChannelTodos, "频道共有待办。action=list 分页查看，add 传 title 只记录不开工，update 传 todo_id。写入需 idempotency_key。可用 task_id 关联本频道子区并自动跟随状态，未关联时可传 done。"),
 	makeTool[domain.ToolPage](domain.ToolListMembers, "列出当前频道成员"),
 	makeTool[domain.ToolCreateMemberInput](domain.ToolCreateMember, "管理员按职责组队。可指定已有 invite_member_id 或获准 profile_id，为已准入工作提供 task_id。多条聊天请求时传本轮 source_message_id。增员不派工，任务负责人用 delegate_work 分工"),
 	makeTool[domain.ToolSendMessageInput](domain.ToolSendMessage, "在当前频道发言。需要队友回复时，用 list_members 查成员 ID，再传入 recipient_member_ids"),

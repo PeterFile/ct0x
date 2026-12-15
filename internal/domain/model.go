@@ -2,7 +2,7 @@ package domain
 
 import "time"
 
-const SchemaRevision = "r24-stream"
+const SchemaRevision = "r24-todos"
 
 type ExecutionNodeID string
 

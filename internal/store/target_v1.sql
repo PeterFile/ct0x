@@ -1358,3 +1358,16 @@ WHEN NEW.task_id IS NOT NULL
 AND NOT EXISTS (SELECT 1 FROM sessions WHERE id=NEW.id)
 AND EXISTS (SELECT 1 FROM tasks WHERE id=NEW.task_id AND status IN ('completed','cancelled'))
 BEGIN SELECT RAISE(ABORT,'task sessions are archived'); END;
+
+CREATE TABLE channel_todos (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    title TEXT NOT NULL CHECK(length(title) > 0),
+    task_id TEXT,
+    done INTEGER NOT NULL CHECK(done IN (0, 1) AND (task_id IS NULL OR done = 0)),
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(channel_id, project_id) REFERENCES channels(id, project_id) ON DELETE CASCADE,
+    FOREIGN KEY(task_id, project_id, channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX idx_channel_todos ON channel_todos(project_id, channel_id, created_at, id);

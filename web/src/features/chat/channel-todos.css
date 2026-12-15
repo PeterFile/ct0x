@@ -1,0 +1,23 @@
+.channel-todos {
+  padding-block: 6px;
+  border-bottom: 1px solid var(--color-rule);
+  font-size: var(--text-small);
+}
+.channel-todos > button { color: var(--color-accent); font-weight: var(--weight-medium); }
+.channel-todos > button::before { content: "▸"; margin-inline-end: 6px; }
+.channel-todos > button[aria-expanded=true]::before { content: "▾"; }
+.channel-todos ul { margin: 0; padding: 0; }
+.channel-todos li, .channel-todos li button {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: start;
+  width: 100%;
+}
+.channel-todos li { padding: 6px 8px; }
+.channel-todos span { overflow-wrap: anywhere; }
+.channel-todos small { white-space: nowrap; }
+.channel-todos small, .channel-todos p, .channel-todos li[data-done=true] { color: var(--color-muted); }
+.channel-todos li[data-done=true] small { color: var(--color-success); }
+.channel-todos li button:hover { color: var(--color-accent); }

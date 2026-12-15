@@ -12,7 +12,7 @@ import "./people.css";
 
 const tools: ReadonlyArray<[MemberToolName, string]> = [
   ["list_members", "查看成员"], ["create_member", "创建成员"], ["send_message", "发送消息"],
-  ["read_channel", "读取频道"], ["search_history", "搜索历史"], ["read_history", "读取历史"], ["read_attachment", "读取聊天附件"],
+  ["read_channel", "读取频道"], ["search_history", "搜索历史"], ["read_history", "读取历史"], ["read_attachment", "读取聊天附件"], ["channel_todos", "维护频道待办"],
   ["publish_run_explanation", "公布运行说明"], ["create_task", "建立任务"], ["propose_task_decision", "提出待决事项"],
   ["confirm_work_input", "确认收到任务输入"], ["read_task_progress", "查看任务进展"],
   ["delegate_work", "协作委派"], ["handback_work", "回交工作"],

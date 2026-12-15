@@ -171,6 +171,7 @@ type Service interface {
 	SessionContext(context.Context, Scope, ID, PageQuery) (SessionContext, error)
 	CompactSession(context.Context, Scope, ID, Mutation) (Session, error)
 	RecoverCompaction(context.Context, Scope, ID, Mutation) (Session, error)
+	ChannelTodos(context.Context, Scope, PageQuery) (Page[ChannelTodo], error)
 	Tasks(context.Context, Scope, PageQuery) (Page[Task], error)
 	Task(context.Context, Scope, ID) (TaskDetails, error)
 	CreateTask(context.Context, Scope, TaskInput, Mutation) (Task, error)
