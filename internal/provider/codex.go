@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -107,26 +106,6 @@ func codexWorkerShellConfig(inherit string, env []string) string {
 }
 
 const codexWorkerEnvironment = "workspace-worker"
-
-type codexEnvironment struct {
-	ID    string   `json:"environmentId"`
-	CWD   string   `json:"cwd"`
-	Roots []string `json:"runtimeWorkspaceRoots"`
-}
-
-func nativeCodexEnvironment(scope *domain.NativeExecutionScope) *codexEnvironment {
-	env := &codexEnvironment{ID: codexWorkerEnvironment, CWD: scope.WorkingDir, Roots: make([]string, 0, len(scope.Roots))}
-	for _, root := range scope.Roots {
-		if root.Writable {
-			env.Roots = append(env.Roots, root.Path)
-		}
-	}
-	return env
-}
-
-func (env codexEnvironment) matches(want codexEnvironment) bool {
-	return env.ID == want.ID && env.CWD == want.CWD && slices.Equal(env.Roots, want.Roots)
-}
 
 type codexFrame struct {
 	ID                    json.RawMessage
