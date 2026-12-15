@@ -51,7 +51,7 @@ function History({ context, taskId }: Props & { taskId?: string }) {
             <time dateTime={run.created_at}>{new Date(run.created_at).toLocaleString("zh-CN")}</time>
           </header>
           {taskId ? <p className="change-history-path">{run.files[0].path}{run.files.length > 1 && " 等"}</p> :
-            <p className="muted">#{run.channel_name || run.channel_id} · {run.task_title || run.task_id}</p>}
+            <p className="muted">#{run.channel_name || run.channel_id} · {run.task_title || run.task_id || "主频道"}</p>}
           <ChangeSummary run={run} onLocate={locate} />
           {locate && <div className="ops-actions">
             {reply_message_id && <button type="button" onClick={() => locate(reply_message_id)}>定位成员消息</button>}

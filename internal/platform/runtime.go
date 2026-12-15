@@ -32,6 +32,7 @@ type run struct {
 	continuation     *workspacefs.WorktreeContinuation
 	preexisting      map[string]map[string]bool
 	nativeBefore     *workspacefs.NativeSamples
+	projectBefore    *workspacefs.ProjectSnapshot
 }
 
 func (s *Service) Start(ctx context.Context) error {
@@ -725,6 +726,9 @@ func (s *Service) execute(ctx context.Context, job run) {
 			plan.nativeBaseline, err = s.captureNativeBaseline(ctx, job.turn, scope, job.nativeBefore)
 		}
 	}
+	if err == nil && plan.request.NativeScope == nil && job.turn.TaskID == "" && job.subareaID == "" && plan.request.CWD != "" {
+		err = s.observeProject(ctx, &job, plan.request.CWD)
+	}
 	if err == nil && plan.request.CWD == "" {
 		plan.request.CWD = filepath.Join(s.cfg.DataDir, "execution", string(plan.request.SessionID))
 		err = os.MkdirAll(plan.request.CWD, 0700)
@@ -1173,6 +1177,14 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 	var nativeGrants []domain.ID
 	if job.nativeBefore != nil && workerDrained && receipt.NativeWorker != nil && receipt.State != domain.RunNotStarted && scheduler.ProvenTerminal(receipt.State) {
 		changes, nativeGrants = s.captureNativeChanges(ctx, job, receipt, plan)
+	}
+	if job.projectBefore != nil && receipt.State != domain.RunNotStarted && scheduler.ProvenTerminal(receipt.State) {
+		files, partial, err := job.projectBefore.Changes(ctx, job.preexisting[job.project.RootResourceKey])
+		if err != nil {
+			slog.Warn("未能核对项目运行后的文件变化", "turn_id", job.turn.ID)
+		} else {
+			changes = domain.RunChanges{Scope: job.turn.Scope, RunID: job.turn.ID, MemberID: job.member.ID, Source: "native", Files: files, Partial: partial}
+		}
 	}
 	var toolRoots []domain.TurnExecutionRoot
 	if job.attempt.ID != "" && receipt.State != domain.RunNotStarted && scheduler.ProvenTerminal(receipt.State) &&

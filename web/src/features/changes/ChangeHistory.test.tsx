@@ -80,3 +80,15 @@ it("权限变化时先移除已打开的差异和来源，再等待新范围返�
     vi.unstubAllGlobals();
   }
 });
+
+it("主频道小活保留来源消息，原目录变化不标为成员写入", async () => {
+  const request = vi.fn().mockResolvedValue({ items: [{
+    ...run, source: "native", task_id: "", task_title: "", attempt_id: "", application: undefined,
+  }] });
+  render(<ProjectChanges context={panel(request)} />);
+  const row = await screen.findByRole("article");
+  expect(row).toHaveTextContent("#开发 · 主频道");
+  expect(row).toHaveTextContent("原目录 · 运行期间观察到");
+  expect(row).not.toHaveTextContent(/成员写入|已合入/);
+  expect(within(row).getByText("定位触发消息")).toBeVisible();
+});

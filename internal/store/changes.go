@@ -11,14 +11,16 @@ CREATE TABLE IF NOT EXISTS run_changes (
 	turn_id TEXT PRIMARY KEY NOT NULL,
 	project_id TEXT NOT NULL,
 	channel_id TEXT NOT NULL,
-	attempt_id TEXT NOT NULL,
-	grant_id TEXT NOT NULL REFERENCES workspace_grants(id) ON DELETE CASCADE,
+	attempt_id TEXT,
+	grant_id TEXT REFERENCES workspace_grants(id) ON DELETE CASCADE,
 	reply_message_id TEXT NOT NULL,
 	source TEXT NOT NULL,
 	revision TEXT NOT NULL,
 	files_json TEXT NOT NULL CHECK(json_valid(files_json) AND json_array_length(files_json)>0),
 	partial INTEGER NOT NULL,
 	created_at TEXT NOT NULL,
+	CHECK((attempt_id IS NOT NULL AND grant_id IS NOT NULL) OR
+		(attempt_id IS NULL AND grant_id IS NULL AND source='native')),
 	FOREIGN KEY(turn_id,project_id,channel_id) REFERENCES turns(id,project_id,channel_id) ON DELETE CASCADE,
 	FOREIGN KEY(attempt_id,project_id,channel_id) REFERENCES attempts(id,project_id,channel_id) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
@@ -51,7 +53,7 @@ func (r repository) InsertRunChanges(c domain.RunChanges, grantID domain.ID, add
 			WHERE d.project_id=?2 AND d.channel_id=?3 AND d.author_turn_id=?1 AND d.author_member_id=?10
 				AND d.kind='decision' AND d.owner_member_id=d.author_member_id
 			ORDER BY m.sequence DESC LIMIT 1),''),
-			?,?,?,?,?)`, c.RunID, c.ProjectID, c.ChannelID, c.AttemptID, grantID, c.ReplyMessageID,
+			?,?,?,?,?)`, c.RunID, c.ProjectID, c.ChannelID, nullZero(c.AttemptID), nullZero(grantID), c.ReplyMessageID,
 		c.RunID, c.ProjectID, c.ChannelID, c.MemberID, c.Source, c.Revision, asJSON(c.Files), c.Partial, stamp(c.CreatedAt)); err != nil {
 		return err
 	}
@@ -78,8 +80,8 @@ const visibleChanges = ` FROM run_changes x
 	JOIN projects p ON p.id=x.project_id AND p.archived_at IS NULL
 	JOIN channels c ON c.id=x.channel_id AND c.project_id=x.project_id AND c.archived_at IS NULL
 	JOIN turns t ON t.id=x.turn_id AND t.project_id=x.project_id AND t.channel_id=x.channel_id
-	JOIN attempts a ON a.id=x.attempt_id AND a.turn_id=t.id AND a.task_id=t.task_id
-	JOIN workspace_grants g ON g.id=x.grant_id AND g.project_id=t.project_id AND g.channel_id=t.channel_id
+	LEFT JOIN attempts a ON a.id=x.attempt_id AND a.turn_id=t.id AND a.task_id=t.task_id
+	LEFT JOIN workspace_grants g ON g.id=x.grant_id AND g.project_id=t.project_id AND g.channel_id=t.channel_id
 		AND g.status='active' AND (g.member_id=t.member_id OR (
 			x.source='workspace' AND g.scope='read_write' AND EXISTS (
 				SELECT 1 FROM turn_execution_roots er
@@ -91,14 +93,16 @@ const visibleChanges = ` FROM run_changes x
 				WHERE er.turn_id=t.id AND er.attempt_id=a.id AND er.source_grant_id=g.id AND er.node_id=g.node_id)))
 		AND ` + extraChangeGrantsVisible
 
+const visibleChangeScope = ` WHERE x.project_id=? AND ((a.id IS NOT NULL AND g.id IS NOT NULL)
+		OR (x.attempt_id IS NULL AND t.task_id IS NULL))`
+
 func (r repository) Changes(scope domain.Scope, q domain.ChangesQuery) (domain.Page[domain.RunChanges], error) {
-	query := `SELECT x.project_id,x.channel_id,c.name,x.turn_id,x.attempt_id,t.task_id,k.title,t.member_id,m.name,d.message_id,
+	query := `SELECT x.project_id,x.channel_id,c.name,x.turn_id,COALESCE(x.attempt_id,''),COALESCE(t.task_id,''),COALESCE(k.title,''),t.member_id,m.name,d.message_id,
 		x.reply_message_id,x.created_at,x.source,t.state,COALESCE(a.worktree_base_commit,''),x.revision,COALESCE(a.worktree_state,''),x.files_json,x.partial` +
 		visibleChanges + `
-		JOIN tasks k ON k.id=t.task_id AND k.project_id=t.project_id AND k.channel_id=t.channel_id
+		LEFT JOIN tasks k ON k.id=t.task_id AND k.project_id=t.project_id AND k.channel_id=t.channel_id
 		JOIN channel_members m ON m.id=t.member_id AND m.project_id=t.project_id AND m.channel_id=t.channel_id
-		JOIN deliveries d ON d.id=t.delivery_id AND d.project_id=t.project_id AND d.channel_id=t.channel_id
-		WHERE x.project_id=?`
+		JOIN deliveries d ON d.id=t.delivery_id AND d.project_id=t.project_id AND d.channel_id=t.channel_id` + visibleChangeScope
 	query, args := optionalFilter(query, "x.channel_id", scope.ChannelID, []any{scope.ProjectID})
 	query, args = optionalFilter(query, "t.task_id", q.TaskID, args)
 	query, args = optionalFilter(query, "x.turn_id", q.RunID, args)
@@ -203,6 +207,5 @@ func (r repository) ChangeFile(project, run domain.ID, key string) (domain.Workt
 		err = row.Scan(&page.Patch, &page.Partial)
 		return
 	}, `SELECT f.patch,f.partial`+visibleChanges+`
-		JOIN run_change_patches f ON f.turn_id=x.turn_id
-		WHERE x.project_id=? AND x.turn_id=? AND f.file_key=?`, project, run, key)
+		JOIN run_change_patches f ON f.turn_id=x.turn_id`+visibleChangeScope+` AND x.turn_id=? AND f.file_key=?`, project, run, key)
 }

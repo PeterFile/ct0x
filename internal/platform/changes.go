@@ -115,3 +115,27 @@ func (s *Service) captureWorktreeChanges(ctx context.Context, job run, seal doma
 	}
 	return seal, result
 }
+
+func (s *Service) observeProject(ctx context.Context, job *run, cwd string) error {
+	root, err := checkedNodeRoot(job.node.ResolveRoot, job.project.RootPath, job.project.RootResourceKey)
+	if err != nil || root.LocalPath != cwd {
+		return domain.Problem{Code: domain.PreconditionFailed, Message: "执行目录与项目工作副本不一致"}
+	}
+	inventory := workspacefs.NativeInventoryRoot{Path: root.LocalPath, ResourceKey: root.ResourceKey}
+	if s.validateNativeInventoryRoots([]workspacefs.NativeInventoryRoot{inventory}) != nil || containsPath(s.cfg.DataDir, cwd) || containsPath(cwd, s.cfg.DataDir) {
+		return nil
+	}
+	if marker, err := os.Lstat(filepath.Join(cwd, ".git")); err == nil && (marker.IsDir() || marker.Mode().IsRegular()) {
+		check, cancel := context.WithTimeout(ctx, 2*time.Second)
+		paths, err := workspacefs.WorktreeSourceChanges(check, cwd, "")
+		cancel()
+		if err == nil {
+			job.preexisting = map[string]map[string]bool{root.ResourceKey: paths}
+		}
+	}
+	job.projectBefore, err = workspacefs.ObserveProject(ctx, inventory)
+	if err != nil {
+		slog.Warn("未能采集项目运行前的文件状态", "turn_id", job.turn.ID)
+	}
+	return nil
+}
