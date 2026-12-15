@@ -13,7 +13,7 @@ func (p *Provider) prepareProtectedModel(ctx context.Context) (_ routeLaunch, er
 	if err != nil {
 		return routeLaunch{}, err
 	}
-	if !codexNativeReadiness(host.executable.version(), host.executable.selection.Path).Ready {
+	if !offlineSandboxAvailable() {
 		return routeLaunch{}, domain.Unavailable
 	}
 	root, err := os.MkdirTemp("/tmp", "aw-route-")

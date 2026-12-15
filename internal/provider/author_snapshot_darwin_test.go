@@ -64,7 +64,7 @@ func TestDarwinNonWorktreeSnapshotReadOnlySeatbeltEPERM(t *testing.T) {
 		`if (/bin/cat ` + quote(filepath.Join(sibling, "secret.txt")) + ` >/dev/null 2>&1); then exit 15; fi`,
 		`printf ok > ` + quote(filepath.Join(scratch, "done.txt")),
 	}, "; ")
-	profile := darwinIsolatedProfile("/bin/sh", []string{tree.Path}, []string{scratch}, []string{source, sibling}, false, false)
+	profile := darwinIsolatedProfile("/bin/sh", []string{tree.Path}, []string{scratch}, []string{source, sibling}, false)
 	cmd := exec.Command("/usr/bin/sandbox-exec", "-p", profile, "/bin/sh", "-c", script)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("seatbelt snapshot probe failed: %v\n%s", err, out)

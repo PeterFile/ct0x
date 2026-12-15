@@ -14,21 +14,6 @@ import (
 	"agentworkspace/internal/proc"
 )
 
-func codexHome(dir string, session domain.ID) string {
-	return filepath.Join(filepath.Dir(dir), "codex-sessions", fmt.Sprintf("%x", sha256.Sum256([]byte(session))))
-}
-
-func codexMCPConfig(req domain.RunRequest) string {
-	return fmt.Sprintf(`[mcp_servers.aw_member]
-url = %s
-required = true
-default_tools_approval_mode = "approve"
-omit_tools_from = ["deferred", "code_mode"]
-http_headers = { Authorization = %s }
-`,
-		strconv.Quote(req.MCPURL), strconv.Quote("Bearer "+req.MCPToken))
-}
-
 func allowPublicEgress(req domain.RunRequest) bool {
 	return req.NetworkMode == domain.NetworkPublicEgress
 }
@@ -63,50 +48,6 @@ func codexAppServerArgs(req domain.RunRequest) []string {
 	return append(args, "app-server", "--listen", "stdio://")
 }
 
-func nativeCodexTOMLConfig(req domain.RunRequest, extraFeatures, extraSections string) string {
-	webSearch, plugins := `"disabled"`, "false"
-	if allowPublicEgress(req) {
-		webSearch, plugins = `"live"`, "true"
-	}
-	if req.OpenQuestion != nil {
-		extraFeatures += "default_mode_request_user_input = true\n"
-	}
-	return fmt.Sprintf(`approval_policy = "never"
-check_for_update_on_startup = false
-cli_auth_credentials_store = "file"
-web_search = %s
-notify = []
-project_doc_max_bytes = 0
-[agents]
-enabled = false
-[analytics]
-enabled = false
-[features]
-plugins = %s
-apps = false
-hooks = false
-shell_tool = true
-unified_exec = true
-view_image = true
-multi_agent_v2 = false
-code_mode = false
-%srespect_system_proxy = false
-system_proxy_fallback = false
-%s`, webSearch, plugins, extraFeatures, extraSections)
-}
-
-func codexWorkerShellConfig(inherit string, env []string) string {
-	var config strings.Builder
-	fmt.Fprintf(&config, "\n[shell_environment_policy]\ninherit = %q\n[shell_environment_policy.set]\n", inherit)
-	for _, pair := range env {
-		key, value, _ := strings.Cut(pair, "=")
-		fmt.Fprintf(&config, "%s = %q\n", key, value)
-	}
-	return config.String()
-}
-
-const codexWorkerEnvironment = "workspace-worker"
-
 type codexFrame struct {
 	ID                    json.RawMessage
 	Method                string
@@ -124,8 +65,8 @@ type codexProtocol struct {
 	model                string
 	total                codexReading
 	catalog              [32]byte
-	requireWorker        func() error
-	steering             *codexSteering
+
+	steering *codexSteering
 }
 
 func (c *codexProtocol) call(method string, params any, consume func(codexFrame) error) (json.RawMessage, error) {
@@ -140,11 +81,6 @@ func (c *codexProtocol) call(method string, params any, consume func(codexFrame)
 }
 
 func (c *codexProtocol) callResponse(method string, params any, consume func(codexFrame) error) (codexFrame, error) {
-	if c.requireWorker != nil {
-		if err := c.requireWorker(); err != nil {
-			return codexFrame{}, err
-		}
-	}
 	c.id++
 	if err := c.w.send(map[string]any{"id": c.id, "method": method, "params": params}); err != nil {
 		return codexFrame{}, err
