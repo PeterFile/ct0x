@@ -674,8 +674,7 @@ func (piFixtureRouter) ProposeMessageRoute(ctx context.Context, request routepro
 	frame, err := json.Marshal(map[string]any{
 		"action": routeproposal.Discuss, "task_ref": nil, "speaker_ref": speaker,
 		"reason": "根据离线测试请求安排频道协作", "goal_summary": "讨论离线样本",
-		"workspace_need": "none", "workspace_target": map[string]any{"kind": "none", "root_ref": nil},
-		"directory_limit": "unchanged", "clarification": nil, "objective_ref": nil, "supplemental_requirement": nil,
+		"clarification": nil, "objective_ref": nil, "supplemental_requirement": nil,
 	})
 	if err != nil {
 		return routeproposal.Proposal{}, err

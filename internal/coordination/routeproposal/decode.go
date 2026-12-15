@@ -10,8 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
-
-	"agentworkspace/internal/domain"
 )
 
 func (r Request) Decode(output io.Reader) (Proposal, error) {
@@ -30,8 +28,8 @@ func (r Request) Decode(output io.Reader) (Proposal, error) {
 }
 
 func (r Request) decode(raw []byte) (Proposal, error) {
-	fields, err := exactObject(raw, "action", "task_ref", "goal_summary", "speaker_ref", "reason", "workspace_need", "clarification",
-		"workspace_target", "directory_limit", "objective_ref", "supplemental_requirement")
+	fields, err := exactObject(raw, "action", "task_ref", "goal_summary", "speaker_ref", "reason", "clarification",
+		"objective_ref", "supplemental_requirement")
 	if err != nil {
 		return Proposal{}, err
 	}
@@ -80,78 +78,12 @@ func (r Request) decode(raw []byte) (Proposal, error) {
 		}
 		p.Speakers = []Speaker{candidate}
 	}
-	p.Workspace, err = r.decodeWorkspace(fields, p.Intent)
-	if err != nil {
-		return p, err
-	}
 	p.ObjectiveMessageID, err = r.decodeObjective(fields["objective_ref"], p.Intent)
 	if err != nil {
 		return p, err
 	}
 	p.Requirement, err = r.decodeRequirement(fields["supplemental_requirement"], p.Intent)
 	return p, err
-}
-
-func (r Request) decodeWorkspace(fields map[string]json.RawMessage, intent Intent) (Workspace, error) {
-	rawTarget, err := exactObject(fields["workspace_target"], "kind", "root_ref")
-	if err != nil {
-		return Workspace{}, err
-	}
-	need, err := jsonText(fields["workspace_need"], 16)
-	if err != nil {
-		return Workspace{}, err
-	}
-	target, err := jsonText(rawTarget["kind"], 24)
-	if err != nil {
-		return Workspace{}, err
-	}
-	limit, err := jsonText(fields["directory_limit"], 16)
-	if err != nil {
-		return Workspace{}, err
-	}
-	p := Workspace{Need: WorkspaceNeed(need), Target: TargetKind(target), Limit: DirectoryLimit(limit)}
-	switch p.Need {
-	case NoWorkspaceNeed, WorkspaceRead, WorkspaceWrite, UnclearNeed:
-	default:
-		return p, errors.New("工作区需求超出枚举范围")
-	}
-	ref := rawTarget["root_ref"]
-	switch p.Target {
-	case CandidateRoot:
-		if p.RootID, err = rootReference(r.roots, ref); err != nil {
-			return p, err
-		}
-	case NoTarget, CurrentProjectRoot, OutsideRoot, UnclearRoot:
-		if !jsonNull(ref) {
-			return p, errors.New("只有候选目录能携带目录引用")
-		}
-	default:
-		return p, errors.New("工作区目标超出枚举范围")
-	}
-	switch p.Limit {
-	case Unchanged, ReadOnly, NoAccess:
-	default:
-		return p, errors.New("目录限制超出枚举范围")
-	}
-	if (p.Need == NoWorkspaceNeed) != (p.Target == NoTarget) {
-		return p, errors.New("工作区需求与目录目标冲突")
-	}
-	if (p.Need == UnclearNeed || p.Target == UnclearRoot) && intent != Clarify {
-		return p, errors.New("工作区需求或目标不明，需要先澄清")
-	}
-	if (p.Limit == NoAccess && p.Need != NoWorkspaceNeed) || (p.Limit == ReadOnly && p.Need == WorkspaceWrite) {
-		return p, errors.New("工作区需求超出当前提案给出的目录限制")
-	}
-	return p, nil
-}
-
-func rootReference(roots map[string]domain.ID, raw []byte) (domain.ID, error) {
-	ref, err := jsonText(raw, 24)
-	id := roots[ref]
-	if err != nil || id == "" {
-		return "", errors.New("目录引用不在本次可见候选中")
-	}
-	return id, nil
 }
 
 func exactObject(raw []byte, keys ...string) (map[string]json.RawMessage, error) {

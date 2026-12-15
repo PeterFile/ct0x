@@ -11,10 +11,7 @@
     "goal_summary",
     "objective_ref",
     "supplemental_requirement",
-    "workspace_need",
-    "clarification",
-    "workspace_target",
-    "directory_limit"
+    "clarification"
   ],
   "properties": {
     "action": {
@@ -64,53 +61,12 @@
         }
       }
     },
-    "workspace_need": {
-      "enum": [
-        "none",
-        "read",
-        "write",
-        "unclear"
-      ]
-    },
     "clarification": {
       "type": [
         "string",
         "null"
       ],
       "maxLength": 200
-    },
-    "workspace_target": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "root_ref"
-      ],
-      "properties": {
-        "kind": {
-          "enum": [
-            "none",
-            "current_project",
-            "candidate_root",
-            "outside",
-            "unclear"
-          ]
-        },
-        "root_ref": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "maxLength": 24
-        }
-      }
-    },
-    "directory_limit": {
-      "enum": [
-        "unchanged",
-        "read_only",
-        "no_access"
-      ]
     }
   }
 }

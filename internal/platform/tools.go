@@ -624,8 +624,7 @@ func proposeChatWork(tx domain.Transaction, events *[]domain.Event, a access, in
 		return out, domain.Forbidden
 	}
 
-	work := routeproposal.Workspace{Need: routeproposal.NoWorkspaceNeed, Limit: routeproposal.Unchanged, Target: routeproposal.NoTarget}
-	proposal := routeproposal.Proposal{Intent: routeproposal.NewWork, GoalSummary: in.Title, ObjectiveMessageID: in.ObjectiveMessageID, Workspace: work}
+	proposal := routeproposal.Proposal{Intent: routeproposal.NewWork, GoalSummary: in.Title, ObjectiveMessageID: in.ObjectiveMessageID}
 	if in.RequirementQuote != "" {
 		proposal.Requirement = &routeproposal.SupplementalRequirement{MessageID: in.RequirementMessageID, Quote: in.RequirementQuote}
 	}

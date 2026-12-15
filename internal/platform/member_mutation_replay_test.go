@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-
 	"slices"
 	"strings"
 	"testing"
@@ -17,7 +16,7 @@ func TestMemberMutationReplaysAfterTaskDirectoryConstraint(t *testing.T) {
 	t.Setenv("HOME", "")
 	const limit = "约束：只提交方案"
 	args := domain.ToolExplanationInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "explanation"}, Text: "已核对默认配置"}
-	router := scriptedFixtureRoutes(map[string]fixtureRouteSpec{limit: {Intent: routeproposal.AddConstraint, Limit: routeproposal.NoAccess}})
+	router := scriptedFixtureRoutes(map[string]fixtureRouteSpec{limit: {Intent: routeproposal.AddConstraint}})
 	f, owner, active, finish := prepareMemberReplayFixture(t, t.TempDir(), domain.ToolPublishRunExplanation, args, router)
 	f.startLegacyChannel(t)
 	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Enabled: true,
@@ -122,7 +121,6 @@ func TestMemberMutationReplaysAfterTaskDirectoryConstraint(t *testing.T) {
 func authorizeReplayWriteTask(t *testing.T, f fixture, scope domain.Scope, owner domain.Member, content string) domain.MessageResult {
 	t.Helper()
 	work := f.routedMessage(t, domain.MessageInput{Content: content}, key("start"),
-		fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: content, Need: routeproposal.WorkspaceWrite, SpeakerNames: []string{owner.Name},
-			Target: routeproposal.CurrentProjectRoot})
+		fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: content, SpeakerNames: []string{owner.Name}})
 	return work
 }
