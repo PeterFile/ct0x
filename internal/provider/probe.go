@@ -43,16 +43,7 @@ func supported(version string, min [3]int) bool {
 
 func verifyCLICompatibility(ctx context.Context, cli nativeCLI, binding *executableBinding) bool {
 	version := binding.version()
-	if supported(version, cli.minimum) {
-		return true
-	}
-	if cli.id != "pi" || !versionPattern.MatchString(version) {
-		return false
-	}
-	if !binding.piNative.ready {
-		probeNativePiControl(ctx, binding)
-	}
-	return binding.piNative.ready && binding.current()
+	return supported(version, cli.minimum)
 }
 
 func (p *Provider) Probe(ctx context.Context) ([]domain.ProviderStatus, error) {
@@ -204,9 +195,6 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI, timeout time.Dur
 			binding.selection = out.Selection()
 			binding.accountReady = out.Account == domain.AccountLoggedIn || out.Account == domain.AccountNotRequired
 			binding.codexSteer = out.Capabilities.AppendInput
-			if out.ID == "pi" {
-				out.NativeExecution = nativePiReadiness(binding)
-			}
 			p.rememberExecutable(binding)
 			remembered = true
 		}
@@ -439,7 +427,7 @@ func piProbeCommand(path, dir, source string, modelArgs ...string) (*exec.Cmd, e
 	if err := os.Mkdir(home, 0700); err != nil {
 		return nil, err
 	}
-	if _, err := readOnlyLinks(source, home, "settings.json", "models.json"); err != nil {
+	if err := linkProfileFiles(source, home, "settings.json", "models.json"); err != nil {
 		return nil, err
 	}
 	args := []string{"--mode", "rpc", "--offline", "--no-approve", "--no-session", "--no-context-files", "--no-skills",

@@ -275,7 +275,6 @@ func TestRESTPiModelRunBinding(t *testing.T) {
 
 func TestRESTPinningDiscoveredPiRetainsObservedEvidence(t *testing.T) {
 	fixture := newPiConnectionFixture(t, fmt.Sprintf(`{"defaultProvider":%q,"defaultModel":%q}`, piFixtureVendor, piFixtureModel))
-	t.Setenv("PATH", fixture.root)
 	if err := os.Symlink(fixture.executable, filepath.Join(fixture.root, "pi")); err != nil {
 		t.Fatal(err)
 	}
@@ -688,6 +687,7 @@ func newPiConnectionFixture(t *testing.T, settings string) piConnectionFixture {
 	t.Helper()
 	root, host, tmp := t.TempDir(), t.TempDir(), t.TempDir()
 	t.Setenv("HOME", root)
+	t.Setenv("PATH", root)
 	t.Setenv("TMPDIR", tmp)
 	t.Setenv("PI_CODING_AGENT_DIR", host)
 	t.Setenv("PI_CONNECTION_FIXTURE_SOURCE", host)
@@ -1014,7 +1014,11 @@ func TestPiConnectionFixture(t *testing.T) {
 			}
 			if frame.Message == "/aw-member-rebind" {
 				digest := fmt.Sprintf("%x", sha256.Sum256(binding))
-				if err := os.WriteFile(filepath.Join(tmp, "member-binding.ack"), []byte(digest), 0600); err != nil {
+				extension := slices.IndexFunc(args, func(arg string) bool { return filepath.Base(arg) == "pi_thin_mcp.mjs" })
+				if extension < 1 || args[extension-1] != "-e" || !filepath.IsAbs(args[extension]) {
+					os.Exit(22)
+				}
+				if err := os.WriteFile(filepath.Join(filepath.Dir(args[extension]), "member-binding.ack"), []byte(digest), 0600); err != nil {
 					os.Exit(20)
 				}
 				trace.Bound = true

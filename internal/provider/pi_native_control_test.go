@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,7 +13,7 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func TestPiModelEgressDestinationAndTarget(t *testing.T) {
+func TestPiModelEgressDestination(t *testing.T) {
 	for _, tc := range []struct {
 		url, want string
 		ok        bool
@@ -38,21 +37,6 @@ func TestPiModelEgressDestinationAndTarget(t *testing.T) {
 		}
 	}
 
-	var target piModelTarget
-	req := &http.Request{
-		Method:     http.MethodConnect,
-		Proto:      "HTTP/1.1",
-		Host:       "API.Anthropic.com:443",
-		RequestURI: "API.Anthropic.com:443",
-		URL:        &url.URL{Host: "API.Anthropic.com:443"},
-	}
-	if got := target.destination(req); got != "" {
-		t.Fatalf("unarmed piModelTarget allowed %q", got)
-	}
-	target.allow("api.anthropic.com:443")
-	if got := target.destination(req); got != "api.anthropic.com:443" {
-		t.Fatalf("armed piModelTarget = %q, want api.anthropic.com:443", got)
-	}
 }
 
 func TestPiOptionalModelsJSON(t *testing.T) {

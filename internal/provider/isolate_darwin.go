@@ -12,10 +12,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func piIsolatedCommand(path string, args, readOnly, writable, protected []string, home, authTarget string) *exec.Cmd {
-	return exec.Command("/usr/bin/sandbox-exec", append([]string{"-p", darwinIsolatedProfile(path, readOnly, writable, protected, true), path}, args...)...)
-}
-
 func piProbeIsolatedCommand(path string, args []string, dir, source string) *exec.Cmd {
 	var readOnly, protected []string
 	if source != "" {
@@ -31,11 +27,11 @@ func piProbeIsolatedCommand(path string, args []string, dir, source string) *exe
 	for _, name := range []string{"auth.json", "settings.json", "models.json"} {
 		protected = append(protected, filepath.Join(dir, "pi-home", name))
 	}
-	profile := darwinIsolatedProfile(path, readOnly, []string{dir}, protected, false)
+	profile := darwinIsolatedProfile(path, readOnly, []string{dir}, protected)
 	return exec.Command("/usr/bin/sandbox-exec", append([]string{"-p", profile, path}, args...)...)
 }
 
-func darwinIsolatedProfile(path string, readOnly, writable, protected []string, allowNetwork bool) string {
+func darwinIsolatedProfile(path string, readOnly, writable, protected []string) string {
 	readTrees := []string{"/System", "/Library/Apple/System/Library", "/usr/lib", "/usr/bin", "/bin", "/private/etc", "/etc", "/dev", "/usr/share/icu"}
 	readFiles := []string{"/", "/System/Volumes/Data", "/var", "/private/var/select", "/private/var/select/sh", "/tmp"}
 	execTrees := []string{"/System", "/usr/bin", "/bin"}
@@ -99,10 +95,6 @@ func darwinIsolatedProfile(path string, readOnly, writable, protected []string, 
 			}
 		}
 	}
-	if allowNetwork {
-		readFiles = append(readFiles, "/private/var/run/mDNSResponder")
-	}
-
 	ancestors := append(slices.Clone(readTrees), readFiles...)
 	for _, root := range ancestors {
 		if root == "" {
@@ -117,10 +109,6 @@ func darwinIsolatedProfile(path string, readOnly, writable, protected []string, 
 	profile.WriteString("(version 1)\n(deny default)\n")
 	profile.WriteString("(allow sysctl-read)\n(allow process-fork)\n(allow file-read-metadata)\n")
 	profile.WriteString("(allow process-info* (target same-sandbox))\n(allow signal (target same-sandbox))\n")
-	if allowNetwork {
-		profile.WriteString("(allow system-socket)\n(allow network-outbound)\n")
-		profile.WriteString("(allow mach-lookup (global-name \"com.apple.SystemConfiguration.configd\") (global-name \"com.apple.SystemConfiguration.DNSConfiguration\") (global-name \"com.apple.networkd\") (global-name \"com.apple.trustd.agent\") (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.dnssd.service\"))\n")
-	}
 	darwinFileRule(&profile, "allow", "process-exec", "subpath", execTrees)
 	darwinFileRule(&profile, "allow", "process-exec", "literal", execFiles)
 	darwinFileRule(&profile, "allow", "file-read*", "subpath", readTrees)

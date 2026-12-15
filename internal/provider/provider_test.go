@@ -325,13 +325,14 @@ func TestProviderFixture(t *testing.T) {
 				}
 				if !warmRebind || mode != "pi-warm-no-ready" {
 					digest := fmt.Sprintf("%x", sha256.Sum256(token))
-					ackDir := os.Getenv("TMPDIR")
-					if mode == "pi-warm-ordinary" {
-						for i, arg := range args {
-							if arg == "-e" && filepath.IsAbs(args[i+1]) {
-								ackDir = filepath.Dir(args[i+1])
-							}
+					var ackDir string
+					for i, arg := range args {
+						if arg == "-e" && i+1 < len(args) && filepath.IsAbs(args[i+1]) {
+							ackDir = filepath.Dir(args[i+1])
 						}
+					}
+					if ackDir == "" {
+						os.Exit(24)
 					}
 					if os.WriteFile(filepath.Join(ackDir, piBindingAck), []byte(digest), 0600) != nil {
 						os.Exit(24)

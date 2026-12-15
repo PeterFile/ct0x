@@ -4,54 +4,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
-
-	"agentworkspace/internal/domain"
 )
-
-func TestLinuxInstalledPiControlProbe(t *testing.T) {
-	executable := os.Getenv("AW_TEST_NATIVE_PI_BINARY")
-	if executable == "" {
-		if os.Getenv("AW_REQUIRE_LINUX_SANDBOX") == "1" {
-			t.Fatal("set AW_TEST_NATIVE_PI_BINARY to the installed standalone Pi binary")
-		}
-		t.Skip("set AW_TEST_NATIVE_PI_BINARY to an installed standalone Pi executable")
-	}
-	canonical, err := filepath.EvalSymlinks(executable)
-	if err != nil {
-		t.Fatal(err)
-	}
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("PI_CODING_AGENT_DIR", home)
-	p := New(canonical, "", t.TempDir())
-	t.Cleanup(func() {
-		if err := p.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	status, err := p.ProbeProvider(t.Context(), "pi")
-	binding, _ := p.observedExecutable("pi")
-	if err != nil || status.Account == domain.AccountLoggedIn || binding == nil ||
-		!binding.piNative.ready || !binding.current() || binding.selection != status.Selection() {
-		t.Fatalf("Linux Pi did not pass the empty-profile control handshake: install=%s account=%s evidence=%q readiness=%+v error=%v",
-			status.Install, status.Account, status.Evidence, status.NativeExecution, err)
-	}
-	assets, err := checkedLinuxPiArtifacts(t.Context(), binding)
-	if err != nil || len(assets) < 2 {
-		t.Fatalf("Linux Pi did not bind package assets: len=%d error=%v", len(assets), err)
-	}
-	if status.NativeExecution == nil || status.NativeExecution.Ready || !strings.Contains(status.NativeExecution.Reason, "登录配置") {
-		t.Fatalf("empty profile must still require account configuration: %+v", status.NativeExecution)
-	}
-	synthetic := *binding
-	synthetic.piAccount.model = domain.PiModel{Provider: "anthropic", Model: "synthetic"}
-	synthetic.accountReady = true
-	if ready := nativePiReadiness(&synthetic); !ready.Ready {
-		t.Fatalf("verified Linux control handshake did not arm multi-provider readiness: %+v", ready)
-	}
-}
 
 func TestLinuxPiAssetReplacementInvalidatesBinding(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())

@@ -79,7 +79,7 @@ func TestArchitectureGuardNoHardcodedPinsOrWeakSandboxes(t *testing.T) {
 					report("pi-tool-mode-literal", typed.Pos(), value)
 				}
 			case *ast.FuncDecl:
-				if typed.Body != nil && (typed.Name.Name == "piIsolatedCommand" || typed.Name.Name == "piProbeIsolatedCommand") {
+				if typed.Body != nil && typed.Name.Name == "piProbeIsolatedCommand" {
 					ast.Inspect(typed.Body, func(inner ast.Node) bool {
 						ret, ok := inner.(*ast.ReturnStmt)
 						if !ok || len(ret.Results) != 1 {

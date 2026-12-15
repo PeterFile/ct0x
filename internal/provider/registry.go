@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"agentworkspace/internal/domain"
+
+	"golang.org/x/sys/unix"
 )
 
 type AdapterTransport string
@@ -383,9 +383,6 @@ func cancelRequested(cancel <-chan struct{}) bool {
 }
 
 func (r *Registry) OrdinaryKernelRun(id string) bool {
-	if _, registered := r.selected[id]; id == "claude" && !registered {
-		return false
-	}
 	if r.productionRoot == "" || (runtime.GOOS != "linux" && runtime.GOOS != "darwin") {
 		return false
 	}
@@ -395,11 +392,7 @@ func (r *Registry) OrdinaryKernelRun(id string) bool {
 	if d, registered := r.selected[id]; registered {
 		return d.production != nil && (d.Transport != TransportPTY || d.production.ptyAgent)
 	}
-	if id == "codex" {
-		return false
-	}
-	_, managed := managedCLIByID(id)
-	return managed && id != "opencode"
+	return false
 }
 
 func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {

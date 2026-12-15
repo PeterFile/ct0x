@@ -14,10 +14,6 @@ import (
 	"agentworkspace/internal/proc"
 )
 
-func allowPublicEgress(req domain.RunRequest) bool {
-	return req.NetworkMode == domain.NetworkPublicEgress
-}
-
 func codexHistory(root string, session domain.ID) string {
 	return filepath.Join(root, "codex-sessions", fmt.Sprintf("%x", sha256.Sum256([]byte(session))), "sessions")
 }

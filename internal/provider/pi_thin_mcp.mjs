@@ -62,16 +62,6 @@ export default function (pi) {
       },
     });
   });
-  const memberTool = name => name.startsWith("mcp__aw_member__") || (pi.getFlag("aw-questions") && name === "aw_ask_user");
-  if (!process.env.AW_PI_NATIVE_URL) {
-    const restrictToMemberMCP = () => {
-      pi.setActiveTools(pi.getActiveTools().filter(memberTool));
-    };
-    try {
-      pi.on("session_start", restrictToMemberMCP);
-    } catch {}
-    pi.registerCommand("aw-member-rebind-restrict", { description: "internal", handler: async () => { restrictToMemberMCP(); } });
-  }
   const url = process.env.AW_MEMBER_MCP_URL;
   const binding = process.env.AW_MEMBER_MCP_BINDING_FILE;
   if (!url && !binding) {
@@ -107,7 +97,7 @@ export default function (pi) {
     handler: async () => {
       const deadline = Date.now() + 3000;
       const awaitCatalog = async (present) => {
-        while (pi.getActiveTools().includes("mcp__aw_member__list_members") !== present) {
+        while (pi.getActiveTools().some(name => name.startsWith("mcp__aw_member__")) !== present) {
           if (Date.now() >= deadline) {
             throw new Error("成员工具目录未就绪");
           }
@@ -118,12 +108,6 @@ export default function (pi) {
       await awaitCatalog(false);
       const current = register();
       await awaitCatalog(true);
-      if (!process.env.AW_PI_NATIVE_URL) {
-        pi.setActiveTools(pi.getActiveTools().filter(memberTool));
-        if (!pi.getActiveTools().every(memberTool)) {
-          throw new Error("普通会话不能暴露本地内置工具");
-        }
-      }
       writeFileSync(new URL("./member-binding.ack", import.meta.url),
         createHash("sha256").update(current).digest("hex"), { mode: 0o600, flag: "wx" });
     },
