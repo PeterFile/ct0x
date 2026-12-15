@@ -288,3 +288,19 @@ it("引用问题到期时，原卡和输入框同时停止接收答复，成功�
     expect(input()).toHaveValue("导出表格");
   } finally { vi.useRealTimers(); }
 });
+
+it("输入与 CLI 选项相同的文字或引用确认卡只发送普通消息", async () => {
+  const { view, writes, onAnswer } = setup();
+  render(view({ ...decision, question: { text: "CLI 请求确认本次操作", permission: true, action: "native_reply",
+    facts: "运行测试", options: [{ label: "拒绝本次" }, { label: "仅允许本次" }] } }));
+  await screen.findByRole("button", { name: "仅允许本次" });
+  change("我选仅允许本次");
+  expect(submit()).toBeNull();
+  reply();
+  expect(submit()).toBeNull();
+  enter();
+  await waitFor(() => expect(input()).toHaveValue(""));
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({ url: path + "/messages", body: { content: "我选仅允许本次", reply_to_message_id: "q" } });
+  expect(onAnswer).not.toHaveBeenCalled();
+});

@@ -176,3 +176,40 @@ it("待确认的答复没有进度回执，已发给运行器也不代表接收�
     expect(screen.getByText(item.question.text)).toBeVisible();
   }
 });
+
+it("CLI 确认仅提交明确的单次操作，不接受普通答复或未知请求", async () => {
+  const question: Decision = { ...item, question: { action: "native_reply", permission: true,
+    text: "CLI 请求确认本次操作", facts: "执行 cp source.txt result.txt" } };
+  const send = vi.fn().mockResolvedValue({ ...receipt, question: question.question, answer_text: "仅允许本次" });
+  const view = render(<DecisionCard decision={question} onAnswer={vi.fn()} request={send} />);
+  expect(screen.getByText("执行 cp source.txt result.txt")).toBeVisible();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(button("拒绝本次")).toBeEnabled();
+  expect(send).not.toHaveBeenCalled();
+  click("仅允许本次");
+  expect(send).toHaveBeenCalledOnce();
+  expect(send.mock.calls[0][1].body).toEqual({ version: 3, permission: "allow_once" });
+  expect(await screen.findByText("答复已保存 · 仅允许本次")).toBeVisible();
+  view.rerender(<DecisionCard key="expired" decision={{ ...question, question: { ...question.question, facts: undefined } }}
+    onAnswer={vi.fn()} request={send} />);
+  expect(screen.queryByRole("button", { name: "仅允许本次" })).toBeNull();
+});
+
+it("拒绝原生操作后断线，重试只重送原来的拒绝", async () => {
+  const question: Decision = { ...item, question: { action: "native_reply", permission: true,
+    text: "CLI 请求确认本次操作", facts: "运行测试" } };
+  const writes: RequestInit[] = [];
+  vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
+    writes.push(init);
+    if (writes.length === 1) throw new TypeError("断线");
+    return Response.json({ ...receipt, question: question.question, answer_text: "拒绝本次" });
+  });
+  render(<DecisionCard decision={question} onAnswer={vi.fn()} />);
+  click("拒绝本次");
+  fireEvent.click(await screen.findByRole("button", { name: "重试拒绝本次" }));
+  await screen.findByText("答复已保存 · 拒绝本次");
+  expect(writes).toHaveLength(2);
+  expect(JSON.parse(String(writes[0].body))).toEqual({ version: 3, permission: "deny_once" });
+  expect(writes[1].body).toEqual(writes[0].body);
+  expect(new Headers(writes[1].headers).get("Idempotency-Key")).toEqual(new Headers(writes[0].headers).get("Idempotency-Key"));
+});

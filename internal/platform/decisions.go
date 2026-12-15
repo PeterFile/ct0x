@@ -150,6 +150,23 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 		if d.Version != in.Version || (d.Status != domain.DecisionOpen && d.Status != domain.DecisionAnswered) {
 			return d, domain.PreconditionFailed
 		}
+		if d.Question.Permission {
+			if d.Question.Action != domain.NativeReply || in.ChatSource != nil || in.Text != "" || in.OptionIndex != nil || len(in.Answers) != 0 || in.MemberID != "" || in.Permanent ||
+				(in.Permission != domain.AllowOnce && in.Permission != domain.DenyOnce) {
+				return d, domain.Invalid
+			}
+			for i, opt := range d.Question.Options {
+				if opt.Effect == string(in.Permission) {
+					in.OptionIndex = &i
+					break
+				}
+			}
+			if in.OptionIndex == nil {
+				return d, domain.Invalid
+			}
+		} else if in.Permission != "" {
+			return d, domain.Invalid
+		}
 		quote := domain.Message{ID: d.SourceMessageID}
 		if in.ChatSource != nil {
 			if d.Kind != domain.GeneralDecision || d.OwnerMemberID == "" || (d.Question.Action != "" && d.Question.Action != "native_reply") ||

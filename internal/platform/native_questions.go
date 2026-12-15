@@ -16,6 +16,7 @@ type nativeQuestion struct {
 	job           run
 	id            domain.ID
 	nativeSession string
+	operation     string
 	process       domain.ProcessIdentity
 	expiresAt     *time.Time
 	ctx           context.Context
@@ -37,6 +38,13 @@ func (s *Service) openNativeQuestion(ctx context.Context, job run, in domain.Nat
 	}
 	id := domain.ID(hash("native-question\x00" + string(job.turn.ID) + "\x00" + in.Key)[:32])
 	q := &nativeQuestion{service: s, job: job, id: id, nativeSession: in.NativeSessionID, expiresAt: in.ExpiresAt}
+	if in.Permission {
+		if len(in.Items) != 0 || len(text) > 4096 {
+			return out, domain.Invalid
+		}
+		q.operation = text
+		text = "CLI 请求确认本次操作"
+	}
 	if in.ExpiresAt != nil && !in.ExpiresAt.After(now()) {
 		return out, domain.PreconditionFailed
 	}
@@ -73,7 +81,13 @@ func (s *Service) openNativeQuestion(ctx context.Context, job run, in domain.Nat
 		d := domain.Decision{ID: id, Scope: a.turn.Scope, TaskID: a.task.ID, TaskRevision: a.task.Revision,
 			OwnerMemberID: a.member.ID, AuthorMemberID: a.member.ID, AuthorTurnID: a.turn.ID, Kind: domain.GeneralDecision,
 			Relay: "origin_channel", Status: domain.DecisionOpen, Version: 1, CreatedAt: now(), ExpiresAt: in.ExpiresAt,
-			Question: domain.DecisionQuestion{Action: domain.NativeReply, Text: text, Items: in.Items, PolicyRevision: p.Revision}}
+			Question: domain.DecisionQuestion{Action: domain.NativeReply, Permission: in.Permission, Text: text, Items: in.Items, PolicyRevision: p.Revision}}
+		if in.Permission {
+			d.Question.Options = []domain.DecisionOption{
+				{Label: "拒绝本次", Effect: string(domain.DenyOnce)},
+				{Label: "仅允许本次", Effect: string(domain.AllowOnce)},
+			}
+		}
 		if a.task.ID != "" {
 			d.Relay, d.AssignmentID, d.MandateID, d.AuthorityGeneration = "task_owner", a.task.Assignment.ID, a.task.Mandate.ID, a.task.Mandate.AuthorityGeneration
 		}
@@ -160,7 +174,7 @@ func (q *nativeQuestion) wait(events <-chan domain.Event, ready chan<- struct{})
 }
 
 func (s *Service) checkNativeReply(tx domain.Transaction, d domain.Decision, in domain.AnswerInput) error {
-	if d.Kind != domain.GeneralDecision || len(in.Text) > maxChatMessageBytes || in.MemberID != "" || in.Permanent || in.OptionIndex != nil {
+	if d.Kind != domain.GeneralDecision || len(in.Text) > maxChatMessageBytes || in.MemberID != "" || in.Permanent || (in.OptionIndex != nil) != d.Question.Permission {
 		return domain.Invalid
 	}
 	active, ok := s.nativeQuestions.Load(d.ID)
@@ -168,7 +182,7 @@ func (s *Service) checkNativeReply(tx domain.Transaction, d domain.Decision, in 
 		return domain.PreconditionFailed
 	}
 	q := active.(*nativeQuestion)
-	if q.job.turn.ID != d.AuthorTurnID || q.job.turn.Scope != d.Scope || d.AuthorMemberID != d.OwnerMemberID || d.OwnerMemberID != q.job.member.ID {
+	if (q.operation != "") != d.Question.Permission || q.job.turn.ID != d.AuthorTurnID || q.job.turn.Scope != d.Scope || d.AuthorMemberID != d.OwnerMemberID || d.OwnerMemberID != q.job.member.ID {
 		return domain.PreconditionFailed
 	}
 	_, err := q.current(tx)
@@ -200,7 +214,18 @@ func (q *nativeQuestion) claim(ctx context.Context) (domain.NativeAnswer, error)
 		if p.Revision != d.Question.PolicyRevision {
 			return domain.PreconditionFailed
 		}
-		out = domain.NativeAnswer{Text: d.AnswerText, Answers: d.Answers}
+		if d.Question.Permission {
+			index := d.AnswerOptionIndex
+			if q.operation == "" || index == nil || *index < 0 || *index >= len(d.Question.Options) {
+				return domain.PreconditionFailed
+			}
+			out.Permission = domain.NativePermission(d.Question.Options[*index].Effect)
+			if out.Permission != domain.AllowOnce && out.Permission != domain.DenyOnce {
+				return domain.PreconditionFailed
+			}
+		} else {
+			out = domain.NativeAnswer{Text: d.AnswerText, Answers: d.Answers}
+		}
 		return q.audit(tx, events, d, domain.NativeSending)
 	})
 	if err != nil {
