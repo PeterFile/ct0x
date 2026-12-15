@@ -385,18 +385,6 @@ func TestTeamExplicitWriteCanDelegateWithoutSharingDirectory(t *testing.T) {
 	initial := startDelegationPromptOwner(t, f)
 	waitProviderRun(t, f, owner.ID, domain.RunRunning)
 	in := domain.DelegationInput{DelegateMemberID: tester.ID, Question: "复核列顺序"}
-	for _, write := range []bool{false, true} {
-		attempt := in
-		dir := &domain.DelegationDirectoryInput{GrantID: grant.ID, Path: "."}
-		if write {
-			attempt.DirectoryWrite = dir
-		} else {
-			attempt.DirectoryRead = dir
-		}
-		if _, err := f.s.DelegateWork(f.ctx, f.scope, task.ID, attempt, key(fmt.Sprintf("share %v", write))); !errors.Is(err, domain.Forbidden) {
-			t.Fatalf("未授权的目录下放 %v", err)
-		}
-	}
 	dispatch, err := policyMCP[domain.WorkDelegation](t, libraryAPI(t, f), initial.MCPToken, domain.ToolDelegateWork, domain.ToolDelegateInput{
 		ToolWrite: domain.ToolWrite{IdempotencyKey: "independent"}, TaskID: task.ID, DelegationInput: in})
 	if err != nil {

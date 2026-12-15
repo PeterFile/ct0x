@@ -455,15 +455,6 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 		if err != nil {
 			return err
 		}
-		type directoryContext struct {
-			ReadGrantID domain.ID `json:"read_grant_id"`
-			Path        string    `json:"path"`
-		}
-		type directoryWriteContext struct {
-			WriteGrantID domain.ID `json:"write_grant_id"`
-			ReadGrantID  domain.ID `json:"read_grant_id"`
-			Path         string    `json:"path"`
-		}
 		type childReportContext struct {
 			DelegationID domain.ID `json:"delegation_id"`
 			MemberID     domain.ID `json:"member_id"`
@@ -471,17 +462,15 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 			ReportID     domain.ID `json:"report_id"`
 		}
 		snapshot := struct {
-			TaskID              domain.ID              `json:"task_id"`
-			TaskRevision        int64                  `json:"task_revision"`
-			DelegationID        domain.ID              `json:"delegation_id,omitempty"`
-			Question            string                 `json:"question,omitempty"`
-			Directory           *directoryContext      `json:"directory_read,omitempty"`
-			DirectoryWrite      *directoryWriteContext `json:"directory_write,omitempty"`
-			ChildReports        []childReportContext   `json:"child_reports,omitempty"`
-			Title               string                 `json:"title,omitempty"`
-			Requirement         string                 `json:"requirement,omitempty"`
-			RequirementSourceID domain.ID              `json:"requirement_source_id,omitempty"`
-			Constraints         []domain.ContextFact   `json:"constraints,omitempty"`
+			TaskID              domain.ID            `json:"task_id"`
+			TaskRevision        int64                `json:"task_revision"`
+			DelegationID        domain.ID            `json:"delegation_id,omitempty"`
+			Question            string               `json:"question,omitempty"`
+			ChildReports        []childReportContext `json:"child_reports,omitempty"`
+			Title               string               `json:"title,omitempty"`
+			Requirement         string               `json:"requirement,omitempty"`
+			RequirementSourceID domain.ID            `json:"requirement_source_id,omitempty"`
+			Constraints         []domain.ContextFact `json:"constraints,omitempty"`
 		}{TaskID: task.ID, TaskRevision: task.Revision, DelegationID: d.ID, Question: d.Question, Title: text.Title, Requirement: text.Requirement, RequirementSourceID: text.RequirementSourceID}
 		facts, err := r.ContextFacts(w.Scope, task.ID)
 		if err != nil {
@@ -493,13 +482,6 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 			}
 		}
 		instruction := "你负责回答本次委派问题。用 handback_work 附带任务 ID、委派 ID 和报告交回委派方，写明结论和依据。"
-		if d.DirectoryWrite != nil {
-			snapshot.DirectoryWrite = &directoryWriteContext{WriteGrantID: d.ID, ReadGrantID: d.ID, Path: "."}
-			instruction += "要读写获准目录中的文件，在 write_workspace_file、edit_workspace_file、delete_workspace_file、rename_workspace_file 中使用 directory_write 的 write_grant_id，或在 list_workspace_directory、read_workspace_file 中使用 read_grant_id，路径均从该目录起算。"
-		} else if d.DirectoryRead != nil {
-			snapshot.Directory = &directoryContext{ReadGrantID: d.ID, Path: "."}
-			instruction += "要查看获准的只读目录，在 list_workspace_directory 或 read_workspace_file 中使用 directory_read 的 read_grant_id，路径从该目录起算。"
-		}
 		if strings.HasPrefix(w.Reason, delegationReportPrefix) {
 			reports, err := r.ChildDelegationReports(w.Scope, d.ID)
 			if err != nil {

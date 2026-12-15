@@ -2,6 +2,7 @@ package platform_test
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -38,13 +39,22 @@ func setDelegateTools(t *testing.T, f collaborationFixture, mutation string, too
 	}
 }
 
-func TestDelegationRejectsVersionPins(t *testing.T) {
+func TestDelegationRejectsRemovedInputs(t *testing.T) {
 	f := collaborationSetup(t, false)
 	owner := f.next(t)
 	defer close(owner.release)
 	busy := holdDelegationDispatch(t, f)
 	defer close(busy.release)
 	path := f.path() + "/delegations"
+	for _, field := range []string{"directory_read", "directory_write"} {
+		args := map[string]any{"question": "核对样本", "delegate_member_id": f.child.ID, field: map[string]string{"grant_id": "g", "path": "."}}
+		response[any](t, f.request(http.MethodPost, path, delegationBody(t, args), field, ""), http.StatusBadRequest)
+		args["idempotency_key"], args["task_id"] = field, f.task.ID
+		rpc := response[libraryRPCResult](t, f.tool(owner, domain.MemberMCPPath, "delegate_work", delegationBody(t, args)), http.StatusOK)
+		if rpc.Error.Code != -32602 {
+			t.Fatalf("委派仍接受参数 %s", field)
+		}
+	}
 	invalid := map[string]any{"question": "核对样本", "delegate_member_id": f.child.ID, "artifacts": []any{}}
 	response[any](t, f.request(http.MethodPost, path, delegationBody(t, invalid), "pinned", ""), http.StatusBadRequest)
 	response[any](t, f.request(http.MethodPost, f.path()+"/handbacks", `{"report":"结果","artifacts":[]}`, "return-pinned", ""), http.StatusBadRequest)
@@ -124,7 +134,7 @@ func TestDelegationCanReportWithoutReadingOthersFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	setDelegateTools(t, f, "allow-read-and-handback", domain.ToolReadAttachment, domain.ToolHandbackWork)
+	setDelegateTools(t, f, "allow-read-and-handback", domain.ToolReadAttachment, domain.ToolHandbackWork, domain.ToolListWorkspaceDirectory, domain.ToolWriteWorkspaceFile)
 	in := domain.DelegationInput{DelegateMemberID: f.child.ID, Question: "核查样本"}
 	body := delegationBody(t, domain.ToolDelegateInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "delegate"}, TaskID: f.task.ID, DelegationInput: in})
 	created := toolResponse[domain.WorkDelegation](t, f.tool(owner, domain.MemberMCPPath, "delegate_work", body))
@@ -137,6 +147,18 @@ func TestDelegationCanReportWithoutReadingOthersFiles(t *testing.T) {
 		delegationBody(t, domain.ToolReadAttachmentInput{AttachmentID: file.ID})), http.StatusOK)
 	if p := libraryToolPayload[domain.Problem](t, rpc, true); p.Code != domain.Forbidden {
 		t.Fatal("受托者能读取未投递的附件")
+	}
+	if child.identity.AttemptID != "" {
+		t.Fatal("受托者占用了负责人执行记录")
+	}
+	for _, call := range []domain.MemberCall{
+		{Name: domain.ToolListWorkspaceDirectory, Input: domain.ToolListWorkspaceDirectoryInput{ReadGrantID: created.ID, Path: "."}},
+		{Name: domain.ToolWriteWorkspaceFile, Input: domain.ToolWriteWorkspaceFileInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "write"}, WriteGrantID: created.ID, Path: "sample.txt", Content: content}},
+	} {
+		call.PayloadSHA256 = key(string(call.Name)).PayloadSHA256
+		if _, err := f.s.CallMemberTool(f.ctx, child.identity, call); !errors.Is(err, domain.Forbidden) {
+			t.Fatalf("受托者调用 %s 未被拒绝 %v", call.Name, err)
+		}
 	}
 	setDelegateTools(t, f, "only-handback", domain.ToolHandbackWork)
 	report := domain.ToolHandbackInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "report"}, TaskID: f.task.ID, DelegationID: created.ID,

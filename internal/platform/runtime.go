@@ -307,9 +307,6 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			task             domain.TaskDetails
 			previousWorktree domain.ID
 			attempt          domain.Attempt
-			delegated        *domain.WorkDelegation
-			delegatedNode    domain.ExecutionNodeID
-			delegatedDir     NodeRoot
 		)
 		if w.TaskID != "" {
 			task, err = tx.Task(w.Scope, w.TaskID)
@@ -330,21 +327,12 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 				return err
 			}
 			if task.Assignment.MemberID != member.ID {
-				d, err := s.delegationForLaunch(tx, w, task, p, member)
+				_, err := s.delegationForLaunch(tx, w, task, p, member)
 				if errors.Is(err, domain.Conflict) {
 					return domain.Conflict
 				} else if err != nil {
 					return suppress()
 				}
-				if d.DirectoryWrite != nil {
-					delegatedNode, delegatedDir, err = activeDelegationDirectory(tx, task, d)
-					if errors.Is(err, domain.Conflict) {
-						return domain.Conflict
-					} else if err != nil {
-						return suppress()
-					}
-				}
-				delegated = &d
 			} else {
 				if w.Reason == "authorized_work" && w.AttemptID == "" {
 					canceled, err := tx.HasCanceledUnclaimedAttempt(w)
@@ -503,8 +491,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		if err := tx.InsertTurn(turn); err != nil {
 			return err
 		}
-		delegatedWrite := delegated != nil && delegated.DirectoryWrite != nil
-		if w.TaskID != "" && (task.Assignment.MemberID == member.ID || delegatedWrite) {
+		if w.TaskID != "" && task.Assignment.MemberID == member.ID {
 			if attempt.ID == "" {
 				attempt = domain.Attempt{ID: newID(), ProjectID: w.ProjectID, ChannelID: w.ChannelID, TaskID: w.TaskID,
 					TaskRevision: task.Revision, AssignmentID: w.AssignmentID, ActorID: w.MemberID, State: domain.RunStarting, CreatedAt: at, UpdatedAt: at}
@@ -519,28 +506,13 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 					return err
 				}
 			}
-			if !delegatedWrite {
-				task.ActiveAttemptID = attempt.ID
-				if err := tx.SaveTask(task.Task); err != nil {
-					return err
-				}
+			task.ActiveAttemptID = attempt.ID
+			if err := tx.SaveTask(task.Task); err != nil {
+				return err
 			}
 		}
 		var pendingWrites []domain.TurnExecutionRoot
-		if delegatedWrite {
-			pendingWrites = append(pendingWrites, domain.TurnExecutionRoot{
-				TurnID:        turn.ID,
-				NodeID:        delegatedNode,
-				ResourceKey:   delegatedDir.ResourceKey,
-				Scope:         w.Scope,
-				AttemptID:     attempt.ID,
-				MemberID:      w.MemberID,
-				SourceGrantID: delegated.DirectoryWrite.GrantID,
-				DelegationID:  delegated.ID,
-				ResolvedRoot:  delegatedDir.Path,
-				CreatedAt:     at,
-			})
-		} else if len(grants) > 0 && task.WorkspaceWrite {
+		if len(grants) > 0 && task.WorkspaceWrite {
 			for _, g := range grants {
 				if g.GrantInput.Scope == domain.ReadWrite {
 					pendingWrites = append(pendingWrites, domain.TurnExecutionRoot{
@@ -582,7 +554,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		job = run{subareaID: subarea, turn: turn, wakeup: w, member: member, attempt: attempt, session: session, project: project, grants: grants,
 			node:             node,
 			previousWorktree: previousWorktree,
-			worktreeEligible: !delegatedWrite && task.Kind == domain.CodingTask && task.WorkspaceWrite && task.Assignment != nil && task.Assignment.MemberID == member.ID}
+			worktreeEligible: task.Kind == domain.CodingTask && task.WorkspaceWrite && task.Assignment != nil && task.Assignment.MemberID == member.ID}
 		return nil
 	})
 	return job, err

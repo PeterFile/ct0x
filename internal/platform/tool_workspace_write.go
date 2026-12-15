@@ -50,55 +50,6 @@ type workspaceBinding struct {
 }
 
 func bindWorkspace(r domain.Reader, a access, grantID domain.ID, write bool) (workspaceBinding, error) {
-	if a.delegation != nil {
-		if !write || a.delegation.DirectoryWrite == nil || grantID != a.delegation.ID || a.attempt.ID == "" {
-			return workspaceBinding{}, domain.Forbidden
-		}
-		node, root, err := activeDelegationDirectory(r, a.task, *a.delegation)
-		if err != nil {
-			return workspaceBinding{}, err
-		}
-		claims, err := r.Claims(a.turn.ID)
-		if err != nil {
-			return workspaceBinding{}, err
-		}
-		claimed := false
-		for _, claim := range claims {
-			if claim.NodeID == node && claim.Key == root.ResourceKey && claim.AttemptID == a.attempt.ID {
-				claimed = true
-				break
-			}
-		}
-		if !claimed {
-			return workspaceBinding{}, domain.Forbidden
-		}
-		roots, err := r.TurnExecutionRoots(a.turn.ID)
-		if err != nil {
-			return workspaceBinding{}, err
-		}
-		rooted := false
-		for _, er := range roots {
-			if er.NodeID == node && er.ResourceKey == root.ResourceKey && er.DelegationID == a.delegation.ID &&
-				er.ResolvedRoot == root.Path && er.AttemptID == a.attempt.ID {
-				rooted = true
-				break
-			}
-		}
-		if !rooted {
-			return workspaceBinding{}, domain.Forbidden
-		}
-		grant := domain.WorkspaceGrant{
-			ID:           a.delegation.ID,
-			ProjectID:    a.turn.ProjectID,
-			ChannelID:    a.turn.ChannelID,
-			GrantInput:   domain.GrantInput{MemberID: a.member.ID, Scope: domain.ReadWrite},
-			ResolvedRoot: root.Path,
-			ResourceKey:  root.ResourceKey,
-			NodeID:       node,
-			Status:       domain.GrantActive,
-		}
-		return workspaceBinding{grant: grant, root: root}, nil
-	}
 	grant, err := authorizedGrant(r, a, grantID, write)
 	if err != nil {
 		return workspaceBinding{}, err

@@ -25,13 +25,6 @@ func (b workspaceReadBinding) matches(current workspaceReadBinding) bool {
 }
 
 func bindWorkspaceRead(r domain.Reader, a access, id domain.ID) (workspaceReadBinding, error) {
-	if a.delegation != nil {
-		if id != a.delegation.ID {
-			return workspaceReadBinding{}, domain.Forbidden
-		}
-		node, root, err := activeDelegationDirectory(r, a.task, *a.delegation)
-		return workspaceReadBinding{id: id, node: node, root: root}, err
-	}
 	grant, err := authorizedGrant(r, a, id, false)
 	if err != nil {
 		return workspaceReadBinding{}, err

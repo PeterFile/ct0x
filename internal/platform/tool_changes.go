@@ -92,7 +92,7 @@ func toolChangesAuthorized(r domain.Reader, job run, roots []domain.TurnExecutio
 		if root.MemberID != job.member.ID || root.Scope != job.turn.Scope || root.AttemptID != job.attempt.ID || root.NodeID != job.project.NodeID || !slices.Contains(task.Mandate.GrantIDs, root.SourceGrantID) {
 			return false
 		}
-		if root.DelegationID == "" && (task.ActiveAttemptID != job.attempt.ID || task.Assignment.MemberID != job.member.ID) {
+		if task.ActiveAttemptID != job.attempt.ID || task.Assignment.MemberID != job.member.ID {
 			return false
 		}
 		if !slices.ContainsFunc(claims, func(c domain.ResourceClaim) bool {

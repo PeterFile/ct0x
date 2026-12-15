@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"agentworkspace/internal/domain"
-	"agentworkspace/internal/scheduler"
 )
 
 const (
@@ -109,16 +108,10 @@ func preparationAllowed(p domain.Policy) bool {
 	return p.Enabled && p.AllowPreparation && p.DiscussionBudget > 0
 }
 
-func (s *Service) delegationEligibility(r domain.Reader, member domain.Member, taskID domain.ID, directoryRead, directoryWrite bool) error {
+func (s *Service) delegationEligibility(r domain.Reader, member domain.Member, taskID domain.ID) error {
 	if member.Status != domain.MemberActive || (member.TaskID != "" && member.TaskID != taskID) ||
 		!memberAllowsTool(member, domain.ToolHandbackWork) {
 		return domain.Forbidden
-	}
-	if (directoryRead || directoryWrite) && (!memberAllowsTool(member, domain.ToolReadWorkspaceFile) || !memberAllowsTool(member, domain.ToolListWorkspaceDirectory)) {
-		return domain.Problem{Code: domain.Forbidden, Message: "目录委派需要协作成员有读取文件和列目录权限"}
-	}
-	if directoryWrite && !memberAllowsTool(member, domain.ToolEditWorkspaceFile) && !memberAllowsTool(member, domain.ToolWriteWorkspaceFile) {
-		return domain.Problem{Code: domain.Forbidden, Message: "目录写委派需要协作成员有写入或编辑工作区文件权限"}
 	}
 	node, err := s.projectExecutionNode(r, member.ProjectID)
 	if err != nil {
@@ -138,11 +131,8 @@ func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a 
 	if (a.attempt.ID != "" && terminatedDelegationOwnerState(a.attempt.State)) || terminatedDelegationOwnerState(a.turn.State) {
 		return out, domain.Problem{Code: domain.PreconditionFailed, Message: "负责人当前执行已结束，需开始新的执行才能发起委派。"}
 	}
-	if strings.TrimSpace(in.Question) == "" || len(in.Question) > 4096 || (in.DirectoryRead != nil && in.DirectoryWrite != nil) {
+	if strings.TrimSpace(in.Question) == "" || len(in.Question) > 4096 {
 		return out, domain.Invalid
-	}
-	if a.policy.ID == "" && (in.DirectoryRead != nil || in.DirectoryWrite != nil) {
-		return out, domain.Problem{Code: domain.Forbidden, Message: "本次任务允许委派核验，未授权向队友开放目录"}
 	}
 	a.policy = delegationPolicy(a.policy, a.task)
 	if !preparationAllowed(a.policy) {
@@ -190,23 +180,8 @@ func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a 
 	if !policyWorkerAllowed(a.policy, target.ID) {
 		return out, domain.Forbidden
 	}
-	if err := s.delegationEligibility(tx, target, a.task.ID, in.DirectoryRead != nil, in.DirectoryWrite != nil); err != nil {
+	if err := s.delegationEligibility(tx, target, a.task.ID); err != nil {
 		return out, err
-	}
-	var directoryRead *domain.DelegationDirectoryRead
-	var directoryWrite *domain.DelegationDirectoryRead
-	if in.DirectoryRead != nil {
-		root, _, _, err := bindDelegationDirectory(tx, a, *in.DirectoryRead, false)
-		if err != nil {
-			return out, err
-		}
-		directoryRead = &root
-	} else if in.DirectoryWrite != nil {
-		root, _, _, err := bindDelegationDirectory(tx, a, *in.DirectoryWrite, true)
-		if err != nil {
-			return out, err
-		}
-		directoryWrite = &root
 	}
 	activity, reason, err := prepareRootBudgetChild(tx, events, a.turn, target.ID, rootBudgetDelegation, a.policy)
 	if err != nil {
@@ -219,16 +194,12 @@ func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a 
 	if err != nil {
 		return out, err
 	}
-	var dispatchNotice string
-	if directoryWrite != nil {
-		dispatchNotice = "已登记，等待当前写入结束"
-	}
 	out = domain.WorkDelegation{ID: newID(), Scope: a.turn.Scope, TaskID: a.task.ID, TaskRevision: a.task.Revision,
 		AssignmentID: a.task.Assignment.ID, MandateID: a.task.Mandate.ID, AuthorityGeneration: a.task.Mandate.AuthorityGeneration,
 		OwnerMemberID: a.task.Assignment.MemberID, ParentDelegationID: parentID, DelegatorMemberID: a.member.ID, Depth: depth,
 		AuthorID: author, AuthorTurnID: a.turn.ID, AuthorAttemptID: a.attempt.ID, DelegateMemberID: target.ID, Question: in.Question,
-		DirectoryRead: directoryRead, DirectoryWrite: directoryWrite, NoticeMessageID: notice.ID,
-		Status: "active", CreatedAt: now(), MaxDelegations: maxDelegations, Notice: dispatchNotice}
+		NoticeMessageID: notice.ID,
+		Status:          "active", CreatedAt: now(), MaxDelegations: maxDelegations}
 	d, err := enqueue(tx, events, notice, target.ID, domain.Wakeup{TaskID: a.task.ID, AssignmentID: a.task.Assignment.ID, Reason: delegationPrefix + string(out.ID)})
 	if err != nil {
 		return out, err
@@ -331,30 +302,24 @@ func delegationLineage(r domain.Reader, d domain.WorkDelegation) ([]domain.WorkD
 	return chain, nil
 }
 
-func delegationStateReady(state domain.RunState, requireSucceeded bool) error {
+func delegationStateReady(state domain.RunState) error {
 	if frozenExecutionState(state) {
 		return domain.Conflict
 	}
 	if terminatedDelegationOwnerState(state) {
 		return domain.PreconditionFailed
 	}
-	if requireSucceeded && state != domain.RunSucceeded {
-		if scheduler.ProvenTerminal(state) {
-			return domain.PreconditionFailed
-		}
-		return domain.Conflict
-	}
 	return nil
 }
 
-func delegationAuthorReady(r domain.Reader, task domain.TaskDetails, d domain.WorkDelegation, requireSucceeded bool) error {
+func delegationAuthorReady(r domain.Reader, task domain.TaskDetails, d domain.WorkDelegation) error {
 	if d.AuthorAttemptID != "" {
 		attempt, err := r.Attempt(task.ProjectID, d.AuthorAttemptID)
 		if err != nil && !errors.Is(err, domain.NotFound) {
 			return err
 		}
 		if err == nil {
-			if err := delegationStateReady(attempt.State, requireSucceeded); err != nil {
+			if err := delegationStateReady(attempt.State); err != nil {
 				return err
 			}
 		}
@@ -365,7 +330,7 @@ func delegationAuthorReady(r domain.Reader, task domain.TaskDetails, d domain.Wo
 			return err
 		}
 		if err == nil {
-			if err := delegationStateReady(turn.State, requireSucceeded); err != nil {
+			if err := delegationStateReady(turn.State); err != nil {
 				return err
 			}
 		}
@@ -378,7 +343,7 @@ func delegationLineageReady(r domain.Reader, task domain.TaskDetails, chain []do
 		return err
 	}
 	for _, item := range chain {
-		if err := delegationAuthorReady(r, task, item, item.DirectoryWrite != nil); err != nil {
+		if err := delegationAuthorReady(r, task, item); err != nil {
 			return err
 		}
 	}
@@ -509,23 +474,17 @@ func (s *Service) delegationForLaunch(r domain.Reader, w domain.Wakeup, task dom
 	if d.Status != "active" {
 		return d, domain.PreconditionFailed
 	}
-	if d.Directory() != nil {
-		if _, _, err := activeDelegationDirectory(r, task, d); err != nil {
-			return d, err
-		}
-	} else {
-		chain, err := delegationLineage(r, d)
-		if err != nil {
-			return d, err
-		}
-		for _, item := range chain {
-			if item.Status != "active" {
-				return d, domain.PreconditionFailed
-			}
-		}
-		if err := delegationLineageReady(r, task, chain); err != nil {
-			return d, err
+	chain, err := delegationLineage(r, d)
+	if err != nil {
+		return d, err
+	}
+	for _, item := range chain {
+		if item.Status != "active" {
+			return d, domain.PreconditionFailed
 		}
 	}
-	return d, s.delegationEligibility(r, member, task.ID, d.DirectoryRead != nil, d.DirectoryWrite != nil)
+	if err := delegationLineageReady(r, task, chain); err != nil {
+		return d, err
+	}
+	return d, s.delegationEligibility(r, member, task.ID)
 }

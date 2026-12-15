@@ -107,7 +107,7 @@ func worktreeApplyGrant(r domain.Reader, state worktreeReviewState) (domain.Work
 		}
 		for _, root := range roots {
 			if root.Scope == scope && root.AttemptID == a.ID && root.MemberID == state.turn.MemberID &&
-				root.SourceGrantID == g.ID && root.DelegationID == "" && root.NodeID == g.NodeID &&
+				root.SourceGrantID == g.ID && root.NodeID == g.NodeID &&
 				root.ResourceKey == g.ResourceKey && root.ResolvedRoot == g.ResolvedRoot {
 				return g, nil
 			}

@@ -175,7 +175,7 @@ var memberTools = [domain.MemberToolCount]toolDefinition{
 	makeTool[domain.ToolConfirmWorkInputArgs](domain.ToolConfirmWorkInput, "确认已核对本轮任务输入的原话及约束"),
 	makeTool[domain.ToolReadTaskProgressInput](domain.ToolReadTaskProgress, "按 task_id 查询当前频道的任务进展。默认附上当前修订中最近一条可读的工作报告和来源，可用 report_id 指定报告。"),
 	makeTool[domain.ToolProposeDecisionInput](domain.ToolProposeTaskDecision, "仅在需要用户取舍时提问。question 写总问题，items 可合并多题，题目和选项各有稳定 id。yes_no 给两项，single 单选，multiple 多选。用 impact 说明影响，推荐项填写 recommended_reason。工作中传当前 task_id，成功后结束本轮，答复会送回。普通选择不授予权限。"),
-	makeTool[domain.ToolDelegateInput](domain.ToolDelegateWork, "委派工作。directory_read 可将获准目录中的相对目录以只读方式下放；directory_write 可在不超出自身写权限前提下将相对子目录写权限下放给受托成员（等待当前写执行结算后唤醒）。"),
+	makeTool[domain.ToolDelegateInput](domain.ToolDelegateWork, "委派后台工作，指定受托成员和问题，由受托成员交回文字报告。"),
 	makeTool[domain.ToolHandbackInput](domain.ToolHandbackWork, "用 report 交回工作结论和依据。受托成员同时提供 task_id 和 delegation_id"),
 	makeTool[domain.ToolWriteWorkspaceFileInput](domain.ToolWriteWorkspaceFile, "用 write_grant_id 和相对 path 写入整个文本文件。覆盖时需传入 read_workspace_file 返回的 revision 或整文件 expected_hash，否则只允许新建文件。"),
 	makeTool[domain.ToolEditWorkspaceFileInput](domain.ToolEditWorkspaceFile, "修改获准工作区中的普通文件。传入 read_workspace_file 返回的 revision 或整文件 expected_hash，以 base64 提供替换字节，offset 和 delete_bytes 按字节计算。不传版本时仅新建不存在的文件，缺失的父目录与文件一起创建。"),

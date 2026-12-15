@@ -985,25 +985,6 @@ CREATE TABLE task_work_delegations (
 CREATE INDEX idx_task_work_delegations_parent
     ON task_work_delegations(parent_delegation_id) WHERE parent_delegation_id IS NOT NULL;
 
-CREATE TABLE task_delegation_directory_reads (
-    delegation_id TEXT NOT NULL PRIMARY KEY REFERENCES task_work_delegations(id) ON DELETE CASCADE,
-    grant_id TEXT NOT NULL REFERENCES workspace_grants(id) ON DELETE CASCADE,
-    relative_path TEXT NOT NULL CHECK(relative_path <> ''),
-    parent_root TEXT NOT NULL CHECK(parent_root <> ''),
-    parent_key TEXT NOT NULL CHECK(parent_key LIKE 'workspace:%'),
-    root_key TEXT NOT NULL CHECK(root_key LIKE 'workspace:%'),
-    resolved_root TEXT NOT NULL CHECK(resolved_root <> ''),
-    node_id TEXT NOT NULL DEFAULT 'local' CHECK(node_id <> ''),
-    writable INTEGER NOT NULL DEFAULT 0 CHECK(writable IN (0, 1))
-) STRICT, WITHOUT ROWID;
-
-CREATE INDEX task_delegation_directory_reads_grant
-    ON task_delegation_directory_reads(grant_id);
-
-CREATE TRIGGER task_delegation_directory_read_immutable
-BEFORE UPDATE ON task_delegation_directory_reads
-BEGIN SELECT RAISE(ABORT, 'delegated directory reads are immutable'); END;
-
 CREATE TABLE turn_execution_roots (
     turn_id TEXT NOT NULL,
     node_id TEXT NOT NULL CHECK(node_id <> ''),
@@ -1013,7 +994,6 @@ CREATE TABLE turn_execution_roots (
     attempt_id TEXT NOT NULL,
     member_id TEXT NOT NULL,
     source_grant_id TEXT,
-    delegation_id TEXT,
     resolved_root TEXT NOT NULL CHECK(resolved_root <> ''),
     created_at TEXT NOT NULL CHECK(created_at <> ''),
     PRIMARY KEY(turn_id, node_id, resource_key),
@@ -1021,8 +1001,7 @@ CREATE TABLE turn_execution_roots (
         REFERENCES turns(id, project_id, channel_id, member_id) ON DELETE RESTRICT,
     FOREIGN KEY(attempt_id, project_id, channel_id)
         REFERENCES attempts(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(source_grant_id) REFERENCES workspace_grants(id) ON DELETE RESTRICT,
-    FOREIGN KEY(delegation_id) REFERENCES task_work_delegations(id) ON DELETE RESTRICT
+    FOREIGN KEY(source_grant_id) REFERENCES workspace_grants(id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX idx_turn_execution_roots_node ON turn_execution_roots(node_id, resource_key);

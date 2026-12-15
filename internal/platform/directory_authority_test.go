@@ -727,19 +727,6 @@ func TestProjectWorkspaceApprovalDoesNotTransferToOtherWork(t *testing.T) {
 			switch mode {
 			case "delegate":
 				input := domain.DelegationInput{DelegateMemberID: target.ID, Question: "复核结论"}
-				binding := &domain.DelegationDirectoryInput{GrantID: grants.Items[0].ID, Path: "."}
-				for _, write := range []bool{false, true} {
-					input.DirectoryRead = binding
-					if write {
-						input.DirectoryRead = nil
-						input.DirectoryWrite = binding
-					}
-					_, err := call(domain.ToolDelegateWork, domain.ToolDelegateInput{ToolWrite: domain.ToolWrite{IdempotencyKey: fmt.Sprintf("delegate-%t", write)}, TaskID: task.ID, DelegationInput: input})
-					if !errors.Is(err, domain.Forbidden) || !strings.Contains(err.Error(), "仅限本任务负责人") {
-						t.Fatalf("delegated project access: %v", err)
-					}
-				}
-				input.DirectoryWrite = nil
 				if _, err := call(domain.ToolDelegateWork, domain.ToolDelegateInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "text-only"}, TaskID: task.ID, DelegationInput: input}); err != nil {
 					t.Fatalf("text delegation: %v", err)
 				}
