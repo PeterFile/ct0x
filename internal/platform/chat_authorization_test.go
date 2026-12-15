@@ -58,16 +58,12 @@ func TestChatStartRequiresTheUsersAffirmativeInstruction(t *testing.T) {
 					t.Errorf("model proposal persisted tasks before authorization: %+v", tasks)
 				}
 				if tc.noDiscussion {
-					dispatches, err := r.DispatchQueue(20, 0)
-					if err != nil {
-						return err
-					}
 					wakeups, err := r.WakeupQueue(20, domain.Wakeup{})
 					if err != nil {
 						return err
 					}
-					if len(dispatches)+len(wakeups) != 0 {
-						t.Errorf("queued dispatches=%d, wakeups=%d", len(dispatches), len(wakeups))
+					if len(res.Deliveries)+len(wakeups) != 0 {
+						t.Errorf("额外的讨论投递 %d 条，唤醒 %d 次", len(res.Deliveries), len(wakeups))
 					}
 				}
 				if res.Decision != nil {
