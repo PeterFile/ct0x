@@ -522,6 +522,13 @@ func referencesChatOnlyMessage(r domain.Reader, source domain.Message) (bool, er
 	return false, nil
 }
 
+func constraintDirective(clause string) bool {
+	return strings.HasPrefix(clause, "补充约束") || strings.HasPrefix(clause, "补充要求") || strings.HasPrefix(clause, "补要求") ||
+		strings.HasPrefix(clause, "补个要求") || strings.HasPrefix(clause, "要求改为") ||
+		strings.HasPrefix(clause, "约束：") || strings.HasPrefix(clause, "约束:") ||
+		strings.HasPrefix(clause, "新增约束：") || strings.HasPrefix(clause, "新增约束:")
+}
+
 func linkedTaskAction(source domain.Message) string {
 	body := strings.TrimSpace(directoryQuotes.ReplaceAllString(source.Content, " "))
 	if source.TaskID == "" || chatOnlyMessage(source) || discussionFollowup(source) {
@@ -531,10 +538,7 @@ func linkedTaskAction(source domain.Message) string {
 		return strings.ContainsRune("。；，.!;！\n", r)
 	}) {
 		clause = strings.TrimSpace(clause)
-		if strings.HasPrefix(clause, "补充约束") || strings.HasPrefix(clause, "补充要求") || strings.HasPrefix(clause, "补要求") ||
-			strings.HasPrefix(clause, "补个要求") || strings.HasPrefix(clause, "要求改为") ||
-			strings.HasPrefix(clause, "约束：") || strings.HasPrefix(clause, "约束:") ||
-			strings.HasPrefix(clause, "新增约束：") || strings.HasPrefix(clause, "新增约束:") {
+		if constraintDirective(clause) {
 			return "supplement"
 		}
 		if strings.Contains(clause, "不要") || strings.Contains(clause, "不用") || strings.Contains(clause, "暂不") ||

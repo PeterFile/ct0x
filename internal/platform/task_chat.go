@@ -88,7 +88,8 @@ func activeChatAssignment(t domain.TaskDetails) error {
 var progressQuery = regexp.MustCompile(`(?:进展|进度|修到哪|做到了哪|完成了吗|怎么样了)(?:如何|怎么样|怎样|到哪|多少|了|儿|里|呢|啊|呀|吗|现在|还有|大概|目前|\s)*[。？?！!]*$`)
 
 func isProgressOnly(text string) bool {
-	return progressQuery.MatchString(strings.TrimSpace(text)) && !strings.Contains(text, "继续") && !strings.Contains(text, "接手") && !strings.Contains(text, "补充")
+	text = strings.TrimSpace(text)
+	return progressQuery.MatchString(text) && !constraintDirective(text) && !strings.Contains(text, "继续") && !strings.Contains(text, "接手") && !strings.Contains(text, "补充")
 }
 
 func proposeTaskHandover(tx domain.Transaction, events *[]domain.Event, source domain.Message, task domain.TaskDetails, given domain.ID) (*domain.Decision, error) {
