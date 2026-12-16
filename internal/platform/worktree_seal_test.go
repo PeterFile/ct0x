@@ -18,9 +18,9 @@ func (r nativeTreeReader) NativeVerificationTree(domain.Scope, domain.ID) (domai
 
 func TestWorktreeSealMatchesAuthor(t *testing.T) {
 	state := worktreeReviewState{
-		attempt:  domain.Attempt{ID: "attempt", TaskID: "task", TaskRevision: 3},
-		turn:     domain.Turn{ID: "turn", Scope: domain.Scope{ProjectID: "project", ChannelID: "channel"}},
-		revision: "seal",
+		attempt: domain.Attempt{ID: "attempt", TaskID: "task", TaskRevision: 3},
+		turn:    domain.Turn{ID: "turn", Scope: domain.Scope{ProjectID: "project", ChannelID: "channel"}},
+		seal:    domain.WorktreeSeal{Revision: "seal"},
 	}
 	record := domain.NativeVerificationTree{Scope: state.turn.Scope, TaskID: "task", TaskRevision: 3, AttemptID: "attempt", AuthorTurnID: "turn", Seal: domain.WorktreeSeal{Revision: "seal"}}
 	if seal, err := nativeWorktreeSeal(nativeTreeReader{tree: record}, state); err != nil || seal != record.Seal {

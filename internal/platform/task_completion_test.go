@@ -345,8 +345,8 @@ func TestCompletionRequiresWorktreeSeal(t *testing.T) {
 		t.Fatalf("缺少封存的工作树导致错误完成 %v", err)
 	}
 	if err := f.db.View(f.ctx, func(r domain.Reader) error {
-		revision, err := r.WorktreeRevision(f.scope.ProjectID, owner.identity.AttemptID)
-		if revision != "" {
+		seal, err := r.WorktreeSeal(f.scope.ProjectID, owner.identity.AttemptID)
+		if seal.Revision != "" {
 			t.Fatal("不支持的文件未阻止封存")
 		}
 		return err

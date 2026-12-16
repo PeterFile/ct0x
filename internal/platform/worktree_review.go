@@ -18,7 +18,7 @@ type worktreeReviewState struct {
 	turn        domain.Turn
 	root        string
 	nodeRoot    string
-	revision    string
+	seal        domain.WorktreeSeal
 	application domain.WorktreeApplication
 	volume      *domain.WorktreeVolumeRecord
 }
@@ -53,7 +53,7 @@ func readWorktreeReview(r domain.Reader, projectID, attemptID domain.ID) (worktr
 	if err != nil {
 		return state, err
 	}
-	state.revision, err = r.WorktreeRevision(projectID, attemptID)
+	state.seal, err = r.WorktreeSeal(projectID, attemptID)
 	if err != nil {
 		return state, err
 	}
@@ -67,7 +67,7 @@ func readWorktreeReview(r domain.Reader, projectID, attemptID domain.ID) (worktr
 func worktreeApplyRoot(r domain.Reader, state worktreeReviewState) (domain.ProjectRoot, error) {
 	var sourceRoot domain.ProjectRoot
 	a := state.attempt
-	if a.Worktree.State != domain.WorktreeActive || state.revision == "" {
+	if a.Worktree.State != domain.WorktreeActive || state.seal.Revision == "" {
 		return sourceRoot, domain.PreconditionFailed
 	}
 	if err := requireNoPendingWorktreeDiscard(r, a.ProjectID, a.ID); err != nil {
@@ -176,7 +176,7 @@ func nativeWorktreeSeal(r domain.Reader, state worktreeReviewState) (domain.Work
 		return domain.WorktreeSeal{}, err
 	}
 	if tree.Scope != state.turn.Scope || tree.TaskID != a.TaskID || tree.TaskRevision != a.TaskRevision ||
-		tree.AuthorTurnID != state.turn.ID || tree.AttemptID != a.ID || tree.Seal.Revision != state.revision {
+		tree.AuthorTurnID != state.turn.ID || tree.AttemptID != a.ID || tree.Seal.Revision != state.seal.Revision {
 		return domain.WorktreeSeal{}, domain.PreconditionFailed
 	}
 	return tree.Seal, nil
@@ -239,7 +239,7 @@ func (s *Service) WorktreeReview(ctx context.Context, projectID, attemptID domai
 		out.ApplyReason = "请等本次工作树执行成功后再确认合回"
 		return out, nil
 	}
-	if state.revision == "" || state.revision != out.Revision {
+	if state.seal.Revision == "" || state.seal.Revision != out.Revision {
 		out.ApplyReason = "当前差异与执行结束时的记录不一致，不能合回"
 		return out, nil
 	}
@@ -420,7 +420,7 @@ func (s *Service) ApplyWorktree(ctx context.Context, projectID, attemptID domain
 		return out, worktreeReviewError(workspacefs.ErrWorktreeReviewChanged)
 	}
 	if application.State == "" {
-		if state.revision == "" || state.revision != in.Revision {
+		if state.seal.Revision == "" || state.seal.Revision != in.Revision {
 			return out, domain.Problem{Code: domain.Conflict, Message: "当前差异与执行结束时的记录不一致，不能合回"}
 		}
 		application, err = s.confirmWorktreeApplication(ctx, state, in)

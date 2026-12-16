@@ -460,13 +460,13 @@ func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
 		if err != nil {
 			return err
 		}
-		revision, err := r.WorktreeRevision(project.ID, attempt.ID)
+		seal, err := r.WorktreeSeal(project.ID, attempt.ID)
 		if err != nil {
 			return err
 		}
 		if tree.Scope != f.scope || tree.AuthorTurnID != result.runID || tree.TaskID != task.ID ||
 			tree.TaskRevision != attempt.TaskRevision || tree.AttemptID != attempt.ID || tree.Seal.Revision == "" ||
-			tree.Seal.Revision != revision || tree.Seal.BaseCommit != base || tree.Seal.Tree != record.Tree ||
+			tree.Seal.Revision != seal.Revision || tree.Seal.BaseCommit != base || tree.Seal.Tree != record.Tree ||
 			tree.AuthorVolume.Generation != record.Generation || tree.AuthorVolume.Snapshot != record.Snapshot ||
 			tree.AuthorVolume.VolumeUUID != record.VolumeUUID || tree.AuthorVolume.RootIdentity != record.RootIdentity ||
 			tree.AuthorVolume.Fence != record.Fence || tree.Pack.Tree != record.Tree || tree.Pack.SHA256 == "" {

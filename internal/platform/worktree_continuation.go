@@ -39,14 +39,28 @@ func (s *Service) prepareWorktree(ctx context.Context, job *run, useVolume bool)
 	}
 	var reason string
 	_, err = s.visitAttemptWorktree(ctx, state, false, func(preview workspacefs.WorktreePreview, diff workspacefs.WorktreeDiff) error {
-		if worktreeSealFromPreview(state.attempt.ID, preview, state.volume).Revision != state.revision {
+		original := preview
+		original.Branch = state.seal.Branch
+		if worktreeSealFromPreview(state.attempt.ID, original, state.volume) != state.seal {
 			return workspacefs.ErrWorktreeReviewChanged
 		}
-		if !preview.Changed {
+		if state.volume != nil {
+			current, err := workspacefs.WorktreeVolumeSourceBranch(ctx, state.root)
+			if err != nil {
+				return err
+			}
+			preview.Branch = current
+		}
+		if preview.Branch != state.seal.Branch {
+			branch := func(ref string) string {
+				return textExcerpt(strings.ReplaceAll(worktreeBranch(ref), "/", " › "), 120)
+			}
+			reason = fmt.Sprintf("上一轮 Git 分支为 %s，当前分支为 %s。", branch(state.seal.Branch), branch(preview.Branch))
+		} else if !preview.Changed {
 			return nil
 		}
 		if head, err := workspacefs.ResolveWorktreeBase(ctx, state.root); err == nil && head != preview.BaseCommit {
-			reason = fmt.Sprintf("上一轮 Git 基线为 %.12s，当前项目为 %.12s。请核对变更后再续做。", preview.BaseCommit, head)
+			reason += fmt.Sprintf("上一轮 Git 基线为 %.12s，当前项目为 %.12s。", preview.BaseCommit, head)
 			_ = diff.VisitThreeWay(ctx, state.root, preview.Branch, func(merged workspacefs.WorktreeThreeWay, _ workspacefs.WorktreeMergeDiff) error {
 				if len(merged.Conflicts) > 0 {
 					var paths []string
@@ -57,6 +71,9 @@ func (s *Service) prepareWorktree(ctx context.Context, job *run, useVolume bool)
 				}
 				return nil
 			})
+		}
+		if reason != "" {
+			reason += "已保留原工作树，请核对后再续做。"
 			return workspacefs.ErrWorktreeReviewChanged
 		}
 		next, err := diff.Continuation(s.cfg.DataDir, preview.Branch)
@@ -73,7 +90,7 @@ func (s *Service) prepareWorktree(ctx context.Context, job *run, useVolume bool)
 	if err != nil || tree == nil {
 		return nil, worktreeContinuationBlocked
 	}
-	job.previousRevision = state.revision
+	job.previousRevision = state.seal.Revision
 	return tree, nil
 }
 
@@ -93,7 +110,7 @@ func readContinuationWorktree(r domain.Reader, job run) (worktreeReviewState, er
 		return state, nil
 	}
 	source := job.worktreeSourceRoot()
-	if source.ID == "" || source.ResolvedRoot != state.nodeRoot || a.Worktree.State != domain.WorktreeActive || state.revision == "" ||
+	if source.ID == "" || source.ResolvedRoot != state.nodeRoot || a.Worktree.State != domain.WorktreeActive || state.seal.Revision == "" ||
 		t.Scope != job.turn.Scope || (a.AssignmentID == job.attempt.AssignmentID && t.MemberID != job.member.ID) ||
 		a.ProjectID != t.ProjectID || a.ChannelID != t.ChannelID ||
 		a.TaskID != job.turn.TaskID || a.TaskID != t.TaskID || a.TaskRevision != job.attempt.TaskRevision ||
@@ -150,7 +167,7 @@ func verifyContinuationRoots(r domain.Reader, state worktreeReviewState, source 
 				return domain.Forbidden
 			}
 			tree, err := r.NativeVerificationTree(t.Scope, a.ID)
-			if err != nil || tree.AuthorTurnID != t.ID || tree.AttemptID != a.ID || tree.Seal.Revision != state.revision {
+			if err != nil || tree.AuthorTurnID != t.ID || tree.AttemptID != a.ID || tree.Seal.Revision != state.seal.Revision {
 				return domain.PreconditionFailed
 			}
 		} else if t.Receipt.WorktreeVolumeLease != nil {

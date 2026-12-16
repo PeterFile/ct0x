@@ -234,8 +234,8 @@ func checkAuthorSnapshot(t *testing.T, f fixture, dataDir string, a domain.Attem
 			return errors.New("terminal snapshot does not match author and sealed tree")
 		}
 		if a.Worktree != nil {
-			revision, err := r.WorktreeRevision(a.ProjectID, a.ID)
-			if err != nil || revision != tree.Seal.Revision || tree.Seal.BaseCommit != a.Worktree.BaseCommit {
+			seal, err := r.WorktreeSeal(a.ProjectID, a.ID)
+			if err != nil || seal.Revision != tree.Seal.Revision || tree.Seal.BaseCommit != a.Worktree.BaseCommit {
 				return errors.New("snapshot does not match worktree revision and base")
 			}
 		}

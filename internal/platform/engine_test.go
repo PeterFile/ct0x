@@ -600,12 +600,12 @@ func testReviewedWorktreeApplication(t *testing.T, mode string) {
 	if err != nil || len(decisions.Items) != 0 {
 		t.Fatalf("completed work left pending decisions: %d %v", len(decisions.Items), err)
 	}
-	var sealed string
+	var sealed domain.WorktreeSeal
 	if err := f.db.View(f.ctx, func(r domain.Reader) error {
 		var err error
-		sealed, err = r.WorktreeRevision(proj.ID, completed.CompletedAttemptID)
+		sealed, err = r.WorktreeSeal(proj.ID, completed.CompletedAttemptID)
 		return err
-	}); err != nil || sealed == "" || sealed != live.Revision {
+	}); err != nil || sealed.Revision == "" || sealed.Revision != live.Revision {
 		t.Fatalf("completed attempt did not retain the exact worktree: %v", err)
 	}
 	if text, err := os.ReadFile(filepath.Join(repo, "note.txt")); err != nil || string(text) != "old" || runGit("rev-list", "--count", "HEAD") != "1" {
@@ -630,7 +630,7 @@ func testReviewedWorktreeApplication(t *testing.T, mode string) {
 	if err := os.WriteFile(name, []byte("changed after execution"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	pinned := domain.WorktreeReviewQuery{Revision: sealed}
+	pinned := domain.WorktreeReviewQuery{Revision: sealed.Revision}
 	if _, err := f.s.WorktreeReview(f.ctx, proj.ID, a.ID, pinned); !errors.Is(err, domain.Conflict) {
 		t.Fatalf("sealed attempt loaded different contents: %v", err)
 	}
