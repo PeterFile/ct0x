@@ -395,24 +395,46 @@ func (s *Service) routeWithoutModel(tx domain.Transaction, events *[]domain.Even
 
 const planConfirmation = `我(?:确认|批准|同意)(?:方案|计划)?`
 const currentWorkPrefix = `(?:(?:本次|本轮|这次|这轮|现在|目前|暂时|暂且|请|先)\s*)*`
+const workStart = `(?:执行|动手|开工|开始(?:做|修|执行)|派工)`
 
-var workPauseDirective = regexp.MustCompile(`^` + currentWorkPrefix + `(?:(?:不要|别|暂停|不)(?:执行|动手|开工|开始(?:做|修|执行)|派工)(?:[吧呀]|一下|(?:本次|这次|这项|该)?(?:任务|工作|修复))?$|(?:等我|待我)(?:确认|批准|同意)(?:后|之后)?再(?:执行|动手|开工|开始(?:做|修|执行)|派工)(?:[吧呀])?$)`)
-var discussionOnlyDirective = regexp.MustCompile(`^(?:@\S+\s+)*` + currentWorkPrefix + `(?:我们|咱们|大家)?(?:只讨论|仅讨论|只做讨论|先(?:一起)?讨论)`)
+var leadingMentions = regexp.MustCompile(`^(?:@\S+(?:\s+|$))+`)
+var workPauseDirective = regexp.MustCompile(`^` + currentWorkPrefix + `(?:(?:不要|别|勿|暂停|暂不|不(?:用|必|需要)?)` +
+	`(?:继续(?:修|改|做|处理|推进)|` + workStart + `(?:[吧呀]|一下|(?:本次|这次|这项|该)?(?:任务|工作|修复))?$)` +
+	`|(?:等我|待我)(?:确认|批准|同意)(?:后|之后)?再` + workStart + `[吧呀]?$)`)
+var discussionOnlyDirective = regexp.MustCompile(`^` + currentWorkPrefix + `(?:我们|咱们|大家)?` +
+	`(?:[只仅](?:做?讨论|记(?:录)?待办|引用背景)|先(?:一起)?讨论|讨论一下)`)
 var planHoldDirective = regexp.MustCompile(`^` + currentWorkPrefix + `(?:(?:等待?|待)` + planConfirmation +
 	`|(?:等待?|待)?` + planConfirmation + `(?:之?后)?再(?:开始)?(?:执行|动手|开工|做|实施|开发))$`)
 var planStartDirective = regexp.MustCompile(`^(?:我(?:已)?确认(?:方案|计划)[，,。]\s*)?(?:请|现在|立即|请立即)?(?:开工|开始做|开始执行|开始实施|开始开发|按(?:这个|原|刚才的)?(?:方案|计划)(?:开工|执行|实施|做))吧?[。!！]?$`)
 
-func explicitDiscussionOnly(text string) bool {
-	if executionPermissionQuestion(text) {
-		return true
+type chatWorkIntent uint8
+
+const (
+	workPossible chatWorkIntent = iota
+	workBackground
+	workHeld
+)
+
+func messageWorkIntent(source domain.Message) chatWorkIntent {
+	if source.SourceKind != domain.SourceUser || source.SenderID != domain.LocalUser {
+		return workPossible
 	}
+	if source.WorkHold || executionPermissionQuestion(source.Content) {
+		return workHeld
+	}
+	intent := workBackground
 	mentionsPlan := false
-	return currentWorkClause(text, func(clause string) bool {
+	held := currentWorkClause(source.Content, func(clause string) bool {
+		intent = workPossible
 		mentionsPlan = mentionsPlan || strings.Contains(clause, "方案") || strings.Contains(clause, "计划")
 		return discussionOnlyDirective.MatchString(clause) || (mentionsPlan && planHoldDirective.MatchString(clause)) ||
 			strings.HasPrefix(clause, "discussion only") || strings.HasPrefix(clause, "let's discuss first") ||
 			strings.HasPrefix(clause, "just discuss") || strings.HasPrefix(clause, "let's only discuss")
 	})
+	if held {
+		return workHeld
+	}
+	return intent
 }
 
 func executionPermissionQuestion(text string) bool {
@@ -442,6 +464,12 @@ func currentWorkClause(text string, match func(string) bool) bool {
 		clauses := strings.FieldsFunc(sentence, func(r rune) bool { return r == '，' || r == ',' })
 		for i, clause := range clauses {
 			clause = strings.TrimSpace(strings.Trim(strings.TrimSpace(clause), "（()）"))
+			if strings.HasPrefix(clause, "@") {
+				clause = leadingMentions.ReplaceAllString(clause, "")
+			}
+			if clause == "" {
+				continue
+			}
 			if strings.HasPrefix(clause, "如果") || strings.HasPrefix(clause, "若") ||
 				strings.HasPrefix(clause, "旧例") || strings.HasPrefix(clause, "上次") ||
 				strings.Contains(clause, "上次说") || strings.Contains(clause, "当时说") || strings.Contains(clause, "刚才说") {
@@ -462,13 +490,8 @@ func currentWorkClause(text string, match func(string) bool) bool {
 	return false
 }
 
-func chatOnlyMessage(source domain.Message) bool {
-	return source.SourceKind == domain.SourceUser && source.SenderID == domain.LocalUser &&
-		(source.WorkHold || explicitDiscussionOnly(source.Content))
-}
-
 func chatWorkBlocked(r domain.Reader, source domain.Message) (bool, error) {
-	if chatOnlyMessage(source) || discussionFollowup(source) {
+	if messageWorkIntent(source) != workPossible || discussionFollowup(source) {
 		return true, nil
 	}
 	if source.ReplyToMessageID == "" || explicitlyContinuesHeldWork(source) {
@@ -509,7 +532,7 @@ func referencesChatOnlyMessage(r domain.Reader, source domain.Message) (bool, er
 		if quote.Sequence >= source.Sequence {
 			return false, domain.PreconditionFailed
 		}
-		if chatOnlyMessage(quote) {
+		if messageWorkIntent(quote) == workHeld {
 			return true, nil
 		}
 		if quote.SourceKind == domain.SourceUser && quote.SenderID == domain.LocalUser &&
@@ -531,32 +554,28 @@ func constraintDirective(clause string) bool {
 var handoffDirective = regexp.MustCompile(`^(?:@\S+\s+)*` + currentWorkPrefix + `(?:(?:改由|由|麻烦)?你来?|请|麻烦)(?:接手|接管)(?:$|[^过了的前后时])`)
 
 func linkedTaskAction(source domain.Message) string {
-	body := strings.TrimSpace(directoryQuotes.ReplaceAllString(source.Content, " "))
-	if source.TaskID == "" || chatOnlyMessage(source) || discussionFollowup(source) {
+	if source.TaskID == "" || messageWorkIntent(source) != workPossible || discussionFollowup(source) {
 		return ""
 	}
-	for _, clause := range strings.FieldsFunc(body, func(r rune) bool {
-		return strings.ContainsRune("。；，.!;！\n", r)
-	}) {
-		clause = strings.TrimSpace(clause)
-		if constraintDirective(clause) {
-			return "supplement"
-		}
-		if strings.Contains(clause, "不要") || strings.Contains(clause, "不用") || strings.Contains(clause, "暂不") ||
-			strings.Contains(clause, "如果") || strings.Contains(clause, "曾经") || strings.Contains(clause, "原来") {
-			continue
-		}
+	var action string
+	currentWorkClause(source.Content, func(clause string) bool {
 		switch {
+		case constraintDirective(clause):
+			action = "supplement"
+		case strings.Contains(clause, "不要"), strings.Contains(clause, "不用"), strings.Contains(clause, "暂不"),
+			strings.Contains(clause, "如果"), strings.Contains(clause, "曾经"), strings.Contains(clause, "原来"):
+			return false
 		case handoffDirective.MatchString(clause):
-			return "handoff"
+			action = "handoff"
 		case strings.Contains(clause, "继续修"), strings.Contains(clause, "继续做"), strings.Contains(clause, "继续处理"),
 			strings.HasPrefix(clause, "请续办"), strings.HasPrefix(clause, "继续推进"):
-			return "continue"
+			action = "continue"
 		case strings.HasPrefix(clause, "必须"), strings.Contains(clause, "也要"):
-			return "supplement"
+			action = "supplement"
 		}
-	}
-	return ""
+		return action != ""
+	})
+	return action
 }
 
 func (s *Service) commitProposedRoute(tx domain.Transaction, events *[]domain.Event, intent domain.DispatchIntent, source domain.Message, setup chatRouteSetup, eval messageRouteEvaluation) error {

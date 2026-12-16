@@ -327,22 +327,24 @@ func TestWorkHoldKeepsQuotedFollowupsInChat(t *testing.T) {
 			if location == "subarea" {
 				in.SubareaID, recipient = task.ID, owner.ID
 			}
-			var held []domain.Message
-			for _, text := range []string{
-				"只引用背景，不用开工", "先记待办，暂不开工", "只记待办，修改导出日期",
-				"先别继续修改导出", "请勿继续修改导出", "不需要继续修改这个字段",
-				"讨论一下，日期改成 UTC 的影响", "上次说继续修改日期，那只是示例", "如果明天有时间，继续修改日期",
-			} {
+			send := func(text string) domain.Message {
+				t.Helper()
 				in.Content = text
 				msg := f.routedMessage(t, in, key(text), fixtureRouteSpec{})
 				if len(msg.Deliveries) != 1 || msg.Deliveries[0].RecipientMemberID != recipient {
-					t.Errorf("%q 未留在原处聊天", text)
-					continue
+					t.Fatalf("%q 未留在原处聊天", text)
 				}
-				held = append(held, msg.Message)
+				return msg.Message
 			}
-			in.Content = "日期统一采用 UTC"
-			update := f.routedMessage(t, in, key("update"), fixtureRouteSpec{})
+			background := send("如果明天有时间，继续修改日期")
+			held := []domain.Message{
+				background, send("上次你继续修改导出字段的原因"), send("上次说继续修改日期，那只是示例"),
+				send("只引用背景，不用开工"), send("先记待办，暂不开工"), send("只记待办，修改导出日期"),
+				send("先别继续修改导出"), send("请勿继续修改导出"), send("不需要继续修改这个字段"),
+				send("讨论一下，日期改成 UTC 的影响"),
+			}
+			in.ReplyToMessageID = background.ID
+			update := send("日期统一采用 UTC")
 			run := startOfflineTask(t, f, "")
 			api := libraryAPI(t, f)
 			appendMessage := func(msg domain.Message) error {
@@ -359,11 +361,11 @@ func TestWorkHoldKeepsQuotedFollowupsInChat(t *testing.T) {
 					t.Errorf("不应把 %q 追加为执行输入，得到 %v", msg.Content, err)
 				}
 			}
-			if err := appendMessage(update.Message); err != nil {
+			if err := appendMessage(update); err != nil {
 				t.Fatalf("同轮的真实补充未送达 %v", err)
 			}
 			inputs, err := f.s.WorkInputs(f.ctx, f.scope, task.ID, domain.PageQuery{})
-			if err != nil || len(inputs.Items) != 1 || inputs.Items[0].Content != in.Content || inputs.Items[0].WorkerMemberID != owner.ID {
+			if err != nil || len(inputs.Items) != 1 || inputs.Items[0].Content != update.Content || inputs.Items[0].WorkerMemberID != owner.ID {
 				t.Fatalf("应只有一项发给负责人的补充，得到 %d 项 %v", len(inputs.Items), err)
 			}
 		})
