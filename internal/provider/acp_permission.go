@@ -4,6 +4,14 @@ import "encoding/json"
 
 type acpPermission struct {
 	allow, reject, chosen string
+	operation             commandOperation
+}
+
+func (p *acpPermission) matchesUpdate(rawName, rawKind, rawInput json.RawMessage) bool {
+	var name, kind string
+	return (rawName == nil || json.Unmarshal(rawName, &name) == nil && name == "shell") &&
+		(rawKind == nil || json.Unmarshal(rawKind, &kind) == nil && kind == "execute") &&
+		(rawInput == nil || shellInput(rawInput, true) == p.operation)
 }
 
 func (p *acpPermission) options(options []json.RawMessage) bool {
@@ -90,6 +98,7 @@ func (a *acpConnection) openPermission(frame acpFrame) error {
 	if err != nil {
 		return reject()
 	}
+	permission.operation = op
 	q.request = &acpQuestion{id: frame.ID, requestID: id, tool: toolID, prompt: prompt, permission: &permission}
 	return nil
 }

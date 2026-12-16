@@ -260,7 +260,16 @@ func (a *acpConnection) observeFormTool(kind string, rawID, rawName, rawKind, ra
 	if json.Unmarshal(rawID, &id) != nil || id == "" || len(id) > 512 {
 		return nil
 	}
-	if rawStatus != nil && json.Unmarshal(rawStatus, &status) != nil {
+	validStatus := rawStatus == nil || json.Unmarshal(rawStatus, &status) == nil
+	if req := q.request; req != nil && req.tool == id && req.permission != nil && req.stage == "" && status != "completed" && status != "failed" {
+		if validStatus && kind == "tool_call_update" && req.permission.matchesUpdate(rawName, rawKind, rawInput) {
+			return nil
+		}
+		a.blocked = true
+		q.close()
+		return a.permissionResult(req.id, req.permission.reject)
+	}
+	if !validStatus {
 		return nil
 	}
 	if kind == "tool_call_update" && status == "in_progress" && rawInput != nil {
