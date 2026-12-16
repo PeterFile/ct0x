@@ -11,7 +11,7 @@ import (
 )
 
 func TestCompletedTreeResume(t *testing.T) {
-	for _, mode := range []string{"pending", "merged", "discarded", "unavailable", "moved", "tampered", "conflict"} {
+	for _, mode := range []string{"pending", "merged", "discarded", "unavailable", "moved", "tampered", "cleared", "conflict"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newAnswerWorkspace(t, false)
 			first := f.next(t)
@@ -61,6 +61,10 @@ func TestCompletedTreeResume(t *testing.T) {
 				f.git(t, "commit", "-qm", "conflict")
 			case "moved":
 				f.git(t, "commit", "--allow-empty", "-qm", "changed")
+			case "cleared":
+				if err := os.Remove(file); err != nil {
+					t.Fatal(err)
+				}
 			case "tampered":
 				if err := os.WriteFile(file, []byte("tampered"), 0600); err != nil {
 					t.Fatal(err)
@@ -88,12 +92,12 @@ func TestCompletedTreeResume(t *testing.T) {
 			if err := f.s.Start(f.ctx); err != nil {
 				t.Fatal(err)
 			}
-			if mode == "moved" || mode == "tampered" || mode == "conflict" {
+			if mode == "moved" || mode == "tampered" || mode == "cleared" || mode == "conflict" {
 				want := "基线"
 				if mode == "conflict" {
 					want = "first"
 				}
-				if mode == "tampered" {
+				if mode == "tampered" || mode == "cleared" {
 					want = "封存"
 				}
 				waitForLaunchTest(t, func() bool {
@@ -173,6 +177,43 @@ func TestCompletedTreeResume(t *testing.T) {
 				t.Fatal("合回结果不符", err)
 			}
 		})
+	}
+}
+
+func TestCompletedCleanTreeResume(t *testing.T) {
+	f := newAnswerWorkspace(t, false)
+	first := f.next(t)
+	f.complete(t, first)
+	reopenFixture(t, &f.fixture)
+	if err := os.WriteFile(filepath.Join(f.root, "current"), []byte("new baseline"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.git(t, "add", "current")
+	f.git(t, "commit", "-qm", "update after completion")
+	if err := os.WriteFile(filepath.Join(f.root, "current"), []byte("private draft"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	input, err := f.s.AddWorkInput(f.ctx, f.scope, f.task.ID, domain.WorkInput{Content: "继续核对日期列"}, key("more"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	next := f.next(t)
+	if next.identity.MemberID != first.identity.MemberID || next.request.CWD == first.request.CWD || next.request.CWD == f.root {
+		t.Fatal("原负责人未在独立工作树续做")
+	}
+	if data, err := os.ReadFile(filepath.Join(next.request.CWD, "current")); err != nil || string(data) != "new baseline" {
+		t.Fatalf("上轮没有待合回变更，续做未使用当前提交 %q %v", data, err)
+	}
+	confirm := domain.ToolConfirmWorkInputArgs{ToolWrite: domain.ToolWrite{IdempotencyKey: "confirm"}, WorkInputID: input.ID}
+	if _, err := f.s.CallMemberTool(f.ctx, next.identity, domain.MemberCall{Name: domain.ToolConfirmWorkInput, Input: confirm, PayloadSHA256: key("confirm").PayloadSHA256}); err != nil {
+		t.Fatal(err)
+	}
+	f.complete(t, next)
+	if changes, err := f.s.Changes(f.ctx, f.scope, domain.ChangesQuery{TaskID: f.task.ID}); err != nil || len(changes.Items) != 0 {
+		t.Fatalf("续做不应记录其他提交或用户草稿 %v", err)
 	}
 }
 
