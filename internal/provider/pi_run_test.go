@@ -334,3 +334,39 @@ func TestPiProjectUsesPrivateSettings(t *testing.T) {
 		t.Fatal("修改了用户设置")
 	}
 }
+
+func TestPiProjectReusesInstalledPackages(t *testing.T) {
+	source := t.TempDir()
+	modules := filepath.Join(source, "npm", "node_modules")
+	const pkg = "@fixture/pi-test"
+	if err := os.MkdirAll(filepath.Join(modules, pkg), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for path, contents := range map[string]string{
+		"settings.json":    `{"packages":["npm:@fixture/pi-test@1.0.0"]}`,
+		"npm/package.json": `{"dependencies":{"@fixture/pi-test":"1.0.0"}}`,
+		"npm/node_modules/@fixture/pi-test/package.json": `{"name":"@fixture/pi-test","version":"1.0.0"}`,
+	} {
+		if err := os.WriteFile(filepath.Join(source, path), []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := New("", "", t.TempDir())
+	run := &piRun{dir: t.TempDir(), scope: nativeScope{binary: domain.ProviderSelection{Path: "/bin/echo"}}}
+	req := domain.RunRequest{ProviderID: "pi", SessionID: "test", CWD: t.TempDir()}
+	account := piAccountBinding{source: source, model: domain.PiModel{Provider: "local", Model: "fixture"}}
+	if _, err := p.piCommand(run, req, account, ""); err != nil {
+		t.Fatal(err)
+	}
+	npm := filepath.Join(run.dir, "profile", "npm")
+	installed := filepath.Join(npm, "node_modules", pkg, "package.json")
+	if got, err := os.ReadFile(installed); err != nil || string(got) != `{"name":"@fixture/pi-test","version":"1.0.0"}` {
+		t.Fatalf("Pi 启动时未找到已安装的扩展 %q %v", got, err)
+	}
+	if err := os.Mkdir(filepath.Join(npm, "node_modules", "@fixture", "another"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(modules, "@fixture", "another")); !os.IsNotExist(err) {
+		t.Fatal("新扩展安装到了用户目录")
+	}
+}
