@@ -14,6 +14,25 @@ const readPath = `${home}/资料 + #? `;
 const writePath = `${home}/交付`;
 const reviewPath = `${home}/核对`;
 
+it.each(["聚焦空地址栏", "输入后清空并移开焦点"])("%s时，迟到的个人目录不改写地址", async action => {
+  const read = vi.fn().mockResolvedValue({ node_id: "local", path: home, items: [], selectable: false, truncated: false });
+  render(<DirectoryField label="本机目录路径" path="" onSelect={vi.fn()} read={read} />);
+  fireEvent.click(screen.getByRole("button", { name: "浏览本机目录" }));
+  const address = screen.getByLabelText("绝对路径");
+  fireEvent.focus(address);
+  if (action === "输入后清空并移开焦点") {
+    fireEvent.change(address, { target: { value: readPath } });
+    fireEvent.change(address, { target: { value: "" } });
+    fireEvent.blur(address);
+  }
+  expect(screen.getByRole("status")).toHaveTextContent("正在读取目录");
+  await screen.findByText(home);
+  expect(address).toHaveValue("");
+  expect(screen.getByRole("button", { name: "前往" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "个人目录" }));
+  await waitFor(() => expect(address).toHaveValue(home));
+});
+
 it("从项目入口浏览和切换目录，取消时不提交", async () => {
   const write = vi.fn();
   const request: ApiRequest = async <T,>(target: string) => {
@@ -55,6 +74,7 @@ it("从项目入口浏览和切换目录，取消时不提交", async () => {
 
   let dialog = openPicker();
   await within(dialog).findByRole("button", { name: "资料 + #?" });
+  expect(within(dialog).getByLabelText("绝对路径")).toHaveValue(home);
   expect(within(dialog).getByRole("button", { name: "选择当前目录" })).toBeDisabled();
   expect(within(dialog).getByText(/只显示部分目录/)).toBeVisible();
   fireEvent.change(within(dialog).getByRole("textbox", { name: "绝对路径" }), { target: { value: "/protected" } });
