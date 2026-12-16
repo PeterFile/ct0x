@@ -143,6 +143,20 @@ it("只把唯一问题的完整选择识别为直答，用户可切回普通消�
   expect(writes[0].body).not.toHaveProperty("reply_to_message_id");
 });
 
+it.each([true, false])("负责人未分题时可在原消息作答（提供选项 %s）", async choice => {
+  const { view, writes, onAnswer } = setup();
+  const options = choice ? [{ label: "CSV" }, { label: "JSON" }] : undefined;
+  render(view({ ...decision, question: { text: question.content, options } }));
+  const message = within(await screen.findByRole("article"));
+  if (choice) fireEvent.click(message.getByRole("radio", { name: "JSON" }));
+  else fireEvent.change(message.getByRole("textbox", { name: "答复" }), { target: { value: "只保留标题" } });
+  fireEvent.click(message.getByRole("button", { name: "提交答复" }));
+  await waitFor(() => expect(onAnswer).toHaveBeenCalledOnce());
+  expect(writes).toHaveLength(1);
+  expect(writes[0].url).toBe("/api/v1/me/decisions/one/answer");
+  expect(writes[0].body).toEqual(choice ? { version: 3, option_index: 1 } : { version: 3, text: "只保留标题" });
+});
+
 it("引用的题目更新或被他处作答时不能把旧草稿投给新版本或普通聊天", async () => {
   const { view, writes } = setup();
   const mounted = render(view(decision));

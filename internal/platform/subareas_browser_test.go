@@ -31,14 +31,27 @@ func TestSubareasBrowser(t *testing.T) {
 			t.Error("完工通知或答复唤醒了另一轮聊天")
 		}
 		text := "已整理周末样本。"
-		if rounds.Add(1) == 1 {
+		round := rounds.Add(1)
+		if round < 3 {
 			text = ""
-			var items []domain.QuestionItem
-			if err := json.Unmarshal([]byte(exportQuestions), &items); err != nil {
-				return domain.ExecutionReceipt{}, err
+			ask := domain.ToolProposeDecisionInput{TaskID: who.TaskID}
+			if round == 1 {
+				ask.Question = "选择导出格式"
+				ask.Options = []domain.DecisionOption{{Label: "CSV"}, {Label: "JSON"}}
+			} else {
+				var packet struct{ Pending []domain.Message }
+				if err := json.Unmarshal([]byte(req.Prompt), &packet); err != nil || len(packet.Pending) != 1 || packet.Pending[0].Content != "JSON" {
+					t.Error("负责人没有收到唯一的格式选择")
+				}
+				ask.Question = "纳入周末样本吗？"
+				if err := json.Unmarshal([]byte(exportQuestions), &ask.Items); err != nil {
+					return domain.ExecutionReceipt{}, err
+				}
+				ask.Items = ask.Items[:1]
 			}
-			_, err = f.s.CallMemberTool(ctx, who, domain.MemberCall{Name: domain.ToolProposeTaskDecision, PayloadSHA256: key("question").PayloadSHA256,
-				Input: domain.ToolProposeDecisionInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "question"}, TaskID: who.TaskID, Question: "纳入周末样本吗？", Items: items[:1]}})
+			ask.IdempotencyKey = ask.Question
+			_, err = f.s.CallMemberTool(ctx, who, domain.MemberCall{Name: domain.ToolProposeTaskDecision,
+				PayloadSHA256: key(ask.Question).PayloadSHA256, Input: ask})
 			if err != nil {
 				t.Error(err)
 				return domain.ExecutionReceipt{}, err
@@ -52,7 +65,7 @@ func TestSubareasBrowser(t *testing.T) {
 	}
 	runChatBrowser(t, f.s, os.Getenv("AW_SUBAREAS_EVIDENCE"), "subareas")
 	tasks, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
-	if err != nil || len(tasks.Items) != 1 || tasks.Items[0].Status != domain.TaskCompleted || tasks.Items[0].AssigneeMemberID != owner.ID || rounds.Load() != 2 {
-		t.Fatalf("子区应仅由小林收到一次答复并完成，任务数 %d，轮次 %d，错误 %v", len(tasks.Items), rounds.Load(), err)
+	if err != nil || len(tasks.Items) != 1 || tasks.Items[0].Status != domain.TaskCompleted || tasks.Items[0].AssigneeMemberID != owner.ID || rounds.Load() != 3 {
+		t.Fatalf("小林应在原子区依次收到两次答复并完成，任务数 %d，轮次 %d，错误 %v", len(tasks.Items), rounds.Load(), err)
 	}
 }
