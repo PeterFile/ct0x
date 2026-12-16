@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -174,6 +175,41 @@ func snapshotProfile(source, dir, settings string, names ...string) error {
 	return os.WriteFile(filepath.Join(dir, settings), data, 0600)
 }
 
+func stagePiPackages(source, profile string) error {
+	if source == "" {
+		return nil
+	}
+	modules := filepath.Join(source, "npm", "node_modules")
+	npm := filepath.Join(profile, "npm")
+	dependencies := make(map[string]string)
+	for _, pattern := range []string{"[^.@]*/package.json", "@*/[^.]*/package.json"} {
+		manifests, err := fs.Glob(os.DirFS(modules), pattern)
+		if err != nil {
+			return err
+		}
+		for _, manifest := range manifests {
+			name := filepath.Dir(manifest)
+			target := filepath.Join(modules, name)
+			link := filepath.Join(npm, "node_modules", name)
+			if err := os.MkdirAll(filepath.Dir(link), 0700); err != nil {
+				return err
+			}
+			if err := os.Symlink(target, link); err != nil {
+				return err
+			}
+			dependencies[name] = "file:" + target
+		}
+	}
+	if len(dependencies) == 0 {
+		return nil
+	}
+	data, err := json.Marshal(map[string]any{"private": true, "dependencies": dependencies})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(npm, "package.json"), data, 0600)
+}
+
 func (p *Provider) piCommand(run *piRun, req domain.RunRequest, account piAccountBinding, binding string) (*exec.Cmd, error) {
 	path, dir := run.scope.binary.Path, run.dir
 	profile := filepath.Join(dir, "profile")
@@ -181,6 +217,9 @@ func (p *Provider) piCommand(run *piRun, req domain.RunRequest, account piAccoun
 		return nil, err
 	}
 	if err := snapshotProfile(account.source, profile, "settings.json", "auth.json", "models.json", "mcp.json", "AGENTS.md", "SYSTEM.md", "APPEND_SYSTEM.md", "extensions", "skills", "prompts", "themes", "packages", "node_modules"); err != nil {
+		return nil, err
+	}
+	if err := stagePiPackages(account.source, profile); err != nil {
 		return nil, err
 	}
 	extension := filepath.Join(dir, "pi_thin_mcp.mjs")
