@@ -51,13 +51,13 @@ func TestTurnMemberCatalog(t *testing.T) {
 			t.Errorf("%s 无法检索历史", role)
 		}
 	}
-	check("接话人", admin, []string{"channel_todos", "coordinate_task", "create_member", "create_task", "read_task_progress", "read_attachment"}, []string{"delegate_work", "handback_work", "confirm_work_input"})
-	check("负责人", work, []string{"delegate_work", "handback_work", "confirm_work_input", "propose_task_decision"}, []string{"create_member", "create_task"})
+	check("接话人", admin, []string{"channel_todos", "coordinate_task", "create_member", "create_task", "read_task_progress", "read_attachment"}, []string{"delegate_work", "handback_work", "confirm_work_input", "search_skills", "load_skill", "create_skill_draft"})
+	check("负责人", work, []string{"delegate_work", "handback_work", "confirm_work_input", "propose_task_decision", "search_skills", "load_skill", "create_skill_draft"}, []string{"create_member", "create_task"})
 	close(admin.release)
 	f.waitForSettled(t, admin.identity.TurnID)
 	f.message(t, domain.MessageInput{Content: "请点评这个思路", RecipientMemberIDs: []domain.ID{f.child.ID}}, key("guest"))
 	guest := f.next(t)
-	check("临时发言", guest, []string{"send_message"}, []string{"create_member", "create_task", "delegate_work", "handback_work", "confirm_work_input"})
+	check("临时发言", guest, []string{"send_message", "search_skills", "load_skill", "create_skill_draft"}, []string{"create_member", "create_task", "delegate_work", "handback_work", "confirm_work_input"})
 	close(guest.release)
 	f.waitForSettled(t, guest.identity.TurnID)
 	f.message(t, domain.MessageInput{SubareaID: f.task.ID, Content: "请评审目前的修改", RecipientMemberIDs: []domain.ID{f.coordinator.ID}}, key("invited-admin"))
@@ -65,7 +65,7 @@ func TestTurnMemberCatalog(t *testing.T) {
 	if invited.identity.MemberID != f.coordinator.ID || invited.identity.TaskID != "" {
 		t.Fatal("受邀成员以错误身份进入子区")
 	}
-	check("子区受邀接话人", invited, []string{"send_message"}, []string{"create_member", "create_task", "channel_todos", "coordinate_task", "propose_task_decision"})
+	check("子区受邀接话人", invited, []string{"send_message"}, []string{"create_member", "create_task", "channel_todos", "coordinate_task", "propose_task_decision", "create_skill_draft"})
 	close(invited.release)
 	f.waitForSettled(t, invited.identity.TurnID)
 	f.message(t, domain.MessageInput{SubareaID: f.task.ID, Content: "现在进度怎么样了？"}, key("owner-status"))
@@ -83,5 +83,29 @@ func TestTurnMemberCatalog(t *testing.T) {
 	args := fmt.Sprintf(`{"idempotency_key":"forbidden","task_id":%q,"question":"请确认"}`, f.task.ID)
 	if got := libraryToolPayload[domain.Problem](t, response[libraryRPCResult](t, f.tool(helper, domain.MemberMCPPath, "propose_task_decision", args), http.StatusOK), true); got.Code != domain.Forbidden {
 		t.Fatalf("受托成员可以越权提问 %s", got.Code)
+	}
+}
+
+func TestEditPreservesToolScope(t *testing.T) {
+	f := newFixture(t)
+	profile, err := f.s.SaveProfile(f.ctx, "", domain.ProfileInput{Name: "复核", Role: "校对", ProviderID: "test", Tools: []domain.ToolName{domain.ToolReadAttachment}}, key("preset"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{ProfileID: profile.ID}, key("from preset"))
+	if err != nil || !slices.Equal(member.Tools, profile.Tools) {
+		t.Fatalf("成员没有继承预设限制 %v %v", member.Tools, err)
+	}
+	updated, err := f.s.SaveProfile(f.ctx, profile.ID, domain.ProfileInput{Name: "复核二", Role: "校对", ProviderID: "test"}, key("rename preset"))
+	if err != nil || !slices.Equal(updated.Tools, profile.Tools) {
+		t.Fatalf("编辑预设丢失限制 %v %v", updated.Tools, err)
+	}
+	restricted := []domain.ToolName{domain.ToolReadHistory}
+	if _, err := f.s.SaveMember(f.ctx, f.scope, member.ID, domain.MemberInput{Tools: restricted}, key("restrict")); err != nil {
+		t.Fatal(err)
+	}
+	edited, err := f.s.SaveMember(f.ctx, f.scope, member.ID, domain.MemberInput{Name: "文案复核"}, key("rename"))
+	if err != nil || !slices.Equal(edited.Tools, restricted) {
+		t.Fatalf("编辑成员覆盖已有权限 %v %v", edited.Tools, err)
 	}
 }

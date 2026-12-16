@@ -31,7 +31,7 @@ it("在成员头像上用键盘打开菜单、返回原头像并按身份选择�
   expect(screen.queryByRole("menu")).toBeNull();
 });
 
-it.each(["成员", "模板"])("原%s仅有停用工具时不能在保存时自动恢复默认权限", async kind => {
+it.each(["成员", "模板"])("编辑%s时不再选择或回传旧工具", async kind => {
   const original = { id: "item", name: "林青", role: "开发", provider_id: "p", created_at, tools: ["publish_artifact", "read_artifact"] as unknown as Member["tools"] };
   const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json(original));
   vi.stubGlobal("fetch", save);
@@ -46,16 +46,11 @@ it.each(["成员", "模板"])("原%s仅有停用工具时不能在保存时自�
     fireEvent.click(screen.getByRole("button", { name: "编辑模板" }));
   }
   const button = screen.getByRole("button", { name: kind === "成员" ? "保存" : "保存模板" });
-  fireEvent.click(button);
-  expect(screen.getByRole("alert")).toHaveTextContent("请明确选择可用的工具");
-  expect(save).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText("工具权限"));
-  expect(screen.queryByRole("checkbox", { name: /提交成果|发布成果|读取成果/ })).toBeNull();
-  expect(screen.getByRole("checkbox", { name: "读取聊天附件" })).not.toBeChecked();
-  fireEvent.click(screen.getByRole("checkbox", { name: "读取聊天附件" }));
+  expect(screen.queryByText("工具权限")).toBeNull();
+  expect(screen.queryByRole("checkbox")).toBeNull();
   fireEvent.click(button);
   await waitFor(() => expect(save).toHaveBeenCalledOnce());
-  expect(JSON.parse(String(save.mock.calls[0][1].body)).tools).toEqual(["read_attachment"]);
+  expect(JSON.parse(String(save.mock.calls[0][1].body))).not.toHaveProperty("tools");
 });
 
 it("编辑成员时不回传旧资料中的工作目录", async () => {
@@ -79,34 +74,24 @@ it("编辑成员时不回传旧资料中的工作目录", async () => {
   expect(body).not.toHaveProperty("workspace");
 });
 
-it("编辑模板仅保留协作工具选择", async () => {
+it("从受限模板添加成员时沿用服务端工具范围", async () => {
   const profile: AgentProfile = {
     id: "template", workspace_id: "w", name: "林青", role: "开发", provider_id: "p",
     tools: ["list_members"], created_at, updated_at: created_at,
   };
   const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json(profile));
   vi.stubGlobal("fetch", save);
-  const onMutation = vi.fn();
-  render(<Profiles profiles={[profile]} providers={[]} onMutation={onMutation} />);
-  fireEvent.click(screen.getByRole("button", { name: "编辑模板" }));
-  fireEvent.click(screen.getByText("工具权限"));
-  expect(screen.getByRole("checkbox", { name: "查看成员" })).toBeChecked();
-  expect(screen.getByText(/负责人可确认自己已处理的追加/)).toBeVisible();
-  const attachment = screen.getByRole("checkbox", { name: "读取聊天附件" });
-  expect(attachment).not.toBeChecked();
-  fireEvent.click(attachment);
-  fireEvent.click(screen.getByRole("checkbox", { name: "维护频道待办" }));
-  fireEvent.click(screen.getByRole("checkbox", { name: "协调子区工作" }));
-  expect(screen.queryByRole("checkbox", { name: "读取工作区文件" })).toBeNull();
-  expect(screen.queryByRole("checkbox", { name: "写入工作区文件" })).toBeNull();
-  expect(screen.queryByRole("checkbox", { name: /只读|读写/ })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "保存模板" }));
-  await waitFor(() => expect(onMutation).toHaveBeenCalledOnce());
-  const [path, init] = save.mock.calls[0];
-  expect(path).toBe("/api/v1/agent-profiles/template");
-  expect(init.method).toBe("PUT");
-  expect(JSON.parse(String(init.body))).not.toHaveProperty("permission_requirements");
-  expect(JSON.parse(String(init.body))).toMatchObject({ tools: ["list_members", "read_attachment", "channel_todos", "coordinate_task"] });
+  render(<Members path="/channel" providers={[]} members={[]} profiles={[profile]} onMention={vi.fn()} onMutation={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
+  fireEvent.change(screen.getByLabelText("预设模板"), { target: { value: profile.id } });
+  expect(screen.getByLabelText("名称")).toHaveValue("林青");
+  expect(screen.queryByText("工具权限")).toBeNull();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  const body = JSON.parse(String(save.mock.calls[0][1].body));
+  expect(body.profile_id).toBe(profile.id);
+  expect(body).not.toHaveProperty("tools");
 });
 
 it("成员操作按键盘顺序打开、取消移出并返回同一人，已退出成员不显示操作", () => {

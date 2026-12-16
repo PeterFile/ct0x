@@ -105,15 +105,9 @@ func boundAccess(r domain.Reader, id domain.ExecutionIdentity) (access, error) {
 	return a, nil
 }
 
-func requiresExplicitToolGrant(tool domain.ToolName) bool {
-	return tool == domain.ToolCreateSkillDraft
-}
-
 func memberAllowsTool(member domain.Member, tool domain.ToolName) bool {
-	if tool == domain.ToolReadHistory || tool == domain.ToolConfirmWorkInput || len(member.Tools) == 0 {
-		return !requiresExplicitToolGrant(tool)
-	}
-	return slices.Contains(member.Tools, tool)
+	return tool == domain.ToolReadHistory || tool == domain.ToolConfirmWorkInput ||
+		len(member.Tools) == 0 || slices.Contains(member.Tools, tool)
 }
 
 func memberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain.ToolName) (access, error) {
@@ -156,6 +150,7 @@ func memberCatalog(r domain.Reader, id domain.ExecutionIdentity) (access, []doma
 		return a, nil, domain.Forbidden
 	}
 	tools := []domain.ToolName{domain.ToolReadHistory}
+	includeSkillTools := true
 	if a.wakeup.TaskID != "" {
 		a.task, err = r.Task(a.turn.Scope, a.wakeup.TaskID)
 		if err != nil {
@@ -198,12 +193,16 @@ func memberCatalog(r domain.Reader, id domain.ExecutionIdentity) (access, []doma
 				return a, nil, err
 			}
 			if teamCoordinator(a.policy, a.member.ID) {
+				includeSkillTools = len(a.member.Tools) != 0
 				tools = append(tools, domain.ToolCreateMember, domain.ToolCreateTask, domain.ToolChannelTodos, domain.ToolCoordinateTask)
 			}
 		}
 	}
 	tools = append(tools, domain.ToolListMembers, domain.ToolSendMessage, domain.ToolReadAttachment, domain.ToolReadTaskProgress,
-		domain.ToolProposeTaskDecision, domain.ToolPublishRunExplanation, domain.ToolSearchSkills, domain.ToolLoadSkill, domain.ToolCreateSkillDraft)
+		domain.ToolProposeTaskDecision, domain.ToolPublishRunExplanation)
+	if includeSkillTools {
+		tools = append(tools, domain.ToolSearchSkills, domain.ToolLoadSkill, domain.ToolCreateSkillDraft)
+	}
 	return a, grantedTools(a.member, tools), nil
 }
 

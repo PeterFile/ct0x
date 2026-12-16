@@ -111,6 +111,9 @@ func (s *Service) SaveProfile(ctx context.Context, id domain.ID, in domain.Profi
 				return profile, domain.Conflict
 			}
 		}
+		if in.Tools == nil {
+			in.Tools = profile.Tools
+		}
 		profile.ProfileInput = in
 		profile.UpdatedAt = now()
 		emit(events, domain.EventProfile, domain.Scope{}, profile.ID)
@@ -141,7 +144,7 @@ func validMemberTools(tools []domain.ToolName) bool {
 }
 
 func profileTools(profile domain.AgentProfile) ([]domain.ToolName, bool) {
-	tools := slices.DeleteFunc(slices.Clone(profile.Tools), requiresExplicitToolGrant)
+	tools := slices.DeleteFunc(slices.Clone(profile.Tools), func(t domain.ToolName) bool { return t == domain.ToolCreateSkillDraft })
 	return tools, validMemberTools(tools) && (len(tools) != 0 || len(profile.Tools) == 0)
 }
 
@@ -176,6 +179,9 @@ func fillProfile(in *domain.MemberInput, profile domain.AgentProfile) error {
 
 func saveMember(tx domain.Transaction, scope domain.Scope, id, creator domain.ID, in domain.MemberInput, origin domain.ID, join domain.JoinKind) (domain.Member, error) {
 	var member domain.Member
+	if !validMemberTools(in.Tools) {
+		return member, domain.Invalid
+	}
 	if id != "" {
 		var err error
 		member, err = tx.Member(scope, id)
@@ -186,6 +192,9 @@ func saveMember(tx domain.Transaction, scope domain.Scope, id, creator domain.ID
 			return member, domain.Conflict
 		}
 		in.ProfileID = member.ProfileID
+		if in.Tools == nil {
+			in.Tools = member.Tools
+		}
 		if in.Lifecycle == "" {
 			in.Lifecycle = member.Lifecycle
 		}
@@ -209,7 +218,7 @@ func saveMember(tx domain.Transaction, scope domain.Scope, id, creator domain.ID
 			return member, err
 		}
 	}
-	if strings.TrimSpace(in.Name) == "" || in.ProviderID == "" || !validMemberTools(in.Tools) {
+	if strings.TrimSpace(in.Name) == "" || in.ProviderID == "" {
 		return member, domain.Invalid
 	}
 	if strings.TrimSpace(in.Role) == "" {

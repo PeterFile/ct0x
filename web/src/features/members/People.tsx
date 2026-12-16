@@ -7,18 +7,8 @@ import { PeoplePicker } from "../operations/PeoplePicker";
 import { AvatarEditor } from "./AvatarEditor";
 import { MemberAvatar, MemberMenu } from "./MemberAvatar";
 import { api, errorText, request } from "../../api/client";
-import type { AgentProfile, Member, MemberInput, MemberToolName, ProfileInput, ProviderStatus } from "../../api/types";
+import type { AgentProfile, Member, MemberInput, ProfileInput, ProviderStatus } from "../../api/types";
 import "./people.css";
-
-const tools: ReadonlyArray<[MemberToolName, string]> = [
-  ["list_members", "查看成员"], ["create_member", "创建成员"], ["send_message", "发送消息"],
-  ["read_attachment", "读取聊天附件"], ["channel_todos", "维护频道待办"], ["coordinate_task", "协调子区工作"],
-  ["publish_run_explanation", "公布运行说明"], ["create_task", "建立任务"], ["propose_task_decision", "提出待决事项"],
-  ["read_task_progress", "查看任务进展"],
-  ["delegate_work", "协作委派"], ["handback_work", "回交工作"],
-  ["search_skills", "搜索技能"], ["load_skill", "加载技能"],
-  ["create_skill_draft", "生成项目技能草稿"],
-];
 
 function text(data: FormData, key: string) {
   return String(data.get(key) ?? "").trim() || undefined;
@@ -46,20 +36,10 @@ function Fields({ item, providers, focusName }: { item?: MemberInput | ProfileIn
     </PiModelSelect>
     <label>推理级别<input name="thinking" defaultValue={item?.thinking_level} /></label>
     <label>技能（以逗号或换行分隔）<textarea name="skills" defaultValue={item?.skills?.join("\n")} rows={2} /></label>
-    <details className="people-tools">
-      <summary>工具权限</summary>
-      <p className="muted">频道成员都能检索本频道的历史。负责人可确认自己已处理的追加。</p>
-      <div className="people-switches">{tools.map(([tool, label]) => <label key={tool}>
-        {label}<input type="checkbox" name="tools" value={tool} defaultChecked={item?.tools?.includes(tool)} />
-      </label>)}</div>
-    </details>
   </>;
 }
 
-const missingTools = "原工具权限包含已停用的工具，请明确选择可用的工具后保存。";
-
-function peopleInput(data: FormData, previous?: MemberInput | ProfileInput) {
-  if (!data.has("tools") && previous?.tools?.some(name => name !== "read_history" && name !== "confirm_work_input" && !tools.some(([key]) => key === name))) return;
+function peopleInput(data: FormData) {
   return {
     name: text(data, "name"),
     role: text(data, "role"),
@@ -67,7 +47,6 @@ function peopleInput(data: FormData, previous?: MemberInput | ProfileInput) {
     model: String(data.get("model") ?? "").trim(),
     thinking_level: String(data.get("thinking") ?? "").trim(),
     skills: skills(data),
-    tools: !data.has("tools") && previous?.tools?.some(name => name === "read_history" || name === "confirm_work_input") ? ["read_history" as const] : data.getAll("tools") as MemberToolName[],
   };
 }
 
@@ -140,8 +119,7 @@ export function Members({ path, members, profiles, providers, error, onMention, 
       event.preventDefault();
       if (unavailable) return;
       const data = new FormData(event.currentTarget);
-      const input = peopleInput(data, editing ?? selected);
-      if (!input) return setFailure(missingTools);
+      const input = peopleInput(data);
       const body: MemberInput = {
         ...input,
         profile_id: editing?.profile_id ?? (template || undefined),
@@ -203,7 +181,7 @@ export function Members({ path, members, profiles, providers, error, onMention, 
     {!editor && !members.length && !error && <div className="people-empty">
       <Icon name="members" size={36} />
       <p>暂无频道成员</p>
-      <span>可从预设模板添加，也可以自定义角色和工具权限。</span>
+      <span>可从预设模板添加，也可以自定义角色。</span>
     </div>}
   </div>;
 }
@@ -246,8 +224,7 @@ export function Profiles({ profiles, providers, error, onMutation }: {
     {editor && <form className="ws-form people-editor" key={editing?.id ?? "new"} onSubmit={event => {
       event.preventDefault();
       const data = new FormData(event.currentTarget);
-      const input = peopleInput(data, editing);
-      if (!input) return setFailure(missingTools);
+      const input = peopleInput(data);
       const { name, role, provider_id, ...optional } = input;
       if (!name || !role || !provider_id) { setFailure("请输入名称、角色和运行器。"); return; }
       const body: ProfileInput = { name, role, provider_id, ...optional };
@@ -290,7 +267,7 @@ export function Profiles({ profiles, providers, error, onMutation }: {
     {!editor && !error && profiles?.length === 0 && <div className="people-empty">
       <Icon name="profiles" size={40} />
       <p>暂无预设模板</p>
-      <span>创建模板后，向频道添加成员时可以复用角色、运行器和工具权限。</span>
+      <span>创建模板后，向频道添加成员时可以复用角色、Agent 和模型。</span>
     </div>}
   </div>;
 }
