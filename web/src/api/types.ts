@@ -93,6 +93,7 @@ export interface AgentProfile extends ProfileInput {
 
 export interface MemberInput {
   use_runner_model?: boolean;
+  use_runner_thinking_level?: boolean;
   name?: string;
   role?: string;
   profile_id?: ID;
@@ -698,7 +699,17 @@ export interface PiModel {
   model: string;
 }
 
+export interface ProviderModel {
+  id: string;
+  name?: string;
+  thinking_levels?: string[];
+  default_thinking_level?: string;
+  is_default?: boolean;
+  is_hidden?: boolean;
+}
+
 export interface ProviderStatus {
+  models?: ProviderModel[];
   id: string;
   name: string;
   path?: string;

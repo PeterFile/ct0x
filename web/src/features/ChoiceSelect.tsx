@@ -2,23 +2,32 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../Icon";
 import "./choice-select.css";
 
-type Choice = { value: string; label: string; detail?: string };
+type Choice = { value: string; label: string; detail?: string; folded?: boolean; badge?: boolean };
 
-export function ChoiceSelect({ label, name, value, options, onChange, placeholder, disabled, searchable }: {
+export function ChoiceSelect({ label, name, value, options, onChange, placeholder, disabled, searchable, foldedLabel }: {
   label: string; name?: string; value: string; options: readonly Choice[]; onChange: (value: string) => void;
-  placeholder?: string; disabled?: boolean; searchable?: boolean;
+  placeholder?: string; disabled?: boolean; searchable?: boolean; foldedLabel?: string;
 }) {
   const id = useId();
   const menu = useRef<HTMLDivElement>(null);
   const active = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState<string>();
-  const [highlight, setHighlight] = useState<string>();
+  const [highlight, setHighlight] = useState<string | null>();
+  const [expanded, setExpanded] = useState(false);
   const open = !disabled && query !== undefined;
   const selected = options.find(item => item.value === value);
   const term = query?.trim().toLowerCase();
-  const matches = term ? options.filter(item =>
-    [item.label, item.value, item.detail].some(text => text?.toLowerCase().includes(term))) : options;
-  const index = Math.max(0, matches.findIndex(item => item.value === highlight));
+  const folded = foldedLabel && !term ? options.filter(item => item.folded) : [];
+  const matches: readonly (Choice | { value: null; label: string; detail: string })[] = term
+    ? options.filter(item => item.value && [item.label, item.value, item.detail].some(text => text?.toLowerCase().includes(term)))
+    : foldedLabel && folded.length ? [
+        ...options.filter(item => !item.folded),
+        { value: null, label: foldedLabel, detail: String(folded.length) },
+        ...(expanded ? folded : []),
+      ] : options;
+  const index = Math.max(0, matches.findIndex(item => term && highlight === undefined
+    ? item.value?.toLowerCase() === term || item.label.toLowerCase() === term
+    : item.value === highlight));
   const current = matches[index];
 
   useLayoutEffect(() => {
@@ -29,10 +38,16 @@ export function ChoiceSelect({ label, name, value, options, onChange, placeholde
   }, [open, current?.value]);
 
   function show() {
+    setExpanded(!!selected?.folded);
     setHighlight(value);
     setQuery("");
   }
-  function choose(item: Choice) {
+  function choose(item: typeof matches[number]) {
+    if (item.value === null) {
+      setHighlight(null);
+      setExpanded(!expanded);
+      return;
+    }
     setQuery(undefined);
     onChange(item.value);
   }
@@ -69,12 +84,14 @@ export function ChoiceSelect({ label, name, value, options, onChange, placeholde
       <Icon name="down" size={16} />
       {open && <div className="choice-menu" id={id + "-list"} role="listbox" aria-label={label} ref={menu}
         onMouseDown={event => event.preventDefault()}>
-        {matches.map((item, i) => <div key={item.value} role="option" id={id + "-" + i}
-          aria-selected={item.value === value} data-highlight={index === i} ref={index === i ? active : undefined}
+        {matches.map((item, i) => <div key={item.value === null ? "fold" : "option-" + item.value} role="option" id={id + "-" + i}
+          aria-label={item.detail ? item.label + " " + item.detail : item.label}
+          aria-expanded={item.value === null ? expanded : undefined}
+          aria-selected={item.value === value} data-badge={item.value !== null && item.badge || undefined} data-highlight={index === i} ref={index === i ? active : undefined}
           onClick={() => choose(item)}>
           <span>{item.label}</span>
           {item.detail && <small>{item.detail}</small>}
-          {item.value === value && <Icon name="check" size={16} />}
+          {item.value === null ? <Icon name="down" size={16} /> : item.value === value && <Icon name="check" size={16} />}
         </div>)}
         {!matches.length && <p role="status">{term ? "没有匹配项" : "暂无可选项"}</p>}
       </div>}

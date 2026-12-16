@@ -1,6 +1,6 @@
 import { Fragment, useRef, useState } from "react";
 import { ChoiceSelect } from "../ChoiceSelect";
-import { PiModelSelect, piModelRef } from "../PiModelSelect";
+import { ModelFields } from "./ModelFields";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { useMemberActivity } from "./MemberActivity";
@@ -21,23 +21,18 @@ export function profileOptions(profiles: AgentProfile[] = []) {
 }
 
 function Fields({ item, providers, focusName }: { item?: MemberInput | ProfileInput; providers: ProviderStatus[]; focusName: boolean }) {
-  const [runner, setRunner] = useState(item?.provider_id ?? "");
+  const [selection, setRunner] = useState<string>();
+  const runner = selection ?? item?.provider_id ?? "";
   const agents = providers.filter(provider => provider.transport !== "pty" || provider.pty_agent)
     .map(provider => ({ value: provider.id, label: provider.name || provider.id,
       detail: provider.install === "missing" ? "未安装" : provider.install === "incompatible" ? "不兼容" : provider.version }));
-  const pi = runner === "pi" ? providers.find(provider => provider.id === "pi") : undefined;
-  const model = runner === item?.provider_id ? item.model : undefined;
-  const current = piModelRef(pi?.pi_resolved_model);
   return <>
     <label>名称<input name="name" autoFocus={focusName} defaultValue={item?.name} /></label>
     <label>角色<textarea name="role" defaultValue={item?.role} rows={2} /></label>
     <ChoiceSelect label="Agent" name="provider" placeholder="选择 Agent" searchable
       value={runner} options={agents} onChange={setRunner} />
-    <PiModelSelect key={runner} label="模型" name="model" models={pi?.pi_models} initial={model} inherited={current}
-      automatic={current ? `沿用 Agent · ${current}` : "沿用 Agent 默认模型"}>
-      <label>模型<input name="model" defaultValue={model} /></label>
-    </PiModelSelect>
-    <label>推理级别<input name="thinking" defaultValue={item?.thinking_level} /></label>
+    <ModelFields key={runner} provider={providers.find(provider => provider.id === runner)}
+      initial={selection === undefined ? item : undefined} />
     <label>技能（以逗号或换行分隔）<textarea name="skills" defaultValue={item?.skills?.join("\n")} rows={2} /></label>
   </>;
 }
@@ -128,7 +123,8 @@ export function Members({ path, members, profiles, providers, error, onMention, 
         profile_id: editing?.profile_id ?? (template || undefined),
         lifecycle: data.get("lifecycle") === "temporary" ? "temporary" : "permanent",
       };
-      if (body.profile_id && body.provider_id === "pi" && !body.model) body.use_runner_model = true;
+      if (body.profile_id && !body.model) body.use_runner_model = true;
+      if (body.profile_id && !body.thinking_level) body.use_runner_thinking_level = true;
       if (!body.name && !body.profile_id) { setFailure("请输入成员名称或选择预设模板。"); return; }
       const endpoint = editing ? `${path}/members/${encodeURIComponent(editing.id)}` : `${path}/members`;
       void mutate(() => request<Member>(endpoint, { method: editing ? "PATCH" : "POST", body }));
