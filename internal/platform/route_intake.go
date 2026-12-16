@@ -18,6 +18,7 @@ import (
 const (
 	messageRouteOperation    = "send_message"
 	messageRouteReceipt      = "chat_route_receipt"
+	noChatRecipient          = "暂无成员可接话，请先添加成员或检查运行器，再重新安排"
 	messageRouteSaveDeadline = 5 * time.Second
 	routeWorkers             = 16
 )
@@ -194,6 +195,9 @@ func (s *Service) routeUserMessage(ctx context.Context, intent domain.DispatchIn
 		if len(intent.Proposal) != 0 {
 			finish = true
 			return json.Unmarshal(intent.Proposal, &eval)
+		}
+		if !snapshot.hasTarget() {
+			return finishMessageRoute(tx, events, intent, source, nil, domain.MessageRouteUnavailable, noChatRecipient, nil)
 		}
 		if intent.Attempts >= 2 {
 			eval.Failure, finish = "模型路由多次中断，已重新核对可用成员", true
@@ -612,7 +616,7 @@ func (s *Service) commitProposedRoute(tx domain.Transaction, events *[]domain.Ev
 		}
 	}
 	if len(recipients) == 0 {
-		detail := "暂无成员可接话，请重新安排"
+		detail := noChatRecipient
 		if eval.Failure != "" {
 			detail = eval.Failure + "，" + detail
 		}

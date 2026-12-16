@@ -94,18 +94,29 @@ func (s *Service) chooseZeroMemberProfile(r domain.Reader, setup chatRouteSetup,
 	}
 }
 
+func canAddChatMember(r domain.Reader, setup chatRouteSetup, active int) (bool, error) {
+	limit := max(setup.policy.MaxMembers, 1)
+	if active >= limit || len(setup.policy.AllowedWorkerIDs) != 0 {
+		return false, nil
+	}
+	retiring, err := r.RetiringMemberCount(setup.channelScope())
+	return active+retiring < limit, err
+}
+
+func (s *Service) canCreateZeroMember(setup chatRouteSetup) bool {
+	p := setup.policy
+	return p.Enabled && p.AllowZeroMemberCreate && readyProvider(s.nodeProviderStatus(setup.node, p.DefaultProviderID))
+}
+
 func (s *Service) addZeroMember(tx domain.Transaction, events *[]domain.Event, setup chatRouteSetup, source domain.Message, proposed []routeproposal.Speaker) (domain.ID, string, domain.ID, error) {
 	p, node := setup.policy, setup.node
 	page, err := tx.Members(source.Scope, domain.PageQuery{Limit: max(p.MaxMembers, 1)})
 	if err != nil {
 		return "", "", "", err
 	}
-	retiring, err := tx.RetiringMemberCount(source.Scope)
-	if err != nil {
+	canAdd, err := canAddChatMember(tx, setup, len(page.Items))
+	if err != nil || page.NextCursor != "" || !canAdd {
 		return "", "", "", err
-	}
-	if page.NextCursor != "" || len(page.Items)+retiring >= max(p.MaxMembers, 1) {
-		return "", "", "", nil
 	}
 	for _, m := range page.Items {
 		if s.eligibleChatMember(node, p, m) {
@@ -121,8 +132,7 @@ func (s *Service) addZeroMember(tx domain.Transaction, events *[]domain.Event, s
 		}
 		input.ProfileID = profile.ID
 	}
-	if input.ProfileID == "" && p.Enabled && p.AllowZeroMemberCreate &&
-		readyProvider(s.nodeProviderStatus(node, p.DefaultProviderID)) {
+	if input.ProfileID == "" && s.canCreateZeroMember(setup) {
 		kind = domain.CreatedJoin
 		input.Name, input.Role, input.ProviderID, input.Model = "协作成员", "讨论与澄清", p.DefaultProviderID, p.DefaultModel
 	}

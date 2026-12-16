@@ -366,12 +366,18 @@ func TestChannelRouteZeroMemberUsesAuthorizedPresetOrCreatesOne(t *testing.T) {
 	}
 }
 
-func TestChannelRouteEmptyKeepsOriginalForRetry(t *testing.T) {
+func countedRouteFixture(t *testing.T) (fixture, *atomic.Int32) {
+	t.Helper()
 	var calls atomic.Int32
 	f, _ := routedFixture(t, testMessageRouter(func(ctx context.Context, req routeproposal.Request) (routeproposal.Proposal, error) {
 		calls.Add(1)
 		return fixtureDiscussion(ctx, req)
 	}))
+	return f, &calls
+}
+
+func TestChannelRouteEmptyKeepsOriginalForRetry(t *testing.T) {
+	f, calls := countedRouteFixture(t)
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -406,11 +412,14 @@ func TestChannelRouteEmptyKeepsOriginalForRetry(t *testing.T) {
 }
 
 func TestChannelRouteKeepsActiveTaskWithoutChatCandidate(t *testing.T) {
-	var calls atomic.Int32
-	f, _ := routedFixture(t, testMessageRouter(func(ctx context.Context, req routeproposal.Request) (routeproposal.Proposal, error) {
-		calls.Add(1)
-		return fixtureDiscussion(ctx, req)
-	}))
+	f, calls := countedRouteFixture(t)
+	if _, err := f.s.CreateTask(f.ctx, f.scope, domain.TaskInput{Title: "未分派的工作"}, key("unassigned")); err != nil {
+		t.Fatal(err)
+	}
+	message := f.routedMessage(t, domain.MessageInput{Content: "商量导出格式"}, key("empty"), fixtureRouteSpec{})
+	if calls.Load() != 0 || message.Message.Route.Status != domain.MessageRouteUnavailable {
+		t.Errorf("只有未分派任务时调用选人 %d 次，状态 %s", calls.Load(), message.Message.Route.Status)
+	}
 	owner := f.member(t, "导出负责人", domain.Permanent)
 	task := openSubarea(t, f, "导出订单", owner.ID)
 	owner.ProviderID = "offline"
@@ -425,36 +434,45 @@ func TestChannelRouteKeepsActiveTaskWithoutChatCandidate(t *testing.T) {
 	}
 }
 
-func TestChannelRouteAutoCreateRequiresCapacity(t *testing.T) {
-	var calls atomic.Int32
-	f, _ := routedFixture(t, testMessageRouter(func(ctx context.Context, req routeproposal.Request) (routeproposal.Proposal, error) {
-		calls.Add(1)
-		return fixtureDiscussion(ctx, req)
-	}))
-	offline, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{Name: "离线成员", ProviderID: "offline"}, key("offline"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	policy := domain.PolicyInput{Enabled: true, MaxMembers: 1, AllowZeroMemberCreate: true, DefaultProviderID: "test"}
-	if _, err := f.s.SavePolicy(f.ctx, f.scope, policy, key("allow create")); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.s.Start(f.ctx); err != nil {
-		t.Fatal(err)
-	}
-	sent := f.message(t, domain.MessageInput{Content: "商量导出格式"}, key("first"))
-	routeMessage(t, f, sent.Message.ID, domain.MessageRouteUnavailable)
-	if calls.Load() != 0 {
-		t.Errorf("没有新增成员的名额时仍调用选人 %d 次", calls.Load())
-	}
-	if _, err := f.s.LeaveMember(f.ctx, f.scope, offline.ID, key("leave")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.s.RerouteMessage(f.ctx, f.scope, sent.Message.ID, domain.RerouteMessageInput{}, key("retry")); err != nil {
-		t.Fatal(err)
-	}
-	resolved := routeMessage(t, f, sent.Message.ID, domain.MessageRouteResolved)
-	if calls.Load() != 1 || len(resolved.Route.RecipientMemberIDs) != 1 || runInput(t, nextRun(t, f.p)) != sent.Message.Content {
-		t.Fatalf("有可用名额后调用选人 %d 次，投递出错 %+v", calls.Load(), resolved.Route)
+func TestChannelRouteAutoCreateRequiresEligibleMember(t *testing.T) {
+	for _, scenario := range []string{"full", "offline", "restricted"} {
+		t.Run(scenario, func(t *testing.T) {
+			f, calls := countedRouteFixture(t)
+			offline, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{Name: "离线成员", ProviderID: "offline"}, key("offline"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			enabled := domain.PolicyInput{Enabled: true, MaxMembers: 2, AllowZeroMemberCreate: true, DefaultProviderID: "test"}
+			blocked := enabled
+			switch scenario {
+			case "full":
+				blocked.MaxMembers = 1
+			case "offline":
+				blocked.DefaultProviderID = "offline"
+			case "restricted":
+				blocked.AllowedWorkerIDs = []domain.ID{offline.ID}
+			}
+			if _, err := f.s.SavePolicy(f.ctx, f.scope, blocked, key("blocked")); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			sent := f.message(t, domain.MessageInput{Content: "商量导出格式"}, key("first"))
+			routeMessage(t, f, sent.Message.ID, domain.MessageRouteUnavailable)
+			if calls.Load() != 0 {
+				t.Errorf("无法新增可接话成员时仍调用选人 %d 次", calls.Load())
+			}
+			if _, err := f.s.SavePolicy(f.ctx, f.scope, enabled, key("enabled")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.s.RerouteMessage(f.ctx, f.scope, sent.Message.ID, domain.RerouteMessageInput{}, key("retry")); err != nil {
+				t.Fatal(err)
+			}
+			resolved := routeMessage(t, f, sent.Message.ID, domain.MessageRouteResolved)
+			if calls.Load() != 1 || len(resolved.Route.RecipientMemberIDs) != 1 || runInput(t, nextRun(t, f.p)) != sent.Message.Content {
+				t.Fatalf("恢复后调用选人 %d 次，投递出错 %+v", calls.Load(), resolved.Route)
+			}
+		})
 	}
 }
