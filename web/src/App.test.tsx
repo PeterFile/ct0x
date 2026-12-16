@@ -825,6 +825,38 @@ describe("原生工作台", () => {
     expect(button()).toHaveAccessibleDescription("连接中断，当前动作未知");
   });
 
+  it("同名成员分别显示各轮实时步骤，待答提醒仍可见，打开后不切换到另一轮", async () => {
+    setup();
+    render(<App />);
+    await openChannel();
+    fireEvent.click(screen.getByRole("button", { name: "成员" }));
+    const pane = within(screen.getByRole("complementary", { name: "频道详情" }));
+    const source = FakeSource.instances.at(-1)!;
+    const frame = { ...scope, sequence: 1, replace: true, state: "running", phase: "working" };
+    const tool = { index: 1, kind: "read", state: "running" };
+    act(() => {
+      source.onopen?.();
+      source.send("activity", "", { ...frame, turn_id: "chat", member_id: author.id, tools: [{ ...tool, summary: "原文.md" }] });
+      source.send("activity", "", { ...frame, turn_id: "job", member_id: author.id, attempt_id: "work", tools: [{ ...tool, summary: "方案.md" }] });
+      source.send("activity", "", { ...frame, turn_id: "other", member_id: duplicate.id, tools: [{ ...tool, summary: "对照.md" }] });
+    });
+    expect(await pane.findByText("等你回答")).toBeVisible();
+    expect(pane.getByRole("button", { name: /林青 · 后端的实时步骤/ })).toHaveTextContent("对照.md");
+    const progress = within(screen.getByRole("region", { name: "回复进度" }));
+    const selected = /林青 · 前端 · 任务 work的实时步骤/;
+    expect(progress.getByRole("button", { name: selected })).toHaveTextContent("方案.md");
+    fireEvent.click(pane.getByRole("button", { name: selected }));
+    const dialog = screen.getByRole("dialog", { name: selected });
+    expect(dialog).toHaveTextContent("方案.md");
+    expect(dialog).not.toHaveTextContent(/原文|对照/);
+    act(() => source.send("activity", "", { ...frame, sequence: 2, turn_id: "job", member_id: author.id,
+      attempt_id: "work", tools: [{ ...tool, summary: "方案.md", state: "succeeded" }] }));
+    expect(dialog).toHaveTextContent("已完成");
+    act(() => source.onerror?.());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(pane.queryByRole("button", { name: /实时步骤/ })).toBeNull();
+  });
+
   it("加人入口直接打开表单，名单仅在当前连接有运行证据时显示执行", async () => {
     const { writes, items } = setup();
     items.length = 0;

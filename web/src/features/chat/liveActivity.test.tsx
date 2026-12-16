@@ -1,10 +1,13 @@
 import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { eventKey, useEvents } from "../../api/events";
+import { stubDialogMethods } from "../../test/dialog";
 import { MessageContent } from "./MessageContent";
 import { LiveActivity as Timeline, RunControls } from "./LiveActivity";
 import type { ComponentProps } from "react";
 import { applyLiveActivity } from "../../api/liveActivity";
+
+stubDialogMethods();
 
 function LiveActivity<T extends { at: number }>(props: ComponentProps<typeof Timeline<T>> & ComponentProps<typeof RunControls>) {
   return <><Timeline {...props} /><RunControls {...props} /></>;
@@ -140,7 +143,12 @@ function liveRun() {
   };
 }
 
-it("keeps one answer per turn in first-arrival order and updates tools in place", () => {
+function openSteps(member = "导出开发") {
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(member + "的实时步骤") }));
+  return within(screen.getByRole("dialog", { name: member + "的实时步骤" }));
+}
+
+it("回复按首次到达的顺序显示，工具活动按轮次留在输入框上方", () => {
   const send = liveRun();
   const { rerender } = render(<LiveActivity {...props} activity={send(1, { phase: "thinking" })} />);
   expect(screen.getByRole("status")).toHaveTextContent("正在思考");
@@ -154,11 +162,15 @@ it("keeps one answer per turn in first-arrival order and updates tools in place"
   rerender(<LiveActivity {...props} activity={send(6, { text: "继续。", diagnostic: "私有诊断" })} />);
   const rows = screen.getAllByRole("article");
   expect(rows).toHaveLength(2);
-  expect(rows[0]).toHaveTextContent(/导出开发.*我先核对。.*读取样例.*导出样例.csv.*已完成.*通过。继续。/);
-  expect(rows[1]).toHaveTextContent(/成员.*同步检查.*对照样例.*等待执行.*完成/);
+  expect(rows[0]).toHaveTextContent(/导出开发.*我先核对。.*通过。继续。/);
+  expect(rows[1]).toHaveTextContent(/成员.*同步检查.*完成/);
   expect(rows[0]).not.toHaveTextContent(/同步检查|对照样例/);
   expect(rows[1]).not.toHaveTextContent(/通过。|读取样例/);
-  expect(screen.getByRole("region", { name: "当前运行" })).not.toHaveTextContent(/私有|正在思考|t1|m2/);
+  expect(screen.getByRole("region", { name: "当前运行" })).not.toHaveTextContent(/私有|正在思考|t1|m2|读取样例|对照样例/);
+  expect(screen.getByRole("group", { name: "成员" })).toHaveTextContent(/对照样例.*导出样例.csv.*等待执行/);
+  const steps = openSteps();
+  expect(steps.getByRole("group", { name: "工具进度" })).toHaveTextContent(/读取样例.*导出样例.csv.*已完成/);
+  expect(steps.queryByText(/私有|对照样例/)).toBeNull();
   expect(screen.getAllByRole("button", { name: "停止运行" })).toHaveLength(2);
 });
 
@@ -168,7 +180,7 @@ it("restores only replayed turns in first-arrival order even when snapshots retu
   const { result } = renderHook(() => useEvents(scope));
   const first = BrowserStream.connections[0];
   const initial = { ...frame, sequence: 1, replace: true, text: "开头" };
-  const same = { ...initial, turn_id: "t2", text: "另一项" };
+  const same = { ...initial, turn_id: "t2", attempt_id: "work", text: "另一项" };
   act(() => {
     first.onopen?.();
     first.send("activity", "", initial);
@@ -194,7 +206,8 @@ it("restores only replayed turns in first-arrival order even when snapshots retu
   });
   rerender(<LiveActivity {...props} activity={result.current.activity} fresh={result.current.activityFresh} />);
   const region = screen.getByRole("region", { name: "当前运行" });
-  expect(region).toHaveTextContent(/开头.*读取样例.*失败.*结果.*续写.*另一项/);
+  expect(region).toHaveTextContent(/开头.*结果.*续写.*另一项/);
+  expect(openSteps("导出开发 · 聊天").getByRole("group", { name: "工具进度" })).toHaveTextContent(/读取样例.*失败/);
   expect(region).not.toHaveTextContent(/已过期|断档|旧连接|开头.*开头|读取样例.*读取样例|结果.*结果/);
   expect(screen.getAllByRole("button", { name: "停止运行" })).toHaveLength(2);
 });
@@ -207,13 +220,13 @@ it("keeps the overlapping text in place as a cropped snapshot advances or expand
   const { rerender } = render(<LiveActivity {...props}
     activity={send(4, { replace: true, cropped: true, text: "甲乙丙", tools: [read] })} />);
   const region = screen.getByRole("region", { name: "当前运行" });
-  expect(region).toHaveTextContent(/显示最新片段.*甲.*读取样例.*乙丙/);
+  expect(region).toHaveTextContent(/显示最新片段.*甲.*乙丙/);
   expect(region).not.toHaveTextContent("旧前缀");
   rerender(<LiveActivity {...props} activity={send(5, { replace: true, text: "开头甲乙丙丁", tools: [read] })} />);
-  expect(region).toHaveTextContent(/开头甲.*读取样例.*乙丙丁/);
+  expect(region).toHaveTextContent(/开头甲.*乙丙丁/);
   expect(region).not.toHaveTextContent(/显示最新片段|甲.*甲|乙.*乙/);
   rerender(<LiveActivity {...props} activity={send(6, { replace: true, text: "开头甲乙修订", tools: [read] })} />);
-  expect(region).toHaveTextContent(/开头甲.*读取样例.*乙修订/);
+  expect(region).toHaveTextContent(/开头甲.*乙修订/);
   expect(region).not.toHaveTextContent("丙丁");
 });
 
@@ -224,38 +237,44 @@ it("preserves a completed message before a tool when the provider starts another
   send(3, { replace: true, text: "已", tools: [{ ...read, state: "succeeded" }] });
   const activity = send(4, { replace: true, text: "已读取。", tools: [{ ...read, state: "succeeded" }] });
   render(<LiveActivity {...props} activity={activity} />);
-  expect(screen.getByRole("article")).toHaveTextContent(/先查文件。.*读取样例.*已完成.*已读取。/);
+  expect(screen.getByRole("article")).toHaveTextContent(/先查文件。.*已读取。/);
+  expect(screen.getByRole("group", { name: "导出开发" })).toHaveTextContent(/读取样例.*已完成/);
 });
 
-it("groups successes across an uninterrupted tool span and keeps failures and active work visible", () => {
+it("只展示当前动作，弹窗里实时更新已完成、进行中和失败的步骤", () => {
   const send = liveRun();
   const states = ["succeeded", "succeeded", "failed", "succeeded", "running", "succeeded", "succeeded"];
   const tools = states.map((state, index) => ({ ...read, index: index + 1, name: "检查" + index, state }));
   let activity = send(1, { tools });
   const { rerender } = render(<LiveActivity {...props} activity={activity} />);
-  const summary = screen.getByText("已完成 5 项");
-  expect(screen.getByText("1 项失败")).toBeVisible();
-  expect(screen.getByText("检查0")).not.toBeVisible();
-  expect(screen.getByText("检查2")).toBeVisible();
-  expect(screen.getByText("检查3")).not.toBeVisible();
-  expect(screen.getByText("检查4")).toBeVisible();
+  const progress = screen.getByRole("region", { name: "回复进度" });
+  expect(progress).toHaveTextContent(/检查4.*导出样例.csv.*进行中/);
+  expect(progress).not.toHaveTextContent(/检查[012356]|正在执行/);
+  expect(screen.queryByRole("article")).toBeNull();
+  const steps = openSteps();
+  const summary = steps.getByText("已完成 5 项");
+  expect(steps.getByText("1 项失败")).toBeVisible();
+  expect(steps.getByText("检查0")).not.toBeVisible();
+  expect(steps.getByText("检查2")).toBeVisible();
+  expect(steps.getByText("检查3")).not.toBeVisible();
+  expect(steps.getByText("检查4")).toBeVisible();
   fireEvent.click(summary);
-  expect(screen.getByText("检查0")).toBeVisible();
-  expect(screen.getByText("检查5")).toBeVisible();
+  expect(steps.getByText("检查0")).toBeVisible();
+  expect(steps.getByText("检查5")).toBeVisible();
   for (let index = 8; index <= 88; index++) {
     tools.push({ ...read, index, name: "归档" + index, state: "succeeded" });
     activity = send(index - 6, { tools: [tools[4], ...tools.slice(-11).filter(t => t !== tools[4])] });
   }
   rerender(<LiveActivity {...props} activity={activity} />);
-  expect(screen.getByText("检查2")).toBeVisible();
-  expect(screen.getByText("失败")).toBeVisible();
-  expect(screen.getByText("检查4")).toBeVisible();
-  expect(screen.getByText("进行中")).toBeVisible();
-  expect(screen.queryByText("检查0")).toBeNull();
-  expect(screen.getByText("归档88")).toBeInTheDocument();
+  expect(steps.getByText("检查2")).toBeVisible();
+  expect(steps.getByText("失败")).toBeVisible();
+  expect(steps.getByText("检查4")).toBeVisible();
+  expect(steps.getByText("进行中")).toBeVisible();
+  expect(steps.queryByText("检查0")).toBeNull();
+  expect(steps.getByText("归档88")).toBeInTheDocument();
 });
 
-it("keeps concurrent commands distinct and separates tool summaries across reply text", () => {
+it("弹窗按轮次归拢正文前后的工具，并列展示同时执行的命令，终态收回弹窗", () => {
   const send = liveRun();
   const completed = { ...read, state: "succeeded" };
   const command = { kind: "command", state: "running", name: "bash", index: 3, summary: "go test" };
@@ -264,19 +283,17 @@ it("keeps concurrent commands distinct and separates tool summaries across reply
   const tools = [command, { ...command, index: 4, summary: "go vet" },
     { ...completed, index: 5 }, { ...completed, index: 6 }];
   const { rerender } = render(<LiveActivity {...props} activity={send(3, { tools })} />);
-  const summaries = screen.getAllByText("已完成 2 项");
-  expect(summaries).toHaveLength(2);
-  fireEvent.click(summaries[0]);
-  const reads = screen.getAllByText("读取样例");
-  expect(reads[0]).toBeVisible();
-  expect(reads[2]).not.toBeVisible();
+  const steps = openSteps();
+  fireEvent.click(steps.getByText("已完成 4 项"));
+  expect(steps.getAllByText("读取样例")).toHaveLength(4);
   expect(screen.getByText("列名一致。")).toBeVisible();
-  expect(screen.getByText("运行测试")).toBeVisible();
-  expect(screen.getByText("静态检查")).toBeVisible();
-  expect(screen.getByText("go test")).toBeVisible();
-  expect(screen.getByText("go vet")).toBeVisible();
-  expect(screen.getAllByText("进行中")).toHaveLength(2);
+  expect(steps.getByText("运行测试")).toBeVisible();
+  expect(steps.getByText("静态检查")).toBeVisible();
+  expect(steps.getByText("go test")).toBeVisible();
+  expect(steps.getByText("go vet")).toBeVisible();
+  expect(steps.getAllByText("进行中")).toHaveLength(2);
   rerender(<LiveActivity {...props} activity={send(4, { closed: true, state: "unknown", tools })} />);
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.getAllByText("结果待核对")).toHaveLength(2);
   expect(screen.queryByText("进行中")).toBeNull();
 });
@@ -285,7 +302,7 @@ it("运行中只按公开命令摘要区分操作，缺少摘要时保留通用�
   const tools = ["ls", "head", "sed", "grep", "sleep", "隐藏内容 && secret"].map((summary, i) =>
     ({ kind: "command", name: "bash", state: "running", index: i + 1, summary }));
   render(<LiveActivity {...props} activity={liveRun()(1, { tools })} />);
-  const group = screen.getByRole("group", { name: "工具进度" });
+  const group = openSteps().getByRole("group", { name: "工具进度" });
   for (const [i, title] of ["查看目录", "读取开头", "处理文本", "搜索文本", "暂停执行", "运行命令"].entries()) {
     const row = within(group).getByLabelText(`工具操作 · ${title} · 第 ${i + 1} 项`);
     expect(row).toHaveTextContent(i === 5 ? "bash" : tools[i].summary);
@@ -444,17 +461,17 @@ it("drops obsolete tool activity and steering on a new snapshot and rejects malf
   const send = liveRun();
   const activity = send(1, { steerable: true, tools: [read] });
   const { rerender } = render(<LiveActivity {...props} onSteer={vi.fn()} activity={activity} />);
-  expect(screen.getByText("补充到当前回复")).toBeVisible();
+  expect(screen.getByRole("button", { name: "补充到当前回复" })).toBeVisible();
   const invalid = send(2, { tools: [{ ...read, index: 0 }] });
   rerender(<LiveActivity {...props} onSteer={vi.fn()} activity={invalid} />);
   expect(screen.getByText("读取样例")).toBeVisible();
   rerender(<LiveActivity {...props} onSteer={vi.fn()} activity={send(3, { replace: true, text: "重新核对" })} />);
   expect(screen.getByText("重新核对")).toBeVisible();
-  expect(screen.queryByText("补充到当前回复")).toBeNull();
+  expect(screen.queryByRole("button", { name: "补充到当前回复" })).toBeNull();
   expect(screen.queryByText("读取样例")).toBeNull();
 });
 
-it("后发的排队消息接在已有工具之后，下一段流式回复保留在排队消息之后", () => {
+it("工具不占消息行，后发的排队消息仍排在下一段流式回复之前", () => {
   const history = [{ at: 1, text: "请开始" }, { at: 3, text: "稍后确认" }];
   const first = applyLiveActivity(new Map(), JSON.stringify({ ...frame, sequence: 1, replace: true, tools: [read] }), "p1", "c1", undefined, 2);
   const next = applyLiveActivity(first, JSON.stringify({ ...frame, sequence: 2, base_sequence: 1, text: "完成第一步",
@@ -462,11 +479,11 @@ it("后发的排队消息接在已有工具之后，下一段流式回复保留�
   const renderRow = (row: typeof history[number]) => <article key={row.at}>{row.text}</article>;
   const { rerender } = render(<LiveActivity {...props} history={history} activity={next}>{renderRow}</LiveActivity>);
   const rows = screen.getAllByRole("article");
-  expect(rows).toHaveLength(4);
+  expect(rows).toHaveLength(3);
   expect(rows[0]).toHaveTextContent("请开始");
-  expect(rows[1]).toHaveTextContent(/读取样例.*已完成/);
-  expect(rows[2]).toHaveTextContent("稍后确认");
-  expect(rows[3]).toHaveTextContent("完成第一步");
+  expect(rows[1]).toHaveTextContent("稍后确认");
+  expect(rows[2]).toHaveTextContent("完成第一步");
+  expect(openSteps().getByRole("group", { name: "工具进度" })).toHaveTextContent(/读取样例.*已完成/);
   expect(screen.getAllByRole("button", { name: "停止运行" })).toHaveLength(1);
   const ended = applyLiveActivity(next, JSON.stringify({ ...frame, state: "succeeded", closed: true, sequence: 3 }), "p1", "c1", undefined, 5);
   rerender(<LiveActivity {...props} history={[...history, { at: 6, text: "正式答复" }]} activity={ended}>{renderRow}</LiveActivity>);
@@ -485,8 +502,11 @@ it("同名成员并行时按角色区分正在执行的工具", () => {
   send(1, { tools: [read] });
   const activity = send(1, { turn_id: "t2", member_id: "m2", tools: [{ ...read, name: "运行测试" }] });
   render(<LiveActivity {...props} names={names} activity={activity} />);
-  expect(screen.getByText("读取样例").closest("article")).toHaveTextContent("导出开发 · 前端");
-  expect(screen.getByText("运行测试").closest("article")).toHaveTextContent("导出开发 · 后端");
+  expect(screen.getByRole("group", { name: "导出开发 · 前端" })).toHaveTextContent("读取样例");
+  expect(screen.getByRole("group", { name: "导出开发 · 后端" })).toHaveTextContent("运行测试");
+  const steps = openSteps("导出开发 · 后端");
+  expect(steps.getByText("运行测试")).toBeVisible();
+  expect(steps.queryByText("读取样例")).toBeNull();
 });
 
 it("同名并行时根据选择的成员和轮次停止或补充，失联后不能操作旧目标", async () => {
@@ -507,14 +527,14 @@ it("同名并行时根据选择的成员和轮次停止或补充，失联后不�
   const review = within(screen.getByRole("group", { name: "导出开发 · 复核" }));
   fireEvent.click(dev.getByRole("button", { name: "补充到当前回复" }));
   expect(onSteer).toHaveBeenCalledExactlyOnceWith(activity.get("t1"));
-  expect(review.queryByText("补充到当前回复")).toBeNull();
+  expect(review.queryByRole("button", { name: "补充到当前回复" })).toBeNull();
   fireEvent.click(review.getByRole("button", { name: "停止运行" }));
   await review.findByText("等待停止回执");
   expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/v1/projects/p1/attempts/work-2/cancel", expect.objectContaining({ method: "POST" }));
   expect(dev.getByRole("button", { name: "停止运行" })).toBeEnabled();
   view.rerender(<LiveActivity {...setup} fresh={false} />);
   expect(dev.getByRole("button", { name: "停止运行" })).toBeDisabled();
-  expect(dev.queryByText("补充到当前回复")).toBeNull();
+  expect(dev.queryByRole("button", { name: "补充到当前回复" })).toBeNull();
 });
 
 it("重连后的核对结果原位更新，旧运行失败不会排在新答复之后", () => {

@@ -4,6 +4,8 @@ import { ModelFields } from "./ModelFields";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { useMemberActivity } from "./MemberActivity";
+import { LiveStep, runTarget } from "../chat/LiveActivity";
+import { recipientNames } from "../chat/mentions";
 import { PeoplePicker } from "../operations/PeoplePicker";
 import { AvatarEditor } from "./AvatarEditor";
 import { MemberAvatar, MemberMenu } from "./MemberAvatar";
@@ -105,7 +107,20 @@ export function Members({ path, members, profiles, providers, error, onMention, 
   const active = members.filter(member => member.status === "active");
   const former = members.filter(member => member.status === "left");
 
-  const { actions, fallback } = useMemberActivity();
+  const { actions, fallback, runs, fresh } = useMemberActivity();
+  const labels = recipientNames(members);
+  function progress(member: Member) {
+    const action = actions.get(member.id);
+    if (!action) return;
+    const activeRuns = [...runs.values()].filter(run => !run.closed && run.member_id === member.id);
+    const label = labels.get(member.id)?.recipient ?? "成员";
+    return <>
+      {(!activeRuns.length || action.mood === "question" || action.mood === "blocked" || action.mood === "unknown") &&
+        <small>{action.label}</small>}
+      {activeRuns.map(run => <LiveStep key={run.turn_id} run={run} fresh={fresh}
+        target={runTarget(run, label, activeRuns.length > 1)} />)}
+    </>;
+  }
 
   return <div className="member-directory" ref={directory}>
     {!editor && <button className="member-add" autoFocus={restore === "create"} disabled={busy} onClick={() => open("create")}>
@@ -150,7 +165,7 @@ export function Members({ path, members, profiles, providers, error, onMention, 
         <div className="member-identity">
           <MemberName id={member.id}>{member.name || "未命名成员"}</MemberName>
           <p>{member.status === "left" ? "已退出" : member.lifecycle === "temporary" ? "临时成员" : "固定成员"}</p>
-          {member.status === "active" && actions.has(member.id) && <small>{actions.get(member.id)?.label}</small>}
+          {member.status === "active" && progress(member)}
           {member.role && <span>{member.role}</span>}
         </div>
         {member.status === "active" && <MemberMenu member={member} busy={busy}

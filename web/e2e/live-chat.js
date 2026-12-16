@@ -31,10 +31,11 @@ async page => {
   await developer.getByRole("button", { name: "停止运行" }).waitFor();
   await page.screenshot({ path: "chat-first-text.png" });
   await fixture("start-tool");
-  await running.getByText("进行中", { exact: true }).waitFor();
-  await running.getByText("运行测试", { exact: true }).waitFor();
-  await running.getByText("go test", { exact: true }).waitFor();
-  if (await running.getByText("fixture-tool-key").count()) throw new Error("native tool ID was rendered");
+  const current = developer.getByRole("button", { name: /实时步骤.*运行测试.*go test.*进行中/ });
+  await current.waitFor();
+  if (await timeline.getByText("go test", { exact: true }).count() || await page.getByText("fixture-tool-key").count()) {
+    throw new Error("执行中的工具占用了消息行或公开了内部标识");
+  }
   await page.screenshot({ path: "live-desktop.png" });
 
   await page.getByRole("button", { name: "提及成员" }).click();
@@ -59,8 +60,8 @@ async page => {
   await queued.getByText("导出开发 · 排队中", { exact: true }).waitFor();
   if (await timeline.getByText(/消息处理中|已交给|等待启动|本轮运行结束/).count()) throw new Error("安排过程占据消息行");
   const queuedOrder = await timeline.innerText();
-  if (!/请回复一条导出进度样本[\s\S]*先核对导出路径[\s\S]*go test[\s\S]*请接着确认旧版 CSV 的列名/.test(queuedOrder)) {
-    throw new Error("后发的排队消息改变了先前工具活动的顺序");
+  if (!/请回复一条导出进度样本[\s\S]*先核对导出路径[\s\S]*请接着确认旧版 CSV 的列名/.test(queuedOrder) || !await current.isVisible()) {
+    throw new Error("后发的排队消息打乱了正文顺序或中断了工具活动");
   }
   await page.screenshot({ path: "chat-queued.png" });
 
@@ -132,7 +133,7 @@ async page => {
   await input.press("Enter");
   const answer = "检查命令未成功，请查看日志后再试。";
   await timeline.getByText(answer, { exact: true }).waitFor();
-  await timeline.getByText("失败", { exact: true }).waitFor();
+  await developer.getByText("1 项失败", { exact: true }).waitFor();
   await page.setViewportSize({ width: 1440, height: 900 });
   const latest = page.getByRole("button", { name: "回到最新消息", exact: true });
   if (await latest.isVisible()) await latest.click();

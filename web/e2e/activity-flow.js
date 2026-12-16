@@ -125,7 +125,7 @@ async page => {
 
   async function advance(stage, expected, ordered, status) {
     await fixture("advance");
-    await running.getByText(expected, { exact: true }).waitFor();
+    await running.getByText(expected).waitFor();
     await capture(stage, ordered, status);
   }
 
@@ -177,38 +177,77 @@ async page => {
   const introduction = "我先核对表头。";
   await advance("03-first-sentence", introduction, [introduction]);
 
-  const sample = [introduction, "读取样例", "导出样例.csv"];
-  await advance("04-tool-pending", "等待执行", [...sample, "等待执行"]);
-  await advance("05-tool-running", "进行中", [...sample, "进行中"]);
+  const step = developer.getByRole("button", { name: /导出开发的实时步骤/ });
+  const dialog = page.getByRole("dialog", { name: "导出开发的实时步骤" });
+  const steps = dialog.getByRole("group", { name: "工具进度" });
+  async function advanceStep(stage, action, target, state) {
+    await fixture("advance");
+    await step.getByText(target, { exact: true }).waitFor();
+    await step.getByText(state, { exact: true }).waitFor();
+    if (!(await step.innerText()).includes(action) || await running.getByText(target, { exact: true }).count() ||
+        await timeline.getByRole("group", { name: "工具进度" }).count()) throw new Error(stage + " 当前步骤缺失或占用了消息行");
+    await capture(stage, [introduction], state);
+    if (await progress.evaluate(node => node.scrollWidth > node.clientWidth)) throw new Error("窄屏回复进度横向溢出");
+    const stopBox = await stop.boundingBox(), stepBox = await step.boundingBox();
+    if (stopBox.height > 40 || stopBox.x < stepBox.x + stepBox.width) throw new Error("窄屏步骤挤压了停止按钮");
+  }
+  await advanceStep("04-tool-pending", "读取样例", "导出样例.csv", "等待执行");
+  await advanceStep("05-tool-running", "读取样例", "导出样例.csv", "进行中");
   await developer.getByRole("img", { name: /正在执行 · 读取样例/ }).waitFor();
-  await advance("06-tool-succeeded", "已完成", [...sample, "已完成"]);
-  const group = "已完成 2 项";
-  const summary = running.locator("summary").filter({ hasText: group });
-  await advance("07-tools-grouped", group, [introduction, group]);
-  const headers = running.getByText("旧版表头.csv", { exact: true });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("button", { name: "成员", exact: true }).click();
+  const memberStep = panel.getByRole("button", { name: /导出开发的实时步骤/ });
+  if (await memberStep.innerText() !== await step.innerText()) throw new Error("成员与底部步骤不一致");
+  await page.screenshot({ path: "desktop/member-step.png" });
+  await memberStep.press("Enter");
+  await steps.getByText("导出样例.csv", { exact: true }).waitFor();
+  await steps.getByText("进行中", { exact: true }).waitFor();
+  await fixture("advance");
+  await steps.getByText("已完成", { exact: true }).waitFor();
+  await page.screenshot({ path: "desktop/member-live-dialog.png" });
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  if (!await memberStep.evaluate(el => el === document.activeElement)) throw new Error("未返回成员实时步骤入口");
+  await panel.getByRole("button", { name: "关闭详情" }).click();
+  await capture("06-tool-succeeded", [introduction], "已完成");
+  await advanceStep("07-tools-grouped", "核对列名", "旧版表头.csv", "已完成");
+  await step.click();
+  const summary = steps.locator("summary").filter({ hasText: "已完成 2 项" });
+  await summary.waitFor();
+  const headers = steps.getByText("旧版表头.csv", { exact: true });
   if (await headers.isVisible()) throw new Error("连续成功的工具未折叠");
   await summary.press("Enter");
   await headers.waitFor();
-  await capture("08-tools-expanded", [...sample, "核对列名", "旧版表头.csv"]);
+  await steps.getByText("导出样例.csv", { exact: true }).waitFor();
+  await page.screenshot({ path: "mobile/08-tools-expanded.png" });
   await summary.press("Enter");
   await headers.waitFor({ state: "hidden" });
+  await dialog.getByRole("button", { name: "关闭实时步骤" }).click();
+  await dialog.waitFor({ state: "detached" });
+  if (!await step.evaluate(el => el === document.activeElement)) throw new Error("未返回底部实时步骤入口");
 
-  const tools = [introduction, group, "1 项失败", "运行测试", "go test ./..."];
-  await advance("09-tool-failed", "失败", tools);
+  await advanceStep("09-tool-failed", "运行测试", "go test ./...", "失败");
   const lint = "npm run check.projects.experimental.column.integration.samples.export.layout";
-  await advance("09a-tool-running", "进行中", [...tools, "运行命令", lint, "进行中"]);
-  const steps = running.getByRole("group", { name: "工具进度" });
+  await advanceStep("09a-tool-running", "运行命令", lint, "进行中");
+  await step.click();
+  await steps.getByText(lint, { exact: true }).waitFor();
   if (await steps.evaluate(node => node.scrollWidth > node.clientWidth)) throw new Error("窄屏工具进度横向溢出");
   await steps.getByText("失败", { exact: true }).waitFor();
-  const finished = ["已完成 3 项", "1 项失败", "运行测试", "go test ./..."];
-  await advance("09b-tool-completed", "已完成 3 项", finished);
-  const continued = [...finished, "表头一致，测试未通过。"];
-  await advance("10-continued", "表头一致，测试未通过。", continued);
+  await steps.getByText("1 项失败", { exact: true }).waitFor();
+  if ((await dialog.innerText()).includes("private-")) throw new Error("实时步骤公开了内部工具标识");
+  await page.screenshot({ path: "mobile/live-dialog.png" });
+  await fixture("advance");
+  await steps.getByText("已完成 3 项", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await capture("09b-tool-completed", [introduction], "已完成");
+  const continued = [introduction, "表头一致，测试未通过。"];
+  await advance("10-continued", "表头一致，测试未通过。", continued, "正在回复");
   await fixture("disconnect-events");
   const offline = page.getByText("连接中断，正在重连", { exact: true });
   await offline.waitFor();
   await developer.getByRole("img", { name: /连接中断，当前动作未知/ }).waitFor();
-  if (await stop.isEnabled()) throw new Error("断线时仍可停止运行");
+  if (await stop.isEnabled() || await step.isEnabled()) throw new Error("断线时仍可操作旧运行");
   await capture("11-disconnected", continued);
   await fixture("advance");
   const reconnected = page.waitForResponse(response => {
@@ -220,7 +259,12 @@ async page => {
   await offline.waitFor({ state: "hidden" });
   const extra = "我会排查失败原因。";
   await running.getByText(extra).waitFor();
-  await running.getByText("失败", { exact: true }).waitFor();
+  await step.getByText("1 项失败", { exact: true }).waitFor();
+  await step.click();
+  await steps.getByText("go test ./...", { exact: true }).waitFor();
+  await steps.getByText("失败", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
   await capture("12-reconnected", [...continued, extra]);
 
   const cancellation = page.waitForResponse("**/attempts/*/cancel");
