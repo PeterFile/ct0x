@@ -193,8 +193,9 @@ function latestOrder(runs?: Runs) {
 function nextParts(previous: LiveRunActivity | undefined, frame: Frame, order: number, at: number) {
   const position = () => ({ order: ++order, at });
   if (frame.closed && !frame.state) return [];
+  const keepInFlight = !frame.replace && !frame.tools && frame.state !== "succeeded";
   let parts = previous?.parts.filter(part => part.kind !== "tool" || part.tool.state === "failed" ||
-    part.tool.state === "succeeded" || (!frame.replace && !frame.tools) || frame.tools?.some(tool => tool.index === part.tool.index)) ?? [];
+    part.tool.state === "succeeded" || keepInFlight || frame.tools?.some(tool => tool.index === part.tool.index)) ?? [];
   const delta = frame.closed ? "" : textDelta(parts, previous, frame);
   const last = parts.at(-1);
   if (last?.kind === "phase") parts.pop();
