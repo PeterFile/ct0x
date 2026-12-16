@@ -76,20 +76,29 @@ func (s *activitySink) publishTool(tool domain.ProviderToolActivity) error {
 
 var activityToolName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.]{0,39}$`)
 
+var shellPrefix = regexp.MustCompile(`^(?:[^\s]+/)?(?:bash|sh|zsh)[ \t]+-l?c[ \t]+`)
+var changeDirectoryPrefix = regexp.MustCompile(`^cd[ \t]+(?:--[ \t]+)?(?:[\pL\pN_./~:+-]+|'[^'\r\n]+'|"[^"\r\n$\x60\\]+")[ \t]*(?:&&|;)[ \t]*`)
+
 func commandActivitySummary(command string) string {
 	if len(command) > 4096 {
 		return ""
+	}
+	command = strings.TrimSpace(command)
+	if prefix := shellPrefix.FindString(command); prefix != "" {
+		command = command[len(prefix):]
+		if len(command) >= 2 && (command[0] == '\'' || command[0] == '"') && command[0] == command[len(command)-1] {
+			command = command[1 : len(command)-1]
+		}
+	}
+	command = strings.TrimPrefix(command, changeDirectoryPrefix.FindString(command))
+	if end := strings.IndexAny(command, ";&|\n"); end >= 0 {
+		command = command[:end]
 	}
 	words := strings.Fields(command)
 	if len(words) == 0 {
 		return ""
 	}
 	program := filepath.Base(words[0])
-	if len(words) >= 3 && (program == "bash" || program == "sh" || program == "zsh") &&
-		(words[1] == "-c" || words[1] == "-lc") {
-		words = words[2:]
-		program = filepath.Base(strings.TrimLeft(words[0], "'\\\""))
-	}
 	switch program {
 	case "go", "git", "npm", "pnpm", "yarn", "cargo", "uv", "pip", "pip3":
 		if len(words) >= 2 {
@@ -99,7 +108,7 @@ func commandActivitySummary(command string) string {
 			}
 		}
 		return program
-	case "python", "python3", "node", "ruby", "rg", "cat", "ls", "find", "make", "bash", "sh", "zsh":
+	case "python", "python3", "node", "ruby", "rg", "cat", "ls", "find", "head", "sed", "grep", "sleep", "make", "bash", "sh", "zsh":
 		return program
 	default:
 		return ""
