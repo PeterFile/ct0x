@@ -149,6 +149,7 @@ type ToolSendMessageInput struct {
 }
 
 type HistoryRecord struct {
+	ExperienceSources
 	NextOffset        int       `json:"next_offset,omitempty"`
 	ID                ID        `json:"id"`
 	Kind              string    `json:"kind"`
@@ -164,6 +165,14 @@ type HistoryRecord struct {
 	Redacted          bool      `json:"redacted,omitempty"`
 	Incomplete        bool      `json:"incomplete,omitempty"`
 	Truncated         bool      `json:"truncated,omitempty"`
+}
+
+type ExperienceSources struct {
+	ConfirmationMessageID ID         `json:"confirmation_message_id,omitempty"`
+	RetiredAt             *time.Time `json:"retired_at,omitempty"`
+	RetirementMessageID   ID         `json:"retirement_message_id,omitempty"`
+	RetirementTaskID      ID         `json:"retirement_task_id,omitempty"`
+	RetirementReportID    ID         `json:"retirement_report_id,omitempty"`
 }
 
 type ToolReadHistoryInput struct {
