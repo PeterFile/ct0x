@@ -108,13 +108,13 @@ func (r repository) SaveProfile(p domain.AgentProfile) error {
 }
 
 const memberSelect = `SELECT id, project_id, channel_id, name, role, provider_id, model, thinking_level, lifecycle,
-	creator_id, owner_id, status, workspace, join_kind, COALESCE(preset_template_id,''), skills_json, tools_json, tool_revision,
+	creator_id, owner_id, status, join_kind, COALESCE(preset_template_id,''), skills_json, tools_json, tool_revision,
 	COALESCE(task_id,''), COALESCE(origin_message_id,''), created_at
 	FROM channel_members WHERE project_id=? AND channel_id=?`
 
 func scanMember(s scanner) (m domain.Member, err error) {
 	err = s.Scan(&m.ID, &m.ProjectID, &m.ChannelID, &m.Name, &m.Role, &m.ProviderID, &m.Model, &m.ThinkingLevel,
-		&m.Lifecycle, &m.CreatorID, &m.OwnerID, &m.Status, &m.Workspace, &m.JoinKind, &m.ProfileID, jsonInto(&m.Skills),
+		&m.Lifecycle, &m.CreatorID, &m.OwnerID, &m.Status, &m.JoinKind, &m.ProfileID, jsonInto(&m.Skills),
 		jsonInto(&m.Tools), &m.ToolRevision, &m.TaskID, &m.OriginMessageID, when(&m.CreatedAt))
 	return
 }
@@ -146,15 +146,15 @@ func (r repository) Member(s domain.Scope, id domain.ID) (domain.Member, error) 
 
 func (r repository) SaveMember(m domain.Member) error {
 	return r.change(`INSERT INTO channel_members(id, project_id, channel_id, name, role, provider_id, model, thinking_level,
-		lifecycle, creator_id, owner_id, status, workspace, join_kind, preset_template_id, skills_json, tools_json,
-		task_id, origin_message_id, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		lifecycle, creator_id, owner_id, status, join_kind, preset_template_id, skills_json, tools_json,
+		task_id, origin_message_id, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET name=excluded.name, role=excluded.role, provider_id=excluded.provider_id,
-		model=excluded.model, thinking_level=excluded.thinking_level, lifecycle=excluded.lifecycle, status=excluded.status, workspace=excluded.workspace,
+		model=excluded.model, thinking_level=excluded.thinking_level, lifecycle=excluded.lifecycle, status=excluded.status,
 		skills_json=excluded.skills_json, tools_json=excluded.tools_json, task_id=excluded.task_id,
 		tool_revision=tool_revision+(tools_json<>excluded.tools_json)
 		WHERE project_id=excluded.project_id AND channel_id=excluded.channel_id`, domain.NotFound,
 		m.ID, m.ProjectID, m.ChannelID, m.Name, m.Role, m.ProviderID, m.Model, m.ThinkingLevel, m.Lifecycle, m.CreatorID,
-		m.OwnerID, m.Status, m.Workspace, m.JoinKind, nullZero(m.ProfileID), jsonArray(m.Skills), jsonArray(m.Tools), nullZero(m.TaskID), nullZero(m.OriginMessageID), stamp(m.CreatedAt))
+		m.OwnerID, m.Status, m.JoinKind, nullZero(m.ProfileID), jsonArray(m.Skills), jsonArray(m.Tools), nullZero(m.TaskID), nullZero(m.OriginMessageID), stamp(m.CreatedAt))
 }
 
 const currentPolicy = `cp.is_current=1`

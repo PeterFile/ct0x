@@ -290,9 +290,6 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) {
 			page, err := r.Members(a.turn.Scope, toolPage(in))
 			page.Items = slices.DeleteFunc(page.Items, func(m domain.Member) bool { return m.TaskID != "" && m.TaskID != a.task.ID })
-			for i := range page.Items {
-				page.Items[i].Workspace = ""
-			}
 			return page, err
 		})
 	case domain.ToolReadAttachment:

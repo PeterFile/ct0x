@@ -135,7 +135,6 @@ func (s *Service) toolCreateMember(tx domain.Transaction, events *[]domain.Event
 		if !viable(m) {
 			return out, domain.Problem{Code: domain.Conflict, Message: "本次组队的成员已退出或不可用，请另选成员"}
 		}
-		m.Workspace = ""
 		return m, nil
 	}
 	count := 0
@@ -196,7 +195,6 @@ func (s *Service) toolCreateMember(tx domain.Transaction, events *[]domain.Event
 	if err := tx.CompleteIdempotency(record); err != nil {
 		return domain.Member{}, err
 	}
-	out.Workspace = ""
 	return out, tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: scope, ActorID: a.member.ID, Type: "team_member", EntityType: "member", EntityID: out.ID, Payload: auditPayload(req), CreatedAt: now()})
 }
 

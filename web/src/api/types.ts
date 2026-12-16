@@ -100,7 +100,6 @@ export interface MemberInput {
   model?: string;
   thinking_level?: string;
   lifecycle?: MemberLifecycle;
-  workspace?: string;
   skills?: string[];
   tools?: MemberToolName[];
   task_id?: ID;
