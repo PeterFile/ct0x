@@ -132,13 +132,12 @@ func TestQuestionOptionReply(t *testing.T) {
 		name    string
 		option  *int
 		text    string
-		receipt string
 		message string
 	}{
-		{"choice", &second, "", "JSON", "JSON"},
-		{"text", nil, "改用表格", "改用表格", "改用表格"},
-		{"choice_with_note", &second, "使用中文表头", "使用中文表头", "JSON，使用中文表头"},
-		{"repeated_label", &second, "JSON", "JSON", "JSON"},
+		{"choice", &second, "", "JSON"},
+		{"text", nil, "改用表格", "改用表格"},
+		{"choice_with_note", &second, "使用中文表头", "JSON，使用中文表头"},
+		{"repeated_label", &second, "JSON", "JSON"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := collaborationSetup(t, false)
@@ -156,7 +155,7 @@ func TestQuestionOptionReply(t *testing.T) {
 			}
 			receipt := response[domain.Decision](t, <-replies, http.StatusOK)
 			retry := response[domain.Decision](t, <-replies, http.StatusOK)
-			if receipt.AnswerID == "" || receipt.AnswerID != retry.AnswerID || receipt.AnswerText != tc.receipt ||
+			if receipt.AnswerID == "" || receipt.AnswerID != retry.AnswerID || receipt.AnswerText != retry.AnswerText ||
 				!reflect.DeepEqual(receipt.AnswerOptionIndex, tc.option) {
 				t.Fatal("并发作答没有复用保留选项和文字的回执")
 			}
@@ -173,6 +172,13 @@ func TestQuestionOptionReply(t *testing.T) {
 			}
 			if got := packet.Pending[0].Content; got != tc.message {
 				t.Fatalf("负责人收到 %q，期望 %q", got, tc.message)
+			}
+			record, err := f.s.SaveExperience(f.ctx, f.scope.ProjectID, domain.ExperienceInput{
+				ChannelID: f.scope.ChannelID, OriginalMessageID: q.SourceMessageID, ConfirmationMessageID: receipt.AnswerMessageID,
+				Problem: q.Question.Text, Decision: tc.message, Component: "导出", ApplicableVersion: "v1",
+			}, key("confirm-export"))
+			if err != nil || record.ConfirmationMessageID != receipt.AnswerMessageID || receipt.AnswerText != tc.message {
+				t.Fatalf("经验确认消息应与答复全文 %q 一致，回执为 %q，错误 %v", tc.message, receipt.AnswerText, err)
 			}
 		})
 	}
