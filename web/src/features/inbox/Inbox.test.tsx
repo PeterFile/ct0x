@@ -69,6 +69,16 @@ it("选中业务选项后问题过期，无法提交", () => {
   } finally { vi.useRealTimers(); }
 });
 
+it.each(["JSON，使用中文表头", "使用中文表头"])("单选回执的选项和说明各显示一次，答复原文为 %s", text => {
+  const item: Decision = {
+    project_id: "p", channel_id: "c", id: "q", author_member_id: "dev", source_message_id: "m", kind: "decision", relay: "task_owner",
+    version: 1, status: "answered", created_at: "2026-12-01T00:00:00Z", answer_option_index: 1, answer_text: text,
+    question: { text: "选择导出格式", options: [{ label: "CSV" }, { label: "JSON" }] },
+  };
+  render(<DecisionCard decision={item} onAnswer={vi.fn()} />);
+  expect(screen.getByRole("status")).toHaveTextContent(/^答复已保存 · JSON · 使用中文表头$/);
+});
+
 it("回执默认收起，新的接收与续办凭据优先于本地保存结果", async () => {
   const item: Decision = {
     project_id: "p", channel_id: "c", id: "q", author_member_id: "dev", source_message_id: "m",

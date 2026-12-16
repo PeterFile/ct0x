@@ -126,6 +126,64 @@ func TestQuestionTaskRoundTrip(t *testing.T) {
 	}
 }
 
+func TestQuestionOptionReply(t *testing.T) {
+	second := 1
+	for _, tc := range []struct {
+		name    string
+		option  *int
+		text    string
+		message string
+	}{
+		{"choice", &second, "", "JSON"},
+		{"text", nil, "改用表格", "改用表格"},
+		{"choice_with_note", &second, "使用中文表头", "JSON，使用中文表头"},
+		{"repeated_label", &second, "JSON", "JSON"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := collaborationSetup(t, false)
+			owner := f.next(t)
+			args := fmt.Sprintf(`{"task_id":%q,"idempotency_key":"ask","question":"选择导出格式","options":[{"label":"CSV"},{"label":"JSON"}]}`, f.task.ID)
+			q := toolResponse[domain.Decision](t, f.tool(owner, domain.MemberMCPPath, "propose_task_decision", args))
+			path := "/api/v1/me/decisions/" + string(q.ID) + "/answer"
+			body, err := json.Marshal(domain.AnswerInput{Version: q.Version, OptionIndex: tc.option, Text: tc.text})
+			if err != nil {
+				t.Fatal(err)
+			}
+			replies := make(chan *httptest.ResponseRecorder, 2)
+			for _, key := range []string{"chat", "inbox"} {
+				go func() { replies <- f.request(http.MethodPost, path, string(body), key, "") }()
+			}
+			receipt := response[domain.Decision](t, <-replies, http.StatusOK)
+			retry := response[domain.Decision](t, <-replies, http.StatusOK)
+			if receipt.AnswerID == "" || receipt.AnswerID != retry.AnswerID || receipt.AnswerText != retry.AnswerText ||
+				!reflect.DeepEqual(receipt.AnswerOptionIndex, tc.option) {
+				t.Fatal("并发作答没有复用保留选项和文字的回执")
+			}
+			close(owner.release)
+			resumed := f.next(t)
+			defer close(resumed.release)
+			var packet struct{ Pending []domain.Message }
+			if err := json.Unmarshal([]byte(resumed.request.Prompt), &packet); err != nil {
+				t.Fatal(err)
+			}
+			if resumed.identity.MemberID != owner.identity.MemberID || resumed.identity.TaskID != f.task.ID ||
+				len(packet.Pending) != 1 || packet.Pending[0].ID != receipt.AnswerMessageID || packet.Pending[0].ReplyToMessageID != q.SourceMessageID {
+				t.Fatal("答复没有唯一送回原问题和负责人")
+			}
+			if got := packet.Pending[0].Content; got != tc.message {
+				t.Fatalf("负责人收到 %q，期望 %q", got, tc.message)
+			}
+			record, err := f.s.SaveExperience(f.ctx, f.scope.ProjectID, domain.ExperienceInput{
+				ChannelID: f.scope.ChannelID, OriginalMessageID: q.SourceMessageID, ConfirmationMessageID: receipt.AnswerMessageID,
+				Problem: q.Question.Text, Decision: tc.message, Component: "导出", ApplicableVersion: "v1",
+			}, key("confirm-export"))
+			if err != nil || record.ConfirmationMessageID != receipt.AnswerMessageID || receipt.AnswerText != tc.message {
+				t.Fatalf("经验确认消息应与答复全文 %q 一致，回执为 %q，错误 %v", tc.message, receipt.AnswerText, err)
+			}
+		})
+	}
+}
+
 func TestQuestionChatTextAndScope(t *testing.T) {
 	f, one, two := sharedGapRuns(t)
 	ask := func(run taskRun, heading, items string) domain.Decision {
