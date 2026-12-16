@@ -94,8 +94,9 @@ func (r repository) Changes(scope domain.Scope, q domain.ChangesQuery) (domain.P
 	byRun := make(map[domain.ID]*domain.RunChanges)
 	for i := range page.Items {
 		c := &page.Items[i]
-		if c.Source == "native" {
-			c.Attribution = "observed"
+		c.Attribution = "observed"
+		for j := range c.Files {
+			c.Files[j].Attribution = c.Attribution
 		}
 		if c.WorktreeState != "" {
 			ids = append(ids, c.RunID)
