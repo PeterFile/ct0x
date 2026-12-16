@@ -3,6 +3,7 @@ package provider
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -362,6 +363,14 @@ func TestPiProjectReusesInstalledPackages(t *testing.T) {
 	installed := filepath.Join(npm, "node_modules", pkg, "package.json")
 	if got, err := os.ReadFile(installed); err != nil || string(got) != `{"name":"@fixture/pi-test","version":"1.0.0"}` {
 		t.Fatalf("Pi 启动时未找到已安装的扩展 %q %v", got, err)
+	}
+	manifest, err := os.ReadFile(filepath.Join(npm, "package.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var local struct{ Dependencies map[string]string }
+	if err := json.Unmarshal(manifest, &local); err != nil || local.Dependencies[pkg] != "file:"+filepath.Join(modules, pkg) {
+		t.Fatalf("安装其他扩展时 npm 无法保留本地包 %q %v", manifest, err)
 	}
 	if err := os.Mkdir(filepath.Join(npm, "node_modules", "@fixture", "another"), 0700); err != nil {
 		t.Fatal(err)
