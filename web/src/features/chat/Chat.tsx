@@ -393,6 +393,12 @@ export function Chat({
             const questionCard = !readOnly && decision && cardKind && onAnswer && <DecisionCard inline key={`${decision.id}:${decision.version}`}
               decision={decision} members={members} onAnswer={onAnswer} />;
             const timestamp = <time dateTime={message.created_at} title={stamp}>{time}</time>;
+            const actions = <MessageActions content={message.content} extra={!readOnly && <CollectExperience message={message} items={feed.items} />}
+              onSync={!readOnly && !subareaId && !message.subarea_id && message.source_kind === "local_user_chat" ? () => setSyncId(message.id) : undefined}
+              onReply={readOnly ? undefined : () => {
+                storeDraft({ ...draft, ordinary: undefined, quote: canReply(path, message, decision) ? answerQuote(message, decision) : message });
+                textarea.current?.focus();
+              }} />;
             return <Fragment key={message.id}>
               {separators}
               <article className="message" data-message={message.id} data-located={timeline.located === message.id}
@@ -410,9 +416,6 @@ export function Chat({
                   {questionCard || <MessageContent content={message.content} path={path} onPreview={setPreview} recipients={message.recipient_member_ids} names={names}
                     discussion={message.source_kind === "member" && !message.task_id && !decision} />}
                   <ReferenceList items={message.references} onOpenTask={onOpenTask} />
-                  {message.source_kind === "member" && steps && steps.count > 0 &&
-                    <ReplyProgress key={steps.turn_id} steps={steps} message={message} memberLabel={label(message)}
-                      waitingUntil={replies.waitingUntil(message, steps)} />}
                   {message.task_id && latestTaskMessages.get(message.task_id) === message.id && <button type="button" className="message-task" onClick={() => onOpenTask(message.task_id!)}>
                     <Icon name="tasks" size={15} />查看关联任务
                   </button>}
@@ -425,12 +428,10 @@ export function Chat({
                     <Icon name="decisions" size={16} />查看待决事项
                   </button>}
                 </div>
-                <MessageActions content={message.content} extra={!readOnly && <CollectExperience message={message} items={feed.items} />}
-                  onSync={!readOnly && !subareaId && !message.subarea_id && message.source_kind === "local_user_chat" ? () => setSyncId(message.id) : undefined}
-                  onReply={readOnly ? undefined : () => {
-                    storeDraft({ ...draft, ordinary: undefined, quote: canReply(path, message, decision) ? answerQuote(message, decision) : message });
-                    textarea.current?.focus();
-                  }} />
+                {message.source_kind === "member" && steps && steps.count > 0 ?
+                  <ReplyProgress key={steps.turn_id} steps={steps} message={message} memberLabel={label(message)}
+                    waitingUntil={replies.waitingUntil(message, steps)}>{actions}</ReplyProgress> :
+                  <div className="message-actions">{actions}</div>}
               </article>
             </Fragment>;
           }}
@@ -654,7 +655,7 @@ function MessageActions({ content, onReply, onSync, extra }: { content: string; 
     }
   }
 
-  return <div className="message-actions">
+  return <>
     {feedback && <span role="status">{feedback}</span>}
     {onReply && <button type="button" className="icon-button" onClick={onReply} aria-label="回复" title="回复">
       <Icon name="reply" size={18} />
@@ -666,7 +667,7 @@ function MessageActions({ content, onReply, onSync, extra }: { content: string; 
       <Icon name={feedback === "消息已复制" ? "check" : "copy"} size={17} />
     </button>
     {extra}
-  </div>;
+  </>;
 }
 
 const steerLabels = {

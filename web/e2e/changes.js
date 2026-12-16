@@ -106,5 +106,21 @@ async page => {
   await summary.click();
   await dialog.getByRole("button", { name: "定位来源消息" }).click();
   await timeline.locator('[data-located="true"]').waitFor();
+  const touch = await page.context().browser().newPage({ hasTouch: true, viewport: { width: 1440, height: 900 } });
+  try {
+    await touch.goto(page.url());
+    await touch.getByRole("button", { name: "测试", exact: true }).tap();
+    await touch.getByRole("button", { name: "群", exact: true }).tap();
+    await touch.getByRole("region", { name: "消息时间线" }).getByRole("button", { name: /请修改文件并发布结果/ }).tap();
+    await touch.setViewportSize({ width: 390, height: 844 });
+    const steps = touch.getByRole("button", { name: /查看追踪.*1 个步骤/ });
+    await steps.waitFor();
+    if (!await steps.evaluate(node => node.checkVisibility({ opacityProperty: true }))) throw new Error("触屏没有直接追踪入口");
+    await touch.screenshot({ path: "changes-touch.png" });
+    await steps.tap();
+    await touch.getByRole("dialog", { name: "追踪" }).waitFor();
+  } finally {
+    await touch.close();
+  }
   return "changes-e2e passed";
 }

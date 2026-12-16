@@ -122,7 +122,6 @@
 .live-tool[open] > p { padding-inline: 34px 10px; color: var(--color-muted); }
 .live-tool[open] > summary svg:last-child { transform: rotate(180deg); }
 .live-tool > p { font-size: var(--text-meta); margin: 2px 0; }
-.message-body .reply-progress { margin-top: 6px; overflow-wrap: anywhere; }
 .reply-progress > p { font-size: var(--text-small); margin: 2px 0; }
 .reply-progress > p:not([role=alert]) { color: var(--color-muted); }
 .reply-trace {
