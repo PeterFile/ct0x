@@ -45,7 +45,7 @@ function DirectoryPicker({ initialPath, onSelect, onClose, read }: PickerProps) 
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const [target, setTarget] = useState({ path: initialPath });
-  const [address, setAddress] = useState(initialPath ?? "");
+  const [addressDraft, setAddressDraft] = useState<string>();
   const [view, setView] = useState<DirectoryView>({ state: "loading" });
 
   useEffect(() => {
@@ -58,7 +58,6 @@ function DirectoryPicker({ initialPath, onSelect, onClose, read }: PickerProps) 
       page => {
         if (controller.signal.aborted) return;
         setView({ state: "ready", page });
-        setAddress(current => current === (target.path ?? "") ? page.path : current);
       },
       error => {
         if (!controller.signal.aborted) setView({ state: "error", message: browseError(error) });
@@ -68,12 +67,13 @@ function DirectoryPicker({ initialPath, onSelect, onClose, read }: PickerProps) 
   }, [target, read]);
 
   function visit(path?: string) {
-    setAddress(path ?? "");
+    setAddressDraft(undefined);
     setTarget({ path });
     setView({ state: "loading" });
   }
 
   const page = view.state === "ready" ? view.page : undefined;
+  const address = addressDraft ?? page?.path ?? target.path ?? "";
   const canSelect = page?.selectable && address === page.path;
 
   return <dialog className="directory-picker" ref={dialog} aria-labelledby={titleId} onClose={onClose}
@@ -87,7 +87,8 @@ function DirectoryPicker({ initialPath, onSelect, onClose, read }: PickerProps) 
       </header>
       <div className="directory-picker-location">
         <label>绝对路径<input value={address} maxLength={2048} autoComplete="off" spellCheck={false}
-          onChange={event => setAddress(event.target.value)} onKeyDown={event => {
+          onFocus={event => setAddressDraft(event.currentTarget.value)}
+          onChange={event => setAddressDraft(event.target.value)} onKeyDown={event => {
             if (event.key === "Enter" && !event.nativeEvent.isComposing) {
               event.preventDefault();
               if (address) visit(address);
