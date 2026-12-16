@@ -148,6 +148,25 @@ function openSteps(member = "导出开发") {
   return within(screen.getByRole("dialog", { name: member + "的实时步骤" }));
 }
 
+it("后台运行成功结束后不把上次的执行中步骤留作待核对消息", () => {
+  const send = liveRun();
+  const tools = [read, { ...read, index: 2, state: "running" }];
+  const { rerender } = render(<LiveActivity {...props} activity={send(1, { phase: "working", tools })} />);
+  expect(screen.getByRole("status")).toHaveTextContent("进行中");
+  rerender(<LiveActivity {...props} activity={send(3, { closed: true, state: "succeeded" })} />);
+  expect(screen.queryByRole("article")).toBeNull();
+  expect(screen.queryByRole("region", { name: "回复进度" })).toBeNull();
+});
+
+it("成功回执明确列出的失败和未完成步骤仍可核对", () => {
+  const send = liveRun();
+  const tools = [read, { ...read, index: 2, state: "running" }, { ...read, index: 3, state: "failed" }];
+  send(1, { phase: "working", tools });
+  render(<LiveActivity {...props} activity={send(2, { closed: true, state: "succeeded", tools })} />);
+  expect(screen.getAllByText("结果待核对")).toHaveLength(2);
+  expect(screen.getByText("失败")).toBeVisible();
+});
+
 it("回复按首次到达的顺序显示，工具活动按轮次留在输入框上方", () => {
   const send = liveRun();
   const { rerender } = render(<LiveActivity {...props} activity={send(1, { phase: "thinking" })} />);
