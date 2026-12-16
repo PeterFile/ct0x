@@ -50,3 +50,23 @@ func TestDefaultFollowupRebuildRetainsRecentAndQuotedMessages(t *testing.T) {
 	}
 	t.Logf("followup_prompt_bytes=%d system_bytes=%d", len(req.Prompt), len(req.SystemPrompt))
 }
+
+func TestChatPromptDefaultsToShortReplies(t *testing.T) {
+	f := newFixture(t)
+	member := f.member(t, "接话人", domain.Permanent)
+	setChatDefault(t, f, member.ID, "default")
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"介绍一下这个项目", "这是什么时候的项目", "详细讲讲架构，给我示例代码。"} {
+		msg := f.message(t, domain.MessageInput{Content: text}, key(text))
+		req := nextRun(t, f.p)
+		waitForContextRun(t, f, f.scope, member.ID, msg.Message.ID)
+		if !strings.Contains(req.Prompt, text) {
+			t.Fatalf("没有传递用户原话 %q", text)
+		}
+		if !strings.Contains(req.SystemPrompt, "一两句") || !strings.Contains(req.SystemPrompt, "按要求展开") {
+			t.Errorf("%q 缺少默认短答和按需展开的指引", text)
+		}
+	}
+}
