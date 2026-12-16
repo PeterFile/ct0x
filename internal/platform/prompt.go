@@ -74,6 +74,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		guest := false
 		var reviewCopy *contextpack.ReviewCopy
 		if job.turn.TaskID == "" {
+			req.SystemPrompt += " 像和同事聊天，默认用一两句短句直接回答，只说对方问的事，不加标题、表格或长清单。用户要细节、代码或指定格式时按要求展开。说清必要的风险和待确认事项。"
 			input.SubareaID = input.Pending[0].SubareaID
 			for _, message := range input.Pending {
 				if message.SubareaID != input.SubareaID {
