@@ -42,6 +42,9 @@ func (s *Service) prepareWorktree(ctx context.Context, job *run, useVolume bool)
 		if worktreeSealFromPreview(state.attempt.ID, preview, state.volume).Revision != state.revision {
 			return workspacefs.ErrWorktreeReviewChanged
 		}
+		if !preview.Changed {
+			return nil
+		}
 		if head, err := workspacefs.ResolveWorktreeBase(ctx, state.root); err == nil && head != preview.BaseCommit {
 			reason = fmt.Sprintf("上一轮 Git 基线为 %.12s，当前项目为 %.12s。请核对变更后再续做。", preview.BaseCommit, head)
 			_ = diff.VisitThreeWay(ctx, state.root, preview.Branch, func(merged workspacefs.WorktreeThreeWay, _ workspacefs.WorktreeMergeDiff) error {
