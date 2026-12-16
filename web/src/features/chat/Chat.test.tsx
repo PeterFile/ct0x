@@ -430,6 +430,7 @@ it.each(["先终态", "先正文"])("%s时保留流式答复直至正式消息�
   if (order === "先终态") {
     view.rerender(show(closed));
     expect(screen.getByText(frame.text)).toBeVisible();
+    expect(screen.queryByRole("group", { name: "工具进度" })).toBeNull();
     expect(screen.queryByRole("button", { name: "停止运行" })).toBeNull();
     view.rerender(show(closed, 1));
   } else {

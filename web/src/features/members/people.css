@@ -34,7 +34,8 @@
 .member-identity { min-width: 0; display: flex; flex-wrap: wrap; gap: 0 6px; align-items: center; }
 .member-identity small { color: var(--color-accent); font-size: var(--text-meta); }
 .member-identity p { font-size: var(--text-meta); color: var(--color-muted); }
-.member-identity span { flex-basis: 100%; color: var(--color-muted); font-size: 13px; white-space: pre-wrap; }
+.member-identity > span { flex-basis: 100%; color: var(--color-muted); font-size: 13px; white-space: pre-wrap; }
+.member-identity .live-step { flex-basis: 100%; font-size: var(--text-meta); }
 .member-actions { display: flex; }
 @media (pointer: coarse) {
   .member-row .member-actions .icon-button { width: 40px; height: 40px; }
