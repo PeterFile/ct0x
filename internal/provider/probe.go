@@ -305,6 +305,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI, timeout time.Dur
 		}
 		s.PiConfigRevision = binding.piAccount.revision()
 		s.PiModels = catalog.candidates(s.PiDefaultModel, s.PiResolvedModel)
+		s.Models = catalog.models(s.PiModels, state)
 		binding.piModels = s.PiModels
 		if !binding.piAccount.current() {
 			s.Evidence = piConfigChanged.Message
@@ -342,6 +343,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI, timeout time.Dur
 		return s
 	}
 	s.Install, s.MCPToolRoute = domain.InstallPresent, true
+	s.Models = codexModels()
 	s.Evidence = "Codex 本地 App Server 已握手，模型服务未探测"
 	data, err := c.call("account/read", map[string]bool{"refreshToken": false}, nil)
 	var acct struct {

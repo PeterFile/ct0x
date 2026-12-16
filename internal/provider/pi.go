@@ -350,9 +350,11 @@ func piResponseWithID(w *wire, command, id string, params map[string]any) (json.
 }
 
 type piState struct {
+	ThinkingLevel             string
 	SessionID, SessionFile    string
 	IsStreaming, IsCompacting bool
 	Model                     struct {
+		piModelInfo
 		Provider, ID, API, BaseURL string
 		Cost                       usage.Price
 	}

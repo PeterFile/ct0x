@@ -457,7 +457,17 @@ type PiRouteObservation struct {
 	Reason     string    `json:"reason,omitempty"`
 }
 
+type ProviderModel struct {
+	ID                   string   `json:"id"`
+	Name                 string   `json:"name,omitempty"`
+	ThinkingLevels       []string `json:"thinking_levels,omitempty"`
+	DefaultThinkingLevel string   `json:"default_thinking_level,omitempty"`
+	IsDefault            bool     `json:"is_default,omitempty"`
+	IsHidden             bool     `json:"is_hidden,omitempty"`
+}
+
 type ProviderStatus struct {
+	Models               []ProviderModel               `json:"models,omitempty"`
 	PiRoute              *PiRouteObservation           `json:"pi_route,omitempty"`
 	ID                   string                        `json:"id"`
 	Name                 string                        `json:"name"`
