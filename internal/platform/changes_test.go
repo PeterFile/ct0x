@@ -53,25 +53,27 @@ func TestWorktreeChangesHistory(t *testing.T) {
 	tree := make(chan string, 1)
 	resume := make(chan struct{})
 	f.p.run = func(ctx context.Context, r domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		at := time.Now().UTC()
+		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at, NativeSessionID: "native"}); err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
 		if strings.Contains(r.CWD, "/worktrees/") {
+			if err := os.WriteFile(filepath.Join(r.CWD, "added.txt"), []byte("new\n"), 0600); err != nil {
+				return domain.ExecutionReceipt{}, err
+			}
 			tree <- r.CWD
 			select {
 			case <-resume:
 			case <-ctx.Done():
 				return domain.ExecutionReceipt{}, ctx.Err()
 			}
-		}
-		at := time.Now().UTC()
-		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at, NativeSessionID: "native"}); err != nil {
-			return domain.ExecutionReceipt{}, err
-		}
-		if strings.Contains(r.CWD, "/worktrees/") {
 			tool := domain.ProviderToolActivity{Key: "private-edit", Kind: domain.LiveEdit, State: domain.LiveToolSucceeded}
 			if err := emit(domain.ProviderEvent{Activity: &domain.ProviderActivity{Phase: domain.LiveWorking, Tool: &tool}}); err != nil {
 				return domain.ExecutionReceipt{}, err
 			}
 		}
-		return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at, FinishedAt: &at, Text: "结束"}, nil
+		done := time.Now().UTC()
+		return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at, FinishedAt: &done, Text: "结束"}, nil
 	}
 	api := libraryAPI(t, f)
 	path := "/api/v1/projects/" + string(f.scope.ProjectID) + "/changes"
@@ -97,7 +99,6 @@ func TestWorktreeChangesHistory(t *testing.T) {
 		choices.Items[0].CopyID == choices.Items[1].CopyID || choices.Items[0].CopyName == choices.Items[1].CopyName {
 		t.Fatalf("未区分原目录和工作树的同名文件 %+v %v", choices, err)
 	}
-	write(root, "added.txt", "new\n")
 	write(root, "bin.dat", "\x00\x01")
 	if err := os.Rename(filepath.Join(root, "old.txt"), filepath.Join(root, "新名字.txt")); err != nil {
 		t.Fatal(err)
@@ -125,9 +126,15 @@ func TestWorktreeChangesHistory(t *testing.T) {
 		item.BaseCommit != base || item.Revision == "" || item.WorktreeState != domain.WorktreeActive || item.Application != "" || len(item.Files) != 5 {
 		t.Fatalf("来源或文件列表错误 %+v", item)
 	}
+	if item.Attribution != "observed" {
+		t.Errorf("工作树运行未标明按前后差异观察，attribution=%q", item.Attribution)
+	}
 	files := make(map[string]domain.FileChange)
 	for _, file := range item.Files {
 		files[file.Path] = file
+		if file.Attribution != "observed" {
+			t.Errorf("工作树文件 %s 未标明按前后差异观察，attribution=%q", file.Path, file.Attribution)
+		}
 		if file.Preexisting == nil || *file.Preexisting != (file.Path == "note.txt") {
 			t.Fatalf("已有改动归属不符 %s", file.Path)
 		}
