@@ -18,6 +18,35 @@ func linkTaskMessage(tx domain.Transaction, scope domain.Scope, taskID, messageI
 	return err
 }
 
+func linkWorkInputQuote(tx domain.Transaction, taskID domain.ID, source domain.Message) error {
+	if source.ReplyToMessageID == "" {
+		return nil
+	}
+	if source.SubareaID == taskID {
+		dispatch, err := tx.LatestMessageDispatch(source.Scope, source.ID)
+		if errors.Is(err, domain.NotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if dispatch.Input == nil || dispatch.Input.SubareaID != taskID || dispatch.Input.ReplyToMessageID != source.ReplyToMessageID {
+			return domain.Forbidden
+		}
+	}
+	quoted, err := loadRouteQuote(tx, source.Scope, source.ReplyToMessageID)
+	if err != nil {
+		return err
+	}
+	if localRouteTextInScope(source.Scope, quoted) {
+		return linkTaskMessage(tx, source.Scope, taskID, quoted.ID, domain.LocalUser, "linked_user_message")
+	}
+	if source.SubareaID == taskID && quoted.SourceKind == domain.SourceMember {
+		return linkTaskMessage(tx, source.Scope, taskID, quoted.ID, domain.LocalUser, "linked_member_message")
+	}
+	return nil
+}
+
 func linkTaskOrigin(tx domain.Transaction, scope domain.Scope, taskID domain.ID, source domain.Message) error {
 	if err := linkTaskMessage(tx, scope, taskID, source.ID, domain.Platform, "task_admission"); err != nil {
 		return err
