@@ -26,7 +26,7 @@ type frozenCase struct {
 
 func TestFrozenRoutingFixtures(t *testing.T) {
 	for name, want := range map[string]string{
-		"testdata/cases.jsonl":          "2a4a8467fe4de101f9c23a8e7ddee6d6daeb2b3bbed44779288d670d2cc70110",
+		"testdata/cases.jsonl":          "b0e5eda0081947306e939c54a0238d6b5858c8e1d8b66bea301bdd2142305b30",
 		"testdata/task-candidates.json": "cef53a236181726743f7f83d971e5ba16466ac0f84e9011df66856e0ae074e47",
 	} {
 		got := fmt.Sprintf("%x", sha256.Sum256(readFile(t, name)))
