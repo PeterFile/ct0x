@@ -1,8 +1,10 @@
 import { channelPath, streamKey } from "../../api/client";
 import type { Decision, InboxChannel, Scope } from "../../api/types";
 
-export function inlineDecisionKind({ kind, question }: Decision) {
-  if (kind === "decision" && (question.action === "native_reply" || (!question.action && question.items?.length))) return "question";
+export function inlineDecisionKind({ kind, question, owner_member_id }: Decision) {
+  if (kind !== "decision") return;
+  if (question.action === "native_reply" || (!question.action && question.items?.length)) return "question";
+  if (!question.action && owner_member_id) return "decision";
 }
 
 export function summarizeInbox(channels: InboxChannel[] = []) {
