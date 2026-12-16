@@ -296,6 +296,7 @@ type ReplyTool struct {
 }
 
 type ReplySteps struct {
+	ElapsedMS         *int64      `json:"elapsed_ms,omitempty"`
 	TaskID            ID          `json:"task_id,omitempty"`
 	QuestionMessageID ID          `json:"question_message_id,omitempty"`
 	Tools             []ReplyTool `json:"tools,omitempty"`

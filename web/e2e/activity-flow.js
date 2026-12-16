@@ -240,24 +240,19 @@ async page => {
     return published;
   }
   const success = await ask("请读取列名", "已读取列名。");
-  const completed = success.getByText("已完成 1 个步骤", { exact: true });
+  const completed = success.getByRole("button", { name: /查看追踪.*1 个步骤.*秒/ });
   const read = success.getByText("读取列名", { exact: true });
   await completed.waitFor();
   if (await read.isVisible()) throw new Error("单步成功后仍展开");
-  await completed.press("Enter");
-  await read.waitFor();
   await page.screenshot({ path: "mobile/15-published-steps.png" });
-  await completed.press("Enter");
-  await read.waitFor({ state: "hidden" });
   const failed = await ask("请检查列名", "检查未通过。");
   const plain = await ask("先讨论", "可以继续讨论。");
   async function checkPublishedSteps() {
-    await failed.getByText("检查列名", { exact: true }).waitFor();
-    await failed.getByText("结果待核对", { exact: true }).waitFor();
+    await failed.getByRole("button", { name: /查看追踪.*2 个步骤.*1 个失败.*1 个待核对.*秒/ }).waitFor();
     await plain.waitFor();
     await completed.waitFor();
     if (await plain.getByLabel("回复步骤").count() || await read.isVisible()) throw new Error("空步骤占位或成功步骤未收起");
-    if (await timeline.getByText("检查列名", { exact: true }).count() !== 1) throw new Error("失败步骤重复");
+    if (await timeline.getByText("检查列名", { exact: true }).count()) throw new Error("失败步骤仍在消息中展开");
     if ((await timeline.innerText()).includes("private-")) throw new Error("公开步骤泄漏了内部调用标识");
     if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) throw new Error("回复步骤横向溢出");
   }
@@ -266,11 +261,8 @@ async page => {
   await checkPublishedSteps();
   await page.screenshot({ path: "mobile/16-reloaded-steps.png" });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await completed.press("Enter");
-  await read.waitFor();
   await page.screenshot({ path: "desktop/16-reloaded-steps.png" });
-  const showReplyTrace = success.getByRole("button", { name: "查看追踪" });
-  await showReplyTrace.press("Enter");
+  await completed.press("Enter");
   const detail = page.getByRole("dialog", { name: "追踪" });
   await detail.getByText("导出开发", { exact: true }).waitFor();
   await detail.getByRole("button", { name: /读取列名.*列名.csv/ }).waitFor();
@@ -278,9 +270,9 @@ async page => {
   await page.screenshot({ path: "desktop/17-reply-trace.png" });
   await page.keyboard.press("Escape");
   await detail.waitFor({ state: "detached" });
-  if (!await showReplyTrace.evaluate(el => el === document.activeElement)) throw new Error("关闭追踪后焦点未返回回复");
+  if (!await completed.evaluate(el => el === document.activeElement)) throw new Error("关闭追踪后焦点未返回回复");
   await page.setViewportSize({ width: 390, height: 844 });
-  await failed.getByRole("button", { name: "查看追踪" }).click();
+  await failed.getByRole("button", { name: /查看追踪/ }).click();
   await detail.getByRole("button", { name: /检查列名.*失败/ }).waitFor();
   await detail.getByRole("button", { name: /比较样本.*待核对/ }).waitFor();
   await page.screenshot({ path: "mobile/17-reply-trace.png" });

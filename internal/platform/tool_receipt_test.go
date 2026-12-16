@@ -114,6 +114,10 @@ func TestFailedMessageCallSurvivesSuccessfulReply(t *testing.T) {
 	if steps := published.Items[0].ReplySteps; steps == nil || steps.TurnID != turn || steps.Count != 1 || steps.Failed != 1 {
 		t.Fatalf("missing failed operation: %+v", steps)
 	}
+	elapsed := run.Receipt.FinishedAt.Sub(run.CreatedAt).Milliseconds()
+	if ms := published.Items[0].ReplySteps.ElapsedMS; ms == nil || *ms != elapsed || run.ElapsedMS == nil || *run.ElapsedMS != elapsed {
+		t.Fatalf("回复摘要和本轮回执耗时不符，预期 %d 毫秒", elapsed)
+	}
 	if err := f.s.Close(); err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,10 @@
 package store
 
-import "agentworkspace/internal/domain"
+import (
+	"time"
+
+	"agentworkspace/internal/domain"
+)
 
 const replyStepIndexes = `CREATE INDEX IF NOT EXISTS idx_turns_reply ON turns(reply_message_id) WHERE reply_message_id<>'';
 	CREATE INDEX IF NOT EXISTS idx_audit_run_message ON audit_events(json_extract(payload_json,'$.message_id'))
@@ -31,8 +35,11 @@ func (r repository) attachReplySteps(scope domain.Scope, items []domain.Message)
 		steps           domain.ReplySteps
 	}
 	rows, err := readList(r, func(row scanner) (v result, err error) {
+		var created time.Time
+		var finished *time.Time
 		err = row.Scan(&v.message, &v.member, &v.steps.TurnID, &v.steps.State, &v.steps.Count, &v.steps.Failed, &v.steps.Uncertain, &v.steps.Cropped,
-			&v.steps.QuestionMessageID, &v.steps.TaskID, jsonInto(&v.steps.Tools))
+			&v.steps.QuestionMessageID, &v.steps.TaskID, jsonInto(&v.steps.Tools), when(&created), maybeWhen(&finished))
+		v.steps.ElapsedMS = runElapsedMS(v.steps.State, created, finished)
 		return
 	}, `WITH requested AS (SELECT value AS id FROM json_each(?)),
 	linked AS (
@@ -63,7 +70,8 @@ func (r repository) attachReplySteps(scope domain.Scope, items []domain.Message)
 			AND (d.expires_at IS NULL OR d.expires_at>?4) AND `+decisionPolicyCurrent+`
 			AND (`+decisionTaskCurrent+`) AND (`+decisionOwnerCurrent+`) AND (`+decisionSourceCurrent+`)
 		) THEN (SELECT json_group_array(json(item.value) ORDER BY item.key) FROM
-			(SELECT key,value FROM json_each(t.receipt_json,'$.tools') ORDER BY key DESC LIMIT 12) item) END
+			(SELECT key,value FROM json_each(t.receipt_json,'$.tools') ORDER BY key DESC LIMIT 12) item) END,
+		t.created_at, t.receipt_json->>'finished_at'
 	FROM linked l CROSS JOIN turns t ON t.id=l.turn_id
 	CROSS JOIN wakeups w ON w.id=t.wakeup_id CROSS JOIN json_each(NULLIF(t.receipt_json,''),'$.tools') tool
 	WHERE t.project_id=?2 AND t.channel_id=?3 AND `+activeQueueScope("t")+`

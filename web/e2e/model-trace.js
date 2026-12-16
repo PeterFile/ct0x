@@ -78,7 +78,7 @@ async page => {
   if (await located.getAttribute("data-message") !== run.reply.id) throw Error("未回到发出答复的频道");
   await page.screenshot({ path: "reply-mobile.png" });
   const steps = located.getByLabel("回复步骤");
-  await button(steps, "查看追踪").press("Enter");
+  await button(steps, /查看追踪.*1 个失败/).press("Enter");
   await dialog.getByRole("button", { name: /失败/ }).first().waitFor();
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });

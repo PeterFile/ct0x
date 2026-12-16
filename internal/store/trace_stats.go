@@ -26,6 +26,18 @@ const traceReceipts = `SELECT v.key, ` + runUsageEvidence + `,
 	WHERE r.id=v.value AND r.project_id=?2 AND r.channel_id=?3 AND r.receipt_json<>''
 	ORDER BY v.key`
 
+func runElapsedMS(state domain.RunState, created time.Time, finished *time.Time) *int64 {
+	switch state {
+	case domain.RunStarting, domain.RunRunning, domain.RunCancelRequested, domain.RunUnknown:
+		return nil
+	}
+	if finished == nil || finished.Before(created) {
+		return nil
+	}
+	ms := finished.Sub(created).Milliseconds()
+	return &ms
+}
+
 func (r repository) traceStats(trace *domain.RunTrace, ids []domain.ID) error {
 	rows, err := r.tx.QueryContext(r.ctx, traceReceipts, jsonArray(ids), trace.ProjectID, trace.ChannelID)
 	if err != nil {
@@ -46,9 +58,8 @@ func (r repository) traceStats(trace *domain.RunTrace, ids []domain.ID) error {
 			return dbError(err)
 		}
 		run := &trace.Runs[i]
-		if finished && run.FinishedAt != nil && !run.FinishedAt.Before(run.CreatedAt) {
-			ms := run.FinishedAt.Sub(run.CreatedAt).Milliseconds()
-			run.Stats.ElapsedMS = &ms
+		if finished {
+			run.Stats.ElapsedMS = runElapsedMS(run.State, run.CreatedAt, run.FinishedAt)
 		}
 		run.Stats.IncompleteToolRuns = 0
 		for _, tool := range tools {

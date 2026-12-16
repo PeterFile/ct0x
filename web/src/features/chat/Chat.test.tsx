@@ -441,10 +441,10 @@ it.each(["先终态", "先正文"])("%s时保留流式答复直至正式消息�
   await screen.findByText(answer.content);
   view.rerender(show(closed, 1));
   const published = screen.getByText(answer.content).closest("article")!;
-  expect(within(published).getByText("执行检查")).toBeVisible();
+  expect(within(published).getByRole("button", { name: /查看追踪.*1 个失败/ })).toBeVisible();
   expect(published).toHaveTextContent("林青 · 开发");
   expect(screen.getAllByText(/已核查最新版本/)).toHaveLength(1);
-  expect(screen.getAllByText("失败")).toHaveLength(1);
+  expect(screen.getAllByText("1 个失败")).toHaveLength(1);
   expect(screen.getByText(next.content).closest("article")).toHaveAttribute("data-grouped", "true");
   expect(screen.queryByText("本轮运行结束")).toBeNull();
   expect(screen.getAllByRole("article")).toHaveLength(3);
@@ -569,9 +569,9 @@ it("工具失败且无正文的成功轮重连，通过运行记录将失败附�
   await screen.findByText(sent.content);
   view.rerender(<Chat {...base} activity={live} activityFresh={false} />);
   view.rerender(<Chat {...base} activity={new Map()} activityFresh />);
-  await waitFor(() => expect(screen.getByText(sent.content).closest("article")).toHaveTextContent("联系队友"));
+  await waitFor(() => expect(screen.getByText(sent.content).closest("article")).toHaveTextContent("1 个失败"));
   expect(screen.getAllByRole("article")).toHaveLength(1);
-  expect(screen.getAllByText("失败")).toHaveLength(1);
+  expect(screen.getAllByText("1 个失败")).toHaveLength(1);
 });
 
 it("同一成员同时聊天和执行时，按轮次核实同一前缀的答复", async () => {
@@ -648,14 +648,14 @@ it("同轮的一个问题仍待答时保留步骤，过期、其他成员和历�
   const show = (...questions: Decision[]) =>
     <Chat {...chat([member]).props} decisionsByMessage={new Map(questions.map(item => [item.source_message_id, item]))} />;
   const view = render(show());
-  const progress = (await screen.findByText("已完成 1 个步骤")).closest("details")!;
+  const progress = await screen.findByLabelText("回复步骤");
   for (const invalid of [
     { status: "answered" as const }, { author_turn_id: "another" }, { channel_id: "another" }, { project_id: "another" },
     { owner_member_id: "another" }, { author_member_id: "another" }, { task_id: "another" }, { kind: "handover" as const },
     { expires_at: "2001-02-03T00:00:00Z" },
   ]) {
     view.rerender(show({ ...question, ...invalid }));
-    expect(progress).not.toHaveAttribute("open");
+    expect(progress).not.toHaveTextContent("等待回答");
   }
   const other = { ...question, id: "q2", source_message_id: "second", question: { ...question.question, action: "native_reply" as const } };
   view.rerender(show(question, other));
@@ -665,14 +665,14 @@ it("同轮的一个问题仍待答时保留步骤，过期、其他成员和历�
   expect(screen.getByText("读取列名")).toBeVisible();
   view.rerender(show());
   await waitFor(() => expect(screen.queryByText("读取列名")).toBeNull());
-  expect(screen.getByText("已完成 1 个步骤")).toBeVisible();
+  expect(screen.getByText("1 个步骤")).toBeVisible();
   vi.useFakeTimers();
   try {
     view.rerender(show({ ...question, expires_at: new Date(Date.now() + 60000).toISOString() }));
     expect(screen.getByText(/等待回答/)).toBeVisible();
     act(() => { vi.advanceTimersByTime(60001); });
     expect(screen.queryByText(/等待回答/)).toBeNull();
-    expect(screen.getByText("已完成 1 个步骤")).toBeVisible();
+    expect(screen.getByText("1 个步骤")).toBeVisible();
   } finally {
     vi.useRealTimers();
   }
@@ -701,7 +701,7 @@ it("运行结束后才到的待答目录能找到只有问题的步骤，不发�
   expect(await row.findByText(/等待回答/)).toBeVisible();
   expect(row.getByText("核对列名")).toBeVisible();
   view.rerender(<Chat {...base} activity={closed} activityFresh decisionsByMessage={new Map()} />);
-  expect(await row.findByText("已完成 1 个步骤")).toBeVisible();
+  expect(await row.findByText("1 个步骤")).toBeVisible();
   expect(read).toHaveBeenCalledTimes(2);
 });
 
@@ -724,7 +724,7 @@ it("长轮次只展示最近的步骤预览，按需打开完整追踪", async (
   expect(screen.getByText("工具 13")).toBeVisible();
   expect(screen.queryByText("工具 1")).toBeNull();
   expect(read).toHaveBeenCalledTimes(1);
-  fireEvent.click(screen.getByRole("button", { name: "查看追踪" }));
+  fireEvent.click(screen.getByRole("button", { name: /查看追踪/ }));
   const trace = await screen.findByRole("dialog", { name: "追踪" }, { timeout: 5000 });
   expect(await within(trace).findByText("工具 1", { exact: true })).toBeVisible();
   expect(within(trace).getByText("工具调用").nextElementSibling).toHaveTextContent("13");
@@ -732,7 +732,25 @@ it("长轮次只展示最近的步骤预览，按需打开完整追踪", async (
   expect(read.mock.calls.slice(1).map(([url]) => url)).toEqual([path, path + "/trace"]);
 });
 
-it("只有真实步骤才显示摘要，全部成功后收起，展开时只展示本轮的公开内容", async () => {
+it("刷新后有失败的回复只显示步骤、失败数和本轮用时，点击一次打开追踪", async () => {
+  const steps = { turn_id: "done", state: "succeeded" as const, count: 3, failed: 1, elapsed_ms: 25000 };
+  const tools = ["succeeded", "failed", "succeeded"].map((state, i) => ({ index: i + 1, kind: "read", name: "核对文件", state }));
+  const record = { ...scope, id: "done", member_id: member.id, state: steps.state, reply_message_id: message.id, receipt: { tools } };
+  const read = vi.fn().mockResolvedValueOnce(page({ ...message, reply_steps: steps }))
+    .mockResolvedValueOnce(Response.json(record))
+    .mockResolvedValueOnce(traceResponse(record, member.name!, tools.length));
+  vi.stubGlobal("fetch", read);
+  openChat();
+  const summary = await screen.findByRole("button", { name: /查看追踪.*3 个步骤.*1 个失败.*25 秒/ });
+  expect(screen.queryByText("核对文件")).toBeNull();
+  expect(read).toHaveBeenCalledTimes(1);
+  fireEvent.click(summary);
+  const dialog = await screen.findByRole("dialog", { name: "追踪" }, { timeout: 5000 });
+  expect(await within(dialog).findByText("工具调用")).toBeVisible();
+  expect(read.mock.calls.slice(1).map(([url]) => url)).toEqual(["/api/v1/me/agent-runs/done", "/api/v1/me/agent-runs/done/trace"]);
+});
+
+it("只有真实步骤才显示摘要，点击直达本轮追踪，错配时允许重试", async () => {
   const completed = { ...message, reply_steps: { turn_id: "finished", state: "succeeded" as const, count: 1 } };
   const plain = { ...message, id: "plain", content: "继续讨论", sequence: 2 };
   const record = { ...scope, id: "finished", member_id: member.id, state: "succeeded" as const, reply_message_id: completed.id,
@@ -744,19 +762,16 @@ it("只有真实步骤才显示摘要，全部成功后收起，展开时只展�
     .mockResolvedValueOnce(traceResponse(record, member.name!));
   vi.stubGlobal("fetch", read);
   openChat();
-  const summary = await screen.findByText("已完成 1 个步骤");
+  const summary = await screen.findByRole("button", { name: /查看追踪.*1 个步骤/ });
+  expect(summary).not.toHaveTextContent("秒");
   expect(within(screen.getByText(plain.content).closest("article")!).queryByLabelText("回复步骤")).toBeNull();
   expect(read).toHaveBeenCalledTimes(1);
   expect(screen.queryByText("读取表头")).toBeNull();
   fireEvent.click(summary);
   await screen.findByText("无法核对本轮步骤。");
-  expect(screen.queryByRole("button", { name: "查看追踪" })).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByText("读取表头")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "重试" }));
-  expect(await screen.findByText("读取表头")).toBeVisible();
-  expect(screen.getByText("表头.csv")).toBeVisible();
-  expect(summary.closest("article")).not.toHaveTextContent("private-");
-  fireEvent.click(screen.getByRole("button", { name: "查看追踪" }));
   const dialog = await screen.findByRole("dialog", { name: "追踪" }, { timeout: 5000 });
   await within(dialog).findByRole("button", { name: /读取表头.*表头.csv/ });
   expect(dialog).toHaveTextContent("林青");
@@ -764,6 +779,7 @@ it("只有真实步骤才显示摘要，全部成功后收起，展开时只展�
   expect(dialog).not.toHaveTextContent(/private-|继续讨论/);
   fireEvent.click(within(dialog).getByRole("button", { name: "关闭追踪" }));
   expect(screen.queryByRole("dialog")).toBeNull();
+  expect(summary.closest("article")).not.toHaveTextContent(/读取表头|表头.csv|private-/);
   const path = "/api/v1/me/agent-runs/finished";
   expect(read.mock.calls.slice(1).map(([url]) => url)).toEqual([path, path, path + "/trace"]);
 });
@@ -778,9 +794,8 @@ it.each(["failed", "unknown", "succeeded"] as const)("重连后 %s 轮次中结�
       receipt: { tools: frame.tools } }) : page(sent)));
   render(<Chat {...chat([member]).props} activity={live} activityFresh />);
   const published = within((await screen.findByText(message.content)).closest("article")!);
-  expect(await published.findByText("检查列名")).toBeVisible();
-  expect(published.getByText("结果待核对")).toBeVisible();
-  expect(screen.getAllByText("检查列名")).toHaveLength(1);
+  expect(await published.findByRole("button", { name: /查看追踪.*1 个待核对/ })).toBeVisible();
+  expect(screen.queryByText("检查列名")).toBeNull();
   expect(screen.queryByText("进行中")).toBeNull();
   expect(screen.queryByRole("region", { name: "当前运行" })).toBeNull();
 });
@@ -792,7 +807,7 @@ it("有步骤的正式回复抢先到达时，重合的流式文字不重复显�
   const read = vi.fn().mockResolvedValueOnce(page({ ...message, reply_steps: { turn_id: "reported", state: "succeeded", count: 1 } }));
   vi.stubGlobal("fetch", read);
   render(<Chat {...chat([member]).props} activity={both} activityFresh />);
-  expect(await screen.findByText("已完成 1 个步骤")).toBeVisible();
+  expect(await screen.findByText("1 个步骤")).toBeVisible();
   expect(screen.getAllByText(/请确认/)).toHaveLength(1);
   expect(screen.getByText("继续检查")).toBeVisible();
   expect(screen.getAllByRole("button", { name: "停止运行" })).toHaveLength(1);
@@ -806,16 +821,15 @@ it("成员先通过工具发言，轮次失败后将步骤归入已发出的消�
   const tools = [{ ...frame.tools[0], state: "failed" }];
   const closed = applyLiveActivity(live, JSON.stringify({ ...frame, sequence: 2, tools, state: "failed", closed: true }), "p1", "c1");
   vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/agent-runs/sent")
-    ? Response.json({ ...scope, id: "sent", state: "failed", member_id: member.id, messages: [message], receipt: { tools } })
+    ? Response.json({ ...scope, id: "sent", state: "failed", elapsed_ms: 650, member_id: member.id, messages: [message], receipt: { tools } })
     : page(message)));
   const base = chat([member]).props;
   const view = render(<Chat {...base} activity={live} activityFresh />);
   await screen.findByText(message.content);
   view.rerender(<Chat {...base} activity={closed} activityFresh />);
   const published = within(screen.getByText(message.content).closest("article")!);
-  expect(await published.findByText("核对表头")).toBeVisible();
-  expect(published.getByText(/运行失败/)).toBeVisible();
-  expect(screen.getAllByText("核对表头")).toHaveLength(1);
+  expect(await published.findByRole("button", { name: /查看追踪.*1 个步骤.*1 个失败.*650 毫秒.*运行失败/ })).toBeVisible();
+  expect(screen.queryByText("核对表头")).toBeNull();
 });
 
 it("未知轮次重连时以已对账记录为准，不重复请求同一回执", async () => {
@@ -860,7 +874,7 @@ it("同条消息的方案和实际步骤各自展示，建议条数不计入运�
   openChat();
   const card = await screen.findByRole("region", { name: "方案" });
   expect(within(card).getAllByRole("listitem")).toHaveLength(2);
-  expect(card).not.toContainElement(screen.getByText("已完成 1 个步骤"));
+  expect(card).not.toContainElement(screen.getByText("1 个步骤"));
 });
 
 it("用户、任务、问题、普通列表、引用、代码样例和空标题保持原样", async () => {

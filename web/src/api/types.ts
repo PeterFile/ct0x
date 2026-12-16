@@ -193,6 +193,7 @@ export interface RerouteMessageInput {
 }
 
 export interface ReplySteps {
+  elapsed_ms?: number;
   task_id?: ID;
   question_message_id?: ID;
   tools?: import("./liveActivity").LiveTool[];
@@ -808,6 +809,7 @@ interface RunReconciliation {
 }
 
 export interface AgentRun extends Turn, RunActivity {
+  elapsed_ms?: number;
   member_name?: string;
   attempt?: Attempt;
   active_tools?: import("./liveActivity").LiveTool[];
