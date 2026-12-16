@@ -43,9 +43,8 @@ function segments(activity: ReadonlyMap<string, LiveRunActivity>, history: reado
       if (part.kind === "text" && last?.kind === "text") {
         segment.rows[segment.rows.length - 1] = { ...last, value: last.value + part.value };
       } else if (part.kind !== "tool") segment.rows.push(part);
-      else if (part.tool.state === "succeeded" && last?.kind === "tools" && last.tools[0].state === "succeeded") {
-        last.tools.push(part.tool);
-      } else segment.rows.push({ kind: "tools", order: part.order, tools: [part.tool] });
+      else if (last?.kind === "tools") last.tools.push(part.tool);
+      else segment.rows.push({ kind: "tools", order: part.order, tools: [part.tool] });
     }
   }
   return result.sort((a, b) => a.slot - b.slot || a.first.order - b.first.order);
@@ -53,16 +52,20 @@ function segments(activity: ReadonlyMap<string, LiveRunActivity>, history: reado
 
 function ToolRows({ tools }: { tools: LiveTool[] }) {
   return tools.map(tool => {
-    const name = tool.name || actions[tool.kind];
-    return <details className="live-tool" key={tool.index} data-state={tool.state} aria-label={`工具操作 · ${name}`}>
+    const name = tool.name && !/^[a-z][\w.]*$/i.test(tool.name) ? tool.name : actions[tool.kind];
+    const target = tool.summary || (name !== tool.name ? tool.name : undefined);
+    return <details className="live-tool" key={tool.index} data-state={tool.uncertain ? "uncertain" : tool.state}
+      aria-label={`工具操作 · ${name} · 第 ${tool.index} 项`}>
       <summary>
         <Icon name={icons[tool.kind]} size={16} />
-        <span>{name}</span>
-        {tool.summary && <span>{tool.summary}</span>}
-        <span>{tool.uncertain ? "结果待核对" : toolStatus[tool.state]}</span>
-        <Icon name="down" size={12} />
+        <span className="live-action">
+          <span>{name}</span>
+          {target && <span className="live-target">{target}</span>}
+        </span>
+        <span className="live-tool-status">{tool.uncertain ? "结果待核对" : toolStatus[tool.state]}</span>
+        <Icon name="down" size={14} />
       </summary>
-      <p>{actions[tool.kind]} · 第 {tool.index} 项
+      <p>第 {tool.index} 项{tool.name && tool.name !== name && tool.name !== target && ` · ${tool.name}`}
         {tool.state === "failed" && "。此操作未成功，请查看运行日志核对影响后再重试。"}
       </p>
     </details>;
@@ -70,11 +73,22 @@ function ToolRows({ tools }: { tools: LiveTool[] }) {
 }
 
 function Tools({ tools }: { tools: LiveTool[] }) {
-  if (tools.length === 1 || tools.some(tool => tool.state !== "succeeded")) return <ToolRows tools={tools} />;
-  return <details className="live-successes">
-    <summary><Icon name="down" size={16} />已完成 {tools.length} 项工具操作</summary>
-    <ToolRows tools={tools} />
-  </details>;
+  const completed = tools.filter(tool => tool.state === "succeeded");
+  const failures = tools.filter(tool => tool.state === "failed").length;
+  return <div className="live-tools" role="group" aria-label="工具进度">
+    {completed.length > 0 && tools.length > 1 ? <>
+      <details className="live-successes">
+        <summary>
+          <Icon name="check" size={16} />
+          <span>已完成 {completed.length} 项</span>
+          {failures > 0 && <span className="live-failures">{failures} 项失败</span>}
+          <Icon name="down" size={14} />
+        </summary>
+        <ToolRows tools={completed} />
+      </details>
+      <ToolRows tools={tools.filter(tool => tool.state !== "succeeded")} />
+    </> : <ToolRows tools={tools} />}
+  </div>;
 }
 
 export function ReplyProgress({ message, steps, memberLabel, waitingUntil }: {

@@ -182,8 +182,8 @@ async page => {
   await advance("05-tool-running", "进行中", [...sample, "进行中"]);
   await developer.getByRole("img", { name: /正在执行 · 读取样例/ }).waitFor();
   await advance("06-tool-succeeded", "已完成", [...sample, "已完成"]);
-  const group = "已完成 2 项工具操作";
-  const summary = running.getByText(group, { exact: true });
+  const group = "已完成 2 项";
+  const summary = running.locator("summary").filter({ hasText: group });
   await advance("07-tools-grouped", group, [introduction, group]);
   const headers = running.getByText("旧版表头.csv", { exact: true });
   if (await headers.isVisible()) throw new Error("连续成功的工具未折叠");
@@ -193,9 +193,16 @@ async page => {
   await summary.press("Enter");
   await headers.waitFor({ state: "hidden" });
 
-  const tools = [introduction, group, "运行测试", "go test ./..."];
-  await advance("09-tool-failed", "失败", [...tools, "失败"]);
-  const continued = [...tools, "表头一致，测试未通过。"];
+  const tools = [introduction, group, "1 项失败", "运行测试", "go test ./..."];
+  await advance("09-tool-failed", "失败", tools);
+  const lint = "npm run check.projects.experimental.column.integration.samples.export.layout";
+  await advance("09a-tool-running", "进行中", [...tools, "运行命令", lint, "进行中"]);
+  const steps = running.getByRole("group", { name: "工具进度" });
+  if (await steps.evaluate(node => node.scrollWidth > node.clientWidth)) throw new Error("窄屏工具进度横向溢出");
+  await steps.getByText("失败", { exact: true }).waitFor();
+  const finished = ["已完成 3 项", "1 项失败", "运行测试", "go test ./..."];
+  await advance("09b-tool-completed", "已完成 3 项", finished);
+  const continued = [...finished, "表头一致，测试未通过。"];
   await advance("10-continued", "表头一致，测试未通过。", continued);
   await fixture("disconnect-events");
   const offline = page.getByText("连接中断，正在重连", { exact: true });
@@ -226,7 +233,7 @@ async page => {
   if (await page.getByText(/已停止/).count()) throw new Error("终态回执前已显示停止");
   await capture("13-waiting-receipt", [...continued, extra], "等待停止回执");
   const stopped = "已停止，未完成的回复未发送";
-  await advance("14-stopped", stopped, ["运行测试", "go test ./...", "失败", stopped]);
+  await advance("14-stopped", stopped, ["1 项失败", "运行测试", "go test ./...", stopped]);
   for (const text of [introduction, "表头一致，测试未通过。", extra]) {
     if (await timeline.getByText(text).count()) throw new Error("停止后仍显示临时文字");
   }
