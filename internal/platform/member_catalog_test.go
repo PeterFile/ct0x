@@ -25,6 +25,9 @@ func TestTurnMemberCatalog(t *testing.T) {
 			names = append(names, tool.Name)
 		}
 		t.Logf("%s %v", role, names)
+		if (run.request.OpenQuestion != nil) != slices.Contains(names, "propose_task_decision") {
+			t.Errorf("%s 原生提问能力与本轮实际提问权限不一致", role)
+		}
 		for _, name := range append(allowed, "read_history") {
 			if !slices.Contains(names, name) {
 				t.Errorf("%s 缺少 %s", role, name)
