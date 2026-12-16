@@ -14,9 +14,10 @@ case "${1:-}" in
     ;;
   worktree-browser)
     (cd web && npm run build)
-    export AW_RUN_WORKTREE_E2E=1 AW_RUN_CHANGES_E2E=1
+    export AW_RUN_WORKTREE_E2E=1 AW_RUN_CHANGES_E2E=1 AW_RUN_WORKTREE_DISCARD_E2E=1
     exec python3 .github/scripts/go_required.py ./internal/platform \
-      TestWorktreeWriteUsesPrivateAttemptRoot TestProjectWorkspaceBrowser TestDirectProjectBrowser TestParallelEditsBrowser
+      TestWorktreeWriteUsesPrivateAttemptRoot TestProjectWorkspaceBrowser TestDirectProjectBrowser TestParallelEditsBrowser \
+      TestCumulativeWorktreeChanges TestProductWorktreeDiscardRetainsSourceAndRecoversReceipt
     ;;
   chat-browser)
     (cd web && npm run build)
