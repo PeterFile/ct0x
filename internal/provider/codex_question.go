@@ -12,12 +12,13 @@ import (
 )
 
 type codexQuestion struct {
-	id               json.RawMessage
-	prompt           domain.NativePrompt
-	request          codexInput
-	resolved         bool
-	permission       *codexTurnEvents
-	reject, decision string
+	id                 json.RawMessage
+	prompt             domain.NativePrompt
+	request            codexInput
+	resolved, received bool
+	operation          commandOperation
+	permission         *codexTurnEvents
+	reject, decision   string
 }
 
 type codexInput struct {
@@ -168,7 +169,7 @@ func (q *codexQuestion) openPermission(c *codexProtocol, t *codexTurnEvents, fra
 	}
 	t.approvalIDs[key] = sha256.Sum256(frame.Params)
 	t.commands[item] = commandOperation{}
-	*q = codexQuestion{id: frame.ID, request: codexInput{ItemID: item}, prompt: prompt, permission: t, reject: deny}
+	*q = codexQuestion{id: frame.ID, request: codexInput{ItemID: item}, prompt: prompt, permission: t, operation: op, reject: deny}
 	return true
 }
 
@@ -251,18 +252,23 @@ func (q *codexQuestion) observe(c *codexProtocol, t *codexTurnEvents, frame code
 			}
 		}
 	}
-	if q.permission != nil && q.prompt.Ready != nil && frame.Method == "item/completed" {
+	if frame.Method == "item/completed" {
 		var event codexEvent
-		if json.Unmarshal(frame.Params, &event) == nil && event.ThreadID == t.thread && event.TurnID == t.turn && event.Item.ID == q.request.ItemID {
-			q.close()
-			return nil
-		}
-	}
-	if q.resolved && frame.Method == "item/completed" {
-		var event codexEvent
-		if json.Unmarshal(frame.Params, &event) == nil && event.ThreadID == t.thread && event.TurnID == t.turn &&
-			event.Item.Type == "agentMessage" && event.Item.Text != "" {
-			return q.resumed(c)
+		if json.Unmarshal(frame.Params, &event) == nil && event.ThreadID == t.thread && event.TurnID == t.turn {
+			item := event.Item
+			if q.permission != nil && item.ID == q.request.ItemID {
+				if q.prompt.Ready != nil {
+					q.close()
+					return nil
+				}
+				if q.resolved && !t.permissionBlocked && q.decision == q.reject && item.Type == "commandExecution" && item.Status == "declined" &&
+					item.Command == q.operation.command && item.CWD == q.operation.cwd {
+					return q.recordReceived(c)
+				}
+			}
+			if q.resolved && item.Type == "agentMessage" && item.Text != "" {
+				return q.resumed(c)
+			}
 		}
 	}
 	if t.terminal != nil {
@@ -274,9 +280,20 @@ func (q *codexQuestion) observe(c *codexProtocol, t *codexTurnEvents, frame code
 	return nil
 }
 
+func (q *codexQuestion) recordReceived(c *codexProtocol) error {
+	if q.received {
+		return nil
+	}
+	if err := q.prompt.Record(c.w.ctx, domain.NativeReceived); err != nil {
+		return err
+	}
+	q.received = true
+	return nil
+}
+
 func (q *codexQuestion) resumed(c *codexProtocol) error {
 	defer q.close()
-	if err := q.prompt.Record(c.w.ctx, domain.NativeReceived); err != nil {
+	if err := q.recordReceived(c); err != nil {
 		return err
 	}
 	return q.prompt.Record(c.w.ctx, domain.NativeResumed)
