@@ -2,7 +2,6 @@ package store
 
 import (
 	"errors"
-	"slices"
 	"strconv"
 	"time"
 
@@ -175,28 +174,28 @@ func (r repository) AgentRun(id domain.ID) (domain.AgentRun, error) {
 			return run, recErr
 		}
 	}
-	run.WorkspaceAccess, err = r.runWorkspaceAccess(run)
+	run.WorkspaceAccess, err = r.runWorkingDirectory(run)
 	return run, err
 }
 
-func (r repository) runWorkspaceAccess(run domain.AgentRun) (string, error) {
-	if run.TaskID == "" {
-		return "聊天使用私有工作区，无项目文件访问权限。", nil
+func (r repository) runWorkingDirectory(run domain.AgentRun) (string, error) {
+	if run.AcceptedAt == nil && (run.Receipt == nil || run.Receipt.AcceptedAt == nil) {
+		return "未确认", nil
 	}
 	if run.Attempt != nil && run.Attempt.Worktree != nil {
-		return "任务使用独立工作树，合回前不修改原项目。", nil
+		return "独立 Git 工作树", nil
 	}
-	record, err := r.NativeWorkerRecord(run.Scope, run.ID)
-	if errors.Is(err, domain.NotFound) {
-		return "本轮未记录原生工作区，文件工具按任务权限单独核验。", nil
-	}
+	roots, err := r.TurnExecutionRoots(run.ID)
 	if err != nil {
 		return "", err
 	}
-	if slices.ContainsFunc(record.Scope.Roots, func(root domain.NativeExecutionRoot) bool { return root.Writable }) {
-		return "本轮原生执行按任务授权读写，写入范围由物理目录锁限定。", nil
+	if len(roots) == 1 && roots[0].SourceRootID == run.ProjectID {
+		return "项目原目录", nil
 	}
-	return "本轮原生执行只读，命令和文件工具均不能修改项目。", nil
+	if len(roots) == 0 && (run.TaskID == "" || run.Attempt != nil) {
+		return "会话目录", nil
+	}
+	return "未确认", nil
 }
 
 const runAuditScope = `a.entity_type='turn' AND a.entity_id=? AND a.project_id=? AND a.channel_id=? AND a.actor_id=?`

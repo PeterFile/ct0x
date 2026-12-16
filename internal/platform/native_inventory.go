@@ -59,7 +59,7 @@ func (s *Service) validateNativeInventoryRoots(roots []workspacefs.NativeInvento
 	for _, root := range roots {
 		for _, path := range blocked {
 			if containsPath(root.Path, path) || containsPath(path, root.Path) {
-				return domain.Problem{Code: domain.Forbidden, Message: "授权目录与宿主机凭据或工作台私有目录重叠"}
+				return domain.Problem{Code: domain.Forbidden, Message: "工作目录与宿主机凭据或工作台私有目录重叠"}
 			}
 		}
 	}

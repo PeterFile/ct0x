@@ -251,7 +251,7 @@ func (s *Service) WorktreeReview(ctx context.Context, projectID, attemptID domai
 	}
 	out.ApplyAllowed = err == nil
 	if !out.ApplyAllowed {
-		out.ApplyReason = "请确认这是负责人已完成的当前工作，且原目录写入授权仍然有效"
+		out.ApplyReason = "请核对当前负责人、本轮完成记录和项目原目录"
 		var problem domain.Problem
 		if errors.As(err, &problem) && problem.Message != "" {
 			out.ApplyReason = problem.Message

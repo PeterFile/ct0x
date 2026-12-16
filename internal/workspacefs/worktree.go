@@ -19,7 +19,7 @@ import (
 
 var (
 	ErrWorktreeDirty       = errors.New("工作树含有变更或新提交，已保留")
-	ErrWorktreeUnavailable = errors.New("授权目录不是 Git 仓库的工作树根目录")
+	ErrWorktreeUnavailable = errors.New("请使用 Git 工作树的根目录作为项目目录")
 	worktreeID             = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 	commitID               = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 )
