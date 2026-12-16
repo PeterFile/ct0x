@@ -2,22 +2,93 @@
   position: relative;
   background: none;
   border: 0;
-  padding: 0 8px;
-  color: var(--color-text);
+  padding: 0 6px;
+  color: var(--color-muted);
   white-space: nowrap;
 }
 .subarea-trigger:hover, .subarea-trigger[aria-expanded=true] { background: var(--color-hover); }
-.subarea-dialog { width: min(520px, calc(100vw - 24px)); padding: 0; }
-.subarea-dialog > div { display: grid; gap: 15px; min-width: 0; padding: 18px; }
-.subarea-dialog header, .subarea-dialog .primary, .subarea-row, .subarea-bar, .subarea-row button, .subarea-bar button {
+.tree-modal.subarea-dialog {
+  position: fixed;
+  margin: 0;
+  inset: var(--trigger-y) auto auto clamp(10px, calc(var(--trigger-x) - 300px), 100vw - 610px);
+  width: min(600px, 100vw - 20px);
+  max-width: none;
+  max-height: min(720px, 100dvh - var(--trigger-y) - 12px);
+  padding: 0;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-overlay);
+  box-shadow: var(--overlay-shadow);
+}
+.subarea-dialog::backdrop { background: transparent; }
+.subarea-dialog > div { padding: 0 16px 16px; }
+.subarea-dialog > div > header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0 -16px 12px;
+  padding: 8px 12px 8px 16px;
+  background: var(--color-raised);
+  border-bottom: 1px solid var(--color-control);
+}
+.subarea-dialog > div > header, .subarea-dialog .primary, .subarea-row, .subarea-bar, .subarea-row button, .subarea-bar button,
+.subarea-dialog h2, .subarea-search, .subarea-meta, .subarea-faces {
   display: flex;
   align-items: center;
   gap: 6px;
 }
-.subarea-dialog h2 { margin-right: auto; font-size: 18px; }
-.subarea-dialog h3 { font-size: 13px; color: var(--color-muted); margin: 0 0 6px; }
-.subarea-dialog section, .subarea-dialog input, .subarea-row, .subarea-entry { min-width: 0; }
-.subarea-dialog input[type=search] { width: 100%; }
+.subarea-dialog h2 {
+  margin-right: auto;
+  white-space: nowrap;
+  font-size: 16px;
+}
+.subarea-dialog > div > header button { flex: none; white-space: nowrap; }
+.subarea-dialog h2 svg { color: var(--color-muted); }
+.subarea-search {
+  margin-inline: 10px auto;
+  padding-left: 14px;
+  border-left: 1px solid var(--color-control);
+  max-width: 58%;
+  min-width: 0;
+  position: relative;
+}
+.subarea-search svg { position: absolute; left: 23px; color: var(--color-muted); }
+.subarea-search input {
+  width: 300px;
+  max-width: 100%;
+  height: 32px;
+  padding-left: 30px;
+  font-size: 14px;
+  background: var(--color-panel);
+}
+.subarea-dialog h3 { font-size: 13px; margin: 0 0 10px; }
+.subarea-dialog section + section { margin-top: 18px; }
+.subarea-dialog .subarea-entry {
+  background: var(--color-inset);
+  border: 1px solid var(--color-control);
+  border-radius: 9px;
+  margin-top: 8px;
+}
+.subarea-dialog .subarea-entry:has([aria-current=true]) { border-color: var(--color-indicator); }
+.subarea-dialog .subarea-row .subarea-open { padding: 10px 14px; gap: 10px; }
+.subarea-dialog .subarea-open:hover { background: none; }
+.subarea-dialog .subarea-questions { margin-right: 6px; }
+.subarea-copy { flex: 1; min-width: 0; text-align: left; }
+.subarea-copy strong { display: block; margin-bottom: 3px; }
+.subarea-meta { line-height: 18px; gap: 4px; }
+.subarea-meta b { color: var(--color-text); font-weight: 500; }
+.subarea-meta > span { overflow: hidden; text-overflow: ellipsis; }
+.subarea-faces { gap: 0; }
+.subarea-faces > span {
+  display: grid;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
+  margin-left: -4px;
+  border-radius: 50%;
+  background: var(--color-panel);
+  box-shadow: 0 0 0 2px var(--color-inset);
+  font-size: 11px;
+}
 .subarea-row { font-size: 13px; border-radius: 7px; }
 .subarea-row:hover, .subarea-row:has([aria-current=true]) { background: var(--color-hover); }
 .subarea-row button, .subarea-bar button { border: 0; background: none; padding: 5px 7px; font-size: 13px; white-space: nowrap; }
@@ -40,15 +111,38 @@
 .message-subarea { margin: 4px 16px 4px 64px; background: var(--color-raised); border-radius: 7px; }
 .message-subarea[data-located=true] { box-shadow: inset 3px 0 var(--color-indicator); }
 .subarea-entry .decision-card { margin: 6px; }
-.subarea-bar { flex-wrap: wrap; border-bottom: var(--border-rule); font-size: 13px; padding: 5px 10px; color: var(--color-muted); }
+.subarea-bar { min-width: 0; flex: 1; flex-wrap: wrap; font-size: 13px; color: var(--color-muted); }
+.subarea-bar .subarea-parent { padding: 0 10px 0 0; max-width: 30%; color: var(--color-heading); font-size: 16px; font-weight: 600; }
+.subarea-parent svg, .subarea-bar > svg { color: var(--color-muted); }
+.subarea-parent span { overflow: hidden; text-overflow: ellipsis; }
+.subarea-bar strong { font-size: 16px; }
+.im-chat-header:has(.subarea-bar) { height: auto; min-height: 49px; flex-basis: auto; padding-block: 6px; }
+@container chat (min-width: 900px) {
+  .im-chat-summary:has(+ .subarea-bar), .subarea-parent svg:first-child { display: none; }
+  .subarea-bar > span { max-width: 25%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
+@container chat (width < 900px) {
+  .im-chat-header:has(.subarea-bar) { flex-wrap: wrap; }
+  .subarea-bar { order: 1; flex-basis: 100%; }
+  .subarea-bar .subarea-parent { padding: 0 5px; }
+  .subarea-parent span, .subarea-parent svg + svg { display: none; }
+  .subarea-bar strong { font-size: 14px; }
+}
 .subarea-bar > span { overflow-wrap: anywhere; }
 .subarea-bar > p { width: 100%; }
 @container chat (max-width: 520px) {
   .message-subarea { margin-inline: 8px; }
-  .subarea-bar strong { min-width: 45%; }
-  .subarea-bar > span { flex: 1 0 40%; }
+  .subarea-bar > svg { display: none; }
+  .subarea-bar > span { max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .subarea-bar button { padding-inline: 3px; }
 }
 @media (max-width: 440px) {
   .subarea-owner { display: none; }
-  .subarea-dialog > div { padding: 12px; }
+  .subarea-dialog > div { padding-inline: 9px; }
+  .subarea-dialog > div > header { margin-inline: -9px; padding-inline: 9px; }
+  .subarea-dialog h2 svg, .subarea-faces { display: none; }
+  .subarea-search { padding-left: 0; margin-inline: 2px auto; border: none; }
+  .subarea-search svg { left: 7px; }
+  .subarea-dialog .subarea-row .subarea-open { padding-inline: 8px; gap: 6px; }
+  .subarea-dialog .subarea-questions { padding-inline: 2px; }
 }

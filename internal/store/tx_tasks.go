@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"slices"
 	"time"
 
 	"agentworkspace/internal/domain"
@@ -32,6 +33,38 @@ func scanTask(row scanner) (t domain.Task, err error) {
 func (r repository) Tasks(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Task], error) {
 	query, args := taskViewSelect, []any{nowUTC(), s.ProjectID, s.ChannelID}
 	return readPage(r, scanTask, q, func(t domain.Task) []string { return timeKey(t.CreatedAt, t.ID) }, query, "t.created_at, t.id", args...)
+}
+
+func (r repository) SubareaPreviews(s domain.Scope, ids []domain.ID) (map[domain.ID]*domain.SubareaPreview, error) {
+	type entry struct {
+		id, sender domain.ID
+		excerpt    string
+		at         time.Time
+	}
+	rows, err := readList(r, func(row scanner) (e entry, err error) {
+		err = row.Scan(&e.id, &e.sender, &e.excerpt, when(&e.at))
+		return
+	}, `SELECT m.subarea_id,m.sender_id,substr(m.content,1,120),m.created_at
+		FROM json_each(?) area CROSS JOIN messages m ON m.sequence IN (
+			SELECT sequence FROM messages WHERE project_id=? AND channel_id=? AND subarea_id=area.value
+				AND background=0 AND source_kind IN ('member','local_user_chat')
+			ORDER BY sequence DESC LIMIT 6)
+		ORDER BY m.sequence DESC`, jsonArray(ids), s.ProjectID, s.ChannelID)
+	if err != nil {
+		return nil, err
+	}
+	previews := make(map[domain.ID]*domain.SubareaPreview)
+	for _, e := range rows {
+		p := previews[e.id]
+		if p == nil {
+			p = &domain.SubareaPreview{SenderID: e.sender, Excerpt: e.excerpt, CreatedAt: e.at}
+			previews[e.id] = p
+		}
+		if !slices.Contains(p.RecentSenders, e.sender) {
+			p.RecentSenders = append(p.RecentSenders, e.sender)
+		}
+	}
+	return previews, nil
 }
 
 func (r repository) ActiveTasks(s domain.Scope) ([]domain.Task, error) {

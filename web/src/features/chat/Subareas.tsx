@@ -1,11 +1,13 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { readLocal, request, streamKey, writeLocal } from "../../api/client";
 import type { Decision, InboxChannel, Member, Task, SubareaInput } from "../../api/types";
+import { Avatar } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { DecisionCard } from "../inbox/Inbox";
 import { taskStatusLabel } from "../operations/task-status";
 import { useWrite } from "../operations/shared";
 import { ReferenceList, ReferencePicker } from "./References";
+import { plainMessageExcerpt } from "./MessageContent";
 import { recipientNames } from "./mentions";
 import "./subareas.css";
 
@@ -30,7 +32,45 @@ function owner(task: Task, context: SubareaContext) {
   return member.name + (member.status === "active" ? "" : "（不可用）");
 }
 
-export function SubareaEntry({ task, context }: { task: Task; context: SubareaContext }) {
+function activityAt(task: Task) {
+  return task.preview?.created_at ?? task.created_at;
+}
+
+function elapsed(date: Date) {
+  const minutes = Math.floor((Date.now() - date.getTime()) / 60000);
+  if (minutes < 1) return "刚刚";
+  if (minutes < 60) return minutes + " 分钟前";
+  if (minutes < 1440) return Math.floor(minutes / 60) + " 小时前";
+  if (minutes < 10080) return Math.floor(minutes / 1440) + " 天前";
+  return date.toLocaleDateString("zh-CN");
+}
+
+function SubareaPreview({ task, context }: { task: Task; context: SubareaContext }) {
+  const preview = task.preview;
+  const sender = preview?.sender_id;
+  const excerpt = useMemo(() => preview && plainMessageExcerpt(preview.excerpt), [preview?.excerpt]);
+  const name = sender === "user" ? "你" : context.members.find(item => item.id === sender)?.name ?? "成员";
+  const date = new Date(activityAt(task));
+  const senders = preview?.recent_senders ?? (task.assignee_member_id ? [task.assignee_member_id] : []);
+  return <>
+    <span className="subarea-copy">
+      <strong>{task.title}</strong>
+      <span className="subarea-meta">
+        {sender && <Avatar id={sender} kind={sender === "user" ? "user" : "member"} size={16} />}
+        <span>{preview ? <><b>{name}</b>：{excerpt || "附件"}</> : "暂无消息"}</span>
+        <time dateTime={activityAt(task)} title={date.toLocaleString("zh-CN")}> · {elapsed(date)}</time>
+      </span>
+    </span>
+    <span className="subarea-faces">
+      {senders.slice(0, 4).map(id => <span key={id} title={id === "user" ? "你" : context.members.find(item => item.id === id)?.name}>
+        <Avatar id={id} kind={id === "user" ? "user" : "member"} size={24} />
+      </span>)}
+      {senders.length > 4 && <span>+{senders.length - 4}</span>}
+    </span>
+  </>;
+}
+
+export function SubareaEntry({ task, context, preview }: { task: Task; context: SubareaContext; preview?: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const questions = context.questions.filter(item => item.subarea_id === task.id);
   const receipts = context.receipts.filter(item => item.subarea_id === task.id);
@@ -41,9 +81,11 @@ export function SubareaEntry({ task, context }: { task: Task; context: SubareaCo
     <div className="subarea-row">
       <button type="button" className="subarea-open" aria-current={context.current === task.id || undefined}
         onClick={() => context.onOpen(task.id)} title={task.title}>
-        <Icon name="hash" size={17} />
-        <strong>{task.title}</strong>
-        <span className="subarea-owner">{owner(task, context)}</span>
+        {preview ? <SubareaPreview task={task} context={context} /> : <>
+          <Icon name="hash" size={17} />
+          <strong>{task.title}</strong>
+          <span className="subarea-owner">{owner(task, context)}</span>
+        </>}
         <span data-state={task.status}>{taskStatusLabel(task)}</span>
         {!!unread && <span className="subarea-unread" aria-label={unread + " 条未读"}>{unread}</span>}
       </button>
@@ -122,11 +164,21 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
   const count = context.questions.filter(item => item.subarea_id).length;
   useLayoutEffect(() => {
     if (!open) return;
+    const position = () => {
+      if (!dialog.current || !trigger.current) return;
+      const { left, bottom, width } = trigger.current.getBoundingClientRect();
+      dialog.current.style.setProperty("--trigger-x", left + width / 2 + "px");
+      dialog.current.style.setProperty("--trigger-y", bottom + 8 + "px");
+    };
+    position();
+    window.addEventListener("resize", position);
     dialog.current?.showModal();
     dialog.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+    return () => window.removeEventListener("resize", position);
   }, [open]);
   const keyword = query.trim().toLocaleLowerCase();
-  const results = context.tasks?.filter(task => task.title.toLocaleLowerCase().includes(keyword));
+  const results = open ? context.tasks?.filter(task => task.title.toLocaleLowerCase().includes(keyword))
+    .sort((a, b) => Date.parse(activityAt(b)) - Date.parse(activityAt(a))) : undefined;
   const groups = [
     { label: "活跃", tasks: results?.filter(task => task.status !== "completed" || !!task.pause_state) },
     { label: "已完成", tasks: results?.filter(task => task.status === "completed" && !task.pause_state) },
@@ -142,23 +194,26 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
         setQuery("");
         onBrowse();
         setOpen(true);
-      }}>子区{count > 0 && <span className="notification-count">{count}</span>}</button>
+      }}><Icon name="thread" />{count > 0 && <span className="notification-count">{count}</span>}</button>
     {open && <dialog ref={dialog} className="tree-modal subarea-dialog" aria-label="子区" onClose={() => { setOpen(false); trigger.current?.focus(); }}
       onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
       <div>
         <header>
-          <h2>{creating ? "创建子区" : "子区"}</h2>
+          <h2><Icon name="thread" size={22} />{creating ? "创建子区" : "子区"}</h2>
+          {!creating && <label className="subarea-search">
+            <Icon name="search" size={16} />
+            <input type="search" autoFocus aria-label="搜索子区" placeholder="搜索子区名" value={query} onChange={event => setQuery(event.target.value)} />
+          </label>}
           {!context.readOnly && !creating && <button type="button" className="primary" onClick={() => setCreating(true)}><Icon name="plus" size={15} />创建</button>}
           <button type="button" className="icon-button" aria-label="关闭子区" onClick={() => dialog.current?.close()}><Icon name="close" /></button>
         </header>
         {creating && !context.readOnly ? <CreateSubarea context={inDialog} onBack={() => setCreating(false)} /> : <>
-          <input type="search" autoFocus aria-label="搜索子区" placeholder="按名称搜索" value={query} onChange={event => setQuery(event.target.value)} />
           {context.error && <p role="alert">{context.error}</p>}
           {!results && !context.error && <p role="status">正在读取子区…</p>}
           {results && !results.length && <p className="muted">{keyword ? "没有匹配的子区" : "暂无子区"}</p>}
           {groups.map(group => group.tasks?.length ? <section key={group.label} aria-label={group.label}>
-            <h3>{group.label} · {group.tasks.length}</h3>
-            {group.tasks.map(task => <SubareaEntry key={task.id} task={task} context={inDialog} />)}
+            <h3>{group.tasks.length} 个{group.label}子区</h3>
+            {group.tasks.map(task => <SubareaEntry key={task.id} task={task} context={inDialog} preview />)}
           </section> : null)}
         </>}
       </div>
@@ -166,13 +221,16 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
   </>;
 }
 
-export function SubareaBar({ task, context, onDetails }: {
-  task?: Task; context: SubareaContext; onDetails: (id: string) => void;
+export function SubareaBar({ task, context, channelName, onDetails }: {
+  task?: Task; channelName?: string; context: SubareaContext; onDetails: (id: string) => void;
 }) {
   const write = useWrite(request, context.onRefresh);
   const action = task?.pause_state === "paused" ? "resume" : "pause";
   return <section aria-label="当前子区" className="subarea-bar">
-    <button type="button" aria-label="返回主频道" title="返回主频道" onClick={() => context.onOpen()}><Icon name="back" size={18} />主频道</button>
+    <button type="button" className="subarea-parent" aria-label="返回主频道" title="返回主频道" onClick={() => context.onOpen()}>
+      <Icon name="back" size={18} /><Icon name="hash" size={21} /><span>{channelName ?? "主频道"}</span>
+    </button>
+    <Icon name="thread" size={20} />
     {task ? <>
       <strong title={task.title}>{task.title}</strong>
       <span>{owner(task, context)} · {taskStatusLabel(task)}</span>

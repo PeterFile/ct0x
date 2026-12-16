@@ -61,7 +61,21 @@ func (s *Service) Sessions(ctx context.Context, scope domain.Scope, q domain.Pag
 }
 
 func (s *Service) Tasks(ctx context.Context, scope domain.Scope, q domain.PageQuery) (domain.Page[domain.Task], error) {
-	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Task], error) { return r.Tasks(scope, q) })
+	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Task], error) {
+		page, err := r.Tasks(scope, q)
+		if err != nil || len(page.Items) == 0 {
+			return page, err
+		}
+		ids := make([]domain.ID, len(page.Items))
+		for i, task := range page.Items {
+			ids[i] = task.ID
+		}
+		previews, err := r.SubareaPreviews(scope, ids)
+		for i := range page.Items {
+			page.Items[i].Preview = previews[page.Items[i].ID]
+		}
+		return page, err
+	})
 }
 
 func (s *Service) Task(ctx context.Context, scope domain.Scope, id domain.ID) (domain.TaskDetails, error) {

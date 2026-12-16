@@ -440,6 +440,10 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     onNavigate={id => { setFocusedRun(undefined); setPage(id as GlobalPage); setPanel(undefined); }} onList={() => showWorkspace("list")} onChat={() => showWorkspace("chat")}
     projects={<ProjectTree inbox={summary} decisions={actionable} hasTaskDraft={path => taskDrafts.items.has(path + "/subareas")}
       onMembers={path ? () => { setPanel("invite"); setPane("chat"); } : undefined} workspace={workspace.data?.name} projects={availableProjects} channels={availableChannels}
+      currentSubarea={subareaId && !page ? {
+        title: activeTask?.title ?? summary.byPath.get(location)?.subarea_name ?? "子区",
+        onSelect: () => openSubarea(subareaId),
+      } : undefined}
       projectId={projectId} channelId={channelId} error={projects.error || channels.error || workspace.error}
       onProject={id => navigate(id)} onChannel={(project, channel) => navigate(project, channel)} onMutation={invalidate} onDeleted={scopeDeleted} />}
     page={page === "profiles" ? <Profiles profiles={profiles.data} providers={providers.data ?? []} error={profiles.error} onMutation={() => invalidate("agent_profile")} /> :
@@ -463,8 +467,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           <h2 title={channel?.name}>{channel?.name ?? (projectId ? "项目频道" : "聊天")}</h2>
           {channel?.description && <p title={channel.description}>{channel.description}</p>}
         </div>
+        {path && subareaId && <SubareaBar key={location} channelName={channel?.name} context={subareas} task={activeTask} onDetails={openTask} />}
         {path && <nav className="channel-nav" aria-label="频道工具">
-          <Subareas key={path} context={subareas} onBrowse={() => setSubareaChannel(path)} />
+          <Subareas key={path} context={subareas} onBrowse={() => { setSubareaChannel(path); invalidate("task"); }} />
           {Operations && channelTool("tasks")}
           {channelTool("decisions")}
           {channelTool("members")}
@@ -498,7 +503,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         </nav>}
       </header>
       {status === "offline" && <div className="connection-warning" role="status">连接中断，正在重连</div>}
-      {path && subareaId && <SubareaBar key={location} context={subareas} task={activeTask} onDetails={openTask} />}
       {path ? <Chat key={`${location}:${restoredChat}`} path={path} subareaId={subareaId} onLocate={locateMessage}
         renderSubarea={id => {
           const task = taskById.get(id);

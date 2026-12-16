@@ -275,6 +275,7 @@ export interface TaskInput {
 }
 
 export interface Task extends TaskInput {
+  preview?: { sender_id: ID; excerpt: string; created_at: Timestamp; recent_senders: ID[] };
   pause_state?: "requested" | "paused";
   id: ID;
   project_id: ID;

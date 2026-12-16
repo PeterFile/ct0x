@@ -52,11 +52,19 @@ const (
 	TaskPaused         TaskPauseState = "paused"
 )
 
+type SubareaPreview struct {
+	SenderID      ID        `json:"sender_id"`
+	Excerpt       string    `json:"excerpt"`
+	CreatedAt     time.Time `json:"created_at"`
+	RecentSenders []ID      `json:"recent_senders"`
+}
+
 type Task struct {
-	PauseState TaskPauseState `json:"pause_state,omitempty"`
-	ID         ID             `json:"id"`
-	ProjectID  ID             `json:"project_id"`
-	ChannelID  ID             `json:"channel_id"`
+	Preview    *SubareaPreview `json:"preview,omitempty"`
+	PauseState TaskPauseState  `json:"pause_state,omitempty"`
+	ID         ID              `json:"id"`
+	ProjectID  ID              `json:"project_id"`
+	ChannelID  ID              `json:"channel_id"`
 	TaskInput
 	Status             TaskStatus `json:"status"`
 	Revision           int64      `json:"revision"`
