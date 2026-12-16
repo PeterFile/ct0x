@@ -143,11 +143,20 @@ function SourceSelect<T extends { id: string }>({ name, label, items, selected, 
 }
 
 function ExperienceMessages({ scope, context, retiring }: { scope: Scope; context: PanelContext; retiring?: boolean }) {
-  const history = usePage<Message>(context, channelPath(scope) + "/history");
+  const channel = channelPath(scope);
+  const [subarea, setSubarea] = useState("");
+  const tasks = useCatalog<Task>(channel + "/tasks", context.revision, context.request);
+  const locations = new Map([["", "主频道"]]);
+  for (const task of tasks.data ?? []) {
+    if (task.project_id === scope.project_id && task.channel_id === scope.channel_id) {
+      locations.set(task.id, `${task.title} · ${task.id.slice(0, 8)}`);
+    }
+  }
+  const history = usePage<Message>(context, query(channel + "/history", { subarea_id: subarea }));
   const [original, setOriginal] = useState<Message>();
   const [confirmed, setConfirmed] = useState<Message>();
   const messages = (history.data?.items ?? []).filter(message => message.project_id === scope.project_id &&
-    message.channel_id === scope.channel_id);
+    message.channel_id === scope.channel_id && (message.subarea_id ?? "") === subarea);
   const policyReplies = new Map<string, Message>();
   for (const message of messages) {
     if (message.sender_id === "user" && message.source_kind === "local_user_policy" && message.reply_to_message_id) {
@@ -174,9 +183,13 @@ function ExperienceMessages({ scope, context, retiring }: { scope: Scope; contex
   function describe(message: Message) {
     const author = message.sender_id === "user" ? "你" : context.members.find(member => member.id === message.sender_id)?.name ?? "系统或成员";
     const text = message.content.trim().replace(/\s+/g, " ").slice(0, 120);
-    return `${author} · ${text}`;
+    const location = message.subarea_id ?? "";
+    const origin = location === subarea ? "" : `${locations.get(location) ?? "子区"} · `;
+    return `${origin}${author} · ${text}`;
   }
   return <>
+    <Select label="消息位置" name="subarea_id" selected={subarea} onChange={setSubarea} options={[...locations]} />
+    {tasks.error && <p role="alert">{tasks.error}</p>}
     {retiring ?
       <SourceSelect name="retirement_message_id" label="停用决定消息" items={confirmations} selected={confirmed}
         onPick={setConfirmed} describe={describe} required /> : <>

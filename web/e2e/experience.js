@@ -21,8 +21,11 @@ async page => {
   await field("确认的结论").fill("按原列顺序导出");
   await field("适用组件").fill("CSV");
   await field("适用版本").fill("v1");
+  await choose("原始消息", /主频道讨论新版导出/);
+  await choose("消息位置", /核查固定版本/);
   await choose("原始消息", /CSV-725 导出旧格式/);
   await choose("确认消息", /适用旧导出器/);
+  await page.screenshot({ path: "experience-sources.png" });
   await page.getByText("关联任务与报告", { exact: true }).click();
   await choose("来源任务", /核查固定版本/);
   await choose("任务报告", /导出保留初版列顺序/);
@@ -31,14 +34,22 @@ async page => {
   await page.getByText("导出保留初版列顺序", { exact: true }).waitFor();
   await page.screenshot({ path: "experience.png" });
   await page.getByText("停用经验", { exact: true }).click();
+  await choose("消息位置", /核查固定版本/);
   await choose("停用决定消息", /决定停用旧格式/);
   await field("替代版本").fill("v2");
   await button("确认停用经验").click();
   await button("查看停用消息").waitFor();
   await page.getByText("v2", { exact: true }).waitFor();
-  await button("查看原始消息").click();
-  await page.getByRole("region", { name: "消息时间线" }).locator('article[data-located="true"]').getByText("CSV-725 导出旧格式。", { exact: true }).waitFor();
   const action = page.getByRole("region", { name: "消息时间线" }).locator('article[data-located="true"]');
+  for (const [label, text] of [["查看停用消息", "决定停用旧格式。"], ["查看确认消息", "确认适用旧导出器。"]]) {
+    await button(label).click();
+    await action.getByText(text, { exact: true }).waitFor();
+    await button("查看项目经验").click();
+    await page.getByRole("button", { name: /旧版导出顺序/ }).click();
+  }
+  await button("查看原始消息").click();
+  await action.getByText("CSV-725 导出旧格式。", { exact: true }).waitFor();
+  await button("返回主频道").waitFor();
   await action.hover();
   await action.getByRole("button", { name: "收录项目经验" }).click();
   const dialog = page.getByRole("dialog", { name: "收录项目经验" });

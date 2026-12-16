@@ -96,6 +96,38 @@ it("从频道内可见原话选择经验来源，并跨页保留已选消息", a
   expect(screen.queryByLabelText(/消息 ID|成果 ID|任务 ID/)).toBeNull();
 });
 
+it("按消息所在位置翻页，跨区选原话和确认时保留来源", async () => {
+  const area = { ...scope, id: "archive", title: "旧版核对" };
+  const original = { ...source, subarea_id: area.id };
+  const another = { ...confirmed, id: "another", subarea_id: "other", content: "其他子区的决定" };
+  const request = libraryRequest({
+    ["GET " + channel + "/tasks?limit=100"]: { ...empty, items: [area, { ...area, id: "external", channel_id: "external", title: "其他频道" }] },
+    ["GET " + channel + "/history"]: { ...empty, items: [confirmed, another] },
+    ["GET " + channel + "/history?subarea_id=archive"]: { items: [another], next_cursor: "3" },
+    ["GET " + channel + "/history?subarea_id=archive&before=3"]: { ...empty, items: [original] },
+  });
+  render(<OperationsPanel section="experiences" scope={scope} members={[]} revision={0} request={request as ApiRequest} />);
+  fireEvent.click(screen.getByRole("button", { name: "新建经验" }));
+  const location = screen.getByLabelText("消息位置");
+  await within(location).findByRole("option", { name: /旧版核对/ });
+  expect(within(location).queryByRole("option", { name: /其他频道/ })).toBeNull();
+  const message = screen.getByLabelText("原始消息");
+  const confirmation = screen.getByLabelText("确认消息");
+  await within(confirmation).findByRole("option", { name: /确认继续用旧版导出/ });
+  expect(within(message).queryByRole("option", { name: /其他子区/ })).toBeNull();
+  fireEvent.change(confirmation, { target: { value: confirmed.id } });
+  fireEvent.change(location, { target: { value: area.id } });
+  fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
+  await within(message).findByRole("option", { name: /旧版导出从这一行开始/ });
+  fireEvent.change(message, { target: { value: original.id } });
+  expect(confirmation).toHaveValue(confirmed.id);
+  expect(confirmation).toHaveDisplayValue(/主频道.*确认继续用旧版导出/);
+  fireEvent.change(location, { target: { value: "" } });
+  expect(message).toHaveValue(original.id);
+  expect(message).toHaveDisplayValue(/旧版核对.*旧版导出从这一行开始/);
+  expect(screen.queryByRole("button", { name: "回到第一页" })).toBeNull();
+});
+
 it("选择停用决定和任务报告，按原编号打开报告并跳转到三条来源原话", async () => {
   const options = { task_id: "task", report_id: "report" };
   const report = { ...scope, id: "report", task_id: "task", report: "兼容报告", created_at: time };
