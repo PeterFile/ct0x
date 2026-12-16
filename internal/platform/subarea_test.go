@@ -100,6 +100,15 @@ func TestSubareaReadAndQuote(t *testing.T) {
 	checkPage("/messages?q=101", area.ID)
 	checkPage("/messages?message_id="+string(area.ID), area.ID)
 	checkPage("/messages?message_id=" + string(quote.ID) + "&" + subarea)
+	var tasks domain.Page[domain.Task]
+	consoleREST(t, f.fixture, channelAPI(f.scope)+"/tasks", &tasks)
+	if len(tasks.Items) != 1 || tasks.Items[0].Preview == nil {
+		t.Fatal("没有返回子区摘要")
+	}
+	latest := tasks.Items[0].Preview
+	if latest.Excerpt != area.Content || latest.SenderID != area.SenderID || !latest.CreatedAt.Equal(area.CreatedAt) {
+		t.Fatal("子区摘要未取本区最后一条发言")
+	}
 	var preview domain.Page[domain.InboxMessage]
 	consoleREST(t, f.fixture, channelAPI(f.scope)+"/inbox?"+subarea, &preview)
 	if len(preview.Items) != 1 || preview.Items[0].ID != area.ID {
@@ -187,6 +196,10 @@ func TestSubareaBackgroundDelegation(t *testing.T) {
 	recorded, err := f.s.WorkReport(f.ctx, f.scope, f.task.ID, report.ID)
 	if err != nil || recorded.Report != "样本无缺失" {
 		t.Fatalf("未保留委派报告 %v", err)
+	}
+	tasks, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
+	if err != nil || len(tasks.Items) != 1 || tasks.Items[0].Preview != nil {
+		t.Fatalf("后台消息不能作为子区摘要 %v", err)
 	}
 	for _, id := range []domain.ID{delegated.NoticeMessageID, report.NoticeMessageID} {
 		page, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{MessageID: id})

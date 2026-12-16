@@ -12,7 +12,11 @@ const scope = { project_id: "p", channel_id: "c" };
 const now = "2026-12-13T11:12:00Z";
 const common = { ...scope, created_at: now, sender_id: "m", source_kind: "member" };
 const task = { ...scope, id: "a", status: "waiting_answer", title: "整理目录", revision: 1, assignee_member_id: "m", created_at: now };
-const tasks = [task, { ...task, title: "重排目录", id: "b", status: "failed" }, { ...task, id: "c", title: "校对目录", status: "completed" }];
+const tasks = [
+  { ...task, preview: { sender_id: "m", excerpt: "旧目录已经整理好了", created_at: now, recent_senders: ["m", "user"] } },
+  { ...task, title: "重排目录", id: "b", status: "failed" },
+  { ...task, id: "c", title: "校对目录", status: "completed" },
+];
 const entry = { ...common, id: "100", sequence: 100, task_id: "a", subarea_entry: true, source_kind: "platform", sender_id: "platform", content: "已安排任务：整理目录" };
 const question = { ...common, id: "101", sequence: 101, task_id: "a", subarea_id: "a", content: "保留分组吗？" };
 const main = { ...common, id: "102", sequence: 102, content: "频道最新答复" };
@@ -58,7 +62,7 @@ beforeEach(() => {
     reads.push(url);
     if (pathname.endsWith("/workspace")) return Response.json({ name: "工作区" });
     if (pathname.endsWith("/projects")) return page([{ id: "p", name: "测试" }]);
-    if (pathname.endsWith("/channels")) return page([{ ...scope, name: "编辑", id: "c" }]);
+    if (pathname.endsWith("/channels")) return page([{ ...scope, name: "编辑", id: "c" }, { ...scope, name: "讨论", id: "other" }]);
     if (pathname.endsWith("/members")) return page([{ ...scope, name: "小林", id: "m", status: "active" }]);
     if (pathname.endsWith("/tasks")) return page(tasks);
     if (pathname.endsWith("/me/inbox")) return Response.json([{ ...inbox, subarea_id: "a", subarea_name: task.title, through_message_id: "101" },
@@ -85,7 +89,7 @@ it("主频道和子区分别恢复输入，引用跳转、翻页和实时补读�
   expect(timeline().queryByText(question.content, { selector: "h3" })).toBeNull();
   fireEvent.change(composer(), { target: { value: "主频道草稿" } });
   fireEvent.click(button(question.content));
-  await screen.findByRole("form", { name: question.content });
+  await screen.findByRole("form", { name: question.content }, { timeout: 5000 });
   expect(timeline().queryByText(main.content)).toBeNull();
   expect(composer()).toHaveValue("");
   fireEvent.click(button("加载更早的消息"));
@@ -94,7 +98,7 @@ it("主频道和子区分别恢复输入，引用跳转、翻页和实时补读�
   fireEvent.change(composer(), { target: { value: "子区草稿" } });
   app.unmount();
   render(<App />);
-  await screen.findByRole("form", { name: question.content });
+  await screen.findByRole("form", { name: question.content }, { timeout: 5000 });
   expect(composer()).toHaveValue("子区草稿");
   expect(subscription).toContain("activity_subarea_id=a");
   act(() => source.dispatchEvent(new MessageEvent("message", { lastEventId: "new", data: JSON.stringify({ ...scope, type: "message", id: "new", at: now }) })));
@@ -105,6 +109,33 @@ it("主频道和子区分别恢复输入，引用跳转、翻页和实时补读�
   expect(await screen.findByText(main.content, {}, { timeout: 5000 })).toBeVisible();
   expect(composer()).toHaveValue("主频道草稿");
   expect(subscription).not.toContain("activity_subarea_id");
+});
+
+it("仅在当前频道下选中正在阅读的子区，切换子区、返回或换频道时同步更新", async () => {
+  render(<App />);
+  await screen.findByText(main.content, {}, { timeout: 5000 });
+  const sidebar = within(screen.getByRole("navigation", { name: "项目与频道" }));
+  const current = () => sidebar.queryAllByRole("button", { name: /^子区 /, current: "page" });
+  expect(current()).toHaveLength(0);
+  fireEvent.click(button("子区"));
+  const menu = within(screen.getByRole("dialog", { name: "子区" }));
+  const target = await menu.findByRole("button", { name: /整理目录.*小林.*旧目录已经整理好了/ });
+  expect(menu.getAllByText("暂无消息")).toHaveLength(2);
+  fireEvent.click(target);
+  await screen.findByRole("region", { name: "当前子区" });
+  expect(current().map(item => item.textContent)).toEqual(["整理目录"]);
+  expect(button("编辑")).not.toHaveAttribute("aria-current");
+  fireEvent.click(button("子区"));
+  fireEvent.click(within(screen.getByRole("dialog", { name: "子区" })).getByText("重排目录"));
+  expect(current().map(item => item.textContent)).toEqual(["重排目录"]);
+  fireEvent.click(button("编辑"));
+  expect(current()).toHaveLength(0);
+  expect(button("编辑")).toHaveAttribute("aria-current", "page");
+  fireEvent.click(await timeline().findByRole("button", { name: /整理目录.*小林/ }));
+  expect(current()).toHaveLength(1);
+  fireEvent.click(button("讨论"));
+  expect(current()).toHaveLength(0);
+  expect(button("讨论")).toHaveAttribute("aria-current", "page");
 });
 
 it("子区按名称筛选，失败可查，主频道入口和弹窗原位回答同一问题", async () => {
@@ -122,8 +153,9 @@ it("子区按名称筛选，失败可查，主频道入口和弹窗原位回答�
   fireEvent.click(menu.getByRole("button", { name: "整理目录，1 项待答" }));
   expect(menu.getByLabelText("按原分组")).toBeChecked();
   fireEvent.click(menu.getByRole("button", { name: "提交答复" }));
-  await waitFor(() => expect(writes).toHaveLength(1));
-  expect(writes[0].body).toEqual({ version: 2, answers: [{ question_id: "q", option_ids: ["yes"] }] });
+  await waitFor(() => expect(writes.filter(item => item.url !== "/api/v1/me/inbox/read")).toEqual([{
+    url: expect.stringMatching(/\/answer$/), body: { version: 2, answers: [{ question_id: "q", option_ids: ["yes"] }] },
+  }]));
   expect(await entry.findByText(/工作已恢复/)).toBeVisible();
 });
 

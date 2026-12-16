@@ -1,5 +1,5 @@
 import "./project-tree.css";
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, channelPath, errorText, projectPath, readLocal, request } from "../../api/client";
 import type { Channel, ChannelInput, Decision, Member, Policy, Project, ProjectInput, Scope, ScopeDeleteInput, ScopeDeleteReceipt, ScopeUpdate } from "../../api/types";
@@ -19,6 +19,7 @@ type Props = {
   channels?: Channel[];
   projectId?: string;
   channelId?: string;
+  currentSubarea?: { title: string; onSelect: () => void };
   error?: string;
   onProject: (id: string) => void;
   onChannel: (projectId: string, channelId: string) => void;
@@ -59,7 +60,7 @@ function channelLocation(channel: Channel) {
   return channelPath({ project_id: channel.project_id, channel_id: channel.id });
 }
 
-export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembers, projects, channels, projectId, channelId, error,
+export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembers, projects, channels, projectId, channelId, currentSubarea, error,
   onProject, onChannel, onMutation, onDeleted }: Props) {
   const marks = useMemo(() => projectMarks(projects ?? []), [projects]);
   const counts = useMemo(() => {
@@ -221,20 +222,26 @@ export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembe
     const taskDraft = hasTaskDraft?.(path);
     const archived = Boolean(current?.archived_at || channel.archived_at);
     const description = [archived && "已归档", unread && `${unread} 条未读`, count && `${count} 项待决`, chatDraft && "聊天草稿", taskDraft && "任务草稿"].filter(Boolean).join("，");
-    return <div className="tree-scope-row" key={channel.id} data-selected={channel.id === channelId} data-pending={count > 0}>
-      <button type="button" className="tree-channel" aria-current={channel.id === channelId ? "page" : undefined}
-        aria-label={channel.name} aria-description={description || undefined} title={description ? `${channel.name} · ${description}` : channel.name}
-        onClick={() => onChannel(channel.project_id, channel.id)}>
-        <Icon name={archived ? "archive" : "hash"} size={20} /><span>{channel.name}</span>
-        {(chatDraft || taskDraft) && <small className="channel-draft">草稿</small>}
-        {unread > 0 && <small className="inbox-unread" title={`${unread} 条未读`}>{unread}</small>}
-        {count > 0 && <small className="notification-count">{count}</small>}
-      </button>
-      <button type="button" className="icon-button channel-settings" disabled={busy} aria-label={`管理频道 ${channel.name}`} title="频道设置"
-        onClick={() => manage({ type: "channel", target: channel, path, parentArchived: !!current?.archived_at })}>
-        <Icon name="settings" size={16} />
-      </button>
-    </div>;
+    const child = channel.id === channelId ? currentSubarea : undefined;
+    const selected = channel.id === channelId && !child;
+    return <Fragment key={channel.id}>
+      <div className="tree-scope-row" data-selected={selected} data-pending={count > 0}>
+        <button type="button" className="tree-channel" aria-current={selected ? "page" : undefined}
+          aria-label={channel.name} aria-description={description || undefined} title={description ? `${channel.name} · ${description}` : channel.name}
+          onClick={() => onChannel(channel.project_id, channel.id)}>
+          <Icon name={archived ? "archive" : "hash"} size={20} /><span>{channel.name}</span>
+          {(chatDraft || taskDraft) && <small className="channel-draft">草稿</small>}
+          {unread > 0 && <small className="inbox-unread" title={`${unread} 条未读`}>{unread}</small>}
+          {count > 0 && <small className="notification-count">{count}</small>}
+        </button>
+        <button type="button" className="icon-button channel-settings" disabled={busy} aria-label={`管理频道 ${channel.name}`} title="频道设置"
+          onClick={() => manage({ type: "channel", target: channel, path, parentArchived: !!current?.archived_at })}>
+          <Icon name="settings" size={16} />
+        </button>
+      </div>
+      {child && <button type="button" className="tree-subarea" aria-current="page" onClick={child.onSelect}
+        title={child.title} aria-label={`子区 ${child.title}`}><span>{child.title}</span></button>}
+    </Fragment>;
   }
 
   function projectIcon(project: Project) {

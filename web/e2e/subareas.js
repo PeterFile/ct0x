@@ -3,6 +3,7 @@ async page => {
   const input = page.getByRole("textbox", { name: "消息", exact: true });
   const timeline = page.getByRole("region", { name: "消息时间线" });
   const menu = page.getByRole("dialog", { name: "子区", exact: true });
+  const branch = button(page, "子区 整理导出");
   const waiting = "整理导出，1 项待答";
   await page.setViewportSize({ width: 1280, height: 800 });
   await button(page, "测试").click();
@@ -22,12 +23,17 @@ async page => {
   const choice = root => root.getByRole("radio", { name: "JSON", exact: true });
   await timeline.getByText("选择导出格式", { exact: true }).waitFor();
   await page.getByRole("status", { name: "待我处理：1" }).waitFor();
+  await branch.waitFor();
+  if (await branch.getAttribute("aria-current") !== "page") throw Error("未选中当前子区");
   await page.screenshot({ path: "subarea-options.png" });
   await choice(timeline).check({ timeout: 12000 });
-  await button(page, "返回主频道").click();
+  await button(page, "群").click();
+  await branch.waitFor({ state: "detached" });
   await button(timeline, waiting).click();
   if (!await choice(timeline).isChecked()) throw Error("主频道入口丢失了子区选项");
   await button(page, "子区").click();
+  await menu.getByText(/小林：选择导出格式/).waitFor();
+  await page.screenshot({ path: "subarea-list.png" });
   await button(menu, waiting).click();
   if (!await choice(menu).isChecked()) throw Error("顶栏子区列表丢失了子区选项");
   await button(menu, "关闭子区").click();
@@ -57,6 +63,8 @@ async page => {
   await menu.getByRole("region", { name: "已完成" }).getByText("整理导出", { exact: true }).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
   await menu.getByRole("searchbox").fill("导出");
+  if (await menu.evaluate(el => el.scrollWidth > el.clientWidth + 1)) throw Error("窄屏子区弹层溢出");
+  await page.screenshot({ path: "subarea-list-mobile.png" });
   await menu.getByText("整理导出", { exact: true }).click();
   await timeline.getByText("已整理周末样本。", { exact: true }).waitFor();
   if (await input.inputValue() !== "子区草稿") throw Error("完工丢失草稿");

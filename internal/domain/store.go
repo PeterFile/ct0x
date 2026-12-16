@@ -237,6 +237,7 @@ type Reader interface {
 	ChannelTodos(Scope, PageQuery) (Page[ChannelTodo], error)
 	ChannelTodo(Scope, ID) (ChannelTodo, error)
 	Tasks(Scope, PageQuery) (Page[Task], error)
+	SubareaPreviews(Scope, []ID) (map[ID]*SubareaPreview, error)
 	Task(Scope, ID) (TaskDetails, error)
 	TaskView(Scope, ID) (TaskDetails, error)
 	TaskTextOrigin(Scope, ID) (TaskTextOrigin, error)
