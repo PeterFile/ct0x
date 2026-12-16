@@ -256,7 +256,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI, timeout time.Dur
 		if manual {
 			configured, useRPCModel = s.PiModel, false
 		}
-		s.PiModels = catalog.candidates(source, s.PiDefaultModel)
+		s.PiModels = catalog.candidates(s.PiDefaultModel)
 		var modelArgs []string
 		if configured.Valid() {
 			modelArgs = []string{"--provider", configured.Provider, "--model", configured.Model}
@@ -304,7 +304,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI, timeout time.Dur
 			api: state.Model.API, baseURL: state.Model.BaseURL, config: catalog.file, profile: profile,
 		}
 		s.PiConfigRevision = binding.piAccount.revision()
-		s.PiModels = catalog.candidates(source, s.PiDefaultModel, s.PiResolvedModel)
+		s.PiModels = catalog.candidates(s.PiDefaultModel, s.PiResolvedModel)
 		binding.piModels = s.PiModels
 		if !binding.piAccount.current() {
 			s.Evidence = piConfigChanged.Message

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -26,7 +25,6 @@ type piRun struct {
 	native          string
 	claim           [32]byte
 	dir, bindingDir string
-	egress          *nativeModelEgress
 	idle            *time.Timer
 	expires         time.Time
 	cancelled       bool
@@ -173,7 +171,6 @@ func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelectio
 		run.wire.ctx = ctx
 	}
 	var state piState
-	var gateway *piLocalGateway
 	for {
 		if !warm {
 			uncertain, startErr := p.startPi(ctx, run, req, account, event)
@@ -189,12 +186,8 @@ func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelectio
 			r.Process = run.identity
 		}
 		state, err = run.verifiedState(ctx, req, account.model, resolveAtLaunch)
-		if err == nil && resolveAtLaunch {
-			account.model = state.model()
-			account.api, account.baseURL = "", ""
-		}
-		if err == nil {
-			gateway, err = account.localGateway(state.Model.API, state.Model.BaseURL, false)
+		if err == nil && !resolveAtLaunch && account.baseURL != "" && (account.baseURL != state.Model.BaseURL || account.api != state.Model.API) {
+			err = piConfigChanged
 		}
 		if err != nil {
 			var problem domain.Problem
@@ -202,15 +195,6 @@ func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelectio
 				r.Reason = problem.Message
 			}
 			return r, err
-		}
-		if gateway != nil {
-			if run.egress == nil || slices.Contains(run.egress.piBypass, gateway.address) {
-				r.Reason = piEndpointDenied.Message
-				return r, piEndpointDenied
-			}
-			if _, err := piResponse(run.wire, "set_auto_retry", map[string]any{"enabled": false}); err != nil {
-				return r, err
-			}
 		}
 		if req.MCPToken == "" {
 			break
@@ -249,36 +233,10 @@ func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelectio
 		r.Reason = piConfigChanged.Message
 		return r, piConfigChanged
 	}
-	if gateway != nil {
-		gateway.active.Store(true)
-		run.egress.piLocal.Store(gateway)
-	}
 	cache := run.armPromptCache(req.PromptCacheKey)
 	err = runPi(run.wire, req, state, &r, event, compact)
 	if r.Provider != nil {
 		r.Provider.PiConfigRevision = account.revision()
-	}
-	if gateway != nil {
-		run.egress.piLocal.Store(nil)
-		gateway.active.Store(false)
-		failure := gateway.failure.Load()
-		if failure == nil && !gateway.verified.Load() && r.State == domain.RunSucceeded {
-			failure = &piModelMismatch
-		}
-		if failure != nil {
-			r.Text = ""
-			r.Reason = failure.Message
-			if r.Provider != nil {
-				r.Provider.Outcome = ""
-				if failure == &piUnreachable {
-					r.Provider.Outcome = domain.ModelNetworkFailure
-				}
-			}
-			if r.State != domain.RunUnknown && r.State != domain.RunAborted {
-				r.State = domain.RunFailed
-			}
-			err = errors.Join(err, *failure)
-		}
 	}
 	applied, clean := cache.finish()
 	retireAfterRun = !clean
@@ -494,9 +452,6 @@ func (p *Provider) closePi(id domain.ID, run *piRun) (absent, clean bool) {
 	if run.wire != nil {
 		clean = run.wire.close()
 		run.wire = nil
-	}
-	if run.egress != nil {
-		_ = run.egress.Close()
 	}
 	absent = run.identity.PGID == 0 || errors.Is(syscall.Kill(-run.identity.PGID, 0), syscall.ESRCH)
 	run.retired = true

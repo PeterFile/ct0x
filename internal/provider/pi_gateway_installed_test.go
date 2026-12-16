@@ -138,6 +138,9 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := os.Chmod(filepath.Join(home, "models.json"), 0644); err != nil {
+		t.Fatal(err)
+	}
 	p := New(canonicalPath(executable), filepath.Join(home, "missing-codex"), state)
 	defer p.Close()
 	r, err := NewRegistry(p)
@@ -261,8 +264,8 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 		}
 		t.Logf("calls=%d opened=%d claimed=%d closed=%d progress=%v", rounds-1, opened, claimed, closed, recorded)
 	})
-	if handshakes.Load() != requests.Load() {
-		t.Fatalf("model requests=%d handshake=%d", requests.Load(), handshakes.Load())
+	if handshakes.Load() != structured.Load() {
+		t.Fatalf("structured requests=%d handshake=%d", structured.Load(), handshakes.Load())
 	}
 	p.UsePiModel(domain.PiModel{Provider: "other", Model: "magpie/group/deepseek"})
 	status, err = p.ProbeProvider(t.Context(), "pi")

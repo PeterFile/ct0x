@@ -39,29 +39,6 @@ func TestPiModelEgressDestination(t *testing.T) {
 
 }
 
-func TestPiOptionalModelsJSON(t *testing.T) {
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if path, err := piOptionalModelsJSON(root); err != nil || path != "" {
-		t.Fatalf("absent models.json = (%q, %v)", path, err)
-	}
-	models := filepath.Join(root, "models.json")
-	if err := os.WriteFile(models, []byte(`{"providers":{}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if path, err := piOptionalModelsJSON(root); err != nil || path != models {
-		t.Fatalf("private models.json = (%q, %v)", path, err)
-	}
-	if err := os.Chmod(models, 0644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := piOptionalModelsJSON(root); err == nil {
-		t.Fatal("world-readable models.json was accepted")
-	}
-}
-
 func configuredPiFixture(t *testing.T, endpoint string) piAccountBinding {
 	t.Helper()
 	source := t.TempDir()
@@ -248,5 +225,32 @@ func TestPiConfiguredHTTPModelEndpoints(t *testing.T) {
 				t.Error("default port was rejected before checking the model")
 			}
 		}
+	}
+}
+
+func TestPiReadableModelCatalog(t *testing.T) {
+	source := t.TempDir()
+	path := filepath.Join(source, "models.json")
+	data := []byte(`{"providers":{"custom":{"api":"openai-completions","baseUrl":"http://localhost:3425/v1","models":[{"id":"group/deepseek"}]}}}`)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(path, filepath.Join(source, "another-name")); err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := readPiCatalog(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	models := catalog.candidates()
+	if len(models) != 1 || !models[0].LocalHTTP {
+		t.Fatalf("models=%v", models)
+	}
+	account := piAccountBinding{source: source, config: catalog.file, model: models[0].PiModel, api: piMachineAPI, baseURL: "http://localhost:3425/v1"}
+	if _, err := account.localGateway(account.api, account.baseURL, true); err != nil {
+		t.Fatal(err)
 	}
 }

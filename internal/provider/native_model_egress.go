@@ -49,7 +49,6 @@ type nativeModelEgress struct {
 	oauthBlock  atomic.Bool
 	piLocal     atomic.Pointer[piLocalGateway]
 	piAuth      atomic.Value
-	piBypass    []string
 	mu          sync.Mutex
 	closed      bool
 	pending     int

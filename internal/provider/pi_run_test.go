@@ -296,6 +296,9 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 }
 
 func TestPiProjectUsesPrivateSettings(t *testing.T) {
+	t.Setenv("HTTP_PROXY", "http://localhost:3456")
+	t.Setenv("NO_PROXY", "localhost")
+
 	root, source, project := t.TempDir(), t.TempDir(), t.TempDir()
 	original := []byte(`{"defaultProvider":"local","defaultModel":"fixture"}`)
 	if err := os.WriteFile(filepath.Join(source, "settings.json"), original, 0600); err != nil {
@@ -303,11 +306,18 @@ func TestPiProjectUsesPrivateSettings(t *testing.T) {
 	}
 	p := New("", "", root)
 	req := domain.RunRequest{ProviderID: "pi", SessionID: "test", CWD: project}
-	account := piAccountBinding{source: source, model: domain.PiModel{Provider: "local", Model: "fixture"}}
+	account := piAccountBinding{source: source, baseURL: "http://localhost:3425/v1", model: domain.PiModel{Provider: "local", Model: "fixture"}}
 	run := &piRun{dir: t.TempDir(), scope: nativeScope{binary: domain.ProviderSelection{Path: "/bin/echo"}}}
 	cmd, err := p.piCommand(run, req, account, "")
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, pair := range []string{"HTTP_PROXY=", "NO_PROXY="} {
+		for _, entry := range cmd.Env {
+			if strings.HasPrefix(entry, pair) && entry != pair+os.Getenv(strings.TrimSuffix(pair, "=")) {
+				t.Fatal("Pi 覆盖了用户代理配置")
+			}
+		}
 	}
 	profile := filepath.Join(run.dir, "profile")
 	if cmd.Path != "/bin/echo" || cmd.Dir != project || !slices.Contains(cmd.Env, "PI_CODING_AGENT_DIR="+profile) {
