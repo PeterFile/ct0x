@@ -12,10 +12,23 @@ function merge(first: Message[], second: Message[]) {
   return [...new Map([...first, ...second].map(message => [message.id, message])).values()].sort((a, b) => a.sequence - b.sequence);
 }
 
+type Gap = { end: number; before: string; after_sequence?: number };
+
+function olderGap(page: Page<Message>): Gap[] {
+  const end = page.items?.at(-1)?.sequence;
+  return end && page.next_cursor ? [{ end, before: page.next_cursor }] : [];
+}
+
+function newerGap(gap: Gap, page: Page<Message>): Gap[] {
+  const after_sequence = page.items?.at(-1)?.sequence;
+  return after_sequence && page.next_cursor ? [{ ...gap, after_sequence }] : [];
+}
+
 export function useFeed(path: string, messageRevision: number, live: boolean, subarea_id?: string) {
-  const [feed, setFeed] = useState<{ items: Message[]; cursor: string; ready: boolean }>({ items: [], cursor: "", ready: false });
+  const [feed, setFeed] = useState<{ items: Message[]; ready: boolean }>({ items: [], ready: false });
+  const [gaps, setGaps] = useState<Gap[]>([]);
   const [failure, setFailure] = useState("");
-  const [paging, setPaging] = useState(false);
+  const [paging, setPaging] = useState<Gap>();
   const latest = useRef(0);
   const unsettled = useRef(new Set<string>());
   const ready = useRef(false);
@@ -46,7 +59,8 @@ export function useFeed(path: string, messageRevision: number, live: boolean, su
           if (controller.signal.aborted) return;
           ready.current = true;
           for (const item of page.items ?? []) latest.current = Math.max(latest.current, item.sequence);
-          setFeed(previous => ({ ...previous, ready: true, cursor: page.next_cursor }));
+          setFeed(previous => ({ ...previous, ready: true }));
+          setGaps(olderGap(page));
           add(page.items ?? []);
         } else {
           const wasEmpty = latest.current === 0;
@@ -90,23 +104,43 @@ export function useFeed(path: string, messageRevision: number, live: boolean, su
     return () => controller.abort();
   }, [path, messageRevision, live, add, subarea_id]);
 
-  async function loadOlder() {
-    if (!feed.cursor || paging) return;
-    setPaging(true);
+  const loadAround = useCallback(async (source: Message, signal: AbortSignal) => {
+    const gap = gaps.find(item => (item.after_sequence ?? 0) < source.sequence && source.sequence < item.end);
+    if (!gap) return add([source]);
+    const neighbors = limit / 2;
+    const [older, newer] = await Promise.all([
+      history(`${path}/messages`, { subarea_id, before: String(source.sequence), limit: neighbors + 1 }, signal),
+      history(`${path}/messages`, { subarea_id, after_sequence: source.sequence, before: gap.before, limit: neighbors }, signal),
+    ]);
+    if (signal.aborted) return;
+    const previous = older.items?.filter(item => item.sequence > (gap.after_sequence ?? 0)) ?? [];
+    const remaining = newerGap(gap, newer);
+    if (previous.length > neighbors) {
+      const end = previous[neighbors - 1].sequence;
+      remaining.push({ end, before: String(end), after_sequence: gap.after_sequence });
+    }
+    setGaps(current => current.flatMap(item => item === gap ? remaining : item));
+    add([...previous.slice(0, neighbors), source, ...newer.items ?? []]);
+  }, [add, gaps, path, subarea_id]);
+
+  async function loadPage(gap: Gap) {
+    if (paging) return;
+    setPaging(gap);
     try {
-      const page = await history(`${path}/messages`, { subarea_id, before: feed.cursor });
+      const page = await history(`${path}/messages`, { subarea_id, before: gap.before, after_sequence: gap.after_sequence });
       if (!alive.current) return;
-      setFeed(previous => ({ ...previous, cursor: page.next_cursor === previous.cursor ? "" : page.next_cursor }));
+      const remaining = gap.after_sequence ? newerGap(gap, page) : page.next_cursor === gap.before ? [] : olderGap(page);
+      setGaps(current => current.flatMap(item => item === gap ? remaining : item));
       add(page.items ?? []);
       setFailure("");
     } catch (error) {
       if (alive.current) setFailure(errorText(error));
     } finally {
-      if (alive.current) setPaging(false);
+      if (alive.current) setPaging(undefined);
     }
   }
 
-  return { ...feed, failure, paging, add, loadOlder };
+  return { ...feed, failure, paging, gaps: new Map(gaps.map(gap => [gap.end, gap])), add, loadPage, loadAround };
 }
 
 type MessageAnchor = { message: string; offset: number };
@@ -124,7 +158,7 @@ export function captureReadingPosition(path: string) {
 
 export function useTimeline(path: string, visible: boolean, feed: ReturnType<typeof useFeed>, jump?: { id: string; ticket: number },
   subareaId?: string, onLocate?: (message: Message) => void) {
-  const { ready, items, add } = feed;
+  const { ready, items, loadAround } = feed;
   const location = streamKey(path, subareaId);
   const key = `aw:v1:position:${location}`;
   const [saved] = useState(() => readLocal<MessageAnchor | "latest">(key, "latest"));
@@ -207,8 +241,7 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
         return;
       }
       if (source && source.subarea_id === subareaId) {
-        add(page.items);
-        return;
+        return loadAround(source, controller.signal);
       }
       setFailure("无法定位该消息。");
       setTarget(null);
@@ -218,7 +251,7 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
       setTarget(null);
     });
     return () => controller.abort();
-  }, [path, missing, add, subareaId, onLocate]);
+  }, [path, missing, loadAround, subareaId, onLocate]);
 
   function restore() {
     const node = list.current;
