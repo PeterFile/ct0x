@@ -107,8 +107,8 @@ func completeTaskIfReady(tx domain.Transaction, events *[]domain.Event, scope do
 		return err
 	}
 	if owner.Worktree != nil {
-		revision, err := tx.WorktreeRevision(task.ProjectID, owner.ID)
-		if err != nil || revision == "" {
+		seal, err := tx.WorktreeSeal(task.ProjectID, owner.ID)
+		if err != nil || seal.Revision == "" {
 			return err
 		}
 	}

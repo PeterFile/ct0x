@@ -249,7 +249,7 @@ type Reader interface {
 	Attempt(ID, ID) (Attempt, error)
 	Changes(Scope, ChangesQuery) (Page[RunChanges], error)
 	ChangeFile(ID, ID, string) (WorktreeDiffPage, error)
-	WorktreeRevision(ID, ID) (string, error)
+	WorktreeSeal(ID, ID) (WorktreeSeal, error)
 	InterruptedWorktreeSource(Attempt) (ID, error)
 	WorktreeContinuationMatches(Wakeup, Attempt) (bool, error)
 	WorktreeApplication(ID, ID) (WorktreeApplication, error)

@@ -123,19 +123,15 @@ func (r repository) WorktreeVolumeRecord(projectID, attemptID domain.ID) (domain
 	return record, json.Unmarshal([]byte(raw), &record)
 }
 
-func (r repository) WorktreeRevision(projectID, attemptID domain.ID) (string, error) {
-	return r.auditRevision(projectID, attemptID, "worktree", "worktree_seal")
-}
-
-func (r repository) auditRevision(projectID, entityID domain.ID, entityType, eventType string) (string, error) {
-	var revision string
-	err := r.tx.QueryRowContext(r.ctx, `SELECT json_extract(payload_json, '$.revision') FROM audit_events INDEXED BY idx_audit_events_entity
-		WHERE entity_type=? AND entity_id=? AND project_id=? AND event_type=?
-		ORDER BY seq DESC LIMIT 1`, entityType, entityID, projectID, eventType).Scan(&revision)
+func (r repository) WorktreeSeal(projectID, attemptID domain.ID) (domain.WorktreeSeal, error) {
+	var seal domain.WorktreeSeal
+	err := r.tx.QueryRowContext(r.ctx, `SELECT payload_json FROM audit_events INDEXED BY idx_audit_events_entity
+		WHERE entity_type='worktree' AND entity_id=? AND project_id=? AND event_type='worktree_seal'
+		ORDER BY seq DESC LIMIT 1`, attemptID, projectID).Scan(jsonInto(&seal))
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+		return seal, nil
 	}
-	return revision, dbError(err)
+	return seal, dbError(err)
 }
 
 func (r repository) MessageRouteEvents(scope domain.Scope, id domain.ID) ([]domain.AuditEvent, error) {

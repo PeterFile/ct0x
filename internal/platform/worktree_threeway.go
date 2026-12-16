@@ -48,7 +48,7 @@ func (s *Service) readWorktreeThreeWay(ctx context.Context, projectID, attemptID
 	if state.application.State == domain.WorktreeApplicationConfirmed || state.application.State == domain.WorktreeApplicationApplied {
 		return domain.PreconditionFailed
 	}
-	if revision == "" || state.revision != revision {
+	if revision == "" || state.seal.Revision != revision {
 		return worktreeReviewError(workspacefs.ErrWorktreeReviewChanged)
 	}
 	resourceKey, err := s.checkWorktreeApplication(ctx, state)
@@ -62,14 +62,14 @@ func (s *Service) visitWorktreeThreeWay(ctx context.Context, state worktreeRevie
 	visit func(workspacefs.WorktreePreview, domain.WorktreeMergePlan, domain.WorktreeMergeBinding, workspacefs.WorktreeMergeDiff) error,
 ) error {
 	_, err := s.visitAttemptWorktree(ctx, state, false, func(preview workspacefs.WorktreePreview, diff workspacefs.WorktreeDiff) error {
-		if !preview.Changed || worktreeSealFromPreview(state.attempt.ID, preview, state.volume).Revision != state.revision {
+		if !preview.Changed || worktreeSealFromPreview(state.attempt.ID, preview, state.volume).Revision != state.seal.Revision {
 			return workspacefs.ErrWorktreeReviewChanged
 		}
 		return diff.VisitThreeWay(ctx, state.root, preview.Branch, func(merge workspacefs.WorktreeThreeWay, files workspacefs.WorktreeMergeDiff) error {
 			if err := checkWorktreeRoot(state.root, resourceKey); err != nil {
 				return err
 			}
-			version := hash(strings.Join([]string{state.revision, resourceKey, merge.Repository, preview.Branch, merge.Target, merge.Tree,
+			version := hash(strings.Join([]string{state.seal.Revision, resourceKey, merge.Repository, preview.Branch, merge.Target, merge.Tree,
 				strconv.FormatBool(merge.Dirty), strconv.FormatBool(len(merge.Conflicts) > 0)}, "\x00"))
 			plan := domain.WorktreeMergePlan{
 				Version: version, Branch: worktreeBranch(preview.Branch), BaseCommit: preview.BaseCommit, TargetCommit: merge.Target,
