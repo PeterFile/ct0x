@@ -122,7 +122,7 @@ func decideChatAdmission(tx domain.Transaction, events *[]domain.Event, source d
 	}
 	question := "由谁负责这个子区？"
 	if len(workers) == 0 {
-		question = "没有可用的负责人，请检查成员和运行器。"
+		question = "没有可用的负责人，请检查成员和 Agent。"
 	}
 	options := make([]domain.DecisionOption, 0, len(workers)+1)
 	for _, worker := range workers {

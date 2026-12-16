@@ -1,0 +1,83 @@
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import { Icon } from "../Icon";
+import "./choice-select.css";
+
+type Choice = { value: string; label: string; detail?: string };
+
+export function ChoiceSelect({ label, name, value, options, onChange, placeholder, disabled, searchable }: {
+  label: string; name?: string; value: string; options: readonly Choice[]; onChange: (value: string) => void;
+  placeholder?: string; disabled?: boolean; searchable?: boolean;
+}) {
+  const id = useId();
+  const menu = useRef<HTMLDivElement>(null);
+  const active = useRef<HTMLDivElement>(null);
+  const [query, setQuery] = useState<string>();
+  const [highlight, setHighlight] = useState<string>();
+  const open = !disabled && query !== undefined;
+  const selected = options.find(item => item.value === value);
+  const term = query?.trim().toLowerCase();
+  const matches = term ? options.filter(item =>
+    [item.label, item.value, item.detail].some(text => text?.toLowerCase().includes(term))) : options;
+  const index = Math.max(0, matches.findIndex(item => item.value === highlight));
+  const current = matches[index];
+
+  useLayoutEffect(() => {
+    if (open) menu.current?.scrollIntoView?.({ block: "nearest" });
+  }, [open, matches.length]);
+  useLayoutEffect(() => {
+    if (open) active.current?.scrollIntoView?.({ block: "nearest" });
+  }, [open, current?.value]);
+
+  function show() {
+    setHighlight(value);
+    setQuery("");
+  }
+  function choose(item: Choice) {
+    setQuery(undefined);
+    onChange(item.value);
+  }
+
+  return <div className="choice-select">
+    <label htmlFor={id}>{label}</label>
+    {name && <input type="hidden" name={name} value={value} disabled={disabled} />}
+    <div className="choice-field">
+      <input id={id} role="combobox" autoComplete="off" disabled={disabled} readOnly={!searchable}
+        aria-autocomplete={searchable ? "list" : "none"} aria-expanded={open}
+        aria-controls={open ? id + "-list" : undefined}
+        aria-activedescendant={open && current ? id + "-" + index : undefined}
+        placeholder={open && searchable ? `搜索${label}` : placeholder}
+        value={open && searchable ? query : selected?.label ?? value}
+        onBlur={() => setQuery(undefined)} onClick={() => { if (!open) show(); }}
+        onChange={event => { setHighlight(undefined); setQuery(event.currentTarget.value); }}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+          const key = event.key;
+          if (!open && searchable && key.length === 1 && !event.ctrlKey && !event.metaKey) event.currentTarget.select();
+          if (key === "Escape" && !open) return;
+          if (!["Escape", "Enter", "ArrowUp", "ArrowDown"].includes(key) && (searchable || key !== " ")) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (key === "Escape") setQuery(undefined);
+          else if (!open) show();
+          else if (key === "Enter" || key === " ") {
+            if (current) choose(current);
+          } else if (matches.length) {
+            const next = (index + (key === "ArrowUp" ? -1 : 1) + matches.length) % matches.length;
+            setHighlight(matches[next].value);
+          }
+        }} />
+      <Icon name="down" size={16} />
+      {open && <div className="choice-menu" id={id + "-list"} role="listbox" aria-label={label} ref={menu}
+        onMouseDown={event => event.preventDefault()}>
+        {matches.map((item, i) => <div key={item.value} role="option" id={id + "-" + i}
+          aria-selected={item.value === value} data-highlight={index === i} ref={index === i ? active : undefined}
+          onClick={() => choose(item)}>
+          <span>{item.label}</span>
+          {item.detail && <small>{item.detail}</small>}
+          {item.value === value && <Icon name="check" size={16} />}
+        </div>)}
+        {!matches.length && <p role="status">{term ? "没有匹配项" : "暂无可选项"}</p>}
+      </div>}
+    </div>
+  </div>;
+}

@@ -29,7 +29,7 @@ func (r *Registry) OpenTerminal(ctx context.Context, start domain.TerminalStart,
 	r.mu.Unlock()
 	d, ok := r.selected[start.ProviderID]
 	if closed || !ok || d.production == nil || d.Transport != TransportPTY || d.install() != domain.InstallPresent {
-		return nil, domain.Problem{Code: domain.Unavailable, Message: "所选人工终端运行器不可用"}
+		return nil, domain.Problem{Code: domain.Unavailable, Message: "所选人工终端不可用"}
 	}
 	capsule, err := d.stage(ctx)
 	if err != nil {

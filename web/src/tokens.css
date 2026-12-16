@@ -56,7 +56,7 @@
   --border-accent: var(--rule-width) solid var(--color-accent);
   --border-control: var(--rule-width) solid var(--color-muted);
   --opacity-disabled: 0.6;
-  --focus-ring: 2px solid var(--color-focus);
+  --focus-ring: 1px solid var(--color-accent);
   --focus-offset: 4px;
   --motion-duration: 160ms;
   --motion-ease: ease-out;

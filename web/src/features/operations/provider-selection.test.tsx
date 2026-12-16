@@ -12,7 +12,7 @@ const codex: ProviderStatus = {
   evidence: "Codex 本地 App Server 已握手，模型服务未探测", checked_at: "2026-12-02T00:00:00Z",
 };
 
-it("安装候选接口成功返回空列表时仍显示 Registry 的运行器状态", async () => {
+it("安装候选接口成功返回空列表时仍显示 Registry 的 Agent 状态", async () => {
   const request = vi.fn(async (path: string) => {
     if (path === "/api/v1/providers") return [codex];
     if (path === "/api/v1/providers/candidates") return [];
@@ -25,7 +25,7 @@ it("安装候选接口成功返回空列表时仍显示 Registry 的运行器状
   expect(card.getByText("未检测")).toBeVisible();
   expect(card.queryByText("模型连通性事件")).toBeNull();
   expect(card.queryByRole("combobox")).toBeNull();
-  expect(screen.queryByText("没有运行器检测记录。")).toBeNull();
+  expect(screen.queryByText("没有 Agent 检测记录。")).toBeNull();
 });
 
 it.each([

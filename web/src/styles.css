@@ -46,7 +46,8 @@ button:where([aria-expanded=true], [aria-pressed=true], [aria-current=page]) { c
   font-size: 0.9375rem;
   line-height: 1.4;
 }
-:where(input, textarea, select):focus-visible { outline-offset: 0; }
+:where(input, textarea, select):focus-visible { outline-offset: -1px; }
+:where(input, textarea, select):is(:user-invalid, [aria-invalid=true]):focus-visible { outline-offset: 2px; }
 :where(input, textarea, select):disabled { opacity: var(--opacity-disabled); cursor: not-allowed; }
 :where(input, textarea, select):enabled:hover { border-color: #646470; }
 :where(input, textarea, select):is(:user-invalid, [aria-invalid=true]) { border-color: var(--color-danger); }

@@ -25,7 +25,7 @@ func reopenTask(tx domain.Transaction, scope domain.Scope, task domain.TaskDetai
 		return domain.Problem{Code: domain.PreconditionFailed, Message: "负责人已离开，原任务和变更已保留。可重新邀请或明确指定其他负责人。"}
 	}
 	if !eligible(member) {
-		return domain.Problem{Code: domain.PreconditionFailed, Message: "负责人当前不可用，请检查其运行器和频道设置。原任务和变更已保留。"}
+		return domain.Problem{Code: domain.PreconditionFailed, Message: "负责人当前不可用，请检查其 Agent 和频道设置。原任务和变更已保留。"}
 	}
 	previous, err := tx.Attempt(scope.ProjectID, task.CompletedAttemptID)
 	if err != nil {

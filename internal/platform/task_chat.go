@@ -138,7 +138,7 @@ func proposeTaskHandover(tx domain.Transaction, events *[]domain.Event, source d
 		return nil, err
 	}
 	if !eligible(member) {
-		return nil, domain.Problem{Code: domain.Forbidden, Message: "该成员当前不能接手此任务，请核对执行资格和运行器"}
+		return nil, domain.Problem{Code: domain.Forbidden, Message: "该成员当前不能接手此任务，请核对执行资格和 Agent"}
 	}
 	d := domain.Decision{ID: newID(), Scope: source.Scope, TaskID: task.ID, TaskRevision: task.Revision, AssignmentID: task.Assignment.ID,
 		MandateID: task.Mandate.ID, AuthorityGeneration: task.Mandate.AuthorityGeneration, Kind: domain.HandoverDecision,

@@ -119,7 +119,7 @@ func (s *Service) delegationEligibility(r domain.Reader, member domain.Member, t
 		return err
 	}
 	if !s.supportsMCPTools(s.nodeProviderStatus(node, member.ProviderID)) {
-		return domain.Problem{Code: domain.Forbidden, Message: "该成员的运行器没有可用的报告回交工具通道"}
+		return domain.Problem{Code: domain.Forbidden, Message: "该成员的 Agent 没有可用的报告回交工具通道"}
 	}
 	return nil
 }

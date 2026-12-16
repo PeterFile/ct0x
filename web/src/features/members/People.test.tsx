@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { MemberIdentities } from "../../Avatar";
-import type { AgentProfile, Member } from "../../api/types";
+import type { AgentProfile, Member, ProviderStatus } from "../../api/types";
 import { Members, Profiles } from "./People";
 
 const created_at = "2026-12-03T12:00:00Z";
@@ -146,7 +146,45 @@ it("成员操作按键盘顺序打开、取消移出并返回同一人，已退�
   expect(screen.getByRole("button", { name: /成员操作 蓝鲸/ })).toHaveFocus();
 });
 
-it("Pi 模板可覆盖模型或沿用运行器，切换运行器不带入旧模型", async () => {
+const pi: ProviderStatus = {
+  id: "pi", name: "Pi", install: "installed", account: "logged_in", connectivity: "unchecked", transport: "rpc",
+  trust: "trusted_local", mcp_tool_route: false, checked_at: created_at,
+  capabilities: { resume: false, append_input: false, mcp: false, compact: false, usage: false, sandbox: false },
+  pi_models: [{ provider: "magpie", model: "group/deepseek" }, { provider: "magpie", model: "group/second" }],
+};
+const codex = { ...pi, id: "codex", name: "Codex", transport: "app-server", pi_models: undefined };
+
+it("用键盘搜索和选择 Agent，取消搜索保留原值，人工终端不参与选择", async () => {
+  const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json({}));
+  vi.stubGlobal("fetch", save);
+  render(<Members path="/channel" providers={[pi, codex, { ...pi, id: "sh", name: "终端", transport: "pty" }]}
+    profiles={[]} members={[]} onMention={vi.fn()} onMutation={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
+  fireEvent.change(screen.getByLabelText("名称"), { target: { value: "蓝鲸" } });
+  const agent = screen.getByRole("combobox", { name: "Agent" });
+  agent.focus();
+  fireEvent.keyDown(agent, { key: "ArrowDown" });
+  expect(screen.getByRole("listbox")).toBeVisible();
+  expect(screen.queryByRole("option", { name: /终端/ })).toBeNull();
+  fireEvent.keyDown(agent, { key: "ArrowDown" });
+  fireEvent.keyDown(agent, { key: "Enter" });
+  expect(agent).toHaveValue("Codex");
+  fireEvent.change(agent, { target: { value: "PI" } });
+  expect(screen.getByRole("option", { name: /Pi/ })).toBeVisible();
+  expect(screen.queryByRole("option", { name: /Codex/ })).toBeNull();
+  fireEvent.keyDown(agent, { key: "Enter", isComposing: true });
+  expect(screen.getByRole("listbox")).toBeVisible();
+  fireEvent.keyDown(agent, { key: "Escape" });
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(agent).toHaveFocus();
+  expect(agent).toHaveValue("Codex");
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(JSON.parse(String(save.mock.calls[0][1].body))).toMatchObject({ provider_id: "codex" });
+});
+
+it("Pi 模板可覆盖模型或沿用 Agent 设置，切换 Agent 不带入旧模型", async () => {
   const profile: AgentProfile = {
     id: "template", workspace_id: "w", name: "林青", role: "开发", provider_id: "pi", model: "magpie/group/second",
     tools: [], created_at, updated_at: created_at,
@@ -154,19 +192,16 @@ it("Pi 模板可覆盖模型或沿用运行器，切换运行器不带入旧模�
   const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json(profile));
   vi.stubGlobal("fetch", save);
   const onMutation = vi.fn();
-  render(<Profiles profiles={[profile]} providers={[{
-    id: "pi", name: "Pi", install: "installed", account: "logged_in", connectivity: "unchecked", transport: "rpc",
-    trust: "trusted_local", mcp_tool_route: false, checked_at: created_at,
-    capabilities: { resume: false, append_input: false, compact: false, usage: false, sandbox: false, mcp: false },
-    pi_models: [{ provider: "magpie", model: "group/deepseek" }, { provider: "magpie", model: "group/second" }],
-  }]} onMutation={onMutation} />);
+  render(<Profiles profiles={[profile]} providers={[pi, codex]} onMutation={onMutation} />);
   for (const model of ["magpie/group/deepseek", ""]) {
     fireEvent.click(screen.getByRole("button", { name: "编辑模板" }));
-    const runner = screen.getByLabelText("运行器");
+    const runner = screen.getByRole("combobox", { name: "Agent" });
     expect(screen.getByLabelText("模型")).toHaveValue("magpie/group/second");
-    fireEvent.change(runner, { target: { value: "codex" } });
+    fireEvent.click(runner);
+    fireEvent.click(screen.getByRole("option", { name: /Codex/ }));
     expect(screen.getByLabelText("模型")).toHaveValue("");
-    fireEvent.change(runner, { target: { value: "pi" } });
+    fireEvent.click(runner);
+    fireEvent.click(screen.getByRole("option", { name: /Pi/ }));
     fireEvent.change(screen.getByLabelText("模型"), { target: { value: model } });
     fireEvent.click(screen.getByRole("button", { name: "保存模板" }));
     await screen.findByRole("button", { name: "编辑模板" });

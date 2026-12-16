@@ -18,7 +18,7 @@ import (
 const (
 	messageRouteOperation    = "send_message"
 	messageRouteReceipt      = "chat_route_receipt"
-	noChatRecipient          = "暂无成员可接话，请先添加成员或检查运行器，再重新安排"
+	noChatRecipient          = "暂无成员可接话，请先添加成员或检查 Agent，再重新安排"
 	messageRouteSaveDeadline = 5 * time.Second
 	routeWorkers             = 16
 )

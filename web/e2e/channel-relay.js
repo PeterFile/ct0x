@@ -5,11 +5,33 @@ async page => {
   await page.getByLabel("名称", { exact: true }).fill("Agent 空间开发");
   await button("创建").click();
   await page.getByRole("heading", { name: "日常", exact: true }).waitFor();
+  await page.route("**/api/v1/providers", async route => {
+    const response = await route.fetch();
+    const agents = await response.json();
+    await route.fulfill({ response, json: [...agents, { id: "offline", name: "离线测试", install: "missing" }] });
+  });
   await button("成员").click();
   for (const name of ["Yangjian", "codex", "离线成员"]) {
     await button("添加成员").click();
     await page.getByLabel("名称", { exact: true }).fill(name);
-    await page.getByLabel("运行器", { exact: true }).fill(name === "离线成员" ? "offline" : "test");
+    if (name === "codex") await page.setViewportSize({ width: 390, height: 720 });
+    const agent = page.getByRole("combobox", { name: "Agent", exact: true });
+    await agent.click();
+    const test = page.getByRole("option", { name: /^test/i });
+    await test.waitFor();
+    if (name === "Yangjian") {
+      const focus = await agent.evaluate(field => getComputedStyle(field).outlineWidth);
+      if (focus !== "1px") throw Error("Agent 控件焦点未使用细线");
+      await page.screenshot({ path: "agent-options.png" });
+      await agent.press("Escape");
+      await agent.press("ArrowDown");
+      await agent.press("Enter");
+      if ((await agent.inputValue()).toLowerCase() !== "test") throw Error("键盘未选中测试 Agent");
+    } else {
+      if (name === "codex") await page.screenshot({ path: "agent-mobile.png" });
+      await (name === "离线成员" ? page.getByRole("option", { name: /离线测试/ }) : test).click();
+    }
+    if (name === "codex") await page.setViewportSize({ width: 1440, height: 900 });
     await button("保存").click();
     await page.getByRole("heading", { name: "添加成员" }).waitFor({ state: "hidden" });
   }
