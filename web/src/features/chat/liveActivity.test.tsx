@@ -271,13 +271,26 @@ it("keeps concurrent commands distinct and separates tool summaries across reply
   expect(reads[0]).toBeVisible();
   expect(reads[2]).not.toBeVisible();
   expect(screen.getByText("列名一致。")).toBeVisible();
-  expect(screen.getAllByText("运行命令")).toHaveLength(2);
+  expect(screen.getByText("运行测试")).toBeVisible();
+  expect(screen.getByText("静态检查")).toBeVisible();
   expect(screen.getByText("go test")).toBeVisible();
   expect(screen.getByText("go vet")).toBeVisible();
   expect(screen.getAllByText("进行中")).toHaveLength(2);
   rerender(<LiveActivity {...props} activity={send(4, { closed: true, state: "unknown", tools })} />);
   expect(screen.getAllByText("结果待核对")).toHaveLength(2);
   expect(screen.queryByText("进行中")).toBeNull();
+});
+
+it("运行中只按公开命令摘要区分操作，缺少摘要时保留通用名称", () => {
+  const tools = ["ls", "head", "sed", "grep", "sleep", "隐藏内容 && secret"].map((summary, i) =>
+    ({ kind: "command", name: "bash", state: "running", index: i + 1, summary }));
+  render(<LiveActivity {...props} activity={liveRun()(1, { tools })} />);
+  const group = screen.getByRole("group", { name: "工具进度" });
+  for (const [i, title] of ["查看目录", "读取开头", "处理文本", "搜索文本", "暂停执行", "运行命令"].entries()) {
+    const row = within(group).getByLabelText(`工具操作 · ${title} · 第 ${i + 1} 项`);
+    expect(row).toHaveTextContent(i === 5 ? "bash" : tools[i].summary);
+  }
+  expect(group).not.toHaveTextContent(/隐藏内容|secret/);
 });
 
 it("waits for a closed receipt after cancellation, even as another run interleaves", async () => {

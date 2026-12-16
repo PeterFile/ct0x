@@ -9,12 +9,12 @@ import { publicTool, type LivePart, type LiveRunActivity, type LiveTool } from "
 import type { AgentRun, Attempt, Member, Message, ReplySteps } from "../../api/types";
 import { MessageContent } from "./MessageContent";
 import type { PreviewReference } from "./MessageContent";
+import { toolAction } from "../toolAction";
 import { recipientNames } from "./mentions";
 import { useDecisionExpiry } from "../inbox/Inbox";
 import "./live.css";
 
 const TraceDialog = lazy(() => import("../trace/TraceDialog").then(module => ({ default: module.TraceDialog })));
-const actions = { read: "读取文件", write: "写入文件", edit: "编辑文件", command: "运行命令", connector: "调用连接器", tool: "调用工具" };
 const icons = { read: "file", write: "write", edit: "edit", command: "terminal", connector: "providers", tool: "settings" } as const;
 const toolStatus = { pending: "等待执行", running: "进行中", succeeded: "已完成", failed: "失败" };
 const clock = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit" });
@@ -52,8 +52,7 @@ function segments(activity: ReadonlyMap<string, LiveRunActivity>, history: reado
 
 function ToolRows({ tools }: { tools: LiveTool[] }) {
   return tools.map(tool => {
-    const name = tool.name && !/^[a-z][\w.]*$/i.test(tool.name) ? tool.name : actions[tool.kind];
-    const target = tool.summary || (name !== tool.name ? tool.name : undefined);
+    const { name, detail: target } = toolAction(tool);
     return <details className="live-tool" key={tool.index} data-state={tool.uncertain ? "uncertain" : tool.state}
       aria-label={`工具操作 · ${name} · 第 ${tool.index} 项`}>
       <summary>
