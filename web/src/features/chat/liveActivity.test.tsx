@@ -218,21 +218,21 @@ it("preserves a completed message before a tool when the provider starts another
   expect(screen.getByRole("article")).toHaveTextContent(/先查文件。.*读取样例.*已完成.*已读取。/);
 });
 
-it("collapses only adjacent successful tools and keeps failures and active work visible", () => {
+it("groups successes across an uninterrupted tool span and keeps failures and active work visible", () => {
   const send = liveRun();
   const states = ["succeeded", "succeeded", "failed", "succeeded", "running", "succeeded", "succeeded"];
   const tools = states.map((state, index) => ({ ...read, index: index + 1, name: "检查" + index, state }));
   let activity = send(1, { tools });
   const { rerender } = render(<LiveActivity {...props} activity={activity} />);
-  const summaries = screen.getAllByText("已完成 2 项工具操作");
-  expect(summaries).toHaveLength(2);
+  const summary = screen.getByText("已完成 5 项");
+  expect(screen.getByText("1 项失败")).toBeVisible();
   expect(screen.getByText("检查0")).not.toBeVisible();
   expect(screen.getByText("检查2")).toBeVisible();
-  expect(screen.getByText("检查3")).toBeVisible();
+  expect(screen.getByText("检查3")).not.toBeVisible();
   expect(screen.getByText("检查4")).toBeVisible();
-  fireEvent.click(summaries[0]);
+  fireEvent.click(summary);
   expect(screen.getByText("检查0")).toBeVisible();
-  expect(screen.getByText("检查5")).not.toBeVisible();
+  expect(screen.getByText("检查5")).toBeVisible();
   for (let index = 8; index <= 88; index++) {
     tools.push({ ...read, index, name: "归档" + index, state: "succeeded" });
     activity = send(index - 6, { tools: [tools[4], ...tools.slice(-11).filter(t => t !== tools[4])] });
@@ -244,6 +244,31 @@ it("collapses only adjacent successful tools and keeps failures and active work 
   expect(screen.getByText("进行中")).toBeVisible();
   expect(screen.queryByText("检查0")).toBeNull();
   expect(screen.getByText("归档88")).toBeInTheDocument();
+});
+
+it("keeps concurrent commands distinct and separates tool summaries across reply text", () => {
+  const send = liveRun();
+  const completed = { ...read, state: "succeeded" };
+  const command = { kind: "command", state: "running", name: "bash", index: 3, summary: "go test" };
+  send(1, { tools: [completed, { ...completed, index: 2 }] });
+  send(2, { text: "列名一致。" });
+  const tools = [command, { ...command, index: 4, summary: "go vet" },
+    { ...completed, index: 5 }, { ...completed, index: 6 }];
+  const { rerender } = render(<LiveActivity {...props} activity={send(3, { tools })} />);
+  const summaries = screen.getAllByText("已完成 2 项");
+  expect(summaries).toHaveLength(2);
+  fireEvent.click(summaries[0]);
+  const reads = screen.getAllByText("读取样例");
+  expect(reads[0]).toBeVisible();
+  expect(reads[2]).not.toBeVisible();
+  expect(screen.getByText("列名一致。")).toBeVisible();
+  expect(screen.getAllByText("运行命令")).toHaveLength(2);
+  expect(screen.getByText("go test")).toBeVisible();
+  expect(screen.getByText("go vet")).toBeVisible();
+  expect(screen.getAllByText("进行中")).toHaveLength(2);
+  rerender(<LiveActivity {...props} activity={send(4, { closed: true, state: "unknown", tools })} />);
+  expect(screen.getAllByText("结果待核对")).toHaveLength(2);
+  expect(screen.queryByText("进行中")).toBeNull();
 });
 
 it("waits for a closed receipt after cancellation, even as another run interleaves", async () => {

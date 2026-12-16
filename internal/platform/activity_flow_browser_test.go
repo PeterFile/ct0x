@@ -47,6 +47,7 @@ func TestActivityFlowBrowser(t *testing.T) {
 			Key: id, Kind: kind, State: state, LiveToolDetails: domain.LiveToolDetails{Name: name, Summary: summary},
 		}}
 	}
+	const lint = "npm run check.projects.experimental.column.integration.samples.export.layout"
 	steps := []domain.ProviderActivity{
 		{Phase: domain.LiveThinking},
 		{Phase: domain.LiveResponding, Text: "我"},
@@ -56,6 +57,8 @@ func TestActivityFlowBrowser(t *testing.T) {
 		tool("private-sample", "读取样例", "导出样例.csv", domain.LiveRead, domain.LiveToolSucceeded),
 		tool("private-headers", "核对列名", "旧版表头.csv", domain.LiveRead, domain.LiveToolSucceeded),
 		tool("private-test", "运行测试", "go test ./...", domain.LiveCommand, domain.LiveToolFailed),
+		tool("private-lint", "bash", lint, domain.LiveCommand, domain.LiveToolRunning),
+		tool("private-lint", "bash", lint, domain.LiveCommand, domain.LiveToolSucceeded),
 		{Phase: domain.LiveResponding, Text: "表头一致，测试未通过。"},
 		{Phase: domain.LiveResponding, Text: "我会排查失败原因。"},
 	}

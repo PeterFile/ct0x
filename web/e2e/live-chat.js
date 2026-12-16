@@ -32,7 +32,7 @@ async page => {
   await page.screenshot({ path: "chat-first-text.png" });
   await fixture("start-tool");
   await running.getByText("进行中", { exact: true }).waitFor();
-  await running.getByText("bash", { exact: true }).waitFor();
+  await running.getByText("运行命令", { exact: true }).waitFor();
   await running.getByText("go test", { exact: true }).waitFor();
   if (await running.getByText("fixture-tool-key").count()) throw new Error("native tool ID was rendered");
   await page.screenshot({ path: "live-desktop.png" });
