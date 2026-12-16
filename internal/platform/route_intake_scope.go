@@ -47,8 +47,13 @@ type routeSnapshot struct {
 	Quote         domain.Message
 	Tasks         []routeTask
 	Speakers      []routeSpeaker
+	CanAutoCreate bool `json:",omitempty"`
 	TextSources   []routeTextSource
 	RecentContext []routeContextSource
+}
+
+func (snap routeSnapshot) hasTarget() bool {
+	return len(snap.Speakers) != 0 || len(snap.Tasks) != 0 || snap.CanAutoCreate
 }
 
 func routeIdentity(input any) string {
@@ -80,13 +85,24 @@ func (s *Service) routeSnapshot(r domain.Reader, source domain.Message, setup ch
 	textSource := setup.quote
 	snap.Quote.Content = clipRouteText(snap.Quote.Content, routeproposal.MaxQuoteBytes, 0)
 	snap.Quote.Route = nil
+	snap.Speakers, snap.CanAutoCreate, err = s.routeSpeakerCandidates(r, setup)
+	if err != nil {
+		return snap, err
+	}
 	tasks, err := r.ActiveTasks(source.Scope)
 	if err != nil {
 		return snap, err
 	}
+	onlyTasks := len(snap.Speakers) == 0 && !snap.CanAutoCreate
 	for _, task := range tasks {
+		if onlyTasks && (task.Status != domain.TaskOpen || task.AssigneeMemberID == "") {
+			continue
+		}
 		snap.Tasks = append(snap.Tasks, routeTask{ID: task.ID, Title: clipRouteText(task.Title, 0, 120),
 			Goal: clipRouteText(task.Description, 0, 400), Revision: task.Revision, Status: task.Status})
+	}
+	if !snap.hasTarget() {
+		return snap, nil
 	}
 	snap.Tasks = rankCandidates(snap.Tasks, routeproposal.MaxTaskCandidates, func(t routeTask) int {
 		if t.ID == source.TaskID || t.ID == setup.quote.TaskID {
@@ -94,10 +110,6 @@ func (s *Service) routeSnapshot(r domain.Reader, source domain.Message, setup ch
 		}
 		return candidateScore(source.Content, t.ID, t.Title, t.Goal)
 	})
-	snap.Speakers, err = s.routeSpeakerCandidates(r, setup)
-	if err != nil {
-		return snap, err
-	}
 	snap.Speakers = rankCandidates(snap.Speakers, routeproposal.MaxSpeakerCandidates, func(m routeSpeaker) int {
 		return candidateScore(source.Content, m.ID, m.Name, m.Role)
 	})
@@ -132,14 +144,14 @@ func rankCandidates[T any](values []T, maximum int, score func(T) int) []T {
 	return values[:8]
 }
 
-func (s *Service) routeSpeakerCandidates(r domain.Reader, setup chatRouteSetup) ([]routeSpeaker, error) {
+func (s *Service) routeSpeakerCandidates(r domain.Reader, setup chatRouteSetup) ([]routeSpeaker, bool, error) {
 	scope, p, node := setup.channelScope(), setup.policy, setup.node
 	var speakers []routeSpeaker
 	count := 0
 	for q := (domain.PageQuery{Limit: 100}); ; {
 		page, err := r.Members(scope, q)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		count += len(page.Items)
 		for _, m := range page.Items {
@@ -155,13 +167,21 @@ func (s *Service) routeSpeakerCandidates(r domain.Reader, setup chatRouteSetup) 
 		}
 		q.Before = page.NextCursor
 	}
-	if len(speakers) != 0 || count >= max(p.MaxMembers, 1) || !allowPresetJoin(p) {
-		return speakers, nil
+	if len(speakers) != 0 {
+		return speakers, false, nil
+	}
+	canAdd, err := canAddChatMember(r, setup, count)
+	if err != nil || !canAdd {
+		return nil, false, err
+	}
+	canCreate := s.canCreateZeroMember(setup)
+	if !allowPresetJoin(p) {
+		return nil, canCreate, nil
 	}
 	for q := (domain.PageQuery{Limit: 100}); ; {
 		page, err := r.Profiles(q)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		for _, profile := range page.Items {
 			if !s.eligibleChatProfile(setup, profile) {
@@ -172,7 +192,7 @@ func (s *Service) routeSpeakerCandidates(r domain.Reader, setup chatRouteSetup) 
 				Role: clipRouteText(profile.Role, 0, 120), Identity: routeIdentity([2]any{profile, status.Selection()})})
 		}
 		if page.NextCursor == "" {
-			return speakers, nil
+			return speakers, canCreate, nil
 		}
 		q.Before = page.NextCursor
 	}

@@ -1,8 +1,8 @@
 package platform_test
 
 import (
+	"context"
 	"errors"
-
 	"testing"
 
 	"agentworkspace/internal/coordination/routeproposal"
@@ -10,20 +10,25 @@ import (
 )
 
 func TestPolicyChangeWithdrawsPendingDecisionWithoutChangingSource(t *testing.T) {
-	f := newFixture(t)
+	f, _ := routedFixture(t, testMessageRouter(func(context.Context, routeproposal.Request) (routeproposal.Proposal, error) {
+		return routeproposal.Proposal{Intent: routeproposal.NewWork, GoalSummary: "撰写核对记录"}, nil
+	}))
 	ch, err := f.s.CreateChannel(f.ctx, f.scope.ProjectID, domain.ChannelInput{Name: "另一频道"}, key("independent policy channel"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	control := f
 	control.scope.ChannelID = ch.ID
-	requestWork := fixtureRouteSpec{Intent: routeproposal.NewWork}
-	r := f.routedMessage(t, domain.MessageInput{Content: "请写一份待办核对记录 POL-111。"}, key("ask before policy update"), requestWork)
-	if r.Decision == nil {
+	for _, channel := range []fixture{f, control} {
+		channel.member(t, "撰写人甲", domain.Permanent)
+		channel.member(t, "撰写人乙", domain.Permanent)
+	}
+	r := f.routedMessage(t, domain.MessageInput{Content: "请写一份待办核对记录 POL-111。"}, key("ask before policy update"), fixtureRouteSpec{})
+	if r.Decision == nil || r.Decision.Question.Action != domain.ChooseOwner {
 		t.Fatalf("no decision: %+v", r)
 	}
-	unrelated := control.routedMessage(t, domain.MessageInput{Content: "请写一份另一频道的记录 POL-112。"}, key("unrelated question"), requestWork)
-	if unrelated.Decision == nil {
+	unrelated := control.routedMessage(t, domain.MessageInput{Content: "请写一份另一频道的记录 POL-112。"}, key("unrelated question"), fixtureRouteSpec{})
+	if unrelated.Decision == nil || unrelated.Decision.Question.Action != domain.ChooseOwner {
 		t.Fatalf("no control decision: %+v", unrelated)
 	}
 	if _, err := f.s.SavePolicy(f.ctx, r.Message.Scope, domain.PolicyInput{}, key("replace policy")); err != nil {
