@@ -194,6 +194,15 @@
 .message-reroute { max-width: 22rem; }
 .message-reroute select { max-width: 100%; }
 
+.message-footer, .message-buttons { display: contents; }
+.message-footer > .reply-progress { grid-column: 2; margin-top: 6px; overflow-wrap: anywhere; }
+.message-actions > .reply-progress { min-width: 0; }
+.message-actions:has(> .reply-progress) {
+  top: auto;
+  bottom: calc(100% - 2px);
+  max-width: calc(100% - 32px);
+}
+.message-actions:has(.reply-progress > p) { opacity: 1; pointer-events: auto; }
 .message-actions {
   display: flex;
   position: absolute;
@@ -213,7 +222,7 @@
 .message-actions .icon-button { width: 30px; height: 30px; border-radius: 6px; }
 .message-actions .icon-button:focus-visible { outline-offset: -2px; }
 .message-actions .icon-button:hover { background: #3a3a43; }
-.message-actions > span { margin-inline: 8px; font-size: var(--text-meta); }
+:is(.message-actions, .message-buttons) > span { margin-inline: 8px; font-size: var(--text-meta); }
 .message-latest {
   display: flex;
   align-items: center;

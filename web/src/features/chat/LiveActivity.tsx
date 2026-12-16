@@ -91,13 +91,14 @@ function Tools({ tools }: { tools: LiveTool[] }) {
   </div>;
 }
 
-export function ReplyProgress({ message, steps, memberLabel, waitingUntil }: {
-  message: Message; steps: ReplySteps; memberLabel: string; waitingUntil: number;
+export function ReplyProgress({ message, steps, memberLabel, waitingUntil, children }: {
+  message: Message; steps: ReplySteps; memberLabel: string; waitingUntil: number; children: ReactNode;
 }) {
   const waiting = !useDecisionExpiry(waitingUntil);
   const [tracing, setTracing] = useState(false);
   const preview = waiting ? steps.tools?.slice(-12) : undefined;
-  return <div className="reply-progress" role="group" aria-label="回复步骤">
+  const inline = waiting || steps.state !== "succeeded" || !!steps.failed || !!steps.uncertain;
+  const progress = <div className="reply-progress" role="group" aria-label="回复步骤">
     <button type="button" className="reply-trace" aria-haspopup="dialog" title="查看追踪" onClick={() => setTracing(true)}>
       <span className="sr-only">查看追踪</span>
       <span>{steps.cropped && "已记录 "}{steps.count} 个步骤{steps.cropped && "，部分省略"}</span>
@@ -115,6 +116,10 @@ export function ReplyProgress({ message, steps, memberLabel, waitingUntil }: {
       }))} />
     </>}
     {tracing && <ReplyTrace message={message} steps={steps} memberLabel={memberLabel} onClose={() => setTracing(false)} />}
+  </div>;
+  return <div className={inline ? "message-footer" : "message-actions"}>
+    {progress}
+    <div className={inline ? "message-actions" : "message-buttons"}>{children}</div>
   </div>;
 }
 
