@@ -24,6 +24,13 @@ async page => {
   };
   await checkBackground();
   await page.screenshot({ path: "delegation.png" });
+  const decision = timeline.getByRole("article").filter({ hasText: "周末订单沿用旧表头" }).first();
+  await decision.hover();
+  await button(decision, "收录项目经验").click();
+  const collection = page.getByRole("dialog", { name: "收录项目经验" });
+  await button(collection, "确认收录 1 条").click();
+  await collection.getByText("已收录 1 条项目经验", { exact: true }).waitFor();
+  await button(collection, "关闭").click();
   await button(area, "返回主频道").click();
   await timeline.getByText(/已完成.*已核对旧版表头/).waitFor();
   await checkBackground();

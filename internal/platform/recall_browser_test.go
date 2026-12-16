@@ -123,6 +123,16 @@ func TestRecallBrowser(t *testing.T) {
 				answer = append(answer, hit.Content)
 				t.Logf("跨区检索命中 %s，回读 %d 条", hit.Kind, len(nearby))
 			}
+			experiences := read(domain.ToolReadHistoryInput{Kind: "experience", Query: decision})
+			if len(experiences) != 1 || experiences[0].SubareaID != source || experiences[0].OriginalMessageID == "" {
+				t.Errorf("项目经验来源有误，命中 %d 条", len(experiences))
+			} else {
+				original := read(domain.ToolReadHistoryInput{MessageID: experiences[0].OriginalMessageID, Around: 1})
+				t.Logf("跨区检索命中 experience，回读 %d 条", len(original))
+				if len(original) != 2 || original[0].SubareaID != source || original[0].Content != decision || original[1].Content != result {
+					t.Error("不能从收录的经验回读同一子区的决定和答复")
+				}
+			}
 			out.Text = strings.Join(answer, "。")
 		default:
 			t.Error("出现意外执行者")

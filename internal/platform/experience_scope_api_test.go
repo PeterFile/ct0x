@@ -1,6 +1,7 @@
 package platform_test
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -43,6 +44,7 @@ func TestProjectExperienceUsesScopedMessagesAndReports(t *testing.T) {
 		}
 	}
 	input := experienceInput(localOriginal, localConfirmation, "本频道导出经验")
+	input.Decision = strings.Repeat("保留旧版表头", 500)
 	input.ReportID = report.ID
 	if reply := libraryRequest(t, server, "POST", path, "missing-task", "", input); reply.Code != http.StatusBadRequest {
 		t.Fatalf("report without a task returned HTTP %d", reply.Code)
@@ -61,15 +63,39 @@ func TestProjectExperienceUsesScopedMessagesAndReports(t *testing.T) {
 	if reply := libraryRequest(t, server, "POST", retirePath, "foreign-retirement", "", retire); reply.Code != http.StatusNotFound {
 		t.Fatalf("foreign retirement returned HTTP %d", reply.Code)
 	}
-	retire.RetirementMessageID = storedSourceMessage(t, f, domain.MessageInput{Content: "停用初版。", ReplyToMessageID: localOriginal.ID}, key("retire message")).ID
-	libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", retirePath, "retire", "", retire), 200)
+	retirement := storedSourceMessage(t, f, domain.MessageInput{Content: "停用初版。", ReplyToMessageID: localOriginal.ID}, key("retire message"))
+	retire.RetirementMessageID = retirement.ID
+	retire.ReplacementVersion = "v2 token=fixture-hidden-secret"
+	retired := libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", retirePath, "retire", "", retire), 200)
 	list := libraryResponse[domain.Page[domain.ProjectExperience]](t, libraryRequest(t, server, "GET", path, "", "", nil), 200)
 	if len(list.Items) != 1 || list.Items[0].ExperienceInput != input || list.Items[0].Retirement == nil || *list.Items[0].Retirement != retire {
-		t.Fatalf("retired experience lost the exact reports: %+v", list.Items)
+		t.Fatal("保存后丢失了原始来源或停用依据")
 	}
-	coordinatorSearch := toolResponse[domain.Page[domain.HistoryRecord]](t, c.tool(coordinator, domain.MemberMCPPath, "read_history", `{"kind":"experience"}`))
-	if len(coordinatorSearch.Items) != 1 || coordinatorSearch.Items[0].ReportID != report.ID {
-		t.Fatalf("coordinator cannot read own report reference: %+v", coordinatorSearch)
+	readHistory := func(args string) domain.HistoryRecord {
+		t.Helper()
+		page := toolResponse[domain.Page[domain.HistoryRecord]](t, c.tool(coordinator, domain.MemberMCPPath, "read_history", args))
+		if len(page.Items) != 1 {
+			t.Fatalf("检索应命中一条记录，实际 %d 条", len(page.Items))
+		}
+		return page.Items[0]
+	}
+	hit := readHistory(`{"kind":"experience","query":"旧版表头"}`)
+	if !hit.Truncated || hit.ID != item.ID || hit.ReportID != report.ID || hit.OriginalMessageID != localOriginal.ID {
+		t.Fatal("长经验预览丢失来源")
+	}
+	if hit.ConfirmationMessageID != localConfirmation.ID || hit.RetiredAt == nil || retired.RetiredAt == nil || !hit.RetiredAt.Equal(*retired.RetiredAt) ||
+		hit.RetirementMessageID != retirement.ID || hit.RetirementTaskID != retire.TaskID || hit.RetirementReportID != retire.ReportID {
+		t.Fatal("长经验预览未保留确认消息、停用时间和停用依据")
+	}
+	exact := readHistory(fmt.Sprintf(`{"source_id":%q}`, hit.SourceID))
+	if exact.Truncated || exact.ConfirmationMessageID != hit.ConfirmationMessageID || exact.RetirementMessageID != hit.RetirementMessageID ||
+		!exact.Redacted || strings.Contains(exact.Content, "fixture-hidden-secret") || !strings.Contains(exact.Content, "v2") {
+		t.Fatal("经验回读丢失依据或未脱敏")
+	}
+	if readHistory(fmt.Sprintf(`{"message_id":%q}`, hit.ConfirmationMessageID)).Content != localConfirmation.Content ||
+		readHistory(fmt.Sprintf(`{"message_id":%q}`, hit.RetirementMessageID)).Content != retirement.Content ||
+		readHistory(fmt.Sprintf(`{"source_id":"report:%s"}`, hit.RetirementReportID)).Content != report.Report {
+		t.Fatal("无法从命中记录回读确认、停用决定和报告原文")
 	}
 	if got := libraryRequest(t, server, "POST", path+"/"+string(item.ID)+"/share", "denied-share", "",
 		domain.ShareExperienceInput{RecipientMemberID: c.child.ID}); got.Code != http.StatusForbidden {

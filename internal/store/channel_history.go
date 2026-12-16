@@ -18,22 +18,26 @@ func publicHistory(text string) string {
 }
 
 const historyMessages = `SELECT 'message' AS kind,m.id,m.created_at,m.sender_id AS author,COALESCE(m.task_id,'') AS task,
-    COALESCE(m.subarea_id,'') AS subarea,'' AS turn,COALESCE(m.reply_to_message_id,'') AS origin,'' AS report,m.content,0 AS incomplete,m.sequence AS pos
+    COALESCE(m.subarea_id,'') AS subarea,'' AS turn,COALESCE(m.reply_to_message_id,'') AS origin,'' AS report,m.content,0 AS incomplete,m.sequence AS pos,NULL
     FROM messages m WHERE m.project_id=?1 AND m.channel_id=?2 AND m.background=0`
 
 const historyTasks = `SELECT 'task',id,created_at,COALESCE(assignee_member_id,''),id,id,'','','',
-    title||char(10)||description||char(10)||requirement,0,0
+    title||char(10)||description||char(10)||requirement,0,0,NULL
     FROM tasks WHERE project_id=?1 AND channel_id=?2`
 
-const historyExperiences = `SELECT 'experience',id,confirmed_at,'user',COALESCE(task_id,''),'','',original_message_id,COALESCE(report_id,''),
-    problem||char(10)||decision||char(10)||component||char(10)||applicable_version||char(10)||conditions||
-    CASE WHEN retired_at IS NOT NULL THEN char(10)||'已停用 '||retired_at||' '||replacement_version ELSE '' END,0,0
-    FROM project_experiences WHERE project_id=?1 AND channel_id=?2`
+const historyExperiences = `SELECT 'experience',e.id,e.confirmed_at,'user',COALESCE(e.task_id,''),COALESCE(m.subarea_id,''),
+    '',e.original_message_id,COALESCE(e.report_id,''),
+    e.problem||char(10)||e.decision||char(10)||e.component||char(10)||e.applicable_version||char(10)||e.conditions||
+    CASE WHEN e.retired_at IS NOT NULL THEN char(10)||'已停用 '||e.retired_at||' '||e.replacement_version ELSE '' END,0,0,
+    json_object('confirmation_message_id',e.confirmation_message_id,'retired_at',e.retired_at,
+        'retirement_message_id',e.retirement_message_id,'retirement_task_id',e.retirement_task_id,'retirement_report_id',e.retirement_report_id)
+    FROM project_experiences e JOIN messages m ON m.id=e.original_message_id AND m.project_id=e.project_id AND m.channel_id=e.channel_id
+    WHERE e.project_id=?1 AND e.channel_id=?2`
 
-const historyReports = `SELECT 'report',id,created_at,worker_member_id,task_id,task_id,source_turn_id,'',id,summary,0,0
+const historyReports = `SELECT 'report',id,created_at,worker_member_id,task_id,task_id,source_turn_id,'',id,summary,0,0,NULL
     FROM task_work_reports WHERE project_id=?1 AND channel_id=?2
     UNION ALL
-    SELECT 'report',id,created_at,owner_member_id,task_id,task_id,author_turn_id,notice_message_id,id,summary,0,0
+    SELECT 'report',id,created_at,owner_member_id,task_id,task_id,author_turn_id,notice_message_id,id,summary,0,0,NULL
     FROM task_work_handbacks WHERE project_id=?1 AND channel_id=?2`
 
 const executionSubarea = `COALESCE(t.task_id,(
@@ -46,11 +50,11 @@ const historyExecutions = `SELECT 'execution',t.id||':'||printf('%06d',COALESCE(
     trim(t.state||' '||COALESCE(step.value->>'source','')||' '||COALESCE(step.value->>'kind','')||' '||
     COALESCE(step.value->>'operation','')||' '||COALESCE(step.value->>'name','')||' '||COALESCE(step.value->>'state','')||' '||
     COALESCE(step.value->>'summary','')||' '||COALESCE(step.value->>'started_at','')||' '||COALESCE(step.value->>'finished_at','')),
-    t.receipt_json='' OR NULLIF(t.receipt_json,'')->>'finished_at' IS NULL OR COALESCE(NULLIF(t.receipt_json,'')->>'tools_cropped',0) OR COALESCE(step.value->>'uncertain',0),COALESCE(step.key,0)
+    t.receipt_json='' OR NULLIF(t.receipt_json,'')->>'finished_at' IS NULL OR COALESCE(NULLIF(t.receipt_json,'')->>'tools_cropped',0) OR COALESCE(step.value->>'uncertain',0),COALESCE(step.key,0),NULL
     FROM turns t LEFT JOIN json_each(NULLIF(t.receipt_json,''),'$.tools') AS step ON true
     WHERE t.project_id=?1 AND t.channel_id=?2
     UNION ALL
-    SELECT 'execution',t.id||':explanation',e.created_at,e.member_id,COALESCE(t.task_id,''),` + executionSubarea + `,t.id,'','',e.text,0,2147483647
+    SELECT 'execution',t.id||':explanation',e.created_at,e.member_id,COALESCE(t.task_id,''),` + executionSubarea + `,t.id,'','',e.text,0,2147483647,NULL
     FROM run_explanations e JOIN turns t ON t.id=e.turn_id WHERE e.project_id=?1 AND e.channel_id=?2`
 
 type historyRow struct {
@@ -59,7 +63,8 @@ type historyRow struct {
 }
 
 func scanHistoryRow(row scanner) (h historyRow, err error) {
-	err = row.Scan(&h.Kind, &h.ID, when(&h.CreatedAt), &h.SenderID, &h.TaskID, &h.SubareaID, &h.TurnID, &h.OriginalMessageID, &h.ReportID, &h.Content, &h.Incomplete, &h.position)
+	err = row.Scan(&h.Kind, &h.ID, when(&h.CreatedAt), &h.SenderID, &h.TaskID, &h.SubareaID, &h.TurnID, &h.OriginalMessageID,
+		&h.ReportID, &h.Content, &h.Incomplete, &h.position, jsonInto(&h.ExperienceSources))
 	h.SourceID = h.Kind + ":" + string(h.ID)
 	clean := publicHistory(h.Content)
 	h.Redacted = clean != h.Content
@@ -125,7 +130,7 @@ func (r repository) ChannelHistory(scope domain.Scope, in domain.ToolReadHistory
 	if len(sources) == 0 {
 		return out, domain.Invalid
 	}
-	records := `WITH records(kind,id,created_at,author,task,subarea,turn,origin,report,content,incomplete,pos) AS (` + strings.Join(sources, " UNION ALL ") + ") "
+	records := `WITH records(kind,id,created_at,author,task,subarea,turn,origin,report,content,incomplete,pos,experience_sources) AS (` + strings.Join(sources, " UNION ALL ") + ") "
 	query := records + "SELECT * FROM records WHERE 1=1"
 	if exact {
 		anchor, err := readOne(r, scanHistoryRow, query+" AND id=?", scope.ProjectID, scope.ChannelID, id)
