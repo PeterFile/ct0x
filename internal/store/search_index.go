@@ -17,7 +17,8 @@ import (
 //go:embed search_index.sql
 var searchIndexSQL string
 
-const searchIndexVersion = "3"
+const searchIndexVersion = "4"
+const previousSearchIndexVersion = "3"
 const searchIndexBatch = 256
 
 func initializeSearchIndex(db *sql.DB) error {
@@ -28,6 +29,29 @@ func initializeSearchIndex(db *sql.DB) error {
 	}
 	defer tx.Rollback()
 	r := repository{ctx: ctx, tx: tx}
+	var revision string
+	if err := tx.QueryRowContext(ctx, `SELECT value FROM schema_meta WHERE key='search_index_revision'`).Scan(&revision); err != nil {
+		return err
+	}
+	switch revision {
+	case searchIndexVersion:
+	case previousSearchIndexVersion:
+		if err := r.exec(`
+			INSERT INTO search_message_trigram(search_message_trigram) VALUES('delete-all');
+			INSERT INTO search_message_short(search_message_short) VALUES('delete-all');
+			INSERT INTO search_skill_trigram(search_skill_trigram) VALUES('delete-all');
+			INSERT INTO search_skill_short(search_skill_short) VALUES('delete-all');
+			INSERT INTO search_experience_trigram(search_experience_trigram) VALUES('delete-all');
+			INSERT INTO search_experience_short(search_experience_short) VALUES('delete-all');
+			INSERT OR IGNORE INTO search_pending_messages SELECT sequence FROM messages;
+			INSERT OR IGNORE INTO search_pending_skills SELECT id FROM skill_snapshots;
+			INSERT OR IGNORE INTO search_pending_experiences SELECT id FROM project_experiences;
+			UPDATE schema_meta SET value=? WHERE key='search_index_revision'`, searchIndexVersion); err != nil {
+			return err
+		}
+	default:
+		return unrecognizedDatabase(TargetUserVersion)
+	}
 	if err := r.refreshSearchIndex(); err != nil {
 		return err
 	}

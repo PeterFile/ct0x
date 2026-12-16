@@ -8,7 +8,15 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-var sensitiveHistory = regexp.MustCompile(`(?i)-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)|(?:bearer|basic)\s+[a-z0-9._~+/=-]+|(?:[a-z_]*(?:token|password|api[_-]?key|secret|authorization|cookie)|密钥|口令|密码|访问令牌)["']?\s*[:=：]\s*(?:(?:bearer|basic)\s+)?(?:"[^"\n]*"|'[^'\n]*'|[^\s,，。;；]+)|(?:https?|ssh)://[^\s/]+@[^\s]+|https?://[^\s?#]+[?#][^\s]+|(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)[a-z0-9_-]{12,}|eyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+`)
+const historyCredentialValue = `(?:"[^"\n]*"|'[^'\n]*'|[^\s,，。;；]+)`
+const historyCookiePair = `[^"'\s=,，。;；]+[ \t]*=[ \t]*` + historyCredentialValue + `?`
+
+var sensitiveHistory = regexp.MustCompile(`(?i)-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)` +
+	`|(?:bearer|basic)\s+[a-z0-9._~+/=-]+` +
+	`|[a-z_]*cookie["']?\s*[:=：]\s*` + historyCookiePair + `(?:[ \t]*[;；][ \t]*` + historyCookiePair + `)*` +
+	`|(?:[a-z_]*(?:token|password|api[_-]?key|secret|authorization|cookie)|密钥|口令|密码|访问令牌)["']?\s*[:=：]\s*(?:(?:bearer|basic|token)\s+)?` + historyCredentialValue +
+	`|(?:https?|ssh)://[^\s/]+@[^\s]+|https?://[^\s?#]+[?#][^\s]+` +
+	`|(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)[a-z0-9_-]{12,}|eyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+`)
 
 func publicHistory(text string) string {
 	if !sensitiveHistory.MatchString(text) {
