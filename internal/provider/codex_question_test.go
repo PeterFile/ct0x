@@ -242,3 +242,50 @@ func TestCodexQuestionPlainText(t *testing.T) {
 		t.Fatal("原文或协议编号未按预期交付")
 	}
 }
+
+func TestCodexDeclinedCommandReceipt(t *testing.T) {
+	const resolved = `{"method":"serverRequest/resolved","params":{"threadId":"session","requestId":14}}`
+	const declined = `{"method":"item/completed","params":{"threadId":"session","turnId":"turn","item":{"type":"commandExecution","id":"call","status":"declined","cwd":"/project","command":"cp source.txt result.txt"}}}`
+	interrupted := strings.Replace(codexCompleted, `"status":"completed"`, `"status":"interrupted"`, 1)
+	for _, tc := range []struct {
+		name, confirmation, item, end string
+		want                          []domain.NativeReplyState
+	}{
+		{"interrupted", resolved, declined, interrupted, []domain.NativeReplyState{domain.NativeReceived}},
+		{"continued", resolved, declined, codexCompleted, []domain.NativeReplyState{domain.NativeReceived, domain.NativeResumed}},
+		{"wrong-request", strings.Replace(resolved, "14", "15", 1), declined, interrupted, nil},
+		{"wrong-item", resolved, strings.Replace(declined, `"call"`, `"other"`, 1), interrupted, nil},
+		{"wrong-turn", resolved, strings.Replace(declined, `"turn"`, `"other"`, 1), interrupted, nil},
+		{"failed", resolved, strings.Replace(declined, "declined", "failed", 1), interrupted, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, turn, replies := codexQuestionWire(t)
+			var states []domain.NativeReplyState
+			ready := make(chan struct{})
+			close(ready)
+			done := make(chan error, 1)
+			go func() {
+				done <- c.observeTurn(turn, func(context.Context, domain.NativeQuestion) (domain.NativePrompt, error) {
+					return domain.NativePrompt{Ready: ready, Claim: func(context.Context) (domain.NativeAnswer, error) {
+						return domain.NativeAnswer{Permission: domain.DenyOnce}, nil
+					}, Record: func(_ context.Context, state domain.NativeReplyState) error {
+						states = append(states, state)
+						return nil
+					}, Close: func() {}}, nil
+				})
+			}()
+			c.w.incoming <- json.RawMessage(permissionStart)
+			c.w.incoming <- json.RawMessage(permissionRequest)
+			var reply codexFrame
+			if replies.Decode(&reply) != nil || string(reply.Result) != `{"decision":"cancel"}` {
+				t.Fatal("未向原请求回传拒绝")
+			}
+			for _, frame := range []string{tc.confirmation, tc.item, tc.item, tc.end} {
+				c.w.incoming <- json.RawMessage(frame)
+			}
+			if err := <-done; err != nil || !slices.Equal(states, tc.want) {
+				t.Fatalf("拒绝命令后回执 %v，预期 %v，错误 %v", states, tc.want, err)
+			}
+		})
+	}
+}
