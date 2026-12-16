@@ -710,7 +710,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 		}
 	}
 	if err == nil {
-		if !usesTaskLocalContext(job.wakeup.Reason) && memberAllowsTool(job.member, domain.ToolProposeTaskDecision) {
+		if plan.canAsk {
 			plan.request.OpenQuestion = func(ctx context.Context, question domain.NativeQuestion) (domain.NativePrompt, error) {
 				return s.openNativeQuestion(ctx, job, question)
 			}
