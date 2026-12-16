@@ -356,9 +356,7 @@ export function Chat({
   return <div className="discussion-feed">
     <div className="message-history" ref={timeline.list} onScroll={timeline.rememberScroll} role="region" aria-label="消息时间线" tabIndex={0}>
       <div className="message-stream" ref={timeline.stream}>
-        {feed.cursor ? <button className="older-messages" disabled={feed.paging} onClick={() => { timeline.rememberScroll(); void feed.loadOlder(); }}>
-          {feed.paging ? "正在加载…" : "加载更早的消息"}
-        </button> : feed.ready && <div className="channel-welcome">
+        {feed.ready && !feed.gaps.has(feed.items[0]?.sequence) && <div className="channel-welcome">
           <span><Icon name="hash" size={42} /></span>
           <h3>{subareaId ? channelName ?? "子区" : channelName ? `欢迎来到 #${channelName}！` : "欢迎来到频道！"}</h3>
           <p>{rows.length ? subareaId ? "这里是子区消息的起点。" : "这里是频道消息的起点。" : "暂无消息"}</p>
@@ -368,7 +366,11 @@ export function Chat({
         <LiveActivity history={rows} activity={replies.visible} path={path} names={memberById} administratorId={administratorId} onPreview={setPreview}>
           {({ message, divider, grouped: consecutive, time, stamp, quoted, excerpt }, interrupted) => {
             const entry = message.subarea_entry && message.task_id && renderSubarea?.(message.task_id);
+            const gap = feed.gaps.get(message.sequence);
             const separators = <>
+              {gap && <button className="older-messages" disabled={!!feed.paging} onClick={() => { timeline.rememberScroll(); void feed.loadPage(gap); }}>
+                {feed.paging === gap ? "正在加载…" : gap.after_sequence ? "加载中间消息" : "加载更早的消息"}
+              </button>}
               {divider && <div className="message-date" role="separator" aria-label={divider}>{divider}</div>}
               {timeline.unread === message.id && <div className="message-date unread" role="separator" aria-label="以下为新消息">以下为新消息</div>}
             </>;
