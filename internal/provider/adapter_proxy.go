@@ -10,27 +10,19 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
-	"path"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"agentworkspace/internal/domain"
 )
 
 type adapterProxyConfig struct {
-	modelHTTPSHost      string
-	modelHTTPSHosts     []string
-	modelLoopbackTarget *url.URL
-	openCodeModel       *openCodeLocalModel
-	mcpURL              string
-	mcpToken            string
-	allowPublicEgress   bool
-	dial                nativeModelDial
-	requestTimeout      time.Duration
+	mcpURL            string
+	mcpToken          string
+	allowPublicEgress bool
+	requestTimeout    time.Duration
 }
 
 type adapterProxy struct {
@@ -144,14 +136,6 @@ func (p *adapterProxy) handle(w http.ResponseWriter, r *http.Request) {
 		p.handleMCP(w, r)
 		return
 	}
-	if p.cfg.openCodeModel != nil {
-		p.handleOpenCodeModel(w, r)
-		return
-	}
-	if p.cfg.modelLoopbackTarget != nil && p.allowedModelPath(r.URL.Path) {
-		p.handleLoopbackModel(w, r)
-		return
-	}
 	http.Error(w, "代理目的地未授权", http.StatusForbidden)
 }
 
@@ -161,21 +145,11 @@ func (p *adapterProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "代理请求格式不受支持", http.StatusForbidden)
 		return
 	}
-	var upstream net.Conn
-	var err error
-	switch {
-	case p.allowedHTTPSHost(destination):
-		if p.cfg.dial != nil {
-			upstream, err = p.cfg.dial(p.ctx, "tcp", destination)
-		} else {
-			upstream, err = p.dialModelHTTPS(p.ctx, destination)
-		}
-	case p.cfg.allowPublicEgress:
-		upstream, err = publicEgressConnect(p.ctx, destination)
-	default:
+	if !p.cfg.allowPublicEgress {
 		http.Error(w, "代理出口未授权", http.StatusForbidden)
 		return
 	}
+	upstream, err := publicEgressConnect(p.ctx, destination)
 	if err != nil {
 		if errors.Is(err, domain.Forbidden) {
 			http.Error(w, "代理目的地未授权", http.StatusForbidden)
@@ -223,41 +197,6 @@ func (p *adapterProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 	copyNativeModelTunnel(client, upstream, stream.Reader)
 }
 
-func (p *adapterProxy) allowedHTTPSHost(destination string) bool {
-	if p.cfg.modelHTTPSHost != "" && strings.EqualFold(destination, p.cfg.modelHTTPSHost) {
-		return true
-	}
-	for _, allowed := range p.cfg.modelHTTPSHosts {
-		if allowed != "" && strings.EqualFold(destination, allowed) {
-			return true
-		}
-	}
-	return false
-}
-
-func (p *adapterProxy) dialModelHTTPS(ctx context.Context, destination string) (net.Conn, error) {
-	host, port, err := net.SplitHostPort(destination)
-	if err != nil || port == "" {
-		return nil, domain.Forbidden
-	}
-	if literal, err := netip.ParseAddr(host); err == nil {
-		if !publicEgressAddress(literal.Unmap()) {
-			return nil, domain.Forbidden
-		}
-	}
-	dialer := &net.Dialer{
-		Timeout: 10 * time.Second,
-		Control: func(_, address string, _ syscall.RawConn) error {
-			ep, err := netip.ParseAddrPort(address)
-			if err != nil || !publicEgressAddress(ep.Addr().Unmap()) {
-				return domain.Forbidden
-			}
-			return nil
-		},
-	}
-	return dialer.DialContext(ctx, "tcp", destination)
-}
-
 func (p *adapterProxy) handleMCP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost && r.Method != http.MethodGet && r.Method != http.MethodDelete {
 		http.Error(w, "请求方法不受支持", http.StatusMethodNotAllowed)
@@ -270,76 +209,10 @@ func (p *adapterProxy) handleMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := p.mcpEndpoint.Scheme + "://" + p.mcpEndpoint.Host + p.mcpEndpoint.Path
-	p.forwardHTTP(w, r, target, false)
+	p.forwardHTTP(w, r, target)
 }
 
-func (p *adapterProxy) handleOpenCodeModel(w http.ResponseWriter, r *http.Request) {
-	model := p.cfg.openCodeModel
-	if r.Method != http.MethodPost || r.RequestURI != model.Path+"/chat/completions" || r.Header.Get("Content-Encoding") != "" {
-		http.Error(w, "请求不在本轮模型范围内", http.StatusForbidden)
-		return
-	}
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 32<<20))
-	if err != nil || !matchesModelID(data, model.id) {
-		http.Error(w, "OpenCode 请求与所选模型不一致", http.StatusBadRequest)
-		return
-	}
-	if token := p.cfg.mcpToken; token != "" {
-		for _, name := range []string{"Authorization", "X-Api-Key", "Accept"} {
-			if strings.Contains(r.Header.Get(name), token) {
-				http.Error(w, "工作台凭据不能用于请求模型", http.StatusForbidden)
-				return
-			}
-		}
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), p.cfg.requestTimeout)
-	defer cancel()
-	transport := &http.Transport{DialContext: model.dial, DisableCompression: true, DisableKeepAlives: true, MaxResponseHeaderBytes: 64 << 10}
-	resp, err := model.post(ctx, transport, data, r.Header)
-	if err != nil {
-		model.unreachable.Store(true)
-		http.Error(w, openCodeUnreachable, http.StatusBadRequest)
-		return
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		http.Error(w, "OpenCode 模型服务返回了未授权的重定向", http.StatusBadRequest)
-		return
-	}
-	writeAdapterResponse(w, resp)
-}
-
-func (p *adapterProxy) handleLoopbackModel(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost && r.Method != http.MethodGet {
-		http.Error(w, "请求方法不受支持", http.StatusMethodNotAllowed)
-		return
-	}
-	if strings.ContainsAny(r.URL.RawQuery, "\r\n") {
-		http.Error(w, "模型请求参数不受支持", http.StatusBadRequest)
-		return
-	}
-	target := &url.URL{
-		Scheme:   p.cfg.modelLoopbackTarget.Scheme,
-		Host:     p.cfg.modelLoopbackTarget.Host,
-		Path:     path.Clean(r.URL.Path),
-		RawQuery: r.URL.RawQuery,
-	}
-	p.forwardHTTP(w, r, target.String(), true)
-}
-
-func (p *adapterProxy) allowedModelPath(rawPath string) bool {
-	if rawPath == "" || strings.Contains(rawPath, "..") || strings.ContainsAny(rawPath, "\r\n\x00") {
-		return false
-	}
-	cleaned := path.Clean(rawPath)
-	base := strings.TrimSuffix(path.Clean(p.cfg.modelLoopbackTarget.Path), "/")
-	if base == "" || base == "." {
-		base = "/v1"
-	}
-	return cleaned == base || strings.HasPrefix(cleaned, base+"/")
-}
-
-func (p *adapterProxy) forwardHTTP(w http.ResponseWriter, in *http.Request, target string, modelHeaders bool) {
+func (p *adapterProxy) forwardHTTP(w http.ResponseWriter, in *http.Request, target string) {
 	ctx, cancel := context.WithTimeout(in.Context(), p.cfg.requestTimeout)
 	defer cancel()
 	outReq, err := http.NewRequestWithContext(ctx, in.Method, target, in.Body)
@@ -347,7 +220,7 @@ func (p *adapterProxy) forwardHTTP(w http.ResponseWriter, in *http.Request, targ
 		http.Error(w, "无法构造转发请求", http.StatusBadGateway)
 		return
 	}
-	copyProxyHeaders(outReq.Header, in.Header, modelHeaders)
+	copyProxyHeaders(outReq.Header, in.Header)
 	resp, err := p.transport.RoundTrip(outReq)
 	if err != nil {
 		http.Error(w, "上游服务暂不可用", http.StatusBadGateway)
@@ -388,7 +261,7 @@ func writeAdapterResponse(w http.ResponseWriter, resp *http.Response) {
 	}
 }
 
-func copyProxyHeaders(dst, src http.Header, modelHeaders bool) {
+func copyProxyHeaders(dst, src http.Header) {
 	for k, values := range src {
 		if isHopHeader(k) {
 			continue
@@ -397,7 +270,7 @@ func copyProxyHeaders(dst, src http.Header, modelHeaders bool) {
 		if lower == "cookie" || lower == "proxy-authorization" || lower == "proxy-connection" {
 			continue
 		}
-		if !modelHeaders && lower != "authorization" && lower != "content-type" && lower != "accept" && lower != "mcp-protocol-version" && lower != "mcp-session-id" {
+		if lower != "authorization" && lower != "content-type" && lower != "accept" && lower != "mcp-protocol-version" && lower != "mcp-session-id" {
 			continue
 		}
 		for _, v := range values {

@@ -6,9 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"maps"
-	"net"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -20,47 +17,9 @@ import (
 
 var openCodeVersionExtract = regexp.MustCompile(`([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)`)
 
-var openCodeDefaultHTTPSHosts = map[string]string{
-	"openai":     "api.openai.com:443",
-	"anthropic":  "api.anthropic.com:443",
-	"openrouter": "openrouter.ai:443",
-	"deepseek":   "api.deepseek.com:443",
-	"google":     "generativelanguage.googleapis.com:443",
-	"xai":        "api.x.ai:443",
-	"mistral":    "api.mistral.ai:443",
-	"groq":       "api.groq.com:443",
-}
-
-var openCodeEnvProviderHosts = []struct {
-	envVar string
-	host   string
-}{
-	{"OPENAI_API_KEY", "api.openai.com:443"},
-	{"ANTHROPIC_API_KEY", "api.anthropic.com:443"},
-	{"OPENROUTER_API_KEY", "openrouter.ai:443"},
-	{"DEEPSEEK_API_KEY", "api.deepseek.com:443"},
-	{"GOOGLE_GENERATIVE_AI_API_KEY", "generativelanguage.googleapis.com:443"},
-	{"GEMINI_API_KEY", "generativelanguage.googleapis.com:443"},
-}
-
 type openCodeHostConfig struct {
-	authJSONReal   string
-	configJSONReal string
-	hasAuthJSON    bool
-	hasConfigAuth  bool
-	hasEnvAuth     bool
-	hasHostDB      bool
-
-	defaultModel       string
-	httpModel          *openCodeLocalModel
-	loopbackTarget     *url.URL
-	httpCandidates     []string
-	httpProviderKey    string
-	httpTopKey         string
-	httpNestedKey      string
-	httpsHosts         []string
-	envVars            []string
-	modelContextLimits map[string]int64
+	defaultModel string
+	candidates   []string
 }
 
 type openCodeProbe struct {
@@ -89,94 +48,33 @@ func openCodeAccountStatus(body []byte) domain.AccountState {
 	return domain.AccountLoggedOut
 }
 
-func (c openCodeHostConfig) httpTarget() *url.URL {
-	if c.httpModel != nil {
-		return c.httpModel.URL
-	}
-	return c.loopbackTarget
-}
-
 func (c openCodeHostConfig) usesConfiguredModel() bool {
-	return len(c.httpCandidates) > 0 || c.defaultModel != "" && (c.hasConfigAuth || c.httpTarget() != nil)
+	return len(c.candidates) > 0
 }
 
 func (c openCodeHostConfig) matchesConfiguredModel(id string) bool {
 	if c.defaultModel != "" {
 		return id == c.defaultModel
 	}
-	return slices.Contains(c.httpCandidates, id)
+	return slices.Contains(c.candidates, id)
 }
 
-func (c openCodeHostConfig) confirmsConfiguredModel(body []byte) bool {
-	for _, line := range strings.Split(string(body), "\n") {
-		if c.matchesConfiguredModel(strings.TrimSpace(line)) {
-			return true
-		}
+func openCodeConfiguredModels() openCodeHostConfig {
+	var cfg openCodeHostConfig
+	if raw := os.Getenv("OPENCODE_CONFIG_CONTENT"); raw != "" {
+		parseOpenCodeConfigJSON([]byte(raw), &cfg)
+		return cfg
 	}
-	return false
-}
-
-func inspectOpenCodeCredentials(requestedModel string) openCodeHostConfig {
-	dataHome := xdgDir("XDG_DATA_HOME", ".local", "share")
-	cfgHome := xdgDir("XDG_CONFIG_HOME", ".config")
-	cfg := openCodeHostConfig{defaultModel: requestedModel, modelContextLimits: make(map[string]int64)}
-	hostSet := make(map[string]struct{})
-	envSet := make(map[string]struct{})
-	addHTTPSHost := func(host string) {
-		if host == "" {
-			return
+	path := os.Getenv("OPENCODE_CONFIG")
+	if path == "" {
+		dir := xdgDir("XDG_CONFIG_HOME", ".config")
+		if dir == "" {
+			return cfg
 		}
-		lower := strings.ToLower(host)
-		if _, exists := hostSet[lower]; !exists {
-			hostSet[lower] = struct{}{}
-			cfg.httpsHosts = append(cfg.httpsHosts, lower)
-		}
+		path = filepath.Join(dir, "opencode", "opencode.json")
 	}
-	addEnvVar := func(name string) {
-		if name == "" || os.Getenv(name) == "" {
-			return
-		}
-		if _, exists := envSet[name]; !exists {
-			envSet[name] = struct{}{}
-			cfg.envVars = append(cfg.envVars, name)
-		}
-	}
-
-	if dataHome != "" {
-		if resolved, err := filepath.EvalSymlinks(filepath.Join(dataHome, "opencode", "auth.json")); err == nil {
-			if raw, ok := readSmallRegularFile(resolved, 512<<10); ok {
-				cfg.authJSONReal = resolved
-				var entries map[string]json.RawMessage
-				if json.Unmarshal(raw, &entries) == nil && len(entries) > 0 {
-					cfg.hasAuthJSON = true
-					for k := range entries {
-						if h := openCodeDefaultHTTPSHosts[strings.ToLower(k)]; h != "" {
-							addHTTPSHost(h)
-						}
-					}
-				}
-			}
-		}
-		if info, err := os.Stat(filepath.Join(dataHome, "opencode", "opencode.db")); err == nil && info.Mode().IsRegular() {
-			cfg.hasHostDB = true
-		}
-	}
-
-	if cfgHome != "" {
-		if resolved, err := filepath.EvalSymlinks(filepath.Join(cfgHome, "opencode", "opencode.json")); err == nil {
-			if raw, ok := readSmallRegularFile(resolved, 512<<10); ok {
-				cfg.configJSONReal = resolved
-				parseOpenCodeConfigJSON(raw, &cfg, addHTTPSHost, addEnvVar)
-			}
-		}
-	}
-
-	for _, entry := range openCodeEnvProviderHosts {
-		if os.Getenv(entry.envVar) != "" {
-			cfg.hasEnvAuth = true
-			addHTTPSHost(entry.host)
-			addEnvVar(entry.envVar)
-		}
+	if raw, ok := readSmallRegularFile(path, 512<<10); ok {
+		parseOpenCodeConfigJSON(raw, &cfg)
 	}
 	return cfg
 }
@@ -211,8 +109,6 @@ func readSmallRegularFile(path string, limit int64) ([]byte, bool) {
 }
 
 type openCodeRawProviderConfig struct {
-	Package  string   `json:"package"`
-	NPM      string   `json:"npm"`
 	Env      []string `json:"env"`
 	Settings struct {
 		BaseURL string `json:"baseURL"`
@@ -222,15 +118,10 @@ type openCodeRawProviderConfig struct {
 		BaseURL string `json:"baseURL"`
 		APIKey  string `json:"apiKey"`
 	} `json:"options"`
-	Models map[string]struct {
-		ModelID string `json:"modelID"`
-		Limit   struct {
-			Context int64 `json:"context"`
-		} `json:"limit"`
-	} `json:"models"`
+	Models map[string]json.RawMessage `json:"models"`
 }
 
-func parseOpenCodeConfigJSON(raw []byte, cfg *openCodeHostConfig, addHTTPSHost func(string), addEnvVar func(string)) {
+func parseOpenCodeConfigJSON(raw []byte, cfg *openCodeHostConfig) {
 	var doc struct {
 		Model     string                               `json:"model"`
 		Providers map[string]openCodeRawProviderConfig `json:"providers"`
@@ -242,86 +133,28 @@ func parseOpenCodeConfigJSON(raw []byte, cfg *openCodeHostConfig, addHTTPSHost f
 	cfg.defaultModel = cmp.Or(cfg.defaultModel, strings.TrimSpace(doc.Model))
 	defaultProvider, modelID, _ := strings.Cut(cfg.defaultModel, "/")
 
-	inspectBlock := func(topKey string, entries map[string]openCodeRawProviderConfig) {
-		if len(entries) == 0 {
-			return
-		}
-		keys := slices.Sorted(maps.Keys(entries))
-		for _, key := range keys {
-			entry := entries[key]
-			if entry.Settings.APIKey != "" || entry.Options.APIKey != "" {
-				cfg.hasConfigAuth = true
-			}
-			for _, envName := range entry.Env {
-				if os.Getenv(envName) != "" {
-					cfg.hasConfigAuth = true
-					addEnvVar(envName)
-				}
-			}
-			for modelKey, modelCfg := range entry.Models {
-				if modelCfg.Limit.Context > 0 {
-					cfg.modelContextLimits[key+"/"+modelKey] = modelCfg.Limit.Context
-				}
-			}
-			baseURL, nestedKey := strings.TrimSpace(entry.Settings.BaseURL), "settings"
-			if baseURL == "" && entry.Options.BaseURL != "" {
-				baseURL, nestedKey = strings.TrimSpace(entry.Options.BaseURL), "options"
-			}
-			if baseURL == "" {
-				if h := openCodeDefaultHTTPSHosts[strings.ToLower(key)]; h != "" {
-					addHTTPSHost(h)
-				}
+	for _, entries := range []map[string]openCodeRawProviderConfig{doc.Providers, doc.Provider} {
+		for key, entry := range entries {
+			if cfg.defaultModel != "" && (key != defaultProvider || modelID == "") {
 				continue
 			}
-			parsed, err := url.Parse(baseURL)
-			if err != nil {
+			base := strings.TrimSpace(cmp.Or(entry.Settings.BaseURL, entry.Options.BaseURL))
+			configured := strings.HasPrefix(base, "http://") || entry.Settings.APIKey != "" || entry.Options.APIKey != "" ||
+				slices.ContainsFunc(entry.Env, func(k string) bool { return os.Getenv(k) != "" })
+			if !configured {
 				continue
 			}
-			switch {
-			case parsed.Scheme == "http":
-				target, err := parseHTTPModelEndpoint(baseURL)
-				if err != nil {
-					continue
+			if cfg.defaultModel != "" {
+				cfg.candidates = []string{cfg.defaultModel}
+				return
+			}
+			for id := range entry.Models {
+				if id != "" {
+					cfg.candidates = append(cfg.candidates, key+"/"+id)
 				}
-				pkg := cmp.Or(entry.Package, entry.NPM)
-				compatible := pkg == "@opencode/ai/providers/openai-compatible" || pkg == "@ai-sdk/openai-compatible"
-				loopback := mcpLoopback(target.Hostname())
-				if !compatible && !loopback && pkg != "" {
-					continue
-				}
-				if cfg.defaultModel == "" {
-					for id := range entry.Models {
-						if id != "" {
-							cfg.httpCandidates = append(cfg.httpCandidates, key+"/"+id)
-						}
-					}
-					continue
-				}
-				if key != defaultProvider || modelID == "" {
-					continue
-				}
-				cfg.httpProviderKey = key
-				cfg.httpTopKey = topKey
-				cfg.httpNestedKey = nestedKey
-				if loopback && !compatible {
-					cfg.loopbackTarget = target.URL
-					cfg.httpModel = nil
-				} else {
-					upstream := cmp.Or(entry.Models[modelID].ModelID, modelID)
-					cfg.httpModel = &openCodeLocalModel{httpModelEndpoint: target, id: upstream}
-					cfg.loopbackTarget = nil
-				}
-			case parsed.Scheme == "https" && parsed.Hostname() != "":
-				port := parsed.Port()
-				if port == "" {
-					port = "443"
-				}
-				addHTTPSHost(net.JoinHostPort(parsed.Hostname(), port))
 			}
 		}
 	}
-	inspectBlock("providers", doc.Providers)
-	inspectBlock("provider", doc.Provider)
 }
 
 func (p *Provider) probeOpenCode(ctx context.Context, path string, binding *executableBinding, s *domain.ProviderStatus) {
@@ -333,14 +166,9 @@ func (p *Provider) probeOpenCode(ctx context.Context, path string, binding *exec
 		return
 	}
 	s.Install = domain.InstallPresent
-	hostCfg := inspectOpenCodeCredentials("")
+	hostCfg := openCodeConfiguredModels()
 	s.Account = domain.AccountUnknown
 	s.Evidence = "尚未获得 OpenCode 原生账户回执"
-	if !hostCfg.hasHostDB && !hostCfg.hasAuthJSON && !hostCfg.hasConfigAuth && !hostCfg.hasEnvAuth && !hostCfg.usesConfiguredModel() && os.Getenv("OPENCODE_CONFIG") == "" && os.Getenv("OPENCODE_CONFIG_CONTENT") == "" {
-		s.Account = domain.AccountLoggedOut
-		s.Evidence = "OpenCode 尚未配置模型或账户"
-		return
-	}
 	if binding == nil || binding.check() != nil {
 		return
 	}
@@ -405,10 +233,5 @@ func (p *Provider) executeOpenCode(ctx context.Context, selection domain.Provide
 	if binding == nil || binding.check() != nil {
 		return r, *executableChanged
 	}
-	hostCfg := inspectOpenCodeCredentials(req.Model)
-	r, err := p.runOpenCodePlatform(ctx, selection, binding, hostCfg, req, event, nil)
-	if r.State == domain.RunFailed && hostCfg.httpModel != nil && hostCfg.httpModel.unreachable.Load() {
-		r.Reason = openCodeUnreachable
-	}
-	return r, err
+	return p.runOpenCodePlatform(ctx, selection, binding, openCodeHostConfig{}, req, event, nil)
 }
