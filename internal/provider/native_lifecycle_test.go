@@ -76,19 +76,27 @@ func TestPiIdleWindowAndCapacity(t *testing.T) {
 		for i := range 9 {
 			id := domain.ID(fmt.Sprint(i))
 			run := &piRun{}
+			p.runMu.Lock()
 			p.piRuns[id] = run
 			p.keepPi(id, run)
+			p.runMu.Unlock()
 			time.Sleep(time.Second)
 		}
 		time.Sleep(4 * time.Minute)
 		synctest.Wait()
-		if len(p.piRuns) != 8 || p.piRuns["0"] != nil {
-			t.Fatalf("four minutes after the last turn, expected the eight most recent Pi sessions to remain, got %d", len(p.piRuns))
+		p.runMu.Lock()
+		remaining, oldest := len(p.piRuns), p.piRuns["0"]
+		p.runMu.Unlock()
+		if remaining != 8 || oldest != nil {
+			t.Fatalf("four minutes after the last turn, expected the eight most recent Pi sessions to remain, got %d", remaining)
 		}
 		time.Sleep(time.Minute)
 		synctest.Wait()
-		if len(p.piRuns) != 0 {
-			t.Fatalf("Pi sessions retained after five idle minutes: %d", len(p.piRuns))
+		p.runMu.Lock()
+		remaining = len(p.piRuns)
+		p.runMu.Unlock()
+		if remaining != 0 {
+			t.Fatalf("Pi sessions retained after five idle minutes: %d", remaining)
 		}
 	})
 }
