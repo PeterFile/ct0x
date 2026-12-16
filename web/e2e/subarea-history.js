@@ -21,8 +21,10 @@ async page => {
   await button("群").click();
   await timeline.getByText("频道记录120").waitFor();
   await input.fill("频道草稿");
+  await page.screenshot({ path: "channel.png" });
+  await page.getByRole("status", { name: "未读消息：120", exact: true }).waitFor({ timeout: 4000 });
+  if (!(await button("群").getAttribute("aria-description"))?.includes("120 条未读")) throw Error("频道未读和收件箱不一致");
   await button("收件箱").click();
-  await button("标为已读 测试 / 群", inbox).click();
   await button("测试 / 群", inbox).waitFor({ state: "hidden" });
   await button("测试 / 群 / " + title, inbox).waitFor();
   await button("关闭收件箱", inbox).click();
