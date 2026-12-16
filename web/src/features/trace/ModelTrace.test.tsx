@@ -57,7 +57,7 @@ it("只在核对当前轮后显示模型点，零费用与未知分列，搜索�
   expect(trace.getByText("费用").nextElementSibling).toHaveTextContent("实报 $0.00");
   expect(trace.getByText("未知 1 条")).toBeVisible();
   expect(trace.getByText("模型调用").nextElementSibling).toHaveTextContent("2");
-  expect(trace.getByRole("button", { name: /未知模型/ })).toBeVisible();
+  expect(trace.getByRole("button", { name: /模型调用.*provider\/atlas、未知模型.*2 次/ })).toBeVisible();
   expect(trace.getByRole("button", { name: "最慢步骤" })).toBeDisabled();
   const lead = trace.getByRole("button", { name: /首条记录前/ });
   expect(lead).toHaveTextContent("2 秒");
@@ -93,7 +93,8 @@ it("追踪展示整轮差额的来源，保留总额与未计价的模型点", a
   const trace = within(await screen.findByRole("dialog"));
   expect(trace.getByText("实报 $0.375")).toBeVisible();
   expect(trace.getByText("已计入 1 轮差额（实际 $0.375），未拆分到单次调用。")).toBeVisible();
-  fireEvent.click(trace.getByRole("button", { name: /未知模型/ }));
+  fireEvent.click(trace.getByRole("button", { name: /模型调用.*2 次/ }));
+  fireEvent.click(trace.getByRole("button", { name: /模型调用 2.*未知模型/ }));
   expect(within(trace.getByLabelText("步骤详情")).getByText("费用").nextElementSibling).toHaveTextContent("未知");
 });
 

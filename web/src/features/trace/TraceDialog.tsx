@@ -16,13 +16,22 @@ const icons: Record<TraceStep["kind"], IconName> = { model: "providers", phase: 
 const time = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3, hour12: false });
 const ticks = [0, 0.25, 0.5, 0.75, 1];
 
-function displayRows(rows: Row[], opened: string | undefined, searching: boolean) {
+function actionGroups(rows: Row[]) {
   const groups: Row[][] = [];
+  const intervals: Row[] = [];
   for (const row of rows) {
+    if (row.auxiliary) {
+      intervals.push(row);
+      continue;
+    }
     const last = groups.at(-1);
-    if (!searching && row.group && last?.[0].group === row.group) last.push(row);
+    if (row.group && last?.[0].group === row.group) last.push(row);
     else groups.push([row]);
   }
+  return { groups, intervals };
+}
+
+function displayRows(groups: Row[][], opened: string | undefined) {
   return groups.flatMap(group => {
     const first = group[0];
     const parent = group.length > 1 ? "group-" + first.id : undefined;
@@ -36,7 +45,8 @@ function displayRows(rows: Row[], opened: string | undefined, searching: boolean
 function stepTitle(rows: Row[]) {
   const details = [...new Set(rows.map(row => row.detail).filter(Boolean))];
   const preview = details.slice(0, 2).join("、") + (details.length > 2 ? "…" : "");
-  return rows[0].name + (preview ? " · " + preview : "");
+  const name = rows.length > 1 && rows[0].kind === "model" ? "模型调用" : rows[0].name;
+  return name + (preview ? " · " + preview : "");
 }
 
 function rowTime(row: Row) {
@@ -44,6 +54,13 @@ function rowTime(row: Row) {
   if (row.elapsed !== undefined) return duration(row.elapsed);
   if (row.point && row.end !== undefined) return "仅记录时刻";
   return "耗时未知";
+}
+
+function stepBadge(step: Row) {
+  if (step.targets) return step.state;
+  if (step.failed) return "失败";
+  if (step.state === "结果待核对") return "待核对";
+  if (step.state === "进行中" || step.state === "等待执行") return step.state;
 }
 
 function StepDetail({ row, inspect }: { row: Row; inspect: (id: string) => void }) {
@@ -202,14 +219,21 @@ type BoardProps = {
 
 function TraceBoard({ context, trace, run, memberLabel, query, opened, setOpened, clearSearch, inspect }: BoardProps) {
   const selected = useRef<HTMLButtonElement>(null);
+  const [showAll, setShowAll] = useState(false);
   const { rows, longest, errors, span, from } = trace;
   const { clock, counts } = trace;
   const overview = "choices" in trace;
   const measurement = overview ? undefined : trace.measurement;
   const lead = overview || query.trim() ? undefined : trace.leadIn;
   const filter = query.trim().toLowerCase();
-  const matches = rows.filter(row => [row.name, row.detail, row.source, row.state].join(" ").toLowerCase().includes(filter));
-  const visible = displayRows(matches, opened, !!filter);
+  const actions = useMemo(() => actionGroups(rows), [rows]);
+  const canToggle = !filter && actions.groups.length < rows.length;
+  const condensed = canToggle && !showAll;
+  const intervals = condensed ? actions.intervals : [];
+  const matches = filter ? rows.filter(row =>
+    [row.name, row.detail, row.source, row.state].join(" ").toLowerCase().includes(filter)) : rows;
+  const groups = filter || showAll ? matches.map(row => [row]) : actions.groups;
+  const visible = displayRows(groups, opened);
   const percent = (value: number) => span ? 100 * (value - from) / span : 0;
   const errorIndex = errors.findIndex(row => row.id === opened);
   const timeline = useRef<HTMLOListElement>(null);
@@ -223,8 +247,14 @@ function TraceBoard({ context, trace, run, memberLabel, query, opened, setOpened
 
   function locate(row?: Row) {
     clearSearch();
+    if (row?.auxiliary) setShowAll(true);
     setOpened(row?.id);
     if (row?.id === opened) selected.current?.focus();
+  }
+
+  function bar(row: Row) {
+    return row.at !== undefined && <i key={row.id} data-kind={row.auxiliary ? row.kind : undefined}
+      style={{ left: percent(row.at) + "%", width: (span ? (row.interval ?? 0) / span * 100 : 0) + "%" }} />;
   }
 
   return <>
@@ -252,17 +282,30 @@ function TraceBoard({ context, trace, run, memberLabel, query, opened, setOpened
       <div className="trace-toolbar">
         <strong>{run ? <><Avatar id={run.member_id} size={24} />{memberLabel || run.member_name || "成员不可见"}</> :
           <><Icon name="members" size={18} />协作全程</>}</strong>
+        {canToggle && <button type="button" onClick={() => {
+          setOpened(undefined);
+          setShowAll(!showAll);
+        }}>{showAll ? "主要步骤" : "全部记录"}</button>}
         <button type="button" disabled={!longest} onClick={() => locate(longest)}>最慢步骤</button>
         <button type="button" disabled={!errors.length} onClick={() => locate(errors[(errorIndex + 1) % errors.length])}>
           {errors.length > 1 ? "下一处错误" : "定位错误"}
         </button>
       </div>
       <div className="trace-axis">
-        <span>实际步骤 · {matches.length}</span>
+        <span>{condensed ? "主要步骤" : "实际步骤"} · {groups.length}</span>
         <div>{clock ? ticks.map(tick => <span key={tick}>{duration(clock * tick)}</span>) : "未记录时间范围"}</div>
         <span>{measurement?.usage_calls?.length ? "时长或用量" : "时长"}</span>
       </div>
       <ol ref={timeline} className="trace-rows" aria-label="实际步骤">
+        {!!intervals.length && <li role="presentation">
+          <button type="button" className="trace-row" title="查看阶段和排队明细"
+            onClick={() => locate(longest?.auxiliary ? longest : intervals[0])}>
+            <span className="trace-name"><Icon name="runs" size={16} />阶段概览<Icon name="expand" size={14} /></span>
+            <span className="trace-track" aria-hidden="true">{intervals.map(bar)}</span>
+            <span className="trace-time">{longest?.auxiliary ? <>{rowTime(longest)}<small>最慢</small></> :
+              intervals.length === 1 ? rowTime(intervals[0]) : intervals.length + " 段"}</span>
+          </button>
+        </li>}
         {lead && <li role="presentation" className="trace-lead">
           <button type="button" className="trace-row" aria-expanded={opened === "lead"}
             onClick={() => setOpened(opened === "lead" ? undefined : "lead")}>
@@ -290,6 +333,7 @@ function TraceBoard({ context, trace, run, memberLabel, query, opened, setOpened
           const step = bars[0];
           const summary = bars.length > 1;
           const label = stepTitle(bars);
+          const badge = stepBadge(step);
           return <li key={id} data-kind={step.kind} data-failed={step.failed} data-child={!!parent} data-group={summary}>
             <button type="button" className="trace-row" ref={opened === id ? selected : undefined}
               aria-expanded={expanded} onClick={() => setOpened(expanded ? parent : id)}>
@@ -298,10 +342,10 @@ function TraceBoard({ context, trace, run, memberLabel, query, opened, setOpened
                 {step.memberID ? <Avatar id={step.memberID} size={20} /> :
                   <Icon name={step.toolKind ? toolIcons[step.toolKind] : icons[step.kind]} size={16} />}
                 <span title={label}>{label}</span>
-                {step.targets ? <small>{step.state}</small> : step.failed ? <small>失败</small> : step.state === "结果待核对" && <small>待核对</small>}
+                {badge && <small>{badge}</small>}
               </span>
               <span className="trace-track" aria-hidden="true">
-                {bars.map(bar => bar.at !== undefined && <i key={bar.id} style={{ left: percent(bar.at) + "%", width: (span ? (bar.interval ?? 0) / span * 100 : 0) + "%" }} />)}
+                {bars.map(bar)}
               </span>
               <span className="trace-time">{summary ? bars.length + " 次" : rowTime(step)}
                 {longest && bars.includes(longest) && !(summary && expanded) && <small>最慢</small>}

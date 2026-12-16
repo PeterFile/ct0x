@@ -52,9 +52,11 @@ it("只按实际回执定位步骤、搜索和查看详情，保留并行和缺�
   expect(trace.getByText("工具调用").nextElementSibling).toHaveTextContent("4");
   expect(trace.getByText("模型调用").nextElementSibling).toHaveTextContent("≥ 1");
   expect(trace.getByText("失败步骤").nextElementSibling).toHaveTextContent("1");
-  expect(trace.getByRole("button", { name: /等待执行.*读取文件/ })).toHaveTextContent("1 秒");
+  expect(trace.queryByRole("button", { name: /等待执行.*读取文件/ })).toBeNull();
   expect(trace.getByRole("button", { name: /调用连接器/ })).toHaveTextContent("待核对");
   const search = trace.getByRole("searchbox", { name: "搜索步骤" });
+  fireEvent.change(search, { target: { value: "等待执行" } });
+  expect(trace.getByRole("button", { name: /等待执行.*读取文件/ })).toHaveTextContent("1 秒");
   fireEvent.change(search, { target: { value: "新表" } });
   expect(trace.queryByText("模型思考")).toBeNull();
   expect(trace.getByRole("button", { name: /编辑文件/ })).toHaveTextContent("2 秒");
@@ -228,12 +230,44 @@ it("按公开摘要区分同一 shell 的不同命令，只归纳完整且单一
   ] } });
   fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
   const trace = within(await screen.findByRole("dialog"));
-  expect(trace.getByRole("button", { name: /执行工作.*含查看目录/ })).toHaveTextContent("2 秒");
-  expect(trace.getByRole("button", { name: /^执行工作\s*8 秒/ })).toBeVisible();
+  expect(trace.queryByText(/执行工作/)).toBeNull();
   expect(trace.getByRole("button", { name: /^查看目录.*ls.*2 次/ })).toBeVisible();
   for (const title of [/读取开头.*head/, /处理文本.*sed/, /搜索文本.*grep/, /暂停执行.*sleep/,
     /运行测试.*go test/, /运行测试.*npm test/, /运行命令.*node/, /运行命令.*python/]) {
     expect(trace.getByRole("button", { name: title })).toHaveTextContent("1 秒");
   }
   expect(trace.getByText("工具调用").nextElementSibling).toHaveTextContent("10");
+  fireEvent.click(trace.getByRole("button", { name: "最慢步骤" }));
+  expect(trace.getByRole("button", { name: /^执行工作\s*8 秒/ })).toHaveFocus();
+  expect(trace.getByRole("button", { name: /执行工作.*含查看目录/ })).toHaveTextContent("2 秒");
+  expect(trace.getAllByRole("button", { name: /^查看目录.*ls/ })).toHaveLength(2);
+});
+
+it("归并时只略过有对应工具的工作和排队，保留独立等待、异常和未完成的操作", async () => {
+  const read = { kind: "read", state: "succeeded", source: "native" };
+  const detail = await open({ receipt: { ...receipt, phases: [
+    { phase: "working", sequence: 1, started_at: at(0), finished_at: at(1) },
+    { phase: "thinking", sequence: 2, started_at: at(1), finished_at: at(2) },
+    { phase: "working", sequence: 3, started_at: at(2), finished_at: at(9) },
+    { phase: "awaiting_receipt", sequence: 4, started_at: at(9), finished_at: at(10) },
+  ], tools: [
+    { ...read, index: 1, summary: "go.mod", pending_at: at(2), started_at: at(3), finished_at: at(4) },
+    { ...read, index: 2, summary: "package.json", pending_at: at(4), started_at: at(5), finished_at: at(6) },
+    { ...read, index: 3, summary: "todo.md", state: "failed", pending_at: at(6), finished_at: at(7) },
+    { ...read, index: 4, summary: "spec.md", state: "pending", pending_at: at(8) },
+  ] } });
+  fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
+  const trace = within(await screen.findByRole("dialog"));
+  expect(trace.getByRole("button", { name: /执行工作/ })).toHaveTextContent("1 秒");
+  expect(trace.getByRole("button", { name: /读取文件.*go.mod、package.json.*2 次/ })).toBeVisible();
+  expect(trace.getByRole("button", { name: /等待执行.*读取文件/ })).toHaveTextContent("耗时未知");
+  expect(trace.getByRole("button", { name: /todo.md.*失败/ })).toBeVisible();
+  expect(trace.getByRole("button", { name: /spec.md.*等待执行/ })).toBeVisible();
+  expect(trace.getByRole("button", { name: /等待回执/ })).toBeVisible();
+  fireEvent.click(trace.getByRole("button", { name: /阶段概览.*7 秒.*最慢/ }));
+  expect(trace.getByRole("button", { name: /执行工作.*7 秒/ })).toHaveFocus();
+  expect(trace.getAllByRole("button", { name: /等待执行.*读取文件/ })).toHaveLength(3);
+  expect(trace.getAllByRole("button", { name: /执行工作/ })).toHaveLength(2);
+  fireEvent.click(trace.getByRole("button", { name: "主要步骤" }));
+  expect(trace.getByRole("button", { name: /读取文件.*2 次/ })).toBeVisible();
 });

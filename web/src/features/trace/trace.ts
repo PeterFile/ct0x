@@ -21,6 +21,7 @@ export type TraceStep = {
   name: string;
   toolKind?: LiveTool["kind"];
   group?: string;
+  auxiliary?: boolean;
   state: string;
   detail?: string;
   source: string;
@@ -80,7 +81,10 @@ function describeWork(rows: TraceStep[]) {
       work = row.name === phases.working && row.start !== undefined ? row : undefined;
       continue;
     }
-    if (!work || work.end === undefined || row.kind !== "tool" || row.start === undefined || row.start >= work.end) continue;
+    const at = row.start ?? row.end;
+    if (!work || !row.toolKind || at === undefined || (work.end !== undefined && at > work.end)) continue;
+    work.auxiliary = true;
+    if (work.end === undefined || row.kind !== "tool" || row.start === undefined || row.start >= work.end) continue;
     const detail = "含" + row.name;
     if (row.end === undefined || row.end < row.start || row.end > work.end || (work.detail && work.detail !== detail)) {
       work.detail = undefined;
@@ -94,9 +98,10 @@ export function runTrace(run: AgentRun, measurement?: MeasuredRun) {
   const tools = receipt?.tools ?? run.active_tools ?? [];
   const steps: TraceStep[] = [];
   for (const [index, call] of (measurement?.usage_calls ?? []).entries()) {
+    const end = timestamp(call.time);
     steps.push({
       id: "model-" + index, kind: "model", name: "模型调用 " + (index + 1), detail: publicModel(call.model),
-      source: "模型用量回执", state: "已记录", end: timestamp(call.time), point: true, call,
+      source: "模型用量回执", state: "已记录", end, point: true, call, group: end === undefined ? undefined : "model",
     });
   }
   for (const phase of receipt?.phases ?? run.active_phases ?? []) {
@@ -115,7 +120,7 @@ export function runTrace(run: AgentRun, measurement?: MeasuredRun) {
     const pending = timestamp(raw.pending_at);
     const source = tool.source === "platform" ? "平台工具" : tool.source === "native" ? "原生工具" : "工具回执";
     if (pending !== undefined && raw.state !== "pending") {
-      steps.push({ id: "pending-" + tool.index, kind: "wait", name: "等待执行 · " + name, source,
+      steps.push({ id: "pending-" + tool.index, kind: "wait", name: "等待执行 · " + name, source, auxiliary: elapsed(pending, start) !== undefined,
         state: start === undefined ? "未见开始" : "已开始执行", start: pending, end: start });
     }
     const end = timestamp(raw.finished_at);
