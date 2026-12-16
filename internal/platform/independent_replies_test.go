@@ -1,7 +1,6 @@
 package platform_test
 
 import (
-	"slices"
 	"strings"
 	"testing"
 
@@ -149,9 +148,10 @@ func TestIndependentRepliesKeepOriginalPair(t *testing.T) {
 		}
 		route := result.Message.Route
 		if change == "choose" {
-			if !slices.Equal(route.RecipientMemberIDs, []domain.ID{a.ID, c.ID}) {
-				t.Fatalf("没有按重选的名单投递 %+v", route)
+			if route.Status != domain.MessageRouteResolved {
+				t.Fatalf("未完成重新安排 %+v", route)
 			}
+			checkBudgetedDiscussionAudience(t, result, a.ID, c.ID)
 		} else if route.Status != domain.MessageRouteUnavailable || len(route.RecipientMemberIDs) != 0 {
 			t.Fatalf("成员失效时只唤醒了一人或擅自替补 %+v", route)
 		}
