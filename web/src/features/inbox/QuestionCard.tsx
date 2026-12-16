@@ -10,8 +10,7 @@ export function useQuestionReceipts(scope: Scope | undefined, revision: number) 
     project_id: scope.project_id, channel_id: scope.channel_id, status: "answered",
   });
   const receipts = useCatalog<Decision>(path || "", revision);
-  return useMemo(() => receipts.data?.filter(item => item.status === "answered" &&
-    (inlineDecisionKind(item) === "question" || (item.kind === "decision" && !item.question.action && !!item.owner_member_id)) &&
+  return useMemo(() => receipts.data?.filter(item => item.status === "answered" && inlineDecisionKind(item) &&
     item.project_id === scope?.project_id && item.channel_id === scope?.channel_id),
   [receipts.data, scope?.project_id, scope?.channel_id]);
 }

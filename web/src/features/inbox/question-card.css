@@ -40,8 +40,8 @@
 .question-form .question-link { background: transparent; border: 0; padding-inline: 0; color: var(--color-accent); margin-right: auto; }
 .question-form .question-link:hover { text-decoration: underline; }
 .message-body .decision-receipt { max-width: 36rem; margin-block: 6px; font-size: var(--text-small); }
-.message-body .decision-receipt .decision-author { display: none; }
-.message-body .decision-receipt .decision-body { padding: 12px; }
+.message-body .decision-body :is(.decision-author, .decision-metadata) { display: none; }
+.message-body .decision-body { max-width: 36rem; padding: 12px; }
 .ops .decision-receipt > summary::after { content: none; }
 @container (max-width: 300px) {
   .question-form { padding: 10px; }
