@@ -200,9 +200,9 @@ func (r repository) runWorkingDirectory(run domain.AgentRun) (string, error) {
 
 const runAuditScope = `a.entity_type='turn' AND a.entity_id=? AND a.project_id=? AND a.channel_id=? AND a.actor_id=?`
 
-func (r repository) TurnForwardedQuestion(turn domain.Turn) (bool, error) {
+func (r repository) TurnPassedToPeer(turn domain.Turn) (bool, error) {
 	return readOne(r, scanBool, `SELECT EXISTS(SELECT 1 FROM audit_events a INDEXED BY idx_audit_events_entity
-		WHERE `+runAuditScope+` AND a.event_type='question_forwarded')`,
+		WHERE `+runAuditScope+` AND a.event_type IN ('question_forwarded','discussion_relayed'))`,
 		turn.ID, turn.ProjectID, turn.ChannelID, turn.MemberID)
 }
 
@@ -273,7 +273,9 @@ func (r repository) runDetails(t domain.Turn) (domain.AgentRun, error) {
 	if err != nil {
 		return run, err
 	}
-	run.Trigger = &trigger
+	if !trigger.Background || trigger.TaskID != "" {
+		run.Trigger = &trigger
+	}
 	if t.ReplyMessageID != "" {
 		reply, err := r.Message(channel, t.ReplyMessageID)
 		if err != nil {

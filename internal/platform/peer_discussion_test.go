@@ -10,6 +10,15 @@ import (
 )
 
 func TestPeerDiscussionPublishesOnlyConclusion(t *testing.T) {
+	for _, text := range []string{"你们讨论一下当前项目的技术栈", "讨论一下当前项目的技术栈"} {
+		t.Run(text, func(t *testing.T) {
+			checkQuietDiscussion(t, text)
+		})
+	}
+}
+
+func checkQuietDiscussion(t *testing.T, text string) {
+	t.Helper()
 	root := directProjectRoot(t)
 	f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
 	api := libraryAPI(t, f)
@@ -20,19 +29,19 @@ func TestPeerDiscussionPublishesOnlyConclusion(t *testing.T) {
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	source := f.message(t, domain.MessageInput{Content: "你们讨论一下当前项目的技术栈"}, key("topic"))
+	source := f.message(t, domain.MessageInput{Content: text}, key("topic"))
 	post := func(run budgetedDiscussionRun, target domain.Member, body string) domain.MessageResult {
 		t.Helper()
 		bus := f.s.Events().(*coordination.Events)
 		stream := func(text string) {
 			bus.PublishLiveActivity(f.scope, run.id.TurnID, run.id.MemberID, domain.ProviderActivity{Phase: domain.LiveResponding, Text: text})
-		}
-		stream("我去问问")
-		for _, frame := range bus.LiveActivityFrames(f.scope, nil) {
-			if frame.TurnID == run.id.TurnID && frame.Text != "" {
-				t.Errorf("投递前展示了后台发言 %q", frame.Text)
+			for _, frame := range bus.LiveActivityFrames(f.scope, nil) {
+				if frame.TurnID == run.id.TurnID && frame.Text != "" {
+					t.Errorf("实时展示了后台发言 %q", frame.Text)
+				}
 			}
 		}
+		stream("我去问问")
 		input := map[string]any{
 			"idempotency_key": "contribution", "content": body, "recipient_member_ids": []domain.ID{target.ID},
 		}
@@ -49,11 +58,6 @@ func TestPeerDiscussionPublishesOnlyConclusion(t *testing.T) {
 			t.Fatalf("重试未能取得已有发言 %v", err)
 		}
 		stream("我已经发给队友。")
-		for _, frame := range bus.LiveActivityFrames(f.scope, nil) {
-			if frame.TurnID == run.id.TurnID && frame.Text != "" {
-				t.Errorf("重复展示了发言 %q", frame.Text)
-			}
-		}
 		if run.request.CWD != root {
 			t.Fatal("讨论成员没有使用同一项目目录")
 		}
@@ -117,6 +121,12 @@ func TestPeerDiscussionPublishesOnlyConclusion(t *testing.T) {
 	if err != nil || len(inbox.Items) != 1 || inbox.Items[0].ID != page.Items[0].ID {
 		t.Fatalf("后台讨论产生了额外未读消息 %+v %v", inbox, err)
 	}
+	for _, text := range []string{"React 加 Java", "我同意复用现有规则", "等科技补充"} {
+		matches, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{Text: text})
+		if err != nil || len(matches.Items) > 0 {
+			t.Errorf("搜索命中后台消息 %q %v", text, err)
+		}
+	}
 	for _, turn := range []domain.ID{first.id.TurnID, peer.id.TurnID} {
 		run, err := f.s.AgentRun(f.ctx, turn)
 		if err != nil || run.Reply != nil || run.ReplyMessageID != "" || len(run.Messages) != 0 || run.Receipt == nil || run.Receipt.Text != "" {
@@ -167,5 +177,67 @@ func TestPeerDiscussionKeepsSeparateAnswers(t *testing.T) {
 				t.Fatal("漏掉单独答复")
 			}
 		})
+	}
+}
+
+func TestPeerDiscussionRelaysPlainOpinionToOnlyPeer(t *testing.T) {
+	f := newFixture(t)
+	a := f.member(t, "天然", domain.Permanent)
+	b := f.member(t, "科技", domain.Permanent)
+	setChatDefault(t, f, a.ID, "lead")
+	ready := budgetedDiscussionProvider(f)
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	source := f.message(t, domain.MessageInput{Content: "你们两个自己讨论一下确定一个比较合适的名字"}, key("topic"))
+	first := takeBudgetedDiscussionRuns(t, ready, f.scope, a)[a.ID]
+	const opening = "我更喜欢「页间」，比「书屿」好认。你觉得呢？"
+	first.finish <- opening
+	peer := takeBudgetedDiscussionRuns(t, ready, f.scope, b)[b.ID]
+	if !strings.Contains(peer.request.Prompt, opening) || !strings.Contains(peer.request.Prompt, source.Message.Content) {
+		t.Fatal("队友没有收到用户原话和发起人的意见")
+	}
+	const conclusion = "我们选「页间」，名字好认，也适合漫画。"
+	peer.finish <- conclusion
+	waitFor(t, func() bool {
+		run, err := f.s.AgentRun(f.ctx, peer.id.TurnID)
+		return err == nil && run.State == domain.RunSucceeded
+	})
+	history, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{})
+	if err != nil || len(history.Items) != 2 || history.Items[0].Content != conclusion || history.Items[0].ReplyToMessageID != source.Message.ID {
+		t.Fatalf("未将讨论结论单独发布到原话下 %+v %v", history, err)
+	}
+	for _, id := range []domain.ID{first.id.TurnID, peer.id.TurnID} {
+		run, err := f.s.AgentRun(f.ctx, id)
+		if err != nil || run.Trigger != nil && run.Trigger.Content == opening || run.Receipt == nil || run.Receipt.Text == opening {
+			t.Fatalf("公开运行记录泄漏了讨论正文 %v", err)
+		}
+	}
+	work, err := f.s.MemberWork(f.ctx, f.scope, b.ID, domain.PageQuery{})
+	if err != nil || len(work.Items) != 1 || work.Items[0].Title != "后台讨论" {
+		t.Fatalf("成员工作标题不应显示后台发言 %+v %v", work, err)
+	}
+}
+
+func TestPeerDiscussionLeavesOtherMessagesPublic(t *testing.T) {
+	f := newFixture(t)
+	a := f.member(t, "天然", domain.Permanent)
+	f.member(t, "科技", domain.Permanent)
+	setChatDefault(t, f, a.ID, "lead")
+	ready := budgetedDiscussionProvider(f)
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{
+		"讨论一下当前项目的技术栈", "你们先不要讨论，等我补充。", "“你们讨论一下技术栈”是我刚才的原话", "你们讨论过哪些问题？",
+		"你们讨论的结论是什么？", "你们讨论一下，分别在群里发言", "请公开讨论一下技术栈",
+	} {
+		source := f.message(t, domain.MessageInput{Content: text}, key(text))
+		run := takeBudgetedDiscussionRuns(t, ready, f.scope, a)[a.ID]
+		run.finish <- "本轮直接答复"
+		got := waitForContextRun(t, f, f.scope, a.ID, source.Message.ID)
+		if got.Reply == nil || got.Reply.Content != "本轮直接答复" {
+			t.Fatalf("误将请求 %q 转为后台讨论", text)
+		}
 	}
 }

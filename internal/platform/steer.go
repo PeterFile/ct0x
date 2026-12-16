@@ -164,7 +164,7 @@ func (s *Service) deliverSteer(ctx context.Context, record domain.SteerRecord) e
 		if err != nil {
 			return err
 		}
-		forwarded, err := tx.TurnForwardedQuestion(turn)
+		forwarded, err := tx.TurnPassedToPeer(turn)
 		if err != nil {
 			return err
 		}

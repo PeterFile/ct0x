@@ -69,7 +69,7 @@ func TestForwardQuestionPublishesOnlyTheRequestedAnswer(t *testing.T) {
 		t.Fatalf("转交产生了额外未读消息 %+v %v", inbox, err)
 	}
 	if err := f.db.View(f.ctx, func(r domain.Reader) error {
-		delivered, err := r.TurnForwardedQuestion(first.Turn)
+		delivered, err := r.TurnPassedToPeer(first.Turn)
 		if err != nil {
 			return err
 		}

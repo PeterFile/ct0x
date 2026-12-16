@@ -710,6 +710,9 @@ func (s *Service) execute(ctx context.Context, job run) {
 		}
 	}
 	if err == nil {
+		if plan.discussion != publicChat {
+			s.events.MarkLiveReplySent(job.turn.ID)
+		}
 		if plan.canAsk {
 			plan.request.OpenQuestion = func(ctx context.Context, question domain.NativeQuestion) (domain.NativePrompt, error) {
 				return s.openNativeQuestion(ctx, job, question)
@@ -1186,8 +1189,8 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 				t.Process = receipt.Process
 			}
 		}
-		if job.wakeup.Reason == "message" && receipt.Text != "" {
-			forwarded, err := tx.TurnForwardedQuestion(t)
+		if (job.wakeup.Reason == "message" || isDiscussionWake(job.wakeup.Reason)) && receipt.Text != "" {
+			forwarded, err := tx.TurnPassedToPeer(t)
 			if err != nil {
 				return err
 			}
@@ -1236,6 +1239,16 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			if receipt.AcceptedAt != nil {
 				if err := recordAcceptedInput(tx, events, &t, job, plan, receipt.NativeSessionID, *receipt.AcceptedAt); err != nil {
 					return err
+				}
+			}
+			if plan.discussion == openDiscussion && t.CancelRequestedAt == nil && t.AcceptedAt != nil && receipt.State == domain.RunSucceeded &&
+				validMessageInput(domain.MessageInput{Content: receipt.Text}) {
+				sent, err := s.inviteOnlyPeer(tx, events, t, receipt.Text)
+				if err != nil {
+					return err
+				}
+				if sent {
+					receipt.Text = ""
 				}
 			}
 			if receipt.Text != "" && receipt.State == domain.RunSucceeded && t.ReplyMessageID == "" && !usesTaskLocalContext(job.wakeup.Reason) {

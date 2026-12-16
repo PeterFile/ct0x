@@ -229,7 +229,7 @@ type Reader interface {
 	AgentRunActivity(ID, PageQuery) (RunActivity, error)
 	AgentRunTrace(ID) (RunTrace, error)
 	RunPublishedMessage(Turn, ID) (bool, error)
-	TurnForwardedQuestion(Turn) (bool, error)
+	TurnPassedToPeer(Turn) (bool, error)
 	NativeVerificationTree(Scope, ID) (NativeVerificationTree, error)
 
 	UnknownAttempts(Scope, PageQuery) (Page[UnknownAttempt], error)

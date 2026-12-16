@@ -3,12 +3,12 @@ package platform_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -45,8 +45,18 @@ func TestChannelRelayBrowser(t *testing.T) {
 		if err != nil {
 			return domain.ExecutionReceipt{}, err
 		}
+		var input struct {
+			Pending []domain.Message `json:"pending"`
+		}
+		if err := json.Unmarshal([]byte(req.Prompt), &input); err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
+		if len(input.Pending) != 1 {
+			return domain.ExecutionReceipt{}, domain.Invalid
+		}
+		prompt := input.Pending[0].Content
 		target := "codex"
-		if strings.LastIndex(req.Prompt, "请联系离线成员") > strings.LastIndex(req.Prompt, "现在谁接话") {
+		if prompt == "请联系离线成员" {
 			target = "离线成员"
 		}
 		var recipient domain.ID
@@ -59,9 +69,19 @@ func TestChannelRelayBrowser(t *testing.T) {
 			return domain.ExecutionReceipt{}, domain.NotFound
 		}
 		text := ""
-		if id.MemberID == recipient {
+		if prompt == "你们讨论一下当前项目的技术栈" {
+			if err := emit(domain.ProviderEvent{Activity: &domain.ProviderActivity{Phase: domain.LiveResponding, Text: "我去问问队友。"}}); err != nil {
+				return domain.ExecutionReceipt{}, err
+			}
+			if _, err := budgetedDiscussionPost(f, id, "opinion", "我建议保持轻量，你怎么看？", recipient); err != nil {
+				return domain.ExecutionReceipt{}, err
+			}
+			text = "我已经发给队友了，等他补充。"
+		} else if prompt == "我建议保持轻量，你怎么看？" {
+			text = "我们建议保留当前技术栈，先验证兼容性。"
+		} else if id.MemberID == recipient {
 			text = "我能帮助团队编写和检查代码。"
-			if strings.Contains(req.Prompt, "现在谁接话") {
+			if prompt == "现在谁接话" {
 				text = "接话人已变更。"
 			}
 		} else {
@@ -129,7 +149,7 @@ func TestChannelRelayBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("messages=%d deliveries=%d wakes=%d tasks=%d policies=%d repliesWithRootQuote=%d router=%d", messages, deliveries, wakes, tasks, policies, quotes, routed.Load())
-	if messages != 6 || deliveries != 3 || wakes != 3 || tasks != 0 || policies != 0 || quotes != 1 || routed.Load() != 0 {
+	if messages != 9 || deliveries != 5 || wakes != 5 || tasks != 0 || policies != 0 || quotes != 1 || routed.Load() != 0 {
 		t.Fatal("定向讨论记录不符")
 	}
 }
