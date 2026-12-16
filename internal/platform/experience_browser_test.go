@@ -22,12 +22,15 @@ func TestExperienceReportBrowser(t *testing.T) {
 	report := response[domain.WorkReport](t, c.request("POST", c.path()+"/handbacks", `{"report":"导出保留初版列顺序"}`, "report", ""), 201)
 	coordinator := c.next(t)
 	defer close(coordinator.release)
-	source := func(content string, reply domain.ID) domain.Message {
-		return c.message(t, domain.MessageInput{Content: content, ReplyToMessageID: reply, RecipientMemberIDs: []domain.ID{c.coordinator.ID}}, key(content)).Message
+	source := func(content string, reply, subarea domain.ID) domain.Message {
+		return c.message(t, domain.MessageInput{
+			Content: content, ReplyToMessageID: reply, SubareaID: subarea, RecipientMemberIDs: []domain.ID{c.coordinator.ID},
+		}, key(content)).Message
 	}
-	origin := source("CSV-725 导出旧格式。", "")
-	confirmation := source("确认适用旧导出器。", origin.ID)
-	retirement := source("决定停用旧格式。", origin.ID)
+	source("主频道讨论新版导出。", "", "")
+	origin := source("CSV-725 导出旧格式。", "", c.task.ID)
+	confirmation := source("确认适用旧导出器。", origin.ID, c.task.ID)
+	retirement := source("决定停用旧格式。", origin.ID, c.task.ID)
 	assets, err := webassets.Open("../../web/dist")
 	if err != nil {
 		t.Fatal(err)
