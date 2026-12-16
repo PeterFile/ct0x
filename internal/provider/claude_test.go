@@ -202,6 +202,10 @@ func TestClaudeCacheKeyAutoRetryViaSyntheticBinary(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", cfgDir)
 	t.Setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:19999")
 	t.Setenv("ANTHROPIC_AUTH_TOKEN", "synthetic-claude-key")
+	t.Setenv("CLAUDE_CODE_EXTRA_BODY", "")
+	if err := os.Unsetenv("CLAUDE_CODE_EXTRA_BODY"); err != nil {
+		t.Fatal(err)
+	}
 
 	scriptDir := t.TempDir()
 	modDir := filepath.Join(scriptDir, "node_modules", "@anthropic-ai", "claude-code")
@@ -242,6 +246,10 @@ case " $* " in
   *" --permission-prompt-tool stdio "*) ;;
   *) exit 39 ;;
 esac
+if [ "$CLAUDE_CODE_EXTRA_BODY" = '{"custom":true}' ]; then
+  printf '{"type":"result","subtype":"success","session_id":"claude-s1","is_error":false,"result":"NATIVE_BODY"}\n'
+  exit 0
+fi
 if [ -n "$CLAUDE_CODE_EXTRA_BODY" ]; then
   printf '{"type":"result","subtype":"error_during_execution","session_id":"claude-s1","is_error":true,"result":"400 error: prompt_cache_key is not supported"}\n'
   exit 1
@@ -283,6 +291,15 @@ exit 0
 		PromptCacheKey:    "cache-key-1",
 		ContextGeneration: "gen-retry",
 	}
+	t.Run("user-body", func(t *testing.T) {
+		t.Setenv("CLAUDE_CODE_EXTRA_BODY", `{"custom":true}`)
+		native := req
+		native.SessionID = "user-body"
+		got, err := p.Run(t.Context(), native, func(domain.ProviderEvent) error { return nil })
+		if err != nil || got.State != domain.RunSucceeded || got.Text != "NATIVE_BODY" || got.Provider == nil || got.Provider.PromptCacheKeyApplied == nil || *got.Provider.PromptCacheKeyApplied {
+			t.Fatalf("state=%s err=%v", got.State, err)
+		}
+	})
 	receipt, err := p.Run(t.Context(), req, func(domain.ProviderEvent) error { return nil })
 	if err != nil || receipt.State != domain.RunSucceeded || receipt.Text != "RETRY_OK [已脱敏]" ||
 		receipt.Provider == nil || receipt.Provider.Trust != domain.TrustedLocal ||
