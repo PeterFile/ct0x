@@ -31,8 +31,9 @@ async page => {
   }
   await traceButton.click();
   const trace = page.getByRole("dialog", { name: "追踪" });
-  await trace.waitFor();
-  await page.keyboard.press("Escape");
+  await trace.getByRole("button", { name: /编辑文件/ }).click({ timeout: 8000 });
+  await trace.getByLabel("步骤详情").waitFor();
+  await trace.getByRole("button", { name: "关闭追踪" }).click();
   await trace.waitFor({ state: "detached" });
   await input.click();
   if (await traceVisible()) throw new Error("移出回复后步骤仍可见");
