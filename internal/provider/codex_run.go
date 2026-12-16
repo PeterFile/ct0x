@@ -11,9 +11,6 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const nativeIdleLimit = 8
-const nativeIdleTime = 2 * time.Minute
-
 type nativeScope struct {
 	binary                                             domain.ProviderSelection
 	binding                                            *executableBinding

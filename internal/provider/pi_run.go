@@ -15,6 +15,8 @@ import (
 	"agentworkspace/internal/domain"
 )
 
+const nativeIdleLimit = 8
+const piIdleTime = 5 * time.Minute
 const piRebindCommand = "aw-member-rebind"
 const piBindingAck = "member-binding.ack"
 
@@ -419,8 +421,8 @@ func (r *piRun) rebind(token string) (bool, error) {
 }
 
 func (p *Provider) keepPi(id domain.ID, run *piRun) {
-	run.expires = time.Now().Add(nativeIdleTime)
-	run.idle = time.AfterFunc(nativeIdleTime, func() {
+	run.expires = time.Now().Add(piIdleTime)
+	run.idle = time.AfterFunc(piIdleTime, func() {
 		p.runMu.Lock()
 		defer p.runMu.Unlock()
 		if p.piRuns[id] == run && run.idle != nil && !time.Now().Before(run.expires) {
