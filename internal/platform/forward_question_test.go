@@ -12,7 +12,7 @@ import (
 )
 
 func TestForwardQuestionPublishesOnlyTheRequestedAnswer(t *testing.T) {
-	f := newFixture(t)
+	f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), directProjectRoot(t))
 	api := libraryAPI(t, f)
 	lead := f.member(t, "天然", domain.Permanent)
 	peer := f.member(t, "科技", domain.Permanent)
@@ -88,7 +88,7 @@ func TestForwardQuestionPublishesOnlyTheRequestedAnswer(t *testing.T) {
 }
 
 func TestForwardQuestionRejectsIneligibleTransfersWithoutSilencingReplies(t *testing.T) {
-	for _, scenario := range []string{"explicit", "discussion", "not named", "same name", "excluded", "replaced", "batch", "steer", "already spoke", "invalid arguments"} {
+	for _, scenario := range []string{"explicit", "discussion", "with peer", "not named", "same name", "excluded", "replaced", "batch", "steer", "already spoke", "invalid arguments"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newFixture(t)
 			var driver *steerFixtureProvider
@@ -113,6 +113,8 @@ func TestForwardQuestionRejectsIneligibleTransfersWithoutSilencingReplies(t *tes
 				in.RecipientMemberIDs = []domain.ID{lead.ID}
 			case "discussion":
 				in.Content = "你们两个和科技一起讨论"
+			case "with peer":
+				in.Content = "你和科技讨论一下，定个名字"
 			case "not named":
 				in.Content = "这个问题你怎么看？"
 			case "same name":
