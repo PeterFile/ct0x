@@ -26,7 +26,12 @@ func TestModelTraceBrowser(t *testing.T) {
 		if err != nil {
 			return result, err
 		}
+		command := func(key string, state domain.LiveToolState) domain.ProviderToolActivity {
+			return domain.ProviderToolActivity{Key: key, Kind: domain.LiveCommand, State: state, LiveToolDetails: domain.LiveToolDetails{Name: "bash"}}
+		}
 		for _, tool := range []domain.ProviderToolActivity{
+			command("test-a", domain.LiveToolRunning), command("test-a", domain.LiveToolSucceeded),
+			command("test-b", domain.LiveToolRunning), command("test-b", domain.LiveToolSucceeded),
 			{Key: "内部编号", Kind: domain.LiveRead, State: domain.LiveToolRunning},
 			{Key: "内部编号", Kind: domain.LiveRead, State: domain.LiveToolFailed},
 			{Key: "尚未执行", Kind: domain.LiveCommand, State: domain.LiveToolPending},
@@ -57,7 +62,7 @@ func TestModelTraceBrowser(t *testing.T) {
 	trace, err := f.s.AgentRunTrace(f.ctx, run.ID)
 	if err != nil || len(trace.Runs) != 1 || trace.Runs[0].MessageID != m.Message.ID || trace.Runs[0].ReplyMessageID == "" ||
 		trace.Runs[0].ReplyMessageID != run.ReplyMessageID || len(trace.Runs[0].UsageCalls) != 4 || trace.Runs[0].UsageCalls[3].Model != "" ||
-		trace.Stats.ToolCalls != 1 || trace.Stats.FailedTools != 1 || trace.Stats.FailedRuns != 0 ||
+		trace.Stats.ToolCalls != 3 || trace.Stats.FailedTools != 1 || trace.Stats.FailedRuns != 0 ||
 		trace.Stats.Usage.Input != 1402 || trace.Stats.Usage.Output != 201 || trace.Stats.Usage.CacheRead != 1258 ||
 		trace.Stats.Usage.CacheWrite != 95 || trace.Stats.Usage.UnknownCosts != 1 {
 		t.Fatalf("模型与工具回执不匹配 %+v %v", trace, err)

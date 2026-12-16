@@ -139,3 +139,55 @@ it("按顺序定位多处错误，不用无效的时间或用量证明完成", a
   fireEvent.click(next);
   expect(trace.getByRole("button", { name: /运行命令/ })).toHaveFocus();
 });
+
+it("连续命令在一行保留各自时间，搜索和定位直达原操作", async () => {
+  const command = { kind: "command", source: "native", name: "bash", state: "succeeded" };
+  const detail = await open({ receipt: { ...receipt, phases: [], tools: [
+    { ...command, index: 1, started_at: at(1), finished_at: at(2) },
+    { ...command, index: 2, started_at: at(3), finished_at: at(6) },
+    { ...command, index: 3, state: "failed", summary: "go test", started_at: at(6), finished_at: at(7) },
+    { ...command, index: 4, summary: "git diff", started_at: at(7), finished_at: at(8) },
+    { ...command, index: 5, summary: "rg", finished_at: at(9) },
+    { ...command, index: 6, uncertain: true, started_at: at(9), finished_at: at(10) },
+  ] } });
+  fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
+  const trace = within(await screen.findByRole("dialog"));
+  const group = trace.getByRole("button", { name: /运行命令.*bash.*2 次/ });
+  expect(group).toHaveAttribute("aria-expanded", "false");
+  expect(trace.getByText("工具调用").nextElementSibling).toHaveTextContent("6");
+  expect(trace.getByRole("button", { name: /查看改动.*git diff/ })).toBeVisible();
+  expect(trace.getByRole("button", { name: /搜索文本.*rg/ })).toHaveTextContent("耗时未知");
+  expect(trace.getByRole("button", { name: /运行命令.*待核对/ })).toBeVisible();
+  fireEvent.click(group);
+  expect(trace.getByRole("button", { name: /运行命令.*bash\s*1 秒/ })).toBeVisible();
+  fireEvent.click(group);
+  const search = trace.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "第 2 次" } });
+  expect(trace.getAllByRole("listitem")).toHaveLength(1);
+  expect(trace.getByRole("button", { name: /运行命令.*3 秒/ })).toBeVisible();
+  fireEvent.click(trace.getByRole("button", { name: "最慢步骤" }));
+  expect(trace.getByRole("button", { name: /运行命令.*3 秒/ })).toHaveFocus();
+  expect(trace.getByLabelText("步骤详情")).toHaveTextContent("第 2 次");
+  fireEvent.click(trace.getByRole("button", { name: "定位错误" }));
+  expect(trace.getByRole("button", { name: /运行测试.*go test.*失败/ })).toHaveFocus();
+});
+
+it("相邻文件和同一平台操作分组，保留每个文件名和独立发言", async () => {
+  const read = { kind: "read", state: "succeeded", name: "Read", source: "native" };
+  const tool = { kind: "connector", state: "succeeded", source: "platform", operation: "read_history" };
+  const detail = await open({ receipt: { ...receipt, phases: [], tools: [
+    { ...read, index: 1, summary: "README.md", started_at: at(1), finished_at: at(3) },
+    { ...read, index: 2, summary: "main.go", started_at: at(2), finished_at: at(4) },
+    { ...tool, index: 3, started_at: at(4), finished_at: at(5) },
+    { ...tool, index: 4, started_at: at(5), finished_at: at(6) },
+    { ...tool, index: 5, operation: "send_message", started_at: at(6), finished_at: at(7) },
+  ] } });
+  fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
+  const trace = within(await screen.findByRole("dialog"));
+  expect(trace.getByRole("button", { name: /读取文件.*2 次/ })).toBeVisible();
+  expect(trace.getByRole("button", { name: /检索与回读历史.*2 次/ })).toBeVisible();
+  expect(trace.getByRole("button", { name: /发送消息/ })).toHaveTextContent("1 秒");
+  fireEvent.change(trace.getByRole("searchbox"), { target: { value: "main.go" } });
+  expect(trace.getByRole("button", { name: /读取文件.*main.go/ })).toHaveTextContent("2 秒");
+  expect(trace.queryByText(/README/)).toBeNull();
+});

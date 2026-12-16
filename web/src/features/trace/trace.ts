@@ -1,5 +1,5 @@
 import type { UsageCall } from "../../api/usage";
-import { publicTool } from "../../api/liveActivity";
+import { publicTool, type LiveTool } from "../../api/liveActivity";
 import type { AgentRun, ExecutionReceipt } from "../../api/types";
 import { runStates } from "../operations/tasks";
 import { modelMetrics, publicModel, type MeasuredRun, type RunTrace } from "./models";
@@ -9,6 +9,22 @@ const phases = {
   awaiting_receipt: "等待回执", checking_receipt: "核对回执",
 };
 const actions = { read: "读取文件", write: "写入文件", edit: "编辑文件", command: "运行命令", connector: "调用连接器", tool: "调用工具" };
+const toolActions = new Map(Object.entries({
+  read: "读取文件", read_file: "读取文件", write: "写入文件", edit: "编辑文件", multiedit: "编辑文件", notebookedit: "编辑笔记本",
+  grep: "搜索文本", rg: "搜索文本", find: "查找文件", glob: "查找文件", ls: "查看目录", cat: "读取内容",
+  "git diff": "查看改动", "git status": "检查工作区", "git fetch": "获取远程更新",
+  "go test": "运行测试", "npm test": "运行测试", "pnpm test": "运行测试", "cargo test": "运行测试",
+  "go build": "构建项目", "npm run": "执行脚本", "pnpm run": "执行脚本", "cargo build": "构建项目",
+}));
+
+function toolTitle(tool: LiveTool) {
+  if (tool.kind === "command") {
+    const command = tool.name && !/^(?:ba|z)?sh$/i.test(tool.name) ? tool.name : actions.command;
+    return toolActions.get(tool.summary ?? "") ?? command;
+  }
+  return tool.name ? toolActions.get(tool.name.toLowerCase()) ?? tool.name : actions[tool.kind];
+}
+
 const states = { pending: "等待执行", running: "进行中", succeeded: "操作成功", failed: "操作失败" };
 
 export type TraceStep = {
@@ -19,6 +35,8 @@ export type TraceStep = {
   recordedMS?: number;
   targets?: { id: string; label: string }[];
   name: string;
+  toolKind?: LiveTool["kind"];
+  group?: string;
   state: string;
   detail?: string;
   source: string;
@@ -92,7 +110,8 @@ export function runTrace(run: AgentRun, measurement?: MeasuredRun) {
   }
   for (const raw of tools) {
     const tool = publicTool(raw);
-    const name = tool.name || actions[tool.kind];
+    const name = toolTitle(tool);
+    const detail = tool.summary || (tool.kind === "command" && name !== tool.name ? tool.name : undefined);
     const start = timestamp(raw.started_at);
     const pending = timestamp(raw.pending_at);
     const source = tool.source === "platform" ? "平台工具" : tool.source === "native" ? "原生工具" : "工具回执";
@@ -100,11 +119,16 @@ export function runTrace(run: AgentRun, measurement?: MeasuredRun) {
       steps.push({ id: "pending-" + tool.index, kind: "wait", name: "等待执行 · " + name, source,
         state: start === undefined ? "未见开始" : "已开始执行", start: pending, end: start });
     }
+    const end = timestamp(raw.finished_at);
+    const group = tool.state === "succeeded" && !raw.uncertain && elapsed(start, end) !== undefined &&
+      (tool.name || (tool.kind !== "connector" && tool.kind !== "tool"))
+      ? [tool.source, tool.kind, name].join(":") : undefined;
     steps.push({
       id: "tool-" + tool.index, kind: tool.state === "pending" ? "wait" : "tool", name,
-      source: source + " · 第 " + tool.index + " 次", detail: tool.summary,
+      toolKind: tool.kind, group, detail,
+      source: [source, tool.name !== name && tool.name, "第 " + tool.index + " 次"].filter(Boolean).join(" · "),
       state: raw.uncertain ? "结果待核对" : states[tool.state],
-      start: tool.state === "pending" ? pending : start, end: timestamp(raw.finished_at), failed: tool.state === "failed",
+      start: tool.state === "pending" ? pending : start, end, failed: tool.state === "failed",
     });
   }
   if (steps.length && (run.state === "failed" || run.state === "failed_reconciled") && !steps.some(s => s.failed)) {
