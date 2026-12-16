@@ -282,8 +282,8 @@ func TestLibraryMCPUsesBoundScopeAndExplicitWriteGrants(t *testing.T) {
 		}
 		return run.MCPToken
 	}
-	allowed := start("允许写入", "read_history", "create_skill_draft", "load_skill")
-	ungranted := start("默认工具")
+	ungranted := start("只读成员", "read_history")
+	allowed := start("默认工具")
 	draftContent := skillMarkdown("agent-draft", "成员生成草稿")
 	draft := map[string]any{"idempotency_key": "draft", "name": "agent-draft", "content": draftContent}
 	call := func(token, name string, args any) libraryRPCResult {
@@ -376,7 +376,7 @@ func TestLibraryMCPUsesBoundScopeAndExplicitWriteGrants(t *testing.T) {
 			t.Fatal("accepted draft archive is no longer readable")
 		}
 		if got := libraryToolPayload[domain.Problem](t, call(ungranted, tool, draft), true); got.Code != domain.Forbidden {
-			t.Fatalf("implicit draft grant returned %s, want forbidden", got.Code)
+			t.Fatalf("restricted draft grant returned %s, want forbidden", got.Code)
 		}
 		delete(draft, "idempotency_key")
 		if got := call(allowed, tool, draft); got.Error.Code != -32602 {

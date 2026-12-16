@@ -83,62 +83,7 @@
 .profile-count { color: var(--color-muted); padding: 12px 16px; }
 
 .people-editor.ws-form { padding-block: 8px 16px; }
-.people-editor :is(input, textarea, select, button, summary) { scroll-margin-block: 92px 18px; }
-.people-tools { border-block: var(--border-rule); font-size: var(--text-small); }
-.people-tools summary { font-weight: 600; cursor: pointer; padding-block: 12px; }
-.people-switches { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); column-gap: 28px; }
-.people-switches label {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 10px 0;
-  border-top: var(--border-rule);
-  cursor: pointer;
-}
-.people-switches input {
-  position: relative;
-  appearance: none;
-  margin: 0;
-  flex: none;
-  width: 40px;
-  height: 22px;
-  background: #65656e;
-  border-radius: 12px;
-  border: 0;
-  cursor: pointer;
-  transition: background-color var(--motion-duration);
-}
-.people-switches input::before {
-  content: "";
-  display: block;
-  width: 16px;
-  height: 16px;
-  margin: 3px;
-  background: white;
-  border-radius: 50%;
-}
-.people-switches input::after {
-  content: "";
-  position: absolute;
-  top: 6px;
-  left: 6px;
-  width: 10px;
-  height: 10px;
-  background: #65656e;
-  clip-path: polygon(15% 0, 50% 35%, 85% 0, 100% 15%, 65% 50%, 100% 85%, 85% 100%, 50% 65%, 15% 100%, 0 85%, 35% 50%, 0 15%);
-}
-.people-switches input::before, .people-switches input::after { transition: transform var(--motion-duration); }
-.people-switches input:checked { background: var(--color-brand); }
-.people-switches input:checked::before, .people-switches input:checked::after { transform: translateX(18px); }
-.people-switches input:checked::after {
-  background: var(--color-brand);
-  clip-path: polygon(0 50%, 14% 36%, 40% 62%, 86% 12%, 100% 26%, 40% 90%);
-}
-@media (forced-colors: active) {
-  .people-switches input { appearance: auto; }
-  .people-switches input::before, .people-switches input::after { display: none; }
-}
+.people-editor :is(input, textarea, select, button) { scroll-margin-block: 92px 18px; }
 @container (max-width: 42rem) {
   .profile-list .profile-labels { display: none; }
   .profile-row { grid-template-columns: minmax(0, 1fr) auto; gap: 6px; padding: 12px; }
