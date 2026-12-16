@@ -64,7 +64,8 @@
 }
 .trace-metrics dd { margin-top: 3px; color: var(--color-heading); font-weight: var(--weight-medium); }
 .trace-warning { padding: 8px var(--trace-gap); color: var(--color-warning); }
-.trace-toolbar strong { display: flex; align-items: center; gap: 8px; min-width: 0; margin-right: auto; }
+.trace-toolbar { flex-wrap: wrap; }
+.trace-toolbar strong { display: flex; align-items: center; gap: 8px; min-width: 0; margin-right: auto; overflow-wrap: anywhere; }
 .trace-toolbar button, .trace-playback button, .trace-playback select {
   min-height: 32px;
   padding: 5px 9px;

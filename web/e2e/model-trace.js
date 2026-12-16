@@ -30,7 +30,7 @@ async page => {
   const tokens = calls.reduce((sum, c) => sum + c.input + c.output + c.cache_read + c.cache_write, 0);
   if (tokens !== 2956 || metrics["Token"] !== tokens.toLocaleString("zh-CN") ||
       metrics["模型调用"] !== "4" || metrics["工具调用"] !== "≥ 3" || metrics["工具失败"] !== "≥ 1" || metrics["运行失败"] !== "0" ||
-      metrics["缓存读取"] !== "1,258" || metrics["缓存写入"] !== "95" || await points.count() !== 4 ||
+      metrics["缓存读取"] !== "1,258" || metrics["缓存写入"] !== "95" ||
       !["实报 $0.011", "估算 $0.0015", "订阅等价 $0.0063", "未知 1 条"].every(label => metrics["费用"].includes(label))) {
     throw Error("统计与真实调用分量不符 " + JSON.stringify(metrics));
   }
@@ -38,7 +38,17 @@ async page => {
   const marks = await points.locator(".trace-track i").evaluateAll(nodes => nodes.map(node => ({
     left: parseFloat(node.style.left), width: parseFloat(node.style.width),
   })));
+  if (marks.length !== calls.length || await points.count() !== 1 || await button(rows, /执行工作/).count() ||
+      !await button(rows, /读取文件.*失败/).isVisible() || !await button(rows, /运行命令.*待核对/).isVisible()) {
+    throw Error("主要步骤未合并重复记录，或隐藏了异常");
+  }
   const start = Date.parse(run.created_at), end = Date.parse(run.receipt.finished_at);
+  const work = run.receipt.phases.find(phase => phase.phase === "working");
+  const interval = button(rows, /阶段概览/).locator(".trace-track i").first();
+  const width = await interval.evaluate(node => parseFloat(node.style.width));
+  if (Math.abs(width - 100 * (Date.parse(work.finished_at) - Date.parse(work.started_at)) / (end - start)) > 0.01) {
+    throw Error("阶段概览与原始工作区间不一致");
+  }
   for (const [i, call] of calls.entries()) {
     if (marks[i].width !== 0 || Math.abs(marks[i].left - 100 * (Date.parse(call.time) - start) / (end - start)) > 0.01) {
       throw Error("模型用量不是对应时刻的观测点");
@@ -58,6 +68,14 @@ async page => {
   await commands.click();
   if (await button(rows, /运行命令.*bash/).count() !== 3) throw Error("展开后缺少原始命令");
   await commands.click();
+  await button(dialog, "全部记录").press("Enter");
+  await button(rows, /执行工作/).waitFor();
+  if (await points.count() !== calls.length || await button(rows, /运行命令.*bash/).count() !== 2) {
+    throw Error("全部记录缺少逐次模型观测或命令");
+  }
+  await page.screenshot({ path: "records.png" });
+  await button(dialog, "主要步骤").click();
+  await commands.waitFor();
   await page.keyboard.press("Control+f");
   const search = dialog.getByRole("searchbox", { name: "搜索步骤" });
   await search.fill("demo/swift");
@@ -79,6 +97,8 @@ async page => {
   await page.screenshot({ path: "mobile.png" });
   await button(dialog, "定位错误").click();
   if (!(await page.locator(":focus").innerText()).includes("失败")) throw Error("错误未定位到原始工具");
+  await button(dialog, "全部记录").waitFor();
+  await page.screenshot({ path: "actions-mobile.png" });
   if (!run.reply || run.reply_message_id !== record.reply_message_id || record.message_id !== run.trigger?.id) {
     throw Error("回复或触发消息无实际来源");
   }
