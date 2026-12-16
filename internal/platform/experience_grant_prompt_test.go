@@ -3,12 +3,68 @@ package platform_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 )
+
+func TestLargeExperienceReadOnDemand(t *testing.T) {
+	for _, mode := range []string{"chat", "share"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newFixture(t)
+			member := f.member(t, "默认接话人", domain.Permanent)
+			setChatDefault(t, f, member.ID, "default")
+			origin, confirmation := experienceMessages(t, f)
+			input := experienceInput(origin, confirmation, "旧方案")
+			input.Decision = strings.Repeat("旧版项目文档", 4000)
+			api := libraryAPI(t, f)
+			item := libraryResponse[domain.ProjectExperience](t, libraryRequest(t, api, "POST", experiencePath(f), "long", "", input), 201)
+			if mode == "share" {
+				if _, err := f.s.ShareExperience(f.ctx, f.scope.ProjectID, item.ID, domain.ShareExperienceInput{RecipientMemberID: member.ID}, key("share")); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				f.message(t, domain.MessageInput{Content: "今天进度怎么样？"}, key("chat"))
+			}
+			startConsoleProvider(t, f)
+			waitFor(t, func() bool {
+				runs, err := f.s.AgentRuns(f.ctx, f.scope, member.ID, domain.PageQuery{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(runs.Items) == 0 {
+					return false
+				}
+				run := runs.Items[0]
+				if (run.State == domain.RunNotStarted || run.State == domain.RunFailed) && run.Receipt != nil {
+					t.Fatalf("长经验阻塞本轮，状态 %s，回执 %s", run.State, run.Receipt.Reason)
+				}
+				return run.State == domain.RunRunning
+			})
+			req := nextRun(t, f.p)
+			var packet struct {
+				State struct {
+					Experience []domain.HistoryRecord `json:"experience"`
+				} `json:"context_state"`
+			}
+			if err := json.Unmarshal([]byte(req.Prompt), &packet); err != nil {
+				t.Fatal(err)
+			}
+			sources := packet.State.Experience
+			if len(sources) != 1 || sources[0].ID != item.ID || sources[0].SourceID == "" || strings.Contains(req.Prompt, "旧版项目文档") {
+				t.Fatal("首轮应只携带一次可回读的经验来源")
+			}
+			page, err := policyMCP[domain.Page[domain.HistoryRecord]](t, api, req.MCPToken, domain.ToolReadHistory, domain.ToolReadHistoryInput{SourceID: sources[0].SourceID})
+			if err != nil || len(page.Items) != 1 || page.Items[0].ID != item.ID || !strings.Contains(page.Items[0].Content, input.Decision) {
+				t.Fatalf("按编号回读完整经验失败 %v", err)
+			}
+		})
+	}
+}
 
 func TestExperiencePromptScopesTaskMessagesAndRetiredEvidence(t *testing.T) {
 	f := newFixture(t)
@@ -84,6 +140,12 @@ func TestExperiencePromptScopesTaskMessagesAndRetiredEvidence(t *testing.T) {
 		RetirementMessageID: unlinkedRetirement.ID,
 	}, key("retire work experience")); err != nil {
 		t.Fatal(err)
+	}
+	for i := range 12 {
+		label := fmt.Sprintf("其他讨论 %d", i)
+		if _, err := f.s.SaveExperience(f.ctx, f.scope.ProjectID, experienceInput(origin, confirmation, label), key(label)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)

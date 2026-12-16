@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"agentworkspace/internal/domain"
@@ -168,9 +169,17 @@ func (e *BudgetError) Error() string {
 	return fmt.Sprintf("上下文预算不足：需要 %d 字节，上限 %d 字节", e.Required, e.Limit)
 }
 
+type experienceReference struct {
+	ID        domain.ID  `json:"id"`
+	SourceID  string     `json:"source_id"`
+	RetiredAt *time.Time `json:"retired_at,omitempty"`
+	*domain.ExperienceInput
+	Retirement *domain.RetireExperienceInput `json:"retirement,omitempty"`
+}
+
 type contextState struct {
-	Facts      []domain.ContextFact       `json:"facts"`
-	Experience []domain.ProjectExperience `json:"experience,omitempty"`
+	Facts      []domain.ContextFact  `json:"facts"`
+	Experience []experienceReference `json:"experience,omitempty"`
 }
 
 type packet struct {
@@ -247,7 +256,12 @@ func Build(in Input) ([]byte, error) {
 			shared := in.SharedExperienceID != "" && experience.ID == in.SharedExperienceID
 			inLane := in.TaskID == "" && (shared || experience.RetiredAt == nil) || in.TaskID != "" && experience.TaskID == in.TaskID
 			if experience.ProjectID == in.Scope.ProjectID && experience.ChannelID == in.Scope.ChannelID && inLane {
-				p.State.Experience = append(p.State.Experience, experience)
+				ref := experienceReference{ID: experience.ID, SourceID: "experience:" + string(experience.ID), RetiredAt: experience.RetiredAt}
+				if shared || in.TaskID != "" {
+					ref.ExperienceInput = &experience.ExperienceInput
+					ref.Retirement = experience.Retirement
+				}
+				p.State.Experience = append(p.State.Experience, ref)
 			}
 		}
 		if in.Summary != nil {
@@ -295,6 +309,17 @@ func Build(in Input) ([]byte, error) {
 		}
 	}
 	minimal, err := json.Marshal(p)
+	if len(minimal) > in.MaxBytes && p.State != nil && len(p.State.Experience) != 0 {
+		for i := range p.State.Experience {
+			p.State.Experience[i].ExperienceInput = nil
+			p.State.Experience[i].Retirement = nil
+		}
+		minimal, err = json.Marshal(p)
+		if len(minimal) > in.MaxBytes {
+			p.State.Experience = slices.DeleteFunc(p.State.Experience, func(ref experienceReference) bool { return ref.ID != in.SharedExperienceID })
+			minimal, err = json.Marshal(p)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}

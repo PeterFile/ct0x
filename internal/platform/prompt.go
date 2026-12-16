@@ -186,22 +186,14 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			req.CWD = root.LocalPath
 		}
 		reader := access{turn: job.turn, member: job.member, task: task}
-		experiences, err := memberExperiences(tx, reader, "", domain.PageQuery{Limit: 12})
-		if err != nil {
-			return err
-		}
-		for _, experience := range experiences.Items {
-			if input.TaskID == "" && experience.RetiredAt == nil || input.TaskID != "" && experience.TaskID == input.TaskID {
-				input.Experience = append(input.Experience, experience)
-			}
-		}
 		shared, err := sharedExperience(tx, job.wakeup, reader)
 		if err != nil {
 			return err
 		}
-		if shared.ID != "" && (input.TaskID == "" || shared.TaskID == input.TaskID) {
-			input.SharedExperienceID = shared.ID
-			input.Experience = append([]domain.ProjectExperience{shared}, input.Experience...)
+		input.SharedExperienceID = shared.ID
+		input.Experience, err = memberExperiences(tx, reader, shared)
+		if err != nil {
+			return err
 		}
 		var skillIDs []domain.ID
 		if len(job.member.Skills) != 0 {
