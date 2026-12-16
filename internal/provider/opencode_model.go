@@ -22,7 +22,6 @@ const (
 	openCodeAdapterName  = "OpenCode"
 	openCodeModelPrefix  = "local/"
 	openCodeModelRoute   = "/v1/chat/completions"
-	openCodeUnreachable  = "无法连接已选择的 OpenCode 模型服务，请检查服务地址和运行状态"
 	openCodeMaxRequest   = 1 << 20
 	openCodeMaxResponse  = 8 << 20
 	openCodeModelTimeout = 45 * time.Second
@@ -30,8 +29,7 @@ const (
 
 type openCodeLocalModel struct {
 	*httpModelEndpoint
-	id          string
-	unreachable atomic.Bool
+	id string
 }
 
 func (model *openCodeLocalModel) allows(id string) bool {

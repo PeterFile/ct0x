@@ -147,8 +147,8 @@ func TestOpenCodeLiveInstalledACP(t *testing.T) {
 	t.Setenv("OPENCODE_CONFIG_CONTENT", "")
 	t.Setenv("XDG_DATA_HOME", dataHome)
 	t.Setenv("XDG_CONFIG_HOME", cfgHome)
-	for _, entry := range openCodeEnvProviderHosts {
-		t.Setenv(entry.envVar, "")
+	for _, key := range []string{"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "DEEPSEEK_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "GEMINI_API_KEY"} {
+		t.Setenv(key, "")
 	}
 
 	rt := t.TempDir()

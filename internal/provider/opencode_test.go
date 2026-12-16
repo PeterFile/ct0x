@@ -4,7 +4,7 @@ import (
 	"crypto/sha256"
 	"os"
 	"path/filepath"
-	"slices"
+	"strings"
 	"testing"
 
 	"agentworkspace/internal/domain"
@@ -15,9 +15,6 @@ func TestOpenCodeProbeRequiresNativeEvidence(t *testing.T) {
 	t.Setenv("HOME", dir)
 	t.Setenv("XDG_DATA_HOME", dir)
 	t.Setenv("XDG_CONFIG_HOME", dir)
-	for _, source := range openCodeEnvProviderHosts {
-		t.Setenv(source.envVar, "")
-	}
 	if err := os.Mkdir(filepath.Join(dir, "opencode"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -52,6 +49,8 @@ func TestOpenCodeAccountStatusUsesNativeConnections(t *testing.T) {
 func TestOpenCodeHostConfig(t *testing.T) {
 	t.Run("db-presence-is-not-a-login", func(t *testing.T) {
 		home := t.TempDir()
+		t.Setenv("OPENCODE_CONFIG_CONTENT", "")
+		t.Setenv("OPENCODE_CONFIG", "")
 		dataHome := filepath.Join(home, "data")
 		cfgHome := filepath.Join(home, "cfg")
 		dbDir := filepath.Join(dataHome, "opencode")
@@ -68,15 +67,9 @@ func TestOpenCodeHostConfig(t *testing.T) {
 		t.Setenv("HOME", home)
 		t.Setenv("XDG_DATA_HOME", dataHome)
 		t.Setenv("XDG_CONFIG_HOME", cfgHome)
-		for _, entry := range openCodeEnvProviderHosts {
-			t.Setenv(entry.envVar, "")
+		if openCodeConfiguredModels().usesConfiguredModel() {
+			t.Fatal("数据库不能证明模型可用")
 		}
-
-		hostCfg := inspectOpenCodeCredentials("")
-		if !hostCfg.hasHostDB || hostCfg.hasAuthJSON || hostCfg.hasConfigAuth || hostCfg.hasEnvAuth {
-			t.Fatalf("unexpected coupled cfg: %+v", hostCfg)
-		}
-
 		afterBytes, err := os.ReadFile(dbPath)
 		if err != nil || sha256.Sum256(afterBytes) != beforeSum {
 			t.Fatalf("opencode.db mutated or unreadable: err=%v", err)
@@ -85,6 +78,8 @@ func TestOpenCodeHostConfig(t *testing.T) {
 
 	t.Run("auth-json-and-config-json-and-env-zero-copy-overlay", func(t *testing.T) {
 		home := t.TempDir()
+		t.Setenv("OPENCODE_CONFIG_CONTENT", "")
+		t.Setenv("OPENCODE_CONFIG", "")
 		dataHome := filepath.Join(home, "data")
 		cfgHome := filepath.Join(home, "cfg")
 		if err := os.MkdirAll(filepath.Join(dataHome, "opencode"), 0700); err != nil {
@@ -127,20 +122,32 @@ func TestOpenCodeHostConfig(t *testing.T) {
 		t.Setenv("XDG_CONFIG_HOME", cfgHome)
 		t.Setenv("OPENAI_API_KEY", "sk-env-secret")
 
-		hostCfg := inspectOpenCodeCredentials("")
-		if !hostCfg.hasAuthJSON || !hostCfg.hasConfigAuth || !hostCfg.hasEnvAuth {
-			t.Fatalf("unexpected zero-copy hostCfg: %+v", hostCfg)
+		cfg := openCodeConfiguredModels()
+		if !cfg.usesConfiguredModel() || !cfg.matchesConfiguredModel("magpie/group/deepseek") {
+			t.Fatal("未识别原生模型")
 		}
-		if hostCfg.loopbackTarget == nil || hostCfg.loopbackTarget.String() != "http://127.0.0.1:3425/v1" ||
-			hostCfg.httpProviderKey != "magpie" || hostCfg.httpTopKey != "providers" || hostCfg.httpNestedKey != "settings" {
-			t.Fatalf("loopback parsed wrong: %+v", hostCfg)
+		t.Setenv("OPENCODE_CONFIG_CONTENT", `{"model":"private/chat","provider":{"private":{"options":{"baseURL":"http://gateway.example/v2"}}}}`)
+		if cfg := openCodeConfiguredModels(); !cfg.usesConfiguredModel() || !cfg.matchesConfiguredModel("private/chat") {
+			t.Fatal("没有采用用户指定的配置")
 		}
-		if !slices.Contains(hostCfg.httpsHosts, "api.openai.com:443") || !slices.Contains(hostCfg.httpsHosts, "models.example.com:443") {
-			t.Fatalf("missing httpsHosts: %v", hostCfg.httpsHosts)
+		if raw, err := os.ReadFile(cfgFile); err != nil || string(raw) != cfgJSON {
+			t.Fatal("修改了用户配置")
 		}
-		if hostCfg.modelContextLimits["magpie/group/deepseek"] != 65536 {
-			t.Fatalf("context limit mismatch: %+v", hostCfg.modelContextLimits)
-		}
-
 	})
+}
+
+func TestOpenCodeExecutionPreservesNativeEnvironment(t *testing.T) {
+	for _, key := range []string{"OPENCODE_DISABLE_AUTOUPDATE", "OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT"} {
+		t.Setenv(key, "user-choice")
+		cmd := openCodeCommand("/bin/echo", t.TempDir(), "acp")
+		var got string
+		for _, value := range cmd.Env {
+			if strings.HasPrefix(value, key+"=") {
+				got = value
+			}
+		}
+		if got != key+"=user-choice" {
+			t.Fatalf("覆盖了 %s", key)
+		}
+	}
 }

@@ -19,7 +19,13 @@ import (
 func openCodeCommand(path, cwd string, args ...string) *exec.Cmd {
 	cmd := exec.Command(path, args...)
 	cmd.Dir = cwd
-	cmd.Env = append(os.Environ(), "PATH="+proc.UserPath(), "OPENCODE_DISABLE_AUTOUPDATE=1", "OPENCODE_DISABLE_MODELS_FETCH=1")
+	cmd.Env = append(cmd.Environ(), "PATH="+proc.UserPath())
+	return cmd
+}
+
+func openCodeProbeCommand(path, cwd string, args ...string) *exec.Cmd {
+	cmd := openCodeCommand(path, cwd, args...)
+	cmd.Env = append(cmd.Env, "OPENCODE_DISABLE_AUTOUPDATE=1", "OPENCODE_DISABLE_MODELS_FETCH=1")
 	return cmd
 }
 
@@ -73,10 +79,10 @@ func observeOpenCodeACP(ctx context.Context, cmd *exec.Cmd, binding *executableB
 func (p *Provider) runOpenCodePlatform(ctx context.Context, selection domain.ProviderSelection, binding *executableBinding, hostCfg openCodeHostConfig, req domain.RunRequest, event func(domain.ProviderEvent) error, probe *openCodeProbe) (domain.ExecutionReceipt, error) {
 	r := domain.ExecutionReceipt{State: domain.RunNotStarted}
 	workDir := req.CWD
-	cmd := openCodeCommand(selection.Path, workDir, "acp")
 	if probe != nil {
+		cmd := openCodeProbeCommand(selection.Path, workDir, "acp")
 		if !hostCfg.usesConfiguredModel() {
-			account := openCodeCommand(selection.Path, workDir, "auth", "list", "--standalone", "--format", "json")
+			account := openCodeProbeCommand(selection.Path, workDir, "auth", "list", "--standalone", "--format", "json")
 			if body, err := runClaudeCapture(ctx, claudeSandboxLaunch{cmd: account}); err == nil {
 				probe.account = openCodeAccountStatus(body)
 			}
@@ -85,6 +91,7 @@ func (p *Provider) runOpenCodePlatform(ctx context.Context, selection domain.Pro
 		probe.mcp = err == nil && init.protocolVersion == acpVersion && init.name == openCodeAdapterName && init.version == selection.Version && init.httpMCP
 		return r, err
 	}
+	cmd := openCodeCommand(selection.Path, workDir, "acp")
 	var mcp *acpMCPServer
 	if req.MCPURL != "" {
 		var err error
