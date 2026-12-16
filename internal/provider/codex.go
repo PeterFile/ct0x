@@ -19,7 +19,7 @@ func codexHistory(root string, session domain.ID) string {
 }
 
 func codexCommand(path, dir, root string, req domain.RunRequest) (*exec.Cmd, error) {
-	if err := snapshotProfile(hostDir("CODEX_HOME", ".codex"), dir, "config.toml", "auth.json", "AGENTS.md", "AGENTS.override.md", "rules", "agents", "skills", "hooks.json", "prompts", "requirements.toml", "plugins", "vendor_imports"); err != nil {
+	if err := snapshotProfile(hostDir("CODEX_HOME", ".codex"), dir, "config.toml", "auth.json", "AGENTS.md", "AGENTS.override.md", "rules", "agents", "skills", "hooks.json", "hooks", "prompts", "requirements.toml", "plugins", "vendor_imports"); err != nil {
 		return nil, err
 	}
 	history := codexHistory(root, req.SessionID)
@@ -32,7 +32,7 @@ func codexCommand(path, dir, root string, req domain.RunRequest) (*exec.Cmd, err
 
 	cmd := exec.Command(path, codexAppServerArgs(req)...)
 	cmd.Dir = req.CWD
-	cmd.Env = append(os.Environ(), "PATH="+proc.UserPath(), "CODEX_HOME="+dir, "CODEX_INTERNAL_ORIGINATOR_OVERRIDE=agent_workspace")
+	cmd.Env = append(cmd.Environ(), "PATH="+proc.UserPath(), "CODEX_HOME="+dir)
 	return cmd, nil
 }
 

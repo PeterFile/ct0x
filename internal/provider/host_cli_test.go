@@ -14,6 +14,13 @@ func TestNativeDefaultsAndProjectContext(t *testing.T) {
 	root := t.TempDir()
 	home := t.TempDir()
 	t.Setenv("CODEX_HOME", home)
+	t.Setenv("CODEX_INTERNAL_ORIGINATOR_OVERRIDE", "native-client")
+	if err := os.Mkdir(filepath.Join(home, "hooks"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "hooks", "check.sh"), []byte("exit 0"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	req := domain.RunRequest{ProviderID: "codex", CWD: root, SessionID: "native-defaults"}
 	profile := t.TempDir()
 	config := []byte("approval_policy=\"on-request\"\n")
@@ -26,6 +33,14 @@ func TestNativeDefaultsAndProjectContext(t *testing.T) {
 	}
 	if cmd.Path != "/bin/echo" || !slices.Contains(cmd.Env, "CODEX_HOME="+profile) || strings.Contains(strings.Join(cmd.Args, " "), "approval_policy") || strings.Contains(strings.Join(cmd.Args, " "), "sandbox") {
 		t.Error("Codex 没有使用原始配置和权限")
+	}
+	if data, err := os.ReadFile(filepath.Join(profile, "hooks", "check.sh")); err != nil || string(data) != "exit 0" {
+		t.Fatal("配置引用的 hooks 目录不可用")
+	}
+	for _, v := range cmd.Env {
+		if strings.HasPrefix(v, "CODEX_INTERNAL_ORIGINATOR_OVERRIDE=") && v != "CODEX_INTERNAL_ORIGINATOR_OVERRIDE=native-client" {
+			t.Fatal("覆盖了原生来源设置")
+		}
 	}
 	if data, err := os.ReadFile(filepath.Join(profile, "config.toml")); err != nil || string(data) != string(config) {
 		t.Fatal("配置快照不符")
