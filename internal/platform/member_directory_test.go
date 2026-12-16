@@ -1,10 +1,30 @@
 package platform_test
 
 import (
+	"strings"
 	"testing"
 
 	"agentworkspace/internal/domain"
 )
+
+func TestMemberRejectsWorkspaceSetting(t *testing.T) {
+	f := newFixture(t)
+	member := f.member(t, "林青", domain.Permanent)
+	server := sliceRoutes(t, f)
+	path := channelAPI(f.scope) + "/members"
+	input := map[string]string{"name": "修改后的名称", "provider_id": "test", "workspace": "/retired-member-directory"}
+	t.Run("create", func(t *testing.T) {
+		sliceRequest(t, server, "POST", path, input, "create with workspace", 400, nil)
+	})
+	t.Run("edit", func(t *testing.T) {
+		sliceRequest(t, server, "PATCH", path+"/"+string(member.ID), input, "edit with workspace", 400, nil)
+	})
+	var roster domain.Page[domain.Member]
+	body := sliceRequest(t, server, "GET", path, nil, "", 200, &roster)
+	if len(roster.Items) != 1 || roster.Items[0].Name != member.Name || strings.Contains(body, `"workspace"`) {
+		t.Fatal("失效的工作目录设置改变了成员资料")
+	}
+}
 
 func TestChannelDirectoryKeepsFormerIdentitiesOutOfActiveRoster(t *testing.T) {
 	f := newFixture(t)
@@ -23,7 +43,10 @@ func TestChannelDirectoryKeepsFormerIdentitiesOutOfActiveRoster(t *testing.T) {
 	got := make(map[domain.ID]domain.Member)
 	for cursor := ""; ; {
 		var page domain.Page[domain.Member]
-		sliceRequest(t, server, "GET", path+"?include_left=true&limit=1"+cursor, nil, "", 200, &page)
+		body := sliceRequest(t, server, "GET", path+"?include_left=true&limit=1"+cursor, nil, "", 200, &page)
+		if strings.Contains(body, `"workspace"`) {
+			t.Fatal("成员名单仍返回已停用的工作目录")
+		}
 		if len(page.Items) != 1 || got[page.Items[0].ID].ID != "" {
 			t.Fatalf("expected a different member on each page, got %d", len(page.Items))
 		}
@@ -38,7 +61,7 @@ func TestChannelDirectoryKeepsFormerIdentitiesOutOfActiveRoster(t *testing.T) {
 		left.Name != former.Name || left.Role != former.Role || left.Lifecycle != domain.Temporary || !left.CreatedAt.Equal(former.CreatedAt) {
 		t.Fatal("the directory must preserve the historical sender identity")
 	}
-	if left.Workspace != "" || left.ProviderID != "" || left.Model != "" || left.OwnerID != "" || len(left.Tools)+len(left.Skills) != 0 {
+	if left.ProviderID != "" || left.Model != "" || left.OwnerID != "" || len(left.Tools)+len(left.Skills) != 0 {
 		t.Fatal("the directory must not expose former members' configuration")
 	}
 	other := f.fixtureChannel(t, "隔离频道", "other directory")
