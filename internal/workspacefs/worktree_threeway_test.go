@@ -162,7 +162,7 @@ func TestWorktreeThreeWayConflictNeverRunsConfiguredMergeDriver(t *testing.T) {
 
 func threeWayRepository(t *testing.T, format string) (string, string) {
 	t.Helper()
-	source, private := t.TempDir(), t.TempDir()
+	source, private := worktreeTempDir(t), worktreeTempDir(t)
 	must(t, os.Chmod(private, 0700))
 	reviewGit(t, source, "init", "--initial-branch=source", "--object-format="+format)
 	reviewGit(t, source, "config", "user.email", "fixture@example.invalid")

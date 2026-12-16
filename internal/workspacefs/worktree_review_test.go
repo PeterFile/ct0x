@@ -428,15 +428,22 @@ func reviewApplication(branch, base, tree string) domain.WorktreeApplication {
 	}
 }
 
+func worktreeTempDir(t *testing.T) string {
+	t.Helper()
+	path, err := filepath.EvalSymlinks(t.TempDir())
+	must(t, err)
+	return path
+}
+
 func reviewRepository(t *testing.T) (string, string) {
 	t.Helper()
-	source := t.TempDir()
+	source := worktreeTempDir(t)
 	return source, newReviewRepository(t, source)
 }
 
 func newReviewRepository(t *testing.T, source string) string {
 	t.Helper()
-	private := t.TempDir()
+	private := worktreeTempDir(t)
 	must(t, os.Chmod(private, 0700))
 	reviewGit(t, source, "init", "--initial-branch=source")
 	reviewGit(t, source, "config", "user.email", "fixture@example.invalid")
