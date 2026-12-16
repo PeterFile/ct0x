@@ -53,7 +53,7 @@ function groupMessages(items: Message[], unread?: string) {
     const nextDay = dayFormat.format(date);
     const divider = nextDay !== day ? nextDay : "";
     const grouped = !divider && unread !== message.id && !message.reply_to_message_id &&
-      (message.source_kind === "member" || message.source_kind === "local_user_chat") && previous?.sequence + 1 === message.sequence &&
+      (message.source_kind === "member" || message.source_kind === "local_user_chat") &&
       previous?.sender_id === message.sender_id && previous.source_kind === message.source_kind &&
       date.getTime() >= previousTime && date.getTime() - previousTime < 7 * 60_000;
     day = nextDay;
@@ -378,7 +378,7 @@ export function Chat({
               {separators}
               <div className="message-subarea" data-message={message.id} data-located={timeline.located === message.id}>{entry}</div>
             </Fragment>;
-            const grouped = consecutive && !interrupted;
+            const grouped = consecutive && !gap && !interrupted;
             const steps = replies.attached.get(message.id) ?? message.reply_steps;
             const sender = message.source_kind === "member" ? memberById.get(message.sender_id) : undefined;
             const answered = answersByMessage?.get(message.id);
