@@ -21,6 +21,7 @@ const maxPromptBytes = 64 << 10
 
 type preparedRun struct {
 	request        domain.RunRequest
+	canAsk         bool
 	nativeBaseline domain.NativeInventoryReference
 	sequence       int64
 	revision       string
@@ -122,7 +123,10 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 						req.SystemPrompt += " 可用 create_member 组队。"
 					}
 				}
-				req.SystemPrompt += " 指定队友回答时用 list_members 核对 ID，再用 send_message 引用原问题并定向投递一次，按 deliveries 核对结果。讨论方案可另起一行写“## 方案”。"
+				if memberAllowsTool(job.member, domain.ToolListMembers) && memberAllowsTool(job.member, domain.ToolSendMessage) {
+					req.SystemPrompt += " 指定队友回答时用 list_members 核对 ID，再用 send_message 引用原问题并定向投递一次，按 deliveries 核对结果。"
+				}
+				req.SystemPrompt += " 讨论方案可另起一行写“## 方案”。"
 				if err := loadChatBoard(tx, job, p, &input); err != nil {
 					return err
 				}
@@ -247,7 +251,8 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			return err
 		}
 		status := s.nodeProviderStatus(job.node, job.member.ProviderID)
-		if !guest && job.wakeup.Reason != "work_handback" && s.supportsMCPTools(status) && memberAllowsTool(job.member, domain.ToolProposeTaskDecision) {
+		plan.canAsk = !guest && job.wakeup.Reason != "work_handback" && memberAllowsTool(job.member, domain.ToolProposeTaskDecision)
+		if plan.canAsk && s.supportsMCPTools(status) {
 			req.SystemPrompt += " 确有取舍用 propose_task_decision 的 items 合并提问并说明选项影响，待回答后继续。"
 		}
 		serialized, err := json.Marshal(struct {
