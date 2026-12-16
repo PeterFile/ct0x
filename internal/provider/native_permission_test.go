@@ -150,6 +150,58 @@ func TestACPSinglePermission(t *testing.T) {
 	}
 }
 
+func TestACPRejectedCommandEndsTurn(t *testing.T) {
+	const failed = `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-acp","update":{"sessionUpdate":"tool_call_update","toolCallId":"call","status":"failed"}}}`
+	const cancelled = `{"jsonrpc":"2.0","id":3,"result":{"stopReason":"cancelled"}}`
+	for _, tc := range []struct {
+		name   string
+		answer domain.NativeAnswer
+		want   string
+	}{
+		{"deny", domain.NativeAnswer{Permission: domain.DenyOnce}, "拒绝"},
+		{"text", domain.NativeAnswer{Text: "允许本次"}, approvalBlocked},
+		{"unavailable", domain.NativeAnswer{}, approvalBlocked},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			enabled := tc.name != "unavailable"
+			run := runACPQuestion(t, enabled, tc.answer, nil)
+			run.send(acpCommandStart)
+			run.send(acpCommandInput)
+			run.send(acpPermissionRequest)
+			if enabled {
+				run.question(t)
+				close(run.ready)
+			}
+			run.expect(t, `"optionId":"reject"`)
+			run.send(failed)
+			run.send(cancelled)
+			if enabled {
+				run.verify(t, 1, 1, domain.NativeReceived)
+			} else {
+				run.verify(t, 0, 0)
+			}
+			if run.err != nil || run.result.state != domain.RunFailed || !strings.Contains(run.result.reason, tc.want) {
+				t.Fatalf("拒绝后终态不符，状态 %q，原因 %q，错误 %v", run.result.state, run.result.reason, run.err)
+			}
+		})
+	}
+	t.Run("unrelated-receipt", func(t *testing.T) {
+		run := runACPQuestion(t, true, domain.NativeAnswer{Permission: domain.DenyOnce}, nil)
+		run.send(acpCommandStart)
+		run.send(acpCommandInput)
+		run.send(acpPermissionRequest)
+		run.question(t)
+		close(run.ready)
+		run.expect(t, `"optionId":"reject"`)
+		run.send(strings.Replace(failed, `"call"`, `"other"`, 1))
+		run.send(cancelled)
+		run.verify(t, 1, 1)
+		if run.err == nil || run.result.state != "" {
+			t.Fatal("其他工具的回执不能证明原命令被拒绝")
+		}
+	})
+}
+
 func TestPermissionRejectsAmbiguousRequests(t *testing.T) {
 	for _, tc := range []struct {
 		name, from, to string
