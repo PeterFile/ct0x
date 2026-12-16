@@ -24,8 +24,7 @@ export function LineCounts({ files }: { files: FileChange[] }) {
   </span> : null;
 }
 
-function changeSource(run: RunChanges) {
-  if (run.source === "native") return ["原目录", "运行期间观察到", statuses[run.run_state]].filter(Boolean).join(" · ");
+function worktreeSource(run: RunChanges) {
   let direct = "工作树未合入";
   if (run.application === "applied") direct = run.branch ? "工作树已合入 " + run.branch : "工作树已合入";
   if (run.application === "confirmed") direct = "工作树合入待核对";
@@ -36,7 +35,9 @@ function changeSource(run: RunChanges) {
 }
 
 export function changeOverview(run: RunChanges) {
-  return { source: changeSource(run), counts: <LineCounts files={run.files} /> };
+  const source = run.source === "native" ? ["原目录", "运行期间观察到", statuses[run.run_state]] :
+    [worktreeSource(run), "运行期间观察到"];
+  return { source: source.filter(Boolean).join(" · "), counts: <LineCounts files={run.files} /> };
 }
 
 export function ChangeSummary({ run, onLocate }: ChangeProps) {

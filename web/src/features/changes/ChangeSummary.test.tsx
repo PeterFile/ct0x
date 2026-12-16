@@ -53,6 +53,7 @@ it("只在同频道同成员的正式回复下显示本轮，按需读文件，�
   await waitFor(() => expect(calls.some(url => url.pathname.endsWith("/changes"))).toBe(true));
   const trigger = await screen.findByRole("button", { name: /3 个文件有变更/ });
   expect(trigger.closest("article")).toHaveTextContent(reply.content);
+  expect(trigger).toHaveTextContent("运行期间观察到");
   expect(trigger).toHaveTextContent("+2");
   expect(trigger).toHaveTextContent("−1");
   expect(screen.getAllByRole("button", { name: /文件有变更/ })).toHaveLength(1);
@@ -66,6 +67,8 @@ it("只在同频道同成员的正式回复下显示本轮，按需读文件，�
   expect(dialog).toHaveTextContent("小白");
   expect(dialog).toHaveTextContent("已合入 fix");
   expect(dialog).toHaveTextContent("原目录已有改动");
+  expect(dialog).toHaveTextContent("你或其他程序");
+  expect(within(dialog).getByRole("button", { name: /note.txt.*工作树.*仅观察到/ })).toBeVisible();
   expect(dialog).toHaveTextContent("old.txt");
   expect(await within(dialog).findByText("after")).toBeVisible();
   expect(calls.at(-1)?.search).toBe("?key=a");
@@ -126,6 +129,7 @@ it("原目录观察不声称全部归属成员，超限部分不冒充零行，�
   const dialog = await screen.findByRole("dialog");
   expect(dialog).toHaveTextContent("运行期间观察到 · 运行失败");
   expect(dialog).toHaveTextContent("可能包含同时进行的其他改动");
+  expect(dialog).toHaveTextContent("你或其他程序");
   expect(dialog).not.toHaveTextContent("合入");
   expect(dialog).toHaveTextContent("记录不完整");
   expect(await screen.findByText("未完整保存的内容")).toBeVisible();

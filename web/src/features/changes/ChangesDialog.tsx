@@ -15,7 +15,7 @@ function RecordedDiff({ run, file }: { run: RunChanges; file: FileChange }) {
   return <section className="worktree-review-diff" aria-label="文件差异" tabIndex={0}>
     <h3>{file.path}</h3>
     {file.old_path && <p>原路径 <code>{file.old_path}</code></p>}
-    {run.source === "native" && <p className="muted">仅观察到运行前后的差异，可能包含同时进行的其他改动。</p>}
+    <p className="muted">运行前后的差异可能包含同时进行的其他改动，例如你或其他程序保存的内容。</p>
     {file.preexisting && <p className="change-warning">运行前原目录已有改动。{run.source === "worktree" && "差异仅显示本次工作树变更。"}</p>}
     {file.preexisting === undefined && <p className="muted">无法确认该文件在运行前是否已有改动。</p>}
     {(file.partial || data?.partial) && <p className="change-warning">差异记录不完整。</p>}
@@ -39,7 +39,7 @@ export default function ChangesDialog({ run, onLocate, onClose }: ChangeProps & 
       <header className="worktree-review-header">
         <div>
           <h2>本次变更 {counts}</h2>
-          <p><strong title={run.member_id}>{run.member_name || run.member_id}</strong> · <time dateTime={run.created_at}>
+          <p>本轮由 <strong title={run.member_id}>{run.member_name || run.member_id}</strong> 执行 · <time dateTime={run.created_at}>
             {new Date(run.created_at).toLocaleString("zh-CN")}</time> · {source}
             {run.worktree_state === "released" && " · 工作树已释放"}</p>
           {run.continuation && <p className="muted">这里显示本轮差异。续办时可能已修改或删除本轮内容。</p>}
@@ -56,7 +56,7 @@ export default function ChangesDialog({ run, onLocate, onClose }: ChangeProps & 
             <button type="button" aria-pressed={current.key === file.key} onClick={() => setSelected(file.key)}>
               <span className="change-path">
                 {file.old_path && <span>{file.old_path} → </span>}{file.path}
-                <small>{run.source === "native" ? "仅观察到" : "工作树"}</small>
+                <small>{run.source === "native" ? "原目录" : "工作树"} · 仅观察到</small>
               </span>
               <small data-change={file.type}>{changeLabels[file.type]}</small>
               {file.binary ? <small>二进制</small> : <LineCounts files={[file]} />}

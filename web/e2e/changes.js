@@ -9,10 +9,12 @@ async page => {
   await button("测试").click();
   await button("群").click();
   const timeline = page.getByRole("region", { name: "消息时间线" });
+  await timeline.getByRole("button", { name: /请修改文件并发布结果/ }).click();
   const summary = timeline.getByRole("button", { name: /5 个文件有变更/ });
   await summary.waitFor();
-  if (patches.length || await summary.count() !== 1 || !(await summary.innerText()).includes("+3") ||
-      !(await summary.innerText()).includes("−2")) throw new Error("回复变更摘要或按需读取不符");
+  const overview = await summary.innerText();
+  if (patches.length || await summary.count() !== 1 || !overview.includes("+3") ||
+      !overview.includes("−2")) throw new Error("回复变更摘要或按需读取不符");
   const answer = timeline.getByRole("article").filter({ hasText: "5 个文件有变更" });
   if (!(await answer.innerText()).includes("结束")) throw new Error("变更未关联到本次回复");
   const steps = answer.getByText("已完成 1 个步骤", { exact: true });
@@ -58,6 +60,9 @@ async page => {
     throw new Error("显示的成员或合入状态不符");
   }
   await page.screenshot({ path: "changes-desktop.png" });
+  if (!overview.includes("运行期间观察到") || !text.includes("你或其他程序")) {
+    throw new Error("工作树差异未提醒可能混入同期用户编辑");
+  }
   await page.setViewportSize({ width: 390, height: 844 });
   const visible = await files.getByRole("button", { name: /note.txt/ }).evaluate(button => {
     const rect = button.getBoundingClientRect();
