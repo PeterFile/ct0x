@@ -12,6 +12,7 @@ import (
 )
 
 type claudeInitInfo struct {
+	Models      []domain.ProviderModel
 	Version     string
 	TokenSource string
 	APIProvider string
@@ -113,7 +114,8 @@ func (c *claudeConnection) initialize() (claudeInitInfo, error) {
 			Subtype   string `json:"subtype"`
 			RequestID string `json:"request_id"`
 			Response  struct {
-				Version string `json:"claude_code_version"`
+				Models  json.RawMessage `json:"models"`
+				Version string          `json:"claude_code_version"`
 				Account struct {
 					TokenSource string `json:"tokenSource"`
 					APIProvider string `json:"apiProvider"`
@@ -129,6 +131,7 @@ func (c *claudeConnection) initialize() (claudeInitInfo, error) {
 		if envelope.Subtype != "success" {
 			return info, protocolError
 		}
+		info.Models = claudeModels(envelope.Response.Models)
 		info.Version = strings.TrimSpace(envelope.Response.Version)
 		info.TokenSource = envelope.Response.Account.TokenSource
 		info.APIProvider = envelope.Response.Account.APIProvider

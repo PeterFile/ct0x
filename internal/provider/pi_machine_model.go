@@ -32,6 +32,7 @@ type piMachineSettings struct {
 }
 
 type piMachineEntry struct {
+	piModelInfo
 	ID             string         `json:"id"`
 	BaseURL        string         `json:"baseUrl,omitempty"`
 	API            string         `json:"api,omitempty"`
@@ -200,7 +201,7 @@ func bindPiMachinePlan(binding *executableBinding) (piMachinePlan, error) {
 			return plan, piStructuredUnavailable
 		}
 		plan.config = catalog.file
-		selected.API, selected.BaseURL, selected.SamplingParams = "", "", nil
+		selected = piMachineEntry{ID: selected.ID, ContextWindow: selected.ContextWindow, MaxTokens: selected.MaxTokens}
 	}
 	plan.settings = piMachineSettings{BaseURL: endpoint, API: api, Models: []piMachineEntry{selected}}
 	if !plan.builtinCatalog && strings.HasPrefix(endpoint, "http://") {

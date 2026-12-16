@@ -23,6 +23,7 @@ type openCodeHostConfig struct {
 }
 
 type openCodeProbe struct {
+	models  []domain.ProviderModel
 	account domain.AccountState
 	mcp     bool
 }
@@ -209,6 +210,7 @@ func (p *Provider) probeOpenCode(ctx context.Context, path string, binding *exec
 		return
 	}
 	s.MCPToolRoute = probe.mcp
+	s.Models = probe.models
 	if probe.account != "" {
 		s.Account = probe.account
 	}

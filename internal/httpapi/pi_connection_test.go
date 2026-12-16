@@ -33,6 +33,25 @@ const (
 	piFixtureChoice      = `{"provider":"offline-vendor","model":"family/offline-one"}`
 )
 
+func TestRESTPiModelChoices(t *testing.T) {
+	fixture := newPiConnectionFixture(t, `{"defaultProvider":"offline-vendor","defaultModel":"family/offline-one"}`)
+	models := `{"providers":{"offline-vendor":{"apiKey":"private-test-key","models":[
+		{"id":"family/offline-one","name":"One","reasoning":true,"thinkingLevelMap":{"minimal":null,"xhigh":"extra"}},
+		{"id":"family/offline-two","reasoning":false}
+	]}}}`
+	if err := os.WriteFile(filepath.Join(fixture.host, "models.json"), []byte(models), 0600); err != nil {
+		t.Fatal(err)
+	}
+	server, _, closeServer := fixture.open(t, true)
+	defer closeServer()
+	status := piConnectionStatus(t, server, fixture.executable, domain.AccountLoggedIn)
+	if len(status.Models) != 2 || status.Models[0].ID != "offline-vendor/family/offline-one" || !status.Models[0].IsDefault ||
+		status.Models[0].Name != "One" || !slices.Equal(status.Models[0].ThinkingLevels, []string{"off", "low", "medium", "high", "xhigh"}) ||
+		status.Models[1].ID != "offline-vendor/family/offline-two" || status.Models[1].IsDefault || len(status.Models[1].ThinkingLevels) != 0 {
+		t.Fatalf("models=%+v", status.Models)
+	}
+}
+
 func TestRESTPiAlternateModelWhenDefaultAccountUnavailable(t *testing.T) {
 	const defaultVendor = "offline-unauthenticated"
 	for _, tc := range []struct {

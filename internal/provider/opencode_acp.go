@@ -62,6 +62,9 @@ func observeOpenCodeACP(ctx context.Context, cmd *exec.Cmd, binding *executableB
 		params := map[string]any{"cwd": work, "mcpServers": []acpMCPServer{}}
 		if err := conn.call("session/new", params, &session); err == nil {
 			options, err := readACPConfig(session, true)
+			if err == nil && probe != nil {
+				probe.models = acpModels(options)
+			}
 			model := selectACPConfig(options, "model")
 			configured = err == nil && (hostCfg.matchesConfiguredModel(model.current) || hostCfg.defaultModel == "" && slices.ContainsFunc(model.values, hostCfg.matchesConfiguredModel))
 		}

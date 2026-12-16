@@ -85,6 +85,7 @@ func (d registeredAdapter) status() domain.ProviderStatus {
 	s.Version, s.ExecutableIdentity = sel.Version, sel.ExecutableIdentity
 	switch {
 	case d.production != nil && d.production.openCode != nil:
+		s.Models = modelChoices([]domain.ProviderModel{{ID: openCodeModelPrefix + d.production.openCode.id, IsDefault: true}})
 		s.Evidence = "启动时登记的本地模型 OpenCode ACP，已核验程序摘要"
 	case d.production != nil && !d.production.pinnedHash:
 		s.Evidence = "启动时登记并完成运行时实证绑定的适配器"

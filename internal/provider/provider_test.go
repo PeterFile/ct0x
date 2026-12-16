@@ -176,6 +176,9 @@ func TestProviderFixture(t *testing.T) {
 			if params["promptCacheKey"] != nil || params["prompt_cache_key"] != nil {
 				os.Exit(12)
 			}
+			if mode == "model-choice" && params["model"] != "fixture-a" {
+				os.Exit(25)
+			}
 			if method == "thread/resume" && params["threadId"] != "native-1" {
 				os.Exit(12)
 			}
@@ -213,6 +216,9 @@ func TestProviderFixture(t *testing.T) {
 			params := msg["params"].(map[string]any)
 			if params["promptCacheKey"] != nil || params["prompt_cache_key"] != nil {
 				os.Exit(12)
+			}
+			if mode == "model-choice" && params["effort"] != "high" {
+				os.Exit(26)
 			}
 			if params["sandboxPolicy"] != nil || params["approvalPolicy"] != nil {
 				os.Exit(24)

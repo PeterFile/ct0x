@@ -237,10 +237,14 @@ else
   sid="claude-s2"
 fi
 printf '{"type":"system","subtype":"init","session_id":"%s"}\n' "$sid"
-printf '{"type":"control_response","response":{"subtype":"success","request_id":"init","response":{"claude_code_version":"2.1.331","account":{"tokenSource":"env"}}}}\n'
+printf '{"type":"control_response","response":{"subtype":"success","request_id":"init","response":{"claude_code_version":"2.1.331","models":[{"value":"fixture","displayName":"Fixture","supportedEffortLevels":["low","medium"]}],"account":{"tokenSource":"env"}}}}\n'
 if ! IFS= read -r _turn; then
   exit 0
 fi
+case " $* " in
+  *" --model fixture --effort medium "*) ;;
+  *) exit 40 ;;
+esac
 [ "$(pwd -P)" = "$AW_TEST_WORK" ] && [ "$CLAUDE_CONFIG_DIR" = "$AW_TEST_CONFIG" ] || exit 38
 case " $* " in
   *" --permission-prompt-tool stdio "*) ;;
@@ -274,6 +278,9 @@ exit 0
 	if err != nil || status.Install != domain.InstallPresent || status.Version != "2.1.331" || status.Account != domain.AccountLoggedIn || !status.MCPToolRoute {
 		t.Fatalf("ProbeProvider(claude) = %+v, err = %v", status, err)
 	}
+	if len(status.Models) != 1 || status.Models[0].ID != "fixture" || !slices.Equal(status.Models[0].ThinkingLevels, []string{"low", "medium"}) {
+		t.Fatalf("unexpected model choices: %+v", status.Models)
+	}
 	work, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -281,8 +288,9 @@ exit 0
 	t.Setenv("AW_TEST_WORK", work)
 	t.Setenv("AW_TEST_CONFIG", cfgDir)
 	req := domain.RunRequest{
-		ProviderID:        "claude",
-		SessionID:         "s-retry",
+		ProviderID: "claude",
+		SessionID:  "s-retry",
+		Model:      status.Models[0].ID, ThinkingLevel: status.Models[0].ThinkingLevels[1],
 		ClaimToken:        "claim-secret",
 		MCPURL:            "http://127.0.0.1:7310" + domain.MemberMCPPath,
 		MCPToken:          "mcp-tok-hidden",

@@ -244,6 +244,7 @@ func (p *Provider) probeClaude(ctx context.Context, path string, binding *execut
 	}
 	s.Install = domain.InstallPresent
 	s.MCPToolRoute = true
+	s.Models = info.Models
 	s.Evidence = "Claude Code stream-json 已握手，模型服务未探测"
 	env = append(env, "ANTHROPIC_BASE_URL="+hostCfg.baseURL)
 	s.Account = probeClaudeAuthStatus(ctx, root, work, configDir, homeDir, tmpDir, hostCfg, binding, env)
@@ -455,6 +456,12 @@ func (p *Provider) runClaudeOnce(ctx context.Context, selection domain.ProviderS
 	}
 	if req.Model != "" {
 		args = append(args, "--model", req.Model)
+	}
+	if req.ThinkingLevel != "" {
+		if !levelID.MatchString(req.ThinkingLevel) {
+			return r, false, domain.Invalid
+		}
+		args = append(args, "--effort", req.ThinkingLevel)
 	}
 	if req.NativeSessionID != "" {
 		args = append(args, "--resume", req.NativeSessionID)
