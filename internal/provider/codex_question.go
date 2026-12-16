@@ -98,9 +98,17 @@ func (q *codexQuestion) requestFrame(c *codexProtocol, t *codexTurnEvents, frame
 		if q.openPermission(c, t, frame, open) {
 			return nil
 		}
-		t.permissionBlocked = true
+		t.permissionFailure = approvalBlocked
 	case "item/fileChange/requestApproval", "item/permissions/requestApproval", "execCommandApproval", "applyPatchApproval":
-		t.permissionBlocked = true
+		t.permissionFailure = approvalBlocked
+	case "mcpServer/elicitation/request":
+		var thread, turn, kind string
+		var meta json.RawMessage
+		fields := map[string]any{"threadId": &thread, "turnId": &turn, "_meta": &meta}
+		if t.terminal == nil && decodeExactJSONObject(frame.Params, fields, true) == nil && thread == t.thread && turn == t.turn &&
+			decodeExactJSONObject(meta, map[string]any{"codex_approval_kind": &kind}, true) == nil && kind == "mcp_tool_call" {
+			t.permissionFailure = "Codex 请求确认 MCP 工具调用。平台无法核对具体调用，请在 Codex 中确认后继续。"
+		}
 	}
 	if open == nil || frame.Method != "item/tool/requestUserInput" {
 		return c.rejectRequest(frame.ID)
@@ -181,7 +189,7 @@ func (q *codexQuestion) reply(c *codexProtocol) error {
 			if err == nil && allowOnce(answer) {
 				q.decision = "accept"
 			} else if err != nil || answer.Permission != domain.DenyOnce {
-				t.permissionBlocked = true
+				t.permissionFailure = approvalBlocked
 			}
 		}
 		if err := c.w.ctx.Err(); err != nil {
@@ -261,7 +269,7 @@ func (q *codexQuestion) observe(c *codexProtocol, t *codexTurnEvents, frame code
 					q.close()
 					return nil
 				}
-				if q.resolved && !t.permissionBlocked && q.decision == q.reject && item.Type == "commandExecution" && item.Status == "declined" &&
+				if q.resolved && t.permissionFailure == "" && q.decision == q.reject && item.Type == "commandExecution" && item.Status == "declined" &&
 					item.Command == q.operation.command && item.CWD == q.operation.cwd {
 					return q.recordReceived(c)
 				}

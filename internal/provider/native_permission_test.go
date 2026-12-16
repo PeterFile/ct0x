@@ -232,7 +232,7 @@ func TestPermissionRejectsAmbiguousRequests(t *testing.T) {
 				return domain.NativePrompt{}, nil
 			})
 			var rejected codexFrame
-			if err != nil || replies.Decode(&rejected) != nil || len(rejected.Error) == 0 || !turn.permissionBlocked {
+			if err != nil || replies.Decode(&rejected) != nil || len(rejected.Error) == 0 || turn.permissionFailure != approvalBlocked {
 				t.Fatal("未说明原生确认受阻")
 			}
 		})
