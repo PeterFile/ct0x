@@ -32,7 +32,7 @@ async page => {
   await page.screenshot({ path: "chat-first-text.png" });
   await fixture("start-tool");
   await running.getByText("进行中", { exact: true }).waitFor();
-  await running.getByText("运行命令", { exact: true }).waitFor();
+  await running.getByText("运行测试", { exact: true }).waitFor();
   await running.getByText("go test", { exact: true }).waitFor();
   if (await running.getByText("fixture-tool-key").count()) throw new Error("native tool ID was rendered");
   await page.screenshot({ path: "live-desktop.png" });
@@ -153,14 +153,18 @@ async page => {
   await page.locator(".inbox-trigger .inbox-unread").waitFor({ state: "hidden" });
   const group = tree.getByRole("button", { name: "群", exact: true });
   if ((await group.getAttribute("aria-description"))?.includes("未读")) throw new Error("侧栏仍有未读");
-  await published.getByText("失败", { exact: true }).click();
-  await published.getByText(/此操作未成功/).waitFor();
-  if (await timeline.getByText(answer, { exact: true }).count() !== 1 || await timeline.getByText("失败", { exact: true }).count() !== 1) {
+  const failedReply = published.getByRole("button", { name: /查看追踪.*1 个步骤.*1 个失败/ });
+  await failedReply.click();
+  const trace = page.getByRole("dialog", { name: "追踪" });
+  await trace.getByRole("button", { name: /go test.*失败/ }).waitFor();
+  await page.keyboard.press("Escape");
+  await trace.waitFor({ state: "detached" });
+  if (await timeline.getByText(answer, { exact: true }).count() !== 1 || await timeline.getByText("1 个失败", { exact: true }).count() !== 1) {
     throw new Error("工具失败与回复未归入同一消息");
   }
   await page.screenshot({ path: "chat-failure-reply.png" });
   await page.reload();
-  await published.waitFor();
+  await failedReply.waitFor();
   if (await timeline.getByText(answer, { exact: true }).count() !== 1) throw new Error("刷新后答复重复");
   await page.screenshot({ path: "chat-recovered.png" });
   await page.setViewportSize({ width: 1440, height: 490 });

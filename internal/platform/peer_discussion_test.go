@@ -10,7 +10,8 @@ import (
 )
 
 func TestPeerDiscussionPublishesEachContributionOnce(t *testing.T) {
-	f := newFixture(t)
+	root := directProjectRoot(t)
+	f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
 	api := libraryAPI(t, f)
 	a := f.member(t, "天然", domain.Permanent)
 	b := f.member(t, "科技", domain.Permanent)
@@ -45,8 +46,13 @@ func TestPeerDiscussionPublishesEachContributionOnce(t *testing.T) {
 				t.Fatalf("重复展示了发言 %q", frame.Text)
 			}
 		}
-		if !strings.Contains(run.request.SystemPrompt, "as_reply=true") {
-			t.Fatal("没有引导讨论成员直接向队友发言")
+		if run.request.CWD != root {
+			t.Fatal("讨论成员没有使用同一项目目录")
+		}
+		for _, rule := range []string{"as_reply=true", "end your turn", "sharing the project", "Never sleep", "poll history", "shell commands"} {
+			if !strings.Contains(run.request.SystemPrompt, rule) {
+				t.Errorf("讨论成员缺少发言后交出本轮的指引 %q", rule)
+			}
 		}
 		if _, err := budgetedDiscussionPost(f, run.id, "repeat", "我已经发给队友了。"); err == nil {
 			t.Fatal("本轮已经正式发言，不应再次汇报")
@@ -57,6 +63,14 @@ func TestPeerDiscussionPublishesEachContributionOnce(t *testing.T) {
 	opening := post(first, b, "我更喜欢「页间」，比「书屿」好认。你觉得呢？")
 	first.finish <- "我已经把自己的看法发给科技了。"
 	peer := takeBudgetedDiscussionRuns(t, ready, f.scope, b)[b.ID]
+	authorRun, err := f.s.AgentRun(f.ctx, first.id.TurnID)
+	if err != nil || authorRun.Receipt == nil || authorRun.Receipt.FinishedAt == nil {
+		t.Fatalf("首位发言者未结束本轮 %v", err)
+	}
+	peerRun, err := f.s.AgentRun(f.ctx, peer.id.TurnID)
+	if err != nil || peerRun.CreatedAt.Before(*authorRun.Receipt.FinishedAt) {
+		t.Fatalf("两位成员同时占用项目目录 %v", err)
+	}
 	if !strings.Contains(peer.request.Prompt, opening.Message.Content) {
 		t.Fatal("队友没有收到观点")
 	}

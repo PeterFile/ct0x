@@ -1,0 +1,19 @@
+import type { LiveTool } from "../api/liveActivity";
+
+const actions = { read: "读取文件", write: "写入文件", edit: "编辑文件", command: "运行命令", connector: "调用连接器", tool: "调用工具" };
+const toolActions = new Map(Object.entries({
+  read: "读取文件", read_file: "读取文件", write: "写入文件", edit: "编辑文件", multiedit: "编辑文件", notebookedit: "编辑笔记本",
+  grep: "搜索文本", rg: "搜索文本", find: "查找文件", glob: "查找文件", ls: "查看目录", cat: "读取内容",
+  head: "读取开头", sed: "处理文本", sleep: "暂停执行",
+  "git diff": "查看改动", "git status": "检查工作区", "git fetch": "获取远程更新",
+  "go test": "运行测试", "npm test": "运行测试", "pnpm test": "运行测试", "cargo test": "运行测试",
+  "go build": "构建项目", "go vet": "静态检查", "npm run": "执行脚本", "pnpm run": "执行脚本", "cargo build": "构建项目",
+}));
+
+export function toolAction(tool: LiveTool) {
+  const key = tool.kind === "command" ? tool.summary : tool.name?.toLowerCase();
+  const fallback = tool.name && !/^[a-z][\w.]*$/i.test(tool.name) ? tool.name : actions[tool.kind];
+  const name = toolActions.get(key ?? "") ?? fallback;
+  const detail = tool.summary || (name === actions[tool.kind] && tool.name !== name ? tool.name : undefined);
+  return { name, detail };
+}

@@ -1,6 +1,7 @@
 import type { UsageCall } from "../../api/usage";
 import { publicTool, type LiveTool } from "../../api/liveActivity";
 import type { AgentRun, ExecutionReceipt } from "../../api/types";
+import { toolAction } from "../toolAction";
 import { runStates } from "../operations/tasks";
 import { modelMetrics, publicModel, type MeasuredRun, type RunTrace } from "./models";
 
@@ -8,23 +9,6 @@ const phases = {
   thinking: "模型思考", responding: "组织回复", working: "执行工作",
   awaiting_receipt: "等待回执", checking_receipt: "核对回执",
 };
-const actions = { read: "读取文件", write: "写入文件", edit: "编辑文件", command: "运行命令", connector: "调用连接器", tool: "调用工具" };
-const toolActions = new Map(Object.entries({
-  read: "读取文件", read_file: "读取文件", write: "写入文件", edit: "编辑文件", multiedit: "编辑文件", notebookedit: "编辑笔记本",
-  grep: "搜索文本", rg: "搜索文本", find: "查找文件", glob: "查找文件", ls: "查看目录", cat: "读取内容",
-  "git diff": "查看改动", "git status": "检查工作区", "git fetch": "获取远程更新",
-  "go test": "运行测试", "npm test": "运行测试", "pnpm test": "运行测试", "cargo test": "运行测试",
-  "go build": "构建项目", "npm run": "执行脚本", "pnpm run": "执行脚本", "cargo build": "构建项目",
-}));
-
-function toolTitle(tool: LiveTool) {
-  if (tool.kind === "command") {
-    const command = tool.name && !/^(?:ba|z)?sh$/i.test(tool.name) ? tool.name : actions.command;
-    return toolActions.get(tool.summary ?? "") ?? command;
-  }
-  return tool.name ? toolActions.get(tool.name.toLowerCase()) ?? tool.name : actions[tool.kind];
-}
-
 const states = { pending: "等待执行", running: "进行中", succeeded: "操作成功", failed: "操作失败" };
 
 export type TraceStep = {
@@ -89,6 +73,22 @@ function timeline(steps: TraceStep[], created?: number, finished?: number) {
   return { from, span, rows, errors, longest, canReplay };
 }
 
+function describeWork(rows: TraceStep[]) {
+  let work: TraceStep | undefined;
+  for (const row of rows) {
+    if (row.kind === "phase") {
+      work = row.name === phases.working && row.start !== undefined ? row : undefined;
+      continue;
+    }
+    if (!work || work.end === undefined || row.kind !== "tool" || row.start === undefined || row.start >= work.end) continue;
+    const detail = "含" + row.name;
+    if (row.end === undefined || row.end < row.start || row.end > work.end || (work.detail && work.detail !== detail)) {
+      work.detail = undefined;
+      work = undefined;
+    } else work.detail = detail;
+  }
+}
+
 export function runTrace(run: AgentRun, measurement?: MeasuredRun) {
   const receipt = run.receipt;
   const tools = receipt?.tools ?? run.active_tools ?? [];
@@ -110,8 +110,7 @@ export function runTrace(run: AgentRun, measurement?: MeasuredRun) {
   }
   for (const raw of tools) {
     const tool = publicTool(raw);
-    const name = toolTitle(tool);
-    const detail = tool.summary || (tool.kind === "command" && name !== tool.name ? tool.name : undefined);
+    const { name, detail } = toolAction(tool);
     const start = timestamp(raw.started_at);
     const pending = timestamp(raw.pending_at);
     const source = tool.source === "platform" ? "平台工具" : tool.source === "native" ? "原生工具" : "工具回执";
@@ -122,7 +121,7 @@ export function runTrace(run: AgentRun, measurement?: MeasuredRun) {
     const end = timestamp(raw.finished_at);
     const group = tool.state === "succeeded" && !raw.uncertain && elapsed(start, end) !== undefined &&
       (tool.name || (tool.kind !== "connector" && tool.kind !== "tool"))
-      ? [tool.source, tool.kind, name].join(":") : undefined;
+      ? [tool.source, tool.kind, tool.name, name, tool.kind === "command" ? detail : ""].join(":") : undefined;
     steps.push({
       id: "tool-" + tool.index, kind: tool.state === "pending" ? "wait" : "tool", name,
       toolKind: tool.kind, group, detail,
@@ -139,6 +138,7 @@ export function runTrace(run: AgentRun, measurement?: MeasuredRun) {
   const finished = receipt?.state === "unknown" ? undefined : timestamp(receipt?.finished_at);
   const total = measurement ? measurement.stats.elapsed_ms : elapsed(created, finished);
   const trace = timeline(steps, created, finished);
+  describeWork(trace.rows);
   const accounting = receipt?.accounting;
   const usage = accounting?.usage ?? receipt?.usage;
   const truncated = receipt?.tools_cropped || run.active_tools_cropped;

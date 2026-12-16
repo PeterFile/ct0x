@@ -217,3 +217,23 @@ it("相邻文件和同一平台操作分组，保留每个文件名和独立发�
   expect(trace.getByRole("button", { name: /读取文件.*main.go/ })).toHaveTextContent("2 秒");
   expect(trace.queryByText(/README/)).toBeNull();
 });
+
+it("按公开摘要区分同一 shell 的不同命令，只归纳完整且单一的工作阶段", async () => {
+  const tools = ["ls", "ls", "head", "sed", "grep", "sleep", "go test", "npm test", "node", "python"].map((summary, i) => ({
+    index: i + 1, kind: "command", name: "bash", summary, state: "succeeded", started_at: at(i), finished_at: at(i + 1),
+  }));
+  const detail = await open({ receipt: { ...receipt, tools, phases: [
+    { phase: "working", sequence: 1, started_at: at(0), finished_at: at(2) },
+    { phase: "working", sequence: 4, started_at: at(2), finished_at: at(10) },
+  ] } });
+  fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
+  const trace = within(await screen.findByRole("dialog"));
+  expect(trace.getByRole("button", { name: /执行工作.*含查看目录/ })).toHaveTextContent("2 秒");
+  expect(trace.getByRole("button", { name: /^执行工作\s*8 秒/ })).toBeVisible();
+  expect(trace.getByRole("button", { name: /^查看目录.*ls.*2 次/ })).toBeVisible();
+  for (const title of [/读取开头.*head/, /处理文本.*sed/, /搜索文本.*grep/, /暂停执行.*sleep/,
+    /运行测试.*go test/, /运行测试.*npm test/, /运行命令.*node/, /运行命令.*python/]) {
+    expect(trace.getByRole("button", { name: title })).toHaveTextContent("1 秒");
+  }
+  expect(trace.getByText("工具调用").nextElementSibling).toHaveTextContent("10");
+});
