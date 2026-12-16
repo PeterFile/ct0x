@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,11 +15,11 @@ import (
 	"agentworkspace/internal/workspacefs"
 )
 
-func TestNonWorktreeWriteTaskPinsTerminalSnapshot(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("raw non-volume writable native execution requires Linux baseline inventory")
+func TestNonWorktreeTaskKeepsDiffWithoutVerificationSnapshot(t *testing.T) {
+	t.Run("direct", func(t *testing.T) { testNonWorktreeChanges(t, false) })
+	if runtime.GOOS == "linux" {
+		t.Run("native-worker", func(t *testing.T) { testNonWorktreeChanges(t, true) })
 	}
-	testNonWorktreePinnedSnapshot(t)
 }
 
 type snapshotAuthorProvider struct {
@@ -75,16 +76,17 @@ func waitSnapshotAuthorState(t *testing.T, service *platform.Service, id domain.
 	t.Fatalf("run %s did not reach %s", id, state)
 }
 
-func testNonWorktreePinnedSnapshot(t *testing.T) {
+func testNonWorktreeChanges(t *testing.T, native bool) {
 	f := newFixture(t)
-	workspace := t.TempDir()
+	workspace := directProjectRoot(t)
 	if err := os.WriteFile(filepath.Join(workspace, "app.txt"), []byte("initial content"), 0600); err != nil {
 		t.Fatal(err)
 	}
 
-	provider := snapshotAuthorProvider{
-		testProvider: f.p, nativeAuthor: true,
+	if err := os.WriteFile(filepath.Join(workspace, ".env"), []byte("unrelated-local-file"), 0600); err != nil {
+		t.Fatal(err)
 	}
+	provider := snapshotAuthorProvider{testProvider: f.p, nativeAuthor: native}
 	cfg := f.serviceConfig
 	cfg.DataDir = t.TempDir()
 	service, err := platform.New(cfg, f.db, provider)
@@ -121,22 +123,24 @@ func testNonWorktreePinnedSnapshot(t *testing.T) {
 		if err := event(domain.ProviderEvent{Process: &process}); err != nil {
 			return receipt, err
 		}
-		if req.NativeScope == nil {
-			return receipt, errors.New("expected native scope for native author")
+		if req.CWD != workspace || (req.NativeScope != nil) != native {
+			return receipt, errors.New("工作目录或运行方式不符")
 		}
-		lease := domain.NativeWorkerLease{ScopeHash: req.NativeScope.Fingerprint(), Worker: domain.NativeWorkerIdentity{
-			PID: 97, BootID: process.BootID, StartedAt: "author", PIDNamespace: "3", NetworkNamespace: "4", LandlockABI: 6,
-		}}
-		if err := event(domain.ProviderEvent{NativeWorker: &lease}); err != nil {
-			return receipt, err
+		if native {
+			lease := domain.NativeWorkerLease{ScopeHash: req.NativeScope.Fingerprint(), Worker: domain.NativeWorkerIdentity{
+				PID: 97, BootID: process.BootID, StartedAt: "author", PIDNamespace: "3", NetworkNamespace: "4", LandlockABI: 6,
+			}}
+			if err := event(domain.ProviderEvent{NativeWorker: &lease}); err != nil {
+				return receipt, err
+			}
+			receipt.NativeWorker = &domain.NativeWorkerReceipt{Lease: lease, Drained: true}
 		}
-		receipt.NativeWorker = &domain.NativeWorkerReceipt{Lease: lease, Drained: true}
 		if err := event(domain.ProviderEvent{AcceptedAt: &at, NativeSessionID: "author-session"}); err != nil {
 			return receipt, err
 		}
 		identity, err := service.AuthenticateMember(ctx, req.MCPToken)
 		if err == nil {
-			err = os.WriteFile(filepath.Join(workspace, "app.txt"), []byte("frozen non-worktree bytes"), 0600)
+			err = os.WriteFile(filepath.Join(req.CWD, "app.txt"), []byte("updated content"), 0600)
 		}
 		authorReady <- snapshotAuthorRun{request: req, identity: identity, err: err}
 		select {
@@ -160,7 +164,33 @@ func testNonWorktreePinnedSnapshot(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace, "app.txt"), []byte("live tamper after exit"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	checkAuthorSnapshot(t, f, cfg.DataDir, a, author.identity.TurnID, "app.txt", "frozen non-worktree bytes")
+	rows, err := service.Changes(f.ctx, f.scope, domain.ChangesQuery{TaskID: task.ID})
+	if err != nil || len(rows.Items) != 1 || rows.Items[0].RunID != author.identity.TurnID ||
+		rows.Items[0].AttemptID != a.ID || len(rows.Items[0].Files) != 1 || rows.Items[0].Files[0].Path != "app.txt" {
+		t.Fatalf("原目录变更记录不符 %+v %v", rows, err)
+	}
+	diff, err := service.ChangeFile(f.ctx, f.scope.ProjectID, author.identity.TurnID, rows.Items[0].Files[0].Key)
+	if err != nil || !strings.Contains(diff.Patch, "-initial content") || !strings.Contains(diff.Patch, "+updated content") {
+		t.Fatalf("未保留执行结束时的差异 %q %v", diff.Patch, err)
+	}
+	if err := f.db.View(f.ctx, func(r domain.Reader) error {
+		completed, err := r.Task(f.scope, task.ID)
+		if err != nil {
+			return err
+		}
+		if completed.Status != domain.TaskCompleted || completed.CompletedAttemptID != a.ID || completed.Assignment != nil {
+			return errors.New("原目录工作未按负责人回执完成")
+		}
+		if _, err := r.NativeVerificationTree(f.scope, a.ID); !errors.Is(err, domain.NotFound) {
+			t.Errorf("原目录工作仍生成了验证快照记录 %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(cfg.DataDir, "verification-packs")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("原目录工作仍生成了验证包 %v", err)
+	}
 }
 
 func checkSnapshotPending(t *testing.T, f fixture, a domain.Attempt) {

@@ -751,7 +751,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 	finalizeTimeout := 10 * time.Second
 	if useVolume {
 		finalizeTimeout = 2*time.Minute + 90*time.Second
-	} else if (plan.request.NativeScope != nil && job.attempt.Worktree != nil || job.attempt.Worktree == nil && len(job.sources) > 0) && receipt.State == domain.RunSucceeded {
+	} else if plan.request.NativeScope != nil && receipt.State == domain.RunSucceeded {
 		finalizeTimeout += 90 * time.Second
 	}
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalizeTimeout)
@@ -1138,11 +1138,6 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		}
 		if volume.sealed && seal.Revision != "" || workerDrained {
 			seal, changes = s.captureWorktreeChanges(ctx, job, seal, volume)
-		}
-	} else if receipt.State == domain.RunSucceeded && job.attempt.Worktree == nil && workerDrained {
-		authorTree, err = s.captureNonWorktreeVerificationTree(ctx, job, receipt, plan.request.NativeScope)
-		if err != nil {
-			slog.Error("非工作树固定代码快照保存失败", "attempt_id", job.attempt.ID, "error", err)
 		}
 	}
 	var observedScope *domain.NativeExecutionScope
