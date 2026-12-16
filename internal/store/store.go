@@ -237,7 +237,8 @@ func inspectTargetSchema(db schemaQueries) error {
 	if err := db.QueryRow(`SELECT value FROM schema_meta WHERE key='search_index_revision'`).Scan(&searchRev); err != nil {
 		return unrecognizedDatabase(uv)
 	}
-	if family != TargetSchemaFamily || rev != TargetSchemaRev || searchRev != searchIndexVersion ||
+	if family != TargetSchemaFamily || rev != TargetSchemaRev ||
+		(searchRev != searchIndexVersion && searchRev != previousSearchIndexVersion) ||
 		!hasProviderSnapshotSchema(db) || !hasDecisionReporterSchema(db) {
 		return unrecognizedDatabase(uv)
 	}
