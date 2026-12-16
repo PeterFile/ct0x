@@ -52,6 +52,9 @@ func TestCompletedWorkDiscussion(t *testing.T) {
 		{"先讨论怎么继续修改这份表", owner.ID, false, task.ID},
 		{"如果继续修改，能解决什么问题？", owner.ID, false, task.ID},
 		{"@接话人 Review 一下刚才的修改", admin.ID, true, task.ID},
+		{"@接话人 我没让你接手，只想听听意见", admin.ID, true, task.ID},
+		{"@接话人 上次是你接手的，讲讲结果", admin.ID, true, task.ID},
+		{"@接话人 你接手过这项工作，讲讲结果", admin.ID, true, task.ID},
 		{"“继续修改导出字段”只是个示例", owner.ID, false, task.ID},
 		{"不要继续修改导出字段", owner.ID, false, task.ID},
 		{"继续看看", owner.ID, false, task.ID},
@@ -77,7 +80,7 @@ func TestCompletedWorkDiscussion(t *testing.T) {
 }
 
 func TestCompletedWorkUnavailableOwner(t *testing.T) {
-	f, task, owner, _, _ := closedSubarea(t)
+	f, task, owner, admin, _ := closedSubarea(t)
 	if _, err := f.s.LeaveMember(f.ctx, f.scope, owner.ID, key("leave")); err != nil {
 		t.Fatal(err)
 	}
@@ -91,6 +94,16 @@ func TestCompletedWorkUnavailableOwner(t *testing.T) {
 	got, err := f.s.Task(f.ctx, f.scope, task.ID)
 	if err != nil || got.AssigneeMemberID != owner.ID || got.Status != domain.TaskCompleted {
 		t.Fatalf("原负责人被替换 %+v %v", got, err)
+	}
+	in := domain.MessageInput{SubareaID: task.ID, Content: "@接话人 请接手修改导出字段", RecipientMemberIDs: []domain.ID{admin.ID}}
+	msg := f.routedMessage(t, in, key("handover"), fixtureRouteSpec{})
+	got, err = f.s.Task(f.ctx, f.scope, task.ID)
+	if err != nil || got.AssigneeMemberID != admin.ID || got.Status != domain.TaskQueued {
+		t.Fatalf("明确交接后未由指定成员续做 %s %v", got.Status, err)
+	}
+	inputs, err := f.s.WorkInputs(f.ctx, f.scope, task.ID, domain.PageQuery{})
+	if err != nil || len(inputs.Items) != 1 || inputs.Items[0].WorkerMemberID != admin.ID || inputs.Items[0].SourceMessageID != msg.Message.ID {
+		t.Fatalf("交接应只投递本次原话 %+v %v", inputs, err)
 	}
 }
 
@@ -162,6 +175,22 @@ func TestSubareaReferenceCreatesIndependentEntry(t *testing.T) {
 	history, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{SubareaID: &got.ID})
 	if err != nil || len(history.Items) != 1 || len(history.Items[0].References) != 1 || history.Items[0].References[0].TaskID != old.ID || history.Items[0].SubareaID != got.ID {
 		t.Fatalf("创建时引用错误 %+v %v", history, err)
+	}
+}
+
+func TestActiveWorkMentionHandover(t *testing.T) {
+	f := newFixture(t)
+	owner := f.member(t, "小李", domain.Permanent)
+	guest := f.member(t, "小陈", domain.Permanent)
+	task := openSubarea(t, f, "导出字段", owner.ID)
+	in := domain.MessageInput{SubareaID: task.ID, Content: "@小陈 请接手修改导出字段", RecipientMemberIDs: []domain.ID{guest.ID}}
+	msg := f.routedMessage(t, in, key("handover"), fixtureRouteSpec{})
+	if msg.Decision == nil || msg.Decision.Kind != domain.HandoverDecision || msg.Decision.TaskID != task.ID {
+		t.Fatalf("活跃子区未请求确认交接 %+v", msg.Message.Route)
+	}
+	got, err := f.s.Task(f.ctx, f.scope, task.ID)
+	if err != nil || got.AssigneeMemberID != owner.ID {
+		t.Fatalf("确认前更换了负责人 %v", err)
 	}
 }
 

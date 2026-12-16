@@ -49,6 +49,8 @@ func priorRequest(r domain.Reader, source domain.Message, id domain.ID) (domain.
 	return original, nil
 }
 
+var noticeDirective = regexp.MustCompile(`(?:^|并|同时|顺便)(?:@\S+\s+)*(?:请|仅|只|只是|也)?(?:知会|通知)(?:一下|一声)?(?:\s+@\S+)*$`)
+
 func (s *Service) routeSubarea(tx domain.Transaction, events *[]domain.Event, intent domain.DispatchIntent, source domain.Message, setup chatRouteSetup) error {
 	task, err := tx.Task(source.Scope, source.SubareaID)
 	if err != nil {
@@ -84,7 +86,7 @@ func (s *Service) routeSubarea(tx domain.Transaction, events *[]domain.Event, in
 	if handoff && (len(members) != 1 || explicitOwner) {
 		return clarifyMessageRoute(tx, events, intent, source, setup.policy, "请指名一位要接手的成员", proposal)
 	}
-	notify := action == "continue" && !explicitOwner && (strings.Contains(body, "知会") || strings.Contains(body, "通知一下"))
+	notify := action == "continue" && !explicitOwner && currentWorkClause(body, noticeDirective.MatchString)
 	discussion := setup.workBlocked || !explicitOwner && !handoff && !notify || task.Status == domain.TaskCancelled ||
 		(action == "" && !asksForChange(body))
 	if discussion {

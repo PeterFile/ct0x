@@ -141,6 +141,8 @@ func TestSubareaOwnerGuestAndInputReceipts(t *testing.T) {
 		{"修改前的行为是什么", owner.ID, nil},
 		{"先讨论怎么拆分", owner.ID, nil},
 		{"请帮我评审李的修改", visitor.ID, []domain.ID{visitor.ID}},
+		{"@陈 请教一下，继续修复“通知一下”按钮有风险吗", visitor.ID, []domain.ID{visitor.ID}},
+		{"@陈 请教一下，继续修复“知会”按钮的风险", visitor.ID, []domain.ID{visitor.ID}},
 	} {
 		msg := body(item.text, item.to...)
 		if len(msg.Deliveries) != 1 || msg.Deliveries[0].RecipientMemberID != item.target {
@@ -156,11 +158,13 @@ func TestSubareaOwnerGuestAndInputReceipts(t *testing.T) {
 	if err != nil || len(inputs.Items) != 1 || inputs.Items[0].SourceMessageID != msg.Message.ID || inputs.Items[0].WorkerMemberID != owner.ID {
 		t.Fatalf("子区追加未送达原负责人 %+v %+v %v", msg.Message.Route, inputs, err)
 	}
-	notice := body("李继续修，@陈 知会一下", visitor.ID)
-	more, err := f.s.WorkInputs(f.ctx, f.scope, task.ID, domain.PageQuery{})
-	if err != nil || len(more.Items) != 2 || more.Items[0].SourceMessageID != notice.Message.ID || more.Items[0].WorkerMemberID != owner.ID ||
-		len(notice.Deliveries) != 1 || notice.Deliveries[0].RecipientMemberID != visitor.ID {
-		t.Fatalf("知会代替了负责人投递 %+v %+v %v", notice.Deliveries, more, err)
+	for i, text := range []string{"李继续修，@陈 知会一下", "李继续修，@陈 仅通知"} {
+		notice := body(text, visitor.ID)
+		more, err := f.s.WorkInputs(f.ctx, f.scope, task.ID, domain.PageQuery{})
+		if err != nil || len(more.Items) != i+2 || more.Items[0].SourceMessageID != notice.Message.ID || more.Items[0].WorkerMemberID != owner.ID ||
+			len(notice.Deliveries) != 1 || notice.Deliveries[0].RecipientMemberID != visitor.ID {
+			t.Fatalf("知会代替了负责人投递 %q %+v %+v %v", text, notice.Deliveries, more, err)
+		}
 	}
 	got, err := f.s.Task(f.ctx, f.scope, task.ID)
 	if err != nil || got.AssigneeMemberID != owner.ID {
