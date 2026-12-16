@@ -33,6 +33,9 @@ func TestIndependentReplies(t *testing.T) {
 			t.Fatal("未收到用户原话")
 		}
 	}
+	if _, err := budgetedDiscussionPost(f, runs[a.ID].id, "repeat", "请你也回答", b.ID); err == nil {
+		t.Fatal("分别答复时又唤醒了对方")
+	}
 	runs[a.ID].finish <- "我选自动化验证。"
 	runs[b.ID].finish <- "我选内存管理。"
 	for id, text := range map[domain.ID]string{a.ID: "我选自动化验证。", b.ID: "我选内存管理。"} {
@@ -93,14 +96,25 @@ func TestIndependentReplyRecipients(t *testing.T) {
 	for _, text := range []string{
 		"你们两个讨论一下技术栈", "你们两个分别讨论一下技术栈", "你们两个别分别写文档",
 		"你们两个分别不要写入目录", "如果有时间，你们两个分别写一份", "“" + pairRequest + "”是之前的要求",
+		"你们两个分别在目录里不要写入", "你们两个分别在群里讨论后写下结论",
 		"上次说你们两个分别写，总结一下进展", "你们两个分别写一份可以吗？", "先别开工，你们两个分别写一份",
 	} {
 		check(domain.MessageInput{Content: text}, a.ID)
 	}
 	check(domain.MessageInput{Content: "你们两位分别写一份", RecipientMemberIDs: []domain.ID{b.ID}}, b.ID)
+	quoted := f.message(t, domain.MessageInput{Content: "旧话题"}, key("old"))
+	check(domain.MessageInput{Content: "你们俩分别说说", ReplyToMessageID: quoted.Message.ID}, a.ID)
 	c := f.member(t, "第三人", domain.Permanent)
 	check(domain.MessageInput{Content: pairRequest})
 	check(domain.MessageInput{Content: "你们两个各自写一下", RecipientMemberIDs: []domain.ID{b.ID, c.ID}}, b.ID, c.ID)
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{AllowedWorkerIDs: []domain.ID{a.ID, b.ID}}, key("restrict")); err != nil {
+		t.Fatal(err)
+	}
+	blocked := f.message(t, domain.MessageInput{Content: pairRequest, RecipientMemberIDs: []domain.ID{a.ID, c.ID}}, key("blocked"))
+	got, err := f.completeFixtureRoute(f.ctx, blocked)
+	if err != nil || got.Message.Route.Status != domain.MessageRouteUnavailable || len(got.Message.Route.RecipientMemberIDs) != 0 {
+		t.Fatalf("未核验两名指定成员的资格 %+v %v", got.Message.Route, err)
+	}
 }
 
 func TestIndependentRepliesKeepOriginalPair(t *testing.T) {
