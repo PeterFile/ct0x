@@ -6,8 +6,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"strings"
-
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/workspacefs"
 )
@@ -134,107 +132,10 @@ func workerOwnsVerificationSource(record domain.NativeWorkerRecord, worktree str
 	return false
 }
 
-func nonWorktreeRevision(attemptID domain.ID, tree, manifestSHA string) string {
-	return hash(strings.Join([]string{"directory", string(attemptID), tree, manifestSHA}, "\x00"))
-}
-
-func nonWorktreeVerificationRoot(r domain.Reader, turn domain.Turn, task domain.TaskDetails, project domain.Project) (domain.ProjectRoot, bool, error) {
-	var empty domain.ProjectRoot
-	if task.Mandate == nil {
-		return empty, false, nil
-	}
-	sources, err := taskProjectRoots(r, turn.Scope, task, turn.MemberID)
-	if err != nil {
-		return empty, false, err
-	}
-	if len(sources) == 0 {
-		return empty, false, nil
-	}
-	return sources[0], true, nil
-}
-
-func (s *Service) captureNonWorktreeVerificationTree(ctx context.Context, job run, receipt domain.ExecutionReceipt, planned *domain.NativeExecutionScope) (domain.NativeVerificationTree, error) {
-	var empty domain.NativeVerificationTree
-	if job.attempt.Worktree != nil || job.attempt.ID == "" || receipt.State != domain.RunSucceeded {
-		return empty, nil
-	}
-	var sourceRoot NodeRoot
-	var hasRoot bool
-	err := s.read(ctx, func(r domain.Reader) error {
-		turn, err := r.Turn(job.turn.ID)
-		if err != nil {
-			return err
-		}
-		if turn.ClaimToken != job.turn.ClaimToken || turn.Scope != job.turn.Scope || turn.State != domain.RunRunning {
-			return nativeVerificationUnavailable
-		}
-		task, err := r.Task(turn.Scope, job.attempt.TaskID)
-		if err != nil {
-			return err
-		}
-		if task.Mandate == nil ||
-			task.Status != domain.TaskOpen ||
-			task.Assignment == nil || task.Assignment.MemberID != turn.MemberID ||
-			task.ActiveAttemptID != job.attempt.ID || task.Revision != job.attempt.TaskRevision {
-			return nil
-		}
-		if _, err := taskAuthority(r, turn.Scope, task); err != nil {
-			return err
-		}
-		projectRoot, ok, err := nonWorktreeVerificationRoot(r, turn, task, job.project)
-		if err != nil || !ok {
-			return err
-		}
-		hasRoot = true
-		sourceRoot, err = checkedProjectRoot(r, projectRoot)
-		if err != nil {
-			return err
-		}
-		if planned != nil {
-			record, err := matchedNativeWorker(r, turn, &receipt)
-			if err != nil {
-				return err
-			}
-			if record.Scope.Fingerprint() != planned.Fingerprint() {
-				return nativeVerificationUnavailable
-			}
-			for _, root := range record.Scope.Roots {
-				if root.Path == sourceRoot.LocalPath && root.Writable {
-					return nil
-				}
-			}
-			return nativeVerificationUnavailable
-		}
-		return nil
-	})
-	if err != nil || !hasRoot {
-		return empty, err
-	}
-	store := s.verifierPackDir()
-	if err := s.prepareVerificationDirectory(store); err != nil {
-		return empty, err
-	}
-	pin := snapshotBinding(job.turn.Scope, job.attempt.TaskID, job.attempt.ID)
-	ref, err := workspacefs.SealPinnedDirectorySnapshot(ctx, sourceRoot.LocalPath, store, pin)
-	if err != nil {
-		return empty, err
-	}
-	seal := domain.WorktreeSeal{Tree: ref.Tree, Revision: nonWorktreeRevision(job.attempt.ID, ref.Tree, ref.SHA256)}
-	return domain.NativeVerificationTree{
-		Scope: job.turn.Scope, TaskID: job.attempt.TaskID, TaskRevision: job.attempt.TaskRevision,
-		AttemptID: job.attempt.ID, AuthorTurnID: job.turn.ID, SnapshotKind: domain.VerificationSnapshotDirectory,
-		Seal: seal, Pack: domain.VerificationTreeRef(ref),
-	}, nil
-}
-
 func writeTerminalNativeVerificationTree(tx domain.Transaction, scope domain.Scope, tree domain.NativeVerificationTree) error {
-	return insertNativeVerificationAudit(tx, scope, "worktree", tree.AttemptID, domain.NativeVerificationTreeEvent, tree)
-}
-
-func insertNativeVerificationAudit(tx domain.Transaction, scope domain.Scope, entity string, id domain.ID, kind string, data any) error {
 	payload := struct {
-		Data any `json:"data"`
-	}{Data: data}
-	return tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: scope, ActorID: domain.Platform, Type: kind,
-		EntityType: entity, EntityID: id, Payload: auditPayload(payload), CreatedAt: now()})
+		Data domain.NativeVerificationTree `json:"data"`
+	}{Data: tree}
+	return tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: scope, ActorID: domain.Platform, Type: domain.NativeVerificationTreeEvent,
+		EntityType: "worktree", EntityID: tree.AttemptID, Payload: auditPayload(payload), CreatedAt: now()})
 }

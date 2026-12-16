@@ -5,7 +5,6 @@ package workspacefs
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
@@ -16,7 +15,6 @@ const stagingDirName = ".workspacefs-staging"
 
 var (
 	ErrStage       = errors.New("私有暂存目录或文件身份无效或已改变")
-	ErrProtected   = fmt.Errorf("禁止访问宿主凭据文件: %w", fs.ErrPermission)
 	ErrRootChanged = errors.New("工作目录物理身份已改变或句柄无效")
 	ErrClosed      = errors.New("工作目录句柄已关闭")
 )
@@ -142,16 +140,4 @@ func removeStage(root *os.Root, name string, owned os.FileInfo) error {
 		return errors.Join(ErrStage, err)
 	}
 	return root.Remove(name)
-}
-
-func openRootVerified(canonical string, info os.FileInfo) (*os.Root, error) {
-	root, err := os.OpenRoot(canonical)
-	if err != nil {
-		return nil, err
-	}
-	actual, err := root.Stat(".")
-	if err != nil || !actual.IsDir() || !os.SameFile(info, actual) {
-		return nil, errors.Join(ErrRootChanged, err, root.Close())
-	}
-	return root, nil
 }
