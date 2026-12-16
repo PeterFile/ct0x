@@ -21,6 +21,21 @@ async page => {
   await traceButton.waitFor();
   if (await answer.count() !== 1 || await answer.getByLabel("回复步骤").count() !== 1) throw new Error("同一回复的步骤或变更重复");
   const input = page.getByRole("textbox", { name: "消息", exact: true });
+  const traceVisible = () => traceButton.evaluate(node => node.checkVisibility({ opacityProperty: true }));
+  await input.click();
+  const height = await answer.evaluate(node => node.offsetHeight);
+  if (await traceVisible()) throw new Error("普通回复在未悬停时显示了步骤");
+  await answer.hover();
+  if (!await traceVisible() || await answer.evaluate(node => node.offsetHeight) !== height) {
+    throw new Error("悬停回复时步骤未显示或消息高度改变");
+  }
+  await traceButton.click();
+  const trace = page.getByRole("dialog", { name: "追踪" });
+  await trace.waitFor();
+  await page.keyboard.press("Escape");
+  await trace.waitFor({ state: "detached" });
+  await input.click();
+  if (await traceVisible()) throw new Error("移出回复后步骤仍可见");
   const draft = "核对这次修改后再补充";
   await input.fill(draft);
   const names = ["列名.txt", "表头.txt"];
@@ -35,8 +50,9 @@ async page => {
     }
   };
   await checkDraft();
-  await traceButton.press("Enter");
-  const trace = page.getByRole("dialog", { name: "追踪" });
+  await traceButton.focus();
+  if (!await traceVisible()) throw new Error("键盘聚焦时未显示步骤");
+  await page.keyboard.press("Enter");
   await trace.waitFor();
   if ((await trace.innerText()).includes("private-edit")) throw new Error("追踪泄漏内部编号");
   await page.keyboard.press("Escape");
