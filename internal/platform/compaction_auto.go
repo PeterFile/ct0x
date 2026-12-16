@@ -10,7 +10,7 @@ import (
 
 func (s *Service) automaticCompaction(tx domain.Transaction, events *[]domain.Event, job run, turn domain.Turn,
 	receipt domain.ExecutionReceipt, plan preparedRun) (*sessionCompaction, error) {
-	if turn.State != domain.RunSucceeded || turn.AcceptedAt == nil || turn.CancelRequestedAt != nil || usesTaskLocalContext(job.wakeup.Reason) {
+	if turn.State != domain.RunSucceeded || turn.AcceptedAt == nil || turn.CancelRequestedAt != nil || plan.request.SingleUse {
 		return nil, nil
 	}
 	if job.session.CompactionState == domain.CompactionCompleted &&

@@ -77,9 +77,13 @@ func (s *Service) routeIndependentReplies(tx domain.Transaction, events *[]domai
 	if unavailable {
 		return finishMessageRoute(tx, events, intent, source, nil, domain.MessageRouteUnavailable, "指定的两位成员未能全部接话，请检查成员状态或重新安排", nil)
 	}
+	reason := independentReply
+	if setup.project.RootPath != "" && separateDocuments(source.Content) {
+		reason = independentDraft
+	}
 	var deliveries []domain.Delivery
 	for _, member := range members {
-		d, err := enqueue(tx, events, source, member, domain.Wakeup{Reason: independentReply})
+		d, err := enqueue(tx, events, source, member, domain.Wakeup{Reason: reason})
 		if err != nil {
 			return err
 		}

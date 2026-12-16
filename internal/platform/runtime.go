@@ -468,7 +468,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			through = message.Sequence
 		}
 		var sources []domain.ProjectRoot
-		if w.TaskID == "" || task.Assignment == nil || task.Assignment.MemberID == member.ID {
+		if w.Reason != independentDraft && (w.TaskID == "" || task.Assignment == nil || task.Assignment.MemberID == member.ID) {
 			sources, err = projectRoots(tx, w.Scope, member.ID)
 			if err != nil {
 				return err
@@ -710,7 +710,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 		}
 	}
 	if err == nil {
-		if plan.discussion != publicChat {
+		if plan.discussion != publicChat || plan.document.source != "" {
 			s.events.MarkLiveReplySent(job.turn.ID)
 		}
 		if plan.canAsk {
@@ -1226,6 +1226,9 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		}
 		t.Reason = receipt.Reason
 		terminal := workerTerminal && scheduler.ProvenTerminal(receipt.State)
+		if plan.document.source != "" && (!terminal || receipt.State != domain.RunSucceeded) {
+			receipt.Text = ""
+		}
 		if !terminal {
 			t.State = domain.RunUnknown
 			if scheduler.ProvenTerminal(receipt.State) || receipt.AcceptedAt != nil || receipt.Usage != nil || receipt.FirstCallUsage != nil || len(receipt.Tools) > 0 || len(receipt.Phases) > 0 {
@@ -1238,6 +1241,11 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			t.State, t.Receipt = receipt.State, &receipt
 			if receipt.AcceptedAt != nil {
 				if err := recordAcceptedInput(tx, events, &t, job, plan, receipt.NativeSessionID, *receipt.AcceptedAt); err != nil {
+					return err
+				}
+			}
+			if plan.document.source != "" && receipt.State == domain.RunSucceeded {
+				if err := finishIndependentDocument(tx, events, &t, plan, changes); err != nil {
 					return err
 				}
 			}
@@ -1262,7 +1270,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 						task.Assignment.ID == job.attempt.AssignmentID && task.Status != domain.TaskCancelled &&
 						task.Status != domain.TaskHandoverPending
 				}
-				var replyTo domain.ID
+				replyTo := plan.document.source
 				if job.wakeup.Reason == independentReply {
 					delivery, err := tx.Delivery(t.Scope, t.DeliveryID)
 					if err != nil {

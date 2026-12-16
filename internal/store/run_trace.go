@@ -81,6 +81,9 @@ func (r repository) AgentRunTrace(id domain.ID) (domain.RunTrace, error) {
 		err = row.Scan(&v.ID, &v.TaskID, &v.MemberID, &v.MemberName, &v.State, &v.MessageID, &v.RootMessageID,
 			&v.ReplyMessageID, when(&v.CreatedAt), maybeWhen(&v.AcceptedAt), maybeWhen(&v.FinishedAt),
 			&v.wake, &v.delivery, when(&v.updated), &v.reason, when(&v.queued), &v.retryPending, &v.parentDelivery)
+		if v.reason == "independent_publish" {
+			v.MessageID = v.RootMessageID
+		}
 		return
 	}, traceRuns, trace.ProjectID, trace.ChannelID, nullZero(trace.TaskID), root, id, maxLimit+1)
 	if err != nil {
