@@ -4,6 +4,13 @@ async page => {
   await button("群").click();
   const timeline = page.getByRole("region", { name: "消息时间线" });
   const question = timeline.getByRole("article").filter({ hasText: "继续处理吗？" });
+  const entry = timeline.getByRole("button", { name: /请修改文件并发布结果.*已完成/ });
+  await entry.waitFor();
+  if (await question.count()) throw new Error("子区提问出现在主频道");
+  await entry.click();
+  await page.getByRole("region", { name: "当前子区" }).getByText("请修改文件并发布结果", { exact: true }).waitFor();
+  await question.getByText("工作已恢复 · 是", { exact: true }).click();
+  await question.getByText("继续处理吗？", { exact: true }).waitFor();
   const summary = question.getByRole("button", { name: /1 个文件有变更/ });
   await summary.waitFor();
   const text = await summary.innerText();
