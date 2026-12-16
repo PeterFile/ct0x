@@ -249,15 +249,6 @@ func (t *PinnedVerificationTree) Close() error {
 	return err
 }
 
-func (t *PinnedVerificationTree) Retain() error {
-	if t.parent == nil {
-		return nil
-	}
-	err := t.parent.Close()
-	t.parent = nil
-	return err
-}
-
 func makePinnedVerificationTree(parentPath string) (*PinnedVerificationTree, string, error) {
 	parent, err := openPinnedVerificationPrivateRoot(parentPath)
 	if err != nil {
