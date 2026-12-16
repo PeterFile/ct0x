@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"slices"
 	"syscall"
 	"time"
@@ -20,6 +21,46 @@ type ProjectSnapshot struct {
 	root    NativeInventoryRoot
 	entries []NativeInventoryEntry
 	samples NativeSamples
+}
+
+type projectFileReader struct {
+	root   *os.Root
+	parent *os.Root
+	name   string
+}
+
+func (r *projectFileReader) closeParent() error {
+	if r.parent == nil {
+		return nil
+	}
+	held, err := r.parent.Stat(".")
+	current, lookupErr := r.root.Lstat(r.name)
+	closeErr := r.parent.Close()
+	r.parent = nil
+	if err != nil || lookupErr != nil || !os.SameFile(held, current) {
+		return errors.Join(ErrConflict, err, lookupErr, closeErr)
+	}
+	return closeErr
+}
+
+func (r *projectFileReader) open(name string) (*os.File, error) {
+	parent := path.Dir(name)
+	const flags = os.O_RDONLY | syscall.O_NOFOLLOW | syscall.O_NONBLOCK
+	if parent != r.name || parent == "." {
+		if err := r.closeParent(); err != nil {
+			return nil, err
+		}
+		r.name = parent
+		return r.root.OpenFile(name, flags, 0)
+	}
+	if r.parent == nil {
+		dir, err := r.root.OpenRoot(parent + "/.")
+		if err != nil {
+			return nil, err
+		}
+		r.parent = dir
+	}
+	return r.parent.OpenFile(path.Base(name), flags, 0)
 }
 
 func ObserveProject(ctx context.Context, root NativeInventoryRoot) (*ProjectSnapshot, error) {
@@ -39,6 +80,7 @@ func ObserveProject(ctx context.Context, root NativeInventoryRoot) (*ProjectSnap
 		return nil, ErrRootChanged
 	}
 	snapshot := &ProjectSnapshot{root: root}
+	reader := projectFileReader{root: dir}
 	var budget nativeInventoryBudget
 	buffer := make([]byte, 64<<10)
 	err = fs.WalkDir(dir.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
@@ -70,7 +112,7 @@ func ObserveProject(ctx context.Context, root NativeInventoryRoot) (*ProjectSnap
 		if err := budget.charge(before.Size()); err != nil {
 			return err
 		}
-		f, err := dir.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		f, err := reader.open(name)
 		if err != nil {
 			return err
 		}
@@ -92,7 +134,7 @@ func ObserveProject(ctx context.Context, root NativeInventoryRoot) (*ProjectSnap
 		snapshot.entries = append(snapshot.entries, NativeInventoryEntry{Path: name, Kind: "file", Mode: uint32(before.Mode()), Size: n, SHA256: hex.EncodeToString(hash.Sum(nil))})
 		return nil
 	})
-	if err != nil {
+	if err = errors.Join(err, reader.closeParent()); err != nil {
 		return nil, err
 	}
 	slices.SortFunc(snapshot.entries, func(a, b NativeInventoryEntry) int { return cmp.Compare(a.Path, b.Path) })
