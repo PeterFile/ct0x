@@ -205,10 +205,18 @@ func (a *acpConnection) run(req domain.RunRequest, mcp *acpMCPServer) (adapterRe
 	case "refusal":
 		out.state, out.reason = domain.RunFailed, "ACP 提供方拒绝继续本轮执行"
 	case "cancelled":
-		if a.cancel != nil {
+		switch req := a.questions.request; {
+		case a.cancel == nil:
+			out.state = domain.RunAborted
+		case !acpParentMetadata(promptMeta):
+			return adapterResult{}, protocolError
+		case a.blocked:
+			out.state, out.reason = domain.RunFailed, approvalBlocked
+		case req != nil && req.permission != nil && req.stage == domain.NativeReceived && req.permission.chosen == req.permission.reject:
+			out.state, out.reason = domain.RunFailed, "你已拒绝本次命令，运行器已结束本轮工作。"
+		default:
 			return adapterResult{}, protocolError
 		}
-		out.state = domain.RunAborted
 	default:
 		return adapterResult{}, protocolError
 	}
