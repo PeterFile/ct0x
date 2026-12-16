@@ -193,6 +193,10 @@ func TestSubareaBackgroundDelegation(t *testing.T) {
 		if err != nil || len(page.Items) != 0 {
 			t.Fatalf("委派投递出现在消息流 %v", err)
 		}
+		input := domain.MessageInput{SubareaID: f.task.ID, Content: "继续修改样本", ReplyToMessageID: id}
+		if _, err := f.s.SendMessage(f.ctx, f.scope, input, key(string(id))); !errors.Is(err, domain.NotFound) {
+			t.Fatalf("后台委派消息不应成为可引用的原话 %v", err)
+		}
 	}
 	list, err := f.s.Inbox(f.ctx)
 	if err != nil {
