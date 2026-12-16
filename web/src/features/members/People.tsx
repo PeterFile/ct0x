@@ -1,4 +1,5 @@
-import { Fragment, useId, useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
+import { ChoiceSelect } from "../ChoiceSelect";
 import { PiModelSelect, piModelRef } from "../PiModelSelect";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
@@ -30,18 +31,20 @@ export function profileOptions(profiles: AgentProfile[] = []) {
 }
 
 function Fields({ item, providers, focusName }: { item?: MemberInput | ProfileInput; providers: ProviderStatus[]; focusName: boolean }) {
-  const providerList = useId();
   const [runner, setRunner] = useState(item?.provider_id ?? "");
+  const agents = providers.filter(provider => provider.transport !== "pty" || provider.pty_agent)
+    .map(provider => ({ value: provider.id, label: provider.name || provider.id,
+      detail: provider.install === "missing" ? "未安装" : provider.install === "incompatible" ? "不兼容" : provider.version }));
   const pi = runner === "pi" ? providers.find(provider => provider.id === "pi") : undefined;
   const model = runner === item?.provider_id ? item.model : undefined;
   const current = piModelRef(pi?.pi_resolved_model);
   return <>
     <label>名称<input name="name" autoFocus={focusName} defaultValue={item?.name} /></label>
     <label>角色<textarea name="role" defaultValue={item?.role} rows={2} /></label>
-    <label>运行器<input name="provider" value={runner} onChange={event => setRunner(event.currentTarget.value)} list={providerList} /></label>
-    <datalist id={providerList}>{providers.filter(provider => provider.transport !== "pty" || provider.pty_agent).map(provider => <option key={provider.id} value={provider.id}>{provider.name}</option>)}</datalist>
+    <ChoiceSelect label="Agent" name="provider" placeholder="选择 Agent" searchable
+      value={runner} options={agents} onChange={setRunner} />
     <PiModelSelect key={runner} label="模型" name="model" models={pi?.pi_models} initial={model} inherited={current}
-      automatic={current ? `沿用运行器 · ${current}` : "沿用运行器默认模型"}>
+      automatic={current ? `沿用 Agent · ${current}` : "沿用 Agent 默认模型"}>
       <label>模型<input name="model" defaultValue={model} /></label>
     </PiModelSelect>
     <label>推理级别<input name="thinking" defaultValue={item?.thinking_level} /></label>
@@ -249,7 +252,7 @@ export function Profiles({ profiles, providers, error, onMutation }: {
       const input = peopleInput(data, editing);
       if (!input) return setFailure(missingTools);
       const { name, role, provider_id, ...optional } = input;
-      if (!name || !role || !provider_id) { setFailure("请输入名称、角色和运行器。"); return; }
+      if (!name || !role || !provider_id) { setFailure("请填写名称和角色，并选择 Agent。"); return; }
       const body: ProfileInput = { name, role, provider_id, ...optional };
       void mutate(() => request<AgentProfile>(editing ? `${path}/${encodeURIComponent(editing.id)}` : path, { method: editing ? "PUT" : "POST", body }));
     }}>
@@ -262,7 +265,7 @@ export function Profiles({ profiles, providers, error, onMutation }: {
       </div>
     </form>}
     {!editor && profiles && profiles.length > 0 && <div className="profile-list">
-      <div className="profile-labels" aria-hidden="true"><span>名称和角色</span><span>运行器和模型</span></div>
+      <div className="profile-labels" aria-hidden="true"><span>名称和角色</span><span>Agent 和模型</span></div>
       {profiles.map(profile => <article key={profile.id} className="profile-row" data-archived={!!profile.archived_at}>
         <div className="profile-identity">
           <Avatar id={profile.id} size={32} />

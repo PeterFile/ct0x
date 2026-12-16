@@ -40,7 +40,7 @@ export function Providers({ context, write }: ViewProps) {
     <div className="page-heading">
       <p className="muted">本机安装与账户</p>
       <button type="button" disabled={write.busy} onClick={() =>
-        void write.send("/api/v1/providers/reprobe", "POST", null, "已重新检测本机运行器。")}>重新检测</button>
+        void write.send("/api/v1/providers/reprobe", "POST", null, "已重新检测本机 Agent。")}>重新检测</button>
     </div>
     <Data data={groups.size > 0 || statuses.data ? groups : undefined} error={installations.error ?? statuses.error}>
       {groups.size ? Array.from(groups, ([providerID, { installation, status }]) => {
@@ -75,7 +75,7 @@ export function Providers({ context, write }: ViewProps) {
                 ["本地检测证据", status.evidence], ["本地检测时间", status.checked_at],
               ]} />
             </details>
-          </> : !installation?.discovery_only && <p>等待运行器检测结果。</p>}
+          </> : !installation?.discovery_only && <p>正在检测 Agent。</p>}
           {status?.id === "pi" && (status.pi_model || status.install === "installed") &&
             <PiConnection key={JSON.stringify(status.pi_model)} status={status} write={write} />}
           {installation?.discovery_only ? <>
@@ -88,7 +88,7 @@ export function Providers({ context, write }: ViewProps) {
             </details>
           </> : installation && <ProviderSelector key={JSON.stringify(installation.choice)} group={installation} write={write} />}
         </article>;
-      }) : <p>没有运行器检测记录。</p>}
+      }) : <p>没有 Agent 检测记录。</p>}
     </Data>
   </>;
 }
@@ -147,7 +147,7 @@ function ProviderSelector({ group, write }: { group: ProviderInstallations; writ
       return write.send(`/api/v1/providers/${id(group.id)}/selection`, "POST", binary,
         picked ? "已保存。将在下一次执行时使用。" : "已恢复默认查找方式。");
     }}>
-      <p className="muted">更换运行器版本后，下次执行生效。</p>
+      <p className="muted">更换 Agent 版本后，下次执行生效。</p>
       <label>{group.name} 版本与路径
         <select value={path} onChange={event => setDraft(event.target.value)} disabled={write.busy}>
           <option value="">{configured_path ? "使用启动参数" : "自动查找"}</option>
@@ -165,7 +165,7 @@ function ProviderSelector({ group, write }: { group: ProviderInstallations; writ
   </>;
 }
 
-const trustLabels = { trusted_local: "受信本地执行", provider_sandbox: "运行器沙箱", os_kernel_sandbox: "操作系统沙箱" };
+const trustLabels = { trusted_local: "受信本地执行", provider_sandbox: "Agent 沙箱", os_kernel_sandbox: "操作系统沙箱" };
 
 const reconcilable = (state: AgentRun["state"]) => state === "unknown" || state === "cancel_requested";
 const runTime = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "medium" });

@@ -213,7 +213,7 @@ func (a *acpConnection) run(req domain.RunRequest, mcp *acpMCPServer) (adapterRe
 		case a.blocked:
 			out.state, out.reason = domain.RunFailed, approvalBlocked
 		case req != nil && req.permission != nil && req.stage == domain.NativeReceived && req.permission.chosen == req.permission.reject:
-			out.state, out.reason = domain.RunFailed, "你已拒绝本次命令，运行器已结束本轮工作。"
+			out.state, out.reason = domain.RunFailed, "你已拒绝本次命令，Agent 已结束本轮工作。"
 		default:
 			return adapterResult{}, protocolError
 		}

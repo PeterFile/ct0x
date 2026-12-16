@@ -42,7 +42,7 @@ class FakeSource extends EventTarget {
 
 const page = (items: unknown[], next_cursor = "") => Response.json({ items, next_cursor });
 
-function setup() {
+function setup(providers: unknown[] = []) {
   const writes: { path: string; method: string; key: string | null; body: unknown }[] = [];
   const reads: string[] = [];
   const projects = [{ id: "p1", workspace_id: "ws", node_id: "local", name: "支付", ...stamp }, { id: "p2", workspace_id: "ws", node_id: "local", name: "结算", ...stamp }];
@@ -125,7 +125,7 @@ function setup() {
       (!url.searchParams.get("project_id") || item.project_id === url.searchParams.get("project_id")) &&
       (!url.searchParams.get("channel_id") || item.channel_id === url.searchParams.get("channel_id"))));
     if (path === `${base}/agent-profiles`) return page(profiles);
-    if (path === `${base}/providers`) return response([]);
+    if (path === `${base}/providers`) return response(providers);
     if (path.endsWith("/channels")) {
       const project_id = path.split("/").at(-2);
       return page([{ id: "c1", name: "告警", project_id, default_chat_member_id: channelDefaults.get(path + "/c1") },
@@ -855,13 +855,14 @@ describe("原生工作台", () => {
   });
 
   it("从预设模板添加临时成员，并单独确认其退出", async () => {
-    const { writes } = setup();
+    const { writes } = setup([{ id: "pi", name: "Pi", install: "installed" }]);
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "预设模板" }));
     fireEvent.click(screen.getByRole("button", { name: "新建模板" }));
     fireEvent.change(screen.getByRole("textbox", { name: "名称" }), { target: { value: "复核员" } });
     fireEvent.change(screen.getByRole("textbox", { name: "角色" }), { target: { value: "验收复核" } });
-    fireEvent.change(screen.getByRole("combobox", { name: "运行器" }), { target: { value: "pi" } });
+    fireEvent.click(screen.getByRole("combobox", { name: "Agent" }));
+    fireEvent.click(await screen.findByRole("option", { name: /Pi/ }));
     fireEvent.click(screen.getByRole("button", { name: "保存模板" }));
     expect(await screen.findByText("复核员")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "项目" }));
@@ -1336,8 +1337,8 @@ it("无待确认写入时只保留设置中的核对入口，工作区仅一个�
   const settings = screen.getByRole("button", { name: "工作区设置" });
   fireEvent.click(settings);
   expect(screen.getByRole("button", { name: "写入待确认" })).toBeVisible();
-  expect(screen.getByRole("heading", { name: "运行器状态" })).toBeVisible();
-  expect(screen.queryByRole("button", { name: "关闭运行器状态" })).toBeNull();
+  expect(screen.getByRole("heading", { name: "Agent 状态" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "关闭 Agent 状态" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "技能库" }));
   expect(screen.getByRole("button", { name: "技能库" })).toHaveAttribute("aria-current", "page");
   fireEvent.keyDown(screen.getByRole("button", { name: "聊天" }), { key: "Escape" });

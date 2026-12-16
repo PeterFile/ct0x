@@ -249,7 +249,7 @@
   border: 1px solid #292a2f;
   background: var(--color-raised);
 }
-.message-composer:focus-within { border-color: var(--color-focus); }
+.message-composer:focus-within { border-color: var(--color-accent); }
 .composer-line {
   display: flex;
   align-items: end;

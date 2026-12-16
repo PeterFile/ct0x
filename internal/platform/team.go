@@ -187,7 +187,7 @@ func (s *Service) toolCreateMember(tx domain.Transaction, events *[]domain.Event
 			return out, err
 		}
 		if !viable(out) {
-			return domain.Member{}, domain.Problem{Code: domain.Unavailable, Message: "没有可用且具备所需工具的运行器"}
+			return domain.Member{}, domain.Problem{Code: domain.Unavailable, Message: "没有可用且具备所需工具的 Agent"}
 		}
 		emit(events, domain.EventMember, scope, out.ID)
 	}

@@ -51,7 +51,7 @@ func (s *Service) CreateSubarea(ctx context.Context, scope domain.Scope, in doma
 	})
 }
 
-var ownerUnavailable = domain.Problem{Code: domain.PreconditionFailed, Message: "原负责人当前不可用，请检查成员和运行器，或明确指定接手人"}
+var ownerUnavailable = domain.Problem{Code: domain.PreconditionFailed, Message: "原负责人当前不可用，请检查成员和 Agent，或明确指定接手人"}
 
 func (s *Service) SyncMessage(ctx context.Context, scope domain.Scope, id domain.ID, in domain.SyncMessageInput, m domain.Mutation) (domain.TaskWorkInput, error) {
 	return mutateScope(ctx, s, "sync_message:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.TaskWorkInput, error) {

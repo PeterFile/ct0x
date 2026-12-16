@@ -203,7 +203,7 @@ func (s *Service) routeDiscussionTurn(tx domain.Transaction, events *[]domain.Ev
 			return err
 		}
 		if unavailable {
-			return domain.Problem{Code: domain.Forbidden, Message: "未能联系指定成员，请检查频道名单和运行器状态，或选择其他可用成员"}
+			return domain.Problem{Code: domain.Forbidden, Message: "未能联系指定成员，请检查频道名单和 Agent 状态，或选择其他可用成员"}
 		}
 	}
 	branch, err := tx.DiscussionBranch(scope, t.DeliveryID, t.MemberID)

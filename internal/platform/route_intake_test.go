@@ -383,7 +383,7 @@ func TestChannelRouteEmptyKeepsOriginalForRetry(t *testing.T) {
 	}
 	original := f.message(t, domain.MessageInput{Content: "改成新版说明"}, key("first")).Message
 	stored := routeMessage(t, f, original.ID, domain.MessageRouteUnavailable)
-	if calls.Load() != 0 || !strings.Contains(stored.Route.Detail, "先添加成员或检查运行器，再重新安排") {
+	if calls.Load() != 0 || !strings.Contains(stored.Route.Detail, "先添加成员或检查 Agent，再重新安排") {
 		t.Errorf("无人可接时调用选人 %d 次，提示 %q", calls.Load(), stored.Route.Detail)
 	}
 	members, err := f.s.Members(f.ctx, f.scope, domain.PageQuery{})

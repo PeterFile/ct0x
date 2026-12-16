@@ -19,7 +19,7 @@ const sections = {
   experiences: ["项目经验", Experiences, "project"],
   usage: ["工作区用量", WorkspaceUsage, "global"],
   runs: ["Agent 运行日志", Runs, "global"],
-  providers: ["运行器状态", Providers, "global"],
+  providers: ["Agent 状态", Providers, "global"],
   reconcile: ["执行对账", Reconcile, "global"],
   sessions: ["会话", Sessions, "channel"],
   terminal: ["终端", TerminalRuns, "channel"],
