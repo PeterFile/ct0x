@@ -97,7 +97,12 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				}
 				guest = area.OwnerID != job.member.ID || isDiscussionWake(job.wakeup.Reason)
 				if job.wakeup.Reason == "work_handback" {
-					req.SystemPrompt += " 负责人向你交回了工作报告。用 read_task_progress 查看报告，不重复派工。"
+					req.SystemPrompt += " 负责人向你交回了工作报告，不重复派工。"
+					if memberAllowsTool(job.member, domain.ToolReadTaskProgress) {
+						req.SystemPrompt += " 用 read_task_progress 查看报告。"
+					} else {
+						req.SystemPrompt += " 用 read_history 按 kind=report 和来源消息核对报告。"
+					}
 				} else if guest {
 					req.SystemPrompt += " 你受邀在本子区临时发言。只回答本次问题，不接手、不修改代码。"
 				} else {

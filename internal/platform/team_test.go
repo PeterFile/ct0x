@@ -534,3 +534,34 @@ func TestTeamPresetKeepsSeparateChannelSessions(t *testing.T) {
 		t.Fatal("同一预设跨频道复用了会话或正文")
 	}
 }
+
+func TestHandbackUsesAllowedReportReader(t *testing.T) {
+	f := collaborationSetup(t, false)
+	owner := f.next(t)
+	defer close(owner.release)
+	input := f.coordinator.MemberInput
+	input.Tools = []domain.ToolName{domain.ToolReadHistory}
+	if _, err := f.s.SaveMember(f.ctx, f.scope, f.coordinator.ID, input, key("limit coordinator tools")); err != nil {
+		t.Fatal(err)
+	}
+	report, err := f.s.HandbackWork(f.ctx, f.scope, f.task.ID, domain.HandbackInput{Report: "本批表头已核实"}, key("report"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat := f.next(t)
+	defer close(chat.release)
+	if chat.identity.MemberID != f.coordinator.ID {
+		t.Fatal("工作报告没有交回频道接话人")
+	}
+	_, err = policyMCP[domain.ToolReadTaskProgressResult](t, f.server, chat.request.MCPToken, domain.ToolReadTaskProgress, domain.ToolReadTaskProgressInput{TaskID: f.task.ID, ReportID: report.ID})
+	if !errors.Is(err, domain.Forbidden) {
+		t.Fatalf("接话人仍可用未授权的进度工具 %v", err)
+	}
+	page, err := policyMCP[domain.Page[domain.HistoryRecord]](t, f.server, chat.request.MCPToken, domain.ToolReadHistory, domain.ToolReadHistoryInput{Kind: "report"})
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != report.ID || page.Items[0].Content != report.Report {
+		t.Fatalf("接话人未能读到交回的报告 %v", err)
+	}
+	if strings.Contains(chat.request.SystemPrompt, "read_task_progress") || !strings.Contains(chat.request.SystemPrompt, "read_history") {
+		t.Fatal("接话提示未按本轮工具权限指引成员读取报告")
+	}
+}
