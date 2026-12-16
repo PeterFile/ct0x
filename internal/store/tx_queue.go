@@ -112,6 +112,13 @@ func (r repository) TurnWakeups(turn domain.ID) ([]domain.Wakeup, error) {
 		ORDER BY (SELECT ordinal FROM turn_wakeups WHERE turn_id=?1 AND wakeup_id=wakeups.id)`, turn)
 }
 
+func (r repository) TurnHasAdditionalInput(turn domain.ID) (bool, error) {
+	var more bool
+	err := r.tx.QueryRowContext(r.ctx, `SELECT EXISTS(SELECT 1 FROM turn_wakeups WHERE turn_id=?1 AND ordinal>0)
+		OR EXISTS(SELECT 1 FROM message_steers WHERE turn_id=?1 AND state<>'rejected')`, turn).Scan(&more)
+	return more, err
+}
+
 func (r repository) InsertTurnWakeup(turn, wake domain.ID) error {
 	return r.change(`INSERT INTO turn_wakeups(turn_id,wakeup_id,ordinal)
 		SELECT id,?,(SELECT COALESCE(MAX(ordinal),-1)+1 FROM turn_wakeups WHERE turn_id=turns.id)

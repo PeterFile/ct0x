@@ -215,6 +215,9 @@ func grantedTools(member domain.Member, tools []domain.ToolName) []domain.ToolNa
 
 func currentMemberAccess(r domain.Reader, a access) (access, error) {
 	t := a.turn
+	if t.ReplyMessageID != "" {
+		return a, domain.Problem{Code: domain.PreconditionFailed, Message: "讨论发言已送达，本轮无需继续调用工具"}
+	}
 	if a.wakeup.TaskID != "" {
 		var err error
 		if a.task.Status != domain.TaskOpen || a.task.Assignment == nil || a.task.Mandate == nil ||
@@ -335,15 +338,33 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		if !ok {
 			return nil, domain.Invalid
 		}
-		return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.MessageResult, error) {
+		replied := false
+		sent, err := memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.MessageResult, error) {
 			out, err := s.memberMessage(tx, events, a, in)
 			if err != nil {
 				return out, err
+			}
+			if in.AsReply && a.turn.TaskID == "" && len(out.Deliveries) > 0 && len(out.Deliveries) == len(out.Message.RecipientMemberIDs) {
+				more, err := tx.TurnHasAdditionalInput(a.turn.ID)
+				if err != nil {
+					return out, err
+				}
+				if !more {
+					a.turn.ReplyMessageID = out.Message.ID
+					if err := tx.UpdateTurn(a.turn, a.turn.ClaimToken); err != nil {
+						return out, err
+					}
+					replied = true
+				}
 			}
 			emit(events, domain.EventTurn, a.turn.Scope, a.turn.ID)
 			return out, tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: a.turn.Scope, ActorID: a.member.ID, Type: "run_message",
 				EntityType: "turn", EntityID: a.turn.ID, Payload: auditPayload(map[string]domain.ID{"message_id": out.Message.ID}), CreatedAt: out.Message.CreatedAt})
 		})
+		if err == nil && replied {
+			s.events.MarkLiveReplySent(id.TurnID)
+		}
+		return sent, err
 	case domain.ToolCreateMember:
 		in, ok := call.Input.(domain.ToolCreateMemberInput)
 		if !ok {
@@ -529,7 +550,13 @@ func (s *Service) memberMessage(tx domain.Transaction, events *[]domain.Event, a
 			return domain.MessageResult{}, err
 		}
 	}
-	if in.ReplyToMessageID == "" && a.task.ID == "" && (len(recipients) > 0 || isDiscussionWake(a.wakeup.Reason)) {
+	if in.ReplyToMessageID == "" && a.task.ID == "" && in.AsReply && len(recipients) > 0 {
+		delivery, err := tx.Delivery(a.turn.Scope, a.turn.DeliveryID)
+		if err != nil {
+			return domain.MessageResult{}, err
+		}
+		in.ReplyToMessageID = delivery.MessageID
+	} else if in.ReplyToMessageID == "" && a.task.ID == "" && (len(recipients) > 0 || isDiscussionWake(a.wakeup.Reason)) {
 		root, err := tx.RootBudgetActivity(a.turn.Scope, a.turn.DeliveryID)
 		if err != nil {
 			return domain.MessageResult{}, err

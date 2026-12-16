@@ -50,6 +50,7 @@ type liveTurn struct {
 	textReset         uint64
 	revisions         [liveHistorySize]liveRevision
 	text              string
+	replySent         bool
 	firstText         string
 	firstTextSequence uint64
 	cropped           bool
@@ -89,7 +90,22 @@ func (b *Events) PublishLiveActivity(scope domain.Scope, turnID, memberID domain
 	b.notifyActivity(scope)
 }
 
+func (b *Events) MarkLiveReplySent(turnID domain.ID) {
+	b.liveMu.Lock()
+	defer b.liveMu.Unlock()
+	if run := b.liveTurns[turnID]; run != nil {
+		run.replySent = true
+		run.firstText, run.firstTextSequence = "", 0
+		if run.apply(domain.ProviderActivity{ReplaceText: true}) {
+			b.notifyActivity(run.scope)
+		}
+	}
+}
+
 func (r *liveTurn) apply(update domain.ProviderActivity) bool {
+	if r.replySent {
+		update.Text, update.ReplaceText, update.Steerable = "", true, false
+	}
 	changed := false
 	if update.AttemptID != "" && update.AttemptID != r.attemptID {
 		if r.attemptID != "" {

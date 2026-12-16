@@ -214,6 +214,7 @@ type Reader interface {
 	MemberSession(Scope, ID, ID) (Session, error)
 	PendingChatWakeups(Scope, ID, int) ([]Wakeup, error)
 	TurnWakeups(ID) ([]Wakeup, error)
+	TurnHasAdditionalInput(ID) (bool, error)
 	LastDeliveryTurn(Scope, ID) (Turn, error)
 	Turn(ID) (Turn, error)
 	ActiveTurns() ([]Turn, error)
