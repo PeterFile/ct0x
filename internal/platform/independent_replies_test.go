@@ -90,13 +90,19 @@ func TestIndependentReplyRecipients(t *testing.T) {
 		}
 		checkBudgetedDiscussionAudience(t, result, want...)
 	}
-	for _, text := range []string{"请你们两位各自说说改进建议", "你俩每人写一份总结", "你们俩，分别给出优先级"} {
+	for _, text := range []string{
+		"请你们两位各自说说改进建议", "你俩每人写一份总结", "你们俩，分别给出优先级",
+		"你们两位在项目根目录分别写下建议", "你们两个分别在根目录写下建议，不要覆盖现有文件",
+	} {
 		check(domain.MessageInput{Content: text}, a.ID, b.ID)
 	}
 	for _, text := range []string{
 		"你们两个讨论一下技术栈", "你们两个分别讨论一下技术栈", "你们两个别分别写文档",
 		"你们两个分别不要写入目录", "如果有时间，你们两个分别写一份", "“" + pairRequest + "”是之前的要求",
 		"你们两个分别在目录里不要写入", "你们两个分别在群里讨论后写下结论",
+		"你们两个分别在根目录别写文件", "你们两个分别在根目录勿写新文件", "你们两个分别写过什么文件",
+		pairRequest + "是上次的要求，现在先别写", "你们两个分别在根目录写下建议，目前仅作讨论",
+		"你们两个分别在根目录写下建议，这只是个例子", "你们两个分别在根目录写下建议，先别执行",
 		"上次说你们两个分别写，总结一下进展", "你们两个分别写一份可以吗？", "先别开工，你们两个分别写一份",
 	} {
 		check(domain.MessageInput{Content: text}, a.ID)
