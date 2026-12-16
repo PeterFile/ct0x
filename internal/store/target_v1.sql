@@ -138,7 +138,6 @@ CREATE TABLE channel_policies (
     discussion_budget INTEGER NOT NULL DEFAULT 0 CHECK(discussion_budget BETWEEN 0 AND 20),
     coordinator_member_id TEXT,
     allowed_worker_ids_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(allowed_worker_ids_json)),
-    command_source_id TEXT NOT NULL DEFAULT '',
     authorized_by TEXT NOT NULL DEFAULT 'user' CHECK(authorized_by = 'user'),
     created_at TEXT NOT NULL CHECK(created_at <> ''),
     FOREIGN KEY(channel_id, project_id) REFERENCES channels(id, project_id) ON DELETE RESTRICT,
@@ -501,39 +500,23 @@ CREATE TABLE task_work_inputs (
     after_revision INTEGER NOT NULL DEFAULT 0 CHECK(after_revision >= 0),
     after_constraint TEXT NOT NULL DEFAULT '' CHECK(length(CAST(after_constraint AS BLOB)) <= 2048),
     content TEXT NOT NULL CHECK(length(CAST(content AS BLOB)) BETWEEN 1 AND 8192 AND instr(content, char(0)) = 0),
-    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'consumed', 'returned')),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'consumed')),
     consumed_turn_id TEXT,
     consumed_attempt_id TEXT,
     consumed_at TEXT,
-    returned_turn_id TEXT,
-    returned_attempt_id TEXT,
-    returned_by_member_id TEXT,
-    return_reason TEXT NOT NULL DEFAULT '' CHECK(length(CAST(return_reason AS BLOB)) <= 2048),
-    return_question TEXT NOT NULL DEFAULT '' CHECK(length(CAST(return_question AS BLOB)) <= 2048),
-    return_notice_message_id TEXT UNIQUE,
-    return_disposition TEXT NOT NULL DEFAULT ''
-        CHECK(return_disposition IN ('', 'separate_authorization_required', 'original_authorization_unavailable')),
-    return_policy_revision INTEGER NOT NULL DEFAULT 0 CHECK(return_policy_revision >= 0),
-    return_policy_source_id TEXT NOT NULL DEFAULT '',
-    returned_at TEXT,
     created_at TEXT NOT NULL CHECK(created_at <> ''),
     UNIQUE(id, project_id, channel_id),
     CHECK((before_revision = 0) = (before_constraint = '') AND (after_revision = 0) = (after_constraint = '')),
     CHECK((after_revision = before_revision AND after_constraint = before_constraint) OR after_revision = before_revision + 1),
-    CHECK((status = 'pending' AND consumed_at IS NULL AND returned_at IS NULL)
-       OR (status = 'consumed' AND consumed_turn_id IS NOT NULL AND consumed_attempt_id IS NOT NULL AND consumed_at IS NOT NULL AND returned_at IS NULL)
-       OR (status = 'returned' AND returned_turn_id IS NOT NULL AND returned_attempt_id IS NOT NULL AND returned_by_member_id IS NOT NULL AND return_reason <> '' AND return_notice_message_id IS NOT NULL AND return_disposition <> '' AND returned_at IS NOT NULL AND consumed_at IS NULL)),
+    CHECK((status = 'pending' AND consumed_at IS NULL)
+       OR (status = 'consumed' AND consumed_turn_id IS NOT NULL AND consumed_attempt_id IS NOT NULL AND consumed_at IS NOT NULL)),
     FOREIGN KEY(source_message_id, project_id, channel_id) REFERENCES messages(id, project_id, channel_id) ON DELETE RESTRICT,
     FOREIGN KEY(task_id, project_id, channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT,
     FOREIGN KEY(mandate_id, task_id, project_id, channel_id) REFERENCES mandates(id, task_id, project_id, channel_id) ON DELETE RESTRICT,
     FOREIGN KEY(assignment_id, task_id, project_id, channel_id, worker_member_id)
         REFERENCES assignments(id, task_id, project_id, channel_id, worker_member_id) ON DELETE RESTRICT,
     FOREIGN KEY(consumed_turn_id, project_id, channel_id) REFERENCES turns(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(consumed_attempt_id, project_id, channel_id) REFERENCES attempts(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(returned_turn_id, project_id, channel_id) REFERENCES turns(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(returned_attempt_id, project_id, channel_id) REFERENCES attempts(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(returned_by_member_id, project_id, channel_id) REFERENCES channel_members(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(return_notice_message_id, project_id, channel_id) REFERENCES messages(id, project_id, channel_id) ON DELETE RESTRICT
+    FOREIGN KEY(consumed_attempt_id, project_id, channel_id) REFERENCES attempts(id, project_id, channel_id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE task_constraint_impacts (
@@ -544,8 +527,7 @@ CREATE TABLE task_constraint_impacts (
     task_id TEXT NOT NULL,
     task_revision INTEGER NOT NULL CHECK(task_revision > 0),
     kind TEXT NOT NULL CHECK(kind IN (
-        'constraint_confirmed', 'work_input_returned', 'stale_delegation',
-        'stale_work_report', 'cancel_requested'
+        'constraint_confirmed', 'stale_delegation', 'stale_work_report', 'cancel_requested'
     )),
     ref_id TEXT NOT NULL,
     notice_message_id TEXT UNIQUE,
