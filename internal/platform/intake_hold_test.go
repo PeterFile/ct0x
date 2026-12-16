@@ -306,3 +306,66 @@ func TestPlanDiscussionNeedsCurrentStartBeforeWork(t *testing.T) {
 		t.Fatalf("普通检查请求没有投递给指定队友 %+v", review)
 	}
 }
+
+func TestWorkHoldKeepsQuotedFollowupsInChat(t *testing.T) {
+	for _, location := range []string{"main", "subarea"} {
+		t.Run(location, func(t *testing.T) {
+			f := newFixture(t)
+			owner := f.member(t, "李", domain.Permanent)
+			admin := f.member(t, "陈", domain.Permanent)
+			setChatDefault(t, f, admin.ID, "default")
+			task := openSubarea(t, f, "导出日期", owner.ID)
+			if _, err := f.s.SetTaskPause(f.ctx, f.scope, task.ID, true, key("pause")); err != nil {
+				t.Fatal(err)
+			}
+			page, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{SubareaID: &task.ID})
+			if err != nil || len(page.Items) != 1 {
+				t.Fatalf("找不到子区原话 %v", err)
+			}
+			in := domain.MessageInput{ReplyToMessageID: page.Items[0].ID}
+			recipient := admin.ID
+			if location == "subarea" {
+				in.SubareaID, recipient = task.ID, owner.ID
+			}
+			var held []domain.Message
+			for _, text := range []string{
+				"只引用背景，不用开工", "先记待办，暂不开工", "只记待办，修改导出日期",
+				"先别继续修改导出", "请勿继续修改导出", "不需要继续修改这个字段",
+				"讨论一下，日期改成 UTC 的影响", "上次说继续修改日期，那只是示例", "如果明天有时间，继续修改日期",
+			} {
+				in.Content = text
+				msg := f.routedMessage(t, in, key(text), fixtureRouteSpec{})
+				if len(msg.Deliveries) != 1 || msg.Deliveries[0].RecipientMemberID != recipient {
+					t.Errorf("%q 未留在原处聊天", text)
+					continue
+				}
+				held = append(held, msg.Message)
+			}
+			in.Content = "日期统一采用 UTC"
+			update := f.routedMessage(t, in, key("update"), fixtureRouteSpec{})
+			run := startOfflineTask(t, f, "")
+			api := libraryAPI(t, f)
+			appendMessage := func(msg domain.Message) error {
+				if !strings.Contains(run.request.Prompt, string(msg.ID)) {
+					t.Fatalf("本轮未收到 %q", msg.Content)
+				}
+				_, err := policyMCP[domain.Task](t, api, run.request.MCPToken, domain.ToolCoordinateTask, domain.ToolCoordinateTaskInput{
+					ToolWrite: domain.ToolWrite{IdempotencyKey: string(msg.ID)}, Action: "append", TaskID: task.ID, SourceMessageID: msg.ID,
+				})
+				return err
+			}
+			for _, msg := range held {
+				if err := appendMessage(msg); !errors.Is(err, domain.Forbidden) {
+					t.Errorf("不应把 %q 追加为执行输入，得到 %v", msg.Content, err)
+				}
+			}
+			if err := appendMessage(update.Message); err != nil {
+				t.Fatalf("同轮的真实补充未送达 %v", err)
+			}
+			inputs, err := f.s.WorkInputs(f.ctx, f.scope, task.ID, domain.PageQuery{})
+			if err != nil || len(inputs.Items) != 1 || inputs.Items[0].Content != in.Content || inputs.Items[0].WorkerMemberID != owner.ID {
+				t.Fatalf("应只有一项发给负责人的补充，得到 %d 项 %v", len(inputs.Items), err)
+			}
+		})
+	}
+}
