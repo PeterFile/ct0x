@@ -23,13 +23,21 @@ func independentWake(reason string) bool {
 
 var rootDocument = regexp.MustCompile(`根目录(?:下|里|中)?\s*(?:` + pairDivision + `)?` +
 	`(?:写下|写出|(?:写|新建|创建)(?:一?[份个篇])?(?:建议|文档|意见|笔记|报告|总结|方案|说明|清单|看法|优化|改进))`)
-var protectExisting = regexp.MustCompile(`(?:请)?(?:不要|勿|别|不)覆盖(?:现有|已有|原有)?(?:文件)?`)
+var protectExisting = regexp.MustCompile(`(?:请)?(?:不要|不得|不能|禁止|勿|别|不)覆盖(?:现有|已有|原有)?(?:文件)?`)
 var specifiedDocument = regexp.MustCompile(`同一|同个|同份|同名|统一|共用|共享|已有|现有|原有|追加|替换|更新|改写|修改|覆盖|命名|文件名|[./\\]|(?i:readme|changelog)`)
+
+var deferredDocument = regexp.MustCompile(`(?:不(?:要|得|准|许|用|必|能|需|可)?|别|勿)\s*(?:直接|实际|真的|自动|立即|先|再|去|在|对|往|把|写|存|建|生成|新建|创建|保存|落盘|动|改|执行|提交)|` +
+	`禁止|暂停|暂缓|取消|[只仅](?:在|需|限|给|发|用|展示|显示|把|做|回|提供|讨论|贴)|草稿|预览|` +
+	`稍后|晚点|推迟|延后|以后|之后|过后|再(?:写|建|落盘|保存)|等我|等待|等到|待我|确认|批准|同意|审核|许可|通过后`)
 
 func separateDocuments(text string) bool {
 	body := text[len(pairAddress.FindString(text)):]
-	return strings.Contains(pairDirective.FindString(body), "根目录") && rootDocument.MatchString(body) &&
-		!specifiedDocument.MatchString(protectExisting.ReplaceAllString(body, ""))
+	directive := pairDirective.FindString(body)
+	if !strings.Contains(directive, "根目录") || !rootDocument.MatchString(body) {
+		return false
+	}
+	request := protectExisting.ReplaceAllString(body[len(directive):], "")
+	return !specifiedDocument.MatchString(request) && !deferredDocument.MatchString(request)
 }
 
 type independentDocument struct {

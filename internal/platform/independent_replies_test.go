@@ -271,7 +271,7 @@ func TestIndependentDocumentRequiresNewFile(t *testing.T) {
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	f.message(t, domain.MessageInput{Content: "你们两个，分别在项目根目录写下各自建议，不要覆盖现有文件"}, key("pair"))
+	f.message(t, domain.MessageInput{Content: "你们两个，分别在项目根目录写下不同的优化建议，不要覆盖现有文件"}, key("pair"))
 	drafts := takeBudgetedDiscussionRuns(t, ready, f.scope, a, b)
 	if _, err := f.s.CancelAttempt(f.ctx, f.scope.ProjectID, drafts[b.ID].id.TurnID, key("cancel")); err != nil {
 		t.Fatal(err)
@@ -342,7 +342,7 @@ func TestIndependentDocumentKeepsExistingTarget(t *testing.T) {
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	source := f.message(t, domain.MessageInput{Content: pairRequest}, key("pair")).Message
+	source := f.message(t, domain.MessageInput{Content: "你们两位在项目根目录分别写下项目的不足"}, key("pair")).Message
 	drafts := takeBudgetedDiscussionRuns(t, ready, f.scope, a, b)
 	digest := sha256.Sum256([]byte(string(source.ID) + ":" + string(a.ID)))
 	name := fmt.Sprintf("建议-%x.md", digest[:6])
@@ -371,5 +371,29 @@ func TestIndependentDocumentKeepsExistingTarget(t *testing.T) {
 	case <-ready:
 		t.Fatal("已有目标或无正文时不应进入写入阶段")
 	default:
+	}
+}
+
+func TestIndependentDocumentRespectsFileHold(t *testing.T) {
+	for _, limit := range []string{
+		"，等我确认后再写入", "，先不要落盘", "，但先不要创建文件", "，先不要新建文件，只在群里给草稿",
+		"；仅在频道展示", "。只把草稿发给我", "待批准后再保存", "，暂缓生成文档", "，稍后再落盘",
+	} {
+		t.Run(limit, func(t *testing.T) {
+			root := directProjectRoot(t)
+			f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
+			a := f.member(t, "天然", domain.Permanent)
+			f.member(t, "科技", domain.Permanent)
+			setChatDefault(t, f, a.ID, "lead")
+			if err := f.s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			text := "你们两个分别在项目根目录写下建议" + limit
+			f.message(t, domain.MessageInput{Content: text}, key("pair"))
+			req := nextRun(t, f.p)
+			if req.SingleUse || req.CWD != root || !strings.Contains(req.Prompt, text) {
+				t.Fatal("用户限制了文件写入，仍进入自动写入流程或丢失原话")
+			}
+		})
 	}
 }
