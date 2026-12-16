@@ -136,6 +136,15 @@ func TestNativeExecutionScopeUsesClaimedDirectRoot(t *testing.T) {
 	}
 }
 
+func TestNativeInventoryRejectsPrivateDirectory(t *testing.T) {
+	s := Service{cfg: Config{DataDir: t.TempDir()}}
+	scope := domain.NativeExecutionScope{Roots: []domain.NativeExecutionRoot{{Path: filepath.Join(s.cfg.DataDir, "providers"), Writable: true}}}
+	_, err := s.captureNativeBaseline(t.Context(), domain.Turn{}, scope, nil)
+	if !errors.Is(err, domain.Forbidden) || err.Error() != "工作目录与宿主机凭据或工作台私有目录重叠" {
+		t.Fatalf("未说明工作目录重叠的原因 %v", err)
+	}
+}
+
 func TestNativeExecutionScopeRejectsStaleAuthorization(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

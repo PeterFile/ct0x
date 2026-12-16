@@ -822,6 +822,7 @@ export interface AgentRun extends Turn, RunActivity {
   skills: SkillSnapshot[];
   trust: ProviderTrust;
   reconciliation?: RunReconciliation;
+  workspace_access?: string;
 }
 
 export interface SkillInput {

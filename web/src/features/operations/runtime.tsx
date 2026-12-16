@@ -268,6 +268,7 @@ function RunDetails({ run, context, write, memberLabel, focusedRun }: {
       <p role="status">正在读取追踪…</p>)}
     <Facts rows={[
       ["状态", <strong data-state={run.state}>{runStates[run.state]}</strong>],
+      ["工作位置", run.workspace_access],
       ["信任边界", trustLabels[run.trust]],
       ["开始时间", run.created_at], ["取消请求时间", run.cancel_requested_at],
       ["本轮模型", piModelRef(run.receipt?.provider?.pi_model)],

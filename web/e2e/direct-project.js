@@ -26,5 +26,13 @@ async page => {
     throw new Error("独立提交或冲突生成了空变更");
   }
   await page.screenshot({ path: "project-selective-commit.png" });
+  await button("Agent 运行日志").click();
+  const runs = page.getByRole("region", { name: "运行列表" });
+  await runs.getByRole("button", { name: /^已完成/ }).last().click();
+  const detail = page.getByRole("region", { name: "运行详情" });
+  await detail.getByText("把标题改成新标题，保留原有草稿", { exact: true }).waitFor();
+  await detail.getByText("工作位置", { exact: true }).waitFor();
+  await detail.getByText("项目原目录", { exact: true }).waitFor();
+  await page.screenshot({ path: "project-run-directory.png" });
   return "direct-project-e2e passed";
 }
