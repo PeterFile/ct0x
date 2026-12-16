@@ -134,8 +134,9 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 						req.SystemPrompt += " 可用 create_member 组队。"
 					}
 				}
-				if memberAllowsTool(job.member, domain.ToolListMembers) && memberAllowsTool(job.member, domain.ToolSendMessage) {
-					req.SystemPrompt += " Answer questions addressed to you directly. If a different teammate was requested, verify their identity with list_members. Ask for an @mention if ambiguous. Never narrate routing or delivery status."
+				if len(input.Pending) == 1 && job.wakeup.Reason == "message" && teamCoordinator(p, job.member.ID) &&
+					len(input.Pending[0].RecipientMemberIDs) == 0 && memberAllowsTool(job.member, domain.ToolListMembers) && memberAllowsTool(job.member, domain.ToolSendMessage) {
+					req.SystemPrompt += ` If the user wants only one named teammate to answer, verify the ID with list_members, then call send_message with forward_question=true, content="", and that one ID in recipient_member_ids. This silently delivers the original question. End your turn immediately on success. Never narrate the transfer. Ask for an @mention if ambiguous. Never forward a joint discussion.`
 				}
 				req.SystemPrompt += " 讨论方案可另起一行写“## 方案”。"
 				if err := loadChatBoard(tx, job, p, &input); err != nil {

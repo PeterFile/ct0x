@@ -214,6 +214,15 @@ func grantedTools(member domain.Member, tools []domain.ToolName) []domain.ToolNa
 
 func currentMemberAccess(r domain.Reader, a access) (access, error) {
 	t := a.turn
+	if a.wakeup.Reason == "message" {
+		forwarded, err := r.TurnForwardedQuestion(t)
+		if err != nil {
+			return a, err
+		}
+		if forwarded {
+			return a, domain.Problem{Code: domain.PreconditionFailed, Message: "问题已转交，请结束本轮"}
+		}
+	}
 	if t.ReplyMessageID != "" {
 		return a, domain.Problem{Code: domain.PreconditionFailed, Message: "讨论发言已送达，本轮无需继续调用工具"}
 	}
@@ -339,6 +348,11 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		}
 		replied := false
 		sent, err := memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.MessageResult, error) {
+			if in.ForwardQuestion {
+				out, err := s.forwardQuestion(tx, events, a, in)
+				replied = err == nil
+				return out, err
+			}
 			out, err := s.memberMessage(tx, events, a, in)
 			if err != nil {
 				return out, err

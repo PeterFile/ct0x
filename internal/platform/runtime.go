@@ -1186,6 +1186,15 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 				t.Process = receipt.Process
 			}
 		}
+		if job.wakeup.Reason == "message" && receipt.Text != "" {
+			forwarded, err := tx.TurnForwardedQuestion(t)
+			if err != nil {
+				return err
+			}
+			if forwarded {
+				receipt.Text = ""
+			}
+		}
 		t.UpdatedAt, t.Reason = now(), receipt.Reason
 		if receipt.Provider != nil && receipt.Provider.Trust == domain.OSKernelSandbox {
 			evidence := *receipt.Provider

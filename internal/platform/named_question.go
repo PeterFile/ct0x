@@ -24,23 +24,33 @@ func bindNamedQuestion(r domain.Reader, intent *domain.DispatchIntent) error {
 		return nil
 	}
 	name := strings.TrimSpace(match[1])
+	member, ambiguous, err := uniqueChannelMember(r, intent.Scope, func(m domain.Member) bool {
+		return strings.EqualFold(strings.TrimSpace(m.Name), name)
+	})
+	if member.ID != "" || ambiguous {
+		intent.RouteKind, intent.MemberID = "explicit", member.ID
+	}
+	return err
+}
+
+func uniqueChannelMember(r domain.Reader, scope domain.Scope, match func(domain.Member) bool) (domain.Member, bool, error) {
+	var found domain.Member
 	for q := (domain.PageQuery{Limit: 100}); ; {
-		page, err := r.Members(intent.Scope, q)
+		page, err := r.Members(scope, q)
 		if err != nil {
-			return err
+			return domain.Member{}, false, err
 		}
 		for _, member := range page.Items {
-			if member.TaskID != "" || !strings.EqualFold(strings.TrimSpace(member.Name), name) {
+			if member.TaskID != "" || !match(member) {
 				continue
 			}
-			if intent.MemberID != "" {
-				intent.MemberID = ""
-				return nil
+			if found.ID != "" {
+				return domain.Member{}, true, nil
 			}
-			intent.RouteKind, intent.MemberID = "explicit", member.ID
+			found = member
 		}
 		if page.NextCursor == "" {
-			return nil
+			return found, false, nil
 		}
 		q.Before = page.NextCursor
 	}
@@ -57,13 +67,97 @@ func (s *Service) routeNamedQuestion(tx domain.Transaction, events *[]domain.Eve
 	if unavailable {
 		return finishMessageRoute(tx, events, intent, source, nil, domain.MessageRouteUnavailable, "指定成员当前不可用，请重新安排", nil)
 	}
-	p := discussionPolicy(setup.policy)
-	sent := domain.MessageResult{Message: source}
-	event := discussionEvent(source, p, source.ID, "", 1)
-	event.TriggerMessageID = source.ID
-	if err := startDiscussion(tx, events, &sent, p, recipients, event, intent.MemberID); err != nil {
+	sent, err := deliverNamedQuestion(tx, events, setup.policy, source, recipients[0])
+	if err != nil {
 		return err
 	}
 	proposal := &routeproposal.Proposal{Intent: routeproposal.DiscussOnly}
 	return finishMessageRoute(tx, events, intent, source, proposal, domain.MessageRouteResolved, "", sent.Deliveries)
+}
+
+func deliverNamedQuestion(tx domain.Transaction, events *[]domain.Event, p domain.Policy, source domain.Message, target domain.ID) (domain.MessageResult, error) {
+	sent := domain.MessageResult{Message: source}
+	p = discussionPolicy(p)
+	event := discussionEvent(source, p, source.ID, "", 1)
+	event.TriggerMessageID = source.ID
+	err := startDiscussion(tx, events, &sent, p, []domain.ID{target}, event, target)
+	return sent, err
+}
+
+func (s *Service) forwardQuestion(tx domain.Transaction, events *[]domain.Event, a access, in domain.ToolSendMessageInput) (domain.MessageResult, error) {
+	var out domain.MessageResult
+	if in.AsReply || in.Content != "" || len(in.RecipientMemberIDs) != 1 {
+		return out, domain.Problem{Code: domain.Invalid, Message: "转交原问题时请留空正文，只选一位成员，不同时发布答复"}
+	}
+	target := in.RecipientMemberIDs[0]
+	if a.wakeup.Reason != "message" || a.turn.TaskID != "" || target == a.member.ID || target == "" ||
+		!teamCoordinator(a.policy, a.member.ID) || !memberAllowsTool(a.member, domain.ToolListMembers) {
+		return out, domain.Forbidden
+	}
+	more, err := tx.TurnHasAdditionalInput(a.turn.ID)
+	if err != nil {
+		return out, err
+	}
+	if more {
+		return out, domain.PreconditionFailed
+	}
+	activity, err := tx.AgentRunActivity(a.turn.ID, domain.PageQuery{Limit: 1})
+	if err != nil {
+		return out, err
+	}
+	if len(activity.Messages) != 0 {
+		return out, domain.PreconditionFailed
+	}
+	delivery, err := tx.Delivery(a.turn.Scope, a.turn.DeliveryID)
+	if err != nil {
+		return out, err
+	}
+	source, err := tx.Message(a.turn.Scope, delivery.MessageID)
+	if err != nil {
+		return out, err
+	}
+	if !localRouteTextInScope(a.turn.Scope, source) || source.TaskID != "" || source.SubareaID != "" || len(source.RecipientMemberIDs) != 0 ||
+		(in.ReplyToMessageID != "" && in.ReplyToMessageID != source.ID) || jointDiscussion.MatchString(source.Content) {
+		return out, domain.Forbidden
+	}
+	intent, err := tx.LatestMessageDispatch(source.Scope, source.ID)
+	if err != nil {
+		return out, err
+	}
+	if intent.RouteKind != "channel_default" || intent.DeliveryID != delivery.ID || intent.MemberID != a.member.ID {
+		return out, domain.Forbidden
+	}
+	setup, err := s.channelSetup(tx, source.Scope)
+	if err != nil {
+		return out, err
+	}
+	if setup.channel.DefaultChatMemberID != a.member.ID {
+		return out, domain.Forbidden
+	}
+	text := strings.ToLower(directoryQuotes.ReplaceAllString(source.Content, " "))
+	named, ambiguous, err := uniqueChannelMember(tx, source.Scope, func(m domain.Member) bool {
+		return m.ID != a.member.ID && strings.Contains(text, strings.ToLower(strings.TrimSpace(m.Name)))
+	})
+	if err != nil {
+		return out, err
+	}
+	if ambiguous {
+		return out, domain.Problem{Code: domain.Forbidden, Message: "无法确定收件人，请用 @ 选择成员"}
+	}
+	if named.ID != target || named.CreatedAt.After(source.CreatedAt) || !s.eligibleChatMember(setup.node, setup.policy, named) {
+		return out, domain.Problem{Code: domain.Forbidden, Message: "无法转交给这位成员，请检查点名和成员状态"}
+	}
+	out, err = deliverNamedQuestion(tx, events, setup.policy, source, target)
+	if err != nil {
+		return out, err
+	}
+	if len(out.Deliveries) != 1 {
+		return out, domain.Problem{Code: domain.PreconditionFailed, Message: "未能转交原问题，已达到本轮讨论限额"}
+	}
+	emitMessage(events, source)
+	emit(events, domain.EventTurn, a.turn.Scope, a.turn.ID)
+	return out, tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: a.turn.Scope, ActorID: a.member.ID, Type: "question_forwarded",
+		EntityType: "turn", EntityID: a.turn.ID, CreatedAt: now(), Payload: auditPayload(map[string]domain.ID{
+			"message_id": source.ID, "recipient_member_id": target, "delivery_id": out.Deliveries[0].ID,
+		})})
 }
