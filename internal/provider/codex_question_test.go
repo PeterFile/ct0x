@@ -256,6 +256,8 @@ func TestCodexDeclinedCommandReceipt(t *testing.T) {
 		{"wrong-request", strings.Replace(resolved, "14", "15", 1), declined, interrupted, nil},
 		{"wrong-item", resolved, strings.Replace(declined, `"call"`, `"other"`, 1), interrupted, nil},
 		{"wrong-turn", resolved, strings.Replace(declined, `"turn"`, `"other"`, 1), interrupted, nil},
+		{"wrong-command", resolved, strings.Replace(declined, "source.txt", "other.txt", 1), interrupted, nil},
+		{"wrong-directory", resolved, strings.Replace(declined, "/project", "/other", 1), interrupted, nil},
 		{"failed", resolved, strings.Replace(declined, "declined", "failed", 1), interrupted, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
