@@ -184,10 +184,11 @@ it("Pi 模板可覆盖模型或沿用 Agent 设置，切换 Agent 不带入旧�
     expect(screen.getByLabelText("模型")).toHaveValue("magpie/group/second");
     fireEvent.click(runner);
     fireEvent.click(screen.getByRole("option", { name: /Codex/ }));
-    expect(screen.getByLabelText("模型")).toHaveValue("");
+    expect(screen.getByLabelText("模型")).toHaveValue("沿用 Agent 默认模型");
     fireEvent.click(runner);
     fireEvent.click(screen.getByRole("option", { name: /Pi/ }));
-    fireEvent.change(screen.getByLabelText("模型"), { target: { value: model } });
+    fireEvent.click(screen.getByLabelText("模型"));
+    fireEvent.click(screen.getByRole("option", { name: model || "沿用 Agent 默认模型" }));
     fireEvent.click(screen.getByRole("button", { name: "保存模板" }));
     await screen.findByRole("button", { name: "编辑模板" });
     expect(JSON.parse(String(save.mock.calls.at(-1)?.[1].body))).toMatchObject({ model, provider_id: "pi" });
@@ -236,4 +237,91 @@ it("按成员身份预览、保存和恢复头像，不会修改同名队友或�
   fireEvent.click(screen.getByRole("button", { name: "保存头像" }));
   expect(look("开发")).toBe(original);
   expect(save).not.toHaveBeenCalled();
+});
+
+const models = [
+  { id: "atlas-mini", name: "Atlas Mini" },
+  { id: "atlas", name: "Atlas", is_default: true, thinking_levels: ["low", "high"], default_thinking_level: "low" },
+  { id: "swift", name: "Swift", thinking_levels: ["medium", "xhigh"] },
+  { id: "legacy", name: "Legacy", is_hidden: true },
+];
+
+it("搜索和展开旧版模型，切换模型清空原强度，选择后按 ID 保存", async () => {
+  const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json({}));
+  vi.stubGlobal("fetch", save);
+  render(<Members path="/channel" providers={[{ ...codex, models }, pi]}
+    profiles={[]} members={[]} onMention={vi.fn()} onMutation={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
+  fireEvent.change(screen.getByLabelText("名称"), { target: { value: "蓝鲸" } });
+  fireEvent.click(screen.getByLabelText("Agent"));
+  fireEvent.click(screen.getByRole("option", { name: /Codex/ }));
+  const model = screen.getByRole("combobox", { name: "模型" });
+  const level = screen.getByRole("combobox", { name: "推理级别" });
+  fireEvent.click(level);
+  fireEvent.click(screen.getByRole("option", { name: "高" }));
+  fireEvent.click(model);
+  expect(screen.getByRole("option", { name: /Atlas 默认/ })).toBeVisible();
+  expect(screen.queryByRole("option", { name: "Legacy" })).toBeNull();
+  fireEvent.click(screen.getByRole("option", { name: /旧版模型/ }));
+  expect(screen.getByRole("option", { name: "Legacy" })).toBeVisible();
+  fireEvent.keyDown(model, { key: "Escape" });
+  fireEvent.change(model, { target: { value: "lega" } });
+  expect(screen.getByRole("option", { name: "Legacy" })).toBeVisible();
+  fireEvent.change(model, { target: { value: "atlas" } });
+  fireEvent.keyDown(model, { key: "Enter" });
+  expect(model).toHaveValue("Atlas");
+  fireEvent.change(model, { target: { value: "sw" } });
+  fireEvent.keyDown(model, { key: "Enter" });
+  expect(model).toHaveValue("Swift");
+  expect(level).toHaveValue("沿用默认");
+  fireEvent.click(level);
+  expect(screen.queryByRole("option", { name: "高" })).toBeNull();
+  fireEvent.click(screen.getByRole("option", { name: "极高" }));
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(JSON.parse(String(save.mock.calls[0][1].body))).toMatchObject({ provider_id: "codex", model: "swift", thinking_level: "xhigh" });
+});
+
+it("模板的旧模型和强度可保留，也能改回 Agent 默认且不回填", async () => {
+  const profile: AgentProfile = {
+    id: "template", workspace_id: "w", name: "蓝鲸", role: "开发", provider_id: "codex",
+    model: "archived", thinking_level: "original", created_at, updated_at: created_at,
+  };
+  const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json({}));
+  vi.stubGlobal("fetch", save);
+  render(<Members path="/channel" providers={[{ ...codex, models }, pi]}
+    profiles={[profile]} members={[]} onMention={vi.fn()} onMutation={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
+  fireEvent.change(screen.getByLabelText("预设模板"), { target: { value: profile.id } });
+  expect(screen.getByLabelText("模型")).toHaveValue("archived");
+  expect(screen.getByLabelText("推理级别")).toHaveValue("original");
+  fireEvent.click(screen.getByLabelText("模型"));
+  fireEvent.click(screen.getByRole("option", { name: /沿用 Agent/ }));
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(JSON.parse(String(save.mock.calls[0][1].body))).toMatchObject({
+    profile_id: "template", model: "", thinking_level: "", use_runner_model: true, use_runner_thinking_level: true,
+  });
+});
+
+it("更换 Agent 清空模型和强度，Pi 自定义模型保留本地 HTTP 提示", () => {
+  const profile: AgentProfile = {
+    id: "template", workspace_id: "w", name: "蓝鲸", role: "开发", provider_id: "codex",
+    model: "atlas", thinking_level: "high", created_at, updated_at: created_at,
+  };
+  const local = { ...pi, pi_models: [{provider: "local", model: "demo", local_http: true}] };
+  render(<Profiles profiles={[profile]} providers={[{ ...codex, models }, local]} onMutation={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "编辑模板" }));
+  expect(screen.getByLabelText("推理级别")).toHaveValue("高");
+  fireEvent.click(screen.getByLabelText("Agent"));
+  fireEvent.click(screen.getByRole("option", { name: /Pi/ }));
+  expect(screen.getByLabelText("模型")).toHaveValue("沿用 Agent 默认模型");
+  expect(screen.getByLabelText("推理级别")).toBeDisabled();
+  fireEvent.click(screen.getByLabelText("模型"));
+  fireEvent.click(screen.getByRole("option", { name: "local/demo" }));
+  expect(screen.getByText(/HTTP 会明文传输/)).toBeVisible();
+  fireEvent.click(screen.getByLabelText("模型"));
+  fireEvent.click(screen.getByRole("option", { name: "自定义模型" }));
+  expect(screen.getByLabelText("模型 ID")).toBeVisible();
+  expect(screen.getByText(/HTTP 会明文传输/)).toBeVisible();
 });

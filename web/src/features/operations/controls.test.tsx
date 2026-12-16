@@ -55,7 +55,7 @@ it("成员搜索排除已退出成员，输入法确认不选人，按上下键�
   expect(onChange).toHaveBeenCalledTimes(1);
 });
 
-it("邀请时按运行器和厂商切换已保存模型，保留完整的多段名称并允许编辑", async () => {
+it("邀请时按 Agent 和厂商切换已保存模型，保留完整的多段名称并允许编辑", async () => {
   localStorage.clear();
   const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json(editor));
   vi.stubGlobal("fetch", save);
@@ -73,7 +73,9 @@ it("邀请时按运行器和厂商切换已保存模型，保留完整的多段�
   expect(template).toHaveValue("south");
   expect(screen.getByLabelText("模型")).toHaveValue("west/group/model-b");
   expect(save).not.toHaveBeenCalled();
-  fireEvent.change(screen.getByLabelText("模型"), { target: { value: "west/group/model-c" } });
+  fireEvent.click(screen.getByLabelText("模型"));
+  fireEvent.click(screen.getByRole("option", { name: "自定义模型" }));
+  fireEvent.change(screen.getByLabelText("模型 ID"), { target: { value: "west/group/model-c" } });
   fireEvent.click(screen.getByRole("button", { name: "保存" }));
   await screen.findByText("固定成员");
   expect(save).toHaveBeenCalledTimes(1);
