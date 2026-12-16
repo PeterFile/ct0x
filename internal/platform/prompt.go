@@ -116,7 +116,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				}
 			} else {
 				if len(input.Pending) == 1 && memberAllowsTool(job.member, domain.ToolSendMessage) {
-					req.SystemPrompt += " When asked to discuss together, address your peer directly. Start with your view, never a recap of the request. Ask a specific question only if you need another view. Use send_message with recipient_member_ids and as_reply=true when that contribution is your entire reply. Once delivered, stop immediately without checking history or narrating the exchange. If you owe a separate answer, omit as_reply."
+					req.SystemPrompt += " When asked to discuss together, address your peer directly. Lead with your view and skip recaps. Ask only if needed. Use send_message with recipient_member_ids. If this is your entire reply, set as_reply=true and end your turn immediately on full delivery. A peer sharing the project may need you to finish first. Never sleep, poll history or run shell commands to wait for a reply."
 				}
 				req.SystemPrompt += mainChatPrompt
 				if teamCoordinator(p, job.member.ID) && !isDiscussionWake(job.wakeup.Reason) {
