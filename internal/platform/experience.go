@@ -72,23 +72,28 @@ func insertExperience(tx domain.Transaction, events *[]domain.Event, scope domai
 	return out, tx.SaveExperience(out)
 }
 
-func memberExperiences(r domain.Reader, a access, query string, q domain.PageQuery) (domain.Page[domain.ProjectExperience], error) {
-	page, err := r.Experiences(a.turn.Scope, query, q)
+func memberExperiences(r domain.Reader, a access, shared domain.ProjectExperience) ([]domain.ProjectExperience, error) {
+	candidates, err := r.PromptExperiences(a.turn.Scope, a.task.ID)
 	if err != nil {
-		return page, err
+		return nil, err
 	}
-	items := page.Items[:0]
-	for _, item := range page.Items {
+	var items []domain.ProjectExperience
+	if shared.ID != "" {
+		items = append(items, shared)
+	}
+	for _, item := range candidates {
+		if item.ID == shared.ID {
+			continue
+		}
 		if err := filterExperience(r, a, &item); err != nil {
 			if errors.Is(err, domain.Forbidden) || errors.Is(err, domain.NotFound) {
 				continue
 			}
-			return domain.Page[domain.ProjectExperience]{}, err
+			return nil, err
 		}
 		items = append(items, item)
 	}
-	page.Items = items
-	return page, nil
+	return items, nil
 }
 
 func filterExperience(r domain.Reader, a access, item *domain.ProjectExperience) error {

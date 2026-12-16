@@ -176,6 +176,19 @@ func scanExperience(row scanner) (x domain.ProjectExperience, err error) {
 	return
 }
 
+func (r repository) PromptExperiences(s domain.Scope, task domain.ID) ([]domain.ProjectExperience, error) {
+	const recent = " ORDER BY e.confirmed_at DESC,e.id DESC LIMIT 12"
+	if task != "" {
+		return readList(r, scanExperience, experienceSelect+" AND e.channel_id=? AND e.task_id=?"+recent, s.ProjectID, s.ChannelID, task)
+	}
+	return readList(r, func(row scanner) (item domain.ProjectExperience, err error) {
+		item.ProjectID, item.ChannelID = s.ProjectID, s.ChannelID
+		err = row.Scan(&item.ID, &item.OriginalMessageID, &item.ConfirmationMessageID, &item.TaskID, &item.ReportID)
+		return
+	}, `SELECT e.id,e.original_message_id,COALESCE(e.confirmation_message_id,''),COALESCE(e.task_id,''),COALESCE(e.report_id,'')
+		FROM project_experiences e WHERE e.project_id=? AND e.channel_id=? AND e.retired_at IS NULL`+recent, s.ProjectID, s.ChannelID)
+}
+
 func (r repository) Experiences(s domain.Scope, text string, q domain.PageQuery) (domain.Page[domain.ProjectExperience], error) {
 	terms := strings.Fields(text)
 	if len(terms) != 0 {

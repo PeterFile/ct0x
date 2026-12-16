@@ -269,6 +269,7 @@ type Reader interface {
 	Skill(Scope, ID) (SkillSnapshot, error)
 	TurnSkills(ID) ([]SkillSnapshot, error)
 	Experiences(Scope, string, PageQuery) (Page[ProjectExperience], error)
+	PromptExperiences(Scope, ID) ([]ProjectExperience, error)
 	Experience(ID, ID) (ProjectExperience, error)
 	Delegation(Scope, ID) (WorkDelegation, error)
 	Delegations(Scope, ID, PageQuery) (Page[WorkDelegation], error)

@@ -18,6 +18,30 @@ func message(sequence int64, content string) domain.Message {
 	return domain.Message{ID: domain.ID(fmt.Sprintf("m%d", sequence)), Scope: scope, Sequence: sequence, Content: content}
 }
 
+func TestChatExperienceBudget(t *testing.T) {
+	in := Input{Scope: scope, Responsibility: "接话人", Pending: []domain.Message{message(1, "问进度")}, MaxBytes: 4096}
+	plain, err := Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Experience = []domain.ProjectExperience{{ID: "csv", ProjectID: scope.ProjectID,
+		ExperienceInput: domain.ExperienceInput{ChannelID: scope.ChannelID, Decision: "保留旧版列名"}}}
+	ordinary, err := Build(in)
+	if err != nil || !bytes.Contains(ordinary, []byte("experience:csv")) || bytes.Contains(ordinary, []byte("保留旧版列名")) {
+		t.Fatalf("聊天应按需查阅经验 %s %v", ordinary, err)
+	}
+	in.MaxBytes = len(plain)
+	tight, err := Build(in)
+	if err != nil || !bytes.Equal(tight, plain) {
+		t.Fatalf("经验来源不能挤掉本轮消息 %s %v", tight, err)
+	}
+	in.SharedExperienceID, in.MaxBytes = "csv", 4096
+	shared, err := Build(in)
+	if err != nil || !bytes.Contains(shared, []byte("保留旧版列名")) {
+		t.Fatalf("主动分享缺少指定结论 %s %v", shared, err)
+	}
+}
+
 func TestCrossMonthNoiseIsolation(t *testing.T) {
 	january := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	february := january.AddDate(0, 1, 0)
