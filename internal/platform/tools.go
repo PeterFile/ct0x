@@ -14,6 +14,7 @@ import (
 
 type access struct {
 	turn       domain.Turn
+	trigger    domain.Message
 	wakeup     domain.Wakeup
 	member     domain.Member
 	task       domain.TaskDetails
@@ -162,10 +163,11 @@ func memberCatalog(r domain.Reader, id domain.ExecutionIdentity) (access, []doma
 		}
 		tools = append(tools, domain.ToolConfirmWorkInput, domain.ToolDelegateWork, domain.ToolHandbackWork)
 	} else {
-		area, err := turnSubarea(r, a.turn)
+		a.trigger, err = turnTrigger(r, a.turn)
 		if err != nil {
 			return a, nil, err
 		}
+		area := a.trigger.SubareaID
 		if a.wakeup.Reason == "work_handback" {
 			a.policy, err = policy(r, a.turn.Scope)
 			if err != nil {
@@ -214,13 +216,13 @@ func grantedTools(member domain.Member, tools []domain.ToolName) []domain.ToolNa
 
 func currentMemberAccess(r domain.Reader, a access) (access, error) {
 	t := a.turn
-	if a.wakeup.Reason == "message" {
-		forwarded, err := r.TurnForwardedQuestion(t)
+	if a.wakeup.Reason == "message" || isDiscussionWake(a.wakeup.Reason) {
+		forwarded, err := r.TurnPassedToPeer(t)
 		if err != nil {
 			return a, err
 		}
 		if forwarded {
-			return a, domain.Problem{Code: domain.PreconditionFailed, Message: "问题已转交，请结束本轮"}
+			return a, domain.Problem{Code: domain.PreconditionFailed, Message: "已交给队友，请结束本轮"}
 		}
 	}
 	if t.ReplyMessageID != "" {
@@ -349,6 +351,9 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		replied := false
 		sent, err := memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.MessageResult, error) {
 			if in.ForwardQuestion {
+				if discussionFor(a.wakeup, a.trigger) != publicChat {
+					return domain.MessageResult{}, domain.Forbidden
+				}
 				out, err := s.forwardQuestion(tx, events, a, in)
 				replied = err == nil
 				return out, err
@@ -356,6 +361,10 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			out, err := s.memberMessage(tx, events, a, in)
 			if err != nil {
 				return out, err
+			}
+			if out.Message.Background {
+				replied = len(out.Deliveries) > 0
+				return out, nil
 			}
 			if in.AsReply && a.turn.TaskID == "" && len(out.Deliveries) > 0 && len(out.Deliveries) == len(out.Message.RecipientMemberIDs) {
 				more, err := tx.TurnHasAdditionalInput(a.turn.ID)
@@ -563,12 +572,23 @@ func (s *Service) memberMessage(tx domain.Transaction, events *[]domain.Event, a
 			return domain.MessageResult{}, err
 		}
 	}
-	if in.ReplyToMessageID == "" && a.task.ID == "" && in.AsReply && len(recipients) > 0 {
-		delivery, err := tx.Delivery(a.turn.Scope, a.turn.DeliveryID)
+	if stage := discussionFor(a.wakeup, a.trigger); stage != publicChat {
+		more, err := tx.TurnHasAdditionalInput(a.turn.ID)
 		if err != nil {
 			return domain.MessageResult{}, err
 		}
-		in.ReplyToMessageID = delivery.MessageID
+		if !more {
+			if stage == summarizeDiscussion {
+				return domain.MessageResult{}, domain.Problem{Code: domain.PreconditionFailed, Message: "讨论已结束，请直接回复简短结论"}
+			}
+			if in.ReplyToMessageID != "" && in.ReplyToMessageID != a.trigger.ID {
+				return domain.MessageResult{}, domain.Invalid
+			}
+			return s.relayOpinion(tx, events, a.turn, a.trigger, in.Content, recipients)
+		}
+	}
+	if in.ReplyToMessageID == "" && a.task.ID == "" && in.AsReply && len(recipients) > 0 {
+		in.ReplyToMessageID = a.trigger.ID
 	} else if in.ReplyToMessageID == "" && a.task.ID == "" && (len(recipients) > 0 || isDiscussionWake(a.wakeup.Reason)) {
 		root, err := tx.RootBudgetActivity(a.turn.Scope, a.turn.DeliveryID)
 		if err != nil {

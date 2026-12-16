@@ -55,6 +55,13 @@ async page => {
   await article.getByText("codex", { exact: true }).first().waitFor();
   await article.getByText(/让 codex 自己介绍一下/).first().waitFor();
   await page.screenshot({ path: "relay.png" });
+  await input.fill("你们讨论一下当前项目的技术栈");
+  await input.press("Enter");
+  const decision = timeline.getByText("我们建议保留当前技术栈，先验证兼容性。", { exact: true });
+  const backstage = timeline.getByText(/我去问问队友|我建议保持轻量|我已经发给队友/);
+  await decision.waitFor();
+  if (await backstage.count()) throw new Error("后台讨论出现在频道里");
+  await page.screenshot({ path: "discussion.png" });
   await input.fill("请联系离线成员");
   await input.press("Enter");
   await timeline.getByText("联系未成功。", { exact: true }).waitFor();
@@ -69,6 +76,7 @@ async page => {
   await page.reload();
   await timeline.getByText("接话人已变更。", { exact: true }).waitFor();
   if (await answer.count() !== 1) throw new Error("刷新后原问题答复不唯一");
+  if (await decision.count() !== 1 || await backstage.count()) throw new Error("刷新后频道未能保留唯一讨论结论");
   await button("管理频道 日常").click();
   await selection.getByRole("option", { name: "codex" }).waitFor({ state: "attached" });
   if (await selection.inputValue() !== await selection.getByRole("option", { name: "codex" }).getAttribute("value")) {

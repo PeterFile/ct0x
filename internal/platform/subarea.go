@@ -10,12 +10,16 @@ func turnSubarea(r domain.Reader, t domain.Turn) (domain.ID, error) {
 	if t.TaskID != "" {
 		return t.TaskID, nil
 	}
+	message, err := turnTrigger(r, t)
+	return message.SubareaID, err
+}
+
+func turnTrigger(r domain.Reader, t domain.Turn) (domain.Message, error) {
 	delivery, err := r.Delivery(t.Scope, t.DeliveryID)
 	if err != nil {
-		return "", err
+		return domain.Message{}, err
 	}
-	message, err := r.Message(t.Scope, delivery.MessageID)
-	return message.SubareaID, err
+	return r.Message(t.Scope, delivery.MessageID)
 }
 
 func emitMessage(events *[]domain.Event, m domain.Message) {

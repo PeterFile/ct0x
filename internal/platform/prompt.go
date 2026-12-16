@@ -21,6 +21,7 @@ const maxPromptBytes = 64 << 10
 
 type preparedRun struct {
 	request        domain.RunRequest
+	discussion     discussionStage
 	canAsk         bool
 	nativeBaseline domain.NativeInventoryReference
 	sequence       int64
@@ -115,8 +116,20 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 					}
 				}
 			} else {
-				if len(input.Pending) == 1 && memberAllowsTool(job.member, domain.ToolSendMessage) {
-					req.SystemPrompt += " When asked to discuss together, address your peer directly. Lead with your view and skip recaps. Ask only if needed. Use send_message with recipient_member_ids. If this is your entire reply, set as_reply=true and end your turn immediately on full delivery. A peer sharing the project may need you to finish first. Never sleep, poll history or run shell commands to wait for a reply."
+				if len(input.Pending) == 1 {
+					plan.discussion = discussionFor(job.wakeup, input.Pending[0])
+				}
+				switch plan.discussion {
+				case openDiscussion, directedDiscussion:
+					req.SystemPrompt += " If discussing with a teammate, send your short opinion privately to that teammate using send_message with recipient_member_ids. After delivery end your turn immediately without a public reply. Never sleep, poll history or run shell commands to wait."
+				case reviewOpinion:
+					req.SystemPrompt += " Discuss privately. Respond to the opinion by sending one short point back to its sender using send_message with recipient_member_ids, then end your turn immediately. Never sleep, poll history or run shell commands to wait. If already settled, reply directly with the joint conclusion in one or two short sentences instead."
+				case summarizeDiscussion:
+					req.SystemPrompt += " Discussion complete. Reply directly with the joint conclusion in one or two short sentences. Mention any unresolved disagreement. Do not send another message or report the process."
+				case publicChat:
+					if len(input.Pending) == 1 && memberAllowsTool(job.member, domain.ToolSendMessage) {
+						req.SystemPrompt += " When asked to discuss together, address your peer directly. Lead with your view and skip recaps. Ask only if needed. Use send_message with recipient_member_ids. If this is your entire reply, set as_reply=true and end your turn immediately on full delivery. A peer sharing the project may need you to finish first. Never sleep, poll history or run shell commands to wait for a reply."
+					}
 				}
 				req.SystemPrompt += mainChatPrompt
 				if teamCoordinator(p, job.member.ID) && !isDiscussionWake(job.wakeup.Reason) {
@@ -134,7 +147,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 						req.SystemPrompt += " 可用 create_member 组队。"
 					}
 				}
-				if len(input.Pending) == 1 && job.wakeup.Reason == "message" && teamCoordinator(p, job.member.ID) &&
+				if plan.discussion == publicChat && len(input.Pending) == 1 && job.wakeup.Reason == "message" && teamCoordinator(p, job.member.ID) &&
 					len(input.Pending[0].RecipientMemberIDs) == 0 && memberAllowsTool(job.member, domain.ToolListMembers) && memberAllowsTool(job.member, domain.ToolSendMessage) {
 					req.SystemPrompt += ` If the user wants only one named teammate to answer, verify the ID with list_members, then call send_message with forward_question=true, content="", and that one ID in recipient_member_ids. This silently delivers the original question. End your turn immediately on success. Never narrate the transfer. Ask for an @mention if ambiguous. Never forward a joint discussion.`
 				}
