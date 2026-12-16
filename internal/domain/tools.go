@@ -143,6 +143,7 @@ type ToolCreateMemberInput struct {
 
 type ToolSendMessageInput struct {
 	ToolWrite
+	AsReply            bool   `json:"as_reply,omitempty"`
 	Content            string `json:"content"`
 	ReplyToMessageID   ID     `json:"reply_to_message_id,omitempty"`
 	RecipientMemberIDs []ID   `json:"recipient_member_ids,omitempty"`

@@ -60,7 +60,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			if err := checkDiscussionWake(tx, job.wakeup); err != nil {
 				return err
 			}
-			req.SystemPrompt += " 当前回合是定向讨论，请在原频道直接回答原问题。没有新问题时不要再次唤醒队友。"
+			req.SystemPrompt += " Answer a direct question yourself. In a peer discussion, respond to the last point your peer made in your own words. Skip introductions, recaps of the request and status reports. Once settled, give the decision once and stop."
 		}
 		if memberAllowsTool(job.member, domain.ToolReadHistory) {
 			req.SystemPrompt += historyPrompt
@@ -115,6 +115,9 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 					}
 				}
 			} else {
+				if len(input.Pending) == 1 && memberAllowsTool(job.member, domain.ToolSendMessage) {
+					req.SystemPrompt += " When asked to discuss together, address your peer directly. Start with your view, never a recap of the request. Ask a specific question only if you need another view. Use send_message with recipient_member_ids and as_reply=true when that contribution is your entire reply. Once delivered, stop immediately without checking history or narrating the exchange. If you owe a separate answer, omit as_reply."
+				}
 				req.SystemPrompt += mainChatPrompt
 				if teamCoordinator(p, job.member.ID) && !isDiscussionWake(job.wakeup.Reason) {
 					req.SystemPrompt += coordinatorPrompt

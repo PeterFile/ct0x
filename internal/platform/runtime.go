@@ -1229,7 +1229,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 					return err
 				}
 			}
-			if receipt.Text != "" && receipt.State == domain.RunSucceeded && !usesTaskLocalContext(job.wakeup.Reason) {
+			if receipt.Text != "" && receipt.State == domain.RunSucceeded && t.ReplyMessageID == "" && !usesTaskLocalContext(job.wakeup.Reason) {
 				current := true
 				if job.attempt.ID != "" {
 					task, err := tx.Task(t.Scope, job.attempt.TaskID)
