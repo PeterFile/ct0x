@@ -82,11 +82,6 @@ func TestRESTProviderInstallationsAndSelection(t *testing.T) {
 	}
 	dirs = append(dirs, duplicate)
 	t.Setenv("PATH", strings.Join(dirs, string(os.PathListSeparator)))
-	foreign := provider.New(filepath.Join(root, "missing", "pi"), claude.Path, filepath.Join(root, "foreign"))
-	foreignStatuses, err := foreign.Probe(ctx)
-	if err != nil || foreignStatuses[1].Install != domain.InstallIncompatible || foreignStatuses[1].Path != "" {
-		t.Fatalf("third-party program configured as Codex: %+v, %v", foreignStatuses, err)
-	}
 	noExecProbe := provider.New(filepath.Join(root, "missing", "pi"), "", filepath.Join(root, "no-exec"))
 	discovered, err := noExecProbe.ProviderInstallations(ctx)
 	if err != nil {
@@ -101,6 +96,14 @@ func TestRESTProviderInstallationsAndSelection(t *testing.T) {
 		if _, err := os.Stat(marker); !os.IsNotExist(err) {
 			t.Fatalf("ProviderInstallations started %s: %v", marker, err)
 		}
+	}
+	foreign := provider.New(filepath.Join(root, "missing", "pi"), claude.Path, filepath.Join(root, "foreign"))
+	foreignStatus, err := foreign.ProbeProvider(ctx, "codex")
+	if err != nil || foreignStatus.Install != domain.InstallIncompatible || foreignStatus.Path != "" {
+		t.Fatalf("配置成 Codex 的第三方程序未被拒绝：%+v，%v", foreignStatus, err)
+	}
+	if _, err := os.Stat(claudeMarker); !os.IsNotExist(err) {
+		t.Fatalf("核对 Codex 身份时启动了 Claude Code：%v", err)
 	}
 	data := filepath.Join(root, "data")
 	var adapter *provider.Provider
@@ -183,7 +186,7 @@ func TestRESTProviderInstallationsAndSelection(t *testing.T) {
 	status(domain.InstallPresent, latest)
 	probeStarts, err := os.ReadFile(opencodeMarker)
 	if err != nil || !strings.Contains(string(probeStarts), "acp\n") {
-		t.Fatalf("OpenCode probe did not start ACP: %q, %v", probeStarts, err)
+		t.Fatalf("主动探测没有启动 OpenCode ACP，记录 %q，错误 %v", probeStarts, err)
 	}
 	candidates := group("codex").Candidates
 	if len(candidates) < 2 || candidates[0].ProviderBinary != latest || candidates[1].ProviderBinary != prior ||
@@ -203,7 +206,7 @@ func TestRESTProviderInstallationsAndSelection(t *testing.T) {
 		t.Errorf("discovery-only gemini = %+v, want %+v", got, gemini)
 	}
 	if starts, err := os.ReadFile(opencodeMarker); err != nil || string(starts) != string(probeStarts) {
-		t.Fatalf("listing installations changed OpenCode starts from %q to %q: %v", probeStarts, starts, err)
+		t.Fatalf("列出候选安装时 OpenCode 启动记录从 %q 变为 %q，错误 %v", probeStarts, starts, err)
 	}
 	for _, marker := range []string{priorMarker, geminiMarker} {
 		if _, err := os.Stat(marker); !os.IsNotExist(err) {
