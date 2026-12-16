@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { errorText, query, readLocal, request, streamKey, writeLocal } from "../../api/client";
 import type { HistoryQuery, Message, Page } from "../../api/types";
 
@@ -156,6 +156,25 @@ export function captureReadingPosition(path: string) {
   return () => writeLocal(key, position);
 }
 
+function subscribeAttention(change: () => void) {
+  document.addEventListener("visibilitychange", change);
+  document.addEventListener("focusin", change);
+  document.addEventListener("close", change, true);
+  window.addEventListener("focus", change);
+  window.addEventListener("blur", change);
+  return () => {
+    document.removeEventListener("visibilitychange", change);
+    document.removeEventListener("focusin", change);
+    document.removeEventListener("close", change, true);
+    window.removeEventListener("focus", change);
+    window.removeEventListener("blur", change);
+  };
+}
+
+function foreground() {
+  return !document.hidden && document.hasFocus() && !document.querySelector("dialog[open]");
+}
+
 export function useTimeline(path: string, visible: boolean, feed: ReturnType<typeof useFeed>, jump?: { id: string; ticket: number },
   subareaId?: string, onLocate?: (message: Message) => void) {
   const { ready, items, loadAround } = feed;
@@ -172,16 +191,18 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
   const [readThrough, setReadThrough] = useState(() => readLocal(readKey, 0));
   const last = items.at(-1)?.sequence ?? 0;
   const unread = !following && readThrough ? items.find(item => item.sequence > readThrough)?.id : undefined;
-  useEffect(() => {
-    if (visible && following && last > readThrough) {
-      writeLocal(readKey, last);
-      setReadThrough(last);
-    }
-  }, [readKey, visible, following, last, readThrough]);
   const [located, setLocated] = useState("");
   const [failure, setFailure] = useState("");
   const [target, setTarget] = useState<MessageAnchor | null>(saved === "latest" ? null : saved);
-  const handled = useRef(0);
+  const [handled, setHandled] = useState(0);
+  const active = useSyncExternalStore(subscribeAttention, foreground);
+  const reading = visible && active && ready && following && !target && (!jump || jump.ticket === handled);
+  useEffect(() => {
+    if (reading && last > readThrough) {
+      writeLocal(readKey, last);
+      setReadThrough(last);
+    }
+  }, [readKey, reading, last, readThrough]);
 
   const remember = useCallback((anchor: Position) => {
     position.current = anchor;
@@ -222,11 +243,11 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
   }
 
   useEffect(() => {
-    if (jump && jump.ticket !== handled.current) {
-      handled.current = jump.ticket;
+    if (jump && jump.ticket !== handled) {
+      setHandled(jump.ticket);
       locate(jump.id);
     }
-  }, [jump]);
+  }, [jump, handled]);
 
   const missing = ready && target && !items.some(item => item.id === target.message) ? target.message : "";
   useEffect(() => {
@@ -268,6 +289,7 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
         row.dataset.turn !== anchor.turn || row.dataset.part !== anchor.part) continue;
       node.scrollTop += row.getBoundingClientRect().top - node.getBoundingClientRect().top - anchor.offset;
       restoredTop.current = node.scrollTop;
+      if (node.clientHeight > 0 && node.scrollHeight - node.clientHeight - node.scrollTop <= 1) remember("latest");
       return;
     }
   }
@@ -277,8 +299,6 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
     if (target && !missing) remember(target);
     restore();
     if (!target || missing) return;
-    const node = list.current;
-    if (node && node.clientHeight > 0 && node.scrollHeight - node.clientHeight - node.scrollTop <= 1) remember("latest");
     setTarget(null);
   }, [visible, ready, items, target, missing, remember]);
 
@@ -298,5 +318,5 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
     restore();
   }
 
-  return { list, stream, rememberScroll, locate, located, following, latest, failure, unread };
+  return { list, stream, rememberScroll, locate, located, following, reading, latest, failure, unread };
 }

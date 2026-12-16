@@ -172,6 +172,44 @@ beforeEach(() => {
   vi.stubGlobal("EventSource", FakeSource);
 });
 
+it("失焦时保留未读，已读写入失败后恢复焦点重试同一边界", async () => {
+  setup();
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  const fallback = globalThis.fetch;
+  const calls: { key: string | null; body: unknown }[] = [];
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    if (path === base + "/me/inbox") return Response.json(calls.length < 2 ? [{
+      ...scope, project_name: "支付", channel_name: "告警", through_message_id: message.id, unread: 1, mentions: 0,
+    }] : []);
+    if (path !== base + "/me/inbox/read") return fallback(path, init);
+    calls.push({ key: new Headers(init?.headers).get("Idempotency-Key"), body: JSON.parse(String(init?.body)) });
+    if (calls.length === 1) throw new TypeError("连接中断");
+    return Response.json(1);
+  });
+  try {
+    render(<App />);
+    await openChannel();
+    await screen.findByText(message.content);
+    const unread = () => screen.queryByRole("status", { name: "未读消息：1" });
+    expect(unread()).toBeVisible();
+    expect(calls).toHaveLength(0);
+    focus.mockReturnValue(true);
+    fireEvent.focus(window);
+    await screen.findByRole("button", { name: "写入待确认" });
+    expect(unread()).toBeVisible();
+    expect(calls).toHaveLength(1);
+    focus.mockReturnValue(false);
+    fireEvent.blur(window);
+    focus.mockReturnValue(true);
+    fireEvent.focus(window);
+    await waitFor(() => expect(unread()).toBeNull());
+    expect(calls[0]).toEqual({ key: expect.any(String), body: { channels: [{ ...scope, through_message_id: message.id }] } });
+    expect(calls).toEqual([calls[0], calls[0]]);
+  } finally {
+    focus.mockRestore();
+  }
+});
+
 function memberWorkFixture() {
   const fixture = setup();
   const fallback = globalThis.fetch;

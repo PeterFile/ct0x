@@ -38,10 +38,20 @@ async page => {
   await back();
   await create("月度统计", "小王");
   await timeline.getByText("使用哪个统计周期？", { exact: true }).first().waitFor();
+  await page.locator(".inbox-trigger .inbox-unread").waitFor({ state: "hidden" });
   await back();
   const rule = "日期统一采用 UTC";
+  const read = page.waitForResponse("**/me/inbox/read", { timeout: 8000 });
   await send(rule);
-  await timeline.getByText("已记下这条规则。").waitFor();
+  const reply = timeline.getByRole("article").filter({ hasText: "已记下这条规则。" });
+  await reply.waitFor();
+  const receipt = await read;
+  if (!receipt.ok() || receipt.request().postDataJSON().channels[0].through_message_id !== await reply.getAttribute("data-message")) {
+    throw Error("频道没有同步读到当前回复");
+  }
+  await page.locator(".inbox-trigger .inbox-unread").waitFor({ state: "hidden" });
+  if ((await button(page, "群").getAttribute("aria-description"))?.includes("未读")) throw Error("已读消息仍计入频道未读");
+  await page.screenshot({ path: "chat-read.png" });
   const source = timeline.getByRole("article").filter({ hasText: rule });
   for (let i = 0; i < 2; i++) {
     await source.hover();
@@ -69,13 +79,8 @@ async page => {
   await button(page, "收件箱").click();
   const inbox = page.getByRole("dialog", { name: "收件箱" });
   await button(inbox, "未读消息").click();
-  await button(inbox, "标为已读 测试 / 群").click();
-  await button(inbox, "测试 / 群").waitFor({ state: "hidden" });
-  await button(inbox, "测试 / 群 / 订单导出").click();
-  await inbox.getByText("建议保留金额列。", { exact: true }).waitFor();
-  await page.screenshot({ path: "subarea-unread.png" });
-  await button(inbox, "标为已读 测试 / 群 / 月度统计").click();
-  await button(inbox, "测试 / 群 / 月度统计").waitFor({ state: "hidden" });
+  await inbox.getByText("暂无未读消息", { exact: true }).waitFor();
+  await page.screenshot({ path: "subarea-read.png" });
   await button(inbox, "待我处理").click();
   await inbox.getByText("使用哪个统计周期？", { exact: true }).first().waitFor();
   await button(inbox, "关闭收件箱").click();

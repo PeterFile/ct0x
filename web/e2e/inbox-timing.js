@@ -13,8 +13,8 @@ async source => {
   const endpoint = path => path.endsWith("/inbox") && path !== unread ? "channel-inbox" : path.split("/").pop();
   try {
     await page.goto(source.url());
-    await button("支付团队").click();
-    await button("日常").click();
+    await button("结算团队").click();
+    await button("验收").click();
     await page.getByText(question, { exact: true }).waitFor();
     await page.addInitScript(() => {
       const sample = window.inboxTiming = { opens: [] };
@@ -29,7 +29,7 @@ async source => {
         const trigger = document.querySelector('[data-route="inbox"]');
         if (!trigger) return;
         sample.trigger ??= now();
-        if (trigger.querySelector('[aria-label="未读消息：12"]')) sample.unread ??= now();
+        if (trigger.querySelector('[aria-label="未读消息：11"]')) sample.unread ??= now();
         if (trigger.querySelector('[aria-label="待我处理：12"]')) sample.pending ??= now();
         const open = sample.opens.at(-1);
         const panel = document.querySelector('dialog[open][aria-label="收件箱"]');
@@ -41,7 +41,7 @@ async source => {
         if (panel.querySelector(".decision-form textarea:enabled:not([readonly])")) open.answerReady ??= now();
         if (open.rows) return;
         const rows = panel.querySelectorAll(".inbox-expand:enabled");
-        if (rows.length !== 12) return;
+        if (rows.length !== (tab === "未读消息" ? 11 : 12)) return;
         open.rows = now();
         requestAnimationFrame(() => {
           const { x, y, width, height } = rows[0].getBoundingClientRect();

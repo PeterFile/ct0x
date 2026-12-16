@@ -157,10 +157,11 @@ it("创建子区的草稿独立保存，指定负责人后进入新消息流", a
   expect(screen.getByLabelText("需求")).toHaveValue("按日期排序");
   fireEvent.click(button("创建并开始"));
   await screen.findByRole("region", { name: "当前子区" });
-  expect(writes).toEqual([{ url: path + "/subareas", body: {
-    title: "重排目录", description: "按日期排序", assignee_member_id: "m",
-    references: [{ kind: "task", task_id: "c", title: "校对目录", revision: 1 }],
-  } }]);
+  expect(writes).toEqual([{ url: "/api/v1/me/inbox/read", body: { channels: [{ ...scope, through_message_id: "102" }] } },
+    { url: path + "/subareas", body: {
+      title: "重排目录", description: "按日期排序", assignee_member_id: "m",
+      references: [{ kind: "task", task_id: "c", title: "校对目录", revision: 1 }],
+    } }]);
   expect(composer()).toHaveValue("");
   fireEvent.click(button("返回主频道"));
   expect(composer()).toHaveValue("尚未发送");

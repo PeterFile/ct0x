@@ -3,7 +3,7 @@ import type { FormEvent, KeyboardEvent, ReactNode } from "react";
 import { ApiError, errorText, getAnswerPath, pendingWrites, readLocal, request, streamKey, writeLocal } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { LiveRunActivity } from "../../api/liveActivity";
-import type { AnswerInput, Decision, Member, Message, MessageInput, MessageResult, Policy, RerouteMessageInput } from "../../api/types";
+import type { AnswerInput, Decision, InboxChannel, Member, Message, MessageInput, MessageResult, Policy, RerouteMessageInput } from "../../api/types";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { DecisionCard, pendingDecisionAnswer, useDecisionExpiry } from "../inbox/Inbox";
@@ -79,6 +79,8 @@ type Props = {
   changes?: ChangeScope;
   policyRevision?: number;
   visible: boolean;
+  inbox?: InboxChannel;
+  onRead?: (channel: InboxChannel) => void;
   readOnly?: boolean;
   jump?: { id: string; ticket: number };
   mention?: { id: string; ticket: number };
@@ -103,7 +105,7 @@ type Props = {
 export function Chat({
   channelName, administratorId, path, subareaId, onLocate, renderSubarea, members, messageRevision,
   changes,
-  receiptRevision = 0, policyRevision = 0, visible, readOnly = false,
+  receiptRevision = 0, policyRevision = 0, visible, inbox, onRead, readOnly = false,
   jump, mention, decisionsByMessage, answersByMessage, onAnswerHistory, onSubareaHistory, activity, activityFresh = false,
   uploads, onUpload, onRetryUpload, onRemoveUpload,
   onDecision, onAnswer,
@@ -143,6 +145,10 @@ export function Chat({
   const { add } = feed;
   const replies = useReplies(path, activity, feed.items, add, activityFresh, readOnly ? undefined : decisionsByMessage);
   const rows = useMemo(() => groupMessages(replies.items, timeline.unread), [replies.items, timeline.unread]);
+  const seen = timeline.reading && inbox && rows.some(row => row.message.id === inbox.through_message_id);
+  useEffect(() => {
+    if (seen && inbox) onRead?.(inbox);
+  }, [seen, inbox?.through_message_id, onRead]);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const pickerList = useRef<HTMLDivElement>(null);

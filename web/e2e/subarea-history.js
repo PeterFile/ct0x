@@ -73,5 +73,14 @@ async page => {
   await row(69).waitFor();
   const all = (await timeline.innerText()).match(/(?:频道|子区)记录\d+/g);
   if (all?.join() !== Array.from({ length: 120 }, (_, i) => record(i + 1)).join()) throw Error("子区补页后消息重复、遗漏或顺序错误");
+  await timeline.evaluate(node => new Promise(resolve => {
+    node.addEventListener("scroll", () => resolve(), { once: true });
+    node.scrollTop = 0;
+  }));
+  await button("回到最新消息").waitFor();
+  const height = await timeline.evaluate(node => node.scrollHeight + window.innerHeight - node.clientHeight);
+  await page.setViewportSize({ width: 1440, height });
+  await button("回到最新消息").waitFor({ state: "hidden", timeout: 3000 });
+  await page.locator(".inbox-trigger .inbox-unread").waitFor({ state: "hidden" });
   return "subarea-history-e2e passed";
 }

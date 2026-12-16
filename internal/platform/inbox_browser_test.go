@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -41,6 +42,7 @@ func TestInboxBrowser(t *testing.T) {
 			local.message(t, domain.MessageInput{Content: "核对导出范围", RecipientMemberIDs: []domain.ID{member.ID}}, key(project+name+"核对"))
 		}
 	}
+	continued := "已按决定继续核对" + strings.Repeat("\n\n已排除周末样本。", 40)
 	var continuations atomic.Int32
 	continueAnswer := make(chan struct{})
 	f.p.run = func(ctx context.Context, request domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
@@ -78,7 +80,7 @@ func TestInboxBrowser(t *testing.T) {
 			case <-ctx.Done():
 				return result, ctx.Err()
 			}
-			result.Text = "已按决定继续核对"
+			result.Text = continued
 		default:
 			t.Errorf("出现意外续办")
 		}
@@ -179,8 +181,8 @@ func TestInboxBrowser(t *testing.T) {
 	list := libraryResponse[[]domain.InboxChannel](t, get(inboxPath), http.StatusOK)
 	messages := libraryResponse[domain.Page[domain.InboxMessage]](t, get(channelAPI(scopes[0])+"/inbox"), http.StatusOK)
 	if len(list) != 1 || list[0].Scope != scopes[0] || list[0].Unread != 2 || len(messages.Items) != 2 ||
-		messages.Items[1].Content != "点击全部已读后到达的新消息" || messages.Items[0].Content != "已按决定继续核对" {
-		t.Fatal("重启后没有保留标记时新到的消息与续办结果")
+		messages.Items[1].Content != "点击全部已读后到达的新消息" || messages.Items[0].Content != continued {
+		t.Fatalf("重启后没有保留标记时新到的消息与续办结果，未读频道 %d，未读消息 %d", len(list), len(messages.Items))
 	}
 	t.Log("重启后 11 项待决、1 条回执、1 条答复、续办 1 次、2 条未读。")
 }

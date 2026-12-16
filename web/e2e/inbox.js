@@ -22,7 +22,7 @@ async page => {
   async function select(root, project) {
     await root.setViewportSize({ width: 1440, height: 900 });
     await button(root, project).click();
-    await button(root, "日常").click();
+    await button(root, project === settlement ? "验收" : "日常").click();
     await text(root.getByRole("region", { name: "消息时间线" }), question).waitFor();
   }
   async function checkReturn() {
@@ -31,12 +31,12 @@ async page => {
     if (await input.inputValue() !== draft || !await input.evaluate(node => node === document.activeElement)) throw Error("没有恢复草稿、引用和输入焦点");
   }
   await select(page, settlement);
-  await status("未读消息：12").waitFor();
+  await status("未读消息：11").waitFor();
   await status("待我处理：12").waitFor();
   for (const project of [payment, settlement]) {
-    if (await button(page, project).getAttribute("aria-description") !== "6 条未读") throw Error(project + "未读数量错误");
+    if (await button(page, project).getAttribute("aria-description") !== (project === settlement ? "5 条未读" : "6 条未读")) throw Error(project + "未读数量错误");
   }
-  if (await button(page, "日常").getAttribute("aria-description") !== "1 条未读，1 项待决") throw Error("日常频道的未读和待决数量错误");
+  if (await button(page, "验收").getAttribute("aria-description") !== "1 项待决") throw Error("已读频道的待决数量错误");
   const source = timeline.getByRole("article").filter({ hasText: question });
   await source.hover();
   await button(source, "回复").click();
@@ -63,7 +63,7 @@ async page => {
   await button(inbox, "提及").click();
   await text(inbox, "暂无未读提及").waitFor();
   await button(inbox, "未读消息").click();
-  await channel(payment).press("Enter");
+  await channel(payment, "数据分析").press("Enter");
   await text(inbox, question).waitFor();
   await text(inbox, "小夏").waitFor();
   await previewVisible();
@@ -74,7 +74,8 @@ async page => {
   await button(inbox, "查看原消息").click();
   await text(timeline.locator('[data-located="true"]'), question).waitFor();
   if (await button(page, payment).getAttribute("aria-current") !== "page" ||
-    await button(page, "日常").getAttribute("aria-current") !== "page") throw Error("原消息没有定位到支付团队的日常频道");
+    await button(page, "数据分析").getAttribute("aria-current") !== "page") throw Error("原消息没有定位到支付团队的数据分析频道");
+  await status("未读消息：10").waitFor();
   await trigger.click();
   await inbox.waitFor();
   await page.goBack();
@@ -96,12 +97,13 @@ async page => {
   await channel(payment).waitFor();
   await button(inbox, "关闭收件箱").click();
   await page.setViewportSize({ width: 1440, height: 900 });
-  await status("未读消息：11").waitFor();
+  await status("未读消息：9").waitFor();
   await status("待我处理：12").waitFor();
 
   const other = await page.context().browser().newPage();
   other.setDefaultTimeout(8000);
   try {
+    await other.addInitScript(() => Object.defineProperty(document, "hidden", { get: () => true }));
     await other.goto(page.url());
     await select(other, payment);
     await trigger.click();
@@ -118,7 +120,7 @@ async page => {
     const sent = page.waitForRequest(readPath);
     await button(inbox, "全部已读").click();
     const payload = (await sent).postDataJSON();
-    if (payload.channels.length !== 11 || !payload.channels.every(c => c.through_message_id)) throw Error("全部已读未使用点击时的边界");
+    if (payload.channels.length !== 9 || !payload.channels.every(c => c.through_message_id)) throw Error("全部已读未使用点击时的边界");
     const secondInput = other.getByRole("textbox", { name: "消息", exact: true });
     await secondInput.fill("再看一次");
     await secondInput.press("Enter");
@@ -193,8 +195,10 @@ async page => {
     await text(inbox, "工作已恢复 · 只看工作日").waitFor();
     await text(inbox, question).waitFor();
     await page.screenshot({ path: "receipt.png" });
+    await status("未读消息：2").waitFor();
     await button(inbox, "查看原频道答复").click();
     await text(timeline.locator('[data-located="true"]'), "只看工作日").waitFor();
+    await button(page, "回到最新消息").waitFor();
     await page.screenshot({ path: "answer-location.png" });
     await page.goBack();
     await checkReturn();
