@@ -146,7 +146,6 @@ export function Members({ path, members, profiles, providers, error, onMention, 
         ...input,
         profile_id: editing?.profile_id ?? (template || undefined),
         lifecycle: data.get("lifecycle") === "temporary" ? "temporary" : "permanent",
-        workspace: editing?.workspace,
       };
       if (body.profile_id && body.provider_id === "pi" && !body.model) body.use_runner_model = true;
       if (!body.name && !body.profile_id) { setFailure("请输入成员名称或选择预设模板。"); return; }

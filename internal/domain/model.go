@@ -142,7 +142,6 @@ type MemberInput struct {
 	Model          string          `json:"model,omitempty"`
 	ThinkingLevel  string          `json:"thinking_level,omitempty"`
 	Lifecycle      MemberLifecycle `json:"lifecycle,omitempty"`
-	Workspace      string          `json:"workspace,omitempty"`
 	Skills         []string        `json:"skills,omitempty"`
 	Tools          []ToolName      `json:"tools,omitempty"`
 

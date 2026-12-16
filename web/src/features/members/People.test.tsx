@@ -58,6 +58,27 @@ it.each(["成员", "模板"])("原%s仅有停用工具时不能在保存时自�
   expect(JSON.parse(String(save.mock.calls[0][1].body)).tools).toEqual(["read_attachment"]);
 });
 
+it("编辑成员时不回传旧资料中的工作目录", async () => {
+  const member = {
+    project_id: "p", channel_id: "c", id: "a", name: "林青", role: "开发", provider_id: "test", created_at,
+    status: "active", join_kind: "manual", workspace: "/retired-member-directory",
+  } as const;
+  const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json(member));
+  vi.stubGlobal("fetch", save);
+  render(<Members path="/channel" providers={[]} members={[member]} profiles={[]} onMention={vi.fn()} onMutation={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: /成员操作 林青/ }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /编辑林青/ }));
+  fireEvent.change(screen.getByRole("textbox", { name: "角色" }), { target: { value: "测试" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  const [path, init] = save.mock.calls[0];
+  expect(path).toBe("/channel/members/a");
+  expect(init.method).toBe("PATCH");
+  const body = JSON.parse(String(init.body));
+  expect(body.role).toBe("测试");
+  expect(body).not.toHaveProperty("workspace");
+});
+
 it("编辑模板仅保留协作工具选择", async () => {
   const profile: AgentProfile = {
     id: "template", workspace_id: "w", name: "林青", role: "开发", provider_id: "p",
