@@ -32,6 +32,7 @@ type claudeHostConfig struct {
 	loopbackTarget  *url.URL
 	httpsHost       string
 	settingsHasAuth bool
+	hasExtraBody    bool
 	allowKeychain   bool
 }
 
@@ -96,6 +97,7 @@ func inspectClaudeHostConfig() claudeHostConfig {
 	if envSettings["ANTHROPIC_AUTH_TOKEN"] != "" || envSettings["ANTHROPIC_API_KEY"] != "" || envSettings["CLAUDE_CODE_OAUTH_TOKEN"] != "" {
 		cfg.settingsHasAuth = true
 	}
+	_, cfg.hasExtraBody = envSettings["CLAUDE_CODE_EXTRA_BODY"]
 	hasParentToken := os.Getenv("ANTHROPIC_API_KEY") != "" || os.Getenv("ANTHROPIC_AUTH_TOKEN") != "" || os.Getenv("CLAUDE_CODE_OAUTH_TOKEN") != ""
 	if !cfg.settingsHasAuth && !hasParentToken && cfg.settingsReal != "" {
 		cfg.allowKeychain = true
@@ -394,7 +396,8 @@ func (p *Provider) executeClaude(ctx context.Context, selection domain.ProviderS
 	}
 	hostCfg := inspectClaudeHostConfig()
 	endpointKey := hostCfg.cacheKeyEndpoint()
-	wantCacheKey := req.PromptCacheKey != "" && !hostCfg.defaultFirstParty() && !p.isClaudeCacheKeyRejected(endpointKey)
+	_, hasExtraBody := os.LookupEnv("CLAUDE_CODE_EXTRA_BODY")
+	wantCacheKey := req.PromptCacheKey != "" && !hasExtraBody && !hostCfg.hasExtraBody && !hostCfg.defaultFirstParty() && !p.isClaudeCacheKeyRejected(endpointKey)
 	receipt, retryNoCache, err := p.runClaudeOnce(ctx, selection, binding, req, event, wantCacheKey)
 	if retryNoCache {
 		p.markClaudeCacheKeyRejected(endpointKey)
@@ -569,7 +572,7 @@ func (p *Provider) runClaudeOnce(ctx context.Context, selection domain.ProviderS
 		r.State, r.Reason = domain.RunUnknown, "Claude Code 执行超时或上下文取消，等待对账"
 		return r, false, ctx.Err()
 	}
-	if res.promptCacheRejected && absent {
+	if useCacheKey && res.promptCacheRejected && absent {
 		return r, true, nil
 	}
 	if res.cancelledBySignal && absent {
