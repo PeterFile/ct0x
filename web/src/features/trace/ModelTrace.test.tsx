@@ -48,7 +48,7 @@ async function open(read: () => Promise<RunTrace>, detail: object = receipt) {
 
 it("只在核对当前轮后显示模型点，零费用与未知分列，搜索和回放不重读", async () => {
   const other = { ...sample, id: "other", member_id: "peer", stats: { ...stats, usage: { ...stats.usage, input: 777 } } };
-  const { request, section } = await open(async () => ({ ...graph, runs: [other, sample] }), { ...receipt, phases: [] });
+  const { request, section } = await open(async () => ({ ...graph, runs: [other, sample] }), { ...receipt, accepted_at: at(3), phases: [] });
   fireEvent.click(await section.findByRole("button", { name: "查看追踪" }));
   const dialog = await screen.findByRole("dialog", { name: "追踪" });
   const trace = within(dialog);
@@ -59,6 +59,10 @@ it("只在核对当前轮后显示模型点，零费用与未知分列，搜索�
   expect(trace.getByText("模型调用").nextElementSibling).toHaveTextContent("2");
   expect(trace.getByRole("button", { name: /未知模型/ })).toBeVisible();
   expect(trace.getByRole("button", { name: "最慢步骤" })).toBeDisabled();
+  const lead = trace.getByRole("button", { name: /首条记录前/ });
+  expect(lead).toHaveTextContent("2 秒");
+  fireEvent.click(lead);
+  expect(trace.queryByText("接收至首条记录")).toBeNull();
   fireEvent.change(trace.getByRole("searchbox"), { target: { value: "ATLAS" } });
   expect(trace.getAllByRole("listitem")).toHaveLength(1);
   fireEvent.click(trace.getByRole("button", { name: /atlas/ }));

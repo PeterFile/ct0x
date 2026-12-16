@@ -93,6 +93,15 @@ it("renders markdown and only offers preview for the selected channel's attachme
   expect(screen.getByRole("link", { name: "参考" })).toHaveAttribute("rel", "noopener noreferrer");
 });
 
+it("准备时不提前显示思考，收到活动后切换状态", () => {
+  const send = liveRun();
+  const { rerender } = render(<RunControls {...props} activity={send(1, { state: "starting", phase: "thinking" })} />);
+  expect(screen.getByRole("status")).toHaveTextContent("正在准备");
+  expect(screen.getByRole("button", { name: "停止运行" })).toBeEnabled();
+  rerender(<RunControls {...props} activity={send(2, { phase: "thinking" })} />);
+  expect(screen.getByRole("status")).toHaveTextContent("正在思考");
+});
+
 it("shows non-interactive receipt checks and the terminal reason in chat", () => {
   const frame = { project_id: "p1", channel_id: "c1", turn_id: "t1", member_id: "m1", state: "starting", replace: true };
   let activity = applyLiveActivity(new Map(), JSON.stringify({ ...frame, phase: "awaiting_receipt", sequence: 1 }), "p1", "c1");

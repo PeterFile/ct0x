@@ -182,6 +182,7 @@ function TraceBoard({ context, trace, run, memberLabel, query, opened, setOpened
   const { clock, counts } = trace;
   const overview = "choices" in trace;
   const measurement = overview ? undefined : trace.measurement;
+  const lead = overview || query.trim() ? undefined : trace.leadIn;
   const filter = query.trim().toLowerCase();
   const visible = rows.filter(row => [row.name, row.detail, row.source, row.state].join(" ").toLowerCase().includes(filter));
   const percent = (value: number) => span ? 100 * (value - from) / span : 0;
@@ -237,6 +238,28 @@ function TraceBoard({ context, trace, run, memberLabel, query, opened, setOpened
         <span>{measurement?.usage_calls?.length ? "时长或用量" : "时长"}</span>
       </div>
       <ol ref={timeline} className="trace-rows" aria-label="实际步骤">
+        {lead && <li role="presentation" className="trace-lead">
+          <button type="button" className="trace-row" aria-expanded={opened === "lead"}
+            onClick={() => setOpened(opened === "lead" ? undefined : "lead")}>
+            <span className="trace-name"><Icon name="journal" size={16} /><span>首条记录前</span>
+              {lead.preparation !== undefined && <small>准备 {duration(lead.preparation)}</small>}
+            </span>
+            <span className="trace-track" aria-hidden="true">
+              <i style={{ left: 0, width: lead.elapsed / span * 100 + "%" }}>
+                {lead.preparation !== undefined && <b style={{ width: lead.preparation / lead.elapsed * 100 + "%" }} />}
+              </i>
+            </span>
+            <span className="trace-time">{duration(lead.elapsed)}</span>
+          </button>
+          {opened === "lead" && <dl className="trace-detail" aria-label="首条记录前的耗时">
+            <div><dt>运行开始</dt><dd>{time.format(from)}</dd></div>
+            {lead.preparation !== undefined && <>
+              <div><dt>运行开始至执行端接收</dt><dd>{duration(lead.preparation)}</dd></div>
+              <div><dt>接收至首条记录</dt><dd>{duration(lead.elapsed - lead.preparation)}</dd></div>
+            </>}
+            <div><dt>首条可见记录</dt><dd>{time.format(from + lead.elapsed)}</dd></div>
+          </dl>}
+        </li>}
         {visible.map(row => {
           const expanded = opened === row.id;
           return <li key={row.id} data-kind={row.kind} data-failed={row.failed}>

@@ -46,7 +46,7 @@ it("任务受阻和待答先于并行工作，按实际负责人显示，不挪�
   rerender(display(running, [decision, { ...decision, id: "other", kind: "decision", question: { text: "选择哪种格式？" } }]));
   expect(screen.getByRole("img")).toHaveAccessibleName("周一 · 等你回答 · 选择哪种格式？");
   rerender(display(running, [{ ...decision, owner_member_id: "helper" }]));
-  expect(screen.getByRole("img")).toHaveAccessibleName("周一 · 等待启动");
+  expect(screen.getByRole("img")).toHaveAccessibleName("周一 · 正在准备");
   const unknown = receive(running, { sequence: 2, closed: true, state: "unknown" });
   rerender(display(unknown));
   expect(screen.getByRole("img")).toHaveAccessibleName("周一 · 运行结果待核对");

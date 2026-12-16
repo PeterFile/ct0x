@@ -73,6 +73,32 @@ it("只按实际回执定位步骤、搜索和查看详情，保留并行和缺�
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+it("首条公开记录前单列耗时，分段只看接收回执，不计入步骤和最慢排名", async () => {
+  const detail = await open({ accepted_at: at(2), receipt: {
+    finished_at: at(10), phases: [receipt.phases[1]],
+    tools: [{ index: 1, kind: "read", state: "succeeded", started_at: at(7), finished_at: at(9) }],
+  } });
+  fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
+  const trace = within(await screen.findByRole("dialog"));
+  expect(trace.getByText("实际步骤 · 2")).toBeVisible();
+  const lead = trace.getByRole("button", { name: /首条记录前/ });
+  expect(lead).toHaveTextContent("7 秒");
+  fireEvent.click(lead);
+  expect(trace.getByText("运行开始至执行端接收").nextElementSibling).toHaveTextContent("2 秒");
+  expect(trace.getByText("接收至首条记录").nextElementSibling).toHaveTextContent("5 秒");
+  fireEvent.click(trace.getByRole("button", { name: "最慢步骤" }));
+  expect(trace.getByRole("button", { name: /读取文件/ })).toHaveFocus();
+  expect(lead).toHaveAttribute("aria-expanded", "false");
+  fireEvent.change(trace.getByRole("searchbox"), { target: { value: "读取" } });
+  expect(trace.queryByText("首条记录前")).toBeNull();
+});
+
+it("首条记录与运行同时开始时不添加耗时条", async () => {
+  const detail = await open({ receipt });
+  fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
+  expect(within(await screen.findByRole("dialog")).queryByText("首条记录前")).toBeNull();
+});
+
 it("按观测时间回放，支持暂停、拖动、重播和调速", async () => {
   const detail = await open({ receipt });
   fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));

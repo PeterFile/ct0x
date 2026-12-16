@@ -1,7 +1,7 @@
 import type { LiveRunActivity } from "../../api/liveActivity";
 
 export const statuses = {
-  starting: "等待启动",
+  starting: "正在准备",
   running: "执行中",
   cancel_requested: "等待停止回执",
   unknown: "运行结果待核对",
@@ -26,5 +26,5 @@ export function liveStatusLabel(run: LiveRunActivity, fresh: boolean, waiting = 
   if (run.state === "cancel_requested" || (!run.closed && waiting)) return statuses.cancel_requested;
   if (!fresh && !run.closed) return "正在恢复运行进度";
   if (run.phase && (run.phase !== "thinking" || run.state !== "starting")) return phases[run.phase];
-  return run.state ? statuses[run.state] : "等待进度";
+  return run.state ? statuses[run.state] : "正在同步进度";
 }

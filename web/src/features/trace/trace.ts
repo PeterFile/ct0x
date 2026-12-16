@@ -136,7 +136,14 @@ export function runTrace(run: AgentRun, measurement?: MeasuredRun) {
   ];
   const partial = truncated || receipt?.phases_cropped || run.active_phases_cropped || run.activity_next_cursor ||
     (measurement ? measurement.stats.incomplete_usage_runs > 0 || measurement.stats.incomplete_tool_runs > 0 : accounting?.complete === false);
-  return { ...trace, metrics, counts, partial, measurement, clock: total ?? trace.span };
+  const first = trace.rows[0]?.at;
+  const accepted = timestamp(run.accepted_at ?? receipt?.accepted_at);
+  const leadIn = created !== undefined && created === trace.from && first !== undefined && first > created &&
+    (finished === undefined || first <= finished) ? {
+      elapsed: first - created,
+      preparation: accepted !== undefined && accepted >= created && accepted <= first ? accepted - created : undefined,
+    } : undefined;
+  return { ...trace, metrics, counts, partial, measurement, leadIn, clock: total ?? trace.span };
 }
 
 const links = {
