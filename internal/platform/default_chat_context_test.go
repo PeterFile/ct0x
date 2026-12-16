@@ -58,15 +58,30 @@ func TestChatPromptDefaultsToShortReplies(t *testing.T) {
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	for _, text := range []string{"介绍一下这个项目", "这是什么时候的项目", "详细讲讲架构，给我示例代码。"} {
+	for _, text := range []string{"介绍一下这个项目", "这是什么时候的项目", "你觉得这个项目叫什么好？", "详细讲讲架构，给我示例代码。"} {
 		msg := f.message(t, domain.MessageInput{Content: text}, key(text))
 		req := nextRun(t, f.p)
 		waitForContextRun(t, f, f.scope, member.ID, msg.Message.ID)
 		if !strings.Contains(req.Prompt, text) {
 			t.Fatalf("没有传递用户原话 %q", text)
 		}
-		if !strings.Contains(req.SystemPrompt, "一两句") || !strings.Contains(req.SystemPrompt, "按要求展开") {
-			t.Errorf("%q 缺少默认短答和按需展开的指引", text)
+		for _, guidance := range []string{"one or two short sentences", "quietly", "only what's new", "details, code or formatting"} {
+			if !strings.Contains(req.SystemPrompt, guidance) {
+				t.Errorf("%q 缺少聊天指引 %q", text, guidance)
+			}
 		}
+	}
+}
+
+func TestSubareaChatStyleExcludesWork(t *testing.T) {
+	f := collaborationSetup(t, false)
+	work := f.next(t)
+	defer close(work.release)
+	f.message(t, domain.MessageInput{SubareaID: f.task.ID, Content: "你觉得这个名字怎么样？", RecipientMemberIDs: []domain.ID{f.child.ID}}, key("opinion"))
+	guest := f.next(t)
+	defer close(guest.release)
+	const style = "one or two short sentences"
+	if !strings.Contains(guest.request.SystemPrompt, style) || strings.Contains(work.request.SystemPrompt, style) {
+		t.Fatal("子区短答指引应发给聊天成员，不应限制任务执行")
 	}
 }
