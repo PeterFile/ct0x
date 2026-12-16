@@ -211,10 +211,10 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 		if text == "" {
 			return d, domain.Invalid
 		}
-		reply := quotedMessage(d.Scope, domain.LocalUser, domain.SourcePolicy, text, quote)
 		if d.Kind == domain.GeneralDecision && d.Question.Action == "" && option.Label != "" && option.Label != text {
-			reply.Content = option.Label + "，" + text
+			text = option.Label + "，" + text
 		}
+		reply := quotedMessage(d.Scope, domain.LocalUser, domain.SourcePolicy, text, quote)
 		reply.TaskID, reply.SubareaID = d.TaskID, d.SubareaID
 		answer, err := insertMessage(tx, events, reply)
 		if err != nil {

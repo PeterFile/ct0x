@@ -44,7 +44,10 @@ export function pendingDecisionAnswer(decision: Decision, writes: Write[]) {
 function receiptSummary(decision: Decision) {
   const option = decision.question.options?.[decision.answer_option_index ?? -1];
   const outcome = option?.label;
-  const note = decision.answers?.length ? decision.question.text : decision.answer_text;
+  let note = decision.answers?.length ? decision.question.text : decision.answer_text;
+  if (decision.kind === "decision" && !decision.question.action && outcome && note?.startsWith(outcome + "，")) {
+    note = note.slice(outcome.length + 1);
+  }
   const stages = { saved: "答复已保存", received: "答复已接收", resumed: "工作已恢复" };
   return [stages[decision.answer_progress ?? "saved"], outcome, note === outcome ? undefined : note].filter(Boolean).join(" · ");
 }
