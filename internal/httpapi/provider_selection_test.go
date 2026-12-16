@@ -25,6 +25,11 @@ func TestRESTProviderInstallationsAndSelection(t *testing.T) {
 	t.Setenv("HOME", root)
 	t.Setenv("CODEX_HOME", t.TempDir())
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", root)
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("OPENCODE_CONFIG", "")
+	t.Setenv("OPENCODE_CONFIG_CONTENT", "")
 	var dirs []string
 	makeStub := func(installation, id, pkg, version string) (domain.ProviderBinary, string) {
 		t.Helper()
@@ -59,11 +64,15 @@ func TestRESTProviderInstallationsAndSelection(t *testing.T) {
 		dirs = append(dirs, bin)
 		return domain.ProviderBinary{Path: physical, Version: version}, marker
 	}
-	latest, _ := makeStub("latest", "codex", "@openai/codex", "0.173.0")
+	latest, latestMarker := makeStub("latest", "codex", "@openai/codex", "0.173.0")
 	prior, priorMarker := makeStub("prior", "codex", "@openai/codex", "0.172.0")
 	claude, claudeMarker := makeStub("claude", "claude", "@anthropic-ai/claude-code", "2.3.4")
 	opencode, opencodeMarker := makeStub("opencode", "opencode", "@opencode/cli", "1.2.3")
 	gemini, geminiMarker := makeStub("gemini", "gemini", "@google/gemini-cli", "0.9.0")
+	config := `{"model":"local/test","providers":{"local":{"settings":{"baseURL":"http://127.0.0.1:1/v1"}}}}`
+	if err := os.WriteFile(filepath.Join(root, "opencode", "opencode.json"), []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
 	duplicate := filepath.Join(root, "hardlink")
 	if err := os.Mkdir(duplicate, 0700); err != nil {
 		t.Fatal(err)
@@ -88,7 +97,7 @@ func TestRESTProviderInstallationsAndSelection(t *testing.T) {
 			t.Fatalf("ProviderInstallations missing %s: %+v", wantID, discovered)
 		}
 	}
-	for _, marker := range []string{priorMarker, claudeMarker, opencodeMarker, geminiMarker} {
+	for _, marker := range []string{latestMarker, priorMarker, claudeMarker, opencodeMarker, geminiMarker} {
 		if _, err := os.Stat(marker); !os.IsNotExist(err) {
 			t.Fatalf("ProviderInstallations started %s: %v", marker, err)
 		}
@@ -172,6 +181,10 @@ func TestRESTProviderInstallationsAndSelection(t *testing.T) {
 		return string(data)
 	}
 	status(domain.InstallPresent, latest)
+	probeStarts, err := os.ReadFile(opencodeMarker)
+	if err != nil || !strings.Contains(string(probeStarts), "acp\n") {
+		t.Fatalf("OpenCode probe did not start ACP: %q, %v", probeStarts, err)
+	}
 	candidates := group("codex").Candidates
 	if len(candidates) < 2 || candidates[0].ProviderBinary != latest || candidates[1].ProviderBinary != prior ||
 		slices.ContainsFunc(candidates, func(c domain.ProviderCandidate) bool { return filepath.Base(filepath.Dir(c.Path)) == "hardlink" }) {
@@ -188,6 +201,9 @@ func TestRESTProviderInstallationsAndSelection(t *testing.T) {
 	}
 	if got := group("gemini"); !got.DiscoveryOnly || got.Choice != nil || len(got.Candidates) == 0 || got.Candidates[0].ProviderBinary != gemini {
 		t.Errorf("discovery-only gemini = %+v, want %+v", got, gemini)
+	}
+	if starts, err := os.ReadFile(opencodeMarker); err != nil || string(starts) != string(probeStarts) {
+		t.Fatalf("listing installations changed OpenCode starts from %q to %q: %v", probeStarts, starts, err)
 	}
 	for _, marker := range []string{priorMarker, geminiMarker} {
 		if _, err := os.Stat(marker); !os.IsNotExist(err) {
