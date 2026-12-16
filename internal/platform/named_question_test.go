@@ -17,7 +17,7 @@ func TestNamedQuestionOnlyWakesAddressee(t *testing.T) {
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	for i, question := range []string{"科技你觉得这个项目怎么样", "科技，你觉得这个项目要换个名字的话换成什么比较好", "请让科技本人回答一下"} {
+	for i, question := range []string{"科技你觉得这个项目怎么样", "科技， 你觉得这个项目要换个名字的话换成什么比较好", "请让科技本人回答一下"} {
 		in := domain.MessageInput{Content: question}
 		source := f.message(t, in, key(question)).Message
 		got := routeMessage(t, f, source.ID, domain.MessageRouteResolved)
@@ -41,5 +41,80 @@ func TestNamedQuestionOnlyWakesAddressee(t *testing.T) {
 				return m.SenderID == target.ID && m.Content == "我选页间。" && m.ReplyToMessageID == source.ID && m.QuoteExcerpt == question
 			})
 		})
+	}
+}
+
+func TestNamedQuestionDoesNotGuessOrOverride(t *testing.T) {
+	f := newFixture(t)
+	lead := f.member(t, "天然", domain.Permanent)
+	target := f.member(t, "科技", domain.Permanent)
+	setChatDefault(t, f, lead.ID, "lead")
+	check := func(in domain.MessageInput, want domain.ID) {
+		t.Helper()
+		result, err := f.completeFixtureRoute(f.ctx, f.message(t, in, key(in.Content)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		route := result.Message.Route
+		if want == "" {
+			if route.Status != domain.MessageRouteUnavailable || len(route.RecipientMemberIDs) != 0 || route.Detail == "" {
+				t.Fatalf("unexpected redirect %q: %+v", in.Content, route)
+			}
+		} else if !slices.Equal(route.RecipientMemberIDs, []domain.ID{want}) {
+			t.Fatalf("unexpected recipient %q: %+v", in.Content, route)
+		}
+	}
+	for _, text := range []string{"你们两个自己讨论一下确定一个比较合适的名字", "科技，你觉得你们两个可以一起讨论吗？", "科技行业的项目怎么样？", "科技你怎么看，天然你呢？", "请让科技回答，天然再补充", "“科技你觉得这个项目怎么样”是之前的问题", "让科技和天然一起商量一下"} {
+		check(domain.MessageInput{Content: text}, lead.ID)
+	}
+	check(domain.MessageInput{Content: "科技你觉得这个项目怎么样", RecipientMemberIDs: []domain.ID{lead.ID}}, lead.ID)
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{AllowedWorkerIDs: []domain.ID{lead.ID}}, key("restrict")); err != nil {
+		t.Fatal(err)
+	}
+	check(domain.MessageInput{Content: "科技，你怎么看？"}, "")
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{}, key("unrestrict")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.SaveMember(f.ctx, f.scope, "", target.MemberInput, key("twin")); err != nil {
+		t.Fatal(err)
+	}
+	check(domain.MessageInput{Content: "科技，你的看法呢？"}, "")
+}
+
+func TestNamedQuestionKeepsIdentityUntilExplicitReroute(t *testing.T) {
+	f := newFixture(t)
+	lead := f.member(t, "天然", domain.Permanent)
+	target := f.member(t, "科技", domain.Permanent)
+	setChatDefault(t, f, lead.ID, "lead")
+	source := f.message(t, domain.MessageInput{Content: "请问科技，你怎么看？"}, key("question"))
+	if _, err := f.s.LeaveMember(f.ctx, f.scope, target.ID, key("leave")); err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := f.s.SaveMember(f.ctx, f.scope, "", target.MemberInput, key("replacement"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []string{"", "retry", "choose"} {
+		if change != "" {
+			input := domain.RerouteMessageInput{}
+			if change == "choose" {
+				input.RecipientMemberIDs = []domain.ID{replacement.ID}
+			}
+			if _, err := f.s.RerouteMessage(f.ctx, f.scope, source.Message.ID, input, key(change)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		result, err := f.completeFixtureRoute(f.ctx, source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		route := result.Message.Route
+		if change == "choose" {
+			if !slices.Equal(route.RecipientMemberIDs, []domain.ID{replacement.ID}) {
+				t.Fatalf("explicit reroute failed: %+v", route)
+			}
+		} else if route.Status != domain.MessageRouteUnavailable || len(route.RecipientMemberIDs) != 0 {
+			t.Fatalf("redirected to another member: %+v", route)
+		}
 	}
 }

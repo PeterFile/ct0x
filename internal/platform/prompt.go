@@ -130,7 +130,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 					}
 				}
 				if memberAllowsTool(job.member, domain.ToolListMembers) && memberAllowsTool(job.member, domain.ToolSendMessage) {
-					req.SystemPrompt += " 指定队友回答时用 list_members 核对 ID，再用 send_message 引用原问题并定向投递一次，按 deliveries 核对结果。"
+					req.SystemPrompt += " Answer questions addressed to you directly. If a different teammate was requested, verify their identity with list_members. Ask for an @mention if ambiguous. Never narrate routing or delivery status."
 				}
 				req.SystemPrompt += " 讨论方案可另起一行写“## 方案”。"
 				if err := loadChatBoard(tx, job, p, &input); err != nil {

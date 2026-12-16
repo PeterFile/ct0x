@@ -34,7 +34,7 @@ func (s *Service) SendMessage(ctx context.Context, scope domain.Scope, in domain
 		if in.SteerTurnID != "" {
 			return sent, s.reserveMessageSteer(tx, sent.Message, in.SteerTurnID)
 		}
-		return sent, reserveMessageRoute(tx, sent.Message)
+		return sent, saveMessageRoute(tx, sent.Message, sent.Message.RecipientMemberIDs, nil)
 	})
 	if err == nil {
 		if in.SteerTurnID != "" {
@@ -70,7 +70,7 @@ func (s *Service) RerouteMessage(ctx context.Context, scope domain.Scope, id dom
 		if len(recipients) > 64 || !validRecipientIDs(recipients) {
 			return out, domain.Invalid
 		}
-		if err := saveMessageRoute(tx, source, discussionRecipients(recipients)); err != nil {
+		if err := saveMessageRoute(tx, source, discussionRecipients(recipients), &prior); err != nil {
 			return out, err
 		}
 		source.Route = &domain.MessageRouteReceipt{Status: domain.MessageRoutePending}
@@ -142,17 +142,21 @@ func quotedMessage(scope domain.Scope, actor domain.ID, kind domain.SourceKind, 
 		QuoteExcerpt: string(excerpt[:min(len(excerpt), 240)]), QuotedSourceKind: quote.SourceKind, CreatedAt: now()}
 }
 
-func reserveMessageRoute(tx domain.Transaction, m domain.Message) error {
-	return saveMessageRoute(tx, m, m.RecipientMemberIDs)
-}
-
-func saveMessageRoute(tx domain.Transaction, m domain.Message, recipients []domain.ID) error {
-	return tx.SaveDispatch(domain.DispatchIntent{
+func saveMessageRoute(tx domain.Transaction, m domain.Message, recipients []domain.ID, prior *domain.DispatchIntent) error {
+	intent := domain.DispatchIntent{
 		Sequence: m.Sequence, SourceID: newID(), MessageID: m.ID, Scope: m.Scope, State: "pending", CreatedAt: now(),
 		Input: &domain.MessageInput{
 			Content: m.Content, ReplyToMessageID: m.ReplyToMessageID, RecipientMemberIDs: recipients, TaskID: m.TaskID, SubareaID: m.SubareaID,
 		},
-	})
+	}
+	if len(recipients) == 0 && m.TaskID == "" && m.SubareaID == "" {
+		if prior != nil && prior.RouteKind == "explicit" && len(prior.Input.RecipientMemberIDs) == 0 {
+			intent.RouteKind, intent.MemberID = prior.RouteKind, prior.MemberID
+		} else if err := bindNamedQuestion(tx, &intent); err != nil {
+			return err
+		}
+	}
+	return tx.SaveDispatch(intent)
 }
 
 func queueChatMessage(tx domain.Transaction, events *[]domain.Event, m domain.Message, recipient domain.ID) error {
