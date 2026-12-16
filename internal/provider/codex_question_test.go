@@ -291,3 +291,43 @@ func TestCodexDeclinedCommandReceipt(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexMCPApprovalResult(t *testing.T) {
+	const request = `{"id":41,"method":"mcpServer/elicitation/request","params":{"threadId":"session","turnId":"turn","serverName":"aw_member","mode":"form","_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"list_members","tool_params":{},"persist":["session","always"]}}}`
+	for _, tc := range []struct {
+		name, input string
+		blocked     bool
+	}{
+		{"tool-approval", request, true},
+		{"ordinary-form", strings.Replace(request, "codex_approval_kind", "other_field", 1), false},
+		{"foreign-thread", strings.Replace(request, `"session"`, `"other"`, 1), false},
+		{"foreign-turn", strings.Replace(request, `"turn"`, `"other"`, 1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _, replies := codexQuestionWire(t)
+			c.thread = "session"
+			c.w.incoming <- json.RawMessage(`{"id":1,"result":{"turn":{"id":"turn","status":"inProgress"}}}`)
+			c.w.incoming <- json.RawMessage(tc.input)
+			c.w.incoming <- json.RawMessage(`{"method":"turn/completed","params":{"threadId":"session","turn":{"id":"turn","status":"completed","items":[{"id":"reply","type":"agentMessage","text":"已完成"}]}}}`)
+			req := domain.RunRequest{Prompt: "列出频道成员", OpenQuestion: func(context.Context, domain.NativeQuestion) (domain.NativePrompt, error) {
+				t.Fatal("无法核对的 MCP 确认进入业务问答")
+				return domain.NativePrompt{}, domain.Invalid
+			}}
+			var receipt domain.ExecutionReceipt
+			if err := runCodex(c, req, &receipt, nil, false, true); err != nil {
+				t.Fatal(err)
+			}
+			var start, reply codexFrame
+			if replies.Decode(&start) != nil || replies.Decode(&reply) != nil || string(reply.ID) != "41" || len(reply.Error) == 0 || reply.Result != nil {
+				t.Fatal("应拒绝未核实的 MCP 请求")
+			}
+			if tc.blocked {
+				if receipt.State != domain.RunFailed || !strings.Contains(receipt.Reason, "MCP") || receipt.Text != "" {
+					t.Fatalf("未说明 MCP 确认受阻，状态 %s，原因 %q，正文 %q", receipt.State, receipt.Reason, receipt.Text)
+				}
+			} else if receipt.State != domain.RunSucceeded || receipt.Text != "已完成" {
+				t.Fatal("无关请求污染了本轮执行结果")
+			}
+		})
+	}
+}

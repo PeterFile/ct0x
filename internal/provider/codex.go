@@ -146,7 +146,7 @@ type codexItem struct {
 }
 type codexTurnEvents struct {
 	thread, turn      string
-	permissionBlocked bool
+	permissionFailure string
 	commands          map[string]commandOperation
 	approvalIDs       map[string][sha256.Size]byte
 	terminal          *codexTurn
@@ -441,9 +441,8 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 	if err := c.observeTurn(&t, req.OpenQuestion); err != nil {
 		return err
 	}
-	if t.permissionBlocked {
-		r.State = domain.RunFailed
-		r.Reason = approvalBlocked
+	if t.permissionFailure != "" {
+		r.State, r.Reason = domain.RunFailed, t.permissionFailure
 		return nil
 	}
 	c.previousTurn = t.terminal.ID
