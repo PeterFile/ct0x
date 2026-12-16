@@ -69,6 +69,9 @@ func TestWorktreeCompletion(t *testing.T) {
 				return libraryRequest(t, api, "POST", path+"/apply-worktree", "apply", "", domain.WorktreeApplyInput{Revision: initial.Revision}).Code
 			}
 			if scenario != "sealed" {
+				if review.ApplyReason == "" || strings.Contains(review.ApplyReason, "写入授权") {
+					t.Fatalf("合回受阻原因不准确 %q", review.ApplyReason)
+				}
 				status := apply()
 				if review.ApplyAllowed || (status != http.StatusPreconditionFailed && status != http.StatusConflict) || f.git("rev-parse", "HEAD") != base {
 					t.Fatalf("工作已变化却可合回 %+v HTTP %d", review, status)

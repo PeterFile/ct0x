@@ -173,8 +173,8 @@ func TestWorktreeRejectsInvalidRootAndExternalFilter(t *testing.T) {
 	source, private := reviewRepository(t)
 	nested := filepath.Join(source, "nested")
 	must(t, os.Mkdir(nested, 0700))
-	if _, err := ResolveWorktreeBase(ctx, nested); !errors.Is(err, ErrWorktreeUnavailable) {
-		t.Fatalf("resolved unauthorized Git ancestor: %v", err)
+	if _, err := ResolveWorktreeBase(ctx, nested); !errors.Is(err, ErrWorktreeUnavailable) || !strings.Contains(err.Error(), "项目目录") {
+		t.Fatalf("未按项目目录核对 Git 工作树根目录 %v", err)
 	}
 	if _, err := CreateWorktree(ctx, nested, private, "nested", ""); !errors.Is(err, ErrWorktreeUnavailable) {
 		t.Fatalf("created checkout of unauthorized Git ancestor: %v", err)

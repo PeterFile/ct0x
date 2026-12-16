@@ -90,8 +90,11 @@ func TestConsoleTaskRunReportsExecution(t *testing.T) {
 	consoleREST(t, f.fixture, "/api/v1/me/agent-runs/"+string(owner.identity.TurnID), &got)
 	if got.ID != owner.identity.TurnID || got.TaskID != f.task.ID || got.MemberID != f.owner.ID ||
 		got.Attempt == nil || got.Attempt.ID != task.CompletedAttemptID || got.Receipt == nil ||
-		got.Receipt.State != domain.RunSucceeded || got.Trigger == nil || got.WorkspaceAccess == "" {
-		t.Fatal("任务运行详情缺少执行来源、回执或工作区权限")
+		got.Receipt.State != domain.RunSucceeded || got.Trigger == nil {
+		t.Fatal("任务运行详情缺少执行来源或回执")
+	}
+	if got.WorkspaceAccess != "会话目录" {
+		t.Fatalf("没有项目目录时，工作位置显示为 %q", got.WorkspaceAccess)
 	}
 	if got.Submission != nil {
 		t.Fatal("运行详情仍返回任务交付记录")
@@ -99,6 +102,55 @@ func TestConsoleTaskRunReportsExecution(t *testing.T) {
 	pending, err := f.s.PendingDecisions(f.ctx, f.scope, domain.PageQuery{})
 	if err != nil || len(pending.Items) != 0 {
 		t.Fatalf("完成后仍有待处理事项 %v", err)
+	}
+}
+
+func TestConsoleRunWorkingDirectory(t *testing.T) {
+	for _, mode := range []string{"chat", "task", "worktree", "unconfirmed"} {
+		t.Run(mode, func(t *testing.T) {
+			root := directProjectRoot(t)
+			if mode == "worktree" {
+				repo := answerWorkspace{root: root}
+				repo.git(t, "init", "-q")
+				repo.git(t, "commit", "--allow-empty", "-qm", "base")
+			}
+			f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
+			member := f.member(t, "成员", domain.Permanent)
+			if mode == "task" || mode == "worktree" {
+				f.startCodingTask(t, member)
+			} else {
+				f.message(t, domain.MessageInput{Content: "检查文案", RecipientMemberIDs: []domain.ID{member.ID}}, key("console chat"))
+			}
+			if mode == "unconfirmed" {
+				f.p.run = func(ctx context.Context, _ domain.RunRequest, _ func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+					<-ctx.Done()
+					return domain.ExecutionReceipt{State: domain.RunNotStarted}, ctx.Err()
+				}
+			}
+			if err := f.s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			request := nextRun(t, f.p)
+			var list domain.Page[domain.AgentRun]
+			waitFor(t, func() bool {
+				consoleREST(t, f, "/api/v1/me/agent-runs", &list)
+				return len(list.Items) == 1 && (mode == "unconfirmed" || list.Items[0].State == domain.RunSucceeded)
+			})
+			var detail domain.AgentRun
+			consoleREST(t, f, "/api/v1/me/agent-runs/"+string(list.Items[0].ID), &detail)
+			want, dir := "项目原目录", root
+			if mode == "worktree" {
+				if detail.Attempt == nil || detail.Attempt.Worktree == nil || request.CWD == root {
+					t.Fatal("缺少独立工作树")
+				}
+				want, dir = "独立 Git 工作树", detail.Attempt.Worktree.Path
+			} else if mode == "unconfirmed" {
+				want = "未确认"
+			}
+			if request.CWD != dir || detail.WorkspaceAccess != want {
+				t.Fatalf("目录匹配 %t，工作位置显示为 %q，期望 %q", request.CWD == dir, detail.WorkspaceAccess, want)
+			}
+		})
 	}
 }
 
