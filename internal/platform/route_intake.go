@@ -528,6 +528,8 @@ func constraintDirective(clause string) bool {
 		strings.HasPrefix(clause, "新增约束：") || strings.HasPrefix(clause, "新增约束:")
 }
 
+var handoffDirective = regexp.MustCompile(`^(?:@\S+\s+)*` + currentWorkPrefix + `(?:(?:改由|由|麻烦)?你来?|请|麻烦)(?:接手|接管)(?:$|[^过了的前后时])`)
+
 func linkedTaskAction(source domain.Message) string {
 	body := strings.TrimSpace(directoryQuotes.ReplaceAllString(source.Content, " "))
 	if source.TaskID == "" || chatOnlyMessage(source) || discussionFollowup(source) {
@@ -545,7 +547,7 @@ func linkedTaskAction(source domain.Message) string {
 			continue
 		}
 		switch {
-		case strings.Contains(clause, "你接手"), strings.HasPrefix(clause, "请接手"), strings.Contains(clause, "请你接管"):
+		case handoffDirective.MatchString(clause):
 			return "handoff"
 		case strings.Contains(clause, "继续修"), strings.Contains(clause, "继续做"), strings.Contains(clause, "继续处理"),
 			strings.HasPrefix(clause, "请续办"), strings.HasPrefix(clause, "继续推进"):
