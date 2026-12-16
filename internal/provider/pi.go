@@ -219,12 +219,6 @@ func (p *Provider) piCommand(run *piRun, req domain.RunRequest, account piAccoun
 	cmd.Dir = req.CWD
 	cmd.Env = append(os.Environ(), "PATH="+proc.UserPath(), "PI_CODING_AGENT_DIR="+profile,
 		"AW_MEMBER_MCP_URL="+req.MCPURL, "AW_MEMBER_MCP_TOKEN=", "AW_MEMBER_MCP_BINDING_FILE="+binding)
-	if strings.HasPrefix(account.baseURL, "http://") {
-		cmd.Env, err = run.warmGateway(cmd.Env, req.MCPURL)
-		if err != nil {
-			return nil, err
-		}
-	}
 	return cmd, nil
 }
 

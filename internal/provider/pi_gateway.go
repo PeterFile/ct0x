@@ -4,16 +4,11 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
-	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"io"
 	"mime"
-	"net"
 	"net/http"
-	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -53,12 +48,8 @@ func (account piAccountBinding) localGateway(api, endpoint string, structured bo
 	if err != nil || api != piMachineAPI {
 		return nil, piEndpointDenied
 	}
-	file, err := piOptionalModelsJSON(account.source)
-	if err != nil || file == "" || file != account.config.path || !account.model.Valid() {
-		return nil, piEndpointDenied
-	}
 	catalog, err := readPiCatalog(account.source)
-	if err != nil || catalog.file != account.config {
+	if err != nil || catalog.file != account.config || catalog.file.path == "" || !account.model.Valid() {
 		return nil, piConfigChanged
 	}
 	selected, err := catalog.resolve(account.model)
@@ -217,25 +208,4 @@ func (g *piLocalGateway) stream(w http.ResponseWriter, body io.Reader) {
 		started = true
 	}
 	g.failure.CompareAndSwap(nil, &piUnreachable)
-}
-
-func (run *piRun) warmGateway(cmdEnv []string, mcp string) ([]string, error) {
-	cert, ca, err := nativeControlTLS()
-	if err != nil {
-		return nil, err
-	}
-	file := filepath.Join(run.dir, "pi-proxy.pem")
-	if err := os.WriteFile(file, ca, 0400); err != nil {
-		return nil, err
-	}
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		return nil, err
-	}
-	egress := modelEgressOnListener(context.Background(), tls.NewListener(listener, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}), "", func(*http.Request) string { return "" }, nativeModelDialer())
-	run.egress = egress
-	proxy := egress.piProxy(listener.Addr().String())
-	endpoint, _ := url.Parse(mcp)
-	egress.piBypass = []string{endpoint.Host}
-	return append(cmdEnv, "NO_PROXY="+endpoint.Host, "no_proxy="+endpoint.Host, "HTTP_PROXY="+proxy, "http_proxy="+proxy, "HTTPS_PROXY="+proxy, "https_proxy="+proxy, "NODE_EXTRA_CA_CERTS="+file), nil
 }

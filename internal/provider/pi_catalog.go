@@ -31,8 +31,8 @@ func readPiCatalog(source string) (piCatalog, error) {
 	if err != nil {
 		return catalog, domain.Unavailable
 	}
-	identity, err := routeAuthIdentity(path)
-	if err != nil {
+	identity, err := executableStat(path)
+	if err != nil || identity.mode&unix.S_IFMT != unix.S_IFREG {
 		return catalog, domain.Unavailable
 	}
 	handle, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
@@ -72,10 +72,10 @@ func (c piCatalog) resolve(model domain.PiModel) (piMachineEntry, error) {
 	return selected, nil
 }
 
-func (c piCatalog) candidates(source string, defaults ...domain.PiModel) []domain.PiModelCandidate {
+func (c piCatalog) candidates(defaults ...domain.PiModel) []domain.PiModelCandidate {
 	local := make(map[domain.PiModel]bool)
 	counts := make(map[domain.PiModel]int)
-	if path, err := piOptionalModelsJSON(source); err == nil && path == c.file.path {
+	if c.file.path != "" {
 		for provider, settings := range c.Providers {
 			for _, entry := range settings.Models {
 				candidate := domain.PiModel{Provider: provider, Model: entry.ID}
@@ -129,7 +129,7 @@ func (b piAccountBinding) current() bool {
 	if err != nil || path != b.config.path {
 		return false
 	}
-	current, err := routeAuthIdentity(path)
+	current, err := executableStat(path)
 	return err == nil && current == b.config
 }
 

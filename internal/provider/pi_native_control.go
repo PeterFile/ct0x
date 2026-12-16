@@ -6,13 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
-
-	"agentworkspace/internal/domain"
-
-	"golang.org/x/sys/unix"
 )
 
 func piModelEgressDestination(baseURL string) (string, error) {
@@ -34,30 +28,4 @@ func piModelEgressDestination(baseURL string) (string, error) {
 		return "", piModelMismatch
 	}
 	return dest, nil
-}
-
-func piOptionalModelsJSON(source string) (string, error) {
-	const maxModelsJSONBytes = 4 << 20
-	if source == "" {
-		return "", nil
-	}
-	candidate := filepath.Join(source, "models.json")
-	if _, err := os.Lstat(candidate); os.IsNotExist(err) {
-		return "", nil
-	} else if err != nil {
-		return "", err
-	}
-	canonical, err := filepath.EvalSymlinks(candidate)
-	if err != nil {
-		return "", err
-	}
-	var st unix.Stat_t
-	if err := unix.Lstat(canonical, &st); err != nil {
-		return "", err
-	}
-	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&0077 != 0 || st.Nlink != 1 ||
-		st.Uid != uint32(os.Geteuid()) || st.Size < 0 || st.Size > maxModelsJSONBytes {
-		return "", domain.Forbidden
-	}
-	return canonical, nil
 }
