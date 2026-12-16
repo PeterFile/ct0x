@@ -135,7 +135,7 @@ function ReplyTrace({ message, steps, memberLabel, onClose }: {
   </p>;
   const loading = <p role="status">正在读取追踪…</p>;
   return run ? <Suspense fallback={loading}>
-    <TraceDialog run={run} memberLabel={memberLabel} onClose={onClose} />
+    {createPortal(<TraceDialog run={run} memberLabel={memberLabel} onClose={onClose} />, document.body)}
   </Suspense> : loading;
 }
 
