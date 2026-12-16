@@ -89,7 +89,12 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			if err != nil {
 				return err
 			}
-			if input.SubareaID != "" {
+			if job.wakeup.Reason == independentReply {
+				if !discussionMember(p, job.member) {
+					return domain.Forbidden
+				}
+				req.SystemPrompt += mainChatPrompt + " 同一条原话已分送两人。只做你自己的那一份，独立答复用户，不转派、不等队友、不代替对方答复。"
+			} else if input.SubareaID != "" {
 				area, err := subareaCard(tx, scope, input.SubareaID)
 				if err != nil {
 					return err

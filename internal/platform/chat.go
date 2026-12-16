@@ -152,6 +152,12 @@ func saveMessageRoute(tx domain.Transaction, m domain.Message, recipients []doma
 	if len(recipients) == 0 && m.TaskID == "" && m.SubareaID == "" {
 		if prior != nil && prior.RouteKind == "explicit" && len(prior.Input.RecipientMemberIDs) == 0 {
 			intent.RouteKind, intent.MemberID = prior.RouteKind, prior.MemberID
+		} else if independentPairRequest(m) {
+			ids, err := channelPair(tx, m.Scope)
+			if err != nil {
+				return err
+			}
+			intent.Input.RecipientMemberIDs = ids
 		} else if err := bindNamedQuestion(tx, &intent); err != nil {
 			return err
 		}

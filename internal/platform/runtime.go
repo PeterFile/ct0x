@@ -1263,6 +1263,13 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 						task.Status != domain.TaskHandoverPending
 				}
 				var replyTo domain.ID
+				if job.wakeup.Reason == independentReply {
+					delivery, err := tx.Delivery(t.Scope, t.DeliveryID)
+					if err != nil {
+						return err
+					}
+					replyTo = delivery.MessageID
+				}
 				discussing := isDiscussionWake(job.wakeup.Reason)
 				if current && discussing {
 					member, err := tx.Member(t.Scope, t.MemberID)
