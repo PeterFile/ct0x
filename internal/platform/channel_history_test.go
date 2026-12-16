@@ -1,6 +1,7 @@
 package platform_test
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 
@@ -35,8 +36,22 @@ func TestChannelHistoryMCP(t *testing.T) {
 		}
 		return result.Items
 	}
-	if hits := read(map[string]any{"query": "保留表头"}); len(hits) != 1 || hits[0].ID != sensitive.ID || hits[0].SourceID == "" {
+	hits := read(map[string]any{"query": "保留表头"})
+	if len(hits) != 1 || hits[0].ID != sensitive.ID || hits[0].SourceID == "" {
 		t.Fatalf("history search returned %d hits", len(hits))
+	}
+	for field, id := range map[string]string{"source_id": hits[0].SourceID, "message_id": string(hits[0].ID)} {
+		input := map[string]any{field: id, "query": "保留表头"}
+		res := libraryRequest(t, api, http.MethodPost, domain.MemberMCPPath, "", run.ClaimToken, map[string]any{
+			"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "read_history", "arguments": input},
+		})
+		if code := libraryResponse[libraryRPCResult](t, res, http.StatusOK).Error.Code; code != -32602 {
+			t.Fatalf("mixed query and %s returned RPC code %d", field, code)
+		}
+		delete(input, "query")
+		if exact := read(input); len(exact) != 1 || exact[0] != hits[0] {
+			t.Fatalf("failed to read search result by %s", field)
+		}
 	}
 	if hits := read(map[string]any{"query": "fixture-hidden-secret"}); len(hits) != 0 {
 		t.Fatal("credential searchable")
