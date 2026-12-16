@@ -313,6 +313,16 @@ func TestDDLContractGroupBAndGroupDWorkReturn(t *testing.T) {
 			t.Fatalf("Group B/D step (%s) failed: %v", q, err)
 		}
 	}
+	for _, q := range []string{
+		`UPDATE task_work_inputs SET status='returned' WHERE id='twi1'`,
+		`UPDATE task_work_inputs SET status='consumed' WHERE id='twi1'`,
+		`INSERT INTO task_constraint_impacts(id, input_id, project_id, channel_id, task_id, task_revision, kind, ref_id, created_at)
+		 VALUES('retired','twi1','p1','c1','tsk1',1,'work_input_returned','twi1','` + stamp + `')`,
+	} {
+		if _, err := st.writeDB.ExecContext(ctx, q); err == nil {
+			t.Errorf("接受了无效的追加状态或旧权限退回记录 %s", q)
+		}
+	}
 }
 
 func TestDDLContractRetiredTablesAndDecisions(t *testing.T) {
@@ -323,6 +333,11 @@ func TestDDLContractRetiredTablesAndDecisions(t *testing.T) {
 	stamp := nowUTC()
 
 	var removed int
+	if err := st.readDB.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM pragma_table_info('channel_policies') WHERE name='command_source_id') +
+		(SELECT count(*) FROM pragma_table_info('task_work_inputs') WHERE name GLOB 'return_*' OR name GLOB 'returned_*')`).Scan(&removed); err != nil || removed != 0 {
+		t.Errorf("新库仍包含旧策略来源或追加退回字段 %d %v", removed, err)
+	}
 	if err := st.writeDB.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN (
 		'workspace_grants','task_delegation_directory_reads','workspace_operations','workspace_operation_effects',
 		'artifacts','artifact_versions','artifact_read_grants','submission_artifacts')`).Scan(&removed); err != nil || removed != 0 {
