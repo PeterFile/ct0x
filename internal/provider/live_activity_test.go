@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"agentworkspace/internal/coordination"
 	"agentworkspace/internal/domain"
 )
 
@@ -239,5 +240,43 @@ func TestNativeToolCorrelationAndErrorSignals(t *testing.T) {
 		seen[6].Kind != domain.LiveRead || seen[6].Summary != "notes.md" || seen[7].State != domain.LiveToolFailed || seen[7].Name != "" ||
 		seen[8].Operation != domain.ToolSendMessage || seen[8].State != domain.LiveToolFailed {
 		t.Fatalf("native activity = %+v", seen)
+	}
+}
+
+func TestPiCommandActivityReceipt(t *testing.T) {
+	scope := domain.Scope{ProjectID: "project", ChannelID: "channel"}
+	for _, tc := range []struct{ command, summary string }{
+		{"cd /private/path && ls -la | head", "ls"},
+		{"cd '/private && path' && head -40 private.txt && echo private", "head"},
+		{"cd -- \"/private path\"; sed -n '1,3p' private.txt", "sed"},
+		{"cd /private/path&&grep private file | wc -l", "grep"},
+		{"/bin/zsh -lc 'cd /private && git diff -- private'", "git diff"},
+		{"sleep 12", "sleep"},
+		{"cd /private && unknown private && ls", ""},
+		{"cd '/private && ls -la'", ""},
+		{"cd /private || grep private file", ""},
+		{"cd $(private) && head private", ""},
+	} {
+		events := coordination.NewEvents()
+		sink := activitySink{event: func(event domain.ProviderEvent) error {
+			events.PublishLiveActivity(scope, "turn", "member", *event.Activity)
+			return nil
+		}}
+		args, err := json.Marshal(map[string]string{"command": tc.command})
+		if err != nil {
+			t.Fatal(err)
+		}
+		frame := piFrame{Type: "tool_execution_start", ToolName: "bash", ToolCallID: "call", Args: args}
+		if err := publishPiTool(&sink, frame); err != nil {
+			t.Fatal(err)
+		}
+		frame.Type, frame.Args, frame.IsError = "tool_execution_end", nil, new(bool)
+		if err := publishPiTool(&sink, frame); err != nil {
+			t.Fatal(err)
+		}
+		tools := events.ActivityReceipt(scope, "turn", "member", "", nil).Tools
+		if len(tools) != 1 || tools[0].State != domain.LiveToolSucceeded || tools[0].Summary != tc.summary {
+			t.Errorf("command %q: expected summary %q, got %+v", tc.command, tc.summary, tools)
+		}
 	}
 }
