@@ -274,16 +274,8 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 	if err := linkTaskMessage(tx, scope, id, source.ID, domain.LocalUser, "task_input"); err != nil {
 		return w, err
 	}
-	if source.ReplyToMessageID != "" {
-		quoted, err := tx.Message(scope, source.ReplyToMessageID)
-		if err != nil {
-			return w, err
-		}
-		if localRouteTextInScope(scope, quoted) && !(source.SubareaID == id && source.Content == quoted.Content) {
-			if err := linkTaskMessage(tx, scope, id, quoted.ID, domain.LocalUser, "linked_user_message"); err != nil {
-				return w, err
-			}
-		}
+	if err := linkWorkInputQuote(tx, id, source); err != nil {
+		return w, err
 	}
 	w = domain.TaskWorkInput{ID: newID(), Scope: scope, Content: in.Content, TaskID: id, TaskRevision: t.Revision, AssignmentID: t.Assignment.ID,
 		MandateID: t.Mandate.ID, WorkerMemberID: t.Assignment.MemberID, SourceMessageID: source.ID, Status: "pending", CreatedAt: now()}
