@@ -244,3 +244,40 @@ func TestPermissionRejectsReboundTool(t *testing.T) {
 		})
 	}
 }
+
+func TestACPPendingCommandChange(t *testing.T) {
+	for _, tc := range []struct {
+		name, update string
+		reject       bool
+	}{
+		{"command", strings.Replace(acpCommandInput, "cp source.txt result.txt", "cp source.txt other.txt", 1), true},
+		{"directory", strings.Replace(acpCommandInput, "/project", "/other", 1), true},
+		{"different-tool", strings.Replace(acpCommandInput, `"rawInput":`, `"name":"write","rawInput":`, 1), true},
+		{"reused-id", acpCommandStart, true},
+		{"unchanged", acpCommandInput, false},
+		{"other-id", strings.Replace(acpCommandStart, `"call"`, `"other"`, 1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := runACPQuestion(t, true, domain.NativeAnswer{Permission: domain.AllowOnce}, nil)
+			run.send(acpCommandStart)
+			run.send(acpCommandInput)
+			run.send(acpPermissionRequest)
+			run.question(t)
+			run.send(tc.update)
+			close(run.ready)
+			if tc.reject {
+				run.expect(t, `"id":102`, `"optionId":"reject"`)
+				run.send(acpEndPrompt)
+				run.verify(t, 0, 1)
+				if run.err != nil || run.result.state != domain.RunFailed || run.result.reason != approvalBlocked {
+					t.Fatal("未说明操作内容发生变化后确认受阻")
+				}
+				return
+			}
+			run.expect(t, `"id":102`, `"optionId":"once"`)
+			run.send(strings.Replace(acpCompleteQuestion, "question-1", "call", 1))
+			run.send(acpEndPrompt)
+			run.verify(t, 1, 1, domain.NativeReceived, domain.NativeResumed)
+		})
+	}
+}
