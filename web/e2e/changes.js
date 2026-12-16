@@ -17,8 +17,8 @@ async page => {
       !overview.includes("−2")) throw new Error("回复变更摘要或按需读取不符");
   const answer = timeline.getByRole("article").filter({ hasText: "5 个文件有变更" });
   if (!(await answer.innerText()).includes("结束")) throw new Error("变更未关联到本次回复");
-  const steps = answer.getByText("已完成 1 个步骤", { exact: true });
-  await steps.waitFor();
+  const traceButton = answer.getByRole("button", { name: /查看追踪.*1 个步骤/ });
+  await traceButton.waitFor();
   if (await answer.count() !== 1 || await answer.getByLabel("回复步骤").count() !== 1) throw new Error("同一回复的步骤或变更重复");
   const input = page.getByRole("textbox", { name: "消息", exact: true });
   const draft = "核对这次修改后再补充";
@@ -35,8 +35,6 @@ async page => {
     }
   };
   await checkDraft();
-  await steps.press("Enter");
-  const traceButton = answer.getByRole("button", { name: "查看追踪" });
   await traceButton.press("Enter");
   const trace = page.getByRole("dialog", { name: "追踪" });
   await trace.waitFor();
@@ -82,12 +80,12 @@ async page => {
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });
   if (!await summary.evaluate(el => el === document.activeElement) || !await traceButton.isVisible()) {
-    throw new Error("关闭变更后未保留焦点或展开的步骤");
+    throw new Error("关闭变更后未保留焦点或追踪入口");
   }
   await checkDraft();
   await page.reload();
-  await steps.waitFor();
-  if (await traceButton.isVisible()) throw new Error("重载后成功步骤未收起");
+  await traceButton.waitFor();
+  if (await answer.getByLabel("回复步骤").getByLabel(/工具操作/).count()) throw new Error("重载后成功步骤仍在消息中展开");
   await checkDraft();
   await summary.click();
   await dialog.getByRole("button", { name: "定位来源消息" }).click();

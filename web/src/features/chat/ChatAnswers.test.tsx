@@ -275,7 +275,7 @@ it("输入框作答成功只清除该版问题的卡片草稿", async () => {
   expect(localStorage.getItem("aw:v1:answer:one:4")).toBe("另一个版本");
 });
 
-it("引用问题到期时，原卡和输入框同时停止接收答复，成功步骤自动收起", async () => {
+it("引用问题到期时，原卡和输入框同时停止接收答复，自动移除步骤预览", async () => {
   const pending = { ...decision, author_turn_id: "export" };
   const { view, writes } = setup({ items: [{ ...question, reply_steps: {
     turn_id: pending.author_turn_id, state: "succeeded", count: 1,
@@ -290,12 +290,12 @@ it("引用问题到期时，原卡和输入框同时停止接收答复，成功�
   try {
     mounted.rerender(view({ ...pending, expires_at: new Date(Date.now() + 500).toISOString() }));
     const progress = screen.getByLabelText("回复步骤");
-    expect(progress).toHaveAttribute("open");
+    expect(progress).toHaveTextContent("读取列名");
     expect(progress).toHaveTextContent("等待回答");
     act(() => vi.advanceTimersByTime(501));
     expect(screen.getByText(/问题已过期/)).toBeVisible();
-    expect(progress).not.toHaveAttribute("open");
-    expect(progress).toHaveTextContent("已完成 1 个步骤");
+    expect(progress).not.toHaveTextContent(/读取列名|等待回答/);
+    expect(progress).toHaveTextContent("1 个步骤");
     expect(submit()).toBeDisabled();
     enter();
     expect(writes).toEqual([]);

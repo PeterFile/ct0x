@@ -82,6 +82,9 @@ func TestReplyStepsFollowOnlyThePublishedMessage(t *testing.T) {
 					if got == nil || got.TurnID != turn || got.State != state || got.Count != 3 || got.Failed != 1 || got.Uncertain != 1 {
 						t.Fatalf("wrong steps for %s: %+v", id, got)
 					}
+					if got.ElapsedMS != nil {
+						t.Fatalf("未收到完成时间时不应显示耗时 %s: %+v", id, got)
+					}
 				} else if got != nil {
 					t.Fatalf("unexpected steps for %s: %+v", id, got)
 				}

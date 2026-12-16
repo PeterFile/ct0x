@@ -28,7 +28,7 @@ async page => {
   await check();
   if (reads.length) throw Error("待答步骤逐条请求了运行详情");
   await page.screenshot({ path: "waiting-mobile.png" });
-  await button(question, "查看追踪").click();
+  await question.getByRole("button", { name: /查看追踪.*1 个步骤/ }).click();
   const trace = page.getByRole("dialog", { name: "追踪" });
   await trace.getByText(/读取样本/).first().waitFor();
   await button(trace, "关闭追踪").click();
@@ -38,7 +38,8 @@ async page => {
   await input.fill("只导出第一列");
   await button(page, "发送答复").click();
   await timeline.getByText("收到答复，继续导出。", { exact: true }).waitFor();
-  await question.getByText("已完成 1 个步骤", { exact: true }).waitFor();
+  await question.getByText("等待回答", { exact: true }).waitFor({ state: "hidden" });
+  await question.getByText("1 个步骤", { exact: true }).waitFor();
   if (await question.getByText("读取样本", { exact: true }).isVisible()) throw Error("已答轮的成功步骤没有收起");
   await reply.getByText(/等待回答/).waitFor();
   await page.screenshot({ path: "answered.png" });

@@ -602,6 +602,7 @@ type RunReconciliation struct {
 type AgentRun struct {
 	Turn
 	RunActivity
+	ElapsedMS           *int64             `json:"elapsed_ms,omitempty"`
 	MemberName          string             `json:"member_name,omitempty"`
 	Attempt             *Attempt           `json:"attempt,omitempty"`
 	ActiveTools         []LiveToolActivity `json:"active_tools,omitempty"`

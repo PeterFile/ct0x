@@ -245,6 +245,9 @@ func (r repository) AgentRuns(s domain.Scope, member domain.ID, q domain.PageQue
 
 func (r repository) runDetails(t domain.Turn) (domain.AgentRun, error) {
 	run := domain.AgentRun{Turn: t, Trust: domain.TrustedLocal}
+	if t.Receipt != nil {
+		run.ElapsedMS = runElapsedMS(t.State, t.CreatedAt, t.Receipt.FinishedAt)
+	}
 	if t.Receipt != nil && t.Receipt.Provider != nil && t.Receipt.Provider.Selection.Bound() &&
 		t.Receipt.Provider.Trust.Sandboxed() {
 		run.Trust = t.Receipt.Provider.Trust

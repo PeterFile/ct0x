@@ -202,7 +202,7 @@ it("查看同一条成员消息的变更后，保留对原问题的答复草稿"
   } }]);
 });
 
-it("同条回复展开步骤与运行期间差异后，问题答案、中文草稿和两份附件均保留", async () => {
+it("同条回复打开追踪与运行期间差异后，问题答案、中文草稿和两份附件均保留", async () => {
   const question: Decision = {
     ...scope, id: "native", version: 1, status: "open", relay: "origin_channel", kind: "decision",
     source_message_id: reply.id, author_member_id: run.member_id, owner_member_id: run.member_id,
@@ -238,8 +238,7 @@ it("同条回复展开步骤与运行期间差异后，问题答案、中文草�
   const card = row.getByRole("form", { name: question.question.text });
   fireEvent.click(within(card).getByRole("radio", { name: "是" }));
   fireEvent.change(within(card).getByRole("textbox"), { target: { value: "保留中文表头" } });
-  fireEvent.click(row.getByText("已完成 1 个步骤"));
-  fireEvent.click(await row.findByRole("button", { name: "查看追踪" }));
+  fireEvent.click(await row.findByRole("button", { name: /查看追踪.*1 个步骤/ }));
   fireEvent.click(await screen.findByRole("button", { name: "关闭追踪" }));
   fireEvent.click(summary);
   const dialog = within(await screen.findByRole("dialog", { name: "本次变更" }));
@@ -247,7 +246,7 @@ it("同条回复展开步骤与运行期间差异后，问题答案、中文草�
   fireEvent.click(dialog.getByRole("button", { name: /new.txt.*仅观察到/ }));
   expect(dialog.getByText(/可能包含同时进行的其他改动/)).toBeVisible();
   fireEvent.click(dialog.getByRole("button", { name: "关闭变更" }));
-  expect(row.getByText("调整格式")).toBeVisible();
+  expect(row.queryByText("调整格式")).toBeNull();
   expect(screen.getByRole("textbox", { name: "消息" })).toHaveValue("后续问题");
   expect(screen.getAllByRole("button", { name: "移除附件" })).toHaveLength(2);
   expect(screen.getByRole("radio", { name: "是" })).toBeChecked();

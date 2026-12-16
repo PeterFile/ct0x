@@ -95,7 +95,10 @@ function usePublications(path: string, checks: Map<string, Check>, add: (message
         const reply = record.reply_message_id ?? record.reply?.id;
         const sent = record.messages?.find(item => published(item, check.member, path))?.id;
         const steps = summarize(id, record.state, record.receipt?.tools, record.receipt?.tools_cropped);
-        if (steps) steps.task_id = record.task_id;
+        if (steps) {
+          steps.task_id = record.task_id;
+          steps.elapsed_ms = record.elapsed_ms;
+        }
         if (record.reply && record.reply.id === reply && published(record.reply, check.member, path)) {
           add([{ ...record.reply, reply_steps: steps }]);
         }
