@@ -420,7 +420,7 @@ func TestDefaultChannelRelayQuotesOriginalQuestion(t *testing.T) {
 			if err := f.s.Start(f.ctx); err != nil {
 				t.Fatal(err)
 			}
-			source := f.message(t, domain.MessageInput{Content: "让 " + b.Name + " 自己介绍一下"}, key("request"))
+			source := f.message(t, domain.MessageInput{Content: "征求一下其他队友的意见"}, key("request"))
 			request := takeBudgetedDiscussionRuns(t, ready, f.scope, a)[a.ID]
 			invitation := mustBudgetedDiscussionPost(t, f, request, "relay", "请你本人回答", b.ID, b.ID)
 			checkBudgetedDiscussionAudience(t, invitation, b.ID)

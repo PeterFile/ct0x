@@ -306,6 +306,9 @@ func (s *Service) routeWithoutModel(tx domain.Transaction, events *[]domain.Even
 		return true, s.routeSubarea(tx, events, intent, source, setup)
 	}
 	targets := intent.Input.RecipientMemberIDs
+	if intent.RouteKind == "explicit" && len(targets) == 0 {
+		return true, s.routeNamedQuestion(tx, events, intent, source, setup)
+	}
 	kind := "explicit"
 	explicit := len(targets) != 0
 	if !explicit {

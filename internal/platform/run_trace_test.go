@@ -164,9 +164,9 @@ func TestRunTraceDiscussion(t *testing.T) {
 		t.Fatal(err)
 	}
 	api := collaborationFixture{fixture: f, server: libraryAPI(t, f)}
-	user := f.message(t, domain.MessageInput{Content: "让白鹭自己介绍一下"}, key("original"))
+	user := f.message(t, domain.MessageInput{Content: "你和白鹭讨论一下项目名称"}, key("original"))
 	author := takeBudgetedDiscussionRuns(t, ready, f.scope, first)[first.ID]
-	post := mustBudgetedDiscussionPost(t, f, author, "invite", "请你本人回答", second.ID)
+	post := mustBudgetedDiscussionPost(t, f, author, "invite", "我倾向页间，你觉得呢？", second.ID)
 	author.finish <- ""
 	peer := takeBudgetedDiscussionRuns(t, ready, f.scope, second)[second.ID]
 	peer.finish <- "内部样本"
