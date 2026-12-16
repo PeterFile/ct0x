@@ -20,6 +20,7 @@ func TestFollowupQuestionsStayInChat(t *testing.T) {
 				{SubareaID: task.ID, Content: "修改结果如何"},
 				{SubareaID: task.ID, Content: "修改 Review 按钮如何实现"},
 				{SubareaID: task.ID, Content: "修改日期的成本高不高"},
+				{SubareaID: task.ID, Content: "继续修改有风险"},
 				{SubareaID: task.ID, Content: "请 Review 一下将日期改为 UTC 的影响"},
 				{SubareaID: task.ID, Content: "修改 Review 按钮还有必要吗？"},
 			}
@@ -82,7 +83,7 @@ func TestFollowupExplicitChangeTargets(t *testing.T) {
 	f, task, owner, _, _ := closedSubarea(t)
 	for i, text := range []string{
 		"请修改 Review 按钮文案", "将评审文字改为评价", "修复帮助页如何提交按钮",
-		"请继续修改，保留原来的 Review 按钮", "补充要求：添加评审入口",
+		"请继续修改，保留原来的 Review 按钮", "补充要求：添加评审入口", "继续修改有风险的提示文案",
 	} {
 		msg := f.routedMessage(t, domain.MessageInput{SubareaID: task.ID, Content: text}, key(text), fixtureRouteSpec{})
 		inputs, err := f.s.WorkInputs(f.ctx, f.scope, task.ID, domain.PageQuery{})

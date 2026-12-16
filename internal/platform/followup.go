@@ -9,22 +9,52 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-var reviewRequest = regexp.MustCompile(`(?i:\breview\b)|评审|点评|提意见`)
-var followupChange = regexp.MustCompile(`^(?:@\S+\s+)*(?:请|帮我|麻烦|现在|这次|本次|再|继续|接着|重新|还要|需要|\s)*(?:修改|修复|修一下|继续修|调整|变更|补充|增加|添加|新增|加上|加一|加个|改|移除|删除|替换|优化|完善|保留|[^，。]{1,40}(?:改为|改成|换成|替换为)|(?:把|将|给).{1,70}(?:改|换|加|移除|删除|替换|调))`)
+const followupPrefix = `^(?:@\S+\s+)*(?:请|帮我|麻烦|现在|这次|本次|再|继续|接着|重新|还要|需要|\s)*`
 
-var followupQuestion = regexp.MustCompile(`[?？]|什么|哪些|怎么|如何|是否|能不能|修到哪|做到了哪|[吗呢][。！!\s]*$`)
+var reviewRequest = regexp.MustCompile(`(?i:\breview\b)|评审|点评|提意见`)
+var followupChange = regexp.MustCompile(followupPrefix + `(?:修改|修复|修一下|继续修|调整|变更|补充|增加|添加|新增|加上|加一|加个|改|移除|删除|替换|优化|完善|保留|(?:把|将|给).{1,70}(?:改|换|加|移除|删除|替换|调))`)
+var followupReplacement = regexp.MustCompile(followupPrefix + `[^，。]{1,40}(?:改为|改成|换成|替换为)`)
+
+var followupDiscussionCue = regexp.MustCompile(`[?？]|什么|啥|哪[些里儿个]|怎么|如何|是否|能不能|修到哪|做到了哪|(?:[吗呢]|有风险|(?:发|给)我看(?:看|一下)?)[。！!\s]*$`)
+var followupPolarQuestion = regexp.MustCompile(`(\p{Han})不(\p{Han})[。！!\s]*$`)
+var followupButtonLabel = regexp.MustCompile(`(?:怎么|如何)[^?？]+按钮`)
 var referenceOnly = regexp.MustCompile(`(?:^|[，,。；;\s])仅?供参考[。!！\s]*$`)
-var followupContext = regexp.MustCompile(`^(?:@\S+\s+)*(?:改动|修改[前后]|修改过|已经|曾经|刚才|此前|原来|不要|别|暂不|不用|谢谢|仅?供参考)`)
+var followupContext = regexp.MustCompile(`^(?:@\S+\s+)*(?:改动|修改[前后]|(?:修?改|修复|变更)(?:过|了|记录$)|已经|曾经|刚才|此前|原来|不要|别|暂不|不用|谢谢|仅?供参考)`)
 
 func discussionFollowup(source domain.Message) bool {
 	text := directoryQuotes.ReplaceAllString(source.Content, " ")
-	return isProgressOnly(text) || reviewRequest.MatchString(text) || referenceOnly.MatchString(text) ||
-		(source.SubareaID != "" || source.TaskID != "") && followupQuestion.MatchString(text)
+	if isProgressOnly(text) || referenceOnly.MatchString(text) {
+		return true
+	}
+	linked := source.SubareaID != "" || source.TaskID != "" || source.ReplyToMessageID != "" || len(source.References) > 0
+	if linked {
+		if pair := followupPolarQuestion.FindStringSubmatch(text); pair != nil && pair[1] == pair[2] {
+			return true
+		}
+	} else if !reviewRequest.MatchString(text) {
+		return false
+	}
+	for _, clause := range strings.FieldsFunc(text, func(r rune) bool {
+		return strings.ContainsRune("，。；！,;!\n", r)
+	}) {
+		clause = strings.TrimSpace(clause)
+		discussion := linked && followupDiscussionCue.MatchString(clause)
+		if !discussion && !reviewRequest.MatchString(clause) {
+			continue
+		}
+		if followupContext.MatchString(clause) || !followupChange.MatchString(clause) {
+			return true
+		}
+		if discussion && followupDiscussionCue.MatchString(followupButtonLabel.ReplaceAllString(clause, " ")) {
+			return true
+		}
+	}
+	return false
 }
 
 func asksForChange(body string) bool {
 	return currentWorkClause(body, func(clause string) bool {
-		return !followupContext.MatchString(clause) && followupChange.MatchString(clause)
+		return !followupContext.MatchString(clause) && (followupChange.MatchString(clause) || followupReplacement.MatchString(clause))
 	})
 }
 
