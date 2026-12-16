@@ -35,6 +35,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("主频道中同一成员的连续消息不受其他子区占用频道序号影响", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(message,
+    { ...message, id: "m3", sequence: 3, content: "补充要求" },
+  )));
+  openChat();
+  const rows = await screen.findAllByRole("article");
+  expect(rows[1]).toHaveAttribute("data-grouped", "true");
+});
+
 it("同一成员连续发言时合并头像，跨日和引用消息重新展示身份，每条消息可以独立复制", async () => {
   const nextDay = "2026-12-03T10:00:00";
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page(message,

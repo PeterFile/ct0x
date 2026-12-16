@@ -6,6 +6,7 @@ async page => {
   const title = "核查固定版本";
   const record = n => "子区记录" + String(n).padStart(3, "0");
   const row = n => timeline.getByText(record(n), { exact: true });
+  const grouping = n => row(n).evaluate(node => node.closest("article").dataset.grouped);
   const offset = async n => (await row(n).boundingBox()).y - (await timeline.boundingBox()).y;
   const checkContext = async n => {
     await row(n).waitFor();
@@ -38,8 +39,11 @@ async page => {
   await page.screenshot({ path: "search.png" });
   await checkContext(9);
   await button("加载中间消息", timeline).waitFor();
+  if (await grouping(71) !== "false") throw Error("尚未加载中间消息时应在缺口后重新显示发言人");
+  if (await grouping(21) !== "true") throw Error("主频道的发言打断了子区里的连续发言");
   await jump(60);
   await checkContext(60);
+  if (await grouping(71) !== "true") throw Error("中间消息补齐后未恢复连续发言");
   await checkContext(35);
   await page.screenshot({ path: "joined.png" });
   if (await button("加载中间消息", timeline).count()) throw Error("两段原文接上后仍提供空的补页入口");
