@@ -17,7 +17,7 @@ import { clearSentDraft } from "./features/chat/draft";
 import { useChatUploads } from "./features/chat/uploads";
 import { HistorySearch, type HistorySession } from "./features/chat/HistorySearch";
 import { captureReadingPosition } from "./features/chat/history";
-import { inlineDecisionKind, summarizeInbox } from "./features/inbox/inboxData";
+import { inboxReadBody, inlineDecisionKind, summarizeInbox } from "./features/inbox/inboxData";
 import { ChannelReceipts, DecisionCard, Inbox, InboxTrigger, pendingDecisionAnswer, useDecisionReminders } from "./features/inbox/Inbox";
 import { useQuestionReceipts } from "./features/inbox/QuestionCard";
 import { Members, Profiles } from "./features/members/People";
@@ -144,6 +144,10 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const inboxRevision = projectRevision + revision("channel") + revision("message") + revision("inbox");
   const unread = useQuery<InboxChannel[]>(`${api}/me/inbox`, inboxRevision);
   const summary = useMemo(() => summarizeInbox(unread.error ? undefined : unread.data), [unread.data, unread.error]);
+  const markRead = useCallback((channel: InboxChannel) => {
+    void request(`${api}/me/inbox/read`, { method: "POST", body: inboxReadBody([channel]) })
+      .then(() => invalidate("inbox"), () => {});
+  }, []);
   const decisions = useCatalog<Decision>(`${api}/me/pending-decisions`, decisionRevision);
   const unresolved = useMemo(() => decisions.data?.filter(decision => decision.status === "open"), [decisions.data]);
   const writes = useMemo(pendingWrites, [journalRevision]);
@@ -505,6 +509,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         receiptRevision={revision("task", scope) + revision("decision", scope) + revision("turn", scope)}
         policyRevision={revision("policy", scope)}
         messageRevision={revision("message", scope) + revision("delivery", scope) + revision("turn", scope)}
+        inbox={summary.byPath.get(location)} onRead={markRead}
         visible={!inbox && !page && (!mobile || (pane === "chat" && !panel))} jump={jump?.path === path ? jump : undefined}
         mention={mention?.path === path ? mention : undefined}
         taskReference={taskReference?.path === path ? taskReference : undefined}

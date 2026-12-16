@@ -7,7 +7,7 @@ import type { AnswerInput, Decision, InboxChannel, Member, Project, Scope } from
 import { answerDraftKey, clearSentAnswer } from "../chat/answers";
 import { Data, query, TechnicalFacts, usePage, useWrite } from "../operations/shared";
 import { projectMarks, type ProjectMark } from "../workspace/ProjectTree";
-import { groupInbox, inlineDecisionKind, type InboxRow, type InboxSummary, type InboxTab } from "./inboxData";
+import { groupInbox, inboxReadBody, inlineDecisionKind, type InboxRow, type InboxSummary, type InboxTab } from "./inboxData";
 import { InboxMessages } from "./InboxMessages";
 import { QuestionCard, restoreQuestionDraft, type QuestionDraft } from "./QuestionCard";
 import "./inbox.css";
@@ -362,7 +362,7 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
   }, []);
 
   function markRead(channels: InboxChannel[]) {
-    const body = { channels: channels.map(({ project_id, channel_id, subarea_id, through_message_id }) => ({ project_id, channel_id, subarea_id, through_message_id })) };
+    const body = inboxReadBody(channels);
     void write.send(`${api}/me/inbox/read`, "POST", body, "已标为已读", error => {
       if (error instanceof ApiError && [403, 404, 409].includes(error.status)) onRead();
     });

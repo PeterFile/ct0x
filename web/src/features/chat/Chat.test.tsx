@@ -33,6 +33,7 @@ function page(...items: Message[]) {
 afterEach(() => {
   localStorage.clear();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 it("主频道中同一成员的连续消息不受其他子区占用频道序号影响", async () => {
@@ -464,6 +465,7 @@ it("缺少当前页的引用仍按原 ID 读取作者，界面保留短摘并可
 });
 
 it("阅读旧消息时新发言跨过未读分隔，回到底部后才继续归组", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
   const second = { ...message, id: "m2", sequence: 2, content: "已确认版本" };
   vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(message)).mockResolvedValueOnce(page(second)));
   const view = openChat();
@@ -473,11 +475,15 @@ it("阅读旧消息时新发言跨过未读分隔，回到底部后才继续归�
   row.getBoundingClientRect = () => new DOMRect(0, 150 - history.scrollTop, 400, 100);
   history.scrollTop = 180;
   fireEvent.scroll(history);
-  view.rerender(<Chat {...chat([member]).props} messageRevision={1} />);
+  const onRead = vi.fn();
+  const inbox = { ...scope, project_name: "测试", channel_name: "导出", unread: 1, mentions: 0, through_message_id: second.id };
+  view.rerender(<Chat {...chat([member]).props} messageRevision={1} inbox={inbox} onRead={onRead} />);
   expect(await screen.findByRole("separator", { name: "以下为新消息" })).toBeVisible();
   expect(screen.getByText(second.content).closest("article")).toHaveAttribute("data-grouped", "false");
   expect(history.scrollTop).toBe(180);
+  expect(onRead).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "回到最新消息" }));
+  expect(onRead).toHaveBeenCalledWith(inbox);
   expect(screen.queryByRole("separator", { name: "以下为新消息" })).toBeNull();
   expect(screen.getByText(second.content).closest("article")).toHaveAttribute("data-grouped", "true");
 });

@@ -133,8 +133,26 @@ async page => {
   const answer = "检查命令未成功，请查看日志后再试。";
   await timeline.getByText(answer, { exact: true }).waitFor();
   await timeline.getByText("失败", { exact: true }).waitFor();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const latest = page.getByRole("button", { name: "回到最新消息", exact: true });
+  if (await latest.isVisible()) await latest.click();
+  await latest.waitFor({ state: "hidden" });
+  await timeline.getByRole("button", { name: "导出截图.png", exact: true }).click();
+  await imagePreview.waitFor();
   await fixture("finish-failure");
   const published = timeline.locator("[data-message]").filter({ hasText: answer });
+  await published.waitFor();
+  await page.locator(".inbox-trigger .inbox-unread").waitFor();
+  await page.screenshot({ path: "chat-preview-unread.png" });
+  const read = page.waitForResponse("**/me/inbox/read", { timeout: 5000 });
+  await page.keyboard.press("Escape");
+  const receipt = await read;
+  if (!receipt.ok() || receipt.request().postDataJSON().channels[0].through_message_id !== await published.getAttribute("data-message")) {
+    throw new Error("收到的已读回执没有对应到正式回复");
+  }
+  await page.locator(".inbox-trigger .inbox-unread").waitFor({ state: "hidden" });
+  const group = tree.getByRole("button", { name: "群", exact: true });
+  if ((await group.getAttribute("aria-description"))?.includes("未读")) throw new Error("侧栏仍有未读");
   await published.getByText("失败", { exact: true }).click();
   await published.getByText(/此操作未成功/).waitFor();
   if (await timeline.getByText(answer, { exact: true }).count() !== 1 || await timeline.getByText("失败", { exact: true }).count() !== 1) {
@@ -148,7 +166,6 @@ async page => {
   await page.setViewportSize({ width: 1440, height: 490 });
   const original = timeline.getByText("请回复一条导出进度样本", { exact: true });
   await original.evaluate(node => node.scrollIntoView({ block: "start" }));
-  const latest = page.getByRole("button", { name: "回到最新消息", exact: true });
   await latest.waitFor();
   const offset = await original.evaluate(node => node.getBoundingClientRect().top);
   await input.fill("切换频道时保留的草稿");

@@ -7,6 +7,10 @@ export function inlineDecisionKind({ kind, question, owner_member_id }: Decision
   if (!question.action && owner_member_id) return "decision";
 }
 
+export function inboxReadBody(channels: InboxChannel[]) {
+  return { channels: channels.map(({ project_id, channel_id, subarea_id, through_message_id }) => ({ project_id, channel_id, subarea_id, through_message_id })) };
+}
+
 export function summarizeInbox(channels: InboxChannel[] = []) {
   const projects = new Map<string, number>();
   const channelUnread = new Map<string, number>();
