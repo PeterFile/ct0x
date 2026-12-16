@@ -65,12 +65,13 @@ const visibleChanges = ` FROM run_changes x
 	LEFT JOIN attempts a ON a.id=x.attempt_id AND a.turn_id=t.id AND a.task_id=t.task_id`
 
 func (r repository) Changes(scope domain.Scope, q domain.ChangesQuery) (domain.Page[domain.RunChanges], error) {
-	query := `SELECT x.project_id,x.channel_id,c.name,x.turn_id,COALESCE(x.attempt_id,''),COALESCE(t.task_id,''),COALESCE(k.title,''),t.member_id,m.name,d.message_id,
+	query := `SELECT x.project_id,x.channel_id,c.name,x.turn_id,COALESCE(x.attempt_id,''),COALESCE(t.task_id,''),COALESCE(k.title,''),t.member_id,m.name,COALESCE(b.root_message_id,d.message_id),
 		x.reply_message_id,x.created_at,x.source,t.state,COALESCE(a.worktree_base_commit,''),x.revision,COALESCE(a.worktree_state,''),x.files_json,x.partial` +
 		visibleChanges + `
 		LEFT JOIN tasks k ON k.id=t.task_id AND k.project_id=t.project_id AND k.channel_id=t.channel_id
 		JOIN channel_members m ON m.id=t.member_id AND m.project_id=t.project_id AND m.channel_id=t.channel_id
 		JOIN deliveries d ON d.id=t.delivery_id AND d.project_id=t.project_id AND d.channel_id=t.channel_id
+		LEFT JOIN root_budget_deliveries b ON b.delivery_id=d.id AND t.task_id IS NULL AND b.actor_id=t.member_id AND b.directed=0
 		WHERE x.project_id=?`
 	query, args := optionalFilter(query, "x.channel_id", scope.ChannelID, []any{scope.ProjectID})
 	query, args = optionalFilter(query, "t.task_id", q.TaskID, args)

@@ -179,7 +179,7 @@ func memberCatalog(r domain.Reader, id domain.ExecutionIdentity) (access, []doma
 			}
 			return a, grantedTools(a.member, tools), nil
 		}
-		if a.wakeup.Reason == independentReply {
+		if independentWake(a.wakeup.Reason) {
 			tools = append(tools, domain.ToolReadAttachment, domain.ToolReadTaskProgress, domain.ToolProposeTaskDecision, domain.ToolPublishRunExplanation)
 			return a, grantedTools(a.member, tools), nil
 		}

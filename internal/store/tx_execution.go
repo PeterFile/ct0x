@@ -273,6 +273,12 @@ func (r repository) runDetails(t domain.Turn) (domain.AgentRun, error) {
 	if err != nil {
 		return run, err
 	}
+	if trigger.Background && trigger.TaskID == "" && trigger.SenderID == t.MemberID && trigger.ReplyToMessageID != "" {
+		trigger, err = r.Message(channel, trigger.ReplyToMessageID)
+		if err != nil {
+			return run, err
+		}
+	}
 	if !trigger.Background || trigger.TaskID != "" {
 		run.Trigger = &trigger
 	}

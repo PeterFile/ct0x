@@ -2,6 +2,8 @@ package platform_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -154,6 +156,15 @@ func TestIndependentRepliesInSharedProject(t *testing.T) {
 			run.Reply.SenderID != change.MemberID || run.Reply.Content != "已写入 "+path {
 			t.Fatalf("答复来源不符 %+v %v", run.Reply, err)
 		}
+		trace, err := f.s.AgentRunTrace(f.ctx, change.RunID)
+		if err != nil || len(trace.Runs) != 4 {
+			t.Fatalf("无法查看两人起草和写入的四个轮次 %v", err)
+		}
+		for _, entry := range trace.Runs {
+			if entry.MessageID != source.ID || entry.RootMessageID != source.ID {
+				t.Fatalf("追踪不能定位到用户原话 %+v", entry)
+			}
+		}
 		delete(notes, change.MemberID)
 	}
 	if body, err := os.ReadFile(existing); err != nil || string(body) != "原有草稿" || len(notes) != 0 {
@@ -247,5 +258,118 @@ func TestIndependentRepliesKeepOriginalPair(t *testing.T) {
 		} else if route.Status != domain.MessageRouteUnavailable || len(route.RecipientMemberIDs) != 0 {
 			t.Fatalf("成员失效时只唤醒了一人或擅自替补 %+v", route)
 		}
+	}
+}
+
+func TestIndependentDocumentRequiresNewFile(t *testing.T) {
+	root := directProjectRoot(t)
+	f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
+	a := f.member(t, "天然", domain.Permanent)
+	b := f.member(t, "科技", domain.Permanent)
+	setChatDefault(t, f, a.ID, "lead")
+	ready := budgetedDiscussionProvider(f)
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.message(t, domain.MessageInput{Content: "你们两个，分别在项目根目录写下各自建议，不要覆盖现有文件"}, key("pair"))
+	drafts := takeBudgetedDiscussionRuns(t, ready, f.scope, a, b)
+	if _, err := f.s.CancelAttempt(f.ctx, f.scope.ProjectID, drafts[b.ID].id.TurnID, key("cancel")); err != nil {
+		t.Fatal(err)
+	}
+	drafts[a.ID].finish <- "只给自己的草稿"
+	drafts[b.ID].finish <- "已取消的草稿"
+	publish := takeBudgetedDiscussionRuns(t, ready, f.scope, a)[a.ID]
+	publish.finish <- "已写入建议。"
+	waitFor(t, func() bool {
+		run, err := f.s.AgentRun(f.ctx, publish.id.TurnID)
+		return err == nil && run.State == domain.RunFailed && run.Reply == nil && run.Receipt != nil && run.Receipt.Text == ""
+	})
+	waitFor(t, func() bool {
+		run, err := f.s.AgentRun(f.ctx, drafts[b.ID].id.TurnID)
+		return err == nil && run.State == domain.RunAborted
+	})
+	page, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{})
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("失败的写入不应产生成功回复 %+v %v", page, err)
+	}
+	runs, err := f.s.AgentRuns(f.ctx, f.scope, "", domain.PageQuery{})
+	if err != nil || len(runs.Items) != 3 {
+		t.Fatalf("取消的成员不应进入写入轮次 %v", err)
+	}
+	for _, run := range runs.Items {
+		if run.Reply != nil || run.Receipt != nil && run.Receipt.Text != "" {
+			t.Fatal("草稿或错误的写入结论进入运行记录")
+		}
+	}
+}
+
+func TestIndependentRepliesKeepSharedFileSerial(t *testing.T) {
+	root := directProjectRoot(t)
+	f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
+	a := f.member(t, "天然", domain.Permanent)
+	f.member(t, "科技", domain.Permanent)
+	setChatDefault(t, f, a.ID, "lead")
+	ready := budgetedDiscussionProvider(f)
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.message(t, domain.MessageInput{Content: "你们两个分别在项目根目录写下意见，追加到同一个 README.md"}, key("shared"))
+	for range 2 {
+		select {
+		case current := <-ready:
+			if current.request.CWD != root || current.request.SingleUse {
+				t.Fatal("指定共同文件时错误地选择了新文档")
+			}
+			select {
+			case <-ready:
+				t.Fatal("共用文件同时写入")
+			case <-time.After(100 * time.Millisecond):
+			}
+			current.finish <- "已处理"
+		case <-time.After(4 * time.Second):
+			t.Fatal("没有收到独立请求")
+		}
+	}
+}
+
+func TestIndependentDocumentKeepsExistingTarget(t *testing.T) {
+	root := directProjectRoot(t)
+	f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
+	a := f.member(t, "天然", domain.Permanent)
+	b := f.member(t, "科技", domain.Permanent)
+	setChatDefault(t, f, a.ID, "lead")
+	ready := budgetedDiscussionProvider(f)
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	source := f.message(t, domain.MessageInput{Content: pairRequest}, key("pair")).Message
+	drafts := takeBudgetedDiscussionRuns(t, ready, f.scope, a, b)
+	digest := sha256.Sum256([]byte(string(source.ID) + ":" + string(a.ID)))
+	name := fmt.Sprintf("建议-%x.md", digest[:6])
+	existing := filepath.Join(root, name)
+	if err := os.WriteFile(existing, []byte("原作者文档"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	drafts[b.ID].finish <- ""
+	drafts[a.ID].finish <- "我自己的建议"
+	waitFor(t, func() bool {
+		runs, err := f.s.AgentRuns(f.ctx, f.scope, a.ID, domain.PageQuery{})
+		if err != nil || len(runs.Items) != 2 {
+			return false
+		}
+		for _, run := range runs.Items {
+			if run.State == domain.RunNotStarted && strings.Contains(run.Reason, "已存在") {
+				return true
+			}
+		}
+		return false
+	})
+	if data, err := os.ReadFile(existing); err != nil || string(data) != "原作者文档" {
+		t.Fatal("已有文档遭到覆盖")
+	}
+	select {
+	case <-ready:
+		t.Fatal("已有目标或无正文时不应进入写入阶段")
+	default:
 	}
 }

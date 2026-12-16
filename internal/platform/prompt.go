@@ -22,6 +22,7 @@ const maxPromptBytes = 64 << 10
 type preparedRun struct {
 	request        domain.RunRequest
 	discussion     discussionStage
+	document       independentDocument
 	canAsk         bool
 	nativeBaseline domain.NativeInventoryReference
 	sequence       int64
@@ -89,11 +90,13 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			if err != nil {
 				return err
 			}
-			if job.wakeup.Reason == independentReply {
+			if independentWake(job.wakeup.Reason) {
 				if !discussionMember(p, job.member) {
 					return domain.Forbidden
 				}
-				req.SystemPrompt += mainChatPrompt + " 同一条原话已分送两人。只做你自己的那一份，独立答复用户，不转派、不等队友、不代替对方答复。"
+				if job.wakeup.Reason == independentReply {
+					req.SystemPrompt += mainChatPrompt + " 同一条原话已分送两人。只做你自己的那一份，独立答复用户，不转派、不等队友、不代替对方答复。"
+				}
 			} else if input.SubareaID != "" {
 				area, err := subareaCard(tx, scope, input.SubareaID)
 				if err != nil {
@@ -219,6 +222,14 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			}
 			req.CWD = root.LocalPath
 		}
+		if job.wakeup.Reason == independentDraft || job.wakeup.Reason == independentPublish {
+			if req.CWD == "" {
+				return domain.PreconditionFailed
+			}
+			if err := prepareIndependentDocument(tx, job, &input, &plan); err != nil {
+				return err
+			}
+		}
 		reader := access{turn: job.turn, member: job.member, task: task}
 		shared, err := sharedExperience(tx, job.wakeup, reader)
 		if err != nil {
@@ -303,8 +314,11 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if err != nil {
 			return err
 		}
-		resume := job.session.NativeSessionID != "" && status.Capabilities.Resume
+		resume := !req.SingleUse && job.session.NativeSessionID != "" && status.Capabilities.Resume
 		build := func(revision string) ([]byte, error) {
+			if req.SingleUse {
+				revision = toolRevisionPrefix(job.member) + hash(string(job.turn.ID))
+			}
 			plan.revision = revision
 			req.NativeSessionID, input.AfterSequence = "", 0
 			if resume {
