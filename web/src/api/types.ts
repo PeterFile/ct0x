@@ -1108,7 +1108,7 @@ export interface MemberTools {
     }, ChannelTodo>;
   list_members: Command<PageQuery, Page<Member>>;
   create_member: Command<ToolWrite & Pick<MemberInput, "name" | "role" | "profile_id" | "task_id">, Member>;
-  send_message: Command<ToolWrite & { as_reply?: boolean } & Omit<MessageInput, "references" | "subarea_id" | "task_id" | "steer_turn_id" | "attachment_ids">, MessageResult>;
+  send_message: Command<ToolWrite & { as_reply?: boolean; forward_question?: boolean } & Omit<MessageInput, "references" | "subarea_id" | "task_id" | "steer_turn_id" | "attachment_ids">, MessageResult>;
   read_attachment: Command<{ attachment_id: ID; offset?: number; length?: number }, AttachmentContent>;
   read_history: Command<PageQuery & {
     message_id?: ID; source_id?: ID; query?: string; kind?: HistoryRecord["kind"]; around?: number; offset?: number;

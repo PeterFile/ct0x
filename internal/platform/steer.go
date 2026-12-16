@@ -164,7 +164,11 @@ func (s *Service) deliverSteer(ctx context.Context, record domain.SteerRecord) e
 		if err != nil {
 			return err
 		}
-		if eligible && turn.State == domain.RunRunning && turn.ReplyMessageID == "" &&
+		forwarded, err := tx.TurnForwardedQuestion(turn)
+		if err != nil {
+			return err
+		}
+		if eligible && turn.State == domain.RunRunning && turn.ReplyMessageID == "" && !forwarded &&
 			turn.ClaimToken == record.ClaimToken && turn.SessionID == record.SessionID &&
 			session.Generation == record.Generation && record.Target.NativeTurnID != "" {
 			driver, err = s.steerProvider(tx, record.ProjectID)
