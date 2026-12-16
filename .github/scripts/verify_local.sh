@@ -24,7 +24,7 @@ case "${1:-}" in
     export AW_RUN_CHAT_ANSWERS_E2E=1 AW_RUN_CHAT_ATTACHMENTS_E2E=1 AW_RUN_CHAT_RECOVERY_E2E=1
     export AW_RUN_CONFIRM_E2E=1 AW_RUN_QUESTION_E2E=1 AW_RUN_EXPERIENCE_E2E=1
     exec python3 .github/scripts/go_required.py ./internal/platform \
-      TestLiveChatBrowser TestSubareasBrowser TestReferencePickerBrowser TestSubareaCollaborationBrowser \
+      TestLiveChatBrowser TestSubareasBrowser TestSubareaHistoryBrowser TestReferencePickerBrowser TestSubareaCollaborationBrowser \
       TestFollowupBrowser TestRecallBrowser TestChatAnswersBrowser TestChatAttachmentsBrowser \
       TestChatRecoveryBrowser TestNativeConfirmBrowser TestQuestionCardsBrowser TestNativeQuestionCardsBrowser \
       TestExperienceReportBrowser
