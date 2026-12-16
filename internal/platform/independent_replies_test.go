@@ -1,9 +1,15 @@
 package platform_test
 
 import (
+	"context"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
+	"agentworkspace/internal/coordination"
 	"agentworkspace/internal/domain"
 )
 
@@ -54,18 +60,104 @@ func TestIndependentReplies(t *testing.T) {
 }
 
 func TestIndependentRepliesInSharedProject(t *testing.T) {
-	f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), directProjectRoot(t))
+	root := directProjectRoot(t)
+	f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
 	a := f.member(t, "天然", domain.Permanent)
 	b := f.member(t, "科技", domain.Permanent)
 	setChatDefault(t, f, a.ID, "lead")
+	existing := filepath.Join(root, "建议.md")
+	if err := os.WriteFile(existing, []byte("原有草稿"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ready := budgetedDiscussionProvider(f)
+	name := regexp.MustCompile(`建议-[0-9a-f]+\.md`)
+	run := f.p.run
+	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		result, err := run(ctx, req, emit)
+		if err != nil || req.CWD != root {
+			return result, err
+		}
+		file := name.FindString(req.SystemPrompt)
+		if file == "" || !strings.Contains(req.Prompt, result.Text) {
+			t.Error("没有把本人草稿和新文件名交给原生运行器")
+			return result, nil
+		}
+		target, err := os.OpenFile(filepath.Join(req.CWD, file), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			return result, err
+		}
+		_, err = target.WriteString(result.Text)
+		if e := target.Close(); e != nil {
+			return result, e
+		}
+		result.Text = "已写入 " + file
+		return result, err
+	}
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
 	source := f.message(t, domain.MessageInput{Content: pairRequest}, key("pair")).Message
 	routed := routeMessage(t, f, source.ID, domain.MessageRouteResolved)
 	checkBudgetedDiscussionAudience(t, domain.MessageResult{Message: routed}, a.ID, b.ID)
-	for _, id := range []domain.ID{a.ID, b.ID} {
-		waitForContextRun(t, f, f.scope, id, source.ID)
+	drafts := takeBudgetedDiscussionRuns(t, ready, f.scope, a, b)
+	if drafts[a.ID].request.CWD == drafts[b.ID].request.CWD {
+		t.Fatal("两名成员共用草稿目录")
+	}
+	bus := f.s.Events().(*coordination.Events)
+	notes := map[domain.ID]string{a.ID: "补充自动化验证。", b.ID: "优化内存管理。"}
+	for member, draft := range drafts {
+		req := draft.request
+		if req.CWD == root || !req.SingleUse || req.NativeSessionID != "" || !strings.Contains(req.Prompt, pairRequest) ||
+			!strings.Contains(req.SystemPrompt, root) {
+			t.Fatal("并行起草没有隔开工作目录或丢失项目参考与原话")
+		}
+		bus.PublishLiveActivity(f.scope, draft.id.TurnID, member, domain.ProviderActivity{Phase: domain.LiveResponding, Text: notes[member]})
+	}
+	for _, frame := range bus.LiveActivityFrames(f.scope, nil) {
+		if frame.Text != "" {
+			t.Fatal("起草正文出现在实时消息中")
+		}
+	}
+	for member, draft := range drafts {
+		draft.finish <- notes[member]
+	}
+	for range 2 {
+		select {
+		case publish := <-ready:
+			if publish.request.CWD != root || !publish.request.SingleUse || !strings.Contains(publish.request.Prompt, pairRequest) {
+				t.Fatal("成员没有回到原项目按原话写入")
+			}
+			publish.finish <- notes[publish.id.MemberID]
+		case <-time.After(4 * time.Second):
+			t.Fatal("未执行文档写入")
+		}
+	}
+	waitFor(t, func() bool {
+		page, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{})
+		return err == nil && len(page.Items) == 3
+	})
+	changes, err := f.s.Changes(f.ctx, f.scope, domain.ChangesQuery{})
+	if err != nil || len(changes.Items) != 2 {
+		t.Fatalf("应有两条独立变更 %+v %v", changes, err)
+	}
+	for _, change := range changes.Items {
+		if change.TriggerMessageID != source.ID || change.ReplyMessageID == "" || len(change.Files) != 1 {
+			t.Fatalf("文件变更没有独立关联用户原话、成员和答复 %+v", change)
+		}
+		path := change.Files[0].Path
+		body, err := os.ReadFile(filepath.Join(root, path))
+		if err != nil || !name.MatchString(path) || string(body) != notes[change.MemberID] {
+			t.Fatalf("文档内容错误 %s %q %v", path, body, err)
+		}
+		run, err := f.s.AgentRun(f.ctx, change.RunID)
+		if err != nil || run.Trigger == nil || run.Trigger.ID != source.ID || run.Reply == nil || run.Reply.ReplyToMessageID != source.ID ||
+			run.Reply.SenderID != change.MemberID || run.Reply.Content != "已写入 "+path {
+			t.Fatalf("答复来源不符 %+v %v", run.Reply, err)
+		}
+		delete(notes, change.MemberID)
+	}
+	if body, err := os.ReadFile(existing); err != nil || string(body) != "原有草稿" || len(notes) != 0 {
+		t.Fatal("改动已有文件或没有两位独立作者")
 	}
 }
 
