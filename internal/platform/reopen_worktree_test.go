@@ -11,7 +11,7 @@ import (
 )
 
 func TestCompletedTreeResume(t *testing.T) {
-	for _, mode := range []string{"pending", "merged", "discarded", "unavailable", "moved", "tampered", "cleared", "conflict"} {
+	for _, mode := range []string{"pending", "merged", "discarded", "unavailable", "moved", "tampered", "cleared", "conflict", "branch", "branch_conflict", "branch_tampered"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newAnswerWorkspace(t, false)
 			first := f.next(t)
@@ -31,6 +31,11 @@ func TestCompletedTreeResume(t *testing.T) {
 			}
 			t.Logf("重启后任务状态 %s，原工作树未合回，文件 %q", status.Status, review.Files[0].Path)
 			author := domain.WorktreeAuthor{Name: "Test", Email: "test@example.invalid"}
+			var blocked []string
+			if mode == "branch" || mode == "branch_conflict" || mode == "branch_tampered" {
+				f.git(t, "checkout", "-qb", "topic/continuation")
+				blocked = []string{"分支", review.Branch, "topic", "continuation"}
+			}
 			switch mode {
 			case "merged":
 				if _, err := f.s.ApplyWorktree(f.ctx, f.scope.ProjectID, first.identity.AttemptID, domain.WorktreeApplyInput{Revision: review.Revision, Author: author}, key("merge")); err != nil {
@@ -53,19 +58,23 @@ func TestCompletedTreeResume(t *testing.T) {
 				if _, err := f.s.LeaveMember(f.ctx, f.scope, f.owner.ID, key("leave")); err != nil {
 					t.Fatal(err)
 				}
-			case "conflict":
+			case "conflict", "branch_conflict":
+				blocked = append(blocked, "基线", "first")
 				if err := os.WriteFile(filepath.Join(f.root, "first"), []byte("conflicting"), 0600); err != nil {
 					t.Fatal(err)
 				}
 				f.git(t, "add", "first")
 				f.git(t, "commit", "-qm", "conflict")
 			case "moved":
+				blocked = []string{"基线"}
 				f.git(t, "commit", "--allow-empty", "-qm", "changed")
 			case "cleared":
+				blocked = []string{"封存"}
 				if err := os.Remove(file); err != nil {
 					t.Fatal(err)
 				}
-			case "tampered":
+			case "tampered", "branch_tampered":
+				blocked = []string{"封存"}
 				if err := os.WriteFile(file, []byte("tampered"), 0600); err != nil {
 					t.Fatal(err)
 				}
@@ -92,14 +101,7 @@ func TestCompletedTreeResume(t *testing.T) {
 			if err := f.s.Start(f.ctx); err != nil {
 				t.Fatal(err)
 			}
-			if mode == "moved" || mode == "tampered" || mode == "cleared" || mode == "conflict" {
-				want := "基线"
-				if mode == "conflict" {
-					want = "first"
-				}
-				if mode == "tampered" || mode == "cleared" {
-					want = "封存"
-				}
+			if len(blocked) > 0 {
 				waitForLaunchTest(t, func() bool {
 					rows, err := f.s.Attempts(f.ctx, f.scope, f.task.ID, domain.PageQuery{})
 					if err != nil {
@@ -114,8 +116,13 @@ func TestCompletedTreeResume(t *testing.T) {
 						}
 						if a.State == domain.RunNotStarted {
 							run, err := f.s.AgentRun(f.ctx, a.TurnID)
-							if err != nil || !strings.Contains(run.Reason, want) {
-								t.Fatalf("没有说明阻塞原因 %q %v", run.Reason, err)
+							if err != nil {
+								t.Fatal(err)
+							}
+							for _, want := range blocked {
+								if !strings.Contains(run.Reason, want) {
+									t.Fatalf("阻塞说明缺少 %q，实际为 %q", want, run.Reason)
+								}
 							}
 							t.Log(run.Reason)
 							return true
