@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"agentworkspace/internal/domain"
 )
@@ -66,4 +68,27 @@ func TestNativeSingleUsePreservesWarmChat(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPiIdleWindowAndCapacity(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := New("", "", "")
+		for i := range 9 {
+			id := domain.ID(fmt.Sprint(i))
+			run := &piRun{}
+			p.piRuns[id] = run
+			p.keepPi(id, run)
+			time.Sleep(time.Second)
+		}
+		time.Sleep(4 * time.Minute)
+		synctest.Wait()
+		if len(p.piRuns) != 8 || p.piRuns["0"] != nil {
+			t.Fatalf("four minutes after the last turn, expected the eight most recent Pi sessions to remain, got %d", len(p.piRuns))
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if len(p.piRuns) != 0 {
+			t.Fatalf("Pi sessions retained after five idle minutes: %d", len(p.piRuns))
+		}
+	})
 }
