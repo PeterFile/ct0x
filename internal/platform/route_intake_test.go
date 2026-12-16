@@ -365,3 +365,96 @@ func TestChannelRouteZeroMemberUsesAuthorizedPresetOrCreatesOne(t *testing.T) {
 		})
 	}
 }
+
+func TestChannelRouteEmptyKeepsOriginalForRetry(t *testing.T) {
+	var calls atomic.Int32
+	f, _ := routedFixture(t, testMessageRouter(func(ctx context.Context, req routeproposal.Request) (routeproposal.Proposal, error) {
+		calls.Add(1)
+		return fixtureDiscussion(ctx, req)
+	}))
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	original := f.message(t, domain.MessageInput{Content: "改成新版说明"}, key("first")).Message
+	stored := routeMessage(t, f, original.ID, domain.MessageRouteUnavailable)
+	if calls.Load() != 0 || !strings.Contains(stored.Route.Detail, "先添加成员或检查运行器，再重新安排") {
+		t.Errorf("无人可接时调用选人 %d 次，提示 %q", calls.Load(), stored.Route.Detail)
+	}
+	members, err := f.s.Members(f.ctx, f.scope, domain.PageQuery{})
+	if err != nil || len(members.Items) != 0 || stored.Content != original.Content || len(stored.Route.RecipientMemberIDs) != 0 {
+		t.Fatalf("原话或空频道被改变 %v", err)
+	}
+	member := f.member(t, "接话人", domain.Permanent)
+	for range 2 {
+		retry, err := f.s.RerouteMessage(f.ctx, f.scope, original.ID, domain.RerouteMessageInput{}, key("retry"))
+		if err != nil || retry.Message.ID != original.ID {
+			t.Fatalf("重新安排未沿用原消息 %v", err)
+		}
+		resolved := routeMessage(t, f, original.ID, domain.MessageRouteResolved)
+		if !reflect.DeepEqual(resolved.Route.RecipientMemberIDs, []domain.ID{member.ID}) {
+			t.Fatalf("重新安排未投给新成员 %+v", resolved.Route)
+		}
+	}
+	if runInput(t, nextRun(t, f.p)) != original.Content {
+		t.Fatal("接话人未收到原话")
+	}
+	waitProviderRun(t, f, member.ID, domain.RunSucceeded)
+	runs, err := f.s.AgentRuns(f.ctx, f.scope, member.ID, domain.PageQuery{})
+	if err != nil || len(runs.Items) != 1 || runs.Items[0].Trigger == nil || runs.Items[0].Trigger.ID != original.ID || calls.Load() != 0 {
+		t.Fatalf("重新安排后调用选人 %d 次，接话 %d 次 %v", calls.Load(), len(runs.Items), err)
+	}
+}
+
+func TestChannelRouteKeepsActiveTaskWithoutChatCandidate(t *testing.T) {
+	var calls atomic.Int32
+	f, _ := routedFixture(t, testMessageRouter(func(ctx context.Context, req routeproposal.Request) (routeproposal.Proposal, error) {
+		calls.Add(1)
+		return fixtureDiscussion(ctx, req)
+	}))
+	owner := f.member(t, "导出负责人", domain.Permanent)
+	task := openSubarea(t, f, "导出订单", owner.ID)
+	owner.ProviderID = "offline"
+	if _, err := f.s.SaveMember(f.ctx, f.scope, owner.ID, owner.MemberInput, key("offline")); err != nil {
+		t.Fatal(err)
+	}
+	sent := f.routedMessage(t, domain.MessageInput{Content: "订单日期用 UTC"}, key("follow-up"),
+		fixtureRouteSpec{Intent: routeproposal.ContinueTask, TaskTitle: task.Title})
+	inputs, err := f.s.WorkInputs(f.ctx, f.scope, task.ID, domain.PageQuery{})
+	if err != nil || calls.Load() != 1 || len(inputs.Items) != 1 || inputs.Items[0].SourceMessageID != sent.Message.ID {
+		t.Fatalf("有活跃子区时调用选人 %d 次，追加 %d 次 %v", calls.Load(), len(inputs.Items), err)
+	}
+}
+
+func TestChannelRouteAutoCreateRequiresCapacity(t *testing.T) {
+	var calls atomic.Int32
+	f, _ := routedFixture(t, testMessageRouter(func(ctx context.Context, req routeproposal.Request) (routeproposal.Proposal, error) {
+		calls.Add(1)
+		return fixtureDiscussion(ctx, req)
+	}))
+	offline, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{Name: "离线成员", ProviderID: "offline"}, key("offline"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := domain.PolicyInput{Enabled: true, MaxMembers: 1, AllowZeroMemberCreate: true, DefaultProviderID: "test"}
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, policy, key("allow create")); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	sent := f.message(t, domain.MessageInput{Content: "商量导出格式"}, key("first"))
+	routeMessage(t, f, sent.Message.ID, domain.MessageRouteUnavailable)
+	if calls.Load() != 0 {
+		t.Errorf("没有新增成员的名额时仍调用选人 %d 次", calls.Load())
+	}
+	if _, err := f.s.LeaveMember(f.ctx, f.scope, offline.ID, key("leave")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.RerouteMessage(f.ctx, f.scope, sent.Message.ID, domain.RerouteMessageInput{}, key("retry")); err != nil {
+		t.Fatal(err)
+	}
+	resolved := routeMessage(t, f, sent.Message.ID, domain.MessageRouteResolved)
+	if calls.Load() != 1 || len(resolved.Route.RecipientMemberIDs) != 1 || runInput(t, nextRun(t, f.p)) != sent.Message.Content {
+		t.Fatalf("有可用名额后调用选人 %d 次，投递出错 %+v", calls.Load(), resolved.Route)
+	}
+}
