@@ -118,7 +118,11 @@ jobs:
             TestCodexSessionClaimRotationAndShutdown TestPiNativeInstalledLocalGateway \
             TestPiWarmClaimRotationAndShutdown/pi-warm
           python3 .github/scripts/go_required.py --race --timeout 6m ./internal/platform \
-            TestChatProjectChanges TestChatProjectSerializesSharedRoot TestChatAlongsidePrivateProjectCopies
+            TestChatProjectChanges TestChatProjectIsolatesSeparateMessages TestChatAlongsidePrivateProjectCopies \
+            TestIndependentRepliesInSharedProject TestIndependentRepliesReportSharedFileConflict \
+            TestIndependentRepliesProtectDelayedPeer TestIndependentCancellationKeepsOnlyConfirmedEdit \
+            TestIndependentRepliesRespectFileHold TestIndependentOpinionsRespectFileHold \
+            TestProjectViewProtectsGitAndUserFiles TestProjectViewLostReceiptHoldsClaims TestChatSharesPhysicalGitDirectory
       - name: Verify isolated adapters, model routing and durable recovery
         env:
           AW_REQUIRE_LINUX_SANDBOX: '1'

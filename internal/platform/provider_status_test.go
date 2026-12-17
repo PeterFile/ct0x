@@ -409,7 +409,8 @@ func TestProviderPromptCacheEvidenceUsesObservedModel(t *testing.T) {
 	p.run = func(ctx context.Context, _ domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 		select {
 		case evidence := <-observations:
-			if err := event(domain.ProviderEvent{Process: &process, Selection: evidence.Selection}); err != nil {
+			accepted := time.Now().UTC()
+			if err := event(domain.ProviderEvent{Process: &process, Selection: evidence.Selection, AcceptedAt: &accepted}); err != nil {
 				return domain.ExecutionReceipt{}, err
 			}
 			return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, Text: "完成",
@@ -575,7 +576,8 @@ func TestProviderPinIncludesReceiptSettledAfterSelection(t *testing.T) {
 	p.run = func(ctx context.Context, _ domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 		r := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, Text: "执行完成", Usage: &domain.Usage{InputTokens: 1}}
 		selection := installedProvider.Selection()
-		if err := event(domain.ProviderEvent{Process: &process, Selection: selection}); err != nil {
+		accepted := time.Now().UTC()
+		if err := event(domain.ProviderEvent{Process: &process, Selection: selection, AcceptedAt: &accepted}); err != nil {
 			return r, err
 		}
 		close(started)
