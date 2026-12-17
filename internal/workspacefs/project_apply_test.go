@@ -265,3 +265,33 @@ func TestApplyProjectEditDoesNotDiscardInterruptedExchange(t *testing.T) {
 	checkProjectText(t, unresolved, "unverified user edit")
 	checkProjectText(t, file, "own")
 }
+
+func TestApplyProjectEditKeepsLineBoundaries(t *testing.T) {
+	for _, tc := range []struct{ name, base, left, right, want string }{
+		{"append", "count=1\n", "count=2", "count=1\nport=80\n", ""},
+		{"append without final newline", "a\r\nb\r\n", "a\r\nc", "a\r\nb\r\nd", ""},
+		{"replace multiple", "a\nb\n", "x\ny", "a\nb\nz\n", ""},
+		{"keep final newline absent", "a\nb\nc\n", "A\nb\nc\n", "a\nb\nC", "A\nb\nC"},
+		{"append after complete line", "one\r\n", "two\r\n", "one\r\nthree", "two\r\nthree"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, versions := range [][2]string{{tc.left, tc.right}, {tc.right, tc.left}} {
+				root := applyTestRoot(t)
+				file := filepath.Join(root.Path, "rules")
+				must(t, os.WriteFile(file, []byte(versions[0]), 0644))
+				recovery := filepath.Join(t.TempDir(), "recovery")
+				edit := ProjectEdit{"rules", projectText(tc.base), projectText(versions[1])}
+				result, err := ApplyProjectEdit(t.Context(), root, edit, recovery)
+				if tc.want == "" {
+					if !errors.Is(err, ErrConflict) || result.Applied {
+						t.Errorf("删除末行换行与追加发生冲突，结果 %+v %v", result, err)
+					}
+					checkProjectText(t, file, versions[0])
+				} else {
+					must(t, err)
+					checkProjectText(t, file, tc.want)
+				}
+			}
+		})
+	}
+}

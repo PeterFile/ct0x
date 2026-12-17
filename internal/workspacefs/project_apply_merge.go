@@ -128,7 +128,7 @@ func mergeProjectLines(base []string, own []projectHunk, current []byte) ([]byte
 		}
 		return a.end - b.end
 	})
-	var merged bytes.Buffer
+	parts := make([]string, 0, len(base))
 	pos := 0
 	for i, h := range hunks {
 		if i > 0 && h == hunks[i-1] {
@@ -137,17 +137,22 @@ func mergeProjectLines(base []string, own []projectHunk, current []byte) ([]byte
 		if h.start < pos || i > 0 && h.start == h.end && h.start == hunks[i-1].start {
 			return nil, errors.Join(ErrConflict, errors.New("同一位置的修改重叠"))
 		}
-		for _, line := range base[pos:h.start] {
-			merged.WriteString(line)
+		parts = append(parts, base[pos:h.start]...)
+		if h.text != "" {
+			parts = append(parts, h.text)
 		}
-		merged.WriteString(h.text)
 		pos = h.end
 	}
-	for _, line := range base[pos:] {
-		merged.WriteString(line)
-	}
-	if merged.Len() > maxSamplesBytes {
-		return nil, ErrNativeInventoryLimit
+	parts = append(parts, base[pos:]...)
+	var merged bytes.Buffer
+	for i, part := range parts {
+		if i+1 < len(parts) && !strings.HasSuffix(part, "\n") {
+			return nil, errors.Join(ErrConflict, errors.New("删除行末换行与追加内容发生冲突"))
+		}
+		if merged.Len()+len(part) > maxSamplesBytes {
+			return nil, ErrNativeInventoryLimit
+		}
+		merged.WriteString(part)
 	}
 	return merged.Bytes(), nil
 }
