@@ -558,7 +558,7 @@ export interface WorktreeDiffFile {
   old_path?: string;
 }
 
-export type ChangeAttribution = "observed";
+export type ChangeAttribution = "observed" | "isolated" | "conflict";
 
 export interface FileChange extends WorktreeDiffFile {
   attribution?: ChangeAttribution;

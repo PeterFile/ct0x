@@ -88,7 +88,7 @@ it("主频道小活保留来源消息，原目录变化不标为成员写入", a
   render(<ProjectChanges context={panel(request)} />);
   const row = await screen.findByRole("article");
   expect(row).toHaveTextContent("#开发 · 主频道");
-  expect(row).toHaveTextContent("原目录 · 运行期间观察到");
+  expect(row).toHaveTextContent("原目录 · 运行期间观察到，归属不确定");
   expect(row).not.toHaveTextContent(/成员写入|已合入/);
   expect(within(row).getByText("定位触发消息")).toBeVisible();
 });

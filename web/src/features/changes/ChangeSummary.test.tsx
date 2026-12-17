@@ -68,7 +68,7 @@ it("只在同频道同成员的正式回复下显示本轮，按需读文件，�
   expect(dialog).toHaveTextContent("已合入 fix");
   expect(dialog).toHaveTextContent("原目录已有改动");
   expect(dialog).toHaveTextContent("你或其他程序");
-  expect(within(dialog).getByRole("button", { name: /note.txt.*工作树.*仅观察到/ })).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: /note.txt.*工作树.*归属不确定/ })).toBeVisible();
   expect(dialog).toHaveTextContent("old.txt");
   expect(await within(dialog).findByText("after")).toBeVisible();
   expect(calls.at(-1)?.search).toBe("?key=a");
@@ -127,7 +127,7 @@ it("原目录观察不声称全部归属成员，超限部分不冒充零行，�
   expect(toggle).not.toHaveTextContent("+0");
   fireEvent.click(toggle);
   const dialog = await screen.findByRole("dialog");
-  expect(dialog).toHaveTextContent("运行期间观察到 · 运行失败");
+  expect(dialog).toHaveTextContent("运行期间观察到，归属不确定 · 运行失败");
   expect(dialog).toHaveTextContent("可能包含同时进行的其他改动");
   expect(dialog).toHaveTextContent("你或其他程序");
   expect(dialog).not.toHaveTextContent("合入");
@@ -135,6 +135,30 @@ it("原目录观察不声称全部归属成员，超限部分不冒充零行，�
   expect(await screen.findByText("未完整保存的内容")).toBeVisible();
   fireEvent.click(within(dialog).getByRole("button", { name: "定位来源消息" }));
   expect(onLocate).toHaveBeenCalledWith("original");
+});
+
+it("单独核实的文件显示成员，冲突和观察记录按文件区分", async () => {
+  const isolated: RunChanges = { ...run, source: "native", attribution: "isolated",
+    files: [{ ...run.files[0], attribution: "isolated" }] };
+  const view = render(<ChangeSummary run={isolated} />);
+  const summary = screen.getByRole("button", { name: /1 个文件有变更/ });
+  expect(summary).toHaveTextContent("小白的改动");
+  expect(summary).not.toHaveTextContent("归属不确定");
+  vi.stubGlobal("fetch", async () => Response.json({ patch: "" }));
+  view.rerender(<ChangeSummary run={{ ...isolated, attribution: "conflict",
+    files: [...isolated.files, { ...run.files[1], attribution: "conflict" }, run.files[2]] }} />);
+  expect(summary).toHaveTextContent("有冲突");
+  expect(summary).not.toHaveTextContent("小白的改动");
+  fireEvent.click(summary);
+  const dialog = within(await screen.findByRole("dialog", { name: "本次变更" }));
+  const diff = () => dialog.getByRole("region", { name: "文件差异" });
+  expect(dialog.getByRole("button", { name: /note.txt.*本轮改动/ })).toBeVisible();
+  expect(diff()).toHaveTextContent("小白本轮的独立副本");
+  expect(diff()).not.toHaveTextContent("你或其他程序");
+  fireEvent.click(dialog.getByRole("button", { name: /new.txt.*有冲突/ }));
+  expect(diff()).toHaveTextContent("未写入原目录");
+  fireEvent.click(dialog.getByRole("button", { name: /pic.png.*归属不确定/ }));
+  expect(diff()).toHaveTextContent("你或其他程序");
 });
 
 it("原目录下同名文件按目录切换，归档后立即清除整轮", async () => {
@@ -243,7 +267,7 @@ it("同条回复打开追踪与运行期间差异后，问题答案、中文草�
   fireEvent.click(summary);
   const dialog = within(await screen.findByRole("dialog", { name: "本次变更" }));
   expect(dialog.getByText(/运行前原目录已有改动/)).toBeVisible();
-  fireEvent.click(dialog.getByRole("button", { name: /new.txt.*仅观察到/ }));
+  fireEvent.click(dialog.getByRole("button", { name: /new.txt.*归属不确定/ }));
   expect(dialog.getByText(/可能包含同时进行的其他改动/)).toBeVisible();
   fireEvent.click(dialog.getByRole("button", { name: "关闭变更" }));
   expect(row.queryByText("调整格式")).toBeNull();
