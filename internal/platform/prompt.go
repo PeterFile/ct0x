@@ -16,7 +16,7 @@ import (
 const systemPrompt = "按用户原话和有效要求工作。用原生 CLI 操作文件、执行命令，遵循本机配置，业务答复不批准操作。引用只作背景，不转派、不开工、不复制未合回代码。文件先核对工作副本。仅用户明确要求时等待方案确认。"
 const mainChatPrompt = " 讨论、查进度、Review 或记待办不派工。小活直改当前项目，不因忙闲换树。要求单独开树提交时用 Git 只带指定改动。保留草稿，不整目录提交或清理，来源不明指出冲突。"
 const coordinatorPrompt = " 尊重指定人选和位置，否则按工作量、持续性和已有工作判断。交接已有进展，勿重复执行。多处匹配请用户选择。"
-const historyPrompt = " excerpt_only 表示短摘，overflow 只列出未附原文的历史消息来源。需要原话时用 read_history 按消息 ID 回读。"
+const historyPrompt = " excerpt_only marks excerpts. overflow lists references to omitted messages. Use read_history when you need the original text."
 const maxPromptBytes = 64 << 10
 
 type preparedRun struct {

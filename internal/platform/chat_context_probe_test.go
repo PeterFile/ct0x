@@ -56,7 +56,7 @@ func TestChatContextProbe(t *testing.T) {
 			t.Fatal("missing trigger")
 		}
 		if i == 1 {
-			for _, field := range []string{"excerpt_only", "overflow", "read_history"} {
+			for _, field := range []string{"excerpt_only", "excerpts", "overflow", "omitted messages", "read_history"} {
 				if !strings.Contains(req.SystemPrompt, field) {
 					t.Errorf("缺少短摘与历史回读指引 %s", field)
 				}
