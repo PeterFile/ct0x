@@ -151,61 +151,61 @@ func memberCatalog(r domain.Reader, id domain.ExecutionIdentity) (access, []doma
 	if a.member.Status != domain.MemberActive || (a.member.TaskID != "" && a.member.TaskID != a.wakeup.TaskID) {
 		return a, nil, domain.Forbidden
 	}
-	tools := []domain.ToolName{domain.ToolReadHistory}
-	includeSkillTools := true
+	guest := false
 	if a.wakeup.TaskID != "" {
 		a.task, err = r.Task(a.turn.Scope, a.wakeup.TaskID)
-		if err != nil {
-			return a, nil, err
-		}
-		if a.task.AssigneeMemberID != a.member.ID {
-			tools = append(tools, domain.ToolHandbackWork)
-			return a, grantedTools(a.member, tools), nil
-		}
-		tools = append(tools, domain.ToolConfirmWorkInput, domain.ToolDelegateWork, domain.ToolHandbackWork)
 	} else {
 		a.trigger, err = turnTrigger(r, a.turn)
 		if err != nil {
 			return a, nil, err
 		}
-		area := a.trigger.SubareaID
 		if a.wakeup.Reason == "work_handback" {
 			a.policy, err = policy(r, a.turn.Scope)
-			if err != nil {
-				return a, nil, err
-			}
-			tools = append(tools, domain.ToolReadTaskProgress)
-			if teamCoordinator(a.policy, a.member.ID) {
-				tools = append(tools, domain.ToolCreateMember)
-			}
-			return a, grantedTools(a.member, tools), nil
-		}
-		if a.wakeup.Reason == independentReply {
-			tools = append(tools, domain.ToolReadAttachment, domain.ToolReadTaskProgress, domain.ToolProposeTaskDecision, domain.ToolPublishRunExplanation)
-			return a, grantedTools(a.member, tools), nil
-		}
-		a.discussion = discussionFor(a.wakeup, a.trigger)
-		if area != "" {
-			task, err := r.Task(a.turn.Scope, area)
-			if err != nil {
-				return a, nil, err
-			}
-			if task.AssigneeMemberID != a.member.ID || isDiscussionWake(a.wakeup.Reason) {
-				tools = append(tools, domain.ToolReadAttachment, domain.ToolSendMessage)
-				return a, grantedTools(a.member, tools), nil
-			}
-			tools = append(tools, domain.ToolCoordinateTask)
-		} else if !isDiscussionWake(a.wakeup.Reason) {
-			a.policy, err = policy(r, a.turn.Scope)
-			if err != nil {
-				return a, nil, err
-			}
-			if teamCoordinator(a.policy, a.member.ID) {
-				includeSkillTools = len(a.member.Tools) != 0
-				if a.discussion == publicChat {
-					tools = append(tools, domain.ToolCreateMember, domain.ToolCreateTask, domain.ToolChannelTodos, domain.ToolCoordinateTask)
+		} else if a.wakeup.Reason != independentReply {
+			a.discussion = discussionFor(a.wakeup, a.trigger)
+			if area := a.trigger.SubareaID; area != "" {
+				task, err := r.Task(a.turn.Scope, area)
+				if err != nil {
+					return a, nil, err
 				}
+				guest = task.AssigneeMemberID != a.member.ID || isDiscussionWake(a.wakeup.Reason)
+			} else if !isDiscussionWake(a.wakeup.Reason) {
+				a.policy, err = policy(r, a.turn.Scope)
 			}
+		}
+	}
+	if err != nil {
+		return a, nil, err
+	}
+	return a, a.availableTools(guest), nil
+}
+
+func (a *access) availableTools(guest bool) []domain.ToolName {
+	tools := []domain.ToolName{domain.ToolReadHistory}
+	includeSkillTools := true
+	switch {
+	case a.wakeup.TaskID != "":
+		if a.task.AssigneeMemberID != a.member.ID {
+			return grantedTools(a.member, append(tools, domain.ToolHandbackWork))
+		}
+		tools = append(tools, domain.ToolConfirmWorkInput, domain.ToolDelegateWork, domain.ToolHandbackWork)
+	case a.wakeup.Reason == "work_handback":
+		tools = append(tools, domain.ToolReadTaskProgress)
+		if teamCoordinator(a.policy, a.member.ID) {
+			tools = append(tools, domain.ToolCreateMember)
+		}
+		return grantedTools(a.member, tools)
+	case a.wakeup.Reason == independentReply:
+		tools = append(tools, domain.ToolReadAttachment, domain.ToolReadTaskProgress, domain.ToolProposeTaskDecision, domain.ToolPublishRunExplanation)
+		return grantedTools(a.member, tools)
+	case guest:
+		return grantedTools(a.member, append(tools, domain.ToolReadAttachment, domain.ToolSendMessage))
+	case a.trigger.SubareaID != "":
+		tools = append(tools, domain.ToolCoordinateTask)
+	case !isDiscussionWake(a.wakeup.Reason) && teamCoordinator(a.policy, a.member.ID):
+		includeSkillTools = len(a.member.Tools) != 0
+		if a.discussion == publicChat {
+			tools = append(tools, domain.ToolCreateMember, domain.ToolCreateTask, domain.ToolChannelTodos, domain.ToolCoordinateTask)
 		}
 	}
 	tools = append(tools, domain.ToolListMembers)
@@ -225,7 +225,7 @@ func memberCatalog(r domain.Reader, id domain.ExecutionIdentity) (access, []doma
 			tools = append(tools, domain.ToolCreateSkillDraft)
 		}
 	}
-	return a, grantedTools(a.member, tools), nil
+	return grantedTools(a.member, tools)
 }
 
 func grantedTools(member domain.Member, tools []domain.ToolName) []domain.ToolName {

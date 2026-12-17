@@ -158,6 +158,7 @@ type Input struct {
 	TaskBoard        []TaskCard
 	Reports          []Report
 	WorkInputs       []WorkInput
+	AvailableTools   []domain.ToolName
 	History, Pending []domain.Message
 	SummaryEvidence  []domain.Message
 	Summary          *Summary
@@ -209,6 +210,7 @@ type packet struct {
 	TaskBoard      []TaskCard           `json:"task_board,omitempty"`
 	Reports        []Report             `json:"reports,omitempty"`
 	WorkInputs     []WorkInput          `json:"work_inputs,omitempty"`
+	AvailableTools []domain.ToolName    `json:"available_tools,omitempty"`
 	ProtectedFacts []ProtectedFact      `json:"protected_facts,omitempty"`
 	Summary        *Summary             `json:"summary,omitempty"`
 	Retained       []domain.Message     `json:"retained,omitempty"`
@@ -229,6 +231,7 @@ func Build(in Input) ([]byte, error) {
 	} else {
 		p.Reports, p.WorkInputs, p.Teammates = in.Reports, in.WorkInputs, in.TaskTeam
 	}
+	p.AvailableTools = in.AvailableTools
 	protected, err := selectProtectedFacts(in)
 	if err != nil {
 		return nil, err

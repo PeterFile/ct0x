@@ -268,7 +268,8 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			}
 			req.CWD = root.LocalPath
 		}
-		reader := access{turn: job.turn, member: job.member, task: task}
+		reader := access{turn: job.turn, member: job.member, task: task, wakeup: job.wakeup,
+			trigger: input.Pending[0], discussion: plan.discussion, policy: p}
 		shared, err := sharedExperience(tx, job.wakeup, reader)
 		if err != nil {
 			return err
@@ -348,6 +349,9 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		}{p.ID, p.CoordinatorMemberID, input.SubareaID, guest, reviewCopy, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Facts, input.Experience, input.SkillIDs, job.node.ID, status.Selection(), status.PiAccountProvider, req.Model, req.ThinkingLevel, input.Summary, input.Worktree})
 		if err != nil {
 			return err
+		}
+		if s.supportsMCPTools(status) {
+			input.AvailableTools = reader.availableTools(guest)
 		}
 		resume := !req.SingleUse && job.session.NativeSessionID != "" && status.Capabilities.Resume
 		build := func(revision string) ([]byte, error) {
@@ -519,7 +523,10 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 			Requirement         string               `json:"requirement,omitempty"`
 			RequirementSourceID domain.ID            `json:"requirement_source_id,omitempty"`
 			Constraints         []domain.ContextFact `json:"constraints,omitempty"`
+			AvailableTools      []domain.ToolName    `json:"available_tools,omitempty"`
 		}{TaskID: task.ID, TaskRevision: task.Revision, DelegationID: d.ID, Question: d.Question, Title: text.Title, Requirement: text.Requirement, RequirementSourceID: text.RequirementSourceID}
+		delegate := access{member: member, task: task, wakeup: w}
+		snapshot.AvailableTools = delegate.availableTools(false)
 		facts, err := r.ContextFacts(w.Scope, task.ID)
 		if err != nil {
 			return err

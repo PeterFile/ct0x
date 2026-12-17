@@ -101,10 +101,11 @@ func TestTurnMemberCatalog(t *testing.T) {
 	helper := f.next(t)
 	defer close(helper.release)
 	check("后台协作", helper, []string{"handback_work"}, []string{"propose_task_decision", "send_message", "create_member", "confirm_work_input", "create_task"})
+	instruction, _, _ := strings.Cut(helper.request.Prompt, "\n")
 	if prompt := helper.request.SystemPrompt; !strings.Contains(prompt, "delegated question") || strings.Contains(prompt, "native CLI") ||
 		strings.Contains(prompt, "working copy") || strings.Contains(prompt, "原生 CLI") || strings.Contains(prompt, "工作副本") ||
-		strings.Contains(prompt, "confirm_work_input") || !strings.Contains(helper.request.Prompt, "Use handback_work") ||
-		strings.Count(prompt+helper.request.Prompt, "handback_work") != 1 {
+		strings.Contains(prompt, "confirm_work_input") || !strings.Contains(instruction, "Use handback_work") ||
+		strings.Count(prompt+instruction, "handback_work") != 1 {
 		t.Errorf("受托成员应只收到委派职责和一次交回指引，实际系统提示为 %q", prompt)
 	}
 	args := fmt.Sprintf(`{"idempotency_key":"forbidden","task_id":%q,"question":"请确认"}`, f.task.ID)
