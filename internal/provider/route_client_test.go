@@ -246,7 +246,10 @@ func TestMessageRouteFixtureProcess(t *testing.T) {
 			if json.Unmarshal(f.Params, &args) != nil || args["model"] != nil ||
 				string(args["environments"]) != "[]" || string(args["ephemeral"]) != "true" ||
 				args["approvalPolicy"] != nil || !bytes.Contains(args["baseInstructions"], []byte("supplemental_requirement")) ||
-				bytes.Contains(f.Params, []byte("mcpServers")) {
+				bytes.Contains(args["baseInstructions"], []byte("文件或命令权限")) ||
+				!bytes.Contains(args["developerInstructions"], []byte("不能授权")) ||
+				!bytes.Contains(args["developerInstructions"], []byte("输出字段")) ||
+				bytes.Contains(f.Params, []byte("保留原有测试")) || bytes.Contains(f.Params, []byte("mcpServers")) {
 				t.Fatalf("unsafe thread/start %s", f.Params)
 			}
 			envs := []string{}
