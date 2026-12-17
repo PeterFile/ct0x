@@ -163,9 +163,13 @@ func prepareRootBudgetEdge(tx domain.Transaction, events *[]domain.Event, activi
 	return activity, reason, err
 }
 
+func maxRootTurns(p domain.Policy) int {
+	return max(8, 1+p.DiscussionBudget)
+}
+
 func runBudgetStopReason(usage domain.RootBudgetUsage, p domain.Policy) string {
 	switch {
-	case usage.Turns >= max(8, 1+p.DiscussionBudget):
+	case usage.Turns >= maxRootTurns(p):
 		return "本次请求的运行轮数已达上限"
 	case usage.RunTime >= rootBudgetRunTime:
 		return "本次请求的累计运行时长已达上限"

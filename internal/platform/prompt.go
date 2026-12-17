@@ -95,7 +95,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 					return domain.Forbidden
 				}
 				if job.wakeup.Reason == independentReply {
-					req.SystemPrompt += mainChatPrompt + " 同一条原话已分送两人。只做你自己的那一份，独立答复用户，不转派、不等队友、不代替对方答复。"
+					req.SystemPrompt += mainChatPrompt + " 直接完成自己的一份并独立答复用户，不转派、不等队友、不代替他人答复。"
 				}
 			} else if input.SubareaID != "" {
 				area, err := subareaCard(tx, scope, input.SubareaID)
