@@ -1,0 +1,118 @@
+export type StatusTone = "neutral" | "brand" | "success" | "warning" | "danger";
+
+const dateTimeFormatter = new Intl.DateTimeFormat("zh-CN", {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+});
+
+const shortTimeFormatter = new Intl.DateTimeFormat("zh-CN", {
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+
+const shortDateTimeFormatter = new Intl.DateTimeFormat("zh-CN", {
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+
+function parseDate(value?: string | null): Date | undefined {
+  if (!value) return undefined;
+  const parsed = Date.parse(value);
+  if (Number.isNaN(parsed)) return undefined;
+  return new Date(parsed);
+}
+
+export function formatDateTime(value?: string | null, fallback = "未知"): string {
+  const date = parseDate(value);
+  if (!date) return value ? value : fallback;
+  return dateTimeFormatter.format(date);
+}
+
+export function formatShortTime(value?: string | null): string {
+  const date = parseDate(value);
+  if (!date) return "";
+  return shortTimeFormatter.format(date);
+}
+
+export function formatShortDateTime(value?: string | null, fallback = ""): string {
+  const date = parseDate(value);
+  if (!date) return value ? value : fallback;
+  return shortDateTimeFormatter.format(date);
+}
+
+const tones: Readonly<Record<string, StatusTone>> = {
+  installed: "success",
+  logged_in: "success",
+  connected: "success",
+  ready: "success",
+  ok: "success",
+  active: "success",
+  completed: "success",
+  done: "success",
+  succeeded: "success",
+  answered: "success",
+  approved: "success",
+  applied: "success",
+  live: "success",
+  running: "brand",
+  starting: "brand",
+  queued: "brand",
+  pending: "brand",
+  in_progress: "brand",
+  thinking: "brand",
+  working: "brand",
+  responding: "brand",
+  open: "brand",
+  draft: "brand",
+  waiting: "warning",
+  requested: "warning",
+  pause_requested: "warning",
+  paused: "warning",
+  cancel_requested: "warning",
+  limited: "warning",
+  logged_out: "warning",
+  unchecked: "warning",
+  unverified: "warning",
+  truncated: "warning",
+  unknown: "warning",
+  offline: "warning",
+  stale: "warning",
+  conflict: "warning",
+  failed: "danger",
+  failed_reconciled: "danger",
+  aborted_after_crash: "danger",
+  error: "danger",
+  blocked: "danger",
+  rejected: "danger",
+  denied: "danger",
+  missing: "danger",
+  unavailable: "danger",
+  disconnected: "danger",
+  expired: "danger",
+  cancelled: "neutral",
+  canceled: "neutral",
+  stopped: "neutral",
+  exited: "neutral",
+  idle: "neutral",
+  replaced: "neutral",
+  archived: "neutral",
+  closed: "neutral",
+  not_started: "neutral",
+  not_required: "neutral",
+  skipped: "neutral",
+  left: "neutral",
+};
+
+export function statusTone(state?: string | null): StatusTone {
+  if (!state) return "neutral";
+  return tones[state] ?? "neutral";
+}

@@ -1,0 +1,40 @@
+import { describe, expect, it } from "vitest";
+import { formatDateTime, formatShortDateTime, formatShortTime, statusTone } from "./format";
+
+describe("format", () => {
+  it("formats valid ISO timestamps and handles missing or invalid values", () => {
+    const iso = "2026-12-17T03:32:19.321977Z";
+    const full = formatDateTime(iso);
+    expect(full).not.toContain("T");
+    expect(full).not.toContain("Z");
+    expect(full).toMatch(/\d{4}\/\d{2}\/\d{2}/);
+    expect(formatShortTime(iso)).toMatch(/^\d{2}:\d{2}$/);
+    expect(formatShortDateTime(iso)).toMatch(/^\d{2}\/\d{2}/);
+    expect(formatDateTime(undefined)).toBe("未知");
+    expect(formatDateTime("", "—")).toBe("—");
+    expect(formatDateTime("not-a-date")).toBe("not-a-date");
+  });
+
+  it("maps operational states to semantic tones", () => {
+    expect(statusTone("installed")).toBe("success");
+    expect(statusTone("completed")).toBe("success");
+    expect(statusTone("running")).toBe("brand");
+    expect(statusTone("queued")).toBe("brand");
+    expect(statusTone("starting")).toBe("brand");
+    expect(statusTone("paused")).toBe("warning");
+    expect(statusTone("cancel_requested")).toBe("warning");
+    expect(statusTone("logged_out")).toBe("warning");
+    expect(statusTone("limited")).toBe("warning");
+    expect(statusTone("unchecked")).toBe("warning");
+    expect(statusTone("truncated")).toBe("warning");
+    expect(statusTone("missing")).toBe("danger");
+    expect(statusTone("failed_reconciled")).toBe("danger");
+    expect(statusTone("aborted_after_crash")).toBe("danger");
+    expect(statusTone("stopped")).toBe("neutral");
+    expect(statusTone("cancelled")).toBe("neutral");
+    expect(statusTone("exited")).toBe("neutral");
+    expect(statusTone("not_started")).toBe("neutral");
+    expect(statusTone("not_required")).toBe("neutral");
+    expect(statusTone(undefined)).toBe("neutral");
+  });
+});
