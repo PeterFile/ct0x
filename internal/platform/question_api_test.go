@@ -245,6 +245,13 @@ func TestQuestionRejectsAmbiguousItemsAndPermissions(t *testing.T) {
 			t.Fatalf("接受了无效问题 %d", i)
 		}
 	}
+	for i, extra := range []string{`"options":[{"label":"CSV"},{"label":"JSON"}]`, `"recommended":0`} {
+		args := fmt.Sprintf(`{"question":"导出","idempotency_key":"mixed-%d","items":%s,%s}`, i, exportQuestions, extra)
+		reply := response[libraryRPCResult](t, f.tool(one, domain.MemberMCPPath, "propose_task_decision", args), http.StatusOK)
+		if reply.Error.Code != -32602 {
+			t.Errorf("混用 items 和顶层参数 %s 的错误码为 %d", extra, reply.Error.Code)
+		}
+	}
 	plain := reportSharedGap(t, f, one, "没有可选项", "plain-question")
 	path := "/api/v1/me/decisions/" + string(plain.ID) + "/answer"
 	response[any](t, f.request(http.MethodPost, path, `{"version":1,"answers":`+exportAnswers+`}`, "invalid-answers", ""), http.StatusBadRequest)
