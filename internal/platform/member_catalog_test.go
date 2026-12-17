@@ -28,11 +28,15 @@ func TestTurnMemberCatalog(t *testing.T) {
 			names = append(names, tool.Name)
 			switch tool.Name {
 			case "confirm_work_input":
-				if !strings.Contains(tool.Description, "处理完") || !strings.Contains(tool.Description, "work_input_id") {
+				if !strings.Contains(tool.Description, "only after completing") || !strings.Contains(tool.Description, "work_input_id") {
 					t.Errorf("确认工具应说明处理完单项输入后再确认，实际为 %q", tool.Description)
 				}
+			case "delegate_work":
+				if !strings.Contains(tool.Description, "does not share your working directory") {
+					t.Errorf("委派工具应说明受托成员不共享工作目录，实际为 %q", tool.Description)
+				}
 			case "handback_work":
-				if !strings.Contains(tool.Description, "delegation_id") || !strings.Contains(tool.Description, "负责人") {
+				if !strings.Contains(tool.Description, "include the current delegation_id") || !strings.Contains(tool.Description, "owners omit") {
 					t.Errorf("交回工具应区分受托成员和负责人的委派编号要求，实际为 %q", tool.Description)
 				}
 			}
@@ -66,7 +70,8 @@ func TestTurnMemberCatalog(t *testing.T) {
 	}
 	check("接话人", admin, []string{"channel_todos", "coordinate_task", "create_member", "create_task", "read_task_progress", "read_attachment"}, []string{"delegate_work", "handback_work", "confirm_work_input", "search_skills", "load_skill", "create_skill_draft"})
 	check("负责人", work, []string{"delegate_work", "handback_work", "confirm_work_input", "propose_task_decision", "search_skills", "load_skill", "create_skill_draft"}, []string{"create_member", "create_task"})
-	if !strings.Contains(work.request.SystemPrompt, "work_inputs") || strings.Contains(work.request.SystemPrompt, "原目录") {
+	if prompt := work.request.SystemPrompt; !strings.Contains(prompt, "You own this task") || !strings.Contains(prompt, "work_inputs") ||
+		strings.Contains(prompt, "original project directory") || strings.Contains(prompt, "原目录") {
 		t.Error("无目录任务应交代补充要求的处理职责，不能要求核对原目录")
 	}
 	close(admin.release)
@@ -96,8 +101,10 @@ func TestTurnMemberCatalog(t *testing.T) {
 	helper := f.next(t)
 	defer close(helper.release)
 	check("后台协作", helper, []string{"handback_work"}, []string{"propose_task_decision", "send_message", "create_member", "confirm_work_input", "create_task"})
-	if prompt := helper.request.SystemPrompt; !strings.Contains(prompt, "委派") || strings.Contains(prompt, "原生 CLI") ||
-		strings.Contains(prompt, "工作副本") || strings.Contains(prompt, "confirm_work_input") || strings.Count(prompt+helper.request.Prompt, "handback_work") != 1 {
+	if prompt := helper.request.SystemPrompt; !strings.Contains(prompt, "delegated question") || strings.Contains(prompt, "native CLI") ||
+		strings.Contains(prompt, "working copy") || strings.Contains(prompt, "原生 CLI") || strings.Contains(prompt, "工作副本") ||
+		strings.Contains(prompt, "confirm_work_input") || !strings.Contains(helper.request.Prompt, "Use handback_work") ||
+		strings.Count(prompt+helper.request.Prompt, "handback_work") != 1 {
 		t.Errorf("受托成员应只收到委派职责和一次交回指引，实际系统提示为 %q", prompt)
 	}
 	args := fmt.Sprintf(`{"idempotency_key":"forbidden","task_id":%q,"question":"请确认"}`, f.task.ID)
