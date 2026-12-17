@@ -198,6 +198,18 @@ func (r repository) DiscussionFingerprintSeen(scope domain.Scope, originID domai
 	return discussionEventExists(r, `AND e.origin_message_id=? AND e.message_json->>'body_fingerprint'=?`, scope, originID, fingerprint)
 }
 
+func (r repository) DiscussionParticipants(scope domain.Scope, root domain.ID) ([]domain.ID, error) {
+	return readList(r, func(row scanner) (id domain.ID, err error) {
+		err = row.Scan(&id)
+		return
+	}, `SELECT recipient_member_id FROM deliveries
+		WHERE project_id=?1 AND channel_id=?2 AND message_id=?3 AND task_input=0
+		UNION
+		SELECT b.recipient_id FROM root_budget_deliveries b JOIN wakeups w ON w.delivery_id=b.delivery_id
+		WHERE b.project_id=?1 AND b.channel_id=?2 AND b.root_message_id=?3 AND `+discussionWakeEligibility,
+		scope.ProjectID, scope.ChannelID, root)
+}
+
 func discussionEventExists(r repository, predicate string, scope domain.Scope, args ...any) (bool, error) {
 	return readOne(r, func(row scanner) (found bool, err error) {
 		err = row.Scan(&found)

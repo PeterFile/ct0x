@@ -11,8 +11,9 @@ import (
 )
 
 const (
-	discussionInvitation = "discussion_invitation"
-	discussionReply      = "discussion_reply"
+	discussionInvitation      = "discussion_invitation"
+	discussionReply           = "discussion_reply"
+	maxDiscussionParticipants = 5
 )
 
 func isDiscussionWake(reason string) bool {
@@ -109,12 +110,22 @@ func sendDiscussionEvent(tx domain.Transaction, events *[]domain.Event, sent *do
 			return err
 		}
 	}
+	if outcome == "" && event.ActorID != domain.LocalUser && len(recipients) > 0 {
+		participants, err := tx.DiscussionParticipants(event.Scope, base.RootMessageID)
+		if err != nil {
+			return err
+		}
+		group := append(participants, event.ActorID)
+		if len(discussionRecipients(append(group, recipients...))) > max(maxDiscussionParticipants, len(participants)) {
+			return domain.Problem{Code: domain.Invalid, Message: "自动讨论含接话人最多五位成员，请减少收件人或直接回应已有观点"}
+		}
+	}
 	if outcome == "hop_limit" || outcome == "wake_budget" {
 		reason := "定向唤醒次数已达上限"
 		if outcome == "hop_limit" {
 			reason = "讨论接力已达上限"
 		}
-		if err := recordDiscussionBudgetStop(tx, events, base, sent.Message.TaskID, reason); err != nil {
+		if err := recordDiscussionBudgetStop(tx, events, base, sent.Message, reason); err != nil {
 			return err
 		}
 	}
@@ -158,7 +169,7 @@ func sendDiscussionEvent(tx domain.Transaction, events *[]domain.Event, sent *do
 		sent.Deliveries = append(sent.Deliveries, d)
 	}
 	if partial {
-		if err := recordDiscussionBudgetStop(tx, events, base, sent.Message.TaskID, "定向唤醒次数已达上限"); err != nil {
+		if err := recordDiscussionBudgetStop(tx, events, base, sent.Message, "定向唤醒次数已达上限"); err != nil {
 			return err
 		}
 	}
