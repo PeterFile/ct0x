@@ -23,6 +23,7 @@
   max-height: calc(100dvh - 40px);
 }
 .trace-scroll { overflow: auto; overscroll-behavior: contain; }
+.trace-scroll > .change-summary { margin-inline: var(--trace-gap); max-width: calc(100% - 2 * var(--trace-gap)); }
 .trace-header, .trace-toolbar, .trace-playback, .trace-legend {
   display: flex;
   align-items: center;

@@ -627,4 +627,5 @@ type AgentRun struct {
 	Trust               TrustLevel         `json:"trust"`
 	Reconciliation      *RunReconciliation `json:"reconciliation,omitempty"`
 	WorkspaceAccess     string             `json:"workspace_access,omitempty"`
+	HasChanges          bool               `json:"has_changes,omitempty"`
 }

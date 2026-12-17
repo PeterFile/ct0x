@@ -121,6 +121,14 @@ func TestWorktreeChangesHistory(t *testing.T) {
 		t.Fatalf("变更记录数量 %d", len(rows))
 	}
 	item := rows[0]
+	hasChanges := func() bool {
+		t.Helper()
+		endpoint := "/api/v1/me/agent-runs/" + string(item.RunID)
+		return libraryResponse[domain.AgentRun](t, libraryRequest(t, api, "GET", endpoint, "", "", nil), 200).HasChanges
+	}
+	if !hasChanges() {
+		t.Fatal("运行详情没有标记可见变更")
+	}
 	if item.Scope != f.scope || item.AttemptID != a.ID || item.TaskID != task.ID || item.RunID == "" || item.MemberID != worker.ID ||
 		item.MemberName != worker.Name || item.TriggerMessageID == "" || item.CreatedAt.IsZero() || item.Source != "worktree" ||
 		item.BaseCommit != base || item.Revision == "" || item.WorktreeState != domain.WorktreeActive || item.Application != "" || len(item.Files) != 5 {
@@ -195,7 +203,7 @@ func TestWorktreeChangesHistory(t *testing.T) {
 	if _, err := f.s.UpdateChannel(f.ctx, f.scope, domain.ScopeUpdate{Archived: &archived}, key("archive changes")); err != nil {
 		t.Fatal(err)
 	}
-	if len(list("")) != 0 || libraryRequest(t, api, "GET", path+filePath, "", "", nil).Code != 404 {
+	if hasChanges() || len(list("")) != 0 || libraryRequest(t, api, "GET", path+filePath, "", "", nil).Code != 404 {
 		t.Fatal("归档后仍能访问变更")
 	}
 }

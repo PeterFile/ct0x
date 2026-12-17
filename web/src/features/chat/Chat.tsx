@@ -386,6 +386,7 @@ export function Chat({
             </Fragment>;
             const grouped = consecutive && !gap && !interrupted;
             const steps = replies.attached.get(message.id) ?? message.reply_steps;
+            const files = changed.byMessage.get(message.id);
             const sender = message.source_kind === "member" ? memberById.get(message.sender_id) : undefined;
             const answered = answersByMessage?.get(message.id);
             const decision = answered ?? decisionsByMessage?.get(message.id);
@@ -419,7 +420,7 @@ export function Chat({
                   {message.task_id && latestTaskMessages.get(message.task_id) === message.id && <button type="button" className="message-task" onClick={() => onOpenTask(message.task_id!)}>
                     <Icon name="tasks" size={15} />查看关联任务
                   </button>}
-                  {changed.byMessage.get(message.id)?.map(run =>
+                  {files?.map(run =>
                     <ChangeSummary key={run.run_id} run={run} onLocate={timeline.locate} />)}
                   {(message.route?.status !== "clarification" || !decisionsByMessage || decision) &&
                     <MessageRouting recovery={recovery.get(message.id)} message={message} members={activeMembers} memberNames={names} path={messagesPath} readOnly={readOnly}
@@ -430,6 +431,7 @@ export function Chat({
                 </div>
                 {message.source_kind === "member" && steps && steps.count > 0 ?
                   <ReplyProgress key={steps.turn_id} steps={steps} message={message} memberLabel={label(message)}
+                    changes={files?.find(run => run.run_id === steps.turn_id)}
                     waitingUntil={replies.waitingUntil(message, steps)}>{actions}</ReplyProgress> :
                   <div className="message-actions">{actions}</div>}
               </article>

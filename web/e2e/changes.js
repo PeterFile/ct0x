@@ -1,8 +1,10 @@
 async page => {
   const patches = [];
+  const runReads = [];
   page.on("request", request => {
     const url = new URL(request.url());
     if (url.pathname.includes("/changes/") && url.pathname.endsWith("/file")) patches.push(url.searchParams.get("key"));
+    if (url.pathname.endsWith("/changes") && url.searchParams.has("run_id")) runReads.push(url.searchParams.get("run_id"));
   });
   await page.setViewportSize({ width: 1440, height: 900 });
   const button = name => page.getByRole("button", { name, exact: true });
@@ -33,6 +35,8 @@ async page => {
   const trace = page.getByRole("dialog", { name: "追踪" });
   await trace.getByRole("button", { name: /编辑文件/ }).click({ timeout: 8000 });
   await trace.getByLabel("步骤详情").waitFor();
+  const traceChanges = trace.getByRole("button", { name: /5 个文件有变更/ });
+  if (await traceChanges.innerText() !== overview || runReads.length || patches.length) throw Error("消息追踪没有复用本轮变更");
   await trace.getByRole("button", { name: "关闭追踪" }).click();
   await trace.waitFor({ state: "detached" });
   await input.click();
@@ -123,5 +127,23 @@ async page => {
   } finally {
     await touch.close();
   }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button("Agent 运行日志").click();
+  const runs = page.getByRole("region", { name: "运行列表" });
+  await runs.getByRole("button", { name: /^已完成/ }).first().click();
+  const detail = page.getByRole("region", { name: "运行详情" });
+  const logs = detail.getByRole("button", { name: /5 个文件有变更/ });
+  if (await logs.innerText() !== overview || runReads.length !== 1) throw Error("运行日志没有读取本轮变更");
+  await page.screenshot({ path: "changes-run.png" });
+  await detail.getByRole("button", { name: "查看追踪" }).click();
+  await traceChanges.click();
+  await files.getByRole("button", { name: /note.txt/ }).click();
+  await diff.getByText("second", { exact: true }).waitFor();
+  if (await diff.innerText() !== text || runReads.length !== 1) throw Error("追踪差异与消息不一致或重复读取变更摘要");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  if (!await traceChanges.evaluate(el => el === document.activeElement)) throw Error("退出差异后没有回到本轮追踪");
+  await page.screenshot({ path: "changes-trace.png" });
+  await trace.getByRole("button", { name: "关闭追踪" }).click();
   return "changes-e2e passed";
 }

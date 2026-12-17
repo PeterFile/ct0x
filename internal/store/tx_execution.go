@@ -175,6 +175,11 @@ func (r repository) AgentRun(id domain.ID) (domain.AgentRun, error) {
 		}
 	}
 	run.WorkspaceAccess, err = r.runWorkingDirectory(run)
+	if err != nil {
+		return run, err
+	}
+	run.HasChanges, err = readOne(r, scanBool, `SELECT EXISTS(SELECT 1`+visibleChanges+`
+		WHERE x.turn_id=? AND x.project_id=? AND x.channel_id=? AND t.member_id=?)`, t.ID, t.ProjectID, t.ChannelID, t.MemberID)
 	return run, err
 }
 
