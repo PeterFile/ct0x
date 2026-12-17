@@ -48,7 +48,7 @@ func (s *Service) reserveMessageSteer(tx domain.Transaction, message domain.Mess
 	record := domain.SteerRecord{Scope: message.Scope, MessageID: message.ID, TurnID: turn.ID,
 		SessionID: session.ID, MemberID: member.ID, Generation: session.Generation, ClaimToken: turn.ClaimToken,
 		State: domain.SteerStatePending, UpdatedAt: now()}
-	if turn.State == domain.RunRunning && driver != nil {
+	if turn.State == domain.RunRunning && driver != nil && !sharedGitRequest(message) {
 		if target, available := driver.ActiveSteerTarget(session.ID, turn.ClaimToken); available {
 			record.Target = target
 		}

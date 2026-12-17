@@ -33,6 +33,7 @@ type run struct {
 	preexisting      map[string]bool
 	nativeBefore     *workspacefs.NativeSamples
 	projectBefore    *workspacefs.ProjectSnapshot
+	gitCommon        *gitDirectory
 }
 
 func (s *Service) Start(ctx context.Context) error {
@@ -528,6 +529,17 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 				AttemptID: attempt.ID, MemberID: w.MemberID, SourceRootID: g.ID, ResolvedRoot: g.ResolvedRoot, CreatedAt: at,
 			})
 		}
+		var gitCommon *gitDirectory
+		if len(pendingWrites) > 0 && w.TaskID == "" && node.ID == s.defaultNode {
+			writeGit, err := sharedGitBatch(tx, batch, trigger)
+			if err != nil {
+				return err
+			}
+			if writeGit {
+				gitCommon = projectGitDirectory(project.RootPath)
+				pendingWrites = gitCommon.claim(pendingWrites)
+			}
+		}
 		if len(pendingWrites) > 0 {
 			if err := rejectOverlappingExecutionRoots(tx, pendingWrites); err != nil {
 				return err
@@ -552,6 +564,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		}
 		job = run{subareaID: subarea, turn: turn, wakeup: w, member: member, attempt: attempt, session: session, project: project, sources: sources,
 			node:             node,
+			gitCommon:        gitCommon,
 			previousWorktree: previousWorktree,
 			worktreeEligible: len(sources) > 0 && task.Assignment != nil && task.Assignment.MemberID == member.ID}
 		return nil
