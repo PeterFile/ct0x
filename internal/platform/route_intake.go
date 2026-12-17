@@ -389,7 +389,7 @@ func (s *Service) routeWithoutModel(tx domain.Transaction, events *[]domain.Even
 		}
 		return true, completeRoutedChat(tx, events, intent, source, proposal, domain.MessageRouteResolved, detail, members)
 	}
-	if explicit && len(members) == 0 {
+	if explicit && (len(members) == 0 || unavailable && discussionRequest(source) == privateDiscussion) {
 		return true, finishMessageRoute(tx, events, intent, source, nil, domain.MessageRouteUnavailable, "指定成员当前不可用，请重新安排", nil)
 	}
 	if len(members) == 0 {
@@ -501,7 +501,7 @@ func currentWorkClause(text string, match func(string) bool) bool {
 }
 
 func chatWorkBlocked(r domain.Reader, source domain.Message) (bool, error) {
-	if messageWorkIntent(source) != workPossible || discussionFollowup(source) {
+	if messageWorkIntent(source) != workPossible || discussionFollowup(source) || discussionRequest(source) != publicChat {
 		return true, nil
 	}
 	if source.ReplyToMessageID == "" || explicitlyContinuesHeldWork(source) {
@@ -665,6 +665,9 @@ func clarifyMessageRoute(tx domain.Transaction, events *[]domain.Event, intent d
 }
 
 func completeRoutedChat(tx domain.Transaction, events *[]domain.Event, intent domain.DispatchIntent, source domain.Message, proposal *routeproposal.Proposal, status domain.MessageRouteStatus, detail string, recipients []domain.ID) error {
+	if len(recipients) > 1 && discussionRequest(source) == privateDiscussion {
+		recipients = recipients[:1]
+	}
 	out := domain.MessageResult{Message: source}
 	handled, err := beginUserDiscussion(tx, events, &out, recipients)
 	if err != nil {

@@ -39,7 +39,7 @@ func pendingRunBatch(r domain.Reader, first domain.Wakeup, trigger domain.Messag
 		return batch, through, err
 	}
 	through := trigger.Sequence
-	if first.Reason != "message" {
+	if first.Reason != "message" || discussionRequest(trigger) != publicChat {
 		return batch, through, nil
 	}
 	wakeups, err := r.PendingChatWakeups(first.Scope, first.MemberID, maxChatBatchCount)
@@ -74,7 +74,7 @@ func pendingRunBatch(r domain.Reader, first domain.Wakeup, trigger domain.Messag
 		if err != nil {
 			return nil, 0, err
 		}
-		if message.SubareaID != trigger.SubareaID {
+		if message.SubareaID != trigger.SubareaID || separateDiscussionInput(trigger, message) {
 			break
 		}
 		body, err := json.Marshal(message)
@@ -89,6 +89,18 @@ func pendingRunBatch(r domain.Reader, first domain.Wakeup, trigger domain.Messag
 		batch = append(batch, wake)
 	}
 	return batch, through, nil
+}
+
+func separateDiscussionInput(first, next domain.Message) bool {
+	switch discussionRequest(next) {
+	case privateDiscussion:
+		return true
+	case openDiscussion:
+		return next.ReplyToMessageID == "" || next.ReplyToMessageID != first.ReplyToMessageID ||
+			len(next.RecipientMemberIDs) != 0 || messageWorkIntent(next) != workHeld || jointDiscussion.MatchString(next.Content)
+	default:
+		return false
+	}
 }
 
 func claimRunBatch(tx domain.Transaction, turn domain.Turn, batch []domain.Wakeup) error {

@@ -193,6 +193,7 @@ type Reader interface {
 	Attachment(Scope, ID) (Attachment, error)
 	AttachmentDelivered(Scope, ID, ID) (bool, error)
 	Message(Scope, ID) (Message, error)
+	PrivateDiscussionReplies(Scope, ID) ([]Message, error)
 	LatestMessageDispatch(Scope, ID) (DispatchIntent, error)
 	PendingChannelRoutes(int) ([]DispatchIntent, error)
 	MessageRouteEvents(Scope, ID) ([]AuditEvent, error)

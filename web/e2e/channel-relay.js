@@ -57,11 +57,19 @@ async page => {
   await page.screenshot({ path: "relay.png" });
   await input.fill("你们讨论一下当前项目的技术栈");
   await input.press("Enter");
-  const decision = timeline.getByText("我们建议保留当前技术栈，先验证兼容性。", { exact: true });
-  const backstage = timeline.getByText(/我去问问队友|我建议保持轻量|我已经发给队友/);
+  const view = timeline.locator(".chat-markdown").getByText("我建议保持轻量，你怎么看？", { exact: true });
+  const reply = timeline.getByText("我倾向保留框架，先验证兼容性。", { exact: true });
+  const backstage = timeline.getByText(/我去问问队友|我已经发给队友|我来回应|已邀请成员|独立进程能隔离故障|额外进程会增加本机开销/);
+  await reply.waitFor();
+  await page.screenshot({ path: "discussion.png" });
+  if (await view.count() !== 1 || await backstage.count()) throw new Error("公开讨论缺少观点或夹带了协调消息");
+  await timeline.getByRole("button", { name: "我建议保持轻量，你怎么看？", exact: true }).waitFor();
+  await input.fill("你们私下讨论一下存储方案，只告诉我最终结论");
+  await input.press("Enter");
+  const decision = timeline.getByText("建议继续使用 SQLite，减少跨进程开销。", { exact: true });
   await decision.waitFor();
   if (await backstage.count()) throw new Error("后台讨论出现在频道里");
-  await page.screenshot({ path: "discussion.png" });
+  await page.screenshot({ path: "private-discussion.png" });
   await input.fill("请联系离线成员");
   await input.press("Enter");
   await timeline.getByText("联系未成功。", { exact: true }).waitFor();
@@ -76,7 +84,7 @@ async page => {
   await page.reload();
   await timeline.getByText("接话人已变更。", { exact: true }).waitFor();
   if (await answer.count() !== 1) throw new Error("刷新后原问题答复不唯一");
-  if (await decision.count() !== 1 || await backstage.count()) throw new Error("刷新后频道未能保留唯一讨论结论");
+  if (await view.count() !== 1 || await reply.count() !== 1 || await decision.count() !== 1 || await backstage.count()) throw new Error("刷新后频道未能保留唯一讨论结论");
   await button("管理频道 日常").click();
   await selection.getByRole("option", { name: "codex" }).waitFor({ state: "attached" });
   if (await selection.inputValue() !== await selection.getByRole("option", { name: "codex" }).getAttribute("value")) {

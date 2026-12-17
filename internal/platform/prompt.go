@@ -127,20 +127,29 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				if len(input.Pending) == 1 {
 					plan.discussion = discussionFor(job.wakeup, input.Pending[0])
 				}
-				switch plan.discussion {
-				case openDiscussion, directedDiscussion:
-					req.SystemPrompt += " If discussing with a teammate, send your short opinion privately to that teammate using send_message with recipient_member_ids. After delivery end your turn immediately without a public reply. Never sleep, poll history or run shell commands to wait."
-				case reviewOpinion:
-					req.SystemPrompt += " Discuss privately. Respond to the opinion by sending one short point back to its sender using send_message with recipient_member_ids, then end your turn immediately. Never sleep, poll history or run shell commands to wait. If already settled, reply directly with the joint conclusion in one or two short sentences instead."
-				case summarizeDiscussion:
-					req.SystemPrompt += " Discussion complete. Reply directly with the joint conclusion in one or two short sentences. Mention any unresolved disagreement. Do not send another message or report the process."
-				case publicChat:
-					if len(input.Pending) == 1 && memberAllowsTool(job.member, domain.ToolSendMessage) {
-						req.SystemPrompt += " When asked to discuss together, address your peer directly. Lead with your view and skip recaps. Ask only if needed. Use send_message with recipient_member_ids. If this is your entire reply, set as_reply=true and end your turn immediately on full delivery. A peer sharing the project may need you to finish first. Never sleep, poll history or run shell commands to wait for a reply."
-					}
+				if plan.discussion != publicChat {
+					req.SystemPrompt += " Discuss only. Do not change files or assign work. Give one point and its reason, without coordination, recaps, plans or status updates. For a final answer wrap only the publishable point in <opinion>...</opinion>. After send_message succeeds, end your turn immediately without another answer. Never sleep, poll history or run shell commands to wait."
 				}
-				req.SystemPrompt += mainChatPrompt
-				if teamCoordinator(p, job.member.ID) && !isDiscussionWake(job.wakeup.Reason) {
+				switch plan.discussion {
+				case openDiscussion:
+					req.SystemPrompt += " Discuss in public. Address the previous point. To invite or challenge peers, call send_message once with your view and specific questions in content, all their IDs in recipient_member_ids and as_reply=true. This message is the invitation. Only invite if useful. Otherwise answer directly or stop if settled. Summarize only when it adds value."
+				case privateDiscussion:
+					req.SystemPrompt += " Discuss privately. Send your point to relevant peers together via send_message. If the user selected several members, include the other selected members only. If nobody fits, give your own conclusion directly."
+				case reviewOpinion:
+					req.SystemPrompt += " Return your point privately to the sender. Your final answer or send_message to the sender goes only to the initiator."
+				case summarizeDiscussion:
+					input.Pending, err = tx.PrivateDiscussionReplies(scope, input.Pending[0].ReplyToMessageID)
+					if err != nil {
+						return err
+					}
+					if len(input.Pending) == 0 {
+						return domain.PreconditionFailed
+					}
+					req.SystemPrompt += " Give only the joint conclusion and any remaining disagreement. Do not quote the private exchange or send another message."
+				case publicChat:
+					req.SystemPrompt += mainChatPrompt
+				}
+				if plan.discussion == publicChat && teamCoordinator(p, job.member.ID) && !isDiscussionWake(job.wakeup.Reason) {
 					req.SystemPrompt += coordinatorPrompt
 					if memberAllowsTool(job.member, domain.ToolChannelTodos) {
 						req.SystemPrompt += " 用 channel_todos 管理共有待办。"
@@ -289,7 +298,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			return err
 		}
 		status := s.nodeProviderStatus(job.node, job.member.ProviderID)
-		plan.canAsk = !guest && job.wakeup.Reason != "work_handback" && memberAllowsTool(job.member, domain.ToolProposeTaskDecision)
+		plan.canAsk = plan.discussion.canAsk() && !guest && job.wakeup.Reason != "work_handback" && memberAllowsTool(job.member, domain.ToolProposeTaskDecision)
 		if plan.canAsk && s.supportsMCPTools(status) {
 			req.SystemPrompt += " 确有取舍用 propose_task_decision 的 items 合并提问并说明选项影响，待回答后继续。"
 		}

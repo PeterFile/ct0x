@@ -140,8 +140,12 @@ func sendDiscussionEvent(tx domain.Transaction, events *[]domain.Event, sent *do
 		}
 	}
 	event.Kind, event.RecipientID = domain.DiscussionReply, fallback
+	reason, edge := discussionInvitation, rootBudgetDiscussion
+	if sent.Message.Background && event.RelatedInvitationID != "" {
+		reason, edge = discussionReply, rootBudgetFollowup
+	}
 	for _, recipient := range recipients {
-		activity, stop, err := prepareRootBudgetEdge(tx, events, base, event.ActorID, recipient, sent.Message.TaskID, rootBudgetDiscussion, p)
+		activity, stop, err := prepareRootBudgetEdge(tx, events, base, event.ActorID, recipient, sent.Message.TaskID, edge, p)
 		if err != nil {
 			return err
 		}
@@ -153,7 +157,7 @@ func sendDiscussionEvent(tx domain.Transaction, events *[]domain.Event, sent *do
 			}
 			continue
 		}
-		d, err := enqueue(tx, events, sent.Message, recipient, domain.Wakeup{Reason: discussionInvitation})
+		d, err := enqueue(tx, events, sent.Message, recipient, domain.Wakeup{Reason: reason})
 		if err != nil {
 			return err
 		}
@@ -161,7 +165,10 @@ func sendDiscussionEvent(tx domain.Transaction, events *[]domain.Event, sent *do
 			return err
 		}
 		if event.DeliveryID == "" {
-			event.Kind, event.RecipientID, event.DeliveryID = domain.DiscussionInvite, recipient, d.ID
+			event.RecipientID, event.DeliveryID = recipient, d.ID
+			if reason == discussionInvitation {
+				event.Kind = domain.DiscussionInvite
+			}
 			if outcome == "wake_budget" {
 				outcome = "wake_budget_partial"
 			}
@@ -241,6 +248,14 @@ func (s *Service) routeDiscussionTurn(tx domain.Transaction, events *[]domain.Ev
 		outcome = "policy_changed"
 	case len(recipients) == 0:
 		outcome = "no_followup"
+	case sent.Message.Background:
+		if branch.Depth != 1 || len(recipients) != 1 || recipients[0] != branch.RootInviterID {
+			return domain.Forbidden
+		}
+		if branch.Step < branch.TargetedWakes {
+			outcome = "collecting"
+		}
+		remaining = 1
 	case event.Route.Depth > min(branch.MaxInviteHops, p.MaxInviteHops):
 		outcome = "hop_limit"
 	case remaining <= 0:
@@ -365,7 +380,7 @@ func discussionWakeAllowed(r domain.Reader, w domain.Wakeup) (bool, error) {
 		return false, err
 	}
 	if branch.Closed || !discussionPolicyMatches(branch, p) ||
-		branch.Depth > min(branch.MaxInviteHops, p.MaxInviteHops) ||
+		w.Reason == discussionInvitation && branch.Depth > min(branch.MaxInviteHops, p.MaxInviteHops) ||
 		branch.TargetedWakes > min(branch.MaxTargetedWakes, p.DiscussionBudget) {
 		return false, nil
 	}

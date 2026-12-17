@@ -78,7 +78,16 @@ func TestChannelRelayBrowser(t *testing.T) {
 			}
 			text = "我已经发给队友了，等他补充。"
 		} else if prompt == "我建议保持轻量，你怎么看？" {
-			text = "我们建议保留当前技术栈，先验证兼容性。"
+			text = "我来回应。<opinion>我倾向保留框架，先验证兼容性。</opinion>"
+		} else if prompt == "你们私下讨论一下存储方案，只告诉我最终结论" {
+			if _, err := budgetedDiscussionPost(f, id, "private", "独立进程能隔离故障。", recipient); err != nil {
+				return domain.ExecutionReceipt{}, err
+			}
+			text = "已邀请成员。"
+		} else if prompt == "独立进程能隔离故障。" {
+			text = "额外进程会增加本机开销。"
+		} else if prompt == "额外进程会增加本机开销。" {
+			text = "建议继续使用 SQLite，减少跨进程开销。"
 		} else if id.MemberID == recipient {
 			text = "我能帮助团队编写和检查代码。"
 			if prompt == "现在谁接话" {
@@ -149,7 +158,7 @@ func TestChannelRelayBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("messages=%d deliveries=%d wakes=%d tasks=%d policies=%d repliesWithRootQuote=%d router=%d", messages, deliveries, wakes, tasks, policies, quotes, routed.Load())
-	if messages != 9 || deliveries != 5 || wakes != 5 || tasks != 0 || policies != 0 || quotes != 1 || routed.Load() != 0 {
+	if messages != 13 || deliveries != 8 || wakes != 8 || tasks != 0 || policies != 0 || quotes != 1 || routed.Load() != 0 {
 		t.Fatal("定向讨论记录不符")
 	}
 }

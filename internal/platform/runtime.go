@@ -1220,8 +1220,10 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			if err != nil {
 				return err
 			}
-			if forwarded {
+			if forwarded || t.ReplyMessageID != "" {
 				receipt.Text = ""
+			} else if plan.discussion != publicChat {
+				receipt.Text = discussionBody(receipt.Text)
 			}
 		}
 		t.UpdatedAt, t.Reason = now(), receipt.Reason
@@ -1252,7 +1254,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		}
 		t.Reason = receipt.Reason
 		terminal := workerTerminal && scheduler.ProvenTerminal(receipt.State)
-		if plan.document.source != "" && (!terminal || receipt.State != domain.RunSucceeded) {
+		if (plan.document.source != "" || plan.discussion != publicChat) && (!terminal || receipt.State != domain.RunSucceeded || t.CancelRequestedAt != nil) {
 			receipt.Text = ""
 		}
 		if !terminal {
@@ -1275,14 +1277,9 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 					return err
 				}
 			}
-			if plan.discussion == openDiscussion && t.CancelRequestedAt == nil && t.AcceptedAt != nil && receipt.State == domain.RunSucceeded &&
-				validMessageInput(domain.MessageInput{Content: receipt.Text}) {
-				sent, err := s.inviteOnlyPeer(tx, events, t, receipt.Text)
-				if err != nil {
+			if receipt.Text != "" && receipt.State == domain.RunSucceeded && (plan.discussion == reviewOpinion || plan.discussion == privateDiscussion) {
+				if err := s.finishPrivateOpinion(tx, events, t, plan.discussion); err != nil {
 					return err
-				}
-				if sent {
-					receipt.Text = ""
 				}
 			}
 			if receipt.Text != "" && receipt.State == domain.RunSucceeded && t.ReplyMessageID == "" && !usesTaskLocalContext(job.wakeup.Reason) {
@@ -1297,7 +1294,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 						task.Status != domain.TaskHandoverPending
 				}
 				replyTo := plan.document.source
-				if job.wakeup.Reason == independentReply {
+				if job.wakeup.Reason == independentReply || plan.discussion != publicChat {
 					delivery, err := tx.Delivery(t.Scope, t.DeliveryID)
 					if err != nil {
 						return err
@@ -1319,13 +1316,19 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 						current = err == nil
 						if current {
 							current, err = discussionTaskCurrent(tx, branch.Discussion)
-							if branch.TaskTurnID == "" {
-								replyTo = branch.TriggerMessageID
-							}
 							if err != nil {
 								return err
 							}
+							if branch.TaskTurnID == "" && plan.discussion != openDiscussion {
+								replyTo = branch.TriggerMessageID
+							}
 						}
+					}
+				}
+				if current && discussing && plan.discussion == openDiscussion {
+					replyTo, err = discussionReplySource(tx, t, replyTo)
+					if err != nil {
+						return err
 					}
 				}
 				if current {

@@ -124,8 +124,8 @@ func (r repository) Discussion(scope domain.Scope, sourceMessageID domain.ID) (d
 			return d, domain.PreconditionFailed
 		}
 		d.Versioned = true
-		d.TargetedWakes += e.wakes
-		if e.wakes > 0 {
+		if e.kind == domain.DiscussionInvite && e.wakes > 0 {
+			d.TargetedWakes += e.wakes
 			d.InviteHops = max(d.InviteHops, metadata.Depth)
 		}
 	}
