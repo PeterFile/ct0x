@@ -45,6 +45,11 @@ func checkQuietDiscussion(t *testing.T, text string) {
 			}
 		}
 		stream("我去问问")
+		tools, err := f.s.ListMemberTools(f.ctx, run.id)
+		if err != nil || run.request.OpenQuestion != nil || slices.Contains(tools, domain.ToolProposeTaskDecision) ||
+			slices.Contains(tools, domain.ToolPublishRunExplanation) || slices.Contains(tools, domain.ToolCreateTask) {
+			t.Fatalf("私下讨论中出现公开发布或派工工具 %v %v", tools, err)
+		}
 		input := map[string]any{
 			"idempotency_key": "contribution", "content": body, "recipient_member_ids": []domain.ID{target.ID},
 		}
@@ -521,5 +526,27 @@ func TestPeerDiscussionKeepsSoloChatLive(t *testing.T) {
 				t.Fatal("未保留完整答复")
 			}
 		})
+	}
+}
+
+func TestPeerDiscussionSeparatesQuotedInvitations(t *testing.T) {
+	f := newFixture(t)
+	a := f.member(t, "接话人", domain.Permanent)
+	setChatDefault(t, f, a.ID, "choose")
+	root := f.routedMessage(t, domain.MessageInput{Content: "移除本地缓存", RecipientMemberIDs: []domain.ID{"unavailable"}}, key("root"), fixtureRouteSpec{})
+	ready := budgetedDiscussionProvider(f)
+	texts := []string{"已有性能记录吗？", "你们一起讨论一下，取消缓存会怎样", "私下讨论一下缓存策略", "旧数据还在吗？"}
+	for _, content := range texts {
+		f.routedMessage(t, domain.MessageInput{Content: content, ReplyToMessageID: root.Message.ID}, key(content), fixtureRouteSpec{})
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range texts {
+		run := takeBudgetedDiscussionRuns(t, ready, f.scope, a)[a.ID]
+		if got := runInput(t, run.request); got != text {
+			t.Fatalf("同一引用的普通问题和讨论投递错位，收到 %q，预期 %q", got, text)
+		}
+		run.finish <- "可以保留缓存。"
 	}
 }

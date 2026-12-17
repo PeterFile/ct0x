@@ -1290,13 +1290,19 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 						current = err == nil
 						if current {
 							current, err = discussionTaskCurrent(tx, branch.Discussion)
-							if branch.TaskTurnID == "" && plan.discussion != openDiscussion {
-								replyTo = branch.TriggerMessageID
-							}
 							if err != nil {
 								return err
 							}
+							if branch.TaskTurnID == "" && plan.discussion != openDiscussion {
+								replyTo = branch.TriggerMessageID
+							}
 						}
+					}
+				}
+				if current && discussing && plan.discussion == openDiscussion {
+					replyTo, err = discussionReplySource(tx, t, replyTo)
+					if err != nil {
+						return err
 					}
 				}
 				if current {
