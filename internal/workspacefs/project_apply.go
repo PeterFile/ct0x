@@ -49,6 +49,11 @@ func ApplyProjectEdit(ctx context.Context, source NativeInventoryRoot, edit Proj
 	defer root.Close()
 	var journal *projectApplyJournal
 	dir, name := path.Dir(edit.Path), path.Base(edit.Path)
+	for ancestor := dir; ancestor != "."; ancestor = path.Dir(ancestor) {
+		if _, err := root.root.Lstat(path.Join(ancestor, ".git")); !errors.Is(err, os.ErrNotExist) {
+			return out, errors.Join(ErrConflict, errors.New("无法排除嵌套 Git 仓库，请单独核对该路径"), err)
+		}
+	}
 	parent, err := openDirAt(root.root, dir)
 	if errors.Is(err, os.ErrNotExist) {
 		if edit.After == nil {

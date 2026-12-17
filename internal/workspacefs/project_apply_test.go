@@ -102,6 +102,59 @@ func TestApplyProjectEditConflictRetainsVersions(t *testing.T) {
 	}
 }
 
+func TestApplyProjectEditProtectsNestedRepositories(t *testing.T) {
+	for _, kind := range []string{"plain-parent", "untracked", "gitlink", "linked-worktree"} {
+		t.Run(kind, func(t *testing.T) {
+			root := applyTestRoot(t)
+			if kind != "plain-parent" {
+				newReviewRepository(t, root.Path)
+			}
+			module := filepath.Join(root.Path, "packages/module")
+			if kind == "linked-worktree" {
+				reviewGit(t, root.Path, "worktree", "add", "--detach", module, "HEAD")
+			} else {
+				must(t, os.MkdirAll(module, 0700))
+				newReviewRepository(t, module)
+			}
+			must(t, os.Mkdir(filepath.Join(module, "docs"), 0700))
+			writeWorktreeFile(t, module, "docs/report", "base")
+			reviewGit(t, module, "add", "docs/report")
+			reviewGit(t, module, "commit", "-m", "report")
+			if kind == "gitlink" {
+				reviewGit(t, root.Path, "add", "packages/module")
+				reviewGit(t, root.Path, "commit", "-m", "module")
+			}
+			writeWorktreeFile(t, module, "docs/report", "staged")
+			reviewGit(t, module, "add", "docs/report")
+			writeWorktreeFile(t, module, "docs/report", "draft")
+			writeWorktreeFile(t, module, "notes", "untracked")
+			recovery := viewDir(t)
+			for _, edit := range []ProjectEdit{
+				{"packages/module/docs/report", &ProjectFile{[]byte("draft"), 0600}, projectText("replace")},
+				{"packages/module/notes", &ProjectFile{[]byte("untracked"), 0600}, nil},
+				{"packages/module/new/notes", nil, projectText("add")},
+			} {
+				result, err := ApplyProjectEdit(t.Context(), root, edit, recovery)
+				if !errors.Is(err, ErrConflict) || result.Applied {
+					t.Errorf("未保护嵌套仓库中的 %s，结果为 %+v %v", edit.Path, result, err)
+				}
+			}
+			checkProjectText(t, filepath.Join(module, "docs/report"), "draft")
+			checkProjectText(t, filepath.Join(module, "notes"), "untracked")
+			if reviewGit(t, module, "show", ":docs/report") != "staged" {
+				t.Fatal("嵌套仓库的暂存内容发生变化")
+			}
+			if _, err := os.Stat(filepath.Join(module, "new")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("嵌套仓库中不应创建目录 %v", err)
+			}
+			sibling := ProjectEdit{"packages/module2/result", nil, projectText("ok")}
+			_, err := ApplyProjectEdit(t.Context(), root, sibling, recovery)
+			must(t, err)
+			checkProjectText(t, filepath.Join(root.Path, sibling.Path), "ok")
+		})
+	}
+}
+
 func TestApplyProjectEditRacingWriters(t *testing.T) {
 	for _, same := range []bool{false, true} {
 		root := applyTestRoot(t)
