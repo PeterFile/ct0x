@@ -6,13 +6,14 @@ import (
 	"strings"
 	"testing"
 
+	"agentworkspace/internal/contextpack"
 	"agentworkspace/internal/domain"
 )
 
-func promptBudget(t *testing.T, req domain.RunRequest) map[string]int {
+func promptBudget(t *testing.T, req domain.RunRequest) *contextpack.CollaborationBudget {
 	t.Helper()
 	var packet struct {
-		Budget map[string]int `json:"collaboration_budget"`
+		Budget *contextpack.CollaborationBudget `json:"collaboration_budget"`
 	}
 	if err := json.Unmarshal([]byte(req.Prompt), &packet); err != nil {
 		t.Fatal(err)
@@ -34,13 +35,12 @@ func TestDiscussionBudgetInPrompt(t *testing.T) {
 	for i, member := range []domain.Member{lead, peer, lead} {
 		run := takeBudgetedDiscussionRuns(t, ready, scope, member)[member.ID]
 		budget := promptBudget(t, run.request)
-		wakes, hasWakes := budget["directed_wakeups_left"]
-		hops, hasHops := budget["discussion_hops_left"]
-		if !hasWakes || !hasHops || wakes != 2-i || hops != 2-i || budget["new_turns_left"] != 7-i ||
-			budget["shared_runtime_seconds_left"] <= 0 || budget["shared_runtime_seconds_left"] > 1800 {
+		if budget == nil || budget.DiscussionHopsLeft == nil || *budget.DiscussionHopsLeft != 2-i ||
+			budget.DirectedWakeupsLeft != 2-i || budget.NewTurnsLeft != 7-i ||
+			budget.SharedRuntimeSecondsLeft <= 0 || budget.SharedRuntimeSecondsLeft > 1800 {
 			t.Fatalf("第 %d 轮协作余量不符 %v", i+1, budget)
 		}
-		if _, ok := budget["task_delegations_left"]; ok {
+		if budget.TaskDelegationsLeft != nil || budget.DelegationDepthLeft != nil {
 			t.Fatal("讨论中出现任务委派余量")
 		}
 		switch i {
@@ -63,7 +63,8 @@ func TestDelegationBudgetInResumedPrompt(t *testing.T) {
 	f := collaborationSetup(t, false)
 	owner := f.next(t)
 	budget := promptBudget(t, owner.request)
-	if budget["task_delegations_left"] != 4 || budget["delegation_depth_left"] != 1 || budget["directed_wakeups_left"] != 4 {
+	if budget == nil || budget.TaskDelegationsLeft == nil || *budget.TaskDelegationsLeft != 4 ||
+		budget.DelegationDepthLeft == nil || *budget.DelegationDepthLeft != 1 || budget.DirectedWakeupsLeft != 4 {
 		t.Fatalf("委派前协作余量不符 %v", budget)
 	}
 	work, err := f.s.DelegateWork(f.ctx, f.scope, f.task.ID, domain.DelegationInput{DelegateMemberID: f.child.ID, Question: "复核样本"}, key("delegate"))
@@ -83,7 +84,7 @@ func TestDelegationBudgetInResumedPrompt(t *testing.T) {
 	defer close(resumed.release)
 	budget = promptBudget(t, resumed.request)
 	if resumed.request.NativeSessionID == "" || resumed.request.SessionID != owner.request.SessionID ||
-		budget["task_delegations_left"] != 3 || budget["directed_wakeups_left"] != 3 || budget["new_turns_left"] != 5 {
+		budget == nil || budget.TaskDelegationsLeft == nil || *budget.TaskDelegationsLeft != 3 || budget.DirectedWakeupsLeft != 3 || budget.NewTurnsLeft != 5 {
 		t.Fatalf("委派交回后续接时没有刷新协作余量 %v", budget)
 	}
 }
