@@ -38,10 +38,15 @@ func TestQuestionTaskRoundTrip(t *testing.T) {
 		t.Helper()
 		return toolResponse[domain.Decision](t, f.tool(owner, domain.MemberMCPPath, "propose_task_decision", body))
 	}
-	first := ask(args)
-	if !strings.Contains(owner.request.SystemPrompt, "propose_task_decision") {
-		t.Fatal("负责人未收到可用的提问工具提示")
+	if owner.request.OpenQuestion == nil || !slices.Contains(checkPromptTools(t, f.fixture, owner.identity, owner.request), domain.ToolProposeTaskDecision) {
+		t.Fatal("负责人未收到原生和平台提问入口")
 	}
+	for _, rule := range []string{"one simple question", "native", "multiple questions", "multi-select", "impact", "once", "wait for the answer", "no permissions"} {
+		if !strings.Contains(owner.request.SystemPrompt, rule) {
+			t.Errorf("提问指引缺少 %q", rule)
+		}
+	}
+	first := ask(args)
 	if retry := ask(args); retry.ID != first.ID || retry.SourceMessageID != first.SourceMessageID {
 		t.Fatal("工具重试重复提问")
 	}

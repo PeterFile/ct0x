@@ -10,6 +10,55 @@ import (
 	"agentworkspace/internal/domain"
 )
 
+func TestTaskOwnerPromptFollowsToolAccess(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		route         bool
+		grants        []domain.ToolName
+		ask, delegate bool
+	}{
+		{"native only", false, nil, true, false},
+		{"restricted", true, []domain.ToolName{domain.ToolReadHistory}, false, false},
+		{"delegate without messaging", true, []domain.ToolName{domain.ToolDelegateWork}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &statusTestProvider{testProvider: &testProvider{runs: make(chan domain.RunRequest, 1)}}
+			f, _, _ := prepareProviderStatusFixture(t, p)
+			status := installedProvider
+			status.MCPToolRoute = tc.route
+			p.selected.Store(status)
+			admin := f.member(t, "协调员", domain.Permanent)
+			owner, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{
+				Name: "负责人", Role: "执行", ProviderID: "test", Lifecycle: domain.Permanent, Tools: tc.grants}, key("owner"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{
+				Enabled: true, AllowPreparation: true, DiscussionBudget: 4, CoordinatorMemberID: admin.ID}, key("policy")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.s.CreateTask(f.ctx, f.scope, domain.TaskInput{Title: "核对导出样本", AssigneeMemberID: owner.ID}, key("task")); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			req := nextRun(t, f.p)
+			prompt := req.SystemPrompt
+			if !strings.Contains(prompt, "original project directory") || !strings.Contains(prompt, "attribute") || !strings.Contains(prompt, "drafts") {
+				t.Error("项目交接缺少核对原目录、变更归属或保留草稿的要求")
+			}
+			if (req.OpenQuestion != nil) != tc.ask || strings.Contains(prompt, "one simple question") != tc.ask || strings.Contains(prompt, "multi-select") {
+				t.Error("提问指引和本轮原生或平台提问能力不符")
+			}
+			if strings.Contains(prompt, "after delegating") != tc.delegate || strings.Contains(prompt, string(admin.ID)) ||
+				strings.Contains(prompt, "only after completing") != tc.route {
+				t.Error("分工、增员或补充要求确认指引和本轮工具不符")
+			}
+		})
+	}
+}
+
 func TestTaskOwnerPromptUsesCurrentGoalScope(t *testing.T) {
 	f := newFixture(t)
 	owner := f.member(t, "样本整理负责人", domain.Permanent)
