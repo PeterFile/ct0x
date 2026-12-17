@@ -52,7 +52,7 @@ func TestTaskOwnerPromptFollowsToolAccess(t *testing.T) {
 				t.Error("提问指引和本轮原生或平台提问能力不符")
 			}
 			if strings.Contains(prompt, "after delegating") != tc.delegate || strings.Contains(prompt, string(admin.ID)) ||
-				strings.Contains(prompt, "only after completing") != tc.route {
+				strings.Contains(prompt, "confirmation tool") != tc.route || strings.Contains(prompt, "awaiting confirmation") == tc.route {
 				t.Error("分工、增员或补充要求确认指引和本轮工具不符")
 			}
 		})

@@ -74,7 +74,8 @@ func TestTurnMemberCatalog(t *testing.T) {
 		strings.Contains(prompt, "original project directory") || strings.Contains(prompt, "原目录") {
 		t.Error("无目录任务应交代补充要求的处理职责，不能要求核对原目录")
 	}
-	for _, duty := range []string{"only after completing", "verify", "user's language", "after delegating", "all reports arrive", "any delegation fails", string(f.coordinator.ID), "task ID", "role you need"} {
+	for _, duty := range []string{"confirmation tool", "only after completing", "verify", "user's language", "after delegating",
+		"all reports arrive", "any delegation fails", string(f.coordinator.ID), "task ID", "role you need"} {
 		if !strings.Contains(work.request.SystemPrompt, duty) {
 			t.Errorf("负责人缺少职责说明 %q", duty)
 		}
@@ -116,7 +117,8 @@ func TestTurnMemberCatalog(t *testing.T) {
 		strings.Contains(prompt, "working copy") || strings.Contains(prompt, "原生 CLI") || strings.Contains(prompt, "工作副本") ||
 		strings.Contains(prompt, "confirm_work_input") || strings.Contains(prompt+instruction, "handback_work") ||
 		!strings.Contains(instruction, "conclusion") || !strings.Contains(instruction, "evidence") ||
-		strings.Count(prompt+instruction, "delegator") != 1 || strings.Count(helper.request.Prompt, `"handback_work"`) != 1 {
+		!strings.Contains(instruction, "delegator") || strings.Count(prompt+instruction, "handback tool") != 1 ||
+		strings.Count(helper.request.Prompt, `"handback_work"`) != 1 {
 		t.Errorf("受托成员应只收到委派职责和一次交回指引，实际系统提示为 %q", prompt)
 	}
 	args := fmt.Sprintf(`{"idempotency_key":"forbidden","task_id":%q,"question":"请确认"}`, f.task.ID)

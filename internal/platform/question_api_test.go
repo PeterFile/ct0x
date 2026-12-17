@@ -41,7 +41,10 @@ func TestQuestionTaskRoundTrip(t *testing.T) {
 	if owner.request.OpenQuestion == nil || !slices.Contains(checkPromptTools(t, f.fixture, owner.identity, owner.request), domain.ToolProposeTaskDecision) {
 		t.Fatal("负责人未收到原生和平台提问入口")
 	}
-	for _, rule := range []string{"one simple question", "native", "multiple questions", "multi-select", "impact", "once", "wait for the answer", "no permissions"} {
+	if !strings.Contains(owner.request.SystemPrompt, "业务答复不批准操作") && !strings.Contains(owner.request.SystemPrompt, "Answers to work questions do not authorize operations.") {
+		t.Error("提问时缺少答复不能批准操作的约束")
+	}
+	for _, rule := range []string{"one simple question", "native", "multiple questions", "multi-select", "impact", "once", "wait for the answer"} {
 		if !strings.Contains(owner.request.SystemPrompt, rule) {
 			t.Errorf("提问指引缺少 %q", rule)
 		}
