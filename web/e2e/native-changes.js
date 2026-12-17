@@ -5,7 +5,7 @@ async page => {
   await button("群").click();
   const timeline = page.getByRole("region", { name: "消息时间线" });
   const answer = timeline.getByRole("article").filter({ hasText: "已更新" });
-  const summary = answer.getByRole("button", { name: /5 个文件有变更.*原目录 · 运行期间观察到/ });
+  const summary = answer.getByRole("button", { name: /5 个文件有变更.*原目录 · 运行期间观察到，归属不确定/ });
   await summary.waitFor();
   if (await timeline.getByRole("button", { name: /个文件有变更/ }).count() !== 1 ||
       (await summary.innerText()).includes("合入")) throw new Error("原目录变更摘要误标工作树或回复");
@@ -13,7 +13,7 @@ async page => {
   await summary.click();
   const dialog = page.getByRole("dialog", { name: "本次变更" });
   await dialog.getByText(/可能包含同时进行的其他改动/).waitFor();
-  await dialog.getByRole("button", { name: /note.txt/ }).click();
+  await dialog.getByRole("button", { name: /note.txt.*归属不确定/ }).click();
   const diff = dialog.getByRole("region", { name: "文件差异" });
   await diff.getByText("改写", { exact: true }).waitFor();
   const text = await dialog.innerText();

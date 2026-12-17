@@ -15,7 +15,9 @@ function RecordedDiff({ run, file }: { run: RunChanges; file: FileChange }) {
   return <section className="worktree-review-diff" aria-label="文件差异" tabIndex={0}>
     <h3>{file.path}</h3>
     {file.old_path && <p>原路径 <code>{file.old_path}</code></p>}
-    <p className="muted">运行前后的差异可能包含同时进行的其他改动，例如你或其他程序保存的内容。</p>
+    {file.attribution === "isolated" ? <p className="muted">差异来自{run.member_name || run.member_id}本轮的独立副本。</p> :
+      file.attribution === "conflict" ? <p className="change-warning">文件有冲突。这里显示本轮保留的改动，未写入原目录。</p> :
+      <p className="muted">归属不确定。运行前后的差异可能包含同时进行的其他改动，例如你或其他程序保存的内容。</p>}
     {file.preexisting && <p className="change-warning">运行前原目录已有改动。{run.source === "worktree" && "差异仅显示本次工作树变更。"}</p>}
     {file.preexisting === undefined && <p className="muted">无法确认该文件在运行前是否已有改动。</p>}
     {(file.partial || data?.partial) && <p className="change-warning">差异记录不完整。</p>}
@@ -56,7 +58,8 @@ export default function ChangesDialog({ run, onLocate, onClose }: ChangeProps & 
             <button type="button" aria-pressed={current.key === file.key} onClick={() => setSelected(file.key)}>
               <span className="change-path">
                 {file.old_path && <span>{file.old_path} → </span>}{file.path}
-                <small>{run.source === "native" ? "原目录" : "工作树"} · 仅观察到</small>
+                <small>{run.source === "native" ? "原目录" : "工作树"} · {file.attribution === "isolated" ? "本轮改动" :
+                  file.attribution === "conflict" ? "有冲突" : "归属不确定"}</small>
               </span>
               <small data-change={file.type}>{changeLabels[file.type]}</small>
               {file.binary ? <small>二进制</small> : <LineCounts files={[file]} />}

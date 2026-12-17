@@ -35,8 +35,10 @@ function worktreeSource(run: RunChanges) {
 }
 
 export function changeOverview(run: RunChanges) {
-  const source = run.source === "native" ? ["原目录", "运行期间观察到", statuses[run.run_state]] :
-    [worktreeSource(run), "运行期间观察到"];
+  const attribution = run.attribution === "isolated" ? (run.member_name || run.member_id) + "的改动" :
+    run.attribution === "conflict" ? "有冲突" : "运行期间观察到，归属不确定";
+  const source = run.source === "native" ? ["原目录", attribution, statuses[run.run_state]] :
+    [worktreeSource(run), attribution];
   return { source: source.filter(Boolean).join(" · "), counts: <LineCounts files={run.files} /> };
 }
 
