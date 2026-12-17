@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func applyTestRoot(t *testing.T) NativeInventoryRoot {
@@ -293,5 +295,55 @@ func TestApplyProjectEditKeepsLineBoundaries(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestApplyProjectEditPreservesExtendedAttributes(t *testing.T) {
+	root := applyTestRoot(t)
+	file := filepath.Join(root.Path, "data")
+	must(t, os.WriteFile(file, []byte("original"), 0644))
+	const key = "user.agentworkspace"
+	if err := unix.Setxattr(file, key, []byte("label"), 0); err != nil {
+		t.Skip(err)
+	}
+	dir := filepath.Join(t.TempDir(), "recovery")
+	result, err := ApplyProjectEdit(t.Context(), root, ProjectEdit{"data", projectText("original"), projectText("own")}, dir)
+	if !errors.Is(err, ErrConflict) || result.Applied {
+		t.Fatalf("原文件含扩展属性仍被替换 %+v %v", result, err)
+	}
+	checkProjectText(t, file, "original")
+	label := make([]byte, 16)
+	n, err := unix.Getxattr(file, key, label)
+	must(t, err)
+	if string(label[:n]) != "label" {
+		t.Fatalf("扩展属性丢失 %q", label[:n])
+	}
+}
+
+func TestApplyProjectEditChecksParentOnRetry(t *testing.T) {
+	for _, edit := range []ProjectEdit{{"docs/item", nil, projectText("agent")}, {"docs/item", projectText("before"), nil}} {
+		root := applyTestRoot(t)
+		parent := filepath.Join(root.Path, "docs")
+		recovery := filepath.Join(t.TempDir(), "recovery")
+		if edit.After == nil {
+			must(t, os.Mkdir(parent, 0700))
+			must(t, os.WriteFile(filepath.Join(parent, "item"), []byte("user"), 0644))
+		}
+		_, err := ApplyProjectEdit(t.Context(), root, edit, recovery)
+		if edit.After == nil && !errors.Is(err, ErrConflict) || edit.After != nil && err != nil {
+			t.Fatalf("首次应用结果不符 %v", err)
+		}
+		must(t, os.Rename(parent, filepath.Join(root.Path, "moved")))
+		if _, err := ApplyProjectEdit(t.Context(), root, edit, recovery); !errors.Is(err, ErrConflict) {
+			t.Errorf("重试忽略了父目录变化 %v", err)
+		}
+		if _, err := os.Stat(parent); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("重建了已被用户移走的目录 %v", err)
+		}
+		must(t, os.Mkdir(parent, 0700))
+		must(t, os.WriteFile(filepath.Join(parent, "item"), []byte("agent"), 0644))
+		if _, err := ApplyProjectEdit(t.Context(), root, edit, recovery); !errors.Is(err, ErrConflict) {
+			t.Fatalf("重试接受了不同身份的父目录 %v", err)
+		}
 	}
 }

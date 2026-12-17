@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 var applyingProjectPaths sync.Map
@@ -47,11 +49,16 @@ func ApplyProjectEdit(ctx context.Context, source NativeInventoryRoot, edit Proj
 	defer root.Close()
 	dir, name := path.Dir(edit.Path), path.Base(edit.Path)
 	parent, err := openDirAt(root.root, dir)
-	if errors.Is(err, os.ErrNotExist) && edit.Before == nil && edit.After != nil {
-		parent, err = makeProjectParent(root.root, dir)
-	}
-	if errors.Is(err, os.ErrNotExist) && edit.After == nil {
-		return out, nil
+	if errors.Is(err, os.ErrNotExist) {
+		if _, check := os.Lstat(filepath.Join(recoveryDir, projectApplyKey(edit.Path))); !errors.Is(check, os.ErrNotExist) {
+			return out, errors.Join(ErrConflict, errors.New("原写入目录已变更，请先核对记录"), check)
+		}
+		if edit.After == nil {
+			return out, nil
+		}
+		if edit.Before == nil {
+			parent, err = makeProjectParent(root.root, dir)
+		}
 	}
 	if err != nil {
 		return out, errors.Join(ErrConflict, err)
@@ -88,7 +95,7 @@ func ApplyProjectEdit(ctx context.Context, source NativeInventoryRoot, edit Proj
 	out.Current = current
 	out.Result, err = mergeProjectEdit(edit, current)
 	stage := ".agent-workspace-apply-" + rand.Text()
-	intent := projectApplyIntent{source.ResourceKey, edit.Path, path.Join(dir, stage), projectApplyVersion(edit.Before),
+	intent := projectApplyIntent{source.ResourceKey, id, edit.Path, path.Join(dir, stage), projectApplyVersion(edit.Before),
 		projectApplyVersion(edit.After), projectApplyVersion(current), projectApplyVersion(out.Result), err != nil}
 	replayed, journalErr := intent.record(recoveryDir, parent, current)
 	if journalErr != nil {
@@ -175,6 +182,9 @@ func readApplyFile(dir *os.Root, name string) (*ProjectFile, os.FileInfo, error)
 	if err != nil || !sameFileState(before, info) {
 		return nil, nil, errors.Join(ErrConflict, err)
 	}
+	if n, err := unix.Flistxattr(int(f.Fd()), nil); err != nil || n != 0 {
+		return nil, nil, errors.Join(errors.New("无法保留文件扩展属性"), err)
+	}
 	data, err := io.ReadAll(io.LimitReader(f, before.Size()+1))
 	if err != nil {
 		return nil, nil, err
@@ -243,9 +253,13 @@ func projectApplyVersion(version *ProjectFile) string {
 }
 
 type projectApplyIntent struct {
-	ResourceKey, Path, Stage       string
-	Before, After, Current, Result string
-	Conflict                       bool
+	ResourceKey, ParentKey, Path, Stage string
+	Before, After, Current, Result      string
+	Conflict                            bool
+}
+
+func projectApplyKey(name string) string {
+	return fmt.Sprintf("apply-%x", sha256.Sum256([]byte(name)))
 }
 
 func (intent projectApplyIntent) record(private string, parent *os.Root, current *ProjectFile) (bool, error) {
@@ -261,13 +275,13 @@ func (intent projectApplyIntent) record(private string, parent *os.Root, current
 		return false, err
 	}
 	defer dir.Close()
-	key := fmt.Sprintf("apply-%x", sha256.Sum256([]byte(intent.Path)))
+	key := projectApplyKey(intent.Path)
 	if err := dir.Mkdir(key, 0700); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			var prior projectApplyIntent
 			journal, _, err := readApplyFile(dir, key+"/intent.json")
 			if err == nil && journal != nil && json.Unmarshal(journal.Data, &prior) == nil && !prior.Conflict &&
-				prior.Path == intent.Path && prior.ResourceKey == intent.ResourceKey &&
+				prior.Path == intent.Path && prior.ResourceKey == intent.ResourceKey && prior.ParentKey == intent.ParentKey &&
 				prior.Before == intent.Before && prior.After == intent.After && prior.Result == intent.Current {
 				if _, err := parent.Lstat(path.Base(prior.Stage)); errors.Is(err, os.ErrNotExist) {
 					return true, nil
