@@ -17,7 +17,11 @@ func TestNamedQuestionOnlyWakesAddressee(t *testing.T) {
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	for i, question := range []string{"科技你觉得这个项目怎么样", "科技， 你觉得这个项目要换个名字的话换成什么比较好", "请让科技本人回答一下"} {
+	for i, question := range []string{
+		"科技你觉得这个项目怎么样", "科技， 你觉得这个项目要换个名字的话换成什么比较好", "请让科技本人回答一下",
+		"科技，你觉得内存管理可以怎么优化？", "科技，你能说说内存怎么降吗？", "科技，你准备怎么推广这个工具？",
+		"请问科技：您会先查哪一项", "科技, 你遇到过这种情况吗", "科技，你会怎样理解“大家一起讨论”这条建议？",
+	} {
 		in := domain.MessageInput{Content: question}
 		source := f.message(t, in, key(question)).Message
 		got := routeMessage(t, f, source.ID, domain.MessageRouteResolved)
@@ -64,10 +68,17 @@ func TestNamedQuestionDoesNotGuessOrOverride(t *testing.T) {
 			t.Fatalf("unexpected recipient %q: %+v", in.Content, route)
 		}
 	}
-	for _, text := range []string{"你们两个自己讨论一下确定一个比较合适的名字", "科技，你觉得你们两个可以一起讨论吗？", "科技行业的项目怎么样？", "科技你怎么看，天然你呢？", "请让科技回答，天然再补充", "“科技你觉得这个项目怎么样”是之前的问题", "让科技和天然一起商量一下"} {
+	for _, text := range []string{
+		"你们两个自己讨论一下确定一个比较合适的名字", "科技，你觉得你们两个可以一起讨论吗？", "科技行业的项目怎么样？",
+		"科技你怎么看，天然你呢？", "请让科技回答，天然再补充", "“科技你觉得这个项目怎么样”是之前的问题", "让科技和天然一起商量一下",
+		"科技，你们会怎么优化？", "科技，你能和天然一起讨论怎么处理吗？", "科技，你觉得内存够吗？天然，你会怎么测？",
+		"科技，你先等我确认后再执行", "科技，你之前问过“要怎么优化？”", "上次说的‘科技，你能说说内存怎么降吗？’只是示例",
+		"新同事，你准备怎么推广？", "科技，你能和天然探讨一下这个问题吗？",
+	} {
 		check(domain.MessageInput{Content: text}, lead.ID)
 	}
 	check(domain.MessageInput{Content: "科技你觉得这个项目怎么样", RecipientMemberIDs: []domain.ID{lead.ID}}, lead.ID)
+	check(domain.MessageInput{Content: "科技，你会怎么选？", RecipientMemberIDs: []domain.ID{lead.ID}}, lead.ID)
 	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{AllowedWorkerIDs: []domain.ID{lead.ID}}, key("restrict")); err != nil {
 		t.Fatal(err)
 	}
@@ -79,6 +90,7 @@ func TestNamedQuestionDoesNotGuessOrOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(domain.MessageInput{Content: "科技，你的看法呢？"}, "")
+	check(domain.MessageInput{Content: "科技，你准备怎么推广这个工具？"}, "")
 }
 
 func TestNamedQuestionKeepsIdentityUntilExplicitReroute(t *testing.T) {
