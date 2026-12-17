@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -22,13 +23,27 @@ import (
 type ProjectView struct {
 	source, work, base NativeInventoryRoot
 	protected          map[string]bool
+	origins            map[uint64]string
 	entries            []NativeInventoryEntry
-	changes            map[string]NativeInventoryChange
+	changes            map[string]projectViewChange
+}
+
+type projectViewChange struct {
+	NativeInventoryChange
+	blocked bool
+	target  *NativeInventoryEntry
 }
 
 type ProjectViewFile struct {
 	Data []byte
 	Mode os.FileMode
+}
+
+func (f *ProjectViewFile) patchMode() string {
+	if f == nil {
+		return ""
+	}
+	return fmt.Sprintf("100%03o", f.Mode)
 }
 
 func openProjectViewRoot(root NativeInventoryRoot, private bool) (*Root, error) {
@@ -108,24 +123,50 @@ func PrepareProjectView(ctx context.Context, source, work NativeInventoryRoot, r
 	view := &ProjectView{source: source, work: work, base: NativeInventoryRoot{Path: filepath.Join(recoveryDir, "base"), ResourceKey: key}}
 	view.protected = make(map[string]bool)
 	for _, name := range slices.Concat(source.Protected, work.Protected) {
-		view.protected[name] = true
+		view.protected[strings.ToLower(name)] = true
 	}
-	view.entries, err = scanProjectView(ctx, original, view.protected, base, copyDir.root)
+	view.origins = make(map[uint64]string)
+	initial, err := view.scan(ctx, original, base, copyDir.root)
 	if err != nil {
 		return nil, err
 	}
 	if err := errors.Join(copyDir.checkRoot(), nativeInventoryStoreUnchanged(view.base.Path, held)); err != nil {
 		return nil, err
 	}
+	view.entries = initial.entries
 	return view, nil
 }
 
-func scanProjectView(ctx context.Context, dir *Root, protected map[string]bool, copies ...*os.Root) ([]NativeInventoryEntry, error) {
+func excludedProjectViewPath(name string, protected map[string]bool) bool {
+	if !validPath(name, false) || !referencePath(name) || protected[strings.ToLower(name)] {
+		return true
+	}
+	part := strings.ToLower(path.Base(name))
+	switch part {
+	case ".cache", ".docker", ".pypirc", "id_ecdsa":
+		return true
+	}
+	return strings.HasPrefix(part, ".agent-workspace-apply-") || strings.HasSuffix(part, ".pem")
+}
+
+type projectViewScan struct {
+	entries  []NativeInventoryEntry
+	moved    map[string]string
+	excluded bool
+}
+
+func (v *ProjectView) scan(ctx context.Context, dir *Root, base, work *os.Root) (projectViewScan, error) {
 	var budget nativeInventoryBudget
-	var entries []NativeInventoryEntry
+	var scan projectViewScan
+	var copies []*os.Root
+	if work != nil {
+		copies = []*os.Root{base, work}
+	} else {
+		scan.moved = make(map[string]string)
+	}
 	mount, err := worktreeDiscardMount(dir.path, dir.identity)
 	if err != nil {
-		return nil, err
+		return projectViewScan{}, err
 	}
 	buf := make([]byte, 64<<10)
 	err = fs.WalkDir(dir.root.FS(), ".", func(name string, d fs.DirEntry, walkErr error) (err error) {
@@ -141,8 +182,8 @@ func scanProjectView(ctx context.Context, dir *Root, protected map[string]bool, 
 		if err := budget.entry(name); err != nil {
 			return err
 		}
-		if !validPath(name, false) || !referencePath(name) || strings.EqualFold(d.Name(), ".cache") ||
-			strings.HasPrefix(d.Name(), ".agent-workspace-apply-") || protected[name] {
+		if excludedProjectViewPath(name, v.protected) {
+			scan.excluded = true
 			if d.IsDir() {
 				return fs.SkipDir
 			}
@@ -153,7 +194,8 @@ func scanProjectView(ctx context.Context, dir *Root, protected map[string]bool, 
 			return err
 		}
 		if !info.IsDir() && (!info.Mode().IsRegular() || info.Sys().(*syscall.Stat_t).Nlink != 1) {
-			if len(copies) > 0 {
+			if work != nil {
+				v.protected[strings.ToLower(name)] = true
 				return nil
 			}
 			return ErrNativeInventoryUnsupported
@@ -184,19 +226,31 @@ func scanProjectView(ctx context.Context, dir *Root, protected map[string]bool, 
 			if err := file.Chmod(info.Mode().Perm()); err != nil {
 				return err
 			}
+			if dest == work {
+				created, err := file.Stat()
+				if err != nil {
+					return err
+				}
+				v.origins[created.Sys().(*syscall.Stat_t).Ino] = name
+			}
 			writers = append(writers, file)
 		}
 		if err := streamProjectFile(ctx, dir.root, name, info, io.MultiWriter(writers...), buf); err != nil {
 			return err
 		}
-		entries = append(entries, NativeInventoryEntry{Path: name, Kind: "file", Size: info.Size(), Mode: uint32(info.Mode().Perm()), SHA256: hex.EncodeToString(hash.Sum(nil))})
+		if work == nil {
+			if old := v.origins[info.Sys().(*syscall.Stat_t).Ino]; old != "" && old != name {
+				scan.moved[old] = name
+			}
+		}
+		scan.entries = append(scan.entries, NativeInventoryEntry{Path: name, Kind: "file", Size: info.Size(), Mode: uint32(info.Mode().Perm()), SHA256: hex.EncodeToString(hash.Sum(nil))})
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return projectViewScan{}, err
 	}
-	slices.SortFunc(entries, func(a, b NativeInventoryEntry) int { return strings.Compare(a.Path, b.Path) })
-	return entries, dir.checkRoot()
+	slices.SortFunc(scan.entries, func(a, b NativeInventoryEntry) int { return strings.Compare(a.Path, b.Path) })
+	return scan, dir.checkRoot()
 }
 
 func streamProjectFile(ctx context.Context, dir *os.Root, name string, info os.FileInfo, to io.Writer, buf []byte) error {
@@ -249,18 +303,19 @@ func (v *ProjectView) Changes(ctx context.Context, existing map[string]bool) ([]
 	}
 	defer base.Close()
 	defer work.Close()
-	after, err := scanProjectView(ctx, work, v.protected)
+	snapshot, err := v.scan(ctx, work, nil, nil)
 	if err != nil {
 		return nil, false, err
 	}
-	diff := compareNativeEntries(v.work.ResourceKey, v.entries, after)
+	diff := compareNativeEntries(v.work.ResourceKey, v.entries, snapshot.entries)
 	if len(diff) > maxChangeFiles {
 		return nil, false, ErrNativeInventoryLimit
 	}
 	budget := patchBudget{remaining: maxChangePatch, cells: 16 << 20}
 	files := make([]domain.FileChange, 0, len(diff))
-	changes := make(map[string]NativeInventoryChange, len(diff))
-	partial := false
+	changes := make(map[string]projectViewChange, len(diff))
+	var deletes []domain.FileChange
+	partial := snapshot.excluded
 	for _, change := range diff {
 		a, b, err := readViewChange(ctx, base, work, change)
 		if err != nil {
@@ -283,26 +338,51 @@ func (v *ProjectView) Changes(ctx context.Context, existing map[string]bool) ([]
 			changed := existing[change.Path]
 			file.Preexisting = &changed
 		}
+		oldMode, newMode := a.patchMode(), b.patchMode()
 		switch {
 		case len(before) > maxSampleBytes || len(after) > maxSampleBytes:
 			file.Partial = true
 		case !utf8.Valid(before) || !utf8.Valid(after) || bytes.IndexByte(before, 0) >= 0 || bytes.IndexByte(after, 0) >= 0:
 			file.Binary = true
+			if oldMode != newMode {
+				budget.textPatch(&file, nil, nil, oldMode, newMode)
+			}
 		default:
-			budget.textPatch(&file, before, after, gitFileMode(change.Before), gitFileMode(change.After))
+			budget.textPatch(&file, before, after, oldMode, newMode)
 		}
 		if len(file.Patch) > budget.remaining {
 			file.Patch, file.Partial = "", true
 		}
 		budget.remaining -= len(file.Patch)
 		partial = partial || file.Partial
-		files = append(files, file)
-		changes[change.Path] = change
+		if b == nil {
+			deletes = append(deletes, file)
+		} else {
+			files = append(files, file)
+		}
+		changes[change.Path] = projectViewChange{NativeInventoryChange: change}
 	}
 	if err := errors.Join(ctx.Err(), base.checkRoot(), work.checkRoot()); err != nil {
 		return nil, false, err
 	}
+	for i, file := range deletes {
+		change := changes[file.Path]
+		destination := snapshot.moved[file.Path]
+		target := changes[destination].After
+		needsTarget := destination != "" || len(files) != 0
+		if partial || needsTarget && (target == nil || target.SHA256 != change.Before.SHA256) {
+			deletes[i].Attribution = "conflict"
+			change.blocked = true
+		} else {
+			change.target = target
+		}
+		changes[file.Path] = change
+	}
 	v.changes = changes
+	files = append(files, deletes...)
+	if snapshot.excluded {
+		return files, true, ErrNativeInventoryIncomplete
+	}
 	return files, partial, nil
 }
 
@@ -311,13 +391,37 @@ func (v *ProjectView) Read(ctx context.Context, name string) (*ProjectViewFile, 
 	if !ok {
 		return nil, nil, ErrPath
 	}
+	if change.blocked {
+		return nil, nil, errors.Join(ErrConflict, errors.New("无法核实文件去向，保留原文件"))
+	}
 	base, work, err := v.openVersions()
 	if err != nil {
 		return nil, nil, err
 	}
 	defer base.Close()
 	defer work.Close()
-	return readViewChange(ctx, base, work, change)
+	if target := change.target; target != nil {
+		if _, err := readViewVersion(ctx, work, target.Path, target); err != nil {
+			return nil, nil, errors.Join(ErrConflict, err)
+		}
+		source, err := openProjectViewRoot(v.source, false)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer source.Close()
+		if _, err := readViewVersion(ctx, source, target.Path, target); err != nil {
+			return nil, nil, errors.Join(ErrConflict, errors.New("移动目标尚未核实，保留原文件"), err)
+		}
+		from, err := source.root.Lstat(name)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, nil, errors.Join(ErrConflict, err)
+		}
+		to, err := source.root.Lstat(target.Path)
+		if err != nil || from != nil && os.SameFile(from, to) {
+			return nil, nil, errors.Join(ErrConflict, err)
+		}
+	}
+	return readViewChange(ctx, base, work, change.NativeInventoryChange)
 }
 
 func readViewChange(ctx context.Context, base, work *Root, change NativeInventoryChange) (*ProjectViewFile, *ProjectViewFile, error) {
