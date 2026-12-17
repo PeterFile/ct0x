@@ -112,6 +112,10 @@ func TestPeerDiscussionSeparatesCoordinationFromOpinions(t *testing.T) {
 		{"plural inside quote", "<opinion>Keep 'see </opinion> examples' here.</opinion>Check the users' notes.", "Keep 'see </opinion> examples' here."},
 		{"plural next to quote", "<opinion>Check users' tags and quote '</opinion>' here.</opinion>Hidden.", "Check users' tags and quote '</opinion>' here."},
 		{"plural coordination", "我已通知 Users' Group。", ""},
+		{"identifier version", "<opinion>Review API v2's changes.</opinion>Keep v3's diff private.", "Review API v2's changes."},
+		{"identifier product", "Check S3's docs. <opinion>Review GPT-5's output.</opinion>Private.", "Review GPT-5's output."},
+		{"identifier underscore", "<opinion>Check field_'s value.</opinion>Hide row_'s value.", "Check field_'s value."},
+		{"identifier quote", "<opinion>保留‘S3’s </opinion> 示例’和 'v2's </opinion> example'。</opinion>不发布。", "保留‘S3’s </opinion> 示例’和 'v2's </opinion> example'。"},
 		{"protocol", "已阅读 `docs`。<opinion>你看看有没有遗漏？\n\n`a,b:c` 是合法键。</opinion>等补充。", "你看看有没有遗漏？\n\n`a,b:c` 是合法键。"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
