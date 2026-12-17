@@ -49,6 +49,10 @@ func TestMCPToolParameterGuidance(t *testing.T) {
 			t.Errorf("%s.%s 取值 %q，说明 %q", tc.tool, tc.field, field.Enum, field.Description)
 		}
 	}
+	source := tools["coordinate_task"].InputSchema.Properties["source_message_id"].Description
+	if !strings.Contains(source, "append") || !strings.Contains(source, "resume") {
+		t.Error("任务追加和恢复都需指定本轮用户原话")
+	}
 	coord := tools["coordinate_task"].Description
 	for _, state := range []string{"pause_state", "requested", "paused"} {
 		if !strings.Contains(coord, state) {
@@ -57,6 +61,9 @@ func TestMCPToolParameterGuidance(t *testing.T) {
 	}
 	fields := tools["propose_task_decision"].InputSchema.Properties
 	items := fields["items"]
+	if !strings.Contains(items.Description, "top-level") {
+		t.Error("互斥限制应指明顶层参数，题目内的 options 仍然必填")
+	}
 	if items.Items == nil || !slices.Equal(items.Items.Properties["kind"].Enum, []string{"yes_no", "single", "multiple"}) || items.Items.Properties["options"].Items == nil {
 		t.Fatal("题目应包含题型和选项")
 	}
