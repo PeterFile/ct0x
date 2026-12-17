@@ -11,6 +11,7 @@ import { AvatarEditor } from "./AvatarEditor";
 import { MemberAvatar, MemberMenu } from "./MemberAvatar";
 import { api, errorText, request } from "../../api/client";
 import type { AgentProfile, Member, MemberInput, ProfileInput, ProviderStatus } from "../../api/types";
+import { statusTone } from "../../ui/format";
 import "./people.css";
 
 function text(data: FormData, key: string) {
@@ -29,13 +30,13 @@ function Fields({ item, providers, focusName }: { item?: MemberInput | ProfileIn
     .map(provider => ({ value: provider.id, label: provider.name || provider.id,
       detail: provider.install === "missing" ? "未安装" : provider.install === "incompatible" ? "不兼容" : provider.version }));
   return <>
-    <label>名称<input name="name" autoFocus={focusName} defaultValue={item?.name} /></label>
-    <label>角色<textarea name="role" defaultValue={item?.role} rows={2} /></label>
+    <label>名称<input name="name" autoFocus={focusName} placeholder="例如：后端工程师" defaultValue={item?.name} /></label>
+    <label>角色<textarea name="role" placeholder="描述职责、偏好与协作边界" defaultValue={item?.role} rows={2} /></label>
     <ChoiceSelect label="Agent" name="provider" placeholder="选择 Agent" searchable
       value={runner} options={agents} onChange={setRunner} />
     <ModelFields key={runner} provider={providers.find(provider => provider.id === runner)}
       initial={selection === undefined ? item : undefined} />
-    <label>技能（以逗号或换行分隔）<textarea name="skills" defaultValue={item?.skills?.join("\n")} rows={2} /></label>
+    <label>技能（以逗号或换行分隔）<textarea name="skills" placeholder="例如：go, sqlite, review" defaultValue={item?.skills?.join("\n")} rows={2} /></label>
   </>;
 }
 
@@ -114,9 +115,10 @@ export function Members({ path, members, profiles, providers, error, onMention, 
     if (!action) return;
     const activeRuns = [...runs.values()].filter(run => !run.closed && run.member_id === member.id);
     const label = labels.get(member.id)?.recipient ?? "成员";
+    const tone = statusTone(action.mood === "question" ? "waiting" : action.mood);
     return <>
       {(!activeRuns.length || action.mood === "question" || action.mood === "blocked" || action.mood === "unknown") &&
-        <small>{action.label}</small>}
+        <small className="ui-badge member-status" data-tone={tone === "neutral" ? undefined : tone}>{action.label}</small>}
       {activeRuns.map(run => <LiveStep key={run.turn_id} run={run} fresh={fresh}
         target={runTarget(run, label, activeRuns.length > 1)} />)}
     </>;
@@ -152,8 +154,8 @@ export function Members({ path, members, profiles, providers, error, onMention, 
       <label>成员类型<select name="lifecycle" defaultValue={editing?.lifecycle ?? "permanent"}><option value="permanent">固定成员</option><option value="temporary">临时成员</option></select></label>
       {failure && <p role="alert">{failure}</p>}
       <div className="button-row">
-        <button type="button" disabled={busy} onClick={() => open(null)}>关闭</button>
-        <button disabled={busy || unavailable}>保存</button>
+        <button type="button" className="button-secondary" disabled={busy} onClick={() => open(null)}>关闭</button>
+        <button className="primary" disabled={busy || unavailable}>保存</button>
       </div>
     </form>}
     {!editor && [...active, ...former].map((member, index) => <Fragment key={member.id}>
@@ -164,7 +166,7 @@ export function Members({ path, members, profiles, providers, error, onMention, 
         <MemberAvatar member={member} activity={member.status === "active" ? actions.get(member.id) ?? fallback : undefined} onRecipient={() => onMention(member.id)} />
         <div className="member-identity">
           <MemberName id={member.id}>{member.name || "未命名成员"}</MemberName>
-          <p>{member.status === "left" ? "已退出" : member.lifecycle === "temporary" ? "临时成员" : "固定成员"}</p>
+          <p className="ui-badge member-lifecycle">{member.status === "left" ? "已退出" : member.lifecycle === "temporary" ? "临时成员" : "固定成员"}</p>
           {member.status === "active" && progress(member)}
           {member.role && <span>{member.role}</span>}
         </div>
@@ -184,8 +186,8 @@ export function Members({ path, members, profiles, providers, error, onMention, 
           <p>确认将{member.name || "该成员"}移出频道？{member.lifecycle === "temporary" && "退出后，未完结任务将暂停并进入待交接。"}</p>
           {failure && <p role="alert">{failure}</p>}
           <div className="button-row">
-            <button autoFocus disabled={busy} onClick={closeAction}>取消</button>
-            <button className="danger" disabled={busy} onClick={() => void mutate(() => request<Member>(`${path}/members/${encodeURIComponent(member.id)}`, { method: "DELETE" }))}>
+            <button type="button" className="button-secondary" autoFocus disabled={busy} onClick={closeAction}>取消</button>
+            <button type="button" className="danger-solid" disabled={busy} onClick={() => void mutate(() => request<Member>(`${path}/members/${encodeURIComponent(member.id)}`, { method: "DELETE" }))}>
               确认移出{member.name || "成员"}
             </button>
           </div>
@@ -230,12 +232,12 @@ export function Profiles({ profiles, providers, error, onMutation }: {
 
   return <div className="workspace-page ws-stack profiles">
     <header className="page-heading">
-      <h1><Icon name="profiles" size={24} />预设模板</h1>
+      <h1><Icon name="profiles" size={20} />预设模板</h1>
       {!editor && <button className="primary" disabled={busy} onClick={() => open("create")}><Icon name="plus" size={16} /> 新建模板</button>}
     </header>
     {error && <p role="alert">{error}</p>}
     {!editor && failure && <p role="alert">{failure}</p>}
-    {editor && <form className="ws-form people-editor" key={editing?.id ?? "new"} onSubmit={event => {
+    {editor && <div className="ui-card profile-editor-card"><form className="ws-form people-editor" key={editing?.id ?? "new"} onSubmit={event => {
       event.preventDefault();
       const data = new FormData(event.currentTarget);
       const input = peopleInput(data);
@@ -248,10 +250,10 @@ export function Profiles({ profiles, providers, error, onMutation }: {
       <Fields focusName item={editing} providers={providers} />
       {failure && <p role="alert">{failure}</p>}
       <div className="button-row">
-        <button type="button" disabled={busy} onClick={() => open(null)}>关闭</button>
-        <button disabled={busy}>保存模板</button>
+        <button type="button" className="button-secondary" disabled={busy} onClick={() => open(null)}>关闭</button>
+        <button className="primary" disabled={busy}>保存模板</button>
       </div>
-    </form>}
+    </form></div>}
     {!editor && profiles && profiles.length > 0 && <div className="profile-list">
       <div className="profile-labels" aria-hidden="true"><span>名称和角色</span><span>Agent 和模型</span></div>
       {profiles.map(profile => <article key={profile.id} className="profile-row" data-archived={!!profile.archived_at}>
@@ -263,15 +265,15 @@ export function Profiles({ profiles, providers, error, onMutation }: {
           {providers.find(provider => provider.id === profile.provider_id)?.name ?? profile.provider_id}
           {profile.model && <p>{profile.model}</p>}
         </div>
-        {profile.archived_at ? <span className="muted">已归档</span> : <div className="member-actions">
+        {profile.archived_at ? <span className="muted ui-badge">已归档</span> : <div className="member-actions">
           <button className="icon-button" aria-label="编辑模板" title="编辑模板" disabled={busy} onClick={() => open(profile)}><Icon name="edit" size={17} /></button>
           <button className="icon-button" aria-label="归档" title="归档" disabled={busy} onClick={() => setArchiving(profile.id)}><Icon name="archive" size={17} /></button>
         </div>}
         {archiving === profile.id && !profile.archived_at && <div className="people-confirm">
           <p>确认归档「{profile.name}」？归档后，添加成员时无法选择此模板。</p>
           <div className="button-row">
-            <button disabled={busy} onClick={() => setArchiving("")}>关闭</button>
-            <button className="danger" disabled={busy} onClick={() => void mutate(() => request<AgentProfile>(`${path}/${encodeURIComponent(profile.id)}`, { method: "DELETE" }))}>确认归档</button>
+            <button type="button" className="button-secondary" disabled={busy} onClick={() => setArchiving("")}>取消</button>
+            <button type="button" className="danger-solid" disabled={busy} onClick={() => void mutate(() => request<AgentProfile>(`${path}/${encodeURIComponent(profile.id)}`, { method: "DELETE" }))}>确认归档</button>
           </div>
         </div>}
       </article>)}

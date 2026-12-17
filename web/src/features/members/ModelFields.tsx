@@ -46,7 +46,7 @@ export function ModelFields({ provider, initial }: { provider?: ProviderStatus; 
       setModel(event.currentTarget.value);
       setLevel("");
     }} /></label> : <input type="hidden" name="model" value={model} />}
-    {local && <small>HTTP 会明文传输消息和凭据，请仅使用可信的服务和网络。平台核对配置和模型 ID，无法验证服务进程身份。</small>}
+    {local && <p className="ui-callout" data-tone="warning">HTTP 会明文传输消息和凭据，请仅使用可信的服务和网络。平台核对配置和模型 ID，无法验证服务进程身份。</p>}
     <ChoiceSelect label="推理级别" name="thinking" value={level} disabled={!strengths.length && !level}
       options={[
         { value: "", label: "沿用默认" },

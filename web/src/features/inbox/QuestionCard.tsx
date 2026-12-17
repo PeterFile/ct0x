@@ -74,12 +74,12 @@ export function QuestionCard({ decision, inline, draft = restoreQuestionDraft(de
         <p>确认只对这一次操作有效。普通消息不会批准操作。</p>
         {busy ? <p role="status">正在发送确认…</p> : pending ? <div className="decision-retry">
           <p>尚未收到确认回执。</p>
-          {pending.permission && <button type="button" onClick={() => submit(pending)}>
+          {pending.permission && <button type="button" className="primary" onClick={() => submit(pending)}>
             {pending.permission === "allow_once" ? "重试仅允许本次" : "重试拒绝本次"}
           </button>}
         </div> : <div className="question-actions">
-          <button type="button" onClick={() => submit({ version, permission: "deny_once" })}>拒绝本次</button>
-          <button type="button" onClick={() => submit({ version, permission: "allow_once" })}>仅允许本次</button>
+          <button type="button" className="button-secondary" onClick={() => submit({ version, permission: "deny_once" })}>拒绝本次</button>
+          <button type="button" className="primary" onClick={() => submit({ version, permission: "allow_once" })}>仅允许本次</button>
         </div>}
       </>}
     </section>;
@@ -147,12 +147,12 @@ export function QuestionCard({ decision, inline, draft = restoreQuestionDraft(de
         </label>)}
         <textarea aria-label="自定义或补充" placeholder="写下其他答案或补充说明…" rows={1} value={answer?.text ?? ""}
           onChange={event => setAnswer({ text: event.target.value })} />
-        {!multiple && !!ids.length && <button type="button" className="question-link" onClick={() => setAnswer({ option_ids: [] })}>清除选择</button>}
+        {!multiple && !!ids.length && <button type="button" className="button-link question-link" onClick={() => setAnswer({ option_ids: [] })}>清除选择</button>}
       </fieldset>}
       <div className="question-actions">
-        {items.length > 0 && <button type="button" className="question-link"
+        {items.length > 0 && <button type="button" className="button-link question-link"
           onClick={() => update({ ...draft, direct: !direct })}>{direct ? "逐题作答" : "直接回复"}</button>}
-        {!direct && draft.index > 0 && <button type="button" onClick={() => move(draft.index - 1)}>上一题</button>}
+        {!direct && draft.index > 0 && <button type="button" className="button-secondary" onClick={() => move(draft.index - 1)}>上一题</button>}
         <button disabled={disabled} className="primary">{!direct && !last ? "下一题" : "提交答复"}</button>
       </div>
     </>}

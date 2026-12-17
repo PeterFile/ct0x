@@ -152,15 +152,15 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
 
   const source = (origin || onOrigin) && <header className="decision-origin">
     {origin && <span><Icon name={decision.channel_id ? "hash" : "folder"} size={17} />{origin}</span>}
-    {onOriginal && <button type="button" onClick={onOriginal}>查看原消息</button>}
-    {onOrigin && <button type="button" onClick={onOrigin}>{decision.status === "answered" && decision.answer_message_id ? "查看原频道答复" : "打开来源频道"}</button>}
+    {onOriginal && <button type="button" className="button-link" onClick={onOriginal}>查看原消息</button>}
+    {onOrigin && <button type="button" className="button-link" onClick={onOrigin}>{decision.status === "answered" && decision.answer_message_id ? "查看原频道答复" : "打开来源频道"}</button>}
   </header>;
   const Card = inline ? "section" : "article";
   if (cardKind === "question" && !answered) return <Card className="decision-card question-card" ref={card} tabIndex={-1}>
     {!inline && source}
     {!inline && <div className="decision-author">
       <Avatar id={authorId || decision.id} kind={kind} size={24} />
-      <MemberName id={authorId} distinguish>{author}</MemberName>
+      <MemberName id={kind === "member" ? authorId : undefined} distinguish>{author}</MemberName>
     </div>}
     <QuestionCard decision={receipt} inline={inline} draft={draft.question} update={question => update({ ...draft, question })}
       busy={busy} pending={pendingAnswer} invalid={invalid} expired={expired} submit={body => void sendAnswer(body)} />
@@ -172,7 +172,7 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
       <div className="decision-author">
         <Avatar id={authorId || decision.id} kind={kind} size={36} />
         <MemberName id={kind === "member" ? authorId : undefined} distinguish>{author}</MemberName>
-        <span>{question.permission ? "CLI 操作确认" : labels[decision.kind]}</span>
+        <span className="ui-badge" data-tone={question.permission ? "warning" : "brand"}>{question.permission ? "CLI 操作确认" : labels[decision.kind]}</span>
         {decision.created_at && <time dateTime={decision.created_at}>{receiptTime.format(new Date(decision.created_at))}</time>}
       </div>
       {receipt.answers?.length ? <p className="question-answers">{receipt.answer_text}</p> : <h3>{question.text}</h3>}
@@ -194,14 +194,14 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
               {option.effect && question.action !== "handover_task" &&
                 <small>{effects[option.effect] ?? option.effect}</small>}</span>
           </label>)}
-          {selectedOption && !pending && <button type="button" onClick={() => update({ ...draft, option: "" })}>取消选择</button>}
+          {selectedOption && !pending && <button type="button" className="button-link decision-clear" onClick={() => update({ ...draft, option: "" })}>取消选择</button>}
         </fieldset>}
         {handover && <div className="decision-handover">
-          {!available && !choosing && decision.channel_id && <button type="button" onClick={() => setChoosing(true)}>从原频道选择成员</button>}
+          {!available && !choosing && decision.channel_id && <button type="button" className="button-secondary" onClick={() => setChoosing(true)}>从原频道选择成员</button>}
           {choosing && !available && !choices.error && <p role="status">正在读取频道成员…</p>}
           {choices.error && <p role="alert">{choices.error}</p>}
           {available && <label>改派给<select disabled={busy || !!pending} value={draft.member} onChange={event => update({ ...draft, member: event.target.value, option: "" })}><option value="">选择成员</option>{available.map(member => <option key={member.id} value={member.id}>{member.name || "未命名成员"}</option>)}</select></label>}
-          {chosenMember && <label><input type="checkbox" disabled={busy || !!pending} checked={draft.permanent} onChange={event => update({ ...draft, permanent: event.target.checked })} /> 转为固定成员</label>}
+          {chosenMember && <label className="decision-option decision-permanent"><input type="checkbox" disabled={busy || !!pending} checked={draft.permanent} onChange={event => update({ ...draft, permanent: event.target.checked })} /><span>转为固定成员</span></label>}
         </div>}
         <label>答复
           <textarea readOnly={busy || !!pending} value={pendingAnswer?.text ?? draft.text}
@@ -210,7 +210,7 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
         {busy ? <p role="status">正在提交答复…</p> : pending ? <div className="decision-retry">
           <p>上次答复尚未确认，重试会原样发送。</p>
           <button className="primary">重试原答复</button>
-        </div> : <button disabled={!canAnswer}>提交答复</button>}
+        </div> : <div className="button-row"><button className="primary" disabled={!canAnswer}>提交答复</button></div>}
       </form>}
       {receipt.status === "withdrawn" && <p className="muted">事项已撤回</p>}
       {failure && <p role="alert">{failure}</p>}
@@ -238,7 +238,7 @@ export function ChannelReceipts({ scope, revision, members, onOrigin, onAnswer }
     project_id: scope.project_id, channel_id: scope.channel_id, status: "answered",
   }) : "");
   return <details className="channel-receipts" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>本频道已答回执</summary>
+    <summary><Icon name="down" size={14} />本频道已答回执</summary>
     {open && <Data data={receipts.data} error={receipts.error}>
       {!receipts.data?.items.length && <p className="muted">暂无已答回执</p>}
       {receipts.data?.items.map(item => <DecisionCard key={item.id} decision={item} members={members}
@@ -294,8 +294,8 @@ export function InboxTrigger({ count, summary, open, onOpen }: {
   </button>;
 }
 
-function ChannelRow({ row, expanded, mark, onMark, children }: {
-  row: InboxRow; expanded: boolean; mark?: ProjectMark;
+function ChannelRow({ row, badge, expanded, mark, onMark, children }: {
+  row: InboxRow; badge: "inbox-unread" | "notification-count" | "ui-badge"; expanded: boolean; mark?: ProjectMark;
   onMark?: () => void; children: ReactNode;
 }) {
   const [open, setOpen] = useState(expanded);
@@ -321,14 +321,13 @@ function ChannelRow({ row, expanded, mark, onMark, children }: {
         <span className="inbox-avatar" style={{ backgroundColor: mark?.color }}>{mark?.text ?? project?.slice(0, 2)}</span>
         <span className="inbox-headings">
           <span><Icon name={name ? "hash" : "folder"} size={16} /><strong>{name ?? project}{area && " / " + area}</strong>
-            {row.count ? <span className="notification-count">{row.count}</span> : <small>待确认</small>}
+            {row.count ? <span className={badge}>{row.count}</span> : <small>待确认</small>}
           </span>
-          <small>{project}</small>
         </span>
         <Icon name="down" size={18} />
       </button>
       {onMark && <button type="button" className="icon-button inbox-mark" title="标为已读" aria-label={`标为已读 ${label}`} onClick={onMark}>
-        <Icon name="check" size={18} />
+        <Icon name="check" size={16} />
       </button>}
     </div>
     {open && <div className="inbox-detail">{children}</div>}
@@ -394,7 +393,7 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
             {Array.from(section.rows, ([path, row]) => {
               const channel = summary.byPath.get(path);
               const selected = row.decisions.some(item => item.id === target);
-              return <ChannelRow key={path} row={row} mark={marks.get(project)}
+              return <ChannelRow key={path} row={row} badge={messages ? "inbox-unread" : tab === "pending" ? "notification-count" : "ui-badge"} mark={marks.get(project)}
                 expanded={selected || (!messages && (decisions?.length ?? 0) <= 2) || (sections.size === 1 && section.rows.size === 1)}
                 onMark={tab === "unread" && channel && !write.busy ? () => markRead([channel]) : undefined}>
                 {messages ? <InboxMessages scope={row.origin} mentions={tab === "mentions"} revision={messageRevision} onJump={onJump}

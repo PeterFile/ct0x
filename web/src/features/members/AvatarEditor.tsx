@@ -31,7 +31,7 @@ export function AvatarEditor({ id, onClose }: { id: string; onClose: () => void 
         <Portrait appearance={{ shape: item, tint }} size={34} />
       </label>)}</div>
     </fieldset>
-    <fieldset>
+    <fieldset className="avatar-tints">
       <legend>颜色</legend>
       <div>{tints.map(item => <label key={item.id} title={item.name}>
         <input type="radio" name="tint" aria-label={item.name}
@@ -42,7 +42,7 @@ export function AvatarEditor({ id, onClose }: { id: string; onClose: () => void 
     {error && <p role="alert">{error}</p>}
     <div className="button-row">
       <button type="button" onClick={() => setDraft(defaultAppearance(id))}>恢复默认</button>
-      <button type="button" onClick={onClose}>取消</button>
+      <button type="button" className="button-secondary" onClick={onClose}>取消</button>
       <button type="submit" className="primary">保存头像</button>
     </div>
   </form>;

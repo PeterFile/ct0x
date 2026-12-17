@@ -37,8 +37,8 @@ export function InboxMessages({ scope, mentions, revision, onJump, decisions, on
               <Icon name="reply" size={14} />{plainMessageExcerpt(message.quote_excerpt ?? "") || "查看引用"}
             </button>}
             <MessageContent content={message.content} path={path} onPreview={setPreview} />
-            {decision && <button type="button" className="inbox-jump" onClick={() => onDecision(decision.id)}>查看待决事项</button>}
-            <button type="button" className="inbox-jump" onClick={() => onJump(scope, message.id)}>查看原消息</button>
+            {decision && <button type="button" className="button-link inbox-jump" onClick={() => onDecision(decision.id)}>查看待决事项</button>}
+            <button type="button" className="button-link inbox-jump" onClick={() => onJump(scope, message.id)}>查看原消息</button>
           </div>
         </article>
       </Fragment>;
