@@ -395,6 +395,21 @@ func (r repository) LatestMessageDispatch(s domain.Scope, id domain.ID) (domain.
 		ORDER BY created_at DESC,source_id DESC LIMIT 1`, s.ProjectID, s.ChannelID, id)
 }
 
+func (r repository) RecentChatContributions(s domain.Scope, through int64) ([]domain.HistoryRecord, error) {
+	return readList(r, func(row scanner) (h domain.HistoryRecord, err error) {
+		err = row.Scan(&h.ID, &h.SenderID, when(&h.CreatedAt), &h.Content)
+		h.Content = publicHistory(h.Content)
+		return
+	}, `WITH recent AS (
+		SELECT sequence,sender_id,source_kind FROM messages
+		WHERE project_id=? AND channel_id=? AND subarea_id IS NULL AND background=0 AND sequence<=?
+		ORDER BY sequence DESC LIMIT 100
+	)
+	SELECT id,sender_id,created_at,substr(content,1,512) FROM messages
+	WHERE sequence IN (SELECT MAX(sequence) FROM recent WHERE source_kind='member' GROUP BY sender_id)`,
+		s.ProjectID, s.ChannelID, through)
+}
+
 func (r repository) RecentChatResponders(s domain.Scope, n int) ([]domain.ID, error) {
 	return readList(r, func(row scanner) (id domain.ID, err error) {
 		err = row.Scan(&id)

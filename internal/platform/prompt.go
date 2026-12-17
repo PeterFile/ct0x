@@ -160,7 +160,12 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 					req.SystemPrompt += ` If the user wants only one named teammate to answer, verify the ID with list_members, then call send_message with forward_question=true, content="", and that one ID in recipient_member_ids. This silently delivers the original question. End your turn immediately on success. Never narrate the transfer. Ask for an @mention if ambiguous. Never forward a joint discussion.`
 				}
 				req.SystemPrompt += " 讨论方案可另起一行写“## 方案”。"
-				if err := loadChatBoard(tx, job, p, &input); err != nil {
+				choosePeers := plan.discussion != publicChat && job.wakeup.Reason == "message" && len(input.Pending[0].RecipientMemberIDs) == 0 &&
+					teamCoordinator(p, job.member.ID) && memberAllowsTool(job.member, domain.ToolListMembers) && memberAllowsTool(job.member, domain.ToolSendMessage)
+				if choosePeers {
+					req.SystemPrompt += " 讨论尊重用户指定人选，不换人。未指定时按 teammates 的职责、技能和相关发言自主选择可用成员，专业相关性优先于近期活跃。含你最多五人，不凑数。无人适合时直接给自己的判断。"
+				}
+				if err := s.loadChatBoard(tx, job, p, &input, choosePeers); err != nil {
 					return err
 				}
 			}

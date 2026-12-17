@@ -90,7 +90,7 @@ func subareaCard(r domain.Reader, scope domain.Scope, id domain.ID) (contextpack
 	return card, nil
 }
 
-func loadChatBoard(r domain.Reader, job run, p domain.Policy, input *contextpack.Input) error {
+func (s *Service) loadChatBoard(r domain.Reader, job run, p domain.Policy, input *contextpack.Input, choosePeers bool) error {
 	admin := teamCoordinator(p, job.member.ID) && memberAllowsTool(job.member, domain.ToolListMembers)
 	limit := 20
 	if admin {
@@ -100,6 +100,16 @@ func loadChatBoard(r domain.Reader, job run, p domain.Policy, input *contextpack
 	if err != nil {
 		return err
 	}
+	latest := make(map[domain.ID]*contextpack.PublicPost)
+	if choosePeers {
+		posts, err := r.RecentChatContributions(job.turn.Scope, job.turn.ContextThrough)
+		if err != nil {
+			return err
+		}
+		for _, post := range posts {
+			latest[post.SenderID] = &contextpack.PublicPost{ID: post.ID, At: post.CreatedAt, Excerpt: textExcerpt(post.Content, 144)}
+		}
+	}
 	taskTeams := make(map[domain.ID][]contextpack.Teammate)
 	remaining := 20
 	for _, member := range members.Items {
@@ -108,6 +118,12 @@ func loadChatBoard(r domain.Reader, job run, p domain.Policy, input *contextpack
 		}
 		card := contextpack.Teammate{ID: member.ID, Name: textExcerpt(member.Name, 100), Role: textExcerpt(member.Role, 200)}
 		if member.TaskID == "" && len(input.Teammates) < 20 {
+			if choosePeers {
+				card.Discussion = &contextpack.DiscussionCandidate{Available: s.eligibleChatMember(job.node, p, member), LatestPost: latest[member.ID]}
+				for _, skill := range member.Skills[:min(6, len(member.Skills))] {
+					card.Discussion.Skills = append(card.Discussion.Skills, textExcerpt(skill, 80))
+				}
+			}
 			input.Teammates = append(input.Teammates, card)
 		} else if member.TaskID != "" && admin && remaining > 0 {
 			taskTeams[member.TaskID] = append(taskTeams[member.TaskID], card)

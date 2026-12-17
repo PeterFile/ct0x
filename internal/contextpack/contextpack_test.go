@@ -18,6 +18,26 @@ func message(sequence int64, content string) domain.Message {
 	return domain.Message{ID: domain.ID(fmt.Sprintf("m%d", sequence)), Scope: scope, Sequence: sequence, Content: content}
 }
 
+func TestDiscussionCandidateBudget(t *testing.T) {
+	in := Input{Scope: scope, Responsibility: "接话人", Pending: []domain.Message{message(1, "讨论一下")}, MaxBytes: 4096,
+		Teammates: []Teammate{{ID: "a", Name: "甲", Role: "开发"}}}
+	plain, err := Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Teammates[0].Discussion = &DiscussionCandidate{Available: true, Skills: []string{"性能分析"}}
+	in.MaxBytes = len(plain)
+	tight, err := Build(in)
+	if err != nil || !bytes.Equal(tight, plain) {
+		t.Fatalf("候选人扩展资料不能挤掉用户原话和基础名单 %s %v", tight, err)
+	}
+	in.MaxBytes = 4096
+	full, err := Build(in)
+	if err != nil || !bytes.Contains(full, []byte("性能分析")) {
+		t.Fatalf("预算充足时缺少讨论成员技能 %s %v", full, err)
+	}
+}
+
 func TestChatExperienceBudget(t *testing.T) {
 	in := Input{Scope: scope, Responsibility: "接话人", Pending: []domain.Message{message(1, "问进度")}, MaxBytes: 4096}
 	plain, err := Build(in)
