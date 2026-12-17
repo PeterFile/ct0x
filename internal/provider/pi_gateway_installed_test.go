@@ -33,7 +33,7 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 		w.WriteHeader(http.StatusForbidden)
 	}))
 	defer other.Close()
-	var rejectRoute, read, returned atomic.Bool
+	var rejectRoute, read, returned, withMembers atomic.Bool
 	var question atomic.Int32
 	questions := []string{
 		`{"method":"select","question":"文件格式","options":[{"label":"CSV","impact":"方便导入","recommended_reason":"表格默认"},{"label":"JSON"}]}`,
@@ -42,6 +42,7 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 		`{"method":"editor","question":"补充说明"}`,
 	}
 	replies := []string{"CSV，带日期", "否，使用原值", "每月统计", "首行摘要\n第二行数据"}
+	calls := append([]string{`{}`, strings.Replace(questions[0], `"label"`, `"Label"`, 1)}, questions...)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == "GET" && r.RequestURI == "/v1/models" && r.Header.Get("Authorization") == "":
@@ -73,31 +74,65 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 		n := int(question.Load())
 		hasQuestion, hasMembers := false, false
 		for _, raw := range req.Tools {
-			var tool struct{ Function struct{ Name string } }
+			var tool struct {
+				Function struct {
+					Name, Description string
+					Parameters        struct {
+						Type                 string
+						Properties           map[string]any
+						Required             []string
+						AdditionalProperties *bool
+					}
+				}
+			}
 			_ = json.Unmarshal(raw, &tool)
-			hasQuestion = hasQuestion || tool.Function.Name == "aw_ask_user"
+			if tool.Function.Name == "aw_ask_user" {
+				hasQuestion = true
+				p := tool.Function.Parameters
+				if tool.Function.Description != "" || p.Type != "object" || len(p.Properties) != 0 || len(p.Required) != 0 || p.AdditionalProperties != nil && !*p.AdditionalProperties {
+					t.Error("Pi 提问目录应只声明名称和可传参的空对象")
+				}
+			}
 			hasMembers = hasMembers || tool.Function.Name == "mcp__aw_member__list_members"
 			if strings.HasPrefix(tool.Function.Name, "mcp__aw_member__") && tool.Function.Name != "mcp__aw_member__list_members" {
 				t.Error("模型看到了未下发的成员工具")
 			}
 		}
-		if hasQuestion != (n > 0) || hasMembers != (n > 0) {
-			t.Errorf("unexpected Pi question availability: %t, step %d", hasQuestion, n)
+		if hasQuestion != (n > 0) || hasMembers != (n > 0 && withMembers.Load()) {
+			t.Errorf("unexpected Pi question availability: %t, members %t, step %d", hasQuestion, hasMembers, n)
+		}
+		if n == 0 && strings.Contains(string(req.Messages), "aw_ask_user") {
+			t.Error("禁用提问时仍有提问提示")
 		}
 		if n > 0 && hasQuestion {
 			var messages []struct {
 				Role    string
 				Content json.RawMessage
 			}
-			if n > 1 {
+			if n == 1 {
+				if json.Unmarshal(req.Messages, &messages) != nil || len(messages) == 0 || messages[0].Role != "system" {
+					t.Error("缺少 Pi 系统提示")
+				} else if system := string(messages[0].Content); !strings.Contains(system, "aw_ask_user") || !strings.Contains(system, "{}") || strings.Contains(system, "recommended_reason") || strings.Contains(system, "propose_task_decision") {
+					t.Error("Pi 首次请求应只说明空调用可读取提问用法")
+				}
+			} else {
 				var text string
-				if n > len(replies)+1 || json.Unmarshal(req.Messages, &messages) != nil || len(messages) == 0 || messages[len(messages)-1].Role != "tool" || json.Unmarshal(messages[len(messages)-1].Content, &text) != nil || text != replies[n-2] {
+				switch {
+				case json.Unmarshal(req.Messages, &messages) != nil || len(messages) == 0 || messages[len(messages)-1].Role != "tool" || json.Unmarshal(messages[len(messages)-1].Content, &text) != nil:
 					t.Errorf("missing Pi tool reply at step %d", n)
+				case n == 2:
+					checkPiQuestionGuide(t, state, text)
+				case n == 3:
+					if text == "" || text == replies[0] {
+						t.Error("Pi 未拒绝含错误字段名的选项")
+					}
+				case n > len(calls)+1 || text != replies[n-4]:
+					t.Errorf("wrong Pi tool reply at step %d", n)
 				}
 			}
-			if n <= len(questions) {
+			if n <= len(calls) {
 				finish = "tool_calls"
-				delta = map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": fmt.Sprintf("fixture-choice-%d", n), "type": "function", "function": map[string]any{"name": "aw_ask_user", "arguments": questions[n-1]}}}}
+				delta = map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": fmt.Sprintf("fixture-choice-%d", n), "type": "function", "function": map[string]any{"name": "aw_ask_user", "arguments": calls[n-1]}}}}
 			}
 			question.Add(1)
 		} else if req.Format.Type != "" {
@@ -200,27 +235,15 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 		read.Store(true)
 		run(t, req, "group/deepseek")
 	})
-	t.Run("questions", func(t *testing.T) {
-		const claim = "synthetic-pi-question-claim"
-		mcp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != domain.MemberMCPPath || r.Header.Get("Authorization") != "Bearer "+claim {
-				t.Error("unexpected question MCP binding")
-				w.WriteHeader(http.StatusUnauthorized)
-				return
-			}
-			writePiPromptCacheFixtureMCP(w, r)
-		}))
-		defer mcp.Close()
-
-		runReq := req
-		runReq.MCPURL, runReq.MCPToken, runReq.ClaimToken = mcp.URL+domain.MemberMCPPath, claim, claim
-		runReq.SessionID = "pi-question"
+	runQuestions := func(t *testing.T, runReq domain.RunRequest) {
+		withMembers.Store(runReq.MCPURL != "")
 		question.Store(1)
 		opened, claimed, closed := 0, 0, 0
 		var session string
 		var recorded []domain.NativeReplyState
 		runReq.OpenQuestion = func(ctx context.Context, q domain.NativeQuestion) (domain.NativePrompt, error) {
 			if session == "" || q.NativeSessionID != session || opened >= len(questions) || !strings.Contains(questions[opened], q.Text) {
+				t.Error("Pi 发出了预期之外的问题")
 				return domain.NativePrompt{}, domain.Invalid
 			}
 			i := opened
@@ -259,10 +282,31 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 		for range questions {
 			want = append(want, domain.NativeReceived, domain.NativeResumed)
 		}
-		if err != nil || receipt.State != domain.RunSucceeded || receipt.Text != "固定本机回执" || opened != len(questions) || claimed != opened || closed != opened || !slices.Equal(want, recorded) || int(rounds) != len(questions)+2 {
+		if err != nil || receipt.State != domain.RunSucceeded || receipt.Text != "固定本机回执" || opened != len(questions) || claimed != opened || closed != opened || !slices.Equal(want, recorded) || int(rounds) != len(calls)+2 {
 			t.Fatalf("state=%s err=%v calls=%d opened=%d claimed=%d closed=%d progress=%v", receipt.State, err, rounds-1, opened, claimed, closed, recorded)
 		}
 		t.Logf("calls=%d opened=%d claimed=%d closed=%d progress=%v", rounds-1, opened, claimed, closed, recorded)
+	}
+	t.Run("questions-without-mcp", func(t *testing.T) {
+		runReq := req
+		runReq.SessionID = "pi-question-standalone"
+		runQuestions(t, runReq)
+	})
+	t.Run("questions", func(t *testing.T) {
+		const claim = "synthetic-pi-question-claim"
+		mcp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != domain.MemberMCPPath || r.Header.Get("Authorization") != "Bearer "+claim {
+				t.Error("unexpected question MCP binding")
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			writePiPromptCacheFixtureMCP(w, r)
+		}))
+		defer mcp.Close()
+		runReq := req
+		runReq.MCPURL, runReq.MCPToken, runReq.ClaimToken = mcp.URL+domain.MemberMCPPath, claim, claim
+		runReq.SessionID = "pi-question"
+		runQuestions(t, runReq)
 	})
 	if handshakes.Load() != structured.Load() {
 		t.Fatalf("structured requests=%d handshake=%d", structured.Load(), handshakes.Load())
@@ -285,5 +329,23 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 
 	if reply, err := p.Run(t.Context(), req, func(domain.ProviderEvent) error { return nil }); err == nil || reply.State != domain.RunNotStarted || requests.Load() != prior {
 		t.Fatalf("changed target reached model state=%s err=%v", reply.State, err)
+	}
+}
+
+func checkPiQuestionGuide(t *testing.T, root, text string) {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(root, "pi-*", "aw_ask_user.md"))
+	if err != nil || len(files) != 1 {
+		t.Errorf("提问扩展缺少独立用法文件 %v", err)
+		return
+	}
+	data, err := os.ReadFile(files[0])
+	if err != nil || text != string(data) {
+		t.Errorf("空调用应只返回提问用法文件的内容 %v", err)
+	}
+	for _, word := range []string{"method", "question", "select", "options", "label", "impact", "recommended_reason", "confirm", "input", "editor", "secret", "permission", "propose_task_decision"} {
+		if !strings.Contains(text, word) {
+			t.Errorf("提问用法缺少 %q", word)
+		}
 	}
 }

@@ -336,6 +336,31 @@ func TestPiProjectUsesPrivateSettings(t *testing.T) {
 	}
 }
 
+func TestPiQuestionGuideScope(t *testing.T) {
+	p := New("", "", t.TempDir())
+	defer p.Close()
+	req := domain.RunRequest{ProviderID: "pi", SessionID: "test", CWD: t.TempDir(), SystemPrompt: "Keep the original instruction."}
+	for _, enabled := range []bool{false, true} {
+		run := &piRun{dir: t.TempDir(), questions: enabled, scope: nativeScope{binary: domain.ProviderSelection{Path: "/bin/echo"}}}
+		cmd, err := p.piCommand(run, req, piAccountBinding{}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.Index(cmd.Args, "--append-system-prompt")
+		if i < 0 || i+1 >= len(cmd.Args) {
+			t.Fatal("Pi 未加载系统提示")
+		}
+		system, err := os.ReadFile(cmd.Args[i+1])
+		if err != nil || !strings.HasPrefix(string(system), req.SystemPrompt) || strings.Contains(string(system), "aw_ask_user") != enabled {
+			t.Fatalf("提问能力与系统提示不符，enabled=%v err=%v", enabled, err)
+		}
+		file, err := os.Lstat(filepath.Join(run.dir, "aw_ask_user.md"))
+		if !enabled && !os.IsNotExist(err) || enabled && (err != nil || !file.Mode().IsRegular() || file.Mode().Perm() != 0400) {
+			t.Fatalf("提问文件未按权限隔离，enabled=%v err=%v", enabled, err)
+		}
+	}
+}
+
 func TestPiProjectReusesInstalledPackages(t *testing.T) {
 	source := t.TempDir()
 	modules := filepath.Join(source, "npm", "node_modules")
