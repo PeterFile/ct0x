@@ -9,7 +9,7 @@ const memberWorkSelect = `WITH delegated AS (
 	WHERE d.project_id=? AND d.channel_id=? AND d.member_id=?
 ), work(id,kind,section,task_id,title,state,created_at) AS (
 	SELECT r.id,'turn',CASE WHEN r.state IN ` + activeRunStates + ` THEN 'turns' ELSE 'history' END,
-		COALESCE(r.task_id,''),substr(COALESCE(t.title,CASE WHEN m.background=1 AND m.sender_id=r.member_id THEN '写入独立文档' WHEN m.background=1 THEN '后台讨论' ELSE m.content END),1,140),r.state,r.created_at
+		COALESCE(r.task_id,''),substr(COALESCE(t.title,CASE WHEN m.background=1 THEN '后台讨论' ELSE m.content END),1,140),r.state,r.created_at
 	FROM turns r JOIN deliveries l ON l.id=r.delivery_id JOIN messages m ON m.id=l.message_id
 	LEFT JOIN tasks t ON t.id=r.task_id
 	WHERE r.project_id=? AND r.channel_id=? AND r.member_id=?

@@ -2,6 +2,8 @@ package platform_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -179,7 +181,9 @@ func TestPeerDiscussionPublishesOpinionsOnce(t *testing.T) {
 			name = "partial delivery"
 		}
 		t.Run(name, func(t *testing.T) {
-			f := newFixture(t)
+			root := directProjectRoot(t)
+			writeProjectFile(t, root, "runtime", "active")
+			f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
 			api := libraryAPI(t, f)
 			a := f.member(t, "接话成员", domain.Permanent)
 			b := f.member(t, "系统开发", domain.Permanent)
@@ -235,9 +239,16 @@ func TestPeerDiscussionPublishesOpinionsOnce(t *testing.T) {
 			}
 			first.finish <- "我已经把观点发给同事了。" + opinion
 			peers := takeBudgetedDiscussionRuns(t, ready, f.scope, members...)
+			if !partial && peers[b.ID].request.CWD == peers[c.ID].request.CWD {
+				t.Fatal("两名受邀成员共用工作目录")
+			}
 			points := map[domain.ID]string{b.ID: "保留规则引擎能节省迁移成本。", c.ID: "我反对保留双进程，内存开销太高。"}
 			for _, member := range members {
 				req := peers[member.ID].request
+				if req.CWD == root || projectFileText(t, req.CWD, "runtime") != "active" {
+					t.Fatal("讨论时没有在副本查阅当前项目")
+				}
+				writeProjectFile(t, req.CWD, "private", "未经允许的修改")
 				if !strings.Contains(req.Prompt, source.Message.Content) || !strings.Contains(req.Prompt, opinion) {
 					t.Fatal("队友没有收到用户原话和邀请者观点")
 				}
@@ -248,6 +259,9 @@ func TestPeerDiscussionPublishesOpinionsOnce(t *testing.T) {
 				}
 			}
 			awaitBudgetedDiscussionLedger(t, f, opening.Message, len(members))
+			if _, err := os.Stat(filepath.Join(root, "private")); !os.IsNotExist(err) {
+				t.Fatal("讨论中的写入进入项目")
+			}
 			run := waitForContextRun(t, f, f.scope, a.ID, source.Message.ID)
 			if run.ReplyMessageID != opening.Message.ID || run.Receipt == nil || run.Receipt.Text != "" {
 				t.Fatal("已发表的观点与本轮答复不一致")

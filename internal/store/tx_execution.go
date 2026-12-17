@@ -199,6 +199,15 @@ func (r repository) runWorkingDirectory(run domain.AgentRun) (string, error) {
 		roots = slices.DeleteFunc(roots, func(root domain.TurnExecutionRoot) bool { return root.SourceRootID == "" })
 	}
 	if len(roots) == 1 && roots[0].SourceRootID == run.ProjectID {
+		if run.TaskID == "" {
+			project, err := r.Project(run.ProjectID)
+			if err != nil {
+				return "", err
+			}
+			if roots[0].ResourceKey != project.RootResourceKey && roots[0].ResolvedRoot != project.RootPath {
+				return "独立项目副本", nil
+			}
+		}
 		return "项目原目录", nil
 	}
 	if len(roots) == 0 && (run.TaskID == "" || run.Attempt != nil) {
@@ -281,12 +290,6 @@ func (r repository) runDetails(t domain.Turn) (domain.AgentRun, error) {
 	trigger, err := r.Message(channel, delivery.MessageID)
 	if err != nil {
 		return run, err
-	}
-	if trigger.Background && trigger.TaskID == "" && trigger.SenderID == t.MemberID && trigger.ReplyToMessageID != "" {
-		trigger, err = r.Message(channel, trigger.ReplyToMessageID)
-		if err != nil {
-			return run, err
-		}
 	}
 	if !trigger.Background || trigger.TaskID != "" {
 		run.Trigger = &trigger

@@ -18,26 +18,73 @@ func WorktreeSourceChanges(ctx context.Context, source, base string) (map[string
 			return nil, ErrWorktreeReviewChanged
 		}
 	}
+	changed, _, err := projectStatus(ctx, source, nil)
+	return changed, err
+}
+
+func ProjectViewInputs(ctx context.Context, source string) (existing map[string]bool, ignored []string, err error) {
+	common, err := ProjectGitCommon(source)
+	if err != nil || common == "" {
+		return nil, nil, err
+	}
+	prefix, err := git(ctx, source, "rev-parse", "--show-prefix")
+	if err != nil {
+		return nil, nil, err
+	}
+	prefix = strings.TrimSuffix(prefix, "\n")
+	return projectStatus(ctx, source, &prefix)
+}
+
+func projectStatus(ctx context.Context, source string, prefix *string) (map[string]bool, []string, error) {
 	if err := checkWorktreeFilters(ctx, source); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := checkWorktreeIndex(ctx, source); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	raw, err := git(ctx, source, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=all")
+	args := []string{"status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=all"}
+	if prefix != nil {
+		args = append(args, "--ignored=matching", "--", ".")
+	}
+	raw, err := git(ctx, source, args...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	changed := make(map[string]bool)
+	var ignored []string
 	for raw != "" {
 		entry, rest, ok := strings.Cut(raw, "\x00")
 		if !ok || len(entry) < 4 || entry[2] != ' ' {
-			return nil, ErrWorktreeGitOutput
+			return nil, nil, ErrWorktreeGitOutput
 		}
-		changed[entry[3:]] = true
+		name := entry[3:]
+		if prefix != nil && entry[:2] == "!!" && strings.HasPrefix(*prefix, name) {
+			paths, err := git(ctx, source, "ls-files", "--others", "--ignored", "--exclude-standard", "-z")
+			if err != nil {
+				return nil, nil, err
+			}
+			for path := range strings.SplitSeq(paths, "\x00") {
+				if path != "" {
+					changed[path] = true
+				}
+			}
+			raw = rest
+			continue
+		}
+		if prefix != nil {
+			name, ok = strings.CutPrefix(name, *prefix)
+			if !ok {
+				return nil, nil, ErrWorktreeGitOutput
+			}
+		}
+		if entry[:2] == "!!" {
+			ignored = append(ignored, strings.TrimSuffix(name, "/"))
+		} else {
+			changed[name] = true
+		}
 		raw = rest
 	}
-	return changed, nil
+	return changed, ignored, nil
 }
 
 func (diff WorktreeDiff) Changes(existing map[string]bool) ([]domain.FileChange, bool, error) {

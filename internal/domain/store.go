@@ -252,6 +252,7 @@ type Reader interface {
 	TasksByAssignee(Scope, ID) ([]Task, error)
 	Attempts(Scope, ID, PageQuery) (Page[Attempt], error)
 	Attempt(ID, ID) (Attempt, error)
+	ProjectVersionWriters(Turn) (map[string]ProjectFileVersion, error)
 	Changes(Scope, ChangesQuery) (Page[RunChanges], error)
 	ChangeFile(ID, ID, string) (WorktreeDiffPage, error)
 	WorktreeSeal(ID, ID) (WorktreeSeal, error)

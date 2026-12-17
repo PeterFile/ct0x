@@ -104,69 +104,67 @@ func TestChatProjectChanges(t *testing.T) {
 	}
 }
 
-func TestChatProjectSerializesSharedRoot(t *testing.T) {
+func TestChatProjectIsolatesSeparateMessages(t *testing.T) {
 	root := directProjectRoot(t)
-	f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
-	a := f.member(t, "先写", domain.Permanent)
-	b := f.member(t, "后写", domain.Permanent)
-	finish := make(chan struct{})
-	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
-		at := time.Now().UTC()
-		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at, NativeSessionID: "chat"}); err != nil {
-			return domain.ExecutionReceipt{}, err
+	writeProjectFile(t, root, "shared", "a\nunchanged\nb\nunchanged\nc\n")
+	f, a, b, ready := independentProject(t, root)
+	send := func(member domain.Member, text string) budgetedDiscussionRun {
+		f.message(t, domain.MessageInput{Content: text, RecipientMemberIDs: []domain.ID{member.ID}}, key(string(member.ID)))
+		r := takeBudgetedDiscussionRuns(t, ready, f.scope, member)[member.ID]
+		if r.request.CWD == root || !strings.Contains(r.request.Prompt, text) {
+			t.Fatal("指定成员没有在独立副本收到自己的输入")
 		}
-		select {
-		case <-ctx.Done():
-			return domain.ExecutionReceipt{}, ctx.Err()
-		case <-finish:
-		}
-		done := time.Now().UTC()
-		return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at, FinishedAt: &done, NativeSessionID: "chat", Text: "已处理"}, nil
+		return r
 	}
-	if err := f.s.Start(f.ctx); err != nil {
-		t.Fatal(err)
+	first := send(a, "修正文案的首行和中间一行")
+	second := send(b, "调整文案的首尾")
+	if first.request.CWD == second.request.CWD {
+		t.Fatal("两位成员同时进入同一目录")
 	}
-	send := func(member domain.Member) {
-		f.message(t, domain.MessageInput{Content: "修改同一份文案", RecipientMemberIDs: []domain.ID{member.ID}}, key("write-"+string(member.ID)))
-	}
-	send(a)
-	first := nextRun(t, f.p)
 	if err := f.db.View(f.ctx, func(r domain.Reader) error {
 		claims, err := r.AllClaimedExecutionRoots()
 		if err != nil {
 			return err
 		}
-		if len(claims) != 1 || claims[0].MemberID != a.ID || claims[0].ResolvedRoot != root || claims[0].AttemptID != "" {
-			t.Fatalf("普通聊天缺少独占目录锁 %+v", claims)
+		if len(claims) != 4 {
+			t.Fatalf("每人应保留副本和来源占用 %+v", claims)
+		}
+		for _, held := range claims {
+			if held.SharedSource != (held.ResolvedRoot == root) || held.AttemptID != "" {
+				t.Fatalf("项目来源与实际工作位置不符 %+v", held)
+			}
 		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	send(b)
-	select {
-	case <-f.p.runs:
-		t.Fatal("同一目录发生并行写入")
-	case <-time.After(250 * time.Millisecond):
+	writeProjectFile(t, first.request.CWD, "shared", "A\nunchanged\nB\nunchanged\nc\n")
+	writeProjectFile(t, second.request.CWD, "shared", "A\nunchanged\nb\nunchanged\nC\n")
+	for _, r := range []budgetedDiscussionRun{first, second} {
+		writeProjectFile(t, r.request.CWD, "same", "相同内容")
+		r.finish <- "文案已更新"
+		awaitProjectReceipt(t, f, r.id.TurnID)
 	}
-	close(finish)
-	second := nextRun(t, f.p)
-	if second.CWD != root || second.CWD != first.CWD {
-		t.Fatal("主频道切换了工作副本")
+	if projectFileText(t, root, "shared") != "A\nunchanged\nB\nunchanged\nC\n" || projectFileText(t, root, "same") != "相同内容" {
+		t.Fatal("非重叠修改没有合并")
 	}
-	waitFor(t, func() bool {
-		var done bool
-		if err := f.db.View(f.ctx, func(r domain.Reader) error {
-			roots, err := r.AllClaimedExecutionRoots()
-			done = len(roots) == 0
-			return err
-		}); err != nil {
-			t.Fatal(err)
+	rows, err := f.s.Changes(f.ctx, f.scope, domain.ChangesQuery{RunID: second.id.TurnID})
+	if err != nil || len(rows.Items) != 1 || len(rows.Items[0].Files) != 1 || rows.Items[0].Files[0].Path != "shared" {
+		t.Fatalf("相同结果被重复归属 %+v %v", rows, err)
+	}
+	file := rows.Items[0].Files[0]
+	patch, err := f.s.ChangeFile(f.ctx, f.scope.ProjectID, second.id.TurnID, file.Key)
+	if err != nil || file.Additions != 1 || !strings.Contains(patch.Patch, "+C") || strings.Contains(patch.Patch, "+A") || strings.Contains(patch.Patch, "+B") {
+		t.Fatalf("第二人应只计入自己新增的修改 %q %v", patch.Patch, err)
+	}
+	if err := f.db.View(f.ctx, func(r domain.Reader) error {
+		claims, err := r.AllClaimedExecutionRoots()
+		if len(claims) != 0 {
+			t.Fatal("终态仍占用目录")
 		}
-		return done
-	})
-	if rows, err := f.s.Changes(f.ctx, f.scope, domain.ChangesQuery{}); err != nil || len(rows.Items) != 0 {
-		t.Fatalf("聊天生成空变更 %+v %v", rows, err)
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -341,11 +339,17 @@ func TestChatAlongsidePrivateProjectCopies(t *testing.T) {
 		write(dir, "note.txt", body+"\n")
 		copies[task.ID] = body
 	}
-	f.message(t, domain.MessageInput{Content: "只查进度", RecipientMemberIDs: []domain.ID{owner.ID}}, key("parallel chat"))
-	if next() != root {
-		t.Fatal("两个任务工作时聊天切换了项目目录")
+	source := f.message(t, domain.MessageInput{Content: "只查进度", RecipientMemberIDs: []domain.ID{owner.ID}}, key("parallel chat"))
+	chat := next()
+	if seen[chat] || projectFileText(t, chat, "draft.txt") != "private draft\n" || projectFileText(t, chat, "note.txt") != "base\n" {
+		t.Fatal("查询进度未隔开任务工作树和当前项目，或遗漏了已有草稿")
 	}
+	write(chat, "chat-only", "do not install")
 	close(finish)
+	run := waitForContextRun(t, f, f.scope, owner.ID, source.Message.ID)
+	if _, err := os.Stat(filepath.Join(root, "chat-only")); !os.IsNotExist(err) || run.HasChanges {
+		t.Fatal("查询进度时写入了项目")
+	}
 	var changes []domain.RunChanges
 	for deadline := time.Now().Add(25 * time.Second); ; {
 		page, err := f.s.Changes(f.ctx, f.scope, domain.ChangesQuery{})
@@ -420,10 +424,10 @@ func TestChatWorkHandoff(t *testing.T) {
 	}
 	source := f.message(t, domain.MessageInput{Content: "修复导出文案并核对关联页面"}, key("source")).Message
 	chat := takeBudgetedDiscussionRuns(t, ready, f.scope, admin)[admin.ID]
-	if chat.request.CWD != root {
-		t.Fatal("主频道没有使用项目原目录")
+	if chat.request.CWD == root || projectFileText(t, chat.request.CWD, "label.txt") != "before" {
+		t.Fatal("主频道没有使用当前项目的独立副本")
 	}
-	write("label.txt", "after")
+	writeProjectFile(t, chat.request.CWD, "label.txt", "after")
 	in := domain.ToolCreateTaskInput{SourceMessageID: source.ID, Title: "导出文案", AssigneeMemberID: owner.ID, Handoff: "已调整导出按钮，待同步详情页", HandoffFiles: []string{"label.txt"}}
 	call := func(k string) (domain.ID, error) {
 		in.IdempotencyKey = k

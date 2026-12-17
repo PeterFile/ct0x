@@ -10,7 +10,7 @@ import (
 const maxChatBatchCount = 16
 const maxChatBatchBytes = maxPromptBytes / 3
 
-func pendingRunBatch(r domain.Reader, first domain.Wakeup, trigger domain.Message) ([]domain.Wakeup, int64, error) {
+func pendingRunBatch(r domain.Reader, first domain.Wakeup, trigger domain.Message, project domain.Project) ([]domain.Wakeup, int64, error) {
 	batch := []domain.Wakeup{first}
 	if first.RetryOfTurnID != "" {
 		prior, err := r.Turn(first.RetryOfTurnID)
@@ -50,6 +50,14 @@ func pendingRunBatch(r domain.Reader, first domain.Wakeup, trigger domain.Messag
 	if err != nil {
 		return nil, 0, err
 	}
+	projectChat := project.RootPath != "" && trigger.SubareaID == ""
+	var held bool
+	if projectChat {
+		held, err = chatWorkBlocked(r, trigger)
+		if err != nil {
+			return nil, 0, err
+		}
+	}
 	used := len(body)
 	found := false
 	for _, wake := range wakeups {
@@ -76,6 +84,15 @@ func pendingRunBatch(r domain.Reader, first domain.Wakeup, trigger domain.Messag
 		}
 		if message.SubareaID != trigger.SubareaID || separateDiscussionInput(trigger, message) {
 			break
+		}
+		if projectChat {
+			blocked, err := chatWorkBlocked(r, message)
+			if err != nil {
+				return nil, 0, err
+			}
+			if blocked != held || sharedGitRequest(message) != sharedGitRequest(trigger) {
+				break
+			}
 		}
 		body, err := json.Marshal(message)
 		if err != nil {

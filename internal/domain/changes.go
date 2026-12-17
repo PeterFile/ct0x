@@ -9,6 +9,12 @@ type ChangesQuery struct {
 	MessageIDs []ID
 }
 
+type ProjectFileVersion struct {
+	RunID      ID
+	MemberName string
+	Version    string
+}
+
 type FileChange struct {
 	WorktreeDiffFile
 	Attribution string `json:"attribution,omitempty"`

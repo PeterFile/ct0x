@@ -26,6 +26,7 @@ type ProjectView struct {
 	origins            map[uint64]string
 	entries            []NativeInventoryEntry
 	changes            map[string]projectViewChange
+	budget             patchBudget
 }
 
 type projectViewChange struct {
@@ -34,10 +35,7 @@ type projectViewChange struct {
 	target  *NativeInventoryEntry
 }
 
-type ProjectViewFile struct {
-	Data []byte
-	Mode os.FileMode
-}
+type ProjectViewFile = ProjectFile
 
 func (f *ProjectViewFile) patchMode() string {
 	if f == nil {
@@ -311,7 +309,7 @@ func (v *ProjectView) Changes(ctx context.Context, existing map[string]bool) ([]
 	if len(diff) > maxChangeFiles {
 		return nil, false, ErrNativeInventoryLimit
 	}
-	budget := patchBudget{remaining: maxChangePatch, cells: 16 << 20}
+	v.budget = patchBudget{remaining: maxChangePatch, cells: 16 << 20}
 	files := make([]domain.FileChange, 0, len(diff))
 	changes := make(map[string]projectViewChange, len(diff))
 	var deletes []domain.FileChange
@@ -321,39 +319,12 @@ func (v *ProjectView) Changes(ctx context.Context, existing map[string]bool) ([]
 		if err != nil {
 			return nil, false, err
 		}
-		record := worktreeChange{code: 'M', path: change.Path}
-		var before, after []byte
-		if a == nil {
-			record.code = 'A'
-		} else {
-			before = a.Data
-		}
-		if b == nil {
-			record.code = 'D'
-		} else {
-			after = b.Data
-		}
-		file := domain.FileChange{WorktreeDiffFile: record.file(), Attribution: "isolated"}
+		var preexisting *bool
 		if existing != nil {
 			changed := existing[change.Path]
-			file.Preexisting = &changed
+			preexisting = &changed
 		}
-		oldMode, newMode := a.patchMode(), b.patchMode()
-		switch {
-		case len(before) > maxSampleBytes || len(after) > maxSampleBytes:
-			file.Partial = true
-		case !utf8.Valid(before) || !utf8.Valid(after) || bytes.IndexByte(before, 0) >= 0 || bytes.IndexByte(after, 0) >= 0:
-			file.Binary = true
-			if oldMode != newMode {
-				budget.textPatch(&file, nil, nil, oldMode, newMode)
-			}
-		default:
-			budget.textPatch(&file, before, after, oldMode, newMode)
-		}
-		if len(file.Patch) > budget.remaining {
-			file.Patch, file.Partial = "", true
-		}
-		budget.remaining -= len(file.Patch)
+		file := v.budget.projectChange(change.Path, a, b, preexisting)
 		partial = partial || file.Partial
 		if b == nil {
 			deletes = append(deletes, file)
@@ -384,6 +355,48 @@ func (v *ProjectView) Changes(ctx context.Context, existing map[string]bool) ([]
 		return files, true, ErrNativeInventoryIncomplete
 	}
 	return files, partial, nil
+}
+
+func (v *ProjectView) AppliedChange(file domain.FileChange, before *ProjectFile, result ProjectApplyResult) domain.FileChange {
+	if sameProjectFile(before, result.Current) {
+		return file
+	}
+	v.budget.remaining += len(file.Patch)
+	return v.budget.projectChange(file.Path, result.Current, result.Result, file.Preexisting)
+}
+
+func (budget *patchBudget) projectChange(name string, a, b *ProjectFile, preexisting *bool) domain.FileChange {
+	record := worktreeChange{code: 'M', path: name}
+	var before, after []byte
+	if a == nil {
+		record.code = 'A'
+	} else {
+		before = a.Data
+	}
+	if b == nil {
+		record.code = 'D'
+	} else {
+		after = b.Data
+	}
+	file := domain.FileChange{WorktreeDiffFile: record.file(), Attribution: "isolated"}
+	file.Preexisting = preexisting
+	oldMode, newMode := a.patchMode(), b.patchMode()
+	switch {
+	case len(before) > maxSampleBytes || len(after) > maxSampleBytes:
+		file.Partial = true
+	case !utf8.Valid(before) || !utf8.Valid(after) || bytes.IndexByte(before, 0) >= 0 || bytes.IndexByte(after, 0) >= 0:
+		file.Binary = true
+		if oldMode != newMode {
+			budget.textPatch(&file, nil, nil, oldMode, newMode)
+		}
+	default:
+		budget.textPatch(&file, before, after, oldMode, newMode)
+	}
+	if len(file.Patch) > budget.remaining {
+		file.Patch, file.Partial = "", true
+	}
+	budget.remaining -= len(file.Patch)
+	return file
 }
 
 func (v *ProjectView) Read(ctx context.Context, name string) (*ProjectViewFile, *ProjectViewFile, error) {
