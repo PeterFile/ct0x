@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"agentworkspace/internal/contextpack"
@@ -142,9 +143,37 @@ func (s *Service) loadChatBoard(r domain.Reader, job run, p domain.Policy, input
 	return nil
 }
 
+func setWakeInstruction(w domain.Wakeup, input *contextpack.Input) {
+	if len(input.Pending) != 1 {
+		return
+	}
+	m := &input.Pending[0]
+	if m.Scope != w.Scope || m.TaskID != w.TaskID || m.ReplyToMessageID != "" {
+		return
+	}
+	switch w.Reason {
+	case experienceWakePrefix + string(input.SharedExperienceID):
+		if input.SharedExperienceID != "" && m.SourceKind == domain.SourcePolicy && m.SenderID == domain.LocalUser &&
+			m.Content == "请查看本次分享的项目经验，核对适用范围和出处。" {
+			m.Content = "Check the shared project experience, its scope and sources."
+		}
+	case "start_attempt":
+		if title, ok := strings.CutPrefix(m.Content, "开始执行任务："); ok && title != "" && w.TaskID != "" &&
+			m.SourceKind == domain.SourcePolicy && m.SenderID == domain.LocalUser {
+			m.Content = "Start the task: " + title
+		}
+	case "task_resume":
+		if w.TaskID != "" && m.SourceKind == domain.SourcePlatform && m.SenderID == domain.Platform &&
+			m.Content == "已恢复，请按子区中的补充说明继续工作" {
+			m.Content = "Resume work using the updates in this subarea."
+		}
+	}
+}
+
 func loadRunHistory(r domain.Reader, job run, assignment domain.ID, input *contextpack.Input) ([]contextPosition, error) {
 	input.History, input.WorkInputs = nil, nil
 	input.Pending = slices.Clone(input.Pending)
+	setWakeInstruction(job.wakeup, input)
 	if input.TaskID != "" {
 		return loadTaskHistory(r, job, assignment, input)
 	}
