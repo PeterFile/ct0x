@@ -11,6 +11,7 @@ import (
 )
 
 type promptTurn struct {
+	Pending         []domain.Message     `json:"pending"`
 	ReferenceRoots  map[domain.ID]string `json:"reference_roots"`
 	Instructions    string               `json:"turn_instructions"`
 	ProposalHeading string               `json:"proposal_heading"`
@@ -75,5 +76,35 @@ func TestPromptKeepsSystemAcrossChatTurns(t *testing.T) {
 			slices.Contains(turn.AvailableTools, domain.ToolCreateTask) == tc.discussion {
 			t.Errorf("第 %d 轮未根据本轮输入刷新转交、发言、暂缓和工具名单", i+1)
 		}
+	}
+}
+
+func TestPromptLongTurnWithDefaultResponder(t *testing.T) {
+	f := newFixture(t)
+	lead := f.member(t, "小林", domain.Permanent)
+	f.member(t, "小张", domain.Permanent)
+	setChatDefault(t, f, lead.ID, "choose")
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	var first domain.RunRequest
+	for i, letter := range []string{"x", "y"} {
+		body := strings.Repeat(letter, 63<<10)
+		msg := f.message(t, domain.MessageInput{Content: body}, key(letter)).Message
+		req := nextRun(t, f.p)
+		waitForContextRun(t, f, f.scope, lead.ID, msg.ID)
+		turn := readTurn(t, req)
+		if len(req.Prompt) > 64<<10 || len(turn.Pending) != 1 || turn.Pending[0].Content != body || turn.Pending[0].ID != msg.ID {
+			t.Fatalf("第 %d 轮原话未完整投递，输入包 %d 字节", i+1, len(req.Prompt))
+		}
+		if !turn.CanAsk || !slices.Contains(turn.AvailableTools, domain.ToolSendMessage) || !slices.Contains(turn.AvailableTools, domain.ToolCreateTask) {
+			t.Fatal("接话人丢失本轮的提问、消息或派工权限")
+		}
+		if i == 0 {
+			first = req
+		} else if turn.AfterSequence == 0 || req.NativeSessionID == "" || req.SessionID != first.SessionID || req.SystemPrompt != first.SystemPrompt || req.PromptCacheKey != first.PromptCacheKey {
+			t.Fatal("长输入未在原会话续接")
+		}
+		t.Logf("turn=%d bytes=%d body=%d after=%d tools=%d", i+1, len(req.Prompt), len(body), turn.AfterSequence, len(turn.AvailableTools))
 	}
 }
