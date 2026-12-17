@@ -419,6 +419,7 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 		t.Fatalf("notification: %d %s", notification.Code, notification.Body.String())
 	}
 	list := post(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	t.Logf("成员工具目录响应 %d 字节", list.Body.Len())
 	var definitions struct {
 		Result struct {
 			Tools []map[string]json.RawMessage
@@ -427,6 +428,10 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 	if err := json.Unmarshal(list.Body.Bytes(), &definitions); err != nil || list.Code != 200 || len(definitions.Result.Tools) != len(memberTools)+1 {
 		t.Fatalf("tools/list: %d %s (%v)", list.Code, list.Body.String(), err)
 	}
+	schemas := map[string]toolSchema{string(guideTool.Name): guideTool.Schema}
+	for _, def := range memberTools {
+		schemas[string(def.Name)] = def.Schema
+	}
 	names := make(map[string]bool)
 	for _, tool := range definitions.Result.Tools {
 		var name string
@@ -434,9 +439,7 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 			t.Fatalf("工具名缺失或重复 %q", name)
 		}
 		names[name] = true
-		if string(tool["inputSchema"]) != `{"type":"object"}` {
-			t.Fatalf("%s 的目录声明应只给出对象类型", name)
-		}
+		checkCatalogSchema(t, name, tool["inputSchema"], schemas[name])
 		if name == "read_tool_guide" {
 			if len(tool) != 3 || string(tool["annotations"]) != `{"readOnlyHint":true}` {
 				t.Fatal("读取说明入口只能附加只读标记")
