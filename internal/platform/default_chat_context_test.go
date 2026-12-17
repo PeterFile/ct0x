@@ -65,9 +65,12 @@ func TestChatPromptDefaultsToShortReplies(t *testing.T) {
 		if !strings.Contains(req.Prompt, text) {
 			t.Fatalf("没有传递用户原话 %q", text)
 		}
-		for _, guidance := range []string{"one or two short sentences", "quietly", "only what's new", "details, code or formatting"} {
+		for _, guidance := range []string{
+			"user's language", "everyday chat", "one or two short sentences of plain text", "one concrete reason",
+			"quietly", "only what's new", "discussion summaries", "independent deliverables", "details, code or formatting",
+		} {
 			if !strings.Contains(req.SystemPrompt, guidance) {
-				t.Errorf("%q 缺少聊天指引 %q", text, guidance)
+				t.Fatalf("%q 缺少聊天指引 %q", text, guidance)
 			}
 		}
 	}
