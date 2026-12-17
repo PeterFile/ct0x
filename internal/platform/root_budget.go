@@ -186,7 +186,7 @@ func collaborationBudget(r domain.Reader, job run, task domain.TaskDetails, p do
 	}
 	discussion := discussionPolicy(p)
 	budget := &contextpack.CollaborationBudget{
-		Instruction:              "本轮开始时的共享余量。发起新活动须同时满足相关限制，平台会在投递时重新核对。",
+		Instruction:              "Shared budget remaining at the start of this turn. New activity must fit all applicable limits. The platform rechecks them at delivery.",
 		NewTurnsLeft:             max(0, maxRootTurns(p)-usage.Turns),
 		SharedRuntimeSecondsLeft: int64(max(0, rootBudgetRunTime-usage.RunTime) / time.Second),
 		DirectedWakeupsLeft:      max(0, discussion.DiscussionBudget-usage.DirectedWakeups),
