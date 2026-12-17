@@ -374,9 +374,6 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 				replied = err == nil
 				return out, err
 			}
-			if a.discussion != publicChat {
-				in.Content = discussionBody(in.Content)
-			}
 			out, err := s.memberMessage(tx, events, a, in)
 			if err != nil {
 				return out, err
@@ -580,10 +577,6 @@ func proposeDecision(tx domain.Transaction, events *[]domain.Event, a access, in
 }
 
 func (s *Service) memberMessage(tx domain.Transaction, events *[]domain.Event, a access, in domain.ToolSendMessageInput) (domain.MessageResult, error) {
-	if strings.TrimSpace(in.Content) == "" {
-		return domain.MessageResult{}, domain.Invalid
-	}
-	recipients := discussionRecipients(in.RecipientMemberIDs)
 	if a.delegation != nil {
 		return domain.MessageResult{}, domain.Forbidden
 	}
@@ -592,6 +585,13 @@ func (s *Service) memberMessage(tx domain.Transaction, events *[]domain.Event, a
 			return domain.MessageResult{}, err
 		}
 	}
+	if a.discussion != publicChat {
+		in.Content = discussionBody(in.Content)
+	}
+	if strings.TrimSpace(in.Content) == "" {
+		return domain.MessageResult{}, domain.Invalid
+	}
+	recipients := discussionRecipients(in.RecipientMemberIDs)
 	switch a.discussion {
 	case summarizeDiscussion:
 		return domain.MessageResult{}, domain.Problem{Code: domain.PreconditionFailed, Message: "请直接回复讨论结论"}
