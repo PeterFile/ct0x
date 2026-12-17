@@ -77,7 +77,7 @@ export function AppShell({
         aria-description={detail && (item.reminder ? `${detail}，${item.reminder} 项` : detail)}
         data-route={item.id} className={compact ? detail ? "notification-button" : "icon-button" : undefined}
         aria-current={pageId === item.id ? "page" : undefined} aria-controls="workspace-page" onClick={() => onNavigate(item.id)}>
-        <Icon name={item.id} size={compact ? 18 : 20} />
+        <Icon name={item.id} size={16} />
         {(!compact || detail) && item.label}
         {item.reminder && <span className="notification-count" role="status" aria-live="off" aria-label={`${item.label}：${item.reminder}`}>{item.reminder}</span>}
       </button>
@@ -108,7 +108,7 @@ export function AppShell({
         {!pageId && navigation.filter(item => item.id === "journal").map(item => navButton(item, true))}
         {inbox}
       </nav>
-      {pageId && <button type="button" className="icon-button" aria-label="聊天" title="返回聊天" onClick={returnToChat}><Icon name="close" /></button>}
+      {pageId && <button type="button" className="icon-button" aria-label="聊天" title="返回聊天" onClick={returnToChat}><Icon name="close" size={16} /></button>}
     </header>
     <aside id="project-list" className="ws-sidebar" aria-label="项目列表" tabIndex={-1} hidden={!projectsVisible}>
       {projects}
@@ -116,11 +116,11 @@ export function AppShell({
         <div className="account-face" data-status={status}><Avatar kind="user" id="me" size={34} /></div>
         <div className="account-name"><strong>本地用户</strong><small>{connection[status]}</small></div>
         {navigation.filter(item => item.id === "profiles" || item.id === "runs" || item.id === "usage").map(item => navButton(item, true))}
-        <button type="button" className="icon-button" data-route="providers" aria-label="工作区设置" title="工作区设置" onClick={() => onNavigate("providers")}><Icon name="settings" /></button>
+        <button type="button" className="icon-button" data-route="providers" aria-label="工作区设置" title="工作区设置" onClick={() => onNavigate("providers")}><Icon name="settings" size={16} /></button>
       </div>
     </aside>
     {pageId && <nav className="ws-settings-nav" aria-label="工作区导航">
-      <button type="button" className="back-to-list" aria-label="项目" onClick={onList}><Icon name="back" />返回项目</button>
+      <button type="button" className="back-to-list" aria-label="项目" onClick={onList}><Icon name="back" size={16} />返回项目</button>
       <h2>工作区</h2>
       {navigation.filter(item => item.id === "inbox" || item.id === "profiles" || item.id === "usage" || item.id === "skills" || item.id === "providers").map(item => navButton(item))}
       <h2>运行与恢复</h2>
