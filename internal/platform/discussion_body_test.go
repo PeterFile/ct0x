@@ -99,10 +99,28 @@ func TestPeerDiscussionSeparatesCoordinationFromOpinions(t *testing.T) {
 		{"quoted start example", "<opinion>正文：\n> 请使用 `<opinion>` 标记。</opinion>内部交流不要公开。", "正文：\n> 请使用 `<opinion>` 标记。"},
 		{"quoted end example", "<opinion>正文：\n> 请使用 `</opinion>` 标记。\n补充意见。", "正文：\n> 请使用 `</opinion>` 标记。\n补充意见。"},
 		{"quoted pair", "<opinion>正文：\n> <opinion>样例</opinion></opinion>隐藏内容。", "正文：\n> <opinion>样例</opinion>"},
+		{"contraction after answer", "<opinion>Don't merge.</opinion>I'll send the private notes later.", "Don't merge."},
+		{"contraction before answer", "We've agreed. <opinion>请保留 Alice's patch。</opinion>不发布。", "请保留 Alice's patch。"},
+		{"contraction before quote", "<opinion>It's safe to quote '</opinion>' here.</opinion>内部记录。", "It's safe to quote '</opinion>' here."},
+		{"contraction and code", "We've checked `'a'`. <opinion>Don't strip `'</opinion>'`.</opinion>I'll follow up.", "Don't strip `'</opinion>'`."},
+		{"contraction inside quote", "<opinion>示例 'Don't use </opinion> here' 仍是正文。</opinion>内部记录。", "示例 'Don't use </opinion> here' 仍是正文。"},
+		{"contraction inside Chinese quote", "<opinion>保留‘Don’t write </opinion> here’和“引文”。</opinion>内部记录。", "保留‘Don’t write </opinion> here’和“引文”。"},
+		{"contraction unclosed", "We've checked. <opinion>我先查看代码，I'd've kept it.", "I'd've kept it."},
+		{"contraction coordination", "我已通知 O'Neil。", ""},
+		{"plural possessive", "<opinion>Review the users' changes.</opinion>Keep the reviewers' notes private.", "Review the users' changes."},
+		{"plural surname", "<opinion>Check the O'Neils' notes.</opinion>Hide the reviewers' notes.", "Check the O'Neils' notes."},
+		{"plural inside quote", "<opinion>Keep 'see </opinion> examples' here.</opinion>Check the users' notes.", "Keep 'see </opinion> examples' here."},
+		{"plural next to quote", "<opinion>Check users' tags and quote '</opinion>' here.</opinion>Hidden.", "Check users' tags and quote '</opinion>' here."},
+		{"plural coordination", "我已通知 Users' Group。", ""},
+		{"identifier version", "<opinion>Review API v2's changes.</opinion>Keep v3's diff private.", "Review API v2's changes."},
+		{"identifier product", "Check S3's docs. <opinion>Review GPT-5's output.</opinion>Private.", "Review GPT-5's output."},
+		{"identifier underscore", "<opinion>Check field_'s value.</opinion>Hide row_'s value.", "Check field_'s value."},
+		{"identifier quote", "<opinion>保留‘S3’s </opinion> 示例’和 'v2's </opinion> example'。</opinion>不发布。", "保留‘S3’s </opinion> 示例’和 'v2's </opinion> example'。"},
 		{"protocol", "已阅读 `docs`。<opinion>你看看有没有遗漏？\n\n`a,b:c` 是合法键。</opinion>等补充。", "你看看有没有遗漏？\n\n`a,b:c` 是合法键。"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			source := f.message(t, domain.MessageInput{Content: "请讨论一下异常恢复"}, key(tc.name)).Message
+			nextRun(t, f.p)
 			first := takeBudgetedDiscussionRuns(t, ready, f.scope, a)[a.ID]
 			first.finish <- tc.body
 			run := waitForContextRun(t, f, f.scope, a.ID, source.ID)

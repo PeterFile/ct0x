@@ -5,7 +5,8 @@ import (
 	"strings"
 )
 
-var discussionLiteral = regexp.MustCompile("(?s:```.*?(?:```|\\z))|" + directoryQuotes.String())
+var discussionApostropheWord = regexp.MustCompile(`[\p{Latin}0-9_]+(?:['’][\p{Latin}0-9_]+)+`)
+var discussionLiteral = regexp.MustCompile("(?s:```.*?(?:```|\\z))|[sS]'|" + directoryQuotes.String())
 var discussionQuote = regexp.MustCompile(`(?m)^[ \t]*>.*`)
 
 const coordinationFollowup = `(?:我们?)?再(?:说|讨论|回复|总结|汇总|(?:整理|合并|给出)(?:结论|意见))`
@@ -29,7 +30,19 @@ var trailingWait = regexp.MustCompile(`(?:[，,]\s*` + waitingClause + `\s*)+$`)
 func discussionBody(text string) string {
 	const openTag, closeTag = "<opinion>", "</opinion>"
 	mask := func(s string) string { return strings.Repeat("\x00", len(s)) }
-	masked := discussionLiteral.ReplaceAllStringFunc(text, mask)
+	masked := text
+	if strings.ContainsAny(text, "'’") {
+		masked = discussionApostropheWord.ReplaceAllStringFunc(text, func(word string) string {
+			word = strings.ReplaceAll(word, "'", "_")
+			return strings.ReplaceAll(word, "’", strings.Repeat("_", len("’")))
+		})
+	}
+	masked = discussionLiteral.ReplaceAllStringFunc(masked, func(literal string) string {
+		if literal == "s'" || literal == "S'" {
+			return literal
+		}
+		return mask(literal)
+	})
 	masked = discussionQuote.ReplaceAllStringFunc(masked, func(line string) string {
 		depth := 0
 		for i := range line {
