@@ -6,7 +6,7 @@
 }
 .write-journal .page-heading {
   border-bottom: var(--border-rule);
-  padding-bottom: 12px;
+  padding-bottom: 14px;
 }
 .write-journal h1, .write-journal h2 {
   display: flex;
@@ -44,6 +44,7 @@
   font-size: var(--text-body);
   font-weight: var(--weight-semibold);
 }
+.write-empty small { text-wrap: balance; }
 .write-list {
   background: var(--color-surface);
   border: var(--border-rule);

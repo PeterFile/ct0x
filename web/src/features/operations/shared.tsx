@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "../../Icon";
 import { Avatar, MemberName } from "../../Avatar";
-import { formatDateTime, statusTone, type StatusTone } from "../../ui/format";
+import { formatDateTime, statusTone } from "../../ui/format";
 import { PeoplePicker, type Choice, type Person } from "./PeoplePicker";
 import type { TaskDrafts } from "./task-draft";
 import type { Decision, ErrorResponse, Member, Page, Scope, Task } from "../../api/types";
@@ -224,20 +224,7 @@ export function Facts({ rows }: { rows: ReadonlyArray<readonly [string, ReactNod
     <div key={label}><dt>{label}</dt><dd>{item}</dd></div>)}</dl>;
 }
 
-const extraTones: Readonly<Record<string, StatusTone>> = {
-  available: "success",
-  passed: "success",
-  reported: "success",
-  incompatible: "danger",
-  aborted: "danger",
-  waiting_answer: "warning",
-  uncertain: "warning",
-};
-
-export function badgeTone(state?: string | null): StatusTone {
-  if (!state) return "neutral";
-  return extraTones[state] ?? statusTone(state);
-}
+export const badgeTone = statusTone;
 
 export function timestamp(iso?: string | null, empty = "未检测"): ReactNode | undefined {
   if (!iso) return undefined;
