@@ -4,6 +4,7 @@ import { Avatar, MemberName } from "../../Avatar";
 import { ActiveAvatar } from "../members/MemberAvatar";
 import { liveStatusLabel, phases, statuses } from "./liveStatus";
 import { Icon } from "../../Icon";
+import { formatShortTime } from "../../ui/format";
 import { api, channelPath, errorText, request } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import { publicTool, type LivePart, type LiveRunActivity, type LiveTool } from "../../api/liveActivity";
@@ -19,7 +20,6 @@ import "./live.css";
 const TraceDialog = lazy(() => import("../trace/TraceDialog").then(module => ({ default: module.TraceDialog })));
 const icons = { read: "file", write: "write", edit: "edit", command: "terminal", connector: "providers", tool: "settings" } as const;
 const toolStatus = { pending: "等待执行", running: "进行中", succeeded: "已完成", failed: "失败" };
-const clock = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit" });
 
 type Stop = "pending" | "waiting" | { error: string };
 type Segment = {
@@ -110,9 +110,11 @@ export function ReplyProgress({ message, steps, changes, memberLabel, waitingUnt
     </button>
     {!!preview?.length && <>
       {preview.length < steps.count && <p>显示最近 {preview.length} 项，查看追踪可核对其余步骤。</p>}
-      <ToolRows tools={preview.map(raw => ({
-        ...publicTool(raw), uncertain: raw.state === "running" || raw.state === "pending",
-      }))} />
+      <div className="live-tools">
+        <ToolRows tools={preview.map(raw => ({
+          ...publicTool(raw), uncertain: raw.state === "running" || raw.state === "pending",
+        }))} />
+      </div>
     </>}
     {tracing && <ReplyTrace message={message} steps={steps} changes={changes} memberLabel={memberLabel} onClose={() => setTracing(false)} />}
   </div>;
@@ -190,14 +192,17 @@ export function LiveStep({ run, target, fresh, waiting = false }: {
       </span>
       <Icon name="down" size={14} />
     </button>
-    {open && createPortal(<dialog className="live-dialog" ref={dialog} aria-label={title} onClose={() => setOpen(false)}>
-      <header>
+    {open && createPortal(<dialog className="ui-dialog live-dialog" ref={dialog} aria-label={title} onClose={() => setOpen(false)}
+      onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
+      <header className="ui-dialog-header">
         <Avatar id={run.member_id} size={24} />
         <h2>{title}</h2>
         <button type="button" className="icon-button" aria-label="关闭实时步骤" onClick={() => dialog.current?.close()}><Icon name="close" /></button>
       </header>
-      <p role="status">{status}{fresh && tools.length > 0 && ` · ${run.cropped ? "最近 " : ""}${tools.length} 个步骤`}</p>
-      {fresh && tools.length > 0 && <Tools tools={tools} />}
+      <div className="ui-dialog-body">
+        <p role="status">{status}{fresh && tools.length > 0 && ` · ${run.cropped ? "最近 " : ""}${tools.length} 个步骤`}</p>
+        {fresh && tools.length > 0 && <Tools tools={tools} />}
+      </div>
     </dialog>, document.body)}
   </>;
 }
@@ -269,8 +274,8 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, admi
       <div>
         <header>
           <MemberName id={run.member_id}>{member}</MemberName>
-          {text && <span className="app-badge">{administratorId === run.member_id ? "管理员" : "应用"}</span>}
-          <time dateTime={new Date(first.at).toISOString()} title="接收时间">{clock.format(first.at)}</time>
+          {text && <span className="app-badge" data-role={administratorId === run.member_id ? "admin" : "app"}>{administratorId === run.member_id ? "管理员" : "应用"}</span>}
+          <time dateTime={new Date(first.at).toISOString()} title="接收时间">{formatShortTime(new Date(first.at).toISOString())}</time>
         </header>
         {run.cropped && <small>显示最新片段</small>}
         {text && <MessageContent content={text} path={path} onPreview={onPreview} />}

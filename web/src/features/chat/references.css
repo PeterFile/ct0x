@@ -7,43 +7,122 @@
   list-style: none;
 }
 .chat-references li {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 8px;
-  background: var(--color-selected);
-  border-radius: 6px;
-  font-size: var(--text-small);
+  min-height: 26px;
+  padding: 2px 8px;
+  background: var(--color-raised);
+  border: var(--border-rule);
+  border-radius: var(--radius-sm);
+  color: var(--color-secondary);
+  font-size: var(--text-compact);
+  line-height: 18px;
   overflow-wrap: anywhere;
 }
-.chat-references li > svg { flex: none; }
-.chat-references li > button { text-align: left; padding: 0; font: inherit; background: transparent; border: 0; }
-.chat-references li > .icon-button { width: 20px; height: 20px; }
-.reference-picker {
-  width: min(460px, 92vw);
-  border: var(--border-rule);
-  border-radius: 12px;
-  padding: 16px;
-  background: var(--color-panel);
+.chat-references li > svg { flex: none; color: var(--color-muted); }
+.chat-references li > button {
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-xs);
+  font: inherit;
   color: var(--color-text);
+  text-align: left;
+  white-space: normal;
 }
-.reference-picker::backdrop { background: #09090d99; }
-.reference-picker > header { display: flex; align-items: center; justify-content: space-between; }
-.reference-picker > :not(header) { margin-top: 10px; }
-.reference-picker h2 { margin: 0; font-size: 17px; }
-.reference-picker input { width: 100%; }
-.reference-picker [aria-pressed=true] { color: var(--color-heading); background: var(--color-selected); }
-.reference-choices { max-height: 45dvh; overflow-y: auto; overscroll-behavior: contain; }
+.chat-references li > button:hover:not(:disabled) {
+  background: transparent;
+  border-color: transparent;
+  color: var(--color-heading);
+  text-decoration: underline;
+}
+.chat-references li > .icon-button {
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-xs);
+  color: var(--color-muted);
+}
+.chat-references li > .icon-button:hover:not(:disabled) {
+  background: var(--color-hover-strong);
+  color: var(--color-heading);
+  text-decoration: none;
+}
+
+.reference-picker.ui-dialog {
+  width: min(460px, calc(100vw - 32px));
+}
+.reference-picker .ui-dialog-header { padding: 14px 16px; }
+.reference-picker .ui-dialog-body {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  padding: 14px 16px 16px;
+}
+.reference-picker .reference-tabs button {
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: var(--border-rule);
+  background: var(--color-surface);
+  color: var(--color-secondary);
+  font-size: var(--text-compact);
+}
+.reference-picker .reference-tabs button:hover:not(:disabled) {
+  background: var(--color-raised);
+  border-color: var(--color-rule-strong);
+  color: var(--color-heading);
+}
+.reference-picker .reference-tabs button[aria-pressed=true] {
+  background: var(--color-brand-soft);
+  color: var(--color-heading);
+  border-color: var(--color-indicator);
+}
+.reference-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.reference-search > svg {
+  position: absolute;
+  left: 10px;
+  color: var(--color-muted);
+  pointer-events: none;
+}
+.reference-search > input {
+  width: 100%;
+  padding-left: 32px;
+  min-height: 34px;
+}
+.reference-choices {
+  display: grid;
+  gap: 2px;
+  max-height: 45dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .reference-choices button {
   display: flex;
+  align-items: center;
   width: 100%;
   justify-content: space-between;
   gap: 8px;
+  min-height: 36px;
   text-align: left;
-  padding: 10px;
+  padding: 8px 10px;
   border: 0;
+  border-radius: var(--radius-sm);
   background: transparent;
+  color: var(--color-text);
+  font-size: var(--text-small);
+  font-weight: var(--weight-normal);
+  white-space: normal;
   overflow-wrap: anywhere;
 }
-.reference-choices small { color: var(--color-muted); }
-.reference-choices button:hover { background: var(--color-raised); }
+.reference-choices small { color: var(--color-muted); flex: none; font-size: var(--text-meta); }
+.reference-choices button:hover:not(:disabled) {
+  background: var(--color-hover-strong);
+  border-color: transparent;
+  color: var(--color-heading);
+}

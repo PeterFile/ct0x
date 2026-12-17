@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { isValidElement, memo, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Nodes } from "mdast";
@@ -85,6 +85,12 @@ function PreviewButton({ url, name, onPreview }: PreviewReference & { onPreview:
   </button>;
 }
 
+function codeLanguage(children: ReactNode) {
+  if (!isValidElement<{ className?: string }>(children)) return "";
+  const match = /\blanguage-([^\s]+)/.exec(children.props.className ?? "");
+  return match ? match[1] : "";
+}
+
 function CopyableCodeBlock({ children }: { children?: ReactNode }) {
   const block = useRef<HTMLPreElement>(null);
   const [feedback, setFeedback] = useState<{ text: string; label: string }>();
@@ -106,8 +112,17 @@ function CopyableCodeBlock({ children }: { children?: ReactNode }) {
     if (block.current?.textContent === text) setFeedback({ text, label });
   }
 
+  const label = feedback?.label ?? "复制代码";
+  const copied = label === "已复制";
+  const language = codeLanguage(children);
+
   return <div className="chat-code-block">
-    <button type="button" onClick={() => void copy()} aria-live="polite">{feedback?.label ?? "复制代码"}</button>
+    <div className="chat-code-header">
+      <span>{language || "代码"}</span>
+      <button type="button" className="button-ghost" onClick={() => void copy()} aria-live="polite">
+        <Icon name={copied ? "check" : "copy"} size={14} />{label}
+      </button>
+    </div>
     <pre ref={block}>{children}</pre>
   </div>;
 }
@@ -203,14 +218,15 @@ export function FilePreview({ reference, onClose }: {
     };
   }, [reference.url]);
 
-  return createPortal(<dialog ref={dialog} className="chat-file-preview" aria-label={reference.name} onClose={onClose}>
-    <header>
+  return createPortal(<dialog ref={dialog} className="ui-dialog chat-file-preview" aria-label={reference.name} onClose={onClose}
+    onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
+    <header className="ui-dialog-header">
       <h2>{reference.name}</h2>
       <button type="button" className="icon-button" aria-label="关闭预览" title="关闭预览" onClick={() => dialog.current?.close()}>
         <Icon name="close" />
       </button>
     </header>
-    <div className="chat-file-content">
+    <div className="ui-dialog-body chat-file-content">
       {error && <p role="alert">{error}</p>}
       {!error && !preview && <p role="status">正在读取附件…</p>}
       {preview?.image && !imageFailed && <img src={preview.url} alt={reference.name} onError={() => setImageFailed(true)} />}
@@ -218,6 +234,6 @@ export function FilePreview({ reference, onClose }: {
       {preview && (imageFailed || (!preview.image && preview.text === undefined)) && <p>下载附件以查看内容。</p>}
       {preview?.cropped && <p>此处显示文件开头。可下载完整文件。</p>}
     </div>
-    {preview && <a href={preview.url} download={reference.name}>下载附件</a>}
+    {preview && <footer className="ui-dialog-footer"><a href={preview.url} download={reference.name}>下载附件</a></footer>}
   </dialog>, document.body);
 }

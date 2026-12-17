@@ -97,10 +97,10 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
                   <MemberName id={kind === "member" ? sender : undefined} distinguish>{name || sourceLabels[source]}</MemberName>
                   {message.subarea_id && <small>{tasks?.get(message.subarea_id)?.title ?? "子区"}</small>}
                   <time dateTime={message.created_at}>{timestamp.format(new Date(message.created_at))}</time>
+                  <span className="history-jump">跳转</span>
                 </span>
                 <span className="history-excerpt"><Excerpt content={message.content} search={search ?? ""} /></span>
               </span>
-              <span className="history-jump">跳转</span>
             </button>;
           })}
         </> : <div className="history-empty">
