@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"unicode"
@@ -69,4 +70,34 @@ func TestMCPToolGuideSchema(t *testing.T) {
 			t.Errorf("%s 参数定义与实际工具不符 %s", tool.Name, schema)
 		}
 	}
+}
+
+func checkCatalogSchema(t *testing.T, name string, raw json.RawMessage, full toolSchema) {
+	t.Helper()
+	var schema toolSchema
+	if !DecodeStrictJSONObject(raw, &schema) || bytes.Contains(raw, []byte(`"description":`)) {
+		t.Fatalf("%s 的目录参数无效或预载了说明", name)
+	}
+	var check func(string, toolSchema, toolSchema)
+	check = func(path string, got, want toolSchema) {
+		t.Helper()
+		if got.Type != want.Type || !slices.Equal(got.Required, want.Required) || !slices.Equal(got.Enum, want.Enum) || got.Minimum != want.Minimum || got.Maximum != want.Maximum {
+			t.Fatalf("%s 的目录参数与工具定义不一致", path)
+		}
+		switch want.Type {
+		case "object":
+			if got.Properties == nil || len(*got.Properties) != len(*want.Properties) || got.AdditionalProperties == nil || *got.AdditionalProperties {
+				t.Fatalf("%s 的对象字段不完整或允许未知字段", path)
+			}
+			for key, field := range *want.Properties {
+				check(path+"."+key, (*got.Properties)[key], field)
+			}
+		case "array":
+			if got.Items == nil {
+				t.Fatalf("%s 缺少数组元素定义", path)
+			}
+			check(path+"[]", *got.Items, *want.Items)
+		}
+	}
+	check(name, schema, full)
 }

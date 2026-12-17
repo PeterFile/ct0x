@@ -12,9 +12,10 @@ import (
 )
 
 type toolDefinition struct {
-	Name   domain.ToolName
-	Schema toolSchema
-	decode func(json.RawMessage) (any, bool)
+	Name          domain.ToolName
+	Schema        toolSchema
+	CatalogSchema toolSchema
+	decode        func(json.RawMessage) (any, bool)
 }
 
 type toolSchema struct {
@@ -31,22 +32,26 @@ type toolSchema struct {
 }
 
 func makeTool[T any](name domain.ToolName) toolDefinition {
-	schema := schemaFor(reflect.TypeFor[T]())
-	return toolDefinition{name, schema, func(raw json.RawMessage) (any, bool) {
-		var input T
-		decoder := json.NewDecoder(bytes.NewReader(raw))
-		decoder.UseNumber()
-		if !utf8.Valid(raw) || !schema.accepts(decoder) || json.Unmarshal(raw, &input) != nil {
-			return nil, false
-		}
-		return input, true
-	}}
+	typ := reflect.TypeFor[T]()
+	schema := schemaFor(typ, true)
+	return toolDefinition{
+		Name: name, Schema: schema, CatalogSchema: schemaFor(typ, false),
+		decode: func(raw json.RawMessage) (any, bool) {
+			var input T
+			decoder := json.NewDecoder(bytes.NewReader(raw))
+			decoder.UseNumber()
+			if !utf8.Valid(raw) || !schema.accepts(decoder) || json.Unmarshal(raw, &input) != nil {
+				return nil, false
+			}
+			return input, true
+		},
+	}
 }
 
-func schemaFor(t reflect.Type) toolSchema {
+func schemaFor(t reflect.Type, descriptions bool) toolSchema {
 	switch t.Kind() {
 	case reflect.Pointer:
-		return schemaFor(t.Elem())
+		return schemaFor(t.Elem(), descriptions)
 	case reflect.Struct:
 		fields := make(map[string]toolSchema)
 		no := false
@@ -59,8 +64,11 @@ func schemaFor(t reflect.Type) toolSchema {
 			if name == "-" {
 				continue
 			}
-			child := schemaFor(field.Type)
+			child := schemaFor(field.Type, descriptions)
 			describeToolField(t, name, &child)
+			if !descriptions {
+				child.Description = ""
+			}
 			switch name {
 			case "around":
 				child.Maximum = 10
@@ -80,7 +88,7 @@ func schemaFor(t reflect.Type) toolSchema {
 		}
 		return schema
 	case reflect.Slice:
-		child := schemaFor(t.Elem())
+		child := schemaFor(t.Elem(), descriptions)
 		return toolSchema{Type: "array", Items: &child}
 	case reflect.Int, reflect.Int64:
 		return toolSchema{Type: "integer"}
