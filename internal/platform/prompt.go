@@ -75,8 +75,9 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		guest := false
 		var reviewCopy *contextpack.ReviewCopy
 		if job.turn.TaskID == "" {
-			req.SystemPrompt += " 用对方的语言回答。日常聊天通常一两句直答，给建议时说明选择和一个具体理由，追问只补充新信息。" +
-				"查证时不预告、不复述操作。保留影响判断的风险和疑问。复杂问题、讨论汇总和独立交付按需展开，满足用户对细节、代码和格式的要求。"
+			req.SystemPrompt += " Reply like a teammate in the user's language. In everyday chat, default to a direct answer in one or two short sentences of plain text." +
+				" For opinions, give your pick and one concrete reason. On follow-ups, add only what's new. Check facts quietly. Skip preambles, recaps, tool narration and generic advice." +
+				" Flag risks or questions that affect the decision. Expand as needed for complex issues, discussion summaries, independent deliverables or requested details, code or formatting."
 			input.SubareaID = input.Pending[0].SubareaID
 			for _, message := range input.Pending {
 				if message.SubareaID != input.SubareaID {

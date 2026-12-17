@@ -65,7 +65,10 @@ func TestChatPromptDefaultsToShortReplies(t *testing.T) {
 		if !strings.Contains(req.Prompt, text) {
 			t.Fatalf("没有传递用户原话 %q", text)
 		}
-		for _, guidance := range []string{"日常聊天", "一两句", "一个具体理由", "只补充新信息", "不预告", "讨论汇总", "独立交付", "按需展开"} {
+		for _, guidance := range []string{
+			"user's language", "everyday chat", "one or two short sentences of plain text", "one concrete reason",
+			"quietly", "only what's new", "discussion summaries", "independent deliverables", "details, code or formatting",
+		} {
 			if !strings.Contains(req.SystemPrompt, guidance) {
 				t.Fatalf("%q 缺少聊天指引 %q", text, guidance)
 			}
@@ -80,7 +83,7 @@ func TestSubareaChatStyleExcludesWork(t *testing.T) {
 	f.message(t, domain.MessageInput{SubareaID: f.task.ID, Content: "你觉得这个名字怎么样？", RecipientMemberIDs: []domain.ID{f.child.ID}}, key("opinion"))
 	guest := f.next(t)
 	defer close(guest.release)
-	const style = "一两句"
+	const style = "one or two short sentences"
 	if !strings.Contains(guest.request.SystemPrompt, style) || strings.Contains(work.request.SystemPrompt, style) {
 		t.Fatal("子区短答指引应发给聊天成员，不应限制任务执行")
 	}
