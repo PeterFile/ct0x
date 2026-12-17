@@ -96,6 +96,9 @@ func TestPeerDiscussionSeparatesCoordinationFromOpinions(t *testing.T) {
 		{"fence", "我先查看仓库。\n```text\n我先查看文件。<opinion>示例</opinion>\n```", "```text\n我先查看文件。<opinion>示例</opinion>\n```"},
 		{"tagged quote", "<opinion>建议改掉这行提示。\n> 我正在等待回复。</opinion>", "建议改掉这行提示。\n> 我正在等待回复。"},
 		{"quote before status", "<opinion>建议修改文案。\n> 我正在等待回复。</opinion>已通知成员。", "建议修改文案。\n> 我正在等待回复。"},
+		{"quoted start example", "<opinion>正文：\n> 请使用 `<opinion>` 标记。</opinion>内部交流不要公开。", "正文：\n> 请使用 `<opinion>` 标记。"},
+		{"quoted end example", "<opinion>正文：\n> 请使用 `</opinion>` 标记。\n补充意见。", "正文：\n> 请使用 `</opinion>` 标记。\n补充意见。"},
+		{"quoted pair", "<opinion>正文：\n> <opinion>样例</opinion></opinion>隐藏内容。", "正文：\n> <opinion>样例</opinion>"},
 		{"protocol", "已阅读 `docs`。<opinion>你看看有没有遗漏？\n\n`a,b:c` 是合法键。</opinion>等补充。", "你看看有没有遗漏？\n\n`a,b:c` 是合法键。"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
