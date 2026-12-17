@@ -95,3 +95,48 @@ func TestFileHoldRequiresCurrentStartAfterDiscussion(t *testing.T) {
 		t.Fatal("用户明确开工后未能派工")
 	}
 }
+
+func TestChatFileInstructionsMatchWorkLocation(t *testing.T) {
+	const hold = "看看配置怎么改，暂不动文件"
+	for _, tc := range []struct {
+		name, request string
+		root, peer    bool
+		want          []string
+		omit          []string
+	}{
+		{"暂缓写入", hold, true, true, []string{"不改动文件，不派工", "不要进入原目录"}, []string{"小活直改", "Git", "create_task", "核对写入"}},
+		{"无目录暂缓", hold, false, false, []string{"不改动文件，不派工"}, []string{"小活直改", "Git", "create_task"}},
+		{"原目录小活", "把标题改短一点", true, false, []string{"小活直改当前项目", "保留草稿"}, []string{"不改动文件", "单独开树"}},
+		{"独立副本", "把标题改短一点", true, true, []string{"不要进入原目录", "核对写入"}, []string{"小活直改当前项目", "Git", "不改动文件"}},
+		{"指定提交", "请提交当前改动", true, true, []string{"单独开树", "指定改动", "保留草稿"}, []string{"不要进入原目录", "不改动文件"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := ""
+			if tc.root {
+				root = directProjectRoot(t)
+			}
+			f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
+			lead := f.member(t, "接话人", domain.Permanent)
+			if tc.peer {
+				f.member(t, "同事", domain.Permanent)
+			}
+			setChatDefault(t, f, lead.ID, "default")
+			if err := f.s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			source := f.message(t, domain.MessageInput{Content: tc.request}, key("request")).Message
+			req := nextRun(t, f.p)
+			waitForContextRun(t, f, f.scope, lead.ID, source.ID)
+			for _, fragment := range tc.want {
+				if !strings.Contains(req.SystemPrompt, fragment) {
+					t.Errorf("缺少本轮工作位置说明 %q", fragment)
+				}
+			}
+			for _, fragment := range tc.omit {
+				if strings.Contains(req.SystemPrompt, fragment) {
+					t.Errorf("收到不适用的文件指引 %q", fragment)
+				}
+			}
+		})
+	}
+}
