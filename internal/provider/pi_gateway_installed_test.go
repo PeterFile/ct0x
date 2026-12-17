@@ -42,7 +42,7 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 		`{"method":"editor","question":"补充说明"}`,
 	}
 	replies := []string{"CSV，带日期", "否，使用原值", "每月统计", "首行摘要\n第二行数据"}
-	calls := append([]string{`{}`, strings.Replace(questions[0], `"label"`, `"Label"`, 1)}, questions...)
+	calls := append([]string{`{}`, strings.Replace(questions[0], `"impact"`, `"Impact"`, 1)}, questions...)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == "GET" && r.RequestURI == "/v1/models" && r.Header.Get("Authorization") == "":
@@ -109,26 +109,25 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 				Role    string
 				Content json.RawMessage
 			}
-			if n == 1 {
-				if json.Unmarshal(req.Messages, &messages) != nil || len(messages) == 0 || messages[0].Role != "system" {
-					t.Error("缺少 Pi 系统提示")
-				} else if system := string(messages[0].Content); !strings.Contains(system, "aw_ask_user") || !strings.Contains(system, "{}") || strings.Contains(system, "recommended_reason") || strings.Contains(system, "propose_task_decision") {
+			var text string
+			switch {
+			case json.Unmarshal(req.Messages, &messages) != nil || len(messages) == 0:
+				t.Error("Pi 模型请求缺少消息")
+			case n == 1:
+				system := string(messages[0].Content)
+				if messages[0].Role != "system" || !strings.Contains(system, "aw_ask_user") || !strings.Contains(system, "{}") || strings.Contains(system, "recommended_reason") || strings.Contains(system, "propose_task_decision") {
 					t.Error("Pi 首次请求应只说明空调用可读取提问用法")
 				}
-			} else {
-				var text string
-				switch {
-				case json.Unmarshal(req.Messages, &messages) != nil || len(messages) == 0 || messages[len(messages)-1].Role != "tool" || json.Unmarshal(messages[len(messages)-1].Content, &text) != nil:
-					t.Errorf("missing Pi tool reply at step %d", n)
-				case n == 2:
-					checkPiQuestionGuide(t, state, text)
-				case n == 3:
-					if text == "" || text == replies[0] {
-						t.Error("Pi 未拒绝含错误字段名的选项")
-					}
-				case n > len(calls)+1 || text != replies[n-4]:
-					t.Errorf("wrong Pi tool reply at step %d", n)
+			case messages[len(messages)-1].Role != "tool" || json.Unmarshal(messages[len(messages)-1].Content, &text) != nil:
+				t.Errorf("missing Pi tool reply at step %d", n)
+			case n == 2:
+				checkPiQuestionGuide(t, state, text)
+			case n == 3:
+				if text == "" || text == replies[0] {
+					t.Error("Pi 未拒绝含错误字段名的选项")
 				}
+			case n > len(calls)+1 || text != replies[n-4]:
+				t.Errorf("wrong Pi tool reply at step %d", n)
 			}
 			if n <= len(calls) {
 				finish = "tool_calls"

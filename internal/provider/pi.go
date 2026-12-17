@@ -24,6 +24,16 @@ import (
 //go:embed pi_thin_mcp.mjs
 var piExtension []byte
 
+const piQuestionGuide = `Use aw_ask_user only when you need the user's decision on one question.
+Send a JSON object with a nonempty "question" string and one "method".
+- "select" asks for one choice. Include "options", an array of 2 to 20 objects. Each needs a "label" and may include "impact" and "recommended_reason". All three fields are strings.
+- "confirm" asks a yes-or-no question.
+- "input" asks for a short text reply.
+- "editor" asks for a multiline reply.
+Omit "options" unless the method is "select". Do not add other fields.
+For multiple selections or questions, use propose_task_decision if available.
+Never ask for secrets, credentials, permissions, or approvals. Do not send notifications.`
+
 var piRejected = errors.New("Pi 已拒绝执行请求")
 
 var piAccountUnavailable = domain.Problem{Code: domain.Unavailable, Message: "所选提供方的账户尚未就绪，请重新检测"}
@@ -238,10 +248,19 @@ func (p *Provider) piCommand(run *piRun, req domain.RunRequest, account piAccoun
 	if err != nil {
 		return nil, err
 	}
-	var system string
-	if req.SystemPrompt != "" {
-		system = filepath.Join(dir, "instructions.md")
-		if err := os.WriteFile(system, []byte(req.SystemPrompt), 0400); err != nil {
+	prompt := req.SystemPrompt
+	if run.questions {
+		if err := os.WriteFile(filepath.Join(dir, "aw_ask_user.md"), []byte(piQuestionGuide), 0400); err != nil {
+			return nil, err
+		}
+		if prompt != "" {
+			prompt += "\n\n"
+		}
+		prompt += "For aw_ask_user usage, call it with {} to read its guide."
+	}
+	if prompt != "" {
+		system := filepath.Join(dir, "instructions.md")
+		if err := os.WriteFile(system, []byte(prompt), 0400); err != nil {
 			return nil, err
 		}
 		args = append(args, "--append-system-prompt", system)
