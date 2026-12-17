@@ -80,7 +80,7 @@ func TestCrossMonthNoiseIsolation(t *testing.T) {
 	foreign.ProjectID = "other"
 	trigger := message(205, "继续处理")
 	trigger.ReplyToMessageID, trigger.QuoteExcerpt, trigger.QuotedSourceKind = "m202", "仅带指定原话", domain.SourceUser
-	in := Input{Scope: scope, Responsibility: "协调交付", Permissions: []string{"read"}, TaskID: "task", TaskRevision: 2,
+	in := Input{Scope: scope, Responsibility: "协调交付", SkillIDs: []domain.ID{"csv"}, TaskID: "task", TaskRevision: 2,
 		History: append(history, outside, related, foreign), Pending: []domain.Message{trigger},
 		Facts: []domain.ContextFact{
 			{Scope: scope, TaskID: "task", TaskRevision: 2, Kind: domain.FactConstraint, Revision: 1, Content: "必须保留旧版本", SourceMessageID: old.ID, SourceSequence: old.Sequence, CoveredThroughMessageID: old.ID, CoveredThroughSequence: old.Sequence, ConfirmedAt: january},
@@ -108,7 +108,7 @@ func TestCrossMonthNoiseIsolation(t *testing.T) {
 		}
 	}
 	var last int
-	for _, key := range []string{`"scope":`, `"responsibility":`, `"permissions":`, `"context_state":`, `"history":`, `"overflow":`, `"pending":`} {
+	for _, key := range []string{`"scope":`, `"responsibility":`, `"skill_snapshot_ids":["csv"]`, `"context_state":`, `"history":`, `"overflow":`, `"pending":`} {
 		at := bytes.Index(data, []byte(key))
 		if at < last {
 			t.Fatalf("key %s out of order: %s", key, data)
@@ -126,9 +126,43 @@ func TestCrossMonthNoiseIsolation(t *testing.T) {
 	in.History = []domain.Message{message(2, "本轮关联的旧原话")}
 	delta, err := Build(in)
 	if err != nil || !bytes.Contains(delta, []byte(`"after_sequence":206`)) || !bytes.Contains(delta, []byte("继续处理")) ||
-		!bytes.Contains(delta, []byte("本轮关联的旧原话")) ||
+		!bytes.Contains(delta, []byte("本轮关联的旧原话")) || bytes.Contains(delta, []byte("skill_snapshot_ids")) ||
 		bytes.Contains(delta, []byte("必须保留旧版本")) || bytes.Contains(delta, []byte("确切的新进展")) {
 		t.Fatalf("delta=%s err=%v", delta, err)
+	}
+}
+
+func TestHistoryExcerptAndOverflowKeepSourceIDs(t *testing.T) {
+	old := message(1, strings.Repeat("核对表头", 100)+"保留字段")
+	old.SourceKind = domain.SourceMember
+	in := Input{Scope: scope, Responsibility: "接话人", History: []domain.Message{old}, Pending: []domain.Message{message(2, "之前的要求是什么？")}, MaxBytes: 64 << 10}
+	build := func() packet {
+		t.Helper()
+		data, err := Build(in)
+		if err != nil || len(data) > in.MaxBytes {
+			t.Fatalf("上下文超出限制 %d，长度 %d，错误 %v", in.MaxBytes, len(data), err)
+		}
+		var p packet
+		if err := json.Unmarshal(data, &p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	if p := build(); len(p.History) != 1 || !p.History[0].ExcerptOnly || p.History[0].ID != old.ID || strings.Contains(p.History[0].Content, "保留字段") {
+		t.Fatalf("聊天长发言应保留短摘和来源编号 %+v", p.History)
+	}
+	in.Pending[0].ReplyToMessageID = old.ID
+	if p := build(); len(p.History) != 1 || p.History[0].ExcerptOnly || p.History[0].Content != old.Content {
+		t.Fatal("直接引用的发言应保留原文")
+	}
+	in.Pending[0].ReplyToMessageID = ""
+	in.TaskID, in.TaskRevision = "csv", 1
+	if p := build(); len(p.History) != 1 || p.History[0].ExcerptOnly || p.History[0].Content != old.Content {
+		t.Fatal("工作轮应保留关联原文")
+	}
+	in.MaxBytes = len(old.Content)
+	if p := build(); len(p.History) != 0 || len(p.Overflow) != 1 || p.Overflow[0].ID != old.ID || len(p.Pending) != 1 || p.Pending[0].Content != in.Pending[0].Content {
+		t.Fatalf("预算不足时应保留历史编号和当前原话 %+v", p)
 	}
 }
 

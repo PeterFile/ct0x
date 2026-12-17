@@ -16,7 +16,7 @@ import (
 const systemPrompt = "按用户原话和有效要求工作。用原生 CLI 操作文件、执行命令，遵循本机配置，业务答复不批准操作。引用只作背景，不转派、不开工、不复制未合回代码。文件先核对工作副本。仅用户明确要求时等待方案确认。"
 const mainChatPrompt = " 讨论、查进度、Review 或记待办不派工。小活直改当前项目，不因忙闲换树。要求单独开树提交时用 Git 只带指定改动。保留草稿，不整目录提交或清理，来源不明指出冲突。"
 const coordinatorPrompt = " 尊重指定人选和位置，否则按工作量、持续性和已有工作判断。交接已有进展，勿重复执行。多处匹配请用户选择。"
-const historyPrompt = " excerpt_only 为短摘。用 read_history 按 query 检索、message_id 回读原话或 source_id 和 around 查上下文。"
+const historyPrompt = " excerpt_only marks excerpts. overflow lists references to omitted messages. Use read_history when you need the original text."
 const maxPromptBytes = 64 << 10
 
 type preparedRun struct {
@@ -257,7 +257,6 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if err != nil {
 			return err
 		}
-		var skillIDs []domain.ID
 		if len(job.member.Skills) != 0 {
 			type skillSourceKey struct {
 				source domain.SkillSource
@@ -287,14 +286,13 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				q.Before = page.NextCursor
 			}
 			for _, skill := range selected {
-				skillIDs = append(skillIDs, skill.ID)
+				input.SkillIDs = append(input.SkillIDs, skill.ID)
 			}
-			slices.Sort(skillIDs)
-			for _, id := range skillIDs {
+			slices.Sort(input.SkillIDs)
+			for _, id := range input.SkillIDs {
 				if err := tx.BindSkill(job.turn.ID, id, now()); err != nil {
 					return err
 				}
-				input.Permissions = append(input.Permissions, "skill_snapshot:"+string(id))
 			}
 		}
 		if err := loadSessionSummary(tx, job.session, assignment, &input); err != nil {
@@ -316,7 +314,6 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			TaskRevision  int64
 			Role          string
 			Tools         []domain.ToolName
-			Permissions   []string
 			Facts         []domain.ContextFact
 			Experience    []domain.ProjectExperience
 			Skills        []domain.ID
@@ -327,7 +324,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			ThinkingLevel string
 			Summary       *contextpack.Summary        `json:"Summary,omitempty"`
 			Worktree      *contextpack.WorktreeTarget `json:"Worktree,omitempty"`
-		}{p.ID, p.CoordinatorMemberID, input.SubareaID, guest, reviewCopy, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Permissions, input.Facts, input.Experience, skillIDs, job.node.ID, status.Selection(), status.PiAccountProvider, req.Model, req.ThinkingLevel, input.Summary, input.Worktree})
+		}{p.ID, p.CoordinatorMemberID, input.SubareaID, guest, reviewCopy, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Facts, input.Experience, input.SkillIDs, job.node.ID, status.Selection(), status.PiAccountProvider, req.Model, req.ThinkingLevel, input.Summary, input.Worktree})
 		if err != nil {
 			return err
 		}

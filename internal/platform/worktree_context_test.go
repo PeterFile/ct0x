@@ -98,8 +98,7 @@ func TestProviderUsesCurrentWorktreeGrantAcrossAttempts(t *testing.T) {
 		t.Fatal(err)
 	}
 	type providerPrompt struct {
-		AfterSequence int64    `json:"after_sequence"`
-		Permissions   []string `json:"permissions"`
+		AfterSequence int64 `json:"after_sequence"`
 		Worktree      *struct {
 			Path        string `json:"path"`
 			Instruction string `json:"instruction"`
@@ -145,7 +144,7 @@ func TestProviderUsesCurrentWorktreeGrantAcrossAttempts(t *testing.T) {
 	first := f.next(t)
 	firstPrompt := prompt(first)
 	if firstPrompt.Worktree == nil || firstPrompt.Worktree.Path != first.request.CWD {
-		t.Fatalf("first attempt permissions: %s", first.request.Prompt)
+		t.Fatalf("首次尝试缺少工作树路径 %s", first.request.Prompt)
 	}
 	write(first, "first")
 	checkFile(first.request.CWD, "first")

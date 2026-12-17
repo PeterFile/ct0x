@@ -55,6 +55,13 @@ func TestChatContextProbe(t *testing.T) {
 		if !strings.Contains(req.Prompt, input) {
 			t.Fatal("missing trigger")
 		}
+		if i == 1 {
+			for _, field := range []string{"excerpt_only", "excerpts", "overflow", "omitted messages", "read_history"} {
+				if !strings.Contains(req.SystemPrompt, field) {
+					t.Errorf("缺少短摘与历史回读指引 %s", field)
+				}
+			}
+		}
 		r := httptest.NewRequest(http.MethodPost, req.MCPURL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
 		r.Header.Set("Authorization", "Bearer "+req.MCPToken)
 		r.Header.Set("MCP-Protocol-Version", domain.MemberMCPVersion)
