@@ -130,6 +130,66 @@ func TestProjectViewExcludesLinksAndPrivateFiles(t *testing.T) {
 	}
 }
 
+func TestProjectViewRejectsUnobservedWrites(t *testing.T) {
+	for _, name := range []string{".local/notes", "src/.env", ".agent-workspace-apply-interim", ".git/index", "node_modules/tool", "protected/entry", "alias"} {
+		t.Run(name, func(t *testing.T) {
+			source, work := viewRoot(t, viewDir(t)), viewRoot(t, viewDir(t))
+			source.Protected = []string{"protected"}
+			writeWorktreeFile(t, source.Path, "notes", "draft")
+			must(t, os.Symlink("notes", filepath.Join(source.Path, "alias")))
+			view, err := PrepareProjectView(t.Context(), source, work, viewDir(t))
+			must(t, err)
+			target := filepath.Join(work.Path, name)
+			must(t, os.MkdirAll(filepath.Dir(target), 0700))
+			writeWorktreeFile(t, work.Path, name, "private")
+			files, partial, err := view.Changes(t.Context(), nil)
+			if !errors.Is(err, ErrNativeInventoryIncomplete) || !partial || len(files) != 0 {
+				t.Fatalf("未核实的写入被忽略或公开 %+v %v %v", files, partial, err)
+			}
+			if _, _, err := view.Read(t.Context(), name); err == nil {
+				t.Fatal("读取了未纳入副本的路径")
+			}
+			must(t, os.Rename(filepath.Join(work.Path, "notes"), target))
+			writeWorktreeFile(t, work.Path, "clean", "update")
+			files, partial, err = view.Changes(t.Context(), nil)
+			if !errors.Is(err, ErrNativeInventoryIncomplete) || !partial || len(files) != 2 ||
+				files[0].Path != "clean" || files[0].Attribution != "isolated" || files[1].Path != "notes" || files[1].Attribution != "conflict" {
+				t.Fatalf("移出可核对范围时归属错误 %+v %v %v", files, partial, err)
+			}
+			if _, _, err := view.Read(t.Context(), "notes"); !errors.Is(err, ErrConflict) {
+				t.Fatalf("未阻止误删 %v", err)
+			}
+			if _, next, err := view.Read(t.Context(), "clean"); err != nil || next == nil || string(next.Data) != "update" {
+				t.Fatalf("未保留无关改动 %v %v", next, err)
+			}
+		})
+	}
+}
+
+func TestProjectViewRejectsDeleteBeforeRenameDestination(t *testing.T) {
+	source, work := viewRoot(t, viewDir(t)), viewRoot(t, viewDir(t))
+	writeWorktreeFile(t, source.Path, "a", "draft")
+	view, err := PrepareProjectView(t.Context(), source, work, viewDir(t))
+	must(t, err)
+	must(t, os.Rename(filepath.Join(work.Path, "a"), filepath.Join(work.Path, "b")))
+	writeWorktreeFile(t, source.Path, "b", "other")
+	writeWorktreeFile(t, work.Path, "clean", "update")
+	files, _, err := view.Changes(t.Context(), nil)
+	must(t, err)
+	if len(files) != 3 {
+		t.Fatalf("缺少逐文件证据 %+v", files)
+	}
+	if _, _, err := view.Read(t.Context(), "a"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("目标冲突时仍可删除原文件 %v", err)
+	}
+	for name, want := range map[string]string{"b": "draft", "clean": "update"} {
+		_, next, err := view.Read(t.Context(), name)
+		if err != nil || next == nil || string(next.Data) != want {
+			t.Fatalf("无法核对 %s %v %v", name, next, err)
+		}
+	}
+}
+
 func TestProjectViewRejectsUnverifiedVersions(t *testing.T) {
 	for _, path := range []string{"base", "work", "source-root", "base-root", "work-root", "hardlink", "symlink", "parent"} {
 		t.Run(path, func(t *testing.T) {
