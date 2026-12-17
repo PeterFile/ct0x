@@ -379,5 +379,6 @@ type TurnExecutionRoot struct {
 	SourceRootID ID        `json:"source_root_id,omitempty"`
 	DelegationID ID        `json:"delegation_id,omitempty"`
 	ResolvedRoot string    `json:"resolved_root"`
+	SharedSource bool      `json:"-"`
 	CreatedAt    time.Time `json:"created_at"`
 }

@@ -587,6 +587,10 @@ func rejectOverlappingExecutionRoots(tx domain.Reader, pending []domain.TurnExec
 		for _, want := range pending {
 			if want.NodeID == held.NodeID {
 				if want.ResourceKey != "" && held.ResourceKey != "" && want.ResourceKey == held.ResourceKey {
+					if want.SharedSource && held.SharedSource && want.TurnID != held.TurnID &&
+						want.ProjectID == held.ProjectID && want.ResolvedRoot == held.ResolvedRoot {
+						continue
+					}
 					return domain.Conflict
 				}
 				if want.ResolvedRoot != "" && held.ResolvedRoot != "" &&

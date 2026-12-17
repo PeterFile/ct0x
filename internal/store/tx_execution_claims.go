@@ -34,11 +34,14 @@ func (r repository) MoveStartingClaim(c domain.ResourceClaim, previous string) e
 
 func scanTurnExecutionRoot(row scanner) (root domain.TurnExecutionRoot, err error) {
 	err = row.Scan(&root.TurnID, &root.NodeID, &root.ResourceKey, &root.ProjectID, &root.ChannelID,
-		&root.AttemptID, &root.MemberID, &root.SourceRootID, &root.DelegationID, &root.ResolvedRoot, when(&root.CreatedAt))
+		&root.AttemptID, &root.MemberID, &root.SourceRootID, &root.DelegationID, &root.ResolvedRoot, when(&root.CreatedAt), &root.SharedSource)
 	return
 }
 
 func (r repository) InsertTurnExecutionRoot(root domain.TurnExecutionRoot) error {
+	if root.SharedSource {
+		return domain.PreconditionFailed
+	}
 	return r.change(`INSERT INTO turn_execution_roots(turn_id,node_id,resource_key,project_id,channel_id,
 		attempt_id,member_id,source_root_id,delegation_id,resolved_root,created_at)
 		SELECT t.id,p.node_id,?,t.project_id,t.channel_id,a.id,t.member_id,?,?,?,?
@@ -55,7 +58,7 @@ func (r repository) InsertTurnExecutionRoot(root domain.TurnExecutionRoot) error
 
 func (r repository) TurnExecutionRoots(turn domain.ID) ([]domain.TurnExecutionRoot, error) {
 	return readList(r, scanTurnExecutionRoot, `SELECT turn_id,node_id,resource_key,project_id,channel_id,
-		COALESCE(attempt_id,''),member_id,COALESCE(source_root_id,''),COALESCE(delegation_id,''),resolved_root,created_at
+		COALESCE(attempt_id,''),member_id,COALESCE(source_root_id,''),COALESCE(delegation_id,''),resolved_root,created_at,0
 		FROM turn_execution_roots WHERE turn_id=? ORDER BY created_at,node_id,resource_key`, turn)
 }
 
@@ -66,9 +69,19 @@ func (r repository) AllClaimedExecutionRoots() ([]domain.TurnExecutionRoot, erro
 			(SELECT a.worktree_path FROM attempts a WHERE a.id=c.attempt_id AND a.project_id=c.project_id AND a.worktree_path IS NOT NULL),
 			(SELECT p.root_path FROM projects p WHERE p.id=c.project_id AND p.node_id=c.node_id),
 			''),
-		c.acquired_at
+		c.acquired_at,0
 		FROM resource_claims c
 		JOIN turns t ON t.id=c.turn_id
 		LEFT JOIN turn_execution_roots r ON r.turn_id=c.turn_id AND r.node_id=c.node_id AND r.resource_key=c.resource_key
+		UNION ALL
+		SELECT c.turn_id,c.node_id,p.root_resource_key,c.project_id,c.channel_id,
+			'',c.holder_member_id,p.id,'',p.root_path,c.acquired_at,1
+		FROM resource_claims c
+		JOIN turns t ON t.id=c.turn_id AND t.task_id IS NULL
+		JOIN execution_nodes n ON n.id=c.node_id AND n.is_default=1
+		JOIN projects p ON p.id=c.project_id AND p.node_id=c.node_id
+		JOIN turn_execution_roots r ON r.turn_id=c.turn_id AND r.node_id=c.node_id AND r.resource_key=c.resource_key
+		WHERE c.attempt_id IS NULL AND r.attempt_id IS NULL AND r.delegation_id IS NULL AND r.source_root_id=p.id
+			AND p.root_resource_key<>'' AND p.root_path<>'' AND p.root_resource_key<>c.resource_key AND p.root_path<>r.resolved_root
 		ORDER BY c.acquired_at,c.turn_id,c.node_id,c.resource_key`)
 }
