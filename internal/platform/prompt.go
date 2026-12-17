@@ -132,7 +132,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				}
 				switch plan.discussion {
 				case openDiscussion:
-					req.SystemPrompt += " Discuss in public. Address the previous point. To invite or challenge peers, call send_message once with your view and specific questions in content, all their IDs in recipient_member_ids and as_reply=true. This message is the invitation. Only invite if useful. Otherwise answer directly or stop if settled. Summarize only when it adds value."
+					req.SystemPrompt += " Discuss in public. Address the previous point. To invite or challenge peers, call send_message once with your view and specific questions in content, all their IDs in recipient_member_ids and as_reply=true. This message is the invitation. Only invite if useful. Otherwise answer directly. If you have nothing new to add, end with <opinion></opinion> without calling send_message. Summarize only when it adds value."
 				case privateDiscussion:
 					req.SystemPrompt += " Discuss privately. Send your point to relevant peers together via send_message. If the user selected several members, include the other selected members only. If nobody fits, give your own conclusion directly."
 				case reviewOpinion:

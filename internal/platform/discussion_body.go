@@ -3,57 +3,55 @@ package platform
 import (
 	"regexp"
 	"strings"
-	"unicode/utf8"
 )
 
-var coordinationClause = regexp.MustCompile(`^(?:(?:用户|提问者)(?:刚才|这次)?(?:想让|要求|让|请)(?:我们|大家|各位)(?:一起|分别|各自|来|先)*(?:讨论|商量|分析|交流|完成|回答)|` +
-	`(?:我(?:们)?)?(?:已经?|正在|还在)(?:邀请|等待|征求|联系|通知|询问|转交|转发|(?:把|将)?.{0,48}(?:发给|转给|交给))|` +
-	`(?:接下来|稍后)?我(?:们)?(?:先|将|准备)(?:梳理|查阅|阅读|查看|检查)(?:一版|一下|代码|项目文件|文件|资料|仓库)$|` +
-	`(?:等|待).{1,20}(?:补充|发言|回应|答复|回复|反馈|回信)(?:之?后|完|再)|(?:下面|以下|接下来)是我(?:们)?的(?:意见|判断|看法|观点)$)`)
+var discussionLiteral = regexp.MustCompile("(?m)^[ \t]*>.*|(?s:```.*?(?:```|\\z))|" + directoryQuotes.String())
+
+const coordinationFollowup = `(?:我们?)?再(?:说|讨论|回复|总结|汇总|(?:整理|合并|给出)(?:结论|意见))`
+
+const waitingClause = `(?:我们?)?(?:正在|还在|先|再)?(?:等待?|待)[^，,：:\x00]{1,20}(?:补充|发言|回应|答复|回复|反馈|回信)` +
+	`(?:(?:之?后|完)?(?:[，,]\s*)?` + coordinationFollowup + `)?`
+
+const genericSolicitation = `(?:请|麻烦)?(?:你们?|您|大家|各位)?(?:帮忙|帮我|再|也)*` +
+	`(?:(?:看看|看一下|确认一下|检查一下)?(?:还?有没有|是否还?有|有无)(?:什么|哪些)?(?:遗漏|疏漏|漏项|补充|漏掉的|要补充的)|` +
+	`(?:(?:如|如果|若)?有(?:遗漏|疏漏|漏项)请)?(?:看看|补充(?:一下)?|确认一下|说说看))(?:吗|呢|吧)?(?:[，,]\s*` + coordinationFollowup + `)?`
+
+var discussionPreamble = regexp.MustCompile(`^(?:\s*(?:` + waitingClause + `|` +
+	`(?:用户|提问者)(?:刚才|这次)?(?:想让|要求|让|请)(?:我们|大家|各位)(?:一起|分别|各自|来|先)*(?:讨论|商量|分析|交流|完成|回答)[^，,：:\x00]*|` +
+	`(?:我们?)?(?:已经?|正在|还在)(?:邀请|等待|征求|联系|通知|询问|转交|转发|(?:把|将)?[^，,：:\x00]{0,48}(?:发给|转给|交给))[^，,：:\x00]*|` +
+	`(?:接下来|稍后)?我们?(?:先|将|准备)(?:梳理|查阅|阅读|查看|检查)(?:一版|一下|代码|项目文件|文件|资料|仓库)|` +
+	`(?:下面|以下|接下来)是我们?的(?:意见|判断|看法|观点)|` +
+	genericSolicitation + `)\s*(?:[，,：:]\s*|$))+`)
+
+var trailingWait = regexp.MustCompile(`(?:[，,]\s*` + waitingClause + `\s*)+$`)
 
 func discussionBody(text string) string {
-	if before, body, tagged := strings.Cut(text, "<opinion>"); tagged && !strings.ContainsAny(before, "`>") {
-		opinion, _, complete := strings.Cut(body, "</opinion>")
+	masked := discussionLiteral.ReplaceAllStringFunc(text, func(literal string) string {
+		return strings.Repeat("\x00", len(literal))
+	})
+	if i := strings.Index(masked, "<opinion>"); i >= 0 {
+		start := i + len("<opinion>")
+		opinion, _, complete := strings.Cut(text[start:], "</opinion>")
 		if !complete {
 			return ""
 		}
 		return strings.TrimSpace(opinion)
 	}
-	if strings.ContainsAny(text, "`>“”\"") {
-		return text
-	}
+	const stops = "。；！？!?;\n"
 	var out strings.Builder
 	for len(text) > 0 {
-		end := strings.IndexAny(text, "。；！？!?;\n")
+		end := strings.IndexAny(masked, stops)
 		if end < 0 {
 			end = len(text)
 		}
-		sentence := text[:end]
-		for {
-			i := strings.IndexAny(sentence, "，,：:")
-			clause := sentence
-			if i >= 0 {
-				clause = sentence[:i]
-			}
-			if !coordinationClause.MatchString(strings.TrimSpace(clause)) {
-				break
-			}
-			if i < 0 {
-				sentence = ""
-				break
-			}
-			_, width := utf8.DecodeRuneInString(sentence[i:])
-			sentence = strings.TrimSpace(sentence[i+width:])
+		start := len(discussionPreamble.FindString(masked[:end]))
+		stop := end - len(trailingWait.FindString(masked[start:end]))
+		next := len(text) - len(strings.TrimLeft(masked[end:], stops))
+		if start < stop || end == 0 {
+			out.WriteString(text[start:stop])
+			out.WriteString(text[end:next])
 		}
-		n := 0
-		if end < len(text) {
-			_, n = utf8.DecodeRuneInString(text[end:])
-		}
-		if sentence != "" || end == 0 {
-			out.WriteString(sentence)
-			out.WriteString(text[end : end+n])
-		}
-		text = text[end+n:]
+		text, masked = text[next:], masked[next:]
 	}
 	return strings.TrimSpace(out.String())
 }

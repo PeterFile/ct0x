@@ -74,13 +74,19 @@ func TestPeerDiscussionSeparatesCoordinationFromOpinions(t *testing.T) {
 	}
 	for _, tc := range []struct{ name, body, want string }{
 		{"no point", "我先查看仓库，麻烦你帮忙看看还有没有遗漏。等队友回复后再说。", ""},
+		{"no question", "我先检查一下。麻烦各位再补充一下！！", ""},
+		{"linked followup", "等同事补充后，我再汇总。", ""},
+		{"conditional", "我先梳理一下，大家如果有遗漏请补充。", ""},
 		{"empty tag", "请补充。<opinion></opinion>已邀请队友。", ""},
 		{"mixed", "我先查看文件，提交失败时，先检查事务是否已回滚，我还在等待队友回复。", "提交失败时，先检查事务是否已回滚。"},
 		{"technical question", "我先阅读代码，你看看有没有遗漏失败重试的路径？", "你看看有没有遗漏失败重试的路径？"},
+		{"technical context", "用户要求我们分析的参数是 `req.id`，它只能由服务端生成。", "用户要求我们分析的参数是 `req.id`，它只能由服务端生成。"},
 		{"technical wait", "待服务端回复后再重试会增加延迟吗？", "待服务端回复后再重试会增加延迟吗？"},
 		{"code", "我先查看文件，`write(k, v)` 需要幂等键，等评审补充后再说。", "`write(k, v)` 需要幂等键。"},
 		{"quoted process", "日志显示“我先查看仓库，正在等待队友回复。”，需要换成具体错误。", "日志显示“我先查看仓库，正在等待队友回复。”，需要换成具体错误。"},
-		{"protocol", "准备好了。<opinion>你看看有没有遗漏？\n\n`a,b:c` 是合法键。</opinion>等补充。", "你看看有没有遗漏？\n\n`a,b:c` 是合法键。"},
+		{"fence", "我先查看仓库。\n```text\n我先查看文件。<opinion>示例</opinion>\n```", "```text\n我先查看文件。<opinion>示例</opinion>\n```"},
+		{"tagged quote", "<opinion>建议改掉这行提示。\n> 我正在等待回复。</opinion>", "建议改掉这行提示。\n> 我正在等待回复。"},
+		{"protocol", "已阅读 `docs`。<opinion>你看看有没有遗漏？\n\n`a,b:c` 是合法键。</opinion>等补充。", "你看看有没有遗漏？\n\n`a,b:c` 是合法键。"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			source := f.message(t, domain.MessageInput{Content: "请讨论一下异常恢复"}, key(tc.name)).Message
