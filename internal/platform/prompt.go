@@ -38,6 +38,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		req.MCPURL, req.MCPToken = s.cfg.MCPURL, job.turn.ClaimToken
 	}
 	if usesTaskLocalContext(job.wakeup.Reason) {
+		req.SystemPrompt = "Answer only the delegated question in the background. The task owner remains responsible for the work. Use the language of the question unless asked otherwise."
 		req.SessionID = job.turn.ID
 		req.SingleUse = true
 		req.PromptCacheKey = string(job.wakeup.ID)
@@ -196,14 +197,16 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				return err
 			}
 			input.Facts = facts
-			req.SystemPrompt += " 你是子区负责人，自主规划、检查和测试，负责提问和汇报。主频道交接时核对原目录进展，仅承接可分清的改动，勿重复开工或整份复制草稿。逐项处理 work_inputs，实际处理完每项后再用 confirm_work_input 确认，勿仅因收到就确认或重复派工。"
+			req.SystemPrompt += " You own this task. Carry out and verify the work, ask questions as needed, and report in the user's language unless asked otherwise. For each item in work_inputs, call confirm_work_input only after completing it."
+			if job.project.RootPath != "" {
+				req.SystemPrompt += " For files handed off from the main channel, check the referenced changes in the original project directory. Carry over only changes you can attribute to the task and preserve the user's drafts."
+			}
 			if preparationAllowed(delegationPolicy(p, task)) && memberAllowsTool(job.member, domain.ToolDelegateWork) {
-				req.SystemPrompt += " 需要分工时按本次所需最小范围用 delegate_work 委派。可结束本轮，平台在本批全部交回或有失败时通知你汇总。"
+				req.SystemPrompt += " Use delegate_work if splitting the work helps. You can end your turn after delegating. The platform will notify you to summarize when all reports arrive or any delegation fails."
 				if p.CoordinatorMemberID != "" && p.CoordinatorMemberID != job.member.ID && teamCoordinator(p, p.CoordinatorMemberID) && memberAllowsTool(job.member, domain.ToolSendMessage) {
-					req.SystemPrompt += " 如需增员，可用 send_message 向管理员 " + string(p.CoordinatorMemberID) + " 说明任务 ID 和所需职责。"
+					req.SystemPrompt += " To request another teammate, use send_message to tell the channel administrator " + string(p.CoordinatorMemberID) + " the task ID and the role you need."
 				}
 				if memberAllowsTool(job.member, domain.ToolListMembers) {
-					req.SystemPrompt += " 可用 list_members 查看可用队友。"
 					team, err := tx.Members(scope, domain.PageQuery{Limit: 200})
 					if err != nil {
 						return err
@@ -508,7 +511,7 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 				snapshot.Constraints = append(snapshot.Constraints, fact)
 			}
 		}
-		instruction := "你负责回答本次委派问题。用 handback_work 附带任务 ID、委派 ID 和报告交回委派方，写明结论和依据。"
+		instruction := "Use handback_work to return your conclusion and supporting evidence to the delegator."
 		if strings.HasPrefix(w.Reason, delegationReportPrefix) {
 			reports, err := r.ChildDelegationReports(w.Scope, d.ID)
 			if err != nil {
@@ -522,7 +525,9 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 					ReportID:     rep.ID,
 				})
 			}
-			instruction += "子委派已交回最新报告，请综合 child_reports，再用 handback_work 附带任务 ID 和委派 ID 交回上级委派方。"
+			if len(snapshot.ChildReports) != 0 {
+				instruction = "Incorporate the findings from child_reports. " + instruction
+			}
 		}
 		req.Prompt, err = renderTaskLocalPrompt(instruction, snapshot)
 		return err

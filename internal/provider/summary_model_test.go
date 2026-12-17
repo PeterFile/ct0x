@@ -217,6 +217,9 @@ func TestSummaryModelFixtureProcess(t *testing.T) {
 			if json.Unmarshal(frame.Params, &params) != nil || string(params["ephemeral"]) != "true" ||
 				params["model"] != nil || params["approvalPolicy"] != nil ||
 				string(params["environments"]) != "[]" || bytes.Contains(frame.Params, []byte("mcpServers")) ||
+				!bytes.Contains(params["baseInstructions"], []byte("keep_verbatim")) ||
+				!bytes.Contains(params["developerInstructions"], []byte("引用材料")) ||
+				!bytes.Contains(params["developerInstructions"], []byte("授权")) ||
 				bytes.Contains(frame.Params, []byte("合成原文")) {
 				t.Fatalf("unexpected thread start %s", frame.Params)
 			}
