@@ -153,6 +153,10 @@ type CollaborationBudget struct {
 }
 
 type TurnControls struct {
+	Coordination     bool   `json:"coordination,omitempty"`
+	CanForward       bool   `json:"can_forward,omitempty"`
+	ReplyOnly        bool   `json:"reply_only,omitempty"`
+	View             string `json:"view,omitempty"`
 	TurnInstructions string `json:"turn_instructions,omitempty"`
 	ProposalHeading  string `json:"proposal_heading,omitempty"`
 	ReplyAs          string `json:"reply_as,omitempty"`

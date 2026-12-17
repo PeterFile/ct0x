@@ -11,6 +11,10 @@ import (
 )
 
 type promptTurn struct {
+	Coordination    bool                 `json:"coordination,omitempty"`
+	CanForward      bool                 `json:"can_forward,omitempty"`
+	ReplyOnly       bool                 `json:"reply_only,omitempty"`
+	View            string               `json:"view,omitempty"`
 	Pending         []domain.Message     `json:"pending"`
 	ReferenceRoots  map[domain.ID]string `json:"reference_roots"`
 	Instructions    string               `json:"turn_instructions"`
@@ -70,9 +74,8 @@ func TestPromptKeepsSystemAcrossChatTurns(t *testing.T) {
 		if turn.ProposalHeading != "## 方案" || !turn.CanAsk || req.OpenQuestion == nil || !strings.Contains(req.Prompt, tc.text) {
 			t.Errorf("第 %d 轮丢失方案标题、提问能力或用户原话", i+1)
 		}
-		if strings.Contains(turn.Instructions, "silently forward") != (!tc.explicit && !tc.discussion) ||
+		if turn.CanForward != (!tc.explicit && !tc.discussion) || turn.Coordination == tc.discussion || turn.ReplyOnly != tc.hold ||
 			strings.Contains(turn.Instructions, "<opinion>") != tc.discussion ||
-			strings.Contains(turn.Instructions, "Do not modify files or assign work this turn") != tc.hold ||
 			slices.Contains(turn.AvailableTools, domain.ToolCreateTask) == tc.discussion {
 			t.Errorf("第 %d 轮未根据本轮输入刷新转交、发言、暂缓和工具名单", i+1)
 		}
@@ -97,7 +100,8 @@ func TestPromptLongTurnWithDefaultResponder(t *testing.T) {
 		if len(req.Prompt) > 64<<10 || len(turn.Pending) != 1 || turn.Pending[0].Content != body || turn.Pending[0].ID != msg.ID {
 			t.Fatalf("第 %d 轮原话未完整投递，输入包 %d 字节", i+1, len(req.Prompt))
 		}
-		if !turn.CanAsk || !slices.Contains(turn.AvailableTools, domain.ToolSendMessage) || !slices.Contains(turn.AvailableTools, domain.ToolCreateTask) {
+		if !turn.CanAsk || !turn.Coordination || !turn.CanForward || turn.ReplyOnly || turn.Instructions != "" ||
+			!slices.Contains(turn.AvailableTools, domain.ToolSendMessage) || !slices.Contains(turn.AvailableTools, domain.ToolCreateTask) {
 			t.Fatal("接话人丢失本轮的提问、消息或派工权限")
 		}
 		if i == 0 {

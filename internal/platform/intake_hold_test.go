@@ -346,7 +346,7 @@ func TestWorkHoldKeepsQuotedFollowupsInChat(t *testing.T) {
 			in.ReplyToMessageID = background.ID
 			update := send("日期统一采用 UTC")
 			run := startOfflineTask(t, f, "")
-			if strings.Contains(readTurn(t, run.request).Instructions, "Do not modify files or assign work this turn") {
+			if readTurn(t, run.request).ReplyOnly {
 				t.Fatal("同一批次中的背景信息或暂缓要求不应阻止另一条要求追加执行")
 			}
 			api := libraryAPI(t, f)

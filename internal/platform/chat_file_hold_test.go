@@ -101,17 +101,17 @@ func TestChatFileInstructionsMatchWorkLocation(t *testing.T) {
 	for _, tc := range []struct {
 		name, request string
 		root, peer    bool
-		want          []string
-		omit          []string
+		view          string
+		hold, git     bool
 	}{
-		{"暂缓写入", hold, true, true, []string{"Do not modify files or assign work this turn", "Do not enter the original directory"}, []string{"small edits directly", "Git", "append the user's original message", "Assign substantial", "writes back each file"}},
-		{"无目录暂缓", hold, false, false, []string{"Do not modify files or assign work this turn"}, []string{"small edits directly", "Git", "append the user's original message", "Assign substantial"}},
-		{"长文末尾暂缓", strings.Repeat("x", 16<<10) + "。先不要落盘", false, false, []string{"Do not modify files or assign work this turn"}, []string{"Assign substantial"}},
-		{"背景要求", "上次说要开发插件，先修改导出", false, false, []string{"Do not modify files or assign work this turn"}, []string{"Assign substantial"}},
-		{"引用旧要求", "请把“暂不开工”‘暂停’「不要修改文件」『私下讨论』\"暂不动文件\"'先别执行'`不要落盘`写进文案", true, false, []string{"small edits directly"}, []string{"Do not modify files"}},
-		{"原目录小活", "把标题改短一点", true, false, []string{"small edits directly in the current project", "Preserve drafts", "append the user's original message", "Assign substantial", "relevant files in the original directory"}, []string{"Do not modify files", "separate worktree"}},
-		{"独立副本", "把标题改短一点", true, true, []string{"Do not enter the original directory", "writes back each file"}, []string{"small edits directly in the current project", "Git", "Do not modify files"}},
-		{"指定提交", "请提交当前改动", true, true, []string{"separate worktree", "only the requested changes", "Preserve drafts"}, []string{"Do not enter the original directory", "Do not modify files"}},
+		{"暂缓写入", hold, true, true, "review", true, false},
+		{"无目录暂缓", hold, false, false, "", true, false},
+		{"长文末尾暂缓", strings.Repeat("x", 16<<10) + "。先不要落盘", false, false, "", true, false},
+		{"背景要求", "上次说要开发插件，先修改导出", false, false, "", true, false},
+		{"引用旧要求", "请把“暂不开工”‘暂停’「不要修改文件」『私下讨论』\"暂不动文件\"'先别执行'`不要落盘`写进文案", true, false, "direct", false, false},
+		{"原目录小活", "把标题改短一点", true, false, "direct", false, false},
+		{"独立副本", "把标题改短一点", true, true, "copy", false, false},
+		{"指定提交", "请提交当前改动", true, true, "direct", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := ""
@@ -130,15 +130,24 @@ func TestChatFileInstructionsMatchWorkLocation(t *testing.T) {
 			source := f.message(t, domain.MessageInput{Content: tc.request}, key("request")).Message
 			req := nextRun(t, f.p)
 			waitForContextRun(t, f, f.scope, lead.ID, source.ID)
-			instructions := readTurn(t, req).Instructions
-			for _, fragment := range tc.want {
-				if !strings.Contains(instructions, fragment) {
-					t.Errorf("缺少本轮工作位置说明 %q", fragment)
+			turn := readTurn(t, req)
+			if !turn.Coordination || turn.ReplyOnly != tc.hold || turn.View != tc.view ||
+				req.SingleUse != (tc.view == "copy" || tc.view == "review") {
+				t.Errorf("本轮工作限制不符，位置 %q 暂缓 %v 仅用一次 %v", turn.View, turn.ReplyOnly, req.SingleUse)
+			}
+			for _, rule := range []string{"reply_only is true, do not modify files or assign work", "coordination is true and reply_only is false", "append the user's original message", "Assign substantial"} {
+				if !strings.Contains(req.SystemPrompt, rule) {
+					t.Errorf("缺少与开关对应的任务规则 %q", rule)
 				}
 			}
-			for _, fragment := range tc.omit {
-				if strings.Contains(instructions, fragment) {
-					t.Errorf("收到不适用的文件指引 %q", fragment)
+			for _, rule := range []string{"view=direct, handle small edits directly in the current project", "Preserve drafts", "relevant files in the original directory", "Do not enter the original directory", "view=review, do not edit", "view=copy, edit only this copy", "writes back each file"} {
+				if strings.Contains(req.SystemPrompt, rule) != tc.root {
+					t.Errorf("工作目录与项目说明不符 %q", rule)
+				}
+			}
+			for _, rule := range []string{"separate worktree", "only the requested changes", "Git"} {
+				if strings.Contains(req.SystemPrompt+turn.Instructions, rule) != tc.git {
+					t.Errorf("提交要求与 Git 指引不符 %q", rule)
 				}
 			}
 		})
