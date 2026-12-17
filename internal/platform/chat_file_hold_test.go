@@ -104,8 +104,8 @@ func TestChatFileInstructionsMatchWorkLocation(t *testing.T) {
 		want          []string
 		omit          []string
 	}{
-		{"暂缓写入", hold, true, true, []string{"不改动文件，不派工", "不要进入原目录"}, []string{"小活直改", "Git", "create_task", "核对写入"}},
-		{"无目录暂缓", hold, false, false, []string{"不改动文件，不派工"}, []string{"小活直改", "Git", "create_task"}},
+		{"暂缓写入", hold, true, true, []string{"不改动文件，不派工", "不要进入原目录"}, []string{"小活直改", "Git", "coordinate_task append", "create_task", "核对写入"}},
+		{"无目录暂缓", hold, false, false, []string{"不改动文件，不派工"}, []string{"小活直改", "Git", "coordinate_task append", "create_task"}},
 		{"原目录小活", "把标题改短一点", true, false, []string{"小活直改当前项目", "保留草稿"}, []string{"不改动文件", "单独开树"}},
 		{"独立副本", "把标题改短一点", true, true, []string{"不要进入原目录", "核对写入"}, []string{"小活直改当前项目", "Git", "不改动文件"}},
 		{"指定提交", "请提交当前改动", true, true, []string{"单独开树", "指定改动", "保留草稿"}, []string{"不要进入原目录", "不改动文件"}},

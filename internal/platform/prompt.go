@@ -13,8 +13,8 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const systemPrompt = "按用户原话和有效要求工作。用原生 CLI 操作文件、执行命令，遵循本机配置，业务答复不批准操作。引用只作背景，不转派、不开工、不复制未合回代码。文件先核对工作副本。仅用户明确要求时等待方案确认。"
-const mainChatPrompt = " 讨论、查进度、Review 或记待办不派工。小活直改当前项目，不因忙闲换树。要求单独开树提交时用 Git 只带指定改动。保留草稿，不整目录提交或清理，来源不明指出冲突。"
+const systemPrompt = "按用户原话和有效要求工作。遵循本机 CLI 的权限设置，业务答复不批准操作。引用只作背景，不转派、不开工、不复制未合回代码。仅用户明确要求时等待方案确认。"
+const mainChatPrompt = " 讨论、查进度、Review 或记待办不派工。"
 const coordinatorPrompt = " 尊重指定人选和位置，否则按工作量、持续性和已有工作判断。交接已有进展，勿重复执行。多处匹配请用户选择。"
 const historyPrompt = " excerpt_only 为短摘。用 read_history 按 query 检索、message_id 回读原话或 source_id 和 around 查上下文。"
 const maxPromptBytes = 64 << 10
@@ -89,13 +89,17 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			if err != nil {
 				return err
 			}
+			replyOnly, err := chatReplyOnly(tx, job.view.mode, input.Pending)
+			if err != nil {
+				return err
+			}
 			if job.wakeup.Reason == independentReply {
 				if !discussionMember(p, job.member) {
 					return domain.Forbidden
 				}
 				req.SystemPrompt += " 你是" + strconv.Quote(job.member.Name) + "。直接完成自己的一份并独立答复用户，不转派、不等队友、不代替他人答复。"
-				if job.view.mode != discussionView {
-					req.SystemPrompt += mainChatPrompt + " 新建文件时尊重用户指定的路径。未指定时自选能区分作者和内容的文件名。答复简述观点和实际修改的相对路径。"
+				if !replyOnly && job.project.RootPath != "" {
+					req.SystemPrompt += " 新建文件时尊重用户指定的路径。未指定时自选能区分作者和内容的文件名，避免互相覆盖。答复简述观点和实际修改的相对路径。"
 				}
 			} else if input.SubareaID != "" {
 				area, err := subareaCard(tx, scope, input.SubareaID)
@@ -119,7 +123,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 					req.SystemPrompt += " 你受邀在本子区临时发言。只回答本次问题，不接手、不修改代码。"
 				} else {
 					req.SystemPrompt += " 你仍是本子区负责人。结合上下文判断用户意图。追问旧结果、讨论和供参考的信息只答复。"
-					if memberAllowsTool(job.member, domain.ToolCoordinateTask) {
+					if !replyOnly && memberAllowsTool(job.member, domain.ToolCoordinateTask) {
 						req.SystemPrompt += " 明确续改时用 coordinate_task 的 append 向本区追加本轮 source_message_id，不重投已排队的输入。"
 					}
 				}
@@ -147,7 +151,9 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 					}
 					req.SystemPrompt += " Give only the joint conclusion and any remaining disagreement. Do not quote the private exchange or send another message."
 				case publicChat:
-					req.SystemPrompt += mainChatPrompt
+					if !replyOnly {
+						req.SystemPrompt += mainChatPrompt
+					}
 				}
 				if plan.discussion == publicChat && teamCoordinator(p, job.member.ID) && !isDiscussionWake(job.wakeup.Reason) {
 					req.SystemPrompt += coordinatorPrompt
@@ -155,10 +161,16 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 						req.SystemPrompt += " 用 channel_todos 管理共有待办。"
 					}
 					if memberAllowsTool(job.member, domain.ToolCoordinateTask) {
-						req.SystemPrompt += " 带本轮 source_message_id 用 coordinate_task append 追加到相关活跃子区。纠偏用 pause 和 correction，核实暂停回执，不取消。"
+						if !replyOnly {
+							req.SystemPrompt += " 带本轮 source_message_id 用 coordinate_task append 追加到相关活跃子区。"
+						}
+						req.SystemPrompt += " 纠偏用 coordinate_task 请求暂停并留下说明。按回执报告状态，requested 表示已请求暂停，paused 才表示已暂停。"
 					}
-					if memberAllowsTool(job.member, domain.ToolCreateTask) {
-						req.SystemPrompt += " 独立重活用 create_task 分派。小活变重时用 handoff 说明已有进展、剩余工作，用 handoff_files 引用原目录的相关文件。保留用户草稿。"
+					if !replyOnly && memberAllowsTool(job.member, domain.ToolCreateTask) {
+						req.SystemPrompt += " 独立重活用 create_task 分派。小活变重时用 handoff 说明已有进展和剩余工作。"
+						if job.project.RootPath != "" {
+							req.SystemPrompt += " 用 handoff_files 引用原目录的相关文件。"
+						}
 					}
 					if memberAllowsTool(job.member, domain.ToolCreateMember) {
 						req.SystemPrompt += " 可用 create_member 组队。"
@@ -176,6 +188,16 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				}
 				if err := s.loadChatBoard(tx, job, p, &input, choosePeers); err != nil {
 					return err
+				}
+			}
+			if plan.discussion == publicChat {
+				if replyOnly {
+					req.SystemPrompt += " 本轮不改动文件，不派工。"
+				} else if input.SubareaID == "" && job.project.RootPath != "" && job.view.mode == originalProject {
+					req.SystemPrompt += " 小活直改当前项目。保留草稿，不整目录提交或清理，来源不明时指出冲突。"
+					if slices.ContainsFunc(input.Pending, sharedGitRequest) {
+						req.SystemPrompt += " 仅按用户要求单独开树，Git 提交只带指定改动。"
+					}
 				}
 			}
 		} else {
@@ -232,9 +254,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		} else if job.view.mode != originalProject {
 			req.CWD, req.SingleUse = job.view.work.Path, true
 			req.SystemPrompt += " 当前工作目录是本轮独立的项目文件副本。按相对路径查阅项目和文件引用，不要进入原目录。"
-			if job.view.mode == discussionView {
-				req.SystemPrompt += " 本轮仅答复，不改动文件，不派工。"
-			} else {
+			if job.view.mode == independentView {
 				req.SystemPrompt += " 只在这里用原生工具完成本轮文件操作。正常结束时平台逐文件核对写入，保留用户已有修改。"
 			}
 		} else if job.project.RootPath != "" {
@@ -391,6 +411,19 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		return nil
 	})
 	return plan, err
+}
+
+func chatReplyOnly(r domain.Reader, mode projectMode, pending []domain.Message) (bool, error) {
+	if mode != originalProject {
+		return mode == discussionView, nil
+	}
+	for _, message := range pending {
+		blocked, err := chatWorkBlocked(r, message)
+		if err != nil || !blocked {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 func runtimeMemberCurrent(r domain.Reader, job run) error {
