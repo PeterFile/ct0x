@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-var discussionApostropheWord = regexp.MustCompile(`\p{Latin}+(?:['’]\p{Latin}+)+`)
+var discussionApostropheWord = regexp.MustCompile(`[\p{Latin}0-9_]+(?:['’][\p{Latin}0-9_]+)+`)
 var discussionLiteral = regexp.MustCompile("(?s:```.*?(?:```|\\z))|[sS]'|" + directoryQuotes.String())
 var discussionQuote = regexp.MustCompile(`(?m)^[ \t]*>.*`)
 
