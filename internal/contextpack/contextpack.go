@@ -142,13 +142,24 @@ type WorkInput struct {
 	SourceMessageID domain.ID `json:"source_message_id"`
 }
 
+type CollaborationBudget struct {
+	Instruction              string `json:"instruction"`
+	NewTurnsLeft             int    `json:"new_turns_left"`
+	SharedRuntimeSecondsLeft int64  `json:"shared_runtime_seconds_left"`
+	DirectedWakeupsLeft      int    `json:"directed_wakeups_left"`
+	DiscussionHopsLeft       *int   `json:"discussion_hops_left,omitempty"`
+	TaskDelegationsLeft      *int   `json:"task_delegations_left,omitempty"`
+	DelegationDepthLeft      *int   `json:"delegation_depth_left,omitempty"`
+}
+
 type Input struct {
 	ReferenceRoots   map[domain.ID]string
+	Collaboration    *CollaborationBudget
 	SubareaID        domain.ID
 	RecentChat       bool
 	Scope            domain.Scope
 	Responsibility   string
-	Permissions      []string
+	SkillIDs         []domain.ID
 	Worktree         *WorktreeTarget
 	TaskID           domain.ID
 	TaskRevision     int64
@@ -197,10 +208,11 @@ type contextState struct {
 
 type packet struct {
 	ReferenceRoots map[domain.ID]string `json:"reference_roots,omitempty"`
+	Collaboration  *CollaborationBudget `json:"collaboration_budget,omitempty"`
 	AfterSequence  int64                `json:"after_sequence,omitempty"`
 	Scope          domain.Scope         `json:"scope"`
 	Responsibility string               `json:"responsibility,omitempty"`
-	Permissions    *[]string            `json:"permissions,omitempty"`
+	SkillIDs       []domain.ID          `json:"skill_snapshot_ids,omitempty"`
 	Worktree       *WorktreeTarget      `json:"worktree,omitempty"`
 	State          *contextState        `json:"context_state,omitempty"`
 	TaskID         domain.ID            `json:"task_id,omitempty"`
@@ -223,7 +235,7 @@ func Build(in Input) ([]byte, error) {
 		return nil, ErrInvalid
 	}
 	p := packet{ReferenceRoots: in.ReferenceRoots, Scope: in.Scope, AfterSequence: in.AfterSequence, TaskID: in.TaskID, TaskRevision: in.TaskRevision,
-		History: []HistoryMessage{}, Overflow: []Source{}, Pending: []domain.Message{}}
+		Collaboration: in.Collaboration, History: []HistoryMessage{}, Overflow: []Source{}, Pending: []domain.Message{}}
 	if in.TaskID == "" {
 		p.Teammates, p.TaskBoard = in.Teammates, in.TaskBoard
 	} else {
@@ -241,13 +253,12 @@ func Build(in Input) ([]byte, error) {
 		if !validText(in.Responsibility) {
 			return nil, ErrInvalid
 		}
-		permissions := append([]string{}, in.Permissions...)
-		for _, permission := range permissions {
-			if !validText(permission) {
+		for _, id := range in.SkillIDs {
+			if !validText(string(id)) {
 				return nil, ErrInvalid
 			}
 		}
-		p.Responsibility, p.Permissions, p.Worktree = in.Responsibility, &permissions, in.Worktree
+		p.Responsibility, p.SkillIDs, p.Worktree = in.Responsibility, in.SkillIDs, in.Worktree
 		p.State = &contextState{Facts: []domain.ContextFact{}}
 		for _, f := range in.Facts {
 			if f.Scope != in.Scope || f.TaskID != in.TaskID || f.TaskRevision != in.TaskRevision {
@@ -322,6 +333,10 @@ func Build(in Input) ([]byte, error) {
 		}
 	}
 	minimal, err := json.Marshal(p)
+	if len(minimal) > in.MaxBytes && p.Collaboration != nil {
+		p.Collaboration = nil
+		minimal, err = json.Marshal(p)
+	}
 	if len(minimal) > in.MaxBytes && slices.ContainsFunc(p.Teammates, func(card Teammate) bool { return card.Discussion != nil }) {
 		p.Teammates = slices.Clone(p.Teammates)
 		for i := range p.Teammates {

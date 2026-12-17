@@ -1,11 +1,13 @@
 package platform_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"agentworkspace/internal/contextpack"
 	"agentworkspace/internal/coordination"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/platform"
@@ -24,7 +26,27 @@ func TestForwardQuestionPublishesOnlyTheRequestedAnswer(t *testing.T) {
 	const text = "这两个名字里，我想听听科技本人的选择。"
 	source := f.message(t, domain.MessageInput{Content: text}, key("topic")).Message
 	run := takeBudgetedDiscussionRuns(t, ready, f.scope, lead)[lead.ID]
-	in := map[string]any{"idempotency_key": "forward", "forward_question": true, "content": "", "recipient_member_ids": []domain.ID{peer.ID}}
+	var packet struct{ Teammates []contextpack.Teammate }
+	if err := json.Unmarshal([]byte(run.request.Prompt), &packet); err != nil {
+		t.Fatal(err)
+	}
+	if len(packet.Teammates) != 1 || packet.Teammates[0].Name != peer.Name || packet.Teammates[0].ID != peer.ID {
+		t.Fatal("接话人无法从本轮 teammates 确定收件人")
+	}
+	for _, hint := range []string{
+		"unique match in teammates", "list_members only", "@mention",
+		"silently forward", "send_message", "stop on delivery", "joint discussion",
+	} {
+		if !strings.Contains(run.request.SystemPrompt, hint) {
+			t.Errorf("接话人缺少转交规则 %q", hint)
+		}
+	}
+	for _, param := range []string{"forward_question", "recipient_member_ids", "as_reply", "content="} {
+		if strings.Contains(run.request.SystemPrompt, param) {
+			t.Errorf("系统提示重复携带 send_message 参数 %q", param)
+		}
+	}
+	in := map[string]any{"idempotency_key": "forward", "forward_question": true, "content": "", "recipient_member_ids": []domain.ID{packet.Teammates[0].ID}}
 	sent, err := policyMCP[domain.MessageResult](t, api, run.request.MCPToken, domain.ToolSendMessage, in)
 	if err != nil {
 		t.Fatal(err)
@@ -35,9 +57,6 @@ func TestForwardQuestionPublishesOnlyTheRequestedAnswer(t *testing.T) {
 	retry, err := policyMCP[domain.MessageResult](t, api, run.request.MCPToken, domain.ToolSendMessage, in)
 	if err != nil || len(retry.Deliveries) != 1 || retry.Deliveries[0].ID != sent.Deliveries[0].ID {
 		t.Fatalf("重试未返回原投递 %v", err)
-	}
-	if !strings.Contains(run.request.SystemPrompt, "forward_question=true") {
-		t.Fatal("未向接话人说明静默投递")
 	}
 	if _, err := budgetedDiscussionPost(f, run.id, "post", "已送达"); err == nil {
 		t.Fatal("转交后又发了一条消息")
@@ -55,6 +74,7 @@ func TestForwardQuestionPublishesOnlyTheRequestedAnswer(t *testing.T) {
 	if !strings.Contains(recipient.request.Prompt, text) || strings.Contains(recipient.request.Prompt, recap) {
 		t.Fatal("目标未收到用户原话或收到了转述")
 	}
+	checkDirectAnswerPrompt(t, recipient.request)
 	recipient.finish <- "我选页间。"
 	first := waitForContextRun(t, f, f.scope, lead.ID, source.ID)
 	if first.Reply != nil || first.ReplyMessageID != "" || first.Receipt == nil || first.Receipt.Text != "" {

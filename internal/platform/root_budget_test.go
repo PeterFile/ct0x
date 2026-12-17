@@ -10,8 +10,9 @@ import (
 )
 
 type rootBudgetRun struct {
-	id     domain.ExecutionIdentity
-	finish chan string
+	id      domain.ExecutionIdentity
+	request domain.RunRequest
+	finish  chan string
 }
 
 func TestRootBudgetSharesDiscussionAndDelegation(t *testing.T) {
@@ -45,7 +46,7 @@ func TestRootBudgetSharesDiscussionAndDelegation(t *testing.T) {
 				if err != nil {
 					return domain.ExecutionReceipt{}, err
 				}
-				run := rootBudgetRun{id: id, finish: make(chan string, 1)}
+				run := rootBudgetRun{id: id, request: req, finish: make(chan string, 1)}
 				select {
 				case ready <- run:
 				case <-ctx.Done():
@@ -107,6 +108,11 @@ func TestRootBudgetSharesDiscussionAndDelegation(t *testing.T) {
 			}
 			chat.finish <- "已安排修复"
 			work := waitRun(owner.ID, task.ID)
+			budget := promptBudget(t, work.request)
+			if budget == nil || budget.DirectedWakeupsLeft != scenario.limit-1 || budget.TaskDelegationsLeft == nil ||
+				*budget.TaskDelegationsLeft != min(4, scenario.limit) {
+				t.Fatalf("讨论只应消耗根消息唤醒次数，不占用任务委派次数 %v", budget)
+			}
 			delegate := func(recipient domain.ID, keyText, question string) domain.WorkDelegation {
 				t.Helper()
 				in := domain.ToolDelegateInput{ToolWrite: domain.ToolWrite{IdempotencyKey: keyText}, TaskID: task.ID,

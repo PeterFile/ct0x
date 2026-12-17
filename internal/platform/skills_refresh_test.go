@@ -2,6 +2,7 @@ package platform_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -104,8 +105,22 @@ func TestSkillCatalogRefreshChangesLaterTurnsAndPreservesPinnedResources(t *test
 		t.Fatalf("initial catalog: %+v, %v", page, err)
 	}
 	original := page.Items[0]
+	checkSnapshot := func(req domain.RunRequest, want domain.ID) {
+		t.Helper()
+		var packet struct {
+			IDs         []domain.ID     `json:"skill_snapshot_ids"`
+			Permissions json.RawMessage `json:"permissions"`
+		}
+		if err := json.Unmarshal([]byte(req.Prompt), &packet); err != nil {
+			t.Fatal(err)
+		}
+		if len(packet.IDs) != 1 || packet.IDs[0] != want || packet.Permissions != nil {
+			t.Fatalf("技能快照编号应为 %s，收到 %v，权限字段为 %s", want, packet.IDs, packet.Permissions)
+		}
+	}
 	sent := f.message(t, domain.MessageInput{Content: "讨论技能示例", RecipientMemberIDs: []domain.ID{member.ID}}, key("refresh first turn"))
 	request := nextRun(t, provider)
+	checkSnapshot(request, original.ID)
 	var first domain.AgentRun
 	waitFor(t, func() bool {
 		runs, err := s.AgentRuns(ctx, sent.Message.Scope, member.ID, domain.PageQuery{})
@@ -164,7 +179,7 @@ func TestSkillCatalogRefreshChangesLaterTurnsAndPreservesPinnedResources(t *test
 		return err == nil && run.State == domain.RunSucceeded
 	})
 	sent = f.message(t, domain.MessageInput{Content: "讨论更新后的技能", RecipientMemberIDs: []domain.ID{member.ID}}, key("refresh second turn"))
-	nextRun(t, provider)
+	checkSnapshot(nextRun(t, provider), updatedID)
 	waitFor(t, func() bool {
 		runs, err := s.AgentRuns(ctx, sent.Message.Scope, member.ID, domain.PageQuery{})
 		if err != nil {

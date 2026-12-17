@@ -62,7 +62,8 @@ func TestPiMachinePlanDynamicOAuthCatalog(t *testing.T) {
 			schema:       []byte(`{"type":"object"}`),
 		}
 		joined := strings.Join(piMachineRPCArgs(plan, req), " ")
-		if strings.Count(joined, string(req.schema)) != 1 || !strings.Contains(joined, "只返回") {
+		requireEnglishMachineInstructions(t, joined, "Return only", "JSON Schema")
+		if strings.Count(joined, string(req.schema)) != 1 {
 			t.Fatalf("内置目录缺少唯一的结构化输出要求 %s", joined)
 		}
 		plan.builtinCatalog = false

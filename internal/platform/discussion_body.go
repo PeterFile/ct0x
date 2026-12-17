@@ -5,7 +5,8 @@ import (
 	"strings"
 )
 
-var discussionLiteral = regexp.MustCompile("(?m)^[ \t]*>.*|(?s:```.*?(?:```|\\z))|" + directoryQuotes.String())
+var discussionLiteral = regexp.MustCompile("(?s:```.*?(?:```|\\z))|" + directoryQuotes.String())
+var discussionQuote = regexp.MustCompile(`(?m)^[ \t]*>.*`)
 
 const coordinationFollowup = `(?:我们?)?再(?:说|讨论|回复|总结|汇总|(?:整理|合并|给出)(?:结论|意见))`
 
@@ -26,16 +27,32 @@ var discussionPreamble = regexp.MustCompile(`^(?:\s*(?:` + waitingClause + `|` +
 var trailingWait = regexp.MustCompile(`(?:[，,]\s*` + waitingClause + `\s*)+$`)
 
 func discussionBody(text string) string {
-	masked := discussionLiteral.ReplaceAllStringFunc(text, func(literal string) string {
-		return strings.Repeat("\x00", len(literal))
-	})
-	if i := strings.Index(masked, "<opinion>"); i >= 0 {
-		start := i + len("<opinion>")
-		opinion, _, complete := strings.Cut(text[start:], "</opinion>")
-		if !complete {
-			return ""
+	const openTag, closeTag = "<opinion>", "</opinion>"
+	mask := func(s string) string { return strings.Repeat("\x00", len(s)) }
+	masked := discussionLiteral.ReplaceAllStringFunc(text, mask)
+	masked = discussionQuote.ReplaceAllStringFunc(masked, func(line string) string {
+		depth := 0
+		for i := range line {
+			switch {
+			case strings.HasPrefix(line[i:], openTag):
+				depth++
+			case strings.HasPrefix(line[i:], closeTag):
+				if depth == 0 {
+					return mask(line[:i]) + closeTag + mask(line[i+len(closeTag):])
+				}
+				depth--
+			}
 		}
-		return strings.TrimSpace(opinion)
+		return mask(line)
+	})
+	if i := strings.Index(masked, openTag); i >= 0 {
+		text, masked = text[i:], masked[i:]
+		body, _, complete := strings.Cut(masked, closeTag)
+		start := strings.LastIndex(body, openTag) + len(openTag)
+		if complete {
+			return strings.TrimSpace(text[start:len(body)])
+		}
+		text, masked = text[start:], masked[start:]
 	}
 	const stops = "。；！？!?;\n"
 	var out strings.Builder

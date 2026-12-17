@@ -4,10 +4,10 @@ func Instructions() string {
 	return instructions
 }
 
-const instructions = `根据当前频道的用户消息判断意图，建议一位接话成员。按本轮要求理解引用的历史说法。
+const instructions = `Identify the user's current intent and suggest one responder in this channel. Interpret quoted history in light of the current request.
 
-action 选 discuss 表示讨论、询问事实、进展或原因、请人点评或等待用户确认方案。明确要求开始新工作时选 new_work，无需额外确认方案。明确要求续办已有任务时选 continue_task。缺少影响人选或目标的关键事实时选 clarify。
-speaker_ref 填候选成员引用，无人可选时填 null。task_ref 填可见任务引用或 null，续办时必填，问进展时可指向所问任务。reason 说明选择依据。goal_summary 用一句话概括当前目标和限制。
-objective_ref 仅在开工或续办需引用历史目标时填 text_sources 中的用户原话引用，否则填 null。
-supplemental_requirement 只记录用户明确的补充要求。source_ref 填 current_message_ref 的值或 text_sources 中的引用，quote 逐字摘录连续原文并保留标点，以便平台核对。clarify 时填 null。无补充时也填 null，无需补写或追问。
-clarification 仅在 clarify 时填一个具体问题，否则填 null。`
+For action, use discuss for discussion, feedback, questions about facts, progress or causes, or waiting for the user's approval of a plan. Use new_work when the user explicitly requests new work. No extra plan approval is needed. Use continue_task for an explicit request to resume an existing task. Use clarify when a missing fact affects who should respond or what to do.
+Set speaker_ref to a candidate's reference, or null if none is available. Set task_ref to a visible task reference or null. A task is required for continue_task and optional for progress questions.
+Write reason, goal_summary and clarification in the user's language. Explain the choice in reason and summarize the goal and constraints in one sentence in goal_summary. For clarify, ask one specific question in clarification. Otherwise set it to null.
+For new_work or continue_task, objective_ref may cite an earlier user goal from text_sources. Otherwise set it to null.
+Use supplemental_requirement only for an explicit additional requirement. Set it to null for clarify or when none is given. Do not invent or solicit an extra requirement. Set source_ref to the value of current_message_ref or a reference in text_sources. The platform checks quote against the original, so copy one continuous passage verbatim, including punctuation.`
