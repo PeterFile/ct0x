@@ -77,7 +77,7 @@ export function MemberMenu({ member, actions, onRecipient, busy, autoFocus, acti
       if (target instanceof Node && !popup?.contains(target) && !anchor?.contains(target)) setOpen(false);
     }
     position();
-    popup.querySelector("button")?.focus({ preventScroll: true });
+    (popup.querySelector<HTMLButtonElement>("button:not(.work-close)") ?? popup.querySelector("button"))?.focus({ preventScroll: true });
     const resize = typeof ResizeObserver !== "undefined" && new ResizeObserver(() => position());
     if (resize) resize.observe(popup);
     window.addEventListener("pointerdown", dismiss, true);

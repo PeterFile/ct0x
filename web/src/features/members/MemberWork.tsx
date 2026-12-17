@@ -4,6 +4,7 @@ import { Icon } from "../../Icon";
 import { channelPath, query } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { Decision, Member, MemberWorkItem, Page } from "../../api/types";
+import { statusTone } from "../../ui/format";
 import { statuses } from "../chat/liveStatus";
 import { taskStates } from "../operations/task-status";
 import { decisionMember, runAction, useMemberActivity } from "./MemberActivity";
@@ -71,6 +72,7 @@ export function WorkMenu({ member, onRecipient, close }: { member: Member; onRec
   const action = actions.get(member.id) ?? fallback;
   const name = member.name || "成员";
   const questions = decisions.filter(item => decisionMember(item) === member.id);
+  const header = useRef<HTMLDivElement>(null);
   const tools = useRef<HTMLDivElement>(null);
   const [before, setBefore] = useState("");
   const [retry, setRetry] = useState(0);
@@ -78,35 +80,39 @@ export function WorkMenu({ member, onRecipient, close }: { member: Member; onRec
   const { data, error } = useQuery<Page<MemberWorkItem>>(context ? query(path, { before, limit: 12 }) : "", (context?.revision ?? 0) + retry);
   const rows = data?.items ?? [];
   const recipient = !context?.readOnly && !member.task_id;
+  const tone = statusTone(action.mood === "question" ? "waiting" : action.mood);
   function choose(callback: () => void) {
     close();
     callback();
   }
   function showPage(cursor: string) {
-    tools.current?.querySelector("button")?.focus();
+    (tools.current?.querySelector("button") ?? header.current?.querySelector("button"))?.focus();
     if (cursor === before) setRetry(value => value + 1);
     else setBefore(cursor);
   }
   return <>
-    <div className="work-identity" role="presentation">
+    <div className="member-work-banner" aria-hidden="true" />
+    <div ref={header} className="work-identity" role="presentation">
       <Avatar id={member.id} size={48} mood={action.mood} />
       <div>
         <MemberName id={member.id} distinguish>{name}</MemberName>
-        <p>{member.role}</p>
-        <small>{action.mood === "working" && action.detail || action.label}</small>
+        {member.role && <p>{member.role}</p>}
+        <small className="work-status" data-tone={tone}>{action.mood === "working" && action.detail || action.label}</small>
       </div>
-    </div>
-    <div ref={tools} className="work-tools" role="group" aria-label="成员快捷操作">
-      {recipient && <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(onRecipient)}>
-        <Icon name="at" size={17} />设为消息接收者
-      </button>}
-      <button type="button" role="menuitem" tabIndex={-1} aria-label="关闭成员资料" onClick={close}><Icon name="close" size={17} /></button>
+      <button type="button" role="menuitem" tabIndex={-1} className="icon-button work-close" aria-label="关闭成员资料" onClick={close}>
+        <Icon name="close" size={16} />
+      </button>
     </div>
     <div className="work-meta" role="presentation">
-      <span>{member.lifecycle === "temporary" ? "临时成员" : "固定成员"}</span>
-      {member.provider_id && <span>{member.provider_id}</span>}
-      {member.model && <span>{member.model}</span>}
+      <span className="ui-badge">{member.lifecycle === "temporary" ? "临时成员" : "固定成员"}</span>
+      {member.provider_id && <span className="ui-badge work-mono">{member.provider_id}</span>}
+      {member.model && <span className="ui-badge work-mono">{member.model}</span>}
     </div>
+    {recipient && <div ref={tools} className="work-tools" role="group" aria-label="成员快捷操作">
+      <button type="button" role="menuitem" tabIndex={-1} className="button-secondary" onClick={() => choose(onRecipient)}>
+        <Icon name="at" size={16} />设为消息接收者
+      </button>
+    </div>}
     {context && <>
       {!!questions.length && <div role="group" aria-label="待答问题" className="work-group work-questions">
         <strong>待答问题</strong>
