@@ -13,9 +13,9 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const systemPrompt = "按用户原话和有效要求工作。遵循本机 CLI 的权限设置，业务答复不批准操作。引用只作背景，不转派、不开工、不复制未合回代码。仅用户明确要求时等待方案确认。"
-const mainChatPrompt = " 讨论、查进度、Review 或记待办不派工。"
-const coordinatorPrompt = " 尊重指定人选和位置，否则按工作量、持续性和已有工作判断。交接已有进展，勿重复执行。多处匹配请用户选择。"
+const systemPrompt = "Follow the user's original request and current requirements. Respect local CLI permissions. Answers to work questions do not authorize operations. Treat references as background only. Do not start or reassign work or copy unmerged code based on a reference alone. Wait for plan approval only if explicitly requested."
+const mainChatPrompt = " Do not assign work when discussing, checking progress, reviewing or recording to-dos."
+const coordinatorPrompt = " Honor the user's choice of teammate and location. Otherwise consider the workload, duration and existing work. Hand off progress without redoing it. Ask the user to choose between equally suitable matches."
 const historyPrompt = " excerpt_only 为短摘。用 read_history 按 query 检索、message_id 回读原话或 source_id 和 around 查上下文。"
 const maxPromptBytes = 64 << 10
 
@@ -51,7 +51,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		}
 		input := contextpack.Input{Scope: scope, Responsibility: job.member.Role, MaxBytes: maxPromptBytes}
 		if strings.TrimSpace(input.Responsibility) == "" {
-			input.Responsibility = "频道协作成员"
+			input.Responsibility = "Channel teammate"
 		}
 		p, err := policy(tx, scope)
 		if err != nil {
@@ -97,9 +97,9 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				if !discussionMember(p, job.member) {
 					return domain.Forbidden
 				}
-				req.SystemPrompt += " 你是" + strconv.Quote(job.member.Name) + "。直接完成自己的一份并独立答复用户，不转派、不等队友、不代替他人答复。"
+				req.SystemPrompt += " You are " + strconv.Quote(job.member.Name) + ". Complete your part and reply independently. Do not reassign it, wait for teammates or answer for them."
 				if !replyOnly && job.project.RootPath != "" {
-					req.SystemPrompt += " 新建文件时尊重用户指定的路径。未指定时自选能区分作者和内容的文件名，避免互相覆盖。答复简述观点和实际修改的相对路径。"
+					req.SystemPrompt += " Use the requested path for new files. Otherwise choose filenames that identify the author and content to avoid collisions. Briefly state your view and list the relative paths you changed."
 				}
 			} else if input.SubareaID != "" {
 				area, err := subareaCard(tx, scope, input.SubareaID)
@@ -109,22 +109,22 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				input.TaskBoard = []contextpack.TaskCard{area}
 				reviewCopy = area.ReviewCopy
 				if reviewCopy != nil {
-					req.SystemPrompt += " 评审时只读 review_copy 指明的工作副本，按 base_commit 核对改动。执行中的内容可能变化。缺少路径或无法读取时说明原因，不要把原目录当成未合回的结果。"
+					req.SystemPrompt += " Review only the working copy in review_copy, without editing it. Compare changes against base_commit. Work in progress may change. Explain any missing or unreadable path. The original directory cannot stand in for unmerged changes."
 				}
 				guest = area.OwnerID != job.member.ID || isDiscussionWake(job.wakeup.Reason)
 				if job.wakeup.Reason == "work_handback" {
-					req.SystemPrompt += " 负责人向你交回了工作报告，不重复派工。"
+					req.SystemPrompt += " The owner returned a work report. Do not assign the work again."
 					if memberAllowsTool(job.member, domain.ToolReadTaskProgress) {
-						req.SystemPrompt += " 用 read_task_progress 查看报告。"
+						req.SystemPrompt += " Read the report with read_task_progress."
 					} else {
-						req.SystemPrompt += " 用 read_history 按 kind=report 和来源消息核对报告。"
+						req.SystemPrompt += " Use read_history with kind=report and check the report against its source message."
 					}
 				} else if guest {
-					req.SystemPrompt += " 你受邀在本子区临时发言。只回答本次问题，不接手、不修改代码。"
+					req.SystemPrompt += " You are a guest in this subarea. Answer only this question without taking ownership or editing code."
 				} else {
-					req.SystemPrompt += " 你仍是本子区负责人。结合上下文判断用户意图。追问旧结果、讨论和供参考的信息只答复。"
+					req.SystemPrompt += " You remain the owner of this subarea. Interpret the request in context. For questions about past results, discussions or background information, just reply."
 					if !replyOnly && memberAllowsTool(job.member, domain.ToolCoordinateTask) {
-						req.SystemPrompt += " 明确续改时用 coordinate_task 的 append 向本区追加本轮 source_message_id，不重投已排队的输入。"
+						req.SystemPrompt += " Use coordinate_task append with this turn's source_message_id in this subarea only if the user explicitly requests further changes. Do not resubmit queued inputs."
 					}
 				}
 			} else {
@@ -158,22 +158,22 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				if plan.discussion == publicChat && teamCoordinator(p, job.member.ID) && !isDiscussionWake(job.wakeup.Reason) {
 					req.SystemPrompt += coordinatorPrompt
 					if memberAllowsTool(job.member, domain.ToolChannelTodos) {
-						req.SystemPrompt += " 用 channel_todos 管理共有待办。"
+						req.SystemPrompt += " Manage shared to-dos with channel_todos."
 					}
 					if memberAllowsTool(job.member, domain.ToolCoordinateTask) {
 						if !replyOnly {
-							req.SystemPrompt += " 带本轮 source_message_id 用 coordinate_task append 追加到相关活跃子区。"
+							req.SystemPrompt += " Use coordinate_task append with this turn's source_message_id to add work to the relevant active subarea."
 						}
-						req.SystemPrompt += " 纠偏用 coordinate_task 请求暂停并留下说明。按回执报告状态，requested 表示已请求暂停，paused 才表示已暂停。"
+						req.SystemPrompt += " To correct course, use coordinate_task to request a pause and leave a note. Report a pending pause for requested and a confirmed pause for paused."
 					}
 					if !replyOnly && memberAllowsTool(job.member, domain.ToolCreateTask) {
-						req.SystemPrompt += " 独立重活用 create_task 分派。小活变重时用 handoff 说明已有进展和剩余工作。"
+						req.SystemPrompt += " Assign substantial, independent work with create_task. If a small job grows, describe progress and remaining work in handoff."
 						if job.project.RootPath != "" {
-							req.SystemPrompt += " 用 handoff_files 引用原目录的相关文件。"
+							req.SystemPrompt += " Reference relevant files in the original directory with handoff_files."
 						}
 					}
 					if memberAllowsTool(job.member, domain.ToolCreateMember) {
-						req.SystemPrompt += " 可用 create_member 组队。"
+						req.SystemPrompt += " Use create_member if you need to assemble a team."
 					}
 				}
 				if plan.discussion == publicChat && len(input.Pending) == 1 && job.wakeup.Reason == "message" && teamCoordinator(p, job.member.ID) &&
@@ -192,11 +192,11 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			}
 			if plan.discussion == publicChat {
 				if replyOnly {
-					req.SystemPrompt += " 本轮不改动文件，不派工。"
+					req.SystemPrompt += " Do not modify files or assign work this turn."
 				} else if input.SubareaID == "" && job.project.RootPath != "" && job.view.mode == originalProject {
-					req.SystemPrompt += " 小活直改当前项目。保留草稿，不整目录提交或清理，来源不明时指出冲突。"
+					req.SystemPrompt += " Handle small edits directly in the current project. Preserve drafts. Do not commit or clean up the entire directory. Flag conflicts when the source of a change is unclear."
 					if slices.ContainsFunc(input.Pending, sharedGitRequest) {
-						req.SystemPrompt += " 仅按用户要求单独开树，Git 提交只带指定改动。"
+						req.SystemPrompt += " Create a separate worktree only on request. Include only the requested changes in Git commits."
 					}
 				}
 			}
@@ -250,12 +250,12 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		}
 		if tree := job.attempt.Worktree; tree != nil {
 			req.CWD = tree.Path
-			input.Worktree = &contextpack.WorktreeTarget{Path: tree.Path, Instruction: "本轮使用独立 Git 工作树。请用原生工具在这里修改和验证，完成后说明结果。用户可查看差异并手动合回。"}
+			input.Worktree = &contextpack.WorktreeTarget{Path: tree.Path, Instruction: "Use native tools to edit and verify changes in this separate Git worktree. Report the result. The user can review the diff and merge manually."}
 		} else if job.view.mode != originalProject {
 			req.CWD, req.SingleUse = job.view.work.Path, true
-			req.SystemPrompt += " 当前工作目录是本轮独立的项目文件副本。按相对路径查阅项目和文件引用，不要进入原目录。"
+			req.SystemPrompt += " Your working directory is a separate copy of the project for this turn. Use relative paths for project files and references. Do not enter the original directory."
 			if job.view.mode == independentView {
-				req.SystemPrompt += " 只在这里用原生工具完成本轮文件操作。正常结束时平台逐文件核对写入，保留用户已有修改。"
+				req.SystemPrompt += " Use native file tools only in this copy. On success, the platform checks and writes back each file while preserving the user's existing changes."
 			}
 		} else if job.project.RootPath != "" {
 			root, err := checkedNodeRoot(job.node.ResolveRoot, job.project.RootPath, job.project.RootResourceKey)
@@ -405,7 +405,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		}
 		req.ContextGeneration = contextGeneration(job.session, plan.revision)
 		if len(input.ReferenceRoots) > 0 {
-			req.SystemPrompt += " 按 copy_id 查 reference_roots 核对其他副本的根目录。空值表示来源失效，不能改用当前目录的同名文件。"
+			req.SystemPrompt += " For files in other copies, look up the root by copy_id in reference_roots. An empty value means the source is unavailable. Do not substitute a file with the same name from the current directory."
 		}
 		req.Prompt = string(packed)
 		return nil
@@ -462,7 +462,7 @@ func taskPromptFacts(r domain.Reader, scope domain.Scope, task domain.TaskDetail
 		facts[goal].Content = text.Title
 		if text.RequirementSourceID != "" {
 			facts = append(facts, domain.ContextFact{Scope: scope, TaskID: task.ID, TaskRevision: task.Revision, Revision: facts[goal].Revision,
-				Kind: domain.FactConstraint, Content: "补充要求：" + text.Requirement, SourceMessageID: text.RequirementSourceID,
+				Kind: domain.FactConstraint, Content: "Additional requirement\n" + text.Requirement, SourceMessageID: text.RequirementSourceID,
 				SourceSequence: text.requirementSequence, ConfirmedAt: facts[goal].ConfirmedAt})
 		}
 		return facts, nil
@@ -479,7 +479,7 @@ func taskPromptFacts(r domain.Reader, scope domain.Scope, task domain.TaskDetail
 		content += "\n" + text.Description
 	}
 	if text.Requirement != "" {
-		content += "\n补充要求：" + text.Requirement
+		content += "\nAdditional requirement\n" + text.Requirement
 	}
 	return append(facts, domain.ContextFact{Scope: scope, TaskID: task.ID, TaskRevision: task.Revision, Revision: 1,
 		Kind: domain.FactGoal, Content: content, SourceMessageID: origin,
