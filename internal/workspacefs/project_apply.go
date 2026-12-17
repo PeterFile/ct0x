@@ -47,16 +47,31 @@ func ApplyProjectEdit(ctx context.Context, source NativeInventoryRoot, edit Proj
 		return out, err
 	}
 	defer root.Close()
+	var journal *projectApplyJournal
 	dir, name := path.Dir(edit.Path), path.Base(edit.Path)
 	parent, err := openDirAt(root.root, dir)
 	if errors.Is(err, os.ErrNotExist) {
-		if _, check := os.Lstat(filepath.Join(recoveryDir, projectApplyKey(edit.Path))); !errors.Is(check, os.ErrNotExist) {
-			return out, errors.Join(ErrConflict, errors.New("原写入目录已变更，请先核对记录"), check)
-		}
 		if edit.After == nil {
+			key := projectApplyKey(edit.Path)
+			for _, entry := range []string{key, "." + key} {
+				if _, check := os.Lstat(filepath.Join(recoveryDir, entry)); !errors.Is(check, os.ErrNotExist) {
+					return out, errors.Join(ErrConflict, errors.New("原写入目录已变更，请先核对记录"), check)
+				}
+			}
 			return out, nil
 		}
 		if edit.Before == nil {
+			journal, err = reserveProjectApply(root, recoveryDir, edit.Path)
+			if err != nil {
+				return out, err
+			}
+			defer journal.dir.Close()
+			if journal.prior != nil {
+				return out, errors.Join(ErrConflict, errors.New("原写入目录已变更，请先核对记录"))
+			}
+			if err := syncApplyDirectory(journal.dir, "."); err != nil {
+				return out, err
+			}
 			parent, err = makeProjectParent(root.root, dir)
 		}
 	}
@@ -93,11 +108,18 @@ func ApplyProjectEdit(ctx context.Context, source NativeInventoryRoot, edit Proj
 		return out, errors.Join(ErrConflict, err)
 	}
 	out.Current = current
+	if journal == nil {
+		journal, err = reserveProjectApply(root, recoveryDir, edit.Path)
+		if err != nil {
+			return out, err
+		}
+		defer journal.dir.Close()
+	}
 	out.Result, err = mergeProjectEdit(edit, current)
 	stage := ".agent-workspace-apply-" + rand.Text()
 	intent := projectApplyIntent{source.ResourceKey, id, edit.Path, path.Join(dir, stage), projectApplyVersion(edit.Before),
 		projectApplyVersion(edit.After), projectApplyVersion(current), projectApplyVersion(out.Result), err != nil}
-	replayed, journalErr := intent.record(recoveryDir, parent, current)
+	replayed, journalErr := journal.record(intent, parent, current)
 	if journalErr != nil {
 		return out, errors.Join(err, journalErr)
 	}
@@ -262,35 +284,51 @@ func projectApplyKey(name string) string {
 	return fmt.Sprintf("apply-%x", sha256.Sum256([]byte(name)))
 }
 
-func (intent projectApplyIntent) record(private string, parent *os.Root, current *ProjectFile) (bool, error) {
-	if err := os.MkdirAll(private, 0700); err != nil {
-		return false, err
-	}
-	private, err := filepath.EvalSymlinks(private)
+type projectApplyJournal struct {
+	dir      *os.Root
+	identity os.FileInfo
+	key      string
+	prior    *projectApplyIntent
+}
+
+func reserveProjectApply(source *Root, private, name string) (*projectApplyJournal, error) {
+	private, err := projectRecoveryPath(source, private)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	dir, expected, err := openNativeInventoryStore(private)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	defer dir.Close()
-	key := projectApplyKey(intent.Path)
-	if err := dir.Mkdir(key, 0700); err != nil {
-		if errors.Is(err, os.ErrExist) {
-			var prior projectApplyIntent
-			journal, _, err := readApplyFile(dir, key+"/intent.json")
-			if err == nil && journal != nil && json.Unmarshal(journal.Data, &prior) == nil && !prior.Conflict &&
-				prior.Path == intent.Path && prior.ResourceKey == intent.ResourceKey && prior.ParentKey == intent.ParentKey &&
-				prior.Before == intent.Before && prior.After == intent.After && prior.Result == intent.Current {
-				if _, err := parent.Lstat(path.Base(prior.Stage)); errors.Is(err, os.ErrNotExist) {
-					return true, nil
-				}
-			}
-			return false, errors.Join(ErrConflict, errors.New("已有写入记录，请核对后再处理"))
+	roots := map[string]os.FileInfo{source.path: source.identity, private: expected}
+	if err := separateViewDirectories(roots); err != nil || len(roots) != 2 {
+		return nil, errors.Join(ErrConflict, err, dir.Close())
+	}
+	key := projectApplyKey(name)
+	journal := &projectApplyJournal{dir: dir, identity: expected, key: key}
+	if _, err := dir.Lstat("." + key); !errors.Is(err, os.ErrNotExist) {
+		prior, err := readProjectApplyIntent(dir, key)
+		if err != nil {
+			return nil, errors.Join(ErrConflict, err, dir.Close())
 		}
-		return false, err
+		journal.prior = &prior
+	} else if err := dir.Mkdir(key, 0700); err != nil {
+		return nil, errors.Join(ErrConflict, err, dir.Close())
 	}
+	return journal, nil
+}
+
+func (j *projectApplyJournal) record(intent projectApplyIntent, parent *os.Root, current *ProjectFile) (bool, error) {
+	if prior := j.prior; prior != nil {
+		if !prior.Conflict && prior.Path == intent.Path && prior.ResourceKey == intent.ResourceKey && prior.ParentKey == intent.ParentKey &&
+			prior.Before == intent.Before && prior.After == intent.After && prior.Result == intent.Current {
+			if _, err := parent.Lstat(path.Base(prior.Stage)); errors.Is(err, os.ErrNotExist) {
+				return true, nil
+			}
+		}
+		return false, errors.Join(ErrConflict, errors.New("已有写入记录，请核对后再处理"))
+	}
+	dir, key := j.dir, j.key
 	if current != nil {
 		if _, err := writeApplyFile(dir, key+"/current", &ProjectFile{current.Data, 0600}); err != nil {
 			return false, err
@@ -303,14 +341,22 @@ func (intent projectApplyIntent) record(private string, parent *os.Root, current
 	if _, err := writeApplyFile(dir, key+"/intent.json", &ProjectFile{body, 0600}); err != nil {
 		return false, err
 	}
+	sum := sha256.Sum256(body)
+	if _, err := writeApplyFile(dir, "."+key, &ProjectFile{sum[:], 0600}); err != nil {
+		return false, errors.Join(ErrConflict, err)
+	}
 	for _, path := range []string{key, "."} {
-		f, err := dir.Open(path)
-		if err != nil {
-			return false, err
-		}
-		if err := errors.Join(f.Sync(), f.Close()); err != nil {
+		if err := syncApplyDirectory(dir, path); err != nil {
 			return false, err
 		}
 	}
-	return false, nativeInventoryStoreUnchanged(private, expected)
+	return false, nativeInventoryStoreUnchanged(dir.Name(), j.identity)
+}
+
+func syncApplyDirectory(dir *os.Root, name string) error {
+	f, err := dir.Open(name)
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Sync(), f.Close())
 }
