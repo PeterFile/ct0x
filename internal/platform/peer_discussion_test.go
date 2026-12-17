@@ -2,6 +2,7 @@ package platform_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -52,6 +53,9 @@ func checkQuietDiscussion(t *testing.T, text string) {
 			slices.Contains(tools, domain.ToolPublishRunExplanation) || slices.Contains(tools, domain.ToolCreateTask) {
 			t.Fatalf("私下讨论中出现公开发布或派工工具 %v %v", tools, err)
 		}
+		if !slices.Contains(tools, domain.ToolSendMessage) || strings.Contains(run.request.SystemPrompt, "## 方案") {
+			t.Error("私下交流应可发言且无需公开方案卡")
+		}
 		input := map[string]any{
 			"idempotency_key": "contribution", "content": body, "recipient_member_ids": []domain.ID{target.ID},
 		}
@@ -83,6 +87,9 @@ func checkQuietDiscussion(t *testing.T, text string) {
 	if !strings.Contains(peer.request.Prompt, opening.Message.Content) {
 		t.Fatal("队友没有收到观点")
 	}
+	if !strings.Contains(peer.request.SystemPrompt, "发起人") || strings.Contains(peer.request.SystemPrompt, "公开讨论") {
+		t.Error("私下答复未说明意见只交回发起人")
+	}
 	response := post(peer, a, "我同意复用现有规则，建议补测两端一致性。")
 	if response.Message.ReplyToMessageID != opening.Message.ID {
 		t.Fatal("未接续队友发言")
@@ -91,6 +98,18 @@ func checkQuietDiscussion(t *testing.T, text string) {
 	last := takeBudgetedDiscussionRuns(t, ready, f.scope, a)[a.ID]
 	if !strings.Contains(last.request.Prompt, response.Message.Content) {
 		t.Fatal("发起人没有收到队友观点")
+	}
+	tools, err := f.s.ListMemberTools(f.ctx, last.id)
+	if err != nil || slices.Contains(tools, domain.ToolSendMessage) || !slices.Contains(tools, domain.ToolReadHistory) {
+		t.Errorf("汇总轮应保留历史回读并收回发言工具，得到 %v，错误 %v", tools, err)
+	}
+	if _, err := budgetedDiscussionPost(f, last.id, "extra", "还有其他建议吗？", b.ID); !errors.Is(err, domain.Forbidden) {
+		t.Errorf("汇总轮不应允许另行发送消息，得到 %v", err)
+	}
+	prompt := last.request.SystemPrompt
+	if !strings.Contains(prompt, "分歧") || !strings.Contains(prompt, "<opinion>") ||
+		strings.Contains(prompt, "send_message") || strings.Contains(prompt, "上一条观点") || strings.Contains(prompt, "## 方案") {
+		t.Error("汇总轮应只引导发布结论和分歧")
 	}
 	const decision = "保留现有技术栈，补测两端一致性。"
 	last.finish <- decision
@@ -198,6 +217,9 @@ func TestPeerDiscussionPublishesOpinionsOnce(t *testing.T) {
 			}
 			source := f.message(t, domain.MessageInput{Content: "你们讨论一下当前项目的技术栈"}, key("topic"))
 			first := takeBudgetedDiscussionRuns(t, ready, f.scope, a)[a.ID]
+			if !strings.Contains(first.request.SystemPrompt, "## 方案") || strings.Contains(first.request.SystemPrompt, "上一条观点") {
+				t.Error("公开讨论首轮可展示方案，无需回应前一位成员")
+			}
 			bus := f.s.Events().(*coordination.Events)
 			bus.PublishLiveActivity(f.scope, first.id.TurnID, a.ID, domain.ProviderActivity{
 				Phase: domain.LiveWorking, Tool: &domain.ProviderToolActivity{Key: "read", Kind: domain.LiveRead, State: domain.LiveToolRunning},
@@ -245,6 +267,9 @@ func TestPeerDiscussionPublishesOpinionsOnce(t *testing.T) {
 			points := map[domain.ID]string{b.ID: "保留规则引擎能节省迁移成本。", c.ID: "我反对保留双进程，内存开销太高。"}
 			for _, member := range members {
 				req := peers[member.ID].request
+				if !strings.Contains(req.SystemPrompt, "上一条观点") || !strings.Contains(req.SystemPrompt, "<opinion>") {
+					t.Error("公开讨论受邀者应回应上一条观点并可标明正式答复")
+				}
 				if req.CWD == root || projectFileText(t, req.CWD, "runtime") != "active" {
 					t.Fatal("讨论时没有在副本查阅当前项目")
 				}
