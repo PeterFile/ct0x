@@ -257,6 +257,11 @@ func (s *Service) routeUserMessage(ctx context.Context, intent domain.DispatchIn
 				return err
 			}
 		}
+		if eval.Failure != "" && source.TaskID == "" && source.SubareaID == "" {
+			if handled, err := s.routeWithoutModel(tx, events, intent, source, setup); handled || err != nil {
+				return err
+			}
+		}
 		return s.commitProposedRoute(tx, events, intent, source, setup, eval)
 	})
 	if staleMessageRoute(err) {
@@ -301,6 +306,24 @@ func (s *Service) failUserRoute(ctx context.Context, intent domain.DispatchInten
 	})
 }
 
+func (s *Service) restoreChatAdministrator(tx domain.Transaction, events *[]domain.Event, setup *chatRouteSetup) error {
+	previous, err := tx.InterruptedAdministrator(setup.channelScope())
+	if err != nil || previous == "" {
+		return err
+	}
+	members, _, err := s.chatRecipients(tx, *setup, []domain.ID{previous})
+	if err != nil || len(members) == 0 {
+		return err
+	}
+	setup.channel.DefaultChatMemberID = previous
+	setup.policy.CoordinatorMemberID = previous
+	if err := tx.SaveChannelMetadata(setup.channel); err != nil {
+		return err
+	}
+	emit(events, domain.EventChannel, setup.channelScope(), setup.channel.ID)
+	return nil
+}
+
 func (s *Service) routeWithoutModel(tx domain.Transaction, events *[]domain.Event, intent domain.DispatchIntent, source domain.Message, setup chatRouteSetup) (bool, error) {
 	if source.SubareaID != "" {
 		return true, s.routeSubarea(tx, events, intent, source, setup)
@@ -326,6 +349,11 @@ func (s *Service) routeWithoutModel(tx domain.Transaction, events *[]domain.Even
 	}
 	if !explicit && len(targets) != 0 && unavailable {
 		return true, finishMessageRoute(tx, events, intent, source, nil, domain.MessageRouteUnavailable, "引用的成员当前不可用，请重新安排", nil)
+	}
+	if !explicit && len(members) == 0 && setup.channel.DefaultChatMemberID == "" && source.TaskID == "" {
+		if err := s.restoreChatAdministrator(tx, events, &setup); err != nil {
+			return false, err
+		}
 	}
 	if !explicit && len(members) == 0 && setup.channel.DefaultChatMemberID != "" {
 		kind = "channel_default"

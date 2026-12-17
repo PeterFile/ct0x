@@ -195,6 +195,7 @@ type Reader interface {
 	Message(Scope, ID) (Message, error)
 	PrivateDiscussionReplies(Scope, ID) ([]Message, error)
 	LatestMessageDispatch(Scope, ID) (DispatchIntent, error)
+	InterruptedAdministrator(Scope) (ID, error)
 	PendingChannelRoutes(int) ([]DispatchIntent, error)
 	MessageRouteEvents(Scope, ID) ([]AuditEvent, error)
 	ChannelHistory(Scope, ToolReadHistoryInput) (Page[HistoryRecord], error)
