@@ -403,18 +403,29 @@ func (s *Service) routeWithoutModel(tx domain.Transaction, events *[]domain.Even
 	return true, completeRoutedChat(tx, events, intent, source, proposal, domain.MessageRouteResolved, detail, members)
 }
 
-const planConfirmation = `我(?:确认|批准|同意)(?:方案|计划)?`
 const currentWorkPrefix = `(?:(?:本次|本轮|这次|这轮|现在|目前|暂时|暂且|请|先)\s*)*`
+const holdPrefix = `^(?:但(?:是)?|不过)?(?:你们|你|大家)?` + currentWorkPrefix
+const pauseAction = `(?:不要|别|勿|暂停|暂缓|暂不|禁止|不得|不能|不许|不准|不(?:用|必|需要)?)`
 const workStart = `(?:执行|动手|开工|开始(?:做|修|执行)|派工)`
+const approval = `(?:确认|批准|同意|审核通过)(?:方案|计划)?`
+const afterApproval = `(?:(?:等待?|待)我?|` + holdPrefix + `我)` + approval + `(?:[之以]?后)?再`
+const fileWrite = `(?:写入?|保存|落盘|写盘|改动?|修改|编辑|新建|创建|生成)`
+const fileTarget = `(?:任何|所有|任意)?(?:(?:当前|本)?(?:项目|仓库)的?)?(?:文件|代码|源码|文档|脚本|配置文件)`
 
 var leadingMentions = regexp.MustCompile(`^(?:@\S+(?:\s+|$))+`)
-var workPauseDirective = regexp.MustCompile(`^` + currentWorkPrefix + `(?:(?:不要|别|勿|暂停|暂不|不(?:用|必|需要)?)` +
+var workBackgroundClause = regexp.MustCompile(`^(?:如果|若|假如|假设|旧例|上次)|(?:上次|当时|刚才|之前)说`)
+var workPauseDirective = regexp.MustCompile(holdPrefix + `(?:` + pauseAction +
 	`(?:继续(?:修|改|做|处理|推进)|` + workStart + `(?:[吧呀]|一下|(?:本次|这次|这项|该)?(?:任务|工作|修复))?$)` +
-	`|(?:等我|待我)(?:确认|批准|同意)(?:后|之后)?再` + workStart + `[吧呀]?$)`)
+	`|(?:暂停|暂缓)(?:一下|(?:当前|这项)?(?:任务|工作))?$|(?:等待?|待)我` + approval + `$)`)
+var filePauseDirective = regexp.MustCompile(holdPrefix + `(?:` + pauseAction + `(?:直接|实际|自动|立即|再|去)?|(?:稍后|晚点|以后)再)` +
+	`(?:` + fileWrite + `(?:` + fileTarget + `)?|动` + fileTarget + `|对` + fileTarget + `(?:进行|做)?(?:修改|改动|写入))[吧呀]?$`)
+var deferredWorkDirective = regexp.MustCompile(afterApproval + `(?:` + workStart + `|(?:开始)?(?:做|实施|开发))`)
+var deferredFileDirective = regexp.MustCompile(afterApproval + `(?:` + fileWrite + `|动` + fileTarget + `)`)
+var negatedApproval = regexp.MustCompile(`(?:无[需须]|不(?:用|必|需|需要|要)?|别|勿)(?:再|先)?$`)
+var chatDisplayDirective = regexp.MustCompile(holdPrefix + `[只仅](?:需|要)?(?:在(?:主?频道|群聊?|聊天|这里)[里中]?` +
+	`(?:展示|显示|回复|贴|给|发|提供|输出)|(?:把|将)?草稿(?:发|贴|给))`)
 var discussionOnlyDirective = regexp.MustCompile(`^` + currentWorkPrefix + `(?:我们|咱们|大家)?` +
 	`(?:[只仅](?:做?讨论|记(?:录)?待办|引用背景)|先(?:一起)?讨论|讨论一下)`)
-var planHoldDirective = regexp.MustCompile(`^` + currentWorkPrefix + `(?:(?:等待?|待)` + planConfirmation +
-	`|(?:等待?|待)?` + planConfirmation + `(?:之?后)?再(?:开始)?(?:执行|动手|开工|做|实施|开发))$`)
 var planStartDirective = regexp.MustCompile(`^(?:我(?:已)?确认(?:方案|计划)[，,。]\s*)?(?:请|现在|立即|请立即)?(?:开工|开始做|开始执行|开始实施|开始开发|按(?:这个|原|刚才的)?(?:方案|计划)(?:开工|执行|实施|做))吧?[。!！]?$`)
 
 type chatWorkIntent uint8
@@ -433,11 +444,9 @@ func messageWorkIntent(source domain.Message) chatWorkIntent {
 		return workHeld
 	}
 	intent := workBackground
-	mentionsPlan := false
 	held := currentWorkClause(source.Content, func(clause string) bool {
 		intent = workPossible
-		mentionsPlan = mentionsPlan || strings.Contains(clause, "方案") || strings.Contains(clause, "计划")
-		return discussionOnlyDirective.MatchString(clause) || (mentionsPlan && planHoldDirective.MatchString(clause)) ||
+		return discussionOnlyDirective.MatchString(clause) || workHoldClause(clause) ||
 			strings.HasPrefix(clause, "discussion only") || strings.HasPrefix(clause, "let's discuss first") ||
 			strings.HasPrefix(clause, "just discuss") || strings.HasPrefix(clause, "let's only discuss")
 	})
@@ -459,10 +468,22 @@ func executionPermissionQuestion(text string) bool {
 }
 
 func explicitWorkHold(text string) bool {
-	return currentWorkClause(text, func(clause string) bool {
-		return workPauseDirective.MatchString(clause) || clause == "do not start yet" || clause == "don't start yet" ||
-			clause == "do not execute yet" || clause == "don't execute yet" || clause == "hold off for now"
-	})
+	return currentWorkClause(text, workHoldClause)
+}
+
+func workHoldClause(clause string) bool {
+	return workPauseDirective.MatchString(clause) || deferredByApproval(clause, deferredWorkDirective) || fileHoldClause(clause) ||
+		clause == "do not start yet" || clause == "don't start yet" ||
+		clause == "do not execute yet" || clause == "don't execute yet" || clause == "hold off for now"
+}
+
+func fileHoldClause(clause string) bool {
+	return filePauseDirective.MatchString(clause) || chatDisplayDirective.MatchString(clause) || deferredByApproval(clause, deferredFileDirective)
+}
+
+func deferredByApproval(clause string, directive *regexp.Regexp) bool {
+	at := directive.FindStringIndex(clause)
+	return at != nil && !negatedApproval.MatchString(clause[:at[0]])
 }
 
 func currentWorkClause(text string, match func(string) bool) bool {
@@ -480,9 +501,7 @@ func currentWorkClause(text string, match func(string) bool) bool {
 			if clause == "" {
 				continue
 			}
-			if strings.HasPrefix(clause, "如果") || strings.HasPrefix(clause, "若") ||
-				strings.HasPrefix(clause, "旧例") || strings.HasPrefix(clause, "上次") ||
-				strings.Contains(clause, "上次说") || strings.Contains(clause, "当时说") || strings.Contains(clause, "刚才说") {
+			if workBackgroundClause.MatchString(clause) {
 				suppressed = true
 			}
 			if strings.HasPrefix(clause, "本轮") || strings.HasPrefix(clause, "这次") || strings.HasPrefix(clause, "现在") {

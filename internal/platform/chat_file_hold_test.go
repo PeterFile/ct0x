@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 )
 
@@ -14,6 +15,7 @@ func TestChatFileHoldGovernsTaskAdmission(t *testing.T) {
 		hold bool
 	}{
 		{"先讨论方案，不要修改文件", true},
+		{"先暂停一下", true},
 		{"看看配置怎么改，暂不动文件", true},
 		{"先核对目录，请勿修改任何项目文件", true},
 		{"看看有没有风险，暂时不要对文件做修改", true},
@@ -26,17 +28,23 @@ func TestChatFileHoldGovernsTaskAdmission(t *testing.T) {
 		{"先做分析，暂缓生成文档", true},
 		{"列出变更，稍后再落盘", true},
 		{"等我确认后再执行", true},
+		{"更新配置要等我确认以后再动手", true},
 		{"先展示改动，等我确认", true},
 		{"改一下配置，等我确认后再写入", true},
+		{"等我批准后再改 settings.json", true},
 		{"等我同意之后再修改代码", true},
 		{"请新建配置，不要覆盖现有文件", false},
 		{"不要修改已有文件，请另外新建一个脚本", false},
 		{"请修改配置，不要修改文件名", false},
 		{"请把“不要修改文件”写入使用说明", false},
 		{"上次说，暂不动文件，现在开始修改代码", false},
+		{"之前说过，先不要改文件。现在请修改配置", false},
 		{"等我确认后再写入是上次的要求，现在请新建脚本", false},
 		{"如果目录不可用，先不要落盘。现在请新建配置", false},
+		{"假如我要求等我确认后再执行，流程会怎样？现在请新建配置", false},
 		{"不用等我确认，直接执行", false},
+		{"不用等我确认后再写入，直接保存", false},
+		{"配置由你确认后再写入", false},
 		{"我已确认方案，现在开始执行", false},
 	} {
 		t.Run(tc.text, func(t *testing.T) {
@@ -65,5 +73,25 @@ func TestChatFileHoldGovernsTaskAdmission(t *testing.T) {
 				t.Fatalf("暂缓期间产生了 %d 项任务，错误 %v", len(tasks.Items), err)
 			}
 		})
+	}
+}
+
+func TestFileHoldRequiresCurrentStartAfterDiscussion(t *testing.T) {
+	f := newFixture(t)
+	member := f.member(t, "维护者", domain.Permanent)
+	spec := fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "更新导出脚本", SpeakerNames: []string{member.Name}}
+	var in domain.MessageInput
+	for _, text := range []string{"更新导出脚本，等我确认后再保存", "再看看日期格式"} {
+		in.Content = text
+		got := f.routedMessage(t, in, key(text), spec)
+		if got.Task != nil || got.Decision != nil || len(got.Deliveries) != 1 {
+			t.Fatalf("等待确认时不应按路由建议开工 %q", text)
+		}
+		in.ReplyToMessageID = got.Message.ID
+	}
+	in.Content = "现在开始执行"
+	got := f.routedMessage(t, in, key("start"), spec)
+	if got.Task == nil || got.Task.AssigneeMemberID != member.ID || got.Decision != nil {
+		t.Fatal("用户明确开工后未能派工")
 	}
 }
