@@ -7,7 +7,7 @@ import { Icon } from "../../Icon";
 import { api, channelPath, errorText, request } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import { publicTool, type LivePart, type LiveRunActivity, type LiveTool } from "../../api/liveActivity";
-import type { AgentRun, Attempt, Member, Message, ReplySteps } from "../../api/types";
+import type { AgentRun, Attempt, Member, Message, ReplySteps, RunChanges } from "../../api/types";
 import { MessageContent } from "./MessageContent";
 import type { PreviewReference } from "./MessageContent";
 import { toolAction } from "../toolAction";
@@ -88,8 +88,10 @@ function Tools({ tools }: { tools: LiveTool[] }) {
   </div>;
 }
 
-export function ReplyProgress({ message, steps, memberLabel, waitingUntil, children }: {
-  message: Message; steps: ReplySteps; memberLabel: string; waitingUntil: number; children: ReactNode;
+type ReplyTraceProps = { message: Message; steps: ReplySteps; changes?: RunChanges; memberLabel: string };
+
+export function ReplyProgress({ message, steps, changes, memberLabel, waitingUntil, children }: ReplyTraceProps & {
+  waitingUntil: number; children: ReactNode;
 }) {
   const waiting = !useDecisionExpiry(waitingUntil);
   const [tracing, setTracing] = useState(false);
@@ -112,7 +114,7 @@ export function ReplyProgress({ message, steps, memberLabel, waitingUntil, child
         ...publicTool(raw), uncertain: raw.state === "running" || raw.state === "pending",
       }))} />
     </>}
-    {tracing && <ReplyTrace message={message} steps={steps} memberLabel={memberLabel} onClose={() => setTracing(false)} />}
+    {tracing && <ReplyTrace message={message} steps={steps} changes={changes} memberLabel={memberLabel} onClose={() => setTracing(false)} />}
   </div>;
   return <div className={inline ? "message-footer" : "message-actions"}>
     {progress}
@@ -120,9 +122,7 @@ export function ReplyProgress({ message, steps, memberLabel, waitingUntil, child
   </div>;
 }
 
-function ReplyTrace({ message, steps, memberLabel, onClose }: {
-  message: Message; steps: ReplySteps; memberLabel: string; onClose: () => void;
-}) {
+function ReplyTrace({ message, steps, changes, memberLabel, onClose }: ReplyTraceProps & { onClose: () => void }) {
   const [retry, setRetry] = useState(0);
   const { data, error } = useQuery<AgentRun>(`${api}/me/agent-runs/${encodeURIComponent(steps.turn_id)}`, retry);
   const reply = data?.reply_message_id ?? data?.reply?.id ?? data?.messages?.[0]?.id ??
@@ -135,7 +135,7 @@ function ReplyTrace({ message, steps, memberLabel, onClose }: {
   </p>;
   const loading = <p role="status">正在读取追踪…</p>;
   return run ? <Suspense fallback={loading}>
-    {createPortal(<TraceDialog run={run} memberLabel={memberLabel} onClose={onClose} />, document.body)}
+    {createPortal(<TraceDialog run={run} files={{ record: changes }} memberLabel={memberLabel} onClose={onClose} />, document.body)}
   </Suspense> : loading;
 }
 

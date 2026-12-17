@@ -3,6 +3,7 @@ import { Avatar } from "../../Avatar";
 import { Icon, type IconName } from "../../Icon";
 import { request } from "../../api/client";
 import type { AgentRun } from "../../api/types";
+import { RunFiles, useRunFiles } from "../changes/RunFiles";
 import { RunMessageLinks } from "../operations/RunMessageLinks";
 import { id, type PanelContext, useRead } from "../operations/shared";
 import { callCost, hasRelations, matchesRun, measuredRun, publicModel, tokenCount, totalTokens, type RunTrace } from "./models";
@@ -130,6 +131,7 @@ type Props = {
   run: AgentRun;
   context?: PanelContext;
   graph?: RunTrace;
+  files?: RunFiles;
   initialRunID?: string;
   memberLabel?: string;
   onClose: () => void;
@@ -137,7 +139,7 @@ type Props = {
 
 const standalone: PanelContext = { request, revision: 0, members: [] };
 
-export function TraceDialog({ run, context = standalone, graph: supplied, initialRunID = run.id, memberLabel, onClose }: Props) {
+export function TraceDialog({ run, context = standalone, graph: supplied, files, initialRunID = run.id, memberLabel, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const title = useId();
@@ -156,6 +158,8 @@ export function TraceDialog({ run, context = standalone, graph: supplied, initia
   const linked = useRead<AgentRun>(context, entry && entry.id !== run.id ? "/api/v1/me/agent-runs/" + id(entry.id) : undefined, true);
   const current = selectedID === run.id ? run :
     graph && entry && linked.data && matchesRun(graph, entry, linked.data) ? linked.data : undefined;
+  const shared = current === run ? files : undefined;
+  const selectedFiles = useRunFiles(context, entry && !shared ? current : undefined);
   const trace = useMemo(() => {
     if (full) return overview;
     if (current && (!current.channel_id || entry)) return runTrace(current, entry);
@@ -172,7 +176,9 @@ export function TraceDialog({ run, context = standalone, graph: supplied, initia
     if (!dialog.current?.open) dialog.current?.showModal();
   }, []);
 
-  return <dialog ref={dialog} className="trace-dialog" aria-labelledby={title} onClose={onClose} onKeyDown={event => {
+  return <dialog ref={dialog} className="trace-dialog" aria-labelledby={title} onClose={event => {
+    if (event.target === event.currentTarget) onClose();
+  }} onKeyDown={event => {
     if (event.key === "Escape") event.stopPropagation();
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
       event.preventDefault();
@@ -196,7 +202,7 @@ export function TraceDialog({ run, context = standalone, graph: supplied, initia
         </label>
         <button type="button" className="icon-button" aria-label="关闭追踪" onClick={() => dialog.current?.close()}><Icon name="close" /></button>
       </header>
-      {trace ? <TraceBoard key={selectedID} context={context} trace={trace} query={query} opened={opened} setOpened={setOpened}
+      {trace ? <TraceBoard key={selectedID} context={context} trace={trace} files={shared ?? selectedFiles} query={query} opened={opened} setOpened={setOpened}
         clearSearch={() => setQuery("")} inspect={inspect} run={current} memberLabel={selectedID === run.id ? memberLabel : undefined} /> :
         !graph && (relations.error || response) ? <p role="alert" className="trace-empty">本轮追踪不可用，无法核对来源或查看权限。</p> :
         linked.error || linked.data ? <p role="alert" className="trace-empty">无法查看该轮步骤，请返回协作全程。</p> :
@@ -207,6 +213,7 @@ export function TraceDialog({ run, context = standalone, graph: supplied, initia
 
 type BoardProps = {
   context: PanelContext;
+  files: RunFiles;
   trace: ReturnType<typeof runTrace> | ReturnType<typeof collaborationTrace>;
   run?: AgentRun;
   memberLabel?: string;
@@ -217,7 +224,7 @@ type BoardProps = {
   inspect: (id: string) => void;
 };
 
-function TraceBoard({ context, trace, run, memberLabel, query, opened, setOpened, clearSearch, inspect }: BoardProps) {
+function TraceBoard({ context, trace, files, run, memberLabel, query, opened, setOpened, clearSearch, inspect }: BoardProps) {
   const selected = useRef<HTMLButtonElement>(null);
   const [showAll, setShowAll] = useState(false);
   const { rows, longest, errors, span, from } = trace;
@@ -279,6 +286,7 @@ function TraceBoard({ context, trace, run, memberLabel, query, opened, setOpened
       {measurement?.usage_calls_cropped && <p className="trace-warning">逐次明细已截断，统计包含本轮全部已记录用量。</p>}
       {trace.partial && <p className="trace-warning">记录不完整，统计仅含已记录的内容。</p>}
       {run && measurement && <RunMessageLinks key={context.revision} run={run} context={context} measurement={measurement} />}
+      {run && measurement && <RunFiles run={run} files={files} />}
       <div className="trace-toolbar">
         <strong>{run ? <><Avatar id={run.member_id} size={24} />{memberLabel || run.member_name || "成员不可见"}</> :
           <><Icon name="members" size={18} />协作全程</>}</strong>

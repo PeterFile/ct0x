@@ -52,6 +52,58 @@ async function openTrace() {
   return within(await screen.findByRole("dialog", { name: "追踪" }));
 }
 
+it("变更跟随终态和选中轮次，日志与追踪复用摘要，忽略其他成员和迟到的变更", async () => {
+  let finish!: (result: unknown) => void;
+  const delayed = new Promise(resolve => { finish = resolve; });
+  const file = { key: "note", path: "原稿.md", type: "add", additions: 1, deletions: 0 };
+  const record = { ...scope, run_id: anchor.id, member_id: anchor.member_id, member_name: anchor.member_name, attempt_id: "",
+    created_at: at(6), source: "native", run_state: anchor.state, files: [file] };
+  const summary = /个文件有变更/;
+  const reads: string[] = [];
+  const request = async (url: string) => {
+    if (url === path) return { items: [anchor] };
+    if (url === path + "/root") return { ...anchor, has_changes: completed };
+    if (url === path + "/root/trace") return graph;
+    if (url === path + "/peer") return { ...peer, has_changes: true };
+    if (url === path + "/back") return { ...continuation, has_changes: true };
+    reads.push(url);
+    const id = new URL(url, "http://localhost").searchParams.get("run_id");
+    if (id === peer.id) return delayed;
+    if (id === continuation.id) return { items: [
+      { ...record, run_id: id, member_id: peer.member_id }, { ...record, run_id: id, channel_id: "other" },
+      { ...record, run_id: id, task_id: "another" }, { ...record, run_id: id, attempt_id: "unknown" }, record,
+      { ...record, run_id: id, files: [file, { ...file, key: "appendix", path: "附录.md" }] },
+    ] };
+    return { items: [record] };
+  };
+  let completed = false;
+  const show = (revision: number) => <OperationsPanel section="runs" members={[]} revision={revision} request={request as ApiRequest} />;
+  const view = render(show(0));
+  fireEvent.click(await screen.findByRole("button", { name: /已完成/ }));
+  await screen.findByRole("button", { name: "查看追踪" });
+  expect(screen.queryByRole("button", { name: summary })).toBeNull();
+  expect(reads).toEqual([]);
+  completed = true;
+  view.rerender(show(1));
+  expect(await screen.findByRole("button", { name: summary })).toHaveTextContent("1 个文件");
+  fireEvent.click(await screen.findByRole("button", { name: "查看追踪" }));
+  const trace = within(await screen.findByRole("dialog", { name: "追踪" }));
+  expect(trace.queryByRole("button", { name: summary })).toBeNull();
+  const choice = trace.getByLabelText("切换追踪轮次");
+  fireEvent.change(choice, { target: { value: anchor.id } });
+  expect(trace.getByRole("button", { name: summary })).toHaveTextContent("1 个文件");
+  fireEvent.change(choice, { target: { value: peer.id } });
+  await trace.findByText("复核");
+  expect(trace.queryByRole("button", { name: summary })).toBeNull();
+  fireEvent.change(choice, { target: { value: continuation.id } });
+  expect(await trace.findByRole("button", { name: summary })).toHaveTextContent("2 个文件");
+  await act(async () => finish({ items: [{ ...record, run_id: peer.id, member_id: peer.member_id }] }));
+  expect(trace.getByRole("button", { name: summary })).toHaveTextContent("2 个文件");
+  expect(reads).toEqual(["root", "peer", "back"].map(id => "/api/v1/projects/p/changes?channel_id=c&run_id=" + id));
+  view.rerender(show(2));
+  expect(screen.queryByRole("button", { name: summary })).toBeNull();
+});
+
 it("仅凭真实关联打开全程，耗时不叠加并行轮次，错误定位后才读所选步骤", async () => {
   const { request } = panel(graph, () => ({ ...peer, receipt: {
     state: "failed", finished_at: at(5), text: "内部正文",

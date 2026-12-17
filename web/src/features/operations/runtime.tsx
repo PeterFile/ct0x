@@ -13,6 +13,7 @@ import {
 } from "./shared";
 import { runStates } from "./tasks";
 import { RunMessageLinks } from "./RunMessageLinks";
+import { RunFiles, useRunFiles } from "../changes/RunFiles";
 import { hasRelations, measuredRun, type RunTrace } from "../trace/models";
 import { publicTool } from "../../api/liveActivity";
 
@@ -248,6 +249,7 @@ function RunDetails({ run, context, write, memberLabel, focusedRun }: {
   const hasSteps = run.receipt?.tools?.length || run.active_tools?.length || run.receipt?.phases?.length || run.active_phases?.length;
   const trace = useRead<RunTrace>(context, run.channel_id && (tracing || !hasSteps) ? runsPath + "/" + id(run.id) + "/trace" : undefined, true);
   const measurement = measuredRun(run, trace.data);
+  const files = useRunFiles(context, run);
   const verified = !run.channel_id || !!measurement;
   const related = !!measurement && hasRelations(trace.data);
   const local = !!hasSteps || !!measurement?.usage_calls?.length;
@@ -261,8 +263,9 @@ function RunDetails({ run, context, write, memberLabel, focusedRun }: {
     </h3>
     {!tracing && (measurement || (!!hasSteps && !trace.error && !trace.data)) &&
       <RunMessageLinks key={context.revision} run={run} context={context} measurement={measurement} />}
+    {!tracing && <RunFiles run={run} files={files} />}
     {tracing && (verified ? <Suspense fallback={<p role="status">正在读取追踪…</p>}>
-      <TraceDialog run={run} graph={trace.data} context={context} initialRunID={local ? run.id : ""}
+      <TraceDialog run={run} graph={trace.data} context={context} files={files} initialRunID={local ? run.id : ""}
         memberLabel={memberLabel} onClose={() => setTracing(false)} />
     </Suspense> : trace.error || trace.data ? <p role="alert">本轮追踪不可用，无法核对来源或查看权限。</p> :
       <p role="status">正在读取追踪…</p>)}

@@ -836,6 +836,7 @@ export interface AgentRun extends Turn, RunActivity {
   trust: ProviderTrust;
   reconciliation?: RunReconciliation;
   workspace_access?: string;
+  has_changes?: boolean;
 }
 
 export interface SkillInput {
