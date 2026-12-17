@@ -17,31 +17,36 @@ type toolGuideInput struct {
 	Name domain.ToolName `json:"name"`
 }
 
-var guideTool = makeTool[toolGuideInput](domain.MemberMCPReadToolGuide, "Read the instructions and input schema for one listed member tool by name.")
+type toolGuide struct {
+	Name        domain.ToolName `json:"name"`
+	Description string          `json:"description"`
+	Schema      toolSchema      `json:"inputSchema"`
+}
 
-func readToolGuide(ctx context.Context, s domain.Service, identity domain.ExecutionIdentity, args json.RawMessage) (toolDefinition, error) {
+var guideTool = makeTool[toolGuideInput](domain.MemberMCPReadToolGuide)
+
+func readToolGuide(ctx context.Context, s domain.Service, identity domain.ExecutionIdentity, args json.RawMessage) (toolGuide, error) {
 	input, valid := guideTool.decode(args)
 	if !valid {
-		return toolDefinition{}, domain.Invalid
+		return toolGuide{}, domain.Invalid
 	}
 	name := input.(toolGuideInput).Name
 	names, err := s.ListMemberTools(ctx, identity)
 	if err != nil {
-		return toolDefinition{}, err
+		return toolGuide{}, err
 	}
 	for _, tool := range memberTools {
 		if tool.Name != name {
 			continue
 		}
 		if !slices.Contains(names, tool.Name) {
-			return toolDefinition{}, domain.Forbidden
+			return toolGuide{}, domain.Forbidden
 		}
 		body, err := toolGuides.ReadFile("tool_guides/" + string(tool.Name) + ".txt")
 		if err != nil {
-			return toolDefinition{}, domain.Internal
+			return toolGuide{}, domain.Internal
 		}
-		tool.Description = strings.TrimSpace(string(body))
-		return tool, nil
+		return toolGuide{Name: tool.Name, Description: strings.TrimSpace(string(body)), Schema: tool.Schema}, nil
 	}
-	return toolDefinition{}, domain.Invalid
+	return toolGuide{}, domain.Invalid
 }

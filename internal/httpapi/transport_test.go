@@ -421,13 +421,7 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 	list := post(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
 	var definitions struct {
 		Result struct {
-			Tools []struct {
-				Name        string
-				InputSchema struct {
-					AdditionalProperties *bool
-					Properties           map[string]json.RawMessage
-				}
-			}
+			Tools []map[string]json.RawMessage
 		}
 	}
 	if err := json.Unmarshal(list.Body.Bytes(), &definitions); err != nil || list.Code != 200 || len(definitions.Result.Tools) != len(memberTools)+1 {
@@ -435,22 +429,26 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 	}
 	names := make(map[string]bool)
 	for _, tool := range definitions.Result.Tools {
-		if names[tool.Name] || tool.InputSchema.AdditionalProperties == nil || *tool.InputSchema.AdditionalProperties {
-			t.Fatalf("open or duplicate schema: %+v", tool)
+		var name string
+		if json.Unmarshal(tool["name"], &name) != nil || name == "" || names[name] {
+			t.Fatalf("工具名缺失或重复 %q", name)
 		}
-		names[tool.Name] = true
-		if tool.Name == string(domain.ToolCreateTask) {
-			for _, field := range []string{"requirement_quote", "requirement_message_id"} {
-				if tool.InputSchema.Properties[field] == nil {
-					t.Fatalf("建任务工具缺少 %s", field)
-				}
+		names[name] = true
+		if string(tool["inputSchema"]) != `{"type":"object"}` {
+			t.Fatalf("%s 的目录声明应只给出对象类型", name)
+		}
+		if name == "read_tool_guide" {
+			if len(tool) != 3 || string(tool["annotations"]) != `{"readOnlyHint":true}` {
+				t.Fatal("读取说明入口只能附加只读标记")
 			}
+		} else if len(tool) != 2 {
+			t.Fatalf("%s 的目录声明应只包含 name 和 inputSchema", name)
 		}
-		if tool.Name == "submit_result" || tool.Name == "publish_artifact" || tool.Name == "read_artifact" {
+		if name == "submit_result" || name == "publish_artifact" || name == "read_artifact" {
 			t.Fatal("removed tool still advertised")
 		}
 	}
-	if !names[string(domain.ToolReadAttachment)] || names["read_workspace_file"] || names["write_workspace_file"] || names["list_workspace_directory"] {
+	if !names["read_tool_guide"] || !names[string(domain.ToolReadAttachment)] || names["read_workspace_file"] || names["write_workspace_file"] || names["list_workspace_directory"] {
 		t.Fatalf("附件工具缺失或仍暴露工作区文件工具 %v", names)
 	}
 	t.Logf("成员工具目录包含 %d 个不同的工具，已提供 read_attachment", len(names))

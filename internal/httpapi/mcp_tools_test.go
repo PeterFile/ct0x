@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"encoding/json"
-	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -11,11 +10,6 @@ import (
 )
 
 func TestMCPToolParameterGuidance(t *testing.T) {
-	s := serverFor(t, apiStub{auth: func(string) (domain.ExecutionIdentity, error) {
-		return domain.ExecutionIdentity{MemberID: "member"}, nil
-	}}, DefaultAddress)
-	headers := http.Header{"Accept": {"application/json, text/event-stream"}, "Authorization": {"Bearer private"}, "Mcp-Protocol-Version": {domain.MemberMCPVersion}}
-	w := callHTTP(t, s, "POST", domain.MemberMCPPath, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, headers)
 	type schema struct {
 		Properties  map[string]schema
 		Items       *schema
@@ -23,16 +17,17 @@ func TestMCPToolParameterGuidance(t *testing.T) {
 		Enum        []string
 	}
 	type tool struct {
-		Name, Description string
-		InputSchema       schema
-	}
-	var list struct{ Result struct{ Tools []tool } }
-	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || w.Code != http.StatusOK {
-		t.Fatalf("tools/list HTTP %d: %v", w.Code, err)
+		Description string
+		InputSchema schema
 	}
 	tools := make(map[string]tool)
-	for _, def := range list.Result.Tools {
-		tools[def.Name] = def
+	for _, name := range []domain.ToolName{domain.ToolChannelTodos, domain.ToolCoordinateTask, domain.ToolReadHistory, domain.ToolProposeTaskDecision} {
+		description, raw := fetchToolGuide(t, name)
+		var fields schema
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			t.Fatalf("%s 参数定义无法解析 %v", name, err)
+		}
+		tools[string(name)] = tool{description, fields}
 	}
 	for _, tc := range []struct {
 		tool, field string

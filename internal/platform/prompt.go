@@ -37,8 +37,12 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 	if s.cfg.MCPURL != "" {
 		req.MCPURL, req.MCPToken = s.cfg.MCPURL, job.turn.ClaimToken
 	}
+	const guidePrompt = ` If you need a member tool, choose one by name and read its guide and schema via read_tool_guide with {"name":"<bare tool name>"}.`
 	if usesTaskLocalContext(job.wakeup.Reason) {
 		req.SystemPrompt = "Answer only the delegated question in the background. The task owner remains responsible for the work. Use the language of the question unless asked otherwise."
+		if s.supportsMCPTools(s.nodeProviderStatus(job.node, job.member.ProviderID)) {
+			req.SystemPrompt += guidePrompt
+		}
 		req.SessionID = job.turn.ID
 		req.SingleUse = true
 		req.PromptCacheKey = string(job.wakeup.ID)
@@ -342,6 +346,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		}
 		status := s.nodeProviderStatus(job.node, job.member.ProviderID)
 		if s.supportsMCPTools(status) {
+			req.SystemPrompt += guidePrompt
 			input.Collaboration, err = collaborationBudget(tx, job, task, p, plan.discussion)
 			if err != nil {
 				return err

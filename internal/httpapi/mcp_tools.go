@@ -12,10 +12,9 @@ import (
 )
 
 type toolDefinition struct {
-	Name        domain.ToolName `json:"name"`
-	Description string          `json:"description"`
-	Schema      toolSchema      `json:"inputSchema"`
-	decode      func(json.RawMessage) (any, bool)
+	Name   domain.ToolName
+	Schema toolSchema
+	decode func(json.RawMessage) (any, bool)
 }
 
 type toolSchema struct {
@@ -31,9 +30,9 @@ type toolSchema struct {
 	Maximum              int                    `json:"maximum,omitempty"`
 }
 
-func makeTool[T any](name domain.ToolName, description string) toolDefinition {
+func makeTool[T any](name domain.ToolName) toolDefinition {
 	schema := schemaFor(reflect.TypeFor[T]())
-	return toolDefinition{name, description, schema, func(raw json.RawMessage) (any, bool) {
+	return toolDefinition{name, schema, func(raw json.RawMessage) (any, bool) {
 		var input T
 		decoder := json.NewDecoder(bytes.NewReader(raw))
 		decoder.UseNumber()
@@ -194,21 +193,21 @@ func (s toolSchema) accepts(decoder *json.Decoder) bool {
 }
 
 var memberTools = [...]toolDefinition{
-	makeTool[domain.ToolChannelTodoInput](domain.ToolChannelTodos, "Manage shared channel to-dos without starting work. Link a task via task_id to follow its status. Set done only for unlinked to-dos."),
-	makeTool[domain.ToolPage](domain.ToolListMembers, "列出当前频道成员"),
-	makeTool[domain.ToolCreateMemberInput](domain.ToolCreateMember, "管理员按职责组队。可指定已有 invite_member_id 或获准 profile_id，为已准入工作提供 task_id。多条聊天请求时传本轮 source_message_id。增员不派工，任务负责人用 delegate_work 分工"),
-	makeTool[domain.ToolSendMessageInput](domain.ToolSendMessage, `Include idempotency_key. In discussions, send one reply with as_reply=true and all selected peers in recipient_member_ids. Put only your view and specific questions in content, never a handoff or status report. Check list_members only if needed. In public discussions, this reply is the invitation. Stop on success even with partial delivery. In private discussions, invite exactly the other selected members if the user chose several. Return private opinions only to the initiator. Stop on success without publishing the exchange. In ordinary chat, as_reply=true ends your turn only after full delivery with no additional input. Only the main channel's default responder may silently forward the original question before speaking. This turn must contain one user message with no explicit recipients. The user must want one named teammate alone to answer. Set forward_question=true, content="", and exactly one ID in recipient_member_ids. Never combine forward_question=true with as_reply=true. Stop silently on delivery.`),
-	makeTool[domain.ToolReadAttachmentInput](domain.ToolReadAttachment, "Read attachments from messages delivered to you or from this task's source messages. Get attachment_id from /attachments/{attachment_id}/content. Decode each page's content using encoding. Pass next_offset as offset to continue."),
-	makeTool[domain.ToolReadHistoryInput](domain.ToolReadHistory, "Search this channel and its subareas with query. To read a record, provide either source_id or message_id and omit query and before. For long records, use source_id and pass next_offset as offset."),
-	makeTool[domain.ToolExplanationInput](domain.ToolPublishRunExplanation, "发布本轮的运行说明"),
-	makeTool[domain.ToolCreateTaskInput](domain.ToolCreateTask, "主频道默认接话人根据本轮收到的用户原话创建子区。无需补写要求。聊天中有明确补充时，requirement_quote 必须逐字引用，引用本频道中更早的用户原话时附 requirement_message_id。指定负责人时填写 assignee_member_id。已有进展写入 handoff，handoff_files 只填项目原目录下相关文件的相对路径。"),
-	makeTool[domain.ToolCoordinateTaskInput](domain.ToolCoordinateTask, "Change a task in this channel at the user's request. Discussions, status checks and references alone require no action. Report pause_state without polling. A pause is pending when requested and in effect when paused."),
-	makeTool[domain.ToolConfirmWorkInputArgs](domain.ToolConfirmWorkInput, "Confirm an item from work_inputs only after completing it. Set work_input_id to the item's id. Receiving or reading it is insufficient. Unconfirmed items block task completion."),
-	makeTool[domain.ToolReadTaskProgressInput](domain.ToolReadTaskProgress, "Check progress by task_id in this channel. By default, get the latest accessible report for this revision and its source, if available. Pass report_id to select a specific report."),
-	makeTool[domain.ToolProposeDecisionInput](domain.ToolProposeTaskDecision, "Ask once when the user needs to decide. Use this tool for multiple questions or multi-select, or a native prompt for one simple question if available. Set question to the main prompt. Include task_id for task work. In items, give each question and its options stable IDs. Describe each option's impact. Use recommended_reason to explain a recommendation. End the turn on success. The platform returns the answer. Answers grant no permissions."),
-	makeTool[domain.ToolDelegateInput](domain.ToolDelegateWork, "Delegate a focused question to a teammate in this channel. Include the necessary context in question because the teammate does not share your working directory."),
-	makeTool[domain.ToolHandbackInput](domain.ToolHandbackWork, "Provide task_id and put your conclusion and evidence in report. Delegates must include the current delegation_id. Task owners omit it when reporting to the channel administrator."),
-	makeTool[domain.ToolSearchSkillsInput](domain.ToolSearchSkills, "Search available skills."),
-	makeTool[domain.ToolLoadSkillInput](domain.ToolLoadSkill, "Load a skill or one of its resources by snapshot_id."),
-	makeTool[domain.ToolCreateSkillDraftInput](domain.ToolCreateSkillDraft, "Save a project skill draft as SKILL.md in this channel."),
+	makeTool[domain.ToolChannelTodoInput](domain.ToolChannelTodos),
+	makeTool[domain.ToolPage](domain.ToolListMembers),
+	makeTool[domain.ToolCreateMemberInput](domain.ToolCreateMember),
+	makeTool[domain.ToolSendMessageInput](domain.ToolSendMessage),
+	makeTool[domain.ToolReadAttachmentInput](domain.ToolReadAttachment),
+	makeTool[domain.ToolReadHistoryInput](domain.ToolReadHistory),
+	makeTool[domain.ToolExplanationInput](domain.ToolPublishRunExplanation),
+	makeTool[domain.ToolCreateTaskInput](domain.ToolCreateTask),
+	makeTool[domain.ToolCoordinateTaskInput](domain.ToolCoordinateTask),
+	makeTool[domain.ToolConfirmWorkInputArgs](domain.ToolConfirmWorkInput),
+	makeTool[domain.ToolReadTaskProgressInput](domain.ToolReadTaskProgress),
+	makeTool[domain.ToolProposeDecisionInput](domain.ToolProposeTaskDecision),
+	makeTool[domain.ToolDelegateInput](domain.ToolDelegateWork),
+	makeTool[domain.ToolHandbackInput](domain.ToolHandbackWork),
+	makeTool[domain.ToolSearchSkillsInput](domain.ToolSearchSkills),
+	makeTool[domain.ToolLoadSkillInput](domain.ToolLoadSkill),
+	makeTool[domain.ToolCreateSkillDraftInput](domain.ToolCreateSkillDraft),
 }

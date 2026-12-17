@@ -135,16 +135,18 @@ func memberMCP(s domain.Service) http.HandlerFunc {
 				return
 			}
 			type listedTool struct {
-				toolDefinition
+				Name        domain.ToolName `json:"name"`
+				Schema      toolSchema      `json:"inputSchema"`
 				Annotations map[string]bool `json:"annotations,omitempty"`
 			}
+			schema := toolSchema{Type: "object"}
 			tools := make([]listedTool, 0, len(names)+1)
 			for _, tool := range memberTools {
 				if slices.Contains(names, tool.Name) {
-					tools = append(tools, listedTool{toolDefinition: tool})
+					tools = append(tools, listedTool{Name: tool.Name, Schema: schema})
 				}
 			}
-			tools = append(tools, listedTool{toolDefinition: guideTool, Annotations: map[string]bool{"readOnlyHint": true}})
+			tools = append(tools, listedTool{Name: guideTool.Name, Schema: schema, Annotations: map[string]bool{"readOnlyHint": true}})
 			writeRPCResult(w, call.ID, struct {
 				Tools []listedTool `json:"tools"`
 			}{tools}, observe)
