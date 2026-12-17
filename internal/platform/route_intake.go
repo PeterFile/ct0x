@@ -306,8 +306,8 @@ func (s *Service) routeWithoutModel(tx domain.Transaction, events *[]domain.Even
 		return true, s.routeSubarea(tx, events, intent, source, setup)
 	}
 	targets := intent.Input.RecipientMemberIDs
-	if (len(targets) == 0 || len(targets) == 2) && independentPairRequest(source) {
-		return true, s.routeIndependentReplies(tx, events, intent, source, setup)
+	if audience := independentRequest(source); audience != noIndependentRequest && len(targets) != 1 {
+		return true, s.routeIndependentReplies(tx, events, intent, source, setup, audience)
 	}
 	if intent.RouteKind == "explicit" && len(targets) == 0 {
 		return true, s.routeNamedQuestion(tx, events, intent, source, setup)

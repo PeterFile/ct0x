@@ -10,10 +10,11 @@ import (
 )
 
 const maxChatMessageBytes = 256 << 10
+const maxChatRecipients = 64
 
 func validMessageInput(in domain.MessageInput) bool {
 	return len(in.Content) <= maxChatMessageBytes && utf8.ValidString(in.Content) && strings.TrimSpace(in.Content) != "" &&
-		len(in.RecipientMemberIDs) <= 64 && len(in.AttachmentIDs) <= 64
+		len(in.RecipientMemberIDs) <= maxChatRecipients && len(in.AttachmentIDs) <= 64
 }
 
 func (s *Service) SendMessage(ctx context.Context, scope domain.Scope, in domain.MessageInput, m domain.Mutation) (domain.MessageResult, error) {
@@ -67,7 +68,7 @@ func (s *Service) RerouteMessage(ctx context.Context, scope domain.Scope, id dom
 		if len(in.RecipientMemberIDs) != 0 {
 			recipients = in.RecipientMemberIDs
 		}
-		if len(recipients) > 64 || !validRecipientIDs(recipients) {
+		if len(recipients) > maxChatRecipients || !validRecipientIDs(recipients) {
 			return out, domain.Invalid
 		}
 		if err := saveMessageRoute(tx, source, discussionRecipients(recipients), &prior); err != nil {
@@ -152,8 +153,8 @@ func saveMessageRoute(tx domain.Transaction, m domain.Message, recipients []doma
 	if len(recipients) == 0 && m.TaskID == "" && m.SubareaID == "" {
 		if prior != nil && prior.RouteKind == "explicit" && len(prior.Input.RecipientMemberIDs) == 0 {
 			intent.RouteKind, intent.MemberID = prior.RouteKind, prior.MemberID
-		} else if independentPairRequest(m) {
-			ids, err := channelPair(tx, m.Scope)
+		} else if audience := independentRequest(m); audience != noIndependentRequest {
+			ids, err := independentRecipients(tx, m.Scope, audience)
 			if err != nil {
 				return err
 			}
