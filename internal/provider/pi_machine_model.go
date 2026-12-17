@@ -290,7 +290,7 @@ func piMachineModelConfig(plan piMachinePlan, req protectedModelRequest) ([]byte
 func piMachineRPCArgs(plan piMachinePlan, req protectedModelRequest) []string {
 	systemPrompt := req.instructions + "\n" + req.developer
 	if plan.builtinCatalog && len(req.schema) > 0 {
-		systemPrompt += "\n只返回符合以下 JSON Schema 的对象，不附加说明或代码围栏。\n" + string(req.schema)
+		systemPrompt += "\nReturn only a JSON object matching this JSON Schema, without commentary or code fences.\n" + string(req.schema)
 	}
 	return []string{"--mode", "rpc", "--no-session", "--provider", plan.model.Provider, "--model", plan.model.Model,
 		"--system-prompt", systemPrompt,
