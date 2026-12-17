@@ -38,7 +38,7 @@ func prepareRootBudgetBatch(tx domain.Transaction, events *[]domain.Event, batch
 			return nil, err
 		}
 		if reason := runBudgetStopReason(usage, p); reason != "" {
-			if err := recordRootBudgetStop(tx, events, activity, wake.TaskID, reason, usage); err != nil {
+			if err := recordRootBudgetStop(tx, events, activity, wake.TaskID, reason, usage, false); err != nil {
 				return nil, err
 			}
 			if err := suppressWake(tx, events, wake); err != nil {
@@ -144,8 +144,11 @@ func prepareRootBudgetEdge(tx domain.Transaction, events *[]domain.Event, activi
 	if err != nil {
 		return activity, "", err
 	}
-	reason := runBudgetStopReason(usage, p)
-	if reason == "" && activity.Directed {
+	if reason := runBudgetStopReason(usage, p); reason != "" {
+		return activity, reason, recordRootBudgetStop(tx, events, activity, task, reason, usage, false)
+	}
+	var reason string
+	if activity.Directed {
 		switch {
 		case usage.DirectedWakeups >= p.DiscussionBudget:
 			reason = "定向唤醒次数已达上限"
@@ -158,7 +161,7 @@ func prepareRootBudgetEdge(tx domain.Transaction, events *[]domain.Event, activi
 		}
 	}
 	if reason != "" {
-		err = recordRootBudgetStop(tx, events, activity, task, reason, usage)
+		err = recordRootBudgetStop(tx, events, activity, task, reason, usage, kind == rootBudgetDiscussion && actor != domain.LocalUser)
 	}
 	return activity, reason, err
 }
@@ -179,29 +182,26 @@ func bindRootBudgetDelivery(tx domain.Transaction, activity domain.RootBudgetAct
 	return tx.InsertRootBudgetActivity(activity)
 }
 
-func recordDiscussionBudgetStop(tx domain.Transaction, events *[]domain.Event, activity domain.RootBudgetActivity, task domain.ID, reason string) error {
+func recordDiscussionBudgetStop(tx domain.Transaction, events *[]domain.Event, activity domain.RootBudgetActivity, message domain.Message, reason string) error {
 	usage, err := tx.RootBudgetUsage(activity.Scope, activity.RootMessageID, "", "", now())
 	if err != nil {
 		return err
 	}
-	return recordRootBudgetStop(tx, events, activity, task, reason, usage)
+	return recordRootBudgetStop(tx, events, activity, message.TaskID, reason, usage, message.SourceKind == domain.SourceMember)
 }
 
 func recordRootBudgetStop(tx domain.Transaction, events *[]domain.Event, activity domain.RootBudgetActivity, task domain.ID,
-	reason string, usage domain.RootBudgetUsage) error {
+	reason string, usage domain.RootBudgetUsage, discussion bool) error {
 	id := rootBudgetNoticeID(activity.RootMessageID)
 	if _, err := tx.Message(activity.Scope, id); !errors.Is(err, domain.NotFound) {
 		return err
 	}
-	m, err := tx.InsertMessage(domain.Message{ID: id, Scope: activity.Scope, SubareaID: task, TaskID: task, SenderID: domain.Platform,
+	_, err := insertMessage(tx, events, domain.Message{ID: id, Scope: activity.Scope, SubareaID: task, TaskID: task, SenderID: domain.Platform,
+		Background: discussion && task == "",
 		SourceKind: domain.SourcePlatform, ReplyToMessageID: activity.RootMessageID, CreatedAt: now(),
 		Content: fmt.Sprintf("%s，已停止安排新的活动。已有 %d 次运行结束，已安排 %d 次定向唤醒。可查看已有结果，再决定是否继续。",
 			reason, usage.FinishedTurns, usage.DirectedWakeups)})
-	if err != nil {
-		return err
-	}
-	emitMessage(events, m)
-	return nil
+	return err
 }
 
 func rootBudgetNoticeID(root domain.ID) domain.ID {

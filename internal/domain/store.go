@@ -286,6 +286,7 @@ type Reader interface {
 	DiscussionBranch(Scope, ID, ID) (DiscussionBranch, error)
 	DiscussionHasFollowup(Scope, ID) (bool, error)
 	DiscussionFingerprintSeen(Scope, ID, string) (bool, error)
+	DiscussionParticipants(Scope, ID) ([]ID, error)
 }
 
 type Transaction interface {
