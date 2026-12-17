@@ -11,6 +11,13 @@ import (
 
 var directoryQuotes = regexp.MustCompile("“[^”\\n]*”|‘[^’\\n]*’|「[^」\\n]*」|『[^』\\n]*』|\"[^\"\\n]*\"|'[^'\\n]*'|`[^`\\n]*`")
 
+func maskQuotedText(text string) string {
+	if !strings.ContainsAny(text, "“‘「『\"'`") {
+		return text
+	}
+	return directoryQuotes.ReplaceAllString(text, " ")
+}
+
 func taskRouteTitle(text string) string {
 	title := []rune(strings.Join(strings.Fields(text), " "))
 	return string(title[:min(len(title), 72)])

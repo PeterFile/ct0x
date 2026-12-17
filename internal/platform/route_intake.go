@@ -457,7 +457,7 @@ func messageWorkIntent(source domain.Message) chatWorkIntent {
 }
 
 func executionPermissionQuestion(text string) bool {
-	text = strings.TrimSpace(directoryQuotes.ReplaceAllString(text, " "))
+	text = strings.TrimSpace(maskQuotedText(text))
 	end := strings.IndexAny(text, "？?")
 	if end == -1 || strings.ContainsAny(text[:end], "。；;！\n") {
 		return false
@@ -487,7 +487,7 @@ func deferredByApproval(clause string, directive *regexp.Regexp) bool {
 }
 
 func currentWorkClause(text string, match func(string) bool) bool {
-	text = strings.ToLower(directoryQuotes.ReplaceAllString(text, " "))
+	text = strings.ToLower(maskQuotedText(text))
 	for _, sentence := range strings.FieldsFunc(text, func(r rune) bool {
 		return strings.ContainsRune("。；！!？?;\n", r)
 	}) {
