@@ -1,31 +1,21 @@
-.session-detail {
-  font-variant-numeric: tabular-nums;
-}
-
+.session-detail { font-variant-numeric: tabular-nums; }
 .session-line {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
 }
-
 .session-line > :last-child:not(:first-child) { margin-inline-start: auto; }
 .session-line h3 { font-size: var(--text-body); }
-.session-line small, .session-note, .session-stats small, .session-stats dt {
+.session-line small:not(.ui-badge), .session-note, .session-stats small, .session-stats dt {
   color: var(--color-muted);
   font-size: var(--text-meta);
 }
-
 .session-window {
-  background: var(--color-canvas);
+  background: var(--color-surface);
+  border: var(--border-rule);
   padding: var(--space-4);
   border-radius: var(--radius-overlay);
-}
-.session-window .session-source {
-  color: var(--color-accent);
-  background: var(--color-mention-bg);
-  padding: 2px 6px;
-  border-radius: 4px;
 }
 .session-window strong { font-size: var(--text-brand); }
 .session-window meter {
@@ -33,13 +23,12 @@
   width: 100%;
   height: 8px;
   background: var(--color-control);
-  border-radius: 4px;
+  border-radius: var(--radius-pill);
   overflow: hidden;
 }
-.session-window meter::-webkit-meter-bar { height: 8px; border: 0; background: var(--color-control); }
-.session-window meter::-webkit-meter-optimum-value { border-radius: 4px; background: var(--color-indicator); }
-.session-window meter::-moz-meter-bar { border-radius: 4px; background: var(--color-indicator); }
-
+.session-window meter::-webkit-meter-bar { height: 8px; border: 0; background: var(--color-control); border-radius: var(--radius-pill); }
+.session-window meter::-webkit-meter-optimum-value { border-radius: var(--radius-pill); background: var(--color-indicator); }
+.session-window meter::-moz-meter-bar { border-radius: var(--radius-pill); background: var(--color-indicator); }
 .session-stats {
   display: flex;
   gap: var(--space-2);
@@ -56,7 +45,6 @@
 .session-history li {
   position: relative;
   padding: 0 0 18px 16px;
-  border-left: 1px solid var(--color-field-stroke);
 }
 .session-history li:last-child { padding-bottom: 0; }
 .session-history li::before {
@@ -69,11 +57,17 @@
   border-radius: 50%;
   background: var(--color-indicator);
 }
+.session-history li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: 17px;
+  bottom: -2px;
+  width: 1px;
+  background: var(--color-field-stroke);
+}
 .session-history .session-note { margin-top: var(--space-1); }
 .session-history .session-stats { margin-top: var(--space-2); }
-.session-history [data-state=completed] { color: var(--color-success); }
-.session-history [data-state=requested] { color: var(--color-warning); }
-
 .session-usage { border-bottom: var(--border-rule); padding-block: var(--space-2); }
 .session-usage .usage-overview strong { font-size: var(--text-brand); }
-.session-usage > details > summary { min-height: var(--target-min); }
+.session-usage > details > summary { min-height: var(--control-height); }

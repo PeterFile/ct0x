@@ -4,7 +4,7 @@ import { Icon } from "../../Icon";
 import type { CompactionRecord, Scope, Session, SessionContext, SessionWindow } from "../../api/types";
 import type { UsageReport, UsageRow } from "../../api/usage";
 import { count, UsageRecords, UsageSummary } from "../usage/UsageFacts";
-import { channelPath, Data, id, query, TechnicalFacts, usePage, type PanelContext, type Write } from "./shared";
+import { badgeTone, channelPath, Data, id, query, TechnicalFacts, timestamp, usePage, type PanelContext, type Write } from "./shared";
 import "./sessions.css";
 
 const compactionStates = { idle: "未请求", requested: "已请求，等待回执", completed: "已完成", failed: "失败", replaced: "已建立替代会话" };
@@ -12,11 +12,6 @@ const triggers = { manual: "手动压缩", automatic: "自动压缩" };
 const modes = { native: "原生压缩", structured: "结构化摘要" };
 const basis = { sampled: "实测", estimated: "估算" };
 const ratio = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 1 });
-const time = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "medium" });
-
-function timestamp(at: string) {
-  return <time dateTime={at}>{time.format(new Date(at))}</time>;
-}
 
 function amount(tokens?: number) {
   return tokens?.toLocaleString("zh-CN") ?? "未知";
@@ -26,7 +21,7 @@ function WindowMeter({ sample }: { sample?: SessionWindow }) {
   return <section className="session-window" aria-label="上下文占用">
     <div className="session-line">
       <h4>上下文占用</h4>
-      {sample && <small className="session-source">{basis[sample.basis]}</small>}
+      {sample && <small className="ui-badge session-source" data-tone={sample.basis === "sampled" ? "brand" : "warning"}>{basis[sample.basis]}</small>}
       {sample?.latest_tokens != null && <strong>{ratio.format(sample.latest_tokens / sample.window_tokens)}</strong>}
     </div>
     {sample ? <>
@@ -50,12 +45,13 @@ function Measurement({ label, sample }: { label: string; sample?: SessionWindow 
 }
 
 function Compaction({ entry }: { entry: CompactionRecord }) {
+  const stateKey = entry.unknown ? "unknown" : entry.state;
   const state = entry.unknown ? "终态未知" : compactionStates[entry.state];
   return <li>
     <div className="session-line">
       <strong>{entry.trigger ? triggers[entry.trigger] : "触发方式未知"}</strong>
       {entry.mode && <small>{modes[entry.mode]}</small>}
-      <span data-state={entry.unknown ? "unknown" : entry.state}>{state}</span>
+      <span className="ui-badge" data-state={stateKey} data-tone={badgeTone(stateKey)}>{state}</span>
     </div>
     <p className="session-note">请求于 {timestamp(entry.requested_at)}</p>
     {entry.native_failed_at && <p className="session-note">原生压缩失败 · {timestamp(entry.native_failed_at)}</p>}
@@ -127,7 +123,7 @@ function SessionDetail({ session, path, context, write }: { session: Session; pa
       ["成员 ID", session.member_id], ["会话 ID", session.id], ["任务 ID", session.task_id],
       ["上下文版本", session.context_revision], ["已交付到消息序号", session.delivered_through_sequence],
       ["压缩覆盖序号", session.compacted_through_sequence], ["压缩覆盖消息 ID", session.compacted_through_message_id],
-      ["延续自", session.resumed_from_session_id], ["归档时间", session.archived_at],
+      ["延续自", session.resumed_from_session_id], ["归档时间", timestamp(session.archived_at)],
     ]} />
   </article>;
 }

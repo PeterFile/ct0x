@@ -1,18 +1,27 @@
 .change-summary {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   flex-wrap: wrap;
   gap: 6px 10px;
   margin-block: 6px 2px;
   max-width: 100%;
-  padding: 7px 10px;
-  background: var(--color-raised);
-  border: 1px solid var(--color-control);
+  padding: 6px 10px;
+  text-align: left;
+  white-space: normal;
+  background: var(--color-surface);
+  border: var(--border-rule);
+  border-radius: var(--radius-control);
   color: var(--color-text);
   font-size: var(--text-small);
+  font-weight: var(--weight-normal);
   line-height: 20px;
 }
-.change-summary:hover { border-color: var(--color-indicator); }
+.change-summary:hover:not(:disabled) {
+  background: var(--color-raised);
+  border-color: var(--color-rule-strong);
+  color: var(--color-heading);
+}
 .change-summary svg, .change-source { color: var(--color-muted); }
 .change-source { overflow-wrap: anywhere; font-size: var(--text-meta); }
 .change-summary > svg:last-child { margin-left: auto; }
@@ -21,15 +30,30 @@
   white-space: nowrap;
   gap: 6px;
   font: var(--text-meta)/1.4 var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 .change-counts > :first-child { color: var(--color-success); }
 .change-counts > :last-child { color: var(--color-danger); }
 .change-summary small, .changes-dialog .change-warning { color: var(--color-warning); }
+.worktree-review.changes-dialog {
+  block-size: auto;
+  max-block-size: min(88dvh, 860px);
+  max-height: min(88dvh, 860px);
+}
+.changes-dialog .worktree-review-layout {
+  block-size: auto;
+  max-block-size: min(88dvh, 860px);
+}
 .changes-dialog .worktree-review-header h2 { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
 .changes-dialog .worktree-review-header > div { min-width: 0; overflow-wrap: anywhere; }
-.changes-dialog .worktree-review-files button { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
-.changes-dialog .worktree-review-files button > :last-child { grid-column: 2; justify-self: end; }
-.changes-dialog .worktree-review-files button .change-path { grid-row: span 2; align-self: center; }
+.changes-dialog .worktree-review-files ul button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 2px 8px;
+}
+.changes-dialog .worktree-review-files ul button > :last-child { grid-column: 2; justify-self: end; }
+.changes-dialog .worktree-review-files ul button .change-path { grid-row: span 2; align-self: center; }
 .changes-dialog .change-path span { color: var(--color-muted); }
 .changes-dialog .change-path small {
   display: block;
@@ -44,26 +68,58 @@
   align-items: start;
   gap: 12px;
   border-top: var(--border-rule);
-  padding: 10px 16px;
+  background: var(--color-surface);
+  padding: 12px 20px;
   max-height: 30dvh;
   overflow: auto;
   font-size: var(--text-small);
 }
 .changes-origin button { flex: none; }
-.changes-origin summary { cursor: pointer; padding-block: 8px; color: var(--color-muted); }
-.changes-origin dl { margin: 0; }
+.changes-origin-details { min-width: 0; flex: 1; }
+.changes-origin-details > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+  cursor: pointer;
+  min-height: 2rem;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  color: var(--color-secondary);
+  font-size: var(--text-compact);
+  font-weight: var(--weight-medium);
+  transition: background-color var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease);
+}
+.changes-origin-details > summary::-webkit-details-marker { display: none; }
+.changes-origin-details > summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-inline-end: 1.5px solid currentColor;
+  border-block-end: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform var(--motion-fast) var(--motion-ease);
+}
+.changes-origin-details[open] > summary::after { transform: rotate(45deg); }
+.changes-origin-details > summary:hover {
+  background: var(--color-hover-strong);
+  color: var(--color-heading);
+}
+.changes-origin dl { margin: 8px 0 0; font-size: var(--text-compact); }
 .changes-origin dl > div { display: flex; gap: 8px; padding-block: 2px; }
 .changes-origin dt { flex: none; color: var(--color-muted); }
 .changes-origin dd { margin: 0; font-family: var(--font-mono); overflow-wrap: anywhere; }
 @media (max-width: 46rem) {
+  .worktree-review.changes-dialog { block-size: 100dvh; max-block-size: 100dvh; max-height: 100dvh; }
+  .changes-dialog .worktree-review-layout { block-size: 100dvh; max-block-size: 100dvh; }
   .changes-dialog .worktree-review-files { max-block-size: 31dvh; padding: 8px 12px; }
-  .changes-dialog .worktree-review-files button {
+  .changes-dialog .worktree-review-files ul button {
     min-height: 40px;
     align-items: center;
     grid-template-columns: minmax(0, 1fr) auto auto;
   }
-  .changes-dialog .worktree-review-files button .change-path { grid-row: auto; }
+  .changes-dialog .worktree-review-files ul button .change-path { grid-row: auto; }
   .changes-dialog .change-path small { display: inline-block; margin-inline-start: var(--space-2); }
-  .changes-dialog .worktree-review-files button > :last-child { grid-column: auto; }
-  .changes-origin { flex-wrap: wrap; gap: 4px 12px; }
+  .changes-dialog .worktree-review-files ul button > :last-child { grid-column: auto; }
+  .changes-origin { flex-wrap: wrap; gap: 6px 12px; padding: 10px 12px; }
 }

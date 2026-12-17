@@ -4,7 +4,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { sendTerminalControl } from "../../api/client";
 import type { ProviderStatus, TerminalFrame, TerminalRun } from "../../api/types";
-import { channelPath, Data, Form, id, Select, Submit, useRead, value } from "./shared";
+import { badgeTone, channelPath, Data, Form, id, Select, Submit, timestamp, useRead, value } from "./shared";
 import type { PanelContext, Write } from "./shared";
 import { latestTerminal, readTerminal, terminalChunk, terminalFinished, terminalStates } from "./terminal-stream";
 import "@xterm/xterm/css/xterm.css";
@@ -44,21 +44,21 @@ export function TerminalRuns({ context, write }: { context: PanelContext; write:
     <Data data={catalog.data} error={catalog.error}>
       {options.length > 0 ? <Form onSubmit={start}>
         <Select label="终端程序" name="provider" options={options} required />
-        <Submit label="启动终端" busy={write.busy} />
+        <Submit label="启动终端" busy={write.busy} primary />
       </Form> : <p className="muted">暂无可用的终端程序。</p>}
     </Data>
     {viewed && <section ref={main} className="terminal-main" aria-label="当前终端">
       <header className="terminal-toolbar">
         <div>
           <h3><Icon name="terminal" size={18} /> {name(viewed)}</h3>
-          <p role="status" data-state={viewed.state}>{terminalStates[viewed.state]}{viewed.exit_code === undefined ? "" : ` · 退出码 ${viewed.exit_code}`}</p>
+          <p role="status" className="ui-badge terminal-state" data-state={viewed.state} data-tone={badgeTone(viewed.state)}>{terminalStates[viewed.state]}{viewed.exit_code === undefined ? "" : ` · 退出码 ${viewed.exit_code}`}</p>
           {viewed.reason && <p className="muted">{viewed.reason}</p>}
         </div>
         <div className="button-row">
+          {viewed.state === "unknown" &&
+            <button type="button" className="button-secondary" disabled={write.busy} onClick={() => void command("reconcile")}>核对退出状态</button>}
           {(viewed.state === "running" || viewed.state === "starting" || viewed.state === "unknown") &&
             <button type="button" className="danger" disabled={write.busy} onClick={() => void command("cancel")}>取消运行</button>}
-          {viewed.state === "unknown" &&
-            <button type="button" disabled={write.busy} onClick={() => void command("reconcile")}>核对退出状态</button>}
         </div>
       </header>
       <TerminalSurface key={url} url={url} run={viewed} onRun={observe} />
@@ -73,8 +73,8 @@ export function TerminalRuns({ context, write }: { context: PanelContext; write:
                 select(run.id);
                 main.current?.scrollIntoView?.({ block: "start" });
               }}>
-              <span>{name(run)}</span><span data-state={run.state}>{terminalStates[run.state]}</span>
-              <time dateTime={run.created_at}>{new Date(run.created_at).toLocaleString("zh-CN")}</time>
+              <span>{name(run)}</span><span className="ui-badge" data-state={run.state} data-tone={badgeTone(run.state)}>{terminalStates[run.state]}</span>
+              {timestamp(run.created_at)}
             </button></li>)}
           </ul>
         </> : <p className="ops-empty"><Icon name="terminal" size={32} />本频道暂无终端运行。</p>}
@@ -112,10 +112,16 @@ function TerminalSurface({ url, run, onRun }: { url: string; run: TerminalRun; o
     if (!element) return;
     const lifetime = new AbortController();
     const signal = lifetime.signal;
+    const rootStyle = getComputedStyle(document.documentElement);
+    const token = (name: string, fallback: string) => rootStyle.getPropertyValue(name).trim() || fallback;
     const terminal = new Terminal({
       rows: 24, cols: 80, scrollback: 500, cursorBlink: false, screenReaderMode: true,
-      fontFamily: 'ui-monospace, "SFMono-Regular", Consolas, monospace',
-      theme: { background: "#121214", foreground: "#e3e3e7", cursor: "#a4adff" },
+      fontFamily: token("--font-mono", 'ui-monospace, "SFMono-Regular", Consolas, monospace'),
+      theme: {
+        background: token("--color-canvas", "#121214"),
+        foreground: token("--color-text", "#dbdee1"),
+        cursor: token("--color-accent", "#9aa7ff"),
+      },
       windowOptions: {},
     });
     const fit = new FitAddon();

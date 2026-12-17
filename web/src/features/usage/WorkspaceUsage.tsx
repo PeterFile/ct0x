@@ -38,7 +38,7 @@ function Dates({ period, onChange }: { period: Period; onChange: (period: Period
       <span>至</span>
       <input type="date" name="to" aria-label="结束日期" value={draft.to} required
         onChange={event => setDraft({ ...draft, to: event.target.value })} />
-      <button type="submit">查询</button>
+      <button type="submit" className="primary">查询</button>
     </form>
     {invalid && <p role="alert">开始日期不能晚于结束日期。</p>}
   </div>;
@@ -75,13 +75,16 @@ function Trend({ days, onChange }: { days: NonNullable<UsageReport["days"]>; onC
   return <section aria-label="用量趋势" className="usage-trend" onMouseLeave={() => setSelected(undefined)}>
     <h3>Token 趋势</h3>
     <p><span>{label(active)}</span> <strong>{count(active.tokens)} Token</strong></p>
-    <div className="usage-chart">
-      {bars.map((bar, index) =>
-        <button type="button" key={bar.from} aria-label={`${label(bar)}，${count(bar.tokens)} Token`}
-          onMouseEnter={() => setSelected(index)} onFocus={() => setSelected(index)} onBlur={() => setSelected(undefined)}
-          data-highlight={bar === active} onClick={() => onChange({ from: bar.from, to: bar.to })}>
-          <span style={{ height: `${peak ? bar.tokens / peak * 100 : 0}%` }} data-empty={!bar.tokens} />
-        </button>)}
+    <div className="usage-chart-wrap">
+      <span className="usage-peak" aria-hidden="true">{count(peak)}</span>
+      <div className="usage-chart">
+        {bars.map((bar, index) =>
+          <button type="button" key={bar.from} aria-label={`${label(bar)}，${count(bar.tokens)} Token`}
+            onMouseEnter={() => setSelected(index)} onFocus={() => setSelected(index)} onBlur={() => setSelected(undefined)}
+            data-highlight={bar === active} onClick={() => onChange({ from: bar.from, to: bar.to })}>
+            <span style={{ height: `${peak ? bar.tokens / peak * 100 : 0}%` }} data-empty={!bar.tokens} />
+          </button>)}
+      </div>
     </div>
     <div className="usage-axis"><span>{bars[0].from}</span>{bars.length > 1 && <span>{bars[bars.length - 1].to}</span>}</div>
   </section>;
@@ -116,7 +119,7 @@ function Ranking({ rankings, dimension, onSwitch, onSelect }: {
             <span>{index + 1}</span>
             <span>{name}{source && <small>{source}</small>}</span>
             <strong>{count(totalTokens(row))}</strong>
-            <i style={{ width: `${max ? totalTokens(row) / max * 100 : 0}%` }} />
+            <span className="usage-track" aria-hidden="true"><i style={{ width: `${max ? totalTokens(row) / max * 100 : 0}%` }} /></span>
           </button>
         </li>;
       })}</ol>}

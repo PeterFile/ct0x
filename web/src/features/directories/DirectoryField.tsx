@@ -16,7 +16,7 @@ type FieldProps = {
 export function DirectoryField({ label, path, onSelect, read = request }: FieldProps) {
   const [open, setOpen] = useState(false);
   return <div className="directory-field">
-    <label>{label}<input value={path} placeholder="尚未选择" readOnly /></label>
+    <label>{label}<input value={path} placeholder="尚未选择" readOnly onClick={() => setOpen(true)} /></label>
     <button type="button" onClick={() => setOpen(true)}><Icon name="folder" size={16} /> 浏览本机目录</button>
     {open && <DirectoryPicker initialPath={path || undefined} onSelect={onSelect} read={read}
       onClose={() => setOpen(false)} />}
@@ -76,15 +76,19 @@ function DirectoryPicker({ initialPath, onSelect, onClose, read }: PickerProps) 
   const address = addressDraft ?? page?.path ?? target.path ?? "";
   const canSelect = page?.selectable && address === page.path;
 
-  return <dialog className="directory-picker" ref={dialog} aria-labelledby={titleId} onClose={onClose}
+  return <dialog className="ui-dialog directory-picker" ref={dialog} aria-labelledby={titleId} onClose={onClose}
+    onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}
     onKeyDown={event => { if (event.key === "Escape") event.stopPropagation(); }}>
-    <div className="directory-picker-content">
-      <header>
-        <h2 id={titleId}>选择本机目录</h2><small>本地节点</small>
-        <button type="button" className="icon-button" aria-label="关闭目录选择" onClick={() => dialog.current?.close()}>
-          <Icon name="close" />
-        </button>
-      </header>
+    <header className="ui-dialog-header">
+      <div className="directory-picker-heading">
+        <h2 id={titleId}>选择本机目录</h2>
+        <small className="ui-badge">本地节点</small>
+      </div>
+      <button type="button" className="icon-button" aria-label="关闭目录选择" onClick={() => dialog.current?.close()}>
+        <Icon name="close" size={16} />
+      </button>
+    </header>
+    <div className="ui-dialog-body directory-picker-body">
       <div className="directory-picker-location">
         <label>绝对路径<input value={address} maxLength={2048} autoComplete="off" spellCheck={false}
           onFocus={event => setAddressDraft(event.currentTarget.value)}
@@ -97,29 +101,31 @@ function DirectoryPicker({ initialPath, onSelect, onClose, read }: PickerProps) 
         <button type="button" disabled={!address} onClick={() => visit(address)}>前往</button>
       </div>
       <div className="directory-picker-nav">
-        <button type="button" disabled={!page?.parent_path} onClick={() => visit(page?.parent_path)}><Icon name="back" size={16} /> 上一级</button>
-        <button type="button" onClick={() => visit()}>个人目录</button>
+        <button type="button" className="button-ghost directory-up" disabled={!page?.parent_path} onClick={() => visit(page?.parent_path)}>
+          <Icon name="back" size={15} /> 上一级
+        </button>
+        <button type="button" className="button-ghost" onClick={() => visit()}>个人目录</button>
       </div>
       {view.state === "loading" && <p role="status">正在读取目录…</p>}
-      {view.state === "error" && <p role="alert">{view.message}</p>}
+      {view.state === "error" && <p className="ui-callout" data-tone="danger" role="alert">{view.message}</p>}
       {page && <>
-        <code className="directory-picker-path">{page.path}</code>
+        <span className="sr-only">{page.path}</span>
         {page.items.length ? <ul aria-label="子目录" className="directory-picker-list">
           {page.items.map(item => <li key={item.path}>
             <button type="button" onClick={() => visit(item.path)}><Icon name="folder" size={18} />{item.name}</button>
           </li>)}
-        </ul> : !page.truncated && <p className="muted">没有可浏览的子目录。</p>}
+        </ul> : !page.truncated && <p className="muted directory-picker-empty">没有可浏览的子目录。</p>}
         {page.truncated && <small>只显示部分目录。可输入完整路径直接前往。</small>}
         {!page.selectable && <small>当前目录仅供浏览。</small>}
       </>}
-      <footer className="directory-picker-actions">
-        <button type="button" onClick={() => dialog.current?.close()}>取消</button>
-        <button type="button" className="primary" disabled={!canSelect} onClick={() => {
-          if (!canSelect) return;
-          onSelect(page.path);
-          dialog.current?.close();
-        }}>选择当前目录</button>
-      </footer>
     </div>
+    <footer className="ui-dialog-footer">
+      <button type="button" className="button-secondary" onClick={() => dialog.current?.close()}>取消</button>
+      <button type="button" className="primary" disabled={!canSelect} onClick={() => {
+        if (!canSelect) return;
+        onSelect(page.path);
+        dialog.current?.close();
+      }}>选择当前目录</button>
+    </footer>
   </dialog>;
 }

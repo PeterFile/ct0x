@@ -290,8 +290,8 @@ it("从头像直接查看选中轮次的瀑布图，关闭后继续使用同一�
   await openChannel();
   fireEvent.click(await screen.findByRole("button", { name: "成员头像 林青 · 前端" }));
   fireEvent.click(await screen.findByRole("menuitem", { name: /修正列名.*追踪/ }));
-  const detail = within(await screen.findByRole("region", { name: "运行详情" }));
-  const trace = within(await detail.findByRole("dialog", { name: "追踪" }));
+  await screen.findByRole("region", { name: "运行详情" });
+  const trace = within(await screen.findByRole("dialog", { name: "追踪" }));
   expect(trace.getByRole("button", { name: /本轮.csv/ })).toBeVisible();
   expect(trace.queryByText(/未计时.csv/)).toBeNull();
   expect(calls).toContain(base + "/me/agent-runs/job");

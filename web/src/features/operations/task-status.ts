@@ -5,6 +5,12 @@ export const taskStates: Record<TaskStatus, string> = {
   completed: "已完成", stopped: "已停止", failed: "失败",
 };
 
+export function taskStatusState(task: Task) {
+  if (task.pause_state === "requested") return "pause_requested";
+  if (task.pause_state === "paused") return "paused";
+  return task.status;
+}
+
 export function taskStatusLabel(task: Task) {
   if (task.pause_state === "requested") return "已请求暂停";
   if (task.pause_state === "paused") return "已暂停";

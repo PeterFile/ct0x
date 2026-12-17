@@ -5,7 +5,7 @@ import type {
   AgentRun, Attempt, DelegationInput, HandbackInput, Member, MemberToolName, Policy, ProviderStatus, RunState, TaskDetails, WorkDelegation, WorkReport,
 } from "../../api/types";
 import {
-  channelPath, Data, Facts, Field, Form, id, memberOptions, RecordAuthor, Select, Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
+  badgeTone, channelPath, Data, Facts, Field, Form, id, memberOptions, RecordAuthor, Select, Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 
 const reportKinds = { progress: "进度", question: "提问", blocked: "受阻", delivered: "委派报告", handback: "回交协调员" } as const;
@@ -28,7 +28,7 @@ function DelegationForm({ members, path, write }: { members: Member[]; path: str
     <Select label="协作成员" name="member" people={members} options={memberOptions(members)} placeholder="选择本任务的协作成员"
       selected={selected} onChange={setMemberID} required />
     <Field label="委派问题" name="question" multiline required />
-    <Submit label="委派工作" busy={write.busy} />
+    <Submit label="委派工作" busy={write.busy} primary />
   </Form>;
 }
 
@@ -90,7 +90,7 @@ export function TaskCollaboration({ context, write, path, task, assigned }: {
             <RecordAuthor members={context.members} id={item.delegate_member_id} at={item.created_at} label="协作成员" />
             <p className="ops-prose">{item.question}</p>
             <Facts rows={[
-              ["状态", item.status === "reported" ? "已回报" : "待回报"],
+              ["状态", <span className="ui-badge" data-tone={badgeTone(item.status === "reported" ? "reported" : "pending")}>{item.status === "reported" ? "已回报" : "待回报"}</span>],
               ["负责人", memberName(item.owner_member_id)],
               ["登记人", memberName(item.author_id)], ["任务版本", item.task_revision],
             ]} />
@@ -129,7 +129,7 @@ export function TaskCollaboration({ context, write, path, task, assigned }: {
           return write.send(path + "/handbacks", "POST", body, "工作已回交。");
         }}>
           <Field label="回交说明" name="report" multiline required />
-          <Submit label="回交协调员" busy={write.busy} />
+          <Submit label="回交协调员" busy={write.busy} primary />
         </Form>}
       </section>
     </>}

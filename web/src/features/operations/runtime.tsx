@@ -1,15 +1,17 @@
 import { lazy, Suspense, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { runTrace } from "../trace/trace";
 import { PiModelSelect, piModelRef } from "../PiModelSelect";
 import { Avatar } from "../../Avatar";
 import { Icon } from "../../Icon";
+import { formatDateTime } from "../../ui/format";
 import type {
   AgentRun, Attempt, NativeReconcileReview, ProcessIdentity, ProviderInstallations, ProviderStatus, ReconcileInput,
   ReconcileResult, RunActivity, UnknownAttempt, Usage,
 } from "../../api/types";
 import {
-  Check, Data, Facts, failure, Field, Form, id, PickList, projectPath, query, RecordView, scopedQuery,
-  Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
+  badgeTone, Check, Data, Facts, failure, Field, Form, id, PickList, projectPath, query, RecordView, scopedQuery,
+  Submit, TechnicalFacts, timestamp, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 import { runStates } from "./tasks";
 import { RunMessageLinks } from "./RunMessageLinks";
@@ -40,7 +42,7 @@ export function Providers({ context, write }: ViewProps) {
   return <>
     <div className="page-heading">
       <p className="muted">本机安装与账户</p>
-      <button type="button" disabled={write.busy} onClick={() =>
+      <button type="button" className="button-secondary" disabled={write.busy} onClick={() =>
         void write.send("/api/v1/providers/reprobe", "POST", null, "已重新检测本机 Agent。")}>重新检测</button>
     </div>
     <Data data={groups.size > 0 || statuses.data ? groups : undefined} error={installations.error ?? statuses.error}>
@@ -53,27 +55,27 @@ export function Providers({ context, write }: ViewProps) {
           {status ? <>
             <div className="ops-provider-status">
               <Facts rows={[
-                ["安装", <span data-state={status.install}>{install[status.install]}</span>],
-                ["账户", <span data-state={status.account}>{account[status.account]}</span>],
-                ["连通性", <span data-state={status.connectivity}>{connectivity[status.connectivity]}</span>],
+                ["安装", <span className="ui-badge" data-state={status.install} data-tone={badgeTone(status.install)}>{install[status.install]}</span>],
+                ["账户", <span className="ui-badge" data-state={status.account} data-tone={badgeTone(status.account)}>{account[status.account]}</span>],
+                ["连通性", <span className="ui-badge" data-state={status.connectivity} data-tone={badgeTone(status.connectivity)}>{connectivity[status.connectivity]}</span>],
               ]} />
             </div>
             <Facts rows={[
               ["Pi 默认模型", piModelRef(status.pi_default_model)],
-              ["最近实际模型", piModelRef(last?.pi_model)], ["最近模型回执", last?.observed_at],
+              ["最近实际模型", piModelRef(last?.pi_model)], ["最近模型回执", timestamp(last?.observed_at)],
               ["后台结构化选人", status.id === "pi" ? (status.pi_route ? status.pi_route.reason || "已验证" : "未验证") : undefined],
-              ["选人核验时间", status.pi_route?.observed_at],
+              ["选人核验时间", timestamp(status.pi_route?.observed_at)],
               ["账户厂商", status.pi_account_provider], ["当前模型", resolved && `${resolved.provider}/${resolved.model}`],
             ]} />
             <details className="technical-facts">
               <summary>检测详情与回执</summary>
               <Facts rows={[
-                ["模型连通性事件", observed && modelOutcomes[observed.outcome]], ["模型观测时间", observed?.observed_at],
+                ["模型连通性事件", observed && modelOutcomes[observed.outcome]], ["模型观测时间", timestamp(observed?.observed_at)],
                 ["能力", <div className="ops-abilities">{capabilities.map(([key, label]) =>
                   <span key={key}>{label}：{status.capabilities[key] ? "支持" : "未证实支持"}</span>)}</div>],
                 ["原生执行", status.native_execution && (status.native_execution.ready ? "启动条件满足，执行后核验内核回执" : status.native_execution.reason)],
-                ["可执行路径", status.path], ["版本", status.version], ["传输协议", status.transport === "pty" ? (status.pty_agent ? "终端（支持成员执行）" : "终端（人工控制）") : status.transport],
-                ["本地检测证据", status.evidence], ["本地检测时间", status.checked_at],
+                ["可执行路径", status.path && <code>{status.path}</code>], ["版本", status.version], ["传输协议", status.transport === "pty" ? (status.pty_agent ? "终端（支持成员执行）" : "终端（人工控制）") : status.transport],
+                ["本地检测证据", status.evidence], ["本地检测时间", timestamp(status.checked_at)],
               ]} />
             </details>
           </> : !installation?.discovery_only && <p>正在检测 Agent。</p>}
@@ -84,7 +86,7 @@ export function Providers({ context, write }: ViewProps) {
             <details className="technical-facts">
               <summary>查看版本与路径</summary>
               {installation.candidates.map(candidate => <Facts key={candidate.path} rows={[
-                ["版本", candidate.version ?? "版本未知"], ["可执行路径", candidate.path],
+                ["版本", candidate.version ?? "版本未知"], ["可执行路径", <code>{candidate.path}</code>],
               ]} />)}
             </details>
           </> : installation && <ProviderSelector key={JSON.stringify(installation.choice)} group={installation} write={write} />}
@@ -115,9 +117,9 @@ function PiConnection({ status, write }: { status: ProviderStatus; write: Write 
       <Field label="Pi 模型 ID" name="model" initial={choice?.model} required disabled={disabled} />
     </PiModelSelect>
     <div className="ops-actions">
-      <Submit label="检测并连接 Pi" busy={disabled} />
-      {choice && <button type="button" disabled={write.busy} onClick={() =>
+      {choice && <button type="button" className="button-secondary" disabled={write.busy} onClick={() =>
         void write.send(path, "POST", {}, "已恢复 Pi 自动选择。")}>恢复自动选择</button>}
+      <Submit label="检测并连接 Pi" busy={disabled} primary />
     </div>
   </Form>;
 }
@@ -138,8 +140,8 @@ function ProviderSelector({ group, write }: { group: ProviderInstallations; writ
     {(configured_path || current === "saved") && <details className="technical-facts">
       <summary>{current === "saved" ? "已保存的版本需核对" : "启动参数路径"}</summary>
       <Facts rows={[
-        ["启动参数路径", configured_path],
-        ["已保存路径", current === "saved" ? choice?.path : undefined],
+        ["启动参数路径", configured_path && <code>{configured_path}</code>],
+        ["已保存路径", current === "saved" && choice?.path ? <code>{choice.path}</code> : undefined],
       ]} />
     </details>}
     <Form onSubmit={() => {
@@ -149,19 +151,21 @@ function ProviderSelector({ group, write }: { group: ProviderInstallations; writ
         picked ? "已保存。将在下一次执行时使用。" : "已恢复默认查找方式。");
     }}>
       <p className="muted">更换 Agent 版本后，下次执行生效。</p>
-      <label>{group.name} 版本与路径
-        <select value={path} onChange={event => setDraft(event.target.value)} disabled={write.busy}>
-          <option value="">{configured_path ? "使用启动参数" : "自动查找"}</option>
-          {current === "saved" && <option value="saved" disabled>
-            {pathOnly ? "已固定路径" : `已保存的${choice?.version ? `版本 ${choice.version} ` : "路径"}不可用`}
-          </option>}
-          {candidates.map(candidate => <option key={candidate.path} value={candidate.path} disabled={!selectable(candidate)}>
-            {candidate.version?.trim() || "版本未知"} · {candidate.path}{candidate.install === "incompatible" ? "（不兼容）" : ""}
-          </option>)}
-        </select>
-      </label>
-      {picked && path !== current && <p>{picked.path}</p>}
-      <Submit label="保存选择" busy={!canSave} />
+      <div className="ops-inline-row">
+        <label>{group.name} 版本与路径
+          <select value={path} onChange={event => setDraft(event.target.value)} disabled={write.busy}>
+            <option value="">{configured_path ? "使用启动参数" : "自动查找"}</option>
+            {current === "saved" && <option value="saved" disabled>
+              {pathOnly ? "已固定路径" : `已保存的${choice?.version ? `版本 ${choice.version} ` : "路径"}不可用`}
+            </option>}
+            {candidates.map(candidate => <option key={candidate.path} value={candidate.path} disabled={!selectable(candidate)}>
+              {candidate.version?.trim() || "版本未知"} · {candidate.path}{candidate.install === "incompatible" ? "（不兼容）" : ""}
+            </option>)}
+          </select>
+        </label>
+        <Submit label="保存选择" busy={!canSave} />
+      </div>
+      {picked && path !== current && <p className="muted ops-provider-path"><code>{picked.path}</code></p>}
     </Form>
   </>;
 }
@@ -169,7 +173,6 @@ function ProviderSelector({ group, write }: { group: ProviderInstallations; writ
 const trustLabels = { trusted_local: "受信本地执行", provider_sandbox: "Agent 沙箱", os_kernel_sandbox: "操作系统沙箱" };
 
 const reconcilable = (state: AgentRun["state"]) => state === "unknown" || state === "cancel_requested";
-const runTime = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "medium" });
 const runsPath = "/api/v1/me/agent-runs";
 const TraceDialog = lazy(() => import("../trace/TraceDialog").then(module => ({ default: module.TraceDialog })));
 
@@ -218,9 +221,10 @@ export function Runs({ context, write }: ViewProps) {
           <h3 className="ops-subject"><Avatar id={member} size={28} />{memberLabels.get(member)}</h3>
           <PickList items={items} selected={selected?.id} onPick={item => setSelected({ id: item.id })}
             render={item => <>
-              <span data-state={item.state}>{runStates[item.state]}</span>
-              <time dateTime={item.created_at}> · {runTime.format(new Date(item.created_at))}</time>
-              {item.receipt?.tools?.some(tool => tool.state === "failed") && <small data-state="failed"> · 有操作失败</small>}
+              <span className="ui-badge" data-state={item.state} data-tone={badgeTone(item.state)}>{runStates[item.state]}</span>{" "}
+              <span className="sr-only">·</span>{" "}
+              <time dateTime={item.created_at} title={item.created_at}>{formatDateTime(item.created_at)}</time>
+              {item.receipt?.tools?.some(tool => tool.state === "failed") && <small className="ui-badge" data-state="failed" data-tone="danger">有操作失败</small>}
             </>} empty="没有运行记录。" />
         </section>) : <p className="ops-empty"><Icon name="runs" size={30} />没有运行记录。</p>}
         {runs.controls}
@@ -264,19 +268,20 @@ function RunDetails({ run, context, write, memberLabel, focusedRun }: {
     {!tracing && (measurement || (!!hasSteps && !trace.error && !trace.data)) &&
       <RunMessageLinks key={context.revision} run={run} context={context} measurement={measurement} />}
     {!tracing && <RunFiles run={run} files={files} />}
-    {tracing && (verified ? <Suspense fallback={<p role="status">正在读取追踪…</p>}>
+    {tracing && (verified ? createPortal(<Suspense fallback={<p role="status">正在读取追踪…</p>}>
       <TraceDialog run={run} graph={trace.data} context={context} files={files} initialRunID={local ? run.id : ""}
         memberLabel={memberLabel} onClose={() => setTracing(false)} />
-    </Suspense> : trace.error || trace.data ? <p role="alert">本轮追踪不可用，无法核对来源或查看权限。</p> :
+    </Suspense>, document.body) : trace.error || trace.data ? <p role="alert">本轮追踪不可用，无法核对来源或查看权限。</p> :
       <p role="status">正在读取追踪…</p>)}
     <Facts rows={[
-      ["状态", <strong data-state={run.state}>{runStates[run.state]}</strong>],
+      ["状态", <strong className="ui-badge" data-state={run.state} data-tone={badgeTone(run.state)}>{runStates[run.state]}</strong>],
       ["工作位置", run.workspace_access],
       ["信任边界", trustLabels[run.trust]],
-      ["开始时间", run.created_at], ["取消请求时间", run.cancel_requested_at],
+      ["开始时间", timestamp(run.created_at)], ["取消请求时间", timestamp(run.cancel_requested_at)],
       ["本轮模型", piModelRef(run.receipt?.provider?.pi_model)],
-      ["模型回执时间", run.receipt?.provider?.pi_model && run.receipt.provider.observed_at],
-      ["回执状态", run.receipt && runStates[run.receipt.state]], ["终态回执时间", run.receipt?.finished_at],
+      ["模型回执时间", run.receipt?.provider?.pi_model && timestamp(run.receipt.provider.observed_at)],
+      ["回执状态", run.receipt && <span className="ui-badge" data-state={run.receipt.state} data-tone={badgeTone(run.receipt.state)}>{runStates[run.receipt.state]}</span>],
+      ["终态回执时间", timestamp(run.receipt?.finished_at)],
       ["说明", run.receipt?.reason ?? run.reason],
     ]} />
     <TechnicalFacts rows={[
@@ -285,7 +290,7 @@ function RunDetails({ run, context, write, memberLabel, focusedRun }: {
     ]} />
     {(run.state === "running" || run.state === "starting") && <details><summary className="danger">取消运行</summary>
       <Form onSubmit={() => write.send<Attempt>(cancelPath, "POST", null, "取消请求已提交，等待执行终态回执。")}>
-        <Submit label="确认请求取消" busy={write.busy} tone="danger" />
+        <Submit label="确认请求取消" busy={write.busy} tone="danger-solid" />
       </Form>
     </details>}
     {reconcilable(run.state) && <ReconcileControls key={run.attempt?.id ?? run.id}
@@ -302,14 +307,14 @@ function RunDetails({ run, context, write, memberLabel, focusedRun }: {
     <details><summary>本轮技能快照</summary><section>
       {run.skills?.length ? run.skills.map(skill => <article key={skill.id}><h4>{skill.name}</h4>
         <p>{skill.description}</p><Facts rows={[
-          ["快照 ID", skill.id], ["SHA-256", skill.content_sha256], ["来源", skill.source_uri],
+          ["快照 ID", <code>{skill.id}</code>], ["SHA-256", <code>{skill.content_sha256}</code>], ["来源", skill.source_uri && <code>{skill.source_uri}</code>],
         ]} />
       </article>) : <p>没有已记录的技能快照。</p>}
     </section></details>
   </>;
 }
 
-type TimelineEntry = { id: string; title: string; at?: string; state?: string; content?: ReactNode; evidence?: ReactNode };
+type TimelineEntry = { id: string; title: string; at?: string; state?: string; stateKey?: string; content?: ReactNode; evidence?: ReactNode };
 
 function timelineTime(at?: string) {
   if (!at) return "\uffff";
@@ -338,28 +343,30 @@ function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext })
     const platform = tool.source === "platform";
     const title = platform ? tool.name : nativeActions[tool.kind];
     entries.push({ id: "tool-" + tool.index, title: title ?? "调用工具", at: raw.pending_at ?? raw.started_at ?? raw.finished_at,
-      state: raw.uncertain ? "结果待核对" : toolStates[tool.state], content: tool.summary,
+      state: raw.uncertain ? "结果待核对" : toolStates[tool.state],
+      stateKey: raw.uncertain ? "uncertain" : tool.state,
+      content: tool.summary,
       evidence: <Facts rows={[
-        ["来源", platform ? "平台协作" : "原生工具"], ["调用序号", tool.index], ["工具标识", platform ? tool.operation : raw.name],
+        ["来源", platform ? "平台协作" : "原生工具"], ["调用序号", tool.index], ["工具标识", <code>{platform ? tool.operation : raw.name}</code>],
       ]} /> });
   }
   if (run.public_explanation) entries.push({ id: "explanation", title: "可公开说明", at: run.public_explanation_at, content: run.public_explanation });
   if (run.reply) entries.push({ id: "reply", title: "已发送答复", at: run.reply.created_at, content: run.reply.content });
   if (run.receipt) entries.push({ id: "receipt", title: "执行回执", at: run.receipt.finished_at,
-    state: runStates[run.receipt.state],
+    state: runStates[run.receipt.state], stateKey: run.receipt.state,
     content: run.receipt.text && run.receipt.text !== run.reply?.content ? <pre>{run.receipt.text}</pre> : undefined });
   if (run.reconciliation) {
     const modeLabel = run.reconciliation.mode === "secondary_write_hash_confirmed" ? "二级对账 · 核对原生执行变更" : "一级对账 · 核验进程";
     entries.push({
-      id: "reconciled", title: "执行对账", at: run.reconciliation.created_at, state: runStates[run.state], content: run.reason,
+      id: "reconciled", title: "执行对账", at: run.reconciliation.created_at, state: runStates[run.state], stateKey: run.state, content: run.reason,
       evidence: <Facts rows={[
-        ["审计 ID", run.reconciliation.audit_id], ["对账方式", modeLabel],
+        ["审计 ID", <code>{run.reconciliation.audit_id}</code>], ["对账方式", modeLabel],
         ["PID", run.reconciliation.process.pid], ["PGID", run.reconciliation.process.pgid],
-        ["Boot ID", run.reconciliation.process.boot_id],
+        ["Boot ID", <code>{run.reconciliation.process.boot_id}</code>],
       ]} />,
     });
   } else if (run.state === "aborted_after_crash") {
-    entries.push({ id: "recovery", title: "重启恢复（未启动）", at: run.updated_at, state: runStates[run.state], content: run.reason });
+    entries.push({ id: "recovery", title: "重启恢复（未启动）", at: run.updated_at, state: runStates[run.state], stateKey: run.state, content: run.reason });
   }
   entries.sort((a, b) => timelineTime(a.at).localeCompare(timelineTime(b.at)));
   return <>
@@ -371,8 +378,8 @@ function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext })
       <ol aria-label="运行时间线" className="ops-timeline">
         {entries.map(entry => <li key={entry.id}>
           <div className="ops-timeline-meta">
-            {entry.at && Number.isFinite(Date.parse(entry.at)) ? <time dateTime={entry.at} title={entry.at}>{runTime.format(new Date(entry.at))}</time> : <small>未记录时间</small>}
-            {entry.state && <small>{entry.state}</small>}
+            {entry.at && Number.isFinite(Date.parse(entry.at)) ? timestamp(entry.at, "未记录时间") : <small>未记录时间</small>}
+            {entry.state && <small className="ui-badge" data-state={entry.stateKey} data-tone={badgeTone(entry.stateKey)}>{entry.state}</small>}
           </div>
           {entry.evidence ? <details><summary>{entry.title}</summary>{entry.evidence}</details> : <strong>{entry.title}</strong>}
           {typeof entry.content === "string" ? <p>{entry.content}</p> : entry.content}
@@ -394,8 +401,8 @@ export function Reconcile({ context, write }: ViewProps) {
   const attempts = usePage<UnknownAttempt>(context, scopedQuery("/api/v1/me/unknown-attempts", context.scope));
   return <Data {...attempts}>
     {attempts.data?.items.length ? attempts.data.items.map(attempt => <article key={attempt.id} className="ops-reconcile">
-      <h3 className="ops-subject"><Icon name="runs" /><span data-state={attempt.state}>{runStates[attempt.state]}</span></h3>
-      <Facts rows={[["更新时间", attempt.updated_at]]} />
+      <h3 className="ops-subject"><Icon name="runs" /><span className="ui-badge" data-state={attempt.state} data-tone={badgeTone(attempt.state)}>{runStates[attempt.state]}</span></h3>
+      <Facts rows={[["更新时间", timestamp(attempt.updated_at)]]} />
       <TechnicalFacts rows={[
         ["执行 ID", attempt.id], ["项目 ID", attempt.project_id], ["频道 ID", attempt.channel_id], ["任务 ID", attempt.task_id],
       ]} />
@@ -450,7 +457,7 @@ export function ReconcileControls({ attempt, write, label, onSettled }: {
     {attempt.state === "cancel_requested" && <p>服务端确认进程已停止前会保留执行锁。</p>}
     <details><summary>进程诊断</summary><Facts rows={[
       ["进程 PID", attempt.process.pid], ["进程组 PGID", attempt.process.pgid],
-      ["进程启动时间", attempt.process.started_at], ["启动标识", attempt.process.boot_id],
+      ["进程启动时间", timestamp(attempt.process.started_at)], ["启动标识", <code>{attempt.process.boot_id}</code>],
     ]} /></details>
     {current ? <Form key={current.version} onSubmit={data => {
       if (!data.has("native-review")) return;
@@ -460,10 +467,12 @@ export function ReconcileControls({ attempt, write, label, onSettled }: {
       <ul>{current.review.paths.map((path, index) => <li key={index}>{path}</li>)}</ul>
       {current.review.count > current.review.paths.length && <p>此处显示前 {current.review.paths.length} 项。请在本次执行的工作目录中核对完整变更。</p>}
       <Check name="native-review" label="已复核原生执行变更，允许释放执行锁" required />
-      <Submit label="确认二级对账" busy={write.busy} />
-      <button type="button" disabled={write.busy} onClick={() => setEvidence(undefined)}>返回一级对账</button>
+      <div className="button-row">
+        <button type="button" className="button-secondary" disabled={write.busy} onClick={() => setEvidence(undefined)}>返回一级对账</button>
+        <Submit label="确认二级对账" busy={write.busy} primary />
+      </div>
     </Form> : <Form onSubmit={() => reconcile({ process: attempt.process, mode: "one_click_no_write_ops" })}>
-      <Submit label="一级对账 · 核验进程" busy={write.busy} />
+      <Submit label="一级对账 · 核验进程" busy={write.busy} primary />
     </Form>}
   </section></details>;
 }

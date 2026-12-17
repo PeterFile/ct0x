@@ -4,9 +4,12 @@ import { projectPath, query } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { FileChange, RunChanges, WorktreeDiffPage } from "../../api/types";
 import { Icon } from "../../Icon";
+import { formatDateTime } from "../../ui/format";
 import { changeOverview, LineCounts, type ChangeProps } from "./ChangeSummary";
 import { changeLabels, Patch } from "./Patch";
 import "../operations/worktree-review.css";
+
+const changeTones = { add: "success", delete: "danger", modify: "brand", rename: "warning", copy: "brand" } as const;
 
 function RecordedDiff({ run, file }: { run: RunChanges; file: FileChange }) {
   const [retry, setRetry] = useState(0);
@@ -36,19 +39,20 @@ export default function ChangesDialog({ run, onLocate, onClose }: ChangeProps & 
     if (!dialog.current?.open) dialog.current?.showModal();
   }, []);
 
-  return createPortal(<dialog ref={dialog} className="worktree-review changes-dialog" aria-label="本次变更" onClose={onClose}>
+  return createPortal(<dialog ref={dialog} className="ui-dialog worktree-review changes-dialog" aria-label="本次变更" onClose={onClose}
+    onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
     <div className="worktree-review-layout">
-      <header className="worktree-review-header">
+      <header className="ui-dialog-header worktree-review-header">
         <div>
           <h2>本次变更 {counts}</h2>
-          <p>本轮由 <strong title={run.member_id}>{run.member_name || run.member_id}</strong> 执行 · <time dateTime={run.created_at}>
-            {new Date(run.created_at).toLocaleString("zh-CN")}</time> · {source}
+          <p>本轮由 <strong title={run.member_id}>{run.member_name || run.member_id}</strong> 执行 · <time dateTime={run.created_at} title={run.created_at}>
+            {formatDateTime(run.created_at)}</time> · {source}
             {run.worktree_state === "released" && " · 工作树已释放"}</p>
           {run.continuation && <p className="muted">这里显示本轮差异。续办时可能已修改或删除本轮内容。</p>}
           {run.partial && <p className="change-warning">记录不完整，仅显示已保留的变更。</p>}
         </div>
         <button type="button" className="icon-button" aria-label="关闭变更" onClick={() => dialog.current?.close()}>
-          <Icon name="close" />
+          <Icon name="close" size={16} />
         </button>
       </header>
       <div className="worktree-review-body">
@@ -61,7 +65,7 @@ export default function ChangesDialog({ run, onLocate, onClose }: ChangeProps & 
                 {file.attribution === "conflict" ? <small>副本 · 有冲突</small> :
                   <small>{run.source === "native" ? "原目录" : "工作树"} · {file.attribution === "isolated" ? "本轮改动" : "归属不确定"}</small>}
               </span>
-              <small data-change={file.type}>{changeLabels[file.type]}</small>
+              <small className="ui-badge" data-change={file.type} data-tone={changeTones[file.type]}>{changeLabels[file.type]}</small>
               {file.binary ? <small>二进制</small> : <LineCounts files={[file]} />}
             </button>
           </li>)}</ul>
@@ -69,11 +73,11 @@ export default function ChangesDialog({ run, onLocate, onClose }: ChangeProps & 
         <RecordedDiff key={current.key} run={run} file={current} />
       </div>
       <footer className="changes-origin">
-        {onLocate && run.trigger_message_id && <button type="button" onClick={() => {
+        {onLocate && run.trigger_message_id && <button type="button" className="button-secondary" onClick={() => {
           dialog.current?.close();
           onLocate(run.trigger_message_id);
         }}>定位来源消息</button>}
-        <details><summary>查看来源</summary>
+        <details className="changes-origin-details"><summary>查看来源</summary>
           <dl>{[
             ["任务", run.task_id], ["运行", run.run_id], ["执行尝试", run.attempt_id],
             ["续办尝试", run.continuation?.attempt_id],

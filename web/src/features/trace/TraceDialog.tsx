@@ -64,10 +64,18 @@ function stepBadge(step: Row) {
   if (step.state === "进行中" || step.state === "等待执行") return step.state;
 }
 
+function traceStateTone(state: string, failed?: boolean) {
+  if (failed || state.includes("失败") || state.includes("终止") || state.includes("受阻")) return "danger";
+  if (state.includes("待核对") || state.includes("等待") || state.includes("暂停") || state.includes("未知")) return "warning";
+  if (state.includes("进行中") || state.includes("运行") || state.includes("启动")) return "brand";
+  if (state.includes("成功") || state.includes("完成")) return "success";
+  return "neutral";
+}
+
 function StepDetail({ row, inspect }: { row: Row; inspect: (id: string) => void }) {
   return <dl className="trace-detail" aria-label="步骤详情">
     <div><dt>来源</dt><dd>{row.source}</dd></div>
-    <div><dt>状态</dt><dd>{row.state}</dd></div>
+    <div><dt>状态</dt><dd><span className="ui-badge" data-tone={traceStateTone(row.state, row.failed)}>{row.state}</span></dd></div>
     {row.start !== undefined && <div><dt>开始时间</dt><dd>{time.format(row.start)}</dd></div>}
     {row.end !== undefined && <div><dt>{row.point ? "记录时间" : "结束时间"}</dt><dd>{time.format(row.end)}</dd></div>}
     {row.detail && !row.targets && <div><dt>{row.call ? "模型" : "内容"}</dt><dd>{row.detail}</dd></div>}
@@ -79,7 +87,7 @@ function StepDetail({ row, inspect }: { row: Row; inspect: (id: string) => void 
       <div><dt>费用</dt><dd>{callCost(row.call)}</dd></div>
     </>}
     {row.targets && <div className="trace-targets"><dt>查看本轮步骤</dt>
-      <dd>{row.targets.map(target => <button key={target.id} type="button" onClick={() => inspect(target.id)}>
+      <dd>{row.targets.map(target => <button key={target.id} type="button" className="button-secondary" onClick={() => inspect(target.id)}>
         {target.label}<Icon name="expand" size={14} />
       </button>)}</dd></div>}
   </dl>;
@@ -104,6 +112,11 @@ function Playback({ span, timeline }: { span: number; timeline: RefObject<HTMLOL
     if (position >= span) setPlaying(false);
     timeline.current?.style.setProperty("--playhead", position < span ? position / span * 100 + "%" : "100%");
   }, [position, span, timeline]);
+  useEffect(() => {
+    if (!timeline.current) return;
+    if (playing) timeline.current.dataset.playing = "true";
+    else delete timeline.current.dataset.playing;
+  }, [playing, timeline]);
 
   function seek(ms: number) {
     setPlaying(false);
@@ -111,11 +124,11 @@ function Playback({ span, timeline }: { span: number; timeline: RefObject<HTMLOL
   }
 
   return <footer className="trace-playback">
-    <button type="button" disabled={!span} onClick={() => {
+    <button type="button" className="button-secondary" disabled={!span} onClick={() => {
       if (position >= span) setPosition(0);
       setPlaying(!playing);
     }}>{playing ? "暂停" : "回放"}</button>
-    <button type="button" disabled={!span} aria-label="回到起点" title="回到起点" onClick={() => seek(0)}>
+    <button type="button" className="button-ghost" disabled={!span} aria-label="回到起点" title="回到起点" onClick={() => seek(0)}>
       <Icon name="back" size={16} />
     </button>
     <select aria-label="回放速度" value={speed} disabled={!span} onChange={event => setSpeed(Number(event.target.value))}>
@@ -176,31 +189,33 @@ export function TraceDialog({ run, context = standalone, graph: supplied, files,
     if (!dialog.current?.open) dialog.current?.showModal();
   }, []);
 
-  return <dialog ref={dialog} className="trace-dialog" aria-labelledby={title} onClose={event => {
-    if (event.target === event.currentTarget) onClose();
-  }} onKeyDown={event => {
-    if (event.key === "Escape") event.stopPropagation();
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
-      event.preventDefault();
-      search.current?.focus();
-      search.current?.select();
-    }
-  }}>
+  return <dialog ref={dialog} className="ui-dialog trace-dialog" aria-labelledby={title}
+    onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}
+    onClose={event => {
+      if (event.target === event.currentTarget) onClose();
+    }} onKeyDown={event => {
+      if (event.key === "Escape") event.stopPropagation();
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        search.current?.focus();
+        search.current?.select();
+      }
+    }}>
     <div className="trace-layout">
       <header className="trace-header">
         <h2 id={title}>追踪</h2>
         {overview && <div className="trace-switch">
-          {!full && <button type="button" onClick={() => inspect("")}><Icon name="back" size={14} />协作全程</button>}
+          {!full && <button type="button" className="button-ghost" onClick={() => inspect("")}><Icon name="back" size={14} />协作全程</button>}
           <select aria-label="切换追踪轮次" ref={selector} value={selectedID} onChange={event => inspect(event.target.value)}>
             <option value="">协作全程 · {overview.choices.length} 轮</option>
             {overview.choices.map(item => <option value={item.id} key={item.id}>{item.label}</option>)}
           </select>
         </div>}
-        <label><Icon name="search" size={16} />
+        <label><Icon name="search" size={15} />
           <input ref={search} type="search" aria-label="搜索步骤" placeholder="搜索步骤" value={query}
             onChange={event => { setQuery(event.target.value); setOpened(undefined); }} />
         </label>
-        <button type="button" className="icon-button" aria-label="关闭追踪" onClick={() => dialog.current?.close()}><Icon name="close" /></button>
+        <button type="button" className="icon-button" aria-label="关闭追踪" onClick={() => dialog.current?.close()}><Icon name="close" size={16} /></button>
       </header>
       {trace ? <TraceBoard key={selectedID} context={context} trace={trace} files={shared ?? selectedFiles} query={query} opened={opened} setOpened={setOpened}
         clearSearch={() => setQuery("")} inspect={inspect} run={current} memberLabel={selectedID === run.id ? memberLabel : undefined} /> :
@@ -283,19 +298,19 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
         "包含 " + counts.stats.usage.aggregates + " 条整轮汇总，未推算调用次数。" :
         publicModel(measurement?.model) + " · 仅有整轮用量，未提供逐次调用记录。"}</p>}
       {!!counts?.stats.usage.unknown_cache_writes && <p className="trace-note">未拆分的缓存写入已计入输入。</p>}
-      {measurement?.usage_calls_cropped && <p className="trace-warning">逐次明细已截断，统计包含本轮全部已记录用量。</p>}
-      {trace.partial && <p className="trace-warning">记录不完整，统计仅含已记录的内容。</p>}
+      {measurement?.usage_calls_cropped && <p className="ui-callout trace-warning" data-tone="warning">逐次明细已截断，统计包含本轮全部已记录用量。</p>}
+      {trace.partial && <p className="ui-callout trace-warning" data-tone="warning">记录不完整，统计仅含已记录的内容。</p>}
       {run && measurement && <RunMessageLinks key={context.revision} run={run} context={context} measurement={measurement} />}
       {run && measurement && <RunFiles run={run} files={files} />}
       <div className="trace-toolbar">
         <strong>{run ? <><Avatar id={run.member_id} size={24} />{memberLabel || run.member_name || "成员不可见"}</> :
           <><Icon name="members" size={18} />协作全程</>}</strong>
-        {canToggle && <button type="button" onClick={() => {
+        {canToggle && <button type="button" className="button-ghost" onClick={() => {
           setOpened(undefined);
           setShowAll(!showAll);
         }}>{showAll ? "主要步骤" : "全部记录"}</button>}
-        <button type="button" disabled={!longest} onClick={() => locate(longest)}>最慢步骤</button>
-        <button type="button" disabled={!errors.length} onClick={() => locate(errors[(errorIndex + 1) % errors.length])}>
+        <button type="button" className="button-secondary" disabled={!longest} onClick={() => locate(longest)}>最慢步骤</button>
+        <button type="button" className="button-secondary" disabled={!errors.length} onClick={() => locate(errors[(errorIndex + 1) % errors.length])}>
           {errors.length > 1 ? "下一处错误" : "定位错误"}
         </button>
       </div>
@@ -350,7 +365,7 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
                 {step.memberID ? <Avatar id={step.memberID} size={20} /> :
                   <Icon name={step.toolKind ? toolIcons[step.toolKind] : icons[step.kind]} size={16} />}
                 <span title={label}>{label}</span>
-                {badge && <small>{badge}</small>}
+                {badge && <small className="ui-badge" data-tone={traceStateTone(badge, step.failed)}>{badge}</small>}
               </span>
               <span className="trace-track" aria-hidden="true">
                 {bars.map(bar)}

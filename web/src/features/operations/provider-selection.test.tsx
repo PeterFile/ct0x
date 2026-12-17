@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { PiModel, ProviderBinary, ProviderInstallations, ProviderStatus } from "../../api/types";
+import { formatDateTime } from "../../ui/format";
 import OperationsPanel from ".";
 import type { ApiRequest } from "./shared";
 
@@ -106,9 +107,13 @@ it.each([
   const card = within((await screen.findByRole("heading", { name: codex.name })).closest("article")!);
   expect(await card.findByText(state)).toBeVisible();
   expect(card.getByText("模型连通性事件").nextElementSibling).toHaveTextContent(event);
-  expect(card.getByText("模型观测时间").nextElementSibling).toHaveTextContent(observed_at);
+  const observedCell = card.getByText("模型观测时间").nextElementSibling!;
+  expect(observedCell).toHaveTextContent(formatDateTime(observed_at));
+  expect(observedCell.querySelector("time")).toHaveAttribute("datetime", observed_at);
   expect(card.getByText("本地检测证据").nextElementSibling).toHaveTextContent(codex.evidence!);
-  expect(card.getByText("本地检测时间").nextElementSibling).toHaveTextContent(codex.checked_at);
+  const checkedCell = card.getByText("本地检测时间").nextElementSibling!;
+  expect(checkedCell).toHaveTextContent(formatDateTime(codex.checked_at));
+  expect(checkedCell.querySelector("time")).toHaveAttribute("datetime", codex.checked_at);
 });
 
 it("显示本机运行器的可选版本和路径，并将第三方运行器标记为仅发现", async () => {
@@ -305,7 +310,9 @@ it("Pi 候选保留带斜杠的 ID，切换和恢复自动选择不覆盖最近�
   expect(selection).toHaveValue("");
   expect(screen.getByText(/HTTP 会明文传输消息和凭据.*无法验证服务进程身份/)).toBeVisible();
   expect(screen.getByText("最近实际模型").nextElementSibling).toHaveTextContent("local/folder/group/two");
-  expect(screen.getByText("最近模型回执").nextElementSibling).toHaveTextContent("2026-12-02T00:16:00Z");
+  const lastRunCell = screen.getByText("最近模型回执").nextElementSibling!;
+  expect(lastRunCell).toHaveTextContent(formatDateTime("2026-12-02T00:16:00Z"));
+  expect(lastRunCell.querySelector("time")).toHaveAttribute("datetime", "2026-12-02T00:16:00Z");
   expect(screen.getByText("暂不支持结构化选人")).toBeVisible();
   fireEvent.change(selection, { target: { value: "local/folder/group/two" } });
   expect(screen.queryByText(/无法验证服务进程身份/)).toBeNull();
