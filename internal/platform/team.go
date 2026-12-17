@@ -103,7 +103,8 @@ func (s *Service) toolCreateMember(tx domain.Transaction, events *[]domain.Event
 			return out, err
 		}
 	}
-	if !preparationAllowed(p) {
+	defaultChatRecruitment := p.ID == "" && in.TaskID == "" && a.wakeup.Reason == "message" && teamCoordinator(p, a.member.ID)
+	if !defaultChatRecruitment && !preparationAllowed(p) {
 		return out, domain.Problem{Code: domain.Forbidden, Message: "当前协作设置不允许增员"}
 	}
 	project, err := tx.Project(scope.ProjectID)
