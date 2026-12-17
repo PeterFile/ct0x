@@ -76,6 +76,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		}
 		var assignment domain.ID
 		var task domain.TaskDetails
+		var ownerToolPrompt string
 		guest := false
 		var reviewCopy *contextpack.ReviewCopy
 		if job.turn.TaskID == "" {
@@ -244,14 +245,15 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				return err
 			}
 			input.Facts = facts
-			req.SystemPrompt += " You own this task. Carry out and verify the work, ask questions as needed, and report in the user's language unless asked otherwise. For each item in work_inputs, call confirm_work_input only after completing it."
+			req.SystemPrompt += " You own this task. Complete and verify the work. Report in the user's language unless asked otherwise."
 			if job.project.RootPath != "" {
-				req.SystemPrompt += " For files handed off from the main channel, check the referenced changes in the original project directory. Carry over only changes you can attribute to the task and preserve the user's drafts."
+				req.SystemPrompt += " For main-channel handoffs, check the referenced files in the original project directory. Carry over only changes you can attribute to this task. Preserve the user's drafts."
 			}
+			ownerToolPrompt = " Use the confirmation tool for each item in work_inputs only after completing it."
 			if preparationAllowed(delegationPolicy(p, task)) && memberAllowsTool(job.member, domain.ToolDelegateWork) {
-				req.SystemPrompt += " Use delegate_work if splitting the work helps. You can end your turn after delegating. The platform will notify you to summarize when all reports arrive or any delegation fails."
+				ownerToolPrompt += " Delegate if useful and within budget. You may end your turn after delegating. The platform will notify you to summarize when all reports arrive or any delegation fails."
 				if p.CoordinatorMemberID != "" && p.CoordinatorMemberID != job.member.ID && teamCoordinator(p, p.CoordinatorMemberID) && memberAllowsTool(job.member, domain.ToolSendMessage) {
-					req.SystemPrompt += " To request another teammate, use send_message to tell the channel administrator " + string(p.CoordinatorMemberID) + " the task ID and the role you need."
+					ownerToolPrompt += " To request another teammate, give channel administrator " + string(p.CoordinatorMemberID) + " the task ID and the role you need."
 				}
 				if memberAllowsTool(job.member, domain.ToolListMembers) {
 					team, err := tx.Members(scope, domain.PageQuery{Limit: 200})
@@ -353,8 +355,12 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			}
 		}
 		plan.canAsk = plan.discussion.canAsk() && !guest && job.wakeup.Reason != "work_handback" && memberAllowsTool(job.member, domain.ToolProposeTaskDecision)
-		if plan.canAsk && s.supportsMCPTools(status) {
-			req.SystemPrompt += " 确有取舍用 propose_task_decision 的 items 合并提问并说明选项影响，待回答后继续。"
+		if plan.canAsk {
+			req.SystemPrompt += " Ask only when the user must decide. You may use a native prompt for one simple question if available."
+			if s.supportsMCPTools(status) {
+				req.SystemPrompt += " Combine multiple questions or multi-select choices in one platform request."
+			}
+			req.SystemPrompt += " Explain each option's impact. Ask once and wait for the answer before proceeding."
 		}
 		serialized, err := json.Marshal(struct {
 			Policy        domain.ID
@@ -383,6 +389,9 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		}
 		if s.supportsMCPTools(status) {
 			input.AvailableTools = reader.availableTools(guest)
+			req.SystemPrompt += ownerToolPrompt
+		} else if input.TaskID != "" {
+			req.SystemPrompt += " Report any work_inputs still awaiting confirmation."
 		}
 		resume := !req.SingleUse && job.session.NativeSessionID != "" && status.Capabilities.Resume
 		build := func(revision string) ([]byte, error) {
@@ -580,7 +589,7 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 				snapshot.Constraints = append(snapshot.Constraints, fact)
 			}
 		}
-		instruction := "Use handback_work to return your conclusion and supporting evidence to the delegator."
+		instruction := "Use the handback tool to report your conclusion and supporting evidence to the delegator."
 		if strings.HasPrefix(w.Reason, delegationReportPrefix) {
 			reports, err := r.ChildDelegationReports(w.Scope, d.ID)
 			if err != nil {
