@@ -402,6 +402,19 @@ func (r repository) LatestMessageDispatch(s domain.Scope, id domain.ID) (domain.
 		ORDER BY created_at DESC,source_id DESC LIMIT 1`, s.ProjectID, s.ChannelID, id)
 }
 
+func (r repository) InterruptedAdministrator(s domain.Scope) (domain.ID, error) {
+	return readOne(r, func(row scanner) (id domain.ID, err error) {
+		err = row.Scan(&id)
+		return
+	}, `SELECT COALESCE((
+		SELECT json_extract(d.snapshot_json,'$.DefaultMember')
+		FROM messages m JOIN channel_dispatch_intents d ON d.message_id=m.id
+		WHERE m.project_id=? AND m.channel_id=? AND m.subarea_id IS NULL AND m.background=0
+		AND d.input_json IS NOT NULL AND d.state='unavailable' AND json_extract(d.snapshot_json,'$.DefaultMember')<>''
+		ORDER BY m.sequence DESC,d.created_at DESC,d.source_id DESC LIMIT 1
+	),'')`, s.ProjectID, s.ChannelID)
+}
+
 func (r repository) RecentChatContributions(s domain.Scope, through int64) ([]domain.HistoryRecord, error) {
 	return readList(r, func(row scanner) (h domain.HistoryRecord, err error) {
 		err = row.Scan(&h.ID, &h.SenderID, when(&h.CreatedAt), &h.Content)

@@ -232,6 +232,9 @@ func TestChannelRouteReroutesOriginalAndFallsBackToRecentResponder(t *testing.T)
 	if !reflect.DeepEqual(got.Route.RecipientMemberIDs, []domain.ID{a.ID}) || calls.Load() != 2 {
 		t.Fatalf("fallback recipient=%+v, calls=%d", got.Route, calls.Load())
 	}
+	if ch, err := f.s.Channel(f.ctx, f.scope); err != nil || ch.DefaultChatMemberID != "" {
+		t.Fatalf("最近回应者不应自动成为管理员 %q %v", ch.DefaultChatMemberID, err)
+	}
 	explicit := f.message(t, domain.MessageInput{Content: "定向给已退出成员", RecipientMemberIDs: []domain.ID{b.ID}}, key("invalid explicit"))
 	got = routeMessage(t, f, explicit.Message.ID, domain.MessageRouteUnavailable)
 	if len(got.Route.RecipientMemberIDs) != 0 || calls.Load() != 2 {
