@@ -186,7 +186,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				}
 				if plan.discussion == publicChat && len(input.Pending) == 1 && job.wakeup.Reason == "message" && teamCoordinator(p, job.member.ID) &&
 					len(input.Pending[0].RecipientMemberIDs) == 0 && memberAllowsTool(job.member, domain.ToolListMembers) && memberAllowsTool(job.member, domain.ToolSendMessage) {
-					req.SystemPrompt += ` If the user wants only one named teammate to answer, verify the ID with list_members, then call send_message with forward_question=true, content="", and that one ID in recipient_member_ids. This silently delivers the original question. End your turn immediately on success. Never narrate the transfer. Ask for an @mention if ambiguous. Never forward a joint discussion.`
+					req.SystemPrompt += ` If the user wants only one named teammate to answer, silently forward the original question via send_message and stop on delivery. Use a unique match in teammates. Check list_members only for missing details. Ask for an @mention if ambiguous. Never forward a joint discussion.`
 				}
 				if plan.discussion == publicChat || plan.discussion == openDiscussion {
 					req.SystemPrompt += " To display a proposal card, use the exact heading \"## 方案\" on its own line."
