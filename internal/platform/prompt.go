@@ -128,34 +128,34 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				}
 				canSend := plan.discussion.canSend() && memberAllowsTool(job.member, domain.ToolSendMessage)
 				if plan.discussion != publicChat {
-					req.SystemPrompt += " 本轮只讨论，不改文件、不派工。用 <opinion>...</opinion> 标出正式答复。"
+					req.SystemPrompt += " Discuss only. Do not change files or assign work. Wrap only your final reply in <opinion>...</opinion>."
 					if canSend {
-						req.SystemPrompt += " 用 send_message 送达后结束本轮，平台按需安排后续回复，无需等待或轮询。"
+						req.SystemPrompt += " After send_message succeeds, end your turn without waiting or polling. The platform schedules follow-ups as needed."
 					}
 				} else if isDiscussionWake(job.wakeup.Reason) {
-					req.SystemPrompt += " 用户请你本人答复，直接回答原问题。"
+					req.SystemPrompt += " The user asked you to answer the original question yourself."
 				}
 				switch plan.discussion {
 				case openDiscussion:
 					if input.Pending[0].SourceKind == domain.SourceMember {
-						req.SystemPrompt += " 公开回应队友的上一条观点。"
+						req.SystemPrompt += " Respond publicly to your teammate's last point."
 					} else {
-						req.SystemPrompt += " 公开说明你的观点和理由。"
+						req.SystemPrompt += " State your view and give a reason in public."
 					}
 					if canSend {
-						req.SystemPrompt += " 需要补充时，一次发出观点和具体问题，同时邀请相关队友。"
+						req.SystemPrompt += " If you need input, invite relevant teammates together in one message with your view and specific questions."
 					}
-					req.SystemPrompt += " 没有新内容时用 <opinion></opinion> 结束。"
+					req.SystemPrompt += " If you have nothing to add, return <opinion></opinion>."
 				case privateDiscussion:
 					if len(input.Pending[0].RecipientMemberIDs) > 1 {
-						req.SystemPrompt += " 只与用户指定的其他成员私下交流。"
+						req.SystemPrompt += " Give your view in your final reply. The platform shares it privately with the other selected teammates only."
 					} else if canSend {
-						req.SystemPrompt += " 私下把观点和问题一次发给相关队友。无人合适时直接答复用户。"
+						req.SystemPrompt += " Send your view and questions to relevant teammates in one private message. If nobody fits, answer the user directly."
 					} else {
-						req.SystemPrompt += " 本轮无法邀请队友，直接给出自己的结论。"
+						req.SystemPrompt += " No teammates can be invited this turn. Give your own conclusion directly."
 					}
 				case reviewOpinion:
-					req.SystemPrompt += " 私下回应发起人的问题，答复只交回发起人。"
+					req.SystemPrompt += " Answer the initiator privately. Only the initiator receives your reply."
 				case summarizeDiscussion:
 					input.Pending, err = tx.PrivateDiscussionReplies(scope, input.Pending[0].ReplyToMessageID)
 					if err != nil {
@@ -164,7 +164,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 					if len(input.Pending) == 0 {
 						return domain.PreconditionFailed
 					}
-					req.SystemPrompt += " 只向用户说明共同结论和剩余分歧，不引用私下交流内容。"
+					req.SystemPrompt += " Give the user only the joint conclusion and any remaining disagreements. Do not quote the private exchange."
 				case publicChat:
 					req.SystemPrompt += mainChatPrompt
 				}
@@ -188,12 +188,12 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 					req.SystemPrompt += ` If the user wants only one named teammate to answer, verify the ID with list_members, then call send_message with forward_question=true, content="", and that one ID in recipient_member_ids. This silently delivers the original question. End your turn immediately on success. Never narrate the transfer. Ask for an @mention if ambiguous. Never forward a joint discussion.`
 				}
 				if plan.discussion == publicChat || plan.discussion == openDiscussion {
-					req.SystemPrompt += " 讨论方案可另起一行写“## 方案”。"
+					req.SystemPrompt += " To display a proposal card, use the exact heading \"## 方案\" on its own line."
 				}
 				choosePeers := plan.discussion != publicChat && job.wakeup.Reason == "message" && len(input.Pending[0].RecipientMemberIDs) == 0 &&
 					teamCoordinator(p, job.member.ID) && memberAllowsTool(job.member, domain.ToolListMembers) && memberAllowsTool(job.member, domain.ToolSendMessage)
 				if choosePeers {
-					req.SystemPrompt += " 讨论尊重用户指定人选，不换人。未指定时按 teammates 的职责、技能和相关发言自主选择可用成员，专业相关性优先于近期活跃。含你最多五人，不凑数。无人适合时直接给自己的判断。"
+					req.SystemPrompt += " Do not replace teammates the user named. Otherwise choose available teammates by role, skills and relevant posts. Prioritize expertise over recent activity. Include at most five people counting yourself. Invite only those who can help. If nobody fits, give your own view."
 				}
 				if err := s.loadChatBoard(tx, job, p, &input, choosePeers); err != nil {
 					return err

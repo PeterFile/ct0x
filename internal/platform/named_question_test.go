@@ -10,7 +10,7 @@ import (
 
 func checkDirectAnswerPrompt(t *testing.T, req domain.RunRequest) {
 	t.Helper()
-	if !strings.Contains(req.SystemPrompt, "本人答复") || strings.Contains(req.SystemPrompt, "上一条观点") || strings.Contains(req.SystemPrompt, "<opinion>") {
+	if !strings.Contains(req.SystemPrompt, "original question yourself") || strings.Contains(req.SystemPrompt, "last point") || strings.Contains(req.SystemPrompt, "<opinion>") {
 		t.Error("点名提问应由本人答复，不应视作队友讨论")
 	}
 }

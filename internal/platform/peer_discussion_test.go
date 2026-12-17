@@ -87,7 +87,7 @@ func checkQuietDiscussion(t *testing.T, text string) {
 	if !strings.Contains(peer.request.Prompt, opening.Message.Content) {
 		t.Fatal("队友没有收到观点")
 	}
-	if !strings.Contains(peer.request.SystemPrompt, "发起人") || strings.Contains(peer.request.SystemPrompt, "公开讨论") {
+	if !strings.Contains(peer.request.SystemPrompt, "initiator privately") || strings.Contains(peer.request.SystemPrompt, "last point") {
 		t.Error("私下答复未说明意见只交回发起人")
 	}
 	response := post(peer, a, "我同意复用现有规则，建议补测两端一致性。")
@@ -107,8 +107,8 @@ func checkQuietDiscussion(t *testing.T, text string) {
 		t.Errorf("汇总轮不应允许另行发送消息，得到 %v", err)
 	}
 	prompt := last.request.SystemPrompt
-	if !strings.Contains(prompt, "分歧") || !strings.Contains(prompt, "<opinion>") ||
-		strings.Contains(prompt, "send_message") || strings.Contains(prompt, "上一条观点") || strings.Contains(prompt, "## 方案") {
+	if !strings.Contains(prompt, "disagreements") || !strings.Contains(prompt, "<opinion>") ||
+		strings.Contains(prompt, "send_message") || strings.Contains(prompt, "last point") || strings.Contains(prompt, "## 方案") {
 		t.Error("汇总轮应只引导发布结论和分歧")
 	}
 	const decision = "保留现有技术栈，补测两端一致性。"
@@ -217,7 +217,7 @@ func TestPeerDiscussionPublishesOpinionsOnce(t *testing.T) {
 			}
 			source := f.message(t, domain.MessageInput{Content: "你们讨论一下当前项目的技术栈"}, key("topic"))
 			first := takeBudgetedDiscussionRuns(t, ready, f.scope, a)[a.ID]
-			if !strings.Contains(first.request.SystemPrompt, "## 方案") || strings.Contains(first.request.SystemPrompt, "上一条观点") {
+			if !strings.Contains(first.request.SystemPrompt, "## 方案") || strings.Contains(first.request.SystemPrompt, "last point") {
 				t.Error("公开讨论首轮可展示方案，无需回应前一位成员")
 			}
 			bus := f.s.Events().(*coordination.Events)
@@ -267,7 +267,7 @@ func TestPeerDiscussionPublishesOpinionsOnce(t *testing.T) {
 			points := map[domain.ID]string{b.ID: "保留规则引擎能节省迁移成本。", c.ID: "我反对保留双进程，内存开销太高。"}
 			for _, member := range members {
 				req := peers[member.ID].request
-				if !strings.Contains(req.SystemPrompt, "上一条观点") || !strings.Contains(req.SystemPrompt, "<opinion>") {
+				if !strings.Contains(req.SystemPrompt, "last point") || !strings.Contains(req.SystemPrompt, "<opinion>") {
 					t.Error("公开讨论受邀者应回应上一条观点并可标明正式答复")
 				}
 				if req.CWD == root || projectFileText(t, req.CWD, "runtime") != "active" {
@@ -323,6 +323,38 @@ func TestPeerDiscussionPublishesOpinionsOnce(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPeerDiscussionRelaysPrivateAnswerWithoutSendTool(t *testing.T) {
+	f := newFixture(t)
+	lead, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{
+		Name: "发起人", ProviderID: "test", Tools: []domain.ToolName{domain.ToolReadHistory},
+	}, key("lead"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := f.member(t, "评审", domain.Permanent)
+	ready := budgetedDiscussionProvider(f)
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.message(t, domain.MessageInput{
+		Content: "请私下讨论一下技术栈，只告诉我结论", RecipientMemberIDs: []domain.ID{lead.ID, peer.ID},
+	}, key("private"))
+	first := takeBudgetedDiscussionRuns(t, ready, f.scope, lead)[lead.ID]
+	prompt := first.request.SystemPrompt
+	if strings.Contains(prompt, "send_message") || strings.Contains(prompt, "invite") || !strings.Contains(prompt, "selected teammates") {
+		t.Error("没有发送工具时应说明平台会将答复交给指定队友")
+	}
+	const point = "现有数据存储能复用，建议保留。"
+	first.finish <- point
+	reply := takeBudgetedDiscussionRuns(t, ready, f.scope, peer)[peer.ID]
+	if !strings.Contains(reply.request.Prompt, point) {
+		t.Fatal("指定队友未收到私下观点")
+	}
+	reply.finish <- "我同意。"
+	last := takeBudgetedDiscussionRuns(t, ready, f.scope, lead)[lead.ID]
+	last.finish <- "保留现有数据存储。"
 }
 
 func TestPeerDiscussionPrivateRecipientsReturnOneConclusion(t *testing.T) {
