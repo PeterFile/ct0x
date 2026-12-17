@@ -108,8 +108,10 @@ func TestPeerDiscussionSeparatesCoordinationFromOpinions(t *testing.T) {
 		{"contraction unclosed", "We've checked. <opinion>我先查看代码，I'd've kept it.", "I'd've kept it."},
 		{"contraction coordination", "我已通知 O'Neil。", ""},
 		{"plural possessive", "<opinion>Review the users' changes.</opinion>Keep the reviewers' notes private.", "Review the users' changes."},
+		{"plural surname", "<opinion>Check the O'Neils' notes.</opinion>Hide the reviewers' notes.", "Check the O'Neils' notes."},
 		{"plural inside quote", "<opinion>Keep 'see </opinion> examples' here.</opinion>Check the users' notes.", "Keep 'see </opinion> examples' here."},
 		{"plural next to quote", "<opinion>Check users' tags and quote '</opinion>' here.</opinion>Hidden.", "Check users' tags and quote '</opinion>' here."},
+		{"plural coordination", "我已通知 Users' Group。", ""},
 		{"protocol", "已阅读 `docs`。<opinion>你看看有没有遗漏？\n\n`a,b:c` 是合法键。</opinion>等补充。", "你看看有没有遗漏？\n\n`a,b:c` 是合法键。"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
