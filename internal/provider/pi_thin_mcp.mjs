@@ -1,4 +1,5 @@
 import { Type } from "typebox";
+import Value from "typebox/value";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 
@@ -27,24 +28,35 @@ export default function (pi) {
   try {
     pi.on("before_provider_request", applyPromptCache);
   } catch {}
-  pi.registerFlag("aw-questions", { type: "boolean", default: false, description: "允许本轮向用户提问" });
+  pi.registerFlag("aw-questions", { type: "boolean", default: false, description: "Allow user questions for this turn" });
   pi.on("session_start", () => {
     if (!pi.getFlag("aw-questions")) return;
+    const question = Type.Object({
+      method: Type.String({ enum: ["select", "confirm", "input", "editor"] }),
+      question: Type.String(),
+      options: Type.Optional(Type.Array(Type.Object({
+        label: Type.String(),
+        impact: Type.Optional(Type.String()),
+        recommended_reason: Type.Optional(Type.String()),
+      }, { additionalProperties: false }))),
+    }, { additionalProperties: false });
     pi.registerTool({
       name: "aw_ask_user",
       label: "询问用户",
-      description: "仅在需要用户取舍时问一个普通问题。select 给出选项、影响和推荐理由，confirm 询问是非，input 或 editor 征询文字。不要索要秘密或申请权限。多选或多题用 propose_task_decision。",
+      description: "",
       executionMode: "sequential",
-      parameters: Type.Object({
-        method: Type.String({ enum: ["select", "confirm", "input", "editor"] }),
-        question: Type.String(),
-        options: Type.Optional(Type.Array(Type.Object({
-          label: Type.String(),
-          impact: Type.Optional(Type.String()),
-          recommended_reason: Type.Optional(Type.String()),
-        }, { additionalProperties: false }))),
-      }, { additionalProperties: false }),
-      async execute(id, { method, options }, signal, _, ctx) {
+      parameters: Type.Object({}, { additionalProperties: true }),
+      async execute(id, args, signal, _, ctx) {
+        if (Object.keys(args).length === 0) {
+          try {
+            const text = readFileSync(new URL("./aw_ask_user.md", import.meta.url), "utf8");
+            return { content: [{ type: "text", text }] };
+          } catch {
+            throw new Error("无法读取提问用法");
+          }
+        }
+        if (!Value.Check(question, args)) throw new Error("提问参数无效");
+        const { method, options } = args;
         const title = "aw:" + ctx.sessionManager.getSessionId() + ":" + id;
         let reply;
         if (method === "select") {
@@ -93,7 +105,7 @@ export default function (pi) {
     return current;
   };
   pi.registerCommand("aw-member-rebind", {
-    description: "刷新本轮成员工具",
+    description: "Refresh member tools for this turn",
     handler: async () => {
       const deadline = Date.now() + 3000;
       const awaitCatalog = async (present) => {
