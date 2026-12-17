@@ -83,6 +83,9 @@ func TestPeerDiscussionSeparatesCoordinationFromOpinions(t *testing.T) {
 		{"empty tag", "请补充。<opinion></opinion>已邀请队友。", ""},
 		{"unclosed tag", "发送前的说明。<opinion>我先查看代码，建议保留原文件，等评审补充后再说。", "建议保留原文件。"},
 		{"unclosed coordination", "发送前的说明。<opinion>我先查看文件，请大家再补充一下。", ""},
+		{"repeated open", "<opinion>发送前的说明。<opinion>建议保留原文件。", "建议保留原文件。"},
+		{"repeated empty", "<opinion>发送前的说明。<opinion></opinion>", ""},
+		{"unclosed quote", "<opinion>请保留引用。\n> <opinion>样例</opinion>\n实际是文本。", "请保留引用。\n> <opinion>样例</opinion>\n实际是文本。"},
 		{"unclosed code", "<opinion>示例中的 `</opinion>` 是文本，保留原文。", "示例中的 `</opinion>` 是文本，保留原文。"},
 		{"mixed", "我先查看文件，提交失败时，先检查事务是否已回滚，我还在等待队友回复。", "提交失败时，先检查事务是否已回滚。"},
 		{"technical question", "我先阅读代码，你看看有没有遗漏失败重试的路径？", "你看看有没有遗漏失败重试的路径？"},
@@ -92,6 +95,7 @@ func TestPeerDiscussionSeparatesCoordinationFromOpinions(t *testing.T) {
 		{"quoted process", "日志显示“我先查看仓库，正在等待队友回复。”，需要换成具体错误。", "日志显示“我先查看仓库，正在等待队友回复。”，需要换成具体错误。"},
 		{"fence", "我先查看仓库。\n```text\n我先查看文件。<opinion>示例</opinion>\n```", "```text\n我先查看文件。<opinion>示例</opinion>\n```"},
 		{"tagged quote", "<opinion>建议改掉这行提示。\n> 我正在等待回复。</opinion>", "建议改掉这行提示。\n> 我正在等待回复。"},
+		{"quote before status", "<opinion>建议修改文案。\n> 我正在等待回复。</opinion>已通知成员。", "建议修改文案。\n> 我正在等待回复。"},
 		{"protocol", "已阅读 `docs`。<opinion>你看看有没有遗漏？\n\n`a,b:c` 是合法键。</opinion>等补充。", "你看看有没有遗漏？\n\n`a,b:c` 是合法键。"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

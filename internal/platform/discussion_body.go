@@ -26,16 +26,23 @@ var discussionPreamble = regexp.MustCompile(`^(?:\s*(?:` + waitingClause + `|` +
 var trailingWait = regexp.MustCompile(`(?:[，,]\s*` + waitingClause + `\s*)+$`)
 
 func discussionBody(text string) string {
+	const openTag, closeTag = "<opinion>", "</opinion>"
 	masked := discussionLiteral.ReplaceAllStringFunc(text, func(literal string) string {
+		if strings.HasPrefix(strings.TrimSpace(literal), ">") {
+			if quote, tail, ok := strings.Cut(literal, closeTag); ok && !strings.Contains(quote, openTag) {
+				return strings.Repeat("\x00", len(quote)) + closeTag + strings.Repeat("\x00", len(tail))
+			}
+		}
 		return strings.Repeat("\x00", len(literal))
 	})
-	if i := strings.Index(masked, "<opinion>"); i >= 0 {
-		start := i + len("<opinion>")
-		opinion, _, complete := strings.Cut(text[start:], "</opinion>")
-		if !complete {
-			return ""
+	if i := strings.Index(masked, openTag); i >= 0 {
+		text, masked = text[i:], masked[i:]
+		body, _, complete := strings.Cut(masked, closeTag)
+		start := strings.LastIndex(body, openTag) + len(openTag)
+		if complete {
+			return strings.TrimSpace(text[start:len(body)])
 		}
-		return strings.TrimSpace(opinion)
+		text, masked = text[start:], masked[start:]
 	}
 	const stops = "。；！？!?;\n"
 	var out strings.Builder
