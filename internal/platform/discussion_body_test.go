@@ -99,6 +99,14 @@ func TestPeerDiscussionSeparatesCoordinationFromOpinions(t *testing.T) {
 		{"quoted start example", "<opinion>正文：\n> 请使用 `<opinion>` 标记。</opinion>内部交流不要公开。", "正文：\n> 请使用 `<opinion>` 标记。"},
 		{"quoted end example", "<opinion>正文：\n> 请使用 `</opinion>` 标记。\n补充意见。", "正文：\n> 请使用 `</opinion>` 标记。\n补充意见。"},
 		{"quoted pair", "<opinion>正文：\n> <opinion>样例</opinion></opinion>隐藏内容。", "正文：\n> <opinion>样例</opinion>"},
+		{"contraction after answer", "<opinion>Don't merge.</opinion>I'll send the private notes later.", "Don't merge."},
+		{"contraction before answer", "We've agreed. <opinion>请保留 Alice's patch。</opinion>不发布。", "请保留 Alice's patch。"},
+		{"contraction before quote", "<opinion>It's safe to quote '</opinion>' here.</opinion>内部记录。", "It's safe to quote '</opinion>' here."},
+		{"contraction and code", "We've checked `'a'`. <opinion>Don't strip `'</opinion>'`.</opinion>I'll follow up.", "Don't strip `'</opinion>'`."},
+		{"contraction inside quote", "<opinion>示例 'Don't use </opinion> here' 仍是正文。</opinion>内部记录。", "示例 'Don't use </opinion> here' 仍是正文。"},
+		{"contraction inside Chinese quote", "<opinion>保留‘Don’t write </opinion> here’和“引文”。</opinion>内部记录。", "保留‘Don’t write </opinion> here’和“引文”。"},
+		{"contraction unclosed", "We've checked. <opinion>我先查看代码，I'd've kept it.", "I'd've kept it."},
+		{"contraction coordination", "我已通知 O'Neil。", ""},
 		{"protocol", "已阅读 `docs`。<opinion>你看看有没有遗漏？\n\n`a,b:c` 是合法键。</opinion>等补充。", "你看看有没有遗漏？\n\n`a,b:c` 是合法键。"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
