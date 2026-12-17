@@ -1,0 +1,1 @@
+Manage shared channel to-dos without starting work. Use pagination only for list. Link a task in this channel via task_id to follow its status. Set done only for unlinked to-dos.

@@ -1,0 +1,1 @@
+Confirm an item from work_inputs only after completing it. Set work_input_id to the item's id. Receiving or reading it is insufficient. Unconfirmed items block task completion.

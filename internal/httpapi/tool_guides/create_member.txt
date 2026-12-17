@@ -1,0 +1,2 @@
+As the channel administrator, assemble a team by role. You can invite an existing member via invite_member_id or select an approved profile via profile_id. Never supply both.
+For an admitted task, include task_id. For multiple chat requests, specify the relevant source_message_id from this turn. Adding a member assigns no work. The task owner uses delegate_work to assign it.

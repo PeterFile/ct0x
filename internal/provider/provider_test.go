@@ -203,7 +203,7 @@ func TestProviderFixture(t *testing.T) {
 			if strings.HasPrefix(mode, "warm") && !fixtureMCP(endpoint, authorization, "initialize") {
 				os.Exit(20)
 			}
-			tools := map[string]any{"read_history": map[string]any{}}
+			tools := map[string]any{"read_history": map[string]any{}, "read_tool_guide": map[string]any{}}
 			if mode == "warm-schema-changed" {
 				properties := map[string]any{"content": map[string]any{"type": "string"}}
 				if authorization == "Bearer first-claim" {
