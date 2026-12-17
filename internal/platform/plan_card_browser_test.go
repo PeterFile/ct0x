@@ -47,7 +47,7 @@ func TestPlanCardBrowser(t *testing.T) {
 			}
 			text = "可以一起讨论。"
 			if strings.Contains(req.Prompt, discuss) {
-				if !strings.Contains(req.SystemPrompt, "## 方案") {
+				if readTurn(t, req).ProposalHeading != "## 方案" {
 					t.Error("普通讨论未提供可选的方案展示格式")
 				}
 				text = "## 方案\n\n建议保留现有 CSV 表头，避免影响旧版导入。\n\n1. 补充空文件示例。\n2. 说明日期列的 [格式约定](https://example.invalid/format)。"

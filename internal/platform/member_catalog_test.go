@@ -78,18 +78,19 @@ func TestTurnMemberCatalog(t *testing.T) {
 	}
 	check("接话人", admin, []string{"channel_todos", "coordinate_task", "create_member", "create_task", "read_task_progress", "read_attachment"}, []string{"delegate_work", "handback_work", "confirm_work_input", "search_skills", "load_skill", "create_skill_draft"})
 	check("负责人", work, []string{"delegate_work", "handback_work", "confirm_work_input", "propose_task_decision", "search_skills", "load_skill", "create_skill_draft"}, []string{"create_member", "create_task"})
-	if prompt := work.request.SystemPrompt; !strings.Contains(prompt, "You own this task") || !strings.Contains(prompt, "work_inputs") ||
-		strings.Contains(prompt, "original project directory") || strings.Contains(prompt, "原目录") {
+	ownerPrompt := work.request.SystemPrompt + readTurn(t, work.request).Instructions
+	if !strings.Contains(work.request.SystemPrompt, "You own this task") || !strings.Contains(ownerPrompt, "work_inputs") ||
+		strings.Contains(ownerPrompt, "original project directory") || strings.Contains(ownerPrompt, "原目录") {
 		t.Error("无目录任务应交代补充要求的处理职责，不能要求核对原目录")
 	}
 	for _, duty := range []string{"confirmation tool", "only after completing", "verify", "user's language", "after delegating",
 		"all reports arrive", "any delegation fails", string(f.coordinator.ID), "task ID", "role you need"} {
-		if !strings.Contains(work.request.SystemPrompt, duty) {
+		if !strings.Contains(ownerPrompt, duty) {
 			t.Errorf("负责人缺少职责说明 %q", duty)
 		}
 	}
 	for _, name := range []string{"confirm_work_input", "delegate_work", "send_message", "propose_task_decision"} {
-		if strings.Contains(work.request.SystemPrompt, name) || strings.Count(work.request.Prompt, `"`+name+`"`) != 1 {
+		if strings.Contains(ownerPrompt, name) || strings.Count(work.request.Prompt, `"`+name+`"`) != 1 {
 			t.Errorf("工具 %s 应仅在本轮名单中出现一次", name)
 		}
 	}

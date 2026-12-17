@@ -111,8 +111,13 @@ func TestIndependentRepliesInSharedProject(t *testing.T) {
 	bus := f.s.Events().(*coordination.Events)
 	notes := map[domain.ID]string{a.ID: "补充自动化验证。", b.ID: "优化内存管理。"}
 	names := map[domain.ID]string{a.ID: "测试计划.txt", b.ID: "memory.toml"}
+	authors := map[domain.ID]string{a.ID: a.Name, b.ID: b.Name}
 	for member, run := range runs {
 		req := run.request
+		turn := readTurn(t, req)
+		if turn.ReplyAs != authors[member] || !strings.Contains(turn.Instructions, "reply independently") || turn.ProposalHeading != "" {
+			t.Error("独立答复缺少当前成员身份或混入主频道的方案卡")
+		}
 		if req.CWD == root || !req.SingleUse || req.NativeSessionID != "" || !strings.Contains(req.Prompt, pairRequest) ||
 			strings.Contains(req.SystemPrompt+req.Prompt, root) || projectFileText(t, req.CWD, "建议.md") != "原有草稿" {
 			t.Fatal("没有隔开工作目录，或丢失项目资料与原话")

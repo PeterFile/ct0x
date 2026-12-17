@@ -18,6 +18,27 @@ func message(sequence int64, content string) domain.Message {
 	return domain.Message{ID: domain.ID(fmt.Sprintf("m%d", sequence)), Scope: scope, Sequence: sequence, Content: content}
 }
 
+func TestTurnControlsCountTowardsBudget(t *testing.T) {
+	in := Input{Scope: scope, Responsibility: "接话人", Pending: []domain.Message{message(2, "请保留原话")},
+		TurnControls: TurnControls{TurnInstructions: "Answer only this question.", CanAsk: true, ProposalHeading: "## 方案"}}
+	for _, after := range []int64{0, 1} {
+		in.AfterSequence, in.MaxBytes = after, 4096
+		raw, err := Build(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got packet
+		if err := json.Unmarshal(raw, &got); err != nil || got.TurnControls != in.TurnControls || len(got.Pending) != 1 || got.Pending[0].Content != in.Pending[0].Content {
+			t.Fatalf("缺少本轮指引或原话，after=%d", after)
+		}
+		in.MaxBytes = len(raw) - 1
+		var budget *BudgetError
+		if _, err := Build(in); !errors.As(err, &budget) || budget.Required != len(raw) {
+			t.Fatalf("本轮指引应计入不可裁剪的上下文，after=%d err=%v", after, err)
+		}
+	}
+}
+
 func TestDiscussionCandidateBudget(t *testing.T) {
 	in := Input{Scope: scope, Responsibility: "接话人", Pending: []domain.Message{message(1, "讨论一下")}, MaxBytes: 4096,
 		Teammates: []Teammate{{ID: "a", Name: "甲", Role: "开发"}}}

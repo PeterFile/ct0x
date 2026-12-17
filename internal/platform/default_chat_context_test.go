@@ -45,7 +45,7 @@ func TestDefaultFollowupRebuildRetainsRecentAndQuotedMessages(t *testing.T) {
 	if strings.Contains(req.Prompt, "过去的闲聊0") || strings.Contains(req.Prompt, strings.Repeat("具体输出。", 64)) {
 		t.Fatal("带入了陈旧闲聊或整段输出")
 	}
-	if strings.Contains(req.SystemPrompt, "small edits directly") || strings.Contains(req.SystemPrompt, "separate worktree") || strings.Contains(req.SystemPrompt, "original directory") {
+	if prompt := req.SystemPrompt + readTurn(t, req).Instructions; strings.Contains(prompt, "small edits directly") || strings.Contains(prompt, "separate worktree") || strings.Contains(prompt, "original directory") {
 		t.Fatal("未选择目录时仍引导成员修改或提交项目文件")
 	}
 	t.Logf("followup_prompt_bytes=%d system_bytes=%d", len(req.Prompt), len(req.SystemPrompt))

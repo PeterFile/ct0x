@@ -82,7 +82,7 @@ func TestDiscussionCandidatesInCurrentAndResumedChat(t *testing.T) {
 	}
 	_, latest := ask("品牌推广准备做什么？", marketing, marketing.ID)
 	first, _ := ask("你们讨论一下当前项目的技术栈", lead)
-	if !strings.Contains(first.SystemPrompt, "expertise over recent activity") || !strings.Contains(first.SystemPrompt, "five people counting yourself") {
+	if prompt := readTurn(t, first).Instructions; !strings.Contains(prompt, "expertise over recent activity") || !strings.Contains(prompt, "five people counting yourself") {
 		t.Error("按专业相关性优先选人，自动讨论含发起人最多五人")
 	}
 	initial := cards(first)
