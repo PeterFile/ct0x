@@ -96,14 +96,16 @@ func TestChatSharesPhysicalGitDirectory(t *testing.T) {
 	if run, err := f.s.AgentRun(f.ctx, turn); err != nil || run.WorkspaceAccess != "项目原目录" {
 		t.Fatalf("工作位置失真 %q %v", run.WorkspaceAccess, err)
 	}
-	send(g, reviewer, "请查看 git status 和提交历史，不要提交")
-	if got := nextRun(t, f.p); got.CWD != second {
-		t.Fatal("只读查询被阻塞")
+	for i, body := range []string{"请查看 git status 和提交历史，不要提交", "把评估表提交到仓库的输出目录"} {
+		send(g, reviewer, body)
+		if got := nextRun(t, f.p); got.CWD != second {
+			t.Fatalf("普通操作被阻塞 %q", body)
+		}
+		waitFor(t, func() bool {
+			runs, err := g.s.AgentRuns(g.ctx, g.scope, reviewer.ID, domain.PageQuery{})
+			return err == nil && len(runs.Items) == i+1 && runs.Items[0].State == domain.RunSucceeded
+		})
 	}
-	waitFor(t, func() bool {
-		runs, err := g.s.AgentRuns(g.ctx, g.scope, reviewer.ID, domain.PageQuery{})
-		return err == nil && len(runs.Items) == 1 && runs.Items[0].State == domain.RunSucceeded
-	})
 	send(g, reviewer, "请切换到 feature 分支")
 	if _, err := f.s.CancelAttempt(f.ctx, f.scope.ProjectID, turn, key("stop")); err != nil {
 		t.Fatal(err)
