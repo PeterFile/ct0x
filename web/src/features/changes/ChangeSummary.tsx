@@ -35,21 +35,31 @@ function worktreeSource(run: RunChanges) {
 }
 
 export function changeOverview(run: RunChanges) {
-  const attribution = run.attribution === "isolated" ? (run.member_name || run.member_id) + "的改动" :
-    run.attribution === "conflict" ? "有冲突" : "运行期间观察到，归属不确定";
-  const source = run.source === "native" ? ["原目录", attribution, statuses[run.run_state]] :
-    [worktreeSource(run), attribution];
-  return { source: source.filter(Boolean).join(" · "), counts: <LineCounts files={run.files} /> };
+  const changed = run.files.filter(file => file.attribution !== "conflict");
+  const conflicts = run.files.length - changed.length;
+  const label = [
+    conflicts && conflicts + " 个文件有冲突",
+    changed.length && changed.length + " 个文件有变更",
+  ].filter(Boolean).join(" · ");
+  const source = run.source === "native" ? [!conflicts && "原目录"] : [worktreeSource(run)];
+  if (conflicts) {
+    source.push(changed.length ? "冲突文件未写入原目录" : "未写入原目录");
+    if (changed.some(file => file.attribution !== "isolated")) source.push("部分文件归属不确定");
+  } else {
+    source.push(run.attribution === "isolated" ? (run.member_name || run.member_id) + "的改动" : "运行期间观察到，归属不确定");
+  }
+  if (run.source === "native") source.push(statuses[run.run_state]);
+  return { label, source: source.filter(Boolean).join(" · "), counts: <LineCounts files={changed} /> };
 }
 
 export function ChangeSummary({ run, onLocate }: ChangeProps) {
   const [open, setOpen] = useState(false);
   if (!run.files.length) return null;
-  const { counts, source } = changeOverview(run);
+  const { counts, source, label } = changeOverview(run);
   return <>
     <button type="button" className="change-summary" aria-haspopup="dialog" onClick={() => setOpen(true)}>
       <Icon name="file" size={16} />
-      <span>{run.files.length} 个文件有变更</span>
+      <span>{label}</span>
       {counts}
       {run.partial && <small>记录不完整</small>}
       <span className="change-source">{source}</span>
