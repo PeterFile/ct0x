@@ -104,12 +104,12 @@ func TestChatFileInstructionsMatchWorkLocation(t *testing.T) {
 		want          []string
 		omit          []string
 	}{
-		{"暂缓写入", hold, true, true, []string{"Do not modify files or assign work this turn", "Do not enter the original directory"}, []string{"small edits directly", "Git", "coordinate_task append", "create_task", "writes back each file"}},
-		{"无目录暂缓", hold, false, false, []string{"Do not modify files or assign work this turn"}, []string{"small edits directly", "Git", "coordinate_task append", "create_task"}},
-		{"长文末尾暂缓", strings.Repeat("x", 16<<10) + "。先不要落盘", false, false, []string{"Do not modify files or assign work this turn"}, []string{"create_task"}},
-		{"背景要求", "上次说要开发插件，先修改导出", false, false, []string{"Do not modify files or assign work this turn"}, []string{"create_task"}},
+		{"暂缓写入", hold, true, true, []string{"Do not modify files or assign work this turn", "Do not enter the original directory"}, []string{"small edits directly", "Git", "append the user's original message", "Assign substantial", "writes back each file"}},
+		{"无目录暂缓", hold, false, false, []string{"Do not modify files or assign work this turn"}, []string{"small edits directly", "Git", "append the user's original message", "Assign substantial"}},
+		{"长文末尾暂缓", strings.Repeat("x", 16<<10) + "。先不要落盘", false, false, []string{"Do not modify files or assign work this turn"}, []string{"Assign substantial"}},
+		{"背景要求", "上次说要开发插件，先修改导出", false, false, []string{"Do not modify files or assign work this turn"}, []string{"Assign substantial"}},
 		{"引用旧要求", "请把“暂不开工”‘暂停’「不要修改文件」『私下讨论』\"暂不动文件\"'先别执行'`不要落盘`写进文案", true, false, []string{"small edits directly"}, []string{"Do not modify files"}},
-		{"原目录小活", "把标题改短一点", true, false, []string{"small edits directly in the current project", "Preserve drafts"}, []string{"Do not modify files", "separate worktree"}},
+		{"原目录小活", "把标题改短一点", true, false, []string{"small edits directly in the current project", "Preserve drafts", "append the user's original message", "Assign substantial", "relevant files in the original directory"}, []string{"Do not modify files", "separate worktree"}},
 		{"独立副本", "把标题改短一点", true, true, []string{"Do not enter the original directory", "writes back each file"}, []string{"small edits directly in the current project", "Git", "Do not modify files"}},
 		{"指定提交", "请提交当前改动", true, true, []string{"separate worktree", "only the requested changes", "Preserve drafts"}, []string{"Do not enter the original directory", "Do not modify files"}},
 	} {

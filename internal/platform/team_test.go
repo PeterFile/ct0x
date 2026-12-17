@@ -563,7 +563,8 @@ func TestHandbackUsesAllowedReportReader(t *testing.T) {
 	if err != nil || len(page.Items) != 1 || page.Items[0].ID != report.ID || page.Items[0].Content != report.Report {
 		t.Fatalf("接话人未能读到交回的报告 %v", err)
 	}
-	if strings.Contains(chat.request.SystemPrompt, "read_task_progress") || !strings.Contains(chat.request.SystemPrompt, "read_history") {
+	if prompt := chat.request.SystemPrompt; strings.Contains(prompt, "task progress") || strings.Contains(prompt, "kind=report") ||
+		!strings.Contains(prompt, "report in channel history") || !strings.Contains(prompt, "source message") {
 		t.Fatal("接话提示未按本轮工具权限指引成员读取报告")
 	}
 }
