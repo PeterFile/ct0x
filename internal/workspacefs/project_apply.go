@@ -19,6 +19,7 @@ import (
 )
 
 var applyingProjectPaths sync.Map
+var ErrProjectApplyUnknown = errors.New("无法核实项目文件写入结果")
 
 func ApplyProjectEdit(ctx context.Context, source NativeInventoryRoot, edit ProjectEdit, recoveryDir string) (out ProjectApplyResult, err error) {
 	if err := ctx.Err(); err != nil {
@@ -256,20 +257,27 @@ func (out ProjectApplyResult) install(dir *os.Root, fd int, name, stage string, 
 			if swap {
 				next, info, inspectErr := readApplyFile(dir, name)
 				if inspectErr != nil || !os.SameFile(candidate, info) || !sameProjectFile(out.Result, next) {
-					return errors.Join(ErrConflict, err, inspectErr)
+					return errors.Join(ErrProjectApplyUnknown, ErrConflict, err, inspectErr)
 				}
 			}
-			return errors.Join(ErrConflict, err, renameProjectFile(fd, stage, name, swap))
+			if restoreErr := renameProjectFile(fd, stage, name, swap); restoreErr != nil {
+				return errors.Join(ErrProjectApplyUnknown, ErrConflict, err, restoreErr)
+			}
+			return errors.Join(ErrConflict, err)
 		}
 		if err := removeStage(dir, stage, original); err != nil {
-			return err
+			return errors.Join(ErrProjectApplyUnknown, err)
 		}
 	}
 	actual, info, err := readApplyFile(dir, name)
 	if err != nil || !sameProjectFile(actual, out.Result) || candidate != nil && !os.SameFile(info, candidate) {
-		return errors.Join(ErrConflict, err)
+		return errors.Join(ErrProjectApplyUnknown, ErrConflict, err)
 	}
 	return nil
+}
+
+func (version *ProjectFile) Version() string {
+	return projectApplyVersion(version)
 }
 
 func projectApplyVersion(version *ProjectFile) string {

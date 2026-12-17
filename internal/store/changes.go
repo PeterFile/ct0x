@@ -64,14 +64,58 @@ const visibleChanges = ` FROM run_changes x
 	JOIN turns t ON t.id=x.turn_id AND t.project_id=x.project_id AND t.channel_id=x.channel_id
 	LEFT JOIN attempts a ON a.id=x.attempt_id AND a.turn_id=t.id AND a.task_id=t.task_id`
 
+func (r repository) ProjectVersionWriters(turn domain.Turn) (map[string]domain.ProjectFileVersion, error) {
+	writers := make(map[string]domain.ProjectFileVersion)
+	rows, err := r.tx.QueryContext(r.ctx, `SELECT v.key,x.turn_id,m.name,v.value,x.created_at<?5
+		FROM root_budget_deliveries q
+		JOIN messages origin ON origin.id=q.root_message_id
+		JOIN run_changes x ON x.project_id=q.project_id AND x.channel_id=q.channel_id AND x.created_at>=origin.created_at
+		JOIN turns t ON t.id=x.turn_id AND t.project_id=q.project_id AND t.channel_id=q.channel_id
+		JOIN root_budget_deliveries b ON b.delivery_id=t.delivery_id AND b.project_id=q.project_id AND b.channel_id=q.channel_id
+		JOIN channel_members m ON m.id=t.member_id AND m.project_id=t.project_id AND m.channel_id=t.channel_id
+		CROSS JOIN audit_events e INDEXED BY idx_audit_events_entity ON e.entity_type='turn' AND e.entity_id=t.id
+			AND e.project_id=t.project_id AND e.channel_id=t.channel_id AND e.actor_id=t.member_id
+			AND e.event_type='project_versions_applied'
+		CROSS JOIN json_each(e.payload_json) v
+		WHERE q.project_id=?1 AND q.channel_id=?2 AND q.delivery_id=?3 AND q.recipient_id=?4
+			AND (x.created_at>=?5 OR b.root_message_id=q.root_message_id)
+		ORDER BY e.seq`, turn.ProjectID, turn.ChannelID, turn.DeliveryID, turn.MemberID, stamp(turn.CreatedAt))
+	if err != nil {
+		return nil, dbError(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var file string
+		var version domain.ProjectFileVersion
+		if err := rows.Scan(&file, &version.RunID, &version.MemberName, &version.Version, &version.BeforeStart); err != nil {
+			return nil, dbError(err)
+		}
+		writers[file] = version
+	}
+	return writers, dbError(rows.Err())
+}
+
+func (r repository) RelatedProjectJournals(turn domain.Turn) ([]domain.TurnExecutionRoot, error) {
+	return readList(r, scanTurnExecutionRoot, `SELECT r.turn_id,r.node_id,r.resource_key,r.project_id,r.channel_id,
+		'',r.member_id,r.source_root_id,'',r.resolved_root,r.created_at,0
+		FROM root_budget_deliveries q
+		JOIN root_budget_deliveries b ON b.project_id=q.project_id AND b.channel_id=q.channel_id AND b.root_message_id=q.root_message_id
+		JOIN turns t ON t.delivery_id=b.delivery_id AND t.project_id=b.project_id AND t.channel_id=b.channel_id AND t.member_id=b.recipient_id
+		JOIN turn_execution_roots r ON r.turn_id=t.id AND r.member_id=t.member_id AND r.source_root_id=t.project_id
+		JOIN projects p ON p.id=t.project_id AND p.node_id=r.node_id
+		WHERE q.project_id=? AND q.channel_id=? AND q.delivery_id=? AND q.recipient_id=? AND t.id<>?
+			AND t.task_id IS NULL AND r.resource_key<>p.root_resource_key AND r.resolved_root<>p.root_path
+			AND (t.state IN `+activeRunStates+` OR t.state IN ('failed_reconciled','aborted_after_crash'))`,
+		turn.ProjectID, turn.ChannelID, turn.DeliveryID, turn.MemberID, turn.ID)
+}
+
 func (r repository) Changes(scope domain.Scope, q domain.ChangesQuery) (domain.Page[domain.RunChanges], error) {
-	query := `SELECT x.project_id,x.channel_id,c.name,x.turn_id,COALESCE(x.attempt_id,''),COALESCE(t.task_id,''),COALESCE(k.title,''),t.member_id,m.name,COALESCE(b.root_message_id,d.message_id),
+	query := `SELECT x.project_id,x.channel_id,c.name,x.turn_id,COALESCE(x.attempt_id,''),COALESCE(t.task_id,''),COALESCE(k.title,''),t.member_id,m.name,d.message_id,
 		x.reply_message_id,x.created_at,x.source,t.state,COALESCE(a.worktree_base_commit,''),x.revision,COALESCE(a.worktree_state,''),x.files_json,x.partial` +
 		visibleChanges + `
 		LEFT JOIN tasks k ON k.id=t.task_id AND k.project_id=t.project_id AND k.channel_id=t.channel_id
 		JOIN channel_members m ON m.id=t.member_id AND m.project_id=t.project_id AND m.channel_id=t.channel_id
 		JOIN deliveries d ON d.id=t.delivery_id AND d.project_id=t.project_id AND d.channel_id=t.channel_id
-		LEFT JOIN root_budget_deliveries b ON b.delivery_id=d.id AND t.task_id IS NULL AND b.actor_id=t.member_id AND b.directed=0
 		WHERE x.project_id=?`
 	query, args := optionalFilter(query, "x.channel_id", scope.ChannelID, []any{scope.ProjectID})
 	query, args = optionalFilter(query, "t.task_id", q.TaskID, args)

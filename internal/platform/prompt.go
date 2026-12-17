@@ -22,7 +22,6 @@ const maxPromptBytes = 64 << 10
 type preparedRun struct {
 	request        domain.RunRequest
 	discussion     discussionStage
-	document       independentDocument
 	canAsk         bool
 	nativeBaseline domain.NativeInventoryReference
 	sequence       int64
@@ -90,12 +89,13 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			if err != nil {
 				return err
 			}
-			if independentWake(job.wakeup.Reason) {
+			if job.wakeup.Reason == independentReply {
 				if !discussionMember(p, job.member) {
 					return domain.Forbidden
 				}
-				if job.wakeup.Reason == independentReply {
-					req.SystemPrompt += mainChatPrompt + " 直接完成自己的一份并独立答复用户，不转派、不等队友、不代替他人答复。"
+				req.SystemPrompt += " 你是" + strconv.Quote(job.member.Name) + "。直接完成自己的一份并独立答复用户，不转派、不等队友、不代替他人答复。"
+				if job.view.mode != discussionView {
+					req.SystemPrompt += mainChatPrompt + " 新建文件时尊重用户指定的路径。未指定时自选能区分作者和内容的文件名。答复简述观点和实际修改的相对路径。"
 				}
 			} else if input.SubareaID != "" {
 				area, err := subareaCard(tx, scope, input.SubareaID)
@@ -229,20 +229,20 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if tree := job.attempt.Worktree; tree != nil {
 			req.CWD = tree.Path
 			input.Worktree = &contextpack.WorktreeTarget{Path: tree.Path, Instruction: "本轮使用独立 Git 工作树。请用原生工具在这里修改和验证，完成后说明结果。用户可查看差异并手动合回。"}
+		} else if job.view.mode != originalProject {
+			req.CWD, req.SingleUse = job.view.work.Path, true
+			req.SystemPrompt += " 当前工作目录是本轮独立的项目文件副本。按相对路径查阅项目和文件引用，不要进入原目录。"
+			if job.view.mode == discussionView {
+				req.SystemPrompt += " 本轮仅答复，不改动文件，不派工。"
+			} else {
+				req.SystemPrompt += " 只在这里用原生工具完成本轮文件操作。正常结束时平台逐文件核对写入，保留用户已有修改。"
+			}
 		} else if job.project.RootPath != "" {
 			root, err := checkedNodeRoot(job.node.ResolveRoot, job.project.RootPath, job.project.RootResourceKey)
 			if err != nil {
 				return err
 			}
 			req.CWD = root.LocalPath
-		}
-		if job.wakeup.Reason == independentDraft || job.wakeup.Reason == independentPublish {
-			if req.CWD == "" {
-				return domain.PreconditionFailed
-			}
-			if err := prepareIndependentDocument(tx, job, &input, &plan); err != nil {
-				return err
-			}
 		}
 		reader := access{turn: job.turn, member: job.member, task: task}
 		shared, err := sharedExperience(tx, job.wakeup, reader)
@@ -348,7 +348,11 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			if err != nil {
 				return nil, err
 			}
-			input.ReferenceRoots = referenceRoots(tx, scope, req.CWD, input.Pending, input.History)
+			referenceRoot := req.CWD
+			if job.view.mode != originalProject {
+				referenceRoot = job.project.RootPath
+			}
+			input.ReferenceRoots = referenceRoots(tx, scope, referenceRoot, input.Pending, input.History)
 			packed, err := contextpack.Build(input)
 			if err != nil {
 				return nil, err

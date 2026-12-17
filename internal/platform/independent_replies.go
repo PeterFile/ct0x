@@ -25,15 +25,12 @@ var pairAddress = regexp.MustCompile(followupPrefix + `(?:你们(?:[两2][个人
 var groupAddress = regexp.MustCompile(followupPrefix + `(?:你们|大家|各位|所有人|所有成员)\s*[,，]?\s*`)
 var explicitAddress = regexp.MustCompile(followupPrefix)
 var pairDirective = regexp.MustCompile(`^(?:` + pairLocation + pairDivision + `|` + pairDivision + `(?:` + pairLocation + `)?)` +
-	`(?:写|编写|新建|创建|修改|改|编辑|更新|调整|新增|补充|修复|实现|提交|给|列|提|做|说|谈|讲|分享|发表|回答|回复|整理|分析|总结|评估|检查|核对|完成|输出)`)
+	`(写|编写|新建|创建|修改|改|编辑|更新|调整|新增|补充|修复|实现|提交|给|列|提|做|说|谈|讲|分享|发表|回答|回复|整理|分析|总结|评估|检查|核对|完成|输出)`)
 var independentHold = regexp.MustCompile(`^` + currentWorkPrefix + `(?:[仅只](?:作|供)?讨论|(?:这|那)?[仅只]?是(?:一个|个)?(?:例子|示例)|` +
 	`(?:不要|别|勿|暂不)(?:写|修改|改|更新|创建|新建)|(?:等待?|待)(?:我|我来)?(?:确认|批准|同意))`)
 var pastIndependentAction = regexp.MustCompile(`^(?:过|了|的是)`)
 
-func independentRequest(m domain.Message) independentAudience {
-	if m.TaskID != "" || m.SubareaID != "" || m.ReplyToMessageID != "" {
-		return noIndependentRequest
-	}
+func independentBody(m domain.Message) (independentAudience, string) {
 	audience := independentPair
 	address := pairAddress.FindString(m.Content)
 	if address == "" {
@@ -41,25 +38,47 @@ func independentRequest(m domain.Message) independentAudience {
 		address = groupAddress.FindString(m.Content)
 		if address == "" {
 			if len(m.RecipientMemberIDs) < 2 {
-				return noIndependentRequest
+				return noIndependentRequest, ""
 			}
 			address = explicitAddress.FindString(m.Content)
 		}
 	}
-	if strings.ContainsAny(m.Content, "？?") || messageWorkIntent(m) != workPossible {
+	return audience, m.Content[len(address):]
+}
+
+func independentSpeech(body string) bool {
+	if matched := pairDirective.FindStringSubmatch(body); matched != nil {
+		switch matched[1] {
+		case "说", "谈", "讲", "分享", "发表", "回答", "回复":
+			return true
+		}
+	}
+	return false
+}
+
+func independentRequest(m domain.Message) independentAudience {
+	if m.TaskID != "" || m.SubareaID != "" || m.ReplyToMessageID != "" {
 		return noIndependentRequest
 	}
-	body := m.Content[len(address):]
+	audience, body := independentBody(m)
+	if audience == noIndependentRequest || strings.ContainsAny(m.Content, "？?") {
+		return noIndependentRequest
+	}
 	directive := pairDirective.FindString(body)
 	if directive == "" || pastIndependentAction.MatchString(body[len(directive):]) {
 		return noIndependentRequest
 	}
-	current := false
+	speech := independentSpeech(body)
+	current, speechOnly := false, false
 	held := currentWorkClause(body, func(clause string) bool {
 		current = current || strings.HasPrefix(clause, strings.ToLower(directive))
-		return independentHold.MatchString(clause)
+		if speech && (filePauseDirective.MatchString(clause) || chatDisplayDirective.MatchString(clause)) {
+			speechOnly = true
+			return false
+		}
+		return independentHold.MatchString(clause) || workHoldClause(clause) || discussionOnlyDirective.MatchString(clause)
 	})
-	if !current || held {
+	if !current || held || !speechOnly && messageWorkIntent(m) != workPossible {
 		return noIndependentRequest
 	}
 	return audience
@@ -106,13 +125,9 @@ func (s *Service) routeIndependentReplies(tx domain.Transaction, events *[]domai
 	if unavailable {
 		return finishMessageRoute(tx, events, intent, source, nil, domain.MessageRouteUnavailable, "指定的成员未能全部接话，请检查成员状态或重新安排", nil)
 	}
-	reason := independentReply
-	if audience == independentPair && setup.project.RootPath != "" && separateDocuments(source.Content) {
-		reason = independentDraft
-	}
 	var deliveries []domain.Delivery
 	for _, member := range members {
-		d, err := enqueue(tx, events, source, member, domain.Wakeup{Reason: reason})
+		d, err := enqueue(tx, events, source, member, domain.Wakeup{Reason: independentReply})
 		if err != nil {
 			return err
 		}

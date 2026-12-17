@@ -34,6 +34,7 @@ type run struct {
 	nativeBefore     *workspacefs.NativeSamples
 	projectBefore    *workspacefs.ProjectSnapshot
 	gitCommon        *gitDirectory
+	view             projectRunView
 }
 
 func (s *Service) Start(ctx context.Context) error {
@@ -447,7 +448,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		if err != nil {
 			return err
 		}
-		batch, through, err := pendingRunBatch(tx, w, trigger)
+		batch, through, err := pendingRunBatch(tx, w, trigger, project)
 		if err != nil {
 			return err
 		}
@@ -469,7 +470,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			through = message.Sequence
 		}
 		var sources []domain.ProjectRoot
-		if w.Reason != independentDraft && (w.TaskID == "" || task.Assignment == nil || task.Assignment.MemberID == member.ID) {
+		if w.TaskID == "" || task.Assignment == nil || task.Assignment.MemberID == member.ID {
 			sources, err = projectRoots(tx, w.Scope, member.ID)
 			if err != nil {
 				return err
@@ -538,6 +539,21 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			if writeGit {
 				gitCommon = projectGitDirectory(project.RootPath)
 				pendingWrites = gitCommon.claim(pendingWrites)
+			} else {
+				mode, err := chatProjectMode(tx, w, trigger)
+				if err != nil {
+					return err
+				}
+				if mode != originalProject {
+					job.view.mode = mode
+					job.view.setupErr = s.createProjectViewDirs(turn, project, &job.view)
+					if job.view.setupErr == nil {
+						if err := claimProjectView(tx, turn, job.view.work); err != nil {
+							return err
+						}
+					}
+					pendingWrites = nil
+				}
 			}
 		}
 		if len(pendingWrites) > 0 {
@@ -565,10 +581,14 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		job = run{subareaID: subarea, turn: turn, wakeup: w, member: member, attempt: attempt, session: session, project: project, sources: sources,
 			node:             node,
 			gitCommon:        gitCommon,
+			view:             job.view,
 			previousWorktree: previousWorktree,
 			worktreeEligible: len(sources) > 0 && task.Assignment != nil && task.Assignment.MemberID == member.ID}
 		return nil
 	})
+	if err != nil {
+		job.view.remove()
+	}
 	return job, err
 }
 
@@ -679,10 +699,12 @@ func (s *Service) execute(ctx context.Context, job run) {
 			defer job.continuation.Close()
 		}
 	}
+	if err == nil && job.view.mode != originalProject {
+		err = s.prepareProjectView(ctx, &job)
+	} else if err == nil && len(job.sources) > 0 {
+		job.preexisting = job.sourceChanges(ctx)
+	}
 	if err == nil {
-		if len(job.sources) > 0 {
-			job.preexisting = job.sourceChanges(ctx)
-		}
 		plan, err = s.prepareRun(ctx, job)
 		if err == nil && plan.session.ID != "" {
 			job.session, job.turn.SessionID = plan.session, plan.session.ID
@@ -715,7 +737,11 @@ func (s *Service) execute(ctx context.Context, job run) {
 		}
 	}
 	if err == nil && plan.request.NativeScope == nil && job.attempt.Worktree == nil && len(job.sources) > 0 {
-		err = s.observeProject(ctx, &job, plan.request.CWD)
+		if job.view.mode == originalProject {
+			err = s.observeProject(ctx, &job, plan.request.CWD)
+		} else {
+			err = job.view.check()
+		}
 	}
 	if err == nil && plan.request.CWD == "" {
 		plan.request.CWD = filepath.Join(s.cfg.DataDir, "execution", string(plan.request.SessionID))
@@ -727,7 +753,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 		}
 	}
 	if err == nil {
-		if plan.discussion != publicChat || plan.document.source != "" {
+		if plan.discussion != publicChat || job.wakeup.Reason == independentReply && job.view.mode == independentView {
 			s.events.MarkLiveReplySent(job.turn.ID)
 		}
 		if plan.canAsk {
@@ -760,6 +786,9 @@ func (s *Service) execute(ctx context.Context, job run) {
 			return nil
 		})
 	}
+	if err != nil && job.view.mode != originalProject && receipt.State == domain.RunSucceeded {
+		receipt.State, receipt.Text = domain.RunUnknown, ""
+	}
 	if err != nil && receipt.Reason == "" {
 		var problem domain.Problem
 		if errors.As(err, &problem) && problem.Message != "" {
@@ -771,7 +800,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 	finalizeTimeout := 10 * time.Second
 	if useVolume {
 		finalizeTimeout = 2*time.Minute + 90*time.Second
-	} else if plan.request.NativeScope != nil && receipt.State == domain.RunSucceeded {
+	} else if (plan.request.NativeScope != nil || job.view.mode == independentView) && receipt.State == domain.RunSucceeded {
 		finalizeTimeout += 90 * time.Second
 	}
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalizeTimeout)
@@ -779,7 +808,9 @@ func (s *Service) execute(ctx context.Context, job run) {
 	if err := s.finishRun(saveCtx, job, receipt, plan); err != nil {
 		slog.Error("执行回执落盘失败", "turn_id", job.turn.ID, "error", err)
 		frozen := domain.ExecutionReceipt{State: domain.RunUnknown, Process: receipt.Process, Reason: "执行回执落盘失败，等待对账"}
-		if freezeErr := s.finishRun(saveCtx, job, frozen, plan); freezeErr != nil {
+		freezeCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer stop()
+		if freezeErr := s.finishRun(freezeCtx, job, frozen, plan); freezeErr != nil {
 			slog.Error("执行冻结落盘失败", "turn_id", job.turn.ID, "error", freezeErr)
 			s.events.FinishLiveActivity(job.turn.ID, "", "")
 		}
@@ -1082,7 +1113,7 @@ func checkRunAuthorization(r domain.Reader, job run) error {
 	if isDiscussionWake(job.wakeup.Reason) {
 		return checkDiscussionWake(r, job.wakeup)
 	}
-	if independentWake(job.wakeup.Reason) {
+	if job.wakeup.Reason == independentReply {
 		p, err := policy(r, job.turn.Scope)
 		if err != nil {
 			return err
@@ -1189,6 +1220,10 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			return err
 		}
 	}
+	var edits projectEdits
+	if receipt.State == domain.RunSucceeded && job.view.mode == independentView && job.view.files != nil {
+		edits.files, edits.partial, edits.scanErr = job.view.files.Changes(ctx, job.preexisting)
+	}
 	var end *time.Time
 	if scheduler.ProvenTerminal(receipt.State) {
 		end = receipt.FinishedAt
@@ -1254,7 +1289,11 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		}
 		t.Reason = receipt.Reason
 		terminal := workerTerminal && scheduler.ProvenTerminal(receipt.State)
-		if (plan.document.source != "" || plan.discussion != publicChat) && (!terminal || receipt.State != domain.RunSucceeded || t.CancelRequestedAt != nil) {
+		if job.view.mode != originalProject && receipt.State == domain.RunSucceeded && t.AcceptedAt == nil && receipt.AcceptedAt == nil {
+			terminal = false
+			t.Reason, receipt.Reason = "未核实本轮输入接收回执，等待对账", "未核实本轮输入接收回执，等待对账"
+		}
+		if (job.view.mode != originalProject || plan.discussion != publicChat) && (!terminal || receipt.State != domain.RunSucceeded || t.CancelRequestedAt != nil) {
 			receipt.Text = ""
 		}
 		if !terminal {
@@ -1272,8 +1311,9 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 					return err
 				}
 			}
-			if plan.document.source != "" && receipt.State == domain.RunSucceeded {
-				if err := finishIndependentDocument(tx, events, &t, plan, changes); err != nil {
+			if job.view.mode != originalProject && receipt.State == domain.RunSucceeded {
+				changes, err = job.finishProjectView(ctx, tx, events, &t, edits)
+				if err != nil {
 					return err
 				}
 			}
@@ -1293,7 +1333,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 						task.Assignment.ID == job.attempt.AssignmentID && task.Status != domain.TaskCancelled &&
 						task.Status != domain.TaskHandoverPending
 				}
-				replyTo := plan.document.source
+				var replyTo domain.ID
 				if job.wakeup.Reason == independentReply || plan.discussion != publicChat {
 					delivery, err := tx.Delivery(t.Scope, t.DeliveryID)
 					if err != nil {
@@ -1421,6 +1461,10 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 	}
 	s.executionAdmission.Unlock()
 	if err == nil {
+		if job.view.mode != originalProject && (finalState == domain.RunSucceeded && receipt.Reason == "" ||
+			finalState == domain.RunNotStarted && receipt.AcceptedAt == nil) {
+			job.view.remove()
+		}
 		s.events.FinishLiveActivity(job.turn.ID, finalState, finalReason)
 		if compact != nil {
 			s.startCompaction(*compact)

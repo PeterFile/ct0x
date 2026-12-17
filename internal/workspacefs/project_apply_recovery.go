@@ -132,6 +132,32 @@ func inspectProjectTarget(root *os.Root, intent projectApplyIntent) (actual, sta
 	return projectApplyVersion(current), projectApplyVersion(displaced), nil
 }
 
+func RecordedProjectEdits(work NativeInventoryRoot, recoveryDir string, files []domain.FileChange) ([]string, error) {
+	copyDir, err := openProjectViewRoot(work, true)
+	if err != nil {
+		return nil, err
+	}
+	defer copyDir.Close()
+	dir, identity, err := openNativeInventoryStore(recoveryDir)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	var recorded []string
+	for _, file := range files {
+		key := projectApplyKey(file.Path)
+		for _, name := range []string{key, "." + key} {
+			if _, err := dir.Lstat(name); err == nil {
+				recorded = append(recorded, file.Path)
+				break
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
+		}
+	}
+	return recorded, errors.Join(copyDir.checkRoot(), nativeInventoryStoreUnchanged(recoveryDir, identity))
+}
+
 func InspectProjectApply(ctx context.Context, source, work NativeInventoryRoot, recoveryDir string) (*domain.NativeReconcileReview, error) {
 	original, err := openProjectViewRoot(source, false)
 	if err != nil {

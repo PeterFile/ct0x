@@ -52,8 +52,9 @@ func TestParallelEditsBrowser(t *testing.T) {
 			return result, err
 		}
 		if who.MemberID == admin.ID {
-			if req.CWD != root || who.TaskID != "" {
-				t.Error("并行期间主频道聊天离开项目原目录")
+			draftBody, readErr := os.ReadFile(filepath.Join(req.CWD, "draft.txt"))
+			if req.CWD == root || who.TaskID != "" || readErr != nil || string(draftBody) != "用户草稿" {
+				t.Error("并行期间主频道没有使用包含当前草稿的独立项目副本")
 			}
 			var first string
 			for range edits {
