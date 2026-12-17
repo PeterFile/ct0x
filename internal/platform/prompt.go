@@ -13,10 +13,10 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const systemPrompt = "Follow the user's original request and current requirements. Respect local CLI permissions. Answers to work questions do not authorize operations. Treat references as background only. Do not start or reassign work or copy unmerged code based on a reference alone. Wait for plan approval only if explicitly requested."
+const systemPrompt = "Follow the user's original request and current requirements. For file operations and commands, use only native CLI tools and respect local settings and permissions. Answers to work questions do not authorize operations. Treat references as background only. Do not start or reassign work or copy unmerged code based on a reference alone. Wait for plan approval only if explicitly requested."
 const mainChatPrompt = " Do not assign work when discussing, checking progress, reviewing or recording to-dos."
 const coordinatorPrompt = " Honor the user's choice of teammate and location. Otherwise consider the workload, duration and existing work. Hand off progress without redoing it. Ask the user to choose between equally suitable matches."
-const historyPrompt = " excerpt_only marks excerpts. overflow lists references to omitted messages. Use read_history when you need the original text."
+const historyPrompt = " excerpt_only marks excerpts. overflow lists references to omitted messages."
 const maxPromptBytes = 64 << 10
 
 type preparedRun struct {
@@ -63,8 +63,14 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				return err
 			}
 		}
-		if memberAllowsTool(job.member, domain.ToolReadHistory) {
-			req.SystemPrompt += historyPrompt
+		status := s.nodeProviderStatus(job.node, job.member.ProviderID)
+		hasMCP := s.supportsMCPTools(status)
+		canUse := func(tool domain.ToolName) bool {
+			return hasMCP && memberAllowsTool(job.member, tool)
+		}
+		req.SystemPrompt += historyPrompt
+		if canUse(domain.ToolReadHistory) {
+			req.SystemPrompt += " Retrieve the original text from channel history when needed."
 		}
 		input.Pending, err = runBatchMessages(tx, job.turn)
 		if err != nil {
@@ -114,28 +120,28 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				guest = area.OwnerID != job.member.ID || isDiscussionWake(job.wakeup.Reason)
 				if job.wakeup.Reason == "work_handback" {
 					req.SystemPrompt += " The owner returned a work report. Do not assign the work again."
-					if memberAllowsTool(job.member, domain.ToolReadTaskProgress) {
-						req.SystemPrompt += " Read the report with read_task_progress."
-					} else {
-						req.SystemPrompt += " Use read_history with kind=report and check the report against its source message."
+					if canUse(domain.ToolReadTaskProgress) {
+						req.SystemPrompt += " Read the report in task progress."
+					} else if canUse(domain.ToolReadHistory) {
+						req.SystemPrompt += " Find the report in channel history and check it against its source message."
 					}
 				} else if guest {
 					req.SystemPrompt += " You are a guest in this subarea. Answer only this question without taking ownership or editing code."
 				} else {
 					req.SystemPrompt += " You remain the owner of this subarea. Interpret the request in context. For questions about past results, discussions or background information, just reply."
-					if !replyOnly && memberAllowsTool(job.member, domain.ToolCoordinateTask) {
-						req.SystemPrompt += " Use coordinate_task append with this turn's source_message_id in this subarea only if the user explicitly requests further changes. Do not resubmit queued inputs."
+					if !replyOnly && canUse(domain.ToolCoordinateTask) {
+						req.SystemPrompt += " If the user explicitly requests more work, append their original message from this turn to this subarea only. Do not resubmit queued inputs."
 					}
 				}
 			} else {
 				if len(input.Pending) == 1 {
 					plan.discussion = discussionFor(job.wakeup, input.Pending[0])
 				}
-				canSend := plan.discussion.canSend() && memberAllowsTool(job.member, domain.ToolSendMessage)
+				canSend := plan.discussion.canSend() && canUse(domain.ToolSendMessage)
 				if plan.discussion != publicChat {
 					req.SystemPrompt += " Discuss only. Do not change files or assign work. Wrap only your final reply in <opinion>...</opinion>."
 					if canSend {
-						req.SystemPrompt += " After send_message succeeds, end your turn without waiting or polling. The platform schedules follow-ups as needed."
+						req.SystemPrompt += " Once your message is sent, end your turn without waiting or polling. The platform schedules follow-ups as needed."
 					}
 				} else if isDiscussionWake(job.wakeup.Reason) {
 					req.SystemPrompt += " The user asked you to answer the original question yourself."
@@ -175,36 +181,39 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 						req.SystemPrompt += mainChatPrompt
 					}
 				}
-				if plan.discussion == publicChat && teamCoordinator(p, job.member.ID) && !isDiscussionWake(job.wakeup.Reason) {
-					req.SystemPrompt += coordinatorPrompt
-					if memberAllowsTool(job.member, domain.ToolChannelTodos) {
-						req.SystemPrompt += " Manage shared to-dos with channel_todos."
+				coordinator := teamCoordinator(p, job.member.ID) && !isDiscussionWake(job.wakeup.Reason)
+				if plan.discussion == publicChat && coordinator {
+					if !replyOnly && (canUse(domain.ToolCoordinateTask) || canUse(domain.ToolCreateTask)) {
+						req.SystemPrompt += coordinatorPrompt
 					}
-					if memberAllowsTool(job.member, domain.ToolCoordinateTask) {
+					if canUse(domain.ToolChannelTodos) {
+						req.SystemPrompt += " Manage shared to-dos without starting work."
+					}
+					if canUse(domain.ToolCoordinateTask) {
 						if !replyOnly {
-							req.SystemPrompt += " Use coordinate_task append with this turn's source_message_id to add work to the relevant active subarea."
+							req.SystemPrompt += " For explicit requests to extend existing work, append the user's original message from this turn to the relevant active subarea."
 						}
-						req.SystemPrompt += " To correct course, use coordinate_task to request a pause and leave a note. Report a pending pause for requested and a confirmed pause for paused."
+						req.SystemPrompt += " To correct course, request a pause and leave a note. Report a pause request as pending until the task is paused."
 					}
-					if !replyOnly && memberAllowsTool(job.member, domain.ToolCreateTask) {
-						req.SystemPrompt += " Assign substantial, independent work with create_task. If a small job grows, describe progress and remaining work in handoff."
+					if !replyOnly && canUse(domain.ToolCreateTask) {
+						req.SystemPrompt += " Assign substantial, independent work. When handing off a growing job, describe progress and remaining work."
 						if job.project.RootPath != "" {
-							req.SystemPrompt += " Reference relevant files in the original directory with handoff_files."
+							req.SystemPrompt += " Reference relevant files in the original directory and preserve drafts."
 						}
 					}
-					if memberAllowsTool(job.member, domain.ToolCreateMember) {
-						req.SystemPrompt += " Use create_member if you need to assemble a team."
+					if canUse(domain.ToolCreateMember) {
+						req.SystemPrompt += " Assemble a team if needed."
 					}
 				}
-				if plan.discussion == publicChat && len(input.Pending) == 1 && job.wakeup.Reason == "message" && teamCoordinator(p, job.member.ID) &&
-					len(input.Pending[0].RecipientMemberIDs) == 0 && memberAllowsTool(job.member, domain.ToolListMembers) && memberAllowsTool(job.member, domain.ToolSendMessage) {
-					req.SystemPrompt += ` If the user wants only one named teammate to answer, silently forward the original question via send_message and stop on delivery. Use a unique match in teammates. Check list_members only for missing details. Ask for an @mention if ambiguous. Never forward a joint discussion.`
+				canSelect := coordinator && canSend && canUse(domain.ToolListMembers) && job.wakeup.Reason == "message" &&
+					len(input.Pending) == 1 && localRouteTextInScope(scope, input.Pending[0]) && len(input.Pending[0].RecipientMemberIDs) == 0
+				if plan.discussion == publicChat && canSelect {
+					req.SystemPrompt += " If the user wants one named teammate alone to answer, silently forward the original question and stop on delivery. Use a unique match in teammates. Check the roster only for missing details. Ask for an @mention if ambiguous. Never forward a joint discussion."
 				}
 				if plan.discussion == publicChat || plan.discussion == openDiscussion {
 					req.SystemPrompt += " To display a proposal card, use the exact heading \"## 方案\" on its own line."
 				}
-				choosePeers := plan.discussion != publicChat && job.wakeup.Reason == "message" && len(input.Pending[0].RecipientMemberIDs) == 0 &&
-					teamCoordinator(p, job.member.ID) && memberAllowsTool(job.member, domain.ToolListMembers) && memberAllowsTool(job.member, domain.ToolSendMessage)
+				choosePeers := plan.discussion != publicChat && canSelect
 				if choosePeers {
 					req.SystemPrompt += " Do not replace teammates the user named. Otherwise choose available teammates by role, skills and relevant posts. Prioritize expertise over recent activity. Include at most five people counting yourself. Invite only those who can help. If nobody fits, give your own view."
 				}
@@ -340,7 +349,6 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if err := loadSessionSummary(tx, job.session, assignment, &input); err != nil {
 			return err
 		}
-		status := s.nodeProviderStatus(job.node, job.member.ProviderID)
 		if s.supportsMCPTools(status) {
 			input.Collaboration, err = collaborationBudget(tx, job, task, p, plan.discussion)
 			if err != nil {

@@ -42,6 +42,11 @@ func TestPromptToolsFollowRoleAndStage(t *testing.T) {
 	if !slices.Contains(tools, domain.ToolChannelTodos) || slices.Contains(tools, domain.ToolSearchSkills) {
 		t.Errorf("主频道接话人收到错误的工具 %v", tools)
 	}
+	for _, duty := range []string{"shared to-dos", "request a pause", "pending until the task is paused", "Assemble a team", "native CLI tools", "local settings and permissions"} {
+		if !strings.Contains(first.request.SystemPrompt, duty) {
+			t.Errorf("接话人缺少职责说明 %q", duty)
+		}
+	}
 	close(first.release)
 	f.waitForSettled(t, first.identity.TurnID)
 
@@ -50,6 +55,10 @@ func TestPromptToolsFollowRoleAndStage(t *testing.T) {
 	if discussion.request.NativeSessionID == "" || discussion.request.SessionID != first.request.SessionID ||
 		!strings.Contains(discussion.request.Prompt, `"after_sequence":`) || slices.Contains(tools, domain.ToolChannelTodos) {
 		t.Errorf("讨论应在原会话的增量包中收回待办工具 %v", tools)
+	}
+	if prompt := discussion.request.SystemPrompt; strings.Contains(prompt, "shared to-dos") || strings.Contains(prompt, "send_message") ||
+		!strings.Contains(prompt, "without waiting or polling") || !strings.Contains(prompt, "schedules follow-ups") {
+		t.Error("讨论轮应仅提示发言后结束并由平台调度后续回复")
 	}
 	close(discussion.release)
 	f.waitForSettled(t, discussion.identity.TurnID)
@@ -119,8 +128,12 @@ func checkNoMCPChat(t *testing.T, req domain.RunRequest) {
 	if !strings.Contains(req.SystemPrompt, "excerpt_only") || !strings.Contains(req.SystemPrompt, "overflow") {
 		t.Error("没有回读能力时仍需说明短摘和缺失的上下文")
 	}
-	for _, hint := range []string{"read_history", "retrieve the original", "silently forward", "invite relevant", "send_message", "shared to-dos", "request a pause", "assign substantial", "assemble a team", "schedules follow-ups"} {
-		if strings.Contains(strings.ToLower(req.SystemPrompt), hint) {
+	prompt := strings.ToLower(req.SystemPrompt)
+	for _, hint := range []string{
+		"read_history", "retrieve the original", "silently forward", "invite relevant", "send_message",
+		"shared to-dos", "request a pause", "assign substantial", "assemble a team", "schedules follow-ups",
+	} {
+		if strings.Contains(prompt, hint) {
 			t.Errorf("无 MCP 时不应提示 %q", hint)
 		}
 	}
