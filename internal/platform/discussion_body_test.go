@@ -24,6 +24,9 @@ func TestPeerDiscussionCoordinationCannotInvite(t *testing.T) {
 	if _, err := budgetedDiscussionPost(f, first.id, "status", status, peer.ID); !errors.Is(err, domain.Invalid) {
 		t.Fatalf("纯协调内容发出了邀请，错误为 %v", err)
 	}
+	if _, err := budgetedDiscussionPost(f, first.id, "unfinished", "发送前的说明。<opinion>"+status, peer.ID); !errors.Is(err, domain.Invalid) {
+		t.Fatalf("标签未闭合时纯协调内容发出了邀请，错误为 %v", err)
+	}
 	const point = "提交后断网可能重复写入。你看看有没有遗漏去重键？"
 	opening := mustBudgetedDiscussionPost(t, f, first, "point", "我先检查文件，"+point, peer.ID)
 	if opening.Message.Content != point || opening.Message.ReplyToMessageID != source.ID {
@@ -78,6 +81,9 @@ func TestPeerDiscussionSeparatesCoordinationFromOpinions(t *testing.T) {
 		{"linked followup", "等同事补充后，我再汇总。", ""},
 		{"conditional", "我先梳理一下，大家如果有遗漏请补充。", ""},
 		{"empty tag", "请补充。<opinion></opinion>已邀请队友。", ""},
+		{"unclosed tag", "发送前的说明。<opinion>我先查看代码，建议保留原文件，等评审补充后再说。", "建议保留原文件。"},
+		{"unclosed coordination", "发送前的说明。<opinion>我先查看文件，请大家再补充一下。", ""},
+		{"unclosed code", "<opinion>示例中的 `</opinion>` 是文本，保留原文。", "示例中的 `</opinion>` 是文本，保留原文。"},
 		{"mixed", "我先查看文件，提交失败时，先检查事务是否已回滚，我还在等待队友回复。", "提交失败时，先检查事务是否已回滚。"},
 		{"technical question", "我先阅读代码，你看看有没有遗漏失败重试的路径？", "你看看有没有遗漏失败重试的路径？"},
 		{"technical context", "用户要求我们分析的参数是 `req.id`，它只能由服务端生成。", "用户要求我们分析的参数是 `req.id`，它只能由服务端生成。"},
