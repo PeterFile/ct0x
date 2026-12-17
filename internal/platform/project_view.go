@@ -148,7 +148,7 @@ type projectEdits struct {
 	scanErr error
 }
 
-func (job run) finishProjectView(ctx context.Context, tx domain.Transaction, t *domain.Turn, edits projectEdits) (domain.RunChanges, error) {
+func (job run) finishProjectView(ctx context.Context, tx domain.Transaction, events *[]domain.Event, t *domain.Turn, edits projectEdits) (domain.RunChanges, error) {
 	var changes domain.RunChanges
 	v := job.view
 	if t.CancelRequestedAt != nil {
@@ -197,6 +197,23 @@ func (job run) finishProjectView(ctx context.Context, tx domain.Transaction, t *
 		if err != nil {
 			return domain.RunChanges{}, err
 		}
+		journals, err := tx.RelatedProjectJournals(*t)
+		if err != nil {
+			return domain.RunChanges{}, err
+		}
+		for _, peer := range journals {
+			work := workspacefs.NativeInventoryRoot{Path: peer.ResolvedRoot, ResourceKey: peer.ResourceKey}
+			recovery := filepath.Join(filepath.Dir(work.Path), "recovery")
+			recorded, err := workspacefs.RecordedProjectEdits(work, recovery, edits.files)
+			if err != nil {
+				issues = append(issues, "无法核对同一要求下其他成员的写入记录")
+				edits.files = nil
+				break
+			}
+			for _, name := range recorded {
+				conflicts[name] = peer.TurnID
+			}
+		}
 	}
 	for _, file := range edits.files {
 		name := strconv.Quote(file.Path)
@@ -208,9 +225,14 @@ func (job run) finishProjectView(ctx context.Context, tx domain.Transaction, t *
 			issue = "删除或移动的去向未核实"
 		case err != nil || v.check() != nil:
 			issue = "无法核实基线、成员版本或移动目标"
+		case conflicts[file.Path] != "":
+			issue = "同一要求已有这份文件的写入记录，缺少完成回执，已保留当前版本"
 		case known && prior.Version == before.Version():
 			conflicts[file.Path] = prior.RunID
 			issue = fmt.Sprintf("%s已在本轮先写入这个文件，保留两个版本供核对", prior.MemberName)
+		case known && prior.BeforeStart:
+			conflicts[file.Path] = prior.RunID
+			issue = "同一要求下写入的文件随后又有变化，无法确认当前版本的来源，已保留原文件"
 		case file.Preexisting != nil && *file.Preexisting:
 			issue = "原有未提交、暂存或未跟踪的文件受到保护"
 		default:
@@ -266,6 +288,16 @@ func (job run) finishProjectView(ctx context.Context, tx domain.Transaction, t *
 			t.Receipt.Text += "\n已写入 " + textExcerpt(strings.Join(installed, "、"), 4096)
 		}
 		t.Receipt.Text += "\n工作台数据目录下的 parallel/" + string(t.ID) + " 保留了本轮文件，work 是我的版本，recovery 是基线和写入记录。"
+		if t.ReplyMessageID != "" {
+			t.Receipt.Text = "更正上一条消息中的写入结果。" + t.Receipt.Text
+			correction, err := recordReply(tx, events, *t, job.subareaID, t.Receipt.Text, t.ReplyMessageID)
+			if err != nil {
+				return domain.RunChanges{}, err
+			}
+			t.ReplyMessageID = correction.ID
+		}
+	} else if t.ReplyMessageID != "" {
+		t.Receipt.Text = ""
 	} else if len(installed) > 0 && t.Receipt.Text == "" {
 		t.Receipt.Text = "已写入 " + textExcerpt(strings.Join(installed, "、"), 4096)
 	} else if len(edits.files) > 0 && len(installed) == 0 {

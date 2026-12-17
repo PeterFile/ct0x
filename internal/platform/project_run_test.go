@@ -162,3 +162,118 @@ func TestIndependentOpinionsRespectFileHold(t *testing.T) {
 		t.Fatal("口头意见轮次写入项目")
 	}
 }
+
+func TestProjectViewDelayedWriteEvidence(t *testing.T) {
+	for _, state := range []domain.RunState{domain.RunSucceeded, domain.RunUnknown, domain.RunFailedReconciled} {
+		t.Run(string(state), func(t *testing.T) {
+			root := directProjectRoot(t)
+			f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
+			a, b := f.member(t, "先行", domain.Permanent), f.member(t, "后到", domain.Permanent)
+			setChatDefault(t, f, a.ID, "lead")
+			if state != domain.RunSucceeded {
+				if err := f.s.Close(); err != nil {
+					t.Fatal(err)
+				}
+				fault := &runReceiptFaultStore{Store: f.db, state: domain.RunSucceeded, hit: make(chan domain.ID, 1)}
+				s, err := platform.New(f.serviceConfig, fault, f.p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = s.Close() })
+				f.s = s
+			}
+			ready := budgetedDiscussionProvider(f)
+			if err := f.s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			f.message(t, domain.MessageInput{Content: "先看看项目", RecipientMemberIDs: []domain.ID{b.ID}}, key("busy"))
+			busy := takeBudgetedDiscussionRuns(t, ready, f.scope, b)[b.ID]
+			f.message(t, domain.MessageInput{Content: "你们两位分别写配置文件"}, key("pair"))
+			first := takeBudgetedDiscussionRuns(t, ready, f.scope, a)[a.ID]
+			writeProjectFile(t, first.request.CWD, "shared", "first")
+			first.finish <- "已写入"
+			if state == domain.RunSucceeded {
+				receipt := awaitProjectReceipt(t, f, first.id.TurnID)
+				if receipt.State != domain.RunSucceeded {
+					t.Fatalf("首轮未成功 %s", receipt.State)
+				}
+			} else {
+				waitFor(t, func() bool {
+					r, err := f.s.AgentRun(f.ctx, first.id.TurnID)
+					return err == nil && r.State == domain.RunUnknown && r.Reply == nil && !r.HasChanges
+				})
+			}
+			if projectFileText(t, root, "shared") != "first" {
+				t.Fatal("首份配置未写入")
+			}
+			if state == domain.RunFailedReconciled {
+				f.p.inspect.Store(domain.ProcessAbsent)
+				probe := domain.ReconcileInput{Process: process, Mode: domain.ReconcileNoWriteOps}
+				_, err := f.s.ReconcileAttempt(f.ctx, f.scope.ProjectID, first.id.TurnID, probe, key("preview"))
+				var problem domain.Problem
+				if !errors.As(err, &problem) || problem.NativeReview == nil || problem.NativeReview.Count != 1 {
+					t.Fatalf("没有可核对的已写入路径 %v", err)
+				}
+				probe.Mode, probe.NativeRevision = domain.ReconcileConfirmedWrite, problem.NativeReview.Revision
+				if _, err := f.s.ReconcileAttempt(f.ctx, f.scope.ProjectID, first.id.TurnID, probe, key("checked")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := "first"
+			if state != domain.RunUnknown {
+				want = "user save"
+				writeProjectFile(t, root, "shared", want)
+			}
+			busy.finish <- "检查完毕"
+			awaitProjectReceipt(t, f, busy.id.TurnID)
+			peer := takeBudgetedDiscussionRuns(t, ready, f.scope, b)[b.ID]
+			if projectFileText(t, peer.request.CWD, "shared") != want {
+				t.Fatal("迟到成员没有读到此时的项目版本")
+			}
+			writeProjectFile(t, peer.request.CWD, "shared", "late")
+			writeProjectFile(t, peer.request.CWD, "separate", "unrelated")
+			peer.finish <- "已全部写入"
+			result := awaitProjectReceipt(t, f, peer.id.TurnID)
+			if projectFileText(t, root, "shared") != want || projectFileText(t, root, "separate") != "unrelated" {
+				t.Fatal("迟到写入覆盖了需要保留的版本，或阻塞了其他文件")
+			}
+			if result.Reply == nil || !strings.Contains(result.Reply.Content, "shared") || !strings.Contains(result.Reply.Content, "冲突") ||
+				strings.Contains(result.Reply.Content, a.Name) || strings.Contains(result.Reply.Content, "全部写入") {
+				t.Fatalf("冲突回复推测了作者或误报完成 %+v", result.Reply)
+			}
+		})
+	}
+}
+
+func TestProjectViewCorrectsPrematureToolReply(t *testing.T) {
+	root := directProjectRoot(t)
+	f, a, b, ready := independentProject(t, root)
+	f.message(t, domain.MessageInput{Content: "请写入配置文件并请同事检查", RecipientMemberIDs: []domain.ID{a.ID}}, key("config"))
+	run := takeBudgetedDiscussionRuns(t, ready, f.scope, a)[a.ID]
+	writeProjectFile(t, run.request.CWD, "config", "member")
+	writeProjectFile(t, root, "config", "user")
+	sent, err := policyMCP[domain.MessageResult](t, libraryAPI(t, f), run.request.MCPToken, domain.ToolSendMessage, domain.ToolSendMessageInput{
+		ToolWrite: domain.ToolWrite{IdempotencyKey: "check"}, Content: "配置文件已写入，请检查。", RecipientMemberIDs: []domain.ID{b.ID}, AsReply: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkBudgetedDiscussionAudience(t, sent, b.ID)
+	run.finish <- "配置文件已写入"
+	result := awaitProjectReceipt(t, f, run.id.TurnID)
+	peer := takeBudgetedDiscussionRuns(t, ready, f.scope, b)[b.ID]
+	peer.finish <- "我关注配置校验。"
+	awaitProjectReceipt(t, f, peer.id.TurnID)
+	if result.Reply == nil || result.Reply.ReplyToMessageID != sent.Message.ID || !strings.Contains(result.Reply.Content, "冲突") ||
+		!strings.Contains(result.Reply.Content, "config") || projectFileText(t, root, "config") != "user" {
+		t.Fatalf("没有引用原发言更正冲突 %+v", result.Reply)
+	}
+	history, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{})
+	if err != nil || len(history.Items) != 4 || len(f.p.runs) != 2 {
+		t.Fatalf("重复投递或漏发更正 %+v %v", history, err)
+	}
+	page, err := f.s.Changes(f.ctx, f.scope, domain.ChangesQuery{RunID: result.ID})
+	if err != nil || len(page.Items) != 1 || page.Items[0].ReplyMessageID != result.Reply.ID || page.Items[0].Attribution != "conflict" {
+		t.Fatalf("更正与冲突证据没有关联 %+v %v", page, err)
+	}
+}

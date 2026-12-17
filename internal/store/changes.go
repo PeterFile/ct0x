@@ -66,7 +66,7 @@ const visibleChanges = ` FROM run_changes x
 
 func (r repository) ProjectVersionWriters(turn domain.Turn) (map[string]domain.ProjectFileVersion, error) {
 	writers := make(map[string]domain.ProjectFileVersion)
-	rows, err := r.tx.QueryContext(r.ctx, `SELECT v.key,x.turn_id,m.name,v.value
+	rows, err := r.tx.QueryContext(r.ctx, `SELECT v.key,x.turn_id,m.name,v.value,x.created_at<?5
 		FROM root_budget_deliveries q
 		JOIN messages origin ON origin.id=q.root_message_id
 		JOIN run_changes x ON x.project_id=q.project_id AND x.channel_id=q.channel_id AND x.created_at>=origin.created_at
@@ -77,8 +77,8 @@ func (r repository) ProjectVersionWriters(turn domain.Turn) (map[string]domain.P
 			AND e.project_id=t.project_id AND e.channel_id=t.channel_id AND e.actor_id=t.member_id
 			AND e.event_type='project_versions_applied'
 		CROSS JOIN json_each(e.payload_json) v
-		WHERE q.project_id=? AND q.channel_id=? AND q.delivery_id=? AND q.recipient_id=?
-			AND (x.created_at>=? OR b.root_message_id=q.root_message_id)
+		WHERE q.project_id=?1 AND q.channel_id=?2 AND q.delivery_id=?3 AND q.recipient_id=?4
+			AND (x.created_at>=?5 OR b.root_message_id=q.root_message_id)
 		ORDER BY e.seq`, turn.ProjectID, turn.ChannelID, turn.DeliveryID, turn.MemberID, stamp(turn.CreatedAt))
 	if err != nil {
 		return nil, dbError(err)
@@ -87,12 +87,26 @@ func (r repository) ProjectVersionWriters(turn domain.Turn) (map[string]domain.P
 	for rows.Next() {
 		var file string
 		var version domain.ProjectFileVersion
-		if err := rows.Scan(&file, &version.RunID, &version.MemberName, &version.Version); err != nil {
+		if err := rows.Scan(&file, &version.RunID, &version.MemberName, &version.Version, &version.BeforeStart); err != nil {
 			return nil, dbError(err)
 		}
 		writers[file] = version
 	}
 	return writers, dbError(rows.Err())
+}
+
+func (r repository) RelatedProjectJournals(turn domain.Turn) ([]domain.TurnExecutionRoot, error) {
+	return readList(r, scanTurnExecutionRoot, `SELECT r.turn_id,r.node_id,r.resource_key,r.project_id,r.channel_id,
+		'',r.member_id,r.source_root_id,'',r.resolved_root,r.created_at,0
+		FROM root_budget_deliveries q
+		JOIN root_budget_deliveries b ON b.project_id=q.project_id AND b.channel_id=q.channel_id AND b.root_message_id=q.root_message_id
+		JOIN turns t ON t.delivery_id=b.delivery_id AND t.project_id=b.project_id AND t.channel_id=b.channel_id AND t.member_id=b.recipient_id
+		JOIN turn_execution_roots r ON r.turn_id=t.id AND r.member_id=t.member_id AND r.source_root_id=t.project_id
+		JOIN projects p ON p.id=t.project_id AND p.node_id=r.node_id
+		WHERE q.project_id=? AND q.channel_id=? AND q.delivery_id=? AND q.recipient_id=? AND t.id<>?
+			AND t.task_id IS NULL AND r.resource_key<>p.root_resource_key AND r.resolved_root<>p.root_path
+			AND (t.state IN `+activeRunStates+` OR t.state IN ('failed_reconciled','aborted_after_crash'))`,
+		turn.ProjectID, turn.ChannelID, turn.DeliveryID, turn.MemberID, turn.ID)
 }
 
 func (r repository) Changes(scope domain.Scope, q domain.ChangesQuery) (domain.Page[domain.RunChanges], error) {

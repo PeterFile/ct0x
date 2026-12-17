@@ -1312,7 +1312,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 				}
 			}
 			if job.view.mode != originalProject && receipt.State == domain.RunSucceeded {
-				changes, err = job.finishProjectView(ctx, tx, &t, edits)
+				changes, err = job.finishProjectView(ctx, tx, events, &t, edits)
 				if err != nil {
 					return err
 				}

@@ -10,9 +10,10 @@ type ChangesQuery struct {
 }
 
 type ProjectFileVersion struct {
-	RunID      ID
-	MemberName string
-	Version    string
+	RunID       ID
+	MemberName  string
+	Version     string
+	BeforeStart bool
 }
 
 type FileChange struct {

@@ -253,6 +253,7 @@ type Reader interface {
 	Attempts(Scope, ID, PageQuery) (Page[Attempt], error)
 	Attempt(ID, ID) (Attempt, error)
 	ProjectVersionWriters(Turn) (map[string]ProjectFileVersion, error)
+	RelatedProjectJournals(Turn) ([]TurnExecutionRoot, error)
 	Changes(Scope, ChangesQuery) (Page[RunChanges], error)
 	ChangeFile(ID, ID, string) (WorktreeDiffPage, error)
 	WorktreeSeal(ID, ID) (WorktreeSeal, error)
