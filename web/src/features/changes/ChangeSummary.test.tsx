@@ -137,6 +137,36 @@ it("原目录观察不声称全部归属成员，超限部分不冒充零行，�
   expect(onLocate).toHaveBeenCalledWith("original");
 });
 
+it("整轮冲突只提示未写入，仍能查看副本的差异", async () => {
+  vi.stubGlobal("fetch", async () => Response.json({ patch: "diff --git a/note.txt b/note.txt\n--- a/note.txt\n+++ b/note.txt\n@@ -1 +1,2 @@\n-旧版本\n+保留的版本\n+下一行\n" }));
+  render(<ChangeSummary run={{ ...run, source: "native", attribution: "conflict",
+    files: [{ ...run.files[0], attribution: "conflict" }] }} />);
+  const summary = screen.getByRole("button", { name: /1 个文件有冲突/ });
+  expect(summary).toHaveTextContent("未写入原目录");
+  expect(summary).not.toHaveTextContent(/有变更|\+2|−1/);
+  fireEvent.click(summary);
+  const dialog = within(await screen.findByRole("dialog", { name: "本次变更" }));
+  expect(dialog.getByRole("heading", { level: 2 })).not.toHaveTextContent(/\+2|−1/);
+  expect(dialog.getByRole("button", { name: /note.txt.*副本.*有冲突/ })).toBeVisible();
+  expect(await dialog.findByText("保留的版本")).toBeVisible();
+});
+
+it("部分冲突只汇总原目录已变更的文件和行数", async () => {
+  vi.stubGlobal("fetch", async () => Response.json({ patch: "" }));
+  render(<ChangeSummary run={{ ...run, source: "native", attribution: "conflict", files: [
+    { ...run.files[0], attribution: "isolated" },
+    { ...run.files[1], attribution: "conflict", additions: 5, deletions: 3 }
+  ] }} />);
+  const summary = screen.getByRole("button", { name: /1 个文件有冲突/ });
+  expect(summary).toHaveTextContent("1 个文件有变更");
+  expect(summary).toHaveTextContent("冲突文件未写入原目录");
+  expect(summary).toHaveTextContent(/\+2\s*−1/);
+  fireEvent.click(summary);
+  const dialog = within(await screen.findByRole("dialog", { name: "本次变更" }));
+  expect(dialog.getByRole("heading", { level: 2 })).toHaveTextContent(/\+2\s*−1/);
+  expect(dialog.getByRole("button", { name: /new.txt.*副本.*有冲突/ })).toHaveTextContent(/\+5\s*−3/);
+});
+
 it("单独核实的文件显示成员，冲突和观察记录按文件区分", async () => {
   const isolated: RunChanges = { ...run, source: "native", attribution: "isolated",
     files: [{ ...run.files[0], attribution: "isolated" }] };
@@ -148,6 +178,7 @@ it("单独核实的文件显示成员，冲突和观察记录按文件区分", a
   view.rerender(<ChangeSummary run={{ ...isolated, attribution: "conflict",
     files: [...isolated.files, { ...run.files[1], attribution: "conflict" }, run.files[2]] }} />);
   expect(summary).toHaveTextContent("有冲突");
+  expect(summary).toHaveTextContent("部分文件归属不确定");
   expect(summary).not.toHaveTextContent("小白的改动");
   fireEvent.click(summary);
   const dialog = within(await screen.findByRole("dialog", { name: "本次变更" }));

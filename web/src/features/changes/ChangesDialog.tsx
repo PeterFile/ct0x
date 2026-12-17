@@ -28,7 +28,7 @@ function RecordedDiff({ run, file }: { run: RunChanges; file: FileChange }) {
 }
 
 export default function ChangesDialog({ run, onLocate, onClose }: ChangeProps & { onClose: () => void }) {
-  const { counts, source } = changeOverview(run);
+  const { counts, source, label } = changeOverview(run);
   const dialog = useRef<HTMLDialogElement>(null);
   const [selected, setSelected] = useState<string>();
   const current = run.files.find(file => file.key === selected) ?? run.files[0];
@@ -53,13 +53,13 @@ export default function ChangesDialog({ run, onLocate, onClose }: ChangeProps & 
       </header>
       <div className="worktree-review-body">
         <nav className="worktree-review-files" aria-label="变更文件">
-          <h3>{run.files.length} 个文件</h3>
+          <h3>{run.attribution === "conflict" ? label : run.files.length + " 个文件"}</h3>
           <ul>{run.files.map(file => <li key={file.key}>
             <button type="button" aria-pressed={current.key === file.key} onClick={() => setSelected(file.key)}>
               <span className="change-path">
                 {file.old_path && <span>{file.old_path} → </span>}{file.path}
-                <small>{run.source === "native" ? "原目录" : "工作树"} · {file.attribution === "isolated" ? "本轮改动" :
-                  file.attribution === "conflict" ? "有冲突" : "归属不确定"}</small>
+                {file.attribution === "conflict" ? <small>副本 · 有冲突</small> :
+                  <small>{run.source === "native" ? "原目录" : "工作树"} · {file.attribution === "isolated" ? "本轮改动" : "归属不确定"}</small>}
               </span>
               <small data-change={file.type}>{changeLabels[file.type]}</small>
               {file.binary ? <small>二进制</small> : <LineCounts files={[file]} />}
