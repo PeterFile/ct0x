@@ -3,6 +3,7 @@ package platform_test
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -33,17 +34,23 @@ func TestForwardQuestionPublishesOnlyTheRequestedAnswer(t *testing.T) {
 	if len(packet.Teammates) != 1 || packet.Teammates[0].Name != peer.Name || packet.Teammates[0].ID != peer.ID {
 		t.Fatal("接话人无法从本轮 teammates 确定收件人")
 	}
+	tools := checkPromptTools(t, f, run.id, run.request)
+	for _, name := range []domain.ToolName{domain.ToolListMembers, domain.ToolSendMessage, domain.ToolReadHistory, domain.ToolChannelTodos, domain.ToolCoordinateTask, domain.ToolCreateMember, domain.ToolCreateTask} {
+		if !slices.Contains(tools, name) || strings.Contains(run.request.SystemPrompt, string(name)) || strings.Count(run.request.Prompt, string(name)) != 1 {
+			t.Errorf("聊天工具 %s 应只在本轮名单出现一次", name)
+		}
+	}
 	for _, hint := range []string{
-		"unique match in teammates", "list_members only", "@mention",
-		"silently forward", "send_message", "stop on delivery", "joint discussion",
+		"unique match in teammates", "only for missing details", "@mention",
+		"silently forward", "stop on delivery", "joint discussion",
 	} {
 		if !strings.Contains(run.request.SystemPrompt, hint) {
 			t.Errorf("接话人缺少转交规则 %q", hint)
 		}
 	}
-	for _, param := range []string{"forward_question", "recipient_member_ids", "as_reply", "content="} {
+	for _, param := range []string{"forward_question", "recipient_member_ids", "as_reply", "content=", "source_message_id", "handoff_files"} {
 		if strings.Contains(run.request.SystemPrompt, param) {
-			t.Errorf("系统提示重复携带 send_message 参数 %q", param)
+			t.Errorf("系统提示重复携带工具参数 %q", param)
 		}
 	}
 	in := map[string]any{"idempotency_key": "forward", "forward_question": true, "content": "", "recipient_member_ids": []domain.ID{packet.Teammates[0].ID}}

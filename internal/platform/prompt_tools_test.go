@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/platform"
 )
 
 func checkPromptTools(t *testing.T, f fixture, id domain.ExecutionIdentity, req domain.RunRequest) []domain.ToolName {
@@ -76,12 +77,51 @@ func TestPromptToolsOmittedWithoutMCPRoute(t *testing.T) {
 	f, _, _ := newProviderStatusService(t, p)
 	m := f.member(t, "成员", domain.Permanent)
 	f.message(t, domain.MessageInput{Content: "你好", RecipientMemberIDs: []domain.ID{m.ID}}, key("no route"))
-	req := nextRun(t, f.p)
+	checkNoMCPChat(t, nextRun(t, f.p))
+}
+
+func TestPromptToolsOmittedWithoutMCPURL(t *testing.T) {
+	f := newFixture(t)
+	lead := f.member(t, "接话人", domain.Permanent)
+	f.member(t, "队友", domain.Permanent)
+	setChatDefault(t, f, lead.ID, "default")
+	cfg := f.serviceConfig
+	cfg.MCPURL = ""
+	service, err := platform.New(cfg, f.db, f.p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	f.s = service
+	if err := service.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"上次的结论是什么？", "你们讨论一下这份建议"} {
+		msg := f.message(t, domain.MessageInput{Content: text}, key(text)).Message
+		req := nextRun(t, f.p)
+		waitForContextRun(t, f, f.scope, lead.ID, msg.ID)
+		if req.MCPURL != "" || req.OpenQuestion == nil || !strings.Contains(req.Prompt, text) {
+			t.Fatal("无 MCP 时应保留原话和原生提问入口")
+		}
+		checkNoMCPChat(t, req)
+	}
+}
+
+func checkNoMCPChat(t *testing.T, req domain.RunRequest) {
+	t.Helper()
 	var packet map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(req.Prompt), &packet); err != nil {
 		t.Fatal(err)
 	}
 	if _, present := packet["available_tools"]; present {
 		t.Fatal("不支持 MCP 的运行器仍收到工具名单")
+	}
+	if !strings.Contains(req.SystemPrompt, "excerpt_only") || !strings.Contains(req.SystemPrompt, "overflow") {
+		t.Error("没有回读能力时仍需说明短摘和缺失的上下文")
+	}
+	for _, hint := range []string{"read_history", "retrieve the original", "silently forward", "invite relevant", "send_message", "shared to-dos", "request a pause", "assign substantial", "assemble a team", "schedules follow-ups"} {
+		if strings.Contains(strings.ToLower(req.SystemPrompt), hint) {
+			t.Errorf("无 MCP 时不应提示 %q", hint)
+		}
 	}
 }
