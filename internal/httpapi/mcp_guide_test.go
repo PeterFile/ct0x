@@ -12,11 +12,36 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func TestMCPToolGuideSchema(t *testing.T) {
+func fetchToolGuide(t *testing.T, name domain.ToolName) (string, json.RawMessage) {
+	t.Helper()
 	s := serverFor(t, apiStub{auth: func(string) (domain.ExecutionIdentity, error) {
 		return domain.ExecutionIdentity{MemberID: "member"}, nil
 	}}, DefaultAddress)
-	headers := http.Header{"Accept": {"application/json, text/event-stream"}, "Authorization": {"Bearer private"}}
+	headers := http.Header{"Accept": {"application/json, text/event-stream"}, "Authorization": {"Bearer private"}, "Mcp-Protocol-Version": {domain.MemberMCPVersion}}
+	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_tool_guide","arguments":{"name":%q}}}`, name)
+	w := callHTTP(t, s, "POST", domain.MemberMCPPath, body, headers)
+	var reply struct {
+		Result struct {
+			Content []struct{ Type, Text string }
+			IsError bool
+		}
+	}
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.Result.IsError ||
+		len(reply.Result.Content) != 1 || reply.Result.Content[0].Type != "text" {
+		t.Fatalf("%s 说明读取失败 %s", name, w.Body)
+	}
+	var guide struct {
+		Name        domain.ToolName
+		Description string
+		InputSchema json.RawMessage
+	}
+	if !DecodeStrictJSONObject([]byte(reply.Result.Content[0].Text), &guide) || guide.Name != name {
+		t.Fatalf("%s 应只返回本工具的说明和参数定义", name)
+	}
+	return guide.Description, guide.InputSchema
+}
+
+func TestMCPToolGuideSchema(t *testing.T) {
 	hints := map[domain.ToolName][]string{
 		domain.ToolListMembers:           {"teammates", "only when"},
 		domain.ToolCreateMember:          {"invite_member_id", "profile_id", "task_id", "source_message_id", "delegate_work"},
@@ -25,38 +50,23 @@ func TestMCPToolGuideSchema(t *testing.T) {
 	}
 	seen := make(map[string]bool)
 	for _, tool := range memberTools {
-		body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_tool_guide","arguments":{"name":%q}}}`, tool.Name)
-		w := callHTTP(t, s, "POST", domain.MemberMCPPath, body, headers)
-		var reply struct {
-			Result struct {
-				Content []struct{ Type, Text string }
-				IsError bool
-			}
+		description, schema := fetchToolGuide(t, tool.Name)
+		if strings.TrimSpace(description) == "" || seen[description] ||
+			strings.IndexFunc(description, func(r rune) bool { return unicode.Is(unicode.Han, r) }) >= 0 {
+			t.Errorf("%s 缺少独立的英文说明 %q", tool.Name, description)
 		}
-		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.Result.IsError ||
-			len(reply.Result.Content) != 1 || reply.Result.Content[0].Type != "text" {
-			t.Fatalf("%s 说明读取失败 %s", tool.Name, w.Body)
-		}
-		var guide struct {
-			Name        domain.ToolName
-			Description string
-			InputSchema json.RawMessage
-		}
-		if !DecodeStrictJSONObject([]byte(reply.Result.Content[0].Text), &guide) || guide.Name != tool.Name {
-			t.Fatalf("%s 应只返回本工具的说明和参数定义", tool.Name)
-		}
-		if strings.TrimSpace(guide.Description) == "" || seen[guide.Description] ||
-			strings.IndexFunc(guide.Description, func(r rune) bool { return unicode.Is(unicode.Han, r) }) >= 0 {
-			t.Errorf("%s 缺少独立的英文说明 %q", tool.Name, guide.Description)
-		}
-		seen[guide.Description] = true
+		seen[description] = true
 		for _, hint := range hints[tool.Name] {
-			if !strings.Contains(guide.Description, hint) {
+			if !strings.Contains(description, hint) {
 				t.Errorf("%s 说明缺少 %q", tool.Name, hint)
 			}
 		}
-		if want, err := json.Marshal(tool.Schema); err != nil || !bytes.Equal(guide.InputSchema, want) {
-			t.Errorf("%s 参数定义与实际工具不符 %s", tool.Name, guide.InputSchema)
+		var input struct{ AdditionalProperties *bool }
+		if json.Unmarshal(schema, &input) != nil || input.AdditionalProperties == nil || *input.AdditionalProperties {
+			t.Errorf("%s 的实际参数定义必须拒绝额外字段", tool.Name)
+		}
+		if want, err := json.Marshal(tool.Schema); err != nil || !bytes.Equal(schema, want) {
+			t.Errorf("%s 参数定义与实际工具不符 %s", tool.Name, schema)
 		}
 	}
 }

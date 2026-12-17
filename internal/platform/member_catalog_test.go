@@ -17,27 +17,35 @@ func TestTurnMemberCatalog(t *testing.T) {
 	admin := teamChat(t, f, "请查一下进度")
 	check := func(role string, run taskRun, allowed, hidden []string) {
 		t.Helper()
+		if prompt := run.request.SystemPrompt; strings.Count(prompt, "read_tool_guide") != 1 || !strings.Contains(prompt, `{"name":"`) {
+			t.Errorf("%s 缺少按工具名读取说明的指引或指引重复", role)
+		}
 		w := f.request("POST", domain.MemberMCPPath, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, "", run.request.MCPToken)
 		got := response[struct {
 			Result struct {
-				Tools []struct{ Name, Description string }
+				Tools []struct{ Name string }
 			}
 		}](t, w, http.StatusOK)
 		var names []string
 		for _, tool := range got.Result.Tools {
 			names = append(names, tool.Name)
+			if !slices.Contains([]string{"confirm_work_input", "delegate_work", "handback_work"}, tool.Name) {
+				continue
+			}
+			args := fmt.Sprintf(`{"name":%q}`, tool.Name)
+			guide := toolResponse[struct{ Description string }](t, f.tool(run, domain.MemberMCPPath, "read_tool_guide", args))
 			switch tool.Name {
 			case "confirm_work_input":
-				if !strings.Contains(tool.Description, "only after completing") || !strings.Contains(tool.Description, "work_input_id") {
-					t.Errorf("确认工具应说明处理完单项输入后再确认，实际为 %q", tool.Description)
+				if !strings.Contains(guide.Description, "only after completing") || !strings.Contains(guide.Description, "work_input_id") {
+					t.Errorf("确认工具应说明处理完单项输入后再确认，实际为 %q", guide.Description)
 				}
 			case "delegate_work":
-				if !strings.Contains(tool.Description, "does not share your working directory") {
-					t.Errorf("委派工具应说明受托成员不共享工作目录，实际为 %q", tool.Description)
+				if !strings.Contains(guide.Description, "does not share your working directory") {
+					t.Errorf("委派工具应说明受托成员不共享工作目录，实际为 %q", guide.Description)
 				}
 			case "handback_work":
-				if !strings.Contains(tool.Description, "include the current delegation_id") || !strings.Contains(tool.Description, "owners omit") {
-					t.Errorf("交回工具应区分受托成员和负责人的委派编号要求，实际为 %q", tool.Description)
+				if !strings.Contains(guide.Description, "include the current delegation_id") || !strings.Contains(guide.Description, "owners omit") {
+					t.Errorf("交回工具应区分受托成员和负责人的委派编号要求，实际为 %q", guide.Description)
 				}
 			}
 		}
@@ -45,7 +53,7 @@ func TestTurnMemberCatalog(t *testing.T) {
 		if (run.request.OpenQuestion != nil) != slices.Contains(names, "propose_task_decision") {
 			t.Errorf("%s 原生提问能力与本轮实际提问权限不一致", role)
 		}
-		for _, name := range append(allowed, "read_history") {
+		for _, name := range append(allowed, "read_history", "read_tool_guide") {
 			if !slices.Contains(names, name) {
 				t.Errorf("%s 缺少 %s", role, name)
 			}

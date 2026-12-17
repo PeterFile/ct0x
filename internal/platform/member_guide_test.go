@@ -1,8 +1,10 @@
 package platform_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"agentworkspace/internal/domain"
@@ -24,34 +26,44 @@ func TestMemberMCPToolGuideAccess(t *testing.T) {
 			Tools []struct {
 				Name        string
 				Annotations map[string]bool
-				InputSchema struct {
-					Required   []string
-					Properties map[string]struct{ Type string }
-				}
+				InputSchema json.RawMessage
+				Description string
 			}
 		}
 	}](t, w, http.StatusOK)
 	var names []string
 	for _, tool := range list.Result.Tools {
 		names = append(names, tool.Name)
+		if tool.Description != "" || string(tool.InputSchema) != `{"type":"object"}` {
+			t.Fatalf("%s 不应在目录中预载说明或参数", tool.Name)
+		}
 		if tool.Name != reader {
 			if _, present := tool.Annotations["readOnlyHint"]; present {
 				t.Errorf("业务工具 %s 不应新增只读标记", tool.Name)
 			}
 			continue
 		}
-		schema := tool.InputSchema
-		if !tool.Annotations["readOnlyHint"] || !slices.Equal(schema.Required, []string{"name"}) ||
-			len(schema.Properties) != 1 || schema.Properties["name"].Type != "string" {
-			t.Fatalf("读取说明应为仅接收 name 的只读入口 %+v", tool)
+		if !tool.Annotations["readOnlyHint"] {
+			t.Fatal("读取说明入口应标记为只读")
 		}
 	}
 	if !slices.Contains(names, reader) || !slices.Contains(names, "create_task") {
 		t.Fatalf("接话人缺少读取说明或建任务入口 %v", names)
 	}
-	guide := toolResponse[struct{ Name string }](t, f.tool(admin, domain.MemberMCPPath, reader, args))
-	if guide.Name != "create_task" {
+	guide := toolResponse[struct {
+		Name, Description string
+		InputSchema       struct {
+			AdditionalProperties *bool
+			Properties           map[string]json.RawMessage
+		}
+	}](t, f.tool(admin, domain.MemberMCPPath, reader, args))
+	if guide.Name != "create_task" || guide.Description == "" || guide.InputSchema.AdditionalProperties == nil || *guide.InputSchema.AdditionalProperties {
 		t.Fatalf("接话人收到错误的说明 %q", guide.Name)
+	}
+	for _, field := range []string{"requirement_quote", "requirement_message_id"} {
+		if guide.InputSchema.Properties[field] == nil {
+			t.Fatalf("建任务工具缺少 %s", field)
+		}
 	}
 	denied := func(run taskRun) {
 		t.Helper()
@@ -67,5 +79,20 @@ func TestMemberMCPToolGuideAccess(t *testing.T) {
 	f.waitForSettled(t, admin.identity.TurnID)
 	if w := f.tool(admin, domain.MemberMCPPath, reader, args); w.Code != http.StatusUnauthorized {
 		t.Fatalf("轮次结束后读取说明返回 HTTP %d", w.Code)
+	}
+}
+
+func TestMemberMCPToolGuideWithoutRoute(t *testing.T) {
+	f, _ := routedFixture(t, testMessageRouter(fixtureDiscussion))
+	member := f.member(t, "接话人", domain.Permanent)
+	setChatDefault(t, f, member.ID, "default")
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	msg := f.message(t, domain.MessageInput{Content: "上次的结论是什么？"}, key("question"))
+	req := nextRun(t, f.p)
+	waitForContextRun(t, f, f.scope, member.ID, msg.Message.ID)
+	if req.MCPURL != "" || strings.Contains(req.SystemPrompt+req.Prompt, "read_tool_guide") {
+		t.Error("无 MCP 时不能提示读取成员工具说明")
 	}
 }
