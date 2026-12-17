@@ -481,7 +481,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
             if (event.key === "ArrowUp" || event.key === "ArrowDown") {
               event.preventDefault();
               event.currentTarget.open = true;
-              const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled")];
+              const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled")]
+                .filter(item => getComputedStyle(item.closest("section") ?? item).display !== "none");
               const active = items.findIndex(item => item === event.target);
               const next = event.key === "ArrowDown" ? active + 1 : active <= 0 ? items.length - 1 : active - 1;
               items[next % items.length]?.focus();
@@ -494,7 +495,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           }}>
             <summary title="更多" aria-label="更多"><Icon name="more" />更多</summary>
             <div className="channel-tool-groups">
-              {channelToolGroups.map(group => <section key={group.label} aria-label={group.label}>
+              {channelToolGroups.map(group => <section key={group.label} aria-label={group.label} data-group={group.label === "协作" ? "project" : undefined}>
                 <h3>{group.label}</h3>
                 <div>{group.tools.map(tool => channelTool(tool, "menu"))}</div>
               </section>)}

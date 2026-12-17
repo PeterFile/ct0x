@@ -31,7 +31,7 @@ type Settings =
   | { type: "project"; target: Project; path: string; parentArchived?: undefined }
   | { type: "channel"; target: Channel; path: string; parentArchived?: boolean };
 
-const projectColors = ["#aab6ff", "#8ad8bb", "#f4c495", "#89cdf1", "#d5b0fc", "#f5acc1"];
+const projectColors = ["#3b4478", "#27584a", "#6e4c2e", "#2b526e", "#523a73", "#6e364c"];
 
 export type ProjectMark = { text: string; color: string; shape: number };
 
@@ -51,7 +51,7 @@ export function projectMarks(projects: Project[]) {
   for (const [index, { id, pairs }] of options.entries()) {
     const mark = pairs.find(pair => counts.get(pair) === 1) ?? pairs.find(pair => !used.has(pair)) ?? String(used.size + 1);
     used.add(mark);
-    marks.set(id, { text: mark, color: projectColors[index % projectColors.length], shape: index % 4 });
+    marks.set(id, { text: mark, color: projectColors[index % projectColors.length], shape: 0 });
   }
   return marks;
 }
@@ -110,7 +110,9 @@ export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembe
   useEffect(() => {
     if (form || settings) {
       if (!modal.current?.open) modal.current?.showModal();
-      modal.current?.querySelector<HTMLElement>("input, textarea, button")?.focus();
+      const target = modal.current?.querySelector<HTMLElement>(".ui-dialog-body input, .ui-dialog-body textarea, .ui-dialog-body select")
+        ?? modal.current?.querySelector<HTMLElement>(".ui-dialog-footer button, button");
+      target?.focus();
     } else if (modal.current?.open) {
       modal.current.close();
     }
@@ -225,11 +227,11 @@ export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembe
     const child = channel.id === channelId ? currentSubarea : undefined;
     const selected = channel.id === channelId && !child;
     return <Fragment key={channel.id}>
-      <div className="tree-scope-row" data-selected={selected} data-pending={count > 0}>
+      <div className="tree-scope-row" data-selected={selected} data-pending={count > 0} data-unread={unread > 0 || undefined}>
         <button type="button" className="tree-channel" aria-current={selected ? "page" : undefined}
           aria-label={channel.name} aria-description={description || undefined} title={description ? `${channel.name} · ${description}` : channel.name}
           onClick={() => onChannel(channel.project_id, channel.id)}>
-          <Icon name={archived ? "archive" : "hash"} size={20} /><span>{channel.name}</span>
+          <Icon name={archived ? "archive" : "hash"} size={16} /><span>{channel.name}</span>
           {(chatDraft || taskDraft) && <small className="channel-draft">草稿</small>}
           {unread > 0 && <small className="inbox-unread" title={`${unread} 条未读`}>{unread}</small>}
           {count > 0 && <small className="notification-count">{count}</small>}
@@ -248,6 +250,7 @@ export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembe
     const mark = marks.get(project.id)!;
     const unread = inbox?.projects.get(project.id);
     return <button type="button" key={project.id} className="project-icon" aria-label={project.name} data-shape={mark.shape}
+      data-unread={!!unread || undefined}
       aria-description={unread ? `${unread} 条未读` : undefined} title={project.name} aria-current={project.id === projectId ? "page" : undefined}
       style={{ backgroundColor: mark.color }} onClick={() => { setFolded(false); onProject(project.id); }}>
       {mark.text}{!!unread && <span className="inbox-unread">{unread}</span>}
@@ -257,15 +260,18 @@ export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembe
   const archivedProjects = projects?.filter(project => project.archived_at) ?? [];
   const archivedChannels = channels?.filter(channel => channel.archived_at) ?? [];
   const activeChannels = channels?.filter(channel => !channel.archived_at) ?? [];
+  const modalTitle = form ? (form === "channel" ? "新建频道" : form === "folder" ? "从文件夹新建项目" : "新建项目")
+    : settings && confirmation !== undefined ? (settings.type === "project" ? "永久删除项目" : "永久删除频道")
+    : settings ? (settings.type === "project" ? "项目设置" : "频道设置") : "";
   return <>
     <nav aria-label="项目与频道" className="project-tree">
       <div className="project-rail">
         {projects?.filter(project => !project.archived_at).map(projectIcon)}
         {!!projects?.length && <div className="project-rule" />}
-        <button type="button" className="project-icon project-action" aria-label="新建项目" title="新建项目" onClick={() => show("project")}><Icon name="plus" size={24} /></button>
-        <button type="button" className="project-icon project-action" aria-label="打开已有文件夹" title="打开已有文件夹" onClick={() => show("folder")}><Icon name="folder" size={21} /></button>
+        <button type="button" className="project-icon project-action" aria-label="新建项目" title="新建项目" onClick={() => show("project")}><Icon name="plus" size={20} /></button>
+        <button type="button" className="project-icon project-action" aria-label="打开已有文件夹" title="打开已有文件夹" onClick={() => show("folder")}><Icon name="folder" size={18} /></button>
         {archivedProjects.length > 0 && <details className="archived-projects" open={!!current?.archived_at}>
-          <summary className="project-icon" title="已归档项目" aria-label="已归档项目"><Icon name="archive" />已归档项目</summary>
+          <summary className="project-icon" title="已归档项目" aria-label="已归档项目"><Icon name="archive" size={18} />已归档项目</summary>
           {archivedProjects.map(projectIcon)}
         </details>}
       </div>
@@ -274,12 +280,15 @@ export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembe
           {current ? <button type="button" className="project-settings" disabled={busy} title="项目设置"
             aria-label={`管理项目 ${current.name}`}
             onClick={() => manage({ type: "project", target: current, path: projectPath(current.id) })}>
-            <span>{current.name}</span><Icon name="settings" size={16} />
+            <span>{current.name}</span><Icon name="down" size={15} />
           </button> : <h1>{workspace ?? "协作工作台"}</h1>}
           {onMembers && <button className="icon-button" type="button" aria-label="添加频道成员" title="添加频道成员" onClick={onMembers}><Icon name="invite" /></button>}
         </div>
         {error && <p role="alert">{error}</p>}
-        {notice && <p role="status">{notice}</p>}
+        {notice && <p role="status" className="ui-callout tree-notice">
+          <span>{notice}</span>
+          <button type="button" className="icon-button" aria-label="关闭提示" onClick={() => setNotice("")}><Icon name="close" size={14} /></button>
+        </p>}
         {current && <>
           <div className="channel-group">
             <button type="button" className="category-toggle" aria-expanded={!folded} onClick={() => setFolded(!folded)}>
@@ -302,68 +311,112 @@ export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembe
         </div>}
       </div>
     </nav>
-    <dialog className="tree-modal" ref={modal} aria-labelledby="tree-title" onCancel={event => {
+    <dialog className="ui-dialog tree-modal" ref={modal} aria-labelledby="tree-title" onCancel={event => {
       event.preventDefault();
       if (!busy) show(null);
+    }} onClick={event => {
+      if (event.target === event.currentTarget && !busy) show(null);
     }}>
-      {form && <form className="ws-form" key={form} onSubmit={create}>
-        <h2 id="tree-title">{form === "channel" ? "新建频道" : form === "folder" ? "从文件夹新建项目" : "新建项目"}</h2>
-        <label>名称<input name="name" required autoFocus /></label>
-        {form === "folder" && <DirectoryField label="本机目录路径" path={rootPath} onSelect={setRootPath} />}
-        <label>简介<input name="description" /></label>
-        {form === "folder" && <small>主频道的小改动会直接写入此文件夹。文件和命令权限由所选 CLI 管理。</small>}
-        <div className="button-row"><button disabled={busy || (form === "folder" && !rootPath)}>创建</button><button type="button" onClick={() => show(null)}>关闭</button></div>
-        {failure && <p role="alert">{failure}</p>}
-      </form>}
-      {settings && confirmation !== undefined && <form className="ws-form" key={`delete:${settings.path}`} onSubmit={remove}>
-        <h2 id="tree-title">{settings.type === "project" ? "永久删除项目" : "永久删除频道"}</h2>
-        <p>{settings.type === "project" ? "项目、频道和其中的消息、任务及附件将永久删除。" : "频道中的消息、任务和附件将永久删除。"}</p>
-        <p className="muted">审计记录与本机项目目录会保留。</p>
-        <label>输入名称 <strong className="scope-confirm-name">{settings.target.name}</strong> 确认
-          <textarea name="confirm_name" rows={1} value={confirmation} onChange={event => setConfirmation(event.target.value)} required autoFocus />
-        </label>
-        <div className="button-row">
-          <button type="button" disabled={busy} onClick={() => { setConfirmation(undefined); setFailure(""); }}>返回</button>
-          <button className="danger" disabled={busy || confirmation !== settings.target.name}>确认永久删除</button>
+      {form && <form className="tree-modal-form" key={form} onSubmit={create}>
+        <header className="ui-dialog-header">
+          <h2 id="tree-title">{modalTitle}</h2>
+          <button type="button" className="icon-button" disabled={busy} aria-label="关闭弹窗" title="关闭" onClick={() => show(null)}><Icon name="close" size={16} /></button>
+        </header>
+        <div className="ui-dialog-body ws-form">
+          <label>
+            <span className="ws-field-label">名称<span className="ws-required" aria-hidden="true">*</span></span>
+            <input name="name" required autoFocus placeholder={form === "channel" ? "例如：架构评审" : "例如：核心平台"} />
+          </label>
+          {form === "folder" && <DirectoryField label="本机目录路径" path={rootPath} onSelect={setRootPath} />}
+          <label>
+            <span className="ws-field-label">简介</span>
+            <input name="description" placeholder="简短说明用途（可选）" />
+          </label>
+          {form === "folder" && <small>主频道的小改动会直接写入此文件夹。文件和命令权限由所选 CLI 管理。</small>}
+          {failure && <p role="alert">{failure}</p>}
         </div>
-        {failure && <p role="alert">{failure}</p>}
+        <footer className="ui-dialog-footer">
+          <button type="button" className="button-ghost" disabled={busy} onClick={() => show(null)}>关闭</button>
+          <button type="submit" className="primary" disabled={busy || (form === "folder" && !rootPath)}>创建</button>
+        </footer>
       </form>}
-      {settings && confirmation === undefined && <form className="ws-form" key={settings.path} onSubmit={save}>
-        <h2 id="tree-title">{settings.type === "project" ? "项目设置" : "频道设置"}</h2>
-        {settings.parentArchived ? <p className="muted">所属项目已归档，恢复项目后可编辑频道。</p> :
-          settings.target.archived_at ? <p className="muted">{settings.target.name}已归档，恢复后可继续协作。</p> : <>
-          <label>名称<input name="name" required defaultValue={settings.target.name} autoFocus /></label>
-          <label>简介<input name="description" defaultValue={settings.target.description} /></label>
-          {channelSettings && <>
-            <label>默认接话人<select name="default_chat_member_id" value={memberChoice}
-              disabled={!available.data || !policy.data || !eligible.length}
-              onChange={event => setMemberChoice(event.currentTarget.value)}>
-              {!defaultChatMember && <option value="" disabled>选择可用的默认接话人</option>}
-              {defaultChatMember && !eligible.some(member => member.id === defaultChatMember) &&
-                <option value={defaultChatMember} disabled>当前接话人不可用</option>}
-              {eligible.map(member => <option key={member.id} value={member.id}>
-                {member.name || "成员"}{eligible.some(other => other.id !== member.id && other.name === member.name)
-                  ? ` · ${member.role || "成员"} · ${member.id.slice(-6)}` : ""}
-              </option>)}
-            </select></label>
-            <small>默认接话人同时管理频道。改选不改变任务负责人。</small>
-            {(available.error || policy.error) && <p role="alert">{available.error || policy.error}</p>}
-            {available.data && policy.data && !eligible.length && <div>
-              <p>暂无可用的默认接话人。请先添加成员或检查频道名单。</p>
-              {onMembers && channelId === channelSettings.target.id &&
-                <button type="button" onClick={() => { show(null); onMembers(); }}>添加成员</button>}
-            </div>}
+      {settings && confirmation !== undefined && <form className="tree-modal-form" key={`delete:${settings.path}`} onSubmit={remove}>
+        <header className="ui-dialog-header">
+          <h2 id="tree-title">{modalTitle}</h2>
+          <button type="button" className="icon-button" disabled={busy} aria-label="关闭弹窗" title="关闭" onClick={() => show(null)}><Icon name="close" size={16} /></button>
+        </header>
+        <div className="ui-dialog-body ws-form">
+          <div className="tree-delete-copy">
+            <p>{settings.type === "project" ? "项目、频道和其中的消息、任务及附件将永久删除。" : "频道中的消息、任务和附件将永久删除。"}</p>
+            <p className="muted">审计记录与本机项目目录会保留。</p>
+          </div>
+          <label>
+            <span className="ws-field-label">输入名称 <strong className="scope-confirm-name">{settings.target.name}</strong> 确认</span>
+            <input type="text" name="confirm_name" placeholder={settings.target.name} value={confirmation} onChange={event => setConfirmation(event.target.value)} required autoFocus />
+          </label>
+          {failure && <p role="alert">{failure}</p>}
+        </div>
+        <footer className="ui-dialog-footer">
+          <button type="button" className="button-secondary" disabled={busy} onClick={() => { setConfirmation(undefined); setFailure(""); }}>返回</button>
+          <button type="submit" className="danger-solid" disabled={busy || confirmation !== settings.target.name}>确认永久删除</button>
+        </footer>
+      </form>}
+      {settings && confirmation === undefined && <form className="tree-modal-form" key={settings.path} onSubmit={save}>
+        <header className="ui-dialog-header">
+          <h2 id="tree-title">{modalTitle}</h2>
+          <button type="button" className="icon-button" disabled={busy} aria-label="关闭弹窗" title="关闭" onClick={() => show(null)}><Icon name="close" size={16} /></button>
+        </header>
+        <div className="ui-dialog-body ws-form">
+          {settings.parentArchived ? <p className="muted">所属项目已归档，恢复项目后可编辑频道。</p> :
+            settings.target.archived_at ? <p className="muted">{settings.target.name}已归档，恢复后可继续协作。</p> : <>
+            <label>
+              <span className="ws-field-label">名称<span className="ws-required" aria-hidden="true">*</span></span>
+              <input name="name" required defaultValue={settings.target.name} autoFocus placeholder={settings.type === "channel" ? "例如：架构评审" : "例如：核心平台"} />
+            </label>
+            <label>
+              <span className="ws-field-label">简介</span>
+              <input name="description" defaultValue={settings.target.description} placeholder="简短说明用途（可选）" />
+            </label>
+            {channelSettings && <>
+              <label>
+                <span className="ws-field-label">默认接话人</span>
+                <select name="default_chat_member_id" value={memberChoice}
+                  disabled={!available.data || !policy.data || !eligible.length}
+                  onChange={event => setMemberChoice(event.currentTarget.value)}>
+                  {!defaultChatMember && <option value="" disabled>选择可用的默认接话人</option>}
+                  {defaultChatMember && !eligible.some(member => member.id === defaultChatMember) &&
+                    <option value={defaultChatMember} disabled>当前接话人不可用</option>}
+                  {eligible.map(member => <option key={member.id} value={member.id}>
+                    {member.name || "成员"}{eligible.some(other => other.id !== member.id && other.name === member.name)
+                      ? ` · ${member.role || "成员"} · ${member.id.slice(-6)}` : ""}
+                  </option>)}
+                </select>
+              </label>
+              <small>默认接话人同时管理频道。改选不改变任务负责人。</small>
+              {(available.error || policy.error) && <p role="alert">{available.error || policy.error}</p>}
+              {available.data && policy.data && !eligible.length && <div className="ws-stack">
+                <p>暂无可用的默认接话人。请先添加成员或检查频道名单。</p>
+                {onMembers && channelId === channelSettings.target.id &&
+                  <button type="button" onClick={() => { show(null); onMembers(); }}>添加成员</button>}
+              </div>}
+            </>}
           </>}
-        </>}
-        <div className="button-row">
-          {!settings.parentArchived && !settings.target.archived_at && <button disabled={busy}>保存</button>}
-          {!settings.parentArchived && <button type="button" disabled={busy} onClick={() => void update({ archived: !settings.target.archived_at })}>
+          {failure && <p role="alert">{failure}</p>}
+          <div className="tree-danger-row">
+            <div className="tree-danger-copy">
+              <strong>{settings.type === "project" ? "删除项目" : "删除频道"}</strong>
+              <small>{settings.type === "project" ? "永久移除所有频道、消息、任务与附件" : "永久移除所有消息、任务与附件"}</small>
+            </div>
+            <button type="button" className="danger-ghost" disabled={busy} onClick={() => { setFailure(""); setConfirmation(""); }}>永久删除</button>
+          </div>
+        </div>
+        <footer className="ui-dialog-footer">
+          <button type="button" className="button-ghost" disabled={busy} onClick={() => show(null)}>关闭</button>
+          {!settings.parentArchived && <button type="button" className="button-secondary" disabled={busy} onClick={() => void update({ archived: !settings.target.archived_at })}>
             {settings.target.archived_at ? "恢复" : "归档"}
           </button>}
-          <button type="button" disabled={busy} onClick={() => show(null)}>关闭</button>
-        </div>
-        <button type="button" className="danger" disabled={busy} onClick={() => { setFailure(""); setConfirmation(""); }}>永久删除</button>
-        {failure && <p role="alert">{failure}</p>}
+          {!settings.parentArchived && !settings.target.archived_at && <button type="submit" className="primary" disabled={busy}>保存</button>}
+        </footer>
       </form>}
     </dialog>
   </>;

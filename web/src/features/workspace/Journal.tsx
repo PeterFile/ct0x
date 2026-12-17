@@ -3,9 +3,11 @@ import { Icon } from "../../Icon";
 import { errorText, pendingWrites, request } from "../../api/client";
 import type { Write } from "../../api/client";
 import type { AnswerInput, MessageInput } from "../../api/types";
+import type { StatusTone } from "../../ui/format";
 import "./journal.css";
 
-const actions = { POST: "提交", PATCH: "修改", PUT: "保存", DELETE: "删除" };
+const actions: Record<Write["method"], string> = { POST: "提交", PATCH: "修改", PUT: "保存", DELETE: "删除" };
+const actionTones: Record<Write["method"], StatusTone> = { POST: "brand", PATCH: "warning", PUT: "warning", DELETE: "danger" };
 const resources: [string, string][] = [
   ["read", "标为已读"],
   ["projects", "项目"], ["channels", "频道"], ["members", "成员"], ["agent-profiles", "预设模板"],
@@ -47,24 +49,33 @@ export function Journal({ onRetry }: { onRetry: (write: Write, result: unknown) 
   }
 
   return <div className="workspace-page ws-stack write-journal">
-    <h1><Icon name="journal" size={24} />写入待确认</h1>
-    {failure && <p role="alert">{failure}</p>}
-    {receipt && <p role="status"><Icon name="check" size={16} /> {receipt}</p>}
+    <header className="page-heading">
+      <h1><Icon name="journal" size={22} />写入待确认</h1>
+    </header>
+    {failure && <p role="alert" className="ui-callout" data-tone="danger">{failure}</p>}
+    {receipt && <p role="status" className="ui-callout write-receipt" data-tone="success">
+      <Icon name="check" size={16} /><span>{receipt}</span>
+    </p>}
     {!writes.length ? <div className="write-empty">
-      <Icon name="inbox" size={40} />
+      <div className="write-empty-icon"><Icon name="inbox" size={28} /></div>
       <p>暂无等待系统回执的写入</p>
+      <small>所有已提交的操作均已收到服务端回执。网络中断时未确认的请求会暂存在这里。</small>
     </div> : <>
       <p className="muted">以下写入尚未收到系统回执。重试会使用原请求的内容和标识。</p>
       <div className="write-list">
         {writes.map(write => {
           const detail = summary(write);
-          return <article key={write.key} className="write-row">
-            <Icon name={write.method === "DELETE" ? "trash" : "journal"} size={20} />
-            <div>
-              <h2>{describe(write)}<span>{actions[write.method]}</span></h2>
+          const isDelete = write.method === "DELETE";
+          return <article key={write.key} className="write-row" data-method={write.method}>
+            <Icon name={isDelete ? "trash" : "journal"} size={18} />
+            <div className="write-body">
+              <h2>
+                {describe(write)}
+                <span className="ui-badge" data-tone={actionTones[write.method]}>{actions[write.method]}</span>
+              </h2>
               {detail && <p>{detail}</p>}
             </div>
-            <button className={write.method === "DELETE" ? "danger" : undefined} disabled={!!busy} onClick={() => void retry(write)}>
+            <button type="button" className={isDelete ? "danger" : "button-secondary"} disabled={!!busy} onClick={() => void retry(write)}>
               {busy === write.key ? "确认中…" : "重试原请求"}
             </button>
           </article>;
