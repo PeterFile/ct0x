@@ -11,12 +11,13 @@ import (
 )
 
 type promptTurn struct {
-	Instructions    string            `json:"turn_instructions"`
-	ProposalHeading string            `json:"proposal_heading"`
-	CanAsk          bool              `json:"can_ask"`
-	ReplyAs         string            `json:"reply_as"`
-	AvailableTools  []domain.ToolName `json:"available_tools"`
-	AfterSequence   int64             `json:"after_sequence"`
+	ReferenceRoots  map[domain.ID]string `json:"reference_roots"`
+	Instructions    string               `json:"turn_instructions"`
+	ProposalHeading string               `json:"proposal_heading"`
+	CanAsk          bool                 `json:"can_ask"`
+	ReplyAs         string               `json:"reply_as"`
+	AvailableTools  []domain.ToolName    `json:"available_tools"`
+	AfterSequence   int64                `json:"after_sequence"`
 }
 
 func readTurn(t *testing.T, req domain.RunRequest) promptTurn {

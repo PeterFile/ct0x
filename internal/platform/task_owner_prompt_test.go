@@ -44,11 +44,12 @@ func TestTaskOwnerPromptFollowsToolAccess(t *testing.T) {
 				t.Fatal(err)
 			}
 			req := nextRun(t, f.p)
-			prompt := req.SystemPrompt
+			turn := readTurn(t, req)
+			prompt := req.SystemPrompt + turn.Instructions
 			if !strings.Contains(prompt, "original project directory") || !strings.Contains(prompt, "attribute") || !strings.Contains(prompt, "drafts") {
 				t.Error("项目交接缺少核对原目录、变更归属或保留草稿的要求")
 			}
-			if (req.OpenQuestion != nil) != tc.ask || strings.Contains(prompt, "one simple question") != tc.ask || strings.Contains(prompt, "multi-select") {
+			if turn.CanAsk != tc.ask || (req.OpenQuestion != nil) != tc.ask || strings.Contains(prompt, "one simple question") != tc.ask || strings.Contains(prompt, "multi-select") {
 				t.Error("提问指引和本轮原生或平台提问能力不符")
 			}
 			if strings.Contains(prompt, "after delegating") != tc.delegate || strings.Contains(prompt, string(admin.ID)) ||

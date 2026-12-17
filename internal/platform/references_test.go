@@ -1,7 +1,6 @@
 package platform_test
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -121,7 +120,7 @@ func TestReferenceCopiesVerifyIdentity(t *testing.T) {
 	}
 	input := domain.MessageInput{Content: "仅对比两份文件", RecipientMemberIDs: []domain.ID{f.task.AssigneeMemberID}, References: files.Items}
 	response := libraryRequest(t, api, "POST", channel+"/messages", "compare", "", input)
-	libraryResponse[domain.MessageResult](t, response, 201)
+	compared := libraryResponse[domain.MessageResult](t, response, 201)
 	if strings.Contains(response.Body.String(), f.attempt.Worktree.Path) {
 		t.Fatal("消息持久化了本机绝对路径")
 	}
@@ -131,13 +130,19 @@ func TestReferenceCopiesVerifyIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := nextRun(t, f.p)
-	var packet struct {
-		Roots map[domain.ID]string `json:"reference_roots"`
-	}
-	if err := json.Unmarshal([]byte(run.Prompt), &packet); err != nil {
-		t.Fatal(err)
-	}
-	if len(packet.Roots) != 1 || packet.Roots[f.attempt.ID] != f.attempt.Worktree.Path || run.CWD == f.attempt.Worktree.Path {
+	packet := readTurn(t, run)
+	if len(packet.ReferenceRoots) != 1 || packet.ReferenceRoots[f.attempt.ID] != f.attempt.Worktree.Path || run.CWD == f.attempt.Worktree.Path {
 		t.Fatal("未向运行器提供其他副本的已核实位置，或切换了当前工作目录")
+	}
+	if !strings.Contains(packet.Instructions, "copy_id") || !strings.Contains(packet.Instructions, "source is unavailable") || !strings.Contains(packet.Instructions, "same name") {
+		t.Error("跨副本引用缺少来源不可用时不得替换同名文件的指引")
+	}
+	waitForContextRun(t, f.fixture, f.scope, f.task.AssigneeMemberID, compared.Message.ID)
+	f.message(t, domain.MessageInput{Content: "再看看当前目录", RecipientMemberIDs: input.RecipientMemberIDs}, key("current"))
+	next := nextRun(t, f.p)
+	current := readTurn(t, next)
+	if run.SystemPrompt != next.SystemPrompt || run.SessionID != next.SessionID || next.NativeSessionID == "" || len(current.ReferenceRoots) != 0 ||
+		strings.Contains(current.Instructions, "reference_roots") {
+		t.Fatal("再次只看当前目录时未沿用原会话或仍带有上轮的跨副本指引")
 	}
 }

@@ -42,8 +42,9 @@ func TestPromptToolsFollowRoleAndStage(t *testing.T) {
 	if !slices.Contains(tools, domain.ToolChannelTodos) || slices.Contains(tools, domain.ToolSearchSkills) {
 		t.Errorf("主频道接话人收到错误的工具 %v", tools)
 	}
+	firstPrompt := first.request.SystemPrompt + readTurn(t, first.request).Instructions
 	for _, duty := range []string{"shared to-dos", "request a pause", "pending until the task is paused", "Assemble a team", "native CLI tools", "local settings and permissions"} {
-		if !strings.Contains(first.request.SystemPrompt, duty) {
+		if !strings.Contains(firstPrompt, duty) {
 			t.Errorf("接话人缺少职责说明 %q", duty)
 		}
 	}
@@ -56,7 +57,7 @@ func TestPromptToolsFollowRoleAndStage(t *testing.T) {
 		!strings.Contains(discussion.request.Prompt, `"after_sequence":`) || slices.Contains(tools, domain.ToolChannelTodos) {
 		t.Errorf("讨论应在原会话的增量包中收回待办工具 %v", tools)
 	}
-	if prompt := discussion.request.SystemPrompt; strings.Contains(prompt, "shared to-dos") || strings.Contains(prompt, "send_message") ||
+	if prompt := readTurn(t, discussion.request).Instructions; strings.Contains(prompt, "shared to-dos") || strings.Contains(prompt, "send_message") ||
 		!strings.Contains(prompt, "without waiting or polling") || !strings.Contains(prompt, "schedules follow-ups") {
 		t.Error("讨论轮应仅提示发言后结束并由平台调度后续回复")
 	}
@@ -66,7 +67,8 @@ func TestPromptToolsFollowRoleAndStage(t *testing.T) {
 	f.message(t, domain.MessageInput{SubareaID: f.task.ID, Content: "请评审一下", RecipientMemberIDs: []domain.ID{f.coordinator.ID}}, key("guest"))
 	guest := f.next(t)
 	tools = checkPromptTools(t, f.fixture, guest.identity, guest.request)
-	if !slices.Equal(tools, []domain.ToolName{domain.ToolReadHistory, domain.ToolReadAttachment, domain.ToolSendMessage}) {
+	if turn := readTurn(t, guest.request); turn.CanAsk || turn.ProposalHeading != "" || !strings.Contains(turn.Instructions, "guest in this subarea") ||
+		!slices.Equal(tools, []domain.ToolName{domain.ToolReadHistory, domain.ToolReadAttachment, domain.ToolSendMessage}) {
 		t.Errorf("接话人临时受邀时收到错误的工具 %v", tools)
 	}
 	close(guest.release)
@@ -128,7 +130,11 @@ func checkNoMCPChat(t *testing.T, req domain.RunRequest) {
 	if !strings.Contains(req.SystemPrompt, "excerpt_only") || !strings.Contains(req.SystemPrompt, "overflow") {
 		t.Error("没有回读能力时仍需说明短摘和缺失的上下文")
 	}
-	prompt := strings.ToLower(req.SystemPrompt)
+	turn := readTurn(t, req)
+	if turn.CanAsk != (req.OpenQuestion != nil) {
+		t.Error("本轮原生提问入口与提问开关不符")
+	}
+	prompt := strings.ToLower(req.SystemPrompt + turn.Instructions)
 	for _, hint := range []string{
 		"read_history", "retrieve the original", "silently forward", "invite relevant", "send_message",
 		"shared to-dos", "request a pause", "assign substantial", "assemble a team", "schedules follow-ups",

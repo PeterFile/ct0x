@@ -152,7 +152,15 @@ type CollaborationBudget struct {
 	DelegationDepthLeft      *int   `json:"delegation_depth_left,omitempty"`
 }
 
+type TurnControls struct {
+	TurnInstructions string `json:"turn_instructions,omitempty"`
+	ProposalHeading  string `json:"proposal_heading,omitempty"`
+	ReplyAs          string `json:"reply_as,omitempty"`
+	CanAsk           bool   `json:"can_ask"`
+}
+
 type Input struct {
+	TurnControls
 	ReferenceRoots   map[domain.ID]string
 	Collaboration    *CollaborationBudget
 	SubareaID        domain.ID
@@ -208,6 +216,7 @@ type contextState struct {
 }
 
 type packet struct {
+	TurnControls
 	ReferenceRoots map[domain.ID]string `json:"reference_roots,omitempty"`
 	Collaboration  *CollaborationBudget `json:"collaboration_budget,omitempty"`
 	AfterSequence  int64                `json:"after_sequence,omitempty"`
@@ -236,7 +245,8 @@ func Build(in Input) ([]byte, error) {
 		in.MaxBytes < 0 || in.AfterSequence < 0 || (in.TaskID == "") != (in.TaskRevision == 0) || in.TaskRevision < 0 {
 		return nil, ErrInvalid
 	}
-	p := packet{ReferenceRoots: in.ReferenceRoots, Scope: in.Scope, AfterSequence: in.AfterSequence, TaskID: in.TaskID, TaskRevision: in.TaskRevision,
+	p := packet{TurnControls: in.TurnControls, ReferenceRoots: in.ReferenceRoots, Scope: in.Scope,
+		AfterSequence: in.AfterSequence, TaskID: in.TaskID, TaskRevision: in.TaskRevision,
 		Collaboration: in.Collaboration, History: []HistoryMessage{}, Overflow: []Source{}, Pending: []domain.Message{}}
 	if in.TaskID == "" {
 		p.Teammates, p.TaskBoard = in.Teammates, in.TaskBoard

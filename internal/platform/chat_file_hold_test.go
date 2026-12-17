@@ -130,13 +130,14 @@ func TestChatFileInstructionsMatchWorkLocation(t *testing.T) {
 			source := f.message(t, domain.MessageInput{Content: tc.request}, key("request")).Message
 			req := nextRun(t, f.p)
 			waitForContextRun(t, f, f.scope, lead.ID, source.ID)
+			instructions := readTurn(t, req).Instructions
 			for _, fragment := range tc.want {
-				if !strings.Contains(req.SystemPrompt, fragment) {
+				if !strings.Contains(instructions, fragment) {
 					t.Errorf("缺少本轮工作位置说明 %q", fragment)
 				}
 			}
 			for _, fragment := range tc.omit {
-				if strings.Contains(req.SystemPrompt, fragment) {
+				if strings.Contains(instructions, fragment) {
 					t.Errorf("收到不适用的文件指引 %q", fragment)
 				}
 			}

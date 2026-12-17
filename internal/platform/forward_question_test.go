@@ -35,8 +35,9 @@ func TestForwardQuestionPublishesOnlyTheRequestedAnswer(t *testing.T) {
 		t.Fatal("接话人无法从本轮 teammates 确定收件人")
 	}
 	tools := checkPromptTools(t, f, run.id, run.request)
+	instructions := readTurn(t, run.request).Instructions
 	for _, name := range []domain.ToolName{domain.ToolListMembers, domain.ToolSendMessage, domain.ToolReadHistory, domain.ToolChannelTodos, domain.ToolCoordinateTask, domain.ToolCreateMember, domain.ToolCreateTask} {
-		if !slices.Contains(tools, name) || strings.Contains(run.request.SystemPrompt, string(name)) || strings.Count(run.request.Prompt, string(name)) != 1 {
+		if !slices.Contains(tools, name) || strings.Contains(run.request.SystemPrompt+instructions, string(name)) || strings.Count(run.request.Prompt, string(name)) != 1 {
 			t.Errorf("聊天工具 %s 应只在本轮名单出现一次", name)
 		}
 	}
@@ -44,12 +45,12 @@ func TestForwardQuestionPublishesOnlyTheRequestedAnswer(t *testing.T) {
 		"unique match in teammates", "only for missing details", "@mention",
 		"silently forward", "stop on delivery", "joint discussion",
 	} {
-		if !strings.Contains(run.request.SystemPrompt, hint) {
+		if !strings.Contains(instructions, hint) {
 			t.Errorf("接话人缺少转交规则 %q", hint)
 		}
 	}
 	for _, param := range []string{"forward_question", "recipient_member_ids", "as_reply", "content=", "source_message_id", "handoff_files"} {
-		if strings.Contains(run.request.SystemPrompt, param) {
+		if strings.Contains(run.request.SystemPrompt+instructions, param) {
 			t.Errorf("系统提示重复携带工具参数 %q", param)
 		}
 	}

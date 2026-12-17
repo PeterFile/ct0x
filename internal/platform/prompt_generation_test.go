@@ -79,7 +79,8 @@ func TestAttachmentRevocationStartsFreshNativeGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 	third := run("重新核对 CSV 附件", false)
-	if third.OpenQuestion != nil || strings.Contains(third.SystemPrompt, "list_members") || strings.Contains(third.SystemPrompt, "send_message") {
+	if turn := readTurn(t, third); third.OpenQuestion != nil || turn.CanAsk ||
+		strings.Contains(third.SystemPrompt+turn.Instructions, "list_members") || strings.Contains(third.SystemPrompt+turn.Instructions, "send_message") {
 		t.Fatal("收回工具后仍向运行器提供了提问入口或要求调用不可用的协作工具")
 	}
 	if third.SessionID == first.SessionID || third.NativeSessionID != "" {
