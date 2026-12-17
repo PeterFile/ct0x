@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
+import { formatDateTime } from "../../ui/format";
 import type { RunChanges } from "../../api/types";
 import { Data, projectPath, query, usePage, type PanelContext } from "../operations/shared";
 import { ChangeSummary } from "./ChangeSummary";
@@ -48,7 +49,7 @@ function History({ context, taskId }: Props & { taskId?: string }) {
           <header className="ops-author">
             <Avatar id={run.member_id} size={28} />
             <MemberName id={run.member_id} distinguish>{run.member_name || run.member_id}</MemberName>
-            <time dateTime={run.created_at}>{new Date(run.created_at).toLocaleString("zh-CN")}</time>
+            <time dateTime={run.created_at} title={run.created_at}>{formatDateTime(run.created_at)}</time>
           </header>
           {taskId ? <p className="change-history-path">{run.files[0].path}{run.files.length > 1 && " 等"}</p> :
             <p className="muted">#{run.channel_name || run.channel_id} · {run.task_title || run.task_id || "主频道"}</p>}

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import OperationsPanel from ".";
+import { formatDateTime } from "../../ui/format";
 import type { ApiRequest } from "./shared";
 
 const root = "/api/v1";
@@ -117,7 +118,9 @@ it("已请求取消的运行可以直接提交核验", async () => {
   });
   render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: /已请求取消/ }));
-  await screen.findByText(at(3));
+  const cancelled = (await screen.findByText("取消请求时间")).nextElementSibling!;
+  expect(cancelled).toHaveTextContent(formatDateTime(at(3)));
+  expect(cancelled.querySelector("time")).toHaveAttribute("datetime", at(3));
   const reconcile = screen.queryByText("取消请求对账");
   expect(reconcile).not.toBeNull();
   fireEvent.click(reconcile!);

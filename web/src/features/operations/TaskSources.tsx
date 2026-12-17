@@ -12,7 +12,7 @@ export function TaskSourceLink({ context, source }: {
   if (!source || !scope?.channel_id) return null;
   const origin = { project_id: scope.project_id, channel_id: scope.channel_id, message_id: source.id };
   return <small>目标取自原话 #{source.sequence}
-    {context.onMessageJump && <button type="button" className="ops-return" onClick={() => context.onMessageJump?.(origin)}>回看原话</button>}
+    {context.onMessageJump && <button type="button" className="button-link" onClick={() => context.onMessageJump?.(origin)}>回看原话</button>}
   </small>;
 }
 

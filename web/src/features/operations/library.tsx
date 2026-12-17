@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { Icon } from "../../Icon";
 import { useCatalog } from "../../api/queries";
+import { formatDateTime } from "../../ui/format";
 import type {
   Decision, ExperienceInput, Message, MessageResult, ProjectExperience, RetireExperienceInput,
   Scope, ShareExperienceInput, SkillInput, SkillSnapshot, Task, WorkReport,
 } from "../../api/types";
 import {
   channelPath, Check, Data, Facts, Field, Form, id, memberOptions, optional, PickList,
-  projectPath, query, RecordView, scopedQuery, Search, Select, Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
+  projectPath, query, RecordView, scopedQuery, Search, Select, Submit, TechnicalFacts, timestamp, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 
 type ViewProps = { context: PanelContext; write: Write };
@@ -33,7 +34,7 @@ export function Skills({ context, write }: ViewProps) {
           empty="没有匹配的技能。" />
         {skills.controls}
       </Data>
-      {!context.scope?.channel_id && <p className="muted">打开频道后可保存技能草稿。</p>}
+      {!context.scope?.channel_id && <p className="muted ops-empty-hint">打开频道后可保存技能草稿。</p>}
     </>}>
       {selected ? <Data {...detail}>{skill && <>
         <h3 className="ops-subject"><Icon name="skills" size={24} />{skill.name}</h3><p>{skill.description}</p>
@@ -56,7 +57,7 @@ export function Skills({ context, write }: ViewProps) {
             if (result) setSelected(result.id);
           }}>
             <Check label="确认允许在全局技能库复用此正文" name="confirm" required />
-            <Submit label="确认提升" busy={write.busy} />
+            <Submit label="确认提升" busy={write.busy} primary />
           </Form>
         </details>}
       </>}</Data> : context.scope?.channel_id ? <Form onSubmit={async data => {
@@ -69,7 +70,7 @@ export function Skills({ context, write }: ViewProps) {
       }}>
         <Field name="name" label="技能名称" required />
         <Field name="content" label="SKILL.md 正文" multiline required />
-        <Submit label="保存频道技能草稿" busy={write.busy} />
+        <Submit label="保存频道技能草稿" busy={write.busy} primary />
       </Form> : null}
   </RecordView>;
 }
@@ -91,7 +92,7 @@ export function Experiences({ context, write }: ViewProps) {
           empty="没有匹配的项目经验。" />
         {experiences.controls}
       </Data>
-      {!scope.channel_id && <p className="muted">打开来源频道后登记经验。</p>}
+      {!scope.channel_id && <p className="muted ops-empty-hint">打开来源频道后登记经验。</p>}
     </>}>
     {selected === null && scope.channel_id ? <NewExperience context={context} write={write} scope={scope} path={path}
       onSaved={record => { experiences.first(); setKeyword(""); setSelected(record.id); }} /> : <Data {...experiences}>
@@ -123,7 +124,7 @@ function NewExperience({ context, write, scope, path, onSaved }: ViewProps & {
     <Field label="适用或失效条件" name="conditions" multiline />
     <ExperienceMessages scope={scope} context={context} />
     <ProvenanceFields scope={scope} context={context} />
-    <Submit label="保存项目经验" busy={write.busy || !scope.channel_id} />
+    <Submit label="保存项目经验" busy={write.busy || !scope.channel_id} primary />
   </Form>;
 }
 
@@ -221,7 +222,7 @@ function ProvenanceFields({ scope, context }: { scope: Scope; context: PanelCont
       {tasks.controls}
       {task && <>
         <SourceSelect name="report_id" label="任务报告" items={options} selected={report} onPick={setReport}
-          describe={item => `${new Date(item.created_at).toLocaleString("zh-CN")} · ${item.report.slice(0, 120)}`} />
+          describe={item => `${formatDateTime(item.created_at)} · ${item.report.slice(0, 120)}`} />
         {reports.data && !options.length && <p>此页没有任务报告，可以只关联任务。</p>}
         {reports.controls}
       </>}
@@ -241,7 +242,7 @@ function ExperienceReport({ context, scope, label, task, report }: {
     <summary>{label}</summary>
     {open && <Data {...result}>
       {result.data && <>
-        <p className="muted">{author} · {new Date(result.data.created_at).toLocaleString("zh-CN")}</p>
+        <p className="muted">{author} · {timestamp(result.data.created_at)}</p>
         <p className="ops-prose">{result.data.report}</p>
       </>}
     </Data>}
@@ -262,8 +263,8 @@ function ExperienceDetails({ item, path, context, write }: ViewProps & { item: P
     <Facts rows={[
       ["适用组件", item.component], ["适用版本", item.applicable_version], ["适用条件", item.conditions],
       ["原始消息", sourceMessage("查看原始消息", item.original_message_id)],
-      ["确认消息", sourceMessage("查看确认消息", item.confirmation_message_id)], ["确认时间", item.confirmed_at], ["收录时间", item.selected_at],
-      ["停用时间", item.retired_at], ["停用消息", sourceMessage("查看停用消息", retired?.retirement_message_id)], ["替代版本", retired?.replacement_version],
+      ["确认消息", sourceMessage("查看确认消息", item.confirmation_message_id)], ["确认时间", timestamp(item.confirmed_at)], ["收录时间", timestamp(item.selected_at)],
+      ["停用时间", timestamp(item.retired_at)], ["停用消息", sourceMessage("查看停用消息", retired?.retirement_message_id)], ["替代版本", retired?.replacement_version],
     ]} />
     <TechnicalFacts rows={[
       ["经验 ID", item.id], ["项目 ID", item.project_id], ["频道 ID", item.channel_id],
@@ -286,7 +287,7 @@ function ExperienceDetails({ item, path, context, write }: ViewProps & { item: P
         <ExperienceMessages scope={scope} context={context} retiring />
         <Field label="替代版本" name="replacement_version" />
         <ProvenanceFields scope={scope} context={context} />
-        <Submit label="确认停用经验" busy={write.busy} tone="danger" />
+        <Submit label="确认停用经验" busy={write.busy} tone="danger-solid" />
       </Form>
     </details>}
     <ShareExperience item={item} scope={scope} path={path} context={context} write={write} />
@@ -305,7 +306,7 @@ function ShareExperience({ item, scope, path, context, write }: ViewProps & { it
       return write.send<MessageResult>(path + "/" + id(item.id) + "/share", "POST", body, "所选经验已排队投递。");
     }}>
       <Select name="recipient_member_id" label="接收成员" people={people} options={recipients} placeholder="选择来源频道成员" required />
-      <Submit label="发送此经验" busy={write.busy || !recipients.length} />
+      <Submit label="发送此经验" busy={write.busy || !recipients.length} primary />
     </Form>
   </details>;
 }

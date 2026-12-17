@@ -49,7 +49,7 @@ it("工作区金额按来源列出，缺少金额和实际为零分别展示，�
   expect(screen.getByText("16 Token")).toBeVisible();
   fireEvent.click(screen.getByText("小雨 · local/模型 A+B"));
   expect(screen.getByText("任务 · 导出年报")).toBeVisible();
-  expect(screen.getByText("会话 · s5")).toBeVisible();
+  expect(screen.getByText((_, node) => node?.tagName === "P" && node.textContent === "会话 · s5")).toBeVisible();
   press("查看答复");
   press("定位消息");
   expect(jump.mock.calls).toEqual(["answer", "original"].map(message_id => [{ project_id: "p2", channel_id: "c7", message_id }]));

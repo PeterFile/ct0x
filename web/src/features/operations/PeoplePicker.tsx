@@ -105,7 +105,7 @@ export function PeoplePicker(props: Props) {
       title={`按名称或角色搜索${label}`} onClick={() => {
         setHighlight(value || results("")[0]?.id || "");
         setQuery(open ? undefined : "");
-      }}><Icon name="search" size={18} /></button>
+      }}><Icon name="search" size={15} /></button>
     {open && <div className="picker-panel">
       <input role="combobox" aria-label={`搜索${label}`} autoFocus autoComplete="off" placeholder="输入名称或角色"
         aria-controls={list} aria-expanded="true" aria-autocomplete="list" aria-activedescendant={current && list + "-" + index}
@@ -133,6 +133,7 @@ export function PeoplePicker(props: Props) {
       <div role="listbox" aria-label={label} id={list}>
         {matches.map((item, i) => <div role="option" key={item.id} id={list + "-" + i} aria-selected={item.id === value}
           ref={index === i ? active : undefined} data-highlight={index === i}
+          onMouseEnter={() => setHighlight(item.id)}
           onMouseDown={event => event.preventDefault()} onClick={() => choose(item.id)}>
           <Avatar id={item.id} size={28} />
           <span>{item.title}<small>{item.detail || "未填写角色"}</small>{item.identity && <small>{item.identity}</small>}</span>

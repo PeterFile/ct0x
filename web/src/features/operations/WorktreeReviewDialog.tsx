@@ -224,16 +224,17 @@ export default function WorktreeReviewDialog({ endpoint, running, context, write
     }
   }
 
-  return <dialog ref={dialog} className="worktree-review" aria-labelledby={title} onClose={onClose}
+  return <dialog ref={dialog} className="ui-dialog worktree-review" aria-labelledby={title} onClose={onClose}
+    onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}
     onKeyDown={event => { if (event.key === "Escape") event.stopPropagation(); }}>
     <div className="worktree-review-layout">
-      <header className="worktree-review-header">
+      <header className="ui-dialog-header worktree-review-header">
         <div>
-          <h2 id={title}><Icon name="folder" size={22} /> 审阅工作树变更</h2>
+          <h2 id={title}><Icon name="folder" size={20} /> 审阅工作树变更</h2>
           {current?.branch && <p>{applied ? "合入分支" : "源分支"} <code>{branchName(appliedBranch ?? current.branch)}</code></p>}
         </div>
         <button type="button" className="icon-button" aria-label="关闭审阅" title="关闭审阅" onClick={() => dialog.current?.close()}>
-          <Icon name="close" />
+          <Icon name="close" size={16} />
         </button>
       </header>
       <div className="worktree-review-body">
@@ -262,15 +263,17 @@ export default function WorktreeReviewDialog({ endpoint, running, context, write
                 </button>
               </li>)}
             </ul>
-            {fileStarts.length > 1 && <button type="button" onClick={() => {
-              setPreview({});
-              setFileStarts(previous => previous.slice(0, -1));
-            }}>上一页文件</button>}
-            {current.next_file ? <button type="button" onClick={() => {
-              const next = current.next_file;
-              setPreview({});
-              if (next !== undefined) setFileStarts(previous => [...previous, next]);
-            }}>下一页文件</button> : null}
+            {(fileStarts.length > 1 || current.next_file) && <div className="worktree-review-file-pages button-row">
+              {fileStarts.length > 1 && <button type="button" className="button-ghost" onClick={() => {
+                setPreview({});
+                setFileStarts(previous => previous.slice(0, -1));
+              }}>上一页文件</button>}
+              {current.next_file ? <button type="button" className="button-ghost" onClick={() => {
+                const next = current.next_file;
+                setPreview({});
+                if (next !== undefined) setFileStarts(previous => [...previous, next]);
+              }}>下一页文件</button> : null}
+            </div>}
           </nav>
           {selected && <FileDiff key={`${current.revision}:${selected.key}`} file={selected} context={context}
             path={query(endpoint + "/worktree/file", { revision: current.revision, key: selected.key })} />}
@@ -316,16 +319,16 @@ export default function WorktreeReviewDialog({ endpoint, running, context, write
         {current && !canApply && !applied && !reconcileNeeded && (current.apply_reason || !!files.length) && !preview.error &&
           <p>{current.apply_reason || (running ? "执行结束后可确认是否合回。" : "当前变更暂不能合回。")}</p>}
         <div className="button-row">
-          <button type="button" onClick={reload} disabled={write.busy}>重新读取变更</button>
+          <button type="button" className="button-ghost" onClick={reload} disabled={write.busy}>重新读取变更</button>
           {patchURL && !applied && <>
             <a className="worktree-patch-download" href={patchURL} download="worktree.patch">导出 .patch</a>
-            <button type="button" onClick={() => void copyPatch()} disabled={copying}><Icon name="copy" size={16} /> {copying ? "正在复制…" : "复制补丁"}</button>
+            <button type="button" className="button-secondary" onClick={() => void copyPatch()} disabled={copying}><Icon name="copy" size={16} /> {copying ? "正在复制…" : "复制补丁"}</button>
           </>}
           {reconcileRevision && <button type="button" className="primary" onClick={() => void apply("reconcile")} disabled={write.busy}>
             {write.busy ? "正在对账…" : "对账合回"}
           </button>}
           {canApply && confirming && matches ? <>
-            <button type="button" onClick={() => setConfirming(undefined)} disabled={write.busy}>返回审阅</button>
+            <button type="button" className="button-secondary" onClick={() => setConfirming(undefined)} disabled={write.busy}>返回审阅</button>
             <button type="button" className="primary" onClick={() => void apply("confirm")} disabled={write.busy || !validConfirmation}>
               {write.busy ? "正在合回…" : "确认合回"}
             </button>

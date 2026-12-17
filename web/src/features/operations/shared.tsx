@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "../../Icon";
 import { Avatar, MemberName } from "../../Avatar";
+import { formatDateTime, statusTone, type StatusTone } from "../../ui/format";
 import { PeoplePicker, type Choice, type Person } from "./PeoplePicker";
 import type { TaskDrafts } from "./task-draft";
 import type { Decision, ErrorResponse, Member, Page, Scope, Task } from "../../api/types";
@@ -143,8 +144,8 @@ export function useWrite(request: ApiRequest, refresh: () => void) {
     }
   }
   return { send, busy: !!status.pending, feedback: status.text ?
-    <p role={status.error ? "alert" : "status"}>{status.text}</p> : status.pending ?
-    <p role="status">正在等待服务端回执…</p> : null };
+    <p className="ui-callout" data-tone={status.error ? "danger" : "success"} role={status.error ? "alert" : "status"}>{status.text}</p> : status.pending ?
+    <p className="ui-callout" role="status">正在等待服务端回执…</p> : null };
 }
 
 export type Write = ReturnType<typeof useWrite>;
@@ -156,8 +157,11 @@ export function Data({ data, error, children }: { data: unknown; error?: string;
   </>;
 }
 
-export function Submit({ label, busy, tone }: { label: string; busy: boolean; tone?: "danger" }) {
-  return <button type="submit" className={tone} disabled={busy}>{label}</button>;
+export function Submit({ label, busy, tone, primary, className }: {
+  label: string; busy: boolean; tone?: "danger" | "danger-solid"; primary?: boolean; className?: string;
+}) {
+  const classes = [tone, primary && "primary", className].filter(Boolean).join(" ") || undefined;
+  return <button type="submit" className={classes} disabled={busy}>{label}</button>;
 }
 
 export function Form({ onSubmit, children }: { onSubmit: (data: FormData) => unknown; children: ReactNode }) {
@@ -220,8 +224,37 @@ export function Facts({ rows }: { rows: ReadonlyArray<readonly [string, ReactNod
     <div key={label}><dt>{label}</dt><dd>{item}</dd></div>)}</dl>;
 }
 
+const extraTones: Readonly<Record<string, StatusTone>> = {
+  available: "success",
+  passed: "success",
+  reported: "success",
+  incompatible: "danger",
+  aborted: "danger",
+  waiting_answer: "warning",
+  uncertain: "warning",
+};
+
+export function badgeTone(state?: string | null): StatusTone {
+  if (!state) return "neutral";
+  return extraTones[state] ?? statusTone(state);
+}
+
+export function timestamp(iso?: string | null, empty = "未检测"): ReactNode | undefined {
+  if (!iso) return undefined;
+  const parsed = Date.parse(iso);
+  if (Number.isFinite(parsed) && new Date(parsed).getUTCFullYear() <= 1) {
+    return <span className="muted">{empty}</span>;
+  }
+  return <time dateTime={iso} title={iso}>{formatDateTime(iso, empty)}</time>;
+}
+
 export function TechnicalFacts({ rows }: Parameters<typeof Facts>[0]) {
-  return <details className="technical-facts"><summary>查看技术标识</summary><Facts rows={rows} /></details>;
+  return <details className="technical-facts"><summary>查看技术标识</summary>
+    <Facts rows={rows.map(([label, item]) => [
+      label,
+      (typeof item === "string" && item !== "") || typeof item === "number" ? <code>{item}</code> : item,
+    ])} />
+  </details>;
 }
 
 export function RecordAuthor({ members, id, at, label }: { members: Member[]; id: string; at: string; label: string }) {
@@ -230,7 +263,7 @@ export function RecordAuthor({ members, id, at, label }: { members: Member[]; id
     <Avatar id={id} kind={user ? "user" : "member"} size={28} />
     <MemberName id={user ? undefined : id} distinguish>{user ? "本地用户" : members.find(member => member.id === id)?.name || "成员不可见"}</MemberName>
     <small>{label}</small>
-    {at && <time title={at} dateTime={at}>{new Date(at).toLocaleString("zh-CN")}</time>}
+    {timestamp(at, "")}
   </header>;
 }
 

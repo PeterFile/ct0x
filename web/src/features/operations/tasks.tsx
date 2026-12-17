@@ -7,11 +7,11 @@ import type {
   Task, TaskDetails, TaskInput, TaskWorkInput, WorkInput,
 } from "../../api/types";
 import {
-  channelPath, Data, Facts, Field, Form, id, memberOptions, optional, PickList,
-  projectPath, RecordView, Select, Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
+  badgeTone, channelPath, Data, Facts, Field, Form, id, memberOptions, optional, PickList,
+  projectPath, RecordView, Select, Submit, TechnicalFacts, timestamp, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 import { ChannelTodos } from "../chat/ChannelTodos";
-import { taskStates, taskStatusLabel } from "./task-status";
+import { taskStates, taskStatusLabel, taskStatusState } from "./task-status";
 import { useTaskDrafts, type TaskDraft, type TaskDrafts } from "./task-draft";
 import { TaskSourceLink, TaskSourcePicker } from "./TaskSources";
 import { TaskCollaboration } from "./task-collaboration";
@@ -48,10 +48,17 @@ export function Tasks({ context, write }: ViewProps) {
     selected={selected} onSelect={setSelected} list={<Data {...page}>
       <ChannelTodos key={path} path={channelPath(context.scope as Scope)} revision={context.revision} onOpenTask={setSelected} />
       <PickList items={page.data?.items ?? []} selected={selected} onPick={item => setSelected(item.id)}
-        render={item => <>
-          {item.assignee_member_id ? <Avatar id={item.assignee_member_id} size={32} /> : <Icon name="tasks" size={24} />}
-          <span>{item.title} <small data-state={item.status}>· {taskStatusLabel(item)}</small></span>
-        </>} empty="当前频道没有任务。" />
+        render={item => {
+          const state = taskStatusState(item);
+          return <>
+            <span className="ops-pick-icon">{item.assignee_member_id ? <Avatar id={item.assignee_member_id} size={32} /> : <Icon name="tasks" size={24} />}</span>
+            <span className="ops-pick-text">
+              <span className="ops-pick-title">{item.title}</span>{" "}
+              <span className="sr-only">·</span>{" "}
+              <small className="ui-badge" data-state={state} data-tone={badgeTone(state)}>{taskStatusLabel(item)}</small>
+            </span>
+          </>;
+        }} empty="当前频道没有任务。" />
       {page.controls}
     </Data>}>
     {taskPath ? <Data {...detail}>
@@ -140,20 +147,28 @@ function CreateTaskForm({ context, write, path, drafts, onSelect }: ViewProps & 
     <small>创建后将在子区开始工作。未指定负责人时由频道默认接话人负责。</small>
     {missingMember && !context.loadingMembers && <p role="alert">负责成员已不可用，请重新选择或改用频道默认接话人。</p>}
     <div className="button-row task-create-actions">
-      <button type="button" disabled={write.busy} onClick={() => discard.current?.showModal()}>丢弃草稿</button>
-      <Submit busy={write.busy || !canSubmit} label="创建任务" />
+      <button type="button" className="button-secondary" disabled={write.busy} onClick={() => discard.current?.showModal()}>丢弃草稿</button>
+      <Submit busy={write.busy || !canSubmit} label="创建任务" primary />
     </div>
-    <dialog ref={discard} aria-label="丢弃任务草稿">
-      <h3>丢弃任务草稿？</h3>
-      <p>丢弃后无法恢复。聊天草稿将保留。</p>
-      <div className="button-row">
-        <button type="button" onClick={() => discard.current?.close()}>继续编辑</button>
-        <button type="button" className="danger" onClick={() => {
+    <dialog ref={discard} className="ui-dialog task-discard-dialog" aria-label="丢弃任务草稿"
+      onClick={event => { if (event.target === event.currentTarget) discard.current?.close(); }}>
+      <header className="ui-dialog-header">
+        <h3>丢弃任务草稿？</h3>
+        <button type="button" className="icon-button" aria-label="关闭丢弃草稿" onClick={() => discard.current?.close()}>
+          <Icon name="close" size={16} />
+        </button>
+      </header>
+      <div className="ui-dialog-body">
+        <p>丢弃后无法恢复。聊天草稿将保留。</p>
+      </div>
+      <footer className="ui-dialog-footer">
+        <button type="button" className="button-secondary" onClick={() => discard.current?.close()}>继续编辑</button>
+        <button type="button" className="danger-solid" onClick={() => {
           discard.current?.close();
           drafts.clear(path);
           onSelect();
         }}>确认丢弃</button>
-      </div>
+      </footer>
     </dialog>
   </form>;
 }
@@ -170,13 +185,16 @@ function TaskDetailsView(props: TaskProps) {
         item.project_id === task.project_id && item.channel_id === task.channel_id) decisions.set(item.id, item);
   }
   const originMessage = task.mandate?.origin_message_id;
+  const state = taskStatusState(task);
   return <>
     <div className="ops-subject">
       {task.assignee_member_id ? <Avatar id={task.assignee_member_id} /> : <Icon name="tasks" size={32} />}
       <div>
         <h3>{task.title}</h3>
-        <span data-state={task.status}>{taskStatusLabel(task)}</span>
-        <span className="muted"> · 任务版本 {task.revision}</span>
+        <div className="ops-subject-meta">
+          <span className="ui-badge" data-state={state} data-tone={badgeTone(state)}>{taskStatusLabel(task)}</span>
+          <span className="muted">任务版本 {task.revision}</span>
+        </div>
       </div>
     </div>
     {task.description && <p className="ops-prose">{task.description}</p>}
@@ -187,7 +205,7 @@ function TaskDetailsView(props: TaskProps) {
       ["负责成员", task.assignee_member_id && <MemberName id={task.assignee_member_id} distinguish>
         {context.members.find(member => member.id === task.assignee_member_id)?.name || "成员不可见"}
       </MemberName>],
-      ["完成时间", task.completed_at && new Date(task.completed_at).toLocaleString("zh-CN")],
+      ["完成时间", timestamp(task.completed_at)],
       ["交接", !done && task.handover_pending ? "等待指定接手成员" : undefined],
       ["停止原因", task.cancel_reason],
     ]} />
@@ -213,7 +231,7 @@ function TaskDetailsView(props: TaskProps) {
         <Form onSubmit={data => write.send<Task>(path + "/cancel", "POST", { reason: optional(data, "reason") },
           result => `任务状态：${taskStates[result.status]}。执行资源以终态回执为准。`)}>
           <Field name="reason" label="停止原因" />
-          <Submit busy={write.busy} label="确认停止任务" tone="danger" />
+          <Submit busy={write.busy} label="确认停止任务" tone="danger-solid" />
         </Form>
       </details>}
     </div>
@@ -236,9 +254,10 @@ function Attempts({ context, write, path, task }: TaskProps) {
       <Data {...attempts}>
         {attempts.data?.items.length ? attempts.data.items.map(attempt => <article key={attempt.id}>
           <Facts rows={[
-            ["状态", runStates[attempt.state]], ["任务版本", attempt.task_revision],
+            ["状态", <span className="ui-badge" data-state={attempt.state} data-tone={badgeTone(attempt.state)}>{runStates[attempt.state]}</span>],
+            ["任务版本", attempt.task_revision],
             ["工作树状态", attempt.worktree && (attempt.worktree.state === "released" ? "已释放" : activeAttemptStates.includes(attempt.state) ? "使用中" : "已保留")],
-            ["取消请求时间", attempt.cancel_requested_at], ["更新时间", attempt.updated_at],
+            ["取消请求时间", timestamp(attempt.cancel_requested_at)], ["更新时间", timestamp(attempt.updated_at)],
           ]} />
           {(attempt.state === "starting" || attempt.state === "running") && <Form onSubmit={() =>
             write.send(projectPath(context.scope as Scope) + "/attempts/" + id(attempt.id) + "/cancel", "POST", null,
@@ -247,15 +266,15 @@ function Attempts({ context, write, path, task }: TaskProps) {
           </Form>}
           {attempt.worktree?.state === "active" && <div className="button-row">
             <button type="button" onClick={() => setWorktreeDialog({ attempt: attempt.id, kind: "review" })}>查看变更</button>
-          </div>}
-          {attempt.worktree?.state === "active" && !activeAttemptStates.includes(attempt.state) && <div className="button-row">
-            <Form onSubmit={() =>
-              write.send(projectPath(attempt) + "/attempts/" + id(attempt.id) + "/release-worktree", "POST", null,
-                "工作树已释放。")}>
-              <Submit busy={write.busy} label="安全释放工作树" />
-            </Form>
-            <button type="button" className="danger" disabled={write.busy}
-              onClick={() => setWorktreeDialog({ attempt: attempt.id, kind: "discard" })}>丢弃工作树</button>
+            {!activeAttemptStates.includes(attempt.state) && <>
+              <Form onSubmit={() =>
+                write.send(projectPath(attempt) + "/attempts/" + id(attempt.id) + "/release-worktree", "POST", null,
+                  "工作树已释放。")}>
+                <Submit busy={write.busy} label="安全释放工作树" />
+              </Form>
+              <button type="button" className="danger" disabled={write.busy}
+                onClick={() => setWorktreeDialog({ attempt: attempt.id, kind: "discard" })}>丢弃工作树</button>
+            </>}
           </div>}
           {attempt.worktree?.state === "active" && worktreeDialog?.attempt === attempt.id && worktreeDialog.kind === "review" &&
             <Suspense fallback={<p role="status">正在打开差异…</p>}>
@@ -276,7 +295,7 @@ function Attempts({ context, write, path, task }: TaskProps) {
         const body: AttemptInput = {};
         return write.send<Attempt>(endpoint, "POST", body, result => `执行状态：${runStates[result.state]}。`);
       }}>
-        <Submit busy={write.busy} label={task.status === "failed" ? "重试执行" : "启动任务执行"} />
+        <Submit busy={write.busy} label={task.status === "failed" ? "重试执行" : "启动任务执行"} primary />
       </Form>}
     </section>
   </details>;
@@ -294,7 +313,7 @@ function Inputs({ context, write, path, task, assigned }: TaskProps & { assigned
           <Facts rows={[
             ["原约束", input.before_constraint], ["新约束", input.constraint],
             ["原版本", input.before_revision], ["新版本", input.after_revision], ["任务版本", input.task_revision],
-            ["记录时间", input.created_at],
+            ["记录时间", timestamp(input.created_at)],
           ]} />
           {input.source_message_id && context.onMessageJump &&
             <button type="button" onClick={() => context.onMessageJump?.({
@@ -321,7 +340,7 @@ function Inputs({ context, write, path, task, assigned }: TaskProps & { assigned
         <Field name="content" label="补充输入" multiline required />
         <label>任务约束<textarea value={constraint} onChange={event => setConstraint(event.currentTarget.value)} /></label>
         {constraint.trim() && <Select name="constraint_mode" label="约束处理" options={[["append", "追加约束"], ["replace", "替换当前约束"]]} />}
-        <Submit busy={write.busy} label="提交工作输入" />
+        <Submit busy={write.busy} label="提交工作输入" primary />
       </Form>}
     </section>
   </details>;

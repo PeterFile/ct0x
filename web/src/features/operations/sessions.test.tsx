@@ -106,7 +106,7 @@ it("累计消耗来自本代整本账，翻页只换明细，调用可返回原�
   fireEvent.click(section.getByText(/用量明细/));
   fireEvent.click(section.getByRole("button", { name: "定位消息" }));
   fireEvent.click(section.getByText(/模型调用/));
-  expect(section.getByText("运行 · run")).toBeVisible();
+  expect(section.getByText((_, node) => node?.tagName === "P" && node.textContent === "运行 · run")).toBeVisible();
   fireEvent.click(section.getByRole("button", { name: "查看答复" }));
   expect(jump.mock.calls).toEqual([[{ ...scope, message_id: "request" }], [{ ...scope, message_id: "reply" }]]);
   fireEvent.click(section.getByRole("button", { name: "下一页" }));

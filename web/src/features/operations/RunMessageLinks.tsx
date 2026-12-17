@@ -52,8 +52,8 @@ export function RunMessageLinks({ run, context, measurement }: Props) {
   }
 
   return <div className="ops-actions run-message-links">
-    {targets.trigger && <button type="button" disabled={!!state} onClick={() => void locate("trigger")}>定位触发消息</button>}
-    {targets.reply && <button type="button" disabled={!!state} onClick={() => void locate("reply")}>
+    {targets.trigger && <button type="button" className="button-ghost" disabled={!!state} onClick={() => void locate("trigger")}>定位触发消息</button>}
+    {targets.reply && <button type="button" className="button-ghost" disabled={!!state} onClick={() => void locate("reply")}>
       {run.reply ? "定位成员回复" : "定位最近发言"}
     </button>}
     {state && <span role="status">正在核对来源…</span>}
