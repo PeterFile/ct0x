@@ -148,7 +148,7 @@ type Input struct {
 	RecentChat       bool
 	Scope            domain.Scope
 	Responsibility   string
-	Permissions      []string
+	SkillIDs         []domain.ID
 	Worktree         *WorktreeTarget
 	TaskID           domain.ID
 	TaskRevision     int64
@@ -200,7 +200,7 @@ type packet struct {
 	AfterSequence  int64                `json:"after_sequence,omitempty"`
 	Scope          domain.Scope         `json:"scope"`
 	Responsibility string               `json:"responsibility,omitempty"`
-	Permissions    *[]string            `json:"permissions,omitempty"`
+	SkillIDs       []domain.ID          `json:"skill_snapshot_ids,omitempty"`
 	Worktree       *WorktreeTarget      `json:"worktree,omitempty"`
 	State          *contextState        `json:"context_state,omitempty"`
 	TaskID         domain.ID            `json:"task_id,omitempty"`
@@ -241,13 +241,12 @@ func Build(in Input) ([]byte, error) {
 		if !validText(in.Responsibility) {
 			return nil, ErrInvalid
 		}
-		permissions := append([]string{}, in.Permissions...)
-		for _, permission := range permissions {
-			if !validText(permission) {
+		for _, id := range in.SkillIDs {
+			if !validText(string(id)) {
 				return nil, ErrInvalid
 			}
 		}
-		p.Responsibility, p.Permissions, p.Worktree = in.Responsibility, &permissions, in.Worktree
+		p.Responsibility, p.SkillIDs, p.Worktree = in.Responsibility, in.SkillIDs, in.Worktree
 		p.State = &contextState{Facts: []domain.ContextFact{}}
 		for _, f := range in.Facts {
 			if f.Scope != in.Scope || f.TaskID != in.TaskID || f.TaskRevision != in.TaskRevision {

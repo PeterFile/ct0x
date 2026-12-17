@@ -80,7 +80,7 @@ func TestCrossMonthNoiseIsolation(t *testing.T) {
 	foreign.ProjectID = "other"
 	trigger := message(205, "继续处理")
 	trigger.ReplyToMessageID, trigger.QuoteExcerpt, trigger.QuotedSourceKind = "m202", "仅带指定原话", domain.SourceUser
-	in := Input{Scope: scope, Responsibility: "协调交付", Permissions: []string{"read"}, TaskID: "task", TaskRevision: 2,
+	in := Input{Scope: scope, Responsibility: "协调交付", SkillIDs: []domain.ID{"csv"}, TaskID: "task", TaskRevision: 2,
 		History: append(history, outside, related, foreign), Pending: []domain.Message{trigger},
 		Facts: []domain.ContextFact{
 			{Scope: scope, TaskID: "task", TaskRevision: 2, Kind: domain.FactConstraint, Revision: 1, Content: "必须保留旧版本", SourceMessageID: old.ID, SourceSequence: old.Sequence, CoveredThroughMessageID: old.ID, CoveredThroughSequence: old.Sequence, ConfirmedAt: january},
@@ -108,7 +108,7 @@ func TestCrossMonthNoiseIsolation(t *testing.T) {
 		}
 	}
 	var last int
-	for _, key := range []string{`"scope":`, `"responsibility":`, `"permissions":`, `"context_state":`, `"history":`, `"overflow":`, `"pending":`} {
+	for _, key := range []string{`"scope":`, `"responsibility":`, `"skill_snapshot_ids":["csv"]`, `"context_state":`, `"history":`, `"overflow":`, `"pending":`} {
 		at := bytes.Index(data, []byte(key))
 		if at < last {
 			t.Fatalf("key %s out of order: %s", key, data)
@@ -126,7 +126,7 @@ func TestCrossMonthNoiseIsolation(t *testing.T) {
 	in.History = []domain.Message{message(2, "本轮关联的旧原话")}
 	delta, err := Build(in)
 	if err != nil || !bytes.Contains(delta, []byte(`"after_sequence":206`)) || !bytes.Contains(delta, []byte("继续处理")) ||
-		!bytes.Contains(delta, []byte("本轮关联的旧原话")) ||
+		!bytes.Contains(delta, []byte("本轮关联的旧原话")) || bytes.Contains(delta, []byte("skill_snapshot_ids")) ||
 		bytes.Contains(delta, []byte("必须保留旧版本")) || bytes.Contains(delta, []byte("确切的新进展")) {
 		t.Fatalf("delta=%s err=%v", delta, err)
 	}
