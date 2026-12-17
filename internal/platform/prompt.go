@@ -38,6 +38,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		req.MCPURL, req.MCPToken = s.cfg.MCPURL, job.turn.ClaimToken
 	}
 	if usesTaskLocalContext(job.wakeup.Reason) {
+		req.SystemPrompt = "你是后台受托成员，只回答本次委派问题。原任务仍由负责人执行。"
 		req.SessionID = job.turn.ID
 		req.SingleUse = true
 		req.PromptCacheKey = string(job.wakeup.ID)
@@ -196,14 +197,16 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				return err
 			}
 			input.Facts = facts
-			req.SystemPrompt += " 你是子区负责人，自主规划、检查和测试，负责提问和汇报。主频道交接时核对原目录进展，仅承接可分清的改动，勿重复开工或整份复制草稿。逐项处理 work_inputs，实际处理完每项后再用 confirm_work_input 确认，勿仅因收到就确认或重复派工。"
+			req.SystemPrompt += " 你是子区负责人，负责执行、验证、提问和汇报。有 work_inputs 时逐项处理，完成一项再用 confirm_work_input 确认该项。"
+			if job.project.RootPath != "" {
+				req.SystemPrompt += " 主频道交接文件时，按引用核对原目录进展，只承接来源明确的改动，保留用户草稿。"
+			}
 			if preparationAllowed(delegationPolicy(p, task)) && memberAllowsTool(job.member, domain.ToolDelegateWork) {
-				req.SystemPrompt += " 需要分工时按本次所需最小范围用 delegate_work 委派。可结束本轮，平台在本批全部交回或有失败时通知你汇总。"
+				req.SystemPrompt += " 需要分工时可用 delegate_work。委派后可结束本轮，平台在同批全部交回或有失败时通知你汇总。"
 				if p.CoordinatorMemberID != "" && p.CoordinatorMemberID != job.member.ID && teamCoordinator(p, p.CoordinatorMemberID) && memberAllowsTool(job.member, domain.ToolSendMessage) {
 					req.SystemPrompt += " 如需增员，可用 send_message 向管理员 " + string(p.CoordinatorMemberID) + " 说明任务 ID 和所需职责。"
 				}
 				if memberAllowsTool(job.member, domain.ToolListMembers) {
-					req.SystemPrompt += " 可用 list_members 查看可用队友。"
 					team, err := tx.Members(scope, domain.PageQuery{Limit: 200})
 					if err != nil {
 						return err
@@ -508,7 +511,7 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 				snapshot.Constraints = append(snapshot.Constraints, fact)
 			}
 		}
-		instruction := "你负责回答本次委派问题。用 handback_work 附带任务 ID、委派 ID 和报告交回委派方，写明结论和依据。"
+		instruction := "用 handback_work 向委派方交回结论和依据。"
 		if strings.HasPrefix(w.Reason, delegationReportPrefix) {
 			reports, err := r.ChildDelegationReports(w.Scope, d.ID)
 			if err != nil {
@@ -522,7 +525,9 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 					ReportID:     rep.ID,
 				})
 			}
-			instruction += "子委派已交回最新报告，请综合 child_reports，再用 handback_work 附带任务 ID 和委派 ID 交回上级委派方。"
+			if len(snapshot.ChildReports) != 0 {
+				instruction = "综合 child_reports 中的报告。" + instruction
+			}
 		}
 		req.Prompt, err = renderTaskLocalPrompt(instruction, snapshot)
 		return err
