@@ -31,6 +31,7 @@ func TestIndependentReplies(t *testing.T) {
 	checkBudgetedDiscussionAudience(t, domain.MessageResult{Message: routed}, a.ID, b.ID)
 	runs := takeBudgetedDiscussionRuns(t, ready, f.scope, a, b)
 	for _, run := range runs {
+		checkPromptTools(t, f, run.id, run.request)
 		if !strings.Contains(run.request.Prompt, pairRequest) {
 			t.Fatal("未收到用户原话")
 		}

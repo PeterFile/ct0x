@@ -39,6 +39,7 @@ func TestNamedQuestionOnlyWakesAddressee(t *testing.T) {
 			t.Fatal("retry created another question")
 		}
 		reply := takeBudgetedDiscussionRuns(t, ready, f.scope, target)[target.ID]
+		checkPromptTools(t, f, reply.id, reply.request)
 		if !strings.Contains(reply.request.Prompt, question) {
 			t.Fatal("original question missing from target's turn")
 		}

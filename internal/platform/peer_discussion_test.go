@@ -48,10 +48,10 @@ func checkQuietDiscussion(t *testing.T, text string) {
 			}
 		}
 		stream("我去问问")
-		tools, err := f.s.ListMemberTools(f.ctx, run.id)
-		if err != nil || run.request.OpenQuestion != nil || slices.Contains(tools, domain.ToolProposeTaskDecision) ||
+		tools := checkPromptTools(t, f, run.id, run.request)
+		if run.request.OpenQuestion != nil || slices.Contains(tools, domain.ToolProposeTaskDecision) ||
 			slices.Contains(tools, domain.ToolPublishRunExplanation) || slices.Contains(tools, domain.ToolCreateTask) {
-			t.Fatalf("私下讨论中出现公开发布或派工工具 %v %v", tools, err)
+			t.Fatalf("私下讨论中出现公开发布或派工工具 %v", tools)
 		}
 		if !slices.Contains(tools, domain.ToolSendMessage) || strings.Contains(run.request.SystemPrompt, "## 方案") {
 			t.Error("私下交流应可发言且无需公开方案卡")
@@ -99,9 +99,9 @@ func checkQuietDiscussion(t *testing.T, text string) {
 	if !strings.Contains(last.request.Prompt, response.Message.Content) {
 		t.Fatal("发起人没有收到队友观点")
 	}
-	tools, err := f.s.ListMemberTools(f.ctx, last.id)
-	if err != nil || slices.Contains(tools, domain.ToolSendMessage) || !slices.Contains(tools, domain.ToolReadHistory) {
-		t.Errorf("汇总轮应保留历史回读并收回发言工具，得到 %v，错误 %v", tools, err)
+	tools := checkPromptTools(t, f, last.id, last.request)
+	if slices.Contains(tools, domain.ToolSendMessage) || !slices.Contains(tools, domain.ToolReadHistory) {
+		t.Errorf("汇总轮应保留历史回读并收回发言工具，得到 %v", tools)
 	}
 	if _, err := budgetedDiscussionPost(f, last.id, "extra", "还有其他建议吗？", b.ID); !errors.Is(err, domain.Forbidden) {
 		t.Errorf("汇总轮不应允许另行发送消息，得到 %v", err)
