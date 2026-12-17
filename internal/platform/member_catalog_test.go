@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"agentworkspace/internal/domain"
@@ -18,11 +19,23 @@ func TestTurnMemberCatalog(t *testing.T) {
 		t.Helper()
 		w := f.request("POST", domain.MemberMCPPath, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, "", run.request.MCPToken)
 		got := response[struct {
-			Result struct{ Tools []struct{ Name string } }
+			Result struct {
+				Tools []struct{ Name, Description string }
+			}
 		}](t, w, http.StatusOK)
 		var names []string
 		for _, tool := range got.Result.Tools {
 			names = append(names, tool.Name)
+			switch tool.Name {
+			case "confirm_work_input":
+				if !strings.Contains(tool.Description, "处理完") || !strings.Contains(tool.Description, "work_input_id") {
+					t.Errorf("确认工具应说明处理完单项输入后再确认，实际为 %q", tool.Description)
+				}
+			case "handback_work":
+				if !strings.Contains(tool.Description, "delegation_id") || !strings.Contains(tool.Description, "负责人") {
+					t.Errorf("交回工具应区分受托成员和负责人的委派编号要求，实际为 %q", tool.Description)
+				}
+			}
 		}
 		t.Logf("%s %v", role, names)
 		if (run.request.OpenQuestion != nil) != slices.Contains(names, "propose_task_decision") {
@@ -53,6 +66,9 @@ func TestTurnMemberCatalog(t *testing.T) {
 	}
 	check("接话人", admin, []string{"channel_todos", "coordinate_task", "create_member", "create_task", "read_task_progress", "read_attachment"}, []string{"delegate_work", "handback_work", "confirm_work_input", "search_skills", "load_skill", "create_skill_draft"})
 	check("负责人", work, []string{"delegate_work", "handback_work", "confirm_work_input", "propose_task_decision", "search_skills", "load_skill", "create_skill_draft"}, []string{"create_member", "create_task"})
+	if !strings.Contains(work.request.SystemPrompt, "work_inputs") || strings.Contains(work.request.SystemPrompt, "原目录") {
+		t.Error("无目录任务应交代补充要求的处理职责，不能要求核对原目录")
+	}
 	close(admin.release)
 	f.waitForSettled(t, admin.identity.TurnID)
 	f.message(t, domain.MessageInput{Content: "请点评这个思路", RecipientMemberIDs: []domain.ID{f.child.ID}}, key("guest"))
@@ -80,6 +96,10 @@ func TestTurnMemberCatalog(t *testing.T) {
 	helper := f.next(t)
 	defer close(helper.release)
 	check("后台协作", helper, []string{"handback_work"}, []string{"propose_task_decision", "send_message", "create_member", "confirm_work_input", "create_task"})
+	if prompt := helper.request.SystemPrompt; !strings.Contains(prompt, "委派") || strings.Contains(prompt, "原生 CLI") ||
+		strings.Contains(prompt, "工作副本") || strings.Contains(prompt, "confirm_work_input") || strings.Count(prompt+helper.request.Prompt, "handback_work") != 1 {
+		t.Errorf("受托成员应只收到委派职责和一次交回指引，实际系统提示为 %q", prompt)
+	}
 	args := fmt.Sprintf(`{"idempotency_key":"forbidden","task_id":%q,"question":"请确认"}`, f.task.ID)
 	if got := libraryToolPayload[domain.Problem](t, response[libraryRPCResult](t, f.tool(helper, domain.MemberMCPPath, "propose_task_decision", args), http.StatusOK), true); got.Code != domain.Forbidden {
 		t.Fatalf("受托成员可以越权提问 %s", got.Code)
