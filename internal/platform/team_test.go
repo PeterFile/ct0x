@@ -451,6 +451,7 @@ func TestTeamCoordinatorReportRechecksCurrentRole(t *testing.T) {
 	}
 	chat := f.next(t)
 	defer close(chat.release)
+	checkPromptTools(t, f.fixture, chat.identity, chat.request)
 	if chat.request.OpenQuestion != nil {
 		t.Error("接收交回报告时仍向运行器开放了原生提问")
 	}
@@ -553,6 +554,7 @@ func TestHandbackUsesAllowedReportReader(t *testing.T) {
 	if chat.identity.MemberID != f.coordinator.ID {
 		t.Fatal("工作报告没有交回频道接话人")
 	}
+	checkPromptTools(t, f.fixture, chat.identity, chat.request)
 	_, err = policyMCP[domain.ToolReadTaskProgressResult](t, f.server, chat.request.MCPToken, domain.ToolReadTaskProgress, domain.ToolReadTaskProgressInput{TaskID: f.task.ID, ReportID: report.ID})
 	if !errors.Is(err, domain.Forbidden) {
 		t.Fatalf("接话人仍可用未授权的进度工具 %v", err)

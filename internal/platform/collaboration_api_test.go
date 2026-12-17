@@ -399,6 +399,7 @@ func TestDelegationRequiresMCPToolRoute(t *testing.T) {
 func TestTaskLocalRunsPreserveMemberSession(t *testing.T) {
 	f := collaborationSetup(t, false)
 	owner := f.next(t)
+	checkPromptTools(t, f.fixture, owner.identity, owner.request)
 
 	scope := f.scope
 
@@ -420,6 +421,7 @@ func TestTaskLocalRunsPreserveMemberSession(t *testing.T) {
 	const chatContent = "普通讨论独有消息"
 	initial := chat(chatContent)
 	ordinary := f.next(t)
+	checkPromptTools(t, f.fixture, ordinary.identity, ordinary.request)
 	close(ordinary.release)
 	f.waitForSettled(t, ordinary.identity.TurnID)
 	before := memberSession()
@@ -429,6 +431,7 @@ func TestTaskLocalRunsPreserveMemberSession(t *testing.T) {
 
 	f.requestDelegation(t)
 	special := f.next(t)
+	checkPromptTools(t, f.fixture, special.identity, special.request)
 	if special.request.SessionID == ordinary.request.SessionID || special.request.NativeSessionID != "" ||
 		special.request.CWD == ordinary.request.CWD || strings.Contains(special.request.Prompt, chatContent) {
 		t.Errorf("task-local run did not isolate the provider session, directory and input: session %q, native %q, cwd %q, prompt %s",
@@ -444,6 +447,7 @@ func TestTaskLocalRunsPreserveMemberSession(t *testing.T) {
 	const resumedContent = "普通讨论续接消息"
 	sent := chat(resumedContent)
 	resumed := f.next(t)
+	checkPromptTools(t, f.fixture, resumed.identity, resumed.request)
 	if resumed.request.SessionID != ordinary.request.SessionID || resumed.request.NativeSessionID != before.NativeSessionID ||
 		resumed.identity.MemberID != f.child.ID || resumed.identity.TaskID != "" ||
 		strings.Contains(resumed.request.Prompt, chatContent) || !strings.Contains(resumed.request.Prompt, resumedContent) {

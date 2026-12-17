@@ -1,0 +1,87 @@
+package platform_test
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+
+	"agentworkspace/internal/domain"
+)
+
+func checkPromptTools(t *testing.T, f fixture, id domain.ExecutionIdentity, req domain.RunRequest) []domain.ToolName {
+	t.Helper()
+	want, err := f.s.ListMemberTools(f.ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := req.Prompt
+	if _, snapshot, ok := strings.Cut(body, "\n"); ok {
+		body = snapshot
+	}
+	var packet struct {
+		AvailableTools []domain.ToolName `json:"available_tools"`
+	}
+	if err := json.Unmarshal([]byte(body), &packet); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(packet.AvailableTools, want) || len(want) == 0 {
+		t.Errorf("运行请求中的工具名为 %v，本轮 MCP 授权为 %v", packet.AvailableTools, want)
+	}
+	return want
+}
+
+func TestPromptToolsFollowRoleAndStage(t *testing.T) {
+	f := collaborationSetup(t, false)
+	work := f.next(t)
+	close(work.release)
+	f.waitForSettled(t, work.identity.TurnID)
+	first := teamChat(t, f, "现在有多少待办？")
+	tools := checkPromptTools(t, f.fixture, first.identity, first.request)
+	if !slices.Contains(tools, domain.ToolChannelTodos) || slices.Contains(tools, domain.ToolSearchSkills) {
+		t.Errorf("主频道接话人收到错误的工具 %v", tools)
+	}
+	close(first.release)
+	f.waitForSettled(t, first.identity.TurnID)
+
+	discussion := teamChat(t, f, "先讨论一下按月统计的利弊")
+	tools = checkPromptTools(t, f.fixture, discussion.identity, discussion.request)
+	if discussion.request.NativeSessionID == "" || discussion.request.SessionID != first.request.SessionID ||
+		!strings.Contains(discussion.request.Prompt, `"after_sequence":`) || slices.Contains(tools, domain.ToolChannelTodos) {
+		t.Errorf("讨论应在原会话的增量包中收回待办工具 %v", tools)
+	}
+	close(discussion.release)
+	f.waitForSettled(t, discussion.identity.TurnID)
+
+	f.message(t, domain.MessageInput{SubareaID: f.task.ID, Content: "请评审一下", RecipientMemberIDs: []domain.ID{f.coordinator.ID}}, key("guest"))
+	guest := f.next(t)
+	tools = checkPromptTools(t, f.fixture, guest.identity, guest.request)
+	if !slices.Equal(tools, []domain.ToolName{domain.ToolReadHistory, domain.ToolReadAttachment, domain.ToolSendMessage}) {
+		t.Errorf("接话人临时受邀时收到错误的工具 %v", tools)
+	}
+	close(guest.release)
+	f.waitForSettled(t, guest.identity.TurnID)
+
+	f.message(t, domain.MessageInput{SubareaID: f.task.ID, Content: "进度如何？", RecipientMemberIDs: []domain.ID{f.owner.ID}}, key("owner"))
+	owner := f.next(t)
+	defer close(owner.release)
+	tools = checkPromptTools(t, f.fixture, owner.identity, owner.request)
+	if !slices.Contains(tools, domain.ToolCoordinateTask) || slices.Contains(tools, domain.ToolDelegateWork) {
+		t.Errorf("子区负责人答疑时收到错误的工具 %v", tools)
+	}
+}
+
+func TestPromptToolsOmittedWithoutMCPRoute(t *testing.T) {
+	p := &statusTestProvider{testProvider: &testProvider{runs: make(chan domain.RunRequest, 1)}}
+	f, _, _ := newProviderStatusService(t, p)
+	m := f.member(t, "成员", domain.Permanent)
+	f.message(t, domain.MessageInput{Content: "你好", RecipientMemberIDs: []domain.ID{m.ID}}, key("no route"))
+	req := nextRun(t, f.p)
+	var packet map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(req.Prompt), &packet); err != nil {
+		t.Fatal(err)
+	}
+	if _, present := packet["available_tools"]; present {
+		t.Fatal("不支持 MCP 的运行器仍收到工具名单")
+	}
+}
