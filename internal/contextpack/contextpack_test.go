@@ -26,6 +26,7 @@ func TestDiscussionCandidateBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	in.Teammates[0].Discussion = &DiscussionCandidate{Available: true, Skills: []string{"性能分析"}}
+	in.Collaboration = &CollaborationBudget{DirectedWakeupsLeft: 2}
 	in.MaxBytes = len(plain)
 	tight, err := Build(in)
 	if err != nil || !bytes.Equal(tight, plain) {
@@ -33,8 +34,8 @@ func TestDiscussionCandidateBudget(t *testing.T) {
 	}
 	in.MaxBytes = 4096
 	full, err := Build(in)
-	if err != nil || !bytes.Contains(full, []byte("性能分析")) {
-		t.Fatalf("预算充足时缺少讨论成员技能 %s %v", full, err)
+	if err != nil || !bytes.Contains(full, []byte("性能分析")) || !bytes.Contains(full, []byte(`"directed_wakeups_left":2`)) {
+		t.Fatalf("预算充足时缺少成员技能或协作余量 %s %v", full, err)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"agentworkspace/internal/contextpack"
 	"agentworkspace/internal/domain"
 )
 
@@ -164,6 +165,49 @@ func prepareRootBudgetEdge(tx domain.Transaction, events *[]domain.Event, activi
 		err = recordRootBudgetStop(tx, events, activity, task, reason, usage, kind == rootBudgetDiscussion && actor != domain.LocalUser)
 	}
 	return activity, reason, err
+}
+
+func collaborationBudget(r domain.Reader, job run, task domain.TaskDetails, p domain.Policy, stage discussionStage) (*contextpack.CollaborationBudget, error) {
+	canDiscuss := (stage == openDiscussion || stage == privateDiscussion || task.ID != "") &&
+		policyWorkerAllowed(p, job.member.ID) && memberAllowsTool(job.member, domain.ToolSendMessage)
+	preparation := delegationPolicy(p, task)
+	canDelegate := task.ID != "" && preparationAllowed(preparation) && memberAllowsTool(job.member, domain.ToolDelegateWork)
+	if !canDiscuss && !canDelegate {
+		return nil, nil
+	}
+
+	root, err := r.RootBudgetActivity(job.turn.Scope, job.turn.DeliveryID)
+	if err != nil {
+		return nil, err
+	}
+	usage, err := r.RootBudgetUsage(root.Scope, root.RootMessageID, "", "", now())
+	if err != nil {
+		return nil, err
+	}
+	discussion := discussionPolicy(p)
+	budget := &contextpack.CollaborationBudget{
+		Instruction:              "Shared budget remaining at the start of this turn. New activity must fit all applicable limits. The platform rechecks them at delivery.",
+		NewTurnsLeft:             max(0, maxRootTurns(p)-usage.Turns),
+		SharedRuntimeSecondsLeft: int64(max(0, rootBudgetRunTime-usage.RunTime) / time.Second),
+		DirectedWakeupsLeft:      max(0, discussion.DiscussionBudget-usage.DirectedWakeups),
+	}
+	if _, err := r.Message(root.Scope, rootBudgetNoticeID(root.RootMessageID)); err == nil {
+		budget.DirectedWakeupsLeft = 0
+	} else if !errors.Is(err, domain.NotFound) {
+		return nil, err
+	}
+	if canDiscuss {
+		budget.DiscussionHopsLeft = new(max(0, discussion.MaxInviteHops-root.DiscussionHops))
+	}
+	if canDelegate {
+		count, err := r.DelegationCount(root.Scope, task.ID)
+		if err != nil {
+			return nil, err
+		}
+		budget.TaskDelegationsLeft = new(max(0, delegationLimit(preparation)-count))
+		budget.DelegationDepthLeft = new(max(0, maxDelegationDepth(preparation)-root.DelegationDepth))
+	}
+	return budget, nil
 }
 
 func maxRootTurns(p domain.Policy) int {

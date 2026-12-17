@@ -320,6 +320,12 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			return err
 		}
 		status := s.nodeProviderStatus(job.node, job.member.ProviderID)
+		if s.supportsMCPTools(status) {
+			input.Collaboration, err = collaborationBudget(tx, job, task, p, plan.discussion)
+			if err != nil {
+				return err
+			}
+		}
 		plan.canAsk = plan.discussion.canAsk() && !guest && job.wakeup.Reason != "work_handback" && memberAllowsTool(job.member, domain.ToolProposeTaskDecision)
 		if plan.canAsk && s.supportsMCPTools(status) {
 			req.SystemPrompt += " 确有取舍用 propose_task_decision 的 items 合并提问并说明选项影响，待回答后继续。"

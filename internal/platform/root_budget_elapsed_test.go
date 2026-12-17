@@ -95,6 +95,9 @@ func TestElapsedBudgetStopsDerivedWakeups(t *testing.T) {
 		return got.(domain.MessageResult)
 	}
 	root := f.message(t, domain.MessageInput{Content: "请讨论 CSV 修复"}, key("old run"))
+	if budget := promptBudget(t, nextRun(t, f.p)); budget == nil || budget.SharedRuntimeSecondsLeft != 0 {
+		t.Fatalf("超时后累计运行秒数应剩 0，得到 %v", budget)
+	}
 	if result := invite(nextIdentity(), "expired root invite"); len(result.Deliveries) != 0 {
 		t.Fatalf("elapsed root still scheduled a derived wakeup: %+v", result)
 	}

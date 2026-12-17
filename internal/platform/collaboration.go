@@ -23,6 +23,10 @@ func maxDelegationDepth(p domain.Policy) int {
 	return min(2, max(1, p.MaxInviteHops))
 }
 
+func delegationLimit(p domain.Policy) int {
+	return min(4, p.DiscussionBudget)
+}
+
 func (s *Service) Delegations(ctx context.Context, scope domain.Scope, id domain.ID, q domain.PageQuery) (domain.Page[domain.WorkDelegation], error) {
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.WorkDelegation], error) {
 		if _, err := r.Task(scope, id); err != nil {
@@ -166,7 +170,7 @@ func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a 
 		}
 		parentID = a.delegation.ID
 	}
-	maxDelegations := min(4, a.policy.DiscussionBudget)
+	maxDelegations := delegationLimit(a.policy)
 	count, err := tx.DelegationCount(a.turn.Scope, a.task.ID)
 	if err != nil {
 		return out, err
