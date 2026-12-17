@@ -22,7 +22,7 @@ var referenceOnly = regexp.MustCompile(`(?:^|[，,。；;\s])仅?供参考[。!�
 var followupContext = regexp.MustCompile(`^(?:@\S+\s+)*(?:改动|修改[前后]|(?:修?改|修复|变更)(?:过|了|记录$)|已经|曾经|刚才|此前|原来|不要|别|暂不|不用|谢谢|仅?供参考)`)
 
 func discussionFollowup(source domain.Message) bool {
-	text := directoryQuotes.ReplaceAllString(source.Content, " ")
+	text := maskQuotedText(source.Content)
 	if isProgressOnly(text) || referenceOnly.MatchString(text) {
 		return true
 	}

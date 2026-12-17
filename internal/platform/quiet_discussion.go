@@ -49,24 +49,21 @@ func discussionRequest(trigger domain.Message) discussionStage {
 	if trigger.TaskID != "" || trigger.SubareaID != "" || trigger.SourceKind != domain.SourceUser || trigger.SenderID != domain.LocalUser {
 		return publicChat
 	}
-	stage := publicChat
-	private := false
-	currentWorkClause(trigger.Content, func(clause string) bool {
+	asked := currentWorkClause(trigger.Content, func(clause string) bool {
 		prefix := discussRequest.FindString(clause)
-		if prefix != "" && !pastDiscussion.MatchString(strings.TrimSpace(clause[len(prefix):])) &&
-			(len(trigger.RecipientMemberIDs) > 1 || !soloChat.MatchString(prefix)) {
-			stage = openDiscussion
-		}
-		private = private || privateRequest.MatchString(clause)
-		return false
+		return prefix != "" && !pastDiscussion.MatchString(strings.TrimSpace(clause[len(prefix):])) &&
+			(len(trigger.RecipientMemberIDs) > 1 || !soloChat.MatchString(prefix))
 	})
-	if stage == openDiscussion && private {
-		return privateDiscussion
-	}
-	if separateOpinions.MatchString(directoryQuotes.ReplaceAllString(trigger.Content, " ")) {
+	if !asked {
 		return publicChat
 	}
-	return stage
+	if currentWorkClause(trigger.Content, privateRequest.MatchString) {
+		return privateDiscussion
+	}
+	if separateOpinions.MatchString(maskQuotedText(trigger.Content)) {
+		return publicChat
+	}
+	return openDiscussion
 }
 
 func discussionFor(w domain.Wakeup, trigger domain.Message) discussionStage {

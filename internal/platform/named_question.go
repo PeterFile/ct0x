@@ -18,7 +18,7 @@ var requestedAnswer = regexp.MustCompile(`^(?:请让|让|请|麻烦)\s*` + addre
 var jointDiscussion = regexp.MustCompile(`你们|(?:和|跟|与).{0,24}(?:讨论|商量|交流|探讨|聊聊)|(?:一起|互相|相互|共同|自己|两个|两位|大家)(?:来)?(?:讨论|商量|聊聊|交流|探讨)|[？?，,。；;\n]\s*[^，,。？?\n]{1,20}(?:[，,：:]\s*[你您]|你(?:觉得|认为|怎么看|呢)|再补充|也(?:来|说说|回答)|接着说)`)
 
 func bindNamedQuestion(r domain.Reader, intent *domain.DispatchIntent) error {
-	text := directoryQuotes.ReplaceAllString(strings.TrimSpace(intent.Input.Content), " ")
+	text := maskQuotedText(strings.TrimSpace(intent.Input.Content))
 	match := directQuestion.FindStringSubmatch(text)
 	if match == nil {
 		match = requestedAnswer.FindStringSubmatch(text)
@@ -143,7 +143,7 @@ func (s *Service) forwardQuestion(tx domain.Transaction, events *[]domain.Event,
 	if setup.channel.DefaultChatMemberID != a.member.ID {
 		return out, domain.Forbidden
 	}
-	text := strings.ToLower(directoryQuotes.ReplaceAllString(source.Content, " "))
+	text := strings.ToLower(maskQuotedText(source.Content))
 	named, ambiguous, err := uniqueChannelMember(tx, source.Scope, func(m domain.Member) bool {
 		return m.ID != a.member.ID && strings.Contains(text, strings.ToLower(strings.TrimSpace(m.Name)))
 	})

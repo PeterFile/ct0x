@@ -176,7 +176,7 @@ func TestProviderUsesCurrentWorktreeGrantAcrossAttempts(t *testing.T) {
 		t.Fatalf("worktree path missing from provider input (native session %q, after_sequence %d): %s",
 			tree.request.NativeSessionID, treePrompt.AfterSequence, tree.request.Prompt)
 	}
-	for _, expected := range []string{"用户可查看差异并手动合回", "原生工具"} {
+	for _, expected := range []string{"review the diff and merge manually", "native tools"} {
 		if !strings.Contains(treePrompt.Worktree.Instruction, expected) {
 			t.Errorf("worktree prompt does not explain %q: %s", expected, treePrompt.Worktree.Instruction)
 		}
