@@ -257,6 +257,7 @@ type reconciliation struct {
 	node   *executionNode
 	native *domain.NativeWorkerRecord
 	volume *domain.WorktreeVolumeRecord
+	view   *projectViewRecovery
 }
 
 func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, in domain.ReconcileInput, m domain.Mutation) (domain.ReconcileResult, error) {
@@ -297,7 +298,11 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 		} else if !errors.Is(err, domain.NotFound) {
 			return snapshot, err
 		}
-		if snapshot.native != nil && snapshot.volume != nil {
+		snapshot.view, err = readProjectViewRecovery(r, t)
+		if err != nil {
+			return snapshot, err
+		}
+		if snapshot.native != nil && snapshot.volume != nil || snapshot.view != nil && (snapshot.native != nil || snapshot.volume != nil) {
 			return snapshot, domain.PreconditionFailed
 		}
 		return snapshot, nil
@@ -319,6 +324,8 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 				probeErr = err
 			} else if state != domain.ProcessAbsent {
 				probeErr = domain.PreconditionFailed
+			} else if snapshot.view != nil {
+				nativeReview, probeErr = s.inspectProjectReconciliation(ctx, *snapshot.view)
 			}
 		}
 	}
@@ -334,6 +341,15 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 		}
 		if probeErr != nil {
 			return out, probeErr
+		}
+		if snapshot.view != nil {
+			current, err := readProjectViewRecovery(tx, t)
+			if err != nil {
+				return out, err
+			}
+			if current == nil || *current != *snapshot.view {
+				return out, domain.PreconditionFailed
+			}
 		}
 		if snapshot.native != nil {
 			current, err := tx.NativeWorkerRecord(t.Scope, t.ID)
