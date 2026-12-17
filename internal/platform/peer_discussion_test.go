@@ -1,6 +1,7 @@
 package platform_test
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -464,5 +465,61 @@ func TestPeerDiscussionReturnsConsensusAtInviteLimit(t *testing.T) {
 	page, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{})
 	if err != nil || len(page.Items) != 2 || page.Items[0].ReplyToMessageID != source.Message.ID {
 		t.Fatalf("邀请额度用完时没有保留一条结论 %+v %v", page, err)
+	}
+}
+
+func TestPeerDiscussionKeepsSoloChatLive(t *testing.T) {
+	for _, tc := range []struct {
+		text           string
+		targeted, live bool
+	}{
+		{"聊聊存储引擎的特点。", true, true},
+		{"请聊聊你对缓存的看法。", false, true},
+		{"大家一起聊聊存储方案。", false, false},
+		{"你和同事聊聊错误恢复。", true, false},
+		{"请讨论一下两种方案的优缺点。", true, false},
+		{"私下聊聊这个方案。", true, false},
+	} {
+		t.Run(tc.text, func(t *testing.T) {
+			f := newFixture(t)
+			a := f.member(t, "接话人", domain.Permanent)
+			setChatDefault(t, f, a.ID, "choose")
+			f.p.run = func(_ context.Context, _ domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+				at := time.Now().UTC()
+				receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at}
+				if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at}); err != nil {
+					return receipt, err
+				}
+				for _, chunk := range []string{"写入较少时，", "本地存储足够。"} {
+					if err := emit(domain.ProviderEvent{Activity: &domain.ProviderActivity{Phase: domain.LiveResponding, Text: chunk}}); err != nil {
+						return receipt, err
+					}
+					receipt.Text += chunk
+					frames := f.s.Events().(domain.LiveActivityBus).LiveActivityFrames(f.scope, nil)
+					want := ""
+					if tc.live {
+						want = receipt.Text
+					}
+					if len(frames) != 1 || frames[0].MemberID != a.ID || frames[0].Text != want || frames[0].Closed {
+						t.Errorf("实时正文应为 %q，实际帧为 %+v", want, frames)
+					}
+				}
+				end := time.Now().UTC()
+				receipt.FinishedAt = &end
+				return receipt, nil
+			}
+			if err := f.s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			input := domain.MessageInput{Content: tc.text}
+			if tc.targeted {
+				input.RecipientMemberIDs = []domain.ID{a.ID}
+			}
+			source := f.message(t, input, key("chat"))
+			run := waitForContextRun(t, f, f.scope, a.ID, source.Message.ID)
+			if run.Reply == nil || run.Reply.Content != "写入较少时，本地存储足够。" {
+				t.Fatal("未保留完整答复")
+			}
+		})
 	}
 }

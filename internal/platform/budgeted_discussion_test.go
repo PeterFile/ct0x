@@ -191,9 +191,8 @@ func TestBudgetedDiscussionFanoutUsesCausalBranchDepth(t *testing.T) {
 	if !reflect.DeepEqual(replayed, root) {
 		t.Fatalf("same-key fanout returned %+v, want %+v", replayed, root)
 	}
-	if _, err := budgetedDiscussionPost(f, rootRun.id, "second speech", "发起成员补充一条观察", tooDeep.ID); !errors.Is(err, domain.PreconditionFailed) {
-		t.Fatalf("本轮发言已送达，不应再发布一条邀请 %v", err)
-	}
+	secondSpeech := mustBudgetedDiscussionPost(t, f, rootRun, "second speech", "发起成员补充一条观察", tooDeep.ID)
+	checkBudgetedDiscussionAudience(t, secondSpeech)
 	rootRun.finish <- ""
 
 	branches := takeBudgetedDiscussionRuns(t, ready, scope, b, c)

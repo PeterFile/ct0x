@@ -20,6 +20,7 @@ const (
 
 var discussRequest = regexp.MustCompile(`^` + currentWorkPrefix + `(?:麻烦|让)?(?:你们(?:两个|俩|两位)?|大家|两位|我们|咱们|你(?:和|与|跟)[^，。？！,?!\s]{1,24}?)?` +
 	`(?:请|先|自己|一起|共同|互相|相互|[只仅]|私下|在?后台|内部|公开|在群里|再|来|\s)*(?:讨论|商量|探讨|交流|聊聊|discuss\b)`)
+var soloChat = regexp.MustCompile(`^` + currentWorkPrefix + `(?:麻烦|请|先|自己|再|来|\s)*聊聊$`)
 var privateRequest = regexp.MustCompile(`(?:私下|后台|内部)(?:先|再|一起|互相|共同|\s)*(?:讨论|商量|探讨|交流|聊聊)|[只仅](?:需|要|用|想|把)?(?:告诉我|给我|发我|汇报|看|说|发|展示|公布|回复|提供)?(?:最后的?|最终的?)?(?:结论|结果|共识)|(?:不要|不必|不用|别)(?:展示|发|公开|转述)(?:讨论)?过程|\bprivately\b`)
 var separateOpinions = regexp.MustCompile(`分别|各自|各说|各写|各发|逐个发言`)
 var pastDiscussion = regexp.MustCompile(`^(?:了|过|的|完了吗|记录|历史|结果|结论|内容|过程|情况|得|到哪|什么|吗|区|组|会)`)
@@ -31,7 +32,9 @@ func discussionRequest(trigger domain.Message) discussionStage {
 	stage := publicChat
 	private := false
 	currentWorkClause(trigger.Content, func(clause string) bool {
-		if prefix := discussRequest.FindString(clause); prefix != "" && !pastDiscussion.MatchString(strings.TrimSpace(clause[len(prefix):])) {
+		prefix := discussRequest.FindString(clause)
+		if prefix != "" && !pastDiscussion.MatchString(strings.TrimSpace(clause[len(prefix):])) &&
+			(len(trigger.RecipientMemberIDs) > 1 || !soloChat.MatchString(prefix)) {
 			stage = openDiscussion
 		}
 		private = private || privateRequest.MatchString(clause)
