@@ -1,0 +1,255 @@
+package workspacefs
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func viewRoot(t *testing.T, dir string) NativeInventoryRoot {
+	t.Helper()
+	path, key, _, err := ResolveRoot(dir)
+	must(t, err)
+	return NativeInventoryRoot{Path: path, ResourceKey: key}
+}
+
+func viewDir(t *testing.T) string {
+	t.Helper()
+	dir := worktreeTempDir(t)
+	must(t, os.Chmod(dir, 0700))
+	return dir
+}
+
+func TestProjectViewSeparatesConcurrentEdits(t *testing.T) {
+	for _, useGit := range []bool{false, true} {
+		t.Run(fmt.Sprintf("git=%t", useGit), func(t *testing.T) {
+			source := viewRoot(t, worktreeTempDir(t))
+			shared := "source/main.go"
+			must(t, os.Mkdir(filepath.Join(source.Path, "source"), 0700))
+			writeWorktreeFile(t, source.Path, shared, "index\n")
+			var index []byte
+			if useGit {
+				newReviewRepository(t, source.Path)
+				reviewGit(t, source.Path, "add", shared)
+				var err error
+				index, err = os.ReadFile(filepath.Join(source.Path, ".git/index"))
+				must(t, err)
+			}
+			writeWorktreeFile(t, source.Path, shared, "draft\n")
+			writeWorktreeFile(t, source.Path, "C", "untracked\n")
+			var views [2]*ProjectView
+			var roots [2]NativeInventoryRoot
+			for i := range roots {
+				roots[i] = viewRoot(t, viewDir(t))
+				view, err := PrepareProjectView(t.Context(), source, roots[i], viewDir(t))
+				must(t, err)
+				views[i] = view
+				if data, err := os.ReadFile(filepath.Join(roots[i].Path, "C")); err != nil || string(data) != "untracked\n" {
+					t.Fatalf("未带入当前草稿 %q %v", data, err)
+				}
+				if _, err := os.Lstat(filepath.Join(roots[i].Path, ".git")); !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("副本含有原项目的 Git 元数据")
+				}
+			}
+			t.Run("concurrent", func(t *testing.T) {
+				for i, name := range []string{"A", "B"} {
+					t.Run(name, func(t *testing.T) {
+						t.Parallel()
+						writeWorktreeFile(t, roots[i].Path, name, name+"\n")
+						writeWorktreeFile(t, roots[i].Path, shared, name+" edit\n")
+					})
+				}
+				t.Run("user", func(t *testing.T) {
+					t.Parallel()
+					writeWorktreeFile(t, source.Path, "C", "user\n")
+				})
+			})
+			for i, name := range []string{"A", "B"} {
+				files, partial, err := views[i].Changes(t.Context(), map[string]bool{shared: true})
+				must(t, err)
+				if partial || len(files) != 2 || files[0].Path != name || files[0].Type != "add" || files[1].Path != shared ||
+					files[1].Preexisting == nil || !*files[1].Preexisting || files[0].Attribution != "isolated" || files[1].Attribution != "isolated" ||
+					!strings.Contains(files[1].Patch, "-draft\n+"+name+" edit\n") {
+					t.Fatalf("变更混入其他版本 %+v", files)
+				}
+				old, next, err := views[i].Read(t.Context(), shared)
+				must(t, err)
+				if old == nil || next == nil || string(old.Data) != "draft\n" || string(next.Data) != name+" edit\n" {
+					t.Fatalf("无法独立读取 %v %v", old, next)
+				}
+				if _, _, err := views[i].Read(t.Context(), "C"); err == nil {
+					t.Fatal("读取了不属于本轮的变更")
+				}
+			}
+			for name, expected := range map[string]string{"C": "user\n", shared: "draft\n"} {
+				data, err := os.ReadFile(filepath.Join(source.Path, name))
+				must(t, err)
+				if string(data) != expected {
+					t.Fatalf("原文件 %s 被改写 %q", name, data)
+				}
+			}
+			if useGit {
+				data, err := os.ReadFile(filepath.Join(source.Path, ".git/index"))
+				must(t, err)
+				if !bytes.Equal(index, data) {
+					t.Fatal("暂存区被改写")
+				}
+			}
+		})
+	}
+}
+
+func TestProjectViewExcludesLinksAndPrivateFiles(t *testing.T) {
+	source := viewRoot(t, worktreeTempDir(t))
+	source.Protected = []string{"external"}
+	for _, name := range []string{".agent-workspace-apply-other", "credentials.json", ".env.test", ".cache", ".local", ".git", ".codex", "node_modules", "external", "linked"} {
+		writeWorktreeFile(t, source.Path, name, "secret")
+	}
+	must(t, os.Link(filepath.Join(source.Path, "linked"), filepath.Join(source.Path, "alias")))
+	must(t, os.Symlink("linked", filepath.Join(source.Path, "symbolic")))
+	must(t, os.Mkdir(filepath.Join(source.Path, "empty"), 0700))
+	work := viewRoot(t, viewDir(t))
+	recovery := viewDir(t)
+	view, err := PrepareProjectView(t.Context(), source, work, recovery)
+	must(t, err)
+	for _, dir := range []string{work.Path, filepath.Join(recovery, "base")} {
+		entries, err := os.ReadDir(dir)
+		must(t, err)
+		if len(entries) != 1 || entries[0].Name() != "empty" || !entries[0].IsDir() {
+			t.Fatalf("副本包含不可共享的文件 %v", entries)
+		}
+	}
+	must(t, os.Symlink(filepath.Join(source.Path, "linked"), filepath.Join(work.Path, "copy")))
+	if _, _, err := view.Changes(t.Context(), nil); err == nil {
+		t.Fatal("副本中的符号链接未阻止归属")
+	}
+}
+
+func TestProjectViewRejectsUnverifiedVersions(t *testing.T) {
+	for _, path := range []string{"base", "work", "source-root", "base-root", "work-root", "hardlink", "symlink", "parent"} {
+		t.Run(path, func(t *testing.T) {
+			source := viewRoot(t, worktreeTempDir(t))
+			work := viewRoot(t, viewDir(t))
+			recovery := viewDir(t)
+			base := filepath.Join(recovery, "base")
+			file := "src/note"
+			must(t, os.Mkdir(filepath.Join(source.Path, "src"), 0700))
+			writeWorktreeFile(t, source.Path, file, "old")
+			view, err := PrepareProjectView(t.Context(), source, work, recovery)
+			must(t, err)
+			writeWorktreeFile(t, work.Path, file, "new")
+			_, _, err = view.Changes(t.Context(), nil)
+			must(t, err)
+			target := filepath.Join(work.Path, file)
+			switch path {
+			case "base", "work":
+				dir := map[string]string{"base": base, "work": work.Path}[path]
+				info, err := os.Stat(filepath.Join(dir, file))
+				must(t, err)
+				writeWorktreeFile(t, dir, file, "bad")
+				must(t, os.Chtimes(filepath.Join(dir, file), info.ModTime(), info.ModTime()))
+			case "source-root", "base-root", "work-root":
+				dir := map[string]string{"source-root": source.Path, "base-root": base, "work-root": work.Path}[path]
+				must(t, os.Rename(dir, filepath.Join(worktreeTempDir(t), "old")))
+				must(t, os.Mkdir(dir, 0700))
+			case "hardlink":
+				must(t, os.Link(target, filepath.Join(work.Path, "other")))
+			case "symlink":
+				must(t, os.Rename(target, filepath.Join(work.Path, "other")))
+				must(t, os.Symlink("../other", target))
+			case "parent":
+				must(t, os.Rename(filepath.Dir(target), filepath.Join(work.Path, "other")))
+				must(t, os.Symlink("other", filepath.Dir(target)))
+			}
+			if _, _, err := view.Read(t.Context(), file); err == nil {
+				t.Fatal("读取了已被替换的版本")
+			}
+		})
+	}
+}
+
+func TestProjectViewDistinguishesEmptyFromAbsent(t *testing.T) {
+	source := viewRoot(t, worktreeTempDir(t))
+	work := viewRoot(t, viewDir(t))
+	writeWorktreeFile(t, source.Path, "old", "")
+	must(t, os.Chmod(filepath.Join(source.Path, "old"), 0755))
+	view, err := PrepareProjectView(t.Context(), source, work, viewDir(t))
+	must(t, err)
+	must(t, os.Rename(filepath.Join(work.Path, "old"), filepath.Join(work.Path, "new")))
+	files, partial, err := view.Changes(t.Context(), nil)
+	must(t, err)
+	if partial || len(files) != 2 || files[0].Path != "new" || files[0].Type != "add" || files[1].Path != "old" || files[1].Type != "delete" {
+		t.Fatalf("缺少逐路径证据 %+v", files)
+	}
+	before, after, err := view.Read(t.Context(), "new")
+	must(t, err)
+	if before != nil || after == nil || len(after.Data) != 0 || after.Mode != 0755 {
+		t.Fatalf("新增空文件 %v %v", before, after)
+	}
+	before, after, err = view.Read(t.Context(), "old")
+	must(t, err)
+	if before == nil || len(before.Data) != 0 || before.Mode != 0755 || after != nil {
+		t.Fatalf("删除空文件 %v %v", before, after)
+	}
+	writeWorktreeFile(t, work.Path, "old", "")
+	if _, _, err := view.Read(t.Context(), "old"); err == nil {
+		t.Fatal("已删除路径重现后仍能合入")
+	}
+}
+
+func TestProjectViewPreparationChecksRoots(t *testing.T) {
+	source := viewRoot(t, viewDir(t))
+	work := viewRoot(t, viewDir(t))
+	nested := filepath.Join(source.Path, "nested")
+	must(t, os.Mkdir(nested, 0700))
+	for _, dirs := range []struct {
+		source, work NativeInventoryRoot
+		recovery     string
+	}{
+		{source, source, viewDir(t)}, {source, viewRoot(t, nested), viewDir(t)}, {source, work, nested}, {source, work, work.Path},
+		{NativeInventoryRoot{Path: source.Path, ResourceKey: work.ResourceKey}, work, viewDir(t)},
+	} {
+		if _, err := PrepareProjectView(t.Context(), dirs.source, dirs.work, dirs.recovery); err == nil {
+			t.Fatalf("未拒绝重叠或错误根目录 %+v", dirs)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := PrepareProjectView(ctx, source, work, viewDir(t)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("未响应取消 %v", err)
+	}
+	writeWorktreeFile(t, work.Path, "existing", "other")
+	if _, err := PrepareProjectView(t.Context(), source, work, viewDir(t)); err == nil {
+		t.Fatal("接受了非空工作目录")
+	}
+}
+
+func TestProjectViewChecksLimitsBeforeUse(t *testing.T) {
+	source := viewRoot(t, worktreeTempDir(t))
+	work := viewRoot(t, viewDir(t))
+	view, err := PrepareProjectView(t.Context(), source, work, viewDir(t))
+	must(t, err)
+	writeWorktreeFile(t, work.Path, ".agent-workspace-apply-interim", "private")
+	writeWorktreeFile(t, work.Path, ".agent-workspace-note", "\x00")
+	writeWorktreeFile(t, work.Path, "large", "")
+	file := filepath.Join(work.Path, "large")
+	must(t, os.Truncate(file, maxSampleBytes+1))
+	files, partial, err := view.Changes(t.Context(), nil)
+	must(t, err)
+	if !partial || len(files) != 2 || files[0].Path != ".agent-workspace-note" || !files[0].Binary || files[1].Path != "large" || !files[1].Partial || files[1].Patch != "" {
+		t.Fatalf("二进制、临时文件或截断错误 %+v", files)
+	}
+	must(t, os.Truncate(file, maxSamplesBytes+1))
+	files, _, err = view.Changes(t.Context(), nil)
+	if !errors.Is(err, ErrNativeInventoryLimit) || len(files) != 0 {
+		t.Fatalf("超限未中止 %v %+v", err, files)
+	}
+	if _, _, err := view.Read(t.Context(), ".agent-workspace-note"); err == nil {
+		t.Fatal("核验失败后仍可沿用旧记录")
+	}
+}
