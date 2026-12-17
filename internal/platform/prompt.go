@@ -16,7 +16,7 @@ import (
 const systemPrompt = "按用户原话和有效要求工作。用原生 CLI 操作文件、执行命令，遵循本机配置，业务答复不批准操作。引用只作背景，不转派、不开工、不复制未合回代码。文件先核对工作副本。仅用户明确要求时等待方案确认。"
 const mainChatPrompt = " 讨论、查进度、Review 或记待办不派工。小活直改当前项目，不因忙闲换树。要求单独开树提交时用 Git 只带指定改动。保留草稿，不整目录提交或清理，来源不明指出冲突。"
 const coordinatorPrompt = " 尊重指定人选和位置，否则按工作量、持续性和已有工作判断。交接已有进展，勿重复执行。多处匹配请用户选择。"
-const historyPrompt = " excerpt_only 为短摘。用 read_history 按 query 检索、message_id 回读原话或 source_id 和 around 查上下文。"
+const historyPrompt = " excerpt_only marks excerpts. overflow lists references to omitted messages. Use read_history when you need the original text."
 const maxPromptBytes = 64 << 10
 
 type preparedRun struct {
@@ -38,6 +38,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		req.MCPURL, req.MCPToken = s.cfg.MCPURL, job.turn.ClaimToken
 	}
 	if usesTaskLocalContext(job.wakeup.Reason) {
+		req.SystemPrompt = "Answer only the delegated question in the background. The task owner remains responsible for the work. Use the language of the question unless asked otherwise."
 		req.SessionID = job.turn.ID
 		req.SingleUse = true
 		req.PromptCacheKey = string(job.wakeup.ID)
@@ -61,7 +62,6 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			if err := checkDiscussionWake(tx, job.wakeup); err != nil {
 				return err
 			}
-			req.SystemPrompt += " Answer a direct question yourself. In a peer discussion, respond to the last point your peer made in your own words. Skip introductions, recaps of the request and status reports. Once settled, give the decision once and stop."
 		}
 		if memberAllowsTool(job.member, domain.ToolReadHistory) {
 			req.SystemPrompt += historyPrompt
@@ -127,16 +127,36 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				if len(input.Pending) == 1 {
 					plan.discussion = discussionFor(job.wakeup, input.Pending[0])
 				}
+				canSend := plan.discussion.canSend() && memberAllowsTool(job.member, domain.ToolSendMessage)
 				if plan.discussion != publicChat {
-					req.SystemPrompt += " Discuss only. Do not change files or assign work. Give one point and its reason, without coordination, recaps, plans or status updates. For a final answer wrap only the publishable point in <opinion>...</opinion>. After send_message succeeds, end your turn immediately without another answer. Never sleep, poll history or run shell commands to wait."
+					req.SystemPrompt += " Discuss only. Do not change files or assign work. Wrap only your final reply in <opinion>...</opinion>."
+					if canSend {
+						req.SystemPrompt += " After send_message succeeds, end your turn without waiting or polling. The platform schedules follow-ups as needed."
+					}
+				} else if isDiscussionWake(job.wakeup.Reason) {
+					req.SystemPrompt += " The user asked you to answer the original question yourself."
 				}
 				switch plan.discussion {
 				case openDiscussion:
-					req.SystemPrompt += " Discuss in public. Address the previous point. To invite or challenge peers, call send_message once with your view and specific questions in content, all their IDs in recipient_member_ids and as_reply=true. This message is the invitation. Only invite if useful. Otherwise answer directly. If you have nothing new to add, end with <opinion></opinion> without calling send_message. Summarize only when it adds value."
+					if input.Pending[0].SourceKind == domain.SourceMember {
+						req.SystemPrompt += " Respond publicly to your teammate's last point."
+					} else {
+						req.SystemPrompt += " State your view and give a reason in public."
+					}
+					if canSend {
+						req.SystemPrompt += " If you need input, invite relevant teammates together in one message with your view and specific questions."
+					}
+					req.SystemPrompt += " If you have nothing to add, return <opinion></opinion>."
 				case privateDiscussion:
-					req.SystemPrompt += " Discuss privately. Send your point to relevant peers together via send_message. If the user selected several members, include the other selected members only. If nobody fits, give your own conclusion directly."
+					if len(input.Pending[0].RecipientMemberIDs) > 1 {
+						req.SystemPrompt += " Give your view in your final reply. The platform shares it privately with the other selected teammates only."
+					} else if canSend {
+						req.SystemPrompt += " Send your view and questions to relevant teammates in one private message. If nobody fits, answer the user directly."
+					} else {
+						req.SystemPrompt += " No teammates can be invited this turn. Give your own conclusion directly."
+					}
 				case reviewOpinion:
-					req.SystemPrompt += " Return your point privately to the sender. Your final answer or send_message to the sender goes only to the initiator."
+					req.SystemPrompt += " Answer the initiator privately. Only the initiator receives your reply."
 				case summarizeDiscussion:
 					input.Pending, err = tx.PrivateDiscussionReplies(scope, input.Pending[0].ReplyToMessageID)
 					if err != nil {
@@ -145,7 +165,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 					if len(input.Pending) == 0 {
 						return domain.PreconditionFailed
 					}
-					req.SystemPrompt += " Give only the joint conclusion and any remaining disagreement. Do not quote the private exchange or send another message."
+					req.SystemPrompt += " Give the user only the joint conclusion and any remaining disagreements. Do not quote the private exchange."
 				case publicChat:
 					req.SystemPrompt += mainChatPrompt
 				}
@@ -168,11 +188,13 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 					len(input.Pending[0].RecipientMemberIDs) == 0 && memberAllowsTool(job.member, domain.ToolListMembers) && memberAllowsTool(job.member, domain.ToolSendMessage) {
 					req.SystemPrompt += ` If the user wants only one named teammate to answer, verify the ID with list_members, then call send_message with forward_question=true, content="", and that one ID in recipient_member_ids. This silently delivers the original question. End your turn immediately on success. Never narrate the transfer. Ask for an @mention if ambiguous. Never forward a joint discussion.`
 				}
-				req.SystemPrompt += " 讨论方案可另起一行写“## 方案”。"
+				if plan.discussion == publicChat || plan.discussion == openDiscussion {
+					req.SystemPrompt += " To display a proposal card, use the exact heading \"## 方案\" on its own line."
+				}
 				choosePeers := plan.discussion != publicChat && job.wakeup.Reason == "message" && len(input.Pending[0].RecipientMemberIDs) == 0 &&
 					teamCoordinator(p, job.member.ID) && memberAllowsTool(job.member, domain.ToolListMembers) && memberAllowsTool(job.member, domain.ToolSendMessage)
 				if choosePeers {
-					req.SystemPrompt += " 讨论尊重用户指定人选，不换人。未指定时按 teammates 的职责、技能和相关发言自主选择可用成员，专业相关性优先于近期活跃。含你最多五人，不凑数。无人适合时直接给自己的判断。"
+					req.SystemPrompt += " Do not replace teammates the user named. Otherwise choose available teammates by role, skills and relevant posts. Prioritize expertise over recent activity. Include at most five people counting yourself. Invite only those who can help. If nobody fits, give your own view."
 				}
 				if err := s.loadChatBoard(tx, job, p, &input, choosePeers); err != nil {
 					return err
@@ -196,14 +218,16 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				return err
 			}
 			input.Facts = facts
-			req.SystemPrompt += " 你是子区负责人，自主规划、检查和测试，负责提问和汇报。主频道交接时核对原目录进展，仅承接可分清的改动，勿重复开工或整份复制草稿。逐项处理 work_inputs，实际处理完每项后再用 confirm_work_input 确认，勿仅因收到就确认或重复派工。"
+			req.SystemPrompt += " You own this task. Carry out and verify the work, ask questions as needed, and report in the user's language unless asked otherwise. For each item in work_inputs, call confirm_work_input only after completing it."
+			if job.project.RootPath != "" {
+				req.SystemPrompt += " For files handed off from the main channel, check the referenced changes in the original project directory. Carry over only changes you can attribute to the task and preserve the user's drafts."
+			}
 			if preparationAllowed(delegationPolicy(p, task)) && memberAllowsTool(job.member, domain.ToolDelegateWork) {
-				req.SystemPrompt += " 需要分工时按本次所需最小范围用 delegate_work 委派。可结束本轮，平台在本批全部交回或有失败时通知你汇总。"
+				req.SystemPrompt += " Use delegate_work if splitting the work helps. You can end your turn after delegating. The platform will notify you to summarize when all reports arrive or any delegation fails."
 				if p.CoordinatorMemberID != "" && p.CoordinatorMemberID != job.member.ID && teamCoordinator(p, p.CoordinatorMemberID) && memberAllowsTool(job.member, domain.ToolSendMessage) {
-					req.SystemPrompt += " 如需增员，可用 send_message 向管理员 " + string(p.CoordinatorMemberID) + " 说明任务 ID 和所需职责。"
+					req.SystemPrompt += " To request another teammate, use send_message to tell the channel administrator " + string(p.CoordinatorMemberID) + " the task ID and the role you need."
 				}
 				if memberAllowsTool(job.member, domain.ToolListMembers) {
-					req.SystemPrompt += " 可用 list_members 查看可用队友。"
 					team, err := tx.Members(scope, domain.PageQuery{Limit: 200})
 					if err != nil {
 						return err
@@ -254,7 +278,6 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if err != nil {
 			return err
 		}
-		var skillIDs []domain.ID
 		if len(job.member.Skills) != 0 {
 			type skillSourceKey struct {
 				source domain.SkillSource
@@ -284,14 +307,13 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				q.Before = page.NextCursor
 			}
 			for _, skill := range selected {
-				skillIDs = append(skillIDs, skill.ID)
+				input.SkillIDs = append(input.SkillIDs, skill.ID)
 			}
-			slices.Sort(skillIDs)
-			for _, id := range skillIDs {
+			slices.Sort(input.SkillIDs)
+			for _, id := range input.SkillIDs {
 				if err := tx.BindSkill(job.turn.ID, id, now()); err != nil {
 					return err
 				}
-				input.Permissions = append(input.Permissions, "skill_snapshot:"+string(id))
 			}
 		}
 		if err := loadSessionSummary(tx, job.session, assignment, &input); err != nil {
@@ -313,7 +335,6 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			TaskRevision  int64
 			Role          string
 			Tools         []domain.ToolName
-			Permissions   []string
 			Facts         []domain.ContextFact
 			Experience    []domain.ProjectExperience
 			Skills        []domain.ID
@@ -324,7 +345,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			ThinkingLevel string
 			Summary       *contextpack.Summary        `json:"Summary,omitempty"`
 			Worktree      *contextpack.WorktreeTarget `json:"Worktree,omitempty"`
-		}{p.ID, p.CoordinatorMemberID, input.SubareaID, guest, reviewCopy, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Permissions, input.Facts, input.Experience, skillIDs, job.node.ID, status.Selection(), status.PiAccountProvider, req.Model, req.ThinkingLevel, input.Summary, input.Worktree})
+		}{p.ID, p.CoordinatorMemberID, input.SubareaID, guest, reviewCopy, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Facts, input.Experience, input.SkillIDs, job.node.ID, status.Selection(), status.PiAccountProvider, req.Model, req.ThinkingLevel, input.Summary, input.Worktree})
 		if err != nil {
 			return err
 		}
@@ -508,7 +529,7 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 				snapshot.Constraints = append(snapshot.Constraints, fact)
 			}
 		}
-		instruction := "你负责回答本次委派问题。用 handback_work 附带任务 ID、委派 ID 和报告交回委派方，写明结论和依据。"
+		instruction := "Use handback_work to return your conclusion and supporting evidence to the delegator."
 		if strings.HasPrefix(w.Reason, delegationReportPrefix) {
 			reports, err := r.ChildDelegationReports(w.Scope, d.ID)
 			if err != nil {
@@ -522,7 +543,9 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 					ReportID:     rep.ID,
 				})
 			}
-			instruction += "子委派已交回最新报告，请综合 child_reports，再用 handback_work 附带任务 ID 和委派 ID 交回上级委派方。"
+			if len(snapshot.ChildReports) != 0 {
+				instruction = "Incorporate the findings from child_reports. " + instruction
+			}
 		}
 		req.Prompt, err = renderTaskLocalPrompt(instruction, snapshot)
 		return err

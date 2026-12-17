@@ -8,6 +8,13 @@ import (
 	"agentworkspace/internal/domain"
 )
 
+func checkDirectAnswerPrompt(t *testing.T, req domain.RunRequest) {
+	t.Helper()
+	if !strings.Contains(req.SystemPrompt, "original question yourself") || strings.Contains(req.SystemPrompt, "last point") || strings.Contains(req.SystemPrompt, "<opinion>") {
+		t.Error("点名提问应由本人答复，不应视作队友讨论")
+	}
+}
+
 func TestNamedQuestionOnlyWakesAddressee(t *testing.T) {
 	f := newFixture(t)
 	lead := f.member(t, "天然", domain.Permanent)
@@ -35,6 +42,7 @@ func TestNamedQuestionOnlyWakesAddressee(t *testing.T) {
 		if !strings.Contains(reply.request.Prompt, question) {
 			t.Fatal("original question missing from target's turn")
 		}
+		checkDirectAnswerPrompt(t, reply.request)
 		reply.finish <- "我选页间。"
 		waitFor(t, func() bool {
 			history, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{})

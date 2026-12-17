@@ -220,6 +220,8 @@ func TestSummaryModelFixtureProcess(t *testing.T) {
 				bytes.Contains(frame.Params, []byte("合成原文")) {
 				t.Fatalf("unexpected thread start %s", frame.Params)
 			}
+			requireEnglishMachineInstructions(t, string(params["baseInstructions"]), "keep_verbatim", "source order", "language of the sources")
+			requireEnglishMachineInstructions(t, string(params["developerInstructions"]), "quoted evidence", "infer permissions")
 			reply(map[string]any{
 				"model": summaryFixtureModel, "modelProvider": "openai",
 				"sandbox": map[string]any{"type": "readOnly", "networkAccess": false},

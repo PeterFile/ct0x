@@ -56,14 +56,20 @@ func TestPiMachinePlanDynamicOAuthCatalog(t *testing.T) {
 		if !plan.current() {
 			t.Fatal("builtinCatalog plan.current() returned false")
 		}
-		args := piMachineRPCArgs(plan, protectedModelRequest{
+		req := protectedModelRequest{
 			instructions: "sys",
 			developer:    "dev",
 			schema:       []byte(`{"type":"object"}`),
-		})
-		joined := strings.Join(args, " ")
-		if !strings.Contains(joined, `{"type":"object"}`) {
-			t.Fatalf("builtinCatalog args did not include schema instruction: %v", args)
+		}
+		joined := strings.Join(piMachineRPCArgs(plan, req), " ")
+		requireEnglishMachineInstructions(t, joined, "Return only", "JSON Schema")
+		if strings.Count(joined, string(req.schema)) != 1 {
+			t.Fatalf("内置目录缺少唯一的结构化输出要求 %s", joined)
+		}
+		plan.builtinCatalog = false
+		joined = strings.Join(piMachineRPCArgs(plan, req), " ")
+		if strings.Contains(joined, string(req.schema)) || !strings.Contains(joined, "sys\ndev") {
+			t.Fatalf("已配置模型应保留两层指令，另行传递 Schema %s", joined)
 		}
 	})
 

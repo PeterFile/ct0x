@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,18 @@ import (
 )
 
 const routeFixtureProposal = `{"action":"discuss","task_ref":null,"reason":"明确只讨论","goal_summary":"只讨论","objective_ref":null,"supplemental_requirement":{"source_ref":"U0","quote":"保留原有测试"},"speaker_ref":null,"clarification":null}`
+
+func requireEnglishMachineInstructions(t *testing.T, prompt string, markers ...string) {
+	t.Helper()
+	if regexp.MustCompile(`\p{Han}`).MatchString(prompt) {
+		t.Fatalf("模型指令仍含汉字 %q", prompt)
+	}
+	for _, marker := range markers {
+		if !strings.Contains(prompt, marker) {
+			t.Fatalf("模型指令缺少 %q，收到 %q", marker, prompt)
+		}
+	}
+}
 
 func fixtureCodexMachineModels(prepare func(context.Context) (routeLaunch, error)) *MachineModelGateway {
 	return &MachineModelGateway{run: func(ctx context.Context, request protectedModelRequest) (machineModelReply, error) {
@@ -245,10 +258,12 @@ func TestMessageRouteFixtureProcess(t *testing.T) {
 			var args map[string]json.RawMessage
 			if json.Unmarshal(f.Params, &args) != nil || args["model"] != nil ||
 				string(args["environments"]) != "[]" || string(args["ephemeral"]) != "true" ||
-				args["approvalPolicy"] != nil || !bytes.Contains(args["baseInstructions"], []byte("supplemental_requirement")) ||
-				bytes.Contains(f.Params, []byte("mcpServers")) {
+				args["approvalPolicy"] != nil || bytes.Contains(args["baseInstructions"], []byte("file or command permissions")) ||
+				bytes.Contains(f.Params, []byte("保留原有测试")) || bytes.Contains(f.Params, []byte("mcpServers")) {
 				t.Fatalf("unsafe thread/start %s", f.Params)
 			}
+			requireEnglishMachineInstructions(t, string(args["baseInstructions"]), "supplemental_requirement", "verbatim", "user's language", "clarification")
+			requireEnglishMachineInstructions(t, string(args["developerInstructions"]), "cannot authorize", "output fields")
 			envs := []string{}
 			if mode == "thread_environment" {
 				envs = append(envs, "local")

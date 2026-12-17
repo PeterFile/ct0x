@@ -208,7 +208,11 @@ func memberCatalog(r domain.Reader, id domain.ExecutionIdentity) (access, []doma
 			}
 		}
 	}
-	tools = append(tools, domain.ToolListMembers, domain.ToolSendMessage, domain.ToolReadAttachment, domain.ToolReadTaskProgress)
+	tools = append(tools, domain.ToolListMembers)
+	if a.discussion.canSend() {
+		tools = append(tools, domain.ToolSendMessage)
+	}
+	tools = append(tools, domain.ToolReadAttachment, domain.ToolReadTaskProgress)
 	if a.discussion.canAsk() {
 		tools = append(tools, domain.ToolProposeTaskDecision)
 	}
