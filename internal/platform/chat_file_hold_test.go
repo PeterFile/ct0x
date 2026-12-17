@@ -1,0 +1,69 @@
+package platform_test
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"agentworkspace/internal/domain"
+)
+
+func TestChatFileHoldGovernsTaskAdmission(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		hold bool
+	}{
+		{"先讨论方案，不要修改文件", true},
+		{"看看配置怎么改，暂不动文件", true},
+		{"先核对目录，请勿修改任何项目文件", true},
+		{"看看有没有风险，暂时不要对文件做修改", true},
+		{"检查测试脚本，先不要落盘", true},
+		{"准备两个样例，但先不要创建文件", true},
+		{"改一下配置，先不要新建文件，只在群里给草稿", true},
+		{"整理发布说明；仅在频道展示", true},
+		{"设计一个新接口。只把草稿发给我", true},
+		{"写一个新脚本待批准后再保存", true},
+		{"先做分析，暂缓生成文档", true},
+		{"列出变更，稍后再落盘", true},
+		{"等我确认后再执行", true},
+		{"先展示改动，等我确认", true},
+		{"改一下配置，等我确认后再写入", true},
+		{"等我同意之后再修改代码", true},
+		{"请新建配置，不要覆盖现有文件", false},
+		{"不要修改已有文件，请另外新建一个脚本", false},
+		{"请修改配置，不要修改文件名", false},
+		{"请把“不要修改文件”写入使用说明", false},
+		{"上次说，暂不动文件，现在开始修改代码", false},
+		{"等我确认后再写入是上次的要求，现在请新建脚本", false},
+		{"如果目录不可用，先不要落盘。现在请新建配置", false},
+		{"不用等我确认，直接执行", false},
+		{"我已确认方案，现在开始执行", false},
+	} {
+		t.Run(tc.text, func(t *testing.T) {
+			f := newFixture(t)
+			member := f.member(t, "接话人", domain.Permanent)
+			setChatDefault(t, f, member.ID, "default")
+			sent := f.routedMessage(t, domain.MessageInput{Content: tc.text}, key("request"), fixtureRouteSpec{})
+			run := startOfflineTask(t, f, "")
+			if !strings.Contains(run.request.Prompt, tc.text) {
+				t.Fatal("接话人没有收到用户原话")
+			}
+			got, err := policyMCP[domain.MessageResult](t, libraryAPI(t, f), run.request.MCPToken, domain.ToolCreateTask, domain.ToolCreateTaskInput{
+				ToolWrite: domain.ToolWrite{IdempotencyKey: "create"}, SourceMessageID: sent.Message.ID, Title: "处理文件",
+			})
+			if !tc.hold {
+				if err != nil || got.Task == nil {
+					t.Fatalf("本轮明确授权的工作被拦截，得到 %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, domain.Forbidden) {
+				t.Errorf("用户要求暂缓，create_task 应被拒绝，得到 %v", err)
+			}
+			tasks, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
+			if err != nil || len(tasks.Items) != 0 {
+				t.Fatalf("暂缓期间产生了 %d 项任务，错误 %v", len(tasks.Items), err)
+			}
+		})
+	}
+}
