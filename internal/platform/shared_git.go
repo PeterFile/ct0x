@@ -8,9 +8,15 @@ import (
 	"agentworkspace/internal/workspacefs"
 )
 
+const gitAction = `(?:提交|暂存|推送)`
+const gitChanges = `(?:(?:本次|当前|这些|刚才)的?)?(?:代码|改动|修改|变更)`
+const gitDestination = `(?:到|至)\s*(?:origin(?:/\S+)?|(?:远程|远端)(?:仓库)?|(?:git\s*)?(?:代码)?仓库|.{0,64}分支)吧?$`
+
 var gitMutation = regexp.MustCompile(`\bgit\s+(?:-\S+\s+)*(?:add|am|apply|checkout|cherry-pick|clean|commit|fetch|gc|init|merge|mv|pull|push|rebase|reset|restore|revert|rm|switch|update-ref|(?:branch|tag)\s+(?:-+[dfm]|[a-z0-9_])\S*|worktree\s+(?:add|lock|move|prune|remove|repair|unlock))\b` +
-	`|(?:切换|切到|新建|创建|删除|合并|合入|重命名|切回|变基).{0,64}分支|(?:切换到|切回|切到)\s*[a-z0-9_./-]+` +
-	`|(?:提交|暂存|推送)(?:一下|到|本次|当前|代码|文件|改动|修改|变更|这些|刚才|吧|\s|$)|^(?:please\s+)?(?:commit|push|rebase)\b`)
+	`|(?:切换|切到|新建|创建|删除|合并|合入|重命名|切回|变基).{0,64}分支` +
+	`|(?:^` + currentWorkPrefix + `(?:帮我)?(?:检查后|再)?|` + gitChanges + `|\bgit\s*)` + gitAction + `(?:一下|吧)?$` +
+	`|(?:^|[^未已])` + gitAction + `(?:一下)?\s*(?:` + gitChanges + `(?:吧|并推送)?$|(?:` + gitChanges + `)?` + gitDestination + `)` +
+	`|^(?:please\s+)?(?:commit|push|rebase)\b`)
 
 var gitReadOnly = regexp.MustCompile(`不要|不用|不必|暂不|不允许|不(?:提交|切换|推送|暂存)|(?:^|先|请)别|无需|禁止|如何|怎么|是否|讨论|解释|^(?:请)?(?:只|仅)?(?:查看|查询|看看|核对)|\b(?:explain|inspect|show|without|never|don't|do not)\b`)
 
