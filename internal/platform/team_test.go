@@ -568,3 +568,51 @@ func TestHandbackUsesAllowedReportReader(t *testing.T) {
 		t.Fatal("接话提示未按本轮工具权限指引成员读取报告")
 	}
 }
+
+func TestTeamAdministratorChatRecruitmentPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		policy *domain.PolicyInput
+		want   error
+	}{
+		{"默认频道", nil, nil},
+		{"明确停用", &domain.PolicyInput{}, domain.Forbidden},
+		{"禁止准备", &domain.PolicyInput{Enabled: true, DiscussionBudget: 4}, domain.Forbidden},
+		{"无预算", &domain.PolicyInput{Enabled: true, AllowPreparation: true}, domain.Forbidden},
+		{"已满", &domain.PolicyInput{Enabled: true, AllowPreparation: true, DiscussionBudget: 4, MaxMembers: 1}, domain.Conflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			ready := budgetedDiscussionProvider(f)
+			if err := f.s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			admin := f.member(t, "管理员", domain.Permanent)
+			if tc.policy != nil {
+				if _, err := f.s.SavePolicy(f.ctx, f.scope, *tc.policy, key("policy")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.message(t, domain.MessageInput{Content: "创建一位前端成员"}, key("recruit"))
+			run := takeBudgetedDiscussionRuns(t, ready, f.scope, admin)[admin.ID]
+			defer close(run.finish)
+			in := domain.ToolCreateMemberInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "frontend"}, Role: "前端开发"}
+			call := domain.MemberCall{Name: domain.ToolCreateMember, Input: in, PayloadSHA256: key("frontend").PayloadSHA256}
+			out, err := f.s.CallMemberTool(f.ctx, run.id, call)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("增员返回 %v，期望 %v", err, tc.want)
+			}
+			if tc.want != nil {
+				return
+			}
+			member := out.(domain.Member)
+			if member.CreatorID != admin.ID || member.Role != in.Role || member.TaskID != "" {
+				t.Fatal("增员归属错误")
+			}
+			p, err := f.s.Policy(f.ctx, f.scope)
+			if err != nil || p.ID != "" || p.Enabled || p.AllowPreparation {
+				t.Fatalf("增员不应改写频道策略 %v", err)
+			}
+		})
+	}
+}
