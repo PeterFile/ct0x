@@ -132,6 +132,40 @@ func TestCrossMonthNoiseIsolation(t *testing.T) {
 	}
 }
 
+func TestHistoryExcerptAndOverflowKeepSourceIDs(t *testing.T) {
+	old := message(1, strings.Repeat("核对表头", 100)+"保留字段")
+	old.SourceKind = domain.SourceMember
+	in := Input{Scope: scope, Responsibility: "接话人", History: []domain.Message{old}, Pending: []domain.Message{message(2, "之前的要求是什么？")}, MaxBytes: 64 << 10}
+	build := func() packet {
+		t.Helper()
+		data, err := Build(in)
+		if err != nil || len(data) > in.MaxBytes {
+			t.Fatalf("上下文超出限制 %d，长度 %d，错误 %v", in.MaxBytes, len(data), err)
+		}
+		var p packet
+		if err := json.Unmarshal(data, &p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	if p := build(); len(p.History) != 1 || !p.History[0].ExcerptOnly || p.History[0].ID != old.ID || strings.Contains(p.History[0].Content, "保留字段") {
+		t.Fatalf("聊天长发言应保留短摘和来源编号 %+v", p.History)
+	}
+	in.Pending[0].ReplyToMessageID = old.ID
+	if p := build(); len(p.History) != 1 || p.History[0].ExcerptOnly || p.History[0].Content != old.Content {
+		t.Fatal("直接引用的发言应保留原文")
+	}
+	in.Pending[0].ReplyToMessageID = ""
+	in.TaskID, in.TaskRevision = "csv", 1
+	if p := build(); len(p.History) != 1 || p.History[0].ExcerptOnly || p.History[0].Content != old.Content {
+		t.Fatal("工作轮应保留关联原文")
+	}
+	in.MaxBytes = len(old.Content)
+	if p := build(); len(p.History) != 0 || len(p.Overflow) != 1 || p.Overflow[0].ID != old.ID || len(p.Pending) != 1 || p.Pending[0].Content != in.Pending[0].Content {
+		t.Fatalf("预算不足时应保留历史编号和当前原话 %+v", p)
+	}
+}
+
 func TestSummaryAnchorAndByteBudget(t *testing.T) {
 	anchor := Source{Scope: scope, ID: "m1", Sequence: 1}
 	in := Input{Scope: scope, Responsibility: "执行", MaxBytes: 8192, Summary: &Summary{Scope: scope, Version: 1, CoverageAnchor: anchor},
