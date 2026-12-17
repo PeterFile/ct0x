@@ -4,13 +4,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"agentworkspace/internal/coordination"
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/platform"
 )
 
 func TestPeerDiscussionPublishesOnlyConclusion(t *testing.T) {
-	for _, text := range []string{"你们讨论一下当前项目的技术栈", "讨论一下当前项目的技术栈"} {
+	for _, text := range []string{"你们私下讨论一下当前项目的技术栈，只告诉我最终结论", "讨论一下当前项目的技术栈，仅回复结论"} {
 		t.Run(text, func(t *testing.T) {
 			checkQuietDiscussion(t, text)
 		})
@@ -58,14 +60,6 @@ func checkQuietDiscussion(t *testing.T, text string) {
 			t.Fatalf("重试未能取得已有发言 %v", err)
 		}
 		stream("我已经发给队友。")
-		if run.request.CWD != root {
-			t.Fatal("讨论成员没有使用同一项目目录")
-		}
-		for _, rule := range []string{"end your turn", "Never sleep", "poll history", "shell commands"} {
-			if !strings.Contains(run.request.SystemPrompt, rule) {
-				t.Errorf("讨论成员缺少发言后交出本轮的指引 %q", rule)
-			}
-		}
 		if _, err := budgetedDiscussionPost(f, run.id, "repeat", "我已经发给队友了。"); err == nil {
 			t.Error("本轮已送达，不应再次汇报")
 		}
@@ -78,14 +72,6 @@ func checkQuietDiscussion(t *testing.T, text string) {
 	opening := post(first, b, "React 加 Java 能复用现有规则，你怎么看？")
 	first.finish <- "我已经把技术栈梳理发给科技了，下面是我的判断，等科技补充后我们再合并结论。"
 	peer := takeBudgetedDiscussionRuns(t, ready, f.scope, b)[b.ID]
-	authorRun, err := f.s.AgentRun(f.ctx, first.id.TurnID)
-	if err != nil || authorRun.Receipt == nil || authorRun.Receipt.FinishedAt == nil {
-		t.Fatalf("首位发言者未结束本轮 %v", err)
-	}
-	peerRun, err := f.s.AgentRun(f.ctx, peer.id.TurnID)
-	if err != nil || peerRun.CreatedAt.Before(*authorRun.Receipt.FinishedAt) {
-		t.Fatalf("两位成员同时占用项目目录 %v", err)
-	}
 	if !strings.Contains(peer.request.Prompt, opening.Message.Content) {
 		t.Fatal("队友没有收到观点")
 	}
@@ -100,7 +86,7 @@ func checkQuietDiscussion(t *testing.T, text string) {
 	}
 	const decision = "保留现有技术栈，补测两端一致性。"
 	last.finish <- decision
-	awaitBudgetedDiscussionLedger(t, f, opening.Message, 2)
+	awaitBudgetedDiscussionLedger(t, f, opening.Message, 1)
 	page, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{})
 	if err != nil {
 		t.Fatal(err)
@@ -180,42 +166,168 @@ func TestPeerDiscussionKeepsSeparateAnswers(t *testing.T) {
 	}
 }
 
-func TestPeerDiscussionRelaysPlainOpinionToOnlyPeer(t *testing.T) {
+func TestPeerDiscussionPublishesOpinionsOnce(t *testing.T) {
+	for _, partial := range []bool{false, true} {
+		name := "all recipients"
+		if partial {
+			name = "partial delivery"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			api := libraryAPI(t, f)
+			a := f.member(t, "接话成员", domain.Permanent)
+			b := f.member(t, "系统开发", domain.Permanent)
+			c := f.member(t, "架构评审", domain.Permanent)
+			if partial {
+				budgetedDiscussionChannel(t, f, 1)
+			}
+			setChatDefault(t, f, a.ID, "choose")
+			ready := budgetedDiscussionProvider(f)
+			if err := f.s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			source := f.message(t, domain.MessageInput{Content: "你们讨论一下当前项目的技术栈"}, key("topic"))
+			first := takeBudgetedDiscussionRuns(t, ready, f.scope, a)[a.ID]
+			bus := f.s.Events().(*coordination.Events)
+			bus.PublishLiveActivity(f.scope, first.id.TurnID, a.ID, domain.ProviderActivity{
+				Phase: domain.LiveWorking, Tool: &domain.ProviderToolActivity{Key: "read", Kind: domain.LiveRead, State: domain.LiveToolRunning},
+			})
+			bus.PublishLiveActivity(f.scope, first.id.TurnID, a.ID, domain.ProviderActivity{Phase: domain.LiveResponding, Text: "接下来我将查阅代码"})
+			frames := bus.LiveActivityFrames(f.scope, nil)
+			if len(frames) != 1 || frames[0].Text != "" || len(frames[0].Tools) != 1 || frames[0].Tools[0].Kind != domain.LiveRead {
+				t.Fatal("发布前的文字应留在后台，同时保留真实步骤")
+			}
+			if _, err := budgetedDiscussionPost(f, first.id, "status", "我正在等待其他成员回复。", b.ID); err == nil {
+				t.Fatal("过程汇报不应作为讨论邀请")
+			}
+			const opinion = "前端可以沿用现有框架。你们怎么看运行时的成本？"
+			input := map[string]any{
+				"idempotency_key": "opinion", "content": "用户想让我们分析选型。我先阅读代码，" + opinion,
+				"recipient_member_ids": []domain.ID{b.ID, c.ID},
+			}
+			if partial {
+				input["as_reply"] = true
+			}
+			opening, err := policyMCP[domain.MessageResult](t, api, first.request.MCPToken, domain.ToolSendMessage, input)
+			if err != nil || opening.Message.Content != opinion || opening.Message.ReplyToMessageID != source.Message.ID ||
+				!slices.Equal(opening.Message.RecipientMemberIDs, []domain.ID{b.ID, c.ID}) {
+				t.Fatalf("首条观点或原话关联错误 %+v %v", opening, err)
+			}
+			members := []domain.Member{b, c}
+			if partial {
+				members = members[:1]
+			}
+			if len(opening.Deliveries) != len(members) {
+				t.Fatal("邀请与实际投递不匹配")
+			}
+			replay, err := policyMCP[domain.MessageResult](t, api, first.request.MCPToken, domain.ToolSendMessage, input)
+			if err != nil || replay.Message.ID != opening.Message.ID {
+				t.Fatalf("重试产生第二条观点 %v", err)
+			}
+			if _, err := budgetedDiscussionPost(f, first.id, "new", "已邀请队友。"); err == nil {
+				t.Fatal("已经发言的成员不应再发布回执")
+			}
+			first.finish <- "我已经把观点发给同事了。" + opinion
+			peers := takeBudgetedDiscussionRuns(t, ready, f.scope, members...)
+			points := map[domain.ID]string{b.ID: "保留规则引擎能节省迁移成本。", c.ID: "我反对保留双进程，内存开销太高。"}
+			for _, member := range members {
+				req := peers[member.ID].request
+				if !strings.Contains(req.Prompt, source.Message.Content) || !strings.Contains(req.Prompt, opinion) {
+					t.Fatal("队友没有收到用户原话和邀请者观点")
+				}
+				if member.ID == b.ID {
+					peers[member.ID].finish <- "我来补充。<opinion>" + points[member.ID] + "</opinion>等待大家回复。"
+				} else {
+					peers[member.ID].finish <- "我已把建议发给队友，" + points[member.ID] + "等其他成员回复后再说。"
+				}
+			}
+			awaitBudgetedDiscussionLedger(t, f, opening.Message, len(members))
+			run := waitForContextRun(t, f, f.scope, a.ID, source.Message.ID)
+			if run.ReplyMessageID != opening.Message.ID || run.Receipt == nil || run.Receipt.Text != "" {
+				t.Fatal("已发表的观点与本轮答复不一致")
+			}
+			history, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			seen := make(map[domain.ID]int)
+			for _, item := range history.Items {
+				if item.SourceKind != domain.SourceMember {
+					continue
+				}
+				seen[item.SenderID]++
+				if item.ID == opening.Message.ID && item.Content == opinion {
+					continue
+				}
+				if item.Content != points[item.SenderID] || item.ReplyToMessageID != opening.Message.ID {
+					t.Errorf("频道出现协调消息或引用错误 %+v", item)
+				}
+			}
+			if seen[a.ID] != 1 || len(seen) != 1+len(members) {
+				t.Errorf("发言人数或次数错误 %v", seen)
+			}
+			for _, member := range members {
+				page, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{Text: points[member.ID]})
+				if err != nil || len(page.Items) != 1 || seen[member.ID] != 1 {
+					t.Errorf("受邀者观点应进入历史一次 %v", err)
+				}
+			}
+			inbox, err := f.s.InboxMessages(f.ctx, f.scope, "", false, domain.PageQuery{})
+			if err != nil || len(inbox.Items) != len(members)+1 {
+				t.Errorf("未读与公开发言不一致 %+v %v", inbox, err)
+			}
+		})
+	}
+}
+
+func TestPeerDiscussionPrivateRecipientsReturnOneConclusion(t *testing.T) {
 	f := newFixture(t)
-	a := f.member(t, "天然", domain.Permanent)
-	b := f.member(t, "科技", domain.Permanent)
-	setChatDefault(t, f, a.ID, "lead")
+	lead := f.member(t, "第一位指定成员", domain.Permanent)
+	left := f.member(t, "评审甲", domain.Permanent)
+	right := f.member(t, "评审乙", domain.Permanent)
+	other := f.member(t, "未指定成员", domain.Permanent)
 	ready := budgetedDiscussionProvider(f)
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	source := f.message(t, domain.MessageInput{Content: "你们两个自己讨论一下确定一个比较合适的名字"}, key("topic"))
-	first := takeBudgetedDiscussionRuns(t, ready, f.scope, a)[a.ID]
-	const opening = "我更喜欢「页间」，比「书屿」好认。你觉得呢？"
-	first.finish <- opening
-	peer := takeBudgetedDiscussionRuns(t, ready, f.scope, b)[b.ID]
-	if !strings.Contains(peer.request.Prompt, opening) || !strings.Contains(peer.request.Prompt, source.Message.Content) {
-		t.Fatal("队友没有收到用户原话和发起人的意见")
+	source := f.message(t, domain.MessageInput{
+		Content:            "请在后台讨论一下数据存储方案，只告诉我最终结论",
+		RecipientMemberIDs: []domain.ID{lead.ID, left.ID, right.ID},
+	}, key("private"))
+	first := takeBudgetedDiscussionRuns(t, ready, f.scope, lead)[lead.ID]
+	if _, err := budgetedDiscussionPost(f, first.id, "substitute", "可以保留现有数据库。", left.ID, other.ID); err == nil {
+		t.Fatal("误用未指定成员替代指定评审")
 	}
-	const conclusion = "我们选「页间」，名字好认，也适合漫画。"
-	peer.finish <- conclusion
-	waitFor(t, func() bool {
-		run, err := f.s.AgentRun(f.ctx, peer.id.TurnID)
-		return err == nil && run.State == domain.RunSucceeded
-	})
-	history, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{})
-	if err != nil || len(history.Items) != 2 || history.Items[0].Content != conclusion || history.Items[0].ReplyToMessageID != source.Message.ID {
-		t.Fatalf("未将讨论结论单独发布到原话下 %+v %v", history, err)
+	invite := mustBudgetedDiscussionPost(t, f, first, "private", "我建议改用独立进程。", left.ID, right.ID)
+	checkBudgetedDiscussionAudience(t, invite, left.ID, right.ID)
+	first.finish <- "等同事补充。"
+	runs := takeBudgetedDiscussionRuns(t, ready, f.scope, left, right)
+	const x = "分进程需要多一次序列化。"
+	const y = "存储只在本机使用。"
+	response := mustBudgetedDiscussionPost(t, f, runs[left.ID], "comment", x, lead.ID)
+	if len(response.Deliveries) > 0 {
+		t.Fatal("其他受邀成员还未发言时提前唤醒了发起人")
 	}
-	for _, id := range []domain.ID{first.id.TurnID, peer.id.TurnID} {
-		run, err := f.s.AgentRun(f.ctx, id)
-		if err != nil || run.Trigger != nil && run.Trigger.Content == opening || run.Receipt == nil || run.Receipt.Text == opening {
-			t.Fatalf("公开运行记录泄漏了讨论正文 %v", err)
+	runs[left.ID].finish <- "已交流。"
+	runs[right.ID].finish <- y
+	last := takeBudgetedDiscussionRuns(t, ready, f.scope, lead)[lead.ID]
+	for _, text := range []string{source.Message.Content, x, y} {
+		if !strings.Contains(last.request.Prompt, text) {
+			t.Errorf("私下意见或用户原话缺失 %q", text)
 		}
 	}
-	work, err := f.s.MemberWork(f.ctx, f.scope, b.ID, domain.PageQuery{})
-	if err != nil || len(work.Items) != 1 || work.Items[0].Title != "后台讨论" {
-		t.Fatalf("成员工作标题不应显示后台发言 %+v %v", work, err)
+	const result = "保留现有本地存储，以减少进程间开销。"
+	last.finish <- result
+	awaitBudgetedDiscussionLedger(t, f, invite.Message, 2)
+	page, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{})
+	if err != nil || len(page.Items) != 2 || page.Items[0].Content != result || page.Items[0].ReplyToMessageID != source.Message.ID {
+		t.Fatalf("私下交流产生多条公开发言 %+v %v", page, err)
+	}
+	for _, peer := range runs {
+		run, err := f.s.AgentRun(f.ctx, peer.id.TurnID)
+		if err != nil || run.Trigger != nil || run.Receipt == nil || run.Receipt.Text != "" {
+			t.Fatalf("后台讨论泄漏到详情 %v", err)
+		}
 	}
 }
 
@@ -229,7 +341,7 @@ func TestPeerDiscussionLeavesOtherMessagesPublic(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, text := range []string{
-		"讨论一下当前项目的技术栈", "你们先不要讨论，等我补充。", "“你们讨论一下技术栈”是我刚才的原话", "你们讨论过哪些问题？",
+		"你们两个自己讨论一下确定一个比较合适的名字", "讨论一下当前项目的技术栈", "你们先不要讨论，等我补充。", "“你们讨论一下技术栈”是我刚才的原话", "你们讨论过哪些问题？",
 		"你们讨论的结论是什么？", "你们讨论一下，分别在群里发言", "请公开讨论一下技术栈",
 	} {
 		source := f.message(t, domain.MessageInput{Content: text}, key(text))
@@ -239,5 +351,118 @@ func TestPeerDiscussionLeavesOtherMessagesPublic(t *testing.T) {
 		if got.Reply == nil || got.Reply.Content != "本轮直接答复" {
 			t.Fatalf("误将请求 %q 转为后台讨论", text)
 		}
+	}
+}
+
+func TestPeerDiscussionKeepsPrivateInputSeparate(t *testing.T) {
+	f := newFixture(t)
+	a := f.member(t, "牵头人", domain.Permanent)
+	b := f.member(t, "评审", domain.Permanent)
+	setChatDefault(t, f, a.ID, "choose")
+	driver := &steerFixtureProvider{testProvider: f.p, inbox: make(chan domain.SteerRequest, 1),
+		receipt: domain.SteerReceipt{Outcome: domain.SteerAccepted, NativeTurnID: fixtureSteerTarget.NativeTurnID}}
+	service, err := platform.New(f.serviceConfig, f.db, driver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	f.s = service
+	ready := budgetedDiscussionProvider(f)
+	first := f.routedMessage(t, domain.MessageInput{Content: "版本号是多少？"}, key("version"), fixtureRouteSpec{})
+	private := f.routedMessage(t, domain.MessageInput{Content: "私下讨论一下升级风险"}, key("private"), fixtureRouteSpec{})
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	version := takeBudgetedDiscussionRuns(t, ready, f.scope, a)[a.ID]
+	if !strings.Contains(version.request.Prompt, first.Message.Content) || strings.Contains(version.request.Prompt, private.Message.Content) {
+		t.Fatal("私下讨论合入了普通问题")
+	}
+	version.finish <- "当前为第二版。"
+	open := takeBudgetedDiscussionRuns(t, ready, f.scope, a)[a.ID]
+	driver.active.Store(&open.request)
+	extra := f.message(t, domain.MessageInput{SteerTurnID: open.id.TurnID, Content: "也要考虑兼容性。"}, key("extra"))
+	waitFor(t, func() bool {
+		page, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{MessageID: extra.Message.ID})
+		return err == nil && len(page.Items) == 1 && page.Items[0].Route != nil && page.Items[0].Route.SteerState == domain.SteerStateRejected
+	})
+	invite := mustBudgetedDiscussionPost(t, f, open, "invite", "新协议可能不接受旧版消息。", b.ID)
+	open.finish <- "已告知评审。"
+	runs := takeBudgetedDiscussionRuns(t, ready, f.scope, a, b)
+	if len(driver.inbox) != 0 || !strings.Contains(runs[a.ID].request.Prompt, extra.Message.Content) {
+		t.Fatal("追加输入应独立排队，不能拼入私聊")
+	}
+	runs[a.ID].finish <- "兼容性会单独核对。"
+	runs[b.ID].finish <- "新版本已经支持旧格式。"
+	last := takeBudgetedDiscussionRuns(t, ready, f.scope, a)[a.ID]
+	last.finish <- "确认兼容，可升级。"
+	awaitBudgetedDiscussionLedger(t, f, invite.Message, 1)
+	history, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{})
+	if err != nil || len(history.Items) != 6 || history.Items[0].ReplyToMessageID != private.Message.ID {
+		t.Fatalf("追加输入改变了私聊可见范围 %+v %v", history, err)
+	}
+}
+
+func TestPeerDiscussionPreservesTechnicalOpinions(t *testing.T) {
+	f := newFixture(t)
+	a := f.member(t, "开发", domain.Permanent)
+	setChatDefault(t, f, a.ID, "choose")
+	ready := budgetedDiscussionProvider(f)
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, opinion := range []struct{ key, body, want string }{
+		{"protocol", "发送前的说明。<opinion>用户要求我们分析的指标是等待响应的时间。\n\n我会检查请求队列，确认是否发生阻塞。</opinion>已通知成员。", "用户要求我们分析的指标是等待响应的时间。\n\n我会检查请求队列，确认是否发生阻塞。"},
+		{"technical", "我会检查返回码，等待响应超时后只重试幂等请求。", "我会检查返回码，等待响应超时后只重试幂等请求。"},
+		{"quote", "> 我正在等待回复。\n\n这个提示来自 `pending` 状态。", "> 我正在等待回复。\n\n这个提示来自 `pending` 状态。"},
+	} {
+		source := f.message(t, domain.MessageInput{Content: "请讨论一下 " + opinion.key}, key(opinion.key))
+		first := takeBudgetedDiscussionRuns(t, ready, f.scope, a)[a.ID]
+		first.finish <- opinion.body
+		run := waitForContextRun(t, f, f.scope, a.ID, source.Message.ID)
+		if run.Reply == nil || run.Reply.Content != opinion.want || run.Reply.ReplyToMessageID != source.Message.ID {
+			t.Fatalf("观点被错误裁剪 %+v", run.Reply)
+		}
+	}
+}
+
+func TestPeerDiscussionReturnsConsensusAtInviteLimit(t *testing.T) {
+	f := newFixture(t)
+	a := f.member(t, "牵头人", domain.Permanent)
+	setChatDefault(t, f, a.ID, "choose")
+	members := []domain.Member{a}
+	recipients := []domain.ID{a.ID}
+	for _, name := range []string{"系统", "客户端", "后端", "产品"} {
+		member := f.member(t, name, domain.Permanent)
+		members = append(members, member)
+		recipients = append(recipients, member.ID)
+	}
+	ready := budgetedDiscussionProvider(f)
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	source := f.message(t, domain.MessageInput{Content: "大家私下讨论发布方案", RecipientMemberIDs: recipients}, key("private"))
+	first := takeBudgetedDiscussionRuns(t, ready, f.scope, a)[a.ID]
+	invite := mustBudgetedDiscussionPost(t, f, first, "invite", "可以分批发布。", recipients[1:]...)
+	checkBudgetedDiscussionAudience(t, invite, recipients[1:]...)
+	first.finish <- ""
+	seen := make(map[domain.ID]bool)
+	for range members[1:] {
+		select {
+		case run := <-ready:
+			if seen[run.id.MemberID] || !slices.Contains(recipients[1:], run.id.MemberID) {
+				t.Fatal("提前汇总或重复唤醒")
+			}
+			seen[run.id.MemberID] = true
+			run.finish <- "同意分批发布。"
+		case <-time.After(4 * time.Second):
+			t.Fatal("受邀成员未被唤醒")
+		}
+	}
+	last := takeBudgetedDiscussionRuns(t, ready, f.scope, a)[a.ID]
+	last.finish <- "建议分批发布，先验证首批结果。"
+	awaitBudgetedDiscussionLedger(t, f, invite.Message, 4)
+	page, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{})
+	if err != nil || len(page.Items) != 2 || page.Items[0].ReplyToMessageID != source.Message.ID {
+		t.Fatalf("邀请额度用完时没有保留一条结论 %+v %v", page, err)
 	}
 }

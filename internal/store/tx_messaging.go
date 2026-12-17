@@ -173,6 +173,13 @@ func (r repository) Message(s domain.Scope, id domain.ID) (domain.Message, error
 	return readOne(r, scanMessage, messageSelect+` WHERE m.project_id=? AND m.channel_id=? AND m.id=?`, s.ProjectID, s.ChannelID, id)
 }
 
+func (r repository) PrivateDiscussionReplies(scope domain.Scope, invitation domain.ID) ([]domain.Message, error) {
+	return readList(r, scanMessage, messageSelect+` JOIN channel_discussion_events e
+		ON e.message_id=m.id AND e.project_id=m.project_id AND e.channel_id=m.channel_id
+		WHERE m.project_id=? AND m.channel_id=? AND m.background=1 AND m.reply_to_message_id=?
+		AND e.origin_message_id=? ORDER BY m.sequence`, scope.ProjectID, scope.ChannelID, invitation, invitation)
+}
+
 func (r repository) History(s domain.Scope, q domain.HistoryQuery) (domain.Page[domain.Message], error) {
 	return r.history(s, "", q)
 }

@@ -39,7 +39,7 @@ func pendingRunBatch(r domain.Reader, first domain.Wakeup, trigger domain.Messag
 		return batch, through, err
 	}
 	through := trigger.Sequence
-	if first.Reason != "message" {
+	if first.Reason != "message" || discussionRequest(trigger) != publicChat {
 		return batch, through, nil
 	}
 	wakeups, err := r.PendingChatWakeups(first.Scope, first.MemberID, maxChatBatchCount)
@@ -74,7 +74,7 @@ func pendingRunBatch(r domain.Reader, first domain.Wakeup, trigger domain.Messag
 		if err != nil {
 			return nil, 0, err
 		}
-		if message.SubareaID != trigger.SubareaID {
+		if message.SubareaID != trigger.SubareaID || discussionRequest(message) != publicChat {
 			break
 		}
 		body, err := json.Marshal(message)

@@ -183,6 +183,10 @@ func memberCatalog(r domain.Reader, id domain.ExecutionIdentity) (access, []doma
 			tools = append(tools, domain.ToolReadAttachment, domain.ToolReadTaskProgress, domain.ToolProposeTaskDecision, domain.ToolPublishRunExplanation)
 			return a, grantedTools(a.member, tools), nil
 		}
+		if discussionFor(a.wakeup, a.trigger) != publicChat {
+			tools = append(tools, domain.ToolListMembers, domain.ToolSendMessage, domain.ToolReadAttachment, domain.ToolReadTaskProgress)
+			return a, grantedTools(a.member, tools), nil
+		}
 		if area != "" {
 			task, err := r.Task(a.turn.Scope, area)
 			if err != nil {
@@ -354,33 +358,38 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		}
 		replied := false
 		sent, err := memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.MessageResult, error) {
+			stage := discussionFor(a.wakeup, a.trigger)
 			if in.ForwardQuestion {
-				if discussionFor(a.wakeup, a.trigger) != publicChat {
+				if stage != publicChat {
 					return domain.MessageResult{}, domain.Forbidden
 				}
 				out, err := s.forwardQuestion(tx, events, a, in)
 				replied = err == nil
 				return out, err
 			}
-			out, err := s.memberMessage(tx, events, a, in)
+			if stage != publicChat {
+				in.Content = discussionBody(in.Content)
+			}
+			out, err := s.memberMessage(tx, events, a, in, stage)
 			if err != nil {
 				return out, err
 			}
 			if out.Message.Background {
-				replied = len(out.Deliveries) > 0
+				replied = true
 				return out, nil
 			}
-			if in.AsReply && a.turn.TaskID == "" && len(out.Deliveries) > 0 && len(out.Deliveries) == len(out.Message.RecipientMemberIDs) {
+			replied = stage == openDiscussion
+			if !replied && in.AsReply && a.turn.TaskID == "" && len(out.Deliveries) > 0 && len(out.Deliveries) == len(out.Message.RecipientMemberIDs) {
 				more, err := tx.TurnHasAdditionalInput(a.turn.ID)
 				if err != nil {
 					return out, err
 				}
-				if !more {
-					a.turn.ReplyMessageID = out.Message.ID
-					if err := tx.UpdateTurn(a.turn, a.turn.ClaimToken); err != nil {
-						return out, err
-					}
-					replied = true
+				replied = !more
+			}
+			if replied {
+				a.turn.ReplyMessageID = out.Message.ID
+				if err := tx.UpdateTurn(a.turn, a.turn.ClaimToken); err != nil {
+					return out, err
 				}
 			}
 			emit(events, domain.EventTurn, a.turn.Scope, a.turn.ID)
@@ -563,7 +572,7 @@ func proposeDecision(tx domain.Transaction, events *[]domain.Event, a access, in
 	return saveProposedDecision(tx, events, d)
 }
 
-func (s *Service) memberMessage(tx domain.Transaction, events *[]domain.Event, a access, in domain.ToolSendMessageInput) (domain.MessageResult, error) {
+func (s *Service) memberMessage(tx domain.Transaction, events *[]domain.Event, a access, in domain.ToolSendMessageInput, stage discussionStage) (domain.MessageResult, error) {
 	if strings.TrimSpace(in.Content) == "" {
 		return domain.MessageResult{}, domain.Invalid
 	}
@@ -576,22 +585,16 @@ func (s *Service) memberMessage(tx domain.Transaction, events *[]domain.Event, a
 			return domain.MessageResult{}, err
 		}
 	}
-	if stage := discussionFor(a.wakeup, a.trigger); stage != publicChat {
-		more, err := tx.TurnHasAdditionalInput(a.turn.ID)
-		if err != nil {
-			return domain.MessageResult{}, err
+	switch stage {
+	case summarizeDiscussion:
+		return domain.MessageResult{}, domain.Problem{Code: domain.PreconditionFailed, Message: "请直接回复讨论结论"}
+	case privateDiscussion, reviewOpinion:
+		if in.ReplyToMessageID != "" && in.ReplyToMessageID != a.trigger.ID {
+			return domain.MessageResult{}, domain.Invalid
 		}
-		if !more {
-			if stage == summarizeDiscussion {
-				return domain.MessageResult{}, domain.Problem{Code: domain.PreconditionFailed, Message: "讨论已结束，请直接回复简短结论"}
-			}
-			if in.ReplyToMessageID != "" && in.ReplyToMessageID != a.trigger.ID {
-				return domain.MessageResult{}, domain.Invalid
-			}
-			return s.relayOpinion(tx, events, a.turn, a.trigger, in.Content, recipients)
-		}
+		return s.relayOpinion(tx, events, a.turn, a.trigger, in.Content, recipients)
 	}
-	if in.ReplyToMessageID == "" && a.task.ID == "" && in.AsReply && len(recipients) > 0 {
+	if in.ReplyToMessageID == "" && a.task.ID == "" && (stage == openDiscussion || in.AsReply && len(recipients) > 0) {
 		in.ReplyToMessageID = a.trigger.ID
 	} else if in.ReplyToMessageID == "" && a.task.ID == "" && (len(recipients) > 0 || isDiscussionWake(a.wakeup.Reason)) {
 		root, err := tx.RootBudgetActivity(a.turn.Scope, a.turn.DeliveryID)
@@ -612,7 +615,7 @@ func (s *Service) memberMessage(tx domain.Transaction, events *[]domain.Event, a
 	if err != nil {
 		return sent, err
 	}
-	if len(recipients) != 0 {
+	if len(recipients) != 0 || stage == openDiscussion && isDiscussionWake(a.wakeup.Reason) {
 		err := s.routeDiscussionTurn(tx, events, a.turn, &sent, recipients)
 		return sent, err
 	}

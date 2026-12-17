@@ -18,11 +18,11 @@ func (s *Service) reserveMessageSteer(tx domain.Transaction, message domain.Mess
 		message.TaskID != "" || message.SenderID != domain.LocalUser || message.SourceKind != domain.SourceUser {
 		return domain.Forbidden
 	}
-	subarea, err := turnSubarea(tx, turn)
+	trigger, err := turnTrigger(tx, turn)
 	if err != nil {
 		return err
 	}
-	if subarea != message.SubareaID {
+	if trigger.SubareaID != message.SubareaID {
 		return domain.Forbidden
 	}
 	for _, recipient := range message.RecipientMemberIDs {
@@ -44,6 +44,13 @@ func (s *Service) reserveMessageSteer(tx domain.Transaction, message domain.Mess
 	driver, err := s.steerProvider(tx, turn.ProjectID)
 	if err != nil {
 		return err
+	}
+	wake, err := tx.Wakeup(turn.WakeupID)
+	if err != nil {
+		return err
+	}
+	if discussionFor(wake, trigger) != publicChat || discussionRequest(message) != publicChat {
+		driver = nil
 	}
 	record := domain.SteerRecord{Scope: message.Scope, MessageID: message.ID, TurnID: turn.ID,
 		SessionID: session.ID, MemberID: member.ID, Generation: session.Generation, ClaimToken: turn.ClaimToken,
