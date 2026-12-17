@@ -1,23 +1,93 @@
 .channel-todos {
   padding-block: 6px;
-  border-bottom: 1px solid var(--color-rule);
-  font-size: var(--text-small);
+  border-bottom: var(--border-rule);
+  font-size: var(--text-compact);
 }
-.channel-todos > button { color: var(--color-accent); font-weight: var(--weight-medium); }
-.channel-todos > button::before { content: "▸"; margin-inline-end: 6px; }
-.channel-todos > button[aria-expanded=true]::before { content: "▾"; }
-.channel-todos ul { margin: 0; padding: 0; }
-.channel-todos li, .channel-todos li button {
+.channel-todos > .channel-todos-toggle {
+  width: 100%;
+  justify-content: flex-start;
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-compact);
+  font-weight: var(--weight-semibold);
+  color: var(--color-secondary);
+}
+.channel-todos > .channel-todos-toggle > svg {
+  color: var(--color-muted);
+  transform: rotate(-90deg);
+  transition: transform var(--motion-fast) var(--motion-ease);
+}
+.channel-todos > .channel-todos-toggle[aria-expanded=true] {
+  background: transparent;
+  color: var(--color-heading);
+}
+.channel-todos > .channel-todos-toggle[aria-expanded=true] > svg {
+  transform: rotate(0deg);
+}
+.channel-todos > .channel-todos-toggle:hover:not(:disabled) {
+  background: var(--color-hover);
+  color: var(--color-heading);
+}
+.channel-todos ul {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.channel-todos li {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  align-items: center;
+  justify-content: flex-start;
   gap: 8px;
+  min-height: 28px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
   text-align: start;
   width: 100%;
 }
-.channel-todos li { padding: 6px 8px; }
-.channel-todos span { overflow-wrap: anywhere; }
-.channel-todos small { white-space: nowrap; }
-.channel-todos small, .channel-todos p, .channel-todos li[data-done=true] { color: var(--color-muted); }
-.channel-todos li[data-done=true] small { color: var(--color-success); }
-.channel-todos li button:hover { color: var(--color-accent); }
+.channel-todos li:has(> button) { padding: 0; }
+.channel-todos li button {
+  background: transparent;
+  border: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  min-height: 28px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  text-align: start;
+  font-size: var(--text-compact);
+  font-weight: var(--weight-normal);
+  color: var(--color-text);
+  white-space: normal;
+}
+.channel-todos li button:hover:not(:disabled) {
+  background: var(--color-hover);
+  border-color: transparent;
+  color: var(--color-heading);
+}
+.channel-todos li > span,
+.channel-todos li button > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.channel-todos small { white-space: nowrap; flex: none; font-size: var(--text-micro); }
+.channel-todos p { margin: 6px 8px 2px; font-size: var(--text-meta); color: var(--color-muted); }
+.channel-todos p[role="alert"] { color: var(--color-danger); }
+.channel-todos small,
+.channel-todos li[data-done="true"] { color: var(--color-muted); }
+.channel-todos li[data-done="true"] > span { text-decoration: line-through; }
+.channel-todos li[data-done="true"] button {
+  color: var(--color-muted);
+  text-decoration: line-through;
+}
+.channel-todos li[data-done="true"] small {
+  display: inline-block;
+  color: var(--color-success);
+  text-decoration: none;
+}

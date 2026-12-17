@@ -119,6 +119,7 @@ export function Chat({
   const [syncId, setSyncId] = useState<string>();
   const [preview, setPreview] = useState<PreviewReference>();
   const [writing, setWriting] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const [picker, setPicker] = useState<Picker | null>(null);
   const [policyAttempt, setPolicyAttempt] = useState(draft.recipients.length ? 1 : 0);
   const policy = useQuery<Policy>(policyAttempt ? path + "/policy" : "", policyRevision + policyAttempt);
@@ -363,22 +364,22 @@ export function Chat({
     <div className="message-history" ref={timeline.list} onScroll={timeline.rememberScroll} role="region" aria-label="消息时间线" tabIndex={0}>
       <div className="message-stream" ref={timeline.stream}>
         {feed.ready && !feed.gaps.has(feed.items[0]?.sequence) && <div className="channel-welcome">
-          <span><Icon name="hash" size={42} /></span>
+          <span><Icon name="hash" size={30} /></span>
           <h3>{subareaId ? channelName ?? "子区" : channelName ? `欢迎来到 #${channelName}！` : "欢迎来到频道！"}</h3>
           <p>{rows.length ? subareaId ? "这里是子区消息的起点。" : "这里是频道消息的起点。" : "暂无消息"}</p>
         </div>}
         {feed.failure && <p role="alert">{feed.failure}</p>}
-        {changed.error && <div role="alert">无法读取文件变更。<button type="button" onClick={changed.retry}>重试读取变更</button></div>}
+        {changed.error && <div className="button-row" role="alert"><span>无法读取文件变更。</span><button type="button" onClick={changed.retry}>重试读取变更</button></div>}
         <LiveActivity history={rows} activity={replies.visible} path={path} names={memberById} administratorId={administratorId} onPreview={setPreview}>
           {({ message, divider, grouped: consecutive, time, stamp, quoted, excerpt }, interrupted) => {
             const entry = message.subarea_entry && message.task_id && renderSubarea?.(message.task_id);
             const gap = feed.gaps.get(message.sequence);
             const separators = <>
-              {gap && <button className="older-messages" disabled={!!feed.paging} onClick={() => { timeline.rememberScroll(); void feed.loadPage(gap); }}>
+              {gap && <button type="button" className="older-messages" disabled={!!feed.paging} onClick={() => { timeline.rememberScroll(); void feed.loadPage(gap); }}>
                 {feed.paging === gap ? "正在加载…" : gap.after_sequence ? "加载中间消息" : "加载更早的消息"}
               </button>}
               {divider && <div className="message-date" role="separator" aria-label={divider}>{divider}</div>}
-              {timeline.unread === message.id && <div className="message-date unread" role="separator" aria-label="以下为新消息">以下为新消息</div>}
+              {timeline.unread === message.id && <div className="message-date unread" role="separator" aria-label="以下为新消息"><span>以下为新消息</span></div>}
             </>;
             if (entry) return <Fragment key={message.id}>
               {separators}
@@ -411,7 +412,7 @@ export function Chat({
                 <div className="message-body">
                   {grouped ? <span className="sr-only">{label(message)}</span> : <header>
                     <MemberName id={sender?.id}>{label(message)}</MemberName>
-                    {message.source_kind === "member" && <span className="app-badge">{sender && sender.id === administratorId ? "管理员" : "应用"}</span>}
+                    {message.source_kind === "member" && <span className="app-badge" data-role={sender && sender.id === administratorId ? "admin" : "app"}>{sender && sender.id === administratorId ? "管理员" : "应用"}</span>}
                     {timestamp}
                   </header>}
                   {questionCard || <MessageContent content={message.content} path={path} onPreview={setPreview} recipients={message.recipient_member_ids} names={names}
@@ -441,13 +442,13 @@ export function Chat({
       </div>
     </div>
     <div className="discussion-composer">
-      {!timeline.following && <button className="message-latest" onClick={timeline.latest}>
+      {!timeline.following && <button type="button" className="message-latest" onClick={timeline.latest}>
         回到最新消息<Icon name="down" size={16} />
       </button>}
       {!readOnly && arranging && <div className="composer-arranging" role="status">安排中</div>}
       {!readOnly && <RunControls activity={replies.controls} fresh={activityFresh} path={path} names={memberById}
         onSteer={canSteer ? run => void send(run.turn_id) : undefined} steerMember={steerMember} steerEnabled={canSend} />}
-      {replies.failure && <div className="composer-context">
+      {replies.failure && <div className="composer-notice">
         <div className="button-row">
           <p role="alert">暂时无法核对正式回复，已保留可见片段。</p>
           <button type="button" onClick={replies.retry}>重新核对回复</button>
@@ -459,11 +460,15 @@ export function Chat({
       </div>}
       {timeline.failure && <p role="alert">{timeline.failure}</p>}
       {readOnly ? <p className="channel-read-only" role="status"><Icon name="archive" size={18} />已归档，历史只读。恢复后可继续协作。</p> :
-        <form className="message-composer" onSubmit={submit} onDragOver={event => {
+        <form className="message-composer" data-dragging={dragging || undefined} onSubmit={submit} onDragOver={event => {
           if (!event.dataTransfer.types.includes("Files")) return;
           event.preventDefault();
           event.dataTransfer.dropEffect = "copy";
+          if (!dragging) setDragging(true);
+        }} onDragLeave={event => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
         }} onDrop={event => {
+          setDragging(false);
           if (!event.dataTransfer.files.length) return;
           event.preventDefault();
           onUpload(event.dataTransfer.files);
@@ -563,7 +568,7 @@ export function Chat({
           </div>}
           <div className="composer-line">
             <button type="button" className="icon-button" aria-label="添加附件" title="添加附件" onClick={() => fileInput.current?.click()}>
-              <Icon name="plus" size={22} />
+              <Icon name="plus" size={18} />
             </button>
             <ReferencePicker path={path} subareaId={subareaId} selected={draft.references}
               onSelect={item => storeDraft({ ...draft, references: [...(draft.references ?? []), item],
@@ -597,9 +602,9 @@ export function Chat({
                 if (picker) setPicker(null);
                 else openPicker();
                 textarea.current?.focus();
-              }}><Icon name="at" /></button>
+              }}><Icon name="at" size={18} /></button>
             <label className="icon-button composer-shortcut" title={shortcut === "enter" ? "Enter 发送" : "⌘ / Ctrl + Enter 发送"}>
-              <Icon name="keyboard" />
+              <Icon name="keyboard" size={18} />
               <select aria-label="发送快捷键" value={shortcut} onChange={event => {
                 const next = event.currentTarget.value as SendShortcut;
                 writeLocal(shortcutKey, next);
@@ -610,7 +615,7 @@ export function Chat({
               </select>
             </label>
             <button className="icon-button composer-send" disabled={!canSend} aria-label={actionLabel} title={actionLabel}>
-              {pending && !writing ? actionLabel : <Icon name="send" />}
+              {pending && !writing ? actionLabel : <Icon name="send" size={18} />}
             </button>
           </div>
         </form>}
@@ -660,13 +665,13 @@ function MessageActions({ content, onReply, onSync, extra }: { content: string; 
   return <>
     {feedback && <span role="status">{feedback}</span>}
     {onReply && <button type="button" className="icon-button" onClick={onReply} aria-label="回复" title="回复">
-      <Icon name="reply" size={18} />
+      <Icon name="reply" size={16} />
     </button>}
     {onSync && <button type="button" className="icon-button" onClick={onSync} aria-label="同步到子区" title="同步到子区">
-      <Icon name="reconcile" size={17} />
+      <Icon name="reconcile" size={16} />
     </button>}
     <button type="button" className="icon-button" onClick={() => void copy()} aria-label="复制消息" title="复制消息">
-      <Icon name={feedback === "消息已复制" ? "check" : "copy"} size={17} />
+      <Icon name={feedback === "消息已复制" ? "check" : "copy"} size={16} />
     </button>
     {extra}
   </>;

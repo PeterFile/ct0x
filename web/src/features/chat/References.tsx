@@ -38,11 +38,14 @@ function PickerDialog({ title, children, close }: { title: string; children: Rea
   useEffect(() => {
     if (!dialog.current?.open) dialog.current?.showModal();
   }, []);
-  return createPortal(<dialog className="reference-picker" ref={dialog} aria-label={title} onClose={close}>
-    <header><h2>{title}</h2>
+  return createPortal(<dialog className="ui-dialog reference-picker" ref={dialog} aria-label={title} onClose={close}
+    onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
+    <header className="ui-dialog-header"><h2>{title}</h2>
       <button className="icon-button" type="button" aria-label="关闭" onClick={() => dialog.current?.close()}><Icon name="close" /></button>
     </header>
-    {children}
+    <div className="ui-dialog-body">
+      {children}
+    </div>
   </dialog>, document.body);
 }
 
@@ -59,7 +62,10 @@ function TaskChoices({ path, names, selected, choose }: {
     task.title.toLowerCase().includes(search.trim().toLowerCase()));
   const title = activeOnly ? "搜索活跃子区" : "搜索历史任务";
   return <>
-    <input autoFocus type="search" aria-label={title} placeholder={title} value={search} onChange={event => setSearch(event.target.value)} />
+    <label className="reference-search">
+      <Icon name="search" size={16} />
+      <input autoFocus type="search" aria-label={title} placeholder={title} value={search} onChange={event => setSearch(event.target.value)} />
+    </label>
     <div className="reference-choices">
       {error ? <p role="alert">{error}</p> : !matches ? <p role="status">正在读取…</p> :
         !matches.length ? <p>{activeOnly ? "没有匹配的活跃子区" : "没有匹配的任务"}</p> :
@@ -77,6 +83,7 @@ type PickerProps = {
   subareaId?: string;
   selected?: MessageReference[];
   onSelect: (item: MessageReference) => void;
+  label?: string;
 };
 
 function FileChoices({ path, subareaId, selected, onSelect }: PickerProps) {
@@ -89,7 +96,10 @@ function FileChoices({ path, subareaId, selected, onSelect }: PickerProps) {
   const { data, error } = useQuery<{ items: MessageReference[]; partial?: boolean }>(
     query(path + "/references", { q: term, task_id: subareaId }), 0);
   return <>
-    <input autoFocus type="search" aria-label="搜索项目文件" placeholder="搜索项目文件" value={search} onChange={event => setSearch(event.target.value)} />
+    <label className="reference-search">
+      <Icon name="search" size={16} />
+      <input autoFocus type="search" aria-label="搜索项目文件" placeholder="搜索项目文件" value={search} onChange={event => setSearch(event.target.value)} />
+    </label>
     <div className="reference-choices">
       {error ? <p role="alert">{error}</p> : !data || term !== search ? <p role="status">正在查找…</p> :
         data.items.length ? data.items.map(item => <button type="button" key={refKey(item)} onClick={() => onSelect(item)}
@@ -107,10 +117,12 @@ export function ReferencePicker(props: PickerProps) {
   }
   const title = "引用文件或任务";
   return <>
-    <button type="button" className="icon-button" aria-label={title} title={title}
-      disabled={(props.selected?.length ?? 0) >= 16} onClick={() => setKind("file")}><Icon name="folder" /></button>
+    <button type="button" className={props.label ? "button-secondary" : "icon-button"} aria-label={title} title={title}
+      disabled={(props.selected?.length ?? 0) >= 16} onClick={() => setKind("file")}>
+      <Icon name="folder" size={props.label ? 16 : 18} />{props.label}
+    </button>
     {kind && <PickerDialog title={title} close={() => setKind(undefined)}>
-      <div className="button-row">
+      <div className="button-row reference-tabs">
         <button type="button" aria-pressed={kind === "file"} onClick={() => setKind("file")}>项目文件</button>
         <button type="button" aria-pressed={kind === "task"} onClick={() => setKind("task")}>历史任务</button>
       </div>

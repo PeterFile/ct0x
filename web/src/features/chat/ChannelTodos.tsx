@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useCatalog } from "../../api/queries";
 import type { ChannelTodo } from "../../api/types";
+import { Icon } from "../../Icon";
 import { taskStates } from "../operations/task-status";
 import "./channel-todos.css";
 
@@ -10,7 +11,9 @@ export function ChannelTodos({ path, revision, onOpenTask }: Props) {
   const [open, setOpen] = useState(false);
   const { data, error } = useCatalog<ChannelTodo>(open ? path + "/todos" : "", revision);
   return <div className="channel-todos">
-    <button type="button" aria-label="频道待办" aria-expanded={open} onClick={() => setOpen(!open)}>频道待办</button>
+    <button type="button" className="button-ghost channel-todos-toggle" aria-label="频道待办" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <Icon name="down" size={14} />频道待办
+    </button>
     {open && (error ? <p role="alert">{error}</p> : !data ? <p>正在读取待办…</p> : !data.length ?
       <p>暂无待办。可以在主频道告诉接话人要记下什么。</p> :
       <ul>{data.map(item => {

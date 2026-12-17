@@ -145,7 +145,7 @@ function CreateSubarea({ context, onBack }: { context: SubareaContext; onBack: (
       {members.map(item => <option key={item.id} value={item.id}>{names.get(item.id)?.recipient}</option>)}
     </select></label>
     <ReferenceList items={draft.references} onRemove={item => change({ references: draft.references?.filter(other => other !== item) })} />
-    <ReferencePicker path={context.path} selected={draft.references}
+    <ReferencePicker path={context.path} selected={draft.references} label="引用"
       onSelect={item => change({ references: [...draft.references ?? [], item] })} />
     {write.feedback}
     <div className="button-row">
@@ -195,18 +195,18 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
         onBrowse();
         setOpen(true);
       }}><Icon name="thread" />{count > 0 && <span className="notification-count">{count}</span>}</button>
-    {open && <dialog ref={dialog} className="tree-modal subarea-dialog" aria-label="子区" onClose={() => { setOpen(false); trigger.current?.focus(); }}
+    {open && <dialog ref={dialog} className="ui-dialog subarea-dialog" aria-label="子区" onClose={() => { setOpen(false); trigger.current?.focus(); }}
       onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
-      <div>
-        <header>
-          <h2><Icon name="thread" size={22} />{creating ? "创建子区" : "子区"}</h2>
-          {!creating && <label className="subarea-search">
-            <Icon name="search" size={16} />
-            <input type="search" autoFocus aria-label="搜索子区" placeholder="搜索子区名" value={query} onChange={event => setQuery(event.target.value)} />
-          </label>}
-          {!context.readOnly && !creating && <button type="button" className="primary" onClick={() => setCreating(true)}><Icon name="plus" size={15} />创建</button>}
-          <button type="button" className="icon-button" aria-label="关闭子区" onClick={() => dialog.current?.close()}><Icon name="close" /></button>
-        </header>
+      <header className="ui-dialog-header">
+        <h2><Icon name="thread" size={20} />{creating ? "创建子区" : "子区"}</h2>
+        {!creating && <label className="subarea-search">
+          <Icon name="search" size={16} />
+          <input type="search" autoFocus aria-label="搜索子区" placeholder="搜索子区名" value={query} onChange={event => setQuery(event.target.value)} />
+        </label>}
+        {!context.readOnly && !creating && <button type="button" className="primary" onClick={() => setCreating(true)}><Icon name="plus" size={15} />创建</button>}
+        <button type="button" className="icon-button" aria-label="关闭子区" onClick={() => dialog.current?.close()}><Icon name="close" /></button>
+      </header>
+      <div className="ui-dialog-body">
         {creating && !context.readOnly ? <CreateSubarea context={inDialog} onBack={() => setCreating(false)} /> : <>
           {context.error && <p role="alert">{context.error}</p>}
           {!results && !context.error && <p role="status">正在读取子区…</p>}
@@ -228,9 +228,9 @@ export function SubareaBar({ task, context, channelName, onDetails }: {
   const action = task?.pause_state === "paused" ? "resume" : "pause";
   return <section aria-label="当前子区" className="subarea-bar">
     <button type="button" className="subarea-parent" aria-label="返回主频道" title="返回主频道" onClick={() => context.onOpen()}>
-      <Icon name="back" size={18} /><Icon name="hash" size={21} /><span>{channelName ?? "主频道"}</span>
+      <Icon name="back" size={16} /><Icon name="hash" size={16} /><span>{channelName ?? "主频道"}</span>
     </button>
-    <Icon name="thread" size={20} />
+    <Icon name="thread" size={16} />
     {task ? <>
       <strong title={task.title}>{task.title}</strong>
       <span>{owner(task, context)} · {taskStatusLabel(task)}</span>
