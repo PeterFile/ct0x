@@ -59,7 +59,6 @@
 }
 .directory-picker button:not(.icon-button) { min-block-size: var(--control-height); }
 .directory-picker-nav button:not(.icon-button) { min-block-size: var(--control-height-sm); padding-inline: 10px; }
-.directory-up svg { transform: rotate(90deg); }
 .directory-picker-list {
   max-block-size: min(16rem, 34dvh);
   overflow: auto;

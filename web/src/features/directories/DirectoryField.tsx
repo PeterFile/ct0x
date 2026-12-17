@@ -101,8 +101,8 @@ function DirectoryPicker({ initialPath, onSelect, onClose, read }: PickerProps) 
         <button type="button" disabled={!address} onClick={() => visit(address)}>前往</button>
       </div>
       <div className="directory-picker-nav">
-        <button type="button" className="button-ghost directory-up" disabled={!page?.parent_path} onClick={() => visit(page?.parent_path)}>
-          <Icon name="back" size={15} /> 上一级
+        <button type="button" className="button-ghost" disabled={!page?.parent_path} onClick={() => visit(page?.parent_path)}>
+          <Icon name="up" size={15} /> 上一级
         </button>
         <button type="button" className="button-ghost" onClick={() => visit()}>个人目录</button>
       </div>

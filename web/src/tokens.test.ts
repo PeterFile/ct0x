@@ -1,11 +1,28 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const root = resolve(import.meta.dirname);
 const mainSource = readFileSync(resolve(root, "main.tsx"), "utf8");
 const tokensSource = readFileSync(resolve(root, "tokens.css"), "utf8");
 const stylesSource = readFileSync(resolve(root, "styles.css"), "utf8");
+const runtimeVars = ["--playhead", "--trigger-x", "--trigger-y", "--viewport-height"] as const;
+const runtimeVarSet = new Set<string>(runtimeVars);
+const rawColorPattern = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|color-mix)\(/g;
+
+function walk(dir: string, match: (name: string) => boolean): string[] {
+  const files: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = resolve(dir, entry.name);
+    if (entry.isDirectory()) files.push(...walk(full, match));
+    else if (entry.isFile() && match(entry.name)) files.push(full);
+  }
+  return files.sort();
+}
+
+function stripComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, "");
+}
 
 function relativeLuminance(hex: string): number {
   const clean = hex.slice(1);
@@ -15,6 +32,11 @@ function relativeLuminance(hex: string): number {
   });
   return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
 }
+
+const cssFiles = walk(root, name => name.endsWith(".css")).map(file => ({
+  name: relative(root, file).replaceAll("\\", "/"),
+  source: stripComments(readFileSync(file, "utf8")),
+}));
 
 describe("design tokens and base cascade", () => {
   it("imports tokens.css and styles.css before App", () => {
@@ -51,12 +73,36 @@ describe("design tokens and base cascade", () => {
     }
   });
 
-  it("keeps styles.css free of raw colors and dangling token references", () => {
-    expect(stylesSource.match(/#[0-9a-fA-F]{3,8}\b/g)).toBeNull();
-    expect(stylesSource.match(/\brgba?\(/g)).toBeNull();
-    const defined = new Set([...tokensSource.matchAll(/(--[\w-]+)\s*:/g)].map(match => match[1]));
-    for (const [, name] of stylesSource.matchAll(/var\((--[\w-]+)/g)) {
-      expect(defined.has(name), `missing token ${name}`).toBe(true);
+  it("keeps all non-token stylesheets free of raw colors, unused tokens, and dangling var() references", () => {
+    const defined = new Set([...stripComments(tokensSource).matchAll(/(--[\w-]+)\s*:/g)].map(match => match[1]));
+    const referenced = new Set<string>();
+    const rawHits: string[] = [];
+    const dangling: string[] = [];
+
+    for (const file of cssFiles) {
+      const localDefs = new Set([...file.source.matchAll(/(--[\w-]+)\s*:/g)].map(match => match[1]));
+      if (file.name !== "tokens.css") {
+        for (const match of file.source.matchAll(rawColorPattern)) {
+          rawHits.push(`${file.name}: ${match[0]}`);
+        }
+      }
+      for (const [, name] of file.source.matchAll(/var\((--[\w-]+)/g)) {
+        referenced.add(name);
+        if (!defined.has(name) && !localDefs.has(name) && !name.startsWith("--diff-") && !runtimeVarSet.has(name)) {
+          dangling.push(`${file.name}: ${name}`);
+        }
+      }
+    }
+
+    expect(rawHits).toEqual([]);
+    expect(dangling).toEqual([]);
+    expect([...defined].filter(name => !referenced.has(name))).toEqual([]);
+
+    const scripts = walk(root, name => (name.endsWith(".ts") || name.endsWith(".tsx")) && !name.endsWith(".test.ts") && !name.endsWith(".test.tsx"))
+      .map(file => readFileSync(file, "utf8"));
+    for (const name of runtimeVars) {
+      expect(referenced.has(name), `stale runtime var ${name}`).toBe(true);
+      expect(scripts.some(source => source.includes(`setProperty("${name}"`)), `unassigned runtime var ${name}`).toBe(true);
     }
   });
 

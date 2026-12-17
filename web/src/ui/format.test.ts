@@ -18,16 +18,23 @@ describe("format", () => {
   it("maps operational states to semantic tones", () => {
     expect(statusTone("installed")).toBe("success");
     expect(statusTone("completed")).toBe("success");
+    expect(statusTone("available")).toBe("success");
+    expect(statusTone("passed")).toBe("success");
+    expect(statusTone("reported")).toBe("success");
     expect(statusTone("running")).toBe("brand");
     expect(statusTone("queued")).toBe("brand");
     expect(statusTone("starting")).toBe("brand");
     expect(statusTone("paused")).toBe("warning");
+    expect(statusTone("waiting_answer")).toBe("warning");
+    expect(statusTone("uncertain")).toBe("warning");
     expect(statusTone("cancel_requested")).toBe("warning");
     expect(statusTone("logged_out")).toBe("warning");
     expect(statusTone("limited")).toBe("warning");
     expect(statusTone("unchecked")).toBe("warning");
     expect(statusTone("truncated")).toBe("warning");
     expect(statusTone("missing")).toBe("danger");
+    expect(statusTone("aborted")).toBe("danger");
+    expect(statusTone("incompatible")).toBe("danger");
     expect(statusTone("failed_reconciled")).toBe("danger");
     expect(statusTone("aborted_after_crash")).toBe("danger");
     expect(statusTone("stopped")).toBe("neutral");

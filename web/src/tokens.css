@@ -76,7 +76,6 @@
   --color-code-comment: #6f7684;
   --color-code-tag: #f28b92;
   --font-ui: "SF Pro Text", -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
-  --font-display: var(--font-ui);
   --font-mono: "SFMono-Regular", ui-monospace, Menlo, Consolas, "Cascadia Mono", "PingFang SC", "Microsoft YaHei", "Noto Sans Mono CJK SC", monospace;
   --text-micro: 0.6875rem;
   --text-meta: 0.75rem;
@@ -98,7 +97,6 @@
   --space-4: 1rem;
   --space-5: 1.5rem;
   --space-6: 2rem;
-  --space-7: 3rem;
   --rule-width: 1px;
   --border-rule: var(--rule-width) solid var(--color-rule);
   --border-strong: var(--rule-width) solid var(--color-rule-strong);
@@ -124,7 +122,6 @@
   --layer-skip: 30;
   --layer-popover: 20;
   --layer-heading: 4;
-  --target-min: 2.25rem;
   --column-side: clamp(14rem, 19vw, 15.5rem);
   --settings-width: 47.5rem;
   --settings-width-wide: 67.5rem;
