@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"time"
 
@@ -193,6 +194,9 @@ func (r repository) runWorkingDirectory(run domain.AgentRun) (string, error) {
 	roots, err := r.TurnExecutionRoots(run.ID)
 	if err != nil {
 		return "", err
+	}
+	if len(roots) == 2 && run.TaskID == "" {
+		roots = slices.DeleteFunc(roots, func(root domain.TurnExecutionRoot) bool { return root.SourceRootID == "" })
 	}
 	if len(roots) == 1 && roots[0].SourceRootID == run.ProjectID {
 		return "项目原目录", nil

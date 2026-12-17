@@ -1,0 +1,71 @@
+package platform
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"agentworkspace/internal/domain"
+)
+
+func TestSharedGitRequest(t *testing.T) {
+	for _, tt := range []struct {
+		text  string
+		write bool
+	}{
+		{"提交本次修改，不要推送", true},
+		{"帮我切换到 topic 分支", true},
+		{"检查后提交", true},
+		{"请执行 `git commit -m 'fix'`", true},
+		{"git switch -c next", true},
+		{"git branch topic", true},
+		{"帮我跑 Git status 和 git diff", false},
+		{"只检查分支和提交记录", false},
+		{"不要切换分支", false},
+		{"不要合并分支", false},
+		{"你们分别提交改动", true},
+		{"git branch --list", false},
+		{"先讨论要不要合并分支", false},
+		{"“请提交修改”是上次的要求", false},
+		{"等我确认后再执行，先不要提交", false},
+	} {
+		message := domain.Message{Content: tt.text, SourceKind: domain.SourceUser, SenderID: domain.LocalUser}
+		if got := sharedGitRequest(message); got != tt.write {
+			t.Errorf("%q 共享 Git 操作 = %v，希望 %v", tt.text, got, tt.write)
+		}
+	}
+}
+
+func TestSharedGitDirectoryRejectsReplacedMetadata(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(root, "sub")
+	common := filepath.Join(root, ".git")
+	for _, path := range []string{sub, filepath.Join(common, "objects")} {
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	held := projectGitDirectory(sub)
+	if err := held.verify(sub); err != nil || held.path != common || held.key == "" {
+		t.Fatalf("未找到父项目的公共目录 %q %v", held.path, err)
+	}
+	if err := os.Rename(common, common+"-old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(common, "objects"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(held.verify(sub), domain.PreconditionFailed) {
+		t.Fatal("同名新目录沿用了旧占用")
+	}
+	if err := os.WriteFile(filepath.Join(sub, ".git"), []byte("gitdir: ..\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := projectGitDirectory(sub).verify(sub); !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatal("错误的 Git 目录指向被当作工作仓库")
+	}
+}

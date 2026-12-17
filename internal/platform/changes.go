@@ -107,6 +107,9 @@ func (s *Service) observeProject(ctx context.Context, job *run, cwd string) erro
 	if err != nil || root.LocalPath != cwd {
 		return domain.Problem{Code: domain.PreconditionFailed, Message: "执行目录与项目工作副本不一致"}
 	}
+	if err := job.gitCommon.verify(cwd); err != nil {
+		return err
+	}
 	inventory := workspacefs.NativeInventoryRoot{Path: root.LocalPath, ResourceKey: root.ResourceKey}
 	if s.validateNativeInventoryRoots([]workspacefs.NativeInventoryRoot{inventory}) != nil || containsPath(s.cfg.DataDir, cwd) || containsPath(cwd, s.cfg.DataDir) {
 		return nil
