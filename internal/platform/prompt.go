@@ -61,7 +61,6 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			if err := checkDiscussionWake(tx, job.wakeup); err != nil {
 				return err
 			}
-			req.SystemPrompt += " Answer a direct question yourself. In a peer discussion, respond to the last point your peer made in your own words. Skip introductions, recaps of the request and status reports. Once settled, give the decision once and stop."
 		}
 		if memberAllowsTool(job.member, domain.ToolReadHistory) {
 			req.SystemPrompt += historyPrompt
@@ -127,16 +126,36 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				if len(input.Pending) == 1 {
 					plan.discussion = discussionFor(job.wakeup, input.Pending[0])
 				}
+				canSend := plan.discussion.canSend() && memberAllowsTool(job.member, domain.ToolSendMessage)
 				if plan.discussion != publicChat {
-					req.SystemPrompt += " Discuss only. Do not change files or assign work. Give one point and its reason, without coordination, recaps, plans or status updates. For a final answer wrap only the publishable point in <opinion>...</opinion>. After send_message succeeds, end your turn immediately without another answer. Never sleep, poll history or run shell commands to wait."
+					req.SystemPrompt += " 本轮只讨论，不改文件、不派工。用 <opinion>...</opinion> 标出正式答复。"
+					if canSend {
+						req.SystemPrompt += " 用 send_message 送达后结束本轮，平台按需安排后续回复，无需等待或轮询。"
+					}
+				} else if isDiscussionWake(job.wakeup.Reason) {
+					req.SystemPrompt += " 用户请你本人答复，直接回答原问题。"
 				}
 				switch plan.discussion {
 				case openDiscussion:
-					req.SystemPrompt += " Discuss in public. Address the previous point. To invite or challenge peers, call send_message once with your view and specific questions in content, all their IDs in recipient_member_ids and as_reply=true. This message is the invitation. Only invite if useful. Otherwise answer directly. If you have nothing new to add, end with <opinion></opinion> without calling send_message. Summarize only when it adds value."
+					if input.Pending[0].SourceKind == domain.SourceMember {
+						req.SystemPrompt += " 公开回应队友的上一条观点。"
+					} else {
+						req.SystemPrompt += " 公开说明你的观点和理由。"
+					}
+					if canSend {
+						req.SystemPrompt += " 需要补充时，一次发出观点和具体问题，同时邀请相关队友。"
+					}
+					req.SystemPrompt += " 没有新内容时用 <opinion></opinion> 结束。"
 				case privateDiscussion:
-					req.SystemPrompt += " Discuss privately. Send your point to relevant peers together via send_message. If the user selected several members, include the other selected members only. If nobody fits, give your own conclusion directly."
+					if len(input.Pending[0].RecipientMemberIDs) > 1 {
+						req.SystemPrompt += " 只与用户指定的其他成员私下交流。"
+					} else if canSend {
+						req.SystemPrompt += " 私下把观点和问题一次发给相关队友。无人合适时直接答复用户。"
+					} else {
+						req.SystemPrompt += " 本轮无法邀请队友，直接给出自己的结论。"
+					}
 				case reviewOpinion:
-					req.SystemPrompt += " Return your point privately to the sender. Your final answer or send_message to the sender goes only to the initiator."
+					req.SystemPrompt += " 私下回应发起人的问题，答复只交回发起人。"
 				case summarizeDiscussion:
 					input.Pending, err = tx.PrivateDiscussionReplies(scope, input.Pending[0].ReplyToMessageID)
 					if err != nil {
@@ -145,7 +164,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 					if len(input.Pending) == 0 {
 						return domain.PreconditionFailed
 					}
-					req.SystemPrompt += " Give only the joint conclusion and any remaining disagreement. Do not quote the private exchange or send another message."
+					req.SystemPrompt += " 只向用户说明共同结论和剩余分歧，不引用私下交流内容。"
 				case publicChat:
 					req.SystemPrompt += mainChatPrompt
 				}
@@ -168,7 +187,9 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 					len(input.Pending[0].RecipientMemberIDs) == 0 && memberAllowsTool(job.member, domain.ToolListMembers) && memberAllowsTool(job.member, domain.ToolSendMessage) {
 					req.SystemPrompt += ` If the user wants only one named teammate to answer, verify the ID with list_members, then call send_message with forward_question=true, content="", and that one ID in recipient_member_ids. This silently delivers the original question. End your turn immediately on success. Never narrate the transfer. Ask for an @mention if ambiguous. Never forward a joint discussion.`
 				}
-				req.SystemPrompt += " 讨论方案可另起一行写“## 方案”。"
+				if plan.discussion == publicChat || plan.discussion == openDiscussion {
+					req.SystemPrompt += " 讨论方案可另起一行写“## 方案”。"
+				}
 				choosePeers := plan.discussion != publicChat && job.wakeup.Reason == "message" && len(input.Pending[0].RecipientMemberIDs) == 0 &&
 					teamCoordinator(p, job.member.ID) && memberAllowsTool(job.member, domain.ToolListMembers) && memberAllowsTool(job.member, domain.ToolSendMessage)
 				if choosePeers {
