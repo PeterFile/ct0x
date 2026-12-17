@@ -89,9 +89,22 @@ type WorktreeTarget struct {
 }
 
 type Teammate struct {
-	ID   domain.ID `json:"id"`
-	Name string    `json:"name"`
-	Role string    `json:"role"`
+	ID         domain.ID            `json:"id"`
+	Name       string               `json:"name"`
+	Role       string               `json:"role"`
+	Discussion *DiscussionCandidate `json:"discussion,omitempty"`
+}
+
+type DiscussionCandidate struct {
+	Available  bool        `json:"available"`
+	Skills     []string    `json:"skills,omitempty"`
+	LatestPost *PublicPost `json:"latest_post,omitempty"`
+}
+
+type PublicPost struct {
+	ID      domain.ID `json:"id"`
+	At      time.Time `json:"at"`
+	Excerpt string    `json:"excerpt"`
 }
 
 type ReviewCopy struct {
@@ -309,6 +322,13 @@ func Build(in Input) ([]byte, error) {
 		}
 	}
 	minimal, err := json.Marshal(p)
+	if len(minimal) > in.MaxBytes && slices.ContainsFunc(p.Teammates, func(card Teammate) bool { return card.Discussion != nil }) {
+		p.Teammates = slices.Clone(p.Teammates)
+		for i := range p.Teammates {
+			p.Teammates[i].Discussion = nil
+		}
+		minimal, err = json.Marshal(p)
+	}
 	if len(minimal) > in.MaxBytes && p.State != nil && len(p.State.Experience) != 0 {
 		for i := range p.State.Experience {
 			p.State.Experience[i].ExperienceInput = nil

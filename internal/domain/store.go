@@ -200,6 +200,7 @@ type Reader interface {
 	History(Scope, HistoryQuery) (Page[Message], error)
 	TaskHistory(Scope, ID, HistoryQuery) (Page[Message], error)
 	RecentChatResponders(Scope, int) ([]ID, error)
+	RecentChatContributions(Scope, int64) ([]HistoryRecord, error)
 	Delivery(Scope, ID) (Delivery, error)
 	CompactionProcessEvents(Scope, ID) ([]AuditEvent, error)
 	WakeupQueue(n int, after Wakeup, providers ...WakeupProvider) ([]Wakeup, error)
