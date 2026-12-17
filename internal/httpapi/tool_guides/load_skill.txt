@@ -1,0 +1,1 @@
+Load a skill or one of its resources by snapshot_id.

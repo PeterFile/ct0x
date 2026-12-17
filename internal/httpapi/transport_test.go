@@ -430,7 +430,7 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 			}
 		}
 	}
-	if err := json.Unmarshal(list.Body.Bytes(), &definitions); err != nil || list.Code != 200 || len(definitions.Result.Tools) != len(memberTools) {
+	if err := json.Unmarshal(list.Body.Bytes(), &definitions); err != nil || list.Code != 200 || len(definitions.Result.Tools) != len(memberTools)+1 {
 		t.Fatalf("tools/list: %d %s (%v)", list.Code, list.Body.String(), err)
 	}
 	names := make(map[string]bool)
@@ -465,6 +465,15 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 		}
 	}
 	for _, bad := range []struct{ tool, args string }{
+		{"read_tool_guide", ``},
+		{"read_tool_guide", `"name":null`},
+		{"read_tool_guide", `"name":"../read_history"`},
+		{"read_tool_guide", `"name":"read_history.txt"`},
+		{"read_tool_guide", `"name":"unknown"`},
+		{"read_tool_guide", `"name":"read_tool_guide"`},
+		{"read_tool_guide", `"Name":"read_history"`},
+		{"read_tool_guide", `"name":"read_history","name":"create_task"`},
+		{"read_tool_guide", `"name":"read_history","member_id":"forged"`},
 		{"delegate_work", `"idempotency_key":"write-1","task_id":"t","delegate_member_id":"m","question":"问题","artifacts":[{"artifact_id":"a","version_id":"v","grants":["g"]}]`},
 		{"list_members", `"limit":0`},
 		{"list_members", `"limit":201`},

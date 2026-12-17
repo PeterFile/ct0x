@@ -1,0 +1,1 @@
+Read attachments from messages delivered to you or from this task's source messages. Get attachment_id from /attachments/{attachment_id}/content. Decode each page's content using encoding. Pass next_offset as offset to continue.

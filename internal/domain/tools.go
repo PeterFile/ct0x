@@ -86,6 +86,7 @@ type ProjectExperience struct {
 const MemberMCPName = "aw_member"
 const MemberMCPPath = "/api/v1/member-tools/mcp"
 const MemberMCPVersion = "2025-06-18"
+const MemberMCPReadToolGuide = "read_tool_guide"
 
 type ToolName string
 

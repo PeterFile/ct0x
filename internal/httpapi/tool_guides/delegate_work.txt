@@ -1,0 +1,1 @@
+Delegate a focused question to a teammate in this channel. Include the necessary context in question because the teammate does not share your working directory. The task owner summarizes the reports.

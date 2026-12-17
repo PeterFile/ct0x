@@ -1,0 +1,1 @@
+Search this channel and its subareas with query. To read a record, provide either source_id or message_id and omit query and before. For long records, use source_id and pass next_offset as offset.

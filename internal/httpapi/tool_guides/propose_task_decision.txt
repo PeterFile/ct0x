@@ -1,0 +1,3 @@
+Ask once when the user needs to decide. Use this tool for multiple questions or multi-select, or a native prompt for one simple question if available. Set question to the main prompt. Include task_id for task work.
+When using items, omit top-level options and recommended. Give each question and its options stable IDs. Describe each option's impact. Use recommended_reason to explain a recommendation.
+End the turn on success. The platform returns the answer. Answers grant no permissions.

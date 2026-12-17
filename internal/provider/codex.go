@@ -531,7 +531,7 @@ func (c *codexProtocol) ready(baseline func(codexFrame) error, warm bool) error 
 		return protocolError
 	}
 	for name := range result.Data[0].Tools {
-		if !domain.ToolName(name).Valid() {
+		if name != domain.MemberMCPReadToolGuide && !domain.ToolName(name).Valid() {
 			return protocolError
 		}
 	}

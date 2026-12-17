@@ -1,0 +1,3 @@
+Only the main channel's default responder can create a subarea for new work. Use the user's original request from this turn. Select it with source_message_id if you received multiple requests. If the goal comes from an earlier user message, identify it with objective_message_id.
+Do not invent requirements. If the user gave an explicit additional requirement, quote it verbatim in requirement_quote. For a quote from an earlier user message in this channel, also provide requirement_message_id.
+Set assignee_member_id for a specific owner. Put existing progress and remaining work in handoff. With a handoff, list only relevant files in handoff_files, using paths relative to the original project directory. Preserve existing drafts.

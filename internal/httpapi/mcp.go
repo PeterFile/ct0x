@@ -134,19 +134,29 @@ func memberMCP(s domain.Service) http.HandlerFunc {
 				writeProblem(w, err)
 				return
 			}
-			tools := make([]toolDefinition, 0, len(names))
+			type listedTool struct {
+				toolDefinition
+				Annotations map[string]bool `json:"annotations,omitempty"`
+			}
+			tools := make([]listedTool, 0, len(names)+1)
 			for _, tool := range memberTools {
 				if slices.Contains(names, tool.Name) {
-					tools = append(tools, tool)
+					tools = append(tools, listedTool{toolDefinition: tool})
 				}
 			}
+			tools = append(tools, listedTool{toolDefinition: guideTool, Annotations: map[string]bool{"readOnlyHint": true}})
 			writeRPCResult(w, call.ID, struct {
-				Tools []toolDefinition `json:"tools"`
+				Tools []listedTool `json:"tools"`
 			}{tools}, observe)
 		case "tools/call":
 			var params toolParams
 			if !decodeObject(call.Params, &params, false) {
 				writeRPCError(w, 200, call.ID, -32602, "工具参数无效")
+				return
+			}
+			if params.Name == guideTool.Name {
+				guide, err := readToolGuide(r.Context(), s, identity, params.Arguments)
+				writeToolResult(w, call.ID, guide, err, observe)
 				return
 			}
 			for _, tool := range memberTools {

@@ -1,0 +1,7 @@
+Include idempotency_key. Use the teammates provided for this turn. Check list_members only for missing details.
+In discussions, send one reply with as_reply=true and all selected peers in recipient_member_ids. Put only your view and specific questions in content, never a handoff or status report.
+In public discussions, this reply is the invitation. Stop on success even with partial delivery.
+In private discussions, invite exactly the other selected members if the user chose several. Return private opinions only to the initiator. Stop on success without publishing the exchange.
+In ordinary chat, as_reply=true ends your turn only after full delivery with no additional input.
+Only the main channel's default responder may silently forward the original question before speaking. This turn must contain exactly one user message with no explicit recipients. Never forward after additional input. The user must want one named teammate alone to answer. Never forward a joint discussion. If the name is ambiguous, ask for an @mention.
+Set forward_question=true, content="", and exactly one ID in recipient_member_ids. Never combine forward_question=true with as_reply=true. Stop silently on delivery.
