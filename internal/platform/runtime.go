@@ -1065,6 +1065,15 @@ func checkRunAuthorization(r domain.Reader, job run) error {
 	if isDiscussionWake(job.wakeup.Reason) {
 		return checkDiscussionWake(r, job.wakeup)
 	}
+	if independentWake(job.wakeup.Reason) {
+		p, err := policy(r, job.turn.Scope)
+		if err != nil {
+			return err
+		}
+		if !discussionMember(p, job.member) {
+			return domain.Forbidden
+		}
+	}
 	return nil
 }
 
