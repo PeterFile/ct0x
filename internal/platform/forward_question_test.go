@@ -55,6 +55,7 @@ func TestForwardQuestionPublishesOnlyTheRequestedAnswer(t *testing.T) {
 	if !strings.Contains(recipient.request.Prompt, text) || strings.Contains(recipient.request.Prompt, recap) {
 		t.Fatal("目标未收到用户原话或收到了转述")
 	}
+	checkDirectAnswerPrompt(t, recipient.request)
 	recipient.finish <- "我选页间。"
 	first := waitForContextRun(t, f, f.scope, lead.ID, source.ID)
 	if first.Reply != nil || first.ReplyMessageID != "" || first.Receipt == nil || first.Receipt.Text != "" {

@@ -25,6 +25,10 @@ var privateRequest = regexp.MustCompile(`(?:私下|后台|内部)(?:先|再|一�
 var separateOpinions = regexp.MustCompile(`分别|各自|各说|各写|各发|逐个发言`)
 var pastDiscussion = regexp.MustCompile(`^(?:了|过|的|完了吗|记录|历史|结果|结论|内容|过程|情况|得|到哪|什么|吗|区|组|会)`)
 
+func (stage discussionStage) canSend() bool {
+	return stage != summarizeDiscussion
+}
+
 func (stage discussionStage) canAsk() bool {
 	return stage == publicChat || stage == openDiscussion
 }

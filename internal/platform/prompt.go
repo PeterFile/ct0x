@@ -62,7 +62,6 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			if err := checkDiscussionWake(tx, job.wakeup); err != nil {
 				return err
 			}
-			req.SystemPrompt += " Answer a direct question yourself. In a peer discussion, respond to the last point your peer made in your own words. Skip introductions, recaps of the request and status reports. Once settled, give the decision once and stop."
 		}
 		if memberAllowsTool(job.member, domain.ToolReadHistory) {
 			req.SystemPrompt += historyPrompt
@@ -128,16 +127,36 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				if len(input.Pending) == 1 {
 					plan.discussion = discussionFor(job.wakeup, input.Pending[0])
 				}
+				canSend := plan.discussion.canSend() && memberAllowsTool(job.member, domain.ToolSendMessage)
 				if plan.discussion != publicChat {
-					req.SystemPrompt += " Discuss only. Do not change files or assign work. Give one point and its reason, without coordination, recaps, plans or status updates. For a final answer wrap only the publishable point in <opinion>...</opinion>. After send_message succeeds, end your turn immediately without another answer. Never sleep, poll history or run shell commands to wait."
+					req.SystemPrompt += " Discuss only. Do not change files or assign work. Wrap only your final reply in <opinion>...</opinion>."
+					if canSend {
+						req.SystemPrompt += " After send_message succeeds, end your turn without waiting or polling. The platform schedules follow-ups as needed."
+					}
+				} else if isDiscussionWake(job.wakeup.Reason) {
+					req.SystemPrompt += " The user asked you to answer the original question yourself."
 				}
 				switch plan.discussion {
 				case openDiscussion:
-					req.SystemPrompt += " Discuss in public. Address the previous point. To invite or challenge peers, call send_message once with your view and specific questions in content, all their IDs in recipient_member_ids and as_reply=true. This message is the invitation. Only invite if useful. Otherwise answer directly. If you have nothing new to add, end with <opinion></opinion> without calling send_message. Summarize only when it adds value."
+					if input.Pending[0].SourceKind == domain.SourceMember {
+						req.SystemPrompt += " Respond publicly to your teammate's last point."
+					} else {
+						req.SystemPrompt += " State your view and give a reason in public."
+					}
+					if canSend {
+						req.SystemPrompt += " If you need input, invite relevant teammates together in one message with your view and specific questions."
+					}
+					req.SystemPrompt += " If you have nothing to add, return <opinion></opinion>."
 				case privateDiscussion:
-					req.SystemPrompt += " Discuss privately. Send your point to relevant peers together via send_message. If the user selected several members, include the other selected members only. If nobody fits, give your own conclusion directly."
+					if len(input.Pending[0].RecipientMemberIDs) > 1 {
+						req.SystemPrompt += " Give your view in your final reply. The platform shares it privately with the other selected teammates only."
+					} else if canSend {
+						req.SystemPrompt += " Send your view and questions to relevant teammates in one private message. If nobody fits, answer the user directly."
+					} else {
+						req.SystemPrompt += " No teammates can be invited this turn. Give your own conclusion directly."
+					}
 				case reviewOpinion:
-					req.SystemPrompt += " Return your point privately to the sender. Your final answer or send_message to the sender goes only to the initiator."
+					req.SystemPrompt += " Answer the initiator privately. Only the initiator receives your reply."
 				case summarizeDiscussion:
 					input.Pending, err = tx.PrivateDiscussionReplies(scope, input.Pending[0].ReplyToMessageID)
 					if err != nil {
@@ -146,7 +165,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 					if len(input.Pending) == 0 {
 						return domain.PreconditionFailed
 					}
-					req.SystemPrompt += " Give only the joint conclusion and any remaining disagreement. Do not quote the private exchange or send another message."
+					req.SystemPrompt += " Give the user only the joint conclusion and any remaining disagreements. Do not quote the private exchange."
 				case publicChat:
 					req.SystemPrompt += mainChatPrompt
 				}
@@ -169,11 +188,13 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 					len(input.Pending[0].RecipientMemberIDs) == 0 && memberAllowsTool(job.member, domain.ToolListMembers) && memberAllowsTool(job.member, domain.ToolSendMessage) {
 					req.SystemPrompt += ` If the user wants only one named teammate to answer, verify the ID with list_members, then call send_message with forward_question=true, content="", and that one ID in recipient_member_ids. This silently delivers the original question. End your turn immediately on success. Never narrate the transfer. Ask for an @mention if ambiguous. Never forward a joint discussion.`
 				}
-				req.SystemPrompt += " 讨论方案可另起一行写“## 方案”。"
+				if plan.discussion == publicChat || plan.discussion == openDiscussion {
+					req.SystemPrompt += " To display a proposal card, use the exact heading \"## 方案\" on its own line."
+				}
 				choosePeers := plan.discussion != publicChat && job.wakeup.Reason == "message" && len(input.Pending[0].RecipientMemberIDs) == 0 &&
 					teamCoordinator(p, job.member.ID) && memberAllowsTool(job.member, domain.ToolListMembers) && memberAllowsTool(job.member, domain.ToolSendMessage)
 				if choosePeers {
-					req.SystemPrompt += " 讨论尊重用户指定人选，不换人。未指定时按 teammates 的职责、技能和相关发言自主选择可用成员，专业相关性优先于近期活跃。含你最多五人，不凑数。无人适合时直接给自己的判断。"
+					req.SystemPrompt += " Do not replace teammates the user named. Otherwise choose available teammates by role, skills and relevant posts. Prioritize expertise over recent activity. Include at most five people counting yourself. Invite only those who can help. If nobody fits, give your own view."
 				}
 				if err := s.loadChatBoard(tx, job, p, &input, choosePeers); err != nil {
 					return err
