@@ -323,15 +323,18 @@ function useActivityScroll(last: string | undefined, question: string | undefine
   const body = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLOListElement>(null);
   const following = useRef(true);
+  const positioned = useRef<number | undefined>(undefined);
   function showLatest() {
     const panel = body.current;
     const event = list.current?.lastElementChild;
     if (!panel || !event) return;
     following.current = true;
     panel.scrollTop += event.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom;
+    positioned.current = panel.scrollTop;
   }
   function onScroll() {
-    if (question || !body.current || !list.current) return;
+    if (question || !body.current || !list.current || positioned.current === body.current.scrollTop) return;
+    positioned.current = undefined;
     const distance = list.current.getBoundingClientRect().bottom - body.current.getBoundingClientRect().bottom;
     following.current = Math.abs(distance) <= 24 || (distance < 0 && body.current.scrollTop === 0);
   }
@@ -340,7 +343,11 @@ function useActivityScroll(last: string | undefined, question: string | undefine
     if (!panel) return;
     const editing = () => panel.contains(document.activeElement) && document.activeElement?.matches("input, textarea, select");
     if (question) {
-      if (!editing()) panel.scrollTop = 0;
+      if (!editing()) {
+        following.current = true;
+        panel.scrollTop = 0;
+        positioned.current = panel.scrollTop;
+      }
       return;
     }
     const follow = () => {
@@ -350,6 +357,7 @@ function useActivityScroll(last: string | undefined, question: string | undefine
     if (typeof ResizeObserver === "undefined") return;
     const resize = new ResizeObserver(follow);
     resize.observe(panel);
+    for (const child of panel.children) resize.observe(child);
     return () => resize.disconnect();
   }, [last, question]);
   return { body, list, showLatest, onScroll };

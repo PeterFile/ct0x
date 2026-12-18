@@ -21,10 +21,20 @@ async page => {
   await button(area, "详情").click();
   const detail = other.getByRole("region", { name: "任务详情" });
   const events = detail.getByRole("region", { name: "任务活动" });
+  const checkLatest = async () => {
+    await other.waitForFunction(() => {
+      const event = document.querySelector(".task-timeline li:last-child");
+      if (!event || event.dataset.kind !== "completed") return false;
+      const panel = event.closest(".task-body").getBoundingClientRect();
+      const row = event.getBoundingClientRect();
+      return row.bottom <= panel.bottom + 1 && row.top >= panel.top;
+    });
+  };
   const check = async (owner, state, stage) => {
     await main.filter({ hasText: owner }).filter({ hasText: state }).waitFor();
     await area.filter({ hasText: owner }).filter({ hasText: state }).waitFor();
     await detail.locator(".task-byline").filter({ hasText: owner }).filter({ hasText: state }).waitFor();
+    if (state === "已完成") await checkLatest();
     await other.screenshot({ path: stage + ".png" });
   };
   try {
