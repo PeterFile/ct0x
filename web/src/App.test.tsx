@@ -1383,7 +1383,7 @@ it("全局待我处理和写入待确认各有一个入口，本频道待决只�
   fireEvent.click(screen.getByRole("button", { name: "写入待确认" }));
   expect(screen.getByRole("heading", { name: "写入待确认" })).toBeVisible();
   expect(screen.getByText(/系统回执/)).toBeVisible();
-  fireEvent.keyDown(screen.getByRole("button", { name: "聊天" }), { key: "Escape" });
+  fireEvent(screen.getByRole("dialog", { name: "工作区设置" }), new Event("cancel", { cancelable: true }));
   expect(screen.getByRole("button", { name: "写入待确认" })).toHaveFocus();
   screen.getByRole("button", { name: "收件箱" }).focus();
   fireEvent.click(screen.getByRole("button", { name: "收件箱" }));
@@ -1514,12 +1514,15 @@ it("无待确认写入时只保留设置中的核对入口，工作区仅一个�
   expect(screen.queryByRole("button", { name: "写入待确认" })).toBeNull();
   const settings = screen.getByRole("button", { name: "工作区设置" });
   fireEvent.click(settings);
+  const modal = screen.getByRole("dialog", { name: "工作区设置" });
+  expect(within(modal).getByRole("navigation", { name: "工作区导航" })).toBeVisible();
   expect(screen.getByRole("button", { name: "写入待确认" })).toBeVisible();
   expect(screen.getByRole("heading", { name: "服务商" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "关闭服务商" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "技能库" }));
   expect(screen.getByRole("button", { name: "技能库" })).toHaveAttribute("aria-current", "page");
-  fireEvent.keyDown(screen.getByRole("button", { name: "聊天" }), { key: "Escape" });
+  fireEvent(modal, new Event("cancel", { cancelable: true }));
+  expect(modal).not.toBeInTheDocument();
   expect(settings).toHaveFocus();
   const projects = within(screen.getByRole("region", { name: "项目资料" }));
   expect(projects.getByRole("button", { name: "查看项目经验" })).toBeVisible();

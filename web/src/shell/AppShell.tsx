@@ -13,13 +13,14 @@ export function AppShell({
   projectTools,
 }: AppShellProps) {
   const shell = useRef<HTMLDivElement>(null);
+  const settings = useRef<HTMLDialogElement>(null);
   const narrow = layout === "single";
   const listOnly = narrow && pane === "list";
-  const projectsVisible = !pageId && (layout === "full" || listOnly);
+  const projectsVisible = (layout === "full" || listOnly);
   const contextVisible = !pageId && !listOnly && !!contextId;
   const subareaVisible = !pageId && !narrow && !listOnly && !contextVisible && !!subarea;
-  const headerVisible = !pageId && !listOnly && !!header && !(narrow && contextVisible);
-  const chatVisible = !pageId && !listOnly && !(narrow && contextVisible);
+  const headerVisible = !listOnly && !!header && !(narrow && contextVisible);
+  const chatVisible = !listOnly && !(narrow && contextVisible);
   const sectionId = pageId ? "workspace-page" : contextVisible ? "channel-context" : pane === "list" ? "project-list" : "channel-chat";
   const destination = `${sectionId}:${pageId ?? contextId ?? ""}:${chatVisible}`;
   const previous = useRef(destination);
@@ -55,10 +56,11 @@ export function AppShell({
   }, []);
 
   useLayoutEffect(() => {
+    if (pageId && !settings.current?.open) settings.current?.showModal();
     if (previous.current === destination) return;
     previous.current = destination;
-    if (chatVisible && document.activeElement?.matches(".composer-line textarea")) return;
-    if (headerVisible && (contextId === "history" || sectionId === "channel-chat") && document.activeElement?.matches(".channel-search-input")) return;
+    if (!pageId && chatVisible && document.activeElement?.matches(".composer-line textarea")) return;
+    if (!pageId && headerVisible && (contextId === "history" || sectionId === "channel-chat") && document.activeElement?.matches(".channel-search-input")) return;
     if (returnRoute.current) {
       const trigger = shell.current?.querySelector<HTMLElement>(`[data-route="${returnRoute.current}"]`)
         ?? shell.current?.querySelector<HTMLElement>('[data-route="providers"]');
@@ -76,7 +78,7 @@ export function AppShell({
     } else if (section && !section.contains(document.activeElement)) {
       section.focus({ preventScroll: true });
     }
-  }, [destination, sectionId, chatVisible, headerVisible, contextId]);
+  }, [pageId, destination, sectionId, chatVisible, headerVisible, contextId]);
 
   function navButton(item: ShellNavigation, compact = false) {
     if (compact && item.id === "journal" && !item.reminder) return null;
@@ -117,16 +119,15 @@ export function AppShell({
       }
     }}>
     <a className="skip-link" href={`#${sectionId}`}>跳到当前内容</a>
-    <header className="ws-titlebar">
-      <div className="ws-title"><Icon name={pageId ? "settings" : "folder"} size={15} /><span>{pageId ? "工作区" : title}</span></div>
-      {!pageId && projectTools}
+    <header className="ws-titlebar" aria-hidden={!!pageId}>
+      <div className="ws-title"><Icon name={"folder"} size={15} /><span>{title}</span></div>
+      {projectTools}
       <nav aria-label="工作区通知">
         {!pageId && navigation.filter(item => item.id === "journal").map(item => navButton(item, true))}
         {inbox}
       </nav>
-      {pageId && <button type="button" className="icon-button" aria-label="聊天" title="返回聊天" onClick={returnToChat}><Icon name="close" size={16} /></button>}
     </header>
-    <aside id="project-list" className="ws-sidebar" aria-label="项目列表" tabIndex={-1} hidden={!projectsVisible}>
+    <aside id="project-list" className="ws-sidebar" aria-hidden={!!pageId} aria-label="项目列表" tabIndex={-1} hidden={!projectsVisible}>
       {projects}
       <div className="ws-account">
         <div className="account-face" data-status={status}><Avatar kind="user" id="me" size={34} /></div>
@@ -135,16 +136,20 @@ export function AppShell({
         <button type="button" className="icon-button" data-route="providers" aria-label="工作区设置" title="工作区设置" onClick={() => onNavigate("providers")}><Icon name="settings" size={16} /></button>
       </div>
     </aside>
-    {pageId && <nav className="ws-settings-nav" aria-label="工作区导航">
-      <button type="button" className="back-to-list" aria-label="项目" onClick={onList}><Icon name="back" size={16} />返回项目</button>
-      <h2>工作区</h2>
-      {navigation.filter(item => item.id === "inbox" || item.id === "profiles" || item.id === "usage" || item.id === "skills" || item.id === "providers").map(item => navButton(item))}
-      <h2>运行与恢复</h2>
-      {navigation.filter(item => item.id === "runs" || item.id === "reconcile" || item.id === "journal").map(item => navButton(item))}
-    </nav>}
-    <main className="ws-main" hidden={!pageId && listOnly}>
+    {pageId && <dialog className="ui-dialog ws-settings" aria-label="工作区设置" ref={settings}
+      onCancel={event => { event.preventDefault(); returnToChat(); }}>
+      <header><strong>工作区设置</strong><button type="button" className="icon-button" aria-label="聊天" title="返回聊天" onClick={returnToChat}><Icon name="close" size={16} /></button></header>
+      <nav className="ws-settings-nav" aria-label="工作区导航">
+        <button type="button" className="back-to-list" aria-label="项目" onClick={onList}><Icon name="back" size={16} />返回项目</button>
+        <h2>工作区</h2>
+        {navigation.filter(item => item.id === "inbox" || item.id === "profiles" || item.id === "usage" || item.id === "skills" || item.id === "providers").map(item => navButton(item))}
+        <h2>运行与恢复</h2>
+        {navigation.filter(item => item.id === "runs" || item.id === "reconcile" || item.id === "journal").map(item => navButton(item))}
+      </nav>
+      <section id="workspace-page" className="ws-global" key={pageId} aria-label={workspaceLabel} tabIndex={-1}>{page}</section>
+    </dialog>}
+    <main className="ws-main" aria-hidden={!!pageId} hidden={listOnly}>
       <div className="im-header-slot" hidden={!headerVisible} onClickCapture={event => captureOrigin(event.target)}>{header}</div>
-      <section id="workspace-page" className="ws-global" key={pageId} aria-label={workspaceLabel} tabIndex={-1} hidden={!pageId}>{page}</section>
       <section id="channel-chat" className="im-chat" aria-label="频道聊天" tabIndex={-1} hidden={!chatVisible}
         onClickCapture={event => captureOrigin(event.target)}>{chat}</section>
       {subareaVisible && subarea}
