@@ -148,7 +148,7 @@ func completeTaskIfReady(tx domain.Transaction, events *[]domain.Event, scope do
 			return err
 		}
 		if reply.SenderID == task.AssigneeMemberID && reply.SourceKind == domain.SourceMember && strings.TrimSpace(reply.Content) != "" {
-			summary = ownerAnnouncement(reply.Content)
+			summary = ownerAnnouncement(task.Title, reply.Content)
 		}
 	}
 	if _, err := recordAnnouncement(tx, events, scope, task.ID, task.AssigneeMemberID, domain.SourceMember, summary); err != nil {
@@ -161,8 +161,8 @@ func completeTaskIfReady(tx domain.Transaction, events *[]domain.Event, scope do
 	return nil
 }
 
-func ownerAnnouncement(reply string) string {
-	const prefix = "负责人已完成本轮执行。"
+func ownerAnnouncement(title, reply string) string {
+	prefix := "负责人已完成本轮执行（" + textExcerpt(strings.Join(strings.Fields(title), " "), 42) + "）。"
 	result := strings.Join(strings.Fields(reply), " ")
 	if len(prefix)+len(result) <= 240 {
 		return prefix + result

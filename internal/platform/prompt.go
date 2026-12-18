@@ -73,7 +73,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 	}
 	const guidePrompt = ` If you need a member tool, choose from the current available_tools and read its guide and schema via read_tool_guide with {"name":"<bare tool name>"}.`
 	if usesTaskLocalContext(job.wakeup.Reason) {
-		req.SystemPrompt = "Complete only the delegated contribution in the background. Return transferable results, including the implementation or patch when requested. Your directory is isolated. The task owner remains responsible for the work. Use the language of the question unless asked otherwise."
+		req.SystemPrompt = "In the background, answer only the delegated question or complete the specific assigned contribution. Return transferable results, including the implementation or patch when requested. Your directory is isolated. The task owner remains responsible for the work. Use the language of the question unless asked otherwise."
 		if s.supportsMCPTools(s.nodeProviderStatus(job.node, job.member.ProviderID)) {
 			req.SystemPrompt += guidePrompt
 		}
