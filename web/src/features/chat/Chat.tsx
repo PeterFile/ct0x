@@ -206,7 +206,8 @@ export function Chat({
   const quoteContent = draft.quote?.content;
   const replyPreview = useMemo(() => quoteContent && plainMessageExcerpt(quoteContent).slice(0, 160), [quoteContent]);
   const { add } = feed;
-  const replies = useReplies(path, activity, feed.items, add, activityFresh, readOnly ? undefined : decisionsByMessage);
+  const replies = useReplies(path, activity, feed.items, add, activityFresh, readOnly ? undefined : decisionsByMessage,
+    subareaId ? tasksById?.get(subareaId) : undefined);
   const rows = useMemo(() => groupMessages(replies.items, timeline.unread), [replies.items, timeline.unread]);
   const seen = timeline.reading && inbox && rows.some(row => row.message.id === inbox.through_message_id);
   useEffect(() => {
