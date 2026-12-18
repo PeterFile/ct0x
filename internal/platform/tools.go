@@ -435,7 +435,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, domain.Invalid
 		}
 		return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.MessageResult, error) {
-			return proposeChatWork(tx, events, a, in)
+			return s.proposeChatWork(tx, events, a, in)
 		})
 	case domain.ToolProposeTaskDecision:
 		in, ok := call.Input.(domain.ToolProposeDecisionInput)
@@ -653,7 +653,7 @@ func requireTaskHistoryMessage(r domain.Reader, scope domain.Scope, task, messag
 	return nil
 }
 
-func proposeChatWork(tx domain.Transaction, events *[]domain.Event, a access, in domain.ToolCreateTaskInput) (domain.MessageResult, error) {
+func (s *Service) proposeChatWork(tx domain.Transaction, events *[]domain.Event, a access, in domain.ToolCreateTaskInput) (domain.MessageResult, error) {
 	var out domain.MessageResult
 	if a.wakeup.TaskID != "" || strings.TrimSpace(in.Title) == "" || !toolActive(a.turn) || a.turn.AcceptedAt == nil {
 		return out, domain.Forbidden
@@ -717,7 +717,7 @@ func proposeChatWork(tx domain.Transaction, events *[]domain.Event, a access, in
 	}
 	out.Decision, out.Task, err = admitChatProposal(tx, events, source, []domain.ID{owner}, proposal, handoff)
 	if err == nil && in.AssigneeMemberID != "" && out.Task != nil && out.Task.AssigneeMemberID != owner {
-		return out, domain.Conflict
+		out.Delegation, err = s.splitChatWork(tx, events, a, source, *out.Task, in)
 	}
 	return out, err
 }

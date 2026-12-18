@@ -352,10 +352,11 @@ type Delivery struct {
 }
 
 type MessageResult struct {
-	Message    Message    `json:"message"`
-	Deliveries []Delivery `json:"deliveries"`
-	Decision   *Decision  `json:"decision,omitempty"`
-	Task       *Task      `json:"task,omitempty"`
+	Delegation *WorkDelegation `json:"delegation,omitempty"`
+	Message    Message         `json:"message"`
+	Deliveries []Delivery      `json:"deliveries"`
+	Decision   *Decision       `json:"decision,omitempty"`
+	Task       *Task           `json:"task,omitempty"`
 }
 
 type HistoryQuery struct {
