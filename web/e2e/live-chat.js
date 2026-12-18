@@ -8,8 +8,13 @@ async page => {
     const status = await page.evaluate(async action => (await fetch("/__fixture/" + action, { method: "POST" })).status, action);
     if (status !== 204) throw new Error(`夹具操作 ${action} 返回 ${status}`);
   }
+  async function manageChannel(name) {
+    const settings = tree.getByRole("button", { name: "管理频道 " + name, exact: true });
+    await settings.locator("..").hover();
+    await settings.click();
+  }
   async function defaultMember(label) {
-    await tree.getByRole("button", { name: "管理频道 群", exact: true }).click();
+    await manageChannel("群");
     const selection = page.getByLabel("默认接话人");
     await selection.getByRole("option", { name: "导出开发", exact: true }).waitFor({ state: "attached" });
     await selection.selectOption({ label });
@@ -175,7 +180,7 @@ async page => {
   const offset = await original.evaluate(node => node.getBoundingClientRect().top);
   await input.fill("切换频道时保留的草稿");
   await tree.getByRole("button", { name: "新建频道", exact: true }).click();
-  await page.getByLabel("名称", { exact: true }).fill("复核进度");
+  await page.getByRole("textbox", { name: "名称", exact: true }).fill("复核进度");
   await page.getByRole("button", { name: "创建", exact: true }).click();
   await page.getByRole("heading", { name: "复核进度", exact: true }).waitFor();
   if (await input.inputValue()) throw new Error("草稿跨频道显示");
@@ -198,14 +203,14 @@ async page => {
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   const csvRequest = "请开始修复导出列顺序，必须兼容旧版 CSV";
-  const csvSummary = "已完成：" + csvRequest + "。旧版 CSV 列顺序已经修复";
+  const csvSummary = /负责人已完成.*旧版 CSV 列顺序已经修复/;
   await input.fill(csvRequest);
   await input.press("Enter");
   await timeline.getByText(csvSummary, { exact: true }).waitFor();
   await progress.waitFor({ state: "detached" });
   if (await timeline.getByText(/独立验证|等待验收|本轮运行结束/).count()) throw new Error("完成后出现了额外的流程消息");
   const taskList = page.getByRole("region", { name: "任务列表", exact: true });
-  const completed = taskList.getByRole("button", { name: `${csvRequest} · 已完成`, exact: true });
+  const completed = taskList.getByRole("button", { name: /修复导出列顺序.*已完成/, exact: true });
   await showTasks();
   await completed.click();
   const taskDetail = page.getByRole("region", { name: "任务详情", exact: true });
@@ -214,6 +219,10 @@ async page => {
   const draft = "回到原话后继续编辑";
   await input.fill(draft);
   await taskDetail.getByText("完成时间", { exact: true }).waitFor();
+  const events = taskDetail.getByRole("region", { name: "任务活动" });
+  await events.getByText("提交了最终结果", { exact: true }).waitFor();
+  await events.getByText("任务已完成", { exact: true }).waitFor();
+  await page.screenshot({ path: "task-delivery.png" });
   if (await taskDetail.getByText(/提交与验收|人工验收|修复来源|停止任务并撤销授权/).count()) {
     throw new Error("已完成任务仍有提交、验收、返修或取消入口");
   }
@@ -225,7 +234,7 @@ async page => {
   await handback.scrollIntoViewIfNeeded();
   if (await taskDetail.getByText(/独立验证/).count()) throw new Error("任务仍显示独立验证入口");
   await page.screenshot({ path: "task-handover.png" });
-  await source.click();
+  await events.getByRole("listitem").filter({ hasText: "创建了任务" }).getByRole("button", { name: "查看原文" }).click();
   await taskDetail.waitFor({ state: "hidden" });
   await timeline.locator('[data-located="true"]').getByText(csvRequest, { exact: true }).waitFor();
   if (await input.inputValue() !== draft) throw new Error("查看开工原话后草稿丢失");
@@ -292,7 +301,7 @@ async page => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "项目", exact: true }).click();
   await page.getByRole("button", { name: "新建项目", exact: true }).click();
-  await page.getByLabel("名称", { exact: true }).fill("浏览器新项目");
+  await page.getByRole("textbox", { name: "名称", exact: true }).fill("浏览器新项目");
   await page.getByRole("button", { name: "创建", exact: true }).click();
   await page.getByRole("heading", { name: "日常", exact: true }).waitFor();
   await input.waitFor();
@@ -302,23 +311,23 @@ async page => {
   await timeline.getByText("归档后仍可查看的消息").waitFor();
   await timeline.getByRole("button", { name: "重新安排", exact: true }).waitFor();
   await page.screenshot({ path: "no-available-recipient.png" });
-  await tree.getByRole("button", { name: "管理频道 日常", exact: true }).click();
-  await page.getByLabel("名称", { exact: true }).fill("归档验证频道");
-  await page.getByLabel("简介", { exact: true }).fill("保留全部聊天记录");
+  await manageChannel("日常");
+  await page.getByRole("textbox", { name: "名称", exact: true }).fill("归档验证频道");
+  await page.getByRole("textbox", { name: "简介", exact: true }).fill("保留全部聊天记录");
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await page.getByRole("heading", { name: "归档验证频道", exact: true }).waitFor();
-  await tree.getByRole("button", { name: "管理频道 归档验证频道", exact: true }).click();
+  await manageChannel("归档验证频道");
   await page.getByRole("button", { name: "归档", exact: true }).click();
   await tree.getByText("已归档频道", { exact: true }).waitFor();
   await page.getByText("已归档，历史只读。恢复后可继续协作。", { exact: true }).waitFor();
   if (await input.count()) throw new Error("archived channel still shows the composer");
   await timeline.getByText("归档后仍可查看的消息").waitFor();
   await page.screenshot({ path: "archived-channel.png" });
-  await tree.getByRole("button", { name: "管理频道 归档验证频道", exact: true }).click();
+  await manageChannel("归档验证频道");
   await page.getByRole("button", { name: "恢复", exact: true }).click();
   await input.waitFor();
   await tree.getByRole("button", { name: "管理项目 浏览器新项目", exact: true }).click();
-  await page.getByLabel("名称", { exact: true }).fill("归档验证项目");
+  await page.getByRole("textbox", { name: "名称", exact: true }).fill("归档验证项目");
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await tree.getByRole("button", { name: "管理项目 归档验证项目", exact: true }).click();
   await page.getByRole("button", { name: "归档", exact: true }).click();
@@ -328,7 +337,7 @@ async page => {
   await page.getByRole("button", { name: "恢复", exact: true }).click();
   await input.waitFor();
 
-  await tree.getByRole("button", { name: "管理频道 归档验证频道", exact: true }).click();
+  await manageChannel("归档验证频道");
   await page.getByRole("button", { name: "永久删除", exact: true }).click();
   const confirm = page.getByRole("textbox", { name: "输入名称 归档验证频道 确认" });
   const purge = page.getByRole("button", { name: "确认永久删除", exact: true });

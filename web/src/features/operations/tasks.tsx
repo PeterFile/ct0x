@@ -1,4 +1,4 @@
-import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
+import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
@@ -16,6 +16,7 @@ import { ChannelTodos } from "../chat/ChannelTodos";
 import { taskStates, taskStatusLabel, taskStatusState } from "./task-status";
 import { useTaskDrafts, type TaskDraft, type TaskDrafts } from "./task-draft";
 import { summarizeTaskSourceTitle, TaskSourceLink, TaskSourcePicker } from "./TaskSources";
+import { taskActivity, TaskParticipants, TaskTimeline } from "./TaskTimeline";
 import { TaskCollaboration } from "./task-collaboration";
 import { MemberWork } from "../members/MemberWork";
 import { TaskChanges } from "../changes/ChangeHistory";
@@ -336,7 +337,9 @@ function TaskDetailsView(props: TaskProps) {
   const originMessage = task.origin_message_id || task.mandate?.origin_message_id;
   const state = taskStatusState(task);
   const work = useContext(MemberWork);
+  const activity = useMemo(() => taskActivity(task), [task]);
   const owner = context.members.find(member => member.id === task.assignee_member_id);
+  const { ownerRun } = activity;
   const changes = useRef<HTMLDetailsElement>(null);
   const attempts = useRef<HTMLDetailsElement>(null);
   const [requirements, setRequirements] = useState(false);
@@ -355,13 +358,18 @@ function TaskDetailsView(props: TaskProps) {
         <span>负责人 {owner ? <MemberName id={owner.id} distinguish>{owner.name}</MemberName> : task.assignee_member_id ? "成员不可见" : "待分派"}</span>
         {shortTimestamp(task.created_at) && <time dateTime={task.created_at}>创建于 {shortTimestamp(task.created_at)}</time>}
       </div>
+      <TaskParticipants activity={activity} context={context} task={task} />
       <div className="task-shortcuts">
         <button type="button" aria-expanded={requirements} onClick={() => {
           setRequirements(!requirements);
           if (body.current) body.current.scrollTop = 0;
         }}><Icon name="edit" size={14} />查看需求</button>
         <button type="button" aria-label="查看任务变更" onClick={() => reveal(changes.current)}><Icon name="changes" size={14} />查看变更</button>
-        <button type="button" onClick={() => owner && work ? work.onRuns(owner) : reveal(attempts.current)}><Icon name="runs" size={14} />运行日志</button>
+        <button type="button" onClick={() => {
+          if (!owner || !work) reveal(attempts.current);
+          else if (ownerRun) work.onRun(owner, ownerRun, "timeline");
+          else work.onRuns(owner);
+        }}><Icon name="runs" size={14} />运行日志</button>
       </div>
     </div>
     <div className="task-body" ref={body}>
@@ -371,9 +379,10 @@ function TaskDetailsView(props: TaskProps) {
       </section>}
       {!done && task.handover_pending && <p role="status">等待指定接手成员</p>}
       {task.completed_at && <div className="task-byline"><span>完成时间</span>{timestamp(task.completed_at)}</div>}
-      {task.cancel_reason && <p className="ops-prose">{task.cancel_reason}</p>}
+      {task.cancel_reason && !activity.rows.some(row => row.kind === "stopped") && <p className="ops-prose">{task.cancel_reason}</p>}
       {[...decisions.values()].map(item => <DecisionCard key={`${item.id}:${item.version}`} decision={item} members={context.members}
         request={context.request} onAnswer={() => context.onDecisionChange?.()} />)}
+      <TaskTimeline activity={activity} context={context} task={task} />
       <div className="button-row task-quick-actions">
         {context.onDiscussTask && <button type="button" className="button-link" onClick={() => context.onDiscussTask?.({ id: task.id, title: task.title })}>
           <Icon name="reply" size={14} /> 在频道引用任务
