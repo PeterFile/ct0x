@@ -952,15 +952,18 @@ describe("原生工作台", () => {
     expect(pane.queryByRole("button", { name: /实时步骤/ })).toBeNull();
   });
 
-  it("加人入口直接打开表单，名单仅在当前连接有运行证据时显示执行", async () => {
+  it("加人入口先选择创建方式，名单仅在当前连接有运行证据时显示执行", async () => {
     const { writes, items } = setup();
     items.length = 0;
     render(<App />);
     await openChannel();
     fireEvent.click(screen.getByRole("button", { name: "添加频道成员" }));
-    const pane = within(screen.getByRole("complementary", { name: "频道详情" }));
-    expect(pane.getByRole("heading", { name: "添加成员" })).toBeVisible();
+    fireEvent.click(screen.getByRole("menuitem", { name: "从空白开始" }));
+    const dialog = screen.getByRole("dialog", { name: "添加成员" });
+    expect(within(dialog).queryByText("成员类型")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "关闭" }));
     fireEvent.click(screen.getByRole("button", { name: "成员" }));
+    const pane = within(screen.getByRole("complementary", { name: "频道详情" }));
     expect(await pane.findByRole("heading", { name: "已加入 · 2" })).toBeVisible();
     expect(pane.queryByText("在线")).toBeNull();
     expect(pane.queryByText("正在执行")).toBeNull();
@@ -981,7 +984,7 @@ describe("原生工作台", () => {
     expect(writes).toHaveLength(0);
   });
 
-  it("从预设模板添加临时成员，并单独确认其退出", async () => {
+  it("从预设模板添加固定成员，并单独确认其退出", async () => {
     const { writes } = setup([{ id: "pi", name: "Pi", install: "installed" }]);
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "预设模板" }));
@@ -996,17 +999,15 @@ describe("原生工作台", () => {
     await openChannel();
     fireEvent.click(screen.getByRole("button", { name: "成员" }));
     fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
-    const template = await screen.findByRole("combobox", { name: "预设模板" });
-    await within(template).findByRole("option", { name: "复核员" });
-    fireEvent.change(template, { target: { value: "pf1" } });
-    fireEvent.change(screen.getByRole("combobox", { name: "成员类型" }), { target: { value: "temporary" } });
+    fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
+    fireEvent.click(await screen.findByText("复核员"));
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
-    const person = (await screen.findByText("临时成员", { selector: "p" })).closest("article")!;
+    const person = (await screen.findByText("复核员")).closest("article")!;
     expect(within(person).getByText("复核员")).toBeVisible();
-    expect(writes[1]).toMatchObject({ path: `${c("p1")}/members`, body: { profile_id: "pf1", lifecycle: "temporary" } });
-    fireEvent.click(within(person).getByRole("button", { name: /成员操作 复核员/ }));
+    expect(writes[1]).toMatchObject({ path: `${c("p1")}/members`, body: { profile_id: "pf1", lifecycle: "permanent" } });
+    fireEvent.contextMenu(person);
     fireEvent.click(screen.getByRole("menuitem", { name: /将复核员移出频道/ }));
-    expect(within(person).getByText(/复核员.*未完结任务将暂停并进入待交接/)).toBeVisible();
+    expect(within(person).getByText(/确认将复核员移出频道/)).toBeVisible();
     expect(writes).toHaveLength(2);
     fireEvent.click(within(person).getByRole("button", { name: "确认移出复核员" }));
     expect(await within(person).findByText("已退出")).toBeVisible();

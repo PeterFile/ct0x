@@ -1,14 +1,11 @@
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Avatar, MemberName } from "../../Avatar";
-import { Icon, type IconName } from "../../Icon";
+import { Avatar } from "../../Avatar";
 import type { Member } from "../../api/types";
 import { useMemberActivity, type MemberAction } from "./MemberActivity";
 import { MemberWork, WorkMenu } from "./MemberWork";
 import { ContextMenu } from "../../ui/ContextMenu";
 import "./avatar.css";
-
-type Action = { label: string; icon?: IconName; danger?: boolean; run: (trigger: HTMLButtonElement) => void };
 
 function inSubmenu(target: EventTarget | null) {
   return target instanceof Element && !!target.closest('[data-member-popup-sub="true"]');
@@ -37,15 +34,14 @@ export function MemberNameTrigger({ member, onRecipient, children, className }: 
 }
 
 type MenuProps = {
-  member: Member; busy?: boolean; autoFocus?: boolean; activity?: MemberAction;
+  member: Member; onRecipient: () => void; activity?: MemberAction;
   live?: { hint: string; size?: number };
   nameTrigger?: ReactNode;
   className?: string;
-} & ({ actions: Action[]; onRecipient?: never } | { actions?: never; onRecipient: () => void });
+};
 
-export function MemberMenu({ member, actions, onRecipient, busy, autoFocus, activity, live, nameTrigger, className }: MenuProps) {
+function MemberMenu({ member, onRecipient, activity, live, nameTrigger, className }: MenuProps) {
   const work = useContext(MemberWork);
-  const avatar = !!onRecipient;
   const isName = nameTrigger !== undefined;
   const [open, setOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
@@ -54,7 +50,7 @@ export function MemberMenu({ member, actions, onRecipient, busy, autoFocus, acti
   const name = member.name?.trim() || "成员";
   const identity = member.role ? `${name} · ${member.role}` : name;
   const hint = live?.hint ?? activity?.detail ?? activity?.label;
-  const enabled = !busy && member.status === "active";
+  const enabled = member.status === "active";
   const canMention = enabled && !work?.readOnly && !member.task_id;
 
   function close() {
@@ -77,15 +73,15 @@ export function MemberMenu({ member, actions, onRecipient, busy, autoFocus, acti
         }
       }
       const { height, width } = popup.getBoundingClientRect();
-      if (avatar && window.innerWidth < 480) {
+      if (window.innerWidth < 480) {
         popup.style.top = "auto";
         popup.style.bottom = "8px";
         popup.style.left = `${(window.innerWidth - width) / 2}px`;
         return;
       }
       popup.style.bottom = "auto";
-      const side = avatar && (right + width + 14 <= window.innerWidth || left >= width + 14);
-      const x = side ? right + width + 14 <= window.innerWidth ? right + 6 : left - width - 6 : avatar ? left : right - width;
+      const side = right + width + 14 <= window.innerWidth || left >= width + 14;
+      const x = side ? right + width + 14 <= window.innerWidth ? right + 6 : left - width - 6 : left;
       const y = side ? top : bottom + height + 14 <= window.innerHeight ? bottom + 6 : top - height - 6;
       popup.style.top = `${Math.max(8, Math.min(y, window.innerHeight - height - 8))}px`;
       popup.style.left = `${Math.max(8, Math.min(x, window.innerWidth - width - 8))}px`;
@@ -109,39 +105,34 @@ export function MemberMenu({ member, actions, onRecipient, busy, autoFocus, acti
       window.removeEventListener("scroll", position, true);
       window.removeEventListener("resize", position);
     };
-  }, [open, enabled, avatar]);
+  }, [open, enabled]);
 
   if (isName && member.status !== "active") return <>{nameTrigger}</>;
 
   const Wrapper = isName ? "span" : "div";
   const wrapperClass = isName
     ? className ? `member-name-menu ${className}` : "member-name-menu"
-    : avatar ? "member-avatar-menu" : "member-actions";
+    : "member-avatar-menu";
 
   return <Wrapper className={wrapperClass} onBlur={event => {
     if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)
       && !menu.current?.contains(event.relatedTarget) && !inSubmenu(event.relatedTarget)) setOpen(false);
   }}>
-    <button type="button" className={isName ? "member-name-trigger" : live ? "active-avatar" : avatar ? "member-avatar" : "icon-button"} ref={trigger} disabled={!enabled} autoFocus={autoFocus}
-      aria-label={isName ? `查看成员 ${identity}` : `${avatar ? "成员头像" : "成员操作"} ${identity}`} title={hint ? undefined : avatar ? identity : `管理${name}`}
+    <button type="button" className={isName ? "member-name-trigger" : live ? "active-avatar" : "member-avatar"} ref={trigger} disabled={!enabled}
+      aria-label={isName ? `查看成员 ${identity}` : `成员头像 ${identity}`} title={hint ? undefined : identity}
       aria-description={hint} data-action={!isName && !open && !contextMenu ? hint : undefined}
       aria-haspopup="menu" aria-expanded={(open && enabled) || (!!contextMenu && canMention)}
       onClick={() => { setContextMenu(null); setOpen(value => !value); }}
       onContextMenu={event => {
-        if (avatar) {
-          event.preventDefault();
-          event.stopPropagation();
-          if (!canMention) return;
-          setOpen(false);
-          setContextMenu({ x: event.clientX, y: event.clientY });
-          return;
-        }
         event.preventDefault();
-        if (enabled) setOpen(true);
+        event.stopPropagation();
+        if (!canMention) return;
+        setOpen(false);
+        setContextMenu({ x: event.clientX, y: event.clientY });
       }}
       onKeyDown={event => {
         const isContextKey = event.key === "ContextMenu" || (event.shiftKey && event.key === "F10");
-        if (avatar && isContextKey) {
+        if (isContextKey) {
           event.preventDefault();
           event.stopPropagation();
           if (!canMention) return;
@@ -150,7 +141,7 @@ export function MemberMenu({ member, actions, onRecipient, busy, autoFocus, acti
           setContextMenu({ x: rect?.left ?? 0, y: (rect?.bottom ?? 0) + 4 });
           return;
         }
-        if (isContextKey || event.key === "ArrowDown") {
+        if (event.key === "ArrowDown") {
           event.preventDefault();
           if (enabled) {
             setContextMenu(null);
@@ -158,8 +149,8 @@ export function MemberMenu({ member, actions, onRecipient, busy, autoFocus, acti
           }
         }
       }}>{isName ? nameTrigger : live ? <span role="img" aria-label={live.hint}><Avatar id={member.id} mood={activity?.mood} size={live.size} /></span>
-        : avatar ? <Avatar id={member.id} mood={activity?.mood} /> : <Icon name="more" />}</button>
-    {open && enabled && createPortal(<div ref={menu} className={avatar ? "member-popup member-work" : "member-popup"} role="menu" aria-label={identity} onKeyDown={event => {
+        : <Avatar id={member.id} mood={activity?.mood} />}</button>
+    {open && enabled && createPortal(<div ref={menu} className="member-popup member-work" role="menu" aria-label={identity} onKeyDown={event => {
       if (inSubmenu(event.target)) return;
       if (event.key === "Escape" || event.key === "Tab") {
         if (event.key === "Escape") event.preventDefault();
@@ -174,16 +165,9 @@ export function MemberMenu({ member, actions, onRecipient, busy, autoFocus, acti
         buttons[next].focus();
       }
     }}>
-      {onRecipient ? <WorkMenu member={member} onRecipient={onRecipient} close={close} /> : <>
-        <p role="presentation"><MemberName id={member.id}>{name}</MemberName>{member.role && <span>{member.role}</span>}</p>
-        {actions.map(({ label, icon, danger, run }) => <button key={label} type="button" role="menuitem" tabIndex={-1}
-          className={danger ? "danger" : undefined} onClick={() => {
-            setOpen(false);
-            if (trigger.current) run(trigger.current);
-          }}>{label}{icon && <Icon name={icon} size={18} />}</button>)}
-      </>}
+      <WorkMenu member={member} onRecipient={onRecipient} close={close} />
     </div>, document.body)}
-    {contextMenu && canMention && onRecipient && <ContextMenu
+    {contextMenu && canMention && <ContextMenu
       x={contextMenu.x}
       y={contextMenu.y}
       label={`${name} 快捷操作`}

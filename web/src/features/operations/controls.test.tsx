@@ -4,6 +4,9 @@ import type { AgentProfile, Member } from "../../api/types";
 import { Members } from "../members/People";
 import OperationsPanel from ".";
 import { Select, memberOptions, type ApiRequest } from "./shared";
+import { stubDialogMethods } from "../../test/dialog";
+
+stubDialogMethods();
 
 const scope = { project_id: "p", channel_id: "c" };
 const created_at = "2026-12-10T00:00:00Z";
@@ -61,23 +64,23 @@ it("邀请时按 Agent 和厂商切换已保存模型，保留完整的多段名
   vi.stubGlobal("fetch", save);
   render(<Members path="/test" profiles={profiles} providers={[]} members={[]} onMutation={vi.fn()} onMention={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
-  const template = screen.getByRole("combobox", { name: "预设模板" });
+  fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
+  const template = screen.getByRole("dialog", { name: "浏览模板" });
   expect(within(template).getByRole("group", { name: "pi · east" })).toBeVisible();
   expect(within(template).getByRole("group", { name: "pi · west" })).toBeVisible();
-  fireEvent.change(template, { target: { value: "north" } });
+  fireEvent.click(screen.getByText(profiles[0].name!));
   expect(screen.getByLabelText("模型")).toHaveValue("east/model-a");
-  fireEvent.click(screen.getByRole("button", { name: "搜索预设模板" }));
-  const search = screen.getByRole("combobox", { name: "搜索预设模板" });
+  fireEvent.click(screen.getByRole("button", { name: "更换模板" }));
+  const search = screen.getByRole("searchbox", { name: "搜索模板" });
   fireEvent.change(search, { target: { value: "复核" } });
   fireEvent.keyDown(search, { key: "Enter" });
-  expect(template).toHaveValue("south");
   expect(screen.getByLabelText("模型")).toHaveValue("west/group/model-b");
   expect(save).not.toHaveBeenCalled();
   fireEvent.click(screen.getByLabelText("模型"));
   fireEvent.click(screen.getByRole("option", { name: "自定义模型" }));
   fireEvent.change(screen.getByLabelText("模型 ID"), { target: { value: "west/group/model-c" } });
   fireEvent.click(screen.getByRole("button", { name: "保存" }));
-  await screen.findByText("固定成员");
+  await screen.findByText("暂无频道成员");
   expect(save).toHaveBeenCalledTimes(1);
   expect(JSON.parse(String(save.mock.calls[0][1].body))).toMatchObject({
     profile_id: "south", role: "复核", provider_id: "pi", model: "west/group/model-c",
@@ -134,16 +137,17 @@ it("邀请过程中预设已经归档，阻止保存旧身份并允许改为自�
     onMutation={vi.fn()} onMention={vi.fn()} />;
   const { rerender } = render(panel(profiles));
   fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
-  const template = screen.getByRole("combobox", { name: "预设模板" });
-  fireEvent.change(template, { target: { value: "south" } });
+  fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
+  fireEvent.click(screen.getByText(profiles[1].name!));
   rerender(panel([profiles[0], { ...profiles[1], archived_at: created_at }]));
   expect(screen.getByRole("alert")).toHaveTextContent("预设模板已不可用");
   const submit = screen.getByRole("button", { name: "保存" });
   expect(submit).toBeDisabled();
   fireEvent.submit(submit.closest("form")!);
   expect(save).not.toHaveBeenCalled();
-  fireEvent.change(template, { target: { value: "" } });
-  expect(submit).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "更换模板" }));
+  fireEvent.click(screen.getByRole("button", { name: "从空白开始" }));
+  expect(screen.getByRole("button", { name: "保存" })).toBeEnabled();
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
