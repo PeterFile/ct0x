@@ -15,7 +15,7 @@ type Props = {
   decisions?: Decision[];
   inbox?: InboxSummary;
   hasTaskDraft?: (path: string) => boolean;
-  onMembers?: () => void;
+  onMembers?: (trigger: HTMLButtonElement) => void;
   projects?: Project[];
   channels?: Channel[];
   projectId?: string;
@@ -100,6 +100,7 @@ export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembe
   ).map(channel => channel.id)), [channels, draftRevision]);
   const [folded, setFolded] = useState(false);
   const modal = useRef<HTMLDialogElement>(null);
+  const inviteButton = useRef<HTMLButtonElement>(null);
   const current = projects?.find(item => item.id === projectId);
   const [form, setForm] = useState<"folder" | "project" | "channel" | null>(null);
   const [settings, setSettings] = useState<Settings>();
@@ -326,7 +327,7 @@ export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembe
             onClick={() => manage({ type: "project", target: current, path: projectPath(current.id) })}>
             <span>{current.name}</span><Icon name="down" size={15} />
           </button> : <h1>{workspace ?? "协作工作台"}</h1>}
-          {onMembers && <button className="icon-button" type="button" aria-label="添加频道成员" title="添加频道成员" onClick={onMembers}><Icon name="invite" /></button>}
+          {onMembers && <button className="icon-button" type="button" ref={inviteButton} aria-label="添加频道成员" title="添加频道成员" aria-haspopup="menu" onClick={event => onMembers(event.currentTarget)}><Icon name="invite" /></button>}
         </div>
         {error && <p role="alert">{error}</p>}
         {notice && <p role="status" className="ui-callout tree-notice">
@@ -495,7 +496,7 @@ export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembe
               {available.data && policy.data && !eligible.length && <div className="ws-stack">
                 <p>暂无可用的默认接话人。请先添加成员或检查频道名单。</p>
                 {onMembers && channelId === channelSettings.target.id &&
-                  <button type="button" onClick={() => { show(null); onMembers(); }}>添加成员</button>}
+                  <button type="button" onClick={event => { show(null); onMembers(inviteButton.current ?? event.currentTarget); }}>添加成员</button>}
               </div>}
             </>}
           </>}

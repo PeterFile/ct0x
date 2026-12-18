@@ -4,6 +4,9 @@ import { MemberIdentities } from "../../Avatar";
 import type { AgentProfile, Member, ProviderStatus } from "../../api/types";
 import { MemberWork } from "./MemberWork";
 import { Members, Profiles } from "./People";
+import { stubDialogMethods } from "../../test/dialog";
+
+stubDialogMethods();
 
 const created_at = "2026-12-03T12:00:00Z";
 
@@ -24,14 +27,15 @@ it("在成员头像上用键盘打开菜单、返回原头像并按身份选择�
   fireEvent.contextMenu(leftAvatar);
   expect(screen.queryByRole("menu")).toBeNull();
   fireEvent.contextMenu(screen.getByRole("button", { name: "成员头像 林青 · 专项" }));
-  fireEvent.contextMenu(screen.getByRole("button", { name: "查看成员 林青 · 专项" }));
+  expect(screen.queryByRole("menuitem", { name: "提及" })).toBeNull();
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
   expect(screen.queryByRole("menu")).toBeNull();
   const trigger = screen.getByRole("button", { name: "成员头像 林青 · 开发" });
   trigger.focus();
   fireEvent.keyDown(trigger, { key: "F10", shiftKey: true });
   const quickMenu = screen.getByRole("menu", { name: "林青 快捷操作" });
   const quickItems = within(quickMenu).getAllByRole("menuitem");
-  expect(quickItems.map(item => item.textContent)).toEqual(["提及"]);
+  expect(quickItems.map(item => item.textContent)).toEqual(["提及", "编辑林青", "更换头像", "将林青移出频道"]);
   expect(screen.queryByRole("menuitem", { name: "设为消息接收者" })).toBeNull();
   expect(quickItems[0]).toHaveFocus();
   fireEvent.keyDown(quickItems[0], { key: "Escape" });
@@ -53,14 +57,14 @@ it("在成员头像上用键盘打开菜单、返回原头像并按身份选择�
   expect(screen.queryByRole("menu")).toBeNull();
   fireEvent.contextMenu(trigger, { clientX: 40, clientY: 60 });
   const avatarMenu = screen.getByRole("menu", { name: "林青 快捷操作" });
-  expect(within(avatarMenu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["提及"]);
+  expect(within(avatarMenu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["提及", "编辑林青", "更换头像", "将林青移出频道"]);
   expect(screen.queryByRole("menuitem", { name: "设为消息接收者" })).toBeNull();
   fireEvent.click(within(avatarMenu).getByRole("menuitem", { name: "提及" }));
   expect(mention).toHaveBeenNthCalledWith(3, "a");
   expect(screen.queryByRole("menu")).toBeNull();
   fireEvent.contextMenu(nameTrigger, { clientX: 80, clientY: 90 });
   const nameMenu = screen.getByRole("menu", { name: "林青 快捷操作" });
-  expect(within(nameMenu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["提及"]);
+  expect(within(nameMenu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["提及", "编辑林青", "更换头像", "将林青移出频道"]);
   expect(screen.queryByRole("menuitem", { name: "设为消息接收者" })).toBeNull();
   fireEvent.click(within(nameMenu).getByRole("menuitem", { name: "提及" }));
   expect(mention).toHaveBeenNthCalledWith(4, "a");
@@ -83,7 +87,7 @@ it.each(["成员", "模板"])("编辑%s时不再选择或回传旧工具", async
   if (kind === "成员") {
     const member: Member = { ...original, project_id: "p", channel_id: "c", status: "active", join_kind: "manual" };
     render(<Members path="/channel" providers={[]} members={[member]} profiles={[]} onMention={vi.fn()} onMutation={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: /成员操作 林青/ }));
+    fireEvent.contextMenu(screen.getByRole("button", { name: /成员头像 林青/ }));
     fireEvent.click(screen.getByRole("menuitem", { name: /编辑林青/ }));
   } else {
     const profile: AgentProfile = { ...original, workspace_id: "w", updated_at: created_at };
@@ -106,7 +110,7 @@ it("编辑成员时不回传旧资料中的工作目录", async () => {
   const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json(member));
   vi.stubGlobal("fetch", save);
   render(<Members path="/channel" providers={[]} members={[member]} profiles={[]} onMention={vi.fn()} onMutation={vi.fn()} />);
-  fireEvent.click(screen.getByRole("button", { name: /成员操作 林青/ }));
+  fireEvent.contextMenu(screen.getByRole("button", { name: /成员头像 林青/ }));
   fireEvent.click(screen.getByRole("menuitem", { name: /编辑林青/ }));
   fireEvent.change(screen.getByRole("textbox", { name: "角色" }), { target: { value: "测试" } });
   fireEvent.click(screen.getByRole("button", { name: "保存" }));
@@ -128,7 +132,8 @@ it("从受限模板添加成员时沿用服务端工具范围", async () => {
   vi.stubGlobal("fetch", save);
   render(<Members path="/channel" providers={[]} members={[]} profiles={[profile]} onMention={vi.fn()} onMutation={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
-  fireEvent.change(screen.getByLabelText("预设模板"), { target: { value: profile.id } });
+  fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
+  fireEvent.click(screen.getByText(profile.name!));
   expect(screen.getByLabelText("名称")).toHaveValue("林青");
   expect(screen.queryByText("工具权限")).toBeNull();
   expect(screen.queryByRole("checkbox")).toBeNull();
@@ -146,9 +151,10 @@ it("成员操作按键盘顺序打开、取消移出并返回同一人，已退�
   render(<Members path="/channel" providers={[]} profiles={[]} onMutation={vi.fn()} onMention={vi.fn()}
     members={[{ ...member, id: "b", name: "林青", status: "left" }, member]} />);
   expect(screen.queryByRole("button", { name: /成员操作 林青/ })).toBeNull();
-  const trigger = screen.getByRole("button", { name: /成员操作 蓝鲸/ });
+  const trigger = screen.getByRole("button", { name: /成员头像 蓝鲸/ });
   expect(screen.queryByRole("menu")).toBeNull();
-  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  fireEvent.keyDown(trigger, { key: "ContextMenu" });
+  fireEvent.keyDown(screen.getByRole("menuitem", { name: "提及" }), { key: "ArrowDown" });
   const edit = screen.getByRole("menuitem", { name: /编辑蓝鲸/ });
   expect(edit).toHaveFocus();
   fireEvent.keyDown(edit, { key: "ArrowDown" });
@@ -159,7 +165,7 @@ it("成员操作按键盘顺序打开、取消移出并返回同一人，已退�
   expect(remove).toHaveFocus();
   fireEvent.keyDown(remove, { key: "Escape" });
   expect(trigger).toHaveFocus();
-  fireEvent.click(trigger);
+  fireEvent.contextMenu(trigger);
   fireEvent.click(screen.getByRole("menuitem", { name: /将蓝鲸移出频道/ }));
   expect(screen.getByText("确认将蓝鲸移出频道？")).toBeVisible();
   const cancel = screen.getByRole("button", { name: "取消" });
@@ -167,13 +173,13 @@ it("成员操作按键盘顺序打开、取消移出并返回同一人，已退�
   fireEvent.click(cancel);
   expect(trigger).toHaveFocus();
   expect(screen.queryByRole("button", { name: "确认移出蓝鲸" })).toBeNull();
-  fireEvent.click(trigger);
+  fireEvent.contextMenu(trigger);
   fireEvent.click(screen.getByRole("menuitem", { name: /编辑蓝鲸/ }));
   const name = screen.getByRole("textbox", { name: "名称" });
   expect(name).toHaveFocus();
   expect(name).toHaveValue("蓝鲸");
   fireEvent.click(screen.getByRole("button", { name: "关闭" }));
-  expect(screen.getByRole("button", { name: /成员操作 蓝鲸/ })).toHaveFocus();
+  expect(screen.getByRole("button", { name: /成员头像 蓝鲸/ })).toHaveFocus();
 });
 
 const pi: ProviderStatus = {
@@ -190,6 +196,7 @@ it("用键盘搜索和选择 Agent，取消搜索保留原值，人工终端不�
   render(<Members path="/channel" providers={[pi, codex, { ...pi, id: "sh", name: "终端", transport: "pty" }]}
     profiles={[]} members={[]} onMention={vi.fn()} onMutation={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "从空白开始" }));
   fireEvent.change(screen.getByLabelText("名称"), { target: { value: "蓝鲸" } });
   const agent = screen.getByRole("combobox", { name: "Agent" });
   agent.focus();
@@ -248,7 +255,7 @@ it("按成员身份预览、保存和恢复头像，不会修改同名队友或�
   const teammate = { ...member, id: "avatar-other", role: "校对" };
   const save = vi.fn();
   const open = () => {
-    fireEvent.click(screen.getByRole("button", { name: /成员操作 蓝鲸 · 开发/ }));
+    fireEvent.contextMenu(screen.getByRole("button", { name: /成员头像 蓝鲸 · 开发/ }));
     fireEvent.click(screen.getByRole("menuitem", { name: "更换头像" }));
   };
   const choose = (name: string) => fireEvent.click(screen.getByRole("radio", { name }));
@@ -264,7 +271,7 @@ it("按成员身份预览、保存和恢复头像，不会修改同名队友或�
   expect(screen.getByRole("img", { name: "预览 薄荷绿尖耳" })).toBeVisible();
   expect(look("开发")).toBe(original);
   fireEvent.keyDown(screen.getByRole("radio", { name: "薄荷绿" }), { key: "Escape" });
-  expect(screen.getByRole("button", { name: /成员操作 蓝鲸 · 开发/ })).toHaveFocus();
+  expect(screen.getByRole("button", { name: /成员头像 蓝鲸 · 开发/ })).toHaveFocus();
   open();
   choose("尖耳");
   choose("薄荷绿");
@@ -297,6 +304,7 @@ it("搜索和展开旧版模型，切换模型清空原强度，选择后按 ID 
   render(<Members path="/channel" providers={[{ ...codex, models }, pi]}
     profiles={[]} members={[]} onMention={vi.fn()} onMutation={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "从空白开始" }));
   fireEvent.change(screen.getByLabelText("名称"), { target: { value: "蓝鲸" } });
   fireEvent.click(screen.getByLabelText("Agent"));
   fireEvent.click(screen.getByRole("option", { name: /Codex/ }));
@@ -337,7 +345,8 @@ it("模板的旧模型和强度可保留，也能改回 Agent 默认且不回填
   render(<Members path="/channel" providers={[{ ...codex, models }, pi]}
     profiles={[profile]} members={[]} onMention={vi.fn()} onMutation={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
-  fireEvent.change(screen.getByLabelText("预设模板"), { target: { value: profile.id } });
+  fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
+  fireEvent.click(screen.getByText(profile.name!));
   expect(screen.getByLabelText("模型")).toHaveValue("archived");
   expect(screen.getByLabelText("推理级别")).toHaveValue("original");
   fireEvent.click(screen.getByLabelText("模型"));

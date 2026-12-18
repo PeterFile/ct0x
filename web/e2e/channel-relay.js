@@ -2,7 +2,7 @@ async page => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const button = name => page.getByRole("button", { name, exact: true });
   await button("新建项目").click();
-  await page.getByLabel("名称", { exact: true }).fill("Agent 空间开发");
+  await page.getByRole("textbox", { name: "名称", exact: true }).fill("Agent 空间开发");
   await button("创建").click();
   await page.getByRole("heading", { name: "日常", exact: true }).waitFor();
   await page.route("**/api/v1/providers", async route => {
@@ -13,7 +13,14 @@ async page => {
   await button("成员").click();
   for (const name of ["Yangjian", "codex", "离线成员"]) {
     await button("添加成员").click();
-    await page.getByLabel("名称", { exact: true }).fill(name);
+    const menu = page.getByRole("menu", { name: "添加成员" });
+    await menu.getByText("浏览模板").waitFor();
+    if (name === "离线成员") await page.screenshot({ path: "invite.png", animations: "disabled" });
+    await page.getByRole("menuitem", { name: "从空白开始" }).click();
+    const dialog = page.getByRole("dialog", { name: "添加成员" });
+    await dialog.waitFor();
+    if (await dialog.getByText("成员类型").count()) throw Error("仍然显示成员类型");
+    await page.getByRole("textbox", { name: "名称", exact: true }).fill(name);
     if (name === "codex") await page.setViewportSize({ width: 390, height: 720 });
     const agent = page.getByRole("combobox", { name: "Agent", exact: true });
     await agent.click();
@@ -36,6 +43,7 @@ async page => {
     await page.getByRole("heading", { name: "添加成员" }).waitFor({ state: "hidden" });
   }
   await button("关闭详情").click();
+  await button("管理频道 日常").locator("..").hover();
   await button("管理频道 日常").click();
   const selection = page.getByLabel("默认接话人");
   await selection.getByRole("option", { name: "Yangjian" }).waitFor({ state: "attached" });
@@ -74,6 +82,7 @@ async page => {
   await input.press("Enter");
   await timeline.getByText("联系未成功。", { exact: true }).waitFor();
   await page.screenshot({ path: "unavailable.png" });
+  await button("管理频道 日常").locator("..").hover();
   await button("管理频道 日常").click();
   await selection.selectOption({ label: "codex" });
   await button("保存").click();
@@ -85,6 +94,7 @@ async page => {
   await timeline.getByText("接话人已变更。", { exact: true }).waitFor();
   if (await answer.count() !== 1) throw new Error("刷新后原问题答复不唯一");
   if (await view.count() !== 1 || await reply.count() !== 1 || await decision.count() !== 1 || await backstage.count()) throw new Error("刷新后频道未能保留唯一讨论结论");
+  await button("管理频道 日常").locator("..").hover();
   await button("管理频道 日常").click();
   await selection.getByRole("option", { name: "codex" }).waitFor({ state: "attached" });
   if (await selection.inputValue() !== await selection.getByRole("option", { name: "codex" }).getAttribute("value")) {
@@ -96,7 +106,9 @@ async page => {
   const panel = page.getByRole("complementary", { name: "频道详情" });
   const avatar = panel.getByRole("button", { name: /^成员头像 codex/ });
   const edit = async () => {
-    await panel.getByRole("button", { name: /^成员操作 codex/ }).click();
+    await panel.getByRole("button", { name: /^成员头像 codex/ }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "更换头像" }).waitFor();
+    await page.screenshot({ path: "member-actions.png", animations: "disabled" });
     await page.getByRole("menuitem", { name: "更换头像" }).click();
   };
   await edit();

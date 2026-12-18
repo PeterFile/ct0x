@@ -65,7 +65,7 @@ async page => {
   await button(area, "返回主频道").click();
   await button(page, "成员").click();
   const panel = page.getByRole("complementary", { name: "频道详情" });
-  await panel.getByRole("button", { name: /^成员操作 小李/ }).click();
+  await panel.getByRole("button", { name: /^成员头像 小李/ }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "将小李移出频道" }).click();
   await button(panel, "确认移出小李").click();
   await panel.getByText("已退出", { exact: true }).waitFor();

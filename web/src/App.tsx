@@ -29,7 +29,7 @@ import { ProjectTree } from "./features/workspace/ProjectTree";
 
 const globalOperations = { usage: "工作区用量", runs: "Agent 运行日志", skills: "技能库", providers: "服务商", reconcile: "执行对账" } as const;
 const channelOperations = { tasks: "任务", sessions: "会话", terminal: "终端", changes: "项目变更", experiences: "项目经验", skills: "项目技能" } as const;
-const contextPanels = { invite: "成员", members: "成员", member: "成员历史", history: "搜索历史", decisions: "本频道待决" } as const;
+const contextPanels = { members: "成员", member: "成员历史", history: "搜索历史", decisions: "本频道待决" } as const;
 const channelPanels = { ...contextPanels, ...channelOperations };
 const channelToolGroups = [
   { label: "协作", tools: ["changes", "experiences", "skills"] },
@@ -171,11 +171,14 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const contextPanel = !page && panel && panel in contextPanels ? panel as keyof typeof contextPanels : undefined;
   const workspace = useQuery<Workspace>(`${api}/workspace`, 0);
   const members = useCatalog<Member>(path ? `${path}/members?include_left=true` : "", revision("member", scope));
-  const memberPanel = panel === "members" || panel === "invite";
+  const [invite, setInvite] = useState<{ path: string; trigger: HTMLButtonElement }>();
+  const memberPanel = panel === "members";
+  const loadMembers = memberPanel || !!invite;
+  useEffect(() => { setInvite(undefined); }, [path]);
   const activeMember = panel === "member" && focusedMember?.path === path
     ? members.data?.find(item => item.id === focusedMember.member.id) ?? focusedMember.member : undefined;
-  const profiles = useCatalog<AgentProfile>(page === "profiles" || memberPanel ? `${api}/agent-profiles` : "", revision("agent_profile"));
-  const providers = useQuery<ProviderStatus[]>(page === "profiles" || memberPanel ? `${api}/providers` : "", revision("provider"));
+  const profiles = useCatalog<AgentProfile>(page === "profiles" || loadMembers ? `${api}/agent-profiles` : "", revision("agent_profile"));
+  const providers = useQuery<ProviderStatus[]>(page === "profiles" || loadMembers ? `${api}/providers` : "", revision("provider"));
   const decisionRevision = revision("decision") + projectRevision + revision("channel");
   const receiptRevision = decisionRevision + revision("turn") + revision("delivery") + Number(status === "live");
   const answerRevision = revision("decision", scope) + revision("turn", scope) + revision("delivery", scope) + Number(status === "live");
@@ -611,7 +614,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     </>}
     onNavigate={id => { setFocusedRun(undefined); setPage(id as GlobalPage); setPanel(undefined); }} onList={() => showWorkspace("list")} onChat={() => showWorkspace("chat")}
     projects={<ProjectTree inbox={summary} decisions={actionable} hasTaskDraft={path => taskDrafts.items.has(path + "/subareas")}
-      onMembers={path ? () => { setPanel("invite"); setPane("chat"); } : undefined} workspace={workspace.data?.name} projects={availableProjects} channels={availableChannels}
+      onMembers={path ? trigger => setInvite({ path, trigger }) : undefined} workspace={workspace.data?.name} projects={availableProjects} channels={availableChannels}
       currentSubarea={subareaId && !page ? {
         title: activeTask?.title ?? summary.byPath.get(location)?.subarea_name ?? "子区",
         onSelect: () => openSubarea(subareaId),
@@ -771,7 +774,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       </header>
       <div className="im-context-body" key={contextPanel === "member" && activeMember ? `${path}:member:${activeMember.id}` : `${path}:${panel}`}>
         {memberPanel ? <Members path={path}
-          onInviteDone={panel === "invite" ? () => setPanel(current => current === "invite" ? "members" : current) : undefined}
           members={members.data ?? emptyMembers} error={members.error} profiles={profiles.data ?? []}
           providers={providers.data ?? []} onMention={mentionMember} onMutation={() => { invalidate("member"); invalidate("decision"); }} /> :
           panel === "member" && activeMember ? <MemberWorkPanel member={activeMember} onClose={closeContext} /> :
@@ -809,7 +811,12 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           setFocusedMember(undefined);
           setPage("runs");
           setPanel(undefined);
-        } }}>{shell}</MemberWork>
+        } }}>
+        {shell}
+        {invite && invite.path === path && <Members path={invite.path} invite={invite.trigger} onInviteDone={() => setInvite(undefined)}
+          members={[]} profiles={profiles.data ?? []} providers={providers.data ?? []} onMention={mentionMember}
+          onMutation={() => { invalidate("member"); invalidate("decision"); }} />}
+      </MemberWork>
     </MemberActivity>
   </MemberIdentities>;
 }
