@@ -272,11 +272,13 @@ type ToolHandbackInput struct {
 }
 
 type HandbackInput struct {
-	Report string `json:"report"`
+	Outcome TaskStatus `json:"outcome,omitempty"`
+	Report  string     `json:"report"`
 }
 
 type WorkReport struct {
-	ID ID `json:"id"`
+	Outcome TaskStatus `json:"outcome,omitempty"`
+	ID      ID         `json:"id"`
 	Scope
 	TaskID              ID        `json:"task_id"`
 	TaskRevision        int64     `json:"task_revision"`

@@ -246,6 +246,7 @@ func readTaskProgress(r domain.Reader, a access, in domain.ToolReadTaskProgressI
 			if !owner && (report.CoordinatorMemberID != a.member.ID || report.Kind != "handback") {
 				continue
 			}
+			out.Outcome = report.Outcome
 			out.ReportID, out.LatestReport = report.ID, report.Report
 			out.ReportMemberID, out.ReportTurnID, out.ReportDelegationID = report.MemberID, report.AuthorTurnID, report.DelegationID
 			return out, nil

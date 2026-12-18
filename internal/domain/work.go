@@ -15,6 +15,8 @@ const (
 	TaskQueued        TaskStatus = "queued"
 	TaskRunning       TaskStatus = "running"
 	TaskWaitingAnswer TaskStatus = "waiting_answer"
+	TaskPartial       TaskStatus = "partial"
+	TaskReview        TaskStatus = "awaiting_review"
 	TaskBlocked       TaskStatus = "blocked"
 	TaskStopped       TaskStatus = "stopped"
 	TaskFailed        TaskStatus = "failed"

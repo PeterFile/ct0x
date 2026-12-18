@@ -143,6 +143,9 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	if _, err := writeDB.Exec(changesSchema); err != nil {
 		return nil, storeError("初始化文件变更记录失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}
+	if _, err := writeDB.Exec(outcomeSchema); err != nil {
+		return nil, storeError("初始化任务交付报告失败", errors.Join(err, readDB.Close(), writeDB.Close()))
+	}
 	if _, err := writeDB.Exec(taskStateIndexes); err != nil {
 		return nil, storeError("初始化任务状态索引失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}

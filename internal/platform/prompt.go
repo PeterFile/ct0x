@@ -280,6 +280,9 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				req.SystemPrompt += " For main-channel handoffs, check the referenced files in the original project directory. Carry over only changes you can attribute to this task. Preserve the user's drafts."
 			}
 			ownerToolPrompt = " Use the confirmation tool for each item in work_inputs only after completing it."
+			if memberAllowsTool(job.member, domain.ToolHandbackWork) {
+				ownerToolPrompt += " Report the outcome for the entire user request with the handback tool. Use partial for remaining work, blocked for impediments, awaiting_review for pending acceptance, and completed only after verifying all requirements together. State gaps first. A mock or a single part is insufficient."
+			}
 			if preparationAllowed(delegationPolicy(p, task)) && memberAllowsTool(job.member, domain.ToolDelegateWork) {
 				ownerToolPrompt += " Delegate if useful and within budget. You may end your turn after delegating. The platform will notify you to summarize when all reports arrive or any delegation fails."
 				if p.CoordinatorMemberID != "" && p.CoordinatorMemberID != job.member.ID && teamCoordinator(p, p.CoordinatorMemberID) && memberAllowsTool(job.member, domain.ToolSendMessage) {

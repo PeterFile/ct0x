@@ -106,3 +106,12 @@ it("交接只显示当前任务当前修订的问题，过期后不允许作答"
   expect(await pane.findByText("问题已过期，无法作答。")).toBeVisible();
   expect(pane.queryByRole("button", { name: "提交答复" })).toBeNull();
 });
+
+it.each([["partial", "部分完成"], ["awaiting_review", "待验收"]])("保留未完成的交付状态 %s", async (status, label) => {
+  const scope = { project_id: "project", channel_id: "channel" };
+  const task = { ...scope, id: "todo", title: "账号与共享", status, revision: 1 };
+  const request = async () => ({ items: [task] });
+  render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
+  expect(await screen.findByRole("button", { name: `账号与共享 · ${label}` })).toBeVisible();
+  expect(screen.queryByText("已完成")).toBeNull();
+});

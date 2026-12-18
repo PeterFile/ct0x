@@ -132,7 +132,7 @@ func (r repository) deleteScopeRows(scope domain.Scope) error {
 		"message_steers", "turn_execution_roots",
 		"project_experiences", "decisions",
 		"task_message_links", "task_work_inputs", "task_constraint_impacts",
-		"task_work_delegations", "task_work_reports", "task_work_handbacks", "run_explanations",
+		"task_work_delegations", "task_work_reports", "task_work_handbacks", "task_owner_reports", "run_explanations",
 		"channel_dispatch_intents", "channel_discussions", "channel_discussion_events",
 		"context_facts", "skill_snapshots",
 		"attempts", "assignments", "mandates", "tasks",

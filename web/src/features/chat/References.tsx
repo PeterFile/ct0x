@@ -58,7 +58,7 @@ function TaskChoices({ path, names, selected, choose }: {
   const [search, setSearch] = useState("");
   const { data, error } = useCatalog<Task>(path + "/tasks", 0);
   const activeOnly = !!names;
-  const matches = data?.filter(task => (!activeOnly || (task.assignee_member_id && ["queued", "running", "waiting_answer", "blocked"].includes(task.status))) &&
+  const matches = data?.filter(task => (!activeOnly || (task.assignee_member_id && ["queued", "running", "waiting_answer", "partial", "awaiting_review", "blocked"].includes(task.status))) &&
     task.title.toLowerCase().includes(search.trim().toLowerCase()));
   const title = activeOnly ? "搜索活跃子区" : "搜索历史任务";
   return <>

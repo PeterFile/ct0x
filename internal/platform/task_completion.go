@@ -74,6 +74,15 @@ func requireCompletedTaskAttempt(r domain.Reader, task domain.TaskDetails, a dom
 	} else if !errors.Is(err, domain.NotFound) {
 		return err
 	}
+	if task.Status == domain.TaskOpen {
+		result, err := r.OwnerOutcome(a)
+		if err != nil {
+			return err
+		}
+		if result != "" && result != domain.TaskCompleted {
+			return domain.PreconditionFailed
+		}
+	}
 	pending, err := r.TaskWorkPending(a)
 	if err != nil {
 		return err
