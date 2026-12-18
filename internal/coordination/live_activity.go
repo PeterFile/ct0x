@@ -38,6 +38,7 @@ type liveRevision struct {
 }
 
 type liveTurn struct {
+	delegated         bool
 	subareaID         domain.ID
 	scope             domain.Scope
 	memberID          domain.ID
@@ -81,7 +82,7 @@ func (b *Events) PublishLiveActivity(scope domain.Scope, turnID, memberID domain
 		if len(b.liveTurns) >= maxLiveTurns {
 			return
 		}
-		run = &liveTurn{scope: scope, subareaID: update.SubareaID, memberID: memberID}
+		run = &liveTurn{delegated: update.Delegated, scope: scope, subareaID: update.SubareaID, memberID: memberID}
 	}
 	if run.scope != scope || run.memberID != memberID || !run.apply(update) {
 		return
@@ -377,7 +378,7 @@ func (b *Events) FinishLiveActivity(turnID domain.ID, state domain.RunState, rea
 	}
 	b.liveOrder++
 	b.closedLiveTurns[turnID] = closedLiveTurn{order: b.liveOrder, firstTextSequence: run.firstTextSequence, frame: domain.LiveActivityFrame{
-		Scope: run.scope, SubareaID: run.subareaID, TurnID: turnID, MemberID: run.memberID, AttemptID: run.attemptID,
+		Delegated: run.delegated, Scope: run.scope, SubareaID: run.subareaID, TurnID: turnID, MemberID: run.memberID, AttemptID: run.attemptID,
 		Sequence: run.sequence + 1, Tools: run.snapshotTools(true), State: state, Reason: reason, Closed: true, Text: run.firstText,
 	}}
 	b.notifyActivity(run.scope)

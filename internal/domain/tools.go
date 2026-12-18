@@ -233,7 +233,8 @@ type DelegationInput struct {
 }
 
 type WorkDelegation struct {
-	ID ID `json:"id"`
+	ExecutionState RunState `json:"execution_state,omitempty"`
+	ID             ID       `json:"id"`
 	Scope
 	TaskID              ID        `json:"task_id"`
 	TaskRevision        int64     `json:"task_revision"`

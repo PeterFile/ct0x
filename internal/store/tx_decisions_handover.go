@@ -225,7 +225,10 @@ const delegationStatus = `CASE WHEN EXISTS(SELECT 1 FROM task_work_reports
 const delegationSelect = `SELECT d.id,d.project_id,d.channel_id,d.task_id,d.task_revision,d.assignment_id,d.mandate_id,
 		d.authority_generation,d.owner_member_id,COALESCE(d.parent_delegation_id,''),d.delegator_member_id,d.depth,
 		notice.sender_id,d.author_turn_id,COALESCE(d.author_attempt_id,''),d.member_id,d.question,
-		delivery.message_id,d.delivery_id,d.max_delegations,` + delegationStatus + `,d.created_at
+		delivery.message_id,d.delivery_id,d.max_delegations,` + delegationStatus + `,d.created_at,
+ COALESCE((SELECT t.state FROM turns t WHERE t.project_id=d.project_id AND t.channel_id=d.channel_id
+ AND t.task_id=d.task_id AND t.member_id=d.member_id AND t.delivery_id=d.delivery_id
+ ORDER BY t.created_at DESC LIMIT 1),'')
  FROM task_work_delegations d JOIN deliveries delivery ON delivery.id=d.delivery_id
 		JOIN messages notice ON notice.id=delivery.message_id
 		WHERE d.project_id=? AND d.channel_id=?`
@@ -234,7 +237,7 @@ func scanDelegation(row scanner) (d domain.WorkDelegation, err error) {
 	err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.TaskID, &d.TaskRevision, &d.AssignmentID, &d.MandateID,
 		&d.AuthorityGeneration, &d.OwnerMemberID, &d.ParentDelegationID, &d.DelegatorMemberID, &d.Depth,
 		&d.AuthorID, &d.AuthorTurnID, &d.AuthorAttemptID, &d.DelegateMemberID, &d.Question,
-		&d.NoticeMessageID, &d.DeliveryID, &d.MaxDelegations, &d.Status, when(&d.CreatedAt))
+		&d.NoticeMessageID, &d.DeliveryID, &d.MaxDelegations, &d.Status, when(&d.CreatedAt), &d.ExecutionState)
 	return
 }
 

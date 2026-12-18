@@ -1082,6 +1082,7 @@ export interface DelegationInput {
 }
 
 export interface WorkDelegation extends Scope, DelegationInput {
+  execution_state?: RunState;
   id: ID;
   task_id: ID;
   task_revision: number;

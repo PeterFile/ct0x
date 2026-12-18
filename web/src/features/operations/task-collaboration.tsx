@@ -9,6 +9,18 @@ import {
 } from "./shared";
 
 const reportKinds = { progress: "进度", question: "提问", blocked: "受阻", delivered: "委派报告", handback: "回交协调员" } as const;
+function DelegationState({ item }: { item: WorkDelegation }) {
+  const state = item.execution_state;
+  if (item.status === "reported") return <span className="ui-badge" data-tone="success">已回报</span>;
+  if (item.status === "suppressed") return <span className="ui-badge">未投递</span>;
+  const labels: Partial<Record<RunState, string>> = {
+    running: "执行中", starting: "正在启动", failed: "执行失败", failed_reconciled: "执行失败",
+    aborted: "已终止", aborted_after_crash: "执行中断", not_started: "未启动", truncated: "输出截断",
+    unknown: "待核对", cancel_requested: "取消中", succeeded: "执行结束，未回报",
+  };
+  return <span className="ui-badge" data-tone={badgeTone(state ?? "pending")}>{state ? labels[state] : "待回报"}</span>;
+}
+
 function memberAllowsTool(member: Member, tool: MemberToolName) {
   return !member.tools?.length || member.tools.includes(tool);
 }
@@ -90,7 +102,7 @@ export function TaskCollaboration({ context, write, path, task, assigned }: {
             <RecordAuthor members={context.members} id={item.delegate_member_id} at={item.created_at} label="协作成员" />
             <p className="ops-prose task-collab-text">{item.question}</p>
             <Facts rows={[
-              ["状态", <span className="ui-badge" data-tone={badgeTone(item.status === "reported" ? "reported" : "pending")}>{item.status === "reported" ? "已回报" : "待回报"}</span>],
+              ["状态", <DelegationState item={item} />],
               ["负责人", memberName(item.owner_member_id)],
               ["登记人", memberName(item.author_id)], ["任务版本", item.task_revision],
             ]} />

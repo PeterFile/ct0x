@@ -27,6 +27,7 @@ export type LiveTool = {
 };
 
 type Frame = {
+  delegated?: boolean;
   subarea_id?: string;
   project_id: string;
   channel_id: string;
@@ -80,6 +81,7 @@ function parseFrame(data: string, project: string, channel: string) {
       (frame.attempt_id !== undefined && typeof frame.attempt_id !== "string") ||
       (frame.member_id !== undefined && typeof frame.member_id !== "string") ||
       (frame.steerable !== undefined && typeof frame.steerable !== "boolean") ||
+      (frame.delegated !== undefined && typeof frame.delegated !== "boolean") ||
       (frame.closed !== undefined && typeof frame.closed !== "boolean") ||
       (frame.replace !== undefined && typeof frame.replace !== "boolean") ||
       (frame.cropped !== undefined && typeof frame.cropped !== "boolean") ||
@@ -192,7 +194,7 @@ function latestOrder(runs?: Runs) {
 
 function nextParts(previous: LiveRunActivity | undefined, frame: Frame, order: number, at: number) {
   const position = () => ({ order: ++order, at });
-  if (frame.closed && !frame.state) return [];
+  if (frame.closed && (!frame.state || (frame.delegated && frame.state !== "unknown"))) return [];
   const keepInFlight = !frame.replace && !frame.tools && frame.state !== "succeeded";
   let parts = previous?.parts.filter(part => part.kind !== "tool" || part.tool.state === "failed" ||
     part.tool.state === "succeeded" || keepInFlight || frame.tools?.some(tool => tool.index === part.tool.index)) ?? [];

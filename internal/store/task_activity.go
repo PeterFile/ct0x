@@ -49,8 +49,9 @@ const taskActivity = `WITH completions(attempt_id,at) AS (
  LEFT JOIN messages reply ON reply.id=r.reply_message_id AND reply.project_id=?1 AND reply.channel_id=?2 AND reply.background=0 AND reply.sender_id=r.member_id
  WHERE r.state NOT IN ('starting','running')
  UNION ALL
- SELECT 'delegated',COALESCE(d.delegator_member_id,d.owner_member_id),d.member_id,d.question,l.message_id,d.author_turn_id,d.created_at
+ SELECT 'delegated',COALESCE(notice.sender_id,d.delegator_member_id,d.owner_member_id),d.member_id,d.question,l.message_id,d.author_turn_id,d.created_at
  FROM task_work_delegations d LEFT JOIN deliveries l ON l.id=d.delivery_id
+ LEFT JOIN messages notice ON notice.id=l.message_id
  WHERE d.project_id=?1 AND d.channel_id=?2 AND d.task_id=?3
  UNION ALL
  SELECT 'input',COALESCE(m.sender_id,'user'),'',i.content,i.source_message_id,'',i.created_at
