@@ -785,6 +785,16 @@ export interface ProviderInstallations {
   candidates: ProviderCandidate[];
 }
 
+export interface ProviderDirectoryEntry {
+  id: string;
+  name: string;
+  kind: "vendor" | "relay" | "local";
+  website?: string;
+  keys_url?: string;
+  note?: string;
+  no_key?: boolean;
+}
+
 export interface NativeReconcileReview {
   revision: string;
   count: number;
@@ -962,6 +972,7 @@ export type REST = {
   "GET /api/v1/workspace": Response<Workspace>;
   "GET /api/v1/providers": Response<ProviderStatus[]>;
   "GET /api/v1/providers/candidates": Response<ProviderInstallations[]>;
+  "GET /api/v1/providers/directory": Query<{ q?: string }, ProviderDirectoryEntry[]>;
   "POST /api/v1/providers/reprobe": Command<null, ProviderStatus[]>;
   "POST /api/v1/providers/{provider}/selection": Command<ProviderBinary, ProviderBinary>;
   "POST /api/v1/providers/pi/connection": Command<PiModel | Record<string, never>, PiModel>;

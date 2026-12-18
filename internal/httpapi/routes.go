@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/providerdir"
 )
 
 const worktreeDiscardPath = attemptPath + "/worktree/discard"
@@ -20,6 +21,9 @@ func restRoutes(s domain.Service) []Route {
 		}),
 		read("/api/v1/providers/candidates", "", func(q request) ([]domain.ProviderInstallations, error) {
 			return s.ProviderInstallations(q.ctx)
+		}),
+		read("/api/v1/providers/directory", "q", func(q request) ([]providerdir.Entry, error) {
+			return providerdir.Search(q.query.Get("q")), nil
 		}),
 		read("/api/v1/skills", pageFields+" "+scopeFields+" "+"q", func(q request) (domain.Page[domain.SkillSnapshot], error) {
 			return s.Skills(q.ctx, q.scope, q.query.Get("q"), q.page)
