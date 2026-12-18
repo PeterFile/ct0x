@@ -8,6 +8,7 @@ export interface AppShellProps {
   projectTools?: ReactNode;
   header?: ReactNode;
   chat: ReactNode;
+  subarea?: ReactNode;
   context: ReactNode;
   page: ReactNode;
   pane: "list" | "chat";
@@ -23,4 +24,5 @@ export interface AppShellProps {
   onNavigate: (id: string) => void;
   onList: () => void;
   onChat: () => void;
+  onCloseSubarea?: () => void;
 }

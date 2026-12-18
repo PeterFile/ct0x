@@ -30,6 +30,7 @@ import {
   Menu,
   MessageSquareText,
   MessagesSquare,
+  PanelRight,
   Pencil,
   Plus,
   Reply,
@@ -89,6 +90,7 @@ const icons = {
   edit: Pencil,
   trash: Trash2,
   expand: Maximize2,
+  panelRight: PanelRight,
   file: FileText,
   keyboard: Keyboard,
 } satisfies Record<string, LucideIcon>;

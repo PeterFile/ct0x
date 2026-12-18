@@ -66,5 +66,6 @@ describe("scrollbar stability and main chat auto-hide styles", () => {
     expect(ruleBody(shell, ".ws-main")).not.toMatch(/transition:/);
     expect(ruleBody(shell, ".im-chat")).not.toMatch(/transition:/);
     expect(ruleBody(shell, ".im-context")).not.toMatch(/transition:/);
+    expect(ruleBody(shell, ".im-subarea-split")).not.toMatch(/transition:/);
   });
 });

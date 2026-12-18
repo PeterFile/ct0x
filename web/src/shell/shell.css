@@ -122,6 +122,60 @@
 .im-header-slot { grid-area: 1 / 1 / 2 / -1; min-width: 0; z-index: calc(var(--layer-heading) + 1); }
 .im-chat, .im-context { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .im-chat { grid-area: 2 / 1; container-type: inline-size; container-name: chat; }
+.ws-shell[data-subarea-split="true"] .ws-main {
+  --subarea-split-width: clamp(380px, 47%, 680px);
+  grid-template-columns: minmax(0, 1fr) var(--subarea-split-width);
+  column-gap: 8px;
+  background: var(--color-canvas);
+  box-shadow: none;
+  border-top: 0;
+}
+.ws-shell[data-subarea-split="true"][data-layout="split"] .ws-main {
+  --subarea-split-width: clamp(340px, 48%, 560px);
+}
+.ws-shell[data-subarea-split="true"] .im-header-slot {
+  grid-area: 1 / 1;
+  container-type: inline-size;
+  container-name: main;
+  background: var(--color-panel);
+  border-top: var(--border-rule);
+  border-right: var(--border-rule);
+  border-top-right-radius: var(--radius-overlay);
+  box-shadow: -1px 0 var(--color-rule);
+}
+.ws-shell[data-subarea-split="true"] .im-chat {
+  grid-area: 2 / 1;
+  background: var(--color-panel);
+  border-right: var(--border-rule);
+  box-shadow: -1px 0 var(--color-rule);
+  overflow: hidden;
+}
+.ws-shell[data-subarea-split="true"] .im-chat-header {
+  padding-inline: 12px 10px;
+}
+.ws-shell[data-subarea-split="true"] .im-chat-summary p {
+  display: none;
+}
+.ws-shell[data-subarea-split="true"] .channel-nav {
+  flex: none;
+}
+.ws-shell[data-subarea-split="true"] .channel-search-form {
+  width: clamp(112px, 28cqi, 176px);
+}
+.im-subarea-split {
+  grid-area: 1 / 2 / -1 / 3;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--color-panel);
+  border-top: var(--border-rule);
+  border-left: var(--border-rule);
+  border-top-left-radius: var(--radius-overlay);
+  overflow: hidden;
+  container-type: inline-size;
+  container-name: chat;
+}
 .im-chat-header, .im-context-header {
   position: relative;
   flex: 0 0 var(--header-height);
@@ -428,7 +482,7 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
   color: var(--color-muted);
 }
 .channel-empty h2 { font-size: var(--text-brand); margin-block: 14px 6px; }
-.ws-shell :is(.im-chat, .im-context, .ws-global, .ws-sidebar):focus { outline-offset: -2px; }
+.ws-shell :is(.im-chat, .im-context, .im-subarea-split, .ws-global, .ws-sidebar):focus { outline-offset: -2px; }
 @container main (max-width: 670px) {
   .im-chat-summary p { display: none; }
   .im-chat-summary h2 { max-width: 100%; }
