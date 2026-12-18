@@ -1,0 +1,6 @@
+.ops-provider-icon:has(img) {
+  background: transparent;
+  border-color: transparent;
+}
+.ops-provider-icon img { object-fit: contain; }
+.ops-provider-icon img[src$=".svg"]:not([src$="-color.svg"]) { filter: invert(94%); }

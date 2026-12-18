@@ -14,6 +14,7 @@ import {
   Submit, TechnicalFacts, timestamp, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 import { runStates } from "./tasks";
+import { ProviderIcon } from "./ProviderIcon";
 import { RunMessageLinks } from "./RunMessageLinks";
 import { RunFiles, useRunFiles } from "../changes/RunFiles";
 import { hasRelations, measuredRun, type RunTrace } from "../trace/models";
@@ -131,7 +132,7 @@ function ProviderListSection({ label, items, onPick, headerExtra, empty }: {
     {items.length > 0 ? <ul className="ops-provider-list">
       {items.map(item => <li key={item.key}>
         <button type="button" className="ops-provider-row" data-provider-key={item.key} onClick={() => onPick(item.key)}>
-          <span className="ops-provider-icon"><Icon name={item.icon} size={16} /></span>
+          <ProviderIcon identity={item.key} fallback={item.icon} />
           <span className="ops-provider-copy">
             <strong className="ops-provider-name">{item.name}</strong>
             <small className="ops-provider-sub">{item.subtitle}</small>
@@ -203,6 +204,7 @@ export function Providers({ context, write }: ViewProps) {
     }
   }
 
+  const aliases = new Map([["openai", "ChatGPT"], ["anthropic", "Claude"]]);
   const directoryRows: ProviderRow[] = (directory.data ?? []).map(entry => {
     const kindLabel = directoryKinds[entry.kind];
     return {
@@ -210,7 +212,7 @@ export function Providers({ context, write }: ViewProps) {
       name: entry.name,
       subtitle: entry.no_key ? `${kindLabel} · 无需 API 密钥` : kindLabel,
       icon: directoryIcons[entry.kind],
-      searchText: [entry.name, entry.id, entry.note, kindLabel].filter(Boolean).join(" ").toLowerCase(),
+      searchText: [entry.name, entry.id, aliases.get(entry.id), entry.note, kindLabel].filter(Boolean).join(" ").toLowerCase(),
       category: entry.kind,
       directory: entry,
     };
@@ -320,7 +322,7 @@ function DirectoryDetail({ entry }: { entry: ProviderDirectoryEntry }) {
   const keysURL = safeExternalURL(entry.keys_url);
   return <article className="ops-provider">
     <h3 className="ops-subject">
-      <span className="ops-provider-icon"><Icon name={directoryIcons[entry.kind]} size={18} /></span>
+      <ProviderIcon identity={`directory:${entry.id}`} fallback={directoryIcons[entry.kind]} />
       {entry.name}
     </h3>
     {entry.note && <p className="muted">{entry.note}</p>}
@@ -349,7 +351,7 @@ function ProviderDetail({ installation, status, discovered, write }: {
   if (!status && !installation && discovered) {
     return <article className="ops-provider">
       <h3 className="ops-subject">
-        <span className="ops-provider-icon"><Icon name="terminal" size={18} /></span>
+        <ProviderIcon identity={`agent:${discovered.id}`} fallback="terminal" />
         {name}
       </h3>
       {discovered.description && <p className="muted">{discovered.description}</p>}
@@ -379,7 +381,7 @@ function ProviderDetail({ installation, status, discovered, write }: {
     : [];
   return <article className="ops-provider">
     <h3 className="ops-subject">
-      <span className="ops-provider-icon"><Icon name={isManaged ? "providers" : "terminal"} size={18} /></span>
+      <ProviderIcon identity={`agent:${installation?.id ?? status?.id ?? discovered?.id}`} fallback={isManaged ? "providers" : "terminal"} />
       {name}
     </h3>
     {discovered?.description && <p className="muted">{discovered.description}</p>}
