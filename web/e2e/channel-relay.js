@@ -38,9 +38,9 @@ async page => {
   await button("关闭详情").click();
   await button("管理频道 日常").click();
   const selection = page.getByLabel("默认接话人");
-  await selection.getByRole("option", { name: "Yangjian" }).waitFor({ state: "attached" });
-  if (await selection.inputValue() !== await selection.getByRole("option", { name: "Yangjian" }).getAttribute("value")) {
-    throw new Error("首位合格成员未自动设为管理员");
+  await selection.getByRole("option", { name: "频道管理员" }).waitFor({ state: "attached" });
+  if (await selection.inputValue() !== await selection.getByRole("option", { name: "频道管理员" }).getAttribute("value")) {
+    throw new Error("频道管理员未自动设为管理员");
   }
   await page.screenshot({ path: "settings.png" });
   await button("关闭").click();

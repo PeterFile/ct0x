@@ -418,6 +418,16 @@ it("普通路由不产生状态行，保留异常、补充和排队的独立事�
   expect(within(rows[2]).queryByText("系统")).toBeNull();
 });
 
+it("建频道的管理员通知可以打开助手资料卡", async () => {
+  const content = "已创建管理员 Bot「" + member.name + "」，已加入频道";
+  const notice: Message = { ...message, sender_id: member.id, source_kind: "platform", content };
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => path.endsWith("/policy") ? Response.json({}) : page(notice)));
+  render(chat([member]));
+  const row = await screen.findByRole("article");
+  expect(row).toHaveClass("member-notice");
+  expect(within(row).getByRole("button", { name: /查看成员/ })).toBeVisible();
+});
+
 it("增员系统消息保留原文并为在场创建人和新建成员提供资料卡入口", async () => {
   const admin: Member = { ...member, id: "admin", name: "王五" };
   const temp: Member = { ...member, id: "temp", name: "数据工程师", role: "数据工程师", lifecycle: "temporary", creator_id: "admin", join_kind: "create" };

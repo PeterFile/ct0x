@@ -79,7 +79,7 @@ function groupMessages(items: Message[], unread?: string) {
 function MemberNoticeText({ content, created, creator, onRecipient }: {
   content: string; created?: Member; creator?: Member; onRecipient: (member: Member) => void;
 }) {
-  const prefix = "创建了临时成员「";
+  const prefix = content.startsWith("已创建管理员 Bot「") ? "已创建管理员 Bot「" : "创建了临时成员「";
   const parts: ReactNode[] = [];
   let cursor = 0;
   const memberLink = (member: Member, text: string, key: string) =>
