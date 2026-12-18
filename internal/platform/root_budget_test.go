@@ -36,31 +36,7 @@ func TestRootBudgetSharesDiscussionAndDelegation(t *testing.T) {
 			if _, err := f.s.UpdateChannel(f.ctx, f.scope, domain.ScopeUpdate{DefaultChatMemberID: &owner.ID}, csvKey("root budget default")); err != nil {
 				t.Fatal(err)
 			}
-			ready := make(chan rootBudgetRun, 8)
-			f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
-				at := time.Now().UTC()
-				if err := emit(domain.ProviderEvent{Process: &csvProcess, AcceptedAt: &at}); err != nil {
-					return domain.ExecutionReceipt{}, err
-				}
-				id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
-				if err != nil {
-					return domain.ExecutionReceipt{}, err
-				}
-				run := rootBudgetRun{id: id, request: req, finish: make(chan string, 1)}
-				select {
-				case ready <- run:
-				case <-ctx.Done():
-					return domain.ExecutionReceipt{}, ctx.Err()
-				}
-				select {
-				case text := <-run.finish:
-					finished := time.Now().UTC()
-					return domain.ExecutionReceipt{Process: csvProcess, Text: text, State: domain.RunSucceeded,
-						AcceptedAt: &at, FinishedAt: &finished}, nil
-				case <-ctx.Done():
-					return domain.ExecutionReceipt{}, ctx.Err()
-				}
-			}
+			ready := collectBudgetRuns(f)
 			request := f.message(t, domain.MessageInput{Content: "请开始修复导出列顺序，必须兼容旧版 CSV"}, csvKey("root budget original")).Message
 			if err := f.s.Start(f.ctx); err != nil {
 				t.Fatal(err)
@@ -164,4 +140,33 @@ func TestRootBudgetSharesDiscussionAndDelegation(t *testing.T) {
 			unrelated.finish <- "已另行讨论文件名"
 		})
 	}
+}
+
+func collectBudgetRuns(f csvFixture) chan rootBudgetRun {
+	ready := make(chan rootBudgetRun, 8)
+	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		at := time.Now().UTC()
+		if err := emit(domain.ProviderEvent{Process: &csvProcess, AcceptedAt: &at}); err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
+		id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
+		if err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
+		run := rootBudgetRun{id: id, request: req, finish: make(chan string, 1)}
+		select {
+		case ready <- run:
+		case <-ctx.Done():
+			return domain.ExecutionReceipt{}, ctx.Err()
+		}
+		select {
+		case text := <-run.finish:
+			finished := time.Now().UTC()
+			return domain.ExecutionReceipt{Process: csvProcess, Text: text, State: domain.RunSucceeded,
+				AcceptedAt: &at, FinishedAt: &finished}, nil
+		case <-ctx.Done():
+			return domain.ExecutionReceipt{}, ctx.Err()
+		}
+	}
+	return ready
 }

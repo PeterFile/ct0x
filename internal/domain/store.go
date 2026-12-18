@@ -198,6 +198,7 @@ type Reader interface {
 	LatestMessageDispatch(Scope, ID) (DispatchIntent, error)
 	InterruptedAdministrator(Scope) (ID, error)
 	PendingChannelRoutes(int) ([]DispatchIntent, error)
+	AssignmentRequests(Scope, ID) ([]AuditEvent, error)
 	MessageRouteEvents(Scope, ID) ([]AuditEvent, error)
 	ChannelHistory(Scope, ToolReadHistoryInput) (Page[HistoryRecord], error)
 	History(Scope, HistoryQuery) (Page[Message], error)

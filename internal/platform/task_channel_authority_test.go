@@ -326,6 +326,11 @@ func newCSVFixture(t *testing.T) csvFixture {
 
 func newCSVFixtureAt(t *testing.T, projectRoot string) csvFixture {
 	t.Helper()
+	return csvFixtureWithLimit(t, projectRoot, 3)
+}
+
+func csvFixtureWithLimit(t *testing.T, projectRoot string, limit int) csvFixture {
+	t.Helper()
 	dir := t.TempDir()
 	db, err := store.Open(filepath.Join(dir, "workspace.db"))
 	if err != nil {
@@ -337,7 +342,7 @@ func newCSVFixtureAt(t *testing.T, projectRoot string) csvFixture {
 		}
 	})
 	p := &csvProvider{}
-	s, err := platform.New(platform.Config{DataDir: filepath.Join(dir, "app"), MaxActive: 3, MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath}, db, p)
+	s, err := platform.New(platform.Config{DataDir: filepath.Join(dir, "app"), MaxActive: limit, MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath}, db, p)
 	if err != nil {
 		t.Fatal(err)
 	}
