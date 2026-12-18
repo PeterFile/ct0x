@@ -72,7 +72,8 @@ it("切换成员、搜索、频道和项目可恢复新建任务及聊天引用�
   expect(pane.scrollTop).toBe(160);
   const restored = screen.getByLabelText<HTMLInputElement>("任务目标");
   expect([restored.selectionStart, restored.selectionEnd]).toEqual([2, 4]);
-  click("搜索历史");
+  fireEvent.focus(screen.getByRole("searchbox", { name: "搜索历史" }));
+  click("查看最近消息");
   click("任务");
   expect(screen.getByLabelText("任务目标")).toHaveValue(goal);
   click("设计评审");

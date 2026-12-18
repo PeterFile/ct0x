@@ -46,10 +46,15 @@ const emptyMembers: Member[] = [];
 
 const singleLayout = "(width < 44rem)";
 const splitLayout = "(width < 70rem)";
+const compactSearchLayout = "(width < 56rem)";
 
 function layoutCapacity() {
   if (window.matchMedia?.(singleLayout).matches) return "single";
   return window.matchMedia?.(splitLayout).matches ? "split" : "full";
+}
+
+function compactSearchCapacity() {
+  return Boolean(window.matchMedia?.(compactSearchLayout).matches);
 }
 
 function subscribeLayout(onChange: () => void) {
@@ -58,6 +63,12 @@ function subscribeLayout(onChange: () => void) {
   return () => {
     for (const query of media) query?.removeEventListener("change", onChange);
   };
+}
+
+function subscribeCompactSearch(onChange: () => void) {
+  const media = window.matchMedia?.(compactSearchLayout);
+  media?.addEventListener("change", onChange);
+  return () => { media?.removeEventListener("change", onChange); };
 }
 
 const operationEvents: Record<OperationsSection, readonly EventType[]> = {
@@ -97,11 +108,16 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const moreTools = useRef<HTMLDetailsElement>(null);
   const historyInput = useRef<HTMLInputElement>(null);
   const [historySessions] = useState(() => new Map<string, HistorySession>());
+  const [searchInput, setSearchInput] = useState("");
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [searchRequest, setSearchRequest] = useState<{ path: string; term: string; ticket: number }>();
   const [local, invalidate] = useReducer((current: Record<string, number>, type: EventType | "reset") => ({ ...current, [type]: (current[type] ?? 0) + 1 }), {});
   const [journalRevision, updateJournal] = useReducer((current: number) => current + 1, 0);
   const capacity = useSyncExternalStore(subscribeLayout, layoutCapacity);
+  const compactSearch = useSyncExternalStore(subscribeCompactSearch, compactSearchCapacity);
   const layout = capacity === "split" && !panel ? "full" : capacity;
   const mobile = layout === "single";
+  const inlineSearch = !mobile && !compactSearch;
   const { changes, status, activity, activityFresh } = useEvents(selection.projectId && selection.channels[selection.projectId]
     ? { project_id: selection.projectId, channel_id: selection.channels[selection.projectId], subarea_id: selection.subareaId } : undefined);
   const projectRevision = revision("project");
@@ -191,6 +207,11 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setSelection(next);
     writeLocal(selectionKey, next);
   }, [projectId, channelId, rememberedChannel, selection]);
+
+  useLayoutEffect(() => {
+    setSearchInput(historySessions.get(path)?.input ?? "");
+    setSearchFocused(false);
+  }, [path, inlineSearch, historySessions]);
 
   useEffect(() => {
     window.addEventListener("aw:writes", updateJournal);
@@ -342,6 +363,23 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setJump({ path, id, ticket: ++ticket.current });
   }
 
+  function submitSearch(value = searchInput) {
+    if (!path) return;
+    historySessions.set(path, { ...historySessions.get(path), input: value });
+    setSearchFocused(false);
+    setPanel("history");
+    setPane("chat");
+    setSearchRequest({ path, term: value.trim(), ticket: ++ticket.current });
+  }
+
+  function clearSearch() {
+    if (path) historySessions.delete(path);
+    setSearchInput("");
+    setSearchRequest(undefined);
+    setSearchFocused(false);
+    if (panel === "history") setPanel(undefined);
+  }
+
   function sendResult(result: MessageResult) {
     invalidate("message");
     if (result.decision) invalidate("decision");
@@ -425,6 +463,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     questions: decisions.error || scopeArchived ? [] : channelItems, receipts: answers ?? [],
     onAnswer: refreshDecisions, onOpen: openSubarea, onRefresh: () => { invalidate("task"); invalidate("message"); },
   };
+  const trimmedSearch = searchInput.trim();
+  const savedSearch = path ? historySessions.get(path)?.page : undefined;
   const shell = <AppShell pane={pane} navigation={globalItems} layout={layout} pageId={page} contextId={path ? memberPanel ? "members" : panel : undefined}
     projectTools={Operations && path ? <section className="project-tools" aria-label="项目资料">
       {channelTool("changes", "project")}
@@ -459,50 +499,97 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         <button type="button" className="icon-button" aria-label="关闭待决提醒" title="关闭待决提醒" onClick={reminder.dismiss}><Icon name="close" size={15} /></button>
       </div>
     </section> : null)}
-    chat={<>
-      <header className="im-chat-header">
-        {layout !== "full" && <button type="button" className="icon-button" aria-label="项目" title="返回项目列表" onClick={() => showWorkspace("list")}><Icon name="back" /></button>}
-        <div className="im-chat-summary">
-          <Icon name="hash" size={22} />
-          <h2 title={channel?.name}>{channel?.name ?? (projectId ? "项目频道" : "聊天")}</h2>
-          {channel?.description && <p title={channel.description}>{channel.description}</p>}
-        </div>
-        {path && subareaId && <SubareaBar key={location} channelName={channel?.name} context={subareas} task={activeTask} onDetails={openTask} />}
-        {path && <nav className="channel-nav" aria-label="频道工具">
-          <Subareas key={path} context={subareas} onBrowse={() => { setSubareaChannel(path); invalidate("task"); }} />
-          {Operations && channelTool("tasks")}
-          {channelTool("decisions")}
-          {channelTool("members")}
-          {channelTool("history")}
-          {Operations && <details className="channel-more" ref={moreTools} onBlur={event => {
-            if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
-          }} onKeyDown={event => {
-            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-            if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-              event.preventDefault();
-              event.currentTarget.open = true;
-              const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled")]
-                .filter(item => getComputedStyle(item.closest("section") ?? item).display !== "none");
-              const active = items.findIndex(item => item === event.target);
-              const next = event.key === "ArrowDown" ? active + 1 : active <= 0 ? items.length - 1 : active - 1;
-              items[next % items.length]?.focus();
-              return;
-            }
-            if (event.key !== "Escape" || !event.currentTarget.open) return;
-            event.stopPropagation();
-            event.currentTarget.open = false;
-            event.currentTarget.querySelector("summary")?.focus();
+    header={<header className="im-chat-header">
+      {layout !== "full" && <button type="button" className="icon-button" aria-label="项目" title="返回项目列表" onClick={() => showWorkspace("list")}><Icon name="back" /></button>}
+      <div className="im-chat-summary">
+        <Icon name="hash" size={22} />
+        <h2 title={channel?.name}>{channel?.name ?? (projectId ? "项目频道" : "聊天")}</h2>
+        {channel?.description && <p title={channel.description}>{channel.description}</p>}
+      </div>
+      {path && subareaId && <SubareaBar key={location} channelName={channel?.name} context={subareas} task={activeTask} onDetails={openTask} />}
+      {path && <nav className="channel-nav" aria-label="频道工具">
+        <Subareas key={path} context={subareas} onBrowse={() => { setSubareaChannel(path); invalidate("task"); }} />
+        {Operations && channelTool("tasks")}
+        {channelTool("decisions")}
+        {channelTool("members")}
+        {inlineSearch ? <div className="channel-search-wrap" onBlur={event => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setSearchFocused(false);
+        }}>
+          <form role="search" className="channel-search-form" data-active={panel === "history" || searchFocused || undefined} onSubmit={event => {
+            event.preventDefault();
+            submitSearch(searchInput);
           }}>
-            <summary title="更多" aria-label="更多"><Icon name="more" />更多</summary>
-            <div className="channel-tool-groups">
-              {channelToolGroups.map(group => <section key={group.label} aria-label={group.label} data-group={group.label === "协作" ? "project" : undefined}>
-                <h3>{group.label}</h3>
-                <div>{group.tools.map(tool => channelTool(tool, "menu"))}</div>
-              </section>)}
-            </div>
-          </details>}
-        </nav>}
-      </header>
+            <input ref={historyInput} name="q" type="search" className="channel-search-input" aria-label="搜索历史"
+              placeholder={channel?.name ? `搜索 #${channel.name}` : "搜索频道消息"} value={searchInput}
+              onFocus={() => setSearchFocused(true)}
+              onChange={event => {
+                const next = event.currentTarget.value;
+                setSearchInput(next);
+                historySessions.set(path, { ...historySessions.get(path), input: next });
+              }}
+              onKeyDown={event => {
+                if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setSearchFocused(false);
+                  if (panel === "history") setPanel(undefined);
+                  else event.currentTarget.blur();
+                }
+              }} />
+            {searchInput || panel === "history" ?
+              <button key="clear" type="button" className="channel-search-action" aria-label="清除搜索" title="清除搜索" onClick={clearSearch}><Icon name="close" size={14} /></button> :
+              <button key="submit" type="submit" className="channel-search-action" aria-label="搜索" title="搜索"><Icon name="search" size={14} /></button>}
+          </form>
+          {searchFocused && panel !== "history" && <div className="channel-search-popover" role="region" aria-label="搜索建议">
+            {trimmedSearch ? <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => submitSearch(searchInput)}>
+              <Icon name="search" size={14} /><span>搜索 {trimmedSearch}</span>
+            </button> : <>
+              <h3>在本频道内搜索</h3>
+              <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => { setSearchInput(""); submitSearch(""); }}>
+                <Icon name="journal" size={14} /><span>查看最近消息</span>
+              </button>
+            </>}
+            {savedSearch && <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => {
+              setSearchFocused(false);
+              setPanel("history");
+              setPane("chat");
+            }}>
+              <Icon name="search" size={14} /><span>返回上次结果</span>{savedSearch.search && <small>{savedSearch.search}</small>}
+            </button>}
+            <p className="channel-search-hint">按 Enter 搜索，按 Esc 关闭</p>
+          </div>}
+        </div> : channelTool("history")}
+        {Operations && <details className="channel-more" ref={moreTools} onBlur={event => {
+          if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+        }} onKeyDown={event => {
+          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+          if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+            event.preventDefault();
+            event.currentTarget.open = true;
+            const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled")]
+              .filter(item => getComputedStyle(item.closest("section") ?? item).display !== "none");
+            const active = items.findIndex(item => item === event.target);
+            const next = event.key === "ArrowDown" ? active + 1 : active <= 0 ? items.length - 1 : active - 1;
+            items[next % items.length]?.focus();
+            return;
+          }
+          if (event.key !== "Escape" || !event.currentTarget.open) return;
+          event.stopPropagation();
+          event.currentTarget.open = false;
+          event.currentTarget.querySelector("summary")?.focus();
+        }}>
+          <summary title="更多" aria-label="更多"><Icon name="more" />更多</summary>
+          <div className="channel-tool-groups">
+            {channelToolGroups.map(group => <section key={group.label} aria-label={group.label} data-group={group.label === "协作" ? "project" : undefined}>
+              <h3>{group.label}</h3>
+              <div>{group.tools.map(tool => channelTool(tool, "menu"))}</div>
+            </section>)}
+          </div>
+        </details>}
+      </nav>}
+    </header>}
+    chat={<>
       {status === "offline" && <div className="connection-warning" role="status">连接中断，正在重连</div>}
       {path ? <Chat key={`${location}:${restoredChat}`} path={path} subareaId={subareaId} onLocate={locateMessage}
         renderSubarea={id => {
@@ -532,7 +619,11 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
             projects.data ? "在左侧新建项目或打开已有文件夹。" : "正在加载工作台…")}</p>
         </div>}
     </>}
-    context={scopedPage ? operationPanel : contextPanel && path ? <>
+    context={contextPanel === "history" && inlineSearch && path ? <HistorySearch key={`${path}:history`} embedded path={path} members={members.data} channelName={channel?.name}
+      revision={revision("message", scope)} sessions={historySessions} tasks={taskById}
+      request={searchRequest?.path === path ? searchRequest : undefined}
+      onClose={() => setPanel(undefined)} onJump={channelJump} onLocate={locateMessage} /> :
+      scopedPage ? operationPanel : contextPanel && path ? <>
       <header className="im-context-header">
         <Icon name={contextPanel === "history" ? "search" : contextPanel} />
         <h2>{contextPanels[contextPanel]}</h2>

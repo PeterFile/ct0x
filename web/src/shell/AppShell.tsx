@@ -8,7 +8,7 @@ const connection = { connecting: "正在连接", live: "在线", offline: "正�
 
 export function AppShell({
   inbox,
-  projects, chat, context, page, pane, pageId, contextId, contextLabel, title, status, navigation, notice, layout,
+  projects, header, chat, context, page, pane, pageId, contextId, contextLabel, title, status, navigation, notice, layout,
   onNavigate, onList, onChat,
   projectTools,
 }: AppShellProps) {
@@ -17,6 +17,7 @@ export function AppShell({
   const listOnly = narrow && pane === "list";
   const projectsVisible = !pageId && (layout === "full" || listOnly);
   const contextVisible = !pageId && !listOnly && !!contextId;
+  const headerVisible = !pageId && !listOnly && !!header && !(narrow && contextVisible);
   const chatVisible = !pageId && !listOnly && !(narrow && contextVisible);
   const sectionId = pageId ? "workspace-page" : contextVisible ? "channel-context" : pane === "list" ? "project-list" : "channel-chat";
   const destination = `${sectionId}:${pageId ?? contextId ?? ""}:${chatVisible}`;
@@ -24,6 +25,12 @@ export function AppShell({
   const origin = useRef<HTMLElement | null>(null);
   const returnRoute = useRef<string | undefined>(undefined);
   const workspaceLabel = navigation.find(item => item.id === pageId)?.label ?? "工作区";
+
+  function captureOrigin(target: EventTarget | null) {
+    if (target instanceof Element) {
+      origin.current = target.closest(".channel-more")?.querySelector("summary") ?? target.closest("button, summary");
+    }
+  }
 
   function returnToChat() {
     returnRoute.current = pageId;
@@ -50,6 +57,7 @@ export function AppShell({
     if (previous.current === destination) return;
     previous.current = destination;
     if (chatVisible && document.activeElement?.matches(".composer-line textarea")) return;
+    if (headerVisible && (contextId === "history" || sectionId === "channel-chat") && document.activeElement?.matches(".channel-search-input")) return;
     if (returnRoute.current) {
       const trigger = shell.current?.querySelector<HTMLElement>(`[data-route="${returnRoute.current}"]`)
         ?? shell.current?.querySelector<HTMLElement>('[data-route="providers"]');
@@ -61,13 +69,13 @@ export function AppShell({
     }
     const section = shell.current?.querySelector<HTMLElement>(`#${sectionId}`);
     if (sectionId === "channel-chat" && origin.current && origin.current.getClientRects().length &&
-      (section?.contains(origin.current) || origin.current.closest(".project-tools"))) {
+      (section?.contains(origin.current) || origin.current.closest(".project-tools") || origin.current.closest(".im-header-slot"))) {
       origin.current.focus({ preventScroll: true });
       origin.current = null;
     } else if (section && !section.contains(document.activeElement)) {
       section.focus({ preventScroll: true });
     }
-  }, [destination, sectionId, chatVisible]);
+  }, [destination, sectionId, chatVisible, headerVisible, contextId]);
 
   function navButton(item: ShellNavigation, compact = false) {
     if (compact && item.id === "journal" && !item.reminder) return null;
@@ -92,7 +100,7 @@ export function AppShell({
     }}
     onMouseDownCapture={event => {
       if (!narrow && event.target instanceof Element && document.activeElement?.matches(".composer-line textarea") &&
-        event.target.closest(".channel-nav > button:not(.channel-search), .im-context-header > button, .ops-title > button")) event.preventDefault();
+        event.target.closest(".channel-nav > button:not(.channel-search), .im-context-header > button, .history-header > button, .ops-title > button")) event.preventDefault();
     }}
     onKeyDown={event => {
       if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
@@ -127,13 +135,10 @@ export function AppShell({
       {navigation.filter(item => item.id === "runs" || item.id === "reconcile" || item.id === "journal").map(item => navButton(item))}
     </nav>}
     <main className="ws-main" hidden={!pageId && listOnly}>
+      <div className="im-header-slot" hidden={!headerVisible} onClickCapture={event => captureOrigin(event.target)}>{header}</div>
       <section id="workspace-page" className="ws-global" key={pageId} aria-label={workspaceLabel} tabIndex={-1} hidden={!pageId}>{page}</section>
       <section id="channel-chat" className="im-chat" aria-label="频道聊天" tabIndex={-1} hidden={!chatVisible}
-        onClickCapture={event => {
-          if (event.target instanceof Element) {
-            origin.current = event.target.closest(".channel-more")?.querySelector("summary") ?? event.target.closest("button, summary");
-          }
-        }}>{chat}</section>
+        onClickCapture={event => captureOrigin(event.target)}>{chat}</section>
       <aside id="channel-context" className="im-context" aria-label="频道详情" tabIndex={-1} hidden={!contextVisible}>
         {contextLabel ? <section aria-label={contextLabel} key={contextId}>{context}</section> : context}
       </aside>

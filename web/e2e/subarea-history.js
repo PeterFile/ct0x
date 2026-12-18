@@ -29,7 +29,6 @@ async page => {
   await button("测试 / 群 / " + title, inbox).waitFor();
   await button("关闭收件箱", inbox).click();
   const jump = async n => {
-    await button("搜索历史").click();
     const search = page.getByRole("searchbox", { name: "搜索历史" });
     await search.fill(record(n));
     await search.press("Enter");

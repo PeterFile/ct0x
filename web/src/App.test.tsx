@@ -789,9 +789,9 @@ describe("原生工作台", () => {
     fireEvent.click(screen.getByRole("button", { name: "成员" }));
     const directory = within(screen.getByRole("complementary", { name: "频道详情" }));
     expect(identity(directory.getByText("林间").closest("article")!)).toEqual(lin);
-    fireEvent.click(screen.getByRole("button", { name: "搜索历史" }));
-    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "原消息" } });
-    fireEvent.click(screen.getByRole("button", { name: "搜索" }));
+    const search = screen.getByRole("searchbox", { name: "搜索历史" });
+    fireEvent.change(search, { target: { value: "原消息" } });
+    fireEvent.submit(search.closest("form")!);
     expect(identity(await screen.findByRole("button", { name: /林间.*跳转/ }))).toEqual(lin);
   });
 
@@ -918,39 +918,58 @@ describe("原生工作台", () => {
     expect(writes[2]).toMatchObject({ path: `${c("p1")}/members/m3`, method: "DELETE" });
   });
 
-  it("重复点搜索会聚焦当前输入，跳转后恢复当前频道的结果页、位置和选中项", async () => {
+  it("频道顶栏固定在主区域顶部，内联搜索支持跳转恢复与清除", async () => {
     const { options, reads } = setup();
     options.historyPaged = true;
-    render(<App />);
+    const { container } = render(<App />);
     await openChannel();
-    const open = () => fireEvent.click(screen.getByRole("button", { name: "搜索历史" }));
-    open();
+    const expectStationaryHeader = () => {
+      const main = container.querySelector(".ws-main")!;
+      const slot = main.querySelector<HTMLElement>(":scope > .im-header-slot")!;
+      const header = slot.querySelector(".im-chat-header")!;
+      const chat = container.querySelector("#channel-chat")!;
+      expect(slot).not.toBeNull();
+      expect(header).not.toBeNull();
+      expect(chat.contains(header)).toBe(false);
+      expect(slot.contains(screen.getByRole("searchbox", { name: "搜索历史" }))).toBe(true);
+    };
+    expectStationaryHeader();
+    fireEvent.click(screen.getByRole("button", { name: "成员" }));
+    expectStationaryHeader();
     const input = screen.getByRole("searchbox", { name: "搜索历史" });
-    expect(input).toHaveFocus();
+    fireEvent.focus(input);
+    expect(screen.getByRole("region", { name: "搜索建议" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "查看最近消息" })).toBeVisible();
     fireEvent.change(input, { target: { value: "订单" } });
-    fireEvent.click(screen.getByRole("button", { name: "搜索" }));
+    fireEvent.click(screen.getByRole("button", { name: "搜索 订单" }));
+    expect(screen.getAllByRole("searchbox")).toHaveLength(1);
+    expectStationaryHeader();
     fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
     const hit = await screen.findByRole("button", { name: /第二组搜索结果/ });
-    hit.focus();
-    open();
-    expect(input).toHaveFocus();
     expect(input).toHaveValue("订单");
-    expect(screen.getAllByRole("searchbox")).toHaveLength(1);
     expect(hit).toBeVisible();
     const results = screen.getByRole("region", { name: "搜索结果" });
     results.scrollTop = 180;
     fireEvent.scroll(results);
     fireEvent.click(hit);
-    expect(screen.queryByRole("searchbox")).toBeNull();
+    expect(screen.queryByRole("region", { name: "搜索结果" })).toBeNull();
+    expect(screen.getByRole("searchbox", { name: "搜索历史" })).toHaveValue("订单");
     expect((await screen.findByText(message.content)).closest("article")).toHaveAttribute("data-located", "true");
-    open();
-    expect(screen.getByRole("searchbox")).toHaveValue("订单");
+    fireEvent.focus(screen.getByRole("searchbox", { name: "搜索历史" }));
+    fireEvent.click(screen.getByRole("button", { name: /返回上次结果.*订单/ }));
+    expect(screen.getAllByRole("searchbox")).toHaveLength(1);
+    expect(screen.getByRole("searchbox", { name: "搜索历史" })).toHaveValue("订单");
     const restored = await screen.findByRole("button", { name: /第二组搜索结果/ });
     expect(restored).toHaveAttribute("aria-current", "true");
     expect(screen.getByRole("region", { name: "搜索结果" }).scrollTop).toBe(180);
     expect(reads.filter(path => path.includes("before=older"))).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: "上一页" }));
     expect(await screen.findByText("第一组搜索结果")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "清除搜索" }));
+    expect(screen.getByRole("searchbox", { name: "搜索历史" })).toHaveValue("");
+    expect(screen.queryByRole("region", { name: "搜索结果" })).toBeNull();
+    fireEvent.focus(screen.getByRole("searchbox", { name: "搜索历史" }));
+    expect(screen.queryByRole("button", { name: /返回上次结果/ })).toBeNull();
   });
 
   it("草拟的新搜索词和已查询的词分别恢复，跨项目与频道不串用", async () => {
@@ -958,25 +977,28 @@ describe("原生工作台", () => {
     options.historyPaged = true;
     render(<App />);
     await openChannel();
-    const open = () => fireEvent.click(screen.getByRole("button", { name: "搜索历史" }));
-    open();
-    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "订单" } });
-    fireEvent.click(screen.getByRole("button", { name: "搜索" }));
+    const searchbox = () => screen.getByRole("searchbox", { name: "搜索历史" });
+    fireEvent.change(searchbox(), { target: { value: "订单" } });
+    fireEvent.submit(searchbox().closest("form")!);
     await screen.findByText("第一组搜索结果");
-    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "文件名" } });
+    fireEvent.change(searchbox(), { target: { value: "文件名" } });
     fireEvent.click(screen.getByRole("button", { name: "成员" }));
-    open();
-    expect(screen.getByRole("searchbox")).toHaveValue("文件名");
+    fireEvent.focus(searchbox());
+    fireEvent.click(screen.getByRole("button", { name: /返回上次结果.*订单/ }));
+    expect(searchbox()).toHaveValue("文件名");
     await screen.findByText("第一组搜索结果");
     for (const [project, channel] of [["支付", "规划"], ["结算", "告警"]]) {
       await openChannel(project, channel);
-      open();
-      expect(screen.getByRole("searchbox")).toHaveValue("");
+      expect(searchbox()).toHaveValue("");
+      fireEvent.focus(searchbox());
+      expect(screen.queryByRole("button", { name: /返回上次结果/ })).toBeNull();
       expect(screen.queryByText("第一组搜索结果")).toBeNull();
     }
     await openChannel();
-    open();
-    expect(screen.getByRole("searchbox")).toHaveValue("文件名");
+    expect(searchbox()).toHaveValue("文件名");
+    fireEvent.focus(searchbox());
+    fireEvent.click(screen.getByRole("button", { name: /返回上次结果.*订单/ }));
+    expect(searchbox()).toHaveValue("文件名");
     await screen.findByText("第一组搜索结果");
     const searches = reads.filter(read => read.includes("/history?")).map(read => new URL(read, "http://localhost"));
     expect(searches.map(url => [url.pathname, url.searchParams.get("q")])).toEqual(Array(3).fill([`${c("p1")}/history`, "订单"]));
@@ -1017,9 +1039,9 @@ describe("原生工作台", () => {
     expect(writes[0]).toMatchObject({ path: `${base}/projects`, body: { name: "调查", root_path: "/tmp/investigation" } });
     expect(writes[0].body).not.toHaveProperty("default_policy_tier");
     await openChannel();
-    fireEvent.click(screen.getByRole("button", { name: "搜索历史" }));
-    fireEvent.change(screen.getByRole("searchbox", { name: "搜索历史" }), { target: { value: "测试" } });
-    fireEvent.click(screen.getByRole("button", { name: "搜索" }));
+    const search = screen.getByRole("searchbox", { name: "搜索历史" });
+    fireEvent.change(search, { target: { value: "测试" } });
+    fireEvent.submit(search.closest("form")!);
     expect(await screen.findByText("第一组搜索结果")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
     expect(await screen.findByText("第二组搜索结果")).toBeVisible();
