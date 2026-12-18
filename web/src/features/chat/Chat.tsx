@@ -109,6 +109,7 @@ type Props = {
   path: string;
   subareaId?: string;
   onLocate?: (message: Message) => void;
+  tasksById?: ReadonlyMap<string, Task>;
   renderSubarea?: (id: string) => ReactNode;
   members: Member[];
   messageRevision: number;
@@ -149,7 +150,7 @@ export function Chat({
   jump, mention, decisionsByMessage, answersByMessage, onAnswerHistory, onSubareaHistory, activity, activityFresh = false,
   uploads, onUpload, onRetryUpload, onRemoveUpload,
   onDecision, onAnswer,
-  taskReference, onTaskReferenced, onOpenTask, onSent,
+  taskReference, onTaskReferenced, onOpenTask, onSent, tasksById,
 }: Props) {
   const draftKey = draftStorageKey(streamKey(path, subareaId));
   const messagesPath = `${path}/messages`;
@@ -171,7 +172,7 @@ export function Chat({
   const timeline = useTimeline(path, visible, feed, jump, subareaId, onLocate, layoutSignal);
   const scrollReveal = useScrollReveal(timeline.list, visible, streamKey(path, subareaId), timeline.rememberScroll);
   const hasAnswers = feed.items.some(item => item.source_kind === "local_user_policy" && item.reply_to_message_id);
-  const hasEntries = feed.items.some(item => item.subarea_entry);
+  const hasEntries = !subareaId && feed.items.some(item => item.subarea_entry || item.task_id);
   useEffect(() => {
     setMessageMenu(null);
   }, [path, subareaId]);
@@ -537,6 +538,7 @@ export function Chat({
             };
             const syncAction = !readOnly && !subareaId && !message.subarea_id && message.source_kind === "local_user_chat"
               ? () => setSyncId(message.id) : undefined;
+            const linkedTask = message.task_id && tasksById?.get(message.task_id);
             const taskId = message.task_id && latestTaskMessages.get(message.task_id) === message.id ? message.task_id : undefined;
             const canDecision = Boolean(!readOnly && decision && !questionCard);
             const openMessageMenu = (event: MouseEvent<HTMLElement>) => {
@@ -603,8 +605,13 @@ export function Chat({
                   {questionCard || <MessageContent content={message.content} path={path} onPreview={setPreview} recipients={message.recipient_member_ids} names={names}
                     discussion={message.source_kind === "member" && !message.task_id && !decision} />}
                   <ReferenceList items={message.references} onOpenTask={onOpenTask} />
-                  {message.task_id && latestTaskMessages.get(message.task_id) === message.id && <button type="button" className="message-task" onClick={() => onOpenTask(message.task_id!)}>
-                    <Icon name="tasks" size={15} />查看关联任务
+                  {taskId && <button type="button" className="message-task" aria-label="查看关联任务" onClick={() => onOpenTask(taskId)}>
+                    <Icon name="tasks" size={15} />
+                    {linkedTask ? <>
+                      <strong title={linkedTask.title}>{linkedTask.title}</strong>
+                      <span>{taskStatusLabel(linkedTask)}</span>
+                      <span>{linkedTask.assignee_member_id ? names.get(linkedTask.assignee_member_id)?.recipient ?? "负责人不可用" : "待分派"}</span>
+                    </> : "查看关联任务"}
                   </button>}
                   {files?.map(run =>
                     <ChangeSummary key={run.run_id} run={run} onLocate={timeline.locate} />)}

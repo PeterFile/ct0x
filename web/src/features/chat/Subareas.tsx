@@ -17,6 +17,7 @@ export type SubareaView = "full" | "split";
 export type SubareaContext = {
   path: string;
   tasks?: Task[];
+  onDetails?: (id: string) => void;
   error?: string;
   current?: string;
   members: Member[];
@@ -103,6 +104,10 @@ export function SubareaEntry({ task, context, preview }: { task: Task; context: 
         <span data-state={taskStatusState(task)}>{taskStatusLabel(task)}</span>
         {!!unread && <span className="subarea-unread" aria-label={unread + " 条未读"}>{unread}</span>}
       </button>
+      {!preview && context.onDetails && <button type="button" className="subarea-details"
+        aria-label="查看任务详情" title="查看任务详情" onClick={() => context.onDetails?.(task.id)}>
+        <Icon name="panelRight" size={16} />
+      </button>}
       {(count > 0 || receipts.length > 0) && <button type="button" aria-label={task.title + "，" + action}
         className="subarea-questions" data-pending={count > 0} aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}>{action}<Icon name="down" size={14} /></button>}

@@ -165,7 +165,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const layout = capacity === "split" && !panel && !showSplitSubarea ? "full" : capacity;
   const inlineSearch = !mobile && !compactSearch;
   const showSubareas = subareaId || path === subareaChannel || panel === "history";
-  const tasks = useCatalog<Task>(path && showSubareas ? path + "/tasks" : "", revision("task", scope) + revision("turn", scope) + Number(status === "live"));
+  const tasks = useCatalog<Task>(path && showSubareas ? path + "/tasks" : "", revision("task", scope) + revision("turn", scope) + revision("decision", scope) + Number(status === "live"));
   const taskById = useMemo(() => new Map(tasks.data?.map(task => [task.id, task])), [tasks.data]);
   const activeTask = subareaId ? taskById.get(subareaId) : undefined;
   const scopedPage = !page && path && panel && panel in channelOperations ? panel as keyof typeof channelOperations : undefined;
@@ -558,7 +558,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     readOnly: scopeArchived, unread: summary.byPath,
     questions: decisions.error || scopeArchived ? [] : channelItems, receipts: answers ?? [],
     view: subareaView, onViewChange: setSubareaView,
-    onAnswer: refreshDecisions, onOpen: openSubarea, onRefresh: () => { invalidate("task"); invalidate("message"); },
+    onAnswer: refreshDecisions, onOpen: openSubarea, onDetails: openTask, onRefresh: () => { invalidate("task"); invalidate("message"); },
   };
   const trimmedSearch = searchInput.trim();
   const savedSearch = path ? historySessions.get(path)?.page : undefined;
@@ -586,7 +586,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       mention={!composerOnly && mention?.path === path && mention.subareaId === areaId ? mention : undefined}
       taskReference={primary && taskReference?.path === path ? taskReference : undefined}
       onTaskReferenced={primary ? ticket => setTaskReference(current => current?.ticket === ticket ? undefined : current) : undefined}
-      onOpenTask={openTask}
+      onOpenTask={openTask} tasksById={taskById}
       uploads={chatUploads.uploads.filter(entry => entry.path === path && entry.subareaId === areaId)}
       onUpload={files => chatUploads.add(path, files, areaId)}
       onRetryUpload={entry => void chatUploads.retry(entry)} onRemoveUpload={chatUploads.remove}

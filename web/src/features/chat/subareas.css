@@ -196,6 +196,17 @@
 .message-subarea .subarea-row:has([aria-current=true]),
 .message-subarea .subarea-open:hover:not(:disabled) { background: transparent; }
 .message-subarea .subarea-open { padding: 0; min-height: 24px; }
+.message-subarea .subarea-details { color: var(--color-muted); padding-inline: 5px; }
+@container chat (max-width: 540px) {
+  .message-subarea .subarea-open {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    text-align: left;
+  }
+  .message-subarea .subarea-open > svg { display: none; }
+  .message-subarea .subarea-open strong { grid-column: 1 / -1; }
+  .message-subarea .subarea-open .subarea-owner { display: block; max-width: none; }
+}
 .message-subarea .subarea-questions { padding: 2px 6px; min-height: 24px; }
 .message-subarea[data-located=true] {
   background: var(--color-brand-soft);
