@@ -803,6 +803,21 @@ describe("原生工作台", () => {
     expect(await screen.findByRole("heading", { name: "修复旧版 CSV 导出列顺序" })).toBeVisible();
   });
 
+  it("返回任务列表后可从同一聊天入口重新打开详情", async () => {
+    const { feed } = setup();
+    feed[0] = { ...message, task_id: "t1" };
+    render(<App />);
+    await openChannel();
+    const open = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "查看关联任务" }));
+      return screen.findByRole("heading", { name: "修复旧版 CSV 导出列顺序" });
+    };
+    expect(await open()).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "返回任务列表" }));
+    expect(screen.getByRole("region", { name: "任务列表" })).toBeVisible();
+    expect(await open()).toBeVisible();
+  });
+
   it("整页子区打开详情时只移动一个输入框，关闭后恢复草稿", async () => {
     setup();
     render(<App />);
