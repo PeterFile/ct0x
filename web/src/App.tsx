@@ -164,8 +164,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const showSplitSubarea = Boolean(mainShowsChannel && !page && !panel);
   const layout = capacity === "split" && !panel && !showSplitSubarea ? "full" : capacity;
   const inlineSearch = !mobile && !compactSearch;
-  const showSubareas = subareaId || path === subareaChannel || panel === "history";
-  const tasks = useCatalog<Task>(path && showSubareas ? path + "/tasks" : "", revision("task", scope) + revision("turn", scope) + revision("decision", scope) + Number(status === "live"));
+  const tasks = useCatalog<Task>(path ? path + "/tasks" : "", revision("task", scope) + revision("turn", scope) + revision("decision", scope) + Number(status === "live"));
   const taskById = useMemo(() => new Map(tasks.data?.map(task => [task.id, task])), [tasks.data]);
   const activeTask = subareaId ? taskById.get(subareaId) : undefined;
   const scopedPage = !page && path && panel && panel in channelOperations ? panel as keyof typeof channelOperations : undefined;

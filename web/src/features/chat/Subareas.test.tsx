@@ -82,6 +82,18 @@ beforeEach(() => {
   });
 });
 
+it("首屏没有任务消息时顶栏仍显示子区和待答状态", async () => {
+  const fetch = globalThis.fetch;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => url.includes("/messages")
+    ? Promise.resolve(Response.json({ items: [main] })) : fetch(url, init));
+  render(<App />);
+  await screen.findByText(main.content);
+  await waitFor(() => expect(button("子区")).toHaveTextContent(/子区.*1 项待答/));
+  expect(reads.some(url => url.includes("/tasks"))).toBe(true);
+  fireEvent.click(button("子区"));
+  expect(await screen.findByText(task.title)).toBeVisible();
+});
+
 it("主频道和子区分别恢复输入，引用跳转、翻页和实时补读只进入目标消息流", async () => {
   const app = render(<App />);
   await screen.findByText(main.content, {}, { timeout: 5000 });
