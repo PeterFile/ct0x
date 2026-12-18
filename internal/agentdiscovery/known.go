@@ -34,7 +34,7 @@ var known = []Known{
 	{ID: "omp", Name: "omp", Bin: "omp", Website: "https://github.com/can1357/oh-my-pi", Description: "oh-my-pi, a Pi fork with multi-role model routing and IDE integration."},
 	{ID: "devin", Name: "Devin", Bin: "devin", Website: "https://devin.ai/", Description: "Cognition's autonomous AI software engineering agent."},
 	{ID: "hermes", Name: "Hermes Agent", Bin: "hermes", Website: "https://github.com/NousResearch/hermes-agent", Description: "Nous Research's self-improving AI agent with persistent memory and skills."},
-	{ID: "kimi", Name: "Kimi Code", Bin: "kimi", Website: "https://www.kimi.com/code?aff=magpie", Description: "Moonshot AI's coding agent CLI for terminal software development."},
+	{ID: "kimi", Name: "Kimi Code", Bin: "kimi", Website: "https://www.kimi.com/code", Description: "Moonshot AI's coding agent CLI for terminal software development."},
 	{ID: "qwen", Name: "Qwen Code", Bin: "qwen", Website: "https://github.com/QwenLM/qwen-code", Description: "Alibaba Qwen's open-source terminal coding agent."},
 	{ID: "muse", Name: "Muse Code", Bin: "muse", Website: "https://developer.meta.com/ai/products/muse-code", Description: "Meta's sandboxed terminal coding agent."},
 	{ID: "oi", Name: "oi", Bin: "oi", Website: "https://oi.egoist.dev/", Description: "Minimalist terminal coding agent by egoist."},

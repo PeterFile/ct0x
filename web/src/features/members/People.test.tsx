@@ -180,7 +180,7 @@ const pi: ProviderStatus = {
   id: "pi", name: "Pi", install: "installed", account: "logged_in", connectivity: "unchecked", transport: "rpc",
   trust: "trusted_local", mcp_tool_route: false, checked_at: created_at,
   capabilities: { resume: false, append_input: false, mcp: false, compact: false, usage: false, sandbox: false },
-  pi_models: [{ provider: "magpie", model: "group/deepseek" }, { provider: "magpie", model: "group/second" }],
+  pi_models: [{ provider: "gateway", model: "group/deepseek" }, { provider: "gateway", model: "group/second" }],
 };
 const codex = { ...pi, id: "codex", name: "Codex", transport: "app-server", pi_models: undefined };
 
@@ -216,17 +216,17 @@ it("用键盘搜索和选择 Agent，取消搜索保留原值，人工终端不�
 
 it("Pi 模板可覆盖模型或沿用 Agent 设置，切换 Agent 不带入旧模型", async () => {
   const profile: AgentProfile = {
-    id: "template", workspace_id: "w", name: "林青", role: "开发", provider_id: "pi", model: "magpie/group/second",
+    id: "template", workspace_id: "w", name: "林青", role: "开发", provider_id: "pi", model: "gateway/group/second",
     tools: [], created_at, updated_at: created_at,
   };
   const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json(profile));
   vi.stubGlobal("fetch", save);
   const onMutation = vi.fn();
   render(<Profiles profiles={[profile]} providers={[pi, codex]} onMutation={onMutation} />);
-  for (const model of ["magpie/group/deepseek", ""]) {
+  for (const model of ["gateway/group/deepseek", ""]) {
     fireEvent.click(screen.getByRole("button", { name: "编辑模板" }));
     const runner = screen.getByRole("combobox", { name: "Agent" });
-    expect(screen.getByLabelText("模型")).toHaveValue("magpie/group/second");
+    expect(screen.getByLabelText("模型")).toHaveValue("gateway/group/second");
     fireEvent.click(runner);
     fireEvent.click(screen.getByRole("option", { name: /Codex/ }));
     expect(screen.getByLabelText("模型")).toHaveValue("沿用 Agent 默认模型");

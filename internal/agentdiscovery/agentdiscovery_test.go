@@ -1,8 +1,10 @@
 package agentdiscovery
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -17,6 +19,26 @@ func TestCatalogIsUnique(t *testing.T) {
 		}
 		ids[agent.ID] = true
 		bins[agent.Bin] = true
+		for _, field := range []string{agent.ID, agent.Name, agent.Bin, agent.Website, agent.Description} {
+			if strings.Contains(strings.ToLower(field), "magpie") {
+				t.Fatalf("%s contains upstream identifier %q", agent.ID, field)
+			}
+		}
+		if agent.Website != "" {
+			parsed, err := url.Parse(agent.Website)
+			if err != nil || parsed.Scheme != "https" && parsed.Scheme != "http" || parsed.Host == "" {
+				t.Fatalf("%s has bad link %q", agent.ID, agent.Website)
+			}
+			if strings.Contains(strings.ToLower(parsed.Path), "/invite/") {
+				t.Fatalf("%s has invite link %q", agent.ID, agent.Website)
+			}
+			for key := range parsed.Query() {
+				lower := strings.ToLower(key)
+				if lower == "aff" || lower == "ref" || strings.HasPrefix(lower, "utm_") {
+					t.Fatalf("%s has tracking query param %q in %q", agent.ID, key, agent.Website)
+				}
+			}
+		}
 	}
 	for _, id := range []string{"claude", "codex", "gemini", "cursor", "cline", "pi", "opencode"} {
 		if !ids[id] {

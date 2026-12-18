@@ -2,6 +2,7 @@ package providerdir
 
 import (
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -20,6 +21,11 @@ func TestPresetsAreUniqueAndComplete(t *testing.T) {
 		default:
 			t.Fatalf("%s has kind %q", entry.ID, entry.Kind)
 		}
+		for _, field := range []string{entry.ID, entry.Name, entry.Website, entry.KeysURL, entry.Note} {
+			if strings.Contains(strings.ToLower(field), "magpie") {
+				t.Fatalf("%s contains upstream identifier %q", entry.ID, field)
+			}
+		}
 		for _, link := range []string{entry.Website, entry.KeysURL} {
 			if link == "" {
 				continue
@@ -27,6 +33,15 @@ func TestPresetsAreUniqueAndComplete(t *testing.T) {
 			parsed, err := url.Parse(link)
 			if err != nil || parsed.Scheme != "https" && parsed.Scheme != "http" || parsed.Host == "" {
 				t.Fatalf("%s has bad link %q", entry.ID, link)
+			}
+			if strings.Contains(strings.ToLower(parsed.Path), "/invite/") {
+				t.Fatalf("%s has invite link %q", entry.ID, link)
+			}
+			for key := range parsed.Query() {
+				lower := strings.ToLower(key)
+				if lower == "aff" || lower == "ref" || strings.HasPrefix(lower, "utm_") {
+					t.Fatalf("%s has tracking query param %q in %q", entry.ID, key, link)
+				}
 			}
 		}
 	}

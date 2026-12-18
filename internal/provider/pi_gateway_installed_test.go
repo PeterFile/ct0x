@@ -164,9 +164,9 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 	}))
 	defer server.Close()
 	for name, data := range map[string]string{
-		"auth.json":     `{"magpie":{"type":"api_key","key":"offline-only"},"other":{"type":"api_key","key":"other-offline"}}`,
-		"settings.json": `{"defaultProvider":"magpie","defaultModel":"group/deepseek"}`,
-		"models.json":   fmt.Sprintf(`{"providers":{"other":{"baseUrl":%q,"api":"openai-completions","models":[{"id":"magpie/group/deepseek"}]},"magpie":{"baseUrl":%q,"api":"openai-completions","models":[{"id":"group/deepseek","contextWindow":128000},{"id":"group/second","contextWindow":128000}]}}}`, other.URL+"/v1", server.URL+"/v1"),
+		"auth.json":     `{"gateway":{"type":"api_key","key":"offline-only"},"other":{"type":"api_key","key":"other-offline"}}`,
+		"settings.json": `{"defaultProvider":"gateway","defaultModel":"group/deepseek"}`,
+		"models.json":   fmt.Sprintf(`{"providers":{"other":{"baseUrl":%q,"api":"openai-completions","models":[{"id":"gateway/group/deepseek"}]},"gateway":{"baseUrl":%q,"api":"openai-completions","models":[{"id":"group/deepseek","contextWindow":128000},{"id":"group/second","contextWindow":128000}]}}}`, other.URL+"/v1", server.URL+"/v1"),
 	} {
 		if err := os.WriteFile(filepath.Join(home, name), []byte(data), 0600); err != nil {
 			t.Fatal(err)
@@ -182,7 +182,7 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	selected := domain.PiModel{Provider: "magpie", Model: "group/deepseek"}
+	selected := domain.PiModel{Provider: "gateway", Model: "group/deepseek"}
 	status, err := p.ProbeProvider(t.Context(), "pi")
 	if err != nil || status.Account != domain.AccountLoggedIn || status.PiResolvedModel != selected || status.PiDefaultModel != selected || len(status.PiModels) != 3 || !status.PiModels[0].LocalHTTP || requests.Load() != 0 || handshakes.Load() != 0 {
 		t.Fatalf("discovery %s, %s, candidates=%v, requests=%d: %v", status.Account, status.Evidence, status.PiModels, requests.Load(), err)
@@ -197,7 +197,7 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 			}
 			return nil
 		})
-		if err != nil || reply.State != domain.RunSucceeded || reply.Provider == nil || reply.Provider.PiModel.Provider != "magpie" || reply.Provider.PiModel.Model != model || reply.Provider.Outcome != domain.ModelResponse || !text || reply.Text != "固定本机回执" {
+		if err != nil || reply.State != domain.RunSucceeded || reply.Provider == nil || reply.Provider.PiModel.Provider != "gateway" || reply.Provider.PiModel.Model != model || reply.Provider.Outcome != domain.ModelResponse || !text || reply.Text != "固定本机回执" {
 			t.Fatalf("model=%s state=%s reason=%q activity=%t error=%v", model, reply.State, reply.Reason, text, err)
 		}
 		if req.SessionID == "gateway-native" && (!activity || !returned.Load()) {
@@ -224,13 +224,13 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 	if result := r.PiRouteObservation(status); result == nil || result.Reason != piStructuredUnavailable.Message {
 		t.Fatalf("missing route rejection: %+v", result)
 	}
-	req.Model, req.SessionID = "magpie/group/second", "gateway-override"
+	req.Model, req.SessionID = "gateway/group/second", "gateway-override"
 	run(t, req, "group/second")
 	t.Run("native", func(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(work, "source.txt"), []byte("synthetic-native-content"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		req.Model, req.SessionID = "magpie/group/deepseek", "gateway-native"
+		req.Model, req.SessionID = "gateway/group/deepseek", "gateway-native"
 		read.Store(true)
 		run(t, req, "group/deepseek")
 	})
@@ -310,13 +310,13 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 	if handshakes.Load() != structured.Load() {
 		t.Fatalf("structured requests=%d handshake=%d", structured.Load(), handshakes.Load())
 	}
-	p.UsePiModel(domain.PiModel{Provider: "other", Model: "magpie/group/deepseek"})
+	p.UsePiModel(domain.PiModel{Provider: "other", Model: "gateway/group/deepseek"})
 	status, err = p.ProbeProvider(t.Context(), "pi")
 	if err != nil || status.PiResolvedModel.Provider != "other" || status.PiDefaultModel != selected {
 		t.Fatal("ambiguous provider setup failed")
 	}
 	before := requests.Load()
-	req = domain.RunRequest{ProviderID: "pi", SessionID: "gateway-qualified", Prompt: "固定请求", CWD: work, Model: "magpie/group/deepseek"}
+	req = domain.RunRequest{ProviderID: "pi", SessionID: "gateway-qualified", Prompt: "固定请求", CWD: work, Model: "gateway/group/deepseek"}
 	run(t, req, "group/deepseek")
 	if otherRequests.Load() != 0 || requests.Load() != before+1 {
 		t.Fatal("qualified choice sent to bare ID on another provider")

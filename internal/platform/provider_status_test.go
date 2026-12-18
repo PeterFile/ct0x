@@ -795,7 +795,7 @@ func TestProviderCompactionEvidenceStaysWithExecutedSelection(t *testing.T) {
 
 func TestPiProfileMemberCanResumeRunnerDefault(t *testing.T) {
 	f := newFixture(t)
-	profile, err := f.s.SaveProfile(f.ctx, "", domain.ProfileInput{Name: "local", Role: "review", ProviderID: "pi", Model: "magpie/group/deepseek", ThinkingLevel: "high"}, key("model-profile"))
+	profile, err := f.s.SaveProfile(f.ctx, "", domain.ProfileInput{Name: "local", Role: "review", ProviderID: "pi", Model: "gateway/group/deepseek", ThinkingLevel: "high"}, key("model-profile"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -803,7 +803,7 @@ func TestPiProfileMemberCanResumeRunnerDefault(t *testing.T) {
 	if err != nil || member.Model != profile.Model || member.ThinkingLevel != profile.ThinkingLevel {
 		t.Fatalf("profile model %q err=%v", member.Model, err)
 	}
-	for i, change := range []domain.MemberInput{{UseRunnerThinkingLevel: true}, {ProviderID: "codex"}, {Model: "magpie/another"}} {
+	for i, change := range []domain.MemberInput{{UseRunnerThinkingLevel: true}, {ProviderID: "codex"}, {Model: "gateway/another"}} {
 		updated, err := f.s.SaveMember(f.ctx, f.scope, member.ID, change, key(fmt.Sprintf("model-update-%d", i)))
 		if err != nil || updated.ThinkingLevel != "" || updated.UseRunnerThinkingLevel {
 			t.Fatalf("model=%q provider=%q level=%q err=%v", updated.Model, updated.ProviderID, updated.ThinkingLevel, err)

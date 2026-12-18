@@ -94,9 +94,9 @@ func TestOpenCodeHostConfig(t *testing.T) {
 		}
 		cfgFile := filepath.Join(cfgHome, "opencode", "opencode.json")
 		cfgJSON := `{
-			"model": "magpie/group/deepseek",
+			"model": "gateway/group/deepseek",
 			"providers": {
-				"magpie": {
+				"gateway": {
 					"settings": {
 						"apiKey": "sk-config-secret-stay-ro",
 						"baseURL": "http://127.0.0.1:3425/v1"
@@ -123,7 +123,7 @@ func TestOpenCodeHostConfig(t *testing.T) {
 		t.Setenv("OPENAI_API_KEY", "sk-env-secret")
 
 		cfg := openCodeConfiguredModels()
-		if !cfg.usesConfiguredModel() || !cfg.matchesConfiguredModel("magpie/group/deepseek") {
+		if !cfg.usesConfiguredModel() || !cfg.matchesConfiguredModel("gateway/group/deepseek") {
 			t.Fatal("未识别原生模型")
 		}
 		t.Setenv("OPENCODE_CONFIG_CONTENT", `{"model":"private/chat","provider":{"private":{"options":{"baseURL":"http://gateway.example/v2"}}}}`)
