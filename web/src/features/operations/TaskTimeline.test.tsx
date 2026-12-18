@@ -74,3 +74,15 @@ it("长任务先显示最近三十项，展开早期活动时保留当前状态"
   expect(rows[0]).toHaveTextContent("补充 0");
   expect(rows.at(-1)).toHaveTextContent("补充 36");
 });
+
+it("发起或回复交接不改变负责人，收到新分派后才标记交接", () => {
+  const activity = [event("assigned", "a"), event("handover_request", "user"), event("handover_response", "user")];
+  const pending = taskActivity({ ...task, activity });
+  expect(pending.rows.map(row => row.kind)).toEqual(["assigned", "handover_request", "handover_response"]);
+  expect(pending.members.get("a")).toBe("已接手");
+  const accepted = taskActivity({ ...task, assignee_member_id: "b", activity: [
+    ...activity, event("assigned", "b"), event("succeeded", "a"),
+  ] });
+  expect(accepted.members.get("a")).toBe("已交接");
+  expect(accepted.rows.at(-1)?.previous).toBe("a");
+});

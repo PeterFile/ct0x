@@ -57,10 +57,10 @@ const taskActivity = `WITH completions(attempt_id,at) AS (
  FROM task_work_inputs i LEFT JOIN messages m ON m.id=i.source_message_id
  WHERE i.project_id=?1 AND i.channel_id=?2 AND i.task_id=?3
  UNION ALL
- SELECT 'question',author_member_id,'',question_json->>'text',source_message_id,author_turn_id,created_at
+ SELECT CASE WHEN kind='handover' THEN 'handover_request' ELSE 'question' END,author_member_id,'',question_json->>'text',source_message_id,author_turn_id,created_at
  FROM decisions WHERE project_id=?1 AND channel_id=?2 AND task_id=?3
  UNION ALL
- SELECT 'answer',answer_actor_id,'',answer_text,answer_reply_message_id,'',answered_at
+ SELECT CASE WHEN kind='handover' THEN 'handover_response' ELSE 'answer' END,answer_actor_id,'',answer_text,answer_reply_message_id,'',answered_at
  FROM decisions WHERE project_id=?1 AND channel_id=?2 AND task_id=?3 AND answered_at IS NOT NULL
  UNION ALL
  SELECT 'completed','','','','','',at FROM completions
