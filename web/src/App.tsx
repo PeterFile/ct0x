@@ -116,7 +116,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [searchRequest, setSearchRequest] = useState<{ path: string; term: string; ticket: number }>();
   const searchComposing = useRef(false);
   const searchDebounce = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const searchContext = useRef<{ path: string; panel?: Panel; page?: GlobalPage; inlineSearch: boolean }>({ path: "", inlineSearch: false });
+  const searchContext = useRef<{ path: string; panel?: ActivePanel; page?: GlobalPage; inlineSearch: boolean }>({ path: "", inlineSearch: false });
   const [local, invalidate] = useReducer((current: Record<string, number>, type: EventType | "reset") => ({ ...current, [type]: (current[type] ?? 0) + 1 }), {});
   const [journalRevision, updateJournal] = useReducer((current: number) => current + 1, 0);
   const capacity = useSyncExternalStore(subscribeLayout, layoutCapacity);
@@ -403,6 +403,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setSearchFocused(false);
     const sessionPage = historySessions.get(targetPath)?.page;
     if (current.panel === "history" && sessionPage?.search === term && !sessionPage.cursors.length) return;
+    setFocusedMember(undefined);
     setPanel("history");
     setPane("chat");
     setSearchRequest({ path: targetPath, term, ticket: ++ticket.current });
