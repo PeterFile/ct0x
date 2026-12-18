@@ -326,3 +326,19 @@
   .subarea-dialog .subarea-row .subarea-open { padding-inline: 8px; gap: 6px; }
   .subarea-dialog .subarea-questions { padding-inline: 2px; }
 }
+
+:is(.subarea-open, .subarea-bar) > span[data-state]::before,
+.subarea-split-meta::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 5px;
+  vertical-align: 1px;
+  border-radius: 50%;
+  background: var(--task-dot, var(--color-muted));
+}
+[data-state="running"] { --task-dot: var(--color-warning); }
+[data-state="waiting_answer"], [data-state="pause_requested"] { --task-dot: var(--color-attention); }
+[data-state="failed"], [data-state="blocked"] { --task-dot: var(--color-danger); }
+[data-state="completed"] { --task-dot: var(--color-success); }

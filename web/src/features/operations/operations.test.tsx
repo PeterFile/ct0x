@@ -230,7 +230,7 @@ describe("运维面板出站请求", () => {
     });
     const onClose = vi.fn();
     render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[member]} request={request as ApiRequest} onClose={onClose} />);
-    fireEvent.click(await screen.findByRole("button", { name: "修复导出 · 失败" }));
+    fireEvent.click(await screen.findByRole("button", { name: "修复导出 · 执行失败" }));
     fireEvent.click(await screen.findByText("执行记录与工作树"));
     expect(screen.queryByLabelText("使用 Git 工作树")).toBeNull();
     expect(screen.queryByLabelText("基础提交")).toBeNull();
