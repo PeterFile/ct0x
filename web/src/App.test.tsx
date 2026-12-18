@@ -1479,3 +1479,59 @@ it("无待确认写入时只保留设置中的核对入口，工作区仅一个�
   expect(await screen.findByRole("region", { name: "任务列表" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "查看频道成果" })).toBeNull();
 });
+
+it("打开和关闭右侧详情面板时同步保持聊天底部或阅读锚点，无需等待缩放观察且不闪烁滚动条", async () => {
+  setup();
+  const { container } = render(<App />);
+  await openChannel();
+  const row = (await screen.findByText(message.content)).closest("article")!;
+  const history = screen.getByRole("region", { name: "消息时间线" });
+  const shell = container.querySelector(".ws-shell")!;
+  const narrow = () => shell.hasAttribute("data-context");
+  const width = () => narrow() ? 520 : 880;
+  const content = () => narrow() ? 1360 : 920;
+  const rowY = () => narrow() ? 460 : 280;
+  const height = 240;
+  let top = 680;
+  Object.defineProperties(history, {
+    clientWidth: { get: width },
+    clientHeight: { get: () => height },
+    scrollHeight: { get: content },
+    scrollTop: { get: () => top, set: value => { top = Math.max(0, Math.min(value, content() - height)); } },
+  });
+  history.getBoundingClientRect = () => new DOMRect(0, 80, width(), height);
+  row.getBoundingClientRect = () => new DOMRect(0, 80 + rowY() - top, width(), 120);
+
+  fireEvent.click(screen.getByRole("button", { name: "任务" }));
+  expect(history.scrollTop).toBe(1120);
+  fireEvent.scroll(history);
+  expect(history).not.toHaveAttribute("data-scrolling");
+
+  fireEvent.click(screen.getByRole("button", { name: "关闭详情" }));
+  expect(history.scrollTop).toBe(680);
+  fireEvent.scroll(history);
+  expect(history).not.toHaveAttribute("data-scrolling");
+
+  vi.useFakeTimers();
+  try {
+    history.scrollTop = 310;
+    fireEvent.scroll(history);
+    expect(row.getBoundingClientRect().top - history.getBoundingClientRect().top).toBe(-30);
+    act(() => { vi.advanceTimersByTime(900); });
+    expect(history).not.toHaveAttribute("data-scrolling");
+
+    fireEvent.click(screen.getByRole("button", { name: "成员" }));
+    expect(history.scrollTop).toBe(490);
+    expect(row.getBoundingClientRect().top - history.getBoundingClientRect().top).toBe(-30);
+    fireEvent.scroll(history);
+    expect(history).not.toHaveAttribute("data-scrolling");
+
+    fireEvent.click(screen.getByRole("button", { name: "关闭详情" }));
+    expect(history.scrollTop).toBe(310);
+    expect(row.getBoundingClientRect().top - history.getBoundingClientRect().top).toBe(-30);
+    fireEvent.scroll(history);
+    expect(history).not.toHaveAttribute("data-scrolling");
+  } finally {
+    vi.useRealTimers();
+  }
+});

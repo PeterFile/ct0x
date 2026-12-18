@@ -109,6 +109,7 @@ type Props = {
   changes?: ChangeScope;
   policyRevision?: number;
   visible: boolean;
+  layoutSignal?: string;
   inbox?: InboxChannel;
   onRead?: (channel: InboxChannel) => void;
   readOnly?: boolean;
@@ -135,7 +136,7 @@ type Props = {
 export function Chat({
   channelName, administratorId, path, subareaId, onLocate, renderSubarea, members, messageRevision,
   changes,
-  receiptRevision = 0, policyRevision = 0, visible, inbox, onRead, readOnly = false,
+  receiptRevision = 0, policyRevision = 0, visible, layoutSignal, inbox, onRead, readOnly = false,
   jump, mention, decisionsByMessage, answersByMessage, onAnswerHistory, onSubareaHistory, activity, activityFresh = false,
   uploads, onUpload, onRetryUpload, onRemoveUpload,
   onDecision, onAnswer,
@@ -157,7 +158,7 @@ export function Chat({
   const [policyAttempt, setPolicyAttempt] = useState(draft.recipients.length ? 1 : 0);
   const policy = useQuery<Policy>(policyAttempt ? path + "/policy" : "", policyRevision + policyAttempt);
   const feed = useFeed(path, messageRevision, activityFresh, subareaId);
-  const timeline = useTimeline(path, visible, feed, jump, subareaId, onLocate);
+  const timeline = useTimeline(path, visible, feed, jump, subareaId, onLocate, layoutSignal);
   const scrollReveal = useScrollReveal(timeline.list, visible, streamKey(path, subareaId), timeline.rememberScroll);
   const hasAnswers = feed.items.some(item => item.source_kind === "local_user_policy" && item.reply_to_message_id);
   const hasEntries = feed.items.some(item => item.subarea_entry);

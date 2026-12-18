@@ -1023,7 +1023,7 @@
   .message > time { opacity: 1; }
 }
 
-@container chat (max-width: 480px) {
+@container chat (max-width: 360px) {
   .message { padding-inline: 12px; column-gap: 10px; }
   .message-quote::before { width: 27px; }
   .message-date, .channel-welcome { margin-inline: 12px; }

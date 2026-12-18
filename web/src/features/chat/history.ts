@@ -177,7 +177,7 @@ function foreground() {
 }
 
 export function useTimeline(path: string, visible: boolean, feed: ReturnType<typeof useFeed>, jump?: { id: string; ticket: number },
-  subareaId?: string, onLocate?: (message: Message) => void) {
+  subareaId?: string, onLocate?: (message: Message) => void, layoutSignal?: string) {
   const { ready, items, loadAround } = feed;
   const location = streamKey(path, subareaId);
   const key = `aw:v1:position:${location}`;
@@ -186,6 +186,7 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
   const restoredTop = useRef<number | null>(null);
   const restoredWidth = useRef(0);
   const restoredHeight = useRef(0);
+  const restoredScrollHeight = useRef(0);
   const list = useRef<HTMLDivElement>(null);
   const stream = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(saved === "latest");
@@ -215,22 +216,27 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
   function rememberScroll(): boolean {
     const node = list.current;
     if (!node || !visible || !ready) return false;
-    if (restoredWidth.current && node.clientWidth !== restoredWidth.current) {
+    if ((restoredWidth.current && node.clientWidth !== restoredWidth.current) ||
+      (restoredHeight.current && node.clientHeight !== restoredHeight.current)) {
       restore();
       return false;
     }
-    const restored = node.scrollTop === restoredTop.current;
+    const restored = restoredTop.current !== null && Math.abs(node.scrollTop - restoredTop.current) <= 0.5;
     restoredTop.current = null;
     if (restored) {
+      restoredWidth.current = node.clientWidth;
       restoredHeight.current = node.clientHeight;
+      restoredScrollHeight.current = node.scrollHeight;
       return false;
     }
-    const heightChanged = restoredHeight.current > 0 && node.clientHeight !== restoredHeight.current;
+    const scrollHeightShrank = restoredScrollHeight.current > 0 && node.scrollHeight < restoredScrollHeight.current;
+    restoredWidth.current = node.clientWidth;
     restoredHeight.current = node.clientHeight;
+    restoredScrollHeight.current = node.scrollHeight;
     const scrollable = node.scrollHeight > node.clientHeight;
     if (node.scrollHeight - node.scrollTop - node.clientHeight <= 1) {
       remember("latest");
-      return scrollable && !heightChanged;
+      return scrollable && !scrollHeightShrank;
     }
     const top = node.getBoundingClientRect().top;
     for (const row of rows(node)) {
@@ -288,6 +294,7 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
     if (!node) return;
     restoredWidth.current = node.clientWidth;
     restoredHeight.current = node.clientHeight;
+    restoredScrollHeight.current = node.scrollHeight;
     const anchor = position.current;
     if (anchor === "latest") {
       node.scrollTop = node.scrollHeight;
@@ -310,7 +317,7 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
     restore();
     if (!target || missing) return;
     setTarget(null);
-  }, [visible, ready, items, target, missing, remember]);
+  }, [visible, ready, items, target, missing, remember, layoutSignal]);
 
   useLayoutEffect(() => {
     if (!visible || !ready || !list.current || !stream.current || typeof ResizeObserver === "undefined") return;

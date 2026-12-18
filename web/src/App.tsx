@@ -536,7 +536,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   };
   const trimmedSearch = searchInput.trim();
   const savedSearch = path ? historySessions.get(path)?.page : undefined;
-  const shell = <AppShell pane={pane} navigation={globalItems} layout={layout} pageId={page} contextId={path ? memberPanel ? "members" : panel : undefined}
+  const contextId = path ? memberPanel ? "members" : panel : undefined;
+  const layoutSignal = `${layout}:${contextId ?? ""}`;
+  const shell = <AppShell pane={pane} navigation={globalItems} layout={layout} pageId={page} contextId={contextId}
     projectTools={Operations && path ? <section className="project-tools" aria-label="项目资料">
       {channelTool("changes", "project")}
       {channelTool("experiences", "project")}
@@ -691,7 +693,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         policyRevision={revision("policy", scope)}
         messageRevision={revision("message", scope) + revision("delivery", scope) + revision("turn", scope)}
         inbox={summary.byPath.get(location)} onRead={markRead}
-        visible={!inbox && !page && (!mobile || (pane === "chat" && !panel))} jump={jump?.path === path ? jump : undefined}
+        visible={!inbox && !page && (!mobile || (pane === "chat" && !panel))} layoutSignal={layoutSignal} jump={jump?.path === path ? jump : undefined}
         mention={mention?.path === path ? mention : undefined}
         taskReference={taskReference?.path === path ? taskReference : undefined}
         onTaskReferenced={ticket => setTaskReference(current => current?.ticket === ticket ? undefined : current)}
