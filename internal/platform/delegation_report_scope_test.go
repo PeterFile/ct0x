@@ -100,6 +100,9 @@ func TestDelegatedReportsStayWithinTask(t *testing.T) {
 			if i > 0 && e.At.Before(detail.Activity[i-1].At) {
 				t.Fatal("任务活动乱序")
 			}
+			if (e.Kind == "delegated" || e.Kind == "delivered") && e.Message != "" {
+				t.Fatal("内部通知不可作为原文跳转")
+			}
 			if e.Kind == "delivered" {
 				found++
 				if e.Body != item.report.Report || e.Actor != item.report.MemberID || e.Run != item.report.AuthorTurnID {

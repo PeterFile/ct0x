@@ -245,6 +245,25 @@ func TestCompletedTaskRestoresMatchingSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := nextRun(t, f.p)
+	detail, err := f.s.Task(f.ctx, f.scope, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lifecycle []string
+	for _, event := range detail.Activity {
+		switch event.Kind {
+		case "delivery":
+			if event.Run == "" || event.Actor != owner.ID {
+				t.Fatal("缺少交付执行或负责人")
+			}
+			lifecycle = append(lifecycle, event.Kind)
+		case "created", "completed", "task_reopened":
+			lifecycle = append(lifecycle, event.Kind)
+		}
+	}
+	if !strings.HasPrefix(strings.Join(lifecycle, ","), "created,delivery,completed,task_reopened") {
+		t.Fatalf("续做时未保留交付历史 %+v", detail.Activity)
+	}
 	if next.SessionID != first.SessionID || next.NativeSessionID != "native" || !strings.Contains(next.Prompt, more) {
 		t.Fatalf("原生会话没有接续原负责人的输入。会话相同 %v，已提供原生标识 %v", next.SessionID == first.SessionID, next.NativeSessionID != "")
 	}

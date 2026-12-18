@@ -221,7 +221,7 @@ func TestTaskActivityScope(t *testing.T) {
 	sliceAssign(t, f, other, f.member(t, "测试", domain.Permanent), false)
 	var detail domain.TaskDetails
 	sliceRequest(t, h, "GET", channelAPI(f.scope)+"/tasks/"+string(task.ID), nil, "", 200, &detail)
-	if len(detail.Activity) != 1 || detail.Activity[0].Actor != owner.ID || detail.Activity[0].Kind != "assigned" {
+	if len(detail.Activity) != 2 || detail.Activity[0].Kind != "created" || detail.Activity[1].Actor != owner.ID || detail.Activity[1].Kind != "assigned" {
 		t.Fatalf("activity: %+v", detail.Activity)
 	}
 }
