@@ -791,7 +791,7 @@ describe("原生工作台", () => {
     const input = await openChannel();
     expect(screen.getByRole("button", { name: "任务" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "任务" }));
-    fireEvent.click(await screen.findByRole("button", { name: "修复旧版 CSV 导出列顺序 · 执行中" }));
+    fireEvent.click(await screen.findByRole("button", { name: "修复旧版 CSV 导出列顺序 · 进行中" }));
     fireEvent.click(await screen.findByRole("button", { name: "在频道引用任务" }));
     expect(screen.getByRole("button", { name: "任务 · 修复旧版 CSV 导出列顺序" })).toBeVisible();
     fireEvent.change(input, { target: { value: "修到哪了" } });

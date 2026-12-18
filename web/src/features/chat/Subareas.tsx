@@ -5,7 +5,7 @@ import { Avatar } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { DecisionCard } from "../inbox/Inbox";
-import { taskStatusLabel } from "../operations/task-status";
+import { taskStatusLabel, taskStatusState } from "../operations/task-status";
 import { useWrite } from "../operations/shared";
 import { ReferenceList, ReferencePicker } from "./References";
 import { plainMessageExcerpt } from "./MessageContent";
@@ -100,7 +100,7 @@ export function SubareaEntry({ task, context, preview }: { task: Task; context: 
           <strong>{task.title}</strong>
           <span className="subarea-owner">{owner(task, context)}</span>
         </>}
-        <span data-state={task.status}>{taskStatusLabel(task)}</span>
+        <span data-state={taskStatusState(task)}>{taskStatusLabel(task)}</span>
         {!!unread && <span className="subarea-unread" aria-label={unread + " 条未读"}>{unread}</span>}
       </button>
       {(count > 0 || receipts.length > 0) && <button type="button" aria-label={task.title + "，" + action}
@@ -254,7 +254,7 @@ export function SubareaBar({ task, context, channelName, onDetails }: {
     <Icon name="thread" size={16} />
     {task ? <>
       <strong title={task.title}>{task.title}</strong>
-      <span>{owner(task, context)} · {taskStatusLabel(task)}</span>
+      <span data-state={taskStatusState(task)}>{owner(task, context)} · {taskStatusLabel(task)}</span>
       {canTogglePause(task, context) &&
         <button type="button" disabled={write.busy} onClick={() => void write.send<Task>(
           context.path + "/tasks/" + encodeURIComponent(task.id) + "/" + action, "POST", {}, "",
@@ -317,7 +317,7 @@ export function SubareaSplitHeader({ task, context, onDetails, onClose }: {
       <Icon name="thread" size={18} className="subarea-split-icon" />
       <div className="subarea-split-heading">
         <strong title={task?.title}>{task?.title ?? subareaFallback(context)}</strong>
-        {task && <span className="subarea-split-meta" data-state={task.status}
+        {task && <span className="subarea-split-meta" data-state={taskStatusState(task)}
           title={`${owner(task, context)} · ${taskStatusLabel(task)}`}>{taskStatusLabel(task)}</span>}
       </div>
       <div className="subarea-split-actions">

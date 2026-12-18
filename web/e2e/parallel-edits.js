@@ -10,7 +10,7 @@ async page => {
     await menu.getByLabel("需求", { exact: true }).fill("修改 note.txt 第一行");
     await menu.getByRole("combobox", { name: "负责人" }).selectOption({ label: owner });
     await button(menu, "创建并开始").click();
-    await area.getByText(owner + " · 执行中").waitFor();
+    await area.getByText(owner + " · 进行中").waitFor();
     await button(area, "返回主频道").click();
   };
   await page.setViewportSize({ width: 1440, height: 900 });

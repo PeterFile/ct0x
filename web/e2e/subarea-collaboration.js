@@ -22,7 +22,7 @@ async page => {
   await button(page, "测试").click();
   await button(page, "群").click();
   await create("订单导出", "小李");
-  await area.getByText("小李 · 执行中").waitFor();
+  await area.getByText("小李 · 进行中").waitFor();
   await back();
   await send("把订单导出记入待办，暂停并提醒小李沿用旧版列顺序");
   await timeline.getByText("已记入待办，已请求暂停。").waitFor();

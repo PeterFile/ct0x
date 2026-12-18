@@ -45,13 +45,13 @@ it.each([["completed", "已完成"], ["stopped", "已停止"]])("任务%s只保�
 });
 
 it.each([
-  ["queued", "等待执行", true, "启动任务执行"],
-  ["queued", "等待执行", false, ""],
-  ["running", "执行中", false, ""],
-  ["waiting_answer", "等待回答", false, ""],
-  ["blocked", "受阻", false, ""],
-  ["failed", "失败", false, ""],
-  ["failed", "失败", true, "重试执行"],
+  ["queued", "待开始", true, "启动任务执行"],
+  ["queued", "待开始", false, ""],
+  ["running", "进行中", false, ""],
+  ["waiting_answer", "等待你", false, ""],
+  ["blocked", "已受阻", false, ""],
+  ["failed", "执行失败", false, ""],
+  ["failed", "执行失败", true, "重试执行"],
 ] as const)("任务 %s 显示为%s，允许启动 %s", async (status, label, startable, command) => {
   const scope = { project_id: "project", channel_id: "channel" };
   const task = { ...scope, id: "report", title: "核对样例", status, revision: 2 };
@@ -135,7 +135,7 @@ it("任务列表支持状态筛选标签、关键字过滤与重置，并将部�
   });
   render(<OperationsPanel section="tasks" scope={scope} revision={0} members={members} request={request as ApiRequest} />);
   const list = within(await screen.findByRole("region", { name: "任务列表" }));
-  expect(await list.findByRole("button", { name: "修复导出排序 · 执行中" })).toBeVisible();
+  expect(await list.findByRole("button", { name: "修复导出排序 · 进行中" })).toBeVisible();
   expect(list.getByText("林青")).toBeVisible();
   expect(list.getByText("v2")).toBeVisible();
 
@@ -145,14 +145,14 @@ it("任务列表支持状态筛选标签、关键字过滤与重置，并将部�
   expect(tabs.getByRole("button", { name: "已完成 2" })).toHaveAttribute("aria-pressed", "false");
 
   fireEvent.click(tabs.getByRole("button", { name: /进行中/ }));
-  expect(list.getByRole("button", { name: "修复导出排序 · 执行中" })).toBeVisible();
+  expect(list.getByRole("button", { name: "修复导出排序 · 进行中" })).toBeVisible();
   expect(list.getByRole("button", { name: "核对权限边界 · 部分完成" })).toBeVisible();
   expect(list.getByRole("button", { name: "验收导出报表 · 待验收" })).toBeVisible();
   expect(list.queryByRole("button", { name: "补齐统计脚本 · 已完成" })).toBeNull();
   expect(list.queryByRole("button", { name: "废弃旧接口 · 已停止" })).toBeNull();
 
   fireEvent.click(tabs.getByRole("button", { name: /已完成/ }));
-  expect(list.queryByRole("button", { name: "修复导出排序 · 执行中" })).toBeNull();
+  expect(list.queryByRole("button", { name: "修复导出排序 · 进行中" })).toBeNull();
   expect(list.queryByRole("button", { name: "核对权限边界 · 部分完成" })).toBeNull();
   expect(list.queryByRole("button", { name: "验收导出报表 · 待验收" })).toBeNull();
   expect(list.getByRole("button", { name: "补齐统计脚本 · 已完成" })).toBeVisible();
@@ -164,10 +164,10 @@ it("任务列表支持状态筛选标签、关键字过滤与重置，并将部�
   fireEvent.click(list.getByRole("button", { name: "查看全部" }));
   expect(search).toHaveValue("");
   expect(tabs.getByRole("button", { name: "全部 5" })).toHaveAttribute("aria-pressed", "true");
-  expect(list.getByRole("button", { name: "修复导出排序 · 执行中" })).toBeVisible();
+  expect(list.getByRole("button", { name: "修复导出排序 · 进行中" })).toBeVisible();
 
   fireEvent.change(search, { target: { value: "旧版 CSV" } });
-  expect(list.getByRole("button", { name: "修复导出排序 · 执行中" })).toBeVisible();
+  expect(list.getByRole("button", { name: "修复导出排序 · 进行中" })).toBeVisible();
   expect(list.queryByRole("button", { name: "补齐统计脚本 · 已完成" })).toBeNull();
 });
 
@@ -217,8 +217,8 @@ it("任务列表支持右键与键盘上下文菜单，可引用、定位原话�
       request={request as ApiRequest} onDiscussTask={discuss} onMessageJump={jump} />,
   );
 
-  const rowWithOrigin = await screen.findByRole("button", { name: "修复导出排序 · 执行中" });
-  const rowWithoutOrigin = screen.getByRole("button", { name: "补齐统计脚本 · 等待执行" });
+  const rowWithOrigin = await screen.findByRole("button", { name: "修复导出排序 · 进行中" });
+  const rowWithoutOrigin = screen.getByRole("button", { name: "补齐统计脚本 · 待开始" });
   rowWithoutOrigin.getBoundingClientRect = () => new DOMRect(40, 100, 240, 56);
 
   fireEvent.contextMenu(rowWithOrigin, { clientX: 120, clientY: 160 });

@@ -1334,7 +1334,7 @@ it("输入 # 懒加载并筛选频道任务，键盘选择插入标题与结构�
     "导出周报汇总", "清理缓存脚本", "导出月报 CSV",
   ]);
   expect(buttons[0]).toHaveAttribute("data-selected", "true");
-  expect(buttons[2]).toHaveTextContent("林青 · 等待执行");
+  expect(buttons[2]).toHaveTextContent("林青 · 待开始");
   expect(input).toHaveAttribute("aria-controls", "task-reference-choices");
   expect(input).toHaveAttribute("aria-activedescendant", "task-ref-0");
 
