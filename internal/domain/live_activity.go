@@ -33,6 +33,7 @@ const (
 )
 
 type ProviderActivity struct {
+	Delegated   bool
 	SubareaID   ID
 	AttemptID   ID
 	State       RunState
@@ -85,7 +86,8 @@ type ObservedPhase struct {
 }
 
 type LiveActivityFrame struct {
-	SubareaID ID `json:"subarea_id,omitempty"`
+	Delegated bool `json:"delegated,omitempty"`
+	SubareaID ID   `json:"subarea_id,omitempty"`
 	Scope
 	State        RunState           `json:"state,omitempty"`
 	Reason       string             `json:"reason,omitempty"`

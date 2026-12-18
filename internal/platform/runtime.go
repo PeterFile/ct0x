@@ -692,7 +692,10 @@ func updateAttempt(tx domain.Transaction, t domain.Turn) error {
 
 func (s *Service) execute(ctx context.Context, job run) {
 	defer s.providerRuns.Delete(job.turn.ClaimToken)
-	s.events.PublishLiveActivity(job.turn.Scope, job.turn.ID, job.member.ID, domain.ProviderActivity{SubareaID: job.subareaID, AttemptID: job.attempt.ID, State: domain.RunStarting})
+	s.events.PublishLiveActivity(job.turn.Scope, job.turn.ID, job.member.ID, domain.ProviderActivity{
+		SubareaID: job.subareaID, AttemptID: job.attempt.ID, State: domain.RunStarting,
+		Delegated: strings.HasPrefix(job.wakeup.Reason, delegationPrefix),
+	})
 	receipt := domain.ExecutionReceipt{State: domain.RunNotStarted}
 	var plan preparedRun
 	var err error

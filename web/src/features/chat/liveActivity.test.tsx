@@ -568,3 +568,10 @@ it("重连后的核对结果原位更新，旧运行失败不会排在新答复�
   expect(rows.at(-1)).toHaveTextContent("后续答复");
   expect(screen.queryByText("运行结果待核对")).toBeNull();
 });
+
+it("委派失败保留终态但不插入聊天，结果未知时仍需核对", () => {
+  const frame = { ...scope, subarea_id: "task", turn_id: "child", member_id: "member", sequence: 1, delegated: true, closed: true };
+  const end = (state: string) => applyLiveActivity(new Map(), JSON.stringify({ ...frame, state }), "p1", "c1").get("child");
+  expect(end("failed")).toMatchObject({ state: "failed", closed: true, parts: [] });
+  expect(end("unknown")?.parts).toMatchObject([{ kind: "receipt" }]);
+});
