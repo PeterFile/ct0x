@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 
+	"agentworkspace/internal/agentdiscovery"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/providerdir"
 )
@@ -24,6 +25,9 @@ func restRoutes(s domain.Service) []Route {
 		}),
 		read("/api/v1/providers/directory", "q", func(q request) ([]providerdir.Entry, error) {
 			return providerdir.Search(q.query.Get("q")), nil
+		}),
+		read("/api/v1/providers/discovered", "", func(request) ([]agentdiscovery.Discovered, error) {
+			return agentdiscovery.Discover(agentdiscovery.SystemFinder(agentdiscovery.UserDirs()...)), nil
 		}),
 		read("/api/v1/skills", pageFields+" "+scopeFields+" "+"q", func(q request) (domain.Page[domain.SkillSnapshot], error) {
 			return s.Skills(q.ctx, q.scope, q.query.Get("q"), q.page)
