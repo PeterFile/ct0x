@@ -32,6 +32,7 @@
 }
 .history-search form { position: relative; margin: 12px 12px 4px; flex: none; }
 .history-search input[type=search] { padding-right: 40px; }
+.history-search input[type=search]::-webkit-search-cancel-button { display: none; }
 .history-search form .icon-button { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); }
 .history-results > p[role=status] {
   padding-block: 4px 10px;

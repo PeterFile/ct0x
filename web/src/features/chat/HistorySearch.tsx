@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useReducer, useRef, useState, type Ref } from "react";
+import { memo, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode, type Ref } from "react";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { query } from "../../api/client";
@@ -11,15 +11,156 @@ const sourceLabels: Record<Message["source_kind"], string> = {
   local_user_chat: "你", local_user_policy: "你", member: "成员", platform: "平台", unknown: "来源未知",
 };
 const timestamp = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "short" });
+const searchDebounceMs = 200;
+const maxFullMatches = 12;
+const maxTermMatches = 6;
+const maxSearchTerms = 16;
+const maxSubsequenceGap = 6;
+const maxSubsequenceHaystack = 16384;
+const excerptLead = 80;
+const excerptWindow = 240;
+
+type HighlightRange = [number, number];
+type CodePoint = { char: string; start: number; end: number };
+
+function isSurrogateSplit(text: string, index: number) {
+  if (index <= 0 || index >= text.length) return false;
+  const code = text.charCodeAt(index);
+  const prev = text.charCodeAt(index - 1);
+  return code >= 0xdc00 && code <= 0xdfff && prev >= 0xd800 && prev <= 0xdbff;
+}
+
+function clampStart(text: string, index: number) {
+  return isSurrogateSplit(text, index) ? index - 1 : index;
+}
+
+function clampEnd(text: string, index: number) {
+  return isSurrogateSplit(text, index) ? index + 1 : index;
+}
+
+function collectSubstringRanges(lower: string, needle: string, limit: number, out: HighlightRange[]) {
+  let count = 0;
+  let from = 0;
+  while (count < limit) {
+    const index = lower.indexOf(needle, from);
+    if (index < 0) break;
+    out.push([index, index + needle.length]);
+    from = index + needle.length;
+    count += 1;
+  }
+  return count;
+}
+
+function toCodePoints(text: string): CodePoint[] {
+  const points: CodePoint[] = [];
+  let offset = 0;
+  for (const char of text) {
+    const end = offset + char.length;
+    points.push({ char, start: offset, end });
+    offset = end;
+  }
+  return points;
+}
+
+function findTightSubsequence(haystack: CodePoint[], needle: string[]): CodePoint[] | undefined {
+  if (!needle.length || needle.length > haystack.length) return undefined;
+  const maxSpan = needle.length * 4;
+  let best: number[] | undefined;
+  let bestSpan = Infinity;
+  for (let start = 0; start <= haystack.length - needle.length; start += 1) {
+    if (haystack[start].char !== needle[0]) continue;
+    const positions = [start];
+    let prev = start;
+    let ok = true;
+    for (let ni = 1; ni < needle.length; ni += 1) {
+      const end = Math.min(haystack.length - 1, prev + 1 + maxSubsequenceGap);
+      let found = -1;
+      for (let pos = prev + 1; pos <= end; pos += 1) {
+        if (haystack[pos].char === needle[ni]) {
+          found = pos;
+          break;
+        }
+      }
+      if (found < 0) {
+        ok = false;
+        break;
+      }
+      positions.push(found);
+      prev = found;
+    }
+    const span = prev - start + 1;
+    if (ok && span <= maxSpan && span < bestSpan) {
+      bestSpan = span;
+      best = positions;
+      if (span === needle.length) break;
+    }
+  }
+  return best?.map(index => haystack[index]);
+}
+
+function findHighlightRanges(text: string, search: string): HighlightRange[] {
+  const trimmed = search.trim();
+  if (!trimmed || !text) return [];
+  const lower = text.toLowerCase();
+  if (lower.length !== text.length) return [];
+  const normalized = trimmed.toLowerCase();
+  const ranges: HighlightRange[] = [];
+  if (collectSubstringRanges(lower, normalized, maxFullMatches, ranges) > 0) return ranges;
+  let points: CodePoint[] | null | undefined;
+  const seen = new Set<string>();
+  for (const term of normalized.split(/\s+/).slice(0, maxSearchTerms)) {
+    if (!term || seen.has(term)) continue;
+    seen.add(term);
+    if (collectSubstringRanges(lower, term, maxTermMatches, ranges) > 0) continue;
+    const needle = Array.from(term);
+    if (needle.length < 2 || needle.length > 32) continue;
+    if (points === undefined) {
+      const parsed = toCodePoints(lower);
+      points = parsed.length > maxSubsequenceHaystack ? null : parsed;
+    }
+    if (!points) continue;
+    const matched = findTightSubsequence(points, needle);
+    if (!matched) continue;
+    for (const point of matched) ranges.push([point.start, point.end]);
+  }
+  if (ranges.length <= 1) return ranges;
+  ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const merged: HighlightRange[] = [ranges[0]];
+  for (let i = 1; i < ranges.length; i += 1) {
+    const next = ranges[i];
+    const prev = merged[merged.length - 1];
+    if (next[0] <= prev[1]) {
+      if (next[1] > prev[1]) prev[1] = next[1];
+    } else {
+      merged.push([next[0], next[1]]);
+    }
+  }
+  return merged;
+}
 
 const Excerpt = memo(function Excerpt({ content, search }: { content: string; search: string }) {
   const text = plainMessageExcerpt(content);
-  const match = search ? text.toLowerCase().indexOf(search.toLowerCase()) : -1;
-  if (match < 0) return text.length > 240 ? text.slice(0, 240) + "…" : text;
-  const start = Math.max(0, match - 80);
-  const end = match + search.length;
-  return <>{start > 0 && "…"}{text.slice(start, match)}<mark>{text.slice(match, end)}</mark>
-    {text.slice(end, end + 160)}{text.length > end + 160 && "…"}</>;
+  const ranges = findHighlightRanges(text, search);
+  if (!ranges.length) {
+    const end = clampEnd(text, excerptWindow);
+    return end < text.length ? text.slice(0, end) + "…" : text;
+  }
+  const first = ranges[0];
+  const windowStart = clampStart(text, Math.max(0, first[0] - excerptLead));
+  const windowEnd = clampEnd(text, Math.min(text.length, Math.max(windowStart + excerptWindow, first[1])));
+  const parts: ReactNode[] = [];
+  let cursor = windowStart;
+  for (const [rangeStart, rangeEnd] of ranges) {
+    if (rangeEnd <= windowStart) continue;
+    if (rangeStart >= windowEnd) break;
+    const from = Math.max(rangeStart, windowStart);
+    const to = Math.min(rangeEnd, windowEnd);
+    if (from > cursor) parts.push(text.slice(cursor, from));
+    parts.push(<mark key={from}>{text.slice(from, to)}</mark>);
+    cursor = to;
+  }
+  if (cursor < windowEnd) parts.push(text.slice(cursor, windowEnd));
+  return <>{windowStart > 0 && "…"}{parts}{windowEnd < text.length && "…"}</>;
 });
 
 type SearchPage = { search: string; cursors: string[] };
@@ -33,15 +174,26 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
 }) {
   const [initial] = useState(() => sessions?.get(path));
   const [initialRequest] = useState(() => request && request.ticket !== initial?.ticket ? request : undefined);
+  const [input, setInput] = useState(() => initial?.input ?? "");
   const [page, setPage] = useState<SearchPage | undefined>(() => initialRequest ? { search: initialRequest.term, cursors: [] } : initial?.page);
   const [attempt, retry] = useReducer(n => n + 1, 0);
   const results = useRef<HTMLDivElement>(null);
+  const composing = useRef(false);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const pageRef = useRef<SearchPage | undefined>(page);
   const handledTicket = useRef<number | undefined>(initialRequest?.ticket ?? initial?.ticket);
   const restored = !initialRequest && initial?.page === page ? initial : undefined;
   const search = page?.search;
   const before = page?.cursors.at(-1);
-  const url = search === undefined ? "" : query(`${path}/history`, { q: search, before, limit: 50 });
+  const url = search === undefined ? "" : query(`${path}/history`, { q: search, fuzzy: search ? "1" : undefined, before, limit: 50 });
   const { data, error } = useQuery<Page<Message>>(url, revision + attempt);
+
+  function cancelDebounce() {
+    if (debounceRef.current !== undefined) {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = undefined;
+    }
+  }
 
   function remember(values: HistorySession) {
     if (sessions) sessions.set(path, { ...sessions.get(path), ...values });
@@ -51,6 +203,38 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
     remember({ page: next, scrollTop: 0, selected: undefined, revealSelected: false, ...(ticket === undefined ? {} : { ticket }) });
     setPage(next);
   }
+
+  function clearPage(extra?: HistorySession) {
+    remember({ ...extra, page: undefined, scrollTop: 0, selected: undefined, revealSelected: false, ticket: undefined });
+    setPage(undefined);
+  }
+
+  function scheduleSearch(next: string) {
+    cancelDebounce();
+    const term = next.trim();
+    if (!term) {
+      clearPage();
+      return;
+    }
+    debounceRef.current = setTimeout(() => {
+      debounceRef.current = undefined;
+      const current = pageRef.current;
+      if (current?.search === term && !current.cursors.length) return;
+      show({ search: term, cursors: [] });
+    }, searchDebounceMs);
+  }
+
+  function clearInput() {
+    cancelDebounce();
+    setInput("");
+    clearPage({ input: "" });
+  }
+
+  useLayoutEffect(() => {
+    pageRef.current = page;
+  }, [page]);
+
+  useEffect(() => cancelDebounce, [path]);
 
   useLayoutEffect(() => {
     if (!initialRequest || !sessions) return;
@@ -87,14 +271,34 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
       {onClose && <button type="button" className="icon-button" aria-label="关闭详情" title="关闭详情" onClick={onClose}><Icon name="close" size={16} /></button>}
     </header> : <form role="search" onSubmit={event => {
       event.preventDefault();
-      const input = String(new FormData(event.currentTarget).get("q") ?? "");
+      cancelDebounce();
       const term = input.trim();
       if (term === search && !before) retry();
       show({ search: term, cursors: [] });
     }}>
       <input ref={inputRef} name="q" type="search" aria-label="搜索历史" placeholder="搜索频道消息" autoFocus
-        defaultValue={initial?.input} onChange={event => remember({ input: event.currentTarget.value })} />
-      <button className="icon-button" aria-label="搜索" title="搜索"><Icon name="search" size={18} /></button>
+        value={input}
+        onCompositionStart={() => {
+          composing.current = true;
+          cancelDebounce();
+        }}
+        onCompositionEnd={event => {
+          composing.current = false;
+          const next = event.currentTarget.value;
+          setInput(next);
+          remember({ input: next });
+          scheduleSearch(next);
+        }}
+        onChange={event => {
+          const next = event.currentTarget.value;
+          setInput(next);
+          remember({ input: next });
+          cancelDebounce();
+          if (!composing.current) scheduleSearch(next);
+        }} />
+      {input ?
+        <button key="clear" type="button" className="icon-button" aria-label="清除搜索" title="清除搜索" onClick={clearInput}><Icon name="close" size={18} /></button> :
+        <button key="submit" type="submit" className="icon-button" aria-label="搜索" title="搜索"><Icon name="search" size={18} /></button>}
     </form>}
     <div ref={results} className="history-results ws-stack" role="region" aria-label="搜索结果"
       onScroll={event => { if (data) remember({ scrollTop: event.currentTarget.scrollTop, revealSelected: false }); }}>
@@ -102,7 +306,7 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
       {search === undefined ? <div className="history-empty">
         <Icon name="search" size={36} />
         <p>在本频道内搜索</p>
-        <span>输入关键词，或直接搜索查看最近的消息。</span>
+        <span>输入关键词实时模糊搜索，按 Enter 可查看最近消息。</span>
       </div> : !data && !error && !embedded && <p role="status">正在搜索…</p>}
       {data && <>
         {data.items?.length ? <>

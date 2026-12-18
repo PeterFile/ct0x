@@ -111,6 +111,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [searchInput, setSearchInput] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
   const [searchRequest, setSearchRequest] = useState<{ path: string; term: string; ticket: number }>();
+  const searchComposing = useRef(false);
+  const searchDebounce = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const searchContext = useRef<{ path: string; panel?: Panel; page?: GlobalPage; inlineSearch: boolean }>({ path: "", inlineSearch: false });
   const [local, invalidate] = useReducer((current: Record<string, number>, type: EventType | "reset") => ({ ...current, [type]: (current[type] ?? 0) + 1 }), {});
   const [journalRevision, updateJournal] = useReducer((current: number) => current + 1, 0);
   const capacity = useSyncExternalStore(subscribeLayout, layoutCapacity);
@@ -208,10 +211,29 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     writeLocal(selectionKey, next);
   }, [projectId, channelId, rememberedChannel, selection]);
 
+  function cancelSearch() {
+    if (searchDebounce.current !== undefined) {
+      clearTimeout(searchDebounce.current);
+      searchDebounce.current = undefined;
+    }
+  }
+
   useLayoutEffect(() => {
+    searchContext.current = { path, panel, page, inlineSearch };
+  }, [path, panel, page, inlineSearch]);
+
+  useLayoutEffect(() => {
+    cancelSearch();
+    searchComposing.current = false;
     setSearchInput(historySessions.get(path)?.input ?? "");
     setSearchFocused(false);
   }, [path, inlineSearch, historySessions]);
+
+  useEffect(() => {
+    cancelSearch();
+  }, [page, panel]);
+
+  useEffect(() => cancelSearch, []);
 
   useEffect(() => {
     window.addEventListener("aw:writes", updateJournal);
@@ -363,8 +385,37 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setJump({ path, id, ticket: ++ticket.current });
   }
 
+  function runSearch(targetPath: string, term: string) {
+    const current = searchContext.current;
+    if (!targetPath || !current.inlineSearch || current.page || current.path !== targetPath) return;
+    setSearchFocused(false);
+    const sessionPage = historySessions.get(targetPath)?.page;
+    if (current.panel === "history" && sessionPage?.search === term && !sessionPage.cursors.length) return;
+    setPanel("history");
+    setPane("chat");
+    setSearchRequest({ path: targetPath, term, ticket: ++ticket.current });
+  }
+
+  function scheduleSearch(targetPath: string, next: string) {
+    cancelSearch();
+    const term = next.trim();
+    if (!term) {
+      if (next) historySessions.set(targetPath, { input: next });
+      else historySessions.delete(targetPath);
+      setSearchRequest(current => current?.path === targetPath ? undefined : current);
+      setPanel(current => current === "history" ? undefined : current);
+      if (document.activeElement === historyInput.current) setSearchFocused(true);
+      return;
+    }
+    searchDebounce.current = setTimeout(() => {
+      searchDebounce.current = undefined;
+      runSearch(targetPath, term);
+    }, 200);
+  }
+
   function submitSearch(value = searchInput) {
     if (!path) return;
+    cancelSearch();
     historySessions.set(path, { ...historySessions.get(path), input: value });
     setSearchFocused(false);
     setPanel("history");
@@ -373,6 +424,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }
 
   function clearSearch() {
+    cancelSearch();
     if (path) historySessions.delete(path);
     setSearchInput("");
     setSearchRequest(undefined);
@@ -513,7 +565,10 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         {channelTool("decisions")}
         {channelTool("members")}
         {inlineSearch ? <div className="channel-search-wrap" onBlur={event => {
-          if (!event.currentTarget.contains(event.relatedTarget)) setSearchFocused(false);
+          if (!event.currentTarget.contains(event.relatedTarget)) {
+            setSearchFocused(false);
+            if (panel !== "history") cancelSearch();
+          }
         }}>
           <form role="search" className="channel-search-form" data-active={panel === "history" || searchFocused || undefined} onSubmit={event => {
             event.preventDefault();
@@ -522,16 +577,30 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
             <input ref={historyInput} name="q" type="search" className="channel-search-input" aria-label="搜索历史"
               placeholder={channel?.name ? `搜索 #${channel.name}` : "搜索频道消息"} value={searchInput}
               onFocus={() => setSearchFocused(true)}
+              onCompositionStart={() => {
+                searchComposing.current = true;
+                cancelSearch();
+              }}
+              onCompositionEnd={event => {
+                searchComposing.current = false;
+                const next = event.currentTarget.value;
+                setSearchInput(next);
+                historySessions.set(path, { ...historySessions.get(path), input: next });
+                scheduleSearch(path, next);
+              }}
               onChange={event => {
                 const next = event.currentTarget.value;
                 setSearchInput(next);
                 historySessions.set(path, { ...historySessions.get(path), input: next });
+                cancelSearch();
+                if (!searchComposing.current) scheduleSearch(path, next);
               }}
               onKeyDown={event => {
                 if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
                 if (event.key === "Escape") {
                   event.preventDefault();
                   event.stopPropagation();
+                  cancelSearch();
                   setSearchFocused(false);
                   if (panel === "history") setPanel(undefined);
                   else event.currentTarget.blur();
@@ -551,13 +620,14 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
               </button>
             </>}
             {savedSearch && <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => {
+              cancelSearch();
               setSearchFocused(false);
               setPanel("history");
               setPane("chat");
             }}>
               <Icon name="search" size={14} /><span>返回上次结果</span>{savedSearch.search && <small>{savedSearch.search}</small>}
             </button>}
-            <p className="channel-search-hint">按 Enter 搜索，按 Esc 关闭</p>
+            <p className="channel-search-hint">{trimmedSearch ? "按 Enter 立即搜索，继续输入将实时模糊搜索" : "输入即实时模糊搜索，按 Enter 查看最近消息，按 Esc 关闭"}</p>
           </div>}
         </div> : channelTool("history")}
         {Operations && <details className="channel-more" ref={moreTools} onBlur={event => {
