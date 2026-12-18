@@ -567,6 +567,7 @@
 }
 
 .composer-context {
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: 6px;
   max-height: min(calc(var(--viewport-height, 100svh) * 0.28), 18rem);
@@ -577,7 +578,8 @@
   padding: 8px 12px;
   font-size: var(--text-small);
 }
-.composer-quote { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.composer-quote > .icon-button, .composer-quote svg { flex: none; }
+.composer-quote { min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .composer-quote button:first-child {
   display: flex;
   align-items: center;

@@ -204,7 +204,10 @@ export function Chat({
     return latest;
   }, [feed.items]);
   const quoteContent = draft.quote?.content;
-  const replyPreview = useMemo(() => quoteContent && plainMessageExcerpt(quoteContent).slice(0, 160), [quoteContent]);
+  const replyPreview = useMemo(() => {
+    const text = quoteContent && plainMessageExcerpt(quoteContent);
+    return text && text.length > 160 ? text.slice(0, 159).replace(/[\uD800-\uDBFF]$/, "") + "…" : text;
+  }, [quoteContent]);
   const { add } = feed;
   const replies = useReplies(path, activity, feed.items, add, activityFresh, readOnly ? undefined : decisionsByMessage,
     subareaId ? tasksById?.get(subareaId) : undefined);
