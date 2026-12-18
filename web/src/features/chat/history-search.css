@@ -1,3 +1,4 @@
+.im-context:has(.history-search) { overflow: hidden; scrollbar-gutter: auto; }
 .im-context-body:has(> .history-search) { flex: 1; padding: 0; }
 .history-search { display: flex; flex-direction: column; flex: 1; min-height: 0; height: 100%; font-size: var(--text-small); }
 .history-header {
@@ -24,7 +25,9 @@
   flex: 1;
   min-height: 0;
   grid-auto-rows: max-content;
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   gap: 8px;
   padding: 8px 12px 16px;
@@ -131,3 +134,6 @@
 }
 .history-hit:is(:hover, :focus-visible) .history-jump { opacity: 1; }
 .history-search .button-row { justify-content: center; margin-top: 10px; }
+@media (width < 44rem) {
+  .history-results.ws-stack { scrollbar-gutter: auto; }
+}

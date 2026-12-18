@@ -1,0 +1,54 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+
+const srcRoot = resolve(import.meta.dirname, "../..");
+const readCss = (rel: string) => readFileSync(resolve(srcRoot, rel), "utf8");
+
+function ruleBody(css: string, selector: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = css.match(new RegExp(`(?:^|\\n)\\s*${escaped}\\s*\\{([^}]*)\\}`));
+  expect(match, `missing CSS rule for ${selector}`).not.toBeNull();
+  return match![1];
+}
+
+describe("scrollbar stability and main chat auto-hide styles", () => {
+  it("reserves a stable vertical scrollbar gutter on .im-context and resets it on narrow viewports", () => {
+    const shell = readCss("shell/shell.css");
+    const desktop = ruleBody(shell, ".im-context");
+    expect(desktop).toMatch(/overflow-y:\s*auto/);
+    expect(desktop).toMatch(/overflow-x:\s*hidden/);
+    expect(desktop).toMatch(/scrollbar-gutter:\s*stable/);
+    expect(desktop).toMatch(/overscroll-behavior:\s*contain/);
+    const narrow = shell.match(/@media\s*\(width\s*<\s*44rem\)\s*\{[\s\S]*?\n\}/);
+    expect(narrow?.[0]).toMatch(/\.im-context\s*\{[^}]*scrollbar-gutter:\s*auto/);
+  });
+
+  it("hides .message-history scrollbar at rest with a stable gutter and shows it only when data-scrolling is true", () => {
+    const chat = readCss("features/chat/chat.css");
+    const rest = ruleBody(chat, ".message-history");
+    expect(rest).toMatch(/scrollbar-gutter:\s*stable/);
+    expect(rest).toMatch(/scrollbar-color:\s*transparent\s+transparent/);
+    expect(chat).toMatch(/\.message-history::-webkit-scrollbar-thumb[\s\S]*?background:\s*transparent/);
+    const active = ruleBody(chat, '.message-history[data-scrolling="true"]');
+    expect(active).toMatch(/scrollbar-color:\s*var\(--color-scrollbar\)\s+transparent/);
+    const activeThumb = ruleBody(chat, '.message-history[data-scrolling="true"]::-webkit-scrollbar-thumb');
+    expect(activeThumb).toMatch(/background:\s*var\(--color-scrollbar\)/);
+    const activeThumbHover = ruleBody(chat, '.message-history[data-scrolling="true"]::-webkit-scrollbar-thumb:hover');
+    expect(activeThumbHover).toMatch(/background:\s*var\(--color-scrollbar-hover\)/);
+    const narrow = chat.match(/@media\s*\(width\s*<\s*44rem\)\s*\{[\s\S]*?\n\}/);
+    expect(narrow?.[0]).toMatch(/\.message-history\s*\{[^}]*scrollbar-gutter:\s*auto/);
+  });
+
+  it("reserves stable scrollbar gutters on history results, channel list, and subarea dialog body", () => {
+    const historySearch = readCss("features/chat/history-search.css");
+    expect(ruleBody(historySearch, ".history-results.ws-stack")).toMatch(/scrollbar-gutter:\s*stable/);
+    expect(ruleBody(historySearch, ".im-context:has(.history-search)")).toMatch(/scrollbar-gutter:\s*auto/);
+
+    const projectTree = readCss("features/workspace/project-tree.css");
+    expect(ruleBody(projectTree, ".channel-list")).toMatch(/scrollbar-gutter:\s*stable/);
+
+    const subareas = readCss("features/chat/subareas.css");
+    expect(ruleBody(subareas, ".subarea-dialog .ui-dialog-body")).toMatch(/scrollbar-gutter:\s*stable/);
+  });
+});

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { PointerEvent, RefObject } from "react";
 import { errorText, query, readLocal, request, streamKey, writeLocal } from "../../api/client";
 import type { HistoryQuery, Message, Page } from "../../api/types";
 
@@ -184,6 +185,7 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
   const position = useRef<Position>(saved);
   const restoredTop = useRef<number | null>(null);
   const restoredWidth = useRef(0);
+  const restoredHeight = useRef(0);
   const list = useRef<HTMLDivElement>(null);
   const stream = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(saved === "latest");
@@ -210,19 +212,25 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
     writeLocal(key, anchor !== "latest" && "turn" in anchor ? "latest" : anchor);
   }, [key]);
 
-  function rememberScroll() {
+  function rememberScroll(): boolean {
     const node = list.current;
-    if (!node || !visible || !ready) return;
+    if (!node || !visible || !ready) return false;
     if (restoredWidth.current && node.clientWidth !== restoredWidth.current) {
       restore();
-      return;
+      return false;
     }
     const restored = node.scrollTop === restoredTop.current;
     restoredTop.current = null;
-    if (restored) return;
+    if (restored) {
+      restoredHeight.current = node.clientHeight;
+      return false;
+    }
+    const heightChanged = restoredHeight.current > 0 && node.clientHeight !== restoredHeight.current;
+    restoredHeight.current = node.clientHeight;
+    const scrollable = node.scrollHeight > node.clientHeight;
     if (node.scrollHeight - node.scrollTop - node.clientHeight <= 1) {
       remember("latest");
-      return;
+      return scrollable && !heightChanged;
     }
     const top = node.getBoundingClientRect().top;
     for (const row of rows(node)) {
@@ -232,8 +240,9 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
       const offset = rect.top - top;
       if (message) remember({ message, offset });
       else if (turn) remember({ turn, part, offset });
-      return;
+      return scrollable;
     }
+    return scrollable;
   }
 
   function locate(id: string) {
@@ -278,6 +287,7 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
     const node = list.current;
     if (!node) return;
     restoredWidth.current = node.clientWidth;
+    restoredHeight.current = node.clientHeight;
     const anchor = position.current;
     if (anchor === "latest") {
       node.scrollTop = node.scrollHeight;
@@ -319,4 +329,74 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
   }
 
   return { list, stream, rememberScroll, locate, located, following, reading, latest, failure, unread };
+}
+
+const scrollRevealMs = 900;
+
+export function useScrollReveal(
+  list: RefObject<HTMLDivElement | null>,
+  visible: boolean,
+  resetKey: string,
+  onScroll: () => boolean,
+) {
+  const timer = useRef<number | null>(null);
+  const pointerDown = useRef(false);
+
+  const clearTimer = useCallback(() => {
+    if (timer.current !== null) {
+      window.clearTimeout(timer.current);
+      timer.current = null;
+    }
+  }, []);
+
+  const scheduleHide = useCallback(() => {
+    clearTimer();
+    timer.current = window.setTimeout(() => {
+      timer.current = null;
+      if (!pointerDown.current) list.current?.removeAttribute("data-scrolling");
+    }, scrollRevealMs);
+  }, [clearTimer, list]);
+
+  const releasePointer = useCallback(function release() {
+    if (!pointerDown.current) return;
+    pointerDown.current = false;
+    window.removeEventListener("pointerup", release);
+    window.removeEventListener("pointercancel", release);
+    window.removeEventListener("blur", release);
+    if (list.current?.dataset.scrolling === "true") scheduleHide();
+  }, [list, scheduleHide]);
+
+  const reset = useCallback(() => {
+    pointerDown.current = false;
+    window.removeEventListener("pointerup", releasePointer);
+    window.removeEventListener("pointercancel", releasePointer);
+    window.removeEventListener("blur", releasePointer);
+    clearTimer();
+    list.current?.removeAttribute("data-scrolling");
+  }, [clearTimer, list, releasePointer]);
+
+  useEffect(() => {
+    if (!visible) reset();
+    return reset;
+  }, [visible, resetKey, reset]);
+
+  function handleScroll() {
+    if (!onScroll()) return;
+    const node = list.current;
+    if (!node) return;
+    node.dataset.scrolling = "true";
+    clearTimer();
+    if (!pointerDown.current) scheduleHide();
+  }
+
+  function handlePointerDown(event: PointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return;
+    pointerDown.current = true;
+    if (list.current?.dataset.scrolling === "true") clearTimer();
+    window.addEventListener("pointerup", releasePointer);
+    window.addEventListener("pointercancel", releasePointer);
+    window.addEventListener("blur", releasePointer);
+  }
+
+  return { onScroll: handleScroll, onPointerDown: handlePointerDown };
 }

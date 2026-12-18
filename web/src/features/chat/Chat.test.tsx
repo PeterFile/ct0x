@@ -1105,3 +1105,118 @@ it("只读模式下消息右键菜单仅保留复制与关联任务，编辑控�
   expect(textEvent.defaultPrevented).toBe(false);
   expect(screen.queryByRole("menu")).toBeNull();
 });
+
+it("主聊天时间线静止及程序恢复位置时不显示滚动条，仅在用户滚动时显现并在停滚后自动隐藏", async () => {
+  const observers = new Set<() => void>();
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(readonly update: () => void) {}
+    observe() { observers.add(this.update); }
+    disconnect() { observers.delete(this.update); }
+  });
+  const resize = () => act(() => { observers.forEach(update => update()); });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(message)));
+  openChat();
+  const row = await screen.findByRole("article");
+  const history = screen.getByRole("region", { name: "消息时间线" });
+  let width = 600, height = 200, content = 900, top = 0;
+  Object.defineProperties(history, {
+    clientWidth: { get: () => width },
+    clientHeight: { get: () => height },
+    scrollHeight: { get: () => content },
+    scrollTop: { get: () => top, set: value => { top = Math.max(0, Math.min(value, content - height)); } },
+  });
+  row.getBoundingClientRect = () => new DOMRect(0, 160 - top, width, 100);
+
+  expect(history).not.toHaveAttribute("data-scrolling");
+
+  vi.useFakeTimers();
+  try {
+    resize();
+    fireEvent.scroll(history);
+    expect(history).not.toHaveAttribute("data-scrolling");
+
+    width = 520;
+    fireEvent.scroll(history);
+    expect(history).not.toHaveAttribute("data-scrolling");
+    fireEvent.scroll(history);
+    expect(history).not.toHaveAttribute("data-scrolling");
+
+    height = 240;
+    top = content - height;
+    fireEvent.scroll(history);
+    expect(history).not.toHaveAttribute("data-scrolling");
+
+    history.scrollTop = 200;
+    fireEvent.scroll(history);
+    expect(history).toHaveAttribute("data-scrolling", "true");
+
+    act(() => { vi.advanceTimersByTime(600); });
+    expect(history).toHaveAttribute("data-scrolling", "true");
+
+    history.scrollTop = 140;
+    fireEvent.scroll(history);
+    act(() => { vi.advanceTimersByTime(600); });
+    expect(history).toHaveAttribute("data-scrolling", "true");
+
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(history).not.toHaveAttribute("data-scrolling");
+
+    fireEvent.click(screen.getByRole("button", { name: "回到最新消息" }));
+    fireEvent.scroll(history);
+    expect(history).not.toHaveAttribute("data-scrolling");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("按住滚动条期间保持可见，松开后自动隐藏；隐藏面板或未溢出时不显示滚动条", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(message)));
+  const view = render(chat([member]));
+  const row = await screen.findByRole("article");
+  const history = screen.getByRole("region", { name: "消息时间线" });
+  let height = 200, content = 180, top = 0;
+  Object.defineProperties(history, {
+    clientWidth: { get: () => 600 },
+    clientHeight: { get: () => height },
+    scrollHeight: { get: () => content },
+    scrollTop: { get: () => top, set: value => { top = value; } },
+  });
+  row.getBoundingClientRect = () => new DOMRect(0, 20 - top, 600, 80);
+
+  vi.useFakeTimers();
+  try {
+    history.scrollTop = 10;
+    fireEvent.scroll(history);
+    expect(history).not.toHaveAttribute("data-scrolling");
+
+    content = 900;
+    fireEvent.pointerDown(history, { button: 0 });
+    history.scrollTop = 300;
+    fireEvent.scroll(history);
+    expect(history).toHaveAttribute("data-scrolling", "true");
+
+    act(() => { vi.advanceTimersByTime(2000); });
+    expect(history).toHaveAttribute("data-scrolling", "true");
+
+    fireEvent.pointerUp(window);
+    act(() => { vi.advanceTimersByTime(899); });
+    expect(history).toHaveAttribute("data-scrolling", "true");
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(history).not.toHaveAttribute("data-scrolling");
+
+    fireEvent.pointerDown(history, { button: 2 });
+    history.scrollTop = 220;
+    fireEvent.scroll(history);
+    expect(history).toHaveAttribute("data-scrolling", "true");
+    act(() => { vi.advanceTimersByTime(900); });
+    expect(history).not.toHaveAttribute("data-scrolling");
+
+    history.scrollTop = 160;
+    fireEvent.scroll(history);
+    expect(history).toHaveAttribute("data-scrolling", "true");
+    view.rerender(<Chat {...chat([member]).props} visible={false} />);
+    expect(history).not.toHaveAttribute("data-scrolling");
+  } finally {
+    vi.useRealTimers();
+  }
+});
