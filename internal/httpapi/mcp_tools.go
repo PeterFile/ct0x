@@ -106,6 +106,10 @@ func describeToolField(parent reflect.Type, name string, field *toolSchema) {
 			field.Enum = []string{"list", "add", "update"}
 			field.Description = "Use list to browse pages, add with title, or update with todo_id. Writes require idempotency_key."
 		}
+	case reflect.TypeFor[domain.ToolCreateTaskInput]():
+		if name == "title" {
+			field.Description = "Concise short task and subarea name in the user's language summarizing the action and target, like a brief chat title; do not copy the full user request verbatim."
+		}
 	case reflect.TypeFor[domain.ToolCoordinateTaskInput]():
 		switch name {
 		case "action":
