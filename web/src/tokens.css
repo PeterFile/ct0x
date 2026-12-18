@@ -6,6 +6,7 @@
   --color-panel: #1a1a1e;
   --color-surface: #202025;
   --color-composer: #222327;
+  --color-profile-accent: #38434e;
   --color-raised: #242429;
   --color-floating: #28282f;
   --color-selected: #2c2b30;
@@ -107,6 +108,7 @@
   --radius-control: 8px;
   --radius-overlay: 12px;
   --radius-pill: 999px;
+  --shadow-control: inset 0 1px var(--color-rule), 0 1px 3px rgb(0 0 0 / 18%);
   --shadow-sm: 0 2px 8px rgb(0 0 0 / 28%);
   --overlay-shadow: 0 8px 24px rgb(0 0 0 / 44%), 0 0 0 1px rgb(255 255 255 / 6%);
   --shadow-modal: 0 20px 56px rgb(0 0 0 / 62%), 0 0 0 1px rgb(255 255 255 / 8%);
