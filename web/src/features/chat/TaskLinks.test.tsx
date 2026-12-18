@@ -26,7 +26,10 @@ it("只在同一任务最后一条消息显示入口，重连时保留焦点、�
     return Response.json({ items: pathname === path + "/messages" ? items : [], next_cursor: "" });
   });
   const open = vi.fn();
-  const chat = (revision: number) => <Chat path={path} members={[]} visible uploads={[]} onUpload={vi.fn()}
+  const chat = (revision: number) => <Chat path={path} tasksById={new Map([["task", {
+    id: "task", project_id: "p", channel_id: "c", title: "核对样本", revision: 1, created_at: first.created_at,
+    status: revision ? "completed" : "running",
+  }]])} members={[]} visible uploads={[]} onUpload={vi.fn()}
     onRemoveUpload={vi.fn()} onRetryUpload={vi.fn()} onDecision={vi.fn()} onOpenTask={open}
     onSent={vi.fn()} messageRevision={revision} receiptRevision={revision} />;
   const view = await act(async () => render(chat(0)));
@@ -42,6 +45,7 @@ it("只在同一任务最后一条消息显示入口，重连时保留焦点、�
   expect(within(rows[0]).queryByRole("button", link)).toBeNull();
   expect(within(rows[3]).queryByRole("button", link)).toBeNull();
   expect(within(rows[2]).getByRole("button", { name: first.content })).toBeEnabled();
+  expect(within(rows[2]).getByRole("button", link)).toHaveTextContent("核对样本已完成待分派");
   fireEvent.click(within(rows[1]).getByRole("button", link));
   fireEvent.click(within(rows[2]).getByRole("button", link));
   expect(open.mock.calls).toEqual([["another"], ["task"]]);
