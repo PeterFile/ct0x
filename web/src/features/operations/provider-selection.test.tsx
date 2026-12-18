@@ -13,20 +13,27 @@ const codex: ProviderStatus = {
   evidence: "Codex 本地 App Server 已握手，模型服务未探测", checked_at: "2026-12-02T00:00:00Z",
 };
 
-it("安装候选接口成功返回空列表时仍显示 Registry 的 Agent 状态", async () => {
+const detail = () => within(screen.getByRole("region", { name: "服务商详情" }));
+
+async function open(name: string) {
+  fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${name}`) }));
+}
+
+it("安装候选接口成功返回空列表时仍显示 Registry 的服务商", async () => {
   const request = vi.fn(async (path: string) => {
     if (path === "/api/v1/providers") return [codex];
     if (path === "/api/v1/providers/candidates") return [];
     throw new Error(path);
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  await open("Codex");
   const card = within((await screen.findByRole("heading", { name: codex.name })).closest("article")!);
   expect(card.getByText("已安装")).toBeVisible();
   expect(card.getByText("已登录")).toBeVisible();
   expect(card.getByText("未检测")).toBeVisible();
   expect(card.queryByText("模型连通性事件")).toBeNull();
   expect(card.queryByRole("combobox")).toBeNull();
-  expect(screen.queryByText("没有 Agent 检测记录。")).toBeNull();
+  expect(screen.queryByText("没有服务商检测记录。")).toBeNull();
 });
 
 it.each([
@@ -38,6 +45,7 @@ it.each([
     throw new Error(path);
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  await open("Codex");
   const card = within((await screen.findByRole("heading", { name: codex.name })).closest("article")!);
   expect(card.getByText("安装").nextElementSibling).toHaveTextContent(label);
 });
@@ -66,16 +74,20 @@ it("原生候选与仅发现记录并存时显示已注册的适配器及其运�
     throw new Error(path);
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  await open("Codex");
   expect(await screen.findByRole("combobox", { name: "Codex 版本与路径" })).toBeVisible();
-  expect(screen.getByRole("combobox", { name: "Pi 版本与路径" })).toBeVisible();
+  await open("Pi");
+  expect(await screen.findByRole("combobox", { name: "Pi 版本与路径" })).toBeVisible();
   expect(await screen.findByRole("button", { name: "检测并连接 Pi" })).toBeVisible();
-  const discovery = within(screen.getByRole("heading", { name: "Gemini CLI" }).closest("article")!);
+  await open("Gemini CLI");
+  const discovery = within((await screen.findByRole("heading", { name: "Gemini CLI" })).closest("article")!);
   expect(discovery.getByText("仅发现")).toBeVisible();
   expect(discovery.getByText("/local/gemini")).not.toBeVisible();
   fireEvent.click(discovery.getByText("查看版本与路径"));
   expect(discovery.getByText("/local/gemini")).toBeVisible();
   expect(discovery.queryByRole("combobox")).toBeNull();
   for (const [name, account, mcp] of [["offline-acp", "无需登录", "支持"], ["Claude Code", "未知", "未证实支持"]]) {
+    await open(name);
     const card = within((await screen.findByRole("heading", { name })).closest("article")!);
     expect(card.getByText(account)).toBeVisible();
     expect(card.getByText("可用")).toBeVisible();
@@ -104,6 +116,7 @@ it.each([
     throw new Error(path);
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  await open("Codex");
   const card = within((await screen.findByRole("heading", { name: codex.name })).closest("article")!);
   expect(await card.findByText(state)).toBeVisible();
   expect(card.getByText("模型连通性事件").nextElementSibling).toHaveTextContent(event);
@@ -140,13 +153,10 @@ it("显示本机运行器的可选版本和路径，并将第三方运行器标�
     throw new Error(path);
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  await open("Codex");
   const select = await screen.findByRole("combobox", { name: "Codex 版本与路径" });
   expect(within(select).getByRole("option", { name: "自动查找" })).toBeEnabled();
   expect(screen.getByRole("option", { name: /0\.172\.0.*\/local\/codex\/0\.172\.0\/codex/ })).toBeVisible();
-  expect(screen.getByText("仅发现")).toBeVisible();
-  fireEvent.click(screen.getByText("查看版本与路径"));
-  expect(screen.getByText("/local/claude")).toBeVisible();
-  expect(screen.queryByRole("combobox", { name: /Claude/ })).toBeNull();
   fireEvent.change(select, { target: { value: other.path } });
   fireEvent.click(screen.getByRole("button", { name: "保存选择" }));
   expect(await screen.findByText("已保存。将在下一次执行时使用。")).toBeVisible();
@@ -154,6 +164,11 @@ it("显示本机运行器的可选版本和路径，并将第三方运行器标�
     method: "POST", body: other,
   });
   expect(screen.getByRole("combobox", { name: "Codex 版本与路径" })).toHaveValue(other.path);
+  await open("Claude Code");
+  expect(screen.getByText("仅发现")).toBeVisible();
+  fireEvent.click(screen.getByText("查看版本与路径"));
+  expect(screen.getByText("/local/claude")).toBeVisible();
+  expect(screen.queryByRole("combobox", { name: /Claude/ })).toBeNull();
 });
 
 it.each([
@@ -171,6 +186,7 @@ it.each([
     throw new Error(path);
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  await open("Pi");
   const select = await screen.findByRole("combobox", { name: "Pi 版本与路径" });
   const option = within(select).getByRole("option", { name: `版本未知 · ${candidatePath}` });
   const save = screen.getByRole("button", { name: "保存选择" });
@@ -205,6 +221,7 @@ it("显示已失效的版本并允许恢复启动参数", async () => {
     throw new Error(path);
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  await open("Pi");
   const select = await screen.findByRole("combobox", { name: "Pi 版本与路径" });
   expect(select).toHaveDisplayValue("已保存的版本 1.5.2 不可用");
   expect(within(select).getByRole("option", { name: "使用启动参数" })).toBeEnabled();
@@ -240,15 +257,16 @@ it("手动连接 Pi 使用厂商和模型 ID，并显示服务端账户状态", 
     throw new Error(target);
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  await open("Pi");
   fireEvent.change(await screen.findByLabelText("Pi 厂商"), { target: { value: choice.provider } });
   fireEvent.change(screen.getByLabelText("Pi 模型 ID"), { target: { value: choice.model } });
   fireEvent.click(screen.getByRole("button", { name: "检测并连接 Pi" }));
-  expect(await screen.findByText("已登录")).toBeVisible();
+  expect(await detail().findByText("已登录")).toBeVisible();
   expect(request).toHaveBeenCalledWith(path, { method: "POST", body: choice });
-  expect(screen.getByText("未检测")).toBeVisible();
+  expect(detail().getByText("未检测")).toBeVisible();
   expect(screen.getByLabelText("Pi 模型 ID")).toHaveValue(choice.model);
   fireEvent.click(screen.getByRole("button", { name: "恢复自动选择" }));
-  expect(await screen.findByText("未知")).toBeVisible();
+  expect(await detail().findByText("未知")).toBeVisible();
   expect(request).toHaveBeenCalledWith(path, { method: "POST", body: {} });
   expect(screen.getByLabelText("Pi 模型 ID")).toHaveValue("");
 });
@@ -272,7 +290,8 @@ it("Pi 自动登录后显示实际厂商和模型，并允许显式选择", asyn
     throw new Error(target);
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
-  expect(await screen.findByText("已登录")).toBeVisible();
+  await open("Pi");
+  expect(await detail().findByText("已登录")).toBeVisible();
   expect(screen.getByText("账户厂商").nextElementSibling).toHaveTextContent(automatic.provider);
   expect(screen.getByText("当前模型").nextElementSibling).toHaveTextContent(`${automatic.provider}/${automatic.model}`);
   const provider = screen.getByLabelText("Pi 厂商"), model = screen.getByLabelText("Pi 模型 ID");
@@ -306,6 +325,7 @@ it("Pi 候选保留带斜杠的 ID，切换和恢复自动选择不覆盖最近�
     throw new Error(target);
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  await open("Pi");
   const selection = await screen.findByLabelText("Pi 模型选择");
   expect(selection).toHaveValue("");
   expect(screen.getByText(/HTTP 会明文传输消息和凭据.*无法验证服务进程身份/)).toBeVisible();
