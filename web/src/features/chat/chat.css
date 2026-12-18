@@ -656,7 +656,7 @@
   font-size: var(--text-meta);
   font-weight: var(--weight-semibold);
 }
-.recipient-picker > div { overflow-y: auto; display: grid; gap: 2px; }
+.recipient-picker > div { overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .recipient-picker > div > button {
   display: flex;
   text-align: start;
@@ -683,6 +683,22 @@
 }
 .recipient-picker > div > button:focus-visible { outline-offset: -2px; }
 .recipient-picker .muted { display: block; padding: 8px; font-size: var(--text-small); }
+.task-picker-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.task-picker-meta {
+  flex: none;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+  white-space: nowrap;
+}
+.recipient-picker > div > button:is(:hover, :focus-visible, [data-selected="true"]) .task-picker-meta {
+  color: var(--color-secondary);
+}
 
 .chat-markdown {
   min-width: 0;

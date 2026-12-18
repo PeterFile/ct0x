@@ -194,3 +194,75 @@ it("任务详情在概览卡展示说明与开工原话入口，空元数据时�
   fireEvent.click(pane.getByRole("button", { name: "查看开工原话" }));
   expect(jump).toHaveBeenCalledExactlyOnceWith({ ...scope, message_id: "msg-origin" });
 });
+
+it("任务列表支持右键与键盘上下文菜单，可引用、定位原话、查看详情并在按 Esc 时恢复焦点", async () => {
+  const scope = { project_id: "project", channel_id: "channel" };
+  const withOrigin = {
+    ...scope, id: "t1", title: "修复导出排序", status: "running", revision: 2,
+    origin_message_id: "msg-1", startable: false,
+  };
+  const withoutOrigin = {
+    ...scope, id: "t2", title: "补齐统计脚本", status: "queued", revision: 1, startable: false,
+  };
+  const request = vi.fn(async (path: string) => {
+    if (path.endsWith("/tasks")) return { items: [withOrigin, withoutOrigin] };
+    if (path.endsWith("/tasks/t1")) return withOrigin;
+    if (path.endsWith("/tasks/t2")) return withoutOrigin;
+    return { items: [] };
+  });
+  const discuss = vi.fn();
+  const jump = vi.fn();
+  const { rerender } = render(
+    <OperationsPanel section="tasks" scope={scope} revision={0} members={[]}
+      request={request as ApiRequest} onDiscussTask={discuss} onMessageJump={jump} />,
+  );
+
+  const rowWithOrigin = await screen.findByRole("button", { name: "修复导出排序 · 执行中" });
+  const rowWithoutOrigin = screen.getByRole("button", { name: "补齐统计脚本 · 等待执行" });
+  rowWithoutOrigin.getBoundingClientRect = () => new DOMRect(40, 100, 240, 56);
+
+  fireEvent.contextMenu(rowWithOrigin, { clientX: 120, clientY: 160 });
+  expect(rowWithOrigin).toHaveAttribute("data-menu-open", "true");
+  const menu = screen.getByRole("menu", { name: "任务 修复导出排序 操作" });
+  expect(within(menu).getAllByRole("separator")).toHaveLength(1);
+  expect(within(menu).getByRole("menuitem", { name: "定位任务原话" })).toBeEnabled();
+
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "在频道引用任务" }));
+  expect(discuss).toHaveBeenCalledExactlyOnceWith({ id: "t1", title: "修复导出排序" });
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(rowWithOrigin).not.toHaveAttribute("data-menu-open");
+
+  fireEvent.contextMenu(rowWithOrigin, { clientX: 120, clientY: 160 });
+  fireEvent.click(screen.getByRole("menuitem", { name: "定位任务原话" }));
+  expect(jump).toHaveBeenCalledExactlyOnceWith({ ...scope, message_id: "msg-1" });
+  expect(screen.queryByRole("menu")).toBeNull();
+
+  rowWithoutOrigin.focus();
+  fireEvent.keyDown(rowWithoutOrigin, { key: "F10", shiftKey: true });
+  expect(rowWithoutOrigin).toHaveAttribute("data-menu-open", "true");
+  const keyboardMenu = screen.getByRole("menu", { name: "任务 补齐统计脚本 操作" });
+  const disabledOrigin = within(keyboardMenu).getByRole("menuitem", { name: /定位任务原话/ });
+  expect(disabledOrigin).toBeDisabled();
+  expect(disabledOrigin).toHaveTextContent("无原话");
+
+  fireEvent.keyDown(keyboardMenu, { key: "Escape" });
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(rowWithoutOrigin).not.toHaveAttribute("data-menu-open");
+  expect(rowWithoutOrigin).toHaveFocus();
+
+  fireEvent.keyDown(rowWithoutOrigin, { key: "ContextMenu" });
+  expect(screen.getByRole("menu", { name: "任务 补齐统计脚本 操作" })).toBeVisible();
+  fireEvent.click(screen.getByRole("menuitem", { name: "查看任务详情" }));
+  const detail = screen.getByRole("region", { name: "任务详情" });
+  expect(await within(detail).findByText("补齐统计脚本")).toBeVisible();
+  expect(screen.queryByRole("menu")).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "返回任务列表" }));
+  fireEvent.contextMenu(rowWithOrigin, { clientX: 80, clientY: 90 });
+  expect(screen.getByRole("menu", { name: "任务 修复导出排序 操作" })).toBeVisible();
+  rerender(
+    <OperationsPanel section="tasks" scope={{ project_id: "project", channel_id: "other" }} revision={0} members={[]}
+      request={request as ApiRequest} onDiscussTask={discuss} onMessageJump={jump} />,
+  );
+  expect(screen.queryByRole("menu")).toBeNull();
+});

@@ -16,17 +16,20 @@ const taskAfterStatus = `,t.revision,COALESCE(t.active_attempt_id,''),COALESCE(t
 		CASE WHEN EXISTS(SELECT 1 FROM turns x WHERE x.task_id=t.id AND x.state IN ` + activeRunStates + `)
 			OR EXISTS(SELECT 1 FROM resource_claims c JOIN turns x ON x.id=c.turn_id WHERE x.task_id=t.id)
 			THEN 'requested' ELSE 'paused' END
-		ELSE '' END
-	FROM tasks t WHERE t.project_id=? AND t.channel_id=?`
+		ELSE '' END`
+const taskOriginMessage = `COALESCE((SELECT m.origin_message_id FROM mandates m
+	WHERE m.project_id=t.project_id AND m.channel_id=t.channel_id AND m.task_id=t.id AND COALESCE(m.origin_message_id,'')<>''
+	ORDER BY CASE WHEN m.status='active' THEN 0 ELSE 1 END, m.authority_generation DESC LIMIT 1),'')`
+const taskFrom = ` FROM tasks t WHERE t.project_id=? AND t.channel_id=?`
 
-const taskSelect = taskBeforeStatus + "t.status" + taskAfterStatus
-const taskViewSelect = taskBeforeStatus + taskPhase + taskAfterStatus
+const taskSelect = taskBeforeStatus + "t.status" + taskAfterStatus + `,''` + taskFrom
+const taskViewSelect = taskBeforeStatus + taskPhase + taskAfterStatus + `,` + taskOriginMessage + taskFrom
 
 func scanTask(row scanner) (t domain.Task, err error) {
 	err = row.Scan(&t.ID, &t.ProjectID, &t.ChannelID, &t.Title, &t.Description, &t.Requirement, &t.Kind,
 		&t.AssigneeMemberID, &t.Status, &t.Revision, &t.ActiveAttemptID,
 		&t.CompletedAttemptID, maybeWhen(&t.CompletedAt),
-		maybeWhen(&t.CancelledAt), &t.CancelReason, when(&t.CreatedAt), &t.PauseState)
+		maybeWhen(&t.CancelledAt), &t.CancelReason, when(&t.CreatedAt), &t.PauseState, &t.OriginMessageID)
 	return
 }
 

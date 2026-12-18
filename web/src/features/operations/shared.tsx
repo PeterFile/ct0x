@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "../../Icon";
 import { Avatar, MemberName } from "../../Avatar";
 import { formatDateTime, statusTone } from "../../ui/format";
@@ -290,11 +290,23 @@ export function RecordView({ listLabel, detailLabel, createLabel, selected, onSe
   </div>;
 }
 
-export function PickList<T extends { id: string }>({ items, selected, onPick, render, empty, icon }: {
-  items: T[]; selected?: string | null; onPick: (item: T) => void; render: (item: T) => ReactNode; empty: string; icon?: IconName;
+export function PickList<T extends { id: string }>({ items, selected, menuOpenId, onPick, onContextMenu, onKeyDown, render, empty, icon }: {
+  items: T[];
+  selected?: string | null;
+  menuOpenId?: string | null;
+  onPick: (item: T) => void;
+  onContextMenu?: (item: T, event: MouseEvent<HTMLButtonElement>) => void;
+  onKeyDown?: (item: T, event: KeyboardEvent<HTMLButtonElement>) => void;
+  render: (item: T) => ReactNode;
+  empty: string;
+  icon?: IconName;
 }) {
   return items.length ? <ul className="ops-pick">
-    {items.map(item => <li key={item.id}><button type="button" aria-pressed={selected === item.id} onClick={() => onPick(item)}>
+    {items.map(item => <li key={item.id}><button type="button" aria-pressed={selected === item.id}
+      data-menu-open={menuOpenId === item.id || undefined}
+      onClick={() => onPick(item)}
+      onContextMenu={onContextMenu && (event => onContextMenu(item, event))}
+      onKeyDown={onKeyDown && (event => onKeyDown(item, event))}>
       {icon && <Icon name={icon} />}
       <span>{render(item)}</span>
       <Icon name="back" size={16} />

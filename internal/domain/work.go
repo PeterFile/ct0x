@@ -70,6 +70,7 @@ type Task struct {
 	TaskInput
 	Status             TaskStatus `json:"status"`
 	Revision           int64      `json:"revision"`
+	OriginMessageID    ID         `json:"origin_message_id,omitempty"`
 	ActiveAttemptID    ID         `json:"active_attempt_id,omitempty"`
 	CompletedAttemptID ID         `json:"completed_attempt_id,omitempty"`
 	CompletedAt        *time.Time `json:"completed_at,omitempty"`

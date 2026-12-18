@@ -757,7 +757,8 @@
     border-color var(--motion-fast) var(--motion-ease),
     color var(--motion-fast) var(--motion-ease);
 }
-.ops[data-section="tasks"] .ops-pick button:hover:not(:disabled) {
+.ops[data-section="tasks"] .ops-pick button:hover:not(:disabled),
+.ops[data-section="tasks"] .ops-pick button[data-menu-open="true"] {
   background: var(--color-raised);
   border-color: var(--color-rule-strong);
   color: var(--color-heading);
@@ -771,7 +772,8 @@
   color: var(--color-muted);
   transition: color var(--motion-fast) var(--motion-ease);
 }
-.ops[data-section="tasks"] .ops-pick button:hover:not(:disabled) > svg:last-child {
+.ops[data-section="tasks"] .ops-pick button:hover:not(:disabled) > svg:last-child,
+.ops[data-section="tasks"] .ops-pick button[data-menu-open="true"] > svg:last-child {
   color: var(--color-secondary);
 }
 .ops[data-section="tasks"] .ops-pick-icon {

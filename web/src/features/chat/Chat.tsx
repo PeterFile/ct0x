@@ -2,9 +2,9 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ApiError, errorText, getAnswerPath, pendingWrites, readLocal, request, streamKey, writeLocal } from "../../api/client";
-import { useQuery } from "../../api/queries";
+import { useCatalog, useQuery } from "../../api/queries";
 import type { LiveRunActivity } from "../../api/liveActivity";
-import type { AnswerInput, Decision, InboxChannel, Member, Message, MessageInput, MessageResult, Policy, RerouteMessageInput } from "../../api/types";
+import type { AnswerInput, Decision, InboxChannel, Member, Message, MessageInput, MessageResult, Policy, RerouteMessageInput, Task } from "../../api/types";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
@@ -26,12 +26,19 @@ import { attachmentText, clearSentDraft, draftAttachmentIDs, draftChanged, draft
 import type { Draft, Quote, TaskReference } from "./draft";
 import type { ChatUpload } from "./uploads";
 import { ReferenceList, ReferencePicker, SyncMessage } from "./References";
+import { taskStatusLabel } from "../operations/task-status";
 import "./chat.css";
 
 const shortcutKey = "aw:v1:composer-shortcut";
+const maxReferences = 16;
+const mentionPattern = /(?:^|[\s\p{P}])@([^\s@\p{P}]*)$/u;
+const taskTriggerPattern = /(?:^|[\s\p{P}])#([^\s#]*)$/u;
+const urlPrefixPattern = /[a-z][a-z0-9+.-]*:\/\/\S*$/i;
 type SendShortcut = "enter" | "modifier";
-type Mention = { start: number; end: number; filter: string };
-type Picker = { mention?: Mention; selected?: string };
+type TriggerToken = { start: number; end: number; filter: string };
+type Picker =
+  | { kind: "member"; mention?: TriggerToken; selected?: string }
+  | { kind: "task"; token: TriggerToken; selected?: string };
 
 const sourceLabels: Record<Message["source_kind"], string> = {
   local_user_chat: "你", local_user_policy: "你", member: "成员", platform: "平台", unknown: "来源未知",
@@ -234,14 +241,36 @@ export function Chat({
   }, [activeMembers, policy.data]);
   const invalid = draft.recipients.filter(id => !eligible.some(member => member.id === id));
   const recipientName = (id: string) => names.get(id)?.recipient ?? `成员 · ${id}`;
-  const options = (mention?: Mention) => eligible.filter(member => !draft.recipients.includes(member.id) &&
+  const [taskCatalogState, setTaskCatalogState] = useState({ path: "", attempt: 0 });
+  const taskAttempt = taskCatalogState.path === path ? taskCatalogState.attempt : 0;
+  const taskCatalog = useCatalog<Task>(taskAttempt ? path + "/tasks" : "", receiptRevision + taskAttempt);
+  const memberPicker = picker?.kind === "member" ? picker : null;
+  const taskPicker = picker?.kind === "task" ? picker : null;
+  const options = (mention?: TriggerToken) => eligible.filter(member => !draft.recipients.includes(member.id) &&
     (!mention?.filter || member.name?.toLowerCase().includes(mention.filter)));
-  const choices = picker ? options(picker.mention) : [];
-  const selected = choices.findIndex(member => member.id === picker?.selected);
-  const plainMention = !picker && !draft.recipients.length && hasMention(draft.content);
+  const choices = memberPicker ? options(memberPicker.mention) : [];
+  const referencesFull = (draft.references?.length ?? 0) >= maxReferences;
+  const referencedTaskIds = useMemo(
+    () => new Set((draft.references ?? []).flatMap(item => item.kind === "task" ? [item.task_id] : [])),
+    [draft.references],
+  );
+  const filterTasks = useCallback((filter: string) => (taskCatalog.data ?? [])
+    .filter(task => !referencedTaskIds.has(task.id) &&
+      (!filter || task.title.toLowerCase().includes(filter) || task.id.toLowerCase().includes(filter)))
+    .sort((a, b) => (Date.parse(b.preview?.created_at ?? b.created_at) || 0) - (Date.parse(a.preview?.created_at ?? a.created_at) || 0)),
+  [referencedTaskIds, taskCatalog.data]);
+  const taskChoices = useMemo(
+    () => taskPicker && !referencesFull ? filterTasks(taskPicker.token.filter) : [],
+    [filterTasks, referencesFull, taskPicker],
+  );
+  const activeChoices = memberPicker ? choices : taskChoices;
+  const selectedIndex = activeChoices.findIndex(item => item.id === picker?.selected);
+  const selected = taskPicker && !referencesFull && selectedIndex < 0 && taskChoices.length ? 0 : selectedIndex;
+  const plainMention = !memberPicker && !draft.recipients.length && hasMention(draft.content);
   const checkingRecipients = !!draft.recipients.length && (!policyAttempt || !("revision" in policy) || policy.revision !== policyRevision + policyAttempt);
   const checkFailed = !!draft.recipients.length && !checkingRecipients && !!policy.error;
-  const recipientBlocked = !!invalid.length || checkingRecipients || checkFailed || !!picker?.mention;
+  const pickerBlocked = !!memberPicker?.mention || !!taskPicker;
+  const recipientBlocked = !!invalid.length || checkingRecipients || checkFailed || pickerBlocked;
   const label = (message: Quote) => {
     if (message.source_kind === "member") return names.get(message.sender_id)?.recipient ?? sourceLabels.member;
     if (message.source_kind === "local_user_policy" && message.quoted_source_kind === "member") return "你";
@@ -256,7 +285,11 @@ export function Chat({
   }, [draftKey, drafted]);
 
   useEffect(() => {
-    if (!policyAttempt && (picker || draft.recipients.length)) setPolicyAttempt(1);
+    setPicker(null);
+  }, [path, subareaId]);
+
+  useEffect(() => {
+    if (!policyAttempt && (picker?.kind === "member" || draft.recipients.length)) setPolicyAttempt(1);
   }, [policyAttempt, picker, draft.recipients.length]);
 
   useEffect(() => {
@@ -293,27 +326,71 @@ export function Chat({
     textarea.current?.focus();
   }, [draft, onTaskReferenced, readOnly, storeDraft, taskReference]);
 
-  function openPicker(mention?: Mention) {
+  function ensureTaskCatalog(retryOnError = false) {
+    setTaskCatalogState(current => {
+      if (current.path === path && current.attempt > 0 && !(retryOnError && taskCatalog.error)) return current;
+      return { path, attempt: current.path === path ? current.attempt + 1 : 1 };
+    });
+  }
+
+  function openPicker(mention?: TriggerToken) {
     const matches = options(mention);
     const exact = mention?.filter && members.find(member => member.name?.toLowerCase() === mention.filter);
     const first = exact || matches[0];
-    setPicker({ mention, selected: first && !names.get(first.id)?.shared ? first.id : undefined });
+    setPicker({ kind: "member", mention, selected: first && !names.get(first.id)?.shared ? first.id : undefined });
   }
 
-  function findMention(input: HTMLTextAreaElement) {
+  function openTaskPicker(token: TriggerToken) {
+    const first = referencesFull ? undefined : filterTasks(token.filter)[0];
+    setPicker({ kind: "task", token, selected: first?.id });
+    if (!referencesFull) ensureTaskCatalog(!taskPicker);
+  }
+
+  function findTrigger(input: HTMLTextAreaElement) {
     const end = input.selectionStart;
-    const match = /(?:^|[\s\p{P}])@([^\s@\p{P}]*)$/u.exec(input.value.slice(0, end));
-    if (match) openPicker({ start: end - match[1].length - 1, end, filter: match[1].toLowerCase() });
-    else setPicker(null);
+    const before = input.value.slice(0, end);
+    const mention = mentionPattern.exec(before);
+    if (mention) {
+      openPicker({ start: end - mention[1].length - 1, end, filter: mention[1].toLowerCase() });
+      return;
+    }
+    const taskMatch = taskTriggerPattern.exec(before);
+    if (taskMatch) {
+      const start = end - taskMatch[1].length - 1;
+      const prev = start > 0 ? before[start - 1] : "";
+      if (prev !== "#" && prev !== "&" && prev !== "/" && !urlPrefixPattern.test(before.slice(0, start))) {
+        openTaskPicker({ start, end, filter: taskMatch[1].toLowerCase() });
+        return;
+      }
+    }
+    setPicker(null);
   }
 
-  function choose(member: Member, token?: Mention) {
+  function choose(member: Member, token?: TriggerToken) {
     if (composing.current !== null) return;
     const input = textarea.current;
     if (input && token) input.setRangeText("@" + (member.name || "成员"), token.start, token.end, "end");
     if (!draft.recipients.includes(member.id)) {
       storeDraft({ ...draft, recipients: [...draft.recipients, member.id], content: input?.value ?? draft.content });
     }
+    setPicker(null);
+    input?.focus();
+  }
+
+  function chooseTask(task: Task, token: TriggerToken) {
+    if (composing.current !== null || referencesFull) return;
+    const input = textarea.current;
+    if (input) input.setRangeText("#" + task.title, token.start, token.end, "end");
+    const exists = draft.references?.some(item => item.kind === "task" && item.task_id === task.id);
+    const references = exists
+      ? draft.references
+      : [...(draft.references ?? []), { kind: "task" as const, task_id: task.id, title: task.title, revision: task.revision }];
+    storeDraft({
+      ...draft,
+      content: input?.value ?? draft.content,
+      references,
+      quote: draft.quote?.answer?.automatic ? undefined : draft.quote,
+    });
     setPicker(null);
     input?.focus();
   }
@@ -326,10 +403,10 @@ export function Chat({
 
   function handleKey(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (composing.current !== null || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-    if (picker && choices.length && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+    if (picker && activeChoices.length && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
       event.preventDefault();
-      const index = event.key === "ArrowUp" ? (selected <= 0 ? choices.length - 1 : selected - 1) : (selected + 1) % choices.length;
-      setPicker({ ...picker, selected: choices[index].id });
+      const index = event.key === "ArrowUp" ? (selected <= 0 ? activeChoices.length - 1 : selected - 1) : (selected + 1) % activeChoices.length;
+      setPicker({ ...picker, selected: activeChoices[index].id });
       pickerList.current?.querySelectorAll("button")[index]?.scrollIntoView?.({ block: "nearest" });
       return;
     }
@@ -337,7 +414,10 @@ export function Chat({
     const modifier = event.metaKey || event.ctrlKey;
     if (picker && !modifier) {
       event.preventDefault();
-      if (selected >= 0 && !event.repeat) choose(choices[selected], picker.mention);
+      if (selected >= 0 && !event.repeat) {
+        if (picker.kind === "member") choose(choices[selected], picker.mention);
+        else chooseTask(taskChoices[selected], picker.token);
+      }
       return;
     }
     if ((shortcut === "enter" && !modifier) || (shortcut === "modifier" && modifier)) {
@@ -581,19 +661,40 @@ export function Chat({
           setPicker(null);
           textarea.current?.focus();
         }}>
-          {picker && <div className="recipient-picker" aria-label="选择要提及的成员">
+          {memberPicker && <div className="recipient-picker" aria-label="选择要提及的成员">
             <header>提及成员<button type="button" className="icon-button" aria-label="关闭成员选择" onClick={() => {
               setPicker(null);
               textarea.current?.focus();
             }}><Icon name="close" size={16} /></button></header>
             <div ref={pickerList} id="mention-choices">
               {choices.map((member, index) => <button key={member.id} id={`mention-${index}`} type="button"
-                data-selected={index === selected} onClick={() => choose(member, picker.mention)}>
+                data-selected={index === selected} onClick={() => choose(member, memberPicker.mention)}>
                 <Avatar id={member.id} size={24} />
                 <span>{names.get(member.id)?.label}</span>
               </button>)}
               {!choices.length ? <span className="muted">没有其他匹配的成员，关闭后可仅保留文字。</span> :
                 selected < 0 && <span className="muted">请选择具体成员，再按回车确认。</span>}
+            </div>
+          </div>}
+          {taskPicker && <div className="recipient-picker" aria-label="选择要引用的任务">
+            <header>引用任务<button type="button" className="icon-button" aria-label="关闭任务选择" onClick={() => {
+              setPicker(null);
+              textarea.current?.focus();
+            }}><Icon name="close" size={16} /></button></header>
+            <div ref={pickerList} id="task-reference-choices">
+              {referencesFull ? <span className="muted" role="status">最多引用 16 项来源，请先移除已有引用。</span> :
+                taskCatalog.error && !taskCatalog.data ? <span className="muted" role="alert">{taskCatalog.error}</span> :
+                !taskCatalog.data ? <span className="muted" role="status">正在读取任务…</span> :
+                !taskChoices.length ? <span className="muted">没有匹配的任务，关闭后可仅保留文字。</span> :
+                taskChoices.map((task, index) => {
+                  const assignee = task.assignee_member_id ? names.get(task.assignee_member_id)?.recipient : undefined;
+                  return <button key={task.id} id={`task-ref-${index}`} type="button"
+                    data-selected={index === selected} onClick={() => chooseTask(task, taskPicker.token)}>
+                    <Icon name="hash" size={16} />
+                    <span className="task-picker-title">{task.title}</span>
+                    <small className="task-picker-meta">{assignee ? `${assignee} · ` : ""}{taskStatusLabel(task)}</small>
+                  </button>;
+                })}
             </div>
           </div>}
           {!!hasContext && <div className="composer-context">
@@ -679,8 +780,8 @@ export function Chat({
               input.value = "";
             }} />
             <textarea ref={textarea} aria-label="消息" value={draft.content} placeholder={placeholder} rows={1} onKeyDown={handleKey}
-              aria-controls={picker ? "mention-choices" : undefined}
-              aria-activedescendant={selected >= 0 ? `mention-${selected}` : undefined}
+              aria-controls={memberPicker ? "mention-choices" : taskPicker ? "task-reference-choices" : undefined}
+              aria-activedescendant={selected >= 0 ? `${memberPicker ? "mention" : "task-ref"}-${selected}` : undefined}
               onPaste={event => {
                 if (!event.clipboardData.files.length) return;
                 if (!event.clipboardData.getData("text/plain") && !event.clipboardData.getData("text/html")) event.preventDefault();
@@ -688,18 +789,18 @@ export function Chat({
               }}
               onCompositionStart={event => { composing.current = event.currentTarget.value; setPicker(null); }}
               onCompositionEnd={event => {
-                if (event.currentTarget.value !== composing.current) findMention(event.currentTarget);
+                if (event.currentTarget.value !== composing.current) findTrigger(event.currentTarget);
                 composing.current = null;
               }}
               onChange={event => {
-                if (composing.current === null) findMention(event.currentTarget);
+                if (composing.current === null) findTrigger(event.currentTarget);
                 const content = event.currentTarget.value;
                 const next = { ...draft, content, ordinary: content ? draft.ordinary : undefined };
                 storeDraft({ ...next, quote: matchAnswer(path, next, feed.items.at(-1), decisionsByMessage) });
               }} />
-            <button type="button" className="icon-button" aria-label="提及成员" title="提及成员" aria-expanded={!!picker}
+            <button type="button" className="icon-button" aria-label="提及成员" title="提及成员" aria-expanded={!!memberPicker}
               onClick={() => {
-                if (picker) setPicker(null);
+                if (memberPicker) setPicker(null);
                 else openPicker();
                 textarea.current?.focus();
               }}><Icon name="at" size={18} /></button>

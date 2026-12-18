@@ -283,6 +283,7 @@ export interface Task extends TaskInput {
   channel_id: ID;
   status: TaskStatus;
   revision: number;
+  origin_message_id?: ID;
   active_attempt_id?: ID;
   completed_attempt_id?: ID;
   completed_at?: Timestamp;
