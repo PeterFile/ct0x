@@ -171,7 +171,7 @@ it("任务列表支持状态筛选标签、关键字过滤与重置，并将部�
   expect(list.queryByRole("button", { name: "补齐统计脚本 · 已完成" })).toBeNull();
 });
 
-it("任务详情在概览卡展示说明与开工原话入口，空元数据时不渲染元数据卡", async () => {
+it("任务详情按需展开需求与标识，支持打开变更及开工原话", async () => {
   const scope = { project_id: "project", channel_id: "channel" };
   const task = {
     ...scope, id: "t1", title: "修复导出排序", description: "按旧版模板顺序导出所有字段",
@@ -188,9 +188,13 @@ it("任务详情在概览卡展示说明与开工原话入口，空元数据时�
     request={request as ApiRequest} onMessageJump={jump} />);
   const detail = await screen.findByRole("region", { name: "任务详情" });
   const pane = within(detail);
+  fireEvent.click(await pane.findByRole("button", { name: "查看需求" }));
   expect(await pane.findByText("按旧版模板顺序导出所有字段")).toBeVisible();
-  expect(pane.getByText("任务版本 3")).toBeVisible();
-  expect(detail.querySelector(".task-meta-card")).toBeNull();
+  expect(pane.getByText("任务版本")).not.toBeVisible();
+  fireEvent.click(pane.getByText("更多详情"));
+  expect(pane.getByText("任务版本")).toBeVisible();
+  fireEvent.click(pane.getByRole("button", { name: "查看任务变更" }));
+  expect(pane.getByText("任务变更").closest("details")).toHaveAttribute("open");
   fireEvent.click(pane.getByRole("button", { name: "查看开工原话" }));
   expect(jump).toHaveBeenCalledExactlyOnceWith({ ...scope, message_id: "msg-origin" });
 });

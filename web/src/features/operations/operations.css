@@ -856,93 +856,90 @@
   border-color: var(--color-rule-strong);
   color: var(--color-heading);
 }
-.task-hero-card {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-  padding: 14px;
-  background: var(--color-surface);
-  border: var(--border-rule);
-  border-radius: var(--radius-overlay);
+.im-context > section:has(> .ops .task-overview) { height: 100%; }
+.im-context .ops:has(.task-overview),
+.im-context .ops-body:has(.task-overview),
+.im-context .ops .ops-detail:has(.task-overview) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
 }
-.task-hero-card .ops-subject {
-  align-items: flex-start;
-  gap: 12px;
-}
-.task-hero-icon {
-  display: inline-grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  flex: none;
-  border-radius: var(--radius-control);
-}
-.task-hero-icon[data-assigned="false"] {
-  background: var(--color-inset);
-  border: var(--border-rule);
-  color: var(--color-secondary);
-}
-.task-hero-head {
+.im-context .ops-body:has(.task-overview) { padding: 8px 0 0; }
+.im-context .ops-split:has(.task-overview) {
+  min-height: 0;
   flex: 1;
-  min-width: 0;
+  grid-template-rows: minmax(0, 1fr);
 }
-.task-hero-head h3 {
-  font-size: var(--text-body);
-  font-weight: var(--weight-semibold);
+.im-context .ops-split:has(.task-overview) .ops-index { overflow-y: auto; padding-inline: 12px; }
+.im-context .ops .ops-detail:has(.task-overview) { gap: 6px; }
+.im-context .ops[data-section="tasks"] .ops-detail:has(.task-overview) > .ops-return {
+  align-self: flex-start;
+  margin-left: 10px;
+  border: none;
+  background: transparent;
+  padding-inline: 4px;
+}
+.task-overview {
+  display: grid;
+  gap: 8px;
+  padding: 0 16px 10px;
+  border-bottom: var(--border-rule);
+}
+.task-overview h3 {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: var(--text-title);
   line-height: var(--leading-tight);
   color: var(--color-heading);
 }
-.task-hero-head .ops-subject-meta {
-  margin-top: 6px;
-  gap: 6px;
-}
-.task-rev-pill {
-  display: inline-flex;
+.task-byline, .task-shortcuts, .task-shortcuts button, .task-quick-actions button {
+  display: flex;
   align-items: center;
-  min-height: 20px;
-  padding: 1px 8px;
-  border-radius: var(--radius-pill);
-  background: var(--color-inset);
-  border: var(--border-rule);
-  color: var(--color-muted);
-  font-size: var(--text-micro);
-  font-weight: var(--weight-medium);
-  font-variant-numeric: tabular-nums;
-}
-.ops[data-section="tasks"] .task-description {
-  padding: 10px 12px;
-  background: var(--color-inset);
-  border: var(--border-rule);
-  border-radius: var(--radius-control);
-  color: var(--color-text);
-  font-size: var(--text-small);
-  line-height: var(--leading-body);
-}
-.task-quick-actions {
-  gap: 8px;
-  padding-top: 2px;
-}
-.task-quick-actions > button {
-  min-height: var(--control-height-sm);
-  padding: 0 10px;
   gap: 6px;
-  background: var(--color-control);
-  border: var(--border-rule);
-  color: var(--color-heading);
   font-size: var(--text-compact);
+  color: var(--color-secondary);
 }
-.task-quick-actions > button:hover:not(:disabled) {
-  background: var(--color-control-hover);
-  border-color: var(--color-field-stroke);
+.task-byline, .task-shortcuts { flex-wrap: wrap; }
+.task-byline time { color: var(--color-muted); }
+.task-byline .ui-badge::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--task-dot, currentColor);
 }
-.task-meta-card {
-  padding: 4px 12px;
+.task-shortcuts button {
   background: var(--color-surface);
   border: var(--border-rule);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-sm);
+  padding: 5px 8px;
 }
-.task-meta-card .ops-facts > div {
-  padding-block: 8px;
+.task-shortcuts button:is(:hover, [aria-expanded="true"]) {
+  color: var(--color-heading);
+  background: var(--color-hover-strong);
+}
+.task-body {
+  display: grid;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 8px 16px 20px;
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.task-body .task-requirements {
+  padding: 12px;
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+}
+.task-quick-actions:empty { display: none; }
+.task-quick-actions > button:hover { color: var(--color-heading); }
+@media (max-height: 560px) {
+  .task-overview { max-height: 30dvh; overflow-y: auto; }
 }
 .ops[data-section="tasks"] .ops-disclosures {
   display: grid;

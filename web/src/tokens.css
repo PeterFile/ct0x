@@ -46,6 +46,7 @@
   --color-success: #45c486;
   --color-success-soft: rgb(69 196 134 / 14%);
   --color-success-border: rgb(69 196 134 / 24%);
+  --task-dot: var(--color-muted);
   --color-attention: #f18e44;
   --color-warning: #f0b232;
   --color-warning-soft: rgb(240 178 50 / 14%);
