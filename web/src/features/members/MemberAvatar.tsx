@@ -5,6 +5,7 @@ import { Icon, type IconName } from "../../Icon";
 import type { Member } from "../../api/types";
 import { useMemberActivity, type MemberAction } from "./MemberActivity";
 import { MemberWork, WorkMenu } from "./MemberWork";
+import { ContextMenu } from "../../ui/ContextMenu";
 import "./avatar.css";
 
 type Action = { label: string; icon?: IconName; danger?: boolean; run: (trigger: HTMLButtonElement) => void };
@@ -43,15 +44,18 @@ type MenuProps = {
 } & ({ actions: Action[]; onRecipient?: never } | { actions?: never; onRecipient: () => void });
 
 export function MemberMenu({ member, actions, onRecipient, busy, autoFocus, activity, live, nameTrigger, className }: MenuProps) {
+  const work = useContext(MemberWork);
   const avatar = !!onRecipient;
   const isName = nameTrigger !== undefined;
   const [open, setOpen] = useState(false);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const name = member.name?.trim() || "成员";
   const identity = member.role ? `${name} · ${member.role}` : name;
   const hint = live?.hint ?? activity?.detail ?? activity?.label;
   const enabled = !busy && member.status === "active";
+  const canMention = enabled && !work?.readOnly && !member.task_id;
 
   function close() {
     setOpen(false);
@@ -120,13 +124,38 @@ export function MemberMenu({ member, actions, onRecipient, busy, autoFocus, acti
   }}>
     <button type="button" className={isName ? "member-name-trigger" : live ? "active-avatar" : avatar ? "member-avatar" : "icon-button"} ref={trigger} disabled={!enabled} autoFocus={autoFocus}
       aria-label={isName ? `查看成员 ${identity}` : `${avatar ? "成员头像" : "成员操作"} ${identity}`} title={hint ? undefined : avatar ? identity : `管理${name}`}
-      aria-description={hint} data-action={!isName && !open ? hint : undefined}
-      aria-haspopup="menu" aria-expanded={open && enabled}
-      onClick={() => setOpen(value => !value)}
-      onContextMenu={event => { event.preventDefault(); if (enabled) setOpen(true); }}
+      aria-description={hint} data-action={!isName && !open && !contextMenu ? hint : undefined}
+      aria-haspopup="menu" aria-expanded={(open && enabled) || (!!contextMenu && canMention)}
+      onClick={() => { setContextMenu(null); setOpen(value => !value); }}
+      onContextMenu={event => {
+        if (avatar) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!canMention) return;
+          setOpen(false);
+          setContextMenu({ x: event.clientX, y: event.clientY });
+          return;
+        }
+        event.preventDefault();
+        if (enabled) setOpen(true);
+      }}
       onKeyDown={event => {
-        if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10") || event.key === "ArrowDown") {
-          event.preventDefault(); if (enabled) setOpen(true);
+        const isContextKey = event.key === "ContextMenu" || (event.shiftKey && event.key === "F10");
+        if (avatar && isContextKey) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!canMention) return;
+          const rect = trigger.current?.getBoundingClientRect();
+          setOpen(false);
+          setContextMenu({ x: rect?.left ?? 0, y: (rect?.bottom ?? 0) + 4 });
+          return;
+        }
+        if (isContextKey || event.key === "ArrowDown") {
+          event.preventDefault();
+          if (enabled) {
+            setContextMenu(null);
+            setOpen(true);
+          }
         }
       }}>{isName ? nameTrigger : live ? <span role="img" aria-label={live.hint}><Avatar id={member.id} mood={activity?.mood} size={live.size} /></span>
         : avatar ? <Avatar id={member.id} mood={activity?.mood} /> : <Icon name="more" />}</button>
@@ -154,5 +183,15 @@ export function MemberMenu({ member, actions, onRecipient, busy, autoFocus, acti
           }}>{label}{icon && <Icon name={icon} size={18} />}</button>)}
       </>}
     </div>, document.body)}
+    {contextMenu && canMention && onRecipient && <ContextMenu
+      x={contextMenu.x}
+      y={contextMenu.y}
+      label={`${name} 快捷操作`}
+      groups={[[{ id: "mention", label: "提及", icon: "at", onSelect: onRecipient }]]}
+      onClose={reason => {
+        setContextMenu(null);
+        if (reason === "escape") trigger.current?.focus({ preventScroll: true });
+      }}
+    />}
   </Wrapper>;
 }

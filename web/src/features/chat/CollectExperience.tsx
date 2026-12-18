@@ -17,7 +17,7 @@ export function CollectExperience({ message, items }: Props) {
   </>;
 }
 
-function ExperienceSelection({ message, items, close }: Props & { close: () => void }) {
+export function ExperienceSelection({ message, items, close }: Props & { close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [nearby] = useState(() => {
     const index = items.findIndex(item => item.id === message.id);

@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { MemberIdentities } from "../../Avatar";
 import type { AgentProfile, Member, ProviderStatus } from "../../api/types";
+import { MemberWork } from "./MemberWork";
 import { Members, Profiles } from "./People";
 
 const created_at = "2026-12-03T12:00:00Z";
@@ -12,21 +13,35 @@ it("在成员头像上用键盘打开菜单、返回原头像并按身份选择�
   const member: Member = {
     project_id: "p", channel_id: "c", id: "a", name: "林青", role: "开发", status: "active", join_kind: "manual", created_at,
   };
+  const taskMember: Member = {
+    ...member, id: "t", role: "专项", lifecycle: "temporary", task_id: "task-1",
+  };
   const mention = vi.fn();
-  render(<Members path="/channel" providers={[]} profiles={[]} onMutation={vi.fn()} onMention={mention}
-    members={[{ ...member, id: "b", role: "复核", status: "left" }, member]} />);
-  expect(screen.getByRole("button", { name: "成员头像 林青 · 复核" })).toBeDisabled();
+  const { rerender } = render(<Members path="/channel" providers={[]} profiles={[]} onMutation={vi.fn()} onMention={mention}
+    members={[{ ...member, id: "b", role: "复核", status: "left" }, member, taskMember]} />);
+  const leftAvatar = screen.getByRole("button", { name: "成员头像 林青 · 复核" });
+  expect(leftAvatar).toBeDisabled();
+  fireEvent.contextMenu(leftAvatar);
+  expect(screen.queryByRole("menu")).toBeNull();
+  fireEvent.contextMenu(screen.getByRole("button", { name: "成员头像 林青 · 专项" }));
+  fireEvent.contextMenu(screen.getByRole("button", { name: "查看成员 林青 · 专项" }));
+  expect(screen.queryByRole("menu")).toBeNull();
   const trigger = screen.getByRole("button", { name: "成员头像 林青 · 开发" });
   trigger.focus();
   fireEvent.keyDown(trigger, { key: "F10", shiftKey: true });
-  const action = screen.getByRole("menuitem", { name: "设为消息接收者" });
-  fireEvent.scroll(window);
-  expect(action).toHaveFocus();
-  fireEvent.keyDown(action, { key: "Escape" });
+  const quickMenu = screen.getByRole("menu", { name: "林青 快捷操作" });
+  const quickItems = within(quickMenu).getAllByRole("menuitem");
+  expect(quickItems.map(item => item.textContent)).toEqual(["提及"]);
+  expect(screen.queryByRole("menuitem", { name: "设为消息接收者" })).toBeNull();
+  expect(quickItems[0]).toHaveFocus();
+  fireEvent.keyDown(quickItems[0], { key: "Escape" });
   expect(trigger).toHaveFocus();
   expect(screen.queryByRole("menu")).toBeNull();
   fireEvent.keyDown(trigger, { key: "ArrowDown" });
-  fireEvent.click(screen.getByRole("menuitem", { name: "设为消息接收者" }));
+  const action = screen.getByRole("menuitem", { name: "设为消息接收者" });
+  fireEvent.scroll(window);
+  expect(action).toHaveFocus();
+  fireEvent.click(action);
   expect(mention).toHaveBeenCalledWith("a");
   expect(screen.queryByRole("menu")).toBeNull();
   expect(screen.queryByRole("button", { name: "查看成员 林青 · 复核" })).toBeNull();
@@ -35,6 +50,29 @@ it("在成员头像上用键盘打开菜单、返回原头像并按身份选择�
   expect(screen.getByRole("menu", { name: "林青 · 开发" })).toBeVisible();
   fireEvent.click(screen.getByRole("menuitem", { name: "设为消息接收者" }));
   expect(mention).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("menu")).toBeNull();
+  fireEvent.contextMenu(trigger, { clientX: 40, clientY: 60 });
+  const avatarMenu = screen.getByRole("menu", { name: "林青 快捷操作" });
+  expect(within(avatarMenu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["提及"]);
+  expect(screen.queryByRole("menuitem", { name: "设为消息接收者" })).toBeNull();
+  fireEvent.click(within(avatarMenu).getByRole("menuitem", { name: "提及" }));
+  expect(mention).toHaveBeenNthCalledWith(3, "a");
+  expect(screen.queryByRole("menu")).toBeNull();
+  fireEvent.contextMenu(nameTrigger, { clientX: 80, clientY: 90 });
+  const nameMenu = screen.getByRole("menu", { name: "林青 快捷操作" });
+  expect(within(nameMenu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["提及"]);
+  expect(screen.queryByRole("menuitem", { name: "设为消息接收者" })).toBeNull();
+  fireEvent.click(within(nameMenu).getByRole("menuitem", { name: "提及" }));
+  expect(mention).toHaveBeenNthCalledWith(4, "a");
+  expect(screen.queryByRole("menu")).toBeNull();
+  rerender(<MemberWork value={{
+    revision: 0, readOnly: true, onMention: mention, onQuestion: vi.fn(), onTask: vi.fn(),
+    onRun: vi.fn(), onHistory: vi.fn(), onRuns: vi.fn(),
+  }}><Members path="/channel" providers={[]} profiles={[]} onMutation={vi.fn()} onMention={mention}
+    members={[member]} /></MemberWork>);
+  fireEvent.contextMenu(screen.getByRole("button", { name: "成员头像 林青 · 开发" }));
+  fireEvent.contextMenu(screen.getByRole("button", { name: "查看成员 林青 · 开发" }));
+  fireEvent.keyDown(screen.getByRole("button", { name: "成员头像 林青 · 开发" }), { key: "F10", shiftKey: true });
   expect(screen.queryByRole("menu")).toBeNull();
 });
 
