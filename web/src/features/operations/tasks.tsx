@@ -1,6 +1,7 @@
-import { lazy, Suspense, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
+import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { formatShortDateTime } from "../../ui/format";
 import { DecisionCard } from "../inbox/Inbox";
 import type {
@@ -35,6 +36,33 @@ export const runStates = {
 type ViewProps = { context: PanelContext; write: Write };
 type TaskProps = ViewProps & { path: string; task: TaskDetails };
 type TaskFilter = "all" | "active" | "done";
+type TaskMenu = { task: Task; x: number; y: number; trigger: HTMLButtonElement | null };
+
+function buildTaskMenuGroups(task: Task, originMessage: string | undefined, context: PanelContext, onOpen: () => void): ContextMenuGroup[] {
+  return [
+    [{ id: "open", label: "查看任务详情", icon: "tasks", onSelect: onOpen }],
+    [
+      ...(context.onDiscussTask ? [{
+        id: "quote",
+        label: "在频道引用任务",
+        icon: "reply" as const,
+        onSelect: () => context.onDiscussTask?.({ id: task.id, title: task.title }),
+      }] : []),
+      ...(context.onMessageJump ? [{
+        id: "origin",
+        label: "定位任务原话",
+        icon: "search" as const,
+        disabled: !originMessage,
+        hint: originMessage ? undefined : "无原话",
+        onSelect: () => {
+          if (originMessage) {
+            context.onMessageJump?.({ project_id: task.project_id, channel_id: task.channel_id, message_id: originMessage });
+          }
+        },
+      }] : []),
+    ],
+  ];
+}
 
 const taskFilters: ReadonlyArray<readonly [TaskFilter, string]> = [
   ["all", "全部"],
@@ -63,8 +91,25 @@ export function Tasks({ context, write }: ViewProps) {
   const [selected, setSelected] = useState<string | null | undefined>(context.focusedTask ?? (drafts.items.has(createPath) ? null : undefined));
   const [keyword, setKeyword] = useState("");
   const [filter, setFilter] = useState<TaskFilter>("all");
+  const [taskMenu, setTaskMenu] = useState<TaskMenu | null>(null);
   const taskPath = selected ? path + "/" + id(selected) : undefined;
   const detail = useRead<TaskDetails>(context, taskPath);
+
+  useEffect(() => {
+    setTaskMenu(null);
+  }, [path]);
+
+  function openTaskContextMenu(item: Task, event: MouseEvent<HTMLButtonElement>) {
+    event.preventDefault();
+    setTaskMenu({ task: item, x: event.clientX, y: event.clientY, trigger: event.currentTarget });
+  }
+
+  function handleTaskRowKeyDown(item: Task, event: KeyboardEvent<HTMLButtonElement>) {
+    if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+    event.preventDefault();
+    const rect = event.currentTarget.getBoundingClientRect();
+    setTaskMenu({ task: item, x: rect.left + 12, y: rect.bottom - 4, trigger: event.currentTarget });
+  }
 
   const membersById = new Map<string, Member>(context.members.map(member => [member.id, member]));
   const allItems = page.data?.items ?? [];
@@ -87,7 +132,11 @@ export function Tasks({ context, write }: ViewProps) {
     done: matchedByKeyword.filter(isTaskDone).length,
   };
 
-  return <RecordView listLabel="任务列表" detailLabel={selected ? "任务详情" : "新建任务"} createLabel="新建任务"
+  const menuOrigin = taskMenu
+    ? (taskMenu.task.origin_message_id || undefined) ?? (detail.data?.id === taskMenu.task.id ? detail.data.mandate?.origin_message_id : undefined)
+    : undefined;
+
+  return <><RecordView listLabel="任务列表" detailLabel={selected ? "任务详情" : "新建任务"} createLabel="新建任务"
     selected={selected} onSelect={setSelected} list={<Data {...page}>
       <ChannelTodos key={path} path={channel} revision={context.revision} onOpenTask={setSelected} />
       <div className="task-list-toolbar">
@@ -106,7 +155,8 @@ export function Tasks({ context, write }: ViewProps) {
       {allItems.length > 0 && filteredItems.length === 0 ? <div className="task-empty-filter">
         <p className="muted">{trimmed ? `没有匹配“${trimmed}”的任务。` : "当前筛选下没有任务。"}</p>
         <button type="button" className="button-link" onClick={() => { setKeyword(""); setFilter("all"); }}>查看全部</button>
-      </div> : <PickList items={filteredItems} selected={selected} onPick={item => setSelected(item.id)}
+      </div> : <PickList items={filteredItems} selected={selected} menuOpenId={taskMenu?.task.id}
+        onPick={item => setSelected(item.id)} onContextMenu={openTaskContextMenu} onKeyDown={handleTaskRowKeyDown}
         render={item => {
           const state = taskStatusState(item);
           const assigneeName = item.assignee_member_id ? membersById.get(item.assignee_member_id)?.name : undefined;
@@ -135,7 +185,19 @@ export function Tasks({ context, write }: ViewProps) {
     {taskPath ? <Data {...detail}>
       {detail.data && <TaskDetailsView key={detail.data.id} context={context} write={write} path={taskPath} task={detail.data} />}
     </Data> : <CreateTaskForm context={context} write={write} path={createPath} drafts={drafts} onSelect={setSelected} />}
-  </RecordView>;
+  </RecordView>
+  {taskMenu && <ContextMenu
+    key={taskMenu.task.id}
+    x={taskMenu.x}
+    y={taskMenu.y}
+    label={`任务 ${taskMenu.task.title} 操作`}
+    groups={buildTaskMenuGroups(taskMenu.task, menuOrigin, context, () => setSelected(taskMenu.task.id))}
+    onClose={reason => {
+      const trigger = taskMenu.trigger;
+      setTaskMenu(null);
+      if (reason === "escape") trigger?.focus({ preventScroll: true });
+    }}
+  />}</>;
 }
 
 function CreateTaskForm({ context, write, path, drafts, onSelect }: ViewProps & {

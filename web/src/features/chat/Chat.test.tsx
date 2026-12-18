@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { Decision, Member, Message } from "../../api/types";
+import type { Decision, Member, Message, Task } from "../../api/types";
 import { applyLiveActivity } from "../../api/liveActivity";
 import { stubDialogMethods } from "../../test/dialog";
 import { traceResponse } from "../../test/trace";
@@ -1287,4 +1287,122 @@ it("右侧面板开关导致宽度变化时在绘制前同步恢复底部与阅�
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("输入 # 懒加载并筛选频道任务，键盘选择插入标题与结构化引用且不触发发送", async () => {
+  const tasks: Task[] = [
+    {
+      ...scope, id: "t-old", title: "导出月报 CSV", status: "queued", revision: 1,
+      assignee_member_id: "a", created_at: "2026-12-01T10:00:00Z",
+    },
+    {
+      ...scope, id: "t-new", title: "导出周报汇总", status: "running", revision: 3,
+      created_at: "2026-12-02T12:00:00Z",
+    },
+    {
+      ...scope, id: "t-other", title: "清理缓存脚本", status: "completed", revision: 2,
+      created_at: "2026-12-02T09:00:00Z",
+    },
+  ];
+  const writes: unknown[] = [];
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes("/tasks")) return Response.json({ items: tasks, next_cursor: "" });
+    if (url.endsWith("/policy")) return Response.json({});
+    if (init?.method === "POST") {
+      const body = JSON.parse(String(init.body));
+      writes.push(body);
+      return Response.json({ message: { ...message, ...body, id: "m-sent", sequence: 2, source_kind: "local_user_chat" }, deliveries: [] });
+    }
+    return page(message);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  openChat();
+  await screen.findByText(message.content);
+  const taskReads = () => fetchMock.mock.calls.filter(([url]) => String(url).includes("/tasks"));
+  const policyReads = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/policy"));
+  expect(taskReads()).toHaveLength(0);
+
+  const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "消息" });
+  fireEvent.change(input, { target: { value: "请先看 #" } });
+  expect(taskReads()).toHaveLength(1);
+  expect(policyReads()).toHaveLength(0);
+  expect(screen.getByRole("button", { name: "发送" })).toBeDisabled();
+
+  const list = await screen.findByLabelText("选择要引用的任务");
+  const buttons = await within(list).findAllByRole("button", { name: /导出|清理/ });
+  expect(buttons.map(btn => btn.querySelector(".task-picker-title")?.textContent)).toEqual([
+    "导出周报汇总", "清理缓存脚本", "导出月报 CSV",
+  ]);
+  expect(buttons[0]).toHaveAttribute("data-selected", "true");
+  expect(buttons[2]).toHaveTextContent("林青 · 等待执行");
+  expect(input).toHaveAttribute("aria-controls", "task-reference-choices");
+  expect(input).toHaveAttribute("aria-activedescendant", "task-ref-0");
+
+  fireEvent.change(input, { target: { value: "请先看 #导出" } });
+  const filtered = within(list).getAllByRole("button", { name: /导出/ });
+  expect(filtered).toHaveLength(2);
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  expect(filtered[1]).toHaveAttribute("data-selected", "true");
+  fireEvent.keyDown(input, { key: "ArrowUp" });
+  expect(filtered[0]).toHaveAttribute("data-selected", "true");
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  fireEvent.keyDown(input, { key: "Enter" });
+
+  expect(writes).toEqual([]);
+  expect(screen.queryByLabelText("选择要引用的任务")).toBeNull();
+  expect(input).toHaveValue("请先看 #导出月报 CSV");
+  expect(screen.getByRole("button", { name: "移除引用 任务 · 导出月报 CSV" })).toBeVisible();
+
+  fireEvent.change(input, { target: { value: "请先看 #导出月报 CSV 和 #导出" } });
+  const remaining = within(screen.getByLabelText("选择要引用的任务")).getAllByRole("button", { name: /导出/ });
+  expect(remaining).toHaveLength(1);
+  expect(remaining[0]).toHaveTextContent("导出周报汇总");
+
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(screen.queryByLabelText("选择要引用的任务")).toBeNull();
+  expect(input).toHaveFocus();
+
+  fireEvent.change(input, { target: { value: "请先看 #导出月报 CSV" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await screen.findByText("请先看 #导出月报 CSV");
+  expect(writes).toEqual([{
+    content: "请先看 #导出月报 CSV",
+    references: [{ kind: "task", task_id: "t-old", title: "导出月报 CSV", revision: 1 }],
+  }]);
+});
+
+it("## 标题、HTML 实体与 URL 片段不触发任务选择，输入法组词期间不触发且达 16 项上限时提示", async () => {
+  const fetchMock = vi.fn(async (url: string) => {
+    if (url.includes("/tasks")) {
+      return Response.json({ items: [{ ...scope, id: "t1", title: "核对清单", status: "queued", revision: 1 }], next_cursor: "" });
+    }
+    return page(message);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const view = openChat();
+  await screen.findByText(message.content);
+  const input = screen.getByRole("textbox", { name: "消息" });
+
+  for (const text of ["##", "## ", "## 标题", "&#123;", "example.com/#foo", "https://x.com/#top", "https://x.com/?#top", "foo#bar"]) {
+    fireEvent.change(input, { target: { value: text } });
+    expect(screen.queryByLabelText("选择要引用的任务")).toBeNull();
+  }
+  expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/tasks"))).toHaveLength(0);
+
+  fireEvent.change(input, { target: { value: "看 #" } });
+  fireEvent.compositionStart(input);
+  fireEvent.change(input, { target: { value: "看 #核" } });
+  expect(screen.queryByLabelText("选择要引用的任务")).toBeNull();
+  fireEvent.compositionEnd(input);
+  expect(await screen.findByRole("button", { name: /核对清单/ })).toBeVisible();
+
+  view.unmount();
+  const fullRefs = Array.from({ length: 16 }, (_, i) => ({ kind: "task", task_id: `ref-${i}`, title: `任务 ${i}` }));
+  localStorage.setItem("aw:v1:draft:/api/v1/projects/p1/channels/c1", JSON.stringify({ content: "", recipients: [], references: fullRefs }));
+  openChat();
+  await screen.findByText(message.content);
+  const fullInput = screen.getByRole("textbox", { name: "消息" });
+  fireEvent.change(fullInput, { target: { value: "#" } });
+  expect(screen.getByText("最多引用 16 项来源，请先移除已有引用。")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /核对清单/ })).toBeNull();
 });
