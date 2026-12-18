@@ -123,17 +123,17 @@ func completeTaskIfReady(tx domain.Transaction, events *[]domain.Event, scope do
 	if err := tx.SaveTask(task.Task); err != nil {
 		return err
 	}
-	summary := "已完成：" + task.Title
+	summary := "负责人已完成本轮执行，未提供结果摘要。"
 	if turn.ReplyMessageID != "" {
 		reply, err := tx.Message(scope, turn.ReplyMessageID)
 		if err != nil {
 			return err
 		}
 		if reply.SenderID == task.AssigneeMemberID && reply.SourceKind == domain.SourceMember && strings.TrimSpace(reply.Content) != "" {
-			summary += "。" + strings.Join(strings.Fields(reply.Content), " ")
+			summary = ownerAnnouncement(reply.Content)
 		}
 	}
-	if _, err := recordAnnouncement(tx, events, scope, task.ID, task.AssigneeMemberID, domain.SourceMember, textExcerpt(summary, 240)); err != nil {
+	if _, err := recordAnnouncement(tx, events, scope, task.ID, task.AssigneeMemberID, domain.SourceMember, summary); err != nil {
 		return err
 	}
 	if err := releaseTaskTeam(tx, events, scope, task.ID); err != nil {
@@ -141,4 +141,21 @@ func completeTaskIfReady(tx domain.Transaction, events *[]domain.Event, scope do
 	}
 	emit(events, domain.EventTask, scope, task.ID)
 	return nil
+}
+
+func ownerAnnouncement(reply string) string {
+	const prefix = "负责人已完成本轮执行。"
+	result := strings.Join(strings.Fields(reply), " ")
+	if len(prefix)+len(result) <= 240 {
+		return prefix + result
+	}
+	const more = "…（完整报告见子区）"
+	tail := []rune(result)
+	budget := 240 - len(prefix) - len(more)
+	start := len(tail)
+	for start > 0 && budget >= len(string(tail[start-1])) {
+		start--
+		budget -= len(string(tail[start]))
+	}
+	return prefix + "…" + string(tail[start:]) + strings.TrimPrefix(more, "…")
 }
