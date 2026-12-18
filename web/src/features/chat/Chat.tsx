@@ -116,6 +116,8 @@ type Props = {
   changes?: ChangeScope;
   policyRevision?: number;
   visible: boolean;
+  composerOnly?: boolean;
+  composerHost?: HTMLElement | null;
   layoutSignal?: string;
   inbox?: InboxChannel;
   onRead?: (channel: InboxChannel) => void;
@@ -143,7 +145,7 @@ type Props = {
 export function Chat({
   channelName, administratorId, path, subareaId, onLocate, renderSubarea, members, messageRevision,
   changes,
-  receiptRevision = 0, policyRevision = 0, visible, layoutSignal, inbox, onRead, readOnly = false,
+  receiptRevision = 0, policyRevision = 0, visible, composerOnly, composerHost, layoutSignal, inbox, onRead, readOnly = false,
   jump, mention, decisionsByMessage, answersByMessage, onAnswerHistory, onSubareaHistory, activity, activityFresh = false,
   uploads, onUpload, onRetryUpload, onRemoveUpload,
   onDecision, onAnswer,
@@ -159,6 +161,7 @@ export function Chat({
   const [messageMenu, setMessageMenu] = useState<{ id: string; x: number; y: number; groups: ContextMenuGroup[] } | null>(null);
   const [collectMessage, setCollectMessage] = useState<Message>();
   const [copyFeedback, setCopyFeedback] = useState<{ id: string; text: string }>();
+  const [sentMessage, setSentMessage] = useState<Message>();
   const [writing, setWriting] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [picker, setPicker] = useState<Picker | null>(null);
@@ -462,6 +465,7 @@ export function Chat({
       const result = await request<MessageResult>(messagesPath, { method: "POST", body, key: pending?.key });
       if (clearSentDraft(messagesPath, body) && alive.current) setDraft(emptyDraft);
       if (alive.current) {
+        if (composerOnly) setSentMessage(result.message);
         add([result.message]);
         setPicker(null);
       }
@@ -487,12 +491,13 @@ export function Chat({
   const arranging = feed.items.some(message => message.route?.status === "pending" && !message.route.steer_state);
   const actionLabel = pending && !writing ? (retryAnswer ? "重试原答复" : "重试原消息")
     : writing ? "发送中…" : answering ? "发送答复" : "发送";
-  const placeholder = subareaId ? "给子区负责人发消息" : channelName ? `给 #${channelName} 发消息` : "给频道发消息";
+  const placeholder = composerOnly || composerHost ? "在子区补充要求或询问进展…" : subareaId ? "给子区负责人发消息" : channelName ? `给 #${channelName} 发消息` : "给频道发消息";
   const hasContext = draft.quote || draft.references?.length || plainMention || draft.recipients.length || draft.attachments?.length ||
     uploads.length || (pending && !writing) || failure;
 
-  return <div className="discussion-feed">
-    <div className="message-history" ref={timeline.list} onScroll={scrollReveal.onScroll} onPointerDown={scrollReveal.onPointerDown} role="region" aria-label="消息时间线" tabIndex={0}>
+  const renderComposer = (node: ReactNode) => composerHost ? createPortal(node, composerHost) : node;
+  return <div className={composerOnly ? "task-composer" : "discussion-feed"}>
+    {!composerOnly && <div className="message-history" ref={timeline.list} onScroll={scrollReveal.onScroll} onPointerDown={scrollReveal.onPointerDown} role="region" aria-label="消息时间线" tabIndex={0}>
       <div className="message-stream" ref={timeline.stream}>
         {feed.ready && !feed.gaps.has(feed.items[0]?.sequence) && <div className="channel-welcome">
           <span><Icon name="hash" size={30} /></span>
@@ -620,9 +625,10 @@ export function Chat({
           }}
         </LiveActivity>
       </div>
-    </div>
-    <div className="discussion-composer">
-      {!timeline.following && <button type="button" className="message-latest" onClick={timeline.latest}>
+    </div>}
+    {renderComposer(<div className="discussion-composer">
+      {composerOnly && sentMessage && <button type="button" className="button-link" onClick={() => onLocate?.(sentMessage)}>已发送 · 查看子区消息</button>}
+      {!composerOnly && !timeline.following && <button type="button" className="message-latest" onClick={timeline.latest}>
         回到最新消息<Icon name="down" size={16} />
       </button>}
       {!readOnly && arranging && <div className="composer-arranging" role="status">安排中</div>}
@@ -779,7 +785,7 @@ export function Chat({
               if (input.files?.length) onUpload(input.files);
               input.value = "";
             }} />
-            <textarea ref={textarea} aria-label="消息" value={draft.content} placeholder={placeholder} rows={1} onKeyDown={handleKey}
+            <textarea ref={textarea} aria-label={composerOnly ? "子区消息" : "消息"} value={draft.content} placeholder={placeholder} rows={1} onKeyDown={handleKey}
               aria-controls={memberPicker ? "mention-choices" : taskPicker ? "task-reference-choices" : undefined}
               aria-activedescendant={selected >= 0 ? `${memberPicker ? "mention" : "task-ref"}-${selected}` : undefined}
               onPaste={event => {
@@ -820,7 +826,7 @@ export function Chat({
             </button>
           </div>
         </form>}
-    </div>
+    </div>)}
     {syncId && <SyncMessage names={names} path={path} messageId={syncId} close={() => setSyncId(undefined)} />}
     {preview && <FilePreview reference={preview} onClose={() => setPreview(undefined)} />}
     {messageMenu && <ContextMenu key={messageMenu.id} x={messageMenu.x} y={messageMenu.y} label="消息操作" groups={messageMenu.groups} onClose={() => setMessageMenu(null)} />}

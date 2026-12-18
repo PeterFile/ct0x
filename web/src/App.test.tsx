@@ -803,6 +803,40 @@ describe("原生工作台", () => {
     expect(await screen.findByRole("heading", { name: "修复旧版 CSV 导出列顺序" })).toBeVisible();
   });
 
+  it("整页子区打开详情时只移动一个输入框，关闭后恢复草稿", async () => {
+    setup();
+    render(<App />);
+    await openChannel();
+    fireEvent.click(screen.getByRole("button", { name: "子区" }));
+    const dialog = within(screen.getByRole("dialog", { name: "子区" }));
+    fireEvent.click(await dialog.findByRole("button", { name: /修复旧版 CSV 导出列顺序/ }));
+    const area = within(await screen.findByRole("region", { name: "当前子区" }));
+    const input = () => screen.getByRole("textbox", { name: "消息" });
+    fireEvent.change(input(), { target: { value: "保留原话" } });
+    fireEvent.click(area.getByRole("button", { name: "详情" }));
+    const footer = await screen.findByRole("group", { name: "子区讨论" });
+    expect(footer).toContainElement(input());
+    expect(input()).toHaveValue("保留原话");
+    fireEvent.change(input(), { target: { value: "已修改" } });
+    fireEvent.click(screen.getByRole("button", { name: "关闭详情" }));
+    expect(input()).toHaveValue("已修改");
+  });
+
+  it("从任务详情发送到对应子区并保留主频道草稿", async () => {
+    const { writes } = setup();
+    render(<App />);
+    const main = await openChannel();
+    fireEvent.change(main, { target: { value: "频道草稿" } });
+    fireEvent.click(screen.getByRole("button", { name: "任务" }));
+    fireEvent.click(await screen.findByRole("button", { name: /修复旧版 CSV 导出列顺序 ·/ }));
+    const footer = within(await screen.findByRole("group", { name: "子区讨论" }));
+    expect(screen.getAllByRole("region", { name: "消息时间线" })).toHaveLength(1);
+    fireEvent.change(footer.getByRole("textbox"), { target: { value: "补充移动端适配" } });
+    fireEvent.click(footer.getByRole("button", { name: "发送" }));
+    await waitFor(() => expect(writes).toMatchObject([{ path: c("p1") + "/messages", body: { subarea_id: "t1", content: "补充移动端适配" } }]));
+    expect(main).toHaveValue("频道草稿");
+  });
+
   it("同一频道的成员即使原头像散列相同，重新排序后仍能从消息、引用和名单辨认", async () => {
     const { roster, feed } = setup();
     roster.splice(0, 2, { ...author, id: "Aa", name: "林间" }, { ...duplicate, id: "BB", name: "阿澈" });

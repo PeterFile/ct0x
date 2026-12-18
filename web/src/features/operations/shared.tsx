@@ -21,6 +21,7 @@ export interface PanelContext {
   members: Member[];
   loadingMembers?: boolean;
   focusedTask?: string;
+  onTaskVisible?: (id?: string) => void;
   focusedRun?: { id?: string; member: string; name: string; target: "timeline" | "usage" };
   taskDecisions?: Decision[];
   taskDrafts?: TaskDrafts;
