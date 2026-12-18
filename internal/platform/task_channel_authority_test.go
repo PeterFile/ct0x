@@ -250,6 +250,17 @@ func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 		t.Fatalf("replay changed the assignment: %v", err)
 	}
 
+	var handover []domain.TaskEvent
+	for _, event := range afterReplay.Activity {
+		if event.Kind == "handover_request" || event.Kind == "handover_response" || event.Kind == "assigned" && event.Actor == buddy.ID {
+			handover = append(handover, event)
+		}
+	}
+	if len(handover) != 3 || handover[0].Kind != "handover_request" || handover[0].Message != reassign.ID ||
+		handover[1].Kind != "handover_response" || handover[1].Message == "" || handover[2].Kind != "assigned" {
+		t.Fatalf("交接请求、答复和分派的顺序或来源错误 %+v", handover)
+	}
+
 	run, finish := waitRun(buddy.ID)
 	if run.identity.AssignmentID != after.Assignment.ID || !strings.Contains(run.request.Prompt, supplement.Content) {
 		t.Fatal("replacement did not receive the updated CSV requirements")

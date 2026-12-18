@@ -9,6 +9,7 @@ import "./task-timeline.css";
 
 const actions: Record<string, string> = {
   created: "创建了任务", assigned: "成为负责人", started: "开始执行", retry: "重新开始执行",
+  handover_request: "发起了交接请求", handover_response: "回应了交接请求",
   delegated: "委派了", input: "补充了需求", question: "提出了问题", answer: "回答了问题",
   failed: "执行失败", failed_reconciled: "确认执行失败", aborted: "已终止执行", aborted_after_crash: "执行中断",
   truncated: "输出被截断", unknown: "执行结果待核对", not_started: "未能启动", cancel_requested: "收到取消请求",
@@ -55,7 +56,7 @@ export function taskActivity(task: TaskDetails) {
       if (kind === "started" && retrying.delete(actor)) row.kind = "retry";
       if (execution[kind] === "执行失败" || kind === "not_started") retrying.add(actor);
       row.role = actor === owner ? "负责人" : "协作成员";
-      if (execution[kind] && !(kind === "succeeded" && last && ["已回报", "已回交", "受阻"].includes(last))) {
+      if (execution[kind] && !(kind === "succeeded" && last && ["已回报", "已回交", "受阻", "已交接"].includes(last))) {
         members.set(actor, execution[kind]);
       }
     }
