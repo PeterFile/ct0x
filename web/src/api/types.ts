@@ -795,6 +795,15 @@ export interface ProviderDirectoryEntry {
   no_key?: boolean;
 }
 
+export interface DiscoveredAgent {
+  id: string;
+  name: string;
+  website?: string;
+  description?: string;
+  installed: boolean;
+  path?: string;
+}
+
 export interface NativeReconcileReview {
   revision: string;
   count: number;
@@ -973,6 +982,7 @@ export type REST = {
   "GET /api/v1/providers": Response<ProviderStatus[]>;
   "GET /api/v1/providers/candidates": Response<ProviderInstallations[]>;
   "GET /api/v1/providers/directory": Query<{ q?: string }, ProviderDirectoryEntry[]>;
+  "GET /api/v1/providers/discovered": Response<DiscoveredAgent[]>;
   "POST /api/v1/providers/reprobe": Command<null, ProviderStatus[]>;
   "POST /api/v1/providers/{provider}/selection": Command<ProviderBinary, ProviderBinary>;
   "POST /api/v1/providers/pi/connection": Command<PiModel | Record<string, never>, PiModel>;
