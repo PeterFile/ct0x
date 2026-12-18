@@ -923,6 +923,18 @@ it("成员用独立方案标题展示建议，正文、链接和复制保留原�
   expect(screen.getByRole("button", { name: /回复 林青 · 方案 保留\s*原表头/ })).toBeVisible();
 });
 
+it("长回复仅省略输入框预览，原消息和取消入口保留", async () => {
+  const content = "很长的回复".repeat(50);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page({ ...message, content })));
+  openChat();
+  expect(await screen.findByText(content)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "回复" }));
+  const preview = screen.getByRole("button", { name: /回复 林青 · .*…$/ });
+  expect(preview).not.toHaveTextContent(content);
+  fireEvent.click(screen.getByRole("button", { name: "取消引用" }));
+  expect(preview).not.toBeInTheDocument();
+});
+
 it("同条消息的方案和实际步骤各自展示，建议条数不计入运行记录", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page({ ...message, content: "## 方案\n1. 检查表头\n2. 增加示例",
     reply_steps: { turn_id: "finished", state: "succeeded", count: 1 } })));
