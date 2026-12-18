@@ -83,9 +83,9 @@ export function useIdentity(id: string): Identity {
 
 const faces = {
   idle: ["M15 19v4m10-4v4", "M18 26q2 2 4 0"],
-  thinking: ["M16 17v4m10-4v4", "M19 25h4"],
-  working: ["M13 19l4 2m10-2-4 2", "M18 26h4"],
-  responding: ["M15 19v3m10-3v3", "M18 25q2 5 4 0Z"],
+  thinking: ["M16 17v4m10-4v4", "M19 25h4", "M35 12a4 4 0 1 1-4-4", "#fee292"],
+  working: ["M13 19l4 2m10-2-4 2", "M18 26h4", "M35 12a4 4 0 1 1-4-4", "#fee292"],
+  responding: ["M15 19v3m10-3v3", "M18 25q2 5 4 0Z", "M35 12a4 4 0 1 1-4-4", "#fee292"],
   waiting: ["M13 22h4m6 0h4", "M18 26h4"],
   question: ["M15 17v5m10-5v5", "M18 26a2 2 0 1 1 4 0 2 2 0 1 1-4 0", "M31 9v4m0 3v.2", "#fee292"],
   blocked: ["M13 22l4-3m10 3-4-3", "M17 27q3-3 6 0", "M27 12h8", "#ff9c96"],
@@ -105,7 +105,7 @@ export function Portrait({ appearance: { shape, tint }, size, mood }: { appearan
         <path className="avatar-mouth" d={mouth} strokeWidth="1.9" />
       </g>
     </g>
-    {mark && <g className="avatar-mark">
+    {mark && <g className="avatar-mark" transform="translate(0 19)">
       <circle cx="31" cy="12" r="8" fill="#242535" />
       <path strokeLinecap="round" fill="none" strokeWidth="2.5" stroke={color} d={mark} />
     </g>}

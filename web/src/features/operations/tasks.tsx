@@ -1,3 +1,4 @@
+import { TaskMark } from "./StatusMark";
 import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
@@ -166,13 +167,13 @@ export function Tasks({ context, write }: ViewProps) {
           const hasExtra = Boolean(assigneeName || item.revision > 0 || created);
           return <>
             <span className="ops-pick-icon" data-assigned={Boolean(item.assignee_member_id)}>
-              {item.assignee_member_id ? <Avatar id={item.assignee_member_id} size={32} /> : <Icon name="tasks" size={16} />}
+              {item.assignee_member_id ? <Avatar id={item.assignee_member_id} size={26} /> : <Icon name="tasks" size={16} />}
             </span>
             <span className="ops-pick-text">
-              <span className="ops-pick-title">{item.title}</span>{" "}
+              <span className="ops-pick-title" title={item.title}>{item.title}</span>{" "}
               <span className="sr-only">·</span>{" "}
               <span className="task-pick-meta">
-                <small className="ui-badge" data-state={state} data-tone={badgeTone(state)}>{taskStatusLabel(item)}</small>
+                <small className="ui-badge" data-state={state} data-tone={badgeTone(state)}><TaskMark task={item} />{taskStatusLabel(item)}</small>
                 {hasExtra && <span className="task-pick-extra" aria-hidden="true">
                   {assigneeName && <span className="task-pick-assignee">{assigneeName}</span>}
                   {item.revision > 0 && <span className="task-pick-rev">v{item.revision}</span>}
@@ -403,7 +404,7 @@ function TaskDetailsView(props: TaskProps) {
         </button>}
       </div>
       <div className="task-byline">
-        <span className="ui-badge" data-state={state} data-tone={badgeTone(state)}>{taskStatusLabel(task)}</span>
+        <span className="ui-badge" data-state={state} data-tone={badgeTone(state)}><TaskMark task={task} />{taskStatusLabel(task)}</span>
         <span>负责人 {owner ? <MemberName id={owner.id} distinguish>{owner.name}</MemberName> : task.assignee_member_id ? "成员不可见" : "待分派"}</span>
         {shortTimestamp(task.created_at) && <time dateTime={task.created_at}>创建于 {shortTimestamp(task.created_at)}</time>}
         <button type="button" className="button-link task-tools-toggle" aria-expanded={tools} onClick={toggleTools}>
