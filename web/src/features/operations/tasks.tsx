@@ -319,7 +319,7 @@ function CreateTaskForm({ context, write, path, drafts, onSelect }: ViewProps & 
   </form>;
 }
 
-function useActivityScroll(last: string | undefined, question: string | undefined) {
+function useActivityScroll(last: string | undefined, question: string | undefined, tools: boolean) {
   const body = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLOListElement>(null);
   const following = useRef(true);
@@ -342,6 +342,7 @@ function useActivityScroll(last: string | undefined, question: string | undefine
     const panel = body.current;
     if (!panel) return;
     const editing = () => panel.contains(document.activeElement) && document.activeElement?.matches("input, textarea, select");
+    if (tools) return;
     if (question) {
       if (!editing()) {
         following.current = true;
@@ -359,7 +360,7 @@ function useActivityScroll(last: string | undefined, question: string | undefine
     resize.observe(panel);
     for (const child of panel.children) resize.observe(child);
     return () => resize.disconnect();
-  }, [last, question]);
+  }, [last, question, tools]);
   return { body, list, showLatest, onScroll };
 }
 
@@ -384,23 +385,20 @@ function TaskDetailsView(props: TaskProps) {
   const activity = useMemo(() => taskActivity(task), [task]);
   const owner = context.members.find(member => member.id === task.assignee_member_id);
   const { ownerRun } = activity;
-  const changes = useRef<HTMLDetailsElement>(null);
   const attempts = useRef<HTMLDetailsElement>(null);
-  const [requirements, setRequirements] = useState(false);
+  const [tools, setTools] = useState(false);
   const question = [...decisions.values()].find(item => item.status === "open");
   const last = activity.rows.at(-1);
-  const { body, list, showLatest, onScroll } = useActivityScroll(last && last.at + last.kind, question?.id);
-  function reveal(node: HTMLDetailsElement | null) {
-    if (!node) return;
-    node.open = true;
-    node.querySelector("summary")?.focus({ preventScroll: true });
-    node.scrollIntoView?.({ block: "start" });
+  const { body, list, showLatest, onScroll } = useActivityScroll(last && last.at + last.kind, question?.id, tools);
+  function toggleTools() {
+    setTools(!tools);
+    if (body.current) body.current.scrollTop = 0;
   }
   return <>
     <div className="task-overview">
       <div className="task-activity-title">
         <h3 title={task.title}>{task.title}</h3>
-        {activity.rows.length > 4 && <button type="button" className="button-link" onClick={showLatest}>
+        {activity.rows.length > 4 && <button type="button" className="button-link" onClick={() => { setTools(false); showLatest(); }}>
           最新活动<Icon name="down" size={14} />
         </button>}
       </div>
@@ -408,26 +406,47 @@ function TaskDetailsView(props: TaskProps) {
         <span className="ui-badge" data-state={state} data-tone={badgeTone(state)}>{taskStatusLabel(task)}</span>
         <span>负责人 {owner ? <MemberName id={owner.id} distinguish>{owner.name}</MemberName> : task.assignee_member_id ? "成员不可见" : "待分派"}</span>
         {shortTimestamp(task.created_at) && <time dateTime={task.created_at}>创建于 {shortTimestamp(task.created_at)}</time>}
+        <button type="button" className="button-link task-tools-toggle" aria-expanded={tools} onClick={toggleTools}>
+          资料与操作<Icon name="down" size={14} />
+        </button>
       </div>
       <TaskParticipants activity={activity} context={context} task={task} />
-      <div className="task-shortcuts">
-        <button type="button" aria-expanded={requirements} onClick={() => {
-          setRequirements(!requirements);
-          if (body.current) body.current.scrollTop = 0;
-        }}><Icon name="edit" size={14} />查看需求</button>
-        <button type="button" aria-label="查看任务变更" onClick={() => reveal(changes.current)}><Icon name="changes" size={14} />查看变更</button>
-        <button type="button" onClick={() => {
-          if (!owner || !work) reveal(attempts.current);
-          else if (ownerRun) work.onRun(owner, ownerRun, "timeline");
-          else work.onRuns(owner);
-        }}><Icon name="runs" size={14} />运行日志</button>
-      </div>
     </div>
     <div className="task-body" ref={body} onScroll={onScroll}>
-      {requirements && <section className="task-requirements" aria-label="任务需求">
-        <p className="ops-prose">{task.description || task.mandate?.description || task.mandate?.objective || task.title}</p>
-        {task.requirement && <p className="ops-prose">{task.requirement}</p>}
-      </section>}
+      <section className="task-tools" hidden={!tools} aria-label="资料与操作">
+        {tools && <section className="task-requirements" aria-label="任务需求">
+          <h4>任务需求</h4>
+          <p className="ops-prose">{task.description || task.mandate?.description || task.mandate?.objective || task.title}</p>
+          {task.requirement && <p className="ops-prose">{task.requirement}</p>}
+        </section>}
+        {owner && work && <button type="button" className="button-link" onClick={() => {
+          if (ownerRun) work.onRun(owner, ownerRun, "timeline");
+          else work.onRuns(owner);
+        }}><Icon name="runs" size={14} />运行日志</button>}
+        <div className="ops-disclosures">
+          <TaskChanges context={context} taskId={task.id} />
+          <TaskCollaboration {...props} assigned={assigned} />
+          <Attempts {...props} ref={attempts} onStarted={() => {
+            setTools(false);
+            if (attempts.current) attempts.current.open = false;
+            if (body.current) body.current.scrollTop = 0;
+          }} />
+          <Inputs {...props} assigned={assigned} />
+          {!done && <details className="task-danger-disclosure"><summary className="danger"><Icon name="stop" size={16} />停止任务</summary>
+            <Form onSubmit={data => write.send<Task>(path + "/cancel", "POST", { reason: optional(data, "reason") },
+              result => `任务状态：${taskStates[result.status]}。执行资源以终态回执为准。`)}>
+              <Field name="reason" label="停止原因" />
+              <Submit busy={write.busy} label="确认停止任务" tone="danger-solid" />
+            </Form>
+          </details>}
+        </div>
+        <details className="technical-facts"><summary>更多详情</summary>
+          <Facts rows={[
+            ["任务版本", task.revision], ["任务 ID", task.id], ["当前执行", task.active_attempt_id],
+            ["完成执行", task.completed_attempt_id], ["分派 ID", task.assignment?.id],
+          ]} />
+        </details>
+      </section>
       {!done && task.handover_pending && <p role="status">等待指定接手成员</p>}
       {task.completed_at && <div className="task-byline"><span>完成时间</span>{timestamp(task.completed_at)}</div>}
       {task.cancel_reason && !activity.rows.some(row => row.kind === "stopped") && <p className="ops-prose">{task.cancel_reason}</p>}
@@ -442,28 +461,6 @@ function TaskDetailsView(props: TaskProps) {
           project_id: task.project_id, channel_id: task.channel_id, message_id: originMessage,
         })}><Icon name="thread" size={14} /> 查看开工原话</button>}
       </div>
-      <div className="ops-disclosures">
-        <TaskChanges context={context} taskId={task.id} ref={changes} />
-        <TaskCollaboration {...props} assigned={assigned} />
-        <Attempts {...props} ref={attempts} onStarted={() => {
-          if (attempts.current) attempts.current.open = false;
-          if (body.current) body.current.scrollTop = 0;
-        }} />
-        <Inputs {...props} assigned={assigned} />
-        {!done && <details className="task-danger-disclosure"><summary className="danger"><Icon name="stop" size={16} />停止任务</summary>
-          <Form onSubmit={data => write.send<Task>(path + "/cancel", "POST", { reason: optional(data, "reason") },
-            result => `任务状态：${taskStates[result.status]}。执行资源以终态回执为准。`)}>
-            <Field name="reason" label="停止原因" />
-            <Submit busy={write.busy} label="确认停止任务" tone="danger-solid" />
-          </Form>
-        </details>}
-      </div>
-      <details className="technical-facts"><summary>更多详情</summary>
-        <Facts rows={[
-          ["任务版本", task.revision], ["任务 ID", task.id], ["当前执行", task.active_attempt_id],
-          ["完成执行", task.completed_attempt_id], ["分派 ID", task.assignment?.id],
-        ]} />
-      </details>
     </div>
   </>;
 }

@@ -28,6 +28,7 @@ it.each([["completed", "已完成"], ["stopped", "已停止"]])("任务%s只保�
   expect(await page.findByText(label)).toBeVisible();
   expect(page.getByText(status === "completed" ? "完成时间" : "已暂停需求")).toBeVisible();
   expect(page.queryByText(/修复来源|依赖与版本钉选|提交与验收|人工验收|提交任务结果|停止任务/)).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "资料与操作" }));
   fireEvent.click(page.getByText("任务内协作"));
   expect(await page.findByText("没有委派记录。")).toBeVisible();
   expect(page.queryByText(/独立验证|等待负责人开始执行/)).toBeNull();
@@ -64,6 +65,7 @@ it.each([
   fireEvent.click(await screen.findByRole("button", { name: "核对样例 · " + label }));
   const pane = within(screen.getByRole("region", { name: "任务详情" }));
   expect(await pane.findByText(label)).toBeVisible();
+  fireEvent.click(await screen.findByRole("button", { name: "资料与操作" }));
   expect(pane.getByText("停止任务")).toBeVisible();
   fireEvent.click(pane.getByText("执行记录与工作树"));
   await pane.findByText("没有执行记录。");
@@ -97,6 +99,7 @@ it("交接只显示当前任务当前修订的问题，过期后不允许作答"
   expect(pane.queryByText(/旧修订问题|并行任务问题/)).toBeNull();
   expect(pane.getByText("等待指定接手成员")).toBeVisible();
   expect(pane.getByRole("button", { name: "提交答复" })).toBeDisabled();
+  fireEvent.click(await screen.findByRole("button", { name: "资料与操作" }));
   fireEvent.click(pane.getByText("工作输入与约束版本"));
   expect(pane.queryByLabelText("补充输入")).toBeNull();
   fireEvent.click(pane.getByText("任务内协作"));
@@ -188,12 +191,15 @@ it("任务详情按需展开需求与标识，支持打开变更及开工原话"
     request={request as ApiRequest} onMessageJump={jump} />);
   const detail = await screen.findByRole("region", { name: "任务详情" });
   const pane = within(detail);
-  fireEvent.click(await pane.findByRole("button", { name: "查看需求" }));
+  const tools = await pane.findByRole("button", { name: "资料与操作" });
+  expect(tools).toHaveAttribute("aria-expanded", "false");
+  expect(pane.getByText("任务变更")).not.toBeVisible();
+  fireEvent.click(tools);
   expect(await pane.findByText("按旧版模板顺序导出所有字段")).toBeVisible();
   expect(pane.getByText("任务版本")).not.toBeVisible();
   fireEvent.click(pane.getByText("更多详情"));
   expect(pane.getByText("任务版本")).toBeVisible();
-  fireEvent.click(pane.getByRole("button", { name: "查看任务变更" }));
+  fireEvent.click(pane.getByText("任务变更"));
   expect(pane.getByText("任务变更").closest("details")).toHaveAttribute("open");
   fireEvent.click(pane.getByRole("button", { name: "查看开工原话" }));
   expect(jump).toHaveBeenCalledExactlyOnceWith({ ...scope, message_id: "msg-origin" });

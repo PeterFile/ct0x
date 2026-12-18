@@ -895,14 +895,14 @@
   line-height: var(--leading-tight);
   color: var(--color-heading);
 }
-.task-byline, .task-shortcuts, .task-shortcuts button, .task-quick-actions button {
+.task-byline, .task-tools-toggle, .task-quick-actions button {
   display: flex;
   align-items: center;
   gap: 6px;
   font-size: var(--text-compact);
   color: var(--color-secondary);
 }
-.task-byline, .task-shortcuts { flex-wrap: wrap; }
+.task-byline { flex-wrap: wrap; }
 .task-byline time { color: var(--color-muted); }
 .task-byline .ui-badge::before {
   content: "";
@@ -911,16 +911,10 @@
   border-radius: 50%;
   background: var(--task-dot, currentColor);
 }
-.task-shortcuts button {
-  background: var(--color-surface);
-  border: var(--border-rule);
-  border-radius: var(--radius-sm);
-  padding: 5px 8px;
-}
-.task-shortcuts button:is(:hover, [aria-expanded="true"]) {
-  color: var(--color-heading);
-  background: var(--color-hover-strong);
-}
+.task-tools-toggle { margin-left: auto; }
+.task-tools-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
+.task-tools:not([hidden]) { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+.task-tools > button { justify-self: start; }
 .task-body {
   overflow-anchor: none;
   display: grid;

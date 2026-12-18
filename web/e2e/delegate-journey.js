@@ -35,6 +35,7 @@ async page => {
     await other.screenshot({ path: name + ".png" });
   };
   try {
+    await detail.getByRole("button", { name: "资料与操作" }).click();
     await detail.getByText("任务内协作", { exact: true }).click();
     await delegate("检查共享权限");
     await check("执行失败", "failure");

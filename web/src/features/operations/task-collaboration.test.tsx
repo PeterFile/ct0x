@@ -60,6 +60,7 @@ it("从任务详情委派、回交并查看归档的任务内协作证据", asyn
   });
   render(<OperationsPanel section="tasks" scope={scope} revision={0} members={members} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 进行中" }));
+  fireEvent.click(await screen.findByRole("button", { name: "资料与操作" }));
   const summary = await within(await screen.findByRole("region", { name: "任务详情" })).findByText("任务内协作");
   fireEvent.click(summary);
   const details = within(summary.closest("details")!);
@@ -107,6 +108,7 @@ it("委派只需成员具备回交能力，更换名单后不能误派给其他�
   const { rerender } = render(panel([members[0], handbackOnly, members[2], explicit, readOnly]));
   fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 进行中" }));
   const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
+  fireEvent.click(await screen.findByRole("button", { name: "资料与操作" }));
   fireEvent.click(await taskDetails.findByText("任务内协作"));
   const delegation = within(await taskDetails.findByRole("region", { name: "任务委派" }));
   const selector = await delegation.findByLabelText("协作成员");
@@ -148,6 +150,7 @@ it("当前执行排队时等待负责人轮次，确认策略后才开放委派�
   const panel = (revision: number) => <OperationsPanel section="tasks" scope={scope} revision={revision} members={members} request={request as ApiRequest} />;
   const { rerender } = render(panel(0));
   fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 进行中" }));
+  fireEvent.click(await screen.findByRole("button", { name: "资料与操作" }));
   fireEvent.click(await within(await screen.findByRole("region", { name: "任务详情" })).findByText("任务内协作"));
   const delegation = within(await screen.findByRole("region", { name: "任务委派" }));
   const handback = within(screen.getByRole("region", { name: "报告与回交" }));
@@ -192,6 +195,7 @@ it.each<{ label: string; coordinator?: Member; coordinatorID?: string }>([
   render(<OperationsPanel section="tasks" scope={scope} revision={0}
     members={channelMembers} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 进行中" }));
+  fireEvent.click(await screen.findByRole("button", { name: "资料与操作" }));
   fireEvent.click(await within(await screen.findByRole("region", { name: "任务详情" })).findByText("任务内协作"));
   await waitFor(() => expect(request).toHaveBeenCalledWith(executionPolicyPath, expect.anything()));
   await act(async () => resolvePolicy({ ...preparationPolicy, coordinator_member_id: coordinatorID }));
@@ -221,6 +225,7 @@ it.each([
     members={[members[0], members[1], coordinator]} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 进行中" }));
   const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
+  fireEvent.click(await screen.findByRole("button", { name: "资料与操作" }));
   fireEvent.click(await taskDetails.findByText("任务内协作"));
   const handback = within(await taskDetails.findByRole("region", { name: "报告与回交" }));
   expect(await handback.findByRole("button", { name: "回交协调员" })).toBeEnabled();
@@ -255,6 +260,7 @@ it("按负责人当前任务执行提供委派和回交", async () => {
     request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 进行中" }));
   const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
+  fireEvent.click(await screen.findByRole("button", { name: "资料与操作" }));
   fireEvent.click(await taskDetails.findByText("任务内协作"));
   const delegation = within(await taskDetails.findByRole("region", { name: "任务委派" }));
   const selector = await delegation.findByLabelText("协作成员");
@@ -301,6 +307,7 @@ it("回交只发送文字报告并拒绝执行已换代的陈旧请求", async (
     members={members} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 进行中" }));
   const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
+  fireEvent.click(await screen.findByRole("button", { name: "资料与操作" }));
   fireEvent.click(await taskDetails.findByText("任务内协作"));
   const handback = within(await taskDetails.findByRole("region", { name: "报告与回交" }));
   const reportInput = await handback.findByLabelText("回交说明");
@@ -333,6 +340,7 @@ it.each(["unknown", "cancel_requested"] as const)("负责人执行处于 %s 冻�
   render(<OperationsPanel section="tasks" scope={scope} revision={0} members={members} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 进行中" }));
   const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
+  fireEvent.click(await screen.findByRole("button", { name: "资料与操作" }));
   fireEvent.click(await taskDetails.findByText("任务内协作"));
   expect(await taskDetails.findByText(/待对账或取消中/)).toBeVisible();
   expect(taskDetails.queryByRole("button", { name: "委派工作" })).not.toBeInTheDocument();
@@ -366,6 +374,7 @@ it.each([
   const { rerender } = render(panel(0));
   fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 进行中" }));
   const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
+  fireEvent.click(await screen.findByRole("button", { name: "资料与操作" }));
   fireEvent.click(await taskDetails.findByText("任务内协作"));
   const unavailable = /负责人当前执行已结束.*发起委派/;
   expect(await taskDetails.findByText(unavailable)).toBeVisible();

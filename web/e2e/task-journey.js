@@ -39,6 +39,7 @@ async page => {
   };
   try {
     await check("小林", "执行失败", "failed");
+    await detail.getByRole("button", { name: "资料与操作" }).click();
     await detail.getByText("执行记录与工作树", { exact: true }).click();
     await button(detail, "重试执行").click();
     await events.getByText("重新开始执行").waitFor();
