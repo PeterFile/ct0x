@@ -210,3 +210,18 @@ func TestStoppedTaskDoesNotGateIndependentStart(t *testing.T) {
 		t.Fatal("停止任务后出现了额外的任务")
 	}
 }
+
+func TestTaskActivityScope(t *testing.T) {
+	f := newFixture(t)
+	h := sliceRoutes(t, f)
+	task := sliceTask(t, h, f, "核对登录")
+	other := sliceTask(t, h, f, "核对移动端")
+	owner := f.member(t, "开发", domain.Permanent)
+	sliceAssign(t, f, task, owner, false)
+	sliceAssign(t, f, other, f.member(t, "测试", domain.Permanent), false)
+	var detail domain.TaskDetails
+	sliceRequest(t, h, "GET", channelAPI(f.scope)+"/tasks/"+string(task.ID), nil, "", 200, &detail)
+	if len(detail.Activity) != 1 || detail.Activity[0].Actor != owner.ID || detail.Activity[0].Kind != "assigned" {
+		t.Fatalf("activity: %+v", detail.Activity)
+	}
+}

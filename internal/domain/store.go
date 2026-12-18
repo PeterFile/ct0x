@@ -246,6 +246,7 @@ type Reader interface {
 	Tasks(Scope, PageQuery) (Page[Task], error)
 	SubareaPreviews(Scope, []ID) (map[ID]*SubareaPreview, error)
 	Task(Scope, ID) (TaskDetails, error)
+	TaskActivity(Scope, ID) ([]TaskEvent, error)
 	TaskView(Scope, ID) (TaskDetails, error)
 	TaskTextOrigin(Scope, ID) (TaskTextOrigin, error)
 	TaskTextSources(Scope, ID) (TaskTextSources, error)

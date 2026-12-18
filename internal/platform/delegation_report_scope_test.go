@@ -94,6 +94,22 @@ func TestDelegatedReportsStayWithinTask(t *testing.T) {
 		report domain.WorkReport
 		other  domain.ID
 	}{{first, otherTask.ID}, {second, f.task.ID}} {
+		detail := libraryResponse[domain.TaskDetails](t, request(http.MethodGet, channel+"/tasks/"+string(item.report.TaskID), "", nil), http.StatusOK)
+		found := 0
+		for i, e := range detail.Activity {
+			if i > 0 && e.At.Before(detail.Activity[i-1].At) {
+				t.Fatal("任务活动乱序")
+			}
+			if e.Kind == "delivered" {
+				found++
+				if e.Body != item.report.Report || e.Actor != item.report.MemberID || e.Run != item.report.AuthorTurnID {
+					t.Fatalf("任务报告关联错误 %+v", e)
+				}
+			}
+		}
+		if found != 1 {
+			t.Fatalf("任务报告数量错误 %+v", detail.Activity)
+		}
 		reportsPath := channel + "/tasks/" + string(item.report.TaskID) + "/reports"
 		page := libraryResponse[domain.Page[domain.WorkReport]](t, request(http.MethodGet, reportsPath, "", nil), http.StatusOK)
 		if len(page.Items) != 1 || page.Items[0].ID != item.report.ID || page.NextCursor != "" {
