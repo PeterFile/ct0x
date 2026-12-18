@@ -394,7 +394,10 @@ function TaskDetailsView(props: TaskProps) {
       <div className="ops-disclosures">
         <TaskChanges context={context} taskId={task.id} ref={changes} />
         <TaskCollaboration {...props} assigned={assigned} />
-        <Attempts {...props} ref={attempts} />
+        <Attempts {...props} ref={attempts} onStarted={() => {
+          if (attempts.current) attempts.current.open = false;
+          if (body.current) body.current.scrollTop = 0;
+        }} />
         <Inputs {...props} assigned={assigned} />
         {!done && <details className="task-danger-disclosure"><summary className="danger"><Icon name="stop" size={16} />停止任务</summary>
           <Form onSubmit={data => write.send<Task>(path + "/cancel", "POST", { reason: optional(data, "reason") },
@@ -420,7 +423,7 @@ const WorktreeDiscardDialog = lazy(() => import("./WorktreeDiscardDialog"));
 
 type OpenWorktreeDialog = { attempt: string; kind: "review" | "discard" };
 
-function Attempts({ context, write, path, task, ref }: TaskProps & { ref: React.Ref<HTMLDetailsElement> }) {
+function Attempts({ context, write, path, task, ref, onStarted }: TaskProps & { ref: React.Ref<HTMLDetailsElement>; onStarted: () => void }) {
   const endpoint = path + "/attempts";
   const attempts = usePage<Attempt>(context, endpoint);
   const [worktreeDialog, setWorktreeDialog] = useState<OpenWorktreeDialog>();
@@ -467,9 +470,9 @@ function Attempts({ context, write, path, task, ref }: TaskProps & { ref: React.
         </article>) : <p className="muted">没有执行记录。</p>}
         {attempts.controls}
       </Data>
-      {canStart && <Form onSubmit={() => {
+      {canStart && <Form onSubmit={async () => {
         const body: AttemptInput = {};
-        return write.send<Attempt>(endpoint, "POST", body, result => `执行状态：${runStates[result.state]}。`);
+        if (await write.send<Attempt>(endpoint, "POST", body, "")) onStarted();
       }}>
         <Submit busy={write.busy} label={task.status === "failed" ? "重试执行" : "启动任务执行"} primary />
       </Form>}
