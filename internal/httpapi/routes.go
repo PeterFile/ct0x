@@ -124,7 +124,7 @@ func restRoutes(s domain.Service) []Route {
 		read(messagesPath, pageFields+" q message_id after_sequence subarea_id", func(q request) (domain.Page[domain.Message], error) {
 			return s.History(q.ctx, q.scope, q.history)
 		}),
-		read(channelPath+"/history", pageFields+" q message_id after_sequence subarea_id", func(q request) (domain.Page[domain.Message], error) {
+		read(channelPath+"/history", pageFields+" q fuzzy message_id after_sequence subarea_id", func(q request) (domain.Page[domain.Message], error) {
 			return s.History(q.ctx, q.scope, q.history)
 		}),
 

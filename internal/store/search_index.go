@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"agentworkspace/internal/domain"
@@ -327,4 +328,105 @@ func shortSearchPrefix(text string) string {
 		second = searchLower(next)
 	}
 	return shortSearchToken(shortSearchGram(searchLower(first), second))
+}
+
+func fuzzySearchMatch(s domain.Scope, terms []string) (table, match string) {
+	const maxTokens = 8
+	seen := make(map[rune]struct{})
+	var wide, ascii []string
+	for _, term := range terms {
+		if !utf8.ValidString(term) || strings.ContainsRune(term, 0) {
+			return "", ""
+		}
+		for _, r := range term {
+			if r <= unicode.MaxASCII {
+				r = searchLower(r)
+				if _, ok := seen[r]; ok {
+					continue
+				}
+				seen[r] = struct{}{}
+				if len(ascii) < maxTokens {
+					ascii = append(ascii, shortSearchToken(shortSearchGram(r, -1)))
+				}
+				continue
+			}
+			if unicode.ToLower(r) != r || unicode.ToUpper(r) != r {
+				continue
+			}
+			if _, ok := seen[r]; ok {
+				continue
+			}
+			seen[r] = struct{}{}
+			if len(wide) < maxTokens {
+				wide = append(wide, shortSearchToken(shortSearchGram(r, -1)))
+			}
+		}
+	}
+	tokens := wide
+	if need := maxTokens - len(tokens); need > 0 {
+		tokens = append(tokens, ascii[:min(len(ascii), need)]...)
+	}
+	if len(tokens) == 0 {
+		return "", ""
+	}
+	return "search_message_short", strings.Join(tokens, " AND ") + " AND " + shortScopeTerm(searchScopeHash(s.ProjectID, s.ChannelID))
+}
+
+func matchesFuzzyTerms(content string, terms []string) bool {
+	haystack := strings.ToLower(publicHistory(content))
+	var hRunes []rune
+	for _, term := range terms {
+		needle := strings.ToLower(term)
+		if strings.Contains(haystack, needle) {
+			continue
+		}
+		tRunes := []rune(needle)
+		if len(tRunes) < 2 || len(tRunes) > 32 {
+			return false
+		}
+		if hRunes == nil {
+			if utf8.RuneCountInString(haystack) > 16384 {
+				return false
+			}
+			hRunes = []rune(haystack)
+		}
+		if !matchesTightSubsequence(hRunes, tRunes) {
+			return false
+		}
+	}
+	return true
+}
+
+func matchesTightSubsequence(haystack, needle []rune) bool {
+	if len(needle) == 0 || len(needle) > len(haystack) {
+		return false
+	}
+	const maxGap = 6
+	maxSpan := len(needle) * 4
+	for start := 0; start <= len(haystack)-len(needle); start++ {
+		if haystack[start] != needle[0] {
+			continue
+		}
+		prev := start
+		ok := true
+		for ni := 1; ni < len(needle); ni++ {
+			end := min(len(haystack)-1, prev+1+maxGap)
+			found := -1
+			for pos := prev + 1; pos <= end; pos++ {
+				if haystack[pos] == needle[ni] {
+					found = pos
+					break
+				}
+			}
+			if found < 0 {
+				ok = false
+				break
+			}
+			prev = found
+		}
+		if ok && prev-start+1 <= maxSpan {
+			return true
+		}
+	}
+	return false
 }
