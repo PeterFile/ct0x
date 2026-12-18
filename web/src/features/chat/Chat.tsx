@@ -1,15 +1,17 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { FormEvent, KeyboardEvent, ReactNode } from "react";
+import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { ApiError, errorText, getAnswerPath, pendingWrites, readLocal, request, streamKey, writeLocal } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { LiveRunActivity } from "../../api/liveActivity";
 import type { AnswerInput, Decision, InboxChannel, Member, Message, MessageInput, MessageResult, Policy, RerouteMessageInput } from "../../api/types";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
+import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { DecisionCard, pendingDecisionAnswer, useDecisionExpiry } from "../inbox/Inbox";
 import { inlineDecisionKind } from "../inbox/inboxData";
 import { MemberAvatar, MemberNameTrigger } from "../members/MemberAvatar";
-import { CollectExperience } from "./CollectExperience";
+import { CollectExperience, ExperienceSelection } from "./CollectExperience";
 import { useFeed, useTimeline } from "./history";
 import { useMessageRecovery } from "./MessageRecovery";
 import { ChangeSummary } from "../changes/ChangeSummary";
@@ -146,6 +148,9 @@ export function Chat({
   const [shortcut, setShortcut] = useState(() => readLocal<SendShortcut>(shortcutKey, "enter"));
   const [syncId, setSyncId] = useState<string>();
   const [preview, setPreview] = useState<PreviewReference>();
+  const [messageMenu, setMessageMenu] = useState<{ id: string; x: number; y: number; groups: ContextMenuGroup[] } | null>(null);
+  const [collectMessage, setCollectMessage] = useState<Message>();
+  const [copyFeedback, setCopyFeedback] = useState<{ id: string; text: string }>();
   const [writing, setWriting] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [picker, setPicker] = useState<Picker | null>(null);
@@ -155,6 +160,22 @@ export function Chat({
   const timeline = useTimeline(path, visible, feed, jump, subareaId, onLocate);
   const hasAnswers = feed.items.some(item => item.source_kind === "local_user_policy" && item.reply_to_message_id);
   const hasEntries = feed.items.some(item => item.subarea_entry);
+  useEffect(() => {
+    setMessageMenu(null);
+  }, [path, subareaId]);
+  useEffect(() => {
+    if (!copyFeedback) return;
+    const timer = window.setTimeout(() => setCopyFeedback(undefined), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copyFeedback]);
+  const copyMessage = useCallback(async (id: string, content: string) => {
+    try {
+      await navigator.clipboard.writeText(content);
+      if (alive.current) setCopyFeedback({ id, text: "消息已复制" });
+    } catch {
+      if (alive.current) setCopyFeedback({ id, text: "复制失败，重试" });
+    }
+  }, []);
   useEffect(() => {
     if (hasEntries) onSubareaHistory?.(path);
   }, [hasEntries, onSubareaHistory, path]);
@@ -423,17 +444,45 @@ export function Chat({
             const questionCard = !readOnly && decision && cardKind && onAnswer && <DecisionCard inline key={`${decision.id}:${decision.version}`}
               decision={decision} members={members} onAnswer={onAnswer} />;
             const timestamp = <time dateTime={message.created_at} title={stamp}>{time}</time>;
-            const actions = <MessageActions content={message.content} extra={!readOnly && <CollectExperience message={message} items={feed.items} />}
-              onSync={!readOnly && !subareaId && !message.subarea_id && message.source_kind === "local_user_chat" ? () => setSyncId(message.id) : undefined}
-              onReply={readOnly ? undefined : () => {
-                storeDraft({ ...draft, ordinary: undefined, quote: canReply(path, message, decision) ? answerQuote(message, decision) : message });
-                textarea.current?.focus();
-              }} />;
+            const replyAction = readOnly ? undefined : () => {
+              storeDraft({ ...draft, ordinary: undefined, quote: canReply(path, message, decision) ? answerQuote(message, decision) : message });
+              textarea.current?.focus();
+            };
+            const syncAction = !readOnly && !subareaId && !message.subarea_id && message.source_kind === "local_user_chat"
+              ? () => setSyncId(message.id) : undefined;
+            const taskId = message.task_id && latestTaskMessages.get(message.task_id) === message.id ? message.task_id : undefined;
+            const canDecision = Boolean(!readOnly && decision && !questionCard);
+            const openMessageMenu = (event: MouseEvent<HTMLElement>) => {
+              if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+              event.preventDefault();
+              const groups: ContextMenuGroup[] = [
+                [
+                  ...(replyAction ? [{ id: "reply", label: "回复", icon: "reply" as const, onSelect: replyAction }] : []),
+                  ...(syncAction ? [{ id: "sync", label: "同步到子区", icon: "reconcile" as const, onSelect: syncAction }] : []),
+                ],
+                [
+                  { id: "copy", label: "复制消息", icon: "copy" as const, onSelect: () => void copyMessage(message.id, message.content) },
+                  ...(!readOnly ? [{ id: "collect", label: "收录项目经验", icon: "experiences" as const, onSelect: () => setCollectMessage(message) }] : []),
+                ],
+                [
+                  ...(taskId ? [{ id: "task", label: "查看关联任务", icon: "tasks" as const, onSelect: () => onOpenTask(taskId) }] : []),
+                  ...(canDecision && decision ? [{ id: "decision", label: "查看待决事项", icon: "decisions" as const, onSelect: () => onDecision(decision) }] : []),
+                ],
+              ];
+              setMessageMenu({ id: message.id, x: event.clientX, y: event.clientY, groups });
+            };
+            const actions = <MessageActions
+              feedback={copyFeedback?.id === message.id ? copyFeedback.text : ""}
+              onCopy={() => void copyMessage(message.id, message.content)}
+              extra={!readOnly && <CollectExperience message={message} items={feed.items} />}
+              onSync={syncAction}
+              onReply={replyAction} />;
             if (message.source_kind === "platform" && message.sender_id !== "platform" && !decision) {
               return <Fragment key={message.id}>
                 {separators}
                 <article className="message member-notice" data-message={message.id} data-located={timeline.located === message.id}
-                  data-grouped={false} data-replying={draft.quote?.id === message.id}>
+                  data-grouped={false} data-replying={draft.quote?.id === message.id}
+                  data-menu-open={messageMenu?.id === message.id || undefined} onContextMenu={openMessageMenu}>
                   <span className="app-badge">系统</span>
                   <div className="message-body">
                     <MemberNoticeText
@@ -451,7 +500,8 @@ export function Chat({
             return <Fragment key={message.id}>
               {separators}
               <article className="message" data-message={message.id} data-located={timeline.located === message.id}
-                data-grouped={grouped} data-replying={draft.quote?.id === message.id}>
+                data-grouped={grouped} data-replying={draft.quote?.id === message.id}
+                data-menu-open={messageMenu?.id === message.id || undefined} onContextMenu={openMessageMenu}>
                 {message.reply_to_message_id && <MessageQuote id={message.reply_to_message_id} path={path} excerpt={excerpt}
                   source={message.quoted_source_kind} quoted={quoted} locate={timeline.locate} label={label} />}
                 {grouped ? timestamp : sender ? <MemberAvatar member={sender} onRecipient={() => choose(sender)} /> :
@@ -670,6 +720,8 @@ export function Chat({
     </div>
     {syncId && <SyncMessage names={names} path={path} messageId={syncId} close={() => setSyncId(undefined)} />}
     {preview && <FilePreview reference={preview} onClose={() => setPreview(undefined)} />}
+    {messageMenu && <ContextMenu key={messageMenu.id} x={messageMenu.x} y={messageMenu.y} label="消息操作" groups={messageMenu.groups} onClose={() => setMessageMenu(null)} />}
+    {collectMessage && createPortal(<ExperienceSelection message={collectMessage} items={feed.items} close={() => setCollectMessage(undefined)} />, document.body)}
   </div>;
 }
 
@@ -693,23 +745,9 @@ function MessageQuote({ id, path, source, excerpt, quoted, label, locate }: {
   </button>;
 }
 
-function MessageActions({ content, onReply, onSync, extra }: { content: string; extra?: ReactNode; onReply?: () => void; onSync?: () => void }) {
-  const [feedback, setFeedback] = useState("");
-  useEffect(() => {
-    if (!feedback) return;
-    const timer = window.setTimeout(() => setFeedback(""), 2000);
-    return () => window.clearTimeout(timer);
-  }, [feedback]);
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(content);
-      setFeedback("消息已复制");
-    } catch {
-      setFeedback("复制失败，重试");
-    }
-  }
-
+function MessageActions({ feedback, onCopy, onReply, onSync, extra }: {
+  feedback: string; onCopy: () => void; extra?: ReactNode; onReply?: () => void; onSync?: () => void;
+}) {
   return <>
     {feedback && <span role="status">{feedback}</span>}
     {onReply && <button type="button" className="icon-button" onClick={onReply} aria-label="回复" title="回复">
@@ -718,7 +756,7 @@ function MessageActions({ content, onReply, onSync, extra }: { content: string; 
     {onSync && <button type="button" className="icon-button" onClick={onSync} aria-label="同步到子区" title="同步到子区">
       <Icon name="reconcile" size={16} />
     </button>}
-    <button type="button" className="icon-button" onClick={() => void copy()} aria-label="复制消息" title="复制消息">
+    <button type="button" className="icon-button" onClick={onCopy} aria-label="复制消息" title="复制消息">
       <Icon name={feedback === "消息已复制" ? "check" : "copy"} size={16} />
     </button>
     {extra}

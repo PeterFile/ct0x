@@ -954,3 +954,154 @@ it("用户、任务、问题、普通列表、引用、代码样例和空标题�
   expect(screen.getByRole("button", { name: "复制代码" })).toBeVisible();
   expect(screen.queryAllByRole("region", { name: "方案" })).toHaveLength(0);
 });
+
+it("右键消息中的成员头像和名称仅打开提及菜单且不触发消息菜单", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) =>
+    Promise.resolve(url.endsWith("/policy") ? Response.json({}) : page(message))));
+  openChat();
+  await screen.findByText(message.content);
+  const row = screen.getByRole("article");
+  const avatarButton = screen.getByRole("button", { name: "成员头像 林青" });
+  const nameButton = screen.getByRole("button", { name: "查看成员 林青" });
+
+  fireEvent.click(avatarButton);
+  expect(screen.getByRole("menu", { name: "林青" })).toBeVisible();
+
+  fireEvent.contextMenu(avatarButton, { clientX: 20, clientY: 30 });
+  const avatarMenus = screen.getAllByRole("menu");
+  expect(avatarMenus).toHaveLength(1);
+  expect(avatarMenus[0]).toHaveAccessibleName("林青 快捷操作");
+  expect(within(avatarMenus[0]).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["提及"]);
+  expect(screen.queryByRole("menuitem", { name: "设为消息接收者" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "回复" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "复制消息" })).toBeNull();
+  expect(row).not.toHaveAttribute("data-menu-open");
+
+  fireEvent.click(within(avatarMenus[0]).getByRole("menuitem", { name: "提及" }));
+  expect(screen.getByRole("button", { name: "移除收件人 林青" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "移除收件人 林青" }));
+
+  fireEvent.contextMenu(nameButton, { clientX: 60, clientY: 30 });
+  const nameMenus = screen.getAllByRole("menu");
+  expect(nameMenus).toHaveLength(1);
+  expect(nameMenus[0]).toHaveAccessibleName("林青 快捷操作");
+  expect(within(nameMenus[0]).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["提及"]);
+  expect(screen.queryByRole("menuitem", { name: "回复" })).toBeNull();
+  expect(row).not.toHaveAttribute("data-menu-open");
+
+  fireEvent.click(within(nameMenus[0]).getByRole("menuitem", { name: "提及" }));
+  expect(screen.getByRole("button", { name: "移除收件人 林青" })).toBeVisible();
+});
+
+it("右键消息打开分组上下文菜单并仅暴露已有操作", async () => {
+  const localMsg: Message = { ...scope, id: "m1", sender_id: "me", source_kind: "local_user_chat", sequence: 1, content: "本地消息" };
+  const memberMsg: Message = { ...scope, id: "m2", sender_id: "a", source_kind: "member", sequence: 2, content: "成员消息" };
+  const oldTaskMsg: Message = { ...scope, id: "m3", sender_id: "a", source_kind: "member", sequence: 3, task_id: "t1", content: "旧任务进度" };
+  const latestTaskMsg: Message = { ...scope, id: "m4", sender_id: "a", source_kind: "member", sequence: 4, task_id: "t1", content: "最新任务与待决" };
+  const noticeMsg: Message = { ...scope, id: "m5", sender_id: "a", source_kind: "platform", sequence: 5, content: "林青加入了频道" };
+  const decision: Decision = {
+    ...scope, id: "d4", version: 1, author_member_id: "a", kind: "decision", relay: "origin_channel",
+    status: "open", source_message_id: "m4", question: { text: "是否发布？" },
+  };
+  const onOpenTask = vi.fn();
+  const onDecision = vi.fn();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page(localMsg, memberMsg, oldTaskMsg, latestTaskMsg, noticeMsg)));
+
+  render(<Chat {...chat([member]).props} decisionsByMessage={new Map([[decision.source_message_id, decision]])}
+    onOpenTask={onOpenTask} onDecision={onDecision} />);
+  const rows = await screen.findAllByRole("article");
+
+  fireEvent.contextMenu(rows[0], { clientX: 50, clientY: 50 });
+  expect(rows[0]).toHaveAttribute("data-menu-open", "true");
+  const localMenu = screen.getByRole("menu", { name: "消息操作" });
+  expect(within(localMenu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["回复", "同步到子区", "复制消息", "收录项目经验"]);
+  expect(within(localMenu).getAllByRole("separator")).toHaveLength(1);
+
+  fireEvent.contextMenu(rows[1], { clientX: 50, clientY: 50 });
+  expect(rows[0]).not.toHaveAttribute("data-menu-open");
+  expect(rows[1]).toHaveAttribute("data-menu-open", "true");
+  const memberMenu = screen.getByRole("menu", { name: "消息操作" });
+  expect(within(memberMenu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["回复", "复制消息", "收录项目经验"]);
+  expect(within(memberMenu).getAllByRole("separator")).toHaveLength(1);
+
+  fireEvent.click(within(memberMenu).getByRole("menuitem", { name: "回复" }));
+  expect(screen.getByRole("button", { name: /回复 林青 · 成员消息/ })).toBeVisible();
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(rows[1]).not.toHaveAttribute("data-menu-open");
+
+  fireEvent.contextMenu(rows[1], { clientX: 60, clientY: 60 });
+  fireEvent.click(screen.getByRole("menuitem", { name: "复制消息" }));
+  expect(writeText).toHaveBeenCalledWith("成员消息");
+  await within(rows[1]).findByText("消息已复制");
+
+  fireEvent.contextMenu(rows[1], { clientX: 60, clientY: 60 });
+  fireEvent.click(screen.getByRole("menuitem", { name: "收录项目经验" }));
+  const dialog = screen.getByRole("dialog", { name: "收录项目经验" });
+  expect(dialog).toBeVisible();
+  fireEvent.click(within(dialog).getByRole("button", { name: "关闭" }));
+
+  fireEvent.contextMenu(rows[2], { clientX: 70, clientY: 70 });
+  expect(within(screen.getByRole("menu", { name: "消息操作" })).getAllByRole("menuitem").map(item => item.textContent))
+    .toEqual(["回复", "复制消息", "收录项目经验"]);
+
+  fireEvent.contextMenu(rows[3], { clientX: 80, clientY: 80 });
+  const latestMenu = screen.getByRole("menu", { name: "消息操作" });
+  expect(within(latestMenu).getAllByRole("menuitem").map(item => item.textContent))
+    .toEqual(["回复", "复制消息", "收录项目经验", "查看关联任务", "查看待决事项"]);
+  expect(within(latestMenu).getAllByRole("separator")).toHaveLength(2);
+  fireEvent.click(within(latestMenu).getByRole("menuitem", { name: "查看关联任务" }));
+  expect(onOpenTask).toHaveBeenCalledWith("t1");
+
+  fireEvent.contextMenu(rows[3], { clientX: 80, clientY: 80 });
+  fireEvent.click(screen.getByRole("menuitem", { name: "查看待决事项" }));
+  expect(onDecision).toHaveBeenCalledWith(decision);
+
+  fireEvent.contextMenu(rows[4], { clientX: 90, clientY: 90 });
+  expect(rows[4]).toHaveAttribute("data-menu-open", "true");
+  expect(within(screen.getByRole("menu", { name: "消息操作" })).getAllByRole("menuitem").map(item => item.textContent))
+    .toEqual(["回复", "复制消息", "收录项目经验"]);
+});
+
+it("只读模式下消息右键菜单仅保留复制与关联任务，编辑控件保留原生右键菜单", async () => {
+  const localMsg: Message = { ...scope, id: "m1", sender_id: "me", source_kind: "local_user_chat", sequence: 1, content: "归档消息" };
+  const taskMsg: Message = { ...scope, id: "m2", sender_id: "a", source_kind: "member", sequence: 2, task_id: "t1", content: "归档任务消息" };
+  const decision: Decision = {
+    ...scope, id: "d2", version: 1, author_member_id: "a", owner_member_id: "a", kind: "decision", relay: "origin_channel",
+    status: "open", source_message_id: "m2", question: { text: "选择方案", options: [{ label: "方案 A" }] },
+  };
+  const onOpenTask = vi.fn();
+  vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(page(localMsg, taskMsg))));
+
+  const readOnlyView = render(<Chat {...chat([member]).props} readOnly
+    decisionsByMessage={new Map([[decision.source_message_id, decision]])} onOpenTask={onOpenTask} />);
+  const rows = await screen.findAllByRole("article");
+
+  fireEvent.contextMenu(rows[0], { clientX: 40, clientY: 40 });
+  const localMenu = screen.getByRole("menu", { name: "消息操作" });
+  expect(within(localMenu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["复制消息"]);
+  expect(within(localMenu).queryAllByRole("separator")).toHaveLength(0);
+
+  fireEvent.contextMenu(rows[1], { clientX: 40, clientY: 80 });
+  const taskMenu = screen.getByRole("menu", { name: "消息操作" });
+  expect(within(taskMenu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["复制消息", "查看关联任务"]);
+  expect(within(taskMenu).getAllByRole("separator")).toHaveLength(1);
+  fireEvent.click(within(taskMenu).getByRole("menuitem", { name: "查看关联任务" }));
+  expect(onOpenTask).toHaveBeenCalledWith("t1");
+  readOnlyView.unmount();
+
+  render(<Chat {...chat([member]).props}
+    decisionsByMessage={new Map([[decision.source_message_id, decision]])} onAnswer={vi.fn()} />);
+  const radio = await screen.findByRole("radio");
+  const radioEvent = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+  fireEvent(radio, radioEvent);
+  expect(radioEvent.defaultPrevented).toBe(false);
+  expect(screen.queryByRole("menu")).toBeNull();
+
+  const answerBox = screen.getByRole("textbox", { name: "答复" });
+  const textEvent = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+  fireEvent(answerBox, textEvent);
+  expect(textEvent.defaultPrevented).toBe(false);
+  expect(screen.queryByRole("menu")).toBeNull();
+});

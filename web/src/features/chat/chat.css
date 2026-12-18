@@ -123,7 +123,7 @@
 .member-notice > .app-badge { flex: none; }
 .member-notice > .message-body { flex: 0 1 auto; }
 .message[data-grouped="true"] { margin-top: 0; padding-block: 1px; }
-.message:hover, .message:focus-within { background: var(--color-message-hover); }
+.message:hover, .message:focus-within, .message[data-menu-open="true"] { background: var(--color-message-hover); }
 .message[data-replying="true"], .message[data-located="true"] {
   background: var(--color-brand-soft);
   box-shadow: inset 2px 0 var(--color-brand);
