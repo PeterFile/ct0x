@@ -38,15 +38,11 @@ func (s *Service) splitChatWork(tx domain.Transaction, events *[]domain.Event, a
 	if len(req.Question) > 4096 {
 		return nil, domain.Invalid
 	}
-	prior, err := tx.AssignmentRequests(source.Scope, task.Assignment.ID)
+	prior, err := assignmentRequests(tx, source.Scope, task.Assignment.ID)
 	if err != nil {
 		return nil, err
 	}
-	for _, event := range prior {
-		var result domain.WorkDelegation
-		if err := json.Unmarshal(event.Payload, &result); err != nil {
-			return nil, err
-		}
+	for _, result := range prior {
 		if result.DelegateMemberID == req.DelegateMemberID && result.Question == req.Question {
 			return &result, nil
 		}
@@ -77,12 +73,22 @@ func (s *Service) splitChatWork(tx domain.Transaction, events *[]domain.Event, a
 			return &result, err
 		}
 	}
-	err = tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: source.Scope, ActorID: admin.member.ID, Type: "split_work", EntityType: "assignment_request", EntityID: task.Assignment.ID, Payload: auditPayload(result), CreatedAt: now()})
+	if result.NoticeMessageID == "" {
+		notice, err := collaborationMessage(tx, source.Scope, task.ID, admin.member.ID, req.Question)
+		if err != nil {
+			return nil, err
+		}
+		result.NoticeMessageID = notice.ID
+	}
+	result.AuthorID = admin.member.ID
+	metadata := result
+	metadata.Question = ""
+	err = tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: source.Scope, ActorID: admin.member.ID, Type: "split_work", EntityType: "assignment_request", EntityID: task.Assignment.ID, Payload: auditPayload(metadata), CreatedAt: now()})
 	return &result, err
 }
 
 func (s *Service) launchAssignmentRequests(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, task domain.TaskDetails) error {
-	requests, err := tx.AssignmentRequests(scope, task.Assignment.ID)
+	requests, err := assignmentRequests(tx, scope, task.Assignment.ID)
 	if err != nil || len(requests) == 0 {
 		return err
 	}
@@ -90,16 +96,12 @@ func (s *Service) launchAssignmentRequests(tx domain.Transaction, events *[]doma
 	if err != nil {
 		return err
 	}
-	for _, event := range requests {
-		var d domain.WorkDelegation
-		if err = json.Unmarshal(event.Payload, &d); err != nil {
-			return err
-		}
+	for _, d := range requests {
 		if d.Status != "queued" {
 			continue
 		}
-		if teamCoordinator(a.policy, event.ActorID) && memberAllowsTool(a.member, domain.ToolDelegateWork) {
-			result, err := s.delegateWork(tx, events, a, event.ActorID, domain.DelegationInput{DelegateMemberID: d.DelegateMemberID, Question: d.Question})
+		if teamCoordinator(a.policy, d.AuthorID) && memberAllowsTool(a.member, domain.ToolDelegateWork) {
+			result, err := s.delegateWork(tx, events, a, d.AuthorID, domain.DelegationInput{DelegateMemberID: d.DelegateMemberID, Question: d.Question})
 			if err == nil && result.Status == "active" {
 				continue
 			}
@@ -112,4 +114,25 @@ func (s *Service) launchAssignmentRequests(tx domain.Transaction, events *[]doma
 		}
 	}
 	return nil
+}
+
+func assignmentRequests(r domain.Reader, scope domain.Scope, assignment domain.ID) ([]domain.WorkDelegation, error) {
+	events, err := r.AssignmentRequests(scope, assignment)
+	if err != nil {
+		return nil, err
+	}
+	var requests []domain.WorkDelegation
+	for _, event := range events {
+		var d domain.WorkDelegation
+		if err := json.Unmarshal(event.Payload, &d); err != nil {
+			return nil, err
+		}
+		m, err := r.Message(scope, d.NoticeMessageID)
+		if err != nil {
+			return nil, err
+		}
+		d.Question = m.Content
+		requests = append(requests, d)
+	}
+	return requests, nil
 }
