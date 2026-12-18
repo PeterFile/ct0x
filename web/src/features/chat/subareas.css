@@ -224,7 +224,7 @@
 }
 .subarea-parent svg, .subarea-bar > svg { color: var(--color-muted); }
 .subarea-parent span { overflow: hidden; text-overflow: ellipsis; }
-.subarea-bar strong { font-size: var(--text-body); }
+.subarea-bar strong { font-size: var(--text-body); min-width: 4em; }
 .subarea-bar .subarea-view-toggle {
   width: 30px;
   height: 30px;
@@ -262,9 +262,20 @@
   line-height: 22px;
   color: var(--color-heading);
 }
-.subarea-split-meta {
+.subarea-current, .subarea-split-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   flex: none;
   white-space: nowrap;
+}
+.subarea-current > span, .subarea-split-meta > span {
+  max-width: 8em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.subarea-split-meta > span { max-width: 5em; }
+.subarea-split-meta {
   font-size: var(--text-meta);
   color: var(--color-muted);
 }
@@ -297,7 +308,6 @@
 .im-chat-header:has(.subarea-bar) { height: auto; min-height: var(--header-height); flex-basis: auto; padding-block: 6px; }
 @container main (min-width: 900px) {
   .im-chat-summary:has(+ .subarea-bar), .subarea-parent svg:first-child { display: none; }
-  .subarea-bar > span { max-width: 25%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
 @container main (width < 900px) {
   .im-chat-header:has(.subarea-bar) { flex-wrap: wrap; }
@@ -310,7 +320,9 @@
 .subarea-bar > p { width: 100%; }
 @container main (max-width: 520px) {
   .subarea-bar > svg { display: none; }
-  .subarea-bar > span { max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .subarea-current > span { max-width: 5em; }
+  .subarea-bar strong { flex-basis: calc(100% - 44px); }
+  .subarea-current { margin-inline: 10px auto; }
   .subarea-bar button { padding-inline: 4px; }
 }
 @container chat (max-width: 360px) {
@@ -318,9 +330,6 @@
     margin-inline: 12px;
     max-width: calc(100% - 24px);
   }
-}
-@container chat (max-width: 340px) {
-  .subarea-split-meta { display: none; }
 }
 @media (width < 44rem) {
   .subarea-bar .subarea-view-toggle,

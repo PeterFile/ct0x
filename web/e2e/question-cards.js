@@ -36,6 +36,11 @@ async page => {
   if ((await chat(page).innerText()).split("现有数据只有工作日").length !== 2) throw Error("重复展示问题正文或未显示推荐理由");
   if ((await chat(page).getByRole("form").count()) !== 1) throw Error("普通消息也出现了问题卡");
   await page.setViewportSize({ width: 390, height: 844 });
+  const current = page.getByRole("region", { name: "当前子区" }).locator("[data-state]");
+  await current.filter({ hasText: "等待你" }).waitFor();
+  if (await current.evaluate(node => node.scrollWidth > node.clientWidth || node.getBoundingClientRect().right > innerWidth)) {
+    throw Error("窄屏子区状态被截断");
+  }
   await message.scrollIntoViewIfNeeded();
   await page.screenshot({ path: "mobile.png" });
   if (await message.evaluate(node => node.scrollWidth > node.clientWidth)) throw Error("窄屏问题卡横向溢出");

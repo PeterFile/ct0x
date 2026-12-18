@@ -259,7 +259,9 @@ export function SubareaBar({ task, context, channelName, onDetails }: {
     <Icon name="thread" size={16} />
     {task ? <>
       <strong title={task.title}>{task.title}</strong>
-      <span data-state={taskStatusState(task)}>{owner(task, context)} · {taskStatusLabel(task)}</span>
+      <span className="subarea-current" data-state={taskStatusState(task)}>
+        <span title={owner(task, context)}>{owner(task, context)}</span> · {taskStatusLabel(task)}
+      </span>
       {canTogglePause(task, context) &&
         <button type="button" disabled={write.busy} onClick={() => void write.send<Task>(
           context.path + "/tasks/" + encodeURIComponent(task.id) + "/" + action, "POST", {}, "",
@@ -323,7 +325,9 @@ export function SubareaSplitHeader({ task, context, onDetails, onClose }: {
       <div className="subarea-split-heading">
         <strong title={task?.title}>{task?.title ?? subareaFallback(context)}</strong>
         {task && <span className="subarea-split-meta" data-state={taskStatusState(task)}
-          title={`${owner(task, context)} · ${taskStatusLabel(task)}`}>{taskStatusLabel(task)}</span>}
+          title={`${owner(task, context)} · ${taskStatusLabel(task)}`}>
+          <span>{owner(task, context)}</span> · {taskStatusLabel(task)}
+        </span>}
       </div>
       <div className="subarea-split-actions">
         {context.onViewChange && <button type="button" className="icon-button subarea-view-toggle"
