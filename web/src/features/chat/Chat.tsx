@@ -66,6 +66,34 @@ function groupMessages(items: Message[], unread?: string) {
   });
 }
 
+function MemberNoticeText({ content, created, creator, onRecipient }: {
+  content: string; created?: Member; creator?: Member; onRecipient: (member: Member) => void;
+}) {
+  const prefix = "创建了临时成员「";
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  const memberLink = (member: Member, text: string, key: string) =>
+    <MemberNameTrigger key={key} member={member} onRecipient={() => onRecipient(member)}>
+      <MemberName id={member.id}>{text}</MemberName>
+    </MemberNameTrigger>;
+  if (creator?.name && content.startsWith(creator.name + prefix)) {
+    parts.push(memberLink(creator, creator.name, "creator"));
+    cursor = creator.name.length;
+  }
+  if (created?.name) {
+    const marker = `${prefix}${created.name}」`;
+    const markerIdx = content.indexOf(marker, cursor);
+    if (markerIdx >= 0) {
+      const nameStart = markerIdx + prefix.length;
+      parts.push(content.slice(cursor, nameStart), memberLink(created, created.name, "created"));
+      cursor = nameStart + created.name.length;
+    }
+  }
+  if (cursor === 0) return <>{content}</>;
+  if (cursor < content.length) parts.push(content.slice(cursor));
+  return <>{parts}</>;
+}
+
 type Props = {
   channelName?: string;
   administratorId?: string;
@@ -407,7 +435,15 @@ export function Chat({
                 <article className="message member-notice" data-message={message.id} data-located={timeline.located === message.id}
                   data-grouped={false} data-replying={draft.quote?.id === message.id}>
                   <span className="app-badge">系统</span>
-                  <div className="message-body">{message.content} {timestamp}</div>
+                  <div className="message-body">
+                    <MemberNoticeText
+                      content={message.content}
+                      created={memberById.get(message.sender_id)}
+                      creator={memberById.get(message.sender_id)?.creator_id ? memberById.get(memberById.get(message.sender_id)!.creator_id!) : undefined}
+                      onRecipient={choose}
+                    />{" "}
+                    {timestamp}
+                  </div>
                   <div className="message-actions">{actions}</div>
                 </article>
               </Fragment>;

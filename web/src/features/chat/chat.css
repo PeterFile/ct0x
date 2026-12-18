@@ -108,12 +108,20 @@
   transition: background-color var(--motion-fast) var(--motion-ease);
 }
 .message.member-notice {
+  display: flex;
+  justify-content: center;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+  padding: 6px 48px;
+  text-align: center;
   color: var(--color-muted);
   font-size: var(--text-small);
   overflow-wrap: anywhere;
 }
-.member-notice > .app-badge { justify-self: center; }
+.member-notice > .app-badge { flex: none; }
+.member-notice > .message-body { flex: 0 1 auto; }
 .message[data-grouped="true"] { margin-top: 0; padding-block: 1px; }
 .message:hover, .message:focus-within { background: var(--color-message-hover); }
 .message[data-replying="true"], .message[data-located="true"] {
