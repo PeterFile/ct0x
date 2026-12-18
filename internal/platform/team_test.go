@@ -602,10 +602,25 @@ func TestTeamAdministratorChatRecruitmentPolicy(t *testing.T) {
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("增员返回 %v，期望 %v", err, tc.want)
 			}
+			if tc.want == nil {
+				if _, err := f.s.CallMemberTool(f.ctx, run.id, call); err != nil {
+					t.Fatal(err)
+				}
+			}
+			history, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{SourceKinds: []domain.SourceKind{domain.SourcePlatform}})
+			if err != nil {
+				t.Fatal(err)
+			}
 			if tc.want != nil {
+				if len(history.Items) != 0 {
+					t.Fatal("失败时不应发布公告")
+				}
 				return
 			}
 			member := out.(domain.Member)
+			if len(history.Items) != 1 || history.Items[0].SenderID != member.ID || history.Items[0].Content != "管理员创建了临时成员「前端开发」（角色：前端开发），已加入频道" {
+				t.Fatalf("增员公告错误 %+v", history.Items)
+			}
 			if member.CreatorID != admin.ID || member.Role != in.Role || member.TaskID != "" {
 				t.Fatal("增员归属错误")
 			}

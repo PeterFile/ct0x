@@ -191,6 +191,13 @@ func (s *Service) toolCreateMember(tx domain.Transaction, events *[]domain.Event
 			return domain.Member{}, domain.Problem{Code: domain.Unavailable, Message: "没有可用且具备所需工具的 Agent"}
 		}
 		emit(events, domain.EventMember, scope, out.ID)
+		content := a.member.Name + "创建了临时成员「" + out.Name + "」（角色：" + out.Role + "）"
+		if out.TaskID == "" {
+			content += "，已加入频道"
+		}
+		if _, err := recordTaskMessage(tx, events, scope, out.TaskID, out.ID, domain.SourcePlatform, content); err != nil {
+			return domain.Member{}, err
+		}
 	}
 	record.RecordID, record.Result = out.ID, auditPayload(out.ID)
 	if err := tx.CompleteIdempotency(record); err != nil {
