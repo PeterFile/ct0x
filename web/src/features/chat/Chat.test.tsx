@@ -418,6 +418,41 @@ it("普通路由不产生状态行，保留异常、补充和排队的独立事�
   expect(within(rows[2]).queryByText("系统")).toBeNull();
 });
 
+it("增员系统消息保留原文并为在场创建人和新建成员提供资料卡入口", async () => {
+  const admin: Member = { ...member, id: "admin", name: "王五" };
+  const temp: Member = { ...member, id: "temp", name: "数据工程师", role: "数据工程师", lifecycle: "temporary", creator_id: "admin", join_kind: "create" };
+  const content = "王五创建了临时成员「数据工程师」（角色：数据工程师），已加入频道";
+  const notice: Message = { ...message, id: "n1", sender_id: temp.id, source_kind: "platform", sequence: 1, content };
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => path.endsWith("/policy") ? Response.json({}) : page(notice)));
+  const view = render(chat([admin, temp]));
+  const row = await screen.findByRole("article");
+  expect(row).toHaveClass("message", "member-notice");
+  expect(row).toHaveTextContent(content);
+  expect(row.querySelector(".message-body")?.textContent?.startsWith(content)).toBe(true);
+  expect(within(row).getAllByRole("button", { name: /查看成员/ })).toHaveLength(2);
+  const createdButtons = within(row).getAllByRole("button", { name: /数据工程师/ });
+  expect(createdButtons).toHaveLength(1);
+  fireEvent.click(createdButtons[0]);
+  expect(screen.getByRole("menu", { name: "数据工程师 · 数据工程师" })).toBeVisible();
+  fireEvent.click(screen.getByRole("menuitem", { name: "设为消息接收者" }));
+  expect(screen.getByRole("button", { name: "移除收件人 数据工程师" })).toBeVisible();
+  const creatorButton = within(row).getByRole("button", { name: "查看成员 王五" });
+  fireEvent.click(creatorButton);
+  const creatorMenu = screen.getByRole("menu", { name: "王五" });
+  expect(creatorMenu).toBeVisible();
+  fireEvent.keyDown(creatorMenu, { key: "Escape" });
+
+  view.rerender(chat([admin, { ...temp, status: "left" }]));
+  expect(within(row).queryByRole("button", { name: /数据工程师/ })).toBeNull();
+  expect(within(row).getByRole("button", { name: "查看成员 王五" })).toBeVisible();
+  expect(row).toHaveTextContent(content);
+
+  view.rerender(chat([admin, { ...temp, creator_id: undefined }]));
+  expect(within(row).queryByRole("button", { name: /王五/ })).toBeNull();
+  expect(within(row).getByRole("button", { name: "查看成员 数据工程师 · 数据工程师" })).toBeVisible();
+  expect(row).toHaveTextContent(content);
+});
+
 it.each(["先终态", "先正文"])("%s时保留流式答复直至正式消息，失败工具跟随该轮，后续发言继续归组", async order => {
   const frame = { ...scope, turn_id: "t1", member_id: member.id, sequence: 1, replace: true, state: "running",
     text: "已核查最新版本", tools: [{ index: 1, kind: "command", name: "执行检查", state: "failed" }] };
