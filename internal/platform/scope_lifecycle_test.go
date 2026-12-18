@@ -190,11 +190,11 @@ func TestChannelAdministratorCreationTransferAndRecovery(t *testing.T) {
 	if _, err := f.s.ReprobeProviders(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	noCandidate := f.fixtureChannel(t, "暂无人选", "empty channel")
+	noCandidate := f.scope
 	if c, err := f.s.Channel(f.ctx, noCandidate); err != nil || c.DefaultChatMemberID != "" {
 		t.Fatalf("不应授予受限预设管理权 %+v %v", c, err)
 	}
-	preset, err := f.s.SaveProfile(f.ctx, "", domain.ProfileInput{Name: "协调", Role: "讨论", ProviderID: "test"}, key("usable preset"))
+	_, err := f.s.SaveProfile(f.ctx, "", domain.ProfileInput{Name: "协调", Role: "讨论", ProviderID: "test", Tools: []domain.ToolName{domain.ToolReadHistory}}, key("usable preset"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,8 +212,8 @@ func TestChannelAdministratorCreationTransferAndRecovery(t *testing.T) {
 			t.Fatalf("身份或授权不符 %+v %v", p, err)
 		}
 		members, err := f.s.Members(f.ctx, scope, domain.PageQuery{})
-		if err != nil || len(members.Items) != 1 || members.Items[0].ID != c.DefaultChatMemberID || members.Items[0].ProfileID != preset.ID {
-			t.Fatalf("预设未复用 %+v %v", members, err)
+		if err != nil || len(members.Items) != 1 || members.Items[0].ID != c.DefaultChatMemberID || members.Items[0].ProfileID != "" || members.Items[0].Name != "频道管理员" {
+			t.Fatalf("不应将普通预设提升为管理员 %+v %v", members, err)
 		}
 
 	}
@@ -454,10 +454,11 @@ func TestChannelAdministratorStartsWorkWithoutModelRouting(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.scope = domain.Scope{ProjectID: project.ID, ChannelID: project.DefaultChannelID}
-	admin, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{Name: "接话人", ProviderID: "test", Tools: []domain.ToolName{domain.ToolCreateTask}}, key("proposer"))
-	if err != nil {
-		t.Fatal(err)
+	members, err := f.s.Members(f.ctx, f.scope, domain.PageQuery{})
+	if err != nil || len(members.Items) != 1 {
+		t.Fatalf("未创建管理员 %+v %v", members, err)
 	}
+	admin := members.Items[0]
 	f.member(t, "另一位成员", domain.Permanent)
 	c, err := f.s.Channel(f.ctx, f.scope)
 	if err != nil || c.DefaultChatMemberID != admin.ID {

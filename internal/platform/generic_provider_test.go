@@ -465,11 +465,18 @@ func genericEvidenceMember(t *testing.T, s *platform.Service, id string) (fixtur
 		t.Fatal(err)
 	}
 	f := fixture{ctx: ctx, s: s, scope: domain.Scope{ProjectID: project.ID, ChannelID: channel.ID}}
-	member, err := s.SaveMember(ctx, f.scope, "", domain.MemberInput{Name: "执行者", ProviderID: id}, key("member"))
-	if err != nil {
-		t.Fatal(err)
+	if channel.DefaultChatMemberID == "" {
+		member, err := s.SaveMember(ctx, f.scope, "", domain.MemberInput{Name: "执行者", ProviderID: id}, key("member"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f, member
 	}
-	return f, member
+	members, err := s.Members(ctx, f.scope, domain.PageQuery{})
+	if err != nil || len(members.Items) != 1 || members.Items[0].ProviderID != id {
+		t.Fatalf("未创建适配器成员 %+v %v", members, err)
+	}
+	return f, members.Items[0]
 }
 
 func TestGenericEvidenceFixtureProcess(t *testing.T) {

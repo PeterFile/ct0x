@@ -72,17 +72,55 @@ func (s *Service) insertChannel(tx domain.Transaction, events *[]domain.Event, p
 	if err != nil {
 		return channel, err
 	}
-	profile, err := s.chooseZeroMemberProfile(tx, setup, nil)
-	if err != nil || profile.ID == "" {
+	status := s.channelBotProvider(setup.node)
+	if status.ID == "" {
+		if s.providersKnown(setup.node) {
+			_, err = recordMessage(tx, events, scope, domain.Platform, domain.SourcePlatform, "没有可配置的 Agent，请在工作区设置中检查 Agent 后添加管理员。")
+		}
 		return channel, err
 	}
-	member, err := saveMember(tx, scope, "", domain.Platform, domain.MemberInput{ProfileID: profile.ID}, "", domain.PresetJoin)
+	input := domain.MemberInput{
+		Name: "频道管理员", ProviderID: status.ID, Lifecycle: domain.Permanent,
+		Role: "负责频道接话、澄清需求和协调成员。按用户要求增员、邀请队友讨论；明确开工后创建任务、按专长派工，跟进进度、汇总结果并报告阻塞。遵守当前频道授权和用户指定的负责人。",
+	}
+	member, err := saveMember(tx, scope, "", domain.Platform, input, "", domain.CreatedJoin)
 	if err != nil {
 		return channel, err
 	}
 	emit(events, domain.EventMember, scope, member.ID)
-	channel.DefaultChatMemberID = member.ID
-	return channel, tx.SaveChannelMetadata(channel)
+	notice := "已创建管理员 Bot「" + member.Name + "」，已加入频道"
+	if readyProvider(status) {
+		channel.DefaultChatMemberID = member.ID
+		if err := tx.SaveChannelMetadata(channel); err != nil {
+			return channel, err
+		}
+	} else {
+		notice += "。Agent 尚未就绪，请在工作区设置中检查后再接话"
+	}
+	_, err = recordMessage(tx, events, scope, member.ID, domain.SourcePlatform, notice)
+	return channel, err
+}
+
+func (s *Service) channelBotProvider(node *executionNode) domain.ProviderStatus {
+	s.probeMu.Lock()
+	defer s.probeMu.Unlock()
+	statuses := node.statuses
+	if node.ID == s.defaultNode {
+		statuses = s.providers
+	}
+	var best domain.ProviderStatus
+	for _, status := range statuses {
+		if status.ID == "" || status.Transport == domain.TerminalTransport && !status.PTYAgent {
+			continue
+		}
+		if readyProvider(status) && status.MCPToolRoute {
+			return status
+		}
+		if best.ID == "" || !readyProvider(best) && (readyProvider(status) || best.Install != domain.InstallPresent && status.Install == domain.InstallPresent) {
+			best = status
+		}
+	}
+	return best
 }
 
 func (s *Service) SaveProfile(ctx context.Context, id domain.ID, in domain.ProfileInput, m domain.Mutation) (domain.AgentProfile, error) {

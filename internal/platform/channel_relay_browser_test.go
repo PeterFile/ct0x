@@ -158,7 +158,7 @@ func TestChannelRelayBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("messages=%d deliveries=%d wakes=%d tasks=%d policies=%d repliesWithRootQuote=%d router=%d", messages, deliveries, wakes, tasks, policies, quotes, routed.Load())
-	if messages != 13 || deliveries != 8 || wakes != 8 || tasks != 0 || policies != 0 || quotes != 1 || routed.Load() != 0 {
+	if messages != 14 || deliveries != 8 || wakes != 8 || tasks != 0 || policies != 0 || quotes != 1 || routed.Load() != 0 {
 		t.Fatal("定向讨论记录不符")
 	}
 }

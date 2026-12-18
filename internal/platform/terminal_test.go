@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -228,6 +229,10 @@ func TestTerminalGatedLaunchScopedInputAndBoundedOutput(t *testing.T) {
 	}
 	other := domain.Scope{ProjectID: scope.ProjectID, ChannelID: channel.ID}
 
+	historyBefore, err := s.History(t.Context(), scope, domain.HistoryQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	req, idem := terminalStartRequest(), key("start terminal")
 	requestCtx, disconnect := context.WithCancel(t.Context())
 	run, err := s.StartTerminal(requestCtx, scope, req, idem)
@@ -362,7 +367,7 @@ func TestTerminalGatedLaunchScopedInputAndBoundedOutput(t *testing.T) {
 		t.Fatalf("terminal receipt lost its remaining output: %+v, %v", last, err)
 	}
 	history, err := s.History(t.Context(), scope, domain.HistoryQuery{})
-	if err != nil || len(history.Items) != 0 {
+	if err != nil || !reflect.DeepEqual(historyBefore, history) {
 		t.Fatalf("manual terminal emitted a chat message: %+v, %v", history.Items, err)
 	}
 	archived := true
