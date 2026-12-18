@@ -174,7 +174,18 @@ type ConstraintImpact struct {
 	CreatedAt       time.Time `json:"created_at"`
 }
 
+type TaskEvent struct {
+	Kind    string    `json:"kind"`
+	Actor   ID        `json:"actor,omitempty"`
+	Target  ID        `json:"target,omitempty"`
+	Body    string    `json:"body,omitempty"`
+	Message ID        `json:"message,omitempty"`
+	Run     ID        `json:"run,omitempty"`
+	At      time.Time `json:"at"`
+}
+
 type TaskDetails struct {
+	Activity []TaskEvent `json:"activity,omitempty"`
 	Task
 	HandoverPending bool               `json:"handover_pending,omitempty"`
 	Startable       bool               `json:"startable"`

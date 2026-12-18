@@ -81,6 +81,9 @@ func (s *Service) Tasks(ctx context.Context, scope domain.Scope, q domain.PageQu
 func (s *Service) Task(ctx context.Context, scope domain.Scope, id domain.ID) (domain.TaskDetails, error) {
 	return view(ctx, s, func(r domain.Reader) (domain.TaskDetails, error) {
 		task, err := r.TaskView(scope, id)
+		if err == nil {
+			task.Activity, err = r.TaskActivity(scope, id)
+		}
 		if err != nil || !task.Startable {
 			return task, err
 		}
