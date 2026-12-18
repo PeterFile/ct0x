@@ -76,7 +76,7 @@ export function MemberIdentities({ members, children }: { members: Member[]; chi
   return <Identities value={identities}>{children}</Identities>;
 }
 
-function useIdentity(id: string): Identity {
+export function useIdentity(id: string): Identity {
   const identities = useContext(Identities);
   return useMemo(() => identities.get(id) ?? readAppearance(id), [identities, id]);
 }

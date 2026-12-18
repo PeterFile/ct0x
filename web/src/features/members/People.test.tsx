@@ -29,6 +29,13 @@ it("在成员头像上用键盘打开菜单、返回原头像并按身份选择�
   fireEvent.click(screen.getByRole("menuitem", { name: "设为消息接收者" }));
   expect(mention).toHaveBeenCalledWith("a");
   expect(screen.queryByRole("menu")).toBeNull();
+  expect(screen.queryByRole("button", { name: "查看成员 林青 · 复核" })).toBeNull();
+  const nameTrigger = screen.getByRole("button", { name: "查看成员 林青 · 开发" });
+  fireEvent.click(nameTrigger);
+  expect(screen.getByRole("menu", { name: "林青 · 开发" })).toBeVisible();
+  fireEvent.click(screen.getByRole("menuitem", { name: "设为消息接收者" }));
+  expect(mention).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("menu")).toBeNull();
 });
 
 it.each(["成员", "模板"])("编辑%s时不再选择或回传旧工具", async kind => {

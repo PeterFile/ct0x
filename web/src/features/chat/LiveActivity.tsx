@@ -1,7 +1,8 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Avatar, MemberName } from "../../Avatar";
-import { ActiveAvatar } from "../members/MemberAvatar";
+import { ActiveAvatar, MemberNameTrigger } from "../members/MemberAvatar";
+import { MemberWork } from "../members/MemberWork";
 import { liveStatusLabel, phases, statuses } from "./liveStatus";
 import { Icon } from "../../Icon";
 import { formatShortTime } from "../../ui/format";
@@ -213,6 +214,7 @@ export function RunControls({ activity, fresh, path, names, onSteer, steerMember
   steerMember?: string;
   steerEnabled?: boolean;
 }) {
+  const work = useContext(MemberWork);
   const labels = useMemo(() => recipientNames([...names.values()]), [names]);
   const [stops, setStops] = useState(new Map<string, Stop>());
   async function stop(run: LiveRunActivity) {
@@ -233,6 +235,7 @@ export function RunControls({ activity, fresh, path, names, onSteer, steerMember
   if (!active.length) return null;
   return <section className="live-controls" aria-label="回复进度">
     {active.map(run => {
+      const record = names.get(run.member_id);
       const member = labels.get(run.member_id)?.recipient ?? "成员";
       const parallel = active.some(other => other !== run && other.member_id === run.member_id);
       const target = runTarget(run, member, parallel);
@@ -240,8 +243,9 @@ export function RunControls({ activity, fresh, path, names, onSteer, steerMember
       const stopLabel = stopping === "pending" ? "正在请求停止…" : "停止运行";
       const ongoing = stopping !== "waiting" && (run.state === "starting" || run.state === "running");
       return <div key={run.turn_id} className="live-progress" role="group" aria-label={target}>
-        <ActiveAvatar member={names.get(run.member_id)} id={run.member_id} name={member} size={22} />
-        <MemberName id={run.member_id}>{target}</MemberName>
+        <ActiveAvatar member={record} id={run.member_id} name={member} size={22} />
+        {record && work ? <MemberNameTrigger member={record} onRecipient={() => work.onMention(run.member_id)}><MemberName id={run.member_id}>{target}</MemberName></MemberNameTrigger>
+          : <MemberName id={run.member_id}>{target}</MemberName>}
         <LiveStep run={run} target={target} fresh={fresh} waiting={stopping === "waiting"} />
         {ongoing && <div className="live-actions">
           <button type="button" title={`停止${target}的本轮运行`} aria-label={stopLabel} disabled={stopping === "pending" || !fresh}
@@ -264,8 +268,10 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, admi
   administratorId?: string;
   onPreview: (reference: PreviewReference) => void;
 }) {
+  const work = useContext(MemberWork);
   const labels = useMemo(() => recipientNames([...names.values()]), [names]);
   function renderRun({ run, first, text, tools, receipt }: Segment) {
+    const record = names.get(run.member_id);
     const member = labels.get(run.member_id)?.recipient ?? "成员";
     const stopped = receipt?.discardedText && (run.state === "aborted" || run.state === "aborted_after_crash");
     return <article className="live-run" data-state={run.state} data-turn={run.turn_id} data-part={first.order} data-compact={!text}
@@ -273,7 +279,8 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, admi
       {text && (run.closed ? <Avatar id={run.member_id} /> : <ActiveAvatar member={names.get(run.member_id)} id={run.member_id} name={member} />)}
       <div>
         <header>
-          <MemberName id={run.member_id}>{member}</MemberName>
+          {record && work ? <MemberNameTrigger member={record} onRecipient={() => work.onMention(run.member_id)}><MemberName id={run.member_id}>{member}</MemberName></MemberNameTrigger>
+            : <MemberName id={run.member_id}>{member}</MemberName>}
           {text && <span className="app-badge" data-role={administratorId === run.member_id ? "admin" : "app"}>{administratorId === run.member_id ? "管理员" : "应用"}</span>}
           <time dateTime={new Date(first.at).toISOString()} title="接收时间">{formatShortTime(new Date(first.at).toISOString())}</time>
         </header>

@@ -71,7 +71,8 @@
   gap: 2px 6px;
   align-items: center;
 }
-.member-identity > strong {
+.member-identity > strong,
+.member-identity .member-name-trigger strong {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -79,6 +80,11 @@
   font-size: var(--text-small);
   font-weight: var(--weight-medium);
   line-height: var(--leading-tight);
+}
+.member-identity .member-name-menu,
+.member-identity .member-name-trigger {
+  min-width: 0;
+  max-width: 100%;
 }
 .member-identity .member-lifecycle {
   min-height: 18px;
@@ -96,7 +102,7 @@
   line-height: 18px;
   flex: none;
 }
-.member-identity > span {
+.member-identity > span:not(.member-name-menu) {
   flex-basis: 100%;
   color: var(--color-muted);
   font-size: var(--text-meta);

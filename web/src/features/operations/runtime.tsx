@@ -204,7 +204,7 @@ const TraceDialog = lazy(() => import("../trace/TraceDialog").then(module => ({ 
 export function Runs({ context, write }: ViewProps) {
   const initial = context.focusedRun;
   const [selected, setSelected] = useState<{ id: string; focus?: PanelContext["focusedRun"] } | undefined>(
-    initial && { id: initial.id, focus: initial },
+    initial?.id ? { id: initial.id, focus: initial } : undefined,
   );
   const [filter, setFilter] = useState(() => initial && { member: initial.member, options: new Map([[initial.member, initial.name]]) });
   const runs = usePage<AgentRun>(context, query(runsPath, { ...context.scope, member_id: filter?.member }));

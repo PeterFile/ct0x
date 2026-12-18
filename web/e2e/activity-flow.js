@@ -152,18 +152,22 @@ async page => {
   await face.press("Enter");
   const menu = page.getByRole("menu", { name: /^导出开发/ });
   await menu.getByText("正在思考", { exact: true }).waitFor();
-  await menu.getByRole("group", { name: "当前运行" }).getByText(prompt, { exact: true }).waitFor();
-  await menu.getByRole("menuitem", { name: "用量 · " + prompt }).waitFor();
+  if (await menu.getByRole("group", { name: "历史记录" }).count()) throw new Error("资料卡不应内联展示历史记录");
   await page.screenshot({ path: "desktop/member-work.png" });
   await page.keyboard.press("Escape");
   await input.hover();
   if (!await face.evaluate(node => node === document.activeElement && getComputedStyle(node, "::after").content.includes("正在思考"))) {
     throw new Error("键盘聚焦头像时未显示当前动作");
   }
+  await face.click();
+  await menu.getByRole("menuitem", { name: "更多操作" }).click();
+  await page.getByRole("menu", { name: "更多操作" }).getByRole("menuitem", { name: "查看历史记录" }).click();
+  await panel.getByRole("group", { name: "当前运行" }).getByText(prompt, { exact: true }).waitFor();
+  await panel.getByRole("button", { name: "用量 · " + prompt }).waitFor();
   await panel.getByRole("button", { name: "关闭详情" }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   await avatar.click();
-  await menu.getByText(prompt, { exact: true }).waitFor();
+  await menu.getByText("正在思考", { exact: true }).waitFor();
   const bounds = await menu.boundingBox();
   if (!bounds || bounds.x < 0 || bounds.x + bounds.width > 390 || bounds.y < 0 || bounds.y + bounds.height > 844) {
     throw new Error("窄屏成员面板超出可视范围");
