@@ -3,11 +3,11 @@ import { createPortal } from "react-dom";
 import { runTrace } from "../trace/trace";
 import { PiModelSelect, piModelRef } from "../PiModelSelect";
 import { Avatar } from "../../Avatar";
-import { Icon } from "../../Icon";
-import { formatDateTime } from "../../ui/format";
+import { Icon, type IconName } from "../../Icon";
+import { formatDateTime, type StatusTone } from "../../ui/format";
 import type {
-  AgentRun, Attempt, NativeReconcileReview, ProcessIdentity, ProviderInstallations, ProviderStatus, ReconcileInput,
-  ReconcileResult, RunActivity, UnknownAttempt, Usage,
+  AgentRun, Attempt, DiscoveredAgent, NativeReconcileReview, ProcessIdentity, ProviderDirectoryEntry,
+  ProviderInstallations, ProviderStatus, ReconcileInput, ReconcileResult, RunActivity, UnknownAttempt, Usage,
 } from "../../api/types";
 import {
   badgeTone, Check, Data, Facts, failure, Field, Form, id, PickList, projectPath, query, RecordView, scopedQuery,
@@ -30,56 +30,359 @@ const capabilities = [
   ["compact", "压缩"], ["usage", "用量"], ["sandbox", "沙箱"],
 ] as const;
 
-type ProviderGroup = { installation?: ProviderInstallations; status?: ProviderStatus };
+const directoryKinds = { vendor: "模型厂商", relay: "聚合中转", local: "本地模型" } as const;
+const directoryIcons: Record<ProviderDirectoryEntry["kind"], IconName> = {
+  vendor: "cpu",
+  relay: "globe",
+  local: "providers",
+};
+const providerCategories = [
+  ["all", "全部"],
+  ["vendor", "模型厂商"],
+  ["relay", "聚合中转"],
+  ["local", "本地模型"],
+  ["agent", "Agent"],
+] as const;
 
-function providerSubtitle({ installation, status }: ProviderGroup) {
-  if (!status) return installation?.discovery_only ? "本机已发现" : "正在检测";
-  if (status.install === "installed") return account[status.account];
-  return status.install === "missing" ? "尚未安装" : install[status.install];
+type ProviderCategory = (typeof providerCategories)[number][0];
+type ProviderGroup = { installation?: ProviderInstallations; status?: ProviderStatus; discovered?: DiscoveredAgent };
+type ProviderBadge = { label: string; tone: StatusTone };
+type ProviderRow = {
+  key: string;
+  name: string;
+  subtitle: string;
+  icon: IconName;
+  badge?: ProviderBadge;
+  searchText: string;
+  category: Exclude<ProviderCategory, "all">;
+  group?: ProviderGroup;
+  directory?: ProviderDirectoryEntry;
+};
+
+function safeExternalURL(raw?: string) {
+  if (!raw) return undefined;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function ExternalLink({ href }: { href: string }) {
+  return <a className="ops-external-link" href={href} target="_blank" rel="noreferrer noopener">
+    <span>{href}</span><Icon name="external" size={13} />
+  </a>;
+}
+
+function hasInstalledCandidate(installation?: ProviderInstallations) {
+  return !!installation?.candidates.some(candidate => candidate.install === "installed");
+}
+
+function providerSubtitle({ installation, status, discovered }: ProviderGroup) {
+  if (status) {
+    if (status.install === "installed") {
+      if (status.pi_account_provider) return `${status.pi_account_provider} · ${account[status.account]}`;
+      if (status.version) return `${account[status.account]} · ${status.version.replace(/^v/, "")}`;
+      return account[status.account];
+    }
+    if (status.install === "missing") return "尚未安装";
+    if (status.install === "incompatible") return "版本不兼容";
+    return install[status.install];
+  }
+  if (installation?.discovery_only) {
+    return hasInstalledCandidate(installation) || discovered?.installed ? "本机已发现，暂未对接运行" : "尚未安装";
+  }
+  if (installation) return "正在检测";
+  return discovered?.installed ? "本机已发现，暂未对接运行" : "尚未安装";
+}
+
+function providerBadge({ installation, status, discovered }: ProviderGroup): ProviderBadge | undefined {
+  if (status) {
+    if (status.install === "installed") {
+      if (status.connectivity === "available") return { label: "可用", tone: "success" };
+      if (status.account === "logged_out") return { label: "未登录", tone: "warning" };
+      if (status.connectivity === "limited") return { label: "受限", tone: "warning" };
+      if (status.connectivity === "unavailable") return { label: "不可用", tone: "danger" };
+      if (status.account === "logged_in") return { label: "已登录", tone: "success" };
+      return undefined;
+    }
+    if (status.install === "incompatible") return { label: "不兼容", tone: "danger" };
+    return undefined;
+  }
+  if ((installation?.discovery_only && hasInstalledCandidate(installation)) || discovered?.installed) {
+    return { label: "仅发现", tone: "neutral" };
+  }
+  return undefined;
+}
+
+function ProviderListSection({ label, items, onPick, headerExtra, empty }: {
+  label: string;
+  items: ProviderRow[];
+  onPick: (key: string) => void;
+  headerExtra?: ReactNode;
+  empty?: ReactNode;
+}) {
+  return <section className="ops-provider-group" aria-label={label}>
+    <div className="ops-provider-group-head">
+      <h4>{label}</h4>
+      {headerExtra}
+    </div>
+    {items.length > 0 ? <ul className="ops-provider-list">
+      {items.map(item => <li key={item.key}>
+        <button type="button" className="ops-provider-row" data-provider-key={item.key} onClick={() => onPick(item.key)}>
+          <span className="ops-provider-icon"><Icon name={item.icon} size={16} /></span>
+          <span className="ops-provider-copy">
+            <strong className="ops-provider-name">{item.name}</strong>
+            <small className="ops-provider-sub">{item.subtitle}</small>
+          </span>
+          {item.badge && <span className="ui-badge" data-tone={item.badge.tone}>{item.badge.label}</span>}
+          <Icon name="back" size={16} className="ops-provider-chevron" />
+        </button>
+      </li>)}
+    </ul> : empty}
+  </section>;
 }
 
 export function Providers({ context, write }: ViewProps) {
   const statuses = useRead<ProviderStatus[]>(context, "/api/v1/providers");
   const installations = useRead<ProviderInstallations[]>(context, "/api/v1/providers/candidates");
+  const discovered = useRead<DiscoveredAgent[]>(context, "/api/v1/providers/discovered");
+  const directory = useRead<ProviderDirectoryEntry[] | null>(context, "/api/v1/providers/directory");
   const [selected, setSelected] = useState<string>();
+  const [keyword, setKeyword] = useState("");
+  const [category, setCategory] = useState<ProviderCategory>("all");
+  const indexRef = useRef<HTMLElement>(null);
+  const detailRef = useRef<HTMLElement>(null);
+  const previousSelected = useRef<string | undefined>(undefined);
+  const lastPicked = useRef<string | undefined>(undefined);
+
   const groups = new Map<string, ProviderGroup>(
     installations.data?.map(installation => [installation.id, { installation }]),
   );
   for (const status of statuses.data ?? []) {
-    groups.set(status.id, { installation: groups.get(status.id)?.installation, status });
+    const existing = groups.get(status.id);
+    groups.set(status.id, { ...existing, status });
   }
-  const rows = Array.from(groups, ([id, group]) => ({ id, name: group.installation?.name ?? group.status?.name ?? id, group }));
-  const connected = rows.filter(row => row.group.status?.install === "installed" || row.group.installation?.discovery_only);
-  const more = rows.filter(row => !connected.includes(row));
-  const picked = rows.find(row => row.id === selected);
-  const section = (label: string, items: typeof rows) => items.length > 0 && <section aria-label={label}>
-    <h4>{label}</h4>
-    <PickList items={items} selected={selected} onPick={item => setSelected(item.id)} empty=""
-      render={item => <><strong>{item.name}</strong><small className="muted">{providerSubtitle(item.group)}</small></>} />
-  </section>;
-  return <RecordView listLabel="服务商列表" detailLabel="服务商详情" selected={picked?.id} onSelect={() => setSelected(undefined)}
-    list={<>
-      <div className="page-heading">
-        <p className="muted">本机安装与账户</p>
+  for (const agent of discovered.data ?? []) {
+    const existing = groups.get(agent.id);
+    groups.set(agent.id, { ...existing, discovered: agent });
+  }
+
+  const connected: ProviderRow[] = [];
+  const found: ProviderRow[] = [];
+  const uninstalledManaged: ProviderRow[] = [];
+  const otherAgents: ProviderRow[] = [];
+
+  for (const [providerId, group] of groups) {
+    const name = group.installation?.name ?? group.status?.name ?? group.discovered?.name ?? providerId;
+    const isManaged = !!group.status || (!!group.installation && !group.installation.discovery_only);
+    const subtitle = providerSubtitle(group);
+    const row: ProviderRow = {
+      key: `agent:${providerId}`,
+      name,
+      subtitle,
+      icon: isManaged ? "providers" : "terminal",
+      badge: providerBadge(group),
+      searchText: [name, providerId, group.discovered?.description, group.status?.pi_account_provider, subtitle]
+        .filter(Boolean).join(" ").toLowerCase(),
+      category: "agent",
+      group,
+    };
+    if (group.status?.install === "installed") {
+      connected.push(row);
+    } else if (!group.status && (
+      (group.installation?.discovery_only && (hasInstalledCandidate(group.installation) || group.discovered?.installed)) ||
+      (!group.installation && group.discovered?.installed)
+    )) {
+      found.push(row);
+    } else if (isManaged) {
+      uninstalledManaged.push(row);
+    } else {
+      otherAgents.push(row);
+    }
+  }
+
+  const directoryRows: ProviderRow[] = (directory.data ?? []).map(entry => {
+    const kindLabel = directoryKinds[entry.kind];
+    return {
+      key: `directory:${entry.id}`,
+      name: entry.name,
+      subtitle: entry.no_key ? `${kindLabel} · 无需 API 密钥` : kindLabel,
+      icon: directoryIcons[entry.kind],
+      searchText: [entry.name, entry.id, entry.note, kindLabel].filter(Boolean).join(" ").toLowerCase(),
+      category: entry.kind,
+      directory: entry,
+    };
+  });
+
+  const moreAll = [...uninstalledManaged, ...directoryRows, ...otherAgents];
+  const allRows = [...connected, ...found, ...moreAll];
+  const picked = selected ? allRows.find(row => row.key === selected) : undefined;
+  const activeKey = picked?.key;
+
+  useLayoutEffect(() => {
+    if (previousSelected.current === activeKey) return;
+    previousSelected.current = activeKey;
+    if (activeKey) {
+      lastPicked.current = activeKey;
+      detailRef.current?.focus({ preventScroll: true });
+      detailRef.current?.scrollIntoView?.({ block: "start" });
+      return;
+    }
+    const buttons = indexRef.current?.querySelectorAll<HTMLButtonElement>("button[data-provider-key]");
+    const trigger = lastPicked.current && buttons
+      ? Array.from(buttons).find(button => button.dataset.providerKey === lastPicked.current)
+      : undefined;
+    const target = trigger ?? indexRef.current;
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: "nearest" });
+  }, [activeKey]);
+
+  const trimmed = keyword.trim();
+  const q = trimmed.toLowerCase();
+  const match = (row: ProviderRow) => !q || row.searchText.includes(q);
+  const connectedVisible = connected.filter(match);
+  const foundVisible = found.filter(match);
+  const moreMatched = moreAll.filter(match);
+  const moreVisible = category === "all" ? moreMatched : moreMatched.filter(row => row.category === category);
+
+  const populatedCategories = providerCategories.filter(([value]) =>
+    value === "all" || moreAll.some(row => row.category === value),
+  );
+  const showTabs = populatedCategories.length > 2;
+  const anyLoaded = statuses.data !== undefined || installations.data !== undefined ||
+    discovered.data !== undefined || directory.data !== undefined;
+  const primaryError = installations.error ?? statuses.error;
+  const auxError = discovered.error && directory.error
+    ? "本机发现与内置目录加载失败，以下仅显示既有检测结果。"
+    : discovered.error
+      ? `本机发现加载失败：${discovered.error}`
+      : directory.error
+        ? `内置目录加载失败：${directory.error}`
+        : undefined;
+  const summaryParts = [
+    connected.length > 0 && `已接入 ${connected.length}`,
+    found.length > 0 && `本机已发现 ${found.length}`,
+    allRows.length > 0 && `共 ${allRows.length} 项`,
+  ].filter(Boolean);
+
+  if (picked) {
+    return <section className="ops-provider-detail" aria-label="服务商详情" tabIndex={-1} ref={detailRef}>
+      <button type="button" className="ops-return" onClick={() => setSelected(undefined)}>
+        <Icon name="back" size={16} /> 返回服务商列表
+      </button>
+      {picked.directory
+        ? <DirectoryDetail key={picked.key} entry={picked.directory} />
+        : picked.group && <ProviderDetail key={picked.key} {...picked.group} write={write} />}
+    </section>;
+  }
+
+  const hasVisibleRows = connectedVisible.length > 0 || foundVisible.length > 0 || moreMatched.length > 0;
+  return <section className="ops-provider-index" aria-label="服务商列表" tabIndex={-1} ref={indexRef}>
+    <div className="ops-provider-toolbar">
+      <p className="muted ops-provider-summary">{anyLoaded && summaryParts.length > 0 ? summaryParts.join(" · ") : "本机安装与服务商目录"}</p>
+      <div className="ops-provider-controls">
         <button type="button" className="button-secondary" disabled={write.busy} onClick={() =>
           void write.send("/api/v1/providers/reprobe", "POST", null, "已重新检测本机服务商。")}>重新检测</button>
+        <div className="ops-provider-search">
+          <Icon name="search" size={14} />
+          <input type="search" aria-label="查找服务商" placeholder="查找服务商" value={keyword}
+            onChange={event => setKeyword(event.currentTarget.value)} />
+        </div>
       </div>
-      <Data data={groups.size > 0 || statuses.data ? groups : undefined} error={installations.error ?? statuses.error}>
-        {rows.length ? <>{section("已接入", connected)}{section("更多服务商", more)}</> : <p>没有服务商检测记录。</p>}
-      </Data>
-    </>}>
-    {picked && <ProviderDetail key={picked.id} {...picked.group} write={write} />}
-  </RecordView>;
+    </div>
+    {auxError && <p className="ui-callout" data-tone="warning" role="alert">{auxError}</p>}
+    <Data data={anyLoaded ? allRows : undefined} error={primaryError}>
+      {allRows.length === 0 ? <p>没有服务商检测记录。</p> : hasVisibleRows ? <>
+        {connectedVisible.length > 0 && <ProviderListSection label="已接入" items={connectedVisible} onPick={setSelected} />}
+        {foundVisible.length > 0 && <ProviderListSection label="本机已发现" items={foundVisible} onPick={setSelected} />}
+        {moreMatched.length > 0 && <ProviderListSection label="更多服务商" items={moreVisible} onPick={setSelected}
+          headerExtra={showTabs && <div className="ops-provider-tabs" role="group" aria-label="服务商分类">
+            {populatedCategories.map(([value, label]) => {
+              const count = value === "all" ? moreMatched.length : moreMatched.filter(row => row.category === value).length;
+              return <button key={value} type="button" aria-pressed={category === value} onClick={() => setCategory(value)}>
+                <span>{label}</span><small>{count}</small>
+              </button>;
+            })}
+          </div>}
+          empty={<p className="muted ops-provider-empty-filter">
+            当前分类下没有匹配的服务商。
+            <button type="button" className="button-link" onClick={() => setCategory("all")}>查看全部</button>
+          </p>} />}
+      </> : <p className="ops-empty"><Icon name="search" size={28} />没有匹配“{trimmed}”的服务商。</p>}
+    </Data>
+  </section>;
 }
 
-function ProviderDetail({ installation, status, write }: {
-  installation?: ProviderInstallations; status?: ProviderStatus; write: Write;
+function DirectoryDetail({ entry }: { entry: ProviderDirectoryEntry }) {
+  const website = safeExternalURL(entry.website);
+  const keysURL = safeExternalURL(entry.keys_url);
+  return <article className="ops-provider">
+    <h3 className="ops-subject">
+      <span className="ops-provider-icon"><Icon name={directoryIcons[entry.kind]} size={18} /></span>
+      {entry.name}
+    </h3>
+    {entry.note && <p className="muted">{entry.note}</p>}
+    <div className="ops-provider-status">
+      <Facts rows={[
+        ["类别", <span className="ui-badge">{directoryKinds[entry.kind]}</span>],
+        ["接入状态", <span className="ui-badge">目录展示</span>],
+        ["认证方式", <span className="ui-badge">{entry.no_key ? "无需 API 密钥" : "需要 API 密钥"}</span>],
+      ]} />
+    </div>
+    <p className="ui-callout">该条目来自内置只读服务商目录，仅用于发现与展示，不保存密钥，也不代表服务已连通或可执行成员任务。</p>
+    <Facts rows={[
+      ["标识", <code>{entry.id}</code>],
+      ["官方网站", website && <ExternalLink href={website} />],
+      ["获取密钥", keysURL && <ExternalLink href={keysURL} />],
+    ]} />
+  </article>;
+}
+
+function ProviderDetail({ installation, status, discovered, write }: {
+  installation?: ProviderInstallations; status?: ProviderStatus; discovered?: DiscoveredAgent; write: Write;
 }) {
+  const name = installation?.name ?? status?.name ?? discovered?.name ?? "";
+  const website = safeExternalURL(discovered?.website);
+  const isManaged = !!status || (!!installation && !installation.discovery_only);
+  if (!status && !installation && discovered) {
+    return <article className="ops-provider">
+      <h3 className="ops-subject">
+        <span className="ops-provider-icon"><Icon name="terminal" size={18} /></span>
+        {name}
+      </h3>
+      {discovered.description && <p className="muted">{discovered.description}</p>}
+      <div className="ops-provider-status">
+        <Facts rows={[
+          ["本机状态", <span className="ui-badge">{discovered.installed ? "本机已发现" : "尚未安装"}</span>],
+          ["运行对接", <span className="ui-badge">暂未对接</span>],
+        ]} />
+      </div>
+      <p className="ui-callout">{discovered.installed
+        ? "仅检测到本机存在可执行文件，不代表已登录、可连通或可执行成员任务。"
+        : "该服务商目前仅用于目录展示与本机发现，尚未对接运行。"}</p>
+      <Facts rows={[
+        ["标识", <code>{discovered.id}</code>],
+        ["可执行路径", discovered.path && <code>{discovered.path}</code>],
+        ["官方网站", website && <ExternalLink href={website} />],
+      ]} />
+    </article>;
+  }
   const observed = status?.connectivity_evidence;
   const resolved = status?.pi_resolved_model;
   const last = status?.pi_last_run;
+  const discoveredCandidates: Array<{ path: string; version?: string }> = installation?.discovery_only
+    ? (installation.candidates.length > 0
+      ? installation.candidates
+      : discovered?.path ? [{ path: discovered.path }] : [])
+    : [];
   return <article className="ops-provider">
-    <h3 className="ops-subject"><Icon name="providers" size={22} />{installation?.name ?? status?.name}</h3>
+    <h3 className="ops-subject">
+      <span className="ops-provider-icon"><Icon name={isManaged ? "providers" : "terminal"} size={18} /></span>
+      {name}
+    </h3>
+    {discovered?.description && <p className="muted">{discovered.description}</p>}
     {status ? <>
       <div className="ops-provider-status">
         <Facts rows={[
@@ -94,6 +397,7 @@ function ProviderDetail({ installation, status, write }: {
         ["后台结构化选人", status.id === "pi" ? (status.pi_route ? status.pi_route.reason || "已验证" : "未验证") : undefined],
         ["选人核验时间", timestamp(status.pi_route?.observed_at)],
         ["账户厂商", status.pi_account_provider], ["当前模型", resolved && `${resolved.provider}/${resolved.model}`],
+        ["官方网站", website && <ExternalLink href={website} />],
       ]} />
       <details className="technical-facts">
         <summary>检测详情与回执</summary>
@@ -113,11 +417,12 @@ function ProviderDetail({ installation, status, write }: {
       <p>{status ? "本机发现的安装" : "仅发现"}</p>
       <details className="technical-facts">
         <summary>查看版本与路径</summary>
-        {installation.candidates.map(candidate => <Facts key={candidate.path} rows={[
+        {discoveredCandidates.map(candidate => <Facts key={candidate.path} rows={[
           ["版本", candidate.version ?? "版本未知"], ["可执行路径", <code>{candidate.path}</code>],
         ]} />)}
       </details>
     </> : installation && <ProviderSelector key={JSON.stringify(installation.choice)} group={installation} write={write} />}
+    {!status && website && <Facts rows={[["官方网站", <ExternalLink href={website} />]]} />}
   </article>;
 }
 
