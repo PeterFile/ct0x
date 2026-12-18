@@ -1391,8 +1391,8 @@ it("无待确认写入时只保留设置中的核对入口，工作区仅一个�
   const settings = screen.getByRole("button", { name: "工作区设置" });
   fireEvent.click(settings);
   expect(screen.getByRole("button", { name: "写入待确认" })).toBeVisible();
-  expect(screen.getByRole("heading", { name: "Agent 状态" })).toBeVisible();
-  expect(screen.queryByRole("button", { name: "关闭 Agent 状态" })).toBeNull();
+  expect(screen.getByRole("heading", { name: "服务商" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "关闭服务商" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "技能库" }));
   expect(screen.getByRole("button", { name: "技能库" })).toHaveAttribute("aria-current", "page");
   fireEvent.keyDown(screen.getByRole("button", { name: "聊天" }), { key: "Escape" });

@@ -27,7 +27,7 @@ import { useTaskDrafts } from "./features/operations/task-draft";
 import { Journal } from "./features/workspace/Journal";
 import { ProjectTree } from "./features/workspace/ProjectTree";
 
-const globalOperations = { usage: "工作区用量", runs: "Agent 运行日志", skills: "技能库", providers: "Agent", reconcile: "执行对账" } as const;
+const globalOperations = { usage: "工作区用量", runs: "Agent 运行日志", skills: "技能库", providers: "服务商", reconcile: "执行对账" } as const;
 const channelOperations = { tasks: "任务", sessions: "会话", terminal: "终端", changes: "项目变更", experiences: "项目经验", skills: "项目技能" } as const;
 const contextPanels = { invite: "成员", members: "成员", history: "搜索历史", decisions: "本频道待决" } as const;
 const channelPanels = { ...contextPanels, ...channelOperations };

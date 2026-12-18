@@ -30,70 +30,95 @@ const capabilities = [
   ["compact", "压缩"], ["usage", "用量"], ["sandbox", "沙箱"],
 ] as const;
 
+type ProviderGroup = { installation?: ProviderInstallations; status?: ProviderStatus };
+
+function providerSubtitle({ installation, status }: ProviderGroup) {
+  if (!status) return installation?.discovery_only ? "本机已发现" : "正在检测";
+  if (status.install === "installed") return account[status.account];
+  return status.install === "missing" ? "尚未安装" : install[status.install];
+}
+
 export function Providers({ context, write }: ViewProps) {
   const statuses = useRead<ProviderStatus[]>(context, "/api/v1/providers");
   const installations = useRead<ProviderInstallations[]>(context, "/api/v1/providers/candidates");
-  const groups = new Map<string, { installation?: ProviderInstallations; status?: ProviderStatus }>(
+  const [selected, setSelected] = useState<string>();
+  const groups = new Map<string, ProviderGroup>(
     installations.data?.map(installation => [installation.id, { installation }]),
   );
   for (const status of statuses.data ?? []) {
     groups.set(status.id, { installation: groups.get(status.id)?.installation, status });
   }
-  return <>
-    <div className="page-heading">
-      <p className="muted">本机安装与账户</p>
-      <button type="button" className="button-secondary" disabled={write.busy} onClick={() =>
-        void write.send("/api/v1/providers/reprobe", "POST", null, "已重新检测本机 Agent。")}>重新检测</button>
-    </div>
-    <Data data={groups.size > 0 || statuses.data ? groups : undefined} error={installations.error ?? statuses.error}>
-      {groups.size ? Array.from(groups, ([providerID, { installation, status }]) => {
-        const observed = status?.connectivity_evidence;
-        const resolved = status?.pi_resolved_model;
-        const last = status?.pi_last_run;
-        return <article key={providerID} className="ops-provider">
-          <h3 className="ops-subject"><Icon name="providers" size={22} />{installation?.name ?? status?.name}</h3>
-          {status ? <>
-            <div className="ops-provider-status">
-              <Facts rows={[
-                ["安装", <span className="ui-badge" data-state={status.install} data-tone={badgeTone(status.install)}>{install[status.install]}</span>],
-                ["账户", <span className="ui-badge" data-state={status.account} data-tone={badgeTone(status.account)}>{account[status.account]}</span>],
-                ["连通性", <span className="ui-badge" data-state={status.connectivity} data-tone={badgeTone(status.connectivity)}>{connectivity[status.connectivity]}</span>],
-              ]} />
-            </div>
-            <Facts rows={[
-              ["Pi 默认模型", piModelRef(status.pi_default_model)],
-              ["最近实际模型", piModelRef(last?.pi_model)], ["最近模型回执", timestamp(last?.observed_at)],
-              ["后台结构化选人", status.id === "pi" ? (status.pi_route ? status.pi_route.reason || "已验证" : "未验证") : undefined],
-              ["选人核验时间", timestamp(status.pi_route?.observed_at)],
-              ["账户厂商", status.pi_account_provider], ["当前模型", resolved && `${resolved.provider}/${resolved.model}`],
-            ]} />
-            <details className="technical-facts">
-              <summary>检测详情与回执</summary>
-              <Facts rows={[
-                ["模型连通性事件", observed && modelOutcomes[observed.outcome]], ["模型观测时间", timestamp(observed?.observed_at)],
-                ["能力", <div className="ops-abilities">{capabilities.map(([key, label]) =>
-                  <span key={key}>{label}：{status.capabilities[key] ? "支持" : "未证实支持"}</span>)}</div>],
-                ["原生执行", status.native_execution && (status.native_execution.ready ? "启动条件满足，执行后核验内核回执" : status.native_execution.reason)],
-                ["可执行路径", status.path && <code>{status.path}</code>], ["版本", status.version], ["传输协议", status.transport === "pty" ? (status.pty_agent ? "终端（支持成员执行）" : "终端（人工控制）") : status.transport],
-                ["本地检测证据", status.evidence], ["本地检测时间", timestamp(status.checked_at)],
-              ]} />
-            </details>
-          </> : !installation?.discovery_only && <p>正在检测 Agent。</p>}
-          {status?.id === "pi" && (status.pi_model || status.install === "installed") &&
-            <PiConnection key={JSON.stringify(status.pi_model)} status={status} write={write} />}
-          {installation?.discovery_only ? <>
-            <p>{status ? "本机发现的安装" : "仅发现"}</p>
-            <details className="technical-facts">
-              <summary>查看版本与路径</summary>
-              {installation.candidates.map(candidate => <Facts key={candidate.path} rows={[
-                ["版本", candidate.version ?? "版本未知"], ["可执行路径", <code>{candidate.path}</code>],
-              ]} />)}
-            </details>
-          </> : installation && <ProviderSelector key={JSON.stringify(installation.choice)} group={installation} write={write} />}
-        </article>;
-      }) : <p>没有 Agent 检测记录。</p>}
-    </Data>
-  </>;
+  const rows = Array.from(groups, ([id, group]) => ({ id, name: group.installation?.name ?? group.status?.name ?? id, group }));
+  const connected = rows.filter(row => row.group.status?.install === "installed" || row.group.installation?.discovery_only);
+  const more = rows.filter(row => !connected.includes(row));
+  const picked = rows.find(row => row.id === selected);
+  const section = (label: string, items: typeof rows) => items.length > 0 && <section aria-label={label}>
+    <h4>{label}</h4>
+    <PickList items={items} selected={selected} onPick={item => setSelected(item.id)} empty=""
+      render={item => <><strong>{item.name}</strong><small className="muted">{providerSubtitle(item.group)}</small></>} />
+  </section>;
+  return <RecordView listLabel="服务商列表" detailLabel="服务商详情" selected={picked?.id} onSelect={() => setSelected(undefined)}
+    list={<>
+      <div className="page-heading">
+        <p className="muted">本机安装与账户</p>
+        <button type="button" className="button-secondary" disabled={write.busy} onClick={() =>
+          void write.send("/api/v1/providers/reprobe", "POST", null, "已重新检测本机服务商。")}>重新检测</button>
+      </div>
+      <Data data={groups.size > 0 || statuses.data ? groups : undefined} error={installations.error ?? statuses.error}>
+        {rows.length ? <>{section("已接入", connected)}{section("更多服务商", more)}</> : <p>没有服务商检测记录。</p>}
+      </Data>
+    </>}>
+    {picked && <ProviderDetail key={picked.id} {...picked.group} write={write} />}
+  </RecordView>;
+}
+
+function ProviderDetail({ installation, status, write }: {
+  installation?: ProviderInstallations; status?: ProviderStatus; write: Write;
+}) {
+  const observed = status?.connectivity_evidence;
+  const resolved = status?.pi_resolved_model;
+  const last = status?.pi_last_run;
+  return <article className="ops-provider">
+    <h3 className="ops-subject"><Icon name="providers" size={22} />{installation?.name ?? status?.name}</h3>
+    {status ? <>
+      <div className="ops-provider-status">
+        <Facts rows={[
+          ["安装", <span className="ui-badge" data-state={status.install} data-tone={badgeTone(status.install)}>{install[status.install]}</span>],
+          ["账户", <span className="ui-badge" data-state={status.account} data-tone={badgeTone(status.account)}>{account[status.account]}</span>],
+          ["连通性", <span className="ui-badge" data-state={status.connectivity} data-tone={badgeTone(status.connectivity)}>{connectivity[status.connectivity]}</span>],
+        ]} />
+      </div>
+      <Facts rows={[
+        ["Pi 默认模型", piModelRef(status.pi_default_model)],
+        ["最近实际模型", piModelRef(last?.pi_model)], ["最近模型回执", timestamp(last?.observed_at)],
+        ["后台结构化选人", status.id === "pi" ? (status.pi_route ? status.pi_route.reason || "已验证" : "未验证") : undefined],
+        ["选人核验时间", timestamp(status.pi_route?.observed_at)],
+        ["账户厂商", status.pi_account_provider], ["当前模型", resolved && `${resolved.provider}/${resolved.model}`],
+      ]} />
+      <details className="technical-facts">
+        <summary>检测详情与回执</summary>
+        <Facts rows={[
+          ["模型连通性事件", observed && modelOutcomes[observed.outcome]], ["模型观测时间", timestamp(observed?.observed_at)],
+          ["能力", <div className="ops-abilities">{capabilities.map(([key, label]) =>
+            <span key={key}>{label}：{status.capabilities[key] ? "支持" : "未证实支持"}</span>)}</div>],
+          ["原生执行", status.native_execution && (status.native_execution.ready ? "启动条件满足，执行后核验内核回执" : status.native_execution.reason)],
+          ["可执行路径", status.path && <code>{status.path}</code>], ["版本", status.version], ["传输协议", status.transport === "pty" ? (status.pty_agent ? "终端（支持成员执行）" : "终端（人工控制）") : status.transport],
+          ["本地检测证据", status.evidence], ["本地检测时间", timestamp(status.checked_at)],
+        ]} />
+      </details>
+    </> : !installation?.discovery_only && <p>正在检测服务商。</p>}
+    {status?.id === "pi" && (status.pi_model || status.install === "installed") &&
+      <PiConnection key={JSON.stringify(status.pi_model)} status={status} write={write} />}
+    {installation?.discovery_only ? <>
+      <p>{status ? "本机发现的安装" : "仅发现"}</p>
+      <details className="technical-facts">
+        <summary>查看版本与路径</summary>
+        {installation.candidates.map(candidate => <Facts key={candidate.path} rows={[
+          ["版本", candidate.version ?? "版本未知"], ["可执行路径", <code>{candidate.path}</code>],
+        ]} />)}
+      </details>
+    </> : installation && <ProviderSelector key={JSON.stringify(installation.choice)} group={installation} write={write} />}
+  </article>;
 }
 
 function PiConnection({ status, write }: { status: ProviderStatus; write: Write }) {
