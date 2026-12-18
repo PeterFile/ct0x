@@ -319,7 +319,7 @@ it("Pi 自动登录后显示实际厂商和模型，并允许显式选择", asyn
 });
 
 it("Pi 候选保留带斜杠的 ID，切换和恢复自动选择不覆盖最近回执", async () => {
-  const first = { provider: "magpie", model: "group/deepseek", local_http: true };
+  const first = { provider: "gateway", model: "group/deepseek", local_http: true };
   const second = { provider: "local", model: "folder/group/two" };
   let status: ProviderStatus = {
     ...codex, id: "pi", name: "Pi", pi_models: [first, second], pi_resolved_model: first, pi_default_model: first,
@@ -353,7 +353,7 @@ it("Pi 候选保留带斜杠的 ID，切换和恢复自动选择不覆盖最近�
   fireEvent.click(screen.getByRole("button", { name: "检测并连接 Pi" }));
   expect(await screen.findByRole("button", { name: "恢复自动选择" })).toBeVisible();
   expect(request).toHaveBeenCalledWith(path, { method: "POST", body: second });
-  expect(screen.getByText("Pi 默认模型").nextElementSibling).toHaveTextContent("magpie/group/deepseek");
+  expect(screen.getByText("Pi 默认模型").nextElementSibling).toHaveTextContent("gateway/group/deepseek");
   fireEvent.click(screen.getByRole("button", { name: "恢复自动选择" }));
   expect(await screen.findByText("已恢复 Pi 自动选择。")).toBeVisible();
   await waitFor(() => expect(screen.getByLabelText("Pi 模型选择")).toHaveValue(""));
