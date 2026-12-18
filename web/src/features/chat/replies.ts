@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, channelPath, request } from "../../api/client";
 import type { LivePart, LiveRunActivity, LiveTool } from "../../api/liveActivity";
-import type { AgentRun, Decision, Message, ReplySteps, RunState } from "../../api/types";
+import type { AgentRun, Decision, Message, ReplySteps, RunState, Task } from "../../api/types";
 
 type Runs = ReadonlyMap<string, LiveRunActivity>;
 type Check = { member: string; through: number; waiting: boolean };
@@ -111,7 +111,7 @@ function usePublications(path: string, checks: Map<string, Check>, add: (message
 }
 
 export function useReplies(path: string, activity: Runs | undefined, items: Message[], add: (messages: Message[]) => void, fresh: boolean,
-  decisions?: ReadonlyMap<string, Decision>) {
+  decisions?: ReadonlyMap<string, Decision>, task?: Task) {
   const [streams, setStreams] = useState<Runs>(new Map());
   useEffect(() => {
     if (!activity?.size) return;
@@ -153,6 +153,12 @@ export function useReplies(path: string, activity: Runs | undefined, items: Mess
     if (message?.reply_steps && published(message, run.member_id, path)) {
       controls.delete(id);
       attached.set(message.id, reconcile(message.reply_steps, run.state));
+      continue;
+    }
+    if (run.closed && run.attempt_id && run.subarea_id && task?.id === run.subarea_id &&
+        (run.state === "failed" || run.state === "failed_reconciled" || run.state === "not_started" || run.state === "truncated") &&
+        (task.status === "completed" || (task.active_attempt_id && task.active_attempt_id !== run.attempt_id))) {
+      controls.delete(id);
       continue;
     }
     const stream = run.closed ? streams.get(id) : run;
