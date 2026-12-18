@@ -195,6 +195,15 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
   const last = items.at(-1)?.sequence ?? 0;
   const unread = !following && readThrough ? items.find(item => item.sequence > readThrough)?.id : undefined;
   const [located, setLocated] = useState("");
+  useEffect(() => {
+    if (!located) return;
+    function dismiss(event: MouseEvent) {
+      const row = event.target instanceof Element && event.target.closest<HTMLElement>("[data-message]");
+      if (!row || row.dataset.message !== located || !list.current?.contains(row)) setLocated("");
+    }
+    document.addEventListener("click", dismiss, true);
+    return () => document.removeEventListener("click", dismiss, true);
+  }, [located]);
   const [failure, setFailure] = useState("");
   const [target, setTarget] = useState<MessageAnchor | null>(saved === "latest" ? null : saved);
   const [handled, setHandled] = useState(0);
