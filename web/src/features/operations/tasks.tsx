@@ -1,9 +1,10 @@
-import { lazy, Suspense, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
+import { formatShortDateTime } from "../../ui/format";
 import { DecisionCard } from "../inbox/Inbox";
 import type {
-  Attempt, AttemptInput, Decision, Scope,
+  Attempt, AttemptInput, Decision, Member, Scope,
   Task, TaskDetails, TaskInput, TaskWorkInput, WorkInput,
 } from "../../api/types";
 import {
@@ -13,7 +14,7 @@ import {
 import { ChannelTodos } from "../chat/ChannelTodos";
 import { taskStates, taskStatusLabel, taskStatusState } from "./task-status";
 import { useTaskDrafts, type TaskDraft, type TaskDrafts } from "./task-draft";
-import { TaskSourceLink, TaskSourcePicker } from "./TaskSources";
+import { summarizeTaskSourceTitle, TaskSourceLink, TaskSourcePicker } from "./TaskSources";
 import { TaskCollaboration } from "./task-collaboration";
 import { TaskChanges } from "../changes/ChangeHistory";
 
@@ -33,6 +34,24 @@ export const runStates = {
 
 type ViewProps = { context: PanelContext; write: Write };
 type TaskProps = ViewProps & { path: string; task: TaskDetails };
+type TaskFilter = "all" | "active" | "done";
+
+const taskFilters: ReadonlyArray<readonly [TaskFilter, string]> = [
+  ["all", "全部"],
+  ["active", "进行中"],
+  ["done", "已完成"],
+];
+
+function isTaskDone(task: Pick<Task, "status">) {
+  return task.status === "completed" || task.status === "stopped";
+}
+
+function shortTimestamp(iso?: string | null) {
+  if (!iso) return undefined;
+  const parsed = Date.parse(iso);
+  if (!Number.isFinite(parsed) || new Date(parsed).getUTCFullYear() <= 1) return undefined;
+  return formatShortDateTime(iso) || undefined;
+}
 
 export function Tasks({ context, write }: ViewProps) {
   const channel = channelPath(context.scope as Scope);
@@ -42,23 +61,75 @@ export function Tasks({ context, write }: ViewProps) {
   const localDrafts = useTaskDrafts();
   const drafts = context.taskDrafts ?? localDrafts;
   const [selected, setSelected] = useState<string | null | undefined>(context.focusedTask ?? (drafts.items.has(createPath) ? null : undefined));
+  const [keyword, setKeyword] = useState("");
+  const [filter, setFilter] = useState<TaskFilter>("all");
   const taskPath = selected ? path + "/" + id(selected) : undefined;
   const detail = useRead<TaskDetails>(context, taskPath);
+
+  const membersById = new Map<string, Member>(context.members.map(member => [member.id, member]));
+  const allItems = page.data?.items ?? [];
+  const trimmed = keyword.trim();
+  const q = trimmed.toLocaleLowerCase();
+  const matchedByKeyword = q ? allItems.filter(item => {
+    const assigneeName = item.assignee_member_id ? membersById.get(item.assignee_member_id)?.name : undefined;
+    return [item.title, item.description, assigneeName, taskStatusLabel(item)]
+      .filter(Boolean)
+      .join(" ")
+      .toLocaleLowerCase()
+      .includes(q);
+  }) : allItems;
+  const filteredItems = filter === "all"
+    ? matchedByKeyword
+    : matchedByKeyword.filter(item => filter === "done" ? isTaskDone(item) : !isTaskDone(item));
+  const counts: Record<TaskFilter, number> = {
+    all: matchedByKeyword.length,
+    active: matchedByKeyword.filter(item => !isTaskDone(item)).length,
+    done: matchedByKeyword.filter(isTaskDone).length,
+  };
+
   return <RecordView listLabel="任务列表" detailLabel={selected ? "任务详情" : "新建任务"} createLabel="新建任务"
     selected={selected} onSelect={setSelected} list={<Data {...page}>
-      <ChannelTodos key={path} path={channelPath(context.scope as Scope)} revision={context.revision} onOpenTask={setSelected} />
-      <PickList items={page.data?.items ?? []} selected={selected} onPick={item => setSelected(item.id)}
+      <ChannelTodos key={path} path={channel} revision={context.revision} onOpenTask={setSelected} />
+      <div className="task-list-toolbar">
+        <div className="task-list-search">
+          <Icon name="search" size={14} />
+          <input type="search" aria-label="筛选任务" placeholder="筛选任务…" value={keyword}
+            onChange={event => setKeyword(event.currentTarget.value)} />
+        </div>
+        <div className="task-filter-tabs" role="group" aria-label="任务状态筛选">
+          {taskFilters.map(([filterKey, label]) => <button key={filterKey} type="button"
+            aria-pressed={filter === filterKey} onClick={() => setFilter(filterKey)}>
+            {`${label} ${counts[filterKey]}`}
+          </button>)}
+        </div>
+      </div>
+      {allItems.length > 0 && filteredItems.length === 0 ? <div className="task-empty-filter">
+        <p className="muted">{trimmed ? `没有匹配“${trimmed}”的任务。` : "当前筛选下没有任务。"}</p>
+        <button type="button" className="button-link" onClick={() => { setKeyword(""); setFilter("all"); }}>查看全部</button>
+      </div> : <PickList items={filteredItems} selected={selected} onPick={item => setSelected(item.id)}
         render={item => {
           const state = taskStatusState(item);
+          const assigneeName = item.assignee_member_id ? membersById.get(item.assignee_member_id)?.name : undefined;
+          const created = shortTimestamp(item.created_at);
+          const hasExtra = Boolean(assigneeName || item.revision > 0 || created);
           return <>
-            <span className="ops-pick-icon">{item.assignee_member_id ? <Avatar id={item.assignee_member_id} size={32} /> : <Icon name="tasks" size={24} />}</span>
+            <span className="ops-pick-icon" data-assigned={Boolean(item.assignee_member_id)}>
+              {item.assignee_member_id ? <Avatar id={item.assignee_member_id} size={32} /> : <Icon name="tasks" size={16} />}
+            </span>
             <span className="ops-pick-text">
               <span className="ops-pick-title">{item.title}</span>{" "}
               <span className="sr-only">·</span>{" "}
-              <small className="ui-badge" data-state={state} data-tone={badgeTone(state)}>{taskStatusLabel(item)}</small>
+              <span className="task-pick-meta">
+                <small className="ui-badge" data-state={state} data-tone={badgeTone(state)}>{taskStatusLabel(item)}</small>
+                {hasExtra && <span className="task-pick-extra" aria-hidden="true">
+                  {assigneeName && <span className="task-pick-assignee">{assigneeName}</span>}
+                  {item.revision > 0 && <span className="task-pick-rev">v{item.revision}</span>}
+                  {created && <time dateTime={item.created_at} title={item.created_at}>{created}</time>}
+                </span>}
+              </span>
             </span>
           </>;
-        }} empty="当前频道没有任务。" />
+        }} empty="当前频道没有任务。" />}
       {page.controls}
     </Data>}>
     {taskPath ? <Data {...detail}>
@@ -112,18 +183,20 @@ function CreateTaskForm({ context, write, path, drafts, onSelect }: ViewProps & 
     if (result && drafts.clear(path, body) && form.current) onSelect(result.id);
   }
 
-  const taskOptions = <details open={!!draft.showOptions}>
+  const taskOptions = <details className="task-create-options" open={!!draft.showOptions}>
     <summary onClick={event => {
       event.preventDefault();
       change({ showOptions: !draft.showOptions, submitted: draft.submitted });
-    }}>说明、类型和负责人</summary>
-    <label>说明与约束<textarea name="description" value={draft.description ?? ""} onChange={event => change({ description: event.target.value })} /></label>
-    <Select name="kind" label="任务类型" options={[["general", "通用"], ["coding", "编码"]]} selected={draft.kind ?? "general"}
-      onChange={kind => change({ kind: kind === "coding" ? "coding" : "general" })} />
-    <small>独立工作树用于分开编辑。文件和命令权限由 CLI 管理。</small>
-    <Select people={people} name="assignee_member_id" label="负责成员" selected={assignee ?? ""} placeholder="频道默认接话人"
-      options={missingMember ? [[assignee, context.loadingMembers ? "正在核对成员…" : "原成员不可用"], ...members] : members}
-      onChange={id => change({ assignee_member_id: id })} />
+    }}><Icon name="settings" size={15} />说明、类型和负责人</summary>
+    <div className="task-create-options-body">
+      <label>说明与约束<textarea name="description" value={draft.description ?? ""} onChange={event => change({ description: event.target.value })} /></label>
+      <Select name="kind" label="任务类型" options={[["general", "通用"], ["coding", "编码"]]} selected={draft.kind ?? "general"}
+        onChange={kind => change({ kind: kind === "coding" ? "coding" : "general" })} />
+      <small>独立工作树用于分开编辑。文件和命令权限由 CLI 管理。</small>
+      <Select people={people} name="assignee_member_id" label="负责成员" selected={assignee ?? ""} placeholder="频道默认接话人"
+        options={missingMember ? [[assignee, context.loadingMembers ? "正在核对成员…" : "原成员不可用"], ...members] : members}
+        onChange={id => change({ assignee_member_id: id })} />
+    </div>
   </details>;
 
   return <form className="task-create" ref={form} onBlur={event => {
@@ -137,15 +210,24 @@ function CreateTaskForm({ context, write, path, drafts, onSelect }: ViewProps & 
     event.preventDefault();
     void submit();
   }}>
-    <TaskSourcePicker context={context} onPick={({ id, sequence, content }) => {
-      change({ title: content.replace(/[\r\n]+/g, " "), source: { id, sequence } });
-      form.current?.querySelector<HTMLInputElement>('input[name="title"]')?.focus();
-    }} />
-    <label>任务目标<input name="title" value={draft.title} required placeholder="要完成什么？" onChange={event => change({ title: event.target.value })} /></label>
-    <TaskSourceLink context={context} source={draft.source} />
+    <div className="task-create-card">
+      <TaskSourcePicker context={context} onPick={({ id, sequence, content }) => {
+        const next: Partial<TaskDraft> = {
+          title: summarizeTaskSourceTitle(content),
+          source: { id, sequence },
+        };
+        if (!draft.description?.trim()) {
+          next.description = content.trim();
+        }
+        change(next);
+        form.current?.querySelector<HTMLInputElement>('input[name="title"]')?.focus();
+      }} />
+      <label>任务目标<input name="title" value={draft.title} required placeholder="要完成什么？" onChange={event => change({ title: event.target.value })} /></label>
+      <TaskSourceLink context={context} source={draft.source} />
+      <small className="task-create-hint">创建后将在子区开始工作。未指定负责人时由频道默认接话人负责。</small>
+    </div>
     {taskOptions}
-    <small>创建后将在子区开始工作。未指定负责人时由频道默认接话人负责。</small>
-    {missingMember && !context.loadingMembers && <p role="alert">负责成员已不可用，请重新选择或改用频道默认接话人。</p>}
+    {missingMember && !context.loadingMembers && <p className="ui-callout" data-tone="danger" role="alert">负责成员已不可用，请重新选择或改用频道默认接话人。</p>}
     <div className="button-row task-create-actions">
       <button type="button" className="button-secondary" disabled={write.busy} onClick={() => discard.current?.showModal()}>丢弃草稿</button>
       <Submit busy={write.busy || !canSubmit} label="创建任务" primary />
@@ -175,7 +257,7 @@ function CreateTaskForm({ context, write, path, drafts, onSelect }: ViewProps & 
 
 function TaskDetailsView(props: TaskProps) {
   const { task, path, write, context } = props;
-  const done = task.status === "completed" || task.status === "stopped";
+  const done = isTaskDone(task);
   const assigned = !done && !task.handover_pending && task.mandate?.status === "active" &&
     task.assignment?.status === "active" && task.assignment.mandate_id === task.mandate.id;
   const decisions = new Map<string, Decision>();
@@ -186,48 +268,53 @@ function TaskDetailsView(props: TaskProps) {
   }
   const originMessage = task.mandate?.origin_message_id;
   const state = taskStatusState(task);
+  const metaRows: ReadonlyArray<readonly [string, ReactNode]> = [
+    ["补充要求", task.requirement],
+    ["负责成员", task.assignee_member_id && <MemberName id={task.assignee_member_id} distinguish>
+      {context.members.find(member => member.id === task.assignee_member_id)?.name || "成员不可见"}
+    </MemberName>],
+    ["完成时间", timestamp(task.completed_at)],
+    ["交接", !done && task.handover_pending ? "等待指定接手成员" : undefined],
+    ["停止原因", task.cancel_reason],
+  ];
+  const hasMeta = metaRows.some(([, item]) => item !== undefined && item !== null && item !== "");
+  const hasQuickActions = Boolean(context.onDiscussTask || (originMessage && context.onMessageJump));
   return <>
-    <div className="ops-subject">
-      {task.assignee_member_id ? <Avatar id={task.assignee_member_id} /> : <Icon name="tasks" size={32} />}
-      <div>
-        <h3>{task.title}</h3>
-        <div className="ops-subject-meta">
-          <span className="ui-badge" data-state={state} data-tone={badgeTone(state)}>{taskStatusLabel(task)}</span>
-          <span className="muted">任务版本 {task.revision}</span>
+    <div className="task-hero-card">
+      <div className="ops-subject">
+        <span className="task-hero-icon" data-assigned={Boolean(task.assignee_member_id)}>
+          {task.assignee_member_id ? <Avatar id={task.assignee_member_id} size={40} /> : <Icon name="tasks" size={20} />}
+        </span>
+        <div className="task-hero-head">
+          <h3>{task.title}</h3>
+          <div className="ops-subject-meta">
+            <span className="ui-badge" data-state={state} data-tone={badgeTone(state)}>{taskStatusLabel(task)}</span>
+            <span className="task-rev-pill">任务版本 {task.revision}</span>
+          </div>
         </div>
       </div>
+      {task.description && <p className="ops-prose task-description">{task.description}</p>}
+      {hasQuickActions && <div className="button-row task-quick-actions">
+        {context.onDiscussTask && <button type="button" className="button-secondary" onClick={() => context.onDiscussTask?.({ id: task.id, title: task.title })}>
+          <Icon name="reply" size={15} /> 在频道引用任务
+        </button>}
+        {originMessage && context.onMessageJump &&
+          <button type="button" className="button-secondary" onClick={() => context.onMessageJump?.({
+            project_id: task.project_id, channel_id: task.channel_id, message_id: originMessage,
+          })}><Icon name="thread" size={15} /> 查看开工原话</button>}
+      </div>}
     </div>
-    {task.description && <p className="ops-prose">{task.description}</p>}
     {[...decisions.values()].map(item => <DecisionCard key={`${item.id}:${item.version}`} decision={item} members={context.members}
       request={context.request} onAnswer={() => context.onDecisionChange?.()} />)}
-    <Facts rows={[
-      ["补充要求", task.requirement],
-      ["负责成员", task.assignee_member_id && <MemberName id={task.assignee_member_id} distinguish>
-        {context.members.find(member => member.id === task.assignee_member_id)?.name || "成员不可见"}
-      </MemberName>],
-      ["完成时间", timestamp(task.completed_at)],
-      ["交接", !done && task.handover_pending ? "等待指定接手成员" : undefined],
-      ["停止原因", task.cancel_reason],
-    ]} />
-    {(context.onDiscussTask || (originMessage && context.onMessageJump)) && <div className="button-row">
-      {context.onDiscussTask && <button type="button" onClick={() => context.onDiscussTask?.({ id: task.id, title: task.title })}>
-        <Icon name="reply" size={16} /> 在频道引用任务
-      </button>}
-      {originMessage && context.onMessageJump &&
-        <button type="button" onClick={() => context.onMessageJump?.({
-          project_id: task.project_id, channel_id: task.channel_id, message_id: originMessage,
-        })}>查看开工原话</button>}
+    {hasMeta && <div className="task-meta-card">
+      <Facts rows={metaRows} />
     </div>}
-    <TechnicalFacts rows={[
-      ["任务 ID", task.id], ["当前执行", task.active_attempt_id], ["完成执行", task.completed_attempt_id],
-      ["分派 ID", task.assignment?.id],
-    ]} />
     <div className="ops-disclosures">
       <TaskChanges context={context} taskId={task.id} />
       <TaskCollaboration {...props} assigned={assigned} />
       <Attempts {...props} />
       <Inputs {...props} assigned={assigned} />
-      {!done && <details><summary className="danger"><Icon name="stop" />停止任务</summary>
+      {!done && <details className="task-danger-disclosure"><summary className="danger"><Icon name="stop" size={16} />停止任务</summary>
         <Form onSubmit={data => write.send<Task>(path + "/cancel", "POST", { reason: optional(data, "reason") },
           result => `任务状态：${taskStates[result.status]}。执行资源以终态回执为准。`)}>
           <Field name="reason" label="停止原因" />
@@ -235,6 +322,10 @@ function TaskDetailsView(props: TaskProps) {
         </Form>
       </details>}
     </div>
+    <TechnicalFacts rows={[
+      ["任务 ID", task.id], ["当前执行", task.active_attempt_id], ["完成执行", task.completed_attempt_id],
+      ["分派 ID", task.assignment?.id],
+    ]} />
   </>;
 }
 
@@ -249,10 +340,10 @@ function Attempts({ context, write, path, task }: TaskProps) {
   const attempts = usePage<Attempt>(context, endpoint);
   const [worktreeDialog, setWorktreeDialog] = useState<OpenWorktreeDialog>();
   const canStart = task.startable && !task.handover_pending && (task.status === "queued" || task.status === "failed");
-  return <details><summary><Icon name="runs" />执行记录与工作树</summary>
+  return <details><summary><Icon name="runs" size={16} />执行记录与工作树</summary>
     <section>
       <Data {...attempts}>
-        {attempts.data?.items.length ? attempts.data.items.map(attempt => <article key={attempt.id}>
+        {attempts.data?.items.length ? attempts.data.items.map(attempt => <article key={attempt.id} className="task-item-card">
           <Facts rows={[
             ["状态", <span className="ui-badge" data-state={attempt.state} data-tone={badgeTone(attempt.state)}>{runStates[attempt.state]}</span>],
             ["任务版本", attempt.task_revision],
@@ -265,7 +356,7 @@ function Attempts({ context, write, path, task }: TaskProps) {
             <Submit busy={write.busy} label="请求取消执行" tone="danger" />
           </Form>}
           {attempt.worktree?.state === "active" && <div className="button-row">
-            <button type="button" onClick={() => setWorktreeDialog({ attempt: attempt.id, kind: "review" })}>查看变更</button>
+            <button type="button" className="button-secondary" onClick={() => setWorktreeDialog({ attempt: attempt.id, kind: "review" })}>查看变更</button>
             {!activeAttemptStates.includes(attempt.state) && <>
               <Form onSubmit={() =>
                 write.send(projectPath(attempt) + "/attempts/" + id(attempt.id) + "/release-worktree", "POST", null,
@@ -288,7 +379,7 @@ function Attempts({ context, write, path, task }: TaskProps) {
               <WorktreeDiscardDialog endpoint={projectPath(attempt) + "/attempts/" + id(attempt.id) + "/worktree/discard"}
                 context={context} write={write} onClose={() => setWorktreeDialog(undefined)} />
             </Suspense>}
-        </article>) : <p>没有执行记录。</p>}
+        </article>) : <p className="muted">没有执行记录。</p>}
         {attempts.controls}
       </Data>
       {canStart && <Form onSubmit={() => {
@@ -305,25 +396,25 @@ function Inputs({ context, write, path, task, assigned }: TaskProps & { assigned
   const endpoint = path + "/work-inputs";
   const [constraint, setConstraint] = useState("");
   const inputs = usePage<TaskWorkInput>(context, endpoint);
-  return <details><summary><Icon name="edit" />工作输入与约束版本</summary>
+  return <details><summary><Icon name="edit" size={16} />工作输入与约束版本</summary>
     <section>
       <Data {...inputs}>
-        {inputs.data?.items.length ? inputs.data.items.map(input => <article key={input.id}>
-          <p>{input.content}</p>
+        {inputs.data?.items.length ? inputs.data.items.map(input => <article key={input.id} className="task-item-card">
+          <p className="ops-prose task-item-prose">{input.content}</p>
           <Facts rows={[
             ["原约束", input.before_constraint], ["新约束", input.constraint],
             ["原版本", input.before_revision], ["新版本", input.after_revision], ["任务版本", input.task_revision],
             ["记录时间", timestamp(input.created_at)],
           ]} />
           {input.source_message_id && context.onMessageJump &&
-            <button type="button" onClick={() => context.onMessageJump?.({
+            <button type="button" className="button-secondary" onClick={() => context.onMessageJump?.({
               project_id: task.project_id, channel_id: task.channel_id, message_id: input.source_message_id!,
             })}>查看补充原话</button>}
           <TechnicalFacts rows={[["输入 ID", input.id], ["来源消息 ID", input.source_message_id]]} />
-        </article>) : <p>尚无补充输入。</p>}
+        </article>) : <p className="muted">尚无补充输入。</p>}
         {inputs.controls}
       </Data>
-      {task.impacts?.map(impact => <article key={impact.id}><h4>约束变更影响</h4>
+      {task.impacts?.map(impact => <article key={impact.id} className="task-item-card"><h4>约束变更影响</h4>
         <Facts rows={[["受影响版本", impact.task_revision]]} />
         <TechnicalFacts rows={[
           ["受影响任务", impact.task_id], ["通知消息", impact.notice_message_id],

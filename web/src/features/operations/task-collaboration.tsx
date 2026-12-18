@@ -73,22 +73,22 @@ export function TaskCollaboration({ context, write, path, task, assigned }: {
     id && (context.members.find(member => member.id === id)?.name || "成员不可见");
 
   return <details onToggle={event => { if (event.currentTarget.open) setLoaded(true); }}>
-    <summary><Icon name="members" />任务内协作</summary>
-    {loaded && <>
+    <summary><Icon name="members" size={16} />任务内协作</summary>
+    {loaded && <div className="task-collab-body">
       {!hasOwnerTurn && assigned && (
         scopeError ? <p role="alert">{scopeError}</p> :
         scopeLoading ? <p role="status">正在读取负责人的执行轮次…</p> :
         !delegationNeedsNewAttempt && (task.status === "queued" || task.status === "running") &&
-          <p role="status">等待负责人开始执行。</p>
+          <p className="ui-callout" role="status">等待负责人开始执行。</p>
       )}
-      {hasOwnerTurn && ownerFrozen && <p role="status">负责人当前执行处于待对账或取消中，完成对账前不能发起委派或回交。</p>}
+      {hasOwnerTurn && ownerFrozen && <p className="ui-callout" data-tone="warning" role="status">负责人当前执行处于待对账或取消中，完成对账前不能发起委派或回交。</p>}
       <section aria-label="任务委派">
         <h4>委派</h4>
-        {delegationNeedsNewAttempt && <p role="status">负责人当前执行已结束，需开始新的执行才能发起委派。</p>}
+        {delegationNeedsNewAttempt && <p className="ui-callout" data-tone="warning" role="status">负责人当前执行已结束，需开始新的执行才能发起委派。</p>}
         <Data {...delegations}>
-          {delegations.data?.items.length ? delegations.data.items.map(item => <article key={item.id}>
+          {delegations.data?.items.length ? delegations.data.items.map(item => <article key={item.id} className="task-collab-card">
             <RecordAuthor members={context.members} id={item.delegate_member_id} at={item.created_at} label="协作成员" />
-            <p className="ops-prose">{item.question}</p>
+            <p className="ops-prose task-collab-text">{item.question}</p>
             <Facts rows={[
               ["状态", <span className="ui-badge" data-tone={badgeTone(item.status === "reported" ? "reported" : "pending")}>{item.status === "reported" ? "已回报" : "待回报"}</span>],
               ["负责人", memberName(item.owner_member_id)],
@@ -98,7 +98,7 @@ export function TaskCollaboration({ context, write, path, task, assigned }: {
               ["委派 ID", item.id], ["分派 ID", item.assignment_id],
               ["关联轮次", item.author_turn_id], ["关联执行", item.author_attempt_id], ["通知消息", item.notice_message_id],
             ]} />
-          </article>) : <p>没有委派记录。</p>}
+          </article>) : <p className="muted">没有委派记录。</p>}
           {delegations.controls}
         </Data>
         {canDelegate && providers.error && <p role="alert">{providers.error}</p>}
@@ -108,9 +108,9 @@ export function TaskCollaboration({ context, write, path, task, assigned }: {
       <section aria-label="报告与回交">
         <h4>报告与回交</h4>
         <Data {...reports}>
-          {reports.data?.items.length ? reports.data.items.map(item => <article key={item.id}>
+          {reports.data?.items.length ? reports.data.items.map(item => <article key={item.id} className="task-collab-card">
             <RecordAuthor members={context.members} id={item.member_id} at={item.created_at} label={reportKinds[item.kind]} />
-            <p className="ops-prose">{item.report}</p>
+            <p className="ops-prose task-collab-text">{item.report}</p>
             <Facts rows={[
               ["登记人", memberName(item.author_id)],
               ["接收协调员", memberName(item.coordinator_member_id)], ["任务版本", item.task_revision],
@@ -120,7 +120,7 @@ export function TaskCollaboration({ context, write, path, task, assigned }: {
               ["关联轮次", item.author_turn_id], ["关联执行", item.author_attempt_id],
               ["通知消息", item.notice_message_id], ["报告 ID", item.id],
             ]} />
-          </article>) : <p>没有报告或回交记录。</p>}
+          </article>) : <p className="muted">没有报告或回交记录。</p>}
           {reports.controls}
         </Data>
         {policy.error && <p role="alert">{policy.error}</p>}
@@ -132,6 +132,6 @@ export function TaskCollaboration({ context, write, path, task, assigned }: {
           <Submit label="回交协调员" busy={write.busy} primary />
         </Form>}
       </section>
-    </>}
+    </div>}
   </details>;
 }

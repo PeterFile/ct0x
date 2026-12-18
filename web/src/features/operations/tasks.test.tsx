@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import OperationsPanel from ".";
-import type { Decision } from "../../api/types";
+import type { Decision, Member } from "../../api/types";
 import type { ApiRequest } from "./shared";
 
 it.each([["completed", "已完成"], ["stopped", "已停止"]])("任务%s只保留执行记录、工作树和继续讨论的入口，返回列表时恢复焦点", async (status, label) => {
@@ -114,4 +114,83 @@ it.each([["partial", "部分完成"], ["awaiting_review", "待验收"]])("保留
   render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
   expect(await screen.findByRole("button", { name: `账号与共享 · ${label}` })).toBeVisible();
   expect(screen.queryByText("已完成")).toBeNull();
+});
+
+it("任务列表支持状态筛选标签、关键字过滤与重置，并将部分完成与待验收归入进行中", async () => {
+  const scope = { project_id: "project", channel_id: "channel" };
+  const members: Member[] = [
+    { ...scope, id: "m1", name: "林青", role: "前端", status: "active", join_kind: "manual", created_at: "2026-12-10T00:00:00Z" },
+    { ...scope, id: "m2", name: "陈墨", role: "后端", status: "active", join_kind: "manual", created_at: "2026-12-10T00:00:00Z" },
+  ];
+  const items = [
+    { ...scope, id: "t1", title: "修复导出排序", description: "兼容旧版 CSV 模板", status: "running", revision: 2, assignee_member_id: "m1", created_at: "2026-12-13T08:30:00Z" },
+    { ...scope, id: "t4", title: "核对权限边界", status: "partial", revision: 1, created_at: "2026-12-13T07:00:00Z" },
+    { ...scope, id: "t5", title: "验收导出报表", status: "awaiting_review", revision: 1, created_at: "2026-12-13T06:00:00Z" },
+    { ...scope, id: "t2", title: "补齐统计脚本", description: "生成周报摘要", status: "completed", revision: 1, assignee_member_id: "m2", created_at: "2026-12-12T09:00:00Z" },
+    { ...scope, id: "t3", title: "废弃旧接口", status: "stopped", revision: 3, created_at: "2026-12-11T10:00:00Z" },
+  ];
+  const request = vi.fn(async (path: string) => {
+    if (path.endsWith("/tasks")) return { items };
+    return { items: [] };
+  });
+  render(<OperationsPanel section="tasks" scope={scope} revision={0} members={members} request={request as ApiRequest} />);
+  const list = within(await screen.findByRole("region", { name: "任务列表" }));
+  expect(await list.findByRole("button", { name: "修复导出排序 · 执行中" })).toBeVisible();
+  expect(list.getByText("林青")).toBeVisible();
+  expect(list.getByText("v2")).toBeVisible();
+
+  const tabs = within(list.getByRole("group", { name: "任务状态筛选" }));
+  expect(tabs.getByRole("button", { name: "全部 5" })).toHaveAttribute("aria-pressed", "true");
+  expect(tabs.getByRole("button", { name: "进行中 3" })).toHaveAttribute("aria-pressed", "false");
+  expect(tabs.getByRole("button", { name: "已完成 2" })).toHaveAttribute("aria-pressed", "false");
+
+  fireEvent.click(tabs.getByRole("button", { name: /进行中/ }));
+  expect(list.getByRole("button", { name: "修复导出排序 · 执行中" })).toBeVisible();
+  expect(list.getByRole("button", { name: "核对权限边界 · 部分完成" })).toBeVisible();
+  expect(list.getByRole("button", { name: "验收导出报表 · 待验收" })).toBeVisible();
+  expect(list.queryByRole("button", { name: "补齐统计脚本 · 已完成" })).toBeNull();
+  expect(list.queryByRole("button", { name: "废弃旧接口 · 已停止" })).toBeNull();
+
+  fireEvent.click(tabs.getByRole("button", { name: /已完成/ }));
+  expect(list.queryByRole("button", { name: "修复导出排序 · 执行中" })).toBeNull();
+  expect(list.queryByRole("button", { name: "核对权限边界 · 部分完成" })).toBeNull();
+  expect(list.queryByRole("button", { name: "验收导出报表 · 待验收" })).toBeNull();
+  expect(list.getByRole("button", { name: "补齐统计脚本 · 已完成" })).toBeVisible();
+  expect(list.getByRole("button", { name: "废弃旧接口 · 已停止" })).toBeVisible();
+
+  const search = list.getByRole("searchbox", { name: "筛选任务" });
+  fireEvent.change(search, { target: { value: "林青" } });
+  expect(list.getByText("没有匹配“林青”的任务。")).toBeVisible();
+  fireEvent.click(list.getByRole("button", { name: "查看全部" }));
+  expect(search).toHaveValue("");
+  expect(tabs.getByRole("button", { name: "全部 5" })).toHaveAttribute("aria-pressed", "true");
+  expect(list.getByRole("button", { name: "修复导出排序 · 执行中" })).toBeVisible();
+
+  fireEvent.change(search, { target: { value: "旧版 CSV" } });
+  expect(list.getByRole("button", { name: "修复导出排序 · 执行中" })).toBeVisible();
+  expect(list.queryByRole("button", { name: "补齐统计脚本 · 已完成" })).toBeNull();
+});
+
+it("任务详情在概览卡展示说明与开工原话入口，空元数据时不渲染元数据卡", async () => {
+  const scope = { project_id: "project", channel_id: "channel" };
+  const task = {
+    ...scope, id: "t1", title: "修复导出排序", description: "按旧版模板顺序导出所有字段",
+    status: "queued", revision: 3, startable: true,
+    mandate: { id: "m1", status: "active", origin_message_id: "msg-origin" },
+  };
+  const request = vi.fn(async (path: string) => {
+    if (path.endsWith("/tasks")) return { items: [task] };
+    if (path.endsWith("/tasks/t1")) return task;
+    return { items: [] };
+  });
+  const jump = vi.fn();
+  render(<OperationsPanel section="tasks" scope={scope} focusedTask="t1" revision={0} members={[]}
+    request={request as ApiRequest} onMessageJump={jump} />);
+  const detail = await screen.findByRole("region", { name: "任务详情" });
+  const pane = within(detail);
+  expect(await pane.findByText("按旧版模板顺序导出所有字段")).toBeVisible();
+  expect(pane.getByText("任务版本 3")).toBeVisible();
+  expect(detail.querySelector(".task-meta-card")).toBeNull();
+  fireEvent.click(pane.getByRole("button", { name: "查看开工原话" }));
+  expect(jump).toHaveBeenCalledExactlyOnceWith({ ...scope, message_id: "msg-origin" });
 });

@@ -15,6 +15,7 @@ it("按需打开频道待办，关联项显示子区真实状态", async () => {
   expect(load).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText("频道待办"));
   expect(await screen.findByText("记下新想法")).toBeVisible();
+  expect(screen.getByText("2")).toBeVisible();
   expect(screen.getByText("待办")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: /整理旧文档.*失败/ }));
   expect(open).toHaveBeenCalledWith("task");

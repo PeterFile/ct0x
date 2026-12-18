@@ -1,14 +1,23 @@
 .channel-todos {
-  padding-block: 6px;
-  border-bottom: var(--border-rule);
+  background: var(--color-surface);
+  border: var(--border-rule);
+  border-radius: var(--radius-control);
+  overflow: hidden;
   font-size: var(--text-compact);
+  transition: border-color var(--motion-fast) var(--motion-ease);
+}
+.channel-todos[data-open="true"] {
+  border-color: var(--color-rule-strong);
 }
 .channel-todos > .channel-todos-toggle {
   width: 100%;
   justify-content: flex-start;
-  min-height: 30px;
-  padding: 4px 8px;
-  border-radius: var(--radius-sm);
+  gap: 8px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   font-size: var(--text-compact);
   font-weight: var(--weight-semibold);
   color: var(--color-secondary);
@@ -16,7 +25,9 @@
 .channel-todos > .channel-todos-toggle > svg {
   color: var(--color-muted);
   transform: rotate(-90deg);
-  transition: transform var(--motion-fast) var(--motion-ease);
+  transition:
+    transform var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast) var(--motion-ease);
 }
 .channel-todos > .channel-todos-toggle[aria-expanded=true] {
   background: transparent;
@@ -24,14 +35,42 @@
 }
 .channel-todos > .channel-todos-toggle[aria-expanded=true] > svg {
   transform: rotate(0deg);
+  color: var(--color-secondary);
 }
 .channel-todos > .channel-todos-toggle:hover:not(:disabled) {
-  background: var(--color-hover);
+  background: var(--color-raised);
   color: var(--color-heading);
+}
+.channel-todos > .channel-todos-toggle:hover:not(:disabled) > svg {
+  color: var(--color-heading);
+}
+.channel-todos-title {
+  flex: 1;
+  min-width: 0;
+  text-align: start;
+}
+.channel-todos-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--color-inset);
+  border: var(--border-rule);
+  color: var(--color-muted);
+  font-size: var(--text-micro);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+.channel-todos-body {
+  padding: 6px;
+  border-top: var(--border-rule);
 }
 .channel-todos ul {
   list-style: none;
-  margin: 4px 0 0;
+  margin: 0;
   padding: 0;
   display: grid;
   gap: 2px;
@@ -41,8 +80,8 @@
   align-items: center;
   justify-content: flex-start;
   gap: 8px;
-  min-height: 28px;
-  padding: 4px 8px;
+  min-height: 30px;
+  padding: 5px 8px;
   border-radius: var(--radius-sm);
   text-align: start;
   width: 100%;
@@ -56,38 +95,35 @@
   align-items: center;
   justify-content: flex-start;
   gap: 8px;
-  min-height: 28px;
-  padding: 4px 8px;
+  min-height: 30px;
+  padding: 5px 8px;
   border-radius: var(--radius-sm);
   text-align: start;
   font-size: var(--text-compact);
   font-weight: var(--weight-normal);
   color: var(--color-text);
   white-space: normal;
+  transition:
+    background-color var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast) var(--motion-ease);
 }
 .channel-todos li button:hover:not(:disabled) {
-  background: var(--color-hover);
+  background: var(--color-raised);
   border-color: transparent;
   color: var(--color-heading);
 }
-.channel-todos li > span,
-.channel-todos li button > span {
+.channel-todos-item-title {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.channel-todos small { white-space: nowrap; flex: none; font-size: var(--text-micro); }
-.channel-todos p { margin: 6px 8px 2px; font-size: var(--text-meta); color: var(--color-muted); }
-.channel-todos p[role="alert"] { color: var(--color-danger); }
-.channel-todos small,
-.channel-todos li[data-done="true"] { color: var(--color-muted); }
-.channel-todos li[data-done="true"] > span { text-decoration: line-through; }
-.channel-todos li[data-done="true"] button {
+.channel-todos small { white-space: nowrap; flex: none; }
+.channel-todos-body > p { margin: 4px 6px; font-size: var(--text-meta); color: var(--color-muted); }
+.channel-todos-body > p[role="alert"] { color: var(--color-danger); }
+.channel-todos li[data-done="true"] .channel-todos-item-title {
   color: var(--color-muted);
   text-decoration: line-through;
 }
 .channel-todos li[data-done="true"] small {
-  display: inline-block;
-  color: var(--color-success);
   text-decoration: none;
 }
