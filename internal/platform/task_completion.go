@@ -74,15 +74,6 @@ func requireCompletedTaskAttempt(r domain.Reader, task domain.TaskDetails, a dom
 	} else if !errors.Is(err, domain.NotFound) {
 		return err
 	}
-	if task.Status == domain.TaskOpen {
-		result, err := r.OwnerOutcome(a)
-		if err != nil {
-			return err
-		}
-		if result != "" && result != domain.TaskCompleted {
-			return domain.PreconditionFailed
-		}
-	}
 	pending, err := r.TaskWorkPending(a)
 	if err != nil {
 		return err
@@ -90,8 +81,22 @@ func requireCompletedTaskAttempt(r domain.Reader, task domain.TaskDetails, a dom
 	if pending {
 		return domain.Problem{Code: domain.PreconditionFailed, Message: "本次任务仍有待处理的工作或待核对的写入"}
 	}
+	if task.Status == domain.TaskOpen {
+		result, err := r.OwnerOutcome(a)
+		if err != nil {
+			return err
+		}
+		if result == domain.TaskPartial {
+			return incompleteDelivery
+		}
+		if result != "" && result != domain.TaskCompleted {
+			return domain.PreconditionFailed
+		}
+	}
 	return nil
 }
+
+var incompleteDelivery = domain.Problem{Code: domain.PreconditionFailed, Message: "完整需求尚未交付"}
 
 func completeTaskIfReady(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, taskID domain.ID) error {
 	if taskID == "" {
@@ -109,7 +114,8 @@ func completeTaskIfReady(tx domain.Transaction, events *[]domain.Event, scope do
 	if err != nil {
 		return err
 	}
-	if err := requireCompletedTaskAttempt(tx, task, owner, turn); err != nil {
+	readiness := requireCompletedTaskAttempt(tx, task, owner, turn)
+	if err := readiness; err != nil && err != incompleteDelivery {
 		if errors.Is(err, domain.PreconditionFailed) || errors.Is(err, domain.Forbidden) || errors.Is(err, domain.NotFound) {
 			return nil
 		}
@@ -120,6 +126,9 @@ func completeTaskIfReady(tx domain.Transaction, events *[]domain.Event, scope do
 		if err != nil || seal.Revision == "" {
 			return err
 		}
+	}
+	if readiness == incompleteDelivery {
+		return resumeIncompleteDelivery(tx, events, task, turn)
 	}
 	at := now()
 	assignment := *task.Assignment

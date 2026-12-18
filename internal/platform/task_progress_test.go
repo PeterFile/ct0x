@@ -155,20 +155,15 @@ func TestOwnerOutcomeKeepsIncompleteWorkOpen(t *testing.T) {
 			f.waitForSettled(t, owner.identity.TurnID)
 			expectCompletion(t, f, "")
 			task, err := f.s.Task(f.ctx, f.scope, f.task.ID)
-			if err != nil || task.Status != want || task.Assignment == nil {
+			if err != nil || (outcome != domain.TaskPartial && task.Status != want) || task.Assignment == nil {
 				t.Fatalf("%v %v", task, err)
 			}
 			if outcome != domain.TaskPartial {
 				return
 			}
-			input, err := f.s.AddWorkInput(f.ctx, f.scope, f.task.ID, domain.WorkInput{Content: "继续补齐接口"}, key("continue"))
-			if err != nil {
-				t.Fatal(err)
-			}
 			next := f.next(t)
-			_, err = policyMCP[domain.TaskWorkInput](t, f.server, next.request.MCPToken, domain.ToolConfirmWorkInput, domain.ToolConfirmWorkInputArgs{ToolWrite: domain.ToolWrite{IdempotencyKey: "confirm"}, WorkInputID: input.ID})
-			if err != nil {
-				t.Fatal(err)
+			if next.identity.MemberID != f.owner.ID || next.identity.AttemptID == owner.identity.AttemptID {
+				t.Fatal("部分交付没有由负责人继续处理")
 			}
 			_, err = policyMCP[domain.WorkReport](t, f.server, next.request.MCPToken, domain.ToolHandbackWork, domain.ToolHandbackInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "done"}, TaskID: f.task.ID, HandbackInput: domain.HandbackInput{Outcome: domain.TaskCompleted, Report: "已完成双账号共享联调"}})
 			if err != nil {

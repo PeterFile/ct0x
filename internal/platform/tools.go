@@ -715,6 +715,9 @@ func (s *Service) proposeChatWork(tx domain.Transaction, events *[]domain.Event,
 			handoff.References = append(handoff.References, domain.MessageReference{Kind: "file", CopyID: source.ProjectID, Path: path})
 		}
 	}
+	if handoff == nil && owner != a.member.ID {
+		handoff = &domain.Message{SenderID: a.member.ID, SourceKind: domain.SourceMember, Content: "主频道交接：" + textExcerpt(strings.TrimSpace(in.Title), 4096)}
+	}
 	out.Decision, out.Task, err = admitChatProposal(tx, events, source, []domain.ID{owner}, proposal, handoff)
 	if err == nil && in.AssigneeMemberID != "" && out.Task != nil && out.Task.AssigneeMemberID != owner {
 		out.Delegation, err = s.splitChatWork(tx, events, a, source, *out.Task, in)

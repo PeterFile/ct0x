@@ -53,7 +53,12 @@ const taskOutcome = `SELECT CASE WHEN e.outcome='completed' AND (e.author_attemp
 
 func (r repository) OwnerOutcome(a domain.Attempt) (domain.TaskStatus, error) {
 	return readOne(r, func(row scanner) (s domain.TaskStatus, err error) { err = row.Scan(&s); return },
-		`SELECT COALESCE((`+taskOutcome+`),'') FROM tasks t WHERE t.id=? AND t.active_attempt_id=? AND t.project_id=? AND t.channel_id=?`, a.TaskID, a.ID, a.ProjectID, a.ChannelID)
+		`SELECT COALESCE((`+taskOutcome+`), CASE WHEN
+ EXISTS (SELECT 1 FROM audit_events WHERE entity_type='assignment_request' AND entity_id=?5 AND project_id=t.project_id AND channel_id=t.channel_id)
+ OR EXISTS (SELECT 1 FROM task_message_links l WHERE l.task_id=t.id AND l.reason='handoff' AND l.linked_by<>t.assignee_member_id)
+ OR EXISTS (SELECT 1 FROM task_work_delegations d WHERE d.task_id=t.id AND d.assignment_id=?5 AND d.task_revision=t.revision
+ AND NOT EXISTS (SELECT 1 FROM task_work_reports r WHERE r.delegation_id=d.id AND r.kind='delivered'))
+ THEN 'partial' ELSE '' END) FROM tasks t WHERE t.id=?1 AND t.active_attempt_id=?2 AND t.project_id=?3 AND t.channel_id=?4`, a.TaskID, a.ID, a.ProjectID, a.ChannelID, a.AssignmentID)
 }
 
 const taskPhase = `CASE
