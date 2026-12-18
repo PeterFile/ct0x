@@ -512,6 +512,11 @@ it("缺少当前页的引用仍按原 ID 读取作者，界面保留短摘并可
   expect(read.mock.calls[1][0]).toBe("/api/v1/projects/p1/channels/c1/history?message_id=m1");
   fireEvent.click(quote);
   await waitFor(() => expect(document.querySelector('[data-located="true"]')).toHaveTextContent("请确认版本"));
+  const row = document.querySelector('[data-located="true"]')!;
+  fireEvent.click(row);
+  expect(row).toHaveAttribute("data-located", "true");
+  fireEvent.click(document.body);
+  expect(row).toHaveAttribute("data-located", "false");
 });
 
 it("阅读旧消息时新发言跨过未读分隔，回到底部后才继续归组", async () => {
