@@ -402,6 +402,9 @@ it("普通路由不产生状态行，保留异常、补充和排队的独立事�
     expect(rows[index+3]).toHaveTextContent(label);
   }
   expect(rows[10]).toHaveAttribute("data-grouped", "false");
+  expect(within(rows[10]).getByText("系统")).toBeVisible();
+  expect(rows[10]).toHaveTextContent(message.content);
+  expect(within(rows[2]).queryByText("系统")).toBeNull();
 });
 
 it.each(["先终态", "先正文"])("%s时保留流式答复直至正式消息，失败工具跟随该轮，后续发言继续归组", async order => {

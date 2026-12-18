@@ -401,6 +401,17 @@ export function Chat({
                 storeDraft({ ...draft, ordinary: undefined, quote: canReply(path, message, decision) ? answerQuote(message, decision) : message });
                 textarea.current?.focus();
               }} />;
+            if (message.source_kind === "platform" && message.sender_id !== "platform" && !decision) {
+              return <Fragment key={message.id}>
+                {separators}
+                <article className="message member-notice" data-message={message.id} data-located={timeline.located === message.id}
+                  data-grouped={false} data-replying={draft.quote?.id === message.id}>
+                  <span className="app-badge">系统</span>
+                  <div className="message-body">{message.content} {timestamp}</div>
+                  <div className="message-actions">{actions}</div>
+                </article>
+              </Fragment>;
+            }
             return <Fragment key={message.id}>
               {separators}
               <article className="message" data-message={message.id} data-located={timeline.located === message.id}
