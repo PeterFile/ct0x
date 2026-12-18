@@ -139,3 +139,58 @@ func TestNamedQuestionKeepsIdentityUntilExplicitReroute(t *testing.T) {
 		}
 	}
 }
+
+func TestNamedQuestionAfterRecruitment(t *testing.T) {
+	for _, scenario := range []string{"single", "multiple", "intervening", "explicit"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newFixture(t)
+			lead := f.member(t, "王五", domain.Permanent)
+			setChatDefault(t, f, lead.ID, "lead")
+			ready := budgetedDiscussionProvider(f)
+			if err := f.s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			source := f.message(t, domain.MessageInput{Content: "现在创建一位前端成员"}, key("recruit")).Message
+			run := takeBudgetedDiscussionRuns(t, ready, f.scope, lead)[lead.ID]
+			create := func(name string) domain.Member {
+				in := domain.ToolCreateMemberInput{ToolWrite: domain.ToolWrite{IdempotencyKey: name}, Name: name, Role: name + "开发"}
+				out, err := f.s.CallMemberTool(f.ctx, run.id, domain.MemberCall{Name: domain.ToolCreateMember, Input: in, PayloadSHA256: key(name).PayloadSHA256})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return out.(domain.Member)
+			}
+			peer := create("前端")
+			if scenario == "multiple" {
+				create("后端")
+			}
+			run.finish <- "已创建。"
+			waitForContextRun(t, f, f.scope, lead.ID, source.ID)
+			in := domain.MessageInput{Content: "让它介绍一下自己"}
+			if scenario == "explicit" {
+				in.RecipientMemberIDs = []domain.ID{lead.ID}
+			}
+			if scenario == "intervening" {
+				other := f.message(t, domain.MessageInput{Content: "现在聊聊新项目"}, key("other")).Message
+				next := takeBudgetedDiscussionRuns(t, ready, f.scope, lead)[lead.ID]
+				next.finish <- "好的。"
+				waitForContextRun(t, f, f.scope, lead.ID, other.ID)
+			}
+			question := f.message(t, in, key("intro")).Message
+			got := routeMessage(t, f, question.ID, domain.MessageRouteResolved)
+			want := lead
+			if scenario == "single" {
+				want = peer
+			}
+			if !slices.Equal(got.Route.RecipientMemberIDs, []domain.ID{want.ID}) {
+				t.Fatalf("自我介绍投递错误 %+v", got.Route)
+			}
+			reply := takeBudgetedDiscussionRuns(t, ready, f.scope, want)[want.ID]
+			if scenario == "single" {
+				checkDirectAnswerPrompt(t, reply.request)
+			}
+			reply.finish <- "我是" + want.Name
+			waitForContextRun(t, f, f.scope, want.ID, question.ID)
+		})
+	}
+}

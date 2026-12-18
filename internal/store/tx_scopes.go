@@ -125,6 +125,16 @@ func (r repository) Members(s domain.Scope, q domain.PageQuery) (domain.Page[dom
 	return readPage(r, scanMember, q, func(m domain.Member) []string { return []string{string(m.ID)} }, query, "id", args...)
 }
 
+func (r repository) ChatRecruits(source domain.Message) ([]domain.Member, error) {
+	return readList(r, scanMember, memberSelect+`
+		AND task_id IS NULL AND join_kind='create' AND created_at>=?
+		AND (SELECT json_extract(a.payload_json,'$.root_message_id') FROM audit_events a
+			WHERE a.project_id=channel_members.project_id AND a.channel_id=channel_members.channel_id
+			AND a.entity_type='member' AND a.entity_id=channel_members.id AND a.event_type='team_member'
+			AND a.actor_id=channel_members.creator_id ORDER BY a.seq LIMIT 1)=?
+		LIMIT 2`, source.ProjectID, source.ChannelID, stamp(source.CreatedAt), source.ID)
+}
+
 func (r repository) MemberDirectory(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Member], error) {
 	return readPage(r, func(row scanner) (domain.Member, error) {
 		m, err := scanMember(row)
