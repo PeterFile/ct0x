@@ -38,7 +38,7 @@ func coordinatorPrompt(member domain.Member, project bool) string {
 		work += " For explicit requests to extend existing work, append the user's original message from this turn to the relevant active subarea."
 	}
 	if memberAllowsTool(member, domain.ToolCreateTask) {
-		work += " Assign substantial, independent work. When handing off a growing job, describe progress and remaining work."
+		work += " Assign substantial, independent work. For a multi-part request choose one integration owner, then assign distinct contributions under the same source. If dispatch fails, try an eligible alternative within scope or ensure the owner takes over. When handing off a growing job, describe progress and remaining work."
 		if project {
 			work += " Reference relevant files in the original directory and preserve drafts."
 		}
@@ -73,7 +73,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 	}
 	const guidePrompt = ` If you need a member tool, choose from the current available_tools and read its guide and schema via read_tool_guide with {"name":"<bare tool name>"}.`
 	if usesTaskLocalContext(job.wakeup.Reason) {
-		req.SystemPrompt = "Answer only the delegated question in the background. The task owner remains responsible for the work. Use the language of the question unless asked otherwise."
+		req.SystemPrompt = "In the background, answer only the delegated question or complete the specific assigned contribution. Return transferable results, including the implementation or patch when requested. Your directory is isolated. The task owner remains responsible for the work. Use the language of the question unless asked otherwise."
 		if s.supportsMCPTools(s.nodeProviderStatus(job.node, job.member.ProviderID)) {
 			req.SystemPrompt += guidePrompt
 		}
@@ -175,7 +175,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				}
 				guest = area.OwnerID != job.member.ID || isDiscussionWake(job.wakeup.Reason)
 				if job.wakeup.Reason == "work_handback" {
-					turnInstructions += " The owner returned a work report. Do not assign the work again."
+					turnInstructions += " The owner returned a work report. Check the whole request, distinguish partial progress from delivery, and surface blockers. The owner resumes incomplete work within budget. Avoid duplicate assignments."
 					if canUse(domain.ToolReadTaskProgress) {
 						turnInstructions += " Read the report in task progress."
 					} else if canUse(domain.ToolReadHistory) {
@@ -284,7 +284,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				ownerToolPrompt += " Report the outcome for the entire user request with the handback tool. Use partial for remaining work, blocked for impediments, awaiting_review for pending acceptance, and completed only after verifying all requirements together. State gaps first. A mock or a single part is insufficient."
 			}
 			if preparationAllowed(delegationPolicy(p, task)) && memberAllowsTool(job.member, domain.ToolDelegateWork) {
-				ownerToolPrompt += " Delegate if useful and within budget. You may end your turn after delegating. The platform will notify you to summarize when all reports arrive or any delegation fails."
+				ownerToolPrompt += " Integrate transferable results from isolated teammates into your own workspace. If a contribution failed or is missing, reassign it within budget or implement it yourself. Delegate if useful and within budget. You may end your turn after delegating. The platform will notify you to summarize when all reports arrive or any delegation fails."
 				if p.CoordinatorMemberID != "" && p.CoordinatorMemberID != job.member.ID && teamCoordinator(p, p.CoordinatorMemberID) && memberAllowsTool(job.member, domain.ToolSendMessage) {
 					ownerToolPrompt += " To request another teammate, give channel administrator " + string(p.CoordinatorMemberID) + " the task ID and the role you need."
 				}

@@ -153,26 +153,15 @@ func scheduleDelegationBatch(tx domain.Transaction, events *[]domain.Event, auth
 	if outcome.missingHandoff {
 		summary += "有执行结束后缺少正式交回。"
 	}
-	message, err := tx.InsertMessage(domain.Message{ID: newID(), Scope: author.Scope, SubareaID: task.ID, TaskID: task.ID, SenderID: domain.Platform, SourceKind: domain.SourcePlatform, Content: summary, CreatedAt: now(), Background: true})
-	if err != nil {
-		return err
+	if outcome.failed || outcome.missingHandoff {
+		summary += "请核对未交付部分，重新分派或直接接手，完成集成验证后交回整体结果。"
+		for _, d := range delegations {
+			if d.AuthorTurnID == author.ID && d.AssignmentID == task.Assignment.ID && d.Status != "reported" {
+				summary += "\n尚未交回：" + textExcerpt(d.Question, 500)
+			}
+		}
 	}
-	delivery := domain.Delivery{ID: newID(), Scope: author.Scope, MessageID: message.ID, RecipientMemberID: author.MemberID,
-		State: domain.DeliveryQueued, CreatedAt: now()}
-	if err := tx.InsertDelivery(delivery); err != nil {
-		return err
-	}
-	if err := bindRootBudgetDelivery(tx, activity, delivery); err != nil {
-		return err
-	}
-	if err := tx.SaveWakeup(domain.Wakeup{ID: id, Scope: author.Scope, DeliveryID: delivery.ID, MemberID: author.MemberID,
-		TaskID: task.ID, AssignmentID: task.Assignment.ID, Reason: reason, State: domain.WakeupPending,
-		CreatedAt: delivery.CreatedAt, UpdatedAt: delivery.CreatedAt}); err != nil {
-		return err
-	}
-	emit(events, domain.EventDelivery, author.Scope, delivery.ID)
-	emit(events, domain.EventTask, author.Scope, task.ID)
-	return nil
+	return enqueueTaskFollowup(tx, events, author, task, activity, id, reason, summary)
 }
 
 func unfinishedDelegation(d domain.WorkDelegation, t domain.Turn, delegations []domain.WorkDelegation) delegationOutcome {
