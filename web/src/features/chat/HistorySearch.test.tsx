@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Member, Message } from "../../api/types";
-import { HistorySearch } from "./HistorySearch";
+import { HistorySearch, type HistorySession } from "./HistorySearch";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -51,4 +51,33 @@ it("搜索失败可重试同一页，加载完成不抢走焦点", async () => {
   expect(submit).toHaveFocus();
   expect(fetcher.mock.calls[1][0]).toBe(fetcher.mock.calls[0][0]);
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("嵌入模式不重复渲染搜索框，重挂时不重放已处理的搜索请求", async () => {
+  const fetcher = vi.fn(async (url: string) => {
+    const cursor = new URL(url, "http://localhost").searchParams.get("before");
+    return Response.json(cursor
+      ? { items: [{ id: "m2", sender_id: "u", created_at: "2026-12-01", source_kind: "local_user_chat", content: "第二页" }] }
+      : { items: [{ id: "m1", sender_id: "u", created_at: "2026-12-01", source_kind: "local_user_chat", content: "第一页" }], next_cursor: "c2" });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const sessions = new Map<string, HistorySession>();
+  const onClose = vi.fn();
+  const request = { term: "订单", ticket: 7 };
+  const first = render(<HistorySearch embedded path="/channel" revision={1} sessions={sessions} request={request} onClose={onClose} onJump={vi.fn()} />);
+  expect(screen.queryByRole("searchbox")).toBeNull();
+  expect(await screen.findByText("第一页")).toBeVisible();
+  expect(screen.getAllByRole("status").map(node => node.textContent)).toEqual(["本页 1 条结果"]);
+  fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+  expect(await screen.findByText("第二页")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "关闭详情" }));
+  expect(onClose).toHaveBeenCalledTimes(1);
+  first.unmount();
+  render(<HistorySearch embedded path="/channel" revision={1} sessions={sessions} request={request} onClose={onClose} onJump={vi.fn()} />);
+  expect(await screen.findByText("第二页")).toBeVisible();
+  expect(fetcher.mock.calls.map(call => call[0])).toEqual([
+    "/channel/history?q=%E8%AE%A2%E5%8D%95&limit=50",
+    "/channel/history?q=%E8%AE%A2%E5%8D%95&before=c2&limit=50",
+    "/channel/history?q=%E8%AE%A2%E5%8D%95&before=c2&limit=50",
+  ]);
 });

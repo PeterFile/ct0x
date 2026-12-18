@@ -186,11 +186,11 @@
 .subarea-parent span { overflow: hidden; text-overflow: ellipsis; }
 .subarea-bar strong { font-size: var(--text-body); }
 .im-chat-header:has(.subarea-bar) { height: auto; min-height: var(--header-height); flex-basis: auto; padding-block: 6px; }
-@container chat (min-width: 900px) {
+@container main (min-width: 900px) {
   .im-chat-summary:has(+ .subarea-bar), .subarea-parent svg:first-child { display: none; }
   .subarea-bar > span { max-width: 25%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
-@container chat (width < 900px) {
+@container main (width < 900px) {
   .im-chat-header:has(.subarea-bar) { flex-wrap: wrap; }
   .subarea-bar { order: 1; flex-basis: 100%; }
   .subarea-bar .subarea-parent { padding: 0 5px; }
@@ -199,7 +199,7 @@
 }
 .subarea-bar > span { overflow-wrap: anywhere; }
 .subarea-bar > p { width: 100%; }
-@container chat (max-width: 520px) {
+@container main (max-width: 520px) {
   .subarea-bar > svg { display: none; }
   .subarea-bar > span { max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .subarea-bar button { padding-inline: 4px; }
