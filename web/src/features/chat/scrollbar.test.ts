@@ -51,4 +51,20 @@ describe("scrollbar stability and main chat auto-hide styles", () => {
     const subareas = readCss("features/chat/subareas.css");
     expect(ruleBody(subareas, ".subarea-dialog .ui-dialog-body")).toMatch(/scrollbar-gutter:\s*stable/);
   });
+
+  it("keeps desktop split-pane chat padding stable and avoids panel-switch width jumps or width transitions", () => {
+    const chat = readCss("features/chat/chat.css");
+    const subareas = readCss("features/chat/subareas.css");
+    const shell = readCss("shell/shell.css");
+
+    expect(chat).not.toMatch(/@container\s+chat\s*\(\s*max-width:\s*480px\s*\)/);
+    expect(chat).toMatch(/@container\s+chat\s*\(\s*max-width:\s*360px\s*\)/);
+    expect(subareas).not.toMatch(/@container\s+chat\s*\(\s*max-width:\s*480px\s*\)/);
+    expect(subareas).toMatch(/@container\s+chat\s*\(\s*max-width:\s*360px\s*\)/);
+
+    expect(shell).not.toMatch(/\[data-context=members\][^{]*--detail-width/);
+    expect(ruleBody(shell, ".ws-main")).not.toMatch(/transition:/);
+    expect(ruleBody(shell, ".im-chat")).not.toMatch(/transition:/);
+    expect(ruleBody(shell, ".im-context")).not.toMatch(/transition:/);
+  });
 });

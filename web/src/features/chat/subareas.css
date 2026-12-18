@@ -207,7 +207,7 @@
   .subarea-bar > span { max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .subarea-bar button { padding-inline: 4px; }
 }
-@container chat (max-width: 480px) {
+@container chat (max-width: 360px) {
   .message-subarea {
     margin-inline: 12px;
     max-width: calc(100% - 24px);

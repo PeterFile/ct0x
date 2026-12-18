@@ -113,12 +113,11 @@
   background: var(--color-panel);
   box-shadow: -1px 0 var(--color-rule);
   border-top: var(--border-rule);
-  --detail-width: clamp(340px, 33vw, 520px);
+  --detail-width: clamp(340px, 28vw, 440px);
 }
 .ws-shell[data-workspace=true] .ws-main { grid-template-rows: minmax(0, 1fr); }
 .ws-shell[data-layout=split] { grid-template-columns: 0 minmax(0, 1fr); }
 .ws-shell[data-context] .ws-main { grid-template-columns: minmax(0, 1fr) min(var(--detail-width), 49%); }
-.ws-shell:is([data-context=members], [data-context=decisions], [data-context=history]) .ws-main { --detail-width: clamp(320px, 25vw, 400px); }
 .ws-shell[data-context=terminal] .ws-main { --detail-width: 49%; }
 .im-header-slot { grid-area: 1 / 1 / 2 / -1; min-width: 0; z-index: calc(var(--layer-heading) + 1); }
 .im-chat, .im-context { display: flex; flex-direction: column; min-width: 0; min-height: 0; }

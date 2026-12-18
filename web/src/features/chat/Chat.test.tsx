@@ -1220,3 +1220,71 @@ it("按住滚动条期间保持可见，松开后自动隐藏；隐藏面板或�
     vi.useRealTimers();
   }
 });
+
+it("右侧面板开关导致宽度变化时在绘制前同步恢复底部与阅读锚点且不触发滚动条闪烁", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(message)));
+  const view = render(<Chat {...chat([member]).props} layoutSignal="full:" />);
+  const row = await screen.findByRole("article");
+  const history = screen.getByRole("region", { name: "消息时间线" });
+  let width = 840, height = 240, content = 900, top = 0, rowY = 260;
+  Object.defineProperties(history, {
+    clientWidth: { get: () => width },
+    clientHeight: { get: () => height },
+    scrollHeight: { get: () => content },
+    scrollTop: { get: () => top, set: value => { top = Math.max(0, Math.min(value, content - height)); } },
+  });
+  history.getBoundingClientRect = () => new DOMRect(0, 100, width, height);
+  row.getBoundingClientRect = () => new DOMRect(0, 100 + rowY - top, width, 120);
+
+  view.rerender(<Chat {...chat([member]).props} layoutSignal="full:init" />);
+  expect(history.scrollTop).toBe(660);
+
+  width = 520;
+  content = 1280;
+  view.rerender(<Chat {...chat([member]).props} layoutSignal="full:tasks" />);
+  expect(history.scrollTop).toBe(1040);
+  fireEvent.scroll(history);
+  expect(history).not.toHaveAttribute("data-scrolling");
+
+  width = 840;
+  content = 900;
+  top = 660;
+  view.rerender(<Chat {...chat([member]).props} layoutSignal="full:" />);
+  expect(history.scrollTop).toBe(660);
+  fireEvent.scroll(history);
+  expect(history).not.toHaveAttribute("data-scrolling");
+
+  vi.useFakeTimers();
+  try {
+    history.scrollTop = 280;
+    fireEvent.scroll(history);
+    expect(row.getBoundingClientRect().top - history.getBoundingClientRect().top).toBe(-20);
+    act(() => { vi.advanceTimersByTime(900); });
+    expect(history).not.toHaveAttribute("data-scrolling");
+
+    width = 520;
+    content = 1280;
+    rowY = 420;
+    view.rerender(<Chat {...chat([member]).props} layoutSignal="full:history" />);
+    expect(history.scrollTop).toBe(440);
+    expect(row.getBoundingClientRect().top - history.getBoundingClientRect().top).toBe(-20);
+    fireEvent.scroll(history);
+    expect(history).not.toHaveAttribute("data-scrolling");
+
+    width = 840;
+    content = 900;
+    rowY = 260;
+    view.rerender(<Chat {...chat([member]).props} layoutSignal="full:" />);
+    expect(history.scrollTop).toBe(280);
+    expect(row.getBoundingClientRect().top - history.getBoundingClientRect().top).toBe(-20);
+    fireEvent.scroll(history);
+    expect(history).not.toHaveAttribute("data-scrolling");
+
+    content = 720;
+    top = 480;
+    fireEvent.scroll(history);
+    expect(history).not.toHaveAttribute("data-scrolling");
+  } finally {
+    vi.useRealTimers();
+  }
+});
