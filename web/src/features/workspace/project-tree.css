@@ -66,6 +66,7 @@
   padding: 0 8px 16px;
   overflow-x: hidden;
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 .project-banner {
   display: flex;
@@ -292,3 +293,6 @@
 .project-tools .channel-tool[aria-expanded=true] svg { color: var(--color-heading); }
 .project-tools .channel-tool:focus-visible { outline-offset: 0; }
 @media (max-width: 54rem) { .project-tools { display: none; } }
+@media (width < 44rem) {
+  .channel-list { scrollbar-gutter: auto; }
+}

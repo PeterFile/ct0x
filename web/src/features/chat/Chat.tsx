@@ -12,7 +12,7 @@ import { DecisionCard, pendingDecisionAnswer, useDecisionExpiry } from "../inbox
 import { inlineDecisionKind } from "../inbox/inboxData";
 import { MemberAvatar, MemberNameTrigger } from "../members/MemberAvatar";
 import { CollectExperience, ExperienceSelection } from "./CollectExperience";
-import { useFeed, useTimeline } from "./history";
+import { useFeed, useScrollReveal, useTimeline } from "./history";
 import { useMessageRecovery } from "./MessageRecovery";
 import { ChangeSummary } from "../changes/ChangeSummary";
 import { useReplyChanges, type ChangeScope } from "../changes/useReplyChanges";
@@ -158,6 +158,7 @@ export function Chat({
   const policy = useQuery<Policy>(policyAttempt ? path + "/policy" : "", policyRevision + policyAttempt);
   const feed = useFeed(path, messageRevision, activityFresh, subareaId);
   const timeline = useTimeline(path, visible, feed, jump, subareaId, onLocate);
+  const scrollReveal = useScrollReveal(timeline.list, visible, streamKey(path, subareaId), timeline.rememberScroll);
   const hasAnswers = feed.items.some(item => item.source_kind === "local_user_policy" && item.reply_to_message_id);
   const hasEntries = feed.items.some(item => item.subarea_entry);
   useEffect(() => {
@@ -410,7 +411,7 @@ export function Chat({
     uploads.length || (pending && !writing) || failure;
 
   return <div className="discussion-feed">
-    <div className="message-history" ref={timeline.list} onScroll={timeline.rememberScroll} role="region" aria-label="消息时间线" tabIndex={0}>
+    <div className="message-history" ref={timeline.list} onScroll={scrollReveal.onScroll} onPointerDown={scrollReveal.onPointerDown} role="region" aria-label="消息时间线" tabIndex={0}>
       <div className="message-stream" ref={timeline.stream}>
         {feed.ready && !feed.gaps.has(feed.items[0]?.sequence) && <div className="channel-welcome">
           <span><Icon name="hash" size={30} /></span>

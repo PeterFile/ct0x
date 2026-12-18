@@ -15,6 +15,21 @@
   overflow-anchor: none;
   overscroll-behavior: contain;
   scroll-padding-block: 28px;
+  scrollbar-gutter: stable;
+  scrollbar-color: transparent transparent;
+}
+.message-history::-webkit-scrollbar-thumb,
+.message-history::-webkit-scrollbar-thumb:hover {
+  background: transparent;
+}
+.message-history[data-scrolling="true"] {
+  scrollbar-color: var(--color-scrollbar) transparent;
+}
+.message-history[data-scrolling="true"]::-webkit-scrollbar-thumb {
+  background: var(--color-scrollbar);
+}
+.message-history[data-scrolling="true"]::-webkit-scrollbar-thumb:hover {
+  background: var(--color-scrollbar-hover);
 }
 
 .message-history:focus-visible { outline-offset: -2px; }
@@ -1029,4 +1044,8 @@
   }
   .chat-attachments .chat-preview-link :is(img, svg) { width: 28px; height: 28px; }
   .chat-attachments .chat-preview-link > span { min-width: 0; }
+}
+
+@media (width < 44rem) {
+  .message-history { scrollbar-gutter: auto; }
 }
