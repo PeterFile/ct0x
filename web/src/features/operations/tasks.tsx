@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
@@ -17,6 +17,7 @@ import { taskStates, taskStatusLabel, taskStatusState } from "./task-status";
 import { useTaskDrafts, type TaskDraft, type TaskDrafts } from "./task-draft";
 import { summarizeTaskSourceTitle, TaskSourceLink, TaskSourcePicker } from "./TaskSources";
 import { TaskCollaboration } from "./task-collaboration";
+import { MemberWork } from "../members/MemberWork";
 import { TaskChanges } from "../changes/ChangeHistory";
 
 export const runStates = {
@@ -332,66 +333,75 @@ function TaskDetailsView(props: TaskProps) {
     if (item.task_id === task.id && item.task_revision === task.revision &&
         item.project_id === task.project_id && item.channel_id === task.channel_id) decisions.set(item.id, item);
   }
-  const originMessage = task.mandate?.origin_message_id;
+  const originMessage = task.origin_message_id || task.mandate?.origin_message_id;
   const state = taskStatusState(task);
-  const metaRows: ReadonlyArray<readonly [string, ReactNode]> = [
-    ["补充要求", task.requirement],
-    ["负责成员", task.assignee_member_id && <MemberName id={task.assignee_member_id} distinguish>
-      {context.members.find(member => member.id === task.assignee_member_id)?.name || "成员不可见"}
-    </MemberName>],
-    ["完成时间", timestamp(task.completed_at)],
-    ["交接", !done && task.handover_pending ? "等待指定接手成员" : undefined],
-    ["停止原因", task.cancel_reason],
-  ];
-  const hasMeta = metaRows.some(([, item]) => item !== undefined && item !== null && item !== "");
-  const hasQuickActions = Boolean(context.onDiscussTask || (originMessage && context.onMessageJump));
+  const work = useContext(MemberWork);
+  const owner = context.members.find(member => member.id === task.assignee_member_id);
+  const changes = useRef<HTMLDetailsElement>(null);
+  const attempts = useRef<HTMLDetailsElement>(null);
+  const [requirements, setRequirements] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
+  function reveal(node: HTMLDetailsElement | null) {
+    if (!node) return;
+    node.open = true;
+    node.querySelector("summary")?.focus({ preventScroll: true });
+    node.scrollIntoView?.({ block: "start" });
+  }
   return <>
-    <div className="task-hero-card">
-      <div className="ops-subject">
-        <span className="task-hero-icon" data-assigned={Boolean(task.assignee_member_id)}>
-          {task.assignee_member_id ? <Avatar id={task.assignee_member_id} size={40} /> : <Icon name="tasks" size={20} />}
-        </span>
-        <div className="task-hero-head">
-          <h3>{task.title}</h3>
-          <div className="ops-subject-meta">
-            <span className="ui-badge" data-state={state} data-tone={badgeTone(state)}>{taskStatusLabel(task)}</span>
-            <span className="task-rev-pill">任务版本 {task.revision}</span>
-          </div>
-        </div>
+    <div className="task-overview">
+      <h3 title={task.title}>{task.title}</h3>
+      <div className="task-byline">
+        <span className="ui-badge" data-state={state} data-tone={badgeTone(state)}>{taskStatusLabel(task)}</span>
+        <span>负责人 {owner ? <MemberName id={owner.id} distinguish>{owner.name}</MemberName> : task.assignee_member_id ? "成员不可见" : "待分派"}</span>
+        {shortTimestamp(task.created_at) && <time dateTime={task.created_at}>创建于 {shortTimestamp(task.created_at)}</time>}
       </div>
-      {task.description && <p className="ops-prose task-description">{task.description}</p>}
-      {hasQuickActions && <div className="button-row task-quick-actions">
-        {context.onDiscussTask && <button type="button" className="button-secondary" onClick={() => context.onDiscussTask?.({ id: task.id, title: task.title })}>
-          <Icon name="reply" size={15} /> 在频道引用任务
+      <div className="task-shortcuts">
+        <button type="button" aria-expanded={requirements} onClick={() => {
+          setRequirements(!requirements);
+          if (body.current) body.current.scrollTop = 0;
+        }}><Icon name="edit" size={14} />查看需求</button>
+        <button type="button" aria-label="查看任务变更" onClick={() => reveal(changes.current)}><Icon name="changes" size={14} />查看变更</button>
+        <button type="button" onClick={() => owner && work ? work.onRuns(owner) : reveal(attempts.current)}><Icon name="runs" size={14} />运行日志</button>
+      </div>
+    </div>
+    <div className="task-body" ref={body}>
+      {requirements && <section className="task-requirements" aria-label="任务需求">
+        <p className="ops-prose">{task.description || task.mandate?.description || task.mandate?.objective || task.title}</p>
+        {task.requirement && <p className="ops-prose">{task.requirement}</p>}
+      </section>}
+      {!done && task.handover_pending && <p role="status">等待指定接手成员</p>}
+      {task.completed_at && <div className="task-byline"><span>完成时间</span>{timestamp(task.completed_at)}</div>}
+      {task.cancel_reason && <p className="ops-prose">{task.cancel_reason}</p>}
+      {[...decisions.values()].map(item => <DecisionCard key={`${item.id}:${item.version}`} decision={item} members={context.members}
+        request={context.request} onAnswer={() => context.onDecisionChange?.()} />)}
+      <div className="button-row task-quick-actions">
+        {context.onDiscussTask && <button type="button" className="button-link" onClick={() => context.onDiscussTask?.({ id: task.id, title: task.title })}>
+          <Icon name="reply" size={14} /> 在频道引用任务
         </button>}
-        {originMessage && context.onMessageJump &&
-          <button type="button" className="button-secondary" onClick={() => context.onMessageJump?.({
-            project_id: task.project_id, channel_id: task.channel_id, message_id: originMessage,
-          })}><Icon name="thread" size={15} /> 查看开工原话</button>}
-      </div>}
+        {originMessage && context.onMessageJump && <button type="button" className="button-link" onClick={() => context.onMessageJump?.({
+          project_id: task.project_id, channel_id: task.channel_id, message_id: originMessage,
+        })}><Icon name="thread" size={14} /> 查看开工原话</button>}
+      </div>
+      <div className="ops-disclosures">
+        <TaskChanges context={context} taskId={task.id} ref={changes} />
+        <TaskCollaboration {...props} assigned={assigned} />
+        <Attempts {...props} ref={attempts} />
+        <Inputs {...props} assigned={assigned} />
+        {!done && <details className="task-danger-disclosure"><summary className="danger"><Icon name="stop" size={16} />停止任务</summary>
+          <Form onSubmit={data => write.send<Task>(path + "/cancel", "POST", { reason: optional(data, "reason") },
+            result => `任务状态：${taskStates[result.status]}。执行资源以终态回执为准。`)}>
+            <Field name="reason" label="停止原因" />
+            <Submit busy={write.busy} label="确认停止任务" tone="danger-solid" />
+          </Form>
+        </details>}
+      </div>
+      <details className="technical-facts"><summary>更多详情</summary>
+        <Facts rows={[
+          ["任务版本", task.revision], ["任务 ID", task.id], ["当前执行", task.active_attempt_id],
+          ["完成执行", task.completed_attempt_id], ["分派 ID", task.assignment?.id],
+        ]} />
+      </details>
     </div>
-    {[...decisions.values()].map(item => <DecisionCard key={`${item.id}:${item.version}`} decision={item} members={context.members}
-      request={context.request} onAnswer={() => context.onDecisionChange?.()} />)}
-    {hasMeta && <div className="task-meta-card">
-      <Facts rows={metaRows} />
-    </div>}
-    <div className="ops-disclosures">
-      <TaskChanges context={context} taskId={task.id} />
-      <TaskCollaboration {...props} assigned={assigned} />
-      <Attempts {...props} />
-      <Inputs {...props} assigned={assigned} />
-      {!done && <details className="task-danger-disclosure"><summary className="danger"><Icon name="stop" size={16} />停止任务</summary>
-        <Form onSubmit={data => write.send<Task>(path + "/cancel", "POST", { reason: optional(data, "reason") },
-          result => `任务状态：${taskStates[result.status]}。执行资源以终态回执为准。`)}>
-          <Field name="reason" label="停止原因" />
-          <Submit busy={write.busy} label="确认停止任务" tone="danger-solid" />
-        </Form>
-      </details>}
-    </div>
-    <TechnicalFacts rows={[
-      ["任务 ID", task.id], ["当前执行", task.active_attempt_id], ["完成执行", task.completed_attempt_id],
-      ["分派 ID", task.assignment?.id],
-    ]} />
   </>;
 }
 
@@ -401,12 +411,12 @@ const WorktreeDiscardDialog = lazy(() => import("./WorktreeDiscardDialog"));
 
 type OpenWorktreeDialog = { attempt: string; kind: "review" | "discard" };
 
-function Attempts({ context, write, path, task }: TaskProps) {
+function Attempts({ context, write, path, task, ref }: TaskProps & { ref: React.Ref<HTMLDetailsElement> }) {
   const endpoint = path + "/attempts";
   const attempts = usePage<Attempt>(context, endpoint);
   const [worktreeDialog, setWorktreeDialog] = useState<OpenWorktreeDialog>();
   const canStart = task.startable && !task.handover_pending && (task.status === "queued" || task.status === "failed");
-  return <details><summary><Icon name="runs" size={16} />执行记录与工作树</summary>
+  return <details ref={ref}><summary><Icon name="runs" size={16} />执行记录与工作树</summary>
     <section>
       <Data {...attempts}>
         {attempts.data?.items.length ? attempts.data.items.map(attempt => <article key={attempt.id} className="task-item-card">

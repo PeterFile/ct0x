@@ -13,9 +13,9 @@ export function ProjectChanges({ context }: Props) {
   return <History key={context.changesAccessRevision} context={context} />;
 }
 
-export function TaskChanges({ context, taskId }: Props & { taskId: string }) {
+export function TaskChanges({ context, taskId, ref }: Props & { taskId: string; ref?: React.Ref<HTMLDetailsElement> }) {
   const [open, setOpen] = useState(false);
-  return <details onToggle={event => setOpen(event.currentTarget.open)}>
+  return <details ref={ref} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary><Icon name="changes" />任务变更</summary>
     {open && <History key={context.changesAccessRevision} context={context} taskId={taskId} />}
   </details>;
