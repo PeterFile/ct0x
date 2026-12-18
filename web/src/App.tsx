@@ -102,7 +102,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [taskReference, setTaskReference] = useState<{ path: string; ticket: number; task: Pick<Task, "id" | "title"> }>();
   const [detailArea, setDetailArea] = useState<string>();
   const [detailFooter, setDetailFooter] = useState<HTMLDivElement | null>(null);
-  const [focusedTask, setFocusedTask] = useState<string>();
+  const [focusedTask, setFocusedTask] = useState<{ id: string; ticket: number }>();
   const [focusedRun, setFocusedRun] = useState<PanelContext["focusedRun"]>();
   const [focusedMember, setFocusedMember] = useState<{ path: string; member: Member }>();
   const chatUploads = useChatUploads();
@@ -398,7 +398,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }
 
   function openTask(id: string) {
-    setFocusedTask(id);
+    if (panel !== "tasks" || detailArea !== id) setFocusedTask({ id, ticket: ++ticket.current });
     setFocusedMember(undefined);
     setPanel("tasks");
   }
@@ -525,12 +525,12 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const operations = Operations && (page && page in globalOperations ? page as OperationsSection : scopedPage);
   const operationScope = operations === "changes" ? { project_id: projectId } : scope;
   const sessionRevision = operations === "sessions" ? projectRevision + channelRevision + Number(status === "live") : 0;
-  const operationPanel = Operations && operations ? <Operations key={`${operations}:${page ? "" : path}`} section={operations}
+  const operationPanel = Operations && operations ? <Operations key={`${operations}:${page ? "" : path}:${operations === "tasks" ? focusedTask?.ticket : ""}`} section={operations}
     scope={page ? undefined : scope}
     terminalLocation={operations === "terminal" ? [project?.name, channel?.name].filter(Boolean).join(" / ") : undefined}
     members={page ? emptyMembers : members.data ?? emptyMembers}
     onTaskVisible={operations === "tasks" ? setDetailArea : undefined}
-    focusedTask={operations === "tasks" ? focusedTask : undefined}
+    focusedTask={operations === "tasks" ? focusedTask?.id : undefined}
     focusedRun={operations === "runs" ? focusedRun : undefined}
     taskDecisions={operations === "tasks" && !scopeArchived ? [
       ...(decisions.error ? [] : channelItems), ...(answers ?? []),
