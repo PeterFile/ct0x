@@ -21,3 +21,12 @@ func TestRouteNeedsNoPermissionProposal(t *testing.T) {
 	}
 	reject(t, req, strings.NewReader(`{"workspace_need":"write",`+response[1:]))
 }
+
+func TestInstructionsGuideConciseGoalSummary(t *testing.T) {
+	text := routeproposal.Instructions()
+	for _, want := range []string{"goal_summary", "concise", "short task title", "verbatim"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("分流指令缺少 %q: %s", want, text)
+		}
+	}
+}

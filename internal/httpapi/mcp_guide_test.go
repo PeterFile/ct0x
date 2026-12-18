@@ -47,7 +47,7 @@ func TestMCPToolGuideSchema(t *testing.T) {
 		domain.ToolListMembers:           {"teammates", "only when"},
 		domain.ToolCreateMember:          {"invite_member_id", "profile_id", "task_id", "source_message_id", "delegate_work"},
 		domain.ToolPublishRunExplanation: {"public", "searchable", "reasoning"},
-		domain.ToolCreateTask:            {"default responder", "requirement_quote", "verbatim", "requirement_message_id", "assignee_member_id", "handoff_files", "relative"},
+		domain.ToolCreateTask:            {"default responder", "concise", "short", "requirement_quote", "verbatim", "requirement_message_id", "assignee_member_id", "handoff_files", "relative"},
 	}
 	seen := make(map[string]bool)
 	for _, tool := range memberTools {
@@ -68,6 +68,17 @@ func TestMCPToolGuideSchema(t *testing.T) {
 		}
 		if want, err := json.Marshal(tool.Schema); err != nil || !bytes.Equal(schema, want) {
 			t.Errorf("%s 参数定义与实际工具不符 %s", tool.Name, schema)
+		}
+		if tool.Name == domain.ToolCreateTask {
+			var parsed toolSchema
+			if err := json.Unmarshal(schema, &parsed); err != nil || parsed.Properties == nil {
+				t.Fatalf("create_task 参数定义解析失败 %v", err)
+			}
+			titleDesc := (*parsed.Properties)["title"].Description
+			if titleDesc == "" || strings.IndexFunc(titleDesc, func(r rune) bool { return unicode.Is(unicode.Han, r) }) >= 0 ||
+				!strings.Contains(strings.ToLower(titleDesc), "concise") || !strings.Contains(strings.ToLower(titleDesc), "verbatim") {
+				t.Errorf("create_task title 字段缺少简洁英文说明 %q", titleDesc)
+			}
 		}
 	}
 }

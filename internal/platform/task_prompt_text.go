@@ -54,11 +54,16 @@ func chatTaskPromptText(r domain.Reader, scope domain.Scope, request domain.Mess
 	if err != nil {
 		return out, err
 	}
+	fallback := request.Content
 	if (goal.SourceKind == domain.SourceUser && goal.SenderID == domain.LocalUser) ||
 		(goal.SourceKind == domain.SourceMember && goal.ID == request.ReplyToMessageID) {
+		fallback = goal.Content
 		out.Title = taskRouteTitle(goal.Content)
 		out.Description += "\n" + goal.Content
 		out.DescriptionSources = append(out.DescriptionSources, goal.ID)
+	}
+	if sources.GoalSummary != "" {
+		out.Title = compactTaskTitle(sources.GoalSummary, fallback)
 	}
 	if sources.RequirementQuote == "" || sources.RequirementMessageID == "" {
 		return out, nil

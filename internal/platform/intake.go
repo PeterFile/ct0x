@@ -161,15 +161,17 @@ func extractTask(r domain.Reader, source domain.Message, proposed routeproposal.
 		return candidate, nil
 	}
 	candidate.sources.GoalSummary = route.GoalSummary
+	fallback := source.Content
 	if objective.ID != "" {
 		_, revision, err := currentTaskTextSource(r, source, objective.ID)
 		if err != nil {
 			return candidate, err
 		}
-		candidate.input.Title = taskRouteTitle(objective.Content)
+		fallback = objective.Content
 		candidate.input.Description += "\n" + objective.Content
 		candidate.sources.ObjectiveMessageID, candidate.sources.ObjectiveRevision = objective.ID, revision
 	}
+	candidate.input.Title = compactTaskTitle(route.GoalSummary, fallback)
 	candidate.input.Description += "\n目标摘要：" + route.GoalSummary
 	if requirement := route.Requirement; requirement != nil {
 		original, revision, err := currentRouteRequirement(r, source, *requirement)
