@@ -319,6 +319,10 @@ function CreateTaskForm({ context, write, path, drafts, onSelect }: ViewProps & 
 
 function TaskDetailsView(props: TaskProps) {
   const { task, path, write, context } = props;
+  useLayoutEffect(() => {
+    context.onTaskVisible?.(task.id);
+    return () => context.onTaskVisible?.();
+  }, [task.id, context.onTaskVisible]);
   const done = isTaskDone(task);
   const assigned = !done && !task.handover_pending && task.mandate?.status === "active" &&
     task.assignment?.status === "active" && task.assignment.mandate_id === task.mandate.id;

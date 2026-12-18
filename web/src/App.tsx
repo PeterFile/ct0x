@@ -100,6 +100,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [jump, setJump] = useState<Target>();
   const [mention, setMention] = useState<Target>();
   const [taskReference, setTaskReference] = useState<{ path: string; ticket: number; task: Pick<Task, "id" | "title"> }>();
+  const [detailArea, setDetailArea] = useState<string>();
+  const [detailFooter, setDetailFooter] = useState<HTMLDivElement | null>(null);
   const [focusedTask, setFocusedTask] = useState<string>();
   const [focusedRun, setFocusedRun] = useState<PanelContext["focusedRun"]>();
   const [focusedMember, setFocusedMember] = useState<{ path: string; member: Member }>();
@@ -527,6 +529,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     scope={page ? undefined : scope}
     terminalLocation={operations === "terminal" ? [project?.name, channel?.name].filter(Boolean).join(" / ") : undefined}
     members={page ? emptyMembers : members.data ?? emptyMembers}
+    onTaskVisible={operations === "tasks" ? setDetailArea : undefined}
     focusedTask={operations === "tasks" ? focusedTask : undefined}
     focusedRun={operations === "runs" ? focusedRun : undefined}
     taskDecisions={operations === "tasks" && !scopeArchived ? [
@@ -561,10 +564,12 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const savedSearch = path ? historySessions.get(path)?.page : undefined;
   const contextId = path ? memberPanel ? "members" : panel : undefined;
   const layoutSignal = `${layout}:${contextId ?? ""}:${showSplitSubarea ? "subarea" : ""}`;
-  const renderChat = (areaId: string | undefined, primary: boolean) => {
+  const renderChat = (areaId: string | undefined, primary: boolean, composerOnly = false) => {
     const areaLocation = streamKey(path, areaId);
-    const areaDecisions = primary ? primaryDecisionsByMessage : splitDecisionsByMessage;
+    const areaDecisions = composerOnly ? decisionsFor(areaId) : primary ? primaryDecisionsByMessage : splitDecisionsByMessage;
     return <Chat key={`${areaLocation}:${restoredChat}`} path={path} subareaId={areaId} onLocate={locateMessage}
+      composerOnly={composerOnly}
+      composerHost={primary && areaId && detailArea === areaId && operations === "tasks" ? detailFooter : null}
       renderSubarea={areaId ? undefined : id => {
         const task = taskById.get(id);
         return task && <SubareaEntry task={task} context={subareas} />;
@@ -575,10 +580,10 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       policyRevision={revision("policy", scope)}
       messageRevision={revision("message", scope) + revision("delivery", scope) + revision("turn", scope)}
       inbox={summary.byPath.get(areaLocation)} onRead={markRead}
-      visible={primary ? !inbox && !page && (!mobile || (pane === "chat" && !panel)) : !inbox && showSplitSubarea}
+      visible={composerOnly ? false : primary ? !inbox && !page && (!mobile || (pane === "chat" && !panel)) : !inbox && showSplitSubarea}
       layoutSignal={primary ? layoutSignal : layout}
-      jump={jump?.path === path && jump.subareaId === areaId ? jump : undefined}
-      mention={mention?.path === path && mention.subareaId === areaId ? mention : undefined}
+      jump={!composerOnly && jump?.path === path && jump.subareaId === areaId ? jump : undefined}
+      mention={!composerOnly && mention?.path === path && mention.subareaId === areaId ? mention : undefined}
       taskReference={primary && taskReference?.path === path ? taskReference : undefined}
       onTaskReferenced={primary ? ticket => setTaskReference(current => current?.ticket === ticket ? undefined : current) : undefined}
       onOpenTask={openTask}
@@ -754,7 +759,12 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       revision={revision("message", scope)} sessions={historySessions} tasks={taskById}
       request={searchRequest?.path === path ? searchRequest : undefined}
       onClose={closeContext} onJump={channelJump} onLocate={locateMessage} /> :
-      scopedPage ? operationPanel : contextPanel && path && (contextPanel !== "member" || activeMember) ? <>
+      scopedPage === "tasks" ? <div className="task-panel">
+        {operationPanel}
+        {detailArea && <div className="task-footer" ref={setDetailFooter} role="group" aria-label="子区讨论">
+          {detailArea !== primarySubareaId && renderChat(detailArea, false, true)}
+        </div>}
+      </div> : scopedPage ? operationPanel : contextPanel && path && (contextPanel !== "member" || activeMember) ? <>
       <header className="im-context-header">
         <Icon name={contextPanel === "history" ? "search" : contextPanel === "member" ? "journal" : contextPanel} />
         <h2>{contextPanel === "member" && activeMember ? `${activeMember.name || "成员"} · 历史记录` : contextPanels[contextPanel]}</h2>

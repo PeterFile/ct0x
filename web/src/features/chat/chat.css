@@ -1065,3 +1065,29 @@
 @media (width < 44rem) {
   .message-history { scrollbar-gutter: auto; }
 }
+
+.im-context > section:has(> .task-panel) {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.task-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.task-panel > .ops {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.task-footer {
+  container: chat / inline-size;
+  flex: none;
+  border-top: var(--border-rule);
+  padding-top: 10px;
+}
+.task-footer .discussion-composer { padding-inline: 10px; }
+.task-footer .composer-context { max-height: 23dvh; overflow-y: auto; }
