@@ -181,6 +181,10 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
   const [query, setQuery] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
   const count = context.questions.filter(item => item.subarea_id).length;
+  const active = context.tasks?.filter(task => task.status !== "completed" || task.pause_state);
+  const summary = context.error ? "读取失败" : count ? count + " 项待答" :
+    active?.length === 1 ? taskStatusLabel(active[0]) : active?.length ? active.length + " 个活跃" :
+    context.tasks?.length ? "全部完成" : "";
   useLayoutEffect(() => {
     if (!open) return;
     const position = () => {
@@ -207,13 +211,17 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
     context.onOpen(id);
   } };
   return <>
-    <button ref={trigger} type="button" className="subarea-trigger" aria-label="子区" title="子区" aria-haspopup="dialog" aria-expanded={open}
-      aria-description={count ? count + " 项待答" : undefined} onClick={() => {
+    <button ref={trigger} type="button" className="subarea-trigger" aria-label="子区" title={summary ? "子区 · " + summary : "子区"} aria-haspopup="dialog" aria-expanded={open}
+      aria-description={summary || undefined} onClick={() => {
         setCreating(false);
         setQuery("");
         onBrowse();
         setOpen(true);
-      }}><Icon name="thread" />{count > 0 && <span className="notification-count">{count}</span>}</button>
+      }}>
+      <Icon name="thread" size={16} />子区
+      {summary && <span className="subarea-summary" data-attention={!!count}>{summary}</span>}
+      {count > 0 && <span className="notification-count">{count}</span>}
+    </button>
     {open && <dialog ref={dialog} className="ui-dialog subarea-dialog" aria-label="子区" onClose={() => { setOpen(false); trigger.current?.focus(); }}
       onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
       <header className="ui-dialog-header">
