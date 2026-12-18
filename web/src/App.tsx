@@ -7,7 +7,7 @@ import { useCatalog, useQuery } from "./api/queries";
 import type { AgentProfile, AnswerInput, Channel, Decision, EventType, InboxChannel, Member, Message, MessageResult, Project, ProviderStatus, Scope, ScopeDeleteReceipt, Task, Workspace } from "./api/types";
 import { MemberIdentities } from "./Avatar";
 import { MemberActivity } from "./features/members/MemberActivity";
-import { MemberWork } from "./features/members/MemberWork";
+import { MemberWork, MemberWorkPanel } from "./features/members/MemberWork";
 import { Icon } from "./Icon";
 import { AppShell } from "./shell/AppShell";
 import { clearSentSubarea, SubareaBar, SubareaEntry, Subareas, type SubareaContext } from "./features/chat/Subareas";
@@ -29,7 +29,7 @@ import { ProjectTree } from "./features/workspace/ProjectTree";
 
 const globalOperations = { usage: "工作区用量", runs: "Agent 运行日志", skills: "技能库", providers: "Agent", reconcile: "执行对账" } as const;
 const channelOperations = { tasks: "任务", sessions: "会话", terminal: "终端", changes: "项目变更", experiences: "项目经验", skills: "项目技能" } as const;
-const contextPanels = { invite: "成员", members: "成员", history: "搜索历史", decisions: "本频道待决" } as const;
+const contextPanels = { invite: "成员", members: "成员", member: "成员历史", history: "搜索历史", decisions: "本频道待决" } as const;
 const channelPanels = { ...contextPanels, ...channelOperations };
 const channelToolGroups = [
   { label: "协作", tools: ["changes", "experiences", "skills"] },
@@ -37,7 +37,8 @@ const channelToolGroups = [
 ] as const satisfies ReadonlyArray<{ label: string; tools: ReadonlyArray<keyof typeof channelOperations> }>;
 type OperationsSection = keyof typeof globalOperations | keyof typeof channelOperations;
 type OperationsProps = PanelContext & { section: OperationsSection; onClose?: () => void; closeLabel?: string };
-type Panel = keyof typeof channelPanels;
+type ActivePanel = keyof typeof channelPanels;
+type Panel = Exclude<ActivePanel, "member">;
 type GlobalPage = "profiles" | "journal" | keyof typeof globalOperations;
 type Selection = { projectId?: string; subareaId?: string; channels: Record<string, string> };
 type Target = { path: string; id: string; ticket: number };
@@ -83,19 +84,21 @@ const operationEvents: Record<OperationsSection, readonly EventType[]> = {
 export function App({ Operations = OperationsPanel }: { Operations?: ComponentType<OperationsProps> } = {}) {
   const [selection, setSelection] = useState(() => readLocal<Selection>(selectionKey, { channels: {} }));
   const [page, setPage] = useState<GlobalPage>();
-  const [panel, setPanel] = useState<Panel>();
+  const [panel, setPanel] = useState<ActivePanel>();
   const [pane, setPane] = useState<"list" | "chat">(selection.projectId ? "chat" : "list");
   const [jump, setJump] = useState<Target>();
   const [mention, setMention] = useState<Target>();
   const [taskReference, setTaskReference] = useState<{ path: string; ticket: number; task: Pick<Task, "id" | "title"> }>();
   const [focusedTask, setFocusedTask] = useState<string>();
   const [focusedRun, setFocusedRun] = useState<PanelContext["focusedRun"]>();
+  const [focusedMember, setFocusedMember] = useState<{ path: string; member: Member }>();
   const chatUploads = useChatUploads();
   const taskDrafts = useTaskDrafts();
   const [focusedDecision, setFocusedDecision] = useState<string>();
   const [inbox, setInbox] = useState<{ focused?: string; prior: Element | null }>();
   const [origins, setOrigins] = useState<{
-    selection: Selection; pane: typeof pane; panel?: Panel; page?: GlobalPage; path: string;
+    selection: Selection; pane: typeof pane; panel?: ActivePanel; page?: GlobalPage; path: string;
+    focusedMember?: { path: string; member: Member };
     prior: Element | null; restorePosition: () => void;
   }[]>([]);
   const [restoredChat, setRestoredChat] = useState(0);
@@ -150,6 +153,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const workspace = useQuery<Workspace>(`${api}/workspace`, 0);
   const members = useCatalog<Member>(path ? `${path}/members?include_left=true` : "", revision("member", scope));
   const memberPanel = panel === "members" || panel === "invite";
+  const activeMember = panel === "member" && focusedMember?.path === path
+    ? members.data?.find(item => item.id === focusedMember.member.id) ?? focusedMember.member : undefined;
   const profiles = useCatalog<AgentProfile>(page === "profiles" || memberPanel ? `${api}/agent-profiles` : "", revision("agent_profile"));
   const providers = useQuery<ProviderStatus[]>(page === "profiles" || memberPanel ? `${api}/providers` : "", revision("provider"));
   const decisionRevision = revision("decision") + projectRevision + revision("channel");
@@ -228,6 +233,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setSelection(next);
     setPage(undefined);
     setPanel(undefined);
+    setFocusedMember(undefined);
     setFocusedTask(undefined);
     setTaskReference(undefined);
     setFocusedDecision(undefined);
@@ -242,6 +248,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setSelection(next);
     setPane("chat");
     setPanel(undefined);
+    setFocusedMember(undefined);
     setFocusedTask(undefined);
     setMention(undefined);
     setTaskReference(undefined);
@@ -278,6 +285,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setPane(next);
     setPage(undefined);
     setPanel(undefined);
+    setFocusedMember(undefined);
     setJump(undefined);
     setMention(undefined);
   }
@@ -289,7 +297,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
 
   function jumpFromInbox(target: Scope & { subarea_id?: string }, message: string, decision?: string) {
     if (!target.channel_id || !inbox) return;
-    setOrigins([...origins, { selection, pane, panel, page, path, prior: inbox.prior, restorePosition: captureReadingPosition(location) }]);
+    setOrigins([...origins, { selection, pane, panel, page, path, focusedMember, prior: inbox.prior, restorePosition: captureReadingPosition(location) }]);
     setInbox(undefined);
     navigate(target.project_id, target.channel_id, message, selection.channels, target.subarea_id);
     if (decision) {
@@ -306,7 +314,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     writeLocal(selectionKey, origin.selection);
     setPane(origin.pane);
     setPage(origin.page);
-    setPanel(origin.panel);
+    setPanel(origin.panel === "member" && origin.focusedMember?.path !== origin.path ? undefined : origin.panel);
+    setFocusedMember(origin.panel === "member" ? origin.focusedMember : undefined);
     setJump(undefined);
     returnFocus.current = { path: origin.path, composer: !!origin.prior?.matches(".composer-line textarea") };
     setRestoredChat(++ticket.current);
@@ -344,11 +353,13 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
 
   function openTask(id: string) {
     setFocusedTask(id);
+    setFocusedMember(undefined);
     setPanel("tasks");
   }
 
   function mentionMember(id: string) {
     setMention({ path, id, ticket: ++ticket.current });
+    setFocusedMember(undefined);
     setPanel(undefined);
   }
 
@@ -360,6 +371,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
 
   function channelJump(id: string) {
     setPanel(undefined);
+    setFocusedMember(undefined);
     setJump({ path, id, ticket: ++ticket.current });
   }
 
@@ -367,6 +379,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     if (!path) return;
     historySessions.set(path, { ...historySessions.get(path), input: value });
     setSearchFocused(false);
+    setFocusedMember(undefined);
     setPanel("history");
     setPane("chat");
     setSearchRequest({ path, term: value.trim(), ticket: ++ticket.current });
@@ -377,7 +390,12 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setSearchInput("");
     setSearchRequest(undefined);
     setSearchFocused(false);
-    if (panel === "history") setPanel(undefined);
+    if (panel === "history") closeContext();
+  }
+
+  function closeContext() {
+    setPanel(undefined);
+    setFocusedMember(undefined);
   }
 
   function sendResult(result: MessageResult) {
@@ -622,18 +640,19 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     context={contextPanel === "history" && inlineSearch && path ? <HistorySearch key={`${path}:history`} embedded path={path} members={members.data} channelName={channel?.name}
       revision={revision("message", scope)} sessions={historySessions} tasks={taskById}
       request={searchRequest?.path === path ? searchRequest : undefined}
-      onClose={() => setPanel(undefined)} onJump={channelJump} onLocate={locateMessage} /> :
-      scopedPage ? operationPanel : contextPanel && path ? <>
+      onClose={closeContext} onJump={channelJump} onLocate={locateMessage} /> :
+      scopedPage ? operationPanel : contextPanel && path && (contextPanel !== "member" || activeMember) ? <>
       <header className="im-context-header">
-        <Icon name={contextPanel === "history" ? "search" : contextPanel} />
-        <h2>{contextPanels[contextPanel]}</h2>
-        <button className="icon-button" aria-label="关闭详情" title="关闭详情" onClick={() => setPanel(undefined)}><Icon name="close" /></button>
+        <Icon name={contextPanel === "history" ? "search" : contextPanel === "member" ? "journal" : contextPanel} />
+        <h2>{contextPanel === "member" && activeMember ? `${activeMember.name || "成员"} · 历史记录` : contextPanels[contextPanel]}</h2>
+        <button className="icon-button" aria-label="关闭详情" title="关闭详情" onClick={closeContext}><Icon name="close" /></button>
       </header>
-      <div className="im-context-body" key={`${path}:${panel}`}>
+      <div className="im-context-body" key={contextPanel === "member" && activeMember ? `${path}:member:${activeMember.id}` : `${path}:${panel}`}>
         {memberPanel ? <Members path={path}
           onInviteDone={panel === "invite" ? () => setPanel(current => current === "invite" ? "members" : current) : undefined}
           members={members.data ?? emptyMembers} error={members.error} profiles={profiles.data ?? []}
           providers={providers.data ?? []} onMention={mentionMember} onMutation={() => { invalidate("member"); invalidate("decision"); }} /> :
+          panel === "member" && activeMember ? <MemberWorkPanel member={activeMember} onClose={closeContext} /> :
           panel === "history" ? <HistorySearch path={path} members={members.data} channelName={channel?.name} revision={revision("message", scope)}
             inputRef={historyInput} sessions={historySessions} tasks={taskById} onJump={channelJump} onLocate={locateMessage} /> :
           panel === "decisions" ? <div className="ws-stack">
@@ -650,9 +669,22 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     <MemberActivity runs={activity} fresh={activityFresh} offline={status === "offline"}
       decisions={decisions.error ? [] : channelDecisions}>
       <MemberWork value={{ revision: operationEvents.tasks.reduce((total, type) => total + revision(type, scope), 0), readOnly: scopeArchived,
+        administratorId: channel?.default_chat_member_id,
         decisionError: decisions.error, onMention: mentionMember, onQuestion: reopenDecision, onTask: openTask,
+        onHistory: member => {
+          setFocusedMember({ path, member });
+          setPanel("member");
+          setPane("chat");
+        },
+        onRuns: member => {
+          setFocusedRun({ member: member.id, name: member.name || "成员", target: "timeline" });
+          setFocusedMember(undefined);
+          setPage("runs");
+          setPanel(undefined);
+        },
         onRun: (member, id, target) => {
           setFocusedRun({ member: member.id, name: member.name || "成员", id, target });
+          setFocusedMember(undefined);
           setPage("runs");
           setPanel(undefined);
         } }}>{shell}</MemberWork>

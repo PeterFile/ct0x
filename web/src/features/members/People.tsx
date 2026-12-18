@@ -8,7 +8,7 @@ import { LiveStep, runTarget } from "../chat/LiveActivity";
 import { recipientNames } from "../chat/mentions";
 import { PeoplePicker } from "../operations/PeoplePicker";
 import { AvatarEditor } from "./AvatarEditor";
-import { MemberAvatar, MemberMenu } from "./MemberAvatar";
+import { MemberAvatar, MemberMenu, MemberNameTrigger } from "./MemberAvatar";
 import { api, errorText, request } from "../../api/client";
 import type { AgentProfile, Member, MemberInput, ProfileInput, ProviderStatus } from "../../api/types";
 import { statusTone } from "../../ui/format";
@@ -165,7 +165,9 @@ export function Members({ path, members, profiles, providers, error, onMention, 
       <article className="member-row" data-status={member.status}>
         <MemberAvatar member={member} activity={member.status === "active" ? actions.get(member.id) ?? fallback : undefined} onRecipient={() => onMention(member.id)} />
         <div className="member-identity">
-          <MemberName id={member.id}>{member.name || "未命名成员"}</MemberName>
+          <MemberNameTrigger member={member} onRecipient={() => onMention(member.id)}>
+            <MemberName id={member.id}>{member.name || "未命名成员"}</MemberName>
+          </MemberNameTrigger>
           <p className="ui-badge member-lifecycle">{member.status === "left" ? "已退出" : member.lifecycle === "temporary" ? "临时成员" : "固定成员"}</p>
           {member.status === "active" && progress(member)}
           {member.role && <span>{member.role}</span>}

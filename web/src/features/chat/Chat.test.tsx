@@ -141,6 +141,17 @@ it("输入法组词结束再显示候选，补全句中姓名，重复指定不�
   expect(writes.map(write => write.body)).toEqual([{ content: sentence, recipient_member_ids: ["whale"] }]);
 });
 
+it("点击消息中的成员名称可打开资料卡并设为消息接收者", async () => {
+  captureMessage();
+  render(chat([whale, member]));
+  await screen.findByText(message.content);
+  const nameButton = screen.getByRole("button", { name: "查看成员 蓝鲸" });
+  fireEvent.click(nameButton);
+  expect(screen.getByRole("menu", { name: "蓝鲸" })).toBeVisible();
+  fireEvent.click(screen.getByRole("menuitem", { name: "设为消息接收者" }));
+  expect(screen.getByRole("button", { name: "移除收件人 蓝鲸" })).toBeVisible();
+});
+
 it("粘贴含姓名的整句只产生文字，手动指定再取消后不再向请求写入收件人", async () => {
   const writes = captureMessage();
   render(chat([whale]));

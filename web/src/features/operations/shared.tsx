@@ -21,7 +21,7 @@ export interface PanelContext {
   members: Member[];
   loadingMembers?: boolean;
   focusedTask?: string;
-  focusedRun?: { id: string; member: string; name: string; target: "timeline" | "usage" };
+  focusedRun?: { id?: string; member: string; name: string; target: "timeline" | "usage" };
   taskDecisions?: Decision[];
   taskDrafts?: TaskDrafts;
   messageRevision?: number;

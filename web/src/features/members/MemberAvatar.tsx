@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon, type IconName } from "../../Icon";
@@ -8,6 +8,10 @@ import { MemberWork, WorkMenu } from "./MemberWork";
 import "./avatar.css";
 
 type Action = { label: string; icon?: IconName; danger?: boolean; run: (trigger: HTMLButtonElement) => void };
+
+function inSubmenu(target: EventTarget | null) {
+  return target instanceof Element && !!target.closest('[data-member-popup-sub="true"]');
+}
 
 export function ActiveAvatar({ member, id, name, size }: { member?: Member; id: string; name: string; size?: number }) {
   const { actions, fallback } = useMemberActivity();
@@ -24,13 +28,23 @@ export function MemberAvatar({ member, onRecipient, activity }: { member: Member
   return <MemberMenu member={member} onRecipient={onRecipient} activity={activity} />;
 }
 
+export function MemberNameTrigger({ member, onRecipient, children, className }: {
+  member: Member; onRecipient: () => void; children: ReactNode; className?: string;
+}) {
+  if (member.status !== "active") return <>{children}</>;
+  return <MemberMenu member={member} onRecipient={onRecipient} nameTrigger={children} className={className} />;
+}
+
 type MenuProps = {
   member: Member; busy?: boolean; autoFocus?: boolean; activity?: MemberAction;
   live?: { hint: string; size?: number };
+  nameTrigger?: ReactNode;
+  className?: string;
 } & ({ actions: Action[]; onRecipient?: never } | { actions?: never; onRecipient: () => void });
 
-export function MemberMenu({ member, actions, onRecipient, busy, autoFocus, activity, live }: MenuProps) {
+export function MemberMenu({ member, actions, onRecipient, busy, autoFocus, activity, live, nameTrigger, className }: MenuProps) {
   const avatar = !!onRecipient;
+  const isName = nameTrigger !== undefined;
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -74,10 +88,12 @@ export function MemberMenu({ member, actions, onRecipient, busy, autoFocus, acti
     };
     function dismiss(event: PointerEvent) {
       const target = event.target;
-      if (target instanceof Node && !popup?.contains(target) && !anchor?.contains(target)) setOpen(false);
+      if (target instanceof Node && !popup?.contains(target) && !anchor?.contains(target) && !inSubmenu(target)) setOpen(false);
     }
     position();
-    (popup.querySelector<HTMLButtonElement>("button:not(.work-close)") ?? popup.querySelector("button"))?.focus({ preventScroll: true });
+    (popup.querySelector<HTMLButtonElement>(".profile-mention-button")
+      ?? popup.querySelector<HTMLButtonElement>("button:not(.work-close)")
+      ?? popup.querySelector("button"))?.focus({ preventScroll: true });
     const resize = typeof ResizeObserver !== "undefined" && new ResizeObserver(() => position());
     if (resize) resize.observe(popup);
     window.addEventListener("pointerdown", dismiss, true);
@@ -91,12 +107,20 @@ export function MemberMenu({ member, actions, onRecipient, busy, autoFocus, acti
     };
   }, [open, enabled, avatar]);
 
-  return <div className={avatar ? "member-avatar-menu" : "member-actions"} onBlur={event => {
-    if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget) && !menu.current?.contains(event.relatedTarget)) setOpen(false);
+  if (isName && member.status !== "active") return <>{nameTrigger}</>;
+
+  const Wrapper = isName ? "span" : "div";
+  const wrapperClass = isName
+    ? className ? `member-name-menu ${className}` : "member-name-menu"
+    : avatar ? "member-avatar-menu" : "member-actions";
+
+  return <Wrapper className={wrapperClass} onBlur={event => {
+    if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)
+      && !menu.current?.contains(event.relatedTarget) && !inSubmenu(event.relatedTarget)) setOpen(false);
   }}>
-    <button type="button" className={live ? "active-avatar" : avatar ? "member-avatar" : "icon-button"} ref={trigger} disabled={!enabled} autoFocus={autoFocus}
-      aria-label={`${avatar ? "成员头像" : "成员操作"} ${identity}`} title={hint ? undefined : avatar ? identity : `管理${name}`}
-      aria-description={hint} data-action={!open ? hint : undefined}
+    <button type="button" className={isName ? "member-name-trigger" : live ? "active-avatar" : avatar ? "member-avatar" : "icon-button"} ref={trigger} disabled={!enabled} autoFocus={autoFocus}
+      aria-label={isName ? `查看成员 ${identity}` : `${avatar ? "成员头像" : "成员操作"} ${identity}`} title={hint ? undefined : avatar ? identity : `管理${name}`}
+      aria-description={hint} data-action={!isName && !open ? hint : undefined}
       aria-haspopup="menu" aria-expanded={open && enabled}
       onClick={() => setOpen(value => !value)}
       onContextMenu={event => { event.preventDefault(); if (enabled) setOpen(true); }}
@@ -104,9 +128,10 @@ export function MemberMenu({ member, actions, onRecipient, busy, autoFocus, acti
         if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10") || event.key === "ArrowDown") {
           event.preventDefault(); if (enabled) setOpen(true);
         }
-      }}>{live ? <span role="img" aria-label={live.hint}><Avatar id={member.id} mood={activity?.mood} size={live.size} /></span>
+      }}>{isName ? nameTrigger : live ? <span role="img" aria-label={live.hint}><Avatar id={member.id} mood={activity?.mood} size={live.size} /></span>
         : avatar ? <Avatar id={member.id} mood={activity?.mood} /> : <Icon name="more" />}</button>
     {open && enabled && createPortal(<div ref={menu} className={avatar ? "member-popup member-work" : "member-popup"} role="menu" aria-label={identity} onKeyDown={event => {
+      if (inSubmenu(event.target)) return;
       if (event.key === "Escape" || event.key === "Tab") {
         if (event.key === "Escape") event.preventDefault();
         event.stopPropagation();
@@ -129,5 +154,5 @@ export function MemberMenu({ member, actions, onRecipient, busy, autoFocus, acti
           }}>{label}{icon && <Icon name={icon} size={18} />}</button>)}
       </>}
     </div>, document.body)}
-  </div>;
+  </Wrapper>;
 }

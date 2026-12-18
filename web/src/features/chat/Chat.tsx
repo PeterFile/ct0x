@@ -8,7 +8,7 @@ import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { DecisionCard, pendingDecisionAnswer, useDecisionExpiry } from "../inbox/Inbox";
 import { inlineDecisionKind } from "../inbox/inboxData";
-import { MemberAvatar } from "../members/MemberAvatar";
+import { MemberAvatar, MemberNameTrigger } from "../members/MemberAvatar";
 import { CollectExperience } from "./CollectExperience";
 import { useFeed, useTimeline } from "./history";
 import { useMessageRecovery } from "./MessageRecovery";
@@ -422,7 +422,8 @@ export function Chat({
                   <Avatar id={message.sender_id} kind={avatarKind(message.source_kind)} />}
                 <div className="message-body">
                   {grouped ? <span className="sr-only">{label(message)}</span> : <header>
-                    <MemberName id={sender?.id}>{label(message)}</MemberName>
+                    {sender ? <MemberNameTrigger member={sender} onRecipient={() => choose(sender)}><MemberName id={sender.id}>{label(message)}</MemberName></MemberNameTrigger>
+                      : <MemberName>{label(message)}</MemberName>}
                     {message.source_kind === "member" && <span className="app-badge" data-role={sender && sender.id === administratorId ? "admin" : "app"}>{sender && sender.id === administratorId ? "管理员" : "应用"}</span>}
                     {timestamp}
                   </header>}
