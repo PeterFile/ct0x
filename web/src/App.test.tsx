@@ -993,10 +993,13 @@ describe("原生工作台", () => {
     expect(input).toHaveFocus();
     expect(screen.getAllByRole("searchbox")).toHaveLength(1);
     expectStationaryHeader();
-    const firstQuery = new URL(reads.find(path => path.includes("/history?"))!, "http://localhost");
+    const nextPage = await screen.findByRole("button", { name: "下一页" });
+    const firstHistory = reads.find(path => path.includes("/history?"));
+    expect(firstHistory).toBeDefined();
+    const firstQuery = new URL(firstHistory!, "http://localhost");
     expect(firstQuery.searchParams.get("q")).toBe("订单");
     expect(firstQuery.searchParams.get("fuzzy")).toBe("1");
-    fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
+    fireEvent.click(nextPage);
     const hit = await screen.findByRole("button", { name: /第二组搜索结果/ });
     expect(input).toHaveValue("订单");
     expect(hit).toBeVisible();
