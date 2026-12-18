@@ -2,6 +2,9 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../../App";
 import { stubDialogMethods } from "../../test/dialog";
+import OperationsPanel from ".";
+import type { ApiRequest } from "./shared";
+import { summarizeTaskSourceTitle } from "./TaskSources";
 
 stubDialogMethods();
 afterEach(() => vi.unstubAllGlobals());
@@ -179,4 +182,53 @@ it.each([false, true])("请求中断时保留草稿，重试原请求只清理�
   if (edited) expect(screen.getByLabelText("任务目标")).toHaveValue("修改后的目标");
   else expect(screen.queryByLabelText("任务目标")).toBeNull();
   expect(screen.getByLabelText("消息")).toHaveValue("聊天也保留");
+});
+
+it("summarizeTaskSourceTitle 提炼不超过 24 字的首个自然短句并正确处理 URL、时间、千分位、顿号与标签前缀", () => {
+  expect(summarizeTaskSourceTitle("检查导出样例。")).toBe("检查导出样例");
+  expect(summarizeTaskSourceTitle("请帮我修复旧版 CSV 导出列顺序问题。同时补全回归测试")).toBe("请帮我修复旧版 CSV 导出列顺序问题");
+  expect(summarizeTaskSourceTitle("核对旧版导出逻辑，确认列顺序与字段名一致，并且补全所有边界单元测试")).toBe("核对旧版导出逻辑");
+  expect(summarizeTaskSourceTitle("好的，请帮我排查导出接口超时问题，并补全回归测试和文档说明")).toBe("请帮我排查导出接口超时问题");
+  expect(summarizeTaskSourceTitle("\n\n# 修复 server.go v2.8 导出顺序！！！\n第二行详细说明")).toBe("修复 server.go v2.8 导出顺序");
+  expect(summarizeTaskSourceTitle("Investigate export column ordering regression in production")).toBe("Investigate export");
+  expect(summarizeTaskSourceTitle("核对旧版订单导出字段顺序并验证新旧版本兼容性和边界样例回归测试").length).toBeLessThanOrEqual(24);
+  expect(summarizeTaskSourceTitle("https://example.com/api/v1/export/report 返回 500，需要尽快排查并修复")).toBe("https://example.com/api");
+  expect(summarizeTaskSourceTitle("修复 10:30 导出任务超时，请核对监控日志和重试逻辑")).toBe("修复 10:30 导出任务超时");
+  expect(summarizeTaskSourceTitle("修复超过 1,000 行导出卡顿的问题，顺便检查内存占用情况")).toBe("修复超过 1,000 行导出卡顿的问题");
+  expect(summarizeTaskSourceTitle("修复、优化、重构导出模块，顺便补齐回归测试和文档说明")).toBe("修复、优化、重构导出模块");
+  expect(summarizeTaskSourceTitle("修复、优化、重构导出模块的性能瓶颈与边界异常情况并补充单测")).toBe("修复、优化、重构导出模块的性能瓶颈与边界异常情况");
+  expect(summarizeTaskSourceTitle("TODO: fix export ordering regression and add unit tests")).toBe("fix export ordering");
+  expect(summarizeTaskSourceTitle("目标：核对旧版导出列顺序并补充边界单元测试")).toBe("核对旧版导出列顺序并补充边界单元测试");
+  expect(summarizeTaskSourceTitle("feat(ui): upgrade task sidebar panel to Discord dark style")).toBe("upgrade task sidebar");
+  expect(summarizeTaskSourceTitle("   \n  ")).toBe("");
+});
+
+it("从频道原话填写时将简短摘要填入目标、完整原话写入空说明，且不覆盖已有说明", async () => {
+  const scope = { project_id: "studio", channel_id: "chat" };
+  const first = {
+    ...scope, id: "m1", sequence: 8, sender_id: "user", source_kind: "local_user_chat",
+    content: "请帮我修复旧版导出字段顺序问题。需要兼容 2024 模板并补齐单元测试",
+  };
+  const second = {
+    ...scope, id: "m2", sequence: 9, sender_id: "user", source_kind: "local_user_chat",
+    content: "核查导出接口超时原因，并补充压测记录和监控指标说明",
+  };
+  const request = vi.fn(async (path: string) => ({
+    items: path.includes("/history?") ? [first, second] : [],
+  }));
+  render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
+  click("新建任务");
+  fireEvent.click(screen.getByText("从频道原话填写"));
+  const select = await screen.findByLabelText("本频道中你发过的消息");
+  fireEvent.change(select, { target: { value: "m1" } });
+  click("填入任务目标");
+  expect(screen.getByLabelText("任务目标")).toHaveValue("请帮我修复旧版导出字段顺序问题");
+  fireEvent.click(screen.getByText("说明、类型和负责人"));
+  expect(screen.getByLabelText("说明与约束")).toHaveValue(first.content);
+
+  change("说明与约束", "保留手动编辑的约束");
+  fireEvent.change(select, { target: { value: "m2" } });
+  click("填入任务目标");
+  expect(screen.getByLabelText("任务目标")).toHaveValue("核查导出接口超时原因");
+  expect(screen.getByLabelText("说明与约束")).toHaveValue("保留手动编辑的约束");
 });
