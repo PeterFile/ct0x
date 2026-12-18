@@ -46,6 +46,7 @@ it("只在同一任务最后一条消息显示入口，重连时保留焦点、�
   expect(within(rows[3]).queryByRole("button", link)).toBeNull();
   expect(within(rows[2]).getByRole("button", { name: first.content })).toBeEnabled();
   expect(within(rows[2]).getByRole("button", link)).toHaveTextContent("核对样本已完成待分派");
+  expect(within(rows[2]).getByRole("button", link).querySelector(".status-mark")).toHaveAttribute("data-state", "completed");
   fireEvent.click(within(rows[1]).getByRole("button", link));
   fireEvent.click(within(rows[2]).getByRole("button", link));
   expect(open.mock.calls).toEqual([["another"], ["task"]]);

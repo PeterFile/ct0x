@@ -1,3 +1,4 @@
+import { TaskMark } from "../operations/StatusMark";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { readLocal, request, streamKey, writeLocal } from "../../api/client";
 import type { Decision, InboxChannel, Member, Task, SubareaInput } from "../../api/types";
@@ -97,11 +98,11 @@ export function SubareaEntry({ task, context, preview }: { task: Task; context: 
       <button type="button" className="subarea-open" aria-current={context.current === task.id || undefined}
         onClick={() => context.onOpen(task.id)} title={task.title}>
         {preview ? <SubareaPreview task={task} context={context} /> : <>
-          <Icon name="hash" size={17} />
+          <span className="subarea-label"><Icon name="thread" size={15} />子区</span>
           <strong>{task.title}</strong>
           <span className="subarea-owner">{owner(task, context)}</span>
         </>}
-        <span data-state={taskStatusState(task)}>{taskStatusLabel(task)}</span>
+        <span data-state={taskStatusState(task)}><TaskMark task={task} /> {taskStatusLabel(task)}</span>
         {!!unread && <span className="subarea-unread" aria-label={unread + " 条未读"}>{unread}</span>}
       </button>
       {!preview && context.onDetails && <button type="button" className="subarea-details"
@@ -260,7 +261,7 @@ export function SubareaBar({ task, context, channelName, onDetails }: {
     {task ? <>
       <strong title={task.title}>{task.title}</strong>
       <span className="subarea-current" data-state={taskStatusState(task)}>
-        <span title={owner(task, context)}>{owner(task, context)}</span> · {taskStatusLabel(task)}
+        <TaskMark task={task} /><span title={owner(task, context)}>{owner(task, context)}</span> · {taskStatusLabel(task)}
       </span>
       {canTogglePause(task, context) &&
         <button type="button" disabled={write.busy} onClick={() => void write.send<Task>(
@@ -326,7 +327,7 @@ export function SubareaSplitHeader({ task, context, onDetails, onClose }: {
         <strong title={task?.title}>{task?.title ?? subareaFallback(context)}</strong>
         {task && <span className="subarea-split-meta" data-state={taskStatusState(task)}
           title={`${owner(task, context)} · ${taskStatusLabel(task)}`}>
-          <span>{owner(task, context)}</span> · {taskStatusLabel(task)}
+          <TaskMark task={task} /><span>{owner(task, context)}</span> · {taskStatusLabel(task)}
         </span>}
       </div>
       <div className="subarea-split-actions">

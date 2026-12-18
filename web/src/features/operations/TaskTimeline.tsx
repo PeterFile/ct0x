@@ -5,6 +5,7 @@ import type { TaskDetails, TaskEvent } from "../../api/types";
 import { formatDateTime, formatShortDateTime, formatShortTime } from "../../ui/format";
 import { MemberWork } from "../members/MemberWork";
 import type { PanelContext } from "./shared";
+import { StatusMark, type MarkState } from "./StatusMark";
 import "./task-timeline.css";
 
 const actions: Record<string, string> = {
@@ -67,6 +68,12 @@ export function taskActivity(task: TaskDetails) {
 
 type Props = { task: TaskDetails; context: PanelContext; activity: ReturnType<typeof taskActivity> };
 
+const participantStates: Partial<Record<string, MarkState>> = {
+  执行中: "running", 执行失败: "failed", 待执行: "queued", 已接手: "queued", 已交接: "transferred",
+  已回报: "completed", 已交付: "completed", 已回交: "transferred", 受阻: "blocked", 待核对: "awaiting_review",
+  已终止: "stopped", 已中断: "stopped", 未启动: "queued", 输出截断: "partial", 取消中: "stopped",
+};
+
 export function TaskParticipants({ activity, context, task }: Props) {
   const work = useContext(MemberWork);
   if (!activity.members.size) return null;
@@ -74,9 +81,13 @@ export function TaskParticipants({ activity, context, task }: Props) {
     {Array.from(activity.members, ([id, status]) => {
       const member = context.members.find(item => item.id === id);
       const role = id === task.assignee_member_id ? "负责人" : "协作成员";
+      const mark = participantStates[status];
       return <button type="button" key={id} disabled={!member || !work} title={role + " · " + (member?.name ?? "成员不可见")}
         onClick={() => member && work?.onHistory(member)}>
-        <Avatar id={id} size={19} />
+        <span className="participant-avatar">
+          <Avatar id={id} size={23} />
+          {mark && <StatusMark state={mark} />}
+        </span>
         <MemberName id={id} distinguish>{member?.name || "成员不可见"}</MemberName>
         <span>{status}</span>
       </button>;
@@ -127,9 +138,11 @@ export function TaskTimeline({ activity, context, task, list }: Props & { list?:
         </div>
         <div className="task-event-main">
           <div className="task-event-line">
-            <div>{actor && person(actor)}{role && <small>{role}</small>}
-              <span>{row.previous ? "接替" : actions[kind]}</span>
-              {row.previous && <>{person(row.previous)} 担任负责人</>}
+            <div>{row.previous && actor ? <span className="owner-transfer">
+                负责人交接 {person(row.previous)} <span aria-hidden="true">→</span><span className="sr-only">交给</span> {person(actor)}
+              </span> : <>{actor && person(actor)}{role && <small>{role}</small>}
+                <span>{actions[kind]}</span>
+              </>}
               {row.target && person(row.target)}
             </div>
             <div className="task-event-tools">

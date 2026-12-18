@@ -25,6 +25,19 @@
   text-overflow: ellipsis;
 }
 .task-participants span { flex: none; }
+.participant-avatar { display: inline-flex; position: relative; }
+.participant-avatar .status-mark {
+  position: absolute;
+  bottom: -3px;
+  right: -3px;
+  border-radius: 50%;
+  background: var(--color-inset);
+}
+.owner-transfer { color: var(--color-heading); font-weight: var(--weight-semibold); }
+.owner-transfer > [aria-hidden] { color: var(--color-accent); }
+.task-timeline li:is([data-kind=handover_request], [data-kind=handover_response]) .task-event-line span {
+  color: var(--color-attention);
+}
 .task-timeline { font-size: var(--text-small); }
 .task-timeline ol { margin: 12px 0 0; padding: 0; list-style: none; }
 .task-timeline li {

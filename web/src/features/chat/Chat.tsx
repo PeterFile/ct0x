@@ -1,3 +1,4 @@
+import { TaskMark } from "../operations/StatusMark";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -610,7 +611,7 @@ export function Chat({
                     <Icon name="tasks" size={15} />
                     {linkedTask ? <>
                       <strong title={linkedTask.title}>{linkedTask.title}</strong>
-                      <span>{taskStatusLabel(linkedTask)}</span>
+                      <span><TaskMark task={linkedTask} />{taskStatusLabel(linkedTask)}</span>
                       <span>{linkedTask.assignee_member_id ? names.get(linkedTask.assignee_member_id)?.recipient ?? "负责人不可用" : "待分派"}</span>
                     </> : "查看关联任务"}
                   </button>}
