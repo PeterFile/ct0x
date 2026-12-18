@@ -385,8 +385,9 @@ it("合并本机发现与内置目录并按分组展示，同 ID 去重且区分
   expect(connected.getByRole("button", { name: /^Codex/ })).toBeVisible();
 
   const found = within(screen.getByRole("region", { name: "本机已发现" }));
-  expect(found.getByRole("button", { name: /^Cursor CLI/ })).toHaveTextContent("本机已发现，暂未对接运行");
-  expect(found.getByText("仅发现")).toBeVisible();
+  expect(found.getByRole("button", { name: "Cursor CLI" })).toBeVisible();
+  expect(found.getByText(/暂未接入工作区运行/)).toBeVisible();
+  expect(connected.getAllByText(/已登录/)).toHaveLength(1);
 
   const more = within(screen.getByRole("region", { name: "更多服务商" }));
   expect(more.getByRole("button", { name: /^Qwen\s*模型厂商/ })).toBeVisible();
@@ -436,6 +437,14 @@ it("支持实时搜索与分类筛选，空分类可切回全部", async () => {
 
   fireEvent.change(search, { target: { value: "gateway" } });
   expect(more().getByRole("button", { name: /^OpenRouter/ })).toBeVisible();
+  const currentTabs = within(screen.getByRole("group", { name: "服务商分类" }));
+  fireEvent.click(currentTabs.getByRole("button", { name: /本地模型/ }));
+  expect(screen.getByText(/显示 0 项，共/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "清除筛选" }));
+  expect(search).toHaveValue("");
+  expect(search).toHaveFocus();
+  expect(currentTabs.getByRole("button", { name: /全部/ })).toHaveAttribute("aria-pressed", "true");
+  expect(more().getByRole("button", { name: /^Ollama/ })).toBeVisible();
 });
 
 it("点击仅发现 Agent 与目录条目进入详情，过滤非安全链接并支持返回保留搜索", async () => {
