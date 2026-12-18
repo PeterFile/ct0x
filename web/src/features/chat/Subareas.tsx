@@ -1,8 +1,9 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { readLocal, request, streamKey, writeLocal } from "../../api/client";
 import type { Decision, InboxChannel, Member, Task, SubareaInput } from "../../api/types";
 import { Avatar } from "../../Avatar";
 import { Icon } from "../../Icon";
+import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { DecisionCard } from "../inbox/Inbox";
 import { taskStatusLabel } from "../operations/task-status";
 import { useWrite } from "../operations/shared";
@@ -10,6 +11,8 @@ import { ReferenceList, ReferencePicker } from "./References";
 import { plainMessageExcerpt } from "./MessageContent";
 import { recipientNames } from "./mentions";
 import "./subareas.css";
+
+export type SubareaView = "full" | "split";
 
 export type SubareaContext = {
   path: string;
@@ -21,10 +24,21 @@ export type SubareaContext = {
   unread: ReadonlyMap<string, InboxChannel>;
   questions: Decision[];
   receipts: Decision[];
+  view?: SubareaView;
+  onViewChange?: (view: SubareaView) => void;
   onAnswer: (receipt?: Decision, issue?: string) => void;
   onOpen: (id?: string) => void;
   onRefresh: () => void;
 };
+
+function canTogglePause(task: Task, context: SubareaContext) {
+  return !context.readOnly && !!task.assignee_member_id && task.pause_state !== "requested" &&
+    !["failed", "completed", "stopped"].includes(task.status);
+}
+
+function subareaFallback(context: SubareaContext) {
+  return context.error || (context.tasks ? "无法找到子区" : "正在读取子区…");
+}
 
 function owner(task: Task, context: SubareaContext) {
   const member = context.members.find(item => item.id === task.assignee_member_id);
@@ -203,6 +217,13 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
           <Icon name="search" size={16} />
           <input type="search" autoFocus aria-label="搜索子区" placeholder="搜索子区名" value={query} onChange={event => setQuery(event.target.value)} />
         </label>}
+        {!creating && context.onViewChange && <button type="button" className="subarea-view-switch"
+          aria-pressed={context.view === "split"}
+          aria-label={context.view === "split" ? "当前右侧分栏打开，点击切换为整页" : "当前整页打开，点击切换为右侧分栏"}
+          title={context.view === "split" ? "子区打开方式：右侧分栏" : "子区打开方式：整页"}
+          onClick={() => context.onViewChange?.(context.view === "split" ? "full" : "split")}>
+          <Icon name="panelRight" size={15} /><span>右侧分栏</span>
+        </button>}
         {!context.readOnly && !creating && <button type="button" className="primary" onClick={() => setCreating(true)}><Icon name="plus" size={15} />创建</button>}
         <button type="button" className="icon-button" aria-label="关闭子区" onClick={() => dialog.current?.close()}><Icon name="close" /></button>
       </header>
@@ -234,12 +255,91 @@ export function SubareaBar({ task, context, channelName, onDetails }: {
     {task ? <>
       <strong title={task.title}>{task.title}</strong>
       <span>{owner(task, context)} · {taskStatusLabel(task)}</span>
-      {!context.readOnly && task.assignee_member_id && task.pause_state !== "requested" && !["failed", "completed", "stopped"].includes(task.status) &&
+      {canTogglePause(task, context) &&
         <button type="button" disabled={write.busy} onClick={() => void write.send<Task>(
           context.path + "/tasks/" + encodeURIComponent(task.id) + "/" + action, "POST", {}, "",
         )}>{action === "resume" ? "继续工作" : "请求暂停"}</button>}
       <button type="button" onClick={() => onDetails(task.id)}>详情</button>
-      {write.feedback}
-    </> : <span>{context.error || (context.tasks ? "无法找到子区" : "正在读取子区…")}</span>}
+    </> : <span>{subareaFallback(context)}</span>}
+    {context.onViewChange && <button type="button" className="icon-button subarea-view-toggle"
+      aria-label="切换为右侧分栏" title="切换为右侧分栏"
+      onClick={() => context.onViewChange?.("split")}>
+      <Icon name="panelRight" size={16} />
+    </button>}
+    {write.feedback}
   </section>;
+}
+
+export function SubareaSplitHeader({ task, context, onDetails, onClose }: {
+  task?: Task; context: SubareaContext; onDetails: (id: string) => void; onClose: () => void;
+}) {
+  const write = useWrite(request, context.onRefresh);
+  const more = useRef<HTMLButtonElement>(null);
+  const closingMenu = useRef(false);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const action = task?.pause_state === "paused" ? "resume" : "pause";
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      closingMenu.current = !!more.current && event.target instanceof Node && more.current.contains(event.target) &&
+        more.current.getAttribute("aria-expanded") === "true";
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => window.removeEventListener("pointerdown", onPointerDown, true);
+  }, []);
+  const groups: ContextMenuGroup[] = task ? [[
+    { id: "details", label: "查看任务详情", icon: "tasks", onSelect: () => onDetails(task.id) },
+    ...(canTogglePause(task, context) ? [{
+      id: action,
+      label: action === "resume" ? "继续工作" : "请求暂停",
+      icon: "stop" as const,
+      disabled: write.busy,
+      onSelect: () => void write.send<Task>(
+        context.path + "/tasks/" + encodeURIComponent(task.id) + "/" + action, "POST", {}, "",
+      ),
+    }] : []),
+  ]] : [];
+
+  function toggleMenu() {
+    if (closingMenu.current) {
+      closingMenu.current = false;
+      return;
+    }
+    if (menu) {
+      setMenu(null);
+      return;
+    }
+    const rect = more.current?.getBoundingClientRect();
+    setMenu(rect ? { x: rect.right, y: rect.bottom + 4 } : { x: 0, y: 0 });
+  }
+
+  return <>
+    <header className="im-subarea-split-header">
+      <Icon name="thread" size={18} className="subarea-split-icon" />
+      <div className="subarea-split-heading">
+        <strong title={task?.title}>{task?.title ?? subareaFallback(context)}</strong>
+        {task && <span className="subarea-split-meta" data-state={task.status}
+          title={`${owner(task, context)} · ${taskStatusLabel(task)}`}>{taskStatusLabel(task)}</span>}
+      </div>
+      <div className="subarea-split-actions">
+        {context.onViewChange && <button type="button" className="icon-button subarea-view-toggle"
+          aria-label="切换为整页浏览" title="切换为整页浏览"
+          onClick={() => context.onViewChange?.("full")}>
+          <Icon name="expand" size={16} />
+        </button>}
+        {task && <button ref={more} type="button" className="icon-button"
+          aria-label="更多子区操作" title="更多子区操作" aria-haspopup="menu" aria-expanded={!!menu}
+          onClick={toggleMenu}>
+          <Icon name="more" size={18} />
+        </button>}
+        <button type="button" className="icon-button" aria-label="关闭子区" title="关闭子区" onClick={onClose}>
+          <Icon name="close" size={18} />
+        </button>
+      </div>
+    </header>
+    {write.feedback && <div className="subarea-split-feedback">{write.feedback}</div>}
+    {menu && <ContextMenu x={menu.x} y={menu.y} label="子区操作" groups={groups} onClose={reason => {
+      setMenu(null);
+      if (reason === "escape") more.current?.focus({ preventScroll: true });
+    }} />}
+  </>;
 }

@@ -8,8 +8,8 @@ const connection = { connecting: "正在连接", live: "在线", offline: "正�
 
 export function AppShell({
   inbox,
-  projects, header, chat, context, page, pane, pageId, contextId, contextLabel, title, status, navigation, notice, layout,
-  onNavigate, onList, onChat,
+  projects, header, chat, subarea, context, page, pane, pageId, contextId, contextLabel, title, status, navigation, notice, layout,
+  onNavigate, onList, onChat, onCloseSubarea,
   projectTools,
 }: AppShellProps) {
   const shell = useRef<HTMLDivElement>(null);
@@ -17,6 +17,7 @@ export function AppShell({
   const listOnly = narrow && pane === "list";
   const projectsVisible = !pageId && (layout === "full" || listOnly);
   const contextVisible = !pageId && !listOnly && !!contextId;
+  const subareaVisible = !pageId && !narrow && !listOnly && !contextVisible && !!subarea;
   const headerVisible = !pageId && !listOnly && !!header && !(narrow && contextVisible);
   const chatVisible = !pageId && !listOnly && !(narrow && contextVisible);
   const sectionId = pageId ? "workspace-page" : contextVisible ? "channel-context" : pane === "list" ? "project-list" : "channel-chat";
@@ -93,6 +94,7 @@ export function AppShell({
   }
 
   return <div ref={shell} className="ws-shell" data-layout={layout} data-workspace={!!pageId} data-context={contextVisible ? contextId : undefined}
+    data-subarea-split={subareaVisible || undefined}
     onClickCapture={event => {
       if (event.target instanceof Element && event.target.closest(".project-tools")) {
         origin.current = event.target.closest("button");
@@ -100,13 +102,19 @@ export function AppShell({
     }}
     onMouseDownCapture={event => {
       if (!narrow && event.target instanceof Element && document.activeElement?.matches(".composer-line textarea") &&
-        event.target.closest(".channel-nav > button:not(.channel-search), .im-context-header > button, .history-header > button, .ops-title > button")) event.preventDefault();
+        event.target.closest(".channel-nav > button:not(.channel-search), .im-context-header > button, .history-header > button, .ops-title > button, .im-subarea-split-header > .subarea-split-actions > button")) event.preventDefault();
     }}
     onKeyDown={event => {
       if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-      if (event.defaultPrevented || event.key !== "Escape" || (!pageId && !contextVisible)) return;
+      if (event.defaultPrevented || event.key !== "Escape") return;
       if (event.target instanceof Element && event.target.closest('dialog, [role="menu"], [role="listbox"], details[open] > summary, select')) return;
-      returnToChat();
+      if (pageId || contextVisible) {
+        returnToChat();
+      } else if (subareaVisible && onCloseSubarea) {
+        const insideSubarea = event.target instanceof Element && !!event.target.closest("#subarea-split");
+        onCloseSubarea();
+        if (insideSubarea) shell.current?.querySelector<HTMLElement>("#channel-chat")?.focus({ preventScroll: true });
+      }
     }}>
     <a className="skip-link" href={`#${sectionId}`}>跳到当前内容</a>
     <header className="ws-titlebar">
@@ -139,6 +147,7 @@ export function AppShell({
       <section id="workspace-page" className="ws-global" key={pageId} aria-label={workspaceLabel} tabIndex={-1} hidden={!pageId}>{page}</section>
       <section id="channel-chat" className="im-chat" aria-label="频道聊天" tabIndex={-1} hidden={!chatVisible}
         onClickCapture={event => captureOrigin(event.target)}>{chat}</section>
+      {subareaVisible && subarea}
       <aside id="channel-context" className="im-context" aria-label="频道详情" tabIndex={-1} hidden={!contextVisible}>
         {contextLabel ? <section aria-label={contextLabel} key={contextId}>{context}</section> : context}
       </aside>

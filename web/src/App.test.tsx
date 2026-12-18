@@ -1535,3 +1535,80 @@ it("打开和关闭右侧详情面板时同步保持聊天底部或阅读锚点�
     vi.useRealTimers();
   }
 });
+
+it("支持子区右侧分栏浏览、偏好持久化、打开任务详情后恢复与窄屏回退整页", async () => {
+  const media = new EventTarget();
+  let width = 1440;
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: width < Number(query.match(/[0-9]+/)?.[0]) * 16,
+    addEventListener: media.addEventListener.bind(media),
+    removeEventListener: media.removeEventListener.bind(media),
+  }));
+  const resize = (next: number) => act(() => {
+    width = next;
+    media.dispatchEvent(new Event("change"));
+  });
+  try {
+    const { feed } = setup();
+    feed.push({ ...message, id: "m-sub", sequence: 2, task_id: "t1", subarea_id: "t1", content: "子区里的独立回复" });
+    localStorage.setItem("aw:v1:subarea-view", JSON.stringify("invalid"));
+    const { container } = render(<App Operations={({ section, onClose }) => <div data-ops={section}>
+      <span>任务面板 {section}</span>
+      {onClose && <button type="button" onClick={onClose}>关闭详情</button>}
+    </div>} />);
+    await openChannel();
+    const shell = container.querySelector(".ws-shell")!;
+    expect(shell).not.toHaveAttribute("data-subarea-split");
+
+    fireEvent.click(screen.getByRole("button", { name: "子区" }));
+    const dialog = within(screen.getByRole("dialog", { name: "子区" }));
+    const viewSwitch = dialog.getByRole("button", { name: /右侧分栏/ });
+    expect(viewSwitch).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(viewSwitch);
+    expect(localStorage.getItem("aw:v1:subarea-view")).toBe(JSON.stringify("split"));
+    expect(viewSwitch).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(await dialog.findByRole("button", { name: /修复旧版 CSV 导出列顺序/ }));
+
+    const splitPane = await screen.findByRole("complementary", { name: "子区 修复旧版 CSV 导出列顺序" });
+    expect(shell).toHaveAttribute("data-subarea-split", "true");
+    expect(shell).toHaveAttribute("data-layout", "full");
+    expect(within(container.querySelector("#channel-chat")!).getByText(message.content)).toBeVisible();
+    expect(await within(splitPane).findByText("子区里的独立回复")).toBeVisible();
+    expect(screen.queryByRole("region", { name: "当前子区" })).toBeNull();
+
+    resize(900);
+    expect(shell).toHaveAttribute("data-layout", "split");
+    expect(shell).toHaveAttribute("data-subarea-split", "true");
+
+    resize(1440);
+    fireEvent.click(within(splitPane).getByRole("button", { name: "更多子区操作" }));
+    fireEvent.click(within(screen.getByRole("menu", { name: "子区操作" })).getByRole("menuitem", { name: "查看任务详情" }));
+    expect(await screen.findByText("任务面板 tasks")).toBeVisible();
+    expect(shell).not.toHaveAttribute("data-subarea-split");
+    expect(within(container.querySelector("#channel-chat")!).getByText(message.content)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "关闭详情" }));
+    expect(await screen.findByRole("complementary", { name: "子区 修复旧版 CSV 导出列顺序" })).toBeVisible();
+    expect(shell).toHaveAttribute("data-subarea-split", "true");
+
+    resize(500);
+    expect(shell).toHaveAttribute("data-layout", "single");
+    expect(shell).not.toHaveAttribute("data-subarea-split");
+    expect(await screen.findByRole("region", { name: "当前子区" })).toBeVisible();
+    expect(localStorage.getItem("aw:v1:subarea-view")).toBe(JSON.stringify("split"));
+
+    resize(1440);
+    const restored = await screen.findByRole("complementary", { name: "子区 修复旧版 CSV 导出列顺序" });
+    fireEvent.click(within(restored).getByRole("button", { name: "切换为整页浏览" }));
+    expect(localStorage.getItem("aw:v1:subarea-view")).toBe(JSON.stringify("full"));
+    expect(shell).not.toHaveAttribute("data-subarea-split");
+    const bar = await screen.findByRole("region", { name: "当前子区" });
+    fireEvent.click(within(bar).getByRole("button", { name: "切换为右侧分栏" }));
+    const reopened = await screen.findByRole("complementary", { name: "子区 修复旧版 CSV 导出列顺序" });
+    expect(localStorage.getItem("aw:v1:subarea-view")).toBe(JSON.stringify("split"));
+    fireEvent.click(within(reopened).getByRole("button", { name: "关闭子区" }));
+    expect(screen.queryByRole("complementary", { name: /子区/ })).toBeNull();
+    expect(shell).not.toHaveAttribute("data-subarea-split");
+  } finally {
+    vi.stubGlobal("matchMedia", undefined);
+  }
+});

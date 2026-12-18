@@ -1,8 +1,7 @@
-import { clearSentSubarea } from "./Subareas";
+import { clearSentSubarea, SubareaBar, Subareas, SubareaSplitHeader, type SubareaContext } from "./Subareas";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { App } from "../../App";
-import { SubareaBar } from "./Subareas";
 import type { Task } from "../../api/types";
 import { stubDialogMethods } from "../../test/dialog";
 
@@ -231,4 +230,58 @@ it("只清理已收到回执且未再编辑的创建草稿", () => {
   expect(localStorage.getItem(key)).toContain("已编辑");
   clearSentSubarea(path + "/subareas", { title: "追加目标", description: "已编辑" });
   expect(localStorage.getItem(key)).toBeNull();
+});
+
+it("整页栏、子区弹窗和右侧分栏顶栏提供视图切换与更多操作菜单", async () => {
+  const onViewChange = vi.fn();
+  const onDetails = vi.fn();
+  const onClose = vi.fn();
+  const onRefresh = vi.fn();
+  const context: SubareaContext = {
+    path, readOnly: false, tasks: tasks as Task[], members: [{ ...scope, id: "m", name: "小林", status: "active" } as SubareaContext["members"][number]],
+    questions: [], receipts: [], unread: new Map(), view: "full", onViewChange,
+    onAnswer: vi.fn(), onOpen: vi.fn(), onRefresh,
+  };
+  const running = { ...task, status: "running" as const };
+  const bar = render(<SubareaBar task={running} context={context} channelName="编辑" onDetails={onDetails} />);
+  fireEvent.click(button("切换为右侧分栏"));
+  expect(onViewChange).toHaveBeenCalledWith("split");
+  bar.unmount();
+
+  const header = render(<SubareaSplitHeader task={running} context={{ ...context, view: "split" }} onDetails={onDetails} onClose={onClose} />);
+  expect(screen.getByText(running.title)).toBeVisible();
+  fireEvent.click(button("切换为整页浏览"));
+  expect(onViewChange).toHaveBeenCalledWith("full");
+  const more = button("更多子区操作");
+  fireEvent.click(more);
+  expect(more).toHaveAttribute("aria-expanded", "true");
+  const menu = within(screen.getByRole("menu", { name: "子区操作" }));
+  fireEvent.click(menu.getByRole("menuitem", { name: "查看任务详情" }));
+  expect(onDetails).toHaveBeenCalledWith(running.id);
+  expect(screen.queryByRole("menu", { name: "子区操作" })).toBeNull();
+  fireEvent.click(more);
+  fireEvent.click(within(screen.getByRole("menu", { name: "子区操作" })).getByRole("menuitem", { name: "请求暂停" }));
+  await waitFor(() => expect(onRefresh).toHaveBeenCalledOnce());
+  expect(writes).toEqual([{ url: path + "/tasks/a/pause", body: {} }]);
+  fireEvent.click(more);
+  fireEvent.keyDown(screen.getByRole("menu", { name: "子区操作" }), { key: "Escape" });
+  expect(more).toHaveFocus();
+  header.rerender(<SubareaSplitHeader task={{ ...running, status: "blocked", pause_state: "paused" }}
+    context={{ ...context, view: "split" }} onDetails={onDetails} onClose={onClose} />);
+  fireEvent.click(more);
+  fireEvent.click(within(screen.getByRole("menu", { name: "子区操作" })).getByRole("menuitem", { name: "继续工作" }));
+  await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(2));
+  expect(writes[1]).toEqual({ url: path + "/tasks/a/resume", body: {} });
+  fireEvent.click(button("关闭子区"));
+  expect(onClose).toHaveBeenCalledOnce();
+  header.unmount();
+
+  const trigger = render(<Subareas context={context} onBrowse={vi.fn()} />);
+  fireEvent.click(button("子区"));
+  const toggle = within(screen.getByRole("dialog", { name: "子区" })).getByRole("button", { name: /右侧分栏/ });
+  expect(toggle).toHaveAttribute("aria-pressed", "false");
+  fireEvent.click(toggle);
+  expect(onViewChange).toHaveBeenLastCalledWith("split");
+  trigger.rerender(<Subareas context={{ ...context, view: "split" }} onBrowse={vi.fn()} />);
+  expect(within(screen.getByRole("dialog", { name: "子区" })).getByRole("button", { name: /右侧分栏/ })).toHaveAttribute("aria-pressed", "true");
 });

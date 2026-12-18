@@ -10,7 +10,7 @@ import { MemberActivity } from "./features/members/MemberActivity";
 import { MemberWork, MemberWorkPanel } from "./features/members/MemberWork";
 import { Icon } from "./Icon";
 import { AppShell } from "./shell/AppShell";
-import { clearSentSubarea, SubareaBar, SubareaEntry, Subareas, type SubareaContext } from "./features/chat/Subareas";
+import { clearSentSubarea, SubareaBar, SubareaEntry, Subareas, SubareaSplitHeader, type SubareaContext, type SubareaView } from "./features/chat/Subareas";
 import { Chat } from "./features/chat/Chat";
 import { clearSentAnswer } from "./features/chat/answers";
 import { clearSentDraft } from "./features/chat/draft";
@@ -41,9 +41,15 @@ type ActivePanel = keyof typeof channelPanels;
 type Panel = Exclude<ActivePanel, "member">;
 type GlobalPage = "profiles" | "journal" | keyof typeof globalOperations;
 type Selection = { projectId?: string; subareaId?: string; channels: Record<string, string> };
-type Target = { path: string; id: string; ticket: number };
+type Target = { path: string; subareaId?: string; id: string; ticket: number };
 const selectionKey = "aw:v1:selection";
+const subareaViewKey = "aw:v1:subarea-view";
 const emptyMembers: Member[] = [];
+const emptyDecisions: ReadonlyMap<string, Decision> = new Map();
+
+function readSubareaView(): SubareaView {
+  return readLocal<unknown>(subareaViewKey, "full") === "split" ? "split" : "full";
+}
 
 const singleLayout = "(width < 44rem)";
 const splitLayout = "(width < 70rem)";
@@ -83,6 +89,11 @@ const operationEvents: Record<OperationsSection, readonly EventType[]> = {
 
 export function App({ Operations = OperationsPanel }: { Operations?: ComponentType<OperationsProps> } = {}) {
   const [selection, setSelection] = useState(() => readLocal<Selection>(selectionKey, { channels: {} }));
+  const [subareaView, setSubareaViewState] = useState<SubareaView>(readSubareaView);
+  const setSubareaView = useCallback((next: SubareaView) => {
+    writeLocal(subareaViewKey, next);
+    setSubareaViewState(next);
+  }, []);
   const [page, setPage] = useState<GlobalPage>();
   const [panel, setPanel] = useState<ActivePanel>();
   const [pane, setPane] = useState<"list" | "chat">(selection.projectId ? "chat" : "list");
@@ -121,9 +132,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [journalRevision, updateJournal] = useReducer((current: number) => current + 1, 0);
   const capacity = useSyncExternalStore(subscribeLayout, layoutCapacity);
   const compactSearch = useSyncExternalStore(subscribeCompactSearch, compactSearchCapacity);
-  const layout = capacity === "split" && !panel ? "full" : capacity;
-  const mobile = layout === "single";
-  const inlineSearch = !mobile && !compactSearch;
   const { changes, status, activity, activityFresh } = useEvents(selection.projectId && selection.channels[selection.projectId]
     ? { project_id: selection.projectId, channel_id: selection.channels[selection.projectId], subarea_id: selection.subareaId } : undefined);
   const projectRevision = revision("project");
@@ -147,6 +155,13 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const path = scope?.channel_id ? channelPath(scope) : "";
   const subareaId = selection.projectId === projectId && channelId === rememberedChannel ? selection.subareaId : undefined;
   const location = streamKey(path, subareaId);
+  const mobile = capacity === "single";
+  const mainShowsChannel = Boolean(subareaView === "split" && !mobile && path && subareaId);
+  const primarySubareaId = mainShowsChannel ? undefined : subareaId;
+  const showFullSubareaBar = Boolean(path && primarySubareaId);
+  const showSplitSubarea = Boolean(mainShowsChannel && !page && !panel);
+  const layout = capacity === "split" && !panel && !showSplitSubarea ? "full" : capacity;
+  const inlineSearch = !mobile && !compactSearch;
   const showSubareas = subareaId || path === subareaChannel || panel === "history";
   const tasks = useCatalog<Task>(path && showSubareas ? path + "/tasks" : "", revision("task", scope) + revision("turn", scope) + Number(status === "live"));
   const taskById = useMemo(() => new Map(tasks.data?.map(task => [task.id, task])), [tasks.data]);
@@ -192,16 +207,18 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     return () => clearTimeout(timer);
   }, [channelItems]);
   const channelDecisions = useMemo(() => channelItems.filter(item => !waiting.has(item.id)), [channelItems, waiting]);
-  const decisionsByMessage = useMemo(() => {
+  const decisionsFor = useCallback((areaId?: string) => {
     const byMessage = new Map<string, Decision>();
     for (const decision of channelItems) {
-      if (decision.subarea_id !== subareaId || waiting.has(decision.id) && !inlineDecisionKind(decision)) continue;
+      if (decision.subarea_id !== areaId || waiting.has(decision.id) && !inlineDecisionKind(decision)) continue;
       if (!byMessage.has(decision.source_message_id)) {
         byMessage.set(decision.source_message_id, decision);
       }
     }
     return byMessage;
-  }, [channelItems, waiting, subareaId]);
+  }, [channelItems, waiting]);
+  const primaryDecisionsByMessage = useMemo(() => decisionsFor(primarySubareaId), [decisionsFor, primarySubareaId]);
+  const splitDecisionsByMessage = useMemo(() => showSplitSubarea ? decisionsFor(subareaId) : emptyDecisions, [decisionsFor, showSplitSubarea, subareaId]);
   const reminder = useDecisionReminders(unresolved, waiting, !!inbox, contextPanel === "decisions" ? path : undefined);
   const queued = writes.length;
 
@@ -249,8 +266,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     };
   }, []);
 
-  function navigate(project_id?: string, channel_id?: string, origin?: string, channelsByProject = selection.channels, subareaId?: string) {
-    const next = { projectId: project_id, subareaId, channels: project_id && channel_id ? { ...channelsByProject, [project_id]: channel_id } : channelsByProject };
+  function navigate(project_id?: string, channel_id?: string, origin?: string, channelsByProject = selection.channels, targetSubareaId?: string) {
+    const next = { projectId: project_id, subareaId: targetSubareaId, channels: project_id && channel_id ? { ...channelsByProject, [project_id]: channel_id } : channelsByProject };
     writeLocal(selectionKey, next);
     setSelection(next);
     setPage(undefined);
@@ -260,7 +277,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setTaskReference(undefined);
     setFocusedDecision(undefined);
     setMention(undefined);
-    setJump(project_id && channel_id && origin ? { path: channelPath({ project_id, channel_id }), id: origin, ticket: ++ticket.current } : undefined);
+    setJump(project_id && channel_id && origin ? { path: channelPath({ project_id, channel_id }), subareaId: targetSubareaId, id: origin, ticket: ++ticket.current } : undefined);
     setPane(channel_id ? "chat" : "list");
   }
 
@@ -274,7 +291,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setFocusedTask(undefined);
     setMention(undefined);
     setTaskReference(undefined);
-    setJump(origin ? { path, ticket: ++ticket.current, id: origin } : undefined);
+    setJump(origin ? { path, subareaId: id, ticket: ++ticket.current, id: origin } : undefined);
   }, [path, selection]);
 
   const locateMessage = useCallback((message: Message) => {
@@ -304,6 +321,11 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }
 
   function showWorkspace(next: typeof pane) {
+    if (next === "list" && capacity === "split" && showSplitSubarea) {
+      const updated = { ...selection, subareaId: undefined };
+      writeLocal(selectionKey, updated);
+      setSelection(updated);
+    }
     setPane(next);
     setPage(undefined);
     setPanel(undefined);
@@ -380,7 +402,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }
 
   function mentionMember(id: string) {
-    setMention({ path, id, ticket: ++ticket.current });
+    setMention({ path, subareaId: primarySubareaId, id, ticket: ++ticket.current });
     setFocusedMember(undefined);
     setPanel(undefined);
   }
@@ -394,7 +416,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   function channelJump(id: string) {
     setPanel(undefined);
     setFocusedMember(undefined);
-    setJump({ path, id, ticket: ++ticket.current });
+    setJump({ path, subareaId: primarySubareaId, id, ticket: ++ticket.current });
   }
 
   function runSearch(targetPath: string, term: string) {
@@ -532,13 +554,46 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     path, tasks: tasks.data, error: tasks.error, current: subareaId, members: members.data ?? emptyMembers,
     readOnly: scopeArchived, unread: summary.byPath,
     questions: decisions.error || scopeArchived ? [] : channelItems, receipts: answers ?? [],
+    view: subareaView, onViewChange: setSubareaView,
     onAnswer: refreshDecisions, onOpen: openSubarea, onRefresh: () => { invalidate("task"); invalidate("message"); },
   };
   const trimmedSearch = searchInput.trim();
   const savedSearch = path ? historySessions.get(path)?.page : undefined;
   const contextId = path ? memberPanel ? "members" : panel : undefined;
-  const layoutSignal = `${layout}:${contextId ?? ""}`;
+  const layoutSignal = `${layout}:${contextId ?? ""}:${showSplitSubarea ? "subarea" : ""}`;
+  const renderChat = (areaId: string | undefined, primary: boolean) => {
+    const areaLocation = streamKey(path, areaId);
+    const areaDecisions = primary ? primaryDecisionsByMessage : splitDecisionsByMessage;
+    return <Chat key={`${areaLocation}:${restoredChat}`} path={path} subareaId={areaId} onLocate={locateMessage}
+      renderSubarea={areaId ? undefined : id => {
+        const task = taskById.get(id);
+        return task && <SubareaEntry task={task} context={subareas} />;
+      }}
+      channelName={areaId ? activeTask?.title : channel?.name} readOnly={scopeArchived} members={members.data ?? emptyMembers}
+      changes={scope && !scopeArchived ? { ...scope, scopeRevision: projectRevision + channelRevision } : undefined}
+      receiptRevision={revision("task", scope) + revision("decision", scope) + revision("turn", scope)}
+      policyRevision={revision("policy", scope)}
+      messageRevision={revision("message", scope) + revision("delivery", scope) + revision("turn", scope)}
+      inbox={summary.byPath.get(areaLocation)} onRead={markRead}
+      visible={primary ? !inbox && !page && (!mobile || (pane === "chat" && !panel)) : !inbox && showSplitSubarea}
+      layoutSignal={primary ? layoutSignal : layout}
+      jump={jump?.path === path && jump.subareaId === areaId ? jump : undefined}
+      mention={mention?.path === path && mention.subareaId === areaId ? mention : undefined}
+      taskReference={primary && taskReference?.path === path ? taskReference : undefined}
+      onTaskReferenced={primary ? ticket => setTaskReference(current => current?.ticket === ticket ? undefined : current) : undefined}
+      onOpenTask={openTask}
+      uploads={chatUploads.uploads.filter(entry => entry.path === path && entry.subareaId === areaId)}
+      onUpload={files => chatUploads.add(path, files, areaId)}
+      onRetryUpload={entry => void chatUploads.retry(entry)} onRemoveUpload={chatUploads.remove}
+      activity={areaId === subareaId ? activity : undefined}
+      activityFresh={areaId === subareaId ? activityFresh : false}
+      administratorId={channel?.default_chat_member_id}
+      answersByMessage={answersByMessage} onAnswerHistory={setAnswerChannel} onSubareaHistory={setSubareaChannel}
+      decisionsByMessage={decisions.data && !decisions.error ? areaDecisions : undefined}
+      onAnswer={refreshDecisions} onDecision={reopenDecision} onSent={sendResult} />;
+  };
   const shell = <AppShell pane={pane} navigation={globalItems} layout={layout} pageId={page} contextId={contextId}
+    onCloseSubarea={() => openSubarea(undefined)}
     projectTools={Operations && path ? <section className="project-tools" aria-label="项目资料">
       {channelTool("changes", "project")}
       {channelTool("experiences", "project")}
@@ -579,7 +634,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         <h2 title={channel?.name}>{channel?.name ?? (projectId ? "项目频道" : "聊天")}</h2>
         {channel?.description && <p title={channel.description}>{channel.description}</p>}
       </div>
-      {path && subareaId && <SubareaBar key={location} channelName={channel?.name} context={subareas} task={activeTask} onDetails={openTask} />}
+      {showFullSubareaBar && <SubareaBar key={location} channelName={channel?.name} context={subareas} task={activeTask} onDetails={openTask} />}
       {path && <nav className="channel-nav" aria-label="频道工具">
         <Subareas key={path} context={subareas} onBrowse={() => { setSubareaChannel(path); invalidate("task"); }} />
         {Operations && channelTool("tasks")}
@@ -682,27 +737,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     </header>}
     chat={<>
       {status === "offline" && <div className="connection-warning" role="status">连接中断，正在重连</div>}
-      {path ? <Chat key={`${location}:${restoredChat}`} path={path} subareaId={subareaId} onLocate={locateMessage}
-        renderSubarea={id => {
-          const task = taskById.get(id);
-          return task && <SubareaEntry task={task} context={subareas} />;
-        }}
-        channelName={activeTask?.title ?? channel?.name} readOnly={scopeArchived} members={members.data ?? emptyMembers}
-        changes={scope && !scopeArchived ? { ...scope, scopeRevision: projectRevision + channelRevision } : undefined}
-        receiptRevision={revision("task", scope) + revision("decision", scope) + revision("turn", scope)}
-        policyRevision={revision("policy", scope)}
-        messageRevision={revision("message", scope) + revision("delivery", scope) + revision("turn", scope)}
-        inbox={summary.byPath.get(location)} onRead={markRead}
-        visible={!inbox && !page && (!mobile || (pane === "chat" && !panel))} layoutSignal={layoutSignal} jump={jump?.path === path ? jump : undefined}
-        mention={mention?.path === path ? mention : undefined}
-        taskReference={taskReference?.path === path ? taskReference : undefined}
-        onTaskReferenced={ticket => setTaskReference(current => current?.ticket === ticket ? undefined : current)}
-        onOpenTask={openTask}
-        uploads={chatUploads.uploads.filter(entry => entry.path === path && entry.subareaId === subareaId)} onUpload={files => chatUploads.add(path, files, subareaId)}
-        onRetryUpload={entry => void chatUploads.retry(entry)} onRemoveUpload={chatUploads.remove}
-        activity={activity} activityFresh={activityFresh} administratorId={channel?.default_chat_member_id}
-        answersByMessage={answersByMessage} onAnswerHistory={setAnswerChannel} onSubareaHistory={setSubareaChannel}
-        decisionsByMessage={decisions.data && !decisions.error ? decisionsByMessage : undefined} onAnswer={refreshDecisions} onDecision={reopenDecision} onSent={sendResult} /> :
+      {path ? renderChat(primarySubareaId, true) :
         <div className="channel-empty">
           <Icon name={project ? "hash" : "folder"} size={38} />
           <h2>{project?.name ?? workspace.data?.name ?? "协作工作台"}</h2>
@@ -710,6 +745,11 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
             projects.data ? "在左侧新建项目或打开已有文件夹。" : "正在加载工作台…")}</p>
         </div>}
     </>}
+    subarea={showSplitSubarea && path && subareaId ? <aside id="subarea-split" className="im-subarea-split"
+      aria-label={activeTask ? `子区 ${activeTask.title}` : "当前子区"} tabIndex={-1}>
+      <SubareaSplitHeader key={location} task={activeTask} context={subareas} onDetails={openTask} onClose={() => openSubarea(undefined)} />
+      {renderChat(subareaId, false)}
+    </aside> : undefined}
     context={contextPanel === "history" && inlineSearch && path ? <HistorySearch key={`${path}:history`} embedded path={path} members={members.data} channelName={channel?.name}
       revision={revision("message", scope)} sessions={historySessions} tasks={taskById}
       request={searchRequest?.path === path ? searchRequest : undefined}
