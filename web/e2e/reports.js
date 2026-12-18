@@ -5,8 +5,28 @@ async page => {
   await button("群").click();
   await button("任务").click();
   const list = page.getByRole("region", { name: "任务列表", exact: true });
+  const readDetail = page.waitForResponse(response => /[/]tasks[/][^/]+$/.test(new URL(response.url()).pathname) && response.ok());
   await list.getByRole("button", { name: /核查固定版本/ }).click();
+  const task = await (await readDetail).json();
+  const returned = task.activity.find(item => item.kind === "delivered");
+  if (!returned?.run || returned.message) throw Error("报告缺少执行记录或错误地暴露了后台通知");
   const detail = page.getByRole("region", { name: "任务详情", exact: true });
+  const events = detail.getByRole("region", { name: "任务活动" });
+  await events.getByText("周末样本已核对", { exact: true }).waitFor();
+  await events.getByRole("button", { name: "查看报告" }).click();
+  await events.getByText(/报告正文/).waitFor();
+  await events.getByRole("button", { name: "收起", exact: true }).click();
+  const participants = detail.getByRole("group", { name: "参与成员" });
+  await participants.getByRole("button", { name: /协作成员.*已回报/ }).waitFor();
+  const composer = page.getByRole("group", { name: "子区讨论" });
+  await composer.getByRole("textbox").waitFor();
+  const top = async locator => (await locator.boundingBox()).y;
+  const headY = await top(participants);
+  const footY = await top(composer);
+  await page.screenshot({ path: "timeline.png" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: "mobile.png" });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await detail.getByText("任务内协作", { exact: true }).click();
   const delegation = detail.getByRole("region", { name: "任务委派" });
   const handback = detail.getByRole("region", { name: "报告与回交" });
@@ -15,6 +35,9 @@ async page => {
   await report.getByText("查看技术标识").click();
   await report.getByText("报告 ID", { exact: true }).waitFor();
   await report.getByText("关联轮次", { exact: true }).waitFor();
+  if (Math.abs(await top(participants) - headY) > 1 || Math.abs(await top(composer) - footY) > 1) {
+    throw Error("滚动协作记录时概览或输入框离开原位");
+  }
   await page.screenshot({ path: "report-source.png" });
   await report.getByText("查看技术标识").click();
   await handback.getByLabel("回交说明").fill("两组样本已核对");
@@ -25,5 +48,11 @@ async page => {
   if (!response.ok() || "artifacts" in response.request().postDataJSON()) throw new Error("未能仅用正文交回报告");
   await handback.getByText("两组样本已核对", { exact: true }).waitFor();
   await page.screenshot({ path: "report-handback.png" });
+  await events.getByText("两组样本已核对", { exact: true }).waitFor();
+  const readRun = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/me/agent-runs/" + returned.run) && response.ok());
+  await events.getByRole("listitem").filter({ hasText: "周末样本已核对" }).getByRole("button", { name: "查看执行" }).click();
+  await page.getByRole("heading", { name: "Agent 运行日志" }).waitFor();
+  const run = await (await readRun).json();
+  if (run.task_id !== task.id || run.member_id !== returned.actor) throw Error("报告定位到了其他任务或成员");
   return "reports-e2e passed";
 }

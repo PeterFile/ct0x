@@ -1,0 +1,76 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import type { Member, TaskDetails, TaskEvent } from "../../api/types";
+import { MemberWork } from "../members/MemberWork";
+import { taskActivity, TaskParticipants, TaskTimeline } from "./TaskTimeline";
+import { taskStatusLabel } from "./task-status";
+
+const scope = { project_id: "p", channel_id: "c" };
+const task: TaskDetails = {
+  ...scope, id: "t", title: "核对共享权限", status: "running", assignee_member_id: "a",
+  created_at: "2026-12-18T01:00:00Z", revision: 1, impacts: [], startable: false,
+};
+const event = (kind: string, actor?: string, fields?: Partial<TaskEvent>): TaskEvent =>
+  ({ at: task.created_at, kind, actor, ...fields });
+
+it("成员失败、再次委派和回报与任务状态分开，交接与续做不抹掉历史", () => {
+  const failed = { ...task, activity: [
+    event("assigned", "a"), event("started", "a", { run: "owner" }),
+    event("delegated", "a", { target: "b" }), event("started", "b"), event("failed", "b", { body: "执行超时" }),
+  ] };
+  const first = taskActivity(failed);
+  expect(first.members.get("a")).toBe("执行中");
+  expect(first.members.get("b")).toBe("执行失败");
+  expect(first.ownerRun).toBe("owner");
+  expect(taskStatusLabel(failed)).toBe("进行中");
+  const next = taskActivity({ ...task, assignee_member_id: "c", activity: [
+    ...failed.activity, event("delegated", "a", { target: "b" }), event("started", "b"), event("delivered", "b"),
+    event("succeeded", "b"), event("assigned", "c"), event("delivery", "c"), event("completed"),
+    event("task_reopened", "user"), event("started", "c"), event("tool"), event("message"),
+  ] });
+  expect(next.members.get("b")).toBe("已回报");
+  expect(next.members.get("c")).toBe("执行中");
+  expect(next.rows.find(row => row.actor === "c" && row.kind === "assigned")?.previous).toBe("a");
+  expect(next.rows.map(row => row.kind)).toEqual([
+    "assigned", "started", "delegated", "started", "failed", "delegated", "retry", "delivered",
+    "assigned", "delivery", "completed", "task_reopened", "started",
+  ]);
+});
+
+it("按成员、报告、问题原文和失败轮次追溯，过滤内部事件", () => {
+  const members = [{ id: "a", name: "小林" }, { id: "b", name: "小陈" }] as Member[];
+  const context = { members, request: vi.fn(), revision: 1, onMessageJump: vi.fn() };
+  const work = { revision: 1, readOnly: false, onHistory: vi.fn(), onRun: vi.fn(), onRuns: vi.fn(),
+    onQuestion: vi.fn(), onMention: vi.fn(), onTask: vi.fn() };
+  const activity = taskActivity({ ...task, activity: [
+    event("created", "user"), event("question", "a", { body: "允许共享吗？", message: "question" }),
+    event("answer", "user", { body: "可以" }), event("failed", "b", { run: "test" }),
+    event("delivered", "b", { body: "登录验证通过" }), event("tool", "b", { body: "工具参数" }),
+  ] });
+  render(<MemberWork value={work}>
+    <TaskParticipants context={context} task={task} activity={activity} />
+    <TaskTimeline context={context} task={task} activity={activity} />
+  </MemberWork>);
+  fireEvent.click(within(screen.getByRole("group", { name: "参与成员" })).getByText("小陈"));
+  expect(work.onHistory).toHaveBeenCalledWith(members[1]);
+  expect(screen.queryByText("工具参数")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "查看报告" }));
+  expect(screen.getByText(/报告正文/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "查看失败详情" }));
+  expect(work.onRun).toHaveBeenCalledWith(members[1], "test", "timeline");
+  fireEvent.click(screen.getByRole("button", { name: "查看原文" }));
+  expect(context.onMessageJump).toHaveBeenCalledWith({ ...scope, message_id: "question" });
+});
+
+it("长任务先显示最近三十项，展开早期活动时保留当前状态", () => {
+  const context = { members: [], request: vi.fn(), revision: 1 };
+  const activity = taskActivity({ ...task, activity: Array.from({ length: 37 }, (_, index) =>
+    event("input", "user", { body: "补充 " + index, message: String(index) })) });
+  render(<TaskTimeline context={context} task={task} activity={activity} />);
+  expect(screen.getAllByRole("listitem")).toHaveLength(30);
+  expect(screen.queryByText("补充 0")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "查看更早的活动" }));
+  const rows = screen.getAllByRole("listitem");
+  expect(rows[0]).toHaveTextContent("补充 0");
+  expect(rows.at(-1)).toHaveTextContent("补充 36");
+});

@@ -331,7 +331,18 @@ export interface ConstraintImpact {
   created_at: Timestamp;
 }
 
+export interface TaskEvent {
+  kind: string;
+  actor?: ID;
+  target?: ID;
+  body?: string;
+  message?: ID;
+  run?: ID;
+  at: Timestamp;
+}
+
 export interface TaskDetails extends Task {
+  activity?: TaskEvent[];
   handover_pending?: boolean;
   startable: boolean;
   mandate?: Mandate;
