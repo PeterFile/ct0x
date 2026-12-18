@@ -1,4 +1,4 @@
-import { useContext, useRef, useState } from "react";
+import { useContext, useState, type Ref } from "react";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import type { TaskDetails, TaskEvent } from "../../api/types";
@@ -98,9 +98,8 @@ function EventBody({ row }: { row: ActivityRow }) {
   </div>;
 }
 
-export function TaskTimeline({ activity, context, task }: Props) {
+export function TaskTimeline({ activity, context, task, list }: Props & { list?: Ref<HTMLOListElement> }) {
   const work = useContext(MemberWork);
-  const list = useRef<HTMLOListElement>(null);
   const [start, setStart] = useState(() => Math.max(0, activity.rows.length - 30));
   const today = new Date().toDateString();
   const roster = new Map(context.members.map(member => [member.id, member]));
@@ -113,11 +112,7 @@ export function TaskTimeline({ activity, context, task }: Props) {
   if (!activity.rows.length) return null;
   const first = Math.min(start, Math.max(0, activity.rows.length - 30));
   return <div className="task-timeline" role="region" aria-label="任务活动">
-    <div className="task-activity-heading">
-      <h4>活动 <span>{activity.rows.length}</span></h4>
-      {activity.rows.length > 4 && <button type="button" className="button-link"
-        onClick={() => list.current?.lastElementChild?.scrollIntoView?.({ block: "nearest" })}>最新活动<Icon name="down" size={14} /></button>}
-    </div>
+    <h4 className="task-activity-heading">活动 <span>{activity.rows.length}</span></h4>
     {first > 0 && <button type="button" className="button-link" onClick={() => setStart(Math.max(0, first - 30))}>查看更早的活动</button>}
     <ol ref={list}>{activity.rows.slice(first).map(row => {
       const { actor, kind, run, message } = row;

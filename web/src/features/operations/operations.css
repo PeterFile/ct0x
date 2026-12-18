@@ -922,6 +922,7 @@
   background: var(--color-hover-strong);
 }
 .task-body {
+  overflow-anchor: none;
   display: grid;
   align-content: start;
   grid-template-columns: minmax(0, 1fr);

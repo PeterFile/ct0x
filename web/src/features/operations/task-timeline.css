@@ -87,14 +87,20 @@
 }
 .task-event-body .button-link { margin-top: 4px; font-size: var(--text-compact); }
 
-.task-event-tools, .task-activity-heading, .task-activity-heading button {
+.task-event-tools, .task-activity-heading, .task-activity-title button {
   display: flex;
   align-items: center;
   gap: 4px;
   flex: none;
 }
-.task-activity-heading { justify-content: space-between; }
-.task-activity-heading span, .task-activity-heading button, .task-event-body small {
+.task-activity-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.task-activity-title h3 { min-width: 0; }
+.task-activity-heading span, .task-activity-title button, .task-event-body small {
   color: var(--color-muted);
   font-size: var(--text-compact);
   font-weight: var(--weight-medium);
@@ -106,7 +112,7 @@
   place-items: center;
   color: var(--color-muted);
 }
-.task-event-tools button:hover, .task-activity-heading button:hover {
+.task-event-tools button:hover, .task-activity-title button:hover {
   background: var(--color-hover);
   color: var(--color-heading);
 }

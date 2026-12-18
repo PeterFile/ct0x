@@ -39,6 +39,24 @@ async page => {
   await timeline.getByText("已按本地时间导出。", { exact: true }).waitFor();
   await timeline.getByText("已为日期列标出时区。", { exact: true }).waitFor();
   await page.screenshot({ path: "continued.png" });
+  await button(area, "详情").click();
+  const detail = page.getByRole("region", { name: "任务详情" });
+  const events = detail.getByRole("region", { name: "任务活动" });
+  const last = events.getByText("任务已完成", { exact: true }).nth(1);
+  await last.waitFor();
+  const visible = () => last.evaluate(node => {
+    const panel = node.closest(".task-body").getBoundingClientRect();
+    const row = node.getBoundingClientRect();
+    return row.top >= panel.top && row.bottom <= panel.bottom;
+  });
+  await page.getByRole("group", { name: "子区讨论" }).getByRole("textbox").waitFor();
+  await page.screenshot({ path: "opened.png" });
+  if (!await visible()) throw Error("再次进入详情没有看到最近交付");
+  await events.getByText("创建了任务").scrollIntoViewIfNeeded();
+  await button(detail, "最新活动").click();
+  if (!await visible()) throw Error("最新活动未定位到最后一次完成");
+  await page.screenshot({ path: "continued-detail.png" });
+  await button(page, "关闭详情").click();
   await button(area, "返回主频道").click();
   await create("月底统计", "小陈", "导出字段");
   await timeline.getByText("任务 · 导出字段", { exact: true }).waitFor();

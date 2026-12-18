@@ -319,6 +319,50 @@ function CreateTaskForm({ context, write, path, drafts, onSelect }: ViewProps & 
   </form>;
 }
 
+function useActivityScroll(last: string | undefined, question: string | undefined) {
+  const body = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLOListElement>(null);
+  const following = useRef(true);
+  const positioned = useRef<number | undefined>(undefined);
+  function showLatest() {
+    const panel = body.current;
+    const event = list.current?.lastElementChild;
+    if (!panel || !event) return;
+    following.current = true;
+    panel.scrollTop += event.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom;
+    positioned.current = panel.scrollTop;
+  }
+  function onScroll() {
+    if (question || !body.current || !list.current || positioned.current === body.current.scrollTop) return;
+    positioned.current = undefined;
+    const distance = list.current.getBoundingClientRect().bottom - body.current.getBoundingClientRect().bottom;
+    following.current = Math.abs(distance) <= 24 || (distance < 0 && body.current.scrollTop === 0);
+  }
+  useLayoutEffect(() => {
+    const panel = body.current;
+    if (!panel) return;
+    const editing = () => panel.contains(document.activeElement) && document.activeElement?.matches("input, textarea, select");
+    if (question) {
+      if (!editing()) {
+        following.current = true;
+        panel.scrollTop = 0;
+        positioned.current = panel.scrollTop;
+      }
+      return;
+    }
+    const follow = () => {
+      if (following.current && !editing()) showLatest();
+    };
+    follow();
+    if (typeof ResizeObserver === "undefined") return;
+    const resize = new ResizeObserver(follow);
+    resize.observe(panel);
+    for (const child of panel.children) resize.observe(child);
+    return () => resize.disconnect();
+  }, [last, question]);
+  return { body, list, showLatest, onScroll };
+}
+
 function TaskDetailsView(props: TaskProps) {
   const { task, path, write, context } = props;
   useLayoutEffect(() => {
@@ -343,7 +387,9 @@ function TaskDetailsView(props: TaskProps) {
   const changes = useRef<HTMLDetailsElement>(null);
   const attempts = useRef<HTMLDetailsElement>(null);
   const [requirements, setRequirements] = useState(false);
-  const body = useRef<HTMLDivElement>(null);
+  const question = [...decisions.values()].find(item => item.status === "open");
+  const last = activity.rows.at(-1);
+  const { body, list, showLatest, onScroll } = useActivityScroll(last && last.at + last.kind, question?.id);
   function reveal(node: HTMLDetailsElement | null) {
     if (!node) return;
     node.open = true;
@@ -352,7 +398,12 @@ function TaskDetailsView(props: TaskProps) {
   }
   return <>
     <div className="task-overview">
-      <h3 title={task.title}>{task.title}</h3>
+      <div className="task-activity-title">
+        <h3 title={task.title}>{task.title}</h3>
+        {activity.rows.length > 4 && <button type="button" className="button-link" onClick={showLatest}>
+          最新活动<Icon name="down" size={14} />
+        </button>}
+      </div>
       <div className="task-byline">
         <span className="ui-badge" data-state={state} data-tone={badgeTone(state)}>{taskStatusLabel(task)}</span>
         <span>负责人 {owner ? <MemberName id={owner.id} distinguish>{owner.name}</MemberName> : task.assignee_member_id ? "成员不可见" : "待分派"}</span>
@@ -372,7 +423,7 @@ function TaskDetailsView(props: TaskProps) {
         }}><Icon name="runs" size={14} />运行日志</button>
       </div>
     </div>
-    <div className="task-body" ref={body}>
+    <div className="task-body" ref={body} onScroll={onScroll}>
       {requirements && <section className="task-requirements" aria-label="任务需求">
         <p className="ops-prose">{task.description || task.mandate?.description || task.mandate?.objective || task.title}</p>
         {task.requirement && <p className="ops-prose">{task.requirement}</p>}
@@ -382,7 +433,7 @@ function TaskDetailsView(props: TaskProps) {
       {task.cancel_reason && !activity.rows.some(row => row.kind === "stopped") && <p className="ops-prose">{task.cancel_reason}</p>}
       {[...decisions.values()].map(item => <DecisionCard key={`${item.id}:${item.version}`} decision={item} members={context.members}
         request={context.request} onAnswer={() => context.onDecisionChange?.()} />)}
-      <TaskTimeline activity={activity} context={context} task={task} />
+      <TaskTimeline list={list} activity={activity} context={context} task={task} />
       <div className="button-row task-quick-actions">
         {context.onDiscussTask && <button type="button" className="button-link" onClick={() => context.onDiscussTask?.({ id: task.id, title: task.title })}>
           <Icon name="reply" size={14} /> 在频道引用任务
