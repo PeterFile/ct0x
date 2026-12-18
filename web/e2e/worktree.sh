@@ -43,6 +43,7 @@ click "button \"$channel\""
 status=已完成
 click 'button "任务"'
 click "button \"${task} · ${status}\""
+click 'button "资料与操作"'
 click 'generic "执行记录与工作树"'
 click 'button "查看变更"'
 browser run-code 'async page => {

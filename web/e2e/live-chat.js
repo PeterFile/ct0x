@@ -226,6 +226,7 @@ async page => {
   if (await taskDetail.getByText(/提交与验收|人工验收|修复来源|停止任务并撤销授权/).count()) {
     throw new Error("已完成任务仍有提交、验收、返修或取消入口");
   }
+  await taskDetail.getByRole("button", { name: "资料与操作" }).click();
   await taskDetail.getByText("执行记录与工作树", { exact: true }).click();
   if (await taskDetail.getByRole("button", { name: /启动任务执行|重试执行/ }).count()) throw new Error("已完成的任务可重启");
   await page.screenshot({ path: "task-completed.png" });
