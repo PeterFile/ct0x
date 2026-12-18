@@ -46,7 +46,10 @@ const historyReports = `SELECT 'report',id,created_at,worker_member_id,task_id,t
     FROM task_work_reports WHERE project_id=?1 AND channel_id=?2
     UNION ALL
     SELECT 'report',id,created_at,owner_member_id,task_id,task_id,author_turn_id,notice_message_id,id,summary,0,0,NULL
-    FROM task_work_handbacks WHERE project_id=?1 AND channel_id=?2`
+    FROM task_work_handbacks WHERE project_id=?1 AND channel_id=?2
+ UNION ALL
+ SELECT 'report',id,created_at,owner_member_id,task_id,task_id,author_turn_id,notice_message_id,id,summary,0,0,NULL
+ FROM task_owner_reports WHERE project_id=?1 AND channel_id=?2`
 
 const executionSubarea = `COALESCE(t.task_id,(
     SELECT m.subarea_id FROM deliveries d JOIN messages m ON m.id=d.message_id

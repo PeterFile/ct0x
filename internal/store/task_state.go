@@ -18,6 +18,44 @@ const taskWakeupPending = `(EXISTS (
 
 const taskPauseEvent = `SELECT event_type FROM audit_events WHERE entity_type='task_pause' AND entity_id=t.id ORDER BY seq DESC LIMIT 1`
 
+const outcomeSchema = `CREATE TABLE IF NOT EXISTS task_owner_reports (
+ seq INTEGER PRIMARY KEY,
+ id TEXT NOT NULL UNIQUE,
+ project_id TEXT NOT NULL,
+ channel_id TEXT NOT NULL,
+ task_id TEXT NOT NULL,
+ task_revision INTEGER NOT NULL,
+ assignment_id TEXT NOT NULL,
+ mandate_id TEXT NOT NULL,
+ authority_generation INTEGER NOT NULL,
+ owner_member_id TEXT NOT NULL,
+ author_id TEXT NOT NULL,
+ author_turn_id TEXT NOT NULL,
+ author_attempt_id TEXT NOT NULL,
+ coordinator_member_id TEXT NOT NULL,
+ outcome TEXT NOT NULL CHECK(outcome IN ('completed','partial','blocked','awaiting_review')),
+ summary TEXT NOT NULL CHECK(length(CAST(summary AS BLOB)) BETWEEN 1 AND 8192),
+ notice_message_id TEXT NOT NULL UNIQUE REFERENCES messages(id),
+ delivery_id TEXT REFERENCES deliveries(id),
+ created_at TEXT NOT NULL,
+ FOREIGN KEY(assignment_id,task_id,project_id,channel_id,owner_member_id)
+ REFERENCES assignments(id,task_id,project_id,channel_id,worker_member_id),
+ FOREIGN KEY(author_turn_id,project_id,channel_id,owner_member_id) REFERENCES turns(id,project_id,channel_id,member_id),
+ FOREIGN KEY(author_attempt_id,task_id,project_id,channel_id,task_revision) REFERENCES attempts(id,task_id,project_id,channel_id,task_revision)
+ ) STRICT;
+ CREATE INDEX IF NOT EXISTS idx_owner_reports_task ON task_owner_reports(project_id,channel_id,task_id,assignment_id,seq);`
+
+const taskOutcome = `SELECT CASE WHEN e.outcome='completed' AND (e.author_attempt_id<>t.active_attempt_id OR e.task_revision<>t.revision)
+ THEN 'awaiting_review' ELSE e.outcome END
+ FROM task_owner_reports e JOIN attempts a ON a.id=t.active_attempt_id AND a.assignment_id=e.assignment_id
+ WHERE e.task_id=t.id AND e.project_id=t.project_id AND e.channel_id=t.channel_id
+ ORDER BY e.seq DESC LIMIT 1`
+
+func (r repository) OwnerOutcome(a domain.Attempt) (domain.TaskStatus, error) {
+	return readOne(r, func(row scanner) (s domain.TaskStatus, err error) { err = row.Scan(&s); return },
+		`SELECT COALESCE((`+taskOutcome+`),'') FROM tasks t WHERE t.id=? AND t.active_attempt_id=? AND t.project_id=? AND t.channel_id=?`, a.TaskID, a.ID, a.ProjectID, a.ChannelID)
+}
+
 const taskPhase = `CASE
 	WHEN t.status='completed' THEN 'completed'
 	WHEN t.status='cancelled' THEN 'stopped'
@@ -44,7 +82,8 @@ const taskPhase = `CASE
 	WHEN ` + taskWakeupPending + ` THEN 'queued'
 	WHEN EXISTS (SELECT 1 FROM attempts a WHERE a.id=t.active_attempt_id AND a.state IN (
 		'not_started','failed','aborted','truncated','failed_reconciled','aborted_after_crash')) THEN 'failed'
-	WHEN t.active_attempt_id IS NOT NULL OR EXISTS (SELECT 1 FROM task_work_inputs i JOIN assignments a ON a.id=i.assignment_id
+	WHEN (` + taskOutcome + `) IN ('partial','awaiting_review') THEN (` + taskOutcome + `)
+ WHEN t.active_attempt_id IS NOT NULL OR EXISTS (SELECT 1 FROM task_work_inputs i JOIN assignments a ON a.id=i.assignment_id
 		WHERE i.task_id=t.id AND i.task_revision=t.revision AND i.status='pending' AND a.status='active') THEN 'blocked'
 	ELSE 'queued' END`
 

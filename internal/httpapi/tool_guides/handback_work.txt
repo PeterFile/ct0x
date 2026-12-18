@@ -1,1 +1,2 @@
 Provide task_id and put your conclusion and evidence in report. Delegates must include the current delegation_id. Task owners omit it when reporting to the channel administrator.
+Owners set outcome to partial, blocked, awaiting_review or completed. Lead with remaining work or blockers and include evidence. Only use completed for the whole verified user request. An omitted owner outcome means awaiting_review. Delegates omit outcome.

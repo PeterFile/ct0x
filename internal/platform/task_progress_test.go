@@ -12,7 +12,7 @@ func TestTaskProgressReportsAcrossCompletion(t *testing.T) {
 	owner := f.next(t)
 	report, err := policyMCP[domain.WorkReport](t, f.server, owner.request.MCPToken, domain.ToolHandbackWork,
 		domain.ToolHandbackInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "report"}, TaskID: f.task.ID,
-			HandbackInput: domain.HandbackInput{Report: "仅交回导出字段检查结果"}})
+			HandbackInput: domain.HandbackInput{Outcome: domain.TaskCompleted, Report: "已核查固定版本并验证全部字段"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,5 +130,54 @@ func TestTaskProgressScope(t *testing.T) {
 	}
 	if _, err := read(report.ID); !errors.Is(err, domain.NotFound) {
 		t.Fatalf("按编号读取过期报告，得到 %v", err)
+	}
+}
+
+func TestOwnerOutcomeKeepsIncompleteWorkOpen(t *testing.T) {
+	for _, outcome := range []domain.TaskStatus{"", domain.TaskPartial, domain.TaskBlocked, domain.TaskReview} {
+		t.Run(string(outcome), func(t *testing.T) {
+			f := collaborationSetup(t, false)
+			owner := f.next(t)
+			report, err := policyMCP[domain.WorkReport](t, f.server, owner.request.MCPToken, domain.ToolHandbackWork, domain.ToolHandbackInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "partial"}, TaskID: f.task.ID, HandbackInput: domain.HandbackInput{Outcome: outcome, Report: "前端完成，账号和共享接口仍未实现"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := outcome
+			if want == "" {
+				want = domain.TaskReview
+			}
+			if report.Outcome != want {
+				t.Fatal(report)
+			}
+			admin := f.next(t)
+			close(admin.release)
+			close(owner.release)
+			f.waitForSettled(t, owner.identity.TurnID)
+			expectCompletion(t, f, "")
+			task, err := f.s.Task(f.ctx, f.scope, f.task.ID)
+			if err != nil || task.Status != want || task.Assignment == nil {
+				t.Fatalf("%v %v", task, err)
+			}
+			if outcome != domain.TaskPartial {
+				return
+			}
+			input, err := f.s.AddWorkInput(f.ctx, f.scope, f.task.ID, domain.WorkInput{Content: "继续补齐接口"}, key("continue"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			next := f.next(t)
+			_, err = policyMCP[domain.TaskWorkInput](t, f.server, next.request.MCPToken, domain.ToolConfirmWorkInput, domain.ToolConfirmWorkInputArgs{ToolWrite: domain.ToolWrite{IdempotencyKey: "confirm"}, WorkInputID: input.ID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = policyMCP[domain.WorkReport](t, f.server, next.request.MCPToken, domain.ToolHandbackWork, domain.ToolHandbackInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "done"}, TaskID: f.task.ID, HandbackInput: domain.HandbackInput{Outcome: domain.TaskCompleted, Report: "已完成双账号共享联调"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			close(f.next(t).release)
+			close(next.release)
+			f.waitForSettled(t, next.identity.TurnID)
+			expectCompletion(t, f, next.identity.AttemptID)
+		})
 	}
 }

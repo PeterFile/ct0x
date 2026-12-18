@@ -232,6 +232,18 @@ func handbackWork(tx domain.Transaction, events *[]domain.Event, a access, autho
 	if strings.TrimSpace(in.Report) == "" || len(in.Report) > 8192 {
 		return out, domain.Invalid
 	}
+	if delegationID != "" && in.Outcome != "" {
+		return out, domain.Invalid
+	}
+	if delegationID == "" {
+		switch in.Outcome {
+		case "":
+			in.Outcome = domain.TaskReview
+		case domain.TaskCompleted, domain.TaskPartial, domain.TaskBlocked, domain.TaskReview:
+		default:
+			return out, domain.Problem{Code: domain.Invalid, Message: "请说明工作是部分完成、受阻、待验收还是已完成"}
+		}
+	}
 	notice, err := collaborationMessage(tx, a.turn.Scope, a.task.ID, author, "成员已交回工作报告")
 	if err != nil {
 		return out, err
@@ -256,21 +268,32 @@ func handbackWork(tx domain.Transaction, events *[]domain.Event, a access, autho
 		out.Kind, out.DeliveryID = "delivered", delivery.ID
 		emit(events, domain.EventDelivery, delivery.Scope, delivery.ID)
 	} else {
-		if a.policy.CoordinatorMemberID == "" || a.policy.CoordinatorMemberID == a.member.ID {
-			return out, domain.Forbidden
+		if a.policy.CoordinatorMemberID == a.member.ID && author == a.member.ID {
+			out.Kind, out.CoordinatorMemberID = "handback", a.member.ID
+		} else {
+			if a.policy.CoordinatorMemberID == "" || a.policy.CoordinatorMemberID == a.member.ID {
+				return out, domain.Forbidden
+			}
+			coordinator, err := tx.Member(a.turn.Scope, a.policy.CoordinatorMemberID)
+			if err != nil {
+				return out, err
+			}
+			if coordinator.Status != domain.MemberActive || coordinator.TaskID != "" || !teamCoordinator(a.policy, coordinator.ID) {
+				return out, domain.Conflict
+			}
+			d, err := enqueue(tx, events, notice, coordinator.ID, domain.Wakeup{Reason: "work_handback"})
+			if err != nil {
+				return out, err
+			}
+			out.Kind, out.CoordinatorMemberID, out.DeliveryID = "handback", coordinator.ID, d.ID
 		}
-		coordinator, err := tx.Member(a.turn.Scope, a.policy.CoordinatorMemberID)
-		if err != nil {
-			return out, err
+		out.Outcome = in.Outcome
+		if out.Outcome != domain.TaskCompleted {
+			label := map[domain.TaskStatus]string{domain.TaskPartial: "部分完成", domain.TaskReview: "待验收", domain.TaskBlocked: "受阻"}[out.Outcome]
+			if _, err := recordAnnouncement(tx, events, a.turn.Scope, a.task.ID, a.member.ID, domain.SourceMember, label+"，请在子区查看交付情况。"); err != nil {
+				return out, err
+			}
 		}
-		if coordinator.Status != domain.MemberActive || coordinator.TaskID != "" || !teamCoordinator(a.policy, coordinator.ID) {
-			return out, domain.Conflict
-		}
-		d, err := enqueue(tx, events, notice, coordinator.ID, domain.Wakeup{Reason: "work_handback"})
-		if err != nil {
-			return out, err
-		}
-		out.Kind, out.CoordinatorMemberID, out.DeliveryID = "handback", coordinator.ID, d.ID
 	}
 	if err := tx.InsertWorkReport(out); err != nil {
 		return out, err

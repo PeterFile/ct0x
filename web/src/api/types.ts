@@ -264,7 +264,7 @@ export interface HistoryQuery extends PageQuery {
   after_sequence?: number;
 }
 
-export type TaskStatus = "queued" | "running" | "waiting_answer" | "blocked" | "completed" | "stopped" | "failed";
+export type TaskStatus = "queued" | "running" | "waiting_answer" | "partial" | "awaiting_review" | "blocked" | "completed" | "stopped" | "failed";
 export type TaskKind = "general" | "coding";
 
 export interface TaskInput {

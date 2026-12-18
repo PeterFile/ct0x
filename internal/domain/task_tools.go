@@ -19,6 +19,7 @@ type ToolReadTaskProgressInput struct {
 }
 
 type ToolReadTaskProgressResult struct {
+	Outcome            TaskStatus `json:"outcome,omitempty"`
 	ReportID           ID         `json:"report_id,omitempty"`
 	ReportMemberID     ID         `json:"report_member_id,omitempty"`
 	ReportTurnID       ID         `json:"report_turn_id,omitempty"`
