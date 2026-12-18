@@ -62,7 +62,7 @@
   .ws-titlebar nav svg { display: none; }
 }
 
-.ws-sidebar, .ws-settings-nav { grid-area: 3 / 1; }
+.ws-sidebar { grid-area: 3 / 1; }
 .ws-sidebar { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; min-width: 0; min-height: 0; }
 .ws-account {
   gap: 2px;
@@ -115,7 +115,6 @@
   border-top: var(--border-rule);
   --detail-width: clamp(340px, 28vw, 440px);
 }
-.ws-shell[data-workspace=true] .ws-main { grid-template-rows: minmax(0, 1fr); }
 .ws-shell[data-layout=split] { grid-template-columns: 0 minmax(0, 1fr); }
 .ws-shell[data-context] .ws-main { grid-template-columns: minmax(0, 1fr) min(var(--detail-width), 49%); }
 .ws-shell[data-context=terminal] .ws-main { --detail-width: 49%; }
@@ -406,9 +405,23 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
   text-align: center;
   font-size: var(--text-compact);
 }
-.ws-shell[data-workspace=true] .ws-title { display: none; }
-.ws-shell[data-workspace=true] { grid-template-columns: clamp(220px, 22vw, 280px) minmax(0, 1fr); }
-.ws-settings-nav { display: grid; align-content: start; justify-content: end; gap: 2px; padding: 28px 16px; overflow: auto; }
+.ui-dialog.ws-settings[open] {
+  display: grid;
+  width: min(1320px, 94vw);
+  height: min(1080px, 90dvh);
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  background: var(--color-surface);
+}
+.ws-settings > header {
+  grid-area: 1 / 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px 8px 20px;
+  border-bottom: var(--border-rule);
+}
+.ws-settings-nav { grid-area: 1 / 1 / -1; background: var(--color-panel); display: grid; align-content: start; justify-content: end; gap: 2px; padding: 28px 16px; overflow: auto; }
 .ws-settings-nav button {
   width: clamp(180px, 18vw, 220px);
   min-height: 0;
@@ -438,8 +451,8 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
 }
 .ws-settings-nav .back-to-list { margin-bottom: 10px; font-weight: var(--weight-semibold); color: var(--color-secondary); }
 .ws-settings-nav .notification-count { top: 50%; right: 10px; transform: translateY(-50%); }
-.ws-global { grid-area: 1 / 1; min-width: 0; overflow: auto; scrollbar-gutter: stable; padding: 28px 40px 48px; }
-.ws-global > * { max-width: var(--settings-width); margin-inline: 0; }
+.ws-global { grid-area: 2 / 2; min-width: 0; overflow: auto; scrollbar-gutter: stable; padding: 28px 40px 48px; }
+.ws-global > * { max-width: var(--settings-width); margin-inline: auto; }
 .ws-decision-notice {
   grid-area: 2 / 1 / 3 / -1;
   display: flex;
@@ -493,7 +506,7 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
   .channel-search span { display: none; }
 }
 @media (width < 44rem) {
-  .ws-shell, .ws-shell[data-workspace=true] { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr); }
+  .ws-shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr); }
   .ws-titlebar { grid-row: 1; min-height: 38px; }
   .ws-sidebar, .ws-main, .ws-shell[data-context] .ws-main { grid-area: 4 / 1; grid-template-columns: minmax(0, 1fr); border: 0; }
   .ws-account { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
@@ -502,7 +515,10 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
   .channel-nav .icon-button, .channel-search, .channel-more > summary { width: 36px; height: 38px; }
   .channel-tool-groups { top: 42px; }
   .im-context { border: 0; background: var(--color-panel); scrollbar-gutter: auto; }
-  .ws-settings-nav { grid-row: 2; display: flex; justify-content: start; gap: 4px; padding: 6px 8px 10px; }
+  .ui-dialog.ws-settings[open] { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
+  .ws-settings > header { grid-area: 1 / 1; }
+  .ws-settings .ws-global { grid-area: 3 / 1; }
+  .ws-settings-nav { grid-area: 2 / 1; display: flex; justify-content: start; gap: 4px; padding: 6px 8px 10px; }
   .ws-settings-nav button { width: max-content; white-space: nowrap; padding-inline: 10px; font-size: var(--text-compact); height: 34px; gap: 6px; }
   .ws-settings-nav h2 { display: none; }
   .ws-settings-nav .back-to-list { margin: 0; }
