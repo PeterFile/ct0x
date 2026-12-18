@@ -87,3 +87,120 @@ it("项目与频道弹窗保持次主按钮顺序、单行删除确认标签与�
   fireEvent.click(screen.getByRole("button", { name: "关闭提示" }));
   expect(screen.queryByText("核心平台已永久删除。")).toBeNull();
 });
+
+it("频道右键菜单支持设置、归档与恢复、删除确认，并遵循已归档项目与 Esc 焦点恢复", async () => {
+  const send = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (init?.method === "PATCH") {
+      if (url.endsWith("/c-fail")) {
+        return Response.json({ error: { code: "conflict", message: "频道正在执行任务，暂无法归档。" } }, { status: 409 });
+      }
+      return Response.json({ id: "c1", project_id: "p1", name: "架构评审", created_at: "2026-01-01T00:00:00Z" });
+    }
+    if (url.includes("/members")) return Response.json({ items: [], next_cursor: "" });
+    if (url.includes("/policy")) return Response.json({});
+    return Response.json({});
+  });
+  vi.stubGlobal("fetch", send);
+  const onMutation = vi.fn();
+
+  const treeProjects: Project[] = [
+    ...projects,
+    { id: "p3", workspace_id: "w1", node_id: "n1", name: "历史项目", created_at: "2026-01-03T00:00:00Z", archived_at: "2026-02-01T00:00:00Z" },
+  ];
+  const treeChannels: Channel[] = [
+    { id: "c1", project_id: "p1", name: "架构评审", created_at: "2026-01-01T00:00:00Z" },
+    { id: "c-fail", project_id: "p1", name: "发布值守", created_at: "2026-01-02T00:00:00Z" },
+    { id: "c2", project_id: "p1", name: "旧版讨论", created_at: "2026-01-03T00:00:00Z", archived_at: "2026-02-01T00:00:00Z" },
+  ];
+
+  const { rerender } = render(<ProjectTree
+    projects={treeProjects}
+    channels={treeChannels}
+    projectId="p1"
+    onProject={vi.fn()}
+    onChannel={vi.fn()}
+    onMutation={onMutation}
+    onDeleted={vi.fn()}
+  />);
+
+  expect(screen.getByRole("button", { name: "管理频道 架构评审" })).toBeInTheDocument();
+  const activeButton = screen.getByRole("button", { name: "架构评审" });
+  const activeRow = activeButton.closest(".tree-scope-row") as HTMLElement;
+
+  fireEvent.contextMenu(activeRow, { clientX: 80, clientY: 120 });
+  expect(activeRow).toHaveAttribute("data-menu-open", "true");
+  const menu = screen.getByRole("menu", { name: "频道 架构评审 操作" });
+  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["频道设置", "归档频道", "删除频道"]);
+  expect(within(menu).getAllByRole("separator")).toHaveLength(2);
+
+  fireEvent.keyDown(menu, { key: "Escape" });
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(activeRow).not.toHaveAttribute("data-menu-open");
+  expect(activeButton).toHaveFocus();
+
+  fireEvent.contextMenu(activeRow, { clientX: 80, clientY: 120 });
+  fireEvent.click(screen.getByRole("menuitem", { name: "频道设置" }));
+  expect(screen.queryByRole("menu")).toBeNull();
+  const settingsDialog = screen.getByRole("dialog", { name: "频道设置" });
+  expect(settingsDialog).toBeVisible();
+  fireEvent.click(within(settingsDialog).getByRole("button", { name: "关闭" }));
+
+  fireEvent.contextMenu(activeRow, { clientX: 80, clientY: 120 });
+  fireEvent.click(screen.getByRole("menuitem", { name: "归档频道" }));
+  await vi.waitFor(() => expect(onMutation).toHaveBeenCalledWith("channel"));
+  const archiveCall = send.mock.calls.find(([url, init]) => String(url) === "/api/v1/projects/p1/channels/c1" && init?.method === "PATCH");
+  expect(JSON.parse(String(archiveCall?.[1]?.body))).toEqual({ archived: true });
+
+  const failRow = screen.getByRole("button", { name: "发布值守" }).closest(".tree-scope-row") as HTMLElement;
+  fireEvent.contextMenu(failRow, { clientX: 80, clientY: 150 });
+  fireEvent.click(screen.getByRole("menuitem", { name: "归档频道" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveAttribute("data-tone", "danger");
+  expect(alert).toHaveTextContent("频道正在执行任务，暂无法归档。");
+  fireEvent.click(within(alert).getByRole("button", { name: "关闭错误提示" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  fireEvent.contextMenu(activeRow, { clientX: 80, clientY: 120 });
+  fireEvent.click(screen.getByRole("menuitem", { name: "删除频道" }));
+  const deleteDialog = screen.getByRole("dialog", { name: "永久删除频道" });
+  expect(deleteDialog).toBeVisible();
+  expect(within(deleteDialog).getByRole("textbox", { name: "输入名称 架构评审 确认" })).toHaveFocus();
+  fireEvent.click(within(deleteDialog).getByRole("button", { name: "关闭弹窗" }));
+
+  const archivedRow = screen.getByRole("button", { name: "旧版讨论" }).closest(".tree-scope-row") as HTMLElement;
+  fireEvent.contextMenu(archivedRow, { clientX: 80, clientY: 200 });
+  const archivedMenu = screen.getByRole("menu", { name: "频道 旧版讨论 操作" });
+  expect(within(archivedMenu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["频道设置", "恢复频道", "删除频道"]);
+  fireEvent.click(within(archivedMenu).getByRole("menuitem", { name: "恢复频道" }));
+  await vi.waitFor(() => expect(onMutation).toHaveBeenCalledTimes(2));
+  const restoreCall = send.mock.calls.find(([url, init]) => String(url) === "/api/v1/projects/p1/channels/c2" && init?.method === "PATCH");
+  expect(JSON.parse(String(restoreCall?.[1]?.body))).toEqual({ archived: false });
+
+  rerender(<ProjectTree
+    projects={treeProjects}
+    channels={[{ id: "c3", project_id: "p3", name: "归档内频道", created_at: "2026-01-04T00:00:00Z" }]}
+    projectId="p3"
+    onProject={vi.fn()}
+    onChannel={vi.fn()}
+    onMutation={onMutation}
+    onDeleted={vi.fn()}
+  />);
+
+  const inArchivedProjectRow = screen.getByRole("button", { name: "归档内频道" }).closest(".tree-scope-row") as HTMLElement;
+  fireEvent.contextMenu(inArchivedProjectRow, { clientX: 80, clientY: 120 });
+  const inArchivedMenu = screen.getByRole("menu", { name: "频道 归档内频道 操作" });
+  expect(within(inArchivedMenu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["频道设置", "删除频道"]);
+  expect(within(inArchivedMenu).getAllByRole("separator")).toHaveLength(1);
+
+  rerender(<ProjectTree
+    projects={treeProjects}
+    channels={[]}
+    projectId="p2"
+    onProject={vi.fn()}
+    onChannel={vi.fn()}
+    onMutation={onMutation}
+    onDeleted={vi.fn()}
+  />);
+  expect(screen.queryByRole("menu")).toBeNull();
+});

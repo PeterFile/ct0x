@@ -5,6 +5,7 @@ import { api, channelPath, errorText, projectPath, readLocal, request } from "..
 import type { Channel, ChannelInput, Decision, Member, Policy, Project, ProjectInput, Scope, ScopeDeleteInput, ScopeDeleteReceipt, ScopeUpdate } from "../../api/types";
 import { useCatalog, useQuery } from "../../api/queries";
 import { Icon } from "../../Icon";
+import { ContextMenu } from "../../ui/ContextMenu";
 import { draftChanged, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "../chat/draft";
 import type { InboxSummary } from "../inbox/inboxData";
 import { DirectoryField } from "../directories/DirectoryField";
@@ -30,6 +31,15 @@ type Props = {
 type Settings =
   | { type: "project"; target: Project; path: string; parentArchived?: undefined }
   | { type: "channel"; target: Channel; path: string; parentArchived?: boolean };
+
+type ChannelMenu = {
+  channel: Channel;
+  path: string;
+  parentArchived: boolean;
+  x: number;
+  y: number;
+  trigger: HTMLElement | null;
+};
 
 const projectColors = ["#3b4478", "#27584a", "#6e4c2e", "#2b526e", "#523a73", "#6e364c"];
 
@@ -99,6 +109,8 @@ export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembe
   const [confirmation, setConfirmation] = useState<string>();
   const [notice, setNotice] = useState("");
   const [memberChoice, setMemberChoice] = useState("");
+  const [channelMenu, setChannelMenu] = useState<ChannelMenu | null>(null);
+  const [menuError, setMenuError] = useState("");
   const channelSettings = settings?.type === "channel" && !settings.parentArchived && !settings.target.archived_at ? settings : undefined;
   const available = useCatalog<Member>(channelSettings ? channelSettings.path + "/members" : "", 0);
   const policy = useQuery<Policy>(channelSettings ? channelSettings.path + "/policy" : "", 0);
@@ -106,6 +118,11 @@ export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembe
   const eligible = available.data?.filter(member => member.status === "active" && !member.task_id &&
     (!allowed?.length || allowed.includes(member.id))) ?? [];
   const defaultChatMember = channelSettings?.target.default_chat_member_id ?? "";
+
+  useEffect(() => {
+    setChannelMenu(null);
+    setMenuError("");
+  }, [projectId]);
 
   useEffect(() => {
     if (form || settings) {
@@ -156,6 +173,8 @@ export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembe
     setSettings(undefined);
     setConfirmation(undefined);
     setNotice("");
+    setMenuError("");
+    setChannelMenu(null);
     setForm(next);
   }
 
@@ -183,19 +202,26 @@ export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembe
     }
   }
 
-  async function update(body: ScopeUpdate) {
-    if (!settings || busy) return;
+  async function patchScope(targetPath: string, type: "project" | "channel", body: ScopeUpdate, inDialog: boolean) {
+    if (busy) return;
     setBusy(true);
-    setFailure("");
+    if (inDialog) setFailure("");
+    else setMenuError("");
     try {
-      await request<Project | Channel>(settings.path, { method: "PATCH", body });
-      onMutation(settings.type);
-      setSettings(undefined);
+      await request<Project | Channel>(targetPath, { method: "PATCH", body });
+      onMutation(type);
+      if (inDialog) setSettings(undefined);
     } catch (error) {
-      setFailure(errorText(error));
+      if (inDialog) setFailure(errorText(error));
+      else setMenuError(errorText(error));
     } finally {
       setBusy(false);
     }
+  }
+
+  async function update(body: ScopeUpdate) {
+    if (!settings) return;
+    await patchScope(settings.path, settings.type, body, true);
   }
 
   function save(event: FormEvent<HTMLFormElement>) {
@@ -227,7 +253,25 @@ export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembe
     const child = channel.id === channelId ? currentSubarea : undefined;
     const selected = channel.id === channelId && !child;
     return <Fragment key={channel.id}>
-      <div className="tree-scope-row" data-selected={selected} data-pending={count > 0} data-unread={unread > 0 || undefined}>
+      <div
+        className="tree-scope-row"
+        data-selected={selected}
+        data-pending={count > 0}
+        data-unread={unread > 0 || undefined}
+        data-menu-open={channelMenu?.channel.id === channel.id || undefined}
+        onContextMenu={event => {
+          event.preventDefault();
+          setMenuError("");
+          setChannelMenu({
+            channel,
+            path,
+            parentArchived: !!current?.archived_at,
+            x: event.clientX,
+            y: event.clientY,
+            trigger: event.currentTarget.querySelector<HTMLElement>(".tree-channel"),
+          });
+        }}
+      >
         <button type="button" className="tree-channel" aria-current={selected ? "page" : undefined}
           aria-label={channel.name} aria-description={description || undefined} title={description ? `${channel.name} · ${description}` : channel.name}
           onClick={() => onChannel(channel.project_id, channel.id)}>
@@ -289,6 +333,10 @@ export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembe
           <span>{notice}</span>
           <button type="button" className="icon-button" aria-label="关闭提示" onClick={() => setNotice("")}><Icon name="close" size={14} /></button>
         </p>}
+        {menuError && <p role="alert" className="ui-callout tree-notice" data-tone="danger">
+          <span>{menuError}</span>
+          <button type="button" className="icon-button" aria-label="关闭错误提示" onClick={() => setMenuError("")}><Icon name="close" size={14} /></button>
+        </p>}
         {current && <>
           <div className="channel-group">
             <button type="button" className="category-toggle" aria-expanded={!folded} onClick={() => setFolded(!folded)}>
@@ -311,6 +359,56 @@ export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembe
         </div>}
       </div>
     </nav>
+    {channelMenu && <ContextMenu
+      key={channelMenu.channel.id}
+      x={channelMenu.x}
+      y={channelMenu.y}
+      label={`频道 ${channelMenu.channel.name} 操作`}
+      groups={[
+        [{
+          id: "settings",
+          label: "频道设置",
+          icon: "settings",
+          disabled: busy,
+          onSelect: () => manage({
+            type: "channel",
+            target: channelMenu.channel,
+            path: channelMenu.path,
+            parentArchived: channelMenu.parentArchived,
+          }),
+        }],
+        channelMenu.parentArchived ? [] : [{
+          id: "archive",
+          label: channelMenu.channel.archived_at ? "恢复频道" : "归档频道",
+          icon: "archive",
+          disabled: busy,
+          onSelect: () => {
+            void patchScope(channelMenu.path, "channel", { archived: !channelMenu.channel.archived_at }, false);
+          },
+        }],
+        [{
+          id: "delete",
+          label: "删除频道",
+          icon: "trash",
+          danger: true,
+          disabled: busy,
+          onSelect: () => {
+            manage({
+              type: "channel",
+              target: channelMenu.channel,
+              path: channelMenu.path,
+              parentArchived: channelMenu.parentArchived,
+            });
+            setConfirmation("");
+          },
+        }],
+      ]}
+      onClose={reason => {
+        const trigger = channelMenu.trigger;
+        setChannelMenu(null);
+        if (reason === "escape") trigger?.focus({ preventScroll: true });
+      }}
+    />}
     <dialog className="ui-dialog tree-modal" ref={modal} aria-labelledby="tree-title" onCancel={event => {
       event.preventDefault();
       if (!busy) show(null);
