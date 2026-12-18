@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -179,4 +180,122 @@ func foundSkillIDs(page domain.Page[domain.SkillSnapshot]) []domain.ID {
 	}
 	slices.Sort(ids)
 	return ids
+}
+
+func TestHistoryFuzzySearch(t *testing.T) {
+	f := newFixture(t)
+	f.seed(t)
+	entries := []struct {
+		id   domain.ID
+		body string
+	}{
+		{"csv", "导入 CSV[1] 成功"},
+		{"engineer", "王五创建了临时成员「数据工程师」"},
+		{"pipeline", "擅长数据采集，构建数据管道"},
+		{"agent", "ready agent runner"},
+		{"noise", "alpha beta gamma delta epsilon eta north tail"},
+		{"secret-bearer", "Authorization: Bearer supersecret999"},
+		{"secret-token", "token=supersecret999"},
+		{"accent", "école differs"},
+	}
+	for i := 1; i <= 5; i++ {
+		entries = append(entries, struct {
+			id   domain.ID
+			body string
+		}{domain.ID("page-" + strconv.Itoa(i)), "执行锚点快速巡检任务 " + strconv.Itoa(i)})
+		if i < 5 {
+			for j := 0; j < 30; j++ {
+				entries = append(entries, struct {
+					id   domain.ID
+					body string
+				}{domain.ID("decoy-" + strconv.Itoa(i) + "-" + strconv.Itoa(j)), "锚一二三四五六七八点九十巡甲乙检"})
+			}
+		}
+	}
+	seqs := make(map[domain.ID]int64, len(entries))
+	requireOK(t, f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		for _, entry := range entries {
+			m := f.message(entry.id)
+			m.Content = entry.body
+			saved, err := tx.InsertMessage(m)
+			requireOK(t, err)
+			seqs[entry.id] = saved.Sequence
+		}
+		return nil
+	}))
+	messageIDs := func(items []domain.Message) []domain.ID {
+		ids := make([]domain.ID, 0, len(items))
+		for _, item := range items {
+			ids = append(ids, item.ID)
+		}
+		return ids
+	}
+	requireOK(t, f.db.View(f.ctx, func(r domain.Reader) error {
+		for _, tc := range []struct {
+			text  string
+			fuzzy bool
+			want  []domain.ID
+		}{
+			{"csv[1]", true, []domain.ID{"csv"}},
+			{"数据", true, []domain.ID{"pipeline", "engineer"}},
+			{"管道 数据", true, []domain.ID{"pipeline"}},
+			{"创建成员", true, []domain.ID{"engineer"}},
+			{"数据师", true, []domain.ID{"engineer"}},
+			{"agnt", true, []domain.ID{"agent"}},
+			{"agent", true, []domain.ID{"agent"}},
+			{"supersecret", true, []domain.ID{}},
+			{"srct", true, []domain.ID{}},
+			{"ÉCOLE", true, []domain.ID{"accent"}},
+			{"É", true, []domain.ID{"accent"}},
+			{"创建成员", false, []domain.ID{}},
+			{"管道 数据", false, []domain.ID{}},
+		} {
+			page, err := r.History(f.scope, domain.HistoryQuery{Text: tc.text, Fuzzy: tc.fuzzy})
+			requireOK(t, err)
+			if got := messageIDs(page.Items); !slices.Equal(got, tc.want) {
+				t.Fatalf("history text=%q fuzzy=%v = %v, want %v", tc.text, tc.fuzzy, got, tc.want)
+			}
+		}
+		if _, err := r.History(f.scope, domain.HistoryQuery{Text: "agent", Fuzzy: true, PageQuery: domain.PageQuery{Before: "bad"}}); !errors.Is(err, domain.Invalid) {
+			t.Fatalf("invalid before err = %v, want %v", err, domain.Invalid)
+		}
+		blank, err := r.History(f.scope, domain.HistoryQuery{Text: "   \t ", Fuzzy: true, PageQuery: domain.PageQuery{Limit: 3}})
+		requireOK(t, err)
+		plain, err := r.History(f.scope, domain.HistoryQuery{PageQuery: domain.PageQuery{Limit: 3}})
+		requireOK(t, err)
+		if !slices.Equal(messageIDs(blank.Items), messageIDs(plain.Items)) {
+			t.Fatalf("blank fuzzy = %v, want %v", messageIDs(blank.Items), messageIDs(plain.Items))
+		}
+		var collected []domain.ID
+		var cursor string
+		for pageNum := 0; pageNum < 10; pageNum++ {
+			page, err := r.History(f.scope, domain.HistoryQuery{
+				Text:      "锚点巡检",
+				Fuzzy:     true,
+				PageQuery: domain.PageQuery{Before: cursor, Limit: 2},
+			})
+			requireOK(t, err)
+			collected = append(collected, messageIDs(page.Items)...)
+			if page.NextCursor == "" {
+				break
+			}
+			cursor = page.NextCursor
+		}
+		wantPages := []domain.ID{"page-5", "page-4", "page-3", "page-2", "page-1"}
+		if !slices.Equal(collected, wantPages) {
+			t.Fatalf("paginated fuzzy = %v, want %v", collected, wantPages)
+		}
+		forward, err := r.History(f.scope, domain.HistoryQuery{
+			Text:          "锚点巡检",
+			Fuzzy:         true,
+			AfterSequence: seqs["page-1"],
+			PageQuery:     domain.PageQuery{Before: strconv.FormatInt(seqs["page-5"], 10), Limit: 10},
+		})
+		requireOK(t, err)
+		wantForward := []domain.ID{"page-2", "page-3", "page-4"}
+		if got := messageIDs(forward.Items); !slices.Equal(got, wantForward) {
+			t.Fatalf("forward fuzzy = %v, want %v", got, wantForward)
+		}
+		return nil
+	}))
 }

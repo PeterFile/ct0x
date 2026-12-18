@@ -3,7 +3,7 @@ package store
 import (
 	"encoding/json"
 	"strconv"
-
+	"strings"
 	"time"
 
 	"agentworkspace/internal/domain"
@@ -192,6 +192,17 @@ func (r repository) TaskHistory(s domain.Scope, task domain.ID, q domain.History
 }
 
 func (r repository) history(s domain.Scope, task domain.ID, q domain.HistoryQuery) (domain.Page[domain.Message], error) {
+	if q.Fuzzy && q.Text != "" && q.MessageID == "" {
+		terms := strings.Fields(q.Text)
+		if len(terms) > 0 {
+			if len(terms) > 16 {
+				terms = terms[:16]
+			}
+			return r.fuzzyHistory(s, task, q, terms)
+		}
+		q.Text = ""
+		q.Fuzzy = false
+	}
 	query, args, err := historyStatement(s, q, task)
 	if err != nil {
 		return domain.Page[domain.Message]{}, err
@@ -214,8 +225,70 @@ func (r repository) history(s domain.Scope, task domain.ID, q domain.HistoryQuer
 	return page, err
 }
 
+func (r repository) fuzzyHistory(s domain.Scope, task domain.ID, q domain.HistoryQuery, terms []string) (domain.Page[domain.Message], error) {
+	if q.Before != "" {
+		before, err := strconv.ParseInt(q.Before, 10, 64)
+		if err != nil || before <= 0 {
+			return domain.Page[domain.Message]{}, domain.Invalid
+		}
+	}
+	if err := r.syncSearchIndex(); err != nil {
+		return domain.Page[domain.Message]{}, err
+	}
+	n := limit(q.Limit)
+	batch := max(n*4, 100)
+	table, match := fuzzySearchMatch(s, terms)
+	cur := q
+	matched := make([]domain.Message, 0)
+	for {
+		query, args, err := historyQuery(s, task, cur, table, match, "", batch+1)
+		if err != nil {
+			return domain.Page[domain.Message]{}, err
+		}
+		rows, err := readList(r, scanMessage, query, args...)
+		if err != nil {
+			return domain.Page[domain.Message]{}, err
+		}
+		for _, msg := range rows[:min(len(rows), batch)] {
+			if matchesFuzzyTerms(msg.Content, terms) {
+				matched = append(matched, msg)
+				if len(matched) > n {
+					break
+				}
+			}
+		}
+		if len(matched) > n || len(rows) <= batch {
+			break
+		}
+		last := rows[batch-1].Sequence
+		if q.AfterSequence > 0 {
+			cur.AfterSequence = last
+		} else {
+			cur.Before = strconv.FormatInt(last, 10)
+		}
+	}
+	page := domain.Page[domain.Message]{Items: matched}
+	if len(matched) > n {
+		page.Items = matched[:n]
+		page.NextCursor = strconv.FormatInt(matched[n-1].Sequence, 10)
+	}
+	var err error
+	if q.IncludeReplySteps && task == "" {
+		err = r.attachReplySteps(s, page.Items)
+	}
+	return page, err
+}
+
 func historyStatement(s domain.Scope, q domain.HistoryQuery, tasks ...domain.ID) (string, []any, error) {
 	table, match := historySearchMatch(s, q)
+	var task domain.ID
+	if len(tasks) != 0 {
+		task = tasks[0]
+	}
+	return historyQuery(s, task, q, table, match, q.Text, limit(q.Limit)+1)
+}
+
+func historyQuery(s domain.Scope, task domain.ID, q domain.HistoryQuery, table, match, literalText string, rowLimit int) (string, []any, error) {
 	from, sequence := ` FROM messages m`, `m.sequence`
 	if table != "" {
 		sequence = table + ".rowid"
@@ -223,11 +296,11 @@ func historyStatement(s domain.Scope, q domain.HistoryQuery, tasks ...domain.ID)
 	}
 	columns := messageColumns
 	var args []any
-	if len(tasks) != 0 && tasks[0] != "" {
+	if task != "" {
 		columns = taskMessageColumns
 		from += ` JOIN task_message_links l ON l.task_id=? AND l.message_id=m.id
 			AND l.project_id=m.project_id AND l.channel_id=m.channel_id` + taskQuoteLink
-		args = append(args, tasks[0])
+		args = append(args, task)
 	}
 	query := `SELECT ` + columns + from + ` WHERE m.project_id=? AND m.channel_id=?`
 	args = append(args, s.ProjectID, s.ChannelID)
@@ -251,9 +324,9 @@ func historyStatement(s domain.Scope, q domain.HistoryQuery, tasks ...domain.ID)
 		}
 	}
 	query, args = optionalFilter(query, "m.id", q.MessageID, args)
-	if q.Text != "" {
+	if literalText != "" {
 		query += ` AND instr(lower(m.content),lower(?))>0`
-		args = append(args, q.Text)
+		args = append(args, literalText)
 	}
 	if q.Before != "" {
 		before, err := strconv.ParseInt(q.Before, 10, 64)
@@ -269,7 +342,7 @@ func historyStatement(s domain.Scope, q domain.HistoryQuery, tasks ...domain.ID)
 		args = append(args, q.AfterSequence)
 		order = " ASC"
 	}
-	return query + ` ORDER BY ` + sequence + order + ` LIMIT ?`, append(args, limit(q.Limit)+1), nil
+	return query + ` ORDER BY ` + sequence + order + ` LIMIT ?`, append(args, rowLimit), nil
 }
 
 func historySearchMatch(s domain.Scope, q domain.HistoryQuery) (table, match string) {

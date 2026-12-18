@@ -362,6 +362,7 @@ type HistoryQuery struct {
 	SubareaID *ID
 	PageQuery
 	Text              string
+	Fuzzy             bool
 	AfterSequence     int64
 	ThroughSequence   int64
 	MessageID         ID

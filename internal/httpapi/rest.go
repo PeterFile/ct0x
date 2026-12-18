@@ -87,6 +87,16 @@ func readRequest(r *http.Request, fields string) (request, error) {
 		}
 	}
 	q.history = domain.HistoryQuery{PageQuery: q.page, Text: values.Get("q"), MessageID: domain.ID(values.Get("message_id"))}
+	if values.Has("fuzzy") {
+		switch values.Get("fuzzy") {
+		case "1", "true":
+			q.history.Fuzzy = true
+		case "0", "false", "":
+			q.history.Fuzzy = false
+		default:
+			return q, domain.Invalid
+		}
+	}
 	if values.Has("subarea_id") || (q.history.Text == "" && q.history.MessageID == "") {
 		subarea := domain.ID(values.Get("subarea_id"))
 		q.history.SubareaID = &subarea

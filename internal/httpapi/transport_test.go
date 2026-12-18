@@ -263,11 +263,13 @@ func (b busStub) Subscribe(_ context.Context, scope domain.Scope, after string) 
 
 func TestBoundedSSEPaginationCursorNotAckAndChineseErrors(t *testing.T) {
 	var historyCalls int
+	var gotFuzzy bool
 	baseScope := domain.Scope{ProjectID: "p", ChannelID: "c"}
 	observed := make(chan string, 4)
 	stub := apiStub{
 		history: func(scope domain.Scope, q domain.HistoryQuery) (domain.Page[domain.Message], error) {
 			historyCalls++
+			gotFuzzy = q.Fuzzy
 			if scope != baseScope || q.Limit != 2 || q.Before != "previous" || q.Text != "关键词" {
 				t.Fatalf("bounded query: %+v %+v", scope, q)
 			}
@@ -303,15 +305,31 @@ func TestBoundedSSEPaginationCursorNotAckAndChineseErrors(t *testing.T) {
 	go s.Serve(listener)
 	t.Cleanup(func() { _ = s.Close() })
 	path := "/api/v1/projects/p/channels/c/history"
-	for _, q := range []string{"limit=201", "limit=1&limit=2", "limit=0", "after_sequence=-1", "thread_id=t", "unbounded=true"} {
+	for _, q := range []string{"limit=201", "limit=1&limit=2", "limit=0", "after_sequence=-1", "thread_id=t", "unbounded=true", "fuzzy=maybe"} {
 		w := callHTTP(t, s, "GET", path+"?"+q, "", nil)
 		if w.Code != 400 || !strings.Contains(w.Body.String(), "请求参数有误") {
 			t.Fatalf("invalid %s: %d %s", q, w.Code, w.Body.String())
 		}
 	}
 	w := callHTTP(t, s, "GET", path+"?limit=2&before=previous&q=%E5%85%B3%E9%94%AE%E8%AF%8D", "", nil)
-	if historyCalls != 1 || w.Code != 200 || !strings.Contains(w.Body.String(), `"next_cursor":"next"`) {
+	if historyCalls != 1 || w.Code != 200 || gotFuzzy || !strings.Contains(w.Body.String(), `"next_cursor":"next"`) {
 		t.Fatalf("history: %d %s (calls=%d)", w.Code, w.Body.String(), historyCalls)
+	}
+	for _, tc := range []struct {
+		param string
+		want  bool
+	}{
+		{"1", true},
+		{"true", true},
+		{"0", false},
+		{"false", false},
+		{"", false},
+	} {
+		gotFuzzy = !tc.want
+		w := callHTTP(t, s, "GET", path+"?limit=2&before=previous&q=%E5%85%B3%E9%94%AE%E8%AF%8D&fuzzy="+tc.param, "", nil)
+		if w.Code != 200 || gotFuzzy != tc.want {
+			t.Fatalf("history fuzzy=%q: %d got=%v want=%v %s", tc.param, w.Code, gotFuzzy, tc.want, w.Body.String())
+		}
 	}
 	client := &http.Client{Timeout: 3 * time.Second}
 	for _, tc := range []struct {
