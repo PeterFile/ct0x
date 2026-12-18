@@ -268,7 +268,7 @@ button.danger-ghost:hover:not(:disabled) {
   color: var(--color-danger);
 }
 
-.sr-only {
+.sr-only, .ws-global .ops-header .ops-title, .ws-global .page-heading h1, .ws-global .write-journal .page-heading {
   position: absolute;
   width: 1px;
   height: 1px;

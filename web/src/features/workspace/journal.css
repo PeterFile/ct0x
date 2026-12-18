@@ -1,6 +1,6 @@
 .write-journal.workspace-page {
   max-width: var(--settings-width);
-  margin-inline: 0;
+  margin-inline: auto;
   font-size: var(--text-small);
   container-type: inline-size;
 }
