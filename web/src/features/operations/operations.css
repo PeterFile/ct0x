@@ -634,32 +634,13 @@
 .ops-timeline-meta { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .ops-timeline-meta :is(time, small:not(.ui-badge)) { font-size: var(--text-meta); }
 .ops-timeline summary { min-height: 28px; }
-.ws-global .ops { max-width: var(--settings-width); margin-inline: 0; }
 .ws-global .ops:is([data-section=runs], [data-section=skills], [data-section=usage]) {
   max-width: var(--settings-width-wide);
-  margin-inline: 0;
 }
-.ws-global .ops-header {
-  position: sticky;
-  top: -28px;
-  margin: -28px 0 20px;
-  padding: 28px 0 14px;
-  background: var(--color-panel);
-  border-bottom: var(--border-rule);
-  z-index: var(--layer-heading);
-}
-.ws-global .ops-header > .ui-callout { margin: 10px 0 0; }
-.ws-global .ops-title { min-height: 0; padding: 0; }
-.ws-global .ops-title h2 { font-size: var(--text-brand); }
+.ws-global .ops-header { position: static; background: transparent; border: 0; }
+.ws-global .ops-header > .ui-callout { margin: 0 0 16px; }
 .ws-global .ops-body { padding: 0 0 32px; }
 .ops-split[data-selected="false"] > .ops-index { max-width: 40rem; }
-@media (width < 44rem) {
-  .ws-global .ops-header {
-    top: -16px;
-    margin: -16px 0 16px;
-    padding: 16px 0 12px;
-  }
-}
 @media (min-width: 44rem) {
   .ws-global .ops .ops-split[data-selected="true"] .ops-detail > .ops-return { display: none; }
 }

@@ -1520,7 +1520,16 @@ it("无待确认写入时只保留设置中的核对入口，工作区仅一个�
   expect(screen.getByRole("button", { name: "写入待确认" })).toBeVisible();
   expect(screen.getByRole("heading", { name: "服务商" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "关闭服务商" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "技能库" }));
+  const search = within(modal).getByRole("searchbox", { name: "搜索设置" });
+  fireEvent.change(search, { target: { value: "不存在" } });
+  expect(within(modal).getByText("没有匹配的设置")).toBeVisible();
+  fireEvent.keyDown(search, { key: "Escape" });
+  expect(search).toHaveValue("");
+  fireEvent.change(search, { target: { value: "技能" } });
+  expect(within(modal).queryByRole("button", { name: "服务商" })).toBeNull();
+  fireEvent.keyDown(search, { key: "Enter" });
+  expect(modal.querySelector(":scope > header strong")).toHaveTextContent("技能库");
+  expect(search).toHaveValue("");
   expect(screen.getByRole("button", { name: "技能库" })).toHaveAttribute("aria-current", "page");
   fireEvent(modal, new Event("cancel", { cancelable: true }));
   expect(modal).not.toBeInTheDocument();
