@@ -1,5 +1,4 @@
 .member-actions { display: flex; gap: 2px; }
-.ws-shell[data-context=members] .im-context-header { padding-inline: 14px 10px; }
 .ws-shell[data-context=members] .im-context-body { padding: 12px 14px 28px; }
 .member-directory > h3 {
   margin: 0;

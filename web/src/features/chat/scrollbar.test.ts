@@ -68,4 +68,28 @@ describe("scrollbar stability and main chat auto-hide styles", () => {
     expect(ruleBody(shell, ".im-context")).not.toMatch(/transition:/);
     expect(ruleBody(shell, ".im-subarea-split")).not.toMatch(/transition:/);
   });
+
+  it("aligns right-panel header height, horizontal padding, and scrollbar gutter across tasks, members, and sessions", () => {
+    const shell = readCss("shell/shell.css");
+    const operations = readCss("features/operations/operations.css");
+    const historySearch = readCss("features/chat/history-search.css");
+    const chat = readCss("features/chat/chat.css");
+
+    const contextHeader = ruleBody(shell, ".im-chat-header, .im-context-header");
+    expect(contextHeader).toMatch(/height:\s*var\(--header-height\)/);
+    expect(contextHeader).toMatch(/padding-inline:\s*14px\s+10px/);
+    expect(contextHeader).toMatch(/border-bottom:\s*var\(--border-rule\)/);
+
+    const opsTitle = ruleBody(operations, ".im-context .ops-title");
+    expect(opsTitle).toMatch(/min-height:\s*calc\(var\(--header-height\)\s*-\s*var\(--rule-width\)\)/);
+    expect(opsTitle).toMatch(/height:\s*calc\(var\(--header-height\)\s*-\s*var\(--rule-width\)\)/);
+    expect(opsTitle).toMatch(/padding:\s*0\s+10px\s+0\s+14px/);
+
+    const historyHeader = ruleBody(historySearch, ".history-header");
+    expect(historyHeader).toMatch(/height:\s*var\(--header-height\)/);
+    expect(historyHeader).toMatch(/padding:\s*0\s+10px\s+0\s+14px/);
+
+    expect(ruleBody(chat, ".im-context:has(> section > .task-panel)")).toMatch(/scrollbar-gutter:\s*auto/);
+    expect(ruleBody(chat, ".task-panel > .ops")).toMatch(/scrollbar-gutter:\s*stable/);
+  });
 });
