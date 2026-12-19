@@ -58,6 +58,14 @@ const taskOutcome = `SELECT CASE
  WHERE e.task_id=t.id AND e.project_id=t.project_id AND e.channel_id=t.channel_id
  ORDER BY e.seq DESC LIMIT 1`
 
+func (r repository) UnfinishedDelegationSummaries() ([]domain.Attempt, error) {
+	return readList(r, scanAttempt, `SELECT `+attemptColumns+` FROM tasks t
+ JOIN attempts a ON a.id=t.active_attempt_id AND a.task_id=t.id AND a.task_revision=t.revision
+ JOIN turns x ON x.id=a.turn_id JOIN wakeups w ON w.id=x.wakeup_id
+ WHERE t.status='open' AND a.state='succeeded' AND w.reason='delegation_report'
+ AND (`+taskOutcome+`)='completed' ORDER BY t.id`)
+}
+
 func (r repository) OwnerOutcome(a domain.Attempt) (domain.TaskStatus, error) {
 	return readOne(r, func(row scanner) (s domain.TaskStatus, err error) { err = row.Scan(&s); return },
 		`SELECT COALESCE((`+taskOutcome+`), CASE WHEN

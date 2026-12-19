@@ -269,6 +269,7 @@ type Reader interface {
 	NativeWorkerRecord(Scope, ID) (NativeWorkerRecord, error)
 	TurnAttempt(ID) (Attempt, error)
 	OwnerOutcome(Attempt) (TaskStatus, error)
+	UnfinishedDelegationSummaries() ([]Attempt, error)
 	TaskWorkPending(Attempt) (bool, error)
 	TaskForDiscussionWake(Wakeup) (ID, error)
 	WorkInputs(Scope, ID, PageQuery) (Page[TaskWorkInput], error)

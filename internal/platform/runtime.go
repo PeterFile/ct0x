@@ -106,6 +106,16 @@ func (s *Service) Start(ctx context.Context) error {
 		if err := recoverTerminals(tx, events); err != nil {
 			return err
 		}
+		summaries, err := tx.UnfinishedDelegationSummaries()
+		if err != nil {
+			return err
+		}
+		for _, a := range summaries {
+			scope := domain.Scope{ProjectID: a.ProjectID, ChannelID: a.ChannelID}
+			if err := completeTaskIfReady(tx, events, scope, a.TaskID); err != nil {
+				return err
+			}
+		}
 		return tx.MarkInterruptedCompactions(now(), "服务重启时未收到压缩终态，可建立替代会话")
 	}); err != nil {
 		return err
