@@ -33,7 +33,6 @@
 }
 .collect-sources label:has(:checked) {
   background: var(--color-brand-soft);
-  border: var(--border-accent);
 }
 .collect-sources span {
   white-space: pre-wrap;

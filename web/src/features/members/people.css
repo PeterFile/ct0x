@@ -66,8 +66,7 @@
 }
 .member-row .member-avatar:enabled:active { background: transparent; }
 .member-row .member-avatar[aria-expanded=true] {
-  background: transparent;
-  box-shadow: 0 0 0 2px var(--color-indicator);
+  background: var(--color-selected);
 }
 .member-identity {
   min-width: 0;

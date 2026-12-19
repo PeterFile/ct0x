@@ -108,7 +108,6 @@
 }
 .subarea-view-switch[aria-pressed="true"] {
   background: var(--color-selected);
-  border: var(--border-accent);
   color: var(--color-heading);
 }
 .subarea-dialog h3 {
@@ -131,7 +130,6 @@
 .subarea-dialog .subarea-entry:hover .subarea-faces > span {
   box-shadow: 0 0 0 2px var(--color-raised);
 }
-.subarea-dialog .subarea-entry:has([aria-current=true]) { border-color: var(--color-indicator); }
 .subarea-dialog .subarea-row .subarea-open { padding: 10px 12px; gap: 10px; }
 .subarea-dialog .subarea-row:hover,
 .subarea-dialog .subarea-row:has([aria-current=true]),
@@ -200,7 +198,6 @@
   border-color: var(--color-rule-strong);
 }
 .message-subarea:has([aria-current="true"]) {
-  border-color: var(--color-indicator);
   background: var(--color-raised);
 }
 .message-subarea .subarea-row:hover,

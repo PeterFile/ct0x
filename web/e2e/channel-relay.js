@@ -22,6 +22,18 @@ async page => {
   });
   await button("预设模板").click();
   const settings = page.getByRole("dialog", { name: "工作区设置" });
+  const search = settings.getByRole("searchbox", { name: "搜索设置" });
+  const style = el => {
+    const css = getComputedStyle(el);
+    return [css.borderColor, css.borderWidth, css.outlineStyle, css.boxShadow];
+  };
+  const before = await search.evaluate(style);
+  await search.click();
+  await search.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+  const [color, width, outline, shadow] = await search.evaluate(style);
+  if (color === before[0] || width !== before[1] || outline !== "none" || shadow !== "none") throw Error("搜索设置应只改变原有边框颜色");
+  await search.press("Tab");
+  if (await page.locator(":focus").evaluate(el => getComputedStyle(el).outlineStyle !== "none")) throw Error("设置导航出现额外描边");
   await button("新建模板").click();
   const profileTrigger = settings.getByRole("button", { name: /^选择 Agent/ });
   await profileTrigger.click();

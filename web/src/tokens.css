@@ -58,7 +58,6 @@
   --color-danger-soft: rgb(218 55 60 / 16%);
   --color-danger-border: rgb(218 55 60 / 28%);
   --color-focus: #72bbff;
-  --color-focus-glow: rgb(121 141 249 / 14%);
   --color-mark-bg: rgb(240 178 50 / 26%);
   --color-trace-scrim: rgb(20 20 24 / 70%);
   --color-diff-add-bg: rgb(46 160 67 / 13%);
@@ -102,7 +101,6 @@
   --rule-width: 1px;
   --border-rule: var(--rule-width) solid var(--color-rule);
   --border-strong: var(--rule-width) solid var(--color-rule-strong);
-  --border-accent: var(--rule-width) solid var(--color-indicator);
   --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-control: 8px;
@@ -115,7 +113,6 @@
   --backdrop-scrim: rgb(5 5 8 / 68%);
   --backdrop-blur: blur(4px);
   --opacity-disabled: 0.5;
-  --focus-ring: 1px solid var(--color-indicator);
   --motion-fast: 120ms;
   --motion-duration: 160ms;
   --motion-ease: cubic-bezier(0.2, 0, 0, 1);

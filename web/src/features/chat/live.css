@@ -144,7 +144,7 @@
   transition: background-color var(--motion-fast) var(--motion-ease);
 }
 .live-tools summary:hover { background: var(--color-hover); }
-.live-tools summary:focus-visible { outline: var(--focus-ring); outline-offset: -2px; border-radius: var(--radius-sm); }
+.live-tools summary:focus-visible { border-radius: var(--radius-sm); }
 .live-tool > summary::-webkit-details-marker { display: none; }
 .live-action { display: flex; flex-wrap: wrap; gap: 0 6px; min-width: 0; color: var(--color-text); }
 .live-target { font: var(--text-meta)/22px var(--font-mono); color: var(--color-muted); }

@@ -470,7 +470,7 @@
   color: var(--color-heading);
 }
 .ops-provider-row:active:not(:disabled) { background: var(--color-hover-strong); }
-.ops-provider-row:focus-visible { outline: var(--focus-ring); outline-offset: -1px; }
+.ops-provider-row:focus-visible { background: var(--color-selected-strong); }
 .ops-provider-icon {
   display: inline-grid;
   place-items: center;

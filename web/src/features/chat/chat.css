@@ -473,8 +473,7 @@
     background-color var(--motion-fast) var(--motion-ease);
 }
 .message-composer:focus-within {
-  border-color: var(--color-indicator);
-  box-shadow: 0 0 0 2px var(--color-focus-glow);
+  background: var(--color-raised);
 }
 .message-composer[data-dragging="true"] {
   border-color: var(--color-brand);
@@ -555,7 +554,7 @@
   white-space: nowrap;
 }
 .composer-shortcut { position: relative; border-radius: var(--radius-sm); }
-.composer-shortcut:focus-within { outline: var(--focus-ring); }
+.composer-shortcut:has(:focus-visible) { background: var(--color-selected-strong); }
 .composer-shortcut select {
   position: absolute;
   inset: 0;

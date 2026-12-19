@@ -91,7 +91,6 @@
 }
 .history-hit[aria-current=true] {
   background: var(--color-selected);
-  border-color: var(--color-indicator);
 }
 .history-author {
   display: flex;
