@@ -83,7 +83,13 @@ it("方向键切换提及对象，输入法确认和选择成员不触发发送�
   fireEvent.compositionStart(input);
   fireEvent.keyDown(input, { key: "Enter" });
   fireEvent.compositionEnd(input);
-  fireEvent.change(screen.getByRole("combobox", { name: "发送快捷键" }), { target: { value: "modifier" } });
+  const shortcutSelect = screen.getByRole("combobox", { name: "发送快捷键" });
+  const shortcutLabel = shortcutSelect.closest("label")!;
+  expect(shortcutLabel.querySelector(".composer-shortcut-text")).toHaveTextContent("↵");
+  expect(shortcutLabel).toHaveAttribute("data-tip", "Enter 发送");
+  fireEvent.change(shortcutSelect, { target: { value: "modifier" } });
+  expect(shortcutLabel.querySelector(".composer-shortcut-text")).toHaveTextContent("⌘↵");
+  expect(shortcutLabel).toHaveAttribute("data-tip", "⌘ / Ctrl + Enter 发送");
   fireEvent.keyDown(input, { key: "Enter" });
   expect(send).toHaveBeenCalledTimes(2);
   expect(send.mock.calls[1][0]).toBe("/api/v1/projects/p1/channels/c1/policy");
