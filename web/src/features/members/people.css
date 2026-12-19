@@ -203,13 +203,16 @@
   margin-top: 2px;
 }
 .profile-provider { min-width: 0; }
-.profile-provider p {
-  font-family: var(--font-mono);
-  font-size: var(--text-meta);
-  color: var(--color-muted);
-  margin-top: 2px;
+.profile-summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--text-compact);
+  color: var(--color-secondary);
   overflow-wrap: anywhere;
 }
+.profile-summary .ops-provider-icon, .profile-summary img { width: 18px; height: 18px; }
+.profile-summary .ops-provider-icon { border: 0; background: transparent; }
 .profile-count {
   font-size: var(--text-meta);
   color: var(--color-muted);
@@ -230,7 +233,6 @@
   .profile-row:first-of-type { border-top: 0; }
   .profile-row > :is(.member-actions, .muted) { grid-area: 1 / 2; }
   .profile-provider { grid-column: 1 / -1; padding-left: 42px; }
-  .profile-provider p { display: inline; margin: 0 0 0 6px; }
 }
 
 .ui-dialog.bot-dialog {
@@ -281,7 +283,7 @@
   text-align: start;
 }
 .bot-templates button:hover { background: var(--color-hover-strong); }
-.bot-templates button span { display: grid; min-width: 0; }
+.bot-templates .template-description { display: grid; min-width: 0; gap: 3px; text-align: start; }
 .bot-templates button :is(strong, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bot-templates > p { padding: 18px 8px; text-align: center; }
 @media (width < 32rem) {

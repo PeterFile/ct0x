@@ -4,7 +4,7 @@ import { ChoiceSelect } from "../ChoiceSelect";
 import { piModelRef } from "../PiModelSelect";
 
 const custom = "@custom";
-const levels = new Map(Object.entries({
+export const levels = new Map(Object.entries({
   off: "关闭", none: "无", minimal: "最低", low: "低", medium: "中", high: "高", xhigh: "极高",
   max: "最高", ultra: "超高", persistent: "持续", auto: "自动",
 }));
