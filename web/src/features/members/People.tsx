@@ -8,6 +8,7 @@ import { LiveStep, runTarget } from "../chat/LiveActivity";
 import { recipientNames } from "../chat/mentions";
 import { MemberWork } from "./MemberWork";
 import { ContextMenu } from "../../ui/ContextMenu";
+import { ProfileSummary } from "./ProfileSummary";
 import { AvatarEditor } from "./AvatarEditor";
 import { MemberAvatar, MemberNameTrigger } from "./MemberAvatar";
 import { api, errorText, request } from "../../api/client";
@@ -172,7 +173,12 @@ export function Members({ path, members, profiles, providers, error, onMention, 
         {[...groups].map(([group, items]) => <div key={group} role="group" aria-label={group}>
           <small>{group}</small>
           {items.map(item => <button type="button" key={item.id} onClick={() => open("create", item.id)}>
-            <Avatar id={item.id} size={32} /><span><strong>{item.name}</strong><small>{[item.provider_id, item.model, item.role].filter(Boolean).join(" · ")}</small></span>
+            <Avatar id={item.id} size={32} />
+            <span className="template-description">
+              <strong>{item.name}</strong>
+              {item.role && <small>{item.role}</small>}
+              <ProfileSummary profile={item} providers={providers} />
+            </span>
           </button>)}
         </div>)}
         {!options.length && <p className="muted">{search ? "没有匹配的模板" : "暂无可用模板"}</p>}
@@ -323,15 +329,14 @@ export function Profiles({ profiles, providers, error, onMutation }: {
       </div>
     </form></div>}
     {!editor && profiles && profiles.length > 0 && <div className="profile-list">
-      <div className="profile-labels" aria-hidden="true"><span>名称和角色</span><span>Agent 和模型</span></div>
+      <div className="profile-labels" aria-hidden="true"><span>名称和角色</span><span>Agent、模型与推理级别</span></div>
       {profiles.map(profile => <article key={profile.id} className="profile-row" data-archived={!!profile.archived_at}>
         <div className="profile-identity">
           <Avatar id={profile.id} size={32} />
           <div><MemberName id={profile.id}>{profile.name}</MemberName><p>{profile.role}</p></div>
         </div>
         <div className="profile-provider">
-          {providers.find(provider => provider.id === profile.provider_id)?.name ?? profile.provider_id}
-          {profile.model && <p>{profile.model}</p>}
+          <ProfileSummary profile={profile} providers={providers} />
         </div>
         {profile.archived_at ? <span className="muted ui-badge">已归档</span> : <div className="member-actions">
           <button className="icon-button" aria-label="编辑模板" title="编辑模板" disabled={busy} onClick={() => open(profile)}><Icon name="edit" size={17} /></button>
