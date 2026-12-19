@@ -40,7 +40,14 @@ hr { border: 0; border-top: var(--border-rule); margin-block: var(--space-4); }
   font-size: inherit;
 }
 ::selection { background: var(--color-selection); color: var(--color-heading); }
-:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+:focus-visible { outline: none; }
+:is(button, summary, a, [role=button], [role=menuitem], [tabindex="0"]):focus-visible {
+  background-color: var(--color-selected-strong);
+  color: var(--color-heading);
+}
+@media (forced-colors: active) {
+  :focus-visible { outline: 2px solid Highlight; }
+}
 svg { flex: none; vertical-align: middle; }
 
 :where(button, input, select, textarea) {
@@ -105,14 +112,9 @@ svg { flex: none; vertical-align: middle; }
   padding: 0;
   accent-color: var(--color-indicator);
 }
-:where(input, textarea, select):focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: -1px;
-  box-shadow: 0 0 0 2px var(--color-focus-glow);
-}
-:where(input[type=radio], input[type=checkbox], input[type=range]):focus-visible {
-  outline-offset: 2px;
-  box-shadow: none;
+:where(input, textarea, select):focus-visible { background-color: var(--color-raised); }
+.ws-settings :is(input:not([type=radio], [type=checkbox], [type=range], [type=file], [type=button], [type=submit]), textarea):focus:not(:user-invalid, [aria-invalid=true]) {
+  border-color: var(--color-indicator);
 }
 :where(input, textarea, select):is(:user-invalid, [aria-invalid=true]) { border-color: var(--color-danger); }
 :where(input, textarea, select):disabled { opacity: var(--opacity-disabled); cursor: not-allowed; }
@@ -134,7 +136,6 @@ svg { flex: none; vertical-align: middle; }
     flex: none;
     transition: transform var(--motion-fast) var(--motion-ease);
   }
-  select:not([multiple], [size]):open { border-color: var(--color-indicator); }
   select:not([multiple], [size]):open::picker-icon { transform: rotate(180deg); }
   select:not([multiple], [size])::picker(select) {
     max-width: calc(100vw - 24px);
@@ -496,7 +497,6 @@ button.danger-ghost:hover:not(:disabled) {
   border-radius: var(--radius-control);
 }
 .picker-search[aria-expanded=true] {
-  border-color: var(--color-indicator);
   background: var(--color-selected-strong);
   color: var(--color-heading);
 }

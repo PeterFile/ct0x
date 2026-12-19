@@ -77,7 +77,6 @@
 .reference-picker .reference-tabs button[aria-pressed=true] {
   background: var(--color-brand-soft);
   color: var(--color-heading);
-  border-color: var(--color-indicator);
 }
 .reference-search {
   position: relative;

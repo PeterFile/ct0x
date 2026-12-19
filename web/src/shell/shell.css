@@ -229,8 +229,7 @@
 .channel-search-form:hover { border-color: var(--color-field-stroke); }
 .channel-search-form[data-active=true] { border-color: var(--color-field-stroke-hover); }
 .channel-search-form:focus-within {
-  border-color: var(--color-indicator);
-  box-shadow: 0 0 0 2px var(--color-focus-glow);
+  background: var(--color-raised);
 }
 input.channel-search-input {
   flex: 1;

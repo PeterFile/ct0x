@@ -459,7 +459,7 @@
   background: var(--color-selected);
   box-shadow: inset 0 0 0 2px var(--color-indicator);
 }
-.avatar-editor label:has(:focus-visible) { outline: var(--focus-ring); outline-offset: 2px; }
+.avatar-editor label:has(:focus-visible) { background: var(--color-selected-strong); }
 .avatar-editor input {
   position: absolute;
   inset: 0;
