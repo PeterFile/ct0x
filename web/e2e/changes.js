@@ -128,6 +128,7 @@ async page => {
     await touch.close();
   }
   await page.setViewportSize({ width: 1440, height: 900 });
+  await button("工作区设置").click();
   await button("Agent 运行日志").click();
   const runs = page.getByRole("region", { name: "运行列表" });
   await runs.getByRole("button", { name: /^已完成/ }).first().click();

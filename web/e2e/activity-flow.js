@@ -16,6 +16,7 @@ async page => {
 
   async function checkTrace() {
     await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole("button", { name: "工作区设置" }).click();
     await page.getByRole("button", { name: "Agent 运行日志" }).click();
     const runs = page.getByRole("region", { name: "运行列表" });
     const response = page.waitForResponse(r => /\/me\/agent-runs\/[^/]+$/.test(new URL(r.url()).pathname) && r.ok());
