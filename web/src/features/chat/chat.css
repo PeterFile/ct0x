@@ -1116,10 +1116,10 @@
   .chat-attachments .chat-preview-link > span { min-width: 0; }
 }
 
-@media (width < 44rem) {
-  .message-history { scrollbar-gutter: auto; }
+.im-context:has(> section > .task-panel) {
+  overflow-y: hidden;
+  scrollbar-gutter: auto;
 }
-
 .im-context > section:has(> .task-panel) {
   display: flex;
   flex: 1;
@@ -1135,7 +1135,12 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
+}
+@media (width < 44rem) {
+  .message-history { scrollbar-gutter: auto; }
+  .task-panel > .ops { scrollbar-gutter: auto; }
 }
 .task-footer {
   container: chat / inline-size;
