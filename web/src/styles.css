@@ -27,11 +27,11 @@ a { color: var(--color-link); text-underline-offset: 3px; }
 hr { border: 0; border-top: var(--border-rule); margin-block: var(--space-4); }
 :where(code) {
   font-family: var(--font-mono);
-  font-size: 0.875em;
+  font-size: 0.85em;
   background: var(--color-code-bg);
   border: var(--border-rule);
   border-radius: var(--radius-xs);
-  padding: 0.1em 0.35em;
+  padding: 0.08em 0.35em;
 }
 :where(pre code) {
   background: transparent;
@@ -282,8 +282,8 @@ button.danger-ghost:hover:not(:disabled) {
   display: inline-grid;
   place-items: center;
   min-height: 0;
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
