@@ -1600,7 +1600,7 @@ it("打开和关闭右侧详情面板时同步保持聊天底部或阅读锚点�
   }
 });
 
-it("支持子区右侧分栏浏览、偏好持久化、打开任务详情后恢复与窄屏回退整页", async () => {
+it("支持子区右侧分栏浏览、偏好持久化、与任务和成员并排与窄屏回退整页", async () => {
   const media = new EventTarget();
   let width = 1440;
   vi.stubGlobal("matchMedia", (query: string) => ({
@@ -1644,11 +1644,27 @@ it("支持子区右侧分栏浏览、偏好持久化、打开任务详情后恢�
     expect(shell).toHaveAttribute("data-layout", "split");
     expect(shell).toHaveAttribute("data-subarea-split", "true");
 
+    const draft = within(splitPane).getByRole("textbox", { name: "消息" });
+    fireEvent.change(draft, { target: { value: "子区草稿" } });
+    const tools = within(screen.getByRole("navigation", { name: "频道工具" }));
+    fireEvent.click(tools.getByRole("button", { name: "任务" }));
+    expect(shell).toHaveAttribute("data-context", "tasks");
+    expect(splitPane).toBeVisible();
+    resize(1280);
+    expect(shell).toHaveAttribute("data-layout", "split");
+    fireEvent.click(tools.getByRole("button", { name: "成员" }));
+    expect(shell).toHaveAttribute("data-context", "members");
+    expect(draft).toHaveValue("子区草稿");
+    fireEvent.click(tools.getByRole("button", { name: "成员" }));
+    expect(shell).not.toHaveAttribute("data-context");
+    expect(splitPane).toBeVisible();
+
     resize(1440);
     fireEvent.click(within(splitPane).getByRole("button", { name: "更多子区操作" }));
     fireEvent.click(within(screen.getByRole("menu", { name: "子区操作" })).getByRole("menuitem", { name: "查看任务详情" }));
     expect(await screen.findByText("任务面板 tasks")).toBeVisible();
-    expect(shell).not.toHaveAttribute("data-subarea-split");
+    expect(splitPane).toBeVisible();
+    expect(draft).toHaveValue("子区草稿");
     expect(within(container.querySelector("#channel-chat")!).getByText(message.content)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "关闭详情" }));
     expect(await screen.findByRole("complementary", { name: "子区 修复旧版 CSV 导出列顺序" })).toBeVisible();

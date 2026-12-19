@@ -73,5 +73,22 @@ async page => {
   await button(page, "返回主频道").click();
   await timeline.getByText("整理导出", { exact: true }).waitFor();
   if (await timeline.getByText(/已整理周末样本/).count() !== 1) throw Error("完工短报缺失或重复");
+  await page.setViewportSize({ width: 1864, height: 946 });
+  await button(page, "子区").click();
+  await menu.getByRole("button", { name: /切换为右侧分栏/ }).click();
+  await menu.getByText("整理导出", { exact: true }).click();
+  const split = page.locator("#subarea-split");
+  await split.waitFor();
+  for (const name of ["任务", "成员"]) {
+    await button(page.getByRole("navigation", { name: "频道工具" }), name).click();
+    await page.locator("#channel-context").waitFor();
+    const [chat, area, detail] = await Promise.all(["channel-chat", "subarea-split", "channel-context"].map(id => page.locator("#" + id).boundingBox()));
+    if (!area || chat.x + chat.width > area.x || area.x + area.width > detail.x || detail.x + detail.width < 1863) {
+      throw Error(name + "面板没有在子区右侧独立显示");
+    }
+    if (await split.getByRole("textbox", { name: "消息", exact: true }).inputValue() !== "子区草稿") throw Error("切换面板丢失子区草稿");
+  }
+  await button(split, "关闭子区").click();
+  if (!await page.locator("#channel-context").isVisible()) throw Error("关闭子区时误关成员面板");
   return "subareas-e2e passed";
 }
