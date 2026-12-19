@@ -9,6 +9,7 @@ import { MemberIdentities } from "./Avatar";
 import { MemberActivity } from "./features/members/MemberActivity";
 import { MemberWork, MemberWorkPanel } from "./features/members/MemberWork";
 import { Icon } from "./Icon";
+import { useIconTips } from "./ui/useIconTips";
 import { AppShell } from "./shell/AppShell";
 import { clearSentSubarea, SubareaBar, SubareaEntry, Subareas, SubareaSplitHeader, type SubareaContext, type SubareaView } from "./features/chat/Subareas";
 import { Chat } from "./features/chat/Chat";
@@ -84,6 +85,7 @@ const operationEvents: Record<OperationsSection, readonly EventType[]> = {
 };
 
 export function App({ Operations = OperationsPanel }: { Operations?: ComponentType<OperationsProps> } = {}) {
+  useIconTips();
   const [selection, setSelection] = useState(() => readLocal<Selection>(selectionKey, { channels: {} }));
   const [subareaView, setSubareaViewState] = useState<SubareaView>(readSubareaView);
   const setSubareaView = useCallback((next: SubareaView) => {
@@ -534,7 +536,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const navigation = sidebarOpen && <nav className="channel-tabs" aria-label="频道侧栏">
     {(["tasks", "members", "sessions"] as const).map(key => {
       const label = key === "members" ? "频道管理" : channelPanels[key];
-      return <button type="button" key={key} aria-label={label} title={label} aria-pressed={sidebarPage === key}
+      return <button type="button" key={key} aria-label={label} data-tip={label} aria-pressed={sidebarPage === key}
         aria-description={key === "tasks" ? pendingLabel : undefined} onClick={() => { if (sidebarPage !== key) showSidebar(key); }}>
         <Icon name={key} size={17} />
         {key === "tasks" && pending > 0 && <span aria-hidden="true">{pending}</span>}
@@ -664,11 +666,11 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       <p role="status">有 {reminder.items.length} 项新的待决事项</p>
       <div className="button-row">
         <button type="button" onClick={() => openInbox(reminder.items[0].id)}>查看新待决</button>
-        <button type="button" className="icon-button" aria-label="关闭待决提醒" title="关闭待决提醒" onClick={reminder.dismiss}><Icon name="close" size={15} /></button>
+        <button type="button" className="icon-button" aria-label="关闭待决提醒" data-tip="关闭待决提醒" onClick={reminder.dismiss}><Icon name="close" size={15} /></button>
       </div>
     </section> : null)}
     header={<header className="im-chat-header">
-      {layout !== "full" && <button type="button" className="icon-button" aria-label="项目" title="返回项目列表" onClick={() => showWorkspace("list")}><Icon name="back" /></button>}
+      {layout !== "full" && <button type="button" className="icon-button" aria-label="项目" data-tip="返回项目列表" onClick={() => showWorkspace("list")}><Icon name="back" /></button>}
       <div className="im-chat-summary">
         <Icon name="hash" size={22} />
         <h2 title={channel?.name}>{channel?.name ?? (projectId ? "项目频道" : "聊天")}</h2>
@@ -719,8 +721,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
                 }
               }} />
             {searchInput || panel === "history" ?
-              <button key="clear" type="button" className="channel-search-action" aria-label="清除搜索" title="清除搜索" onClick={clearSearch}><Icon name="close" size={14} /></button> :
-              <button key="submit" type="submit" className="channel-search-action" aria-label="搜索" title="搜索"><Icon name="search" size={14} /></button>}
+              <button key="clear" type="button" className="channel-search-action" aria-label="清除搜索" data-tip="清除搜索" onClick={clearSearch}><Icon name="close" size={14} /></button> :
+              <button key="submit" type="submit" className="channel-search-action" aria-label="搜索" data-tip="搜索"><Icon name="search" size={14} /></button>}
           </form>
           {searchFocused && panel !== "history" && <div className="channel-search-popover" role="region" aria-label="搜索建议">
             {trimmedSearch ? <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => submitSearch(searchInput)}>
@@ -743,7 +745,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           </div>}
         </div> : channelTool("history")}
         <Subareas key={path} context={subareas} onBrowse={() => { setSubareaChannel(path); invalidate("task"); }} />
-        <button type="button" className="icon-button" aria-label="频道侧栏" title={sidebarOpen ? "收起频道侧栏" : "打开频道侧栏"}
+        <button type="button" className="icon-button" aria-label="频道侧栏" data-tip={sidebarOpen ? "收起频道侧栏" : "打开频道侧栏"}
           aria-expanded={sidebarOpen} aria-controls="channel-context" aria-description={pendingLabel}
           onClick={() => sidebarOpen ? closeContext() : showSidebar("tasks")}>
           <Icon name="panelRight" size={20} />
@@ -782,10 +784,10 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           <h2>{contextPanel === "member" && activeMember ? `${activeMember.name || "成员"} · 历史记录` : contextPanels[contextPanel]}</h2>
         </>}
         {memberPanel && <div className="member-actions" ref={setMemberActions}>
-          {channel && <button className="icon-button" type="button" title="频道设置" aria-label="频道设置"
+          {channel && <button className="icon-button" type="button" data-tip="频道设置" aria-label="频道设置"
             onClick={() => manageChannel.current?.(channel)}><Icon name="settings" size={17} /></button>}
         </div>}
-        <button className="icon-button" aria-label="关闭详情" title="关闭详情" onClick={closeContext}><Icon name="close" /></button>
+        <button className="icon-button" aria-label="关闭详情" data-tip="关闭详情" onClick={closeContext}><Icon name="close" /></button>
       </header>
       <div className="im-context-body" key={contextPanel === "member" && activeMember ? `${path}:member:${activeMember.id}` : `${path}:${panel}`}>
         {memberPanel ? <Members path={path} actions={memberActions}

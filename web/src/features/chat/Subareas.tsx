@@ -106,7 +106,7 @@ export function SubareaEntry({ task, context, preview }: { task: Task; context: 
         {!!unread && <span className="subarea-unread" aria-label={unread + " 条未读"}>{unread}</span>}
       </button>
       {!preview && context.onDetails && <button type="button" className="subarea-details"
-        aria-label="查看任务详情" title="查看任务详情" onClick={() => context.onDetails?.(task.id)}>
+        aria-label="查看任务详情" data-tip="查看任务详情" onClick={() => context.onDetails?.(task.id)}>
         <Icon name="panelRight" size={16} />
       </button>}
       {(count > 0 || receipts.length > 0) && <button type="button" aria-label={task.title + "，" + action}
@@ -212,7 +212,7 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
     context.onOpen(id);
   } };
   return <>
-    <button ref={trigger} type="button" className="subarea-trigger" aria-label="子区" title={summary ? "子区 · " + summary : "子区"} aria-haspopup="dialog" aria-expanded={open}
+    <button ref={trigger} type="button" className="subarea-trigger" aria-label="子区" data-tip={summary ? "子区 · " + summary : "子区"} aria-haspopup="dialog" aria-expanded={open}
       aria-description={summary || undefined} onClick={() => {
         setCreating(false);
         setQuery("");
@@ -237,7 +237,7 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
         {!creating && context.onViewChange && <button type="button" className="subarea-view-switch"
           aria-pressed={context.view === "split"}
           aria-label={context.view === "split" ? "当前右侧分栏打开，点击切换为整页" : "当前整页打开，点击切换为右侧分栏"}
-          title={context.view === "split" ? "子区打开方式：右侧分栏" : "子区打开方式：整页"}
+          data-tip={context.view === "split" ? "子区打开方式：右侧分栏" : "子区打开方式：整页"}
           onClick={() => context.onViewChange?.(context.view === "split" ? "full" : "split")}>
           <Icon name="panelRight" size={15} /><span>右侧分栏</span>
         </button>}
@@ -265,7 +265,7 @@ export function SubareaBar({ task, context, channelName, onDetails }: {
   const write = useWrite(request, context.onRefresh);
   const action = task?.pause_state === "paused" ? "resume" : "pause";
   return <section aria-label="当前子区" className="subarea-bar">
-    <button type="button" className="subarea-parent" aria-label="返回主频道" title="返回主频道" onClick={() => context.onOpen()}>
+    <button type="button" className="subarea-parent" aria-label="返回主频道" data-tip="返回主频道" onClick={() => context.onOpen()}>
       <Icon name="back" size={16} /><Icon name="hash" size={16} /><span>{channelName ?? "主频道"}</span>
     </button>
     <Icon name="thread" size={16} />
@@ -281,7 +281,7 @@ export function SubareaBar({ task, context, channelName, onDetails }: {
       <button type="button" onClick={() => onDetails(task.id)}>详情</button>
     </> : <span>{subareaFallback(context)}</span>}
     {context.onViewChange && <button type="button" className="icon-button subarea-view-toggle"
-      aria-label="切换为右侧分栏" title="切换为右侧分栏"
+      aria-label="切换为右侧分栏" data-tip="切换为右侧分栏"
       onClick={() => context.onViewChange?.("split")}>
       <Icon name="panelRight" size={16} />
     </button>}
@@ -343,16 +343,16 @@ export function SubareaSplitHeader({ task, context, onDetails, onClose }: {
       </div>
       <div className="subarea-split-actions">
         {context.onViewChange && <button type="button" className="icon-button subarea-view-toggle"
-          aria-label="切换为整页浏览" title="切换为整页浏览"
+          aria-label="切换为整页浏览" data-tip="切换为整页浏览"
           onClick={() => context.onViewChange?.("full")}>
           <Icon name="expand" size={16} />
         </button>}
         {task && <button ref={more} type="button" className="icon-button"
-          aria-label="更多子区操作" title="更多子区操作" aria-haspopup="menu" aria-expanded={!!menu}
+          aria-label="更多子区操作" data-tip="更多子区操作" aria-haspopup="menu" aria-expanded={!!menu}
           onClick={toggleMenu}>
           <Icon name="more" size={18} />
         </button>}
-        <button type="button" className="icon-button" aria-label="关闭子区" title="关闭子区" onClick={onClose}>
+        <button type="button" className="icon-button" aria-label="关闭子区" data-tip="关闭子区" onClick={onClose}>
           <Icon name="close" size={18} />
         </button>
       </div>

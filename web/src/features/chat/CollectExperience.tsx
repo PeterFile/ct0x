@@ -10,7 +10,7 @@ type Props = { message: Message; items: Message[] };
 export function CollectExperience({ message, items }: Props) {
   const [open, setOpen] = useState(false);
   return <>
-    <button type="button" className="icon-button" aria-label="收录项目经验" title="收录项目经验" onClick={() => setOpen(true)}>
+    <button type="button" className="icon-button" aria-label="收录项目经验" data-tip="收录项目经验" onClick={() => setOpen(true)}>
       <Icon name="experiences" size={16} />
     </button>
     {open && createPortal(<ExperienceSelection message={message} items={items} close={() => setOpen(false)} />, document.body)}
@@ -59,7 +59,7 @@ export function ExperienceSelection({ message, items, close }: Props & { close: 
     onClick={event => { if (!busy && event.target === event.currentTarget) dialog.current?.close(); }}>
     <header className="ui-dialog-header">
       <h2>收录项目经验</h2>
-      <button type="button" className="icon-button" disabled={busy} aria-label="关闭" title="关闭" onClick={() => dialog.current?.close()}>
+      <button type="button" className="icon-button" disabled={busy} aria-label="关闭" data-tip="关闭" onClick={() => dialog.current?.close()}>
         <Icon name="close" />
       </button>
     </header>

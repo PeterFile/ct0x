@@ -233,7 +233,7 @@ export default function WorktreeReviewDialog({ endpoint, running, context, write
           <h2 id={title}><Icon name="folder" size={20} /> 审阅工作树变更</h2>
           {current?.branch && <p>{applied ? "合入分支" : "源分支"} <code>{branchName(appliedBranch ?? current.branch)}</code></p>}
         </div>
-        <button type="button" className="icon-button" aria-label="关闭审阅" title="关闭审阅" onClick={() => dialog.current?.close()}>
+        <button type="button" className="icon-button" aria-label="关闭审阅" data-tip="关闭审阅" onClick={() => dialog.current?.close()}>
           <Icon name="close" size={16} />
         </button>
       </header>

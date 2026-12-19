@@ -720,7 +720,7 @@ export function Chat({
               <button type="button" onClick={() => timeline.locate(draft.quote!.id)}>
                 <Icon name="reply" size={16} /><span>{target ? "答复" : "回复"} {label(draft.quote)} · {replyPreview || "查看原消息"}</span>
               </button>
-              <button type="button" className="icon-button" aria-label="取消引用" title="取消引用" onClick={() => storeDraft({ ...draft, ordinary: !!target, quote: undefined })}>
+              <button type="button" className="icon-button" aria-label="取消引用" data-tip="取消引用" onClick={() => storeDraft({ ...draft, ordinary: !!target, quote: undefined })}>
                 <Icon name="close" size={16} />
               </button>
             </div>}
@@ -752,7 +752,7 @@ export function Chat({
             {!!draft.attachments?.length && <ul className="chat-attachments" aria-label="随消息发送的附件">
               {draft.attachments.map(file => <li key={attachmentText(file)}>
                 <MessageContent content={attachmentText(file)} path={path} onPreview={setPreview} />
-                <button type="button" className="icon-button remove-attachment" aria-label="移除附件" title="移除附件"
+                <button type="button" className="icon-button remove-attachment" aria-label="移除附件" data-tip="移除附件"
                   onClick={() => storeDraft({ ...draft, attachments: draft.attachments?.filter(item => item !== file) })}>
                   <Icon name="trash" size={18} />
                 </button>
@@ -786,7 +786,7 @@ export function Chat({
             {failure && <p role="alert">{failure}</p>}
           </div>}
           <div className="composer-line">
-            <button type="button" className="icon-button" aria-label="添加附件" title="添加附件" onClick={() => fileInput.current?.click()}>
+            <button type="button" className="icon-button" aria-label="添加附件" data-tip="添加附件" onClick={() => fileInput.current?.click()}>
               <Icon name="plus" size={18} />
             </button>
             <ReferencePicker path={path} subareaId={subareaId} selected={draft.references}
@@ -816,13 +816,13 @@ export function Chat({
                 const next = { ...draft, content, ordinary: content ? draft.ordinary : undefined };
                 storeDraft({ ...next, quote: matchAnswer(path, next, feed.items.at(-1), decisionsByMessage) });
               }} />
-            <button type="button" className="icon-button" aria-label="提及成员" title="提及成员" aria-expanded={!!memberPicker}
+            <button type="button" className="icon-button" aria-label="提及成员" data-tip="提及成员" aria-expanded={!!memberPicker}
               onClick={() => {
                 if (memberPicker) setPicker(null);
                 else openPicker();
                 textarea.current?.focus();
               }}><Icon name="at" size={18} /></button>
-            <label className="icon-button composer-shortcut" title={shortcut === "enter" ? "Enter 发送" : "⌘ / Ctrl + Enter 发送"}>
+            <label className="icon-button composer-shortcut" data-tip={shortcut === "enter" ? "Enter 发送" : "⌘ / Ctrl + Enter 发送"}>
               <Icon name="keyboard" size={18} />
               <select aria-label="发送快捷键" value={shortcut} onChange={event => {
                 const next = event.currentTarget.value as SendShortcut;
@@ -833,7 +833,7 @@ export function Chat({
                 <option value="modifier">⌘ / Ctrl + Enter 发送</option>
               </select>
             </label>
-            <button className="icon-button composer-send" disabled={!canSend} aria-label={actionLabel} title={actionLabel}>
+            <button className="icon-button composer-send" disabled={!canSend} aria-label={actionLabel} data-tip={actionLabel}>
               {pending && !writing ? actionLabel : <Icon name="send" size={18} />}
             </button>
           </div>
@@ -871,13 +871,13 @@ function MessageActions({ feedback, onCopy, onReply, onSync, extra }: {
 }) {
   return <>
     {feedback && <span role="status">{feedback}</span>}
-    {onReply && <button type="button" className="icon-button" onClick={onReply} aria-label="回复" title="回复">
+    {onReply && <button type="button" className="icon-button" onClick={onReply} aria-label="回复" data-tip="回复">
       <Icon name="reply" size={16} />
     </button>}
-    {onSync && <button type="button" className="icon-button" onClick={onSync} aria-label="同步到子区" title="同步到子区">
+    {onSync && <button type="button" className="icon-button" onClick={onSync} aria-label="同步到子区" data-tip="同步到子区">
       <Icon name="reconcile" size={16} />
     </button>}
-    <button type="button" className="icon-button" onClick={onCopy} aria-label="复制消息" title="复制消息">
+    <button type="button" className="icon-button" onClick={onCopy} aria-label="复制消息" data-tip="复制消息">
       <Icon name={feedback === "消息已复制" ? "check" : "copy"} size={16} />
     </button>
     {extra}

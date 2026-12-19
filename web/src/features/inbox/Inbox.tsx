@@ -326,7 +326,7 @@ function ChannelRow({ row, badge, expanded, mark, onMark, children }: {
         </span>
         <Icon name="down" size={18} />
       </button>
-      {onMark && <button type="button" className="icon-button inbox-mark" title="标为已读" aria-label={`标为已读 ${label}`} onClick={onMark}>
+      {onMark && <button type="button" className="icon-button inbox-mark" data-tip="标为已读" aria-label={`标为已读 ${label}`} onClick={onMark}>
         <Icon name="check" size={16} />
       </button>}
     </div>
@@ -375,7 +375,7 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
         <h1><Icon name="inbox" />收件箱</h1>
         {tab === "unread" && summary.unread > 0 && !failure && <button type="button" className="inbox-all" disabled={write.busy}
           onClick={() => markRead(summary.channels)}><Icon name="check" size={16} />全部已读</button>}
-        <button type="button" className="icon-button" aria-label="关闭收件箱" title="关闭收件箱" onClick={onClose}><Icon name="close" size={18} /></button>
+        <button type="button" className="icon-button" aria-label="关闭收件箱" data-tip="关闭收件箱" onClick={onClose}><Icon name="close" size={18} /></button>
       </header>
       <div className="inbox-tabs" role="group" aria-label="收件箱分类">
         {(Object.keys(tabs) as InboxTab[]).map(value => <button type="button" key={value} aria-label={tabs[value]}

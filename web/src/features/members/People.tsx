@@ -139,7 +139,7 @@ export function Members({ actions: actionHost, path, members, profiles, provider
     groups.get(key)!.push(item);
   }
 
-  const add = <button type="button" className="icon-button" title="添加成员" aria-label="添加成员"
+  const add = <button type="button" className="icon-button" data-tip="添加成员" aria-label="添加成员"
     aria-haspopup="menu" aria-expanded={!!adding} disabled={busy || readOnly}
     onClick={event => { actionTrigger.current = event.currentTarget; setAdding(event.currentTarget); }}>
     <Icon name="invite" size={17} />
@@ -334,8 +334,8 @@ export function Profiles({ profiles, providers, error, onMutation }: {
           <ProfileSummary profile={profile} providers={providers} />
         </div>
         {profile.archived_at ? <span className="muted ui-badge">已归档</span> : <div className="member-actions">
-          <button className="icon-button" aria-label="编辑模板" title="编辑模板" disabled={busy} onClick={() => open(profile)}><Icon name="edit" size={17} /></button>
-          <button className="icon-button" aria-label="归档" title="归档" disabled={busy} onClick={() => setArchiving(profile.id)}><Icon name="archive" size={17} /></button>
+          <button className="icon-button" aria-label="编辑模板" data-tip="编辑模板" disabled={busy} onClick={() => open(profile)}><Icon name="edit" size={17} /></button>
+          <button className="icon-button" aria-label="归档" data-tip="归档" disabled={busy} onClick={() => setArchiving(profile.id)}><Icon name="archive" size={17} /></button>
         </div>}
         {archiving === profile.id && !profile.archived_at && <div className="people-confirm">
           <p>确认归档「{profile.name}」？归档后，添加成员时无法选择此模板。</p>

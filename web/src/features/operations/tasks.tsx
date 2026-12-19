@@ -445,7 +445,7 @@ function TaskDetailsView(props: TaskProps) {
         {behind && !tools && !question && <button type="button" className="button-link" onClick={showLatest}>
           最新活动<Icon name="down" size={14} />
         </button>}
-        <button type="button" className="icon-button task-tools-toggle" aria-label="任务管理" title="任务管理" aria-expanded={tools} onClick={toggleTools}>
+        <button type="button" className="icon-button task-tools-toggle" aria-label="任务管理" data-tip="任务管理" aria-expanded={tools} onClick={toggleTools}>
           <Icon name={tools ? "close" : "more"} size={16} />
         </button>
       </div>

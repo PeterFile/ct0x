@@ -184,7 +184,7 @@ export function Search({ label, action, keyword, onSearch }: {
   return <div className="ops-search">
     <Form onSubmit={data => onSearch(value(data, "q"))}>
       <input key={keyword} aria-label={label} placeholder={label} name="q" defaultValue={keyword} />
-      <button type="submit" className="icon-button" aria-label={action} title={action}><Icon name="search" size={18} /></button>
+      <button type="submit" className="icon-button" aria-label={action} data-tip={action}><Icon name="search" size={18} /></button>
     </Form>
   </div>;
 }
@@ -277,7 +277,7 @@ export function RecordView({ listLabel, toolbar, detailLabel, createLabel, selec
       onClickCapture={event => { trigger.current = (event.target as Element).closest("button"); }}>
       <div className="page-heading">
         {toolbar ?? <h3>{listLabel}</h3>}
-        {createLabel && (toolbar ? <button type="button" className="icon-button" aria-label={createLabel} title={createLabel} onClick={() => onSelect(null)}>
+        {createLabel && (toolbar ? <button type="button" className="icon-button" aria-label={createLabel} data-tip={createLabel} onClick={() => onSelect(null)}>
           <Icon name="plus" size={16} />
         </button> : <button type="button" className="primary" onClick={() => onSelect(null)}>
           <Icon name="plus" size={16} /> {createLabel}

@@ -268,7 +268,7 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
     {embedded ? <header className="history-header">
       <p role="status">{data ? `${before || data.next_cursor ? "本页 " : ""}${data.items?.length ?? 0} 条结果`
         : search !== undefined && !error ? "正在搜索…" : "搜索结果"}</p>
-      {onClose && <button type="button" className="icon-button" aria-label="关闭详情" title="关闭详情" onClick={onClose}><Icon name="close" size={16} /></button>}
+      {onClose && <button type="button" className="icon-button" aria-label="关闭详情" data-tip="关闭详情" onClick={onClose}><Icon name="close" size={16} /></button>}
     </header> : <form role="search" onSubmit={event => {
       event.preventDefault();
       cancelDebounce();
@@ -297,8 +297,8 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
           if (!composing.current) scheduleSearch(next);
         }} />
       {input ?
-        <button key="clear" type="button" className="icon-button" aria-label="清除搜索" title="清除搜索" onClick={clearInput}><Icon name="close" size={18} /></button> :
-        <button key="submit" type="submit" className="icon-button" aria-label="搜索" title="搜索"><Icon name="search" size={18} /></button>}
+        <button key="clear" type="button" className="icon-button" aria-label="清除搜索" data-tip="清除搜索" onClick={clearInput}><Icon name="close" size={18} /></button> :
+        <button key="submit" type="submit" className="icon-button" aria-label="搜索" data-tip="搜索"><Icon name="search" size={18} /></button>}
     </form>}
     <div ref={results} className="history-results ws-stack" role="region" aria-label="搜索结果"
       onScroll={event => { if (data) remember({ scrollTop: event.currentTarget.scrollTop, revealSelected: false }); }}>

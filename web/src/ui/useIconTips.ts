@@ -1,0 +1,76 @@
+import { useEffect } from "react";
+import "./icon-tips.css";
+
+const selector = "[data-tip], .icon-button[aria-label]";
+
+export function useIconTips() {
+  useEffect(() => {
+    const tip = document.createElement("div");
+    tip.className = "icon-tip";
+    tip.setAttribute("role", "tooltip");
+    if (typeof tip.showPopover === "function") tip.setAttribute("popover", "manual");
+    let anchor: HTMLElement | null = null;
+    let timer: number | undefined;
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+      if (anchor && !anchor.getClientRects().length) hide();
+    });
+
+    function hide() {
+      window.clearTimeout(timer);
+      observer?.disconnect();
+      tip.remove();
+      anchor = null;
+    }
+
+    function show(button: HTMLElement) {
+      if (!button.isConnected || button.closest("dialog:not([open])")) return;
+      const text = button.dataset.tip || button.getAttribute("aria-label");
+      if (!text) return;
+      observer?.observe(button);
+      tip.textContent = text;
+      (button.closest("dialog") ?? document.body).append(tip);
+      tip.showPopover?.();
+      const box = button.getBoundingClientRect();
+      const width = tip.offsetWidth;
+      const height = tip.offsetHeight;
+      const center = box.left + box.width / 2;
+      const left = Math.max(6, Math.min(center - width / 2, window.innerWidth - width - 6));
+      const above = box.bottom + height + 18 > window.innerHeight && box.top > height + 12;
+      tip.dataset.side = above ? "above" : "below";
+      tip.style.left = Math.round(left) + "px";
+      tip.style.top = Math.round(above ? box.top - height - 12 : box.bottom + 12) + "px";
+      tip.style.setProperty("--tip-point", Math.max(12, Math.min(center - Math.round(left) - 1, width - 12)) + "px");
+    }
+
+    function enter(event: PointerEvent | FocusEvent) {
+      if (!(event.target instanceof Element)) return;
+      if ("pointerType" in event && (event.pointerType === "touch" || event.buttons)) return;
+      if (event.type === "focusin" && !event.target.matches(":focus-visible")) return;
+      const button = event.target.closest<HTMLElement>(selector);
+      if (!button || button === anchor) return;
+      hide();
+      anchor = button;
+      timer = window.setTimeout(() => show(button), 250);
+    }
+
+    function leave(event: PointerEvent | FocusEvent) {
+      if (!anchor || !(event.target instanceof Node) || !anchor.contains(event.target)) return;
+      if (event.relatedTarget instanceof Node && anchor.contains(event.relatedTarget)) return;
+      hide();
+    }
+
+    const controller = new AbortController();
+    const options = { capture: true, signal: controller.signal };
+    document.addEventListener("pointerover", enter, options);
+    document.addEventListener("pointerout", leave, options);
+    document.addEventListener("focusin", enter, options);
+    document.addEventListener("focusout", leave, options);
+    for (const event of ["pointerdown", "keydown", "scroll", "close"]) document.addEventListener(event, hide, options);
+    window.addEventListener("resize", hide, options);
+    window.addEventListener("blur", hide, { signal: controller.signal });
+    return () => {
+      controller.abort();
+      hide();
+    };
+  }, []);
+}

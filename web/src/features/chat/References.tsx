@@ -117,7 +117,7 @@ export function ReferencePicker(props: PickerProps) {
   }
   const title = "引用文件或任务";
   return <>
-    <button type="button" className={props.label ? "button-secondary" : "icon-button"} aria-label={title} title={title}
+    <button type="button" className={props.label ? "button-secondary" : "icon-button"} aria-label={title} data-tip={props.label ? undefined : title}
       disabled={(props.selected?.length ?? 0) >= 16} onClick={() => setKind("file")}>
       <Icon name="folder" size={props.label ? 16 : 18} />{props.label}
     </button>

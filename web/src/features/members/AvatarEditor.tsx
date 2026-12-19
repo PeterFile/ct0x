@@ -25,7 +25,7 @@ export function AvatarEditor({ id, onClose }: { id: string; onClose: () => void 
     </div>
     <fieldset>
       <legend>造型</legend>
-      <div>{shapes.map(item => <label key={item.id} title={item.name}>
+      <div>{shapes.map(item => <label key={item.id} data-tip={item.name}>
         <input type="radio" name="shape" autoFocus={shape === item} aria-label={item.name}
           checked={shape === item} onChange={() => setDraft({ shape: item, tint })} />
         <Portrait appearance={{ shape: item, tint }} size={34} />
@@ -33,7 +33,7 @@ export function AvatarEditor({ id, onClose }: { id: string; onClose: () => void 
     </fieldset>
     <fieldset className="avatar-tints">
       <legend>颜色</legend>
-      <div>{tints.map(item => <label key={item.id} title={item.name}>
+      <div>{tints.map(item => <label key={item.id} data-tip={item.name}>
         <input type="radio" name="tint" aria-label={item.name}
           checked={tint === item} onChange={() => setDraft({ shape, tint: item })} />
         <span style={{ backgroundColor: item.color }} />

@@ -94,7 +94,7 @@ export function AppShell({
     if (compact && item.id === "journal" && !item.reminder) return null;
     const detail = item.id === "inbox" ? "工作区内需要你答复的事项" : item.id === "journal" ? "等待系统回执的写入" : undefined;
     return <div key={item.id} className="workspace-link">
-      <button type="button" aria-label={item.label} title={detail ?? item.label}
+      <button type="button" aria-label={item.label} data-tip={compact ? detail ?? item.label : undefined}
         aria-description={detail && (item.reminder ? `${detail}，${item.reminder} 项` : detail)}
         data-route={item.id} className={compact ? detail ? "notification-button" : "icon-button" : undefined}
         aria-current={pageId === item.id ? "page" : undefined} aria-controls="workspace-page" onClick={() => { setFilter(""); onNavigate(item.id); }}>
@@ -143,14 +143,14 @@ export function AppShell({
         <div className="account-face" data-status={status}><Avatar kind="user" id="me" size={34} /></div>
         <div className="account-name"><strong>本地用户</strong><small>{connection[status]}</small></div>
         {navigation.filter(item => item.id === "profiles" || item.id === "runs" || item.id === "usage").map(item => navButton(item, true))}
-        <button type="button" className="icon-button" data-route="providers" aria-label="工作区设置" title="工作区设置" onClick={() => onNavigate("providers")}><Icon name="settings" size={16} /></button>
+        <button type="button" className="icon-button" data-route="providers" aria-label="工作区设置" data-tip="工作区设置" onClick={() => onNavigate("providers")}><Icon name="settings" size={16} /></button>
       </div>
     </aside>
     {pageId && <dialog className="ui-dialog ws-settings" aria-label="工作区设置" ref={settings}
       onCancel={event => { event.preventDefault(); returnToChat(); }}>
       <header>
         <strong aria-hidden="true">{workspaceLabel}</strong>
-        <button type="button" className="icon-button" aria-label="聊天" title="返回聊天" onClick={returnToChat}><Icon name="close" size={18} /></button>
+        <button type="button" className="icon-button" aria-label="聊天" data-tip="返回聊天" onClick={returnToChat}><Icon name="close" size={18} /></button>
       </header>
       <nav className="ws-settings-nav" aria-label="工作区导航">
         <div className="settings-identity">

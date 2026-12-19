@@ -46,7 +46,7 @@ function OperationsView({ navigation, section, onClose, closeLabel, ...context }
           <h2>{section === "skills" && context.scope ? "项目技能" : title}</h2>
           {context.terminalLocation && <span className="muted" title={context.terminalLocation}>{context.terminalLocation}</span>}
         </>}
-        {onClose && <button type="button" className="icon-button" onClick={onClose} aria-label={close} title={close}><Icon name="close" /></button>}
+        {onClose && <button type="button" className="icon-button" onClick={onClose} aria-label={close} data-tip={close}><Icon name="close" /></button>}
       </div>
       {write.feedback}
     </header>
