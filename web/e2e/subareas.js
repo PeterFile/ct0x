@@ -100,6 +100,22 @@ async page => {
     }
     if (await split.getByRole("textbox", { name: "消息", exact: true }).inputValue() !== "子区草稿") throw Error("切换面板丢失子区草稿");
   }
+  const resizePane = async (label, pane) => {
+    const divider = page.getByRole("separator", { name: label });
+    const before = await pane.boundingBox();
+    const box = await divider.boundingBox();
+    await page.mouse.move(box.x + 4, box.y + 90);
+    await page.mouse.down();
+    await page.mouse.move(box.x - 60, box.y + 90, { steps: 5 });
+    await page.mouse.up();
+    if (Math.abs((await pane.boundingBox()).width - before.width - 64) > 1) throw Error(label + "拖动失败");
+    await divider.press("ArrowRight");
+    if (Math.abs((await pane.boundingBox()).width - before.width - 48) > 1) throw Error(label + "键盘调整失败");
+    await divider.dblclick();
+    if (Math.abs((await pane.boundingBox()).width - before.width) > 1) throw Error(label + "重置失败");
+  };
+  await resizePane("调整子区宽度", split);
+  await resizePane("调整右栏宽度", page.locator("#channel-context"));
   await button(split, "关闭子区").click();
   if (!await page.locator("#channel-context").isVisible()) throw Error("关闭子区时误关成员面板");
   return "subareas-e2e passed";
