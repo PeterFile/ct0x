@@ -340,7 +340,7 @@ function useActivityScroll(last: string | undefined, question: string | undefine
     positioned.current = undefined;
     const distance = list.current.getBoundingClientRect().bottom - body.current.getBoundingClientRect().bottom;
     setBehind(distance > 24);
-    following.current = Math.abs(distance) <= 24 || (distance < 0 && body.current.scrollTop === 0);
+    following.current = distance <= 24;
   }
   useLayoutEffect(() => {
     const panel = body.current;
@@ -395,8 +395,10 @@ function TaskDetailsView(props: TaskProps) {
   const last = activity.rows.at(-1);
   const { body, list, showLatest, onScroll, behind } = useActivityScroll(last && last.at + last.kind, question?.id, tools);
   const savedTop = useRef(0);
-  const goal = task.description || task.mandate?.description || task.mandate?.objective;
-  const requirements = [...new Set([goal, task.requirement].filter(text => text && text !== task.title))];
+  const description = task.description || task.mandate?.description || task.mandate?.objective || "";
+  const goal = description.split("\n").filter(line => line.trim() !== `目标摘要：${task.title}`).join("\n").trim();
+  const constraint = task.requirement?.trim();
+  const requirements = [goal, constraint && !goal.includes(constraint) ? constraint : ""].filter(text => text && text !== task.title);
   function toggleTools() {
     if (body.current) {
       if (!tools) savedTop.current = body.current.scrollTop;

@@ -177,7 +177,7 @@ it("任务列表支持状态筛选标签、关键字过滤与重置，并将未�
 it("任务详情直接展示目标，管理入口收纳变更和原话，不展示内部编号", async () => {
   const scope = { project_id: "project", channel_id: "channel" };
   const task = {
-    ...scope, id: "t1", title: "修复导出排序", description: "按旧版模板顺序导出所有字段",
+    ...scope, id: "t1", title: "修复导出排序", description: "按旧版模板顺序导出所有字段\n目标摘要：修复导出排序", requirement: "按旧版模板顺序",
     status: "queued", revision: 3, startable: true,
     mandate: { id: "m1", status: "active", origin_message_id: "msg-origin" },
   };
@@ -197,6 +197,8 @@ it("任务详情直接展示目标，管理入口收纳变更和原话，不展�
   expect(pane.getByText("按旧版模板顺序导出所有字段")).toBeVisible();
   expect(pane.queryByRole("button", { name: "查看开工原话" })).toBeNull();
   expect(pane.queryByText("最新活动")).toBeNull();
+  expect(pane.queryByText(/目标摘要：/)).toBeNull();
+  expect(pane.queryByText("按旧版模板顺序")).toBeNull();
   fireEvent.click(tools);
   expect(pane.queryByText("任务版本")).toBeNull();
   fireEvent.click(pane.getByText("任务变更"));
