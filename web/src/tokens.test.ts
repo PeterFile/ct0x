@@ -198,4 +198,20 @@ describe("design tokens and base cascade", () => {
     expect(selectHoverBlock).toContain("border-color: var(--color-field-stroke-hover);");
     expect(selectHoverBlock).toContain("color: var(--color-heading);");
   });
+
+  it("applies the neutral dark panel hierarchy and 44px top rail to workspace settings", () => {
+    const shellSource = readFileSync(resolve(root, "shell/shell.css"), "utf8");
+    const operationsSource = readFileSync(resolve(root, "features/operations/operations.css"), "utf8");
+
+    expect(extractCssBlock(shellSource, ".ui-dialog.ws-settings[open]")).toContain("background: var(--color-panel);");
+    expect(extractCssBlock(shellSource, ".ws-settings > header")).toContain("height: var(--header-height);");
+    const navBlock = extractCssBlock(shellSource, ".ws-settings-nav");
+    expect(navBlock).toContain("background: var(--color-aside);");
+    expect(navBlock).toContain("border-right: var(--border-rule);");
+    expect(extractCssBlock(shellSource, ".settings-identity")).toContain("height: var(--header-height);");
+
+    const providerHeading = extractCssBlock(operationsSource, ".ops-provider-group-head > h3");
+    expect(providerHeading).toContain("font-size: var(--text-compact);");
+    expect(extractCssBlock(operationsSource, ".ops-provider-row > .ui-badge")).toContain("background: transparent;");
+  });
 });
