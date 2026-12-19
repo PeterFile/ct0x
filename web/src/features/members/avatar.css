@@ -563,3 +563,10 @@ button.active-avatar:is(:hover, :active, [aria-expanded=true]) { background: tra
 @keyframes avatar-shake { 25% { transform: translateX(-2px); } 75% { transform: translateX(2px); } }
 @keyframes avatar-hop { 35% { transform: translateY(-3px); } 70% { transform: scale(1.05, .93); } }
 @keyframes avatar-tilt { to { transform: rotate(-9deg); } }
+@media (prefers-reduced-motion: no-preference) {
+  :is([data-mood=thinking], [data-mood=working], [data-mood=responding]) .avatar-mark path {
+    transform-origin: 31px 12px;
+    animation: avatar-spin 1s linear infinite;
+  }
+}
+@keyframes avatar-spin { to { transform: rotate(1turn); } }
