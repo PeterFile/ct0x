@@ -113,6 +113,8 @@
   background: var(--color-panel);
   box-shadow: -1px 0 var(--color-rule);
   border-top: var(--border-rule);
+  --preferred-context: initial;
+  --preferred-subarea: initial;
   --detail-width: clamp(340px, 28vw, 440px);
 }
 .ws-shell[data-layout=split] { grid-template-columns: 0 minmax(0, 1fr); }
