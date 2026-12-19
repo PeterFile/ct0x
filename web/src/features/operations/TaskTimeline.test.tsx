@@ -38,8 +38,8 @@ it("成员失败、再次委派和回报与任务状态分开，交接与续做�
   ]);
 });
 
-it("按成员、报告、问题原文和失败轮次追溯，过滤内部事件", () => {
-  const members = [{ id: "a", name: "小林" }, { id: "b", name: "小陈" }] as Member[];
+it("成员就地打开资料，报告按需展开，常规事件不提供跳转", () => {
+  const members = [{ id: "a", name: "小林", status: "active" }, { id: "b", name: "小陈", status: "left" }] as Member[];
   const context = { members, request: vi.fn(), revision: 1, onMessageJump: vi.fn() };
   const work = { revision: 1, readOnly: false, onHistory: vi.fn(), onRun: vi.fn(), onRuns: vi.fn(),
     onQuestion: vi.fn(), onMention: vi.fn(), onTask: vi.fn() };
@@ -53,14 +53,21 @@ it("按成员、报告、问题原文和失败轮次追溯，过滤内部事件"
     <TaskTimeline context={context} task={task} activity={activity} />
   </MemberWork>);
   fireEvent.click(within(screen.getByRole("group", { name: "参与成员" })).getByText("小陈"));
-  expect(work.onHistory).toHaveBeenCalledWith(members[1]);
+  expect(screen.getByRole("menu", { name: "小陈" })).toBeVisible();
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  const events = within(screen.getByRole("region", { name: "任务活动" }));
+  fireEvent.click(events.getByText("小林"));
+  expect(screen.getByRole("menu", { name: "小林" })).toBeVisible();
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  expect(work.onHistory).not.toHaveBeenCalled();
+  expect(events.queryByText("登录验证通过")).toBeNull();
+  expect(events.queryByRole("button", { name: "查看执行" })).toBeNull();
   expect(screen.queryByText("工具参数")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "查看报告" }));
   expect(screen.getByText(/报告正文/)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "查看失败详情" }));
   expect(work.onRun).toHaveBeenCalledWith(members[1], "test", "timeline");
-  fireEvent.click(screen.getByRole("button", { name: "查看原文" }));
-  expect(context.onMessageJump).toHaveBeenCalledWith({ ...scope, message_id: "question" });
+  expect(events.queryByRole("button", { name: "查看原文" })).toBeNull();
 });
 
 it("长任务先显示最近三十项，展开早期活动时保留当前状态", () => {
@@ -86,7 +93,7 @@ it("发起或回复交接不改变负责人，收到新分派后才标记交接"
   ] });
   expect(accepted.members.get("a")).toBe("已交接");
   expect(accepted.rows.at(-1)?.previous).toBe("a");
-  const members = [{ id: "a", name: "小林" }, { id: "b", name: "小陈" }] as Member[];
+  const members = [{ id: "a", name: "小林", status: "active" }, { id: "b", name: "小陈", status: "left" }] as Member[];
   const context = { members, request: vi.fn(), revision: 1 };
   const current = { ...task, assignee_member_id: "b" };
   render(<>

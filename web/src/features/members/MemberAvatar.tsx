@@ -33,14 +33,21 @@ export function MemberNameTrigger({ member, onRecipient, children, className }: 
   return <MemberMenu member={member} onRecipient={onRecipient} nameTrigger={children} className={className} />;
 }
 
+export function MemberProfileTrigger({ member, children, label }: { member: Member; children: ReactNode; label?: string }) {
+  const work = useContext(MemberWork);
+  return <MemberMenu member={member} onRecipient={() => work?.onMention(member.id)} nameTrigger={children}
+    profileLabel={label ?? `查看成员 ${member.name}`} />;
+}
+
 type MenuProps = {
+  profileLabel?: string;
   member: Member; onRecipient: () => void; activity?: MemberAction;
   live?: { hint: string; size?: number };
   nameTrigger?: ReactNode;
   className?: string;
 };
 
-function MemberMenu({ member, onRecipient, activity, live, nameTrigger, className }: MenuProps) {
+function MemberMenu({ member, onRecipient, activity, live, nameTrigger, className, profileLabel }: MenuProps) {
   const work = useContext(MemberWork);
   const isName = nameTrigger !== undefined;
   const [open, setOpen] = useState(false);
@@ -50,8 +57,8 @@ function MemberMenu({ member, onRecipient, activity, live, nameTrigger, classNam
   const name = member.name?.trim() || "成员";
   const identity = member.role ? `${name} · ${member.role}` : name;
   const hint = live?.hint ?? activity?.detail ?? activity?.label;
-  const enabled = member.status === "active";
-  const canMention = enabled && !work?.readOnly && !member.task_id;
+  const enabled = !!profileLabel || member.status === "active";
+  const canMention = member.status === "active" && !work?.readOnly && !member.task_id;
 
   function close() {
     setOpen(false);
@@ -107,7 +114,7 @@ function MemberMenu({ member, onRecipient, activity, live, nameTrigger, classNam
     };
   }, [open, enabled]);
 
-  if (isName && member.status !== "active") return <>{nameTrigger}</>;
+  if (isName && !enabled) return <>{nameTrigger}</>;
 
   const Wrapper = isName ? "span" : "div";
   const wrapperClass = isName
@@ -119,7 +126,7 @@ function MemberMenu({ member, onRecipient, activity, live, nameTrigger, classNam
       && !menu.current?.contains(event.relatedTarget) && !inSubmenu(event.relatedTarget)) setOpen(false);
   }}>
     <button type="button" className={isName ? "member-name-trigger" : live ? "active-avatar" : "member-avatar"} ref={trigger} disabled={!enabled}
-      aria-label={isName ? `查看成员 ${identity}` : `成员头像 ${identity}`} title={hint ? undefined : identity}
+      aria-label={profileLabel ?? (isName ? `查看成员 ${identity}` : `成员头像 ${identity}`)} title={hint ? undefined : identity}
       aria-description={hint} data-action={!isName && !open && !contextMenu ? hint : undefined}
       aria-haspopup="menu" aria-expanded={(open && enabled) || (!!contextMenu && canMention)}
       onClick={() => { setContextMenu(null); setOpen(value => !value); }}

@@ -77,9 +77,9 @@ export function WorkMenu({ member, onRecipient, close }: { member: Member; onRec
   const action = actions.get(member.id) ?? fallback;
   const name = member.name || "成员";
   const questions = decisions.filter(item => decisionMember(item) === member.id);
-  const recipient = !context?.readOnly && !member.task_id;
+  const recipient = member.status === "active" && !context?.readOnly && !member.task_id;
   const tone = statusTone(action.mood === "question" ? "waiting" : action.mood);
-  const statusText = (action.mood === "working" && action.detail) || action.label;
+  const statusText = member.status === "left" ? "已退出" : (action.mood === "working" && action.detail) || action.label;
   const isAdmin = context?.administratorId === member.id;
   const skills = Array.from(new Set(member.skills?.map(skill => skill.trim()).filter(Boolean) ?? []));
   const visibleSkills = skills.slice(0, 4);
@@ -245,7 +245,7 @@ export function MemberWorkPanel({ member, onClose }: { member: Member; onClose: 
   const { data, error } = useQuery<Page<MemberWorkItem>>(context ? query(path, { before, limit: 12 }) : "", (context?.revision ?? 0) + retry);
   const rows = data?.items ?? [];
   const tone = statusTone(action.mood === "question" ? "waiting" : action.mood);
-  const statusText = (action.mood === "working" && action.detail) || action.label;
+  const statusText = member.status === "left" ? "已退出" : (action.mood === "working" && action.detail) || action.label;
 
   function showPage(cursor: string) {
     summary.current?.querySelector("button")?.focus({ preventScroll: true });

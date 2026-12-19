@@ -235,7 +235,7 @@ async page => {
   await handback.scrollIntoViewIfNeeded();
   if (await taskDetail.getByText(/独立验证/).count()) throw new Error("任务仍显示独立验证入口");
   await page.screenshot({ path: "task-handover.png" });
-  await events.getByRole("listitem").filter({ hasText: "创建了任务" }).getByRole("button", { name: "查看原文" }).click();
+  await source.click();
   await taskDetail.waitFor({ state: "hidden" });
   await timeline.locator('[data-located="true"]').getByText(csvRequest, { exact: true }).waitFor();
   if (await input.inputValue() !== draft) throw new Error("查看开工原话后草稿丢失");
