@@ -498,7 +498,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     const projectTool = key !== "history";
     const showSearch = key === "history" && panel !== key;
     return <button key={key} type="button" aria-controls="channel-context" aria-label={projectTool ? "查看" + channelPanels[key] : channelPanels[key]} data-tip={channelPanels[key]}
-      className={projectTool ? "icon-button" : showSearch ? "channel-search" : "icon-button"}
+      className={showSearch ? "channel-search" : "icon-button"}
       aria-expanded={panel === key} onClick={() => {
         if (key === "history" && panel === key) {
           historyInput.current?.focus({ preventScroll: true });
