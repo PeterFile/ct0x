@@ -325,25 +325,28 @@ function useActivityScroll(last: string | undefined, question: string | undefine
   const body = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLOListElement>(null);
   const following = useRef(true);
+  const [behind, setBehind] = useState(false);
   const positioned = useRef<number | undefined>(undefined);
   function showLatest() {
     const panel = body.current;
     const event = list.current?.lastElementChild;
     if (!panel || !event) return;
     following.current = true;
+    setBehind(false);
     panel.scrollTop += event.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom;
     positioned.current = panel.scrollTop;
   }
   function onScroll() {
-    if (question || !body.current || !list.current || positioned.current === body.current.scrollTop) return;
+    if (tools || question || !body.current || !list.current || positioned.current === body.current.scrollTop) return;
     positioned.current = undefined;
     const distance = list.current.getBoundingClientRect().bottom - body.current.getBoundingClientRect().bottom;
-    following.current = Math.abs(distance) <= 24 || (distance < 0 && body.current.scrollTop === 0);
+    setBehind(distance > 24);
+    following.current = distance <= 24;
   }
   useLayoutEffect(() => {
     const panel = body.current;
     if (!panel) return;
-    const editing = () => panel.contains(document.activeElement) && document.activeElement?.matches("input, textarea, select");
+    const editing = () => panel.contains(document.activeElement) && document.activeElement?.matches("input, textarea, select, button, summary");
     if (tools) return;
     if (question) {
       if (!editing()) {
@@ -363,7 +366,7 @@ function useActivityScroll(last: string | undefined, question: string | undefine
     for (const child of panel.children) resize.observe(child);
     return () => resize.disconnect();
   }, [last, question, tools]);
-  return { body, list, showLatest, onScroll };
+  return { body, list, showLatest, onScroll, behind };
 }
 
 function TaskDetailsView(props: TaskProps) {
@@ -391,36 +394,47 @@ function TaskDetailsView(props: TaskProps) {
   const [tools, setTools] = useState(false);
   const question = [...decisions.values()].find(item => item.status === "open");
   const last = activity.rows.at(-1);
-  const { body, list, showLatest, onScroll } = useActivityScroll(last && last.at + last.kind, question?.id, tools);
+  const { body, list, showLatest, onScroll, behind } = useActivityScroll(last && last.at + last.kind, question?.id, tools);
+  const savedTop = useRef(0);
+  const description = task.description || task.mandate?.description || task.mandate?.objective || "";
+  const goal = description.split("\n").filter(line => line.trim() !== `目标摘要：${task.title}`).join("\n").trim();
+  const constraint = task.requirement?.trim();
+  const requirements = [goal, constraint && !goal.includes(constraint) ? constraint : ""].filter(text => text && text !== task.title);
   function toggleTools() {
+    if (body.current) {
+      if (!tools) savedTop.current = body.current.scrollTop;
+      body.current.scrollTop = tools ? savedTop.current : 0;
+    }
     setTools(!tools);
-    if (body.current) body.current.scrollTop = 0;
   }
   return <>
     <div className="task-overview">
       <div className="task-activity-title">
         <h3 title={task.title}>{task.title}</h3>
-        {activity.rows.length > 4 && <button type="button" className="button-link" onClick={() => { setTools(false); showLatest(); }}>
+        {behind && !tools && !question && <button type="button" className="button-link" onClick={showLatest}>
           最新活动<Icon name="down" size={14} />
         </button>}
+        <button type="button" className="icon-button task-tools-toggle" aria-label="任务管理" title="任务管理" aria-expanded={tools} onClick={toggleTools}>
+          <Icon name={tools ? "close" : "more"} size={16} />
+        </button>
       </div>
       <div className="task-byline">
         <span className="ui-badge" data-state={state} data-tone={badgeTone(state)}><TaskMark task={task} />{taskStatusLabel(task)}</span>
         <span>负责人 {owner ? <MemberName id={owner.id} distinguish>{owner.name}</MemberName> : task.assignee_member_id ? "成员不可见" : "待分派"}</span>
         {shortTimestamp(task.created_at) && <time dateTime={task.created_at}>创建于 {shortTimestamp(task.created_at)}</time>}
-        <button type="button" className="button-link task-tools-toggle" aria-expanded={tools} onClick={toggleTools}>
-          资料与操作<Icon name="down" size={14} />
-        </button>
       </div>
       <TaskParticipants activity={activity} context={context} task={task} />
     </div>
     <div className="task-body" ref={body} onScroll={onScroll}>
-      <section className="task-tools" hidden={!tools} aria-label="资料与操作">
-        {tools && <section className="task-requirements" aria-label="任务需求">
-          <h4>任务需求</h4>
-          <p className="ops-prose">{task.description || task.mandate?.description || task.mandate?.objective || task.title}</p>
-          {task.requirement && <p className="ops-prose">{task.requirement}</p>}
-        </section>}
+      <section className="task-tools" hidden={!tools} aria-label="任务管理">
+        <div className="button-row task-quick-actions">
+          {context.onDiscussTask && <button type="button" className="button-link" onClick={() => context.onDiscussTask?.({ id: task.id, title: task.title })}>
+            <Icon name="reply" size={14} /> 在频道引用任务
+          </button>}
+          {originMessage && context.onMessageJump && <button type="button" className="button-link" onClick={() => context.onMessageJump?.({
+            project_id: task.project_id, channel_id: task.channel_id, message_id: originMessage,
+          })}><Icon name="thread" size={14} /> 查看开工原话</button>}
+        </div>
         {owner && work && <button type="button" className="button-link" onClick={() => {
           if (ownerRun) work.onRun(owner, ownerRun, "timeline");
           else work.onRuns(owner);
@@ -442,27 +456,17 @@ function TaskDetailsView(props: TaskProps) {
             </Form>
           </details>}
         </div>
-        <details className="technical-facts"><summary>更多详情</summary>
-          <Facts rows={[
-            ["任务版本", task.revision], ["任务 ID", task.id], ["当前执行", task.active_attempt_id],
-            ["完成执行", task.completed_attempt_id], ["分派 ID", task.assignment?.id],
-          ]} />
-        </details>
       </section>
       {!done && task.handover_pending && <p role="status">等待指定接手成员</p>}
-      {task.completed_at && <div className="task-byline"><span>完成时间</span>{timestamp(task.completed_at)}</div>}
+      {task.completed_at && !activity.rows.some(row => row.kind === "completed") && <div className="task-byline"><span>完成时间</span>{timestamp(task.completed_at)}</div>}
       {task.cancel_reason && !activity.rows.some(row => row.kind === "stopped") && <p className="ops-prose">{task.cancel_reason}</p>}
       {[...decisions.values()].map(item => <DecisionCard key={`${item.id}:${item.version}`} decision={item} members={context.members}
         request={context.request} onAnswer={() => context.onDecisionChange?.()} />)}
+      {requirements.length > 0 && <div className="task-requirements">
+        <span>目标</span>
+        <div>{requirements.map(text => <p key={text} className="ops-prose">{text}</p>)}</div>
+      </div>}
       <TaskTimeline list={list} activity={activity} context={context} task={task} />
-      <div className="button-row task-quick-actions">
-        {context.onDiscussTask && <button type="button" className="button-link" onClick={() => context.onDiscussTask?.({ id: task.id, title: task.title })}>
-          <Icon name="reply" size={14} /> 在频道引用任务
-        </button>}
-        {originMessage && context.onMessageJump && <button type="button" className="button-link" onClick={() => context.onMessageJump?.({
-          project_id: task.project_id, channel_id: task.channel_id, message_id: originMessage,
-        })}><Icon name="thread" size={14} /> 查看开工原话</button>}
-      </div>
     </div>
   </>;
 }

@@ -42,7 +42,7 @@ async page => {
   await page.screenshot({ path: "located-source.png" });
   await button(page, "任务").click();
   await region("任务列表").getByRole("button", { name: /修改文件/ }).click();
-  await region("任务详情").getByRole("button", { name: "资料与操作" }).click();
+  await region("任务详情").getByRole("button", { name: "任务管理" }).click();
   const expand = region("任务详情").getByText("任务变更", { exact: true });
   await expand.waitFor();
   if (taskReads || patches) throw new Error("任务详情提前读取变更");
