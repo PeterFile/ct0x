@@ -24,7 +24,7 @@ export interface PanelContext {
   onTaskVisible?: (id?: string) => void;
   focusedRun?: { id?: string; member: string; name: string; target: "timeline" | "usage" };
   taskDecisions?: Decision[];
-  decisionGroup?: ReactNode;
+  decisionGroup?: (tasks: ReactNode) => ReactNode;
   focusedDecision?: string;
   taskDrafts?: TaskDrafts;
   messageRevision?: number;
