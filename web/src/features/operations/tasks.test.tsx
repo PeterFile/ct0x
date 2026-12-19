@@ -119,7 +119,7 @@ it.each([["partial", "部分完成"], ["awaiting_review", "部分完成"]])("保
   expect(screen.queryByText("已完成")).toBeNull();
 });
 
-it("任务列表支持状态筛选标签、关键字过滤与重置，并将未完成交付归入进行中", async () => {
+it("任务列表支持状态筛选、关键字过滤与重置，并将未完成交付归入未结束", async () => {
   const scope = { project_id: "project", channel_id: "channel" };
   const members: Member[] = [
     { ...scope, id: "m1", name: "林青", role: "前端", status: "active", join_kind: "manual", created_at: "2026-12-10T00:00:00Z" },
@@ -147,19 +147,20 @@ it("任务列表支持状态筛选标签、关键字过滤与重置，并将未�
   expect(group).not.toHaveAttribute("open");
   fireEvent.click(list.getByText("需跟进"));
 
-  const tabs = within(list.getByRole("group", { name: "任务状态筛选" }));
-  expect(tabs.getByRole("button", { name: "全部 5" })).toHaveAttribute("aria-pressed", "true");
-  expect(tabs.getByRole("button", { name: "进行中 3" })).toHaveAttribute("aria-pressed", "false");
-  expect(tabs.getByRole("button", { name: "已完成 2" })).toHaveAttribute("aria-pressed", "false");
+  const filter = list.getByRole("combobox", { name: "任务状态筛选" });
+  expect(filter).toHaveValue("all");
+  expect(within(filter).getByRole("option", { name: "全部 5" })).toBeInTheDocument();
+  expect(within(filter).getByRole("option", { name: "未结束 3" })).toBeInTheDocument();
+  expect(within(filter).getByRole("option", { name: "已结束 2" })).toBeInTheDocument();
 
-  fireEvent.click(tabs.getByRole("button", { name: /进行中/ }));
+  fireEvent.change(filter, { target: { value: "active" } });
   expect(list.getByRole("button", { name: "修复导出排序 · 进行中" })).toBeVisible();
   expect(list.getByRole("button", { name: "核对权限边界 · 部分完成" })).toBeVisible();
   expect(list.getByRole("button", { name: "验收导出报表 · 部分完成" })).toBeVisible();
   expect(list.queryByRole("button", { name: "补齐统计脚本 · 已完成" })).toBeNull();
   expect(list.queryByRole("button", { name: "废弃旧接口 · 已停止" })).toBeNull();
 
-  fireEvent.click(tabs.getByRole("button", { name: /已完成/ }));
+  fireEvent.change(filter, { target: { value: "done" } });
   expect(list.queryByRole("button", { name: "修复导出排序 · 进行中" })).toBeNull();
   expect(list.queryByRole("button", { name: "核对权限边界 · 部分完成" })).toBeNull();
   expect(list.queryByRole("button", { name: "验收导出报表 · 部分完成" })).toBeNull();
@@ -171,7 +172,7 @@ it("任务列表支持状态筛选标签、关键字过滤与重置，并将未�
   expect(list.getByText("没有匹配“林青”的任务。")).toBeVisible();
   fireEvent.click(list.getByRole("button", { name: "查看全部" }));
   expect(search).toHaveValue("");
-  expect(tabs.getByRole("button", { name: "全部 5" })).toHaveAttribute("aria-pressed", "true");
+  expect(filter).toHaveValue("all");
   expect(list.getByRole("button", { name: "修复导出排序 · 进行中" })).toBeVisible();
 
   fireEvent.change(search, { target: { value: "旧版 CSV" } });

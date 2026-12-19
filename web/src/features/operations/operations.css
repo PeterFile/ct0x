@@ -613,7 +613,9 @@
 }
 .task-list-toolbar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  flex: 1;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
 }
 .task-list-search {
@@ -636,40 +638,23 @@
   background: var(--color-field-bg);
   border-radius: var(--radius-control);
 }
-.task-filter-tabs {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.task-filter-tabs button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 26px;
-  padding: 0 10px;
-  border: var(--border-rule);
-  border-radius: var(--radius-pill);
-  background: var(--color-surface);
-  color: var(--color-muted);
+.ops .task-list-toolbar select {
+  width: auto;
+  min-height: var(--control-height-sm);
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--color-secondary);
   font-size: var(--text-meta);
-  font-weight: var(--weight-medium);
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  transition:
-    background-color var(--motion-fast) var(--motion-ease),
-    border-color var(--motion-fast) var(--motion-ease),
-    color var(--motion-fast) var(--motion-ease);
 }
-.task-filter-tabs button:hover:not(:disabled) {
-  background: var(--color-raised);
-  border-color: var(--color-rule-strong);
-  color: var(--color-heading);
+.ops .ops-index .channel-todos {
+  border: none;
+  background: transparent;
 }
-.task-filter-tabs button[aria-pressed="true"] {
-  background: var(--color-selected);
-  border-color: var(--color-field-stroke);
-  color: var(--color-heading);
+.ops .ops-index .channel-todos-toggle {
+  min-height: 28px;
+  padding: 4px;
+  font-size: var(--text-meta);
+  color: var(--color-muted);
 }
 .task-empty-filter {
   display: grid;
@@ -688,12 +673,15 @@
   background: transparent;
 }
 .ops .task-group > summary {
-  padding: 5px 8px;
+  min-height: 26px;
+  margin-inline: 0;
+  padding: 4px 8px;
   font-size: var(--text-meta);
   color: var(--color-muted);
   cursor: pointer;
 }
-.task-group .ops-pick { gap: 0; }
+.ops .task-group > summary::after { order: -1; margin-inline: 0; width: 5px; height: 5px; }
+.ops .task-group[open] > .ops-pick { gap: 0; margin-block-start: 2px; }
 .task-group .ops-pick button {
   min-height: 32px;
   padding: 4px 8px;

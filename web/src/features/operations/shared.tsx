@@ -255,8 +255,8 @@ export function RecordAuthor({ members, id, at, label }: { members: Member[]; id
   </header>;
 }
 
-export function RecordView({ listLabel, detailLabel, createLabel, selected, onSelect, list, children }: {
-  listLabel: string; detailLabel: string; createLabel?: string; selected?: string | null;
+export function RecordView({ listLabel, toolbar, detailLabel, createLabel, selected, onSelect, list, children }: {
+  listLabel: string; toolbar?: ReactNode; detailLabel: string; createLabel?: string; selected?: string | null;
   onSelect: (value?: string | null) => void; list: ReactNode; children: ReactNode;
 }) {
   const listRef = useRef<HTMLElement>(null);
@@ -274,10 +274,12 @@ export function RecordView({ listLabel, detailLabel, createLabel, selected, onSe
     <section className="ops-index" aria-label={listLabel} tabIndex={-1} ref={listRef}
       onClickCapture={event => { trigger.current = (event.target as Element).closest("button"); }}>
       <div className="page-heading">
-        <h3>{listLabel}</h3>
-        {createLabel && <button type="button" className="primary" onClick={() => onSelect(null)}>
+        {toolbar ?? <h3>{listLabel}</h3>}
+        {createLabel && (toolbar ? <button type="button" className="icon-button" aria-label={createLabel} title={createLabel} onClick={() => onSelect(null)}>
+          <Icon name="plus" size={16} />
+        </button> : <button type="button" className="primary" onClick={() => onSelect(null)}>
           <Icon name="plus" size={16} /> {createLabel}
-        </button>}
+        </button>)}
       </div>
       {list}
     </section>
