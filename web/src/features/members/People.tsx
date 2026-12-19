@@ -1,5 +1,4 @@
 import { Fragment, useContext, useLayoutEffect, useRef, useState } from "react";
-import { ChoiceSelect } from "../ChoiceSelect";
 import { ModelFields } from "./ModelFields";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
@@ -22,21 +21,13 @@ function text(data: FormData, key: string) {
 const skills = (data: FormData) => (text(data, "skills") ?? "").split(/[\n,，]/).map(item => item.trim()).filter(Boolean);
 
 function Fields({ item, providers, focusName, avatar }: { avatar?: string; item?: MemberInput | ProfileInput; providers: ProviderStatus[]; focusName: boolean }) {
-  const [selection, setRunner] = useState<string>();
-  const runner = selection ?? item?.provider_id ?? "";
-  const agents = providers.filter(provider => provider.transport !== "pty" || provider.pty_agent)
-    .map(provider => ({ value: provider.id, label: provider.name || provider.id,
-      detail: provider.install === "missing" ? "未安装" : provider.install === "incompatible" ? "不兼容" : provider.version }));
   return <>
     {avatar ? <div className="bot-identity">
       <Avatar id={avatar} size={56} />
       <input name="name" aria-label="名称" placeholder="名称" defaultValue={item?.name} />
     </div> : <label>名称<input name="name" autoFocus={focusName} placeholder="例如：后端工程师" defaultValue={item?.name} /></label>}
     <label>角色<textarea name="role" placeholder="描述职责、偏好与协作边界" defaultValue={item?.role} rows={2} /></label>
-    <ChoiceSelect label="Agent" name="provider" placeholder="选择 Agent" searchable
-      value={runner} options={agents} onChange={setRunner} />
-    <ModelFields key={runner} provider={providers.find(provider => provider.id === runner)}
-      initial={selection === undefined ? item : undefined} />
+    <ModelFields providers={providers} initial={item} />
     <label>技能（以逗号或换行分隔）<textarea name="skills" placeholder="例如：go, sqlite, review" defaultValue={item?.skills?.join("\n")} rows={2} /></label>
   </>;
 }

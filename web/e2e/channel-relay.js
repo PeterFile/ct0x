@@ -8,8 +8,33 @@ async page => {
   await page.route("**/api/v1/providers", async route => {
     const response = await route.fetch();
     const agents = await response.json();
-    await route.fulfill({ response, json: [...agents, { id: "offline", name: "离线测试", install: "missing" }] });
+    await route.fulfill({ response, json: [
+      { id: "codex", name: "Codex", models: [
+        { id: "atlas", name: "Atlas", is_default: true, thinking_levels: ["minimal", "low", "medium", "high", "xhigh"], default_thinking_level: "medium" },
+        { id: "atlas-mini", name: "Atlas Mini", thinking_levels: ["low", "high"] },
+        { id: "swift", name: "Swift" },
+        { id: "legacy", is_hidden: true },
+      ] },
+      { id: "claude", name: "Claude Code", models: [{ id: "sonnet", name: "Sonnet", thinking_levels: ["low", "high"] }] },
+      { id: "gemini", name: "Gemini CLI" },
+      { id: "pi", name: "Pi" }, ...agents, { id: "offline", name: "离线测试", install: "missing" },
+    ] });
   });
+  await button("预设模板").click();
+  const settings = page.getByRole("dialog", { name: "工作区设置" });
+  await button("新建模板").click();
+  const profileTrigger = settings.getByRole("button", { name: /^选择 Agent/ });
+  await profileTrigger.click();
+  const profilePicker = page.getByRole("dialog", { name: "选择 Agent 和模型", exact: true });
+  await profilePicker.getByRole("searchbox").fill("atlas-mini");
+  await profilePicker.getByRole("button", { name: /^Atlas Mini/ }).click();
+  await profilePicker.getByRole("button", { name: "低", exact: true }).click();
+  await page.screenshot({ path: "template-picker.png" });
+  await profilePicker.getByRole("button", { name: "完成" }).click();
+  if (!(await profileTrigger.innerText()).includes("Codex · Atlas Mini · 低")) throw Error("模板未回填三栏选择");
+  await page.screenshot({ path: "template-selection.png" });
+  await page.keyboard.press("Escape");
+  await settings.waitFor({ state: "hidden" });
   await button("成员").click();
   for (const name of ["Yangjian", "codex", "离线成员"]) {
     await button("添加成员").click();
@@ -22,22 +47,33 @@ async page => {
     if (await dialog.getByText("成员类型").count()) throw Error("仍然显示成员类型");
     await page.getByRole("textbox", { name: "名称", exact: true }).fill(name);
     if (name === "codex") await page.setViewportSize({ width: 390, height: 720 });
-    const agent = page.getByRole("combobox", { name: "Agent", exact: true });
-    await agent.click();
-    const test = page.getByRole("option", { name: /^test/i });
-    await test.waitFor();
-    if (name === "Yangjian") {
-      const focus = await agent.evaluate(field => getComputedStyle(field).outlineWidth);
-      if (focus !== "1px") throw Error("Agent 控件焦点未使用细线");
-      await page.screenshot({ path: "agent-options.png" });
-      await agent.press("Escape");
-      await agent.press("ArrowDown");
-      await agent.press("Enter");
-      if ((await agent.inputValue()).toLowerCase() !== "test") throw Error("键盘未选中测试 Agent");
+    const trigger = dialog.getByRole("button", { name: /^选择 Agent/ });
+    const picker = page.getByRole("dialog", { name: "选择 Agent 和模型", exact: true });
+    const search = picker.getByRole("searchbox");
+    await trigger.click();
+    if (name !== "离线成员") {
+      await button("Codex").click();
+      await button("高").click();
+      if (!await search.isVisible()) throw Error("选择 Agent 后未保持选择器打开");
+      if (await picker.evaluate(node => node.scrollWidth > node.clientWidth || node.getBoundingClientRect().bottom > innerHeight)) {
+        throw Error("模型选择器超出视口");
+      }
+      await page.screenshot({ path: name === "codex" ? "agent-mobile.png" : "agent-options.png" });
+      await search.fill("sonnet");
+      await search.press("Enter");
+      await picker.getByRole("button", { name: "Claude Code", pressed: true }).waitFor();
+      await picker.getByRole("button", { name: "沿用默认", pressed: true }).waitFor();
+      await search.press("Escape");
+      await trigger.waitFor();
+      if (!await trigger.evaluate(el => document.activeElement === el)) throw Error("取消选择后焦点丢失");
+      await trigger.press("ArrowDown");
+      await search.fill("test");
+      await search.press("Enter");
     } else {
-      if (name === "codex") await page.screenshot({ path: "agent-mobile.png" });
-      await (name === "离线成员" ? page.getByRole("option", { name: /离线测试/ }) : test).click();
+      await button("离线测试").click();
     }
+    await picker.getByRole("button", { name: "完成" }).click();
+    if (name === "Yangjian" && !(await trigger.innerText()).toLowerCase().includes("test")) throw Error("键盘未选中测试 Agent");
     if (name === "codex") await page.setViewportSize({ width: 1440, height: 900 });
     await button("保存").click();
     await page.getByRole("heading", { name: "添加成员" }).waitFor({ state: "hidden" });
