@@ -9,6 +9,7 @@ async page => {
     return response.ok() && url.pathname === "/api/v1/me/usage" && parameter(url.searchParams);
   });
   const opened = read(params => params.has("from") && params.has("to"));
+  await button(page, "工作区设置").click();
   await button(page, "工作区用量").click();
   const report = await (await opened).json();
   if (report.items.length !== 5 || report.days.length !== 7 || report.totals.calls !== 4 ||

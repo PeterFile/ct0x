@@ -26,6 +26,7 @@ async page => {
     throw new Error("独立提交或冲突生成了空变更");
   }
   await page.screenshot({ path: "project-selective-commit.png" });
+  await button("工作区设置").click();
   await button("Agent 运行日志").click();
   const runs = page.getByRole("region", { name: "运行列表" });
   await runs.getByRole("button", { name: /^已完成/ }).last().click();

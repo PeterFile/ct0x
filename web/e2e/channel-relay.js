@@ -20,6 +20,7 @@ async page => {
       { id: "pi", name: "Pi" }, ...agents, { id: "offline", name: "离线测试", install: "missing" },
     ] });
   });
+  await button("工作区设置").click();
   await button("预设模板").click();
   const settings = page.getByRole("dialog", { name: "工作区设置" });
   const search = settings.getByRole("searchbox", { name: "搜索设置" });

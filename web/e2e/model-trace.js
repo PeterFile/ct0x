@@ -4,6 +4,7 @@ async page => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await button(page, "测试").click();
   await button(page, "另一个频道").click();
+  await button(page, "工作区设置").click();
   await button(page, "Agent 运行日志").click();
   const list = page.getByRole("region", { name: "运行列表" });
   const requests = [];
@@ -116,6 +117,7 @@ async page => {
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });
   await page.setViewportSize({ width: 1440, height: 900 });
+  await button(page, "工作区设置").click();
   await button(page, "Agent 运行日志").click();
   await button(list, /^已完成/).first().click();
   await button(page, "定位触发消息").press("Enter");

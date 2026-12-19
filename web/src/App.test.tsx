@@ -399,7 +399,8 @@ it("另一窗口中的运行结束后，已打开的日志更新本轮执行回�
   });
   render(<App />);
   await openChannel();
-  fireEvent.click(screen.getByRole("button", { name: "Agent 运行日志" }));
+  fireEvent.click(screen.getByRole("button", { name: "工作区设置" }));
+  fireEvent.click(within(screen.getByRole("dialog", { name: "工作区设置" })).getByRole("button", { name: "Agent 运行日志" }));
   fireEvent.click(await screen.findByRole("button", { name: /^运行中/ }));
   expect(await screen.findByText("取消运行")).toBeVisible();
   finished = true;
@@ -1014,7 +1015,8 @@ describe("原生工作台", () => {
   it("从预设模板添加固定成员，并单独确认其退出", async () => {
     const { writes } = setup([{ id: "pi", name: "Pi", install: "installed" }]);
     render(<App />);
-    fireEvent.click(screen.getByRole("button", { name: "预设模板" }));
+    fireEvent.click(screen.getByRole("button", { name: "工作区设置" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "工作区设置" })).getByRole("button", { name: "预设模板" }));
     fireEvent.click(screen.getByRole("button", { name: "新建模板" }));
     fireEvent.change(screen.getByRole("textbox", { name: "名称" }), { target: { value: "复核员" } });
     fireEvent.change(screen.getByRole("textbox", { name: "角色" }), { target: { value: "验收复核" } });
@@ -1557,7 +1559,13 @@ it("无待确认写入时只保留设置中的核对入口，工作区仅一个�
   render(<App />);
   await openChannel();
   expect(screen.queryByRole("button", { name: "写入待确认" })).toBeNull();
-  const settings = screen.getByRole("button", { name: "工作区设置" });
+  const utility = within(screen.getByRole("navigation", { name: "工作区工具" }));
+  const settings = utility.getByRole("button", { name: "工作区设置" });
+  expect(settings).toHaveTextContent(/^$/);
+  expect(settings).toHaveAttribute("data-tip", "工作区设置");
+  for (const name of ["工作区用量", "Agent 运行日志", "预设模板"]) {
+    expect(utility.queryByRole("button", { name })).toBeNull();
+  }
   fireEvent.click(settings);
   const modal = screen.getByRole("dialog", { name: "工作区设置" });
   expect(within(modal).getByRole("navigation", { name: "工作区导航" })).toBeVisible();

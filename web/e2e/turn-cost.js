@@ -4,6 +4,7 @@ async page => {
   const summary = usage.getByRole("group", { name: "累计用量" });
   const included = "已计入 1 轮差额（估算 $0.375），未拆分到单次调用。";
   await page.setViewportSize({ width: 1360, height: 940 });
+  await button(page, "工作区设置").click();
   await button(page, "工作区用量").click();
   await button(usage, "全部").click();
   await summary.getByText(included, { exact: true }).waitFor();

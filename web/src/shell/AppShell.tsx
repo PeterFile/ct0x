@@ -5,12 +5,6 @@ import { PaneDivider } from "./PaneDivider";
 import "./shell.css";
 
 const connection = { connecting: "正在连接", offline: "正在重连" } as const;
-const utilityLabels: Partial<Record<ShellNavigation["id"], string>> = {
-  usage: "用量",
-  runs: "运行日志",
-  profiles: "预设模板",
-  providers: "设置",
-};
 
 export function AppShell({
   projects, header, chat, subarea, context, page, pane, pageId, contextId, contextLabel, status, navigation, notice, layout,
@@ -93,17 +87,15 @@ export function AppShell({
     }
   }, [pageId, destination, sectionId, chatVisible, headerVisible, contextId]);
 
-  function navButton(item: ShellNavigation, compact = false) {
-    if (compact && item.id === "journal" && !item.reminder) return null;
+  function navButton(item: ShellNavigation) {
     const detail = item.id === "inbox" ? "工作区内需要你答复的事项" : item.id === "journal" ? "等待系统回执的写入" : undefined;
-    const shortLabel = compact ? utilityLabels[item.id] ?? item.label : item.label;
     return <div key={item.id} className="workspace-link">
-      <button type="button" aria-label={item.label} data-tip={compact ? detail ?? item.label : undefined}
+      <button type="button" aria-label={item.label}
         aria-description={detail && (item.reminder ? `${detail}，${item.reminder} 项` : detail)}
-        data-route={item.id} className={compact ? "ws-utility-button" : undefined}
+        data-route={item.id}
         aria-current={pageId === item.id ? "page" : undefined} aria-controls="workspace-page" onClick={() => { setFilter(""); onNavigate(item.id); }}>
         <Icon name={item.id} size={15} />
-        <span>{shortLabel}</span>
+        <span>{item.label}</span>
         {item.reminder && <span className="notification-count" role="status" aria-live="off" aria-label={`${item.label}：${item.reminder}`}>{item.reminder}</span>}
       </button>
     </div>;
@@ -136,15 +128,10 @@ export function AppShell({
     <aside id="project-list" className="ws-sidebar" aria-hidden={!!pageId} aria-label="项目列表" tabIndex={-1} hidden={!projectsVisible}>
       {projects}
       <div className="ws-utility" role="navigation" aria-label="工作区工具">
+        <button type="button" className="icon-button ws-utility-settings" data-route="providers" aria-label="工作区设置" data-tip="工作区设置" onClick={() => onNavigate("providers")}>
+          <Icon name="settings" size={16} />
+        </button>
         {status !== "live" && <p className="ws-connection-pill" data-status={status} role="status">{connection[status]}</p>}
-        <div className="ws-utility-grid">
-          {navigation.filter(item => item.id === "usage" || item.id === "runs" || item.id === "profiles").map(item => navButton(item, true))}
-          <div className="workspace-link">
-            <button type="button" className="ws-utility-button" data-route="providers" aria-label="工作区设置" data-tip="工作区设置" onClick={() => onNavigate("providers")}>
-              <Icon name="settings" size={15} /><span>设置</span>
-            </button>
-          </div>
-        </div>
       </div>
     </aside>
     {pageId && <dialog className="ui-dialog ws-settings" aria-label="工作区设置" ref={settings}

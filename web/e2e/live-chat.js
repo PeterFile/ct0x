@@ -88,6 +88,7 @@ async page => {
   await page.screenshot({ path: "live-mobile.png" });
   await input.fill("稍后补充的草稿");
   await page.getByRole("button", { name: "项目", exact: true }).click();
+  await page.getByRole("button", { name: "工作区设置" }).click();
   await page.getByRole("button", { name: "Agent 运行日志" }).click();
   await page.getByRole("heading", { name: "Agent 运行日志" }).waitFor();
   await page.screenshot({ path: "journal-mobile.png" });
@@ -392,6 +393,7 @@ async page => {
   if (await terminal.isVisible()) throw new Error("channel tools stayed open after navigation");
 
   await page.getByRole("button", { name: "项目", exact: true }).click();
+  await page.getByRole("button", { name: "工作区设置" }).click();
   await page.getByRole("button", { name: "Agent 运行日志" }).click();
   const runs = page.getByRole("region", { name: "运行列表" });
   await runs.getByRole("button", { name: /^已完成/ }).first().click();
