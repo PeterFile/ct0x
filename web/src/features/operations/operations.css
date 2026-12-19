@@ -641,20 +641,44 @@
 .ops .task-list-toolbar select {
   width: auto;
   min-height: var(--control-height-sm);
-  background-color: transparent;
-  border-color: transparent;
+  padding: 4px 10px;
+  background-color: var(--color-surface);
+  border: var(--border-rule);
+  border-radius: var(--radius-control);
   color: var(--color-secondary);
   font-size: var(--text-meta);
+  transition:
+    border-color var(--motion-fast) var(--motion-ease),
+    background-color var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast) var(--motion-ease);
+}
+.ops .task-list-toolbar select:enabled:hover {
+  border-color: var(--color-field-stroke-hover);
+  color: var(--color-heading);
+}
+.ops .task-list-toolbar select:focus-visible {
+  background-color: var(--color-raised);
+  border-color: var(--color-field-stroke-hover);
+  color: var(--color-heading);
 }
 .ops .ops-index .channel-todos {
   border: none;
+  border-radius: 0;
   background: transparent;
+  overflow: visible;
 }
 .ops .ops-index .channel-todos-toggle {
   min-height: 28px;
-  padding: 4px;
+  padding: 4px 8px;
+  gap: 6px;
+  border-radius: var(--radius-sm);
   font-size: var(--text-meta);
+  font-weight: var(--weight-semibold);
   color: var(--color-muted);
+}
+.ops .ops-index .channel-todos-toggle:hover:not(:disabled) {
+  background: var(--color-hover);
+  color: var(--color-heading);
 }
 .task-empty-filter {
   display: grid;
@@ -673,14 +697,27 @@
   background: transparent;
 }
 .ops .task-group > summary {
-  min-height: 26px;
+  min-height: 28px;
   margin-inline: 0;
   padding: 4px 8px;
+  gap: 6px;
+  border-radius: var(--radius-sm);
   font-size: var(--text-meta);
+  font-weight: var(--weight-semibold);
   color: var(--color-muted);
   cursor: pointer;
 }
-.ops .task-group > summary::after { order: -1; margin-inline: 0; width: 5px; height: 5px; }
+.ops .task-group > summary:hover {
+  background: var(--color-hover);
+  color: var(--color-heading);
+}
+.ops .task-group > summary::after {
+  order: -1;
+  width: 6px;
+  height: 6px;
+  margin-inline: 3px 2px;
+  border-width: 1.5px;
+}
 .ops .task-decisions > .ops-pick, .ops .task-group[open] > .ops-pick { gap: 0; margin-block-start: 2px; }
 .task-group .ops-pick :is(button, .todo-row) {
   min-height: 32px;

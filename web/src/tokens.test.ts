@@ -33,6 +33,19 @@ function relativeLuminance(hex: string): number {
   return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
 }
 
+function contrastRatio(foreground: string, background: string): number {
+  const l1 = relativeLuminance(foreground);
+  const l2 = relativeLuminance(background);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+function extractCssBlock(source: string, selector: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = source.match(new RegExp(`^${escaped}\\s*\\{([^}]*)\\}`, "m"));
+  expect(match, `missing CSS block for ${selector}`).not.toBeNull();
+  return match![1];
+}
+
 const cssFiles = walk(root, name => name.endsWith(".css")).map(file => ({
   name: relative(root, file).replaceAll("\\", "/"),
   source: stripComments(readFileSync(file, "utf8")),
@@ -110,5 +123,74 @@ describe("design tokens and base cascade", () => {
     expect(stylesSource).not.toMatch(/^\.danger:hover/m);
     expect(stylesSource).toContain("button.danger:hover:not(:disabled)");
     expect(stylesSource).toContain("[type=range]");
+  });
+
+  it("maintains readable dark-mode text contrast and selection luminance hierarchy", () => {
+    const rootBlock = tokensSource.split("@media")[0];
+    const map = new Map([...rootBlock.matchAll(/^\s*(--[\w-]+)\s*:\s*([^;]+);/gm)].map(([, name, value]) => [name, value.trim()]));
+
+    expect(relativeLuminance(map.get("--color-selected-strong")!)).toBeGreaterThan(relativeLuminance(map.get("--color-selected")!));
+
+    const textHierarchy = [
+      "--color-heading",
+      "--color-text",
+      "--color-secondary",
+      "--color-muted",
+      "--color-placeholder",
+    ];
+    const textLuminances = textHierarchy.map(name => relativeLuminance(map.get(name)!));
+    for (let i = 1; i < textLuminances.length; i++) {
+      expect(textLuminances[i - 1]).toBeGreaterThan(textLuminances[i]);
+    }
+
+    const surface = map.get("--color-surface")!;
+    expect(contrastRatio(map.get("--color-heading")!, surface)).toBeGreaterThanOrEqual(12);
+    expect(contrastRatio(map.get("--color-text")!, surface)).toBeGreaterThanOrEqual(10);
+    expect(contrastRatio(map.get("--color-secondary")!, surface)).toBeGreaterThanOrEqual(7);
+    expect(contrastRatio(map.get("--color-muted")!, surface)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(map.get("--color-placeholder")!, map.get("--color-field-bg")!)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("unifies right-panel disclosure groups and styles the task filter select control", () => {
+    const operationsSource = readFileSync(resolve(root, "features/operations/operations.css"), "utf8");
+    const channelTodosSource = readFileSync(resolve(root, "features/chat/channel-todos.css"), "utf8");
+
+    const toggleBlock = extractCssBlock(operationsSource, ".ops .ops-index .channel-todos-toggle");
+    const summaryBlock = extractCssBlock(operationsSource, ".ops .task-group > summary");
+    const baseToggleBlock = extractCssBlock(channelTodosSource, ".channel-todos > .channel-todos-toggle");
+
+    for (const declaration of [
+      "min-height: 28px;",
+      "padding: 4px 8px;",
+      "gap: 6px;",
+      "border-radius: var(--radius-sm);",
+      "font-size: var(--text-meta);",
+      "font-weight: var(--weight-semibold);",
+      "color: var(--color-muted);",
+    ]) {
+      expect(toggleBlock).toContain(declaration);
+      expect(summaryBlock).toContain(declaration);
+      expect(baseToggleBlock).toContain(declaration);
+    }
+
+    expect(extractCssBlock(operationsSource, ".ops .ops-index .channel-todos-toggle:hover:not(:disabled)")).toContain("color: var(--color-heading);");
+    expect(extractCssBlock(operationsSource, ".ops .task-group > summary:hover")).toContain("color: var(--color-heading);");
+
+    const chevronBlock = extractCssBlock(operationsSource, ".ops .task-group > summary::after");
+    expect(chevronBlock).toContain("width: 6px;");
+    expect(chevronBlock).toContain("height: 6px;");
+    expect(chevronBlock).toContain("margin-inline: 3px 2px;");
+    expect(chevronBlock).toContain("border-width: 1.5px;");
+
+    const selectBlock = extractCssBlock(operationsSource, ".ops .task-list-toolbar select");
+    expect(selectBlock).toContain("background-color: var(--color-surface);");
+    expect(selectBlock).toContain("border: var(--border-rule);");
+    expect(selectBlock).toContain("border-radius: var(--radius-control);");
+    expect(selectBlock).toContain("padding: 4px 10px;");
+    expect(selectBlock).toContain("color: var(--color-secondary);");
+
+    const selectHoverBlock = extractCssBlock(operationsSource, ".ops .task-list-toolbar select:enabled:hover");
+    expect(selectHoverBlock).toContain("border-color: var(--color-field-stroke-hover);");
+    expect(selectHoverBlock).toContain("color: var(--color-heading);");
   });
 });
