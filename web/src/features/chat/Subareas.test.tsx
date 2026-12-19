@@ -82,13 +82,34 @@ beforeEach(() => {
   });
 });
 
+it("顶栏用角标区分活跃数、单项状态、完成和读取失败", () => {
+  const trigger = (items: Task[], error?: string) => <Subareas onBrowse={vi.fn()} context={{
+    path, tasks: items, error, readOnly: false, members: [], questions: [], receipts: [], unread: new Map(),
+    onAnswer: vi.fn(), onOpen: vi.fn(), onRefresh: vi.fn(),
+  }} />;
+  const { rerender } = render(trigger(tasks as Task[]));
+  expect(button("子区")).toHaveTextContent(/^子区2$/);
+  expect(button("子区")).toHaveAccessibleDescription("2 个活跃");
+  rerender(trigger([{ ...task, status: "running" }]));
+  expect(button("子区").querySelector(".status-mark")).toHaveAttribute("data-state", "running");
+  rerender(trigger([{ ...task, status: "completed" }]));
+  expect(button("子区")).toHaveTextContent(/^子区$/);
+  expect(button("子区")).toHaveAccessibleDescription("全部完成");
+  expect(button("子区").querySelector(".status-mark")).toHaveAttribute("data-state", "completed");
+  rerender(trigger([], "读取失败"));
+  expect(button("子区").querySelector(".status-mark")).toHaveAttribute("data-state", "failed");
+  rerender(trigger([]));
+  expect(button("子区").querySelector(".status-mark")).toBeNull();
+});
+
 it("首屏没有任务消息时顶栏仍显示子区和待答状态", async () => {
   const fetch = globalThis.fetch;
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => url.includes("/messages")
     ? Promise.resolve(Response.json({ items: [main] })) : fetch(url, init));
   render(<App />);
   await screen.findByText(main.content);
-  await waitFor(() => expect(button("子区")).toHaveTextContent(/子区.*1 项待答/));
+  await waitFor(() => expect(button("子区")).toHaveAccessibleDescription("1 项待答"));
+  expect(button("子区")).toHaveTextContent(/^子区1$/);
   expect(reads.some(url => url.includes("/tasks"))).toBe(true);
   fireEvent.click(button("子区"));
   expect(await screen.findByText(task.title)).toBeVisible();

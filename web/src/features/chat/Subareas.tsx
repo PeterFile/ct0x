@@ -1,4 +1,4 @@
-import { TaskMark } from "../operations/StatusMark";
+import { StatusMark, TaskMark } from "../operations/StatusMark";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { readLocal, request, streamKey, writeLocal } from "../../api/client";
 import type { Decision, InboxChannel, Member, Task, SubareaInput } from "../../api/types";
@@ -220,8 +220,11 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
         setOpen(true);
       }}>
       <Icon name="thread" size={16} />子区
-      {summary && <span className="subarea-summary" data-attention={!!count}>{summary}</span>}
-      {count > 0 && <span className="notification-count">{count}</span>}
+      {context.error ? <StatusMark state="failed" /> :
+        count ? <span className="notification-count" aria-hidden="true">{count}</span> :
+        active?.length === 1 ? <TaskMark task={active[0]} /> :
+        active?.length ? <span className="notification-count" data-active aria-hidden="true">{active.length}</span> :
+        context.tasks?.length ? <StatusMark state="completed" /> : null}
     </button>
     {open && <dialog ref={dialog} className="ui-dialog subarea-dialog" aria-label="子区" onClose={() => { setOpen(false); trigger.current?.focus(); }}
       onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
