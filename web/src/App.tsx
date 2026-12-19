@@ -495,13 +495,10 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     invalidate("reset");
   }
 
-  const shortProjectTool = { changes: "变更", experiences: "经验", skills: "技能" } as const;
-
   function channelTool(key: "changes" | "experiences" | "skills" | "history") {
     const projectTool = key !== "history";
-    const showSearch = key === "history" && panel !== key;
     return <button key={key} type="button" aria-controls="channel-context" aria-label={projectTool ? "查看" + channelPanels[key] : channelPanels[key]} data-tip={channelPanels[key]}
-      className={projectTool ? "project-tool-button" : showSearch ? "channel-search" : "icon-button"}
+      className={projectTool ? "icon-button" : "icon-button channel-search-trigger"}
       aria-expanded={panel === key} onClick={() => {
         if (key === "history" && panel === key) {
           historyInput.current?.focus({ preventScroll: true });
@@ -510,9 +507,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         setPanel(panel === key ? undefined : key);
         setPane("chat");
       }}>
-      <Icon name={key === "history" ? "search" : key} size={projectTool ? 14 : 20} />
-      {projectTool && <span>{shortProjectTool[key]}</span>}
-      {showSearch && <span>搜索 #{channel?.name}</span>}
+      <Icon name={key === "history" ? "search" : key} size={16} />
     </button>;
   }
 
@@ -537,11 +532,10 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const navigation = sidebarOpen && <nav className="channel-tabs" aria-label="频道侧栏">
     {(["tasks", "members", "sessions"] as const).map(key => {
       const label = key === "members" ? "频道管理" : channelPanels[key];
-      const text = key === "members" ? "成员" : channelPanels[key];
-      return <button type="button" key={key} aria-label={label} data-tip={label} aria-pressed={sidebarPage === key}
+      const tip = key === "members" ? "成员与频道管理" : key === "tasks" && pendingLabel ? `任务 · ${pendingLabel}` : channelPanels[key];
+      return <button type="button" key={key} className="icon-button" aria-label={label} data-tip={tip} aria-pressed={sidebarPage === key}
         aria-description={key === "tasks" ? pendingLabel : undefined} onClick={() => { if (sidebarPage !== key) showSidebar(key); }}>
-        <Icon name={key} size={15} />
-        <span className="channel-tab-label">{text}</span>
+        <Icon name={key} size={16} />
         {key === "tasks" && pending > 0 && <span className="channel-tab-count" aria-hidden="true">{pending}</span>}
       </button>;
     })}
@@ -655,14 +649,14 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     {channelTool("changes")}
     {channelTool("experiences")}
     {channelTool("skills")}
-  </section> : undefined;
+  </section> : null;
   const shell = <AppShell pane={pane} navigation={globalItems} layout={layout} pageId={page} contextId={contextId}
     onCloseSubarea={() => openSubarea(undefined)}
     status={status}
     contextLabel={scopedPage ? channelOperations[scopedPage] : undefined}
     onNavigate={id => { setFocusedRun(undefined); setPage(id as GlobalPage); setPanel(undefined); }} onList={() => showWorkspace("list")} onChat={() => showWorkspace("chat")}
     projects={<ProjectTree manageChannel={manageChannel} inbox={summary} decisions={actionable} hasTaskDraft={path => taskDrafts.items.has(path + "/subareas")}
-      notifications={notifications} projectTools={projectTools} onOpenMembers={path ? () => showSidebar("members") : undefined} workspace={workspace.data?.name} projects={availableProjects} channels={availableChannels}
+      notifications={notifications} onOpenMembers={path ? () => showSidebar("members") : undefined} workspace={workspace.data?.name} projects={availableProjects} channels={availableChannels}
       currentSubarea={subareaId && !page ? {
         title: activeTask?.title ?? summary.byPath.get(location)?.subarea_name ?? "子区",
         onSelect: () => openSubarea(subareaId),
@@ -702,7 +696,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
             submitSearch(searchInput);
           }}>
             <input ref={historyInput} name="q" type="search" className="channel-search-input" aria-label="搜索历史"
-              placeholder={channel?.name ? `搜索 #${channel.name}` : "搜索频道消息"} value={searchInput}
+              placeholder="搜索" value={searchInput}
               onFocus={() => setSearchFocused(true)}
               onCompositionStart={() => {
                 searchComposing.current = true;
@@ -757,12 +751,12 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
             <p className="channel-search-hint">{trimmedSearch ? "按 Enter 立即搜索，继续输入将实时模糊搜索" : "输入即实时模糊搜索，按 Enter 查看最近消息，按 Esc 关闭"}</p>
           </div>}
         </div> : channelTool("history")}
+        {projectTools}
         <Subareas key={path} context={subareas} onBrowse={() => { setSubareaChannel(path); invalidate("task"); }} />
-        {!sidebarOpen && <button type="button" className="channel-tool-pill" aria-label="频道侧栏" data-tip="打开任务与频道侧栏"
+        {!sidebarOpen && <button type="button" className="icon-button channel-sidebar-toggle" aria-label="频道侧栏" data-tip={pendingLabel ? `任务与频道侧栏 · ${pendingLabel}` : "打开任务与频道侧栏"}
           aria-expanded={false} aria-controls="channel-context" aria-description={pendingLabel}
           onClick={() => showSidebar("tasks")}>
-          <Icon name="tasks" size={15} />
-          <span>任务</span>
+          <Icon name="panelRight" size={16} />
           {pending > 0 && <span className="notification-count">{pending}</span>}
         </button>}
       </nav>}

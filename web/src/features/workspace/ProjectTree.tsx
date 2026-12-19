@@ -18,7 +18,6 @@ type Props = {
   inbox?: InboxSummary;
   hasTaskDraft?: (path: string) => boolean;
   notifications?: ReactNode;
-  projectTools?: ReactNode;
   onOpenMembers?: () => void;
   projects?: Project[];
   channels?: Channel[];
@@ -74,7 +73,7 @@ function channelLocation(channel: Channel) {
   return channelPath({ project_id: channel.project_id, channel_id: channel.id });
 }
 
-export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTaskDraft, notifications, projectTools, onOpenMembers, projects, channels, projectId, channelId, currentSubarea, error,
+export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTaskDraft, notifications, onOpenMembers, projects, channels, projectId, channelId, currentSubarea, error,
   onProject, onChannel, onMutation, onDeleted }: Props) {
   const counts = useMemo(() => {
     const result = new Map<string, number>();
@@ -341,7 +340,6 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
           <summary>已归档频道<Icon name="down" size={13} /></summary>
           {archivedChannels.map(renderChannel)}
         </details>}
-        {projectTools}
       </div>}
     </div>;
   }

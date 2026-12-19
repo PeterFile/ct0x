@@ -98,7 +98,7 @@ export function SubareaEntry({ task, context, preview }: { task: Task; context: 
       <button type="button" className="subarea-open" aria-current={context.current === task.id || undefined}
         onClick={() => context.onOpen(task.id)} title={task.title}>
         {preview ? <SubareaPreview task={task} context={context} /> : <>
-          <span className="subarea-label"><Icon name="tasks" size={14} />任务</span>
+          <span className="subarea-label"><Icon name="tasks" size={14} /></span>
           <strong>{task.title}</strong>
           <span className="subarea-owner">{owner(task, context)}</span>
         </>}
@@ -212,15 +212,14 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
     context.onOpen(id);
   } };
   return <>
-    <button ref={trigger} type="button" className="subarea-trigger" aria-label="子区" data-tip={summary ? "子区 · " + summary : "子区"} aria-haspopup="dialog" aria-expanded={open}
+    <button ref={trigger} type="button" className="icon-button subarea-trigger" aria-label="子区" data-tip={summary ? "子区 · " + summary : "子区"} aria-haspopup="dialog" aria-expanded={open}
       aria-description={summary || undefined} onClick={() => {
         setCreating(false);
         setQuery("");
         onBrowse();
         setOpen(true);
       }}>
-      <Icon name="thread" size={15} />
-      <span className="subarea-trigger-label">子区</span>
+      <Icon name="thread" size={16} />
       {context.error ? <StatusMark state="failed" /> :
         count ? <span className="notification-count" aria-hidden="true">{count}</span> :
         active?.length === 1 ? <TaskMark task={active[0]} /> :
@@ -279,7 +278,9 @@ export function SubareaBar({ task, context, channelName, onDetails }: {
         <button type="button" disabled={write.busy} onClick={() => void write.send<Task>(
           context.path + "/tasks/" + encodeURIComponent(task.id) + "/" + action, "POST", {}, "",
         )}>{action === "resume" ? "继续工作" : "请求暂停"}</button>}
-      <button type="button" onClick={() => onDetails(task.id)}>详情</button>
+      <button type="button" className="icon-button" aria-label="详情" data-tip="任务详情" onClick={() => onDetails(task.id)}>
+        <Icon name="panelRight" size={16} />
+      </button>
     </> : <span>{subareaFallback(context)}</span>}
     {context.onViewChange && <button type="button" className="icon-button subarea-view-toggle"
       aria-label="切换为右侧分栏" data-tip="切换为右侧分栏"
