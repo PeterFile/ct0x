@@ -114,7 +114,7 @@ export function Portrait({ appearance: { shape, tint }, size, mood }: { appearan
 
 export function MemberName({ id, children, distinguish }: { id?: string; children: ReactNode; distinguish?: boolean }) {
   const identity = useIdentity(id ?? "");
-  return <strong style={{ color: id ? identity.tint.color : undefined }}>
+  return <strong>
     {children}{distinguish && identity.suffix && ` · ${identity.suffix}`}
   </strong>;
 }

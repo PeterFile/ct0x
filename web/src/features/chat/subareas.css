@@ -188,8 +188,8 @@
 .subarea-row .subarea-questions { color: var(--color-muted); }
 .subarea-row .subarea-questions[data-pending=true] { color: var(--color-warning); }
 .message-subarea {
-  margin: 6px 16px 4px 72px;
-  max-width: min(calc(100% - 88px), 42rem);
+  margin: 8px 16px 6px 66px;
+  max-width: calc(100% - 82px);
   background: var(--color-surface);
   border: var(--border-rule);
   border-radius: var(--radius-control);
@@ -310,15 +310,15 @@
   font-size: var(--text-compact);
 }
 .im-subarea-split .channel-welcome {
-  margin: 20px 16px 12px;
+  margin: auto 16px;
 }
 .im-subarea-split .channel-welcome > span {
-  width: 60px;
-  height: 60px;
+  width: 44px;
+  height: 44px;
 }
 .im-subarea-split .channel-welcome > h3 {
-  margin-block: 14px 6px;
-  letter-spacing: -0.015em;
+  margin-block: 12px 6px;
+  letter-spacing: -0.01em;
 }
 .im-chat-header:has(.subarea-bar) { height: auto; min-height: var(--header-height); flex-basis: auto; padding-block: 6px; }
 @container main (min-width: 900px) {

@@ -281,12 +281,12 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, admi
     const stopped = receipt?.discardedText && (run.state === "aborted" || run.state === "aborted_after_crash");
     return <article className="live-run" data-state={run.state} data-turn={run.turn_id} data-part={first.order} data-compact={!text}
       key={run.turn_id}>
-      {text && (run.closed ? <Avatar id={run.member_id} /> : <ActiveAvatar member={names.get(run.member_id)} id={run.member_id} name={member} />)}
+      {text && (run.closed ? <Avatar id={run.member_id} size={36} /> : <ActiveAvatar member={names.get(run.member_id)} id={run.member_id} name={member} size={36} />)}
       <div>
         <header>
           {record && work ? <MemberNameTrigger member={record} onRecipient={() => work.onMention(run.member_id)}><MemberName id={run.member_id}>{member}</MemberName></MemberNameTrigger>
             : <MemberName id={run.member_id}>{member}</MemberName>}
-          {text && <span className="app-badge" data-role={administratorId === run.member_id ? "admin" : "app"}>{administratorId === run.member_id ? "管理员" : "应用"}</span>}
+          {text && administratorId === run.member_id && <span className="app-badge" data-role="admin">管理员</span>}
           <time dateTime={new Date(first.at).toISOString()} title="接收时间">{formatShortTime(new Date(first.at).toISOString())}</time>
         </header>
         {run.cropped && <small>显示最新片段</small>}

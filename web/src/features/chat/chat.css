@@ -36,10 +36,12 @@
 
 .message-stream {
   min-height: 100%;
+  width: min(100%, 49rem);
+  margin-inline: auto;
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
-  padding-block: 20px 16px;
+  justify-content: flex-start;
+  padding: 20px 16px 20px;
   font-size: var(--text-body);
   line-height: var(--leading-chat);
 }
@@ -63,20 +65,24 @@
   color: var(--color-heading);
 }
 
-.channel-welcome { margin: 12px 16px 8px; }
+.channel-welcome {
+  margin: auto 16px;
+  padding: 28px 0;
+  max-width: 28rem;
+}
 .channel-welcome > span {
   display: grid;
   place-items: center;
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  color: var(--color-heading);
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-overlay);
+  color: var(--color-secondary);
   background: var(--color-surface);
   border: var(--border-rule);
 }
 .channel-welcome > h3 {
   margin-block: 12px 6px;
-  font: var(--weight-semibold) 1.5rem/var(--leading-tight) var(--font-ui);
+  font: var(--weight-semibold) var(--text-title)/var(--leading-tight) var(--font-ui);
   color: var(--color-heading);
 }
 .channel-welcome > p { color: var(--color-muted); font-size: var(--text-small); }
@@ -114,30 +120,41 @@
 .message {
   position: relative;
   display: grid;
-  grid-template-columns: 40px minmax(0, 1fr);
+  grid-template-columns: 36px minmax(0, 1fr);
   align-items: start;
-  column-gap: 16px;
+  column-gap: 14px;
   margin-top: 16px;
-  padding: 2px 48px 2px 16px;
-  border-radius: 0;
+  padding: 4px 16px;
+  border-radius: var(--radius-control);
   transition: background-color var(--motion-fast) var(--motion-ease);
 }
 .message.member-notice {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 12px;
-  padding: 6px 48px;
-  text-align: center;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  align-items: baseline;
+  column-gap: 14px;
+  margin-top: 8px;
+  padding: 3px 16px;
+  text-align: left;
   color: var(--color-muted);
-  font-size: var(--text-small);
+  font-size: var(--text-compact);
+  line-height: var(--leading-body);
   overflow-wrap: anywhere;
 }
-.member-notice > .app-badge { flex: none; }
-.member-notice > .message-body { flex: 0 1 auto; }
-.message[data-grouped="true"] { margin-top: 0; padding-block: 1px; }
+.member-notice-mark {
+  justify-self: center;
+  align-self: center;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-spine);
+}
+.member-notice > .message-body { min-width: 0; }
+.member-notice > .message-body strong {
+  color: var(--color-secondary);
+  font-weight: var(--weight-medium);
+}
+.message[data-grouped="true"] { margin-top: 0; padding-block: 3px; }
 .message:hover, .message:focus-within, .message[data-menu-open="true"] { background: var(--color-message-hover); }
 .message[data-replying="true"], .message[data-located="true"] {
   background: var(--color-brand-soft);
@@ -145,8 +162,8 @@
 }
 .message > .avatar-art, .message > .member-avatar-menu { margin-top: 2px; }
 .message .member-avatar {
-  width: 40px;
-  height: 40px;
+  width: 36px;
+  height: 36px;
   min-height: 0;
   padding: 0;
   border: 0;
@@ -191,17 +208,18 @@
   display: inline-flex;
   align-items: center;
   align-self: center;
-  padding: 1px 5px;
+  padding: 1px 6px;
   border-radius: var(--radius-xs);
-  background: var(--color-brand);
-  color: var(--color-heading);
-  font: var(--weight-semibold) 10px/14px var(--font-ui);
+  background: var(--color-surface);
+  color: var(--color-secondary);
+  border: var(--border-rule);
+  font: var(--weight-medium) var(--text-micro)/15px var(--font-ui);
   white-space: nowrap;
 }
 .app-badge[data-role="admin"] {
-  background: var(--color-brand-soft);
-  color: var(--color-mention);
-  border: 1px solid var(--color-brand-soft);
+  background: var(--color-surface);
+  color: var(--color-secondary);
+  border: var(--border-rule);
 }
 
 .message-quote {
@@ -231,7 +249,7 @@
   position: absolute;
   right: calc(100% + 4px);
   top: 50%;
-  width: 33px;
+  width: 28px;
   height: 11px;
   border: 1.5px solid var(--color-spine);
   border-width: 1.5px 0 0 1.5px;
@@ -303,8 +321,8 @@
 .message-task, .message-decision {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  margin: 6px 8px 0 0;
+  gap: 6px;
+  margin: 8px 8px 0 0;
   min-height: 28px;
   padding: 4px 10px;
   font-size: var(--text-compact);
@@ -317,16 +335,17 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.message-task strong { color: var(--color-heading); font-weight: var(--weight-medium); }
 .message-task span { flex-shrink: 0; }
-.message-task span:last-child { max-width: 28%; color: var(--color-secondary); }
+.message-task span:last-child { flex: 0 1 auto; min-width: 0; color: var(--color-muted); }
 .message-task {
-  background: var(--color-brand-soft);
-  border: 1px solid transparent;
-  color: var(--color-mention);
+  background: var(--color-surface);
+  border: var(--border-rule);
+  color: var(--color-secondary);
 }
 .message-task:hover:not(:disabled) {
-  background: var(--color-mention-bg);
-  border-color: var(--color-field-stroke);
+  background: var(--color-raised);
+  border-color: var(--color-rule-strong);
   color: var(--color-heading);
 }
 .message-decision {
@@ -425,8 +444,10 @@
 
 .discussion-composer {
   position: relative;
+  width: min(100%, 49rem);
+  margin-inline: auto;
   min-width: 0;
-  padding: 0 16px 16px;
+  padding: 0 32px 16px;
   padding-bottom: max(16px, env(safe-area-inset-bottom));
 }
 .channel-read-only {
@@ -1049,11 +1070,12 @@
 }
 
 @container chat (max-width: 360px) {
-  .message { padding-inline: 12px; column-gap: 10px; }
-  .message-quote::before { width: 27px; }
+  .message-stream { padding-inline: 0; }
+  .message, .message.member-notice { padding-inline: 12px; column-gap: 10px; }
+  .message-quote::before { width: 24px; }
   .message-date, .channel-welcome { margin-inline: 12px; }
   .message-latest { right: 8px; }
-  .discussion-composer { padding-inline: 8px; }
+  .discussion-composer { padding-inline: 12px; }
   .composer-line { padding-inline: 4px; gap: 2px; }
   .composer-line > .icon-button { width: 32px; height: 32px; }
   .composer-line > .composer-send { min-width: 32px; }

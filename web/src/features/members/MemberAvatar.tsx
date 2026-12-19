@@ -22,8 +22,8 @@ export function ActiveAvatar({ member, id, name, size }: { member?: Member; id: 
   </span>;
 }
 
-export function MemberAvatar({ member, onRecipient, activity }: { member: Member; onRecipient: () => void; activity?: MemberAction }) {
-  return <MemberMenu member={member} onRecipient={onRecipient} activity={activity} />;
+export function MemberAvatar({ member, onRecipient, activity, size }: { member: Member; onRecipient: () => void; activity?: MemberAction; size?: number }) {
+  return <MemberMenu member={member} onRecipient={onRecipient} activity={activity} size={size} />;
 }
 
 export function MemberNameTrigger({ member, onRecipient, children, className }: {
@@ -42,12 +42,13 @@ export function MemberProfileTrigger({ member, children, label }: { member: Memb
 type MenuProps = {
   profileLabel?: string;
   member: Member; onRecipient: () => void; activity?: MemberAction;
+  size?: number;
   live?: { hint: string; size?: number };
   nameTrigger?: ReactNode;
   className?: string;
 };
 
-function MemberMenu({ member, onRecipient, activity, live, nameTrigger, className, profileLabel }: MenuProps) {
+function MemberMenu({ member, onRecipient, activity, size, live, nameTrigger, className, profileLabel }: MenuProps) {
   const work = useContext(MemberWork);
   const isName = nameTrigger !== undefined;
   const [open, setOpen] = useState(false);
@@ -156,7 +157,7 @@ function MemberMenu({ member, onRecipient, activity, live, nameTrigger, classNam
           }
         }
       }}>{isName ? nameTrigger : live ? <span role="img" aria-label={live.hint}><Avatar id={member.id} mood={activity?.mood} size={live.size} /></span>
-        : <Avatar id={member.id} mood={activity?.mood} />}</button>
+        : <Avatar id={member.id} mood={activity?.mood} size={size} />}</button>
     {open && enabled && createPortal(<div ref={menu} className="member-popup member-work" role="menu" aria-label={identity} onKeyDown={event => {
       if (inSubmenu(event.target)) return;
       if (event.key === "Escape" || event.key === "Tab") {

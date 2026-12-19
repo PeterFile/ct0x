@@ -98,7 +98,7 @@ export function SubareaEntry({ task, context, preview }: { task: Task; context: 
       <button type="button" className="subarea-open" aria-current={context.current === task.id || undefined}
         onClick={() => context.onOpen(task.id)} title={task.title}>
         {preview ? <SubareaPreview task={task} context={context} /> : <>
-          <span className="subarea-label"><Icon name="thread" size={15} />子区</span>
+          <span className="subarea-label"><Icon name="tasks" size={14} />任务</span>
           <strong>{task.title}</strong>
           <span className="subarea-owner">{owner(task, context)}</span>
         </>}
