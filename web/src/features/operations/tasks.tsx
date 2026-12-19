@@ -69,8 +69,8 @@ function buildTaskMenuGroups(task: Task, originMessage: string | undefined, cont
 
 const taskFilters: ReadonlyArray<readonly [TaskFilter, string]> = [
   ["all", "全部"],
-  ["active", "进行中"],
-  ["done", "已完成"],
+  ["active", "未结束"],
+  ["done", "已结束"],
 ];
 
 function isTaskDone(task: Pick<Task, "status">) {
@@ -150,21 +150,18 @@ export function Tasks({ context, write }: ViewProps) {
     : undefined;
 
   return <><RecordView listLabel="任务列表" detailLabel={selected ? "任务详情" : "新建任务"} createLabel="新建任务"
-    selected={selected} onSelect={setSelected} list={<Data {...page}>
-      <ChannelTodos key={path} path={channel} revision={context.revision} onOpenTask={setSelected} />
+    selected={selected} onSelect={setSelected} toolbar={
       <div className="task-list-toolbar">
         <div className="task-list-search">
           <Icon name="search" size={14} />
           <input type="search" aria-label="筛选任务" placeholder="筛选任务…" value={keyword}
             onChange={event => setKeyword(event.currentTarget.value)} />
         </div>
-        <div className="task-filter-tabs" role="group" aria-label="任务状态筛选">
-          {taskFilters.map(([filterKey, label]) => <button key={filterKey} type="button"
-            aria-pressed={filter === filterKey} onClick={() => setFilter(filterKey)}>
-            {`${label} ${counts[filterKey]}`}
-          </button>)}
-        </div>
+        <select aria-label="任务状态筛选" value={filter} onChange={event => setFilter(event.currentTarget.value as TaskFilter)}>
+          {taskFilters.map(([key, label]) => <option key={key} value={key}>{label} {counts[key]}</option>)}
+        </select>
       </div>
+    } list={<Data {...page}>
       {allItems.length > 0 && filteredItems.length === 0 ? <div className="task-empty-filter">
         <p className="muted">{trimmed ? `没有匹配“${trimmed}”的任务。` : "当前筛选下没有任务。"}</p>
         <button type="button" className="button-link" onClick={() => { setKeyword(""); setFilter("all"); }}>查看全部</button>
@@ -185,6 +182,7 @@ export function Tasks({ context, write }: ViewProps) {
             }} empty="" />
         </details>)}
       {page.controls}
+      <ChannelTodos key={path} path={channel} revision={context.revision} onOpenTask={setSelected} />
     </Data>}>
     {taskPath ? <Data {...detail}>
       {detail.data && <TaskDetailsView key={detail.data.id} context={context} write={write} path={taskPath} task={detail.data} />}
