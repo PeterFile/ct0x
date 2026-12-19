@@ -45,7 +45,7 @@
   gap: var(--space-3);
 }
 .ops .button-row > form { display: contents; }
-.ops-body { padding: 16px 16px 32px; }
+.ops-body { padding: 12px 14px 28px; }
 .ops :where(section, article, details, form, label, button, .ops-subject > *) { min-width: 0; }
 .ops :where(h4, h5, p):not(:is(.decision-card, .decision-receipt, .question-form, .question-card, .usage, .trace-dialog) *) { margin: 0; }
 .ops :where(h4, h5):not(:is(.decision-card, .decision-receipt, .question-form, .question-card, .usage, .trace-dialog) *) { font-size: var(--text-small); }
@@ -720,9 +720,9 @@
 }
 .ops .task-decisions > .ops-pick, .ops .task-group[open] > .ops-pick { gap: 0; margin-block-start: 2px; }
 .task-group .ops-pick :is(button, .todo-row) {
-  min-height: 32px;
-  padding: 4px 8px;
-  font-size: var(--text-small);
+  min-height: 30px;
+  padding: 3px 8px;
+  font-size: var(--text-compact);
 }
 .task-group .ops-pick button[data-menu-open=true] { background: var(--color-hover); }
 .task-group .ops-pick button > svg:last-child { display: none; }

@@ -535,9 +535,11 @@ describe("原生工作台", () => {
     fireEvent.click(screen.getByRole("button", { name: "频道管理" }));
     expect(screen.getByRole("complementary", { name: "频道详情" })).toBeVisible();
     const tabs = within(screen.getByRole("navigation", { name: "频道侧栏" }));
-    const tabLabels: Record<string, string> = { 任务: "任务", 频道管理: "成员", 会话: "会话" };
+    const tabTips: Record<string, string> = { 任务: "任务 · 1 项待决", 频道管理: "成员与频道管理", 会话: "会话" };
     for (const name of ["任务", "频道管理", "会话"]) {
-      expect(tabs.getByRole("button", { name })).toHaveTextContent(tabLabels[name]);
+      const tab = tabs.getByRole("button", { name });
+      expect(tab).toHaveAttribute("data-tip", tabTips[name]);
+      expect(tab).toHaveTextContent(name === "任务" ? /^1$/ : /^$/);
     }
     const actions = screen.getByRole("button", { name: "频道设置" }).closest("header")!;
     expect(within(actions).getByRole("button", { name: "添加成员" })).toHaveTextContent(/^$/);
@@ -1522,13 +1524,17 @@ it("频道保留默认接话人，不再提供目录授权或审批策略", asyn
   expect(screen.queryByRole("button", { name: /策略|目录授权|终端/ })).toBeNull();
   const search = tools.getByRole("searchbox");
   expect(search.compareDocumentPosition(tools.getByRole("button", { name: "子区" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  const expectedText: Record<string, string> = { 项目变更: "变更", 项目经验: "经验", 项目技能: "技能", 收件箱: "收件箱" };
-  for (const label of ["项目变更", "项目经验", "项目技能", "收件箱"]) {
-    const tool = screen.getByRole("button", { name: label === "收件箱" ? label : "查看" + label });
+  const projectRegion = within(tools.getByRole("region", { name: "项目资料" }));
+  for (const label of ["项目变更", "项目经验", "项目技能"]) {
+    const tool = projectRegion.getByRole("button", { name: "查看" + label });
     expect(tool).toHaveAttribute("data-tip", label);
-    expect(tool).toHaveTextContent(expectedText[label]);
+    expect(tool).toHaveTextContent(/^$/);
   }
+  const inboxButton = screen.getByRole("button", { name: "收件箱" });
+  expect(inboxButton).toHaveAttribute("data-tip", "收件箱");
+  expect(inboxButton).toHaveTextContent("收件箱");
   const sidebar = within(screen.getByRole("complementary", { name: "项目列表" }));
+  expect(sidebar.queryByRole("region", { name: "项目资料" })).toBeNull();
   expect(sidebar.queryByText("本地用户")).toBeNull();
   expect(sidebar.queryByText("在线")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "管理频道 告警" }));
@@ -1589,6 +1595,7 @@ it("无待确认写入时只保留设置中的核对入口，工作区仅一个�
   const projects = within(screen.getByRole("region", { name: "项目资料" }));
   expect(projects.getByRole("button", { name: "查看项目经验" })).toBeVisible();
   expect(projects.getByRole("button", { name: "查看项目技能" })).toBeVisible();
+  expect(screen.getByRole("navigation", { name: "频道工具" }).contains(screen.getByRole("region", { name: "项目资料" }))).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
   expect(await screen.findByRole("region", { name: "任务列表" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "查看频道成果" })).toBeNull();

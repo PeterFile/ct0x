@@ -2,17 +2,16 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  min-height: 30px;
-  height: 30px;
+  gap: 4px;
+  width: auto;
+  min-width: 28px;
+  height: 28px;
   position: relative;
-  background: var(--color-surface);
-  border: var(--border-rule);
+  background: transparent;
+  border: 0;
   border-radius: var(--radius-sm);
-  padding: 0 9px;
-  color: var(--color-secondary);
-  font-size: var(--text-compact);
-  font-weight: var(--weight-medium);
+  padding: 0 5px;
+  color: var(--color-muted);
   white-space: nowrap;
 }
 .subarea-trigger .notification-count {
@@ -25,13 +24,8 @@
 .subarea-trigger .notification-count[data-active] { background: var(--color-control-hover); color: var(--color-heading); }
 .subarea-trigger:hover:not(:disabled),
 .subarea-trigger[aria-expanded=true] {
-  background: var(--color-raised);
-  border-color: var(--color-rule-strong);
+  background: var(--color-hover-strong);
   color: var(--color-heading);
-}
-@container main (max-width: 460px) {
-  .subarea-trigger { padding: 0 7px; }
-  .subarea-trigger-label { display: none; }
 }
 .subarea-dialog.ui-dialog {
   position: fixed;
