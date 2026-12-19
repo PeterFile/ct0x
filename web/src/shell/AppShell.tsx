@@ -1,17 +1,20 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../Icon";
-import { Avatar } from "../Avatar";
 import type { AppShellProps, ShellNavigation } from "./types";
 import { PaneDivider } from "./PaneDivider";
 import "./shell.css";
 
-const connection = { connecting: "正在连接", live: "在线", offline: "正在重连" };
+const connection = { connecting: "正在连接", offline: "正在重连" } as const;
+const utilityLabels: Partial<Record<ShellNavigation["id"], string>> = {
+  usage: "用量",
+  runs: "运行日志",
+  profiles: "预设模板",
+  providers: "设置",
+};
 
 export function AppShell({
-  inbox,
-  projects, header, chat, subarea, context, page, pane, pageId, contextId, contextLabel, title, status, navigation, notice, layout,
+  projects, header, chat, subarea, context, page, pane, pageId, contextId, contextLabel, status, navigation, notice, layout,
   onNavigate, onList, onChat, onCloseSubarea,
-  projectTools,
 }: AppShellProps) {
   const shell = useRef<HTMLDivElement>(null);
   const settings = useRef<HTMLDialogElement>(null);
@@ -93,13 +96,14 @@ export function AppShell({
   function navButton(item: ShellNavigation, compact = false) {
     if (compact && item.id === "journal" && !item.reminder) return null;
     const detail = item.id === "inbox" ? "工作区内需要你答复的事项" : item.id === "journal" ? "等待系统回执的写入" : undefined;
+    const shortLabel = compact ? utilityLabels[item.id] ?? item.label : item.label;
     return <div key={item.id} className="workspace-link">
       <button type="button" aria-label={item.label} data-tip={compact ? detail ?? item.label : undefined}
         aria-description={detail && (item.reminder ? `${detail}，${item.reminder} 项` : detail)}
-        data-route={item.id} className={compact ? detail ? "notification-button" : "icon-button" : undefined}
+        data-route={item.id} className={compact ? "ws-utility-button" : undefined}
         aria-current={pageId === item.id ? "page" : undefined} aria-controls="workspace-page" onClick={() => { setFilter(""); onNavigate(item.id); }}>
-        <Icon name={item.id} size={16} />
-        {(!compact || detail) && item.label}
+        <Icon name={item.id} size={15} />
+        <span>{shortLabel}</span>
         {item.reminder && <span className="notification-count" role="status" aria-live="off" aria-label={`${item.label}：${item.reminder}`}>{item.reminder}</span>}
       </button>
     </div>;
@@ -129,21 +133,18 @@ export function AppShell({
       }
     }}>
     <a className="skip-link" href={`#${sectionId}`}>跳到当前内容</a>
-    <header className="ws-titlebar" aria-hidden={!!pageId}>
-      <div className="ws-title"><Icon name={"folder"} size={15} /><span>{title}</span></div>
-      {projectTools}
-      <nav aria-label="工作区通知">
-        {!pageId && navigation.filter(item => item.id === "journal").map(item => navButton(item, true))}
-        {inbox}
-      </nav>
-    </header>
     <aside id="project-list" className="ws-sidebar" aria-hidden={!!pageId} aria-label="项目列表" tabIndex={-1} hidden={!projectsVisible}>
       {projects}
-      <div className="ws-account">
-        <div className="account-face" data-status={status}><Avatar kind="user" id="me" size={34} /></div>
-        <div className="account-name"><strong>本地用户</strong><small>{connection[status]}</small></div>
-        {navigation.filter(item => item.id === "profiles" || item.id === "runs" || item.id === "usage").map(item => navButton(item, true))}
-        <button type="button" className="icon-button" data-route="providers" aria-label="工作区设置" data-tip="工作区设置" onClick={() => onNavigate("providers")}><Icon name="settings" size={16} /></button>
+      <div className="ws-utility" role="navigation" aria-label="工作区工具">
+        {status !== "live" && <p className="ws-connection-pill" data-status={status} role="status">{connection[status]}</p>}
+        <div className="ws-utility-grid">
+          {navigation.filter(item => item.id === "usage" || item.id === "runs" || item.id === "profiles").map(item => navButton(item, true))}
+          <div className="workspace-link">
+            <button type="button" className="ws-utility-button" data-route="providers" aria-label="工作区设置" data-tip="工作区设置" onClick={() => onNavigate("providers")}>
+              <Icon name="settings" size={15} /><span>设置</span>
+            </button>
+          </div>
+        </div>
       </div>
     </aside>
     {pageId && <dialog className="ui-dialog ws-settings" aria-label="工作区设置" ref={settings}
@@ -154,8 +155,7 @@ export function AppShell({
       </header>
       <nav className="ws-settings-nav" aria-label="工作区导航">
         <div className="settings-identity">
-          <Avatar kind="user" id="me" size={42} />
-          <div><strong>本地用户</strong><small>{connection[status]}</small></div>
+          <strong>工作区设置</strong>
         </div>
         <div className="settings-search">
           <Icon name="search" size={16} />
