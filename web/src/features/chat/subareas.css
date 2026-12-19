@@ -3,20 +3,23 @@
   align-items: center;
   gap: 5px;
   position: relative;
-  background: var(--color-hover);
-  border: var(--border-rule);
+  background: transparent;
+  border: 0;
   border-radius: var(--radius-sm);
   padding: 0 6px;
   color: var(--color-muted);
   white-space: nowrap;
 }
-.subarea-summary { color: var(--color-secondary); font-size: var(--text-small); }
-.subarea-summary[data-attention=true] { color: var(--color-warning); }
-@container main (min-width: 680px) {
-  .subarea-trigger .notification-count { display: none; }
+.subarea-trigger .status-mark {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  background: var(--color-panel);
+  border-radius: 50%;
 }
+.subarea-trigger .notification-count[data-active] { background: var(--color-control-hover); color: var(--color-heading); }
 @container main (width < 680px) {
-  .subarea-summary, .subarea-trigger > svg { display: none; }
+  .subarea-trigger > svg:not(.status-mark) { display: none; }
 }
 .subarea-trigger:hover:not(:disabled),
 .subarea-trigger[aria-expanded=true] {
