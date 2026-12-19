@@ -111,11 +111,24 @@ async page => {
     if (Math.abs((await pane.boundingBox()).width - before.width - 64) > 1) throw Error(label + "拖动失败");
     await divider.press("ArrowRight");
     if (Math.abs((await pane.boundingBox()).width - before.width - 48) > 1) throw Error(label + "键盘调整失败");
-    await divider.dblclick();
-    if (Math.abs((await pane.boundingBox()).width - before.width) > 1) throw Error(label + "重置失败");
+    return before.width;
   };
-  await resizePane("调整子区宽度", split);
-  await resizePane("调整右栏宽度", page.locator("#channel-context"));
+  const context = page.locator("#channel-context");
+  const areaWidth = await resizePane("调整子区宽度", split);
+  const sidebarWidth = await resizePane("调整右栏宽度", context);
+  const reloadWidths = async (area, sidebar) => {
+    await page.reload();
+    await split.waitFor();
+    await button(page, "频道侧栏").click();
+    await context.waitFor();
+    if (Math.abs((await split.boundingBox()).width - area) > 1 ||
+        Math.abs((await context.boundingBox()).width - sidebar) > 1) throw Error("刷新后未分别恢复栏宽");
+  };
+  await reloadWidths(areaWidth + 48, sidebarWidth + 48);
+  await page.getByRole("separator", { name: "调整右栏宽度" }).dblclick();
+  await reloadWidths(areaWidth + 48, sidebarWidth);
+  await page.getByRole("separator", { name: "调整子区宽度" }).press("Enter");
+  await reloadWidths(areaWidth, sidebarWidth);
   await button(split, "关闭子区").click();
   if (!await page.locator("#channel-context").isVisible()) throw Error("关闭子区时误关成员面板");
   return "subareas-e2e passed";

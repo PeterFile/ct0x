@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
+import { readLocal, writeLocal } from "../api/client";
 
 export function PaneDivider({ pane }: { pane: "subarea" | "context" }) {
   const handle = useRef<HTMLDivElement>(null);
@@ -6,6 +7,24 @@ export function PaneDivider({ pane }: { pane: "subarea" | "context" }) {
   const id = pane === "subarea" ? "subarea-split" : "channel-context";
   const label = pane === "subarea" ? "调整子区宽度" : "调整右栏宽度";
   const property = "--preferred-" + pane;
+  const storageKey = "aw:v1:pane-width:" + pane;
+
+  useLayoutEffect(() => {
+    const width = readLocal<unknown>(storageKey, null);
+    if (typeof width === "number" && Number.isFinite(width) && width >= 288) {
+      handle.current?.parentElement?.style.setProperty(property, width + "px");
+    }
+  }, [property, storageKey]);
+
+  function remember(reset = false) {
+    const target = document.getElementById(id);
+    try {
+      if (reset) localStorage.removeItem(storageKey);
+      else if (target && target.offsetWidth >= 288) writeLocal(storageKey, target.offsetWidth);
+    } catch {
+      return;
+    }
+  }
 
   useLayoutEffect(() => {
     const node = handle.current;
@@ -32,7 +51,7 @@ export function PaneDivider({ pane }: { pane: "subarea" | "context" }) {
   return <div ref={handle} className="pane-divider" data-pane={pane} role="separator" tabIndex={0}
     aria-label={label} aria-controls={id} aria-orientation="vertical" aria-valuemin={288}
     title={label + "，双击恢复默认宽度"}
-    onDoubleClick={() => resize()}
+    onDoubleClick={() => { resize(); remember(true); }}
     onPointerDown={event => {
       const target = document.getElementById(id);
       if (!target || event.button !== 0 || !event.isPrimary) return;
@@ -44,11 +63,16 @@ export function PaneDivider({ pane }: { pane: "subarea" | "context" }) {
       const start = drag.current;
       if (start?.id === event.pointerId) resize(start.width + start.x - event.clientX);
     }}
-    onLostPointerCapture={() => { drag.current = undefined; }}
+    onLostPointerCapture={event => {
+      if (drag.current?.id !== event.pointerId) return;
+      drag.current = undefined;
+      remember();
+    }}
     onKeyDown={event => {
       const target = document.getElementById(id);
       if (!target || !["ArrowLeft", "ArrowRight", "Enter"].includes(event.key)) return;
       event.preventDefault();
       resize(event.key === "Enter" ? undefined : target.offsetWidth + (event.key === "ArrowLeft" ? 16 : -16));
+      remember(event.key === "Enter");
     }} />;
 }
