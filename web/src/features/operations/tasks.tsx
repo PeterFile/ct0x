@@ -91,7 +91,7 @@ export function Tasks({ context, write }: ViewProps) {
   const page = usePage<Task>(context, path);
   const localDrafts = useTaskDrafts();
   const drafts = context.taskDrafts ?? localDrafts;
-  const [selected, setSelected] = useState<string | null | undefined>(context.focusedTask ?? (drafts.items.has(createPath) ? null : undefined));
+  const [selected, setSelected] = useState<string | null | undefined>(context.focusedTask ?? (!context.focusedDecision && drafts.items.has(createPath) ? null : undefined));
   const [keyword, setKeyword] = useState("");
   const [filter, setFilter] = useState<TaskFilter>("all");
   const [taskMenu, setTaskMenu] = useState<TaskMenu | null>(null);
@@ -161,29 +161,32 @@ export function Tasks({ context, write }: ViewProps) {
           {taskFilters.map(([key, label]) => <option key={key} value={key}>{label} {counts[key]}</option>)}
         </select>
       </div>
-    } list={<Data {...page}>
-      {allItems.length > 0 && filteredItems.length === 0 ? <div className="task-empty-filter">
-        <p className="muted">{trimmed ? `没有匹配“${trimmed}”的任务。` : "当前筛选下没有任务。"}</p>
-        <button type="button" className="button-link" onClick={() => { setKeyword(""); setFilter("all"); }}>查看全部</button>
-      </div> : !allItems.length ? <p className="ops-empty">当前频道没有任务。</p> :
-        Array.from(groups, ([label, items]) => items.length > 0 && <details className="task-group" key={label} open>
-          <summary>{label}</summary>
-          <PickList items={items} itemLabel={item => `${item.title} · ${taskStatusLabel(item)}`} selected={selected} menuOpenId={taskMenu?.task.id}
-            onPick={item => setSelected(item.id)} onContextMenu={openTaskContextMenu} onKeyDown={handleTaskRowKeyDown}
-            render={item => {
-              const created = shortTimestamp(item.created_at);
-              const owner = item.assignee_member_id && membersById.get(item.assignee_member_id)?.name;
-              const status = taskStatusLabel(item);
-              return <>
-                <TaskMark task={item} />
-                <span className="ops-pick-title" title={[item.title, status, owner].filter(Boolean).join(" · ")}>{item.title}</span>
-                {created && <time aria-hidden="true" dateTime={item.created_at} title={created}>{created}</time>}
-              </>;
-            }} empty="" />
-        </details>)}
-      {page.controls}
+    } list={<>
+      {context.decisionGroup}
+      <Data {...page}>
+        {allItems.length > 0 && filteredItems.length === 0 ? <div className="task-empty-filter">
+          <p className="muted">{trimmed ? `没有匹配“${trimmed}”的任务。` : "当前筛选下没有任务。"}</p>
+          <button type="button" className="button-link" onClick={() => { setKeyword(""); setFilter("all"); }}>查看全部</button>
+        </div> : !allItems.length ? <p className="ops-empty">当前频道没有任务。</p> :
+          Array.from(groups, ([label, items]) => items.length > 0 && <details className="task-group" key={label} open>
+            <summary>{label}</summary>
+            <PickList items={items} itemLabel={item => `${item.title} · ${taskStatusLabel(item)}`} selected={selected} menuOpenId={taskMenu?.task.id}
+              onPick={item => setSelected(item.id)} onContextMenu={openTaskContextMenu} onKeyDown={handleTaskRowKeyDown}
+              render={item => {
+                const created = shortTimestamp(item.created_at);
+                const owner = item.assignee_member_id && membersById.get(item.assignee_member_id)?.name;
+                const status = taskStatusLabel(item);
+                return <>
+                  <TaskMark task={item} />
+                  <span className="ops-pick-title" title={[item.title, status, owner].filter(Boolean).join(" · ")}>{item.title}</span>
+                  {created && <time aria-hidden="true" dateTime={item.created_at} title={created}>{created}</time>}
+                </>;
+              }} empty="" />
+          </details>)}
+        {page.controls}
+      </Data>
       <ChannelTodos key={path} path={channel} revision={context.revision} onOpenTask={setSelected} />
-    </Data>}>
+    </>}>
     {taskPath ? <Data {...detail}>
       {detail.data && <TaskDetailsView key={detail.data.id} context={context} write={write} path={taskPath} task={detail.data} />}
     </Data> : <CreateTaskForm context={context} write={write} path={createPath} drafts={drafts} onSelect={setSelected} />}

@@ -1,7 +1,8 @@
 .subarea-trigger {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  justify-content: center;
+  width: 32px;
   position: relative;
   background: transparent;
   border: 0;
@@ -11,20 +12,15 @@
   white-space: nowrap;
 }
 .subarea-trigger :is(.status-mark, .notification-count) {
-  position: relative;
-  align-self: flex-start;
+  position: absolute;
   top: -2px;
-  right: auto;
-  margin-inline: -4px;
+  right: -3px;
 }
 .subarea-trigger .status-mark {
   background: var(--color-panel);
   border-radius: 50%;
 }
 .subarea-trigger .notification-count[data-active] { background: var(--color-control-hover); color: var(--color-heading); }
-@container main (width < 680px) {
-  .subarea-trigger > svg:not(.status-mark) { display: none; }
-}
 .subarea-trigger:hover:not(:disabled),
 .subarea-trigger[aria-expanded=true] {
   background: var(--color-hover-strong);

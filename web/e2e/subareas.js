@@ -73,15 +73,27 @@ async page => {
   await button(page, "返回主频道").click();
   await timeline.getByRole("button", { name: /^整理导出 .*已完成$/ }).waitFor();
   if (await timeline.getByText(/已整理周末样本/).count() !== 1) throw Error("完工短报缺失或重复");
+  await button(page, "子区").locator("svg").first().waitFor();
+  await button(page, "频道侧栏").click();
+  const tabs = page.getByRole("navigation", { name: "频道侧栏" });
+  await button(tabs, "任务").waitFor();
+  await button(page, "频道待办").click();
+  await page.screenshot({ path: "sidebar-mobile.png" });
+  await button(tabs, "频道管理").click();
+  await button(page, "频道设置").click();
+  const settings = page.getByRole("dialog", { name: "频道设置" });
+  await button(settings, "关闭弹窗").click();
+  await button(page, "关闭详情").click();
   await page.setViewportSize({ width: 1864, height: 946 });
   await button(page, "子区").click();
   await menu.getByRole("button", { name: /切换为右侧分栏/ }).click();
   await menu.getByText("整理导出", { exact: true }).click();
   const split = page.locator("#subarea-split");
   await split.waitFor();
-  for (const name of ["任务", "成员"]) {
-    await button(page.getByRole("navigation", { name: "频道工具" }), name).click();
+  for (const name of ["频道侧栏", "频道管理"]) {
+    await button(page, name).click();
     await page.locator("#channel-context").waitFor();
+    await page.screenshot({ path: name + ".png" });
     const [chat, area, detail] = await Promise.all(["channel-chat", "subarea-split", "channel-context"].map(id => page.locator("#" + id).boundingBox()));
     if (!area || chat.x + chat.width > area.x || area.x + area.width > detail.x || detail.x + detail.width < 1863) {
       throw Error(name + "面板没有在子区右侧独立显示");

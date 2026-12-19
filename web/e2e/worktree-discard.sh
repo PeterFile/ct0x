@@ -28,7 +28,7 @@ review=$(cat <<'JS'
   }
   const tools = page.getByRole("navigation", { name: "频道工具" });
   await tools.waitFor();
-  await tools.getByRole("button", { name: "任务", exact: true }).click();
+  await tools.getByRole("button", { name: "频道侧栏", exact: true }).click();
   const tasks = page.getByRole("region", { name: "任务列表", exact: true });
   await tasks.getByRole("button", { name: task, exact: true }).click();
   await page.getByRole("button", { name: "任务管理" }).click();

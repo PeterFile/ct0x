@@ -202,7 +202,7 @@ async page => {
   const channelTools = page.getByRole("navigation", { name: "频道工具" });
   const more = channelTools.getByText("更多", { exact: true });
   async function showTasks() {
-    await channelTools.getByRole("button", { name: "任务", exact: true }).click();
+    await channelTools.getByRole("button", { name: "频道侧栏", exact: true }).click();
     await page.getByRole("region", { name: "任务", exact: true }).waitFor();
   }
   await page.setViewportSize({ width: 1440, height: 900 });

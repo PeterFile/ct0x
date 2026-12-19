@@ -143,7 +143,8 @@ async page => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   if (await isMoving()) throw new Error("减少动效时仍播放头像动画");
   await page.emulateMedia({ reducedMotion: null });
-  await page.getByRole("button", { name: "成员", exact: true }).click();
+  await page.getByRole("button", { name: "频道侧栏", exact: true }).click();
+  await page.getByRole("button", { name: "频道管理", exact: true }).click();
   const panel = page.getByRole("complementary", { name: "频道详情" });
   const face = panel.getByRole("button", { name: /^成员头像 导出开发/ });
   await face.hover();
@@ -199,7 +200,8 @@ async page => {
   await advanceStep("05-tool-running", "读取样例", "导出样例.csv", "进行中");
   await developer.getByRole("img", { name: /正在执行 · 读取样例/ }).waitFor();
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole("button", { name: "成员", exact: true }).click();
+  await page.getByRole("button", { name: "频道侧栏", exact: true }).click();
+  await page.getByRole("button", { name: "频道管理", exact: true }).click();
   const memberStep = panel.getByRole("button", { name: /导出开发的实时步骤/ });
   if (await memberStep.innerText() !== await step.innerText()) throw new Error("成员与底部步骤不一致");
   await page.screenshot({ path: "desktop/member-step.png" });

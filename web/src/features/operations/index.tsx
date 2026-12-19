@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react";
+import { type ReactNode, lazy, Suspense, useState } from "react";
 import { Icon } from "../../Icon";
 import type { Scope } from "../../api/types";
 import { type PanelContext, useWrite } from "./shared";
@@ -25,14 +25,14 @@ const sections = {
   terminal: ["终端", TerminalRuns, "channel"],
 } as const;
 
-type Props = PanelContext & { section: keyof typeof sections; onClose?: () => void; closeLabel?: string };
+type Props = PanelContext & { navigation?: ReactNode; section: keyof typeof sections; onClose?: () => void; closeLabel?: string };
 
 export default function OperationsPanel(props: Props) {
   const { section, scope } = props;
-  return <OperationsView key={JSON.stringify([section, scope?.project_id, scope?.channel_id, props.focusedTask, props.focusedRun?.member, props.focusedRun?.id])} {...props} />;
+  return <OperationsView key={JSON.stringify([section, scope?.project_id, scope?.channel_id, props.focusedTask, props.focusedDecision, props.focusedRun?.member, props.focusedRun?.id])} {...props} />;
 }
 
-function OperationsView({ section, onClose, closeLabel, ...context }: Props) {
+function OperationsView({ navigation, section, onClose, closeLabel, ...context }: Props) {
   const [localRevision, setLocalRevision] = useState(0);
   const write = useWrite(context.request, () => setLocalRevision(previous => previous + 1));
   const [title, View, required] = sections[section];
@@ -41,9 +41,11 @@ function OperationsView({ section, onClose, closeLabel, ...context }: Props) {
   return <div className="ops" data-section={section}>
     <header className="ops-header">
       <div className="ops-title">
-        <Icon name={section} />
-        <h2>{section === "skills" && context.scope ? "项目技能" : title}</h2>
-        {context.terminalLocation && <span className="muted" title={context.terminalLocation}>{context.terminalLocation}</span>}
+        {navigation ?? <>
+          <Icon name={section} />
+          <h2>{section === "skills" && context.scope ? "项目技能" : title}</h2>
+          {context.terminalLocation && <span className="muted" title={context.terminalLocation}>{context.terminalLocation}</span>}
+        </>}
         {onClose && <button type="button" className="icon-button" onClick={onClose} aria-label={close} title={close}><Icon name="close" /></button>}
       </div>
       {write.feedback}

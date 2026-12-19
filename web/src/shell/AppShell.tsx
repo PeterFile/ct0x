@@ -113,7 +113,7 @@ export function AppShell({
     }}
     onMouseDownCapture={event => {
       if (!narrow && event.target instanceof Element && document.activeElement?.matches(".composer-line textarea") &&
-        event.target.closest(".channel-nav > button:not(.channel-search), .im-context-header > button, .history-header > button, .ops-title > button, .im-subarea-split-header > .subarea-split-actions > button")) event.preventDefault();
+        event.target.closest(".channel-nav > button:not(.channel-search), .channel-tabs > button, .im-context-header > button, .history-header > button, .ops-title > button, .im-subarea-split-header > .subarea-split-actions > button")) event.preventDefault();
     }}
     onKeyDown={event => {
       if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;

@@ -40,7 +40,7 @@ async page => {
   await button(rows.first(), "定位触发消息").click();
   await message(items[0].trigger_message_id).waitFor();
   await page.screenshot({ path: "located-source.png" });
-  await button(page, "任务").click();
+  await button(page, "频道侧栏").click();
   await region("任务列表").getByRole("button", { name: /修改文件/ }).click();
   await region("任务详情").getByRole("button", { name: "任务管理" }).click();
   const expand = region("任务详情").getByText("任务变更", { exact: true });

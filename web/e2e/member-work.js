@@ -11,7 +11,8 @@ async page => {
   const history = panel.getByRole("group", { name: "历史记录" });
   const draft = await input.inputValue();
   async function openHistory() {
-    await page.getByRole("button", { name: "成员", exact: true }).click();
+    await page.getByRole("button", { name: "频道侧栏", exact: true }).click();
+    await page.getByRole("button", { name: "频道管理", exact: true }).click();
     await panel.getByRole("button", { name: /^成员头像 导出开发/ }).click();
     await menu.getByRole("menuitem", { name: "更多操作" }).click();
     const response = page.waitForResponse(r => /\/members\/[^/]+\/work$/.test(new URL(r.url()).pathname) && r.ok());

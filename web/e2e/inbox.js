@@ -72,7 +72,9 @@ async page => {
   page.off("request", checkReads);
   if (historyReads.length) throw Error("收件箱额外拉取了频道历史");
   await button(inbox, "查看原消息").click();
-  await text(timeline.locator('[data-located="true"]'), question).waitFor();
+  const located = timeline.locator('[data-located="true"]');
+  await text(located, question).waitFor();
+  const messageId = await located.getAttribute("data-message");
   if (await button(page, payment).getAttribute("aria-current") !== "page" ||
     await button(page, "数据分析").getAttribute("aria-current") !== "page") throw Error("原消息没有定位到支付团队的数据分析频道");
   await status("未读消息：10").waitFor();
@@ -80,7 +82,8 @@ async page => {
   await inbox.waitFor();
   await page.goBack();
   await inbox.waitFor({ state: "hidden" });
-  await text(timeline.locator('[data-located="true"]'), question).waitFor();
+  await text(timeline.locator(`[data-message="${messageId}"]`), question).waitFor();
+  if (await located.count()) throw Error("点击收件箱后仍保留定位高亮");
   await button(page, "返回原频道").click();
   await checkReturn();
 
@@ -146,6 +149,7 @@ async page => {
     await button(inbox, "待我处理").click();
     await channel(payment).click();
     const card = inbox.getByRole("article").filter({ hasText: "支付团队 / 日常" });
+    await button(other, "频道侧栏").click();
     await button(other, "本频道待决").click();
     const original = other.getByRole("complementary", { name: "频道详情" }).getByRole("article").filter({ hasText: "支付团队 / 日常" });
     for (const entry of [card, original]) await entry.getByRole("textbox", { name: "答复" }).fill("只看工作日");

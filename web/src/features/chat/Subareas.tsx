@@ -219,7 +219,7 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
         onBrowse();
         setOpen(true);
       }}>
-      <Icon name="thread" size={16} />子区
+      <Icon name="thread" size={18} />
       {context.error ? <StatusMark state="failed" /> :
         count ? <span className="notification-count" aria-hidden="true">{count}</span> :
         active?.length === 1 ? <TaskMark task={active[0]} /> :

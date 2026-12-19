@@ -66,7 +66,8 @@ async page => {
   await timeline.getByText("已独立汇总订单。", { exact: true }).waitFor();
   await page.screenshot({ path: "independent.png" });
   await button(area, "返回主频道").click();
-  await button(page, "成员").click();
+  await button(page, "频道侧栏").click();
+  await button(page, "频道管理").click();
   const panel = page.getByRole("complementary", { name: "频道详情" });
   await panel.getByRole("button", { name: /^成员头像 小李/ }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "将小李移出频道" }).click();
