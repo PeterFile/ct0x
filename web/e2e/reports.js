@@ -5,8 +5,17 @@ async page => {
   await button("群").click();
   await button("任务").click();
   const list = page.getByRole("region", { name: "任务列表", exact: true });
+  const row = list.getByRole("button", { name: /核查固定版本/ });
+  const ring = row.locator(".status-mark[data-state=running] circle");
+  const spinning = () => ring.evaluate(node => node.getAnimations().some(animation => animation.playState === "running"));
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  if (!await spinning()) throw Error("任务运行状态没有旋转");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  if (await spinning()) throw Error("启用减少动态效果后状态环仍在旋转");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.screenshot({ path: "task-list.png" });
   const readDetail = page.waitForResponse(response => /[/]tasks[/][^/]+$/.test(new URL(response.url()).pathname) && response.ok());
-  await list.getByRole("button", { name: /核查固定版本/ }).click();
+  await row.click();
   const task = await (await readDetail).json();
   const returned = task.activity.find(item => item.kind === "delivered");
   if (!returned?.run || returned.message) throw Error("报告缺少执行记录或错误地暴露了后台通知");
