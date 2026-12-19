@@ -34,6 +34,10 @@ async page => {
   const progress = page.getByRole("region", { name: "回复进度" });
   const developer = progress.getByRole("group", { name: "导出开发", exact: true });
   await developer.getByRole("button", { name: "停止运行" }).waitFor();
+  const avatar = running.locator(".avatar-mark path").first();
+  if (!await avatar.evaluate(node => node.getAnimations().some(animation => animation.playState === "running"))) {
+    throw new Error("回复中的头像角标没有旋转");
+  }
   await page.screenshot({ path: "chat-first-text.png" });
   await fixture("start-tool");
   const current = developer.getByRole("button", { name: /实时步骤.*运行测试.*go test.*进行中/ });
@@ -291,6 +295,7 @@ async page => {
   await input.press("Enter");
   await timeline.getByText("离线保存原消息", { exact: true }).waitFor();
   await timeline.getByLabel("消息路由状态").last().waitFor();
+  await timeline.getByRole("button", { name: "重新安排", exact: true }).waitFor();
   await page.screenshot({ path: "routing-offline.png" });
 
   await page.getByRole("button", { name: "提及成员" }).click();
@@ -310,8 +315,9 @@ async page => {
   await input.fill("归档后仍可查看的消息");
   await input.press("Enter");
   await timeline.getByText("归档后仍可查看的消息").waitFor();
-  await timeline.getByRole("button", { name: "重新安排", exact: true }).waitFor();
-  await page.screenshot({ path: "no-available-recipient.png" });
+  await timeline.locator(".member-notice").filter({ hasText: "频道管理员" }).waitFor();
+  await timeline.getByRole("article").filter({ hasText: "频道管理员" }).filter({ hasText: "go test" }).waitFor();
+  await page.screenshot({ path: "admin-reply.png" });
   await manageChannel("日常");
   await page.getByRole("textbox", { name: "名称", exact: true }).fill("归档验证频道");
   await page.getByRole("textbox", { name: "简介", exact: true }).fill("保留全部聊天记录");
