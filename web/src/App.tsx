@@ -28,17 +28,12 @@ import { Journal } from "./features/workspace/Journal";
 import { ProjectTree } from "./features/workspace/ProjectTree";
 
 const globalOperations = { usage: "工作区用量", runs: "Agent 运行日志", skills: "技能库", providers: "服务商", reconcile: "执行对账" } as const;
-const channelOperations = { tasks: "任务", sessions: "会话", terminal: "终端", changes: "项目变更", experiences: "项目经验", skills: "项目技能" } as const;
+const channelOperations = { tasks: "任务", sessions: "会话", changes: "项目变更", experiences: "项目经验", skills: "项目技能" } as const;
 const contextPanels = { members: "成员", member: "成员历史", history: "搜索历史", decisions: "本频道待决" } as const;
 const channelPanels = { ...contextPanels, ...channelOperations };
-const channelToolGroups = [
-  { label: "协作", tools: ["changes", "experiences", "skills"] },
-  { label: "频道运维", tools: ["terminal"] },
-] as const satisfies ReadonlyArray<{ label: string; tools: ReadonlyArray<keyof typeof channelOperations> }>;
 type OperationsSection = keyof typeof globalOperations | keyof typeof channelOperations;
 type OperationsProps = PanelContext & { navigation?: ReactNode; section: OperationsSection; onClose?: () => void; closeLabel?: string };
 type ActivePanel = keyof typeof channelPanels;
-type Panel = Exclude<ActivePanel, "member">;
 type GlobalPage = "profiles" | "journal" | keyof typeof globalOperations;
 type Selection = { projectId?: string; subareaId?: string; channels: Record<string, string> };
 type Target = { path: string; subareaId?: string; id: string; ticket: number };
@@ -84,7 +79,7 @@ const operationEvents: Record<OperationsSection, readonly EventType[]> = {
   changes: ["turn", "task", "member"],
   sessions: ["session", "turn"], experiences: ["experience", "message", "task"],
   usage: ["turn", "session", "project", "channel", "member", "task"],
-  runs: ["turn", "delivery", "session", "task", "project", "channel"], providers: ["provider"], terminal: ["terminal", "provider"],
+  runs: ["turn", "delivery", "session", "task", "project", "channel"], providers: ["provider"],
   skills: ["skill"], reconcile: ["turn", "task"],
 };
 
@@ -123,7 +118,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [subareaChannel, setSubareaChannel] = useState("");
   const [removedScopes, markRemoved] = useReducer((current: ReadonlySet<string>, path: string) => new Set(current).add(path), new Set<string>());
   const ticket = useRef(0);
-  const moreTools = useRef<HTMLDetailsElement>(null);
   const historyInput = useRef<HTMLInputElement>(null);
   const [historySessions] = useState(() => new Map<string, HistorySession>());
   const [searchInput, setSearchInput] = useState("");
@@ -500,22 +494,20 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     invalidate("reset");
   }
 
-  function channelTool(key: Panel, placement: "toolbar" | "menu" | "project" = "toolbar") {
-    const inMenu = placement !== "toolbar";
+  function channelTool(key: "changes" | "experiences" | "skills" | "history") {
+    const projectTool = key !== "history";
     const showSearch = key === "history" && panel !== key;
-    return <button key={key} type="button" aria-controls="channel-context" aria-label={placement === "project" ? "查看" + channelPanels[key] : channelPanels[key]} title={channelPanels[key]}
-      className={inMenu ? "channel-tool" : showSearch ? "channel-search" : "icon-button"}
+    return <button key={key} type="button" aria-controls="channel-context" aria-label={projectTool ? "查看" + channelPanels[key] : channelPanels[key]} data-tip={channelPanels[key]}
+      className={projectTool ? "icon-button" : showSearch ? "channel-search" : "icon-button"}
       aria-expanded={panel === key} onClick={() => {
-        if (moreTools.current) moreTools.current.open = false;
         if (key === "history" && panel === key) {
           historyInput.current?.focus({ preventScroll: true });
           return;
         }
-        setPanel(panel === key && !inMenu ? undefined : key);
+        setPanel(panel === key ? undefined : key);
         setPane("chat");
       }}>
-      <Icon name={key === "history" ? "search" : key} size={inMenu ? 18 : 20} />
-      {inMenu && channelPanels[key]}
+      <Icon name={key === "history" ? "search" : key} size={projectTool ? 16 : 20} />
       {showSearch && <span>搜索 #{channel?.name}</span>}
     </button>;
   }
@@ -569,7 +561,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     navigation={page || !sidebarOpen ? undefined : navigation} decisionGroup={decisionGroup}
     focusedDecision={panel === "decisions" ? focusedDecision : undefined}
     scope={page ? undefined : scope}
-    terminalLocation={operations === "terminal" ? [project?.name, channel?.name].filter(Boolean).join(" / ") : undefined}
     members={page ? emptyMembers : members.data ?? emptyMembers}
     onTaskVisible={operations === "tasks" ? setDetailArea : undefined}
     focusedTask={operations === "tasks" ? focusedTask?.id : undefined}
@@ -642,14 +633,14 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const shell = <AppShell pane={pane} navigation={globalItems} layout={layout} pageId={page} contextId={contextId}
     onCloseSubarea={() => openSubarea(undefined)}
     projectTools={Operations && path ? <section className="project-tools" aria-label="项目资料">
-      {channelTool("changes", "project")}
-      {channelTool("experiences", "project")}
-      {channelTool("skills", "project")}
+      {channelTool("changes")}
+      {channelTool("experiences")}
+      {channelTool("skills")}
     </section> : undefined}
     title={project?.name ?? workspace.data?.name ?? "工作区"} status={status}
     contextLabel={scopedPage ? channelOperations[scopedPage] : undefined}
     inbox={<>
-      {origins.length > 0 && <button type="button" className="notification-button inbox-back" aria-label="返回原频道" onClick={() => history.back()}><Icon name="back" size={16} /><span>返回原频道</span></button>}
+      {origins.length > 0 && <button type="button" className="notification-button inbox-back" aria-label="返回原频道" data-tip="返回原频道" onClick={() => history.back()}><Icon name="back" size={16} /></button>}
       <InboxTrigger count={actionable?.length ?? 0} summary={summary} open={!!inbox} onOpen={() => openInbox()} />
     </>}
     onNavigate={id => { setFocusedRun(undefined); setPage(id as GlobalPage); setPanel(undefined); }} onList={() => showWorkspace("list")} onChat={() => showWorkspace("chat")}
@@ -683,13 +674,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       </div>
       {showFullSubareaBar && <SubareaBar key={location} channelName={channel?.name} context={subareas} task={activeTask} onDetails={openTask} />}
       {path && <nav className="channel-nav" aria-label="频道工具">
-        <Subareas key={path} context={subareas} onBrowse={() => { setSubareaChannel(path); invalidate("task"); }} />
-        <button type="button" className="icon-button" aria-label="频道侧栏" title={sidebarOpen ? "收起频道侧栏" : "打开频道侧栏"}
-          aria-expanded={sidebarOpen} aria-controls="channel-context" aria-description={pendingLabel}
-          onClick={() => sidebarOpen ? closeContext() : showSidebar("tasks")}>
-          <Icon name="panelRight" size={20} />
-          {pending > 0 && <span className="notification-count">{pending}</span>}
-        </button>
         {inlineSearch ? <div className="channel-search-wrap" onBlur={event => {
           if (!event.currentTarget.contains(event.relatedTarget)) {
             setSearchFocused(false);
@@ -756,33 +740,13 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
             <p className="channel-search-hint">{trimmedSearch ? "按 Enter 立即搜索，继续输入将实时模糊搜索" : "输入即实时模糊搜索，按 Enter 查看最近消息，按 Esc 关闭"}</p>
           </div>}
         </div> : channelTool("history")}
-        {Operations && <details className="channel-more" ref={moreTools} onBlur={event => {
-          if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
-        }} onKeyDown={event => {
-          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-          if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-            event.preventDefault();
-            event.currentTarget.open = true;
-            const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled")]
-              .filter(item => getComputedStyle(item.closest("section") ?? item).display !== "none");
-            const active = items.findIndex(item => item === event.target);
-            const next = event.key === "ArrowDown" ? active + 1 : active <= 0 ? items.length - 1 : active - 1;
-            items[next % items.length]?.focus();
-            return;
-          }
-          if (event.key !== "Escape" || !event.currentTarget.open) return;
-          event.stopPropagation();
-          event.currentTarget.open = false;
-          event.currentTarget.querySelector("summary")?.focus();
-        }}>
-          <summary title="更多" aria-label="更多"><Icon name="more" />更多</summary>
-          <div className="channel-tool-groups">
-            {channelToolGroups.map(group => <section key={group.label} aria-label={group.label} data-group={group.label === "协作" ? "project" : undefined}>
-              <h3>{group.label}</h3>
-              <div>{group.tools.map(tool => channelTool(tool, "menu"))}</div>
-            </section>)}
-          </div>
-        </details>}
+        <Subareas key={path} context={subareas} onBrowse={() => { setSubareaChannel(path); invalidate("task"); }} />
+        <button type="button" className="icon-button" aria-label="频道侧栏" title={sidebarOpen ? "收起频道侧栏" : "打开频道侧栏"}
+          aria-expanded={sidebarOpen} aria-controls="channel-context" aria-description={pendingLabel}
+          onClick={() => sidebarOpen ? closeContext() : showSidebar("tasks")}>
+          <Icon name="panelRight" size={20} />
+          {pending > 0 && <span className="notification-count">{pending}</span>}
+        </button>
       </nav>}
     </header>}
     chat={<>

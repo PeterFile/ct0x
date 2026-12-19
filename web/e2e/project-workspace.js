@@ -18,11 +18,8 @@ async page => {
   await button("选择当前目录").click();
   await button("创建").click();
   await page.getByRole("heading", { name: "日常", exact: true }).waitFor();
-  const more = page.getByLabel("更多", { exact: true });
-  await more.click();
   if (await button("目录授权").count() || await button("策略").count()) throw new Error("频道仍有目录或策略表单");
   await page.screenshot({ path: "channel.png" });
-  await more.click();
   const timeline = page.getByRole("region", { name: "消息时间线" });
   const input = page.getByRole("textbox", { name: "消息", exact: true });
   for (const [request, summary] of [

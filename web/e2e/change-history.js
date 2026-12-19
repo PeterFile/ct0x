@@ -62,8 +62,7 @@ async page => {
   await button(task.getByRole("article").last(), "定位成员消息").press("Enter");
   await message(first.reply_message_id).getByText("第一轮修改", { exact: true }).waitFor();
   await page.reload();
-  await page.getByLabel("更多", { exact: true }).click();
-  await button(page, "项目变更").click();
+  await button(page, "查看项目变更").click();
   await docs.waitFor();
   if (await history.evaluate(el => el.scrollWidth > el.clientWidth)) throw new Error("项目变更窄屏溢出");
   await page.screenshot({ path: "project-mobile.png" });
