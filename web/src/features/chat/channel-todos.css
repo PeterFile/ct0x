@@ -9,18 +9,18 @@
 .channel-todos > .channel-todos-toggle {
   width: 100%;
   justify-content: flex-start;
-  gap: 8px;
-  min-height: 36px;
-  padding: 6px 10px;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 8px;
   border: 0;
-  border-radius: 0;
+  border-radius: var(--radius-sm);
   background: transparent;
-  font-size: var(--text-compact);
+  font-size: var(--text-meta);
   font-weight: var(--weight-semibold);
-  color: var(--color-secondary);
+  color: var(--color-muted);
 }
 .channel-todos > .channel-todos-toggle > svg {
-  color: var(--color-muted);
+  color: currentColor;
   transform: rotate(-90deg);
   transition:
     transform var(--motion-fast) var(--motion-ease),
@@ -32,10 +32,9 @@
 }
 .channel-todos > .channel-todos-toggle[aria-expanded=true] > svg {
   transform: rotate(0deg);
-  color: var(--color-secondary);
 }
 .channel-todos > .channel-todos-toggle:hover:not(:disabled) {
-  background: var(--color-raised);
+  background: var(--color-hover);
   color: var(--color-heading);
 }
 .channel-todos > .channel-todos-toggle:hover:not(:disabled) > svg {
