@@ -10,10 +10,14 @@
   color: var(--color-muted);
   white-space: nowrap;
 }
-.subarea-trigger .status-mark {
-  position: absolute;
+.subarea-trigger :is(.status-mark, .notification-count) {
+  position: relative;
+  align-self: flex-start;
   top: -2px;
-  right: -4px;
+  right: auto;
+  margin-inline: -4px;
+}
+.subarea-trigger .status-mark {
   background: var(--color-panel);
   border-radius: 50%;
 }
