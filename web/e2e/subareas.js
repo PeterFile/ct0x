@@ -71,7 +71,7 @@ async page => {
   if (await page.locator(".im-chat-header").evaluate(el => el.scrollWidth > el.clientWidth + 1)) throw Error("窄屏工具栏溢出");
   await page.screenshot({ path: "subarea-completed.png" });
   await button(page, "返回主频道").click();
-  await timeline.getByText("整理导出", { exact: true }).waitFor();
+  await timeline.getByRole("button", { name: /^整理导出 .*已完成$/ }).waitFor();
   if (await timeline.getByText(/已整理周末样本/).count() !== 1) throw Error("完工短报缺失或重复");
   await page.setViewportSize({ width: 1864, height: 946 });
   await button(page, "子区").click();
