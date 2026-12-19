@@ -1,7 +1,11 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { MemberInput, ProviderModel, ProviderStatus } from "../../api/types";
-import { ChoiceSelect } from "../ChoiceSelect";
+import { createPortal } from "react-dom";
+import { providerBrands } from "../operations/providerBrands";
+import { ProviderIcon } from "../operations/ProviderIcon";
+import { Icon } from "../../Icon";
 import { piModelRef } from "../PiModelSelect";
+import "./model-picker.css";
 
 const custom = "@custom";
 const levels = new Map(Object.entries({
@@ -9,49 +13,259 @@ const levels = new Map(Object.entries({
   max: "最高", ultra: "超高", persistent: "持续", auto: "自动",
 }));
 
-export function ModelFields({ provider, initial }: { provider?: ProviderStatus; initial?: MemberInput }) {
-  const [model, setModel] = useState(initial?.model ?? "");
-  const [level, setLevel] = useState(initial?.thinking_level ?? "");
-  const [manual, setManual] = useState(false);
-  const selected = manual ? custom : model;
-  const pi = provider?.id === "pi" ? provider : undefined;
-  const catalog: ProviderModel[] = provider?.models?.length ? provider.models :
-    pi?.pi_models?.map(entry => ({ id: piModelRef(entry)! })) ?? [];
-  const inherited = catalog.find(entry => entry.is_default)?.id ?? piModelRef(pi?.pi_resolved_model);
-  const current = catalog.find(entry => entry.id === (model || inherited));
-  const local = pi?.pi_models?.some(entry => entry.local_http && (manual || piModelRef(entry) === (model || inherited)));
-  const choices = catalog.map(entry => ({
-    value: entry.id, label: entry.name || entry.id, folded: entry.is_hidden, badge: entry.id === inherited,
-    detail: entry.id === inherited ? "默认" : entry.name && entry.name.toLowerCase() !== entry.id.toLowerCase() ? entry.id : undefined,
-  }));
-  const strengths = current?.thinking_levels?.map(value => ({
-    value, label: levels.get(value) ?? value, badge: value === current.default_thinking_level,
-    detail: value === current.default_thinking_level ? "默认" : undefined,
-  })) ?? [];
+type Selection = { agent: string; model: string; level: string };
+type Agent = { id: string; name: string; detail?: string; models: ProviderModel[]; inherited?: string };
 
-  return <>
-    <ChoiceSelect label="模型" searchable foldedLabel="旧版模型" value={selected}
-      options={[
-        { value: "", label: inherited ? "沿用 Agent · " + inherited : "沿用 Agent 默认模型" },
-        ...choices,
-        ...(model && !current && !manual ? [{ value: model, label: model, detail: "已保存" }] : []),
-        { value: custom, label: "自定义模型" },
-      ]} onChange={value => {
-        if (value === selected) return;
-        setManual(value === custom);
-        if (value !== custom) setModel(value);
-        setLevel("");
-      }} />
-    {manual ? <label>模型 ID<input name="model" value={model} required onChange={event => {
-      setModel(event.currentTarget.value);
-      setLevel("");
-    }} /></label> : <input type="hidden" name="model" value={model} />}
-    {local && <p className="ui-callout" data-tone="warning">HTTP 会明文传输消息和凭据，请仅使用可信的服务和网络。平台核对配置和模型 ID，无法验证服务进程身份。</p>}
-    <ChoiceSelect label="推理级别" name="thinking" value={level} disabled={!strengths.length && !level}
-      options={[
-        { value: "", label: "沿用默认" },
-        ...strengths,
-        ...(level && !strengths.some(item => item.value === level) ? [{ value: level, label: level, detail: "已保存" }] : []),
-      ]} onChange={setLevel} />
-  </>;
+function agentOptions(providers: ProviderStatus[], selection: Selection) {
+  const agents: Agent[] = providers.filter(provider => provider.transport !== "pty" || provider.pty_agent).map(provider => {
+    const pi = provider.id === "pi" ? provider : undefined;
+    const models: ProviderModel[] = provider.models?.length ? provider.models :
+      pi?.pi_models?.map(entry => ({ id: piModelRef(entry)! })) ?? [];
+    return {
+      id: provider.id, name: provider.name || provider.id, models,
+      inherited: models.find(entry => entry.is_default)?.id ?? piModelRef(pi?.pi_resolved_model),
+      detail: provider.install === "missing" ? "未安装" : provider.install === "incompatible" ? "不兼容" : provider.version,
+    };
+  });
+  if (selection.agent && !providers.some(provider => provider.id === selection.agent)) {
+    agents.push({ id: selection.agent, name: selection.agent, detail: "已保存", models: [] });
+  }
+  return agents;
+}
+
+function matches(item: { name?: string; id: string }, query: string) {
+  return [item.name, item.id].some(text => text?.toLowerCase().includes(query));
+}
+
+function describe(selection: Selection, agent?: Agent) {
+  const model = agent?.models.find(entry => entry.id === selection.model);
+  return [
+    agent?.name || selection.agent,
+    model?.name || selection.model || "默认模型",
+    selection.level ? levels.get(selection.level) ?? selection.level : "默认推理",
+  ].join(" · ");
+}
+
+function localHTTP(providers: ProviderStatus[], value: Selection, agent?: Agent) {
+  if (value.agent !== "pi") return false;
+  const model = value.model || agent?.inherited;
+  const manual = value.model && !agent?.models.some(item => item.id === value.model);
+  return providers.find(provider => provider.id === "pi")?.pi_models?.some(entry =>
+    entry.local_http && (manual || piModelRef(entry) === model));
+}
+
+const warning = "HTTP 会明文传输消息和凭据，请仅使用可信的服务和网络。平台核对配置和模型 ID，无法验证服务进程身份。";
+
+export function ModelFields({ providers, initial }: { providers: ProviderStatus[]; initial?: MemberInput }) {
+  const [value, setValue] = useState<Selection>({
+    agent: initial?.provider_id ?? "", model: initial?.model ?? "", level: initial?.thinking_level ?? "",
+  });
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const agents = agentOptions(providers, value);
+  const selected = agents.find(agent => agent.id === value.agent);
+  const label = value.agent ? describe(value, selected) : "选择 Agent、模型和推理级别";
+  return <div className="model-field">
+    <input type="hidden" name="provider" value={value.agent} />
+    <input type="hidden" name="model" value={value.model} />
+    <input type="hidden" name="thinking" value={value.level} />
+    <button ref={trigger} type="button" className="model-trigger" aria-haspopup="dialog" aria-expanded={open}
+      aria-label={value.agent ? "选择 Agent 和模型，当前 " + label : label} title={label}
+      onClick={() => setOpen(true)} onKeyDown={event => {
+        if (event.key === "ArrowDown") { event.preventDefault(); setOpen(true); }
+      }}>
+      {value.agent ? <ProviderIcon identity={`agent:${value.agent}`} fallback="terminal" /> : <Icon name="cpu" size={18} />}
+      <span>{label}</span><Icon name="down" size={16} />
+    </button>
+    {!open && localHTTP(providers, value, selected) && <p className="ui-callout" data-tone="warning">{warning}</p>}
+    {open && trigger.current && createPortal(<ModelPicker anchor={trigger.current} providers={providers} initial={value}
+      onClose={next => {
+        if (next) setValue(next);
+        setOpen(false);
+        trigger.current?.focus({ preventScroll: true });
+      }} />, document.body)}
+  </div>;
+}
+
+function ModelPicker({ anchor, initial, providers, onClose }: {
+  anchor: HTMLButtonElement; initial: Selection; providers: ProviderStatus[]; onClose: (next?: Selection) => void;
+}) {
+  const modal = useRef<HTMLDialogElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const [draft, setDraft] = useState(initial);
+  const [query, setQuery] = useState("");
+  const [expanded, setExpanded] = useState<boolean>();
+  const [customID, setCustom] = useState<string>();
+  const term = query.trim().toLowerCase();
+  const agents = agentOptions(providers, draft);
+  const filtered = agents.filter(agent => matches(agent, term) || agent.models.some(model => matches(model, term)));
+  const exactAgent = term && filtered.find(item => item.id.toLowerCase() === term || item.name.toLowerCase() === term);
+  const agent = exactAgent || filtered.find(item => item.id === draft.agent) || filtered[0];
+  const selected = agent?.id === draft.agent;
+  const model = selected ? draft.model : "";
+  const level = selected ? draft.level : "";
+  const catalog = agent?.models ?? [];
+  const current = catalog.find(entry => entry.id === (model || agent?.inherited));
+  const strengths = current?.thinking_levels ?? [];
+  const searchingModels = !!term && !!agent && !matches(agent, term);
+  const results = searchingModels ? catalog.filter(item => matches(item, term)) : catalog;
+  const hidden = results.filter(item => item.is_hidden);
+  const showHidden = expanded ?? !!current?.is_hidden;
+  const visible = term || showHidden ? results : results.filter(item => !item.is_hidden);
+  const next = customID === undefined || customID.trim() === draft.model ? draft : { ...draft, model: customID.trim(), level: "" };
+  const chosen = agents.find(item => item.id === next.agent);
+  const showWarning = localHTTP(providers, next, chosen);
+
+  useLayoutEffect(() => {
+    const node = modal.current!;
+    if (!node.open) node.showModal();
+    search.current?.focus();
+    node.querySelector<HTMLElement>('.picker-agents [aria-pressed=true]')?.scrollIntoView?.({ block: "nearest" });
+    function position() {
+      const rect = anchor.getBoundingClientRect();
+      const { offsetWidth: width, offsetHeight: height } = node;
+      const below = rect.bottom + 6;
+      const above = rect.top - height - 6;
+      node.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)) + "px";
+      node.style.top = (below + height <= window.innerHeight - 8 ? below : above >= 8 ? above :
+        Math.max(8, (window.innerHeight - height) / 2)) + "px";
+    }
+    position();
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(position);
+    observer?.observe(node);
+    window.addEventListener("resize", position);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", position);
+    };
+  }, [anchor]);
+
+  function close(value?: Selection) {
+    modal.current?.close();
+    onClose(value);
+  }
+
+  function pickAgent(id: string) {
+    if (id !== draft.agent) {
+      setDraft({ agent: id, model: "", level: "" });
+      setCustom(undefined);
+      setExpanded(undefined);
+    }
+    setQuery("");
+  }
+
+  function pickModel(item: ProviderModel | typeof custom | "") {
+    if (!agent) return;
+    if (item === custom) {
+      pickAgent(agent.id);
+      setCustom(model);
+      return;
+    }
+    const id = item ? item.id : "";
+    if (!selected || draft.model !== id) setDraft({ agent: agent.id, model: id, level: "" });
+    setCustom(undefined);
+    setExpanded(!!item && !!item.is_hidden);
+    setQuery("");
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLDialogElement>) {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      return;
+    }
+    if (event.target === search.current && event.key === "Enter") {
+      event.preventDefault();
+      if (searchingModels) {
+        const exact = results.find(item => item.id.toLowerCase() === term || item.name?.toLowerCase() === term);
+        if (exact || results.length === 1) pickModel(exact ?? results[0]);
+      } else if (agent) pickAgent(agent.id);
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
+    const target = event.target as HTMLElement;
+    const fromSearch = target === search.current;
+    const horizontal = event.key === "ArrowLeft" || event.key === "ArrowRight";
+    if (target.tagName === "INPUT" && (!fromSearch || horizontal)) return;
+    const columns = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(".picker-column"));
+    const index = columns.findIndex(column => column.contains(target));
+    if (index < 0 && !fromSearch) return;
+    const direction = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1;
+    const column = fromSearch ? columns[searchingModels ? 1 : 0] : columns[index + (horizontal ? direction : 0)];
+    if (!column) return;
+    event.preventDefault();
+    const buttons = Array.from(column.querySelectorAll<HTMLButtonElement>("button:enabled"));
+    const active = buttons.findIndex(button => button === target);
+    const focus = horizontal ? buttons.find(button => button.getAttribute("aria-pressed") === "true") ?? buttons[0] :
+      buttons[active < 0 ? direction > 0 ? 0 : buttons.length - 1 : (active + direction + buttons.length) % buttons.length];
+    focus?.focus();
+  }
+
+  return <dialog ref={modal} className="model-picker" aria-label="选择 Agent 和模型" onKeyDown={onKeyDown}
+    onCancel={event => { event.preventDefault(); event.stopPropagation(); close(); }}
+    onClick={event => { if (event.target === event.currentTarget) close(); }}>
+    <div className="picker-layout">
+      <div className="picker-search">
+        <Icon name="search" size={16} />
+        <input ref={search} type="search" placeholder="搜索所有 Agent 和模型…" aria-label="搜索所有 Agent 和模型"
+          value={query} onChange={event => setQuery(event.currentTarget.value)} />
+      </div>
+      {agent ? <div className="picker-columns">
+        <div className="picker-column picker-agents" role="group" aria-label="Agent">
+          {filtered.map(item => <button type="button" key={item.id} aria-label={item.name}
+            title={[item.name, item.detail].filter(Boolean).join(" · ")} aria-pressed={item.id === draft.agent} data-preview={item.id === agent.id}
+            onClick={() => pickAgent(item.id)}>
+            {providerBrands.has(`agent:${item.id}`) ? <ProviderIcon identity={`agent:${item.id}`} fallback="terminal" /> :
+              <span className="agent-initial">{Array.from(item.name)[0]?.toUpperCase()}</span>}
+          </button>)}
+        </div>
+        <div className="picker-column picker-models" key={agent.id} role="group" aria-label="模型">
+          <strong>{agent.name}{agent.detail && <small>{agent.detail}</small>}</strong>
+          {!searchingModels && <button type="button" aria-pressed={selected && !model && customID === undefined} onClick={() => pickModel("")}>
+            <span>沿用 Agent 默认模型{agent.inherited && <small> {agent.inherited}</small>}</span>
+          </button>}
+          {visible.map(item => <button type="button" key={item.id} title={item.id}
+            aria-label={[item.name || item.id, item.name && item.name.toLowerCase() !== item.id.toLowerCase() && item.id,
+              item.id === agent.inherited && "默认"].filter(Boolean).join(" ")}
+            aria-pressed={item.id === model && customID === undefined} onClick={() => pickModel(item)}>
+            <span>{item.name || item.id}{item.name && item.name.toLowerCase() !== item.id.toLowerCase() && <small>{item.id}</small>}</span>
+            {item.id === agent.inherited && <small>默认</small>}
+          </button>)}
+          {!term && hidden.length > 0 && <button type="button" aria-expanded={showHidden} onClick={() => setExpanded(!showHidden)}>
+            旧版模型（{hidden.length}）<Icon name={showHidden ? "up" : "down"} size={14} />
+          </button>}
+          {!searchingModels && <>
+            {model && !current && customID === undefined && <button type="button" aria-pressed="true" onClick={() => setCustom(model)}>
+              <span>{model}</span><small>已保存</small>
+            </button>}
+            <button type="button" aria-pressed={selected && customID !== undefined} onClick={() => pickModel(custom)}>自定义模型<Icon name="edit" size={14} /></button>
+            {selected && customID !== undefined && <input autoFocus aria-label="模型 ID" placeholder="输入模型 ID" value={customID}
+              onChange={event => setCustom(event.target.value)} />}
+          </>}
+        </div>
+        <div className="picker-column picker-levels" role="group" aria-label="推理级别">
+          <strong>推理级别</strong>
+          <button type="button" disabled={customID !== undefined || searchingModels || (!strengths.length && !level)}
+            aria-pressed={selected && (!level || customID !== undefined)} onClick={() => setDraft({ agent: agent.id, model, level: "" })}>沿用默认</button>
+          {!searchingModels && customID === undefined && strengths.map(item => <button key={item} type="button" aria-pressed={level === item}
+            aria-label={[levels.get(item) ?? item, current?.default_thinking_level === item && "默认"].filter(Boolean).join(" ")}
+            onClick={() => setDraft({ agent: agent.id, model, level: item })}>
+            {levels.get(item) ?? item}{current?.default_thinking_level === item && <small>默认</small>}
+          </button>)}
+          {!searchingModels && customID === undefined && level && !strengths.includes(level) &&
+            <button type="button" aria-pressed="true" disabled>{levels.get(level) ?? level} <small>已保存</small></button>}
+        </div>
+      </div> : <p role="status">{term ? "没有匹配的 Agent 或模型" : "暂无可选 Agent"}</p>}
+      {showWarning &&
+        <p className="ui-callout" data-tone="warning">{warning}</p>}
+      <footer>
+        <small aria-live="polite">{chosen ? describe(next, chosen) : "请选择 Agent 或模型"}</small>
+        <button type="button" className="button-ghost" onClick={() => close()}>取消</button>
+        <button type="button" className="primary" disabled={!chosen || !selected || searchingModels || (customID !== undefined && !customID.trim())}
+          onClick={() => close(next)}>完成</button>
+      </footer>
+    </div>
+  </dialog>;
 }
