@@ -1,6 +1,6 @@
 import { TaskMark } from "./StatusMark";
 import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
-import { Avatar, MemberName } from "../../Avatar";
+import { MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { formatShortDateTime } from "../../ui/format";
@@ -135,6 +135,16 @@ export function Tasks({ context, write }: ViewProps) {
     done: matchedByKeyword.filter(isTaskDone).length,
   };
 
+  const groups = new Map<string, Task[]>([
+    ["等待你", []], ["进行中", []], ["待开始", []], ["需跟进", []], ["已结束", []],
+  ]);
+  for (const item of filteredItems) {
+    const state = taskStatusState(item);
+    const group = isTaskDone(item) ? "已结束" : state === "waiting_answer" ? "等待你" :
+      state === "running" ? "进行中" : state === "queued" ? "待开始" : "需跟进";
+    groups.get(group)?.push(item);
+  }
+
   const menuOrigin = taskMenu
     ? (taskMenu.task.origin_message_id || undefined) ?? (detail.data?.id === taskMenu.task.id ? detail.data.mandate?.origin_message_id : undefined)
     : undefined;
@@ -158,31 +168,22 @@ export function Tasks({ context, write }: ViewProps) {
       {allItems.length > 0 && filteredItems.length === 0 ? <div className="task-empty-filter">
         <p className="muted">{trimmed ? `没有匹配“${trimmed}”的任务。` : "当前筛选下没有任务。"}</p>
         <button type="button" className="button-link" onClick={() => { setKeyword(""); setFilter("all"); }}>查看全部</button>
-      </div> : <PickList items={filteredItems} selected={selected} menuOpenId={taskMenu?.task.id}
-        onPick={item => setSelected(item.id)} onContextMenu={openTaskContextMenu} onKeyDown={handleTaskRowKeyDown}
-        render={item => {
-          const state = taskStatusState(item);
-          const assigneeName = item.assignee_member_id ? membersById.get(item.assignee_member_id)?.name : undefined;
-          const created = shortTimestamp(item.created_at);
-          const hasExtra = Boolean(assigneeName || item.revision > 0 || created);
-          return <>
-            <span className="ops-pick-icon" data-assigned={Boolean(item.assignee_member_id)}>
-              {item.assignee_member_id ? <Avatar id={item.assignee_member_id} size={26} /> : <Icon name="tasks" size={16} />}
-            </span>
-            <span className="ops-pick-text">
-              <span className="ops-pick-title" title={item.title}>{item.title}</span>{" "}
-              <span className="sr-only">·</span>{" "}
-              <span className="task-pick-meta">
-                <small className="ui-badge" data-state={state} data-tone={badgeTone(state)}><TaskMark task={item} />{taskStatusLabel(item)}</small>
-                {hasExtra && <span className="task-pick-extra" aria-hidden="true">
-                  {assigneeName && <span className="task-pick-assignee">{assigneeName}</span>}
-                  {item.revision > 0 && <span className="task-pick-rev">v{item.revision}</span>}
-                  {created && <time dateTime={item.created_at} title={item.created_at}>{created}</time>}
-                </span>}
-              </span>
-            </span>
-          </>;
-        }} empty="当前频道没有任务。" />}
+      </div> : !allItems.length ? <p className="ops-empty">当前频道没有任务。</p> :
+        Array.from(groups, ([label, items]) => items.length > 0 && <details className="task-group" key={label} open>
+          <summary>{label}</summary>
+          <PickList items={items} itemLabel={item => `${item.title} · ${taskStatusLabel(item)}`} selected={selected} menuOpenId={taskMenu?.task.id}
+            onPick={item => setSelected(item.id)} onContextMenu={openTaskContextMenu} onKeyDown={handleTaskRowKeyDown}
+            render={item => {
+              const created = shortTimestamp(item.created_at);
+              const owner = item.assignee_member_id && membersById.get(item.assignee_member_id)?.name;
+              const status = taskStatusLabel(item);
+              return <>
+                <TaskMark task={item} />
+                <span className="ops-pick-title" title={[item.title, status, owner].filter(Boolean).join(" · ")}>{item.title}</span>
+                {created && <time aria-hidden="true" dateTime={item.created_at} title={created}>{created}</time>}
+              </>;
+            }} empty="" />
+        </details>)}
       {page.controls}
     </Data>}>
     {taskPath ? <Data {...detail}>

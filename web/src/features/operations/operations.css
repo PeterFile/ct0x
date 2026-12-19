@@ -682,84 +682,38 @@
   text-align: center;
   font-size: var(--text-compact);
 }
-.ops[data-section="tasks"] .ops-pick {
-  gap: 1px;
-}
-.ops[data-section="tasks"] .ops-pick button {
-  align-items: center;
-  gap: 10px;
-  min-height: 44px;
-  padding: 5px 8px;
+.ops .task-group {
+  border: none;
+  padding: 0;
   background: transparent;
-  border: 1px solid transparent;
-  border-radius: var(--radius-control);
-  transition:
-    background-color var(--motion-fast) var(--motion-ease),
-    border-color var(--motion-fast) var(--motion-ease),
-    color var(--motion-fast) var(--motion-ease);
 }
-.ops[data-section="tasks"] .ops-pick button:hover:not(:disabled),
-.ops[data-section="tasks"] .ops-pick button[data-menu-open="true"] {
-  background: var(--color-raised);
-  border-color: var(--color-rule-strong);
-  color: var(--color-heading);
-}
-.ops[data-section="tasks"] .ops-pick button[aria-pressed="true"] {
-  background: var(--color-selected);
-  border-color: var(--color-indicator);
-  color: var(--color-heading);
-}
-.ops[data-section="tasks"] .ops-pick button > svg:last-child {
+.ops .task-group > summary {
+  padding: 5px 8px;
+  font-size: var(--text-meta);
   color: var(--color-muted);
-  transition: color var(--motion-fast) var(--motion-ease);
+  cursor: pointer;
 }
-.ops[data-section="tasks"] .ops-pick button:hover:not(:disabled) > svg:last-child,
-.ops[data-section="tasks"] .ops-pick button[data-menu-open="true"] > svg:last-child {
-  color: var(--color-secondary);
-}
-.ops[data-section="tasks"] .ops-pick-icon {
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-control);
-}
-.ops[data-section="tasks"] .ops-pick-icon[data-assigned="false"] {
-  background: var(--color-inset);
-  border: var(--border-rule);
-  color: var(--color-secondary);
-}
-.ops[data-section="tasks"] .ops-pick-text {
-  gap: 2px;
-}
-.ops[data-section="tasks"] .ops-pick-title {
-  max-width: 100%;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
-  color: var(--color-heading);
+.task-group .ops-pick { gap: 0; }
+.task-group .ops-pick button {
+  min-height: 32px;
+  padding: 4px 8px;
   font-size: var(--text-small);
-  font-weight: var(--weight-semibold);
-  line-height: var(--leading-tight);
 }
-.task-pick-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: nowrap;
-  gap: 4px 6px;
-  min-width: 0;
-  max-width: 100%;
-}
-.task-pick-extra {
-  display: inline-flex;
-  align-items: center;
+.task-group .ops-pick button[data-menu-open=true] { background: var(--color-hover); }
+.task-group .ops-pick button > svg:last-child { display: none; }
+.task-group .ops-pick-title {
+  white-space: nowrap;
   overflow: hidden;
-  gap: 4px 6px;
-  min-width: 0;
-  color: var(--color-muted);
-  font-size: var(--text-micro);
-  line-height: 1.4;
-  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
 }
-.task-pick-meta .ui-badge, .task-byline .ui-badge {
+.task-group time {
+  flex: none;
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-micro);
+  color: var(--color-muted);
+}
+.task-byline .ui-badge {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -767,26 +721,6 @@
   padding: 0;
   color: var(--color-secondary);
   flex: none;
-}
-.task-pick-extra time, .task-pick-extra .task-pick-rev { white-space: nowrap; flex: none; }
-.task-pick-extra > * {
-  min-width: 0;
-}
-.task-pick-assignee {
-  max-width: 9rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-secondary);
-}
-.task-pick-extra > * + *::before {
-  content: "·";
-  margin-inline-end: 6px;
-  color: var(--color-placeholder);
-}
-.task-pick-extra time {
-  font-size: var(--text-micro);
-  color: var(--color-muted);
 }
 .ops[data-section="tasks"] .ops-detail > .ops-return {
   display: inline-flex;
