@@ -118,9 +118,9 @@ function TerminalSurface({ url, run, onRun }: { url: string; run: TerminalRun; o
       rows: 24, cols: 80, scrollback: 500, cursorBlink: false, screenReaderMode: true,
       fontFamily: token("--font-mono", 'ui-monospace, "SFMono-Regular", Consolas, monospace'),
       theme: {
-        background: token("--color-canvas", "#121214"),
-        foreground: token("--color-text", "#dbdee1"),
-        cursor: token("--color-accent", "#9aa7ff"),
+        background: token("--color-canvas", "#0b0b0c"),
+        foreground: token("--color-text", "#dfdfe4"),
+        cursor: token("--color-accent", "#9ab9d9"),
       },
       windowOptions: {},
     });

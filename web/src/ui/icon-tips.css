@@ -6,17 +6,17 @@
   width: max-content;
   max-width: min(320px, 100vw - 12px);
   margin: 0;
-  padding: 7px 10px;
+  padding: 5px 8px;
   overflow: visible;
   overflow-wrap: anywhere;
   pointer-events: none;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--color-control-hover);
-  background: var(--color-raised);
-  box-shadow: var(--shadow-sm);
+  border-radius: var(--radius-sm);
+  border: var(--border-strong);
+  background: var(--color-floating);
+  box-shadow: var(--overlay-shadow);
   color: var(--color-heading);
-  font-size: var(--text-compact);
-  line-height: 18px;
+  font-size: var(--text-meta);
+  line-height: 16px;
   font-weight: var(--weight-medium);
 }
 .icon-tip::before,
@@ -24,15 +24,15 @@
   content: "";
   position: absolute;
   left: var(--tip-point);
-  top: -9px;
+  top: -7px;
   transform: translateX(-50%);
-  border: 8px solid transparent;
+  border: 6px solid transparent;
   border-top: 0;
-  border-bottom-color: var(--color-control-hover);
+  border-bottom-color: var(--color-rule-strong);
 }
 .icon-tip::after {
-  top: -8px;
-  border-bottom-color: var(--color-raised);
+  top: -6px;
+  border-bottom-color: var(--color-floating);
 }
 .icon-tip[data-side=above]::before,
 .icon-tip[data-side=above]::after {

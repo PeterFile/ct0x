@@ -84,6 +84,11 @@ describe("design tokens and base cascade", () => {
     for (let i = 1; i < luminances.length; i++) {
       expect(luminances[i]).toBeGreaterThan(luminances[i - 1]);
     }
+    for (const name of [...ladder, "--color-selected-strong"]) {
+      const hex = map.get(name)!.slice(1);
+      const channels = [0, 2, 4].map(offset => Number.parseInt(hex.slice(offset, offset + 2), 16));
+      expect(Math.max(...channels) - Math.min(...channels), `${name} should stay neutral dark`).toBeLessThanOrEqual(8);
+    }
   });
 
   it("keeps all non-token stylesheets free of raw colors, unused tokens, and dangling var() references", () => {
