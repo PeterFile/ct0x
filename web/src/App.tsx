@@ -171,10 +171,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const contextPanel = !page && panel && panel in contextPanels ? panel as keyof typeof contextPanels : undefined;
   const workspace = useQuery<Workspace>(`${api}/workspace`, 0);
   const members = useCatalog<Member>(path ? `${path}/members?include_left=true` : "", revision("member", scope));
-  const [invite, setInvite] = useState<{ path: string; trigger: HTMLButtonElement }>();
   const memberPanel = panel === "members";
-  const loadMembers = memberPanel || !!invite;
-  useEffect(() => { setInvite(undefined); }, [path]);
+  const loadMembers = memberPanel;
   const activeMember = panel === "member" && focusedMember?.path === path
     ? members.data?.find(item => item.id === focusedMember.member.id) ?? focusedMember.member : undefined;
   const profiles = useCatalog<AgentProfile>(page === "profiles" || loadMembers ? `${api}/agent-profiles` : "", revision("agent_profile"));
@@ -497,11 +495,13 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     invalidate("reset");
   }
 
+  const shortProjectTool = { changes: "变更", experiences: "经验", skills: "技能" } as const;
+
   function channelTool(key: "changes" | "experiences" | "skills" | "history") {
     const projectTool = key !== "history";
     const showSearch = key === "history" && panel !== key;
     return <button key={key} type="button" aria-controls="channel-context" aria-label={projectTool ? "查看" + channelPanels[key] : channelPanels[key]} data-tip={channelPanels[key]}
-      className={showSearch ? "channel-search" : "icon-button"}
+      className={projectTool ? "project-tool-button" : showSearch ? "channel-search" : "icon-button"}
       aria-expanded={panel === key} onClick={() => {
         if (key === "history" && panel === key) {
           historyInput.current?.focus({ preventScroll: true });
@@ -510,7 +510,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         setPanel(panel === key ? undefined : key);
         setPane("chat");
       }}>
-      <Icon name={key === "history" ? "search" : key} size={projectTool ? 16 : 20} />
+      <Icon name={key === "history" ? "search" : key} size={projectTool ? 14 : 20} />
+      {projectTool && <span>{shortProjectTool[key]}</span>}
       {showSearch && <span>搜索 #{channel?.name}</span>}
     </button>;
   }
@@ -634,22 +635,32 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       decisionsByMessage={decisions.data && !decisions.error ? areaDecisions : undefined}
       onAnswer={refreshDecisions} onDecision={reopenDecision} onSent={sendResult} />;
   };
+  const journalItem = globalItems.find(item => item.id === "journal");
+  const notifications = !page ? <nav className="ws-notifications" aria-label="工作区通知">
+    <div className="ws-inbox-row">
+      {origins.length > 0 && <button type="button" className="icon-button inbox-back" aria-label="返回原频道" data-tip="返回原频道" onClick={() => history.back()}><Icon name="back" size={16} /></button>}
+      <InboxTrigger count={actionable?.length ?? 0} summary={summary} open={!!inbox} onOpen={() => openInbox()} />
+    </div>
+    {journalItem?.reminder && <button type="button" className="notification-button ws-journal-button" aria-label={journalItem.label}
+      data-tip="等待系统回执的写入" aria-description={`等待系统回执的写入，${journalItem.reminder} 项`}
+      data-route="journal" aria-controls="workspace-page" onClick={() => { setFocusedRun(undefined); setPage("journal"); setPanel(undefined); }}>
+      <Icon name="journal" size={15} />
+      <span className="inbox-trigger-label">{journalItem.label}</span>
+      <span className="notification-count" role="status" aria-live="off" aria-label={`${journalItem.label}：${journalItem.reminder}`}>{journalItem.reminder}</span>
+    </button>}
+  </nav> : null;
+  const projectTools = Operations && path ? <section className="project-tools" aria-label="项目资料">
+    {channelTool("changes")}
+    {channelTool("experiences")}
+    {channelTool("skills")}
+  </section> : undefined;
   const shell = <AppShell pane={pane} navigation={globalItems} layout={layout} pageId={page} contextId={contextId}
     onCloseSubarea={() => openSubarea(undefined)}
-    projectTools={Operations && path ? <section className="project-tools" aria-label="项目资料">
-      {channelTool("changes")}
-      {channelTool("experiences")}
-      {channelTool("skills")}
-    </section> : undefined}
-    title={project?.name ?? workspace.data?.name ?? "工作区"} status={status}
+    status={status}
     contextLabel={scopedPage ? channelOperations[scopedPage] : undefined}
-    inbox={<>
-      {origins.length > 0 && <button type="button" className="notification-button inbox-back" aria-label="返回原频道" data-tip="返回原频道" onClick={() => history.back()}><Icon name="back" size={16} /></button>}
-      <InboxTrigger count={actionable?.length ?? 0} summary={summary} open={!!inbox} onOpen={() => openInbox()} />
-    </>}
     onNavigate={id => { setFocusedRun(undefined); setPage(id as GlobalPage); setPanel(undefined); }} onList={() => showWorkspace("list")} onChat={() => showWorkspace("chat")}
     projects={<ProjectTree manageChannel={manageChannel} inbox={summary} decisions={actionable} hasTaskDraft={path => taskDrafts.items.has(path + "/subareas")}
-      onMembers={path ? trigger => setInvite({ path, trigger }) : undefined} workspace={workspace.data?.name} projects={availableProjects} channels={availableChannels}
+      notifications={notifications} projectTools={projectTools} onOpenMembers={path ? () => showSidebar("members") : undefined} workspace={workspace.data?.name} projects={availableProjects} channels={availableChannels}
       currentSubarea={subareaId && !page ? {
         title: activeTask?.title ?? summary.byPath.get(location)?.subarea_name ?? "子区",
         onSelect: () => openSubarea(subareaId),
@@ -824,9 +835,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           setPanel(undefined);
         } }}>
         {shell}
-        {invite && invite.path === path && <Members path={invite.path} invite={invite.trigger} onInviteDone={() => setInvite(undefined)}
-          members={[]} profiles={profiles.data ?? []} providers={providers.data ?? []} onMention={mentionMember}
-          onMutation={() => { invalidate("member"); invalidate("decision"); }} />}
       </MemberWork>
     </MemberActivity>
   </MemberIdentities>;

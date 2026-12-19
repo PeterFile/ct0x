@@ -482,7 +482,8 @@ describe("原生工作台", () => {
     render(<App />);
     const input = await openChannel("支付", "规划");
     fireEvent.change(input, { target: { value: "准备修订计划" } });
-    fireEvent.click(screen.getByRole("button", { name: "文字频道" }));
+    expect(screen.queryByText("文字频道")).toBeNull();
+    fireEvent.click(within(screen.getByRole("navigation", { name: "项目与频道" })).getByRole("button", { name: "折叠 支付" }));
     expect(screen.queryByRole("button", { name: "告警" })).toBeNull();
     expect(screen.getByRole("button", { name: "规划" })).toHaveAttribute("aria-current", "page");
     fireEvent.click(screen.getByRole("button", { name: "结算" }));
@@ -980,14 +981,15 @@ describe("原生工作台", () => {
     items.length = 0;
     render(<App />);
     await openChannel();
-    fireEvent.click(screen.getByRole("button", { name: "添加频道成员" }));
+    expect(screen.queryByRole("button", { name: "添加频道成员" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
+    fireEvent.click(screen.getByRole("button", { name: "频道管理" }));
+    const pane = within(screen.getByRole("complementary", { name: "频道详情" }));
+    fireEvent.click(pane.getByRole("button", { name: "添加成员" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "从空白开始" }));
     const dialog = screen.getByRole("dialog", { name: "添加成员" });
     expect(within(dialog).queryByText("成员类型")).toBeNull();
     fireEvent.click(within(dialog).getByRole("button", { name: "关闭" }));
-    fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
-    fireEvent.click(screen.getByRole("button", { name: "频道管理" }));
-    const pane = within(screen.getByRole("complementary", { name: "频道详情" }));
     expect(await pane.findByRole("heading", { name: "已加入 · 2" })).toBeVisible();
     expect(pane.queryByText("在线")).toBeNull();
     expect(pane.queryByText("正在执行")).toBeNull();
@@ -1346,13 +1348,13 @@ it("已答回执按保存的业务选项区分同样的答复文字", async () =
   }
 });
 
-it("同前缀项目有不同的短名称，重排后可从原来的标记认出项目", async () => {
+it("同前缀项目在单列项目树中完整显示名称，重排后仍可清晰区分", async () => {
   const { projects } = setup();
   projects[0].name = "北辰工作室";
   projects[1].name = "北辰创作室";
   const app = render(<App />);
-  for (const [name, mark] of [["北辰工作室", "北工"], ["北辰创作室", "北创"]]) {
-    expect(await screen.findByRole("button", { name })).toHaveTextContent(mark);
+  for (const name of ["北辰工作室", "北辰创作室"]) {
+    expect(await screen.findByRole("button", { name })).toHaveTextContent(name);
   }
   fireEvent.click(screen.getByRole("button", { name: "管理项目 北辰工作室" }));
   expect(await screen.findByRole("dialog", { name: "项目设置" })).toBeVisible();
@@ -1360,8 +1362,8 @@ it("同前缀项目有不同的短名称，重排后可从原来的标记认出�
   app.unmount();
   projects.reverse();
   render(<App />);
-  expect(await screen.findByRole("button", { name: "北辰工作室" })).toHaveTextContent("北工");
-  expect(screen.getByRole("button", { name: "北辰创作室" })).toHaveTextContent("北创");
+  expect(await screen.findByRole("button", { name: "北辰工作室" })).toHaveTextContent("北辰工作室");
+  expect(screen.getByRole("button", { name: "北辰创作室" })).toHaveTextContent("北辰创作室");
 });
 
 it("按项目和频道标记待决及本地草稿，清空后及时移除", async () => {
@@ -1517,11 +1519,15 @@ it("频道保留默认接话人，不再提供目录授权或审批策略", asyn
   expect(screen.queryByRole("button", { name: /策略|目录授权|终端/ })).toBeNull();
   const search = tools.getByRole("searchbox");
   expect(search.compareDocumentPosition(tools.getByRole("button", { name: "子区" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const expectedText: Record<string, string> = { 项目变更: "变更", 项目经验: "经验", 项目技能: "技能", 收件箱: "收件箱" };
   for (const label of ["项目变更", "项目经验", "项目技能", "收件箱"]) {
     const tool = screen.getByRole("button", { name: label === "收件箱" ? label : "查看" + label });
     expect(tool).toHaveAttribute("data-tip", label);
-    expect(tool).not.toHaveTextContent(label);
+    expect(tool).toHaveTextContent(expectedText[label]);
   }
+  const sidebar = within(screen.getByRole("complementary", { name: "项目列表" }));
+  expect(sidebar.queryByText("本地用户")).toBeNull();
+  expect(sidebar.queryByText("在线")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "管理频道 告警" }));
   await waitFor(() => expect(screen.getByLabelText("默认接话人")).toBeEnabled());
   expect(reads.filter(path => path.includes("/workspace-grants"))).toEqual([]);

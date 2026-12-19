@@ -289,6 +289,7 @@ export function InboxTrigger({ count, summary, open, onOpen }: {
     aria-description={label} data-route="inbox" aria-haspopup="dialog" aria-expanded={open}
     onMouseDown={event => event.preventDefault()} onClick={onOpen}>
     <Icon name="inbox" size={16} />
+    <span className="inbox-trigger-label">收件箱</span>
     {summary.unread > 0 && <span className="inbox-unread" role="status" aria-live="off" aria-label={`未读消息：${summary.unread}`}>{summary.unread}</span>}
     {count > 0 && <span className="notification-count" role="status" aria-live="off" aria-label={`待我处理：${count}`}>{count}</span>}
   </button>;

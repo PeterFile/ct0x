@@ -5,7 +5,6 @@ export type ShellNavigation = { id: IconName; label: string; reminder?: string }
 
 export interface AppShellProps {
   projects: ReactNode;
-  projectTools?: ReactNode;
   header?: ReactNode;
   chat: ReactNode;
   subarea?: ReactNode;
@@ -15,11 +14,9 @@ export interface AppShellProps {
   contextId?: string;
   contextLabel?: string;
   pageId?: string;
-  title: string;
   status: "connecting" | "live" | "offline";
   layout: "single" | "split" | "full";
   navigation: readonly ShellNavigation[];
-  inbox?: ReactNode;
   notice?: ReactNode;
   onNavigate: (id: string) => void;
   onList: () => void;

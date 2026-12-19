@@ -1,6 +1,6 @@
 import "./project-tree.css";
 import { createPortal } from "react-dom";
-import { Fragment, useImperativeHandle, type Ref, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { Fragment, useImperativeHandle, type ReactNode, type Ref, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, channelPath, errorText, projectPath, readLocal, request } from "../../api/client";
 import type { Channel, ChannelInput, Decision, Member, Policy, Project, ProjectInput, Scope, ScopeDeleteInput, ScopeDeleteReceipt, ScopeUpdate } from "../../api/types";
@@ -17,7 +17,9 @@ type Props = {
   decisions?: Decision[];
   inbox?: InboxSummary;
   hasTaskDraft?: (path: string) => boolean;
-  onMembers?: (trigger: HTMLButtonElement) => void;
+  notifications?: ReactNode;
+  projectTools?: ReactNode;
+  onOpenMembers?: () => void;
   projects?: Project[];
   channels?: Channel[];
   projectId?: string;
@@ -72,9 +74,8 @@ function channelLocation(channel: Channel) {
   return channelPath({ project_id: channel.project_id, channel_id: channel.id });
 }
 
-export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTaskDraft, onMembers, projects, channels, projectId, channelId, currentSubarea, error,
+export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTaskDraft, notifications, projectTools, onOpenMembers, projects, channels, projectId, channelId, currentSubarea, error,
   onProject, onChannel, onMutation, onDeleted }: Props) {
-  const marks = useMemo(() => projectMarks(projects ?? []), [projects]);
   const counts = useMemo(() => {
     const result = new Map<string, number>();
     for (const item of decisions ?? []) {
@@ -102,7 +103,6 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
   ).map(channel => channel.id)), [channels, draftRevision]);
   const [folded, setFolded] = useState(false);
   const modal = useRef<HTMLDialogElement>(null);
-  const inviteButton = useRef<HTMLButtonElement>(null);
   const current = projects?.find(item => item.id === projectId);
   const [form, setForm] = useState<"folder" | "project" | "channel" | null>(null);
   const [settings, setSettings] = useState<Settings>();
@@ -297,17 +297,56 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
     </Fragment>;
   }
 
-  function projectIcon(project: Project) {
-    const mark = marks.get(project.id)!;
+  function renderProject(project: Project) {
+    const active = project.id === projectId;
+    const expanded = active && !folded;
     const unread = inbox?.projects.get(project.id);
-    return <button type="button" key={project.id} className="project-icon" aria-label={project.name} data-shape={mark.shape}
-      data-unread={!!unread || undefined}
-      aria-description={unread ? `${unread} 条未读` : undefined} data-tip={project.name} aria-current={project.id === projectId ? "page" : undefined}
-      style={{ backgroundColor: mark.color }} onClick={() => { setFolded(false); onProject(project.id); }}>
-      {mark.text}{!!unread && <span className="inbox-unread">{unread}</span>}
-    </button>;
+    const archived = Boolean(project.archived_at);
+    return <div key={project.id} className="tree-project" data-active={active || undefined}>
+      <div className="tree-project-row" data-active={active || undefined}>
+        <button type="button" className="icon-button tree-project-toggle" aria-label={`折叠 ${project.name}`}
+          aria-expanded={expanded} onClick={() => {
+            if (active) setFolded(value => !value);
+            else { setFolded(false); onProject(project.id); }
+          }}>
+          <Icon name="down" size={14} className="tree-chevron" />
+        </button>
+        <button type="button" className="tree-project-button" aria-label={project.name}
+          data-unread={!!unread || undefined}
+          aria-description={unread ? `${unread} 条未读` : undefined}
+          aria-current={active ? "page" : undefined}
+          title={project.name}
+          onClick={() => {
+            setFolded(false);
+            onProject(project.id);
+          }}>
+          <Icon name={archived ? "archive" : "folder"} size={15} className="tree-project-icon" />
+          <span>{project.name}</span>
+          {!!unread && <small className="inbox-unread" title={`${unread} 条未读`}>{unread}</small>}
+        </button>
+        {active && <div className="tree-project-actions">
+          {!archived && <button type="button" className="icon-button" aria-label="新建频道" data-tip="新建频道" onClick={() => show("channel")}>
+            <Icon name="plus" size={15} />
+          </button>}
+          <button type="button" className="icon-button" disabled={busy} aria-label={`管理项目 ${project.name}`} data-tip="项目设置"
+            onClick={() => manage({ type: "project", target: project, path: projectPath(project.id) })}>
+            <Icon name="settings" size={15} />
+          </button>
+        </div>}
+      </div>
+      {active && <div className="tree-project-children">
+        {activeChannels.filter(channel => !folded || channel.id === channelId).map(renderChannel)}
+        {channels && !channels.length && !archived && <button type="button" className="empty-create" onClick={() => show("channel")}>创建第一个频道</button>}
+        {archivedChannels.length > 0 && <details className="tree-archive" open={archivedChannels.some(channel => channel.id === channelId)}>
+          <summary>已归档频道<Icon name="down" size={13} /></summary>
+          {archivedChannels.map(renderChannel)}
+        </details>}
+        {projectTools}
+      </div>}
+    </div>;
   }
 
+  const activeProjects = projects?.filter(project => !project.archived_at) ?? [];
   const archivedProjects = projects?.filter(project => project.archived_at) ?? [];
   const archivedChannels = channels?.filter(channel => channel.archived_at) ?? [];
   const activeChannels = channels?.filter(channel => !channel.archived_at) ?? [];
@@ -315,26 +354,16 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
     : settings && confirmation !== undefined ? (settings.type === "project" ? "永久删除项目" : "永久删除频道")
     : settings ? (settings.type === "project" ? "项目设置" : "频道设置") : "";
   return <>
-    <nav aria-label="项目与频道" className="project-tree">
-      <div className="project-rail">
-        {projects?.filter(project => !project.archived_at).map(projectIcon)}
-        {!!projects?.length && <div className="project-rule" />}
-        <button type="button" className="project-icon project-action" aria-label="新建项目" data-tip="新建项目" onClick={() => show("project")}><Icon name="plus" size={20} /></button>
-        <button type="button" className="project-icon project-action" aria-label="打开已有文件夹" data-tip="打开已有文件夹" onClick={() => show("folder")}><Icon name="folder" size={18} /></button>
-        {archivedProjects.length > 0 && <details className="archived-projects" open={!!current?.archived_at}>
-          <summary className="project-icon" data-tip="已归档项目" aria-label="已归档项目"><Icon name="archive" size={18} />已归档项目</summary>
-          {archivedProjects.map(projectIcon)}
-        </details>}
-      </div>
-      <div className="channel-list">
-        <div className="project-banner">
-          {current ? <button type="button" className="project-settings" disabled={busy} title="项目设置"
-            aria-label={`管理项目 ${current.name}`}
-            onClick={() => manage({ type: "project", target: current, path: projectPath(current.id) })}>
-            <span>{current.name}</span><Icon name="down" size={15} />
-          </button> : <h1>{workspace ?? "协作工作台"}</h1>}
-          {onMembers && <button className="icon-button" type="button" ref={inviteButton} aria-label="添加频道成员" data-tip="添加频道成员" aria-haspopup="menu" onClick={event => onMembers(event.currentTarget)}><Icon name="invite" /></button>}
+    <div className="sidebar-frame">
+      <div className="sidebar-header">
+        <h1 title={workspace ?? "协作工作台"}>{workspace ?? "协作工作台"}</h1>
+        <div className="sidebar-header-actions">
+          <button type="button" className="icon-button" aria-label="新建项目" data-tip="新建项目" onClick={() => show("project")}><Icon name="plus" size={16} /></button>
+          <button type="button" className="icon-button" aria-label="打开已有文件夹" data-tip="打开已有文件夹" onClick={() => show("folder")}><Icon name="folder" size={16} /></button>
         </div>
+      </div>
+      {notifications}
+      <nav aria-label="项目与频道" className="project-tree channel-list">
         {error && <p role="alert">{error}</p>}
         {notice && <p role="status" className="ui-callout tree-notice">
           <span>{notice}</span>
@@ -344,28 +373,22 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
           <span>{menuError}</span>
           <button type="button" className="icon-button" aria-label="关闭错误提示" onClick={() => setMenuError("")}><Icon name="close" size={14} /></button>
         </p>}
-        {current && <>
-          <div className="channel-group">
-            <button type="button" className="category-toggle" aria-expanded={!folded} onClick={() => setFolded(!folded)}>
-              文字频道<Icon name="down" size={13} />
-            </button>
-            {!current.archived_at && <button type="button" className="icon-button" aria-label="新建频道" data-tip="新建频道" onClick={() => show("channel")}><Icon name="plus" size={16} /></button>}
-          </div>
-          {activeChannels.filter(channel => !folded || channel.id === channelId).map(renderChannel)}
-          {channels && !channels.length && !current.archived_at && <button type="button" className="empty-create" onClick={() => show("channel")}>创建第一个频道</button>}
-          {archivedChannels.length > 0 && <details className="tree-archive" open={archivedChannels.some(channel => channel.id === channelId)}>
-            <summary>已归档频道<Icon name="down" size={13} /></summary>
-            {archivedChannels.map(renderChannel)}
-          </details>}
+        {activeProjects.length > 0 && <>
+          <div className="tree-section-label">项目</div>
+          {activeProjects.map(renderProject)}
         </>}
+        {archivedProjects.length > 0 && <details className="archived-projects" open={!!current?.archived_at}>
+          <summary><Icon name="down" size={13} />已归档项目</summary>
+          {archivedProjects.map(renderProject)}
+        </details>}
         {projects?.length === 0 && <div className="empty-projects">
           <h2>创建第一个项目</h2>
           <p>在频道里讨论需求、分配任务和查看文件变更。</p>
           <button type="button" className="primary" onClick={() => show("project")}>创建空白项目</button>
           <button type="button" onClick={() => show("folder")}>从文件夹创建</button>
         </div>}
-      </div>
-    </nav>
+      </nav>
+    </div>
     {channelMenu && <ContextMenu
       key={channelMenu.channel.id}
       x={channelMenu.x}
@@ -501,8 +524,8 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
               {(available.error || policy.error) && <p role="alert">{available.error || policy.error}</p>}
               {available.data && policy.data && !eligible.length && <div className="ws-stack">
                 <p>暂无可用的默认接话人。请先添加成员或检查频道名单。</p>
-                {onMembers && channelId === channelSettings.target.id &&
-                  <button type="button" onClick={event => { show(null); onMembers(inviteButton.current ?? event.currentTarget); }}>添加成员</button>}
+                {onOpenMembers && channelId === channelSettings.target.id &&
+                  <button type="button" onClick={() => { show(null); onOpenMembers(); }}>添加成员</button>}
               </div>}
             </>}
           </>}
