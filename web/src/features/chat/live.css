@@ -1,10 +1,11 @@
 .live-run {
   display: grid;
-  grid-template-columns: 40px minmax(0, 1fr);
-  column-gap: 16px;
+  grid-template-columns: 36px minmax(0, 1fr);
+  column-gap: 14px;
   row-gap: 4px;
   margin-top: 16px;
-  padding: 2px 48px 2px 16px;
+  padding: 4px 16px;
+  border-radius: var(--radius-control);
   line-height: 22px;
   overflow-wrap: anywhere;
   transition: background-color var(--motion-fast) var(--motion-ease);

@@ -881,14 +881,14 @@ describe("原生工作台", () => {
     const mounted = render(<App />);
     await openChannel();
     const identity = (element: Element) => ({
-      color: element.querySelector("strong")?.getAttribute("style"),
+      color: element.querySelector("svg")?.getAttribute("fill"),
       shape: Array.from(element.querySelector("svg")!.querySelectorAll("path"), path => path.getAttribute("d")),
     });
     const avatar = (name: string) => within(screen.getByRole("region", { name: "消息时间线" }))
       .getByRole("button", { name: new RegExp("成员头像 " + name) });
     const appearance = (name: string) => {
       const button = avatar(name);
-      return { ...identity(button), color: button.closest("article")!.querySelector("header strong")!.getAttribute("style") };
+      return identity(button);
     };
     await screen.findByRole("button", { name: /成员头像 阿澈/ });
     const lin = appearance("林间");

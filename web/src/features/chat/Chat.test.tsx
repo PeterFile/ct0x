@@ -413,7 +413,9 @@ it("普通路由不产生状态行，保留异常、补充和排队的独立事�
     expect(rows[index+3]).toHaveTextContent(label);
   }
   expect(rows[10]).toHaveAttribute("data-grouped", "false");
-  expect(within(rows[10]).getByText("系统")).toBeVisible();
+  expect(rows[10]).toHaveClass("member-notice");
+  expect(rows[10].querySelector(".member-notice-mark")).not.toBeNull();
+  expect(rows[10].querySelector(".app-badge")).toBeNull();
   expect(rows[10]).toHaveTextContent(message.content);
   expect(within(rows[2]).queryByText("系统")).toBeNull();
 });
@@ -1432,4 +1434,23 @@ it("## 标题、HTML 实体与 URL 片段不触发任务选择，输入法组词
   fireEvent.change(fullInput, { target: { value: "#" } });
   expect(screen.getByText("最多引用 16 项来源，请先移除已有引用。")).toBeVisible();
   expect(screen.queryByRole("button", { name: /核对清单/ })).toBeNull();
+});
+
+it("有消息时不显示占位欢迎横幅，系统通知无色块徽章，普通成员不显示应用徽章且姓名不附加彩色样式", async () => {
+  const admin: Member = { ...scope, id: "admin", name: "频道管理员", lifecycle: "permanent", status: "active", join_kind: "manual" };
+  const notice: Message = { ...scope, id: "n1", sender_id: "admin", source_kind: "platform", sequence: 1, content: "已创建管理员 Bot「频道管理员」，已加入频道" };
+  const adminMsg: Message = { ...scope, id: "m-admin", sender_id: "admin", source_kind: "member", sequence: 2, content: "已安排开发" };
+  const memberMsg: Message = { ...scope, id: "m-member", sender_id: "a", source_kind: "member", sequence: 3, content: "本轮已完成" };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(notice, adminMsg, memberMsg)));
+  const view = render(<Chat channelName="日常" administratorId="admin" path="/api/v1/projects/p1/channels/c1" messageRevision={0} visible
+    members={[admin, member]} uploads={[]} onUpload={vi.fn()} onRemoveUpload={vi.fn()}
+    onRetryUpload={vi.fn()} onDecision={vi.fn()} onOpenTask={vi.fn()} onSent={vi.fn()} />);
+  await screen.findByText("本轮已完成");
+  expect(view.container.querySelector(".channel-welcome")).toBeNull();
+  const rows = screen.getAllByRole("article");
+  expect(within(rows[0]).queryByText("系统")).toBeNull();
+  expect(rows[0].querySelector(".member-notice-mark")).not.toBeNull();
+  expect(within(rows[1]).getByText("管理员")).toBeVisible();
+  expect(within(rows[2]).queryByText("应用")).toBeNull();
+  expect(rows[2].querySelector("header strong")).not.toHaveAttribute("style");
 });

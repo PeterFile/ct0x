@@ -505,10 +505,10 @@ export function Chat({
   return <div className={composerOnly ? "task-composer" : "discussion-feed"}>
     {!composerOnly && <div className="message-history" ref={timeline.list} onScroll={scrollReveal.onScroll} onPointerDown={scrollReveal.onPointerDown} role="region" aria-label="消息时间线" tabIndex={0}>
       <div className="message-stream" ref={timeline.stream}>
-        {feed.ready && !feed.gaps.has(feed.items[0]?.sequence) && <div className="channel-welcome">
-          <span><Icon name="hash" size={30} /></span>
-          <h3>{subareaId ? channelName ?? "子区" : channelName ? `欢迎来到 #${channelName}！` : "欢迎来到频道！"}</h3>
-          <p>{rows.length ? subareaId ? "这里是子区消息的起点。" : "这里是频道消息的起点。" : "暂无消息"}</p>
+        {feed.ready && !rows.length && !feed.gaps.has(feed.items[0]?.sequence) && <div className="channel-welcome">
+          <span><Icon name={subareaId ? "tasks" : "hash"} size={24} /></span>
+          <h3>{subareaId ? channelName ?? "任务子区" : channelName ? `# ${channelName}` : "频道"}</h3>
+          <p>暂无消息</p>
         </div>}
         {feed.failure && <p role="alert">{feed.failure}</p>}
         {changed.error && <div className="button-row" role="alert"><span>无法读取文件变更。</span><button type="button" onClick={changed.retry}>重试读取变更</button></div>}
@@ -577,7 +577,7 @@ export function Chat({
                 <article className="message member-notice" data-message={message.id} data-located={timeline.located === message.id}
                   data-grouped={false} data-replying={draft.quote?.id === message.id}
                   data-menu-open={messageMenu?.id === message.id || undefined} onContextMenu={openMessageMenu}>
-                  <span className="app-badge">系统</span>
+                  <span className="member-notice-mark" aria-hidden="true" />
                   <div className="message-body">
                     <MemberNoticeText
                       content={message.content}
@@ -598,13 +598,13 @@ export function Chat({
                 data-menu-open={messageMenu?.id === message.id || undefined} onContextMenu={openMessageMenu}>
                 {message.reply_to_message_id && <MessageQuote id={message.reply_to_message_id} path={path} excerpt={excerpt}
                   source={message.quoted_source_kind} quoted={quoted} locate={timeline.locate} label={label} />}
-                {grouped ? timestamp : sender ? <MemberAvatar member={sender} onRecipient={() => choose(sender)} /> :
-                  <Avatar id={message.sender_id} kind={avatarKind(message.source_kind)} />}
+                {grouped ? timestamp : sender ? <MemberAvatar member={sender} size={36} onRecipient={() => choose(sender)} /> :
+                  <Avatar id={message.sender_id} size={36} kind={avatarKind(message.source_kind)} />}
                 <div className="message-body">
                   {grouped ? <span className="sr-only">{label(message)}</span> : <header>
                     {sender ? <MemberNameTrigger member={sender} onRecipient={() => choose(sender)}><MemberName id={sender.id}>{label(message)}</MemberName></MemberNameTrigger>
                       : <MemberName>{label(message)}</MemberName>}
-                    {message.source_kind === "member" && <span className="app-badge" data-role={sender && sender.id === administratorId ? "admin" : "app"}>{sender && sender.id === administratorId ? "管理员" : "应用"}</span>}
+                    {message.source_kind === "member" && sender && sender.id === administratorId && <span className="app-badge" data-role="admin">管理员</span>}
                     {timestamp}
                   </header>}
                   {questionCard || <MessageContent content={message.content} path={path} onPreview={setPreview} recipients={message.recipient_member_ids} names={names}

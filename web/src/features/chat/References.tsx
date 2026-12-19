@@ -119,7 +119,7 @@ export function ReferencePicker(props: PickerProps) {
   return <>
     <button type="button" className={props.label ? "button-secondary" : "icon-button"} aria-label={title} data-tip={props.label ? undefined : title}
       disabled={(props.selected?.length ?? 0) >= 16} onClick={() => setKind("file")}>
-      <Icon name="folder" size={props.label ? 16 : 18} />{props.label}
+      <Icon name="file" size={props.label ? 16 : 18} />{props.label}
     </button>
     {kind && <PickerDialog title={title} close={() => setKind(undefined)}>
       <div className="button-row reference-tabs">
