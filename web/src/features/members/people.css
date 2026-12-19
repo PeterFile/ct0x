@@ -141,9 +141,10 @@
 .profile-editor-card { max-width: 40rem; }
 .profile-editor-card .people-editor.ws-form { padding-block: 0; }
 .profile-list {
-  background: var(--color-surface);
-  border: var(--border-rule);
-  border-radius: var(--radius-overlay);
+  background: transparent;
+  border-top: var(--border-rule);
+  border-bottom: var(--border-rule);
+  border-radius: 0;
   overflow: hidden;
   font-size: var(--text-small);
 }
@@ -152,7 +153,7 @@
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 68px;
   gap: 12px;
   align-items: center;
-  padding: 10px 16px;
+  padding: 8px 10px;
 }
 .profile-row {
   border-top: var(--border-rule);

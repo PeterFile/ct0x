@@ -252,6 +252,27 @@
 .session-usage .usage-numbers { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .session-usage .usage-overview { padding: 12px 14px; }
 .session-usage .usage-kpi { padding: 10px 12px; }
+.ws-global .usage { gap: 16px; }
+.ws-global .usage-presets { height: 32px; border-radius: var(--radius-sm); }
+.ws-global .usage-presets button { min-height: 24px; }
+.ws-global .usage-dates input,
+.ws-global .usage-dates form button[type=submit] { height: 32px; min-height: 32px; border-radius: var(--radius-sm); }
+.ws-global .usage-summary { gap: 10px; }
+.ws-global .usage-summary .usage-overview {
+  padding: 12px 14px;
+  background: var(--color-inset);
+  border-radius: var(--radius-control);
+}
+.ws-global .usage-overview strong { font-size: 1.5rem; }
+.ws-global .usage-bar { height: 4px; gap: 1px; }
+.ws-global .usage-numbers { gap: 8px; }
+.ws-global .usage-kpi {
+  padding: 10px 12px;
+  background: var(--color-inset);
+  border-radius: var(--radius-sm);
+}
+.ws-global .usage-numbers dd { font-size: var(--text-body); }
+.ws-global .usage-costs dd { font-size: var(--text-small); }
 @container operations (max-width: 740px) {
   .usage-analysis { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .usage-ranking { border-top: var(--border-rule); padding-top: 12px; }
