@@ -18,7 +18,7 @@ export function AppShell({
   const listOnly = narrow && pane === "list";
   const projectsVisible = (layout === "full" || listOnly);
   const contextVisible = !pageId && !listOnly && !!contextId;
-  const subareaVisible = !pageId && !narrow && !listOnly && !contextVisible && !!subarea;
+  const subareaVisible = !pageId && !narrow && !listOnly && !!subarea;
   const headerVisible = !listOnly && !!header && !(narrow && contextVisible);
   const chatVisible = !listOnly && !(narrow && contextVisible);
   const sectionId = pageId ? "workspace-page" : contextVisible ? "channel-context" : pane === "list" ? "project-list" : "channel-chat";

@@ -53,11 +53,12 @@ function readSubareaView(): SubareaView {
 
 const singleLayout = "(width < 44rem)";
 const splitLayout = "(width < 70rem)";
+const threePaneLayout = "(width < 86rem)";
 const compactSearchLayout = "(width < 56rem)";
 
-function layoutCapacity() {
+function layoutCapacity(threePanes: boolean) {
   if (window.matchMedia?.(singleLayout).matches) return "single";
-  return window.matchMedia?.(splitLayout).matches ? "split" : "full";
+  return window.matchMedia?.(threePanes ? threePaneLayout : splitLayout).matches ? "split" : "full";
 }
 
 function compactSearchCapacity() {
@@ -65,7 +66,7 @@ function compactSearchCapacity() {
 }
 
 function subscribeLayout(onChange: () => void) {
-  const media = [singleLayout, splitLayout].map(query => window.matchMedia?.(query));
+  const media = [singleLayout, splitLayout, threePaneLayout].map(query => window.matchMedia?.(query));
   for (const query of media) query?.addEventListener("change", onChange);
   return () => {
     for (const query of media) query?.removeEventListener("change", onChange);
@@ -132,7 +133,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const searchContext = useRef<{ path: string; panel?: ActivePanel; page?: GlobalPage; inlineSearch: boolean }>({ path: "", inlineSearch: false });
   const [local, invalidate] = useReducer((current: Record<string, number>, type: EventType | "reset") => ({ ...current, [type]: (current[type] ?? 0) + 1 }), {});
   const [journalRevision, updateJournal] = useReducer((current: number) => current + 1, 0);
-  const capacity = useSyncExternalStore(subscribeLayout, layoutCapacity);
+  const capacity = useSyncExternalStore(subscribeLayout, () => layoutCapacity(Boolean(panel && subareaView === "split" && selection.subareaId)));
   const compactSearch = useSyncExternalStore(subscribeCompactSearch, compactSearchCapacity);
   const { changes, status, activity, activityFresh } = useEvents(selection.projectId && selection.channels[selection.projectId]
     ? { project_id: selection.projectId, channel_id: selection.channels[selection.projectId], subarea_id: selection.subareaId } : undefined);
@@ -161,7 +162,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const mainShowsChannel = Boolean(subareaView === "split" && !mobile && path && subareaId);
   const primarySubareaId = mainShowsChannel ? undefined : subareaId;
   const showFullSubareaBar = Boolean(path && primarySubareaId);
-  const showSplitSubarea = Boolean(mainShowsChannel && !page && !panel);
+  const showSplitSubarea = Boolean(mainShowsChannel && !page);
   const layout = capacity === "split" && !panel && !showSplitSubarea ? "full" : capacity;
   const inlineSearch = !mobile && !compactSearch;
   const tasks = useCatalog<Task>(path ? path + "/tasks" : "", revision("task", scope) + revision("turn", scope) + revision("decision", scope) + Number(status === "live"));
@@ -290,13 +291,15 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     writeLocal(selectionKey, next);
     setSelection(next);
     setPane("chat");
-    setPanel(undefined);
-    setFocusedMember(undefined);
-    setFocusedTask(undefined);
+    if (mobile || subareaView !== "split" || origin) {
+      setPanel(undefined);
+      setFocusedMember(undefined);
+      setFocusedTask(undefined);
+    }
     setMention(undefined);
     setTaskReference(undefined);
     setJump(origin ? { path, subareaId: id, ticket: ++ticket.current, id: origin } : undefined);
-  }, [path, selection]);
+  }, [mobile, path, selection, subareaView]);
 
   const locateMessage = useCallback((message: Message) => {
     if (message.project_id === projectId && message.channel_id === channelId) openSubarea(message.subarea_id, message.id);
@@ -583,7 +586,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       messageRevision={revision("message", scope) + revision("delivery", scope) + revision("turn", scope)}
       inbox={summary.byPath.get(areaLocation)} onRead={markRead}
       visible={composerOnly ? false : primary ? !inbox && !page && (!mobile || (pane === "chat" && !panel)) : !inbox && showSplitSubarea}
-      layoutSignal={primary ? layoutSignal : layout}
+      layoutSignal={layoutSignal}
       jump={!composerOnly && jump?.path === path && jump.subareaId === areaId ? jump : undefined}
       mention={!composerOnly && mention?.path === path && mention.subareaId === areaId ? mention : undefined}
       taskReference={primary && taskReference?.path === path ? taskReference : undefined}
@@ -763,7 +766,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       onClose={closeContext} onJump={channelJump} onLocate={locateMessage} /> :
       scopedPage === "tasks" ? <div className="task-panel">
         {operationPanel}
-        {detailArea && <div className="task-footer" ref={setDetailFooter} role="group" aria-label="子区讨论">
+        {detailArea && !(showSplitSubarea && detailArea === subareaId) && <div className="task-footer" ref={setDetailFooter} role="group" aria-label="子区讨论">
           {detailArea !== primarySubareaId && renderChat(detailArea, false, true)}
         </div>}
       </div> : scopedPage ? operationPanel : contextPanel && path && (contextPanel !== "member" || activeMember) ? <>

@@ -132,6 +132,27 @@
 .ws-shell[data-subarea-split="true"][data-layout="split"] .ws-main {
   --subarea-split-width: clamp(340px, 48%, 560px);
 }
+.ws-shell[data-subarea-split][data-context] .ws-main {
+  grid-template-columns: minmax(0, 1fr) min(32%, 680px) min(32%, var(--detail-width));
+}
+.ws-shell[data-subarea-split][data-context] .im-context {
+  grid-area: 1 / 3 / -1 / 4;
+  border-top: var(--border-rule);
+  border-top-left-radius: var(--radius-overlay);
+}
+.ws-shell[data-subarea-split][data-context] .im-subarea-split {
+  border-right: var(--border-rule);
+  border-top-right-radius: var(--radius-overlay);
+}
+@media (width < 64rem) {
+  .ws-shell[data-subarea-split][data-context] .ws-main {
+    grid-template-columns: minmax(0, 1fr) min(46%, var(--detail-width));
+    grid-template-rows: auto repeat(2, minmax(0, 1fr));
+    row-gap: 4px;
+  }
+  .ws-shell[data-subarea-split][data-context] .im-context { grid-column: 2; }
+  .ws-shell[data-subarea-split][data-context] .im-subarea-split { grid-area: 3 / 1; }
+}
 .ws-shell[data-subarea-split="true"] .im-header-slot {
   grid-area: 1 / 1;
   container-type: inline-size;
@@ -549,4 +570,9 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
 @container main (max-width: 370px) {
   .im-chat-summary > svg { display: none; }
   .channel-nav { gap: 0; }
+}
+@container main (max-width: 460px) {
+  .ws-shell[data-subarea-split] .channel-search-form { width: clamp(66px, 20cqi, 92px); }
+  .ws-shell[data-subarea-split] .im-chat-summary > svg { display: none; }
+  .ws-shell[data-subarea-split] .im-chat-header { gap: 2px; padding-inline: 6px; }
 }

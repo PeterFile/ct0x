@@ -296,6 +296,11 @@
 }
 .subarea-split-meta[data-state="completed"] { color: var(--color-success); }
 .subarea-split-meta[data-state="failed"] { color: var(--color-danger); }
+@container chat (max-width: 420px) {
+  .subarea-split-heading { flex-direction: column; align-items: flex-start; gap: 0; }
+  .subarea-split-heading > strong { max-width: 100%; line-height: 20px; font-size: var(--text-small); }
+  .subarea-split-meta { line-height: 16px; }
+}
 .subarea-split-actions {
   display: flex;
   align-items: center;
