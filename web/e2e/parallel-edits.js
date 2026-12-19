@@ -28,7 +28,7 @@ async page => {
   const dialog = page.getByRole("dialog", { name: "审阅工作树变更" });
   const preview = async (title, text) => {
     await button(page, title + " · 已完成").click();
-    await page.getByRole("button", { name: "资料与操作" }).click();
+    await page.getByRole("button", { name: "任务管理" }).click();
     await page.getByText("执行记录与工作树", { exact: true }).click();
     await button(page, "查看变更").click();
     const diff = dialog.getByRole("region", { name: "文件差异" });

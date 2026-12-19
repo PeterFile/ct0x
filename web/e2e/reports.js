@@ -27,7 +27,7 @@ async page => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: "mobile.png" });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await detail.getByRole("button", { name: "资料与操作" }).click();
+  await detail.getByRole("button", { name: "任务管理" }).click();
   await detail.getByText("任务内协作", { exact: true }).click();
   const delegation = detail.getByRole("region", { name: "任务委派" });
   const handback = detail.getByRole("region", { name: "报告与回交" });

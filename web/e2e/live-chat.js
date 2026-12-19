@@ -215,10 +215,10 @@ async page => {
   await completed.click();
   const taskDetail = page.getByRole("region", { name: "任务详情", exact: true });
   const source = taskDetail.getByRole("button", { name: "查看开工原话", exact: true });
-  await source.waitFor();
+  if (await source.count()) throw Error("任务原话入口未收起");
   const draft = "回到原话后继续编辑";
   await input.fill(draft);
-  await taskDetail.getByText("完成时间", { exact: true }).waitFor();
+  await taskDetail.locator(".task-byline").filter({ hasText: "已完成" }).waitFor();
   const events = taskDetail.getByRole("region", { name: "任务活动" });
   await events.getByText("提交了最终结果", { exact: true }).waitFor();
   await events.getByText("任务已完成", { exact: true }).waitFor();
@@ -226,7 +226,7 @@ async page => {
   if (await taskDetail.getByText(/提交与验收|人工验收|修复来源|停止任务并撤销授权/).count()) {
     throw new Error("已完成任务仍有提交、验收、返修或取消入口");
   }
-  await taskDetail.getByRole("button", { name: "资料与操作" }).click();
+  await taskDetail.getByRole("button", { name: "任务管理" }).click();
   await taskDetail.getByText("执行记录与工作树", { exact: true }).click();
   if (await taskDetail.getByRole("button", { name: /启动任务执行|重试执行/ }).count()) throw new Error("已完成的任务可重启");
   await page.screenshot({ path: "task-completed.png" });
@@ -261,8 +261,9 @@ async page => {
   await showTasks();
   await input.waitFor({ state: "hidden" });
   await completed.click();
-  await source.waitFor();
+  if (await source.count()) throw Error("任务原话入口未收起");
   await page.screenshot({ path: "task-detail-mobile.png" });
+  await taskDetail.getByRole("button", { name: "任务管理" }).click();
   await source.press("Enter");
   await taskDetail.waitFor({ state: "hidden" });
   const located = timeline.locator('[data-located="true"]').getByText(csvRequest, { exact: true });
