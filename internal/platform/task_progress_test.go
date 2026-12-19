@@ -3,6 +3,7 @@ package platform_test
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"agentworkspace/internal/domain"
 )
@@ -177,7 +178,8 @@ func TestOwnerOutcomeKeepsIncompleteWorkOpen(t *testing.T) {
 	}
 }
 
-func TestCompletionSurvivesDelegationSummary(t *testing.T) {
+func delegationSummary(t *testing.T) (collaborationFixture, taskRun) {
+	t.Helper()
 	f := collaborationSetup(t, false)
 	owner := f.next(t)
 	d, err := f.s.DelegateWork(f.ctx, f.scope, f.task.ID, domain.DelegationInput{DelegateMemberID: f.child.ID, Question: "检查页面"}, key("check"))
@@ -199,7 +201,50 @@ func TestCompletionSurvivesDelegationSummary(t *testing.T) {
 	close(owner.release)
 	next := f.next(t)
 	expectCompletion(t, f, "")
+	return f, next
+}
+
+func TestCompletionSurvivesDelegationSummary(t *testing.T) {
+	f, next := delegationSummary(t)
 	close(next.release)
 	f.waitForSettled(t, next.identity.TurnID)
 	expectCompletion(t, f, next.identity.AttemptID)
+}
+
+func TestRecoverDelegationSummaryOnStart(t *testing.T) {
+	f, next := delegationSummary(t)
+	record := func(event string) {
+		t.Helper()
+		if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+			return tx.InsertAudit(domain.AuditEvent{ID: domain.ID(event), Scope: f.scope, ActorID: domain.LocalUser, Type: event, EntityType: "task_pause", EntityID: f.task.ID, Payload: []byte("{}"), CreatedAt: time.Now().UTC()})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restart := func() domain.TaskDetails {
+		t.Helper()
+		reopenFixture(t, &f.fixture)
+		if err := f.s.Start(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+		task, err := f.s.Task(f.ctx, f.scope, f.task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+	record("pause_requested")
+	close(next.release)
+	f.waitForSettled(t, next.identity.TurnID)
+	if task := restart(); task.Status == domain.TaskCompleted || task.PauseState == "" {
+		t.Fatal("暂停期间不应自动完成")
+	}
+	record("resumed")
+	got := restart()
+	if got.Status != domain.TaskCompleted || got.CompletedAttemptID != next.identity.AttemptID || got.CompletedAt == nil {
+		t.Fatal("重启没有结清协作汇总", got.Status)
+	}
+	if task := restart(); task.CompletedAt == nil || !task.CompletedAt.Equal(*got.CompletedAt) {
+		t.Fatal("重复启动改变了完成记录")
+	}
 }
