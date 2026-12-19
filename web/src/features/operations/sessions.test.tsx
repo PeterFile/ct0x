@@ -45,6 +45,7 @@ it("只请求当前选择的会话，缺失窗口不能沿用上一会话的占�
   rerender(<OperationsPanel {...props} revision={1} />);
   await waitFor(() => expect(request.mock.calls.filter(([url]) => url === path)).toHaveLength(2));
   expect(screen.getByLabelText("选择会话")).toHaveValue("first");
+  expect(screen.getByText("选择会话")).toHaveClass("sr-only");
   fireEvent.change(screen.getByLabelText("选择会话"), { target: { value: "second" } });
   expect(await screen.findByText("暂无可核对的上下文回执")).toBeVisible();
   expect(screen.queryByRole("meter")).toBeNull();
