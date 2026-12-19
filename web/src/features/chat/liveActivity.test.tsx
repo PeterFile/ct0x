@@ -575,3 +575,22 @@ it("委派失败保留终态但不插入聊天，结果未知时仍需核对", (
   expect(end("failed")).toMatchObject({ state: "failed", closed: true, parts: [] });
   expect(end("unknown")?.parts).toMatchObject([{ kind: "receipt" }]);
 });
+
+it("增员和子区入口插在同一流式回复之前，续写和发布不改变顺序", () => {
+  const send = liveRun();
+  const history = [{ at: 1, text: "创建两位成员" }];
+  const renderRow = (row: typeof history[number]) => <article key={row.at}>{row.text}</article>;
+  const first = send(1, { text: "先安排分工。" });
+  const view = render(<LiveActivity {...props} history={history} activity={first}>{renderRow}</LiveActivity>);
+  const reply = screen.getByText("先安排分工。").closest("article");
+  const at = Date.now() + 1;
+  const updates = [...history, { at, text: "已添加开发" }, { at: at + 1, text: "已添加体验" }, { at: at + 2, text: "子区" }];
+  view.rerender(<LiveActivity {...props} history={updates} activity={send(2, { tools: [read] })}>{renderRow}</LiveActivity>);
+  expect(screen.getAllByRole("article").at(-1)).toBe(reply);
+  view.rerender(<LiveActivity {...props} history={updates} activity={send(3, { text: "任务已排队。" })}>{renderRow}</LiveActivity>);
+  expect(screen.getAllByRole("article").at(-1)).toBe(reply);
+  expect(reply).toHaveTextContent("先安排分工。任务已排队。");
+  const posted = [...updates, { at: at + 3, text: "先安排分工。任务已排队。" }];
+  view.rerender(<LiveActivity {...props} history={posted} activity={send(4, { closed: true, state: "succeeded" })}>{renderRow}</LiveActivity>);
+  expect(screen.getAllByRole("article").map(row => row.textContent)).toEqual(posted.map(row => row.text));
+});

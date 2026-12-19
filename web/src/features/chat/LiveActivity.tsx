@@ -42,7 +42,7 @@ function segments(activity: ReadonlyMap<string, LiveRunActivity>, history: reado
     const receipt = run.state !== "succeeded" ? run.parts.find(part => part.kind === "receipt") : undefined;
     const first = fragments[0] ?? tools[0] ?? receipt;
     if (!first) continue;
-    let slot = 0;
+    let slot = fragments.length ? history.length : 0;
     while (slot < history.length && history[slot].at <= first.at) slot++;
     result.push({ slot, run, first, receipt, text: fragments.map(part => part.value).join(""), tools: tools.map(part => part.tool) });
   }
@@ -275,7 +275,7 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, admi
     const member = labels.get(run.member_id)?.recipient ?? "成员";
     const stopped = receipt?.discardedText && (run.state === "aborted" || run.state === "aborted_after_crash");
     return <article className="live-run" data-state={run.state} data-turn={run.turn_id} data-part={first.order} data-compact={!text}
-      key={run.turn_id + "-" + first.order}>
+      key={run.turn_id}>
       {text && (run.closed ? <Avatar id={run.member_id} /> : <ActiveAvatar member={names.get(run.member_id)} id={run.member_id} name={member} />)}
       <div>
         <header>
@@ -303,7 +303,7 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, admi
     while (next < runs.length && runs[next].slot === slot) next++;
     if (next > start) {
       const first = runs[start];
-      timeline.push(<section className="live-activity" aria-label="当前运行" key={`live:${first.run.turn_id}:${first.first.order}`}>
+      timeline.push(<section className="live-activity" aria-label="当前运行" key={`live:${first.run.turn_id}`}>
         {runs.slice(start, next).map(renderRun)}
       </section>);
     }
