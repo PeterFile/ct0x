@@ -94,8 +94,8 @@ function SessionDetail({ session, path, context, write }: { session: Session; pa
   const pending = session.compaction_state === "requested";
   const recovered = session.compaction_state === "replaced";
   return <article className="session-detail">
-    <div className="session-line">
-      <Avatar id={session.member_id} size={32} />
+    <div className="session-line session-head">
+      <Avatar id={session.member_id} size={24} />
       <h3>{context.members.find(m => m.id === session.member_id)?.name || "成员不可见"}</h3>
       <small>{session.provider_id} · {session.task_id ? "任务" : "聊天"} · 第 {session.generation} 代</small>
     </div>
@@ -106,7 +106,7 @@ function SessionDetail({ session, path, context, write }: { session: Session; pa
     <section className="session-history" aria-label="压缩历史">
       <div className="session-line">
         <h4>压缩历史</h4>
-        {!session.archived_at && !pending && !recovered && <button type="button" disabled={write.busy} onClick={() => void write.send<Session>(
+        {!session.archived_at && !pending && !recovered && <button type="button" className="session-compact-button" disabled={write.busy} onClick={() => void write.send<Session>(
           path + "/compact", "POST", null, "压缩请求已送达。",
         )}>请求压缩会话</button>}
       </div>
@@ -135,7 +135,8 @@ function SessionPage({ context, write, path, items }: {
   const current = items.find(item => item.id === selected) ?? items[0];
   const names = new Map(context.members.map(member => [member.id, member.name]));
   return <>
-    {items.length > 1 && <label>选择会话
+    {items.length > 1 && <label className="session-select">
+      <span className="sr-only">选择会话</span>
       <select value={current.id} onChange={event => setSelected(event.target.value)}>
         {items.map(item => <option key={item.id} value={item.id}>
           {names.get(item.member_id) || "成员不可见"} · {item.task_id ? "任务 " + item.task_id.slice(0, 8) : "聊天"} · 第 {item.generation} 代 · {item.id.slice(0, 8)}
