@@ -10,3 +10,10 @@
 .status-mark[data-state=transferred] { color: var(--color-accent); }
 .status-mark[data-state=running] { transform: rotate(-90deg); }
 .message-task .status-mark { margin-right: 4px; }
+@media (prefers-reduced-motion: no-preference) {
+  .status-mark[data-state=running] circle {
+    transform-origin: 8px 8px;
+    animation: task-spin 1s linear infinite;
+  }
+}
+@keyframes task-spin { to { transform: rotate(1turn); } }
