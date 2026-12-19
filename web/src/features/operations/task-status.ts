@@ -1,7 +1,7 @@
 import type { Task, TaskStatus } from "../../api/types";
 
 export const taskStates: Record<TaskStatus, string> = {
-  queued: "待开始", running: "进行中", waiting_answer: "等待你", blocked: "已受阻", partial: "部分完成", awaiting_review: "待验收",
+  queued: "待开始", running: "进行中", waiting_answer: "等待你", blocked: "已受阻", partial: "部分完成", awaiting_review: "部分完成",
   completed: "已完成", stopped: "已停止", failed: "执行失败",
 };
 

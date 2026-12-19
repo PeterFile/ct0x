@@ -45,8 +45,15 @@ const outcomeSchema = `CREATE TABLE IF NOT EXISTS task_owner_reports (
  ) STRICT;
  CREATE INDEX IF NOT EXISTS idx_owner_reports_task ON task_owner_reports(project_id,channel_id,task_id,assignment_id,seq);`
 
-const taskOutcome = `SELECT CASE WHEN e.outcome='completed' AND (e.author_attempt_id<>t.active_attempt_id OR e.task_revision<>t.revision)
- THEN 'awaiting_review' ELSE e.outcome END
+const taskOutcome = `SELECT CASE
+ WHEN e.outcome='awaiting_review' THEN 'partial'
+ WHEN e.outcome='completed' AND (e.task_revision<>t.revision OR
+ (e.author_attempt_id<>t.active_attempt_id AND NOT (
+ EXISTS (SELECT 1 FROM turns x JOIN wakeups w ON w.id=x.wakeup_id WHERE x.id=a.turn_id
+ AND w.reason='delegation_report' AND w.id='` + domain.DelegationBatchIDPrefix + `'||e.author_turn_id)
+ AND NOT EXISTS (SELECT 1 FROM task_work_delegations d WHERE d.task_id=t.id AND d.assignment_id=e.assignment_id
+ AND d.task_revision=t.revision AND NOT EXISTS (SELECT 1 FROM task_work_reports r WHERE r.delegation_id=d.id AND r.kind='delivered'))
+ ))) THEN 'partial' ELSE e.outcome END
  FROM task_owner_reports e JOIN attempts a ON a.id=t.active_attempt_id AND a.assignment_id=e.assignment_id
  WHERE e.task_id=t.id AND e.project_id=t.project_id AND e.channel_id=t.channel_id
  ORDER BY e.seq DESC LIMIT 1`
@@ -87,7 +94,7 @@ const taskPhase = `CASE
 	WHEN ` + taskWakeupPending + ` THEN 'queued'
 	WHEN EXISTS (SELECT 1 FROM attempts a WHERE a.id=t.active_attempt_id AND a.state IN (
 		'not_started','failed','aborted','truncated','failed_reconciled','aborted_after_crash')) THEN 'failed'
-	WHEN (` + taskOutcome + `) IN ('partial','awaiting_review') THEN (` + taskOutcome + `)
+	WHEN (` + taskOutcome + `) ='partial' THEN 'partial'
  WHEN t.active_attempt_id IS NOT NULL OR EXISTS (SELECT 1 FROM task_work_inputs i JOIN assignments a ON a.id=i.assignment_id
 		WHERE i.task_id=t.id AND i.task_revision=t.revision AND i.status='pending' AND a.status='active') THEN 'blocked'
 	ELSE 'queued' END`
