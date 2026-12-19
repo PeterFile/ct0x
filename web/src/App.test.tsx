@@ -534,8 +534,9 @@ describe("原生工作台", () => {
     fireEvent.click(screen.getByRole("button", { name: "频道管理" }));
     expect(screen.getByRole("complementary", { name: "频道详情" })).toBeVisible();
     const tabs = within(screen.getByRole("navigation", { name: "频道侧栏" }));
+    const tabLabels: Record<string, string> = { 任务: "任务", 频道管理: "成员", 会话: "会话" };
     for (const name of ["任务", "频道管理", "会话"]) {
-      expect(tabs.getByRole("button", { name })).not.toHaveTextContent(name);
+      expect(tabs.getByRole("button", { name })).toHaveTextContent(tabLabels[name]);
     }
     const actions = screen.getByRole("button", { name: "频道设置" }).closest("header")!;
     expect(within(actions).getByRole("button", { name: "添加成员" })).toHaveTextContent(/^$/);
@@ -1698,8 +1699,10 @@ it("支持子区右侧分栏浏览、偏好持久化、与任务和成员并排�
     fireEvent.click(screen.getByRole("button", { name: "频道管理" }));
     expect(shell).toHaveAttribute("data-context", "members");
     expect(draft).toHaveValue("子区草稿");
-    fireEvent.click(tools.getByRole("button", { name: "频道侧栏" }));
+    expect(tools.queryByRole("button", { name: "频道侧栏" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "关闭详情" }));
     expect(shell).not.toHaveAttribute("data-context");
+    expect(tools.getByRole("button", { name: "频道侧栏" })).toBeVisible();
     expect(splitPane).toBeVisible();
 
     resize(1440);

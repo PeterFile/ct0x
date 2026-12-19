@@ -537,10 +537,12 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const navigation = sidebarOpen && <nav className="channel-tabs" aria-label="频道侧栏">
     {(["tasks", "members", "sessions"] as const).map(key => {
       const label = key === "members" ? "频道管理" : channelPanels[key];
+      const text = key === "members" ? "成员" : channelPanels[key];
       return <button type="button" key={key} aria-label={label} data-tip={label} aria-pressed={sidebarPage === key}
         aria-description={key === "tasks" ? pendingLabel : undefined} onClick={() => { if (sidebarPage !== key) showSidebar(key); }}>
-        <Icon name={key} size={17} />
-        {key === "tasks" && pending > 0 && <span aria-hidden="true">{pending}</span>}
+        <Icon name={key} size={15} />
+        <span className="channel-tab-label">{text}</span>
+        {key === "tasks" && pending > 0 && <span className="channel-tab-count" aria-hidden="true">{pending}</span>}
       </button>;
     })}
   </nav>;
@@ -756,12 +758,13 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           </div>}
         </div> : channelTool("history")}
         <Subareas key={path} context={subareas} onBrowse={() => { setSubareaChannel(path); invalidate("task"); }} />
-        <button type="button" className="icon-button" aria-label="频道侧栏" data-tip={sidebarOpen ? "收起频道侧栏" : "打开频道侧栏"}
-          aria-expanded={sidebarOpen} aria-controls="channel-context" aria-description={pendingLabel}
-          onClick={() => sidebarOpen ? closeContext() : showSidebar("tasks")}>
-          <Icon name="panelRight" size={20} />
+        {!sidebarOpen && <button type="button" className="channel-tool-pill" aria-label="频道侧栏" data-tip="打开任务与频道侧栏"
+          aria-expanded={false} aria-controls="channel-context" aria-description={pendingLabel}
+          onClick={() => showSidebar("tasks")}>
+          <Icon name="tasks" size={15} />
+          <span>任务</span>
           {pending > 0 && <span className="notification-count">{pending}</span>}
-        </button>
+        </button>}
       </nav>}
     </header>}
     chat={<>
