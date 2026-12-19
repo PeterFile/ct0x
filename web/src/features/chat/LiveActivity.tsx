@@ -42,8 +42,13 @@ function segments(activity: ReadonlyMap<string, LiveRunActivity>, history: reado
     const receipt = run.state !== "succeeded" ? run.parts.find(part => part.kind === "receipt") : undefined;
     const first = fragments[0] ?? tools[0] ?? receipt;
     if (!first) continue;
-    let slot = fragments.length ? history.length : 0;
+    let slot = 0;
     while (slot < history.length && history[slot].at <= first.at) slot++;
+    while (fragments.length && slot < history.length) {
+      const message = history[slot].message;
+      if (!message?.subarea_entry && !(message?.source_kind === "platform" && message.sender_id !== "platform")) break;
+      slot++;
+    }
     result.push({ slot, run, first, receipt, text: fragments.map(part => part.value).join(""), tools: tools.map(part => part.tool) });
   }
   return result.sort((a, b) => a.slot - b.slot || a.first.order - b.first.order);
