@@ -511,35 +511,6 @@ button.active-avatar:is(:hover, :active, [aria-expanded=true]) { background: tra
 .live-run > :is(.active-avatar, .member-avatar-menu) { margin-top: 2px; align-self: start; }
 .live-progress > .member-avatar-menu { align-self: center; }
 
-:is(.member-avatar, .active-avatar)[data-action] { position: relative; }
-:is(.member-avatar, .active-avatar)[data-action]:is(:hover, :focus-visible)::after {
-  content: attr(data-action);
-  position: absolute;
-  z-index: var(--layer-heading);
-  left: calc(100% + 6px);
-  top: 50%;
-  transform: translateY(-50%);
-  background: var(--color-canvas);
-  color: var(--color-heading);
-  border: var(--border-strong);
-  border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-sm);
-  padding: 5px 9px;
-  font-size: var(--text-meta);
-  line-height: 1.5;
-  white-space: nowrap;
-  width: max-content;
-  max-width: min(200px, 100vw - 110px);
-  text-overflow: ellipsis;
-  overflow: hidden;
-  pointer-events: none;
-}
-.member-row .member-avatar[data-action]::after, .live-run .active-avatar[data-action]::after {
-  top: auto;
-  bottom: calc(100% + 5px);
-  left: 0;
-  transform: none;
-}
 @media (prefers-reduced-motion: no-preference) {
   .avatar-figure, .avatar-eyes, .avatar-mouth, .avatar-mark { transform-box: fill-box; transform-origin: center; }
   [data-mood=idle] .avatar-eyes { animation: avatar-blink 5s infinite; }

@@ -8,7 +8,7 @@
 }
 .ws-titlebar, .ws-title, .ws-titlebar nav, .ws-account, .ws-settings-nav button,
 .im-chat-header, .im-chat-summary, .channel-nav, .im-context-header { display: flex; align-items: center; }
-.ws-titlebar { grid-area: 1 / 1 / 2 / -1; justify-content: flex-end; padding-inline: 8px; position: relative; }
+.ws-titlebar { grid-area: 1 / 1 / 2 / -1; justify-content: flex-end; padding-inline: 8px 22px; position: relative; }
 .ws-title { position: absolute; left: 50%; transform: translateX(-50%); gap: 7px; max-width: calc(100% - 560px); font-weight: var(--weight-semibold); font-size: var(--text-compact); color: var(--color-secondary); }
 .ws-title > span, .im-chat-summary :is(h2, p), .channel-search span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ws-titlebar .icon-button { width: 32px; height: 24px; border-radius: var(--radius-sm); }
@@ -54,6 +54,7 @@
 .notification-button .notification-count, .tree-channel .notification-count { position: static; box-shadow: none; }
 .workspace-link [data-route="journal"] .notification-count { background: var(--color-warning); color: var(--color-warning-ink); }
 @media (max-width: 50rem) {
+  .ws-titlebar { padding-right: 8px; }
   .ws-title { position: static; transform: none; margin-right: auto; min-width: 0; max-width: none; }
   .ws-titlebar nav { flex: none; }
   .notification-button { min-height: 32px; padding-inline: 5px; }
@@ -65,29 +66,10 @@
   gap: 2px;
   margin-right: 4px;
 }
-.ws-titlebar [data-tip] { position: relative; }
-.ws-titlebar [data-tip]:is(:hover, :focus-visible)::after {
-  content: attr(data-tip);
-  position: absolute;
-  z-index: calc(var(--layer-heading) + 4);
-  top: calc(100% + 8px);
-  right: 0;
-  width: max-content;
-  padding: 6px 10px;
-  border: var(--border-rule);
-  border-radius: var(--radius-control);
-  background: var(--color-raised);
-  color: var(--color-heading);
-  font-size: var(--text-compact);
-  font-weight: var(--weight-medium);
-  box-shadow: var(--shadow-control);
-  pointer-events: none;
-}
 @media (max-width: 28rem) {
   .ws-titlebar { padding-inline: 4px; }
   .ws-titlebar nav, .project-tools { gap: 0; }
   .ws-titlebar .icon-button { width: 28px; height: 30px; }
-  .ws-titlebar .project-tools [data-tip]::after { right: auto; left: 0; }
   .ws-titlebar [data-route="journal"] { font-size: 0; gap: 0; }
 }
 

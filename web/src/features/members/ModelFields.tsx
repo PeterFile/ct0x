@@ -70,7 +70,7 @@ export function ModelFields({ providers, initial }: { providers: ProviderStatus[
     <input type="hidden" name="model" value={value.model} />
     <input type="hidden" name="thinking" value={value.level} />
     <button ref={trigger} type="button" className="model-trigger" aria-haspopup="dialog" aria-expanded={open}
-      aria-label={value.agent ? "选择 Agent 和模型，当前 " + label : label} title={label}
+      aria-label={value.agent ? "选择 Agent 和模型，当前 " + label : label} data-tip={label}
       onClick={() => setOpen(true)} onKeyDown={event => {
         if (event.key === "ArrowDown") { event.preventDefault(); setOpen(true); }
       }}>

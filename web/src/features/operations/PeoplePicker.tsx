@@ -102,7 +102,7 @@ export function PeoplePicker(props: Props) {
       </select>
     </label>
     <button type="button" className="picker-search" ref={trigger} aria-expanded={open} aria-label={`搜索${label}`}
-      title={`按名称或角色搜索${label}`} onClick={() => {
+      data-tip={`按名称或角色搜索${label}`} onClick={() => {
         setHighlight(value || results("")[0]?.id || "");
         setQuery(open ? undefined : "");
       }}><Icon name="search" size={15} /></button>

@@ -17,7 +17,7 @@ export function ActiveAvatar({ member, id, name, size }: { member?: Member; id: 
   const action = actions.get(id) ?? fallback;
   const hint = name + " · " + (action.detail ?? action.label);
   if (member && member.id === id && work) return <MemberMenu member={member} activity={action} live={{ hint, size }} onRecipient={() => work.onMention(id)} />;
-  return <span className="active-avatar" role="img" aria-label={hint} data-action={hint} tabIndex={0}>
+  return <span className="active-avatar" role="img" aria-label={hint} data-tip={hint} data-action={hint} tabIndex={0}>
     <Avatar id={id} mood={action.mood} size={size} />
   </span>;
 }
@@ -126,7 +126,7 @@ function MemberMenu({ member, onRecipient, activity, live, nameTrigger, classNam
       && !menu.current?.contains(event.relatedTarget) && !inSubmenu(event.relatedTarget)) setOpen(false);
   }}>
     <button type="button" className={isName ? "member-name-trigger" : live ? "active-avatar" : "member-avatar"} ref={trigger} disabled={!enabled}
-      aria-label={profileLabel ?? (isName ? `查看成员 ${identity}` : `成员头像 ${identity}`)} title={hint ? undefined : identity}
+      aria-label={profileLabel ?? (isName ? `查看成员 ${identity}` : `成员头像 ${identity}`)} title={isName && !hint ? identity : undefined} data-tip={!isName && !open && !contextMenu ? hint ?? identity : undefined}
       aria-description={hint} data-action={!isName && !open && !contextMenu ? hint : undefined}
       aria-haspopup="menu" aria-expanded={(open && enabled) || (!!contextMenu && canMention)}
       onClick={() => { setContextMenu(null); setOpen(value => !value); }}

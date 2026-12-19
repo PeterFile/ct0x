@@ -104,7 +104,7 @@ export function ReplyProgress({ message, steps, changes, memberLabel, waitingUnt
   const preview = waiting ? steps.tools?.slice(-12) : undefined;
   const inline = waiting || steps.state !== "succeeded" || !!steps.failed || !!steps.uncertain;
   const progress = <div className="reply-progress" role="group" aria-label="回复步骤">
-    <button type="button" className="reply-trace" aria-haspopup="dialog" title="查看追踪" onClick={() => setTracing(true)}>
+    <button type="button" className="reply-trace" aria-haspopup="dialog" data-tip="查看追踪" onClick={() => setTracing(true)}>
       <span className="sr-only">查看追踪</span>
       <span>{steps.cropped && "已记录 "}{steps.count} 个步骤{steps.cropped && "，部分省略"}</span>
       {!!steps.failed && <span className="reply-failed">{steps.failed} 个失败</span>}
@@ -253,7 +253,7 @@ export function RunControls({ activity, fresh, path, names, onSteer, steerMember
           : <MemberName id={run.member_id}>{target}</MemberName>}
         <LiveStep run={run} target={target} fresh={fresh} waiting={stopping === "waiting"} />
         {ongoing && <div className="live-actions">
-          <button type="button" title={`停止${target}的本轮运行`} aria-label={stopLabel} disabled={stopping === "pending" || !fresh}
+          <button type="button" data-tip={`停止${target}的本轮运行`} aria-label={stopLabel} disabled={stopping === "pending" || !fresh}
             onClick={() => void stop(run)}>
             <Icon name="stop" size={15} /><span>{stopLabel}</span>
           </button>

@@ -146,7 +146,7 @@ export function WorkMenu({ member, onRecipient, close }: { member: Member; onRec
       <div className="profile-banner-tint" style={{ backgroundColor: identity.tint.color }} aria-hidden="true" />
       <div className="profile-banner-actions" role="presentation">
         {context && <button ref={moreButton} type="button" role="menuitem" tabIndex={-1}
-          className="icon-button profile-action-circle" aria-label="更多操作" title="更多操作"
+          className="icon-button profile-action-circle" aria-label="更多操作" data-tip="更多操作"
           aria-haspopup="menu" aria-expanded={moreOpen}
           onClick={() => setMoreOpen(value => !value)}
           onKeyDown={event => {
@@ -159,7 +159,7 @@ export function WorkMenu({ member, onRecipient, close }: { member: Member; onRec
           <Icon name="more" size={16} />
         </button>}
         <button type="button" role="menuitem" tabIndex={-1}
-          className="icon-button profile-action-circle work-close" aria-label="关闭成员资料" title="关闭成员资料"
+          className="icon-button profile-action-circle work-close" aria-label="关闭成员资料" data-tip="关闭成员资料"
           onClick={close}>
           <Icon name="close" size={16} />
         </button>

@@ -8,9 +8,25 @@ async page => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await button(page, "测试").click();
   await button(page, "群").click();
+  const tip = page.getByRole("tooltip");
+  const checkTip = async (name, side) => {
+    const trigger = button(page, name);
+    if (await trigger.getAttribute("title") !== null) throw Error(name + "仍使用浏览器默认提示");
+    await trigger.hover();
+    await tip.filter({ hasText: name }).waitFor();
+    if (await tip.getAttribute("data-side") !== side) throw Error(name + "提示方向错误");
+    const box = await tip.boundingBox();
+    if (!box || box.x < 0 || box.y < 0 || box.x + box.width > 1280 || box.y + box.height > 800) throw Error(name + "提示超出窗口");
+  };
+  await checkTip("收件箱", "below");
+  await page.screenshot({ path: "inbox-tip.png" });
+  await checkTip("添加附件", "above");
+  await page.screenshot({ path: "composer-tip.png" });
   await input.fill("频道草稿");
   await button(page, "子区").press("Enter");
   await menu.getByRole("searchbox").waitFor();
+  await checkTip("关闭子区", "below");
+  await page.screenshot({ path: "dialog-tip.png" });
   await page.keyboard.press("Escape");
   await menu.waitFor({ state: "hidden" });
   if (!await button(page, "子区").evaluate(el => el === document.activeElement)) throw Error("关闭弹窗未返回子区按钮");

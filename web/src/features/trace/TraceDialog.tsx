@@ -128,7 +128,7 @@ function Playback({ span, timeline }: { span: number; timeline: RefObject<HTMLOL
       if (position >= span) setPosition(0);
       setPlaying(!playing);
     }}>{playing ? "暂停" : "回放"}</button>
-    <button type="button" className="button-ghost" disabled={!span} aria-label="回到起点" title="回到起点" onClick={() => seek(0)}>
+    <button type="button" className="button-ghost" disabled={!span} aria-label="回到起点" data-tip="回到起点" onClick={() => seek(0)}>
       <Icon name="back" size={16} />
     </button>
     <select aria-label="回放速度" value={speed} disabled={!span} onChange={event => setSpeed(Number(event.target.value))}>
