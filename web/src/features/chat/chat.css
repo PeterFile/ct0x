@@ -509,17 +509,61 @@
   padding: 5px 8px;
   min-height: 44px;
 }
-.composer-line > .icon-button {
+.composer-file-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+.composer-line > .icon-button,
+.composer-file-wrap > .icon-button {
   width: 30px;
   height: 30px;
   border-radius: var(--radius-sm);
   color: var(--color-muted);
 }
 .composer-line > .icon-button:hover:not(:disabled),
-.composer-line > .icon-button[aria-expanded=true] {
+.composer-line > .icon-button[aria-expanded=true],
+.composer-file-wrap > .icon-button:hover:not(:disabled),
+.composer-file-wrap > .icon-button[aria-expanded=true] {
   background: var(--color-hover-strong);
   color: var(--color-heading);
 }
+.composer-file-popover {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  z-index: var(--layer-popover);
+  display: grid;
+  gap: 2px;
+  min-width: 156px;
+  padding: 4px;
+  background: var(--color-floating);
+  border: var(--border-strong);
+  border-radius: var(--radius-control);
+  box-shadow: var(--overlay-shadow);
+}
+.composer-file-popover button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  font-size: var(--text-compact);
+  font-weight: var(--weight-normal);
+  text-align: left;
+}
+.composer-file-popover button svg { color: var(--color-muted); }
+.composer-file-popover button:hover:not(:disabled) {
+  background: var(--color-hover-strong);
+  color: var(--color-heading);
+}
+.composer-file-popover button:hover:not(:disabled) svg { color: var(--color-heading); }
 .composer-line > .composer-send {
   width: auto;
   min-width: 30px;
@@ -581,32 +625,6 @@
   text-overflow: ellipsis;
   overflow: hidden;
   white-space: nowrap;
-}
-.composer-line > .composer-shortcut {
-  position: relative;
-  width: auto;
-  min-width: 30px;
-  padding: 0 7px;
-  border-radius: var(--radius-sm);
-  color: var(--color-muted);
-  white-space: nowrap;
-}
-.composer-shortcut-text {
-  font-size: var(--text-meta);
-  font-weight: var(--weight-medium);
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-  white-space: nowrap;
-}
-.composer-shortcut:has(:focus-visible) { background: var(--color-selected-strong); }
-.composer-shortcut select {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  cursor: pointer;
-  padding: 0;
 }
 
 .composer-context {

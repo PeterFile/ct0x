@@ -674,10 +674,10 @@ describe("原生工作台", () => {
     fireEvent.click(screen.getByRole("button", { name: "取消引用" }));
     expect(input).toHaveValue("保留的回复");
     fireEvent.click(within(original).getByRole("button", { name: "回复" }));
-    fireEvent.click(screen.getByRole("button", { name: "提及成员" }));
+    fireEvent.change(input, { target: { value: "保留的回复 @" } });
     fireEvent.click(await screen.findByRole("button", { name: "林青 · 后端" }));
     fireEvent.click(screen.getByRole("button", { name: "发送" }));
-    await waitFor(() => expect(writes[0]?.body).toEqual({ content: "保留的回复", reply_to_message_id: message.id, recipient_member_ids: ["m2"] }));
+    await waitFor(() => expect(writes[0]?.body).toEqual({ content: "保留的回复 @林青", reply_to_message_id: message.id, recipient_member_ids: ["m2"] }));
     fireEvent.click(await screen.findByRole("button", { name: message.content }));
     expect(original).toHaveAttribute("data-located", "true");
   });

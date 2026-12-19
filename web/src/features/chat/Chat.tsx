@@ -26,16 +26,14 @@ import { answerQuote, canReply, clearSentAnswer, hasMention, matchAnswer, pendin
 import { attachmentText, clearSentDraft, draftAttachmentIDs, draftChanged, draftContent, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "./draft";
 import type { Draft, Quote, TaskReference } from "./draft";
 import type { ChatUpload } from "./uploads";
-import { ReferenceList, ReferencePicker, SyncMessage } from "./References";
+import { ReferenceDialog, ReferenceList, SyncMessage } from "./References";
 import { taskStatusLabel } from "../operations/task-status";
 import "./chat.css";
 
-const shortcutKey = "aw:v1:composer-shortcut";
 const maxReferences = 16;
 const mentionPattern = /(?:^|[\s\p{P}])@([^\s@\p{P}]*)$/u;
 const taskTriggerPattern = /(?:^|[\s\p{P}])#([^\s#]*)$/u;
 const urlPrefixPattern = /[a-z][a-z0-9+.-]*:\/\/\S*$/i;
-type SendShortcut = "enter" | "modifier";
 type TriggerToken = { start: number; end: number; filter: string };
 type Picker =
   | { kind: "member"; mention?: TriggerToken; selected?: string }
@@ -157,7 +155,8 @@ export function Chat({
   const messagesPath = `${path}/messages`;
   const [draft, setDraft] = useState(() => readLocal(draftKey, emptyDraft));
   const [failure, setFailure] = useState("");
-  const [shortcut, setShortcut] = useState(() => readLocal<SendShortcut>(shortcutKey, "enter"));
+  const [fileMenuOpen, setFileMenuOpen] = useState(false);
+  const [referenceOpen, setReferenceOpen] = useState(false);
   const [syncId, setSyncId] = useState<string>();
   const [preview, setPreview] = useState<PreviewReference>();
   const [messageMenu, setMessageMenu] = useState<{ id: string; x: number; y: number; groups: ContextMenuGroup[] } | null>(null);
@@ -219,6 +218,8 @@ export function Chat({
   }, [seen, inbox?.through_message_id, onRead]);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const fileMenuWrap = useRef<HTMLDivElement>(null);
+  const fileButton = useRef<HTMLButtonElement>(null);
   const pickerList = useRef<HTMLDivElement>(null);
   const handledMention = useRef(0);
   const handledTaskReference = useRef(0);
@@ -295,7 +296,30 @@ export function Chat({
 
   useEffect(() => {
     setPicker(null);
+    setFileMenuOpen(false);
+    setReferenceOpen(false);
   }, [path, subareaId]);
+
+  useEffect(() => {
+    if (!fileMenuOpen) return;
+    function onPointerDown(event: PointerEvent) {
+      if (event.target instanceof Node && fileMenuWrap.current?.contains(event.target)) return;
+      setFileMenuOpen(false);
+    }
+    function onKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setFileMenuOpen(false);
+      fileButton.current?.focus();
+    }
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [fileMenuOpen]);
 
   useEffect(() => {
     if (!policyAttempt && (picker?.kind === "member" || draft.recipients.length)) setPolicyAttempt(1);
@@ -429,10 +453,8 @@ export function Chat({
       }
       return;
     }
-    if ((shortcut === "enter" && !modifier) || (shortcut === "modifier" && modifier)) {
-      event.preventDefault();
-      if (!event.repeat) event.currentTarget.form?.requestSubmit();
-    }
+    event.preventDefault();
+    if (!event.repeat) event.currentTarget.form?.requestSubmit();
   }
 
   async function send(steer_turn_id?: string) {
@@ -786,12 +808,26 @@ export function Chat({
             {failure && <p role="alert">{failure}</p>}
           </div>}
           <div className="composer-line">
-            <button type="button" className="icon-button" aria-label="添加附件" data-tip="添加附件" onClick={() => fileInput.current?.click()}>
-              <Icon name="plus" size={18} />
-            </button>
-            <ReferencePicker path={path} subareaId={subareaId} selected={draft.references}
-              onSelect={item => storeDraft({ ...draft, references: [...(draft.references ?? []), item],
-                quote: draft.quote?.answer?.automatic ? undefined : draft.quote })} />
+            <div className="composer-file-wrap" ref={fileMenuWrap}>
+              <button ref={fileButton} type="button" className="icon-button" aria-label="文件" data-tip="文件"
+                aria-haspopup="menu" aria-expanded={fileMenuOpen} onClick={() => setFileMenuOpen(open => !open)}>
+                <Icon name="paperclip" size={16} />
+              </button>
+              {fileMenuOpen && <div className="composer-file-popover" role="menu" aria-label="文件操作">
+                <button type="button" role="menuitem" onClick={() => {
+                  setFileMenuOpen(false);
+                  fileInput.current?.click();
+                }}>
+                  <Icon name="plus" size={15} /><span>添加附件</span>
+                </button>
+                <button type="button" role="menuitem" disabled={referencesFull} onClick={() => {
+                  setFileMenuOpen(false);
+                  setReferenceOpen(true);
+                }}>
+                  <Icon name="file" size={15} /><span>引用文件或任务</span>
+                </button>
+              </div>}
+            </div>
             <input ref={fileInput} type="file" multiple hidden aria-label="选择附件文件" onChange={event => {
               const input = event.currentTarget;
               if (input.files?.length) onUpload(input.files);
@@ -816,29 +852,20 @@ export function Chat({
                 const next = { ...draft, content, ordinary: content ? draft.ordinary : undefined };
                 storeDraft({ ...next, quote: matchAnswer(path, next, feed.items.at(-1), decisionsByMessage) });
               }} />
-            <button type="button" className="icon-button" aria-label="提及成员" data-tip="提及成员" aria-expanded={!!memberPicker}
-              onClick={() => {
-                if (memberPicker) setPicker(null);
-                else openPicker();
-                textarea.current?.focus();
-              }}><Icon name="at" size={18} /></button>
-            <label className="icon-button composer-shortcut" data-tip={shortcut === "enter" ? "Enter 发送" : "⌘ / Ctrl + Enter 发送"}>
-              <span className="composer-shortcut-text" aria-hidden="true">{shortcut === "enter" ? "↵" : "⌘↵"}</span>
-              <select aria-label="发送快捷键" value={shortcut} onChange={event => {
-                const next = event.currentTarget.value as SendShortcut;
-                writeLocal(shortcutKey, next);
-                setShortcut(next);
-              }}>
-                <option value="enter">Enter 发送</option>
-                <option value="modifier">⌘ / Ctrl + Enter 发送</option>
-              </select>
-            </label>
             <button className="icon-button composer-send" disabled={!canSend} aria-label={actionLabel} data-tip={actionLabel}>
               {pending && !writing ? actionLabel : <Icon name="up" size={16} />}
             </button>
           </div>
         </form>}
     </div>)}
+    {referenceOpen && <ReferenceDialog path={path} subareaId={subareaId} selected={draft.references}
+      onClose={() => { setReferenceOpen(false); textarea.current?.focus(); }}
+      onSelect={item => {
+        storeDraft({ ...draft, references: [...(draft.references ?? []), item],
+          quote: draft.quote?.answer?.automatic ? undefined : draft.quote });
+        setReferenceOpen(false);
+        textarea.current?.focus();
+      }} />}
     {syncId && <SyncMessage names={names} path={path} messageId={syncId} close={() => setSyncId(undefined)} />}
     {preview && <FilePreview reference={preview} onClose={() => setPreview(undefined)} />}
     {messageMenu && <ContextMenu key={messageMenu.id} x={messageMenu.x} y={messageMenu.y} label="消息操作" groups={messageMenu.groups} onClose={() => setMessageMenu(null)} />}

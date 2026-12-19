@@ -83,14 +83,11 @@ it("方向键切换提及对象，输入法确认和选择成员不触发发送�
   fireEvent.compositionStart(input);
   fireEvent.keyDown(input, { key: "Enter" });
   fireEvent.compositionEnd(input);
-  const shortcutSelect = screen.getByRole("combobox", { name: "发送快捷键" });
-  const shortcutLabel = shortcutSelect.closest("label")!;
-  expect(shortcutLabel.querySelector(".composer-shortcut-text")).toHaveTextContent("↵");
-  expect(shortcutLabel).toHaveAttribute("data-tip", "Enter 发送");
-  fireEvent.change(shortcutSelect, { target: { value: "modifier" } });
-  expect(shortcutLabel.querySelector(".composer-shortcut-text")).toHaveTextContent("⌘↵");
-  expect(shortcutLabel).toHaveAttribute("data-tip", "⌘ / Ctrl + Enter 发送");
-  fireEvent.keyDown(input, { key: "Enter" });
+  expect(screen.queryByRole("combobox", { name: "发送快捷键" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "提及成员" })).toBeNull();
+  const composerButtons = Array.from(input.closest(".composer-line")!.querySelectorAll("button"));
+  expect(composerButtons.map(button => button.getAttribute("aria-label"))).toEqual(["文件", "发送"]);
+  fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
   expect(send).toHaveBeenCalledTimes(2);
   expect(send.mock.calls[1][0]).toBe("/api/v1/projects/p1/channels/c1/policy");
   expect(send.mock.calls[1][1].referrerPolicy).toBeUndefined();
@@ -132,10 +129,10 @@ it("输入法组词结束再显示候选，补全句中姓名，重复指定不�
   fireEvent.compositionEnd(input);
   fireEvent.click(screen.getByRole("button", { name: "蓝鲸" }));
   expect(input).toHaveValue("请 @蓝鲸");
-  fireEvent.change(input, { target: { value: sentence } });
-  fireEvent.click(screen.getByRole("button", { name: "提及成员" }));
+  fireEvent.change(input, { target: { value: `${sentence} @` } });
   expect(screen.queryByRole("button", { name: "蓝鲸" })).toBeNull();
   expect(screen.getByRole("button", { name: "林青" })).toBeVisible();
+  fireEvent.change(input, { target: { value: sentence } });
   fireEvent.click(screen.getByRole("button", { name: "成员头像 蓝鲸" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "设为消息接收者" }));
   expect(screen.getAllByRole("button", { name: "移除收件人 蓝鲸" })).toHaveLength(1);
@@ -167,7 +164,7 @@ it("粘贴含姓名的整句只产生文字，手动指定再取消后不再向�
   fireEvent.change(input, { target: { value: sentence } });
   expect(screen.getByText(/未指定收件人/)).toBeVisible();
   expect(screen.queryByRole("button", { name: /移除收件人/ })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "提及成员" }));
+  fireEvent.click(screen.getByRole("button", { name: "选择收件人" }));
   fireEvent.click(screen.getByRole("button", { name: "蓝鲸" }));
   expect(input).toHaveValue(sentence);
   fireEvent.click(screen.getByRole("button", { name: "移除收件人 蓝鲸" }));
@@ -242,7 +239,7 @@ it("按下回车不会把无候选提及、退出或仅限任务的收件人改�
   fireEvent.keyDown(input, { key: "Enter" });
   expect(writes).toEqual([]);
   fireEvent.change(input, { target: { value: sentence } });
-  fireEvent.click(screen.getByRole("button", { name: "提及成员" }));
+  fireEvent.click(screen.getByRole("button", { name: "选择收件人" }));
   fireEvent.click(screen.getByRole("button", { name: "蓝鲸" }));
   for (const current of [[{ ...whale, status: "left" as const }], [{ ...whale, task_id: "t1" }], []]) {
     view.rerender(chat([...current, member]));
@@ -269,10 +266,11 @@ it("首次指定才读取频道策略，名单收紧时复核所有已选身份�
   expect(reads()).toHaveLength(0);
   const input = screen.getByRole("textbox", { name: "消息" });
   fireEvent.change(input, { target: { value: sentence } });
-  fireEvent.click(screen.getByRole("button", { name: "提及成员" }));
+  fireEvent.click(screen.getByRole("button", { name: "选择收件人" }));
   fireEvent.click(screen.getByRole("button", { name: "蓝鲸" }));
-  fireEvent.click(screen.getByRole("button", { name: "提及成员" }));
+  fireEvent.change(input, { target: { value: `${sentence} @` } });
   fireEvent.click(screen.getByRole("button", { name: "林青" }));
+  fireEvent.change(input, { target: { value: sentence } });
   expect(reads()).toHaveLength(1);
   fireEvent.keyDown(input, { key: "Enter" });
   expect(writes).toEqual([]);
@@ -362,7 +360,7 @@ it("频道策略核对失败时保留收件人和正文，重试成功后才允�
   await screen.findByText(message.content);
   const input = screen.getByRole("textbox", { name: "消息" });
   fireEvent.change(input, { target: { value: sentence } });
-  fireEvent.click(screen.getByRole("button", { name: "提及成员" }));
+  fireEvent.click(screen.getByRole("button", { name: "选择收件人" }));
   fireEvent.click(screen.getByRole("button", { name: "蓝鲸" }));
   await readyToSend();
   vi.mocked(fetch).mockRejectedValueOnce(new TypeError("offline"));

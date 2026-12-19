@@ -12,7 +12,9 @@ async page => {
     await route.continue();
   });
   await input.fill("保留草稿");
-  await page.getByRole("button", { name: "添加附件", exact: true }).waitFor();
+  await page.getByRole("button", { name: "文件", exact: true }).click();
+  await page.getByRole("menuitem", { name: "添加附件", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
   await page.locator('input[type="file"]').setInputFiles({ name: chosenName, mimeType: "text/plain", buffer: Buffer.from("真实文件内容") });
   await page.getByRole("list", { name: "附件上传" }).getByText(chosenName).waitFor();
   await page.getByRole("button", { name: "另一个频道", exact: true }).click();

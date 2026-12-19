@@ -20,7 +20,7 @@ async page => {
   };
   await checkTip("收件箱", "below");
   await page.screenshot({ path: "inbox-tip.png" });
-  await checkTip("添加附件", "above");
+  await checkTip("文件", "above");
   await page.screenshot({ path: "composer-tip.png" });
   await input.fill("频道草稿");
   await button(page, "子区").press("Enter");

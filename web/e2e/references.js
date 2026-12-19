@@ -5,13 +5,17 @@ async page => {
   await button("群").click();
   const message = page.getByRole("textbox", { name: "消息", exact: true });
   await message.fill("只讨论这项工作的背景");
-  await button("引用文件或任务").click();
+  const openReference = async () => {
+    await button("文件").click();
+    await page.getByRole("menuitem", { name: "引用文件或任务", exact: true }).click();
+  };
+  await openReference();
   await page.getByRole("searchbox", { name: "搜索项目文件" }).fill("导出");
   await button("项目原目录 · docs/导出.md").click();
   await button("移除引用 项目原目录 · docs/导出.md").click();
-  await button("引用文件或任务").click();
+  await openReference();
   await button("项目原目录 · docs/导出.md").click();
-  await button("引用文件或任务").click();
+  await openReference();
   await button("历史任务").click();
   await page.getByRole("searchbox", { name: "搜索历史任务" }).fill("CSV");
   await page.getByRole("dialog").getByRole("button", { name: /旧版 CSV/ }).click();
