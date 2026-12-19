@@ -52,9 +52,12 @@ async page => {
   await page.getByRole("group", { name: "子区讨论" }).getByRole("textbox").waitFor();
   await page.screenshot({ path: "opened.png" });
   if (!await visible()) throw Error("再次进入详情没有看到最近交付");
+  if (await button(detail, "最新活动").count()) throw Error("已在末尾仍提示跳转");
+  await page.setViewportSize({ width: 1440, height: 540 });
   await events.getByText("创建了任务").scrollIntoViewIfNeeded();
   await button(detail, "最新活动").click();
   if (!await visible()) throw Error("最新活动未定位到最后一次完成");
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.screenshot({ path: "continued-detail.png" });
   await button(page, "关闭详情").click();
   await button(area, "返回主频道").click();
