@@ -6,9 +6,6 @@
   font-size: var(--text-compact);
   transition: border-color var(--motion-fast) var(--motion-ease);
 }
-.channel-todos[data-open="true"] {
-  border-color: var(--color-rule-strong);
-}
 .channel-todos > .channel-todos-toggle {
   width: 100%;
   justify-content: flex-start;
@@ -63,67 +60,4 @@
   font-size: var(--text-micro);
   font-weight: var(--weight-medium);
   font-variant-numeric: tabular-nums;
-}
-.channel-todos-body {
-  padding: 6px;
-  border-top: var(--border-rule);
-}
-.channel-todos ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 2px;
-}
-.channel-todos li {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  min-height: 30px;
-  padding: 5px 8px;
-  border-radius: var(--radius-sm);
-  text-align: start;
-  width: 100%;
-}
-.channel-todos li:has(> button) { padding: 0; }
-.channel-todos li button {
-  background: transparent;
-  border: 0;
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  min-height: 30px;
-  padding: 5px 8px;
-  border-radius: var(--radius-sm);
-  text-align: start;
-  font-size: var(--text-compact);
-  font-weight: var(--weight-normal);
-  color: var(--color-text);
-  white-space: normal;
-  transition:
-    background-color var(--motion-fast) var(--motion-ease),
-    color var(--motion-fast) var(--motion-ease);
-}
-.channel-todos li button:hover:not(:disabled) {
-  background: var(--color-raised);
-  border-color: transparent;
-  color: var(--color-heading);
-}
-.channel-todos-item-title {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.channel-todos small { white-space: nowrap; flex: none; }
-.channel-todos-body > p { margin: 4px 6px; font-size: var(--text-meta); color: var(--color-muted); }
-.channel-todos-body > p[role="alert"] { color: var(--color-danger); }
-.channel-todos li[data-done="true"] .channel-todos-item-title {
-  color: var(--color-muted);
-  text-decoration: line-through;
-}
-.channel-todos li[data-done="true"] small {
-  text-decoration: none;
 }

@@ -77,7 +77,7 @@ async page => {
   await button(page, "频道侧栏").click();
   const tabs = page.getByRole("navigation", { name: "频道侧栏" });
   await button(tabs, "任务").waitFor();
-  await button(page, "频道待办").click();
+  if (await button(page, "频道待办").count()) throw Error("仍有单独的频道待办入口");
   await page.screenshot({ path: "sidebar-mobile.png" });
   await button(tabs, "频道管理").click();
   await button(page, "频道设置").click();

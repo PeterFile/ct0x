@@ -153,7 +153,7 @@
   grid-template-columns: minmax(0, 1fr);
 }
 .ops-pick li { min-width: 0; }
-.ops-pick button {
+.ops-pick :is(button, .todo-row) {
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -177,7 +177,7 @@
 .ops-pick button[aria-pressed=true] { background: var(--color-selected); color: var(--color-heading); }
 .ops-pick button[aria-pressed=true] > svg { color: var(--color-accent); }
 .ops-pick small:not(.ui-badge) { font-size: var(--text-compact); }
-.ops[data-section=tasks] .ops-pick button > span {
+.ops[data-section=tasks] .ops-pick :is(button, .todo-row) > span {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -682,7 +682,7 @@
 }
 .ops .task-group > summary::after { order: -1; margin-inline: 0; width: 5px; height: 5px; }
 .ops .task-group[open] > .ops-pick { gap: 0; margin-block-start: 2px; }
-.task-group .ops-pick button {
+.task-group .ops-pick :is(button, .todo-row) {
   min-height: 32px;
   padding: 4px 8px;
   font-size: var(--text-small);

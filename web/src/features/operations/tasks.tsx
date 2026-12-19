@@ -1,4 +1,4 @@
-import { TaskMark } from "./StatusMark";
+import { StatusMark, TaskMark } from "./StatusMark";
 import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
 import { MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
@@ -6,14 +6,15 @@ import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { formatShortDateTime } from "../../ui/format";
 import { DecisionCard } from "../inbox/Inbox";
 import type {
-  Attempt, AttemptInput, Decision, Member, Scope,
+  Attempt, AttemptInput, ChannelTodo, Decision, Member, Scope,
   Task, TaskDetails, TaskInput, TaskWorkInput, WorkInput,
 } from "../../api/types";
 import {
-  badgeTone, channelPath, Data, Facts, Field, Form, id, memberOptions, optional, PickList,
+  badgeTone, channelPath, Data, Facts, Field, Form, id, memberOptions, optional,
   projectPath, RecordView, Select, Submit, TechnicalFacts, timestamp, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
-import { ChannelTodos } from "../chat/ChannelTodos";
+import { useCatalog } from "../../api/queries";
+import "../chat/channel-todos.css";
 import { taskStates, taskStatusLabel, taskStatusState } from "./task-status";
 import { useTaskDrafts, type TaskDraft, type TaskDrafts } from "./task-draft";
 import { summarizeTaskSourceTitle, TaskSourceLink, TaskSourcePicker } from "./TaskSources";
@@ -89,6 +90,7 @@ export function Tasks({ context, write }: ViewProps) {
   const path = channel + "/tasks";
   const createPath = channel + "/subareas";
   const page = usePage<Task>(context, path);
+  const todos = useCatalog<ChannelTodo>(channel + "/todos", context.revision, context.request);
   const localDrafts = useTaskDrafts();
   const drafts = context.taskDrafts ?? localDrafts;
   const [selected, setSelected] = useState<string | null | undefined>(context.focusedTask ?? (!context.focusedDecision && drafts.items.has(createPath) ? null : undefined));
@@ -115,17 +117,30 @@ export function Tasks({ context, write }: ViewProps) {
   }
 
   const membersById = new Map<string, Member>(context.members.map(member => [member.id, member]));
-  const allItems = page.data?.items ?? [];
+  const tasks = page.data?.items ?? [];
+  const byId = new Map(tasks.map(item => [item.id, item]));
+  const allItems = tasks.map(task => ({
+    task, title: task.title, status: task.status, created: task.created_at, label: taskStatusLabel(task), state: taskStatusState(task),
+  } as const));
+  const extra = (todos.data ?? []).flatMap(todo => {
+    const linked = todo.task_id ? byId.get(todo.task_id) : undefined;
+    if (linked?.title === todo.title) return [];
+    const status = linked?.status ?? todo.status ?? (todo.done ? "completed" : "queued");
+    return [{ todo, title: todo.title, status, created: todo.created_at,
+      label: linked ? taskStatusLabel(linked) : taskStates[status], state: linked ? taskStatusState(linked) : status } as const];
+  });
+  const rows = [...allItems, ...extra];
   const trimmed = keyword.trim();
   const q = trimmed.toLocaleLowerCase();
-  const matchedByKeyword = q ? allItems.filter(item => {
-    const assigneeName = item.assignee_member_id ? membersById.get(item.assignee_member_id)?.name : undefined;
-    return [item.title, item.description, assigneeName, taskStatusLabel(item)]
+  const matchedByKeyword = q ? rows.filter(item => {
+    const task = "task" in item ? item.task : undefined;
+    const owner = task?.assignee_member_id && membersById.get(task.assignee_member_id)?.name;
+    return [item.title, task?.description, owner, item.label, "todo" in item ? "待办" : ""]
       .filter(Boolean)
       .join(" ")
       .toLocaleLowerCase()
       .includes(q);
-  }) : allItems;
+  }) : rows;
   const filteredItems = filter === "all"
     ? matchedByKeyword
     : matchedByKeyword.filter(item => filter === "done" ? isTaskDone(item) : !isTaskDone(item));
@@ -135,11 +150,11 @@ export function Tasks({ context, write }: ViewProps) {
     done: matchedByKeyword.filter(isTaskDone).length,
   };
 
-  const groups = new Map<string, Task[]>([
+  const groups = new Map<string, typeof rows>([
     ["等待你", []], ["进行中", []], ["待开始", []], ["需跟进", []], ["已结束", []],
   ]);
   for (const item of filteredItems) {
-    const state = taskStatusState(item);
+    const state = item.state;
     const group = isTaskDone(item) ? "已结束" : state === "waiting_answer" ? "等待你" :
       state === "running" ? "进行中" : state === "queued" ? "待开始" : "需跟进";
     groups.get(group)?.push(item);
@@ -163,29 +178,38 @@ export function Tasks({ context, write }: ViewProps) {
       </div>
     } list={<>
       {context.decisionGroup}
-      <Data {...page}>
-        {allItems.length > 0 && filteredItems.length === 0 ? <div className="task-empty-filter">
+      {todos.error && <p role="alert">待办读取失败：{todos.error}</p>}
+      <Data data={page.data ?? (extra.length ? extra : undefined)} error={page.error}>
+        {rows.length > 0 && filteredItems.length === 0 ? <div className="task-empty-filter">
           <p className="muted">{trimmed ? `没有匹配“${trimmed}”的任务。` : "当前筛选下没有任务。"}</p>
           <button type="button" className="button-link" onClick={() => { setKeyword(""); setFilter("all"); }}>查看全部</button>
-        </div> : !allItems.length ? <p className="ops-empty">当前频道没有任务。</p> :
+        </div> : !rows.length ? todos.data && <p className="ops-empty">当前频道没有任务。</p> :
           Array.from(groups, ([label, items]) => items.length > 0 && <details className="task-group" key={label} open>
             <summary>{label}</summary>
-            <PickList items={items} itemLabel={item => `${item.title} · ${taskStatusLabel(item)}`} selected={selected} menuOpenId={taskMenu?.task.id}
-              onPick={item => setSelected(item.id)} onContextMenu={openTaskContextMenu} onKeyDown={handleTaskRowKeyDown}
-              render={item => {
-                const created = shortTimestamp(item.created_at);
-                const owner = item.assignee_member_id && membersById.get(item.assignee_member_id)?.name;
-                const status = taskStatusLabel(item);
-                return <>
-                  <TaskMark task={item} />
-                  <span className="ops-pick-title" title={[item.title, status, owner].filter(Boolean).join(" · ")}>{item.title}</span>
-                  {created && <time aria-hidden="true" dateTime={item.created_at} title={created}>{created}</time>}
-                </>;
-              }} empty="" />
+            <ul className="ops-pick">
+              {items.map(item => {
+                const task = "task" in item ? item.task : undefined;
+                const taskId = "task" in item ? item.task.id : item.todo.task_id;
+                const key = "task" in item ? item.task.id : "todo:" + item.todo.id;
+                const created = shortTimestamp(item.created);
+                const owner = task?.assignee_member_id && membersById.get(task.assignee_member_id)?.name;
+                const label = `${item.title} · ${item.label}`;
+                const content = <span>
+                  <StatusMark state={item.state} />
+                  <span className="ops-pick-title" title={[label, owner].filter(Boolean).join(" · ")}>{item.title}</span>
+                  {created && <time aria-hidden="true" dateTime={item.created} title={created}>{created}</time>}
+                </span>;
+                return <li key={key}>{taskId ?
+                  <button type="button" aria-label={label} aria-pressed={selected === taskId} data-menu-open={taskMenu?.task.id === taskId || undefined}
+                    onClick={() => setSelected(taskId)}
+                    onContextMenu={task && (event => openTaskContextMenu(task, event))}
+                    onKeyDown={task && (event => handleTaskRowKeyDown(task, event))}>{content}</button> :
+                  <div className="todo-row" role="group" aria-label={label}>{content}</div>}</li>;
+              })}
+            </ul>
           </details>)}
         {page.controls}
       </Data>
-      <ChannelTodos key={path} path={channel} revision={context.revision} onOpenTask={setSelected} />
     </>}>
     {taskPath ? <Data {...detail}>
       {detail.data && <TaskDetailsView key={detail.data.id} context={context} write={write} path={taskPath} task={detail.data} />}

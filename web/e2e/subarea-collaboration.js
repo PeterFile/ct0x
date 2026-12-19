@@ -85,7 +85,6 @@ async page => {
   await inbox.getByText("使用哪个统计周期？", { exact: true }).first().waitFor();
   await button(inbox, "关闭收件箱").click();
   await button(page, "频道侧栏").click();
-  await page.getByRole("button", { name: /频道待办/ }).click();
   await page.getByRole("button", { name: /核对订单导出.*已完成/ }).waitFor();
   await page.screenshot({ path: "completed-todo.png" });
   return "subarea-collaboration-e2e passed";
