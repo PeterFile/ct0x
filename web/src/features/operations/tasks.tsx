@@ -160,6 +160,32 @@ export function Tasks({ context, write }: ViewProps) {
     groups.get(group)?.push(item);
   }
 
+  function taskRows(items: typeof rows) {
+    return <ul className="ops-pick">
+      {items.map(item => {
+        const task = "task" in item ? item.task : undefined;
+        const taskId = "task" in item ? item.task.id : item.todo.task_id;
+        const key = "task" in item ? item.task.id : "todo:" + item.todo.id;
+        const created = shortTimestamp(item.created);
+        const owner = task?.assignee_member_id && membersById.get(task.assignee_member_id)?.name;
+        const label = `${item.title} · ${item.label}`;
+        const content = <span>
+          <StatusMark state={item.state} />
+          <span className="ops-pick-title" title={[label, owner].filter(Boolean).join(" · ")}>{item.title}</span>
+          {created && <time aria-hidden="true" dateTime={item.created} title={created}>{created}</time>}
+        </span>;
+        return <li key={key}>{taskId ?
+          <button type="button" aria-label={label} aria-pressed={selected === taskId} data-menu-open={taskMenu?.task.id === taskId || undefined}
+            onClick={() => setSelected(taskId)}
+            onContextMenu={task && (event => openTaskContextMenu(task, event))}
+            onKeyDown={task && (event => handleTaskRowKeyDown(task, event))}>{content}</button> :
+          <div className="todo-row" role="group" aria-label={label}>{content}</div>}</li>;
+      })}
+    </ul>;
+  }
+
+  const waitingTasks = groups.get("等待你") ?? [];
+  if (context.decisionGroup) groups.delete("等待你");
   const menuOrigin = taskMenu
     ? (taskMenu.task.origin_message_id || undefined) ?? (detail.data?.id === taskMenu.task.id ? detail.data.mandate?.origin_message_id : undefined)
     : undefined;
@@ -177,7 +203,7 @@ export function Tasks({ context, write }: ViewProps) {
         </select>
       </div>
     } list={<>
-      {context.decisionGroup}
+      {context.decisionGroup?.(waitingTasks.length ? taskRows(waitingTasks) : null)}
       {todos.error && <p role="alert">待办读取失败：{todos.error}</p>}
       <Data data={page.data ?? (extra.length ? extra : undefined)} error={page.error}>
         {rows.length > 0 && filteredItems.length === 0 ? <div className="task-empty-filter">
@@ -186,27 +212,7 @@ export function Tasks({ context, write }: ViewProps) {
         </div> : !rows.length ? todos.data && <p className="ops-empty">当前频道没有任务。</p> :
           Array.from(groups, ([label, items]) => items.length > 0 && <details className="task-group" key={label} open>
             <summary>{label}</summary>
-            <ul className="ops-pick">
-              {items.map(item => {
-                const task = "task" in item ? item.task : undefined;
-                const taskId = "task" in item ? item.task.id : item.todo.task_id;
-                const key = "task" in item ? item.task.id : "todo:" + item.todo.id;
-                const created = shortTimestamp(item.created);
-                const owner = task?.assignee_member_id && membersById.get(task.assignee_member_id)?.name;
-                const label = `${item.title} · ${item.label}`;
-                const content = <span>
-                  <StatusMark state={item.state} />
-                  <span className="ops-pick-title" title={[label, owner].filter(Boolean).join(" · ")}>{item.title}</span>
-                  {created && <time aria-hidden="true" dateTime={item.created} title={created}>{created}</time>}
-                </span>;
-                return <li key={key}>{taskId ?
-                  <button type="button" aria-label={label} aria-pressed={selected === taskId} data-menu-open={taskMenu?.task.id === taskId || undefined}
-                    onClick={() => setSelected(taskId)}
-                    onContextMenu={task && (event => openTaskContextMenu(task, event))}
-                    onKeyDown={task && (event => handleTaskRowKeyDown(task, event))}>{content}</button> :
-                  <div className="todo-row" role="group" aria-label={label}>{content}</div>}</li>;
-              })}
-            </ul>
+            {taskRows(items)}
           </details>)}
         {page.controls}
       </Data>

@@ -50,7 +50,7 @@ function setup(providers: unknown[] = []) {
   const items = [decision("p1", "d1"), decision("p2", "d2")];
   const feed = [message];
   const channelDefaults = new Map<string, string>();
-  const options = { dropNextWrite: false, historyPaged: false };
+  const options = { dropNextWrite: false, historyPaged: false, taskStatus: "running" };
   const profiles: unknown[] = [];
   const fetcher = vi.fn(async (source: string, init?: RequestInit) => {
     const url = new URL(source, "http://localhost");
@@ -140,7 +140,7 @@ function setup(providers: unknown[] = []) {
       return page([]);
     }
     if (path === `${c("p1")}/tasks` || path === `${c("p1")}/tasks/t1`) {
-      const task = { ...scope, ...stamp, id: "t1", title: "修复旧版 CSV 导出列顺序", requirement: "兼容旧版 CSV", status: "running", revision: 1, startable: false };
+      const task = { ...scope, ...stamp, id: "t1", title: "修复旧版 CSV 导出列顺序", requirement: "兼容旧版 CSV", status: options.taskStatus, revision: 1, startable: false };
       return path.endsWith("/tasks") ? page([task]) : response(task);
     }
     if (path.endsWith("/history")) {
@@ -1728,4 +1728,21 @@ it("支持子区右侧分栏浏览、偏好持久化、与任务和成员并排�
   } finally {
     vi.stubGlobal("matchMedia", undefined);
   }
+});
+
+it("待你处理同时保留任务入口和独立问题，不重复显示等待你分组", async () => {
+  const { options } = setup();
+  options.taskStatus = "waiting_answer";
+  render(<App />);
+  await openChannel();
+  fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
+  const list = within(screen.getByRole("region", { name: "任务列表" }));
+  const group = within(list.getByRole("region", { name: "待你处理" }));
+  const row = await group.findByRole("button", { name: /修复旧版 CSV.*等待你/ });
+  expect(list.queryByText("等待你")).toBeNull();
+  fireEvent.click(group.getByRole("button", { name: "本频道待决" }));
+  expect(await group.findByRole("article")).toHaveTextContent("支付 / 告警");
+  expect(group.getByRole("textbox", { name: "答复" })).toBeVisible();
+  fireEvent.click(row);
+  expect(await screen.findByRole("region", { name: "任务详情" })).toBeVisible();
 });

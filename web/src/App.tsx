@@ -541,7 +541,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       </button>;
     })}
   </nav>;
-  const decisionGroup = operations === "tasks" && <div className="task-decisions">
+  const decisionGroup = (waitingTasks: ReactNode) => <section className="task-decisions task-group" aria-label="待你处理">
     <div className="channel-todos">
       <button type="button" className="button-ghost channel-todos-toggle" aria-label="本频道待决"
         aria-expanded={panel === "decisions"} onClick={() => setPanel(panel === "decisions" ? "tasks" : "decisions")}>
@@ -550,16 +550,17 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         {pending > 0 && <span className="channel-todos-count">{pending}</span>}
       </button>
     </div>
+    {waitingTasks}
     {panel === "decisions" && <div className="ws-stack">
       {decisions.error && <p role="alert">{decisions.error}</p>}
-      {decisions.data && !channelItems.length && <p className="muted">本频道暂无待决事项</p>}
+      {decisions.data && !channelItems.length && !waitingTasks && <p className="muted">本频道暂无待决事项</p>}
       {channelItems.map(decision => <DecisionCard key={`${decision.id}:${decision.version}`} decision={decision} members={members.data} focused={focusedDecision === decision.id} onAnswer={refreshDecisions} />)}
       {scope?.channel_id && <ChannelReceipts key={path} scope={scope} members={members.data} revision={receiptRevision}
         onOrigin={reopenDecision} onAnswer={refreshDecisions} />}
     </div>}
-  </div>;
+  </section>;
   const operationPanel = Operations && operations ? <Operations key={`${operations}:${page ? "" : path}:${operations === "tasks" ? focusedTask?.ticket : ""}`} section={operations}
-    navigation={page || !sidebarOpen ? undefined : navigation} decisionGroup={decisionGroup}
+    navigation={page || !sidebarOpen ? undefined : navigation} decisionGroup={operations === "tasks" ? decisionGroup : undefined}
     focusedDecision={panel === "decisions" ? focusedDecision : undefined}
     scope={page ? undefined : scope}
     members={page ? emptyMembers : members.data ?? emptyMembers}

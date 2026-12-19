@@ -681,7 +681,7 @@
   cursor: pointer;
 }
 .ops .task-group > summary::after { order: -1; margin-inline: 0; width: 5px; height: 5px; }
-.ops .task-group[open] > .ops-pick { gap: 0; margin-block-start: 2px; }
+.ops .task-decisions > .ops-pick, .ops .task-group[open] > .ops-pick { gap: 0; margin-block-start: 2px; }
 .task-group .ops-pick :is(button, .todo-row) {
   min-height: 32px;
   padding: 4px 8px;
