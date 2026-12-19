@@ -284,3 +284,31 @@ it("任务列表支持右键与键盘上下文菜单，可引用、定位原话�
   );
   expect(screen.queryByRole("menu")).toBeNull();
 });
+
+it("待办与任务共用分组和筛选，关联任务去重且保留详情入口", async () => {
+  const scope = { project_id: "p", channel_id: "c" };
+  const task = { ...scope, id: "task", title: "导出", status: "running" };
+  const request = vi.fn(async (path: string) => {
+    if (path.includes("/todos")) return { items: [
+      { id: "1", title: "记下想法", done: false },
+      { id: "2", title: "归档", done: true },
+      { id: "3", title: "导出", task_id: "task", status: "running" },
+      { id: "4", title: "核对", task_id: "other", status: "blocked" },
+    ] };
+    return path.endsWith("/tasks") ? { items: [task] } : { ...task, id: "other", title: "核对" };
+  });
+  render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
+  const list = within(screen.getByRole("region", { name: "任务列表" }));
+  expect((await list.findByText("记下想法")).closest("details")).toHaveTextContent("待开始");
+  expect(list.getByText("归档").closest("details")).toHaveTextContent("已结束");
+  expect(list.getByText("导出").closest("details")).toHaveTextContent("进行中");
+  expect(list.getByText("核对").closest("details")).toHaveTextContent("需跟进");
+  expect(list.queryByText("频道待办")).toBeNull();
+  expect(list.getByRole("option", { name: "全部 4" })).toBeInTheDocument();
+  fireEvent.change(list.getByRole("combobox"), { target: { value: "active" } });
+  expect(list.queryByText("归档")).toBeNull();
+  fireEvent.change(list.getByRole("searchbox"), { target: { value: "核对" } });
+  expect(list.queryByText("记下想法")).toBeNull();
+  fireEvent.click(list.getByRole("button", { name: "核对 · 已受阻" }));
+  expect(await screen.findByRole("region", { name: "任务详情" })).toBeVisible();
+});
