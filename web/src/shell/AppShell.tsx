@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../Icon";
 import { Avatar } from "../Avatar";
 import type { AppShellProps, ShellNavigation } from "./types";
+import { PaneDivider } from "./PaneDivider";
 import "./shell.css";
 
 const connection = { connecting: "正在连接", live: "在线", offline: "正在重连" };
@@ -184,7 +185,9 @@ export function AppShell({
       <div className="im-header-slot" hidden={!headerVisible} onClickCapture={event => captureOrigin(event.target)}>{header}</div>
       <section id="channel-chat" className="im-chat" aria-label="频道聊天" tabIndex={-1} hidden={!chatVisible}
         onClickCapture={event => captureOrigin(event.target)}>{chat}</section>
+      {subareaVisible && <PaneDivider pane="subarea" />}
       {subareaVisible && subarea}
+      {contextVisible && !narrow && <PaneDivider pane="context" />}
       <aside id="channel-context" className="im-context" aria-label="频道详情" tabIndex={-1} hidden={!contextVisible}>
         {contextLabel ? <section aria-label={contextLabel} key={contextId}>{context}</section> : context}
       </aside>
