@@ -574,7 +574,20 @@
   overflow: hidden;
   white-space: nowrap;
 }
-.composer-shortcut { position: relative; border-radius: var(--radius-sm); }
+.composer-shortcut {
+  position: relative;
+  width: auto;
+  min-width: 34px;
+  padding: 0 7px;
+  border-radius: var(--radius-sm);
+  color: var(--color-muted);
+}
+.composer-shortcut-text {
+  font-size: var(--text-micro);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
 .composer-shortcut:has(:focus-visible) { background: var(--color-selected-strong); }
 .composer-shortcut select {
   position: absolute;

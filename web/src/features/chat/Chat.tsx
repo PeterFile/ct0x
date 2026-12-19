@@ -823,7 +823,7 @@ export function Chat({
                 textarea.current?.focus();
               }}><Icon name="at" size={18} /></button>
             <label className="icon-button composer-shortcut" data-tip={shortcut === "enter" ? "Enter 发送" : "⌘ / Ctrl + Enter 发送"}>
-              <Icon name="keyboard" size={18} />
+              <span className="composer-shortcut-text" aria-hidden="true">{shortcut === "enter" ? "Enter" : "⌘↵"}</span>
               <select aria-label="发送快捷键" value={shortcut} onChange={event => {
                 const next = event.currentTarget.value as SendShortcut;
                 writeLocal(shortcutKey, next);

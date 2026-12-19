@@ -2,29 +2,36 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
+  gap: 5px;
+  min-height: 30px;
+  height: 30px;
   position: relative;
-  background: transparent;
-  border: 0;
+  background: var(--color-surface);
+  border: var(--border-rule);
   border-radius: var(--radius-sm);
-  padding: 0 6px;
-  color: var(--color-muted);
+  padding: 0 9px;
+  color: var(--color-secondary);
+  font-size: var(--text-compact);
+  font-weight: var(--weight-medium);
   white-space: nowrap;
 }
-.subarea-trigger :is(.status-mark, .notification-count) {
-  position: absolute;
-  top: -2px;
-  right: -3px;
+.subarea-trigger .notification-count {
+  position: static;
+  box-shadow: none;
 }
 .subarea-trigger .status-mark {
-  background: var(--color-panel);
-  border-radius: 50%;
+  flex: none;
 }
 .subarea-trigger .notification-count[data-active] { background: var(--color-control-hover); color: var(--color-heading); }
 .subarea-trigger:hover:not(:disabled),
 .subarea-trigger[aria-expanded=true] {
-  background: var(--color-hover-strong);
+  background: var(--color-raised);
+  border-color: var(--color-rule-strong);
   color: var(--color-heading);
+}
+@container main (max-width: 460px) {
+  .subarea-trigger { padding: 0 7px; }
+  .subarea-trigger-label { display: none; }
 }
 .subarea-dialog.ui-dialog {
   position: fixed;
