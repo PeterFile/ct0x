@@ -200,7 +200,6 @@ async page => {
   await page.setViewportSize({ width: 390, height: 844 });
 
   const channelTools = page.getByRole("navigation", { name: "频道工具" });
-  const more = channelTools.getByText("更多", { exact: true });
   async function showTasks() {
     await channelTools.getByRole("button", { name: "频道侧栏", exact: true }).click();
     await page.getByRole("region", { name: "任务", exact: true }).waitFor();
@@ -370,14 +369,11 @@ async page => {
   if (await terminal.isVisible()) throw new Error("secondary tool was visible in the header");
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 844 });
-    await more.press("Enter");
-    await terminal.waitFor();
-    const toolsBox = await channelTools.getByRole("region", { name: "频道运维" }).boundingBox();
-    if (!toolsBox || toolsBox.x < 0 || toolsBox.x + toolsBox.width > width) throw new Error("channel tools overflow the viewport");
+    if (await channelTools.getByLabel("更多", { exact: true }).count()) throw Error("仍展示更多菜单");
+    const toolsBox = await channelTools.boundingBox();
+    if (!toolsBox || toolsBox.x < 0 || toolsBox.x + toolsBox.width > width) throw Error("频道工具超出视口");
+    await page.getByRole("button", { name: "查看项目变更" }).hover();
     await page.screenshot({ path: `channel-tools-${width}.png` });
-    await terminal.press("Escape");
-    await terminal.waitFor({ state: "hidden" });
-    if (!(await more.evaluate(element => document.activeElement === element))) throw new Error("closing channel tools lost keyboard focus");
   }
   const shortcut = page.getByRole("combobox", { name: "发送快捷键", exact: true });
   const initialShortcut = await shortcut.inputValue();

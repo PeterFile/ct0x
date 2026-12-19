@@ -422,7 +422,7 @@ describe("原生工作台", () => {
 
     const tools = within(screen.getByRole("navigation", { name: "频道工具" }));
     expect(tools.queryByRole("button", { name: "成员" })).toBeNull();
-    expect(tools.getByText("终端", { selector: "button" })).not.toBeVisible();
+    expect(tools.queryByRole("button", { name: "终端" })).toBeNull();
     expect(tools.queryByRole("button", { name: "任务" })).toBeNull();
     fireEvent.click(tools.getByRole("button", { name: "频道侧栏" }));
     await screen.findByText("操作详情");
@@ -430,7 +430,7 @@ describe("原生工作台", () => {
     expect(input).toHaveValue("另一条后续草稿");
     fireEvent.click(screen.getByRole("button", { name: "关闭详情" }));
     expect(writes).toHaveLength(1);
-    expect(tools.getByText("终端", { selector: "button" })).not.toBeVisible();
+    expect(tools.queryByRole("button", { name: "终端" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "规划" }));
     const other = await screen.findByRole("textbox", { name: "消息" });
     expect(other).toHaveValue("");
@@ -1392,7 +1392,7 @@ it("全局待我处理和写入待确认各有一个入口，本频道待决只�
   const notifications = within(screen.getByRole("navigation", { name: "工作区通知" }));
   for (const name of ["收件箱", "写入待确认"]) {
     expect(screen.getAllByRole("button", { name })).toHaveLength(1);
-    expect(notifications.getByRole("button", { name })).toHaveTextContent(name);
+    expect(notifications.getByRole("button", { name })).toBeVisible();
   }
   expect(screen.queryByRole("button", { name: /^工作区(收件箱)?$/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
@@ -1505,10 +1505,16 @@ it("频道保留默认接话人，不再提供目录授权或审批策略", asyn
   const { reads } = setup();
   render(<App />);
   await openChannel();
-  const more = within(screen.getByRole("navigation", { name: "频道工具" })).getByText("更多");
-  fireEvent.click(more);
-  expect(screen.queryByRole("button", { name: /策略|目录授权/ })).toBeNull();
-  fireEvent.click(more);
+  const tools = within(screen.getByRole("navigation", { name: "频道工具" }));
+  expect(tools.queryByLabelText("更多")).toBeNull();
+  expect(screen.queryByRole("button", { name: /策略|目录授权|终端/ })).toBeNull();
+  const search = tools.getByRole("searchbox");
+  expect(search.compareDocumentPosition(tools.getByRole("button", { name: "子区" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  for (const label of ["项目变更", "项目经验", "项目技能", "收件箱"]) {
+    const tool = screen.getByRole("button", { name: label === "收件箱" ? label : "查看" + label });
+    expect(tool).toHaveAttribute("data-tip", label);
+    expect(tool).not.toHaveTextContent(label);
+  }
   fireEvent.click(screen.getByRole("button", { name: "管理频道 告警" }));
   await waitFor(() => expect(screen.getByLabelText("默认接话人")).toBeEnabled());
   expect(reads.filter(path => path.includes("/workspace-grants"))).toEqual([]);

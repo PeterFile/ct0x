@@ -39,7 +39,7 @@ export function AppShell({
 
   function captureOrigin(target: EventTarget | null) {
     if (target instanceof Element) {
-      origin.current = target.closest(".channel-more")?.querySelector("summary") ?? target.closest("button, summary");
+      origin.current = target.closest("button, summary");
     }
   }
 
