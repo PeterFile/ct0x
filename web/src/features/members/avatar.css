@@ -270,8 +270,6 @@
   border-radius: 50%;
   background: var(--color-muted);
 }
-.profile-tag[data-kind="permanent"]::before { background: var(--color-success); }
-.profile-tag[data-kind="temporary"]::before { background: var(--color-warning); }
 .profile-tag[data-kind="provider"]::before { background: var(--color-indicator); }
 .profile-tag[data-kind="model"]::before { background: var(--color-code-type); }
 .profile-tag[data-kind="skill"]::before { background: var(--color-code-keyword); }

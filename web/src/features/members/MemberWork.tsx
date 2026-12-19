@@ -179,9 +179,6 @@ export function WorkMenu({ member, onRecipient, close }: { member: Member; onRec
       </div>
       {member.role && <p className="profile-role">{member.role}</p>}
       <div className="profile-tags" role="presentation">
-        <span className="profile-tag" data-kind={member.lifecycle === "temporary" ? "temporary" : "permanent"}>
-          <span>{member.lifecycle === "temporary" ? "临时成员" : "固定成员"}</span>
-        </span>
         {member.provider_id && <span className="profile-tag work-mono" data-kind="provider"><span>{member.provider_id}</span></span>}
         {member.model && <span className="profile-tag work-mono" data-kind="model"><span>{member.model}</span></span>}
         {visibleSkills.map(skill => <span key={skill} className="profile-tag" data-kind="skill"><span>{skill}</span></span>)}
