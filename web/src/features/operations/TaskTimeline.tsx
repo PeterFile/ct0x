@@ -16,7 +16,7 @@ const actions: Record<string, string> = {
   truncated: "输出被截断", unknown: "执行结果待核对", not_started: "未能启动", cancel_requested: "收到取消请求",
   progress: "更新了进度", blocked: "报告了阻碍", delivered: "交回了报告", handback: "交回了工作",
   outcome_completed: "提交了完成报告", outcome_partial: "提交了阶段报告", outcome_blocked: "报告了阻碍",
-  outcome_awaiting_review: "提交验收", delivery: "提交了最终结果", completed: "任务已完成", stopped: "任务已停止",
+  outcome_awaiting_review: "交回了阶段结果", delivery: "提交了最终结果", completed: "任务已完成", stopped: "任务已停止",
   task_reopened: "要求继续工作", pause_requested: "请求暂停", resumed: "恢复了任务",
 };
 

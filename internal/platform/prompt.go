@@ -281,7 +281,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			}
 			ownerToolPrompt = " Use the confirmation tool for each item in work_inputs only after completing it."
 			if memberAllowsTool(job.member, domain.ToolHandbackWork) {
-				ownerToolPrompt += " Report the outcome for the entire user request with the handback tool. Use partial for remaining work, blocked for impediments, awaiting_review for pending acceptance, and completed only after verifying all requirements together. State gaps first. A mock or a single part is insufficient."
+				ownerToolPrompt += " Report the outcome for the entire user request with the handback tool. Use partial for remaining work, blocked for impediments, and completed after verifying all requirements together. Do not request acceptance. Ask a question only when a user decision is needed. State gaps first. A mock or a single part is insufficient."
 			}
 			if preparationAllowed(delegationPolicy(p, task)) && memberAllowsTool(job.member, domain.ToolDelegateWork) {
 				ownerToolPrompt += " Integrate transferable results from isolated teammates into your own workspace. If a contribution failed or is missing, reassign it within budget or implement it yourself. Delegate if useful and within budget. You may end your turn after delegating. The platform will notify you to summarize when all reports arrive or any delegation fails."

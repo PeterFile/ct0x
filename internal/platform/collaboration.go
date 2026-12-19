@@ -237,11 +237,11 @@ func handbackWork(tx domain.Transaction, events *[]domain.Event, a access, autho
 	}
 	if delegationID == "" {
 		switch in.Outcome {
-		case "":
-			in.Outcome = domain.TaskReview
-		case domain.TaskCompleted, domain.TaskPartial, domain.TaskBlocked, domain.TaskReview:
+		case "", domain.TaskReview:
+			in.Outcome = domain.TaskPartial
+		case domain.TaskCompleted, domain.TaskPartial, domain.TaskBlocked:
 		default:
-			return out, domain.Problem{Code: domain.Invalid, Message: "请说明工作是部分完成、受阻、待验收还是已完成"}
+			return out, domain.Problem{Code: domain.Invalid, Message: "请说明工作是部分完成、受阻还是已完成"}
 		}
 	}
 	notice, err := collaborationMessage(tx, a.turn.Scope, a.task.ID, author, "成员已交回工作报告")
@@ -289,7 +289,7 @@ func handbackWork(tx domain.Transaction, events *[]domain.Event, a access, autho
 		}
 		out.Outcome = in.Outcome
 		if out.Outcome != domain.TaskCompleted {
-			label := map[domain.TaskStatus]string{domain.TaskPartial: "部分完成", domain.TaskReview: "待验收", domain.TaskBlocked: "受阻"}[out.Outcome]
+			label := map[domain.TaskStatus]string{domain.TaskPartial: "部分完成", domain.TaskBlocked: "受阻"}[out.Outcome]
 			if _, err := recordAnnouncement(tx, events, a.turn.Scope, a.task.ID, a.member.ID, domain.SourceMember, label+"，请在子区查看交付情况。"); err != nil {
 				return out, err
 			}

@@ -143,8 +143,8 @@ func TestOwnerOutcomeKeepsIncompleteWorkOpen(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := outcome
-			if want == "" {
-				want = domain.TaskReview
+			if want == "" || want == domain.TaskReview {
+				want = domain.TaskPartial
 			}
 			if report.Outcome != want {
 				t.Fatal(report)
@@ -155,10 +155,10 @@ func TestOwnerOutcomeKeepsIncompleteWorkOpen(t *testing.T) {
 			f.waitForSettled(t, owner.identity.TurnID)
 			expectCompletion(t, f, "")
 			task, err := f.s.Task(f.ctx, f.scope, f.task.ID)
-			if err != nil || (outcome != domain.TaskPartial && task.Status != want) || task.Assignment == nil {
+			if err != nil || (want != domain.TaskPartial && task.Status != want) || task.Assignment == nil {
 				t.Fatalf("%v %v", task, err)
 			}
-			if outcome != domain.TaskPartial {
+			if want != domain.TaskPartial {
 				return
 			}
 			next := f.next(t)
@@ -175,4 +175,31 @@ func TestOwnerOutcomeKeepsIncompleteWorkOpen(t *testing.T) {
 			expectCompletion(t, f, next.identity.AttemptID)
 		})
 	}
+}
+
+func TestCompletionSurvivesDelegationSummary(t *testing.T) {
+	f := collaborationSetup(t, false)
+	owner := f.next(t)
+	d, err := f.s.DelegateWork(f.ctx, f.scope, f.task.ID, domain.DelegationInput{DelegateMemberID: f.child.ID, Question: "检查页面"}, key("check"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := f.next(t)
+	_, err = policyMCP[domain.WorkReport](t, f.server, child.request.MCPToken, domain.ToolHandbackWork, domain.ToolHandbackInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "child"}, TaskID: f.task.ID, DelegationID: d.ID, HandbackInput: domain.HandbackInput{Report: "页面可用"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(child.release)
+	f.waitForSettled(t, child.identity.TurnID)
+	_, err = policyMCP[domain.WorkReport](t, f.server, owner.request.MCPToken, domain.ToolHandbackWork, domain.ToolHandbackInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "owner"}, TaskID: f.task.ID, HandbackInput: domain.HandbackInput{Outcome: domain.TaskCompleted, Report: "已集成并验证页面"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(f.next(t).release)
+	close(owner.release)
+	next := f.next(t)
+	expectCompletion(t, f, "")
+	close(next.release)
+	f.waitForSettled(t, next.identity.TurnID)
+	expectCompletion(t, f, next.identity.AttemptID)
 }
