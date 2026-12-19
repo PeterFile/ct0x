@@ -96,6 +96,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setSubareaViewState(next);
   }, []);
   const [page, setPage] = useState<GlobalPage>();
+  const [memberActions, setMemberActions] = useState<HTMLDivElement | null>(null);
   const manageChannel = useRef<(channel: Channel) => void>(null);
   const [panel, setPanel] = useState<ActivePanel>();
   const [pane, setPane] = useState<"list" | "chat">(selection.projectId ? "chat" : "list");
@@ -541,9 +542,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const navigation = sidebarOpen && <nav className="channel-tabs" aria-label="频道侧栏">
     {(["tasks", "members", "sessions"] as const).map(key => {
       const label = key === "members" ? "频道管理" : channelPanels[key];
-      return <button type="button" key={key} aria-label={label} aria-pressed={sidebarPage === key}
+      return <button type="button" key={key} aria-label={label} title={label} aria-pressed={sidebarPage === key}
         aria-description={key === "tasks" ? pendingLabel : undefined} onClick={() => { if (sidebarPage !== key) showSidebar(key); }}>
-        <Icon name={key} size={15} />{label}
+        <Icon name={key} size={17} />
         {key === "tasks" && pending > 0 && <span aria-hidden="true">{pending}</span>}
       </button>;
     })}
@@ -815,17 +816,16 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           <Icon name={contextPanel === "history" ? "search" : contextPanel === "member" ? "journal" : contextPanel} />
           <h2>{contextPanel === "member" && activeMember ? `${activeMember.name || "成员"} · 历史记录` : contextPanels[contextPanel]}</h2>
         </>}
+        {memberPanel && <div className="member-actions" ref={setMemberActions}>
+          {channel && <button className="icon-button" type="button" title="频道设置" aria-label="频道设置"
+            onClick={() => manageChannel.current?.(channel)}><Icon name="settings" size={17} /></button>}
+        </div>}
         <button className="icon-button" aria-label="关闭详情" title="关闭详情" onClick={closeContext}><Icon name="close" /></button>
       </header>
       <div className="im-context-body" key={contextPanel === "member" && activeMember ? `${path}:member:${activeMember.id}` : `${path}:${panel}`}>
-        {memberPanel ? <>
-          {channel && <button className="button-ghost" type="button" onClick={() => manageChannel.current?.(channel)}>
-            <Icon name="settings" size={16} />频道设置
-          </button>}
-          <Members path={path}
+        {memberPanel ? <Members path={path} actions={memberActions}
             members={members.data ?? emptyMembers} error={members.error} profiles={profiles.data ?? []}
-            providers={providers.data ?? []} onMention={mentionMember} onMutation={() => { invalidate("member"); invalidate("decision"); }} />
-        </> :
+            providers={providers.data ?? []} onMention={mentionMember} onMutation={() => { invalidate("member"); invalidate("decision"); }} /> :
           panel === "member" && activeMember ? <MemberWorkPanel member={activeMember} onClose={closeContext} /> :
           panel === "history" ? <HistorySearch path={path} members={members.data} channelName={channel?.name} revision={revision("message", scope)}
             inputRef={historyInput} sessions={historySessions} tasks={taskById} onJump={channelJump} onLocate={locateMessage} /> :

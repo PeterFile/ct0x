@@ -532,6 +532,13 @@ describe("原生工作台", () => {
     fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
     fireEvent.click(screen.getByRole("button", { name: "频道管理" }));
     expect(screen.getByRole("complementary", { name: "频道详情" })).toBeVisible();
+    const tabs = within(screen.getByRole("navigation", { name: "频道侧栏" }));
+    for (const name of ["任务", "频道管理", "会话"]) {
+      expect(tabs.getByRole("button", { name })).not.toHaveTextContent(name);
+    }
+    const actions = screen.getByRole("button", { name: "频道设置" }).closest("header")!;
+    expect(within(actions).getByRole("button", { name: "添加成员" })).toHaveTextContent(/^$/);
+    expect(screen.queryByText(/^(固定成员|临时成员)$/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "频道设置" }));
     const dialog = await screen.findByRole("dialog", { name: "频道设置" });
     fireEvent.click(within(dialog).getByRole("button", { name: "关闭弹窗" }));

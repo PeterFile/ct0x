@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { Fragment, useContext, useLayoutEffect, useRef, useState } from "react";
 import { ModelFields } from "./ModelFields";
 import { Avatar, MemberName } from "../../Avatar";
@@ -43,9 +44,10 @@ function peopleInput(data: FormData) {
   };
 }
 
-export function Members({ path, members, profiles, providers, error, onMention, onMutation, invite, onInviteDone }: {
+export function Members({ actions: actionHost, path, members, profiles, providers, error, onMention, onMutation, invite, onInviteDone }: {
   path: string; members: Member[]; profiles: AgentProfile[]; providers: ProviderStatus[]; error?: string;
   onMention: (id: string) => void; onMutation: () => void;
+  actions?: HTMLElement | null;
   invite?: HTMLButtonElement; onInviteDone?: () => void;
 }) {
   const [editor, setEditor] = useState<Member | "create" | "browse" | null>(null);
@@ -137,11 +139,13 @@ export function Members({ path, members, profiles, providers, error, onMention, 
     groups.get(key)!.push(item);
   }
 
+  const add = <button type="button" className="icon-button" title="添加成员" aria-label="添加成员"
+    aria-haspopup="menu" aria-expanded={!!adding} disabled={busy || readOnly}
+    onClick={event => { actionTrigger.current = event.currentTarget; setAdding(event.currentTarget); }}>
+    <Icon name="invite" size={17} />
+  </button>;
   return <div className="member-directory">
-    {!invite && <button className="member-add" aria-haspopup="menu" aria-expanded={!!adding} disabled={busy || readOnly}
-      onClick={event => { actionTrigger.current = event.currentTarget; setAdding(event.currentTarget); }}>
-      <Icon name="invite" size={15} />添加成员
-    </button>}
+    {!invite && (actionHost ? createPortal(add, actionHost) : add)}
     {anchor && <ContextMenu label="添加成员" x={anchor.left} y={anchor.bottom + 5} groups={[[
       { id: "blank", label: "从空白开始", icon: "plus", onSelect: () => open("create") },
       { id: "templates", label: "浏览模板", icon: "profiles", onSelect: () => open("browse") },
@@ -237,7 +241,7 @@ export function Members({ path, members, profiles, providers, error, onMention, 
           <MemberNameTrigger member={member} onRecipient={() => onMention(member.id)}>
             <MemberName id={member.id}>{member.name || "未命名成员"}</MemberName>
           </MemberNameTrigger>
-          <p className="ui-badge member-lifecycle">{member.status === "left" ? "已退出" : member.lifecycle === "temporary" ? "临时成员" : "固定成员"}</p>
+          {member.status === "left" && <span>已退出</span>}
           {member.status === "active" && progress(member)}
           {member.role && <span>{member.role}</span>}
         </div>

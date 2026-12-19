@@ -583,13 +583,14 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
   gap: 2px;
   flex: 1;
   min-width: 0;
-  container-type: inline-size;
 }
 .channel-tabs > button {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 5px 8px;
+  min-height: 30px;
+  justify-content: center;
+  padding: 5px 7px;
   margin: 0;
   border: 0;
   border-radius: var(--radius-sm);
@@ -609,8 +610,4 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
   color: var(--color-aside);
   background: var(--color-heading);
   font-size: var(--text-meta);
-}
-@container (width < 300px) {
-  .channel-tabs > button { padding-inline: 5px; }
-  .channel-tabs > button > svg { display: none; }
 }
