@@ -139,8 +139,13 @@ it("任务列表支持状态筛选标签、关键字过滤与重置，并将部�
   render(<OperationsPanel section="tasks" scope={scope} revision={0} members={members} request={request as ApiRequest} />);
   const list = within(await screen.findByRole("region", { name: "任务列表" }));
   expect(await list.findByRole("button", { name: "修复导出排序 · 进行中" })).toBeVisible();
-  expect(list.getByText("林青")).toBeVisible();
-  expect(list.getByText("v2")).toBeVisible();
+  expect(list.queryByText("v2")).toBeNull();
+  expect(list.getByText("修复导出排序")).toHaveAttribute("title", "修复导出排序 · 进行中 · 林青");
+  const group = list.getByText("需跟进").closest("details");
+  expect(group).toHaveAttribute("open");
+  fireEvent.click(list.getByText("需跟进"));
+  expect(group).not.toHaveAttribute("open");
+  fireEvent.click(list.getByText("需跟进"));
 
   const tabs = within(list.getByRole("group", { name: "任务状态筛选" }));
   expect(tabs.getByRole("button", { name: "全部 5" })).toHaveAttribute("aria-pressed", "true");

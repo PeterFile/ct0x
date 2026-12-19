@@ -291,10 +291,11 @@ export function RecordView({ listLabel, detailLabel, createLabel, selected, onSe
   </div>;
 }
 
-export function PickList<T extends { id: string }>({ items, selected, menuOpenId, onPick, onContextMenu, onKeyDown, render, empty, icon }: {
+export function PickList<T extends { id: string }>({ items, selected, menuOpenId, itemLabel, onPick, onContextMenu, onKeyDown, render, empty, icon }: {
   items: T[];
   selected?: string | null;
   menuOpenId?: string | null;
+  itemLabel?: (item: T) => string;
   onPick: (item: T) => void;
   onContextMenu?: (item: T, event: MouseEvent<HTMLButtonElement>) => void;
   onKeyDown?: (item: T, event: KeyboardEvent<HTMLButtonElement>) => void;
@@ -304,7 +305,7 @@ export function PickList<T extends { id: string }>({ items, selected, menuOpenId
 }) {
   return items.length ? <ul className="ops-pick">
     {items.map(item => <li key={item.id}><button type="button" aria-pressed={selected === item.id}
-      data-menu-open={menuOpenId === item.id || undefined}
+      aria-label={itemLabel?.(item)} data-menu-open={menuOpenId === item.id || undefined}
       onClick={() => onPick(item)}
       onContextMenu={onContextMenu && (event => onContextMenu(item, event))}
       onKeyDown={onKeyDown && (event => onKeyDown(item, event))}>
