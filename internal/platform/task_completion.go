@@ -3,6 +3,8 @@ package platform
 import (
 	"errors"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"agentworkspace/internal/domain"
 )
@@ -163,17 +165,394 @@ func completeTaskIfReady(tx domain.Transaction, events *[]domain.Event, scope do
 
 func ownerAnnouncement(title, reply string) string {
 	prefix := "负责人已完成本轮执行（" + textExcerpt(strings.Join(strings.Fields(title), " "), 42) + "）。"
-	result := strings.Join(strings.Fields(reply), " ")
+	result := strings.Join(strings.Fields(flattenMarkdownLinks(reply, false)), " ")
 	if len(prefix)+len(result) <= 240 {
 		return prefix + result
 	}
-	const more = "…（完整报告见子区）"
-	tail := []rune(result)
+	const more = "（完整报告见子区）"
 	budget := 240 - len(prefix) - len(more)
-	start := len(tail)
-	for start > 0 && budget >= len(string(tail[start-1])) {
-		start--
-		budget -= len(string(tail[start]))
+	if budget <= 0 {
+		return prefix + more
 	}
-	return prefix + "…" + string(tail[start:]) + strings.TrimPrefix(more, "…")
+	tailStart := runeTailStart(result, budget)
+	trimmedStart := skipSpaces(result, tailStart)
+	if trimmedStart < len(result) && startsAfterSentenceBoundary(result, trimmedStart) {
+		if cleanTail := result[skipLeadingNoise(result, trimmedStart):]; cleanTail != "" {
+			return prefix + cleanTail + more
+		}
+	}
+	if offset, ok := nextSentenceStart(result[tailStart:]); ok {
+		candidate := result[skipLeadingNoise(result, tailStart+offset):]
+		if candidate != "" && (len(candidate) >= budget/2 || isCompleteSentence(candidate)) {
+			return prefix + candidate + more
+		}
+	}
+	midPrefix := strings.TrimSuffix(prefix, "。") + "：…"
+	midBudget := 240 - len(midPrefix) - len(more)
+	if midBudget <= 0 {
+		return prefix + more
+	}
+	midStart := runeTailStart(result, midBudget)
+	cleanTail := cleanMidSentenceTail(result, midStart, midBudget)
+	if cleanTail == "" {
+		return prefix + more
+	}
+	return midPrefix + cleanTail + more
+}
+
+func flattenMarkdownLinks(s string, unescape bool) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		if s[i] == '\\' && i+1 < len(s) {
+			next := s[i+1]
+			if unescape && (next == '[' || next == ']' || next == '\\') {
+				b.WriteByte(next)
+				i += 2
+				continue
+			}
+			if !unescape && (next == '[' || next == '!' || next == '\\') {
+				b.WriteByte(s[i])
+				b.WriteByte(next)
+				i += 2
+				continue
+			}
+		}
+		if s[i] == '!' && i+1 < len(s) && s[i+1] == '[' {
+			if rawLabel, end, ok := parseMarkdownLink(s, i+1); ok {
+				if cleaned := strings.TrimSpace(flattenMarkdownLinks(rawLabel, true)); cleaned != "" {
+					b.WriteString(cleaned)
+				}
+				i = end
+				continue
+			}
+		}
+		if s[i] == '[' {
+			if rawLabel, end, ok := parseMarkdownLink(s, i); ok {
+				if cleaned := strings.TrimSpace(flattenMarkdownLinks(rawLabel, true)); cleaned != "" {
+					b.WriteString(cleaned)
+				}
+				i = end
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String()
+}
+
+func parseMarkdownLink(s string, start int) (string, int, bool) {
+	if start >= len(s) || s[start] != '[' {
+		return "", 0, false
+	}
+	bracketDepth := 1
+	closeBracket := -1
+	for j := start + 1; j < len(s); {
+		c := s[j]
+		if c == '\\' && j+1 < len(s) {
+			j += 2
+			continue
+		}
+		if c == '\n' && ((j+1 < len(s) && s[j+1] == '\n') || (j+2 < len(s) && s[j+1] == '\r' && s[j+2] == '\n')) {
+			return "", 0, false
+		}
+		if c == '[' {
+			bracketDepth++
+		} else if c == ']' {
+			bracketDepth--
+			if bracketDepth == 0 {
+				closeBracket = j
+				break
+			}
+		}
+		j++
+	}
+	if closeBracket < 0 {
+		return "", 0, false
+	}
+	openParen := closeBracket + 1
+	if openParen >= len(s) || s[openParen] != '(' {
+		return "", 0, false
+	}
+	parenDepth := 1
+	inAngle := false
+	var quote byte
+	for k := openParen + 1; k < len(s); {
+		c := s[k]
+		if c == '\\' && k+1 < len(s) {
+			k += 2
+			continue
+		}
+		if c == '\n' || c == '\r' {
+			return "", 0, false
+		}
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			k++
+			continue
+		}
+		if inAngle {
+			if c == '>' {
+				inAngle = false
+			}
+			k++
+			continue
+		}
+		switch c {
+		case '<':
+			if strings.TrimSpace(s[openParen+1:k]) == "" {
+				inAngle = true
+			}
+		case '"', '\'':
+			if k > openParen+1 && (s[k-1] == ' ' || s[k-1] == '\t') {
+				quote = c
+			}
+		case '(':
+			parenDepth++
+		case ')':
+			parenDepth--
+			if parenDepth == 0 {
+				return s[start+1 : closeBracket], k + 1, true
+			}
+		}
+		k++
+	}
+	return "", 0, false
+}
+
+func runeTailStart(s string, budget int) int {
+	if budget >= len(s) {
+		return 0
+	}
+	start := len(s) - budget
+	for start < len(s) && !utf8.RuneStart(s[start]) {
+		start++
+	}
+	return start
+}
+
+func skipSpaces(s string, idx int) int {
+	for idx < len(s) && s[idx] == ' ' {
+		idx++
+	}
+	return idx
+}
+
+func skipLeadingNoise(s string, idx int) int {
+	for idx < len(s) {
+		r, size := utf8.DecodeRuneInString(s[idx:])
+		if !isLeadingNoise(r) {
+			break
+		}
+		idx += size
+	}
+	return idx
+}
+
+func skipClosingQuotesAndBrackets(s string, idx int) int {
+	for idx < len(s) {
+		r, size := utf8.DecodeRuneInString(s[idx:])
+		if !isClosingQuoteOrBracket(r) {
+			break
+		}
+		idx += size
+	}
+	return idx
+}
+
+func isLeadingNoise(r rune) bool {
+	if unicode.IsSpace(r) {
+		return true
+	}
+	switch r {
+	case '。', '，', '；', '：', '、', '！', '？', '…',
+		'.', ',', ';', ':', '!', '?',
+		')', ']', '}', '）', '】', '》', '」', '』', '”', '’':
+		return true
+	default:
+		return false
+	}
+}
+
+func isClosingQuoteOrBracket(r rune) bool {
+	switch r {
+	case '”', '’', '」', '』', '）', ')', ']', '"', '\'':
+		return true
+	default:
+		return false
+	}
+}
+
+func startsAfterSentenceBoundary(s string, idx int) bool {
+	if idx <= 0 {
+		return true
+	}
+	hadSpace := false
+	p := idx
+	for p > 0 && s[p-1] == ' ' {
+		hadSpace = true
+		p--
+	}
+	for p > 0 {
+		r, size := utf8.DecodeLastRuneInString(s[:p])
+		if !isClosingQuoteOrBracket(r) {
+			break
+		}
+		p -= size
+	}
+	if p == 0 {
+		return true
+	}
+	r, size := utf8.DecodeLastRuneInString(s[:p])
+	switch r {
+	case '。', '！', '？', '；':
+		return true
+	case '!', '?':
+		return hadSpace
+	case '.':
+		if !hadSpace {
+			return false
+		}
+		prev, _ := utf8.DecodeLastRuneInString(s[:p-size])
+		return prev != '.'
+	default:
+		return false
+	}
+}
+
+func startsAfterClauseBoundary(s string, idx int) bool {
+	if startsAfterSentenceBoundary(s, idx) {
+		return true
+	}
+	hadSpace := false
+	p := idx
+	for p > 0 && s[p-1] == ' ' {
+		hadSpace = true
+		p--
+	}
+	if p == 0 {
+		return true
+	}
+	r, _ := utf8.DecodeLastRuneInString(s[:p])
+	switch r {
+	case '，', '、', '：':
+		return true
+	case ',', ':':
+		return hadSpace
+	default:
+		return false
+	}
+}
+
+func nextSentenceStart(s string) (int, bool) {
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		after := i + size
+		switch r {
+		case '。', '！', '？', '；':
+			after = skipClosingQuotesAndBrackets(s, after)
+			after = skipLeadingNoise(s, after)
+			if after < len(s) {
+				return after, true
+			}
+		case '.', '!', '?':
+			if r == '.' && ((i > 0 && s[i-1] == '.') || (after < len(s) && s[after] == '.')) {
+				i = after
+				continue
+			}
+			after = skipClosingQuotesAndBrackets(s, after)
+			if after < len(s) && s[after] == ' ' {
+				after = skipLeadingNoise(s, after)
+				if after < len(s) {
+					return after, true
+				}
+			}
+		}
+		i += size
+	}
+	return 0, false
+}
+
+func nextClauseStart(s string) (int, bool) {
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		after := i + size
+		switch r {
+		case '，', '、', '：':
+			after = skipLeadingNoise(s, after)
+			if after < len(s) {
+				return after, true
+			}
+		case ',', ':':
+			if after < len(s) && s[after] == ' ' {
+				after = skipLeadingNoise(s, after)
+				if after < len(s) {
+					return after, true
+				}
+			}
+		}
+		i += size
+	}
+	return 0, false
+}
+
+func isCompleteSentence(s string) bool {
+	s = strings.TrimSpace(s)
+	if len(s) < 12 {
+		return false
+	}
+	for len(s) > 0 {
+		r, size := utf8.DecodeLastRuneInString(s)
+		if !isClosingQuoteOrBracket(r) {
+			break
+		}
+		s = s[:len(s)-size]
+	}
+	if len(s) == 0 {
+		return false
+	}
+	r, size := utf8.DecodeLastRuneInString(s)
+	switch r {
+	case '。', '！', '？', '!', '?':
+		return true
+	case '.':
+		prev, _ := utf8.DecodeLastRuneInString(s[:len(s)-size])
+		return prev != '.'
+	default:
+		return false
+	}
+}
+
+func cleanMidSentenceTail(s string, start, budget int) string {
+	pos := skipLeadingNoise(s, start)
+	if pos >= len(s) {
+		return ""
+	}
+	if startsAfterClauseBoundary(s, pos) {
+		return s[pos:]
+	}
+	if offset, ok := nextClauseStart(s[pos:]); ok {
+		snapped := skipLeadingNoise(s, pos+offset)
+		if snapped < len(s) && len(s[snapped:]) >= budget/2 {
+			return s[snapped:]
+		}
+	}
+	if pos > 0 && isASCIIWordByte(s[pos-1]) && isASCIIWordByte(s[pos]) {
+		wordEnd := pos
+		for wordEnd < len(s) && isASCIIWordByte(s[wordEnd]) {
+			wordEnd++
+		}
+		snapped := skipLeadingNoise(s, wordEnd)
+		if snapped < len(s) && len(s[snapped:]) >= budget/2 {
+			return s[snapped:]
+		}
+	}
+	return s[pos:]
+}
+
+func isASCIIWordByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
 }
