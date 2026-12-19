@@ -221,3 +221,13 @@
 @container chat (max-width: 480px) {
   .live-run { padding-inline: 12px; column-gap: 10px; }
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .message-stream > :is(.member-notice, .message-subarea):has(~ .live-activity) {
+    transition: translate 160ms ease-out, opacity 160ms ease-out;
+    @starting-style {
+      translate: 0 4px;
+      opacity: 0;
+    }
+  }
+}
