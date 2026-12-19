@@ -49,7 +49,7 @@ async function start() {
   await screen.findByText(message.content);
   click("回复");
   change("消息", "聊天也保留");
-  click("任务");
+  click("频道侧栏");
   click("新建任务");
   change("任务目标", goal);
   fireEvent.click(screen.getByText("说明、类型和负责人"));
@@ -68,7 +68,7 @@ it("切换成员、搜索、频道和项目可恢复新建任务及聊天引用�
   fireEvent.change(search, { target: { value: "林" } });
   fireEvent.keyDown(search, { key: "Escape" });
   fireEvent.scroll(pane, { target: { scrollTop: 160 } });
-  click("成员");
+  click("频道管理");
   pane.scrollTop = 0;
   click("任务");
   expect(screen.getByLabelText("任务目标")).toHaveValue(goal);
@@ -77,10 +77,10 @@ it("切换成员、搜索、频道和项目可恢复新建任务及聊天引用�
   expect([restored.selectionStart, restored.selectionEnd]).toEqual([2, 4]);
   fireEvent.focus(screen.getByRole("searchbox", { name: "搜索历史" }));
   click("查看最近消息");
-  click("任务");
+  click("频道侧栏");
   expect(screen.getByLabelText("任务目标")).toHaveValue(goal);
   click("设计评审");
-  click("任务");
+  click("频道侧栏");
   expect(screen.queryByLabelText("任务目标")).toBeNull();
   click("新建任务");
   expect(screen.getByLabelText("任务目标")).toHaveValue("");
@@ -88,7 +88,7 @@ it("切换成员、搜索、频道和项目可恢复新建任务及聊天引用�
   click("小满");
   await screen.findByRole("button", { name: "产品讨论" });
   click("产品讨论");
-  click("任务");
+  click("频道侧栏");
   expect(screen.queryByLabelText("任务目标")).toBeNull();
   click("北辰");
   fireEvent.click(await screen.findByRole("button", { name: "产品讨论" }));
@@ -97,7 +97,7 @@ it("切换成员、搜索、频道和项目可恢复新建任务及聊天引用�
   expect(screen.getByRole("button", { name: "取消引用" })).toBeVisible();
   click("查看关联任务");
   await screen.findByRole("region", { name: "任务详情" });
-  click("成员");
+  click("频道管理");
   click("任务");
   expect(screen.getByLabelText("任务目标")).toHaveValue(goal);
   expect(screen.getByLabelText("负责成员")).toHaveValue("one");
@@ -110,7 +110,7 @@ it("切换成员、搜索、频道和项目可恢复新建任务及聊天引用�
   click("新建任务");
   expect(screen.getByLabelText("任务目标")).toHaveValue("");
   click("设计评审");
-  click("任务");
+  click("频道侧栏");
   expect(screen.getByLabelText("任务目标")).toHaveValue("另一份草稿");
 });
 
@@ -121,7 +121,7 @@ it("恢复时成员已失效，保留文本并要求修正，不提交失效数�
   click("设计评审");
   click("产品讨论");
   await screen.findByText("请核对列顺序");
-  click("任务");
+  click("频道侧栏");
   expect(await screen.findByText(/负责成员已不可用/)).toBeVisible();
   expect(submit()).toBeDisabled();
   fireEvent.submit(submit().closest("form")!);
@@ -133,7 +133,7 @@ it("恢复时成员已失效，保留文本并要求修正，不提交失效数�
   expect(writes).toHaveLength(1);
   expect(writes[0].path).toBe("/api/v1/projects/studio/channels/chat/subareas");
   expect(writes[0].body).toStrictEqual({ title: goal, kind: "general" });
-  click("成员");
+  click("频道管理");
   click("任务");
   expect(screen.queryByLabelText("任务目标")).toBeNull();
 });
@@ -144,7 +144,7 @@ it("恢复可选项时无需选择上游任务", async () => {
   change("说明与约束", "只检查导出模块");
   expect(screen.queryByLabelText("要求独立验证")).toBeNull();
   expect(screen.queryByLabelText("请求工作区写入")).toBeNull();
-  click("成员");
+  click("频道管理");
   click("任务");
   expect(screen.getByLabelText("说明与约束")).toHaveValue("只检查导出模块");
   expect(screen.getByLabelText("任务类型")).toHaveValue("coding");
@@ -161,7 +161,7 @@ it.each([false, true])("请求中断时保留草稿，重试原请求只清理�
   fixture.fail = true;
   fireEvent.click(submit());
   await screen.findByText(/写入结果未知/);
-  click("成员");
+  click("频道管理");
   click("任务");
   expect(screen.getByLabelText("任务目标")).toHaveValue(goal);
   if (edited) change("任务目标", "修改后的目标");
@@ -178,7 +178,7 @@ it.each([false, true])("请求中断时保留草稿，重试原请求只清理�
   expect(fixture.writes[0].body).not.toHaveProperty("acceptance");
   expect(fixture.writes[0].body).not.toHaveProperty("verification_required");
   click("聊天");
-  click("任务");
+  click("频道侧栏");
   if (edited) expect(screen.getByLabelText("任务目标")).toHaveValue("修改后的目标");
   else expect(screen.queryByLabelText("任务目标")).toBeNull();
   expect(screen.getByLabelText("消息")).toHaveValue("聊天也保留");

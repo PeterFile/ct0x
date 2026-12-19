@@ -3,7 +3,7 @@ async page => {
   const button = name => page.getByRole("button", { name, exact: true });
   await button("测试").click();
   await button("群").click();
-  await button("任务").click();
+  await button("频道侧栏").click();
   const list = page.getByRole("region", { name: "任务列表", exact: true });
   const row = list.getByRole("button", { name: /核查固定版本/ });
   const ring = row.locator(".status-mark[data-state=running] circle");

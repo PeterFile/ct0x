@@ -1,5 +1,6 @@
 import "./project-tree.css";
-import { Fragment, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Fragment, useImperativeHandle, type Ref, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, channelPath, errorText, projectPath, readLocal, request } from "../../api/client";
 import type { Channel, ChannelInput, Decision, Member, Policy, Project, ProjectInput, Scope, ScopeDeleteInput, ScopeDeleteReceipt, ScopeUpdate } from "../../api/types";
@@ -11,6 +12,7 @@ import type { InboxSummary } from "../inbox/inboxData";
 import { DirectoryField } from "../directories/DirectoryField";
 
 type Props = {
+  manageChannel?: Ref<(channel: Channel) => void>;
   workspace?: string;
   decisions?: Decision[];
   inbox?: InboxSummary;
@@ -70,7 +72,7 @@ function channelLocation(channel: Channel) {
   return channelPath({ project_id: channel.project_id, channel_id: channel.id });
 }
 
-export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembers, projects, channels, projectId, channelId, currentSubarea, error,
+export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTaskDraft, onMembers, projects, channels, projectId, channelId, currentSubarea, error,
   onProject, onChannel, onMutation, onDeleted }: Props) {
   const marks = useMemo(() => projectMarks(projects ?? []), [projects]);
   const counts = useMemo(() => {
@@ -178,6 +180,10 @@ export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembe
     setChannelMenu(null);
     setForm(next);
   }
+
+  useImperativeHandle(manageChannel, () => channel => {
+    if (!busy) manage({ type: "channel", target: channel, path: channelLocation(channel), parentArchived: !!current?.archived_at });
+  });
 
   function manage(next: Settings) {
     show(null);
@@ -410,7 +416,7 @@ export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembe
         if (reason === "escape") trigger?.focus({ preventScroll: true });
       }}
     />}
-    <dialog className="ui-dialog tree-modal" ref={modal} aria-labelledby="tree-title" onCancel={event => {
+    {createPortal(<dialog className="ui-dialog tree-modal" ref={modal} aria-labelledby="tree-title" onCancel={event => {
       event.preventDefault();
       if (!busy) show(null);
     }} onClick={event => {
@@ -517,6 +523,6 @@ export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembe
           {!settings.parentArchived && !settings.target.archived_at && <button type="submit" className="primary" disabled={busy}>保存</button>}
         </footer>
       </form>}
-    </dialog>
+    </dialog>, document.body)}
   </>;
 }

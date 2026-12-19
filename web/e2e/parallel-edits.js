@@ -24,7 +24,7 @@ async page => {
   await timeline.getByRole("button", { name: /修改标题甲.*已完成/ }).waitFor();
   await timeline.getByRole("button", { name: /修改标题乙.*已完成/ }).waitFor();
   await page.screenshot({ path: "parallel.png" });
-  await button(page, "任务").click();
+  await button(page, "频道侧栏").click();
   const dialog = page.getByRole("dialog", { name: "审阅工作树变更" });
   const preview = async (title, text) => {
     await button(page, title + " · 已完成").click();

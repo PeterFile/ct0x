@@ -41,7 +41,7 @@ browser open "$address" --browser="${AW_WORKTREE_BROWSER:-chrome}"
 click "button \"$project\""
 click "button \"$channel\""
 status=已完成
-click 'button "任务"'
+click 'button "频道侧栏"'
 click "button \"${task} · ${status}\""
 click 'button "任务管理"'
 click 'generic "执行记录与工作树"'

@@ -16,7 +16,7 @@ async page => {
   await button("测试").click();
   await button("群").click();
   await page.waitForFunction(() => window.channelSource?.readyState === EventSource.OPEN);
-  await page.getByLabel("更多", { exact: true }).click();
+  await button("频道侧栏").click();
   const detail = page.waitForResponse(r => r.request().method() === "GET" && /\/sessions\/[^/]+\/context$/.test(new URL(r.url()).pathname));
   const ledger = page.waitForResponse(r => r.ok() && new URL(r.url()).pathname === "/api/v1/me/usage");
   await button("会话").click();

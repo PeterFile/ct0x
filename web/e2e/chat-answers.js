@@ -23,7 +23,8 @@ async page => {
   const panel = page.getByRole("complementary", { name: "频道详情" });
   const waiting = page.getByRole("menu").getByRole("group", { name: "待答问题" });
   async function openQuestions() {
-    await button(page, "成员").click();
+    await button(page, "频道侧栏").click();
+    await button(page, "频道管理").click();
     await panel.getByRole("button", { name: /^成员头像 导出成员/ }).click();
     await waiting.getByRole("menuitem", { name: "是否另外备份？" }).waitFor();
   }

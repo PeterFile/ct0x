@@ -146,6 +146,7 @@ async page => {
     await button(inbox, "待我处理").click();
     await channel(payment).click();
     const card = inbox.getByRole("article").filter({ hasText: "支付团队 / 日常" });
+    await button(other, "频道侧栏").click();
     await button(other, "本频道待决").click();
     const original = other.getByRole("complementary", { name: "频道详情" }).getByRole("article").filter({ hasText: "支付团队 / 日常" });
     for (const entry of [card, original]) await entry.getByRole("textbox", { name: "答复" }).fill("只看工作日");

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 import { api, channelPath, pendingWrites, projectPath, readLocal, request, streamKey, writeLocal } from "./api/client";
 import type { Write } from "./api/client";
 import { eventKey, useEvents } from "./api/events";
@@ -33,10 +33,10 @@ const contextPanels = { members: "成员", member: "成员历史", history: "搜
 const channelPanels = { ...contextPanels, ...channelOperations };
 const channelToolGroups = [
   { label: "协作", tools: ["changes", "experiences", "skills"] },
-  { label: "频道运维", tools: ["sessions", "terminal"] },
+  { label: "频道运维", tools: ["terminal"] },
 ] as const satisfies ReadonlyArray<{ label: string; tools: ReadonlyArray<keyof typeof channelOperations> }>;
 type OperationsSection = keyof typeof globalOperations | keyof typeof channelOperations;
-type OperationsProps = PanelContext & { section: OperationsSection; onClose?: () => void; closeLabel?: string };
+type OperationsProps = PanelContext & { navigation?: ReactNode; section: OperationsSection; onClose?: () => void; closeLabel?: string };
 type ActivePanel = keyof typeof channelPanels;
 type Panel = Exclude<ActivePanel, "member">;
 type GlobalPage = "profiles" | "journal" | keyof typeof globalOperations;
@@ -96,6 +96,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setSubareaViewState(next);
   }, []);
   const [page, setPage] = useState<GlobalPage>();
+  const manageChannel = useRef<(channel: Channel) => void>(null);
   const [panel, setPanel] = useState<ActivePanel>();
   const [pane, setPane] = useState<"list" | "chat">(selection.projectId ? "chat" : "list");
   const [jump, setJump] = useState<Target>();
@@ -168,7 +169,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const tasks = useCatalog<Task>(path ? path + "/tasks" : "", revision("task", scope) + revision("turn", scope) + revision("decision", scope) + Number(status === "live"));
   const taskById = useMemo(() => new Map(tasks.data?.map(task => [task.id, task])), [tasks.data]);
   const activeTask = subareaId ? taskById.get(subareaId) : undefined;
-  const scopedPage = !page && path && panel && panel in channelOperations ? panel as keyof typeof channelOperations : undefined;
+  const sidebarPage = panel === "decisions" ? "tasks" : panel;
+  const scopedPage = !page && path && sidebarPage && sidebarPage in channelOperations ? sidebarPage as keyof typeof channelOperations : undefined;
   const contextPanel = !page && panel && panel in contextPanels ? panel as keyof typeof contextPanels : undefined;
   const workspace = useQuery<Workspace>(`${api}/workspace`, 0);
   const members = useCatalog<Member>(path ? `${path}/members?include_left=true` : "", revision("member", scope));
@@ -500,24 +502,21 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
 
   function channelTool(key: Panel, placement: "toolbar" | "menu" | "project" = "toolbar") {
     const inMenu = placement !== "toolbar";
-    const count = key === "decisions" ? channelDecisions.length : 0;
     const showSearch = key === "history" && panel !== key;
     return <button key={key} type="button" aria-controls="channel-context" aria-label={placement === "project" ? "查看" + channelPanels[key] : channelPanels[key]} title={channelPanels[key]}
       className={inMenu ? "channel-tool" : showSearch ? "channel-search" : "icon-button"}
-      aria-description={count ? `${count} 项待决` : undefined} aria-expanded={panel === key} onClick={() => {
+      aria-expanded={panel === key} onClick={() => {
         if (moreTools.current) moreTools.current.open = false;
         if (key === "history" && panel === key) {
           historyInput.current?.focus({ preventScroll: true });
           return;
         }
-        if (key === "tasks") setFocusedTask(undefined);
         setPanel(panel === key && !inMenu ? undefined : key);
         setPane("chat");
       }}>
       <Icon name={key === "history" ? "search" : key} size={inMenu ? 18 : 20} />
       {inMenu && channelPanels[key]}
       {showSearch && <span>搜索 #{channel?.name}</span>}
-      {count > 0 && <span className="notification-count">{count}</span>}
     </button>;
   }
 
@@ -530,7 +529,45 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const operations = Operations && (page && page in globalOperations ? page as OperationsSection : scopedPage);
   const operationScope = operations === "changes" ? { project_id: projectId } : scope;
   const sessionRevision = operations === "sessions" ? projectRevision + channelRevision + Number(status === "live") : 0;
+  const pending = channelDecisions.length;
+  const pendingLabel = pending ? `${pending} 项待决` : undefined;
+  const sidebarOpen = sidebarPage === "tasks" || sidebarPage === "members" || sidebarPage === "sessions";
+  function showSidebar(next: "tasks" | "members" | "sessions") {
+    setFocusedTask(undefined);
+    setFocusedDecision(undefined);
+    setPanel(next);
+    setPane("chat");
+  }
+  const navigation = sidebarOpen && <nav className="channel-tabs" aria-label="频道侧栏">
+    {(["tasks", "members", "sessions"] as const).map(key => {
+      const label = key === "members" ? "频道管理" : channelPanels[key];
+      return <button type="button" key={key} aria-label={label} aria-pressed={sidebarPage === key}
+        aria-description={key === "tasks" ? pendingLabel : undefined} onClick={() => { if (sidebarPage !== key) showSidebar(key); }}>
+        <Icon name={key} size={15} />{label}
+        {key === "tasks" && pending > 0 && <span aria-hidden="true">{pending}</span>}
+      </button>;
+    })}
+  </nav>;
+  const decisionGroup = operations === "tasks" && <div className="task-decisions">
+    <div className="channel-todos">
+      <button type="button" className="button-ghost channel-todos-toggle" aria-label="本频道待决"
+        aria-expanded={panel === "decisions"} onClick={() => setPanel(panel === "decisions" ? "tasks" : "decisions")}>
+        <Icon name="down" size={14} />
+        <span className="channel-todos-title">待你处理</span>
+        {pending > 0 && <span className="channel-todos-count">{pending}</span>}
+      </button>
+    </div>
+    {panel === "decisions" && <div className="ws-stack">
+      {decisions.error && <p role="alert">{decisions.error}</p>}
+      {decisions.data && !channelItems.length && <p className="muted">本频道暂无待决事项</p>}
+      {channelItems.map(decision => <DecisionCard key={`${decision.id}:${decision.version}`} decision={decision} members={members.data} focused={focusedDecision === decision.id} onAnswer={refreshDecisions} />)}
+      {scope?.channel_id && <ChannelReceipts key={path} scope={scope} members={members.data} revision={receiptRevision}
+        onOrigin={reopenDecision} onAnswer={refreshDecisions} />}
+    </div>}
+  </div>;
   const operationPanel = Operations && operations ? <Operations key={`${operations}:${page ? "" : path}:${operations === "tasks" ? focusedTask?.ticket : ""}`} section={operations}
+    navigation={page || !sidebarOpen ? undefined : navigation} decisionGroup={decisionGroup}
+    focusedDecision={panel === "decisions" ? focusedDecision : undefined}
     scope={page ? undefined : scope}
     terminalLocation={operations === "terminal" ? [project?.name, channel?.name].filter(Boolean).join(" / ") : undefined}
     members={page ? emptyMembers : members.data ?? emptyMembers}
@@ -567,7 +604,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   };
   const trimmedSearch = searchInput.trim();
   const savedSearch = path ? historySessions.get(path)?.page : undefined;
-  const contextId = path ? memberPanel ? "members" : panel : undefined;
+  const contextId = path ? sidebarPage : undefined;
   const layoutSignal = `${layout}:${contextId ?? ""}:${showSplitSubarea ? "subarea" : ""}`;
   const renderChat = (areaId: string | undefined, primary: boolean, composerOnly = false) => {
     const areaLocation = streamKey(path, areaId);
@@ -616,7 +653,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       <InboxTrigger count={actionable?.length ?? 0} summary={summary} open={!!inbox} onOpen={() => openInbox()} />
     </>}
     onNavigate={id => { setFocusedRun(undefined); setPage(id as GlobalPage); setPanel(undefined); }} onList={() => showWorkspace("list")} onChat={() => showWorkspace("chat")}
-    projects={<ProjectTree inbox={summary} decisions={actionable} hasTaskDraft={path => taskDrafts.items.has(path + "/subareas")}
+    projects={<ProjectTree manageChannel={manageChannel} inbox={summary} decisions={actionable} hasTaskDraft={path => taskDrafts.items.has(path + "/subareas")}
       onMembers={path ? trigger => setInvite({ path, trigger }) : undefined} workspace={workspace.data?.name} projects={availableProjects} channels={availableChannels}
       currentSubarea={subareaId && !page ? {
         title: activeTask?.title ?? summary.byPath.get(location)?.subarea_name ?? "子区",
@@ -647,9 +684,12 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       {showFullSubareaBar && <SubareaBar key={location} channelName={channel?.name} context={subareas} task={activeTask} onDetails={openTask} />}
       {path && <nav className="channel-nav" aria-label="频道工具">
         <Subareas key={path} context={subareas} onBrowse={() => { setSubareaChannel(path); invalidate("task"); }} />
-        {Operations && channelTool("tasks")}
-        {channelTool("decisions")}
-        {channelTool("members")}
+        <button type="button" className="icon-button" aria-label="频道侧栏" title={sidebarOpen ? "收起频道侧栏" : "打开频道侧栏"}
+          aria-expanded={sidebarOpen} aria-controls="channel-context" aria-description={pendingLabel}
+          onClick={() => sidebarOpen ? closeContext() : showSidebar("tasks")}>
+          <Icon name="panelRight" size={20} />
+          {pending > 0 && <span className="notification-count">{pending}</span>}
+        </button>
         {inlineSearch ? <div className="channel-search-wrap" onBlur={event => {
           if (!event.currentTarget.contains(event.relatedTarget)) {
             setSearchFocused(false);
@@ -771,24 +811,25 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         </div>}
       </div> : scopedPage ? operationPanel : contextPanel && path && (contextPanel !== "member" || activeMember) ? <>
       <header className="im-context-header">
-        <Icon name={contextPanel === "history" ? "search" : contextPanel === "member" ? "journal" : contextPanel} />
-        <h2>{contextPanel === "member" && activeMember ? `${activeMember.name || "成员"} · 历史记录` : contextPanels[contextPanel]}</h2>
+        {memberPanel ? navigation : <>
+          <Icon name={contextPanel === "history" ? "search" : contextPanel === "member" ? "journal" : contextPanel} />
+          <h2>{contextPanel === "member" && activeMember ? `${activeMember.name || "成员"} · 历史记录` : contextPanels[contextPanel]}</h2>
+        </>}
         <button className="icon-button" aria-label="关闭详情" title="关闭详情" onClick={closeContext}><Icon name="close" /></button>
       </header>
       <div className="im-context-body" key={contextPanel === "member" && activeMember ? `${path}:member:${activeMember.id}` : `${path}:${panel}`}>
-        {memberPanel ? <Members path={path}
-          members={members.data ?? emptyMembers} error={members.error} profiles={profiles.data ?? []}
-          providers={providers.data ?? []} onMention={mentionMember} onMutation={() => { invalidate("member"); invalidate("decision"); }} /> :
+        {memberPanel ? <>
+          {channel && <button className="button-ghost" type="button" onClick={() => manageChannel.current?.(channel)}>
+            <Icon name="settings" size={16} />频道设置
+          </button>}
+          <Members path={path}
+            members={members.data ?? emptyMembers} error={members.error} profiles={profiles.data ?? []}
+            providers={providers.data ?? []} onMention={mentionMember} onMutation={() => { invalidate("member"); invalidate("decision"); }} />
+        </> :
           panel === "member" && activeMember ? <MemberWorkPanel member={activeMember} onClose={closeContext} /> :
           panel === "history" ? <HistorySearch path={path} members={members.data} channelName={channel?.name} revision={revision("message", scope)}
             inputRef={historyInput} sessions={historySessions} tasks={taskById} onJump={channelJump} onLocate={locateMessage} /> :
-          panel === "decisions" ? <div className="ws-stack">
-            {decisions.error && <p role="alert">{decisions.error}</p>}
-            {decisions.data && !channelItems.length && <p className="muted">本频道暂无待决事项</p>}
-            {channelItems.map(decision => <DecisionCard key={`${decision.id}:${decision.version}`} decision={decision} members={members.data} focused={focusedDecision === decision.id} onAnswer={refreshDecisions} />)}
-            {scope?.channel_id && <ChannelReceipts key={path} scope={scope} members={members.data} revision={receiptRevision}
-              onOrigin={reopenDecision} onAnswer={refreshDecisions} />}
-          </div> : null}
+          null}
       </div>
     </> : undefined}
   />;

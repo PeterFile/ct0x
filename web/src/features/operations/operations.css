@@ -29,7 +29,7 @@
 .ops-title > svg, .ops-subject > svg { color: var(--color-muted); }
 .ops-title h2 { flex: none; }
 .ops-title > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ops-title button { margin-inline-start: auto; }
+.ops-title > button { margin-inline-start: auto; }
 .ops-header > .ui-callout {
   margin: 0 16px 12px;
   max-height: 25dvh;

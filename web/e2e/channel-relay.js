@@ -47,7 +47,8 @@ async page => {
   await page.screenshot({ path: "template-selection.png" });
   await page.keyboard.press("Escape");
   await settings.waitFor({ state: "hidden" });
-  await button("成员").click();
+  await button("频道侧栏").click();
+  await button("频道管理").click();
   for (const name of ["Yangjian", "codex", "离线成员"]) {
     await button("添加成员").click();
     const menu = page.getByRole("menu", { name: "添加成员" });
@@ -150,7 +151,8 @@ async page => {
   }
   await page.screenshot({ path: "changed.png" });
   await button("关闭").click();
-  await button("成员").click();
+  await button("频道侧栏").click();
+  await button("频道管理").click();
   const panel = page.getByRole("complementary", { name: "频道详情" });
   const avatar = panel.getByRole("button", { name: /^成员头像 codex/ });
   const edit = async () => {
@@ -180,7 +182,8 @@ async page => {
   const sender = article.getByRole("button", { name: /^成员头像 codex/ });
   if (await appearance(sender) !== chosen) throw new Error("重开后的消息头像未保留");
   if (await sender.locator("[data-mood]").count()) throw new Error("历史头像播放了实时动作");
-  await button("成员").click();
+  await button("频道侧栏").click();
+  await button("频道管理").click();
   if (await appearance(avatar) !== chosen) throw new Error("重开后的名单头像未保留");
   await edit();
   await panel.getByRole("img", { name: "预览 " + tint + shape }).waitFor();
