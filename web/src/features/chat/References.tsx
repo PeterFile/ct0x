@@ -109,27 +109,32 @@ function FileChoices({ path, subareaId, selected, onSelect }: PickerProps) {
   </>;
 }
 
-export function ReferencePicker(props: PickerProps) {
-  const [kind, setKind] = useState<"file" | "task">();
+export function ReferenceDialog(props: Omit<PickerProps, "label"> & { onClose: () => void }) {
+  const [kind, setKind] = useState<"file" | "task">("file");
   function choose(item: MessageReference) {
     props.onSelect(item);
-    setKind(undefined);
+    props.onClose();
   }
+  return <PickerDialog title="引用文件或任务" close={props.onClose}>
+    <div className="button-row reference-tabs">
+      <button type="button" aria-pressed={kind === "file"} onClick={() => setKind("file")}>项目文件</button>
+      <button type="button" aria-pressed={kind === "task"} onClick={() => setKind("task")}>历史任务</button>
+    </div>
+    {kind === "file" ? <FileChoices {...props} onSelect={choose} /> :
+      <TaskChoices path={props.path} selected={props.selected} choose={task =>
+        choose({ kind: "task", task_id: task.id, title: task.title, revision: task.revision })} />}
+  </PickerDialog>;
+}
+
+export function ReferencePicker(props: PickerProps) {
+  const [open, setOpen] = useState(false);
   const title = "引用文件或任务";
   return <>
     <button type="button" className={props.label ? "button-secondary" : "icon-button"} aria-label={title} data-tip={props.label ? undefined : title}
-      disabled={(props.selected?.length ?? 0) >= 16} onClick={() => setKind("file")}>
+      disabled={(props.selected?.length ?? 0) >= 16} onClick={() => setOpen(true)}>
       <Icon name="file" size={props.label ? 16 : 18} />{props.label}
     </button>
-    {kind && <PickerDialog title={title} close={() => setKind(undefined)}>
-      <div className="button-row reference-tabs">
-        <button type="button" aria-pressed={kind === "file"} onClick={() => setKind("file")}>项目文件</button>
-        <button type="button" aria-pressed={kind === "task"} onClick={() => setKind("task")}>历史任务</button>
-      </div>
-      {kind === "file" ? <FileChoices {...props} onSelect={choose} /> :
-        <TaskChoices path={props.path} selected={props.selected} choose={task =>
-          choose({ kind: "task", task_id: task.id, title: task.title, revision: task.revision })} />}
-    </PickerDialog>}
+    {open && <ReferenceDialog {...props} onClose={() => setOpen(false)} />}
   </>;
 }
 

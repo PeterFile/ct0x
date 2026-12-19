@@ -31,6 +31,7 @@ import {
   MessageSquareText,
   MessagesSquare,
   PanelRight,
+  Paperclip,
   Pencil,
   Plus,
   Reply,
@@ -91,6 +92,7 @@ const icons = {
   trash: Trash2,
   expand: Maximize2,
   panelRight: PanelRight,
+  paperclip: Paperclip,
   file: FileText,
   keyboard: Keyboard,
 } satisfies Record<string, LucideIcon>;

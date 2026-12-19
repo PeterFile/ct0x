@@ -47,7 +47,7 @@ async page => {
   }
   await page.screenshot({ path: "live-desktop.png" });
 
-  await page.getByRole("button", { name: "提及成员" }).click();
+  await input.fill("@");
   await page.getByRole("button", { name: "导出复核 · 协作", exact: true }).click();
   await input.fill("请并行复核");
   await input.press("Enter");
@@ -299,7 +299,7 @@ async page => {
   await timeline.getByRole("button", { name: "重新安排", exact: true }).waitFor();
   await page.screenshot({ path: "routing-offline.png" });
 
-  await page.getByRole("button", { name: "提及成员" }).click();
+  await input.fill("@");
   await page.getByRole("button", { name: "导出开发 · 协作", exact: true }).click();
   await input.fill("离线直接投递");
   await input.press("Enter");
@@ -376,17 +376,11 @@ async page => {
     await page.getByRole("button", { name: "查看项目变更" }).hover();
     await page.screenshot({ path: `channel-tools-${width}.png` });
   }
-  const shortcut = page.getByRole("combobox", { name: "发送快捷键", exact: true });
-  const initialShortcut = await shortcut.inputValue();
   for (const [width, height] of [[1440, 490], [390, 844]]) {
     await page.setViewportSize({ width, height });
-    for (const value of ["enter", "modifier"]) {
-      await shortcut.selectOption(value);
-      const documentHeight = await page.evaluate(() => document.documentElement.scrollHeight);
-      if (documentHeight > height) throw new Error(`发送快捷键 ${value} 使 ${width}×${height} 的页面增高到 ${documentHeight}`);
-    }
+    const documentHeight = await page.evaluate(() => document.documentElement.scrollHeight);
+    if (documentHeight > height) throw new Error(`输入框布局使 ${width}×${height} 的页面增高到 ${documentHeight}`);
   }
-  await shortcut.selectOption(initialShortcut);
   await showTasks();
   await page.getByRole("button", { name: "关闭详情", exact: true }).click();
   await input.waitFor();
