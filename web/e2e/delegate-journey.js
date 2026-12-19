@@ -41,10 +41,10 @@ async page => {
     await check("执行失败", "failure");
     await delegate("重新检查共享权限");
     await events.getByText("重新开始执行").waitFor();
-    await events.getByText("重试后全部通过").waitFor();
     await check("已回报", "report");
     await events.getByRole("listitem").filter({ hasText: "你委派了" }).nth(1).waitFor();
     await events.getByText("查看报告").click();
+    await events.getByText("重试后全部通过").waitFor();
     await other.screenshot({ path: "expanded.png" });
     return "delegate-journey-e2e passed";
   } catch (error) {

@@ -12,8 +12,8 @@ async page => {
   if (!returned?.run || returned.message) throw Error("报告缺少执行记录或错误地暴露了后台通知");
   const detail = page.getByRole("region", { name: "任务详情", exact: true });
   const events = detail.getByRole("region", { name: "任务活动" });
-  await events.getByText("周末样本已核对", { exact: true }).waitFor();
   await events.getByRole("button", { name: "查看报告" }).click();
+  await events.getByText("周末样本已核对", { exact: true }).waitFor();
   await events.getByText(/报告正文/).waitFor();
   await events.getByRole("button", { name: "收起", exact: true }).click();
   const participants = detail.getByRole("group", { name: "参与成员" });
@@ -49,7 +49,7 @@ async page => {
   if (!response.ok() || "artifacts" in response.request().postDataJSON()) throw new Error("未能仅用正文交回报告");
   await handback.getByText("两组样本已核对", { exact: true }).waitFor();
   await page.screenshot({ path: "report-handback.png" });
-  await events.getByText("两组样本已核对", { exact: true }).waitFor();
+  await events.getByRole("button", { name: "查看报告" }).first().click();
   const readRun = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/me/agent-runs/" + returned.run) && response.ok());
   await events.getByRole("listitem").filter({ hasText: "周末样本已核对" }).getByRole("button", { name: "查看执行" }).click();
   await page.getByRole("heading", { name: "Agent 运行日志" }).waitFor();

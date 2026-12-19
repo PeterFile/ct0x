@@ -3,6 +3,7 @@ import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import type { TaskDetails, TaskEvent } from "../../api/types";
 import { formatDateTime, formatShortDateTime, formatShortTime } from "../../ui/format";
+import { MemberProfileTrigger } from "../members/MemberAvatar";
 import { MemberWork } from "../members/MemberWork";
 import type { PanelContext } from "./shared";
 import { StatusMark, type MarkState } from "./StatusMark";
@@ -30,7 +31,7 @@ function isMember(id?: string): id is string {
   return !!id && id !== "user" && id !== "platform";
 }
 
-type ActivityRow = TaskEvent & { previous?: string; role?: string };
+type ActivityRow = TaskEvent & { previous?: string };
 
 export function taskActivity(task: TaskDetails) {
   const members = new Map<string, string>();
@@ -56,7 +57,6 @@ export function taskActivity(task: TaskDetails) {
       const last = members.get(actor);
       if (kind === "started" && retrying.delete(actor)) row.kind = "retry";
       if (execution[kind] === "执行失败" || kind === "not_started") retrying.add(actor);
-      row.role = actor === owner ? "负责人" : "协作成员";
       if (execution[kind] && !(kind === "succeeded" && last && ["已回报", "已回交", "受阻", "已交接"].includes(last))) {
         members.set(actor, execution[kind]);
       }
@@ -75,41 +75,41 @@ const participantStates: Partial<Record<string, MarkState>> = {
 };
 
 export function TaskParticipants({ activity, context, task }: Props) {
-  const work = useContext(MemberWork);
   if (!activity.members.size) return null;
   return <div className="task-participants" role="group" aria-label="参与成员">
     {Array.from(activity.members, ([id, status]) => {
       const member = context.members.find(item => item.id === id);
       const role = id === task.assignee_member_id ? "负责人" : "协作成员";
       const mark = participantStates[status];
-      return <button type="button" key={id} disabled={!member || !work} title={role + " · " + (member?.name ?? "成员不可见")}
-        onClick={() => member && work?.onHistory(member)}>
+      if (!member) return <span key={id}>成员不可见 · {status}</span>;
+      return <MemberProfileTrigger key={id} member={member} label={`${role} ${member.name} · ${status}`}>
         <span className="participant-avatar">
-          <Avatar id={id} size={23} />
+          <Avatar id={id} size={19} />
           {mark && <StatusMark state={mark} />}
         </span>
         <MemberName id={id} distinguish>{member?.name || "成员不可见"}</MemberName>
         <span>{status}</span>
-      </button>;
+      </MemberProfileTrigger>;
     })}
   </div>;
 }
 
-function EventBody({ row }: { row: ActivityRow }) {
+function EventBody({ row, onRun }: { row: ActivityRow; onRun?: () => void }) {
   const [expanded, setExpanded] = useState(false);
-  const report = row.kind === "delivered" || row.kind === "handback" || row.kind.startsWith("outcome_");
   if (!row.body) return null;
-  const toggle = report || row.body.length > 84 || row.body.split("\n").length > 3;
-  return <div className="task-event-body" data-report={report} data-expanded={expanded || !toggle}>
-    {expanded && report && <small>报告正文 · {formatDateTime(row.at)}</small>}
-    <p>{row.body}</p>
+  const report = ["delivered", "handback", "delivery"].includes(row.kind) || row.kind.startsWith("outcome_");
+  const toggle = report || row.body.length > 42 || row.body.includes("\n");
+  return <div className="task-event-body">
     {toggle && <button type="button" className="button-link" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
       {expanded ? "收起" : report ? "查看报告" : "展开全文"}
     </button>}
+    {expanded && report && <small>报告正文 · {formatDateTime(row.at)}</small>}
+    {(!toggle || expanded) && <p>{row.body}</p>}
+    {expanded && report && onRun && <button type="button" className="button-link" onClick={onRun}>查看执行</button>}
   </div>;
 }
 
-export function TaskTimeline({ activity, context, task, list }: Props & { list?: Ref<HTMLOListElement> }) {
+export function TaskTimeline({ activity, context, list }: Props & { list?: Ref<HTMLOListElement> }) {
   const work = useContext(MemberWork);
   const [start, setStart] = useState(() => Math.max(0, activity.rows.length - 30));
   const today = new Date().toDateString();
@@ -118,7 +118,7 @@ export function TaskTimeline({ activity, context, task, list }: Props & { list?:
     if (!isMember(id)) return id === "user" ? "你" : "系统";
     const member = roster.get(id);
     const name = <MemberName id={id} distinguish>{member?.name || "成员不可见"}</MemberName>;
-    return member && work ? <button type="button" onClick={() => work.onHistory(member)}>{name}</button> : name;
+    return member ? <MemberProfileTrigger member={member}>{name}</MemberProfileTrigger> : name;
   }
   if (!activity.rows.length) return null;
   const first = Math.min(start, Math.max(0, activity.rows.length - 30));
@@ -129,37 +129,32 @@ export function TaskTimeline({ activity, context, task, list }: Props & { list?:
       const { actor, kind, run, message } = row;
       const member = actor ? roster.get(actor) : undefined;
       const when = new Date(row.at);
-      const role = kind === "assigned" || member?.name === row.role ? undefined : row.role;
+      const openRun = run && member && work ? () => work.onRun(member, run, "timeline") : undefined;
       const failed = execution[kind] === "执行失败" || kind === "not_started";
       return <li key={[row.at, kind, actor, run, message].join("/")} data-kind={kind} data-failed={failed}>
         <div className="task-event-mark">
-          {actor ? <Avatar id={actor} size={24} kind={actor === "user" ? "user" : isMember(actor) ? "member" : "system"} />
+          {member ? <MemberProfileTrigger member={member}><Avatar id={member.id} size={18} /></MemberProfileTrigger>
+            : actor ? <Avatar id={actor} size={18} kind={actor === "user" ? "user" : isMember(actor) ? "member" : "system"} />
             : <Icon name="tasks" size={16} />}
         </div>
         <div className="task-event-main">
           <div className="task-event-line">
             <div>{row.previous && actor ? <span className="owner-transfer">
                 负责人交接 {person(row.previous)} <span aria-hidden="true">→</span><span className="sr-only">交给</span> {person(actor)}
-              </span> : <>{actor && person(actor)}{role && <small>{role}</small>}
+              </span> : <>{actor && person(actor)}
                 <span>{actions[kind]}</span>
               </>}
               {row.target && person(row.target)}
             </div>
             <div className="task-event-tools">
-              {message && context.onMessageJump && <button type="button" aria-label="查看原文" title="查看原文"
-                onClick={() => context.onMessageJump?.({ project_id: task.project_id, channel_id: task.channel_id, message_id: message })}>
-                <Icon name="thread" size={14} />
-              </button>}
-              {run && member && work && kind !== "delegated" && <button type="button" aria-label="查看执行" title="查看执行"
-                onClick={() => work.onRun(member, run, "timeline")}><Icon name="runs" size={14} /></button>}
               <time dateTime={row.at} title={formatDateTime(row.at)}>
                 {when.toDateString() === today ? formatShortTime(row.at) : formatShortDateTime(row.at)}
               </time>
             </div>
           </div>
-          <EventBody row={row} />
-          {failed && run && member && work && <button type="button" className="button-link"
-            onClick={() => work.onRun(member, run, "timeline")}>查看失败详情</button>}
+          <EventBody row={row} onRun={openRun} />
+          {failed && openRun && <button type="button" className="button-link"
+            onClick={openRun}>查看失败详情</button>}
         </div>
       </li>;
     })}</ol>

@@ -64,12 +64,13 @@ async page => {
     await detail.getByRole("radio", { name: /确认接手/ }).check();
     await button(detail, "提交答复").click();
     await check("小王", "已完成", "done");
-    await events.getByText("接替").waitFor();
+    await events.locator(".owner-transfer").filter({ hasText: /小林.*小王/ }).waitFor();
     await text.fill("继续修改导出列顺序，补上日期列");
     await button(composer, "发送").click();
     await events.getByText("要求继续工作").waitFor();
     await events.getByText("任务已完成", { exact: true }).nth(1).waitFor();
     await check("小王", "已完成", "continued");
+    await events.locator('li[data-kind="delivery"]').last().getByRole("button", { name: "查看报告" }).click();
     await events.getByText("已补上日期列。", { exact: true }).waitFor();
     await other.reload();
     await button(area, "详情").click();
