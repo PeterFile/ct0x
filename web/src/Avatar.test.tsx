@@ -1,0 +1,76 @@
+import { act, render } from "@testing-library/react";
+import { afterEach, expect, it } from "vitest";
+import { Avatar, defaultAppearance, MemberIdentities, readAppearance, saveAppearance } from "./Avatar";
+
+const id = "avatar-test";
+const key = "aw:v1:avatar:" + id;
+
+afterEach(() => localStorage.removeItem(key));
+
+it.each([
+  ["Aa", "squircle", "violet"],
+  ["BB", "teardrop", "brown"],
+  ["agent_01", "blob", "yellow"],
+  ["33cf1aae-3a51-452d-b761-34a6ccb62201", "cloud", "brown"],
+  ["m1", "teardrop", "gray"],
+  ["m2", "cloud", "brown"],
+  ["小林", "hex", "magenta"],
+  ["🌿", "teardrop", "violet"],
+  ["a", "wedge", "blue"],
+  ["b", "teardrop", "orange"],
+  ["codex", "pebble", "brown"],
+  ["avatar-test", "cloud", "blue"],
+])("成员 %s 的默认头像由身份稳定生成", (memberId, shape, tint) => {
+  expect(defaultAppearance(memberId)).toMatchObject({ shape: { id: shape }, tint: { id: tint } });
+});
+
+it.each([
+  ["orbit", "mint", "blob", "cyan"],
+  ["ears", "lime", "squircle", "green"],
+  ["peak", "pink", "wedge", "magenta"],
+  ["cloud", "lilac", "cloud", "violet"],
+  ["spark", "orange", "star", "orange"],
+  ["box", "yellow", "tablet", "yellow"],
+  ["bud", "blue", "leaf", "blue"],
+  ["flower", "violet", "flower", "violet"],
+])("读取旧头像 %s 和 %s 时保留相近的造型与颜色", (shape, tint, nextShape, nextTint) => {
+  const stored = JSON.stringify({ shape, tint });
+  localStorage.setItem(key, stored);
+  expect(readAppearance(id)).toMatchObject({ shape: { id: nextShape }, tint: { id: nextTint } });
+  expect(localStorage.getItem(key)).toBe(stored);
+});
+
+it.each([
+  [{ shape: "leaf" }, "leaf", "blue"],
+  [{ tint: "black" }, "cloud", "black"],
+  [{ shape: "missing", tint: "pink" }, "cloud", "magenta"],
+  [{ shape: "peak", tint: ["mint"] }, "wedge", "blue"],
+  [{ shape: "pumpkin", tint: "green" }, "pumpkin", "orange"],
+] as const)("读取 %o 时分别处理造型与颜色", (value, shape, tint) => {
+  localStorage.setItem(key, JSON.stringify(value));
+  expect(readAppearance(id)).toMatchObject({ shape: { id: shape }, tint: { id: tint } });
+});
+
+it("无法解析存档时沿用成员的默认头像", () => {
+  localStorage.setItem(key, "{");
+  expect(readAppearance(id)).toEqual(defaultAppearance(id));
+});
+
+it("同页保存、其他页面改色或清空时同步所有尺寸的头像", () => {
+  const { container } = render(<MemberIdentities members={[]}>
+    <Avatar id={id} size={24} />
+    <Avatar id={id} size={72} />
+  </MemberIdentities>);
+  const check = (shape: string, fill: string) => {
+    expect(container.querySelectorAll(`svg.avatar-art[data-shape="${shape}"][fill="${fill}"]`)).toHaveLength(2);
+  };
+  check("cloud", "#1084FE");
+  act(() => saveAppearance(id, defaultAppearance("Aa")));
+  check("squircle", "#9159FE");
+  localStorage.setItem(key, JSON.stringify({ shape: "leaf", tint: "black" }));
+  act(() => { window.dispatchEvent(new StorageEvent("storage", { key })); });
+  check("leaf", "#000");
+  localStorage.removeItem(key);
+  act(() => { window.dispatchEvent(new StorageEvent("storage")); });
+  check("cloud", "#1084FE");
+});
