@@ -2,6 +2,7 @@ import { act, fireEvent, render, renderHook, screen, within } from "@testing-lib
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { eventKey, useEvents } from "../../api/events";
 import { stubDialogMethods } from "../../test/dialog";
+import { MemberWork } from "../members/MemberWork";
 import { MessageContent } from "./MessageContent";
 import { LiveActivity as Timeline, RunControls } from "./LiveActivity";
 import type { ComponentProps } from "react";
@@ -599,4 +600,20 @@ it("增员和子区入口插在同一流式回复之前，续写和发布不改�
   const posted = [...updates, { at: at + 3, text: "先安排分工。任务已排队。" }];
   view.rerender(<LiveActivity {...props} history={posted} activity={send(5, { closed: true, state: "succeeded" })}>{renderRow}</LiveActivity>);
   expect(screen.getAllByRole("article").map(row => row.textContent)).toEqual(posted.map(row => row.text));
+});
+
+it("子区的待核对回执直接定位到原成员与原轮次，不自动确认", () => {
+  const onRun = vi.fn();
+  const work = { revision: 0, readOnly: false, onRun, onMention: vi.fn(), onQuestion: vi.fn(), onTask: vi.fn(), onHistory: vi.fn(), onRuns: vi.fn() };
+  const send = liveRun();
+  const activity = send(1, { closed: true, state: "unknown", attempt_id: "attempt", reason: "等待核对" });
+  const view = (readOnly: boolean) => <MemberWork value={{ ...work, readOnly }}>
+    <LiveActivity {...props} activity={activity} />
+  </MemberWork>;
+  const { rerender } = render(view(false));
+  expect(onRun).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "核对原运行" }));
+  expect(onRun).toHaveBeenCalledWith(props.names.get("m1"), "t1", "reconcile");
+  rerender(view(true));
+  expect(screen.queryByRole("button", { name: "核对原运行" })).toBeNull();
 });

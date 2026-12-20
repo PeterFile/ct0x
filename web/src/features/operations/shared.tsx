@@ -22,7 +22,7 @@ export interface PanelContext {
   loadingMembers?: boolean;
   focusedTask?: string;
   onTaskVisible?: (id?: string) => void;
-  focusedRun?: { id?: string; member: string; name: string; target: "timeline" | "usage" };
+  focusedRun?: { id?: string; member: string; name: string; target: "timeline" | "usage" | "reconcile" };
   taskDecisions?: Decision[];
   decisionGroup?: ReactNode;
   receiptGroup?: ReactNode;
