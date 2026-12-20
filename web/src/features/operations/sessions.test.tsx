@@ -203,3 +203,24 @@ it("用任务标题和成员区分会话，历史默认收起，归档会话只�
   expect(group).toHaveTextContent("核对订单");
   expect(group).not.toHaveTextContent(task.id);
 });
+
+it("压缩状态变化时保持用户已展开的历史", async () => {
+  let state = "completed";
+  const request = async (url: string) => {
+    if (url === path) return { items: [{ ...base, compaction_state: state }] };
+    if (url === firstUsage) return report;
+    return { session_id: base.id, items: [{ request_id: "1", state, trigger: "manual", requested_at: at }] };
+  };
+  const panel = (revision: number) => <OperationsPanel section="sessions" scope={scope} members={[]} request={request as ApiRequest} revision={revision} />;
+  const { rerender } = render(panel(0));
+  const summary = await screen.findByText("压缩历史");
+  fireEvent.click(summary);
+  expect(await screen.findByText("手动压缩")).toBeVisible();
+  state = "requested";
+  rerender(panel(1));
+  await screen.findAllByText("已请求，等待回执");
+  state = "completed";
+  rerender(panel(2));
+  await screen.findAllByText("已完成");
+  expect(await screen.findByText("手动压缩")).toBeVisible();
+});

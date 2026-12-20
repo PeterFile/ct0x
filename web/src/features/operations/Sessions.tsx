@@ -96,6 +96,7 @@ function SessionDetail({ session, path, context, write }: { session: Session; pa
   const history = usePage<CompactionRecord, SessionContext>(context, path + "/context?limit=10", undefined, true);
   const pending = session.compaction_state === "requested";
   const recovered = session.compaction_state === "replaced";
+  const [showHistory, setShowHistory] = useState(pending || session.compaction_state === "failed");
   return <article className="session-detail">
     <Data {...history}>
       <WindowMeter sample={history.data?.window} />
@@ -113,7 +114,8 @@ function SessionDetail({ session, path, context, write }: { session: Session; pa
       {!session.archived_at && pending && session.compaction_error && <button type="button" disabled={write.busy} onClick={() => void write.send<Session>(
         path + "/recover-compaction", "POST", null, "已建立替代会话。可继续执行，原记录与覆盖锚点已保留。",
       )}>建立替代会话并继续</button>}
-      <details hidden={!history.data?.items.length && !history.before} open={pending || session.compaction_state === "failed"}>
+      <details hidden={!history.data?.items.length && !history.before} open={showHistory}
+        onToggle={event => setShowHistory(event.currentTarget.open)}>
         <summary>压缩历史</summary>
         <ol>{history.data?.items.map(entry => <Compaction key={entry.request_id} entry={entry} />)}</ol>
         {history.controls}
