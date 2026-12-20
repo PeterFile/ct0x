@@ -20,6 +20,17 @@ func (r repository) InterruptedByPause(a domain.Attempt) (bool, error) {
 	if a.TurnID == "" || a.CancelRequestedAt == nil {
 		return false, nil
 	}
+	if a.State == domain.RunAbortedAfterCrash && a.Worktree == nil {
+		return readOne(r, scanBool, `SELECT EXISTS(SELECT 1 FROM audit_events e
+			WHERE e.project_id=?1 AND e.channel_id=?2 AND e.entity_type='task_pause' AND e.entity_id=?3
+			AND e.event_type='pause_requested' AND e.payload_json->>'assignment_id'=?4
+			AND e.seq=(SELECT MAX(seq) FROM audit_events WHERE entity_type='task_pause' AND entity_id=?3)
+			AND (e.payload_json->>'interrupted_turn_id'=?5 OR
+				(json_type(e.payload_json,'$.interrupted_turn_id') IS NULL AND e.created_at BETWEEN ?6 AND ?7))
+			AND EXISTS(SELECT 1 FROM audit_events x WHERE x.project_id=?1 AND x.channel_id=?2
+				AND x.entity_type='turn' AND x.entity_id=?5 AND x.event_type='execution_reconciled' AND x.seq>e.seq))`,
+			a.ProjectID, a.ChannelID, a.TaskID, a.AssignmentID, a.TurnID, stamp(a.CreatedAt), stamp(*a.CancelRequestedAt))
+	}
 	return readOne(r, func(row scanner) (paused bool, err error) {
 		err = row.Scan(&paused)
 		return

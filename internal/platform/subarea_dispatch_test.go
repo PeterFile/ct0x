@@ -2,6 +2,7 @@ package platform_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -436,5 +437,52 @@ func TestSubareaSyncRechecksReferenceSources(t *testing.T) {
 	inputs, err := f.s.WorkInputs(f.ctx, f.scope, task.ID, domain.PageQuery{})
 	if err != nil || len(inputs.Items) != 1 {
 		t.Fatalf("引用失效后新增执行输入 %v %v", inputs, err)
+	}
+}
+
+func TestLegacyPauseAfterReconciliation(t *testing.T) {
+	f := collaborationSetup(t, false)
+	run := f.next(t)
+	payload, err := json.Marshal(map[string]domain.ID{"assignment_id": run.identity.AssignmentID, "notice_id": ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		return tx.InsertAudit(domain.AuditEvent{ID: "pause-before-cancel", Scope: f.scope, ActorID: f.coordinator.ID,
+			Type: "pause_requested", EntityType: "task_pause", EntityID: f.task.ID, Payload: payload, CreatedAt: time.Now().UTC()})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	id := run.identity.AttemptID
+	if _, err := f.s.CancelAttempt(f.ctx, f.scope.ProjectID, id, key("stop-after-pause")); err != nil {
+		t.Fatal(err)
+	}
+	run.outcome <- domain.RunUnknown
+	waitFor(t, func() bool {
+		latest, err := f.s.AgentRun(f.ctx, run.identity.TurnID)
+		return err == nil && latest.State == domain.RunUnknown
+	})
+	if _, err := f.s.SetTaskPause(f.ctx, f.scope, f.task.ID, false, key("too-early")); !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("unexpected early resume: %v", err)
+	}
+	f.p.inspect.Store(domain.ProcessAbsent)
+	result, err := f.s.ReconcileAttempt(f.ctx, f.scope.ProjectID, id, domain.ReconcileInput{Process: process, Mode: domain.ReconcileNoWriteOps}, key("reconcile"))
+	if err != nil || result.Attempt.State != domain.RunAbortedAfterCrash {
+		t.Fatalf("reconciliation: %v %s", err, result.Attempt.State)
+	}
+	current, err := f.s.Task(f.ctx, f.scope, f.task.ID)
+	if err != nil || current.PauseState != domain.TaskPaused {
+		t.Fatalf("should still be paused: %+v %v", current.Task, err)
+	}
+	for range 2 {
+		resumed, err := f.s.SetTaskPause(f.ctx, f.scope, f.task.ID, false, key("explicit-resume"))
+		if err != nil || resumed.Status != domain.TaskQueued {
+			t.Fatalf("resume: %s %v", resumed.Status, err)
+		}
+	}
+	next := f.next(t)
+	defer close(next.release)
+	if next.identity.TurnID == run.identity.TurnID || next.identity.MemberID != run.identity.MemberID || next.identity.AssignmentID != run.identity.AssignmentID {
+		t.Fatal("恢复没有沿用原分派")
 	}
 }
