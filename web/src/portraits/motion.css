@@ -10,9 +10,13 @@
     transform-origin: center;
   }
 
-  [data-mood=idle] { pointer-events: bounding-box; }
+  [data-mood=idle] {
+    --gaze-x: 0%;
+    --gaze-y: 0%;
+    pointer-events: bounding-box;
+  }
   [data-mood=idle] .avatar-gaze { transition: translate .16s ease-out; }
-  [data-mood=idle]:hover .avatar-gaze { translate: var(--gaze-x, 0%) var(--gaze-y, 0%); }
+  [data-mood=idle]:hover .avatar-gaze { translate: var(--gaze-x) var(--gaze-y); }
   [data-mood=idle] .avatar-figure { animation: avatar-idle 4s ease-in-out infinite; }
   [data-mood=idle] .avatar-eyes { animation: avatar-blink 4s ease-in-out infinite; }
   .member-row:nth-of-type(3n+1) [data-mood=idle] :is(.avatar-figure, .avatar-eyes) { animation-delay: -1.2s; }
