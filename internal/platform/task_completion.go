@@ -163,6 +163,24 @@ func completeTaskIfReady(tx domain.Transaction, events *[]domain.Event, scope do
 	return nil
 }
 
+func displayOwnerAnnouncement(m *domain.Message) {
+	if m.TaskID == "" || m.SubareaID != "" || m.SourceKind != domain.SourceMember || !strings.HasPrefix(m.Content, "负责人已完成本轮执行（") {
+		return
+	}
+	prefix, body, ok := strings.Cut(m.Content, "）。")
+	if !ok {
+		return
+	}
+	const more = "（完整报告见子区）"
+	if strings.HasPrefix(body, "…") && strings.HasSuffix(body, more) {
+		body = strings.TrimPrefix(body, "…")
+		if label, _, linked := strings.Cut(body, "]("); linked && !strings.Contains(label, "[") {
+			body = "[" + body
+		}
+	}
+	m.Content = prefix + "）。" + flattenMarkdownLinks(body, false)
+}
+
 func ownerAnnouncement(title, reply string) string {
 	prefix := "负责人已完成本轮执行（" + textExcerpt(strings.Join(strings.Fields(title), " "), 42) + "）。"
 	result := strings.Join(strings.Fields(flattenMarkdownLinks(reply, false)), " ")

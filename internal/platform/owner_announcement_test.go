@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"agentworkspace/internal/domain"
 )
 
 func TestOwnerAnnouncementKeepsDeliveryLimits(t *testing.T) {
@@ -220,4 +222,32 @@ func TestOwnerAnnouncementTruncatesCleanlyWithoutAwkwardEllipsis(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestDisplayOwnerAnnouncementRepairsLegacyLinks(t *testing.T) {
+	const prefix = "负责人已完成本轮执行（示例）。"
+	const more = "（完整报告见子区）"
+	const broken = prefix + "…打开预览](/private/example (1)/index.html)。" + more
+	message := domain.Message{TaskID: "task", SourceKind: domain.SourceMember, Content: broken}
+	for _, tc := range []struct{ raw, want string }{
+		{broken, prefix + "打开预览。" + more},
+		{prefix + "[说明](/a/b.md)", prefix + "说明"},
+		{prefix + "验收通过。", prefix + "验收通过。"},
+		{"正文 [路径](/a/b.md)", "正文 [路径](/a/b.md)"},
+	} {
+		m := message
+		m.Content = tc.raw
+		displayOwnerAnnouncement(&m)
+		if m.Content != tc.want {
+			t.Fatalf("displayed %q, want %q", m.Content, tc.want)
+		}
+	}
+	user, subarea, chat := message, message, message
+	user.SourceKind, subarea.SubareaID, chat.TaskID = domain.SourceUser, "task", ""
+	for _, m := range []domain.Message{user, subarea, chat} {
+		displayOwnerAnnouncement(&m)
+		if m.Content != broken {
+			t.Fatal("普通正文被改写")
+		}
+	}
 }
