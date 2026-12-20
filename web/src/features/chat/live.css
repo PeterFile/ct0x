@@ -15,6 +15,7 @@
 .live-run[data-compact="true"] > div { grid-column: 2; font-size: var(--text-compact); }
 .live-controls {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   max-height: min(8rem, 20svh);
   overflow-y: auto;
@@ -24,7 +25,7 @@
 }
 .live-controls .live-progress { min-height: 28px; flex-wrap: nowrap; }
 .live-controls .live-progress:has([role=alert]) { flex-wrap: wrap; }
-.live-controls .live-progress > strong {
+.live-controls .live-progress > :is(strong, .member-name-menu) {
   flex: none;
   max-width: 25%;
   overflow: hidden;

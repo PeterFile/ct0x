@@ -54,7 +54,8 @@ async page => {
   await page.keyboard.press("Escape");
   await checkReturn();
   await trigger.click();
-  await page.mouse.click(250, 250);
+  const box = await inbox.boundingBox();
+  await page.mouse.click(box.x > 30 ? box.x - 20 : box.x + box.width + 20, box.y + 20);
   await checkReturn();
   await trigger.click();
   await page.goBack();
@@ -68,7 +69,7 @@ async page => {
   await text(inbox, "小夏").waitFor();
   await previewVisible();
   await page.screenshot({ path: "unread.png" });
-  await page.screenshot({ path: "actual.png", clip: { x: 836, y: 27, width: 604, height: 689 } });
+  await inbox.screenshot({ path: "actual.png" });
   page.off("request", checkReads);
   if (historyReads.length) throw Error("收件箱额外拉取了频道历史");
   await button(inbox, "查看原消息").click();
@@ -88,6 +89,7 @@ async page => {
   await checkReturn();
 
   await page.setViewportSize({ width: 360, height: 760 });
+  await button(page, "项目").click();
   await trigger.click();
   await button(inbox, "未读消息").click();
   await channel(payment, "长标题频道里的技术评审和跨项目协作记录与跟进事项").click();
