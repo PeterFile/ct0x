@@ -4,7 +4,7 @@ A channel should be easy to read while several agents work at once. Give the con
 
 Use Linear's dark product UI as the visual reference. Set a near-black navigation column beside a slightly lighter reading area. Align compact rows, soften dividers and reserve color for small, meaningful details. Keep tool activity, tasks and decisions attached to the messages they belong to.
 
-Apply this guide to new and revised screens. [PRD.md](PRD.md) defines product behavior, permissions and state transitions. Use [tokens.css](web/src/tokens.css) for shared values. Pixel equivalents below assume a 16px root font size. Write interface copy and errors in Simplified Chinese. Bold Chinese text quotes the UI.
+Apply this guide to new and revised screens. See the [project overview](README.md) for the vision and core features. Check permissions and state transitions against the relevant implementation and tests. Use [tokens.css](web/src/tokens.css) for shared values. Pixel equivalents below assume a 16px root font size. Write interface copy and errors in Simplified Chinese. Bold Chinese text quotes the UI.
 
 ## One task across the workspace
 
