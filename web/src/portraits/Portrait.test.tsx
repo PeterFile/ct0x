@@ -1,32 +1,79 @@
-import { render, waitFor } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { StrictMode } from "react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import { createAvatar, paintOf } from "@ronglecat/avatar-engine";
+import { afterEach, expect, it, vi } from "vitest";
+import { Avatar } from "../Avatar";
 import { defaultAppearance, shapes, tints } from "./appearance";
-import { Portrait } from "./Portrait";
+import { Portrait, type AvatarMood } from "./Portrait";
 
-it.each(shapes)("$name 的空闲、工作和回复姿态有不同的双眼轮廓，各自使用独立蒙版", async shape => {
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function motionPreference(reduced: boolean) {
+  const media = Object.assign(new EventTarget(), { matches: reduced });
+  vi.stubGlobal("matchMedia", () => media);
+  return (matches: boolean) => act(() => {
+    media.matches = matches;
+    media.dispatchEvent(new Event("change"));
+  });
+}
+
+function frameClock() {
+  const pending = new Map<number, FrameRequestCallback>();
+  let now = 0;
+  let id = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    pending.set(++id, callback);
+    return id;
+  });
+  vi.stubGlobal("cancelAnimationFrame", (handle: number) => pending.delete(handle));
+  return {
+    pending,
+    advance(frames: number) {
+      for (let n = 0; n < frames; n++) {
+        now += 1000 / 60;
+        const callbacks = Array.from(pending.values());
+        pending.clear();
+        callbacks.forEach(callback => callback(now));
+      }
+    },
+  };
+}
+
+it.each(shapes)("$name 在减少动效时保留空闲、工作和回复的定格图", async shape => {
+  motionPreference(true);
   const appearance = { shape, tint: tints[2] };
   const { container } = render(<>
     <Portrait appearance={appearance} size={36} mood="idle" />
     <Portrait appearance={appearance} size={36} mood="working" />
     <Portrait appearance={appearance} size={36} mood="responding" />
   </>);
+  const faces = Array.from(container.querySelectorAll(".avatar-art"));
   await waitFor(() => {
-    for (const side of ["first", "last"]) {
-      const eyes = container.querySelectorAll(`.avatar-eyes path[d]:${side}-child`);
-      expect(new Set(Array.from(eyes, eye => eye.getAttribute("d"))).size).toBe(3);
-    }
+    expect(new Set(faces.map(face => face.querySelector("path")?.getAttribute("d"))).size).toBe(3);
   });
-  const faces = container.querySelectorAll(".avatar-art");
-  const masks = Array.from(faces, face => face.querySelector("mask")!.id);
-  expect(new Set(masks).size).toBe(3);
-  faces.forEach((face, index) => {
+  for (const face of faces) {
+    expect(face.querySelector("svg")).toBeNull();
     expect(face).toHaveAttribute("data-shape", shape.id);
     expect(face).toHaveAttribute("fill", shape.id === "pumpkin" ? "#FF6700" : appearance.tint.color);
+  }
+  if (shape.id === "blob") {
+    faces.forEach(face => expect(face.querySelector("path")).toHaveAttribute("fill-rule", "evenodd"));
+    return;
+  }
+  const masks = faces.map(face => face.querySelector("mask")!.id);
+  expect(new Set(masks).size).toBe(3);
+  faces.forEach((face, index) => {
     expect(face.querySelector("[mask]")).toHaveAttribute("mask", `url(#${masks[index]})`);
+    expect(face.querySelectorAll("mask path[d]")).toHaveLength(2);
   });
 });
 
-it("思考的三点、等待的五个环绕点和待答的感叹号共用成员自己的中心轮廓", async () => {
+it("减少动效时思考的三点、等待的五个环绕点和待答的感叹号共用成员自己的中心轮廓", async () => {
+  motionPreference(true);
   const appearance = defaultAppearance("a");
   const { container, rerender } = render(<Portrait appearance={appearance} size={22} mood="thinking" />);
   const center = () => container.querySelector(".avatar-core path")?.getAttribute("d");
@@ -46,12 +93,185 @@ it("思考的三点、等待的五个环绕点和待答的感叹号共用成员�
   expect(center()).not.toBe(core);
 });
 
-it.each(["blocked", "completed"] as const)("%s 表情改变双眼，回到历史头像时恢复原状", mood => {
-  const appearance = defaultAppearance("a");
-  const { container, rerender } = render(<Portrait appearance={appearance} size={28} mood={mood} />);
-  expect(container.querySelectorAll("mask .avatar-expression path[d]")).toHaveLength(2);
-  rerender(<Portrait appearance={appearance} size={28} />);
-  expect(container.querySelector(".avatar-expression")).toBeNull();
-  expect(container.querySelectorAll("mask .avatar-eyes path[d]")).toHaveLength(2);
+it("按成员 ID 连续播放各个状态，切换时与同一时间的参考画面保持一致", async () => {
+  const clock = frameClock();
+  const id = "avatar-test";
+  const avatar = (mood: AvatarMood) => <StrictMode><Avatar id={id} size={36} mood={mood} /></StrictMode>;
+  const { container, rerender, unmount } = render(avatar("idle"));
+  await waitFor(() => expect(container.querySelector(".avatar-art > svg")).toBeInTheDocument());
+  const host = container.querySelector(".avatar-art")!;
+  expect(host.innerHTML).not.toContain(id);
+  const reference = document.createElement("div");
+  const driver = createAvatar(reference, {
+    id: host.querySelector("svg")!.id, seed: id, shape: "cloud", color: "blue", state: "idle", size: 36,
+  });
+  const check = (frames: number) => {
+    clock.advance(frames);
+    expect(host.innerHTML).toBe(reference.innerHTML);
+  };
+  check(30);
+  check(60);
+  for (const [mood, state] of [
+    ["thinking", "thinking"], ["working", "working"], ["responding", "streaming"],
+    ["waiting", "waiting"], ["question", "alerting"], ["blocked", "blocked"],
+    ["completed", "finished"], ["unknown", "sleeping"], ["idle", "idle"],
+  ] as const) {
+    rerender(avatar(mood));
+    driver.setState(state);
+    expect(host).toHaveAttribute("data-mood", mood);
+    check(1);
+    check(32);
+  }
+  driver.destroy();
+  unmount();
+  expect(clock.pending.size).toBe(0);
+});
+
+it("同造型实例使用独立蒙版，换色和父组件重绘不中断转头", async () => {
+  const clock = frameClock();
+  const { shape, tint } = defaultAppearance("a");
+  const other = tints[2];
+  const pair = (color: typeof tint) => <>
+    <Portrait appearance={{ shape, tint: color }} size={36} mood="working" />
+    <Portrait appearance={{ shape, tint }} size={36} mood="working" />
+  </>;
+  const { container, rerender } = render(pair(tint));
+  await waitFor(() => expect(container.querySelectorAll(".avatar-art > svg")).toHaveLength(2));
+  const [left, right] = container.querySelectorAll(".avatar-art > svg");
+  expect(left.querySelector("mask")!.id).not.toBe(right.querySelector("mask")!.id);
+  const reference = document.createElement("div");
+  const driver = createAvatar(reference, {
+    id: left.id, seed: shape.id, shape: shape.id, color: tint.color, size: 36, state: "working",
+  });
+  const first = left.querySelector("defs path")!.getAttribute("d");
+  clock.advance(23);
+  expect(left.querySelector("defs path")).not.toHaveAttribute("d", first);
+  rerender(pair(tint));
+  rerender(pair(other));
+  driver.update({ appearance: paintOf(other.color) });
+  clock.advance(15);
+  expect(left.outerHTML).toBe(reference.innerHTML);
+  expect(right.querySelector("use")).toHaveAttribute("fill", tint.color);
+  expect(left.querySelector("use")).toHaveAttribute("fill", other.color);
+  driver.destroy();
+});
+
+it("保存新造型后沿用成员的动作时钟，下一帧仍能继续播放", async () => {
+  const clock = frameClock();
+  const portrait = (shape: typeof shapes[number]) =>
+    <Portrait seed="member" appearance={{ shape, tint: tints[0] }} size={36} mood="working" />;
+  const { container, rerender } = render(portrait(shapes[0]));
+  await waitFor(() => expect(container.querySelector(".avatar-art > svg")).toBeInTheDocument());
+  const host = container.querySelector(".avatar-art")!;
+  const paths = new Set<string>();
+  for (const shape of shapes) {
+    rerender(portrait(shape));
+    clock.advance(2);
+    expect(clock.pending.size).toBe(1);
+    expect(host).toHaveAttribute("data-shape", shape.id);
+    const path = host.querySelector("path")!.getAttribute("d")!;
+    expect(path).toMatch(/^M/);
+    paths.add(path);
+  }
+  expect(paths.size).toBe(shapes.length);
+});
+
+it("加载中切换动作时采用最新状态，运行时切换减少动效或历史展示会停止动画", async () => {
+  const clock = frameClock();
+  const reduce = motionPreference(false);
+  const { container, rerender } = render(<Avatar id="a" mood="blocked" />);
+  rerender(<Avatar id="a" mood="thinking" />);
+  const host = container.querySelector(".avatar-art");
+  const live = () => container.querySelector(".avatar-art > svg");
+  await waitFor(() => expect(live()).toBeInTheDocument());
+  clock.advance(24);
+  expect(live()?.querySelectorAll("circle")).toHaveLength(2);
+  expect(clock.pending.size).toBe(1);
+  reduce(true);
+  expect(container.querySelector(".avatar-art")).toBe(host);
+  expect(live()).toBeNull();
+  expect(clock.pending.size).toBe(0);
+  expect(container.querySelectorAll(".avatar-symbol circle")).toHaveLength(2);
+  reduce(false);
+  await waitFor(() => expect(live()).toBeInTheDocument());
+  expect(container.querySelector(".avatar-art")).toBe(host);
+  expect(host?.children).toHaveLength(1);
+  rerender(<Avatar id="a" />);
+  expect(live()).toBeNull();
+  expect(clock.pending.size).toBe(0);
   expect(container.querySelector(".avatar-art")).not.toHaveAttribute("data-mood");
+  expect(container.querySelectorAll("mask path[d]")).toHaveLength(2);
+});
+
+it("只在空闲头像内跟随指针，离开、触屏或切换动作时不跟随", async () => {
+  const clock = frameClock();
+  const { container, rerender } = render(<Avatar id="a" size={36} mood="idle" />);
+  await waitFor(() => expect(container.querySelector(".avatar-art > svg")).toBeInTheDocument());
+  const host = container.querySelector(".avatar-art")!;
+  vi.spyOn(host, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 20, 36, 36));
+  const reference = document.createElement("div");
+  const driver = createAvatar(reference, {
+    id: host.querySelector("svg")!.id, seed: "a", shape: "wedge", color: "blue", size: 36, state: "idle",
+  });
+  const check = () => {
+    clock.advance(18);
+    expect(host.innerHTML).toBe(reference.innerHTML);
+  };
+  const enter = (pointerType: string) => {
+    fireEvent.pointerEnter(host, { pointerType });
+    fireEvent.pointerMove(host, { pointerType, clientX: 37, clientY: 29 });
+  };
+  const follow = () => {
+    enter("mouse");
+    driver.update({ isFollowingPointer: true });
+    driver.gaze(Object.assign([.125, .125], { x: .125, y: .125 }));
+    check();
+  };
+  clock.advance(36);
+  follow();
+  fireEvent.pointerLeave(host);
+  driver.update({ isFollowingPointer: false });
+  fireEvent.pointerMove(window, { clientX: 100, clientY: 100 });
+  check();
+  enter("touch");
+  check();
+  follow();
+  rerender(<Avatar id="a" size={36} mood="working" />);
+  driver.update({ state: "working", isFollowingPointer: false });
+  fireEvent.pointerMove(host, { clientX: 27, clientY: 33, pointerType: "mouse" });
+  check();
+  rerender(<Avatar id="a" size={36} mood="idle" />);
+  fireEvent.pointerMove(host, { clientX: 19, clientY: 47, pointerType: "mouse" });
+  driver.update({ state: "idle", isFollowingPointer: true });
+  driver.gaze(Object.assign([-.125, -.125], { x: -.125, y: -.125 }));
+  check();
+  driver.destroy();
+});
+
+it("离开视口暂停，回到视口继续，卸载时释放跟随和观察器", async () => {
+  const clock = frameClock();
+  const disconnect = vi.fn();
+  let visible: (value: boolean) => void;
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(change: (entries: { isIntersecting: boolean }[]) => void) {
+      visible = value => change([{ isIntersecting: value }]);
+    }
+    observe = vi.fn();
+    disconnect = disconnect;
+  });
+  const { container, unmount } = render(<Avatar id="a" mood="idle" />);
+  await waitFor(() => expect(container.querySelector(".avatar-art > svg")).toBeInTheDocument());
+  const host = container.querySelector(".avatar-art")!;
+  const bounds = vi.spyOn(host, "getBoundingClientRect");
+  visible!(false);
+  expect(clock.pending.size).toBe(0);
+  visible!(true);
+  expect(clock.pending.size).toBe(1);
+  fireEvent.pointerMove(host, { pointerType: "pen", clientX: 2, clientY: 4 });
+  expect(bounds).toHaveBeenCalledOnce();
+  unmount();
+  fireEvent.pointerMove(window, { pointerType: "pen", clientX: 5, clientY: 7 });
+  expect(bounds).toHaveBeenCalledOnce();
+  expect(disconnect).toHaveBeenCalledOnce();
+  expect(clock.pending.size).toBe(0);
 });

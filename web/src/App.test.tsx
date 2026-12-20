@@ -913,7 +913,7 @@ describe("原生工作台", () => {
     await openChannel();
     const identity = (element: Element) => ({
       color: element.querySelector("svg")?.getAttribute("fill"),
-      shape: Array.from(element.querySelector("svg")!.querySelectorAll("path"), path => path.getAttribute("d")),
+      shape: element.querySelector("svg")?.getAttribute("data-shape"),
     });
     const avatar = (name: string) => within(screen.getByRole("region", { name: "消息时间线" }))
       .getByRole("button", { name: new RegExp("成员头像 " + name) });
@@ -935,7 +935,9 @@ describe("原生工作台", () => {
     fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
     fireEvent.click(screen.getByRole("button", { name: "频道管理" }));
     const directory = within(screen.getByRole("complementary", { name: "频道详情" }));
-    expect(identity(directory.getByText("林间").closest("article")!)).toEqual(lin);
+    const member = directory.getByText("林间").closest("article")!;
+    await waitFor(() => expect(member.querySelector(".avatar-art > svg")).toBeInTheDocument());
+    expect(identity(member)).toEqual(lin);
     const search = screen.getByRole("searchbox", { name: "搜索历史" });
     fireEvent.change(search, { target: { value: "原消息" } });
     fireEvent.submit(search.closest("form")!);

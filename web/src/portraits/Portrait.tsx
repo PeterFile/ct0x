@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type PointerEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { resolveAppearance, type Appearance } from "./appearance";
 import { blob, front } from "./outlines.json";
 import "./motion.css";
@@ -12,6 +12,19 @@ type SymbolMood = keyof typeof symbols;
 type Turn = "working" | "responding";
 export type AvatarMood = SymbolMood | Turn | "idle" | "blocked" | "completed" | "unknown";
 type Shape = Appearance["shape"]["id"];
+type Engine = typeof import("./motion");
+const states: Record<AvatarMood, string> = {
+  idle: "idle",
+  thinking: "thinking",
+  working: "working",
+  responding: "streaming",
+  waiting: "waiting",
+  question: "alerting",
+  blocked: "blocked",
+  completed: "finished",
+  unknown: "sleeping",
+};
+
 type Outline = { body: string; left: string; right: string; stem?: string; facet?: string } | { body: string };
 type Angles = {
   frames: Record<number, { core: string; pose: number }>;
@@ -48,34 +61,24 @@ function SymbolPose({ mood, size, core }: { mood: SymbolMood; size: number; core
   </g>;
 }
 
-function Face({ outline, size, mood }: { outline: Outline; size: number; mood?: AvatarMood }) {
+function Face({ outline, size }: { outline: Outline; size: number }) {
   const id = useId();
-  const sphere = !("left" in outline);
-  if (sphere && !mood) return <path d={outline.body} fillRule="evenodd" />;
-  const [body, left, right] = sphere ? outline.body.match(/M[^M]+/g)! : [outline.body, outline.left, outline.right];
+  if (!("left" in outline)) return <path d={outline.body} fillRule="evenodd" />;
   const extent = Math.round(size * 5 / 6);
   const offset = (size - extent) / 2;
   const scale = (extent / 144).toFixed(6);
-  const transform = sphere ? undefined : `matrix(${scale} 0 0 ${scale} ${offset} ${offset})`;
   return <>
-    {sphere && <path className="avatar-sphere" d={outline.body} fillRule="evenodd" />}
     <defs>
-      <g id={id}><path d={body} /></g>
+      <g id={id}><path d={outline.body} /></g>
       <mask id={id + "-eyes"} maskUnits="userSpaceOnUse" x="0" y="0" width="144" height="144">
         <rect width="144" height="144" fill="white" />
-        <g className="avatar-gaze" fill="black">
-          <g className="avatar-eyes">
-            <path d={left} />
-            <path d={right} />
-          </g>
-          {(mood === "blocked" || mood === "completed") && <g className="avatar-expression">
-            <path d={left} />
-            <path d={right} />
-          </g>}
+        <g className="avatar-eyes" fill="black">
+          <path d={outline.left} />
+          <path d={outline.right} />
         </g>
       </mask>
     </defs>
-    <g className={sphere ? "avatar-sphere-live" : undefined} transform={transform}>
+    <g transform={`matrix(${scale} 0 0 ${scale} ${offset} ${offset})`}>
       <use href={"#" + id} mask={`url(#${id}-eyes)`} />
       {"stem" in outline && <path d={outline.stem} fill="#3d3d3d" />}
       {"facet" in outline && <path d={outline.facet} fill="#525252" />}
@@ -83,21 +86,25 @@ function Face({ outline, size, mood }: { outline: Outline; size: number; mood?: 
   </>;
 }
 
-function Action({ shape, size, mood }: { shape: Shape; size: number; mood: Turn | SymbolMood }) {
-  const [angles, setAngles] = useState<Angles>();
+function usePose(shape?: Shape) {
+  const [pose, setPose] = useState<{ shape: Shape; angles: Angles }>();
   useEffect(() => {
+    if (!shape) return;
     let active = true;
     poses[`./poses/${shape}.json`]().then(data => {
-      if (active) setAngles(data);
+      if (active) setPose({ shape, angles: data });
     }, () => {});
     return () => { active = false; };
   }, [shape]);
-  if (!angles) return <Face outline={resting(shape, size)} size={size} mood={mood} />;
+  return pose && pose.shape === shape ? pose.angles : undefined;
+}
+
+function Action({ angles, size, mood }: { angles: Angles; size: number; mood: Turn | SymbolMood }) {
   const frame = angles.frames[size] ?? angles.frames[40];
   const view = angles.frames[size] ? size : 40;
   return <g transform={view === size ? undefined : `scale(${size / view})`}>
     {mood === "working" || mood === "responding"
-      ? <Face outline={angles.turns[frame.pose][mood]} size={view} mood={mood} />
+      ? <Face outline={angles.turns[frame.pose][mood]} size={view} />
       : <SymbolPose mood={mood} size={view} core={frame.core} />}
   </g>;
 }
@@ -106,24 +113,69 @@ function resting(shape: Shape, size: number): Outline {
   return shape === "blob" ? { body: spheres[size] ?? blob[40] } : front[shape];
 }
 
-function follow(event: PointerEvent<SVGSVGElement>) {
-  if (event.pointerType === "touch") return;
-  const svg = event.currentTarget;
-  const box = svg.getBoundingClientRect();
-  svg.style.setProperty("--gaze-x", `${(event.clientX - box.left) / box.width * 36 - 18}%`);
-  svg.style.setProperty("--gaze-y", `${(event.clientY - box.top) / box.height * 46 - 23}%`);
+function useEngine(enabled: boolean) {
+  const [engine, setEngine] = useState<Engine | null>();
+  useEffect(() => {
+    if (!enabled) {
+      setEngine(undefined);
+      return;
+    }
+    const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    let active = true;
+    function sync() {
+      if (motion?.matches || typeof requestAnimationFrame !== "function") {
+        setEngine(null);
+        return;
+      }
+      import("./motion").then(module => {
+        if (active && !motion?.matches) setEngine(module);
+      }, () => {
+        if (active) setEngine(null);
+      });
+    }
+    sync();
+    motion?.addEventListener("change", sync);
+    return () => {
+      active = false;
+      motion?.removeEventListener("change", sync);
+    };
+  }, [enabled]);
+  return engine;
 }
 
-export function Portrait({ appearance, size, mood }: { appearance: Appearance; size: number; mood?: AvatarMood }) {
+type PortraitProps = { appearance: Appearance; size: number; mood?: AvatarMood; seed?: string };
+
+export function Portrait({ appearance, size, mood, seed }: PortraitProps) {
   const { shape, tint } = resolveAppearance(appearance);
-  const view = shape.id === "blob" && !spheres[size] ? 40 : size;
-  return <svg width={size} height={size} viewBox={`0 0 ${view} ${view}`} aria-hidden="true"
-    className="avatar-art" data-shape={shape.id} data-mood={mood} fill={tint.color}
-    onPointerMove={mood === "idle" ? follow : undefined}>
-    <g className="avatar-figure">
-      {mood === "idle" || mood === "blocked" || mood === "completed" || mood === "unknown" || !mood
-        ? <Face outline={resting(shape.id, view)} size={view} mood={mood} />
-        : <Action key={shape.id} shape={shape.id} mood={mood} size={view} />}
-    </g>
+  const id = useId();
+  const host = useRef<SVGSVGElement>(null);
+  const controller = useRef<ReturnType<Engine["animate"]>>(null);
+  const action = mood === "working" || mood === "responding" || mood === "thinking" || mood === "waiting" || mood === "question" ? mood : undefined;
+  const angles = usePose(action && shape.id);
+  const engine = useEngine(!!mood);
+  const live = !!engine && !!mood;
+  const motionSeed = seed || shape.id;
+
+  useLayoutEffect(() => () => {
+    controller.current?.destroy();
+    controller.current = null;
+  }, [live, motionSeed]);
+
+  useLayoutEffect(() => {
+    if (!engine || !mood || !host.current) return;
+    const options = { shape: shape.id, color: tint.color, size, state: states[mood] };
+    if (controller.current) controller.current.update(options);
+    else controller.current = engine.animate(host.current, id, motionSeed, options);
+  }, [engine, id, motionSeed, size, shape.id, tint.color, mood]);
+
+  const view = !live && shape.id === "blob" && !spheres[size] ? 40 : size;
+  return <svg ref={host} width={size} height={size}
+    viewBox={`0 0 ${view} ${view}`} aria-hidden="true"
+    className="avatar-art" data-shape={shape.id} data-mood={mood} fill={tint.color}>
+    {!live && <g className="avatar-figure">
+      {angles && action
+        ? <Action angles={angles} mood={action} size={view} />
+        : <Face outline={resting(shape.id, view)} size={view} />}
+    </g>}
   </svg>;
 }
