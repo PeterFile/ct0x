@@ -1,5 +1,29 @@
 import { useState } from "react";
-import { defaultAppearance, Portrait, readAvatarDraft, resolveAppearance, saveAppearance, shapes, tints } from "../../Avatar";
+import { defaultAppearance, Portrait, readAvatarDraft, resolveAppearance, saveAppearance, shapes, tints, type Appearance } from "../../Avatar";
+
+export function AvatarOptions({ draft, automatic, disabled, onChange }: {
+  draft: Appearance; automatic?: boolean; disabled?: boolean; onChange: (value: Appearance) => void;
+}) {
+  const { shape, tint } = draft;
+  return <>
+    <fieldset disabled={disabled} data-tint={tint.id}>
+      <legend>造型</legend>
+      <div>{shapes.map(item => <label key={item.id} data-tip={item.name}>
+        <input type="radio" name="shape" autoFocus={automatic ? item === shapes[0] : shape === item} aria-label={item.name}
+          checked={!automatic && shape === item} onChange={() => onChange({ shape: item, tint })} />
+        <Portrait appearance={{ shape: item, tint }} size={32} />
+      </label>)}</div>
+    </fieldset>
+    {shape.id !== "pumpkin" && <fieldset className="avatar-tints" disabled={disabled}>
+      <legend>颜色</legend>
+      <div>{tints.map(item => <label key={item.id} data-tip={item.name}>
+        <input type="radio" name="tint" aria-label={item.name}
+          checked={!automatic && tint === item} onChange={() => onChange({ shape, tint: item })} />
+        <span data-tint={item.id} style={{ backgroundColor: item.color }} />
+      </label>)}</div>
+    </fieldset>}
+  </>;
+}
 
 export function AvatarEditor({ id, onClose }: { id: string; onClose: () => void }) {
   const [draft, setDraft] = useState(() => readAvatarDraft(id));
@@ -21,25 +45,10 @@ export function AvatarEditor({ id, onClose }: { id: string; onClose: () => void 
     }
   }}>
     <div className="avatar-preview">
-      <span role="img" aria-label={`预览 ${tint.name}${shape.name}`}><Portrait appearance={preview} size={64} /></span>
+      <span role="img" data-tint={tint.id} aria-label={`预览 ${tint.name}${shape.name}`}><Portrait appearance={preview} size={64} /></span>
       <div><strong>{tint.name}{shape.name}</strong><p>仅保存在此浏览器</p></div>
     </div>
-    <fieldset>
-      <legend>造型</legend>
-      <div>{shapes.map(item => <label key={item.id} data-tip={item.name}>
-        <input type="radio" name="shape" autoFocus={shape === item} aria-label={item.name}
-          checked={shape === item} onChange={() => setDraft({ ...draft, shape: item })} />
-        <Portrait appearance={{ shape: item, tint: draft.tint }} size={32} />
-      </label>)}</div>
-    </fieldset>
-    {shape.id !== "pumpkin" && <fieldset className="avatar-tints">
-      <legend>颜色</legend>
-      <div>{tints.map(item => <label key={item.id} data-tip={item.name}>
-        <input type="radio" name="tint" aria-label={item.name}
-          checked={tint === item} onChange={() => setDraft({ shape, tint: item })} />
-        <span style={{ backgroundColor: item.color }} />
-      </label>)}</div>
-    </fieldset>}
+    <AvatarOptions draft={draft} onChange={setDraft} />
     {error && <p role="alert">{error}</p>}
     <div className="button-row">
       <button type="button" onClick={() => setDraft(defaultAppearance(id))}>恢复默认</button>

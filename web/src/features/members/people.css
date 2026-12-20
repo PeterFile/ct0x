@@ -219,15 +219,43 @@
 }
 .bot-dialog > header h3 { font-size: var(--text-body); }
 .bot-dialog .bot-form { grid-template-columns: minmax(0, 1fr); gap: 14px; }
-.bot-identity { display: flex; align-items: center; gap: 10px; }
-.bot-form .bot-identity input {
-  height: 44px;
+.bot-identity {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+.bot-avatar {
+  position: relative;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+}
+.bot-avatar:is(:hover, :focus-visible, [aria-expanded=true]) { background: var(--color-selected-strong); }
+.bot-avatar > svg {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 20px;
+  height: 20px;
+  padding: 3px;
+  border-radius: 50%;
+  border: var(--border-strong);
+  background: var(--color-raised);
+}
+.bot-name small { display: block; padding-inline-start: 11px; }
+.bot-form .bot-name input {
+  height: 38px;
   font-size: 20px;
   font-weight: var(--weight-semibold);
   background: transparent;
   border-color: transparent;
 }
-.bot-form .bot-identity input:hover { background: var(--color-hover); }
+.bot-form .bot-name input:hover { background: var(--color-hover); }
+.bot-identity .avatar-editor { padding: 8px; gap: 6px; }
+.bot-identity .avatar-editor fieldset > div { gap: 2px; margin-top: 2px; }
+.bot-identity .avatar-editor .button-row { margin-top: 0; }
 .bot-form textarea[name=role] { min-height: 96px; }
 .bot-form textarea[name=skills] { min-height: 38px; height: 38px; }
 .bot-form .button-row { margin-top: 4px; }

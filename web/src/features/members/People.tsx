@@ -1,7 +1,7 @@
 import { createPortal } from "react-dom";
-import { Fragment, useContext, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import { ModelFields } from "./ModelFields";
-import { Avatar, MemberName } from "../../Avatar";
+import { Avatar, defaultAppearance, MemberName, Portrait, readAvatarDraft, resolveAppearance, saveAppearance, type Appearance } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { useMemberActivity } from "./MemberActivity";
 import { LiveStep, runTarget } from "../chat/LiveActivity";
@@ -9,7 +9,7 @@ import { recipientNames } from "../chat/mentions";
 import { MemberWork } from "./MemberWork";
 import { ContextMenu } from "../../ui/ContextMenu";
 import { ProfileSummary } from "./ProfileSummary";
-import { AvatarEditor } from "./AvatarEditor";
+import { AvatarEditor, AvatarOptions } from "./AvatarEditor";
 import { MemberAvatar, MemberNameTrigger } from "./MemberAvatar";
 import { api, errorText, request } from "../../api/client";
 import type { AgentProfile, Member, MemberInput, ProfileInput, ProviderStatus } from "../../api/types";
@@ -21,12 +21,50 @@ function text(data: FormData, key: string) {
 }
 const skills = (data: FormData) => (text(data, "skills") ?? "").split(/[\n,，]/).map(item => item.trim()).filter(Boolean);
 
-function Fields({ item, providers, focusName, avatar }: { avatar?: string; item?: MemberInput | ProfileInput; providers: ProviderStatus[]; focusName: boolean }) {
+function MemberIdentity({ member, template, avatar, onChange, busy }: {
+  member?: Member; template?: AgentProfile; avatar?: Appearance; onChange: (value?: Appearance) => void; busy: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [initial] = useState(() => member ? readAvatarDraft(member.id) : defaultAppearance(template?.id ?? "bot"));
+  const trigger = useRef<HTMLButtonElement>(null);
+  const description = useId();
+  const draft = avatar ?? initial;
+  const { shape, tint } = resolveAppearance(draft);
+  const automatic = !member && !avatar;
+  const label = tint.name + shape.name;
+
+  function collapse() {
+    setOpen(false);
+    trigger.current?.focus();
+  }
+
+  return <div className="bot-identity" onKeyDown={event => {
+    if (!open || event.key !== "Escape" || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    event.stopPropagation();
+    collapse();
+  }}>
+    <button type="button" className="bot-avatar" ref={trigger} disabled={busy} aria-expanded={open}
+      aria-label="选择头像" data-tip="选择头像" aria-describedby={description} onClick={() => setOpen(!open)}>
+      <span role="img" data-tint={tint.id} aria-label={automatic ? "自动头像示例" : "预览 " + label}><Portrait appearance={draft} size={56} /></span>
+      <Icon name="edit" size={12} />
+    </button>
+    <div className="bot-name">
+      <input name="name" aria-label="名称" placeholder="名称" defaultValue={member?.name ?? template?.name} />
+      <small id={description} aria-live="polite">{automatic ? "保存后自动分配头像" : label + " · 仅保存在此浏览器"}</small>
+    </div>
+    {open && <div className="avatar-editor">
+      <AvatarOptions draft={draft} automatic={automatic} disabled={busy} onChange={onChange} />
+      <div className="button-row">
+        <button type="button" disabled={busy} onClick={() => onChange(member ? defaultAppearance(member.id) : undefined)}>恢复默认</button>
+        <button type="button" disabled={busy} className="button-secondary" onClick={collapse}>收起</button>
+      </div>
+    </div>}
+  </div>;
+}
+
+function Fields({ item, providers }: { item?: MemberInput | ProfileInput; providers: ProviderStatus[] }) {
   return <>
-    {avatar ? <div className="bot-identity">
-      <Avatar id={avatar} size={56} />
-      <input name="name" aria-label="名称" placeholder="名称" defaultValue={item?.name} />
-    </div> : <label>名称<input name="name" autoFocus={focusName} placeholder="例如：后端工程师" defaultValue={item?.name} /></label>}
     <label>角色<textarea name="role" placeholder="描述职责、偏好与协作边界" defaultValue={item?.role} rows={2} /></label>
     <ModelFields providers={providers} initial={item} />
     <label>技能（以逗号或换行分隔）<textarea name="skills" placeholder="例如：go, sqlite, review" defaultValue={item?.skills?.join("\n")} rows={2} /></label>
@@ -50,14 +88,15 @@ export function MemberEditor({ initial, path, profiles, providers, onClose, onMu
   initial: Editor; path: string; profiles: AgentProfile[]; providers: ProviderStatus[];
   onClose: () => void; onMutation: () => void;
 }) {
-  const [editor, setEditor] = useState(initial);
+  const [editor, setEditor] = useState<Editor | "avatar-error">(initial);
+  const [avatar, setAvatar] = useState<Appearance>();
   const modal = useRef<HTMLDialogElement>(null);
   const [search, setSearch] = useState("");
   useLayoutEffect(() => {
     const dialog = modal.current;
     if (!dialog) return;
     if (!dialog.open) dialog.showModal();
-    dialog.querySelector("input")?.focus();
+    dialog.querySelector<HTMLElement>(editor === "avatar-error" ? "button" : "input")?.focus();
   }, [editor]);
   const [template, setTemplate] = useState("");
   const [busy, setBusy] = useState(false);
@@ -68,6 +107,7 @@ export function MemberEditor({ initial, path, profiles, providers, onClose, onMu
 
   function selectTemplate(id: string) {
     setFailure("");
+    setAvatar(undefined);
     setTemplate(id);
     setSearch("");
     setEditor("create");
@@ -81,15 +121,27 @@ export function MemberEditor({ initial, path, profiles, providers, onClose, onMu
   async function mutate(fn: () => Promise<Member>) {
     setBusy(true);
     setFailure("");
+    let member: Member;
     try {
-      await fn();
-      close();
-      onMutation();
-    } catch (error) { setFailure(errorText(error)); }
-    finally { setBusy(false); }
+      member = await fn();
+    } catch (error) {
+      setFailure(errorText(error));
+      return;
+    } finally { setBusy(false); }
+    if (avatar) {
+      try {
+        saveAppearance(member.id, avatar);
+      } catch {
+        setEditor("avatar-error");
+        onMutation();
+        return;
+      }
+    }
+    close();
+    onMutation();
   }
 
-  const title = editing ? "编辑成员" : editor === "browse" ? "浏览模板" : "添加成员";
+  const title = editor === "avatar-error" ? "成员已保存" : editing ? "编辑成员" : editor === "browse" ? "浏览模板" : "添加成员";
   const options = editor !== "browse" ? [] : profiles.filter(item => !item.archived_at &&
     [item.name, item.role, item.provider_id, item.model].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
 
@@ -106,7 +158,8 @@ export function MemberEditor({ initial, path, profiles, providers, onClose, onMu
     <header><h3>{title}</h3>
       <button type="button" className="icon-button" aria-label="关闭" disabled={busy} onClick={close}><Icon name="close" /></button>
     </header>
-    {editor === "browse" ? <div className="bot-templates">
+    {editor === "avatar-error" ? <p role="alert">成员已保存，但此浏览器无法保存头像。请检查本地存储权限后，在成员资料中重新选择头像。</p>
+    : editor === "browse" ? <div className="bot-templates">
       <input type="search" aria-label="搜索模板" placeholder="搜索模板、角色或模型" value={search}
         onKeyDown={event => {
           if (event.key === "Enter" && !event.nativeEvent.isComposing && options.length === 1) selectTemplate(options[0].id);
@@ -142,7 +195,8 @@ export function MemberEditor({ initial, path, profiles, providers, onClose, onMu
       void mutate(() => request<Member>(endpoint, { method: editing ? "PATCH" : "POST", body }));
     }}>
       {unavailable && <p role="alert">预设模板已不可用，请重新选择。</p>}
-      <Fields focusName avatar={editing?.id ?? (template || "bot")} item={editing ?? selected} providers={providers} />
+      <MemberIdentity member={editing} template={selected} avatar={avatar} onChange={setAvatar} busy={busy} />
+      <Fields item={editing ?? selected} providers={providers} />
       {failure && <p role="alert">{failure}</p>}
       <div className="button-row">
         {template && <button type="button" className="button-secondary" disabled={busy} onClick={() => setEditor("browse")}>更换模板</button>}
@@ -351,7 +405,8 @@ export function Profiles({ profiles, providers, error, onMutation }: {
       void mutate(() => request<AgentProfile>(editing ? `${path}/${encodeURIComponent(editing.id)}` : path, { method: editing ? "PUT" : "POST", body }));
     }}>
       <h2>{editing ? "编辑模板" : "新建模板"}</h2>
-      <Fields focusName item={editing} providers={providers} />
+      <label>名称<input name="name" autoFocus placeholder="例如：后端工程师" defaultValue={editing?.name} /></label>
+      <Fields item={editing} providers={providers} />
       {failure && <p role="alert">{failure}</p>}
       <div className="button-row">
         <button type="button" className="button-secondary" disabled={busy} onClick={() => open(null)}>关闭</button>
