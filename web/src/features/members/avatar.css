@@ -170,10 +170,37 @@
   box-shadow: 0 0 0 6px var(--color-panel);
 }
 .profile-avatar-wrap .avatar-art { display: block; }
+.profile-avatar-edit {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+}
+.profile-avatar-edit:is(:hover, :focus-visible) { background: var(--color-selected-strong); }
+.profile-avatar-pencil {
+  position: absolute;
+  bottom: -2px;
+  left: -2px;
+  padding: 4px;
+  border-radius: 50%;
+  color: var(--color-heading);
+  background: var(--color-floating);
+  box-shadow: 0 0 0 2px var(--color-panel);
+}
+.profile-avatar-edit:is(:hover, :focus-visible) .profile-avatar-pencil { background: var(--color-brand); }
+.profile-avatar-dialog .avatar-editor {
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 0;
+  border-radius: 0;
+}
 .profile-status-dot {
   position: absolute;
   right: 0;
   bottom: 0;
+  pointer-events: none;
   width: 16px;
   height: 16px;
   border-radius: 50%;
