@@ -404,3 +404,31 @@ func TestPiProjectReusesInstalledPackages(t *testing.T) {
 		t.Fatal("新扩展安装到了用户目录")
 	}
 }
+
+func TestPiCancelledAfterAcceptance(t *testing.T) {
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
+	p := New(fixture(t, "pi", "pi-interrupt"), "", t.TempDir())
+	defer p.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req := domain.RunRequest{ProviderID: "pi", SessionID: "s-1", ClaimToken: "current", Prompt: "only new input", CWD: t.TempDir()}
+	var id domain.ProcessIdentity
+	receipt, err := p.Run(ctx, req, func(e domain.ProviderEvent) error {
+		if e.Process != nil {
+			id = *e.Process
+		}
+		if e.AcceptedAt != nil {
+			if err := p.Cancel(ctx, id, "stale"); !errors.Is(err, domain.PreconditionFailed) {
+				t.Fatalf("unexpected stale cancellation: %v", err)
+			}
+			return p.Cancel(ctx, id, req.ClaimToken)
+		}
+		return nil
+	})
+	if err != nil || receipt.State != domain.RunAborted || receipt.Text != "" || receipt.FinishedAt == nil || receipt.AcceptedAt == nil {
+		t.Fatalf("unconfirmed cancellation: state=%s reason=%s err=%v", receipt.State, receipt.Reason, err)
+	}
+	if state, err := p.Inspect(ctx, id); err != nil || state != domain.ProcessAbsent {
+		t.Fatalf("remaining process: %v %v", state, err)
+	}
+}
