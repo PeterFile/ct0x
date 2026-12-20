@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Avatar, MemberName, useIdentity } from "../../Avatar";
 import { Icon } from "../../Icon";
@@ -8,6 +8,7 @@ import type { Decision, Member, MemberWorkItem, Page } from "../../api/types";
 import { statusTone } from "../../ui/format";
 import { statuses } from "../chat/liveStatus";
 import { taskStates } from "../operations/task-status";
+import { AvatarEditor } from "./AvatarEditor";
 import { decisionMember, runAction, useMemberActivity } from "./MemberActivity";
 
 type WorkContext = {
@@ -71,6 +72,44 @@ function WorkRows({ rows, member, context, close }: {
   });
 }
 
+function ProfileAvatarButton({ id, children }: { id: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const modal = useRef<HTMLDialogElement>(null);
+
+  useLayoutEffect(() => {
+    const dialog = modal.current;
+    if (!dialog || dialog.open) return;
+    dialog.showModal();
+    dialog.querySelector<HTMLInputElement>("input:checked")?.focus();
+  }, [open]);
+
+  function close() {
+    modal.current?.close();
+    setOpen(false);
+    trigger.current?.focus({ preventScroll: true });
+  }
+
+  return <>
+    <button ref={trigger} type="button" role="menuitem" tabIndex={-1} className="profile-avatar-edit"
+      aria-label="更换头像" data-tip="更换头像" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+      {children}
+      <Icon name="edit" size={22} className="profile-avatar-pencil" />
+    </button>
+    {open && createPortal(<dialog ref={modal} className="ui-dialog profile-avatar-dialog" aria-label="更换头像"
+      data-member-popup-sub="true" onCancel={event => { event.preventDefault(); close(); }}
+      onClick={event => { if (event.target === event.currentTarget) close(); }}>
+      <header className="ui-dialog-header">
+        <h2>更换头像</h2>
+        <button type="button" className="icon-button" aria-label="关闭头像编辑器" data-tip="关闭头像编辑器" onClick={close}>
+          <Icon name="close" />
+        </button>
+      </header>
+      <AvatarEditor id={id} onClose={close} />
+    </dialog>, document.body)}
+  </>;
+}
+
 export function WorkMenu({ member, onRecipient, close }: { member: Member; onRecipient: () => void; close: () => void }) {
   const context = useContext(MemberWork);
   const { actions, fallback, decisions } = useMemberActivity();
@@ -79,6 +118,7 @@ export function WorkMenu({ member, onRecipient, close }: { member: Member; onRec
   const name = member.name || "成员";
   const questions = decisions.filter(item => decisionMember(item) === member.id);
   const canEdit = member.status === "active" && context?.onEdit && !context.readOnly;
+  const avatar = <Avatar id={member.id} size={72} mood={action.mood} />;
   const recipient = member.status === "active" && !context?.readOnly && !member.task_id;
   const tone = statusTone(action.mood === "question" ? "waiting" : action.mood);
   const statusText = member.status === "left" ? "已退出" : (action.mood === "working" && action.detail) || action.label;
@@ -167,9 +207,9 @@ export function WorkMenu({ member, onRecipient, close }: { member: Member; onRec
         </button>
       </div>
     </div>
-    <div className="profile-avatar-wrap" aria-hidden="true">
-      <Avatar id={member.id} size={72} mood={action.mood} />
-      <span className="profile-status-dot" data-tone={tone} />
+    <div className="profile-avatar-wrap">
+      {canEdit ? <ProfileAvatarButton key={member.id} id={member.id}>{avatar}</ProfileAvatarButton> : avatar}
+      <span className="profile-status-dot" data-tone={tone} aria-hidden="true" />
     </div>
     <div className="profile-body" role="presentation">
       <div className="profile-heading" role="presentation">
