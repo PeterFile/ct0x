@@ -196,6 +196,46 @@ it("保存新造型后沿用成员的动作时钟，下一帧仍能继续播放"
   expect(paths.size).toBe(shapes.length);
 });
 
+it("连续保存造型时从当前轮廓过渡到最后的选择，保留转头进度", async () => {
+  const clock = frameClock();
+  const portrait = (shape: typeof shapes[number]) =>
+    <Portrait seed="member" appearance={{ shape, tint: tints[2] }} size={72} mood="working" />;
+  const pair = (shape: typeof shapes[number]) => <>{portrait(shape)}{portrait(shapes[2])}</>;
+  const { container, rerender } = render(pair(shapes[0]));
+  await waitFor(() => expect(container.querySelectorAll(".avatar-art > svg")).toHaveLength(2));
+  const [changing, target] = container.querySelectorAll(".avatar-art");
+  const paths = (node: Element) => Array.from(node.querySelectorAll("path"), path => path.getAttribute("d"));
+  clock.advance(12);
+  const original = paths(changing);
+  rerender(pair(shapes[1]));
+  expect(paths(changing)).toEqual(original);
+  clock.advance(8);
+  const midway = paths(changing);
+  expect(midway).not.toEqual(original);
+  rerender(pair(shapes[2]));
+  expect(paths(changing)).toEqual(midway);
+  expect(paths(changing)).not.toEqual(paths(target));
+  clock.advance(40);
+  expect(paths(changing)).toEqual(paths(target));
+});
+
+it.each([
+  { seed: "member-1", frame: 99, cutouts: 3 },
+  { seed: "member-15", frame: 60, cutouts: 2 },
+])("转头中换形时未配对的眼部轮廓在原位置收放，第 $frame 帧", async ({ seed, frame, cutouts }) => {
+  const clock = frameClock();
+  const portrait = (shape: typeof shapes[number]) =>
+    <Portrait seed={seed} appearance={{ shape, tint: tints[2] }} size={72} mood="working" />;
+  const { container, rerender } = render(portrait(shapes[3]));
+  await waitFor(() => expect(container.querySelector(".avatar-art > svg")).toBeInTheDocument());
+  clock.advance(frame - 12);
+  rerender(portrait(shapes[4]));
+  clock.advance(12);
+  const eyes = container.querySelector(".avatar-art > svg mask path")!.getAttribute("d")!;
+  expect(eyes).not.toMatch(/NaN|Infinity/);
+  expect(eyes.match(/M/g)).toHaveLength(cutouts);
+});
+
 it("加载中切换动作时采用最新状态，运行时切换减少动效或历史展示会停止动画", async () => {
   const clock = frameClock();
   const reduce = motionPreference(false);
