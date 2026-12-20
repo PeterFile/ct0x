@@ -354,6 +354,10 @@ func TestProviderFixture(t *testing.T) {
 				emit(map[string]any{"type": "message_update", "assistantMessageEvent": map[string]string{"type": "text_delta", "delta": "stale turn"}})
 			}
 			piResult(map[string]string{"disposition": "started"})
+			if mode == "pi-interrupt" {
+				time.Sleep(15 * time.Second)
+				os.Exit(31)
+			}
 			if mode == "stream" {
 				emit(map[string]any{"type": "agent_start"})
 				emit(map[string]any{"type": "message_start", "message": map[string]string{"role": "assistant", "provider": "wrong-provider", "model": "wrong-model"}})

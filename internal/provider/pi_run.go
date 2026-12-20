@@ -30,6 +30,7 @@ type piRun struct {
 	idle            *time.Timer
 	expires         time.Time
 	cancelled       bool
+	signalled       bool
 	retired         bool
 	questions       bool
 }
@@ -141,7 +142,11 @@ func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelectio
 			var clean bool
 			absent, clean = p.closePi(id, run)
 			settledAndDrained := retireAfterRun && absent
-			if !clean && (!absent || r.State != domain.RunNotStarted) && !settledAndDrained {
+			if run.signalled && absent && r.Process == run.identity && r.AcceptedAt != nil &&
+				(r.State == domain.RunAborted || r.State == domain.RunUnknown && r.Reason == "") {
+				r.State, r.Text, r.Reason = domain.RunAborted, "", "本轮已中断，已确认 Pi 进程组退出"
+				err = nil
+			} else if !clean && (!absent || r.State != domain.RunNotStarted) && !settledAndDrained {
 				r.State = domain.RunUnknown
 				r.Reason = "提供方进程组退出未获证实，需对账"
 			}

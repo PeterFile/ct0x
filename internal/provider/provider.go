@@ -273,12 +273,14 @@ func (p *Provider) Cancel(ctx context.Context, id domain.ProcessIdentity, claimT
 		return nil
 	}
 	defer p.runMu.Unlock()
+	var interrupted *piRun
 	for _, run := range p.piRuns {
 		if run.identity == id {
 			if run.idle != nil || run.retired || run.claim != claim {
 				return domain.PreconditionFailed
 			}
 			run.cancelled = true
+			interrupted = run
 		}
 	}
 	for _, run := range p.codexRuns {
@@ -298,6 +300,9 @@ func (p *Provider) Cancel(ctx context.Context, id domain.ProcessIdentity, claimT
 		return nil
 	case domain.ProcessMatching:
 		err := signalIdentity(id)
+		if err == nil && interrupted != nil {
+			interrupted.signalled = true
+		}
 		if errors.Is(err, syscall.ESRCH) {
 			return nil
 		}
