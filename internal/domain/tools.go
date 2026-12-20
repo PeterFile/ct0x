@@ -180,12 +180,13 @@ type ExperienceSources struct {
 
 type ToolReadHistoryInput struct {
 	ToolPage
-	Offset    int    `json:"offset,omitempty"`
-	Kind      string `json:"kind,omitempty"`
-	Query     string `json:"query,omitempty"`
-	SourceID  string `json:"source_id,omitempty"`
-	Around    int    `json:"around,omitempty"`
-	MessageID ID     `json:"message_id,omitempty"`
+	AfterSequence int64  `json:"after_sequence,omitempty"`
+	Offset        int    `json:"offset,omitempty"`
+	Kind          string `json:"kind,omitempty"`
+	Query         string `json:"query,omitempty"`
+	SourceID      string `json:"source_id,omitempty"`
+	Around        int    `json:"around,omitempty"`
+	MessageID     ID     `json:"message_id,omitempty"`
 }
 
 type ToolExplanationInput struct {

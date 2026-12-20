@@ -36,6 +36,18 @@ func TestChannelHistoryMCP(t *testing.T) {
 		}
 		return result.Items
 	}
+	recent := read(map[string]any{"after_sequence": confirmation.Sequence, "limit": 50})
+	if len(recent) == 0 || recent[len(recent)-1].ID != sensitive.ID {
+		t.Fatal("incremental history skipped the next message or repeated earlier records")
+	}
+	for _, hit := range recent {
+		if hit.Kind != "message" {
+			t.Fatal("incremental history included a non-message record")
+		}
+	}
+	if found := read(map[string]any{"after_sequence": sensitive.Sequence, "query": "保留表头"}); len(found) != 0 {
+		t.Fatal("history search ignored sequence boundary")
+	}
 	hits := read(map[string]any{"query": "保留表头"})
 	if len(hits) != 1 || hits[0].ID != sensitive.ID || hits[0].SourceID == "" {
 		t.Fatalf("history search returned %d hits", len(hits))
