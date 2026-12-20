@@ -39,7 +39,6 @@ export const runStates = {
 
 type ViewProps = { context: PanelContext; write: Write };
 type TaskProps = ViewProps & { path: string; task: TaskDetails };
-type TaskFilter = "all" | "active" | "done";
 type TaskMenu = { task: Task; x: number; y: number; trigger: HTMLButtonElement | null };
 
 function buildTaskMenuGroups(task: Task, originMessage: string | undefined, context: PanelContext, onOpen: () => void): ContextMenuGroup[] {
@@ -68,12 +67,6 @@ function buildTaskMenuGroups(task: Task, originMessage: string | undefined, cont
   ];
 }
 
-const taskFilters: ReadonlyArray<readonly [TaskFilter, string]> = [
-  ["all", "全部"],
-  ["active", "未结束"],
-  ["done", "已结束"],
-];
-
 function isTaskDone(task: Pick<Task, "status">) {
   return task.status === "completed" || task.status === "stopped";
 }
@@ -83,6 +76,15 @@ function shortTimestamp(iso?: string | null) {
   const parsed = Date.parse(iso);
   if (!Number.isFinite(parsed) || new Date(parsed).getUTCFullYear() <= 1) return undefined;
   return formatShortDateTime(iso) || undefined;
+}
+
+function compactTime(iso: string, fallback: string) {
+  const minutes = Math.floor((Date.now() - Date.parse(iso)) / 60000);
+  if (minutes < 0 || minutes >= 30 * 1440) return fallback.split(" ")[0];
+  if (minutes < 1) return "刚刚";
+  if (minutes < 60) return minutes + "分";
+  if (minutes < 1440) return Math.floor(minutes / 60) + "时";
+  return Math.floor(minutes / 1440) + "天";
 }
 
 export function Tasks({ context, write }: ViewProps) {
@@ -95,7 +97,6 @@ export function Tasks({ context, write }: ViewProps) {
   const drafts = context.taskDrafts ?? localDrafts;
   const [selected, setSelected] = useState<string | null | undefined>(context.focusedTask ?? (!context.focusedDecision && drafts.items.has(createPath) ? null : undefined));
   const [keyword, setKeyword] = useState("");
-  const [filter, setFilter] = useState<TaskFilter>("all");
   const [taskMenu, setTaskMenu] = useState<TaskMenu | null>(null);
   const taskPath = selected ? path + "/" + id(selected) : undefined;
   const detail = useRead<TaskDetails>(context, taskPath);
@@ -118,47 +119,45 @@ export function Tasks({ context, write }: ViewProps) {
 
   const membersById = new Map<string, Member>(context.members.map(member => [member.id, member]));
   const tasks = page.data?.items ?? [];
-  const byId = new Map(tasks.map(item => [item.id, item]));
-  const allItems = tasks.map(task => ({
-    task, title: task.title, status: task.status, created: task.created_at, label: taskStatusLabel(task), state: taskStatusState(task),
-  } as const));
+  const linkedTitles = new Map<string, string[]>();
+  for (const todo of todos.data ?? []) {
+    if (todo.task_id) {
+      const titles = linkedTitles.get(todo.task_id) ?? [];
+      titles.push(todo.title);
+      linkedTitles.set(todo.task_id, titles);
+    }
+  }
+  const listed = new Set(tasks.map(task => task.id));
   const extra = (todos.data ?? []).flatMap(todo => {
-    const linked = todo.task_id ? byId.get(todo.task_id) : undefined;
-    if (linked?.title === todo.title) return [];
-    const status = linked?.status ?? todo.status ?? (todo.done ? "completed" : "queued");
-    return [{ todo, title: todo.title, status, created: todo.created_at,
-      label: linked ? taskStatusLabel(linked) : taskStates[status], state: linked ? taskStatusState(linked) : status } as const];
+    if (todo.task_id) {
+      if (listed.has(todo.task_id)) return [];
+      listed.add(todo.task_id);
+    }
+    const status = todo.status ?? (todo.done ? "completed" : "queued");
+    return [{ todo, title: todo.title, status, created: todo.created_at, label: taskStates[status], state: status } as const];
   });
-  const rows = [...allItems, ...extra];
+  const rows = [...tasks.map(task => ({
+    task, title: task.title, status: task.status, created: task.created_at, label: taskStatusLabel(task), state: taskStatusState(task),
+  } as const)), ...extra];
   const trimmed = keyword.trim();
   const q = trimmed.toLocaleLowerCase();
-  const matchedByKeyword = q ? rows.filter(item => {
+  const filteredItems = q ? rows.filter(item => {
     const task = "task" in item ? item.task : undefined;
+    const taskId = "task" in item ? item.task.id : item.todo.task_id;
     const owner = task?.assignee_member_id && membersById.get(task.assignee_member_id)?.name;
-    return [item.title, task?.description, owner, item.label, "todo" in item ? "待办" : ""]
-      .filter(Boolean)
-      .join(" ")
-      .toLocaleLowerCase()
-      .includes(q);
+    const titles = taskId ? linkedTitles.get(taskId) : undefined;
+    return [item.title, task?.description, owner, item.label, "todo" in item || titles ? "待办" : "", ...(titles ?? [])]
+      .filter(Boolean).join(" ").toLocaleLowerCase().includes(q);
   }) : rows;
-  const filteredItems = filter === "all"
-    ? matchedByKeyword
-    : matchedByKeyword.filter(item => filter === "done" ? isTaskDone(item) : !isTaskDone(item));
-  const counts: Record<TaskFilter, number> = {
-    all: matchedByKeyword.length,
-    active: matchedByKeyword.filter(item => !isTaskDone(item)).length,
-    done: matchedByKeyword.filter(isTaskDone).length,
-  };
-
   const groups = new Map<string, typeof rows>([
-    ["等待你", []], ["进行中", []], ["待开始", []], ["需跟进", []], ["已结束", []],
+    ["待你处理", []], ["进行中", []], ["待开始", []], ["已结束", []],
   ]);
   for (const item of filteredItems) {
-    const state = item.state;
-    const group = isTaskDone(item) ? "已结束" : state === "waiting_answer" ? "等待你" :
-      state === "running" ? "进行中" : state === "queued" ? "待开始" : "需跟进";
+    const group = isTaskDone(item) ? "已结束" : item.state === "running" ? "进行中" :
+      item.state === "queued" ? "待开始" : "待你处理";
     groups.get(group)?.push(item);
   }
+  const [showClosed, setShowClosed] = useState(false);
 
   function taskRows(items: typeof rows) {
     return <ul className="ops-pick">
@@ -169,10 +168,11 @@ export function Tasks({ context, write }: ViewProps) {
         const created = shortTimestamp(item.created);
         const owner = task?.assignee_member_id && membersById.get(task.assignee_member_id)?.name;
         const label = `${item.title} · ${item.label}`;
+        const linked = taskId && linkedTitles.get(taskId)?.filter(title => title !== item.title);
         const content = <span>
           <StatusMark state={item.state} />
-          <span className="ops-pick-title" title={[label, owner].filter(Boolean).join(" · ")}>{item.title}</span>
-          {created && <time aria-hidden="true" dateTime={item.created} title={created}>{created}</time>}
+          <span className="ops-pick-title" title={[label, owner, ...(linked || [])].filter(Boolean).join(" · ")}>{item.title}</span>
+          {created && <time aria-hidden="true" dateTime={item.created} title={created}>{compactTime(item.created!, created)}</time>}
         </span>;
         return <li key={key}>{taskId ?
           <button type="button" aria-label={label} aria-pressed={selected === taskId} data-menu-open={taskMenu?.task.id === taskId || undefined}
@@ -184,8 +184,6 @@ export function Tasks({ context, write }: ViewProps) {
     </ul>;
   }
 
-  const waitingTasks = groups.get("等待你") ?? [];
-  if (context.decisionGroup) groups.delete("等待你");
   const menuOrigin = taskMenu
     ? (taskMenu.task.origin_message_id || undefined) ?? (detail.data?.id === taskMenu.task.id ? detail.data.mandate?.origin_message_id : undefined)
     : undefined;
@@ -198,24 +196,31 @@ export function Tasks({ context, write }: ViewProps) {
           <input type="search" aria-label="筛选任务" placeholder="筛选任务…" value={keyword}
             onChange={event => setKeyword(event.currentTarget.value)} />
         </div>
-        <select aria-label="任务状态筛选" value={filter} onChange={event => setFilter(event.currentTarget.value as TaskFilter)}>
-          {taskFilters.map(([key, label]) => <option key={key} value={key}>{label} {counts[key]}</option>)}
-        </select>
       </div>
     } list={<>
-      {context.decisionGroup?.(waitingTasks.length ? taskRows(waitingTasks) : null)}
       {todos.error && <p role="alert">待办读取失败：{todos.error}</p>}
-      <Data data={page.data ?? (extra.length ? extra : undefined)} error={page.error}>
-        {rows.length > 0 && filteredItems.length === 0 ? <div className="task-empty-filter">
-          <p className="muted">{trimmed ? `没有匹配“${trimmed}”的任务。` : "当前筛选下没有任务。"}</p>
-          <button type="button" className="button-link" onClick={() => { setKeyword(""); setFilter("all"); }}>查看全部</button>
-        </div> : !rows.length ? todos.data && <p className="ops-empty">当前频道没有任务。</p> :
-          Array.from(groups, ([label, items]) => items.length > 0 && <details className="task-group" key={label} open>
+      {Array.from(groups, ([label, items]) => {
+        const questions = label === "待你处理" ? context.decisionGroup : null;
+        if (!items.length && !questions) return null;
+        const limit = label === "已结束" && !q && !showClosed ? 3 : items.length;
+        return <section key={label} aria-label={label}>
+          <details className="task-group" open key={questions && context.focusedDecision || label}>
             <summary>{label}</summary>
-            {taskRows(items)}
-          </details>)}
+            {questions}
+            {!!items.length && taskRows(items.slice(0, limit))}
+            {items.length > limit && <button type="button" className="button-link task-show-more"
+              onClick={() => setShowClosed(true)}>再显示 {items.length - limit} 项</button>}
+          </details>
+        </section>;
+      })}
+      <Data data={page.data ?? (extra.length ? extra : undefined)} error={page.error}>
+        {rows.length > 0 && !filteredItems.length ? <div className="task-empty-filter">
+          <p className="muted">没有匹配“{trimmed}”的任务。</p>
+          <button type="button" className="button-link" onClick={() => setKeyword("")}>查看全部</button>
+        </div> : !rows.length && !context.decisionGroup && todos.data && <p className="ops-empty">当前频道没有任务。</p>}
         {page.controls}
       </Data>
+      {context.receiptGroup}
     </>}>
     {taskPath ? <Data {...detail}>
       {detail.data && <TaskDetailsView key={detail.data.id} context={context} write={write} path={taskPath} task={detail.data} />}

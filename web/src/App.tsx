@@ -180,7 +180,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const decisionRevision = revision("decision") + projectRevision + revision("channel");
   const receiptRevision = decisionRevision + revision("turn") + revision("delivery") + Number(status === "live");
   const answerRevision = revision("decision", scope) + revision("turn", scope) + revision("delivery", scope) + Number(status === "live");
-  const answers = useQuestionReceipts(!scopeArchived && (path === answerChannel || path === subareaChannel || scopedPage === "tasks") ? scope : undefined, answerRevision);
+  const { answers, hasReceipts } = useQuestionReceipts(!scopeArchived && (path === answerChannel || path === subareaChannel || scopedPage === "tasks") ? scope : undefined, answerRevision);
   const answersByMessage = useMemo(() => new Map(answers?.map(item => [item.source_message_id, item])), [answers]);
   const inboxRevision = projectRevision + revision("channel") + revision("message") + revision("inbox");
   const unread = useQuery<InboxChannel[]>(`${api}/me/inbox`, inboxRevision);
@@ -540,26 +540,23 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       </button>;
     })}
   </nav>;
-  const decisionGroup = (waitingTasks: ReactNode) => <section className="task-decisions task-group" aria-label="待你处理">
+  const decisionGroup = decisions.error ? <p role="alert">{decisions.error}</p> : channelItems.length ? <>
     <div className="channel-todos">
       <button type="button" className="button-ghost channel-todos-toggle" aria-label="本频道待决"
         aria-expanded={panel === "decisions"} onClick={() => setPanel(panel === "decisions" ? "tasks" : "decisions")}>
         <Icon name="down" size={14} />
-        <span className="channel-todos-title">待你处理</span>
-        {pending > 0 && <span className="channel-todos-count">{pending}</span>}
+        <span className="channel-todos-title">待答问题</span>
+        <span className="channel-todos-count">{channelItems.length}</span>
       </button>
     </div>
-    {waitingTasks}
     {panel === "decisions" && <div className="ws-stack">
-      {decisions.error && <p role="alert">{decisions.error}</p>}
-      {decisions.data && !channelItems.length && !waitingTasks && <p className="muted">本频道暂无待决事项</p>}
       {channelItems.map(decision => <DecisionCard key={`${decision.id}:${decision.version}`} decision={decision} members={members.data} focused={focusedDecision === decision.id} onAnswer={refreshDecisions} />)}
-      {scope?.channel_id && <ChannelReceipts key={path} scope={scope} members={members.data} revision={receiptRevision}
-        onOrigin={reopenDecision} onAnswer={refreshDecisions} />}
     </div>}
-  </section>;
+  </> : null;
   const operationPanel = Operations && operations ? <Operations key={`${operations}:${page ? "" : path}:${operations === "tasks" ? focusedTask?.ticket : ""}`} section={operations}
     navigation={page || !sidebarOpen ? undefined : navigation} decisionGroup={operations === "tasks" ? decisionGroup : undefined}
+    receiptGroup={operations === "tasks" && scope?.channel_id && hasReceipts ? <ChannelReceipts key={path} scope={scope}
+      members={members.data} revision={receiptRevision} onOrigin={reopenDecision} onAnswer={refreshDecisions} /> : null}
     focusedDecision={panel === "decisions" ? focusedDecision : undefined}
     scope={page ? undefined : scope}
     members={page ? emptyMembers : members.data ?? emptyMembers}

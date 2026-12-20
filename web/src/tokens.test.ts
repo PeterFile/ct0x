@@ -156,7 +156,7 @@ describe("design tokens and base cascade", () => {
     expect(contrastRatio(map.get("--color-placeholder")!, map.get("--color-field-bg")!)).toBeGreaterThanOrEqual(4.5);
   });
 
-  it("unifies right-panel disclosure groups and styles the task filter select control", () => {
+  it("unifies right-panel disclosure groups without a second status selector", () => {
     const operationsSource = readFileSync(resolve(root, "features/operations/operations.css"), "utf8");
     const channelTodosSource = readFileSync(resolve(root, "features/chat/channel-todos.css"), "utf8");
 
@@ -187,16 +187,7 @@ describe("design tokens and base cascade", () => {
     expect(chevronBlock).toContain("margin-inline: 3px 2px;");
     expect(chevronBlock).toContain("border-width: 1.5px;");
 
-    const selectBlock = extractCssBlock(operationsSource, ".ops .task-list-toolbar select");
-    expect(selectBlock).toContain("background-color: var(--color-surface);");
-    expect(selectBlock).toContain("border: var(--border-rule);");
-    expect(selectBlock).toContain("border-radius: var(--radius-control);");
-    expect(selectBlock).toContain("padding: 4px 10px;");
-    expect(selectBlock).toContain("color: var(--color-secondary);");
-
-    const selectHoverBlock = extractCssBlock(operationsSource, ".ops .task-list-toolbar select:enabled:hover");
-    expect(selectHoverBlock).toContain("border-color: var(--color-field-stroke-hover);");
-    expect(selectHoverBlock).toContain("color: var(--color-heading);");
+    expect(operationsSource).not.toContain(".task-list-toolbar select");
   });
 
   it("applies the neutral dark panel hierarchy and 44px top rail to workspace settings", () => {
