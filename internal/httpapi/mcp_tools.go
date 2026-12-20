@@ -122,6 +122,8 @@ func describeToolField(parent reflect.Type, name string, field *toolSchema) {
 		}
 	case reflect.TypeFor[domain.ToolReadHistoryInput]():
 		switch name {
+		case "after_sequence":
+			field.Description = "Only return public messages with a higher sequence number. Omit source_id and message_id."
 		case "kind":
 			field.Enum = []string{"message", "task", "report", "execution", "experience"}
 			field.Description = "Filter by source type. Omit to search all types with query."

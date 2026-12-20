@@ -95,6 +95,12 @@ func (r repository) ChannelHistory(scope domain.Scope, in domain.ToolReadHistory
 		}
 		in.SourceID = "message:" + string(in.MessageID)
 	}
+	if in.AfterSequence != 0 {
+		if in.AfterSequence < 0 || in.SourceID != "" || in.Kind != "" && in.Kind != "message" {
+			return out, domain.Invalid
+		}
+		in.Kind = "message"
+	}
 	kind, id, exact := strings.Cut(in.SourceID, ":")
 	if in.Offset < 0 || in.Offset > 0 && !exact || len(in.Query) > 2048 || in.Around < 0 || in.Around > 10 || (in.Around > 0 && !exact) ||
 		(in.SourceID != "" && (!exact || id == "" || kind == "" || in.Before != "" || in.Query != "" || in.Kind != "" && kind != in.Kind)) {
@@ -123,6 +129,10 @@ func (r repository) ChannelHistory(scope domain.Scope, in domain.ToolReadHistory
 				messages += " AND m.sequence IN (SELECT rowid FROM " + table + " WHERE " + table + " MATCH ?3)"
 				args = append(args, match)
 			}
+		}
+		if in.AfterSequence > 0 {
+			messages += " AND m.sequence>?"
+			args = append(args, in.AfterSequence)
 		}
 		sources = append(sources, messages)
 	}
