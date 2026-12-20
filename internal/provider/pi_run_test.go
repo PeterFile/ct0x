@@ -18,6 +18,34 @@ import (
 	"agentworkspace/internal/domain"
 )
 
+func TestPiConnectionRefusalIsRedacted(t *testing.T) {
+	const refused = `{"type":"message_end","message":{"role":"assistant","stopReason":"error","provider":"test","model":"m","content":[{"type":"text","text":"private-endpoint"}],"errorMessage":"Connection error.: ECONNREFUSED: private-endpoint"}}`
+	const settled = `{"type":"agent_settled","aborted":false}`
+	const success = `{"type":"message_end","message":{"role":"assistant","stopReason":"stop","provider":"test","model":"m","content":[{"type":"text","text":"已恢复"}]}}`
+	for _, tc := range []struct {
+		name    string
+		events  []string
+		state   domain.RunState
+		outcome domain.ModelOutcome
+	}{
+		{"refused", []string{refused, refused}, domain.RunFailed, domain.ModelNetworkFailure},
+		{"recovered", []string{refused, success}, domain.RunSucceeded, domain.ModelResponse},
+		{"other", []string{strings.Replace(refused, "Connection error.: ECONNREFUSED:", "unrelated ECONNREFUSED:", 1)}, domain.RunFailed, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, state, _ := questionWire(t, append(tc.events, settled)...)
+			var r domain.ExecutionReceipt
+			err := runPi(w, domain.RunRequest{Prompt: "测试"}, state, &r, nil, false)
+			if err != nil || r.Provider == nil || r.State != tc.state || r.Provider.Outcome != tc.outcome || r.AcceptedAt == nil {
+				t.Fatalf("state=%s outcome=%+v err=%v", r.State, r.Provider, err)
+			}
+			if strings.Contains(r.Reason+r.Text, "private-endpoint") || strings.Contains(r.Reason, "被拒绝") != (tc.outcome == domain.ModelNetworkFailure) {
+				t.Fatal("错误信息未脱敏或错误地沿用了上一次失败")
+			}
+		})
+	}
+}
+
 func TestPiQualifiedOverrideVerifiedByExecution(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("PI_CODING_AGENT_DIR", home)
