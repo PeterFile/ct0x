@@ -85,7 +85,16 @@ async page => {
   await inbox.getByText("使用哪个统计周期？", { exact: true }).first().waitFor();
   await button(inbox, "关闭收件箱").click();
   await button(page, "频道侧栏").click();
-  await page.getByRole("button", { name: /核对订单导出.*已完成/ }).waitFor();
+  const list = page.getByRole("region", { name: "任务列表" });
+  const done = list.getByRole("region", { name: "已结束" });
+  const task = button(done, "订单导出 · 已完成");
+  await task.waitFor();
+  if (await list.getByRole("combobox").count()) throw Error("任务状态选单仍然可见");
+  const search = list.getByRole("searchbox");
+  await search.fill("核对订单导出");
+  await task.waitFor();
+  if (await list.getByRole("button", { name: /订单导出.*已完成/ }).count() !== 1) throw Error("关联待办与任务重复显示");
+  await search.clear();
   await page.screenshot({ path: "completed-todo.png" });
   return "subarea-collaboration-e2e passed";
 }

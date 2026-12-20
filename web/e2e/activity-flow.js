@@ -149,18 +149,32 @@ async page => {
   const panel = page.getByRole("complementary", { name: "频道详情" });
   const face = panel.getByRole("button", { name: /^成员头像 导出开发/ });
   await face.hover();
-  if (!await face.evaluate(node => getComputedStyle(node, "::after").content.includes("正在思考"))) throw new Error("悬停未显示当前动作");
+  const hint = page.getByRole("tooltip").filter({ hasText: "正在思考" });
+  await hint.waitFor();
   await page.screenshot({ path: "desktop/avatar-thinking.png" });
   await face.press("Enter");
   const menu = page.getByRole("menu", { name: /^导出开发/ });
   await menu.getByText("正在思考", { exact: true }).waitFor();
   if (await menu.getByRole("group", { name: "历史记录" }).count()) throw new Error("资料卡不应内联展示历史记录");
   await page.screenshot({ path: "desktop/member-work.png" });
+  await menu.getByRole("menuitem", { name: "Agent 设置" }).click();
+  const editor = page.getByRole("dialog", { name: "编辑成员" });
+  await editor.getByRole("button", { name: /选择 Agent/ }).waitFor();
+  if (await editor.getByLabel("名称").inputValue() !== "导出开发") throw Error("资料卡打开了其他成员的设置");
+  await page.screenshot({ path: "desktop/agent-settings.png" });
   await page.keyboard.press("Escape");
+  await editor.waitFor({ state: "hidden" });
+  await panel.getByRole("button", { name: "设置 导出开发 的 Agent" }).click();
+  await editor.waitFor();
+  await editor.getByRole("button", { name: "关闭", exact: true }).click();
+  await face.click();
+  await menu.waitFor();
+  await page.keyboard.press("Escape");
+  if (!await face.evaluate(node => node === document.activeElement)) throw new Error("关闭资料卡没有恢复头像焦点");
   await input.hover();
-  if (!await face.evaluate(node => node === document.activeElement && getComputedStyle(node, "::after").content.includes("正在思考"))) {
-    throw new Error("键盘聚焦头像时未显示当前动作");
-  }
+  await face.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  await hint.waitFor();
   await face.click();
   await menu.getByRole("menuitem", { name: "更多操作" }).click();
   await page.getByRole("menu", { name: "更多操作" }).getByRole("menuitem", { name: "查看历史记录" }).click();
