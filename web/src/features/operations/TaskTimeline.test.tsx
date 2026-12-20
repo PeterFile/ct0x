@@ -1,7 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { Member, TaskDetails, TaskEvent } from "../../api/types";
-import { Avatar } from "../../Avatar";
 import { MemberWork } from "../members/MemberWork";
 import { taskActivity, TaskParticipants, TaskTimeline } from "./TaskTimeline";
 import { taskStatusLabel } from "./task-status";
@@ -106,9 +105,19 @@ it("发起或回复交接不改变负责人，收到新分派后才标记交接"
   expect(screen.getAllByText(/交接请求/)).toHaveLength(2);
 });
 
-it("成员头像只为当前活动显示角标", () => {
-  const view = render(<Avatar id="a" mood="working" />);
-  expect(view.container.querySelector(".avatar-mark")).toBeInTheDocument();
-  view.rerender(<Avatar id="a" />);
-  expect(view.container.querySelector(".avatar-mark")).toBeNull();
+it("执行中的负责人显示任务环，同一成员的历史头像保持静止", () => {
+  const members = [{ id: "a", name: "小林", status: "active" }] as Member[];
+  const context = { members, request: vi.fn(), revision: 1 };
+  const activity = taskActivity({ ...task, activity: [event("started", "a")] });
+  render(<>
+    <TaskParticipants context={context} task={task} activity={activity} />
+    <TaskTimeline context={context} task={task} activity={activity} />
+  </>);
+  const owner = screen.getByRole("button", { name: "负责人 小林 · 执行中" });
+  expect(owner.querySelector(".status-mark[data-state=running] circle")).toHaveAttribute("stroke-dasharray");
+  const history = screen.getByRole("region", { name: "任务活动" });
+  const portrait = history.querySelector(".avatar-art");
+  expect(portrait).toHaveAttribute("data-shape", owner.querySelector(".avatar-art")!.getAttribute("data-shape"));
+  expect(portrait).not.toHaveAttribute("data-mood");
+  expect(history.querySelector(".status-mark")).toBeNull();
 });

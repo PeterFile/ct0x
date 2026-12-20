@@ -527,32 +527,3 @@ button.active-avatar { min-height: 0; padding: 0; border: 0; background: transpa
 button.active-avatar:is(:hover, :active, [aria-expanded=true]) { background: transparent; }
 .live-run > :is(.active-avatar, .member-avatar-menu) { margin-top: 2px; align-self: start; }
 .live-progress > .member-avatar-menu { align-self: center; }
-
-@media (prefers-reduced-motion: no-preference) {
-  .avatar-figure, .avatar-eyes { transform-box: fill-box; transform-origin: center; }
-  [data-mood=idle] .avatar-eyes { animation: avatar-blink 5s infinite; }
-  [data-mood=thinking] .avatar-eyes { animation: avatar-glance 2.2s ease-in-out infinite; }
-  [data-mood=working] .avatar-figure { animation: avatar-work .9s ease-in-out infinite alternate; }
-  [data-mood=responding] .avatar-figure { animation: avatar-talk .6s ease-in-out infinite alternate; }
-  [data-mood=waiting] .avatar-figure { animation: avatar-breathe 1.8s ease-in-out infinite alternate; }
-  [data-mood=question] .avatar-figure { animation: avatar-attention 1.8s ease-out infinite; }
-  [data-mood=blocked] .avatar-figure { animation: avatar-shake .5s ease-out; }
-  [data-mood=completed] .avatar-figure { animation: avatar-hop .65s ease-out; }
-  [data-mood=unknown] .avatar-figure { animation: avatar-tilt .5s ease-out forwards; }
-}
-@keyframes avatar-blink { 0%, 94%, 100% { transform: scaleY(1); } 97% { transform: scaleY(.15); } }
-@keyframes avatar-glance { 25%, 50% { transform: translate(-2px, -1px); } 70% { transform: translateX(1px); } }
-@keyframes avatar-work { to { transform: translateY(1px) rotate(7deg); } }
-@keyframes avatar-talk { to { transform: scale(1.04, .96); } }
-@keyframes avatar-breathe { to { transform: translateY(1.5px) scaleY(.94); } }
-@keyframes avatar-attention { 20%, 40% { transform: translateY(-2px) scale(1.1); } }
-@keyframes avatar-shake { 25% { transform: translateX(-2px); } 75% { transform: translateX(2px); } }
-@keyframes avatar-hop { 35% { transform: translateY(-3px); } 70% { transform: scale(1.05, .93); } }
-@keyframes avatar-tilt { to { transform: rotate(-9deg); } }
-@media (prefers-reduced-motion: no-preference) {
-  :is([data-mood=thinking], [data-mood=working], [data-mood=responding]) .avatar-mark path {
-    transform-origin: 31px 31px;
-    animation: avatar-spin 1s linear infinite;
-  }
-}
-@keyframes avatar-spin { to { transform: rotate(1turn); } }
