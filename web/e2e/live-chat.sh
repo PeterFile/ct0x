@@ -14,14 +14,19 @@ browser() {
 }
 
 trap 'browser close >/dev/null 2>&1 || true' EXIT
-browser open "$address" --browser="${AW_WORKTREE_BROWSER:-chrome}"
-if [[ "$flow" == inbox && "${AW_MEASURE_INBOX:-}" == 1 ]]; then
-  browser run-code "$(cat "$scripts/inbox-timing.js")" --raw > inbox-timing.json
-  rg -q '"samples"' inbox-timing.json
-fi
+channel=${AW_WORKTREE_BROWSER:-chrome}
+options=(--browser="$channel")
 script=$(cat "$scripts/$flow.js")
 if [[ "$flow" == activity-flow || "$flow" == live-chat ]]; then
   script="page => ($script)(page, $(cat "$scripts/avatar-frames.js"))"
+  if [[ "$channel" == chrome || "$channel" == msedge ]]; then
+    options+=(--config="$scripts/avatar-frames.config.json")
+  fi
+fi
+browser open "$address" "${options[@]}"
+if [[ "$flow" == inbox && "${AW_MEASURE_INBOX:-}" == 1 ]]; then
+  browser run-code "$(cat "$scripts/inbox-timing.js")" --raw > inbox-timing.json
+  rg -q '"samples"' inbox-timing.json
 fi
 browser run-code "$script" > browser-receipt.txt
 if [[ "$flow" == activity-flow ]]; then
