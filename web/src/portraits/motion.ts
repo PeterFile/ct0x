@@ -1,4 +1,5 @@
 import { bodyFor, client, COMPACT_SIZE, paintOf, type AvatarShape } from "@ronglecat/avatar-engine";
+import { sphere } from "./sphere";
 
 declare module "@ronglecat/avatar-engine" {
   interface ClientRenderer {
@@ -23,9 +24,12 @@ export function animate(host: SVGSVGElement, id: string, seed: string, options: 
 
   function draw() {
     const resolution = Math.round(options.size * client.no(.6) * 100) / 100;
-    const tree = client.Xg(driver.frame(), paint, resolution, id, {
-      displaySize: options.size, extent: "100%",
-    });
+    const pose = driver.frame();
+    const plainSphere = pose.bodies.length === 1 && pose.bodies[0].body === "sphere" &&
+      pose.morph == null && pose.glow === null && pose.zoom * resolution > 0 && pose.squash.every(axis => axis !== 0);
+    const tree = plainSphere
+      ? sphere(pose, paint, resolution, id)
+      : client.Xg(pose, paint, resolution, id, { displaySize: options.size, extent: "100%" });
     client.e_(host, tree);
   }
 
