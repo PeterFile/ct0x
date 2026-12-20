@@ -230,6 +230,15 @@ func TestSubareaPauseNeedsExecutionEvidence(t *testing.T) {
 	owner := f.member(t, "李", domain.Permanent)
 	admin := f.member(t, "孙", domain.Permanent)
 	setChatDefault(t, f, admin.ID, "default")
+	var signals atomic.Int32
+	var ownerClaim atomic.Value
+	f.p.cancelRun = func(id domain.ProcessIdentity, claim string) error {
+		if id != process || claim == "" || claim != ownerClaim.Load() {
+			t.Error("暂停未命中任务的当前执行")
+		}
+		signals.Add(1)
+		return nil
+	}
 	const correction = "订单时间取 UTC"
 	corrected := make(chan error, 1)
 	task := openSubarea(t, f, "按时区导出", owner.ID)
@@ -257,6 +266,8 @@ func TestSubareaPauseNeedsExecutionEvidence(t *testing.T) {
 			return receipt, domain.Forbidden
 		}
 		if starts.Add(1) == 1 {
+			ownerClaim.Store(r.ClaimToken)
+			receipt.State = domain.RunAborted
 			close(started)
 		} else if count := strings.Count(r.Prompt, correction); count != 1 {
 			t.Errorf("负责人恢复时应收到一次纠偏，收到 %d 次", count)
@@ -295,6 +306,9 @@ func TestSubareaPauseNeedsExecutionEvidence(t *testing.T) {
 	got := libraryResponse[state](t, libraryRequest(t, api, "POST", path+"/pause", "pause", "", struct{}{}), 200)
 	if got.PauseState != "requested" || got.Status != domain.TaskRunning {
 		t.Fatalf("缺少退出凭据时误报已暂停 %+v", got)
+	}
+	if signals.Load() != 1 {
+		t.Fatalf("管理员应中断子区执行一次，实际 %d", signals.Load())
 	}
 	early := libraryRequest(t, api, "POST", path+"/resume", "early-resume", "", struct{}{})
 	if early.Code != 412 || !strings.Contains(early.Body.String(), "请等到子区已暂停后再继续工作") {

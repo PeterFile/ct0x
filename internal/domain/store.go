@@ -271,6 +271,7 @@ type Reader interface {
 	OwnerOutcome(Attempt) (TaskStatus, error)
 	UnfinishedDelegationSummaries() ([]Attempt, error)
 	TaskWorkPending(Attempt) (bool, error)
+	InterruptedByPause(Attempt) (bool, error)
 	TaskForDiscussionWake(Wakeup) (ID, error)
 	WorkInputs(Scope, ID, PageQuery) (Page[TaskWorkInput], error)
 	Inbox(ID) ([]InboxChannel, error)

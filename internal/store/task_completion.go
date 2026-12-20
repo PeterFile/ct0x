@@ -16,6 +16,19 @@ func (r repository) TaskForDiscussionWake(w domain.Wakeup) (domain.ID, error) {
 		WHERE w.id=? AND w.project_id=? AND w.channel_id=?),'')`, w.ID, w.ProjectID, w.ChannelID)
 }
 
+func (r repository) InterruptedByPause(a domain.Attempt) (bool, error) {
+	if a.TurnID == "" || a.CancelRequestedAt == nil {
+		return false, nil
+	}
+	return readOne(r, func(row scanner) (paused bool, err error) {
+		err = row.Scan(&paused)
+		return
+	}, `SELECT EXISTS(SELECT 1 FROM audit_events WHERE entity_type='task_pause' AND entity_id=?
+		AND project_id=? AND channel_id=? AND event_type='pause_requested'
+		AND payload_json->>'assignment_id'=? AND payload_json->>'interrupted_turn_id'=?)`,
+		a.TaskID, a.ProjectID, a.ChannelID, a.AssignmentID, a.TurnID)
+}
+
 func (r repository) TaskWorkPending(a domain.Attempt) (bool, error) {
 	return readOne(r, func(row scanner) (pending bool, err error) {
 		err = row.Scan(&pending)

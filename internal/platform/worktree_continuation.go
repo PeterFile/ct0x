@@ -109,13 +109,19 @@ func readContinuationWorktree(r domain.Reader, job run) (worktreeReviewState, er
 	if a.Worktree.State == domain.WorktreeReleased || state.application.State == domain.WorktreeApplicationApplied {
 		return state, nil
 	}
+	interrupted, err := r.InterruptedByPause(a)
+	if err != nil {
+		return state, err
+	}
+	continuable := a.State == domain.RunSucceeded && a.CancelRequestedAt == nil && t.CancelRequestedAt == nil ||
+		interrupted && t.CancelRequestedAt != nil && (a.State == domain.RunAborted || a.State == domain.RunSucceeded)
 	source := job.worktreeSourceRoot()
 	if source.ID == "" || source.ResolvedRoot != state.nodeRoot || a.Worktree.State != domain.WorktreeActive || state.seal.Revision == "" ||
 		t.Scope != job.turn.Scope || (a.AssignmentID == job.attempt.AssignmentID && t.MemberID != job.member.ID) ||
 		a.ProjectID != t.ProjectID || a.ChannelID != t.ChannelID ||
 		a.TaskID != job.turn.TaskID || a.TaskID != t.TaskID || a.TaskRevision != job.attempt.TaskRevision ||
-		a.State != domain.RunSucceeded || t.State != domain.RunSucceeded || t.Receipt == nil || t.Receipt.State != domain.RunSucceeded ||
-		t.Receipt.FinishedAt == nil || t.AcceptedAt == nil || a.CancelRequestedAt != nil || t.CancelRequestedAt != nil {
+		!continuable || t.State != a.State || t.Receipt == nil || t.Receipt.State != a.State ||
+		t.Receipt.FinishedAt == nil || t.AcceptedAt == nil {
 		return state, domain.PreconditionFailed
 	}
 	if err := verifyWorktreeLaunch(r, job, source); err != nil {

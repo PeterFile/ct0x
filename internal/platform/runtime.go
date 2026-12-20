@@ -1197,7 +1197,20 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		return domain.PreconditionFailed
 	}
 	workerDrained := volume.before == nil && (plan.request.NativeScope == nil || receipt.NativeWorker != nil && receipt.NativeWorker.Drained)
-	if receipt.State == domain.RunSucceeded && job.attempt.Worktree != nil {
+	pausedTree := false
+	if job.attempt.Worktree != nil && receipt.State == domain.RunAborted {
+		pausedTree, err = view(ctx, s, func(r domain.Reader) (bool, error) {
+			a, err := r.Attempt(job.turn.ProjectID, job.attempt.ID)
+			if err != nil {
+				return false, err
+			}
+			return r.InterruptedByPause(a)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	if (receipt.State == domain.RunSucceeded || pausedTree) && job.attempt.Worktree != nil {
 		switch {
 		case volume.sealed:
 			seal = volume.seal
@@ -1340,7 +1353,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 					return err
 				}
 			}
-			if receipt.Text != "" && receipt.State == domain.RunSucceeded && t.ReplyMessageID == "" && !usesTaskLocalContext(job.wakeup.Reason) {
+			if receipt.Text != "" && receipt.State == domain.RunSucceeded && t.CancelRequestedAt == nil && t.ReplyMessageID == "" && !usesTaskLocalContext(job.wakeup.Reason) {
 				current := true
 				if job.attempt.ID != "" {
 					task, err := tx.Task(t.Scope, job.attempt.TaskID)
@@ -1429,7 +1442,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 					return err
 				}
 			}
-			if receipt.State == domain.RunSucceeded {
+			if receipt.State == domain.RunSucceeded || pausedTree {
 				if job.attempt.Worktree != nil && seal.Revision != "" {
 					if err := insertWorktreeSeal(tx, t, job.attempt.ID, seal); err != nil {
 						return err
