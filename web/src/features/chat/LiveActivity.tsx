@@ -294,6 +294,10 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, admi
         {tools.length > 0 && <Tools tools={tools} />}
         {receipt && <div className="live-progress">
           <span className="live-status" role="status">{stopped ? <StoppedReply run={run} path={path} /> : liveStatusLabel(run, true)}</span>
+          {run.state === "unknown" && record && work && !work.readOnly &&
+            <button type="button" className="button-link live-review" onClick={() => work.onRun(record, run.turn_id, "reconcile")}>
+              核对原运行
+            </button>}
           {receipt.reason && <p>{receipt.reason}</p>}
         </div>}
       </div>

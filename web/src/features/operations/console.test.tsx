@@ -187,3 +187,15 @@ it("运行正常结束仍能核对失败和未决操作，日志只展示一次�
   expect(screen.queryByRole("heading", { name: "本次交付" })).toBeNull();
   expect(screen.queryByText("用户验收")).toBeNull();
 });
+
+it("从回执进入对账时展开原轮核验，不自动提交或打开追踪", async () => {
+  const process = { pid: 18, pgid: 18, started_at: at(2), boot_id: "boot" };
+  const detail = { ...run, process, state: "unknown", attempt: { ...scope, id: "attempt", state: "unknown" } };
+  const request = api({ ["GET " + runPath + "?member_id=worker"]: page(detail), ["GET " + runPath + "/turn"]: detail });
+  render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest}
+    focusedRun={{ id: "turn", member: "worker", name: "数据成员", target: "reconcile" }} />);
+  expect(await screen.findByText("核对原运行")).toHaveFocus();
+  expect(screen.getByRole("button", { name: "一级对账 · 核验进程" })).toBeVisible();
+  expect(screen.queryByRole("dialog", { name: "追踪" })).toBeNull();
+  expect(request.mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true);
+});

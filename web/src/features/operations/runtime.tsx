@@ -573,11 +573,12 @@ function RunDetails({ run, context, write, memberLabel, focusedRun }: {
   run: AgentRun; context: PanelContext; write: Write; memberLabel?: string; focusedRun?: PanelContext["focusedRun"];
 }) {
   const timeline = useRef<HTMLHeadingElement>(null);
+  const review = useRef<HTMLElement>(null);
   const usage = useRef<HTMLHeadingElement>(null);
   const target = focusedRun?.id === run.id && focusedRun.member === run.member_id ? focusedRun.target : undefined;
   useLayoutEffect(() => {
     if (!target) return;
-    const heading = target === "usage" ? usage.current : timeline.current;
+    const heading = target === "usage" ? usage.current : target === "reconcile" ? review.current ?? timeline.current : timeline.current;
     heading?.focus({ preventScroll: true });
     heading?.scrollIntoView?.({ block: "center" });
   }, [target]);
@@ -627,7 +628,8 @@ function RunDetails({ run, context, write, memberLabel, focusedRun }: {
       </Form>
     </details>}
     {reconcilable(run.state) && <ReconcileControls key={run.attempt?.id ?? run.id}
-      attempt={run.attempt ? { ...run.attempt, process: run.process } : run} write={write} />}
+      attempt={run.attempt ? { ...run.attempt, process: run.process } : run} write={write}
+      focusRef={target === "reconcile" ? review : undefined} label={target === "reconcile" ? "核对原运行" : undefined} />}
     <h4 ref={timeline} tabIndex={-1}>运行时间线</h4>
     {!!run.active_tools?.length && <p>操作状态截至最近一次读取运行详情时。</p>}
     {run.receipt?.tools_cropped && <p>操作较多，仅保留前 {run.receipt.tools?.length} 项记录。</p>}
@@ -751,7 +753,8 @@ function processKey(process: ProcessIdentity) {
   return JSON.stringify([process.pid, process.pgid, process.started_at, process.boot_id]);
 }
 
-export function ReconcileControls({ attempt, write, label, onSettled }: {
+export function ReconcileControls({ attempt, write, label, onSettled, focusRef }: {
+  focusRef?: React.RefObject<HTMLElement | null>;
   attempt: Pick<UnknownAttempt, "id" | "project_id" | "process" | "state">;
   write: Write;
   label?: string;
@@ -784,7 +787,7 @@ export function ReconcileControls({ attempt, write, label, onSettled }: {
     return <p>{label && label + "。"}缺少可核验的进程身份，已有执行锁会保留。</p>;
   }
 
-  return <details className="ops-reconcile-controls"><summary><Icon name="reconcile" />
+  return <details className="ops-reconcile-controls" open={!!focusRef}><summary ref={focusRef}><Icon name="reconcile" />
     {label ?? (attempt.state === "cancel_requested" ? "取消请求对账" : "崩溃对账")}</summary><section>
     {label && <p>先核验进程是否已停止。如有原生执行变更，请核对后确认。原消息不会重发。</p>}
     {attempt.state === "cancel_requested" && <p>服务端确认进程已停止前会保留执行锁。</p>}

@@ -49,6 +49,7 @@
 }
 .live-progress { flex-wrap: wrap; row-gap: 2px; }
 .live-progress p { flex-basis: 100%; }
+.live-progress .live-review { min-height: 24px; padding-inline: 4px; font-size: var(--text-compact); }
 .live-run time, .live-run header .live-status { font-size: var(--text-meta); }
 .live-run time { margin-inline-start: 2px; color: var(--color-muted); font-variant-numeric: tabular-nums; }
 .live-actions { flex-wrap: wrap; gap: 2px; }
