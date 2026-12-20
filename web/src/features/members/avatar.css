@@ -284,8 +284,8 @@
   align-items: center;
   gap: 8px;
 }
-.work-tools { padding: 0; }
-.profile-mention-button {
+.work-tools { padding: 0; flex-wrap: wrap; }
+:is(.profile-mention-button, .profile-agent-button) {
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -300,7 +300,7 @@
   font-size: var(--text-compact);
   font-weight: var(--weight-medium);
 }
-.profile-mention-button:is(:hover, :focus-visible):not(:disabled) {
+:is(.profile-mention-button, .profile-agent-button):is(:hover, :focus-visible):not(:disabled) {
   background: var(--color-surface);
   border-color: var(--color-field-stroke);
   color: var(--color-heading);

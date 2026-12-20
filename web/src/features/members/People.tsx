@@ -44,18 +44,13 @@ function peopleInput(data: FormData) {
   };
 }
 
-export function Members({ actions: actionHost, path, members, profiles, providers, error, onMention, onMutation, invite, onInviteDone }: {
-  path: string; members: Member[]; profiles: AgentProfile[]; providers: ProviderStatus[]; error?: string;
-  onMention: (id: string) => void; onMutation: () => void;
-  actions?: HTMLElement | null;
-  invite?: HTMLButtonElement; onInviteDone?: () => void;
+type Editor = Member | "create" | "browse";
+
+export function MemberEditor({ initial, path, profiles, providers, onClose, onMutation }: {
+  initial: Editor; path: string; profiles: AgentProfile[]; providers: ProviderStatus[];
+  onClose: () => void; onMutation: () => void;
 }) {
-  const [editor, setEditor] = useState<Member | "create" | "browse" | null>(null);
-  const [adding, setAdding] = useState(invite);
-  const [menu, setMenu] = useState<{ id: string; x: number; y: number }>();
-  const target = members.find(item => item.id === menu?.id && item.status === "active");
-  const readOnly = useContext(MemberWork)?.readOnly;
-  const actionTrigger = useRef<HTMLElement | null>(invite ?? null);
+  const [editor, setEditor] = useState(initial);
   const modal = useRef<HTMLDialogElement>(null);
   const [search, setSearch] = useState("");
   useLayoutEffect(() => {
@@ -65,24 +60,117 @@ export function Members({ actions: actionHost, path, members, profiles, provider
     dialog.querySelector("input")?.focus();
   }, [editor]);
   const [template, setTemplate] = useState("");
-  const [action, setAction] = useState<{ id: string; kind: "avatar" | "leave" }>();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const selected = profiles.find(profile => profile.id === template && !profile.archived_at);
   const unavailable = !!template && !selected;
-  const editing = editor && typeof editor !== "string" ? editor : undefined;
+  const editing = typeof editor !== "string" ? editor : undefined;
 
-  function open(value: typeof editor, profile = "") {
+  function selectTemplate(id: string) {
     setFailure("");
-    setTemplate(profile);
+    setTemplate(id);
     setSearch("");
+    setEditor("create");
+  }
+
+  function close() {
+    modal.current?.close();
+    onClose();
+  }
+
+  async function mutate(fn: () => Promise<Member>) {
+    setBusy(true);
+    setFailure("");
+    try {
+      await fn();
+      close();
+      onMutation();
+    } catch (error) { setFailure(errorText(error)); }
+    finally { setBusy(false); }
+  }
+
+  const title = editing ? "编辑成员" : editor === "browse" ? "浏览模板" : "添加成员";
+  const options = editor !== "browse" ? [] : profiles.filter(item => !item.archived_at &&
+    [item.name, item.role, item.provider_id, item.model].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
+
+  const groups = new Map<string, AgentProfile[]>();
+  for (const item of options) {
+    const vendor = item.model?.includes("/") ? item.model.split("/")[0] : "";
+    const key = [item.provider_id, vendor].filter(Boolean).join(" · ") || "其他";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(item);
+  }
+
+  return <dialog className="ui-dialog bot-dialog" ref={modal} aria-label={title}
+    onCancel={event => { event.preventDefault(); if (!busy) close(); }}>
+    <header><h3>{title}</h3>
+      <button type="button" className="icon-button" aria-label="关闭" disabled={busy} onClick={close}><Icon name="close" /></button>
+    </header>
+    {editor === "browse" ? <div className="bot-templates">
+      <input type="search" aria-label="搜索模板" placeholder="搜索模板、角色或模型" value={search}
+        onKeyDown={event => {
+          if (event.key === "Enter" && !event.nativeEvent.isComposing && options.length === 1) selectTemplate(options[0].id);
+        }} onChange={event => setSearch(event.target.value)} />
+      {[...groups].map(([group, items]) => <div key={group} role="group" aria-label={group}>
+        <small>{group}</small>
+        {items.map(item => <button type="button" key={item.id} onClick={() => selectTemplate(item.id)}>
+          <Avatar id={item.id} size={32} />
+          <span className="template-description">
+            <strong>{item.name}</strong>
+            {item.role && <small>{item.role}</small>}
+            <ProfileSummary profile={item} providers={providers} />
+          </span>
+        </button>)}
+      </div>)}
+      {!options.length && <p className="muted">{search ? "没有匹配的模板" : "暂无可用模板"}</p>}
+      <button type="button" onClick={() => selectTemplate("")}><Icon name="plus" />从空白开始</button>
+    </div> : <form className="ws-form bot-form" onSubmit={event => {
+      event.preventDefault();
+      if (busy || unavailable) return;
+      const data = new FormData(event.currentTarget);
+      const input = peopleInput(data);
+      const body: MemberInput = {
+        ...input,
+        profile_id: editing?.profile_id ?? (template || undefined),
+        lifecycle: editing?.lifecycle ?? "permanent",
+      };
+      if (body.profile_id && !body.model) body.use_runner_model = true;
+      if (body.profile_id && !body.thinking_level) body.use_runner_thinking_level = true;
+      if (!body.name) { setFailure("请输入成员名称。"); return; }
+      if (!body.provider_id) { setFailure("请选择 Agent。"); return; }
+      const endpoint = editing ? `${path}/members/${encodeURIComponent(editing.id)}` : `${path}/members`;
+      void mutate(() => request<Member>(endpoint, { method: editing ? "PATCH" : "POST", body }));
+    }}>
+      {unavailable && <p role="alert">预设模板已不可用，请重新选择。</p>}
+      <Fields focusName avatar={editing?.id ?? (template || "bot")} item={editing ?? selected} providers={providers} />
+      {failure && <p role="alert">{failure}</p>}
+      <div className="button-row">
+        {template && <button type="button" className="button-secondary" disabled={busy} onClick={() => setEditor("browse")}>更换模板</button>}
+        <button className="primary" disabled={busy || unavailable}>保存</button>
+      </div>
+    </form>}
+  </dialog>;
+}
+
+export function Members({ actions: actionHost, path, members, profiles, providers, error, onMention, onMutation }: {
+  path: string; members: Member[]; profiles: AgentProfile[]; providers: ProviderStatus[]; error?: string;
+  onMention: (id: string) => void; onMutation: () => void;
+  actions?: HTMLElement | null;
+}) {
+  const [editor, setEditor] = useState<Editor | null>(null);
+  const [adding, setAdding] = useState<HTMLButtonElement>();
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number }>();
+  const target = members.find(item => item.id === menu?.id && item.status === "active");
+  const readOnly = useContext(MemberWork)?.readOnly;
+  const actionTrigger = useRef<HTMLElement | null>(null);
+  const [action, setAction] = useState<{ id: string; kind: "avatar" | "leave" }>();
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState("");
+  function open(value: Editor | null) {
+    setFailure("");
     setAction(undefined);
     setEditor(value);
-    if (!value) {
-      modal.current?.close();
-      actionTrigger.current?.focus({ preventScroll: true });
-      onInviteDone?.();
-    }
+    if (!value) actionTrigger.current?.focus({ preventScroll: true });
   }
 
   function openAction(id: string, kind: "avatar" | "leave") {
@@ -127,25 +215,13 @@ export function Members({ actions: actionHost, path, members, profiles, provider
   }
 
   const anchor = adding?.getBoundingClientRect();
-  const title = editing ? "编辑成员" : editor === "browse" ? "浏览模板" : "添加成员";
-  const options = editor !== "browse" ? [] : profiles.filter(item => !item.archived_at &&
-    [item.name, item.role, item.provider_id, item.model].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
-
-  const groups = new Map<string, AgentProfile[]>();
-  for (const item of options) {
-    const vendor = item.model?.includes("/") ? item.model.split("/")[0] : "";
-    const key = [item.provider_id, vendor].filter(Boolean).join(" · ") || "其他";
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key)!.push(item);
-  }
-
   const add = <button type="button" className="icon-button" data-tip="添加成员" aria-label="添加成员"
     aria-haspopup="menu" aria-expanded={!!adding} disabled={busy || readOnly}
     onClick={event => { actionTrigger.current = event.currentTarget; setAdding(event.currentTarget); }}>
     <Icon name="invite" size={17} />
   </button>;
   return <div className="member-directory">
-    {!invite && (actionHost ? createPortal(add, actionHost) : add)}
+    {actionHost ? createPortal(add, actionHost) : add}
     {anchor && <ContextMenu label="添加成员" x={anchor.left} y={anchor.bottom + 5} groups={[[
       { id: "blank", label: "从空白开始", icon: "plus", onSelect: () => open("create") },
       { id: "templates", label: "浏览模板", icon: "profiles", onSelect: () => open("browse") },
@@ -155,55 +231,9 @@ export function Members({ actions: actionHost, path, members, profiles, provider
     }} />}
     {error && <p role="alert">{error}</p>}
     {!editor && !action && failure && <p role="alert">{failure}</p>}
-    {editor && <dialog className="ui-dialog bot-dialog" ref={modal} aria-label={title}
-      onCancel={event => { event.preventDefault(); if (!busy) open(null); }}>
-      <header><h3>{title}</h3>
-        <button type="button" className="icon-button" aria-label="关闭" disabled={busy} onClick={() => open(null)}><Icon name="close" /></button>
-      </header>
-      {editor === "browse" ? <div className="bot-templates">
-        <input type="search" aria-label="搜索模板" placeholder="搜索模板、角色或模型" value={search}
-          onKeyDown={event => {
-            if (event.key === "Enter" && !event.nativeEvent.isComposing && options.length === 1) open("create", options[0].id);
-          }} onChange={event => setSearch(event.target.value)} />
-        {[...groups].map(([group, items]) => <div key={group} role="group" aria-label={group}>
-          <small>{group}</small>
-          {items.map(item => <button type="button" key={item.id} onClick={() => open("create", item.id)}>
-            <Avatar id={item.id} size={32} />
-            <span className="template-description">
-              <strong>{item.name}</strong>
-              {item.role && <small>{item.role}</small>}
-              <ProfileSummary profile={item} providers={providers} />
-            </span>
-          </button>)}
-        </div>)}
-        {!options.length && <p className="muted">{search ? "没有匹配的模板" : "暂无可用模板"}</p>}
-        <button type="button" onClick={() => open("create")}><Icon name="plus" />从空白开始</button>
-      </div> : <form className="ws-form bot-form" onSubmit={event => {
-        event.preventDefault();
-        if (busy || unavailable) return;
-        const data = new FormData(event.currentTarget);
-        const input = peopleInput(data);
-        const body: MemberInput = {
-          ...input,
-          profile_id: editing?.profile_id ?? (template || undefined),
-          lifecycle: editing?.lifecycle ?? "permanent",
-        };
-        if (body.profile_id && !body.model) body.use_runner_model = true;
-        if (body.profile_id && !body.thinking_level) body.use_runner_thinking_level = true;
-        if (!body.name) { setFailure("请输入成员名称。"); return; }
-        if (!body.provider_id) { setFailure("请选择 Agent。"); return; }
-        const endpoint = editing ? `${path}/members/${encodeURIComponent(editing.id)}` : `${path}/members`;
-        void mutate(() => request<Member>(endpoint, { method: editing ? "PATCH" : "POST", body }));
-      }}>
-        {unavailable && <p role="alert">预设模板已不可用，请重新选择。</p>}
-        <Fields focusName avatar={editing?.id ?? (template || "bot")} item={editing ?? selected} providers={providers} />
-        {failure && <p role="alert">{failure}</p>}
-        <div className="button-row">
-          {template && <button type="button" className="button-secondary" disabled={busy} onClick={() => open("browse")}>更换模板</button>}
-          <button className="primary" disabled={busy || unavailable}>保存</button>
-        </div>
-      </form>}
-    </dialog>}
+    {editor && !readOnly && (typeof editor === "string" || active.some(member => member.id === editor.id)) &&
+      <MemberEditor initial={editor} path={path} profiles={profiles} providers={providers}
+        onMutation={onMutation} onClose={() => open(null)} />}
     {menu && target && <ContextMenu x={menu.x} y={menu.y} label={target.name + " 快捷操作"} groups={[
       target.task_id ? [] : [{ id: "mention", label: "提及", icon: "at", onSelect: () => onMention(target.id) }],
       [
@@ -245,6 +275,11 @@ export function Members({ actions: actionHost, path, members, profiles, provider
           {member.status === "active" && progress(member)}
           {member.role && <span>{member.role}</span>}
         </div>
+        {member.status === "active" && !readOnly && <button type="button" className="icon-button" aria-haspopup="dialog"
+          aria-label={`设置 ${member.name || "成员"} 的 Agent`} data-tip="Agent 设置" disabled={busy}
+          onClick={event => { actionTrigger.current = event.currentTarget; open(member); }}>
+          <Icon name="settings" size={15} />
+        </button>}
         {action?.id === member.id && member.status === "active" && action.kind === "avatar" &&
           <AvatarEditor id={member.id} onClose={closeAction} />}
         {action?.id === member.id && member.status === "active" && action.kind === "leave" && <div className="people-confirm" onKeyDown={event => {
@@ -263,7 +298,7 @@ export function Members({ actions: actionHost, path, members, profiles, provider
         </div>}
       </article>
     </Fragment>)}
-    {!invite && !members.length && !error && <div className="people-empty">
+    {!members.length && !error && <div className="people-empty">
       <Icon name="members" size={36} />
       <p>暂无频道成员</p>
       <span>可从预设模板添加，也可以自定义角色。</span>

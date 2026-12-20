@@ -21,7 +21,7 @@ import { captureReadingPosition } from "./features/chat/history";
 import { inboxReadBody, inlineDecisionKind, summarizeInbox } from "./features/inbox/inboxData";
 import { ChannelReceipts, DecisionCard, Inbox, InboxTrigger, pendingDecisionAnswer, useDecisionReminders } from "./features/inbox/Inbox";
 import { useQuestionReceipts } from "./features/inbox/QuestionCard";
-import { Members, Profiles } from "./features/members/People";
+import { MemberEditor, Members, Profiles } from "./features/members/People";
 import OperationsPanel from "./features/operations";
 import type { PanelContext } from "./features/operations/shared";
 import { useTaskDrafts } from "./features/operations/task-draft";
@@ -172,10 +172,13 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const workspace = useQuery<Workspace>(`${api}/workspace`, 0);
   const members = useCatalog<Member>(path ? `${path}/members?include_left=true` : "", revision("member", scope));
   const memberPanel = panel === "members";
-  const loadMembers = memberPanel;
+  const [editingAgent, setEditingAgent] = useState<{ path: string; id: string }>();
+  const editMember = !scopeArchived && editingAgent?.path === path
+    ? members.data?.find(item => item.id === editingAgent.id && item.status === "active") : undefined;
+  const loadMembers = memberPanel || !!editMember;
   const activeMember = panel === "member" && focusedMember?.path === path
     ? members.data?.find(item => item.id === focusedMember.member.id) ?? focusedMember.member : undefined;
-  const profiles = useCatalog<AgentProfile>(page === "profiles" || loadMembers ? `${api}/agent-profiles` : "", revision("agent_profile"));
+  const profiles = useCatalog<AgentProfile>(page === "profiles" || memberPanel ? `${api}/agent-profiles` : "", revision("agent_profile"));
   const providers = useQuery<ProviderStatus[]>(page === "profiles" || loadMembers ? `${api}/providers` : "", revision("provider"));
   const decisionRevision = revision("decision") + projectRevision + revision("channel");
   const receiptRevision = decisionRevision + revision("turn") + revision("delivery") + Number(status === "live");
@@ -814,6 +817,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       <MemberWork value={{ revision: operationEvents.tasks.reduce((total, type) => total + revision(type, scope), 0), readOnly: scopeArchived,
         administratorId: channel?.default_chat_member_id,
         decisionError: decisions.error, onMention: mentionMember, onQuestion: reopenDecision, onTask: openTask,
+        onEdit: id => setEditingAgent({ path, id }),
         onHistory: member => {
           setFocusedMember({ path, member });
           setPanel("member");
@@ -832,6 +836,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           setPanel(undefined);
         } }}>
         {shell}
+        {editMember && <MemberEditor key={editMember.id} initial={editMember} path={path} profiles={[]}
+          providers={providers.data ?? []} onClose={() => setEditingAgent(undefined)}
+          onMutation={() => { invalidate("member"); invalidate("decision"); }} />}
       </MemberWork>
     </MemberActivity>
   </MemberIdentities>;

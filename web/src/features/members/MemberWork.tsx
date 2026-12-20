@@ -19,6 +19,7 @@ type WorkContext = {
   onQuestion: (decision: Decision) => void;
   onTask: (id: string) => void;
   onRun: (member: Member, turn: string, target: "timeline" | "usage") => void;
+  onEdit?: (id: string) => void;
   onHistory: (member: Member) => void;
   onRuns: (member: Member) => void;
 };
@@ -77,6 +78,7 @@ export function WorkMenu({ member, onRecipient, close }: { member: Member; onRec
   const action = actions.get(member.id) ?? fallback;
   const name = member.name || "成员";
   const questions = decisions.filter(item => decisionMember(item) === member.id);
+  const canEdit = member.status === "active" && context?.onEdit && !context.readOnly;
   const recipient = member.status === "active" && !context?.readOnly && !member.task_id;
   const tone = statusTone(action.mood === "question" ? "waiting" : action.mood);
   const statusText = member.status === "left" ? "已退出" : (action.mood === "working" && action.detail) || action.label;
@@ -191,10 +193,14 @@ export function WorkMenu({ member, onRecipient, close }: { member: Member; onRec
           <Icon name="decisions" size={16} /><span>{question.question.text}</span>
         </button>)}
       </div>}
-      {recipient && <div className="work-tools" role="group" aria-label="成员快捷操作">
-        <button type="button" role="menuitem" tabIndex={-1} className="profile-mention-button" onClick={() => choose(onRecipient)}>
+      {(recipient || canEdit) && <div className="work-tools" role="group" aria-label="成员快捷操作">
+        {canEdit && <button type="button" role="menuitem" tabIndex={-1} aria-haspopup="dialog" className="profile-agent-button"
+          onClick={() => choose(() => context.onEdit?.(member.id))}>
+          <Icon name="settings" size={16} />Agent 设置
+        </button>}
+        {recipient && <button type="button" role="menuitem" tabIndex={-1} className="profile-mention-button" onClick={() => choose(onRecipient)}>
           <Icon name="at" size={16} />设为消息接收者
-        </button>
+        </button>}
       </div>}
     </div>
     {context && moreOpen && createPortal(<div ref={moreMenu} className="member-popup profile-more-menu"
