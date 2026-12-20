@@ -115,13 +115,14 @@ type ReviewCopy struct {
 }
 
 type TaskCard struct {
-	ReviewCopy      *ReviewCopy       `json:"review_copy,omitempty"`
-	ResultMessageID domain.ID         `json:"result_message_id,omitempty"`
-	ID              domain.ID         `json:"id"`
-	Title           string            `json:"title"`
-	Status          domain.TaskStatus `json:"status"`
-	OwnerID         domain.ID         `json:"owner_id,omitempty"`
-	Team            []Teammate        `json:"team,omitempty"`
+	PauseState      domain.TaskPauseState `json:"pause_state,omitempty"`
+	ReviewCopy      *ReviewCopy           `json:"review_copy,omitempty"`
+	ResultMessageID domain.ID             `json:"result_message_id,omitempty"`
+	ID              domain.ID             `json:"id"`
+	Title           string                `json:"title"`
+	Status          domain.TaskStatus     `json:"status"`
+	OwnerID         domain.ID             `json:"owner_id,omitempty"`
+	Team            []Teammate            `json:"team,omitempty"`
 }
 
 type HistoryMessage struct {

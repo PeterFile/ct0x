@@ -46,7 +46,7 @@ type subareaResultReader struct {
 	latest domain.Message
 }
 
-func (r subareaResultReader) Task(scope domain.Scope, id domain.ID) (domain.TaskDetails, error) {
+func (r subareaResultReader) TaskView(scope domain.Scope, id domain.ID) (domain.TaskDetails, error) {
 	return domain.TaskDetails{Task: domain.Task{ID: id, Status: domain.TaskCompleted, CompletedAttemptID: "done", TaskInput: domain.TaskInput{Title: "修复导出", AssigneeMemberID: "owner"}}}, nil
 }
 
