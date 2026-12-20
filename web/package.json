@@ -12,6 +12,7 @@
     "preview": "vite preview --host 127.0.0.1"
   },
   "dependencies": {
+    "@ronglecat/avatar-engine": "https://api.github.com/repositories/1422420684/tarball/a995c0675e36ba113de41ead3a5d9be3fcd567e3",
     "@xterm/addon-fit": "0.11.0",
     "@xterm/xterm": "6.0.0",
     "lucide-react": "1.94.0",
