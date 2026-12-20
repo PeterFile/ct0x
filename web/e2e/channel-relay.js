@@ -212,17 +212,20 @@ async page => {
   const editAvatar = menu.getByRole("menuitem", { name: "更换头像" });
   const pencil = editAvatar.locator(".profile-avatar-pencil");
   await pencil.waitFor();
-  const pencilBox = await pencil.boundingBox();
-  await page.mouse.move(pencilBox.x + pencilBox.width / 2, pencilBox.y + pencilBox.height / 2);
-  if (!await editAvatar.locator(".avatar-art").evaluate(node => node.matches(":hover"))) {
-    throw new Error("编辑图标打断头像的指针跟随");
-  }
-  await page.mouse.down();
-  await page.mouse.up();
+  const box = await pencil.boundingBox();
+  const centerX = box.x + box.width / 2;
+  const centerY = box.y + box.height / 2;
   const avatarDialog = page.getByRole("dialog", { name: "更换头像" });
-  await avatarDialog.waitFor();
-  await page.keyboard.press("Escape");
-  await avatarDialog.waitFor({ state: "hidden" });
+  for (const [x, y] of [[centerX, centerY], [box.x + 1, centerY], [centerX, box.y + box.height - 1]]) {
+    await page.mouse.move(x, y);
+    if (!await editAvatar.locator(".avatar-art").evaluate(node => node.matches(":hover"))) {
+      throw new Error("编辑图标打断头像的指针跟随");
+    }
+    await page.mouse.click(x, y);
+    await avatarDialog.waitFor();
+    await page.keyboard.press("Escape");
+    await avatarDialog.waitFor({ state: "hidden" });
+  }
   const more = page.getByRole("menu", { name: "更多操作" });
   await menu.getByRole("menuitem", { name: "设为消息接收者" }).click();
   await button("移除收件人 codex").waitFor();
