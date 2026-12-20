@@ -469,6 +469,7 @@ func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionRec
 		return err
 	}
 	var lastStop string
+	var refused bool
 	var settled *bool
 	accepted, sawAssistant := false, false
 	seen := make(map[piCallKey]bool)
@@ -552,6 +553,7 @@ func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionRec
 			liveAssistant = false
 			var msg struct {
 				Role, StopReason, Provider, Model, ResponseID string
+				ErrorMessage                                  json.RawMessage
 				Timestamp                                     json.RawMessage
 				Content                                       json.RawMessage
 				Usage                                         *piCallUsage
@@ -574,6 +576,13 @@ func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionRec
 			first := !sawAssistant
 			sawAssistant = true
 			lastStop = msg.StopReason
+			refused = false
+			if lastStop == "error" {
+				var detail string
+				if json.Unmarshal(msg.ErrorMessage, &detail) == nil {
+					refused = strings.HasPrefix(detail, "Connection error.: ECONNREFUSED:") || strings.HasPrefix(detail, "ECONNREFUSED:")
+				}
+			}
 			var text strings.Builder
 			for _, block := range content {
 				if liveStarted && msg.StopReason == "toolUse" && block.Type == "toolCall" && block.Name == piQuestionTool {
@@ -584,6 +593,9 @@ func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionRec
 				}
 			}
 			r.Text = text.String()
+			if lastStop == "error" {
+				r.Text = ""
+			}
 			if liveStarted && r.Text != "" {
 				if err := activity.emit(domain.ProviderActivity{Text: r.Text, ReplaceText: true, Phase: domain.LiveResponding}); err != nil {
 					return err
@@ -622,6 +634,10 @@ func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionRec
 	case lastStop == "error":
 		r.State = domain.RunFailed
 		r.Reason = "Pi 报告模型执行失败"
+		if refused {
+			r.Reason = "Pi 连接模型服务被拒绝，请检查服务是否已启动及连接地址，恢复后重试。"
+			r.Provider.Outcome, r.Provider.ObservedAt = domain.ModelNetworkFailure, time.Now().UTC()
+		}
 	case lastStop == "stop" && r.Text != "":
 		r.State = domain.RunSucceeded
 	case lastStop == "length":
