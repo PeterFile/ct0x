@@ -433,7 +433,7 @@
 .avatar-preview { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .avatar-preview > div { min-width: 0; }
 .avatar-preview p { color: var(--color-muted); font-size: var(--text-meta); }
-:is(.avatar-editor, .bot-avatar) .avatar-art[fill="#000"] {
+:is(.avatar-editor, .bot-avatar) [data-tint=black] .avatar-art:not([data-shape=pumpkin]) {
   filter: drop-shadow(0 0 1px var(--color-secondary));
 }
 .avatar-editor legend {
@@ -477,7 +477,7 @@
   height: 22px;
   border-radius: 50%;
 }
-.avatar-editor .avatar-tints [data-tint=black] { border: 1px solid var(--color-muted); }
+.avatar-editor .avatar-tints span[data-tint=black] { border: 1px solid var(--color-muted); }
 .avatar-editor .avatar-tints :checked + span {
   box-shadow: 0 0 0 2px var(--color-inset), 0 0 0 4px var(--color-indicator);
 }

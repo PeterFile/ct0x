@@ -6,7 +6,7 @@ export function AvatarOptions({ draft, automatic, disabled, onChange }: {
 }) {
   const { shape, tint } = draft;
   return <>
-    <fieldset disabled={disabled}>
+    <fieldset disabled={disabled} data-tint={tint.id}>
       <legend>造型</legend>
       <div>{shapes.map(item => <label key={item.id} data-tip={item.name}>
         <input type="radio" name="shape" autoFocus={automatic ? item === shapes[0] : shape === item} aria-label={item.name}
@@ -45,7 +45,7 @@ export function AvatarEditor({ id, onClose }: { id: string; onClose: () => void 
     }
   }}>
     <div className="avatar-preview">
-      <span role="img" aria-label={`预览 ${tint.name}${shape.name}`}><Portrait appearance={preview} size={64} /></span>
+      <span role="img" data-tint={tint.id} aria-label={`预览 ${tint.name}${shape.name}`}><Portrait appearance={preview} size={64} /></span>
       <div><strong>{tint.name}{shape.name}</strong><p>仅保存在此浏览器</p></div>
     </div>
     <AvatarOptions draft={draft} onChange={setDraft} />

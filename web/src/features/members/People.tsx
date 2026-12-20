@@ -46,7 +46,7 @@ function MemberIdentity({ member, template, avatar, onChange, busy }: {
   }}>
     <button type="button" className="bot-avatar" ref={trigger} disabled={busy} aria-expanded={open}
       aria-label="选择头像" data-tip="选择头像" aria-describedby={description} onClick={() => setOpen(!open)}>
-      <span role="img" aria-label={automatic ? "自动头像示例" : "预览 " + label}><Portrait appearance={draft} size={56} /></span>
+      <span role="img" data-tint={tint.id} aria-label={automatic ? "自动头像示例" : "预览 " + label}><Portrait appearance={draft} size={56} /></span>
       <Icon name="edit" size={12} />
     </button>
     <div className="bot-name">
