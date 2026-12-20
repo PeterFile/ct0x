@@ -38,7 +38,7 @@ const orbit = [
   [163.34, 107.04, 7.99, 1], [145.8, 131.64, 6, .18],
 ];
 
-function SymbolPose({ mood, size, core }: { mood: SymbolMood; size: number; core: string }) {
+function SymbolPose({ mood, size, core }: { mood: SymbolMood; size: number; core?: string }) {
   const { boost, center, scale } = symbols[mood];
   const t = Math.min(1, Math.max(0, (size - 44) / 90));
   const zoom = (1 + boost * (1 - t * t * (3 - 2 * t))).toFixed(5);
@@ -56,7 +56,7 @@ function SymbolPose({ mood, size, core }: { mood: SymbolMood; size: number; core
         d="M99.2705 81.2705A15 15 0 0 1 129.2705 81.2705L122.7705 153.7705A8.5 8.5 0 0 1 105.7705 153.7705Z" />}
     </g>
     <g className="avatar-core" transform={`translate(${half} ${(size * center).toFixed(2)}) scale(${scale}) translate(-${half} -${half})`}>
-      <path d={core} />
+      {core ? <path d={core} /> : <circle cx={half} cy={half} r={size * .3} />}
     </g>
   </g>;
 }
@@ -150,7 +150,8 @@ export function Portrait({ appearance, size, mood, seed }: PortraitProps) {
   const id = useId();
   const host = useRef<SVGSVGElement>(null);
   const controller = useRef<ReturnType<Engine["animate"]>>(null);
-  const action = mood === "working" || mood === "responding" || mood === "thinking" || mood === "waiting" || mood === "question" ? mood : undefined;
+  const symbol = mood === "thinking" || mood === "waiting" || mood === "question" ? mood : undefined;
+  const action = mood === "working" || mood === "responding" ? mood : symbol;
   const angles = usePose(action && shape.id);
   const engine = useEngine(!!mood);
   const live = !!engine && !!mood;
@@ -175,6 +176,7 @@ export function Portrait({ appearance, size, mood, seed }: PortraitProps) {
     {!live && <g className="avatar-figure">
       {angles && action
         ? <Action angles={angles} mood={action} size={view} />
+        : symbol ? <SymbolPose mood={symbol} size={view} />
         : <Face outline={resting(shape.id, view)} size={view} />}
     </g>}
   </svg>;
