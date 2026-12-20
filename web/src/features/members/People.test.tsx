@@ -10,7 +10,11 @@ stubDialogMethods();
 
 const created_at = "2026-12-03T12:00:00Z";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  localStorage.clear();
+});
 
 it("在成员头像上用键盘打开菜单、返回原头像并按身份选择接收者", () => {
   const member: Member = {
@@ -195,6 +199,153 @@ const codex = { ...pi, id: "codex", name: "Codex", transport: "app-server", pi_m
 const pickerTrigger = () => screen.getByRole("button", { name: /^选择 Agent/ });
 const pickerSearch = () => screen.getByRole("searchbox", { name: "搜索所有 Agent 和模型" });
 const pick = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+const choose = (name: string) => fireEvent.click(screen.getByRole("radio", { name }));
+
+it("从空白添加成员时先预览头像，成员保存成功后才按返回的身份在本地保存", async () => {
+  const save = vi.fn()
+    .mockResolvedValueOnce(Response.json({ error: { message: "名称已使用" } }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ id: "new-member" }));
+  vi.stubGlobal("fetch", save);
+  const onMutation = vi.fn();
+  render(<Members path="/channel" members={[]} profiles={[]} providers={[pi]} onMutation={onMutation} onMention={vi.fn()} />);
+  pick("添加成员");
+  fireEvent.click(screen.getByRole("menuitem", { name: "从空白开始" }));
+  const name = screen.getByLabelText("名称");
+  expect(name).toHaveFocus();
+  fireEvent.change(name, { target: { value: "蓝鲸" } });
+  fireEvent.change(screen.getByLabelText("角色"), { target: { value: "开发" } });
+  fireEvent.change(screen.getByLabelText(/技能/), { target: { value: "go，sqlite" } });
+  fireEvent.click(pickerTrigger());
+  pick("Pi");
+  pick("gateway/group/second");
+  pick("完成");
+  const trigger = screen.getByRole("button", { name: "选择头像" });
+  expect(trigger).toHaveAttribute("data-tip", "选择头像");
+  expect(trigger).toHaveAccessibleDescription("保存后自动分配头像");
+  fireEvent.click(trigger);
+  expect(screen.queryByRole("radio", { checked: true })).toBeNull();
+  choose("花瓣");
+  choose("黑色");
+  expect(screen.getByRole("img", { name: "预览 黑色花瓣" }).querySelector("svg")).toHaveAttribute("fill", "#000");
+  fireEvent.keyDown(screen.getByRole("radio", { name: "黑色" }), { key: "Escape" });
+  expect(trigger).toHaveFocus();
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  expect(save).not.toHaveBeenCalled();
+  pick("保存");
+  expect(await screen.findByRole("alert")).toHaveTextContent("名称已使用");
+  expect(localStorage.getItem("aw:v1:avatar:new-member")).toBeNull();
+  expect(onMutation).not.toHaveBeenCalled();
+  fireEvent.change(name, { target: { value: "小蓝" } });
+  pick("选择头像");
+  expect(screen.getByRole("radio", { name: "花瓣" })).toBeChecked();
+  expect(screen.getByRole("radio", { name: "黑色" })).toBeChecked();
+  pick("保存");
+  await waitFor(() => expect(onMutation).toHaveBeenCalledOnce());
+  expect(save).toHaveBeenCalledTimes(2);
+  const [path, init] = save.mock.calls[1];
+  expect([path, init.method]).toEqual(["/channel/members", "POST"]);
+  expect(JSON.parse(init.body)).toEqual({
+    name: "小蓝", role: "开发", provider_id: "pi", model: "gateway/group/second", thinking_level: "",
+    skills: ["go", "sqlite"], lifecycle: "permanent",
+  });
+  expect(JSON.parse(localStorage.getItem("aw:v1:avatar:new-member")!)).toEqual({ shape: "flower", tint: "black" });
+  expect(localStorage.getItem("aw:v1:avatar:bot")).toBeNull();
+});
+
+const template: AgentProfile = {
+  id: "template", workspace_id: "w", name: "林青", role: "开发", provider_id: "pi", created_at, updated_at: created_at,
+};
+
+it("切换模板或恢复默认时清除新成员的头像草稿，保存后自动分配", async () => {
+  const save = vi.fn().mockResolvedValue(Response.json({ id: "new-member" }));
+  vi.stubGlobal("fetch", save);
+  const onMutation = vi.fn();
+  render(<Members path="/channel" members={[]} profiles={[template, { ...template, id: "second", name: "蓝鲸" }]}
+    providers={[pi]} onMutation={onMutation} onMention={vi.fn()} />);
+  pick("添加成员");
+  fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
+  pick(/林青/);
+  pick("选择头像");
+  choose("南瓜");
+  expect(screen.getByRole("img", { name: "预览 橙色南瓜" })).toBeVisible();
+  expect(screen.queryByRole("group", { name: "颜色" })).toBeNull();
+  pick("更换模板");
+  pick(/蓝鲸/);
+  expect(screen.getByLabelText("名称")).toHaveFocus();
+  expect(screen.getByText("保存后自动分配头像")).toBeVisible();
+  pick("选择头像");
+  choose("爱心");
+  pick("恢复默认");
+  expect(screen.queryByRole("radio", { checked: true })).toBeNull();
+  pick("收起");
+  pick("保存");
+  await waitFor(() => expect(onMutation).toHaveBeenCalledOnce());
+  expect(save).toHaveBeenCalledOnce();
+  expect(JSON.parse(save.mock.calls[0][1].body)).toMatchObject({ name: "蓝鲸", profile_id: "second" });
+  expect(localStorage.getItem("aw:v1:avatar:new-member")).toBeNull();
+  expect(localStorage.getItem("aw:v1:avatar:second")).toBeNull();
+});
+
+it("编辑成员沿用现有头像，关闭丢弃改动，保存才更换或恢复默认", async () => {
+  const member: Member = { project_id: "p", channel_id: "c", id: "avatar-test", name: "蓝鲸", provider_id: "pi",
+    status: "active", lifecycle: "temporary", join_kind: "manual", created_at };
+  const key = "aw:v1:avatar:avatar-test";
+  const original = JSON.stringify({ shape: "pumpkin", tint: "green" });
+  localStorage.setItem(key, original);
+  const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json(member));
+  vi.stubGlobal("fetch", save);
+  const onMutation = vi.fn();
+  render(<Members path="/channel" members={[member]} profiles={[]} providers={[pi]} onMutation={onMutation} onMention={vi.fn()} />);
+  pick("设置 蓝鲸 的 Agent");
+  expect(screen.getByRole("img", { name: "预览 橙色南瓜" })).toBeVisible();
+  pick("选择头像");
+  choose("花瓣");
+  expect(screen.getByRole("img", { name: "预览 绿色花瓣" })).toBeVisible();
+  pick("关闭");
+  expect(save).not.toHaveBeenCalled();
+  expect(localStorage.getItem(key)).toBe(original);
+  pick("设置 蓝鲸 的 Agent");
+  pick("选择头像");
+  choose("叶子");
+  pick("保存");
+  await waitFor(() => expect(onMutation).toHaveBeenCalledOnce());
+  const [path, init] = save.mock.calls[0];
+  expect([path, init.method]).toEqual(["/channel/members/avatar-test", "PATCH"]);
+  expect(JSON.parse(String(init.body))).toMatchObject({ name: "蓝鲸", provider_id: "pi", lifecycle: "temporary" });
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ shape: "leaf", tint: "green" });
+  pick("设置 蓝鲸 的 Agent");
+  pick("选择头像");
+  pick("恢复默认");
+  expect(screen.getByRole("img", { name: "预览 蓝色云朵" })).toBeVisible();
+  pick("保存");
+  await waitFor(() => expect(onMutation).toHaveBeenCalledTimes(2));
+  expect(localStorage.getItem(key)).toBeNull();
+});
+
+it("成员已创建但浏览器无法保存头像时只提示重新设置头像，不再提供保存成员入口", async () => {
+  const setItem = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+    if (key.startsWith("aw:v1:avatar:")) throw new Error("存储空间不足");
+    setItem.call(this, key, value);
+  });
+  const save = vi.fn().mockResolvedValue(Response.json({ id: "new-member" }));
+  vi.stubGlobal("fetch", save);
+  const onMutation = vi.fn();
+  render(<Members path="/channel" members={[]} profiles={[template]} providers={[pi]} onMutation={onMutation} onMention={vi.fn()} />);
+  pick("添加成员");
+  fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
+  pick(/林青/);
+  pick("选择头像");
+  choose("叶子");
+  pick("保存");
+  expect(await screen.findByRole("alert")).toHaveTextContent("成员已保存，但此浏览器无法保存头像");
+  expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
+  expect(screen.getByRole("button", { name: "关闭" })).toHaveFocus();
+  pick("关闭");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(save).toHaveBeenCalledOnce();
+  expect(onMutation).toHaveBeenCalledOnce();
+});
 
 it("名单的设置按钮可以更换 Agent 并保存到当前成员", async () => {
   const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json({}));
@@ -285,7 +436,6 @@ it("按成员身份预览、保存和恢复头像，不会修改同名队友或�
     fireEvent.contextMenu(screen.getByRole("button", { name: /成员头像 蓝鲸 · 开发/ }));
     fireEvent.click(screen.getByRole("menuitem", { name: "更换头像" }));
   };
-  const choose = (name: string) => fireEvent.click(screen.getByRole("radio", { name }));
   const look = (role: string) => {
     const avatar = screen.getByRole("button", { name: "成员头像 蓝鲸 · " + role }).querySelector("svg.avatar-art")!;
     return [avatar.getAttribute("data-shape"), avatar.getAttribute("fill")];
