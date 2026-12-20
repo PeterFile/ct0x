@@ -1,3 +1,4 @@
+import { shapeTransition } from "./shapeTransition";
 import { bodyFor, client, COMPACT_SIZE, paintOf, type AvatarShape } from "@ronglecat/avatar-engine";
 
 declare module "@ronglecat/avatar-engine" {
@@ -13,6 +14,7 @@ const pointerEvents = ["pointerenter", "pointermove", "pointerleave", "pointerca
 
 export function animate(host: SVGSVGElement, id: string, seed: string, options: Options) {
   const driver = client.eo({ body: bodyFor(options.shape) });
+  let transition: ReturnType<typeof shapeTransition> | undefined;
   const machine = client.go(driver, options.state, {
     seed: client.u_(seed), isCompact: options.size < COMPACT_SIZE, isResting: false,
   });
@@ -22,6 +24,8 @@ export function animate(host: SVGSVGElement, id: string, seed: string, options: 
   let hovered = false;
 
   function draw() {
+    const mixed = transition?.render(options.size, paint, id);
+    if (mixed) return client.e_(host, mixed);
     const resolution = Math.round(options.size * client.no(.6) * 100) / 100;
     const tree = client.Xg(driver.frame(), paint, resolution, id, {
       displaySize: options.size, extent: "100%",
@@ -36,6 +40,7 @@ export function animate(host: SVGSVGElement, id: string, seed: string, options: 
       if (!document.hidden) {
         machine.advance(elapsed / 1000);
         driver.advance(elapsed / 1000);
+        transition?.advance(elapsed / 1000);
         draw();
       }
     }
@@ -84,7 +89,10 @@ export function animate(host: SVGSVGElement, id: string, seed: string, options: 
 
   return {
     update(next: Options) {
-      if (options.shape !== next.shape) driver.setBody(bodyFor(next.shape), { isInstant: true });
+      if (options.shape !== next.shape) {
+        transition ??= shapeTransition(driver);
+        transition.change(bodyFor(next.shape));
+      }
       if (options.color !== next.color) paint = paintOf(next.color);
       if (options.state !== next.state) {
         machine.setState(next.state);
