@@ -54,7 +54,7 @@ func newAnswerWorkspace(t *testing.T, manual bool) *answerWorkspace {
 		if err != nil {
 			return receipt, err
 		}
-		run := taskRun{request: req, identity: identity, release: make(chan struct{})}
+		run := taskRun{request: req, identity: identity, release: make(chan struct{}), outcome: make(chan domain.RunState)}
 		select {
 		case f.running <- run:
 		case <-ctx.Done():
@@ -62,6 +62,7 @@ func newAnswerWorkspace(t *testing.T, manual bool) *answerWorkspace {
 		}
 		select {
 		case <-run.release:
+		case receipt.State = <-run.outcome:
 		case <-ctx.Done():
 			return receipt, ctx.Err()
 		}
@@ -275,4 +276,37 @@ func TestWorktreeAnswerBoundary(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSubareaPausePreservesSealedChanges(t *testing.T) {
+	f := newAnswerWorkspace(t, true)
+	first := f.next(t)
+	if err := os.WriteFile(filepath.Join(first.request.CWD, "draft"), []byte("part one"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	paused, err := f.s.SetTaskPause(f.ctx, f.scope, f.task.ID, true, key("pause-worktree"))
+	if err != nil || paused.PauseState != domain.TaskPauseRequested {
+		t.Fatalf("pause: %+v %v", paused, err)
+	}
+	current, err := f.s.AgentRun(f.ctx, first.identity.TurnID)
+	if err != nil || current.State != domain.RunCancelRequested {
+		t.Fatalf("missing cancellation: %s %v", current.State, err)
+	}
+	first.outcome <- domain.RunAborted
+	waitFor(t, func() bool {
+		task, err := f.s.Task(f.ctx, f.scope, f.task.ID)
+		return err == nil && task.PauseState == domain.TaskPaused
+	})
+	if _, err := f.s.SetTaskPause(f.ctx, f.scope, f.task.ID, false, key("resume-worktree")); err != nil {
+		t.Fatal(err)
+	}
+	next := f.next(t)
+	content, err := os.ReadFile(filepath.Join(next.request.CWD, "draft"))
+	if err != nil || string(content) != "part one" || next.request.CWD == first.request.CWD {
+		t.Fatalf("missing sealed progress: %q %v", content, err)
+	}
+	if _, err := os.Stat(filepath.Join(f.root, "draft")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("暂停的工作不应自动合回项目")
+	}
+	f.complete(t, next)
 }

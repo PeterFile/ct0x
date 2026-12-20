@@ -143,16 +143,21 @@ func (s *Service) SetTaskPause(ctx context.Context, scope domain.Scope, id domai
 	if paused {
 		action = "pause"
 	}
-	return mutateScope(ctx, s, action+"_task:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Task, error) {
+	var signals []domain.Turn
+	result, err := mutateScope(ctx, s, action+"_task:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Task, error) {
 		task, err := tx.Task(scope, id)
 		if err != nil {
 			return task.Task, err
 		}
-		return setTaskPause(tx, events, scope, task, domain.LocalUser, paused, "")
+		return setTaskPause(tx, events, scope, task, domain.LocalUser, paused, "", &signals)
 	})
+	if err == nil {
+		s.signalCancellation(ctx, signals)
+	}
+	return result, err
 }
 
-func setTaskPause(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, task domain.TaskDetails, actor domain.ID, paused bool, correction string) (domain.Task, error) {
+func setTaskPause(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, task domain.TaskDetails, actor domain.ID, paused bool, correction string, signals *[]domain.Turn) (domain.Task, error) {
 	if task.Status != domain.TaskOpen || task.Assignment == nil {
 		return task.Task, domain.Conflict
 	}
@@ -171,10 +176,23 @@ func setTaskPause(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 			return task.Task, err
 		}
 	}
+	if paused && task.PauseState != domain.TaskPaused {
+		turns, err := interruptTaskTurns(tx, events, scope, task.ID)
+		if err != nil {
+			return task.Task, err
+		}
+		*signals = turns
+	}
 	if (task.PauseState != "") != paused {
 		event := "resumed"
+		var interrupted domain.ID
 		if paused {
 			event = "pause_requested"
+			for _, turn := range *signals {
+				if turn.MemberID == task.AssigneeMemberID {
+					interrupted = turn.ID
+				}
+			}
 		}
 		var notice domain.Message
 		if !paused && task.ActiveAttemptID != "" {
@@ -182,7 +200,11 @@ func setTaskPause(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 			if err != nil {
 				return task.Task, err
 			}
-			if previous.State == domain.RunSucceeded {
+			interrupted, err := tx.InterruptedByPause(previous)
+			if err != nil {
+				return task.Task, err
+			}
+			if previous.State == domain.RunSucceeded || interrupted {
 				pending, err := tx.TaskWorkPending(previous)
 				if err != nil {
 					return task.Task, err
@@ -198,7 +220,7 @@ func setTaskPause(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 				}
 			}
 		}
-		if err := tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: scope, ActorID: actor, Type: event, EntityType: "task_pause", EntityID: task.ID, Payload: auditPayload(map[string]domain.ID{"notice_id": notice.ID, "assignment_id": task.Assignment.ID}), CreatedAt: now()}); err != nil {
+		if err := tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: scope, ActorID: actor, Type: event, EntityType: "task_pause", EntityID: task.ID, Payload: auditPayload(map[string]domain.ID{"interrupted_turn_id": interrupted, "notice_id": notice.ID, "assignment_id": task.Assignment.ID}), CreatedAt: now()}); err != nil {
 			return task.Task, err
 		}
 		emit(events, domain.EventTask, scope, task.ID)
@@ -207,7 +229,7 @@ func setTaskPause(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 	return updated.Task, err
 }
 
-func coordinateTask(tx domain.Transaction, events *[]domain.Event, a access, in domain.ToolCoordinateTaskInput) (domain.Task, error) {
+func coordinateTask(tx domain.Transaction, events *[]domain.Event, a access, in domain.ToolCoordinateTaskInput, signals *[]domain.Turn) (domain.Task, error) {
 	if a.wakeup.TaskID != "" || a.turn.AcceptedAt == nil {
 		return domain.Task{}, domain.Forbidden
 	}
@@ -241,7 +263,7 @@ func coordinateTask(tx domain.Transaction, events *[]domain.Event, a access, in 
 		}
 	}
 	if in.Action == "pause" {
-		return setTaskPause(tx, events, scope, task, a.member.ID, true, strings.TrimSpace(in.Correction))
+		return setTaskPause(tx, events, scope, task, a.member.ID, true, strings.TrimSpace(in.Correction), signals)
 	}
 	if source.ID == "" {
 		return task.Task, domain.Forbidden
@@ -257,7 +279,7 @@ func coordinateTask(tx domain.Transaction, events *[]domain.Event, a access, in 
 	case "cancel":
 		return task.Task, domain.Forbidden
 	case "resume":
-		return setTaskPause(tx, events, scope, task, a.member.ID, false, "")
+		return setTaskPause(tx, events, scope, task, a.member.ID, false, "", signals)
 	case "append":
 		record := admissionRecord(source)
 		prior, err := tx.ReserveIdempotency(record)

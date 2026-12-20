@@ -187,6 +187,33 @@ func cancelTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scop
 	return t.Task, releaseTaskTeam(tx, events, scope, t.ID)
 }
 
+func interruptTaskTurns(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, id domain.ID) ([]domain.Turn, error) {
+	var signals []domain.Turn
+	active, err := tx.ActiveTurns()
+	if err != nil {
+		return nil, err
+	}
+	at := now()
+	for _, turn := range active {
+		if turn.Scope != scope || turn.TaskID != id {
+			continue
+		}
+		if turn.State == domain.RunUnknown || turn.State == domain.RunCancelRequested {
+			continue
+		}
+		turn.State, turn.CancelRequestedAt, turn.UpdatedAt = domain.RunCancelRequested, &at, at
+		if err := tx.UpdateTurn(turn, turn.ClaimToken); err != nil {
+			return nil, err
+		}
+		if err := updateAttempt(tx, turn); err != nil {
+			return nil, err
+		}
+		emit(events, domain.EventTurn, turn.Scope, turn.ID)
+		signals = append(signals, turn)
+	}
+	return signals, nil
+}
+
 func (s *Service) CancelTask(ctx context.Context, scope domain.Scope, id domain.ID, reason string, m domain.Mutation) (domain.Task, error) {
 	var signals []domain.Turn
 	out, err := mutateScope(ctx, s, "cancel_task:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Task, error) {
@@ -198,31 +225,9 @@ func (s *Service) CancelTask(ctx context.Context, scope domain.Scope, id domain.
 		if err != nil {
 			return result, err
 		}
-		active, err := tx.ActiveTurns()
+		signals, err = interruptTaskTurns(tx, events, scope, id)
 		if err != nil {
 			return result, err
-		}
-		at := now()
-		for _, turn := range active {
-			if turn.ProjectID != scope.ProjectID || turn.ChannelID != scope.ChannelID {
-				continue
-			}
-			w, err := tx.Wakeup(turn.WakeupID)
-			if err != nil {
-				return result, err
-			}
-			if w.TaskID != id || turn.State == domain.RunUnknown || turn.State == domain.RunCancelRequested {
-				continue
-			}
-			turn.State, turn.CancelRequestedAt, turn.UpdatedAt = domain.RunCancelRequested, &at, at
-			if err := tx.UpdateTurn(turn, turn.ClaimToken); err != nil {
-				return result, err
-			}
-			if err := updateAttempt(tx, turn); err != nil {
-				return result, err
-			}
-			emit(events, domain.EventTurn, turn.Scope, turn.ID)
-			signals = append(signals, turn)
 		}
 		result.Status = domain.TaskStopped
 		return result, nil

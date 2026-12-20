@@ -22,9 +22,10 @@ import (
 )
 
 type testProvider struct {
-	runs    chan domain.RunRequest
-	run     func(context.Context, domain.RunRequest, func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error)
-	inspect atomic.Value
+	runs      chan domain.RunRequest
+	run       func(context.Context, domain.RunRequest, func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error)
+	cancelRun func(domain.ProcessIdentity, string) error
+	inspect   atomic.Value
 }
 
 var process = domain.ProcessIdentity{PID: 422, PGID: 422, StartedAt: "test-time", BootID: "test-boot"}
@@ -57,7 +58,12 @@ func (p *testProvider) Inspect(context.Context, domain.ProcessIdentity) (domain.
 	}
 	return domain.ProcessMatching, nil
 }
-func (*testProvider) Cancel(context.Context, domain.ProcessIdentity, string) error { return nil }
+func (p *testProvider) Cancel(_ context.Context, id domain.ProcessIdentity, claim string) error {
+	if p.cancelRun != nil {
+		return p.cancelRun(id, claim)
+	}
+	return nil
+}
 
 func key(s string) domain.Mutation {
 	return domain.Mutation{Key: s, PayloadSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(s)))}

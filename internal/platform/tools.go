@@ -352,9 +352,14 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		if !ok {
 			return nil, domain.Invalid
 		}
-		return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.Task, error) {
-			return coordinateTask(tx, events, a, in)
+		var signals []domain.Turn
+		result, err := memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.Task, error) {
+			return coordinateTask(tx, events, a, in, &signals)
 		})
+		if err == nil {
+			s.signalCancellation(ctx, signals)
+		}
+		return result, err
 	case domain.ToolConfirmWorkInput:
 		in, ok := call.Input.(domain.ToolConfirmWorkInputArgs)
 		if !ok {
