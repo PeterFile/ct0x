@@ -78,9 +78,12 @@ it("减少动效时思考的三点、等待的五个环绕点和待答的感叹�
   const appearance = defaultAppearance("a");
   const { container, rerender } = render(<Portrait appearance={appearance} size={22} mood="thinking" />);
   const center = () => container.querySelector(".avatar-core path")?.getAttribute("d");
-  await waitFor(() => expect(container.querySelectorAll(".avatar-symbol circle")).toHaveLength(2));
+  expect(container.querySelectorAll(".avatar-symbol circle")).toHaveLength(2);
+  expect(container.querySelector(".avatar-core > *")).toBeInTheDocument();
+  expect(container.querySelector(".avatar-eyes")).toBeNull();
+  await waitFor(() => expect(center()).toMatch(/^M/));
   const core = center();
-  expect(core).toMatch(/^M/);
+  expect(container.querySelectorAll(".avatar-symbol circle")).toHaveLength(2);
   expect(container.querySelector(".avatar-eyes")).toBeNull();
   rerender(<Portrait appearance={appearance} size={22} mood="waiting" />);
   expect(container.querySelectorAll(".avatar-symbol circle")).toHaveLength(5);
@@ -89,7 +92,11 @@ it("减少动效时思考的三点、等待的五个环绕点和待答的感叹�
   expect(container.querySelector(".avatar-symbol circle")).toBeNull();
   expect(container.querySelector(".avatar-symbol path")).toHaveAttribute("d");
   expect(center()).toBe(core);
-  rerender(<Portrait appearance={defaultAppearance("b")} size={22} mood="question" />);
+  const other = defaultAppearance("b");
+  rerender(<Portrait appearance={other} size={22} mood="waiting" />);
+  expect(container.querySelectorAll(".avatar-symbol circle")).toHaveLength(5);
+  rerender(<Portrait appearance={other} size={22} mood="question" />);
+  expect(container.querySelector(".avatar-symbol path")).toHaveAttribute("d");
   await waitFor(() => expect(center()).toMatch(/^M/));
   expect(center()).not.toBe(core);
 });
