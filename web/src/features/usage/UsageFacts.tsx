@@ -26,10 +26,10 @@ export function TokenBreakdown({ value, unknownWrites = 0, bar = false }: { valu
   </>;
 }
 
-export function UsageSummary({ totals }: { totals: UsageTotals }) {
+export function UsageSummary({ totals, showTotal = true }: { totals: UsageTotals; showTotal?: boolean }) {
   return <div className="usage-summary" role="group" aria-label="累计用量">
     <div className="ui-card usage-overview">
-      <div><strong>{count(totalTokens(totals))}</strong> Token</div>
+      {showTotal && <div><strong>{count(totalTokens(totals))}</strong> Token</div>}
       <span>{count(totals.calls)} 次调用 · {count(totals.aggregates)} 条汇总</span>
     </div>
     <TokenBreakdown value={totals} unknownWrites={totals.unknown_cache_writes} bar />

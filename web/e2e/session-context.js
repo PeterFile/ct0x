@@ -29,6 +29,9 @@ async page => {
   const history = panel.getByRole("region", { name: "压缩历史" });
   await meter.getByText("13%", { exact: true }).waitFor();
   await meter.getByText("估算", { exact: true }).waitFor();
+  if (await history.getByRole("listitem").count()) throw new Error("历史应默认折叠");
+  await page.screenshot({ path: "session-overview.png" });
+  await history.getByText("压缩历史", { exact: true }).click();
   await history.getByText("42,000", { exact: true }).waitFor();
   await history.getByText("13,000", { exact: true }).waitFor();
   const usage = panel.getByRole("region", { name: "累计消耗" });
@@ -51,8 +54,10 @@ async page => {
       throw new Error(source + " 的用量与原始回执不符");
     }
   }
+  await usage.getByText("812,420", { exact: true }).waitFor();
+  await usage.getByText("用量构成与费用").click();
   const summary = usage.getByRole("group", { name: "累计用量" });
-  for (const value of ["812,420", "812,144", "15", "255", "6", "$0.00", "$0.0045", "$0.001", "2 条"]) {
+  for (const value of ["812,144", "15", "255", "6", "$0.00", "$0.0045", "$0.001", "2 条"]) {
     await summary.getByText(value, { exact: true }).waitFor();
   }
   if ((await meter.innerText()).includes("812,345")) throw new Error("累计用量不应计作当前窗口");
@@ -80,12 +85,12 @@ async page => {
   await history.getByRole("listitem").first().getByText("已完成", { exact: true }).waitFor();
   await meter.getByText("暂无可核对的上下文回执").waitFor();
   if ((await panel.innerText()).includes("等待回执")) throw new Error("压缩已完成后仍显示等待回执");
-  await summary.getByText("812,445", { exact: true }).waitFor();
+  await usage.getByText("812,445", { exact: true }).waitFor();
   await page.screenshot({ path: "session-after.png" });
   await records.press("Enter");
   await usage.getByRole("button", { name: "下一页" }).click();
   await usage.getByText(/整轮汇总/).waitFor();
-  await summary.getByText("812,445", { exact: true }).waitFor();
+  await usage.getByText("812,445", { exact: true }).waitFor();
   const refreshed = page.waitForResponse(r => {
     const url = new URL(r.url());
     return r.ok() && url.pathname === "/api/v1/me/usage" && url.searchParams.get("session_id") === data.session_id && url.searchParams.has("before");
@@ -98,7 +103,7 @@ async page => {
   await page.waitForFunction(() => window.channelSource?.readyState === EventSource.OPEN);
   await refreshed;
   await usage.getByText(/整轮汇总/).waitFor();
-  await summary.getByText("812,445", { exact: true }).waitFor();
+  await usage.getByText("812,445", { exact: true }).waitFor();
   await usage.getByRole("button", { name: "回到第一页" }).click();
   await model.click();
   await usage.getByRole("button", { name: "查看答复" }).click();

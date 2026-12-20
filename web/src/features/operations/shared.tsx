@@ -18,6 +18,7 @@ export type ApiRequest = <T>(path: string, options?: {
 export interface PanelContext {
   scope?: Scope;
   terminalLocation?: string;
+  sessionTasks?: ReadonlyMap<string, Task>;
   members: Member[];
   loadingMembers?: boolean;
   focusedTask?: string;
