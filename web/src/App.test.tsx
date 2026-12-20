@@ -349,6 +349,10 @@ it("从成员历史直接查看选中轮次的瀑布图，关闭后继续使用�
   expect(calls).toContain(base + "/me/agent-runs/job");
   expect(calls.filter(path => path.endsWith("/trace"))).toEqual([base + "/me/agent-runs/job/trace"]);
   expect(calls).not.toContain(base + "/me/agent-runs/chat");
+  const escape = new Event("cancel", { cancelable: true });
+  fireEvent(screen.getByRole("dialog", { name: "追踪" }), escape);
+  expect(escape.defaultPrevented).toBe(false);
+  expect(screen.getByRole("dialog", { name: "工作区设置" })).toBeVisible();
   fireEvent.click(trace.getByRole("button", { name: "关闭追踪" }));
   expect(screen.queryByRole("dialog", { name: "追踪" })).toBeNull();
   expect(screen.getByRole("heading", { name: "运行时间线" })).toBeVisible();

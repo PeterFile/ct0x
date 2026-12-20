@@ -135,7 +135,11 @@ export function AppShell({
       </div>
     </aside>
     {pageId && <dialog className="ui-dialog ws-settings" aria-label="工作区设置" ref={settings}
-      onCancel={event => { event.preventDefault(); returnToChat(); }}>
+      onCancel={event => {
+        if (event.target !== event.currentTarget) return;
+        event.preventDefault();
+        returnToChat();
+      }}>
       <header>
         <strong aria-hidden="true">{workspaceLabel}</strong>
         <button type="button" className="icon-button" aria-label="聊天" data-tip="返回聊天" onClick={returnToChat}><Icon name="close" size={16} /></button>
