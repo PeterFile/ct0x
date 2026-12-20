@@ -37,20 +37,26 @@ it("只请求当前选择的会话，缺失窗口不能沿用上一会话的占�
   const { rerender } = render(<OperationsPanel {...props} revision={0} />);
   expect(await screen.findByText("42%")).toBeVisible();
   expect(screen.getByRole("meter", { name: "上下文占用" })).toHaveAttribute("value", "42000");
-  expect(screen.getByText("51,000")).toBeVisible();
+  expect(screen.getByText("峰值 51,000")).toBeVisible();
   expect(screen.getByText("实测")).toBeVisible();
   expect(await screen.findByText("70")).toBeVisible();
   expect(request.mock.calls.map(([url]) => url)).toEqual([path, path + "/first/context?limit=10", firstUsage]);
   other.updated_at = "2026-11-18T09:12:15Z";
   rerender(<OperationsPanel {...props} revision={1} />);
   await waitFor(() => expect(request.mock.calls.filter(([url]) => url === path)).toHaveLength(2));
-  expect(screen.getByLabelText("选择会话")).toHaveValue("first");
-  expect(screen.getByText("选择会话")).toHaveClass("sr-only");
-  fireEvent.change(screen.getByLabelText("选择会话"), { target: { value: "second" } });
+  const trigger = screen.getByRole("button", { name: /切换会话.*第 1 代/ });
+  fireEvent.click(trigger);
+  const options = screen.getByRole("group", { name: "选择会话" });
+  expect(options).not.toHaveTextContent(/first|second/);
+  fireEvent.keyDown(options, { key: "Escape" });
+  expect(trigger).toHaveFocus();
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("button", { name: /第 2 代/, pressed: false }));
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
   expect(await screen.findByText("暂无可核对的上下文回执")).toBeVisible();
   expect(screen.queryByRole("meter")).toBeNull();
   expect(screen.queryByText("42%")).toBeNull();
-  expect(screen.getByText("暂无压缩记录")).toBeVisible();
+  expect(screen.queryByText("暂无压缩记录")).toBeNull();
   expect(await screen.findByText("本代会话暂无用量记录。")).toBeVisible();
   expect(screen.queryByText("70")).toBeNull();
 });
@@ -70,6 +76,9 @@ it("按真实回执区分零值、缺失峰值、替代、失败和等待对账"
   render(<OperationsPanel section="sessions" scope={scope} members={[]} request={request as ApiRequest} revision={0} />);
   expect(await screen.findByText("0%")).toBeVisible();
   expect(screen.getByText("估算")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /切换会话/ })).toBeNull();
+  expect(screen.getByText("未知")).not.toBeVisible();
+  fireEvent.click(screen.getByText("查看技术标识"));
   expect(screen.getByText("未知")).toBeVisible();
   const history = within(screen.getByRole("region", { name: "压缩历史" }));
   expect(history.getByText("终态未知")).toBeVisible();
@@ -100,6 +109,8 @@ it("累计消耗来自本代整本账，翻页只换明细，调用可返回原�
   const { rerender } = render(<OperationsPanel {...props} revision={0} />);
   const section = within(await screen.findByRole("region", { name: "累计消耗" }));
   expect(await section.findByText("70")).toBeVisible();
+  expect(section.getByText("$0.00")).not.toBeVisible();
+  fireEvent.click(section.getByText("用量构成与费用"));
   expect(section.getByText("1 次调用 · 1 条汇总")).toBeVisible();
   expect(section.getByText("$0.00")).toBeVisible();
   expect(section.getAllByText("未提供")).toHaveLength(2);
@@ -139,7 +150,8 @@ it("迟到的上一代账本与权限变更前的回执不能覆盖当前会话"
   const props = { section: "sessions" as const, scope, members: [], request: request as ApiRequest };
   const { rerender } = render(<OperationsPanel {...props} revision={0} />);
   await waitFor(() => expect(request.mock.calls.map(([url]) => url)).toContain(firstUsage));
-  fireEvent.change(screen.getByLabelText("选择会话"), { target: { value: other.id } });
+  fireEvent.click(screen.getByRole("button", { name: /切换会话/ }));
+  fireEvent.click(screen.getByRole("button", { name: /第 2 代/, pressed: false }));
   expect(await screen.findByText("70")).toBeVisible();
   await act(async () => release({ ...report, totals: { ...report.totals, input: 9000 } }));
   expect(screen.queryByText("9,020")).toBeNull();
@@ -163,9 +175,31 @@ it("用量读失败时仍可查看压缩记录并单独重试账本", async () =
   render(<OperationsPanel section="sessions" scope={scope} members={[]} request={request as ApiRequest} revision={0} />);
   const retry = await screen.findByRole("button", { name: "重试读取用量" });
   expect(screen.getByText("42%")).toBeVisible();
-  expect(screen.getByText("暂无压缩记录")).toBeVisible();
+  expect(screen.queryByText("暂无压缩记录")).toBeNull();
   fireEvent.click(retry);
   expect(await screen.findByText("70")).toBeVisible();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(request.mock.calls.filter(([url]) => url.includes("/context"))).toHaveLength(1);
+});
+
+it("用任务标题和成员区分会话，历史默认收起，归档会话只读", async () => {
+  const task = { ...scope, id: "task-private", title: "核对订单", status: "completed" as const, revision: 1, created_at: at };
+  const request = async (url: string) => {
+    if (url === path) return { items: [{ ...base, archived_at: at, task_id: task.id }, { ...base, id: "other" }] };
+    if (url === firstUsage) return report;
+    return { session_id: base.id, items: [{ request_id: "1", state: "completed", trigger: "manual", requested_at: at }] };
+  };
+  render(<OperationsPanel section="sessions" scope={scope} members={[]} request={request as ApiRequest}
+    sessionTasks={new Map([[task.id, task]])} revision={0} />);
+  const current = await screen.findByRole("button", { name: /切换会话.*核对订单/ });
+  expect(current).toHaveTextContent("已归档");
+  expect(screen.queryByRole("button", { name: "请求压缩会话" })).toBeNull();
+  expect(await screen.findByText("手动压缩")).not.toBeVisible();
+  fireEvent.click(screen.getByText("压缩历史"));
+  expect(screen.getByText("手动压缩")).toBeVisible();
+  fireEvent.click(current);
+  const group = screen.getByRole("group", { name: "选择会话" });
+  expect(group).toHaveTextContent("频道聊天");
+  expect(group).toHaveTextContent("核对订单");
+  expect(group).not.toHaveTextContent(task.id);
 });

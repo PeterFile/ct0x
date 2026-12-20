@@ -569,6 +569,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     taskDecisions={operations === "tasks" && !scopeArchived ? [
       ...(decisions.error ? [] : channelItems), ...(answers ?? []),
     ] : undefined}
+    sessionTasks={operations === "sessions" ? taskById : undefined}
     changesAccessRevision={projectRevision + channelRevision}
     messageRevision={operations === "tasks" ? revision("message", scope) : undefined}
     taskDrafts={taskDrafts} loadingMembers={!members.data && !members.error}

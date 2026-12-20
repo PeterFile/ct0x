@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Avatar } from "../../Avatar";
 import { Icon } from "../../Icon";
+import { formatDateTime, formatShortDateTime } from "../../ui/format";
 import type { CompactionRecord, Scope, Session, SessionContext, SessionWindow } from "../../api/types";
-import type { UsageReport, UsageRow } from "../../api/usage";
+import { totalTokens, type UsageReport, type UsageRow } from "../../api/usage";
 import { count, UsageRecords, UsageSummary } from "../usage/UsageFacts";
 import { badgeTone, channelPath, Data, id, query, TechnicalFacts, timestamp, usePage, type PanelContext, type Write } from "./shared";
 import "./sessions.css";
@@ -26,12 +27,11 @@ function WindowMeter({ sample }: { sample?: SessionWindow }) {
     </div>
     {sample ? <>
       {sample.latest_tokens != null && <meter aria-label="上下文占用" value={sample.latest_tokens} max={sample.window_tokens} />}
-      <dl className="session-stats">
-        <div><dt>当前 Token</dt><dd>{amount(sample.latest_tokens)}</dd></div>
-        <div><dt>本轮峰值</dt><dd>{amount(sample.peak_tokens)}</dd></div>
-        <div><dt>窗口上限</dt><dd>{amount(sample.window_tokens)}</dd></div>
-      </dl>
-      <p className="session-note">{sample.model} · {timestamp(sample.observed_at)}</p>
+      <div className="session-capacity">
+        <span>{amount(sample.latest_tokens)} / {amount(sample.window_tokens)} Token</span>
+        {sample.peak_tokens != null && <span>峰值 {amount(sample.peak_tokens)}</span>}
+      </div>
+      <p className="session-note" title={`${sample.model} · ${formatDateTime(sample.observed_at)}`}>{sample.model}</p>
     </> : <p className="session-note">暂无可核对的上下文回执</p>}
   </section>;
 }
@@ -73,13 +73,16 @@ function SessionUsage({ session, context, ready }: { session: Session; context: 
   return <section className="session-usage" aria-label="累计消耗" hidden={!ready}>
     <div className="session-line">
       <h4>累计消耗</h4>
-      <small>仅第 {session.generation} 代 · 含本代压缩用量</small>
+      {data && total > 0 && <span className="session-total"><strong>{count(totalTokens(data.totals))}</strong> Token</span>}
     </div>
     <Data data={data} error={error}>
-      {data && (total ? <UsageSummary totals={data.totals} /> :
-        <p className="session-note">本代会话暂无用量记录。</p>)}
+      {data && !total && <p className="session-note">本代会话暂无用量记录。</p>}
     </Data>
     {error && <button type="button" onClick={() => setRetry(retry + 1)}>重试读取用量</button>}
+    <details hidden={!total}>
+      <summary>用量构成与费用</summary>
+      {data && <UsageSummary totals={data.totals} showTotal={false} />}
+    </details>
     <details hidden={!total}>
       <summary>用量明细 · {count(total)} 条</summary>
       {data && <UsageRecords rows={data.items} onMessageJump={context.onMessageJump} />}
@@ -94,18 +97,14 @@ function SessionDetail({ session, path, context, write }: { session: Session; pa
   const pending = session.compaction_state === "requested";
   const recovered = session.compaction_state === "replaced";
   return <article className="session-detail">
-    <div className="session-line session-head">
-      <Avatar id={session.member_id} size={24} />
-      <h3>{context.members.find(m => m.id === session.member_id)?.name || "成员不可见"}</h3>
-      <small>{session.provider_id} · {session.task_id ? "任务" : "聊天"} · 第 {session.generation} 代</small>
-    </div>
     <Data {...history}>
       <WindowMeter sample={history.data?.window} />
     </Data>
     <SessionUsage context={context} session={session} ready={history.data?.session_id === session.id} />
     <section className="session-history" aria-label="压缩历史">
       <div className="session-line">
-        <h4>压缩历史</h4>
+        <h4>压缩</h4>
+        {session.compaction_state !== "idle" && <small data-tone={badgeTone(session.compaction_state)}>{compactionStates[session.compaction_state]}</small>}
         {!session.archived_at && !pending && !recovered && <button type="button" className="session-compact-button" disabled={write.busy} onClick={() => void write.send<Session>(
           path + "/compact", "POST", null, "压缩请求已送达。",
         )}>请求压缩会话</button>}
@@ -114,12 +113,15 @@ function SessionDetail({ session, path, context, write }: { session: Session; pa
       {!session.archived_at && pending && session.compaction_error && <button type="button" disabled={write.busy} onClick={() => void write.send<Session>(
         path + "/recover-compaction", "POST", null, "已建立替代会话。可继续执行，原记录与覆盖锚点已保留。",
       )}>建立替代会话并继续</button>}
-      {history.data && (history.data.items.length ? <ol>
-        {history.data.items.map(entry => <Compaction key={entry.request_id} entry={entry} />)}
-      </ol> : <p className="session-note">{session.compaction_state === "idle" ? "暂无压缩记录" : compactionStates[session.compaction_state]}</p>)}
-      {history.controls}
+      <details hidden={!history.data?.items.length && !history.before} open={pending || session.compaction_state === "failed"}>
+        <summary>压缩历史</summary>
+        <ol>{history.data?.items.map(entry => <Compaction key={entry.request_id} entry={entry} />)}</ol>
+        {history.controls}
+      </details>
     </section>
     <TechnicalFacts rows={[
+      ["会话代次", session.generation], ["更新时间", timestamp(session.updated_at)],
+      ["采样时间", timestamp(history.data?.window?.observed_at)], ["本轮峰值", history.data?.window && history.data.window.peak_tokens == null ? "未知" : undefined],
       ["成员 ID", session.member_id], ["会话 ID", session.id], ["任务 ID", session.task_id],
       ["上下文版本", session.context_revision], ["已交付到消息序号", session.delivered_through_sequence],
       ["压缩覆盖序号", session.compacted_through_sequence], ["压缩覆盖消息 ID", session.compacted_through_message_id],
@@ -133,16 +135,52 @@ function SessionPage({ context, write, path, items }: {
 }) {
   const [selected, setSelected] = useState(items[0].id);
   const current = items.find(item => item.id === selected) ?? items[0];
+  const [choosing, setChoosing] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   const names = new Map(context.members.map(member => [member.id, member.name]));
+  function purposeOf(item: Session) {
+    return item.task_id ? context.sessionTasks?.get(item.task_id)?.title || "任务会话" : "频道聊天";
+  }
+  function identity(item: Session) {
+    const name = names.get(item.member_id) || "成员不可见";
+    const purpose = purposeOf(item);
+    return <>
+      <Avatar id={item.member_id} size={30} />
+      <span className="session-identity">
+        <strong>{name}<small>{item.provider_id}</small></strong>
+        <span title={purpose}>{purpose}</span>
+      </span>
+    </>;
+  }
+  function closePicker() {
+    setChoosing(false);
+    trigger.current?.focus({ preventScroll: true });
+  }
+  const heading = <>
+    {identity(current)}
+    {current.archived_at && <small>已归档</small>}
+    {items.length > 1 && <Icon name="down" size={15} />}
+  </>;
   return <>
-    {items.length > 1 && <label className="session-select">
-      <span className="sr-only">选择会话</span>
-      <select value={current.id} onChange={event => setSelected(event.target.value)}>
-        {items.map(item => <option key={item.id} value={item.id}>
-          {names.get(item.member_id) || "成员不可见"} · {item.task_id ? "任务 " + item.task_id.slice(0, 8) : "聊天"} · 第 {item.generation} 代 · {item.id.slice(0, 8)}
-        </option>)}
-      </select>
-    </label>}
+    <div className="session-switch" onKeyDown={event => {
+      if (choosing && event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closePicker();
+      }
+    }}>
+      {items.length > 1 ? <button ref={trigger} type="button" className="session-current" aria-expanded={choosing}
+        aria-label={`切换会话，当前 ${names.get(current.member_id) || "成员不可见"} · ${purposeOf(current)} · 第 ${current.generation} 代`}
+        onClick={() => setChoosing(!choosing)}>{heading}</button> : <div className="session-current">{heading}</div>}
+      {choosing && items.length > 1 && <div className="session-options" role="group" aria-label="选择会话">
+        {items.map(item => <button key={item.id} type="button" aria-pressed={current.id === item.id}
+          onClick={() => { setSelected(item.id); closePicker(); }}>
+          {identity(item)}
+          <small>{item.archived_at && "已归档 · "}第 {item.generation} 代<time dateTime={item.updated_at} title={formatDateTime(item.updated_at)}>{formatShortDateTime(item.updated_at)}</time></small>
+          {current.id === item.id && <Icon name="check" size={14} />}
+        </button>)}
+      </div>}
+    </div>
     <SessionDetail key={current.id} session={current} context={context} path={path + "/" + id(current.id)} write={write} />
   </>;
 }
