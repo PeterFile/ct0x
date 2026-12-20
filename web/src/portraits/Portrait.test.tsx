@@ -22,9 +22,10 @@ function motionPreference(reduced: boolean) {
 
 function frameClock() {
   const pending = new Map<number, FrameRequestCallback>();
-  let now = 0;
+  let tick = 0;
   let id = 0;
-  vi.spyOn(performance, "now").mockImplementation(() => now);
+  const now = () => tick * 1000 / 60;
+  vi.spyOn(performance, "now").mockImplementation(now);
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
     pending.set(++id, callback);
     return id;
@@ -34,10 +35,10 @@ function frameClock() {
     pending,
     advance(frames: number) {
       for (let n = 0; n < frames; n++) {
-        now += 1000 / 60;
+        tick++;
         const callbacks = Array.from(pending.values());
         pending.clear();
-        callbacks.forEach(callback => callback(now));
+        callbacks.forEach(callback => callback(now()));
       }
     },
   };
@@ -274,4 +275,54 @@ it("离开视口暂停，回到视口继续，卸载时释放跟随和观察器"
   expect(bounds).toHaveBeenCalledOnce();
   expect(disconnect).toHaveBeenCalledOnce();
   expect(clock.pending.size).toBe(0);
+});
+
+it("资料卡尺寸下，眨眼、跟随和工作转回复的双眼位置符合实录", async () => {
+  const clock = frameClock();
+  const appearance = { shape: shapes[0], tint: tints[2] };
+  const portrait = (mood: AvatarMood) =>
+    <Portrait appearance={appearance} seed="motion-_r_1_" size={72} mood={mood} />;
+  const { container, rerender } = render(portrait("idle"));
+  const host = container.querySelector(".avatar-art")!;
+  await waitFor(() => expect(host.querySelector(":scope > svg path")).toBeInTheDocument());
+  vi.spyOn(host, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 72, 72));
+
+  function eyeBounds() {
+    const path = host.querySelector(":scope > svg path")!.getAttribute("d")!;
+    return path.split("M").slice(2).map(eye => {
+      const points = eye.replace(/Z$/, "").split("L").map(pair => pair.split(" ").map(Number));
+      const xs = points.map(([x]) => x);
+      const ys = points.map(([, y]) => y);
+      const x = (Math.min(...xs) + Math.max(...xs)) / 2;
+      const y = (Math.min(...ys) + Math.max(...ys)) / 2;
+      return [x, y, Math.max(...ys) - Math.min(...ys)].map(value => Number(value.toFixed(3)));
+    });
+  }
+
+  const samples = new Map([
+    [27, [[25.88, 35.61, 12.94], [39.95, 36.22, 12.94]]],
+    [35, [[25.63, 35.58, 2.66], [39.86, 36.23, 2.68]]],
+    [60, [[26.895, 36.285, 12.95], [41.07, 36.74, 12.94]]],
+    [84, [[30.265, 36.69, 12.88], [44.42, 36.305, 12.89]]],
+    [132, [[29.39, 36.03, 12.22], [42.905, 36.02, 12.22]]],
+    [218, [[38.155, 28.995, 10.53], [48.1, 24.34, 9.9]]],
+    [269, [[20.855, 34.535, 12.11], [33.685, 34.29, 12.1]]],
+    [270, [[20.94, 34.54, 12.2], [33.805, 34.27, 12.2]]],
+    [311, [[29.495, 41.07, 17.78], [43.745, 41.375, 17.75]]],
+  ]);
+  for (let frame = 0; frame <= 311; frame++) {
+    if (frame === 36) fireEvent.pointerEnter(host, { pointerType: "mouse" });
+    if (frame >= 36 && frame < 132) {
+      const angle = (frame - 36) * Math.PI / 48;
+      const clientX = 36 + Math.round(29 * Math.cos(angle) * 8) / 8;
+      const clientY = 36 + Math.round(26 * Math.sin(angle) * 8) / 8;
+      fireEvent.pointerMove(host, { pointerType: "mouse", clientX, clientY });
+    }
+    if (frame === 132) fireEvent.pointerLeave(host);
+    if (frame === 180) rerender(portrait("working"));
+    if (frame === 270) rerender(portrait("responding"));
+    clock.advance(1);
+    const expected = samples.get(frame);
+    if (expected) expect(eyeBounds(), `第 ${frame} 帧的眼睛中心和高度`).toEqual(expected);
+  }
 });
