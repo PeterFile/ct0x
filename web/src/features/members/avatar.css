@@ -180,6 +180,7 @@
 }
 .profile-avatar-edit:is(:hover, :focus-visible) { background: var(--color-selected-strong); }
 .profile-avatar-pencil {
+  pointer-events: none;
   position: absolute;
   bottom: -2px;
   left: -2px;
