@@ -649,11 +649,8 @@
   .ops-split[data-selected="true"] > .ops-index { padding-inline-end: 16px; border-inline-end: var(--border-rule); }
 }
 .task-list-toolbar {
-  display: grid;
   flex: 1;
   min-width: 0;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
 }
 .task-list-search {
   position: relative;
@@ -674,29 +671,6 @@
   border: 1px solid var(--color-field-stroke);
   background: var(--color-field-bg);
   border-radius: var(--radius-control);
-}
-.ops .task-list-toolbar select {
-  width: auto;
-  min-height: var(--control-height-sm);
-  padding: 4px 10px;
-  background-color: var(--color-surface);
-  border: var(--border-rule);
-  border-radius: var(--radius-control);
-  color: var(--color-secondary);
-  font-size: var(--text-meta);
-  transition:
-    border-color var(--motion-fast) var(--motion-ease),
-    background-color var(--motion-fast) var(--motion-ease),
-    color var(--motion-fast) var(--motion-ease);
-}
-.ops .task-list-toolbar select:enabled:hover {
-  border-color: var(--color-field-stroke-hover);
-  color: var(--color-heading);
-}
-.ops .task-list-toolbar select:focus-visible {
-  background-color: var(--color-raised);
-  border-color: var(--color-field-stroke-hover);
-  color: var(--color-heading);
 }
 .ops .ops-index .channel-todos {
   border: none;
@@ -755,10 +729,15 @@
   margin-inline: 3px 2px;
   border-width: 1.5px;
 }
-.ops .task-decisions > .ops-pick, .ops .task-group[open] > .ops-pick { gap: 0; margin-block-start: 2px; }
+.ops .task-group[open] > .ops-pick { gap: 0; margin-block-start: 2px; }
 .task-group .ops-pick :is(button, .todo-row) {
   min-height: 30px;
   padding: 3px 8px;
+  font-size: var(--text-compact);
+}
+.ops .task-group .task-show-more {
+  margin-inline-start: 30px;
+  min-height: 26px;
   font-size: var(--text-compact);
 }
 .task-group .ops-pick button[data-menu-open=true] { background: var(--color-hover); }

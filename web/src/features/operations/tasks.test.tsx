@@ -119,7 +119,7 @@ it.each([["partial", "部分完成"], ["awaiting_review", "部分完成"]])("保
   expect(screen.queryByText("已完成")).toBeNull();
 });
 
-it("任务列表支持状态筛选、关键字过滤与重置，并将未完成交付归入未结束", async () => {
+it("按处理优先级分组，保留关键字搜索并移除状态选单", async () => {
   const scope = { project_id: "project", channel_id: "channel" };
   const members: Member[] = [
     { ...scope, id: "m1", name: "林青", role: "前端", status: "active", join_kind: "manual", created_at: "2026-12-10T00:00:00Z" },
@@ -141,38 +141,26 @@ it("任务列表支持状态筛选、关键字过滤与重置，并将未完成�
   expect(await list.findByRole("button", { name: "修复导出排序 · 进行中" })).toBeVisible();
   expect(list.queryByText("v2")).toBeNull();
   expect(list.getByText("修复导出排序")).toHaveAttribute("title", "修复导出排序 · 进行中 · 林青");
-  const group = list.getByText("需跟进").closest("details");
+  const group = list.getByText("待你处理").closest("details");
   expect(group).toHaveAttribute("open");
-  fireEvent.click(list.getByText("需跟进"));
+  fireEvent.click(list.getByText("待你处理"));
   expect(group).not.toHaveAttribute("open");
-  fireEvent.click(list.getByText("需跟进"));
+  fireEvent.click(list.getByText("待你处理"));
 
-  const filter = list.getByRole("combobox", { name: "任务状态筛选" });
-  expect(filter).toHaveValue("all");
-  expect(within(filter).getByRole("option", { name: "全部 5" })).toBeInTheDocument();
-  expect(within(filter).getByRole("option", { name: "未结束 3" })).toBeInTheDocument();
-  expect(within(filter).getByRole("option", { name: "已结束 2" })).toBeInTheDocument();
-
-  fireEvent.change(filter, { target: { value: "active" } });
-  expect(list.getByRole("button", { name: "修复导出排序 · 进行中" })).toBeVisible();
-  expect(list.getByRole("button", { name: "核对权限边界 · 部分完成" })).toBeVisible();
-  expect(list.getByRole("button", { name: "验收导出报表 · 部分完成" })).toBeVisible();
-  expect(list.queryByRole("button", { name: "补齐统计脚本 · 已完成" })).toBeNull();
-  expect(list.queryByRole("button", { name: "废弃旧接口 · 已停止" })).toBeNull();
-
-  fireEvent.change(filter, { target: { value: "done" } });
-  expect(list.queryByRole("button", { name: "修复导出排序 · 进行中" })).toBeNull();
-  expect(list.queryByRole("button", { name: "核对权限边界 · 部分完成" })).toBeNull();
-  expect(list.queryByRole("button", { name: "验收导出报表 · 部分完成" })).toBeNull();
-  expect(list.getByRole("button", { name: "补齐统计脚本 · 已完成" })).toBeVisible();
-  expect(list.getByRole("button", { name: "废弃旧接口 · 已停止" })).toBeVisible();
+  expect(list.queryByRole("combobox")).toBeNull();
+  expect(group).toHaveTextContent("核对权限边界");
+  expect(group).toHaveTextContent("验收导出报表");
+  expect(list.getByText("已结束").closest("details")).toHaveTextContent("废弃旧接口");
+  expect(list.queryByText("待开始")).toBeNull();
 
   const search = list.getByRole("searchbox", { name: "筛选任务" });
   fireEvent.change(search, { target: { value: "林青" } });
-  expect(list.getByText("没有匹配“林青”的任务。")).toBeVisible();
+  expect(list.getByText("修复导出排序")).toBeVisible();
+  expect(list.queryByText("待你处理")).toBeNull();
+  fireEvent.change(search, { target: { value: "无匹配" } });
+  expect(list.getByText("没有匹配“无匹配”的任务。")).toBeVisible();
   fireEvent.click(list.getByRole("button", { name: "查看全部" }));
   expect(search).toHaveValue("");
-  expect(filter).toHaveValue("all");
   expect(list.getByRole("button", { name: "修复导出排序 · 进行中" })).toBeVisible();
 
   fireEvent.change(search, { target: { value: "旧版 CSV" } });
@@ -292,7 +280,7 @@ it("待办与任务共用分组和筛选，关联任务去重且保留详情入�
     if (path.includes("/todos")) return { items: [
       { id: "1", title: "记下想法", done: false },
       { id: "2", title: "归档", done: true },
-      { id: "3", title: "导出", task_id: "task", status: "running" },
+      { id: "3", title: "管理员验收导出", task_id: "task", status: "running" },
       { id: "4", title: "核对", task_id: "other", status: "blocked" },
     ] };
     return path.endsWith("/tasks") ? { items: [task] } : { ...task, id: "other", title: "核对" };
@@ -302,13 +290,31 @@ it("待办与任务共用分组和筛选，关联任务去重且保留详情入�
   expect((await list.findByText("记下想法")).closest("details")).toHaveTextContent("待开始");
   expect(list.getByText("归档").closest("details")).toHaveTextContent("已结束");
   expect(list.getByText("导出").closest("details")).toHaveTextContent("进行中");
-  expect(list.getByText("核对").closest("details")).toHaveTextContent("需跟进");
+  expect(list.getByText("核对").closest("details")).toHaveTextContent("待你处理");
   expect(list.queryByText("频道待办")).toBeNull();
-  expect(list.getByRole("option", { name: "全部 4" })).toBeInTheDocument();
-  fireEvent.change(list.getByRole("combobox"), { target: { value: "active" } });
+  expect(list.queryByText("管理员验收导出")).toBeNull();
+  fireEvent.change(list.getByRole("searchbox"), { target: { value: "管理员验收" } });
+  expect(list.getByText("导出")).toBeVisible();
   expect(list.queryByText("归档")).toBeNull();
   fireEvent.change(list.getByRole("searchbox"), { target: { value: "核对" } });
   expect(list.queryByText("记下想法")).toBeNull();
   fireEvent.click(list.getByRole("button", { name: "核对 · 已受阻" }));
   expect(await screen.findByRole("region", { name: "任务详情" })).toBeVisible();
+});
+
+it("暂停请求与失败进入待处理，长列表可展开全部结束记录", async () => {
+  const items = [
+    { id: "a", title: "暂停中的工作", status: "running", pause_state: "requested" },
+    { id: "b", title: "异常工作", status: "failed" },
+    ...Array.from({ length: 5 }, (_, n) => ({ id: String(n), title: "完结" + n, status: "completed" })),
+  ];
+  const request = async (path: string) => ({ items: path.endsWith("/tasks") ? items : [] });
+  render(<OperationsPanel section="tasks" scope={{ project_id: "p", channel_id: "c" }} revision={0} members={[]} request={request as ApiRequest} />);
+  const needs = await screen.findByRole("region", { name: "待你处理" });
+  expect(needs).toHaveTextContent("暂停中的工作");
+  expect(needs).toHaveTextContent("异常工作");
+  expect(screen.queryByText("进行中")).toBeNull();
+  expect(screen.queryByText("完结4")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "再显示 2 项" }));
+  expect(screen.getByText("完结4")).toBeVisible();
 });

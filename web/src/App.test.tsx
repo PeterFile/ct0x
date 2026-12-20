@@ -718,7 +718,8 @@ describe("原生工作台", () => {
     const context = await screen.findByRole("complementary", { name: "频道详情" });
     fireEvent.change(within(context).getByRole("textbox", { name: "答复" }), { target: { value: "这次只看工作日" } });
     fireEvent.click(within(context).getByRole("button", { name: "提交答复" }));
-    await within(context).findByText("本频道暂无待决事项");
+    await waitFor(() => expect(within(context).queryByRole("button", { name: "本频道待决" })).toBeNull());
+    expect(within(context).queryByText("本频道暂无待决事项")).toBeNull();
     expect(writes[1]).toMatchObject({ path: `${base}/me/decisions/d2/answer`, body: { version: 4, text: "这次只看工作日" } });
   });
 
