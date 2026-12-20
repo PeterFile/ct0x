@@ -86,16 +86,20 @@ function Face({ outline, size }: { outline: Outline; size: number }) {
   </>;
 }
 
-function Action({ shape, size, mood }: { shape: Shape; size: number; mood: Turn | SymbolMood }) {
-  const [angles, setAngles] = useState<Angles>();
+function usePose(shape?: Shape) {
+  const [pose, setPose] = useState<{ shape: Shape; angles: Angles }>();
   useEffect(() => {
+    if (!shape) return;
     let active = true;
     poses[`./poses/${shape}.json`]().then(data => {
-      if (active) setAngles(data);
+      if (active) setPose({ shape, angles: data });
     }, () => {});
     return () => { active = false; };
   }, [shape]);
-  if (!angles) return <Face outline={resting(shape, size)} size={size} />;
+  return pose && pose.shape === shape ? pose.angles : undefined;
+}
+
+function Action({ angles, size, mood }: { angles: Angles; size: number; mood: Turn | SymbolMood }) {
   const frame = angles.frames[size] ?? angles.frames[40];
   const view = angles.frames[size] ? size : 40;
   return <g transform={view === size ? undefined : `scale(${size / view})`}>
@@ -146,6 +150,8 @@ export function Portrait({ appearance, size, mood, seed }: PortraitProps) {
   const id = useId();
   const host = useRef<SVGSVGElement>(null);
   const controller = useRef<ReturnType<Engine["animate"]>>(null);
+  const action = mood === "working" || mood === "responding" || mood === "thinking" || mood === "waiting" || mood === "question" ? mood : undefined;
+  const angles = usePose(action && shape.id);
   const engine = useEngine(!!mood);
   const live = !!engine && !!mood;
   const motionSeed = seed || shape.id;
@@ -167,8 +173,8 @@ export function Portrait({ appearance, size, mood, seed }: PortraitProps) {
     viewBox={`0 0 ${view} ${view}`} aria-hidden="true"
     className="avatar-art" data-shape={shape.id} data-mood={mood} fill={tint.color}>
     {!live && <g className="avatar-figure">
-      {engine === null && mood && mood !== "idle" && mood !== "blocked" && mood !== "completed" && mood !== "unknown"
-        ? <Action key={shape.id} shape={shape.id} mood={mood} size={view} />
+      {angles && action
+        ? <Action angles={angles} mood={action} size={view} />
         : <Face outline={resting(shape.id, view)} size={view} />}
     </g>}
   </svg>;

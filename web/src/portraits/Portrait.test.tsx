@@ -191,7 +191,7 @@ it("加载中切换动作时采用最新状态，运行时切换减少动效或�
   expect(container.querySelector(".avatar-art")).toBe(host);
   expect(live()).toBeNull();
   expect(clock.pending.size).toBe(0);
-  await waitFor(() => expect(container.querySelectorAll(".avatar-symbol circle")).toHaveLength(2));
+  expect(container.querySelectorAll(".avatar-symbol circle")).toHaveLength(2);
   reduce(false);
   await waitFor(() => expect(live()).toBeInTheDocument());
   expect(container.querySelector(".avatar-art")).toBe(host);
