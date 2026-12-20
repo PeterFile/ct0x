@@ -127,6 +127,25 @@ it("按成员 ID 连续播放各个状态，切换时与同一时间的参考画
   expect(clock.pending.size).toBe(0);
 });
 
+it.each([
+  { seed: "member-11", size: 72, mood: "idle", edge: 27, holes: 1 },
+  { seed: "member-15", size: 36, mood: "working", edge: 59, holes: 0 },
+] as const)("圆团在 $size 像素下转到侧面时裁剪双眼，转回正面后双眼重新可见", async ({ seed, size, mood, edge, holes }) => {
+  const clock = frameClock();
+  const appearance = { shape: shapes[0], tint: tints[2] };
+  const { container } = render(<Portrait appearance={appearance} size={size} mood={mood} seed={seed} />);
+  const path = () => container.querySelector(".avatar-art > svg path");
+  await waitFor(() => expect(path()).toHaveAttribute("fill-rule", "evenodd"));
+  const outline = () => path()!.getAttribute("d")!;
+  clock.advance(edge - 1);
+  expect(outline().match(/M/g)).toHaveLength(3);
+  clock.advance(1);
+  expect(outline()).toContain("L");
+  expect(outline().match(/M/g)).toHaveLength(1 + holes);
+  clock.advance(30);
+  expect(outline().match(/M/g)).toHaveLength(3);
+});
+
 it("同造型实例使用独立蒙版，换色和父组件重绘不中断转头", async () => {
   const clock = frameClock();
   const { shape, tint } = defaultAppearance("a");
