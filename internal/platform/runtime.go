@@ -1151,6 +1151,19 @@ func recordAcceptedInput(tx domain.Transaction, events *[]domain.Event, turn *do
 	if err := acceptRunBatch(tx, events, *turn, at); err != nil {
 		return err
 	}
+	for _, id := range plan.reportDeliveries {
+		delivery, err := tx.Delivery(turn.Scope, id)
+		if err != nil {
+			return err
+		}
+		if delivery.State != domain.DeliveryQueued || delivery.RecipientMemberID != turn.MemberID {
+			continue
+		}
+		if err := tx.AcceptDelivery(id, at); err != nil {
+			return err
+		}
+		emit(events, domain.EventDelivery, turn.Scope, id)
+	}
 	if err := recordDeliveredContext(tx, *turn, native, plan.delivered); err != nil {
 		return err
 	}

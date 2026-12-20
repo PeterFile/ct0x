@@ -54,14 +54,15 @@ func coordinatorPrompt(member domain.Member, project bool) string {
 }
 
 type preparedRun struct {
-	request        domain.RunRequest
-	discussion     discussionStage
-	canAsk         bool
-	nativeBaseline domain.NativeInventoryReference
-	sequence       int64
-	revision       string
-	session        domain.Session
-	delivered      deliveredContext
+	request          domain.RunRequest
+	discussion       discussionStage
+	canAsk           bool
+	nativeBaseline   domain.NativeInventoryReference
+	sequence         int64
+	revision         string
+	session          domain.Session
+	delivered        deliveredContext
+	reportDeliveries []domain.ID
 }
 
 func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, err error) {
@@ -80,7 +81,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		req.SessionID = job.turn.ID
 		req.SingleUse = true
 		req.PromptCacheKey = string(job.wakeup.ID)
-		err = s.prepareCollaborationRun(ctx, job.wakeup, req)
+		err = s.prepareCollaborationRun(ctx, job.wakeup, &plan)
 		return plan, err
 	}
 	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
@@ -306,6 +307,9 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			}
 			for _, report := range reports.Items {
 				if report.TaskRevision == task.Revision {
+					if report.Kind == "delivered" && report.DeliveryID != "" && report.AssignmentID == assignment {
+						plan.reportDeliveries = append(plan.reportDeliveries, report.DeliveryID)
+					}
 					input.Reports = append(input.Reports, contextpack.Report{ID: report.ID, MemberID: report.MemberID, AssignmentID: report.AssignmentID, DelegationID: report.DelegationID,
 						Text: textExcerpt(report.Report, 500)})
 				}
@@ -566,7 +570,8 @@ func taskPromptFacts(r domain.Reader, scope domain.Scope, task domain.TaskDetail
 		SourceSequence: message.Sequence, ConfirmedAt: task.Mandate.CreatedAt}), nil
 }
 
-func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, req *domain.RunRequest) error {
+func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, plan *preparedRun) error {
+	req := &plan.request
 	return s.read(ctx, func(r domain.Reader) error {
 		task, err := r.Task(w.Scope, w.TaskID)
 		if err != nil {
@@ -631,6 +636,9 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 				return err
 			}
 			for _, rep := range reports {
+				if rep.DeliveryID != "" && rep.AssignmentID == w.AssignmentID && rep.TaskRevision == task.Revision {
+					plan.reportDeliveries = append(plan.reportDeliveries, rep.DeliveryID)
+				}
 				snapshot.ChildReports = append(snapshot.ChildReports, childReportContext{
 					DelegationID: rep.DelegationID,
 					MemberID:     rep.MemberID,

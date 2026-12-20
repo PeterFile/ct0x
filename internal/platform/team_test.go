@@ -328,25 +328,44 @@ func TestTeamBatchWaitsForBothReports(t *testing.T) {
 	if first.identity.MemberID != f.child.ID || second.identity.MemberID != other.ID {
 		t.Fatal("受托者不符")
 	}
-	report := func(worker taskRun, job domain.WorkDelegation, text string) {
+	report := func(worker taskRun, job domain.WorkDelegation, text string) domain.WorkReport {
 		args := fmt.Sprintf(`{"idempotency_key":"done","task_id":%q,"delegation_id":%q,"report":%q}`, f.task.ID, job.ID, text)
-		toolResponse[domain.WorkReport](t, f.tool(worker, domain.MemberMCPPath, "handback_work", args))
+		item := toolResponse[domain.WorkReport](t, f.tool(worker, domain.MemberMCPPath, "handback_work", args))
 		close(worker.release)
 		waitFor(t, func() bool {
 			run, err := f.s.AgentRun(f.ctx, worker.identity.TurnID)
 			return err == nil && run.State == domain.RunSucceeded
 		})
+		return item
 	}
-	report(first, a, "格式正确")
+	checkDelivery := func(report domain.WorkReport, state domain.DeliveryState) {
+		t.Helper()
+		if err := f.db.View(f.ctx, func(r domain.Reader) error {
+			delivery, err := r.Delivery(f.scope, report.DeliveryID)
+			if err != nil {
+				return err
+			}
+			if delivery.State != state || (delivery.AckedAt != nil) != (state == domain.DeliveryAccepted) {
+				t.Fatalf("报告投递状态 %s，期望 %s", delivery.State, state)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	one := report(first, a, "格式正确")
 	progress := teamChat(t, f, "核对到哪了？")
 	check := toolResponse[domain.ToolReadTaskProgressResult](t, f.tool(progress, domain.MemberMCPPath, "read_task_progress", fmt.Sprintf(`{"task_id":%q}`, f.task.ID)))
 	if check.LatestReport != "" || strings.Contains(progress.request.Prompt, "格式正确") {
 		t.Fatal("管理员收到受托人仅交给负责人的报告")
 	}
 	close(progress.release)
-	report(second, b, "内容符合预期")
+	checkDelivery(one, domain.DeliveryQueued)
+	two := report(second, b, "内容符合预期")
 	merged := f.next(t)
 	defer close(merged.release)
+	checkDelivery(one, domain.DeliveryAccepted)
+	checkDelivery(two, domain.DeliveryAccepted)
 	if merged.identity.MemberID != f.owner.ID || merged.identity.TaskID != f.task.ID ||
 		!strings.Contains(merged.request.Prompt, "格式正确") || !strings.Contains(merged.request.Prompt, "内容符合预期") || !strings.Contains(merged.request.Prompt, "已交回 2 项，共 2 项") {
 		t.Fatal("同一批委派没有汇总到直接负责人")
