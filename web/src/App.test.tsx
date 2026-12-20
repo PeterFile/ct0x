@@ -88,6 +88,7 @@ function setup(providers: unknown[] = []) {
         profiles.push(profile);
         return response(profile);
       }
+      if (path === c("p1") + "/members/m1" && method === "PATCH") return response({ ...author, ...body });
       if (path.endsWith("/members/m3") && method === "DELETE") {
         const member = roster.find(item => item.id === "m3")!;
         member.status = "left";
@@ -252,6 +253,26 @@ function openMemberMore(item: "查看历史记录" | "查看运行日志") {
   fireEvent.pointerDown(option);
   fireEvent.click(option);
 }
+
+it("直接从消息资料卡编辑对应 Agent，保留成员身份与频道草稿", async () => {
+  const { roster, writes } = setup();
+  roster[0] = { ...author, provider_id: "pi", profile_id: "preset", lifecycle: "temporary" };
+  render(<App />);
+  const draft = await openChannel();
+  fireEvent.change(draft, { target: { value: "保留草稿" } });
+  fireEvent.click(await screen.findByRole("button", { name: "成员头像 林青 · 前端" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Agent 设置" }));
+  const dialog = within(screen.getByRole("dialog", { name: "编辑成员" }));
+  expect(dialog.getByRole("button", { name: /选择 Agent 和模型/ })).toBeVisible();
+  fireEvent.change(dialog.getByLabelText("角色"), { target: { value: "界面设计" } });
+  fireEvent.click(dialog.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "编辑成员" })).toBeNull());
+  expect(writes).toContainEqual(expect.objectContaining({
+    path: c("p1") + "/members/m1", method: "PATCH",
+    body: expect.objectContaining({ provider_id: "pi", role: "界面设计", lifecycle: "temporary", profile_id: "preset" }),
+  }));
+  expect(draft).toHaveValue("保留草稿");
+});
 
 it("打开资料卡时不读取工作，通过更多菜单进入历史侧栏并定位问题与任务", async () => {
   const { calls, writes } = memberWorkFixture();

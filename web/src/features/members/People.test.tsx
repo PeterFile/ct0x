@@ -24,6 +24,7 @@ it("在成员头像上用键盘打开菜单、返回原头像并按身份选择�
     members={[{ ...member, id: "b", role: "复核", status: "left" }, member, taskMember]} />);
   const leftAvatar = screen.getByRole("button", { name: "成员头像 林青 · 复核" });
   expect(leftAvatar).toBeDisabled();
+  expect(within(leftAvatar.closest("article")!).queryByRole("button", { name: /设置/ })).toBeNull();
   fireEvent.contextMenu(leftAvatar);
   expect(screen.queryByRole("menu")).toBeNull();
   fireEvent.contextMenu(screen.getByRole("button", { name: "成员头像 林青 · 专项" }));
@@ -74,6 +75,7 @@ it("在成员头像上用键盘打开菜单、返回原头像并按身份选择�
     onRun: vi.fn(), onHistory: vi.fn(), onRuns: vi.fn(),
   }}><Members path="/channel" providers={[]} profiles={[]} onMutation={vi.fn()} onMention={mention}
     members={[member]} /></MemberWork>);
+  expect(screen.queryByRole("button", { name: /设置 林青 的 Agent/ })).toBeNull();
   fireEvent.contextMenu(screen.getByRole("button", { name: "成员头像 林青 · 开发" }));
   fireEvent.contextMenu(screen.getByRole("button", { name: "查看成员 林青 · 开发" }));
   fireEvent.keyDown(screen.getByRole("button", { name: "成员头像 林青 · 开发" }), { key: "F10", shiftKey: true });
@@ -193,6 +195,23 @@ const codex = { ...pi, id: "codex", name: "Codex", transport: "app-server", pi_m
 const pickerTrigger = () => screen.getByRole("button", { name: /^选择 Agent/ });
 const pickerSearch = () => screen.getByRole("searchbox", { name: "搜索所有 Agent 和模型" });
 const pick = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+
+it("名单的设置按钮可以更换 Agent 并保存到当前成员", async () => {
+  const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json({}));
+  vi.stubGlobal("fetch", save);
+  const member: Member = { project_id: "p", channel_id: "c", id: "a", name: "蓝鲸",
+    provider_id: "pi", status: "active", join_kind: "manual", created_at };
+  render(<Members path="/channel" providers={[pi, codex]} profiles={[]} onMutation={vi.fn()} onMention={vi.fn()} members={[member]} />);
+  pick("设置 蓝鲸 的 Agent");
+  fireEvent.click(pickerTrigger());
+  pick("Codex");
+  pick("完成");
+  pick("保存");
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  const [path, req] = save.mock.calls[0];
+  expect([path, req.method]).toEqual(["/channel/members/a", "PATCH"]);
+  expect(JSON.parse(String(req.body))).toMatchObject({ name: "蓝鲸", provider_id: "codex" });
+});
 
 it("用键盘搜索和选择 Agent，取消搜索保留原值，人工终端不参与选择", async () => {
   const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json({}));
