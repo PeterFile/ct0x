@@ -1,177 +1,179 @@
-# Agent Workspace 界面设计规范
+# Agent Workspace design guide
 
-打开频道，先读到成员刚说的话，再找到等你决定的事。项目树帮助认路，右栏用来核对细节。即使有多个 Agent 同时工作，也要能安静地读完一段话。
+A channel should be easy to read while several agents work at once. Give the conversation the most space. Make the next question easy to find. Keep the project tree quiet and put supporting details within reach of the message that prompted them.
 
-Web 界面以 **Linear 的深色产品界面** 为视觉基准。用近黑的导航、连续的内容底色、对齐的窄行和少量有含义的颜色组织信息。主频道始终围绕对话展开，任务、问题和执行记录跟着原话走。
+Use Linear's dark product UI as the visual reference. Set a near-black navigation column beside a slightly lighter reading area. Align compact rows, soften dividers and reserve color for small, meaningful details. Keep tool activity, tasks and decisions attached to the messages they belong to.
 
-本文规定新页面和改版的目标。[PRD.md](PRD.md) 定义功能、状态和权限。尺寸与色值取自 [tokens.css](web/src/tokens.css) 和各处样式。下文的像素换算以根字号 16px 为例。
+Apply this guide to new and revised screens. [PRD.md](PRD.md) defines product behavior, permissions and state transitions. Use [tokens.css](web/src/tokens.css) for shared values. Pixel equivalents below assume a 16px root font size. Write interface copy and errors in Simplified Chinese. Bold Chinese text quotes the UI.
 
-## 同一项工作，何时展开
+## One task across the workspace
 
-以「核对周报的统计范围」为例。同一件事只在需要用户阅读或决定的地方展开。
+An agent preparing a weekly report asks whether to include weekends. Give the question room for an answer wherever the user opens it. Elsewhere, one row is enough.
 
-| 位置 | 第一眼看到 | 展开后看到 |
+| Where | At a glance | On demand |
 | --- | --- | --- |
-| 主频道 | 小林的结论和一行子区入口 | 在[子区入口](web/src/features/chat/Subareas.tsx)展开**1 项待答**，回答「这次周报要包含周末吗？」 |
-| 任务侧栏 | 状态图标、核对周报的统计范围、创建时间 | 负责人、目标、待答问题和活动 |
-| 子区 | 顶栏显示负责人和完整状态，下面是这项工作的讨论 | 从消息查看本轮步骤、文件变更和依据 |
-| 收件箱 | 项目、来源频道或子区、待处理的问题 | 选项及影响、补充说明、原话入口 |
-| 已答回执 | 答复已保存 | 原问题、所选的「只看工作日」和补充文字 |
+| Main channel | The agent's finding and a single row for the subarea | Expand **1 项待答** on the [subarea row](web/src/features/chat/Subareas.tsx) to answer in place. |
+| Task list | A status mark, the task title and its creation time | Open the task for the owner, goal, pending question and activity. |
+| Subarea | The owner and full status above the discussion | Inspect the steps and file changes for a particular reply. |
+| Inbox | The project, source channel or subarea, and the question | Compare options, add a note or jump to the original message. |
+| Receipt | **答复已保存** confirms that the answer was saved. | Expand to see the question, the choice to include weekdays only, and any note. |
 
-同一问题在各处共用草稿与回执。保存后收起选项，给下一条消息留出位置。若工作还在排队，任务仍显示**待开始**。
+These views share one answer draft and one receipt. Collapse the options after saving. If the work is still queued, the task stays at **待开始**.
 
-## 色彩与层次
+## Color and depth
 
-先用对齐和间距分组。能从位置分清的内容共用底色。独立滚动的区域之间留一条细线。明显的投影留给菜单、资料卡和对话框。
+Group related content with alignment and spacing. Use a hairline between regions that scroll independently. Reserve visible shadows for elements that float above the conversation, such as menus, profile popovers and dialogs.
 
-| 用途 | 项目变量 | 色值 | 用法 |
+| Role | Token | Value | Treatment |
 | --- | --- | --- | --- |
-| 窗口底、项目树 | `--color-canvas` | `#0b0b0c` | 保持整列连续，让频道内容更亮 |
-| 搜索与输入字段 | `--color-inset` | `#101012` | 在顶栏或表单内略微压暗 |
-| 右栏、设置导航 | `--color-aside` | `#131315` | 与主聊天相邻，靠边界区分 |
-| 主聊天、子区 | `--color-panel` | `#161618` | 消息直接排在底面上 |
-| 需要作答的区域 | `--color-surface` | `#1c1c1f` | 同组问题共用一块稍亮的底色 |
-| 消息输入区 | `--color-composer` | `#202024` | 引用、附件和正文共用外框 |
-| 菜单与提示 | `--color-floating` | `#2a2a2f` | 浮层内用间距分组 |
-| 当前行 | `--color-selected` | `#303036` | 整行中性底色，文字提亮 |
-| 键盘焦点 | `--color-selected-strong` | `#3a3a42` | 在选中行上仍能辨认焦点 |
+| Window and project tree | `--color-canvas` | `#0b0b0c` | Keep the navigation background continuous. |
+| Inset fields | `--color-inset` | `#101012` | Recess search fields into the header. |
+| Right pane and settings navigation | `--color-aside` | `#131315` | Stay slightly darker than the conversation. |
+| Channel and subarea | `--color-panel` | `#161618` | Place messages directly on the panel. |
+| Question form | `--color-surface` | `#1c1c1f` | Give related questions one shared background. |
+| Composer | `--color-composer` | `#202024` | Enclose the quote, attachments and text together. |
+| Menus and tooltips | `--color-floating` | `#2a2a2f` | Group options with space inside one outline. |
+| Current row | `--color-selected` | `#303036` | Lighten the row and its label. |
+| Keyboard focus | `--color-selected-strong` | `#3a3a42` | Keep focus distinct even on a selected row. |
 
-- **文字按用途分级。** 标题和当前对象用 `--color-heading`，正文用 `--color-text`，说明用 `--color-secondary`，时间和非当前导航用 `--color-muted`。浮层底色更亮，说明文字至少用次级色。普通文字与实际底色的对比度至少为 4.5:1。
-- **局部用色。** 链接用 `--color-link`，表单主操作用 `--color-brand`。任务行只给状态图标着色。头像、文件增删和代码高亮各自保留原有含义。不要给整行铺状态色，也不要给姓名上色。
-- **轮廓。** 顶栏和独立滚动区之间用 `--border-rule`，浮层用 `--border-strong`。行与行共享边缘。选中行、控件和浮层的圆角分别用 5、7、10px。计数用小圆角胶囊。普通标签和栏目标题不加底框。
-- 组件引用变量。新增颜色先在 `tokens.css` 定义用途，同时检查它在默认、悬停和聚焦底色上的可读性。不要把表里的十六进制值写进组件。
+- **Text.** Use `--color-heading` for headings and the current item, `--color-text` for body copy, `--color-secondary` for explanations and `--color-muted` for timestamps and inactive navigation. On lighter popovers, use at least the secondary tone for explanations. Maintain at least 4.5:1 contrast for normal text against its actual background.
+- **Accents.** Use `--color-link` for links. Give a form one primary action with `--color-brand` at rest and `--color-brand-hover` on hover. In task rows, color only the status mark. Keep names neutral. Avoid decorative gradients and glowing borders. Let avatars, file additions and deletions, and syntax highlighting carry their own colors.
+- **Edges.** Use `--border-rule` below headers and `--border-strong` around floating panels. Use 5px corners for selected rows, 7px for controls and 10px for overlays. Reserve pills for counts. Leave ordinary labels and group headings unboxed.
 
-## 中文排版与密度
+Reference tokens in component styles. Define new colors in `tokens.css` and check them against their default, hover and focus backgrounds. Keep hex values out of component stylesheets.
 
-界面使用 `--font-ui` 的系统字体栈。路径、命令、代码和标识符用 `--font-mono`。时间、用量和金额采用等宽数字，数字变化时相邻列保持原位。
+## Typography and density
 
-| 内容 | 字号 | 排版 |
+Use the system stack in `--font-ui` for Chinese and Latin text. Use `--font-mono` for paths, commands, code and identifiers. Set times, usage figures and costs in tabular numerals so updates leave adjacent columns in place.
+
+| Content | Size | Layout |
 | --- | --- | --- |
-| 计数、任务创建时间 | `--text-micro` 11px | 只放短值，固定在行尾 |
-| 分组名、消息时间、辅助提示 | `--text-meta` 12px | 分组名可加粗，时间用常规字重 |
-| 项目树、任务行、菜单 | `--text-compact` 13px | 图标与文字垂直居中，长标题让出行尾 |
-| 工作区标题、表单、问题选项 | `--text-small` 14px | 同一层的标题共用基线 |
-| 消息正文 | `--text-body` 15px | `--leading-chat` 为 1.56，中文段落自然换行 |
-| 详情主标题 | `--text-title` 18px | 在正文内建立层级，常驻顶栏保持紧凑 |
+| Counts and task timestamps | `--text-micro` 11px | Keep short values at the trailing edge. |
+| Group headings, message times and hints | `--text-meta` 12px | Use weight to separate headings from metadata. |
+| Navigation, tasks and menu items | `--text-compact` 13px | Center icons vertically and leave room for trailing actions. |
+| Workspace title, fields and answer choices | `--text-small` 14px | Align related labels on a common baseline. |
+| Conversation | `--text-body` 15px | Use `--leading-chat` at 1.56 for multiline Chinese text. |
+| Detail title | `--text-title` 18px | Use inside a detail view. Keep persistent headers compact. |
 
-正文用 400，当前项用 500，标题和未读项用 600。优先用字重区分当前项，避免同一行同时放大、加粗、着色。缩窄窗口时先省略说明，再截断名称。问题、错误原因和操作后果允许换行。子区状态始终显示完整。
+Use weight 400 for body text, 500 for the current item and 600 for headings and unread items. When space runs short, drop optional descriptions first, then truncate names. Let questions, errors and the consequences of an action wrap. Always show the full subarea status.
 
-频道行至少 28px，任务行至少 30px，普通表单控件高 36px。间距用 `--space-1` 至 `--space-6` 的 4、8、12、16、24、32px。图标和标签相距 4 至 8px，相关行连续排列，换组留 12 至 16px。24 至 32px 留给阅读区外沿或独立段落。
+Keep channel rows at least 28px high and task rows at least 30px high. Standard form controls are 36px high. Use the spacing scale from `--space-1` to `--space-6`. Allow 4 to 8px between an icon and its label, 12 to 16px between groups and 24 to 32px around reading areas.
 
-## 工作区与分栏
+## Workspace layout
 
-[工作区外壳](web/src/shell/AppShell.tsx)里的项目树、频道、分栏子区和右栏各有独立的 44px 顶栏。顶栏横向对齐，标题靠左，操作靠右。打开右栏时，频道顶栏到聊天区右边缘为止。不要再给整个窗口加一排标题和工具。
+The [app shell](web/src/shell/AppShell.tsx) gives the project tree, channel, split subarea and right pane their own 44px headers. Align their bottom edges. Put titles on the left and actions on the right. When the right pane opens, the channel header ends at the edge of the conversation. Avoid a second toolbar across the window.
 
-桌面上把主聊天和右栏看作一个整体。近黑的项目树贴左，内容区略亮，只有外沿收圆。相邻栏共用一条细线，避免每栏各套一张有阴影的卡片。窄屏优先留出正文宽度。
+On desktop, treat the conversation and right pane as one continuous work area. Round the exposed outer corners and use a single internal divider. Avoid shadows around individual columns. Reduce outer margins on small screens to preserve reading width.
 
-- **项目树。** 顶部放工作区名和项目入口。收件箱保留文字，只有写入未确认时才出现对应提醒。项目、频道靠缩进区分。只在所属频道下挂出正在阅读的子区。底部保留设置入口。
-- **频道顶栏。** 名称在左，描述可以让位。右侧收纳搜索、项目变更、经验、技能、子区与侧栏入口。搜索结果进右栏，匹配片段保留上下文。选择结果回到实际发言处，定位高亮可以清除。
-- **子区。** 从顶栏打开可搜索的列表。先读标题和最近发言，再看参与者与时间。默认整页打开，可切到右侧分栏。分栏与主聊天之间留 8px 画布间隙，只在暴露的顶角收圆。主频道与子区各有自己的输入框、未读、草稿和阅读位置。
-- **右栏。** 首次展开显示任务。任务、频道管理和会话共用一排图标和一个关闭入口。切页保留宽度。打开同一子区的详情时复用已有输入框，避免用户面对两个相同的发送目标。
+- **Project tree.** Place the workspace name and project actions at the top and settings at the bottom. Keep a text label for the inbox. Show the pending write notice only while a write lacks confirmation. Indent channels under projects. Show only the current subarea beneath its parent channel.
+- **Channel header.** Keep the name visible. Shorten the description before hiding controls for search, project changes, experience, skills, subareas or the right pane. Show search results in the right pane with enough context to recognize a match. Open the result in its source channel or subarea and let the user dismiss the highlight.
+- **Subareas.** Open a searchable list below the header button. Lead with the title and latest message. Put participants and time second. A subarea fills the conversation pane by default. In split view, leave an 8px gap between conversations and round the exposed top corners. Each conversation keeps its own composer, draft, unread count and reading position.
+- **Right pane.** Open on tasks. Give tasks, channel management and sessions one row of icon tabs and one close button. Keep the width stable across tabs. Reuse the visible subarea composer when its task details open.
 
-**先保住正在读的内容。** 按 [App.tsx](web/src/App.tsx) 和 [shell.css](web/src/shell/shell.css) 处理空间不足的情况。以下条件可以同时成立。
+Keep the current message in view as the window narrows. These rules in [App.tsx](web/src/App.tsx) and [shell.css](web/src/shell/shell.css) apply together.
 
-| 条件 | 排布 |
+| Available width | Layout |
 | --- | --- |
-| 宽屏 | 项目树宽 14 至 15.5rem。主聊天占剩余空间。普通右栏默认宽度在 340 至 440px 之间，受可用空间限制 |
-| 同开分栏子区和右栏，宽度低于 86rem | 收起项目树，保留主聊天、子区、右栏 |
-| 只开分栏子区或右栏，宽度低于 70rem | 收起项目树。回到单一聊天时可重新显示 |
-| 三块内容同时打开，宽度低于 64rem 且不小于 44rem | 左侧上下排列主聊天与子区，右栏独占右侧 |
-| 宽度低于 56rem | 频道搜索收成图标，保留搜索入口 |
-| 宽度低于 44rem | 项目列表、聊天和详情一次显示一页。子区回到整页，放宽后恢复用户偏好 |
+| Wide desktop | Give the project tree 14 to 15.5rem. The right pane normally starts at 340 to 440px, subject to available space. Chat takes the rest. |
+| Below 86rem with a split subarea and the right pane open | Hide the project tree. Keep the channel, subarea and details visible. |
+| Below 70rem with either additional pane open | Hide the tree. Restore it when only the conversation remains and space permits. |
+| At least 44rem and below 64rem with all three content panes open | Stack the channel above the subarea on the left. Keep details on the right. |
+| Below 56rem | Collapse channel search to an icon. |
+| Below 44rem | Show one page at a time. Open subareas full page and restore the split preference when space returns. |
 
-[分隔条](web/src/shell/PaneDivider.tsx)可拖动，左右方向键每次调整 16px，双击或回车只重置这一栏。两栏分别记住宽度。窗口临时变窄不改写偏好。切栏时保持正在读的消息和滚动条占位稳定。
+Drag a [divider](web/src/shell/PaneDivider.tsx) or move it in 16px steps with the arrow keys. Double-click or press Enter to reset that pane. Remember the two widths separately. A temporary width constraint must preserve both preferences. Reserve scrollbar space so text stays aligned when a list grows.
 
-## 消息、问题与输入
+## Messages, questions and the composer
 
-[消息流和输入区](web/src/features/chat/chat.css)在各自的栏内居中，最大宽度均为 49rem。宽屏多出的空间留在两侧。正文、引用、系统通知和子区入口共用正文左边线。
+Center the [message stream and composer](web/src/features/chat/chat.css) in each pane. Cap both at 49rem. Align quotes, system notices and subarea entries with the left edge of the message text.
 
-- **发言归组。** 桌面头像列宽 36px，距正文 12px。姓名和时间同排。连续发言省去重复头像与姓名。跨日、未读线、引用和历史缺口重新起组。成员加入等通知只占一行灰字。普通消息不用气泡、卡片或独立边框。
-- **进行中的工作靠近输入区。** 显示成员、当前动作和公开对象。流式正文原位更新。已成功的步骤随消息操作栏出现，失败、待核对和待答留在原消息下方。展开[追踪](web/src/features/trace/TraceDialog.tsx)才展示详细步骤。不要让每次工具调用都成为一条新消息。
-- **问题原处作答。** 用同一个[问题组件](web/src/features/inbox/QuestionCard.tsx)呈现问题、影响、选项和文字答复。一次只突出当前要答的题。CLI 操作确认单独写明对象和后果，操作用**仅允许本次**和**拒绝本次**。失效时保留已输入的内容并说明原因。
-- **输入框常驻两个操作。** 左边的**文件**收纳附件、项目文件和历史任务，右边是发送。可发送时用亮底深色箭头。引用预览只占一行，取消按钮始终可见。`@` 选成员，`#` 引用任务。回车发送，Shift+Enter 换行。输入法选字和候选列表确认优先，不能误发。
-- **长内容。** 正文和长路径能换行，代码块、宽表和文件差异在各自区域横向滚动。用户上翻时保留原位置，给出回到最新消息的入口。
+- **Group by speaker.** On desktop, leave a 36px avatar column and a 12px gap before the text. Place the name and time together. Omit repeated names and avatars until the speaker changes or a date, unread marker, quote, system event or history gap breaks the group. Use a muted line for membership changes. Ordinary messages need no bubble or border.
+- **Keep activity close to the composer.** Show the member, current action and visible target. Update streaming text in place. Put successful step summaries in message actions. Leave failures, unresolved results and pending questions visible below the reply. Open the [trace](web/src/features/trace/TraceDialog.tsx) for individual steps. Keep routine tool calls out of the message stream.
+- **Answer in place.** Use the same [question form](web/src/features/inbox/QuestionCard.tsx) for options, consequences and free text wherever the question appears. Focus on one question at a time. A CLI permission request needs its own target, consequences and explicit choices to allow once (**仅允许本次**) or deny once (**拒绝本次**). Keep typed text if the request expires.
+- **Keep two persistent actions.** The file menu on the left holds attachments, project files and past tasks. The send button on the right uses a dark arrow on a light background when enabled. Keep the quote preview to one line with a visible remove button.
+- **Respect text input.** Type `@` to mention a member and `#` to reference a task. Enter sends and Shift+Enter inserts a line break. Choosing a suggestion or confirming an input method candidate takes priority over sending.
+- **Contain overflow.** Wrap prose and long paths. Scroll code, wide tables and diffs within their own bounds. When someone scrolls up, hold their place and offer a way back to the latest message.
 
-## 任务、待办与收件箱
+## Tasks, shared to-dos and the inbox
 
-[任务侧栏](web/src/features/operations/tasks.tsx)顶端只留筛选和新建。列表依次显示**待你处理**、**进行中**、**待开始**、**已结束**。空组隐藏。已结束默认展示前三项，搜索时列出全部命中项。
+Keep only filtering and creation above the [task list](web/src/features/operations/tasks.tsx). Order groups by what the user needs to do next. Show items needing attention (**待你处理**), work in progress (**进行中**), queued work (**待开始**) and finished work (**已结束**). Hide empty groups. Show the first three finished items by default and all matches when filtering.
 
-普通任务行只放 14px 状态图标、可截断的标题和右对齐的创建时间。悬停可核对负责人和状态，键盘可用 Shift+F10 打开任务菜单。详情先交代目标、负责人和当前问题，再列活动。日志、变更、执行与工作树放进任务管理。
+A task row has a 14px status mark, a title that can truncate and a right-aligned creation time. Reveal the owner and status on hover. Shift+F10 opens the task menu. In details, put the goal, owner and current question above activity. Group logs, changes, execution and worktree actions in the task menu.
 
-独立待办按进度入组。关联任务后只留一个条目，仍可按待办原名检索。只记待办不会派工。会启动工作的子区表单用**创建并开始**，不要写成含义模糊的「确定」。
+A shared to-do records intent without starting work. Group it by progress. Once linked, show one task row and keep the original to-do title searchable. If submission starts work, say so on the button with **创建并开始**.
 
-| [任务状态](web/src/features/operations/task-status.ts) | [图形](web/src/features/operations/StatusMark.tsx) | 色彩含义 |
+| [Task state](web/src/features/operations/task-status.ts) | [Status mark](web/src/features/operations/StatusMark.tsx) | Color |
 | --- | --- | --- |
-| 待开始 | 虚线圆 | 中性灰，尚未开始 |
-| 进行中、部分完成 | 缺口圆、半圆标记 | `--color-warning`，区分正在执行与尚有剩余 |
-| 等待你 | 圆内感叹号 | `--color-attention`，有待答问题 |
-| 已请求暂停、已暂停 | 虚线圈、实线圈内的暂停符号 | 请求用提醒色，确认暂停后用中性灰 |
-| 已受阻、执行失败 | 圆内横线、叉号 | `--color-danger`，详情说明原因及可做的操作 |
-| 已完成、已停止 | 圆内勾号、斜线 | 只有完成用 `--color-success`，停止用中性灰 |
+| Queued **待开始** | Dashed ring | Neutral |
+| Running **进行中** or partial **部分完成** | Open ring or half circle | `--color-warning` |
+| Awaiting an answer **等待你** | Exclamation point in a ring | `--color-attention` |
+| Pause requested **已请求暂停** or paused **已暂停** | Pause bars in a dashed or solid ring | Attention while pending, neutral once confirmed |
+| Blocked **已受阻** or failed **执行失败** | Minus or cross in a ring | `--color-danger` |
+| Completed **已完成** or stopped **已停止** | Check or slash in a ring | `--color-success` for completed, neutral for stopped |
 
-列表通过图形和可访问名称辨认状态。子区顶栏和详情保留状态全文。成员的运行状态只跟随本轮。即使成员已经回复，任务也可能仍在等你决定。
+Pair each shape with an accessible name. Write the full state in the subarea header and task details. Keep the member's current run separate from task status. A reply can end while the task still needs a decision.
 
-[收件箱](web/src/features/inbox/Inbox.tsx)从左栏打开浮层，按项目和发言位置组织**未读消息**、**提及**、**待我处理**和**已答回执**。未读与待决分别计数。频道内的待答问题归到任务栏的**待你处理**，已答回执放在列表末尾。标为已读只改变阅读进度。
+Open the [inbox](web/src/features/inbox/Inbox.tsx) as a popover from the project tree. Group items by project and source within unread messages (**未读消息**), mentions (**提及**), pending decisions (**待我处理**) and receipts (**已答回执**). In the channel task list, put pending questions in the first group and receipts at the bottom. Count unread messages separately. Marking a message as read leaves the question open.
 
-回执只写当前有依据的一步。入库后显示**答复已保存**，对应轮次确认接收后显示**答复已接收**，有该轮继续工作的依据才显示**工作已恢复**。断线期间保留原请求，结果未知时提供核对或重试入口。
+Show only the latest confirmed receipt. Use **答复已保存** when the answer is stored, **答复已接收** when the matching run confirms receipt, and **工作已恢复** when that run shows evidence of further work. After a disconnect, keep the original request available for verification or retry.
 
-## 成员、设置与执行记录
+## Members, settings and records
 
-| 场景 | 默认展示 | 按需展开 |
+| View | Show first | Reveal on demand |
 | --- | --- | --- |
-| [成员资料](web/src/features/members/) | 同一个人在名单、消息和搜索中使用相同头像。资料卡给出职责、当前状态、模型和待答问题 | 从资料卡或频道管理编辑 Agent 设置。在右栏查成员历史，在运行日志查具体轮次 |
-| [会话](web/src/features/operations/Sessions.tsx) | 按成员、运行器和聊天或任务标题辨认会话。显示上下文占比和累计用量，区分实测与估算 | 有多条会话时再展开切换。费用、用量明细与压缩历史分开。待核对和恢复入口保持可见 |
-| [工作区设置](web/src/shell/AppShell.tsx) | 居中弹窗，左侧可搜索，右侧固定标题，正文独立滚动。窄屏导航横排 | 服务商先给出安装、账户、连通性和当前选择，再看路径、协议与版本 |
-| [项目经验与技能](web/src/features/operations/library.tsx) | 先标明所属项目或工作区、名称和用途 | 正文、来源和可用操作。区分项目技能与工作区技能库 |
-| [文件变更](web/src/features/changes/) | 先交代所属任务或项目、文件路径、来源副本和变更范围 | 按文件查看差异。保留行号和增删符号。分别标明修改与合回的结果 |
-| [工作区用量](web/src/features/usage/WorkspaceUsage.tsx) | 日期范围、当前筛选和合计在一起，趋势保留零用量日期 | 展开记录核对模型、输入、输出、缓存和来源。缺失金额与零金额分开显示 |
-| [运行日志与执行对账](web/src/features/operations/runtime.tsx) | 成员、轮次、动作、结果和时间 | 原话、公开步骤、错误和回执。结果未知时指向原运行，避免用新一轮的成功覆盖它 |
+| [Member profile](web/src/features/members/) | Keep the same avatar across the roster, messages and search. Show role, status, model and pending questions. | Edit agent settings from the profile or roster. Open member history in the right pane and individual runs in the log. |
+| [Sessions](web/src/features/operations/Sessions.tsx) | Identify the member, runner and chat or task. Show context usage and token totals. Label estimates. | Offer a switcher for multiple sessions. Separate costs, usage details and compaction history. Keep recovery actions visible. |
+| [Workspace settings](web/src/shell/AppShell.tsx) | Center the dialog. Use searchable navigation on the left, a fixed title on the right and a scrolling body. Move navigation above the content on narrow screens. | Show installation, account, connectivity and current selection before paths, protocols and versions. |
+| [Experience and skills](web/src/features/operations/library.tsx) | Identify the project or workspace, name and purpose. | Show the content, source and actions. Distinguish project skills from the workspace library. |
+| [File changes](web/src/features/changes/) | Identify the task or project, file path, working copy and scope of changes. | Open a per-file diff with line numbers and addition or deletion signs. Distinguish local edits from merged changes. |
+| [Workspace usage](web/src/features/usage/WorkspaceUsage.tsx) | Keep dates, active filters and totals together. Include days with zero usage. | Expand a record for model, input, output, cache usage and source. Distinguish a missing cost from zero. |
+| [Run log and reconciliation](web/src/features/operations/runtime.tsx) | Show the member, run, action, outcome and time. | Show the original message, visible steps, errors and receipts. Resolve an unknown result against the original run. |
 
-设置项按行排，名称和解释靠左，当前值或操作靠右。长字段另起一行。表单保留可见标签，提示语只给输入示例。危险操作写明对象、影响和能否撤回，与普通保存操作分开。
+Align settings labels and explanations on the left, values and actions on the right. Put long fields on their own line. Keep field labels visible after typing. Separate destructive actions from routine saves. Name the affected object, consequences and recovery options.
 
-## 交互反馈
+## Interaction feedback
 
-- **悬停与选中。** 指针经过时用 `--color-hover`，消息用更淡的 `--color-message-hover`。移开后仍能认出当前行。行尾操作出现时不挤动标题。触屏能直接找到必要操作。
-- **键盘。** 沿用[基础样式](web/src/styles.css)的明暗反馈。普通控件不加蓝色光晕。工作区设置里的文本输入框聚焦时只改变原有 1px 边框颜色。强制颜色模式保留系统焦点轮廓。关闭浮层后焦点回到原入口。
-- **图标。** 从 [Icon](web/src/Icon.tsx) 选线性图标。紧凑工具栏用 14 至 16px 图形，保留约 28px 的点击区域。纯图标按钮提供中文 `aria-label`。用 [useIconTips](web/src/ui/useIconTips.ts) 统一悬停和键盘提示，补充信息放 `data-tip`。靠边时避让，不再叠一份原生 `title`。
-- **菜单与弹窗。** 单个对象的操作用[上下文菜单](web/src/ui/ContextMenu.tsx)。短列表靠触发点打开，长表单居中。Esc 先退出当前选择器或清除设置搜索，再关闭外层。每层只留一个关闭入口。
-- **动效。** 颜色反馈用 `--motion-fast` 的 120ms，展开指示和短过渡用 `--motion-duration` 的 160ms，沿用 `--motion-ease`。减少动态效果时取消过渡和旋转，保留静态状态图形。拖动分栏和接收文字时直接更新，不做整页位移。
+- **Hover and selection.** Use `--color-hover` for rows and the subtler `--color-message-hover` for messages. Keep the current row identifiable after the pointer leaves. Reserve space for trailing actions. Make essential actions directly accessible on touchscreens.
+- **Keyboard focus.** Follow the [base styles](web/src/styles.css). Use changes in background and text brightness without a blue glow. In workspace settings, change the color of the existing 1px text field border on focus. Keep the system outline in forced colors mode.
+- **Icons.** Choose outline glyphs from [Icon](web/src/Icon.tsx). Use 14 to 16px glyphs inside roughly 28px targets in compact toolbars. Give icon buttons a Chinese `aria-label`. Use [useIconTips](web/src/ui/useIconTips.ts) for pointer and keyboard hints. Add `data-tip` for extra detail. Keep tips inside the viewport and omit duplicate native `title` hints.
+- **Overlays.** Use the [context menu](web/src/ui/ContextMenu.tsx) for actions on one item. Anchor short lists to their trigger. Center longer forms. Escape clears the settings search or dismisses the innermost picker or dialog first. Keep one close action per layer and return focus to its trigger.
+- **Motion.** Use `--motion-fast` at 120ms for color feedback and `--motion-duration` at 160ms for disclosure indicators. Use `--motion-ease` for both. With reduced motion, retain static status marks and remove transitions and rotation. Update pane widths and streaming text immediately.
 
-## 空白、等待与错误
+## Empty, loading and error states
 
-空状态只占自己的区域。列表为空时，保留标题和筛选，在列表内写一句话。尚未选中内容时，可在阅读区中央放一个低对比度线性图标和一句提示。已有消息时移除欢迎内容。不要为了填满窗口放入功能介绍、示例任务或统计卡。
+Keep each state inside the region it describes. An empty list needs its header, filters and a short line of text. An unselected reading pane can center a muted outline icon and one sentence. Leave the remaining space empty. Remove welcome content as soon as the channel has messages.
 
-| 情况 | 页面处理 |
+| Situation | Response |
 | --- | --- |
-| 收件箱没有未读 | 保留分类，在内容区显示「暂无未读消息」 |
-| 任务筛选无结果 | 保留关键词，显示「没有匹配“周报”的任务。」和**查看全部** |
-| 首次读取或刷新 | 首次在等待的区域提示加载。刷新保留已有结果、当前选项和阅读位置 |
-| 消息中间有缺口 | 缺口处显示**加载中间消息**，补齐后移除 |
-| 断线或写入结果未知 | 连接中断时显示「连接中断，正在重连」。没有收到发送回执时保留草稿与附件，提示「发送结果未知。可重试原消息。」 |
-| 读取失败或无权限 | 在受影响的区域说明无法获取什么、还能做什么。不能以空列表或成功提示代替错误 |
+| No unread messages | Keep the inbox categories visible and show **暂无未读消息** in the list. |
+| No matching tasks | Keep the query visible. Offer **查看全部** to clear the filter. |
+| Initial load or refresh | Indicate which region is loading. Keep existing results, selection and reading position during refresh. |
+| Missing history | Place **加载中间消息** in the gap. Remove it when the two ranges meet. |
+| Connection lost | Show **连接中断，正在重连** while reconnecting. If a send lacks confirmation, keep the draft and attachments and offer to retry the original message. |
+| Read failure or denied access | Explain what could not load and what the user can still do. Reserve empty states for successful reads. |
 
-## 页面验收
+## Review checks
 
-按改动涉及的场景检查。用真实长度的中文、路径和成员名。先看静止画面，再用鼠标、键盘和触屏完成对应操作。
+Exercise the scenarios affected by the change with realistic Chinese text, paths and member names.
 
-1. **看密度。** 同一频道分别放零条消息、长回复和多名成员的连续发言。检查正文、通知和子区入口的左边线。任务侧栏放入长标题，确认图标和时间仍完整。
-2. **换宽度。** 同开主聊天、分栏子区和右栏。依次查看 1440、1200、900 和 390px 宽的窗口，再放宽。检查独立草稿、阅读位置、宽度偏好和完整状态。页面本身不横向溢出。
-3. **答一次问题。** 在周报子区填写答案，从收件箱继续。标为已读后问题仍在。提交后各入口显示同一回执。尚未接收时不显示工作已恢复。
-4. **只用键盘。** 依次试图标提示、Shift+F10、分栏调整、中文选字和 Esc。检查焦点可见、选字不提交、关闭后回到原处。切到减少动态效果和强制颜色模式复查状态。
-5. **遇到异常。** 断线后重连，核对草稿与回执。模拟一次读取失败和一次空结果，确认两者可区分。
+1. **Reading density.** Compare an empty channel, a long reply and several speakers in quick succession. Check the left edge of messages, notices and subarea rows. A long task title must leave its status and time visible.
+2. **Pane changes.** Open the channel, split subarea and details together. Try 1440px, 1200px, 900px and 390px widths, then widen again. Check separate drafts, reading positions, saved widths and full status labels. The page itself must not scroll horizontally.
+3. **One answer.** Start an answer in the report subarea and continue in the inbox. Mark the message as read. The question stays open. Submit once and check the same receipt everywhere. A saved answer alone must never imply that work resumed.
+4. **Input and focus.** Test icon hints, Shift+F10, pane resizing, Chinese input composition and Escape with the keyboard. Check that focus returns and candidate selection never submits. Repeat with reduced motion and forced colors. On touch, reach each essential action without hovering.
+5. **Recovery.** Disconnect and reconnect. Verify the draft and receipt. Compare a failed read with a successful empty result.
 
-[颜色与基础样式测试](web/src/tokens.test.ts)覆盖深色层次与文字对比度。[图标提示测试](web/src/ui/useIconTips.test.tsx)覆盖提示行为。实际宽度、阅读位置和中文换行仍需在浏览器里检查。
+The [token tests](web/src/tokens.test.ts) check dark surface ordering and text contrast. The [tooltip tests](web/src/ui/useIconTips.test.tsx) cover hint behavior. Verify wrapping, pane widths and reading position in a browser.
 
-## 参考图与取舍
+## Visual references
 
-以下链接指向 Linear 官方配图所在页面。看应用窗口内部，忽略截图外的宣传背景。
+Use the product screenshots on these pages. Look inside the application window and ignore the promotional backgrounds.
 
-| 参考 | 在 Agent Workspace 中的取舍 |
+| Reference | Application in Agent Workspace |
 | --- | --- |
-| [导航与分隔线的改版对照](https://linear.app/now/behind-the-latest-design-refresh) | 压低非当前导航和分隔线的对比，让正文优先。可拖动的边界仍要容易找到 |
-| [My issues](https://linear.app/docs/my-issues) 与 [Search](https://linear.app/docs/search) | 参考分组节奏和固定图标列。任务按处理顺序排列，消息搜索按原发言位置定位 |
-| [Inbox](https://linear.app/docs/inbox) | 借鉴标题、摘要与时间的主次。保留可就地作答的收件箱浮层，避免切走当前频道 |
-| [Linear Agent](https://linear.app/docs/linear-agent) | 参考正文、动作摘要和输入区的距离。多成员对话保留在频道，子区可以独立并排阅读 |
-| [显示选项](https://linear.app/docs/display-options) 与 [模板设置](https://linear.app/docs/issue-templates) | 短选项紧靠入口，长表单分组对齐，主操作集中在一处 |
+| [Linear's sidebar and divider comparisons](https://linear.app/now/behind-the-latest-design-refresh) | Dim inactive navigation and soften dividing lines. Keep resize handles discoverable. |
+| [My issues](https://linear.app/docs/my-issues) and [Search](https://linear.app/docs/search) | Use compact groups and fixed icon columns. Order tasks by attention needed and link results to the original message. |
+| [Inbox](https://linear.app/docs/inbox) | Separate titles, previews and time by emphasis. Keep answers in a popover so the channel stays in view. |
+| [Linear Agent](https://linear.app/docs/linear-agent) | Study the space between prose, action summaries and input. Keep multi-agent conversations in channels with optional side-by-side subareas. |
+| [Display options](https://linear.app/docs/display-options) and [Issue templates](https://linear.app/docs/issue-templates) | Place short choices near their trigger. Align longer form fields and give the primary action a consistent location. |
 
-[Cumora 的 DESIGN.md](https://github.com/yetone/cumora/blob/main/DESIGN.md) 提供了按页面查找规则的文档示例。本项目的组件、状态和验收场景以本仓库为准。
+[Cumora's DESIGN.md](https://github.com/yetone/cumora/blob/main/DESIGN.md) informed the organization by screen. The components, state distinctions and review scenarios here belong to Agent Workspace.
