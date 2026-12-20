@@ -19,7 +19,11 @@ if [[ "$flow" == inbox && "${AW_MEASURE_INBOX:-}" == 1 ]]; then
   browser run-code "$(cat "$scripts/inbox-timing.js")" --raw > inbox-timing.json
   rg -q '"samples"' inbox-timing.json
 fi
-browser run-code "$(cat "$scripts/$flow.js")" > browser-receipt.txt
+script=$(cat "$scripts/$flow.js")
+if [[ "$flow" == activity-flow || "$flow" == live-chat ]]; then
+  script="page => ($script)(page, $(cat "$scripts/avatar-frames.js"))"
+fi
+browser run-code "$script" > browser-receipt.txt
 if [[ "$flow" == activity-flow ]]; then
   rg -q "$flow-e2e passed" browser-receipt.txt
   browser run-code "$(cat "$scripts/member-work.js")" >> browser-receipt.txt

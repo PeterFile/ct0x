@@ -1,4 +1,4 @@
-async page => {
+async (page, checkAvatarFrames) => {
   page.setDefaultTimeout(8000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("button", { name: "测试", exact: true }).click();
@@ -137,15 +137,7 @@ async page => {
   await developer.getByText("正在思考", { exact: true }).waitFor();
   if (await running.count() || !await stop.isEnabled()) throw new Error("思考期间出现独立消息或无法停止");
   const avatar = developer.getByRole("img", { name: "导出开发 · 正在思考" });
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-  await avatar.locator(".avatar-core path").waitFor();
-  const movingDots = item => item.locator(".avatar-symbol circle, .avatar-core path")
-    .evaluateAll(dots => dots.filter(dot => dot.getAnimations().some(animation => animation.playState === "running")).length);
-  const isMoving = () => avatar.evaluate(node => node.getAnimations({ subtree: true }).length > 0);
-  if (await movingDots(avatar) !== 3) throw new Error("思考头像的三个点未播放");
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  if (await isMoving()) throw new Error("减少动效时仍播放头像动画");
-  await page.emulateMedia({ reducedMotion: null });
+  await checkAvatarFrames(page, avatar, { mood: "thinking" });
   await page.getByRole("button", { name: "频道侧栏", exact: true }).click();
   await page.getByRole("button", { name: "频道管理", exact: true }).click();
   const panel = page.getByRole("complementary", { name: "频道详情" });
@@ -215,8 +207,7 @@ async page => {
   }
   await advanceStep("04-tool-pending", "读取样例", "导出样例.csv", "等待执行");
   const waiting = developer.getByRole("img", { name: "导出开发 · 等待执行" });
-  await waiting.locator(".avatar-core path").waitFor();
-  if (await movingDots(waiting) !== 5) throw new Error("等待头像的环绕小点未播放");
+  await checkAvatarFrames(page, waiting, { mood: "waiting" });
   await advanceStep("05-tool-running", "读取样例", "导出样例.csv", "进行中");
   await developer.getByRole("img", { name: /正在执行 · 读取样例/ }).waitFor();
   await page.setViewportSize({ width: 1440, height: 900 });

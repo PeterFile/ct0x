@@ -1,4 +1,4 @@
-async page => {
+async (page, checkAvatarFrames) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("button", { name: "测试", exact: true }).click();
   await page.getByRole("button", { name: "群", exact: true }).click();
@@ -34,28 +34,14 @@ async page => {
   const progress = page.getByRole("region", { name: "回复进度" });
   const developer = progress.getByRole("group", { name: "导出开发", exact: true });
   await developer.getByRole("button", { name: "停止运行" }).waitFor();
-  async function checkTurn(mood) {
-    const selector = `[aria-label="当前运行"] [aria-label="成员头像 导出开发 · 协作"] .avatar-art[data-mood=${mood}]`;
-    const avatar = page.locator(selector);
-    await page.emulateMedia({ reducedMotion: "no-preference" });
-    await avatar.waitFor();
-    await page.waitForFunction(async selector => {
-      const parts = [...document.querySelectorAll(selector + " :is(.avatar-figure, .avatar-eyes)")];
-      if (parts.length !== 2 || !parts.every(node => node.getAnimations().some(animation => animation.playState === "running"))) return false;
-      const before = parts.map(node => getComputedStyle(node).transform);
-      await new Promise(requestAnimationFrame);
-      return parts.every((node, index) => node.isConnected && getComputedStyle(node).transform !== before[index]);
-    }, selector);
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    if (await avatar.evaluate(node => node.getAnimations({ subtree: true }).length)) throw new Error("减少动态时成员仍在转头");
-    await page.emulateMedia({ reducedMotion: null });
-  }
-  await checkTurn("responding");
+  const avatarButton = { name: "成员头像 导出开发 · 协作", exact: true };
+  const liveAvatar = running.getByRole("button", avatarButton);
+  await checkAvatarFrames(page, liveAvatar, { mood: "responding" });
   await page.screenshot({ path: "chat-first-text.png" });
   await fixture("start-tool");
   const current = developer.getByRole("button", { name: /实时步骤.*运行测试.*go test.*进行中/ });
   await current.waitFor();
-  await checkTurn("working");
+  await checkAvatarFrames(page, liveAvatar, { mood: "working" });
   if (await timeline.getByText("go test", { exact: true }).count() || await page.getByText("fixture-tool-key").count()) {
     throw new Error("执行中的工具占用了消息行或公开了内部标识");
   }
@@ -130,13 +116,8 @@ async page => {
   if (await timeline.getByText("go test", { exact: true }).count() !== 1) throw new Error("final reply appeared more than once");
   if (await timeline.getByText("先核对导出路径").count()) throw new Error("正式回复未替换临时文字");
   const history = timeline.locator("[data-message]").filter({ hasText: "导出说明.txt" })
-    .getByRole("button", { name: "成员头像 导出开发 · 协作", exact: true }).locator(".avatar-art[data-shape]");
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-  await history.waitFor();
-  if (await history.evaluate(node => node.hasAttribute("data-mood") || node.getAnimations({ subtree: true }).length)) {
-    throw new Error("正式回复仍显示实时头像动作");
-  }
-  await page.emulateMedia({ reducedMotion: null });
+    .getByRole("button", avatarButton);
+  await checkAvatarFrames(page, history, { name: "published" });
   await page.screenshot({ path: "chat-sse-reconnected.png" });
   if (await timeline.getByText(/消息处理中|已交给|本轮运行结束/).count()) throw new Error("重连后出现冗余状态行");
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -199,8 +180,13 @@ async page => {
   await page.reload();
   await failedReply.waitFor();
   if (await timeline.getByText(answer, { exact: true }).count() !== 1) throw new Error("刷新后答复重复");
+  await checkAvatarFrames(page, history, { name: "history" });
   await page.screenshot({ path: "chat-recovered.png" });
   await page.setViewportSize({ width: 1440, height: 490 });
+  await page.waitForFunction(() => {
+    const list = document.querySelector('[aria-label="消息时间线"]');
+    return list.scrollTop > 0 && list.scrollHeight - list.clientHeight - list.scrollTop <= 1;
+  });
   const original = timeline.getByText("请回复一条导出进度样本", { exact: true });
   await original.evaluate(node => node.scrollIntoView({ block: "start" }));
   await latest.waitFor();
