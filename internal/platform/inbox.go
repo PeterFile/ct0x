@@ -17,7 +17,11 @@ func (s *Service) InboxMessages(ctx context.Context, scope domain.Scope, subarea
 		if err := requireActiveScope(r, scope); err != nil {
 			return domain.Page[domain.InboxMessage]{}, err
 		}
-		return r.InboxMessages(domain.LocalUser, scope, subarea, mentions, q)
+		page, err := r.InboxMessages(domain.LocalUser, scope, subarea, mentions, q)
+		for i := range page.Items {
+			displayOwnerAnnouncement(&page.Items[i].Message)
+		}
+		return page, err
 	})
 }
 

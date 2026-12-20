@@ -53,7 +53,11 @@ func (s *Service) MemberWork(ctx context.Context, scope domain.Scope, id domain.
 
 func (s *Service) History(ctx context.Context, scope domain.Scope, q domain.HistoryQuery) (domain.Page[domain.Message], error) {
 	q.IncludeReplySteps = true
-	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Message], error) { return r.History(scope, q) })
+	page, err := view(ctx, s, func(r domain.Reader) (domain.Page[domain.Message], error) { return r.History(scope, q) })
+	for i := range page.Items {
+		displayOwnerAnnouncement(&page.Items[i])
+	}
+	return page, err
 }
 
 func (s *Service) Sessions(ctx context.Context, scope domain.Scope, q domain.PageQuery) (domain.Page[domain.Session], error) {
