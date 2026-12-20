@@ -24,15 +24,13 @@
 .member-row[data-status="left"] { opacity: 0.58; }
 .member-row[data-status="left"] .member-avatar:disabled { opacity: 1; }
 .member-row .member-avatar-menu { align-self: center; padding-top: 0; }
-.member-row .member-avatar, .member-row .member-avatar .avatar-art {
+.member-row .member-avatar {
   width: 28px;
   height: 28px;
   min-height: 0;
   padding: 0;
   border: 0;
   border-radius: 50%;
-}
-.member-row .member-avatar {
   display: grid;
   place-items: center;
   background: transparent;
@@ -222,7 +220,6 @@
 .bot-dialog > header h3 { font-size: var(--text-body); }
 .bot-dialog .bot-form { grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .bot-identity { display: flex; align-items: center; gap: 10px; }
-.bot-identity .avatar-art { flex: none; box-shadow: 0 0 0 3px var(--color-panel); border-radius: 50%; }
 .bot-form .bot-identity input {
   height: 44px;
   font-size: 20px;

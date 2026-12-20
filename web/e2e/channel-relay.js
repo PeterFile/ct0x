@@ -9,15 +9,15 @@ async page => {
     const response = await route.fetch();
     const agents = await response.json();
     await route.fulfill({ response, json: [
-      { id: "codex", name: "Codex", models: [
+      { id: "codex", name: "Codex", install: "unchecked", models: [
         { id: "atlas", name: "Atlas", is_default: true, thinking_levels: ["minimal", "low", "medium", "high", "xhigh"], default_thinking_level: "medium" },
         { id: "atlas-mini", name: "Atlas Mini", thinking_levels: ["low", "high"] },
         { id: "swift", name: "Swift" },
         { id: "legacy", is_hidden: true },
       ] },
-      { id: "claude", name: "Claude Code", models: [{ id: "sonnet", name: "Sonnet", thinking_levels: ["low", "high"] }] },
-      { id: "gemini", name: "Gemini CLI" },
-      { id: "pi", name: "Pi" }, ...agents, { id: "offline", name: "离线测试", install: "missing" },
+      { id: "claude", name: "Claude Code", install: "unchecked", models: [{ id: "sonnet", name: "Sonnet", thinking_levels: ["low", "high"] }] },
+      { id: "gemini", name: "Gemini CLI", install: "unchecked" },
+      { id: "pi", name: "Pi", install: "unchecked" }, ...agents, { id: "offline", name: "离线测试", install: "missing" },
     ] });
   });
   await button("工作区设置").click();
@@ -157,22 +157,36 @@ async page => {
   const panel = page.getByRole("complementary", { name: "频道详情" });
   const avatar = panel.getByRole("button", { name: /^成员头像 codex/ });
   const edit = async () => {
-    await panel.getByRole("button", { name: /^成员头像 codex/ }).click({ button: "right" });
+    await avatar.click({ button: "right" });
     await page.getByRole("menuitem", { name: "更换头像" }).waitFor();
     await page.screenshot({ path: "member-actions.png", animations: "disabled" });
     await page.getByRole("menuitem", { name: "更换头像" }).click();
   };
   await edit();
-  const shape = await panel.getByRole("radio", { name: "尖耳" }).isChecked() ? "云朵" : "尖耳";
-  const tint = await panel.getByRole("radio", { name: "薄荷绿" }).isChecked() ? "藤紫" : "薄荷绿";
+  const editor = panel.getByRole("form", { name: "更换头像" });
+  const choice = name => editor.getByRole("radio", { name, exact: true });
+  const shape = await choice("花瓣").isChecked() ? "云朵" : "花瓣";
+  const tint = await choice("绿色").isChecked() ? "紫色" : "绿色";
   const appearance = item => item.locator(".avatar-art").evaluate(svg => [
-    svg.getAttribute("fill"), svg.querySelector(".avatar-figure > path").getAttribute("d"),
+    svg.getAttribute("fill"), svg.getAttribute("data-shape"),
   ].join(","));
+  const checkPreview = async () => {
+    await editor.getByRole("img", { name: "预览 " + tint + shape }).waitFor();
+    if (await editor.evaluate(form => form.scrollWidth > form.clientWidth ||
+      new Set([...form.querySelectorAll("button")].map(button => button.offsetTop)).size !== 1)) {
+      throw new Error("更换头像超出侧栏或操作按钮换行");
+    }
+  };
   const previous = await appearance(avatar);
   await page.setViewportSize({ width: 390, height: 844 });
-  await panel.getByRole("radio", { name: shape }).check();
-  await panel.getByRole("radio", { name: tint }).check();
-  await panel.getByRole("img", { name: "预览 " + tint + shape }).waitFor();
+  await choice(tint).check();
+  await choice("南瓜").check();
+  if (await editor.getByRole("group", { name: "颜色" }).count() ||
+    await appearance(editor.getByRole("img", { name: "预览 橙色南瓜" })) !== "#FF6700,pumpkin") {
+    throw new Error("南瓜头像未固定为橙色");
+  }
+  await choice(shape).check();
+  await checkPreview();
   await page.screenshot({ path: "avatar-mobile.png" });
   if (await appearance(avatar) !== previous) throw new Error("预览影响已保存头像");
   await button("保存头像").click();
@@ -187,7 +201,7 @@ async page => {
   await button("频道管理").click();
   if (await appearance(avatar) !== chosen) throw new Error("重开后的名单头像未保留");
   await edit();
-  await panel.getByRole("img", { name: "预览 " + tint + shape }).waitFor();
+  await checkPreview();
   await page.screenshot({ path: "avatar-desktop.png" });
   await button("恢复默认").click();
   await button("保存头像").click();

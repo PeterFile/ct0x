@@ -296,7 +296,7 @@ button.danger-ghost:hover:not(:disabled) {
   background: var(--color-hover-strong);
   color: var(--color-heading);
 }
-.avatar-art { border-radius: 50%; }
+.avatar-art:not([data-shape]) { border-radius: 50%; }
 
 :where(dialog) {
   padding: 0;

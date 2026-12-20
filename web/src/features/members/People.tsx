@@ -266,7 +266,7 @@ export function Members({ actions: actionHost, path, members, profiles, provider
           const rect = event.currentTarget.getBoundingClientRect();
           setMenu({ id: member.id, x: rect.left, y: rect.bottom });
         }}>
-        <MemberAvatar member={member} activity={member.status === "active" ? actions.get(member.id) ?? fallback : undefined} onRecipient={() => onMention(member.id)} />
+        <MemberAvatar member={member} size={28} activity={member.status === "active" ? actions.get(member.id) ?? fallback : undefined} onRecipient={() => onMention(member.id)} />
         <div className="member-identity">
           <MemberNameTrigger member={member} onRecipient={() => onMention(member.id)}>
             <MemberName id={member.id}>{member.name || "未命名成员"}</MemberName>
