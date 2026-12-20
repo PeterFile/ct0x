@@ -44,11 +44,11 @@ func runBatchMessages(r domain.Reader, turn domain.Turn) ([]domain.Message, erro
 }
 
 func subareaCard(r domain.Reader, scope domain.Scope, id domain.ID) (contextpack.TaskCard, error) {
-	area, err := r.Task(scope, id)
+	area, err := r.TaskView(scope, id)
 	if err != nil {
 		return contextpack.TaskCard{}, err
 	}
-	card := contextpack.TaskCard{ID: area.ID, Title: textExcerpt(area.Title, 240), Status: area.Status, OwnerID: area.AssigneeMemberID}
+	card := contextpack.TaskCard{ID: area.ID, Title: textExcerpt(area.Title, 240), Status: area.Status, PauseState: area.PauseState, OwnerID: area.AssigneeMemberID}
 	id = area.ActiveAttemptID
 	if id == "" {
 		id = area.CompletedAttemptID
@@ -137,7 +137,7 @@ func (s *Service) loadChatBoard(r domain.Reader, job run, p domain.Policy, input
 	}
 	for _, task := range tasks.Items {
 		input.TaskBoard = append(input.TaskBoard, contextpack.TaskCard{
-			ID: task.ID, Title: textExcerpt(task.Title, 240), Status: task.Status, OwnerID: task.AssigneeMemberID, Team: taskTeams[task.ID],
+			ID: task.ID, Title: textExcerpt(task.Title, 240), Status: task.Status, PauseState: task.PauseState, OwnerID: task.AssigneeMemberID, Team: taskTeams[task.ID],
 		})
 	}
 	return nil

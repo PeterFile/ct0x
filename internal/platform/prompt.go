@@ -248,6 +248,9 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 					return err
 				}
 			}
+			if slices.ContainsFunc(input.TaskBoard, func(card contextpack.TaskCard) bool { return card.PauseState != "" }) {
+				turnInstructions += " In task_board, pause_state=requested is pending, paused confirms a stop. A chat reply cannot stop a separate task or confirm file changes. Do not continue paused work from chat."
+			}
 			if plan.discussion == publicChat {
 				input.ReplyOnly = replyOnly
 				if !replyOnly && input.SubareaID == "" && job.project.RootPath != "" && job.view.mode == originalProject {

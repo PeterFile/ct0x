@@ -3,6 +3,7 @@ package platform_test
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -105,4 +106,36 @@ func TestTaskStateFailureAndReconciliation(t *testing.T) {
 	if err != nil || task.Status != domain.TaskFailed || !task.Startable {
 		t.Fatalf("失败对账状态 %s，可启动 %t，%v", task.Status, task.Startable, err)
 	}
+}
+
+func TestChatBoardReportsPendingAndConfirmedPause(t *testing.T) {
+	f := collaborationSetup(t, false)
+	owner := f.next(t)
+	if _, err := f.s.SetTaskPause(f.ctx, f.scope, f.task.ID, true, key("pause-active")); err != nil {
+		t.Fatal(err)
+	}
+	check := func(state domain.TaskPauseState) {
+		t.Helper()
+		chat := teamChat(t, f, "进度 "+string(state))
+		turn := readTurn(t, chat.request)
+		var snapshot struct {
+			Board []domain.Task `json:"task_board"`
+		}
+		if err := json.Unmarshal([]byte(chat.request.Prompt), &snapshot); err != nil {
+			t.Fatal(err)
+		}
+		if len(snapshot.Board) != 1 || snapshot.Board[0].PauseState != state || snapshot.Board[0].ID != f.task.ID ||
+			!strings.Contains(turn.Instructions, "A chat reply cannot stop a separate task") {
+			t.Fatalf("缺少本轮暂停依据：%+v", snapshot.Board)
+		}
+		close(chat.release)
+		f.waitForSettled(t, chat.identity.TurnID)
+	}
+	check(domain.TaskPauseRequested)
+	owner.outcome <- domain.RunAborted
+	waitFor(t, func() bool {
+		task, err := f.s.Task(f.ctx, f.scope, f.task.ID)
+		return err == nil && task.PauseState == domain.TaskPaused
+	})
+	check(domain.TaskPaused)
 }
