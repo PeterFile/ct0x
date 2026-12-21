@@ -87,6 +87,7 @@ it("区分本轮差异和续办工作树的合入去向，待核对时不报成�
   const view = render(<ChangeSummary run={pending} />);
   const summary = screen.getByRole("button", { name: /3 个文件有变更/ });
   expect(summary).toHaveTextContent("续办工作树合入待核对");
+  expect(summary).toHaveTextContent("目标 work/result");
   expect(summary).not.toHaveTextContent("已合入");
   const applied = { ...pending, continuation: { ...pending.continuation, application: "applied" as const } };
   view.rerender(<ChangeSummary run={applied} />);
@@ -98,6 +99,40 @@ it("区分本轮差异和续办工作树的合入去向，待核对时不报成�
   expect(dialog).toHaveTextContent("续办时可能已修改或删除本轮内容");
   expect(dialog).toHaveTextContent("续办尝试continued");
   expect(dialog).toHaveTextContent("执行尝试attempt");
+});
+
+it("保留已知增删和真实零行，区分行数未知、补丁截断、冲突副本与二进制", () => {
+  const missing = { ...run.files[1], partial: true };
+  const conflict = { ...run.files[0], key: "other", additions: 345, attribution: "conflict" as const };
+  const view = render(<ChangeSummary run={{ ...run, partial: true, files: [
+    missing, { ...run.files[0], partial: true }, conflict, run.files[2],
+  ] }} />);
+  const summary = screen.getByRole("button", { name: /1 个文件有冲突.*3 个文件有变更/ });
+  expect(summary).toHaveTextContent(/已知\s*\+2\s*−1/);
+  expect(summary).toHaveTextContent("部分行数未知");
+  expect(summary).toHaveTextContent("记录不完整");
+  expect(summary).toHaveTextContent("冲突文件未写入原目录");
+  expect(summary).not.toHaveTextContent("345");
+  view.rerender(<ChangeSummary run={{ ...run, files: [missing, run.files[2]] }} />);
+  expect(summary).toHaveTextContent("行数未知");
+  expect(summary).not.toHaveTextContent(/\+0|−0/);
+  view.rerender(<ChangeSummary run={{ ...run, files: [run.files[1], run.files[2]] }} />);
+  expect(summary).toHaveTextContent(/\+0\s*−0/);
+  expect(summary).not.toHaveTextContent("未知");
+  view.rerender(<ChangeSummary run={{ ...run, files: [run.files[2]] }} />);
+  expect(summary).not.toHaveTextContent(/未知|\+0|−0/);
+});
+
+it("核对中的本轮与续办保留各自分支，逐文件观察优先于整轮归属", () => {
+  render(<ChangeSummary run={{ ...run, attribution: "isolated", application: "confirmed", branch: "review/current",
+    continuation: { attempt_id: "later", application: "applied", branch: "review/next" },
+    files: [{ ...run.files[0], attribution: "observed" }] }} />);
+  const button = screen.getByRole("button", { name: /1 个文件有变更/ });
+  expect(button).toHaveTextContent("本轮工作树合入待核对 · 目标 review/current");
+  expect(button).toHaveTextContent("续办工作树已合入 review/next");
+  expect(button).not.toHaveTextContent("已合入 review/current");
+  expect(button).toHaveTextContent("归属不确定");
+  expect(button).not.toHaveTextContent("小白的改动");
 });
 
 it("按接口上限分批读取，不给普通聊天放空摘要", async () => {

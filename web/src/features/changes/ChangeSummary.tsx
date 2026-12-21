@@ -11,27 +11,41 @@ export type ChangeProps = { run: RunChanges; onLocate?: (messageId: string) => v
 export function LineCounts({ files }: { files: FileChange[] }) {
   let added = 0;
   let deleted = 0;
-  let text = false;
+  let known = false;
+  let unknown = false;
   for (const file of files) {
     if (file.binary) continue;
-    if (file.partial && !file.additions && !file.deletions) return <small>行数未知</small>;
-    text = true;
+    if (file.partial && !file.additions && !file.deletions ||
+        !Number.isSafeInteger(file.additions) || file.additions < 0 ||
+        !Number.isSafeInteger(file.deletions) || file.deletions < 0) {
+      unknown = true;
+      continue;
+    }
+    known = true;
     added += file.additions;
     deleted += file.deletions;
   }
-  return text ? <span className="change-counts">
-    <span>+{added}</span><span>−{deleted}</span>
-  </span> : null;
+  if (!known) return unknown ? <small>行数未知</small> : null;
+  return <>
+    <span className="change-counts">
+      {unknown && <span>已知</span>}<span>+{added}</span><span>−{deleted}</span>
+    </span>
+    {unknown && <small>部分行数未知</small>}
+  </>;
+}
+
+function destination(application: RunChanges["application"], branch?: string) {
+  if (application === "applied") return "工作树已合入" + (branch ? " " + branch : "");
+  if (application === "confirmed") return "工作树合入待核对" + (branch ? " · 目标 " + branch : "");
+  return "工作树未合入";
 }
 
 function worktreeSource(run: RunChanges) {
-  let direct = "工作树未合入";
-  if (run.application === "applied") direct = run.branch ? "工作树已合入 " + run.branch : "工作树已合入";
-  if (run.application === "confirmed") direct = "工作树合入待核对";
+  const direct = destination(run.application, run.branch);
   if (!run.continuation) return direct;
   const { application, branch } = run.continuation;
   const current = run.application === "applied" || run.application === "confirmed" ? "本轮" + direct : "本轮未直接合入";
-  return current + " · " + (application === "applied" ? "续办工作树已合入 " + branch : "续办工作树合入待核对");
+  return current + " · 续办" + destination(application, branch);
 }
 
 export function changeOverview(run: RunChanges) {
@@ -46,7 +60,8 @@ export function changeOverview(run: RunChanges) {
     source.push(changed.length ? "冲突文件未写入原目录" : "未写入原目录");
     if (changed.some(file => file.attribution !== "isolated")) source.push("部分文件归属不确定");
   } else {
-    source.push(run.attribution === "isolated" ? (run.member_name || run.member_id) + "的改动" : "运行期间观察到，归属不确定");
+    const attributed = run.attribution === "isolated" && changed.every(file => file.attribution === "isolated");
+    source.push(attributed ? (run.member_name || run.member_id) + "的改动" : "运行期间观察到，归属不确定");
   }
   if (run.source === "native") source.push(statuses[run.run_state]);
   return { label, source: source.filter(Boolean).join(" · "), counts: <LineCounts files={changed} /> };
@@ -58,11 +73,12 @@ export function ChangeSummary({ run, onLocate }: ChangeProps) {
   const { counts, source, label } = changeOverview(run);
   return <>
     <button type="button" className="change-summary" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-      <Icon name="file" size={16} />
-      <span>{label}</span>
-      {counts}
-      {run.partial && <small>记录不完整</small>}
-      <span className="change-source">{source}</span>
+      <span className="change-content">
+        <span className="change-total"><Icon name="file" size={16} />{label}</span>
+        {counts}
+        {run.partial && <small>记录不完整</small>}
+        <span className="change-source">{source}</span>
+      </span>
       <Icon name="expand" size={14} />
     </button>
     {open && <Suspense fallback={<span role="status">正在打开变更…</span>}>
