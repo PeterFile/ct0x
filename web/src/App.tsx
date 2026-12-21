@@ -653,7 +653,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       <span className="notification-count" role="status" aria-live="off" aria-label={`${journalItem.label}：${journalItem.reminder}`}>{journalItem.reminder}</span>
     </button>}
   </nav> : null;
-  const projectTools = Operations && path ? <ProjectTools key={path} labels={channelOperations} current={panel}
+  const projectTools = Operations && path ? <ProjectTools key={`${path}:tools`} labels={channelOperations} current={panel}
     compact={mobile || space !== "wide"} select={key => {
       setPanel(panel === key ? undefined : key);
       setPane("chat");
