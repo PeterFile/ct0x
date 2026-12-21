@@ -497,6 +497,50 @@ it("普通路由不产生状态行，保留异常、补充和排队的独立事�
   expect(within(rows[2]).queryByText("系统")).toBeNull();
 });
 
+it("重新安排只沿用最近一次安排，未知结果锁定原请求并允许同键核对", async () => {
+  const original: Message = { ...message, content: "请 @林青 核实", source_kind: "local_user_chat", sender_id: "user",
+    recipient_member_ids: ["a"], route: { status: "unavailable", detail: "上次安排失败" } };
+  const posts: { path: string; key: string | null; body: unknown }[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (path: string, init: RequestInit) => {
+    if (init.method !== "POST") return page(original);
+    posts.push({ path, key: new Headers(init.headers).get("Idempotency-Key"), body: JSON.parse(String(init.body)) });
+    if (posts.length === 1) return Response.json({ error: { message: "改派请求被拒绝" } }, { status: 403 });
+    if (posts.length === 2) throw new TypeError("断线");
+    return Response.json({ message: { ...original, route: { status: "resolved", queue_state: "queued", recipient_member_ids: ["b"] } } });
+  }));
+  openChat();
+  fireEvent.click(await screen.findByRole("button", { name: "重新安排" }));
+  expect(screen.getByLabelText("重新安排给")).toHaveDisplayValue("沿用上次安排");
+  expect(screen.getByLabelText("重新安排给")).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "确认安排" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("改派请求被拒绝");
+  expect(posts[0].body).toEqual({});
+  expect(screen.getByText(/上次安排失败/)).toBeVisible();
+  fireEvent.change(screen.getByLabelText("重新安排给"), { target: { value: "b" } });
+  fireEvent.click(screen.getByRole("button", { name: "确认安排" }));
+  expect(await screen.findByText("原请求收件人 李彤")).toBeVisible();
+  expect(screen.getByRole("alert")).toHaveTextContent("写入结果未知");
+  expect(screen.queryByRole("combobox")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "取消" }));
+  expect(screen.getByRole("button", { name: "核对原安排" })).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "核对原安排" }));
+  expect(screen.queryByRole("combobox")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "重试原安排" }));
+  await screen.findByText("李彤 · 排队中");
+  expect(posts).toHaveLength(3);
+  expect(posts[1]).toMatchObject({ path: "/api/v1/projects/p1/channels/c1/messages/m1/reroute", body: { recipient_member_ids: ["b"] } });
+  expect(posts[1].key).toBeTruthy();
+  expect(posts[2]).toEqual(posts[1]);
+});
+
+it.each(["pending", "sending", "unknown"] as const)("本轮补充 %s 不得重新安排", async steer_state => {
+  const item: Message = { ...message, source_kind: "local_user_chat", sender_id: "user", route: { status: "unavailable", steer_state } };
+  vi.stubGlobal("fetch", async () => page(item));
+  openChat();
+  await screen.findByText(item.content);
+  expect(screen.queryByRole("button", { name: "重新安排" })).toBeNull();
+});
+
 it("建频道的管理员通知可以打开助手资料卡", async () => {
   const content = "已创建管理员 Bot「" + member.name + "」，已加入频道";
   const notice: Message = { ...message, sender_id: member.id, source_kind: "platform", content };

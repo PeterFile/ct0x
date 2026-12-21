@@ -295,6 +295,7 @@
   font-size: var(--text-compact);
   line-height: 18px;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .composer-arranging {
   display: inline-flex;
@@ -357,14 +358,22 @@
   color: var(--color-warning);
 }
 .message-reroute {
-  max-width: 22rem;
-  margin-top: 8px;
-  padding: 12px;
-  background: var(--color-surface);
-  border: var(--border-rule);
-  border-radius: var(--radius-control);
+  width: min(100%, 22rem);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: var(--space-2);
+  padding-left: 10px;
+  gap: 6px;
+  border-left: 2px solid var(--color-rule-strong);
+  font-size: var(--text-compact);
+  overflow-wrap: anywhere;
 }
-.message-reroute select { max-width: 100%; }
+.message-reroute select { width: 100%; min-width: 0; max-width: 100%; }
+.message-reroute .button-row { justify-content: flex-end; gap: 6px; }
+.message-reroute :is(label, p, .button-row) { min-width: 0; }
+.message-reroute strong { font-weight: var(--weight-medium); color: var(--color-warning); }
+.message-reroute [role=alert] { color: var(--color-danger); }
+.message-reroute .button-row button { min-height: 32px; }
 
 .message-footer, .message-buttons { display: contents; }
 .message-footer > .reply-progress { grid-column: 2; margin-top: 6px; overflow-wrap: anywhere; }
