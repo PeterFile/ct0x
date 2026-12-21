@@ -30,10 +30,10 @@ type UsageCall struct {
 type UsageQuery struct {
 	PageQuery
 	Scope
-	TaskID, MemberID, SessionID, RunID ID
-	Model                              string
-	MissingModel                       bool
-	From, To                           time.Time
+	TaskID, MemberID, SessionID, RunID, AccountID ID
+	Model                                         string
+	MissingModel                                  bool
+	From, To                                      time.Time
 }
 
 type UsageSource struct {
@@ -49,6 +49,8 @@ type UsageSource struct {
 	MessageID      ID     `json:"message_id,omitempty"`
 	ReplyMessageID ID     `json:"reply_message_id,omitempty"`
 	ProviderID     string `json:"provider_id"`
+	AccountID      ID     `json:"account_id"`
+	AccountName    string `json:"account_name"`
 }
 
 type UsageReceipt struct {

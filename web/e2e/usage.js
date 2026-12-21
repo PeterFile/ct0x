@@ -33,6 +33,11 @@ async page => {
   const channel = await (await channelRead).json();
   if (channel.totals.calls !== 4 || channel.totals.aggregates !== 0) throw Error("同名频道被错误合并");
   await usage.getByText("11,043", { exact: true }).first().waitFor();
+  await usage.getByLabel("排行维度").selectOption("account");
+  const accountRead = read(params => params.get("account_id") === "host:test" && params.get("channel_id") === target.channel_id);
+  await button(ranking, /本机配置/).click();
+  const account = await (await accountRead).json();
+  if (account.totals.actual_usd !== 0.023 || account.items.some(row => row.account_name !== "本机配置")) throw Error("按账号筛选后金额或归属错误");
   await usage.getByLabel("排行维度").selectOption("model");
   await button(ranking, /atlas\/large/).click();
   await usage.getByText("6,570", { exact: true }).first().waitFor();
@@ -49,6 +54,7 @@ async page => {
   await page.screenshot({ path: "usage-mobile-summary.png" });
   await ledger.getByText("小雨 · atlas/large").first().click();
   await ledger.getByText("2,410", { exact: true }).waitFor();
+  await ledger.getByText("账号 · 本机配置", { exact: true }).first().waitFor();
   await button(ledger, "查看答复").waitFor();
   if (await usage.evaluate(region => region.scrollWidth > region.clientWidth)) throw Error("窄屏明细横向溢出");
   await button(ledger, "定位消息").first().focus();

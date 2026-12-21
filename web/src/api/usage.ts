@@ -1,10 +1,11 @@
 import type { ID, Page, PageQuery, Scope, Timestamp } from "./types";
 
-export type UsageDimension = "project" | "channel" | "task" | "member" | "model" | "session";
+export type UsageDimension = "project" | "channel" | "task" | "member" | "account" | "model" | "session";
 
 export type UsageQuery = PageQuery & Partial<Scope> & {
   task_id?: ID;
   member_id?: ID;
+  account_id?: ID;
   session_id?: ID;
   run_id?: ID;
   model?: string;
@@ -44,6 +45,8 @@ export type UsageRow = UsageCall & Required<Scope> & {
   message_id?: ID;
   reply_message_id?: ID;
   provider_id: string;
+  account_id?: ID;
+  account_name?: string;
 };
 
 export interface UsageTotals extends UsageTokens {

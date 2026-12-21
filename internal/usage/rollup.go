@@ -59,7 +59,7 @@ func (l *Ledger) count(r domain.UsageRow, groups receiptGroups) {
 		}
 		if m[id] == nil {
 			entry := &domain.UsageShare{ID: id, Name: name}
-			if by != "model" && by != "project" {
+			if by != "model" && by != "project" && by != "account" {
 				entry.ProjectID, entry.ProjectName = r.ProjectID, r.ProjectName
 				if by != "channel" {
 					entry.ChannelName = r.ChannelName
@@ -80,6 +80,7 @@ func (l *Ledger) count(r domain.UsageRow, groups receiptGroups) {
 	share("member", string(r.MemberID), r.MemberName)
 	share("session", string(r.SessionID), string(r.SessionID))
 	share("model", r.Model, r.Model)
+	share("account", string(r.AccountID), r.ProviderID+" · "+r.AccountName)
 }
 
 func (l *Ledger) sum() {
@@ -98,7 +99,7 @@ func (l *Ledger) sum() {
 	}
 	slices.SortFunc(l.report.Days, func(a, b domain.UsageDay) int { return strings.Compare(a.Date, b.Date) })
 	l.report.Rankings = map[string][]domain.UsageShare{}
-	for _, by := range []string{"project", "channel", "task", "member", "model", "session"} {
+	for _, by := range []string{"project", "channel", "task", "member", "account", "model", "session"} {
 		l.report.Rankings[by] = ranked(l.shares[by])
 	}
 }

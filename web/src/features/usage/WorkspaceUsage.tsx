@@ -5,7 +5,7 @@ import { count, UsageRecords, UsageSummary } from "./UsageFacts";
 
 type Period = { from: string; to: string };
 type Selection = Partial<Record<UsageDimension, UsageShare>>;
-const labels = { project: "项目", channel: "频道", task: "任务", member: "成员", model: "模型", session: "会话" };
+const labels = { project: "项目", channel: "频道", task: "任务", member: "成员", account: "账号", model: "模型", session: "会话" };
 const dimensions = Object.keys(labels) as UsageDimension[];
 
 function recent(length: number): Period {
