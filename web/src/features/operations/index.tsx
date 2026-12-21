@@ -1,7 +1,7 @@
 import { type ReactNode, lazy, Suspense, useState } from "react";
 import { Icon } from "../../Icon";
 import type { Scope } from "../../api/types";
-import { type PanelContext, useWrite } from "./shared";
+import { type PanelContext, ResourceScope, useWrite } from "./shared";
 import { Tasks } from "./tasks";
 import { ProjectChanges } from "../changes/ChangeHistory";
 import { Experiences, Skills } from "./library";
@@ -39,20 +39,27 @@ function OperationsView({ navigation, section, onClose, closeLabel, ...context }
   const write = useWrite(context.request, () => setLocalRevision(previous => previous + 1));
   const [title, View, required] = sections[section];
   const missing = required !== "global" && !hasScope(context.scope, required);
-  const close = closeLabel ?? `关闭${title}`;
+  const pageName = section === "skills" && context.scope ? "项目技能" : title;
+  const resource = context.scope && (section === "changes" || section === "experiences" || section === "skills");
+  const close = closeLabel ?? `关闭${pageName}`;
   return <div className="ops" data-section={section}>
     <header className="ops-header">
       <div className="ops-title">
         {navigation ?? <>
           <Icon name={section} />
-          <h2>{section === "skills" && context.scope ? "项目技能" : title}</h2>
+          <h2>{pageName}</h2>
           {context.terminalLocation && <span className="muted" title={context.terminalLocation}>{context.terminalLocation}</span>}
         </>}
-        {onClose && <button type="button" className="icon-button" onClick={onClose} aria-label={close} data-tip={close}><Icon name="close" /></button>}
+        {onClose && <button type="button" className="icon-button" onClick={onClose} aria-label={close}
+          aria-description={resource ? pageName : undefined} data-tip={resource ? "关闭" + pageName : close}><Icon name="close" /></button>}
       </div>
       {section !== "reconcile" && write.feedback}
     </header>
     <div className="ops-body">
+      {resource && context.readOnly && <p className="resource-archive" role="status">
+        {context.archivedScope === "project" ? "项目" : "频道"}已归档，历史记录只读。
+      </p>}
+      {!missing && section === "changes" && <ResourceScope context={context} crossChannel />}
       {missing ? <p>{required === "channel" ? "请先打开频道。" : "请先打开项目。"}</p> :
         <Suspense fallback={<p role="status">正在载入…</p>}>
           <View context={{ ...context, revision: context.revision + localRevision }} write={write} />

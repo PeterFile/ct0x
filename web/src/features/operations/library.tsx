@@ -8,7 +8,7 @@ import type {
 } from "../../api/types";
 import {
   channelPath, Check, Data, Facts, Field, Form, id, memberOptions, optional, PickList,
-  projectPath, query, RecordView, scopedQuery, Search, Select, Submit, TechnicalFacts, timestamp, usePage, useRead, value, type PanelContext, type Write,
+  projectPath, query, RecordView, ResourceScope, scopedQuery, Search, Select, Submit, TechnicalFacts, timestamp, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 
 type ViewProps = { context: PanelContext; write: Write };
@@ -24,10 +24,12 @@ export function Skills({ context, write }: ViewProps) {
   }));
   const detail = useRead<SkillSnapshot>(context, selected ? scopedQuery(path + "/" + id(selected), context.scope) : undefined);
   const skill = detail.data;
+  const projectOnly = skill?.project_id && skill.project_id === context.scope?.project_id && !skill.channel_id;
+  const archivedDraft = !!context.readOnly && !(projectOnly && context.archivedScope === "channel");
   return <RecordView listLabel="技能列表" detailLabel="技能详情" createLabel={context.scope?.channel_id ? "新建技能草稿" : undefined}
+    toolbar={context.scope && <ResourceScope context={context} />} showCreateLabel createDisabled={context.readOnly}
     selected={selected} onSelect={setSelected} list={<>
-      {context.scope?.channel_id && <p className="muted">仅显示当前频道可查看的技能。</p>}
-      <Search scope={context.scope?.channel_id ? "项目技能" : "技能库"} label="技能关键词" action="搜索技能" keyword={keyword}
+      <Search scope={context.scope?.channel_id ? "项目技能" : "技能库"} showScope={!context.scope} label="技能关键词" action="搜索技能" keyword={keyword}
         onSearch={q => { setKeyword(q); setSelected(undefined); }} />
       <Data {...skills} label="技能列表">
         <PickList icon="skills" items={skills.data?.items ?? []} selected={selected} onPick={item => setSelected(item.id)}
@@ -50,7 +52,7 @@ export function Skills({ context, write }: ViewProps) {
         ]} />
         {skill.content !== undefined && <pre>{skill.content}</pre>}
         {skill.source === "project_draft" && skill.content !== undefined && <details><summary>提升为全局技能</summary>
-          <Form onSubmit={async () => {
+          <Form readOnly={archivedDraft} onSubmit={async () => {
             const body: SkillInput = {
               name: skill.name, content: "", project_id: skill.project_id, channel_id: skill.channel_id, promote_from: skill.id,
             };
@@ -61,7 +63,7 @@ export function Skills({ context, write }: ViewProps) {
             <Submit label="确认提升" busy={write.busy} primary />
           </Form>
         </details>}
-      </>}</Data> : context.scope?.channel_id ? <Form onSubmit={async data => {
+      </>}</Data> : context.scope?.channel_id ? <Form readOnly={!!context.readOnly} onSubmit={async data => {
         const body: SkillInput = {
           name: value(data, "name"), content: String(data.get("content") ?? ""),
           project_id: context.scope?.project_id, channel_id: context.scope?.channel_id,
@@ -84,9 +86,9 @@ export function Experiences({ context, write }: ViewProps) {
   const experiences = usePage<ProjectExperience>(context, query(path, { channel_id: scope.channel_id, q: keyword }));
   const item = experiences.data?.items.find(experience => experience.id === selected);
   return <RecordView listLabel="经验列表" detailLabel="经验详情" createLabel={scope.channel_id ? "新建经验" : undefined}
+    toolbar={<ResourceScope context={context} />} showCreateLabel createDisabled={context.readOnly}
     selected={selected} onSelect={setSelected} list={<>
-      {scope.channel_id && <p className="muted">仅显示当前频道可查看的项目经验。</p>}
-      <Search scope="项目经验" label="问题、组件或版本" action="搜索项目经验" keyword={keyword}
+      <Search scope="项目经验" showScope={false} label="问题、组件或版本" action="搜索项目经验" keyword={keyword}
         onSearch={q => { setKeyword(q); setSelected(undefined); }} />
       <Data {...experiences} label="项目经验">
         <PickList icon="experiences" items={experiences.data?.items ?? []} selected={selected} onPick={record => setSelected(record.id)}
@@ -107,7 +109,7 @@ export function Experiences({ context, write }: ViewProps) {
 function NewExperience({ context, write, scope, path, onSaved }: ViewProps & {
   scope: Scope; path: string; onSaved: (record: ProjectExperience) => void;
 }) {
-  return <Form onSubmit={async data => {
+  return <Form readOnly={!!context.readOnly} onSubmit={async data => {
     if (!scope.channel_id) return;
     const body: ExperienceInput = {
       channel_id: scope.channel_id,
@@ -280,7 +282,7 @@ function ExperienceDetails({ item, path, context, write }: ViewProps & { item: P
     {retired?.task_id && retired.report_id &&
       <ExperienceReport context={context} scope={scope} label="查看停用报告" task={retired.task_id} report={retired.report_id} />}
     {!item.retired_at && <details><summary className="danger">停用经验</summary>
-      <Form onSubmit={data => {
+      <Form readOnly={!!context.readOnly} onSubmit={data => {
         const body: RetireExperienceInput = {
           retirement_message_id: value(data, "retirement_message_id"), replacement_version: optional(data, "replacement_version"),
           ...experienceSources(data),
@@ -302,7 +304,7 @@ function ShareExperience({ item, scope, path, context, write }: ViewProps & { it
   const recipients = memberOptions(people);
   return <details>
     <summary>发送经验给成员</summary>
-    <Form onSubmit={data => {
+    <Form readOnly={!!context.readOnly} onSubmit={data => {
       const recipient = value(data, "recipient_member_id");
       if (!recipients.some(([id]) => id === recipient)) return;
       const body: ShareExperienceInput = { channel_id: scope.channel_id, recipient_member_id: recipient };
