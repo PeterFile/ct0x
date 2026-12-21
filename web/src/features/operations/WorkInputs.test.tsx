@@ -53,8 +53,8 @@ it("历史保留零版本与原始时刻，影响不靠版本推测，翻页不�
   expect(screen.getByText("任务版本 2")).toBeVisible();
   expect(screen.getByRole("button", { name: /记录于/ })).toHaveAttribute("data-tip", expect.stringContaining(base.created_at));
   expect(screen.getAllByText("约束变更影响")).toHaveLength(1);
-  expect(screen.getByText(/identical-a/)).toBeVisible();
-  expect(screen.getByText(/identical-b/)).toBeVisible();
+  expect(screen.getByText(/任务 · identical-a/)).toBeVisible();
+  expect(screen.getByText(/任务 · identical-b/)).toBeVisible();
   click("输入标识");
   expect(screen.getByText("source")).toBeVisible();
   fireEvent.click(screen.getAllByText("影响标识")[1]);
