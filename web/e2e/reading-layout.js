@@ -4,6 +4,7 @@ async page => {
   const handle = pane => page.locator('.pane-divider[data-pane="' + pane + '"]');
   const resize = async width => {
     await page.setViewportSize({ width, height: 900 });
+    await right.waitFor({ state: width < 704 ? "detached" : "visible" });
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   };
   const results = [];
@@ -46,6 +47,7 @@ async page => {
       state.gap !== null && Math.abs(state.gap - 8) > 1 ||
       state.columns.some(c => c.delta > 1 || c.width > 784 || c.size !== "15px")) throw Error(JSON.stringify(results.at(-1)));
     if (width >= 1024 && new Set(state.headers.map(([, bottom]) => bottom)).size > 1) throw Error("多栏头部未对齐");
+    if (width >= 704 && (state.columns.length !== 2 || state.gap === null)) throw Error("独立讨论区未恢复");
   }
   if (JSON.stringify(saved) !== JSON.stringify(await prefs())) throw Error("临时约束覆盖分栏宽度");
   if (await draft(left).inputValue() !== "频道阅读点和主草稿" || await draft(right).inputValue() !== "子区草稿") throw Error("草稿未恢复");
@@ -61,5 +63,5 @@ async page => {
     duration: getComputedStyle(el).transitionDuration,
   }));
   if (!motion.reduced || motion.duration.split(",").some(t => parseFloat(t) !== 0)) throw Error("减少动态效果未生效");
-  return { saved, reset, results, focus };
+  return { saved, reset, results, focus, motion };
 }
