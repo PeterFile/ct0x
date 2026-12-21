@@ -39,7 +39,7 @@ browser run-code "async page => { const [project, channel, task, evidence, state
   const patch = review.getByRole("link", { name: "导出 .patch", exact: true });
   await patch.waitFor();
   const reviewed = new URL(await patch.getAttribute("href"), page.url()).searchParams.get("revision");
-  await review.getByRole("button", { name: "合回分支", exact: true }).click();
+  await review.getByRole("button", { name: "选择合回方式", exact: true }).click();
   const mode = review.getByLabel("合入方式");
   if (await mode.inputValue() !== "new_branch") throw new Error("new branch was not recommended");
   const planRead = page.waitForResponse(response =>
@@ -70,7 +70,10 @@ browser run-code "async page => { const [project, channel, task, evidence, state
   await page.screenshot({ path: evidence + "/three-way-mobile.png" });
   if (state !== "ready") {
     if (!await confirm.isDisabled()) throw new Error("blocked plan allowed apply");
+    await review.getByRole("button", { name: "补丁", exact: true }).click();
     await patch.waitFor();
+    if (new URL(await patch.getAttribute("href"), page.url()).searchParams.get("revision") !== reviewed) throw Error("patch version changed");
+    await page.keyboard.press("Escape");
     await mode.selectOption("new_branch");
     await review.getByLabel("新分支名称").waitFor();
     return "three-way preview passed";

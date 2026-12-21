@@ -40,7 +40,7 @@ async page => {
     await diff.getByText("原始标题", { exact: true }).waitFor();
     await diff.getByText(text, { exact: true }).waitFor();
     await page.screenshot({ path: text + ".png" });
-    await button(dialog, "合回分支").click();
+    await button(dialog, "选择合回方式").click();
     await dialog.getByLabel("合入方式").selectOption("three_way");
   };
   const confirm = button(dialog, "确认合回");

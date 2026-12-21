@@ -102,7 +102,7 @@ const readyMerge = {
 const mergeQuery = "?revision=reviewed-revision";
 
 function previewThreeWay(dialog: ReturnType<typeof within>) {
-  fireEvent.click(dialog.getByRole("button", { name: "合回分支" }));
+  fireEvent.click(dialog.getByRole("button", { name: "选择合回方式" }));
   expect(dialog.getByLabelText("合入方式")).toHaveValue("new_branch");
   fireEvent.change(dialog.getByLabelText("合入方式"), { target: { value: "three_way" } });
 }
@@ -328,7 +328,7 @@ describe("运维面板出站请求", () => {
     const fileReads = () => request.mock.calls.filter(([path]) => path.includes("/worktree/file?")).length;
     const readsBeforeApply = fileReads();
 
-    fireEvent.click(dialog.getByRole("button", { name: "合回分支" }));
+    fireEvent.click(dialog.getByRole("button", { name: "选择合回方式" }));
     expect(request.mock.calls.some(([path]) => path.endsWith("/apply-worktree"))).toBe(false);
     fireEvent.click(dialog.getByRole("button", { name: "确认合回" }));
     expect(await dialog.findByText("已合回 master。")).toBeVisible();
@@ -351,7 +351,7 @@ describe("运维面板出站请求", () => {
     fireEvent.click(dialog.getByRole("button", { name: "重新读取变更" }));
     expect(await dialog.findByRole("alert")).toHaveTextContent("变更更新失败，仍显示上次预览：当前执行不可用。");
     expect(dialog.getByText("updated note")).toBeVisible();
-    expect(dialog.queryByRole("button", { name: "合回分支" })).toBeNull();
+    expect(dialog.queryByRole("button", { name: "选择合回方式" })).toBeNull();
     expect(dialog.queryByRole("button", { name: "复制补丁" })).toBeNull();
     expect(dialog.queryByRole("link", { name: "导出 .patch" })).toBeNull();
     unavailable = false;
@@ -375,12 +375,12 @@ describe("运维面板出站请求", () => {
       return { branch: "master", applied: true };
     });
     await dialog.findByText("first visible change");
-    fireEvent.click(dialog.getByRole("button", { name: "合回分支" }));
+    fireEvent.click(dialog.getByRole("button", { name: "选择合回方式" }));
     fireEvent.click(dialog.getByRole("button", { name: "确认合回" }));
     expect(await dialog.findByText("合回条件已变化。请重新核对当前变更。")).toBeVisible();
     expect(await dialog.findByText("newly reviewed change")).toBeVisible();
     expect(dialog.queryByRole("button", { name: "确认合回" })).toBeNull();
-    fireEvent.click(dialog.getByRole("button", { name: "合回分支" }));
+    fireEvent.click(dialog.getByRole("button", { name: "选择合回方式" }));
     fireEvent.click(dialog.getByRole("button", { name: "确认合回" }));
     expect(await dialog.findByText("已合回 master。")).toBeVisible();
     expect(request).toHaveBeenCalledWith(endpoint + "/apply-worktree", {
@@ -398,7 +398,7 @@ describe("运维面板出站请求", () => {
       return { branch: "reviewed/fix", applied: true };
     });
     await dialog.findByText("first visible change");
-    fireEvent.click(dialog.getByRole("button", { name: "合回分支" }));
+    fireEvent.click(dialog.getByRole("button", { name: "选择合回方式" }));
     expect(dialog.getByLabelText("合入方式")).toHaveValue("new_branch");
     expect(dialog.getByLabelText("提交作者")).toHaveValue("仓库作者");
     expect(dialog.getByLabelText("提交说明")).toHaveValue("修复导出");
@@ -425,7 +425,7 @@ describe("运维面板出站请求", () => {
     previewThreeWay(dialog);
     const confirm = dialog.getByRole("button", { name: "确认合回" });
     expect(confirm).toBeDisabled();
-    expect(await dialog.findByText("可以将审阅变更三方合并到当前分支。")).toBeVisible();
+    expect(await dialog.findByText(/可合入.*仍需确认/)).toBeVisible();
     expect(request).toHaveBeenCalledWith(endpoint + "/worktree/three-way" + mergeQuery, { signal: expect.any(AbortSignal) });
     expect(request.mock.calls.some(([path]) => path.endsWith("/apply-worktree"))).toBe(false);
     fireEvent.change(dialog.getByLabelText("提交说明"), { target: { value: "合并后的说明" } });
@@ -489,14 +489,14 @@ describe("运维面板出站请求", () => {
     }, { [mergeQuery]: () => plan });
     await dialog.findByText(advancedPreview.current_blocked);
     previewThreeWay(dialog);
-    await dialog.findByText("可以将审阅变更三方合并到当前分支。");
+    await dialog.findByText(/可合入.*仍需确认/);
     fireEvent.click(dialog.getByRole("button", { name: "确认合回" }));
     expect(await dialog.findByText("合回条件已变化。请重新核对当前变更。")).toBeVisible();
     expect(dialog.queryByRole("button", { name: "确认合回" })).toBeNull();
     await dialog.findByText(advancedPreview.current_blocked);
     previewThreeWay(dialog);
     expect(dialog.getByRole("button", { name: "确认合回" })).toBeDisabled();
-    await dialog.findByText("可以将审阅变更三方合并到当前分支。");
+    await dialog.findByText(/可合入.*仍需确认/);
     fireEvent.click(dialog.getByRole("button", { name: "确认合回" }));
     expect(await dialog.findByText("已合回 master。")).toBeVisible();
     expect(request).toHaveBeenCalledWith(endpoint + "/apply-worktree", { method: "POST", body: expect.objectContaining({
@@ -525,7 +525,7 @@ describe("运维面板出站请求", () => {
     }), vi.fn());
     expect(await dialog.findByText("本次任务仍有待处理的工作或待核对的写入")).toBeVisible();
     expect(await dialog.findByText("second visible change")).toBeVisible();
-    expect(dialog.queryByRole("button", { name: "合回分支" })).toBeNull();
+    expect(dialog.queryByRole("button", { name: "选择合回方式" })).toBeNull();
   });
 
   it("差异与新合回权限不可用时，按已确认版本对账并展示回执", async () => {
@@ -536,15 +536,15 @@ describe("运维面板出站请求", () => {
       preview.reconcile_needed = false;
       return { branch: "master", applied: true };
     });
-    expect(await dialog.findByText("已确认的合回尚无最终回执。对账会核实合回结果。")).toBeVisible();
+    expect(await dialog.findByText("已确认的合回尚无最终回执。核对可能继续写入原目标分支，或创建原定的新分支。")).toBeVisible();
     expect(dialog.queryByText(revision)).toBeNull();
-    expect(dialog.queryByRole("button", { name: "合回分支" })).toBeNull();
+    expect(dialog.queryByRole("button", { name: "选择合回方式" })).toBeNull();
     expect(dialog.queryByRole("button", { name: "确认合回" })).toBeNull();
     expect(dialog.queryByText("当前没有文件变更。")).toBeNull();
-    fireEvent.click(dialog.getByRole("button", { name: "对账合回" }));
+    fireEvent.click(dialog.getByRole("button", { name: "核对并完成原合回" }));
     expect(await dialog.findByText("已合回 master。")).toBeVisible();
     expect(request).toHaveBeenCalledWith(endpoint + "/apply-worktree", { method: "POST", body: { revision } });
-    expect(dialog.queryByRole("button", { name: "对账合回" })).toBeNull();
+    expect(dialog.queryByRole("button", { name: "核对并完成原合回" })).toBeNull();
   });
 
   it("核对原生执行变更，版本更新时重新确认，进程失效时丢弃证据", async () => {
