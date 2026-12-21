@@ -81,7 +81,7 @@ type Props = {
   areaName?: string;
   place?: AnswerPlace;
   focused?: boolean;
-  onOrigin?: () => void;
+  onOrigin?: (target: Decision) => void;
   onOriginal?: () => void;
   onAnswer: (receipt?: Decision, issue?: string) => void;
   request?: ApiRequest;
@@ -204,8 +204,9 @@ export function DecisionCard({ decision, task, members, inline, collapsed, areaN
     {inbox && decision.channel_id ? <span aria-description={origin}>{decision.subarea_id ? areaName || "来自子区" : "主频道"}</span> :
       origin && <span><Icon name={decision.channel_id ? "hash" : "folder"} size={16} />{origin}</span>}
     {onOriginal && <button type="button" className="button-link" onClick={onOriginal}>查看原提问</button>}
-    {onOrigin && (!onOriginal || !answered || decision.answer_message_id) && <button type="button" className="button-link" onClick={onOrigin}>
-      {answered ? decision.answer_message_id ? "查看原频道答复" : "查看原提问" : pending || invalid || expired ? "到频道核对" : "到频道作答"}
+    {onOrigin && (!onOriginal || !answered || receipt.answer_message_id && receipt.answer_message_id !== decision.source_message_id) &&
+      <button type="button" className="button-link" onClick={() => onOrigin(receipt)}>
+      {answered ? receipt.answer_message_id ? "查看原频道答复" : "查看原提问" : pending || invalid || expired ? "到频道核对" : "到频道作答"}
     </button>}
   </header>;
   const Card = inline ? "section" : "article";
@@ -318,7 +319,7 @@ export function DecisionCard({ decision, task, members, inline, collapsed, areaN
     </div>
   );
   return <Card className="decision-card" ref={card} tabIndex={-1} aria-label={inbox ? origin : undefined}>
-    {!inline && source}
+    {!inline && !(inbox && answered) && source}
     {answered ? <details className="decision-receipt" onToggle={event => setDetailsOpen(event.currentTarget.open)}>
       <summary>
         <Icon name="check" size={14} />
@@ -328,6 +329,7 @@ export function DecisionCard({ decision, task, members, inline, collapsed, areaN
       </summary>
       {body}
     </details> : body}
+    {inbox && answered && source}
   </Card>;
 }
 
@@ -380,7 +382,7 @@ function InboxDecisions({ row, target, summary, onAnswer, onJump, onOrigin }: Pi
     place="inbox" collapsed={row.decisions.length > 1} focused={target === decision.id} onAnswer={onAnswer}
     areaName={decision.subarea_id ? summary.byPath.get(streamKey(channelPath(decision), decision.subarea_id))?.subarea_name : undefined}
     onOriginal={decision.channel_id ? () => onJump(decision, decision.source_message_id) : undefined}
-    onOrigin={decision.channel_id ? () => onOrigin(decision) : undefined} />);
+    onOrigin={decision.channel_id ? onOrigin : undefined} />);
 }
 
 export function InboxTrigger({ count, summary, open, onOpen, unreadError, decisionError }: {
@@ -475,11 +477,12 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
   function markRead(channels: InboxChannel[], source?: InboxChannel) {
     if (write.busy || !channels.length) return;
     const body = inboxReadBody(channels);
-    setMark(source ? [source.project_name, source.channel_name, source.subarea_name].filter(Boolean).join(" / ") : "全部未读消息");
+    const label = source ? [source.project_name, source.channel_name, source.subarea_name].filter(Boolean).join(" / ") : "全部未读消息";
+    setMark(label);
     setResult(undefined);
     void write.send(`${api}/me/inbox/read`, "POST", body, () => {
       setResult("saved");
-      return "已标为已读";
+      return source ? `${label} 已标为已读` : "已标为已读";
     }, error => {
       setResult(error instanceof ApiError && (!error.status || error.status >= 500) ? "unknown" : "failed");
       if (error instanceof ApiError && [403, 404, 409].includes(error.status)) onRead();

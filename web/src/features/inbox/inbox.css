@@ -176,6 +176,7 @@
   flex: 1;
   min-width: 0;
   align-items: center;
+  justify-content: flex-start;
   gap: 6px;
   text-align: left;
   white-space: normal;
@@ -246,6 +247,7 @@
 .inbox-detail > .button-row { margin-top: 12px; }
 .inbox-detail .decision-body { background: var(--color-panel); }
 .inbox-detail .decision-origin { padding-bottom: 4px; }
+.inbox-detail .decision-receipt + .decision-origin { padding: 0 4px; }
 .inbox-detail .decision-origin span { margin-right: auto; font-size: var(--text-meta); color: var(--color-secondary); }
 .inbox-detail .decision-origin button { margin-left: 0; }
 .inbox-day { gap: 10px; margin-bottom: 12px; }

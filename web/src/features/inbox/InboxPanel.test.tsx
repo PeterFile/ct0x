@@ -145,5 +145,26 @@ it("主频道和子区分别预览与标记已读，频道徽标汇总两处未�
   await waitFor(() => expect(calls).toEqual(["/api/v1/projects/p1/channels/c1/inbox?limit=10&mentions=false&subarea_id=export"]));
   fireEvent.click(button("标为已读 支付 / 日常 / 导出"));
   await waitFor(() => expect(refresh).toHaveBeenCalled());
+  expect(screen.getByText("支付 / 日常 / 导出 已标为已读")).toBeVisible();
   expect(calls.at(-1)).toBe("/api/v1/me/inbox/read");
+});
+
+it("回执先展示答复，再提供去向不同的原题与原答复", async () => {
+  const item = { ...first, id: "r", kind: "decision", status: "answered", version: 1, relay: "origin_channel",
+    author_member_id: "m", source_message_id: "msg", answer_message_id: "answer", answer_text: "工作日",
+    created_at: "2026-12-01T00:00:00Z", question: { text: "应当统计哪些天？" } };
+  const jump = vi.fn();
+  const open = vi.fn();
+  vi.stubGlobal("fetch", async () => Response.json({ items: [item, { ...item, id: "r2", answer_message_id: undefined }] }));
+  render(<Inbox summary={summarizeInbox([first])} count={0} items={[]} waiting={new Set()} loading={false}
+    revision={0} messageRevision={1} onClose={vi.fn()} onJump={jump} onAnswer={vi.fn()} onOrigin={open} onRead={vi.fn()} />);
+  fireEvent.click(button("已答回执"));
+  const receipt = await screen.findByRole("button", { name: "查看原频道答复" });
+  const questions = screen.getAllByRole("button", { name: "查看原提问" });
+  expect(questions).toHaveLength(2);
+  expect(receipt.closest("article")?.firstElementChild?.tagName).toBe("DETAILS");
+  fireEvent.click(receipt);
+  expect(open).toHaveBeenCalledExactlyOnceWith(item);
+  fireEvent.click(questions[0]);
+  expect(jump).toHaveBeenCalledExactlyOnceWith(item, "msg");
 });
