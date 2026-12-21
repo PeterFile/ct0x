@@ -4,7 +4,7 @@ import { pendingWrites } from "../../api/client";
 import type { Decision, InboxChannel } from "../../api/types";
 import { AnswerWorkspace } from "./AnswerWorkspace";
 import { stubDialogMethods } from "../../test/dialog";
-import { Inbox } from "./Inbox";
+import { ChannelReceipts, Inbox } from "./Inbox";
 import { summarizeInbox } from "./inboxData";
 
 stubDialogMethods();
@@ -13,6 +13,59 @@ afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 const first = { project_id: "p1", project_name: "支付", channel_id: "c1", channel_name: "日常", unread: 1, mentions: 0, through_message_id: "a" };
 const other = { ...first, project_id: "p2", project_name: "结算", through_message_id: "b" };
 const button = (name: string) => screen.getByRole("button", { name });
+
+it("本频道回执只在展开后读取，隔离其他频道和未答事项，两个来源各自定位", async () => {
+  const item = { ...first, id: "receipt", kind: "decision", status: "answered", version: 2, relay: "origin_channel",
+    author_member_id: "m", source_message_id: "source", answer_message_id: "reply", answer_text: "安排到周五",
+    created_at: "2026-12-01T11:23:00Z", question: { text: "后续哪天执行？" } };
+  const question = vi.fn();
+  const reply = vi.fn();
+  const load = vi.fn(async () => Response.json({ items: [
+    item, { ...item, channel_id: "other", answer_text: "其他频道" },
+    { ...item, project_id: "another", answer_text: "其他项目" },
+    { ...item, status: "open", question: { text: "错误问题" } },
+  ] }));
+  vi.stubGlobal("fetch", load);
+  render(<ChannelReceipts scope={first} revision={0} onOrigin={reply} onOriginal={question} onAnswer={vi.fn()} />);
+  expect(load).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("本频道已答回执"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("与当前频道或答复状态不符");
+  expect(screen.queryByText(/其他频道|其他项目|错误问题/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "提交答复" })).toBeNull();
+  expect(button("查看原提问").closest("article")?.firstElementChild?.tagName).toBe("DETAILS");
+  fireEvent.click(button("查看原提问"));
+  fireEvent.click(button("查看原频道答复"));
+  expect(question).toHaveBeenCalledExactlyOnceWith(item);
+  expect(reply).toHaveBeenCalledExactlyOnceWith(item);
+  expect(load).toHaveBeenCalledOnce();
+});
+
+it("回执翻页失败保留原记录，重试后空页也能回首页，缺少答复消息只定位提问", async () => {
+  const item = { id: "r", project_id: first.project_id, channel_id: first.channel_id, kind: "decision",
+    status: "answered", version: 1, source_message_id: "source", answer_text: "明天", question: { text: "何时？" } };
+  const load = vi.fn().mockResolvedValueOnce(Response.json({ items: [item], next_cursor: "back+a" }))
+    .mockResolvedValueOnce(Response.json({ error: { code: "unavailable", message: "读取中断" } }, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ items: [] }))
+    .mockResolvedValueOnce(Response.json({ items: [item] }));
+  vi.stubGlobal("fetch", load);
+  render(<ChannelReceipts scope={first} revision={0} onOrigin={vi.fn()} onOriginal={vi.fn()} onAnswer={vi.fn()} />);
+  const heading = screen.getByText("本频道已答回执");
+  fireEvent.click(heading);
+  fireEvent.click(await screen.findByRole("button", { name: "下一页回执" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("读取中断");
+  expect(button("查看原提问")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "查看原频道答复" })).toBeNull();
+  fireEvent.click(button("重试翻页"));
+  expect(await screen.findByText("本页没有已答回执")).toBeVisible();
+  expect(heading).toHaveFocus();
+  fireEvent.click(button("回到回执首页"));
+  expect(await screen.findByRole("button", { name: "查看原提问" })).toBeVisible();
+  expect(heading).toHaveFocus();
+  expect(load.mock.calls.map(([url]) => Object.fromEntries(new URL(url, "http://localhost").searchParams))).toEqual(
+    [undefined, "back+a", "back+a", undefined].map(before => ({
+      project_id: first.project_id, channel_id: first.channel_id, status: "answered", ...(before ? { before } : {}),
+    })));
+});
 
 function panel(channels: InboxChannel[], revision = 1, onJump = vi.fn(), onRead = vi.fn()) {
   return <Inbox summary={summarizeInbox(channels)} count={0} items={[]} waiting={new Set()} loading={false}

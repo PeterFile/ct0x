@@ -246,7 +246,7 @@ export function DecisionCard({ decision, task, members, inline, waiting, collaps
     onChoose?.();
     editor.edit();
   }
-  const source = (origin || onOrigin) && <header className="decision-origin">
+  const source = (origin || onOrigin || onOriginal) && <header className="decision-origin">
     {reminder && <strong className="inbox-reminder">本次提醒</strong>}
     {list ? <span title={origin}>{location}</span> :
       inbox && decision.channel_id ? <span aria-description={origin}>{decision.subarea_id ? areaName || "来自子区" : "主频道"}</span> :
@@ -376,8 +376,9 @@ export function DecisionCard({ decision, task, members, inline, waiting, collaps
       {failure && !reselect && <p role="alert">{failure}</p>}
     </div>
   );
+  const receiptFirst = answered && (inbox || list);
   return <Card className="decision-card" ref={card} tabIndex={-1} aria-label={inbox || list ? origin : undefined}>
-    {!inline && !(inbox && answered) && source}
+    {!inline && !receiptFirst && source}
     {answered ? <details className="decision-receipt" onToggle={event => setDetailsOpen(event.currentTarget.open)}>
       <summary>
         <Icon name="check" size={14} />
@@ -388,25 +389,45 @@ export function DecisionCard({ decision, task, members, inline, waiting, collaps
       </summary>
       {body}
     </details> : body}
-    {inbox && answered && source}
+    {receiptFirst && source}
   </Card>;
 }
 
-export function ChannelReceipts({ scope, revision, members, onOrigin, onAnswer }: {
-  scope: Scope; revision: number; members?: Member[]; onOrigin: (decision: Decision) => void; onAnswer: Props["onAnswer"];
+export function ChannelReceipts({ scope, revision, members, onOrigin, onOriginal, onAnswer }: {
+  scope: Scope; revision: number; members?: Member[]; onOrigin: (decision: Decision) => void;
+  onOriginal: (decision: Decision) => void; onAnswer: Props["onAnswer"];
 }) {
   const [open, setOpen] = useState(false);
+  const heading = useRef<HTMLElement>(null);
   const receipts = usePage<Decision>({ members: [], request, revision }, open ? query(`${api}/me/pending-decisions`, {
     project_id: scope.project_id, channel_id: scope.channel_id, status: "answered",
-  }) : "");
+  }) : "", undefined, false, "下一页回执", "回到回执首页");
+  const page = useRef(receipts.before);
+  useLayoutEffect(() => {
+    if (page.current === receipts.before) return;
+    page.current = receipts.before;
+    if (!open) return;
+    heading.current?.focus({ preventScroll: true });
+    heading.current?.scrollIntoView?.({ block: "start" });
+  }, [open, receipts.before]);
+  const items = receipts.data?.items.filter(item => item.project_id === scope.project_id && item.channel_id === scope.channel_id &&
+    item.status === "answered" && item.id);
+  const mismatch = items?.length !== receipts.data?.items.length;
   return <details className="channel-receipts" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary><Icon name="down" size={14} />本频道已答回执</summary>
-    {open && <Data {...receipts} label="频道答复回执">
-      {!receipts.data?.items.length && <p className="muted">{receipts.before ? "本页没有已答回执" : "暂无已答回执"}</p>}
-      {receipts.data?.items.map(item => <DecisionCard key={item.id} decision={item} members={members}
-        onOrigin={() => onOrigin(item)} onAnswer={onAnswer} />)}
+    <summary ref={heading}><Icon name="down" size={14} />本频道已答回执</summary>
+    {open && <>
+      <Data {...receipts} label="频道答复回执">
+        {mismatch && <div role="alert" className="button-row">
+          <span>有回执与当前频道或答复状态不符，已隐藏。</span>
+          <button type="button" className="button-link" disabled={receipts.loading} onClick={receipts.retry}>重新读取频道答复回执</button>
+        </div>}
+        {!mismatch && !items?.length && <p className="muted">{receipts.before || receipts.data?.next_cursor ? "本页没有已答回执" : "暂无已答回执"}</p>}
+        {items?.map(item => <DecisionCard key={item.id + ":" + item.version} decision={item} members={members} collapsed
+          onOriginal={item.source_message_id ? () => onOriginal(item) : undefined}
+          onOrigin={item.answer_message_id ? onOrigin : undefined} onAnswer={onAnswer} />)}
+      </Data>
       {receipts.controls}
-    </Data>}
+    </>}
   </details>;
 }
 
