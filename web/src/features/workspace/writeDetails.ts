@@ -33,7 +33,8 @@ export function writeDetails(write: Write, context: JournalContext) {
   const segments = write.path.split("?")[0].split("/").slice(3);
   const last = segments.at(-1);
   const kind = [...segments].reverse().find(key => Object.hasOwn(resources, key));
-  const resource = kind ? resources[kind] : "工作台写入";
+  const stopTask = last === "cancel" && segments[4] === "tasks" && segments.length === 7;
+  const resource = stopTask ? "停止任务" : kind ? resources[kind] : "工作台写入";
   const input = write.body && typeof write.body === "object" ? write.body as Record<string, unknown> : {};
   const field = (name: string) => typeof input[name] === "string" ? input[name] : "";
   const answer = input as unknown as AnswerInput;
@@ -104,6 +105,10 @@ export function writeDetails(write: Write, context: JournalContext) {
     ].filter(Boolean).join(" · ");
     evidence = [field("steer_turn_id") && "补充轮次　" + field("steer_turn_id"),
       field("reply_to_message_id") && "回复消息　" + field("reply_to_message_id")].filter(Boolean).join("\n");
+  } else if (stopTask) {
+    action = "停止整个任务";
+    warning = "重试可能撤销当前委托、取消分派，并向相关活动轮次请求取消。执行资源与工作树状态请另查。";
+    danger = true;
   } else if (last === "apply-worktree") {
     action = "写入分支";
     warning = field("new_branch") ? `可能继续写入新分支 ${field("new_branch")}。` :

@@ -1,5 +1,6 @@
 import { StatusMark } from "./StatusMark";
 import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
+import { StopTask } from "./StopTask";
 import { TaskOverview, TaskRequirements } from "./TaskOverview";
 import { Icon } from "../../Icon";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
@@ -10,7 +11,7 @@ import type {
   Task, TaskDetails,
 } from "../../api/types";
 import {
-  badgeTone, channelPath, Data, Facts, Field, Form, id, optional,
+  badgeTone, channelPath, Data, Facts, Form, id,
   projectPath, RecordView, Submit, timestamp, usePage, useRead, type PanelContext, type Write,
 } from "./shared";
 import { useCatalog } from "../../api/queries";
@@ -343,7 +344,7 @@ function useActivityScroll(last: string | undefined, question: string | undefine
 }
 
 function TaskDetailsView(props: TaskProps & { drafts: TaskDrafts; tasks: Task[]; refreshing: boolean }) {
-  const { task, path, write, context } = props;
+  const { task, path, context } = props;
   useLayoutEffect(() => {
     context.onTaskVisible?.(task.id);
     return () => context.onTaskVisible?.();
@@ -363,6 +364,10 @@ function TaskDetailsView(props: TaskProps & { drafts: TaskDrafts; tasks: Task[];
   const owner = context.members.find(member => member.id === task.assignee_member_id);
   const { ownerRun } = activity;
   const attempts = useRef<HTMLDetailsElement>(null);
+  const records = usePage<Attempt>(context, path + "/attempts");
+  const warning = records.data?.items.some(item => item.state === "unknown") ? "有执行待核对" :
+    records.data?.items.some(item => item.state === "cancel_requested") ? "有执行取消中" :
+    records.error ? "执行记录读取失败" : undefined;
   const [tools, setTools] = useState(context.returnInput?.task === task.id);
   const question = [...decisions.values()].find(item => item.status === "open");
   const last = activity.rows.at(-1);
@@ -378,7 +383,19 @@ function TaskDetailsView(props: TaskProps & { drafts: TaskDrafts; tasks: Task[];
   return <>
     <TaskOverview task={task} activity={activity} context={context} tools={tools} toggleTools={toggleTools}
       showLatest={behind && !tools && !question ? showLatest : undefined} />
+    {warning && !tools && <button type="button" className="button-link task-attempt-warning" onClick={() => {
+      toggleTools();
+      if (attempts.current) attempts.current.open = true;
+      requestAnimationFrame(() => attempts.current?.querySelector("summary")?.focus());
+    }}>{warning} · 查看执行记录</button>}
     <div className="task-body" ref={body} onScroll={onScroll}>
+      {!done && task.handover_pending && <p role="status">等待指定接手成员</p>}
+      {(task.completed_at || task.status === "completed") && !activity.rows.some(row => row.kind === "completed") &&
+        <div className="task-byline"><span>完成时间</span>{shortTimestamp(task.completed_at) ? timestamp(task.completed_at) : "未检测"}</div>}
+      {task.cancel_reason && !activity.rows.some(row => row.kind === "stopped") && <p className="ops-prose">{task.cancel_reason}</p>}
+      {[...decisions.values()].map(item => <DecisionCard key={`${item.id}:${item.version}`} decision={item} task={task} members={context.members}
+        place="task" request={context.request} onAnswer={() => context.onDecisionChange?.()} />)}
+      <TaskRequirements task={task} />
       <section className="task-tools" hidden={!tools} aria-label="任务管理">
         <div className="button-row task-quick-actions">
           {context.onDiscussTask && <button type="button" className="button-link" onClick={() => context.onDiscussTask?.({ id: task.id, title: task.title })}>
@@ -387,36 +404,23 @@ function TaskDetailsView(props: TaskProps & { drafts: TaskDrafts; tasks: Task[];
           {originMessage && context.onMessageJump && <button type="button" className="button-link" onClick={() => context.onMessageJump?.({
             project_id: task.project_id, channel_id: task.channel_id, message_id: originMessage,
           })}><Icon name="thread" size={14} /> 查看开工原话</button>}
+          {owner && work && <button type="button" className="button-link" onClick={() => {
+            if (ownerRun) work.onRun(owner, ownerRun, "timeline");
+            else work.onRuns(owner);
+          }}><Icon name="runs" size={14} />负责人运行日志{ownerRun && " · 最近一次"}</button>}
         </div>
-        {owner && work && <button type="button" className="button-link" onClick={() => {
-          if (ownerRun) work.onRun(owner, ownerRun, "timeline");
-          else work.onRuns(owner);
-        }}><Icon name="runs" size={14} />运行日志</button>}
         <div className="ops-disclosures">
           <TaskChanges context={context} taskId={task.id} />
           <TaskCollaboration {...props} assigned={assigned} />
-          <Attempts {...props} ref={attempts} onStarted={() => {
+          <Attempts {...props} attempts={records} warning={warning} ref={attempts} onStarted={() => {
             setTools(false);
             if (attempts.current) attempts.current.open = false;
             if (body.current) body.current.scrollTop = 0;
           }} />
           <WorkInputs {...props} assigned={assigned} />
-          {!done && <details className="task-danger-disclosure"><summary className="danger"><Icon name="stop" size={16} />停止任务</summary>
-            <Form onSubmit={data => write.send<Task>(path + "/cancel", "POST", { reason: optional(data, "reason") },
-              result => `任务状态：${taskStates[result.status]}。执行资源以终态回执为准。`)}>
-              <Field name="reason" label="停止原因" />
-              <Submit busy={write.busy} label="确认停止任务" tone="danger-solid" />
-            </Form>
-          </details>}
+          {!done && !context.readOnly && <StopTask {...props} />}
         </div>
       </section>
-      {!done && task.handover_pending && <p role="status">等待指定接手成员</p>}
-      {(task.completed_at || task.status === "completed") && !activity.rows.some(row => row.kind === "completed") &&
-        <div className="task-byline"><span>完成时间</span>{shortTimestamp(task.completed_at) ? timestamp(task.completed_at) : "未检测"}</div>}
-      {task.cancel_reason && !activity.rows.some(row => row.kind === "stopped") && <p className="ops-prose">{task.cancel_reason}</p>}
-      {[...decisions.values()].map(item => <DecisionCard key={`${item.id}:${item.version}`} decision={item} task={task} members={context.members}
-        place="task" request={context.request} onAnswer={() => context.onDecisionChange?.()} />)}
-      <TaskRequirements task={task} />
       <TaskTimeline list={list} activity={activity} context={context} task={task} />
     </div>
   </>;
@@ -428,12 +432,16 @@ const WorktreeDiscardDialog = lazy(() => import("./WorktreeDiscardDialog"));
 
 type OpenWorktreeDialog = { attempt: string; kind: "review" | "discard" };
 
-function Attempts({ context, write, path, task, ref, onStarted }: TaskProps & { ref: React.Ref<HTMLDetailsElement>; onStarted: () => void }) {
+function Attempts({ context, write, path, task, ref, onStarted, attempts, warning }: TaskProps & {
+  ref: React.Ref<HTMLDetailsElement>; onStarted: () => void;
+  attempts: ReturnType<typeof usePage<Attempt>>; warning?: string;
+}) {
   const endpoint = path + "/attempts";
-  const attempts = usePage<Attempt>(context, endpoint);
   const [worktreeDialog, setWorktreeDialog] = useState<OpenWorktreeDialog>();
   const canStart = task.startable && !task.handover_pending && (task.status === "queued" || task.status === "failed");
-  return <details ref={ref}><summary><Icon name="runs" size={16} />执行记录与工作树</summary>
+  return <details ref={ref}><summary><Icon name="runs" size={16} /><span>执行记录与工作树</span>
+    {warning && <span className="task-disclosure-note">{warning}</span>}
+  </summary>
     <section>
       <Data {...attempts} label="执行记录">
         {attempts.data?.items.length ? attempts.data.items.map(attempt => <article key={attempt.id} className="task-item-card">

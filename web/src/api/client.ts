@@ -58,6 +58,15 @@ export function readJournal(): Write[] | undefined {
 
 export const pendingWrites = () => readJournal() ?? [];
 
+export function subscribeJournal(update: () => void) {
+  window.addEventListener("aw:writes", update);
+  window.addEventListener("storage", update);
+  return () => {
+    window.removeEventListener("aw:writes", update);
+    window.removeEventListener("storage", update);
+  };
+}
+
 function record(write: Write, remove = false) {
   const remaining = pendingWrites().filter(item => item.key !== write.key);
   writeLocal(journalKey, remove ? remaining : [...remaining, write]);
@@ -145,6 +154,16 @@ function checkWorkInputReceipt(write: Write, result: unknown) {
   }
 }
 
+function checkTaskStopReceipt(write: Write, result: unknown) {
+  if (write.method !== "POST" || !/^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/tasks\/[^/]+\/cancel$/.test(write.path)) return;
+  const task = result as Task | undefined;
+  const reason = (write.body as { reason?: string } | undefined)?.reason;
+  if (!task?.id || channelPath(task) + "/tasks/" + encodeURIComponent(task.id) + "/cancel" !== write.path ||
+      task.status !== "stopped" || (task.cancel_reason ?? "") !== (reason ?? "")) {
+    throw new ApiError(0, { code: "unavailable", message: "停止回执与原请求不符，任务结果待确认。" });
+  }
+}
+
 function checkSubareaReceipt(write: Write, result: unknown) {
   if (write.method !== "POST" || !/^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/subareas$/.test(write.path)) return;
   const task = result as Task | undefined;
@@ -172,6 +191,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     checkMessageReceipt(write, value);
     checkWorkInputReceipt(write, value);
     checkSubareaReceipt(write, value);
+    checkTaskStopReceipt(write, value);
     record(write, true);
     return value;
   }, error => {

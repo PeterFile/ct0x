@@ -6,6 +6,29 @@ import { Journal } from "./Journal";
 
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 
+it("停止整项任务按项目、频道、任务和原原因核对，错回执留在危险重试入口", async () => {
+  const path = "/api/v1/projects/p/channels/c/tasks/t%2F2/cancel";
+  const write = { path, method: "POST" as const, body: { reason: "等待确认" }, key: "stop" };
+  const receipt = { project_id: "p", channel_id: "c", id: "t/2", status: "stopped", cancel_reason: "等待确认" };
+  const replies = [{ ...receipt, project_id: "another" }, { ...receipt, channel_id: "other" },
+    { ...receipt, id: "t" }, { ...receipt, status: "running" }, { ...receipt, cancel_reason: "无关" }, receipt];
+  const send = vi.fn(async () => Response.json(replies.shift()));
+  vi.stubGlobal("fetch", send);
+  for (let count = 0; count < 5; count++) {
+    await expect(request(path, write)).rejects.toThrow("停止回执与原请求不符");
+    expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([write]);
+  }
+  const retry = vi.fn();
+  render(<Journal onRetry={retry} />);
+  expect(screen.getByText(/重试可能撤销当前委托/)).toBeVisible();
+  const submit = screen.getByRole("button", { name: "重试原请求" });
+  expect(submit).toHaveClass("danger");
+  fireEvent.click(submit);
+  expect(await screen.findByText("已收到停止任务请求的回执。")).toBeVisible();
+  expect(retry).toHaveBeenCalledExactlyOnceWith(write, receipt);
+  expect(send).toHaveBeenCalledTimes(6);
+});
+
 it("写入待确认时按原标识重试，收到回执后清除待确认项", async () => {
   const path = "/api/v1/projects/p/channels/c/messages";
   const body = { content: "核对发票" };
