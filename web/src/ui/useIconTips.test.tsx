@@ -68,7 +68,9 @@ it("纯图标提示复用名称或动态说明，离开、滚动和卸载时清�
   vi.advanceTimersByTime(300);
   expect(screen.getByRole("tooltip")).toHaveTextContent("子项全名");
   fireEvent.pointerOut(child);
+  fireEvent.keyDown(document.body, { key: "Tab" });
   close.focus();
+  fireEvent.keyUp(close, { key: "Tab" });
   vi.advanceTimersByTime(300);
   expect(screen.getByRole("tooltip")).toHaveTextContent("关闭");
   view.unmount();
