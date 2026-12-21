@@ -332,6 +332,11 @@
   .tree-danger-row { flex-direction: column; align-items: start; gap: 4px; }
   .tree-modal .ui-dialog-footer { padding-inline: 12px; }
 }
+@media (height < 36rem) {
+  .tree-modal:has(.tree-settings-footer) .ui-dialog-header { padding-block: 10px; }
+  .tree-modal:has(.tree-settings-footer) .ui-dialog-body { padding-block: 12px; gap: 12px; }
+  .tree-modal .tree-settings-footer { padding-block: 8px; gap: 4px; }
+}
 .empty-projects { display: grid; gap: var(--space-2); padding: 8px 4px; }
 .empty-projects h2 { margin-bottom: 4px; font-size: var(--text-small); }
 .tree-project-children > [role=status] { padding: 6px 8px; color: var(--color-muted); font-size: var(--text-compact); }
