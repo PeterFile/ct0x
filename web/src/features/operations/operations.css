@@ -123,18 +123,22 @@
   overflow: auto;
   font: var(--text-compact)/1.55 var(--font-mono);
 }
-.ops .ops-detail:focus-visible, .ops .ops-index:focus-visible { outline: none; }
+.ops-split :is(.ops-pick button, summary, .ops-return):focus-visible {
+  background: var(--color-selected-strong);
+  color: var(--color-heading);
+}
 .ops-index > .page-heading h3 { color: var(--color-muted); font-size: var(--text-small); }
 .ops-index > .page-heading { min-height: 32px; }
 .ops-return {
-  padding: 4px 8px;
-  margin-inline-start: -8px;
+  padding: 4px 6px;
+  justify-self: start;
   border: 0;
   border-radius: var(--radius-sm);
   color: var(--color-muted);
   background: transparent;
 }
 .ops-return:hover:not(:disabled) { color: var(--color-heading); background: var(--color-hover-strong); }
+.ops .ops-collapse { display: none; justify-self: start; font-size: var(--text-compact); }
 .ops-empty {
   display: grid;
   justify-items: center;
@@ -239,8 +243,8 @@
   cursor: pointer;
   list-style: none;
   min-height: 36px;
-  padding: 6px 8px;
-  margin-inline: -8px;
+  padding: 6px 4px;
+  margin: 0;
   border-radius: var(--radius-sm);
   color: var(--color-text);
   font-weight: var(--weight-medium);
@@ -584,9 +588,19 @@
 }
 .ops[data-section=runs] .ops-pick time { font-size: var(--text-compact); }
 .ops :where(label.ops-limit:not(.ops-check)) { grid-template-columns: minmax(0, 1fr) min(36%, 8rem); align-items: center; }
-.ops .ops-search form { display: flex; position: relative; }
-.ops .ops-search input { padding-inline-end: 40px; }
-.ops .ops-search button[type=submit] {
+.ops form.ops-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: var(--text-compact);
+  color: var(--color-muted);
+}
+.ops-search > div { position: relative; flex: 1 1 190px; min-width: 0; }
+.ops .ops-search input { padding-inline-end: 34px; }
+.ops .ops-search input:has(+ button[type=button]) { padding-inline-end: 62px; }
+.ops-search input::-webkit-search-cancel-button { display: none; }
+.ops .ops-search .icon-button {
   position: absolute;
   inset-inline-end: 3px;
   top: 50%;
@@ -595,7 +609,8 @@
   background: transparent;
   color: var(--color-muted);
 }
-.ops .ops-search button[type=submit]:hover:not(:disabled) {
+.ops .ops-search button[type=button] { inset-inline-end: 31px; }
+.ops .ops-search .icon-button:is(:hover, :focus-visible):not(:disabled) {
   background: var(--color-hover-strong);
   border-color: transparent;
   color: var(--color-heading);
@@ -644,6 +659,7 @@
 }
 @container operations (width >= 44rem) {
   .ws-global .ops-split[data-selected="true"] .ops-detail > .ops-return { display: none; }
+  .ws-global .ops-split[data-selected="true"] .ops-detail > .ops-collapse { display: inline-flex; }
   .ops-split[data-selected="true"] { grid-template-columns: minmax(14rem, 32%) minmax(0, 1fr); gap: 24px; }
   .ops-split[data-selected="true"] > .ops-index { padding-inline-end: 16px; border-inline-end: var(--border-rule); }
 }
@@ -1071,13 +1087,11 @@
   position: sticky;
   bottom: 0;
   justify-content: flex-end;
-  margin-inline: -16px;
-  padding: 12px 16px;
+  padding: 12px 0;
   background: var(--color-aside);
   border-top: var(--border-rule);
 }
 .ws-global .task-create-actions {
-  margin-inline: 0;
   background: var(--color-panel);
 }
 .task-discard-dialog { width: min(24rem, calc(100vw - 32px)); }

@@ -3,10 +3,51 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { AgentProfile, Member } from "../../api/types";
 import { Members } from "../members/People";
 import OperationsPanel from ".";
-import { Select, memberOptions, type ApiRequest } from "./shared";
+import { RecordView, Search, Select, memberOptions, type ApiRequest } from "./shared";
 import { stubDialogMethods } from "../../test/dialog";
 
 stubDialogMethods();
+
+it("列表搜索保留范围和输入焦点，中文选词不提交，显式清除只重置本栏", () => {
+  const submit = vi.fn();
+  render(<Search label="技能关键词" action="搜索技能" keyword="" scope="项目技能" onSearch={submit} />);
+  const form = screen.getByRole("search", { name: "项目技能" });
+  const input = within(form).getByRole("searchbox");
+  fireEvent.compositionStart(input);
+  fireEvent.change(input, { target: { value: "  访谈  " } });
+  fireEvent.submit(form);
+  fireEvent.keyDown(input, { key: "Escape", isComposing: true });
+  expect(submit).not.toHaveBeenCalled();
+  fireEvent.compositionEnd(input);
+  fireEvent.click(within(form).getByRole("button", { name: "搜索技能" }));
+  expect(input).toHaveValue("访谈");
+  expect(input).toHaveFocus();
+  expect(within(form).getByText("项目技能")).toBeVisible();
+  fireEvent.click(within(form).getByRole("button", { name: "清除项目技能搜索" }));
+  expect(submit.mock.calls).toEqual([["访谈"], [""]]);
+  expect(input).toHaveFocus();
+  expect(input).toHaveValue("");
+});
+
+it("原选中行已消失时返回原检索，不误选下一行或清词", () => {
+  const select = vi.fn();
+  const view = (selected?: string, removed = false) => <RecordView listLabel="经验列表" detailLabel="经验详情"
+    selected={selected} onSelect={select} toolbar={<input type="search" defaultValue="整理" aria-label="经验关键词" />}
+    list={<>{!removed && <button>整理访谈</button>}<button>整理调查</button></>}>
+    <p>原稿</p>
+  </RecordView>;
+  const { rerender } = render(view());
+  fireEvent.click(screen.getByText("整理访谈"));
+  rerender(view("one"));
+  expect(screen.getByRole("region", { name: "经验详情" })).toHaveFocus();
+  rerender(view("one", true));
+  fireEvent.click(screen.getByRole("button", { name: "返回经验列表" }));
+  expect(select).toHaveBeenCalledWith(undefined);
+  rerender(view(undefined, true));
+  expect(screen.getByRole("searchbox")).toHaveFocus();
+  expect(screen.getByRole("searchbox")).toHaveValue("整理");
+  expect(screen.getByText("整理调查")).not.toHaveFocus();
+});
 
 const scope = { project_id: "p", channel_id: "c" };
 const created_at = "2026-12-10T00:00:00Z";
