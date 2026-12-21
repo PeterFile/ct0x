@@ -8,7 +8,7 @@ import { progressKey } from "./ProgressVisibility";
 
 const run: LiveRunActivity = {
   member_id: "member", turn_id: "turn", text: "正在核对", closed: false, sequence: 1,
-  state: "running", phase: "working", cropped: false,
+  state: "running", phase: "working", cropped: false, steerable: true,
   parts: [{ kind: "tool", order: 1, at: 0, tool: { kind: "read", state: "running", index: 1, summary: "原文.md" } }],
 };
 
