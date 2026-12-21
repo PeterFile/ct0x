@@ -77,8 +77,18 @@ function subscribeLayout(onChange: () => void) {
 
 function subscribeCompactSearch(onChange: () => void) {
   const media = window.matchMedia?.(compactSearchLayout);
+  let compact = media?.matches;
+  const resize = () => {
+    if (!media || compact === media.matches) return;
+    compact = media.matches;
+    onChange();
+  };
   media?.addEventListener("change", onChange);
-  return () => { media?.removeEventListener("change", onChange); };
+  window.addEventListener("resize", resize);
+  return () => {
+    media?.removeEventListener("change", onChange);
+    window.removeEventListener("resize", resize);
+  };
 }
 
 const operationEvents: Record<OperationsSection, readonly EventType[]> = {
