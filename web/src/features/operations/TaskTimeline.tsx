@@ -3,6 +3,7 @@ import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import type { TaskDetails, TaskEvent } from "../../api/types";
 import { formatDateTime, formatShortDateTime, formatShortTime } from "../../ui/format";
+import { recipientNames } from "../chat/mentions";
 import { MemberProfileTrigger } from "../members/MemberAvatar";
 import { MemberWork } from "../members/MemberWork";
 import type { PanelContext } from "./shared";
@@ -57,7 +58,7 @@ export function taskActivity(task: TaskDetails) {
       const last = members.get(actor);
       if (kind === "started" && retrying.delete(actor)) row.kind = "retry";
       if (execution[kind] === "执行失败" || kind === "not_started") retrying.add(actor);
-      if (execution[kind] && !(kind === "succeeded" && last && ["已回报", "已回交", "受阻", "已交接"].includes(last))) {
+      if (execution[kind] && !(kind === "succeeded" && last && ["已回报", "已回交", "已交付", "受阻", "已交接"].includes(last))) {
         members.set(actor, execution[kind]);
       }
     }
@@ -76,19 +77,23 @@ const participantStates: Partial<Record<string, MarkState>> = {
 
 export function TaskParticipants({ activity, context, task }: Props) {
   if (!activity.members.size) return null;
+  const names = recipientNames(context.members);
   return <div className="task-participants" role="group" aria-label="参与成员">
     {Array.from(activity.members, ([id, status]) => {
       const member = context.members.find(item => item.id === id);
       const role = id === task.assignee_member_id ? "负责人" : "协作成员";
       const mark = participantStates[status];
-      if (!member) return <span key={id}>成员不可见 · {status}</span>;
-      return <MemberProfileTrigger key={id} member={member} label={`${role} ${member.name} · ${status}`}>
+      const detail = status === role ? "" : " · " + status;
+      if (!member) return <span key={id} className="task-member-missing">{role} 成员不可见{detail}</span>;
+      const name = names.get(id)?.recipient;
+      return <MemberProfileTrigger key={id} member={member} label={role + " " + name + detail}>
         <span className="participant-avatar">
           <Avatar id={id} size={19} />
           {mark && <StatusMark state={mark} />}
         </span>
-        <MemberName id={id} distinguish>{member?.name || "成员不可见"}</MemberName>
-        <span>{status}</span>
+        <MemberName id={id}>{name}</MemberName>
+        <span>{role}</span>
+        {detail && <span>{status}</span>}
       </MemberProfileTrigger>;
     })}
   </div>;

@@ -121,3 +121,14 @@ it("执行中的负责人显示任务环，同一成员的历史头像保持静�
   expect(portrait).not.toHaveAttribute("data-mood");
   expect(history.querySelector(".status-mark")).toBeNull();
 });
+
+it("成功退出不覆盖已交付，其他参与者不可见时保留其流转状态", () => {
+  const activity = taskActivity({ ...task, activity: [
+    event("delegated", "a", { target: "former" }), event("delivery", "a"), event("succeeded", "a"),
+  ] });
+  const members = [{ id: "a", name: "小林", status: "active" }] as Member[];
+  render(<TaskParticipants task={task} activity={activity} context={{ members, request: vi.fn(), revision: 1 }} />);
+  expect(screen.getByRole("button", { name: "负责人 小林 · 已交付" })).toBeVisible();
+  expect(screen.getByText("协作成员 成员不可见 · 待执行")).toBeVisible();
+  expect(screen.getAllByRole("button")).toHaveLength(1);
+});
