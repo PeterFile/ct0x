@@ -319,7 +319,7 @@ it("待办与任务共用分组和筛选，关联任务去重且保留详情入�
 it("两类来源都已成功读取时才显示空列表，归档后隐藏创建入口", async () => {
   const scope = { project_id: "p", channel_id: "c" };
   const request = vi.fn(async (path: string) => {
-    if (path.endsWith("/todos")) throw { problem: { message: "暂时不可用" } };
+    if (path.includes("/todos")) throw { problem: { message: "暂时不可用" } };
     return { items: [] };
   });
   const view = render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
