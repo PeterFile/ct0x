@@ -1526,6 +1526,41 @@ it("工作区名称和频道同时读取失败时各显示一次，分别重试�
   expect(writes).toHaveLength(0);
 });
 
+it("频道读取失败时从单栏拉宽保留重试焦点，重读仅发往原项目", async () => {
+  const { writes } = setup();
+  const media = new EventTarget();
+  let width = 390;
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: width < Number(query.match(/[0-9]+/)?.[0]) * 16,
+    addEventListener: media.addEventListener.bind(media),
+    removeEventListener: media.removeEventListener.bind(media),
+  }));
+  localStorage.setItem("aw:v1:selection", JSON.stringify({ projectId: "p1", channels: { p1: "c1" } }));
+  const fallback = globalThis.fetch;
+  const channels: string[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    const path = url.split("?")[0];
+    if (path.endsWith("/channels")) {
+      channels.push(path);
+      if (channels.length === 1) {
+        return Promise.resolve(Response.json({ error: { code: "unavailable", message: "暂时不可用" } }, { status: 503 }));
+      }
+    }
+    return fallback(url, init);
+  });
+  try {
+    render(<App />);
+    const retry = await screen.findByRole("button", { name: "重新读取频道" });
+    retry.focus();
+    act(() => { width = 1440; media.dispatchEvent(new Event("change")); });
+    expect(retry).toHaveFocus();
+    fireEvent.click(retry);
+    expect(await screen.findByText(message.content)).toBeVisible();
+    expect(channels).toEqual([base + "/projects/p1/channels", base + "/projects/p1/channels"]);
+    expect(writes).toHaveLength(0);
+  } finally { vi.unstubAllGlobals(); }
+});
+
 it("按项目和频道标记待决及本地草稿，清空后及时移除", async () => {
   const { items } = setup();
   items.push({ ...decision("p1", "d3"), status: "withdrawn" }, decision("p1", "d4"));
