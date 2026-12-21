@@ -86,6 +86,29 @@ const operationEvents: Record<OperationsSection, readonly EventType[]> = {
   skills: ["skill"], reconcile: ["turn", "task"],
 };
 
+function useChannelTasks(path: string, revision: number, live: boolean) {
+  const connection = useRef({ path, live, pending: false });
+  const [refresh, recheck] = useReducer((value: number) => value + 1, 0);
+  const current = revision + refresh;
+  const result = useCatalog<Task>(path ? path + "/tasks" : "", current);
+  useEffect(() => {
+    const last = connection.current;
+    if (!path || last.path !== path) {
+      connection.current = { path, live, pending: false };
+      return;
+    }
+    if (last.live !== live) {
+      last.live = live;
+      last.pending = true;
+    }
+    if (last.pending && result.revision === current) {
+      last.pending = false;
+      recheck();
+    }
+  }, [path, live, current, result.revision]);
+  return result;
+}
+
 export function App({ Operations = OperationsPanel }: { Operations?: ComponentType<OperationsProps> } = {}) {
   useIconTips();
   const [selection, setSelection] = useState(() => readLocal<Selection>(selectionKey, { channels: {} }));
@@ -168,7 +191,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const showSplitSubarea = Boolean(mainShowsChannel && !page);
   const layout = capacity === "split" && !panel && !showSplitSubarea ? "full" : capacity;
   const inlineSearch = !mobile && !compactSearch && space !== "narrow";
-  const tasks = useCatalog<Task>(path ? path + "/tasks" : "", revision("task", scope) + revision("turn", scope) + revision("decision", scope) + Number(status === "live"));
+  const tasks = useChannelTasks(path, revision("task", scope) + revision("turn", scope) + revision("decision", scope), status === "live");
   const taskById = useMemo(() => new Map(tasks.data?.map(task => [task.id, task])), [tasks.data]);
   const activeTask = subareaId ? taskById.get(subareaId) : undefined;
   const sidebarPage = panel === "decisions" ? "tasks" : panel;

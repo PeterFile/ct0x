@@ -837,6 +837,36 @@ describe("原生工作台", () => {
     expect(screen.getAllByText(pending.content)).toHaveLength(1);
   });
 
+  it("连接建立不打断同频道任务目录，首批返回后再刷新，切换频道仍中止旧请求", async () => {
+    setup();
+    const fallback = globalThis.fetch;
+    const pending: { release: (value: Response) => void; signal: AbortSignal }[] = [];
+    vi.stubGlobal("fetch", (path: string, init: RequestInit) => {
+      if (!path.startsWith(c("p1") + "/tasks?")) return fallback(path, init);
+      return new Promise<Response>(release => pending.push({ release, signal: init.signal! }));
+    });
+    render(<App />);
+    await screen.findByText(message.content);
+    await waitFor(() => expect(pending).toHaveLength(1));
+    act(() => FakeSource.instances.at(-1)!.onopen?.());
+    expect(pending).toHaveLength(1);
+    expect(pending[0].signal.aborted).toBe(false);
+    const task = { ...scope, ...stamp, id: "task", title: "原稿", status: "running", revision: 1 };
+    await act(async () => pending[0].release(page([task])));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    const trigger = screen.getByRole("button", { name: "子区" });
+    expect(trigger).toHaveAccessibleDescription("进行中");
+    await act(async () => pending[1].release(page([{ ...task, status: "completed" }])));
+    await waitFor(() => expect(trigger).toHaveAccessibleDescription("全部完成"));
+    fireEvent.click(trigger);
+    await waitFor(() => expect(pending).toHaveLength(3));
+    fireEvent.click(screen.getByRole("button", { name: "关闭子区" }));
+    fireEvent.click(screen.getByRole("button", { name: "规划" }));
+    await waitFor(() => expect(pending[2].signal.aborted).toBe(true));
+    await act(async () => pending[2].release(page([task])));
+    expect(trigger).not.toHaveAccessibleDescription("进行中");
+  });
+
   it("断线状态只在前景显示一次，恢复后未发草稿保留", async () => {
     const { writes } = setup();
     render(<App />);
