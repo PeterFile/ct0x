@@ -18,10 +18,10 @@ export function TokenBreakdown({ value, unknownWrites = 0, bar = false }: { valu
       {segments.map((amount, index) => amount > 0 && <span key={index} data-segment={index} style={{ flexGrow: amount }} />)}
     </div>}
     <dl className="usage-numbers" aria-label="Token 构成">
-      <div><dt>输入</dt><dd>{count(value.input)}</dd></div>
-      <div><dt>输出</dt><dd>{count(value.output)}</dd></div>
-      <div><dt>缓存读取</dt><dd>{count(value.cache_read)}</dd></div>
-      <div><dt>缓存写入</dt><dd>{unknownWrites && !value.cache_write ? "未知" : count(value.cache_write)}</dd></div>
+      {["输入", "输出", "缓存读取", "缓存写入"].map((label, index) => {
+        const amount = index === 3 && unknownWrites && !value.cache_write ? "未知" : count(segments[index]);
+        return <div key={label} data-long={amount.length > 14 || undefined}><dt>{label}</dt><dd>{amount}</dd></div>;
+      })}
     </dl>
   </>;
 }
@@ -41,7 +41,10 @@ function Costs({ totals }: { totals: UsageTotals }) {
   const supplied = amounts.filter(([, entries, amount]) => entries > 0 && Number.isFinite(amount));
   const missing = amounts.filter(item => !supplied.includes(item)).map(([label]) => label);
   return <dl className="usage-costs" aria-label="费用">
-    {supplied.map(([label, , amount]) => <div key={label}><dt>{label}</dt><dd>{money(amount)}</dd></div>)}
+    {supplied.map(([label, , amount]) => {
+      const text = money(amount);
+      return <div key={label} data-long={text.length > 14 || undefined}><dt>{label}</dt><dd>{text}</dd></div>;
+    })}
     <div className={totals.unknown_costs ? "usage-unknown" : undefined}><dt>费用未知</dt><dd>{count(totals.unknown_costs)} 条</dd></div>
     {!!missing.length && <div className="usage-unreported"><dt>{missing.join("、")}</dt><dd>未提供</dd></div>}
   </dl>;
