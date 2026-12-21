@@ -61,7 +61,7 @@ export function Skills({ context, write }: ViewProps) {
     </>}>
       {selected ? <Data {...detail} label="技能快照" data={skill} error={error}>{skill && <>
         <SkillRecord skill={skill} key={skill.id} />
-        {skill.source === "project_draft" && skill.content !== undefined && <details key={skill.id}><summary>提升为全局技能</summary>
+        {skill.source === "project_draft" && skill.content !== undefined && <details key={"promote:" + skill.id}><summary>提升为全局技能</summary>
           <Form readOnly={archivedDraft} onSubmit={async () => {
             const body: SkillInput = {
               name: skill.name, content: "", project_id: skill.project_id, channel_id: skill.channel_id, promote_from: skill.id,
