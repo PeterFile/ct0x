@@ -72,7 +72,7 @@ export function ModelFields({ providers, initial, owner }: { providers: Provider
     <input type="hidden" name="model" value={value.model} />
     <input type="hidden" name="thinking" value={value.level} />
     <button ref={trigger} type="button" className="model-trigger" aria-haspopup="dialog" aria-expanded={open}
-      aria-label={value.agent ? "选择 Agent 和模型，当前 " + label : label} data-tip={label}
+      aria-label={value.agent ? "选择 Agent 和模型，当前 " + label : label}
       onClick={() => setOpen(true)} onKeyDown={event => {
         if (event.key === "ArrowDown" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
           event.preventDefault();
@@ -147,6 +147,7 @@ function ModelPicker({ anchor, initial, providers, onClose }: {
       node.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)) + "px";
       node.style.top = (below + height <= window.innerHeight - 8 ? below : above >= 8 ? above :
         Math.max(8, (window.innerHeight - height) / 2)) + "px";
+      node.querySelector<HTMLElement>(".picker-column :focus")?.scrollIntoView?.({ block: "nearest" });
     }
     position();
     const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(position);
@@ -157,6 +158,11 @@ function ModelPicker({ anchor, initial, providers, onClose }: {
       window.removeEventListener("resize", position);
     };
   }, [anchor]);
+
+  useLayoutEffect(() => {
+    if (!editing) return;
+    modal.current?.querySelector<HTMLInputElement>(".picker-models input")?.scrollIntoView?.({ block: "nearest" });
+  }, [editing]);
 
   function close(value?: Selection) {
     modal.current?.close();
@@ -231,7 +237,7 @@ function ModelPicker({ anchor, initial, providers, onClose }: {
         <input ref={search} type="search" placeholder="搜索所有 Agent 和模型…" aria-label="搜索所有 Agent 和模型"
           value={query} onChange={event => setQuery(event.currentTarget.value)} />
       </div>
-      {directory.error && !directory.loading && <div role="alert" className="picker-failure">
+      {directory.error && !directory.loading && <div role="alert" className="picker-failure" data-empty={unavailable}>
         <span>Agent 目录读取失败。{directory.error}{providers.length > 0 && " 当前显示上次读取的目录。"}</span>
         <button type="button" className="button-link" onClick={directory.retry}>重试</button>
       </div>}

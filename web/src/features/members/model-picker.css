@@ -122,8 +122,10 @@
 .picker-agents button[data-preview=true][aria-pressed=false] { box-shadow: inset 0 0 0 1px var(--color-accent); }
 .picker-agents button[aria-pressed=true]::after {
   position: absolute;
-  bottom: 2px;
-  right: 3px;
+  width: 4px;
+  height: 8px;
+  bottom: 4px;
+  right: 5px;
   margin: 0;
   box-shadow: 2px 2px 0 var(--color-selected);
 }
@@ -142,6 +144,13 @@
 .picker-layout footer small span { display: block; }
 .picker-layout footer small span + span { color: var(--color-accent); }
 .picker-failure { display: flex; gap: 8px; align-items: center; padding: 4px 8px; overflow-wrap: anywhere; }
+.picker-failure[data-empty=true] {
+  flex: 0 1 var(--column-height);
+  min-height: 80px;
+  justify-content: center;
+  align-items: safe center;
+  overflow-y: auto;
+}
 .picker-failure button { flex: none; }
 .picker-layout p { margin-top: 8px; }
 .picker-layout [role=status] { margin: 0; height: var(--column-height); padding: 32px 8px; color: var(--color-secondary); text-align: center; }
@@ -158,7 +167,7 @@
   .picker-column button:has(> small) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 4px; }
   .picker-column button > small { grid-column: 1; grid-row: 2; }
   .picker-column button:has(> small)::after { grid-area: 1 / 2 / 3 / 3; }
-  .picker-column button[aria-pressed=true]::after { margin-right: 2px; }
+  .picker-column:not(.picker-agents) button[aria-pressed=true]::after { margin-right: 2px; }
   .picker-layout footer { flex-wrap: wrap; justify-content: flex-end; gap: 6px 8px; padding-top: 8px; margin-top: 8px; }
   .picker-layout footer small { flex-basis: 100%; }
 }
@@ -173,6 +182,7 @@
 .picker-agents .agent-initial {
   width: 24px;
   line-height: 24px;
+  text-align: center;
   border-radius: var(--radius-control);
   color: var(--color-secondary);
   background: var(--color-hover-strong);
