@@ -69,6 +69,14 @@
   padding-inline: 12px;
   font-size: var(--text-compact);
 }
+.question-card .native-operation ~ .question-actions button {
+  min-width: 6rem;
+}
+@media (pointer: coarse) {
+  .question-card .question-actions button, .question-card .decision-retry button {
+    min-height: 40px;
+  }
+}
 .question-card .question-form .question-link {
   background: transparent;
   border-color: transparent;

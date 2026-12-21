@@ -3,7 +3,7 @@ import type { Decision, InboxChannel, Scope } from "../../api/types";
 
 export function inlineDecisionKind({ kind, question, owner_member_id }: Decision) {
   if (kind !== "decision") return;
-  if (question.action === "native_reply" || (!question.action && question.items?.length)) return "question";
+  if (question.permission || question.action === "native_reply" || (!question.action && question.items?.length)) return "question";
   if (!question.action && owner_member_id) return "decision";
 }
 

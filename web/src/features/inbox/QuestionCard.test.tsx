@@ -179,6 +179,11 @@ it("CLI 确认仅提交明确的单次操作，不接受普通答复或未知请
   view.rerender(<DecisionCard key="expired" decision={{ ...question, question: { ...question.question, facts: undefined } }}
     onAnswer={vi.fn()} request={send} />);
   expect(screen.queryByRole("button", { name: "仅允许本次" })).toBeNull();
+  view.rerender(<DecisionCard key="incomplete" decision={{ ...question, owner_member_id: "author",
+    question: { ...question.question, action: undefined } }} onAnswer={vi.fn()} request={send} />);
+  expect(screen.getByText(/无法核实当前操作/)).toBeVisible();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.queryByRole("button", { name: /允许|拒绝|提交/ })).toBeNull();
 });
 
 it("拒绝原生操作后断线，重试只重送原来的拒绝", async () => {
