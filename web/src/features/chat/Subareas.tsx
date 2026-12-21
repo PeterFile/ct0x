@@ -263,7 +263,11 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
         active?.length ? <span className="notification-count" data-active aria-hidden="true">{active.length}</span> :
         context.tasks?.length ? <StatusMark state="completed" /> : null}
     </button>
-    {open && <dialog ref={dialog} className="ui-dialog subarea-dialog" aria-label="子区" onClose={() => { setOpen(false); trigger.current?.focus(); }}
+    {open && <dialog ref={dialog} className="ui-dialog subarea-dialog" aria-label="子区" onClose={event => {
+      if (event.currentTarget !== event.target) return;
+      setOpen(false);
+      trigger.current?.focus();
+    }}
       onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
       <header className="ui-dialog-header">
         <h2><Icon name="thread" size={20} />{creating ? "创建子区" : "子区"}</h2>

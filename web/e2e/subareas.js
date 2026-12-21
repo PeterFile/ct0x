@@ -36,6 +36,15 @@ async page => {
   await button(page, "子区").click();
   await button(menu, "创建").click();
   await menu.getByLabel("子区名称", { exact: true }).fill("整理导出");
+  const reference = button(menu, "引用文件或任务");
+  await reference.press("Enter");
+  const picker = page.getByRole("dialog", { name: "引用文件或任务", exact: true });
+  await picker.getByRole("searchbox").waitFor();
+  await page.keyboard.press("Escape");
+  await picker.waitFor({ state: "hidden" });
+  if (!await reference.evaluate(node => document.activeElement === node) || await menu.getByLabel("子区名称", { exact: true }).inputValue() !== "整理导出") {
+    throw Error("退出引用选择器时丢失创建草稿或原焦点");
+  }
   await menu.getByLabel("需求", { exact: true }).fill("整理导出样本");
   await menu.getByRole("combobox", { name: "负责人", exact: true }).selectOption({ label: "小林" });
   await button(menu, "创建并开始").click();

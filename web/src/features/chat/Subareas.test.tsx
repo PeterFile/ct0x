@@ -231,8 +231,13 @@ it("创建子区的草稿独立保存，指定负责人后进入新消息流", a
   fireEvent.change(screen.getByLabelText("负责人"), { target: { value: "m" } });
   const create = within(screen.getByRole("dialog", { name: "子区" }));
   fireEvent.click(create.getByRole("button", { name: "引用文件或任务" }));
+  fireEvent.click(within(screen.getByRole("dialog", { name: "引用文件或任务" })).getByRole("button", { name: "关闭" }));
+  expect(create.getByRole("button", { name: "引用文件或任务" })).toHaveFocus();
+  expect(screen.getByLabelText("子区名称")).toHaveValue("重排目录");
+  fireEvent.click(create.getByRole("button", { name: "引用文件或任务" }));
   fireEvent.click(button("历史任务"));
   fireEvent.click(await screen.findByRole("button", { name: /校对目录/ }));
+  expect(create.getByRole("button", { name: "引用文件或任务" })).toHaveFocus();
   fireEvent.click(button("关闭子区"));
   fireEvent.click(button("子区"));
   fireEvent.click(button("创建"));
