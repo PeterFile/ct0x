@@ -13,11 +13,22 @@ async page => {
   await button(page, "测试").click();
   await button(page, "群").click();
   const check = async () => {
+    const narrow = page.viewportSize().width < 704;
+    if (narrow) await button(page, "项目").click();
     await page.getByRole("status", { name: "待我处理：2" }).waitFor();
+    if (narrow) await button(page, "群").click();
+    await button(page, "频道侧栏").getByText("可答 2", { exact: true }).waitFor();
     for (const target of [reply, question]) {
       const steps = target.getByLabel("回复步骤");
-      await steps.getByText(/等待回答/).waitFor();
+      await target.getByText("等待回答", { exact: true }).waitFor();
+      const status = target === question ? target.locator(".decision-card") : steps;
+      if (await target.getByText("等待回答", { exact: true }).count() !== 1 ||
+          !await status.getByText("等待回答", { exact: true }).isVisible()) throw Error("待答状态重复或未贴近原题");
+      if (await steps.getByText("读取样本", { exact: true }).isVisible()) throw Error("常规成功步骤默认展开");
+      await steps.getByText("最近 1 项", { exact: true }).click();
       await steps.getByText("读取样本", { exact: true }).waitFor();
+      await steps.getByText("最近 1 项", { exact: true }).click();
+      await steps.getByText("读取样本", { exact: true }).waitFor({ state: "hidden" });
     }
     if (await timeline.getByLabel("回复步骤").count() !== 2) throw Error("同一轮步骤重复显示");
   };

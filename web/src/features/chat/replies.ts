@@ -5,7 +5,7 @@ import type { AgentRun, Decision, Message, ReplySteps, RunState, Task } from "..
 
 type Runs = ReadonlyMap<string, LiveRunActivity>;
 type Check = { member: string; through: number; waiting: boolean };
-type Waiting = { author: string; task?: string; deadline: number; source?: Message };
+type Waiting = { author: string; task?: string; deadline: number; source?: Message; single?: Decision };
 type Publication = Check & { state: RunState; reply?: string; sent?: string; steps?: ReplySteps; more?: boolean };
 
 function summarize(turn_id: string, state: RunState, tools?: LiveTool[], cropped = false): ReplySteps | undefined {
@@ -32,6 +32,7 @@ function waitingQuestions(path: string, messages: Map<string, Message>, decision
         (source && (!published(source, d.author_member_id, path) || source.task_id !== d.task_id))) continue;
     const other = result.get(turn);
     result.set(turn, { author: d.author_member_id, task: d.task_id, deadline: Math.max(deadline, other?.deadline ?? 0),
+      single: other ? undefined : d,
       source: (source?.sequence ?? 0) > (other?.source?.sequence ?? 0) ? source : other?.source });
   }
   return result;
@@ -216,9 +217,9 @@ export function useReplies(path: string, activity: Runs | undefined, items: Mess
     if (record.sent) deferred.delete(record.sent);
   }
   return {
-    waitingUntil(message: Message, steps: ReplySteps) {
+    waitingFor(message: Message, steps: ReplySteps) {
       const q = questions.get(steps.turn_id);
-      return q && q.author === message.sender_id && q.task === (steps.task_id ?? message.task_id) ? q.deadline : 0;
+      return q && q.author === message.sender_id && q.task === (steps.task_id ?? message.task_id) ? q : undefined;
     },
     visible, controls, attached, unverified, retry, failure: [...errors].some(id => checks.has(id)),
     items: deferred.size ? items.filter(message => !deferred.has(message.id)) : items,

@@ -177,6 +177,17 @@
 .live-tool[open] > summary svg:last-child { transform: rotate(180deg); }
 .live-tool > p { font-size: var(--text-meta); margin: 2px 0; }
 .reply-progress > p { font-size: var(--text-compact); margin: 2px 0; }
+.reply-recent > summary {
+  width: fit-content;
+  padding-block: 3px;
+  cursor: pointer;
+  color: var(--color-secondary);
+  font-size: var(--text-meta);
+}
+.reply-recent > summary:hover { color: var(--color-heading); }
+@media (pointer: coarse) {
+  .reply-recent > summary { min-height: 34px; padding-block: 7px; }
+}
 .reply-progress > p[role=alert] { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .reply-progress > p:not([role=alert]) { color: var(--color-muted); }
 .reply-trace {

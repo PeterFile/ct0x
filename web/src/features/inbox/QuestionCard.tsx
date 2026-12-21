@@ -48,6 +48,7 @@ export function restoreQuestionDraft(question: DecisionQuestion, draft?: Questio
 type Props = {
   decision: Decision;
   inline?: boolean;
+  waitingLabel?: string;
   draft?: QuestionDraft;
   update: (value: QuestionDraft) => void;
   submit: (body: AnswerInput) => void;
@@ -57,7 +58,7 @@ type Props = {
   expired: boolean;
 };
 
-export function QuestionCard({ decision, inline, draft = restoreQuestionDraft(decision.question), update, submit, busy, pending, invalid, expired }: Props) {
+export function QuestionCard({ decision, inline, waitingLabel, draft = restoreQuestionDraft(decision.question), update, submit, busy, pending, invalid, expired }: Props) {
   const { question, version } = decision;
   const items = question.items ?? [];
   const direct = draft.direct || !items.length;
@@ -72,7 +73,7 @@ export function QuestionCard({ decision, inline, draft = restoreQuestionDraft(de
     const unavailable = !question.facts?.trim() || question.action !== "native_reply" || invalid || expired || decision.status !== "open";
     const retry = pending && canRetryAnswer(decision, pending);
     return <section className="question-form" aria-label={question.text}>
-      <div className="question-heading"><h3 tabIndex={-1}>{question.text}</h3></div>
+      <div className="question-heading"><h3 tabIndex={-1}>{question.text}</h3>{waitingLabel && <span>{waitingLabel}</span>}</div>
       {unavailable ? <p role="status">无法核实当前操作，请到工作区设置的「Agent 运行日志」核对。</p> : <>
         <code className="native-operation">{question.facts}</code>
         <p>确认只对这一次操作有效。普通消息不会批准操作。</p>
@@ -131,6 +132,7 @@ export function QuestionCard({ decision, inline, draft = restoreQuestionDraft(de
     onSubmit={event => { event.preventDefault(); send(); }}>
     <div className="question-heading">
       <h3 ref={title} tabIndex={-1}>{question.text}</h3>
+      {waitingLabel && <span>{waitingLabel}</span>}
       {items.length > 1 && !direct && <span>第 {draft.index + 1} / {items.length} 题</span>}
     </div>
     {question.facts && <p>{question.facts}</p>}
