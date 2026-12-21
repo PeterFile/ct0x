@@ -206,6 +206,53 @@ it("子区按名称筛选，失败可查，主频道入口和弹窗原位回答�
   expect(await entry.findByText(/工作已恢复/)).toBeVisible();
 });
 
+it("同文预览没有消息编号时仍可打开最近消息，未确认与未读各按自身范围显示", () => {
+  const preview = { sender_id: "m", excerpt: question.content, created_at: now, recent_senders: ["m", "user"] };
+  const context: SubareaContext = {
+    path, readOnly: false, tasks: [{ ...task, preview } as Task], members: [{ ...scope, id: "m", name: "小林", status: "active" } as SubareaContext["members"][number]],
+    questions: [decision] as SubareaContext["questions"], receipts: [], unread: new Map(), waiting: new Set(["d"]),
+    onAnswer: vi.fn(), onOpen: vi.fn(), onRefresh: vi.fn(),
+  };
+  const view = render(<Subareas context={context} onBrowse={vi.fn()} />);
+  expect(button("子区")).toHaveTextContent("待答 1");
+  expect(button("子区")).toHaveAccessibleDescription("1 项待答，其中 1 项待确认");
+  fireEvent.click(button("子区"));
+  expect(screen.getByText(/本频道子区共 1 项待答/)).toBeVisible();
+  const open = button(/整理目录.*小林.*保留分组/);
+  expect(open).toHaveTextContent("保留分组吗？");
+  const toggle = button("整理目录，1 项待答");
+  fireEvent.click(toggle);
+  expect(open).not.toHaveTextContent("保留分组吗？");
+  const original = button("整理目录，最近消息与参与者");
+  fireEvent.click(original);
+  expect(screen.getByText(/最近消息 2026/)).toBeVisible();
+  expect(screen.getByText("近期发言者")).toBeVisible();
+  expect(screen.getByText("你")).toBeVisible();
+  fireEvent.keyDown(original, { key: "Escape" });
+  expect(original).toHaveFocus();
+  expect(screen.queryByText("近期发言者")).toBeNull();
+  fireEvent.click(toggle);
+  expect(open).toHaveTextContent("保留分组吗？");
+  view.rerender(<Subareas context={{ ...context, readOnly: true }} onBrowse={vi.fn()} />);
+  expect(screen.queryByRole("button", { name: /项待答|创建/ })).toBeNull();
+  expect(context.onOpen).not.toHaveBeenCalled();
+  expect(context.onAnswer).not.toHaveBeenCalled();
+});
+
+it("未提交的选择在简报收起后可辨认，切回时仍保留，未读不因开合变化", async () => {
+  render(<App />);
+  await screen.findByText(main.content);
+  const entry = timeline();
+  const toggle = await entry.findByRole("button", { name: "整理目录，1 项待答" });
+  fireEvent.click(toggle);
+  fireEvent.click(entry.getByLabelText("按原分组"));
+  fireEvent.click(toggle);
+  expect(toggle).toHaveTextContent("未提交");
+  fireEvent.click(toggle);
+  expect(entry.getByLabelText("按原分组")).toBeChecked();
+  expect(writes.filter(item => item.url !== "/api/v1/me/inbox/read")).toHaveLength(0);
+});
+
 it("收件箱独立列出子区并只提交该区已读上界", async () => {
   render(<App />);
   await screen.findByText(main.content, {}, { timeout: 5000 });
