@@ -46,6 +46,30 @@ async page => {
   await profilePicker.getByRole("button", { name: "完成" }).click();
   if (!(await profileTrigger.innerText()).includes("Codex · Atlas Mini · 低")) throw Error("模板未回填三栏选择");
   await page.screenshot({ path: "template-selection.png" });
+  const templateName = "核对列名";
+  await settings.getByRole("textbox", { name: "名称", exact: true }).fill(templateName);
+  await settings.getByRole("textbox", { name: "角色", exact: true }).fill("检查列名和数据类型");
+  const saveProfile = page.waitForResponse(response => response.request().method() === "POST" &&
+    new URL(response.url()).pathname === "/api/v1/agent-profiles" && response.status() === 201);
+  await button("保存模板").click();
+  const created = await (await saveProfile).json();
+  if (!created.id || created.name !== templateName || created.provider_id !== "codex" ||
+      created.model !== "atlas-mini" || created.thinking_level !== "low") throw Error("模板保存值不符");
+  const row = settings.getByRole("article", { name: templateName });
+  const archive = row.getByRole("button", { name: "归档", exact: true });
+  await archive.click();
+  const cancel = row.getByRole("button", { name: "取消" });
+  if (!await cancel.evaluate(el => el === document.activeElement)) throw Error("确认时未聚焦取消");
+  await page.keyboard.press("Escape");
+  if (!await archive.evaluate(el => el === document.activeElement)) throw Error("取消归档未回到模板");
+  await archive.click();
+  const archived = page.waitForResponse(response => response.request().method() === "DELETE" &&
+    new URL(response.url()).pathname === "/api/v1/agent-profiles/" + created.id && response.ok());
+  await page.screenshot({ path: "template-archive.png" });
+  await row.getByRole("button", { name: "确认归档" }).click();
+  const receipt = await (await archived).json();
+  if (receipt.id !== created.id || !receipt.archived_at) throw Error("模板归档对象或时间缺失");
+  await row.waitFor({ state: "hidden" });
   await page.keyboard.press("Escape");
   await settings.waitFor({ state: "hidden" });
   await button("频道侧栏").click();

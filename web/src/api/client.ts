@@ -1,5 +1,5 @@
 import type {
-  Attachment, Attempt, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult, Scope,
+  AgentProfile, Attachment, Attempt, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult, Scope,
   ScopeDeleteReceipt, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
   WorktreeApplyInput, WorktreeApplyResult,
 } from "./types";
@@ -154,6 +154,14 @@ function checkApplyReceipt(write: Write, result: unknown) {
 }
 
 function checkDeleteReceipt(write: Write, result: unknown) {
+  if (write.method === "DELETE" && /^\/api\/v1\/agent-profiles\/[^/]+$/.test(write.path)) {
+    const profile = result as AgentProfile | undefined;
+    if (!profile?.id || api + "/agent-profiles/" + encodeURIComponent(profile.id) !== write.path ||
+        typeof profile.archived_at !== "string" || !(new Date(profile.archived_at).getUTCFullYear() > 1)) {
+      throw new ApiError(0, { code: "unavailable", message: "归档结果未知。请在「写入待确认」核对模板。" });
+    }
+    return;
+  }
   if (write.method === "DELETE" && /^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/members\/[^/]+$/.test(write.path)) {
     const member = result as Member | undefined;
     if (!member?.id || member.status !== "left" || channelPath(member) + "/members/" + encodeURIComponent(member.id) !== write.path) {
