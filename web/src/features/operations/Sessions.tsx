@@ -3,9 +3,10 @@ import { Avatar } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { formatDateTime, formatShortDateTime } from "../../ui/format";
 import type { CompactionRecord, Scope, Session, SessionContext, SessionWindow } from "../../api/types";
-import { totalTokens, type UsageReport, type UsageRow } from "../../api/usage";
-import { count, UsageRecords, UsageSummary } from "../usage/UsageFacts";
-import { badgeTone, channelPath, Data, id, query, TechnicalFacts, timestamp, usePage, type PanelContext, type Write } from "./shared";
+import { totalTokens, type UsageReport } from "../../api/usage";
+import { count, UsageSummary } from "../usage/UsageFacts";
+import { badgeTone, channelPath, Data, id, query, TechnicalFacts, timestamp, usePage, useRead, type PanelContext, type Write } from "./shared";
+import { SidebarLogs } from "./SessionLogs";
 import "./sessions.css";
 
 const compactionStates = { idle: "未请求", requested: "已请求，等待回执", completed: "已完成", failed: "失败", replaced: "已建立替代会话" };
@@ -64,30 +65,24 @@ function Compaction({ entry }: { entry: CompactionRecord }) {
 }
 
 function SessionUsage({ session, context, ready }: { session: Session; context: PanelContext; ready: boolean }) {
-  const [retry, setRetry] = useState(0);
   const path = ready ? query("/api/v1/me/usage", {
-    project_id: context.scope?.project_id, channel_id: context.scope?.channel_id, session_id: session.id, limit: "5",
+    project_id: context.scope?.project_id, channel_id: context.scope?.channel_id, session_id: session.id, limit: "1",
   }) : "";
-  const { data, error, controls } = usePage<UsageRow, UsageReport>({ ...context, revision: context.revision + retry }, path, undefined, true);
+  const { data, error, retry } = useRead<UsageReport>(context, path, true);
   const total = data ? data.totals.calls + data.totals.aggregates : 0;
   return <section className="session-usage" aria-label="累计消耗" hidden={!ready}>
     <div className="session-line">
-      <h4>累计消耗</h4>
+      <h4>本代累计消耗</h4>
       {data && total > 0 && <span className="session-total"><strong>{count(totalTokens(data.totals))}</strong> Token</span>}
     </div>
     <Data data={data} error={error}>
       {data && !total && <p className="session-note">本代会话暂无用量记录。</p>}
     </Data>
-    {error && <button type="button" onClick={() => setRetry(retry + 1)}>重试读取用量</button>}
+    {error && <button type="button" onClick={retry}>重试读取用量</button>}
+    {data && total > 0 && <p className="session-note">含运行与压缩用量</p>}
     <details hidden={!total}>
       <summary>用量构成与费用</summary>
       {data && <UsageSummary totals={data.totals} showTotal={false} />}
-    </details>
-    <details hidden={!total}>
-      <summary>用量明细 · {count(total)} 条</summary>
-      {data && <UsageRecords rows={data.items} onMessageJump={context.onMessageJump} />}
-      {data && !data.items.length && <p className="session-note">此页已无记录。</p>}
-      {controls}
     </details>
   </section>;
 }
@@ -102,6 +97,7 @@ function SessionDetail({ session, path, context, write }: { session: Session; pa
       <WindowMeter sample={history.data?.window} />
     </Data>
     <SessionUsage context={context} session={session} ready={history.data?.session_id === session.id} />
+    {history.data?.session_id === session.id && <SidebarLogs context={context} sessionID={session.id} />}
     <section className="session-history" aria-label="压缩历史">
       <div className="session-line">
         <h4>压缩</h4>

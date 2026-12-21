@@ -14,6 +14,10 @@ async page => {
           const { turn_id, text } = JSON.parse(event.data);
           if (text === "我是codex" && !window.firstText.has(turn_id)) window.firstText.set(turn_id, at);
         });
+        this.addEventListener("message", event => {
+          const { type, entity_id } = JSON.parse(event.data);
+          if (type === "message" && entity_id && !window.firstText.has(entity_id)) window.firstText.set(entity_id, performance.now());
+        });
       }
     };
   });
@@ -27,8 +31,11 @@ async page => {
   await timeline.evaluate(root => {
     if (!PerformanceObserver.supportedEntryTypes.includes("element")) throw new Error("浏览器不支持元素绘制计时");
     new MutationObserver(() => {
-      for (const text of root.querySelectorAll("article[data-turn] .chat-markdown p:not([elementtiming])")) {
-        if (text.textContent === "我是codex") text.setAttribute("elementtiming", text.closest("article").dataset.turn);
+      const source = window.relay ? "data-message" : "data-turn";
+      for (const text of root.querySelectorAll(`article[${source}] .chat-markdown p:not([elementtiming])`)) {
+        if (text.textContent !== "我是codex") continue;
+        const id = text.closest("article").getAttribute(source);
+        if (!window.relay || window.firstText.get(id) > window.sent) text.setAttribute("elementtiming", id);
       }
     }).observe(root, { subtree: true, childList: true, characterData: true });
     new PerformanceObserver(list => {
@@ -39,7 +46,7 @@ async page => {
         const box = element.getBoundingClientRect();
         if (!element.contains(document.elementFromPoint(box.left + intersectionRect.width / 2, box.top + box.height / 2))) continue;
         window.reply ??= {
-          turn: identifier,
+          [window.relay ? "reply" : "turn"]: identifier,
           sentMS: performance.timeOrigin + window.sent,
           eventMS: performance.timeOrigin + window.firstText.get(identifier),
           visibleMS: performance.timeOrigin + renderTime,
@@ -91,6 +98,9 @@ async page => {
   await original.hover();
   await original.getByRole("button", { name: "回复", exact: true }).click();
   await sample("codex", "@codex 能再介绍一次吗", 2);
+  await page.evaluate(() => { window.relay = true; });
+  await sample("", "请管理员转问 codex，让他介绍一下自己", 3);
+  await timeline.getByText("请你自己回答", { exact: true }).waitFor();
   await send("离线成员", "@离线成员 请你介绍自己");
   await timeline.getByText("指定成员不可用，本次未安排。", { exact: true }).waitFor();
   await button("重新安排").waitFor();

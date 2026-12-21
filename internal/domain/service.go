@@ -222,6 +222,7 @@ type Service interface {
 	SelectProviderBinary(context.Context, string, ProviderBinary, Mutation) (ProviderBinary, error)
 	SelectPiModel(context.Context, PiModel, Mutation) (PiModel, error)
 	UnknownAttempts(context.Context, Scope, PageQuery) (Page[UnknownAttempt], error)
+	SessionLogs(context.Context, SessionLogQuery) (Page[SessionLog], error)
 	AgentRuns(context.Context, Scope, ID, PageQuery) (Page[AgentRun], error)
 	Budgets(context.Context) (BudgetReport, error)
 	BudgetTargets(context.Context, BudgetScope, string) (Page[BudgetTarget], error)

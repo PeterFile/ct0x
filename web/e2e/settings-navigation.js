@@ -9,11 +9,18 @@ async page => {
   const section = dialog.locator("#workspace-page");
   const query = nav.getByRole("searchbox", { name: "查找设置项" });
   const switcher = dialog.locator(".settings-switch");
+  const skip = dialog.getByRole("link", { name: "跳到当前内容", exact: true });
   const focused = async node => {
     if (!await node.evaluate(el => el === document.activeElement)) throw Error("焦点未返回原入口");
   };
   await size(1500);
   await button("工作区设置").click();
+  const url = page.url();
+  await button("关闭设置，返回聊天", dialog).press("Shift+Tab");
+  await focused(skip);
+  await page.keyboard.press("Enter");
+  await focused(section);
+  if (page.url() !== url) throw Error("跳转到正文不应生成导航地址");
   const provider = dialog.getByRole("searchbox", { name: /查找服务商/ });
   await provider.fill("Codex");
   await query.fill("不存在的栏目");
@@ -57,6 +64,16 @@ async page => {
         await nav.waitFor({ state: "hidden" });
         await focused(switcher);
         await detail.waitFor();
+        await switcher.press("Enter");
+        await query.fill("服务");
+        await query.press("Shift+Tab");
+        await page.keyboard.press("Shift+Tab");
+        await page.keyboard.press("Shift+Tab");
+        await focused(skip);
+        await page.keyboard.press("Enter");
+        await nav.waitFor({ state: "hidden" });
+        await focused(section);
+        if (page.url() !== url || !await detail.isVisible()) throw Error("跳过导航没有保留当前详情");
       }
     }
     await back.press("Enter");

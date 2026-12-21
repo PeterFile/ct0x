@@ -34,6 +34,7 @@ func (m timedMentionService) SendMessage(ctx context.Context, scope domain.Scope
 type mentionPresentation struct {
 	Message   domain.ID
 	Turn      domain.ID
+	Reply     domain.ID
 	SentMS    float64
 	EventMS   float64
 	VisibleMS float64
@@ -61,10 +62,11 @@ func (p mentionPresentation) report(t *testing.T, f fixture, started, first time
 			if err != nil {
 				return err
 			}
-			if invitation.ReplyToMessageID != p.Message || invitation.SenderID != route.MemberID || route.RouteKind != "channel_default" {
+			if invitation.ReplyToMessageID != p.Message || invitation.SenderID != route.MemberID || route.RouteKind != "channel_default" ||
+				p.Reply == "" || turn.ReplyMessageID != p.Reply || turn.State != domain.RunSucceeded {
 				return domain.Conflict
 			}
-		} else if route.RouteKind != "explicit" || route.DeliveryID != delivery.ID {
+		} else if route.RouteKind != "explicit" || route.DeliveryID != delivery.ID || p.Reply != "" {
 			return domain.Conflict
 		}
 		elapsed := func(at time.Time) float64 { return float64(at.UnixMicro())/1000 - p.SentMS }
@@ -92,6 +94,13 @@ func TestMentionLatencyBrowser(t *testing.T) {
 	}
 
 	visible := make(chan mentionPresentation, 1)
+	var forwarding atomic.Bool
+	type relaySample struct {
+		turn           domain.ID
+		started, first time.Time
+		resumed        bool
+	}
+	relay := make(chan relaySample, 1)
 	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 		at := time.Now().UTC()
 		result := domain.ExecutionReceipt{Process: process, NativeSessionID: "fixed", AcceptedAt: &at}
@@ -104,6 +113,7 @@ func TestMentionLatencyBrowser(t *testing.T) {
 		}
 		switch id.MemberID {
 		case admin.ID:
+			forwarding.Store(true)
 			invitation, err := budgetedDiscussionPost(f, id, "relay", "请你自己回答", target.ID)
 			if err != nil || len(invitation.Deliveries) != 1 || invitation.Deliveries[0].RecipientMemberID != target.ID {
 				t.Errorf("管理员转问失败 %v", err)
@@ -116,6 +126,10 @@ func TestMentionLatencyBrowser(t *testing.T) {
 			first := time.Now()
 			if err := emit(event); err != nil {
 				return result, err
+			}
+			if forwarding.Swap(false) {
+				relay <- relaySample{id.TurnID, at, first, req.NativeSessionID != ""}
+				break
 			}
 			select {
 			case screen := <-visible:
@@ -160,6 +174,21 @@ func TestMentionLatencyBrowser(t *testing.T) {
 			http.Error(w, "无效的绘制记录", http.StatusBadRequest)
 			return
 		}
+		if sample.Reply != "" {
+			select {
+			case step := <-relay:
+				sample.Turn = step.turn
+				if sample.Message == "" || sample.SentMS <= 0 || sample.EventMS <= sample.SentMS || sample.VisibleMS < sample.EventMS ||
+					sample.report(t, f, step.started, step.first, step.resumed) != nil {
+					http.Error(w, "转问和正式回复的绘制记录不符", http.StatusConflict)
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+			default:
+				http.Error(w, "没有待核对的转问", http.StatusConflict)
+			}
+			return
+		}
 		select {
 		case visible <- sample:
 			w.WriteHeader(http.StatusNoContent)
@@ -201,7 +230,7 @@ func TestMentionLatencyBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if deliveries != 4 || wakes != 4 || succeeded != 4 || replies != 3 || quotes != 1 || tasks != 0 || routes.Load() != 0 {
+	if deliveries != 5 || wakes != 5 || succeeded != 5 || replies != 4 || quotes != 1 || tasks != 0 || routes.Load() != 0 {
 		t.Fatalf("投递 %d，已结算唤醒 %d，成功运行 %d，目标答复 %d，用户引用 %d，任务 %d，模型路由 %d",
 			deliveries, wakes, succeeded, replies, quotes, tasks, routes.Load())
 	}

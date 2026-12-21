@@ -15,6 +15,7 @@ import {
 } from "./shared";
 import { runStates } from "./tasks";
 import { ProviderIcon } from "./ProviderIcon";
+import { SessionOverview, SessionRow, sessionLogsPath, type SessionLog } from "./SessionLogs";
 import { RunMessageLinks } from "./RunMessageLinks";
 import { RunFiles, useRunFiles } from "../changes/RunFiles";
 import { hasRelations, measuredRun, type RunTrace } from "../trace/models";
@@ -428,24 +429,20 @@ const TraceDialog = lazy(() => import("../trace/TraceDialog").then(module => ({ 
 
 export function Runs({ context, write }: ViewProps) {
   const initial = context.focusedRun;
-  const [selected, setSelected] = useState<{ id: string; focus?: PanelContext["focusedRun"] } | undefined>(
+  const [selected, setSelected] = useState<{ id: string; log?: SessionLog; focus?: PanelContext["focusedRun"] } | undefined>(
     initial?.id ? { id: initial.id, focus: initial } : undefined,
   );
   const [filter, setFilter] = useState(() => initial && { member: initial.member, options: new Map([[initial.member, initial.name]]) });
-  const runs = usePage<AgentRun>(context, query(runsPath, { ...context.scope, member_id: filter?.member }));
+  const runs = usePage<SessionLog>(context, query(sessionLogsPath, { ...context.scope, member_id: filter?.member }));
   const detail = useRead<AgentRun>(context, selected ? runsPath + "/" + id(selected.id) : undefined);
-  const listed = runs.data?.items.find(item => item.id === selected?.id);
+  const listed = selected?.log && (runs.data?.items.find(item => item.id === selected.id || (item.first_run_id && item.first_run_id === selected.log?.first_run_id)) ?? selected.log);
   const run = detail.data;
   const mismatch = run && (run.id !== selected?.id || (selected.focus && selected.focus.member !== run.member_id) ||
     (listed && (listed.project_id !== run.project_id || listed.channel_id !== run.channel_id ||
-      listed.member_id !== run.member_id || listed.task_id !== run.task_id)));
+      listed.member_id !== run.member_id || listed.task_id !== run.task_id || listed.session_id !== run.session_id)));
   const options = new Map(filter?.options ?? context.members.map(member => [member.id, member.name || "成员不可见"] as const));
-  const groups = new Map<string, AgentRun[]>();
   for (const run of runs.data?.items ?? []) {
     options.set(run.member_id, run.member_name || options.get(run.member_id) || "成员不可见");
-    const group = groups.get(run.member_id);
-    if (group) group.push(run);
-    else groups.set(run.member_id, [run]);
   }
   const nameCounts = new Map<string, number>();
   for (const name of options.values()) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
@@ -456,7 +453,7 @@ export function Runs({ context, write }: ViewProps) {
     nameSequence.set(name, sequence);
     memberLabels.set(id, (nameCounts.get(name) ?? 0) > 1 ? `${name} · ${sequence}` : name);
   }
-  return <RecordView listLabel="运行列表" detailLabel="运行详情" selected={selected?.id} onSelect={() => setSelected(undefined)}
+  return <RecordView toolbar={<h3>会话日志</h3>} listLabel="运行列表" detailLabel="运行详情" selected={selected?.id} onSelect={() => setSelected(undefined)}
     list={<>
       <label>按成员筛选<select value={filter?.member ?? ""} onChange={event => {
         const member = event.target.value;
@@ -467,19 +464,17 @@ export function Runs({ context, write }: ViewProps) {
         {[...memberLabels].map(([key, name]) => <option key={key} value={key}>{name}</option>)}
       </select></label>
       <Data {...runs} label="运行列表">
-        {groups.size ? [...groups].map(([member, items]) => <section key={member}>
-          <h3 className="ops-subject"><Avatar id={member} size={28} />{memberLabels.get(member)}</h3>
-          <PickList items={items} selected={selected?.id} onPick={item => setSelected({ id: item.id })}
-            render={item => <>
-              <span className="ui-badge" data-state={item.state} data-tone={badgeTone(item.state)}>{runStates[item.state]}</span>{" "}
-              <span className="sr-only">·</span>{" "}
-              <time dateTime={item.created_at} title={item.created_at}>{formatDateTime(item.created_at)}</time>
-              {item.receipt?.tools?.some(tool => tool.state === "failed") && <small className="ui-badge" data-state="failed" data-tone="danger">有操作失败</small>}
-            </>} empty="没有运行记录。" />
-        </section>) : <p className="ops-empty"><Icon name="runs" size={30} />没有运行记录。</p>}
+        <PickList items={runs.data?.items ?? []} selected={listed?.id ?? selected?.id}
+          onPick={item => setSelected({ id: item.id, log: item })}
+          itemLabel={item => [runStates[item.state], item.task_title || item.preview || "频道聊天", memberLabels.get(item.member_id),
+            formatDateTime(item.created_at), item.rounds + " 轮", item.model || item.provider_id, item.failed_tools && "有操作失败"].filter(Boolean).join(" · ")}
+          render={item => <SessionRow log={item} member={memberLabels.get(item.member_id)} />}
+          empty="没有运行记录。" />
         {runs.controls}
       </Data>
     </>}>
+    {listed && <SessionOverview key={listed.first_run_id} context={context} log={listed} selected={selected?.id}
+      onSelect={item => setSelected({ id: item.id, log: listed })} />}
     <Data {...detail} label="运行详情">{mismatch ? <p role="alert">无法核对所选运行。</p> : run &&
       <RunDetails key={run.id} context={context} run={run} focusedRun={selected?.focus}
         memberLabel={memberLabels.get(run.member_id)} write={write} />}</Data>

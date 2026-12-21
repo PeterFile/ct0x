@@ -225,7 +225,7 @@ function memberWorkFixture() {
   vi.stubGlobal("fetch", async (source: string, init?: RequestInit) => {
     const url = new URL(source, "http://localhost");
     const path = url.pathname;
-    if (!path.endsWith("/work") && !path.startsWith(base + "/me/agent-runs")) return fallback(source, init);
+    if (!path.endsWith("/work") && path !== base + "/me/session-logs" && !path.startsWith(base + "/me/agent-runs")) return fallback(source, init);
     calls.push(source);
     if (path === c("p1") + "/members/m2/work") return page([]);
     if (path === c("p1") + "/members/m1/work") {
@@ -236,7 +236,7 @@ function memberWorkFixture() {
         { ...stamp, id: "part", kind: "delegation", section: "tasks", state: "active", task_id: "t1", title: "核查两个样本" },
       ], "older");
     }
-    if (path === base + "/me/agent-runs") return page([chat, job]);
+    if (path === base + "/me/session-logs") return page([chat, job]);
     if (path === base + "/me/agent-runs/chat") return Response.json(chat);
     if (path === base + "/me/agent-runs/job") return Response.json(job);
     if (path === base + "/me/agent-runs/job/trace") return traceResponse(job, author.name!);
@@ -394,7 +394,7 @@ it("从成员历史翻页后打开选中轮次的真实用量，并保留日志�
   expect(screen.getByText("502")).toBeVisible();
   expect(screen.getByText("164")).toBeVisible();
   expect(screen.getByText("103")).toBeVisible();
-  expect(calls).toContain(base + "/me/agent-runs?member_id=m1");
+  expect(calls).toContain(base + "/me/session-logs?member_id=m1");
   expect(calls).toContain(base + "/me/agent-runs/past");
 });
 
@@ -406,7 +406,7 @@ it("从资料卡更多菜单直接打开按该成员筛选的运行日志且不�
   openMemberMore("查看运行日志");
   expect(await screen.findByRole("heading", { name: "Agent 运行日志" })).toBeVisible();
   expect(screen.getByRole("combobox", { name: /按成员筛选/ })).toHaveValue(author.id);
-  await waitFor(() => expect(calls).toContain(base + "/me/agent-runs?member_id=m1"));
+  await waitFor(() => expect(calls).toContain(base + "/me/session-logs?member_id=m1"));
   expect(screen.queryByRole("region", { name: "运行详情" })).toBeNull();
   expect(calls.some(path => path.endsWith("/work"))).toBe(false);
   expect(calls.some(path => /\/me\/agent-runs\/[^?]+$/.test(path))).toBe(false);
@@ -420,7 +420,7 @@ it("另一窗口中的运行结束后，已打开的日志更新本轮执行回�
   vi.stubGlobal("fetch", (source: string, init?: RequestInit) => {
     const path = new URL(source, "http://localhost").pathname;
     const detail = finished ? { ...run, state: "succeeded", receipt: { state: "succeeded", finished_at: now, text: "已核对频道记录" } } : run;
-    if (path === base + "/me/agent-runs") return Promise.resolve(page([detail]));
+    if (path === base + "/me/session-logs") return Promise.resolve(page([detail]));
     if (path === base + "/me/agent-runs/execution") return Promise.resolve(Response.json(detail));
     return fallback(source, init);
   });
@@ -1825,6 +1825,11 @@ it("无待确认写入时只保留设置中的核对入口，工作区仅一个�
   fireEvent.click(settings);
   const modal = screen.getByRole("dialog", { name: "工作区设置" });
   expect(within(modal).getByRole("navigation", { name: "工作区导航" })).toBeVisible();
+  const skip = within(modal).getByRole("link", { name: "跳到当前内容" });
+  expect(skip).toHaveAttribute("href", "#workspace-page");
+  skip.focus();
+  fireEvent.click(skip);
+  expect(modal.querySelector("#workspace-page")).toHaveFocus();
   expect(screen.getByRole("button", { name: "写入待确认" })).toBeVisible();
   expect(screen.getByRole("heading", { name: "服务商" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "关闭服务商" })).toBeNull();

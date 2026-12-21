@@ -6,28 +6,29 @@ import type { ApiRequest } from "./shared";
 
 const root = "/api/v1";
 const scope = { project_id: "project", channel_id: "channel" };
+const logs = root + "/me/session-logs";
 const runPath = root + "/me/agent-runs";
 const at = (seconds: number) => `2026-12-02T00:00:${String(seconds).padStart(2, "0")}Z`;
 const page = (...items: unknown[]) => ({ items, next_cursor: "" });
-const run = { ...scope, id: "turn", member_id: "worker", member_name: "数据成员", state: "running", created_at: at(2), trust: "trusted_local", skills: [] };
+const run = { ...scope, id: "turn", rounds: 1, member_id: "worker", member_name: "数据成员", state: "running", created_at: at(2), trust: "trusted_local", skills: [] };
 
 function api(routes: Record<string, unknown>) {
   return vi.fn(async (path: string, options?: Parameters<ApiRequest>[1]) =>
     routes[(options?.method ?? "GET") + " " + path.replace(/\?limit=100$/, "")] ?? page());
 }
 
-it("运行日志按全局记录的成员名称分组并通过稳定 ID 筛选", async () => {
+it("会话列表显示成员名称并通过稳定 ID 筛选", async () => {
   const team = { ...run, id: "other", member_id: "other", member_name: "规划成员" };
-  const request = api({ ["GET " + runPath]: page(run, team), ["GET " + runPath + "?member_id=worker"]: page(run) });
+  const request = api({ ["GET " + logs]: page(run, team), ["GET " + logs + "?member_id=worker"]: page(run) });
   render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
   const list = within(screen.getByRole("region", { name: "运行列表" }));
   await list.findAllByRole("button", { name: /运行中/ });
-  expect(list.queryByRole("heading", { name: "数据成员" })).not.toBeNull();
-  expect(list.queryByRole("heading", { name: "规划成员" })).not.toBeNull();
+  expect(list.queryByRole("button", { name: /数据成员/ })).not.toBeNull();
+  expect(list.queryByRole("button", { name: /规划成员/ })).not.toBeNull();
   fireEvent.change(list.getByLabelText("按成员筛选"), { target: { value: "worker" } });
-  await list.findByRole("heading", { name: "数据成员" });
-  expect(request.mock.calls.some(([path]) => path === runPath + "?member_id=worker")).toBe(true);
-  expect(list.queryByRole("heading", { name: "规划成员" })).toBeNull();
+  await list.findByRole("button", { name: /数据成员/ });
+  expect(request.mock.calls.some(([path]) => path === logs + "?member_id=worker")).toBe(true);
+  expect(list.queryByRole("button", { name: /规划成员/ })).toBeNull();
 });
 
 it("运行时间线按服务端时间交错展示触发、Agent 发言、动作和回执", async () => {
@@ -43,7 +44,7 @@ it("运行时间线按服务端时间交错展示触发、Agent 发言、动作�
     public_explanation: "依据已公开", public_explanation_at: at(7),
     receipt: { state: "unknown", text: "等待核对回执", finished_at: at(9) },
   };
-  const request = api({ ["GET " + runPath]: page(run), ["GET " + runPath + "/turn"]: detail });
+  const request = api({ ["GET " + logs]: page(run), ["GET " + runPath + "/turn"]: detail });
   render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: /运行中/ }));
   expect(await screen.findByText("依据已公开")).toBeInTheDocument();
@@ -66,7 +67,7 @@ it("运行时间线显示失败回执和更早的进度", async () => {
     receipt: { state: "failed", finished_at: at(5) },
   };
   const request = api({
-    ["GET " + runPath]: page(detail),
+    ["GET " + logs]: page(detail),
     ["GET " + runPath + "/turn"]: detail,
     ["GET " + runPath + "/turn/activity?before=earlier&limit=200"]: {
       messages: [{ id: "progress", content: "核对样本文件", created_at: at(3) }],
@@ -89,7 +90,7 @@ it("第 201 条成员发言可沿同一运行时间线回看", async () => {
     id: `message-${201 - i}`, content: `本轮记录 ${201 - i}`, created_at: at(4),
   }));
   const request = api({
-    ["GET " + runPath]: page(run),
+    ["GET " + logs]: page(run),
     ["GET " + runPath + "/turn"]: { ...run, messages: messages.slice(0, 200), activity_next_cursor: "earlier" },
     ["GET " + runPath + "/turn/activity?before=earlier&limit=200"]: { messages: messages.slice(200) },
   });
@@ -113,7 +114,7 @@ it("已请求取消的运行可以直接提交核验", async () => {
   const cancelling = { ...run, state: "cancel_requested", cancel_requested_at: at(3), process };
   const resolve = root + "/projects/project/attempts/turn/reconcile";
   const request = api({
-    ["GET " + runPath]: page(cancelling), ["GET " + runPath + "/turn"]: cancelling,
+    ["GET " + logs]: page(cancelling), ["GET " + runPath + "/turn"]: cancelling,
     ["POST " + resolve]: { audit_id: "receipt", attempt: { ...scope, id: "turn", state: "aborted_after_crash" } },
   });
   render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
@@ -146,7 +147,7 @@ it("未启动取消恢复不显示执行对账，仅正式对账展示审计证�
     reconciliation: { audit_id: "audit-rec-1", mode: "one_click_no_write_ops", process, created_at: at(6) },
   };
   const request = api({
-    ["GET " + runPath]: page(unstarted, reconciled),
+    ["GET " + logs]: page(unstarted, reconciled),
     ["GET " + runPath + "/unstarted-turn"]: unstarted,
     ["GET " + runPath + "/reconciled-turn"]: reconciled,
   });
@@ -176,7 +177,7 @@ it("运行正常结束仍能核对失败和未决操作，日志只展示一次�
       { index: 3, kind: "command", source: "native", state: "running", uncertain: true, started_at: at(5) },
     ] },
   };
-  const request = api({ ["GET " + runPath]: page(detail), ["GET " + runPath + "/turn"]: detail });
+  const request = api({ ["GET " + logs]: page({ ...detail, failed_tools: true }), ["GET " + runPath + "/turn"]: detail });
   render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: /已完成.*有操作失败/ }));
   const timeline = await screen.findByRole("list", { name: "运行时间线" });
@@ -193,11 +194,38 @@ it("运行正常结束仍能核对失败和未决操作，日志只展示一次�
 it("从回执进入对账时展开原轮核验，不自动提交或打开追踪", async () => {
   const process = { pid: 18, pgid: 18, started_at: at(2), boot_id: "boot" };
   const detail = { ...run, process, state: "unknown", attempt: { ...scope, id: "attempt", state: "unknown" } };
-  const request = api({ ["GET " + runPath + "?member_id=worker"]: page(detail), ["GET " + runPath + "/turn"]: detail });
+  const request = api({ ["GET " + logs + "?member_id=worker"]: page(detail), ["GET " + runPath + "/turn"]: detail });
   render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest}
     focusedRun={{ id: "turn", member: "worker", name: "数据成员", target: "reconcile" }} />);
   expect(await screen.findByText("核对原运行")).toHaveFocus();
   expect(screen.getByRole("button", { name: "一级对账 · 核验进程" })).toBeVisible();
   expect(screen.queryByRole("dialog", { name: "追踪" })).toBeNull();
   expect(request.mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true);
+});
+
+it("同一会话只显示一个摘要，按需切换历史轮次并保留会话总量", async () => {
+  const log = { ...run, first_run_id: "old", session_id: "s", rounds: 2, preview: "核对导出范围", native: true,
+    usage: { input: 1234, output: 5, cache_read: 0, cache_write: 0, calls: 3, aggregates: 0 } };
+  const earlier = { ...log, id: "old", rounds: 1, state: "failed", preview: "第一次导出" };
+  const list = logs + "?project_id=project&channel_id=channel&session_id=s&anchor_run_id=old&limit=10";
+  const request = api({
+    ["GET " + logs]: page(log),
+    ["GET " + list]: { ...page({ ...log, rounds: 1 }), next_cursor: "more" },
+    ["GET " + list + "&before=more"]: page(earlier),
+    ["GET " + runPath + "/turn"]: { ...log, reason: "最新进度" },
+    ["GET " + runPath + "/old"]: { ...earlier, reason: "历史进度" },
+  });
+  render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
+  const index = within(screen.getByRole("region", { name: "运行列表" }));
+  fireEvent.click(await index.findByRole("button", { name: /核对导出范围.*2 轮/ }));
+  const detail = within(screen.getByRole("region", { name: "运行详情" }));
+  expect(await detail.findByText("最新进度")).toBeVisible();
+  expect(request.mock.calls.some(([url]) => url === list)).toBe(false);
+  fireEvent.click(detail.getByText(/切换轮次/));
+  fireEvent.click(await detail.findByRole("button", { name: "更早的轮次" }));
+  fireEvent.click(await detail.findByRole("button", { name: /第一次导出/ }));
+  expect(await detail.findByText("历史进度")).toBeVisible();
+  expect(detail.getByText("1,239 Token")).toBeVisible();
+  expect(index.getAllByRole("button")).toHaveLength(1);
+  expect(index.getByRole("button", { pressed: true })).toBeVisible();
 });

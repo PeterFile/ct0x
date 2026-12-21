@@ -306,7 +306,8 @@ type ExecutionReceipt struct {
 }
 
 type Turn struct {
-	ID ID `json:"id"`
+	AcceptedNativeID string `json:"-"`
+	ID               ID     `json:"id"`
 	Scope
 	TaskID            ID                `json:"task_id,omitempty"`
 	ContextThrough    int64             `json:"context_through"`
