@@ -176,6 +176,13 @@
   box-shadow: 0 0 0 2px var(--color-panel);
 }
 .profile-avatar-edit:is(:hover, :focus-visible) .profile-avatar-pencil { background: var(--color-brand); }
+.profile-avatar-dialog .ui-dialog-header h2 { overflow-wrap: anywhere; max-block-size: 18dvh; overflow: auto; }
+.profile-avatar-dialog .ui-dialog-header h2 span {
+  margin-inline-start: 6px;
+  font-size: var(--text-small);
+  color: var(--color-secondary);
+  font-weight: var(--weight-normal);
+}
 .profile-avatar-dialog .avatar-editor {
   overflow: auto;
   overscroll-behavior: contain;

@@ -74,7 +74,7 @@ function WorkRows({ rows, member, context, close }: {
   });
 }
 
-function ProfileAvatarButton({ id, children }: { id: string; children: ReactNode }) {
+function ProfileAvatarButton({ id, name, children }: { id: string; name: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const modal = useRef<HTMLDialogElement>(null);
@@ -98,11 +98,11 @@ function ProfileAvatarButton({ id, children }: { id: string; children: ReactNode
       {children}
       <Icon name="edit" size={22} className="profile-avatar-pencil" />
     </button>
-    {open && createPortal(<dialog ref={modal} className="ui-dialog profile-avatar-dialog" aria-label="更换头像"
+    {open && createPortal(<dialog ref={modal} className="ui-dialog profile-avatar-dialog" aria-label="更换头像" aria-description={name}
       data-member-popup-sub="true" onCancel={event => { event.preventDefault(); close(); }}
       onClick={event => { if (event.target === event.currentTarget) close(); }}>
       <header className="ui-dialog-header">
-        <h2>更换头像</h2>
+        <h2>更换头像 <span>{name}</span></h2>
         <button type="button" className="icon-button" aria-label="关闭头像编辑器" data-tip="关闭头像编辑器" onClick={close}>
           <Icon name="close" />
         </button>
@@ -237,7 +237,8 @@ export function WorkMenu({ member, recipientTarget, onRecipient, close }: { memb
         </button>
       </div>
       <div className="profile-avatar-wrap">
-        {canEdit ? <ProfileAvatarButton key={member.id} id={member.id}>{avatar}</ProfileAvatarButton> : avatar}
+        {canEdit ? <ProfileAvatarButton key={member.id} id={member.id}
+          name={identity.suffix ? name + " · " + identity.suffix : name}>{avatar}</ProfileAvatarButton> : avatar}
       </div>
       <div className="profile-heading" role="presentation">
         <div className="profile-name-row" role="presentation">

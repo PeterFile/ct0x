@@ -78,6 +78,8 @@ it("资料卡可用方向键选中头像，编辑时保留单选和 Tab 导航�
   expect(avatar).toHaveFocus();
   fireEvent.click(avatar);
   const dialog = screen.getByRole("dialog", { name: "更换头像" });
+  expect(dialog).toHaveAccessibleDescription("小林");
+  expect(within(dialog).getByRole("heading")).toHaveTextContent("更换头像 小林");
   const shapes = within(dialog).getByRole("group", { name: "造型" });
   const selected = within(shapes).getByRole("radio", { checked: true });
   expect(selected).toHaveFocus();
