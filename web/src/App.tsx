@@ -767,7 +767,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       } : undefined}
       projectId={projectId} channelId={channelId} error={treeFailed} alerts={treeVisible && treeAlerts}
       onProject={id => navigate(id)} onChannel={(project, channel) => navigate(project, channel)} onMutation={invalidate} onDeleted={scopeDeleted} />}
-    page={page === "profiles" ? <Profiles profiles={profiles.data} providers={providers.data ?? []} error={profiles.error} onMutation={() => invalidate("agent_profile")} /> :
+    page={page === "profiles" ? <Profiles profiles={profiles.data} providers={providers.data ?? []} error={profiles.error}
+      updating={profiles.revision !== revision("agent_profile")} onMutation={() => invalidate("agent_profile")} /> :
       page === "journal" ? <Journal onRetry={onRecovered} projects={availableProjects} channels={availableChannels}
         decisions={decisions.error ? undefined : decisions.data} tasks={tasks.data} members={members.data}
         inbox={unread.error ? undefined : unread.data} /> : page ? operationPanel : null}
