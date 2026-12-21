@@ -154,7 +154,7 @@ it("方向键切换提及对象，输入法确认和选择成员不触发发送�
   expect(screen.queryByRole("combobox", { name: "发送快捷键" })).toBeNull();
   expect(screen.queryByRole("button", { name: "提及成员" })).toBeNull();
   const composerButtons = Array.from(input.closest(".composer-line")!.querySelectorAll("button"));
-  expect(composerButtons.map(button => button.getAttribute("aria-label"))).toEqual(["文件", "发送"]);
+  expect(composerButtons.map(button => button.getAttribute("aria-label"))).toEqual(["添加附件或引用文件、任务", "发送"]);
   fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
   expect(send).toHaveBeenCalledTimes(2);
   expect(send.mock.calls[1][0]).toBe("/api/v1/projects/p1/channels/c1/policy");
@@ -649,8 +649,11 @@ it("输入区保留多附件和待重试文件，换行和上传失败时均不�
   expect(fetch).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole("button", { name: "重试上传" }));
   expect(retry).toHaveBeenCalledExactlyOnceWith(upload);
-  expect(screen.getAllByRole("button", { name: "移除附件" })).toHaveLength(2);
-  fireEvent.click(screen.getAllByRole("button", { name: "移除附件" })[0]);
+  expect(screen.getAllByRole("button", { name: /^移除附件 .+\.csv$/ })).toHaveLength(2);
+  expect(screen.getByRole("button", { name: "移除此项 未完成.txt" })).toBeVisible();
+  expect(screen.getByRole("alert")).toHaveTextContent("暂时无法上传 暂不能发新消息");
+  fireEvent.click(screen.getByRole("button", { name: "移除附件 甲.csv" }));
+  expect(input).toHaveFocus();
   expect(screen.queryByText("甲.csv")).toBeNull();
   expect(screen.getByText("乙.csv")).toBeVisible();
   expect(input).toHaveValue("保留\n换行");

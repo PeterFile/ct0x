@@ -1,8 +1,33 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { MessageContent, plainMessageExcerpt } from "./MessageContent";
+import { FilePreview, MessageContent, plainMessageExcerpt } from "./MessageContent";
+import { stubDialogMethods } from "../../test/dialog";
+
+stubDialogMethods();
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("读取附件失败保留错误，可在原处重读，取得完整文件前不显示下载", async () => {
+  const createObjectURL = vi.fn().mockReturnValue("blob:preview");
+  const revokeObjectURL = vi.fn();
+  vi.stubGlobal("URL", { createObjectURL, revokeObjectURL });
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ error: { message: "读取中断" } }, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ encoding: "utf-8", content: "字".repeat(128000) + "末尾" }));
+  vi.stubGlobal("fetch", fetch);
+  const reference = { url: "/api/v1/projects/p/channels/c/attachments/id/content", name: "访谈.md" };
+  const view = render(<FilePreview reference={reference} onClose={vi.fn()} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("读取中断");
+  expect(screen.queryByRole("link")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "重新读取附件" }));
+  const download = await screen.findByRole("link", { name: "下载附件" });
+  expect(download).toHaveAttribute("download", "访谈.md");
+  expect(download.parentElement).toHaveTextContent("仅显示文件开头");
+  expect(document.querySelector("pre")?.textContent).toHaveLength(128000);
+  expect(createObjectURL.mock.calls[0][0].size).toBe(new Blob(["字".repeat(128000) + "末尾"]).size);
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual([reference.url, reference.url]);
+  view.unmount();
+  expect(revokeObjectURL).toHaveBeenCalledWith("blob:preview");
+});
 
 it("copies the selected code block with its original whitespace", async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);

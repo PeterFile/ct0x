@@ -303,7 +303,8 @@ it("同条回复打开追踪与运行期间差异后，问题答案、中文草�
   fireEvent.click(dialog.getByRole("button", { name: "关闭变更" }));
   expect(row.queryByText("调整格式")).toBeNull();
   expect(screen.getByRole("textbox", { name: "消息" })).toHaveValue("后续问题");
-  expect(screen.getAllByRole("button", { name: "移除附件" })).toHaveLength(2);
+  expect(screen.getByRole("button", { name: "移除附件 列名.csv" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "移除附件 表头.csv" })).toBeEnabled();
   expect(screen.getByRole("radio", { name: "是" })).toBeChecked();
   expect(screen.getByRole("textbox", { name: "自定义或补充" })).toHaveValue("保留中文表头");
   expect(screen.getByRole("button", { name: "提交答复" })).toBeEnabled();

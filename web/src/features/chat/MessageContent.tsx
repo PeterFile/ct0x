@@ -79,8 +79,11 @@ function PreviewButton({ url, name, onPreview }: PreviewReference & { onPreview:
     };
   }, [url, name]);
 
-  return <button ref={button} type="button" className="chat-preview-link" aria-label={name} data-tip={name} onClick={() => onPreview({ url, name })}>
-    {image ? <img src={image} alt="" onError={() => setImage("")} /> : <Icon name="file" size={34} />}
+  return <button ref={button} type="button" className="chat-preview-link" aria-label={name} data-tip={name} onClick={event => {
+    event.currentTarget.focus({ preventScroll: true });
+    onPreview({ url, name });
+  }}>
+    {image ? <img src={image} alt="" onError={() => setImage("")} /> : <Icon name="file" size={18} />}
     <span>{name}</span>
   </button>;
 }
@@ -217,12 +220,15 @@ export function FilePreview({ reference, onClose }: {
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
   const [preview, setPreview] = useState<PreviewData>();
   const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
   const [imageFailed, setImageFailed] = useState(false);
 
   useEffect(() => {
     dialog.current?.showModal();
+    title.current?.focus({ preventScroll: true });
   }, []);
 
   useEffect(() => {
@@ -240,24 +246,32 @@ export function FilePreview({ reference, onClose }: {
       controller.abort();
       if (objectURL) URL.revokeObjectURL(objectURL);
     };
-  }, [reference.url]);
+  }, [reference.url, attempt]);
 
   return createPortal(<dialog ref={dialog} className="ui-dialog chat-file-preview" aria-label={reference.name} onClose={onClose}
     onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
     <header className="ui-dialog-header">
-      <h2>{reference.name}</h2>
+      <h2 ref={title} tabIndex={-1}>{reference.name}</h2>
       <button type="button" className="icon-button" aria-label="关闭预览" data-tip="关闭预览" onClick={() => dialog.current?.close()}>
         <Icon name="close" />
       </button>
     </header>
     <div className="ui-dialog-body chat-file-content">
-      {error && <p role="alert">{error}</p>}
+      {error && <div className="button-row">
+        <p role="alert">附件读取失败　{error}</p>
+        <button type="button" className="button-link" onClick={() => {
+          setError("");
+          setAttempt(n => n + 1);
+        }}>重新读取附件</button>
+      </div>}
       {!error && !preview && <p role="status">正在读取附件…</p>}
       {preview?.image && !imageFailed && <img src={preview.url} alt={reference.name} onError={() => setImageFailed(true)} />}
       {preview?.text !== undefined && <pre tabIndex={0}>{preview.text || "空文件"}</pre>}
-      {preview && (imageFailed || (!preview.image && preview.text === undefined)) && <p>下载附件以查看内容。</p>}
-      {preview?.cropped && <p>此处显示文件开头。可下载完整文件。</p>}
+      {preview && (imageFailed || (!preview.image && preview.text === undefined)) && <p>此附件无法预览</p>}
     </div>
-    {preview && <footer className="ui-dialog-footer"><a href={preview.url} download={reference.name}>下载附件</a></footer>}
+    {preview && <footer className="ui-dialog-footer">
+      {preview.cropped && <span className="muted">仅显示文件开头</span>}
+      <a href={preview.url} download={reference.name}>下载附件</a>
+    </footer>}
   </dialog>, document.body);
 }

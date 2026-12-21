@@ -50,7 +50,7 @@ async page => {
   const attachments = page.getByRole("list", { name: "随消息发送的附件" });
   const checkDraft = async () => {
     for (const name of names) await attachments.getByRole("button", { name, exact: true }).waitFor();
-    if (await input.inputValue() !== draft || await attachments.getByRole("button", { name: "移除附件" }).count() !== 2) {
+    if (await input.inputValue() !== draft || await attachments.getByRole("button", { name: /^移除附件 .+/ }).count() !== 2) {
       throw new Error("中文草稿或待发附件丢失");
     }
   };

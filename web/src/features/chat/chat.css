@@ -538,13 +538,14 @@
   z-index: var(--layer-popover);
   display: grid;
   gap: 2px;
-  min-width: 156px;
+  width: min(192px, calc(100vw - 48px));
   padding: 4px;
   background: var(--color-floating);
   border: var(--border-strong);
   border-radius: var(--radius-control);
   box-shadow: var(--overlay-shadow);
 }
+.composer-file-popover small { padding: 4px 8px; color: var(--color-muted); line-height: var(--leading-body); }
 .composer-file-popover button {
   display: flex;
   align-items: center;
@@ -933,9 +934,10 @@
   align-items: center;
   justify-content: flex-start;
   gap: 10px;
-  width: min(100%, 27rem);
-  padding: 10px 12px;
-  min-height: 56px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 6px 10px;
+  min-height: 34px;
   margin-top: 6px;
   border: var(--border-rule);
   border-radius: var(--radius-control);
@@ -952,7 +954,6 @@
 .chat-markdown:has(> p + p > .chat-preview-link:only-child) > p:has(> .chat-preview-link:only-child) {
   display: inline-block;
   max-width: 100%;
-  width: min(18rem, 100%);
   vertical-align: top;
   margin: 4px 0 0;
   padding-inline-end: 6px;
@@ -992,7 +993,9 @@
   width: min(46rem, calc(100vw - 32px));
   max-height: min(85svh, calc(100dvh - 32px));
 }
+.chat-file-preview .ui-dialog-header .icon-button { flex: none; }
 .chat-file-preview .ui-dialog-header h2 {
+  min-width: 0;
   font-size: var(--text-body);
   overflow-wrap: anywhere;
 }
@@ -1018,79 +1021,74 @@
 }
 .chat-file-preview .ui-dialog-footer a:hover { text-decoration: underline; }
 
+.draft-files { display: grid; gap: 6px; min-width: 0; }
+.draft-files > small { color: var(--color-secondary); font-size: var(--text-meta); }
 .chat-attachments {
   display: flex;
-  gap: 10px;
-  list-style: none;
-  padding: 4px 0;
-  margin: 0;
-  overflow: auto;
-}
-.chat-attachments li {
-  position: relative;
-  flex: none;
-  width: min(200px, 100%);
-  padding: 8px;
-  border: var(--border-rule);
-  border-radius: var(--radius-control);
-  background: var(--color-raised);
-}
-.chat-attachments .chat-preview-link {
-  width: 100%;
-  min-height: 124px;
-  margin-top: 0;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  display: flex;
-  flex-direction: column;
-  justify-content: end;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  font-size: var(--text-small);
-  background: transparent;
+  list-style: none;
+  padding: 2px 0;
+  margin: 0;
+  min-width: 0;
 }
-.chat-attachments .chat-preview-link:hover:not(:disabled) {
-  background: transparent;
-  border-color: transparent;
-}
-.chat-attachments .chat-preview-link:has(img) {
-  border: 0;
-  width: 100%;
+.chat-attachments li {
+  display: flex;
   align-items: center;
-}
-.chat-attachments .chat-preview-link :is(img, svg) {
-  margin-block: auto;
-  max-height: 96px;
+  min-width: 0;
   max-width: 100%;
-  border-radius: var(--radius-xs);
-}
-.chat-attachments .chat-preview-link > span {
-  width: 100%;
-  display: block;
-  text-align: start;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--color-text);
-}
-.chat-attachments .remove-attachment {
-  position: absolute;
-  right: 4px;
-  top: 4px;
+  gap: 4px;
   border: var(--border-rule);
+  border-radius: var(--radius-control);
+  padding: 1px 3px 1px 6px;
+}
+.chat-attachments .chat-markdown { min-width: 0; }
+.chat-attachments .chat-preview-link, .chat-attachments .chat-preview-link:has(img) {
+  min-width: 0;
+  min-height: 30px;
+  margin: 0;
+  padding: 1px 2px;
+  border: 0;
   border-radius: var(--radius-sm);
-  background: var(--color-floating);
-  color: var(--color-danger);
-  box-shadow: var(--shadow-sm);
+  flex-direction: row;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-text);
+  background: transparent;
 }
-.chat-attachments .remove-attachment:hover:not(:disabled) {
-  background: var(--color-danger-bg);
-  border-color: transparent;
-  color: var(--color-heading);
+.chat-attachments .chat-preview-link:hover:not(:disabled) { background: var(--color-hover); }
+.chat-attachments .chat-preview-link img { width: 36px; height: 36px; object-fit: contain; border-radius: var(--radius-xs); }
+.chat-attachments .chat-preview-link span { min-width: 0; overflow-wrap: anywhere; }
+.chat-attachments .remove-attachment {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  color: var(--color-muted);
 }
-.upload-progress { display: grid; align-content: center; gap: 6px; overflow-wrap: anywhere; }
-.upload-progress [role="status"] { color: var(--color-muted); }
+.chat-attachments .remove-attachment:hover:not(:disabled) { color: var(--color-danger); background: var(--color-danger-soft); }
+.chat-attachments .upload-progress {
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 4px 0;
+  border: 0;
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
+}
+.upload-progress > span:first-child { display: flex; align-items: center; gap: 6px; min-height: 28px; }
+.upload-progress svg { flex: none; }
+.upload-progress [role="status"] { color: var(--color-secondary); }
+.upload-progress [role="alert"] { color: var(--color-danger); }
+.upload-progress button { min-height: 28px; }
+@media (pointer: coarse) {
+  .chat-attachments .remove-attachment,
+  .chat-attachments .chat-preview-link,
+  .chat-attachments .chat-preview-link:has(img),
+  .composer-file-wrap > .icon-button,
+  .composer-file-popover button,
+  .upload-progress button { min-height: 36px; min-width: 36px; }
+}
 
 @media (hover: none), (pointer: coarse) {
   .message-actions {
@@ -1117,16 +1115,6 @@
   .composer-line > .composer-send { min-width: 32px; }
   .composer-line > .composer-send:has(> svg) { width: 32px; }
   .composer-line textarea { padding-inline: 4px; }
-  .chat-attachments { padding: 4px 0; }
-  .chat-attachments li { width: min(234px, 100%); padding: 6px; }
-  .chat-attachments .chat-preview-link {
-    flex-direction: row;
-    align-items: center;
-    min-height: 32px;
-    padding-right: 36px;
-  }
-  .chat-attachments .chat-preview-link :is(img, svg) { width: 28px; height: 28px; }
-  .chat-attachments .chat-preview-link > span { min-width: 0; }
 }
 
 .im-context:has(> section > .task-panel) {
