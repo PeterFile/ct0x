@@ -121,7 +121,10 @@ printf '{"type":"result","subtype":"success","session_id":"claude-s1","is_error"
 			p := New("", "", t.TempDir())
 			defer p.Close()
 			if id == "claude" {
-				root := t.TempDir()
+				root, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
 				path := filepath.Join(root, "claude")
 				if err := os.WriteFile(path, []byte(shell), 0700); err != nil {
 					t.Fatal(err)
