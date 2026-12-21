@@ -61,7 +61,7 @@ function History({ context, taskId }: Props & { taskId?: string }) {
           {taskId ? <p className="change-history-path">{run.files[0].path}
             {run.files.length > 1 && <span>另有 {run.files.length - 1} 个文件</span>}</p> :
             <p className="change-history-channel">#{run.channel_name || run.channel_id} · {run.task_title || run.task_id || "主频道"}</p>}
-          <ChangeSummary run={run} onLocate={locate} />
+          <ChangeSummary run={run} onLocate={locate} placement={taskId ? undefined : "project"} />
           <ChangeLinks run={run} onLocate={locate} />
         </article>;
       })}

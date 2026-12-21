@@ -4,6 +4,7 @@ import type { Decision, Message, RunChanges } from "../../api/types";
 import { stubDialogMethods } from "../../test/dialog";
 import { Chat } from "../chat/Chat";
 import { ChangeSummary } from "./ChangeSummary";
+import { sameChange } from "./ChangeVisibility";
 
 stubDialogMethods();
 
@@ -29,6 +30,28 @@ function chat(scopeRevision = 0, question?: Decision) {
 afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
+});
+
+it("项目历史只与同一范围、版本、去向和完整文件信息的回复共享增删数", () => {
+  const current = { ...run, revision: "version-1" };
+  expect(sameChange(current, structuredClone(current))).toBe(true);
+  expect(sameChange(run, run)).toBe(false);
+  const native = { ...run, source: "native" as const, task_id: "", attempt_id: "" };
+  expect(sameChange(native, structuredClone(native))).toBe(true);
+  for (const field of ["member_id", "project_id", "channel_id", "reply_message_id", "run_id"]) {
+    const incomplete = { ...current, [field]: "" };
+    expect(sameChange(incomplete, incomplete)).toBe(false);
+    expect(sameChange(current, { ...current, [field]: "other" })).toBe(false);
+  }
+  const differences: Partial<RunChanges>[] = [
+    { task_id: "t" }, { attempt_id: "a" }, { trigger_message_id: "original-2" },
+    { run_state: "failed" }, { branch: "new" }, { source: "native" }, { partial: true },
+    { revision: "version-2" }, { attribution: "observed" }, { application: "confirmed" },
+    { continuation: { attempt_id: "next", application: "applied", branch: "fix" } },
+    { files: run.files.slice(1) }, { files: run.files.map(file => ({ ...file, additions: 7 })) },
+    { files: run.files.map(file => ({ ...file, attribution: "conflict" })) },
+  ];
+  for (const difference of differences) expect(sameChange(current, { ...current, ...difference })).toBe(false);
 });
 
 it("只在同频道同成员的正式回复下显示本轮，按需读文件，归档后关闭差异", async () => {

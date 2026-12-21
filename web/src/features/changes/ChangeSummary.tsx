@@ -2,6 +2,7 @@ import { lazy, Suspense, useState } from "react";
 import type { FileChange, RunChanges } from "../../api/types";
 import { Icon } from "../../Icon";
 import { statuses } from "../chat/liveStatus";
+import { useChangeVisibility, type ChangePlacement } from "./ChangeVisibility";
 import "./changes.css";
 
 const ChangesDialog = lazy(() => import("./ChangesDialog"));
@@ -70,12 +71,14 @@ export function changeOverview(run: RunChanges) {
   return { label, source: source.filter(Boolean).join(" · "), counts: <LineCounts files={changed} /> };
 }
 
-export function ChangeSummary({ run, onLocate }: ChangeProps) {
+export function ChangeSummary({ run, onLocate, placement }: ChangeProps & { placement?: ChangePlacement }) {
   const [open, setOpen] = useState(false);
+  const { ref, compact } = useChangeVisibility(run, placement);
   if (!run.files.length) return null;
   const { counts, source, label } = changeOverview(run);
   return <>
-    <button type="button" className="change-summary" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+    <button type="button" ref={ref} className="change-summary" data-compact={compact || undefined}
+      aria-haspopup="dialog" onClick={() => setOpen(true)}>
       <span className="change-content">
         <span className="change-total"><Icon name="file" size={16} />{label}</span>
         {counts}
