@@ -1,4 +1,4 @@
-import type { Attachment, ErrorResponse, MessageInput, MessageResult, Scope, ScopeDeleteReceipt, TaskWorkInput, WorkInput } from "./types";
+import type { Attachment, ErrorResponse, Member, MessageInput, MessageResult, Scope, ScopeDeleteReceipt, TaskWorkInput, WorkInput } from "./types";
 
 export type RequestOptions = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; key?: string; signal?: AbortSignal };
 export type ApiRequest = <T>(path: string, options?: RequestOptions) => Promise<T>;
@@ -108,6 +108,13 @@ export function sendTerminalControl(path: string, method: "POST" | "PUT", body: 
 }
 
 function checkDeleteReceipt(write: Write, result: unknown) {
+  if (write.method === "DELETE" && /^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/members\/[^/]+$/.test(write.path)) {
+    const member = result as Member | undefined;
+    if (!member?.id || member.status !== "left" || channelPath(member) + "/members/" + encodeURIComponent(member.id) !== write.path) {
+      throw new ApiError(0, { code: "unavailable", message: "移出结果未知。请在「写入待确认」核对频道和成员。" });
+    }
+    return;
+  }
   if (write.method !== "DELETE" || !/^\/api\/v1\/projects\/[^/]+(?:\/channels\/[^/]+)?$/.test(write.path)) return;
   const receipt = result as ScopeDeleteReceipt | undefined;
   const scope = receipt?.scope;

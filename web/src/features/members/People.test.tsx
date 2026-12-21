@@ -32,7 +32,7 @@ it("在成员头像上用键盘打开菜单、返回原头像并按身份选择�
   fireEvent.contextMenu(leftAvatar);
   expect(screen.queryByRole("menu")).toBeNull();
   fireEvent.contextMenu(screen.getByRole("button", { name: "成员头像 林青 · 专项" }));
-  expect(screen.queryByRole("menuitem", { name: "提及" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: /^提及/ })).toBeNull();
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
   expect(screen.queryByRole("menu")).toBeNull();
   const trigger = screen.getByRole("button", { name: "成员头像 林青 · 开发" });
@@ -40,7 +40,7 @@ it("在成员头像上用键盘打开菜单、返回原头像并按身份选择�
   fireEvent.keyDown(trigger, { key: "F10", shiftKey: true });
   const quickMenu = screen.getByRole("menu", { name: "林青 快捷操作" });
   const quickItems = within(quickMenu).getAllByRole("menuitem");
-  expect(quickItems.map(item => item.textContent)).toEqual(["提及", "编辑林青", "更换头像", "将林青移出频道"]);
+  expect(quickItems.map(item => item.textContent)).toEqual(["提及加入主聊天窗草稿", "编辑林青", "更换头像仅此浏览器", "将林青移出频道"]);
   expect(screen.queryByRole("menuitem", { name: "设为消息接收者" })).toBeNull();
   expect(quickItems[0]).toHaveFocus();
   fireEvent.keyDown(quickItems[0], { key: "Escape" });
@@ -62,16 +62,16 @@ it("在成员头像上用键盘打开菜单、返回原头像并按身份选择�
   expect(screen.queryByRole("menu")).toBeNull();
   fireEvent.contextMenu(trigger, { clientX: 40, clientY: 60 });
   const avatarMenu = screen.getByRole("menu", { name: "林青 快捷操作" });
-  expect(within(avatarMenu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["提及", "编辑林青", "更换头像", "将林青移出频道"]);
+  expect(within(avatarMenu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["提及加入主聊天窗草稿", "编辑林青", "更换头像仅此浏览器", "将林青移出频道"]);
   expect(screen.queryByRole("menuitem", { name: "设为消息接收者" })).toBeNull();
-  fireEvent.click(within(avatarMenu).getByRole("menuitem", { name: "提及" }));
+  fireEvent.click(within(avatarMenu).getByRole("menuitem", { name: /^提及/ }));
   expect(mention).toHaveBeenNthCalledWith(3, "a");
   expect(screen.queryByRole("menu")).toBeNull();
   fireEvent.contextMenu(nameTrigger, { clientX: 80, clientY: 90 });
   const nameMenu = screen.getByRole("menu", { name: "林青 快捷操作" });
-  expect(within(nameMenu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["提及", "编辑林青", "更换头像", "将林青移出频道"]);
+  expect(within(nameMenu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["提及加入主聊天窗草稿", "编辑林青", "更换头像仅此浏览器", "将林青移出频道"]);
   expect(screen.queryByRole("menuitem", { name: "设为消息接收者" })).toBeNull();
-  fireEvent.click(within(nameMenu).getByRole("menuitem", { name: "提及" }));
+  fireEvent.click(within(nameMenu).getByRole("menuitem", { name: /^提及/ }));
   expect(mention).toHaveBeenNthCalledWith(4, "a");
   expect(screen.queryByRole("menu")).toBeNull();
   rerender(<MemberWork value={{
@@ -160,11 +160,11 @@ it("成员操作按键盘顺序打开、取消移出并返回同一人，已退�
   const trigger = screen.getByRole("button", { name: /成员头像 蓝鲸/ });
   expect(screen.queryByRole("menu")).toBeNull();
   fireEvent.keyDown(trigger, { key: "ContextMenu" });
-  fireEvent.keyDown(screen.getByRole("menuitem", { name: "提及" }), { key: "ArrowDown" });
+  fireEvent.keyDown(screen.getByRole("menuitem", { name: /^提及/ }), { key: "ArrowDown" });
   const edit = screen.getByRole("menuitem", { name: /编辑蓝鲸/ });
   expect(edit).toHaveFocus();
   fireEvent.keyDown(edit, { key: "ArrowDown" });
-  const avatar = screen.getByRole("menuitem", { name: "更换头像" });
+  const avatar = screen.getByRole("menuitem", { name: /^更换头像/ });
   expect(avatar).toHaveFocus();
   fireEvent.keyDown(avatar, { key: "ArrowDown" });
   const remove = screen.getByRole("menuitem", { name: /将蓝鲸移出频道/ });
@@ -434,7 +434,7 @@ it("按成员身份预览、保存和恢复头像，不会修改同名队友或�
   const save = vi.fn();
   const open = () => {
     fireEvent.contextMenu(screen.getByRole("button", { name: /成员头像 蓝鲸 · 开发/ }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "更换头像" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^更换头像/ }));
   };
   const look = (role: string) => {
     const avatar = screen.getByRole("button", { name: "成员头像 蓝鲸 · " + role }).querySelector("svg.avatar-art")!;
