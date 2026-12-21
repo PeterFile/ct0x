@@ -541,7 +541,7 @@ function TaskDetailsView(props: TaskProps) {
       {!done && task.handover_pending && <p role="status">等待指定接手成员</p>}
       {task.completed_at && !activity.rows.some(row => row.kind === "completed") && <div className="task-byline"><span>完成时间</span>{timestamp(task.completed_at)}</div>}
       {task.cancel_reason && !activity.rows.some(row => row.kind === "stopped") && <p className="ops-prose">{task.cancel_reason}</p>}
-      {[...decisions.values()].map(item => <DecisionCard key={`${item.id}:${item.version}`} decision={item} members={context.members}
+      {[...decisions.values()].map(item => <DecisionCard key={`${item.id}:${item.version}`} decision={item} task={task} members={context.members}
         place="task" request={context.request} onAnswer={() => context.onDecisionChange?.()} />)}
       {requirements.length > 0 && <div className="task-requirements">
         <span>目标</span>

@@ -601,7 +601,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       </button>
     </div>
     {panel === "decisions" && <div className="ws-stack">
-      {channelItems.map(decision => <DecisionCard key={`${decision.id}:${decision.version}`} decision={decision} members={members.data} focused={focusedDecision === decision.id} onAnswer={refreshDecisions} />)}
+      {channelItems.map(decision => <DecisionCard key={`${decision.id}:${decision.version}`} decision={decision} members={members.data}
+        task={decision.task_id ? taskById.get(decision.task_id) : undefined} focused={focusedDecision === decision.id} onAnswer={refreshDecisions} />)}
     </div>}
   </> : null;
   const operationPanel = Operations && operations ? <Operations key={`${operations}:${page ? "" : path}:${operations === "tasks" ? focusedTask?.ticket : ""}`} section={operations}

@@ -5,8 +5,9 @@ import { formatDateTime, formatShortDateTime } from "../../ui/format";
 import { canRetryAnswer, OriginalAnswer } from "./OriginalAnswer";
 import { answerSummary } from "./answerSummary";
 import { ApiError, api, channelPath, errorText, getAnswerPath, pendingWrites, readLocal, request, writeLocal, type ApiRequest, type Write } from "../../api/client";
-import { useCatalog } from "../../api/queries";
-import type { AnswerInput, Decision, InboxChannel, Member, Project, Scope } from "../../api/types";
+import { useCatalog, useQuery } from "../../api/queries";
+import type { AnswerInput, Decision, InboxChannel, Member, Project, Scope, Task } from "../../api/types";
+import { HandoverChoices, handoverContext, validHandover } from "./Handover";
 import { answerDraftKey, clearSentAnswer } from "../chat/answers";
 import { Data, query, TechnicalFacts, usePage, useWrite } from "../operations/shared";
 import { projectMarks, type ProjectMark } from "../workspace/ProjectTree";
@@ -73,6 +74,7 @@ function receiptSummary(decision: Decision) {
 
 type Props = {
   decision: Decision;
+  task?: Task;
   members?: Member[];
   inline?: boolean;
   place?: AnswerPlace;
@@ -83,7 +85,7 @@ type Props = {
   request?: ApiRequest;
 };
 
-export function DecisionCard({ decision, members, inline, focused, place = "list", onOrigin, onOriginal, onAnswer, request: send = request }: Props) {
+export function DecisionCard({ decision, task, members, inline, focused, place = "list", onOrigin, onOriginal, onAnswer, request: send = request }: Props) {
   const localKey = answerDraftKey(decision);
   const [draft, setDraft] = useState(() => readDraft(localKey, decision));
   const card = useRef<HTMLElement>(null);
@@ -98,7 +100,7 @@ export function DecisionCard({ decision, members, inline, focused, place = "list
   }, [localKey, decision]);
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState("");
-  const [choosing, setChoosing] = useState(false);
+  const [lookup, setLookup] = useState(0);
   const [saved, setSaved] = useState<Decision>();
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [invalid, setInvalid] = useState(false);
@@ -108,8 +110,6 @@ export function DecisionCard({ decision, members, inline, focused, place = "list
   const cardKind = inlineDecisionKind(decision);
   const deadline = decision.status === "open" && decision.expires_at ? Date.parse(decision.expires_at) : Infinity;
   const expired = useDecisionExpiry(deadline);
-  const choices = useCatalog<Member>(choosing && !members && decision.channel_id ? `${channelPath(decision)}/members` : "", decision.version);
-  const available = (members ?? choices.data)?.filter(member => member.status === "active");
   const path = getAnswerPath(decision.id);
   const pending = pendingDecisionAnswer(decision, pendingWrites());
   const pendingAnswer = pending?.body as AnswerInput | undefined;
@@ -121,9 +121,29 @@ export function DecisionCard({ decision, members, inline, focused, place = "list
   const selectedOption = unavailable.has(optionIndex) ? undefined : question.options?.[optionIndex];
   const chosenMember = handover ? draft.member || selectedOption?.member_id : undefined;
   const text = draft.text.trim();
-  const canAnswer = !!(text || selectedOption || chosenMember);
   const answered = receipt.status === "answered";
   const editor = useAnswerPlace(decision, place, card, focused, receipt.status === "open" && !expired && !invalid);
+  const checking = handover && decision.channel_id && receipt.status === "open" && !expired && !invalid && editor.active;
+  const original = useQuery<Task>(checking && !task && decision.task_id && place === "inbox"
+    ? `${channelPath(decision)}/tasks/${encodeURIComponent(decision.task_id)}` : "", decision.version);
+  const load = !!(checking && !members &&
+    (lookup || decision.author_member_id === "user" || chosenMember || pendingAnswer?.member_id));
+  const choices = useCatalog<Member>(load ? channelPath(decision) + "/members" : "", decision.version + lookup, send);
+  const roster = members ?? choices.data;
+  const transfer = handover ? handoverContext(decision, task ?? original.data, roster) : undefined;
+  const permanent = !!(draft.permanent && chosenMember &&
+    roster?.some(item => item.id === chosenMember && item.lifecycle === "temporary"));
+  const handoverBody: AnswerInput = {
+    version: decision.version,
+    ...(draft.option !== "" && { option_index: optionIndex }),
+    ...(chosenMember && { member_id: chosenMember, permanent }),
+    ...(text && { text }),
+  };
+  const canAnswer = transfer ? !transfer.stale && validHandover(decision, handoverBody, roster) : !!(text || selectedOption);
+  const target = chosenMember && transfer?.names.get(chosenMember)?.recipient;
+  const consequence = transfer && canAnswer && (selectedOption?.effect === "cancel" ? "确认取消后，任务将终止。" :
+    selectedOption?.effect === "dismiss" ? "提交后保留当前负责人。" :
+      target ? `交给${target}接手${permanent ? "并转为固定成员" : ""}，提交时将核验接手资格。` : "提交时将核验接手资格。");
   const busy = sending || editor.saving;
   const authorId = decision.author_member_id;
   const kind = authorId === "user" ? "user" : !authorId || authorId === "platform" ? "system" : "member";
@@ -140,22 +160,17 @@ export function DecisionCard({ decision, members, inline, focused, place = "list
 
   async function answer() {
     if (busy || receipt.status !== "open" || !(deadline > Date.now())) return;
-    const body: AnswerInput = pendingAnswer ?? { version: decision.version };
-    if (!pending) {
-      if (!canAnswer) return;
-      if (text) body.text = text;
-      if (selectedOption) body.option_index = optionIndex;
-      if (chosenMember) {
-        body.member_id = chosenMember;
-        body.permanent = draft.permanent;
-      }
-    }
+    if (!canAnswer || pending) return;
+    if (transfer) return sendAnswer(handoverBody);
+    const body: AnswerInput = { version: decision.version };
+    if (text) body.text = text;
+    if (selectedOption) body.option_index = optionIndex;
     await sendAnswer(body);
   }
 
   async function sendAnswer(body: AnswerInput) {
     if (!editor.active || busy || receipt.status !== "open" || invalid || !(deadline > Date.now())) return;
-    if (pending && !canRetryAnswer(decision, body, members)) return;
+    if (transfer?.stale || (pending && !canRetryAnswer(decision, body, roster))) return;
     setSending(true);
     editor.setSaving(true);
     setFailure("");
@@ -192,7 +207,7 @@ export function DecisionCard({ decision, members, inline, focused, place = "list
     const part = draft.question;
     const choices = part?.answers.flatMap((answer, index) => answer.option_ids?.map(id =>
       question.items?.[index]?.options.find(option => option.id === id)?.label).filter(Boolean) ?? []);
-    const selection = selectedOption?.label || choices?.join("、") || (chosenMember && available?.find(m => m.id === chosenMember)?.name);
+    const selection = selectedOption?.label || choices?.join("、") || target;
     const unsent = selection || chosenMember || text || part?.text.trim() || part?.answers.some(answer => answer.text?.trim());
     const state = busy ? "正在提交答复…" : pending ? "答复待确认" : unsent ? [selection, "未提交"].filter(Boolean).join(" · ") : "待答";
     return <Card ref={card} tabIndex={-1} className="decision-card decision-compact">
@@ -241,7 +256,10 @@ export function DecisionCard({ decision, members, inline, focused, place = "list
   const body = (
     <div className="decision-body">
       {identity}
-      <h3>{question.text}</h3>
+      <h3>{transfer?.question ?? question.text}</h3>
+      {transfer?.scope && !answered && <p className="handover-scope">{transfer.scope}</p>}
+      {transfer?.stale && !answered && <p role="alert">任务版本或状态已变化，请核对最新任务和交接事项。</p>}
+      {original.error && !answered && <p role="alert">任务读取失败　{original.error}</p>}
       {question.facts && (!question.permission || !answered) && <p className="decision-facts">{question.facts}</p>}
       {receipt.answers?.length ? <p className="question-answers">{receipt.answer_text}</p> : null}
       {answered && receipt.answered_at && <span className="muted">答复于 {formatDateTime(receipt.answered_at)}</span>}
@@ -251,13 +269,14 @@ export function DecisionCard({ decision, members, inline, focused, place = "list
           (draft.text || selectedOption) && <p className="decision-facts">未提交　{[selectedOption?.label, draft.text].filter(Boolean).join(" · ")}</p>}
       </div>}
       {receipt.status === "open" && !expired && !invalid && (busy ? <>
-        <p>{pendingAnswer ? answerSummary(pendingAnswer, question) : [selectedOption?.label, draft.text].filter(Boolean).join(" · ")}</p>
+        <p>{pendingAnswer ? answerSummary(pendingAnswer, question) : [selectedOption?.label || target, draft.text].filter(Boolean).join(" · ")}</p>
+        {consequence && <p>{consequence}</p>}
         <p role="status">正在提交答复…</p>
       </> : pendingAnswer ?
-        <OriginalAnswer decision={decision} members={members} input={pendingAnswer} inChat={inline}
-          onRetry={() => void sendAnswer(pendingAnswer)} /> :
+        <OriginalAnswer decision={decision} members={roster} input={pendingAnswer} inChat={inline}
+          onRetry={transfer?.stale ? undefined : () => void sendAnswer(pendingAnswer)} /> :
         <form className="ws-form decision-form" onFocusCapture={editor.retain} onSubmit={event => { event.preventDefault(); void answer(); }}>
-        {!!question.options?.length && <fieldset><legend className="sr-only">选项</legend>
+        {!handover && !!question.options?.length && <fieldset aria-label={question.text}><legend className="sr-only">选项</legend>
           {question.options.map((option, index) => unavailable.has(index) ? null : <label key={index} className="decision-option">
             <input type="radio" name="option" checked={optionIndex === index} onChange={() => update({ ...draft, option: String(index), member: "" })} />
             <span>{option.label}{question.recommended === index && <strong>（建议）</strong>}
@@ -265,21 +284,24 @@ export function DecisionCard({ decision, members, inline, focused, place = "list
                 <small>{effects[option.effect] ?? option.effect}</small>}</span>
           </label>)}
         </fieldset>}
-        {handover && <div className="decision-handover">
-          {!available && !choosing && decision.channel_id && <button type="button" className="button-secondary" onClick={() => setChoosing(true)}>从原频道选择成员</button>}
-          {choosing && !available && !choices.error && <p role="status">正在读取频道成员…</p>}
-          {choices.error && <p role="alert">{choices.error}</p>}
-          {available && <label>改派给<select value={draft.member} onChange={event => update({ ...draft, member: event.target.value, option: "" })}><option value="">选择成员</option>{available.map(member => <option key={member.id} value={member.id}>{member.name || "未命名成员"}</option>)}</select></label>}
-          {chosenMember && <label className="decision-option decision-permanent"><input type="checkbox" checked={draft.permanent} onChange={event => update({ ...draft, permanent: event.target.checked })} /><span>转为固定成员</span></label>}
-        </div>}
+        {transfer && <HandoverChoices decision={decision} info={transfer} draft={draft} members={roster}
+          loading={load && choices.revision !== decision.version + lookup} error={choices.error}
+          load={() => setLookup(previous => previous + 1)} update={values => update({ ...draft, ...values })} />}
         <label className="answer-note">
-          {(!question.options?.length || draft.text) && <span>{question.options?.length ? "补充或另答" : "答复"}</span>}
-          <textarea aria-label="答复" value={draft.text} placeholder={question.options?.length ? "补充或另答" : "写下你的答复"}
+          {handover ? <span>交接补充（选填）</span> :
+            (!question.options?.length || draft.text) && <span>{question.options?.length ? "补充或另答" : "答复"}</span>}
+          <textarea aria-label="答复" value={draft.text} placeholder={handover ? "补充交接说明" : question.options?.length ? "补充或另答" : "写下你的答复"}
             onChange={event => update({ ...draft, text: event.target.value })} rows={question.options?.length ? 1 : 3} />
         </label>
+        {consequence && selectedOption?.effect !== "cancel" && <p className="handover-consequence">{consequence}</p>}
+        {handover && (draft.option !== "" || draft.member) && !canAnswer && !transfer?.stale &&
+          <p role="alert">请重新核对接手人和当前选项。</p>}
         <div className="button-row">
-          {selectedOption && <button type="button" className="button-link decision-clear" onClick={() => update({ ...draft, option: "", permanent: false })}>清除选择</button>}
-          <button className="primary" disabled={!canAnswer}>提交答复</button>
+          {(selectedOption || (handover && (draft.member || draft.option !== ""))) && <button type="button" className="button-link decision-clear"
+            onClick={() => update({ ...draft, member: "", option: "", permanent: false })}>清除选择</button>}
+          {selectedOption?.effect === "cancel" && handover
+            ? <button className="danger-solid" disabled={!canAnswer}>确认取消任务</button>
+            : <button className="primary" disabled={!canAnswer}>提交答复</button>}
         </div>
       </form>)}
       {receipt.status === "withdrawn" && <p className="muted">事项已撤回</p>}
