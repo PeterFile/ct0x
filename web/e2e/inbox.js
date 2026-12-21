@@ -154,6 +154,11 @@ async page => {
     await button(other, "频道侧栏").click();
     await button(other, "本频道待决").click();
     const original = other.getByRole("complementary", { name: "频道详情" }).getByRole("article").filter({ hasText: "支付团队 / 日常" });
+    await button(original, "在此作答").waitFor();
+    const otherChat = other.getByRole("region", { name: "消息时间线" });
+    if (await original.getByRole("textbox").count() || !await button(otherChat, "提交答复").isVisible()) throw Error("打开列表接管了原题");
+    await button(original, "在此作答").click();
+    if (await button(otherChat, "提交答复").count()) throw Error("转到侧栏后仍可从原题再次提交");
     for (const entry of [card, original]) await entry.getByRole("textbox", { name: "答复" }).fill("只看工作日");
     await page.screenshot({ path: "answer-inbox.png" });
     await other.screenshot({ path: "answer-channel.png" });
