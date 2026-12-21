@@ -93,6 +93,11 @@ function DirectoryPicker({ initialPath, onSelect, onClose, read }: PickerProps) 
     setView({ state: "loading" });
   }
 
+  function close() {
+    dialog.current?.close();
+    onClose();
+  }
+
   const page = view.state === "ready" ? view.page : undefined;
   const address = addressDraft ?? page?.path ?? target.path ?? "";
   const canSelect = page?.selectable && address === page.path;
@@ -100,9 +105,9 @@ function DirectoryPicker({ initialPath, onSelect, onClose, read }: PickerProps) 
   const reason = view.state === "loading" ? "正在读取目录…" : view.state === "error" ? view.message :
     !view.page.selectable ? "当前目录仅供浏览，不能选择。" : undefined;
 
-  return <dialog className="ui-dialog directory-picker" ref={dialog} aria-labelledby={titleId} onClose={onClose}
-    onCancel={event => event.stopPropagation()}
-    onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}
+  return <dialog className="ui-dialog directory-picker" ref={dialog} aria-labelledby={titleId}
+    onCancel={event => { event.preventDefault(); event.stopPropagation(); close(); }}
+    onClick={event => { if (event.target === event.currentTarget) close(); }}
     onKeyDown={event => { if (event.key === "Escape") event.stopPropagation(); }}>
     <header className="ui-dialog-header">
       <h2 id={titleId}>选择本机目录</h2>
@@ -142,12 +147,12 @@ function DirectoryPicker({ initialPath, onSelect, onClose, read }: PickerProps) 
     </div>
     <footer className="ui-dialog-footer">
       {page && reason && <span className="directory-reason" id={reasonId}>{reason}</span>}
-      <button type="button" className="button-secondary" onClick={() => dialog.current?.close()}>取消</button>
+      <button type="button" className="button-secondary" onClick={close}>取消</button>
       <button type="button" className="primary" disabled={!canSelect}
         aria-describedby={reason ? reasonId : edited ? locationId : undefined} onClick={() => {
         if (!canSelect) return;
         onSelect(page.path);
-        dialog.current?.close();
+        close();
       }}>选择当前目录</button>
     </footer>
   </dialog>;
