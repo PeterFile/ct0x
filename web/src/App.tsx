@@ -7,6 +7,7 @@ import { useCatalog, useQuery } from "./api/queries";
 import type { AgentProfile, AnswerInput, Channel, Decision, EventType, InboxChannel, Member, Message, MessageResult, Project, ProviderStatus, Scope, ScopeDeleteReceipt, Task, Workspace } from "./api/types";
 import { MemberIdentities } from "./Avatar";
 import { MemberActivity } from "./features/members/MemberActivity";
+import { AgentDirectory } from "./features/members/ModelFields";
 import { MemberWork, MemberWorkPanel } from "./features/members/MemberWork";
 import { Icon } from "./Icon";
 import { useIconTips } from "./ui/useIconTips";
@@ -209,7 +210,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const activeMember = panel === "member" && focusedMember?.path === path
     ? members.data?.find(item => item.id === focusedMember.member.id) ?? focusedMember.member : undefined;
   const profiles = useCatalog<AgentProfile>(page === "profiles" || memberPanel ? `${api}/agent-profiles` : "", revision("agent_profile"));
-  const providers = useQuery<ProviderStatus[]>(page === "profiles" || loadMembers ? `${api}/providers` : "", revision("provider"));
+  const providerRevision = revision("provider");
+  const providers = useQuery<ProviderStatus[]>(page === "profiles" || loadMembers ? `${api}/providers` : "", providerRevision);
   const decisionRevision = revision("decision") + projectRevision + revision("channel");
   const receiptRevision = decisionRevision + revision("turn") + revision("delivery") + Number(status === "live");
   const answerRevision = revision("decision", scope) + revision("turn", scope) + revision("delivery", scope) + Number(status === "live");
@@ -928,7 +930,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       </div>
     </> : undefined}
   />;
-  return <MemberIdentities members={members.data ?? emptyMembers}>
+  return <AgentDirectory value={{
+    loading: providers.revision !== providerRevision, error: providers.error, retry: () => invalidate("provider"),
+  }}><MemberIdentities members={members.data ?? emptyMembers}>
     <MemberActivity runs={activity} fresh={activityFresh} offline={status === "offline"}
       decisions={decisions.error ? [] : channelDecisions}>
       <MemberWork value={{ revision: operationEvents.tasks.reduce((total, type) => total + revision(type, scope), 0), readOnly: scopeArchived,
@@ -964,5 +968,5 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           onMutation={() => { invalidate("member"); invalidate("decision"); }} />}
       </MemberWork>
     </MemberActivity>
-  </MemberIdentities>;
+  </MemberIdentities></AgentDirectory>;
 }

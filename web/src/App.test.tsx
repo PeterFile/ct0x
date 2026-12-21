@@ -1114,7 +1114,7 @@ describe("原生工作台", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "角色" }), { target: { value: "验收复核" } });
     fireEvent.click(screen.getByRole("button", { name: /^选择 Agent/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Pi" }));
-    fireEvent.click(screen.getByRole("button", { name: "完成" }));
+    fireEvent.click(screen.getByRole("button", { name: "应用选择" }));
     fireEvent.click(screen.getByRole("button", { name: "保存模板" }));
     expect(await screen.findByText("复核员")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "项目" }));

@@ -43,7 +43,7 @@ async page => {
   await profilePicker.getByRole("button", { name: /^Atlas Mini/ }).click();
   await profilePicker.getByRole("button", { name: "低", exact: true }).click();
   await page.screenshot({ path: "template-picker.png" });
-  await profilePicker.getByRole("button", { name: "完成" }).click();
+  await profilePicker.getByRole("button", { name: "应用选择" }).click();
   if (!(await profileTrigger.innerText()).includes("Codex · Atlas Mini · 低")) throw Error("模板未回填三栏选择");
   await page.screenshot({ path: "template-selection.png" });
   await page.keyboard.press("Escape");
@@ -86,7 +86,7 @@ async page => {
     } else {
       await button("离线测试").click();
     }
-    await picker.getByRole("button", { name: "完成" }).click();
+    await picker.getByRole("button", { name: "应用选择" }).click();
     if (name === "Yangjian" && !(await trigger.innerText()).toLowerCase().includes("test")) throw Error("键盘未选中测试 Agent");
     if (name === "codex") await page.setViewportSize({ width: 1440, height: 900 });
     await button("保存").click();
