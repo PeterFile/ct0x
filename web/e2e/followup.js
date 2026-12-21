@@ -83,9 +83,12 @@ async page => {
   const blocked = "继续修改导出字段，增加金额列";
   await send(blocked);
   const message = timeline.getByRole("article").filter({ hasText: blocked });
-  await message.getByText(/原负责人当前不可用/).waitFor();
+  const unavailable = message.getByText("原负责人不可用。请检查成员和 Agent，或明确指定接手人。", { exact: true });
+  await unavailable.waitFor();
+  await button(message, "重新安排").waitFor();
   await page.reload();
-  await message.getByText(/原负责人当前不可用/).waitFor();
+  await unavailable.waitFor();
+  await button(message, "重新安排").waitFor();
   await page.screenshot({ path: "unavailable.png" });
   return "followup-e2e passed";
 }

@@ -16,6 +16,7 @@ import { inlineDecisionKind } from "../inbox/inboxData";
 import { MemberAvatar, MemberNameTrigger } from "../members/MemberAvatar";
 import { ExperienceSelection } from "./CollectExperience";
 import { messageNotice } from "./messageNotices";
+import { decisionAction, routeText } from "./routeLabels";
 import { useFeed, useScrollReveal, useTimeline } from "./history";
 import { useMessageRecovery } from "./MessageRecovery";
 import { ChangeSummary } from "../changes/ChangeSummary";
@@ -680,6 +681,7 @@ export function Chat({
             const notice = !decision && messageNotice(message, linkedTask || undefined);
             const taskId = message.task_id && latestTaskMessages.get(message.task_id) === message.id ? message.task_id : undefined;
             const canDecision = Boolean(!readOnly && decision && !questionCard);
+            const action = canDecision && decision ? decisionAction(message.route, decision) : undefined;
             const openMessageMenu = (event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>) => {
               if (event.defaultPrevented || "key" in event && event.nativeEvent.isComposing || event.target instanceof Element &&
                   event.target.closest('input, textarea, select, [contenteditable="true"], .member-avatar-menu')) return;
@@ -772,10 +774,12 @@ export function Chat({
                   {files?.map(run =>
                     <ChangeSummary key={run.run_id} run={run} onLocate={timeline.locate} />)}
                   {(message.route?.status !== "clarification" || !decisionsByMessage || decision) &&
-                    <MessageRouting recovery={recovery.get(message.id)} hasDecision={!!questionCard || canDecision} message={message} members={activeMembers} memberNames={names} path={messagesPath} readOnly={readOnly}
+                    <MessageRouting recovery={recovery.get(message.id)} hasDecision={!!questionCard || canDecision} action={action}
+                      message={message} members={activeMembers} memberNames={names} path={messagesPath} readOnly={readOnly}
                       onRerouted={result => { add([result.message]); onSent(result); }} />}
-                  {!readOnly && decision && !questionCard && <button type="button" className="message-decision" onClick={() => onDecision(decision)}>
-                    <Icon name="decisions" size={16} />到侧栏查看待决事项
+                  {canDecision && decision && <button type="button" className="message-decision" onClick={() => onDecision(decision)}
+                    aria-description={action && "到侧栏查看待决事项"} data-tip={action}>
+                    <Icon name="decisions" size={16} /><span>{action || "到侧栏查看待决事项"}</span>
                   </button>}
                 </div>
                 {message.source_kind === "member" && steps && steps.count > 0 ?
@@ -1103,16 +1107,9 @@ function MessageActions({ feedback, onCopy, onReply, onMenu, expanded }: {
   </>;
 }
 
-const steerLabels = {
-  pending: "正在补充到当前轮",
-  sending: "正在补充到当前轮",
-  accepted: "已补充到当前轮",
-  rejected: "已排到下一轮",
-  unknown: "等待确认",
-};
-
-function MessageRouting({ message, recovery, hasDecision, members, memberNames, path, readOnly, onRerouted }: {
+function MessageRouting({ message, recovery, hasDecision, action, members, memberNames, path, readOnly, onRerouted }: {
   hasDecision: boolean;
+  action?: string;
   recovery?: ReactNode;
   message: Message;
   members: Member[];
@@ -1124,26 +1121,17 @@ function MessageRouting({ message, recovery, hasDecision, members, memberNames, 
   const route = message.route;
   if (!route) return null;
 
-  let label: string | undefined;
-  if (route.work_input_state) label = { queued: "补充已排队", received: "负责人已收到", processed: "负责人已处理" }[route.work_input_state];
-  else if (route.steer_state) label = steerLabels[route.steer_state];
   const names = route.recipient_member_ids?.map(id => memberNames.get(id)?.recipient || "成员").join("、");
-  if (!label) {
-    if (route.status === "unavailable") label = "安排未完成";
-    else if (route.status === "clarification" && !hasDecision) label = "等待用户决定";
-    else if (route.queue_state === "awaiting_reconciliation" && !recovery) label = "等待对账";
-    else if (route.queue_state === "queued") label = names ? `${names} · 排队中` : "排队中";
-  }
-  const detail = route.detail?.trim();
-  const note = detail === label || hasDecision && detail === "等待用户决定" ? undefined : detail;
+  const { text, explanation } = routeText(route, names, hasDecision, !!recovery, action);
   const canReroute = !readOnly && route.status === "unavailable" &&
     !(route.steer_state && ["pending", "sending", "unknown"].includes(route.steer_state));
-  if (!label && !note && !recovery && !canReroute) return null;
+  if (!text && !recovery && !canReroute) return null;
   const endpoint = `${path}/${encodeURIComponent(message.id)}/reroute`;
   return <>
-    {(label || note) && <p className="message-route" aria-label="消息路由状态" data-status={route.status} data-queue={route.queue_state}>
-      {[label, note].filter(Boolean).join(" · ")}
-    </p>}
+    {text && <div className="message-route" aria-label="消息路由状态" data-status={route.status} data-queue={route.queue_state}>
+      <span>{text}</span>
+      {explanation && <details key={explanation}><summary>安排详情</summary><p>{explanation}</p></details>}
+    </div>}
     {recovery}
     {canReroute && <RerouteMessage key={endpoint} endpoint={endpoint} memberNames={memberNames} onRerouted={onRerouted}
       members={members.filter(member => !member.task_id || member.task_id === message.task_id)} />}

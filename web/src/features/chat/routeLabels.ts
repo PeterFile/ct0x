@@ -1,0 +1,97 @@
+import type { Decision, MessageRoute } from "../../api/types";
+
+const noRecipient = "暂无成员可接话，请先添加成员或检查 Agent，再重新安排";
+const missingSome = "部分指定成员当前不可用";
+const inputRecorded = "任务已收到新的输入";
+const scopeChanged = "消息的成员、任务或授权已变化，已重新核对可用成员";
+
+const failures = new Map([
+  ["频道消息目前无法安排", "当前无法安排这条频道消息。"],
+  ["消息涉及的成员、任务或授权已变化，请重新安排", "成员、任务或授权已变化，请核对后重新安排。"],
+  [noRecipient, "无人可接话。请添加成员或检查 Agent 后再重新安排。"],
+  ["频道有同名成员，请用 @ 选择要回答的成员", "频道里有同名成员，请用 @ 选择接话人。"],
+  ["指定成员当前不可用，请重新安排", "指定成员不可用，本次未安排。"],
+  ["引用的成员当前不可用，请重新安排", "被引用的成员暂时无法接话。"],
+  ["指定的接手成员当前不可用", "指定的接手人不可用，交接未完成。"],
+  ["请用 @ 指定两位成员分别完成", "要分别完成，请在输入框用 @ 选两位成员。"],
+  ["没有可用成员或人数超出本轮限额，请用 @ 指定成员", "请用 @ 指定可用成员。若人数超过本轮限额，请减少人数。"],
+  ["指定的成员未能全部接话，请检查成员状态或重新安排", "有指定成员无法接话，本次分别答复未安排。请检查成员状态。"],
+  ["指定成员当前不可用，原消息已保留", "指定成员不可用，原消息已保留。"],
+  ["原负责人当前不可用，请检查成员和 Agent，或明确指定接手人", "原负责人不可用。请检查成员和 Agent，或明确指定接手人。"],
+]);
+
+const selection = new Map([
+  ["模型路由暂不可用", "暂时无法自动选人。"],
+  ["消息或候选超出模型路由范围", "自动选人无法处理这条消息或候选名单。"],
+  ["模型路由多次中断，已重新核对可用成员", "自动选人多次中断，已重新检查可用成员。"],
+  [scopeChanged, "原范围已变化或无法核实，已重新检查可用成员。"],
+  ["模型路由超时", "自动选人超时。"],
+  ["所选模型不支持本次结构化选人，仍可由默认或指定成员接话", "所选模型不支持本次自动选人。可尝试默认成员或用 @ 指定成员。"],
+  ["模型未返回有效路由", "没有得到有效的自动选人结果。"],
+]);
+
+const pending = new Map([
+  ["请选择一位可接手的频道成员", "待答 · 请选择一位接手人"],
+  ["请指名要接手的频道成员", "待答 · 请指名接手人"],
+  ["请指名一位要接手的成员", "待答 · 请另指名一位接手人"],
+  ["请查看任务安排的待决事项", "待你决定 · 查看任务交接"],
+  ["请确认交接安排", "待你决定 · 查看交接安排"],
+  ["请查看续办任务的待决事项", "待你决定 · 查看续办要求"],
+  ["请确认需要续办哪个任务", "待答 · 请确认要续办哪个任务"],
+]);
+
+export function decisionAction(route: MessageRoute | undefined, decision: Decision) {
+  if (route?.status !== "clarification" || decision.status !== "open") return;
+  const detail = route.detail?.trim() ?? "";
+  const title = decision.question.text.trim();
+  if (detail === "请查看任务准备的待决事项") return title ? "创建任务前待答 · " + title : "创建任务前待答";
+  if ((detail === "请查看任务安排的待决事项" || detail === "请确认交接安排") && decision.kind !== "handover") return;
+  if (pending.has(detail)) return pending.get(detail);
+  if (title && (!detail || detail === title || detail === "等待用户决定")) return "待答 · " + title;
+}
+
+const steerLabels = {
+  pending: "正在补充到当前轮",
+  sending: "正在补充到当前轮",
+  accepted: "已补充到当前轮",
+  rejected: "已排到下一轮",
+  unknown: "等待确认",
+};
+
+function join(...parts: (string | undefined)[]) {
+  return [...new Set(parts.filter(Boolean))].join(" · ");
+}
+
+export function routeText(route: MessageRoute, names: string | undefined, hasDecision: boolean, recovery: boolean, action?: string) {
+  const detail = route.detail?.trim() ?? "";
+  const input = route.work_input_state && { queued: "补充已排队", received: "负责人已收到", processed: "负责人已处理" }[route.work_input_state];
+  const primary = input || route.steer_state && steerLabels[route.steer_state];
+  if (route.status === "unavailable") {
+    const suffix = "，" + noRecipient;
+    if (detail.endsWith(suffix)) {
+      const cause = detail.slice(0, -suffix.length);
+      return { text: join(primary, failures.get(noRecipient) + (selection.get(cause) ?? cause)) };
+    }
+    return { text: join(primary, failures.get(detail) ?? join(primary ? undefined : "安排未完成", detail)) };
+  }
+  if (route.status === "clarification") {
+    const note = action || hasDecision && detail === "等待用户决定" ? undefined : detail;
+    return { text: join(primary || (!hasDecision ? "等待用户决定" : undefined), note) };
+  }
+  const queued = route.queue_state === "queued";
+  const review = route.queue_state === "awaiting_reconciliation" && !recovery;
+  const label = primary || (queued ? join(names, "排队中") : review ? "等待对账" : undefined);
+  if (route.status === "resolved") {
+    if (detail === inputRecorded || detail === inputRecorded + "，" + missingSome) {
+      return { text: join(input || "任务已收到补充", input ? undefined : label, detail === inputRecorded ? undefined : "部分指定成员不可用") };
+    }
+    if (detail === "已登记任务安排") return { text: join("已创建任务", label) };
+    const reason = selection.get(detail);
+    if (reason || detail === missingSome) {
+      const result = !queued && !primary ? join(names, label) : label;
+      if (reason && names && detail !== scopeChanged) return { text: result, explanation: reason };
+      return { text: join(result, reason ?? "部分指定成员不可用") };
+    }
+  }
+  return { text: join(label, detail) };
+}

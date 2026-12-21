@@ -86,13 +86,13 @@ async page => {
   }
 
   await sample("codex", "@codex 请你介绍自己", 0);
-  await sample("", "请管理员转问 codex，让他介绍一下自己", 1);
+  await sample("", "让 codex 自己介绍一下", 1);
   const original = timeline.locator("article[data-message]").filter({ hasText: "我是codex" }).first();
   await original.hover();
   await original.getByRole("button", { name: "回复", exact: true }).click();
   await sample("codex", "@codex 能再介绍一次吗", 2);
   await send("离线成员", "@离线成员 请你介绍自己");
-  await timeline.getByText(/指定成员当前不可用，请重新安排/).waitFor();
+  await timeline.getByText("指定成员不可用，本次未安排。", { exact: true }).waitFor();
   await button("重新安排").waitFor();
   await page.screenshot({ path: "mention-latency.png" });
   return "mention-latency-e2e passed";
