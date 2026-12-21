@@ -6,7 +6,7 @@ import { PeoplePicker, type Choice, type Person } from "./PeoplePicker";
 import type { TaskDrafts } from "./task-draft";
 import type { Decision, ErrorResponse, Member, Page, Scope, Task, UnknownAttempt } from "../../api/types";
 
-type MessageOrigin = { project_id: string; channel_id: string; message_id: string };
+type MessageOrigin = { project_id: string; channel_id: string; message_id: string; workInput?: PanelContext["returnInput"] };
 
 export type ApiRequest = <T>(path: string, options?: {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -23,6 +23,7 @@ export interface PanelContext {
   members: Member[];
   loadingMembers?: boolean;
   focusedTask?: string;
+  returnInput?: { task: string; input: string; before?: string };
   onTaskVisible?: (id?: string) => void;
   focusedRun?: { id?: string; member: string; name: string; target: "timeline" | "usage" | "reconcile" };
   taskDecisions?: Decision[];
