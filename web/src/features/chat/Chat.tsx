@@ -28,7 +28,7 @@ import { DraftFiles } from "./DraftFiles";
 import { clearSentDraft, draftAttachmentIDs, draftChanged, draftContent, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "./draft";
 import type { Draft, Quote, TaskReference } from "./draft";
 import type { ChatUpload } from "./uploads";
-import { ReferenceDialog, ReferenceList, SyncMessage } from "./References";
+import { MessageReferences, ReferenceDialog, ReferenceList, SyncMessage } from "./References";
 import { taskStatusLabel } from "../operations/task-status";
 import "./chat.css";
 
@@ -696,15 +696,7 @@ export function Chat({
                   {notice && notice.area && linkedTask && (onOpenSubarea ?
                     <button type="button" className="button-link notice-area" onClick={() => onOpenSubarea(linkedTask.id)}>{notice.area}</button>
                     : <span className="muted">完整报告见子区</span>)}
-                  <ReferenceList items={message.references} onOpenTask={onOpenTask} />
-                  {taskId && <button type="button" className="message-task" aria-label="查看关联任务" onClick={() => onOpenTask(taskId)}>
-                    <Icon name="tasks" size={15} />
-                    {linkedTask ? <>
-                      <strong title={linkedTask.title}>{linkedTask.title}</strong>
-                      <span><TaskMark task={linkedTask} />{taskStatusLabel(linkedTask)}</span>
-                      <span>{linkedTask.assignee_member_id ? names.get(linkedTask.assignee_member_id)?.recipient ?? "负责人不可用" : "待分派"}</span>
-                    </> : "查看关联任务"}
-                  </button>}
+                  <MessageReferences message={message} latest={taskId} task={linkedTask || undefined} subareaId={subareaId} names={names} onOpenTask={onOpenTask} />
                   {files?.map(run =>
                     <ChangeSummary key={run.run_id} run={run} onLocate={timeline.locate} />)}
                   {(message.route?.status !== "clarification" || !decisionsByMessage || decision) &&

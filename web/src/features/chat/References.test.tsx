@@ -2,7 +2,9 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import { stubDialogMethods } from "../../test/dialog";
 import { Chat } from "./Chat";
-import { ReferenceDialog, SyncMessage } from "./References";
+import { MessageReferences, ReferenceDialog, SyncMessage } from "./References";
+import { recipientNames } from "./mentions";
+import type { Message, Task } from "../../api/types";
 
 stubDialogMethods();
 
@@ -40,6 +42,42 @@ function setup({ readOnly = false, subareaId, sourceKind = "local_user_chat" }: 
 afterEach(() => {
   localStorage.clear();
   vi.unstubAllGlobals();
+});
+
+it("同一任务和引用只保留一个入口，同名异号、异版标题或不同子区保留独立语义", () => {
+  const scope = { project_id: "p1", channel_id: "c1", created_at: message.created_at };
+  const task: Task = { ...scope, title: "核对统计口径", status: "awaiting_review", id: "same", revision: 4, assignee_member_id: "a" };
+  const source: Message = { ...scope, ...message, source_kind: "local_user_chat", task_id: task.id, references: [
+    { kind: "task", task_id: task.id, revision: 4, title: task.title },
+    { kind: "task", task_id: "other", title: task.title },
+    { ...file, kind: "file" },
+  ] };
+  const names = recipientNames([{ ...scope, id: "a", name: "林青", role: "项目", lifecycle: "permanent", status: "left", join_kind: "manual" }]);
+  const open = vi.fn();
+  const props = { message: source, task, names, latest: task.id, onOpenTask: open };
+  const view = render(<MessageReferences {...props} />);
+  const links = within(screen.getByRole("list", { name: "引用来源" }));
+  expect(links.getAllByRole("button")).toHaveLength(2);
+  const shared = links.getByRole("button", { name: "查看关联任务" });
+  expect(shared).toHaveTextContent("引用及关联 · 核对统计口径");
+  expect(shared).toHaveTextContent("部分完成 · 待审阅");
+  expect(shared).toHaveTextContent("林青 · 已离开");
+  expect(links.getByText("项目原目录 · docs/说明.md").closest("button")).toBeNull();
+  fireEvent.click(shared);
+  fireEvent.click(links.getByRole("button", { name: "任务 · 核对统计口径" }));
+  expect(open.mock.calls).toEqual([["same"], ["other"]]);
+  view.rerender(<MessageReferences {...props} task={{ ...task, revision: 5, title: "修订后的口径", pause_state: "paused" }} />);
+  expect(screen.getByRole("button", { name: "查看关联任务" })).toHaveTextContent(/修订后的口径.*已暂停/);
+  expect(links.getAllByRole("button", { name: "任务 · 核对统计口径" })).toHaveLength(2);
+  const inside = { ...source, references: undefined, subarea_id: task.id };
+  view.rerender(<MessageReferences {...props} subareaId={task.id} message={inside} />);
+  expect(button("查看关联任务")).toHaveTextContent(/^查看关联任务$/);
+  expect(button("查看关联任务")).toHaveAccessibleDescription(/核对统计口径.*部分完成.*已离开/);
+  view.rerender(<MessageReferences {...props} subareaId="another" message={inside} />);
+  expect(button("查看关联任务")).toHaveTextContent("核对统计口径");
+  view.rerender(<MessageReferences {...props} latest={undefined} />);
+  expect(screen.queryByRole("button", { name: "查看关联任务" })).toBeNull();
+  expect(screen.getAllByRole("button", { name: "任务 · 核对统计口径" })).toHaveLength(2);
 });
 
 it("引用文件和历史任务时保留原话，不隐式指定执行任务", async () => {

@@ -318,15 +318,15 @@
   font-weight: var(--weight-medium);
   border-radius: var(--radius-sm);
 }
-.message-task { max-width: 100%; }
+.message-task { max-width: 100%; flex-wrap: wrap; justify-content: start; text-align: start; }
 .message-task strong, .message-task span:last-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .message-task strong { color: var(--color-heading); font-weight: var(--weight-medium); }
 .message-task span { flex-shrink: 0; }
-.message-task span:last-child { flex: 0 1 auto; min-width: 0; color: var(--color-muted); }
+.message-task span:last-child { flex: 0 1 auto; color: var(--color-muted); }
 .message-task {
   background: transparent;
   border: var(--border-rule);
