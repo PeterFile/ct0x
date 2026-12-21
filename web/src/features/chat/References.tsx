@@ -37,8 +37,11 @@ export function ReferenceList({ items, onRemove, onOpenTask }: {
 
 function PickerDialog({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    if (!dialog.current?.open) dialog.current?.showModal();
+  useLayoutEffect(() => {
+    const node = dialog.current;
+    if (!node || node.open) return;
+    node.showModal();
+    node.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
   }, []);
   return createPortal(<dialog className="ui-dialog reference-picker" ref={dialog} aria-label={title} onClose={close}
     onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>

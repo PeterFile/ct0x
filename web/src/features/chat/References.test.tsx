@@ -52,12 +52,14 @@ it("引用文件和历史任务时保留原话，不隐式指定执行任务", a
   };
   fireEvent.change(input, { target: { value: "只讨论背景" } });
   openReference();
+  expect(screen.getByRole("searchbox", { name: "搜索项目文件" })).toHaveFocus();
   fireEvent.click(await screen.findByRole("button", { name: "项目原目录 · docs/说明.md" }));
   fireEvent.click(button("移除引用 项目原目录 · docs/说明.md"));
   openReference();
   fireEvent.click(await screen.findByRole("button", { name: "项目原目录 · docs/说明.md" }));
   openReference();
   fireEvent.click(button("历史任务"));
+  expect(screen.getByRole("searchbox", { name: "搜索历史任务" })).toHaveFocus();
   fireEvent.change(screen.getByRole("searchbox", { name: "搜索历史任务" }), { target: { value: "旧版" } });
   fireEvent.click(await screen.findByRole("button", { name: /旧版导出/ }));
   fireEvent.click(button("发送"));
