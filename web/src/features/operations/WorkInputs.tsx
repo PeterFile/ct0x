@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Icon } from "../../Icon";
-import { pendingWrites } from "../../api/client";
+import { pendingWrites, subscribeJournal } from "../../api/client";
 import type { Task, TaskDetails, TaskWorkInput, WorkInput } from "../../api/types";
 import { channelPath, Data, id, RecordTime, TechnicalFacts, usePage, type PanelContext, type Write } from "./shared";
 import type { TaskDrafts, WorkDraft } from "./task-draft";
@@ -47,15 +47,6 @@ function Impacts({ task, tasks }: Pick<Props, "task" | "tasks">) {
       ]} />
     </div>)}
   </section>;
-}
-
-function subscribeJournal(update: () => void) {
-  window.addEventListener("aw:writes", update);
-  window.addEventListener("storage", update);
-  return () => {
-    window.removeEventListener("aw:writes", update);
-    window.removeEventListener("storage", update);
-  };
 }
 
 const encoder = new TextEncoder();
@@ -161,7 +152,9 @@ export function WorkInputs({ context, task, tasks, drafts, write, path, assigned
     assignment?.id && matches(assignment) && assignment.member_id && assignment.member_id === task.assignee_member_id &&
     (!mandate.assignee_member_id || mandate.assignee_member_id === assignment.member_id);
   return <details open={!!restore}>
-    <summary><Icon name="edit" size={16} />工作输入与约束版本{saved && <span className="muted">草稿</span>}</summary>
+    <summary><Icon name="edit" size={16} />工作输入与约束版本
+      {!!task.impacts?.length && <span className="task-disclosure-note">{task.impacts.length} 项影响</span>}
+      {saved && <span className="muted">草稿</span>}</summary>
     <section className="work-inputs">
       <div ref={history} role="region" aria-label="输入记录" tabIndex={-1}>
         <Data {...inputs} label="工作输入">

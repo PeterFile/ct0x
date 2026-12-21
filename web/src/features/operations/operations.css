@@ -950,7 +950,6 @@
 .task-activity-title:has(.task-title-text[data-expanded=true]) { flex-wrap: wrap; row-gap: 4px; }
 .task-activity-title:has(.task-title-text[data-expanded=true]) h3 { flex-basis: 100%; }
 .task-tools:not([hidden]) { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
-.task-tools > button { justify-self: start; }
 .task-body {
   overflow-anchor: none;
   display: grid;
@@ -980,25 +979,21 @@
 .ops[data-section="tasks"] .ops-disclosures {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
 }
 .ops[data-section="tasks"] .ops-disclosures > details {
-  background: var(--color-surface);
-  border: var(--border-rule);
-  border-radius: var(--radius-control);
-  transition: border-color var(--motion-fast) var(--motion-ease);
-}
-.ops[data-section="tasks"] .ops-disclosures > details[open] {
+  border: 0;
+  border-top: var(--border-rule);
+  border-radius: 0;
+  background: transparent;
   padding-block-end: 0;
-  border-color: var(--color-rule-strong);
 }
 .ops[data-section="tasks"] .ops-disclosures > details > summary {
-  min-height: 32px;
-  margin-inline: 0;
-  padding: 5px 8px;
-  border-radius: calc(var(--radius-control) - 1px);
+  min-height: 36px;
+  margin-inline: -4px;
+  padding: 6px 4px;
+  border-radius: var(--radius-sm);
   font-size: var(--text-small);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
   color: var(--color-heading);
 }
 .ops[data-section="tasks"] .ops-disclosures > details > summary > svg {
@@ -1006,21 +1001,14 @@
   height: 16px;
 }
 .ops[data-section="tasks"] .ops-disclosures > details > summary:not(.danger):hover {
-  background: var(--color-raised);
+  background: var(--color-hover);
   color: var(--color-heading);
-}
-.ops[data-section="tasks"] .ops-disclosures > details[open] > summary {
-  border-radius: calc(var(--radius-control) - 1px) calc(var(--radius-control) - 1px) 0 0;
-  border-bottom: var(--border-rule);
 }
 .ops[data-section="tasks"] .ops-disclosures > details[open] > :not(summary) {
   margin-block-start: 0;
-  padding: 12px;
+  padding: 6px 0 16px;
 }
-.ops[data-section="tasks"] .ops-disclosures > details.task-danger-disclosure {
-  background: var(--color-danger-soft);
-  border-color: var(--color-danger-border);
-}
+.ops[data-section="tasks"] .ops-disclosures > details.task-danger-disclosure { margin-top: 6px; }
 .ops[data-section="tasks"] .ops-disclosures > details.task-danger-disclosure > summary.danger,
 .ops[data-section="tasks"] .ops-disclosures > details > summary.danger > svg {
   color: var(--color-danger);
@@ -1028,13 +1016,34 @@
 .ops[data-section="tasks"] .ops-disclosures > details.task-danger-disclosure > summary.danger:hover {
   background: var(--color-danger-soft);
 }
-.ops[data-section="tasks"] .ops-disclosures > details.task-danger-disclosure[open] > summary {
-  border-bottom-color: var(--color-danger-border);
+.task-tools .task-quick-actions { gap: 4px 12px; justify-content: flex-start; }
+.task-tools .task-quick-actions .button-link {
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-inline: 0;
+  color: var(--color-secondary);
 }
-.ops[data-section="tasks"] .ops-disclosures > details.task-danger-disclosure[open] > form {
-  background: var(--color-surface);
-  border-radius: 0 0 calc(var(--radius-control) - 1px) calc(var(--radius-control) - 1px);
+.task-tools .task-quick-actions .button-link:hover { color: var(--color-heading); }
+.task-quick-actions button svg { flex: none; }
+.ops .button-link.task-attempt-warning {
+  align-self: start;
+  margin-inline: 12px;
+  color: var(--color-warning);
 }
+.task-disclosure-note, .task-stop [data-tone=warning] { color: var(--color-warning); font-size: var(--text-meta); }
+.task-stop {
+  display: grid;
+  gap: 8px;
+  font-size: var(--text-compact);
+  line-height: var(--leading-body);
+  overflow-wrap: anywhere;
+  grid-template-columns: minmax(0, 1fr);
+}
+.task-stop strong { font-size: var(--text-body); color: var(--color-heading); }
+.task-stop label { display: grid; gap: 4px; }
+.ops .task-stop textarea { min-height: 48px; height: 48px; }
+.task-stop .button-row { justify-content: flex-end; gap: 12px; }
 .task-collab-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
