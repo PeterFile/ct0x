@@ -492,7 +492,7 @@ describe("原生工作台", () => {
     fireEvent.click(screen.getByRole("button", { name: "写入待确认" }));
     fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "重试原请求" })).toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: "聊天" }));
+    fireEvent.click(screen.getByRole("button", { name: "关闭设置，返回聊天" }));
     const timeline = within(screen.getByRole("region", { name: "消息时间线" }));
     expect(await timeline.findAllByText("重试同一条消息")).toHaveLength(1);
     expect(screen.queryByText(warning)).toBeNull();
@@ -1607,6 +1607,7 @@ it("无待确认写入时只保留设置中的核对入口，工作区仅一个�
   expect(screen.getByRole("button", { name: "写入待确认" })).toBeVisible();
   expect(screen.getByRole("heading", { name: "服务商" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "关闭服务商" })).toBeNull();
+  expect(within(modal).getByRole("button", { name: "关闭设置，返回聊天" })).toBeVisible();
   const search = within(modal).getByRole("searchbox", { name: "查找设置项" });
   fireEvent.change(search, { target: { value: "不存在" } });
   expect(search).toHaveAccessibleDescription("未找到匹配的设置项");

@@ -274,7 +274,8 @@ export function RecordView({ listLabel, toolbar, detailLabel, createLabel, showC
   useLayoutEffect(() => {
     if (previous.current === selected) return;
     previous.current = selected;
-    const target = selected !== undefined ? detailRef.current : trigger.current?.isConnected ? trigger.current : listRef.current;
+    const fallback = listRef.current?.querySelector<HTMLInputElement>('input[type="search"]:enabled') ?? listRef.current;
+    const target = selected !== undefined ? detailRef.current : trigger.current?.isConnected && !trigger.current.disabled ? trigger.current : fallback;
     target?.focus({ preventScroll: true });
     target?.scrollIntoView?.({ block: selected !== undefined ? "start" : "nearest" });
   }, [selected]);

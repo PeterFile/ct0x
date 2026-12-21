@@ -123,12 +123,15 @@
   overflow: auto;
   font: var(--text-compact)/1.55 var(--font-mono);
 }
-.ops .ops-detail:focus-visible, .ops .ops-index:focus-visible { outline: none; }
+.ops-split :is(.ops-pick button, summary, .ops-return):focus-visible {
+  background: var(--color-selected-strong);
+  color: var(--color-heading);
+}
 .ops-index > .page-heading h3 { color: var(--color-muted); font-size: var(--text-small); }
 .ops-index > .page-heading { min-height: 32px; }
 .ops-return {
-  padding: 4px 8px;
-  margin-inline-start: -8px;
+  padding: 4px 6px;
+  justify-self: start;
   border: 0;
   border-radius: var(--radius-sm);
   color: var(--color-muted);
@@ -239,8 +242,8 @@
   cursor: pointer;
   list-style: none;
   min-height: 36px;
-  padding: 6px 8px;
-  margin-inline: -8px;
+  padding: 6px 4px;
+  margin: 0;
   border-radius: var(--radius-sm);
   color: var(--color-text);
   font-weight: var(--weight-medium);
