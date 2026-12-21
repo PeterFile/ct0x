@@ -508,7 +508,7 @@ it("Pi 模板可覆盖模型或沿用 Agent 设置，切换 Agent 不带入旧�
     id: "template", workspace_id: "w", name: "林青", role: "开发", provider_id: "pi", model: "gateway/group/second",
     tools: [], created_at, updated_at: created_at,
   };
-  const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json(profile));
+  const save = vi.fn(async (_path: string, init: RequestInit) => Response.json({ ...profile, ...JSON.parse(String(init.body)) }));
   vi.stubGlobal("fetch", save);
   const onMutation = vi.fn();
   render(<Profiles profiles={[profile]} providers={[pi, codex]} onMutation={onMutation} />);

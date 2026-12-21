@@ -3,6 +3,7 @@ import { QuotaShortcut } from "../features/accounts/QuotaMonitor";
 import { Icon } from "../Icon";
 import type { AppShellProps, ShellNavigation } from "./types";
 import { PaneDivider } from "./PaneDivider";
+import { SettingsExit } from "./settingsExit";
 import "./shell.css";
 
 const connection = { connecting: "正在连接", offline: "连接中断，正在重连" } as const;
@@ -13,6 +14,7 @@ export function AppShell({
 }: AppShellProps) {
   const shell = useRef<HTMLDivElement>(null);
   const settings = useRef<HTMLDialogElement>(null);
+  const exit = useRef<((leave: () => void) => void) | null>(null);
   const narrow = layout === "single";
   const listOnly = narrow && pane === "list";
   const projectsVisible = (layout === "full" || listOnly);
@@ -60,7 +62,13 @@ export function AppShell({
   function choosePage(id: string) {
     if (narrow) dismissNavigation();
     else setFilter("");
-    onNavigate(id);
+    if (id === pageId) onNavigate(id);
+    else leavePage(() => onNavigate(id));
+  }
+
+  function leavePage(leave: () => void) {
+    if (exit.current) exit.current(leave);
+    else leave();
   }
 
   function captureOrigin(target: EventTarget | null) {
@@ -70,8 +78,11 @@ export function AppShell({
   }
 
   function returnToChat() {
-    returnRoute.current = pageId;
-    onChat();
+    if (navigationOpen) dismissNavigation();
+    leavePage(() => {
+      returnRoute.current = pageId;
+      onChat();
+    });
   }
 
   useLayoutEffect(() => {
@@ -224,11 +235,14 @@ export function AppShell({
           <small role="status" id="settings-no-match">未找到匹配的设置项</small>
           <button type="button" onClick={() => { setFilter(""); search.current?.focus(); }}>清除筛选</button>
         </>}
-        <button type="button" className="back-to-list" aria-label="项目" onClick={onList}><Icon name="back" size={14} />返回项目</button>
+        <button type="button" className="back-to-list" aria-label="项目" onClick={() => {
+          if (navigationOpen) dismissNavigation();
+          leavePage(onList);
+        }}><Icon name="back" size={14} />返回项目</button>
       </nav>
       <section id="workspace-page" className="ws-global" key={pageId} aria-label={workspaceLabel} inert={narrow && navigationOpen} tabIndex={-1}>
         {status === "offline" && <p className="connection-warning" role="status">{connection.offline}</p>}
-        {page}
+        <SettingsExit.Provider value={exit}>{page}</SettingsExit.Provider>
       </section>
     </dialog>}
     <main className="ws-main" aria-hidden={!!pageId} hidden={listOnly}>

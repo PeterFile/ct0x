@@ -10,17 +10,14 @@ import { recipientNames } from "../chat/mentions";
 import { MemberWork } from "./MemberWork";
 import { ContextMenu } from "../../ui/ContextMenu";
 import { ProfileSummary } from "./ProfileSummary";
+import { TemplateEditor } from "./TemplateEditor";
+import { peopleInput } from "./peopleInput";
 import { AvatarEditor, AvatarOptions } from "./AvatarEditor";
 import { MemberAvatar, MemberNameTrigger } from "./MemberAvatar";
 import { api, errorText, request } from "../../api/client";
-import type { AgentProfile, Member, MemberInput, ProfileInput, ProviderStatus } from "../../api/types";
+import type { AgentProfile, Member, MemberInput, ProviderStatus } from "../../api/types";
 import { statusTone } from "../../ui/format";
 import "./people.css";
-
-function text(data: FormData, key: string) {
-  return String(data.get(key) ?? "").trim() || undefined;
-}
-const skills = (data: FormData) => (text(data, "skills") ?? "").split(/[\n,，]/).map(item => item.trim()).filter(Boolean);
 
 function MemberIdentity({ member, template, avatar, onChange, busy }: {
   member?: Member; template?: AgentProfile; avatar?: Appearance; onChange: (value?: Appearance) => void; busy: boolean;
@@ -73,20 +70,6 @@ function Fields({ item, providers }: { item?: Member | AgentProfile; providers: 
     <ModelFields providers={providers} initial={item} owner={item?.id} />
     <label>技能（以逗号或换行分隔）<textarea name="skills" placeholder="例如：go, sqlite, review" defaultValue={item?.skills?.join("\n")} rows={2} /></label>
   </>;
-}
-
-function peopleInput(data: FormData) {
-  const account = data.get("account");
-  const revision = Number(data.get("auth_revision"));
-  return {
-    ...(typeof account === "string" ? { account_policy: { account_id: account, auth_revision: revision || undefined } } : {}),
-    name: text(data, "name"),
-    role: text(data, "role"),
-    provider_id: text(data, "provider"),
-    model: String(data.get("model") ?? "").trim(),
-    thinking_level: String(data.get("thinking") ?? "").trim(),
-    skills: skills(data),
-  };
 }
 
 type Editor = Member | "create" | "browse";
@@ -507,6 +490,8 @@ export function Profiles({ profiles, providers, error, updating, onMutation }: {
   const [archived, setArchived] = useState<ReadonlySet<string>>(new Set());
   const shown = profiles?.filter(profile => !archived.has(profile.id));
   const create = useRef<HTMLButtonElement>(null);
+  const editTrigger = useRef<HTMLButtonElement>(null);
+  const [returning, setReturning] = useState<string>();
   const source = useRef<HTMLButtonElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const confirmation = useRef<HTMLDivElement>(null);
@@ -524,6 +509,13 @@ export function Profiles({ profiles, providers, error, updating, onMutation }: {
       source.current = null;
     }
   }, [archiving, busy, profiles]);
+
+  useLayoutEffect(() => {
+    if (returning !== undefined && !editor) {
+      (editTrigger.current ?? create.current)?.focus();
+      setReturning(undefined);
+    }
+  }, [returning, editor]);
 
   function dismissArchive() {
     setFailure("");
@@ -546,6 +538,7 @@ export function Profiles({ profiles, providers, error, updating, onMutation }: {
   }
 
   function open(value: typeof editor) {
+    if (!value) setReturning(editing?.id ?? "");
     setEditor(value);
     setArchiving("");
     setFailure("");
@@ -562,24 +555,8 @@ export function Profiles({ profiles, providers, error, updating, onMutation }: {
       <button type="button" className="button-link" disabled={updating || busy}
         onClick={onMutation}>{updating ? "正在读取…" : "重新读取模板"}</button>
     </div>}
-    {editor && <div className="ui-card profile-editor-card"><form className="ws-form people-editor" key={editing?.id ?? "new"} onSubmit={event => {
-      event.preventDefault();
-      const data = new FormData(event.currentTarget);
-      const input = peopleInput(data);
-      const { name, role, provider_id, ...optional } = input;
-      if (!name || !role || !provider_id) { setFailure("请填写名称和角色，并选择 Agent。"); return; }
-      const body: ProfileInput = { name, role, provider_id, ...optional };
-      void mutate(() => request<AgentProfile>(editing ? `${path}/${encodeURIComponent(editing.id)}` : path, { method: editing ? "PUT" : "POST", body }));
-    }}>
-      <h2>{editing ? "编辑模板" : "新建模板"}</h2>
-      <label>名称<input name="name" autoFocus placeholder="例如：后端工程师" defaultValue={editing?.name} /></label>
-      <Fields item={editing} providers={providers} />
-      {failure && <p role="alert">{failure}</p>}
-      <div className="button-row">
-        <button type="button" className="button-secondary" disabled={busy} onClick={() => open(null)}>关闭</button>
-        <button className="primary" disabled={busy}>保存模板</button>
-      </div>
-    </form></div>}
+    {editor && <TemplateEditor profile={editing} providers={providers}
+      close={() => open(null)} saved={() => { open(null); onMutation(); }} />}
     {!editor && shown && shown.length > 0 && <div className="profile-list">
       <div className="profile-labels" aria-hidden="true"><span>名称和角色</span><span>Agent、模型与推理级别</span></div>
       {shown.map(profile => <article key={profile.id} className="profile-row" aria-label={profile.name}
@@ -594,7 +571,7 @@ export function Profiles({ profiles, providers, error, updating, onMutation }: {
           <ProfileSummary profile={profile} providers={providers} />
         </div>
         {profile.archived_at ? <span className="muted ui-badge">已归档</span> : <div className="member-actions">
-          <button className="icon-button" aria-label="编辑模板" aria-description={profile.name}
+          <button className="icon-button" ref={returning === profile.id ? editTrigger : undefined} aria-label="编辑模板" aria-description={profile.name}
             data-tip={"编辑模板「" + profile.name + "」"} disabled={busy} onClick={() => open(profile)}><Icon name="edit" size={17} /></button>
           <button className="icon-button" aria-label="归档" aria-description={profile.name} aria-expanded={archiving === profile.id}
             data-tip={"归档模板「" + profile.name + "」"} disabled={busy} onClick={event => {

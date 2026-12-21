@@ -185,8 +185,6 @@
 .profiles .people-empty p { margin-top: 0; }
 .profiles h1 { display: inline-flex; align-items: center; gap: 10px; }
 .profiles h1 svg { color: var(--color-muted); }
-.profile-editor-card { max-width: 40rem; }
-.profile-editor-card .people-editor.ws-form { padding-block: 0; }
 .profile-list {
   background: transparent;
   border-top: var(--border-rule);
