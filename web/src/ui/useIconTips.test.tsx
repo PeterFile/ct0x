@@ -8,6 +8,8 @@ function Tools() {
     <button className="icon-button" aria-label="关闭"><svg /></button>
     <button aria-label="子区" data-tip="子区 · 进行中"><svg /></button>
     <button title="保留文字说明">文字</button>
+    <button data-tip="完整名称">完整名称</button>
+    <button data-tip="子项全名"><span>子项全名</span></button>
   </>;
 }
 
@@ -33,6 +35,24 @@ it("纯图标提示复用名称或动态说明，离开、滚动和卸载时清�
   fireEvent.pointerOver(screen.getByText("文字"));
   vi.advanceTimersByTime(300);
   expect(screen.queryByRole("tooltip")).toBeNull();
+  const named = screen.getByText("完整名称");
+  Object.defineProperty(named, "innerText", { value: "完整名称" });
+  fireEvent.pointerOver(named);
+  vi.advanceTimersByTime(300);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.pointerOut(named);
+  Object.defineProperty(named, "scrollWidth", { value: 100 });
+  fireEvent.pointerOver(named);
+  vi.advanceTimersByTime(300);
+  expect(screen.getByRole("tooltip")).toHaveTextContent("完整名称");
+  fireEvent.pointerOut(named);
+  const child = screen.getByText("子项全名");
+  Object.defineProperty(child.parentElement, "innerText", { value: "子项全名" });
+  Object.defineProperty(child, "scrollWidth", { value: 200 });
+  fireEvent.pointerOver(child);
+  vi.advanceTimersByTime(300);
+  expect(screen.getByRole("tooltip")).toHaveTextContent("子项全名");
+  fireEvent.pointerOut(child);
   close.focus();
   vi.advanceTimersByTime(300);
   expect(screen.getByRole("tooltip")).toHaveTextContent("关闭");

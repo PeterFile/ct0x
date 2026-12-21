@@ -26,6 +26,61 @@ function footerLabels(dialog: HTMLElement) {
   return within(footer as HTMLElement).getAllByRole("button").map(button => button.textContent);
 }
 
+it("只在成功读到空集合时合并创建入口，归档或读取失败保留原入口", () => {
+  const actions = { onChannel: vi.fn(), onProject: vi.fn(), onMutation: vi.fn(), onDeleted: vi.fn() };
+  const view = render(<ProjectTree {...actions} projects={[]} />);
+  expect(screen.getByRole("button", { name: "创建空白项目" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "从文件夹创建" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "新建项目" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "打开已有文件夹" })).toBeNull();
+  view.rerender(<ProjectTree {...actions} projects={[{ ...projects[0], archived_at: projects[0].created_at }]} />);
+  expect(screen.queryByText("创建空白项目")).toBeNull();
+  expect(screen.getByRole("button", { name: "新建项目" })).toBeVisible();
+  view.rerender(<ProjectTree {...actions} projects={projects} projectId="p1" channels={[]} />);
+  expect(screen.queryByRole("button", { name: "新建频道" })).toBeNull();
+  expect(screen.getByRole("button", { name: "创建第一个频道" })).toBeVisible();
+  view.rerender(<ProjectTree {...actions} projects={projects} projectId="p1" channels={[]} error alerts={<p role="alert">频道读取失败</p>} />);
+  expect(screen.queryByText("创建第一个频道")).toBeNull();
+  expect(screen.getByRole("alert")).toHaveTextContent("频道读取失败");
+});
+
+it("首个频道表单锁定原项目，失效时不改建其他项目", async () => {
+  const send = vi.fn();
+  vi.stubGlobal("fetch", send);
+  const props = { projects, channels: [], onProject: vi.fn(), onChannel: vi.fn(), onMutation: vi.fn(), onDeleted: vi.fn() };
+  const view = render(<ProjectTree {...props} projectId="p1" />);
+  fireEvent.click(screen.getByText("创建第一个频道"));
+  const modal = within(screen.getByRole("dialog", { name: "在「核心平台」中新建频道" }));
+  const input = modal.getByRole("textbox", { name: "名称" });
+  fireEvent.change(input, { target: { value: "进度" } });
+  view.rerender(<ProjectTree {...props} projectId="p2" />);
+  fireEvent.click(modal.getByRole("button", { name: "创建" }));
+  expect(await modal.findByRole("alert")).toHaveTextContent("原项目已变更");
+  expect(send).not.toHaveBeenCalled();
+  expect(input).toHaveValue("进度");
+});
+
+it("折叠后恢复项目未读合计，隐藏来源不从合计消失，频道菜单可用键盘退出", () => {
+  const source = { project_id: "p1", project_name: "核心平台", channel_id: "c1", channel_name: "架构评审", unread: 2, mentions: 0, through_message_id: "m1" };
+  const props = { projects, channels, projectId: "p1", channelId: "c1", onProject: vi.fn(), onChannel: vi.fn(), onMutation: vi.fn(), onDeleted: vi.fn() };
+  const view = render(<ProjectTree {...props} inbox={summarizeInbox([source])} />);
+  const project = screen.getByRole("button", { name: "核心平台" });
+  const channel = screen.getByRole("button", { name: "架构评审" });
+  expect(project).not.toHaveTextContent("未读");
+  expect(project).toHaveAccessibleDescription("2 条未读");
+  expect(channel).toHaveTextContent("未读 2");
+  fireEvent.click(screen.getByRole("button", { name: "折叠其他频道 核心平台" }));
+  expect(project).toHaveTextContent("未读 2");
+  expect(channel).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "展开频道 核心平台" }));
+  view.rerender(<ProjectTree {...props} inbox={summarizeInbox([source, { ...source, channel_id: "hidden", unread: 1 }])} />);
+  expect(project).toHaveTextContent("未读 3");
+  fireEvent.keyDown(channel, { key: "F10", shiftKey: true });
+  const menu = screen.getByRole("menu", { name: "频道 架构评审 操作" });
+  fireEvent.keyDown(menu, { key: "Escape" });
+  expect(channel).toHaveFocus();
+});
+
 it("项目与频道弹窗保持次主按钮顺序、单行删除确认标签与文本输入框，并可关闭删除提示", async () => {
   const send = vi.fn(async () => Response.json({ scope: { project_id: "p1" }, audit_id: "a1" }));
   vi.stubGlobal("fetch", send);
@@ -132,7 +187,10 @@ it("频道右键菜单支持设置、归档与恢复、删除确认，并遵循�
   expect(activeRow).toHaveAttribute("data-menu-open", "true");
   const menu = screen.getByRole("menu", { name: "频道 架构评审 操作" });
   expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["频道设置", "归档频道", "删除频道"]);
-  expect(within(menu).getAllByRole("separator")).toHaveLength(2);
+  expect(within(menu).getByText("架构评审")).toBeVisible();
+  const separator = within(menu).getByRole("separator");
+  expect(separator.previousElementSibling).toHaveTextContent("归档频道");
+  expect(separator.nextElementSibling).toHaveTextContent("删除频道");
 
   fireEvent.keyDown(menu, { key: "Escape" });
   expect(screen.queryByRole("menu")).toBeNull();
@@ -158,6 +216,7 @@ it("频道右键菜单支持设置、归档与恢复、删除确认，并遵循�
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveAttribute("data-tone", "danger");
   expect(alert).toHaveTextContent("频道正在执行任务，暂无法归档。");
+  expect(alert).toHaveTextContent("归档频道「发布值守」失败");
   fireEvent.click(within(alert).getByRole("button", { name: "关闭错误提示" }));
   expect(screen.queryByRole("alert")).toBeNull();
 
