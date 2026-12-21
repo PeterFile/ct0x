@@ -10,7 +10,11 @@ async page => {
     await menu.getByLabel("需求", { exact: true }).fill("修改 note.txt 第一行");
     await menu.getByRole("combobox", { name: "负责人" }).selectOption({ label: owner });
     await button(menu, "创建并开始").click();
-    await area.getByText(owner + " · 进行中").waitFor();
+    const current = area.locator(".subarea-current");
+    await area.getByText(title, { exact: true }).waitFor();
+    await current.locator(".subarea-current-owner").filter({ hasText: owner }).waitFor();
+    await current.filter({ hasText: /进行中$/ }).waitFor();
+    if (await current.getAttribute("data-tip") !== "负责人 " + owner + " · 进行中") throw Error("子区负责人或状态不符");
     await button(area, "返回主频道").click();
   };
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -31,6 +35,7 @@ async page => {
     await page.getByRole("button", { name: "任务管理" }).click();
     await page.getByText("执行记录与工作树", { exact: true }).click();
     await button(page, "查看变更").click();
+    await dialog.getByText(title, { exact: true }).waitFor();
     const diff = dialog.getByRole("region", { name: "文件差异" });
     await diff.getByText("原始标题", { exact: true }).waitFor();
     await diff.getByText(text, { exact: true }).waitFor();
@@ -50,6 +55,7 @@ async page => {
   await preview("修改标题乙", "乙方文案");
   await dialog.getByRole("navigation", { name: "冲突文件" }).getByText("note.txt").click();
   const conflict = dialog.getByRole("region", { name: "冲突差异" });
+  await conflict.getByRole("heading", { name: /冲突差异.*note\.txt/ }).waitFor();
   await conflict.getByText("甲方文案", { exact: true }).waitFor();
   await conflict.getByText("乙方文案", { exact: true }).waitFor();
   if (!await confirm.isDisabled()) throw Error("冲突未解决时仍能确认合回");
