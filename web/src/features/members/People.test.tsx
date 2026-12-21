@@ -221,10 +221,19 @@ it("从空白添加成员时先预览头像，成员保存成功后才按返回�
   pick("完成");
   const trigger = screen.getByRole("button", { name: "选择头像" });
   expect(trigger).toHaveAttribute("data-tip", "选择头像");
-  expect(trigger).toHaveAccessibleDescription("保存后自动分配头像");
+  expect(trigger).toHaveAccessibleDescription("自动头像示例，保存成员后自动分配");
+  expect(name).toBeRequired();
+  expect(screen.getByText("名称")).toBeVisible();
   fireEvent.click(trigger);
   expect(screen.queryByRole("radio", { checked: true })).toBeNull();
+  choose("蓝色");
+  choose("南瓜");
+  expect(trigger).toHaveAccessibleDescription("橙色南瓜 · 固定橙色 · 头像仅存此浏览器");
+  expect(screen.queryByRole("group", { name: "颜色" })).toBeNull();
+  fireEvent.keyDown(screen.getByRole("radio", { name: "南瓜" }), { key: "Escape", isComposing: true, keyCode: 229 });
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
   choose("花瓣");
+  expect(screen.getByRole("radio", { name: "蓝色" })).toBeChecked();
   choose("黑色");
   expect(screen.getByRole("img", { name: "预览 黑色花瓣" }).querySelector("svg")).toHaveAttribute("fill", "#000");
   fireEvent.keyDown(screen.getByRole("radio", { name: "黑色" }), { key: "Escape" });
@@ -272,12 +281,13 @@ it("切换模板或恢复默认时清除新成员的头像草稿，保存后自�
   pick("更换模板");
   pick(/蓝鲸/);
   expect(screen.getByLabelText("名称")).toHaveFocus();
-  expect(screen.getByText("保存后自动分配头像")).toBeVisible();
+  expect(screen.getByText("自动头像示例，保存成员后自动分配")).toBeVisible();
   pick("选择头像");
   choose("爱心");
-  pick("恢复默认");
+  pick("恢复默认头像");
   expect(screen.queryByRole("radio", { checked: true })).toBeNull();
-  pick("收起");
+  pick("收起头像选项");
+  expect(screen.getByRole("button", { name: "选择头像" })).toHaveFocus();
   pick("保存");
   await waitFor(() => expect(onMutation).toHaveBeenCalledOnce());
   expect(save).toHaveBeenCalledOnce();
@@ -315,7 +325,7 @@ it("编辑成员沿用现有头像，关闭丢弃改动，保存才更换或恢�
   expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ shape: "leaf", tint: "green" });
   pick("设置 蓝鲸 的 Agent");
   pick("选择头像");
-  pick("恢复默认");
+  pick("恢复默认头像");
   expect(screen.getByRole("img", { name: "预览 蓝色云朵" })).toBeVisible();
   pick("保存");
   await waitFor(() => expect(onMutation).toHaveBeenCalledTimes(2));
@@ -338,7 +348,7 @@ it("成员已创建但浏览器无法保存头像时只提示重新设置头像�
   pick("选择头像");
   choose("叶子");
   pick("保存");
-  expect(await screen.findByRole("alert")).toHaveTextContent("成员已保存，但此浏览器无法保存头像");
+  expect(await screen.findByRole("alert")).toHaveTextContent("成员已保存，头像未存入此浏览器");
   expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
   expect(screen.getByRole("button", { name: "关闭" })).toHaveFocus();
   pick("关闭");
@@ -424,6 +434,33 @@ it("Pi 模板可覆盖模型或沿用 Agent 设置，切换 Agent 不带入旧�
     expect(JSON.parse(String(save.mock.calls.at(-1)?.[1].body))).toMatchObject({ model, provider_id: "pi" });
   }
   expect(onMutation).toHaveBeenCalledTimes(2);
+});
+
+it("存储被拒后独立编辑器保留选择并可原地重试，不发出成员请求", () => {
+  const person: Member = {
+    project_id: "p", channel_id: "c", id: "portrait", name: "田田", status: "active", join_kind: "manual", created_at,
+  };
+  const mutate = vi.fn();
+  const send = vi.fn();
+  vi.stubGlobal("fetch", send);
+  render(<Members path="/channel" members={[person]} providers={[]} profiles={[]} onMutation={mutate} onMention={vi.fn()} />);
+  const trigger = screen.getByRole("button", { name: "成员头像 田田" });
+  fireEvent.contextMenu(trigger);
+  fireEvent.click(screen.getByRole("menuitem", { name: /^更换头像/ }));
+  choose("绿色");
+  choose("南瓜");
+  expect(screen.getByText("固定橙色 · 头像仅存此浏览器")).toBeVisible();
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => { throw new Error("存储受限"); });
+  pick("保存头像");
+  expect(screen.getByRole("alert")).toHaveTextContent("本地存储权限");
+  expect(screen.getByRole("radio", { name: "南瓜" })).toBeChecked();
+  expect(localStorage.getItem("aw:v1:avatar:portrait")).toBeNull();
+  pick("保存头像");
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(localStorage.getItem("aw:v1:avatar:portrait")!)).toEqual({ shape: "pumpkin", tint: "green" });
+  expect(trigger).toHaveFocus();
+  expect(send).not.toHaveBeenCalled();
+  expect(mutate).not.toHaveBeenCalled();
 });
 
 it("按成员身份预览、保存和恢复头像，不会修改同名队友或提交成员资料", () => {
