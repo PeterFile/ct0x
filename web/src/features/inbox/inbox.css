@@ -549,13 +549,20 @@ article.decision-card, .message-body .decision-card, .ops .decision-card {
   transition: color var(--motion-fast) var(--motion-ease);
 }
 .channel-receipts > summary::-webkit-details-marker { display: none; }
+.channel-receipts > summary { scroll-margin-block-start: calc(var(--header-height) + 10px); }
 .channel-receipts > summary:hover { color: var(--color-heading); }
 .channel-receipts > summary svg {
   transform: rotate(-90deg);
-  transition: transform var(--motion-fast) var(--motion-ease);
+  transition: transform var(--motion-duration) var(--motion-ease);
 }
 .channel-receipts[open] > summary svg { transform: none; }
 .channel-receipts article { margin-block: 12px; }
+.channel-receipts .decision-origin { gap: 2px 6px; }
+.channel-receipts .decision-origin span { font-size: var(--text-meta); color: var(--color-muted); font-weight: var(--weight-normal); }
+.channel-receipts .decision-origin button { min-height: var(--control-height-sm); }
+@media (pointer: coarse) {
+  .channel-receipts > summary, .channel-receipts .decision-origin button { min-height: 44px; }
+}
 @container (max-width: 24rem) {
   .decision-receipt > summary { grid-template-columns: 14px minmax(0, 1fr) 14px; }
   .decision-receipt time { grid-column: 2; grid-row: 2; }

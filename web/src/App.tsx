@@ -627,7 +627,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const operationPanel = Operations && operations ? <Operations key={`${operations}:${page ? "" : path}:${operations === "tasks" ? focusedTask?.ticket : ""}`} section={operations}
     navigation={page || !sidebarOpen ? undefined : navigation} decisionGroup={operations === "tasks" ? decisionGroup : undefined}
     receiptGroup={operations === "tasks" && scope?.channel_id && hasReceipts ? <ChannelReceipts key={path} scope={scope}
-      members={members.data} revision={receiptRevision} onOrigin={reopenDecision} onAnswer={refreshDecisions} /> : null}
+      members={members.data} revision={receiptRevision} onOrigin={reopenDecision} onOriginal={locateQuestion} onAnswer={refreshDecisions} /> : null}
     focusedDecision={panel === "decisions" ? focusedDecision?.id : undefined}
     scope={page ? undefined : scope}
     projectName={page ? undefined : project?.name}
