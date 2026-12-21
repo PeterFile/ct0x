@@ -689,6 +689,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       setPane("chat");
     }} /> : null;
   const shell = <AppShell pane={visiblePane} navigation={globalItems} layout={layout} pageId={page} contextId={contextId}
+    onUseChat={!mobile && path && pane === "list" ? () => setPane("chat") : undefined}
     onCloseSubarea={() => openSubarea(undefined)}
     status={status}
     contextLabel={scopedPage ? channelOperations[scopedPage] : undefined}

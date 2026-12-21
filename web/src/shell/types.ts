@@ -21,5 +21,6 @@ export interface AppShellProps {
   onNavigate: (id: string) => void;
   onList: () => void;
   onChat: () => void;
+  onUseChat?: () => void;
   onCloseSubarea?: () => void;
 }
