@@ -748,11 +748,27 @@
   font-size: var(--text-meta);
   font-weight: var(--weight-normal);
 }
-.channel-questions .decision-compact-row { row-gap: 0; }
-.channel-questions .decision-compact-row > :is(strong, .decision-title) { flex-basis: 100%; justify-content: start; }
+.channel-questions .decision-card.decision-compact {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  padding-block: 6px;
+  border-radius: 0;
+}
+.channel-questions .decision-compact-row { display: contents; }
+.channel-questions .decision-compact-row::after { content: ""; flex-basis: 100%; height: 0; }
+.channel-questions .decision-compact-row > :is(strong, .decision-title) {
+  order: 1;
+  flex: 1 1 8rem;
+  min-width: 0;
+  justify-content: start;
+  align-self: center;
+}
 .channel-questions .decision-compact-row > strong { padding-block: 5px; color: var(--color-heading); }
-.channel-questions .decision-compact-state { margin-inline-end: auto; }
-.channel-questions .decision-compact-actions { justify-content: end; }
+.channel-questions .decision-compact-state { margin-inline-start: auto; align-self: center; }
+.channel-questions .decision-compact-actions { order: 2; margin-inline-start: auto; }
+.channel-questions .decision-compact > [role=alert] { order: 3; flex-basis: 100%; }
 .ops .task-group > summary > span { margin-inline-start: auto; font-weight: var(--weight-normal); }
 .ops .task-group {
   border: none;
