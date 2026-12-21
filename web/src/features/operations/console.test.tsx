@@ -114,16 +114,18 @@ it("已请求取消的运行可以直接提交核验", async () => {
   const resolve = root + "/projects/project/attempts/turn/reconcile";
   const request = api({
     ["GET " + runPath]: page(cancelling), ["GET " + runPath + "/turn"]: cancelling,
-    ["POST " + resolve]: { audit_id: "receipt", attempt: { state: "failed_reconciled" } },
+    ["POST " + resolve]: { audit_id: "receipt", attempt: { ...scope, id: "turn", state: "aborted_after_crash" } },
   });
   render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: /已请求取消/ }));
   const cancelled = (await screen.findByText("取消请求时间")).nextElementSibling!;
   expect(cancelled).toHaveTextContent(formatDateTime(at(3)));
   expect(cancelled.querySelector("time")).toHaveAttribute("datetime", at(3));
-  const reconcile = screen.queryByText("取消请求对账");
+  const reconcile = screen.queryByText("核对取消请求");
   expect(reconcile).not.toBeNull();
   fireEvent.click(reconcile!);
+  expect(screen.getByText(/一级核验通过将结算本次运行并释放执行锁/)).toBeVisible();
+  expect(screen.getByText("服务端确认进程已停止前会保留执行锁。")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "一级对账 · 核验进程" }));
   const audit = await screen.findByText("receipt");
   expect(audit).not.toBeVisible();

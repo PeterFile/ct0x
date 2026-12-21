@@ -19,6 +19,7 @@ import { RunMessageLinks } from "./RunMessageLinks";
 import { RunFiles, useRunFiles } from "../changes/RunFiles";
 import { hasRelations, measuredRun, type RunTrace } from "../trace/models";
 import { publicTool } from "../../api/liveActivity";
+import { ApiError } from "../../api/client";
 
 type ViewProps = { context: PanelContext; write: Write };
 
@@ -732,19 +733,55 @@ function UsageFacts({ usage }: { usage: Usage }) {
   ]} />;
 }
 
+function attemptName(context: PanelContext, attempt: UnknownAttempt) {
+  const known = context.attemptSubject?.(attempt);
+  const project = known?.project || "项目 " + attempt.project_id;
+  const work = known?.task || (attempt.task_id ? "任务 " + attempt.task_id : undefined);
+  const actor = known?.actor || (attempt.actor_id ? "成员 " + attempt.actor_id : undefined);
+  return [project, work, actor].filter(Boolean).join(" · ");
+}
+
 export function Reconcile({ context, write }: ViewProps) {
   const attempts = usePage<UnknownAttempt>(context, scopedQuery("/api/v1/me/unknown-attempts", context.scope));
-  return <Data {...attempts} label="待核对执行">
-    {attempts.data?.items.length ? attempts.data.items.map(attempt => <article key={attempt.id} className="ops-reconcile">
-      <h3 className="ops-subject"><Icon name="runs" /><span className="ui-badge" data-state={attempt.state} data-tone={badgeTone(attempt.state)}>{runStates[attempt.state]}</span></h3>
-      <Facts rows={[["更新时间", timestamp(attempt.updated_at)]]} />
-      <TechnicalFacts rows={[
-        ["执行 ID", attempt.id], ["项目 ID", attempt.project_id], ["频道 ID", attempt.channel_id], ["任务 ID", attempt.task_id],
-      ]} />
-      <ReconcileControls attempt={attempt} write={write} />
-    </article>) : <p className="ops-empty"><Icon name="reconcile" size={30} />没有待对账的执行。</p>}
-    {attempts.controls}
-  </Data>;
+  const [active, setActive] = useState("");
+  const [settled, setSettled] = useState<ReconcileResult[]>([]);
+  const waiting = attempts.data?.items.filter(item => !settled.some(result => result.attempt.id === item.id));
+  return <>
+    {settled.map(receipt => <article key={receipt.attempt.id} className="reconcile-receipt">
+      <p role="status">执行 {receipt.attempt.id} · {runStates[receipt.attempt.state]}</p>
+      <TechnicalFacts rows={[["执行 ID", receipt.attempt.id], ["审计 ID", receipt.audit_id]]} />
+    </article>)}
+    {active && !waiting?.some(attempt => attempt.id === active) && write.feedback}
+    <Data {...attempts} label="待核对执行">
+      {waiting?.length ? waiting.map(attempt => <article key={attempt.id} className="ops-reconcile">
+        <header>
+          <h3>{attemptName(context, attempt)}</h3>
+          <span className="ui-badge" data-state={attempt.state} data-tone={badgeTone(attempt.state)}>{runStates[attempt.state]}</span>
+        </header>
+        <div className="attempt-meta">
+          <span>执行 {waiting.some(item => item.id !== attempt.id && item.id.slice(0, 8) === attempt.id.slice(0, 8)) ?
+            attempt.id : attempt.id.slice(0, 8)}</span>
+          {attempt.updated_at && <span>更新于 {timestamp(attempt.updated_at)}</span>}
+        </div>
+        <ReconcileControls attempt={attempt} write={write} onStart={() => setActive(attempt.id)}
+          onSettled={result => { setActive(""); setSettled(items => [result, ...items]); }} />
+        {active === attempt.id && write.feedback}
+        <TechnicalFacts label="查看执行标识" rows={[
+          ["执行 ID", attempt.id], ["项目 ID", attempt.project_id], ["频道 ID", attempt.channel_id], ["任务 ID", attempt.task_id],
+          ["成员 ID", attempt.actor_id],
+        ]} />
+      </article>) : !attempts.error && <p className="ops-empty">没有待对账的执行。</p>}
+      {attempts.controls}
+    </Data>
+  </>;
+}
+
+function ProcessStart({ value }: { value: string }) {
+  const [raw, setRaw] = useState(false);
+  return <button type="button" className="button-link process-start" aria-expanded={raw}
+    data-tip={raw ? "查看当地时间" : value} onClick={() => setRaw(!raw)}>
+    {raw ? value : timestamp(value, value)}
+  </button>;
 }
 
 type ReviewEvidence = { process: ProcessIdentity; review: NativeReconcileReview; version: number };
@@ -753,21 +790,35 @@ function processKey(process: ProcessIdentity) {
   return JSON.stringify([process.pid, process.pgid, process.started_at, process.boot_id]);
 }
 
-export function ReconcileControls({ attempt, write, label, onSettled, focusRef }: {
+export function ReconcileControls({ attempt, write, label, onStart, onSettled, focusRef }: {
   focusRef?: React.RefObject<HTMLElement | null>;
   attempt: Pick<UnknownAttempt, "id" | "project_id" | "process" | "state">;
   write: Write;
   label?: string;
-  onSettled?: () => void;
+  onStart?: () => void;
+  onSettled?: (result: ReconcileResult) => void;
 }) {
   const [evidence, setEvidence] = useState<ReviewEvidence>();
   const [completed, setCompleted] = useState<ReconcileResult>();
   const current = evidence && attempt.process && processKey(evidence.process) === processKey(attempt.process) ? evidence : undefined;
   const path = projectPath(attempt) + "/attempts/" + id(attempt.id) + "/reconcile";
+  const inline = !!label && !focusRef;
+  useLayoutEffect(() => {
+    if (evidence && !current) setEvidence(undefined);
+  }, [evidence, current]);
 
   async function reconcile(body: ReconcileInput) {
+    if (write.busy) return;
+    onStart?.();
     const result = await write.send<ReconcileResult>(path, "POST", body,
-      receipt => `对账回执：${runStates[receipt.attempt.state]}。`, error => {
+      receipt => {
+        const item = receipt?.attempt;
+        if (item?.id !== attempt.id || item.project_id !== attempt.project_id || !receipt.audit_id ||
+            (item.state !== "failed_reconciled" && item.state !== "aborted_after_crash")) {
+          throw new ApiError(0, { code: "unavailable", message: "未收到对应执行的结算回执，请到运行日志核对。" });
+        }
+        return `对账回执：${runStates[item.state]}。`;
+      }, error => {
         const { status, problem } = failure(error);
         if (status === 428) {
           const review = problem?.native_review;
@@ -775,7 +826,7 @@ export function ReconcileControls({ attempt, write, label, onSettled, focusRef }
         }
         if (status === 412) setEvidence(undefined);
       });
-    if (result) { setEvidence(undefined); setCompleted(result); onSettled?.(); }
+    if (result) { setEvidence(undefined); setCompleted(result); onSettled?.(result); }
   }
 
   if (completed) return <>
@@ -787,24 +838,28 @@ export function ReconcileControls({ attempt, write, label, onSettled, focusRef }
     return <p>{label && label + "。"}缺少可核验的进程身份，已有执行锁会保留。</p>;
   }
 
-  return <details className="ops-reconcile-controls" open={!!focusRef}><summary ref={focusRef}><Icon name="reconcile" />
-    {label ?? (attempt.state === "cancel_requested" ? "取消请求对账" : "崩溃对账")}</summary><section>
-    {label && <p>先核验进程是否已停止。如有原生执行变更，请核对后确认。原消息不会重发。</p>}
+  return <details className="ops-reconcile-controls" open={!!focusRef}><summary ref={focusRef}>
+    {label ?? (attempt.state === "cancel_requested" ? "核对取消请求" : "核对未知结果")}
+    {inline && <small>核对不会重发原消息</small>}
+  </summary><section>
+    <p className="reconcile-impact">进程已停止且无需复核变更时，一级核验通过将结算本次运行并释放执行锁。{!inline && "原消息不会重发。"}</p>
     {attempt.state === "cancel_requested" && <p>服务端确认进程已停止前会保留执行锁。</p>}
     <details><summary>进程诊断</summary><Facts rows={[
-      ["进程 PID", attempt.process.pid], ["进程组 PGID", attempt.process.pgid],
-      ["进程启动时间", timestamp(attempt.process.started_at)], ["启动标识", <code>{attempt.process.boot_id}</code>],
+      ["进程号 PID", attempt.process.pid], ["进程组号 PGID", attempt.process.pgid],
+      ["进程启动时间", <ProcessStart value={attempt.process.started_at} />], ["启动标识 Boot ID", <code>{attempt.process.boot_id}</code>],
     ]} /></details>
     {current ? <Form key={current.version} onSubmit={data => {
       if (!data.has("native-review")) return;
       return reconcile({ process: current.process, mode: "secondary_write_hash_confirmed", native_revision: current.review.revision });
     }}>
+      <p>对账尚未完成。请先复核原生执行变更，确认后将释放本次执行锁。</p>
       <h4>原生执行变更 · {current.review.count} 项</h4>
       <ul>{current.review.paths.map((path, index) => <li key={index}>{path}</li>)}</ul>
       {current.review.count > current.review.paths.length && <p>此处显示前 {current.review.paths.length} 项。请在本次执行的工作目录中核对完整变更。</p>}
       <Check name="native-review" label="已复核原生执行变更，允许释放执行锁" required />
       <div className="button-row">
-        <button type="button" className="button-secondary" disabled={write.busy} onClick={() => setEvidence(undefined)}>返回一级对账</button>
+        <button type="button" className="button-secondary" aria-description="返回后需重新核验进程" data-tip="返回后需重新核验进程"
+          disabled={write.busy} onClick={() => setEvidence(undefined)}>返回一级对账</button>
         <Submit label="确认二级对账" busy={write.busy} primary />
       </div>
     </Form> : <Form onSubmit={() => reconcile({ process: attempt.process, mode: "one_click_no_write_ops" })}>
