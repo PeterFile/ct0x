@@ -56,6 +56,10 @@ async page => {
   await handle("subarea").press("ArrowRight");
   const focus = await handle("subarea").evaluate(node => getComputedStyle(node).outlineStyle);
   if (focus === "none") throw Error("强制颜色下焦点不可辨");
-  if (await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--motion-fast").trim() !== "0ms")) throw Error("减少动态效果未生效");
+  const motion = await page.locator(".message").first().evaluate(el => ({
+    reduced: matchMedia("(prefers-reduced-motion: reduce)").matches,
+    duration: getComputedStyle(el).transitionDuration,
+  }));
+  if (!motion.reduced || motion.duration.split(",").some(t => parseFloat(t) !== 0)) throw Error("减少动态效果未生效");
   return { saved, reset, results, focus };
 }
