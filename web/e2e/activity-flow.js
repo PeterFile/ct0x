@@ -171,7 +171,7 @@ async (page, checkAvatarFrames) => {
   await hint.waitFor();
   await face.click();
   await menu.getByRole("menuitem", { name: "更多操作" }).click();
-  await page.getByRole("menu", { name: "更多操作" }).getByRole("menuitem", { name: "查看历史记录" }).click();
+  await page.getByRole("menu", { name: /^导出开发.*的更多操作$/ }).getByRole("menuitem", { name: "成员工作记录" }).click();
   await panel.getByRole("group", { name: "当前运行" }).getByText(prompt, { exact: true }).waitFor();
   await panel.getByRole("button", { name: "用量 · " + prompt }).waitFor();
   await panel.getByRole("button", { name: "关闭详情" }).click();

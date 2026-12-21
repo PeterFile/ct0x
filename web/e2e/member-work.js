@@ -7,7 +7,7 @@ async page => {
   const dialog = page.getByRole("dialog", { name: "追踪" });
   const panel = page.getByRole("complementary", { name: "频道详情" });
   const menu = page.getByRole("menu", { name: /^导出开发/ });
-  const more = page.getByRole("menu", { name: "更多操作" });
+  const more = page.getByRole("menu", { name: /^导出开发.*的更多操作$/ });
   const history = panel.getByRole("group", { name: "历史记录" });
   const draft = await input.inputValue();
   async function openHistory() {
@@ -16,7 +16,7 @@ async page => {
     await panel.getByRole("button", { name: /^成员头像 导出开发/ }).click();
     await menu.getByRole("menuitem", { name: "更多操作" }).click();
     const response = page.waitForResponse(r => /\/members\/[^/]+\/work$/.test(new URL(r.url()).pathname) && r.ok());
-    await more.getByRole("menuitem", { name: "查看历史记录" }).click();
+    await more.getByRole("menuitem", { name: "成员工作记录" }).click();
     const records = await (await response).json();
     const selected = records.items.find(item => item.kind === "turn" && item.title === prompt && item.state === "aborted");
     if (!selected) throw new Error("成员历史缺少已停止的运行");

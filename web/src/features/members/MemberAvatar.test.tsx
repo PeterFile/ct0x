@@ -4,6 +4,7 @@ import type { Member } from "../../api/types";
 import { stubDialogMethods } from "../../test/dialog";
 import { MemberAvatar, MemberProfileTrigger } from "./MemberAvatar";
 import { MemberWork } from "./MemberWork";
+import { MemberIdentities } from "../../Avatar";
 
 stubDialogMethods();
 
@@ -15,6 +16,54 @@ const work = {
   revision: 1, readOnly: false, onEdit: vi.fn(), onMention: vi.fn(), onQuestion: vi.fn(),
   onTask: vi.fn(), onRun: vi.fn(), onHistory: vi.fn(), onRuns: vi.fn(),
 };
+
+it("资料卡保留完整长角色、配置和技能，收件人指向当前草稿，菜单先退回更多操作", () => {
+  const role = "负责频道接话、澄清需求和协调成员。\n保留完整的协作和开工条件。";
+  const profile = { ...member, role, provider_id: "pi", model: "local/long-model-code-for-testing",
+    skills: ["归档", "归档", " 复核 ", "阅读", "图表", "", "撰写"] };
+  const mention = vi.fn();
+  render(<MemberWork value={{ ...work, administratorId: member.id, recipientTarget: "讨论" }}>
+    <MemberAvatar member={profile} onRecipient={mention} recipientTarget="核对原文" />
+  </MemberWork>);
+  fireEvent.click(screen.getByRole("button", { name: /成员头像 小林/ }));
+  const card = within(screen.getByRole("menu", { name: /^小林/ }));
+  const recipient = card.getByRole("menuitem", { name: "设为「核对原文」的收件人" });
+  expect(recipient).toHaveFocus();
+  expect(card.getByText("管理员")).toBeVisible();
+  expect(card.getByText("负责频道接话、澄清需求和协调成员。")).toBeVisible();
+  fireEvent.click(card.getByRole("menuitem", { name: "完整角色" }));
+  expect(card.getByText(/保留完整的协作和开工条件/)).toBeVisible();
+  expect(card.getByText("pi")).toBeVisible();
+  const model = card.getByRole("menuitem", { name: "模型 " + profile.model });
+  fireEvent.click(model);
+  expect(model).toHaveAttribute("aria-expanded", "true");
+  const skills = card.getByRole("menuitem", { name: "技能 · 5" });
+  expect(skills).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(skills);
+  expect(card.getAllByRole("listitem").map(el => el.textContent)).toEqual(["归档", "复核", "阅读", "图表", "撰写"]);
+  const more = card.getByRole("menuitem", { name: "更多操作" });
+  fireEvent.click(more);
+  const menu = screen.getByRole("menu", { name: "小林的更多操作" });
+  expect(within(menu).getByRole("menuitem", { name: "成员工作记录" })).toHaveFocus();
+  fireEvent.keyDown(menu, { key: "End" });
+  expect(within(menu).getByRole("menuitem", { name: "Agent 运行日志" })).toHaveFocus();
+  fireEvent.keyDown(menu, { key: "Escape" });
+  expect(more).toHaveFocus();
+  fireEvent.click(recipient);
+  expect(mention).toHaveBeenCalledTimes(1);
+});
+
+it("同名者已由职责区分时只显示一次，待答读取失败不能当作没有待答", () => {
+  const profile = { ...member, role: "调研" };
+  const other = { ...member, role: "复核", id: "other" };
+  render(<MemberIdentities members={[profile, other]}><MemberWork value={{ ...work, decisionError: "没有权限" }}>
+    <MemberAvatar member={profile} onRecipient={vi.fn()} />
+  </MemberWork></MemberIdentities>);
+  fireEvent.click(screen.getByRole("button", { name: "成员头像 小林 · 调研" }));
+  const menu = screen.getByRole("menu", { name: "小林 · 调研" });
+  expect(menu.textContent?.match(/调研/g)).toHaveLength(1);
+  expect(within(menu).getByRole("alert")).toHaveTextContent("待答问题读取失败：没有权限");
+});
 
 it("资料卡可用方向键选中头像，编辑时保留单选和 Tab 导航，按 Esc 逐层返回", () => {
   render(<MemberWork value={work}><MemberAvatar member={member} onRecipient={vi.fn()} /></MemberWork>);
@@ -29,6 +78,8 @@ it("资料卡可用方向键选中头像，编辑时保留单选和 Tab 导航�
   expect(avatar).toHaveFocus();
   fireEvent.click(avatar);
   const dialog = screen.getByRole("dialog", { name: "更换头像" });
+  expect(dialog).toHaveAccessibleDescription("小林");
+  expect(within(dialog).getByRole("heading")).toHaveTextContent("更换头像 小林");
   const shapes = within(dialog).getByRole("group", { name: "造型" });
   const selected = within(shapes).getByRole("radio", { checked: true });
   expect(selected).toHaveFocus();
