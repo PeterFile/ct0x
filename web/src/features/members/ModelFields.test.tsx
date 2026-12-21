@@ -1,0 +1,112 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import type { ProviderStatus } from "../../api/types";
+import { stubDialogMethods } from "../../test/dialog";
+import { AgentDirectory, ModelFields } from "./ModelFields";
+
+stubDialogMethods();
+
+const base: ProviderStatus = {
+  id: "local", name: "本机助手", install: "missing", account: "unknown", connectivity: "unchecked",
+  trust: "trusted_local", mcp_tool_route: false, checked_at: "2026-12-20T11:24:00Z",
+  capabilities: { resume: false, append_input: false, mcp: false, compact: false, usage: false, sandbox: false },
+  models: [{ id: "group/model-first", thinking_levels: ["off", "none", "high"], is_default: true, default_thinking_level: "none" }],
+};
+const pi: ProviderStatus = {
+  ...base, id: "pi", name: "Pi", models: undefined, install: "installed", version: "3.0",
+  pi_models: [{ provider: "group", model: "model", local_http: true }],
+  pi_resolved_model: { provider: "group", model: "model" },
+};
+
+const trigger = () => screen.getByRole("button", { name: /^选择 Agent/ });
+const search = () => screen.getByRole("searchbox");
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const fields = () => Object.fromEntries(new FormData(screen.getByRole<HTMLFormElement>("form")));
+
+it("搜索预览不等于回填，跨 Agent 精确匹配优先，应用前后都能看到明文传输提醒", () => {
+  const submit = vi.fn();
+  render(<form aria-label="成员" onSubmit={submit}><ModelFields providers={[base, pi]}
+    initial={{ provider_id: "local", model: "group/model-first", thinking_level: "off" }} /></form>);
+  const original = fields();
+  fireEvent.click(trigger());
+  expect(button("本机助手")).toHaveAccessibleDescription("未安装");
+  expect(button("无 默认")).toHaveAttribute("aria-pressed", "false");
+  expect(button("关闭")).toHaveAttribute("aria-pressed", "true");
+  fireEvent.change(search(), { target: { value: "group/model" } });
+  expect(button("Pi")).toHaveAttribute("aria-pressed", "false");
+  expect(button("Pi")).toHaveAttribute("data-preview", "true");
+  expect(screen.getByText("预览")).toBeVisible();
+  expect(button("应用选择")).toBeDisabled();
+  expect(button("沿用默认")).toHaveAccessibleDescription("选定型号后可调整");
+  expect(screen.queryByText(/HTTP 会明文传输/)).toBeNull();
+  fireEvent.keyDown(search(), { key: "Enter", keyCode: 229 });
+  expect(fields()).toEqual(original);
+  expect(search()).toHaveValue("group/model");
+  fireEvent.keyDown(search(), { key: "Enter" });
+  expect(button("Pi")).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getAllByText(/HTTP 会明文传输/)).toHaveLength(1);
+  expect(fields()).toEqual(original);
+  fireEvent.click(button("应用选择"));
+  expect(fields()).toEqual({ provider: "pi", model: "group/model", thinking: "", account: "" });
+  expect(screen.getAllByText(/HTTP 会明文传输/)).toHaveLength(1);
+  expect(trigger()).toHaveFocus();
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it("目录未到、读取失败和搜索无匹配保留不同原因及查询，不覆盖已保存的选择", () => {
+  const retry = vi.fn();
+  const view = (loading: boolean, error?: string, providers: ProviderStatus[] = []) =>
+    <AgentDirectory value={{ retry, loading, error }}><form aria-label="成员">
+      <ModelFields providers={providers} initial={{ provider_id: "local", model: "old", thinking_level: "original" }} />
+    </form></AgentDirectory>;
+  const { rerender } = render(view(true));
+  const original = fields();
+  fireEvent.keyDown(trigger(), { key: "ArrowDown", isComposing: true });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.keyDown(trigger(), { key: "ArrowDown" });
+  expect(screen.getByRole("status")).toHaveTextContent("正在读取 Agent 目录");
+  fireEvent.change(search(), { target: { value: "local" } });
+  fireEvent.keyDown(search(), { key: "Enter" });
+  expect(button("应用选择")).toBeDisabled();
+  rerender(view(false, "连接已断开"));
+  expect(screen.getByRole("alert")).toHaveTextContent("连接已断开");
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(button("应用选择")).toBeDisabled();
+  fireEvent.click(button("重试"));
+  expect(retry).toHaveBeenCalledOnce();
+  rerender(view(false, undefined, [base]));
+  expect(search()).toHaveValue("local");
+  fireEvent.change(search(), { target: { value: "missing" } });
+  expect(screen.getByRole("status")).toHaveTextContent("没有匹配");
+  expect(button("应用选择")).toBeDisabled();
+  fireEvent.change(search(), { target: { value: "" } });
+  expect(button(/original 已保存 · 当前型号未列出/)).toBeDisabled();
+  fireEvent.click(button(/old.*不在当前目录/));
+  const custom = screen.getByLabelText("模型 ID");
+  expect(custom).toHaveFocus();
+  expect(custom).toHaveValue("old");
+  fireEvent.change(custom, { target: { value: "  " } });
+  expect(button("应用选择")).toBeDisabled();
+  expect(screen.getByText("请输入模型 ID")).toBeVisible();
+  fireEvent.click(button("取消"));
+  expect(fields()).toEqual(original);
+});
+
+it("待确认 Agent 的默认型号也要警示，手动输入只在应用时去空白并重置推理", () => {
+  render(<form aria-label="成员"><ModelFields providers={[base, pi]} /></form>);
+  fireEvent.click(trigger());
+  fireEvent.click(button("Pi"));
+  expect(screen.getByText(/HTTP 会明文传输/)).toBeVisible();
+  expect(button(/沿用 Agent 默认模型/)).toHaveAttribute("aria-pressed", "true");
+  expect(button("group/model 默认")).toHaveAttribute("aria-pressed", "false");
+  fireEvent.click(button("自定义模型"));
+  const custom = screen.getByLabelText("模型 ID");
+  fireEvent.change(custom, { target: { value: "  local/new/version  " } });
+  expect(button("沿用默认")).toBeDisabled();
+  expect(screen.getByText(/HTTP 会明文传输/)).toBeVisible();
+  fireEvent.click(button("应用选择"));
+  expect(fields()).toMatchObject({ provider: "pi", model: "local/new/version", thinking: "" });
+  fireEvent.click(trigger());
+  expect(button(/local\/new\/version.*表单值.*不在当前目录/)).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByText(/已保存/)).toBeNull();
+});

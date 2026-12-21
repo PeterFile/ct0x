@@ -49,6 +49,7 @@ export function useIconTips() {
       if ("pointerType" in event && (event.pointerType === "touch" || event.buttons)) return;
       if (event.type === "focusin" && !event.target.matches(":focus-visible")) return;
       const button = event.target.closest<HTMLElement>(selector);
+      if (event.type === "pointerover" && button?.hasAttribute("data-tip-on-focus")) return;
       if (!button || button === anchor) return;
       hide();
       anchor = button;

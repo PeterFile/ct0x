@@ -1,5 +1,5 @@
 import { AccountField } from "./AccountField";
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { MemberInput, ProviderModel, ProviderStatus } from "../../api/types";
 import { createPortal } from "react-dom";
 import { providerBrands } from "../operations/providerBrands";
@@ -9,6 +9,7 @@ import { piModelRef } from "../PiModelSelect";
 import "./model-picker.css";
 
 const custom = "@custom";
+export const AgentDirectory = createContext<{ loading?: boolean; error?: string; retry?: () => void }>({});
 export const levels = new Map(Object.entries({
   off: "关闭", none: "无", minimal: "最低", low: "低", medium: "中", high: "高", xhigh: "极高",
   max: "最高", ultra: "超高", persistent: "持续", auto: "自动",
@@ -29,7 +30,7 @@ function agentOptions(providers: ProviderStatus[], selection: Selection) {
     };
   });
   if (selection.agent && !providers.some(provider => provider.id === selection.agent)) {
-    agents.push({ id: selection.agent, name: selection.agent, detail: "已保存", models: [] });
+    agents.push({ id: selection.agent, name: selection.agent, detail: "仅有已存记录", models: [] });
   }
   return agents;
 }
@@ -65,22 +66,26 @@ export function ModelFields({ providers, initial, owner }: { providers: Provider
   const trigger = useRef<HTMLButtonElement>(null);
   const agents = agentOptions(providers, value);
   const selected = agents.find(agent => agent.id === value.agent);
-  const label = value.agent ? describe(value, selected) : "选择 Agent、模型和推理级别";
+  const label = value.agent ? describe(value, selected) : "选择 Agent（必选），模型和推理可沿用默认";
   return <div className="model-field">
     <input type="hidden" name="provider" value={value.agent} />
     <input type="hidden" name="model" value={value.model} />
     <input type="hidden" name="thinking" value={value.level} />
     <button ref={trigger} type="button" className="model-trigger" aria-haspopup="dialog" aria-expanded={open}
-      aria-label={value.agent ? "选择 Agent 和模型，当前 " + label : label} data-tip={label}
+      aria-label={value.agent ? "选择 Agent 和模型，当前 " + label : label}
       onClick={() => setOpen(true)} onKeyDown={event => {
-        if (event.key === "ArrowDown") { event.preventDefault(); setOpen(true); }
+        if (event.key === "ArrowDown" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+          event.preventDefault();
+          setOpen(true);
+        }
       }}>
       {value.agent ? <ProviderIcon identity={`agent:${value.agent}`} fallback="terminal" /> : <Icon name="cpu" size={18} />}
-      <span>{label}</span><Icon name="down" size={16} />
+      <span>{value.agent ? label : <>选择 Agent<span className="ws-required" aria-hidden="true"> *</span><small>模型和推理可沿用默认</small></>}</span>
+      <Icon name="down" size={16} />
     </button>
     <AccountField key={value.agent} provider={value.agent} owner={owner} changed={!!initial?.provider_id && initial.provider_id !== value.agent} />
     {!open && localHTTP(providers, value, selected) && <p className="ui-callout" data-tone="warning">{warning}</p>}
-    {open && trigger.current && createPortal(<ModelPicker anchor={trigger.current} providers={providers} initial={value}
+    {open && trigger.current && createPortal(<ModelPicker anchor={trigger.current} providers={providers} initial={value} saved={initial}
       onClose={next => {
         if (next) setValue(next);
         setOpen(false);
@@ -89,10 +94,12 @@ export function ModelFields({ providers, initial, owner }: { providers: Provider
   </div>;
 }
 
-function ModelPicker({ anchor, initial, providers, onClose }: {
-  anchor: HTMLButtonElement; initial: Selection; providers: ProviderStatus[]; onClose: (next?: Selection) => void;
+function ModelPicker({ anchor, initial, saved, providers, onClose }: {
+  anchor: HTMLButtonElement; initial: Selection; saved?: MemberInput; providers: ProviderStatus[]; onClose: (next?: Selection) => void;
 }) {
   const modal = useRef<HTMLDialogElement>(null);
+  const directory = useContext(AgentDirectory);
+  const unavailable = !providers.length && (directory.loading || !!directory.error);
   const search = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(initial);
   const [query, setQuery] = useState("");
@@ -102,9 +109,13 @@ function ModelPicker({ anchor, initial, providers, onClose }: {
   const agents = agentOptions(providers, draft);
   const filtered = agents.filter(agent => matches(agent, term) || agent.models.some(model => matches(model, term)));
   const exactAgent = term && filtered.find(item => item.id.toLowerCase() === term || item.name.toLowerCase() === term);
-  const agent = exactAgent || filtered.find(item => item.id === draft.agent) || filtered[0];
+  const exactModels = term ? filtered.filter(item => item.models.some(entry =>
+    entry.id.toLowerCase() === term || entry.name?.toLowerCase() === term)) : [];
+  const candidates = exactModels.length ? exactModels : filtered;
+  const agent = exactAgent || candidates.find(item => item.id === draft.agent) || candidates[0];
   const selected = agent?.id === draft.agent;
   const model = selected ? draft.model : "";
+  const stored = saved?.provider_id === agent?.id && (saved?.model ?? "") === model;
   const level = selected ? draft.level : "";
   const catalog = agent?.models ?? [];
   const current = catalog.find(entry => entry.id === (model || agent?.inherited));
@@ -117,6 +128,12 @@ function ModelPicker({ anchor, initial, providers, onClose }: {
   const next = customID === undefined || customID.trim() === draft.model ? draft : { ...draft, model: customID.trim(), level: "" };
   const chosen = agents.find(item => item.id === next.agent);
   const showWarning = localHTTP(providers, next, chosen);
+  const editing = selected && customID !== undefined;
+  const reasoningHint = searchingModels ? "选定型号后可调整" : editing ? "自定义时不可选" :
+    !strengths.length && !level ? "未提供可选级别" : "";
+  const required = !agent || unavailable ? "" : searchingModels ? "请选择匹配的型号" :
+    !selected ? "请选择 Agent 或模型" : editing && !customID.trim() ? "请输入模型 ID" : "";
+  const canApply = !!chosen && selected && !unavailable && !required;
 
   useLayoutEffect(() => {
     const node = modal.current!;
@@ -131,6 +148,7 @@ function ModelPicker({ anchor, initial, providers, onClose }: {
       node.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)) + "px";
       node.style.top = (below + height <= window.innerHeight - 8 ? below : above >= 8 ? above :
         Math.max(8, (window.innerHeight - height) / 2)) + "px";
+      node.querySelector<HTMLElement>(".picker-column :focus")?.scrollIntoView?.({ block: "nearest" });
     }
     position();
     const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(position);
@@ -141,6 +159,11 @@ function ModelPicker({ anchor, initial, providers, onClose }: {
       window.removeEventListener("resize", position);
     };
   }, [anchor]);
+
+  useLayoutEffect(() => {
+    if (!editing) return;
+    modal.current?.querySelector<HTMLInputElement>(".picker-models input")?.scrollIntoView?.({ block: "nearest" });
+  }, [editing]);
 
   function close(value?: Selection) {
     modal.current?.close();
@@ -180,6 +203,7 @@ function ModelPicker({ anchor, initial, providers, onClose }: {
     }
     if (event.target === search.current && event.key === "Enter") {
       event.preventDefault();
+      if (unavailable) return;
       if (searchingModels) {
         const exact = results.find(item => item.id.toLowerCase() === term || item.name?.toLowerCase() === term);
         if (exact || results.length === 1) pickModel(exact ?? results[0]);
@@ -214,17 +238,25 @@ function ModelPicker({ anchor, initial, providers, onClose }: {
         <input ref={search} type="search" placeholder="搜索所有 Agent 和模型…" aria-label="搜索所有 Agent 和模型"
           value={query} onChange={event => setQuery(event.currentTarget.value)} />
       </div>
-      {agent ? <div className="picker-columns">
+      {directory.error && !directory.loading && <div role="alert" className="picker-failure" data-empty={unavailable}>
+        <span>Agent 目录读取失败。{directory.error}{providers.length > 0 && " 当前显示上次读取的目录。"}</span>
+        <button type="button" className="button-link" onClick={directory.retry}>重试</button>
+      </div>}
+      {unavailable ? directory.loading && <p role="status">正在读取 Agent 目录…</p> : agent ? <div className="picker-columns">
         <div className="picker-column picker-agents" role="group" aria-label="Agent">
           {filtered.map(item => <button type="button" key={item.id} aria-label={item.name}
-            title={[item.name, item.detail].filter(Boolean).join(" · ")} aria-pressed={item.id === draft.agent} data-preview={item.id === agent.id}
+            title={[item.name, item.detail].filter(Boolean).join(" · ")} aria-description={item.detail}
+            data-tip={[item.name, item.detail].filter(Boolean).join(" · ")} data-tip-on-focus
+            aria-pressed={item.id === draft.agent} data-preview={item.id === agent.id}
             onClick={() => pickAgent(item.id)}>
             {providerBrands.has(`agent:${item.id}`) ? <ProviderIcon identity={`agent:${item.id}`} fallback="terminal" /> :
               <span className="agent-initial">{Array.from(item.name)[0]?.toUpperCase()}</span>}
           </button>)}
         </div>
         <div className="picker-column picker-models" key={agent.id} role="group" aria-label="模型">
-          <strong>{agent.name}{agent.detail && <small>{agent.detail}</small>}</strong>
+          <strong aria-live="polite"><span>{agent.name}{!selected && <em>预览</em>}</span>
+            {agent.detail && <small>{agent.detail}</small>}
+          </strong>
           {!searchingModels && <button type="button" aria-pressed={selected && !model && customID === undefined} onClick={() => pickModel("")}>
             <span>沿用 Agent 默认模型{agent.inherited && <small> {agent.inherited}</small>}</span>
           </button>}
@@ -240,7 +272,7 @@ function ModelPicker({ anchor, initial, providers, onClose }: {
           </button>}
           {!searchingModels && <>
             {model && !current && customID === undefined && <button type="button" aria-pressed="true" onClick={() => setCustom(model)}>
-              <span>{model}</span><small>已保存</small>
+              <span>{model}<small>{stored ? "已保存" : "表单值"} · 不在当前目录</small></span>
             </button>}
             <button type="button" aria-pressed={selected && customID !== undefined} onClick={() => pickModel(custom)}>自定义模型<Icon name="edit" size={14} /></button>
             {selected && customID !== undefined && <input autoFocus aria-label="模型 ID" placeholder="输入模型 ID" value={customID}
@@ -249,24 +281,29 @@ function ModelPicker({ anchor, initial, providers, onClose }: {
         </div>
         <div className="picker-column picker-levels" role="group" aria-label="推理级别">
           <strong>推理级别</strong>
-          <button type="button" disabled={customID !== undefined || searchingModels || (!strengths.length && !level)}
-            aria-pressed={selected && (!level || customID !== undefined)} onClick={() => setDraft({ agent: agent.id, model, level: "" })}>沿用默认</button>
-          {!searchingModels && customID === undefined && strengths.map(item => <button key={item} type="button" aria-pressed={level === item}
+          <button type="button" disabled={!!reasoningHint} aria-description={reasoningHint || undefined}
+            aria-pressed={selected && !next.level} onClick={() => setDraft({ agent: agent.id, model, level: "" })}>沿用默认</button>
+          {reasoningHint && <small>{reasoningHint}</small>}
+          {!searchingModels && !editing && strengths.map(item => <button key={item} type="button" aria-pressed={level === item}
             aria-label={[levels.get(item) ?? item, current?.default_thinking_level === item && "默认"].filter(Boolean).join(" ")}
             onClick={() => setDraft({ agent: agent.id, model, level: item })}>
-            {levels.get(item) ?? item}{current?.default_thinking_level === item && <small>默认</small>}
+            <span>{levels.get(item) ?? item}</span>{current?.default_thinking_level === item && <small>默认</small>}
           </button>)}
-          {!searchingModels && customID === undefined && level && !strengths.includes(level) &&
-            <button type="button" aria-pressed="true" disabled>{levels.get(level) ?? level} <small>已保存</small></button>}
+          {!searchingModels && selected && next.level && (editing || !strengths.includes(next.level)) &&
+            <button type="button" aria-pressed="true" disabled>
+              <span>{levels.get(next.level) ?? next.level} <small>{editing ? "沿用原值" :
+                (stored && saved?.thinking_level === next.level ? "已保存" : "表单值") + " · 当前型号未列出"}</small></span>
+            </button>}
         </div>
       </div> : <p role="status">{term ? "没有匹配的 Agent 或模型" : "暂无可选 Agent"}</p>}
       {showWarning &&
         <p className="ui-callout" data-tone="warning">{warning}</p>}
       <footer>
-        <small aria-live="polite">{chosen ? describe(next, chosen) : "请选择 Agent 或模型"}</small>
+        <small aria-live="polite">{chosen && <span>{describe(next, chosen)}</span>}
+          {required && <span>{required}</span>}
+        </small>
         <button type="button" className="button-ghost" onClick={() => close()}>取消</button>
-        <button type="button" className="primary" disabled={!chosen || !selected || searchingModels || (customID !== undefined && !customID.trim())}
-          onClick={() => close(next)}>完成</button>
+        <button type="button" className="primary" disabled={!canApply} onClick={() => close(next)}>应用选择</button>
       </footer>
     </div>
   </dialog>;

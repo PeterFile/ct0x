@@ -218,7 +218,7 @@ it("从空白添加成员时先预览头像，成员保存成功后才按返回�
   fireEvent.click(pickerTrigger());
   pick("Pi");
   pick("gateway/group/second");
-  pick("完成");
+  pick("应用选择");
   const trigger = screen.getByRole("button", { name: "选择头像" });
   expect(trigger).toHaveAttribute("data-tip", "选择头像");
   expect(trigger).toHaveAccessibleDescription("自动头像示例，保存成员后自动分配");
@@ -366,7 +366,7 @@ it("名单的设置按钮可以更换 Agent 并保存到当前成员", async () 
   pick("设置 蓝鲸 的 Agent");
   fireEvent.click(pickerTrigger());
   pick("Codex");
-  pick("完成");
+  pick("应用选择");
   pick("保存");
   await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
   const [path, req] = save.mock.calls[0];
@@ -393,7 +393,7 @@ it("用键盘搜索和选择 Agent，取消搜索保留原值，人工终端不�
   fireEvent.keyDown(first, { key: "ArrowDown" });
   expect(screen.getByRole("button", { name: "Codex" })).toHaveFocus();
   pick("Codex");
-  pick("完成");
+  pick("应用选择");
   expect(trigger).toHaveTextContent("Codex");
   fireEvent.click(trigger);
   fireEvent.change(pickerSearch(), { target: { value: "PI" } });
@@ -428,7 +428,7 @@ it("Pi 模板可覆盖模型或沿用 Agent 设置，切换 Agent 不带入旧�
     expect(screen.getByRole("button", { name: /沿用 Agent 默认模型/ })).toHaveAttribute("aria-pressed", "true");
     pick("Pi");
     pick(model || "沿用 Agent 默认模型");
-    pick("完成");
+    pick("应用选择");
     fireEvent.click(screen.getByRole("button", { name: "保存模板" }));
     await screen.findByRole("button", { name: "编辑模板" });
     expect(JSON.parse(String(save.mock.calls.at(-1)?.[1].body))).toMatchObject({ model, provider_id: "pi" });
@@ -555,7 +555,7 @@ it("搜索和展开旧版模型，切换模型清空原强度，选择后按 ID 
   expect(screen.getByRole("button", { name: "沿用默认" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.queryByRole("button", { name: "高" })).toBeNull();
   pick("极高");
-  pick("完成");
+  pick("应用选择");
   expect(pickerTrigger()).toHaveTextContent("Codex · Swift · 极高");
   fireEvent.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(save).toHaveBeenCalledOnce());
@@ -578,7 +578,7 @@ it("模板的旧模型和强度可保留，也能改回 Agent 默认且不回填
   fireEvent.click(pickerTrigger());
   expect(screen.getByRole("button", { name: /original 已保存/ })).toBeVisible();
   pick(/沿用 Agent/);
-  pick("完成");
+  pick("应用选择");
   fireEvent.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(save).toHaveBeenCalledOnce());
   expect(JSON.parse(String(save.mock.calls[0][1].body))).toMatchObject({
@@ -611,8 +611,8 @@ it("统一搜索跨 Agent 查找多段模型 ID，取消恢复原配置，确认
   fireEvent.click(pickerTrigger());
   pick("Codex");
   pick("高");
-  pick("完成");
-  for (const action of ["取消", "完成"]) {
+  pick("应用选择");
+  for (const action of ["取消", "应用选择"]) {
     fireEvent.click(pickerTrigger());
     fireEvent.change(pickerSearch(), { target: { value: "不存在" } });
     expect(screen.getByRole("status")).toHaveTextContent("没有匹配");

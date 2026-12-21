@@ -120,7 +120,7 @@ it("邀请时按 Agent 和厂商切换已保存模型，保留完整的多段名
   fireEvent.click(screen.getByRole("button", { name: /^选择 Agent/ }));
   fireEvent.click(screen.getByRole("button", { name: "自定义模型" }));
   fireEvent.change(screen.getByLabelText("模型 ID"), { target: { value: "west/group/model-c" } });
-  fireEvent.click(screen.getByRole("button", { name: "完成" }));
+  fireEvent.click(screen.getByRole("button", { name: "应用选择" }));
   fireEvent.click(screen.getByRole("button", { name: "保存" }));
   await screen.findByText("暂无频道成员");
   expect(save).toHaveBeenCalledTimes(1);
