@@ -103,6 +103,7 @@ export function SubareaEntry({ task, context, preview }: { task: Task; context: 
           <span className="subarea-owner">{owner(task, context)}</span>
         </>}
         <span data-state={taskStatusState(task)}><TaskMark task={task} /> {taskStatusLabel(task)}</span>
+        {context.readOnly && <span className="subarea-readonly">只读</span>}
         {!!unread && <span className="subarea-unread" aria-label={unread + " 条未读"}>未读 {unread}</span>}
       </button>
       {!preview && context.onDetails && <button type="button" className="subarea-details"
@@ -246,9 +247,12 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
       </header>
       <div className="ui-dialog-body">
         {creating && !context.readOnly ? <CreateSubarea context={inDialog} onBack={() => setCreating(false)} /> : <>
-          {context.error && <p role="alert">{context.error}</p>}
+          {context.error && <div role="alert" className="button-row">
+            <span>{results?.length ? "子区更新失败，显示上次结果" : "子区读取失败"}：{context.error}</span>
+            <button type="button" className="button-link" onClick={onBrowse}>重新读取子区</button>
+          </div>}
           {!results && !context.error && <p role="status">正在读取子区…</p>}
-          {results && !results.length && <p className="muted">{keyword ? "没有匹配的子区" : "暂无子区"}</p>}
+          {results && !results.length && !context.error && <p className="muted">{keyword ? "没有匹配的子区" : "暂无子区"}</p>}
           {groups.map(group => group.tasks?.length ? <section key={group.label} aria-label={group.label}>
             <h3>{group.tasks.length} 个{group.label}子区</h3>
             {group.tasks.map(task => <SubareaEntry key={task.id} task={task} context={inDialog} preview />)}

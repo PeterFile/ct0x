@@ -206,7 +206,8 @@ export function MemberEditor({ initial, path, profiles, providers, onClose, onMu
   </dialog>;
 }
 
-export function Members({ actions: actionHost, path, members, profiles, providers, error, onMention, onMutation }: {
+export function Members({ actions: actionHost, path, members, profiles, providers, error, loading, onRetry, onMention, onMutation }: {
+  loading?: boolean; onRetry?: () => void;
   path: string; members: Member[]; profiles: AgentProfile[]; providers: ProviderStatus[]; error?: string;
   onMention: (id: string) => void; onMutation: () => void;
   actions?: HTMLElement | null;
@@ -283,7 +284,10 @@ export function Members({ actions: actionHost, path, members, profiles, provider
       setAdding(undefined);
       if (reason !== "select") open(null);
     }} />}
-    {error && <p role="alert">{error}</p>}
+    {loading && <p role="status">正在读取频道成员…</p>}
+    {error && <p role="alert">{members.length ? "成员更新失败，显示上次结果" : "成员读取失败"}：{error}
+      {onRetry && <button type="button" className="button-link" onClick={onRetry}>重新读取成员</button>}
+    </p>}
     {!editor && !action && failure && <p role="alert">{failure}</p>}
     {editor && !readOnly && (typeof editor === "string" || active.some(member => member.id === editor.id)) &&
       <MemberEditor initial={editor} path={path} profiles={profiles} providers={providers}
@@ -352,7 +356,7 @@ export function Members({ actions: actionHost, path, members, profiles, provider
         </div>}
       </article>
     </Fragment>)}
-    {!members.length && !error && <div className="people-empty">
+    {!members.length && !loading && !error && <div className="people-empty">
       <Icon name="members" size={36} />
       <p>暂无频道成员</p>
       <span>可从预设模板添加，也可以自定义角色。</span>

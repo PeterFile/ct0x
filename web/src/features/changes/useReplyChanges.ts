@@ -15,7 +15,7 @@ export function useReplyChanges(scope: ChangeScope | undefined, items: Message[]
     .map(message => [message.id, message.sender_id])), [items, path]);
   const ids = [...members.keys()].join(",");
   const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState<{ path: string; access?: number; runs?: RunChanges[]; error?: boolean }>();
+  const [result, setResult] = useState<{ path: string; access?: number; runs?: RunChanges[]; error?: boolean; retrying?: boolean }>();
 
   useEffect(() => {
     if (!ids || !project || !channel) return;
@@ -47,5 +47,10 @@ export function useReplyChanges(scope: ChangeScope | undefined, items: Message[]
     }
     return index;
   }, [current, members, path]);
-  return { byMessage, error: current?.error, retry: () => setAttempt(n => n + 1) };
+  function retry() {
+    if (!current?.error || current.retrying) return;
+    setResult({ ...current, retrying: true });
+    setAttempt(n => n + 1);
+  }
+  return { byMessage, error: !!ids && current?.error, retrying: current?.retrying, retry };
 }

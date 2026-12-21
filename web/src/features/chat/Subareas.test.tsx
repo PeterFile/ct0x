@@ -102,6 +102,21 @@ it("顶栏用角标区分活跃数、单项状态、完成和读取失败", () =
   expect(button("子区").querySelector(".status-mark")).toBeNull();
 });
 
+it("读取子区失败不误报为空，重试不触发其他数据刷新", () => {
+  const onBrowse = vi.fn();
+  const onRefresh = vi.fn();
+  render(<Subareas onBrowse={onBrowse} context={{
+    path, tasks: [], error: "权限已变更", readOnly: false, members: [], questions: [], receipts: [], unread: new Map(),
+    onAnswer: vi.fn(), onOpen: vi.fn(), onRefresh,
+  }} />);
+  fireEvent.click(button("子区"));
+  expect(screen.getByRole("alert")).toHaveTextContent("子区读取失败：权限已变更");
+  expect(screen.queryByText("暂无子区")).toBeNull();
+  fireEvent.click(button("重新读取子区"));
+  expect(onBrowse).toHaveBeenCalledTimes(2);
+  expect(onRefresh).not.toHaveBeenCalled();
+});
+
 it("首屏没有任务消息时顶栏仍显示子区和待答状态", async () => {
   const fetch = globalThis.fetch;
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => url.includes("/messages")
