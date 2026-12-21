@@ -34,7 +34,7 @@ type executionRoots struct {
 func (roots executionRoots) workerAvailable(id domain.ExecutionNodeID, member domain.Member) bool {
 	s := roots.service
 	node, err := s.executionNode(id)
-	return err == nil && (!s.providersKnown(node) || canScheduleMemberOn(node.Transport, s.nodeProviderStatus(node, member.ProviderID), member.Model))
+	return err == nil && (!s.providersKnown(node) || canScheduleMemberOn(node.Transport, s.assignedStatus(node, member.ProviderID, member.AssignedAccount), member.Model))
 }
 
 func (roots executionRoots) resolveExecutionRoot(id domain.ExecutionNodeID, path string) (NodeRoot, error) {

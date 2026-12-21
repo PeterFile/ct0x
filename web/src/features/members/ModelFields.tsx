@@ -1,3 +1,4 @@
+import { AccountField } from "./AccountField";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { MemberInput, ProviderModel, ProviderStatus } from "../../api/types";
 import { createPortal } from "react-dom";
@@ -56,7 +57,7 @@ function localHTTP(providers: ProviderStatus[], value: Selection, agent?: Agent)
 
 const warning = "HTTP 会明文传输消息和凭据，请仅使用可信的服务和网络。平台核对配置和模型 ID，无法验证服务进程身份。";
 
-export function ModelFields({ providers, initial }: { providers: ProviderStatus[]; initial?: MemberInput }) {
+export function ModelFields({ providers, initial, owner }: { providers: ProviderStatus[]; initial?: MemberInput; owner?: string }) {
   const [value, setValue] = useState<Selection>({
     agent: initial?.provider_id ?? "", model: initial?.model ?? "", level: initial?.thinking_level ?? "",
   });
@@ -77,6 +78,7 @@ export function ModelFields({ providers, initial }: { providers: ProviderStatus[
       {value.agent ? <ProviderIcon identity={`agent:${value.agent}`} fallback="terminal" /> : <Icon name="cpu" size={18} />}
       <span>{label}</span><Icon name="down" size={16} />
     </button>
+    <AccountField key={value.agent} provider={value.agent} owner={owner} changed={!!initial?.provider_id && initial.provider_id !== value.agent} />
     {!open && localHTTP(providers, value, selected) && <p className="ui-callout" data-tone="warning">{warning}</p>}
     {open && trigger.current && createPortal(<ModelPicker anchor={trigger.current} providers={providers} initial={value}
       onClose={next => {

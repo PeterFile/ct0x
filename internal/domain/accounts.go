@@ -16,7 +16,22 @@ type ProviderAccount struct {
 	AuthRevision int64  `json:"auth_revision"`
 }
 
+type AccountPolicy struct {
+	AccountID    ID    `json:"account_id"`
+	AuthRevision int64 `json:"auth_revision,omitempty"`
+}
+
+type AccountAssignment struct {
+	AccountID ID     `json:"-"`
+	OwnerID   ID     `json:"owner_id"`
+	Kind      string `json:"kind"`
+	Name      string `json:"name"`
+	Channel   string `json:"channel,omitempty"`
+	Fixed     bool   `json:"fixed"`
+}
+
 type ProviderAccountStatus struct {
+	Assignments []AccountAssignment `json:"assignments,omitempty"`
 	ProviderAccount
 	LoginCommand string `json:"login_command"`
 	AuthPresent  bool   `json:"auth_present"`

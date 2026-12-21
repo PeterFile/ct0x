@@ -170,7 +170,9 @@ func (s *Service) scheduleWakeups(ctx context.Context, batch int) {
 		}
 		for _, status := range statuses {
 			if node.ID == s.defaultNode {
-				status = s.localAdmission(status)
+				if available := s.accountDefaults.Load(); available != nil && available.available[status.ID] {
+					status.Account = domain.AccountNotRequired
+				}
 			}
 			if readyProvider(status) {
 				ready[status.ID] = false
@@ -430,6 +432,9 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			return err
 		}
 		status := s.nodeProviderStatus(node, route.ProviderID)
+		if route.AccountID != "" {
+			status.Account = domain.AccountNotRequired
+		}
 		if !canScheduleMemberOn(node.Transport, status, route.Model) {
 			return domain.Conflict
 		}

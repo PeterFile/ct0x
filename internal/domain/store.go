@@ -174,6 +174,7 @@ type Reader interface {
 	ProviderSnapshot(ProviderSelection) (ProviderStatus, error)
 	ProviderObservation(string) (ProviderStatus, error)
 	ProviderAccounts() ([]ProviderAccount, error)
+	AccountAssignments() ([]AccountAssignment, error)
 	ProviderAccount(ID) (ProviderAccount, error)
 	ProviderChoices() (map[string]ProviderChoice, error)
 	Projects(PageQuery) (Page[Project], error)
@@ -310,6 +311,7 @@ type Transaction interface {
 	SaveProviderSnapshot(ProviderStatus) error
 	SaveProviderObservation(ProviderStatus) error
 	SaveProviderAccount(ProviderAccount) error
+	SaveAccountPolicy(string, ID, AccountPolicy) error
 	DeleteProviderAccount(ID) error
 	SaveProviderChoice(string, ProviderChoice) error
 	InsertProject(Project) error

@@ -1,0 +1,52 @@
+import { useState } from "react";
+import { accountProviders, accountsPath, type ProviderAccount } from "../../api/accounts";
+import { errorText, request } from "../../api/client";
+
+export function AccountField({ provider, owner, changed }: { provider: string; owner?: string; changed: boolean }) {
+  const [choices, setChoices] = useState<ProviderAccount[]>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [choice, setChoice] = useState<string>();
+  const reset = changed && <input type="hidden" name="account" value="" />;
+  if (!Object.hasOwn(accountProviders, provider)) return reset;
+
+  async function load() {
+    setBusy(true);
+    setError("");
+    try {
+      const accounts = await request<ProviderAccount[]>(accountsPath);
+      setChoices(accounts.filter(account => account.provider_id === provider));
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!choices) return <div className="member-account">
+    {reset}
+    <button type="button" className="button-link" onClick={load} disabled={busy}>
+      {busy ? "正在读取账号…" : !changed && owner ? "查看或切换账号" : "选择账号"}
+    </button>
+    {error && <small role="alert">{error}</small>}
+    {changed && <small>已更换 Agent，使用新 Agent 的默认账号。</small>}
+  </div>;
+  const current = !changed && choices.find(account => account.assignments?.some(ref => ref.owner_id === owner && ref.fixed));
+  const selected = choice ?? (current ? current.id : "");
+  const primary = choices.find(account => account.default);
+  const account = choices.find(account => account.id === selected);
+  return <div className="member-account">
+    <label>执行账号
+      <select name={changed || choice !== undefined ? "account" : undefined} value={selected} onChange={event => setChoice(event.target.value)}>
+        <option value="">跟随默认账号 · {primary?.label ?? "本机配置"}</option>
+        {choices.map(item => <option key={item.id} value={item.id} disabled={item.paused || !item.auth_present}>
+          固定使用 · {item.label}{item.paused ? "（已暂停）" : item.auth_present ? "" : "（未登录）"}
+        </option>)}
+      </select>
+    </label>
+    {account && <input type="hidden" name="auth_revision" value={account.auth_revision} />}
+    <small>{choices.length === 0 ? "请在工作区设置的“账号与额度”中添加账号。" :
+      account && (account.paused || !account.auth_present) ? "此账号不可用，请切换账号或恢复登录。" :
+        "新选择从下一轮生效，正在执行的任务继续使用原账号。"}</small>
+  </div>;
+}

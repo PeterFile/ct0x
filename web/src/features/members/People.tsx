@@ -63,16 +63,19 @@ function MemberIdentity({ member, template, avatar, onChange, busy }: {
   </div>;
 }
 
-function Fields({ item, providers }: { item?: MemberInput | ProfileInput; providers: ProviderStatus[] }) {
+function Fields({ item, providers }: { item?: Member | AgentProfile; providers: ProviderStatus[] }) {
   return <>
     <label>角色<textarea name="role" placeholder="描述职责、偏好与协作边界" defaultValue={item?.role} rows={2} /></label>
-    <ModelFields providers={providers} initial={item} />
+    <ModelFields providers={providers} initial={item} owner={item?.id} />
     <label>技能（以逗号或换行分隔）<textarea name="skills" placeholder="例如：go, sqlite, review" defaultValue={item?.skills?.join("\n")} rows={2} /></label>
   </>;
 }
 
 function peopleInput(data: FormData) {
+  const account = data.get("account");
+  const revision = Number(data.get("auth_revision"));
   return {
+    ...(typeof account === "string" ? { account_policy: { account_id: account, auth_revision: revision || undefined } } : {}),
     name: text(data, "name"),
     role: text(data, "role"),
     provider_id: text(data, "provider"),

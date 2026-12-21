@@ -280,3 +280,8 @@
   .ui-dialog.bot-dialog { padding: 12px 14px 16px; }
   .bot-dialog .bot-form { gap: 10px; }
 }
+
+.member-account { display: grid; gap: 5px; min-width: 0; }
+.member-account .button-link { justify-self: start; }
+.member-account select { width: 100%; min-width: 0; }
+.member-account small { color: var(--color-muted); overflow-wrap: anywhere; }

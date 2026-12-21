@@ -199,7 +199,7 @@ func (s *Service) routeSpeakerCandidates(r domain.Reader, setup chatRouteSetup) 
 }
 
 func (s *Service) eligibleChatMember(node *executionNode, p domain.Policy, m domain.Member) bool {
-	return discussionMember(p, m) && canScheduleMemberOn(node.Transport, s.nodeProviderStatus(node, m.ProviderID), m.Model)
+	return discussionMember(p, m) && canScheduleMemberOn(node.Transport, s.assignedStatus(node, m.ProviderID, m.AssignedAccount), m.Model)
 }
 
 func (s *Service) chatRecipients(r domain.Reader, setup chatRouteSetup, ids []domain.ID) (members []domain.ID, unavailable bool, err error) {

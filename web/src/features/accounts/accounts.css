@@ -57,3 +57,7 @@
   .account-fields label:first-child { grid-column: 1 / -1; }
   .account-editor .danger { margin-inline-start: 0; }
 }
+
+.account-assignments { font-size: 12px; overflow-wrap: anywhere; }
+.account-assignments summary { cursor: pointer; }
+.account-assignments div { padding: 4px 0 0 14px; }
