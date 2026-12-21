@@ -587,6 +587,29 @@ it("普通路由不产生状态行，保留异常、补充和排队的独立事�
   expect(within(rows[2]).queryByText("系统")).toBeNull();
 });
 
+it("已安排时按需查看选人说明，澄清问题仅保留一个就地入口，打开不提交", async () => {
+  const assigned: Message = { ...message, source_kind: "local_user_chat", route: {
+    status: "resolved", recipient_member_ids: ["a"], queue_state: "queued", detail: "模型路由超时" } };
+  const text = "需要核对哪些文件？";
+  const ask: Message = { ...assigned, id: "m2", sequence: 2, route: { status: "clarification", detail: text } };
+  const item: Decision = { ...scope, id: "ask", version: 2, kind: "clarification", relay: "origin_channel", author_member_id: "user",
+    source_message_id: ask.id, question: { text, action: "continue_work" }, status: "open" };
+  const fetch = vi.fn().mockResolvedValueOnce(page(assigned, ask));
+  vi.stubGlobal("fetch", fetch);
+  const onDecision = vi.fn();
+  render(<Chat {...chat([member]).props} decisionsByMessage={new Map([[ask.id, item]])} onDecision={onDecision} />);
+  expect(await screen.findByText("林青 · 排队中")).toBeVisible();
+  expect(screen.getByText("自动选人超时。")).not.toBeVisible();
+  fireEvent.click(screen.getByText("安排详情"));
+  expect(screen.getByText("自动选人超时。")).toBeVisible();
+  expect(screen.getAllByText(/需要核对哪些文件/)).toHaveLength(1);
+  const open = screen.getByRole("button", { name: "待答 · " + text });
+  expect(open).toHaveAccessibleDescription("到侧栏查看待决事项");
+  fireEvent.click(open);
+  expect(onDecision).toHaveBeenCalledWith(item);
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
 it("重新安排只沿用最近一次安排，未知结果锁定原请求并允许同键核对", async () => {
   const original: Message = { ...message, content: "请 @林青 核实", source_kind: "local_user_chat", sender_id: "user",
     recipient_member_ids: ["a"], route: { status: "unavailable", detail: "上次安排失败" } };

@@ -102,7 +102,7 @@ async page => {
   await sample("", "请管理员转问 codex，让他介绍一下自己", 3);
   await timeline.getByText("请你自己回答", { exact: true }).waitFor();
   await send("离线成员", "@离线成员 请你介绍自己");
-  await timeline.getByText(/指定成员当前不可用，请重新安排/).waitFor();
+  await timeline.getByText("指定成员不可用，本次未安排。", { exact: true }).waitFor();
   await button("重新安排").waitFor();
   await page.screenshot({ path: "mention-latency.png" });
   return "mention-latency-e2e passed";
