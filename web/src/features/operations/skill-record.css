@@ -53,10 +53,11 @@
 .skill-description { white-space: pre-wrap; }
 .skill-notice { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
 .skill-notice > :nth-child(2) { color: var(--color-secondary); }
-.ops[data-section="skills"] .skill-body {
+.ops[data-section="skills"] pre.skill-body {
   min-height: 40px;
   padding: 12px 14px;
   white-space: pre;
+  overflow-wrap: normal;
   overflow: auto;
   overscroll-behavior: contain;
   user-select: text;
