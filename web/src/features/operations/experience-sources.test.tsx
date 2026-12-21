@@ -13,7 +13,8 @@ const list = path + "?channel_id=channel";
 const receipts = "/api/v1/me/pending-decisions?status=answered&project_id=project&channel_id=channel&limit=100";
 const empty = { items: [], next_cursor: "" };
 const time = "2026-11-29T12:00:00Z";
-const member = { id: "worker", name: "接手成员", status: "active" } as Member;
+const member: Member = { id: "worker", name: "接手成员", status: "active", project_id: "project",
+  channel_id: "channel", created_at: time, join_kind: "manual" };
 const source: Message = { ...scope, id: "original", sequence: 1, sender_id: "author", source_kind: "member", content: "旧版导出从这一行开始", created_at: time };
 const confirmed: Message = { ...scope, id: "confirm", sequence: 3, sender_id: "user", source_kind: "local_user_chat", content: "确认继续用旧版导出", created_at: time };
 const retirement: Message = { ...confirmed, id: "retire", sequence: 6, content: "决定停用旧导出器" };
@@ -288,7 +289,7 @@ it("只允许向来源频道的成员分享经验", async () => {
 
 it("失效的分享对象不能转交给同名成员，停用和归档的边界独立", async () => {
   const request = libraryRequest({ ["GET " + list]: { ...empty, items: [{ ...item, retired_at: time }] } });
-  const other = { ...member, id: "other", channel_id: scope.channel_id, project_id: scope.project_id };
+  const other = { ...member, id: "other" };
   const panel = (members: Member[], readOnly = false) => <OperationsPanel section="experiences" scope={scope} members={members}
     revision={0} request={request as ApiRequest} readOnly={readOnly} />;
   const { rerender } = render(panel([member, other]));

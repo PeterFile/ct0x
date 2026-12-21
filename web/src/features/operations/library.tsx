@@ -280,10 +280,10 @@ function ExperienceDetails({ item, path, context, write }: ViewProps & { item: P
 function ShareExperience({ item, scope, path, context, write }: ViewProps & { item: ProjectExperience; scope: Scope; path: string }) {
   const [selected, setSelected] = useState("");
   const [notice, setNotice] = useState<{ id: string; person: string }>();
-  const local = scope.project_id === context.scope?.project_id && scope.channel_id === context.scope.channel_id;
+  const local = !!scope.channel_id && scope.project_id === context.scope?.project_id && scope.channel_id === context.scope.channel_id;
   const channel = local && context.taskChannelName ? "#" + context.taskChannelName : "频道 " + item.channel_id;
   const people = local ? context.members.filter(member => member.status === "active" && !member.task_id &&
-    (!member.project_id || member.project_id === scope.project_id) && (!member.channel_id || member.channel_id === scope.channel_id)) : [];
+    member.project_id === scope.project_id && member.channel_id === scope.channel_id) : [];
   const recipients = memberOptions(people);
   const recipient = personChoices({ people, options: recipients }).find(person => person.id === selected);
   const invalid = !!selected && !recipient;
@@ -307,7 +307,7 @@ function ShareExperience({ item, scope, path, context, write }: ViewProps & { it
       {context.loadingMembers ? <p role="status">正在核对接收成员…</p> :
         invalid ? <p role="alert">原接收成员已不可用，请重新选择。</p> :
           !recipients.length && <p role="status">{empty}</p>}
-      <Submit label="发送此经验" busy={write.busy || !!context.loadingMembers || !recipients.length || invalid} primary />
+      <Submit label="发送此经验" busy={write.busy || !!context.loadingMembers || !recipient} primary />
     </Form>
     {notice && context.onMessageJump && <button type="button" className="button-link"
       aria-label={"查看投递给" + notice.person + "的通知"}
