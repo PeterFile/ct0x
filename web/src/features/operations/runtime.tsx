@@ -4,18 +4,18 @@ import { runTrace } from "../trace/trace";
 import { PiModelSelect, piModelRef } from "../PiModelSelect";
 import { Avatar } from "../../Avatar";
 import { Icon, type IconName } from "../../Icon";
-import { formatDateTime, type StatusTone } from "../../ui/format";
+import type { StatusTone } from "../../ui/format";
 import type {
   AgentRun, Attempt, DiscoveredAgent, NativeReconcileReview, ProcessIdentity,
   ProviderInstallations, ProviderStatus, ReconcileInput, ReconcileResult, RunActivity, UnknownAttempt, Usage,
 } from "../../api/types";
 import {
-  badgeTone, Check, Data, Facts, failure, Field, Form, id, PickList, projectPath, query, RecordView, scopedQuery,
+  badgeTone, Check, Data, Facts, failure, Field, Form, id, projectPath, query, RecordView, scopedQuery,
   Submit, TechnicalFacts, timestamp, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 import { runStates } from "./tasks";
 import { ProviderIcon } from "./ProviderIcon";
-import { SessionOverview, SessionRow, sessionLogsPath, type SessionLog } from "./SessionLogs";
+import { SessionDirectory, SessionOverview, sessionLogsPath, type SessionLog } from "./SessionLogs";
 import { RunMessageLinks } from "./RunMessageLinks";
 import { RunFiles, useRunFiles } from "../changes/RunFiles";
 import { hasRelations, measuredRun, type RunTrace } from "../trace/models";
@@ -432,16 +432,27 @@ export function Runs({ context, write }: ViewProps) {
   const [selected, setSelected] = useState<{ id: string; log?: SessionLog; focus?: PanelContext["focusedRun"] } | undefined>(
     initial?.id ? { id: initial.id, focus: initial } : undefined,
   );
-  const [filter, setFilter] = useState(() => initial && { member: initial.member, options: new Map([[initial.member, initial.name]]) });
+  const filterControl = useRef<HTMLSelectElement>(null);
+  const changingFilter = useRef(false);
+  const [filter, setFilter] = useState(() => initial && { member: initial.member, options: new Map([[initial.member, initial.name || "成员不可见"]]) });
+  useLayoutEffect(() => {
+    if (!changingFilter.current) return;
+    changingFilter.current = false;
+    filterControl.current?.focus({ preventScroll: true });
+  }, [filter]);
   const runs = usePage<SessionLog>(context, query(sessionLogsPath, { ...context.scope, member_id: filter?.member }));
   const detail = useRead<AgentRun>(context, selected ? runsPath + "/" + id(selected.id) : undefined);
-  const listed = selected?.log && (runs.data?.items.find(item => item.id === selected.id || (item.first_run_id && item.first_run_id === selected.log?.first_run_id)) ?? selected.log);
+  const wrongPage = runs.data?.items.some(item => !item.id || !item.member_id || (filter && item.member_id !== filter.member) ||
+    (context.scope?.project_id && item.project_id !== context.scope.project_id) ||
+    (context.scope?.channel_id && item.channel_id !== context.scope.channel_id));
+  const page = wrongPage ? undefined : runs.data;
+  const listed = selected?.log && (page?.items.find(item => item.id === selected.id || (item.first_run_id && item.first_run_id === selected.log?.first_run_id)) ?? selected.log);
   const run = detail.data;
   const mismatch = run && (run.id !== selected?.id || (selected.focus && selected.focus.member !== run.member_id) ||
     (listed && (listed.project_id !== run.project_id || listed.channel_id !== run.channel_id ||
       listed.member_id !== run.member_id || listed.task_id !== run.task_id || listed.session_id !== run.session_id)));
   const options = new Map(filter?.options ?? context.members.map(member => [member.id, member.name || "成员不可见"] as const));
-  for (const run of runs.data?.items ?? []) {
+  for (const run of page?.items ?? []) {
     options.set(run.member_id, run.member_name || options.get(run.member_id) || "成员不可见");
   }
   const nameCounts = new Map<string, number>();
@@ -453,26 +464,29 @@ export function Runs({ context, write }: ViewProps) {
     nameSequence.set(name, sequence);
     memberLabels.set(id, (nameCounts.get(name) ?? 0) > 1 ? `${name} · ${sequence}` : name);
   }
-  return <RecordView toolbar={<h3>会话日志</h3>} listLabel="运行列表" detailLabel="运行详情"
+  const scope = context.scope?.channel_id ? "当前频道" : "跨频道";
+  const empty = runs.before ? "本页没有运行记录。" : filter ? `${memberLabels.get(filter.member)} 暂无运行记录。` : "没有运行记录。";
+  return <RecordView toolbar={selected ? <h3>运行列表</h3> : false} listLabel="运行列表" detailLabel="运行详情"
     selected={selected?.log?.first_run_id || selected?.id} onSelect={() => setSelected(undefined)}
     list={<>
-      <label>按成员筛选<select value={filter?.member ?? ""} onChange={event => {
-        const member = event.target.value;
-        setFilter(member ? { member, options } : undefined);
-        setSelected(undefined);
-      }}>
-        <option value="">全部成员</option>
-        {[...memberLabels].map(([key, name]) => <option key={key} value={key}>{name}</option>)}
-      </select></label>
-      <Data {...runs} label="运行列表">
-        <PickList items={runs.data?.items ?? []} selected={listed?.id ?? selected?.id}
-          onPick={item => setSelected({ id: item.id, log: item })}
-          itemLabel={item => [runStates[item.state], item.task_title || item.preview || "频道聊天", memberLabels.get(item.member_id),
-            formatDateTime(item.created_at), item.rounds + " 轮", item.model || item.provider_id, item.failed_tools && "有操作失败"].filter(Boolean).join(" · ")}
-          render={item => <SessionRow log={item} member={memberLabels.get(item.member_id)} />}
-          empty="没有运行记录。" />
-        {runs.controls}
+      {!selected && <h3 className="sr-only">运行列表</h3>}
+      <label><span>按成员筛选<small>{scope}</small></span>
+        <select ref={filterControl} aria-label="按成员筛选" aria-description={scope} value={filter?.member ?? ""} onChange={event => {
+          const member = event.target.value;
+          changingFilter.current = true;
+          setFilter(member ? { member, options } : undefined);
+          setSelected(undefined);
+        }}>
+          <option value="">全部成员</option>
+          {[...memberLabels].map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+        </select>
+      </label>
+      <Data {...runs} label="运行列表" data={page} error={wrongPage ? "记录与当前筛选范围不符。" : runs.error}>
+        {page && (page.items.length ? <SessionDirectory items={page.items} members={memberLabels} selected={listed?.id ?? selected?.id}
+          onPick={item => setSelected({ id: item.id, log: item })} /> :
+          <p className="log-empty" role="status">{runs.loading ? "正在读取运行列表…" : empty}</p>)}
       </Data>
+      {wrongPage ? runs.before && <button type="button" onClick={runs.first}>回到第一页</button> : runs.controls}
     </>}>
     {listed && <SessionOverview key={listed.first_run_id} context={context} log={listed} selected={selected?.id}
       onSelect={item => setSelected({ id: item.id, log: listed })} />}

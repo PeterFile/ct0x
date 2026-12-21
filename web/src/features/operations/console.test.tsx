@@ -231,3 +231,67 @@ it("同一会话只显示一个摘要，按需切换历史轮次并保留会话�
   expect(index.getAllByRole("button")).toHaveLength(1);
   expect(index.getByRole("button", { pressed: true })).toBeVisible();
 });
+
+it("全局日志按成员标识归组，同名序号跟随筛选，切换成员清除旧详情并保留键盘位置", async () => {
+  const first = { ...run, member_name: "小林", preview: "年报", failed_tools: true, state: "succeeded" };
+  const other = { ...first, id: "second", member_id: "two", preview: "日报", state: "cancel_requested" };
+  const old = { ...first, id: "earlier", preview: "周报", state: "unknown" };
+  const request = api({
+    ["GET " + logs]: page(first, other, old),
+    ["GET " + logs + "?member_id=two"]: page(other),
+    ["GET " + runPath + "/turn"]: first,
+  });
+  render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
+  const list = within(screen.getByRole("region", { name: "运行列表" }));
+  const row = await list.findByRole("button", { name: /^已完成.*年报.*小林 · 1.*有操作失败/ });
+  expect(list.getAllByRole("heading").map(heading => heading.textContent)).toEqual(["运行列表", "小林 · 1", "小林 · 2"]);
+  expect(list.getAllByRole("list").map(group => within(group).getAllByRole("button").length)).toEqual([2, 1]);
+  expect(list.getByRole("button", { name: /^结果未知.*周报/ })).toBeVisible();
+  expect(row.querySelector("time")).toHaveTextContent(formatDateTime(first.created_at));
+  expect(row.querySelector("time")).toHaveAttribute("datetime", first.created_at);
+  expect(list.getByRole("option", { name: "小林 · 2" })).toHaveValue("two");
+  fireEvent.click(row);
+  expect(await screen.findByRole("heading", { name: "运行时间线" })).toBeVisible();
+  expect(row).toHaveAttribute("aria-pressed", "true");
+  const control = list.getByRole("combobox", { name: "按成员筛选" });
+  expect(control).toHaveAccessibleDescription("跨频道");
+  fireEvent.change(control, { target: { value: "two" } });
+  expect(await list.findByRole("button", { name: /^已请求取消.*日报.*小林 · 2/ })).toHaveAttribute("aria-pressed", "false");
+  expect(screen.queryByRole("region", { name: "运行详情" })).toBeNull();
+  expect(control).toHaveFocus();
+  expect(list.getAllByRole("list")).toHaveLength(1);
+  expect(request.mock.calls.filter(([url]) => url.startsWith(logs)).map(([url]) => url)).toEqual([logs, logs + "?member_id=two"]);
+});
+
+it("成员日志的错误、错配和空页分开，后页回到原筛选并允许再次选择全部", async () => {
+  let state = "wrong";
+  const path = logs + "?member_id=worker";
+  const request = vi.fn(async (url: string) => {
+    if (url === logs) return page({ ...run, member_id: "hidden", member_name: "" });
+    if (url === path + "&before=empty") return page();
+    if (state === "wrong") return page({ ...run, member_id: "wrong", member_name: "错位成员" });
+    if (state === "error") throw new Error("读取中断");
+    return { ...page(), next_cursor: "empty" };
+  });
+  render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest}
+    focusedRun={{ member: "worker", name: run.member_name, target: "timeline" }} />);
+  const list = within(screen.getByRole("region", { name: "运行列表" }));
+  expect(list.getByRole("status")).toHaveTextContent("正在读取运行列表");
+  expect(await list.findByRole("alert")).toHaveTextContent("记录与当前筛选范围不符");
+  expect(list.queryByText("错位成员")).toBeNull();
+  expect(list.queryByText(/暂无运行记录/)).toBeNull();
+  state = "error";
+  fireEvent.click(list.getByRole("button", { name: "重新读取运行列表" }));
+  await list.findByText("请求未取得确认，请重试。");
+  expect(list.queryByText(/暂无运行记录/)).toBeNull();
+  state = "ok";
+  fireEvent.click(list.getByRole("button", { name: "重新读取运行列表" }));
+  expect(await list.findByText("数据成员 暂无运行记录。")).toBeVisible();
+  fireEvent.click(list.getByRole("button", { name: "下一页" }));
+  expect(await list.findByText("本页没有运行记录。")).toBeVisible();
+  fireEvent.click(list.getByRole("button", { name: "回到第一页" }));
+  await list.findByText("数据成员 暂无运行记录。");
+  fireEvent.change(list.getByLabelText("按成员筛选"), { target: { value: "" } });
+  expect(await list.findByRole("heading", { name: "成员不可见" })).toBeVisible();
+  expect(request.mock.calls.map(([url]) => url)).toEqual([path, path, path, path + "&before=empty", path, logs]);
+});
