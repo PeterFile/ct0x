@@ -13,6 +13,7 @@ import { DecisionCard, pendingDecisionAnswer, useDecisionExpiry } from "../inbox
 import { inlineDecisionKind } from "../inbox/inboxData";
 import { MemberAvatar, MemberNameTrigger } from "../members/MemberAvatar";
 import { CollectExperience, ExperienceSelection } from "./CollectExperience";
+import { messageNotice } from "./messageNotices";
 import { useFeed, useScrollReveal, useTimeline } from "./history";
 import { useMessageRecovery } from "./MessageRecovery";
 import { ChangeSummary } from "../changes/ChangeSummary";
@@ -77,13 +78,19 @@ function groupMessages(items: Message[], unread?: string) {
 function MemberNoticeText({ content, created, creator, onRecipient }: {
   content: string; created?: Member; creator?: Member; onRecipient: (member: Member) => void;
 }) {
-  const prefix = content.startsWith("已创建管理员 Bot「") ? "已创建管理员 Bot「" : "创建了临时成员「";
+  const prefix = "创建了临时成员「";
   const parts: ReactNode[] = [];
   let cursor = 0;
   const memberLink = (member: Member, text: string, key: string) =>
     <MemberNameTrigger key={key} member={member} onRecipient={() => onRecipient(member)}>
       <MemberName id={member.id}>{text}</MemberName>
     </MemberNameTrigger>;
+  const administrator = content.match(/^已创建管理员 Bot「(.+)」，已加入频道(。Agent 尚未就绪，请在工作区设置中检查后再接话)?$/u);
+  if (administrator) return <>
+    新建的管理员「{created?.name === administrator[1] ? memberLink(created, created.name, "created") : administrator[1]}」已加入频道
+    {administrator[2] && <span className="member-unavailable">。Agent 尚未就绪，暂不能接话。请检查工作区设置。</span>}
+  </>;
+  if (created?.name && content === created.name + " 已加入频道") return <>{memberLink(created, created.name, "created")}已加入频道</>;
   if (creator?.name && content.startsWith(creator.name + prefix)) {
     parts.push(memberLink(creator, creator.name, "creator"));
     cursor = creator.name.length;
@@ -98,6 +105,12 @@ function MemberNoticeText({ content, created, creator, onRecipient }: {
     }
   }
   if (cursor === 0) return <>{content}</>;
+  const suffix = content.slice(cursor);
+  if (created?.role && created.role.length > 36 && suffix.startsWith(`」（角色：${created.role}）`)) {
+    return <>{parts}」{suffix.endsWith("，已加入频道") && "，已加入频道"}
+      <details className="notice-details"><summary>完整角色</summary><p>{created.role}</p></details>
+    </>;
+  }
   if (cursor < content.length) parts.push(content.slice(cursor));
   return <>{parts}</>;
 }
@@ -142,6 +155,7 @@ type Props = {
   taskReference?: { ticket: number; task: TaskReference };
   onTaskReferenced?: (ticket: number) => void;
   onOpenTask: (id: string) => void;
+  onOpenSubarea?: (id: string) => void;
   onSent: (result: MessageResult) => void;
 };
 
@@ -152,7 +166,7 @@ export function Chat({
   jump, mention, decisionsByMessage, answersByMessage, onAnswerHistory, onSubareaHistory, activity, activityFresh = false,
   uploads, onUpload, onRetryUpload, onRemoveUpload,
   onDecision, onAnswer,
-  taskReference, onTaskReferenced, onOpenTask, onSent, tasksById,
+  taskReference, onTaskReferenced, onOpenTask, onOpenSubarea, onSent, tasksById,
 }: Props) {
   const draftKey = draftStorageKey(streamKey(path, subareaId));
   const messagesPath = `${path}/messages`;
@@ -595,6 +609,7 @@ export function Chat({
             const syncAction = !readOnly && !subareaId && !message.subarea_id && message.source_kind === "local_user_chat"
               ? () => setSyncId(message.id) : undefined;
             const linkedTask = message.task_id && tasksById?.get(message.task_id);
+            const notice = !decision && messageNotice(message, linkedTask || undefined);
             const taskId = message.task_id && latestTaskMessages.get(message.task_id) === message.id ? message.task_id : undefined;
             const canDecision = Boolean(!readOnly && decision && !questionCard);
             const openMessageMenu = (event: MouseEvent<HTMLElement>) => {
@@ -658,8 +673,14 @@ export function Chat({
                     {message.source_kind === "member" && sender && sender.id === administratorId && <span className="app-badge" data-role="admin">管理员</span>}
                     {timestamp}
                   </header>}
-                  {questionCard || <MessageContent content={message.content} path={path} onPreview={setPreview} recipients={message.recipient_member_ids} names={names}
+                  {questionCard || <MessageContent content={notice ? notice.text : message.content} path={path} onPreview={setPreview} recipients={message.recipient_member_ids} names={names}
                     discussion={message.source_kind === "member" && !message.task_id && !decision} />}
+                  {notice && notice.counts && <details className="notice-details">
+                    <summary>{notice.limit}</summary><p>{notice.counts}</p>
+                  </details>}
+                  {notice && notice.area && linkedTask && (onOpenSubarea ?
+                    <button type="button" className="button-link notice-area" onClick={() => onOpenSubarea(linkedTask.id)}>{notice.area}</button>
+                    : <span className="muted">完整报告见子区</span>)}
                   <ReferenceList items={message.references} onOpenTask={onOpenTask} />
                   {taskId && <button type="button" className="message-task" aria-label="查看关联任务" onClick={() => onOpenTask(taskId)}>
                     <Icon name="tasks" size={15} />

@@ -637,7 +637,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       mention={!composerOnly && mention?.path === path && mention.subareaId === areaId ? mention : undefined}
       taskReference={primary && taskReference?.path === path ? taskReference : undefined}
       onTaskReferenced={primary ? ticket => setTaskReference(current => current?.ticket === ticket ? undefined : current) : undefined}
-      onOpenTask={openTask} tasksById={taskById}
+      onOpenTask={openTask} onOpenSubarea={openSubarea} tasksById={taskById}
       uploads={chatUploads.uploads.filter(entry => entry.path === path && entry.subareaId === areaId)}
       onUpload={files => chatUploads.add(path, files, areaId)}
       onRetryUpload={entry => void chatUploads.retry(entry)} onRemoveUpload={chatUploads.remove}

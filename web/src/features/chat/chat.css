@@ -146,6 +146,16 @@
   background: var(--color-spine);
 }
 .member-notice > .message-body { min-width: 0; }
+.member-unavailable { color: var(--color-text); }
+.notice-details, .notice-area.button-link {
+  margin-top: 3px;
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
+}
+.notice-details { color: var(--color-secondary); }
+.notice-details summary { width: fit-content; cursor: pointer; color: var(--color-muted); }
+.notice-details summary:hover { color: var(--color-heading); }
+.notice-details p { white-space: pre-wrap; margin-block: 4px; }
 .member-notice > .message-body strong {
   color: var(--color-secondary);
   font-weight: var(--weight-medium);
