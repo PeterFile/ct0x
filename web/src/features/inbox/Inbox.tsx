@@ -10,6 +10,7 @@ import { projectMarks, type ProjectMark } from "../workspace/ProjectTree";
 import { groupInbox, inboxReadBody, inlineDecisionKind, type InboxRow, type InboxSummary, type InboxTab } from "./inboxData";
 import { InboxMessages } from "./InboxMessages";
 import { QuestionCard, restoreQuestionDraft, type QuestionDraft } from "./QuestionCard";
+import { useAnswerPlace, type AnswerPlace } from "./AnswerWorkspace";
 import "./inbox.css";
 
 const labels: Record<Decision["kind"], string> = { decision: "业务决定", unblock: "解除阻塞", clarification: "澄清", handover: "任务交接" };
@@ -56,6 +57,7 @@ type Props = {
   decision: Decision;
   members?: Member[];
   inline?: boolean;
+  place?: AnswerPlace;
   focused?: boolean;
   onOrigin?: () => void;
   onOriginal?: () => void;
@@ -63,12 +65,15 @@ type Props = {
   request?: ApiRequest;
 };
 
-export function DecisionCard({ decision, members, inline, focused, onOrigin, onOriginal, onAnswer, request: send = request }: Props) {
+export function DecisionCard({ decision, members, inline, focused, place = "list", onOrigin, onOriginal, onAnswer, request: send = request }: Props) {
   const localKey = answerDraftKey(decision);
   const [draft, setDraft] = useState(() => readDraft(localKey, decision));
   const card = useRef<HTMLElement>(null);
+  const editor = useAnswerPlace(decision, place, card, focused);
   useLayoutEffect(() => {
     const synchronize = (event: Event) => {
+      if (event instanceof CustomEvent && event.detail?.status === "answered" && event.detail.id === decision.id &&
+          event.detail.version === decision.version) setSaved(event.detail);
       if (event.target !== card.current) setDraft(readDraft(localKey, decision));
     };
     window.addEventListener(localKey, synchronize);
@@ -107,6 +112,7 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
   const origin = [receipt.project_name ?? decision.project_name, receipt.channel_name ?? decision.channel_name].filter(Boolean).join(" / ");
 
   function update(next: typeof draft) {
+    editor.retain();
     setDraft(next);
     writeLocal(localKey, next);
     card.current?.dispatchEvent(new Event(localKey, { bubbles: true }));
@@ -128,18 +134,19 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
   }
 
   async function sendAnswer(body: AnswerInput) {
-    if (busy || receipt.status !== "open" || invalid || !(deadline > Date.now())) return;
+    if (!editor.active || busy || receipt.status !== "open" || invalid || !(deadline > Date.now())) return;
     setBusy(true);
     setFailure("");
     try {
       const result = await send<Decision>(path, { method: "POST", key: pending?.key, body });
-      if (result.status !== "answered") {
+      if (result.status !== "answered" || result.id !== decision.id || result.version !== decision.version) {
         setFailure("服务尚未确认作答。");
         return;
       }
       if (body.chat_source) clearSentAnswer(path, body);
       localStorage.removeItem(localKey);
       setSaved(result);
+      window.dispatchEvent(new CustomEvent(localKey, { detail: result }));
       onAnswer(result);
     } catch (error) {
       setFailure(errorText(error));
@@ -156,6 +163,29 @@ export function DecisionCard({ decision, members, inline, focused, onOrigin, onO
     {onOrigin && <button type="button" className="button-link" onClick={onOrigin}>{decision.status === "answered" && decision.answer_message_id ? "查看原频道答复" : "打开来源频道"}</button>}
   </header>;
   const Card = inline ? "section" : "article";
+  if (!editor.active && receipt.status === "open" && !expired && !invalid) {
+    const part = draft.question;
+    const choices = part?.answers.flatMap((answer, index) => answer.option_ids?.map(id =>
+      question.items?.[index]?.options.find(option => option.id === id)?.label).filter(Boolean) ?? []);
+    const selection = selectedOption?.label || choices?.join("、") || (chosenMember && available?.find(m => m.id === chosenMember)?.name);
+    const unsent = selection || chosenMember || text || part?.text.trim() || part?.answers.some(answer => answer.text?.trim());
+    const state = busy ? "正在提交答复…" : pending ? "答复待确认" : unsent ? [selection, "未提交"].filter(Boolean).join(" · ") : "待答";
+    return <Card ref={card} tabIndex={-1} className="decision-card decision-compact">
+      {!inline && source}
+      <div className="decision-compact-row">
+        <span className="decision-compact-author">{author}</span>
+        <strong>{question.text}</strong>
+        <span className="decision-compact-state">{state}</span>
+      </div>
+      <div className="decision-compact-actions">
+        {editor.locate && !onOriginal && place !== "popover" && <button type="button" className="button-link" onClick={editor.locate}>定位原题</button>}
+        <button type="button" className="button-link" disabled={busy} onClick={editor.edit}>
+          {pending ? "核对原答复" : editor.duplicate ? "在此作答" : "作答"}
+        </button>
+      </div>
+      {failure && <p role="alert">{failure}</p>}
+    </Card>;
+  }
   if (cardKind === "question" && !answered) return <Card className="decision-card question-card" ref={card} tabIndex={-1}>
     {!inline && source}
     {!inline && <div className="decision-author">
@@ -276,7 +306,7 @@ function InboxDecisions({ row, target, onAnswer, onJump, onOrigin }: Pick<InboxP
   row: InboxRow; target?: string;
 }) {
   return row.decisions.map(decision => <DecisionCard key={`${decision.id}:${decision.version}`} decision={decision}
-    focused={target === decision.id} onAnswer={onAnswer}
+    place="inbox" focused={target === decision.id} onAnswer={onAnswer}
     onOriginal={decision.channel_id ? () => onJump(decision, decision.source_message_id) : undefined}
     onOrigin={decision.channel_id ? () => onOrigin(decision) : undefined} />);
 }

@@ -22,6 +22,7 @@ import { captureReadingPosition } from "./features/chat/history";
 import { inboxReadBody, inlineDecisionKind, summarizeInbox } from "./features/inbox/inboxData";
 import { ChannelReceipts, DecisionCard, Inbox, InboxTrigger, pendingDecisionAnswer, useDecisionReminders } from "./features/inbox/Inbox";
 import { useQuestionReceipts } from "./features/inbox/QuestionCard";
+import { AnswerWorkspace } from "./features/inbox/AnswerWorkspace";
 import { MemberEditor, Members, Profiles } from "./features/members/People";
 import OperationsPanel from "./features/operations";
 import type { PanelContext } from "./features/operations/shared";
@@ -404,6 +405,16 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     navigate(decision.project_id, decision.channel_id, decision.source_message_id, selection.channels, decision.subarea_id);
     setFocusedDecision(decision.id);
     setPanel("decisions");
+  }
+
+  function locateQuestion(decision: Decision) {
+    if (!decision.channel_id) return;
+    if (channelPath(decision) === path && !mobile && (decision.subarea_id === primarySubareaId ||
+        showSplitSubarea && decision.subarea_id === subareaId)) {
+      setJump({ path, subareaId: decision.subarea_id, id: decision.source_message_id, ticket: ++ticket.current });
+    } else {
+      navigate(decision.project_id, decision.channel_id, decision.source_message_id, selection.channels, decision.subarea_id);
+    }
   }
 
   function openTask(id: string) {
@@ -870,7 +881,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           setPage("runs");
           setPanel(undefined);
         } }}>
-        {shell}
+        <AnswerWorkspace locate={locateQuestion}>{shell}</AnswerWorkspace>
         {info?.path === path && channel && <ChannelInfo channel={channel} project={project?.name} archived={scopeArchived}
           source={info.source} onClose={() => setInfo(undefined)} />}
         {editMember && <MemberEditor key={editMember.id} initial={editMember} path={path} profiles={[]}

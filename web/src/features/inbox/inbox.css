@@ -302,6 +302,31 @@ article.decision-card, .message-body .decision-card, .ops .decision-card {
   text-decoration: none;
 }
 .decision-origin button + button { margin-left: 0; }
+.decision-card.decision-compact {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 10px;
+  padding-block: 6px;
+  font-size: var(--text-small);
+  line-height: var(--leading-body);
+}
+.decision-compact > :is(header, p) { grid-column: 1 / -1; }
+.decision-compact-row, .decision-compact-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.decision-compact-row strong { font-weight: var(--weight-medium); }
+.decision-compact-author { color: var(--color-muted); }
+.decision-compact-state { color: var(--color-warning); font-size: var(--text-meta); }
+.decision-compact-actions button { min-height: 28px; font-size: var(--text-meta); }
+@container (max-width: 28rem) {
+  .decision-compact .decision-compact-row { grid-column: 1 / -1; }
+  .decision-compact .decision-compact-actions { grid-column: 1 / -1; gap: 12px; }
+}
 .decision-body {
   position: relative;
   display: grid;
