@@ -176,6 +176,29 @@ it("外部交互与窗口事件关闭菜单，菜单内部滚动与点击不关�
   expect(onClose).toHaveBeenNthCalledWith(6, "dismiss");
 });
 
+it("时间线自动滚动不关闭锚定于频道顶栏的菜单，滚动锚点所在区域仍关闭", () => {
+  const onClose = vi.fn();
+  const { container } = render(<div>
+    <header><button type="button">项目资料</button></header>
+    <section aria-label="消息时间线" />
+  </div>);
+  const trigger = screen.getByRole("button", { name: "项目资料" });
+  render(<ContextMenu x={20} y={40} label="资料" anchor={trigger} onClose={onClose}
+    groups={[[{ id: "changes", label: "项目变更", onSelect: vi.fn() }, { id: "skills", label: "项目技能", onSelect: vi.fn() }]]} />);
+  const last = screen.getByRole("menuitem", { name: "项目技能" });
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "End" });
+  fireEvent.scroll(screen.getByRole("region", { name: "消息时间线" }));
+  expect(last).toHaveFocus();
+  expect(onClose).not.toHaveBeenCalled();
+  fireEvent.scroll(trigger.parentElement!);
+  expect(onClose).toHaveBeenCalledWith("dismiss");
+  fireEvent.scroll(window);
+  expect(onClose).toHaveBeenCalledTimes(2);
+  container.remove();
+  fireEvent.scroll(document.body);
+  expect(onClose).toHaveBeenCalledTimes(3);
+});
+
 it("贴近视口边缘时翻转并限制在边距内，且同一次 contextmenu 挂载后不会立即关闭", () => {
   vi.spyOn(window, "innerWidth", "get").mockReturnValue(400);
   vi.spyOn(window, "innerHeight", "get").mockReturnValue(300);

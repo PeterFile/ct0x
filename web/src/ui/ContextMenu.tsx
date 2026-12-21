@@ -69,6 +69,7 @@ export function ContextMenu({ x, y, label, heading, groups, anchor, onClose }: C
     };
     const onScroll = (event: Event) => {
       if (event.target instanceof Node && menu.contains(event.target)) return;
+      if (anchor?.isConnected && event.target instanceof Element && !event.target.contains(anchor)) return;
       closeRef.current("dismiss");
     };
     const onDismiss = () => {
