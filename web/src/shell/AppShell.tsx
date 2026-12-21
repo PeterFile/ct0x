@@ -57,7 +57,7 @@ export function AppShell({
   }
 
   function captureOrigin(target: EventTarget | null) {
-    if (target instanceof Element) {
+    if (target instanceof Element && !target.closest('[role="menu"]')) {
       origin.current = target.closest("button, summary");
     }
   }
