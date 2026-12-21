@@ -214,8 +214,9 @@ it("确认与收录独立可查，来源报告和停用报告各自核对任务�
   expect(await detail.findByText(retiredReport.report)).toBeVisible();
   fireEvent.click(detail.getByRole("button", { name: "重新读取来源报告" }));
   expect((await detail.findByText(/报告全文/)).textContent).toBe(report.report);
-  expect(detail.getByText("接手成员")).toBeVisible();
-  expect(detail.getByText("你")).toBeVisible();
+  expect(within(trigger.closest("details")!).getByText("接手成员")).toBeVisible();
+  const retirementPanel = detail.getByText("查看停用报告").closest("details")!;
+  expect(within(retirementPanel).getByText("你")).toBeVisible();
   fireEvent.click(trigger);
   expect(detail.getByText(retiredReport.report)).toBeVisible();
   expect(reads).toBe(2);
