@@ -10,7 +10,7 @@ const path = "/api/v1/projects/" + encodeURIComponent(scope.project_id) + "/chan
 it.each(["  ", " 校对来源 "])("停止全任务要明确确认，保留原因并按回执刷新 %s", async reason => {
   let resolve!: () => void;
   let stopped = false;
-  const request = vi.fn(async (url: string, options?: Parameters<ApiRequest>[1]) => {
+  const request = vi.fn(async (url: string, _options?: Parameters<ApiRequest>[1]) => {
     if (url === path + "/cancel") {
       await new Promise<void>(done => { resolve = done; });
       stopped = true;

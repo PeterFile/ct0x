@@ -344,7 +344,7 @@ function useActivityScroll(last: string | undefined, question: string | undefine
 }
 
 function TaskDetailsView(props: TaskProps & { drafts: TaskDrafts; tasks: Task[]; refreshing: boolean }) {
-  const { task, path, write, context } = props;
+  const { task, path, context } = props;
   useLayoutEffect(() => {
     context.onTaskVisible?.(task.id);
     return () => context.onTaskVisible?.();
