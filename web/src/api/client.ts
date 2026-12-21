@@ -113,7 +113,7 @@ function checkMessageReceipt(write: Write, result: unknown) {
   const body = write.body as MessageInput | undefined;
   if (!message?.id || !message.sender_id || !Number.isSafeInteger(message.sequence) || message.sequence < 1 ||
       channelPath(message) + "/messages" !== write.path || message.subarea_id !== body?.subarea_id ||
-      typeof message.content !== "string" || message.content.trim() !== body?.content?.trim()) {
+      typeof message.content !== "string" || typeof body?.content !== "string" || message.content.trim() !== body.content.trim()) {
     throw new ApiError(0, { code: "unavailable", message: "消息回执与原请求不符，请核对发送位置和原文。" });
   }
 }
