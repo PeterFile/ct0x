@@ -148,6 +148,7 @@
 .reference-title { display: grid; gap: 3px; min-width: 0; }
 .reference-title code, .sync-pending code {
   background: transparent;
+  border: 0;
   padding: 0;
   font-family: var(--font-mono);
   white-space: normal;

@@ -244,7 +244,8 @@ export function SyncMessage({ path, names, message, close }: { path: string; nam
       正在同步到{delivery.target.title ?? "原子区"}…
       <p>关闭窗口不会撤回这次同步。</p>
     </div> : pending ? <div className="sync-pending">
-      <p>同步结果待确认，{retryId && target?.id === retryId && target.title ? "原子区为「" + target.title + "」" : "请按原请求核对"}。</p>
+      {!failure && <p>同步结果待确认</p>}
+      {retryId && target?.id === retryId && target.title && <p>原子区为「{target.title}」</p>}
       {retryId ? <>
         <p>子区编号 <code>{retryId}</code></p>
         <button type="button" onClick={() => submit({ id: retryId, title: target?.id === retryId ? target.title : undefined })}>重试原子区同步</button>
