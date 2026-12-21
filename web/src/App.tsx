@@ -13,7 +13,7 @@ import { useIconTips } from "./ui/useIconTips";
 import { AppShell } from "./shell/AppShell";
 import { ChannelInfo, ProjectTools, useChannelSpace } from "./shell/ChannelTools";
 import { clearSentSubarea, SubareaBar, SubareaEntry, Subareas, SubareaSplitHeader, type SubareaContext, type SubareaView } from "./features/chat/Subareas";
-import { Chat } from "./features/chat/Chat";
+import { Chat, type ComposerPosition } from "./features/chat/Chat";
 import { clearSentAnswer } from "./features/chat/answers";
 import { clearSentDraft } from "./features/chat/draft";
 import { useChatUploads } from "./features/chat/uploads";
@@ -108,6 +108,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [focusedRun, setFocusedRun] = useState<PanelContext["focusedRun"]>();
   const [focusedMember, setFocusedMember] = useState<{ path: string; member: Member }>();
   const chatUploads = useChatUploads();
+  const [composerPositions] = useState(() => new Map<string, ComposerPosition>());
   const taskDrafts = useTaskDrafts();
   const [focusedDecision, setFocusedDecision] = useState<string>();
   const [inbox, setInbox] = useState<{ focused?: string; prior: Element | null }>();
@@ -629,13 +630,13 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     const areaLocation = streamKey(path, areaId);
     const areaDecisions = composerOnly ? decisionsFor(areaId) : primary ? primaryDecisionsByMessage : splitDecisionsByMessage;
     return <Chat key={`${areaLocation}:${restoredChat}`} path={path} subareaId={areaId} onLocate={locateMessage}
-      composerOnly={composerOnly}
+      composerOnly={composerOnly} positions={composerPositions}
       composerHost={primary && areaId && detailArea === areaId && operations === "tasks" ? detailFooter : null}
       renderSubarea={areaId ? undefined : id => {
         const task = taskById.get(id);
         return task && <SubareaEntry task={task} context={subareas} />;
       }}
-      channelName={areaId ? activeTask?.title : channel?.name} readOnly={scopeArchived} members={members.data ?? emptyMembers}
+      channelName={areaId ? taskById.get(areaId)?.title : channel?.name} readOnly={scopeArchived} members={members.data ?? emptyMembers}
       changes={scope && !scopeArchived ? { ...scope, scopeRevision: projectRevision + channelRevision } : undefined}
       receiptRevision={revision("task", scope) + revision("decision", scope) + revision("turn", scope)}
       policyRevision={revision("policy", scope)}

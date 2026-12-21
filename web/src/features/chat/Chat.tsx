@@ -1,5 +1,5 @@
 import { TaskMark } from "../operations/StatusMark";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ApiError, errorText, getAnswerPath, pendingWrites, readLocal, request, streamKey, writeLocal } from "../../api/client";
@@ -102,6 +102,8 @@ function MemberNoticeText({ content, created, creator, onRecipient }: {
   return <>{parts}</>;
 }
 
+export type ComposerPosition = Pick<HTMLTextAreaElement, "selectionStart" | "selectionEnd" | "selectionDirection" | "scrollTop">;
+
 type Props = {
   channelName?: string;
   administratorId?: string;
@@ -117,6 +119,7 @@ type Props = {
   policyRevision?: number;
   visible: boolean;
   composerOnly?: boolean;
+  positions?: Map<string, ComposerPosition>;
   composerHost?: HTMLElement | null;
   layoutSignal?: string;
   inbox?: InboxChannel;
@@ -145,7 +148,7 @@ type Props = {
 export function Chat({
   channelName, administratorId, path, subareaId, onLocate, renderSubarea, members, messageRevision,
   changes,
-  receiptRevision = 0, policyRevision = 0, visible, composerOnly, composerHost, layoutSignal, inbox, onRead, readOnly = false,
+  receiptRevision = 0, policyRevision = 0, visible, composerOnly, composerHost, positions, layoutSignal, inbox, onRead, readOnly = false,
   jump, mention, decisionsByMessage, answersByMessage, onAnswerHistory, onSubareaHistory, activity, activityFresh = false,
   uploads, onUpload, onRetryUpload, onRemoveUpload,
   onDecision, onAnswer,
@@ -217,6 +220,22 @@ export function Chat({
     if (seen && inbox) onRead?.(inbox);
   }, [seen, inbox?.through_message_id, onRead]);
   const textarea = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const input = textarea.current;
+    if (!positions || !input || readOnly) return;
+    const saved = positions.get(draftKey);
+    if (saved && input.value) {
+      input.setSelectionRange(saved.selectionStart, saved.selectionEnd, saved.selectionDirection);
+      input.scrollTop = saved.scrollTop;
+    }
+    return () => {
+      if (!input.value) positions.delete(draftKey);
+      else {
+        const { selectionStart, selectionEnd, selectionDirection, scrollTop } = input;
+        positions.set(draftKey, { selectionStart, selectionEnd, selectionDirection, scrollTop });
+      }
+    };
+  }, [draftKey, positions, composerHost, readOnly]);
   const fileInput = useRef<HTMLInputElement>(null);
   const fileMenuWrap = useRef<HTMLDivElement>(null);
   const fileButton = useRef<HTMLButtonElement>(null);
@@ -519,7 +538,9 @@ export function Chat({
   const arranging = feed.items.some(message => message.route?.status === "pending" && !message.route.steer_state);
   const actionLabel = pending && !writing ? (retryAnswer ? "重试原答复" : "重试原消息")
     : writing ? "发送中…" : answering ? "发送答复" : "发送";
-  const placeholder = composerOnly || composerHost ? "在子区补充要求或询问进展…" : subareaId ? "给子区负责人发消息" : channelName ? `给 #${channelName} 发消息` : "给频道发消息";
+  const destination = subareaId ? channelName || inbox?.subarea_name || "当前子区" : channelName ? `#${channelName}` : "当前频道";
+  const address = `发到 ${destination}`;
+  const placeholder = subareaId ? `给「${destination}」负责人发消息` : `给 ${destination} 发消息`;
   const hasContext = draft.quote || draft.references?.length || plainMention || draft.recipients.length || draft.attachments?.length ||
     uploads.length || (pending && !writing) || failure;
 
@@ -694,7 +715,7 @@ export function Chat({
       </div>}
       {timeline.failure && <p role="alert">{timeline.failure}</p>}
       {readOnly ? <p className="channel-read-only" role="status">{subareaId ? "此子区" : "此频道"}只读，恢复归档后可继续协作。</p> :
-        <form className="message-composer" data-dragging={dragging || undefined} onSubmit={submit} onDragOver={event => {
+        <form className="message-composer" aria-label={address} data-dragging={dragging || undefined} onSubmit={submit} onDragOver={event => {
           if (!event.dataTransfer.types.includes("Files")) return;
           event.preventDefault();
           event.dataTransfer.dropEffect = "copy";
@@ -821,6 +842,7 @@ export function Chat({
             </div>}
             {failure && <p role="alert">{failure}</p>}
           </div>}
+          {(drafted || hasContext || writing) && <div className="composer-destination">{address}</div>}
           <div className="composer-line">
             <div className="composer-file-wrap" ref={fileMenuWrap}>
               <button ref={fileButton} type="button" className="icon-button" aria-label="文件" data-tip="文件"
@@ -847,7 +869,8 @@ export function Chat({
               if (input.files?.length) onUpload(input.files);
               input.value = "";
             }} />
-            <textarea ref={textarea} aria-label={composerOnly ? "子区消息" : "消息"} value={draft.content} placeholder={placeholder} rows={1} onKeyDown={handleKey}
+            <textarea ref={textarea} aria-label={composerOnly ? "子区消息" : "消息"} aria-description={address}
+              value={draft.content} placeholder={!draft.content && (hasContext || writing) ? "写消息" : placeholder} rows={1} onKeyDown={handleKey}
               aria-controls={memberPicker ? "mention-choices" : taskPicker ? "task-reference-choices" : undefined}
               aria-activedescendant={selected >= 0 ? `${memberPicker ? "mention" : "task-ref"}-${selected}` : undefined}
               onPaste={event => {
@@ -866,8 +889,9 @@ export function Chat({
                 const next = { ...draft, content, ordinary: content ? draft.ordinary : undefined };
                 storeDraft({ ...next, quote: matchAnswer(path, next, feed.items.at(-1), decisionsByMessage) });
               }} />
-            <button className="icon-button composer-send" disabled={!canSend} aria-label={actionLabel} data-tip={actionLabel}>
-              {pending && !writing ? actionLabel : <Icon name="up" size={16} />}
+            <button className="icon-button composer-send" disabled={!canSend} aria-label={actionLabel}
+              aria-description={`${address}。Enter 提交，Shift+Enter 换行`} data-tip={`${actionLabel} · Enter 提交，Shift+Enter 换行`}>
+              {pending || writing || answering ? actionLabel : <Icon name="up" size={16} />}
             </button>
           </div>
         </form>}

@@ -899,11 +899,15 @@ describe("原生工作台", () => {
     fireEvent.click(await dialog.findByRole("button", { name: /修复旧版 CSV 导出列顺序/ }));
     const area = within(await screen.findByRole("region", { name: "当前子区" }));
     const input = () => screen.getByRole("textbox", { name: "消息" });
+    expect(input()).toHaveAccessibleDescription("发到 修复旧版 CSV 导出列顺序");
     fireEvent.change(input(), { target: { value: "保留原话" } });
+    (input() as HTMLTextAreaElement).setSelectionRange(1, 3);
     fireEvent.click(area.getByRole("button", { name: "详情" }));
     const footer = await screen.findByRole("group", { name: "子区讨论" });
     expect(footer).toContainElement(input());
     expect(input()).toHaveValue("保留原话");
+    expect(input()).toMatchObject({ selectionStart: 1, selectionEnd: 3 });
+    expect(within(footer).getByText("发到 修复旧版 CSV 导出列顺序")).toBeVisible();
     fireEvent.change(input(), { target: { value: "已修改" } });
     fireEvent.click(screen.getByRole("button", { name: "关闭详情" }));
     expect(input()).toHaveValue("已修改");
@@ -917,6 +921,8 @@ describe("原生工作台", () => {
     fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
     fireEvent.click(await screen.findByRole("button", { name: /修复旧版 CSV 导出列顺序 ·/ }));
     const footer = within(await screen.findByRole("group", { name: "子区讨论" }));
+    expect(footer.getByRole("form", { name: "发到 修复旧版 CSV 导出列顺序" })).toBeVisible();
+    expect(main).toHaveAccessibleDescription("发到 #告警");
     expect(screen.getAllByRole("region", { name: "消息时间线" })).toHaveLength(1);
     fireEvent.change(footer.getByRole("textbox"), { target: { value: "补充移动端适配" } });
     fireEvent.click(footer.getByRole("button", { name: "发送" }));

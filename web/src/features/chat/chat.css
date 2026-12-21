@@ -476,8 +476,20 @@
     background-color var(--motion-fast) var(--motion-ease);
 }
 .message-composer:focus-within {
-  border-color: var(--color-field-stroke-hover);
+  border-color: var(--color-indicator);
   background: var(--color-composer);
+}
+.composer-destination {
+  padding: 6px 12px 0;
+  color: var(--color-secondary);
+  font-size: var(--text-meta);
+  line-height: 18px;
+  overflow-wrap: anywhere;
+  max-height: 60px;
+  overflow-y: auto;
+}
+@media (forced-colors: active) {
+  .message-composer:focus-within { outline: 2px solid Highlight; }
 }
 .message-composer[data-dragging="true"] {
   border-color: var(--color-brand);
