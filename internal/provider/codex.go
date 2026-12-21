@@ -479,9 +479,13 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 			case `"modelNotFound"`, `"model_not_found"`:
 				r.Reason = "当前 Codex 账户无法使用所选模型，请选择该账户支持的模型"
 			}
-		}
-		if !compact && t.terminal.Error != nil {
-			r.Provider = modelEvidence(codexModelFailure(t.terminal.Error.CodexErrorInfo))
+			outcome := codexModelFailure(t.terminal.Error.CodexErrorInfo)
+			if reason := modelLimitReason(outcome); reason != "" {
+				r.Reason = reason
+			}
+			if !compact {
+				r.Provider = modelEvidence(outcome)
+			}
 		}
 	case "interrupted":
 		r.State = domain.RunAborted

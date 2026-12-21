@@ -25,7 +25,12 @@ type ViewProps = { context: PanelContext; write: Write };
 const install = { unchecked: "待检测", missing: "未找到", installed: "已安装", incompatible: "不兼容" };
 const account = { unknown: "未知", logged_in: "已登录", logged_out: "未登录", not_required: "无需登录" };
 const connectivity = { unchecked: "未检测", available: "可用", unavailable: "不可用", limited: "受限" };
-const modelOutcomes = { model_response: "模型已响应", model_network_failure: "模型网络异常", model_rate_limited: "模型请求被限流" };
+const modelOutcomes = {
+  model_response: "模型已响应", model_network_failure: "模型网络异常", model_rate_limited: "模型请求被限流",
+  model_quota_exhausted: "账号额度已用尽", model_credits_exhausted: "账号可用积分不足",
+  model_key_spend_limited: "密钥已达到消费上限", model_project_spend_limited: "服务商项目已达到消费上限",
+  model_organization_spend_limited: "服务商组织已达到消费上限", model_gateway_spend_limited: "服务商网关已达到消费上限",
+};
 const capabilities = [
   ["resume", "继续会话"], ["append_input", "追加输入"], ["mcp", "MCP"],
   ["compact", "压缩"], ["usage", "用量"], ["sandbox", "沙箱"],
@@ -406,6 +411,7 @@ function ProviderDetail({ installation, status, discovered, write }: {
         <summary>检测详情与回执</summary>
         <Facts rows={[
           ["模型连通性事件", observed && modelOutcomes[observed.outcome]], ["模型观测时间", timestamp(observed?.observed_at)],
+          ["额度重置时间", timestamp(observed?.resets_at)],
           ["能力", <div className="ops-abilities">{capabilities.map(([key, label]) =>
             <span key={key}>{label}：{status.capabilities[key] ? "支持" : "未证实支持"}</span>)}</div>],
           ["原生执行", status.native_execution && (status.native_execution.ready ? "启动条件满足，执行后核验内核回执" : status.native_execution.reason)],

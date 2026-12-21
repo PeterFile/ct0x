@@ -42,6 +42,8 @@ type claudeFrame struct {
 	Subtype      string                      `json:"subtype"`
 	SessionID    string                      `json:"session_id"`
 	RequestID    string                      `json:"request_id"`
+	Error        json.RawMessage             `json:"error"`
+	Limit        json.RawMessage             `json:"rate_limit_info"`
 	IsError      bool                        `json:"is_error"`
 	Result       string                      `json:"result"`
 	Response     json.RawMessage             `json:"response"`
@@ -69,7 +71,41 @@ type claudeModelUsage struct {
 	ContextWindow            int64           `json:"contextWindow"`
 }
 
+type claudeLimit struct {
+	Status        string
+	RateLimitType string
+	ErrorCode     string
+	ResetsAt      int64
+}
+
+func (l claudeLimit) failure(assistantError string) *domain.ProviderRunEvidence {
+	if assistantError != "" && assistantError != "rate_limit" && assistantError != "billing_error" {
+		return nil
+	}
+	if l.Status != "rejected" && assistantError != "rate_limit" {
+		return nil
+	}
+	outcome := domain.ModelRateLimited
+	if l.Status == "rejected" {
+		switch {
+		case l.ErrorCode == "credits_required":
+			outcome = domain.ModelCreditsExhausted
+		case l.RateLimitType == "five_hour", l.RateLimitType == "seven_day", l.RateLimitType == "seven_day_opus", l.RateLimitType == "seven_day_sonnet":
+			outcome = domain.ModelQuotaExhausted
+		}
+	}
+	e := modelEvidence(outcome)
+	if l.Status == "rejected" && l.ResetsAt > 0 {
+		reset := time.Unix(l.ResetsAt, 0).UTC()
+		if reset.Year() >= 1970 && reset.Year() <= 9999 {
+			e.ResetsAt = &reset
+		}
+	}
+	return e
+}
+
 type claudeTurnResult struct {
+	failure *domain.ProviderRunEvidence
 	adapterResult
 	calls               []domain.UsageCall
 	accounting          *domain.InferenceAccounting
@@ -142,6 +178,8 @@ func (c *claudeConnection) initialize() (claudeInitInfo, error) {
 func (c *claudeConnection) runTurn(req domain.RunRequest) (claudeTurnResult, error) {
 	var out claudeTurnResult
 	var calls claudeCallStream
+	var limit claudeLimit
+	var assistantError string
 	if cancelRequested(c.cancel) {
 		out.state = domain.RunAborted
 		return out, nil
@@ -203,6 +241,7 @@ func (c *claudeConnection) runTurn(req domain.RunRequest) (claudeTurnResult, err
 		if frame.SessionID != "" && c.sessionID == "" && c.validSessionID(frame.SessionID) {
 			c.sessionID = frame.SessionID
 		}
+		rootFrame := frame.ParentToolID == "" && frame.SessionID == c.sessionID && c.sessionID != ""
 		switch frame.Type {
 		case "control_request", "control_cancel_request":
 			if err := questions.control(c, &req, frame, raw); err != nil {
@@ -210,13 +249,30 @@ func (c *claudeConnection) runTurn(req domain.RunRequest) (claudeTurnResult, err
 			}
 		case "system":
 			if frame.Subtype == "init" && c.validSessionID(frame.SessionID) {
+				if c.sessionID != frame.SessionID {
+					limit, assistantError = claudeLimit{}, ""
+				}
 				c.sessionID = frame.SessionID
 			}
 		case "stream_event":
-			if frame.ParentToolID == "" && frame.SessionID == c.sessionID && c.sessionID != "" {
+			if rootFrame {
 				calls.observe(&frame, &req)
 			}
+		case "rate_limit_event":
+			if rootFrame {
+				var info claudeLimit
+				if json.Unmarshal(frame.Limit, &info) == nil {
+					limit = info
+				}
+			}
 		case "assistant":
+			if rootFrame {
+				assistantError = ""
+				_ = json.Unmarshal(frame.Error, &assistantError)
+				if assistantError == "" {
+					limit = claudeLimit{}
+				}
+			}
 			if err := c.handleAssistant(frame); err != nil {
 				return out, err
 			}
@@ -233,6 +289,9 @@ func (c *claudeConnection) runTurn(req domain.RunRequest) (claudeTurnResult, err
 				return out, err
 			}
 		case "result":
+			if !rootFrame {
+				limit, assistantError = claudeLimit{}, ""
+			}
 			if c.validSessionID(frame.SessionID) {
 				c.sessionID = frame.SessionID
 			}
@@ -262,7 +321,13 @@ func (c *claudeConnection) runTurn(req domain.RunRequest) (claudeTurnResult, err
 				out.state = domain.RunFailed
 				out.exitCode = 0
 				out.reason = "Claude Code 报告执行失败"
-				if len(questions.requests) == 0 && strings.Contains(strings.ToLower(out.text), "prompt_cache_key") {
+				if out.failure = limit.failure(assistantError); out.failure != nil {
+					out.reason = modelLimitReason(out.failure.Outcome)
+					out.text = ""
+				} else if assistantError == "billing_error" {
+					out.reason = "账号计费异常，请检查余额与付款设置"
+					out.text = ""
+				} else if len(questions.requests) == 0 && strings.Contains(strings.ToLower(out.text), "prompt_cache_key") {
 					out.promptCacheRejected = true
 				}
 			} else {

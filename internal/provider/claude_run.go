@@ -599,6 +599,7 @@ func (p *Provider) runClaudeOnce(ctx context.Context, selection domain.ProviderS
 		return r, false, protocolError
 	}
 	r.State, r.Text, r.Reason = res.state, res.text, res.reason
+	r.Provider = res.failure
 	r.Usage, r.ContextWindow = res.usage, res.contextWindow
 	r.UsageCalls, r.Accounting = res.calls, res.accounting
 	if len(res.calls) > 0 {
