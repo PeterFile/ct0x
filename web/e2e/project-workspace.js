@@ -52,10 +52,9 @@ async page => {
   const settings = page.getByRole("dialog", { name: "频道设置" });
   const recipient = settings.getByRole("combobox", { name: "默认接话人" });
   await recipient.waitFor();
-  await recipient.press("Space");
-  await recipient.getByRole("option", { name: "项目成员", exact: true }).waitFor({ state: "attached" });
-  await page.keyboard.press("Escape");
-  if (!await recipient.evaluate(select => select.selectedOptions[0]?.textContent === "项目成员")) throw Error("新建项目没有沿用预设接话人");
+  await recipient.locator("option:checked").filter({ hasText: /^频道管理员$/ }).waitFor({ state: "attached" });
+  if (!await recipient.evaluate(select => select.value && !select.disabled && !select.selectedOptions[0].disabled &&
+      !Array.from(select.options).some(option => option.textContent === "项目成员"))) throw Error("频道管理员不可用或预设模板被误当成成员");
   if (await page.getByText(/工作区访问|越级授权预览/).count() || unexpected.length) {
     throw new Error("出现多余的审批或派工请求");
   }
