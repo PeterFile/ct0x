@@ -9,7 +9,7 @@ async page => {
       unexpected.push(path);
     }
   });
-  await button("打开已有文件夹").click();
+  await page.getByRole("button", { name: /^(从文件夹创建|打开已有文件夹)$/ }).click();
   await page.getByLabel("名称", { exact: true }).fill("工作区试验");
   await button("浏览本机目录").click();
   await page.getByLabel("绝对路径").fill(folder);

@@ -18,7 +18,9 @@ async page => {
     const box = await tip.boundingBox();
     if (!box || box.x < 0 || box.y < 0 || box.x + box.width > 1280 || box.y + box.height > 800) throw Error(name + "提示超出窗口");
   };
-  await checkTip("收件箱", "below");
+  const inbox = button(page, "收件箱");
+  await inbox.hover();
+  if (await inbox.getAttribute("title") || await inbox.getAttribute("data-tip") || !await inbox.getByText("收件箱", { exact: true }).isVisible()) throw Error("已具名的收件箱不应再有同名提示");
   await page.screenshot({ path: "inbox-tip.png" });
   await checkTip("文件", "above");
   await page.screenshot({ path: "composer-tip.png" });
