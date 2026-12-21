@@ -140,7 +140,10 @@ it("按处理优先级分组，保留关键字搜索并移除状态选单", asyn
   const list = within(await screen.findByRole("region", { name: "任务列表" }));
   expect(await list.findByRole("button", { name: "修复导出排序 · 进行中" })).toBeVisible();
   expect(list.queryByText("v2")).toBeNull();
-  expect(list.getByText("修复导出排序")).toHaveAttribute("title", "修复导出排序 · 进行中 · 林青");
+  const row = list.getByRole("button", { name: "修复导出排序 · 进行中" });
+  expect(row).toHaveAttribute("data-tip", expect.stringMatching(/^修复导出排序 · 进行中 · 负责人 林青 · 创建于 /));
+  expect(row).toHaveAccessibleDescription(row.dataset.tip);
+  expect(row.querySelector("time")).toHaveAttribute("datetime", items[0].created_at);
   const group = list.getByText("待你处理").closest("details");
   expect(group).toHaveAttribute("open");
   fireEvent.click(list.getByText("待你处理"));
@@ -158,8 +161,10 @@ it("按处理优先级分组，保留关键字搜索并移除状态选单", asyn
   expect(list.getByText("修复导出排序")).toBeVisible();
   expect(list.queryByText("待你处理")).toBeNull();
   fireEvent.change(search, { target: { value: "无匹配" } });
-  expect(list.getByText("没有匹配“无匹配”的任务。")).toBeVisible();
+  expect(list.getByText("本页任务与待办无匹配")).toBeVisible();
+  expect(search).toHaveValue("无匹配");
   fireEvent.click(list.getByRole("button", { name: "查看全部" }));
+  expect(search).toHaveFocus();
   expect(search).toHaveValue("");
   expect(list.getByRole("button", { name: "修复导出排序 · 进行中" })).toBeVisible();
 
@@ -256,6 +261,12 @@ it("任务列表支持右键与键盘上下文菜单，可引用、定位原话�
   expect(rowWithoutOrigin).not.toHaveAttribute("data-menu-open");
   expect(rowWithoutOrigin).toHaveFocus();
 
+  const trigger = screen.getByRole("button", { name: "任务操作 补齐统计脚本" });
+  fireEvent.click(trigger);
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  expect(trigger).toHaveFocus();
+
   fireEvent.keyDown(rowWithoutOrigin, { key: "ContextMenu" });
   expect(screen.getByRole("menu", { name: "任务 补齐统计脚本 操作" })).toBeVisible();
   fireEvent.click(screen.getByRole("menuitem", { name: "查看任务详情" }));
@@ -291,6 +302,9 @@ it("待办与任务共用分组和筛选，关联任务去重且保留详情入�
   expect(list.getByText("归档").closest("details")).toHaveTextContent("已结束");
   expect(list.getByText("导出").closest("details")).toHaveTextContent("进行中");
   expect(list.getByText("核对").closest("details")).toHaveTextContent("待你处理");
+  expect(list.getByText("核对").closest("button")).toHaveTextContent("关联任务");
+  expect(list.getByText("记下想法").closest(".todo-row")).toHaveTextContent("待办");
+  expect(list.queryByRole("button", { name: "任务操作 核对" })).toBeNull();
   expect(list.queryByText("频道待办")).toBeNull();
   expect(list.queryByText("管理员验收导出")).toBeNull();
   fireEvent.change(list.getByRole("searchbox"), { target: { value: "管理员验收" } });
@@ -300,6 +314,21 @@ it("待办与任务共用分组和筛选，关联任务去重且保留详情入�
   expect(list.queryByText("记下想法")).toBeNull();
   fireEvent.click(list.getByRole("button", { name: "核对 · 已受阻" }));
   expect(await screen.findByRole("region", { name: "任务详情" })).toBeVisible();
+});
+
+it("两类来源都已成功读取时才显示空列表，归档后隐藏创建入口", async () => {
+  const scope = { project_id: "p", channel_id: "c" };
+  const request = vi.fn(async (path: string) => {
+    if (path.endsWith("/todos")) throw { problem: { message: "暂时不可用" } };
+    return { items: [] };
+  });
+  const view = render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("待办读取失败");
+  expect(screen.queryByText("本频道暂无任务或待办")).toBeNull();
+  request.mockResolvedValue({ items: [] });
+  view.rerender(<OperationsPanel section="tasks" scope={scope} revision={1} members={[]} request={request as ApiRequest} readOnly />);
+  expect(await screen.findByText("本频道暂无任务或待办")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "新建任务" })).toBeNull();
 });
 
 it("暂停请求与失败进入待处理，长列表可展开全部结束记录", async () => {
@@ -314,6 +343,14 @@ it("暂停请求与失败进入待处理，长列表可展开全部结束记录"
   expect(needs).toHaveTextContent("暂停中的工作");
   expect(needs).toHaveTextContent("异常工作");
   expect(screen.queryByText("进行中")).toBeNull();
+  expect(screen.queryByText("完结4")).toBeNull();
+  fireEvent.click(screen.getByText("已结束"));
+  const search = screen.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "完结" } });
+  expect(screen.getByText("完结4")).toBeVisible();
+  fireEvent.change(search, { target: { value: "" } });
+  expect(screen.getByText("已结束").closest("details")).not.toHaveAttribute("open");
+  fireEvent.click(screen.getByText("已结束"));
   expect(screen.queryByText("完结4")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "再显示 2 项" }));
   expect(screen.getByText("完结4")).toBeVisible();

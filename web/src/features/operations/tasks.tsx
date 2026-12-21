@@ -3,7 +3,7 @@ import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef
 import { MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
-import { formatShortDateTime } from "../../ui/format";
+import { formatDateTime, formatShortDateTime } from "../../ui/format";
 import { DecisionCard } from "../inbox/Inbox";
 import type {
   Attempt, AttemptInput, ChannelTodo, Decision, Member, Scope,
@@ -41,13 +41,17 @@ type ViewProps = { context: PanelContext; write: Write };
 type TaskProps = ViewProps & { path: string; task: TaskDetails };
 type TaskMenu = { task: Task; x: number; y: number; trigger: HTMLButtonElement | null };
 
+function quoteLabel(context: PanelContext) {
+  return context.taskDraftTarget ? `引用到“${context.taskDraftTarget}”草稿` : "在频道引用任务";
+}
+
 function buildTaskMenuGroups(task: Task, originMessage: string | undefined, context: PanelContext, onOpen: () => void): ContextMenuGroup[] {
   return [
     [{ id: "open", label: "查看任务详情", icon: "tasks", onSelect: onOpen }],
     [
       ...(context.onDiscussTask ? [{
         id: "quote",
-        label: "在频道引用任务",
+        label: quoteLabel(context),
         icon: "reply" as const,
         onSelect: () => context.onDiscussTask?.({ id: task.id, title: task.title }),
       }] : []),
@@ -91,12 +95,14 @@ export function Tasks({ context, write }: ViewProps) {
   const channel = channelPath(context.scope as Scope);
   const path = channel + "/tasks";
   const createPath = channel + "/subareas";
-  const page = usePage<Task>(context, path);
+  const page = usePage<Task>(context, path, undefined, false, "下一页任务");
   const todos = useCatalog<ChannelTodo>(channel + "/todos", context.revision, context.request);
   const localDrafts = useTaskDrafts();
   const drafts = context.taskDrafts ?? localDrafts;
-  const [selected, setSelected] = useState<string | null | undefined>(context.focusedTask ?? (!context.focusedDecision && drafts.items.has(createPath) ? null : undefined));
+  const [selected, setSelected] = useState<string | null | undefined>(context.focusedTask ?? (!context.readOnly && !context.focusedDecision && drafts.items.has(createPath) ? null : undefined));
   const [keyword, setKeyword] = useState("");
+  const search = useRef<HTMLInputElement>(null);
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [taskMenu, setTaskMenu] = useState<TaskMenu | null>(null);
   const taskPath = selected ? path + "/" + id(selected) : undefined;
   const detail = useRead<TaskDetails>(context, taskPath);
@@ -105,16 +111,29 @@ export function Tasks({ context, write }: ViewProps) {
     setTaskMenu(null);
   }, [path]);
 
+  useEffect(() => {
+    if (context.focusedDecision) setCollapsed(current => {
+      const next = new Set(current);
+      next.delete("待你处理");
+      next.delete("filter:待你处理");
+      return next;
+    });
+  }, [context.focusedDecision]);
+
   function openTaskContextMenu(item: Task, event: MouseEvent<HTMLButtonElement>) {
     event.preventDefault();
     setTaskMenu({ task: item, x: event.clientX, y: event.clientY, trigger: event.currentTarget });
   }
 
+  function showTaskMenu(item: Task, trigger: HTMLButtonElement) {
+    const rect = trigger.getBoundingClientRect();
+    setTaskMenu({ task: item, x: rect.left + 12, y: rect.bottom - 4, trigger });
+  }
+
   function handleTaskRowKeyDown(item: Task, event: KeyboardEvent<HTMLButtonElement>) {
     if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
     event.preventDefault();
-    const rect = event.currentTarget.getBoundingClientRect();
-    setTaskMenu({ task: item, x: rect.left + 12, y: rect.bottom - 4, trigger: event.currentTarget });
+    showTaskMenu(item, event.currentTarget);
   }
 
   const membersById = new Map<string, Member>(context.members.map(member => [member.id, member]));
@@ -158,6 +177,8 @@ export function Tasks({ context, write }: ViewProps) {
     groups.get(group)?.push(item);
   }
   const [showClosed, setShowClosed] = useState(false);
+  const loaded = page.data && todos.data && !page.error && !todos.error;
+  const empty = loaded && !rows.length && !context.decisionGroup && !page.before && !page.data?.next_cursor;
 
   function taskRows(items: typeof rows) {
     return <ul className="ops-pick">
@@ -169,17 +190,28 @@ export function Tasks({ context, write }: ViewProps) {
         const owner = task?.assignee_member_id && membersById.get(task.assignee_member_id)?.name;
         const label = `${item.title} · ${item.label}`;
         const linked = taskId && linkedTitles.get(taskId)?.filter(title => title !== item.title);
+        const info = [label, owner && `负责人 ${owner}`, ...(linked || []), created && `创建于 ${formatDateTime(item.created)}`].filter(Boolean).join(" · ");
+        const kind = task ? undefined : taskId ? "关联任务" : "待办";
         const content = <span>
           <StatusMark state={item.state} />
-          <span className="ops-pick-title" title={[label, owner, ...(linked || [])].filter(Boolean).join(" · ")}>{item.title}</span>
-          {created && <time aria-hidden="true" dateTime={item.created} title={created}>{compactTime(item.created!, created)}</time>}
+          <span className="ops-pick-title">{item.title}</span>
+          {kind && <span className="task-row-note">{kind}</span>}
+          {!["running", "queued", "completed", "stopped"].includes(item.state) && <span className="task-row-note">
+            {item.state === "waiting_answer" ? "需答" : item.label}
+          </span>}
+          {created && <time dateTime={item.created}>{compactTime(item.created!, created)}</time>}
         </span>;
-        return <li key={key}>{taskId ?
-          <button type="button" aria-label={label} aria-pressed={selected === taskId} data-menu-open={taskMenu?.task.id === taskId || undefined}
+        return <li className="task-row" key={key}>{taskId ?
+          <button type="button" aria-label={label} aria-description={kind ? `${kind} · ${info}` : info} data-tip={info}
+            aria-pressed={selected === taskId} data-menu-open={taskMenu?.task.id === taskId || undefined}
             onClick={() => setSelected(taskId)}
             onContextMenu={task && (event => openTaskContextMenu(task, event))}
             onKeyDown={task && (event => handleTaskRowKeyDown(task, event))}>{content}</button> :
-          <div className="todo-row" role="group" aria-label={label}>{content}</div>}</li>;
+          <div className="todo-row" role="group" tabIndex={0} aria-label={label} aria-description={`待办 · ${info}`} data-tip={info}>{content}</div>}
+          {task && <button type="button" className="task-row-menu icon-button" aria-label={`任务操作 ${task.title}`}
+            data-tip="任务操作" aria-haspopup="menu" aria-expanded={taskMenu?.task.id === task.id}
+            onClick={event => showTaskMenu(task, event.currentTarget)}><Icon name="more" size={15} /></button>}
+        </li>;
       })}
     </ul>;
   }
@@ -188,24 +220,39 @@ export function Tasks({ context, write }: ViewProps) {
     ? (taskMenu.task.origin_message_id || undefined) ?? (detail.data?.id === taskMenu.task.id ? detail.data.mandate?.origin_message_id : undefined)
     : undefined;
 
-  return <><RecordView listLabel="任务列表" detailLabel={selected ? "任务详情" : "新建任务"} createLabel="新建任务"
+  return <><RecordView listLabel="任务列表" detailLabel={selected ? "任务详情" : "新建任务"} createLabel={context.readOnly ? undefined : "新建任务"} showCreateLabel={!!empty}
     selected={selected} onSelect={setSelected} toolbar={
       <div className="task-list-toolbar">
         <div className="task-list-search">
           <Icon name="search" size={14} />
-          <input type="search" aria-label="筛选任务" placeholder="筛选任务…" value={keyword}
+          <input ref={search} type="search" aria-label="筛选任务" aria-description="本页任务与待办" placeholder="筛选本页任务与待办" value={keyword}
             onChange={event => setKeyword(event.currentTarget.value)} />
+          {q && <span className="task-filter-scope">本页</span>}
         </div>
       </div>
     } list={<>
-      {todos.error && <p role="alert">待办读取失败：{todos.error}</p>}
+      {context.readOnly && <p className="muted">已归档，任务只读。</p>}
+      {todos.error ? <p role="alert">待办读取失败：{todos.error}</p> : !todos.data && <p role="status">正在读取待办…</p>}
+      {page.error ? <p role="alert">任务读取失败：{page.error}</p> : !page.data && <p role="status">正在读取任务…</p>}
+      {loaded && q && !filteredItems.length && <div className="task-empty-filter">
+        <p className="muted">本页任务与待办无匹配</p>
+        <button type="button" className="button-link" onClick={() => { setKeyword(""); search.current?.focus(); }}>查看全部</button>
+      </div>}
       {Array.from(groups, ([label, items]) => {
         const questions = label === "待你处理" ? context.decisionGroup : null;
         if (!items.length && !questions) return null;
         const limit = label === "已结束" && !q && !showClosed ? 3 : items.length;
+        const groupKey = q ? "filter:" + label : label;
+        const open = !collapsed.has(groupKey);
         return <section key={label} aria-label={label}>
-          <details className="task-group" open key={questions && context.focusedDecision || label}>
-            <summary>{label}</summary>
+          <details className="task-group" open={open} key={questions && context.focusedDecision || label}>
+            <summary onClick={event => {
+              event.preventDefault();
+              const next = new Set(collapsed);
+              if (open) next.add(groupKey);
+              else next.delete(groupKey);
+              setCollapsed(next);
+            }}>{label}{!open && !!questions && <span>{context.decisionSummary}</span>}</summary>
             {questions}
             {!!items.length && taskRows(items.slice(0, limit))}
             {items.length > limit && <button type="button" className="button-link task-show-more"
@@ -213,18 +260,14 @@ export function Tasks({ context, write }: ViewProps) {
           </details>
         </section>;
       })}
-      <Data data={page.data ?? (extra.length ? extra : undefined)} error={page.error}>
-        {rows.length > 0 && !filteredItems.length ? <div className="task-empty-filter">
-          <p className="muted">没有匹配“{trimmed}”的任务。</p>
-          <button type="button" className="button-link" onClick={() => setKeyword("")}>查看全部</button>
-        </div> : !rows.length && !context.decisionGroup && todos.data && <p className="ops-empty">当前频道没有任务。</p>}
-        {page.controls}
-      </Data>
+      {empty && !q && <p className="ops-empty">本频道暂无任务或待办</p>}
+      {page.controls}
       {context.receiptGroup}
     </>}>
     {taskPath ? <Data {...detail}>
       {detail.data && <TaskDetailsView key={detail.data.id} context={context} write={write} path={taskPath} task={detail.data} />}
-    </Data> : <CreateTaskForm context={context} write={write} path={createPath} drafts={drafts} onSelect={setSelected} />}
+    </Data> : context.readOnly ? <p>已归档，任务草稿只读。</p> :
+      <CreateTaskForm context={context} write={write} path={createPath} drafts={drafts} onSelect={setSelected} />}
   </RecordView>
   {taskMenu && <ContextMenu
     key={taskMenu.task.id}
@@ -465,7 +508,7 @@ function TaskDetailsView(props: TaskProps) {
       <section className="task-tools" hidden={!tools} aria-label="任务管理">
         <div className="button-row task-quick-actions">
           {context.onDiscussTask && <button type="button" className="button-link" onClick={() => context.onDiscussTask?.({ id: task.id, title: task.title })}>
-            <Icon name="reply" size={14} /> 在频道引用任务
+            <Icon name="reply" size={14} /> {quoteLabel(context)}
           </button>}
           {originMessage && context.onMessageJump && <button type="button" className="button-link" onClick={() => context.onMessageJump?.({
             project_id: task.project_id, channel_id: task.channel_id, message_id: originMessage,

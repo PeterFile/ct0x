@@ -664,6 +664,14 @@
   color: var(--color-placeholder);
   pointer-events: none;
 }
+.task-filter-scope {
+  position: absolute;
+  inset-inline-end: 10px;
+  font-size: var(--text-micro);
+  color: var(--color-secondary);
+  pointer-events: none;
+}
+.ops[data-section="tasks"] .task-list-search:has(.task-filter-scope) input { padding-inline-end: 40px; }
 .ops[data-section="tasks"] .task-list-search input {
   min-height: var(--control-height-sm);
   padding: 4px 10px 4px 30px;
@@ -692,16 +700,21 @@
   color: var(--color-heading);
 }
 .task-empty-filter {
-  display: grid;
-  justify-items: center;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   gap: var(--space-2);
-  padding: 20px 14px;
-  border-radius: var(--radius-control);
-  background: var(--color-surface);
-  border: var(--border-rule);
-  text-align: center;
+  padding-inline: var(--space-2);
   font-size: var(--text-compact);
 }
+.ops .channel-todos-count {
+  color: var(--color-secondary);
+  font-size: var(--text-meta);
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+.ops .task-group > summary > span { margin-inline-start: auto; font-weight: var(--weight-normal); }
 .ops .task-group {
   border: none;
   padding: 0;
@@ -734,6 +747,26 @@
   min-height: 30px;
   padding: 3px 8px;
   font-size: var(--text-compact);
+  border-radius: var(--radius-sm);
+}
+.task-row { display: flex; align-items: center; }
+.task-row > :first-child { flex: 1; min-width: 0; }
+.task-row .task-row-note {
+  flex: none;
+  font-size: var(--text-meta);
+  color: var(--color-secondary);
+}
+.ops[data-section=tasks] .task-group .task-row > :first-child > span { gap: var(--space-2); }
+.task-group .ops-pick .task-row-menu {
+  display: none;
+  width: 30px;
+  flex: none;
+  padding: 0;
+  justify-content: center;
+}
+@media (any-pointer: coarse), (hover: none) {
+  .task-group .ops-pick .task-row-menu { display: inline-flex; }
+  .task-group .ops-pick :is(button, .todo-row) { min-height: 36px; }
 }
 .ops .task-group .task-show-more {
   margin-inline-start: 30px;
@@ -741,7 +774,7 @@
   font-size: var(--text-compact);
 }
 .task-group .ops-pick button[data-menu-open=true] { background: var(--color-hover); }
-.task-group .ops-pick button > svg:last-child { display: none; }
+.task-group .ops-pick .task-row-menu > svg:last-child { margin: 0; transform: none; }
 .task-group .ops-pick-title {
   white-space: nowrap;
   overflow: hidden;
@@ -754,6 +787,7 @@
   font-size: var(--text-micro);
   color: var(--color-muted);
 }
+.task-row :is([aria-pressed=true], :focus-visible) time { color: var(--color-secondary); }
 .task-byline .ui-badge {
   display: inline-flex;
   align-items: center;
