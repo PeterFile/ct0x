@@ -24,7 +24,7 @@ export function SkillEditor({ context, write, onSaved, editor }: Props & { edito
       const result = await write.send<SkillSnapshot>("/api/v1/skills", "POST", body, {
         target: body.name + " · " + target, action: "保存频道技能草稿", receipt: "技能草稿已保存。",
       }, error => {
-        const { status } = failure(error);
+        const { status = 0 } = failure(error);
         rejected = status >= 400 && status < 500;
       });
       if (result) {
