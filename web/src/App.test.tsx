@@ -310,7 +310,8 @@ it("打开资料卡时不读取工作，通过更多菜单进入历史侧栏并�
 
   fireEvent.click(other);
   openMemberMore("成员工作记录");
-  expect(pane.getByRole("heading", { name: "林青 · 历史记录" })).toBeVisible();
+  expect(pane.getByRole("heading", { name: "林青 · 后端 · 工作记录" })).toBeVisible();
+  expect(pane.getAllByText("林青 · 后端")).toHaveLength(1);
   expect(await pane.findByText("暂无工作记录")).toBeVisible();
   expect(calls).toEqual([c("p1") + "/members/m2/work?limit=12"]);
 
@@ -383,11 +384,14 @@ it("从成员历史翻页后打开选中轮次的真实用量，并保留日志�
   expect(calls).toEqual([]);
   openMemberMore("成员工作记录");
   const pane = within(screen.getByRole("complementary", { name: "频道详情" }));
-  fireEvent.click(await pane.findByRole("button", { name: "查看更多" }));
+  fireEvent.click(await pane.findByRole("button", { name: "查看更早记录" }));
   const usage = await pane.findByRole("button", { name: "用量 · 昨天的讨论" });
   expect(calls).toHaveLength(2);
   expect(sender.querySelector("[data-mood]")).toBeNull();
-  expect(pane.getByRole("button", { name: "查看运行日志" })).toHaveFocus();
+  expect(pane.getByRole("region", { name: "较早工作记录" })).toHaveFocus();
+  expect(pane.getByRole("button", { name: "按此成员查看运行日志" })).toBeVisible();
+  expect(pane.getByRole("button", { name: "回到最新" })).toBeVisible();
+  expect(calls).not.toContain(base + "/me/session-logs?member_id=m1");
   fireEvent.click(usage);
   expect(await screen.findByRole("heading", { name: "用量" })).toHaveFocus();
   expect(screen.getByRole("combobox", { name: /按成员筛选/ })).toHaveValue(author.id);

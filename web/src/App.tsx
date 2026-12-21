@@ -7,7 +7,7 @@ import { useCatalog, useQuery } from "./api/queries";
 import type { AgentProfile, AnswerInput, Channel, Decision, EventType, InboxChannel, Member, Message, MessageResult, Project, ProviderStatus, Scope, ScopeDeleteReceipt, Task, Workspace } from "./api/types";
 import { MemberIdentities } from "./Avatar";
 import { MemberActivity } from "./features/members/MemberActivity";
-import { MemberWork, MemberWorkPanel } from "./features/members/MemberWork";
+import { MemberWork, MemberWorkPanel, MemberWorkTitle } from "./features/members/MemberWork";
 import { Icon } from "./Icon";
 import { useIconTips } from "./ui/useIconTips";
 import { QuotaMonitor } from "./features/accounts/QuotaMonitor";
@@ -907,15 +907,16 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         </div>}
       </div> : scopedPage ? operationPanel : contextPanel && contextPanel !== "history" && path && (contextPanel !== "member" || activeMember) ? <>
       <header className="im-context-header">
-        {memberPanel ? navigation : <>
+        {memberPanel ? navigation : contextPanel === "member" && activeMember ? <MemberWorkTitle member={activeMember} /> : <>
           <Icon name={contextPanel === "member" ? "journal" : contextPanel} />
-          <h2>{contextPanel === "member" && activeMember ? `${activeMember.name || "成员"} · 历史记录` : contextPanels[contextPanel]}</h2>
+          <h2>{contextPanels[contextPanel]}</h2>
         </>}
         {memberPanel && <div className="member-actions" ref={setMemberActions}>
           {channel && <button className="icon-button" type="button" data-tip="频道设置" aria-label="频道设置"
             onClick={() => manageChannel.current?.(channel)}><Icon name="settings" size={17} /></button>}
         </div>}
-        <button className="icon-button" aria-label={mobile ? "返回聊天" : "关闭详情"} onClick={closeContext}><Icon name="close" /></button>
+        <button className="icon-button" aria-label={mobile ? "返回聊天" : "关闭详情"}
+          aria-description={activeMember && "关闭成员工作记录"} onClick={closeContext}><Icon name="close" /></button>
       </header>
       {mobile && !treeVisible && contextId && treeAlerts}
       <div className="im-context-body" key={contextPanel === "member" && activeMember ? `${path}:member:${activeMember.id}` : `${path}:${panel}`}>
