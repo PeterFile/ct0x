@@ -13,6 +13,9 @@ func TestTemplateMemberBrowser(t *testing.T) {
 		t.Skip("设置 AW_RUN_TEMPLATE_MEMBER_E2E=1 检查模板与成员保存")
 	}
 	f := newFixture(t)
+	if _, err := f.s.ReprobeProviders(f.ctx); err != nil {
+		t.Fatal(err)
+	}
 	runChatBrowser(t, f.s, os.Getenv("AW_TEMPLATE_MEMBER_EVIDENCE"), "template-member")
 	profiles, err := f.s.Profiles(f.ctx, domain.PageQuery{})
 	if err != nil || len(profiles.Items) != 1 {
