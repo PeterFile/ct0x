@@ -18,6 +18,9 @@ import (
 
 func accountServer(t *testing.T, dir string) (*http.Server, func()) {
 	t.Helper()
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	db, err := store.Open(filepath.Join(dir, "workspace.db"))
 	if err != nil {
 		t.Fatal(err)
