@@ -835,6 +835,21 @@ describe("原生工作台", () => {
     expect(screen.getAllByText(pending.content)).toHaveLength(1);
   });
 
+  it("断线状态只在前景显示一次，恢复后未发草稿保留", async () => {
+    const { writes } = setup();
+    render(<App />);
+    const input = await openChannel();
+    const source = FakeSource.instances.at(-1)!;
+    act(() => source.onerror?.());
+    expect(await screen.findAllByText("连接中断，正在重连")).toHaveLength(1);
+    expect(screen.queryByText("正在重连")).toBeNull();
+    fireEvent.change(input, { target: { value: "离线保留" } });
+    act(() => source.onopen?.());
+    await waitFor(() => expect(screen.queryByText("连接中断，正在重连")).toBeNull());
+    expect(input).toHaveValue("离线保留");
+    expect(writes).toHaveLength(0);
+  });
+
   it("在频道引用 CSV 任务时只传背景，不指定执行任务", async () => {
     const { writes } = setup();
     render(<App />);

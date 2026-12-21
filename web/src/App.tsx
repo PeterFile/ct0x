@@ -682,6 +682,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       <div className="im-chat-summary">
         <Icon name="hash" size={22} />
         <h2 title={channel?.name}>{channel?.name ?? (projectId ? "项目频道" : "聊天")}</h2>
+        {scopeArchived && <span className="archive-label">已归档</span>}
         {channel?.description && <p title={channel.description}>{channel.description}</p>}
       </div>
       {showFullSubareaBar && <SubareaBar key={location} channelName={channel?.name} context={subareas} task={activeTask} onDetails={openTask} />}
@@ -763,7 +764,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       </nav>}
     </header>}
     chat={<>
-      {status === "offline" && <div className="connection-warning" role="status">连接中断，正在重连</div>}
       {path ? renderChat(primarySubareaId, true) :
         <div className="channel-empty">
           <Icon name={project ? "hash" : "folder"} size={38} />
@@ -800,7 +800,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       </header>
       <div className="im-context-body" key={contextPanel === "member" && activeMember ? `${path}:member:${activeMember.id}` : `${path}:${panel}`}>
         {memberPanel ? <Members path={path} actions={memberActions}
-            members={members.data ?? emptyMembers} error={members.error} profiles={profiles.data ?? []}
+            members={members.data ?? emptyMembers} error={members.error} loading={!members.data && !members.error}
+            onRetry={() => invalidate("member")} profiles={profiles.data ?? []}
             providers={providers.data ?? []} onMention={mentionMember} onMutation={() => { invalidate("member"); invalidate("decision"); }} /> :
           panel === "member" && activeMember ? <MemberWorkPanel member={activeMember} onClose={closeContext} /> :
           panel === "history" ? <HistorySearch path={path} members={members.data} channelName={channel?.name} revision={revision("message", scope)}
