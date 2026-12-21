@@ -47,14 +47,14 @@ async page => {
   const handback = detail.getByRole("region", { name: "报告与回交" });
   await delegation.getByText("核对周末样本", { exact: true }).waitFor();
   const report = handback.getByRole("article").filter({ hasText: "周末样本已核对" });
-  await report.getByText("查看技术标识").click();
+  await report.getByText("查看报告标识").click();
   await report.getByText("报告 ID", { exact: true }).waitFor();
-  await report.getByText("关联轮次", { exact: true }).waitFor();
+  await report.getByText("登记人轮次", { exact: true }).waitFor();
   if (Math.abs(await top(participants) - headY) > 1 || Math.abs(await top(composer) - footY) > 1) {
     throw Error("滚动协作记录时概览或输入框离开原位");
   }
   await page.screenshot({ path: "report-source.png" });
-  await report.getByText("查看技术标识").click();
+  await report.getByText("查看报告标识").click();
   await handback.getByLabel("回交说明").fill("两组样本已核对");
   if (await detail.getByText(/附上(委派|回交)成果版本/).count()) throw new Error("委派或报告仍要求成果版本");
   const posted = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/handbacks"));

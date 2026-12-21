@@ -1044,7 +1044,6 @@
   padding-block-start: 14px;
   border-block-start: var(--border-rule);
 }
-.ops[data-section="tasks"] .task-collab-card,
 .ops[data-section="tasks"] .task-item-card {
   padding: 10px 12px;
   background: var(--color-inset);
@@ -1052,54 +1051,15 @@
   border-radius: var(--radius-control);
   gap: 8px;
 }
-.ops[data-section="tasks"] :is(.task-collab-card, .task-item-card) + :is(.task-collab-card, .task-item-card) {
+.ops[data-section="tasks"] .task-item-card + .task-item-card {
   padding-block-start: 10px;
   border-block-start: var(--border-rule);
 }
-.task-collab-card .ops-author {
-  display: flex;
-  align-items: center;
-  flex-wrap: nowrap;
-  gap: 6px;
-  min-width: 0;
-}
-.task-collab-card .ops-author strong {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-compact);
-}
-.task-collab-card .ops-author small {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-  padding: 1px 6px;
-  border-radius: var(--radius-xs);
-  background: var(--color-surface);
-  border: var(--border-rule);
-  color: var(--color-secondary);
-  font-size: var(--text-micro);
-  line-height: 16px;
-  white-space: nowrap;
-}
-.task-collab-card .ops-author small:empty {
-  display: none;
-}
-.task-collab-card .ops-author time {
-  margin-inline-start: auto;
-  flex: none;
-  font-size: var(--text-micro);
-  color: var(--color-muted);
-  white-space: nowrap;
-}
-.ops[data-section="tasks"] .task-collab-text,
 .ops[data-section="tasks"] .task-item-prose {
   font-size: var(--text-small);
   line-height: var(--leading-body);
   color: var(--color-text);
 }
-.task-collab-card .ops-facts,
 .task-item-card .ops-facts {
   padding-top: 6px;
   border-top: var(--border-rule);

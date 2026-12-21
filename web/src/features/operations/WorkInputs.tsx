@@ -2,8 +2,7 @@ import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Icon } from "../../Icon";
 import { pendingWrites } from "../../api/client";
 import type { Task, TaskDetails, TaskWorkInput, WorkInput } from "../../api/types";
-import { formatDateTime, formatShortDateTime } from "../../ui/format";
-import { channelPath, Data, id, TechnicalFacts, usePage, type PanelContext, type Write } from "./shared";
+import { channelPath, Data, id, RecordTime, TechnicalFacts, usePage, type PanelContext, type Write } from "./shared";
 import type { TaskDrafts, WorkDraft } from "./task-draft";
 import "./work-inputs.css";
 
@@ -17,15 +16,6 @@ type Props = {
   assigned: boolean;
   refreshing: boolean;
 };
-
-function InputTime({ at }: { at: string }) {
-  const date = new Date(at);
-  if (!at || !(date.getUTCFullYear() > 1)) return <span>时间未检测</span>;
-  const stamp = formatDateTime(at) + " · " + at;
-  return <button type="button" className="button-link" aria-label={`记录于 ${stamp}`} data-tip={stamp} data-tip-on-click>
-    <time dateTime={at}>{formatShortDateTime(at)}</time>
-  </button>;
-}
 
 function Constraint({ label, text, revision }: { label: string; text?: string; revision?: number }) {
   if (!text && revision == null) return null;
@@ -176,7 +166,7 @@ export function WorkInputs({ context, task, tasks, drafts, write, path, assigned
       <div ref={history} role="region" aria-label="输入记录" tabIndex={-1}>
         <Data {...inputs} label="工作输入">
           {inputs.data?.items.length ? inputs.data.items.map(input => <article key={input.id}>
-            <header><span>任务版本 {input.task_revision ?? "待核实"}</span><InputTime at={input.created_at} /></header>
+            <header><span>任务版本 {input.task_revision ?? "待核实"}</span><RecordTime at={input.created_at} /></header>
             <p className="ops-prose task-item-prose">{input.content}</p>
             <Constraint label="原约束" text={input.before_constraint} revision={input.before_revision} />
             <Constraint label="新约束" text={input.constraint} revision={input.after_revision} />
