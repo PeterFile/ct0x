@@ -60,7 +60,8 @@ it("从项目入口浏览和切换目录，取消时不提交", async () => {
   function openPicker() {
     fireEvent.click(screen.getByRole("button", { name: "浏览本机目录" }));
     const dialog = screen.getByRole("dialog", { name: "选择本机目录" });
-    expect(within(dialog).getByText("本地节点")).toBeVisible();
+    expect(within(dialog).getByRole("heading", { name: "选择本机目录" })).toBeVisible();
+    expect(within(dialog).queryByRole("button", { name: "关闭目录选择" })).toBeNull();
     return dialog;
   }
 
@@ -76,17 +77,18 @@ it("从项目入口浏览和切换目录，取消时不提交", async () => {
   await within(dialog).findByRole("button", { name: "资料 + #?" });
   expect(within(dialog).getByLabelText("绝对路径")).toHaveValue(home);
   expect(within(dialog).getByRole("button", { name: "选择当前目录" })).toBeDisabled();
+  expect(within(dialog).getByRole("button", { name: "选择当前目录" })).toHaveAccessibleDescription("当前目录仅供浏览，不能选择。");
   expect(within(dialog).getByText(/只显示部分目录/)).toBeVisible();
   fireEvent.change(within(dialog).getByRole("textbox", { name: "绝对路径" }), { target: { value: "/protected" } });
   fireEvent.click(within(dialog).getByRole("button", { name: "前往" }));
   expect(await within(dialog).findByRole("alert")).toHaveTextContent("此目录不可浏览");
   fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
   await waitFor(() => expect(dialog).not.toBeVisible());
-  expect(screen.getByRole("textbox", { name: "本机目录路径" })).toHaveValue("");
+  expect(screen.getByRole("textbox", { name: "本机目录路径（必选）" })).toHaveValue("");
   expect(write).not.toHaveBeenCalled();
 
   await choose(openPicker(), "资料 + #?");
-  expect(screen.getByRole("textbox", { name: "本机目录路径" })).toHaveValue(readPath);
+  expect(screen.getByRole("textbox", { name: "本机目录路径（必选）" })).toHaveValue(readPath);
   expect(write).toHaveBeenCalledWith(readPath);
   dialog = openPicker();
   await waitFor(() => expect(within(dialog).getByLabelText("绝对路径")).toHaveValue(readPath));
@@ -97,8 +99,9 @@ it("从项目入口浏览和切换目录，取消时不提交", async () => {
   await within(dialog).findByText(writePath);
   fireEvent.change(within(dialog).getByLabelText("绝对路径"), { target: { value: reviewPath } });
   expect(within(dialog).getByRole("button", { name: "选择当前目录" })).toBeDisabled();
+  expect(within(dialog).getByRole("button", { name: "选择当前目录" })).toHaveAccessibleDescription(/当前显示.*交付.*前往/);
   fireEvent.click(within(dialog).getByRole("button", { name: "个人目录" }));
   await choose(dialog, "核对");
   expect(write).toHaveBeenNthCalledWith(3, reviewPath);
-  expect(screen.getByRole("textbox", { name: "本机目录路径" })).toHaveValue(reviewPath);
+  expect(screen.getByRole("textbox", { name: "本机目录路径（必选）" })).toHaveValue(reviewPath);
 });

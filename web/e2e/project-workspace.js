@@ -10,12 +10,25 @@ async page => {
     }
   });
   await page.getByRole("button", { name: /^(从文件夹创建|打开已有文件夹)$/ }).click();
-  await page.getByLabel("名称", { exact: true }).fill("工作区试验");
+  const project = page.getByRole("dialog", { name: "从文件夹新建项目" });
+  const name = project.getByRole("textbox", { name: "项目名称", exact: true });
+  await name.fill("工作区试验");
+  const picker = page.getByRole("dialog", { name: "选择本机目录" });
+  const browse = button("浏览本机目录");
+  for (let i = 0; i < 3; i++) {
+    await browse.press("Enter");
+    await picker.waitFor();
+    await page.keyboard.press("Escape");
+    await picker.waitFor({ state: "hidden" });
+    if (!await project.isVisible() || await name.inputValue() !== "工作区试验" ||
+        !await browse.evaluate(el => el === document.activeElement)) throw Error("取消选择丢失项目草稿或没有返回浏览按钮");
+  }
   await button("浏览本机目录").click();
   await page.getByLabel("绝对路径").fill(folder);
   await button("前往").click();
-  await page.locator(".directory-picker-path").filter({ hasText: folder }).waitFor();
+  await picker.getByText(folder, { exact: true }).waitFor({ state: "attached" });
   await button("选择当前目录").click();
+  if (await project.getByRole("textbox", { name: "本机目录路径（必选）" }).inputValue() !== folder) throw Error("所选路径没有准确回填");
   await button("创建").click();
   await page.getByRole("heading", { name: "日常", exact: true }).waitFor();
   if (await button("目录授权").count() || await button("策略").count()) throw new Error("频道仍有目录或策略表单");
@@ -40,7 +53,11 @@ async page => {
   await areas.getByRole("button", { name: "关闭子区" }).click();
   await button("管理频道 日常").click();
   const settings = page.getByRole("dialog", { name: "频道设置" });
-  await settings.getByLabel("默认接话人").getByRole("option", { name: "项目成员" }).waitFor({ state: "attached" });
+  const recipient = settings.getByRole("combobox", { name: "默认接话人" });
+  await recipient.waitFor();
+  await recipient.locator("option:checked").filter({ hasText: /^频道管理员$/ }).waitFor({ state: "attached" });
+  if (!await recipient.evaluate(select => select.value && !select.disabled && !select.selectedOptions[0].disabled &&
+      !Array.from(select.options).some(option => option.textContent === "项目成员"))) throw Error("频道管理员不可用或预设模板被误当成成员");
   if (await page.getByText(/工作区访问|越级授权预览/).count() || unexpected.length) {
     throw new Error("出现多余的审批或派工请求");
   }

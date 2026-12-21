@@ -16,7 +16,7 @@
   color: var(--color-secondary);
   letter-spacing: var(--tracking-meta);
 }
-.directory-field input,
+.directory-field textarea,
 .directory-picker-location input {
   font-family: var(--font-mono);
   font-weight: var(--weight-normal);
@@ -24,20 +24,30 @@
   letter-spacing: normal;
   min-width: 0;
 }
-.directory-field input[readonly] {
+.directory-field textarea[readonly] {
+  field-sizing: content;
+  resize: none;
+  overflow-wrap: anywhere;
+  max-height: 40dvh;
   cursor: pointer;
   background: var(--color-surface);
 }
+.directory-field[data-selected-path] label,
+.directory-field[data-selected-path] button,
+.directory-hint { grid-column: 1 / -1; }
+.directory-field[data-selected-path] button { justify-self: start; }
+.directory-hint, .directory-picker-path, .directory-reason {
+  font-size: var(--text-small);
+  line-height: 1.5;
+  color: var(--color-secondary);
+  overflow-wrap: anywhere;
+}
+.directory-picker-path bdi { font-family: var(--font-mono); white-space: pre-wrap; }
+.directory-picker .ui-dialog-footer { flex-wrap: wrap; }
+.directory-reason { margin-inline-end: auto; }
 .directory-picker {
   width: min(37rem, calc(100vw - 32px));
   max-height: calc(100dvh - 32px);
-}
-.directory-picker-heading {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  flex-wrap: wrap;
 }
 .directory-picker-body {
   display: grid;
@@ -102,3 +112,8 @@
   transform: rotate(45deg);
 }
 .directory-picker-empty { font-size: var(--text-small); padding-block: var(--space-2); }
+@media (width < 32rem) {
+  .directory-reason { flex-basis: 100%; }
+  .directory-field > label { grid-column: 1 / -1; }
+  .directory-field > button { grid-column: 1 / -1; justify-self: start; }
+}

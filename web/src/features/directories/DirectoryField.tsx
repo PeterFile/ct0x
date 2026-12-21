@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Icon } from "../../Icon";
 import { ApiError, errorText, request } from "../../api/client";
 import type { ApiRequest } from "../../api/client";
@@ -10,16 +11,32 @@ type FieldProps = {
   label: string;
   path: string;
   onSelect: (path: string) => void;
+  disabled?: boolean;
   read?: ApiRequest;
 };
 
-export function DirectoryField({ label, path, onSelect, read = request }: FieldProps) {
+export function DirectoryField({ label, path, onSelect, disabled, read = request }: FieldProps) {
   const [open, setOpen] = useState(false);
-  return <div className="directory-field">
-    <label>{label}<input value={path} placeholder="尚未选择" readOnly onClick={() => setOpen(true)} /></label>
-    <button type="button" onClick={() => setOpen(true)}><Icon name="folder" size={16} /> 浏览本机目录</button>
-    {open && <DirectoryPicker initialPath={path || undefined} onSelect={onSelect} read={read}
-      onClose={() => setOpen(false)} />}
+  const hint = useId();
+  return <div className="directory-field" data-selected-path={!!path || undefined}>
+    <label>{label}（必选）
+      <textarea rows={1} readOnly aria-required="true" disabled={disabled} value={path} placeholder="尚未选择"
+        aria-haspopup="dialog" aria-describedby={hint} onClick={() => setOpen(true)}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing || event.key !== "Enter" && event.key !== " ") return;
+          event.preventDefault();
+          setOpen(true);
+        }} />
+    </label>
+    <button type="button" disabled={disabled} aria-haspopup="dialog" onClick={() => setOpen(true)}>
+      <Icon name="folder" size={16} /> 浏览本机目录
+    </button>
+    <p id={hint} className="directory-hint">
+      {!path && "请选择本机目录。"}主频道的小改动会直接写入此文件夹。文件和命令权限由所选 CLI 管理。
+    </p>
+    <span aria-live="polite" className="sr-only">{path && `已选择目录 ${path}`}</span>
+    {open && createPortal(<DirectoryPicker initialPath={path || undefined} onSelect={onSelect} read={read}
+      onClose={() => setOpen(false)} />, document.body)}
   </div>;
 }
 
@@ -44,12 +61,16 @@ function browseError(error: unknown) {
 function DirectoryPicker({ initialPath, onSelect, onClose, read }: PickerProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const locationId = useId();
+  const reasonId = useId();
+  const opening = useRef(true);
   const [target, setTarget] = useState({ path: initialPath });
   const [addressDraft, setAddressDraft] = useState<string>();
   const [view, setView] = useState<DirectoryView>({ state: "loading" });
 
   useEffect(() => {
     if (dialog.current && !dialog.current.open) dialog.current.showModal();
+    opening.current = false;
   }, []);
 
   useEffect(() => {
@@ -72,28 +93,32 @@ function DirectoryPicker({ initialPath, onSelect, onClose, read }: PickerProps) 
     setView({ state: "loading" });
   }
 
+  function close() {
+    dialog.current?.close();
+    onClose();
+  }
+
   const page = view.state === "ready" ? view.page : undefined;
   const address = addressDraft ?? page?.path ?? target.path ?? "";
   const canSelect = page?.selectable && address === page.path;
+  const edited = page && address !== page.path;
+  const reason = view.state === "loading" ? "正在读取目录…" : view.state === "error" ? view.message :
+    !view.page.selectable ? "当前目录仅供浏览，不能选择。" : undefined;
 
-  return <dialog className="ui-dialog directory-picker" ref={dialog} aria-labelledby={titleId} onClose={onClose}
-    onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}
+  return <dialog className="ui-dialog directory-picker" ref={dialog} aria-labelledby={titleId}
+    onCancel={event => { event.preventDefault(); event.stopPropagation(); close(); }}
+    onClick={event => { if (event.target === event.currentTarget) close(); }}
     onKeyDown={event => { if (event.key === "Escape") event.stopPropagation(); }}>
     <header className="ui-dialog-header">
-      <div className="directory-picker-heading">
-        <h2 id={titleId}>选择本机目录</h2>
-        <small className="ui-badge">本地节点</small>
-      </div>
-      <button type="button" className="icon-button" aria-label="关闭目录选择" onClick={() => dialog.current?.close()}>
-        <Icon name="close" size={16} />
-      </button>
+      <h2 id={titleId}>选择本机目录</h2>
     </header>
     <div className="ui-dialog-body directory-picker-body">
       <div className="directory-picker-location">
         <label>绝对路径<input value={address} maxLength={2048} autoComplete="off" spellCheck={false}
-          onFocus={event => setAddressDraft(event.currentTarget.value)}
+          aria-describedby={edited ? locationId : undefined}
+          onFocus={event => { if (!opening.current) setAddressDraft(event.currentTarget.value); }}
           onChange={event => setAddressDraft(event.target.value)} onKeyDown={event => {
-            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+            if (event.key === "Enter" && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
               event.preventDefault();
               if (address) visit(address);
             }
@@ -106,25 +131,28 @@ function DirectoryPicker({ initialPath, onSelect, onClose, read }: PickerProps) 
         </button>
         <button type="button" className="button-ghost" onClick={() => visit()}>个人目录</button>
       </div>
-      {view.state === "loading" && <p role="status">正在读取目录…</p>}
-      {view.state === "error" && <p className="ui-callout" data-tone="danger" role="alert">{view.message}</p>}
+      {view.state === "loading" && <p id={reasonId} role="status">{reason}</p>}
+      {view.state === "error" && <p id={reasonId} className="ui-callout" data-tone="danger" role="alert">{reason}</p>}
       {page && <>
-        <span className="sr-only">{page.path}</span>
+        <span id={locationId} className={edited ? "directory-picker-path" : "sr-only"}>
+          {edited && "当前显示 "}<bdi>{page.path}</bdi>{edited && "，点「前往」读取新路径。"}
+        </span>
         {page.items.length ? <ul aria-label="子目录" className="directory-picker-list">
           {page.items.map(item => <li key={item.path}>
             <button type="button" onClick={() => visit(item.path)}><Icon name="folder" size={18} />{item.name}</button>
           </li>)}
         </ul> : !page.truncated && <p className="muted directory-picker-empty">没有可浏览的子目录。</p>}
         {page.truncated && <small>只显示部分目录。可输入完整路径直接前往。</small>}
-        {!page.selectable && <small>当前目录仅供浏览。</small>}
       </>}
     </div>
     <footer className="ui-dialog-footer">
-      <button type="button" className="button-secondary" onClick={() => dialog.current?.close()}>取消</button>
-      <button type="button" className="primary" disabled={!canSelect} onClick={() => {
+      {page && reason && <span className="directory-reason" id={reasonId}>{reason}</span>}
+      <button type="button" className="button-secondary" onClick={close}>取消</button>
+      <button type="button" className="primary" disabled={!canSelect}
+        aria-describedby={reason ? reasonId : edited ? locationId : undefined} onClick={() => {
         if (!canSelect) return;
         onSelect(page.path);
-        dialog.current?.close();
+        close();
       }}>选择当前目录</button>
     </footer>
   </dialog>;

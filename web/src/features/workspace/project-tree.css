@@ -277,6 +277,10 @@
 .tree-modal .ui-dialog-header h2 { min-width: 0; overflow-wrap: anywhere; }
 .tree-modal-form { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .tree-modal .ui-dialog-footer button { min-width: 72px; }
+.tree-create-close span { display: none; }
+.tree-field-error { margin-block-start: calc(-1 * var(--space-2)); color: var(--color-danger); }
+.tree-discard { width: 100%; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--space-2); }
+.tree-discard p { flex: 1 1 10rem; font-size: var(--text-small); }
 .tree-modal .button-row { border-top: var(--border-rule); padding-top: 14px; }
 .tree-delete-copy { display: grid; gap: 4px; font-size: var(--text-small); }
 .tree-danger-row {
@@ -311,4 +315,14 @@
 }
 @media (width < 44rem) {
   .channel-list { scrollbar-gutter: auto; }
+  .tree-modal .tree-create-close {
+    position: absolute;
+    inset-inline-start: var(--space-5);
+    inset-block-end: 12px;
+    width: auto;
+    height: var(--control-height);
+    padding-inline: var(--space-3);
+  }
+  .tree-create-close svg { display: none; }
+  .tree-create-close span { display: inline; }
 }

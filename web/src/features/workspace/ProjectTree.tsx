@@ -1,6 +1,6 @@
 import "./project-tree.css";
 import { createPortal } from "react-dom";
-import { Fragment, useImperativeHandle, type ReactNode, type Ref, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { Fragment, useImperativeHandle, type ReactNode, type Ref, useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, channelPath, errorText, projectPath, readLocal, request } from "../../api/client";
 import type { Channel, ChannelInput, Decision, Member, Policy, Project, ProjectInput, Scope, ScopeDeleteInput, ScopeDeleteReceipt, ScopeUpdate } from "../../api/types";
@@ -109,6 +109,10 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
   const [form, setForm] = useState<"folder" | "project" | "channel" | null>(null);
   const [settings, setSettings] = useState<Settings>();
   const [rootPath, setRootPath] = useState("");
+  const nameField = useRef<HTMLInputElement>(null);
+  const [invalidName, setInvalidName] = useState(false);
+  const nameErrorId = useId();
+  const [discard, setDiscard] = useState(false);
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmation, setConfirmation] = useState<string>();
@@ -132,21 +136,38 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
   useEffect(() => {
     if (form || settings) {
       if (!modal.current?.open) modal.current?.showModal();
+      if (discard) return;
       const target = modal.current?.querySelector<HTMLElement>(".ui-dialog-body input, .ui-dialog-body textarea, .ui-dialog-body select")
         ?? modal.current?.querySelector<HTMLElement>(".ui-dialog-footer button, button");
       target?.focus();
     } else if (modal.current?.open) {
       modal.current.close();
     }
-  }, [form, settings, confirmation !== undefined]);
+  }, [form, settings, confirmation !== undefined, discard]);
+
+  function closeModal() {
+    if (busy) return;
+    if (discard) return setDiscard(false);
+    if (form && nameField.current?.form) {
+      const values = new FormData(nameField.current.form);
+      if (values.get("name") || values.get("description") || rootPath) return setDiscard(true);
+    }
+    show(null);
+  }
+
+  function requireName() {
+    setInvalidName(true);
+    setFailure("");
+    nameField.current?.focus();
+  }
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !form) return;
+    if (busy || !form || discard) return;
     const data = new FormData(event.currentTarget);
     const name = String(data.get("name") ?? "").trim();
     const description = String(data.get("description") ?? "").trim() || undefined;
-    if (!name) return setFailure("请输入名称。");
+    if (!name) return requireName();
     setFailure("");
     setBusy(true);
     try {
@@ -177,6 +198,8 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
 
   function show(next: typeof form) {
     setChannelProject(next === "channel" ? current : undefined);
+    setInvalidName(false);
+    setDiscard(false);
     setFailure("");
     setRootPath("");
     setSettings(undefined);
@@ -337,7 +360,7 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
           {!!unread && !allSourcesShown && <small className="inbox-unread">未读 {unread}</small>}
         </button>
         {active && <div className="tree-project-actions">
-          {!archived && !firstChannel && <button type="button" className="icon-button" aria-label="新建频道" data-tip="新建频道" onClick={() => show("channel")}>
+          {!archived && !firstChannel && <button type="button" className="icon-button" aria-label={`在「${project.name}」中新建频道`} data-tip={`在「${project.name}」中新建频道`} onClick={() => show("channel")}>
             <Icon name="plus" size={15} />
           </button>}
           <button type="button" className="icon-button" disabled={busy} aria-label={`管理项目 ${project.name}`} data-tip={`项目设置 · ${project.name}`}
@@ -362,7 +385,7 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
   const archivedProjects = projects?.filter(project => project.archived_at) ?? [];
   const archivedChannels = channels?.filter(channel => channel.archived_at) ?? [];
   const activeChannels = channels?.filter(channel => !channel.archived_at) ?? [];
-  const modalTitle = form ? (form === "channel" ? `在「${channelProject?.name ?? "当前项目"}」中新建频道` : form === "folder" ? "从文件夹新建项目" : "新建项目")
+  const modalTitle = form ? (form === "channel" ? `在「${channelProject?.name ?? "当前项目"}」中新建频道` : form === "folder" ? "从文件夹新建项目" : "新建空白项目")
     : settings && confirmation !== undefined ? (settings.type === "project" ? "永久删除项目" : "永久删除频道")
     : settings ? (settings.type === "project" ? "项目设置" : "频道设置") : "";
   return <>
@@ -452,32 +475,42 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
       }}
     />}
     {createPortal(<dialog className="ui-dialog tree-modal" ref={modal} aria-labelledby="tree-title" onCancel={event => {
+      if (event.target !== event.currentTarget) return;
       event.preventDefault();
-      if (!busy) show(null);
+      closeModal();
     }} onClick={event => {
-      if (event.target === event.currentTarget && !busy) show(null);
+      if (event.target === event.currentTarget) closeModal();
     }}>
       {form && <form className="tree-modal-form" key={form} onSubmit={create}>
         <header className="ui-dialog-header">
           <h2 id="tree-title">{modalTitle}</h2>
-          <button type="button" className="icon-button" disabled={busy} aria-label="关闭弹窗" data-tip="关闭" onClick={() => show(null)}><Icon name="close" size={16} /></button>
+          {!discard && <button type="button" className="icon-button tree-create-close" disabled={busy} aria-label="关闭弹窗" data-tip="关闭" onClick={closeModal}>
+            <Icon name="close" size={16} /><span>取消</span>
+          </button>}
         </header>
-        <div className="ui-dialog-body ws-form">
+        <div className="ui-dialog-body ws-form" inert={discard}>
           <label>
-            <span className="ws-field-label">名称<span className="ws-required" aria-hidden="true">*</span></span>
-            <input name="name" required autoFocus placeholder={form === "channel" ? "例如：架构评审" : "例如：核心平台"} />
+            <span className="ws-field-label">{form === "channel" ? "频道名称" : "项目名称"}<span className="ws-required" aria-hidden="true">*</span></span>
+            <input name="name" ref={nameField} required autoFocus disabled={busy}
+              aria-invalid={invalidName || undefined} aria-describedby={invalidName ? nameErrorId : undefined}
+              onInvalid={event => { event.preventDefault(); requireName(); }}
+              onChange={() => setInvalidName(false)}
+              placeholder={form === "channel" ? "例如：架构评审" : "例如：核心平台"} />
           </label>
-          {form === "folder" && <DirectoryField label="本机目录路径" path={rootPath} onSelect={setRootPath} />}
+          {invalidName && <p className="tree-field-error" role="alert" id={nameErrorId}>请输入名称。</p>}
+          {form === "folder" && <DirectoryField label="本机目录路径" path={rootPath} disabled={busy} onSelect={setRootPath} />}
           <label>
-            <span className="ws-field-label">简介</span>
-            <input name="description" placeholder="简短说明用途（可选）" />
+            <span className="ws-field-label">简介（可选）</span>
+            <input name="description" disabled={busy} />
           </label>
-          {form === "folder" && <small>主频道的小改动会直接写入此文件夹。文件和命令权限由所选 CLI 管理。</small>}
           {failure && <p role="alert">{failure}</p>}
         </div>
         <footer className="ui-dialog-footer">
-          <button type="button" className="button-ghost" disabled={busy} onClick={() => show(null)}>关闭</button>
-          <button type="submit" className="primary" disabled={busy || (form === "folder" && !rootPath)}>创建</button>
+          {discard ? <div className="tree-discard">
+            <p role="alert">关闭会放弃本次填写的内容。</p>
+            <button type="button" className="button-secondary" autoFocus onClick={() => setDiscard(false)}>继续填写</button>
+            <button type="button" className="danger" onClick={() => show(null)}>放弃填写</button>
+          </div> : <button type="submit" className="primary" disabled={busy || (form === "folder" && !rootPath)}>{busy ? "正在创建…" : "创建"}</button>}
         </footer>
       </form>}
       {settings && confirmation !== undefined && <form className="tree-modal-form" key={`delete:${settings.path}`} onSubmit={remove}>
