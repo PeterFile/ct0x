@@ -5,7 +5,7 @@ import { Icon } from "../../Icon";
 import { channelPath, query } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { Decision, Member, MemberWorkItem, Page } from "../../api/types";
-import { statusTone } from "../../ui/format";
+import { formatDateTime, formatShortDateTime, statusTone } from "../../ui/format";
 import { statuses } from "../chat/liveStatus";
 import { taskStates } from "../operations/task-status";
 import { AvatarEditor } from "./AvatarEditor";
@@ -30,9 +30,18 @@ type WorkContext = {
 export const MemberWork = createContext<WorkContext | undefined>(undefined);
 
 const groups = { turns: "当前运行", tasks: "负责和受托的任务", history: "历史记录" } as const;
-const date = new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const delegationLabels = { active: "已委派", reported: "已回报", suppressed: "已停止" };
 const kinds = { turn: "追踪", task: "负责", delegation: "受托" };
+
+function WorkTime({ at }: { at: string }) {
+  const date = new Date(at);
+  if (!(date.getUTCFullYear() > 1)) return <small>时间未知</small>;
+  const year = date.getFullYear();
+  const stamp = formatDateTime(at) + " · " + at;
+  return <button type="button" className="work-time" aria-label={"记录于 " + stamp} data-tip={stamp} data-tip-on-click>
+    <time dateTime={at}>{year !== new Date().getFullYear() && year + "/"}{formatShortDateTime(at)}</time>
+  </button>;
+}
 
 function workStatus(item: MemberWorkItem, memberId: string, activity: ReturnType<typeof useMemberActivity>) {
   if (item.kind === "task") return taskStates[item.state];
@@ -62,16 +71,29 @@ function WorkRows({ rows, member, context, close }: {
     if (!items.length) return null;
     return <div key={section} role="group" aria-label={title} className="work-group">
       <strong>{title}</strong>
-      {items.map(item => <div key={item.kind + item.id} className="work-row">
-        <button type="button" onClick={() => open(item, "timeline")}>
-          <span>{item.title || "频道消息"}</span>
-          <small>{kinds[item.kind]} · {workStatus(item, member.id, activity)} · <time dateTime={item.created_at}>{date.format(new Date(item.created_at))}</time></small>
-        </button>
-        {item.kind === "turn" && <button type="button" aria-label={"用量 · " + (item.title || "频道消息")}
-          onClick={() => open(item, "usage")}>用量</button>}
-      </div>)}
+      {items.map(item => {
+        const subject = item.title || "频道消息";
+        const status = kinds[item.kind] + " · " + workStatus(item, member.id, activity);
+        return <div key={item.kind + item.id} className="work-row">
+          <div className="work-entry">
+            <button type="button" className="work-open" aria-label={subject + " · " + status}
+              onClick={() => open(item, "timeline")}>{subject}</button>
+            <small aria-hidden="true">{status}</small>
+            <WorkTime at={item.created_at} />
+          </div>
+          {item.kind === "turn" && <button type="button" aria-label={"用量 · " + subject}
+            onClick={() => open(item, "usage")}>用量</button>}
+        </div>;
+      })}
     </div>;
   });
+}
+
+function questionTitle(context: WorkContext, questions: readonly Decision[], question: Decision) {
+  const same = questions.filter(item => item.question.text === question.question.text);
+  const source = context.questionSource?.(question) || question.channel_name || "频道";
+  const repeat = same.some(item => item !== question && context.questionSource?.(item) === context.questionSource?.(question));
+  return <span>{question.question.text}{same.length > 1 && <small>{source}{repeat && " · " + (same.indexOf(question) + 1)}</small>}</span>;
 }
 
 function ProfileAvatarButton({ id, name, children }: { id: string; name: string; children: ReactNode }) {
@@ -257,16 +279,11 @@ export function WorkMenu({ member, recipientTarget, onRecipient, close }: { memb
       {context?.decisionError ? <p role="alert">待答问题读取失败：{context.decisionError}</p> :
         context && !!questions.length && <div role="group" aria-label="待答问题" className="work-group work-questions">
           <strong>待答问题</strong>
-          {questions.map(question => {
-            const same = questions.filter(item => item.question.text === question.question.text);
-            const source = context.questionSource?.(question) || question.channel_name || "频道";
-            const repeat = same.some(item => item !== question && context.questionSource?.(item) === context.questionSource?.(question));
-            return <button type="button" role="menuitem" tabIndex={-1} key={question.id + ":" + question.version}
+          {questions.map(question => <button type="button" role="menuitem" tabIndex={-1} key={question.id + ":" + question.version}
               onClick={() => choose(() => context.onQuestion(question))}>
-              <Icon name="decisions" size={15} />
-              <span>{question.question.text}{same.length > 1 && <small>{source}{repeat && " · " + (same.indexOf(question) + 1)}</small>}</span>
-            </button>;
-          })}
+            <Icon name="decisions" size={15} />
+            {questionTitle(context, questions, question)}
+          </button>)}
         </div>}
       {skills.length > 0 && <ProfileSkills skills={skills} />}
     </div>
@@ -311,59 +328,117 @@ export function WorkMenu({ member, recipientTarget, onRecipient, close }: { memb
   </>;
 }
 
+export function MemberWorkTitle({ member }: { member: Member }) {
+  const { suffix } = useIdentity(member.id);
+  const name = (member.name || "成员") + (suffix ? " · " + suffix : "");
+  const label = suffix ? " · 工作记录" : "的工作记录";
+  const text = useRef<HTMLSpanElement>(null);
+  const [clipped, setClipped] = useState(false);
+  useLayoutEffect(() => {
+    const target = text.current!;
+    const measure = () => setClipped(target.scrollWidth > target.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [name]);
+
+  return <h2 className="member-work-title" aria-label={name + label}>
+    <span ref={text} tabIndex={clipped ? 0 : undefined} role={clipped ? "button" : undefined}
+      data-tip={clipped ? name : undefined} data-tip-on-click={clipped || undefined}
+      onKeyDown={event => {
+        if (clipped && (event.key === "Enter" || event.key === " ")) {
+          event.preventDefault();
+          event.currentTarget.click();
+        }
+      }}>{name}</span>{label}
+  </h2>;
+}
+
+function WorkRole({ role }: { role: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const [clipped, setClipped] = useState(false);
+  const text = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    if (expanded) return;
+    const target = text.current!;
+    const measure = () => setClipped(role.includes("\n") || target.scrollWidth > target.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [expanded, role]);
+  return <div className="member-work-role" data-expanded={expanded}>
+    <p ref={text}>{role}</p>
+    {clipped && <button type="button" className="button-link" aria-expanded={expanded}
+      onClick={() => setExpanded(value => !value)}>{expanded ? "收起角色" : "完整角色"}</button>}
+  </div>;
+}
+
 export function MemberWorkPanel({ member, onClose }: { member: Member; onClose: () => void }) {
   const context = useContext(MemberWork);
+  const identity = useIdentity(member.id);
   const { actions, fallback, decisions } = useMemberActivity();
   const action = actions.get(member.id) ?? fallback;
-  const name = member.name || "成员";
   const questions = decisions.filter(item => decisionMember(item) === member.id);
-  const summary = useRef<HTMLDivElement>(null);
+  const records = useRef<HTMLDivElement>(null);
   const [before, setBefore] = useState("");
   const [retry, setRetry] = useState(0);
   const path = channelPath(member) + "/members/" + encodeURIComponent(member.id) + "/work";
-  const { data, error } = useQuery<Page<MemberWorkItem>>(context ? query(path, { before, limit: 12 }) : "", (context?.revision ?? 0) + retry);
+  const revision = (context?.revision ?? 0) + retry;
+  const result = useQuery<Page<MemberWorkItem>>(context ? query(path, { before, limit: 12 }) : "", revision);
+  const { data, error } = result;
   const rows = data?.items ?? [];
+  const loading = (!data && !error) || (error && "revision" in result && result.revision !== revision);
+  const more = !loading && !error && data?.next_cursor && data.next_cursor !== before ? data.next_cursor : "";
   const tone = statusTone(action.mood === "question" ? "waiting" : action.mood);
   const statusText = member.status === "left" ? "已退出" : (action.mood === "working" && action.detail) || action.label;
 
-  function showPage(cursor: string) {
-    summary.current?.querySelector("button")?.focus({ preventScroll: true });
-    if (cursor === before) setRetry(value => value + 1);
-    else setBefore(cursor);
-  }
+  useLayoutEffect(() => {
+    const target = records.current;
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    const panel = target.closest(".im-context");
+    if (panel) panel.scrollTop = 0;
+    if (panel && target.getBoundingClientRect().top > panel.getBoundingClientRect().bottom - 60) {
+      target.scrollIntoView?.({ block: "start" });
+    }
+  }, [before, retry]);
 
-  return <div className="member-work-panel ws-stack">
-    <div ref={summary} className="member-work-summary">
-      <div className="member-work-summary-head">
-        <Avatar id={member.id} size={36} mood={action.mood} />
-        <div className="member-work-summary-meta">
-          <div className="member-work-summary-name">
-            <MemberName id={member.id} distinguish>{name}</MemberName>
-            <span className="ui-badge" data-tone={tone === "neutral" ? undefined : tone}>{statusText}</span>
-          </div>
-          {member.role && <p>{member.role}</p>}
-        </div>
+  return <div className="member-work-panel">
+    <div className="member-work-summary">
+      <Avatar id={member.id} size={32} mood={member.status === "left" ? undefined : action.mood} />
+      <div className="member-work-summary-meta">
+        <span className="work-status" data-tone={member.status === "left" ? "neutral" : tone}>当前 · {statusText}</span>
+        {member.role && member.role !== identity.suffix && <WorkRole role={member.role} />}
+        {context && <button type="button" className="button-link member-work-runs" onClick={() => context.onRuns(member)}>
+          <Icon name="runs" size={14} />按此成员查看运行日志
+        </button>}
       </div>
-      {context && <button type="button" className="button-secondary member-work-runs" onClick={() => context.onRuns(member)}>
-        <Icon name="runs" size={16} />查看运行日志
-      </button>}
     </div>
     {context && <>
-      {!!questions.length && <div role="group" aria-label="待答问题" className="work-group work-questions">
-        <strong>待答问题</strong>
-        {questions.map(question => <button type="button" key={question.id} onClick={() => context.onQuestion(question)}>
-          <Icon name="decisions" size={16} /><span>{question.question.text}</span>
-        </button>)}
-      </div>}
-      {context.decisionError && <p role="alert">待答问题读取失败</p>}
-      {error ? <button type="button" className="button-secondary member-work-more" onClick={() => showPage(before)}>工作记录读取失败，重试</button>
-        : !data ? <p role="status">正在读取工作记录…</p> : <>
-          {!rows.length && <p role="status">{before ? "没有更早的记录" : "暂无工作记录"}</p>}
-          <WorkRows rows={rows} member={member} context={context} close={onClose} />
-        </>}
-      {before && <button type="button" className="button-secondary member-work-more" onClick={() => showPage("")}>回到最新</button>}
-      {!error && data?.next_cursor && data.next_cursor !== before &&
-        <button type="button" className="button-secondary member-work-more" onClick={() => showPage(data.next_cursor)}>查看更多</button>}
+      {context.decisionError ? <p role="alert">待答问题读取失败：{context.decisionError}</p> :
+        !!questions.length && <div role="group" aria-label="当前待答问题" className="work-group work-questions">
+          <strong>当前待答问题</strong>
+          {questions.map(question => <button type="button" key={question.id + ":" + question.version} onClick={() => context.onQuestion(question)}>
+            <Icon name="decisions" size={16} />{questionTitle(context, questions, question)}
+          </button>)}
+        </div>}
+      <div className="member-work-records" ref={records} tabIndex={-1} role="region"
+        aria-label={before ? "较早工作记录" : "最近工作记录"}>
+        {loading ? <p role="status">正在读取工作记录…</p> : error ?
+          <p role="alert">工作记录读取失败：{error}</p> : !rows.length ?
+            <p role="status">{before ? "没有更早的记录" : "暂无工作记录"}</p> :
+            <WorkRows rows={rows} member={member} context={context} close={onClose} />}
+        {(before || more || (error && !loading)) && <div className="member-work-pages">
+          {before && <button type="button" className="button-link" onClick={() => setBefore("")}>回到最新</button>}
+          {error && !loading && <button type="button" className="button-secondary"
+            onClick={() => setRetry(value => value + 1)}>重试读取工作记录</button>}
+          {more && <button type="button" className="button-link" onClick={() => setBefore(more)}>查看更早记录</button>}
+        </div>}
+      </div>
     </>}
   </div>;
 }
