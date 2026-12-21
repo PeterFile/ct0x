@@ -27,7 +27,7 @@ import { AnswerWorkspace } from "./features/inbox/AnswerWorkspace";
 import { MemberEditor, Members, Profiles } from "./features/members/People";
 import OperationsPanel from "./features/operations";
 import type { PanelContext } from "./features/operations/shared";
-import { useTaskDrafts } from "./features/operations/task-draft";
+import { hasTaskContent, useTaskDrafts } from "./features/operations/task-draft";
 import { Journal } from "./features/workspace/Journal";
 import { ProjectTree } from "./features/workspace/ProjectTree";
 
@@ -644,7 +644,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     } : undefined}
     changesAccessRevision={projectRevision + channelRevision}
     messageRevision={operations === "tasks" ? revision("message", scope) : undefined}
-    taskDrafts={taskDrafts} loadingMembers={!members.data && !members.error}
+    taskDrafts={taskDrafts} taskChannelName={channel?.name} loadingMembers={!members.data && !members.error}
     taskDraftTarget={primarySubareaId ? activeTask?.title ?? "当前子区" : channel?.name}
     decisionSummary={decisionSummary} readOnly={!page && scopeArchived}
     onDiscussTask={path && operations === "tasks" && !scopeArchived ? task => {
@@ -754,7 +754,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     status={status}
     contextLabel={scopedPage ? channelOperations[scopedPage] : undefined}
     onNavigate={id => { setFocusedRun(undefined); setPage(id as GlobalPage); setPanel(undefined); }} onList={() => showWorkspace("list")} onChat={() => showWorkspace("chat")}
-    projects={<ProjectTree manageChannel={manageChannel} inbox={summary} decisions={actionable} hasTaskDraft={path => taskDrafts.items.has(path + "/subareas")}
+    projects={<ProjectTree manageChannel={manageChannel} inbox={summary} decisions={actionable} hasTaskDraft={path => hasTaskContent(taskDrafts.items.get(path + "/subareas"))}
       notifications={notifications} onOpenMembers={path ? () => showSidebar("members") : undefined} workspace={workspace.data?.name} projects={availableProjects} channels={availableChannels}
       currentSubarea={subareaId && !page ? {
         title: activeTask?.title ?? summary.byPath.get(location)?.subarea_name ?? "子区",

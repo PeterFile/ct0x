@@ -370,7 +370,7 @@ it("负责人失效必须改选，创建中关闭不撤回或跳转，不清理�
   fireEvent.click(button("子区"));
   fireEvent.click(button("创建"));
   fireEvent.change(screen.getByLabelText("子区名称"), { target: { value: "下一份" } });
-  await act(async () => release(Response.json(task)));
+  await act(async () => release(Response.json({ ...task, title: "原稿" })));
   expect(context.onRefresh).toHaveBeenCalledOnce();
   expect(context.onOpen).not.toHaveBeenCalled();
   expect(fetcher).toHaveBeenCalledOnce();
