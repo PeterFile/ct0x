@@ -2,14 +2,16 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { createPortal } from "react-dom";
 import { errorText, pendingWrites, query, request } from "../../api/client";
 import { useCatalog, useQuery } from "../../api/queries";
-import type { MessageReference, Task } from "../../api/types";
+import type { Message, MessageReference, Task, TaskWorkInput } from "../../api/types";
 import { Icon } from "../../Icon";
+import { TaskMark } from "../operations/StatusMark";
 import { taskStatusLabel } from "../operations/task-status";
+import { plainMessageExcerpt } from "./MessageContent";
 import type { RecipientNames } from "./mentions";
 import "./references.css";
 
 function refKey(item: MessageReference) {
-  return item.kind === "file" ? item.copy_id + "/" + item.path : item.task_id;
+  return item.kind === "file" ? JSON.stringify(["file", item.copy_id, item.path]) : JSON.stringify(["task", item.task_id]);
 }
 
 function label(item: MessageReference) {
@@ -56,24 +58,53 @@ function TaskChoices({ path, names, selected, choose }: {
   choose: (task: Task) => void;
 }) {
   const [search, setSearch] = useState("");
+  const [showIds, setShowIds] = useState(false);
   const { data, error } = useCatalog<Task>(path + "/tasks", 0);
   const activeOnly = !!names;
   const matches = data?.filter(task => (!activeOnly || (task.assignee_member_id && ["queued", "running", "waiting_answer", "partial", "awaiting_review", "blocked"].includes(task.status))) &&
     task.title.toLowerCase().includes(search.trim().toLowerCase()));
   const title = activeOnly ? "搜索活跃子区" : "搜索历史任务";
+  const titles = new Map<string, number>();
+  const prefixes = new Map<string, number>();
+  for (const task of matches ?? []) {
+    const key = task.title.trim().toLowerCase();
+    const prefix = task.id.slice(0, 8);
+    titles.set(key, (titles.get(key) ?? 0) + 1);
+    prefixes.set(prefix, (prefixes.get(prefix) ?? 0) + 1);
+  }
   return <>
-    <label className="reference-search">
-      <Icon name="search" size={16} />
-      <input autoFocus type="search" aria-label={title} placeholder={title} value={search} onChange={event => setSearch(event.target.value)} />
-    </label>
+    <div className="reference-filter">
+      <label className="reference-search">
+        <Icon name="search" size={16} />
+        <input autoFocus type="search" aria-label={title} placeholder={activeOnly ? "按子区标题搜索" : "按任务标题搜索"}
+          value={search} onChange={event => setSearch(event.target.value)} />
+      </label>
+      {!!matches?.length && <button type="button" className="button-link" aria-pressed={showIds} onClick={() => setShowIds(!showIds)}>
+        {showIds ? "收起编号" : "显示编号"}
+      </button>}
+    </div>
     <div className="reference-choices">
-      {error ? <p role="alert">{error}</p> : !matches ? <p role="status">正在读取…</p> :
-        !matches.length ? <p>{activeOnly ? "没有匹配的活跃子区" : "没有匹配的任务"}</p> :
-        matches.map(task => <button key={task.id} type="button" onClick={() => choose(task)}
-          disabled={selected?.some(item => item.kind === "task" && item.task_id === task.id)}>
-          {task.title}<small>{names && task.assignee_member_id &&
-            (names.get(task.assignee_member_id)?.recipient ?? "负责人") + " · " + taskStatusLabel(task) + " · "}{task.id.slice(0, 8)}</small>
-        </button>)}
+      {error ? <p role="alert">{activeOnly ? "活跃子区" : "历史任务"}读取失败：{error}
+        <br />{activeOnly ? "关闭后重新打开可重试。" : "切到项目文件再回来可重试。"}</p> :
+        !matches ? <p role="status">{activeOnly ? "正在读取活跃子区…" : "正在读取历史任务…"}</p> :
+        !matches.length ? <p role="status">{activeOnly ? "没有匹配的活跃子区" : "没有匹配的任务"}</p> :
+        matches.map(task => {
+          const chosen = selected?.some(item => item.kind === "task" && item.task_id === task.id);
+          const duplicate = (titles.get(task.title.trim().toLowerCase()) ?? 0) > 1;
+          const prefix = task.id.slice(0, 8);
+          const number = showIds || (prefixes.get(prefix) ?? 0) > 1 ? task.id : prefix;
+          return <button key={task.id} type="button" disabled={chosen} onClick={() => choose(task)}
+            aria-description={`${activeOnly ? "选择即发送原话。" : ""}任务编号 ${task.id}`} data-tip={showIds ? undefined : `任务编号 ${task.id}`}>
+            <span className="reference-title">{task.title}
+              {(showIds || duplicate) && <code aria-hidden="true">{number}</code>}
+            </span>
+            {chosen && <small>已引用</small>}
+            {names && task.assignee_member_id && <small className="reference-owner">
+              <span>{names.get(task.assignee_member_id)?.recipient ?? "负责人名称未知"}</span>
+              <span><TaskMark task={task} />{taskStatusLabel(task)}</span>
+            </small>}
+          </button>;
+        })}
     </div>
   </>;
 }
@@ -98,13 +129,19 @@ function FileChoices({ path, subareaId, selected, onSelect }: PickerProps) {
   return <>
     <label className="reference-search">
       <Icon name="search" size={16} />
-      <input autoFocus type="search" aria-label="搜索项目文件" placeholder="搜索项目文件" value={search} onChange={event => setSearch(event.target.value)} />
+      <input autoFocus type="search" aria-label="搜索项目文件" placeholder="输入文件名或路径" value={search} onChange={event => setSearch(event.target.value)} />
     </label>
+    {term === search && !error && data?.partial && <p role="status">只列出了部分文件，请细化搜索。</p>}
     <div className="reference-choices">
-      {error ? <p role="alert">{error}</p> : !data || term !== search ? <p role="status">正在查找…</p> :
-        data.items.length ? data.items.map(item => <button type="button" key={refKey(item)} onClick={() => onSelect(item)}
-          disabled={selected?.some(ref => refKey(ref) === refKey(item))}>{label(item)}</button>) : <p>没有匹配的文件</p>}
-      {data?.partial && <p>只列出了部分文件，请细化搜索。</p>}
+      {term !== search ? <p role="status">正在查找…</p> : error ? <p role="alert">文件查找失败：{error}</p> :
+        !data ? <p role="status">正在查找…</p> : data.items.length ? data.items.map(item => {
+          const chosen = selected?.some(ref => refKey(ref) === refKey(item));
+          return <button type="button" key={refKey(item)} onClick={() => onSelect(item)} disabled={chosen}
+            aria-label={label(item)} aria-description={chosen ? "已引用" : undefined}>
+            {item.kind === "file" ? <span className="reference-title">{item.copy_name}<code>{item.path}</code></span> : label(item)}
+            {chosen && <small>已引用</small>}
+          </button>;
+        }) : <p role="status">没有匹配的文件</p>}
     </div>
   </>;
 }
@@ -147,29 +184,71 @@ export function ReferencePicker(props: PickerProps) {
   </>;
 }
 
-export function SyncMessage({ path, names, messageId, close }: { path: string; names: RecipientNames; messageId: string; close: () => void }) {
-  const [target, setTarget] = useState<Task>();
+type SyncTarget = { id: string; title?: string };
+type Delivery = { target: SyncTarget; receipt: Promise<TaskWorkInput> };
+const deliveries = new Map<string, Delivery>();
+
+export function SyncMessage({ path, names, message, close }: { path: string; names: RecipientNames; message: Message; close: () => void }) {
+  const url = path + "/messages/" + encodeURIComponent(message.id) + "/sync";
+  const [delivery, setDelivery] = useState(() => deliveries.get(url));
   const [status, setStatus] = useState("");
   const [failure, setFailure] = useState("");
-  const url = path + "/messages/" + encodeURIComponent(messageId) + "/sync";
-  const pending = pendingWrites().find(item => item.path === url);
-  const retryId = (pending?.body as { task_id?: string })?.task_id;
-  async function submit(id: string, title: string) {
-    setFailure("");
-    setStatus("正在同步…");
-    try {
-      await request(url, { method: "POST", body: { task_id: id }, key: pending?.key });
-      setStatus("已同步到" + title);
-    } catch (error) {
-      setStatus("");
+  const [target, setTarget] = useState(delivery?.target);
+  const pending = pendingWrites().find(item => item.path === url && item.method === "POST");
+  const retryId = (pending?.body as { task_id?: string } | undefined)?.task_id;
+  const content = plainMessageExcerpt(message.content);
+
+  useEffect(() => {
+    if (!delivery) return;
+    let current = true;
+    const { target, receipt } = delivery;
+    receipt.then(result => {
+      if (!current) return;
+      setDelivery(undefined);
+      setStatus(result?.task_id === target.id ? "已同步到" + (target.title ?? "原子区") : "回执未能确认目标，请到原子区核对。");
+    }, error => {
+      if (!current) return;
+      setDelivery(undefined);
       setFailure(errorText(error));
-    }
+    });
+    return () => { current = false; };
+  }, [delivery]);
+
+  function submit(next: SyncTarget) {
+    if (deliveries.has(url) || (pending && retryId !== next.id)) return;
+    setFailure("");
+    setTarget(next);
+    const receipt = request<TaskWorkInput>(url, { method: "POST", body: { task_id: next.id }, key: pending?.key });
+    const action = { target: next, receipt };
+    deliveries.set(url, action);
+    const done = () => deliveries.delete(url);
+    receipt.then(done, done);
+    setDelivery(action);
   }
+
   return <PickerDialog title="同步到子区" close={close}>
+    <div className="sync-original" aria-label="原消息">
+      {content.length > 86 ? <details>
+        <summary>{content.slice(0, 80)}…</summary>
+        <p>{content}</p>
+      </details> : <p>{content || "原消息"}</p>}
+      {!!message.references?.length && <div className="sync-references">
+        <span>原消息引用</span><ReferenceList items={message.references} />
+      </div>}
+    </div>
     {failure && <p role="alert">{failure}</p>}
-    {status ? <p role="status">{status}</p> : retryId ?
-      <button type="button" onClick={() => void submit(retryId, target?.title ?? "原子区")}>重试同步</button> :
-      <><p>选择一个活跃子区，直接将原话发送给负责人。</p>
-        <TaskChoices path={path} names={names} choose={task => { setTarget(task); void submit(task.id, task.title); }} /></>}
+    {status ? <p role="status">{status}</p> : delivery ? <div role="status">
+      正在同步到{delivery.target.title ?? "原子区"}…
+      <p>关闭窗口不会撤回这次同步。</p>
+    </div> : pending ? <div className="sync-pending">
+      <p>同步结果待确认，{retryId && target?.id === retryId && target.title ? "原子区为「" + target.title + "」" : "请按原请求核对"}。</p>
+      {retryId ? <>
+        <p>子区编号 <code>{retryId}</code></p>
+        <button type="button" onClick={() => submit({ id: retryId, title: target?.id === retryId ? target.title : undefined })}>重试原子区同步</button>
+      </> : <p>未能识别原子区，请到「写入待确认」核对。</p>}
+    </div> : <>
+      <p className="sync-effect">点选活跃子区即把原话发给负责人</p>
+      <TaskChoices path={path} names={names} choose={task => submit({ id: task.id, title: task.title })} />
+    </>}
   </PickerDialog>;
 }

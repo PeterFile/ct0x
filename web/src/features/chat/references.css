@@ -57,28 +57,43 @@
 .reference-picker .ui-dialog-body {
   display: grid;
   gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  padding: 14px 16px 16px;
+  padding: 10px 16px 16px;
+  overflow-wrap: anywhere;
+}
+.reference-picker .reference-tabs {
+  gap: var(--space-3);
+  border-bottom: var(--border-rule);
 }
 .reference-picker .reference-tabs button {
-  min-height: 28px;
-  padding: 0 10px;
-  border-radius: var(--radius-pill);
-  border: var(--border-rule);
-  background: var(--color-surface);
+  min-height: 32px;
+  padding: 0 4px;
+  border-radius: 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
   color: var(--color-secondary);
   font-size: var(--text-compact);
 }
 .reference-picker .reference-tabs button:hover:not(:disabled) {
-  background: var(--color-raised);
-  border-color: var(--color-rule-strong);
+  background: var(--color-hover-strong);
   color: var(--color-heading);
 }
 .reference-picker .reference-tabs button[aria-pressed=true] {
-  background: var(--color-brand-soft);
+  border-bottom-color: var(--color-accent);
   color: var(--color-heading);
+  font-weight: var(--weight-semibold);
 }
+.reference-filter {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+.reference-filter > button { flex: none; min-height: 32px; font-size: var(--text-compact); }
 .reference-search {
+  flex: 1;
+  min-width: 0;
   position: relative;
   display: flex;
   align-items: center;
@@ -90,12 +105,16 @@
   pointer-events: none;
 }
 .reference-search > input {
+  min-width: 0;
   width: 100%;
   padding-left: 32px;
   min-height: 34px;
 }
 .reference-choices {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: min(76px, 14dvh);
+  align-content: start;
   gap: 2px;
   max-height: 45dvh;
   overflow-y: auto;
@@ -109,7 +128,7 @@
   gap: 8px;
   min-height: 36px;
   text-align: left;
-  padding: 8px 10px;
+  padding: 7px 8px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -119,7 +138,56 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.reference-choices small { color: var(--color-muted); flex: none; font-size: var(--text-meta); }
+.reference-choices button:focus-visible { outline-offset: -2px; }
+.reference-choices button:disabled { opacity: 1; color: var(--color-secondary); }
+.reference-choices small, .reference-title code, .sync-references > span {
+  color: var(--color-secondary);
+  font-size: var(--text-meta);
+}
+.reference-choices small { flex: none; }
+.reference-title { display: grid; gap: 3px; min-width: 0; }
+.reference-title code, .sync-pending code {
+  background: transparent;
+  padding: 0;
+  font-family: var(--font-mono);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.reference-owner {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 52%;
+}
+.reference-owner span:last-child {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.sync-original {
+  max-height: min(24dvh, 12rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-left: 10px;
+  border-left: 2px solid var(--color-rule-strong);
+  color: var(--color-text);
+  font-size: var(--text-small);
+}
+.sync-original summary { cursor: pointer; color: var(--color-secondary); }
+.sync-original summary:focus-visible { outline-offset: -2px; }
+.sync-references { margin-top: 6px; }
+.sync-references .chat-references li { max-width: 100%; }
+.sync-references .chat-references li > span { min-width: 0; }
+.sync-effect { color: var(--color-heading); font-weight: var(--weight-medium); }
+.sync-pending { display: grid; gap: var(--space-2); justify-items: start; min-width: 0; }
+.sync-pending p { min-width: 0; }
+@media (width < 32rem) {
+  .reference-picker .ui-dialog-body { padding-inline: 12px; }
+  .reference-choices button { min-height: 40px; }
+  .reference-choices button:has(.reference-owner) { align-items: flex-start; flex-direction: column; gap: 4px; }
+  .reference-owner { max-width: 100%; flex-wrap: wrap; }
+}
 .reference-choices button:hover:not(:disabled) {
   background: var(--color-hover-strong);
   border-color: transparent;
