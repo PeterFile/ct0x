@@ -18,7 +18,8 @@ it("输入后经防抖自动模糊搜索，保留大小写、隐藏附件地址�
   vi.stubGlobal("fetch", fetcher);
   const onJump = vi.fn();
   render(<HistorySearch path="/channel" channelName="导出" members={[member]} revision={1} onJump={onJump} />);
-  expect(screen.getByText("输入关键词实时模糊搜索，按 Enter 可查看最近消息。")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "搜索 #导出" })).toBeVisible();
+  expect(screen.getByText("含子区，输入自动模糊匹配。空词按 Enter 查看最近消息。")).toBeVisible();
   fireEvent.change(screen.getByRole("searchbox", { name: "搜索历史" }), { target: { value: "csv[1]" } });
   expect(fetcher).not.toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "清除搜索" })).toBeVisible();
@@ -64,8 +65,7 @@ it("清空输入立即清掉结果，空词提交查看最近消息且不带 fuz
   expect(await screen.findByText("最近")).toBeVisible();
   fireEvent.change(input, { target: { value: "" } });
   expect(screen.queryByRole("button", { name: /跳转/ })).toBeNull();
-  expect(screen.getByText("在本频道内搜索")).toBeVisible();
-  fireEvent.submit(input.closest("form")!);
+  fireEvent.click(screen.getByRole("button", { name: "最近消息" }));
   expect(await screen.findByText("最近一条消息")).toBeVisible();
   const second = new URL(String(fetcher.mock.calls[1][0]), "http://localhost");
   expect(second.searchParams.has("q")).toBe(false);
@@ -140,10 +140,52 @@ it("提交立即搜索且不重复触发防抖，失败可重试同一页并保�
   const clear = screen.getByRole("button", { name: "清除搜索" });
   clear.focus();
   fireEvent.click(screen.getByRole("button", { name: "重试搜索" }));
-  await screen.findByText("没有匹配消息。");
+  await screen.findByText("没有匹配消息");
   expect(clear).toHaveFocus();
   expect(fetcher.mock.calls[1][0]).toBe(fetcher.mock.calls[0][0]);
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("刷新失败保留已有页和原词，过期页不能覆盖正在编辑的词", async () => {
+  const hit = { id: "r1", created_at: "2026-12-01", source_kind: "member", sender_id: "a", content: "旧结果" };
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ items: [hit] }))
+    .mockRejectedValueOnce(new TypeError("network")).mockResolvedValueOnce(Response.json({ items: [] }));
+  vi.stubGlobal("fetch", fetcher);
+  const sessions = new Map<string, HistorySession>([["/channel", { input: "新词", page: { search: "旧词", cursors: ["older"] }, selected: "r1" }]]);
+  const props = { embedded: true, path: "/channel", channelName: "讨论", sessions, onJump: vi.fn() };
+  const view = render(<HistorySearch {...props} revision={1} />);
+  const row = await screen.findByRole("button", { name: /主频道.*旧结果/ });
+  expect(row).toHaveAttribute("aria-current", "true");
+  expect(screen.getByRole("heading")).toHaveTextContent("讨论 · 旧词");
+  view.rerender(<HistorySearch {...props} revision={2} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("结果未刷新");
+  expect(row).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "重试搜索" }));
+  await screen.findByText("本页没有匹配消息");
+  expect(screen.getByRole("button", { name: "上一页" })).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(fetcher.mock.calls.map(call => call[0])).toEqual(Array(3).fill("/channel/history?q=%E6%97%A7%E8%AF%8D&fuzzy=1&before=older&limit=50"));
+  expect(sessions.get("/channel")?.input).toBe("新词");
+});
+
+it("紧凑搜索的输入法先处理 Enter 和 Esc，退出不触发待查请求", async () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal("fetch", fetcher);
+  const sessions = new Map<string, HistorySession>();
+  const onClose = vi.fn();
+  render(<HistorySearch path="/channel" revision={1} sessions={sessions} onClose={onClose} onJump={vi.fn()} />);
+  const input = screen.getByRole("searchbox");
+  fireEvent.compositionStart(input);
+  fireEvent.change(input, { target: { value: "拼" } });
+  fireEvent.submit(input.closest("form")!);
+  fireEvent.keyDown(input, { key: "Escape", isComposing: true });
+  expect(onClose).not.toHaveBeenCalled();
+  fireEvent.compositionEnd(input);
+  fireEvent.keyDown(input, { key: "Escape" });
+  await wait(240);
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(sessions.get("/channel")?.input).toBe("拼");
+  expect(fetcher).not.toHaveBeenCalled();
 });
 
 it("嵌入模式不重复渲染搜索框，重挂时不重放已处理的搜索请求", async () => {
@@ -163,7 +205,7 @@ it("嵌入模式不重复渲染搜索框，重挂时不重放已处理的搜索�
   expect(screen.getAllByRole("status").map(node => node.textContent)).toEqual(["本页 1 条结果"]);
   fireEvent.click(screen.getByRole("button", { name: "下一页" }));
   expect(await screen.findByText("第二页")).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "关闭详情" }));
+  fireEvent.click(screen.getByRole("button", { name: "收起搜索结果" }));
   expect(onClose).toHaveBeenCalledTimes(1);
   first.unmount();
   render(<HistorySearch embedded path="/channel" revision={1} sessions={sessions} request={request} onClose={onClose} onJump={vi.fn()} />);
