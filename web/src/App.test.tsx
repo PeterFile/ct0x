@@ -1591,7 +1591,9 @@ it("首次加载已有待决只显示数量，重新打开时仅提醒新增事�
   expect(await screen.findByText("查看 1 项新待决")).toBeVisible();
   expect(screen.getByRole("status", { name: "待我处理：3" })).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: /^查看 \d+ 项新待决$/ }));
-  expect(screen.getByText(incoming.question.text).closest("article")).toHaveFocus();
+  const title = await screen.findByRole("heading", { name: incoming.question.text });
+  expect(title).toHaveFocus();
+  expect(title.closest("article")).toHaveTextContent("本次提醒");
 });
 
 it("同批跨项目新待决使用一条全局提醒，撤回后立即清理", async () => {
@@ -1618,7 +1620,8 @@ it("同批跨项目新待决使用一条全局提醒，撤回后立即清理", a
   expect(await screen.findByText("查看 1 项新待决")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: /^查看 \d+ 项新待决$/ }));
   const remaining = (await screen.findByText("是否纳入周末样本？")).closest("article");
-  expect(remaining).toHaveFocus();
+  expect(within(remaining!).getByRole("heading", { name: "是否纳入周末样本？" })).toHaveFocus();
+  expect(remaining).toContainElement(document.activeElement as HTMLElement);
   expect(remaining).toHaveAccessibleName("结算 / 告警");
   expect(remaining?.closest(".inbox-project")).toHaveTextContent("结算");
   expect(screen.queryByRole("button", { name: /^查看 \d+ 项新待决$/ })).toBeNull();
