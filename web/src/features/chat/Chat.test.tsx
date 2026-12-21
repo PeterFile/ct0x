@@ -1013,7 +1013,7 @@ it("只有真实步骤才显示摘要，点击直达本轮追踪，错配时允�
   await screen.findByText("无法核对本轮步骤。");
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByText("读取表头")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "重试" }));
+  fireEvent.click(screen.getByRole("button", { name: "重试读取追踪" }));
   const dialog = await screen.findByRole("dialog", { name: "追踪" }, { timeout: 5000 });
   await within(dialog).findByRole("button", { name: /读取表头.*表头.csv/ });
   expect(dialog).toHaveTextContent("林青");
@@ -1021,6 +1021,7 @@ it("只有真实步骤才显示摘要，点击直达本轮追踪，错配时允�
   expect(dialog).not.toHaveTextContent(/private-|继续讨论/);
   fireEvent.click(within(dialog).getByRole("button", { name: "关闭追踪" }));
   expect(screen.queryByRole("dialog")).toBeNull();
+  expect(summary).toHaveFocus();
   expect(summary.closest("article")).not.toHaveTextContent(/读取表头|表头.csv|private-/);
   const path = "/api/v1/me/agent-runs/finished";
   expect(read.mock.calls.slice(1).map(([url]) => url)).toEqual([path, path, path + "/trace"]);
@@ -1220,6 +1221,8 @@ it("右键消息打开分组上下文菜单并仅暴露已有操作", async () =
   const rows = await screen.findAllByRole("article");
 
   const trigger = within(rows[0]).getByRole("button", { name: "消息操作" });
+  fireEvent.keyDown(trigger, { key: "F10", shiftKey: true, isComposing: true });
+  expect(screen.queryByRole("menu", { name: "消息操作" })).toBeNull();
   expect(within(rows[0]).queryByRole("button", { name: "收录项目经验" })).toBeNull();
   expect(within(rows[0]).queryByRole("button", { name: "同步到子区" })).toBeNull();
   fireEvent.click(trigger);

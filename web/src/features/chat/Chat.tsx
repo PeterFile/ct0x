@@ -641,7 +641,7 @@ export function Chat({
             const taskId = message.task_id && latestTaskMessages.get(message.task_id) === message.id ? message.task_id : undefined;
             const canDecision = Boolean(!readOnly && decision && !questionCard);
             const openMessageMenu = (event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>) => {
-              if (event.defaultPrevented || event.target instanceof Element &&
+              if (event.defaultPrevented || "key" in event && event.nativeEvent.isComposing || event.target instanceof Element &&
                   event.target.closest('input, textarea, select, [contenteditable="true"], .member-avatar-menu')) return;
               const row = event.currentTarget.closest<HTMLElement>("article.message");
               const anchor = row?.querySelector<HTMLButtonElement>(".message-menu-trigger");
@@ -671,7 +671,9 @@ export function Chat({
               const pointer = event.type === "contextmenu" && "clientX" in event && (event.clientX || event.clientY);
               const x = pointer && "clientX" in event ? event.clientX : rect.left;
               const y = pointer && "clientY" in event ? event.clientY : rect.bottom + 4;
-              setMessageMenu({ id: message.id, x, y, anchor, avoid: row.querySelector<HTMLElement>(".message-body") ?? row, groups });
+              const avoid = row.querySelector<HTMLElement>(".change-summary, .message-recovery, .decision-card, .message-reroute")
+                ?? row.querySelector<HTMLElement>(".message-body") ?? row;
+              setMessageMenu({ id: message.id, x, y, anchor, avoid, groups });
             };
             const menuKey = (event: KeyboardEvent<HTMLElement>) => {
               if (event.key === "ContextMenu" || event.shiftKey && event.key === "F10") openMessageMenu(event);

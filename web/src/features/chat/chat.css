@@ -388,7 +388,8 @@
   transition: opacity var(--motion-fast) var(--motion-ease);
 }
 @media (hover: hover) and (pointer: fine) {
-  .message:not(:has(> .message-actions > .reply-progress)) :is(.message-body > header),
+  .message > .message-body > header { min-height: 25px; }
+  .message:not(:has(> .message-actions > .reply-progress)) > .message-body > header,
   .message[data-grouped=true]:not(:has(> .message-actions > .reply-progress)) > .message-body,
   .member-notice > .message-body { padding-inline-end: 98px; }
   .message-actions:not(:has(> .reply-progress)) { grid-row: 2; margin-top: -3px; }
@@ -407,7 +408,8 @@
   opacity: 1;
   pointer-events: auto;
 }
-.message[data-menu-open=true] .message-actions { opacity: 0; pointer-events: none; }
+.message[data-menu-open=true] .message-actions { pointer-events: none; }
+.message[data-menu-open=true] .message-actions :is(.icon-button, .reply-trace) { opacity: 0; }
 .message-actions .icon-button { width: 28px; height: 28px; border-radius: var(--radius-sm); }
 .message-actions .icon-button:focus-visible { outline-offset: -2px; }
 .message-actions .icon-button:hover:not(:disabled) { background: var(--color-hover-strong); color: var(--color-heading); }

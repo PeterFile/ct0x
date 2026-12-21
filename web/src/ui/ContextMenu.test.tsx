@@ -199,6 +199,19 @@ it("时间线自动滚动不关闭锚定于频道顶栏的菜单，滚动锚点�
   expect(onClose).toHaveBeenCalledTimes(3);
 });
 
+it("避开风险提示，右侧空间不足时移到提示下方，不覆盖前一行", () => {
+  vi.spyOn(window, "innerWidth", "get").mockReturnValue(400);
+  vi.spyOn(window, "innerHeight", "get").mockReturnValue(500);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 120));
+  const avoid = document.createElement("button");
+  avoid.getBoundingClientRect = () => new DOMRect(80, 100, 260, 50);
+  render(<ContextMenu x={100} y={110} label="操作" avoid={avoid} onClose={vi.fn()}
+    groups={[[{ id: "copy", label: "复制", onSelect: vi.fn() }]]} />);
+  const menu = screen.getByRole("menu", { name: "操作" });
+  expect(menu.style.left).toBe("100px");
+  expect(menu.style.top).toBe("158px");
+});
+
 it("贴近视口边缘时翻转并限制在边距内，且同一次 contextmenu 挂载后不会立即关闭", () => {
   vi.spyOn(window, "innerWidth", "get").mockReturnValue(400);
   vi.spyOn(window, "innerHeight", "get").mockReturnValue(300);
