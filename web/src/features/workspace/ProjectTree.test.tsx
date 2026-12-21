@@ -27,7 +27,7 @@ function footerLabels(dialog: HTMLElement) {
 }
 
 it("只在成功读到空集合时合并创建入口，归档或读取失败保留原入口", () => {
-  const actions = { onChannel: vi.fn(), onProject: vi.fn(), onMutation: vi.fn(), onDeleted: vi.fn(), onRetry: vi.fn() };
+  const actions = { onChannel: vi.fn(), onProject: vi.fn(), onMutation: vi.fn(), onDeleted: vi.fn() };
   const view = render(<ProjectTree {...actions} projects={[]} />);
   expect(screen.getByRole("button", { name: "创建空白项目" })).toBeVisible();
   expect(screen.getByRole("button", { name: "从文件夹创建" })).toBeVisible();
@@ -39,10 +39,9 @@ it("只在成功读到空集合时合并创建入口，归档或读取失败保�
   view.rerender(<ProjectTree {...actions} projects={projects} projectId="p1" channels={[]} />);
   expect(screen.queryByRole("button", { name: "新建频道" })).toBeNull();
   expect(screen.getByRole("button", { name: "创建第一个频道" })).toBeVisible();
-  view.rerender(<ProjectTree {...actions} projects={projects} projectId="p1" channels={[]} error="频道读取失败" />);
+  view.rerender(<ProjectTree {...actions} projects={projects} projectId="p1" channels={[]} error alerts={<p role="alert">频道读取失败</p>} />);
   expect(screen.queryByText("创建第一个频道")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "重新读取" }));
-  expect(actions.onRetry).toHaveBeenCalledOnce();
+  expect(screen.getByRole("alert")).toHaveTextContent("频道读取失败");
 });
 
 it("首个频道表单锁定原项目，失效时不改建其他项目", async () => {

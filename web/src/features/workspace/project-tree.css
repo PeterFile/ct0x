@@ -5,6 +5,17 @@
   min-width: 0;
   min-height: 0;
 }
+.tree-alerts {
+  flex: none;
+  max-height: 30vh;
+  padding: 6px 10px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: var(--text-compact);
+}
+.tree-alerts p {
+  margin: 2px 0;
+}
 .sidebar-header {
   display: flex;
   align-items: center;

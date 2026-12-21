@@ -24,8 +24,8 @@ type Props = {
   projectId?: string;
   channelId?: string;
   currentSubarea?: { title: string; onSelect: () => void };
-  error?: string;
-  onRetry?: () => void;
+  error?: boolean;
+  alerts?: ReactNode;
   onProject: (id: string) => void;
   onChannel: (projectId: string, channelId: string) => void;
   onMutation: (type: "project" | "channel") => void;
@@ -75,7 +75,7 @@ function channelLocation(channel: Channel) {
 }
 
 export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTaskDraft, notifications, onOpenMembers, projects, channels, projectId, channelId, currentSubarea, error,
-  onProject, onChannel, onMutation, onDeleted, onRetry }: Props) {
+  onProject, onChannel, onMutation, onDeleted, alerts }: Props) {
   const counts = useMemo(() => {
     const result = new Map<string, number>();
     for (const item of decisions ?? []) {
@@ -376,7 +376,7 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
       </div>
       {notifications}
       <nav aria-label="项目与频道" className="project-tree channel-list">
-        {error && <p role="alert">{error} {onRetry && <button type="button" className="button-link" onClick={onRetry}>重新读取</button>}</p>}
+        {alerts}
         {!projects && !error && <p role="status">正在读取项目…</p>}
         {notice && <p role="status" className="ui-callout tree-notice">
           <span>{notice}</span>
