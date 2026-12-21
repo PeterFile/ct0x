@@ -171,7 +171,7 @@ func replaceCompaction(tx domain.Transaction, events *[]domain.Event, current do
 	at := now()
 	current.CompactionState, current.UpdatedAt, current.CompactionCompletedAt = domain.CompactionReplaced, at, &at
 	current.CompactionError = reason
-	replacement := domain.Session{ID: newID(), Scope: current.Scope, MemberID: current.MemberID, TaskID: current.TaskID, ProviderID: current.ProviderID,
+	replacement := domain.Session{ID: newID(), Scope: current.Scope, MemberID: current.MemberID, TaskID: current.TaskID, ProviderID: current.ProviderID, Route: current.Route,
 		Generation: current.Generation + 1, ResumedFromID: current.ID, CompactionState: domain.CompactionIdle, CreatedAt: at, UpdatedAt: at}
 	if err := saveReplacementSummary(&replacement, summary); err != nil {
 		return err
@@ -210,7 +210,7 @@ func currentCompaction(r domain.Reader, original domain.Session) (domain.Session
 }
 
 func sameCompactionContext(current, original domain.Session) bool {
-	return current.NativeSessionID == original.NativeSessionID && current.ContextRevision == original.ContextRevision
+	return current.Route == original.Route && current.NativeSessionID == original.NativeSessionID && current.ContextRevision == original.ContextRevision
 }
 
 func contextGeneration(session domain.Session, revision string) string {
@@ -278,6 +278,7 @@ func (s *Service) observeCompactionStop(ctx context.Context, session domain.Sess
 func (s *Service) compact(ctx context.Context, job sessionCompaction) error {
 	session := job.session
 	var member domain.Member
+	var route domain.ExecutionRoute
 	var prefix, nativePolicy string
 	err := s.read(ctx, func(r domain.Reader) error {
 		current, err := currentCompaction(r, session)
@@ -293,6 +294,14 @@ func (s *Service) compact(ctx context.Context, job sessionCompaction) error {
 		}
 		if member.Status != domain.MemberActive || member.ProviderID != session.ProviderID {
 			return domain.Forbidden
+		}
+		node, err := s.projectExecutionNode(r, session.ProjectID)
+		if err != nil {
+			return err
+		}
+		route, err = s.executionRoute(r, node, member)
+		if err != nil || !sessionMatchesRoute(session, route) {
+			return domain.PreconditionFailed
 		}
 		prefix = toolRevisionPrefix(member)
 		p, err := policy(r, session.Scope)
@@ -335,10 +344,11 @@ func (s *Service) compact(ctx context.Context, job sessionCompaction) error {
 			return nil
 		}
 	}
-	receipt, compactErr := node.Transport.Compact(callCtx, domain.RunRequest{ProviderID: session.ProviderID, Model: member.Model,
-		ThinkingLevel: member.ThinkingLevel, SessionID: session.ID, NativeSessionID: session.NativeSessionID,
+	request := domain.RunRequest{SessionID: session.ID, NativeSessionID: session.NativeSessionID,
 		ContextGeneration: string(compactionRequestID(session)), PromptCacheKey: string(session.ID), CWD: dir,
-		Trust: domain.TrustedLocal, OrdinaryKernel: ordinaryKernel, BindCompaction: bind})
+		Trust: domain.TrustedLocal, OrdinaryKernel: ordinaryKernel, BindCompaction: bind}
+	s.bindRoute(&request, route)
+	receipt, compactErr := node.Transport.Compact(callCtx, request)
 	cancel()
 	if process.PID != 0 && !compactionProcessAbsent(ctx, node.Transport, process) {
 		return s.observeCompactionStop(ctx, session, compactionAudit{State: domain.CompactionRequested, Mode: "native"},

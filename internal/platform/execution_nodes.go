@@ -157,7 +157,7 @@ func (s *Service) initializeExecutionNodes(ctx context.Context) error {
 
 func (s *Service) nodeProviderStatus(node *executionNode, id string) domain.ProviderStatus {
 	if node.ID == s.defaultNode {
-		return s.providerStatus(id)
+		return s.localAdmission(s.providerStatus(id))
 	}
 	s.probeMu.Lock()
 	defer s.probeMu.Unlock()

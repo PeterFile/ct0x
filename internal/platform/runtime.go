@@ -21,6 +21,7 @@ type run struct {
 	turn             domain.Turn
 	wakeup           domain.Wakeup
 	member           domain.Member
+	route            domain.ExecutionRoute
 	attempt          domain.Attempt
 	session          domain.Session
 	project          domain.Project
@@ -168,6 +169,9 @@ func (s *Service) scheduleWakeups(ctx context.Context, batch int) {
 			statuses = s.providers
 		}
 		for _, status := range statuses {
+			if node.ID == s.defaultNode {
+				status = s.localAdmission(status)
+			}
 			if readyProvider(status) {
 				ready[status.ID] = false
 			} else if _, seen := ready[status.ID]; !seen && alternateModelCandidateFor(node.Transport, status) != nil {
@@ -421,8 +425,12 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 				}
 			}
 		}
-		status := s.nodeProviderStatus(node, member.ProviderID)
-		if !canScheduleMemberOn(node.Transport, status, member.Model) {
+		route, err := s.executionRoute(tx, node, member)
+		if err != nil {
+			return err
+		}
+		status := s.nodeProviderStatus(node, route.ProviderID)
+		if !canScheduleMemberOn(node.Transport, status, route.Model) {
 			return domain.Conflict
 		}
 		del, err := tx.Delivery(w.Scope, w.DeliveryID)
@@ -494,15 +502,15 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		if session.CompactionState == domain.CompactionRequested {
 			return domain.Conflict
 		}
-		if session.ID == "" || session.ArchivedAt != nil || (session.ProviderID != member.ProviderID && !usesTaskLocalContext(w.Reason)) {
-			session = domain.Session{ID: newID(), Scope: w.Scope, MemberID: w.MemberID, TaskID: w.TaskID, ProviderID: member.ProviderID,
+		if session.ID == "" || session.ArchivedAt != nil || !sessionMatchesRoute(session, route) {
+			session = domain.Session{ID: newID(), Scope: w.Scope, MemberID: w.MemberID, TaskID: w.TaskID, ProviderID: route.ProviderID, Route: route,
 				Generation: session.Generation + 1, CompactionState: domain.CompactionIdle, ResumedFromID: session.ID, CreatedAt: at, UpdatedAt: at}
 			if err := tx.SaveSession(session); err != nil {
 				return err
 			}
 		}
 		var process domain.ProcessIdentity
-		if p, ok := node.Transport.(domain.GatedLaunchProvider); ok && p.GatesLaunch(member.ProviderID) {
+		if p, ok := node.Transport.(domain.GatedLaunchProvider); ok && p.GatesLaunch(route.ProviderID) {
 			if bootID := s.nodeLaunchBootID(node); bootID != "" {
 				process.BootID = gatedLaunchBootPrefix + bootID
 			}
@@ -511,6 +519,9 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			TaskID: w.TaskID, ContextThrough: through, WakeupID: w.ID, ClaimToken: string(newID()) + string(newID()), State: domain.RunStarting,
 			Process: process, CreatedAt: at, UpdatedAt: at}
 		if err := tx.InsertTurn(turn); err != nil {
+			return err
+		}
+		if err := tx.SaveTurnRoute(turn.ID, route); err != nil {
 			return err
 		}
 		if w.TaskID != "" && task.Assignment.MemberID == member.ID {
@@ -593,7 +604,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		if subarea == "" {
 			subarea = trigger.SubareaID
 		}
-		job = run{subareaID: subarea, turn: turn, wakeup: w, member: member, attempt: attempt, session: session, project: project, sources: sources,
+		job = run{subareaID: subarea, turn: turn, wakeup: w, member: member, route: route, attempt: attempt, session: session, project: project, sources: sources,
 			node:             node,
 			gitCommon:        gitCommon,
 			view:             job.view,

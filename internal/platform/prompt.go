@@ -67,8 +67,8 @@ type preparedRun struct {
 
 func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, err error) {
 	req := &plan.request
-	*req = domain.RunRequest{ProviderID: job.member.ProviderID, Model: job.member.Model, ThinkingLevel: job.member.ThinkingLevel,
-		SessionID: job.session.ID, PromptCacheKey: string(job.session.ID), SystemPrompt: systemPrompt, ClaimToken: job.turn.ClaimToken, Trust: domain.TrustedLocal}
+	*req = domain.RunRequest{SessionID: job.session.ID, PromptCacheKey: string(job.session.ID), SystemPrompt: systemPrompt, ClaimToken: job.turn.ClaimToken, Trust: domain.TrustedLocal}
+	s.bindRoute(req, job.route)
 	if s.cfg.MCPURL != "" {
 		req.MCPURL, req.MCPToken = s.cfg.MCPURL, job.turn.ClaimToken
 	}

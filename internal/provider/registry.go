@@ -403,6 +403,9 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 		return r.base.Run(ctx, req, event)
 	}
 	receipt := domain.ExecutionReceipt{State: domain.RunNotStarted}
+	if hasNamedAccount(req) {
+		return receipt, domain.Problem{Code: domain.Unavailable, Message: "此适配器不支持指定账号"}
+	}
 	if d.Transport == TransportPTY && (d.production == nil || !d.production.ptyAgent) {
 		return receipt, domain.Problem{Code: domain.Unavailable, Message: "终端适配器只接受本地用户的人工终端操作"}
 	}

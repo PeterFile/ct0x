@@ -395,6 +395,10 @@ func (p *Provider) executeClaude(ctx context.Context, selection domain.ProviderS
 	if binding == nil || binding.check() != nil {
 		return r, *executableChanged
 	}
+	if req.AccountID != "" {
+		receipt, _, err := p.runClaudeOnce(ctx, selection, binding, req, event, false)
+		return receipt, err
+	}
 	hostCfg := inspectClaudeHostConfig()
 	endpointKey := hostCfg.cacheKeyEndpoint()
 	_, hasExtraBody := os.LookupEnv("CLAUDE_CODE_EXTRA_BODY")
@@ -474,9 +478,16 @@ func (p *Provider) runClaudeOnce(ctx context.Context, selection domain.ProviderS
 		}
 		args = append(args, "--append-system-prompt-file", systemPromptPath)
 	}
+	if req.AccountID != "" {
+		args = append(args, "--setting-sources", "user")
+	}
 	cmd := exec.Command(selection.Path, args...)
 	cmd.Dir = workDir
-	cmd.Env = append(cmd.Environ(), "PATH="+proc.UserPath())
+	if req.AccountID != "" {
+		cmd.Env = namedClaudeEnvironment(req.AccountHome)
+	} else {
+		cmd.Env = append(cmd.Environ(), "PATH="+proc.UserPath())
+	}
 	if useCacheKey && req.PromptCacheKey != "" {
 		extra, err := json.Marshal(map[string]string{"prompt_cache_key": req.PromptCacheKey})
 		if err != nil {

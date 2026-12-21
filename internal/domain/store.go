@@ -173,6 +173,8 @@ type Reader interface {
 	Idempotency(IdempotencyRecord) (*IdempotencyRecord, error)
 	ProviderSnapshot(ProviderSelection) (ProviderStatus, error)
 	ProviderObservation(string) (ProviderStatus, error)
+	ProviderAccounts() ([]ProviderAccount, error)
+	ProviderAccount(ID) (ProviderAccount, error)
 	ProviderChoices() (map[string]ProviderChoice, error)
 	Projects(PageQuery) (Page[Project], error)
 	Project(ID) (Project, error)
@@ -222,6 +224,7 @@ type Reader interface {
 	TurnHasAdditionalInput(ID) (bool, error)
 	LastDeliveryTurn(Scope, ID) (Turn, error)
 	Turn(ID) (Turn, error)
+	TurnRoute(ID) (ExecutionRoute, error)
 	ActiveTurns() ([]Turn, error)
 	HasRetiredExecution(Scope, ID) (bool, error)
 	Terminal(Scope, ID) (TerminalRun, error)
@@ -306,6 +309,8 @@ type Transaction interface {
 	Reader
 	SaveProviderSnapshot(ProviderStatus) error
 	SaveProviderObservation(ProviderStatus) error
+	SaveProviderAccount(ProviderAccount) error
+	DeleteProviderAccount(ID) error
 	SaveProviderChoice(string, ProviderChoice) error
 	InsertProject(Project) error
 	InsertChannel(Channel) error
@@ -335,6 +340,7 @@ type Transaction interface {
 	SaveSession(Session) error
 	MarkInterruptedCompactions(time.Time, string) error
 	InsertTurn(Turn) error
+	SaveTurnRoute(ID, ExecutionRoute) error
 	InsertRunChanges(RunChanges) error
 	InsertTurnWakeup(ID, ID) error
 	UpdateTurn(Turn, string) error

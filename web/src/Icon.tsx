@@ -86,6 +86,7 @@ const icons = {
   runs: Activity,
   reconcile: ArrowLeftRight,
   providers: Server,
+  accounts: Users,
   profiles: Contact,
   copy: Copy,
   cpu: Cpu,

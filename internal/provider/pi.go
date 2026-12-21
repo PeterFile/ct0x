@@ -40,6 +40,7 @@ var piAccountUnavailable = domain.Problem{Code: domain.Unavailable, Message: "�
 var piModelMismatch = domain.Problem{Code: domain.PreconditionFailed, Message: "Pi 实际使用的厂商或模型与所选模型不一致，请核对模型 ID"}
 
 type piAccountBinding struct {
+	named               bool
 	model, defaultModel domain.PiModel
 	source              string
 	profile             piProfile
@@ -275,7 +276,11 @@ func (p *Provider) piCommand(run *piRun, req domain.RunRequest, account piAccoun
 	}
 	cmd := exec.Command(path, args...)
 	cmd.Dir = req.CWD
-	cmd.Env = append(os.Environ(), "PATH="+proc.UserPath(), "PI_CODING_AGENT_DIR="+profile,
+	env := os.Environ()
+	if account.named {
+		env = namedEnvironment(dir)
+	}
+	cmd.Env = append(env, "PATH="+proc.UserPath(), "PI_CODING_AGENT_DIR="+profile,
 		"AW_MEMBER_MCP_URL="+req.MCPURL, "AW_MEMBER_MCP_TOKEN=", "AW_MEMBER_MCP_BINDING_FILE="+binding)
 	return cmd, nil
 }

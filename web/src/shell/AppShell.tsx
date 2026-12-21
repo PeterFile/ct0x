@@ -30,7 +30,7 @@ export function AppShell({
   const search = useRef<HTMLInputElement>(null);
   const term = filter.trim().toLowerCase();
   const entries = navigation.filter(item => item.label.toLowerCase().includes(term) || item.id === "reconcile" && "执行对账".includes(term));
-  const workspace = entries.filter(item => ["inbox", "profiles", "usage", "skills", "providers"].includes(item.id));
+  const workspace = entries.filter(item => ["inbox", "profiles", "usage", "skills", "providers", "accounts"].includes(item.id));
   const recovery = entries.filter(item => ["runs", "reconcile", "journal"].includes(item.id));
   const workspaceLabel = navigation.find(item => item.id === pageId)?.label ?? "工作区";
 

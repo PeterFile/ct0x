@@ -43,6 +43,13 @@ func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelectio
 	if binding == nil {
 		return r, piAccountUnavailable
 	}
+	if req.AccountID != "" {
+		binding, err = binding.namedPiBinding(ctx, req)
+		if err != nil {
+			r.Reason = "无法确认指定 Pi 账号的模型和登录状态，请检查账号配置"
+			return r, err
+		}
+	}
 	account := binding.piAccount
 	if compact {
 		req.OpenQuestion = nil
@@ -95,7 +102,7 @@ func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelectio
 	}
 	scope := nativeScope{binary, binding, req.CWD, req.Model, req.ThinkingLevel, req.SystemPrompt, req.PromptCacheKey, req.MCPURL, req.NetworkMode, req.Trust}
 	claim := sha256.Sum256([]byte(req.ClaimToken))
-	reusable := !compact && !req.SingleUse && event != nil && req.ClaimToken != "" && req.MCPToken == req.ClaimToken && req.MCPURL != ""
+	reusable := !account.named && !compact && !req.SingleUse && event != nil && req.ClaimToken != "" && req.MCPToken == req.ClaimToken && req.MCPURL != ""
 	id := req.SessionID
 
 	p.runMu.Lock()
@@ -295,7 +302,7 @@ func (b *executableBinding) checkPiModelAccount(ctx context.Context, model domai
 		return domain.Problem{Code: domain.Internal, Message: "无法创建独立探测目录"}
 	}
 	defer os.RemoveAll(probeDir)
-	status := probePiAccount(ctx, b.selection.Path, probeDir, b.piAccount.source, model)
+	status := probePiAccount(ctx, b.selection.Path, probeDir, b.piAccount.source, model, b.piAccount.named)
 	if err := b.check(); err != nil {
 		return err
 	}

@@ -9,7 +9,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"agentworkspace/internal/artifactfs"
@@ -44,6 +46,7 @@ type Service struct {
 	reprobeMu          sync.Mutex
 	probeMu            sync.Mutex
 	providers          []domain.ProviderStatus
+	accountDefaults    atomic.Pointer[map[string]bool]
 	providerRuns       sync.Map
 	nativeQuestions    sync.Map
 	routeWake          chan struct{}
@@ -125,13 +128,29 @@ func (s *Service) update(ctx context.Context, fn func(domain.Transaction, *[]dom
 	s.commit.Lock()
 	defer s.commit.Unlock()
 	var events []domain.Event
+	var defaults map[string]bool
 	if err := s.db.Update(ctx, func(tx domain.Transaction) error {
 		if err := fn(executionTransaction{Transaction: tx, executionRoots: executionRoots{service: s}}, &events); err != nil {
 			return err
 		}
+		if s.accountDefaults.Load() == nil || slices.ContainsFunc(events, func(e domain.Event) bool { return e.Type == domain.EventProvider }) {
+			accounts, err := tx.ProviderAccounts()
+			if err != nil {
+				return err
+			}
+			defaults = make(map[string]bool)
+			for _, account := range accounts {
+				if account.Default && !account.Paused {
+					defaults[account.ProviderID] = true
+				}
+			}
+		}
 		return reconcileStaleDecisions(tx, &events)
 	}); err != nil {
 		return err
+	}
+	if defaults != nil {
+		s.accountDefaults.Store(&defaults)
 	}
 	for _, event := range events {
 		s.events.Publish(event)

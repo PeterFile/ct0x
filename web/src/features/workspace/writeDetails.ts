@@ -19,7 +19,7 @@ const resources: Record<string, string> = {
   discard: "丢弃工作树", "work-inputs": "工作输入", reroute: "重新安排消息", sync: "同步消息",
   delegations: "委派", handbacks: "交回工作", pause: "暂停任务", resume: "继续任务", attempts: "执行",
   share: "分享经验", retire: "停用经验", providers: "服务商", reprobe: "重新检测", connection: "连接", selection: "程序选择",
-  "release-worktree": "释放工作树",
+  "release-worktree": "释放工作树", accounts: "服务商账号",
 };
 
 function decode(value?: string) {
@@ -49,6 +49,7 @@ export function writeDetails(write: Write, context: JournalContext) {
     item.project_id === projectId && item.channel_id === channelId && item.id === id)?.name || id;
   const attempt = segments[2] === "attempts" && decode(segments[3]);
   const target = [
+    kind === "accounts" && (decode(segments[2]) || field("provider_id")),
     project?.name || decision?.project_name || inbox?.project_name || (projectId && `项目名未知（${projectId}）`),
     channel?.name || decision?.channel_name || inbox?.channel_name || (channelId && `频道名未知（${channelId}）`),
     task?.title || (taskId && `子区 ${taskId}`), attempt && `执行 ${attempt}`,
@@ -61,7 +62,14 @@ export function writeDetails(write: Write, context: JournalContext) {
   let scope = "";
   let evidence = "";
   let danger = write.method === "DELETE";
-  if (last === "answer") {
+  if (kind === "accounts") {
+    summary = field("label");
+    if (write.method === "DELETE") action = "移除";
+    else if (input.reauth) action = "更新登录";
+    else if (typeof input.paused === "boolean") action = input.paused ? "暂停" : "恢复";
+    else if (typeof input.default === "boolean") action = input.default ? "设为默认" : "恢复本机默认";
+    else if (typeof input.priority === "number") action = `调整到第 ${input.priority} 位`;
+  } else if (last === "answer") {
     summary = answerSummary(answer, same?.question);
     if (!same || same.status !== "open" || (same.expires_at && !(Date.parse(same.expires_at) > Date.now()))) {
       blocked = "无法确认原事项仍可作答，请在收件箱核对最新状态。";

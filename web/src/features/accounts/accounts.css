@@ -1,0 +1,59 @@
+.account-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.account-heading > :last-child { margin-inline-start: auto; flex: none; }
+.account-heading > div:first-of-type { min-width: 0; }
+.account-heading p, .account-group small {
+  font-size: var(--text-compact);
+  color: var(--color-secondary);
+}
+.account-group {
+  padding-block: var(--space-4) var(--space-2);
+  border-block-start: var(--border-rule);
+}
+.account-group :is(h3, h4) { margin-block-end: 3px; }
+.account-group h4 span {
+  margin-inline-start: var(--space-2);
+  font-size: var(--text-meta);
+  font-weight: var(--weight-medium);
+  color: var(--color-accent);
+}
+.account-row { margin-inline-start: 38px; }
+.account-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  background: var(--color-surface);
+  padding: var(--space-3);
+  border-radius: var(--radius-control);
+}
+.account-editor code {
+  padding: var(--space-2);
+  white-space: pre-wrap;
+  user-select: all;
+}
+.account-editor label {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-compact);
+  color: var(--color-secondary);
+}
+.account-editor :is(input, select) { color: var(--color-text); }
+.account-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: end;
+  gap: var(--space-2);
+}
+.account-fields button { min-height: var(--control-height); }
+.account-editor .danger { margin-inline-start: auto; }
+@container operations (width < 30rem) {
+  .account-heading { gap: var(--space-2); }
+  .account-row { margin-inline-start: 0; }
+  .account-fields { grid-template-columns: minmax(0, 1fr) auto; }
+  .account-fields label:first-child { grid-column: 1 / -1; }
+  .account-editor .danger { margin-inline-start: 0; }
+}

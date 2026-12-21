@@ -35,7 +35,8 @@ const (
 )
 
 type Session struct {
-	ID ID `json:"id"`
+	Route ExecutionRoute `json:"-"`
+	ID    ID             `json:"id"`
 	Scope
 	TaskID                    ID              `json:"task_id,omitempty"`
 	Generation                int64           `json:"generation"`
@@ -338,6 +339,9 @@ func (trust TrustLevel) Sandboxed() bool {
 }
 
 type RunRequest struct {
+	AccountHome       string `json:"-"`
+	AccountID         ID
+	AccountRevision   int64
 	OpenQuestion      OpenQuestion
 	ProviderID        string
 	Model             string

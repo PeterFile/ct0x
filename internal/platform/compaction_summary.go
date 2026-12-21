@@ -20,6 +20,9 @@ type structuredCompaction struct {
 
 func (s *Service) compactWithSummary(ctx context.Context, session domain.Session) error {
 	result := compactionAudit{State: domain.CompactionFailed, Mode: "structured"}
+	if session.Route.AccountID != "" {
+		return s.observeCompactionStop(ctx, session, result, "当前账号不支持结构化摘要，已保留原会话")
+	}
 	if s.cfg.SummaryGateway == nil {
 		return s.observeCompactionStop(ctx, session, result, "结构化摘要服务尚未配置")
 	}

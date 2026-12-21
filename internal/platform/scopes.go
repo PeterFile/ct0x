@@ -110,6 +110,9 @@ func (s *Service) channelBotProvider(node *executionNode) domain.ProviderStatus 
 	}
 	var best domain.ProviderStatus
 	for _, status := range statuses {
+		if node.ID == s.defaultNode {
+			status = s.localAdmission(status)
+		}
 		if status.ID == "" || status.Transport == domain.TerminalTransport && !status.PTYAgent {
 			continue
 		}
