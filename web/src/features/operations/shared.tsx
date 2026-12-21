@@ -149,7 +149,8 @@ export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelConte
     {before && <button type="button" disabled={result.loading} onClick={() => navigate([])}>{firstLabel}</button>}
     {next && <button type="button" disabled={result.loading} onClick={() => navigate([...current.cursors, next])}>{nextLabel}</button>}
   </div> : null;
-  return { ...result, data, error: retain ? undefined : result.error, controls, before, first: () => setPage({ path, cursors: [] }) };
+  return { ...result, data, error: retain ? undefined : result.error, controls, before,
+    nextFailed: !!(retain && target && result.error), first: () => setPage({ path, cursors: [] }) };
 }
 
 type CommandOptions = NonNullable<Parameters<ApiRequest>[1]>;

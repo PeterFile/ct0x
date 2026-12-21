@@ -8,7 +8,7 @@ async page => {
   const docs = history.getByRole("article").filter({ hasText: "文档成员" });
   const rows = history.getByRole("article");
   const summary = row => row.getByRole("button", { name: /1 个文件有变更/ });
-  const message = id => timeline.locator('[data-located="true"][data-message="' + id + '"]');
+  const message = id => timeline.locator('[data-located="true"][aria-current="location"][data-message="' + id + '"]');
   let patches = 0;
   let taskReads = 0;
   page.on("request", request => {
@@ -33,6 +33,9 @@ async page => {
       await docs.locator("time").getAttribute("datetime") !== guide.created_at ||
       !(await summary(docs).innerText()).includes("工作树未合入")) throw new Error("项目范围、来源或按需读取有误");
   await page.screenshot({ path: "project.png" });
+  if (await docs.getByText("定位", { exact: true }).count() !== 1 ||
+      await button(docs, "定位成员消息").innerText() !== "成员消息" ||
+      await button(docs, "定位触发消息").innerText() !== "触发消息") throw Error("跨频道定位入口有误");
   await button(docs, "定位成员消息").press("Enter");
   await message(guide.reply_message_id).getByText("文档修改", { exact: true }).waitFor();
   await page.screenshot({ path: "located-reply.png" });
