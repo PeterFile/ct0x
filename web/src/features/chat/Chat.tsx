@@ -574,6 +574,11 @@ export function Chat({
     uploads.length || (pending && !writing) || failure;
 
   const renderComposer = (node: ReactNode) => composerHost ? createPortal(node, composerHost) : node;
+  function focusMessageAction(id: string, action: "同步到子区" | "收录项目经验") {
+    const row = Array.from(timeline.list.current?.querySelectorAll<HTMLElement>("[data-message]") ?? [])
+      .find(node => node.dataset.message === id);
+    (row?.querySelector<HTMLButtonElement>(`[aria-label="${action}"]`) ?? timeline.list.current)?.focus({ preventScroll: true });
+  }
   const historyFailure = feed.failure && <div className="history-state" role="alert">
     <div className="button-row">
       <strong>{feed.ready && rows.length ? "消息更新失败，显示上次结果" : "消息读取失败"}</strong>
@@ -649,7 +654,7 @@ export function Chat({
             const actions = <MessageActions
               feedback={copyFeedback?.id === message.id ? copyFeedback.text : ""}
               onCopy={() => void copyMessage(message.id, message.content)}
-              extra={!readOnly && <CollectExperience message={message} items={feed.items} />}
+              extra={!readOnly && <CollectExperience message={message} items={feed.items} label={label} />}
               onSync={syncAction}
               onReply={replyAction} />;
             if (message.source_kind === "platform" && message.sender_id !== "platform" && !decision) {
@@ -947,13 +952,14 @@ export function Chat({
       }} />}
     {sync?.path === path && !readOnly && !subareaId && <SyncMessage names={names} path={path} message={sync.message} close={() => {
       setSync(undefined);
-      const row = Array.from(timeline.list.current?.querySelectorAll<HTMLElement>("[data-message]") ?? [])
-        .find(node => node.dataset.message === sync.message.id);
-      (row?.querySelector<HTMLButtonElement>('[aria-label="同步到子区"]') ?? timeline.list.current)?.focus({ preventScroll: true });
+      focusMessageAction(sync.message.id, "同步到子区");
     }} />}
     {preview && <FilePreview reference={preview} onClose={() => setPreview(undefined)} />}
     {messageMenu && <ContextMenu key={messageMenu.id} x={messageMenu.x} y={messageMenu.y} label="消息操作" groups={messageMenu.groups} onClose={() => setMessageMenu(null)} />}
-    {collectMessage && createPortal(<ExperienceSelection message={collectMessage} items={feed.items} close={() => setCollectMessage(undefined)} />, document.body)}
+    {collectMessage && !readOnly && createPortal(<ExperienceSelection message={collectMessage} items={feed.items} label={label} close={() => {
+      setCollectMessage(undefined);
+      focusMessageAction(collectMessage.id, "收录项目经验");
+    }} />, document.body)}
   </div>;
 }
 

@@ -1197,7 +1197,8 @@ it("右键消息打开分组上下文菜单并仅暴露已有操作", async () =
   fireEvent.click(screen.getByRole("menuitem", { name: "收录项目经验" }));
   const dialog = screen.getByRole("dialog", { name: "收录项目经验" });
   expect(dialog).toBeVisible();
-  fireEvent.click(within(dialog).getByRole("button", { name: "关闭" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+  await waitFor(() => expect(within(rows[1]).getByRole("button", { name: "收录项目经验" })).toHaveFocus());
 
   fireEvent.contextMenu(rows[2], { clientX: 70, clientY: 70 });
   expect(within(screen.getByRole("menu", { name: "消息操作" })).getAllByRole("menuitem").map(item => item.textContent))
