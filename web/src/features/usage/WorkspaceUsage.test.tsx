@@ -185,13 +185,17 @@ it("日期输入不替换生效的近七天，确认后保留筛选，全部日�
   expect(screen.getByRole("button", { name: "近 7 天" })).toHaveAttribute("aria-pressed", "true");
   fireEvent.blur(to);
   expect(queries).toHaveLength(2);
+  to.focus();
   press("查询");
+  expect(to).toHaveFocus();
   expect(Object.fromEntries(queries.at(-1)!)).toMatchObject({ from: "2026-08-15", to: "2026-08-18", member_id: "m3" });
   expect(screen.queryByText(/尚未应用/)).toBeNull();
   await screen.findByText("共 10 条");
   press("全部日期");
   expect(queries.at(-1)?.has("from")).toBe(false);
   expect(queries.at(-1)?.has("to")).toBe(false);
+  expect(from).toHaveValue("");
+  expect(to).toHaveValue("");
   expect(from).not.toBeRequired();
   expect(to).not.toBeRequired();
   update(from, "2026-09-07");

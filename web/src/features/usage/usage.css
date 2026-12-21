@@ -330,7 +330,7 @@ details[open] > summary .usage-limits { display: none; }
     padding: 0;
     width: 100%;
     position: sticky;
-    top: 0;
+    top: calc(-1 * var(--settings-inset-top, 0px));
     z-index: var(--layer-heading);
     height: var(--control-height);
     min-height: var(--control-height);
@@ -342,6 +342,8 @@ details[open] > summary .usage-limits { display: none; }
     font-size: var(--text-meta);
     color: var(--color-text);
   }
+  .usage .usage-current:hover { background: var(--color-control-hover); }
+  .usage .usage-current:focus-visible { outline-offset: -2px; }
   .usage-current span:first-child { white-space: nowrap; }
   .usage-current span:nth-child(2) { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .usage-current svg { flex: none; transform: rotate(180deg); color: var(--color-muted); }

@@ -26,6 +26,10 @@ function dateLabel({ from, to }: Period) {
 function Dates({ period, onChange }: { period: Period; onChange: (period: Period) => void }) {
   const [invalid, setInvalid] = useState(false);
   const [draft, setDraft] = useState(period);
+  useLayoutEffect(() => {
+    setDraft(period);
+    setInvalid(false);
+  }, [period]);
   const changed = draft.from !== period.from || draft.to !== period.to;
   const required = Boolean(period.from || draft.from || draft.to);
   function edit(next: Period) {
@@ -219,10 +223,17 @@ export default function WorkspaceUsage({ context }: { context: PanelContext }) {
     setHistory(next);
   }
   const next = data?.next_cursor && !history.includes(data.next_cursor) ? data.next_cursor : undefined;
+  const changingPage = !data && !!lastPage && countAll > 0;
+  const feedback = loading ? <p role="status" className="muted">
+    {data ? "正在刷新用量…" : changingPage ? "正在读取用量明细…" : "正在读取用量…"}
+  </p> : error && <div className="usage-error" role="alert">
+    <span>{dateLabel(period)} · {data ? "更新失败，显示上次结果" : changingPage ? "用量明细读取失败" : "用量读取失败"}：{error}</span>
+    <button type="button" onClick={retry}>重试</button>
+  </div>;
   return <div className="usage">
     <Budgets context={context} />
     <div className="usage-query" ref={controls}>
-      <Dates key={period.from + period.to} period={period} onChange={changePeriod} />
+      <Dates period={period} onChange={changePeriod} />
       <span className="sr-only" aria-live="polite">当前用量范围 {applied}</span>
       {!!active.length && <div className="usage-filters" role="group" aria-label="已生效的维度筛选">
         {active.map((key, index) => <button type="button" key={key} data-filter={key} onClick={() =>
@@ -238,11 +249,7 @@ export default function WorkspaceUsage({ context }: { context: PanelContext }) {
         {!!active.length && <span>{active.length === 1 ? labelFor(active[0], selection[active[0]]!) : active.length + " 项筛选"}</span>}
         <Icon name="down" size={14} />
       </button>}
-      {loading ? <p role="status" className="muted">{data ? "正在刷新用量…" : lastPage ? "正在读取用量明细…" : "正在读取用量…"}</p> :
-        error && <div className="usage-error" role="alert">
-          <span>{dateLabel(period)} · {data ? "更新失败，显示上次结果" : lastPage ? "用量明细读取失败" : "用量读取失败"}：{error}</span>
-          <button type="button" onClick={retry}>重试</button>
-        </div>}
+      {!changingPage && feedback}
       {current && (countAll ? <>
         <UsageSummary totals={current.totals} />
         <div className="usage-analysis">
@@ -252,6 +259,7 @@ export default function WorkspaceUsage({ context }: { context: PanelContext }) {
         </div>
         <section aria-label="用量明细" className="usage-list">
           <h3>用量明细 <small>共 {count(countAll)} 条</small></h3>
+          {changingPage && feedback}
           {data && <UsageRecords rows={data.items} onMessageJump={context.onMessageJump} />}
           {data && !data.items.length && <p>此页已无记录。</p>}
         </section>

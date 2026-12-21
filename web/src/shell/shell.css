@@ -544,10 +544,11 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
 .ws-settings-nav .notification-count { top: 50%; right: 8px; transform: translateY(-50%); }
 .ws-global {
   grid-area: 2 / 2;
+  --settings-inset-top: 20px;
   min-width: 0;
   overflow: auto;
   scrollbar-gutter: stable both-edges;
-  padding: 20px clamp(20px, 3vw, 36px) 40px;
+  padding: var(--settings-inset-top) clamp(20px, 3vw, 36px) 40px;
   overscroll-behavior: contain;
 }
 .ws-global > * { max-width: var(--settings-width); margin-inline: auto; }
@@ -650,7 +651,7 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
   .ws-settings-nav button { height: var(--control-height); }
   .ws-settings-nav :is(h2, .back-to-list, small) { color: var(--color-secondary); }
   .ws-settings-nav [aria-current] { background: var(--color-selected-strong); }
-  .ws-global { padding: 16px 16px 32px; scrollbar-gutter: auto; }
+  .ws-global { --settings-inset-top: 16px; padding: var(--settings-inset-top) 16px 32px; scrollbar-gutter: auto; }
   .ws-decision-notice button, .inbox-back { min-height: 40px; }
   .ws-decision-notice .icon-button { width: 40px; }
   .im-header-slot { grid-area: 1 / 1; }

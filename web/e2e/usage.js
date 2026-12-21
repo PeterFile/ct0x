@@ -27,6 +27,14 @@ async page => {
   await totals.getByText("1 条记录未拆分缓存写入，已计入输入。").waitFor();
   if (await button(ledger, "定位消息").count() !== 5 || await button(ranking, /小雨/).count() !== 2) throw Error("同名成员或明细被合并");
   const chartBounds = await usage.getByRole("region", { name: "用量趋势" }).boundingBox();
+  const calendar = usage.getByRole("form", { name: "自选日期" });
+  if ((await calendar.getByLabel("开始日期").boundingBox()).height < 36) throw Error("桌面日期控件高度不足");
+  const apply = button(calendar, "查询");
+  await calendar.getByLabel("开始日期").fill("2026-01-01");
+  await usage.getByText(/尚未应用/).waitFor();
+  if (!await totals.getByText("14,566", { exact: true }).isVisible()) throw Error("未应用日期替换了当前报告");
+  await button(usage, "近 7 天").click();
+  if (await usage.getByText(/尚未应用/).count() || !await apply.isEnabled()) throw Error("选择预设后仍未生效");
   if ((await ranking.boundingBox()).x < chartBounds.x + chartBounds.width) throw Error("桌面排行未与趋势并排显示");
   await page.screenshot({ path: "usage-desktop.png" });
   const budget = usage.getByRole("region", { name: "预算管理" });
@@ -100,6 +108,11 @@ async page => {
   await button(ledger, "查看答复").waitFor();
   if (await usage.evaluate(region => region.scrollWidth > region.clientWidth)) throw Error("窄屏明细横向溢出");
   await button(ledger, "定位消息").first().focus();
+  const range = button(usage, /返回用量筛选/);
+  await range.waitFor();
+  if (!(await range.getAttribute("aria-label")).includes("atlas/large")) throw Error("下滚时丢失当前筛选");
+  const top = (await page.locator(".ws-global").boundingBox()).y;
+  if (Math.abs((await range.boundingBox()).y - top) > 1) throw Error("用量范围没有紧跟设置标题");
   await page.screenshot({ path: "usage-mobile.png" });
   await button(ledger, "定位消息").first().click();
   const message = page.locator('[data-message="' + target.message_id + '"][data-located=true]');
