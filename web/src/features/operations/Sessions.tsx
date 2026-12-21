@@ -185,6 +185,7 @@ function SessionDetail({ session, target, path, context, write }: {
   const writable = !session.archived_at && !context.readOnly;
   const note = compactionNote(session);
   const [showHistory, setShowHistory] = useState(pending || session.compaction_state === "failed");
+  const hasHistory = !!(verified?.items.length || history.before || verified?.next_cursor);
   return <article className="session-detail">
     <WindowMeter data={verified} loading={history.loading} retry={history.retry}
       error={mismatch ? "上下文回执与当前会话不符。" : history.error} />
@@ -207,13 +208,15 @@ function SessionDetail({ session, target, path, context, write }: {
           },
         )}>建立替代会话并继续</button>
       </>}
-      <details hidden={!verified?.items.length && !history.before && !verified?.next_cursor} open={showHistory}
-        onToggle={event => setShowHistory(event.currentTarget.open)}>
-        <summary>压缩历史</summary>
+      {hasHistory && <details open={showHistory}>
+        <summary onClick={event => {
+          event.preventDefault();
+          setShowHistory(previous => !previous);
+        }}>压缩历史</summary>
         {!!verified?.items.length && <ol>{verified.items.map(entry => <Compaction key={entry.request_id} entry={entry} />)}</ol>}
         {verified && !verified.items.length && !history.loading && <p className="session-note">本页没有压缩记录。</p>}
         {mismatch ? history.before && <button type="button" onClick={history.first}>回到历史首页</button> : history.controls}
-      </details>
+      </details>}
     </section>
     <TechnicalFacts rows={[
       ["会话代次", session.generation], ["服务商 ID", session.provider_id], ["更新时间", <SessionTime at={session.updated_at} />],

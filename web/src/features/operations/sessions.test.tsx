@@ -286,14 +286,26 @@ it("历史只合并同依据同原始时间的前后采样，保留跨日、缺�
 });
 
 it("归档会话压缩后页为空仍可回到本代历史首页", async () => {
+  let resolve!: () => void;
+  let initial = true;
   const api = vi.fn(async (url: string) => {
     if (url === path) return { items: [{ ...base, archived_at: at }] };
     if (url === firstUsage) return report;
+    if (url === path + "/first/context?limit=10" && initial) {
+      initial = false;
+      await new Promise<void>(finish => { resolve = finish; });
+    }
     const items = url.includes("before=") ? [] : [{ request_id: "one", state: "failed", trigger: "manual", requested_at: at }];
     return { items, next_cursor: "page+1", session_id: base.id };
   });
   render(<OperationsPanel section="sessions" scope={scope} members={[]} request={api as ApiRequest} revision={0} />);
-  fireEvent.click(await screen.findByText("压缩历史"));
+  expect(await screen.findByText("正在读取会话上下文…")).toBeVisible();
+  expect(screen.queryByText("压缩历史")).toBeNull();
+  await act(async () => resolve());
+  const title = await screen.findByText("压缩历史");
+  expect(title).toBeVisible();
+  fireEvent.click(title);
+  expect(screen.getByText("手动压缩")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "下一页历史" }));
   expect(await screen.findByText("本页没有压缩记录。")).toBeVisible();
   expect(screen.queryByRole("button", { name: "下一页历史" })).toBeNull();
