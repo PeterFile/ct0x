@@ -518,8 +518,9 @@ func runtimeMemberCurrent(r domain.Reader, job run) error {
 	if err != nil {
 		return err
 	}
-	if member.Status != domain.MemberActive || member.ProviderID != job.member.ProviderID ||
-		member.Model != job.member.Model || member.ThinkingLevel != job.member.ThinkingLevel ||
+	configured := job.configuredMember()
+	if member.Status != domain.MemberActive || member.ProviderID != configured.ProviderID ||
+		member.Model != configured.Model || member.ThinkingLevel != configured.ThinkingLevel ||
 		member.TaskID != "" && member.TaskID != job.turn.TaskID || member.ToolRevision != job.member.ToolRevision ||
 		!slices.Equal(member.Tools, job.member.Tools) ||
 		!slices.Equal(member.Skills, job.member.Skills) {

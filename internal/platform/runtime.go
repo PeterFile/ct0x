@@ -17,6 +17,7 @@ import (
 )
 
 type run struct {
+	configured       *domain.Member
 	subareaID        domain.ID
 	turn             domain.Turn
 	wakeup           domain.Wakeup
@@ -429,7 +430,8 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 				}
 			}
 		}
-		route, err := s.executionRoute(tx, node, member)
+		decision, err := s.selectRoute(tx, node, member, w, now())
+		route := decision.route
 		if err != nil {
 			return err
 		}
@@ -612,6 +614,21 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			view:             job.view,
 			previousWorktree: previousWorktree,
 			worktreeEligible: len(sources) > 0 && task.Assignment != nil && task.Assignment.MemberID == member.ID}
+		if decision.blocked != nil {
+			job.budgetError = decision.blocked
+			return nil
+		}
+		if decision.reason != "" {
+			job.configured = &member
+			job.member.ProviderID, job.member.Model, job.member.ThinkingLevel = route.ProviderID, route.Model, route.ThinkingLevel
+			emit(events, domain.EventMember, w.Scope, member.ID)
+			if err := tx.RecordRouteSwitch(member.ID, decision.reason, at); err != nil {
+				return err
+			}
+			if err := tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: w.Scope, ActorID: domain.Platform, Type: "account_switched", EntityType: "turn", EntityID: turn.ID, Payload: auditPayload(route), CreatedAt: at}); err != nil {
+				return err
+			}
+		}
 		if err := reserveBudget(tx, &job); err != nil || job.budgetError != nil {
 			return err
 		}
@@ -1456,9 +1473,15 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		if err := tx.UpdateTurn(t, job.turn.ClaimToken); err != nil {
 			return err
 		}
-		retry := terminal && receipt.State == domain.RunNotStarted && t.AcceptedAt == nil && t.CancelRequestedAt == nil &&
-			!changes.Partial && len(changes.Files) == 0 && job.attempt.Worktree == nil && plan.request.NativeScope == nil && job.wakeup.RetryCount < 3 &&
-			receipt.Provider != nil && (receipt.Provider.Outcome == domain.ModelNetworkFailure || receipt.Provider.Outcome == domain.ModelRateLimited)
+		safeRetry := terminal && receipt.State == domain.RunNotStarted && t.AcceptedAt == nil && t.CancelRequestedAt == nil &&
+			!changes.Partial && len(changes.Files) == 0 && job.attempt.Worktree == nil && plan.request.NativeScope == nil && job.wakeup.RetryCount < 3
+		retry := safeRetry && receipt.Provider != nil && (receipt.Provider.Outcome == domain.ModelNetworkFailure || receipt.Provider.Outcome == domain.ModelRateLimited)
+		if terminal && receipt.Provider != nil && receipt.Provider.Outcome.Exhausted() {
+			retry, err = s.finishRoute(tx, job, t, receipt, safeRetry)
+			if err != nil {
+				return err
+			}
+		}
 		if retry {
 			delay := time.Second * (1 << job.wakeup.RetryCount)
 			jitter := rand.N(delay / 4)

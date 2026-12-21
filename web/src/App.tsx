@@ -83,7 +83,7 @@ const operationEvents: Record<OperationsSection, readonly EventType[]> = {
   changes: ["turn", "task", "member"],
   sessions: ["session", "turn"], experiences: ["experience", "message", "task"],
   usage: ["turn", "session", "project", "channel", "member", "task"],
-  runs: ["turn", "delivery", "session", "task", "project", "channel"], providers: ["provider"], accounts: ["provider"],
+  runs: ["turn", "delivery", "session", "task", "project", "channel"], providers: ["provider"], accounts: ["provider", "member"],
   skills: ["skill"], reconcile: ["turn", "task"],
 };
 

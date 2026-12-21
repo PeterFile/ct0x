@@ -1,0 +1,114 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import { accountsPath, type ProviderAccount } from "../../api/accounts";
+import type { ApiRequest, RequestOptions } from "../../api/client";
+import { routingPath, type MemberRouting, type RoutingPolicy } from "../../api/routing";
+import OperationsPanel from "../operations";
+
+const primary: ProviderAccount = {
+  provider_id: "codex", id: "one", label: "工作账号", paused: false, default: true, priority: 1, login_command: "",
+  auth_present: true, auth_revision: 1, revision: 3,
+  assignments: [{ kind: "member", owner_id: "m", name: "小海", fixed: true, channel: "日常" }],
+};
+const member: MemberRouting = {
+  member_id: "m", name: "小海", project: "研发", channel: "日常", provider_id: "codex", account_id: "one", model: "a",
+  revision: 4, accounts: [], providers: [], auto_account: false, auto_provider: false, last_switch: "主账号周额度用尽",
+};
+
+function show(initial = member) {
+  const account = { ...primary, default: false, assignments: [] };
+  let current = initial;
+  const request = vi.fn(async (path: string, options?: RequestOptions) => {
+    if (path === accountsPath) return [primary, { ...account, id: "two", label: "个人" }, { ...account, id: "three", label: "团队" },
+      { ...account, id: "paused", label: "暂停", paused: true }, { ...account, id: "empty", label: "未登录", auth_present: false },
+      { ...account, id: "other", label: "旧服务", provider_id: "pi" }, { ...account, id: "four", label: "订阅", provider_id: "claude" }];
+    if (path === "/api/v1/providers") return [{ id: "pi", install: "missing" }, {
+      id: "claude", install: "installed", models: [{ id: "a", thinking_levels: ["high"] }, { id: "b" }, { id: "hidden", is_hidden: true }],
+    }];
+    if (path !== routingPath) throw new Error(path);
+    if (options?.method === "PUT") current = { ...current, ...options.body as RoutingPolicy, revision: current.revision + 1 };
+    return { items: [{ ...member, member_id: "second", name: "小海", channel: "开发", last_switch: "" }, current] };
+  });
+  render(<OperationsPanel section="accounts" members={[]} revision={0} request={request as ApiRequest} />);
+  return request;
+}
+
+async function change(label: string, value: string) {
+  const select = await screen.findByRole("combobox", { name: label });
+  fireEvent.change(select, { target: { value } });
+}
+
+async function click(name: string) {
+  const button = await screen.findByRole("button", { name });
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+}
+
+it("从账号成员名单设置备用顺序，排除主账号及无效账号，只保存显式选中的模型", async () => {
+  const request = show();
+  fireEvent.click(await screen.findByText("1 位成员使用此账号"));
+  await click("设置小海的自动切换");
+  expect(await screen.findByText(/主账号周额度用尽/)).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "成员" })).toHaveValue("m");
+  const auto = screen.getByLabelText("自动切换备用账号");
+  expect(auto).not.toBeChecked();
+  fireEvent.click(auto);
+  expect(screen.getByRole("button", { name: "保存切换设置" })).toBeDisabled();
+  const chooser = screen.getByRole("combobox", { name: "添加备用账号" });
+  expect(within(chooser).getAllByRole("option").map(o => o.textContent)).toEqual(["添加备用账号…", "个人", "团队"]);
+  await change("添加备用账号", "two");
+  await change("添加备用账号", "three");
+  await click("上移团队");
+  fireEvent.click(screen.getByLabelText("自动切换备用服务商"));
+  const providers = await screen.findByRole("combobox", { name: "添加备用服务商" });
+  expect(within(providers).getAllByRole("option")).toHaveLength(2);
+  await change("添加备用服务商", "four");
+  await change("备用模型", "a");
+  await change("推理等级", "high");
+  await change("备用模型", "b");
+  expect(screen.queryByLabelText("推理等级")).toBeNull();
+  await click("保存切换设置");
+  await screen.findByText(/已保存自动切换设置/);
+  expect(request).toHaveBeenCalledWith(routingPath, { method: "PUT", body: {
+    member_id: "m", revision: 4, auto_account: true, auto_provider: true, accounts: ["three", "two"],
+    providers: [{ provider_id: "claude", account_id: "four", model: "b", thinking_level: "" }],
+  } });
+});
+
+it("取消不影响已保存顺序，关闭时清空对应备用账号", async () => {
+  const request = show({ ...member, auto_account: true, accounts: ["two"] });
+  await click("选择成员");
+  await change("成员", "m");
+  await click("移除个人");
+  await click("取消");
+  expect(screen.getByRole("button", { name: "移除个人" })).toBeEnabled();
+  expect(request.mock.calls.some(([, o]) => o?.method === "PUT")).toBe(false);
+  fireEvent.click(screen.getByLabelText("自动切换备用账号"));
+  await click("保存切换设置");
+  await screen.findByText(/已保存自动切换设置/);
+  expect(request).toHaveBeenCalledWith(routingPath, { method: "PUT", body: {
+    member_id: "m", revision: 4, auto_account: false, auto_provider: false, accounts: [], providers: [],
+  } });
+});
+
+it("新的成员事件保留草稿，已改变的策略版本阻止覆盖", async () => {
+  let current = member;
+  const request = vi.fn(async (path: string) => path === accountsPath ?
+    [primary, { ...primary, id: "two", label: "个人", default: false, assignments: [] }] : { items: [current] });
+  const panel = (revision: number) =>
+    <OperationsPanel section="accounts" members={[]} revision={revision} request={request as ApiRequest} />;
+  const app = render(panel(0));
+  await click("选择成员");
+  fireEvent.click(await screen.findByLabelText("自动切换备用账号"));
+  await change("添加备用账号", "two");
+  current = { ...current, last_switch: "已切换至个人" };
+  app.rerender(panel(1));
+  expect(await screen.findByText(/已切换至个人/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "移除个人" })).toBeVisible();
+  current = { ...current, revision: 5 };
+  app.rerender(panel(2));
+  expect(await screen.findByRole("alert")).toHaveTextContent("设置已更新");
+  expect(screen.getByRole("button", { name: "保存切换设置" })).toBeDisabled();
+  await click("取消");
+  expect(screen.getByLabelText("自动切换备用账号")).not.toBeChecked();
+});

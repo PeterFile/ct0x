@@ -292,14 +292,14 @@ func (s *Service) compact(ctx context.Context, job sessionCompaction) error {
 		if err != nil {
 			return err
 		}
-		if member.Status != domain.MemberActive || member.ProviderID != session.ProviderID {
+		if member.Status != domain.MemberActive {
 			return domain.Forbidden
 		}
 		node, err := s.projectExecutionNode(r, session.ProjectID)
 		if err != nil {
 			return err
 		}
-		route, err = s.executionRoute(r, node, member)
+		route, err = s.compactionRoute(r, node, member, session)
 		if err != nil || !sessionMatchesRoute(session, route) {
 			return domain.PreconditionFailed
 		}
@@ -388,7 +388,7 @@ func (s *Service) compact(ctx context.Context, job sessionCompaction) error {
 		}
 		receipt.Provider.Trust = domain.OSKernelSandbox
 	}
-	return s.completeNativeCompaction(ctx, session, receipt, prefix, nativePolicy, member.Model)
+	return s.completeNativeCompaction(ctx, session, receipt, prefix, nativePolicy, route.Model)
 }
 
 func (s *Service) completeNativeCompaction(ctx context.Context, session domain.Session, receipt domain.CompactionReceipt, prefix, policyRevision, model string) error {
@@ -405,9 +405,14 @@ func (s *Service) completeNativeCompaction(ctx context.Context, session domain.S
 		if err != nil {
 			return err
 		}
-		if !sameCompactionContext(current, session) || toolRevisionPrefix(member) != prefix ||
-			member.Status != domain.MemberActive || member.ProviderID != current.ProviderID ||
-			member.Model != model || hash(string(auditPayload(p))) != policyRevision {
+		node, err := s.projectExecutionNode(tx, current.ProjectID)
+		if err != nil {
+			return err
+		}
+		route, err := s.compactionRoute(tx, node, member, current)
+		if err != nil || !sameCompactionContext(current, session) || toolRevisionPrefix(member) != prefix ||
+			member.Status != domain.MemberActive || route.ProviderID != current.ProviderID ||
+			route.Model != model || hash(string(auditPayload(p))) != policyRevision {
 			return domain.Forbidden
 		}
 		at := now()
