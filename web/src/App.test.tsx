@@ -1603,6 +1603,39 @@ it("同批跨项目新待决使用一条全局提醒，撤回后立即清理", a
   expect(screen.queryByRole("button", { name: "查看新待决" })).toBeNull();
 });
 
+it("自动选中的频道在实际参与后缩窄回聊天，主动返回项目则保持列表", async () => {
+  const media = new EventTarget();
+  let width = 1440;
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: width < Number(query.match(/[0-9]+/)?.[0]) * 16,
+    addEventListener: media.addEventListener.bind(media),
+    removeEventListener: media.removeEventListener.bind(media),
+  }));
+  const resize = (next: number) => act(() => { width = next; media.dispatchEvent(new Event("change")); });
+  try {
+    const { writes } = setup();
+    render(<App />);
+    const input = await screen.findByRole("textbox", { name: "消息" });
+    act(() => input.focus());
+    fireEvent.change(input, { target: { value: "保留首条草稿" } });
+    resize(390);
+    expect(input).toBeVisible();
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("保留首条草稿");
+    fireEvent.click(screen.getByRole("button", { name: "项目" }));
+    resize(1440);
+    resize(390);
+    expect(screen.getByRole("complementary", { name: "项目列表" })).toBeVisible();
+    expect(input).not.toBeVisible();
+    resize(1440);
+    fireEvent.click(await screen.findByText(message.content));
+    resize(390);
+    expect(input).toBeVisible();
+    expect(input).toHaveValue("保留首条草稿");
+    expect(writes).toHaveLength(0);
+  } finally { vi.unstubAllGlobals(); }
+});
+
 it("点击频道名查看归属并返回原稿，单栏项目资料可用键盘选择和退出", async () => {
   const media = new EventTarget();
   let width = 1440;
