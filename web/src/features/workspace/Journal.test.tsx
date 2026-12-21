@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { request } from "../../api/client";
+import type { Decision } from "../../api/types";
 import { Journal } from "./Journal";
 
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
@@ -16,8 +17,80 @@ it("写入待确认时按原标识重试，收到回执后清除待确认项", a
   render(<Journal onRetry={onRetry} />);
   expect(screen.getByText("核对发票")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
-  expect(await screen.findByText("暂无等待系统回执的写入")).toBeVisible();
+  expect(await screen.findByText("本浏览器暂无待确认的写入")).toBeVisible();
   expect(screen.getByRole("status")).toHaveTextContent("已收到消息请求的回执。");
   expect(onRetry).toHaveBeenCalledWith({ path, body, key: "original", method: "POST" }, { id: "m" });
   expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
+});
+
+it("只有读到空队列才能显示本浏览器没有记录，无法读取时允许原地重查", () => {
+  localStorage.setItem("aw:v1:writes", "{");
+  render(<Journal onRetry={vi.fn()} />);
+  expect(screen.getByRole("alert")).toHaveTextContent("无法读取本浏览器");
+  expect(screen.queryByText(/暂无待确认/)).toBeNull();
+  localStorage.removeItem("aw:v1:writes");
+  fireEvent.click(screen.getByRole("button", { name: "重新读取" }));
+  expect(screen.getByText("本浏览器暂无待确认的写入")).toBeVisible();
+  expect(screen.queryByText(/均已收到/)).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("最后一次写入明确被拒绝后保留拒绝原因，不把空列表当作成功", async () => {
+  const send = vi.fn().mockResolvedValue(Response.json({ error: { message: "频道已归档" } }, { status: 403 }));
+  vi.stubGlobal("fetch", send);
+  const item = { method: "POST", key: "draft", path: "/api/v1/projects/p/channels/c/messages", body: { content: "原稿" } };
+  localStorage.setItem("aw:v1:writes", JSON.stringify([item]));
+  const recovered = vi.fn();
+  render(<Journal onRetry={recovered} />);
+  fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("消息 · 提交 频道已归档");
+  expect(screen.getByText("本浏览器暂无待确认的写入")).toBeVisible();
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(recovered).not.toHaveBeenCalled();
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it("相同的提交方法分别展示整树丢弃、原分支写入和核验释放执行锁的实际风险", () => {
+  const items = [
+    ["worktree/discard", { revision: "tree-1", confirmation: "移除记录" }],
+    ["apply-worktree", { revision: "tree-2", new_branch: "review/target" }],
+    ["reconcile", { mode: "one_click_no_write_ops" }],
+  ].map(([endpoint, body], i) => ({ method: "POST", key: "extra-" + i, path: "/api/v1/projects/p/attempts/attempt-01/" + endpoint, body }));
+  localStorage.setItem("aw:v1:writes", JSON.stringify(items));
+  render(<Journal onRetry={vi.fn()} />);
+  expect(screen.getByText(/将丢弃整个工作树/)).toBeVisible();
+  expect(screen.getByText(/继续写入新分支 review\/target/)).toBeVisible();
+  expect(screen.getByText(/结算此次执行并释放执行锁/)).toBeVisible();
+  expect(screen.getAllByRole("button", { name: "重试原请求" })).toHaveLength(3);
+});
+
+it("只复用同版本的选项与单次授权，旧题不得套用新版文案或重试", () => {
+  const records = [
+    { version: 3, permission: "allow_once" }, { version: 3, option_index: 0 }, { version: 2, option_index: 0 },
+  ].map((body, i) => ({ method: "POST", key: "answer-" + i, path: "/api/v1/me/decisions/d" + i + "/answer", body }));
+  localStorage.setItem("aw:v1:writes", JSON.stringify(records));
+  const decisions = records.map((_, i) => ({
+    id: "d" + i, version: 3, status: "open", project_id: "p", channel_id: "c", project_name: "手册", channel_name: "规划",
+    question: i === 0 ? { text: "允许吗", permission: true, facts: "读取项目目录" } :
+      { text: "放哪", options: [{ label: i === 1 ? "附录" : "新版选项" }] },
+  })) as Decision[];
+  render(<Journal decisions={decisions} onRetry={vi.fn()} />);
+  expect(screen.getByText("读取项目目录")).toBeVisible();
+  expect(screen.getByText("仅允许本次")).toBeVisible();
+  expect(screen.getByText("附录")).toBeVisible();
+  expect(screen.getByText("原选项 1")).toBeVisible();
+  expect(screen.queryByText("新版选项")).toBeNull();
+  expect(screen.getAllByRole("button", { name: "重试原请求" })).toHaveLength(2);
+  expect(screen.getByText(/请在收件箱核对/)).toBeVisible();
+});
+
+it("其他窗口已清除的请求不能从旧页面再次提交", () => {
+  const send = vi.fn();
+  vi.stubGlobal("fetch", send);
+  localStorage.setItem("aw:v1:writes", JSON.stringify([{ method: "POST", key: "old", path: "/api/v1/skills", body: { name: "整理" } }]));
+  render(<Journal onRetry={vi.fn()} />);
+  localStorage.removeItem("aw:v1:writes");
+  fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("原请求已变化");
+  expect(send).not.toHaveBeenCalled();
 });

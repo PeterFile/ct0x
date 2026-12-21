@@ -43,7 +43,20 @@ export function query(path: string, values: object) {
 
 const journalKey = "aw:v1:writes";
 const inFlight = new Map<string, Promise<unknown>>();
-export const pendingWrites = () => readLocal<Write[]>(journalKey, []);
+export function readJournal(): Write[] | undefined {
+  try {
+    const raw = localStorage.getItem(journalKey);
+    if (raw === null) return [];
+    const entries: unknown = JSON.parse(raw);
+    if (Array.isArray(entries) && entries.every(entry => entry && typeof entry.path === "string" &&
+      entry.path.startsWith(api + "/") && typeof entry.key === "string" && entry.key &&
+      ["POST", "PUT", "PATCH", "DELETE"].includes(entry.method))) return entries;
+  } catch {
+    return undefined;
+  }
+}
+
+export const pendingWrites = () => readJournal() ?? [];
 
 function record(write: Write, remove = false) {
   const remaining = pendingWrites().filter(item => item.key !== write.key);
