@@ -30,7 +30,7 @@ export function CollaborationForm({ members, coordinator, names, path, drafts, a
   const focus = useRef(false);
   const pending = () => pendingWrites().some(entry => entry.path === endpoint && entry.method === "POST");
   const unknown = pending() && !write.busy;
-  const selection = members?.find(member => member.id === saved?.member);
+  const selection = saved?.reselect ? undefined : members?.find(member => member.id === saved?.member);
   const selected = selection?.id ?? "";
   const next = delegate ? selection?.id : coordinator;
   const name = next && names.get(next)?.recipient;
@@ -46,6 +46,11 @@ export function CollaborationForm({ members, coordinator, names, path, drafts, a
   const blocked = write.busy || submitting || checking || stale || !!issue || composing || unknown;
 
   useLayoutEffect(() => {
+    if (!delegate || !saved?.member || saved.reselect || selection || checking || unknown || write.busy) return;
+    if (eligible || !names.get(saved.member)?.active) drafts.saveCollaboration(endpoint, { ...saved, reselect: true });
+  }, [delegate, drafts, endpoint, saved, selection, checking, unknown, write.busy, eligible, names]);
+
+  useLayoutEffect(() => {
     if (!focus.current) return;
     focus.current = false;
     if (editing) form.current?.querySelector<HTMLElement>("select, textarea")?.focus();
@@ -53,7 +58,8 @@ export function CollaborationForm({ members, coordinator, names, path, drafts, a
   }, [editing]);
 
   function update(change: Partial<CollaborationDraft>) {
-    drafts.saveCollaboration(endpoint, { text, authority: saved?.authority ?? authority, member: saved?.member, ...change });
+    drafts.saveCollaboration(endpoint, { text, authority: saved?.authority ?? authority, member: saved?.member,
+      reselect: saved?.reselect, ...change });
   }
 
   async function submit() {
@@ -90,7 +96,7 @@ export function CollaborationForm({ members, coordinator, names, path, drafts, a
     {delegate && <fieldset disabled={write.busy || unknown || !eligible}>
       <Select label="协作成员" name="member" people={members} placeholder="选择本任务的协作成员" required
         options={members.map(member => [member.id, names.get(member.id)?.recipient ?? member.name ?? member.id] as const)}
-        selected={selected} onChange={member => update({ member })} />
+        selected={selected} onChange={member => update({ member, reselect: false })} />
     </fieldset>}
     <label>{required}<textarea name={delegate ? "question" : "report"} required value={text} readOnly={write.busy || unknown}
       onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)}

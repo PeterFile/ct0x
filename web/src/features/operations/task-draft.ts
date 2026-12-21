@@ -21,6 +21,7 @@ export type WorkDraft = WorkInput & {
 export type CollaborationDraft = {
   authority: string;
   member?: string;
+  reselect?: boolean;
   text: string;
   submitted?: string;
 };

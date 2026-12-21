@@ -140,6 +140,14 @@ it("委派只需成员具备回交能力，更换名单后不能误派给其他�
   expect(targetOptions.queryByRole("option", { name: readOnly.name })).not.toBeInTheDocument();
   fireEvent.change(selector, { target: { value: handbackOnly.id } });
   fireEvent.change(question, { target: { value: "请核查描述" } });
+  rerender(panel([members[0], members[2], explicit, readOnly]));
+  expect(selector).toHaveValue("");
+  expect(submit).toBeDisabled();
+  expect(question).toHaveValue("请核查描述");
+  rerender(panel([members[0], handbackOnly, members[2], explicit, readOnly]));
+  expect(selector).toHaveValue("");
+  expect(submit).toBeDisabled();
+  fireEvent.change(selector, { target: { value: handbackOnly.id } });
   fireEvent.click(submit);
   expect(await screen.findByText(/^委派已登记 · .+。投递与回报请查委派记录。$/)).toBeVisible();
   expect(request).toHaveBeenCalledWith(path + "/delegations", {
