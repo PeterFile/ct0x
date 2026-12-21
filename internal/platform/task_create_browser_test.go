@@ -27,7 +27,7 @@ func TestTaskCreateBrowser(t *testing.T) {
 		task.Description != text || task.Kind != domain.GeneralTask || task.OriginMessageID == source.Message.ID {
 		t.Fatalf("任务范围、内容或负责人错误 %+v %v", task, err)
 	}
-	page, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{SubareaID: task.ID})
+	page, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{SubareaID: &task.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
