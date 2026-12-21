@@ -1,6 +1,6 @@
 import type {
   AgentProfile, Attachment, Attempt, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult, Scope,
-  ScopeDeleteReceipt, Session, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
+  ScopeDeleteReceipt, Session, ShareExperienceInput, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
   WorktreeApplyInput, WorktreeApplyResult,
 } from "./types";
 
@@ -234,6 +234,23 @@ function checkTaskStopReceipt(write: Write, result: unknown) {
   }
 }
 
+function checkExperienceDelivery(write: Write, result: unknown) {
+  if (write.method !== "POST" || !/^\/api\/v1\/projects\/[^/]+\/project-experiences\/[^/]+\/share$/.test(write.path)) return;
+  const body = write.body as ShareExperienceInput | undefined;
+  const receipt = result as MessageResult | undefined;
+  const message = receipt?.message;
+  const delivery = receipt?.deliveries?.length === 1 ? receipt.deliveries[0] : undefined;
+  if (!body?.recipient_member_id || !message?.id || !message.channel_id || !message.project_id ||
+      !write.path.startsWith(projectPath(message.project_id) + "/project-experiences/") ||
+      (body.channel_id && body.channel_id !== message.channel_id) || message.subarea_id ||
+      message.sender_id !== "user" || message.source_kind !== "local_user_policy" || !message.content ||
+      !delivery?.id || delivery.state !== "queued" || delivery.message_id !== message.id ||
+      delivery.project_id !== message.project_id || delivery.channel_id !== message.channel_id ||
+      delivery.recipient_member_id !== body.recipient_member_id) {
+    throw new ApiError(0, { code: "unavailable", message: "没有匹配的经验投递回执，请在「写入待确认」核对原请求。" });
+  }
+}
+
 function checkCompactionReceipt(write: Write, result: unknown) {
   if (write.method !== "POST" || !/^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/sessions\/[^/]+\/(compact|recover-compaction)$/.test(write.path)) return;
   const session = result as Session | undefined;
@@ -277,6 +294,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     checkSubareaReceipt(write, value);
     checkTaskStopReceipt(write, value);
     checkCompactionReceipt(write, value);
+    checkExperienceDelivery(write, value);
     checkAttemptReceipt(write, value);
     if (options.confirmReceipt && !options.confirmReceipt(value)) {
       throw new ApiError(0, { code: "unavailable", message: "回执与原请求不符，请核对写入结果。" });

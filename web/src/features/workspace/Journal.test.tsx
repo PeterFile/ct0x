@@ -6,6 +6,45 @@ import { Journal } from "./Journal";
 
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 
+it("定向分享只有同一来源频道的通知和单个目标成员的排队回执才结清", async () => {
+  const path = "/api/v1/projects/p/project-experiences/exp%2F1/share";
+  const body = { channel_id: "c", recipient_member_id: "worker" };
+  const write = { path, method: "POST" as const, body, key: "original-share" };
+  const message = { project_id: "p", channel_id: "c", sender_id: "user", source_kind: "local_user_policy",
+    id: "notice", content: "请查看本次分享的项目经验，核对适用范围和出处。", sequence: 8 };
+  const delivery = { ...body, project_id: "p", message_id: message.id, state: "queued", id: "delivery" };
+  const receipt = { message, deliveries: [delivery] };
+  const wrong = [
+    ...[{ project_id: "other" }, { channel_id: "other" }, { subarea_id: "private" }, { sender_id: "robot" },
+      { source_kind: "local_user_chat" }, { content: "" }].map(change => ({ ...receipt, message: { ...message, ...change } })),
+    ...[{ project_id: "other" }, { channel_id: "other" }, { recipient_member_id: "other" }, { state: "failed" },
+      { message_id: "another" }].map(change => ({ message, deliveries: [{ ...delivery, ...change }] })),
+    { message, deliveries: [] }, { message, deliveries: [delivery, delivery] },
+  ];
+  const replies = [...wrong, receipt];
+  const send = vi.fn(async (_path: string, _init: RequestInit) => Response.json(replies.shift()));
+  vi.stubGlobal("fetch", send);
+  for (let i = 0; i < wrong.length; i++) {
+    await expect(request(path, write)).rejects.toThrow(/经验投递回执/);
+    expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([write]);
+  }
+  const retry = vi.fn();
+  render(<Journal onRetry={retry} />);
+  expect(screen.getByRole("article")).toHaveAccessibleName(/频道名未知（c）.*分享经验.*排队投递/);
+  expect(screen.getByText(/接收成员.*worker/)).toBeVisible();
+  expect(screen.getByText(/经验 ID.*exp\/1/)).toBeVisible();
+  expect(screen.getByText(/该成员能否查看来源/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
+  expect(await screen.findByText("已收到分享经验请求的回执。")).toBeVisible();
+  expect(retry).toHaveBeenCalledExactlyOnceWith(write, receipt);
+  expect(send).toHaveBeenCalledTimes(wrong.length + 1);
+  for (const [url, init] of send.mock.calls) {
+    expect(url).toBe(path);
+    expect(JSON.parse(String(init.body))).toEqual(body);
+    expect(new Headers(init.headers).get("Idempotency-Key")).toBe(write.key);
+  }
+});
+
 it.each([
   ["compact", "requested", "idle", "请求压缩", "重试可能启动该会话的压缩"],
   ["recover-compaction", "replaced", "requested", "建立替代会话并继续", "核实原进程已退出后"],

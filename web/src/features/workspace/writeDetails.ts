@@ -41,7 +41,8 @@ export function writeDetails(write: Write, context: JournalContext) {
   const decision = last === "answer" ? context.decisions?.find(item => getAnswerPath(item.id) === write.path) : undefined;
   const same = decision?.version === answer.version ? decision : undefined;
   const projectId = segments[0] === "projects" ? decode(segments[1]) : decision?.project_id || answer.chat_source?.project_id;
-  const channelId = segments[2] === "channels" ? decode(segments[3]) : decision?.channel_id || answer.chat_source?.channel_id;
+  const channelId = segments[2] === "channels" ? decode(segments[3]) : kind === "share" ? field("channel_id") :
+    decision?.channel_id || answer.chat_source?.channel_id;
   const project = context.projects?.find(item => item.id === projectId);
   const channel = context.channels?.find(item => item.project_id === projectId && item.id === channelId);
   const inbox = context.inbox?.find(item => item.project_id === projectId && item.channel_id === channelId);
@@ -68,7 +69,15 @@ export function writeDetails(write: Write, context: JournalContext) {
   let scope = "";
   let evidence = "";
   let danger = write.method === "DELETE";
-  if (last === "compact" || last === "recover-compaction") {
+  if (kind === "share" && segments[2] === "project-experiences") {
+    action = "排队投递";
+    const recipient = field("recipient_member_id");
+    const name = memberName(recipient);
+    scope = "接收成员　" + (name === recipient ? recipient : name + " · " + recipient);
+    summary = "经验 ID　" + (decode(segments[3]) || "未知");
+    warning = "按原频道和成员重试，系统会核对该成员能否查看来源。";
+    if (!recipient) blocked = "缺少原接收成员，请回到项目经验核对。";
+  } else if (last === "compact" || last === "recover-compaction") {
     action = last === "compact" ? "请求压缩" : "建立替代会话并继续";
     warning = last === "compact" ? "重试可能启动该会话的压缩。请求送达后仍需查看压缩结果。" :
       "核实原进程已退出后，重试可能建立替代会话。原记录和压缩覆盖位置将保留。";

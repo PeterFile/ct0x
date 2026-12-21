@@ -3,6 +3,7 @@ import { Icon } from "../../Icon";
 import { useCatalog } from "../../api/queries";
 import { formatDateTime } from "../../ui/format";
 import { ExperienceEvidence } from "./ExperienceEvidence";
+import { personChoices } from "./PeoplePicker";
 import "./experience-list.css";
 import type {
   Decision, ExperienceInput, Message, MessageResult, ProjectExperience, RetireExperienceInput,
@@ -277,18 +278,41 @@ function ExperienceDetails({ item, path, context, write }: ViewProps & { item: P
 }
 
 function ShareExperience({ item, scope, path, context, write }: ViewProps & { item: ProjectExperience; scope: Scope; path: string }) {
-  const people = context.members.filter(member => !member.task_id);
+  const [selected, setSelected] = useState("");
+  const [notice, setNotice] = useState<{ id: string; person: string }>();
+  const local = scope.project_id === context.scope?.project_id && scope.channel_id === context.scope.channel_id;
+  const channel = local && context.taskChannelName ? "#" + context.taskChannelName : "频道 " + item.channel_id;
+  const people = local ? context.members.filter(member => member.status === "active" && !member.task_id &&
+    (!member.project_id || member.project_id === scope.project_id) && (!member.channel_id || member.channel_id === scope.channel_id)) : [];
   const recipients = memberOptions(people);
-  return <details>
+  const recipient = personChoices({ people, options: recipients }).find(person => person.id === selected);
+  const invalid = !!selected && !recipient;
+  const empty = !local ? "请回到来源频道选择成员。" : "本频道暂无可接收经验的成员。";
+  return <details className="experience-share">
     <summary>发送经验给成员</summary>
-    <Form readOnly={!!context.readOnly} onSubmit={data => {
-      const recipient = value(data, "recipient_member_id");
-      if (!recipients.some(([id]) => id === recipient)) return;
-      const body: ShareExperienceInput = { channel_id: scope.channel_id, recipient_member_id: recipient };
-      return write.send<MessageResult>(path + "/" + id(item.id) + "/share", "POST", body, "所选经验已排队投递。");
+    <Form readOnly={!!context.readOnly || write.busy} onSubmit={async data => {
+      if (!recipient || context.loadingMembers || value(data, "recipient_member_id") !== recipient.id) return;
+      setNotice(undefined);
+      const body: ShareExperienceInput = { channel_id: item.channel_id, recipient_member_id: recipient.id };
+      const result = await write.send<MessageResult>(path + "/" + id(item.id) + "/share", "POST", body, {
+        target: "「" + item.problem + "」 · " + channel + " → " + recipient.text,
+        action: "发送经验", receipt: "所选经验已排队投递。",
+      });
+      if (result?.message?.id) setNotice({ id: result.message.id, person: recipient.text });
     }}>
-      <Select name="recipient_member_id" label="接收成员" people={people} options={recipients} placeholder="选择来源频道成员" required />
-      <Submit label="发送此经验" busy={write.busy || !recipients.length} primary />
+      <p className="experience-destination">投递频道 <strong>{channel}</strong></p>
+      {item.retired_at && <p className="experience-share-warning">这条经验已停用。发送时仍需核实接收成员能否查看来源。</p>}
+      <Select name="recipient_member_id" label="接收成员" people={people} options={recipients} placeholder="选择来源频道成员"
+        selected={selected} onChange={setSelected} emptyLabel={empty} required />
+      {context.loadingMembers ? <p role="status">正在核对接收成员…</p> :
+        invalid ? <p role="alert">原接收成员已不可用，请重新选择。</p> :
+          !recipients.length && <p role="status">{empty}</p>}
+      <Submit label="发送此经验" busy={write.busy || !!context.loadingMembers || !recipients.length || invalid} primary />
     </Form>
+    {notice && context.onMessageJump && <button type="button" className="button-link"
+      aria-label={"查看投递给" + notice.person + "的通知"}
+      onClick={() => context.onMessageJump?.({ project_id: item.project_id, channel_id: item.channel_id, message_id: notice.id })}>
+      查看投递通知
+    </button>}
   </details>;
 }
