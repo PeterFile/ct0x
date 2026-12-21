@@ -1,4 +1,3 @@
-.member-actions { display: flex; gap: 2px; }
 .ws-shell[data-context=members] .im-context-body { padding: 12px 14px 28px; }
 .member-directory > h3 {
   margin: 0;
@@ -12,8 +11,8 @@
   display: grid;
   grid-template-columns: 28px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
-  padding: 4px 8px;
+  gap: 10px;
+  padding: 7px 8px;
   border-radius: var(--radius-sm);
   font-size: var(--text-small);
   transition: background-color var(--motion-fast) var(--motion-ease);
@@ -21,7 +20,7 @@
 .member-row:is(:hover, :focus-within), .profile-row:is(:hover, :focus-within) {
   background: var(--color-hover);
 }
-.member-row[data-status="left"] { opacity: 0.58; }
+.member-row[data-status="left"] { color: var(--color-secondary); }
 .member-row[data-status="left"] .member-avatar:disabled { opacity: 1; }
 .member-row .member-avatar-menu { align-self: center; padding-top: 0; }
 .member-row .member-avatar {
@@ -74,20 +73,39 @@
   line-height: 18px;
   flex: none;
 }
-.member-identity > span:not(.member-name-menu) {
+.member-identity :is(.roster-name, .roster-role) {
   min-width: 0;
-  flex: 1;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.member-identity [role=button] { cursor: pointer; border-radius: var(--radius-xs); }
+.member-identity .roster-role {
+  flex-basis: 100%;
+  color: var(--color-muted);
+  font-size: var(--text-compact);
+  line-height: var(--leading-body);
+}
+.roster-left {
   color: var(--color-muted);
   font-size: var(--text-meta);
-  line-height: var(--leading-body);
-  white-space: pre-wrap;
-  display: -webkit-box;
-  -webkit-line-clamp: 1;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+}
+.roster-actions { display: flex; align-items: center; gap: 2px; }
+.roster-actions .icon-button {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  color: var(--color-muted);
+}
+.roster-actions .icon-button[aria-expanded=true] { background: var(--color-selected); color: var(--color-heading); }
+.roster-actions .icon-button:hover { color: var(--color-heading); }
+@media (any-pointer: coarse) {
+  .roster-actions .icon-button { width: 34px; height: 36px; }
 }
 .member-identity .live-step {
   flex-basis: 100%;
+  justify-content: flex-start;
   font-size: var(--text-meta);
   padding: 1px 4px;
   margin-inline-start: -4px;
@@ -100,7 +118,12 @@
   text-underline-offset: 2px;
 }
 .member-actions { display: flex; gap: 2px; }
-.member-actions .icon-button { border-radius: 50%; }
+.member-actions .icon-button { border-radius: var(--radius-sm); }
+.member-actions .member-add { gap: 4px; padding-inline: 4px; font-size: var(--text-compact); }
+@media (max-width: 23.99rem) {
+  .ws-shell[data-context=members] .im-context-header { padding-inline: 8px; gap: 4px; }
+  .member-actions .member-add svg { display: none; }
+}
 .member-actions .icon-button:hover:not(:disabled) {
   background: var(--color-hover-strong);
   color: var(--color-heading);
@@ -108,14 +131,24 @@
 .people-confirm {
   display: grid;
   grid-column: 1 / -1;
-  gap: 10px;
-  padding: 10px 12px;
-  background: var(--color-inset);
-  border: var(--border-rule);
-  border-radius: var(--radius-control);
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px 0 4px;
+  border-block-start: var(--border-rule);
+  overflow-wrap: anywhere;
+  color: var(--color-secondary);
   font-size: var(--text-compact);
+  line-height: var(--leading-body);
 }
-.people-confirm .button-row { justify-content: flex-end; }
+.people-confirm > p:first-child { color: var(--color-heading); font-size: var(--text-small); font-weight: var(--weight-medium); }
+.people-confirm .button-row { justify-content: flex-end; gap: 12px; }
+.people-confirm .button-row button {
+  white-space: normal;
+  height: auto;
+  min-height: var(--control-height);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
 .people-empty {
   margin: 40px auto;
   max-width: 24rem;

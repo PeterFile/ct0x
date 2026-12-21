@@ -916,7 +916,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       </header>
       {mobile && !treeVisible && contextId && treeAlerts}
       <div className="im-context-body" key={contextPanel === "member" && activeMember ? `${path}:member:${activeMember.id}` : `${path}:${panel}`}>
-        {memberPanel ? <Members path={path} actions={memberActions}
+        {memberPanel ? <Members path={path} actions={memberActions} channelName={channel?.name}
             members={members.data ?? emptyMembers} error={members.error} loading={!members.data && !members.error}
             onRetry={() => invalidate("member")} profiles={profiles.data ?? []}
             providers={providers.data ?? []} onMention={mentionMember} onMutation={() => { invalidate("member"); invalidate("decision"); }} /> :

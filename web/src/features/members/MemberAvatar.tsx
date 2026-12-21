@@ -23,15 +23,16 @@ export function ActiveAvatar({ member, id, name, size }: { member?: Member; id: 
   </span>;
 }
 
-export function MemberAvatar({ member, onRecipient, activity, size }: { member: Member; onRecipient: () => void; activity?: MemberAction; size?: number }) {
-  return <MemberMenu member={member} onRecipient={onRecipient} activity={activity} size={size} />;
+export function MemberAvatar({ member, onRecipient, activity, size, displayName }: { displayName?: string; member: Member; onRecipient: () => void; activity?: MemberAction; size?: number }) {
+  return <MemberMenu member={member} onRecipient={onRecipient} activity={activity} size={size} displayName={displayName} />;
 }
 
-export function MemberNameTrigger({ member, onRecipient, children, className }: {
+export function MemberNameTrigger({ member, onRecipient, children, className, displayName }: {
+  displayName?: string;
   member: Member; onRecipient: () => void; children: ReactNode; className?: string;
 }) {
   if (member.status !== "active") return <>{children}</>;
-  return <MemberMenu member={member} onRecipient={onRecipient} nameTrigger={children} className={className} />;
+  return <MemberMenu member={member} onRecipient={onRecipient} nameTrigger={children} className={className} displayName={displayName} />;
 }
 
 export function MemberProfileTrigger({ member, children, label }: { member: Member; children: ReactNode; label?: string }) {
@@ -41,6 +42,7 @@ export function MemberProfileTrigger({ member, children, label }: { member: Memb
 }
 
 type MenuProps = {
+  displayName?: string;
   profileLabel?: string;
   member: Member; onRecipient: () => void; activity?: MemberAction;
   size?: number;
@@ -49,14 +51,14 @@ type MenuProps = {
   className?: string;
 };
 
-function MemberMenu({ member, onRecipient, activity, size, live, nameTrigger, className, profileLabel }: MenuProps) {
+function MemberMenu({ member, onRecipient, activity, size, live, nameTrigger, className, profileLabel, displayName }: MenuProps) {
   const work = useContext(MemberWork);
   const isName = nameTrigger !== undefined;
   const [open, setOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
-  const name = member.name?.trim() || "成员";
+  const name = displayName || member.name?.trim() || "成员";
   const identity = member.role ? `${name} · ${member.role}` : name;
   const hint = live?.tip ?? activity?.detail ?? activity?.label;
   const enabled = !!profileLabel || member.status === "active";

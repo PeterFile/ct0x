@@ -32,7 +32,7 @@ it("在成员头像上用键盘打开菜单、返回原头像并按身份选择�
   fireEvent.contextMenu(leftAvatar);
   expect(screen.queryByRole("menu")).toBeNull();
   fireEvent.contextMenu(screen.getByRole("button", { name: "成员头像 林青 · 专项" }));
-  expect(screen.queryByRole("menuitem", { name: "提及" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: /^提及/ })).toBeNull();
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
   expect(screen.queryByRole("menu")).toBeNull();
   const trigger = screen.getByRole("button", { name: "成员头像 林青 · 开发" });
@@ -40,7 +40,7 @@ it("在成员头像上用键盘打开菜单、返回原头像并按身份选择�
   fireEvent.keyDown(trigger, { key: "F10", shiftKey: true });
   const quickMenu = screen.getByRole("menu", { name: "林青 快捷操作" });
   const quickItems = within(quickMenu).getAllByRole("menuitem");
-  expect(quickItems.map(item => item.textContent)).toEqual(["提及", "编辑林青", "更换头像", "将林青移出频道"]);
+  expect(quickItems.map(item => item.textContent)).toEqual(["提及加入主聊天窗草稿", "编辑林青", "更换头像仅此浏览器", "将林青移出频道"]);
   expect(screen.queryByRole("menuitem", { name: "设为消息接收者" })).toBeNull();
   expect(quickItems[0]).toHaveFocus();
   fireEvent.keyDown(quickItems[0], { key: "Escape" });
@@ -62,16 +62,16 @@ it("在成员头像上用键盘打开菜单、返回原头像并按身份选择�
   expect(screen.queryByRole("menu")).toBeNull();
   fireEvent.contextMenu(trigger, { clientX: 40, clientY: 60 });
   const avatarMenu = screen.getByRole("menu", { name: "林青 快捷操作" });
-  expect(within(avatarMenu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["提及", "编辑林青", "更换头像", "将林青移出频道"]);
+  expect(within(avatarMenu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["提及加入主聊天窗草稿", "编辑林青", "更换头像仅此浏览器", "将林青移出频道"]);
   expect(screen.queryByRole("menuitem", { name: "设为消息接收者" })).toBeNull();
-  fireEvent.click(within(avatarMenu).getByRole("menuitem", { name: "提及" }));
+  fireEvent.click(within(avatarMenu).getByRole("menuitem", { name: /^提及/ }));
   expect(mention).toHaveBeenNthCalledWith(3, "a");
   expect(screen.queryByRole("menu")).toBeNull();
   fireEvent.contextMenu(nameTrigger, { clientX: 80, clientY: 90 });
   const nameMenu = screen.getByRole("menu", { name: "林青 快捷操作" });
-  expect(within(nameMenu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["提及", "编辑林青", "更换头像", "将林青移出频道"]);
+  expect(within(nameMenu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["提及加入主聊天窗草稿", "编辑林青", "更换头像仅此浏览器", "将林青移出频道"]);
   expect(screen.queryByRole("menuitem", { name: "设为消息接收者" })).toBeNull();
-  fireEvent.click(within(nameMenu).getByRole("menuitem", { name: "提及" }));
+  fireEvent.click(within(nameMenu).getByRole("menuitem", { name: /^提及/ }));
   expect(mention).toHaveBeenNthCalledWith(4, "a");
   expect(screen.queryByRole("menu")).toBeNull();
   rerender(<MemberWork value={{
@@ -160,11 +160,11 @@ it("成员操作按键盘顺序打开、取消移出并返回同一人，已退�
   const trigger = screen.getByRole("button", { name: /成员头像 蓝鲸/ });
   expect(screen.queryByRole("menu")).toBeNull();
   fireEvent.keyDown(trigger, { key: "ContextMenu" });
-  fireEvent.keyDown(screen.getByRole("menuitem", { name: "提及" }), { key: "ArrowDown" });
+  fireEvent.keyDown(screen.getByRole("menuitem", { name: /^提及/ }), { key: "ArrowDown" });
   const edit = screen.getByRole("menuitem", { name: /编辑蓝鲸/ });
   expect(edit).toHaveFocus();
   fireEvent.keyDown(edit, { key: "ArrowDown" });
-  const avatar = screen.getByRole("menuitem", { name: "更换头像" });
+  const avatar = screen.getByRole("menuitem", { name: /^更换头像/ });
   expect(avatar).toHaveFocus();
   fireEvent.keyDown(avatar, { key: "ArrowDown" });
   const remove = screen.getByRole("menuitem", { name: /将蓝鲸移出频道/ });
@@ -434,7 +434,7 @@ it("按成员身份预览、保存和恢复头像，不会修改同名队友或�
   const save = vi.fn();
   const open = () => {
     fireEvent.contextMenu(screen.getByRole("button", { name: /成员头像 蓝鲸 · 开发/ }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "更换头像" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^更换头像/ }));
   };
   const look = (role: string) => {
     const avatar = screen.getByRole("button", { name: "成员头像 蓝鲸 · " + role }).querySelector("svg.avatar-art")!;
@@ -616,4 +616,65 @@ it.each(["成员", "模板"])("只为%s选择同一 Agent 的可用账号，保�
   fireEvent.click(screen.getByRole("button", { name: kind === "成员" ? "保存" : "保存模板" }));
   await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
   expect(JSON.parse(String(fetcher.mock.calls[1][1].body)).account_policy).toEqual({ account_id: "second", auth_revision: 3 });
+});
+
+it.each(["permanent", "temporary"] as const)("名单移出 %s 成员先核对频道和后果，错误回执不刷新名单", async lifecycle => {
+  const member: Member = { project_id: "p", channel_id: "c", id: "b", name: "小周", role: "核对", status: "active", join_kind: "manual", lifecycle, created_at };
+  const refresh = vi.fn();
+  const send = vi.fn().mockResolvedValueOnce(Response.json({ ...member, id: "different", status: "left" }))
+    .mockResolvedValueOnce(Response.json({ ...member, status: "left" }));
+  vi.stubGlobal("fetch", send);
+  render(<Members path="/api/v1/projects/p/channels/c" channelName="讨论" providers={[]} profiles={[]} onMutation={refresh} onMention={vi.fn()}
+    members={[member]} />);
+  const trigger = screen.getByRole("button", { name: "成员操作 小周" });
+  fireEvent.click(trigger);
+  const menu = screen.getByRole("menu");
+  expect(menu).toHaveTextContent("加入主聊天窗草稿");
+  expect(menu).toHaveTextContent("仅此浏览器");
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "将小周移出频道" }));
+  expect(screen.getByText("确认将小周移出「讨论」频道？")).toBeVisible();
+  const warning = screen.getByText(/负责的未完任务可能进入待交接/);
+  expect(warning).toHaveTextContent("待执行的委派可能停止");
+  expect(warning.textContent?.includes("临时成员")).toBe(lifecycle === "temporary");
+  expect(warning).not.toHaveTextContent("已暂停");
+  const cancel = screen.getByRole("button", { name: "取消" });
+  expect(cancel).toHaveFocus();
+  fireEvent.keyDown(cancel, { key: "Escape" });
+  expect(trigger).toHaveFocus();
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByText("将小周移出频道"));
+  const confirm = screen.getByRole("button", { name: "确认移出小周" });
+  fireEvent.click(confirm);
+  fireEvent.click(confirm);
+  expect(screen.getByRole("button", { name: "取消" })).toBeDisabled();
+  expect(await screen.findByRole("alert")).toHaveTextContent("移出结果未知");
+  expect(refresh).not.toHaveBeenCalled();
+  expect(send).toHaveBeenCalledOnce();
+  fireEvent.click(confirm);
+  await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  expect(send.mock.calls.map(([path, opts]) => [path, opts.method])).toEqual(Array(2).fill(["/api/v1/projects/p/channels/c/members/b", "DELETE"]));
+  expect(send.mock.calls[0][1].headers["Idempotency-Key"]).toBe(send.mock.calls[1][1].headers["Idempotency-Key"]);
+});
+
+it("首读、失败、空名单和只有退出记录互不混淆，同名同职责仍有不同入口", () => {
+  const member: Member = { project_id: "p", channel_id: "c", id: "left-suffix", name: "小周", role: "复核", status: "active", join_kind: "manual", created_at };
+  const properties = { path: "/channel", providers: [], profiles: [], onMutation: vi.fn(), onMention: vi.fn() };
+  const { rerender } = render(<Members {...properties} loading members={[]} />);
+  expect(screen.getByRole("status")).toHaveTextContent("正在读取频道成员");
+  expect(screen.queryByText("暂无频道成员")).toBeNull();
+  rerender(<Members {...properties} error="未获许可" members={[]} />);
+  expect(screen.getByRole("alert")).toHaveTextContent("未获许可");
+  expect(screen.queryByText("暂无频道成员")).toBeNull();
+  rerender(<Members {...properties} members={[]} />);
+  expect(screen.getByRole("button", { name: "添加成员" })).toHaveTextContent("添加成员");
+  expect(screen.getByText("暂无频道成员")).toBeVisible();
+  rerender(<Members {...properties} members={[{ ...member, status: "left" }]} />);
+  expect(screen.getByRole("heading", { name: "已退出 · 1" })).toBeVisible();
+  expect(screen.getByRole("article", { name: "小周 · 已退出" })).toBeVisible();
+  expect(screen.queryByText("暂无频道成员")).toBeNull();
+  rerender(<Members {...properties} members={[member, { ...member, id: "right-suffix" }]} error="超时" />);
+  expect(screen.getByRole("alert")).toHaveTextContent("成员更新失败，显示上次结果");
+  expect(screen.getByRole("button", { name: /成员头像 小周 · left-suffix/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: /查看成员 小周 · right-suffix/ })).toBeVisible();
 });

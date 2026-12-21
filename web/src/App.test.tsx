@@ -1130,7 +1130,7 @@ describe("原生工作台", () => {
     expect(writes[1]).toMatchObject({ path: `${c("p1")}/members`, body: { profile_id: "pf1", lifecycle: "permanent" } });
     fireEvent.contextMenu(person);
     fireEvent.click(screen.getByRole("menuitem", { name: /将复核员移出频道/ }));
-    expect(within(person).getByText(/确认将复核员移出频道/)).toBeVisible();
+    expect(within(person).getByText("确认将复核员移出「告警」频道？")).toBeVisible();
     expect(writes).toHaveLength(2);
     fireEvent.click(within(person).getByRole("button", { name: "确认移出复核员" }));
     expect(await within(person).findByText("已退出")).toBeVisible();

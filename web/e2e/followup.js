@@ -77,8 +77,14 @@ async page => {
   const panel = page.getByRole("complementary", { name: "频道详情" });
   await panel.getByRole("button", { name: /^成员头像 小李/ }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "将小李移出频道" }).click();
+  if (!await button(panel, "取消").evaluate(node => node === document.activeElement)) throw Error("移出成员默认焦点不安全");
+  await panel.getByText(/小李负责的未完任务可能进入待交接，待执行的委派可能停止/).waitFor();
   await button(panel, "确认移出小李").click();
-  await panel.getByText("已退出", { exact: true }).waitFor();
+  await panel.getByRole("heading", { name: "已退出 · 1" }).waitFor();
+  const former = panel.getByRole("article", { name: "小李 · 已退出" });
+  await former.waitFor();
+  if (!await former.getByRole("button", { name: /^成员头像 小李/ }).isDisabled() ||
+      await former.getByRole("button", { name: /成员操作|设置/ }).count()) throw Error("已退出成员仍可操作");
   await timeline.getByRole("button", { name: /导出字段.*已完成/ }).click();
   const blocked = "继续修改导出字段，增加金额列";
   await send(blocked);

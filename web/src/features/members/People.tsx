@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { Fragment, useContext, useId, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ModelFields } from "./ModelFields";
 import { Avatar, defaultAppearance, MemberName, Portrait, readAvatarDraft, resolveAppearance, saveAppearance, type Appearance } from "../../Avatar";
 import { Icon } from "../../Icon";
@@ -209,8 +209,45 @@ export function MemberEditor({ initial, path, profiles, providers, onClose, onMu
   </dialog>;
 }
 
-export function Members({ actions: actionHost, path, members, profiles, providers, error, loading, onRetry, onMention, onMutation }: {
+function RosterText({ text, name }: { text: string; name?: boolean }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [clipped, setClipped] = useState(false);
+  useLayoutEffect(() => {
+    const node = ref.current!;
+    const measure = () => setClipped(node.scrollWidth > node.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [text]);
+  return <span ref={ref} className={name ? "roster-name" : "roster-role"} role={clipped ? "button" : undefined}
+    tabIndex={clipped ? 0 : undefined} data-tip={clipped ? text : undefined} data-tip-on-click={clipped || undefined}
+    onKeyDown={event => {
+      if (clipped && (event.key === "Enter" || event.key === " ")) {
+        event.preventDefault();
+        event.currentTarget.click();
+      }
+    }}>{text}</span>;
+}
+
+function rosterNames(members: Member[]) {
+  const counts = new Map<string, number>();
+  const key = (member: Member, suffix = "") => JSON.stringify([member.name, member.role, suffix]);
+  for (const member of members) {
+    for (const k of [key(member), key(member, member.id.slice(-6))]) counts.set(k, (counts.get(k) ?? 0) + 1);
+  }
+  return new Map(members.map(member => {
+    const name = member.name || "未命名成员";
+    if (member.name && counts.get(key(member)) === 1) return [member.id, name];
+    const suffix = member.id.slice(-6);
+    return [member.id, name + " · " + (counts.get(key(member, suffix)) === 1 ? suffix : member.id)];
+  }));
+}
+
+export function Members({ actions: actionHost, path, channelName, members, profiles, providers, error, loading, onRetry, onMention, onMutation }: {
   loading?: boolean; onRetry?: () => void;
+  channelName?: string;
   path: string; members: Member[]; profiles: AgentProfile[]; providers: ProviderStatus[]; error?: string;
   onMention: (id: string) => void; onMutation: () => void;
   actions?: HTMLElement | null;
@@ -224,6 +261,9 @@ export function Members({ actions: actionHost, path, members, profiles, provider
   const [action, setAction] = useState<{ id: string; kind: "avatar" | "leave" }>();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
+  const formerHeading = useRef<HTMLHeadingElement>(null);
+  const [headingVisible, setHeadingVisible] = useState(false);
+  const removing = useRef(false);
   function open(value: Editor | null) {
     setFailure("");
     setAction(undefined);
@@ -243,6 +283,8 @@ export function Members({ actions: actionHost, path, members, profiles, provider
   }
 
   async function mutate(fn: () => Promise<Member>) {
+    if (removing.current || readOnly) return;
+    removing.current = true;
     setBusy(true);
     setFailure("");
     try {
@@ -250,14 +292,41 @@ export function Members({ actions: actionHost, path, members, profiles, provider
       open(null);
       onMutation();
     } catch (error) { setFailure(errorText(error)); }
-    finally { setBusy(false); }
+    finally {
+      removing.current = false;
+      setBusy(false);
+    }
   }
 
   const active = members.filter(member => member.status === "active");
   const former = members.filter(member => member.status === "left");
+  const empty = !members.length && !loading && !error;
+  useLayoutEffect(() => {
+    const heading = formerHeading.current;
+    if (!heading || typeof IntersectionObserver === "undefined") return;
+    const root = heading.closest(".im-context");
+    const header = root?.querySelector(".im-context-header")?.clientHeight ?? 0;
+    const observer = new IntersectionObserver(([entry]) => {
+      setHeadingVisible(entry.isIntersecting && entry.intersectionRatio >= 0.99);
+    }, { root, rootMargin: `-${header}px 0px 0px`, threshold: 0.99 });
+    observer.observe(heading);
+    return () => observer.disconnect();
+  }, [active.length, former.length]);
+  useLayoutEffect(() => {
+    if (menu && (!target || readOnly)) setMenu(undefined);
+    if (action && (readOnly || !members.some(member => member.id === action.id && member.status === "active"))) {
+      setAction(undefined);
+      setFailure("");
+    }
+    if (readOnly) {
+      setAdding(undefined);
+      setEditor(null);
+    }
+  }, [members, menu, target, action, readOnly]);
 
   const { actions, fallback, runs, fresh } = useMemberActivity();
-  const labels = recipientNames(members);
+  const labels = useMemo(() => recipientNames(members), [members]);
+  const names = useMemo(() => rosterNames(members), [members]);
   function progress(member: Member) {
     const action = actions.get(member.id);
     if (!action) return;
@@ -273,14 +342,16 @@ export function Members({ actions: actionHost, path, members, profiles, provider
   }
 
   const anchor = adding?.getBoundingClientRect();
-  const add = <button type="button" className="icon-button" data-tip="添加成员" aria-label="添加成员"
+  const blocked = readOnly ? "频道已归档，不能添加成员" : busy ? "正在移出成员" : undefined;
+  const add = <button type="button" className={empty ? "button-link member-add" : "icon-button"} data-tip={blocked || "添加成员"}
+    aria-label="添加成员" aria-description={blocked}
     aria-haspopup="menu" aria-expanded={!!adding} disabled={busy || readOnly}
-    onClick={event => { actionTrigger.current = event.currentTarget; setAdding(event.currentTarget); }}>
-    <Icon name="invite" size={17} />
+    onClick={event => { actionTrigger.current = event.currentTarget; setAdding(adding ? undefined : event.currentTarget); }}>
+    <Icon name="invite" size={17} />{empty && "添加成员"}
   </button>;
   return <div className="member-directory">
     {actionHost ? createPortal(add, actionHost) : add}
-    {anchor && <ContextMenu label="添加成员" x={anchor.left} y={anchor.bottom + 5} groups={[[
+    {anchor && <ContextMenu anchor={adding} label="添加成员" x={anchor.left} y={anchor.bottom + 5} groups={[[
       { id: "blank", label: "从空白开始", icon: "plus", onSelect: () => open("create") },
       { id: "templates", label: "浏览模板", icon: "profiles", onSelect: () => open("browse") },
     ]]} onClose={reason => {
@@ -295,27 +366,29 @@ export function Members({ actions: actionHost, path, members, profiles, provider
     {editor && !readOnly && (typeof editor === "string" || active.some(member => member.id === editor.id)) &&
       <MemberEditor initial={editor} path={path} profiles={profiles} providers={providers}
         onMutation={onMutation} onClose={() => open(null)} />}
-    {menu && target && <ContextMenu x={menu.x} y={menu.y} label={target.name + " 快捷操作"} groups={[
-      target.task_id ? [] : [{ id: "mention", label: "提及", icon: "at", onSelect: () => onMention(target.id) }],
+    {menu && target && !readOnly && !busy && !action && <ContextMenu anchor={actionTrigger.current} x={menu.x} y={menu.y}
+      heading={labels.get(target.id)?.recipient} label={(target.name || "成员") + " 快捷操作"} groups={[
+      target.task_id ? [] : [{ id: "mention", label: "提及", hint: "加入主聊天窗草稿", icon: "at", onSelect: () => onMention(target.id) }],
       [
-        { id: "edit", label: "编辑" + target.name, icon: "edit", onSelect: () => open(target) },
-        { id: "avatar", label: "更换头像", onSelect: () => openAction(target.id, "avatar") },
+        { id: "edit", label: "编辑" + (target.name || "成员"), icon: "edit", onSelect: () => open(target) },
+        { id: "avatar", label: "更换头像", icon: "profiles", hint: "仅此浏览器", onSelect: () => openAction(target.id, "avatar") },
       ],
-      [{ id: "leave", label: "将" + target.name + "移出频道", danger: true, onSelect: () => openAction(target.id, "leave") }],
+      [{ id: "leave", label: "将" + (target.name || "该成员") + "移出频道", icon: "removeMember", danger: true, onSelect: () => openAction(target.id, "leave") }],
     ]} onClose={reason => {
       setMenu(undefined);
       if (reason === "escape") actionTrigger.current?.focus({ preventScroll: true });
     }} />}
     {[...active, ...former].map((member, index) => <Fragment key={member.id}>
-      {(index === 0 || index === active.length) && <h3>
+      {(index === 0 || index === active.length) && <h3 ref={member.status === "left" ? formerHeading : undefined}>
         {member.status === "active" ? `已加入 · ${active.length}` : `已退出 · ${former.length}`}
       </h3>}
       <article className="member-row" data-status={member.status}
+        aria-label={member.status === "left" ? `${names.get(member.id)!} · 已退出` : undefined}
         onContextMenuCapture={event => {
           if (member.status !== "active" || readOnly || busy || action) return;
           event.preventDefault();
           event.stopPropagation();
-          actionTrigger.current = event.currentTarget.querySelector("button");
+          actionTrigger.current = (event.target as Element).closest("button") ?? event.currentTarget.querySelector("button");
           setMenu({ id: member.id, x: event.clientX, y: event.clientY });
         }}
         onKeyDownCapture={event => {
@@ -327,28 +400,40 @@ export function Members({ actions: actionHost, path, members, profiles, provider
           const rect = event.currentTarget.getBoundingClientRect();
           setMenu({ id: member.id, x: rect.left, y: rect.bottom });
         }}>
-        <MemberAvatar member={member} size={28} activity={member.status === "active" ? actions.get(member.id) ?? fallback : undefined} onRecipient={() => onMention(member.id)} />
+        <MemberAvatar member={member} displayName={names.get(member.id)} size={28} activity={member.status === "active" ? actions.get(member.id) ?? fallback : undefined} onRecipient={() => onMention(member.id)} />
         <div className="member-identity">
-          <MemberNameTrigger member={member} onRecipient={() => onMention(member.id)}>
-            <MemberName id={member.id}>{member.name || "未命名成员"}</MemberName>
-          </MemberNameTrigger>
-          {member.status === "left" && <span>已退出</span>}
+          {member.status === "active" ? <MemberNameTrigger member={member} displayName={names.get(member.id)} onRecipient={() => onMention(member.id)}>
+            <MemberName id={member.id}>{names.get(member.id)!}</MemberName>
+          </MemberNameTrigger> : <RosterText text={names.get(member.id)!} name />}
+          {member.status === "left" && !headingVisible && <span className="roster-left">已退出</span>}
           {member.status === "active" && progress(member)}
-          {member.role && <span>{member.role}</span>}
+          {member.role && <RosterText text={member.role} />}
         </div>
-        {member.status === "active" && !readOnly && <button type="button" className="icon-button" aria-haspopup="dialog"
-          aria-label={`设置 ${member.name || "成员"} 的 Agent`} data-tip="Agent 设置" disabled={busy}
-          onClick={event => { actionTrigger.current = event.currentTarget; open(member); }}>
-          <Icon name="settings" size={15} />
-        </button>}
+        {member.status === "active" && !readOnly && <div className="roster-actions">
+          <button type="button" className="icon-button" aria-haspopup="dialog" aria-label={`设置 ${member.name || "成员"} 的 Agent`}
+            data-tip={`设置 ${labels.get(member.id)?.recipient} 的 Agent`} disabled={busy}
+            onClick={event => { actionTrigger.current = event.currentTarget; open(member); }}>
+            <Icon name="settings" size={15} />
+          </button>
+          <button type="button" className="icon-button" aria-haspopup="menu" aria-expanded={menu?.id === member.id}
+            aria-label={`成员操作 ${labels.get(member.id)?.recipient}`} data-tip="更多操作" disabled={busy}
+            aria-disabled={!!action} onClick={event => {
+              if (action) return;
+              if (menu?.id === member.id) return setMenu(undefined);
+              actionTrigger.current = event.currentTarget;
+              const rect = event.currentTarget.getBoundingClientRect();
+              setMenu({ id: member.id, x: rect.left, y: rect.bottom + 4 });
+            }}><Icon name="more" size={16} /></button>
+        </div>}
         {action?.id === member.id && member.status === "active" && action.kind === "avatar" &&
           <AvatarEditor id={member.id} onClose={closeAction} />}
         {action?.id === member.id && member.status === "active" && action.kind === "leave" && <div className="people-confirm" onKeyDown={event => {
-          if (event.key !== "Escape" || busy) return;
+          if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
           event.stopPropagation();
-          closeAction();
+          if (!busy) closeAction();
         }}>
-          <p>确认将{member.name || "该成员"}移出频道？{member.lifecycle === "temporary" && "退出后，未完结任务将暂停并进入待交接。"}</p>
+          <p>确认将{labels.get(member.id)?.recipient}移出{channelName ? `「${channelName}」频道` : "频道"}？</p>
+          <p>{member.lifecycle === "temporary" && "此成员为临时成员。"}{member.name || "该成员"}负责的未完任务可能进入待交接，待执行的委派可能停止。</p>
           {failure && <p role="alert">{failure}</p>}
           <div className="button-row">
             <button type="button" className="button-secondary" autoFocus disabled={busy} onClick={closeAction}>取消</button>
@@ -359,10 +444,9 @@ export function Members({ actions: actionHost, path, members, profiles, provider
         </div>}
       </article>
     </Fragment>)}
-    {!members.length && !loading && !error && <div className="people-empty">
-      <Icon name="members" size={36} />
+    {empty && <div className="people-empty">
       <p>暂无频道成员</p>
-      <span>可从预设模板添加，也可以自定义角色。</span>
+      <span>{readOnly ? "频道已归档，成员名单只读。" : "点添加成员，可从空白开始或浏览模板。"}</span>
     </div>}
   </div>;
 }
