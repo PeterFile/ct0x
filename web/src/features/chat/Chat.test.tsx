@@ -916,6 +916,7 @@ it("正式消息先到但原轮核对失败时，重合片段可展开，正文�
   expect(screen.getByText(frame.text)).not.toBeVisible();
   fireEvent.click(detail);
   expect(screen.getByText(frame.text)).toBeVisible();
+  expect(screen.getByText("轮次 fallback")).toBeVisible();
   expect(screen.getByRole("button", { name: "重新核对回复" })).toBeEnabled();
 });
 
@@ -1044,7 +1045,9 @@ it("待答预览只折叠正常步骤，不隐藏失败、结果未知和提出�
   for (const name of ["保存样本", "检查数据", "结果待核对", "请求决定"]) {
     expect(within(steps).getByText(name)).toBeVisible();
   }
-  fireEvent.click(within(steps).getByText(/最近 4 项/));
+  const recent = within(steps).getByText("最近 4 项 · 另 1 项已完成");
+  expect(recent).toHaveAccessibleDescription("最近 4 项");
+  fireEvent.click(recent);
   expect(within(steps).getByText("读取样本")).toBeVisible();
   expect(within(steps).getAllByText("保存样本")).toHaveLength(1);
   view.rerender(<Chat {...chat([member]).props} decisionsByMessage={new Map()} />);

@@ -504,6 +504,11 @@
 }
 .composer-notice {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  max-height: min(32dvh, 18rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
   gap: 6px;
   margin-bottom: 8px;
   padding: 8px 12px;
@@ -520,6 +525,7 @@
   transition: color var(--motion-fast) var(--motion-ease);
 }
 .composer-notice details > summary:hover { color: var(--color-heading); }
+.composer-notice small { color: var(--color-muted); user-select: all; }
 
 .message-composer {
   position: relative;

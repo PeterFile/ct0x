@@ -108,7 +108,9 @@ function RecentTools({ steps }: { steps: ReplySteps }) {
   return <>
     {visible.length > 0 && <div className="live-tools"><ToolRows tools={visible} /></div>}
     {completed.length ? <details className="reply-recent">
-      <summary>{scope}{visible.length > 0 && ` · 展开 ${completed.length} 项已完成操作`}</summary>
+      <summary aria-description={visible.length > 0 ? scope : undefined}>
+        {visible.length > 0 ? `最近 ${tools.length} 项 · 另 ${completed.length} 项已完成` : scope}
+      </summary>
       <div className="live-tools"><ToolRows tools={completed} /></div>
     </details> : tools.length < steps.count && <p>{scope}</p>}
   </>;
