@@ -148,10 +148,10 @@ it("项目与频道弹窗保持次主按钮顺序、单行删除确认标签与�
 
   fireEvent.click(screen.getByRole("button", { name: "管理项目 核心平台" }));
   const settingsDialog = screen.getByRole("dialog", { name: "项目设置" });
-  expect(footerLabels(settingsDialog)).toEqual(["关闭", "归档", "保存"]);
+  expect(footerLabels(settingsDialog)).toEqual(["归档", "关闭", "保存"]);
   expect(screen.getByRole("button", { name: "关闭" })).toBeVisible();
 
-  fireEvent.click(within(settingsDialog).getByRole("button", { name: "永久删除" }));
+  fireEvent.click(within(settingsDialog).getByRole("button", { name: "永久删除项目" }));
   const deleteDialog = screen.getByRole("dialog", { name: "永久删除项目" });
   const confirmInput = within(deleteDialog).getByRole("textbox", { name: "输入名称 核心平台 确认" });
   expect(confirmInput.tagName).toBe("INPUT");
@@ -159,7 +159,7 @@ it("项目与频道弹窗保持次主按钮顺序、单行删除确认标签与�
   expect(confirmInput).toHaveAttribute("name", "confirm_name");
   expect(confirmInput).toHaveFocus();
   expect(confirmInput.closest("label")?.querySelectorAll(":scope > span.ws-field-label")).toHaveLength(1);
-  expect(footerLabels(deleteDialog)).toEqual(["返回", "确认永久删除"]);
+  expect(footerLabels(deleteDialog)).toEqual(["返回设置", "确认永久删除"]);
 
   const confirmButton = within(deleteDialog).getByRole("button", { name: "确认永久删除" });
   expect(confirmButton).toBeDisabled();
@@ -172,7 +172,7 @@ it("项目与频道弹窗保持次主按钮顺序、单行删除确认标签与�
   const notice = await screen.findByText("核心平台已永久删除。");
   expect(notice).toBeVisible();
   expect(onDeleted).toHaveBeenCalledWith({ project_id: "p1" });
-  fireEvent.click(screen.getByRole("button", { name: "关闭提示" }));
+  fireEvent.click(screen.getByRole("button", { name: "关闭删除结果" }));
   expect(screen.queryByText("核心平台已永久删除。")).toBeNull();
 });
 
