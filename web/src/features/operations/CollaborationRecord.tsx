@@ -15,7 +15,8 @@ function DelegationState({ item }: { item: WorkDelegation }) {
     aborted: "已终止", aborted_after_crash: "执行中断", not_started: "未启动", truncated: "输出截断",
     unknown: "待核对", cancel_requested: "取消中", succeeded: "执行结束，未回报",
   };
-  return <span className="ui-badge" data-tone={badgeTone(state ?? "pending")}>{state ? labels[state] : "待回报"}</span>;
+  const warning = state === "succeeded" || state === "unknown" || state === "cancel_requested";
+  return <span className="ui-badge" data-tone={warning ? "warning" : badgeTone(state ?? "pending")}>{state ? labels[state] : "待回报"}</span>;
 }
 
 function RecordText({ text }: { text: string }) {

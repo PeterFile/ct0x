@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../../Icon";
 import { useCatalog } from "../../api/queries";
 import type {
@@ -33,12 +33,30 @@ function DelegationForm({ members, path, write }: { members: Member[]; path: str
   </Form>;
 }
 
+function useHistoryHeading(cursor?: string) {
+  const previous = useRef(cursor);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    if (cursor === previous.current) return;
+    previous.current = cursor;
+    const node = heading.current;
+    if (!node || !node.getClientRects().length) return;
+    const focused = document.activeElement;
+    if (focused !== document.body && !node.parentElement?.querySelector(":scope > .button-row")?.contains(focused)) return;
+    node.focus({ preventScroll: true });
+    node.scrollIntoView({ block: "start" });
+  }, [cursor]);
+  return heading;
+}
+
 export function TaskCollaboration({ context, write, path, task, assigned }: {
   context: PanelContext; write: Write; path: string; task: TaskDetails; assigned: boolean;
 }) {
   const [loaded, setLoaded] = useState(false);
   const delegations = usePage<WorkDelegation>(context, loaded ? path + "/delegations" : "", undefined, false, "下一页委派", "回到委派首页");
   const reports = usePage<WorkReport>(context, loaded ? path + "/reports" : "", undefined, false, "下一页报告", "回到报告首页");
+  const delegationHeading = useHistoryHeading(delegations.before);
+  const reportHeading = useHistoryHeading(reports.before);
   const providers = useRead<Pick<ProviderStatus, "id" | "mcp_tool_route">[]>(context,
     loaded && assigned ? "/api/v1/providers" : undefined);
   const attemptPath = loaded && assigned && task.active_attempt_id ? path + "/attempts" : "";
@@ -83,7 +101,7 @@ export function TaskCollaboration({ context, write, path, task, assigned }: {
       )}
       {hasOwnerTurn && ownerFrozen && <p className="ui-callout" data-tone="warning" role="status">负责人当前执行处于待对账或取消中，完成对账前不能发起委派或回交。</p>}
       <section aria-label="任务委派">
-        <h4>委派</h4>
+        <h4 ref={delegationHeading} tabIndex={-1}>委派</h4>
         {delegationNeedsNewAttempt && <p className="ui-callout" data-tone="warning" role="status">负责人当前执行已结束，需开始新的执行才能发起委派。</p>}
         <Data {...delegations} label="委派记录">
           {delegations.data?.items.length ? delegations.data.items.map(item =>
@@ -96,7 +114,7 @@ export function TaskCollaboration({ context, write, path, task, assigned }: {
           <DelegationForm key={turnID} members={delegateMembers} path={path} write={write} />}
       </section>
       <section aria-label="报告与回交">
-        <h4>报告与回交</h4>
+        <h4 ref={reportHeading} tabIndex={-1}>报告与回交</h4>
         <Data {...reports} label="任务报告">
           {reports.data?.items.length ? reports.data.items.map(item =>
             <CollaborationRecord key={item.id} item={item} names={names} revision={task.revision} />) :

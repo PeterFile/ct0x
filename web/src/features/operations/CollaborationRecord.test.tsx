@@ -38,6 +38,8 @@ it("委派按身份合并人员，历史版本、状态、时间和登记人标�
   expect(screen.getByText("未投递")).toBeVisible();
   expect(screen.getByText("负责人 小林 · 复核")).toBeVisible();
   expect(screen.getByText("登记人 小林 · 起草")).toBeVisible();
+  rerender(<CollaborationRecord item={{ ...delegation, status: "delivered", execution_state: "succeeded" }} names={names} revision={2} />);
+  expect(screen.getByText("执行结束，未回报")).toHaveAttribute("data-tone", "warning");
 });
 
 it("历史报告仅在登记人一致时合并，保留接收者、独立编号和缺失身份", () => {
