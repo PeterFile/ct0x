@@ -1276,10 +1276,10 @@ describe("原生工作台", () => {
     options.historyPaged = true;
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: /打开(?:已有)?文件夹/ }));
-    fireEvent.change(screen.getByRole("textbox", { name: "名称" }), { target: { value: "调查" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "项目名称" }), { target: { value: "调查" } });
     fireEvent.click(screen.getByRole("button", { name: "浏览本机目录" }));
     const picker = screen.getByRole("dialog", { name: "选择本机目录" });
-    expect(within(picker).getByText("本地节点")).toBeVisible();
+    expect(within(picker).getByRole("heading", { name: "选择本机目录" })).toBeVisible();
     fireEvent.click(await within(picker).findByRole("button", { name: "investigation" }));
     const select = within(picker).getByRole("button", { name: "选择当前目录" });
     await waitFor(() => expect(select).toBeEnabled());

@@ -2,7 +2,7 @@ async page => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const button = name => page.getByRole("button", { name, exact: true });
   await page.getByRole("button", { name: /^(创建空白项目|新建项目)$/ }).click();
-  await page.getByRole("textbox", { name: "名称", exact: true }).fill("Agent 空间开发");
+  await page.getByRole("textbox", { name: "项目名称", exact: true }).fill("Agent 空间开发");
   await button("创建").click();
   await page.getByRole("heading", { name: "日常", exact: true }).waitFor();
   await page.route("**/api/v1/providers", async route => {

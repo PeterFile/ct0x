@@ -193,8 +193,8 @@ async (page, checkAvatarFrames) => {
   await latest.waitFor();
   const offset = await original.evaluate(node => node.getBoundingClientRect().top);
   await input.fill("切换频道时保留的草稿");
-  await tree.getByRole("button", { name: "新建频道", exact: true }).click();
-  await page.getByRole("textbox", { name: "名称", exact: true }).fill("复核进度");
+  await tree.getByRole("button", { name: /^在「.+」中新建频道$/ }).click();
+  await page.getByRole("textbox", { name: "频道名称", exact: true }).fill("复核进度");
   await page.getByRole("button", { name: "创建", exact: true }).click();
   await page.getByRole("heading", { name: "复核进度", exact: true }).waitFor();
   if (await input.inputValue()) throw new Error("草稿跨频道显示");
@@ -317,7 +317,7 @@ async (page, checkAvatarFrames) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "项目", exact: true }).click();
   await page.getByRole("button", { name: "新建项目", exact: true }).click();
-  await page.getByRole("textbox", { name: "名称", exact: true }).fill("浏览器新项目");
+  await page.getByRole("textbox", { name: "项目名称", exact: true }).fill("浏览器新项目");
   await page.getByRole("button", { name: "创建", exact: true }).click();
   await page.getByRole("heading", { name: "日常", exact: true }).waitFor();
   await input.waitFor();

@@ -37,7 +37,7 @@ it("只在成功读到空集合时合并创建入口，归档或读取失败保�
   expect(screen.queryByText("创建空白项目")).toBeNull();
   expect(screen.getByRole("button", { name: "新建项目" })).toBeVisible();
   view.rerender(<ProjectTree {...actions} projects={projects} projectId="p1" channels={[]} />);
-  expect(screen.queryByRole("button", { name: "新建频道" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /新建频道/ })).toBeNull();
   expect(screen.getByRole("button", { name: "创建第一个频道" })).toBeVisible();
   view.rerender(<ProjectTree {...actions} projects={projects} projectId="p1" channels={[]} error alerts={<p role="alert">频道读取失败</p>} />);
   expect(screen.queryByText("创建第一个频道")).toBeNull();
@@ -51,13 +51,45 @@ it("首个频道表单锁定原项目，失效时不改建其他项目", async (
   const view = render(<ProjectTree {...props} projectId="p1" />);
   fireEvent.click(screen.getByText("创建第一个频道"));
   const modal = within(screen.getByRole("dialog", { name: "在「核心平台」中新建频道" }));
-  const input = modal.getByRole("textbox", { name: "名称" });
+  const input = modal.getByRole("textbox", { name: "频道名称" });
   fireEvent.change(input, { target: { value: "进度" } });
   view.rerender(<ProjectTree {...props} projectId="p2" />);
   fireEvent.click(modal.getByRole("button", { name: "创建" }));
   expect(await modal.findByRole("alert")).toHaveTextContent("原项目已变更");
   expect(send).not.toHaveBeenCalled();
   expect(input).toHaveValue("进度");
+});
+
+it("新建表单仅有一处关闭，空白名称在原位重填，放弃前能继续编辑", () => {
+  const send = vi.fn();
+  vi.stubGlobal("fetch", send);
+  render(<ProjectTree projects={projects} projectId="p1" channels={channels}
+    onProject={vi.fn()} onChannel={vi.fn()} onMutation={vi.fn()} onDeleted={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "折叠频道 核心平台" }));
+  fireEvent.click(screen.getByRole("button", { name: "在「核心平台」中新建频道" }));
+  const dialog = screen.getByRole("dialog", { name: "在「核心平台」中新建频道" });
+  const form = within(dialog);
+  const name = form.getByRole("textbox", { name: "频道名称" });
+  const description = form.getByRole("textbox", { name: "简介（可选）" });
+  expect(footerLabels(dialog)).toEqual(["创建"]);
+  expect(description).not.toHaveAttribute("placeholder");
+  fireEvent.change(name, { target: { value: "  " } });
+  fireEvent.change(description, { target: { value: "本周访谈" } });
+  description.focus();
+  fireEvent.click(form.getByRole("button", { name: "创建" }));
+  expect(name).toHaveFocus();
+  expect(name).toHaveAccessibleDescription("请输入名称。");
+  fireEvent.change(name, { target: { value: "周报" } });
+  expect(form.queryByRole("alert")).toBeNull();
+  fireEvent.click(form.getByRole("button", { name: "关闭弹窗" }));
+  expect(form.getByText("关闭会放弃本次填写的内容。")).toBeVisible();
+  fireEvent.click(form.getByRole("button", { name: "继续填写" }));
+  expect(name).toHaveValue("周报");
+  expect(description).toHaveValue("本周访谈");
+  fireEvent.click(dialog);
+  fireEvent.click(form.getByRole("button", { name: "放弃填写" }));
+  expect(dialog).not.toBeVisible();
+  expect(send).not.toHaveBeenCalled();
 });
 
 it("折叠后恢复项目未读合计，隐藏来源不从合计消失，频道菜单可用键盘退出", () => {
@@ -106,10 +138,11 @@ it("项目与频道弹窗保持次主按钮顺序、单行删除确认标签与�
   expect(screen.getByRole("button", { name: "架构评审" }).closest(".tree-scope-row")).toHaveAttribute("data-unread", "true");
 
   fireEvent.click(screen.getByRole("button", { name: "新建项目" }));
-  const createDialog = screen.getByRole("dialog", { name: "新建项目" });
-  expect(within(createDialog).getByRole("textbox", { name: "名称" })).toHaveAttribute("placeholder", "例如：核心平台");
-  expect(within(createDialog).getByRole("textbox", { name: "名称" })).toHaveFocus();
-  expect(footerLabels(createDialog)).toEqual(["关闭", "创建"]);
+  const createDialog = screen.getByRole("dialog", { name: "新建空白项目" });
+  expect(within(createDialog).getByRole("textbox", { name: "项目名称" })).toHaveAttribute("placeholder", "例如：核心平台");
+  expect(within(createDialog).getByRole("textbox", { name: "项目名称" })).toHaveFocus();
+  expect(within(createDialog).getByRole("button", { name: "关闭弹窗" })).toBeVisible();
+  expect(footerLabels(createDialog)).toEqual(["创建"]);
   fireEvent.click(createDialog);
   expect(createDialog).not.toBeVisible();
 
