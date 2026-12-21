@@ -86,7 +86,7 @@ export function CollaborationForm({ members, coordinator, names, path, drafts, a
   }}>
     {delegate && <fieldset disabled={write.busy || unknown || !eligible}>
       <Select label="协作成员" name="member" people={members} placeholder="选择本任务的协作成员" required
-        options={members.map(member => [member.id, names.get(member.id)?.recipient ?? member.name] as const)}
+        options={members.map(member => [member.id, names.get(member.id)?.recipient ?? member.name ?? member.id] as const)}
         selected={selected} onChange={member => update({ member })} />
     </fieldset>}
     <label>{required}<textarea name={delegate ? "question" : "report"} required value={text} readOnly={write.busy || unknown}
