@@ -98,7 +98,7 @@ it("正数小于显示精度时写上界，保留明确的部分缓存写入及�
   expect(summary.getByText("缓存写入").nextElementSibling).toHaveTextContent("76");
   expect(summary.getByText(/2 条记录未拆分缓存写入/)).toBeVisible();
   fireEvent.click(screen.getByText("小雨 · local/模型 A+B"));
-  const time = document.querySelector("time[datetime]")!;
+  const time = screen.getByRole("region", { name: "用量明细" }).querySelector("time[datetime]")!;
   expect(time).toHaveAttribute("datetime", call.time);
   expect(time.closest("button")).toHaveAccessibleDescription(call.time);
 });
@@ -256,4 +256,23 @@ it("后页加载或失败仍可返回，重试保留原游标，回到首页时�
   await act(async () => finish({ ...report, items: [] }));
   expect(screen.queryByText("此页已无记录。")).toBeNull();
   await waitFor(() => expect(load).toHaveBeenCalledTimes(4));
+});
+
+it("在后页激活日期段只替换日期，保留成员并回到日期与首页，无日期时仍能比较排行", async () => {
+  const queries: URLSearchParams[] = [];
+  openUsage(async params => {
+    queries.push(params);
+    const filtered = params.get("from") === "2026-06-14" && params.get("to") === "2026-06-14";
+    return { ...report, days: filtered ? null : [{ ...totals, date: "2026-06-14" }], next_cursor: params.has("before") ? "" : "details" };
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /小雨/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
+  await screen.findByRole("button", { name: "上一页" });
+  press("2026-06-14，2,000 Token");
+  expect(screen.getByLabelText("开始日期")).toHaveFocus();
+  expect(await screen.findByRole("region", { name: "用量排行" })).toBeVisible();
+  expect(screen.queryByRole("region", { name: "用量趋势" })).toBeNull();
+  expect(queries).toHaveLength(4);
+  expect(queries[2].get("before")).toBe("details");
+  expect(Object.fromEntries(queries[3])).toEqual({ member_id: "m3", limit: "20", from: "2026-06-14", to: "2026-06-14" });
 });
