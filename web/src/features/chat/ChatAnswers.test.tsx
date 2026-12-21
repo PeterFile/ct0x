@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, expect, it, vi } from "vitest";
 import type { Decision, Member, Message } from "../../api/types";
 import { DecisionCard } from "../inbox/Inbox";
+import { AnswerWorkspace } from "../inbox/AnswerWorkspace";
 import { Chat } from "./Chat";
 import { appendDraftAttachment } from "./draft";
 
@@ -30,7 +31,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function setup({ failOnce = false, items = [question] }: { failOnce?: boolean; items?: Message[] } = {}) {
+function setup({ failOnce = false, items = [question], receipt }: { failOnce?: boolean; items?: Message[]; receipt?: Partial<Decision> } = {}) {
   const writes: { url: string; body: unknown; key: string | null }[] = [];
   const onAnswer = vi.fn();
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
@@ -38,7 +39,7 @@ function setup({ failOnce = false, items = [question] }: { failOnce?: boolean; i
     const body = JSON.parse(String(init.body));
     writes.push({ url, body, key: new Headers(init.headers).get("Idempotency-Key") });
     if (failOnce && writes.length === 1) throw Error("断线");
-    return Response.json(url.endsWith("/answer") ? { ...decision, status: "answered", answer_message_id: "answer" }
+    return Response.json(url.endsWith("/answer") ? { ...decision, status: "answered", answer_message_id: "answer", ...receipt }
       : { message: { ...question, ...body, sender_id: "user", id: "sent", source_kind: "local_user_chat", sequence: 3 }, deliveries: [] });
   }));
   function view(...decisions: Decision[]) {
@@ -48,6 +49,89 @@ function setup({ failOnce = false, items = [question] }: { failOnce?: boolean; i
   }
   return { writes, onAnswer, view };
 }
+
+it("主动答复与问题卡切换时只留一处提交，保留两种独立原稿和答复位置", async () => {
+  const { view, writes, onAnswer } = setup();
+  render(<AnswerWorkspace locate={vi.fn()}>{view(decision)}</AnswerWorkspace>);
+  const row = within(await screen.findByRole("article"));
+  fireEvent.click(row.getByRole("radio", { name: "JSON" }));
+  reply();
+  change("采用 CSV");
+  expect(screen.getByText("将答复")).toBeVisible();
+  expect(row.queryByRole("button", { name: "提交答复" })).toBeNull();
+  expect(submit()).toBeEnabled();
+  fireEvent.click(row.getByRole("button", { name: "在此作答" }));
+  expect(row.getByRole("radio", { name: "JSON" })).toBeChecked();
+  expect(submit()).toBeNull();
+  expect(input()).toHaveValue("采用 CSV");
+  enter();
+  expect(writes).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", { name: "在此作答" }));
+  expect(input()).toHaveFocus();
+  expect(row.queryByRole("radio")).toBeNull();
+  enter();
+  enter();
+  await waitFor(() => expect(onAnswer).toHaveBeenCalledOnce());
+  expect(row.getByText(/答复已保存/)).toBeVisible();
+  expect(writes).toHaveLength(1);
+  expect(writes[0].body).toMatchObject({ text: "采用 CSV", version: 3, chat_source: { message_id: "q" } });
+});
+
+it("自动匹配切到普通消息时解除题目，手动回复保留引用，取消仅移除引用并还焦", async () => {
+  const { view, writes } = setup();
+  render(<AnswerWorkspace locate={vi.fn()}>{view(decision)}</AnswerWorkspace>);
+  const row = within(await screen.findByRole("article"));
+  change("我选 CSV");
+  expect(row.queryByRole("radio")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "作为普通消息" }));
+  expect(input()).toHaveFocus();
+  expect(screen.queryByRole("button", { name: "取消引用" })).toBeNull();
+  expect(row.getByRole("radio", { name: "CSV" })).toBeVisible();
+  reply();
+  fireEvent.click(screen.getByRole("button", { name: "作为普通消息" }));
+  expect(input()).toHaveFocus();
+  expect(screen.getByRole("button", { name: /回复 小林/ })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "取消引用" }));
+  expect(input()).toHaveFocus();
+  expect(input()).toHaveValue("我选 CSV");
+  expect(submit()).toBeNull();
+  expect(writes).toHaveLength(0);
+});
+
+it.each([{ id: "other" }, { version: 4 }, { channel_id: "else" }, { subarea_id: "area" },
+  { source_message_id: "other" }, { status: "open" as const }])("答复与原题不符时保留草稿且不宣布成功 %o", async receipt => {
+  const { view, onAnswer, writes } = setup({ receipt });
+  render(view(decision));
+  await screen.findByRole("article");
+  reply();
+  change("继续核对原题");
+  enter();
+  expect(await screen.findByText("服务尚未确认作答。")).toBeVisible();
+  expect(input()).toHaveValue("继续核对原题");
+  expect(screen.queryByRole("button", { name: "重试原答复" })).toBeNull();
+  expect(writes).toHaveLength(1);
+  expect(onAnswer).not.toHaveBeenCalled();
+});
+
+it("原答复待确认时只留一个重试位置，能核对原题，到期不可继续提交", async () => {
+  const { view, writes } = setup({ failOnce: true });
+  const content = (item: Decision) => <AnswerWorkspace locate={vi.fn()}>{view(item)}</AnswerWorkspace>;
+  const mounted = render(content(decision));
+  await screen.findByRole("article");
+  reply();
+  change("原稿");
+  enter();
+  await screen.findByText("待确认的原答复");
+  expect(screen.getAllByRole("button", { name: "重试原答复" })).toHaveLength(1);
+  expect(screen.getByRole("button", { name: question.content })).toBeVisible();
+  change("稍后提交的另一份");
+  mounted.rerender(content({ ...decision, expires_at: "2020-01-01T00:00:00Z" }));
+  expect(screen.getByText(/原题已过期/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "重试原答复" })).toBeDisabled();
+  enter();
+  expect(writes).toHaveLength(1);
+  expect(input()).toHaveValue("稍后提交的另一份");
+});
 
 it.each([
   { edit: "第二条草稿", attach: false },

@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef,
 import type { Decision } from "../../api/types";
 import { answerDraftKey } from "../chat/answers";
 
-export type AnswerPlace = "channel" | "subarea" | "summary" | "task" | "list" | "inbox" | "popover";
+export type AnswerPlace = "channel" | "subarea" | "summary" | "task" | "list" | "inbox" | "popover" | "composer";
 type Entry = { id: string; key: string; place: AnswerPlace; collapsed?: boolean };
 type Workspace = {
   current?: Entry;
@@ -15,7 +15,7 @@ type Workspace = {
 
 const AnswerContext = createContext<Workspace | null>(null);
 const priority: Record<AnswerPlace, number> = {
-  inbox: 6, popover: 6, summary: 5, subarea: 4, channel: 3, task: 2, list: 1,
+  inbox: 6, popover: 6, summary: 5, subarea: 4, channel: 3, task: 2, list: 1, composer: 0,
 };
 
 function foreground(place: AnswerPlace) {
@@ -53,18 +53,19 @@ export function AnswerWorkspace({ children, locate }: { children: ReactNode; loc
   return <AnswerContext.Provider value={{ current, register, choose, locate, saving, setSaving }}>{children}</AnswerContext.Provider>;
 }
 
-export function useAnswerPlace(decision: Decision, place: AnswerPlace, ref: RefObject<HTMLElement | null>, focused: boolean | undefined, open: boolean, collapsed = false) {
+export function useAnswerPlace(decision: Decision | undefined, place: AnswerPlace, ref: RefObject<HTMLElement | null>, focused: boolean | undefined,
+  open: boolean, collapsed = false, host?: HTMLElement | null) {
   const workspace = useContext(AnswerContext);
   const register = workspace?.register;
   const choose = workspace?.choose;
   const id = useId();
-  const key = answerDraftKey(decision);
+  const key = decision ? answerDraftKey(decision) : "";
   const active = !workspace || workspace.current?.id === id;
   const transfer = useRef(false);
 
   useLayoutEffect(() => {
     const node = ref.current;
-    if (!node || !register || !open) return;
+    if (!node || !register || !key || !open) return;
     let unregister: (() => void) | undefined;
     const update = () => {
       const visible = !node.closest("details:not([open])") && node.checkVisibility?.() !== false;
@@ -81,10 +82,10 @@ export function useAnswerPlace(decision: Decision, place: AnswerPlace, ref: RefO
       observer?.disconnect();
       unregister?.();
     };
-  }, [id, key, place, ref, register, open, collapsed]);
+  }, [id, key, place, ref, register, open, collapsed, host]);
 
   useLayoutEffect(() => {
-    if (focused && open) choose?.({ id, key, place });
+    if (focused && open && key) choose?.({ id, key, place });
   }, [id, key, place, focused, open, choose]);
   useLayoutEffect(() => {
     if (!active || !transfer.current) return;
@@ -100,7 +101,7 @@ export function useAnswerPlace(decision: Decision, place: AnswerPlace, ref: RefO
     saving: workspace?.saving.has(key) ?? false,
     setSaving: (saving: boolean) => workspace?.setSaving(key, saving),
     duplicate: workspace?.current?.key === key,
-    locate: workspace && decision.channel_id && decision.source_message_id ? () => workspace.locate(decision) : undefined,
+    locate: workspace && decision?.channel_id && decision.source_message_id ? () => workspace.locate(decision) : undefined,
     retain: () => {
       if (!active || workspace?.current?.id !== id) return;
       choose?.({ id, key, place });

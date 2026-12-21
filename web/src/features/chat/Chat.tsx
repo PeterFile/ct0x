@@ -10,6 +10,8 @@ import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { DecisionCard, pendingDecisionAnswer, useDecisionExpiry } from "../inbox/Inbox";
+import { useAnswerPlace } from "../inbox/AnswerWorkspace";
+import { canRetryAnswer } from "../inbox/OriginalAnswer";
 import { inlineDecisionKind } from "../inbox/inboxData";
 import { MemberAvatar, MemberNameTrigger } from "../members/MemberAvatar";
 import { CollectExperience, ExperienceSelection } from "./CollectExperience";
@@ -23,7 +25,7 @@ import { useReplies } from "./replies";
 import { recipientNames, type RecipientNames } from "./mentions";
 import { FilePreview, MessageContent, plainMessageExcerpt } from "./MessageContent";
 import type { PreviewReference } from "./MessageContent";
-import { answerQuote, canReply, clearSentAnswer, hasMention, matchAnswer, pendingChatWrite, plainReply } from "./answers";
+import { answerDraftKey, answerQuote, canReply, clearSentAnswer, confirmedAnswer, hasMention, matchAnswer, pendingChatWrite, plainReply } from "./answers";
 import { DraftFiles } from "./DraftFiles";
 import { clearSentDraft, draftAttachmentIDs, draftChanged, draftContent, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "./draft";
 import type { Draft, Quote, TaskReference } from "./draft";
@@ -156,7 +158,7 @@ type Props = {
   taskReference?: { ticket: number; task: TaskReference };
   onTaskReferenced?: (ticket: number) => void;
   onOpenTask: (id: string) => void;
-  onOpenSubarea?: (id: string) => void;
+  onOpenSubarea?: (id: string, origin?: string) => void;
   onSent: (result: MessageResult) => void;
 };
 
@@ -271,16 +273,22 @@ export function Chat({
   const retryAnswer = pending && pending.path !== messagesPath ? pending.body as AnswerInput : undefined;
   const original = retryAnswer ? undefined : pending?.body as MessageInput | undefined;
   const originalQuote = original?.reply_to_message_id && feed.items.find(item => item.id === original.reply_to_message_id);
-  const target = plainReply(draft) && !original ? draft.quote?.answer : undefined;
+  const target = plainReply(draft) && !pending ? draft.quote?.answer : undefined;
   const questionId = retryAnswer?.chat_source?.message_id ?? draft.quote?.id;
   const question = questionId ? decisionsByMessage?.get(questionId) : undefined;
   const answering = !!target || !!retryAnswer;
-  const deadline = answering && question?.expires_at ? Date.parse(question.expires_at) : Infinity;
+  const sameQuestion = question && (retryAnswer ? pending?.path === getAnswerPath(question.id) && question.version === retryAnswer.version :
+    question.id === target?.id && question.version === target.version) && question.subarea_id === subareaId ? question : undefined;
+  const deadline = sameQuestion?.expires_at ? Date.parse(sameQuestion.expires_at) : Infinity;
   const expired = useDecisionExpiry(deadline);
-  const waitingForCard = !retryAnswer && target && question && pendingDecisionAnswer(question, pendingWrites());
-  const stale = expired || waitingForCard || !retryAnswer && target && (!draft.quote || !canReply(path, draft.quote, question) ||
-    question.id !== target.id || question.version !== target.version ||
-    (target.automatic && (decisionsByMessage?.size !== 1 || feed.items.at(-1)?.id !== draft.quote.id)));
+  const waitingForCard = target && sameQuestion && pendingDecisionAnswer(sameQuestion, pendingWrites());
+  const questionChanged = !!target && (!draft.quote || !canReply(path, draft.quote, sameQuestion) ||
+    target.automatic && (decisionsByMessage?.size !== 1 || feed.items.at(-1)?.id !== draft.quote.id));
+  const retryBlocked = !!retryAnswer && !!question && (!sameQuestion || !canRetryAnswer(sameQuestion, retryAnswer));
+  const claim = !!sameQuestion && !readOnly && !expired && !waitingForCard && !questionChanged && !retryBlocked;
+  const editor = useAnswerPlace(sameQuestion, "composer", textarea, claim, claim, false, composerHost);
+  const elsewhere = claim && !editor.active;
+  const stale = expired || waitingForCard || questionChanged || retryBlocked || elsewhere || editor.saving;
   const uploadBlocked = uploads.length > 0 && !pending;
   const memberById = useMemo(() => new Map(members.map(member => [member.id, member])), [members]);
   const activeMembers = useMemo(() => members.filter(member => member.status === "active"), [members]);
@@ -510,6 +518,7 @@ export function Chat({
     if (readOnly || stale || sending.current || composing.current !== null || uploadBlocked || (!pending && recipientBlocked) ||
       (steer_turn_id && (pending || answering))) return;
     sending.current = true;
+    if (claim) editor.setSaving(true);
     setWriting(true);
     setFailure("");
     try {
@@ -521,11 +530,12 @@ export function Chat({
         const url = pending?.path ?? (target && getAnswerPath(target.id));
         if (!url || !body?.text || !(deadline > Date.now())) return;
         const receipt = await request<Decision>(url, { method: "POST", body, key: pending?.key });
-        if (receipt.status !== "answered") {
+        if (!confirmedAnswer(url, body, receipt)) {
           setFailure("服务尚未确认作答。");
           return;
         }
         if (clearSentAnswer(url, body) && alive.current) setDraft(emptyDraft);
+        window.dispatchEvent(new CustomEvent(answerDraftKey(receipt), { detail: receipt }));
         onAnswer?.(receipt);
         return;
       }
@@ -557,8 +567,14 @@ export function Chat({
       if (answering && error instanceof ApiError && [403, 404, 409, 412].includes(error.status)) onAnswer?.();
     } finally {
       sending.current = false;
+      if (claim) editor.setSaving(false);
       if (alive.current) setWriting(false);
     }
+  }
+
+  function locateQuote(id: string) {
+    if (composerOnly && subareaId && onOpenSubarea) onOpenSubarea(subareaId, id);
+    else timeline.locate(id);
   }
 
   const steerMember = draft.recipients[0] ?? (draft.quote?.source_kind === "member" ? draft.quote.sender_id : undefined);
@@ -629,6 +645,7 @@ export function Chat({
               decision={decision} members={members} onAnswer={onAnswer} place={subareaId ? "subarea" : "channel"} />;
             const timestamp = <time dateTime={message.created_at} title={stamp}>{time}</time>;
             const replyAction = readOnly ? undefined : () => {
+              if (elsewhere && sameQuestion?.source_message_id === message.id) editor.edit();
               storeDraft({ ...draft, ordinary: undefined, quote: canReply(path, message, decision) ? answerQuote(message, decision) : message });
               textarea.current?.focus();
             };
@@ -820,20 +837,26 @@ export function Chat({
             </div>
           </div>}
           {!!hasContext && <div className="composer-context">
-            {draft.quote && <div className="composer-quote">
-              <button type="button" onClick={() => timeline.locate(draft.quote!.id)}>
-                <Icon name="reply" size={16} /><span>{target ? "答复" : "回复"} {label(draft.quote)} · {replyPreview || "查看原消息"}</span>
+            {draft.quote && <div className="composer-quote" data-answer={!!target || undefined}>
+              <button type="button" onClick={() => locateQuote(draft.quote!.id)} aria-description={composerOnly ? "到子区查看原消息" : "定位原消息"}>
+                <Icon name="reply" size={16} />
+                <span>{target ? <strong>{expired || questionChanged || waitingForCard || elsewhere ? "答复" : "将答复"}</strong> : "回复"} {label(draft.quote)} · {replyPreview || "查看原消息"}</span>
               </button>
-              <button type="button" className="icon-button" aria-label="取消引用" data-tip="取消引用" onClick={() => storeDraft({ ...draft, ordinary: !!target, quote: undefined })}>
+              {target && <button type="button" className="button-link" onClick={() => {
+                storeDraft({ ...draft, ordinary: true, quote: target.automatic ? undefined : { ...draft.quote!, answer: undefined } });
+                textarea.current?.focus();
+              }}>作为普通消息</button>}
+              <button type="button" className="icon-button" aria-label="取消引用" aria-description="取消回复对象，保留草稿正文和其他来源"
+                data-tip="取消引用" onClick={() => {
+                  storeDraft({ ...draft, ordinary: !!draft.quote?.answer, quote: undefined });
+                  textarea.current?.focus();
+                }}>
                 <Icon name="close" size={16} />
               </button>
             </div>}
-            {target && !pending && <div className="mention-hint">
-              {waitingForCard ? "原答复尚未确认，请在问题卡重试。" : stale ? "问题已变化或暂时无法核对，请重新选择。" : "发送后将答复这个问题。"}
-              <button type="button" onClick={() => {
-                storeDraft({ ...draft, ordinary: true, quote: target.automatic ? undefined : { ...draft.quote!, answer: undefined } });
-                textarea.current?.focus();
-              }}>作为普通消息</button>
+            {target && (waitingForCard || questionChanged || expired) && <div className="mention-hint" role="status">
+              {waitingForCard ? "原答复尚未确认，请在问题卡核对。" : expired ? "目标已到期，请重新选择。" : "问题已变化或暂时无法核对，请重新选择。"}
+              {waitingForCard && <button type="button" onClick={() => locateQuote(sameQuestion!.source_message_id)}>定位原题</button>}
             </div>}
             <ReferenceList items={draft.references} onOpenTask={onOpenTask}
               onRemove={item => storeDraft({ ...draft, references: draft.references?.filter(ref => ref !== item) })} />
@@ -860,8 +883,13 @@ export function Chat({
               }}
               onRetryUpload={onRetryUpload}
               onRemoveUpload={key => { onRemoveUpload(key); textarea.current?.focus(); }} />
-            {retryAnswer && !writing && <div className="pending-message">
-              <strong>待确认的原答复</strong><p>{retryAnswer.text}</p>
+            {retryAnswer && !writing && <div className="pending-message" role="status">
+              <strong>待确认的原答复</strong>
+              {sameQuestion && <button type="button" className="button-link" onClick={() => locateQuote(sameQuestion.source_message_id)}>
+                {sameQuestion.question.text}
+              </button>}
+              <p>{retryAnswer.text}</p>
+              <span>{expired ? "原题已过期，不能重试。" : retryBlocked ? "原题已变化，请到收件箱核对。" : "重试仅提交原答复，保留新草稿。"}</span>
             </div>}
             {failure && !original && <p role="alert">{failure}</p>}
           </div>}
@@ -943,13 +971,15 @@ export function Chat({
                 const next = { ...draft, content, ordinary: content ? draft.ordinary : undefined };
                 storeDraft({ ...next, quote: matchAnswer(path, next, feed.items.at(-1), decisionsByMessage) });
               }} />
-            <button className="icon-button composer-send" disabled={!canSend} aria-label={actionLabel}
+            {elsewhere ? <button type="button" className="button-link composer-resume" disabled={editor.saving} onClick={editor.edit}>
+              {retryAnswer ? "在此核对" : "在此作答"}
+            </button> : <button className="icon-button composer-send" disabled={!canSend} aria-label={actionLabel}
               aria-description={`${address}。Enter 提交，Shift+Enter 换行`} data-tip={`${actionLabel} · Enter 提交，Shift+Enter 换行`}>
               {pending || writing || answering ? actionLabel : <>
                 <span className="send-new-label" aria-hidden="true">发新消息</span>
                 <Icon name="up" size={16} />
               </>}
-            </button>
+            </button>}
           </div>
         </form>}
     </div>)}

@@ -1,6 +1,8 @@
 import { useRef, useState } from "react";
 import { Icon } from "../../Icon";
 import { errorText, readJournal, request, type Write } from "../../api/client";
+import type { AnswerInput } from "../../api/types";
+import { confirmedAnswer } from "../chat/answers";
 import { writeDetails, type JournalContext } from "./writeDetails";
 import "./journal.css";
 
@@ -42,6 +44,11 @@ export function Journal({ onRetry, ...context }: JournalContext & { onRetry: (wr
     setFailure("");
     try {
       const result = await request(write.path, write);
+      if (write.path.endsWith("/answer") && !confirmedAnswer(write.path, write.body as AnswerInput, result)) {
+        setFailure("服务尚未确认作答，请到收件箱核对。");
+        refresh(n => n + 1);
+        return;
+      }
       setReceipt(`已收到${detail.resource}请求的回执。`);
       onRetry(write, result);
     } catch (error) { setFailure(`${detail.resource} · ${detail.action}　${errorText(error)}`); }

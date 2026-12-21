@@ -4,6 +4,14 @@ import { clearSentDraft, draftStorageKey, emptyDraft, type Draft, type Quote } f
 
 export const answerDraftKey = ({ id, version }: Pick<Decision, "id" | "version">) => `aw:v1:answer:${id}:${version}`;
 
+export function confirmedAnswer(url: string, input: AnswerInput, result: unknown): result is Decision {
+  const receipt = result as Decision | undefined;
+  if (receipt?.status !== "answered" || !receipt.id || getAnswerPath(receipt.id) !== url || receipt.version !== input.version) return false;
+  const source = input.chat_source;
+  return !source || receipt.project_id === source.project_id && receipt.channel_id === source.channel_id &&
+    receipt.subarea_id === source.subarea_id && receipt.source_message_id === source.message_id;
+}
+
 export function canReply(path: string, quote: Quote, decision?: Decision): decision is Decision {
   return !!decision && decision.kind === "decision" && decision.status === "open" &&
     !decision.question.permission && (!decision.question.action || decision.question.action === "native_reply") &&
