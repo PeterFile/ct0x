@@ -116,6 +116,15 @@ export function sendTerminalControl(path: string, method: "POST" | "PUT", body: 
   return fetchJSON<void>(path, { method, body, signal });
 }
 
+function checkDiscardReceipt(write: Write, result: unknown) {
+  if (write.method !== "POST" || !/^\/api\/v1\/projects\/[^/]+\/attempts\/[^/]+\/worktree\/discard$/.test(write.path)) return;
+  const attempt = result as { id: string; project_id: string; worktree?: { state: string } } | undefined;
+  if (!attempt?.id || !attempt.project_id || attempt.worktree?.state !== "released" ||
+    projectPath(attempt.project_id) + "/attempts/" + encodeURIComponent(attempt.id) + "/worktree/discard" !== write.path) {
+    throw new ApiError(0, { code: "unavailable", message: "尚未收到本轮工作树已释放的回执。" });
+  }
+}
+
 function checkDeleteReceipt(write: Write, result: unknown) {
   if (write.method === "DELETE" && /^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/members\/[^/]+$/.test(write.path)) {
     const member = result as Member | undefined;
@@ -192,6 +201,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     checkWorkInputReceipt(write, value);
     checkSubareaReceipt(write, value);
     checkTaskStopReceipt(write, value);
+    checkDiscardReceipt(write, value);
     record(write, true);
     return value;
   }, error => {

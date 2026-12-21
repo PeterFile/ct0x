@@ -168,11 +168,11 @@ describe("工作树丢弃", () => {
 
     expect(await dialog.findByText("output/new.txt")).toBeVisible();
     expect(dialog.getByText(".cache/ignored.txt")).toBeVisible();
-    expect(dialog.getByText("共 3 项。此处预览 2 项。")).toBeVisible();
+    expect(dialog.getByRole("heading", { name: "待删除内容 · 共 3 项 · 仅预览 2 项" })).toBeVisible();
     expect(dialog.queryByText(discardPreview.revision)).toBeNull();
     expect(dialog.queryByText(attempts[0].id)).toBeNull();
     const confirmation = dialog.getByRole("textbox", { name: "确认文字" });
-    const submit = dialog.getByRole("button", { name: "确认丢弃" });
+    const submit = dialog.getByRole("button", { name: "确认丢弃本轮工作树" });
     expect(submit).toBeDisabled();
     fireEvent.change(confirmation, { target: { value: discardPreview.confirmation + " " } });
     fireEvent.click(submit);
@@ -181,7 +181,7 @@ describe("工作树丢弃", () => {
 
     fireEvent.change(confirmation, { target: { value: discardPreview.confirmation } });
     fireEvent.click(submit);
-    expect(await screen.findByText("工作树已丢弃。")).toBeVisible();
+    expect(await screen.findByText(/修复导出.*更新于.*本轮工作树已丢弃。/)).toBeVisible();
     expect(request).toHaveBeenCalledWith(discardEndpoint, {
       method: "POST", body: { revision: discardPreview.revision, confirmation: discardPreview.confirmation },
     });
@@ -201,18 +201,18 @@ describe("工作树丢弃", () => {
     const dialog = await openDiscardDialog();
     await dialog.findByText("output/new.txt");
     fireEvent.change(dialog.getByRole("textbox", { name: "确认文字" }), { target: { value: discardPreview.confirmation } });
-    fireEvent.click(dialog.getByRole("button", { name: "确认丢弃" }));
+    fireEvent.click(dialog.getByRole("button", { name: "确认丢弃本轮工作树" }));
 
     expect(await dialog.findByRole("alert")).toHaveTextContent("工作树内容已变化，请重新读取范围。");
-    expect(dialog.getByRole("button", { name: "确认丢弃" })).toBeDisabled();
+    expect(dialog.getByRole("button", { name: "确认丢弃本轮工作树" })).toBeDisabled();
     fireEvent.click(dialog.getByRole("button", { name: "重新读取范围" }));
     expect(await dialog.findByText("new-file.txt")).toBeVisible();
     const confirmation = dialog.getByRole("textbox", { name: "确认文字" });
     expect(confirmation).toHaveValue("");
-    expect(dialog.getByRole("button", { name: "确认丢弃" })).toBeDisabled();
+    expect(dialog.getByRole("button", { name: "确认丢弃本轮工作树" })).toBeDisabled();
 
     fireEvent.change(confirmation, { target: { value: discardPreview.confirmation } });
-    fireEvent.click(dialog.getByRole("button", { name: "确认丢弃" }));
+    fireEvent.click(dialog.getByRole("button", { name: "确认丢弃本轮工作树" }));
     await waitFor(() => expect(request).toHaveBeenCalledWith(discardEndpoint, {
       method: "POST", body: { revision: "discard-revision-2", confirmation: discardPreview.confirmation },
     }));
