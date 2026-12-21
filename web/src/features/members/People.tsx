@@ -336,7 +336,7 @@ export function Members({ actions: actionHost, path, channelName, members, profi
     return <>
       {(!activeRuns.length || action.mood === "question" || action.mood === "blocked" || action.mood === "unknown") &&
         <small className="ui-badge member-status" data-tone={tone === "neutral" ? undefined : tone}>{action.label}</small>}
-      {activeRuns.map(run => <LiveStep key={run.turn_id} run={run} fresh={fresh} member={member}
+      {activeRuns.map(run => <LiveStep key={run.turn_id} run={run} fresh={fresh} member={member} roster parallel={activeRuns.length > 1}
         target={runTarget(run, label, activeRuns.length > 1)} />)}
     </>;
   }
@@ -359,6 +359,7 @@ export function Members({ actions: actionHost, path, channelName, members, profi
       if (reason !== "select") open(null);
     }} />}
     {loading && <p role="status">正在读取频道成员…</p>}
+    {active.length > 0 && fallback.mood === "unknown" && <p role="status" className="muted">{fallback.label}</p>}
     {error && <p role="alert">{members.length ? "成员更新失败，显示上次结果" : "成员读取失败"}：{error}
       {onRetry && <button type="button" className="button-link" onClick={onRetry}>重新读取成员</button>}
     </p>}

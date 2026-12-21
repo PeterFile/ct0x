@@ -1,8 +1,9 @@
-import { createContext, useContext, useEffect, useReducer, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useReducer, useState, type ReactNode } from "react";
 import type { AvatarMood } from "../../Avatar";
 import type { LiveRunActivity } from "../../api/liveActivity";
 import type { Decision } from "../../api/types";
 import { liveStatusLabel } from "../chat/liveStatus";
+import { createProgressVisibility, ProgressVisibility } from "../chat/ProgressVisibility";
 
 export type MemberAction = { mood: AvatarMood; label: string; detail?: string };
 const idle: MemberAction = { mood: "idle", label: "空闲" };
@@ -47,6 +48,7 @@ export function MemberActivity({ runs, fresh, offline, decisions, children }: {
   runs: ReadonlyMap<string, LiveRunActivity>; fresh: boolean; offline: boolean; decisions: readonly Decision[]; children: ReactNode;
 }) {
   const [, refresh] = useReducer(value => value + 1, 0);
+  const [visibility] = useState(createProgressVisibility);
   const actions = new Map<string, MemberAction>();
   const now = Date.now();
   let expires = Infinity;
@@ -75,7 +77,9 @@ export function MemberActivity({ runs, fresh, offline, decisions, children }: {
     return () => clearTimeout(timer);
   }, [expires]);
 
-  return <Activity value={{ actions, fallback: offline ? disconnected : idle, decisions, runs, fresh }}>{children}</Activity>;
+  return <ProgressVisibility value={visibility}>
+    <Activity value={{ actions, fallback: offline ? disconnected : idle, decisions, runs, fresh }}>{children}</Activity>
+  </ProgressVisibility>;
 }
 
 export function useMemberActivity() {

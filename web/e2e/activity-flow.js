@@ -214,7 +214,14 @@ async (page, checkAvatarFrames) => {
   await page.getByRole("button", { name: "频道侧栏", exact: true }).click();
   await page.getByRole("button", { name: "频道管理", exact: true }).click();
   const memberStep = panel.getByRole("button", { name: /导出开发的实时步骤/ });
-  if (await memberStep.innerText() !== await step.innerText()) throw new Error("成员与底部步骤不一致");
+  await memberStep.getByText("进行中", { exact: true }).waitFor();
+  await memberStep.getByText("导出样例.csv", { exact: true }).waitFor({ state: "hidden" });
+  if (await memberStep.getAttribute("aria-label") !== await step.getAttribute("aria-label") ||
+    !/读取样例.*进行中/s.test(await memberStep.innerText()) || !await step.getByText("导出样例.csv", { exact: true }).isVisible()) {
+    throw new Error("同一轮应由底部展示完整目标，名单保留动作、状态和等同的可访问说明");
+  }
+  if (await running.locator(".active-avatar .avatar-art[data-mood]").count() ||
+    !await developer.locator(".active-avatar .avatar-art[data-mood]").count()) throw new Error("相同轮次的动作应只在进度头像上显示");
   await page.screenshot({ path: "desktop/member-step.png" });
   await memberStep.press("Enter");
   await steps.getByText("导出样例.csv", { exact: true }).waitFor();
