@@ -1,4 +1,5 @@
 import type { Decision, MessageRoute } from "../../api/types";
+import { ownerPrompt } from "../inbox/OwnerChoices";
 
 const noRecipient = "暂无成员可接话，请先添加成员或检查 Agent，再重新安排";
 const missingSome = "部分指定成员当前不可用";
@@ -43,11 +44,11 @@ const pending = new Map([
 export function decisionAction(route: MessageRoute | undefined, decision: Decision) {
   if (route?.status !== "clarification" || decision.status !== "open") return;
   const detail = route.detail?.trim() ?? "";
-  const title = decision.question.text.trim();
+  const title = ownerPrompt(decision.question).trim();
   if (detail === "请查看任务准备的待决事项") return title ? "创建任务前待答 · " + title : "创建任务前待答";
   if ((detail === "请查看任务安排的待决事项" || detail === "请确认交接安排") && decision.kind !== "handover") return;
   if (pending.has(detail)) return pending.get(detail);
-  if (title && (!detail || detail === title || detail === "等待用户决定")) return "待答 · " + title;
+  if (title && (!detail || detail === decision.question.text.trim() || detail === "等待用户决定")) return "待答 · " + title;
 }
 
 const steerLabels = {

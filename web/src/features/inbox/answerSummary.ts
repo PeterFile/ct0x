@@ -1,10 +1,11 @@
 import type { AnswerInput, Decision } from "../../api/types";
+import { choiceLabel } from "./OwnerChoices";
 
 export function answerSummary(input: AnswerInput, question?: Decision["question"]) {
   const lines: string[] = [];
   if (input.permission === "allow_once" || input.permission === "deny_once") lines.push(input.permission === "allow_once" ? "仅允许本次" : "拒绝本次");
   if (typeof input.option_index === "number") {
-    lines.push(question?.options?.[input.option_index]?.label ?? `原选项 ${input.option_index + 1}`);
+    lines.push((question && choiceLabel(question, input.option_index)) ?? `原选项 ${input.option_index + 1}`);
   }
   if (Array.isArray(input.answers)) {
     for (const answer of input.answers) {

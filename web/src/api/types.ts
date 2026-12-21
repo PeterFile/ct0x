@@ -416,7 +416,8 @@ export interface DecisionQuestion {
   facts?: string;
   options?: DecisionOption[];
   recommended?: number;
-  action?: "native_reply" | "continue_work" | "handover_task";
+  action?: "native_reply" | "continue_work" | "handover_task" | "choose_owner";
+  requested_task?: TaskInput;
 }
 
 export interface Decision extends Scope {

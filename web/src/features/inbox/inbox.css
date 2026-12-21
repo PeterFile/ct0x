@@ -405,6 +405,15 @@ article.decision-card, .message-body .decision-card, .ops .decision-card {
 .decision-body h3 { margin: 0; font-size: var(--text-body); font-weight: var(--weight-semibold); }
 .decision-body p { margin: 0; white-space: pre-wrap; }
 .decision-facts { color: var(--color-secondary); }
+.owner-context { display: grid; gap: 4px; white-space: pre-wrap; }
+.owner-context p:first-child:not(.decision-facts) { font-weight: var(--weight-medium); }
+.owner-context p > span, .owner-choices > p:not([role=alert]) {
+  color: var(--color-secondary);
+  font-size: var(--text-compact);
+  font-weight: var(--weight-normal);
+}
+.decision-body .owner-choices { min-width: 0; padding: 0; margin: 0; border: 0; }
+.owner-choices > p { padding-bottom: 4px; }
 .decision-kind, .decision-author time, .decision-receipt time { color: var(--color-muted); font-size: var(--text-meta); }
 .decision-kind[data-permission] { color: var(--color-warning); }
 .decision-author { min-width: 0; overflow-wrap: anywhere; }
