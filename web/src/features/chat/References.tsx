@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { errorText, pendingWrites, query, request } from "../../api/client";
 import { useCatalog, useQuery } from "../../api/queries";
@@ -128,13 +128,22 @@ export function ReferenceDialog(props: Omit<PickerProps, "label"> & { onClose: (
 
 export function ReferencePicker(props: PickerProps) {
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const returning = useRef(false);
+  useLayoutEffect(() => {
+    if (open || !returning.current) return;
+    returning.current = false;
+    const button = trigger.current;
+    if (button?.disabled) button.form?.querySelector<HTMLButtonElement>(".chat-references li:last-child button")?.focus();
+    else button?.focus();
+  }, [open]);
   const title = "引用文件或任务";
   return <>
-    <button type="button" className={props.label ? "button-secondary" : "icon-button"} aria-label={title} data-tip={props.label ? undefined : title}
+    <button ref={trigger} type="button" className={props.label ? "button-secondary" : "icon-button"} aria-label={title} data-tip={props.label ? undefined : title}
       disabled={(props.selected?.length ?? 0) >= 16} onClick={() => setOpen(true)}>
       <Icon name="file" size={props.label ? 16 : 18} />{props.label}
     </button>
-    {open && <ReferenceDialog {...props} onClose={() => setOpen(false)} />}
+    {open && <ReferenceDialog {...props} onClose={() => { returning.current = true; setOpen(false); }} />}
   </>;
 }
 

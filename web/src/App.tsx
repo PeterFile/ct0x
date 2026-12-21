@@ -616,6 +616,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     <button type="button" className="icon-button" aria-label="关闭答复提示" onClick={() => setAnswerIssue("")}><Icon name="close" size={15} /></button>
   </section>;
   const subareas: SubareaContext = {
+    channelName: channel?.name,
     path, tasks: tasks.data, error: tasks.error, current: subareaId, members: members.data ?? emptyMembers,
     readOnly: scopeArchived, unread: summary.byPath,
     questions: decisions.error || scopeArchived ? [] : channelItems, receipts: answers ?? [], waiting,

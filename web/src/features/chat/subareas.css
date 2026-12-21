@@ -64,6 +64,29 @@
   overflow-x: hidden;
   scrollbar-gutter: stable;
 }
+.subarea-dialog.ui-dialog:has(.subarea-create) {
+  inset: 0;
+  margin: auto;
+  width: min(480px, 100vw - 24px);
+  max-height: calc(min(100dvh, var(--viewport-height, 100dvh)) - 24px);
+}
+.subarea-dialog.ui-dialog:has(.subarea-create)::backdrop { background: var(--backdrop-scrim); }
+.subarea-create {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  font-size: var(--text-small);
+}
+.subarea-create p { margin: 0; overflow-wrap: anywhere; }
+.subarea-create :is(input, textarea, select) { width: 100%; min-width: 0; }
+.subarea-create textarea { resize: vertical; max-height: 40dvh; min-height: 64px; }
+.subarea-create :is(.ws-field, label) { color: var(--color-text); font-size: var(--text-small); }
+.subarea-create small { font-size: var(--text-meta); font-weight: var(--weight-normal); color: var(--color-secondary); }
+.subarea-create .button-row { flex-wrap: wrap; }
+.subarea-create .button-row small { margin-right: auto; }
+.subarea-create .button-secondary { display: inline-flex; align-items: center; gap: 6px; }
+.subarea-create [role="alert"], .subarea-pending { color: var(--color-warning); }
+.subarea-destination { display: flex; flex-wrap: wrap; gap: 8px; color: var(--color-secondary); }
+.subarea-destination span { color: var(--color-warning); }
 .subarea-dialog .primary, .subarea-row, .subarea-bar, .subarea-row button, .subarea-bar button,
 .subarea-dialog h2, .subarea-search, .subarea-meta, .subarea-name, .subarea-view-switch {
   display: flex;
