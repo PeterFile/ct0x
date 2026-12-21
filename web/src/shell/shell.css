@@ -653,7 +653,13 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
 .channel-tabs > button[aria-pressed=true] {
   color: var(--color-heading);
   background: var(--color-selected);
-  box-shadow: var(--shadow-control);
+  min-width: 0;
+}
+.channel-tab-label {
+  font-size: var(--text-compact);
+  font-weight: var(--weight-medium);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .channel-tabs .channel-tab-count {
   padding: 0 5px;

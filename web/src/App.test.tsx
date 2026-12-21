@@ -560,11 +560,11 @@ describe("原生工作台", () => {
     fireEvent.click(screen.getByRole("button", { name: "频道管理" }));
     expect(screen.getByRole("complementary", { name: "频道详情" })).toBeVisible();
     const tabs = within(screen.getByRole("navigation", { name: "频道侧栏" }));
-    const tabTips: Record<string, string> = { 任务: "任务 · 1 项待决", 频道管理: "成员与频道管理", 会话: "会话" };
+    const tabTips: Record<string, string> = { 任务: "任务 · 1 项可答", 频道管理: "成员与频道管理", 会话: "会话" };
     for (const name of ["任务", "频道管理", "会话"]) {
       const tab = tabs.getByRole("button", { name });
       expect(tab).toHaveAttribute("data-tip", tabTips[name]);
-      expect(tab).toHaveTextContent(name === "任务" ? /^1$/ : /^$/);
+      expect(tab).toHaveTextContent(name === "任务" ? /^1$/ : name === "频道管理" ? /^频道管理$/ : /^$/);
     }
     const actions = screen.getByRole("button", { name: "频道设置" }).closest("header")!;
     expect(within(actions).getByRole("button", { name: "添加成员" })).toHaveTextContent(/^$/);
@@ -631,7 +631,8 @@ describe("原生工作台", () => {
       expect(screen.getByRole("region", { name: "任务" })).toBeVisible();
       resize(390);
       expect(input).not.toBeVisible();
-      fireEvent.click(screen.getByRole("button", { name: "关闭详情" }));
+      expect(screen.getByRole("button", { name: "任务" })).toHaveTextContent("#告警 · 任务");
+      fireEvent.click(screen.getByRole("button", { name: "返回聊天" }));
       expect(input).toBeVisible();
       expect(input).toHaveValue(content);
       expect(screen.getByRole("button", { name: "取消引用" })).toBeVisible();
@@ -858,7 +859,7 @@ describe("原生工作台", () => {
     fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
     fireEvent.click(await screen.findByRole("button", { name: "修复旧版 CSV 导出列顺序 · 进行中" }));
     fireEvent.click(await screen.findByRole("button", { name: "任务管理" }));
-    fireEvent.click(screen.getByRole("button", { name: "在频道引用任务" }));
+    fireEvent.click(screen.getByRole("button", { name: "引用到“告警”草稿" }));
     expect(screen.getByRole("button", { name: "任务 · 修复旧版 CSV 导出列顺序" })).toBeVisible();
     fireEvent.change(input, { target: { value: "修到哪了" } });
     fireEvent.click(screen.getByRole("button", { name: "发送" }));
@@ -1815,6 +1816,7 @@ it("待你处理同时保留任务入口和独立问题，不重复显示等待�
   const group = within(list.getByRole("region", { name: "待你处理" }));
   const row = await group.findByRole("button", { name: /修复旧版 CSV.*等待你/ });
   expect(list.queryByText("等待你")).toBeNull();
+  expect(row).toHaveTextContent("需答");
   fireEvent.click(group.getByRole("button", { name: "本频道待决" }));
   expect(await group.findByRole("article")).toHaveTextContent("支付 / 告警");
   expect(group.getByRole("textbox", { name: "答复" })).toBeVisible();

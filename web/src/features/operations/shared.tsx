@@ -32,6 +32,9 @@ export interface PanelContext {
   messageRevision?: number;
   changesAccessRevision?: number;
   onDiscussTask?: (task: Pick<Task, "id" | "title">) => void;
+  taskDraftTarget?: string;
+  decisionSummary?: string;
+  readOnly?: boolean;
   onDecisionChange?: () => void;
   revision: number;
   request: ApiRequest;
@@ -104,7 +107,7 @@ export function useRead<T>(context: PanelContext, path?: string, fresh = false) 
   };
 }
 
-export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelContext, path: string, initialBefore?: string, fresh = false) {
+export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelContext, path: string, initialBefore?: string, fresh = false, nextLabel = "下一页") {
   const [page, setPage] = useState(initialBefore ? { path, before: initialBefore } : undefined);
   const before = page?.path === path ? page.before : undefined;
   const currentPath = before ? path + (path.includes("?") ? "&" : "?") + "before=" + id(before) : path;
@@ -114,7 +117,7 @@ export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelConte
   const controls = cursor || currentPath !== path ? (
     <div className="button-row">
       {currentPath !== path && <button type="button" onClick={() => setPage(undefined)}>回到第一页</button>}
-      {cursor && <button type="button" onClick={() => setPage({ path, before: cursor })}>下一页</button>}
+      {cursor && <button type="button" onClick={() => setPage({ path, before: cursor })}>{nextLabel}</button>}
     </div>
   ) : null;
   return { data, error: result.error, controls, before, first: () => setPage(undefined) };
@@ -259,7 +262,8 @@ export function RecordAuthor({ members, id, at, label }: { members: Member[]; id
   </header>;
 }
 
-export function RecordView({ listLabel, toolbar, detailLabel, createLabel, selected, onSelect, list, children }: {
+export function RecordView({ listLabel, toolbar, detailLabel, createLabel, showCreateLabel, selected, onSelect, list, children }: {
+  showCreateLabel?: boolean;
   listLabel: string; toolbar?: ReactNode; detailLabel: string; createLabel?: string; selected?: string | null;
   onSelect: (value?: string | null) => void; list: ReactNode; children: ReactNode;
 }) {
@@ -279,7 +283,7 @@ export function RecordView({ listLabel, toolbar, detailLabel, createLabel, selec
       onClickCapture={event => { trigger.current = (event.target as Element).closest("button"); }}>
       <div className="page-heading">
         {toolbar ?? <h3>{listLabel}</h3>}
-        {createLabel && (toolbar ? <button type="button" className="icon-button" aria-label={createLabel} data-tip={createLabel} onClick={() => onSelect(null)}>
+        {createLabel && (toolbar && !showCreateLabel ? <button type="button" className="icon-button" aria-label={createLabel} data-tip={createLabel} onClick={() => onSelect(null)}>
           <Icon name="plus" size={16} />
         </button> : <button type="button" className="primary" onClick={() => onSelect(null)}>
           <Icon name="plus" size={16} /> {createLabel}

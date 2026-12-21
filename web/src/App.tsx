@@ -523,8 +523,19 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const operations = Operations && (page && page in globalOperations ? page as OperationsSection : scopedPage);
   const operationScope = operations === "changes" ? { project_id: projectId } : scope;
   const sessionRevision = operations === "sessions" ? projectRevision + channelRevision + Number(status === "live") : 0;
-  const pending = channelDecisions.length;
-  const pendingLabel = pending ? `${pending} 项待决` : undefined;
+  const pending = scopeArchived ? 0 : channelDecisions.length;
+  const pendingLabel = pending ? `${pending} 项可答` : undefined;
+  const unconfirmed = channelItems.length - pending;
+  const decisionSummary = decisions.error ? "待决读取失败" : [pendingLabel, unconfirmed ? `${unconfirmed} 项待确认` : ""].filter(Boolean).join(" · ");
+  const [countVisible, setCountVisible] = useState(false);
+  const observeCount = useCallback((element: HTMLSpanElement | null) => {
+    if (!element || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => {
+      setCountVisible(entry.isIntersecting && entry.intersectionRatio >= 0.99 && entry.boundingClientRect.width > 0);
+    }, { threshold: [0, 0.99] });
+    observer.observe(element);
+    return () => { observer.disconnect(); setCountVisible(false); };
+  }, []);
   const sidebarOpen = sidebarPage === "tasks" || sidebarPage === "members" || sidebarPage === "sessions";
   function showSidebar(next: "tasks" | "members" | "sessions") {
     setFocusedTask(undefined);
@@ -535,21 +546,24 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const navigation = sidebarOpen && <nav className="channel-tabs" aria-label="频道侧栏">
     {(["tasks", "members", "sessions"] as const).map(key => {
       const label = key === "members" ? "频道管理" : channelPanels[key];
+      const scopeLabel = mobile && sidebarPage === key && channel ? `#${channel.name} · ` : "";
       const tip = key === "members" ? "成员与频道管理" : key === "tasks" && pendingLabel ? `任务 · ${pendingLabel}` : channelPanels[key];
       return <button type="button" key={key} className="icon-button" aria-label={label} data-tip={tip} aria-pressed={sidebarPage === key}
         aria-description={key === "tasks" ? pendingLabel : undefined} onClick={() => { if (sidebarPage !== key) showSidebar(key); }}>
         <Icon name={key} size={16} />
-        {key === "tasks" && pending > 0 && <span className="channel-tab-count" aria-hidden="true">{pending}</span>}
+        {sidebarPage === key && <span className="channel-tab-label">{scopeLabel}{label}</span>}
+        {key === "tasks" && pending > 0 && (sidebarPage !== "tasks" || !countVisible || !!unconfirmed) &&
+          <span className="channel-tab-count" aria-hidden="true">{pending}</span>}
       </button>;
     })}
   </nav>;
-  const decisionGroup = decisions.error ? <p role="alert">{decisions.error}</p> : channelItems.length ? <>
+  const decisionGroup = scopeArchived ? null : decisions.error ? <p role="alert">待决读取失败：{decisions.error}</p> : channelItems.length ? <>
     <div className="channel-todos">
       <button type="button" className="button-ghost channel-todos-toggle" aria-label="本频道待决"
-        aria-expanded={panel === "decisions"} onClick={() => setPanel(panel === "decisions" ? "tasks" : "decisions")}>
+        aria-description={decisionSummary} aria-expanded={panel === "decisions"} onClick={() => setPanel(panel === "decisions" ? "tasks" : "decisions")}>
         <Icon name="down" size={14} />
         <span className="channel-todos-title">待答问题</span>
-        <span className="channel-todos-count">{channelItems.length}</span>
+        <span className="channel-todos-count" ref={observeCount}>{decisionSummary}</span>
       </button>
     </div>
     {panel === "decisions" && <div className="ws-stack">
@@ -573,6 +587,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     changesAccessRevision={projectRevision + channelRevision}
     messageRevision={operations === "tasks" ? revision("message", scope) : undefined}
     taskDrafts={taskDrafts} loadingMembers={!members.data && !members.error}
+    taskDraftTarget={primarySubareaId ? activeTask?.title ?? "当前子区" : channel?.name}
+    decisionSummary={decisionSummary} readOnly={!page && scopeArchived}
     onDiscussTask={path && operations === "tasks" && !scopeArchived ? task => {
       setTaskReference({ path, task, ticket: ++ticket.current });
       setPanel(undefined);
@@ -580,7 +596,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     } : undefined}
     onDecisionChange={refreshDecisions}
     revision={operationEvents[operations].reduce((total, type) => total + revision(type, page || type === "agent_profile" || type === "provider" ? undefined : operationScope), sessionRevision)}
-    request={request} closeLabel={scopedPage ? "关闭详情" : undefined}
+    request={request} closeLabel={scopedPage ? mobile && sidebarOpen ? "返回聊天" : "关闭详情" : undefined}
     onClose={page ? undefined : () => setPanel(undefined)}
     onMessageJump={origin => navigate(origin.project_id, origin.channel_id, origin.message_id)} /> : null;
 
