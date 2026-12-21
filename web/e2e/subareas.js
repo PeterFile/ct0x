@@ -18,13 +18,14 @@ async page => {
     const box = await tip.boundingBox();
     if (!box || box.x < 0 || box.y < 0 || box.x + box.width > 1280 || box.y + box.height > 800) throw Error(name + "提示超出窗口");
   };
-  const inbox = button(page, "收件箱");
-  await inbox.hover();
-  if (await inbox.getAttribute("title") || await inbox.getAttribute("data-tip") || !await inbox.getByText("收件箱", { exact: true }).isVisible()) throw Error("已具名的收件箱不应再有同名提示");
+  const inboxButton = button(page, "收件箱");
+  await inboxButton.hover();
+  if (await inboxButton.getAttribute("title") || await inboxButton.getAttribute("data-tip") || !await inboxButton.getByText("收件箱", { exact: true }).isVisible()) throw Error("已具名的收件箱不应再有同名提示");
   await page.screenshot({ path: "inbox-tip.png" });
   await checkTip("文件", "above");
   await page.screenshot({ path: "composer-tip.png" });
   await input.fill("频道草稿");
+  await page.getByRole("form", { name: "发到 #群", exact: true }).getByText("发到 #群", { exact: true }).waitFor();
   await button(page, "子区").press("Enter");
   await menu.getByRole("searchbox").waitFor();
   await checkTip("关闭子区", "below");
@@ -66,6 +67,7 @@ async page => {
   await timeline.getByRole("form", { name: "纳入周末样本吗？" }).waitFor();
   if (await input.inputValue()) throw Error("主频道草稿串入子区");
   await input.fill("子区草稿");
+  await page.getByRole("form", { name: "发到 整理导出", exact: true }).getByText("发到 整理导出", { exact: true }).waitFor();
   await page.reload();
   await timeline.getByRole("form", { name: "纳入周末样本吗？" }).waitFor();
   if (await input.inputValue() !== "子区草稿") throw Error("刷新丢失子区草稿");
@@ -101,13 +103,15 @@ async page => {
   await button(page, "频道设置").click();
   const settings = page.getByRole("dialog", { name: "频道设置" });
   await button(settings, "关闭弹窗").click();
-  await button(page, "关闭详情").click();
+  await button(page, "返回聊天").click();
   await page.setViewportSize({ width: 1864, height: 946 });
   await button(page, "子区").click();
   await menu.getByRole("button", { name: /切换为右侧分栏/ }).click();
   await menu.getByText("整理导出", { exact: true }).click();
   const split = page.locator("#subarea-split");
   await split.waitFor();
+  await split.getByRole("form", { name: "发到 整理导出", exact: true }).waitFor();
+  await page.locator("#channel-chat").getByRole("form", { name: "发到 #群", exact: true }).waitFor();
   for (const name of ["频道侧栏", "频道管理"]) {
     await button(page, name).click();
     await page.locator("#channel-context").waitFor();
