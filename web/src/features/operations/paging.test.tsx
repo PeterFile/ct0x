@@ -67,6 +67,21 @@ it("原页不能越过权限失败或范围切换，重试也不能提前恢复�
   expect(request.mock.calls.slice(-2).map(([url]) => url)).toEqual(["/items?q=two", "/items?q=one"]);
 });
 
+it("暂停查询不等同于切换查询范围，恢复后仍用已选游标读取新数据", async () => {
+  const request = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(second)
+    .mockResolvedValueOnce({ items: ["当前记录"] });
+  const view = render(<Results request={request} />);
+  fireEvent.click(await screen.findByText("下一页"));
+  await screen.findByText("第二页数据");
+  view.rerender(<Results request={request} path="" revision={1} />);
+  expect(screen.queryByText("第二页数据")).toBeNull();
+  view.rerender(<Results request={request} revision={1} />);
+  expect(await screen.findByText("当前记录")).toBeVisible();
+  expect(request.mock.calls.map(([url]) => url)).toEqual([
+    "/items?q=one", "/items?q=one&before=second%2F2", "/items?q=one&before=second%2F2",
+  ]);
+});
+
 it("同页资料更新后不借用旧页，首屏错误有单独的重新读取入口", async () => {
   const request = vi.fn().mockRejectedValueOnce({ status: 503, problem: { message: "繁忙" } }).mockResolvedValueOnce(first)
     .mockRejectedValueOnce(new TypeError("断线")).mockResolvedValueOnce(second);

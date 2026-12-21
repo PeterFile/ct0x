@@ -128,7 +128,7 @@ export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelConte
   const next = cursor && !current.cursors.includes(cursor) ? cursor : undefined;
   const data = visible && { ...visible, items: visible.items ?? [] };
   useLayoutEffect(() => {
-    if (path !== page.path) setPage({ path, cursors: [] });
+    if (path && path !== page.path) setPage({ path, cursors: [] });
     else if (previous && (invalid || result.data || previous.revision !== context.revision)) {
       setPage({ path, cursors: page.cursors });
     }
@@ -189,7 +189,7 @@ export function Data({ data, error, children, label, retry, loading }: {
 }) {
   return <>
     {error && <div role="alert" className="button-row">
-      <span>{label && (data === undefined ? `${label}读取失败：` : `${label}更新失败，显示上次结果：`)}{error}</span>
+      <span>{label && (data === undefined ? `${label}读取失败：` : `${label}更新失败，显示上次结果：`)}<span>{error}</span></span>
       {retry && <button type="button" className="button-link" onClick={retry} disabled={loading}>
         {loading ? "正在读取…" : `重新读取${label ?? ""}`}
       </button>}
