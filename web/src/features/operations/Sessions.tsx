@@ -200,7 +200,7 @@ function SessionDetail({ session, target, path, context, write }: {
     <WindowMeter data={verified} loading={history.loading} retry={history.retry}
       error={mismatch ? "上下文回执与当前会话不符。" : history.error} />
     <SessionUsage context={context} session={session} ready={!!verified} />
-    {verified && <SidebarLogs context={context} sessionID={session.id} />}
+    {verified && <SidebarLogs context={context} sessionID={session.id} memberID={session.member_id} />}
     <section className="session-history" aria-label="压缩历史">
       <div className="session-line">
         <h4>压缩{session.compaction_state !== "idle" && <> · <span data-tone={badgeTone(session.compaction_state)}>

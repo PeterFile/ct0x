@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Avatar } from "../../Avatar";
 import type { AgentRun } from "../../api/types";
 import { totalTokens, type UsageTotals } from "../../api/usage";
@@ -38,9 +38,15 @@ function tokens(log: SessionLog) {
   return (log.incomplete_usage_runs ? "已记录 " : "") + count(totalTokens(log.usage)) + " Token";
 }
 
+function LogTime({ value }: { value: string }) {
+  return <button type="button" className="button-link log-time" data-tip={value} data-tip-on-click aria-description={value}>
+    <time dateTime={value}>{formatDateTime(value)}</time>
+  </button>;
+}
+
 function Activity({ log }: { log: SessionLog }) {
   return <span className="log-activity">
-    <span data-tone={badgeTone(log.state)}>{runStates[log.state]}</span>
+    <span data-tone={badgeTone(log.state)}>{runStates[log.state] ?? "状态未知"}</span>
     {log.failed_rounds > 0 && log.rounds > 1 && <span data-tone="danger">{log.failed_rounds} 轮异常</span>}
     {log.failed_tools && <span data-tone="danger">有操作失败</span>}
   </span>;
@@ -51,12 +57,17 @@ export function SessionRow({ log, member }: { log: SessionLog; member?: string }
     {member && <Avatar id={log.member_id} size={28} />}
     <span className="log-copy">
       <strong title={subject(log)}>{subject(log)}</strong>
-      {member && <span>{member} · {log.project_name} / #{log.channel_name}</span>}
-      <span>{!log.native && "无原生标识 · "}{log.model || log.provider_id} · {log.rounds} 轮 · {tokens(log)}</span>
+      {member && <span>{member} · {log.project_name || log.project_id} / #{log.channel_name || log.channel_id}</span>}
+      <span className="log-metrics">
+        <span>{[!log.native && "无原生标识", log.model || log.provider_id].filter(Boolean).join(" · ")}</span>
+        <span>{log.rounds} 轮 · {tokens(log)}</span>
+      </span>
     </span>
     <span className="log-end">
-      <time dateTime={log.created_at} title={formatDateTime(log.created_at)}>{formatShortDateTime(log.created_at)}</time>
       <Activity log={log} />
+      <time dateTime={log.created_at} title={formatDateTime(log.created_at)}>
+        {member ? formatDateTime(log.created_at) : formatShortDateTime(log.created_at)}
+      </time>
     </span>
   </span>;
 }
@@ -64,10 +75,19 @@ export function SessionRow({ log, member }: { log: SessionLog; member?: string }
 type LogProps = { log: SessionLog; context: PanelContext; selected?: string; onSelect?: (item: SessionLog) => void };
 
 function RoundList({ log, context, selected, onSelect }: LogProps) {
-  const rounds = usePage<SessionLog>(context, log.rounds > 1 ? query(sessionLogsPath, {
+  const grouped = log.rounds > 1;
+  const anchor = log.project_id && log.channel_id && log.session_id && log.first_run_id;
+  const rounds = usePage<SessionLog>(context, grouped && anchor ? query(sessionLogsPath, {
     project_id: log.project_id, channel_id: log.channel_id, session_id: log.session_id, anchor_run_id: log.first_run_id, limit: "10",
   }) : "", undefined, true, "更早的轮次");
-  const items = log.rounds > 1 ? rounds.data?.items : [log];
+  if (grouped && !anchor) return <p role="alert">缺少会话或首轮标识，无法核对轮次。</p>;
+  const items = grouped ? rounds.data?.items : [log];
+  if (items?.some(item => !item.id || item.project_id !== log.project_id || item.channel_id !== log.channel_id ||
+      item.member_id !== log.member_id || item.session_id !== log.session_id || item.rounds !== 1)) {
+    return <div role="alert">轮次与当前会话不符。
+      {grouped && <button type="button" className="button-link" onClick={rounds.retry} disabled={rounds.loading}>重新读取会话轮次</button>}
+    </div>;
+  }
   return <Data {...rounds} data={items} label="会话轮次">
     <ol className="log-rounds" aria-label="会话轮次">
       {items?.map(item => {
@@ -77,7 +97,10 @@ function RoundList({ log, context, selected, onSelect }: LogProps) {
         const row = <>
           <span className="log-copy">
             <strong>{item.preview || subject(item)}</strong>
-            <span>{formatDateTime(item.created_at)} · {tokens(item)}</span>
+            <span className="log-metrics">
+              {onSelect ? <time dateTime={item.created_at}>{formatDateTime(item.created_at)}</time> : <LogTime value={item.created_at} />}
+              <span>{tokens(item)}</span>
+            </span>
           </span>
           <Activity log={item} />
         </>;
@@ -95,40 +118,53 @@ function RoundList({ log, context, selected, onSelect }: LogProps) {
 export function SessionOverview(props: LogProps) {
   const { log, selected } = props;
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLElement>(null);
   return <div className="log-overview">
     <h3>{subject(log)}</h3>
-    <p>{log.project_name} / #{log.channel_name} · {log.provider_id} · {log.native ? "原生会话" : "无原生标识"}</p>
-    <p>开始于 {formatDateTime(log.started_at)}{log.rounds > 1 && " · 最近运行 " + formatShortDateTime(log.created_at)}</p>
+    <p>{log.project_name || log.project_id} / #{log.channel_name || log.channel_id} · {log.provider_id || "未报告服务商"} · {log.native ? "原生会话" : "无原生标识"}</p>
+    <p className="log-metrics">
+      <span>开始于 <LogTime value={log.started_at || log.created_at} /></span>
+      {log.rounds > 1 && <span>最近运行 <LogTime value={log.created_at} /></span>}
+    </p>
     <div className="log-totals">
       <strong>{log.rounds} 轮</strong>
       <span>{tokens(log)}</span>
-      <span>最近一轮</span><Activity log={log} />
+      <span>{log.rounds > 1 ? "最近一轮" : "本轮"}</span><Activity log={log} />
     </div>
     {!!(log.usage?.calls || log.usage?.aggregates) && <details>
       <summary>运行用量与费用<CostLimits totals={log.usage} /></summary>
       {!!log.incomplete_usage_runs && <p>{log.incomplete_usage_runs} 轮用量不完整，仅统计已记录的消耗。</p>}
       <UsageSummary totals={log.usage} showTotal={false} />
     </details>}
-    {log.rounds > 1 && <details open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-      <summary>切换轮次{selected !== log.id && " · 正在查看历史轮次"}</summary>
-      {open && <RoundList {...props} onSelect={item => { props.onSelect?.(item); setOpen(false); }} />}
+    {log.rounds > 1 && <details open={open}>
+      <summary ref={trigger} onClick={event => {
+        event.preventDefault();
+        setOpen(current => !current);
+      }}>切换轮次{selected !== log.id && " · 正在查看历史轮次"}</summary>
+      {open && <RoundList {...props} onSelect={item => {
+        props.onSelect?.(item);
+        setOpen(false);
+        trigger.current?.focus({ preventScroll: true });
+      }} />}
     </details>}
   </div>;
 }
 
 function SidebarLog({ log, context }: LogProps) {
   const [open, setOpen] = useState(false);
-  return <details className="log-entry" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary><SessionRow log={log} /></summary>
+  return <details className="log-entry" open={open}>
+    <summary onClick={event => { event.preventDefault(); setOpen(current => !current); }}><SessionRow log={log} /></summary>
     {open && <RoundList context={context} log={log} />}
   </details>;
 }
 
-export function SidebarLogs({ context, sessionID }: { context: PanelContext; sessionID: string }) {
+export function SidebarLogs({ context, sessionID, memberID }: { context: PanelContext; sessionID: string; memberID: string }) {
   const logs = usePage<SessionLog>(context, query(sessionLogsPath, { ...context.scope, session_id: sessionID, limit: "5" }), undefined, true, "更早的会话");
+  const mismatch = logs.data?.items.some(log => !log.id || log.session_id !== sessionID || log.member_id !== memberID ||
+    log.channel_id !== context.scope?.channel_id || log.project_id !== context.scope?.project_id);
   return <section className="session-logs" aria-label="会话日志">
     <h4>会话日志</h4>
-    <Data {...logs} label="会话日志">
+    <Data {...logs} label="会话日志" data={mismatch ? undefined : logs.data} error={mismatch ? "返回的日志与当前会话不符。" : logs.error}>
       {logs.data?.items.map(log => <SidebarLog key={log.first_run_id} context={context} log={log} />)}
       {!logs.data?.items.length && <p className="session-note">暂无运行记录。</p>}
       {logs.controls}
