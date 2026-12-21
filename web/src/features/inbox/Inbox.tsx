@@ -281,17 +281,19 @@ function InboxDecisions({ row, target, onAnswer, onJump, onOrigin }: Pick<InboxP
     onOrigin={decision.channel_id ? () => onOrigin(decision) : undefined} />);
 }
 
-export function InboxTrigger({ count, summary, open, onOpen }: {
-  count: number; summary: InboxSummary; open: boolean; onOpen: () => void;
+export function InboxTrigger({ count, summary, open, onOpen, unreadError, decisionError }: {
+  count: number; summary: InboxSummary; open: boolean; onOpen: () => void; unreadError?: string; decisionError?: string;
 }) {
-  const label = `未读消息 ${summary.unread} 条，待我处理 ${count} 项`;
-  return <button type="button" className="notification-button inbox-trigger" aria-label="收件箱" data-tip="收件箱"
+  const label = [unreadError ? "未读消息读取失败" : `未读消息 ${summary.unread} 条`, decisionError ? "待答读取失败" : `待我处理 ${count} 项`].join("，");
+  return <button type="button" className="notification-button inbox-trigger" aria-label="收件箱"
     aria-description={label} data-route="inbox" aria-haspopup="dialog" aria-expanded={open}
     onMouseDown={event => event.preventDefault()} onClick={onOpen}>
     <Icon name="inbox" size={16} />
     <span className="inbox-trigger-label">收件箱</span>
-    {summary.unread > 0 && <span className="inbox-unread" role="status" aria-live="off" aria-label={`未读消息：${summary.unread}`}>{summary.unread}</span>}
-    {count > 0 && <span className="notification-count" role="status" aria-live="off" aria-label={`待我处理：${count}`}>{count}</span>}
+    {unreadError ? <span className="inbox-unread">未读未知</span> : summary.unread > 0 &&
+      <span className="inbox-unread" role="status" aria-live="off" aria-label={`未读消息：${summary.unread}`}>未读 {summary.unread}</span>}
+    {decisionError ? <span className="notification-count">待答未知</span> : count > 0 &&
+      <span className="notification-count" role="status" aria-live="off" aria-label={`待我处理：${count}`}>待答 {count}</span>}
   </button>;
 }
 

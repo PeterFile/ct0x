@@ -22,6 +22,7 @@ export type ContextMenuProps = {
   x: number;
   y: number;
   label: string;
+  heading?: string;
   groups: readonly ContextMenuGroup[];
   anchor?: HTMLElement | null;
   onClose: (reason: ContextMenuCloseReason) => void;
@@ -29,7 +30,7 @@ export type ContextMenuProps = {
 
 const viewportMargin = 8;
 
-export function ContextMenu({ x, y, label, groups, anchor, onClose }: ContextMenuProps) {
+export function ContextMenu({ x, y, label, heading, groups, anchor, onClose }: ContextMenuProps) {
   const visibleGroups = groups.filter(group => group.length > 0);
   const hasItems = visibleGroups.length > 0;
   const menuRef = useRef<HTMLDivElement>(null);
@@ -125,6 +126,7 @@ export function ContextMenu({ x, y, label, groups, anchor, onClose }: ContextMen
         items[next].focus({ preventScroll: true });
       }}
     >
+      {heading && <div className="context-menu-heading" aria-hidden="true">{heading}</div>}
       {visibleGroups.map((group, groupIndex) => (
         <Fragment key={group.map(item => item.id).join("\0")}>
           {groupIndex > 0 && <div className="context-menu-separator" role="separator" />}

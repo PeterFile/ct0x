@@ -13,6 +13,12 @@
   box-shadow: var(--overlay-shadow);
 }
 .context-menu-item[aria-current="page"] { background: var(--color-hover); }
+.context-menu-heading {
+  color: var(--color-secondary);
+  font-size: var(--text-meta);
+  padding: 4px 8px 6px;
+  overflow-wrap: anywhere;
+}
 .context-menu-separator {
   height: 1px;
   margin: 4px 2px;
