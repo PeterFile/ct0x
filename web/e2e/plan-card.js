@@ -42,7 +42,8 @@ async page => {
   await page.screenshot({ path: "discussion-mobile.png" });
 
   await page.setViewportSize({ width: 1280, height: 800 });
-  const source = timeline.getByRole("article").filter({ hasText: intro });
+  const source = timeline.getByRole("article").filter({ has: page.locator(".chat-markdown").getByText(intro, { exact: true }) });
+  if (await source.count() !== 1) throw Error("原始讨论消息不唯一");
   await source.hover();
   await button(source, "回复").click();
   await send("现在开工。");
