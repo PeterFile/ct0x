@@ -2,7 +2,7 @@ import { StrictMode } from "react";
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { createAvatar, paintOf } from "@ronglecat/avatar-engine";
 import { afterEach, expect, it, vi } from "vitest";
-import { Avatar } from "../Avatar";
+import { Avatar, MemberIdentities } from "../Avatar";
 import { defaultAppearance, shapes, tints } from "./appearance";
 import { Portrait, type AvatarMood } from "./Portrait";
 
@@ -391,4 +391,75 @@ it("资料卡尺寸下，眨眼、跟随和工作转回复的双眼位置符合�
     const expected = samples.get(frame);
     if (expected) expect(eyeBounds(), `第 ${frame} 帧的眼睛中心和高度`).toEqual(expected);
   }
+});
+
+it("同一身份在当前操作位置播放，其他位置保留姿态，历史不参与", async () => {
+  const reduce = motionPreference(false);
+  const clock = frameClock();
+  const scene = (card: boolean) => <StrictMode><MemberIdentities members={[]}>
+    <div className="member-row"><button><Avatar id="a" mood="thinking" /></button></div>
+    <div className="live-progress"><Avatar id="a" mood="working" /></div>
+    <div className="live-progress"><Avatar id="b" mood="waiting" /></div>
+    <div className="message"><Avatar id="a" /></div>
+    {card && <div className="member-work"><Avatar id="a" mood="thinking" /></div>}
+  </MemberIdentities></StrictMode>;
+  const { container, rerender, unmount } = render(scene(false));
+  const row = container.querySelector(".member-row")!;
+  const playing = () => Array.from(container.querySelectorAll(".avatar-art"), el => !!el.querySelector(":scope > svg"));
+  await waitFor(() => expect(playing()).toEqual([false, true, true, false]));
+  expect(row.querySelectorAll(".avatar-symbol circle")).toHaveLength(2);
+  fireEvent.pointerEnter(row, { pointerType: "mouse" });
+  await waitFor(() => expect(playing()).toEqual([true, false, true, false]));
+  expect(container.querySelector(".live-progress [data-mood=working] .avatar-figure")).toBeInTheDocument();
+  rerender(scene(true));
+  await waitFor(() => expect(playing()).toEqual([false, false, true, false, true]));
+  fireEvent.pointerLeave(row);
+  rerender(scene(false));
+  await waitFor(() => expect(playing()).toEqual([false, true, true, false]));
+  act(() => row.querySelector("button")!.focus());
+  await waitFor(() => expect(playing()).toEqual([true, false, true, false]));
+  reduce(true);
+  expect(playing()).toEqual([false, false, false, false]);
+  expect(clock.pending.size).toBe(0);
+  reduce(false);
+  await waitFor(() => expect(playing()).toEqual([true, false, true, false]));
+  unmount();
+  expect(clock.pending.size).toBe(0);
+});
+
+it("离屏让出播放，移除后不再影响同名标识的另一工作区", async () => {
+  motionPreference(false);
+  const entries = new Map<Element, Set<IntersectionObserverCallback>>();
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(private callback: IntersectionObserverCallback) {}
+    observe(node: Element) {
+      const calls = entries.get(node) ?? new Set();
+      calls.add(this.callback);
+      entries.set(node, calls);
+    }
+    disconnect() {
+      for (const calls of entries.values()) calls.delete(this.callback);
+    }
+  });
+  const { container, unmount } = render(<>
+    <MemberIdentities members={[]}>
+      <div className="live-progress"><Avatar id="a" mood="working" /></div>
+      <div className="member-row"><Avatar id="a" mood="working" /></div>
+    </MemberIdentities>
+    <MemberIdentities members={[]}><Avatar id="a" mood="working" /></MemberIdentities>
+  </>);
+  const nodes = Array.from(container.querySelectorAll(".avatar-art"));
+  const playing = () => nodes.map(el => !!el.querySelector(":scope > svg"));
+  const visible = (isIntersecting: boolean) => act(() => {
+    for (const callback of [...entries.get(nodes[0])!]) {
+      callback([{ isIntersecting } as IntersectionObserverEntry], {} as IntersectionObserver);
+    }
+  });
+  await waitFor(() => expect(playing()).toEqual([true, false, true]));
+  visible(false);
+  await waitFor(() => expect(playing()).toEqual([false, true, true]));
+  visible(true);
+  await waitFor(() => expect(playing()).toEqual([true, false, true]));
+  unmount();
+  expect([...entries.values()].every(calls => calls.size === 0)).toBe(true);
 });
