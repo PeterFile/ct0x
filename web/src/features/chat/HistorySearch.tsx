@@ -187,7 +187,8 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
   const before = page?.cursors.at(-1);
   const url = search === undefined ? "" : query(`${path}/history`, { q: search, fuzzy: search ? "1" : undefined, before, limit: 50 });
   const queryRevision = revision + attempt;
-  const { data, error, revision: received } = useQuery<Page<Message>>(url, queryRevision);
+  const result = useQuery<Page<Message>>(url, queryRevision);
+  const { data, error } = result;
 
   function cancelDebounce() {
     if (debounceRef.current !== undefined) {
@@ -278,7 +279,7 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
   const empty = paged ? "本页没有匹配消息" : "没有匹配消息";
   const summary = data ? count ? `${paged ? "本页 " : ""}${count} 条结果` : embedded ? empty : ""
     : search !== undefined && !error ? "正在搜索…" : "";
-  const refreshing = received !== queryRevision;
+  const refreshing = "revision" in result && result.revision !== queryRevision;
   return <div className="history-search" data-embedded={embedded || undefined}
     onKeyDown={event => {
       if (!onClose || event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || composing.current) return;

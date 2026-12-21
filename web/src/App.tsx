@@ -814,7 +814,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         {detailArea && !(showSplitSubarea && detailArea === subareaId) && <div className="task-footer" ref={setDetailFooter} role="group" aria-label="子区讨论">
           {detailArea !== primarySubareaId && renderChat(detailArea, false, true)}
         </div>}
-      </div> : scopedPage ? operationPanel : contextPanel && path && (contextPanel !== "member" || activeMember) ? <>
+      </div> : scopedPage ? operationPanel : contextPanel && contextPanel !== "history" && path && (contextPanel !== "member" || activeMember) ? <>
       <header className="im-context-header">
         {memberPanel ? navigation : <>
           <Icon name={contextPanel === "member" ? "journal" : contextPanel} />
