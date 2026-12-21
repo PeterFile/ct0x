@@ -444,7 +444,6 @@
   gap: 2px;
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--motion-fast) var(--motion-ease);
 }
 @media (hover: hover) and (pointer: fine) {
   .message > .message-body > header { min-height: 25px; }
