@@ -55,11 +55,14 @@ export function changeOverview(run: RunChanges) {
     conflicts && conflicts + " 个文件有冲突",
     changed.length && changed.length + " 个文件有变更",
   ].filter(Boolean).join(" · ");
-  const source = run.source === "native" ? [!conflicts && "原目录"] : [worktreeSource(run)];
+  const source: string[] = [];
   if (conflicts) {
     source.push(changed.length ? "冲突文件未写入原目录" : "未写入原目录");
     if (changed.some(file => file.attribution !== "isolated")) source.push("部分文件归属不确定");
-  } else {
+  }
+  if (run.source === "worktree") source.push(worktreeSource(run));
+  else if (!conflicts) source.push("原目录");
+  if (!conflicts) {
     const attributed = run.attribution === "isolated" && changed.every(file => file.attribution === "isolated");
     source.push(attributed ? (run.member_name || run.member_id) + "的改动" : "运行期间观察到，归属不确定");
   }

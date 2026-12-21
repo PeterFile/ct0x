@@ -112,6 +112,7 @@ it("保留已知增删和真实零行，区分行数未知、补丁截断、冲�
   expect(summary).toHaveTextContent("部分行数未知");
   expect(summary).toHaveTextContent("记录不完整");
   expect(summary).toHaveTextContent("冲突文件未写入原目录");
+  expect(summary.textContent!.indexOf("未写入原目录")).toBeLessThan(summary.textContent!.indexOf("工作树已合入"));
   expect(summary).not.toHaveTextContent("345");
   view.rerender(<ChangeSummary run={{ ...run, files: [missing, run.files[2]] }} />);
   expect(summary).toHaveTextContent("行数未知");
