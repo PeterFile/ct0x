@@ -2,8 +2,8 @@
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  flex-wrap: wrap;
-  gap: 6px 10px;
+  gap: 8px;
+  min-width: 0;
   margin-block: 6px 2px;
   max-width: 100%;
   padding: 6px 10px;
@@ -23,8 +23,20 @@
   color: var(--color-heading);
 }
 .change-summary svg, .change-source { color: var(--color-muted); }
-.change-source { overflow-wrap: anywhere; font-size: var(--text-meta); }
-.change-summary > svg:last-child { margin-left: auto; }
+.change-summary svg { flex-shrink: 0; }
+.change-content, .change-total {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px 8px;
+  overflow-wrap: anywhere;
+}
+.change-content { flex-wrap: wrap; }
+.change-source { font-size: var(--text-meta); line-height: 18px; }
+.change-summary > svg:last-child { margin-inline-start: auto; }
+@media (pointer: coarse) {
+  .change-summary { min-height: 44px; }
+}
 .change-counts {
   display: inline-flex;
   white-space: nowrap;
@@ -32,7 +44,7 @@
   font: var(--text-meta)/1.4 var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
-.change-counts > :first-child { color: var(--color-success); }
+.change-counts > :nth-last-child(2) { color: var(--color-success); }
 .change-counts > :last-child { color: var(--color-danger); }
 .change-summary small, .changes-dialog .change-warning { color: var(--color-warning); }
 .worktree-review.changes-dialog {
