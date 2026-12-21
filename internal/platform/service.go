@@ -48,6 +48,7 @@ type Service struct {
 	providers          []domain.ProviderStatus
 	accountDefaults    atomic.Pointer[map[string]bool]
 	providerRuns       sync.Map
+	quotaChecks        sync.Map
 	nativeQuestions    sync.Map
 	routeWake          chan struct{}
 	terminalMu         sync.Mutex

@@ -10,6 +10,7 @@ import { MemberActivity } from "./features/members/MemberActivity";
 import { MemberWork, MemberWorkPanel } from "./features/members/MemberWork";
 import { Icon } from "./Icon";
 import { useIconTips } from "./ui/useIconTips";
+import { QuotaMonitor } from "./features/accounts/QuotaMonitor";
 import { AppShell } from "./shell/AppShell";
 import { ChannelInfo, ProjectTools, useChannelSpace } from "./shell/ChannelTools";
 import { clearSentSubarea, SubareaBar, SubareaEntry, Subareas, SubareaSplitHeader, type SubareaContext, type SubareaView } from "./features/chat/Subareas";
@@ -927,7 +928,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           setPage("runs");
           setPanel(undefined);
         } }}>
-        <AnswerWorkspace locate={locateQuestion}>{shell}</AnswerWorkspace>
+        <AnswerWorkspace locate={locateQuestion}>
+          <QuotaMonitor revision={revision("provider")}>{shell}</QuotaMonitor>
+        </AnswerWorkspace>
         {info?.path === path && channel && <ChannelInfo channel={channel} project={project?.name} archived={scopeArchived}
           source={info.source} onClose={() => setInfo(undefined)} />}
         {editMember && <MemberEditor key={editMember.id} initial={editMember} path={path} profiles={[]}

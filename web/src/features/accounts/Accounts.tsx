@@ -3,6 +3,7 @@ import { Icon } from "../../Icon";
 import { accountProviders, accountsPath, type AccountProvider, type ProviderAccount } from "../../api/accounts";
 import { ProviderIcon } from "../operations/ProviderIcon";
 import { Data, Form, id, useRead, type PanelContext, type Write } from "../operations/shared";
+import { AccountUsage, QuotaSettings } from "./QuotaSettings";
 import "./accounts.css";
 
 type Panel = { kind: "add"; provider: AccountProvider } | { kind: "login" | "manage" | "remove"; account: string };
@@ -53,6 +54,7 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
   }
 
   return <Data {...result} label="账号列表">
+    <QuotaSettings write={write} />
     <div className="account-heading">
       <p>未指定默认账号时，沿用各服务商在本机的登录配置。</p>
       <button type="button" className="button-link" disabled={busy} onClick={result.retry}>刷新列表</button>
@@ -73,6 +75,7 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
             <Icon name="plus" size={14} />添加账号
           </button>
         </header>
+        <AccountUsage provider={provider} write={write} />
         {adding && <div className="account-editor">
           <Form onSubmit={data => add(provider, String(data.get("label")).trim())}>
             <label>账号别名<input name="label" autoFocus required pattern="(?=.*\S).{1,64}" title="请输入 1 至 64 个字符" placeholder="例如：工作账号" /></label>
@@ -100,6 +103,7 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
                   onClick={() => setPanel(manage ? undefined : { kind: "manage", account: account.id })}>管理</button>
               </div>
             </div>
+            <AccountUsage provider={provider} account={account} write={write} />
             {mode === "login" && <Login account={account} busy={busy}
               check={() => update(account, { reauth: true }, "已检测到凭据，登录配置已更新。")} />}
             {mode === "manage" && <div className="account-editor" key={account.revision}>

@@ -40,6 +40,20 @@ func restRoutes(s domain.Service) []Route {
 		}, m domain.Mutation) (domain.ProviderAccount, error) {
 			return s.RemoveProviderAccount(q.ctx, q.id("account"), body.Revision, m)
 		})),
+		localAccountRoute(read("/api/v1/me/quotas", "", func(q request) (domain.QuotaReport, error) {
+			return s.Quotas(q.ctx)
+		})),
+		localAccountRoute(change(http.MethodPut, "/api/v1/me/quotas", "", http.StatusOK, func(q request, body domain.QuotaSettings, m domain.Mutation) (domain.QuotaReport, error) {
+			return s.SetQuotaSettings(q.ctx, body, m)
+		})),
+		localAccountRoute(change(http.MethodPost, "/api/v1/me/quotas/refresh", "", http.StatusOK, func(q request, body domain.QuotaTarget, _ domain.Mutation) (domain.QuotaReport, error) {
+			return s.RefreshQuota(q.ctx, body)
+		})),
+		localAccountRoute(change(http.MethodPost, "/api/v1/me/quotas/dismiss", "", http.StatusOK, func(q request, body struct {
+			ID domain.ID `json:"id"`
+		}, m domain.Mutation) (domain.QuotaReport, error) {
+			return s.DismissQuotaAlert(q.ctx, body.ID, m)
+		})),
 		usageRoute(s),
 		read("/api/v1/workspace", "", func(q request) (domain.Workspace, error) {
 			return s.Workspace(q.ctx)

@@ -13,6 +13,7 @@ export type JournalContext = {
 
 const actions = { POST: "提交", PATCH: "修改", PUT: "保存", DELETE: "删除" };
 const resources: Record<string, string> = {
+  quotas: "额度",
   read: "标为已读", projects: "项目", channels: "频道", members: "成员", "agent-profiles": "预设模板",
   messages: "消息", answer: "待决答复", tasks: "任务", subareas: "子区", cancel: "取消请求", skills: "技能",
   "project-experiences": "项目经验", reconcile: "执行对账", compact: "会话压缩", "apply-worktree": "合回工作树",
@@ -49,6 +50,7 @@ export function writeDetails(write: Write, context: JournalContext) {
     item.project_id === projectId && item.channel_id === channelId && item.id === id)?.name || id;
   const attempt = segments[2] === "attempts" && decode(segments[3]);
   const target = [
+    kind === "quotas" && (field("account_id") || field("provider_id") || "工作区"),
     kind === "accounts" && (decode(segments[2]) || field("provider_id")),
     project?.name || decision?.project_name || inbox?.project_name || (projectId && `项目名未知（${projectId}）`),
     channel?.name || decision?.channel_name || inbox?.channel_name || (channelId && `频道名未知（${channelId}）`),
@@ -62,7 +64,9 @@ export function writeDetails(write: Write, context: JournalContext) {
   let scope = "";
   let evidence = "";
   let danger = write.method === "DELETE";
-  if (kind === "accounts") {
+  if (kind === "quotas") {
+    action = last === "refresh" ? "刷新" : last === "dismiss" ? "关闭提醒" : "保存监控设置";
+  } else if (kind === "accounts") {
     summary = field("label");
     if (write.method === "DELETE") action = "移除";
     else if (input.reauth) action = "更新登录";
