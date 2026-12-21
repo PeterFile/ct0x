@@ -1,12 +1,15 @@
 import type { AnswerInput, Decision, Member } from "../../api/types";
 import { answerSummary } from "./answerSummary";
 import { validHandover } from "./Handover";
+import { choiceLabel, validOwnerChoice } from "./OwnerChoices";
 
 export function canRetryAnswer(decision: Decision, input: AnswerInput, members?: Member[]) {
   if (decision.status !== "open" || input.version !== decision.version ||
       (decision.expires_at && !(Date.parse(decision.expires_at) > Date.now()))) return false;
   const { question } = decision;
   if (decision.kind === "handover") return validHandover(decision, input, members);
+  if (question.action === "choose_owner") return validOwnerChoice(decision, input, members) &&
+    (input.text === undefined || typeof input.text === "string");
   if (input.permission !== undefined || question.permission) {
     return !!question.permission && question.action === "native_reply" && !!question.facts?.trim() &&
       (input.permission === "allow_once" || input.permission === "deny_once") &&
@@ -46,13 +49,15 @@ export function OriginalAnswer({ decision, input, members, inChat, onRetry }: {
   return <div className="decision-retry">
     <div className="original-answer">
       {summary && <p>{summary}</p>}
-      {name && <p>交给 {name} 接手{input.permanent && "，并转为固定成员"}</p>}
+      {name && question.action !== "choose_owner" && <p>交给 {name} 接手{input.permanent && "，并转为固定成员"}</p>}
+      {question.action === "choose_owner" && selected?.effect === "assign" && <p>原选择会分派任务。</p>}
       {selected?.effect === "cancel" && <p>原选择会取消任务。</p>}
     </div>
     {(question.options?.length || question.items?.length) ? <details>
       <summary>查看原选项</summary>
-      {question.options?.map((option, index) => <p key={index}>{option.label}
-        {option.effect && !["handover", "dismiss", "cancel", "continue_work"].includes(option.effect) && option.effect !== option.label && " · " + option.effect}
+      {question.options?.map((option, index) => <p key={index}>{choiceLabel(question, index)}
+        {option.effect && !(question.action === "choose_owner" && option.effect === "assign") &&
+          !["handover", "dismiss", "cancel", "continue_work"].includes(option.effect) && option.effect !== option.label && " · " + option.effect}
       </p>)}
       {question.items?.map(item => <div key={item.id}><strong>{item.text}</strong>
         {item.options.map(option => <p key={option.id}>{[option.label, option.impact, option.recommended_reason].filter(Boolean).join(" · ")}</p>)}
