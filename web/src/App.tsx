@@ -630,6 +630,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       members={members.data} revision={receiptRevision} onOrigin={reopenDecision} onAnswer={refreshDecisions} /> : null}
     focusedDecision={panel === "decisions" ? focusedDecision?.id : undefined}
     scope={page ? undefined : scope}
+    projectName={page ? undefined : project?.name}
+    archivedScope={!page && scopeArchived ? project?.archived_at ? "project" : "channel" : undefined}
     members={page ? emptyMembers : members.data ?? emptyMembers}
     onTaskVisible={operations === "tasks" ? setDetailArea : undefined}
     focusedTask={operations === "tasks" ? focusedTask?.id : undefined}

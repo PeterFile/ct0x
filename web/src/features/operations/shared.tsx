@@ -17,6 +17,8 @@ export type ApiRequest = <T>(path: string, options?: {
 export interface PanelContext {
   attemptSubject?: (attempt: UnknownAttempt) => { project?: string; task?: string; actor?: string };
   scope?: Scope;
+  projectName?: string;
+  archivedScope?: "project" | "channel";
   terminalLocation?: string;
   sessionTasks?: ReadonlyMap<string, Task>;
   members: Member[];
@@ -208,12 +210,20 @@ export function Submit({ label, busy, tone, primary, className }: {
   return <button type="submit" className={classes} disabled={busy}>{label}</button>;
 }
 
-export function Form({ onSubmit, children }: { onSubmit: (data: FormData) => unknown; children: ReactNode }) {
+export function Form({ onSubmit, children, readOnly }: { onSubmit: (data: FormData) => unknown; children: ReactNode; readOnly?: boolean }) {
   function handle(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (readOnly) return;
     void onSubmit(new FormData(event.currentTarget));
   }
-  return <form onSubmit={handle}>{children}</form>;
+  return <form onSubmit={handle}>{readOnly === undefined ? children :
+    <fieldset className="ops-fields" disabled={readOnly}>{children}</fieldset>}</form>;
+}
+
+export function ResourceScope({ context, crossChannel }: { context: PanelContext; crossChannel?: boolean }) {
+  const project = context.projectName || "当前项目";
+  const channel = context.taskChannelName ? "#" + context.taskChannelName : "当前频道";
+  return <p className="resource-scope">{project} · {crossChannel ? "跨频道" : context.scope?.channel_id ? channel + " 可见" : "项目内可见"}</p>;
 }
 
 export const value = (data: FormData, name: string) => String(data.get(name) ?? "").trim();
@@ -325,8 +335,9 @@ export function RecordTime({ at }: { at: string }) {
   </button>;
 }
 
-export function RecordView({ listLabel, toolbar, detailLabel, createLabel, createStatus, showCreateLabel, selected, onSelect, list, children }: {
+export function RecordView({ listLabel, toolbar, detailLabel, createLabel, createStatus, showCreateLabel, createDisabled, selected, onSelect, list, children }: {
   showCreateLabel?: boolean;
+  createDisabled?: boolean;
   createStatus?: string;
   listLabel: string; toolbar?: ReactNode; detailLabel: string; createLabel?: string; selected?: string | null;
   onSelect: (value?: string | null) => void; list: ReactNode; children: ReactNode;
@@ -340,7 +351,8 @@ export function RecordView({ listLabel, toolbar, detailLabel, createLabel, creat
     if (previous.current === selected) return;
     const fromDraft = previous.current === null;
     previous.current = selected;
-    const fallback = (fromDraft && create.current) || listRef.current?.querySelector<HTMLInputElement>('input[type="search"]:enabled') || listRef.current;
+    const fallback = (fromDraft && !create.current?.disabled && create.current) ||
+      listRef.current?.querySelector<HTMLInputElement>('input[type="search"]:enabled') || listRef.current;
     const target = selected !== undefined ? detailRef.current : trigger.current?.isConnected && !trigger.current.disabled ? trigger.current : fallback;
     target?.focus({ preventScroll: true });
     target?.scrollIntoView?.({ block: selected !== undefined ? "start" : "nearest" });
@@ -350,9 +362,9 @@ export function RecordView({ listLabel, toolbar, detailLabel, createLabel, creat
       onClickCapture={event => { trigger.current = (event.target as Element).closest("button"); }}>
       <div className="page-heading">
         {toolbar ?? <h3>{listLabel}</h3>}
-        {createLabel && (toolbar && !showCreateLabel ? <button ref={create} type="button" className="icon-button" aria-label={createLabel} data-tip={createLabel} onClick={() => onSelect(null)}>
+        {createLabel && (toolbar && !showCreateLabel ? <button ref={create} type="button" className="icon-button" aria-label={createLabel} data-tip={createLabel} disabled={createDisabled} onClick={() => onSelect(null)}>
           <Icon name="plus" size={16} />
-        </button> : <button ref={create} type="button" className="primary" onClick={() => onSelect(null)}>
+        </button> : <button ref={create} type="button" className="primary" disabled={createDisabled} onClick={() => onSelect(null)}>
           <Icon name="plus" size={16} /> {createLabel}
         </button>)}
       </div>

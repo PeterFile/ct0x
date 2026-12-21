@@ -50,6 +50,16 @@
 }
 .ops .button-row > form { display: contents; }
 .ops-body { padding: 12px 14px 28px; }
+.ops-fields { display: contents; }
+.ops-fields[disabled] :is(input, textarea, select) { opacity: 1; color: var(--color-secondary); }
+.ops .resource-archive, .ops .resource-scope {
+  color: var(--color-secondary);
+  font-size: var(--text-meta);
+  line-height: 1.55;
+}
+.ops .resource-archive { color: var(--color-muted); }
+.ops .page-heading > .resource-scope { flex: 1 1 120px; min-width: 0; }
+.ops .page-heading:has(.resource-scope) > button { margin-inline-start: auto; }
 .ops :where(section, article, details, form, label, button, .ops-subject > *) { min-width: 0; }
 .ops :where(h4, h5, p):not(:is(.decision-card, .decision-receipt, .question-form, .question-card, .usage, .trace-dialog) *) { margin: 0; }
 .ops :where(h4, h5):not(:is(.decision-card, .decision-receipt, .question-form, .question-card, .usage, .trace-dialog) *) { font-size: var(--text-small); }
