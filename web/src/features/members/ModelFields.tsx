@@ -109,9 +109,10 @@ function ModelPicker({ anchor, initial, providers, onClose }: {
   const agents = agentOptions(providers, draft);
   const filtered = agents.filter(agent => matches(agent, term) || agent.models.some(model => matches(model, term)));
   const exactAgent = term && filtered.find(item => item.id.toLowerCase() === term || item.name.toLowerCase() === term);
-  const exactModel = term && filtered.find(item => item.models.some(entry =>
-    entry.id.toLowerCase() === term || entry.name?.toLowerCase() === term));
-  const agent = exactAgent || exactModel || filtered.find(item => item.id === draft.agent) || filtered[0];
+  const exactModels = term ? filtered.filter(item => item.models.some(entry =>
+    entry.id.toLowerCase() === term || entry.name?.toLowerCase() === term)) : [];
+  const candidates = exactModels.length ? exactModels : filtered;
+  const agent = exactAgent || candidates.find(item => item.id === draft.agent) || candidates[0];
   const selected = agent?.id === draft.agent;
   const model = selected ? draft.model : "";
   const level = selected ? draft.level : "";
@@ -195,6 +196,7 @@ function ModelPicker({ anchor, initial, providers, onClose }: {
     }
     if (event.target === search.current && event.key === "Enter") {
       event.preventDefault();
+      if (unavailable) return;
       if (searchingModels) {
         const exact = results.find(item => item.id.toLowerCase() === term || item.name?.toLowerCase() === term);
         if (exact || results.length === 1) pickModel(exact ?? results[0]);
@@ -280,9 +282,9 @@ function ModelPicker({ anchor, initial, providers, onClose }: {
             onClick={() => setDraft({ agent: agent.id, model, level: item })}>
             <span>{levels.get(item) ?? item}</span>{current?.default_thinking_level === item && <small>默认</small>}
           </button>)}
-          {!searchingModels && !editing && level && !strengths.includes(level) &&
+          {!searchingModels && selected && next.level && (editing || !strengths.includes(next.level)) &&
             <button type="button" aria-pressed="true" disabled>
-              <span>{levels.get(level) ?? level} <small>已保存 · 当前型号未列出</small></span>
+              <span>{levels.get(next.level) ?? next.level} <small>{editing ? "沿用原值" : "已保存 · 当前型号未列出"}</small></span>
             </button>}
         </div>
       </div> : <p role="status">{term ? "没有匹配的 Agent 或模型" : "暂无可选 Agent"}</p>}

@@ -931,7 +931,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     </> : undefined}
   />;
   return <AgentDirectory value={{
-    loading: providers.revision !== providerRevision, error: providers.error, retry: () => invalidate("provider"),
+    loading: !("revision" in providers) || providers.revision !== providerRevision,
+    error: providers.error, retry: () => invalidate("provider"),
   }}><MemberIdentities members={members.data ?? emptyMembers}>
     <MemberActivity runs={activity} fresh={activityFresh} offline={status === "offline"}
       decisions={decisions.error ? [] : channelDecisions}>
