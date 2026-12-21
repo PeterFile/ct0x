@@ -472,7 +472,7 @@
   color: var(--color-muted);
   pointer-events: none;
 }
-.ops-provider-search input {
+.ops .ops-provider-search input {
   min-height: var(--control-height);
   padding-inline: 32px 10px;
   border-radius: var(--radius-control);
@@ -525,8 +525,8 @@
   .ops-provider-row { gap: 8px; padding-inline: 2px; }
 }
 @media (pointer: coarse) {
-  .ops-provider-search input, .ops-provider-toolbar > button, .ops-provider-results button,
-  .ops-provider-error button, .ops .ops-provider-detail > .ops-return { min-height: 44px; }
+  .ops .ops-provider-search input, .ops-provider-toolbar > button, .ops .ops-provider-results button,
+  .ops .ops-provider-error button, .ops .ops-provider-detail > .ops-return { min-height: 44px; }
 }
 .ops-provider-row:hover:not(:disabled) {
   background: var(--color-hover);

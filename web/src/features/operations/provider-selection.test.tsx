@@ -528,6 +528,23 @@ it("按连通和登录优先级各留一个状态，版本不兼容只说一次�
   expect(screen.getByRole("searchbox")).toHaveValue(" chatGPT ");
 });
 
+it("所选程序消失后焦点回到列表，后续读到同名程序不自动打开旧详情", async () => {
+  let rows = [codex];
+  const request = async (path: string) => path === "/api/v1/providers" ? rows : [];
+  const view = (revision: number) => <OperationsPanel section="providers" revision={revision} members={[]} request={request as ApiRequest} />;
+  const { rerender } = render(view(0));
+  await open("Codex");
+  expect(screen.getByRole("region", { name: "服务商详情" })).toHaveFocus();
+  rows = [];
+  rerender(view(1));
+  await screen.findByText("没有服务商检测记录。");
+  expect(screen.getByRole("region", { name: "服务商列表" })).toHaveFocus();
+  rows = [codex];
+  rerender(view(2));
+  expect(await screen.findByRole("button", { name: /^Codex/ })).toBeVisible();
+  expect(screen.queryByRole("region", { name: "服务商详情" })).toBeNull();
+});
+
 it("重检只在按下后提交一次，未获有效记录时等待原请求核对，空记录也是有效回执", async () => {
   const path = "/api/v1/providers/reprobe";
   let reply!: (value: Response) => void;
