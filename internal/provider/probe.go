@@ -321,7 +321,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI, timeout time.Dur
 			if !binding.current() {
 				return changedExecutable
 			}
-			account := probePiAccount(ctx, path, dir, source, s.PiResolvedModel)
+			account := probePiAccount(ctx, path, dir, source, s.PiResolvedModel, false)
 			if manual || useRPCModel || account == domain.AccountLoggedIn {
 				s.Account = account
 			}
@@ -345,23 +345,9 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI, timeout time.Dur
 	s.Install, s.MCPToolRoute = domain.InstallPresent, true
 	s.Models = codexModels()
 	s.Evidence = "Codex 本地 App Server 已握手，模型服务未探测"
-	data, err := c.call("account/read", map[string]bool{"refreshToken": false}, nil)
-	var acct struct {
-		Account            *struct{ Type string }
-		RequiresOpenaiAuth *bool
-	}
-	if err == nil && json.Unmarshal(data, &acct) == nil && acct.RequiresOpenaiAuth != nil {
-		switch {
-		case acct.Account != nil && acct.Account.Type != "":
-			s.Account = domain.AccountLoggedIn
-		case !*acct.RequiresOpenaiAuth:
-			s.Account = domain.AccountNotRequired
-		default:
-			s.Account = domain.AccountLoggedOut
-		}
-		if ctx.Err() == nil {
-			bindingCtx = parent
-		}
+	s.Account = codexLoginState(&c)
+	if s.Account != domain.AccountUnknown && ctx.Err() == nil {
+		bindingCtx = parent
 	}
 	capabilityCtx, cancelCapabilities := context.WithTimeout(ctx, codexOptionalProbeTimeout)
 	defer cancelCapabilities()
@@ -407,9 +393,15 @@ func (b *executableBinding) resolvePiModelReference(ctx context.Context, ref str
 	if model := b.qualifiedPiModel(ref); model.Valid() {
 		args = []string{"--provider", model.Provider, "--model", model.Model}
 	}
+	if ref == "" {
+		args = nil
+	}
 	cmd, err := piProbeCommand(b.selection.Path, dir, b.piAccount.source, args...)
 	if err != nil {
 		return domain.PiModel{}, err
+	}
+	if b.piAccount.named {
+		cmd.Env = namedPiProbeEnvironment(filepath.Join(dir, "pi-home"), dir)
 	}
 	cmd.Dir = dir
 	w, err := startWire(ctx, cmd, b.launchGate(nil))
@@ -444,10 +436,14 @@ func piProbeEnvironment(home, dir string) []string {
 		"AW_MEMBER_MCP_URL=", "AW_MEMBER_MCP_TOKEN=", "AW_MEMBER_MCP_BINDING_FILE=", "AW_PRIVATE_MOUNT_SOURCE=", "AW_PRIVATE_MOUNT_TARGET=")
 }
 
-func probePiAccount(ctx context.Context, path, dir, source string, model domain.PiModel) domain.AccountState {
+func probePiAccount(ctx context.Context, path, dir, source string, model domain.PiModel, named bool) domain.AccountState {
 	isolated := piProbeIsolatedCommand(path, []string{"auth", "check", "--provider", model.Provider, "--model", model.Model, "--json", "--no-refresh"}, dir, source)
 	cmd := exec.CommandContext(ctx, isolated.Path, isolated.Args[1:]...)
-	cmd.Env = piProbeEnvironment(source, dir)
+	if named {
+		cmd.Env = namedPiProbeEnvironment(source, dir)
+	} else {
+		cmd.Env = piProbeEnvironment(source, dir)
+	}
 	cmd.Dir, cmd.WaitDelay = dir, time.Second
 	data, err := cmd.Output()
 	var auth struct{ Status, Provider, AuthType, Reason string }

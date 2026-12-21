@@ -338,6 +338,9 @@ func (trust TrustLevel) Sandboxed() bool {
 }
 
 type RunRequest struct {
+	AccountHome       string `json:"-"`
+	AccountID         ID
+	AccountRevision   int64
 	OpenQuestion      OpenQuestion
 	ProviderID        string
 	Model             string

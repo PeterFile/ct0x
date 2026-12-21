@@ -104,6 +104,10 @@ func memberMCPBinding(raw, token string) (*url.URL, error) {
 
 func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (r domain.ExecutionReceipt, err error) {
 	r.State = domain.RunNotStarted
+	if hasNamedAccount(req) && !p.validAccountRequest(ctx, req) {
+		r.Reason = "所选账号不可用，请检查登录状态和账号目录"
+		return r, domain.Problem{Code: domain.PreconditionFailed, Message: r.Reason}
+	}
 	if req.NativeScope != nil || req.WorktreeVolume != nil || req.OrdinaryKernel {
 		return r, domain.Invalid
 	}
@@ -138,7 +142,7 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 			r.Reason = executableChanged.Message
 			return r, *executableChanged
 		}
-		if req.ProviderID != "pi" && req.MCPToken != "" && !binding.accountReady {
+		if req.ProviderID != "pi" && req.MCPToken != "" && req.AccountID == "" && !binding.accountReady {
 			r.Reason = "所选提供方的账户尚未就绪，请重新检测"
 			return r, domain.Problem{Code: domain.Unavailable, Message: r.Reason}
 		}

@@ -19,7 +19,11 @@ func codexHistory(root string, session domain.ID) string {
 }
 
 func codexCommand(path, dir, root string, req domain.RunRequest) (*exec.Cmd, error) {
-	if err := snapshotProfile(hostDir("CODEX_HOME", ".codex"), dir, "config.toml", "auth.json", "AGENTS.md", "AGENTS.override.md", "rules", "agents", "skills", "hooks.json", "hooks", "prompts", "requirements.toml", "plugins", "vendor_imports"); err != nil {
+	source := req.AccountHome
+	if source == "" {
+		source = hostDir("CODEX_HOME", ".codex")
+	}
+	if err := snapshotProfile(source, dir, "config.toml", "auth.json", "AGENTS.md", "AGENTS.override.md", "rules", "agents", "skills", "hooks.json", "hooks", "prompts", "requirements.toml", "plugins", "vendor_imports"); err != nil {
 		return nil, err
 	}
 	history := codexHistory(root, req.SessionID)
@@ -32,12 +36,19 @@ func codexCommand(path, dir, root string, req domain.RunRequest) (*exec.Cmd, err
 
 	cmd := exec.Command(path, codexAppServerArgs(req)...)
 	cmd.Dir = req.CWD
-	cmd.Env = append(cmd.Environ(), "PATH="+proc.UserPath(), "CODEX_HOME="+dir)
+	if req.AccountID != "" {
+		cmd.Env = append(namedEnvironment(dir), "CODEX_HOME="+dir)
+	} else {
+		cmd.Env = append(cmd.Environ(), "PATH="+proc.UserPath(), "CODEX_HOME="+dir)
+	}
 	return cmd, nil
 }
 
 func codexAppServerArgs(req domain.RunRequest) []string {
 	var args []string
+	if req.AccountID != "" {
+		args = append(args, "-c", `cli_auth_credentials_store="file"`)
+	}
 	if req.OpenQuestion != nil {
 		args = append(args, "-c", "features.default_mode_request_user_input=true")
 	}
@@ -312,6 +323,10 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 		if err := c.initialize(); err != nil {
 			return err
 		}
+	}
+	if req.AccountID != "" && codexLoginState(c) != domain.AccountLoggedIn {
+		r.Reason = "所选 Codex 账号未登录，请重新登录"
+		return domain.Problem{Code: domain.PreconditionFailed, Message: r.Reason}
 	}
 	args := map[string]any{"cwd": req.CWD}
 	if req.MCPURL != "" {
