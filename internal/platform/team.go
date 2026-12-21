@@ -59,7 +59,7 @@ func teamRequestRoot(r domain.Reader, a access, source domain.ID) (domain.ID, er
 }
 
 func (s *Service) teamMemberReady(node *executionNode, m domain.Member, taskID domain.ID) bool {
-	status := s.nodeProviderStatus(node, m.ProviderID)
+	status := s.assignedStatus(node, m.ProviderID, m.AssignedAccount)
 	if !readyProvider(status) || status.Connectivity == domain.ConnectivityUnavailable {
 		return false
 	}
@@ -213,7 +213,7 @@ func (s *Service) teamMemberInput(r domain.Reader, setup chatRouteSetup, actor d
 			return false
 		}
 		tools, _ := profileTools(profile)
-		m := domain.Member{MemberInput: domain.MemberInput{ProviderID: profile.ProviderID, Tools: tools}}
+		m := domain.Member{AssignedAccount: profile.AssignedAccount, MemberInput: domain.MemberInput{ProviderID: profile.ProviderID, Tools: tools}}
 		return s.teamMemberReady(setup.node, m, in.TaskID)
 	}
 	if in.ProfileID != "" {

@@ -587,3 +587,33 @@ it("统一搜索跨 Agent 查找多段模型 ID，取消恢复原配置，确认
     expect(pickerTrigger()).toHaveTextContent(action === "取消" ? "Codex · 默认模型 · 高" : "Pi · gateway/group/deepseek · 默认推理");
   }
 });
+
+it.each(["成员", "模板"])("只为%s选择同一 Agent 的可用账号，保存认证版本", async kind => {
+  const original = { id: "item", name: "李青", role: "开发", provider_id: "codex", created_at };
+  const fetcher = vi.fn(async (url: string, _init: RequestInit) => Response.json(url.endsWith("/me/accounts") ? [
+    { id: "first", label: "甲", provider_id: "codex", auth_present: true, assignments: [{ owner_id: "item", fixed: true }] },
+    { id: "second", label: "乙", provider_id: "codex", auth_present: true, auth_revision: 3 },
+    { id: "third", label: "丙", provider_id: "codex", paused: true },
+    { id: "fourth", label: "丁", provider_id: "claude", auth_present: true },
+  ] : original));
+  vi.stubGlobal("fetch", fetcher);
+  if (kind === "成员") {
+    const member: Member = { ...original, project_id: "p", channel_id: "c", status: "active", join_kind: "manual" };
+    render(<Members path="/channel" providers={[]} members={[member]} profiles={[]} onMention={vi.fn()} onMutation={vi.fn()} />);
+    fireEvent.contextMenu(screen.getByRole("button", { name: /成员头像 李青/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /编辑李青/ }));
+  } else {
+    const profile: AgentProfile = { ...original, workspace_id: "w", updated_at: created_at };
+    render(<Profiles profiles={[profile]} providers={[]} onMutation={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "编辑模板" }));
+  }
+  fireEvent.click(screen.getByRole("button", { name: "查看或切换账号" }));
+  const picker = await screen.findByRole("combobox", { name: "执行账号" });
+  expect(picker).toHaveValue("first");
+  expect(within(picker).getByRole("option", { name: /丙/ })).toBeDisabled();
+  expect(within(picker).queryByRole("option", { name: /丁/ })).toBeNull();
+  fireEvent.change(picker, { target: { value: "second" } });
+  fireEvent.click(screen.getByRole("button", { name: kind === "成员" ? "保存" : "保存模板" }));
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+  expect(JSON.parse(String(fetcher.mock.calls[1][1].body)).account_policy).toEqual({ account_id: "second", auth_revision: 3 });
+});

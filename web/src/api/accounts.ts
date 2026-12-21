@@ -6,6 +6,7 @@ export const accountProviders = { codex: "Codex", claude: "Claude Code", pi: "Pi
 export type AccountProvider = keyof typeof accountProviders;
 
 export interface ProviderAccount {
+  assignments?: { owner_id: ID; kind: "member" | "profile"; name: string; channel?: string; fixed: boolean }[];
   id: ID;
   provider_id: AccountProvider;
   label: string;

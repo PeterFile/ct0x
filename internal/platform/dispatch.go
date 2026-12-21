@@ -60,7 +60,7 @@ func allowPresetJoin(p domain.Policy) bool {
 func (s *Service) eligibleChatProfile(setup chatRouteSetup, p domain.AgentProfile) bool {
 	_, toolsUsable := profileTools(p)
 	return p.ArchivedAt == nil && p.WorkspaceID == setup.project.WorkspaceID &&
-		toolsUsable && readyProvider(s.nodeProviderStatus(setup.node, p.ProviderID))
+		toolsUsable && readyProvider(s.assignedStatus(setup.node, p.ProviderID, p.AssignedAccount))
 }
 
 func (s *Service) chooseZeroMemberProfile(r domain.Reader, setup chatRouteSetup, proposed []routeproposal.Speaker) (domain.AgentProfile, error) {

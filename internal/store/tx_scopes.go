@@ -78,11 +78,13 @@ func (r repository) InsertChannel(c domain.Channel) error {
 }
 
 const profileSelect = `SELECT id, workspace_id, name, role, provider_id, model, thinking_level, skills_json, tools_json,
-	created_at, updated_at, archived_at FROM agent_profiles WHERE workspace_id = ?`
+	created_at, updated_at, archived_at,
+ COALESCE((SELECT account_id FROM account_policies WHERE owner_kind='profile' AND owner_id=agent_profiles.id),'')
+ FROM agent_profiles WHERE workspace_id = ?`
 
 func scanProfile(s scanner) (p domain.AgentProfile, err error) {
 	err = s.Scan(&p.ID, &p.WorkspaceID, &p.Name, &p.Role, &p.ProviderID, &p.Model, &p.ThinkingLevel,
-		jsonInto(&p.Skills), jsonInto(&p.Tools), when(&p.CreatedAt), when(&p.UpdatedAt), maybeWhen(&p.ArchivedAt))
+		jsonInto(&p.Skills), jsonInto(&p.Tools), when(&p.CreatedAt), when(&p.UpdatedAt), maybeWhen(&p.ArchivedAt), &p.AssignedAccount.AccountID)
 	return
 }
 
@@ -109,13 +111,14 @@ func (r repository) SaveProfile(p domain.AgentProfile) error {
 
 const memberSelect = `SELECT id, project_id, channel_id, name, role, provider_id, model, thinking_level, lifecycle,
 	creator_id, owner_id, status, join_kind, COALESCE(preset_template_id,''), skills_json, tools_json, tool_revision,
-	COALESCE(task_id,''), COALESCE(origin_message_id,''), created_at
+	COALESCE(task_id,''), COALESCE(origin_message_id,''), created_at,
+ COALESCE((SELECT account_id FROM account_policies WHERE owner_kind='member' AND owner_id=channel_members.id),'')
 	FROM channel_members WHERE project_id=? AND channel_id=?`
 
 func scanMember(s scanner) (m domain.Member, err error) {
 	err = s.Scan(&m.ID, &m.ProjectID, &m.ChannelID, &m.Name, &m.Role, &m.ProviderID, &m.Model, &m.ThinkingLevel,
 		&m.Lifecycle, &m.CreatorID, &m.OwnerID, &m.Status, &m.JoinKind, &m.ProfileID, jsonInto(&m.Skills),
-		jsonInto(&m.Tools), &m.ToolRevision, &m.TaskID, &m.OriginMessageID, when(&m.CreatedAt))
+		jsonInto(&m.Tools), &m.ToolRevision, &m.TaskID, &m.OriginMessageID, when(&m.CreatedAt), &m.AssignedAccount.AccountID)
 	return
 }
 

@@ -73,7 +73,13 @@ export interface ScopeDeleteReceipt {
   audit_id: ID;
 }
 
+export interface AccountPolicy {
+  account_id: ID;
+  auth_revision?: number;
+}
+
 export interface ProfileInput {
+  account_policy?: AccountPolicy;
   name: string;
   role: string;
   provider_id: string;
@@ -92,6 +98,7 @@ export interface AgentProfile extends ProfileInput {
 }
 
 export interface MemberInput {
+  account_policy?: AccountPolicy;
   use_runner_model?: boolean;
   use_runner_thinking_level?: boolean;
   name?: string;

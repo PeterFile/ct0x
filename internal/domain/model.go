@@ -93,18 +93,20 @@ type ScopeDeleteReceipt struct {
 }
 
 type ProfileInput struct {
-	Name          string     `json:"name"`
-	Role          string     `json:"role"`
-	ProviderID    string     `json:"provider_id"`
-	Model         string     `json:"model,omitempty"`
-	ThinkingLevel string     `json:"thinking_level,omitempty"`
-	Skills        []string   `json:"skills,omitempty"`
-	Tools         []ToolName `json:"tools,omitempty"`
+	AccountPolicy *AccountPolicy `json:"account_policy,omitempty"`
+	Name          string         `json:"name"`
+	Role          string         `json:"role"`
+	ProviderID    string         `json:"provider_id"`
+	Model         string         `json:"model,omitempty"`
+	ThinkingLevel string         `json:"thinking_level,omitempty"`
+	Skills        []string       `json:"skills,omitempty"`
+	Tools         []ToolName     `json:"tools,omitempty"`
 }
 
 type AgentProfile struct {
-	ID          ID `json:"id"`
-	WorkspaceID ID `json:"workspace_id"`
+	AssignedAccount AccountPolicy `json:"-"`
+	ID              ID            `json:"id"`
+	WorkspaceID     ID            `json:"workspace_id"`
 	ProfileInput
 	CreatedAt  time.Time  `json:"created_at"`
 	UpdatedAt  time.Time  `json:"updated_at"`
@@ -134,6 +136,7 @@ const (
 )
 
 type MemberInput struct {
+	AccountPolicy          *AccountPolicy  `json:"account_policy,omitempty"`
 	UseRunnerThinkingLevel bool            `json:"use_runner_thinking_level,omitempty"`
 	UseRunnerModel         bool            `json:"use_runner_model,omitempty"`
 	Name                   string          `json:"name,omitempty"`
@@ -150,10 +153,11 @@ type MemberInput struct {
 }
 
 type Member struct {
-	ToolRevision int64 `json:"-"`
-	ID           ID    `json:"id"`
-	ProjectID    ID    `json:"project_id"`
-	ChannelID    ID    `json:"channel_id"`
+	AssignedAccount AccountPolicy `json:"-"`
+	ToolRevision    int64         `json:"-"`
+	ID              ID            `json:"id"`
+	ProjectID       ID            `json:"project_id"`
+	ChannelID       ID            `json:"channel_id"`
 	MemberInput
 	Status          MemberStatus `json:"status"`
 	JoinKind        JoinKind     `json:"join_kind"`

@@ -46,7 +46,7 @@ type Service struct {
 	reprobeMu          sync.Mutex
 	probeMu            sync.Mutex
 	providers          []domain.ProviderStatus
-	accountDefaults    atomic.Pointer[map[string]bool]
+	accountDefaults    atomic.Pointer[accountAdmission]
 	providerRuns       sync.Map
 	quotaChecks        sync.Map
 	nativeQuestions    sync.Map
@@ -129,7 +129,7 @@ func (s *Service) update(ctx context.Context, fn func(domain.Transaction, *[]dom
 	s.commit.Lock()
 	defer s.commit.Unlock()
 	var events []domain.Event
-	var defaults map[string]bool
+	var defaults *accountAdmission
 	if err := s.db.Update(ctx, func(tx domain.Transaction) error {
 		if err := fn(executionTransaction{Transaction: tx, executionRoots: executionRoots{service: s}}, &events); err != nil {
 			return err
@@ -139,10 +139,15 @@ func (s *Service) update(ctx context.Context, fn func(domain.Transaction, *[]dom
 			if err != nil {
 				return err
 			}
-			defaults = make(map[string]bool)
+			defaults = &accountAdmission{primary: map[string]bool{}, ready: map[domain.ID]string{}, available: map[string]bool{}}
 			for _, account := range accounts {
-				if account.Default && !account.Paused {
-					defaults[account.ProviderID] = true
+				if account.Paused {
+					continue
+				}
+				defaults.ready[account.ID] = account.ProviderID
+				defaults.available[account.ProviderID] = true
+				if account.Default {
+					defaults.primary[account.ProviderID] = true
 				}
 			}
 		}
@@ -151,7 +156,7 @@ func (s *Service) update(ctx context.Context, fn func(domain.Transaction, *[]dom
 		return err
 	}
 	if defaults != nil {
-		s.accountDefaults.Store(&defaults)
+		s.accountDefaults.Store(defaults)
 	}
 	for _, event := range events {
 		s.events.Publish(event)

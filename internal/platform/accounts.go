@@ -13,13 +13,26 @@ import (
 )
 
 func (s *Service) ProviderAccounts(ctx context.Context) ([]domain.ProviderAccountStatus, error) {
-	accounts, err := view(ctx, s, domain.Reader.ProviderAccounts)
+	assignments := make(map[domain.ID][]domain.AccountAssignment)
+	accounts, err := view(ctx, s, func(r domain.Reader) ([]domain.ProviderAccount, error) {
+		accounts, err := r.ProviderAccounts()
+		if err != nil || len(accounts) == 0 {
+			return accounts, err
+		}
+		refs, err := r.AccountAssignments()
+		for _, ref := range refs {
+			assignments[ref.AccountID] = append(assignments[ref.AccountID], ref)
+		}
+		return accounts, err
+	})
 	if err != nil {
 		return nil, err
 	}
 	result := make([]domain.ProviderAccountStatus, 0, len(accounts))
 	for _, a := range accounts {
-		result = append(result, s.accountStatus(ctx, a))
+		status := s.accountStatus(ctx, a)
+		status.Assignments = assignments[a.ID]
+		result = append(result, status)
 	}
 	return result, nil
 }
@@ -221,6 +234,15 @@ func (s *Service) RemoveProviderAccount(ctx context.Context, id domain.ID, revis
 		peers, err := accountPeers(tx, a)
 		if err != nil {
 			return a, err
+		}
+		refs, err := tx.AccountAssignments()
+		if err != nil {
+			return a, err
+		}
+		for _, ref := range refs {
+			if ref.Fixed && ref.AccountID == id {
+				return a, domain.Problem{Code: domain.Conflict, Message: "请先切换固定使用此账号的成员和模板"}
+			}
 		}
 		if err := orderAccounts(tx, peers, 0, false); err != nil {
 			return a, err

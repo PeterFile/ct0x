@@ -4,6 +4,17 @@ import "agentworkspace/internal/domain"
 
 func (s *Service) executionRoute(r domain.Reader, node *executionNode, member domain.Member) (domain.ExecutionRoute, error) {
 	route := domain.ExecutionRoute{ProviderID: member.ProviderID, Model: member.Model, ThinkingLevel: member.ThinkingLevel}
+	if selected := member.AssignedAccount.AccountID; selected != "" {
+		account, err := r.ProviderAccount(selected)
+		if err != nil {
+			return route, err
+		}
+		if node.ID != s.defaultNode || account.ProviderID != member.ProviderID || account.Paused || account.AuthRevision <= 0 || domain.AccountHome(s.cfg.DataDir, selected) == "" {
+			return route, domain.PreconditionFailed
+		}
+		route.AccountID, route.AccountRevision = selected, account.AuthRevision
+		return route, nil
+	}
 	if node.ID != s.defaultNode {
 		return route, nil
 	}
@@ -37,7 +48,7 @@ func (s *Service) bindRoute(req *domain.RunRequest, route domain.ExecutionRoute)
 }
 
 func (s *Service) localAdmission(status domain.ProviderStatus) domain.ProviderStatus {
-	if defaults := s.accountDefaults.Load(); defaults != nil && (*defaults)[status.ID] {
+	if defaults := s.accountDefaults.Load(); defaults != nil && defaults.primary[status.ID] {
 		status.Account = domain.AccountNotRequired
 	}
 	return status

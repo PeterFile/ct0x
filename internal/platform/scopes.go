@@ -130,6 +130,7 @@ func (s *Service) SaveProfile(ctx context.Context, id domain.ID, in domain.Profi
 	if strings.TrimSpace(in.Name) == "" || in.ProviderID == "" || !validMemberTools(in.Tools) {
 		return domain.AgentProfile{}, domain.Invalid
 	}
+	in.AccountPolicy = s.checkAccountSelection(ctx, in.AccountPolicy)
 	key := id
 	if key == "" {
 		key = "workspace"
@@ -155,6 +156,17 @@ func (s *Service) SaveProfile(ctx context.Context, id domain.ID, in domain.Profi
 		if in.Tools == nil {
 			in.Tools = profile.Tools
 		}
+		assigned, err := resolveAssignment(tx, in.ProviderID, profile.AssignedAccount, in.AccountPolicy)
+		if err != nil {
+			return profile, err
+		}
+		profile.AssignedAccount = assigned
+		if in.AccountPolicy != nil {
+			if err := tx.SaveAccountPolicy("profile", profile.ID, assigned); err != nil {
+				return profile, err
+			}
+		}
+		in.AccountPolicy = nil
 		profile.ProfileInput = in
 		profile.UpdatedAt = now()
 		emit(events, domain.EventProfile, domain.Scope{}, profile.ID)
@@ -255,6 +267,9 @@ func saveMember(tx domain.Transaction, scope domain.Scope, id, creator domain.ID
 		if profile.ArchivedAt != nil && id == "" {
 			return member, domain.Conflict
 		}
+		if id == "" && in.AccountPolicy == nil && (in.ProviderID == "" || in.ProviderID == profile.ProviderID) {
+			member.AssignedAccount = profile.AssignedAccount
+		}
 		if err := fillProfile(&in, profile); err != nil {
 			return member, err
 		}
@@ -277,11 +292,36 @@ func saveMember(tx domain.Transaction, scope domain.Scope, id, creator domain.ID
 		return member, domain.Invalid
 	}
 	in.UseRunnerModel, in.UseRunnerThinkingLevel = false, false
+	assigned, err := resolveAssignment(tx, in.ProviderID, member.AssignedAccount, in.AccountPolicy)
+	if err != nil {
+		return member, err
+	}
+	if assigned.AccountID != "" {
+		project, err := tx.Project(scope.ProjectID)
+		if err != nil {
+			return member, err
+		}
+		local, err := tx.DefaultExecutionNode()
+		if err != nil {
+			return member, err
+		}
+		if project.NodeID != local {
+			return member, domain.Problem{Code: domain.Invalid, Message: "本机账号无法用于其他执行节点"}
+		}
+	}
+	if in.AccountPolicy != nil || id == "" && assigned.AccountID != "" {
+		if err := tx.SaveAccountPolicy("member", member.ID, assigned); err != nil {
+			return member, err
+		}
+	}
+	member.AssignedAccount = assigned
+	in.AccountPolicy = nil
 	member.MemberInput = in
 	return member, tx.SaveMember(member)
 }
 
 func (s *Service) SaveMember(ctx context.Context, scope domain.Scope, id domain.ID, in domain.MemberInput, m domain.Mutation) (domain.Member, error) {
+	in.AccountPolicy = s.checkAccountSelection(ctx, in.AccountPolicy)
 	return mutateScope(ctx, s, "save_member:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Member, error) {
 		kind := domain.ManualJoin
 		if in.ProfileID != "" {

@@ -137,6 +137,12 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
                 <button type="button" disabled={busy} onClick={() => setPanel({ kind: "manage", account: account.id })}>取消</button>
               </div>
             </div>}
+            {!!account.assignments?.length && <details className="account-assignments">
+              <summary>{account.assignments.filter(item => item.kind === "member").length} 位成员使用此账号</summary>
+              {account.assignments.map(item => <div key={item.kind + item.owner_id}>
+                {item.kind === "profile" ? "模板" : item.channel} · {item.name} · {item.fixed ? "固定使用" : "跟随默认"}
+              </div>)}
+            </details>}
           </article>;
         })}
       </section>;
