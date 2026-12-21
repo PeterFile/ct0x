@@ -2,13 +2,13 @@ import { useState } from "react";
 import { PromoteSkill, SkillEditor } from "./SkillForms";
 import { useSkillDraft } from "./skill-draft";
 import { SkillRecord, skillLabel, skillSource } from "./SkillRecord";
-import { useCatalog } from "../../api/queries";
+import { ExperienceMessages } from "./ExperienceMessages";
 import { formatDateTime } from "../../ui/format";
 import { ExperienceEvidence } from "./ExperienceEvidence";
 import { personChoices } from "./PeoplePicker";
 import "./experience-list.css";
 import type {
-  Decision, ExperienceInput, Message, MessageResult, ProjectExperience, RetireExperienceInput,
+  ExperienceInput, MessageResult, ProjectExperience, RetireExperienceInput,
   Scope, ShareExperienceInput, SkillSnapshot, Task, WorkReport,
 } from "../../api/types";
 import {
@@ -162,68 +162,6 @@ function SourceSelect<T extends { id: string }>({ name, label, items, selected, 
     <option value="">请选择</option>
     {options.map(item => <option key={item.id} value={item.id}>{describe(item)}</option>)}
   </select></label>;
-}
-
-function ExperienceMessages({ scope, context, retiring }: { scope: Scope; context: PanelContext; retiring?: boolean }) {
-  const channel = channelPath(scope);
-  const [subarea, setSubarea] = useState("");
-  const tasks = useCatalog<Task>(channel + "/tasks", context.revision, context.request);
-  const locations = new Map([["", "主频道"]]);
-  for (const task of tasks.data ?? []) {
-    if (task.project_id === scope.project_id && task.channel_id === scope.channel_id) {
-      locations.set(task.id, `${task.title} · ${task.id.slice(0, 8)}`);
-    }
-  }
-  const history = usePage<Message>(context, query(channel + "/history", { subarea_id: subarea }));
-  const [original, setOriginal] = useState<Message>();
-  const [confirmed, setConfirmed] = useState<Message>();
-  const messages = (history.data?.items ?? []).filter(message => message.project_id === scope.project_id &&
-    message.channel_id === scope.channel_id && (message.subarea_id ?? "") === subarea);
-  const policyReplies = new Map<string, Message>();
-  for (const message of messages) {
-    if (message.sender_id === "user" && message.source_kind === "local_user_policy" && message.reply_to_message_id) {
-      policyReplies.set(message.id, message);
-    }
-  }
-  const receiptPath = scope.channel_id && policyReplies.size ? query("/api/v1/me/pending-decisions", {
-    status: "answered", project_id: scope.project_id, channel_id: scope.channel_id,
-  }) : "";
-  const receipts = useCatalog<Decision>(receiptPath, context.revision, context.request);
-  const verifiedAnswers = new Set<string>();
-  for (const receipt of receipts.data ?? []) {
-    if (!receipt.answer_message_id) continue;
-    const message = policyReplies.get(receipt.answer_message_id);
-    if (message && receipt.status === "answered" && receipt.project_id === scope.project_id &&
-      receipt.channel_id === scope.channel_id &&
-      receipt.source_message_id === message.reply_to_message_id && receipt.answer_text === message.content) {
-      verifiedAnswers.add(message.id);
-    }
-  }
-  const originals = messages.filter(message => message.source_kind !== "local_user_policy" || verifiedAnswers.has(message.id));
-  const confirmations = originals.filter(message => message.sender_id === "user" &&
-    (message.source_kind === "local_user_chat" || message.source_kind === "local_user_policy"));
-  function describe(message: Message) {
-    const author = message.sender_id === "user" ? "你" : context.members.find(member => member.id === message.sender_id)?.name ?? "系统或成员";
-    const text = message.content.trim().replace(/\s+/g, " ").slice(0, 120);
-    const location = message.subarea_id ?? "";
-    const origin = location === subarea ? "" : `${locations.get(location) ?? "子区"} · `;
-    return `${origin}${author} · ${text}`;
-  }
-  return <>
-    <Select label="消息位置" name="subarea_id" selected={subarea} onChange={setSubarea} options={[...locations]} />
-    {tasks.error && <p role="alert">{tasks.error}</p>}
-    {retiring ?
-      <SourceSelect name="retirement_message_id" label="停用决定消息" items={confirmations} selected={confirmed}
-        onPick={setConfirmed} describe={describe} required /> : <>
-        <SourceSelect name="original_message_id" label="原始消息" items={originals} selected={original} onPick={setOriginal} describe={describe} required />
-        <SourceSelect name="confirmation_message_id" label="确认消息" items={confirmations} selected={confirmed} onPick={setConfirmed} describe={describe} />
-      </>}
-    {receiptPath && <Data data={receipts.data} error={receipts.error}>{null}</Data>}
-    <Data {...history} label="来源消息">
-      {(!receiptPath || receipts.data) && !(retiring ? confirmations : originals).length && <p>此页没有可选的来源消息。</p>}
-    </Data>
-    {history.controls}
-  </>;
 }
 
 function ProvenanceFields({ scope, context }: { scope: Scope; context: PanelContext }) {

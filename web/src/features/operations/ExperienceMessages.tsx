@@ -1,0 +1,124 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import { useCatalog } from "../../api/queries";
+import type { Decision, Message, Scope, Task } from "../../api/types";
+import { formatDateTime } from "../../ui/format";
+import { channelPath, Data, query, Select, usePage, type PanelContext } from "./shared";
+import "./experience-messages.css";
+
+type Candidate = { message: Message; location: string; author: string };
+
+function MessageChoice({ name, label, items, selected, onPick, location, error, required, focus }: {
+  name: string; label: string; items: Candidate[]; selected?: Candidate; onPick: (item?: Candidate) => void;
+  location: string; error?: string; required?: boolean; focus?: boolean;
+}) {
+  const select = useRef<HTMLSelectElement>(null);
+  const options = selected && !items.some(item => item.message.id === selected.message.id) ? [selected, ...items] : items;
+  useLayoutEffect(() => { select.current?.setCustomValidity(error || ""); }, [error]);
+  return <div className="experience-choice">
+    <label>{label}
+      <select ref={select} name={name} required={required} autoFocus={focus} aria-invalid={!!error || undefined}
+        value={selected?.message.id ?? ""} onChange={event => onPick(options.find(item => item.message.id === event.currentTarget.value))}>
+        <option value="">{required ? "请选择" : "不添加"}</option>
+        {options.map(({ message, location: origin, author }) => {
+          const prefix = (message.subarea_id || "") !== location ? origin + " · " : "";
+          const text = Array.from(message.content.trim().replace(/\s+/g, " ") || "无文字内容");
+          const limit = selected?.message.id === message.id ? 24 : 120;
+          return <option key={message.id} value={message.id}>
+            {prefix}{author} · {text.slice(0, limit).join("")}{text.length > limit && "…"}
+          </option>;
+        })}
+      </select>
+    </label>
+    {selected && <details key={selected.message.id}>
+      <summary>{selected.location} · 核对原文</summary>
+      <p>{selected.author} · <time dateTime={selected.message.created_at}>{formatDateTime(selected.message.created_at)}</time></p>
+      <p className="experience-source-text">{selected.message.content || "无文字内容"}</p>
+    </details>}
+    {error && <p role="alert">{error}</p>}
+  </div>;
+}
+
+function useSourceCatalog<T>(path: string, context: PanelContext) {
+  const [attempt, setAttempt] = useState(0);
+  const revision = context.revision + attempt;
+  const result = useCatalog<T>(path, revision, context.request);
+  const current = result.revision === revision;
+  return { loading: !!path && !current, data: current && !result.error ? result.data : undefined,
+    error: current ? result.error : undefined, retry: () => setAttempt(count => count + 1) };
+}
+
+export function ExperienceMessages({ scope, context, retiring }: { scope: Scope; context: PanelContext; retiring?: boolean }) {
+  const channel = channelPath(scope);
+  const [subarea, setSubarea] = useState("");
+  const [original, setOriginal] = useState<Candidate>();
+  const [confirmed, setConfirmed] = useState<Candidate>();
+  const [adding, setAdding] = useState(false);
+  const tasks = useSourceCatalog<Task>(channel + "/tasks", context);
+  const locations = new Map([["", "主频道"]]);
+  for (const task of tasks.data ?? []) {
+    if (task.project_id === scope.project_id && task.channel_id === scope.channel_id) {
+      locations.set(task.id, `${task.title} · ${task.id.slice(0, 8)}`);
+    }
+  }
+  if (subarea && !locations.has(subarea)) locations.set(subarea, "子区 · " + subarea.slice(0, 8));
+  const history = usePage<Message>(context, query(channel + "/history", { subarea_id: subarea }), undefined, true,
+    "下一页消息", "回到消息首页");
+  const messages = (history.data?.items ?? []).filter(message => message.project_id === scope.project_id &&
+    message.channel_id === scope.channel_id && (message.subarea_id || "") === subarea);
+  const policy = (message: Message) => message.source_kind === "local_user_policy";
+  const checking = [...messages, ...[original, confirmed].flatMap(item => item ? [item.message] : [])]
+    .some(message => policy(message) && message.sender_id === "user" && message.reply_to_message_id);
+  const receipts = useSourceCatalog<Decision>(scope.channel_id && checking ? query("/api/v1/me/pending-decisions", {
+    status: "answered", project_id: scope.project_id, channel_id: scope.channel_id,
+  }) : "", context);
+  const answers = new Map<string, Decision>();
+  for (const receipt of receipts.data ?? []) {
+    if (receipt.answer_message_id && receipt.status === "answered" && receipt.project_id === scope.project_id &&
+      receipt.channel_id === scope.channel_id) answers.set(receipt.answer_message_id, receipt);
+  }
+  function verified(message: Message) {
+    if (!policy(message)) return true;
+    const answer = answers.get(message.id);
+    return message.sender_id === "user" && !!message.reply_to_message_id && !!answer &&
+      answer.source_message_id === message.reply_to_message_id && answer.answer_text === message.content;
+  }
+  const originals = messages.filter(verified).map(message => ({
+    message, location: locations.get(subarea)!,
+    author: message.sender_id === "user" ? "你" : context.members.find(member => member.id === message.sender_id)?.name || "系统或成员",
+  }));
+  const confirmations = originals.filter(({ message }) => message.sender_id === "user" &&
+    (message.source_kind === "local_user_chat" || policy(message)));
+  function issue(item?: Candidate) {
+    if (item && !verified(item.message)) return receipts.loading ? "正在核验已选答复。" : "已选答复未通过核验，请重试或改选消息。";
+  }
+  const early = original && confirmed && confirmed.message.sequence < original.message.sequence;
+  const ready = history.data && !history.error && !history.loading && !receipts.loading && !receipts.error;
+  return <div className="experience-messages">
+    <Select label="消息位置" name="subarea_id" selected={subarea} onChange={setSubarea} options={[...locations]} />
+    {tasks.error && <div className="button-row" role="alert">
+      <span>子区选项可能不全，{tasks.error}</span>
+      <button className="button-link" type="button" onClick={tasks.retry}>重新读取消息位置</button>
+    </div>}
+    {retiring ? <>
+      <MessageChoice name="retirement_message_id" label="停用决定消息" items={confirmations} selected={confirmed}
+        location={subarea} error={issue(confirmed)} onPick={setConfirmed} required />
+      <p>请选择你发出的决定消息或已核验的答复。</p>
+    </> : <>
+      <MessageChoice name="original_message_id" label="原始消息" items={originals} selected={original}
+        location={subarea} error={issue(original)} onPick={setOriginal} required />
+      {adding ? <MessageChoice name="confirmation_message_id" label="确认消息" items={confirmations} selected={confirmed}
+        location={subarea} error={issue(confirmed) || (early ? "确认消息不能早于原始消息。" : undefined)} onPick={setConfirmed} focus /> :
+        <button type="button" className="button-link" onClick={() => setAdding(true)}>添加确认消息（选填）</button>}
+    </>}
+    {receipts.loading && <p role="status">正在核验本人答复…</p>}
+    {receipts.error && <div className="button-row" role="alert">
+      <span>无法核验本人答复，{receipts.error}</span>
+      <button type="button" className="button-link" onClick={receipts.retry}>重新核验本人答复</button>
+    </div>}
+    <Data {...history} label="来源消息">
+      {ready && !(retiring ? confirmations : originals).length &&
+        <p>{retiring ? "此页没有可选的本人决定消息。" : "此页没有可选的来源消息。"}</p>}
+    </Data>
+    {history.controls}
+  </div>;
+}
