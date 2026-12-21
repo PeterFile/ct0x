@@ -31,6 +31,7 @@ export interface PanelContext {
   receiptGroup?: ReactNode;
   focusedDecision?: string;
   taskDrafts?: TaskDrafts;
+  taskChannelName?: string;
   messageRevision?: number;
   changesAccessRevision?: number;
   onDiscussTask?: (task: Pick<Task, "id" | "title">) => void;
@@ -326,8 +327,9 @@ export function RecordAuthor({ members, id, at, label }: { members: Member[]; id
   </header>;
 }
 
-export function RecordView({ listLabel, toolbar, detailLabel, createLabel, showCreateLabel, selected, onSelect, list, children }: {
+export function RecordView({ listLabel, toolbar, detailLabel, createLabel, createStatus, showCreateLabel, selected, onSelect, list, children }: {
   showCreateLabel?: boolean;
+  createStatus?: string;
   listLabel: string; toolbar?: ReactNode; detailLabel: string; createLabel?: string; selected?: string | null;
   onSelect: (value?: string | null) => void; list: ReactNode; children: ReactNode;
 }) {
@@ -335,10 +337,12 @@ export function RecordView({ listLabel, toolbar, detailLabel, createLabel, showC
   const detailRef = useRef<HTMLElement>(null);
   const previous = useRef(selected);
   const trigger = useRef<HTMLButtonElement>(null);
+  const create = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (previous.current === selected) return;
+    const fromDraft = previous.current === null;
     previous.current = selected;
-    const fallback = listRef.current?.querySelector<HTMLInputElement>('input[type="search"]:enabled') ?? listRef.current;
+    const fallback = (fromDraft && create.current) || listRef.current?.querySelector<HTMLInputElement>('input[type="search"]:enabled') || listRef.current;
     const target = selected !== undefined ? detailRef.current : trigger.current?.isConnected && !trigger.current.disabled ? trigger.current : fallback;
     target?.focus({ preventScroll: true });
     target?.scrollIntoView?.({ block: selected !== undefined ? "start" : "nearest" });
@@ -348,9 +352,9 @@ export function RecordView({ listLabel, toolbar, detailLabel, createLabel, showC
       onClickCapture={event => { trigger.current = (event.target as Element).closest("button"); }}>
       <div className="page-heading">
         {toolbar ?? <h3>{listLabel}</h3>}
-        {createLabel && (toolbar && !showCreateLabel ? <button type="button" className="icon-button" aria-label={createLabel} data-tip={createLabel} onClick={() => onSelect(null)}>
+        {createLabel && (toolbar && !showCreateLabel ? <button ref={create} type="button" className="icon-button" aria-label={createLabel} data-tip={createLabel} onClick={() => onSelect(null)}>
           <Icon name="plus" size={16} />
-        </button> : <button type="button" className="primary" onClick={() => onSelect(null)}>
+        </button> : <button ref={create} type="button" className="primary" onClick={() => onSelect(null)}>
           <Icon name="plus" size={16} /> {createLabel}
         </button>)}
       </div>
@@ -363,7 +367,7 @@ export function RecordView({ listLabel, toolbar, detailLabel, createLabel, showC
       <button type="button" className="ops-collapse button-ghost" onClick={() => onSelect(undefined)}>
         <Icon name="back" size={14} />{selected === null ? "退出新建" : "收起详情"}
       </button>
-      {selected === null && <h3>{createLabel}</h3>}
+      {selected === null && <h3>{createLabel}{createStatus && <small> · {createStatus}</small>}</h3>}
       {children}
     </section>}
   </div>;

@@ -5,6 +5,9 @@ import type { TaskSource } from "./TaskSources";
 export type TaskDraft = Omit<TaskInput, "requirement"> & {
   showOptions?: boolean;
   source?: TaskSource;
+  sourceOpen?: boolean;
+  preview?: string;
+  before?: string;
   scrollTop?: number;
   cursor?: { field: string; start: number; end: number };
   submitted?: string;
@@ -14,6 +17,10 @@ export type WorkDraft = WorkInput & {
   authority: string;
   submitted?: string;
 };
+
+export function hasTaskContent(draft?: TaskDraft) {
+  return !!draft && !!(draft.title || draft.description || draft.assignee_member_id || draft.kind === "coding" || draft.source || draft.preview);
+}
 
 function createTaskDrafts() {
   const items = new Map<string, TaskDraft>();
@@ -53,7 +60,7 @@ function createTaskDrafts() {
 
 export function useTaskDrafts() {
   const [drafts] = useState(createTaskDrafts);
-  useSyncExternalStore(drafts.subscribe, () => drafts.items.size, () => 0);
+  useSyncExternalStore(drafts.subscribe, () => Array.from(drafts.items.values()).filter(hasTaskContent).length, () => 0);
   return drafts;
 }
 

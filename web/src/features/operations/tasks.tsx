@@ -7,17 +7,17 @@ import { formatDateTime, formatShortDateTime } from "../../ui/format";
 import { DecisionCard } from "../inbox/Inbox";
 import type {
   Attempt, AttemptInput, ChannelTodo, Decision, Member, Scope,
-  Task, TaskDetails, TaskInput,
+  Task, TaskDetails,
 } from "../../api/types";
 import {
-  badgeTone, channelPath, Data, Facts, Field, Form, id, memberOptions, optional,
-  projectPath, RecordView, Select, Submit, timestamp, usePage, useRead, type PanelContext, type Write,
+  badgeTone, channelPath, Data, Facts, Field, Form, id, optional,
+  projectPath, RecordView, Submit, timestamp, usePage, useRead, type PanelContext, type Write,
 } from "./shared";
 import { useCatalog } from "../../api/queries";
 import "../chat/channel-todos.css";
 import { taskStates, taskStatusLabel, taskStatusState } from "./task-status";
-import { useTaskDrafts, type TaskDraft, type TaskDrafts } from "./task-draft";
-import { summarizeTaskSourceTitle, TaskSourceLink, TaskSourcePicker } from "./TaskSources";
+import { hasTaskContent, useTaskDrafts, type TaskDrafts } from "./task-draft";
+import { CreateTaskForm } from "./CreateTaskForm";
 import { taskActivity, TaskParticipants, TaskTimeline } from "./TaskTimeline";
 import { WorkInputs } from "./WorkInputs";
 import { TaskCollaboration } from "./task-collaboration";
@@ -102,7 +102,8 @@ export function Tasks({ context, write }: ViewProps) {
   const todos = useCatalog<ChannelTodo>(channel + "/todos", todoRevision, context.request);
   const localDrafts = useTaskDrafts();
   const drafts = context.taskDrafts ?? localDrafts;
-  const [selected, setSelected] = useState<string | null | undefined>(context.focusedTask ?? (!context.readOnly && !context.focusedDecision && drafts.items.has(createPath) ? null : undefined));
+  const pendingDraft = useSyncExternalStore(drafts.subscribe, () => hasTaskContent(drafts.items.get(createPath)));
+  const [selected, setSelected] = useState<string | null | undefined>(context.focusedTask ?? (!context.readOnly && !context.focusedDecision && pendingDraft ? null : undefined));
   const [keyword, setKeyword] = useState("");
   const search = useRef<HTMLInputElement>(null);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
@@ -224,7 +225,7 @@ export function Tasks({ context, write }: ViewProps) {
     : undefined;
 
   return <><RecordView listLabel="任务列表" detailLabel={selected ? "任务详情" : "新建任务"} createLabel={context.readOnly ? undefined : "新建任务"} showCreateLabel={!!empty}
-    selected={selected} onSelect={setSelected} toolbar={
+    createStatus={pendingDraft ? "未提交" : undefined} selected={selected} onSelect={setSelected} toolbar={
       <div className="task-list-toolbar">
         <div className="task-list-search">
           <Icon name="search" size={14} />
@@ -285,123 +286,6 @@ export function Tasks({ context, write }: ViewProps) {
       if (reason === "escape") trigger?.focus({ preventScroll: true });
     }}
   />}</>;
-}
-
-function CreateTaskForm({ context, write, path, drafts, onSelect }: ViewProps & {
-  path: string; drafts: TaskDrafts; onSelect: (id?: string) => void;
-}) {
-  const draft = useSyncExternalStore(drafts.subscribe, () => drafts.items.get(path)) ?? { title: "" };
-  const form = useRef<HTMLFormElement>(null);
-  const discard = useRef<HTMLDialogElement>(null);
-  const { assignee_member_id: assignee } = draft;
-  const people = context.members.filter(member => !member.task_id && member.status === "active");
-  const members = memberOptions(people);
-  const missingMember = assignee && !members.some(([key]) => key === assignee);
-  const canSubmit = !!draft.title.trim() && !missingMember;
-
-  useLayoutEffect(() => {
-    const panel = form.current?.closest<HTMLElement>("#channel-context");
-    if (!panel) return;
-    const saved = drafts.items.get(path);
-    const cursor = saved?.cursor;
-    if (cursor) {
-      const field = form.current?.elements.namedItem(cursor.field);
-      if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) field.setSelectionRange(cursor.start, cursor.end);
-    }
-    panel.scrollTop = saved?.scrollTop ?? 0;
-    const remember = () => {
-      const entry = drafts.items.get(path);
-      if (entry) entry.scrollTop = panel.scrollTop;
-    };
-    panel.addEventListener("scroll", remember);
-    return () => panel.removeEventListener("scroll", remember);
-  }, [drafts.items, path]);
-
-  function change(values: Partial<TaskDraft>) {
-    drafts.save(path, { ...draft, submitted: undefined, ...values });
-  }
-
-  async function submit() {
-    if (write.busy || !canSubmit) return;
-    const body: TaskInput = {
-      title: draft.title.trim(), description: draft.description?.trim() || undefined,
-      kind: draft.kind ?? "general", assignee_member_id: assignee || undefined,
-    };
-    drafts.save(path, { ...draft, submitted: JSON.stringify(body) });
-    const result = await write.send<Task>(path, "POST", body, "子区已创建。");
-    if (result && drafts.clear(path, body) && form.current) onSelect(result.id);
-  }
-
-  const taskOptions = <details className="task-create-options" open={!!draft.showOptions}>
-    <summary onClick={event => {
-      event.preventDefault();
-      change({ showOptions: !draft.showOptions, submitted: draft.submitted });
-    }}><Icon name="settings" size={15} />说明、类型和负责人</summary>
-    <div className="task-create-options-body">
-      <label>说明与约束<textarea name="description" value={draft.description ?? ""} onChange={event => change({ description: event.target.value })} /></label>
-      <Select name="kind" label="任务类型" options={[["general", "通用"], ["coding", "编码"]]} selected={draft.kind ?? "general"}
-        onChange={kind => change({ kind: kind === "coding" ? "coding" : "general" })} />
-      <small>独立工作树用于分开编辑。文件和命令权限由 CLI 管理。</small>
-      <Select people={people} name="assignee_member_id" label="负责成员" selected={assignee ?? ""} placeholder="频道默认接话人"
-        options={missingMember ? [[assignee, context.loadingMembers ? "正在核对成员…" : "原成员不可用"], ...members] : members}
-        onChange={id => change({ assignee_member_id: id })} />
-    </div>
-  </details>;
-
-  return <form className="task-create" ref={form} onBlur={event => {
-    const field = event.target;
-    const entry = drafts.items.get(path);
-    if (entry && (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) && field.name &&
-      field.selectionStart !== null && field.selectionEnd !== null) {
-      entry.cursor = { field: field.name, start: field.selectionStart, end: field.selectionEnd };
-    }
-  }} onSubmit={event => {
-    event.preventDefault();
-    void submit();
-  }}>
-    <div className="task-create-card">
-      <TaskSourcePicker context={context} onPick={({ id, sequence, content }) => {
-        const next: Partial<TaskDraft> = {
-          title: summarizeTaskSourceTitle(content),
-          source: { id, sequence },
-        };
-        if (!draft.description?.trim()) {
-          next.description = content.trim();
-        }
-        change(next);
-        form.current?.querySelector<HTMLInputElement>('input[name="title"]')?.focus();
-      }} />
-      <label>任务目标<input name="title" value={draft.title} required placeholder="要完成什么？" onChange={event => change({ title: event.target.value })} /></label>
-      <TaskSourceLink context={context} source={draft.source} />
-      <small className="task-create-hint">创建后将在子区开始工作。未指定负责人时由频道默认接话人负责。</small>
-    </div>
-    {taskOptions}
-    {missingMember && !context.loadingMembers && <p className="ui-callout" data-tone="danger" role="alert">负责成员已不可用，请重新选择或改用频道默认接话人。</p>}
-    <div className="button-row task-create-actions">
-      <button type="button" className="button-secondary" disabled={write.busy} onClick={() => discard.current?.showModal()}>丢弃草稿</button>
-      <Submit busy={write.busy || !canSubmit} label="创建任务" primary />
-    </div>
-    <dialog ref={discard} className="ui-dialog task-discard-dialog" aria-label="丢弃任务草稿"
-      onClick={event => { if (event.target === event.currentTarget) discard.current?.close(); }}>
-      <header className="ui-dialog-header">
-        <h3>丢弃任务草稿？</h3>
-        <button type="button" className="icon-button" aria-label="关闭丢弃草稿" onClick={() => discard.current?.close()}>
-          <Icon name="close" size={16} />
-        </button>
-      </header>
-      <div className="ui-dialog-body">
-        <p>丢弃后无法恢复。聊天草稿将保留。</p>
-      </div>
-      <footer className="ui-dialog-footer">
-        <button type="button" className="button-secondary" onClick={() => discard.current?.close()}>继续编辑</button>
-        <button type="button" className="danger-solid" onClick={() => {
-          discard.current?.close();
-          drafts.clear(path);
-          onSelect();
-        }}>确认丢弃</button>
-      </footer>
-    </dialog>
-  </form>;
 }
 
 function useActivityScroll(last: string | undefined, question: string | undefined, tools: boolean) {

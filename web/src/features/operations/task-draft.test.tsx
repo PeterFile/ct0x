@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../../App";
+import { pendingWrites, request } from "../../api/client";
 import { stubDialogMethods } from "../../test/dialog";
 import OperationsPanel from ".";
 import type { ApiRequest } from "./shared";
@@ -10,9 +11,25 @@ stubDialogMethods();
 afterEach(() => vi.unstubAllGlobals());
 
 const goal = "核对导出字段顺序";
-const submit = () => screen.getByRole("button", { name: "创建任务" });
+const submit = () => screen.getByRole("button", { name: "创建并开始" });
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 const change = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } });
+
+it.each([{ channel_id: "other" }, { title: "不同的任务" }, { assignee_member_id: "unknown" }, { id: "" }])(
+  "创建回执不匹配时保留相同请求，不能清理错误目标 %j", async overrides => {
+    localStorage.clear();
+    const path = "/api/v1/projects/p/channels/c/subareas";
+    const body = { title: goal, assignee_member_id: "one" };
+    const task = { ...body, id: "task", project_id: "p", channel_id: "c" };
+    const calls = vi.fn().mockResolvedValueOnce(Response.json({ ...task, ...overrides })).mockResolvedValueOnce(Response.json(task));
+    vi.stubGlobal("fetch", calls);
+    await expect(request(path, { method: "POST", body })).rejects.toMatchObject({ status: 0 });
+    expect(pendingWrites()).toHaveLength(1);
+    await expect(request(path, pendingWrites()[0])).resolves.toEqual(task);
+    expect(pendingWrites()).toHaveLength(0);
+    expect(calls.mock.calls[1][1].headers["Idempotency-Key"]).toBe(calls.mock.calls[0][1].headers["Idempotency-Key"]);
+  },
+);
 
 async function start() {
   localStorage.clear();
@@ -129,7 +146,7 @@ it("恢复时成员已失效，保留文本并要求修正，不提交失效数�
   change("负责成员", "");
   expect(submit()).toBeEnabled();
   fireEvent.click(submit());
-  await screen.findByText("子区已创建。");
+  await screen.findByText("子区已创建 · " + goal);
   expect(writes).toHaveLength(1);
   expect(writes[0].path).toBe("/api/v1/projects/studio/channels/chat/subareas");
   expect(writes[0].body).toStrictEqual({ title: goal, kind: "general" });
@@ -227,7 +244,8 @@ it("从频道原话填写时将简短摘要填入目标、完整原话写入空�
   expect(screen.getByLabelText("说明与约束")).toHaveValue(first.content);
 
   change("说明与约束", "保留手动编辑的约束");
-  fireEvent.change(select, { target: { value: "m2" } });
+  fireEvent.click(screen.getByText("从频道原话填写"));
+  fireEvent.change(await screen.findByLabelText("本频道中你发过的消息"), { target: { value: "m2" } });
   click("填入任务目标");
   expect(screen.getByLabelText("任务目标")).toHaveValue("核查导出接口超时原因");
   expect(screen.getByLabelText("说明与约束")).toHaveValue("保留手动编辑的约束");

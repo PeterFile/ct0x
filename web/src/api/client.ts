@@ -1,4 +1,4 @@
-import type { Attachment, ErrorResponse, MessageInput, MessageResult, Scope, ScopeDeleteReceipt, TaskWorkInput, WorkInput } from "./types";
+import type { Attachment, ErrorResponse, MessageInput, MessageResult, Scope, ScopeDeleteReceipt, Task, TaskInput, TaskWorkInput, WorkInput } from "./types";
 
 export type RequestOptions = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; key?: string; signal?: AbortSignal };
 export type ApiRequest = <T>(path: string, options?: RequestOptions) => Promise<T>;
@@ -138,6 +138,16 @@ function checkWorkInputReceipt(write: Write, result: unknown) {
   }
 }
 
+function checkSubareaReceipt(write: Write, result: unknown) {
+  if (write.method !== "POST" || !/^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/subareas$/.test(write.path)) return;
+  const task = result as Task | undefined;
+  const body = write.body as TaskInput | undefined;
+  if (!task?.id || !body?.title || channelPath(task) + "/subareas" !== write.path || task.title !== body.title ||
+      (body.assignee_member_id && task.assignee_member_id && task.assignee_member_id !== body.assignee_member_id)) {
+    throw new ApiError(0, { code: "unavailable", message: "创建回执与原请求不符，请核对频道和任务目标。" });
+  }
+}
+
 export const request: ApiRequest = async <T>(path: string, options: RequestOptions = {}): Promise<T> => {
   const { method = "GET", body, key, signal } = options;
   if (method === "GET") return fetchJSON<T>(path, options);
@@ -154,6 +164,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     checkDeleteReceipt(write, value);
     checkMessageReceipt(write, value);
     checkWorkInputReceipt(write, value);
+    checkSubareaReceipt(write, value);
     record(write, true);
     return value;
   }, error => {

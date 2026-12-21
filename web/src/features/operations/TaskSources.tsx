@@ -1,4 +1,4 @@
-import { useState } from "react";
+import type { TaskDraft } from "./task-draft";
 import { Icon } from "../../Icon";
 import type { Message, Scope } from "../../api/types";
 import { channelPath, Data, Select, usePage, type PanelContext } from "./shared";
@@ -58,38 +58,53 @@ export function TaskSourceLink({ context, source }: {
   if (!source || !scope?.channel_id) return null;
   const origin = { project_id: scope.project_id, channel_id: scope.channel_id, message_id: source.id };
   return <small className="task-source-link">
-    <span>目标取自原话 #{source.sequence}</span>
-    {context.onMessageJump && <button type="button" className="button-link" onClick={() => context.onMessageJump?.(origin)}>回看原话</button>}
+    草稿来源 · {context.onMessageJump ? <button type="button" className="button-link" onClick={() => context.onMessageJump?.(origin)}>
+      回看原话 #{source.sequence}
+    </button> : `原话 #${source.sequence}`}
   </small>;
 }
 
-export function TaskSourcePicker({ context, onPick }: {
+function excerpt(content: string) {
+  const text = Array.from(content.trim().replace(/\s+/g, " "));
+  return text.length > 40 ? text.slice(0, 40).join("") + "…" : text.join("");
+}
+
+export function TaskSourcePicker({ context, draft, change, onPick }: {
   context: PanelContext;
+  draft: TaskDraft;
+  change: (values: Partial<TaskDraft>) => void;
   onPick: (message: Message) => void;
 }) {
   const scope = context.scope as Scope;
-  const [open, setOpen] = useState(false);
-  const [selected, setSelected] = useState("");
+  const open = !!draft.sourceOpen;
   const page = usePage<Message>({ ...context, revision: context.messageRevision ?? context.revision },
-    open ? channelPath(scope) + "/history?limit=20" : "");
+    open ? channelPath(scope) + "/history?limit=20" : "", draft.before, true, "下一页消息", "回到最新一页");
   const messages = page.data?.items.filter(message => message.sender_id === "user" && message.source_kind === "local_user_chat" &&
     message.channel_id === scope.channel_id && message.project_id === scope.project_id && message.content.trim()) ?? [];
-  const source = messages.find(message => message.id === selected);
-  return <details className="task-source" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary><Icon name="thread" size={14} /><span>从频道原话填写</span></summary>
+  const source = messages.find(message => message.id === draft.preview);
+  const updated = draft.title.trim() ? "替换已有目标" : "填入目标";
+  const description = draft.description?.trim() ? "保留现有说明" : "同时将原文填入说明";
+  return <details className="task-source" open={open}>
+    <summary onClick={event => {
+      event.preventDefault();
+      change({ sourceOpen: !open, submitted: draft.submitted });
+    }}><Icon name="thread" size={14} /><span>从频道原话填写</span></summary>
     {open && <div className="task-source-body">
       <Data {...page} label="频道原话">
         {messages.length ? <div className="ws-stack">
-          <Select label="本频道中你发过的消息" name="source" selected={source?.id ?? ""} onChange={setSelected}
-            options={messages.map(message => [message.id, `#${message.sequence} · ${message.content.trim().replace(/\s+/g, " ").slice(0, 100)}`])}
+          <Select label="本频道中你发过的消息" name="source" selected={source?.id ?? ""}
+            onChange={preview => change({ preview, before: page.before })}
+            options={messages.map(message => [message.id, `#${message.sequence} · ${excerpt(message.content)}`])}
             placeholder="选择一条消息" />
-          {source && <p className="ops-prose task-source-preview">{source.content}</p>}
+          {source && source.content !== excerpt(source.content) && <p tabIndex={0} className="ops-prose task-source-preview">{source.content}</p>}
+          {source && <small>{updated}，{description}。</small>}
           <div className="button-row">
-            <button type="button" className="button-secondary" disabled={!source} onClick={() => source && onPick(source)}>填入任务目标</button>
+            <button type="button" className="button-secondary" disabled={!source || page.loading}
+              onClick={() => source && onPick(source)}>填入任务目标</button>
           </div>
         </div> : <p className="muted">本页没有你发过的文字消息。</p>}
-        {page.controls}
       </Data>
+      {page.controls}
     </div>}
   </details>;
 }
