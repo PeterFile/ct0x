@@ -87,7 +87,7 @@ async function openWorktreeReview(
   fireEvent.click(await screen.findByRole("button", { name: "修复导出 · 已完成" }));
   fireEvent.click(await screen.findByRole("button", { name: "任务管理" }));
   fireEvent.click(await screen.findByText("执行记录与工作树"));
-  fireEvent.click(await screen.findByRole("button", { name: "查看变更" }));
+  fireEvent.click(await screen.findByRole("button", { name: "查看本轮变更" }));
   const dialog = within(await screen.findByRole("dialog", { name: "审阅工作树变更" }));
   return { request, endpoint, dialog };
 }
@@ -139,7 +139,7 @@ async function showDiscardAttempts(attempts: Attempt[], routes: Parameters<typeo
 }
 
 async function openDiscardDialog() {
-  fireEvent.click(await screen.findByRole("button", { name: "丢弃工作树" }));
+  fireEvent.click(await screen.findByRole("button", { name: "丢弃工作树 · 先核对范围" }));
   return within(await screen.findByRole("dialog", { name: "丢弃工作树" }));
 }
 
@@ -203,13 +203,50 @@ describe("工作树丢弃", () => {
     expect(dialog.getByRole("button", { name: "关闭丢弃确认" })).toBeEnabled();
   });
 
+  it("同版本同时间的执行按轮次区分，只释放选中的已完成工作树", async () => {
+    const done = { ...discardAttempt(), id: "done-suffix" };
+    const unknown = { ...discardAttempt("unknown"), id: "live-suffix" };
+    const endpoint = project + "/attempts/done-suffix/release-worktree";
+    const request = await showDiscardAttempts([done, unknown], {
+      ["POST " + endpoint]: { ...done, worktree: { state: "released" } },
+    });
+    const card = within(await screen.findByRole("article", { name: "执行 done-suffix · 已完成" }));
+    const live = within(screen.getByRole("article", { name: "执行 live-suffix · 结果未知" }));
+    expect(card.getByText("任务版本 3")).toBeVisible();
+    expect(card.getByText("立即申请，检查通过后移除")).toBeVisible();
+    expect(live.getByRole("button", { name: "查看本轮变更" })).toBeVisible();
+    expect(live.queryByRole("button", { name: /释放|丢弃|取消/ })).toBeNull();
+    fireEvent.click(card.getByRole("button", { name: "安全释放工作树" }));
+    expect(await card.findByText("工作树 · 已释放")).toBeVisible();
+    expect(card.queryByRole("button", { name: /释放|丢弃|查看/ })).toBeNull();
+    expect(live.getByText("工作树 · 使用中")).toBeVisible();
+    expect(request.mock.calls.filter(([, options]) => options?.method === "POST")).toEqual([
+      [endpoint, { method: "POST", body: null }],
+    ]);
+  });
+
+  it.each(["cancel_requested", "aborted"] as const)("取消仅操作本轮，按实际 %s 回执说明阶段", async state => {
+    const current = discardAttempt("starting");
+    const endpoint = project + "/attempts/discard-attempt/cancel";
+    const request = await showDiscardAttempts([current], {
+      ["POST " + endpoint]: { ...current, state, cancel_requested_at: created_at },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "请求取消本轮执行" }));
+    expect(await screen.findByText(state === "aborted" ? "本轮已终止。" : "本轮取消请求已提交，等待执行终态回执。")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "请求取消本轮执行" })).toBeNull();
+    expect(screen.getByText(/请求取消于/)).toBeVisible();
+    expect(request.mock.calls.filter(([, options]) => options?.method === "POST")).toEqual([
+      [endpoint, { method: "POST", body: null }],
+    ]);
+  });
+
   it("保护正在执行、等待取消和结果未知的工作树", async () => {
     const states = ["starting", "running", "cancel_requested", "unknown"] as const;
     const attempts = states.map(state => ({ ...discardAttempt(state), id: state }));
     const request = await showDiscardAttempts(attempts);
 
-    expect(await screen.findAllByRole("button", { name: "查看变更" })).toHaveLength(states.length);
-    expect(screen.queryByRole("button", { name: "丢弃工作树" })).toBeNull();
+    expect(await screen.findAllByRole("button", { name: "查看本轮变更" })).toHaveLength(states.length);
+    expect(screen.queryByRole("button", { name: "丢弃工作树 · 先核对范围" })).toBeNull();
     expect(request.mock.calls.some(([path]) => path.endsWith("/worktree/discard"))).toBe(false);
   });
 
@@ -287,7 +324,7 @@ describe("运维面板出站请求", () => {
       ["GET " + path]: task,
       ["GET " + path + "/attempts"]: { ...empty, items: [{ id: "previous", state: "failed" }] },
       ["GET " + path + "/work-inputs"]: empty,
-      ["POST " + path + "/attempts"]: { state: "starting" },
+      ["POST " + path + "/attempts"]: { ...channelScope, id: "attempt-new", task_id: "task", state: "starting" },
     });
     const onClose = vi.fn();
     render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[member]} request={request as ApiRequest} onClose={onClose} />);
@@ -299,6 +336,7 @@ describe("运维面板出站请求", () => {
     fireEvent.click(await screen.findByRole("button", { name: "重试执行" }));
     await waitFor(() => expect(screen.getByText("执行记录与工作树").closest("details")).not.toHaveAttribute("open"));
     expect(screen.queryByText("执行状态：正在启动。")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("“修复导出”已发起新一轮执行。");
     expect(request).toHaveBeenCalledWith(path + "/attempts", {
       method: "POST", body: {},
     });

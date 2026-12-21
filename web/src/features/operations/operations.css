@@ -1053,30 +1053,10 @@
   padding-block-start: 14px;
   border-block-start: var(--border-rule);
 }
-.ops[data-section="tasks"] .task-item-card {
-  padding: 10px 12px;
-  background: var(--color-inset);
-  border: var(--border-rule);
-  border-radius: var(--radius-control);
-  gap: 8px;
-}
-.ops[data-section="tasks"] .task-item-card + .task-item-card {
-  padding-block-start: 10px;
-  border-block-start: var(--border-rule);
-}
 .ops[data-section="tasks"] .task-item-prose {
   font-size: var(--text-small);
   line-height: var(--leading-body);
   color: var(--color-text);
-}
-.task-item-card .ops-facts {
-  padding-top: 6px;
-  border-top: var(--border-rule);
-  font-size: var(--text-compact);
-}
-.task-item-card > .ops-facts:first-child {
-  padding-top: 0;
-  border-top: 0;
 }
 .ops[data-section="tasks"] .technical-facts {
   border-radius: var(--radius-control);

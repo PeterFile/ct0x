@@ -1,0 +1,39 @@
+.ops[data-section="tasks"] .attempt-record {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  color: var(--color-secondary);
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
+}
+.attempt-record :is(.attempt-heading, .attempt-files, .attempt-meta, .attempt-release) {
+  display: flex;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.attempt-record :is(.attempt-heading, .attempt-files) { justify-content: space-between; }
+.attempt-record .attempt-heading { color: var(--color-text); }
+.attempt-record .attempt-heading strong { font-weight: var(--weight-medium); }
+.attempt-record .attempt-meta, .attempt-record p {
+  margin: 0;
+  font-size: var(--text-compact);
+  font-variant-numeric: tabular-nums;
+}
+.attempt-record .attempt-time {
+  min-height: 26px;
+  padding-inline: 4px;
+  color: var(--color-muted);
+  border-color: transparent;
+  background: transparent;
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+}
+.attempt-record .attempt-time:hover { color: var(--color-heading); background: var(--color-hover); }
+.attempt-record .attempt-files > button { padding-inline: 4px; }
+.attempt-record .attempt-release span { color: var(--color-muted); font-size: var(--text-compact); }
+.attempt-record > button.danger { margin-top: 4px; }
+.attempt-record [data-tone="danger"] { color: var(--color-danger); }
+.attempt-record [data-tone="warning"], .attempt-record > [role="status"] { color: var(--color-warning); }
+.attempt-start { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; }
+.attempt-start small { font-size: var(--text-compact); color: var(--color-muted); }
