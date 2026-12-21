@@ -509,7 +509,8 @@ describe("原生工作台", () => {
     const input = await openChannel("支付", "规划");
     fireEvent.change(input, { target: { value: "准备修订计划" } });
     expect(screen.queryByText("文字频道")).toBeNull();
-    fireEvent.click(within(screen.getByRole("navigation", { name: "项目与频道" })).getByRole("button", { name: "折叠 支付" }));
+    fireEvent.click(within(screen.getByRole("navigation", { name: "项目与频道" })).getByRole("button", { name: "折叠其他频道 支付" }));
+    expect(screen.getByRole("button", { name: "展开频道 支付" })).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("button", { name: "告警" })).toBeNull();
     expect(screen.getByRole("button", { name: "规划" })).toHaveAttribute("aria-current", "page");
     fireEvent.click(screen.getByRole("button", { name: "结算" }));
@@ -1419,6 +1420,35 @@ it("同前缀项目在单列项目树中完整显示名称，重排后仍可清�
   expect(screen.getByRole("button", { name: "北辰创作室" })).toHaveTextContent("北辰创作室");
 });
 
+it("工作区名称和频道同时读取失败时各显示一次，分别重试不重置项目或发送内容", async () => {
+  const { reads, writes } = setup();
+  const fallback = globalThis.fetch;
+  const failed = new Set<string>();
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    const path = url.split("?")[0];
+    if ((path === base + "/workspace" || path === base + "/projects/p1/channels") && !failed.has(path)) {
+      failed.add(path);
+      return Response.json({ error: { code: "unavailable", message: "暂时不可用" } }, { status: 503 });
+    }
+    return fallback(url, init);
+  });
+  render(<App />);
+  const retry = await screen.findByRole("button", { name: "重新读取频道" });
+  expect(screen.getAllByRole("alert")).toHaveLength(2);
+  expect(screen.queryByText("此项目暂无频道")).toBeNull();
+  const total = () => reads.filter(url => url.split("?")[0] === base + "/projects").length;
+  const count = total();
+  fireEvent.click(screen.getByRole("button", { name: "重新读取工作区名称" }));
+  await screen.findByRole("heading", { name: "本机工作台" });
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(retry).toBeVisible();
+  fireEvent.click(retry);
+  await screen.findByText(message.content);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(total()).toBe(count);
+  expect(writes).toHaveLength(0);
+});
+
 it("按项目和频道标记待决及本地草稿，清空后及时移除", async () => {
   const { items } = setup();
   items.push({ ...decision("p1", "d3"), status: "withdrawn" }, decision("p1", "d4"));
@@ -1427,7 +1457,9 @@ it("按项目和频道标记待决及本地草稿，清空后及时移除", asyn
   const row = (name: string) => screen.getByRole("button", { name });
   await screen.findByText(message.content);
   expect(row("告警")).toHaveAccessibleDescription("2 项待决");
-  expect(row("规划")).toHaveAccessibleDescription("规划");
+  expect(row("规划")).toHaveAccessibleName("规划");
+  expect(row("规划")).not.toHaveAccessibleDescription();
+  expect(row("规划")).toHaveAttribute("data-tip", "规划");
   fireEvent.change(input, { target: { value: "核对草稿" } });
   expect(row("告警")).toHaveAccessibleDescription("2 项待决，聊天草稿");
   fireEvent.click(row("规划"));
@@ -1579,7 +1611,8 @@ it("频道保留默认接话人，不再提供目录授权或审批策略", asyn
     expect(tool).toHaveTextContent(/^$/);
   }
   const inboxButton = screen.getByRole("button", { name: "收件箱" });
-  expect(inboxButton).toHaveAttribute("data-tip", "收件箱");
+  expect(inboxButton).not.toHaveAttribute("data-tip");
+  expect(inboxButton).not.toHaveAttribute("title");
   expect(inboxButton).toHaveTextContent("收件箱");
   const sidebar = within(screen.getByRole("complementary", { name: "项目列表" }));
   expect(sidebar.queryByRole("region", { name: "项目资料" })).toBeNull();
