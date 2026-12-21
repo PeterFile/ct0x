@@ -294,6 +294,23 @@
 @media (max-width: 46rem) {
   .worktree-review-task .worktree-review-header { padding: 8px 12px; }
   .worktree-review-task .worktree-review-files { padding-block: 6px; gap: 4px; max-block-size: 19dvh; }
+  .worktree-review-task .worktree-review-header p {
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  .worktree-review-task .worktree-review-header p code { white-space: pre; }
+  .worktree-file-heading { padding: 6px 12px; }
+  .worktree-file-heading h3, .worktree-file-heading p {
+    overflow-x: auto;
+    white-space: pre;
+  }
+  .worktree-review-task .worktree-review-file-pages {
+    position: sticky;
+    bottom: -6px;
+    background: var(--color-aside);
+    padding-block: 3px;
+    gap: 2px 4px;
+  }
   .worktree-review-task .worktree-review-body { grid-template-rows: minmax(0, max-content) minmax(0, 1fr); }
   .worktree-review-task .worktree-review-body:has(.worktree-review-files) { grid-template-rows: fit-content(min(19dvh, 39%)) minmax(0, 1fr); }
 }
