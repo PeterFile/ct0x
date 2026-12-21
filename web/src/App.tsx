@@ -134,7 +134,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const chatUploads = useChatUploads();
   const [composerPositions] = useState(() => new Map<string, ComposerPosition>());
   const taskDrafts = useTaskDrafts();
-  const [focusedDecision, setFocusedDecision] = useState<string>();
+  const [focusedDecision, setFocusedDecision] = useState<Pick<Decision, "id" | "version">>();
   const [inbox, setInbox] = useState<{ focused?: Pick<Decision, "id" | "version">; prior: Element | null }>();
   const [origins, setOrigins] = useState<{
     selection: Selection; pane: typeof pane; panel?: ActivePanel; page?: GlobalPage; path: string;
@@ -376,7 +376,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setInbox({ focused, prior: document.activeElement });
   }
 
-  function jumpFromInbox(target: Scope & { subarea_id?: string }, message: string, decision?: string) {
+  function jumpFromInbox(target: Scope & { subarea_id?: string }, message: string, decision?: Pick<Decision, "id" | "version">) {
     if (!target.channel_id || !inbox) return;
     setOrigins([...origins, { selection, pane, panel, page, path, focusedMember, prior: inbox.prior, restorePosition: captureReadingPosition(location) }]);
     setInbox(undefined);
@@ -428,7 +428,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       return;
     }
     navigate(decision.project_id, decision.channel_id, decision.source_message_id, selection.channels, decision.subarea_id);
-    setFocusedDecision(decision.id);
+    setFocusedDecision({ id: decision.id, version: decision.version });
     setPanel("decisions");
   }
 
@@ -555,10 +555,11 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const operations = Operations && (page && page in globalOperations ? page as OperationsSection : scopedPage);
   const operationScope = operations === "changes" ? { project_id: projectId } : scope;
   const sessionRevision = operations === "sessions" ? projectRevision + channelRevision + Number(status === "live") : 0;
-  const pending = scopeArchived ? 0 : channelDecisions.length;
-  const pendingLabel = pending ? `${pending} 项可答` : undefined;
-  const unconfirmed = channelItems.length - pending;
-  const decisionSummary = decisions.error ? "待决读取失败" : [pendingLabel, unconfirmed ? `${unconfirmed} 项待确认` : ""].filter(Boolean).join(" · ");
+  const total = scopeArchived || decisions.error ? 0 : channelItems.length;
+  const pending = total ? channelDecisions.length : 0;
+  const pendingLabel = total ? `${pending} 项可答` : undefined;
+  const unconfirmed = total - pending;
+  const decisionSummary = unconfirmed ? `共 ${total} 项 · 可答 ${pending} · 待确认 ${unconfirmed}` : pendingLabel;
   const [countVisible, setCountVisible] = useState(false);
   const observeCount = useCallback((element: HTMLSpanElement | null) => {
     if (!element || typeof IntersectionObserver === "undefined") return;
@@ -587,30 +588,35 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         }}>
         <Icon name={key} size={16} />
         {sidebarPage === key && <span className="channel-tab-label">{scopeLabel}{label}</span>}
-        {key === "tasks" && pending > 0 && (sidebarPage !== "tasks" || !countVisible || !!unconfirmed) &&
-          <span className="channel-tab-count" aria-hidden="true">{pending}</span>}
+        {key === "tasks" && total > 0 && (sidebarPage !== "tasks" || !countVisible || !!unconfirmed) &&
+          <span className="channel-tab-count" aria-hidden="true">可答 {pending}</span>}
       </button>;
     })}
   </nav>;
-  const decisionGroup = scopeArchived ? null : decisions.error ? <p role="alert">待决读取失败：{decisions.error}</p> : channelItems.length ? <>
+  const decisionGroup = scopeArchived ? null : decisions.error ? <p role="alert">待答问题读取失败：{decisions.error}</p> : channelItems.length ? <>
     <div className="channel-todos">
       <button type="button" className="button-ghost channel-todos-toggle" aria-label="本频道待决"
-        aria-description={decisionSummary} aria-expanded={panel === "decisions"} onClick={() => setPanel(panel === "decisions" ? "tasks" : "decisions")}>
+        aria-description={decisionSummary} aria-expanded={panel === "decisions"} onClick={() => {
+          setFocusedDecision(undefined);
+          setPanel(panel === "decisions" ? "tasks" : "decisions");
+        }}>
         <Icon name="down" size={14} />
         <span className="channel-todos-title">待答问题</span>
         <span className="channel-todos-count" ref={observeCount}>{decisionSummary}</span>
       </button>
     </div>
-    {panel === "decisions" && <div className="ws-stack">
-      {channelItems.map(decision => <DecisionCard key={`${decision.id}:${decision.version}`} decision={decision} members={members.data}
-        task={decision.task_id ? taskById.get(decision.task_id) : undefined} focused={focusedDecision === decision.id} onAnswer={refreshDecisions} />)}
+    {panel === "decisions" && <div className="channel-questions">
+      {channelItems.map(decision => <DecisionCard key={`${decision.id}:${decision.version}`} decision={decision} members={members.data} collapsed
+        areaName={decision.subarea_id ? taskById.get(decision.subarea_id)?.title ?? summary.byPath.get(streamKey(path, decision.subarea_id))?.subarea_name : undefined}
+        task={decision.task_id ? taskById.get(decision.task_id) : undefined}
+        focused={focusedDecision?.id === decision.id && focusedDecision.version === decision.version} onAnswer={refreshDecisions} />)}
     </div>}
   </> : null;
   const operationPanel = Operations && operations ? <Operations key={`${operations}:${page ? "" : path}:${operations === "tasks" ? focusedTask?.ticket : ""}`} section={operations}
     navigation={page || !sidebarOpen ? undefined : navigation} decisionGroup={operations === "tasks" ? decisionGroup : undefined}
     receiptGroup={operations === "tasks" && scope?.channel_id && hasReceipts ? <ChannelReceipts key={path} scope={scope}
       members={members.data} revision={receiptRevision} onOrigin={reopenDecision} onAnswer={refreshDecisions} /> : null}
-    focusedDecision={panel === "decisions" ? focusedDecision : undefined}
+    focusedDecision={panel === "decisions" ? focusedDecision?.id : undefined}
     scope={page ? undefined : scope}
     members={page ? emptyMembers : members.data ?? emptyMembers}
     onTaskVisible={operations === "tasks" ? setDetailArea : undefined}
@@ -750,7 +756,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       {inbox ? <Inbox items={unresolved} count={actionable?.length ?? 0} waiting={waiting} error={decisions.error} revision={decisionRevision}
       receiptRevision={receiptRevision} messageRevision={inboxRevision} summary={summary} projects={availableProjects} loading={!unread.data} messageError={unread.error}
       focused={inbox.focused} onClose={() => history.back()} onRead={() => invalidate("inbox")} onJump={jumpFromInbox}
-      onOrigin={item => jumpFromInbox(item, item.answer_message_id ?? item.source_message_id, item.status === "open" ? item.id : undefined)}
+      onOrigin={item => jumpFromInbox(item, item.answer_message_id ?? item.source_message_id, item.status === "open" ? item : undefined)}
       onAnswer={refreshDecisions} feedback={answerNotice} /> : answerNotice || (reminder.items.length > 0 ? <section className="ws-decision-notice" aria-label="待决提醒">
       <div role="status">
         <button type="button" className="button-link" onMouseDown={event => event.preventDefault()}
@@ -854,7 +860,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           aria-expanded={false} aria-controls="channel-context" aria-description={pendingLabel}
           onClick={() => showSidebar("tasks")}>
           <Icon name="panelRight" size={16} />
-          {pending > 0 && <span className="notification-count">{pending}</span>}
+          {total > 0 && <span className="channel-tab-count" aria-hidden="true">可答 {pending}</span>}
         </button>}
       </nav>}
     </header>}

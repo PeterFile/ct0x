@@ -16,7 +16,7 @@ async page => {
   const departed = cards.filter({ hasText: /选择新负责人或取消/ });
   const edit = async target => {
     await target.waitFor();
-    if (await button(target, "作答").count()) await button(target, "作答").click();
+    await target.locator(".decision-title").click();
     await button(target, "提交答复").waitFor();
   };
   const answer = async target => {

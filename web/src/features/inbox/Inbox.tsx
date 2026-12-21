@@ -218,13 +218,16 @@ export function DecisionCard({ decision, task, members, inline, collapsed, areaN
   }
 
   const inbox = place === "inbox";
+  const list = place === "list" && collapsed;
+  const location = decision.subarea_id ? areaName ? `子区 · ${areaName}` : "来自子区" : "主频道";
   function edit() {
     onChoose?.();
     editor.edit();
   }
   const source = (origin || onOrigin) && <header className="decision-origin">
     {reminder && <strong className="inbox-reminder">本次提醒</strong>}
-    {inbox && decision.channel_id ? <span aria-description={origin}>{decision.subarea_id ? areaName || "来自子区" : "主频道"}</span> :
+    {list ? <span title={origin}>{location}</span> :
+      inbox && decision.channel_id ? <span aria-description={origin}>{decision.subarea_id ? areaName || "来自子区" : "主频道"}</span> :
       origin && <span><Icon name={decision.channel_id ? "hash" : "folder"} size={16} />{origin}</span>}
     {onOriginal && <button type="button" className="button-link" onClick={onOriginal}>查看原提问</button>}
     {onOrigin && (!onOriginal || !answered || receipt.answer_message_id && receipt.answer_message_id !== decision.source_message_id) &&
@@ -240,22 +243,24 @@ export function DecisionCard({ decision, task, members, inline, collapsed, areaN
     const selection = selectedOption?.label || choices?.join("、") || target;
     const unsent = selection || chosenMember || text || part?.text.trim() || part?.answers.some(answer => answer.text?.trim());
     const state = busy ? "正在提交答复…" : pending ? "答复待确认" : unsent ? [selection, "未提交"].filter(Boolean).join(" · ") : "待答";
-    return <Card ref={card} tabIndex={-1} className="decision-card decision-compact" aria-label={inbox ? origin : undefined}>
-      {!inline && source}
+    const chooseTitle = !pending && (inbox || list && !editor.duplicate);
+    const locate = editor.locate && !onOriginal && (place === "task" || place === "list" || place === "summary");
+    return <Card ref={card} tabIndex={-1} className="decision-card decision-compact" aria-label={inbox || list ? origin : undefined}>
+      {!inline && !list && source}
       <div className="decision-compact-row">
         {place !== "channel" && place !== "subarea" && <span className="decision-compact-author">{author}</span>}
+        {list && <span className="decision-location" title={origin}>{location}</span>}
         {(question.permission || handover) && <span className="decision-risk">{question.permission ? "单次操作确认" : "任务交接"}</span>}
-        {inbox && !pending ? <button type="button" className="decision-title" aria-description="展开并在收件箱作答"
+        {chooseTitle ? <button type="button" className="decision-title" aria-description={list ? "展开并在侧栏作答" : "展开并在收件箱作答"}
           disabled={busy} onClick={edit}>{question.text}<Icon name="down" size={14} /></button> :
           <strong>{question.text}</strong>}
         <span className="decision-compact-state">{state}</span>
       </div>
-      {(!inbox || pending) && <div className="decision-compact-actions">
-        {editor.locate && !onOriginal && (place === "task" || place === "list" || place === "summary") &&
-          <button type="button" className="button-link" onClick={editor.locate}>定位原题</button>}
-        <button type="button" className="button-link" disabled={busy} onClick={edit}>
+      {(!chooseTitle || locate) && <div className="decision-compact-actions">
+        {locate && <button type="button" className="button-link" onClick={editor.locate}>定位原题</button>}
+        {!chooseTitle && <button type="button" className="button-link" disabled={busy} onClick={edit}>
           {pending ? "核对原答复" : editor.duplicate ? "在此作答" : "作答"}
-        </button>
+        </button>}
       </div>}
       {failure && <p role="alert">{failure}</p>}
     </Card>;
