@@ -180,6 +180,8 @@
 }
 .worktree-review-stage code { white-space: pre-wrap; }
 .worktree-review-footer .worktree-blocked { color: var(--color-warning); }
+.worktree-direct-reason summary { font-size: var(--text-compact); color: var(--color-secondary); cursor: pointer; }
+.worktree-direct-reason p { padding-block: 4px; }
 .worktree-review-actions {
   display: flex;
   align-items: center;

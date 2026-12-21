@@ -465,6 +465,10 @@ describe("运维面板出站请求", () => {
     await dialog.findByText(advancedPreview.current_blocked);
     previewThreeWay(dialog);
     expect(await dialog.findByRole("alert")).toHaveTextContent("目标分支或合并版本不符");
+    const restriction = dialog.getByText("直接合回当前分支的限制");
+    expect(dialog.getByText(advancedPreview.current_blocked)).not.toBeVisible();
+    fireEvent.click(restriction);
+    expect(dialog.getByText(advancedPreview.current_blocked)).toBeVisible();
     expect(dialog.queryByLabelText("提交说明")).toBeNull();
     expect(dialog.getByRole("button", { name: "确认合回" })).toBeDisabled();
     expect(apply).not.toHaveBeenCalled();

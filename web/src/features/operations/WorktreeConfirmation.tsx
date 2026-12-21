@@ -42,7 +42,7 @@ export function WorktreeConfirmation({ value, update, blocked, busy, ready, merg
         const mode = event.currentTarget.value;
         if (mode === "current" || mode === "new_branch" || mode === "three_way") update({ ...value, mode });
       }}>
-        <option value="current" disabled={!!blocked}>合入当前分支</option>
+        <option value="current" disabled={!!blocked}>合入当前分支{blocked ? "（受限）" : ""}</option>
         <option value="new_branch">合入新分支{blocked ? "（推荐）" : ""}</option>
         <option value="three_way">尝试三方合并</option>
       </select>
@@ -52,7 +52,7 @@ export function WorktreeConfirmation({ value, update, blocked, busy, ready, merg
         onChange={event => update({ ...value, branch: event.currentTarget.value })} />
     </label>}
     <div id={modeHint} className={value.mode === "new_branch" ? "worktree-commit-message" : undefined}>
-      {blocked && <p className="worktree-blocked">{blocked}</p>}
+      {blocked && !threeWay && <p className="worktree-blocked">{blocked}</p>}
       {value.mode === "current" && !blocked && <p>将审阅版本合回 <code>{target}</code>。</p>}
       {value.mode === "new_branch" && <p id={nameHint}>新分支从审阅基线创建，源工作区保持原状。</p>}
       {threeWay && (error ? <p role="alert">三方预览失败：{error} 请重新读取变更或改选其他方式。</p> :
@@ -61,6 +61,10 @@ export function WorktreeConfirmation({ value, update, blocked, busy, ready, merg
           {merge.message && <span>{merge.message} </span>}可合入 <code>{target}</code>，仍需确认。
         </p> : <p role="alert">目标分支或合并版本不符，请重新读取变更。</p> :
         <p role="status" className="worktree-blocked">{merge.message || mergeNotices[merge.state]}</p>)}
+      {blocked && threeWay && <details className="worktree-direct-reason">
+        <summary>直接合回当前分支的限制</summary>
+        <p>{blocked}</p>
+      </details>}
     </div>
     {(!threeWay || ready) && <>
       <label><span>提交作者</span>
