@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Icon } from "../../Icon";
 import { useCatalog } from "../../api/queries";
 import { formatDateTime } from "../../ui/format";
+import { ExperienceEvidence } from "./ExperienceEvidence";
 import "./experience-list.css";
 import type {
   Decision, ExperienceInput, Message, MessageResult, ProjectExperience, RetireExperienceInput,
@@ -9,7 +10,7 @@ import type {
 } from "../../api/types";
 import {
   channelPath, Check, Data, Facts, Field, Form, id, memberOptions, optional, PickList,
-  projectPath, query, RecordView, ResourceScope, scopedQuery, Search, Select, Submit, TechnicalFacts, timestamp, usePage, useRead, value, type PanelContext, type Write,
+  projectPath, query, RecordView, ResourceScope, scopedQuery, Search, Select, Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 
 type ViewProps = { context: PanelContext; write: Write };
@@ -253,51 +254,11 @@ function ProvenanceFields({ scope, context }: { scope: Scope; context: PanelCont
   </details>;
 }
 
-function ExperienceReport({ context, scope, label, task, report }: {
-  context: PanelContext; scope: Scope; label: string; task: string; report: string;
-}) {
-  const [open, setOpen] = useState(false);
-  const path = channelPath(scope) + "/tasks/" + id(task) + "/reports/" + id(report);
-  const result = useRead<WorkReport>(context, open ? path : undefined);
-  const author = result.data?.author_id === "user" ? "你" : context.members.find(m => m.id === result.data?.author_id)?.name ?? "成员";
-  return <details onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>{label}</summary>
-    {open && <Data {...result} label="来源报告">
-      {result.data && <>
-        <p className="muted">{author} · {timestamp(result.data.created_at)}</p>
-        <p className="ops-prose">{result.data.report}</p>
-      </>}
-    </Data>}
-  </details>;
-}
-
 function ExperienceDetails({ item, path, context, write }: ViewProps & { item: ProjectExperience; path: string }) {
-  const retired = item.retirement;
-  const scope: Scope = { project_id: item.project_id, channel_id: item.channel_id };
-  function sourceMessage(label: string, message_id?: string) {
-    if (!message_id || !context.onMessageJump) return undefined;
-    return <button type="button" onClick={() => context.onMessageJump?.({ project_id: item.project_id, channel_id: item.channel_id, message_id })}>
-      {label}
-    </button>;
-  }
+  const scope = { project_id: item.project_id, channel_id: item.channel_id };
   return <>
-    <h3 className="ops-subject"><Icon name="experiences" size={24} />{item.problem}</h3><p className="ops-prose">{item.decision}</p>
-    <Facts rows={[
-      ["适用组件", item.component], ["适用版本", item.applicable_version], ["适用条件", item.conditions],
-      ["原始消息", sourceMessage("查看原始消息", item.original_message_id)],
-      ["确认消息", sourceMessage("查看确认消息", item.confirmation_message_id)], ["确认时间", timestamp(item.confirmed_at)], ["收录时间", timestamp(item.selected_at)],
-      ["停用时间", timestamp(item.retired_at)], ["停用消息", sourceMessage("查看停用消息", retired?.retirement_message_id)], ["替代版本", retired?.replacement_version],
-    ]} />
-    <TechnicalFacts rows={[
-      ["经验 ID", item.id], ["项目 ID", item.project_id], ["频道 ID", item.channel_id],
-      ["原始消息 ID", item.original_message_id], ["确认消息 ID", item.confirmation_message_id],
-      ["来源任务", item.task_id], ["来源报告", item.report_id],
-      ["停用任务", retired?.task_id], ["停用报告", retired?.report_id],
-    ]} />
-    {item.task_id && item.report_id &&
-      <ExperienceReport context={context} scope={scope} label="查看来源报告" task={item.task_id} report={item.report_id} />}
-    {retired?.task_id && retired.report_id &&
-      <ExperienceReport context={context} scope={scope} label="查看停用报告" task={retired.task_id} report={retired.report_id} />}
+    <ExperienceEvidence item={item} context={context} scope={scope} />
+    <ShareExperience item={item} scope={scope} path={path} context={context} write={write} />
     {!item.retired_at && <details><summary className="danger">停用经验</summary>
       <Form readOnly={!!context.readOnly} onSubmit={data => {
         const body: RetireExperienceInput = {
@@ -312,7 +273,6 @@ function ExperienceDetails({ item, path, context, write }: ViewProps & { item: P
         <Submit label="确认停用经验" busy={write.busy} tone="danger-solid" />
       </Form>
     </details>}
-    <ShareExperience item={item} scope={scope} path={path} context={context} write={write} />
   </>;
 }
 
