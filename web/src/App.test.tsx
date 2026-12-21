@@ -1893,7 +1893,7 @@ it("无待确认写入时只保留设置中的核对入口，工作区仅一个�
   expect(search).toHaveValue("技能");
   expect(within(modal).getByText("Enter")).toBeVisible();
   fireEvent.keyDown(search, { key: "Enter" });
-  expect(modal.querySelector(":scope > header strong")).toHaveTextContent("技能库");
+  expect(modal.querySelector(":scope > header strong")).toHaveTextContent("全局技能库");
   expect(search).toHaveValue("");
   expect(screen.getByRole("button", { name: "技能库" })).toHaveAttribute("aria-current", "page");
   fireEvent(modal, new Event("cancel", { cancelable: true }));

@@ -637,6 +637,23 @@
   border-color: transparent;
   color: var(--color-heading);
 }
+@media (pointer: coarse) {
+  .ops:is([data-section=skills], [data-section=experiences]) .ops-index .ops-search input {
+    height: 44px;
+    padding-inline-end: 48px;
+  }
+  .ops:is([data-section=skills], [data-section=experiences]) .ops-search input:has(+ button[type=button]) {
+    padding-inline-end: 92px;
+  }
+  .ops:is([data-section=skills], [data-section=experiences]) .ops-search .icon-button {
+    width: 44px;
+    height: 44px;
+    inset-inline-end: 0;
+  }
+  .ops:is([data-section=skills], [data-section=experiences]) .ops-search button[type=button] {
+    inset-inline-end: 44px;
+  }
+}
 .ops-timeline {
   list-style: none;
   display: grid;
