@@ -77,7 +77,8 @@ it("引用文件和历史任务时保留原话，不隐式指定执行任务", a
 it("同步到指定的活跃子区，断线后使用同一请求重试", async () => {
   const posted = setup();
   const row = within((await screen.findByText(message.content)).closest("article")!);
-  fireEvent.click(row.getByRole("button", { name: "同步到子区" }));
+  fireEvent.click(row.getByRole("button", { name: "消息操作" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "同步到子区" }));
   const choice = await screen.findByRole("button", { name: /新版导出/ });
   expect(screen.getByText("点选活跃子区即把原话发给负责人")).toBeVisible();
   expect(within(screen.getByRole("dialog")).getByText(message.content)).toBeVisible();
@@ -156,4 +157,7 @@ it.each([{ readOnly: true }, { subareaId: "active" }, { sourceKind: "member" }])
   setup(options);
   await screen.findByText(message.content);
   expect(screen.queryByRole("button", { name: "同步到子区" })).toBeNull();
+  fireEvent.click(button("消息操作"));
+  expect(screen.queryByRole("menuitem", { name: "同步到子区" })).toBeNull();
+  expect(screen.getByRole("menuitem", { name: "复制消息" })).toBeVisible();
 });

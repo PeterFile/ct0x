@@ -104,15 +104,16 @@ export function ReplyProgress({ message, steps, changes, memberLabel, waitingUnt
   const preview = waiting ? steps.tools?.slice(-12) : undefined;
   const inline = waiting || steps.state !== "succeeded" || !!steps.failed || !!steps.uncertain;
   const progress = <div className="reply-progress" role="group" aria-label="回复步骤">
-    <button type="button" className="reply-trace" aria-haspopup="dialog" data-tip="查看追踪" onClick={() => setTracing(true)}>
+    <button type="button" className="reply-trace" aria-haspopup="dialog" data-cropped={steps.cropped} onClick={() => setTracing(true)}>
       <span className="sr-only">查看追踪</span>
+      <span aria-hidden="true">追踪 ·</span>
       <span>{steps.cropped && "已记录 "}{steps.count} 个步骤{steps.cropped && "，部分省略"}</span>
       {!!steps.failed && <span className="reply-failed">{steps.failed} 个失败</span>}
       {!!steps.uncertain && <span className="reply-uncertain">{steps.uncertain} 个待核对</span>}
-      {steps.elapsed_ms !== undefined && <span>{duration(steps.elapsed_ms)}</span>}
+      {steps.elapsed_ms !== undefined && <span className={inline ? undefined : "sr-only"}>{duration(steps.elapsed_ms)}</span>}
       {statuses[steps.state] && <span>{statuses[steps.state]}</span>}
       {waiting && <span>等待回答</span>}
-      <Icon name="down" size={14} />
+      {inline && <Icon name="down" size={14} />}
     </button>
     {!!preview?.length && <>
       {preview.length < steps.count && <p>显示最近 {preview.length} 项，查看追踪可核对其余步骤。</p>}
