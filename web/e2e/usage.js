@@ -18,6 +18,13 @@ async page => {
   for (const text of ["14,566", "6,233", "1,527", "6,460", "346", "$0.023", "$0.00451", "$0.00063", "2 条"]) {
     await usage.getByText(text, { exact: true }).first().waitFor();
   }
+  const totals = usage.getByRole("group", { name: "累计用量" });
+  const costs = totals.locator(".usage-costs");
+  for (const [label, amount] of [["实际费用", "$0.023"], ["估算费用", "$0.00451"], ["订阅等价", "$0.00063"], ["费用未知", "2 条"]]) {
+    const value = await costs.getByText(label, { exact: true }).evaluate(el => el.nextElementSibling.textContent);
+    if (value !== amount) throw Error("费用或记录条数归属错误：" + label);
+  }
+  await totals.getByText("1 条记录未拆分缓存写入，已计入输入。").waitFor();
   if (await button(ledger, "定位消息").count() !== 5 || await button(ranking, /小雨/).count() !== 2) throw Error("同名成员或明细被合并");
   const chartBounds = await usage.getByRole("region", { name: "用量趋势" }).boundingBox();
   if ((await ranking.boundingBox()).x < chartBounds.x + chartBounds.width) throw Error("桌面排行未与趋势并排显示");
@@ -82,6 +89,13 @@ async page => {
   await page.screenshot({ path: "usage-mobile-summary.png" });
   await ledger.getByText("小雨 · atlas/large").first().click();
   await ledger.getByText("2,410", { exact: true }).waitFor();
+  const timestamp = ledger.locator("details[open] time").first();
+  await timestamp.click();
+  const raw = await timestamp.getAttribute("datetime");
+  if (!raw || !report.items.some(row => row.time === raw)) throw Error("明细时间不是原记录时间");
+  await page.getByRole("tooltip").filter({ hasText: raw }).waitFor();
+  await page.keyboard.press("Escape");
+  if (!await timestamp.isVisible() || !await usage.isVisible()) throw Error("关闭时间提示时退出了明细");
   await ledger.getByText("账号 · 本机配置", { exact: true }).first().waitFor();
   await button(ledger, "查看答复").waitFor();
   if (await usage.evaluate(region => region.scrollWidth > region.clientWidth)) throw Error("窄屏明细横向溢出");

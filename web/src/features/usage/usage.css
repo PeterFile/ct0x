@@ -303,6 +303,6 @@ details[open] > summary .usage-limits { display: none; }
   .usage-record > .usage-link { min-height: var(--control-height); }
 }
 @media (pointer: coarse) {
-  .usage-record > .usage-link, .usage-record .usage-time, .usage-record details > summary,
-  .session-usage > details > summary { min-height: 44px; }
+  .ops .usage-record .usage-link, .ops .usage-record .usage-time, .ops .usage-record details > summary,
+  .ops .session-detail .session-usage > details > summary { min-height: 44px; }
 }
