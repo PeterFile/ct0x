@@ -274,7 +274,8 @@ it("创建回执未知时区分原样重试与新草稿，返回保留筛选，�
   expect(button("创建并开始")).toBeDisabled();
   fireEvent.change(title, { target: { value: "核对清单" } });
   fireEvent.click(button("创建并开始"));
-  await screen.findByText(/再次提交将原样重试/);
+  expect(await screen.findByRole("alert")).toHaveTextContent(/再次提交将原样重试/);
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
   fireEvent.click(button("重试创建并开始"));
   await screen.findByText(/再次提交将原样重试/);
   expect(calls).toHaveLength(2);

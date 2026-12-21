@@ -1,6 +1,6 @@
 import { StatusMark, TaskMark } from "../operations/StatusMark";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { pendingWrites, readLocal, request, streamKey, writeLocal } from "../../api/client";
+import { ApiError, pendingWrites, readLocal, request, streamKey, writeLocal } from "../../api/client";
 import type { Decision, InboxChannel, Member, Task, SubareaInput } from "../../api/types";
 import { Avatar } from "../../Avatar";
 import { Icon } from "../../Icon";
@@ -137,12 +137,17 @@ function CreateSubarea({ context, onBack }: { context: SubareaContext; onBack: (
   const field = useId();
   const [draft, setDraft] = useState(() => readLocal<SubareaInput>(key, { title: "" }));
   const [restored] = useState(() => !!(draft.title.trim() || draft.description?.trim() || draft.assignee_member_id || draft.references?.length));
+  const [unknown, setUnknown] = useState(false);
   const write = useWrite(request, context.onRefresh);
   const names = recipientNames(context.members);
   const members = context.members.filter(item => !item.task_id && item.status === "active");
   const missing = draft.assignee_member_id && !members.some(item => item.id === draft.assignee_member_id);
   const form = useRef<HTMLFormElement>(null);
   const submitted = useRef<SubareaInput | null>(null);
+  const actions = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (submitted.current) actions.current?.scrollIntoView?.({ block: "nearest" });
+  }, [write.busy, unknown]);
   const body = creationBody(draft);
   const previous = pendingWrites().filter(write => write.path === path && write.method === "POST");
   const same = previous.some(write => JSON.stringify(write.body) === JSON.stringify(body));
@@ -156,7 +161,8 @@ function CreateSubarea({ context, onBack }: { context: SubareaContext; onBack: (
   async function create() {
     if (context.readOnly || missing || !draft.title.trim() || write.busy) return;
     submitted.current = body;
-    const task = await write.send<Task>(path, "POST", body, "");
+    setUnknown(false);
+    const task = await write.send<Task>(path, "POST", body, "", error => setUnknown(error instanceof ApiError && error.status === 0));
     if (!task) return;
     if (localStorage.getItem(key) === JSON.stringify(draft)) localStorage.removeItem(key);
     if (form.current?.closest("dialog")?.open) context.onOpen(task.id);
@@ -194,13 +200,13 @@ function CreateSubarea({ context, onBack }: { context: SubareaContext; onBack: (
     {(draft.references?.length ?? 0) >= 16 && <p role="status">已选满 16 项引用。移除一项后可继续添加。</p>}
     {write.busy ? <p role="status">正在等待创建回执。关闭不会撤回请求。{changed && "后改的引用只保留在草稿中。"}</p> :
       <>
-        {write.feedback}
-        {previous.length > 0 && <p className="subarea-pending">
+        {(!unknown || !previous.length) && write.feedback}
+        {previous.length > 0 && <p className="subarea-pending" role={unknown ? "alert" : "status"}>
           {same ? "原请求尚未确认。再次提交将原样重试。" : "本频道另有未确认的创建请求。提交当前草稿会另建子区。"}
           可在工作区设置的「写入待确认」里核对。
         </p>}
       </>}
-    <div className="button-row">
+    <div className="button-row" ref={actions}>
       {!draft.title.trim() && <small>填写名称后可创建</small>}
       <button type="button" disabled={write.busy} onClick={onBack}>返回列表</button>
       <button className="primary" disabled={write.busy || !draft.title.trim() || !!missing}>
