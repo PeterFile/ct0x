@@ -132,8 +132,12 @@ function checkCollaborationReceipt(write: Write, result: unknown) {
   const delegate = write.path.endsWith("/delegations");
   const body = write.body as DelegationInput & HandbackInput;
   const endpoint = delegate ? "/delegations" : "/handbacks";
-  if (!item?.id || !item.task_id || !item.author_turn_id || !item.assignment_id || !body ||
-      channelPath(item) + "/tasks/" + encodeURIComponent(item.task_id) + endpoint !== write.path ||
+  const matches = item?.task_id && channelPath(item) + "/tasks/" + encodeURIComponent(item.task_id) + endpoint === write.path;
+  if (matches && delegate && "status" in item && item.status === "budget_exhausted" && !item.id) {
+    record(write, true);
+    throw new ApiError(201, { code: "conflict", message: "委派未登记。" + (item.notice || "本次讨论预算已用尽。") });
+  }
+  if (!matches || !item.id || !item.author_turn_id || !item.assignment_id || !body ||
       (delegate ? !("delegate_member_id" in item) || !body.delegate_member_id || item.delegate_member_id !== body.delegate_member_id ||
         !body.question || item.question !== body.question :
         !("report" in item) || !body.report || item.kind !== "handback" || !item.coordinator_member_id || item.report !== body.report)) {

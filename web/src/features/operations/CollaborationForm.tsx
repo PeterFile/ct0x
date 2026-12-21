@@ -23,6 +23,7 @@ export function CollaborationForm({ members, coordinator, names, path, drafts, a
   const endpoint = path + (delegate ? "/delegations" : "/handbacks");
   const saved = useSyncExternalStore(drafts.subscribe, () => drafts.collaboration.get(endpoint));
   const [editing, setEditing] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [composing, setComposing] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -42,7 +43,7 @@ export function CollaborationForm({ members, coordinator, names, path, drafts, a
   const issue = !eligible ? "当前不能提交，已保留草稿。" :
     delegate && !selected ? (saved?.member ? "原协作成员已不可用，请重新选择。" : "请选择协作成员") :
       !trimmed ? "请填写" + required : encoder.encode(trimmed).length > limit ? required + "超过 " + limit + " 字节" : "";
-  const blocked = write.busy || checking || stale || !!issue || composing || unknown;
+  const blocked = write.busy || submitting || checking || stale || !!issue || composing || unknown;
 
   useLayoutEffect(() => {
     if (!focus.current) return;
@@ -58,6 +59,7 @@ export function CollaborationForm({ members, coordinator, names, path, drafts, a
   async function submit() {
     if (blocked || pending() || !name || !saved) return;
     const body: DelegationInput | HandbackInput = delegate ? { delegate_member_id: selected, question: trimmed } : { report: trimmed };
+    setSubmitting(true);
     update({ submitted: JSON.stringify(body) });
     const receipt = await write.send<WorkReport | WorkDelegation>(endpoint, "POST", body, result => {
       if (delegate) return `委派已登记 · ${name}。投递与回报请查委派记录。`;
@@ -65,6 +67,7 @@ export function CollaborationForm({ members, coordinator, names, path, drafts, a
       const person = actual && names.get(actual)?.recipient;
       return `工作已回交 · ${person || "接收人待核对"}。任务状态请查概览。`;
     });
+    setSubmitting(false);
     if (!receipt) return;
     drafts.clearCollaboration(endpoint, body);
     if (form.current) onSent();
@@ -100,7 +103,9 @@ export function CollaborationForm({ members, coordinator, names, path, drafts, a
       </button>
     </p> : issue && !checking && <p className="muted" role="status">{issue}</p>)}
     <div className="button-row">
-      <button type="submit" className="primary" disabled={blocked}>{delegate ? "委派工作" : "回交协调员"}</button>
+      <button type="submit" className="primary" disabled={blocked}>
+        {submitting ? delegate ? "正在登记委派…" : "正在回交…" : delegate ? "委派工作" : "回交协调员"}
+      </button>
       {!saved && <button type="button" className="button-link" onClick={() => { focus.current = true; setEditing(false); }}>收起</button>}
     </div>
   </form>;

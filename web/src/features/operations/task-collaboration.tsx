@@ -67,18 +67,22 @@ export function TaskCollaboration({ context, write, path, task, assigned, drafts
     ownerTurn.data?.state === "unknown" || ownerTurn.data?.state === "cancel_requested";
   const delegationNeedsNewAttempt = assigned && !ownerFrozen &&
     (terminatedDelegationOwnerState(currentAttempt?.state) || (hasOwnerTurn && terminatedDelegationOwnerState(ownerTurn.data?.state)));
-  const policy = useRead<Pick<Policy, "coordinator_member_id" | "enabled" | "allow_preparation" | "discussion_budget">>(context,
+  const policy = useRead<Policy>(context,
     hasOwnerTurn ? channelPath(task) + "/policy" : undefined);
   const coordinatorID = policy.data?.coordinator_member_id;
+  const allowed = policy.data?.allowed_worker_ids;
+  const permitted = (target: string) => !allowed?.length || allowed.includes(target);
+  const explicit = !!policy.data && !policy.data.id && task.mandate?.authority_kind === "local_user_explicit";
   const canHandBack = !context.readOnly && hasOwnerTurn && !ownerFrozen && !!coordinatorID && coordinatorID !== owner && context.members.some(member =>
     member.id === coordinatorID && member.status === "active" && !member.task_id);
-  const canDelegate = !context.readOnly && hasOwnerTurn && !ownerFrozen && !delegationNeedsNewAttempt && policy.data?.enabled === true &&
-    policy.data.allow_preparation === true && policy.data.discussion_budget > 0;
+  const canDelegate = !context.readOnly && hasOwnerTurn && !ownerFrozen && !delegationNeedsNewAttempt && (explicit ||
+    policy.data?.enabled === true && policy.data.allow_preparation === true && policy.data.discussion_budget > 0);
   const providersWithMCP = new Set<string>();
   for (const provider of providers.data ?? []) {
     if (provider.mcp_tool_route) providersWithMCP.add(provider.id);
   }
   const delegateMembers = canDelegate ? context.members.filter(member => member.status === "active" && member.id !== owner &&
+    permitted(member.id) &&
     member.provider_id && providersWithMCP.has(member.provider_id) &&
     (!member.task_id || member.task_id === task.id) &&
     memberAllowsTool(member, "handback_work")) : [];
@@ -87,9 +91,9 @@ export function TaskCollaboration({ context, write, path, task, assigned, drafts
     ownerTurn.loading || policy.loading));
   const authority = JSON.stringify([task.revision, task.mandate?.id, task.assignment?.id, owner, currentAttempt?.id, turnID]);
   const eligibility = hasOwnerTurn && !context.readOnly && !ownerFrozen && !delegationNeedsNewAttempt && policy.data;
-  const restriction = !eligibility ? "" : !eligibility.enabled ? "当前策略未开启协作委派。" :
-    !eligibility.allow_preparation ? "当前策略不允许发起委派。" :
-    eligibility.discussion_budget <= 0 ? "讨论预算已用尽，不能发起委派。" :
+  const restriction = !eligibility ? "" : !explicit && !eligibility.enabled ? "当前策略未开启协作委派。" :
+    !explicit && !eligibility.allow_preparation ? "当前策略不允许发起委派。" :
+    !explicit && eligibility.discussion_budget <= 0 ? "讨论预算已用尽，不能发起委派。" :
     providers.data && !delegateMembers.length ? "暂无具备回交能力的可用协作成员。" : "";
   const names = useMemo(() => recipientNames(context.members), [context.members]);
 
@@ -129,7 +133,10 @@ export function TaskCollaboration({ context, write, path, task, assigned, drafts
             <p className="muted">本页没有报告或回交记录</p>}
           {reports.controls}
         </Data>
-        <CollaborationForm coordinator={canHandBack ? coordinatorID : ""} path={path} names={names} drafts={drafts} write={write}
+        {canHandBack && !permitted(coordinatorID) && <p className="muted">
+          当前协调员 {names.get(coordinatorID)?.recipient} 不在频道允许的成员中，暂不能回交。
+        </p>}
+        <CollaborationForm coordinator={canHandBack && permitted(coordinatorID) ? coordinatorID : ""} path={path} names={names} drafts={drafts} write={write}
           authority={JSON.stringify([authority, coordinatorID])} checking={checking} onSent={reports.first} />
       </section>
     </div>}
