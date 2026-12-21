@@ -385,10 +385,14 @@
   color: var(--color-warning);
 }
 .message-decision span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   min-width: 0;
   overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
 }
 .message-decision:hover:not(:disabled) {
   background: var(--color-mark-bg);
@@ -441,6 +445,16 @@
   .message[data-grouped=true]:not(:has(> .message-actions > .reply-progress)) > .message-body,
   .member-notice > .message-body { padding-inline-end: 98px; }
   .message-actions:not(:has(> .reply-progress)) { grid-row: 2; margin-top: -3px; }
+  .message[data-grouped=true]:not(:has(> .message-actions > .reply-progress)) >
+    .message-body:has(> .chat-markdown > p:first-child):has(> .message-route, > .message-decision) {
+    padding-inline-end: 0;
+    &::before {
+      content: "";
+      float: inline-end;
+      width: 98px;
+      height: 25px;
+    }
+  }
   @container chat (min-width: 29rem) {
     .message:has(> .message-actions > .reply-progress) .message-body > header { padding-inline-end: 220px; }
     .message[data-grouped=true]:has(> .message-actions > .reply-progress) > .message-body { padding-inline-end: 220px; }
