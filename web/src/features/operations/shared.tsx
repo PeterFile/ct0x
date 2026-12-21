@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "../../Icon";
 import { formatDateTime, formatShortDateTime, statusTone } from "../../ui/format";
+import type { ExperiencePage, ExperienceShare } from "../chat/ExperienceNotice";
 import { PeoplePicker, type Choice, type Person } from "./PeoplePicker";
 import type { TaskDrafts } from "./task-draft";
-import type { ExperiencePage, ExperienceShare } from "../chat/ExperienceNotice";
 import type { Decision, ErrorResponse, Member, Page, Scope, Task, UnknownAttempt } from "../../api/types";
 
 type MessageOrigin = { project_id: string; channel_id: string; message_id: string; workInput?: PanelContext["returnInput"] };
