@@ -10,7 +10,7 @@ stubDialogMethods();
 afterEach(() => vi.unstubAllGlobals());
 
 const goal = "核对导出字段顺序";
-const submit = () => screen.getByRole("button", { name: "创建任务" });
+const submit = () => screen.getByRole("button", { name: "创建并开始" });
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 const change = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } });
 
@@ -129,7 +129,7 @@ it("恢复时成员已失效，保留文本并要求修正，不提交失效数�
   change("负责成员", "");
   expect(submit()).toBeEnabled();
   fireEvent.click(submit());
-  await screen.findByText("子区已创建。");
+  await screen.findByText("子区已创建 · " + goal);
   expect(writes).toHaveLength(1);
   expect(writes[0].path).toBe("/api/v1/projects/studio/channels/chat/subareas");
   expect(writes[0].body).toStrictEqual({ title: goal, kind: "general" });
@@ -227,7 +227,8 @@ it("从频道原话填写时将简短摘要填入目标、完整原话写入空�
   expect(screen.getByLabelText("说明与约束")).toHaveValue(first.content);
 
   change("说明与约束", "保留手动编辑的约束");
-  fireEvent.change(select, { target: { value: "m2" } });
+  fireEvent.click(screen.getByText("从频道原话填写"));
+  fireEvent.change(await screen.findByLabelText("本频道中你发过的消息"), { target: { value: "m2" } });
   click("填入任务目标");
   expect(screen.getByLabelText("任务目标")).toHaveValue("核查导出接口超时原因");
   expect(screen.getByLabelText("说明与约束")).toHaveValue("保留手动编辑的约束");

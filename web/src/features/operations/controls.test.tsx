@@ -153,7 +153,7 @@ it("任务只从同频道用户原话预填，编辑后再提交，失败时目�
   const title = screen.getByLabelText("任务目标");
   expect(title).toHaveValue(source.content);
   expect(title).toHaveFocus();
-  fireEvent.click(screen.getByRole("button", { name: "回看原话" }));
+  fireEvent.click(screen.getByRole("button", { name: "回看原话 #13" }));
   expect(jump).toHaveBeenCalledExactlyOnceWith({ ...scope, message_id: "source" });
   expect(screen.queryByRole("button", { name: "填入验收条件" })).toBeNull();
   expect(screen.queryByLabelText("验收条件")).toBeNull();
@@ -162,7 +162,7 @@ it("任务只从同频道用户原话预填，编辑后再提交，失败时目�
   fireEvent.change(screen.getByLabelText("说明与约束"), { target: { value: "保留旧版列顺序" } });
   fireEvent.change(screen.getByLabelText("任务类型"), { target: { value: "coding" } });
   expect(request.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(0);
-  fireEvent.click(screen.getByRole("button", { name: "创建任务" }));
+  fireEvent.click(screen.getByRole("button", { name: "创建并开始" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("任务未保存");
   const writes = request.mock.calls.filter(([, options]) => options?.method === "POST");
   expect(writes).toHaveLength(1);
