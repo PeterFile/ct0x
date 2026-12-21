@@ -54,6 +54,7 @@ it("引用文件和历史任务时保留原话，不隐式指定执行任务", a
   openReference();
   expect(screen.getByRole("searchbox", { name: "搜索项目文件" })).toHaveFocus();
   fireEvent.click(await screen.findByRole("button", { name: "项目原目录 · docs/说明.md" }));
+  expect(input).toHaveFocus();
   fireEvent.click(button("移除引用 项目原目录 · docs/说明.md"));
   openReference();
   fireEvent.click(await screen.findByRole("button", { name: "项目原目录 · docs/说明.md" }));
@@ -62,6 +63,7 @@ it("引用文件和历史任务时保留原话，不隐式指定执行任务", a
   expect(screen.getByRole("searchbox", { name: "搜索历史任务" })).toHaveFocus();
   fireEvent.change(screen.getByRole("searchbox", { name: "搜索历史任务" }), { target: { value: "旧版" } });
   fireEvent.click(await screen.findByRole("button", { name: /旧版导出/ }));
+  expect(input).toHaveFocus();
   fireEvent.click(button("发送"));
   const timeline = within(screen.getByRole("region", { name: "消息时间线" }));
   const row = within((await timeline.findByText("只讨论背景")).closest("article")!);

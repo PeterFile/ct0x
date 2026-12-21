@@ -235,6 +235,12 @@ export function Chat({
     if (seen && inbox) onRead?.(inbox);
   }, [seen, inbox?.through_message_id, onRead]);
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const returnFromReference = useRef(false);
+  useLayoutEffect(() => {
+    if (referenceOpen || !returnFromReference.current) return;
+    returnFromReference.current = false;
+    textarea.current?.focus({ preventScroll: true });
+  }, [referenceOpen]);
   useLayoutEffect(() => {
     const input = textarea.current;
     if (!positions || !input || readOnly) return;
@@ -916,12 +922,10 @@ export function Chat({
         </form>}
     </div>)}
     {referenceOpen && <ReferenceDialog path={path} subareaId={subareaId} selected={draft.references}
-      onClose={() => { setReferenceOpen(false); textarea.current?.focus(); }}
+      onClose={() => { returnFromReference.current = true; setReferenceOpen(false); }}
       onSelect={item => {
         storeDraft({ ...draft, references: [...(draft.references ?? []), item],
           quote: draft.quote?.answer?.automatic ? undefined : draft.quote });
-        setReferenceOpen(false);
-        textarea.current?.focus();
       }} />}
     {sync?.path === path && !readOnly && !subareaId && <SyncMessage names={names} path={path} message={sync.message} close={() => {
       setSync(undefined);
