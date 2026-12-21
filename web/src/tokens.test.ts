@@ -211,8 +211,10 @@ describe("design tokens and base cascade", () => {
     const operationsSource = readFileSync(resolve(root, "features/operations/operations.css"), "utf8");
 
     expect(extractCssBlock(shellSource, ".ui-dialog.ws-settings[open]")).toContain("background: var(--color-panel);");
+    expect(extractCssBlock(shellSource, ".ui-dialog.ws-settings[open]")).toContain("grid-template-columns: var(--settings-nav-width) minmax(0, 1fr);");
     expect(extractCssBlock(shellSource, ".ws-settings > header")).toContain("height: var(--header-height);");
     const navBlock = extractCssBlock(shellSource, ".ws-settings-nav");
+    expect(navBlock).toContain("width: var(--settings-nav-width);");
     expect(navBlock).toContain("background: var(--color-aside);");
     expect(navBlock).toContain("border-right: var(--border-rule);");
     expect(extractCssBlock(shellSource, ".settings-identity")).toContain("height: var(--header-height);");

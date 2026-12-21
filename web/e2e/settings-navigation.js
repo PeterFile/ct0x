@@ -48,6 +48,25 @@ async page => {
     const detail = section.getByRole("region", { name: label + "详情" });
     const back = button("返回" + label + "列表", detail);
     await detail.waitFor();
+    await section.evaluate(root => {
+      const frames = [];
+      const read = () => {
+        if (innerWidth === 896 && !root.inert) {
+          const split = root.querySelector('.ops-split[data-selected="true"]');
+          if (split) frames.push({
+            width: split.closest(".ops").getBoundingClientRect().width,
+            list: !!split.querySelector(".ops-index")?.getClientRects().length,
+            back: !!split.querySelector(".ops-return")?.getClientRects().length,
+          });
+        }
+        frame = requestAnimationFrame(read);
+      };
+      let frame = requestAnimationFrame(read);
+      root.finishSettingsCheck = () => {
+        cancelAnimationFrame(frame);
+        return frames;
+      };
+    });
     for (const width of [1500, 1120, 1024, 896, 704, 703, 390, 896]) {
       await size(width);
       if (await list.isVisible() === await back.isVisible()) throw Error(label + "列表和返回入口不互补 " + width);
@@ -75,6 +94,10 @@ async page => {
         await focused(section);
         if (page.url() !== url || !await detail.isVisible()) throw Error("跳过导航没有保留当前详情");
       }
+    }
+    const frames = await section.evaluate(root => root.finishSettingsCheck());
+    if (!frames.length || frames.some(frame => frame.list || !frame.back || Math.abs(frame.width - frames[0].width) > 1)) {
+      throw Error(label + "从单栏返回时导航占位不稳定 " + JSON.stringify(frames));
     }
     await back.press("Enter");
     await focused(first);

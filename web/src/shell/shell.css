@@ -421,10 +421,11 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
 }
 .archive-label { flex: none; color: var(--color-secondary); font-size: var(--text-meta); }
 .ui-dialog.ws-settings[open] {
+  --settings-nav-width: clamp(196px, 20vw, 224px);
   display: grid;
   width: min(1160px, 92vw);
   height: min(820px, 88dvh);
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: var(--settings-nav-width) minmax(0, 1fr);
   grid-template-rows: var(--header-height) minmax(0, 1fr);
   background: var(--color-panel);
 }
@@ -451,7 +452,7 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
 }
 .ws-settings-nav {
   grid-area: 1 / 1 / -1;
-  width: clamp(196px, 20vw, 224px);
+  width: var(--settings-nav-width);
   background: var(--color-aside);
   border-right: var(--border-rule);
   display: flex;
