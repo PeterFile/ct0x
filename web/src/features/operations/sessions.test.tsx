@@ -25,6 +25,56 @@ const report: UsageReport = {
 
 const logs = "/api/v1/me/session-logs?project_id=p&channel_id=c&session_id=";
 const firstLogs = logs + "first&limit=5";
+
+it("会话不符时隔离占用、采样、历史和用量，重读只请求本轮", async () => {
+  let attempt = 0;
+  const request = vi.fn(async (url: string) => {
+    if (url === path) return { items: [{ ...base, compaction_state: "failed", compaction_error: "上次压缩未成功" }] };
+    if (url === firstUsage) return report;
+    if (url === firstLogs) return { items: [] };
+    if (++attempt === 1) return { session_id: "unrelated", window: sample, items: [
+      { request_id: "other", state: "failed", trigger: "automatic", requested_at: at },
+    ] };
+    return { session_id: "first", window: { ...sample, latest_tokens: 0, peak_tokens: 0 }, items: [] };
+  });
+  render(<OperationsPanel section="sessions" scope={scope} members={[]} request={request as ApiRequest} revision={0} />);
+  const meter = await screen.findByRole("region", { name: "上下文占用" });
+  expect(await within(meter).findByRole("alert")).toHaveTextContent("上下文回执与当前会话不符");
+  expect(screen.queryByRole("meter")).toBeNull();
+  expect(screen.queryByText(sample.model)).toBeNull();
+  expect(screen.queryByText("采样时间")).toBeNull();
+  expect(screen.queryByText("自动压缩")).toBeNull();
+  expect(screen.getByText("上次压缩未成功")).toBeVisible();
+  expect(request.mock.calls.map(([url]) => url)).toEqual([path, path + "/first/context?limit=10"]);
+  fireEvent.click(within(meter).getByRole("button", { name: "重新读取会话上下文" }));
+  expect(await within(meter).findByText("0%")).toBeVisible();
+  expect(within(meter).getByRole("meter")).toHaveAttribute("aria-valuetext", "0 / 100,000 Token，0%");
+  expect(within(meter).getByText("本轮峰值 0")).toBeVisible();
+  expect(await screen.findByText("70")).toBeVisible();
+  expect(request.mock.calls.map(([url]) => url)).toEqual([path, path + "/first/context?limit=10", path + "/first/context?limit=10", firstUsage, firstLogs]);
+});
+
+it.each([
+  [{ latest_tokens: undefined }, "未知 / 100,000 Token"],
+  [{ window_tokens: 0 }, "42,000 / 未知 Token"],
+  [{ latest_tokens: -1, window_tokens: -10 }, "未知 / 未知 Token"],
+])("缺测或无效的窗口 %j 不画百分比，保留可核对的读数和本代累计", async (partial, capacity) => {
+  const request = async (url: string) => {
+    if (url === path) return { items: [base] };
+    if (url === firstUsage) return report;
+    if (url === firstLogs) return { items: [] };
+    return { session_id: base.id, window: { ...sample, ...partial }, items: [] };
+  };
+  render(<OperationsPanel section="sessions" scope={scope} members={[]} request={request as ApiRequest} revision={0} />);
+  expect(await screen.findByText("70")).toBeVisible();
+  const meter = screen.getByRole("region", { name: "上下文占用" });
+  expect(meter).toHaveTextContent(capacity);
+  expect(meter).toHaveTextContent("实测");
+  expect(meter).toHaveTextContent("本轮峰值 51,000");
+  expect(meter).not.toHaveTextContent(/%|Infinity|NaN/);
+  expect(within(meter).queryByRole("meter")).toBeNull();
+  expect(within(meter).getByRole("button").getAttribute("data-tip")).toContain(at);
+});
 const log = { ...row, id: "latest", native: true, rounds: 2, first_run_id: "old", preview: "导出表格", state: "succeeded",
   created_at: at, usage: report.totals };
 
@@ -127,7 +177,7 @@ it("只请求当前选择的会话，缺失窗口不能沿用上一会话的占�
   const { rerender } = render(<OperationsPanel {...props} revision={0} />);
   expect(await screen.findByText("42%")).toBeVisible();
   expect(screen.getByRole("meter", { name: "上下文占用" })).toHaveAttribute("value", "42000");
-  expect(screen.getByText("峰值 51,000")).toBeVisible();
+  expect(screen.getByText("本轮峰值 51,000")).toBeVisible();
   expect(screen.getByText("实测")).toBeVisible();
   expect(await screen.findByText("70")).toBeVisible();
   expect(request.mock.calls.map(([url]) => url)).toEqual([path, path + "/first/context?limit=10", firstUsage, firstLogs]);
@@ -167,9 +217,10 @@ it("按真实回执区分零值、缺失峰值、替代、失败和等待对账"
   expect(await screen.findByText("0%")).toBeVisible();
   expect(screen.getByText("估算")).toBeVisible();
   expect(screen.queryByRole("button", { name: /切换会话/ })).toBeNull();
-  expect(screen.getByText("未知")).not.toBeVisible();
+  expect(screen.getByText("本轮峰值 未知")).toBeVisible();
   fireEvent.click(screen.getByText("查看技术标识"));
-  expect(screen.getByText("未知")).toBeVisible();
+  expect(screen.getByText("本轮峰值 未知")).toBeVisible();
+  expect(screen.getByText("采样时间").nextElementSibling?.querySelector("time")).toHaveAttribute("datetime", sample.observed_at);
   const history = within(screen.getByRole("region", { name: "压缩历史" }));
   expect(history.getByText("终态未知")).toBeVisible();
   expect(history.getByText("触发方式未知")).toBeVisible();

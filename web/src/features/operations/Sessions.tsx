@@ -20,21 +20,39 @@ function amount(tokens?: number) {
   return tokens?.toLocaleString("zh-CN") ?? "未知";
 }
 
-function WindowMeter({ sample }: { sample?: SessionWindow }) {
-  return <section className="session-window" aria-label="上下文占用">
+function reading(value?: number) {
+  return value !== undefined && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+function WindowMeter({ data, loading, error, retry }: {
+  data?: SessionContext; loading: boolean; error?: string; retry: () => void;
+}) {
+  const sample = data?.window;
+  const used = reading(sample?.latest_tokens);
+  const limit = reading(sample?.window_tokens) || undefined;
+  const percentage = used !== undefined && limit !== undefined ? ratio.format(used / limit) : undefined;
+  return <section className="session-window" aria-label="上下文占用" aria-busy={loading}>
     <div className="session-line">
       <h4>上下文占用</h4>
-      {sample && <small className="ui-badge session-source" data-tone={sample.basis === "sampled" ? "brand" : "warning"}>{basis[sample.basis]}</small>}
-      {sample?.latest_tokens != null && <strong>{ratio.format(sample.latest_tokens / sample.window_tokens)}</strong>}
+      {sample && <span className="session-reading">
+        <small data-basis={sample.basis}>{basis[sample.basis] ?? "依据未知"}</small>
+        {percentage && <strong>{percentage}</strong>}
+      </span>}
     </div>
-    {sample ? <>
-      {sample.latest_tokens != null && <meter aria-label="上下文占用" value={sample.latest_tokens} max={sample.window_tokens} />}
-      <div className="session-capacity">
-        <span>{amount(sample.latest_tokens)} / {amount(sample.window_tokens)} Token</span>
-        {sample.peak_tokens != null && <span>峰值 {amount(sample.peak_tokens)}</span>}
-      </div>
-      <p className="session-note" title={`${sample.model} · ${formatDateTime(sample.observed_at)}`}>{sample.model}</p>
-    </> : <p className="session-note">暂无可核对的上下文回执</p>}
+    <Data label="会话上下文" data={data} loading={loading} error={error} retry={retry}>
+      {sample ? <>
+        {percentage && <meter aria-label="上下文占用" value={used} max={limit}
+          aria-valuetext={`${amount(used)} / ${amount(limit)} Token，${percentage}`} />}
+        <div className="session-capacity">
+          <span>{amount(used)} / {amount(limit)} Token</span>
+          <span>本轮峰值 {amount(reading(sample.peak_tokens))}</span>
+        </div>
+        <div className="session-sample">
+          <span>{sample.model || "模型未知"}</span>
+          <SessionTime at={sample.observed_at} short />
+        </div>
+      </> : <p className="session-note">暂无可核对的上下文回执</p>}
+    </Data>
   </section>;
 }
 
@@ -115,16 +133,17 @@ function SessionUsage({ session, context, ready }: { session: Session; context: 
 
 function SessionDetail({ session, path, context, write }: { session: Session; path: string; context: PanelContext; write: Write }) {
   const history = usePage<CompactionRecord, SessionContext>(context, path + "/context?limit=10", undefined, true);
+  const mismatch = history.data && history.data.session_id !== session.id;
+  const verified = mismatch ? undefined : history.data;
   const pending = session.compaction_state === "requested";
   const recovered = session.compaction_state === "replaced";
   const writable = !session.archived_at && !context.readOnly;
   const [showHistory, setShowHistory] = useState(pending || session.compaction_state === "failed");
   return <article className="session-detail">
-    <Data {...history} label="会话上下文">
-      <WindowMeter sample={history.data?.window} />
-    </Data>
-    <SessionUsage context={context} session={session} ready={history.data?.session_id === session.id} />
-    {history.data?.session_id === session.id && <SidebarLogs context={context} sessionID={session.id} />}
+    <WindowMeter data={verified} loading={history.loading} retry={history.retry}
+      error={mismatch ? "上下文回执与当前会话不符。" : history.error} />
+    <SessionUsage context={context} session={session} ready={!!verified} />
+    {verified && <SidebarLogs context={context} sessionID={session.id} />}
     <section className="session-history" aria-label="压缩历史">
       <div className="session-line">
         <h4>压缩</h4>
@@ -137,16 +156,16 @@ function SessionDetail({ session, path, context, write }: { session: Session; pa
       {writable && pending && session.compaction_error && <button type="button" disabled={write.busy} onClick={() => void write.send<Session>(
         path + "/recover-compaction", "POST", null, "已建立替代会话。可继续执行，原记录与覆盖锚点已保留。",
       )}>建立替代会话并继续</button>}
-      <details hidden={!history.data?.items.length && !history.before} open={showHistory}
+      <details hidden={!verified?.items.length && !history.before && !verified?.next_cursor} open={showHistory}
         onToggle={event => setShowHistory(event.currentTarget.open)}>
         <summary>压缩历史</summary>
-        <ol>{history.data?.items.map(entry => <Compaction key={entry.request_id} entry={entry} />)}</ol>
-        {history.controls}
+        <ol>{verified?.items.map(entry => <Compaction key={entry.request_id} entry={entry} />)}</ol>
+        {mismatch ? history.before && <button type="button" onClick={history.first}>回到第一页</button> : history.controls}
       </details>
     </section>
     <TechnicalFacts rows={[
       ["会话代次", session.generation], ["服务商 ID", session.provider_id], ["更新时间", <SessionTime at={session.updated_at} />],
-      ["采样时间", timestamp(history.data?.window?.observed_at)], ["本轮峰值", history.data?.window && history.data.window.peak_tokens == null ? "未知" : undefined],
+      ["采样时间", verified?.window?.observed_at && <SessionTime at={verified.window.observed_at} />],
       ["成员 ID", session.member_id], ["会话 ID", session.id], ["任务 ID", session.task_id],
       ["上下文版本", session.context_revision], ["已交付到消息序号", session.delivered_through_sequence],
       ["压缩覆盖序号", session.compacted_through_sequence], ["压缩覆盖消息 ID", session.compacted_through_message_id],
@@ -155,11 +174,12 @@ function SessionDetail({ session, path, context, write }: { session: Session; pa
   </article>;
 }
 
-function SessionTime({ at }: { at: string }) {
+function SessionTime({ at, short }: { at: string; short?: boolean }) {
   const date = new Date(at);
   if (!(date.getUTCFullYear() > 1)) return <span>时间未知</span>;
-  return <button type="button" className="button-link session-time" data-tip={at} data-tip-on-click aria-description={at}>
-    <time dateTime={at}>{formatDateTime(at)}</time>
+  const label = short ? formatDateTime(at) + " · " + at : at;
+  return <button type="button" className="button-link session-time" data-tip={label} data-tip-on-click aria-description={label}>
+    <time dateTime={at}>{short ? formatShortDateTime(at) : formatDateTime(at)}</time>
   </button>;
 }
 

@@ -29,6 +29,12 @@ async page => {
   const history = panel.getByRole("region", { name: "压缩历史" });
   await meter.getByText("13%", { exact: true }).waitFor();
   await meter.getByText("估算", { exact: true }).waitFor();
+  const reading = meter.getByRole("meter", { name: "上下文占用" });
+  if (Number(await reading.getAttribute("value")) !== data.window.latest_tokens ||
+      Number(await reading.getAttribute("max")) !== data.window.window_tokens ||
+      await meter.locator("time").getAttribute("datetime") !== data.window.observed_at) {
+    throw Error("窗口读数、上限或采样时间不符");
+  }
   if (await history.getByRole("listitem").count()) throw new Error("历史应默认折叠");
   await page.screenshot({ path: "session-overview.png" });
   await history.getByText("压缩历史", { exact: true }).click();
@@ -91,6 +97,7 @@ async page => {
   await history.getByRole("listitem").nth(1).waitFor();
   await history.getByRole("listitem").first().getByText("已完成", { exact: true }).waitFor();
   await meter.getByText("暂无可核对的上下文回执").waitFor();
+  if (await reading.count() || await meter.locator("time").count()) throw Error("无窗口回执时沿用了旧占用或旧采样时刻");
   if ((await panel.innerText()).includes("等待回执")) throw new Error("压缩已完成后仍显示等待回执");
   await usage.getByText("812,445", { exact: true }).waitFor();
   await page.screenshot({ path: "session-after.png" });
