@@ -21,24 +21,24 @@ it("品牌图标只读取已分发的本地静态资源", () => {
   }
 });
 
-it("区分厂商和命令行产品，未知标识与图片失败保留类别图标", () => {
+it("切换 Agent 后更新品牌图标，未知标识与图片失败保留类别图标", () => {
   const icon = (identity: string) => <ProviderIcon identity={identity} fallback="terminal" />;
   const { container, rerender } = render(icon("agent:claude"));
   const image = container.querySelector("img")!;
   expect(image).toHaveAttribute("src", "/brands/claudecode-color.svg");
   fireEvent.error(image);
   expect(container.querySelector("svg")).toBeTruthy();
-  rerender(icon("directory:claude"));
-  expect(container.querySelector("img")).toHaveAttribute("src", "/brands/claude-color.svg");
+  rerender(icon("agent:codex"));
+  expect(container.querySelector("img")).toHaveAttribute("src", "/brands/codex-color.svg");
   rerender(icon("agent:unknown"));
   expect(container.querySelector("img")).toBeNull();
   expect(container.querySelector("svg")).toBeTruthy();
 });
 
-it.each([["ChatGPT", "openai", "OpenAI", "openai"], ["Claude", "anthropic", "Anthropic", "claude-color"]])(
-  "按 %s 找到对应厂商，列表与详情图标一致", async (term, id, name, file) => {
-    const request = async (path: string) => path.endsWith("/directory")
-      ? [{ id, name, kind: "vendor" }, { id: "other", name: "其他", kind: "vendor" }] : [];
+it.each([["ChatGPT", "codex", "Codex", "codex-color"], ["Anthropic", "claude", "Claude Code", "claudecode-color"]])(
+  "按 %s 找到对应 Agent，列表与详情图标一致", async (term, id, name, file) => {
+    const request = async (path: string) => path.endsWith("/discovered")
+      ? [{ id, name, installed: true }, { id: "other", name: "其他", installed: false }] : [];
     render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
     fireEvent.change(await screen.findByRole("searchbox"), { target: { value: term } });
     const row = await screen.findByRole("button", { name: new RegExp("^" + name) });

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type {
-  DiscoveredAgent, PiModel, ProviderBinary, ProviderDirectoryEntry, ProviderInstallations, ProviderStatus,
+  DiscoveredAgent, PiModel, ProviderBinary, ProviderInstallations, ProviderStatus,
 } from "../../api/types";
 import { formatDateTime } from "../../ui/format";
 import OperationsPanel from ".";
@@ -27,7 +27,7 @@ it("安装候选接口成功返回空列表时仍显示 Registry 的服务商", 
   const request = vi.fn(async (path: string) => {
     if (path === "/api/v1/providers") return [codex];
     if (path === "/api/v1/providers/candidates") return [];
-    if (path === "/api/v1/providers/discovered" || path === "/api/v1/providers/directory") return [];
+    if (path === "/api/v1/providers/discovered") return [];
     throw new Error(path);
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
@@ -47,7 +47,7 @@ it.each([
   const request = vi.fn(async (path: string) => {
     if (path === "/api/v1/providers") return [{ ...codex, install }];
     if (path === "/api/v1/providers/candidates") return [];
-    if (path === "/api/v1/providers/discovered" || path === "/api/v1/providers/directory") return [];
+    if (path === "/api/v1/providers/discovered") return [];
     throw new Error(path);
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
@@ -77,7 +77,7 @@ it("原生候选与仅发现记录并存时显示已注册的适配器及其运�
   const request = vi.fn(async (path: string) => {
     if (path === "/api/v1/providers") return [pi, codex, acp, command];
     if (path === "/api/v1/providers/candidates") return groups;
-    if (path === "/api/v1/providers/discovered" || path === "/api/v1/providers/directory") return [];
+    if (path === "/api/v1/providers/discovered") return [];
     throw new Error(path);
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
@@ -120,7 +120,7 @@ it.each([
   const request = vi.fn(async (path: string) => {
     if (path === "/api/v1/providers") return [status];
     if (path === "/api/v1/providers/candidates") return [{ id: codex.id, name: codex.name, candidates: [] }];
-    if (path === "/api/v1/providers/discovered" || path === "/api/v1/providers/directory") return [];
+    if (path === "/api/v1/providers/discovered") return [];
     throw new Error(path);
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
@@ -158,7 +158,7 @@ it("显示本机运行器的可选版本和路径，并将第三方运行器标�
       candidates[0].choice = options?.body as ProviderBinary;
       return options?.body;
     }
-    if (path === "/api/v1/providers/discovered" || path === "/api/v1/providers/directory") return [];
+    if (path === "/api/v1/providers/discovered") return [];
     throw new Error(path);
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
@@ -192,7 +192,7 @@ it.each([
     if (path === "/api/v1/providers") return [];
     if (path === "/api/v1/providers/candidates") return [group];
     if (path === selection) return options?.body;
-    if (path === "/api/v1/providers/discovered" || path === "/api/v1/providers/directory") return [];
+    if (path === "/api/v1/providers/discovered") return [];
     throw new Error(path);
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
@@ -228,7 +228,7 @@ it("显示已失效的版本并允许恢复启动参数", async () => {
       group.choice = undefined;
       return options?.body;
     }
-    if (path === "/api/v1/providers/discovered" || path === "/api/v1/providers/directory") return [];
+    if (path === "/api/v1/providers/discovered") return [];
     throw new Error(path);
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
@@ -265,7 +265,7 @@ it("手动连接 Pi 使用厂商和模型 ID，并显示服务端账户状态", 
         { ...status, account: "unknown", pi_model: undefined };
       return options?.body;
     }
-    if (target === "/api/v1/providers/discovered" || target === "/api/v1/providers/directory") return [];
+    if (target === "/api/v1/providers/discovered") return [];
     throw new Error(target);
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
@@ -299,7 +299,7 @@ it("Pi 自动登录后显示实际厂商和模型，并允许显式选择", asyn
       status = { ...status, pi_model: selected, pi_resolved_model: selected, pi_account_provider: selected.provider };
       return selected;
     }
-    if (target === "/api/v1/providers/discovered" || target === "/api/v1/providers/directory") return [];
+    if (target === "/api/v1/providers/discovered") return [];
     throw new Error(target);
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
@@ -335,7 +335,7 @@ it("Pi 候选保留带斜杠的 ID，切换和恢复自动选择不覆盖最近�
       status = { ...status, pi_model: choice.provider ? choice : undefined, pi_resolved_model: choice.provider ? choice : first };
       return choice;
     }
-    if (target === "/api/v1/providers/discovered" || target === "/api/v1/providers/directory") return [];
+    if (target === "/api/v1/providers/discovered") return [];
     throw new Error(target);
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
@@ -360,23 +360,16 @@ it("Pi 候选保留带斜杠的 ID，切换和恢复自动选择不覆盖最近�
   expect(request).toHaveBeenCalledWith(path, { method: "POST", body: {} });
 });
 
-it("合并本机发现与内置目录并按分组展示，同 ID 去重且区分 Agent 与模型厂商", async () => {
+it("服务商只展示 Agent，同一可执行程序合并本机发现与运行状态", async () => {
   const discovered: DiscoveredAgent[] = [
     { id: "codex", name: "Codex", website: "https://openai.com/codex", description: "OpenAI CLI", installed: true, path: "/local/codex" },
     { id: "cursor", name: "Cursor CLI", website: "https://cursor.com", description: "Cursor coding agent", installed: true, path: "/usr/local/bin/cursor-agent" },
     { id: "qwen", name: "Qwen Code", website: "https://github.com/QwenLM/qwen-code", description: "Terminal coding agent", installed: false },
   ];
-  const directory: ProviderDirectoryEntry[] = [
-    { id: "deepseek", name: "DeepSeek", kind: "vendor", website: "https://platform.deepseek.com", keys_url: "https://platform.deepseek.com/api_keys" },
-    { id: "qwen", name: "Qwen", kind: "vendor", website: "https://qwen.ai", note: "DashScope" },
-    { id: "openrouter", name: "OpenRouter", kind: "relay", website: "https://openrouter.ai" },
-    { id: "ollama", name: "Ollama", kind: "local", website: "https://ollama.com", no_key: true, note: "local server" },
-  ];
   const request = vi.fn(async (path: string) => {
     if (path === "/api/v1/providers") return [codex];
     if (path === "/api/v1/providers/candidates") return [];
     if (path === "/api/v1/providers/discovered") return discovered;
-    if (path === "/api/v1/providers/directory") return directory;
     throw new Error(path);
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
@@ -389,10 +382,11 @@ it("合并本机发现与内置目录并按分组展示，同 ID 去重且区分
   expect(found.getByText(/暂未接入工作区运行/)).toBeVisible();
   expect(connected.getAllByText(/已登录/)).toHaveLength(1);
 
-  const more = within(screen.getByRole("region", { name: "更多服务商" }));
-  expect(more.getByRole("button", { name: /^Qwen\s*模型厂商/ })).toBeVisible();
+  const more = within(screen.getByRole("region", { name: "更多 Agent" }));
+  expect(more.getAllByRole("button")).toHaveLength(1);
   expect(more.getByRole("button", { name: /^Qwen Code/ })).toBeVisible();
-  expect(more.getByRole("button", { name: /^Ollama/ })).toHaveTextContent("本地模型 · 无需 API 密钥");
+  expect(request.mock.calls.map(([url]) => url)).not.toContain("/api/v1/providers/directory");
+  expect(screen.queryByRole("group", { name: "服务商分类" })).toBeNull();
   expect(screen.getAllByRole("button", { name: /^Codex/ })).toHaveLength(1);
 
   fireEvent.click(connected.getByRole("button", { name: /^Codex/ }));
@@ -400,66 +394,49 @@ it("合并本机发现与内置目录并按分组展示，同 ID 去重且区分
   expect(detail().getByRole("link", { name: "https://openai.com/codex" })).toHaveAttribute("target", "_blank");
 });
 
-it("支持实时搜索与分类筛选，空分类可切回全部", async () => {
+it("按 Agent 名称和描述搜索，清空筛选后恢复所有分组", async () => {
   const discovered: DiscoveredAgent[] = [
     { id: "dsh", name: "DeepSeek Harness", description: "plugin agent", installed: false },
     { id: "cursor", name: "Cursor CLI", description: "editor agent", installed: true, path: "/bin/cursor-agent" },
-  ];
-  const directory: ProviderDirectoryEntry[] = [
-    { id: "deepseek", name: "DeepSeek", kind: "vendor", note: "reasoning models" },
-    { id: "openrouter", name: "OpenRouter", kind: "relay", note: "unified gateway" },
-    { id: "ollama", name: "Ollama", kind: "local", no_key: true },
   ];
   const request = vi.fn(async (path: string) => {
     if (path === "/api/v1/providers") return [];
     if (path === "/api/v1/providers/candidates") return [];
     if (path === "/api/v1/providers/discovered") return discovered;
-    if (path === "/api/v1/providers/directory") return directory;
     throw new Error(path);
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
   const search = await screen.findByRole("searchbox", { name: "查找服务商" });
 
-  const tabs = within(await screen.findByRole("group", { name: "服务商分类" }));
-  fireEvent.click(tabs.getByRole("button", { name: /本地模型/ }));
-  const more = () => within(screen.getByRole("region", { name: "更多服务商" }));
-  expect(more().getAllByRole("listitem")).toHaveLength(1);
-  expect(more().getByRole("button", { name: /^Ollama/ })).toBeVisible();
-
+  await screen.findByRole("button", { name: "Cursor CLI" });
   fireEvent.change(search, { target: { value: "deepseek" } });
   expect(screen.queryByRole("region", { name: "本机已发现" })).toBeNull();
-  expect(more().getByText(/当前分类下没有匹配的服务商/)).toBeVisible();
-  fireEvent.click(more().getByRole("button", { name: "查看全部" }));
-  expect(more().getAllByRole("listitem")).toHaveLength(2);
+  expect(screen.getByRole("button", { name: /^DeepSeek Harness/ })).toBeVisible();
+  expect(screen.getByRole("status")).toHaveTextContent("显示 1 项，共 2 项");
 
+  fireEvent.change(search, { target: { value: "editor" } });
+  expect(screen.queryByRole("region", { name: "更多 Agent" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Cursor CLI" })).toBeVisible();
   fireEvent.change(search, { target: { value: "not-exist-provider" } });
   expect(screen.getByText("没有匹配“not-exist-provider”的服务商。")).toBeVisible();
 
-  fireEvent.change(search, { target: { value: "gateway" } });
-  expect(more().getByRole("button", { name: /^OpenRouter/ })).toBeVisible();
-  const currentTabs = within(screen.getByRole("group", { name: "服务商分类" }));
-  fireEvent.click(currentTabs.getByRole("button", { name: /本地模型/ }));
-  expect(screen.getByText(/显示 0 项，共/)).toBeVisible();
+  expect(screen.getByRole("status")).toHaveTextContent("显示 0 项，共 2 项");
   fireEvent.click(screen.getByRole("button", { name: "清除筛选" }));
   expect(search).toHaveValue("");
   expect(search).toHaveFocus();
-  expect(currentTabs.getByRole("button", { name: /全部/ })).toHaveAttribute("aria-pressed", "true");
-  expect(more().getByRole("button", { name: /^Ollama/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Cursor CLI" })).toBeVisible();
+  expect(screen.getByRole("button", { name: /^DeepSeek Harness/ })).toBeVisible();
 });
 
-it("点击仅发现 Agent 与目录条目进入详情，过滤非安全链接并支持返回保留搜索", async () => {
+it("点击仅发现的 Agent 进入详情，过滤非安全链接并支持返回保留搜索", async () => {
   const discovered: DiscoveredAgent[] = [
     { id: "cline", name: "Cline", website: "javascript:alert(1)", description: "Autonomous agent", installed: true, path: "/opt/bin/cline" },
     { id: "goose", name: "Goose", description: "Open source agent", installed: false },
-  ];
-  const directory: ProviderDirectoryEntry[] = [
-    { id: "deepseek", name: "DeepSeek", kind: "vendor", website: "https://platform.deepseek.com", keys_url: "https://platform.deepseek.com/api_keys", note: "DeepSeek API" },
   ];
   const request = vi.fn(async (path: string) => {
     if (path === "/api/v1/providers") return [];
     if (path === "/api/v1/providers/candidates") return [];
     if (path === "/api/v1/providers/discovered") return discovered;
-    if (path === "/api/v1/providers/directory") return directory;
     throw new Error(path);
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
@@ -477,22 +454,14 @@ it("点击仅发现 Agent 与目录条目进入详情，过滤非安全链接并
   fireEvent.change(screen.getByRole("searchbox", { name: "查找服务商" }), { target: { value: "" } });
 
   fireEvent.click(screen.getByRole("button", { name: /^Goose/ }));
-  expect(detail().getByText("该服务商目前仅用于目录展示与本机发现，尚未对接运行。")).toBeVisible();
-
-  await open("DeepSeek");
-  expect(detail().getByText("DeepSeek API")).toBeVisible();
-  expect(detail().getByText("该条目来自内置只读服务商目录，仅用于发现与展示，不保存密钥，也不代表服务已连通或可执行成员任务。")).toBeVisible();
-  expect(detail().getByText("需要 API 密钥")).toBeVisible();
-  expect(detail().getByRole("link", { name: "https://platform.deepseek.com/" })).toHaveAttribute("rel", "noreferrer noopener");
-  expect(detail().getByRole("link", { name: "https://platform.deepseek.com/api_keys" })).toBeVisible();
+  expect(detail().getByText("工作区可检测该 Agent 是否安装，暂不支持用它运行任务。")).toBeVisible();
 });
 
-it("辅助发现接口失败或目录返回 null 时仍保留既有运行器展示", async () => {
+it("本机发现失败时仍保留既有运行器展示", async () => {
   const request = vi.fn(async (path: string) => {
     if (path === "/api/v1/providers") return [codex];
     if (path === "/api/v1/providers/candidates") return [];
     if (path === "/api/v1/providers/discovered") throw { problem: { message: "扫描超时" } };
-    if (path === "/api/v1/providers/directory") return null;
     throw new Error(path);
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
