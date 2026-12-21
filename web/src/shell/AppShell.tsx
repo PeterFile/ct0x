@@ -22,7 +22,7 @@ export function AppShell({
   const chatVisible = !listOnly && !(narrow && contextVisible);
   const sectionId = pageId ? "workspace-page" : contextVisible ? "channel-context" : pane === "list" && projectsVisible ? "project-list" : "channel-chat";
   const destination = `${sectionId}:${pageId ?? contextId ?? ""}:${chatVisible}`;
-  const previous = useRef(destination);
+  const previous = useRef({ destination, listOnly });
   const origin = useRef<HTMLElement | null>(null);
   const returnRoute = useRef<string | undefined>(undefined);
   const [filter, setFilter] = useState("");
@@ -92,8 +92,10 @@ export function AppShell({
 
   useLayoutEffect(() => {
     if (pageId && !settings.current?.open) settings.current?.showModal();
-    if (previous.current === destination) return;
-    previous.current = destination;
+    const prior = previous.current;
+    previous.current = { destination, listOnly };
+    if (prior.destination === destination) return;
+    if (!pageId && prior.listOnly && projectsVisible && document.activeElement?.closest("#project-list")) return;
     if (!pageId && chatVisible && document.activeElement?.matches(".composer-line textarea")) return;
     if (!pageId && headerVisible && (contextId === "history" || sectionId === "channel-chat") && document.activeElement?.matches(".channel-search-input")) return;
     if (returnRoute.current) {
@@ -113,7 +115,7 @@ export function AppShell({
     } else if (section && !section.contains(document.activeElement)) {
       section.focus({ preventScroll: true });
     }
-  }, [pageId, destination, sectionId, chatVisible, headerVisible, contextId]);
+  }, [pageId, destination, sectionId, chatVisible, headerVisible, contextId, listOnly, projectsVisible]);
 
   function navButton(item: ShellNavigation) {
     const detail = item.id === "inbox" ? "工作区内需要你答复的事项" : item.id === "journal" ? "等待系统回执的写入" : undefined;

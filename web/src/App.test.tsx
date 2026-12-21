@@ -1540,8 +1540,11 @@ it("频道读取失败时从单栏拉宽保留重试焦点，重读仅发往原�
   const channels: string[] = [];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     const path = url.split("?")[0];
-    if (path.endsWith("/channels") && channels.push(path) === 1) {
-      return Promise.resolve(Response.json({ error: { code: "unavailable", message: "暂时不可用" } }, { status: 503 }));
+    if (path.endsWith("/channels")) {
+      channels.push(path);
+      if (channels.length === 1) {
+        return Promise.resolve(Response.json({ error: { code: "unavailable", message: "暂时不可用" } }, { status: 503 }));
+      }
     }
     return fallback(url, init);
   });
