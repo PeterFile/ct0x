@@ -39,10 +39,6 @@
 .ops .session-options button:focus-visible { outline-offset: -2px; }
 .session-current > svg { flex-shrink: 0; }
 .session-hide { flex: 1; font-size: var(--text-compact); }
-@media (prefers-reduced-motion: no-preference) {
-  .session-current > svg { transition: transform var(--motion-duration) var(--motion-ease); }
-  .session-current[aria-expanded=true] > svg { transform: rotate(180deg); }
-}
 .session-identity {
   display: grid;
   flex: 1;

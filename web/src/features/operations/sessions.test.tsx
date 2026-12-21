@@ -75,14 +75,23 @@ it("当前行完整进入视口才收起重复身份，键盘退出不改会话�
 });
 
 it("会话和压缩历史分别翻页，后页为空时保留返回路径和原会话代次", async () => {
+  let finish!: () => void;
   const request = vi.fn(async (url: string) => {
     if (url === path) return { items: [base], next_cursor: "more+1" };
-    if (url === path + "?before=more%2B1") return { items: [] };
+    if (url === path + "?before=more%2B1") {
+      await new Promise<void>(resolve => { finish = resolve; });
+      return { items: [] };
+    }
     if (url === firstUsage) return report;
     return { session_id: base.id, items: [] };
   });
   render(<OperationsPanel section="sessions" scope={scope} members={[]} request={request as ApiRequest} revision={0} />);
   fireEvent.click(await screen.findByRole("button", { name: "下一页会话" }));
+  const compact = screen.getByRole("button", { name: "请求压缩会话" });
+  expect(compact).toBeDisabled();
+  fireEvent.click(compact);
+  expect(request.mock.calls.some(([url]) => url.endsWith("/compact"))).toBe(false);
+  await act(async () => finish());
   expect(await screen.findByText("本页暂无会话。")).toBeVisible();
   expect(screen.queryByRole("button", { name: "请求压缩会话" })).toBeNull();
   expect(screen.getByRole("group", { name: "当前页会话" })).toHaveFocus();
@@ -90,6 +99,17 @@ it("会话和压缩历史分别翻页，后页为空时保留返回路径和原�
   expect(await screen.findByText("第 1 代")).toBeVisible();
   expect(screen.queryByRole("button", { name: /切换会话/ })).toBeNull();
   expect(request.mock.calls.map(([url]) => url).filter(url => url.includes("before="))).toEqual([path + "?before=more%2B1"]);
+});
+
+it.each(["idle", "requested"])("归档频道只读，%s 状态不提供压缩或替代会话操作", async state => {
+  const request = async (url: string) => {
+    if (url === path) return { items: [{ ...base, compaction_state: state, compaction_error: "等待对账" }] };
+    if (url === firstUsage) return report;
+    return { session_id: base.id, items: [], window: sample };
+  };
+  render(<OperationsPanel section="sessions" scope={scope} members={[]} request={request as ApiRequest} revision={0} readOnly />);
+  expect(await screen.findByText("42%")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /请求压缩会话|建立替代会话并继续/ })).toBeNull();
 });
 
 it("只请求当前选择的会话，缺失窗口不能沿用上一会话的占用量", async () => {

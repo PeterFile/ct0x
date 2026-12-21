@@ -117,6 +117,7 @@ function SessionDetail({ session, path, context, write }: { session: Session; pa
   const history = usePage<CompactionRecord, SessionContext>(context, path + "/context?limit=10", undefined, true);
   const pending = session.compaction_state === "requested";
   const recovered = session.compaction_state === "replaced";
+  const writable = !session.archived_at && !context.readOnly;
   const [showHistory, setShowHistory] = useState(pending || session.compaction_state === "failed");
   return <article className="session-detail">
     <Data {...history} label="会话上下文">
@@ -128,12 +129,12 @@ function SessionDetail({ session, path, context, write }: { session: Session; pa
       <div className="session-line">
         <h4>压缩</h4>
         {session.compaction_state !== "idle" && <small data-tone={badgeTone(session.compaction_state)}>{compactionStates[session.compaction_state]}</small>}
-        {!session.archived_at && !pending && !recovered && <button type="button" className="session-compact-button" disabled={write.busy} onClick={() => void write.send<Session>(
+        {writable && !pending && !recovered && <button type="button" className="session-compact-button" disabled={write.busy} onClick={() => void write.send<Session>(
           path + "/compact", "POST", null, "压缩请求已送达。",
         )}>请求压缩会话</button>}
       </div>
       {session.compaction_error && <p className="session-note">{session.compaction_error}</p>}
-      {!session.archived_at && pending && session.compaction_error && <button type="button" disabled={write.busy} onClick={() => void write.send<Session>(
+      {writable && pending && session.compaction_error && <button type="button" disabled={write.busy} onClick={() => void write.send<Session>(
         path + "/recover-compaction", "POST", null, "已建立替代会话。可继续执行，原记录与覆盖锚点已保留。",
       )}>建立替代会话并继续</button>}
       <details hidden={!history.data?.items.length && !history.before} open={showHistory}
@@ -157,7 +158,7 @@ function SessionDetail({ session, path, context, write }: { session: Session; pa
 function SessionTime({ at }: { at: string }) {
   const date = new Date(at);
   if (!(date.getUTCFullYear() > 1)) return <span>时间未知</span>;
-  return <button type="button" className="button-link session-time" data-tip={at} data-tip-on-click data-tip-on-focus>
+  return <button type="button" className="button-link session-time" data-tip={at} data-tip-on-click aria-description={at}>
     <time dateTime={at}>{formatDateTime(at)}</time>
   </button>;
 }
@@ -217,7 +218,7 @@ function SessionPage({ context, write, path, items }: {
       {identity(current)}
       <small className="session-generation">第 {current.generation} 代{current.archived_at && <span>已归档</span>}</small>
     </>}
-    {items.length > 1 && <Icon name="down" size={15} />}
+    {items.length > 1 && <Icon name={open ? "up" : "down"} size={15} />}
   </>;
   return <>
     <div className="session-switch" onKeyDown={event => {
@@ -276,7 +277,8 @@ export function Sessions({ context, write }: { context: PanelContext; write: Wri
   const items = [...(sessions.data?.items ?? [])].sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
   return <div className="session-page" ref={page} tabIndex={-1} role="group" aria-label="当前页会话">
     <Data {...sessions} label="会话列表">
-      {items.length ? <SessionPage key={sessions.before} context={context} write={write} path={path} items={items} /> :
+      {items.length ? <SessionPage key={sessions.before} context={context}
+        write={{ ...write, busy: write.busy || sessions.loading }} path={path} items={items} /> :
         <p className="ops-empty">{sessions.before || sessions.data?.next_cursor ? "本页暂无会话。" : "当前频道没有会话。"}</p>}
     </Data>
     {sessions.controls}
