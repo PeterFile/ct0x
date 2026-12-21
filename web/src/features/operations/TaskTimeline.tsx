@@ -3,8 +3,8 @@ import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import type { Member, TaskDetails, TaskEvent } from "../../api/types";
 import { formatDateTime, formatShortDateTime, formatShortTime } from "../../ui/format";
+import { recipientNames } from "../chat/mentions";
 import { MemberProfileTrigger } from "../members/MemberAvatar";
-import { recipientNames, type RecipientNames } from "../chat/mentions";
 import { MemberWork } from "../members/MemberWork";
 import type { PanelContext } from "./shared";
 import { StatusMark, type MarkState } from "./StatusMark";
@@ -96,7 +96,7 @@ export function TaskParticipants({ activity, context, task }: Props) {
 }
 
 function EventRow({ row, roster, names }: {
-  row: ActivityRow; roster: Map<string, Member>; names: RecipientNames;
+  row: ActivityRow; roster: Map<string, Member>; names: ReturnType<typeof recipientNames>;
 }) {
   const work = useContext(MemberWork);
   const [expanded, setExpanded] = useState(false);
