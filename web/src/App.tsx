@@ -77,18 +77,8 @@ function subscribeLayout(onChange: () => void) {
 
 function subscribeCompactSearch(onChange: () => void) {
   const media = window.matchMedia?.(compactSearchLayout);
-  let compact = media?.matches;
-  const resize = () => {
-    if (!media || compact === media.matches) return;
-    compact = media.matches;
-    onChange();
-  };
   media?.addEventListener("change", onChange);
-  window.addEventListener("resize", resize);
-  return () => {
-    media?.removeEventListener("change", onChange);
-    window.removeEventListener("resize", resize);
-  };
+  return () => { media?.removeEventListener("change", onChange); };
 }
 
 const operationEvents: Record<OperationsSection, readonly EventType[]> = {
@@ -815,7 +805,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       </div>
       {showFullSubareaBar && <SubareaBar key={location} channelName={channel?.name} context={subareas} task={activeTask} onDetails={openTask} />}
       {path && <nav className="channel-nav" aria-label="频道工具">
-        {inlineSearch ? <div className="channel-search-wrap" onKeyDown={event => {
+        {inlineSearch && <div className="channel-search-wrap" onKeyDown={event => {
           if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || searchComposing.current) return;
           event.preventDefault();
           event.stopPropagation();
@@ -883,12 +873,13 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
             </button>}
             <p className="channel-search-hint">输入自动模糊匹配　Esc 退出</p>
           </div>}
-        </div> : <button type="button" aria-controls="channel-context" aria-label="搜索历史" data-tip="搜索历史"
+        </div>}
+        <button type="button" aria-controls="channel-context" aria-label="搜索历史" data-tip="搜索历史"
           className="icon-button channel-search-trigger" aria-expanded={panel === "history"}
           onClick={() => {
             if (panel === "history") historyInput.current?.focus({ preventScroll: true });
             else { setPanel("history"); setPane("chat"); }
-          }}><Icon name="search" size={16} /></button>}
+          }}><Icon name="search" size={16} /></button>
         {projectTools}
         <Subareas key={path} context={subareas} onBrowse={() => { setSubareaChannel(path); invalidate("task"); }} />
         {!sidebarOpen && <button type="button" className="icon-button channel-sidebar-toggle" aria-label="频道侧栏" data-tip={pendingLabel ? `任务与频道侧栏 · ${pendingLabel}` : "打开任务与频道侧栏"}

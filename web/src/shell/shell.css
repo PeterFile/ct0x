@@ -288,6 +288,24 @@
   color: var(--color-heading);
 }
 .channel-search-wrap { position: relative; flex: none; }
+@media (width < 56rem) {
+  .channel-nav .channel-search-wrap { display: none; }
+}
+@container main (width < 500px) {
+  .channel-nav .channel-search-wrap { display: none; }
+}
+@media (width >= 56rem) {
+  @container main (width >= 500px) {
+    .channel-nav .channel-search-wrap + .channel-search-trigger { display: none; }
+  }
+}
+.channel-nav .project-tools > button:not(.project-tools-toggle) { display: none; }
+@media (width >= 44rem) {
+  @container main (width >= 670px) {
+    .channel-nav .project-tools .project-tools-toggle { display: none; }
+    .channel-nav .project-tools > button:not(.project-tools-toggle) { display: inline-flex; }
+  }
+}
 .channel-search-form {
   display: flex;
   align-items: center;

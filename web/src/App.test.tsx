@@ -1767,12 +1767,12 @@ it("频道搜索在宽度变化时就切换入口，保留未提交的检索和�
     const nav = within(screen.getByRole("navigation", { name: "频道工具" }));
     const search = () => nav.queryByRole("searchbox", { name: "搜索历史" });
     fireEvent.change(search()!, { target: { value: "待查清单" } });
-    act(() => { width = 895; window.dispatchEvent(new Event("resize")); });
+    act(() => { width = 895; media.dispatchEvent(new Event("change")); });
     expect(search()).toBeNull();
     expect(nav.getByRole("button", { name: "搜索历史" })).toBeVisible();
-    act(() => { width = 896; window.dispatchEvent(new Event("resize")); });
+    act(() => { width = 896; media.dispatchEvent(new Event("change")); });
     expect(search()).toHaveValue("待查清单");
-    expect(nav.queryByRole("button", { name: "搜索历史" })).toBeNull();
+    expect(nav.getAllByRole("searchbox", { name: "搜索历史" })).toHaveLength(1);
     expect(draft).toHaveValue("只保留草稿");
     expect(writes).toHaveLength(0);
   } finally { vi.unstubAllGlobals(); }

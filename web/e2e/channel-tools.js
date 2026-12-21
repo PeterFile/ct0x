@@ -32,6 +32,8 @@ async page => {
     });
     if (!data.title || Boolean(data.search) === Boolean(data.icon) || (width < 896 && !data.icon)) throw Error(JSON.stringify(data));
     if (width < 704 && !data.compact || width >= 896 && data.available >= 670 && data.compact) throw Error("资料入口与实际宽度不符");
+    if (Boolean(await button("搜索历史").count()) !== Boolean(data.icon) ||
+        Boolean(await button("查看项目技能").count()) === Boolean(data.compact)) throw Error("频道工具重复或不可操作");
     widths.push({ width, ...data });
   }
   await trigger.press("Enter");
