@@ -181,6 +181,7 @@ async page => {
   await page.setViewportSize({ width: 390, height: 844 });
   await choice(tint).check();
   await choice("南瓜").check();
+  await editor.getByText("固定橙色 · 头像仅存此浏览器", { exact: true }).waitFor();
   if (await editor.getByRole("group", { name: "颜色" }).count() ||
     await appearance(editor.getByRole("img", { name: "预览 橙色南瓜" })) !== "#FF6700,pumpkin") {
     throw new Error("南瓜头像未固定为橙色");

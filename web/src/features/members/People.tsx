@@ -51,7 +51,7 @@ function MemberIdentity({ member, template, avatar, onChange, busy }: {
       <Icon name="edit" size={12} />
     </button>
     <div className="bot-name">
-      <label><span>名称<span className="ws-required" aria-hidden="true"> *</span></span>
+      <label className="ws-field"><span>名称<span className="ws-required" aria-hidden="true"> *</span></span>
         <input name="name" aria-label="名称" aria-required="true" readOnly={busy} defaultValue={member?.name ?? template?.name} />
       </label>
       <small id={description} aria-live="polite">{automatic ? "自动头像示例，保存成员后自动分配" :
