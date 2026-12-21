@@ -270,6 +270,7 @@ export function Chat({
   const [pending, setPending] = useState(() => pendingChatWrite(path, subareaId));
   const retryAnswer = pending && pending.path !== messagesPath ? pending.body as AnswerInput : undefined;
   const original = retryAnswer ? undefined : pending?.body as MessageInput | undefined;
+  const originalQuote = original?.reply_to_message_id && feed.items.find(item => item.id === original.reply_to_message_id);
   const target = plainReply(draft) && !original ? draft.quote?.answer : undefined;
   const questionId = retryAnswer?.chat_source?.message_id ?? draft.quote?.id;
   const question = questionId ? decisionsByMessage?.get(questionId) : undefined;
@@ -869,14 +870,16 @@ export function Chat({
           </div>}
           {original && !writing && <section className="original-message" aria-label="待确认的原消息">
             <header role="alert"><strong>{original.steer_turn_id ? "原补充" : "原消息"} · 发送结果未知</strong>
-              <span>重试沿用原请求，不含新草稿</span>
+              <span>原请求只读，重试不含新草稿</span>
             </header>
             <div className="original-content" tabIndex={0}>
               {original.steer_turn_id && <p>原运行 · {original.steer_turn_id}</p>}
               {!!original.recipient_member_ids?.length && <p>原收件人 · {original.recipient_member_ids.map(recipientName).join("、")}</p>}
-              {original.reply_to_message_id && <p>原回复对象 · {feed.items.find(item => item.id === original.reply_to_message_id)?.content || original.reply_to_message_id}</p>}
+              {original.reply_to_message_id && <p className="original-reply" title={originalQuote ? originalQuote.content : undefined}>
+                原回复对象 · {originalQuote ? label(originalQuote) + " · " + plainMessageExcerpt(originalQuote.content) : original.reply_to_message_id}
+              </p>}
               {!!original.references?.length && <div role="group" aria-label="原引用，只读">
-                <span>原引用 · 只读</span><ReferenceList items={original.references} />
+                <ReferenceList items={original.references} />
               </div>}
               <MessageContent content={original.content} path={path} onPreview={setPreview} />
             </div>

@@ -65,7 +65,8 @@ function setup(providers: unknown[] = []) {
         throw new TypeError("connection reset");
       }
       if (path.endsWith("/messages")) {
-        const result = { ...message, ...body, id: "m-sent", sequence: feed.at(-1)!.sequence + 1, sender_id: "local-user", source_kind: "local_user_chat", quote_excerpt: body.reply_to_message_id ? message.content : undefined };
+        const [, project_id, channel_id] = path.match(/\/projects\/([^/]+)\/channels\/([^/]+)\/messages$/)!;
+        const result = { ...message, ...body, project_id, channel_id, id: "m-sent", sequence: feed.at(-1)!.sequence + 1, sender_id: "local-user", source_kind: "local_user_chat", quote_excerpt: body.reply_to_message_id ? message.content : undefined };
         feed.push(result);
         return response({ message: result, deliveries: [] });
       }
@@ -443,7 +444,9 @@ describe("原生工作台", () => {
     fireEvent.change(input, { target: { value: "这条写入已送出" } });
     options.dropNextWrite = true;
     fireEvent.click(screen.getByRole("button", { name: "发送" }));
-    await screen.findByText("发送结果未知。可重试原消息。");
+    const pending = await screen.findByRole("region", { name: "待确认的原消息" });
+    expect(within(pending).getByRole("alert")).toHaveTextContent("原消息 · 发送结果未知");
+    expect(screen.getByRole("button", { name: "重试原消息" })).toBeEnabled();
     fireEvent.change(input, { target: { value: "另一条后续草稿" } });
 
     const tools = within(screen.getByRole("navigation", { name: "频道工具" }));
@@ -473,7 +476,7 @@ describe("原生工作台", () => {
     expect(writes[0]).toEqual(writes[1]);
     expect(writes[0]).toMatchObject({ path: `${c("p1")}/messages`, method: "POST", body: { content: "这条写入已送出" } });
     expect(writes[0].key).toBeTruthy();
-    await waitFor(() => expect(screen.queryByText("待确认的原消息")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("region", { name: "待确认的原消息" })).not.toBeInTheDocument());
     expect(screen.getByRole("textbox", { name: "消息" })).toHaveValue("另一条后续草稿");
     fireEvent.click(screen.getByRole("button", { name: "规划" }));
     expect(await screen.findByRole("textbox", { name: "消息" })).toHaveValue("规划频道草稿");
@@ -486,8 +489,9 @@ describe("原生工作台", () => {
     options.dropNextWrite = true;
     fireEvent.change(input, { target: { value: "重试同一条消息" } });
     fireEvent.click(screen.getByRole("button", { name: "发送" }));
-    const warning = "发送结果未知。可重试原消息。";
+    const warning = "原消息 · 发送结果未知";
     await screen.findByText(warning);
+    expect(screen.getByRole("button", { name: "重试原消息" })).toBeEnabled();
     fireEvent.change(input, { target: { value: "这段暂不发送" } });
     fireEvent.click(screen.getByRole("button", { name: "写入待确认" }));
     fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
@@ -496,7 +500,7 @@ describe("原生工作台", () => {
     const timeline = within(screen.getByRole("region", { name: "消息时间线" }));
     expect(await timeline.findAllByText("重试同一条消息")).toHaveLength(1);
     expect(screen.queryByText(warning)).toBeNull();
-    expect(screen.queryByText("待确认的原消息")).toBeNull();
+    expect(screen.queryByRole("region", { name: "待确认的原消息" })).toBeNull();
     expect(input).toHaveValue("这段暂不发送");
     expect(writes).toHaveLength(2);
     expect(writes[0].key).toBeTruthy();
