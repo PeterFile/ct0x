@@ -492,7 +492,7 @@ describe("原生工作台", () => {
     fireEvent.click(screen.getByRole("button", { name: "写入待确认" }));
     fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "重试原请求" })).toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: "聊天" }));
+    fireEvent.click(screen.getByRole("button", { name: "关闭设置，返回聊天" }));
     const timeline = within(screen.getByRole("region", { name: "消息时间线" }));
     expect(await timeline.findAllByText("重试同一条消息")).toHaveLength(1);
     expect(screen.queryByText(warning)).toBeNull();
@@ -1120,7 +1120,7 @@ describe("原生工作台", () => {
     expect(screen.getByRole("region", { name: "搜索建议" })).toBeVisible();
     expect(screen.getByRole("button", { name: "查看最近消息" })).toBeVisible();
     fireEvent.change(input, { target: { value: "订单" } });
-    expect(screen.getByRole("button", { name: "搜索 订单" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "立即搜索 订单" })).toBeVisible();
     expect(reads.some(path => path.includes("/history?"))).toBe(false);
     expect(await screen.findByRole("region", { name: "搜索结果" })).toBeVisible();
     expect(input).toHaveFocus();
@@ -1145,6 +1145,7 @@ describe("原生工作台", () => {
     expect(screen.getByRole("searchbox", { name: "搜索历史" })).toHaveValue("订单");
     expect((await screen.findByText(message.content)).closest("article")).toHaveAttribute("data-located", "true");
     act(() => { screen.getByRole("searchbox", { name: "搜索历史" }).focus(); });
+    expect(screen.getByRole("button", { name: /返回上次结果.*订单/ })).toHaveTextContent("接着浏览");
     fireEvent.click(screen.getByRole("button", { name: /返回上次结果.*订单/ }));
     expect(screen.getAllByRole("searchbox")).toHaveLength(1);
     expect(screen.getByRole("searchbox", { name: "搜索历史" })).toHaveValue("订单");
@@ -1191,6 +1192,7 @@ describe("原生工作台", () => {
     fireEvent.click(screen.getByRole("button", { name: /返回上次结果.*订单/ }));
     expect(searchbox()).toHaveValue("文件名");
     await screen.findByText("第一组搜索结果");
+    expect(screen.getByRole("heading", { name: /告警.*订单/ })).toBeVisible();
     await openChannel("支付", "规划");
     expect(searchbox()).toHaveValue("");
     fireEvent.focus(searchbox());
@@ -1659,6 +1661,7 @@ it("无待确认写入时只保留设置中的核对入口，工作区仅一个�
   expect(screen.getByRole("button", { name: "写入待确认" })).toBeVisible();
   expect(screen.getByRole("heading", { name: "服务商" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "关闭服务商" })).toBeNull();
+  expect(within(modal).getByRole("button", { name: "关闭设置，返回聊天" })).toBeVisible();
   const search = within(modal).getByRole("searchbox", { name: "查找设置项" });
   fireEvent.change(search, { target: { value: "不存在" } });
   expect(search).toHaveAccessibleDescription("未找到匹配的设置项");
