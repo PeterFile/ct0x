@@ -30,3 +30,13 @@
   gap: 16px;
 }
 .constraint-details .technical-facts { min-width: 0; }
+
+@media (pointer: coarse) {
+  .constraint-notice button.button-link, .constraint-details button.button-link,
+  .constraint-details .technical-facts summary, .constraint-details .ui-dialog-header button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .constraint-details .technical-facts summary { line-height: 44px; }
+  .constraint-details .ui-dialog-header { padding-block: 4px; }
+}

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ConstraintImpact, Message } from "../../api/types";
 import { stubDialogMethods } from "../../test/dialog";
@@ -62,10 +62,24 @@ it.each([
 ])("不把错对象、歧义和其他变更当作确认的约束 %#", async details => {
   const get = vi.fn(async () => Response.json(details));
   vi.stubGlobal("fetch", get);
-  const { rerender } = render(<List messages={[original]} />);
-  await waitFor(() => expect(get).toHaveBeenCalledOnce());
-  rerender(<List messages={[original]} />);
+  await act(async () => { render(<List messages={[original]} />); });
+  expect(get).toHaveBeenCalledOnce();
   expect(screen.queryByRole("button")).toBeNull();
+});
+
+it("关闭变更会取消尚未完成的读取，不继续翻页", async () => {
+  let done!: (response: Response) => void;
+  const get = vi.fn((_url: string, _options: RequestInit) => new Promise<Response>(resolve => { done = resolve; }));
+  vi.stubGlobal("fetch", get);
+  render(<ConstraintNotice message={original} match={match} />);
+  fireEvent.click(trigger());
+  expect(screen.getByRole("status")).toHaveTextContent("正在查找");
+  const signal = get.mock.calls[0][1].signal;
+  fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+  await waitFor(() => expect(signal?.aborted).toBe(true));
+  await act(async () => done(Response.json({ items: [], next_cursor: "older" })));
+  expect(get).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 it("点开后按输入身份翻页，对照约束版本和任务版本，读完回到原位置", async () => {
