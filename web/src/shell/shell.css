@@ -243,8 +243,8 @@
   max-height: calc(100dvh - 80px);
   position: fixed;
   margin: 0;
-  top: clamp(8px, var(--anchor-y), 64px);
-  left: clamp(12px, var(--anchor-x), 100vw - var(--info-width) - 12px);
+  top: clamp(8px, var(--trigger-y), 64px);
+  left: clamp(12px, var(--trigger-x), 100vw - var(--info-width) - 12px);
   overflow-wrap: anywhere;
   box-shadow: var(--overlay-shadow);
 }

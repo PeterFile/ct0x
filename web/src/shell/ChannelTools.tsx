@@ -73,8 +73,8 @@ export function ChannelInfo({ channel, project, archived, source, onClose }: {
     const node = dialog.current!;
     const position = () => {
       const rect = source.getBoundingClientRect();
-      node.style.setProperty("--anchor-x", rect.left + "px");
-      node.style.setProperty("--anchor-y", rect.bottom + 8 + "px");
+      node.style.setProperty("--trigger-x", rect.left + "px");
+      node.style.setProperty("--trigger-y", rect.bottom + 8 + "px");
     };
     position();
     node.showModal();
