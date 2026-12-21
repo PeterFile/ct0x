@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { stubDialogMethods } from "../../test/dialog";
 import { Chat } from "./Chat";
+import { ReferenceDialog, SyncMessage } from "./References";
 
 stubDialogMethods();
 
@@ -23,7 +24,7 @@ function setup({ readOnly = false, subareaId, sourceKind = "local_user_chat" }: 
       posted.push({ url, body, key: new Headers(options.headers).get("Idempotency-Key")! });
       if (url.endsWith("/sync")) {
         if (posted.length === 1) throw Error("断线");
-        return Response.json({ state: "queued" });
+        return Response.json({ state: "queued", task_id: "active" });
       }
       return Response.json({ message: { ...message, ...body, id: "m2", sequence: 2 } });
     }
@@ -51,14 +52,18 @@ it("引用文件和历史任务时保留原话，不隐式指定执行任务", a
   };
   fireEvent.change(input, { target: { value: "只讨论背景" } });
   openReference();
+  expect(screen.getByRole("searchbox", { name: "搜索项目文件" })).toHaveFocus();
   fireEvent.click(await screen.findByRole("button", { name: "项目原目录 · docs/说明.md" }));
+  expect(input).toHaveFocus();
   fireEvent.click(button("移除引用 项目原目录 · docs/说明.md"));
   openReference();
   fireEvent.click(await screen.findByRole("button", { name: "项目原目录 · docs/说明.md" }));
   openReference();
   fireEvent.click(button("历史任务"));
+  expect(screen.getByRole("searchbox", { name: "搜索历史任务" })).toHaveFocus();
   fireEvent.change(screen.getByRole("searchbox", { name: "搜索历史任务" }), { target: { value: "旧版" } });
   fireEvent.click(await screen.findByRole("button", { name: /旧版导出/ }));
+  expect(input).toHaveFocus();
   fireEvent.click(button("发送"));
   const timeline = within(screen.getByRole("region", { name: "消息时间线" }));
   const row = within((await timeline.findByText("只讨论背景")).closest("article")!);
@@ -73,17 +78,77 @@ it("同步到指定的活跃子区，断线后使用同一请求重试", async (
   const row = within((await screen.findByText(message.content)).closest("article")!);
   fireEvent.click(row.getByRole("button", { name: "同步到子区" }));
   const choice = await screen.findByRole("button", { name: /新版导出/ });
+  expect(screen.getByText("点选活跃子区即把原话发给负责人")).toBeVisible();
+  expect(within(screen.getByRole("dialog")).getByText(message.content)).toBeVisible();
+  fireEvent.click(button("显示编号"));
+  expect(choice).toHaveTextContent("active");
+  expect(posted).toHaveLength(0);
+  fireEvent.click(button("收起编号"));
   expect(screen.queryByRole("button", { name: /旧版导出/ })).toBeNull();
   const search = screen.getByRole("searchbox", { name: "搜索活跃子区" });
   fireEvent.change(search, { target: { value: "新版" } });
   expect(screen.queryByRole("button", { name: /其他工作/ })).toBeNull();
   fireEvent.click(choice);
-  fireEvent.click(await screen.findByRole("button", { name: "重试同步" }));
+  const retry = await screen.findByRole("button", { name: "重试原子区同步" });
+  expect(screen.getByRole("alert")).toHaveTextContent("写入结果未知");
+  expect(screen.queryByRole("searchbox")).toBeNull();
+  expect(screen.getByText(/原子区为「新版导出」/)).toBeVisible();
+  fireEvent.click(retry);
   await screen.findByText(/已同步到新版导出/);
   expect(posted).toHaveLength(2);
   expect(posted[0]).toMatchObject({ url: path + "/messages/m1/sync", body: { task_id: "active" } });
   expect(posted[0].key).toBeTruthy();
   expect(posted[1]).toEqual(posted[0]);
+});
+
+it("相同路径不同副本和同名任务分别判断已引用，查看编号不选取", async () => {
+  const choose = vi.fn();
+  const another = { ...file, copy_id: "other", copy_name: "另一个副本" };
+  const matches = ["12345678-a", "12345678-b"].map(id => ({ ...tasks[0], id }));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url.includes("/tasks") ?
+    { items: [...matches, tasks[2]] } : { items: [file, another], partial: true })));
+  render(<ReferenceDialog path={path} selected={[{ ...file, kind: "file" }, { kind: "task", task_id: matches[0].id, title: matches[0].title }]}
+    onSelect={choose} onClose={vi.fn()} />);
+  expect(await screen.findByText("只列出了部分文件，请细化搜索。")).toBeVisible();
+  expect(button("项目原目录 · docs/说明.md")).toBeDisabled();
+  expect(button("另一个副本 · docs/说明.md")).toBeEnabled();
+  fireEvent.click(button("历史任务"));
+  const rows = await screen.findAllByRole("button", { name: /旧版导出/ });
+  expect(rows[0]).toBeDisabled();
+  expect(rows[1]).toBeEnabled();
+  expect(rows[0]).toHaveTextContent("12345678-a");
+  expect(rows[1]).toHaveTextContent("12345678-b");
+  expect(button("其他工作")).not.toHaveTextContent("other");
+  fireEvent.click(button("显示编号"));
+  expect(button("其他工作")).toHaveTextContent("other");
+  expect(choose).not.toHaveBeenCalled();
+  fireEvent.click(rows[1]);
+  expect(choose).toHaveBeenCalledExactlyOnceWith({ kind: "task", task_id: "12345678-b", title: "旧版导出", revision: 2 });
+});
+
+it("在途同步关闭再开复用同一份回执，明确拒绝后才允许重选", async () => {
+  let finish!: (res: Response) => void;
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+    if (init.method !== "POST") return Response.json({ items: tasks });
+    writes.push(JSON.parse(String(init.body)));
+    return new Promise<Response>(resolve => { finish = resolve; });
+  }));
+  const open = () => render(<SyncMessage path={path} names={new Map()} close={vi.fn()}
+    message={{ ...message, source_kind: "local_user_chat", project_id: "p1", channel_id: "c1", references: [{ ...file, kind: "file" }] }} />);
+  const view = open();
+  fireEvent.click(await screen.findByRole("button", { name: /新版导出/ }));
+  await screen.findByText(/正在同步到新版导出/);
+  view.unmount();
+  open();
+  expect(screen.getByText(/正在同步到新版导出/)).toBeVisible();
+  expect(screen.getByText("原消息引用")).toBeVisible();
+  expect(screen.queryByRole("searchbox")).toBeNull();
+  expect(screen.queryByRole("button", { name: "重试原子区同步" })).toBeNull();
+  finish(Response.json({ error: { message: "权限已收回" } }, { status: 403 }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("权限已收回");
+  await waitFor(() => expect(screen.getByRole("searchbox")).toBeVisible());
+  expect(writes).toEqual([{ task_id: "active" }]);
 });
 
 it.each([{ readOnly: true }, { subareaId: "active" }, { sourceKind: "member" }])("仅主频道可写的本人原话显示同步操作 %o", async options => {

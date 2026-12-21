@@ -10,13 +10,18 @@ async page => {
     await page.getByRole("menuitem", { name: "引用文件或任务", exact: true }).click();
   };
   await openReference();
+  if (!await page.getByRole("searchbox", { name: "搜索项目文件" }).evaluate(node => node === document.activeElement)) throw Error("文件搜索未获焦点");
   await page.getByRole("searchbox", { name: "搜索项目文件" }).fill("导出");
   await button("项目原目录 · docs/导出.md").click();
+  if (!await message.evaluate(node => node === document.activeElement)) throw Error("引用后未回正文");
   await button("移除引用 项目原目录 · docs/导出.md").click();
   await openReference();
   await button("项目原目录 · docs/导出.md").click();
   await openReference();
   await button("历史任务").click();
+  if (!await page.getByRole("searchbox", { name: "搜索历史任务" }).evaluate(node => node === document.activeElement)) throw Error("任务搜索未获焦点");
+  await button("显示编号").click();
+  await button("收起编号").click();
   await page.getByRole("searchbox", { name: "搜索历史任务" }).fill("CSV");
   await page.getByRole("dialog").getByRole("button", { name: /旧版 CSV/ }).click();
   await page.reload();

@@ -175,7 +175,7 @@ export function Chat({
   const [failure, setFailure] = useState("");
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
   const [referenceOpen, setReferenceOpen] = useState(false);
-  const [syncId, setSyncId] = useState<string>();
+  const [sync, setSync] = useState<{ path: string; message: Message }>();
   const [preview, setPreview] = useState<PreviewReference>();
   const [messageMenu, setMessageMenu] = useState<{ id: string; x: number; y: number; groups: ContextMenuGroup[] } | null>(null);
   const [collectMessage, setCollectMessage] = useState<Message>();
@@ -235,6 +235,12 @@ export function Chat({
     if (seen && inbox) onRead?.(inbox);
   }, [seen, inbox?.through_message_id, onRead]);
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const returnFromReference = useRef(false);
+  useLayoutEffect(() => {
+    if (referenceOpen || !returnFromReference.current) return;
+    returnFromReference.current = false;
+    textarea.current?.focus({ preventScroll: true });
+  }, [referenceOpen]);
   useLayoutEffect(() => {
     const input = textarea.current;
     if (!positions || !input || readOnly) return;
@@ -615,7 +621,7 @@ export function Chat({
               textarea.current?.focus();
             };
             const syncAction = !readOnly && !subareaId && !message.subarea_id && message.source_kind === "local_user_chat"
-              ? () => setSyncId(message.id) : undefined;
+              ? () => setSync({ path, message }) : undefined;
             const linkedTask = message.task_id && tasksById?.get(message.task_id);
             const notice = !decision && messageNotice(message, linkedTask || undefined);
             const taskId = message.task_id && latestTaskMessages.get(message.task_id) === message.id ? message.task_id : undefined;
@@ -930,14 +936,17 @@ export function Chat({
         </form>}
     </div>)}
     {referenceOpen && <ReferenceDialog path={path} subareaId={subareaId} selected={draft.references}
-      onClose={() => { setReferenceOpen(false); textarea.current?.focus(); }}
+      onClose={() => { returnFromReference.current = true; setReferenceOpen(false); }}
       onSelect={item => {
         storeDraft({ ...draft, references: [...(draft.references ?? []), item],
           quote: draft.quote?.answer?.automatic ? undefined : draft.quote });
-        setReferenceOpen(false);
-        textarea.current?.focus();
       }} />}
-    {syncId && <SyncMessage names={names} path={path} messageId={syncId} close={() => setSyncId(undefined)} />}
+    {sync?.path === path && !readOnly && !subareaId && <SyncMessage names={names} path={path} message={sync.message} close={() => {
+      setSync(undefined);
+      const row = Array.from(timeline.list.current?.querySelectorAll<HTMLElement>("[data-message]") ?? [])
+        .find(node => node.dataset.message === sync.message.id);
+      (row?.querySelector<HTMLButtonElement>('[aria-label="同步到子区"]') ?? timeline.list.current)?.focus({ preventScroll: true });
+    }} />}
     {preview && <FilePreview reference={preview} onClose={() => setPreview(undefined)} />}
     {messageMenu && <ContextMenu key={messageMenu.id} x={messageMenu.x} y={messageMenu.y} label="消息操作" groups={messageMenu.groups} onClose={() => setMessageMenu(null)} />}
     {collectMessage && createPortal(<ExperienceSelection message={collectMessage} items={feed.items} close={() => setCollectMessage(undefined)} />, document.body)}
