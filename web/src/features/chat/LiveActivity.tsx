@@ -100,19 +100,21 @@ export function ReplyProgress({ message, steps, changes, memberLabel, waitingUnt
   waitingUntil: number; children: ReactNode;
 }) {
   const waiting = !useDecisionExpiry(waitingUntil);
+  const trigger = useRef<HTMLButtonElement>(null);
   const [tracing, setTracing] = useState(false);
   const preview = waiting ? steps.tools?.slice(-12) : undefined;
   const inline = waiting || steps.state !== "succeeded" || !!steps.failed || !!steps.uncertain;
   const progress = <div className="reply-progress" role="group" aria-label="回复步骤">
-    <button type="button" className="reply-trace" aria-haspopup="dialog" data-tip="查看追踪" onClick={() => setTracing(true)}>
+    <button type="button" ref={trigger} className="reply-trace" aria-haspopup="dialog" data-cropped={steps.cropped} onClick={() => setTracing(true)}>
       <span className="sr-only">查看追踪</span>
+      <span aria-hidden="true">追踪 ·</span>
       <span>{steps.cropped && "已记录 "}{steps.count} 个步骤{steps.cropped && "，部分省略"}</span>
       {!!steps.failed && <span className="reply-failed">{steps.failed} 个失败</span>}
       {!!steps.uncertain && <span className="reply-uncertain">{steps.uncertain} 个待核对</span>}
-      {steps.elapsed_ms !== undefined && <span>{duration(steps.elapsed_ms)}</span>}
+      {steps.elapsed_ms !== undefined && <span className={inline ? undefined : "sr-only"}>{duration(steps.elapsed_ms)}</span>}
       {statuses[steps.state] && <span>{statuses[steps.state]}</span>}
       {waiting && <span>等待回答</span>}
-      <Icon name="down" size={14} />
+      {inline && <Icon name="down" size={14} />}
     </button>
     {!!preview?.length && <>
       {preview.length < steps.count && <p>显示最近 {preview.length} 项，查看追踪可核对其余步骤。</p>}
@@ -122,7 +124,10 @@ export function ReplyProgress({ message, steps, changes, memberLabel, waitingUnt
         }))} />
       </div>
     </>}
-    {tracing && <ReplyTrace message={message} steps={steps} changes={changes} memberLabel={memberLabel} onClose={() => setTracing(false)} />}
+    {tracing && <ReplyTrace message={message} steps={steps} changes={changes} memberLabel={memberLabel} onClose={() => {
+      setTracing(false);
+      trigger.current?.focus({ preventScroll: true });
+    }} />}
   </div>;
   return <div className={inline ? "message-footer" : "message-actions"}>
     {progress}
@@ -139,7 +144,7 @@ function ReplyTrace({ message, steps, changes, memberLabel, onClose }: ReplyTrac
     channelPath(data) === channelPath(message) && reply === message.id;
   const run = matched && data.receipt?.tools?.length === steps.count ? data : undefined;
   if (!run && (error || data)) return <p role="alert">
-    无法核对本轮步骤。<button type="button" onClick={() => setRetry(n => n + 1)}>重试</button>
+    无法核对本轮步骤。<button type="button" aria-label="重试读取追踪" onClick={() => setRetry(n => n + 1)}>重试</button>
   </p>;
   const loading = <p role="status">正在读取追踪…</p>;
   return run ? <Suspense fallback={loading}>

@@ -29,7 +29,8 @@ async page => {
   await page.screenshot({ path: "delegation.png" });
   const decision = timeline.getByRole("article").filter({ hasText: "周末订单沿用旧表头" }).first();
   await decision.hover();
-  await button(decision, "收录项目经验").click();
+  await button(decision, "消息操作").click();
+  await page.getByRole("menuitem", { name: "收录项目经验" }).click();
   const collection = page.getByRole("dialog", { name: "收录项目经验" });
   await button(collection, "确认收录 1 条").click();
   await collection.getByText("已收录 1 条项目经验", { exact: true }).waitFor();

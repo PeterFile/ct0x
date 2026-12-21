@@ -1,23 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { ApiError, errorText, pendingWrites, projectPath, request } from "../../api/client";
 import type { ExperienceInput, Message, ProjectExperience } from "../../api/types";
-import { Icon } from "../../Icon";
 import { formatDateTime } from "../../ui/format";
 import "./collect-experience.css";
 
 type Props = { message: Message; items: Message[]; label?: (item: Message) => string };
 type Failure = { item: Message; reason: string; unknown: boolean };
-
-export function CollectExperience(props: Props) {
-  const [open, setOpen] = useState(false);
-  return <>
-    <button type="button" className="icon-button" aria-label="收录项目经验" data-tip="收录项目经验" onClick={() => setOpen(true)}>
-      <Icon name="experiences" size={16} />
-    </button>
-    {open && createPortal(<ExperienceSelection {...props} close={() => setOpen(false)} />, document.body)}
-  </>;
-}
 
 function excerpt(item: Message) {
   return item.content.trim().replace(/\s+/g, " ").slice(0, 24);

@@ -200,14 +200,14 @@ it("引用答复只提交一次，同一频道的交接事项独立处理", asyn
   };
   const { view, writes, onAnswer } = setup({ items: [question, request] });
   render(view(decision, handover));
-  await screen.findByRole("button", { name: "查看待决事项" });
+  await screen.findByRole("button", { name: "到侧栏查看待决事项" });
   reply();
   change("我选 CSV");
   enter();
   await waitFor(() => expect(onAnswer).toHaveBeenCalledTimes(1));
   expect(writes).toHaveLength(1);
   expect(writes[0]).toMatchObject({ url: "/api/v1/me/decisions/one/answer", body: { text: "我选 CSV" } });
-  expect(screen.getByRole("button", { name: "查看待决事项" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "到侧栏查看待决事项" })).toBeEnabled();
 });
 
 it("只把唯一问题的完整选择识别为直答，用户可切回普通消息", async () => {

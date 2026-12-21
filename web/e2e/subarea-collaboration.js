@@ -62,7 +62,8 @@ async page => {
   const source = timeline.getByRole("article").filter({ hasText: rule });
   for (let i = 0; i < 2; i++) {
     await source.hover();
-    await button(source, "同步到子区").click();
+    await button(source, "消息操作").click();
+    await page.getByRole("menuitem", { name: "同步到子区" }).click();
     const picker = page.getByRole("dialog", { name: "同步到子区" });
     await picker.getByRole("button", { name: /月度统计/ }).waitFor();
     await picker.getByRole("button", { name: /订单导出/ }).click();
