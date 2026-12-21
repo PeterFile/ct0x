@@ -34,6 +34,7 @@
 .change-content { flex-wrap: wrap; }
 .change-source { font-size: var(--text-meta); line-height: 18px; }
 .change-summary > svg:last-child { margin-inline-start: auto; }
+.change-summary[data-compact] .change-counts { display: none; }
 @media (pointer: coarse) {
   .change-summary { min-height: 44px; }
 }

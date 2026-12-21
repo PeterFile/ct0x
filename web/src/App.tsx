@@ -11,6 +11,7 @@ import { MemberWork, MemberWorkPanel, MemberWorkTitle } from "./features/members
 import { Icon } from "./Icon";
 import { useIconTips } from "./ui/useIconTips";
 import { QuotaMonitor } from "./features/accounts/QuotaMonitor";
+import { ChangeVisibility } from "./features/changes/ChangeVisibility";
 import { AppShell } from "./shell/AppShell";
 import { ChannelInfo, ProjectTools, useChannelSpace } from "./shell/ChannelTools";
 import { clearSentSubarea, SubareaBar, SubareaEntry, Subareas, SubareaSplitHeader, type SubareaContext, type SubareaView } from "./features/chat/Subareas";
@@ -965,7 +966,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           setPanel(undefined);
         } }}>
         <AnswerWorkspace locate={locateQuestion}>
-          <QuotaMonitor revision={revision("provider")}>{shell}</QuotaMonitor>
+          <ChangeVisibility>
+            <QuotaMonitor revision={revision("provider")}>{shell}</QuotaMonitor>
+          </ChangeVisibility>
         </AnswerWorkspace>
         {info?.path === path && channel && <ChannelInfo channel={channel} project={project?.name} archived={scopeArchived}
           source={info.source} onClose={() => setInfo(undefined)} />}

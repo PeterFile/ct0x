@@ -29,6 +29,21 @@ async page => {
   await target.waitFor();
   await button("发送答复").waitFor();
   await page.screenshot({ path: "question-changes.png" });
+  const counts = summary.locator(".change-counts");
+  await counts.waitFor();
+  const full = await counts.innerText();
+  await button("查看项目变更").click();
+  const project = page.getByRole("region", { name: "项目变更记录" });
+  const statistics = project.locator(".change-counts");
+  await statistics.waitFor();
+  await counts.waitFor({ state: "hidden", timeout: 4000 });
+  if (!full || await statistics.innerText() !== full || !await summary.isVisible() || await input.inputValue() !== draft) {
+    throw Error("同轮变更未保留统计、聊天入口或草稿");
+  }
+  await page.screenshot({ path: "question-shared.png" });
+  await button("关闭详情").click();
+  await counts.waitFor();
+  if (await counts.innerText() !== full || !await target.isVisible()) throw Error("关闭项目历史后未恢复本轮增删数或答复对象");
   await summary.press("Enter");
   const dialog = page.getByRole("dialog", { name: "本次变更" });
   await dialog.getByRole("region", { name: "文件差异" }).getByText("样本预览", { exact: true }).waitFor();

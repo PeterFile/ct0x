@@ -791,7 +791,7 @@ export function Chat({
                     : <span className="muted">完整报告见子区</span>)}
                   <MessageReferences message={message} latest={taskId} task={linkedTask || undefined} subareaId={subareaId} names={names} onOpenTask={onOpenTask} />
                   {files?.map(run =>
-                    <ChangeSummary key={run.run_id} run={run} onLocate={timeline.locate} />)}
+                    <ChangeSummary key={run.run_id} run={run} onLocate={timeline.locate} placement="chat" />)}
                   {(message.route?.status !== "clarification" || !decisionsByMessage || decision) &&
                     <MessageRouting recovery={recovery.get(message.id)} hasDecision={!!questionCard || canDecision} action={action}
                       message={message} members={activeMembers} memberNames={names} path={messagesPath} readOnly={readOnly}
