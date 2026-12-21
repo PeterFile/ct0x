@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, channelPath, query, request } from "../../api/client";
+import { api, channelPath, errorText, query, request } from "../../api/client";
 import { readPages } from "../../api/queries";
 import type { Message, UnknownAttempt } from "../../api/types";
 import { ReconcileControls } from "../operations/runtime";
+import { runStates } from "../operations/tasks";
 import { useWrite } from "../operations/shared";
 import type { RecipientNames } from "./mentions";
 import "./message-recovery.css";
@@ -15,8 +16,8 @@ function RecoveryPanel({ attempt, name, refresh, onSettled }: {
 }) {
   const write = useWrite(request, refresh);
   return <div className="ops message-recovery" role="group" aria-label={name + "的运行结果待核对"}>
-    <ReconcileControls attempt={attempt} write={write} label={name + " · 核对运行"}
-      onSettled={() => onSettled(name + " · 已核对，未重发原消息。")} />
+    <ReconcileControls attempt={attempt} write={write} label={name + " · 运行结果待核对"}
+      onSettled={result => onSettled(name + " · 已核对，" + runStates[result.attempt.state] + "。未重发原消息。")} />
     {write.feedback}
   </div>;
 }
@@ -26,7 +27,7 @@ export function useMessageRecovery(path: string, items: Message[], names: Recipi
     message.route.recipient_member_ids?.length && message.channel_id && channelPath(message) === path).map(message => [message.id, message])), [items, path]);
   const source = enabled && waiting.values().next().value;
   const url = source ? query(api + "/me/unknown-attempts", { project_id: source.project_id, channel_id: source.channel_id }) : "";
-  const [result, setResult] = useState<{ url: string; attempts?: UnknownAttempt[] }>();
+  const [result, setResult] = useState<{ url: string; attempts?: UnknownAttempt[]; error?: string }>();
   const [receipts, setReceipts] = useState<Map<string, { message: string; text: string }>>(() => new Map());
   const [retry, setRetry] = useState(0);
   useEffect(() => {
@@ -38,8 +39,8 @@ export function useMessageRecovery(path: string, items: Message[], names: Recipi
     const { signal } = controller;
     readPages<UnknownAttempt>(url, signal).then(attempts => {
       if (!signal.aborted) setResult({ url, attempts });
-    }, () => {
-      if (!signal.aborted) setResult({ url });
+    }, error => {
+      if (!signal.aborted) setResult({ url, error: errorText(error) });
     });
     return () => controller.abort();
   }, [url, revision, retry]);
@@ -56,7 +57,10 @@ export function useMessageRecovery(path: string, items: Message[], names: Recipi
   if (!source || result?.url !== url) return byMessage;
   const refresh = () => setRetry(n => n + 1);
   if (!result.attempts) {
-    append(source.id, <button key="retry" type="button" className="message-decision" onClick={refresh}>重试读取待核对运行</button>);
+    append(source.id, <div key="retry" className="message-recovery-error" role="alert">
+      <span>待核对运行读取失败：{result.error}</span>
+      <button type="button" className="button-link" onClick={() => { setResult(undefined); refresh(); }}>重试读取待核对运行</button>
+    </div>);
     return byMessage;
   }
   const seen = new Set(receipts.keys());

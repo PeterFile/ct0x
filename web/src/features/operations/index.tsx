@@ -22,7 +22,7 @@ const sections = {
   runs: ["Agent 运行日志", Runs, "global"],
   providers: ["服务商", Providers, "global"],
   accounts: ["账号与额度", Accounts, "global"],
-  reconcile: ["执行对账", Reconcile, "global"],
+  reconcile: ["核对执行结果", Reconcile, "global"],
   sessions: ["会话", Sessions, "channel"],
   terminal: ["终端", TerminalRuns, "channel"],
 } as const;
@@ -50,7 +50,7 @@ function OperationsView({ navigation, section, onClose, closeLabel, ...context }
         </>}
         {onClose && <button type="button" className="icon-button" onClick={onClose} aria-label={close} data-tip={close}><Icon name="close" /></button>}
       </div>
-      {write.feedback}
+      {section !== "reconcile" && write.feedback}
     </header>
     <div className="ops-body">
       {missing ? <p>{required === "channel" ? "请先打开频道。" : "请先打开项目。"}</p> :

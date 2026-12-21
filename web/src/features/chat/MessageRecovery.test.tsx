@@ -49,11 +49,13 @@ it("只在异常原消息核对同一频道、任务和成员，核对原生执�
   ], submit);
   await act(async () => render(chat()));
   const [origin, next] = screen.getAllByRole("article");
-  const open = await within(origin).findByText("小林 · 核对运行");
-  expect(within(next).queryByText("小林 · 核对运行")).toBeNull();
+  const open = await within(origin).findByText("小林 · 运行结果待核对");
+  expect(within(next).queryByText("小林 · 运行结果待核对")).toBeNull();
   expect(next).toHaveTextContent("等待对账");
   expect(submit).not.toHaveBeenCalled();
+  expect(open).toHaveTextContent("核对不会重发原消息");
   fireEvent.click(open);
+  expect(screen.getByText(/一级核验通过将结算本次运行并释放执行锁/)).toBeVisible();
   fireEvent.click(within(origin).getByRole("button", { name: /核验进程/ }));
   expect(await screen.findByText("导出.csv")).toBeVisible();
   const check = screen.getByRole("checkbox", { name: /已复核原生执行变更/ });
@@ -63,23 +65,44 @@ it("只在异常原消息核对同一频道、任务和成员，核对原生执�
   expect(submit).toHaveBeenCalledTimes(1);
   fireEvent.click(check);
   fireEvent.click(confirm);
-  await screen.findByText(/小林 · 已核对/);
+  await screen.findByText("小林 · 已核对，对账后确认失败。未重发原消息。");
   expect(submit).toHaveBeenLastCalledWith({ process: identity, mode: "secondary_write_hash_confirmed", native_revision: "seen" });
   expect(submit).toHaveBeenCalledTimes(2);
-  expect(screen.queryByText("小林 · 核对运行")).toBeNull();
+  expect(screen.queryByText("小林 · 运行结果待核对")).toBeNull();
+});
+
+it("核对列表失败在首条匹配原文显示原因，重读不触发结算", async () => {
+  let attempts = 0;
+  const writes = vi.fn();
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+    if (init.method === "POST") writes();
+    if (url.includes("unknown-attempts")) {
+      if (!attempts++) return Response.json({ error: { message: "进程清单不可用" } }, { status: 503 });
+      return Response.json({ items: [unknown] });
+    }
+    return Response.json({ items: [source, queued] });
+  }));
+  render(chat());
+  const retry = await screen.findByRole("button", { name: "重试读取待核对运行" });
+  expect(retry.closest("article")).toHaveTextContent(source.content);
+  expect(screen.getByRole("alert")).toHaveTextContent("进程清单不可用");
+  fireEvent.click(retry);
+  await screen.findByText("小林 · 运行结果待核对");
+  expect(attempts).toBe(2);
+  expect(writes).not.toHaveBeenCalled();
 });
 
 it("断线时收起核对操作，重连复查后不显示其他入口已处理的异常", async () => {
   const attempts = vi.fn((): UnknownAttempt[] => [unknown]);
   serve([source], attempts);
   const view = await act(async () => render(chat()));
-  await screen.findByText("小林 · 核对运行");
+  await screen.findByText("小林 · 运行结果待核对");
   view.rerender(chat(false));
-  expect(screen.queryByText("小林 · 核对运行")).toBeNull();
+  expect(screen.queryByText("小林 · 运行结果待核对")).toBeNull();
   attempts.mockReturnValue([]);
   view.rerender(chat(true));
   await waitFor(() => expect(attempts).toHaveBeenCalledTimes(2));
-  expect(screen.queryByText("小林 · 核对运行")).toBeNull();
+  expect(screen.queryByText("小林 · 运行结果待核对")).toBeNull();
 });
 
 it("普通和只读消息不读取进程记录", async () => {
@@ -91,7 +114,7 @@ it("普通和只读消息不读取进程记录", async () => {
   await act(async () => render(chat()));
   expect(screen.getByText(source.content)).toBeVisible();
   expect(attempts).not.toHaveBeenCalled();
-  expect(screen.queryByText("小林 · 核对运行")).toBeNull();
+  expect(screen.queryByText("小林 · 运行结果待核对")).toBeNull();
 });
 
 it("同名成员并行待核对时，重复回执只显示一次，确认其一保留另一项", async () => {
@@ -103,11 +126,11 @@ it("同名成员并行待核对时，重复回执只显示一次，确认其一�
   await act(async () => render(chat(true, 0, false, [member, other])));
   const first = screen.getByRole("group", { name: "小林 · a的运行结果待核对" });
   const remaining = screen.getByRole("group", { name: "小林 · b的运行结果待核对" });
-  fireEvent.click(within(first).getByText("小林 · a · 核对运行"));
+  fireEvent.click(within(first).getByText("小林 · a · 运行结果待核对"));
   fireEvent.click(within(first).getByRole("button", { name: /核验进程/ }));
   await screen.findByText(/小林 · a · 已核对/);
   expect(submit).toHaveBeenCalledTimes(1);
   expect(submit).toHaveBeenCalledWith({ process: identity, mode: "one_click_no_write_ops" });
-  expect(within(remaining).getByText("小林 · b · 核对运行")).toBeVisible();
+  expect(within(remaining).getByText("小林 · b · 运行结果待核对")).toBeVisible();
   expect(first).not.toBeInTheDocument();
 });
