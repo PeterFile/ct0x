@@ -45,7 +45,7 @@ click 'button "频道侧栏"'
 click "button \"${task} · ${status}\""
 click 'button "任务管理"'
 click 'generic "执行记录与工作树"'
-click 'button "查看变更"'
+click 'button "查看本轮变更"'
 browser run-code 'async page => {
   const review = page.getByRole("dialog", { name: "审阅工作树变更" });
   await review.getByText("new contents", { exact: true }).waitFor();
@@ -64,7 +64,7 @@ browser run-code 'async page => {
 }' > "$evidence/task-worktree-receipt.txt"
 rg -q 'task worktree patch passed' "$evidence/task-worktree-receipt.txt"
 rg -q '^\+new contents' "$evidence/task-worktree.patch"
-click 'button "查看变更"'
+click 'button "查看本轮变更"'
 browser run-code 'async page => {
   await page.getByRole("dialog", { name: "审阅工作树变更" }).getByText("new contents", { exact: true }).waitFor();
 }' > /dev/null

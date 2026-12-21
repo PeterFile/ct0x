@@ -1,5 +1,5 @@
 import type {
-  Attachment, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult, Scope,
+  Attachment, Attempt, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult, Scope,
   ScopeDeleteReceipt, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
   WorktreeApplyInput, WorktreeApplyResult,
 } from "./types";
@@ -120,11 +120,25 @@ export function sendTerminalControl(path: string, method: "POST" | "PUT", body: 
   return fetchJSON<void>(path, { method, body, signal });
 }
 
-function checkDiscardReceipt(write: Write, result: unknown) {
-  if (write.method !== "POST" || !/^\/api\/v1\/projects\/[^/]+\/attempts\/[^/]+\/worktree\/discard$/.test(write.path)) return;
-  const attempt = result as { id: string; project_id: string; worktree?: { state: string } } | undefined;
-  if (!attempt?.id || !attempt.project_id || attempt.worktree?.state !== "released" ||
-    projectPath(attempt.project_id) + "/attempts/" + encodeURIComponent(attempt.id) + "/worktree/discard" !== write.path) {
+function checkAttemptReceipt(write: Write, result: unknown) {
+  if (write.method !== "POST") return;
+  const attempt = result as Attempt | undefined;
+  if (/^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/tasks\/[^/]+\/attempts$/.test(write.path)) {
+    if (!attempt?.id || !attempt.task_id || attempt.state !== "starting" ||
+        channelPath(attempt) + "/tasks/" + encodeURIComponent(attempt.task_id) + "/attempts" !== write.path) {
+      throw new ApiError(0, { code: "unavailable", message: "新一轮执行回执与任务不符，请核对原请求。" });
+    }
+    return;
+  }
+  const action = write.path.match(/^\/api\/v1\/projects\/[^/]+\/attempts\/[^/]+\/(worktree\/discard|release-worktree|cancel)$/)?.[1];
+  if (!action) return;
+  const matches = !!attempt?.id && !!attempt.project_id &&
+    projectPath(attempt.project_id) + "/attempts/" + encodeURIComponent(attempt.id) + "/" + action === write.path;
+  if (action === "cancel") {
+    if (!matches || (attempt.state !== "cancel_requested" && attempt.state !== "aborted")) {
+      throw new ApiError(0, { code: "unavailable", message: "未取得本轮取消回执，请核对原请求。" });
+    }
+  } else if (!matches || attempt.worktree?.state !== "released") {
     throw new ApiError(0, { code: "unavailable", message: "尚未收到本轮工作树已释放的回执。" });
   }
 }
@@ -236,7 +250,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     checkWorkInputReceipt(write, value);
     checkSubareaReceipt(write, value);
     checkTaskStopReceipt(write, value);
-    checkDiscardReceipt(write, value);
+    checkAttemptReceipt(write, value);
     record(write, true);
     return value;
   }, error => {

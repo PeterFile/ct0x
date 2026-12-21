@@ -6,6 +6,30 @@ import { Journal } from "./Journal";
 
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 
+it.each([
+  ["channels/c/tasks/t/attempts", { state: "starting" }, { task_id: "wrong" }, /重试原请求可能启动新一轮执行/],
+  ["attempts/at/cancel", { state: "cancel_requested" }, { state: "running" }, /仅请求取消本轮执行/],
+  ["attempts/at/release-worktree", { worktree: { state: "released" } }, { worktree: { state: "active" } }, /检查通过后移除/],
+] as const)("执行写入 %s 拒绝不同轮次或未确认回执，重试保留原目标", async (suffix, valid, invalid, warning) => {
+  const path = "/api/v1/projects/p/" + suffix;
+  const write = { path, method: "POST" as const, body: suffix.endsWith("attempts") ? {} : null, key: "attempt" };
+  const receipt = { project_id: "p", channel_id: "c", task_id: "t", id: "at", ...valid };
+  const replies = [{ ...receipt, project_id: "other" }, { ...receipt, ...invalid }, receipt];
+  const send = vi.fn(async () => Response.json(replies.shift()));
+  vi.stubGlobal("fetch", send);
+  for (let count = 0; count < 2; count++) {
+    await expect(request(path, write)).rejects.toThrow(/回执/);
+    expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([write]);
+  }
+  const retry = vi.fn();
+  render(<Journal onRetry={retry} />);
+  expect(screen.getByText(warning)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
+  await screen.findByText(/已收到.*请求的回执/);
+  expect(retry).toHaveBeenCalledExactlyOnceWith(write, receipt);
+  expect(send).toHaveBeenCalledTimes(3);
+});
+
 it("停止整项任务按项目、频道、任务和原原因核对，错回执留在危险重试入口", async () => {
   const path = "/api/v1/projects/p/channels/c/tasks/t%2F2/cancel";
   const write = { path, method: "POST" as const, body: { reason: "等待确认" }, key: "stop" };

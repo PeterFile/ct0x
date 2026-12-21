@@ -1,5 +1,7 @@
 import { StatusMark } from "./StatusMark";
 import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
+import { pendingWrites, subscribeJournal } from "../../api/client";
+import { AttemptRecord } from "./AttemptRecord";
 import { StopTask } from "./StopTask";
 import { TaskOverview, TaskRequirements } from "./TaskOverview";
 import { Icon } from "../../Icon";
@@ -11,8 +13,8 @@ import type {
   Task, TaskDetails,
 } from "../../api/types";
 import {
-  badgeTone, channelPath, Data, Facts, Form, id,
-  projectPath, RecordView, Submit, timestamp, usePage, useRead, type PanelContext, type Write,
+  channelPath, Data, id,
+  projectPath, RecordView, timestamp, usePage, useRead, type PanelContext, type Write,
 } from "./shared";
 import { useCatalog } from "../../api/queries";
 import "../chat/channel-todos.css";
@@ -364,7 +366,7 @@ function TaskDetailsView(props: TaskProps & { drafts: TaskDrafts; tasks: Task[];
   const owner = context.members.find(member => member.id === task.assignee_member_id);
   const { ownerRun } = activity;
   const attempts = useRef<HTMLDetailsElement>(null);
-  const records = usePage<Attempt>(context, path + "/attempts");
+  const records = usePage<Attempt>(context, path + "/attempts", undefined, false, "下一页执行", "回到执行首页");
   const warning = records.data?.items.some(item => item.state === "unknown") ? "有执行待核对" :
     records.data?.items.some(item => item.state === "cancel_requested") ? "有执行取消中" :
     records.error ? "执行记录读取失败" : undefined;
@@ -438,36 +440,34 @@ function Attempts({ context, write, path, task, ref, onStarted, attempts, warnin
 }) {
   const endpoint = path + "/attempts";
   const [worktreeDialog, setWorktreeDialog] = useState<OpenWorktreeDialog>();
-  const canStart = task.startable && !task.handover_pending && (task.status === "queued" || task.status === "failed");
-  return <details ref={ref}><summary><Icon name="runs" size={16} /><span>执行记录与工作树</span>
+  const pending = useSyncExternalStore(subscribeJournal, () => pendingWrites().some(item => item.path === endpoint && item.method === "POST"));
+  const records = attempts.data?.items ?? [];
+  const canStart = !context.readOnly && task.startable && !task.handover_pending && (task.status === "queued" || task.status === "failed");
+  function identifier(item: Attempt) {
+    const same = records.filter(other => item.task_revision === other.task_revision);
+    if (same.length < 2) return;
+    const short = item.id.slice(-6);
+    return same.some(other => other !== item && other.id.slice(-6) === short) ? item.id : short;
+  }
+
+  async function start() {
+    if (!canStart || pending || write.busy) return;
+    const body: AttemptInput = {};
+    const receipt = await write.send<Attempt>(endpoint, "POST", body, () => `“${task.title}”已发起新一轮执行。`);
+    if (receipt) {
+      attempts.first();
+      onStarted();
+    }
+  }
+
+  return <details ref={ref} className="task-attempts"><summary><Icon name="runs" size={16} /><span>执行记录与工作树</span>
     {warning && <span className="task-disclosure-note">{warning}</span>}
   </summary>
     <section>
       <Data {...attempts} label="执行记录">
-        {attempts.data?.items.length ? attempts.data.items.map(attempt => <article key={attempt.id} className="task-item-card">
-          <Facts rows={[
-            ["状态", <span className="ui-badge" data-state={attempt.state} data-tone={badgeTone(attempt.state)}>{runStates[attempt.state]}</span>],
-            ["任务版本", attempt.task_revision],
-            ["工作树状态", attempt.worktree && (attempt.worktree.state === "released" ? "已释放" : activeAttemptStates.includes(attempt.state) ? "使用中" : "已保留")],
-            ["取消请求时间", timestamp(attempt.cancel_requested_at)], ["更新时间", timestamp(attempt.updated_at)],
-          ]} />
-          {(attempt.state === "starting" || attempt.state === "running") && <Form onSubmit={() =>
-            write.send(projectPath(context.scope as Scope) + "/attempts/" + id(attempt.id) + "/cancel", "POST", null,
-              "取消请求已提交，等待执行终态回执。")}>
-            <Submit busy={write.busy} label="请求取消执行" tone="danger" />
-          </Form>}
-          {attempt.worktree?.state === "active" && <div className="button-row">
-            <button type="button" className="button-secondary" onClick={() => setWorktreeDialog({ attempt: attempt.id, kind: "review" })}>查看变更</button>
-            {!activeAttemptStates.includes(attempt.state) && <>
-              <Form onSubmit={() =>
-                write.send(projectPath(attempt) + "/attempts/" + id(attempt.id) + "/release-worktree", "POST", null,
-                  "工作树已释放。")}>
-                <Submit busy={write.busy} label="安全释放工作树" />
-              </Form>
-              <button type="button" className="danger" disabled={write.busy || context.readOnly}
-                onClick={() => setWorktreeDialog({ attempt: attempt.id, kind: "discard" })}>丢弃工作树</button>
-            </>}
-          </div>}
+        {records.length ? records.map(attempt => <AttemptRecord key={attempt.id} attempt={attempt} identifier={identifier(attempt)}
+          label={runStates[attempt.state]} running={activeAttemptStates.includes(attempt.state)} write={write}
+          readOnly={context.readOnly || !!attempts.error} open={kind => setWorktreeDialog({ kind, attempt: attempt.id })}>
           {attempt.worktree?.state === "active" && worktreeDialog?.attempt === attempt.id && worktreeDialog.kind === "review" &&
             <Suspense fallback={<p role="status">正在打开差异…</p>}>
               <WorktreeReviewDialog taskTitle={task.title} endpoint={projectPath(attempt) + "/attempts/" + id(attempt.id)}
@@ -477,19 +477,20 @@ function Attempts({ context, write, path, task, ref, onStarted, attempts, warnin
           {!context.readOnly && attempt.worktree?.state === "active" && !activeAttemptStates.includes(attempt.state) &&
             worktreeDialog?.attempt === attempt.id && worktreeDialog.kind === "discard" &&
             <Suspense fallback={<p role="status">正在打开丢弃确认…</p>}>
-              <WorktreeDiscardDialog taskTitle={task.title} attempt={attempt}
+              <WorktreeDiscardDialog taskTitle={task.title} attempt={attempt} identifier={identifier(attempt)}
                 endpoint={projectPath(attempt) + "/attempts/" + id(attempt.id) + "/worktree/discard"}
                 context={context} write={write} onClose={() => setWorktreeDialog(undefined)} />
             </Suspense>}
-        </article>) : <p className="muted">没有执行记录。</p>}
+        </AttemptRecord>) : <p className="muted">{attempts.before ? "本页没有执行记录。" : "没有执行记录。"}</p>}
         {attempts.controls}
       </Data>
-      {canStart && <Form onSubmit={async () => {
-        const body: AttemptInput = {};
-        if (await write.send<Attempt>(endpoint, "POST", body, "")) onStarted();
-      }}>
-        <Submit busy={write.busy} label={task.status === "failed" ? "重试执行" : "启动任务执行"} primary />
-      </Form>}
+      {canStart && <div className="attempt-start">
+        <button type="button" className="primary" disabled={pending || write.busy} onClick={() => void start()}>
+          {task.status === "failed" ? "重试执行" : "启动任务执行"}
+        </button>
+        {task.status === "failed" && <small>将发起新一轮执行</small>}
+      </div>}
+      {pending && !write.busy && <p role="status">请在「写入待确认」核对原执行请求。</p>}
     </section>
   </details>;
 }

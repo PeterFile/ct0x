@@ -34,7 +34,7 @@ async page => {
     await button(page, title + " · 已完成").click();
     await page.getByRole("button", { name: "任务管理" }).click();
     await page.getByText("执行记录与工作树", { exact: true }).click();
-    await button(page, "查看变更").click();
+    await button(page, "查看本轮变更").click();
     await dialog.getByText(title, { exact: true }).waitFor();
     const diff = dialog.getByRole("region", { name: "文件差异" });
     await diff.getByText("原始标题", { exact: true }).waitFor();

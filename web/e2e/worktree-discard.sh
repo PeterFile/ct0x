@@ -34,7 +34,7 @@ review=$(cat <<'JS'
   await page.getByRole("button", { name: "任务管理" }).click();
   await page.getByText("执行记录与工作树", { exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "丢弃工作树", exact: true });
-  const open = page.getByRole("button", { name: "丢弃工作树", exact: true });
+  const open = page.getByRole("button", { name: "丢弃工作树 · 先核对范围", exact: true });
   const submit = dialog.getByRole("button", { name: "确认丢弃本轮工作树", exact: true });
   const input = dialog.getByRole("textbox", { name: "确认文字" });
   async function showPreview() {
@@ -81,7 +81,7 @@ review=$(cat <<'JS'
   const receipt = await response.json();
   if (receipt.worktree?.state !== "released") throw new Error("discard response did not confirm release");
   await page.getByText(/更新于.*本轮工作树已丢弃。/).waitFor();
-  await page.getByText("已释放", { exact: true }).waitFor();
+  await page.getByText("工作树 · 已释放", { exact: true }).waitFor();
   await open.waitFor({ state: "hidden" });
   return "worktree discard passed";
 JS

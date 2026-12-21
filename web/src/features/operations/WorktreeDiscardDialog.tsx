@@ -7,7 +7,7 @@ import { errorText, failure, useRead, type PanelContext, type Write } from "./sh
 import "./WorktreeDiscardDialog.css";
 
 type Props = {
-  endpoint: string; attempt: Attempt; taskTitle: string;
+  endpoint: string; attempt: Attempt; taskTitle: string; identifier?: string;
   context: PanelContext; write: Write; onClose: () => void;
 };
 
@@ -40,7 +40,7 @@ export default function WorktreeDiscardDialog(props: Props) {
   </dialog>;
 }
 
-function DiscardConfirmation({ endpoint, attempt, taskTitle, context, write, onClose, onRead }: Props & { onRead: () => void }) {
+function DiscardConfirmation({ endpoint, attempt, taskTitle, identifier, context, write, onClose, onRead }: Props & { onRead: () => void }) {
   const { data, error } = useRead<WorktreeDiscardPreview>({ ...context, revision: 0 }, endpoint);
   const input = useId();
   const hint = useId();
@@ -49,7 +49,8 @@ function DiscardConfirmation({ endpoint, attempt, taskTitle, context, write, onC
   const [problem, setProblem] = useState<{ text: string; reread: boolean }>();
   const [previous] = useState(() => pendingWrites().filter(item => item.path === endpoint && item.method === "POST"));
   const paths = data?.paths ?? [];
-  const updated = new Date(attempt.updated_at).getUTCFullYear() > 1 ? "更新于 " + formatDateTime(attempt.updated_at) : "执行 " + attempt.id;
+  const updated = new Date(attempt.updated_at).getUTCFullYear() > 1 ?
+    (identifier ? "执行 " + identifier + " · " : "") + "更新于 " + formatDateTime(attempt.updated_at) : "执行 " + attempt.id;
   const valid = data && data.task_title === taskTitle && data.revision && data.confirmation?.trim() &&
     Array.isArray(paths) && ((data.pending && data.file_count == null && !paths.length) ||
       (Number.isSafeInteger(data.file_count) && data.file_count >= paths.length));
