@@ -25,8 +25,8 @@ export function Skills({ context, write }: ViewProps) {
   const skills = usePage<SkillSnapshot>(context, query(path, {
     project_id: context.scope?.project_id, channel_id: context.scope?.channel_id, q: keyword,
   }));
-  const detail = useRead<SkillSnapshot>(context, selected ? scopedQuery(path + "/" + id(selected), context.scope) : undefined, true);
-  const record = detail.data;
+  const detail = useRead<SkillSnapshot>(context, selected ? scopedQuery(path + "/" + id(selected), context.scope) : undefined);
+  const record = detail.error ? undefined : detail.data;
   const skill = record && record.id === selected &&
     (!record.project_id || record.project_id === context.scope?.project_id) &&
     (!record.channel_id || record.channel_id === context.scope?.channel_id) ? record : undefined;
@@ -69,7 +69,8 @@ export function Skills({ context, write }: ViewProps) {
       {selected ? <Data {...detail} label="技能快照" data={skill} error={error}>{skill && <>
         <SkillRecord skill={skill} key={skill.id} />
         {skill.source === "project_draft" && skill.content !== undefined &&
-          <PromoteSkill key={JSON.stringify([skill.id, skill.content_sha256, context.readOnly])} skill={skill} context={context} write={write} onSaved={showSaved} />}
+          <PromoteSkill key={JSON.stringify([skill.id, skill.content_sha256, context.readOnly])} skill={skill}
+            refreshing={detail.loading} context={context} write={write} onSaved={showSaved} />}
       </>}</Data> : context.scope?.channel_id ?
         <SkillEditor context={context} write={write} editor={editor} onSaved={showSaved} /> : null}
   </RecordView>;

@@ -1,9 +1,45 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { SkillSnapshot } from "../../api/types";
 import OperationsPanel from ".";
 import type { ApiRequest } from "./shared";
 import { createSkillDrafts } from "./skill-draft";
+
+it("后台刷新同一草稿时保持展开和原选择，重新核实前不允许提升，换版后清空许可", async () => {
+  const scope = { project_id: "p", channel_id: "topic" };
+  const draft = { ...scope, id: "s", name: "audit", source: "project_draft", content: "核对原文", content_sha256: "first" };
+  let complete!: (result: typeof draft) => void;
+  const pending = new Promise<typeof draft>(resolve => { complete = resolve; });
+  let revision = 0;
+  const request = vi.fn(async (url: string) => {
+    if (!url.includes("/skills/s?")) return { items: [draft] };
+    return revision === 0 ? draft : revision === 1 ? pending : { ...draft, content_sha256: "second", content: "已替换" };
+  });
+  const panel = () => <OperationsPanel section="skills" scope={scope} members={[]} revision={revision} request={request as ApiRequest} />;
+  const { rerender } = render(panel());
+  fireEvent.click(await screen.findByRole("button", { name: "audit · 项目草稿" }));
+  fireEvent.click(await screen.findByText("提升为全局技能"));
+  const check = screen.getByRole("checkbox");
+  fireEvent.click(check);
+  revision++;
+  rerender(panel());
+  expect(check).toBeVisible();
+  expect(check).toBeDisabled();
+  const action = screen.getByRole("button", { name: "确认提升" });
+  expect(action).toBeDisabled();
+  fireEvent.submit(action.closest("form")!);
+  await act(async () => complete(draft));
+  expect(check).toBeEnabled();
+  expect(check).toBeChecked();
+  expect(action).toBeEnabled();
+  revision++;
+  rerender(panel());
+  await screen.findByText("已替换");
+  expect(check).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText("提升为全局技能"));
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
+  expect(request.mock.calls.filter(([url]) => url === "/api/v1/skills")).toHaveLength(0);
+});
 
 it("频道分开保留未提交名称与原文，切回后核对回执和新快照读取错误", async () => {
   const drafts = createSkillDrafts();

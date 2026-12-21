@@ -61,12 +61,12 @@ export function SkillEditor({ context, write, onSaved, editor }: Props & { edito
   </div>;
 }
 
-export function PromoteSkill({ context, write, onSaved, skill }: Props & { skill: SkillSnapshot }) {
+export function PromoteSkill({ context, write, onSaved, skill, refreshing }: Props & { skill: SkillSnapshot; refreshing: boolean }) {
   const projectOnly = skill.project_id && skill.project_id === context.scope?.project_id && !skill.channel_id;
   const archived = !!context.readOnly && !(projectOnly && context.archivedScope === "channel");
   return <details className="skill-promotion">
     <summary>提升为全局技能</summary>
-    <Form readOnly={archived || write.busy || !skill.project_id} onSubmit={async data => {
+    <Form readOnly={archived || refreshing || write.busy || !skill.project_id} onSubmit={async data => {
       if (!data.has("confirm") || !skill.project_id || skill.content === undefined) return;
       const body: SkillInput = {
         name: skill.name, content: "", project_id: skill.project_id, channel_id: skill.channel_id, promote_from: skill.id,
@@ -79,6 +79,7 @@ export function PromoteSkill({ context, write, onSaved, skill }: Props & { skill
     }}>
       <div className="skill-destination"><strong>{skill.name}</strong><span>→ 全局技能库</span></div>
       {!skill.project_id && <p role="alert">无法核实来源项目，请重新读取技能快照。</p>}
+      {refreshing && <p role="status">正在核对原快照…</p>}
       {archived && <p>恢复{context.archivedScope === "project" ? "项目" : "频道"}后才能提升。</p>}
       <Check label="确认允许在全局技能库复用此正文" name="confirm" required />
       <Submit label="确认提升" busy={write.busy} primary />
