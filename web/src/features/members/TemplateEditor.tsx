@@ -21,6 +21,7 @@ export function TemplateEditor({ profile, providers, close, saved }: {
   const form = useRef<HTMLFormElement>(null);
   const keep = useRef<HTMLButtonElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
+  const submitButton = useRef<HTMLButtonElement>(null);
   const initial = useRef<string>(undefined);
   const id = useId();
   const [modified, setModified] = useState(false);
@@ -47,7 +48,11 @@ export function TemplateEditor({ profile, providers, close, saved }: {
 
   useLayoutEffect(() => {
     if (exit) keep.current?.focus();
-  }, [exit]);
+    else if (failure && !busy) {
+      submitButton.current?.focus({ preventScroll: true });
+      submitButton.current?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [exit, failure, busy]);
 
   function continueEditing() {
     setExit(undefined);
@@ -126,7 +131,7 @@ export function TemplateEditor({ profile, providers, close, saved }: {
         <span className="people-hint" id={id + "-skills"}>用逗号或换行分隔</span>
       </label>
     </fieldset>
-    {failure && <div role="alert">{failure}{pending && " 可原样重试，或在「写入待确认」核对。"}</div>}
+    {failure && <div role="alert" className="template-failure">{failure}{pending && " 原请求见「写入待确认」。"}</div>}
     {exit ? <div className="template-exit">
       <p role="alert">{pending ? "退出后，原请求仍保留在「写入待确认」。" : "离开会放弃本次模板修改。"}</p>
       <div className="button-row">
@@ -135,7 +140,7 @@ export function TemplateEditor({ profile, providers, close, saved }: {
       </div>
     </div> : <div className="button-row">
       <button type="button" ref={cancel} className="button-secondary" disabled={busy} onClick={() => leave(close)}>返回模板列表</button>
-      <button type="submit" className="primary" disabled={busy}>{busy ? "正在保存…" : pending ? "重试原保存" : "保存模板"}</button>
+      <button type="submit" ref={submitButton} className="primary" disabled={busy}>{busy ? "正在保存…" : pending ? "原样重试" : "保存模板"}</button>
     </div>}
   </form>;
 }

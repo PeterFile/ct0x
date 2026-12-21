@@ -22,6 +22,12 @@
   min-width: 0;
 }
 .template-editor :is(input, textarea) { min-width: 0; width: 100%; }
+.template-editor fieldset:disabled :is(input, textarea, select, .model-trigger) {
+  color: var(--color-secondary);
+  opacity: 1;
+  background: transparent;
+}
+.template-editor .template-failure { font-size: var(--text-small); }
 .template-editor :is(.model-trigger, input, textarea)[aria-invalid=true] { border-color: var(--color-danger); }
 .template-editor :is([role=alert], .template-exit) { overflow-wrap: anywhere; }
 .template-exit { display: grid; gap: 10px; }

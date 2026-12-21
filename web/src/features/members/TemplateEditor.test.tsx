@@ -131,7 +131,8 @@ it("提交期间不切走，拒绝保留内容，错对象只允许原键原样�
   expect(field("名称")).toHaveValue("新名");
   expect(button("保存模板")).toBeEnabled();
   click("保存模板");
-  const retry = await screen.findByRole("button", { name: "重试原保存" });
+  const retry = await screen.findByRole("button", { name: "原样重试" });
+  expect(retry).toHaveFocus();
   expect(field("名称")).toBeDisabled();
   expect(onMutation).not.toHaveBeenCalled();
   expect(within(screen.getByRole("dialog")).getByRole("alert")).toHaveTextContent("回执与原请求不符");
