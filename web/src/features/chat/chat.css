@@ -78,7 +78,8 @@
   color: var(--color-secondary);
 }
 .history-state details { font-size: var(--text-compact); overflow-wrap: anywhere; max-height: 20vh; overflow: auto; }
-.discussion-composer .history-state { margin: 0; }
+.discussion-feed:has(> .history-state) { grid-template-rows: auto minmax(0, 1fr) auto; }
+.discussion-feed > .history-state { padding: 8px 16px; margin: 0; }
 .history-gap-error { font-size: var(--text-compact); margin-block: var(--space-2); }
 
 .message-date {

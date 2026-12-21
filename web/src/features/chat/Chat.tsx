@@ -532,18 +532,19 @@ export function Chat({
     <details><summary>错误详情</summary>{feed.failure}</details>
   </div>;
   return <div className={composerOnly ? "task-composer" : "discussion-feed"}>
+    {!composerOnly && !!rows.length && historyFailure}
     {!composerOnly && <div className="message-history" ref={timeline.list} onScroll={scrollReveal.onScroll} onPointerDown={scrollReveal.onPointerDown} role="region" aria-label="消息时间线" tabIndex={0}>
       <div className="message-stream" ref={timeline.stream}>
         {!feed.ready && !feed.failure && <p className="history-state" role="status">正在读取历史消息…</p>}
         {feed.ready && !feed.failure && !rows.length && !feed.gaps.has(feed.items[0]?.sequence) &&
-          <p className="channel-welcome">{subareaId ? "本子区暂无消息" : "暂无消息"}</p>}
+          <p className="channel-welcome">{subareaId ? "本子区暂无历史消息" : "暂无历史消息"}</p>}
         {!rows.length && historyFailure}
         <LiveActivity history={rows} activity={replies.visible} path={path} names={memberById} administratorId={administratorId} onPreview={setPreview}>
           {({ message, divider, grouped: consecutive, time, stamp, quoted, excerpt }, interrupted) => {
             const entry = message.subarea_entry && message.task_id && renderSubarea?.(message.task_id);
             const gap = feed.gaps.get(message.sequence);
             const separators = <>
-              {gap && feed.gapFailures.has(gap) && <p role="alert" className="history-gap-error">
+              {gap && feed.paging !== gap && feed.gapFailures.has(gap) && <p role="alert" className="history-gap-error">
                 {gap.after_sequence ? "中间消息" : "更早的消息"}读取失败：{feed.gapFailures.get(gap)}
               </p>}
               {gap && <button type="button" className="older-messages" disabled={!!feed.paging} onClick={() => { timeline.rememberScroll(); void feed.loadPage(gap); }}>
@@ -674,7 +675,6 @@ export function Chat({
       </div>
     </div>}
     {renderComposer(<div className="discussion-composer">
-      {!composerOnly && !!rows.length && historyFailure}
       {composerOnly && sentMessage && <button type="button" className="button-link" onClick={() => onLocate?.(sentMessage)}>已发送 · 查看子区消息</button>}
       {!composerOnly && !timeline.following && <button type="button" className="message-latest" onClick={timeline.latest}>
         回到最新消息<Icon name="down" size={16} />

@@ -668,7 +668,7 @@ describe("原生工作台", () => {
     initial.scrollTop = 185;
     fireEvent.scroll(initial);
     fireEvent.click(screen.getByRole("button", { name: "规划" }));
-    await screen.findByText("暂无消息");
+    await screen.findByText("暂无历史消息");
     fireEvent.click(screen.getByRole("button", { name: "收件箱" }));
     expect(await screen.findByRole("heading", { name: "收件箱" })).toBeVisible();
     await closeInbox();

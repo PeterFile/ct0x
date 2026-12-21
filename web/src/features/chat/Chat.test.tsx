@@ -45,7 +45,7 @@ it("消息首屏读取失败可以单独重试，刷新失败保留消息和未�
   expect(screen.getByText("正在读取历史消息…")).toBeVisible();
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent("消息读取失败");
-  expect(screen.queryByText("暂无消息")).toBeNull();
+  expect(screen.queryByText(/暂无(历史)?消息/)).toBeNull();
   fireEvent.click(within(alert).getByText("错误详情"));
   expect(alert).toHaveTextContent("没有读取权限");
   const input = screen.getByRole("textbox", { name: "消息" });
@@ -639,7 +639,7 @@ it("输入区保留多附件和待重试文件，换行和上传失败时均不�
   vi.stubGlobal("fetch", fetch);
   render(<Chat {...chat([member]).props} uploads={[upload]} onRetryUpload={retry} />);
   const input = screen.getByRole("textbox", { name: "消息" });
-  await screen.findByText("暂无消息");
+  await screen.findByText("暂无历史消息");
   expect(input).toHaveValue("保留\n换行");
   expect(fireEvent.keyDown(input, { key: "Enter", shiftKey: true })).toBe(true);
   expect(screen.getByRole("button", { name: "发送" })).toBeDisabled();
