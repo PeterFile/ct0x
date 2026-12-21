@@ -110,7 +110,8 @@ async page => {
   const rejected = page.waitForResponse(response => response.request().method() === "POST" &&
     new URL(response.url()).pathname.endsWith("/retire"));
   await button("确认停用经验").click();
-  if ((await rejected).status() !== 412) throw Error("同一确认消息不能同时作为停用决定");
+  const refusal = await rejected;
+  if (refusal.status() !== 412) throw Error("同一确认消息不能同时作为停用决定");
   await detail.getByText("未停用。请核对决定消息是否晚于确认消息。", { exact: true }).waitFor();
   if (attempts.length !== 1 || await field("替代版本（选填）").inputValue() !== "v2" ||
       await detail.getByRole("heading", { name: /已停用/ }).count()) throw Error("停用失败后的原记录或输入不正确");
@@ -151,5 +152,5 @@ async page => {
   await dialog.getByRole("button", { name: /确认收录/ }).click();
   await dialog.getByText(/已收录 2 条/).waitFor();
   await dialog.getByRole("button", { name: "完成" }).click();
-  return "experience-e2e passed";
+  return "experience-e2e passed " + new URL(refusal.url()).pathname;
 }

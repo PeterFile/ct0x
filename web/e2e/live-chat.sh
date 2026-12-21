@@ -36,4 +36,10 @@ if [[ "$flow" == activity-flow ]]; then
 fi
 browser console error > browser-console.log
 rg -q "$flow-e2e passed" browser-receipt.txt
-rg -q "Errors: 0" browser-console.log
+if [[ "$flow" == experience ]] && rg -q 'Errors: 1,' browser-console.log; then
+  refused=$(sed -n 's|^"experience-e2e passed \(/api/v1/projects/[^/]*/project-experiences/[^/]*/retire\)"$|\1|p' browser-receipt.txt)
+  [[ -n "$refused" ]]
+  rg -Fxq "[ERROR] Failed to load resource: the server responded with a status of 412 (Precondition Failed) @ $address$refused:1" browser-console.log
+else
+  rg -q "Errors: 0" browser-console.log
+fi
