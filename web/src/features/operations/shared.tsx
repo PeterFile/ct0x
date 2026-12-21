@@ -388,15 +388,18 @@ export function RecordView({ listLabel, toolbar, detailLabel, createLabel, creat
   }, [selected]);
   return <div className="ops-split" data-selected={selected !== undefined}>
     <section className="ops-index" aria-label={listLabel} tabIndex={-1} ref={listRef}
-      onClickCapture={event => { trigger.current = (event.target as Element).closest("button"); }}>
-      <div className="page-heading">
+      onClickCapture={event => {
+        const button = (event.target as Element).closest("button");
+        if (!button?.closest(".ops-index > .button-row")) trigger.current = button;
+      }}>
+      {(toolbar !== false || createLabel) && <div className="page-heading">
         {toolbar ?? <h3>{listLabel}</h3>}
         {createLabel && (toolbar && !showCreateLabel ? <button ref={create} type="button" className="icon-button" aria-label={createLabel} data-tip={createLabel} disabled={createDisabled} onClick={() => onSelect(null)}>
           <Icon name="plus" size={16} />
         </button> : <button ref={create} type="button" className="primary" disabled={createDisabled} onClick={() => onSelect(null)}>
           <Icon name="plus" size={16} /> {createLabel}
         </button>)}
-      </div>
+      </div>}
       {list}
     </section>
     {selected !== undefined && <section className="ops-detail" aria-label={detailLabel} tabIndex={-1} ref={detailRef}>

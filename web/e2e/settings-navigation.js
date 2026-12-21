@@ -40,6 +40,11 @@ async page => {
     const list = section.getByRole("region", { name: label + "列表" });
     const first = list.locator(".ops-pick button").first();
     if (label === "技能") {
+      await dialog.locator("header strong").filter({ hasText: "全局技能库" }).first().waitFor();
+      const guide = list.getByText("在哪里新建草稿", { exact: true });
+      await guide.press("Enter");
+      await list.getByText(/顶栏打开「项目技能」/).waitFor();
+      await guide.press("Enter");
       const search = list.getByLabel("技能关键词");
       await search.fill("整理");
       await search.press("Enter");

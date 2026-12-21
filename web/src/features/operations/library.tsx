@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Icon } from "../../Icon";
+import { SkillRecord, skillLabel, skillSource } from "./SkillRecord";
 import { useCatalog } from "../../api/queries";
 import { formatDateTime } from "../../ui/format";
 import { ExperienceEvidence } from "./ExperienceEvidence";
@@ -15,8 +16,6 @@ import {
 
 type ViewProps = { context: PanelContext; write: Write };
 
-const sources = { builtin: "内置", user: "用户安装", native: "CLI 原生", project_draft: "项目草稿" };
-
 export function Skills({ context, write }: ViewProps) {
   const path = "/api/v1/skills";
   const [keyword, setKeyword] = useState("");
@@ -24,36 +23,45 @@ export function Skills({ context, write }: ViewProps) {
   const skills = usePage<SkillSnapshot>(context, query(path, {
     project_id: context.scope?.project_id, channel_id: context.scope?.channel_id, q: keyword,
   }));
-  const detail = useRead<SkillSnapshot>(context, selected ? scopedQuery(path + "/" + id(selected), context.scope) : undefined);
-  const skill = detail.data;
+  const detail = useRead<SkillSnapshot>(context, selected ? scopedQuery(path + "/" + id(selected), context.scope) : undefined, true);
+  const record = detail.data;
+  const skill = record && record.id === selected &&
+    (!record.project_id || record.project_id === context.scope?.project_id) &&
+    (!record.channel_id || record.channel_id === context.scope?.channel_id) ? record : undefined;
+  const error = record && !skill ? "快照与所选技能或当前范围不符。" : detail.error;
+  function search(q: string) {
+    if (q === keyword) {
+      skills.first();
+      if (!skills.before && !skills.nextFailed) skills.retry();
+    }
+    setKeyword(q);
+    setSelected(undefined);
+  }
   const projectOnly = skill?.project_id && skill.project_id === context.scope?.project_id && !skill.channel_id;
   const archivedDraft = !!context.readOnly && !(projectOnly && context.archivedScope === "channel");
   return <RecordView listLabel="技能列表" detailLabel="技能详情" createLabel={context.scope?.channel_id ? "新建技能草稿" : undefined}
-    toolbar={context.scope && <ResourceScope context={context} />} showCreateLabel createDisabled={context.readOnly}
+    toolbar={context.scope ? <ResourceScope context={context} /> : false} showCreateLabel createDisabled={context.readOnly}
     selected={selected} onSelect={setSelected} list={<>
-      <Search scope={context.scope?.channel_id ? "项目技能" : "技能库"} showScope={!context.scope} label="技能关键词" action="搜索技能" keyword={keyword}
-        onSearch={q => { setKeyword(q); setSelected(undefined); }} />
+      <Search scope={context.scope?.channel_id ? "项目技能" : "技能库"} showScope={false} label="技能关键词" action="搜索技能"
+        keyword={keyword} onSearch={search} />
       <Data {...skills} label="技能列表">
-        <PickList icon="skills" items={skills.data?.items ?? []} selected={selected} onPick={item => setSelected(item.id)}
-          render={item => <>{item.name} <small>· {sources[item.source]}{item.source_missing ? " · 已归档" : item.conflict ? " · 名称冲突" : ""}</small></>}
-          empty="没有匹配的技能。" />
-        {skills.controls}
+        <PickList items={skills.data?.items ?? []} selected={selected} onPick={item => setSelected(item.id)} itemLabel={skillLabel}
+          render={item => <>
+            <span>{item.name}</span>
+            <span className="skill-source">{skillSource(item)}
+              {item.source_missing ? <small>来源缺失</small> : item.conflict && <small>名称冲突</small>}
+            </span>
+          </>} empty={keyword ? "本页没有匹配的技能。" : "本页暂无可见的技能。"} />
       </Data>
-      {!context.scope?.channel_id && <p className="muted ops-empty-hint">打开频道后可保存技能草稿。</p>}
+      {skills.controls}
+      {!context.scope?.channel_id && <details className="skill-help">
+        <summary>在哪里新建草稿</summary>
+        <p>进入频道，在顶栏打开「项目技能」，再选「新建技能草稿」。</p>
+      </details>}
     </>}>
-      {selected ? <Data {...detail} label="技能详情">{skill && <>
-        <h3 className="ops-subject"><Icon name="skills" size={24} />{skill.name}</h3><p>{skill.description}</p>
-        {skill.source_missing && <p>此版本需按快照 ID 加载。</p>}
-        <Facts rows={[
-          ["来源", sources[skill.source]], ["兼容环境", skill.compatibility],
-          ["工具", skill.tools?.join("，")], ["资源", skill.resources?.join("，")],
-        ]} />
-        <TechnicalFacts rows={[
-          ["快照 ID", skill.id], ["SHA-256", skill.content_sha256], ["来源地址", skill.source_uri],
-          ["项目 ID", skill.project_id], ["频道 ID", skill.channel_id],
-        ]} />
-        {skill.content !== undefined && <pre>{skill.content}</pre>}
-        {skill.source === "project_draft" && skill.content !== undefined && <details><summary>提升为全局技能</summary>
+      {selected ? <Data {...detail} label="技能快照" data={skill} error={error}>{skill && <>
+        <SkillRecord skill={skill} key={skill.id} />
+        {skill.source === "project_draft" && skill.content !== undefined && <details key={skill.id}><summary>提升为全局技能</summary>
           <Form readOnly={archivedDraft} onSubmit={async () => {
             const body: SkillInput = {
               name: skill.name, content: "", project_id: skill.project_id, channel_id: skill.channel_id, promote_from: skill.id,
