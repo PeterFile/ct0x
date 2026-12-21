@@ -29,9 +29,16 @@ async page => {
   await button("工作区设置").click();
   await button("Agent 运行日志").click();
   const runs = page.getByRole("region", { name: "运行列表" });
-  await runs.getByRole("button", { name: /^已完成/ }).last().click();
+  await runs.getByRole("button", { name: /^已完成.*3 轮/ }).click();
+  if (await runs.getByRole("button").count() !== 1) throw Error("同一原生会话应只占一行");
   const detail = page.getByRole("region", { name: "运行详情" });
-  await detail.getByText("把标题改成新标题，保留原有草稿", { exact: true }).waitFor();
+  await detail.getByText("工作位置", { exact: true }).waitFor();
+  await detail.getByText(/切换轮次/).click();
+  const rounds = detail.getByRole("list", { name: "会话轮次" });
+  await rounds.getByRole("button").nth(2).waitFor();
+  await page.screenshot({ path: "session-rounds.png" });
+  await rounds.getByRole("button", { name: /把标题改成新标题，保留原有草稿/ }).click();
+  await detail.getByRole("list", { name: "运行时间线" }).getByText("把标题改成新标题，保留原有草稿", { exact: true }).waitFor();
   await detail.getByText("工作位置", { exact: true }).waitFor();
   await detail.getByText("项目原目录", { exact: true }).waitFor();
   await page.screenshot({ path: "project-run-directory.png" });

@@ -128,6 +128,11 @@ func restRoutes(s domain.Service) []Route {
 		read("/api/v1/me/unknown-attempts", pageFields+" "+scopeFields, func(q request) (domain.Page[domain.UnknownAttempt], error) {
 			return s.UnknownAttempts(q.ctx, q.scope, q.page)
 		}),
+		read("/api/v1/me/session-logs", pageFields+" "+scopeFields+" member_id session_id anchor_run_id", func(q request) (domain.Page[domain.SessionLog], error) {
+			return s.SessionLogs(q.ctx, domain.SessionLogQuery{PageQuery: q.page, Scope: q.scope,
+				MemberID: domain.ID(q.query.Get("member_id")), SessionID: domain.ID(q.query.Get("session_id")),
+				AnchorRunID: domain.ID(q.query.Get("anchor_run_id"))})
+		}),
 		read("/api/v1/me/agent-runs", pageFields+" "+scopeFields+" "+"member_id", func(q request) (domain.Page[domain.AgentRun], error) {
 			return s.AgentRuns(q.ctx, q.scope, domain.ID(q.query.Get("member_id")), q.page)
 		}),

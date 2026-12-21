@@ -36,7 +36,7 @@ const graph = {
 function panel(trace: unknown, read: (id: string) => unknown = () => peer) {
   const request = vi.fn(async (url: string, options?: Parameters<ApiRequest>[1]) => {
     if (options?.method && options.method !== "GET") throw Error("回放只读");
-    if (url === path) return { items: [anchor], next_cursor: "" };
+    if (url === "/api/v1/me/session-logs") return { items: [anchor], next_cursor: "" };
     if (url === path + "/root") return anchor;
     if (url === path + "/root/trace") return trace;
     return read(url.slice(path.length + 1));
@@ -61,7 +61,7 @@ it("变更跟随终态和选中轮次，日志与追踪复用摘要，忽略其�
   const summary = /个文件有变更/;
   const reads: string[] = [];
   const request = async (url: string) => {
-    if (url === path) return { items: [anchor] };
+    if (url === "/api/v1/me/session-logs") return { items: [anchor] };
     if (url === path + "/root") return { ...anchor, has_changes: completed };
     if (url === path + "/root/trace") return graph;
     if (url === path + "/peer") return { ...peer, has_changes: true };
@@ -117,7 +117,7 @@ it("仅凭真实关联打开全程，耗时不叠加并行轮次，错误定位�
   expect(trace.getByRole("button", { name: /委派.*复核/ })).toHaveTextContent("3 秒");
   expect(trace.getByRole("button", { name: /交回.*小林/ })).toHaveTextContent("3 秒");
   expect(trace.getByRole("button", { name: /汇总续办/ })).toHaveTextContent("1 秒");
-  expect(request.mock.calls.map(([url]) => url)).toEqual([path, path + "/root", path + "/root/trace"]);
+  expect(request.mock.calls.map(([url]) => url)).toEqual(["/api/v1/me/session-logs", path + "/root", path + "/root/trace"]);
   const search = trace.getByRole("searchbox");
   fireEvent.change(search, { target: { value: "复核" } });
   expect(trace.queryByText(/汇总续办/)).toBeNull();

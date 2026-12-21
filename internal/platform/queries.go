@@ -140,6 +140,10 @@ func (s *Service) UnknownAttempts(ctx context.Context, scope domain.Scope, q dom
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.UnknownAttempt], error) { return r.UnknownAttempts(scope, q) })
 }
 
+func (s *Service) SessionLogs(ctx context.Context, query domain.SessionLogQuery) (domain.Page[domain.SessionLog], error) {
+	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.SessionLog], error) { return r.SessionLogs(query) })
+}
+
 func (s *Service) AgentRuns(ctx context.Context, scope domain.Scope, id domain.ID, q domain.PageQuery) (domain.Page[domain.AgentRun], error) {
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.AgentRun], error) { return r.AgentRuns(scope, id, q) })
 }
