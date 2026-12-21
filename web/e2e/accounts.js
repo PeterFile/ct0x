@@ -1,0 +1,34 @@
+async page => {
+  const button = (name, root = page) => root.getByRole("button", { name, exact: true });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button("工作区设置").click();
+  await button("账号与额度").click();
+  const settings = page.locator("#workspace-page");
+  const group = settings.getByRole("region", { name: "Codex", exact: true });
+  await button("添加 Codex 账号", group).click();
+  const label = "项目交付与周报核对专用账号";
+  await group.getByLabel("账号别名").fill(label);
+  await button("添加并查看登录命令", group).click();
+  const row = group.getByRole("article", { name: label });
+  await button("复制命令", row).waitFor();
+  await row.getByText(/未检测到凭据/).waitFor();
+  if (!await row.locator("code").textContent().then(text => text.includes("CODEX_HOME"))) throw Error("缺少独立登录命令");
+  await page.screenshot({ path: "accounts-desktop.png" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  if (await settings.evaluate(el => el.scrollWidth > el.clientWidth + 1)) throw Error("登录命令超出设置宽度");
+  await button("管理", row).click();
+  await page.screenshot({ path: "accounts-mobile.png" });
+  if (await settings.evaluate(el => el.scrollWidth > el.clientWidth + 1)) throw Error("账号操作超出设置宽度");
+  if (await button("设为默认", row).isEnabled()) throw Error("无凭据的账号可设为默认");
+  await button("暂停使用", row).click();
+  await row.getByText(/已暂停/).waitFor();
+  await button("管理", row).click();
+  await button("恢复使用", row).click();
+  await row.getByText(/未检测到凭据/).waitFor();
+  await button("管理", row).click();
+  await button("移除账号", row).click();
+  await button("确认移除", row).click();
+  await row.waitFor({ state: "detached" });
+  await group.getByText(/0 个账号/).waitFor();
+  return "accounts-e2e passed";
+}

@@ -9,6 +9,7 @@ import { Providers, Reconcile, Runs } from "./runtime";
 import { Sessions } from "./Sessions";
 import "./operations.css";
 
+const Accounts = lazy(() => import("../accounts/Accounts"));
 const WorkspaceUsage = lazy(() => import("../usage/WorkspaceUsage"));
 const TerminalRuns = lazy(() => import("./terminal").then(module => ({ default: module.TerminalRuns })));
 
@@ -20,6 +21,7 @@ const sections = {
   usage: ["工作区用量", WorkspaceUsage, "global"],
   runs: ["Agent 运行日志", Runs, "global"],
   providers: ["服务商", Providers, "global"],
+  accounts: ["账号与额度", Accounts, "global"],
   reconcile: ["执行对账", Reconcile, "global"],
   sessions: ["会话", Sessions, "channel"],
   terminal: ["终端", TerminalRuns, "channel"],

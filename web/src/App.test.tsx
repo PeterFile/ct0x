@@ -1790,6 +1790,7 @@ it("无待确认写入时只保留设置中的核对入口，工作区仅一个�
   expect(screen.getByRole("heading", { name: "服务商" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "关闭服务商" })).toBeNull();
   expect(within(modal).getByRole("button", { name: "关闭设置，返回聊天" })).toBeVisible();
+  expect(within(modal).getByRole("button", { name: "账号与额度" })).toBeVisible();
   const search = within(modal).getByRole("searchbox", { name: "查找设置项" });
   fireEvent.change(search, { target: { value: "不存在" } });
   expect(search).toHaveAccessibleDescription("未找到匹配的设置项");
