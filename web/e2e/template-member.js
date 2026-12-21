@@ -1,0 +1,78 @@
+async page => {
+  page.setDefaultTimeout(10000);
+  const button = (host, name) => host.getByRole("button", { name, exact: true });
+  const writes = [];
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() !== "GET" && /\/(?:agent-profiles(?:\/[^/]+)?|members)$/.test(path)) {
+      writes.push({ path, method: request.method(), body: request.postDataJSON() });
+    }
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button(page, "测试").click();
+  await button(page, "群").click();
+  await button(page, "工作区设置").click();
+  const settings = page.getByRole("dialog", { name: "工作区设置" });
+  await button(settings, "预设模板").click();
+  await button(settings, "新建模板").click();
+  const form = settings.locator(".people-editor");
+  const name = "资料校对";
+  const role = "核实数据。\n保留原文和页码。";
+  const roleField = form.getByRole("textbox", { name: "角色", exact: true });
+  await form.getByRole("textbox", { name: "名称", exact: true }).fill(name);
+  await roleField.fill("核实数据。");
+  await form.locator("textarea[name=skills]").fill(" csv，check,\n review ");
+  await form.locator(".model-trigger").press("ArrowDown");
+  const picker = page.getByRole("dialog", { name: "选择 Agent 和模型", exact: true });
+  await button(picker, "test").click();
+  await button(picker, "应用选择").click();
+  if (writes.length) throw Error("选择 Agent 就提交了模板");
+  await page.screenshot({ path: "new-template.png" });
+  const save = button(form, "保存模板");
+  const create = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith("/agent-profiles"));
+  await save.click();
+  const profile = await (await create).json();
+  if (!profile.id || profile.name !== name || profile.provider_id !== "test" || profile.skills?.join() !== "csv,check,review") {
+    throw Error("新建模板的身份、Agent 或技能不符");
+  }
+  const row = settings.getByRole("article", { name, exact: true });
+  await button(row, "编辑模板").click();
+  if (await form.locator("textarea[name=skills]").inputValue() !== "csv\ncheck\nreview") throw Error("技能没有逐行预填");
+  await roleField.fill(role);
+  const update = page.waitForResponse(response =>
+    response.request().method() === "PUT" && response.url().endsWith("/agent-profiles/" + profile.id));
+  await save.click();
+  const edited = await (await update).json();
+  if (edited.id !== profile.id || edited.role !== role) throw Error("更新了错误的模板或角色");
+  await row.waitFor();
+  await button(settings, "关闭设置，返回聊天").click();
+  await button(page, "频道侧栏").click();
+  const panel = page.locator("#channel-context");
+  await button(panel, "频道管理").click();
+  await button(panel, "添加成员").click();
+  await page.getByRole("menuitem", { name: "浏览模板", exact: true }).click();
+  const search = page.getByRole("searchbox", { name: "搜索模板", exact: true });
+  await search.fill(name);
+  await page.locator(".template-description").getByText(name, { exact: true }).waitFor();
+  await search.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "添加成员", exact: true });
+  const member = dialog.getByRole("textbox", { name: "名称", exact: true });
+  if (await member.inputValue() !== name || await dialog.locator("textarea[name=role]").inputValue() !== role ||
+      await dialog.locator("textarea[name=skills]").inputValue() !== "csv\ncheck\nreview" || writes.length !== 2) {
+    throw Error("模板预填、成员角色或预填时的写入次数错误");
+  }
+  await member.fill("林晨");
+  await page.screenshot({ path: "apply-template.png" });
+  const add = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith("/members"));
+  await button(dialog, "保存").click();
+  const joined = await (await add).json();
+  await panel.getByText("林晨", { exact: true }).first().waitFor();
+  if (!joined.id || joined.profile_id !== profile.id || joined.name !== "林晨" || joined.role !== role ||
+      joined.status !== "active" || joined.join_kind !== "preset" || writes.length !== 3 ||
+      writes[2].body.profile_id !== profile.id || !writes[2].body.use_runner_model || !writes[2].body.use_runner_thinking_level ||
+      writes[2].path !== "/api/v1/projects/" + joined.project_id + "/channels/" + joined.channel_id + "/members") {
+    throw Error("预设模板、成员加入范围或继承标记不符");
+  }
+  await page.screenshot({ path: "saved-member.png" });
+  return "template-member-e2e passed";
+}
