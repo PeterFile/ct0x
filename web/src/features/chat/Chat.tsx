@@ -23,7 +23,8 @@ import { recipientNames, type RecipientNames } from "./mentions";
 import { FilePreview, MessageContent, plainMessageExcerpt } from "./MessageContent";
 import type { PreviewReference } from "./MessageContent";
 import { answerQuote, canReply, clearSentAnswer, hasMention, matchAnswer, pendingChatWrite, plainReply } from "./answers";
-import { attachmentText, clearSentDraft, draftAttachmentIDs, draftChanged, draftContent, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "./draft";
+import { DraftFiles } from "./DraftFiles";
+import { clearSentDraft, draftAttachmentIDs, draftChanged, draftContent, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "./draft";
 import type { Draft, Quote, TaskReference } from "./draft";
 import type { ChatUpload } from "./uploads";
 import { ReferenceDialog, ReferenceList, SyncMessage } from "./References";
@@ -321,6 +322,7 @@ export function Chat({
 
   useEffect(() => {
     if (!fileMenuOpen) return;
+    fileMenuWrap.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
     function onPointerDown(event: PointerEvent) {
       if (event.target instanceof Node && fileMenuWrap.current?.contains(event.target)) return;
       setFileMenuOpen(false);
@@ -806,31 +808,13 @@ export function Chat({
               <button type="button" onClick={() => setPolicyAttempt(n => n + 1)}>重新核对收件人</button>
             </div>}
             {!checkFailed && !!invalid.length && <p role="alert">收件人{invalid.map(recipientName).join("、")}当前无法指定，请移除或重新选择。</p>}
-            {!!draft.attachments?.length && <ul className="chat-attachments" aria-label="随消息发送的附件">
-              {draft.attachments.map(file => <li key={attachmentText(file)}>
-                <MessageContent content={attachmentText(file)} path={path} onPreview={setPreview} />
-                <button type="button" className="icon-button remove-attachment" aria-label="移除附件" data-tip="移除附件"
-                  onClick={() => storeDraft({ ...draft, attachments: draft.attachments?.filter(item => item !== file) })}>
-                  <Icon name="trash" size={18} />
-                </button>
-              </li>)}
-            </ul>}
-            {draftAttachmentIDs(draft) && <small>
-              {retryAnswer ? "重试原答复时，附件会保留在草稿中。" : draft.quote?.answer && "带附件的回复将作为普通消息发送。"}
-              发送后，获准的收件成员和关联任务负责人可读取附件。
-            </small>}
-            {!!uploads.length && <ul className="chat-attachments" aria-label="附件上传">
-              {uploads.map(entry => <li key={entry.key} className="upload-progress">
-                <span><Icon name="file" /> {entry.file.name}</span>
-                {entry.error ? <>
-                  <span role="alert">{entry.error}</span>
-                  <div className="button-row">
-                    <button type="button" onClick={() => onRetryUpload(entry)}>重试上传</button>
-                    <button type="button" onClick={() => onRemoveUpload(entry.key)}>移除</button>
-                  </div>
-                </> : <span role="status">上传中…</span>}
-              </li>)}
-            </ul>}
+            <DraftFiles draft={draft} path={path} uploads={uploads} retryAnswer={!!retryAnswer} onPreview={setPreview}
+              onRemove={index => {
+                storeDraft({ ...draft, attachments: draft.attachments?.filter((_, at) => index !== at) });
+                textarea.current?.focus();
+              }}
+              onRetryUpload={onRetryUpload}
+              onRemoveUpload={key => { onRemoveUpload(key); textarea.current?.focus(); }} />
             {retryAnswer && !writing && <div className="pending-message">
               <strong>待确认的原答复</strong><p>{retryAnswer.text}</p>
             </div>}
@@ -844,14 +828,27 @@ export function Chat({
           </div>}
           {(drafted || hasContext || writing) && <div className="composer-destination">{address}</div>}
           <div className="composer-line">
-            <div className="composer-file-wrap" ref={fileMenuWrap}>
-              <button ref={fileButton} type="button" className="icon-button" aria-label="文件" data-tip="文件"
-                aria-haspopup="menu" aria-expanded={fileMenuOpen} onClick={() => setFileMenuOpen(open => !open)}>
+            <div className="composer-file-wrap" ref={fileMenuWrap} onBlur={event => {
+              if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setFileMenuOpen(false);
+            }}>
+              <button ref={fileButton} type="button" className="icon-button" aria-label="添加附件或引用文件、任务"
+                data-tip="添加附件或引用文件、任务" aria-haspopup="menu" aria-expanded={fileMenuOpen}
+                onKeyDown={event => {
+                  if (event.key === "ArrowDown") { event.preventDefault(); setFileMenuOpen(true); }
+                }} onClick={() => setFileMenuOpen(open => !open)}>
                 <Icon name="paperclip" size={16} />
               </button>
-              {fileMenuOpen && <div className="composer-file-popover" role="menu" aria-label="文件操作">
+              {fileMenuOpen && <div className="composer-file-popover" role="menu" aria-label="文件操作" onKeyDown={event => {
+                if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+                event.preventDefault();
+                const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled")];
+                const at = items.indexOf(document.activeElement as HTMLButtonElement);
+                const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : at + (event.key === "ArrowDown" ? 1 : -1);
+                items[(next + items.length) % items.length]?.focus();
+              }}>
                 <button type="button" role="menuitem" onClick={() => {
                   setFileMenuOpen(false);
+                  textarea.current?.focus();
                   fileInput.current?.click();
                 }}>
                   <Icon name="plus" size={15} /><span>添加附件</span>
@@ -862,6 +859,7 @@ export function Chat({
                 }}>
                   <Icon name="file" size={15} /><span>引用文件或任务</span>
                 </button>
+                {referencesFull && <small role="status">文件和任务合计最多 {maxReferences} 项，请先移除一个来源。</small>}
               </div>}
             </div>
             <input ref={fileInput} type="file" multiple hidden aria-label="选择附件文件" onChange={event => {

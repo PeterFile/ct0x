@@ -49,7 +49,7 @@ async page => {
   await button(files, "样本.txt").waitFor();
   if (await button(page, "发送答复").count() || writes.length !== 1) throw Error("恢复的附件被当作答复");
   await page.screenshot({ path: "answer-draft-with-file.png" });
-  await button(files, "移除附件").click();
+  await button(files, "移除附件 样本.txt").click();
   await button(page, "发送答复").waitFor();
   await page.screenshot({ path: "quoted.png" });
   await button(page, "发送答复").click();

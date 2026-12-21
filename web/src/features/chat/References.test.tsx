@@ -46,7 +46,7 @@ it("引用文件和历史任务时保留原话，不隐式指定执行任务", a
   await screen.findByText(message.content);
   const input = screen.getByRole("textbox", { name: "消息" });
   const openReference = () => {
-    fireEvent.click(button("文件"));
+    fireEvent.click(button("添加附件或引用文件、任务"));
     fireEvent.click(screen.getByRole("menuitem", { name: "引用文件或任务" }));
   };
   fireEvent.change(input, { target: { value: "只讨论背景" } });

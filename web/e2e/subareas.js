@@ -22,7 +22,7 @@ async page => {
   await inboxButton.hover();
   if (await inboxButton.getAttribute("title") || await inboxButton.getAttribute("data-tip") || !await inboxButton.getByText("收件箱", { exact: true }).isVisible()) throw Error("已具名的收件箱不应再有同名提示");
   await page.screenshot({ path: "inbox-tip.png" });
-  await checkTip("文件", "above");
+  await checkTip("添加附件或引用文件、任务", "above");
   await page.screenshot({ path: "composer-tip.png" });
   await input.fill("频道草稿");
   await page.getByRole("form", { name: "发到 #群", exact: true }).getByText("发到 #群", { exact: true }).waitFor();

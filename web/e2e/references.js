@@ -6,7 +6,7 @@ async page => {
   const message = page.getByRole("textbox", { name: "消息", exact: true });
   await message.fill("只讨论这项工作的背景");
   const openReference = async () => {
-    await button("文件").click();
+    await button("添加附件或引用文件、任务").click();
     await page.getByRole("menuitem", { name: "引用文件或任务", exact: true }).click();
   };
   await openReference();
