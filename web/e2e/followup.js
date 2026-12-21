@@ -3,6 +3,12 @@ async page => {
   const timeline = page.getByRole("region", { name: "消息时间线" });
   const area = page.getByRole("region", { name: "当前子区" });
   const menu = page.getByRole("dialog", { name: "子区", exact: true });
+  const completed = async owner => {
+    const active = area.locator(".subarea-current");
+    await active.locator(".subarea-current-owner").filter({ hasText: owner }).waitFor();
+    await active.filter({ hasText: /已完成$/ }).waitFor();
+    if (await active.getAttribute("data-tip") !== "负责人 " + owner + " · 已完成") throw Error("子区负责人或状态不符");
+  };
   const create = async (title, owner, reference) => {
     await button(page, "子区").click();
     await button(menu, "创建").click();
@@ -17,7 +23,7 @@ async page => {
     }
     await button(menu, "创建并开始").click();
     await area.getByText(title, { exact: true }).waitFor();
-    await area.getByText(owner + " · 已完成").waitFor();
+    await completed(owner);
   };
   const send = async text => {
     await page.getByRole("textbox", { name: "消息", exact: true }).fill(text);
@@ -30,12 +36,12 @@ async page => {
   await timeline.getByText("已按本地时间导出。", { exact: true }).waitFor();
   await send("修改前的行为是什么");
   await timeline.getByText("之前使用本地时间。", { exact: true }).waitFor();
-  await area.getByText("小李 · 已完成").waitFor();
+  await completed("小李");
   await send("继续修改导出字段，给日期列加上时区");
   await timeline.getByText("已为日期列标出时区。", { exact: true }).waitFor();
   await timeline.getByText("负责人已处理").waitFor();
   await page.reload();
-  await area.getByText("小李 · 已完成").waitFor();
+  await completed("小李");
   await timeline.getByText("已按本地时间导出。", { exact: true }).waitFor();
   await timeline.getByText("已为日期列标出时区。", { exact: true }).waitFor();
   await page.screenshot({ path: "continued.png" });

@@ -86,7 +86,7 @@ async page => {
   }
 
   await sample("codex", "@codex 请你介绍自己", 0);
-  await sample("", "让 codex 自己介绍一下", 1);
+  await sample("", "请管理员转问 codex，让他介绍一下自己", 1);
   const original = timeline.locator("article[data-message]").filter({ hasText: "我是codex" }).first();
   await original.hover();
   await original.getByRole("button", { name: "回复", exact: true }).click();
