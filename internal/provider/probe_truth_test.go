@@ -265,7 +265,13 @@ func TestProviderProbeDoesNotBindAnExecutableReplacedDuringHandshake(t *testing.
 func TestProviderConnectivityUsesTypedCodexTerminalErrors(t *testing.T) {
 	for _, tc := range []struct{ mode, outcome, reason string }{
 		{"typed-network", "model_network_failure", "Codex 报告执行失败"},
-		{"typed-rate", "model_rate_limited", "Codex 报告执行失败"},
+		{"typed-rate", "model_rate_limited", "模型请求被限流，请稍后重试"},
+		{"typed-429", "model_rate_limited", "模型请求被限流，请稍后重试"},
+		{"typed-quota", "model_quota_exhausted", "账号额度已用尽，请等待重置或切换账号"},
+		{"typed-key", "model_key_spend_limited", "当前密钥已达到消费上限，请检查密钥的支出设置"},
+		{"typed-project", "model_project_spend_limited", "服务商项目已达到消费上限，请检查项目预算"},
+		{"typed-org", "model_organization_spend_limited", "服务商组织已达到消费上限，请联系组织管理员"},
+		{"typed-gateway", "model_gateway_spend_limited", "服务商网关已达到消费上限，请联系网关管理员"},
 		{"typed-local", "", "Codex 报告执行失败"},
 		{"typed-model", "", "当前 Codex 账户无法使用所选模型，请选择该账户支持的模型"},
 		{"typed-model-snake", "", "当前 Codex 账户无法使用所选模型，请选择该账户支持的模型"},

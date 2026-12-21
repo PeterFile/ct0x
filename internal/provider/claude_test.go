@@ -250,6 +250,11 @@ case " $* " in
   *" --permission-prompt-tool stdio "*) ;;
   *) exit 39 ;;
 esac
+if [ "$CLAUDE_CODE_EXTRA_BODY" = '{"quota":true}' ]; then
+  printf '{"type":"rate_limit_event","session_id":"claude-s1","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour","resetsAt":1900000000}}\n'
+  printf '{"type":"result","subtype":"success","session_id":"claude-s1","is_error":true,"result":"prompt_cache_key"}\n'
+  exit 1
+fi
 if [ "$CLAUDE_CODE_EXTRA_BODY" = '{"custom":true}' ]; then
   printf '{"type":"result","subtype":"success","session_id":"claude-s1","is_error":false,"result":"NATIVE_BODY"}\n'
   exit 0
@@ -299,6 +304,16 @@ exit 0
 		PromptCacheKey:    "cache-key-1",
 		ContextGeneration: "gen-retry",
 	}
+	t.Run("quota", func(t *testing.T) {
+		t.Setenv("CLAUDE_CODE_EXTRA_BODY", `{"quota":true}`)
+		quota := req
+		quota.SessionID = "quota"
+		got, err := p.Run(t.Context(), quota, func(domain.ProviderEvent) error { return nil })
+		if err != nil || got.State != domain.RunFailed || got.Text != "" || got.Provider == nil || got.Provider.Outcome != domain.ModelQuotaExhausted ||
+			got.Provider.ResetsAt == nil || got.Provider.ResetsAt.Unix() != 1900000000 || got.Reason != "账号额度已用尽，请等待重置或切换账号" {
+			t.Fatalf("quota result = %+v, err = %v", got, err)
+		}
+	})
 	t.Run("user-body", func(t *testing.T) {
 		t.Setenv("CLAUDE_CODE_EXTRA_BODY", `{"custom":true}`)
 		native := req
@@ -528,5 +543,51 @@ func TestClaudeHostLaunch(t *testing.T) {
 	receipt, err := p.Run(t.Context(), req, nil)
 	if !errors.Is(err, domain.Invalid) || receipt.State != domain.RunNotStarted {
 		t.Fatal("未拒绝过期的隔离执行请求")
+	}
+}
+
+func TestClaudeLimitsRequireFailedTurnAndMatchingSession(t *testing.T) {
+	const rejected = `{"type":"rate_limit_event","session_id":"session","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour","resetsAt":1900000000}}`
+	const limited = `{"type":"assistant","session_id":"session","error":"rate_limit","message":{"content":[]}}`
+	const failed = `{"type":"result","subtype":"success","session_id":"session","is_error":true,"result":"usageLimitExceeded prompt_cache_key"}`
+	const ok = `{"type":"result","subtype":"success","session_id":"session","is_error":false,"result":"完成"}`
+	for _, tc := range []struct {
+		name   string
+		frames []string
+		want   domain.ModelOutcome
+		reset  bool
+	}{
+		{"window", []string{rejected, limited, failed}, domain.ModelQuotaExhausted, true},
+		{"weekly", []string{limited, strings.Replace(rejected, "five_hour", "seven_day", 1), failed}, domain.ModelQuotaExhausted, true},
+		{"credits", []string{`{"type":"rate_limit_event","session_id":"session","rate_limit_info":{"status":"rejected","errorCode":"credits_required"}}`, failed}, domain.ModelCreditsExhausted, false},
+		{"temporary", []string{limited, failed}, domain.ModelRateLimited, false},
+		{"warning", []string{strings.Replace(rejected, "rejected", "allowed_warning", 1), failed}, "", false},
+		{"success", []string{rejected, ok}, "", false},
+		{"wrong session", []string{rejected, strings.Replace(failed, `"session"`, `"other"`, 1)}, "", false},
+		{"nested", []string{strings.Replace(rejected, `"type"`, `"parent_tool_use_id":"tool","type"`, 1), failed}, "", false},
+		{"recovered", []string{rejected, strings.Replace(rejected, "rejected", "allowed", 1), failed}, "", false},
+		{"other failure", []string{rejected, strings.Replace(limited, "rate_limit", "authentication_failed", 1), failed}, "", false},
+		{"no typed evidence", []string{failed}, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _ := claudeTestPipeWire(t, tc.frames)
+			conn := claudeConnection{w: w}
+			res, err := conn.runTurn(domain.RunRequest{Prompt: "检查"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == "" {
+				if res.failure != nil {
+					t.Fatalf("unexpected failure %+v", res.failure)
+				}
+				return
+			}
+			if res.state != domain.RunFailed || res.failure == nil || res.failure.Outcome != tc.want || res.promptCacheRejected || res.text != "" {
+				t.Fatalf("unexpected result %+v", res)
+			}
+			if at := res.failure.ResetsAt; (at != nil) != tc.reset || at != nil && at.Unix() != 1900000000 {
+				t.Fatalf("unexpected reset time %v", at)
+			}
+		})
 	}
 }

@@ -114,9 +114,16 @@ it.each([
   { outcome: "model_response", connectivity: "available", state: "可用", event: "模型已响应" },
   { outcome: "model_network_failure", connectivity: "unavailable", state: "不可用", event: "模型网络异常" },
   { outcome: "model_rate_limited", connectivity: "limited", state: "受限", event: "模型请求被限流" },
+  { outcome: "model_quota_exhausted", connectivity: "limited", state: "受限", event: "账号额度已用尽" },
+  { outcome: "model_credits_exhausted", connectivity: "limited", state: "受限", event: "账号可用积分不足" },
+  { outcome: "model_key_spend_limited", connectivity: "limited", state: "受限", event: "密钥已达到消费上限" },
+  { outcome: "model_project_spend_limited", connectivity: "limited", state: "受限", event: "服务商项目已达到消费上限" },
+  { outcome: "model_organization_spend_limited", connectivity: "limited", state: "受限", event: "服务商组织已达到消费上限" },
+  { outcome: "model_gateway_spend_limited", connectivity: "limited", state: "受限", event: "服务商网关已达到消费上限" },
 ] as const)("分别展示本地探测和模型运行观测 $outcome", async ({ outcome, connectivity, state, event }) => {
   const observed_at = "2026-12-02T00:05:30Z";
-  const status: ProviderStatus = { ...codex, connectivity, connectivity_evidence: { outcome, observed_at } };
+  const resets_at = outcome === "model_quota_exhausted" ? "2026-12-02T02:00:00Z" : undefined;
+  const status: ProviderStatus = { ...codex, connectivity, connectivity_evidence: { outcome, observed_at, resets_at } };
   const request = vi.fn(async (path: string) => {
     if (path === "/api/v1/providers") return [status];
     if (path === "/api/v1/providers/candidates") return [{ id: codex.id, name: codex.name, candidates: [] }];
@@ -128,6 +135,8 @@ it.each([
   const card = within((await screen.findByRole("heading", { name: codex.name })).closest("article")!);
   expect(await card.findByText(state)).toBeVisible();
   expect(card.getByText("模型连通性事件").nextElementSibling).toHaveTextContent(event);
+  if (resets_at) expect(card.getByText("额度重置时间").nextElementSibling).toHaveTextContent(formatDateTime(resets_at));
+  else expect(card.queryByText("额度重置时间")).toBeNull();
   const observedCell = card.getByText("模型观测时间").nextElementSibling!;
   expect(observedCell).toHaveTextContent(formatDateTime(observed_at));
   expect(observedCell.querySelector("time")).toHaveAttribute("datetime", observed_at);

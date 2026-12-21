@@ -695,13 +695,17 @@ export interface Turn extends Scope {
   updated_at: Timestamp;
 }
 
-type ProviderModelOutcome = "model_response" | "model_network_failure" | "model_rate_limited";
+type ProviderModelOutcome =
+  | "model_response" | "model_network_failure" | "model_rate_limited"
+  | "model_quota_exhausted" | "model_credits_exhausted" | "model_key_spend_limited"
+  | "model_project_spend_limited" | "model_organization_spend_limited" | "model_gateway_spend_limited";
 type ProviderTrust = "trusted_local" | "provider_sandbox" | "os_kernel_sandbox";
 
 interface ProviderRunEvidence {
   selection: { id: string; path: string; version: string; transport: string; executable_identity?: string };
   pi_model?: PiModel;
   outcome?: ProviderModelOutcome;
+  resets_at?: Timestamp;
   trust?: ProviderTrust;
   observed_at: Timestamp;
 }
@@ -753,7 +757,7 @@ export interface ProviderStatus {
   evidence?: string;
   checked_at: Timestamp;
   trust: ProviderTrust;
-  connectivity_evidence?: { outcome: ProviderModelOutcome; observed_at: Timestamp };
+  connectivity_evidence?: { outcome: ProviderModelOutcome; observed_at: Timestamp; resets_at?: Timestamp };
   capability_observed_at?: Timestamp;
   trust_observed_at?: Timestamp;
 }
