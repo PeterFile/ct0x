@@ -37,6 +37,10 @@ async page => {
   try {
     await detail.getByRole("button", { name: "任务管理" }).click();
     await detail.getByText("任务内协作", { exact: true }).click();
+    const start = button(detail, "发起委派");
+    await start.waitFor();
+    if (await detail.getByLabel("委派问题").count()) throw new Error("初次打开协作时问答草稿不为空");
+    await start.click();
     await delegate("检查共享权限");
     await check("执行失败", "failure");
     await delegate("重新检查共享权限");

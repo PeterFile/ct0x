@@ -18,6 +18,14 @@ export type WorkDraft = WorkInput & {
   submitted?: string;
 };
 
+export type CollaborationDraft = {
+  authority: string;
+  member?: string;
+  reselect?: boolean;
+  text: string;
+  submitted?: string;
+};
+
 export function hasTaskContent(draft?: TaskDraft) {
   return !!draft && !!(draft.title || draft.description || draft.assignee_member_id || draft.kind === "coding" || draft.source || draft.preview);
 }
@@ -25,6 +33,7 @@ export function hasTaskContent(draft?: TaskDraft) {
 function createTaskDrafts() {
   const items = new Map<string, TaskDraft>();
   const inputs = new Map<string, WorkDraft>();
+  const collaboration = new Map<string, CollaborationDraft>();
   const listeners = new Set<() => void>();
   function subscribe(listener: () => void) {
     listeners.add(listener);
@@ -55,7 +64,19 @@ function createTaskDrafts() {
     listeners.forEach(listener => listener());
   }
 
-  return { items, inputs, save, clear, saveInput, clearInput, subscribe };
+  function saveCollaboration(path: string, entry: CollaborationDraft) {
+    if (entry.text || entry.member) collaboration.set(path, entry);
+    else collaboration.delete(path);
+    listeners.forEach(listener => listener());
+  }
+
+  function clearCollaboration(path: string, sent: unknown) {
+    if (collaboration.get(path)?.submitted !== JSON.stringify(sent)) return;
+    collaboration.delete(path);
+    listeners.forEach(listener => listener());
+  }
+
+  return { items, inputs, collaboration, save, clear, saveInput, clearInput, saveCollaboration, clearCollaboration, subscribe };
 }
 
 export function useTaskDrafts() {

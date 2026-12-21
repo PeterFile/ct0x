@@ -55,6 +55,11 @@ async page => {
   }
   await page.screenshot({ path: "report-source.png" });
   await report.getByText("查看报告标识").click();
+  const submitReport = handback.getByRole("button", { name: /^回交给当前协调员 · / });
+  await submitReport.waitFor();
+  if (await handback.getByLabel("回交说明").count()) throw Error("未选择回交时不应展开说明");
+  await submitReport.click();
+  if (await handback.getByLabel("回交说明").inputValue()) throw Error("回交说明不应预填历史报告");
   await handback.getByLabel("回交说明").fill("两组样本已核对");
   if (await detail.getByText(/附上(委派|回交)成果版本/).count()) throw new Error("委派或报告仍要求成果版本");
   const posted = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/handbacks"));

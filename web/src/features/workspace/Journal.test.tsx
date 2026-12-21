@@ -153,3 +153,34 @@ it("其他窗口已清除的请求不能从旧页面再次提交", () => {
   expect(screen.getByRole("alert")).toHaveTextContent("原请求已变化");
   expect(send).not.toHaveBeenCalled();
 });
+
+it("讨论预算用尽的明确回执不计作已委派，也不保留为未知请求", async () => {
+  const receipt = { project_id: "p", channel_id: "c", task_id: "t", status: "budget_exhausted", notice: "当前协作已达到预算" };
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json(receipt, { status: 201 })));
+  await expect(request("/api/v1/projects/p/channels/c/tasks/t/delegations", {
+    method: "POST", body: { question: "复核原文", delegate_member_id: "member" },
+  })).rejects.toThrow("委派未登记。当前协作已达到预算");
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([]);
+});
+
+it("委派对象或任务错误时保留原始问题，按原标识恢复正确登记", async () => {
+  const path = "/api/v1/projects/p/channels/c/tasks/t/delegations";
+  const body = { delegate_member_id: "member", question: "保留问题原话" };
+  const receipt = { ...body, project_id: "p", channel_id: "c", task_id: "t", id: "d", assignment_id: "assign", author_turn_id: "owner" };
+  const replies = [{ ...receipt, delegate_member_id: "other" }, { ...receipt, task_id: "other" }, { ...receipt, question: "别的原文" }, receipt];
+  const send = vi.fn(async () => Response.json(replies.shift()));
+  vi.stubGlobal("fetch", send);
+  const write = { path, method: "POST" as const, body, key: "original" };
+  for (let index = 0; index < 3; index++) {
+    await expect(request(path, write)).rejects.toThrow("协作回执与原请求不符");
+    expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([write]);
+  }
+  const retry = vi.fn();
+  render(<Journal onRetry={retry} />);
+  expect(screen.getByText(body.question)).toBeVisible();
+  expect(screen.getByText("原协作成员 member")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
+  await screen.findByText("本浏览器暂无待确认的写入");
+  expect(retry).toHaveBeenCalledExactlyOnceWith(write, receipt);
+  expect(send).toHaveBeenCalledTimes(4);
+});

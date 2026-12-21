@@ -45,9 +45,27 @@ const handback = {
   coordinator_member_id: "coordinator", report: "后续范围请协调员确认",
 };
 
+async function openDelegate() {
+  const button = await screen.findByRole("button", { name: "发起委派" });
+  await waitFor(() => expect(button).toBeEnabled());
+  expect(screen.queryByLabelText("委派问题")).toBeNull();
+  fireEvent.click(button);
+  expect(screen.getByLabelText("协作成员")).toHaveFocus();
+  expect(screen.getByRole("button", { name: "委派工作" })).toBeDisabled();
+}
+
+async function openHandback() {
+  const button = await screen.findByRole("button", { name: /^回交给当前协调员 · / });
+  await waitFor(() => expect(button).toBeEnabled());
+  expect(screen.queryByLabelText("回交说明")).toBeNull();
+  fireEvent.click(button);
+  expect(screen.getByLabelText("回交说明")).toHaveFocus();
+  expect(screen.getByRole("button", { name: "回交协调员" })).toBeDisabled();
+}
+
 it("从任务详情委派、回交并查看归档的任务内协作证据", async () => {
   const request = vi.fn(async (endpoint: string, options?: Parameters<ApiRequest>[1]) => {
-    if (options?.method === "POST") return { id: "receipt" };
+    if (options?.method === "POST") return { id: "receipt", coordinator_member_id: "coordinator" };
     if (endpoint === tasks) return { items: [task] };
     if (endpoint === path) return task;
     if (endpoint === "/api/v1/providers") return providers;
@@ -74,16 +92,18 @@ it("从任务详情委派、回交并查看归档的任务内协作证据", asyn
   expect(details.getByText(report.id)).toBeVisible();
   expect(details.queryByText("附上委派成果版本")).toBeNull();
   expect(details.queryByText("附上回交成果版本")).toBeNull();
+  await openDelegate();
   fireEvent.change(await details.findByLabelText("协作成员"), { target: { value: "worker" } });
   fireEvent.change(details.getByLabelText("委派问题"), { target: { value: "核查工作日样本" } });
   fireEvent.click(details.getByRole("button", { name: "委派工作" }));
-  expect(await screen.findByText("委派已登记。")).toBeVisible();
+  expect(await screen.findByText(/^委派已登记 · .+。投递与回报请查委派记录。$/)).toBeVisible();
   expect(request).toHaveBeenCalledWith(path + "/delegations", {
     method: "POST", body: expect.objectContaining({ delegate_member_id: "worker", question: "核查工作日样本" }),
   });
+  await openHandback();
   fireEvent.change(details.getByLabelText("回交说明"), { target: { value: "请确认下一阶段的范围" } });
   fireEvent.click(details.getByRole("button", { name: "回交协调员" }));
-  expect(await screen.findByText("工作已回交。")).toBeVisible();
+  expect(await screen.findByText("工作已回交 · 吴协调员。任务状态请查概览。")).toBeVisible();
   expect(request).toHaveBeenCalledWith(path + "/handbacks", {
     method: "POST", body: expect.objectContaining({ report: "请确认下一阶段的范围" }),
   });
@@ -94,7 +114,7 @@ it("委派只需成员具备回交能力，更换名单后不能误派给其他�
   const explicit = { ...member("reader", "指定读取和回交的成员"), tools: ["handback_work", "read_attachment"] } satisfies Member;
   const readOnly = { ...member("read-only", "只可读取的成员"), tools: ["read_attachment"] } satisfies Member;
   const request = vi.fn(async (endpoint: string, options?: Parameters<ApiRequest>[1]) => {
-    if (options?.method === "POST") return { id: "receipt" };
+    if (options?.method === "POST") return { id: "receipt", coordinator_member_id: "coordinator" };
     if (endpoint === tasks) return { items: [task] };
     if (endpoint === path) return task;
     if (endpoint === "/api/v1/providers") return providers;
@@ -111,6 +131,7 @@ it("委派只需成员具备回交能力，更换名单后不能误派给其他�
   fireEvent.click(await screen.findByRole("button", { name: "任务管理" }));
   fireEvent.click(await taskDetails.findByText("任务内协作"));
   const delegation = within(await taskDetails.findByRole("region", { name: "任务委派" }));
+  await openDelegate();
   const selector = await delegation.findByLabelText("协作成员");
   const targetOptions = within(selector);
   const submit = delegation.getByRole("button", { name: "委派工作" });
@@ -119,8 +140,16 @@ it("委派只需成员具备回交能力，更换名单后不能误派给其他�
   expect(targetOptions.queryByRole("option", { name: readOnly.name })).not.toBeInTheDocument();
   fireEvent.change(selector, { target: { value: handbackOnly.id } });
   fireEvent.change(question, { target: { value: "请核查描述" } });
+  rerender(panel([members[0], members[2], explicit, readOnly]));
+  expect(selector).toHaveValue("");
+  expect(submit).toBeDisabled();
+  expect(question).toHaveValue("请核查描述");
+  rerender(panel([members[0], handbackOnly, members[2], explicit, readOnly]));
+  expect(selector).toHaveValue("");
+  expect(submit).toBeDisabled();
+  fireEvent.change(selector, { target: { value: handbackOnly.id } });
   fireEvent.click(submit);
-  expect(await screen.findByText("委派已登记。")).toBeVisible();
+  expect(await screen.findByText(/^委派已登记 · .+。投递与回报请查委派记录。$/)).toBeVisible();
   expect(request).toHaveBeenCalledWith(path + "/delegations", {
     method: "POST", body: { delegate_member_id: handbackOnly.id, question: "请核查描述" },
   });
@@ -156,19 +185,19 @@ it("当前执行排队时等待负责人轮次，确认策略后才开放委派�
   const handback = within(screen.getByRole("region", { name: "报告与回交" }));
   await delegation.findByText("本页没有委派记录");
   expect([
-    delegation.queryByRole("button", { name: "委派工作" }),
-    handback.queryByRole("button", { name: "回交协调员" }),
+    delegation.queryByRole("button", { name: /发起委派|委派工作/ }),
+    handback.queryByRole("button", { name: /回交协调员|回交给当前协调员/ }),
   ]).toEqual([null, null]);
   expect(await screen.findByText("等待负责人开始执行。")).toBeVisible();
 
   attempt = { ...ownerAttempt, state: "running", turn_id: ownerTurn.id };
   rerender(panel(1));
   await waitFor(() => expect(request).toHaveBeenCalledWith(executionPolicyPath, expect.anything()));
-  expect(delegation.queryByRole("button", { name: "委派工作" })).not.toBeInTheDocument();
-  expect(handback.queryByRole("button", { name: "回交协调员" })).not.toBeInTheDocument();
+  expect(delegation.queryByRole("button", { name: /发起委派|委派工作/ })).not.toBeInTheDocument();
+  expect(handback.queryByRole("button", { name: /回交协调员|回交给当前协调员/ })).not.toBeInTheDocument();
   await act(async () => resolvePolicy({ ...preparationPolicy, coordinator_member_id: members[2].id }));
-  expect(await delegation.findByRole("button", { name: "委派工作" })).toBeEnabled();
-  expect(await handback.findByRole("button", { name: "回交协调员" })).toBeEnabled();
+  expect(await delegation.findByRole("button", { name: "发起委派" })).toBeEnabled();
+  expect(await handback.findByRole("button", { name: /^回交给当前协调员 · / })).toBeEnabled();
   expect(screen.queryByText("等待负责人开始执行。")).not.toBeInTheDocument();
 });
 
@@ -199,9 +228,9 @@ it.each<{ label: string; coordinator?: Member; coordinatorID?: string }>([
   fireEvent.click(await within(await screen.findByRole("region", { name: "任务详情" })).findByText("任务内协作"));
   await waitFor(() => expect(request).toHaveBeenCalledWith(executionPolicyPath, expect.anything()));
   await act(async () => resolvePolicy({ ...preparationPolicy, coordinator_member_id: coordinatorID }));
-  expect(await screen.findByRole("button", { name: "委派工作" })).toBeEnabled();
+  expect(await screen.findByRole("button", { name: "发起委派" })).toBeEnabled();
   const handback = within(screen.getByRole("region", { name: "报告与回交" }));
-  expect(handback.queryByRole("button", { name: "回交协调员" })).not.toBeInTheDocument();
+  expect(handback.queryByRole("button", { name: /回交协调员|回交给当前协调员/ })).not.toBeInTheDocument();
   expect(handback.queryByLabelText("回交说明")).not.toBeInTheDocument();
 });
 
@@ -228,9 +257,9 @@ it.each([
   fireEvent.click(await screen.findByRole("button", { name: "任务管理" }));
   fireEvent.click(await taskDetails.findByText("任务内协作"));
   const handback = within(await taskDetails.findByRole("region", { name: "报告与回交" }));
-  expect(await handback.findByRole("button", { name: "回交协调员" })).toBeEnabled();
+  expect(await handback.findByRole("button", { name: /^回交给当前协调员 · / })).toBeEnabled();
   const delegation = within(taskDetails.getByRole("region", { name: "任务委派" }));
-  expect(delegation.queryByRole("button", { name: "委派工作" })).not.toBeInTheDocument();
+  expect(delegation.queryByRole("button", { name: /发起委派|委派工作/ })).not.toBeInTheDocument();
   expect(delegation.queryByLabelText("委派问题")).not.toBeInTheDocument();
 });
 
@@ -244,7 +273,7 @@ it("按负责人当前任务执行提供委派和回交", async () => {
     { ...member("unconfigured", "运行器未配置的成员"), provider_id: "unconfigured" },
   ];
   const request = vi.fn(async (endpoint: string, options?: Parameters<ApiRequest>[1]) => {
-    if (options?.method === "POST") return { id: "receipt" };
+    if (options?.method === "POST") return { id: "receipt", coordinator_member_id: "coordinator" };
     if (endpoint === tasks) return { items: [linkedTask] };
     if (endpoint === path) return linkedTask;
     if (endpoint === "/api/v1/providers") return providers;
@@ -263,6 +292,7 @@ it("按负责人当前任务执行提供委派和回交", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "任务管理" }));
   fireEvent.click(await taskDetails.findByText("任务内协作"));
   const delegation = within(await taskDetails.findByRole("region", { name: "任务委派" }));
+  await openDelegate();
   const selector = await delegation.findByLabelText("协作成员");
   const options = within(selector);
   const executionOption = await options.findByRole<HTMLOptionElement>("option", { name: executionMember.name });
@@ -272,14 +302,15 @@ it("按负责人当前任务执行提供委派和回交", async () => {
   fireEvent.change(selector, { target: { value: executionOption.value } });
   fireEvent.change(delegation.getByLabelText("委派问题"), { target: { value: "核查华北样本" } });
   fireEvent.click(delegation.getByRole("button", { name: "委派工作" }));
-  expect(await screen.findByText("委派已登记。")).toBeVisible();
+  expect(await screen.findByText(/^委派已登记 · .+。投递与回报请查委派记录。$/)).toBeVisible();
   expect(request).toHaveBeenCalledWith(path + "/delegations", {
     method: "POST", body: expect.objectContaining({ delegate_member_id: executionMember.id, question: "核查华北样本" }),
   });
   const handback = within(taskDetails.getByRole("region", { name: "报告与回交" }));
+  await openHandback();
   fireEvent.change(await handback.findByLabelText("回交说明"), { target: { value: "请确认本次委派的范围" } });
   fireEvent.click(handback.getByRole("button", { name: "回交协调员" }));
-  expect(await screen.findByText("工作已回交。")).toBeVisible();
+  expect(await screen.findByText("工作已回交 · 吴协调员。任务状态请查概览。")).toBeVisible();
   expect(request).toHaveBeenCalledWith(path + "/handbacks", {
     method: "POST", body: expect.objectContaining({ report: "请确认本次委派的范围" }),
   });
@@ -293,7 +324,7 @@ it("回交只发送文字报告并拒绝执行已换代的陈旧请求", async (
       if (rejectStaleAttempt) {
         throw { status: 404, problem: { code: "not_found", message: "执行已换代" } };
       }
-      return { id: "receipt" };
+      return { id: "receipt", coordinator_member_id: "coordinator" };
     }
     if (endpoint === tasks) return { items: [linkedTask] };
     if (endpoint === path) return linkedTask;
@@ -310,15 +341,19 @@ it("回交只发送文字报告并拒绝执行已换代的陈旧请求", async (
   fireEvent.click(await screen.findByRole("button", { name: "任务管理" }));
   fireEvent.click(await taskDetails.findByText("任务内协作"));
   const handback = within(await taskDetails.findByRole("region", { name: "报告与回交" }));
+  await openHandback();
   const reportInput = await handback.findByLabelText("回交说明");
   const submit = handback.getByRole("button", { name: "回交协调员" });
   fireEvent.change(reportInput, { target: { value: "交回工作" } });
   fireEvent.click(submit);
-  expect(await screen.findByText("工作已回交。")).toBeVisible();
+  expect(await screen.findByText("工作已回交 · 吴协调员。任务状态请查概览。")).toBeVisible();
   expect(request).toHaveBeenCalledWith(path + "/handbacks", {
     method: "POST", body: { report: "交回工作" },
   });
 
+  expect(reportInput).toHaveValue("");
+  fireEvent.change(reportInput, { target: { value: "交回工作" } });
+  await waitFor(() => expect(submit).toBeEnabled());
   rejectStaleAttempt = true;
   fireEvent.click(submit);
   expect(await screen.findByRole("alert")).toHaveTextContent("执行已换代");
@@ -342,9 +377,9 @@ it.each(["unknown", "cancel_requested"] as const)("负责人执行处于 %s 冻�
   const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
   fireEvent.click(await screen.findByRole("button", { name: "任务管理" }));
   fireEvent.click(await taskDetails.findByText("任务内协作"));
-  expect(await taskDetails.findByText(/待对账或取消中/)).toBeVisible();
-  expect(taskDetails.queryByRole("button", { name: "委派工作" })).not.toBeInTheDocument();
-  expect(taskDetails.queryByRole("button", { name: "回交协调员" })).not.toBeInTheDocument();
+  expect(await taskDetails.findByText(frozenState === "unknown" ? "负责人本轮执行待核对，暂不能委派或回交。" : "负责人本轮执行取消中，暂不能委派或回交。")).toBeVisible();
+  expect(taskDetails.queryByRole("button", { name: /发起委派|委派工作/ })).not.toBeInTheDocument();
+  expect(taskDetails.queryByRole("button", { name: /回交协调员|回交给当前协调员/ })).not.toBeInTheDocument();
 });
 
 it.each([
@@ -358,7 +393,7 @@ it.each([
   const next = { ...ownerAttempt, id: "next-attempt", state: "succeeded", turn_id: "next-turn" };
   let current = task;
   const request = vi.fn(async (endpoint: string, options?: Parameters<ApiRequest>[1]) => {
-    if (options?.method === "POST") return { id: "receipt" };
+    if (options?.method === "POST") return { id: "receipt", coordinator_member_id: "coordinator" };
     if (endpoint === tasks) return { items: [current] };
     if (endpoint === path) return current;
     if (endpoint === "/api/v1/providers") return providers;
@@ -378,19 +413,20 @@ it.each([
   fireEvent.click(await taskDetails.findByText("任务内协作"));
   const unavailable = /负责人当前执行已结束.*发起委派/;
   expect(await taskDetails.findByText(unavailable)).toBeVisible();
-  expect(taskDetails.queryByRole("button", { name: "委派工作" })).not.toBeInTheDocument();
+  expect(taskDetails.queryByRole("button", { name: /发起委派|委派工作/ })).not.toBeInTheDocument();
   expect(taskDetails.queryByText("等待负责人开始执行。")).not.toBeInTheDocument();
   expect(await taskDetails.findByText("核查周末样本")).toBeVisible();
   expect(await taskDetails.findByText("样本的来源已核对")).toBeVisible();
-  if (turnState) expect(await taskDetails.findByRole("button", { name: "回交协调员" })).toBeEnabled();
+  if (turnState) expect(await taskDetails.findByRole("button", { name: /^回交给当前协调员 · / })).toBeEnabled();
 
   current = { ...task, active_attempt_id: next.id };
   rerender(panel(1));
+  await openDelegate();
   fireEvent.change(await taskDetails.findByLabelText("协作成员"), { target: { value: "worker" } });
   expect(taskDetails.queryByText(unavailable)).not.toBeInTheDocument();
   fireEvent.change(taskDetails.getByLabelText("委派问题"), { target: { value: "核查新样本" } });
   fireEvent.click(taskDetails.getByRole("button", { name: "委派工作" }));
-  expect(await screen.findByText("委派已登记。")).toBeVisible();
+  expect(await screen.findByText(/^委派已登记 · .+。投递与回报请查委派记录。$/)).toBeVisible();
   expect(request).toHaveBeenCalledWith(path + "/delegations", {
     method: "POST", body: expect.objectContaining({ delegate_member_id: "worker", question: "核查新样本" }),
   });

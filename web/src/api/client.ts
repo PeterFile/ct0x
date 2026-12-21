@@ -1,4 +1,7 @@
-import type { Attachment, ErrorResponse, Member, MessageInput, MessageResult, Scope, ScopeDeleteReceipt, Task, TaskInput, TaskWorkInput, WorkInput } from "./types";
+import type {
+  Attachment, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult, Scope,
+  ScopeDeleteReceipt, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
+} from "./types";
 
 export type RequestOptions = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; key?: string; signal?: AbortSignal };
 export type ApiRequest = <T>(path: string, options?: RequestOptions) => Promise<T>;
@@ -132,6 +135,25 @@ function checkDeleteReceipt(write: Write, result: unknown) {
   }
 }
 
+function checkCollaborationReceipt(write: Write, result: unknown) {
+  if (write.method !== "POST" || !/^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/tasks\/[^/]+\/(delegations|handbacks)$/.test(write.path)) return;
+  const item = result as WorkDelegation | WorkReport | undefined;
+  const delegate = write.path.endsWith("/delegations");
+  const body = write.body as DelegationInput & HandbackInput;
+  const endpoint = delegate ? "/delegations" : "/handbacks";
+  const matches = item?.task_id && channelPath(item) + "/tasks/" + encodeURIComponent(item.task_id) + endpoint === write.path;
+  if (matches && delegate && "status" in item && item.status === "budget_exhausted" && !item.id) {
+    record(write, true);
+    throw new ApiError(201, { code: "conflict", message: "委派未登记。" + (item.notice || "本次讨论预算已用尽。") });
+  }
+  if (!matches || !item.id || !item.author_turn_id || !item.assignment_id || !body ||
+      (delegate ? !("delegate_member_id" in item) || !body.delegate_member_id || item.delegate_member_id !== body.delegate_member_id ||
+        !body.question || item.question !== body.question :
+        !("report" in item) || !body.report || item.kind !== "handback" || !item.coordinator_member_id || item.report !== body.report)) {
+    throw new ApiError(0, { code: "unavailable", message: "协作回执与原请求不符，请核对任务与登记记录。" });
+  }
+}
+
 function checkMessageReceipt(write: Write, result: unknown) {
   if (write.method !== "POST" || !/^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/messages$/.test(write.path)) return;
   const message = (result as MessageResult | undefined)?.message;
@@ -188,6 +210,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   record(write);
   const result = fetchJSON<T>(path, { ...write, signal }).then(value => {
     checkDeleteReceipt(write, value);
+    checkCollaborationReceipt(write, value);
     checkMessageReceipt(write, value);
     checkWorkInputReceipt(write, value);
     checkSubareaReceipt(write, value);

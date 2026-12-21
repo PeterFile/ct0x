@@ -301,6 +301,7 @@ export interface Task extends TaskInput {
 
 export interface Mandate extends Scope {
   id: ID;
+  authority_kind?: string;
   task_id: ID;
   task_revision: number;
   authority_generation: number;
