@@ -65,8 +65,10 @@ async page => {
     await text.fill("@小王 请接手修改导出列顺序");
     await button(composer, "发送").click();
     await check("小林", "等待你", "handover");
-    await button(detail, "在此作答").click();
-    await detail.getByRole("radio", { name: /确认接手/ }).check();
+    const confirm = detail.getByRole("radio", { name: /确认接手.*小王/ });
+    await confirm.waitFor();
+    if (await confirm.isChecked() || await button(other, "提交答复").count() !== 1) throw Error("未确认便转交或出现重复交接入口");
+    await confirm.check();
     await button(detail, "提交答复").click();
     await check("小王", "已完成", "done");
     await events.locator(".owner-transfer").filter({ hasText: /小林.*小王/ }).waitFor();
