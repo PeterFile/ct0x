@@ -18,7 +18,7 @@ import { useFeed, useScrollReveal, useTimeline } from "./history";
 import { useMessageRecovery } from "./MessageRecovery";
 import { ChangeSummary } from "../changes/ChangeSummary";
 import { useReplyChanges, type ChangeScope } from "../changes/useReplyChanges";
-import { LiveActivity, RunControls, ReplyProgress } from "./LiveActivity";
+import { LiveActivity, RunControls, ReplyProgress, useRunStops } from "./LiveActivity";
 import { useReplies } from "./replies";
 import { recipientNames, type RecipientNames } from "./mentions";
 import { FilePreview, MessageContent, plainMessageExcerpt } from "./MessageContent";
@@ -229,6 +229,7 @@ export function Chat({
   const { add } = feed;
   const replies = useReplies(path, activity, feed.items, add, activityFresh, readOnly ? undefined : decisionsByMessage,
     subareaId ? tasksById?.get(subareaId) : undefined);
+  const control = useRunStops(path, replies.controls);
   const rows = useMemo(() => groupMessages(replies.items, timeline.unread), [replies.items, timeline.unread]);
   const seen = timeline.reading && inbox && rows.some(row => row.message.id === inbox.through_message_id);
   useEffect(() => {
@@ -588,7 +589,7 @@ export function Chat({
         {feed.ready && !feed.failure && !rows.length && !feed.gaps.has(feed.items[0]?.sequence) &&
           <p className="channel-welcome">{subareaId ? "本子区暂无历史消息" : "暂无历史消息"}</p>}
         {!rows.length && historyFailure}
-        <LiveActivity history={rows} activity={replies.visible} path={path} names={memberById} fresh={activityFresh} administratorId={administratorId} onPreview={setPreview}>
+        <LiveActivity history={rows} activity={replies.visible} stops={control.stops} path={path} names={memberById} fresh={activityFresh} administratorId={administratorId} onPreview={setPreview}>
           {({ message, divider, grouped: consecutive, time, stamp, quoted, excerpt }, interrupted) => {
             const entry = message.subarea_entry && message.task_id && renderSubarea?.(message.task_id);
             const gap = feed.gaps.get(message.sequence);
@@ -736,7 +737,7 @@ export function Chat({
         回到最新消息<Icon name="down" size={16} />
       </button>}
       {!readOnly && arranging && <div className="composer-arranging" role="status">安排中</div>}
-      {!readOnly && <RunControls activity={replies.controls} fresh={activityFresh} path={path} names={memberById}
+      {!readOnly && <RunControls activity={replies.controls} fresh={activityFresh} {...control} names={memberById}
         onSteer={canSteer ? run => void send(run.turn_id) : undefined} steerMember={steerMember} steerEnabled={canSend} />}
       {replies.failure && <div className="composer-notice">
         <div className="button-row">

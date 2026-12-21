@@ -4,14 +4,15 @@ import { eventKey, useEvents } from "../../api/events";
 import { stubDialogMethods } from "../../test/dialog";
 import { MemberWork } from "../members/MemberWork";
 import { MessageContent } from "./MessageContent";
-import { LiveActivity as Timeline, RunControls } from "./LiveActivity";
+import { LiveActivity as Timeline, RunControls, useRunStops } from "./LiveActivity";
 import type { ComponentProps } from "react";
 import { applyLiveActivity } from "../../api/liveActivity";
 
 stubDialogMethods();
 
-function LiveActivity<T extends { at: number }>(props: ComponentProps<typeof Timeline<T>> & ComponentProps<typeof RunControls>) {
-  return <><Timeline {...props} /><RunControls {...props} /></>;
+function LiveActivity<T extends { at: number }>(props: Omit<ComponentProps<typeof Timeline<T>> & ComponentProps<typeof RunControls>, "stops" | "stop">) {
+  const control = useRunStops(props.path, props.activity);
+  return <><Timeline {...props} stops={control.stops} /><RunControls {...props} {...control} /></>;
 }
 
 class BrowserStream extends EventTarget {
@@ -349,6 +350,7 @@ it("waits for a closed receipt after cancellation, even as another run interleav
   expect(onSteer).toHaveBeenCalledWith(activity.get("t1"));
   fireEvent.click(screen.getByRole("button", { name: "停止运行" }));
   await screen.findByText("等待停止回执");
+  expect(screen.queryByText("生成中")).toBeNull();
   expect(fetch).toHaveBeenCalledWith("/api/v1/projects/p1/attempts/attempt-1/cancel", expect.objectContaining({ method: "POST" }));
   send(1, { turn_id: "t2", text: "另一个成员" });
   rerender(<LiveActivity {...props} onSteer={onSteer} activity={send(2, { text: "继续", steerable: true })} />);

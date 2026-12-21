@@ -221,14 +221,7 @@ export function LiveStep({ run, target, member, fresh, waiting = false }: {
   </>;
 }
 
-export function RunControls({ activity, fresh, path, names, onSteer, steerMember, steerEnabled }: RunProps & {
-  fresh: boolean;
-  onSteer?: (run: LiveRunActivity) => void;
-  steerMember?: string;
-  steerEnabled?: boolean;
-}) {
-  const work = useContext(MemberWork);
-  const labels = useMemo(() => recipientNames([...names.values()]), [names]);
+export function useRunStops(path: string, activity: RunProps["activity"]) {
   const [stops, setStops] = useState(new Map<string, Stop>());
   async function stop(run: LiveRunActivity) {
     const project = path.slice(0, path.lastIndexOf("/channels/"));
@@ -244,6 +237,17 @@ export function RunControls({ activity, fresh, path, names, onSteer, steerMember
     }
   }
 
+  return { stops, stop };
+}
+
+export function RunControls({ activity, fresh, names, onSteer, steerMember, steerEnabled, stops, stop }: Omit<RunProps, "path"> & ReturnType<typeof useRunStops> & {
+  fresh: boolean;
+  onSteer?: (run: LiveRunActivity) => void;
+  steerMember?: string;
+  steerEnabled?: boolean;
+}) {
+  const work = useContext(MemberWork);
+  const labels = useMemo(() => recipientNames([...names.values()]), [names]);
   const active = [...activity?.values() ?? []].filter(run => !run.closed);
   if (!active.length) return null;
   return <section className="live-controls" aria-label="回复进度">
@@ -281,7 +285,8 @@ export function RunControls({ activity, fresh, path, names, onSteer, steerMember
   </section>;
 }
 
-export function LiveActivity<T extends HistoryRow>({ activity, path, names, fresh = true, administratorId, onPreview, history = [], children }: RunProps & {
+export function LiveActivity<T extends HistoryRow>({ activity, path, names, fresh = true, administratorId, onPreview, history = [], children, stops }: RunProps & {
+  stops: ReadonlyMap<string, Stop>;
   fresh?: boolean;
   history?: readonly T[];
   children?: (row: T, interrupted: boolean) => ReactNode;
@@ -294,6 +299,8 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, fres
     const record = names.get(run.member_id);
     const member = labels.get(run.member_id)?.recipient ?? "成员";
     const stopped = receipt?.discardedText && (run.state === "aborted" || run.state === "aborted_after_crash");
+    const generating = fresh && !run.closed && run.state === "running" && typeof stops.get(run.turn_id) !== "string"
+      && run.phase !== "awaiting_receipt" && run.phase !== "checking_receipt";
     const failed = tools.filter(tool => tool.state === "failed").length;
     return <article className="live-run" data-state={run.state} data-turn={run.turn_id} data-part={first.order} data-compact={!text}
       key={run.turn_id}>
@@ -304,7 +311,7 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, fres
             : <MemberName id={run.member_id}>{member}</MemberName>}
           {text && administratorId === run.member_id && <span className="app-badge" data-role="admin">管理员</span>}
           <time dateTime={new Date(first.at).toISOString()} title="接收时间">{formatShortTime(new Date(first.at).toISOString())}</time>
-          {text && !run.closed && fresh && <small className="live-generating">生成中</small>}
+          {text && generating && <small className="live-generating">生成中</small>}
           {failed > 0 && <span className="live-failures">{failed} 项失败</span>}
         </header>
         {run.cropped && <small>仅显示最新片段</small>}
