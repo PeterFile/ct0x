@@ -60,6 +60,20 @@ export default function WorktreeReviewDialog({ taskTitle, endpoint, running, con
   const [chosenConflict, setChosenConflict] = useState<string>();
   const { request, revision } = context;
   const fileStart = fileStarts.at(-1) ?? 0;
+  const paging = useRef(false);
+
+  useEffect(() => {
+    if (!paging.current || (!preview.data && !preview.error)) return;
+    paging.current = false;
+    dialog.current?.querySelector<HTMLElement>(".worktree-review-files button[aria-pressed=true], .worktree-review-file-pages button, .worktree-review-footer button")?.focus();
+  }, [preview.data, preview.error]);
+
+  function showFiles(starts: number[]) {
+    paging.current = true;
+    setChosen(undefined);
+    setPreview({});
+    setFileStarts(starts);
+  }
 
   useEffect(() => {
     if (dialog.current && !dialog.current.open) dialog.current.showModal();
@@ -215,10 +229,10 @@ export default function WorktreeReviewDialog({ taskTitle, endpoint, running, con
           <div className="worktree-review-title">
             <h2 id={title}>审阅工作树变更</h2>
             <span>{taskTitle}</span>
+            {running && !applied && !reconcileNeeded && <span role="status">执行中，预览会更新</span>}
           </div>
           {current?.branch && <p>
             {applied ? "合入分支" : reconcileNeeded ? "待核对目标分支" : "源分支"} <code>{branchName(appliedBranch ?? current.branch)}</code>
-            {running && !applied && !reconcileNeeded && <span> · 执行中，预览会更新</span>}
           </p>}
         </div>
         <button type="button" className="icon-button" aria-label="关闭审阅" data-tip="关闭审阅" onClick={() => dialog.current?.close()}>
@@ -253,18 +267,12 @@ export default function WorktreeReviewDialog({ taskTitle, endpoint, running, con
               </li>)}
             </ul>
             {(fileStarts.length > 1 || !!current.next_file) && <div className="worktree-review-file-pages button-row">
-              {fileStarts.length > 1 && <button type="button" className="button-ghost" onClick={() => {
-                setChosen(undefined);
-                setPreview({});
-                setFileStarts(previous => previous.slice(0, -1));
-              }}>上一页文件</button>}
+              {fileStarts.length > 1 && <button type="button" className="button-ghost" onClick={() => showFiles(fileStarts.slice(0, -1))}>上一页文件</button>}
               {current.next_file && !fileStarts.includes(current.next_file) ? <>
                 <span className="muted">还有其他变更</span>
                 <button type="button" className="button-ghost" onClick={() => {
                   const next = current.next_file;
-                  setChosen(undefined);
-                  setPreview({});
-                  if (next !== undefined) setFileStarts(previous => [...previous, next]);
+                  if (next !== undefined) showFiles([...fileStarts, next]);
                 }}>下一页文件</button>
               </> : null}
             </div>}
@@ -280,10 +288,7 @@ export default function WorktreeReviewDialog({ taskTitle, endpoint, running, con
         {preview.refreshing && current && <p role="status">正在更新变更，仍显示上次预览…</p>}
         {preview.error && <p role="alert">{current ? "变更更新失败，仍显示上次预览：" : "读取工作树变更失败："}{preview.error}</p>}
         {preview.error && !current && fileStarts.length > 1 &&
-          <button type="button" className="button-link" onClick={() => {
-            setPreview({});
-            setFileStarts(previous => previous.slice(0, -1));
-          }}>上一页文件</button>}
+          <button type="button" className="button-link" onClick={() => showFiles(fileStarts.slice(0, -1))}>上一页文件</button>}
         {applyError && <p role="alert">{applyError}</p>}
         {copyState && <p role="status">{copyState}</p>}
         {current && confirming && !matches && !applyError && !reconcileNeeded &&

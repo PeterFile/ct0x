@@ -295,15 +295,17 @@
   .worktree-review-task .worktree-review-header { padding: 8px 12px; }
   .worktree-review-task .worktree-review-files { padding-block: 6px; gap: 4px; max-block-size: 19dvh; }
   .worktree-review-task .worktree-review-header p {
-    overflow-x: auto;
-    white-space: nowrap;
+    overflow: auto;
+    line-height: 1.45;
+    max-block-size: 2.9em;
   }
-  .worktree-review-task .worktree-review-header p code { white-space: pre; }
   .worktree-file-heading { padding: 6px 12px; }
   .worktree-file-heading h3, .worktree-file-heading p {
-    overflow-x: auto;
-    white-space: pre;
+    overflow: auto;
+    line-height: 1.45;
+    max-block-size: 2.9em;
   }
+  .worktree-review-task .worktree-review-files:has(.worktree-review-file-pages) { scroll-padding-bottom: 38px; }
   .worktree-review-task .worktree-review-file-pages {
     position: sticky;
     bottom: -6px;
