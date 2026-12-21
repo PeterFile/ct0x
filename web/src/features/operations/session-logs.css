@@ -82,7 +82,15 @@
   padding-block: var(--space-2);
   font-size: var(--text-compact);
 }
-.log-totals > span:nth-child(3) { margin-inline-start: auto; color: var(--color-muted); font-size: var(--text-meta); }
+.log-latest {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin-inline-start: auto;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+}
+.log-latest > :first-child { flex: none; }
 .ops .log-overview summary { font-size: var(--text-compact); color: var(--color-secondary); }
 .log-rounds {
   display: grid;

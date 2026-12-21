@@ -134,7 +134,10 @@ export function SessionOverview(props: LogProps) {
     <div className="log-totals">
       <strong>{log.rounds} 轮</strong>
       <span>{tokens(log)}</span>
-      <span>{log.rounds > 1 ? "最近一轮" : "本轮"}</span><Activity log={log} />
+      <span className="log-latest">
+        <span>{log.rounds > 1 ? "最近一轮" : "本轮"}</span>
+        <Activity log={log} />
+      </span>
     </div>
     {!!(log.usage?.calls || log.usage?.aggregates) && <details>
       <summary>运行用量与费用<CostLimits totals={log.usage} /></summary>
