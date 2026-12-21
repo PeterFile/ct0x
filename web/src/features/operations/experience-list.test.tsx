@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import OperationsPanel from ".";
+import { ApiError } from "../../api/client";
 import type { ApiRequest } from "./shared";
 
 const scope = { project_id: "p", channel_id: "c" };
@@ -45,7 +46,7 @@ it("显示原话时间，按需核对未指定版本，同一次更新失败只�
   let found = true;
   const problem = "频道原话 · 2026/12/01 19:12:14";
   const request = vi.fn(async () => {
-    if (failed) throw new Error("项目暂时不可读");
+    if (failed) throw new ApiError(503, { code: "unavailable", message: "项目暂时不可读" });
     return { items: found ? [{ ...item, problem, applicable_version: "未指定", component: "项目" }] : [] };
   }) as ApiRequest;
   const { rerender } = render(renderPanel(request));
