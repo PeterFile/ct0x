@@ -1,10 +1,12 @@
 import type { AnswerInput, Decision, Member } from "../../api/types";
 import { answerSummary } from "./answerSummary";
+import { validHandover } from "./Handover";
 
 export function canRetryAnswer(decision: Decision, input: AnswerInput, members?: Member[]) {
   if (decision.status !== "open" || input.version !== decision.version ||
       (decision.expires_at && !(Date.parse(decision.expires_at) > Date.now()))) return false;
   const { question } = decision;
+  if (decision.kind === "handover") return validHandover(decision, input, members);
   if (input.permission !== undefined || question.permission) {
     return !!question.permission && question.action === "native_reply" && !!question.facts?.trim() &&
       (input.permission === "allow_once" || input.permission === "deny_once") &&
