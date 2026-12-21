@@ -62,7 +62,8 @@ async page => {
   await button(task.getByRole("article").last(), "定位成员消息").press("Enter");
   await message(first.reply_message_id).getByText("第一轮修改", { exact: true }).waitFor();
   await page.reload();
-  await button(page, "查看项目变更").click();
+  await button(page, "项目资料").click();
+  await page.getByRole("menuitem", { name: "项目变更", exact: true }).click();
   await docs.waitFor();
   if (await history.evaluate(el => el.scrollWidth > el.clientWidth)) throw new Error("项目变更窄屏溢出");
   await page.screenshot({ path: "project-mobile.png" });
@@ -75,7 +76,8 @@ async page => {
     await button(other, "文档").click();
     await button(other, "管理频道 文档").click();
     await button(other, "归档").click();
-    await other.getByText("已归档，历史只读。恢复后可继续协作。", { exact: true }).waitFor();
+    await other.locator(".im-chat-header").getByText("已归档", { exact: true }).waitFor();
+    await other.getByText("此频道只读，恢复归档后可继续协作。", { exact: true }).waitFor();
     await dialog.waitFor({ state: "detached" });
     await rows.first().waitFor();
     if (await docs.count() || await rows.count() !== 2) throw new Error("归档频道后历史未同步");

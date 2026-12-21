@@ -762,7 +762,7 @@ describe("原生工作台", () => {
     const selector = await screen.findByLabelText("默认接话人");
     await waitFor(() => expect(selector).toBeEnabled());
     expect(within(selector).getByRole("option", { name: /林青 · 后端/ })).toHaveValue(duplicate.id);
-    expect(within(selector).getByRole("option", { name: "选择可用的默认接话人" })).toBeDisabled();
+    expect(within(selector).getByRole("option", { name: "尚未指定" })).toBeDisabled();
     fireEvent.change(selector, { target: { value: duplicate.id } });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(screen.queryByLabelText("默认接话人")).not.toBeInTheDocument());

@@ -3,8 +3,8 @@ import { createPortal } from "react-dom";
 import { Fragment, useImperativeHandle, type ReactNode, type Ref, useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, channelPath, errorText, projectPath, readLocal, request } from "../../api/client";
-import type { Channel, ChannelInput, Decision, Member, Policy, Project, ProjectInput, Scope, ScopeDeleteInput, ScopeDeleteReceipt, ScopeUpdate } from "../../api/types";
-import { useCatalog, useQuery } from "../../api/queries";
+import type { Channel, ChannelInput, Decision, Project, ProjectInput, Scope } from "../../api/types";
+import { ScopeSettings, type Settings } from "./ScopeSettings";
 import { Icon } from "../../Icon";
 import { ContextMenu } from "../../ui/ContextMenu";
 import { draftChanged, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "../chat/draft";
@@ -31,10 +31,6 @@ type Props = {
   onMutation: (type: "project" | "channel") => void;
   onDeleted: (scope: Scope) => void;
 };
-
-type Settings =
-  | { type: "project"; target: Project; path: string; parentArchived?: undefined }
-  | { type: "channel"; target: Channel; path: string; parentArchived?: boolean };
 
 type ChannelMenu = {
   channel: Channel;
@@ -115,18 +111,9 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
   const [discard, setDiscard] = useState(false);
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
-  const [confirmation, setConfirmation] = useState<string>();
   const [notice, setNotice] = useState("");
-  const [memberChoice, setMemberChoice] = useState("");
   const [channelMenu, setChannelMenu] = useState<ChannelMenu | null>(null);
   const [menuError, setMenuError] = useState("");
-  const channelSettings = settings?.type === "channel" && !settings.parentArchived && !settings.target.archived_at ? settings : undefined;
-  const available = useCatalog<Member>(channelSettings ? channelSettings.path + "/members" : "", 0);
-  const policy = useQuery<Policy>(channelSettings ? channelSettings.path + "/policy" : "", 0);
-  const allowed = policy.data?.allowed_worker_ids;
-  const eligible = available.data?.filter(member => member.status === "active" && !member.task_id &&
-    (!allowed?.length || allowed.includes(member.id))) ?? [];
-  const defaultChatMember = channelSettings?.target.default_chat_member_id ?? "";
 
   useEffect(() => {
     setChannelMenu(null);
@@ -134,7 +121,7 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
   }, [projectId]);
 
   useEffect(() => {
-    if (form || settings) {
+    if (form) {
       if (!modal.current?.open) modal.current?.showModal();
       if (discard) return;
       const target = modal.current?.querySelector<HTMLElement>(".ui-dialog-body input, .ui-dialog-body textarea, .ui-dialog-body select")
@@ -143,7 +130,7 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
     } else if (modal.current?.open) {
       modal.current.close();
     }
-  }, [form, settings, confirmation !== undefined, discard]);
+  }, [form, discard]);
 
   function closeModal() {
     if (busy) return;
@@ -203,7 +190,6 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
     setFailure("");
     setRootPath("");
     setSettings(undefined);
-    setConfirmation(undefined);
     setNotice("");
     setMenuError("");
     setChannelMenu(null);
@@ -217,65 +203,21 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
   function manage(next: Settings) {
     show(null);
     setSettings(next);
-    setMemberChoice(next.type === "channel" ? next.target.default_chat_member_id ?? "" : "");
   }
 
-  async function remove(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!settings || busy || confirmation !== settings.target.name) return;
+  async function archiveChannel(menu: ChannelMenu) {
+    if (busy || menu.parentArchived) return;
+    const archived = !menu.channel.archived_at;
     setBusy(true);
-    setFailure("");
+    setMenuError("");
     try {
-      const body: ScopeDeleteInput = { confirm_name: confirmation };
-      const result = await request<ScopeDeleteReceipt>(settings.path, { method: "DELETE", body });
-      show(null);
-      setNotice(`${settings.target.name}已永久删除。`);
-      onDeleted(result.scope);
+      await request<Channel>(menu.path, { method: "PATCH", body: { archived } });
+      onMutation("channel");
     } catch (error) {
-      setFailure(errorText(error));
+      setMenuError(`${archived ? "归档" : "恢复"}频道「${menu.channel.name}」失败：${errorText(error)}`);
     } finally {
       setBusy(false);
     }
-  }
-
-  async function patchScope(targetPath: string, type: "project" | "channel", body: ScopeUpdate, inDialog: boolean) {
-    if (busy) return;
-    setBusy(true);
-    if (inDialog) setFailure("");
-    else setMenuError("");
-    try {
-      await request<Project | Channel>(targetPath, { method: "PATCH", body });
-      onMutation(type);
-      if (inDialog) setSettings(undefined);
-    } catch (error) {
-      if (inDialog) setFailure(errorText(error));
-      else setMenuError(`${body.archived ? "归档" : "恢复"}频道「${channelMenu?.channel.name}」失败：${errorText(error)}`);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function update(body: ScopeUpdate) {
-    if (!settings) return;
-    await patchScope(settings.path, settings.type, body, true);
-  }
-
-  function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!settings) return;
-    const data = new FormData(event.currentTarget);
-    const name = String(data.get("name") ?? "").trim();
-    const description = String(data.get("description") ?? "");
-    if (!name) return setFailure("请输入名称。");
-    const body: ScopeUpdate = {};
-    if (name !== settings.target.name) body.name = name;
-    if (description !== (settings.target.description ?? "")) body.description = description;
-    const defaultMember = data.get("default_chat_member_id");
-    if (settings.type === "channel" && typeof defaultMember === "string" && defaultMember !== defaultChatMember) {
-      body.default_chat_member_id = defaultMember;
-    }
-    if (Object.keys(body).length === 0) setSettings(undefined);
-    else void update(body);
   }
 
   function renderChannel(channel: Channel) {
@@ -386,8 +328,7 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
   const archivedChannels = channels?.filter(channel => channel.archived_at) ?? [];
   const activeChannels = channels?.filter(channel => !channel.archived_at) ?? [];
   const modalTitle = form ? (form === "channel" ? `在「${channelProject?.name ?? "当前项目"}」中新建频道` : form === "folder" ? "从文件夹新建项目" : "新建空白项目")
-    : settings && confirmation !== undefined ? (settings.type === "project" ? "永久删除项目" : "永久删除频道")
-    : settings ? (settings.type === "project" ? "项目设置" : "频道设置") : "";
+    : "";
   return <>
     <div className="sidebar-frame">
       <div className="sidebar-header">
@@ -403,7 +344,7 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
         {!projects && !error && <p role="status">正在读取项目…</p>}
         {notice && <p role="status" className="ui-callout tree-notice">
           <span>{notice}</span>
-          <button type="button" className="icon-button" aria-label="关闭提示" onClick={() => setNotice("")}><Icon name="close" size={14} /></button>
+          <button type="button" className="icon-button" aria-label="关闭删除结果" onClick={() => setNotice("")}><Icon name="close" size={14} /></button>
         </p>}
         {menuError && <p role="alert" className="ui-callout tree-notice" data-tone="danger">
           <span>{menuError}</span>
@@ -448,7 +389,7 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
           icon: "archive" as const,
           disabled: busy,
           onSelect: () => {
-            void patchScope(channelMenu.path, "channel", { archived: !channelMenu.channel.archived_at }, false);
+            void archiveChannel(channelMenu);
           },
         }])],
         [{
@@ -463,8 +404,8 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
               target: channelMenu.channel,
               path: channelMenu.path,
               parentArchived: channelMenu.parentArchived,
+              confirm: true,
             });
-            setConfirmation("");
           },
         }],
       ]}
@@ -513,84 +454,13 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
           </div> : <button type="submit" className="primary" disabled={busy || (form === "folder" && !rootPath)}>{busy ? "正在创建…" : "创建"}</button>}
         </footer>
       </form>}
-      {settings && confirmation !== undefined && <form className="tree-modal-form" key={`delete:${settings.path}`} onSubmit={remove}>
-        <header className="ui-dialog-header">
-          <h2 id="tree-title">{modalTitle}</h2>
-          <button type="button" className="icon-button" disabled={busy} aria-label="关闭弹窗" data-tip="关闭" onClick={() => show(null)}><Icon name="close" size={16} /></button>
-        </header>
-        <div className="ui-dialog-body ws-form">
-          <div className="tree-delete-copy">
-            <p>{settings.type === "project" ? "项目、频道和其中的消息、任务及附件将永久删除。" : "频道中的消息、任务和附件将永久删除。"}</p>
-            <p className="muted">审计记录与本机项目目录会保留。</p>
-          </div>
-          <label>
-            <span className="ws-field-label">输入名称 <strong className="scope-confirm-name">{settings.target.name}</strong> 确认</span>
-            <input type="text" name="confirm_name" placeholder={settings.target.name} value={confirmation} onChange={event => setConfirmation(event.target.value)} required autoFocus />
-          </label>
-          {failure && <p role="alert">{failure}</p>}
-        </div>
-        <footer className="ui-dialog-footer">
-          <button type="button" className="button-secondary" disabled={busy} onClick={() => { setConfirmation(undefined); setFailure(""); }}>返回</button>
-          <button type="submit" className="danger-solid" disabled={busy || confirmation !== settings.target.name}>确认永久删除</button>
-        </footer>
-      </form>}
-      {settings && confirmation === undefined && <form className="tree-modal-form" key={settings.path} onSubmit={save}>
-        <header className="ui-dialog-header">
-          <h2 id="tree-title">{modalTitle}</h2>
-          <button type="button" className="icon-button" disabled={busy} aria-label="关闭弹窗" data-tip="关闭" onClick={() => show(null)}><Icon name="close" size={16} /></button>
-        </header>
-        <div className="ui-dialog-body ws-form">
-          {settings.parentArchived ? <p className="muted">所属项目已归档，恢复项目后可编辑频道。</p> :
-            settings.target.archived_at ? <p className="muted">{settings.target.name}已归档，恢复后可继续协作。</p> : <>
-            <label>
-              <span className="ws-field-label">名称<span className="ws-required" aria-hidden="true">*</span></span>
-              <input name="name" required defaultValue={settings.target.name} autoFocus placeholder={settings.type === "channel" ? "例如：架构评审" : "例如：核心平台"} />
-            </label>
-            <label>
-              <span className="ws-field-label">简介</span>
-              <input name="description" defaultValue={settings.target.description} placeholder="简短说明用途（可选）" />
-            </label>
-            {channelSettings && <>
-              <label>
-                <span className="ws-field-label">默认接话人</span>
-                <select name="default_chat_member_id" value={memberChoice}
-                  disabled={!available.data || !policy.data || !eligible.length}
-                  onChange={event => setMemberChoice(event.currentTarget.value)}>
-                  {!defaultChatMember && <option value="" disabled>选择可用的默认接话人</option>}
-                  {defaultChatMember && !eligible.some(member => member.id === defaultChatMember) &&
-                    <option value={defaultChatMember} disabled>当前接话人不可用</option>}
-                  {eligible.map(member => <option key={member.id} value={member.id}>
-                    {member.name || "成员"}{eligible.some(other => other.id !== member.id && other.name === member.name)
-                      ? ` · ${member.role || "成员"} · ${member.id.slice(-6)}` : ""}
-                  </option>)}
-                </select>
-              </label>
-              <small>默认接话人同时管理频道。改选不改变任务负责人。</small>
-              {(available.error || policy.error) && <p role="alert">{available.error || policy.error}</p>}
-              {available.data && policy.data && !eligible.length && <div className="ws-stack">
-                <p>暂无可用的默认接话人。请先添加成员或检查频道名单。</p>
-                {onOpenMembers && channelId === channelSettings.target.id &&
-                  <button type="button" onClick={() => { show(null); onOpenMembers(); }}>添加成员</button>}
-              </div>}
-            </>}
-          </>}
-          {failure && <p role="alert">{failure}</p>}
-          <div className="tree-danger-row">
-            <div className="tree-danger-copy">
-              <strong>{settings.type === "project" ? "删除项目" : "删除频道"}</strong>
-              <small>{settings.type === "project" ? "永久移除所有频道、消息、任务与附件" : "永久移除所有消息、任务与附件"}</small>
-            </div>
-            <button type="button" className="danger-ghost" disabled={busy} onClick={() => { setFailure(""); setConfirmation(""); }}>永久删除</button>
-          </div>
-        </div>
-        <footer className="ui-dialog-footer">
-          <button type="button" className="button-ghost" disabled={busy} onClick={() => show(null)}>关闭</button>
-          {!settings.parentArchived && <button type="button" className="button-secondary" disabled={busy} onClick={() => void update({ archived: !settings.target.archived_at })}>
-            {settings.target.archived_at ? "恢复" : "归档"}
-          </button>}
-          {!settings.parentArchived && !settings.target.archived_at && <button type="submit" className="primary" disabled={busy}>保存</button>}
-        </footer>
-      </form>}
     </dialog>, document.body)}
+    {settings && createPortal(<ScopeSettings key={settings.path} settings={settings}
+      parentArchived={settings.type === "channel" && (!!projects?.find(project => project.id === settings.target.project_id)?.archived_at || !!settings.parentArchived)}
+      onOpenMembers={settings.type === "channel" && settings.target.project_id === projectId && settings.target.id === channelId ? onOpenMembers : undefined}
+      onClose={() => setSettings(undefined)} onMutation={onMutation} onDeleted={scope => {
+        setNotice(`${settings.target.name}已永久删除。`);
+        onDeleted(scope);
+      }} />, document.body)}
   </>;
 }

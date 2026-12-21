@@ -1,4 +1,4 @@
-import type { Attachment, ErrorResponse, MessageInput, MessageResult, Scope, TaskWorkInput, WorkInput } from "./types";
+import type { Attachment, ErrorResponse, MessageInput, MessageResult, Scope, ScopeDeleteReceipt, TaskWorkInput, WorkInput } from "./types";
 
 export type RequestOptions = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; key?: string; signal?: AbortSignal };
 export type ApiRequest = <T>(path: string, options?: RequestOptions) => Promise<T>;
@@ -107,6 +107,15 @@ export function sendTerminalControl(path: string, method: "POST" | "PUT", body: 
   return fetchJSON<void>(path, { method, body, signal });
 }
 
+function checkDeleteReceipt(write: Write, result: unknown) {
+  if (write.method !== "DELETE" || !/^\/api\/v1\/projects\/[^/]+(?:\/channels\/[^/]+)?$/.test(write.path)) return;
+  const receipt = result as ScopeDeleteReceipt | undefined;
+  const scope = receipt?.scope;
+  if (!receipt?.audit_id || !scope?.project_id || (scope.channel_id ? channelPath(scope) : projectPath(scope.project_id)) !== write.path) {
+    throw new ApiError(0, { code: "unavailable", message: "删除结果未知。请在「写入待确认」核对原请求。" });
+  }
+}
+
 function checkMessageReceipt(write: Write, result: unknown) {
   if (write.method !== "POST" || !/^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/messages$/.test(write.path)) return;
   const message = (result as MessageResult | undefined)?.message;
@@ -142,6 +151,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   if (active) return active as Promise<T>;
   record(write);
   const result = fetchJSON<T>(path, { ...write, signal }).then(value => {
+    checkDeleteReceipt(write, value);
     checkMessageReceipt(write, value);
     checkWorkInputReceipt(write, value);
     record(write, true);

@@ -101,7 +101,7 @@ async page => {
     throw new Error("频道管理员未自动设为管理员");
   }
   await page.screenshot({ path: "settings.png" });
-  await button("关闭").click();
+  await button("关闭弹窗").click();
   await selection.waitFor({ state: "detached" });
   const input = page.getByRole("textbox", { name: "消息", exact: true });
   await input.fill("让 codex 自己介绍一下");
@@ -151,7 +151,7 @@ async page => {
     throw new Error("改选未持久化");
   }
   await page.screenshot({ path: "changed.png" });
-  await button("关闭").click();
+  await button("关闭弹窗").click();
   await button("频道侧栏").click();
   await button("频道管理").click();
   const panel = page.getByRole("complementary", { name: "频道详情" });

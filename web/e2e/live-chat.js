@@ -330,7 +330,7 @@ async (page, checkAvatarFrames) => {
   await page.screenshot({ path: "admin-reply.png" });
   await manageChannel("日常");
   await page.getByRole("textbox", { name: "名称", exact: true }).fill("归档验证频道");
-  await page.getByRole("textbox", { name: "简介", exact: true }).fill("保留全部聊天记录");
+  await page.getByRole("textbox", { name: "简介（可选）", exact: true }).fill("保留全部聊天记录");
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await page.getByRole("heading", { name: "归档验证频道", exact: true }).waitFor();
   await manageChannel("归档验证频道");
@@ -357,7 +357,7 @@ async (page, checkAvatarFrames) => {
   await input.waitFor();
 
   await manageChannel("归档验证频道");
-  await page.getByRole("button", { name: "永久删除", exact: true }).click();
+  await page.getByRole("button", { name: "永久删除频道", exact: true }).click();
   const confirm = page.getByRole("textbox", { name: "输入名称 归档验证频道 确认" });
   const purge = page.getByRole("button", { name: "确认永久删除", exact: true });
   await confirm.fill("归档验证频道 ");
@@ -368,7 +368,7 @@ async (page, checkAvatarFrames) => {
   await page.getByText("归档验证频道已永久删除。", { exact: true }).waitFor();
   await tree.getByRole("button", { name: "归档验证频道", exact: true }).waitFor({ state: "detached" });
   await tree.getByRole("button", { name: "管理项目 归档验证项目", exact: true }).click();
-  await page.getByRole("button", { name: "永久删除", exact: true }).click();
+  await page.getByRole("button", { name: "永久删除项目", exact: true }).click();
   await page.getByRole("textbox", { name: "输入名称 归档验证项目 确认" }).fill("归档验证项目");
   await purge.click();
   await page.getByText("归档验证项目已永久删除。", { exact: true }).waitFor();

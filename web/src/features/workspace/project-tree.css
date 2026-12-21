@@ -291,9 +291,52 @@
   padding-top: var(--space-4);
   border-top: var(--border-rule);
 }
-.tree-danger-copy { display: grid; gap: 2px; min-width: 0; }
-.tree-danger-copy strong { font-size: var(--text-small); color: var(--color-heading); }
 .tree-danger-row button { flex: none; }
+.tree-danger-row small { color: var(--color-secondary); }
+.tree-default { display: grid; min-width: 0; gap: 6px; }
+.tree-default .ws-field { min-width: 0; }
+.tree-default small, .tree-delete-copy p, .tree-modal .ws-field-label { overflow-wrap: anywhere; }
+.tree-no-member, .tree-default [role=alert] { font-size: var(--text-compact); }
+.tree-no-member .button-link, .tree-default .button-link { padding-inline: 0; }
+.tree-settings-footer { justify-content: space-between; flex-wrap: wrap; }
+.tree-archive-controls {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+}
+.tree-archive-controls .button-link { padding-inline: 0; color: var(--color-secondary); }
+.tree-archive-controls .button-link:hover { color: var(--color-heading); }
+.tree-settings-footer > .button-ghost:only-child { margin-inline-start: auto; }
+.tree-modal .ui-dialog-header h2 span {
+  display: block;
+  max-height: 4.5em;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  white-space: pre-wrap;
+  font-size: var(--text-compact);
+  line-height: 1.5;
+  font-weight: var(--weight-normal);
+  color: var(--color-secondary);
+}
+.tree-modal .ui-dialog-header:has(h2 span) { align-items: start; }
+.tree-settings-footer .tree-archive-controls .button-link { min-width: auto; }
+@media (width >= 44rem) and (height >= 36rem) {
+  .tree-settings-footer [data-compact="true"] { display: none; }
+}
+@media (width < 44rem), (height < 36rem) {
+  .tree-settings-footer .tree-archive-controls:has(small) { flex-basis: 100%; }
+  .tree-settings-footer .tree-archive-controls + [data-compact="true"] { margin-inline-end: auto; }
+}
+@media (width < 24rem) {
+  .tree-danger-row { flex-direction: column; align-items: start; gap: 4px; }
+  .tree-modal .ui-dialog-footer { padding-inline: 12px; }
+}
+@media (height < 36rem) {
+  .tree-modal:has(.tree-settings-footer) .ui-dialog-header { padding-block: 10px; }
+  .tree-modal:has(.tree-settings-footer) .ui-dialog-body { padding-block: 12px; gap: 12px; }
+  .tree-modal .tree-settings-footer { padding-block: 8px; gap: 4px; }
+}
 .empty-projects { display: grid; gap: var(--space-2); padding: 8px 4px; }
 .empty-projects h2 { margin-bottom: 4px; font-size: var(--text-small); }
 .tree-project-children > [role=status] { padding: 6px 8px; color: var(--color-muted); font-size: var(--text-compact); }

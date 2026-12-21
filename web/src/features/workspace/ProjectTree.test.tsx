@@ -148,10 +148,10 @@ it("项目与频道弹窗保持次主按钮顺序、单行删除确认标签与�
 
   fireEvent.click(screen.getByRole("button", { name: "管理项目 核心平台" }));
   const settingsDialog = screen.getByRole("dialog", { name: "项目设置" });
-  expect(footerLabels(settingsDialog)).toEqual(["关闭", "归档", "保存"]);
+  expect(footerLabels(settingsDialog)).toEqual(["归档", "关闭", "保存"]);
   expect(screen.getByRole("button", { name: "关闭" })).toBeVisible();
 
-  fireEvent.click(within(settingsDialog).getByRole("button", { name: "永久删除" }));
+  fireEvent.click(within(settingsDialog).getByRole("button", { name: "永久删除项目" }));
   const deleteDialog = screen.getByRole("dialog", { name: "永久删除项目" });
   const confirmInput = within(deleteDialog).getByRole("textbox", { name: "输入名称 核心平台 确认" });
   expect(confirmInput.tagName).toBe("INPUT");
@@ -159,7 +159,7 @@ it("项目与频道弹窗保持次主按钮顺序、单行删除确认标签与�
   expect(confirmInput).toHaveAttribute("name", "confirm_name");
   expect(confirmInput).toHaveFocus();
   expect(confirmInput.closest("label")?.querySelectorAll(":scope > span.ws-field-label")).toHaveLength(1);
-  expect(footerLabels(deleteDialog)).toEqual(["返回", "确认永久删除"]);
+  expect(footerLabels(deleteDialog)).toEqual(["返回设置", "确认永久删除"]);
 
   const confirmButton = within(deleteDialog).getByRole("button", { name: "确认永久删除" });
   expect(confirmButton).toBeDisabled();
@@ -172,7 +172,7 @@ it("项目与频道弹窗保持次主按钮顺序、单行删除确认标签与�
   const notice = await screen.findByText("核心平台已永久删除。");
   expect(notice).toBeVisible();
   expect(onDeleted).toHaveBeenCalledWith({ project_id: "p1" });
-  fireEvent.click(screen.getByRole("button", { name: "关闭提示" }));
+  fireEvent.click(screen.getByRole("button", { name: "关闭删除结果" }));
   expect(screen.queryByText("核心平台已永久删除。")).toBeNull();
 });
 
@@ -295,4 +295,104 @@ it("频道右键菜单支持设置、归档与恢复、删除确认，并遵循�
     onDeleted={vi.fn()}
   />);
   expect(screen.queryByRole("menu")).toBeNull();
+});
+
+it("删除核对与草稿分开，改名和清空简介只在保存后生效，归档只提交状态", async () => {
+  const send = vi.fn().mockResolvedValueOnce(Response.json({ error: { message: "名称重复" } }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ ...projects[0], archived_at: "2026-02-01T12:00:00Z" }));
+  vi.stubGlobal("fetch", send);
+  const change = vi.fn();
+  render(<ProjectTree projects={[{ ...projects[0], description: "原简介" }]} channels={channels} projectId="p1"
+    onProject={vi.fn()} onChannel={vi.fn()} onMutation={change} onDeleted={vi.fn()} />);
+  const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  click("管理项目 核心平台");
+  fireEvent.change(screen.getByRole("textbox", { name: "名称" }), { target: { value: "  " } });
+  click("保存");
+  expect(screen.getByText("请输入名称。")).toBeVisible();
+  fireEvent.change(screen.getByRole("textbox", { name: "名称" }), { target: { value: "  研究  " } });
+  fireEvent.change(screen.getByLabelText("简介（可选）"), { target: { value: "" } });
+  expect(screen.getByRole("heading", { name: /项目设置.*核心平台/ })).toBeVisible();
+  expect(screen.getByText("归档不会保存上面的修改")).toBeVisible();
+  click("永久删除项目");
+  const confirmation = screen.getByLabelText("输入名称 核心平台 确认");
+  expect(confirmation).not.toHaveAttribute("placeholder");
+  expect(confirmation).toHaveAccessibleDescription(/全部频道.*审计记录.*本机项目目录/);
+  fireEvent.change(confirmation, { target: { value: "研究" } });
+  expect(screen.getByRole("button", { name: "确认永久删除" })).toBeDisabled();
+  expect(confirmation).toHaveAccessibleDescription(/首尾空格/);
+  click("返回设置");
+  expect(screen.getByRole("textbox", { name: "名称" })).toHaveValue("  研究  ");
+  expect(screen.getByLabelText("简介（可选）")).toHaveValue("");
+  click("关闭弹窗");
+  expect(screen.getByText("关闭会放弃未保存的修改。")).toBeVisible();
+  click("继续编辑");
+  expect(send).not.toHaveBeenCalled();
+  click("保存");
+  expect(await screen.findByText("保存失败：名称重复")).toBeVisible();
+  click("归档");
+  expect(screen.getByText("只归档，不保存本次修改。")).toBeVisible();
+  expect(send).toHaveBeenCalledTimes(1);
+  click("确认归档");
+  await vi.waitFor(() => expect(change).toHaveBeenCalledWith("project"));
+  expect(send.mock.calls.map(([path, req]) => [path, req.method, JSON.parse(req.body)])).toEqual([
+    ["/api/v1/projects/p1", "PATCH", { name: "研究", description: "" }],
+    ["/api/v1/projects/p1", "PATCH", { archived: true }],
+  ]);
+});
+
+it("策略延迟和失败时不误判接话人，重试后只给出当前频道允许的活跃成员", async () => {
+  let respond: (result: Response) => void;
+  const policy = new Promise<Response>(resolve => { respond = resolve; });
+  const member = { name: "小林", project_id: "p1", channel_id: "c1", status: "active" };
+  const members = [{ ...member, id: "a" }, { ...member, id: "b", task_id: "task" }, { ...member, id: "c", status: "left" },
+    { ...member, id: "d", channel_id: "other" }, { ...member, id: "e" }];
+  let retry = false;
+  const send = vi.fn((url: string) => url.endsWith("/policy") ?
+    retry ? Response.json({ allowed_worker_ids: ["b", "c", "d", "e"] }) : policy : Response.json({ items: members }));
+  vi.stubGlobal("fetch", send);
+  render(<ProjectTree projects={projects} channels={[{ ...channels[0], default_chat_member_id: "a" }]} projectId="p1"
+    onProject={vi.fn()} onChannel={vi.fn()} onMutation={vi.fn()} onDeleted={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "管理频道 架构评审" }));
+  const control = screen.getByLabelText("默认接话人");
+  expect(control).toBeDisabled();
+  expect(control).toHaveAccessibleDescription(/同时管理频道.*不改变任务负责人/);
+  expect(screen.getByText("正在读取接话人")).toBeInTheDocument();
+  expect(screen.queryByText("当前接话人不可用")).toBeNull();
+  respond!(Response.json({ error: { message: "暂不可读" } }, { status: 403 }));
+  expect(await screen.findByText("频道策略读取失败：暂不可读")).toBeVisible();
+  expect(screen.queryByText("当前接话人不可用")).toBeNull();
+  retry = true;
+  fireEvent.click(screen.getByText("重新读取接话人"));
+  expect(await screen.findByText("当前接话人不可用")).toBeDisabled();
+  expect(control).toBeEnabled();
+  expect(within(control).getAllByRole("option").map(option => option.getAttribute("value"))).toEqual(["a", "e"]);
+  fireEvent.change(control, { target: { value: "e" } });
+  expect(screen.getByText("改选前 · 当前接话人不可用")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "关闭弹窗" }));
+  fireEvent.click(screen.getByText("放弃修改"));
+  expect(send.mock.calls).toHaveLength(4);
+});
+
+it("父项目归档只保留频道身份、关闭和删除，回执的范围不符不能切换频道", async () => {
+  const onDelete = vi.fn();
+  const send = vi.fn().mockResolvedValueOnce(Response.json({ scope: { project_id: "p1", channel_id: "wrong" }, audit_id: "x" }))
+    .mockResolvedValueOnce(Response.json({ scope: { project_id: "p1", channel_id: "c1" }, audit_id: "y" }));
+  vi.stubGlobal("fetch", send);
+  render(<ProjectTree projects={[{ ...projects[0], archived_at: "2026-03-01T12:00:00Z" }]} channels={channels} projectId="p1"
+    onProject={vi.fn()} onChannel={vi.fn()} onMutation={vi.fn()} onDeleted={onDelete} />);
+  fireEvent.click(screen.getByRole("button", { name: "管理频道 架构评审" }));
+  expect(screen.getByText(/请先在项目设置中恢复项目/)).toBeVisible();
+  expect(screen.getByRole("heading", { name: /频道设置.*架构评审/ })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /^(归档|恢复|保存)$/ })).toBeNull();
+  fireEvent.click(screen.getByText("永久删除频道", { selector: "button" }));
+  const name = screen.getByLabelText("输入名称 架构评审 确认");
+  fireEvent.change(name, { target: { value: "架构评审" } });
+  fireEvent.click(screen.getByText("确认永久删除"));
+  expect(await screen.findByText(/删除结果未知/)).toBeVisible();
+  expect(name).toHaveValue("架构评审");
+  expect(onDelete).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("确认永久删除"));
+  await vi.waitFor(() => expect(onDelete).toHaveBeenCalledWith({ project_id: "p1", channel_id: "c1" }));
+  expect(send.mock.calls).toHaveLength(2);
+  expect(send.mock.calls[0][1].headers["Idempotency-Key"]).toBe(send.mock.calls[1][1].headers["Idempotency-Key"]);
 });
