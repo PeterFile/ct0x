@@ -110,10 +110,17 @@ function MemberNoticeText({ content, created, creator, onRecipient }: {
   }
   if (cursor === 0) return <>{content}</>;
   const suffix = content.slice(cursor);
-  if (created?.role && created.role.length > 36 && suffix.startsWith(`」（角色：${created.role}）`)) {
-    return <>{parts}」{suffix.endsWith("，已加入频道") && "，已加入频道"}
-      <details className="notice-details"><summary>完整角色</summary><p>{created.role}</p></details>
-    </>;
+  const role = created?.role && `」（角色：${created.role}）`;
+  const joined = "，已加入频道";
+  if (role && created.role && (suffix === role || suffix === role + joined)) {
+    if (created.role.length > 36 || created.role.includes("\n")) {
+      return <>{parts}」{suffix === role + joined && joined}
+        <details className="notice-details"><summary>完整角色</summary><p>{created.role}</p></details>
+      </>;
+    }
+    return <>{parts}」<span className="member-notice-role">
+      <span className="sr-only">（角色：</span>{created.role}<span className="sr-only">）</span>
+    </span>{suffix === role + joined && joined}</>;
   }
   if (cursor < content.length) parts.push(content.slice(cursor));
   return <>{parts}</>;
@@ -757,8 +764,12 @@ export function Chat({
                   <Avatar id={message.sender_id} size={36} kind={avatarKind(message.source_kind)} />}
                 <div className="message-body">
                   {grouped ? <span className="sr-only">{label(message)}</span> : <header>
-                    {sender ? <MemberNameTrigger member={sender} onRecipient={() => choose(sender)}><MemberName id={sender.id}>{label(message)}</MemberName></MemberNameTrigger>
-                      : <MemberName>{label(message)}</MemberName>}
+                    {sender ? <MemberNameTrigger member={sender} onRecipient={() => choose(sender)}
+                      className={names.get(sender.id)?.shared ? "shared-sender" : undefined}>
+                      {sender.name && names.get(sender.id)?.shared && (sender.role?.length ?? 0) > 36 ?
+                        <MemberName id={sender.id} distinguish>{sender.name}</MemberName> :
+                        <MemberName id={sender.id}>{label(message)}</MemberName>}
+                    </MemberNameTrigger> : <MemberName>{label(message)}</MemberName>}
                     {message.source_kind === "member" && sender && sender.id === administratorId && <span className="app-badge" data-role="admin">管理员</span>}
                     {timestamp}
                   </header>}

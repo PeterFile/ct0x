@@ -1,6 +1,6 @@
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Avatar } from "../../Avatar";
+import { Avatar, useIdentity } from "../../Avatar";
 import type { Member } from "../../api/types";
 import { useVisibleProgress } from "../chat/ProgressVisibility";
 import { useMemberActivity, type MemberAction } from "./MemberActivity";
@@ -63,7 +63,8 @@ function MemberMenu({ member, onRecipient, activity, size, live, nameTrigger, cl
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
-  const name = displayName || member.name?.trim() || "成员";
+  const { identifier } = useIdentity(member.id);
+  const name = displayName || (member.name?.trim() || "成员") + (identifier ? " · " + identifier : "");
   const identity = member.role ? `${name} · ${member.role}` : name;
   const hint = live?.tip ?? activity?.detail ?? activity?.label;
   const enabled = !!profileLabel || member.status === "active";
@@ -186,7 +187,7 @@ function MemberMenu({ member, onRecipient, activity, size, live, nameTrigger, cl
     {contextMenu && canMention && <ContextMenu
       x={contextMenu.x}
       y={contextMenu.y}
-      label={`${name} 快捷操作`}
+      label={`${identity} 快捷操作`}
       groups={[[{ id: "mention", label: "提及", icon: "at", onSelect: onRecipient }]]}
       onClose={reason => {
         setContextMenu(null);

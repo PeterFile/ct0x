@@ -2,6 +2,7 @@ import { createPortal } from "react-dom";
 import { Fragment, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ModelFields } from "./ModelFields";
 import { Avatar, defaultAppearance, MemberName, Portrait, readAvatarDraft, resolveAppearance, saveAppearance, type Appearance } from "../../Avatar";
+import { memberLabels } from "../../memberLabels";
 import { Icon } from "../../Icon";
 import { useMemberActivity } from "./MemberActivity";
 import { LiveStep, runTarget } from "../chat/LiveActivity";
@@ -231,20 +232,6 @@ function RosterText({ text, name }: { text: string; name?: boolean }) {
     }}>{text}</span>;
 }
 
-function rosterNames(members: Member[]) {
-  const counts = new Map<string, number>();
-  const key = (member: Member, suffix = "") => JSON.stringify([member.name, member.role, suffix]);
-  for (const member of members) {
-    for (const k of [key(member), key(member, member.id.slice(-6))]) counts.set(k, (counts.get(k) ?? 0) + 1);
-  }
-  return new Map(members.map(member => {
-    const name = member.name || "未命名成员";
-    if (member.name && counts.get(key(member)) === 1) return [member.id, name];
-    const suffix = member.id.slice(-6);
-    return [member.id, name + " · " + (counts.get(key(member, suffix)) === 1 ? suffix : member.id)];
-  }));
-}
-
 export function Members({ actions: actionHost, path, channelName, members, profiles, providers, error, loading, onRetry, onMention, onMutation }: {
   loading?: boolean; onRetry?: () => void;
   channelName?: string;
@@ -326,7 +313,7 @@ export function Members({ actions: actionHost, path, channelName, members, profi
 
   const { actions, fallback, runs, fresh } = useMemberActivity();
   const labels = useMemo(() => recipientNames(members), [members]);
-  const names = useMemo(() => rosterNames(members), [members]);
+  const names = useMemo(() => memberLabels(members), [members]);
   function progress(member: Member) {
     const action = actions.get(member.id);
     if (!action) return;
@@ -384,7 +371,7 @@ export function Members({ actions: actionHost, path, channelName, members, profi
         {member.status === "active" ? `已加入 · ${active.length}` : `已退出 · ${former.length}`}
       </h3>}
       <article className="member-row" data-status={member.status}
-        aria-label={member.status === "left" ? `${names.get(member.id)!} · 已退出` : undefined}
+        aria-label={member.status === "left" ? `${names.get(member.id)!.roster} · 已退出` : undefined}
         onContextMenuCapture={event => {
           if (member.status !== "active" || readOnly || busy || action) return;
           event.preventDefault();
@@ -401,11 +388,11 @@ export function Members({ actions: actionHost, path, channelName, members, profi
           const rect = event.currentTarget.getBoundingClientRect();
           setMenu({ id: member.id, x: rect.left, y: rect.bottom });
         }}>
-        <MemberAvatar member={member} displayName={names.get(member.id)} size={28} activity={member.status === "active" ? actions.get(member.id) ?? fallback : undefined} onRecipient={() => onMention(member.id)} />
+        <MemberAvatar member={member} displayName={names.get(member.id)!.roster} size={28} activity={member.status === "active" ? actions.get(member.id) ?? fallback : undefined} onRecipient={() => onMention(member.id)} />
         <div className="member-identity">
-          {member.status === "active" ? <MemberNameTrigger member={member} displayName={names.get(member.id)} onRecipient={() => onMention(member.id)}>
-            <MemberName id={member.id}>{names.get(member.id)!}</MemberName>
-          </MemberNameTrigger> : <RosterText text={names.get(member.id)!} name />}
+          {member.status === "active" ? <MemberNameTrigger member={member} displayName={names.get(member.id)!.roster} onRecipient={() => onMention(member.id)}>
+            <MemberName id={member.id}>{names.get(member.id)!.roster}</MemberName>
+          </MemberNameTrigger> : <RosterText text={names.get(member.id)!.roster} name />}
           {member.status === "left" && !headingVisible && <span className="roster-left">已退出</span>}
           {member.status === "active" && progress(member)}
           {member.role && <RosterText text={member.role} />}

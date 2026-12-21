@@ -1,12 +1,13 @@
 import { createContext, useContext, useEffect, useMemo, useReducer, type ReactNode } from "react";
 import { avatarKey, readAppearance, type Appearance } from "./portraits/appearance";
 import type { Member } from "./api/types";
+import { memberLabels } from "./memberLabels";
 import { Portrait, type AvatarMood } from "./portraits/Portrait";
 
 export { Portrait, type AvatarMood };
 export { defaultAppearance, readAppearance, readAvatarDraft, resolveAppearance, saveAppearance, shapes, tints, type Appearance } from "./portraits/appearance";
 
-type Identity = Appearance & { suffix?: string };
+type Identity = Appearance & { suffix?: string; identifier?: string };
 const Identities = createContext<ReadonlyMap<string, Identity>>(new Map());
 
 export function MemberIdentities({ members, children }: { members: Member[]; children: ReactNode }) {
@@ -23,14 +24,9 @@ export function MemberIdentities({ members, children }: { members: Member[]; chi
     };
   }, []);
   const identities = useMemo(() => {
-    const names = new Map<string, number>();
-    for (const { name = "" } of members) names.set(name, (names.get(name) ?? 0) + 1);
     const assigned = new Map<string, Identity>();
-    for (const { id, name = "", role } of members) {
-      assigned.set(id, {
-        ...readAppearance(id),
-        suffix: (names.get(name) ?? 0) > 1 ? role || id.slice(0, 6) : undefined,
-      });
+    for (const [id, { suffix, identifier }] of memberLabels(members)) {
+      assigned.set(id, { ...readAppearance(id), suffix, identifier });
     }
     return assigned;
   }, [members, revision]);
