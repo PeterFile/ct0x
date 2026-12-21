@@ -28,6 +28,70 @@ const firstLogs = logs + "first&limit=5";
 const log = { ...row, id: "latest", native: true, rounds: 2, first_run_id: "old", preview: "导出表格", state: "succeeded",
   created_at: at, usage: report.totals };
 
+it("当前行完整进入视口才收起重复身份，键盘退出不改会话，读屏仍能核对归档和代次", async () => {
+  let notify: (ratio: number) => void;
+  const disconnect = vi.fn();
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(listener: (entries: Partial<IntersectionObserverEntry>[]) => void) {
+      notify = ratio => listener([{ intersectionRatio: ratio, isIntersecting: ratio > 0 }]);
+    }
+    observe() {}
+    disconnect = disconnect;
+  });
+  try {
+    const request = vi.fn(async (url: string) => {
+      if (url === path) return { items: [{ ...base, id: "other", generation: 2, updated_at: "2026-11-18T11:00:00+08:00" },
+        { ...base, archived_at: at }] };
+      if (url === firstUsage) return report;
+      return { session_id: base.id, items: [] };
+    });
+    render(<OperationsPanel section="sessions" scope={scope} members={[]} request={request as ApiRequest} revision={0} />);
+    const trigger = await screen.findByRole("button", { name: /切换会话.*测试运行器.*第 1 代.*已归档/ });
+    fireEvent.click(trigger);
+    const group = screen.getByRole("group", { name: "选择会话" });
+    const [current, other] = within(group).getAllByRole("button");
+    expect(current).toHaveAttribute("aria-pressed", "true");
+    expect(current).toHaveAccessibleName(/第 1 代.*已归档/);
+    act(() => notify(1));
+    expect(trigger).toHaveTextContent(/^收起会话列表$/);
+    expect(trigger).toHaveAccessibleName(/收起会话列表.*频道聊天.*第 1 代.*已归档/);
+    act(() => notify(0.95));
+    expect(trigger).toHaveTextContent("测试运行器");
+    expect(trigger).toHaveTextContent("已归档");
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    expect(current).toHaveFocus();
+    fireEvent.keyDown(current, { key: "ArrowDown" });
+    expect(other).toHaveFocus();
+    fireEvent.keyDown(other, { key: "Escape", isComposing: true });
+    expect(group).toBeVisible();
+    fireEvent.keyDown(other, { key: "Escape" });
+    expect(trigger).toHaveFocus();
+    expect(trigger).toHaveAccessibleName(/切换会话.*第 1 代/);
+    expect(disconnect).toHaveBeenCalled();
+    expect(request.mock.calls.some(([url]) => url.includes("other"))).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("会话和压缩历史分别翻页，后页为空时保留返回路径和原会话代次", async () => {
+  const request = vi.fn(async (url: string) => {
+    if (url === path) return { items: [base], next_cursor: "more+1" };
+    if (url === path + "?before=more%2B1") return { items: [] };
+    if (url === firstUsage) return report;
+    return { session_id: base.id, items: [] };
+  });
+  render(<OperationsPanel section="sessions" scope={scope} members={[]} request={request as ApiRequest} revision={0} />);
+  fireEvent.click(await screen.findByRole("button", { name: "下一页会话" }));
+  expect(await screen.findByText("本页暂无会话。")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "请求压缩会话" })).toBeNull();
+  expect(screen.getByRole("group", { name: "当前页会话" })).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "回到会话首页" }));
+  expect(await screen.findByText("第 1 代")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /切换会话/ })).toBeNull();
+  expect(request.mock.calls.map(([url]) => url).filter(url => url.includes("before="))).toEqual([path + "?before=more%2B1"]);
+});
+
 it("只请求当前选择的会话，缺失窗口不能沿用上一会话的占用量", async () => {
   const other = { ...base, id: "second", generation: 2, updated_at: "2026-11-18T02:12:15Z" };
   const request = vi.fn(async (url: string) => {

@@ -1,6 +1,7 @@
-import { useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Avatar } from "../../Avatar";
 import { Icon } from "../../Icon";
+import { memberLabels } from "../../memberLabels";
 import { formatDateTime, formatShortDateTime } from "../../ui/format";
 import type { CompactionRecord, Scope, Session, SessionContext, SessionWindow } from "../../api/types";
 import { totalTokens, type UsageReport, type UsageRow } from "../../api/usage";
@@ -143,14 +144,22 @@ function SessionDetail({ session, path, context, write }: { session: Session; pa
       </details>
     </section>
     <TechnicalFacts rows={[
-      ["会话代次", session.generation], ["更新时间", timestamp(session.updated_at)],
+      ["会话代次", session.generation], ["服务商 ID", session.provider_id], ["更新时间", <SessionTime at={session.updated_at} />],
       ["采样时间", timestamp(history.data?.window?.observed_at)], ["本轮峰值", history.data?.window && history.data.window.peak_tokens == null ? "未知" : undefined],
       ["成员 ID", session.member_id], ["会话 ID", session.id], ["任务 ID", session.task_id],
       ["上下文版本", session.context_revision], ["已交付到消息序号", session.delivered_through_sequence],
       ["压缩覆盖序号", session.compacted_through_sequence], ["压缩覆盖消息 ID", session.compacted_through_message_id],
-      ["延续自", session.resumed_from_session_id], ["归档时间", timestamp(session.archived_at)],
+      ["延续自", session.resumed_from_session_id], ["归档时间", session.archived_at && <SessionTime at={session.archived_at} />],
     ]} />
   </article>;
+}
+
+function SessionTime({ at }: { at: string }) {
+  const date = new Date(at);
+  if (!(date.getUTCFullYear() > 1)) return <span>时间未知</span>;
+  return <button type="button" className="button-link session-time" data-tip={at} data-tip-on-click data-tip-on-focus>
+    <time dateTime={at}>{formatDateTime(at)}</time>
+  </button>;
 }
 
 function SessionPage({ context, write, path, items }: {
@@ -160,7 +169,29 @@ function SessionPage({ context, write, path, items }: {
   const current = items.find(item => item.id === selected) ?? items[0];
   const [choosing, setChoosing] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const names = new Map(context.members.map(member => [member.id, member.name]));
+  const option = useRef<HTMLButtonElement>(null);
+  const pickerId = useId();
+  const [visible, setVisible] = useState<string>();
+  const open = choosing && items.length > 1;
+  const compact = open && visible === current.id;
+  const labels = memberLabels(context.members);
+  const names = new Map(context.members.map(member => [member.id, [member.name?.trim() || "未命名成员",
+    labels.get(member.id)?.suffix].filter(Boolean).join(" · ")]));
+  useLayoutEffect(() => {
+    const node = option.current;
+    if (!open || !node) {
+      setVisible(undefined);
+      setChoosing(false);
+      return;
+    }
+    if (typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (option.current !== node) return;
+      setVisible(entry.isIntersecting && entry.intersectionRatio === 1 ? current.id : undefined);
+    }, { threshold: 1 });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [open, current.id]);
   function purposeOf(item: Session) {
     return item.task_id ? context.sessionTasks?.get(item.task_id)?.title || "任务会话" : "频道聊天";
   }
@@ -168,10 +199,10 @@ function SessionPage({ context, write, path, items }: {
     const name = names.get(item.member_id) || "成员不可见";
     const purpose = purposeOf(item);
     return <>
-      <Avatar id={item.member_id} size={30} />
+      <span aria-hidden="true"><Avatar id={item.member_id} size={28} /></span>
       <span className="session-identity">
         <strong>{name}<small>{item.provider_id}</small></strong>
-        <span title={purpose}>{purpose}</span>
+        <span>{purpose}</span>
       </span>
     </>;
   }
@@ -179,28 +210,50 @@ function SessionPage({ context, write, path, items }: {
     setChoosing(false);
     trigger.current?.focus({ preventScroll: true });
   }
+  const description = [names.get(current.member_id) || "成员不可见", current.provider_id, purposeOf(current),
+    "第 " + current.generation + " 代", current.archived_at && "已归档"].filter(Boolean).join(" · ");
   const heading = <>
-    {identity(current)}
-    {current.archived_at && <small>已归档</small>}
+    {compact ? <span className="session-hide">收起会话列表</span> : <>
+      {identity(current)}
+      <small className="session-generation">第 {current.generation} 代{current.archived_at && <span>已归档</span>}</small>
+    </>}
     {items.length > 1 && <Icon name="down" size={15} />}
   </>;
   return <>
     <div className="session-switch" onKeyDown={event => {
-      if (choosing && event.key === "Escape") {
+      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || items.length < 2) return;
+      if (open && event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
         closePicker();
+      } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!open) {
+          setChoosing(true);
+          requestAnimationFrame(() => option.current?.focus());
+        } else {
+          const choices = [...event.currentTarget.querySelectorAll<HTMLButtonElement>(".session-options button")];
+          const index = choices.indexOf(event.target as HTMLButtonElement);
+          const next = index < 0 ? option.current : choices[index + (event.key === "ArrowDown" ? 1 : -1)];
+          next?.focus();
+        }
       }
     }}>
-      {items.length > 1 ? <button ref={trigger} type="button" className="session-current" aria-expanded={choosing}
-        aria-label={`切换会话，当前 ${names.get(current.member_id) || "成员不可见"} · ${purposeOf(current)} · 第 ${current.generation} 代`}
+      {items.length > 1 ? <button ref={trigger} type="button" className="session-current" aria-expanded={open}
+        aria-controls={open ? pickerId : undefined}
+        aria-label={(open ? "收起会话列表" : "切换会话") + "，当前 " + description}
         onClick={() => setChoosing(!choosing)}>{heading}</button> : <div className="session-current">{heading}</div>}
-      {choosing && items.length > 1 && <div className="session-options" role="group" aria-label="选择会话">
+      {open && <div className="session-options" id={pickerId} role="group" aria-label="选择会话">
         {items.map(item => <button key={item.id} type="button" aria-pressed={current.id === item.id}
+          ref={current.id === item.id ? option : undefined} data-tip-on-focus
+          data-tip={"更新于 " + formatDateTime(item.updated_at)} aria-description={"更新于 " + formatDateTime(item.updated_at)}
           onClick={() => { setSelected(item.id); closePicker(); }}>
           {identity(item)}
-          <small>{item.archived_at && "已归档 · "}第 {item.generation} 代<time dateTime={item.updated_at} title={formatDateTime(item.updated_at)}>{formatShortDateTime(item.updated_at)}</time></small>
-          {current.id === item.id && <Icon name="check" size={14} />}
+          <small className="session-generation">第 {item.generation} 代{item.archived_at && <span>已归档</span>}
+            <time dateTime={item.updated_at}>{formatShortDateTime(item.updated_at, "时间未知")}</time>
+          </small>
+          <span className="session-check" aria-hidden="true">{current.id === item.id && <Icon name="check" size={14} />}</span>
         </button>)}
       </div>}
     </div>
@@ -210,11 +263,22 @@ function SessionPage({ context, write, path, items }: {
 
 export function Sessions({ context, write }: { context: PanelContext; write: Write }) {
   const path = channelPath(context.scope as Scope) + "/sessions";
-  const sessions = usePage<Session>(context, path);
-  const items = [...(sessions.data?.items ?? [])].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-  return <Data {...sessions} label="会话列表">
-    {items.length ? <SessionPage key={sessions.before} context={context} write={write} path={path} items={items} /> :
-      <p className="ops-empty"><Icon name="sessions" size={30} />当前频道没有会话。</p>}
+  const sessions = usePage<Session>(context, path, undefined, false, "下一页会话", "回到会话首页");
+  const page = useRef<HTMLDivElement>(null);
+  const previous = useRef(sessions.before);
+  useLayoutEffect(() => {
+    if (previous.current === sessions.before) return;
+    previous.current = sessions.before;
+    const target = page.current?.querySelector<HTMLButtonElement>("button.session-current") ?? page.current;
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: "start" });
+  }, [sessions.before]);
+  const items = [...(sessions.data?.items ?? [])].sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
+  return <div className="session-page" ref={page} tabIndex={-1} role="group" aria-label="当前页会话">
+    <Data {...sessions} label="会话列表">
+      {items.length ? <SessionPage key={sessions.before} context={context} write={write} path={path} items={items} /> :
+        <p className="ops-empty">{sessions.before || sessions.data?.next_cursor ? "本页暂无会话。" : "当前频道没有会话。"}</p>}
+    </Data>
     {sessions.controls}
-  </Data>;
+  </div>;
 }
