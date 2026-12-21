@@ -183,15 +183,43 @@ export function Form({ onSubmit, children }: { onSubmit: (data: FormData) => unk
 export const value = (data: FormData, name: string) => String(data.get(name) ?? "").trim();
 export const optional = (data: FormData, name: string) => value(data, name) || undefined;
 
-export function Search({ label, action, keyword, onSearch }: {
-  label: string; action: string; keyword: string; onSearch: (keyword: string) => void;
+export function Search({ scope, label, action, keyword, onSearch }: {
+  scope: string; label: string; action: string; keyword: string; onSearch: (keyword: string) => void;
 }) {
-  return <div className="ops-search">
-    <Form onSubmit={data => onSearch(value(data, "q"))}>
-      <input key={keyword} aria-label={label} placeholder={label} name="q" defaultValue={keyword} />
-      <button type="submit" className="icon-button" aria-label={action} data-tip={action}><Icon name="search" size={18} /></button>
-    </Form>
-  </div>;
+  const field = useRef<HTMLInputElement>(null);
+  const composing = useRef(false);
+  const [draft, setDraft] = useState(keyword);
+  useEffect(() => setDraft(keyword), [keyword]);
+
+  function submit(next: string) {
+    setDraft(next);
+    onSearch(next);
+    field.current?.focus({ preventScroll: true });
+  }
+
+  return <form className="ops-search" role="search" aria-label={scope} onSubmit={event => {
+    event.preventDefault();
+    if (!composing.current) submit(draft.trim());
+  }}>
+    <span>{scope}</span>
+    <div>
+      <input type="search" ref={field} aria-label={label} placeholder={label} name="q" value={draft}
+        onChange={event => setDraft(event.currentTarget.value)}
+        onCompositionStart={() => { composing.current = true; }}
+        onCompositionEnd={() => { composing.current = false; }}
+        onKeyDown={event => {
+          if (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+          if (event.key === "Escape" && (draft || keyword)) {
+            event.preventDefault();
+            event.stopPropagation();
+            submit("");
+          }
+        }} />
+      {(draft || keyword) && <button type="button" className="icon-button" aria-label={`清除${scope}搜索`}
+        onClick={() => submit("")}><Icon name="close" size={14} /></button>}
+      <button type="submit" className="icon-button" aria-label={action}><Icon name="search" size={16} /></button>
+    </div>
+  </form>;
 }
 
 export function Field({ label, name, initial, required, multiline, disabled }: {
@@ -295,6 +323,9 @@ export function RecordView({ listLabel, toolbar, detailLabel, createLabel, showC
     {selected !== undefined && <section className="ops-detail" aria-label={detailLabel} tabIndex={-1} ref={detailRef}>
       <button type="button" className="ops-return" onClick={() => onSelect(undefined)}>
         <Icon name="back" size={16} /> 返回{listLabel}
+      </button>
+      <button type="button" className="ops-collapse button-ghost" onClick={() => onSelect(undefined)}>
+        <Icon name="back" size={14} />{selected === null ? "退出新建" : "收起详情"}
       </button>
       {selected === null && <h3>{createLabel}</h3>}
       {children}

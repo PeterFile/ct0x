@@ -3,10 +3,31 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { AgentProfile, Member } from "../../api/types";
 import { Members } from "../members/People";
 import OperationsPanel from ".";
-import { RecordView, Select, memberOptions, type ApiRequest } from "./shared";
+import { RecordView, Search, Select, memberOptions, type ApiRequest } from "./shared";
 import { stubDialogMethods } from "../../test/dialog";
 
 stubDialogMethods();
+
+it("列表搜索保留范围和输入焦点，中文选词不提交，显式清除只重置本栏", () => {
+  const submit = vi.fn();
+  render(<Search label="技能关键词" action="搜索技能" keyword="" scope="项目技能" onSearch={submit} />);
+  const form = screen.getByRole("search", { name: "项目技能" });
+  const input = within(form).getByRole("searchbox");
+  fireEvent.compositionStart(input);
+  fireEvent.change(input, { target: { value: "  访谈  " } });
+  fireEvent.submit(form);
+  fireEvent.keyDown(input, { key: "Escape", isComposing: true });
+  expect(submit).not.toHaveBeenCalled();
+  fireEvent.compositionEnd(input);
+  fireEvent.click(within(form).getByRole("button", { name: "搜索技能" }));
+  expect(input).toHaveValue("访谈");
+  expect(input).toHaveFocus();
+  expect(within(form).getByText("项目技能")).toBeVisible();
+  fireEvent.click(within(form).getByRole("button", { name: "清除项目技能搜索" }));
+  expect(submit.mock.calls).toEqual([["访谈"], [""]]);
+  expect(input).toHaveFocus();
+  expect(input).toHaveValue("");
+});
 
 it("原选中行已消失时返回原检索，不误选下一行或清词", () => {
   const select = vi.fn();
