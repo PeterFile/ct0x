@@ -124,7 +124,7 @@ it("首屏没有任务消息时顶栏仍显示子区和待答状态", async () =
   render(<App />);
   await screen.findByText(main.content);
   await waitFor(() => expect(button("子区")).toHaveAccessibleDescription("1 项待答"));
-  expect(button("子区")).toHaveTextContent(/^1$/);
+  expect(button("子区")).toHaveTextContent(/^待答 1$/);
   expect(reads.some(url => url.includes("/tasks"))).toBe(true);
   fireEvent.click(button("子区"));
   expect(await screen.findByText(task.title)).toBeVisible();

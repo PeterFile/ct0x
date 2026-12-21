@@ -896,7 +896,7 @@ describe("原生工作台", () => {
     await openChannel();
     fireEvent.click(screen.getByRole("button", { name: "子区" }));
     const dialog = within(screen.getByRole("dialog", { name: "子区" }));
-    fireEvent.click(await dialog.findByRole("button", { name: /修复旧版 CSV 导出列顺序/ }));
+    fireEvent.click(await dialog.findByRole("button", { name: /修复旧版 CSV 导出列顺序.*进行中/ }));
     const area = within(await screen.findByRole("region", { name: "当前子区" }));
     const input = () => screen.getByRole("textbox", { name: "消息" });
     expect(input()).toHaveAccessibleDescription("发到 修复旧版 CSV 导出列顺序");
@@ -1870,7 +1870,7 @@ it("支持子区右侧分栏浏览、偏好持久化、与任务和成员并排�
     fireEvent.click(viewSwitch);
     expect(localStorage.getItem("aw:v1:subarea-view")).toBe(JSON.stringify("split"));
     expect(viewSwitch).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(await dialog.findByRole("button", { name: /修复旧版 CSV 导出列顺序/ }));
+    fireEvent.click(await dialog.findByRole("button", { name: /修复旧版 CSV 导出列顺序.*进行中/ }));
 
     const splitPane = await screen.findByRole("complementary", { name: "子区 修复旧版 CSV 导出列顺序" });
     expect(shell).toHaveAttribute("data-subarea-split", "true");

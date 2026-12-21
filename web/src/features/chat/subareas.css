@@ -48,7 +48,7 @@
   box-shadow: var(--overlay-shadow);
 }
 .subarea-dialog.ui-dialog::backdrop {
-  background: rgb(0 0 0 / 25%);
+  background: var(--backdrop-light);
   backdrop-filter: none;
 }
 .subarea-dialog .ui-dialog-header {
