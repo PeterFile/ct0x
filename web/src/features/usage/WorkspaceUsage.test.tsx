@@ -29,7 +29,8 @@ const report: UsageReport = {
 
 function openUsage(load: (query: URLSearchParams) => Promise<UsageReport>) {
   const jump = vi.fn();
-  const request = vi.fn((path: string) => load(new URL(path, "http://localhost").searchParams));
+  const request = vi.fn((path: string) => path === "/api/v1/me/budgets"
+    ? Promise.resolve({ revision: 0, limits: [], rates: [], pending: [] }) : load(new URL(path, "http://localhost").searchParams));
   render(<WorkspaceUsage context={{ members: [], revision: 0, request: request as ApiRequest, onMessageJump: jump }} />);
   return jump;
 }
