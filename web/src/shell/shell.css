@@ -269,6 +269,9 @@
   color: var(--color-muted);
 }
 .channel-nav .project-tools .project-tools-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: auto;
   min-width: 30px;
   gap: var(--space-1);

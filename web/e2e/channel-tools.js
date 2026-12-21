@@ -25,11 +25,13 @@ async page => {
     const data = await page.locator(".im-chat-header").evaluate(el => {
       const visible = selector => el.querySelector(selector)?.getBoundingClientRect().width ?? 0;
       if (el.scrollWidth > el.clientWidth || document.documentElement.scrollWidth !== innerWidth) throw Error("顶栏越界");
-      return { width: el.clientWidth, title: visible(".channel-name span"), search: visible(".channel-search-input"),
+      const trigger = el.querySelector(".project-tools-toggle");
+      if (trigger && (trigger.scrollHeight > trigger.clientHeight || trigger.scrollWidth > trigger.clientWidth)) throw Error("项目资料按钮越界");
+      return { available: el.clientWidth, title: visible(".channel-name span"), search: visible(".channel-search-input"),
         compact: visible(".project-tools-toggle"), icon: visible(".channel-search-trigger") };
     });
     if (!data.title || Boolean(data.search) === Boolean(data.icon) || (width < 896 && !data.icon)) throw Error(JSON.stringify(data));
-    if (width < 704 && !data.compact || width >= 896 && data.width >= 670 && data.compact) throw Error("资料入口与实际宽度不符");
+    if (width < 704 && !data.compact || width >= 896 && data.available >= 670 && data.compact) throw Error("资料入口与实际宽度不符");
     widths.push({ width, ...data });
   }
   await trigger.press("Enter");
