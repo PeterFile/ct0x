@@ -586,7 +586,7 @@ export function Chat({
             const decision = answered ?? decisionsByMessage?.get(message.id);
             const cardKind = answered ? "question" : decision && inlineDecisionKind(decision);
             const questionCard = !readOnly && decision && cardKind && onAnswer && <DecisionCard inline key={`${decision.id}:${decision.version}`}
-              decision={decision} members={members} onAnswer={onAnswer} />;
+              decision={decision} members={members} onAnswer={onAnswer} place={subareaId ? "subarea" : "channel"} />;
             const timestamp = <time dateTime={message.created_at} title={stamp}>{time}</time>;
             const replyAction = readOnly ? undefined : () => {
               storeDraft({ ...draft, ordinary: undefined, quote: canReply(path, message, decision) ? answerQuote(message, decision) : message });

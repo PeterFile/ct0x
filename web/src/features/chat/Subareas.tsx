@@ -115,7 +115,8 @@ export function SubareaEntry({ task, context, preview }: { task: Task; context: 
         onClick={() => setExpanded(!expanded)}>{action}<Icon name="down" size={14} /></button>}
     </div>
     {expanded && [...questions, ...receipts].map(item =>
-      <DecisionCard key={item.id + ":" + item.version} decision={item} members={context.members} onAnswer={context.onAnswer} inline />)}
+      <DecisionCard key={item.id + ":" + item.version} decision={item} members={context.members} onAnswer={context.onAnswer}
+        place={preview ? "popover" : "summary"} inline />)}
   </div>;
 }
 
