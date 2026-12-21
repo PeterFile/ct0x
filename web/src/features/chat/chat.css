@@ -148,6 +148,8 @@
   background: var(--color-spine);
 }
 .member-notice > .message-body { min-width: 0; }
+.member-notice-role::before { content: "·"; padding-inline: 6px; }
+.member-notice-role { white-space: pre-wrap; }
 .member-unavailable { color: var(--color-text); }
 .notice-details, .notice-area.button-link {
   margin-top: 3px;

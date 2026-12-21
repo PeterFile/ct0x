@@ -5,6 +5,7 @@ import { applyLiveActivity } from "../../api/liveActivity";
 import { stubDialogMethods } from "../../test/dialog";
 import { traceResponse } from "../../test/trace";
 import { Chat } from "./Chat";
+import { MemberIdentities } from "../../Avatar";
 
 stubDialogMethods();
 
@@ -664,6 +665,52 @@ it("建频道的管理员通知可以打开助手资料卡", async () => {
   expect(row).toHaveTextContent("新建的管理员「林青」已加入频道");
   expect(row).not.toHaveTextContent("Bot");
   expect(within(row).getByRole("button", { name: /查看成员/ })).toBeVisible();
+});
+
+it("同名同职责且短标识相撞时姓名、头像和通知分别定位，组内保留原成员读屏名", async () => {
+  const creator = { ...member, id: "creator-suffix", role: "开发" };
+  const created = { ...member, id: "created-suffix", role: "开发", creator_id: creator.id };
+  const members = [creator, created];
+  const content = "林青创建了临时成员「林青」（角色：开发），已加入频道";
+  const notice: Message = { ...message, id: "n1", sender_id: created.id, source_kind: "platform", sequence: 1, content };
+  const post = { ...message, sender_id: created.id, sequence: 2 };
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => path.endsWith("/policy") ? Response.json({}) :
+    page({ ...post, id: "m2", sequence: 3, content: "继续核对" }, post, notice)));
+  const view = (list: Member[]) => <MemberIdentities members={list}>{chat(list)}</MemberIdentities>;
+  const mounted = render(view(members));
+  const [line, first, grouped] = await screen.findAllByRole("article");
+  expect(line).toHaveTextContent(content);
+  const link = within(line).getByRole("button", { name: "查看成员 林青 · creator-suffix · 开发" });
+  expect(within(line).getByRole("button", { name: "查看成员 林青 · created-suffix · 开发" })).toBeVisible();
+  expect(within(first).getByRole("button", { name: "成员头像 林青 · created-suffix · 开发" })).toBeEnabled();
+  expect(grouped.querySelector(".sr-only")).toHaveTextContent("林青 · 开发 · created-suffix");
+  expect(grouped.querySelector(".member-avatar")).toBeNull();
+  fireEvent.keyDown(link, { key: "ArrowDown" });
+  const menu = screen.getByRole("menu", { name: "林青 · creator-suffix · 开发" });
+  expect(menu).toHaveTextContent("林青 · creator-suffix");
+  fireEvent.keyDown(menu, { key: "Escape" });
+  expect(link).toHaveFocus();
+  mounted.rerender(view([{ ...created, status: "left" }, creator]));
+  expect(within(first).getByRole("button", { name: /成员头像/ })).toBeDisabled();
+  expect(within(first).queryByRole("button", { name: /查看成员/ })).toBeNull();
+  expect(within(line).getAllByRole("button", { name: /查看成员/ })).toHaveLength(1);
+  expect(line).toHaveTextContent(content);
+});
+
+it("只折叠完整匹配的长角色，不吞掉历史附言，不把子区成员写成加入频道", async () => {
+  const role = "核对计划。".repeat(10);
+  const created = { ...member, role, task_id: "task-1" };
+  const content = "原创建人创建了临时成员「林青」（角色：" + role + "）";
+  const notice: Message = { ...message, source_kind: "platform", content };
+  vi.stubGlobal("fetch", vi.fn(async () => page({ ...notice, id: "other", sequence: 2, content: content + "，等待复核" }, notice)));
+  render(chat([created]));
+  const [first, second] = await screen.findAllByRole("article");
+  expect(first).not.toHaveTextContent("已加入频道");
+  expect(within(first).getByText(role)).not.toBeVisible();
+  fireEvent.click(within(first).getByText("完整角色"));
+  expect(within(first).getByText(role)).toBeVisible();
+  expect(second).toHaveTextContent(content + "，等待复核");
+  expect(within(second).queryByText("完整角色")).toBeNull();
 });
 
 it("增员系统消息保留原文并为在场创建人和新建成员提供资料卡入口", async () => {

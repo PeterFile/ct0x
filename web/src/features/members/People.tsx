@@ -2,6 +2,7 @@ import { createPortal } from "react-dom";
 import { Fragment, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ModelFields } from "./ModelFields";
 import { Avatar, defaultAppearance, MemberName, Portrait, readAvatarDraft, resolveAppearance, saveAppearance, type Appearance } from "../../Avatar";
+import { memberLabels } from "../../memberLabels";
 import { Icon } from "../../Icon";
 import { useMemberActivity } from "./MemberActivity";
 import { LiveStep, runTarget } from "../chat/LiveActivity";
@@ -231,20 +232,6 @@ function RosterText({ text, name }: { text: string; name?: boolean }) {
     }}>{text}</span>;
 }
 
-function rosterNames(members: Member[]) {
-  const counts = new Map<string, number>();
-  const key = (member: Member, suffix = "") => JSON.stringify([member.name, member.role, suffix]);
-  for (const member of members) {
-    for (const k of [key(member), key(member, member.id.slice(-6))]) counts.set(k, (counts.get(k) ?? 0) + 1);
-  }
-  return new Map(members.map(member => {
-    const name = member.name || "未命名成员";
-    if (member.name && counts.get(key(member)) === 1) return [member.id, name];
-    const suffix = member.id.slice(-6);
-    return [member.id, name + " · " + (counts.get(key(member, suffix)) === 1 ? suffix : member.id)];
-  }));
-}
-
 export function Members({ actions: actionHost, path, channelName, members, profiles, providers, error, loading, onRetry, onMention, onMutation }: {
   loading?: boolean; onRetry?: () => void;
   channelName?: string;
@@ -326,7 +313,7 @@ export function Members({ actions: actionHost, path, channelName, members, profi
 
   const { actions, fallback, runs, fresh } = useMemberActivity();
   const labels = useMemo(() => recipientNames(members), [members]);
-  const names = useMemo(() => rosterNames(members), [members]);
+  const names = useMemo(() => new Map(Array.from(memberLabels(members), ([id, entry]) => [id, entry.roster])), [members]);
   function progress(member: Member) {
     const action = actions.get(member.id);
     if (!action) return;

@@ -110,10 +110,17 @@ function MemberNoticeText({ content, created, creator, onRecipient }: {
   }
   if (cursor === 0) return <>{content}</>;
   const suffix = content.slice(cursor);
-  if (created?.role && created.role.length > 36 && suffix.startsWith(`」（角色：${created.role}）`)) {
-    return <>{parts}」{suffix.endsWith("，已加入频道") && "，已加入频道"}
-      <details className="notice-details"><summary>完整角色</summary><p>{created.role}</p></details>
-    </>;
+  const role = created?.role && `」（角色：${created.role}）`;
+  const joined = "，已加入频道";
+  if (role && created.role && (suffix === role || suffix === role + joined)) {
+    if (created.role.length > 36 || created.role.includes("\n")) {
+      return <>{parts}」{suffix === role + joined && joined}
+        <details className="notice-details"><summary>完整角色</summary><p>{created.role}</p></details>
+      </>;
+    }
+    return <>{parts}」<span className="member-notice-role">
+      <span className="sr-only">（角色：</span>{created.role}<span className="sr-only">）</span>
+    </span>{suffix === role + joined && joined}</>;
   }
   if (cursor < content.length) parts.push(content.slice(cursor));
   return <>{parts}</>;
