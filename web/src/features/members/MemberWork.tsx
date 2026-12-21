@@ -213,7 +213,7 @@ export function WorkMenu({ member, recipientTarget, onRecipient, close }: { memb
       window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", onResize);
     };
-  }, [moreOpen, context]);
+  }, [moreOpen, !!context]);
 
   return <>
     <div className="profile-header" role="presentation">
@@ -267,18 +267,18 @@ export function WorkMenu({ member, recipientTarget, onRecipient, close }: { memb
           })}
         </div>}
       {skills.length > 0 && <ProfileSkills skills={skills} />}
-      {(recipient || canEdit) && <div className="work-tools" role="group" aria-label="成员快捷操作">
-        {canEdit && <button type="button" role="menuitem" tabIndex={-1} aria-haspopup="dialog" className="profile-agent-button"
-          data-tip="修改角色及 Agent" onClick={() => choose(() => context.onEdit?.(member.id))}>
-          <Icon name="settings" size={16} />Agent 设置
-        </button>}
-        {recipient && <button type="button" role="menuitem" tabIndex={-1} className="profile-mention-button" onClick={() => choose(onRecipient)}>
-          <Icon name="at" size={16} />{recipientTarget ? `设为「${recipientTarget}」的收件人` : "设为消息接收者"}
-        </button>}
-      </div>}
     </div>
+    {(recipient || canEdit) && <div className="work-tools" role="group" aria-label="成员快捷操作">
+      {canEdit && <button type="button" role="menuitem" tabIndex={-1} aria-haspopup="dialog" className="profile-agent-button"
+        data-tip="修改角色及 Agent" onClick={() => choose(() => context.onEdit?.(member.id))}>
+        <Icon name="settings" size={16} />Agent 设置
+      </button>}
+      {recipient && <button type="button" role="menuitem" tabIndex={-1} className="profile-mention-button" onClick={() => choose(onRecipient)}>
+        <Icon name="at" size={16} />{recipientTarget ? `设为「${recipientTarget}」的收件人` : "设为消息接收者"}
+      </button>}
+    </div>}
     {context && moreOpen && createPortal(<div ref={moreMenu} className="member-popup profile-more-menu"
-      data-member-popup-sub="true" role="menu" aria-label={`${name}${identity.suffix ? " · " + identity.suffix : ""} 的更多操作`} onKeyDown={event => {
+      data-member-popup-sub="true" role="menu" aria-label={`${name}${identity.suffix ? " · " + identity.suffix : ""}的更多操作`} onKeyDown={event => {
         if (event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();

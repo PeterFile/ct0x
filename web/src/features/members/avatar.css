@@ -112,6 +112,8 @@
 }
 
 .member-work {
+  display: flex;
+  flex-direction: column;
   width: min(300px, 100vw - 16px);
   max-height: min(600px, 100dvh - 16px);
   overflow-x: hidden;
@@ -123,6 +125,9 @@
   padding: 0;
 }
 .profile-header {
+  flex: none;
+  max-height: max(76px, 30dvh);
+  overflow: auto;
   display: grid;
   grid-template-columns: 50px minmax(0, 1fr) auto;
   align-items: center;
@@ -178,10 +183,14 @@
   border-radius: 0;
 }
 .profile-body {
+  min-height: 0;
+  overflow: auto;
+  align-content: start;
+  overscroll-behavior: contain;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
-  padding: 0 14px 12px;
+  padding: 0 14px 10px;
   overflow-wrap: anywhere;
 }
 .profile-heading {
@@ -212,6 +221,7 @@
 .work-status[data-tone="success"] { color: var(--color-success); }
 .work-status[data-tone="warning"] { color: var(--color-warning); }
 .work-status[data-tone="danger"] { color: var(--color-danger); }
+.profile-body:empty { display: none; }
 .profile-body :is(p, ul) { margin: 0; font-size: var(--text-small); }
 .profile-body [role=alert] { color: var(--color-danger); }
 .profile-role p {
@@ -252,7 +262,13 @@
   font-size: inherit;
   color: var(--color-text);
 }
-.profile-config > button { flex: 1; }
+.profile-config > button { flex: 1 1 44%; }
+.profile-config > button[aria-expanded=true] {
+  flex-basis: 100%;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+}
 .profile-config button[aria-expanded=false] code { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .profile-config button[aria-expanded=true] code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .profile-skills ul { list-style: none; display: grid; gap: 4px; padding: 4px; color: var(--color-secondary); }
@@ -277,10 +293,15 @@
   gap: 8px;
 }
 .work-tools {
-  padding: 6px 0 0;
+  flex: none;
+  max-height: max(98px, 36dvh);
+  overflow: auto;
+  padding: 6px 0 8px;
+  margin-inline: 14px;
   flex-direction: column;
   gap: 2px;
   border-top: var(--border-rule);
+  flex-wrap: nowrap;
 }
 :is(.profile-mention-button, .profile-agent-button) {
   display: flex;
@@ -300,6 +321,7 @@
   overflow-wrap: anywhere;
   font-weight: var(--weight-normal);
 }
+.work-tools button { flex: none; }
 .work-tools svg, .profile-more-menu svg { color: var(--color-muted); flex: none; }
 :is(.profile-mention-button, .profile-agent-button):is(:hover, :focus-visible):not(:disabled) {
   background: var(--color-hover);
@@ -414,6 +436,7 @@
   padding: 6px 8px;
 }
 @media (pointer: coarse) {
+  .member-work .work-tools button,
   .member-work .profile-body button,
   .member-work-panel button { min-height: 44px; }
   .profile-header-actions .icon-button { width: 44px; height: 44px; }

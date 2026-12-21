@@ -43,7 +43,7 @@ it("资料卡保留完整长角色、配置和技能，收件人指向当前草�
   expect(card.getAllByRole("listitem").map(el => el.textContent)).toEqual(["归档", "复核", "阅读", "图表", "撰写"]);
   const more = card.getByRole("menuitem", { name: "更多操作" });
   fireEvent.click(more);
-  const menu = screen.getByRole("menu", { name: "小林 的更多操作" });
+  const menu = screen.getByRole("menu", { name: "小林的更多操作" });
   expect(within(menu).getByRole("menuitem", { name: "成员工作记录" })).toHaveFocus();
   fireEvent.keyDown(menu, { key: "End" });
   expect(within(menu).getByRole("menuitem", { name: "Agent 运行日志" })).toHaveFocus();
