@@ -11,11 +11,26 @@ function Tools() {
     <button title="本机助手 · 未安装" data-tip="本机助手 · 未安装" data-tip-on-focus>本机助手</button>
     <button data-tip="2026/12/20 18:25:15" data-tip-on-click>18:25</button>
     <button data-tip="完整名称">完整名称</button>
+    <button data-tip="按名称或角色搜索" data-tip-side="above">搜索成员</button>
     <button data-tip="子项全名"><span>子项全名</span></button>
   </>;
 }
 
 afterEach(() => vi.useRealTimers());
+
+it("选择成员后将搜索提示放在控件上方，顶部空间不足时才放到下方", () => {
+  vi.useFakeTimers();
+  render(<Tools />);
+  const button = screen.getByText("搜索成员");
+  const rect = vi.spyOn(button, "getBoundingClientRect");
+  for (const [top, side] of [[200, "above"], [4, "below"]] as const) {
+    rect.mockReturnValue(new DOMRect(20, top, 36, 36));
+    fireEvent.pointerOver(button);
+    vi.advanceTimersByTime(300);
+    expect(screen.getByRole("tooltip")).toHaveAttribute("data-side", side);
+    fireEvent.pointerOut(button);
+  }
+});
 
 it("悬停沿用原生标题，键盘进入补充显示相同的安装状态", () => {
   vi.useFakeTimers();
