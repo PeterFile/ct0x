@@ -4,6 +4,7 @@ import { useRead, type PanelContext } from "../operations/shared";
 import { Icon } from "../../Icon";
 import { count, UsageRecords, UsageSummary } from "./UsageFacts";
 import { Budgets } from "./Budgets";
+import { UsageTrend } from "./UsageTrend";
 
 type Period = { from: string; to: string };
 type Selection = Partial<Record<UsageDimension, UsageShare>>;
@@ -61,52 +62,6 @@ function Dates({ period, onChange }: { period: Period; onChange: (period: Period
     {invalid ? <p role="alert">开始日期不能晚于结束日期。报告仍为{dateLabel(period)}。</p> :
       changed && <p role="status">尚未应用 · 当前报告 {dateLabel(period)}</p>}
   </div>;
-}
-
-const dayMs = 86_400_000;
-const isoDate = (day: number) => new Date(day * dayMs).toISOString().slice(0, 10);
-
-function intervals(days: NonNullable<UsageReport["days"]>) {
-  if (!days.length) return [];
-  const start = Date.parse(days[0].date) / dayMs;
-  const end = Date.parse(days[days.length - 1].date) / dayMs;
-  const length = Math.ceil((end - start + 1) / 10);
-  const periods = [];
-  let index = 0;
-  for (let first = start; first <= end; first += length) {
-    const last = Math.min(first + length - 1, end);
-    let tokens = 0;
-    while (index < days.length && Date.parse(days[index].date) / dayMs <= last) {
-      tokens += totalTokens(days[index++]);
-    }
-    periods.push({ from: isoDate(first), to: isoDate(last), tokens });
-  }
-  return periods;
-}
-
-function Trend({ days, onChange }: { days: NonNullable<UsageReport["days"]>; onChange: (value: Period) => void }) {
-  const bars = intervals(days);
-  const peak = Math.max(0, ...bars.map(bar => bar.tokens));
-  const [selected, setSelected] = useState<number>();
-  const active = bars[selected ?? -1] ?? bars.find(bar => bar.tokens === peak);
-  if (!active) return null;
-  const label = (bar: typeof active) => bar.from === bar.to ? bar.from : `${bar.from} 至 ${bar.to}`;
-  return <section aria-label="用量趋势" className="usage-trend" onMouseLeave={() => setSelected(undefined)}>
-    <h3>Token 趋势</h3>
-    <p><span>{label(active)}</span> <strong>{count(active.tokens)} Token</strong></p>
-    <div className="usage-chart-wrap">
-      <span className="usage-peak" aria-hidden="true">{count(peak)}</span>
-      <div className="usage-chart">
-        {bars.map((bar, index) =>
-          <button type="button" key={bar.from} aria-label={`${label(bar)}，${count(bar.tokens)} Token`}
-            onMouseEnter={() => setSelected(index)} onFocus={() => setSelected(index)} onBlur={() => setSelected(undefined)}
-            data-highlight={bar === active} onClick={() => onChange({ from: bar.from, to: bar.to })}>
-            <span style={{ height: `${peak ? bar.tokens / peak * 100 : 0}%` }} data-empty={!bar.tokens} />
-          </button>)}
-      </div>
-    </div>
-    <div className="usage-axis"><span>{bars[0].from}</span>{bars.length > 1 && <span>{bars[bars.length - 1].to}</span>}</div>
-  </section>;
 }
 
 function labelFor(dimension: UsageDimension, row: UsageShare) {
@@ -253,7 +208,7 @@ export default function WorkspaceUsage({ context }: { context: PanelContext }) {
       {current && (countAll ? <>
         <UsageSummary totals={current.totals} />
         <div className="usage-analysis">
-          <Trend days={current.days ?? []} onChange={changePeriod} />
+          <UsageTrend days={current.days} onChange={value => { changePeriod(value); goToControls(); }} />
           <Ranking rankings={current.rankings} dimension={dimension} onSwitch={setDimension}
             onSelect={row => changeSelection({ ...selection, [dimension]: row }, dimension)} />
         </div>
