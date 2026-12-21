@@ -634,9 +634,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     onClose={page ? undefined : () => setPanel(undefined)}
     onMessageJump={origin => navigate(origin.project_id, origin.channel_id, origin.message_id)} /> : null;
 
-  const answerNotice = answerIssue && <section className="ws-decision-notice">
+  const answerNotice = answerIssue && <section className="ws-decision-notice" data-error>
     <p role="alert">{answerIssue}</p>
-    <button type="button" className="icon-button" aria-label="关闭答复提示" onClick={() => setAnswerIssue("")}><Icon name="close" size={15} /></button>
+    <button type="button" className="icon-button" aria-label="关闭答复提示" data-tip="关闭答复提示" onClick={() => setAnswerIssue("")}><Icon name="close" size={15} /></button>
   </section>;
   const subareas: SubareaContext = {
     channelName: channel?.name,
@@ -694,9 +694,13 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   </div>;
   const visiblePane = mobile && !path && (treeFailed || availableProjects?.length === 0 || availableChannels?.length === 0) ? "list" : pane;
   const treeVisible = layout === "full" || (mobile && visiblePane === "list");
+  const previous = origins.at(-1);
+  const inboxBack = previous && !page && <button type="button" className="notification-button inbox-back" onClick={() => history.back()}>
+    <Icon name="back" size={16} />{previous.path ? "返回原频道" : "返回项目列表"}
+  </button>;
   const notifications = !page ? <nav className="ws-notifications" aria-label="工作区通知">
+    {treeVisible && inboxBack}
     <div className="ws-inbox-row">
-      {origins.length > 0 && <button type="button" className="icon-button inbox-back" aria-label="返回原频道" data-tip="返回原频道" onClick={() => history.back()}><Icon name="back" size={16} /></button>}
       <InboxTrigger count={actionable?.length ?? 0} summary={summary} open={!!inbox} onOpen={() => openInbox()}
         unreadError={unread.error} decisionError={decisions.error} />
     </div>
@@ -731,17 +735,21 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       page === "journal" ? <Journal onRetry={onRecovered} projects={availableProjects} channels={availableChannels}
         decisions={decisions.error ? undefined : decisions.data} tasks={tasks.data} members={members.data}
         inbox={unread.error ? undefined : unread.data} /> : page ? operationPanel : null}
-    notice={inbox ? <Inbox items={unresolved} count={actionable?.length ?? 0} waiting={waiting} error={decisions.error} revision={decisionRevision}
+    notice={<>
+      {!treeVisible && inboxBack && <div className="ws-inbox-return">{inboxBack}</div>}
+      {inbox ? <Inbox items={unresolved} count={actionable?.length ?? 0} waiting={waiting} error={decisions.error} revision={decisionRevision}
       receiptRevision={receiptRevision} messageRevision={inboxRevision} summary={summary} projects={availableProjects} loading={!unread.data} messageError={unread.error}
       focused={inbox.focused} onClose={() => history.back()} onRead={() => invalidate("inbox")} onJump={jumpFromInbox}
       onOrigin={item => jumpFromInbox(item, item.answer_message_id ?? item.source_message_id, item.status === "open" ? item.id : undefined)}
       onAnswer={refreshDecisions} feedback={answerNotice} /> : answerNotice || (reminder.items.length > 0 ? <section className="ws-decision-notice" aria-label="待决提醒">
-      <p role="status">有 {reminder.items.length} 项新的待决事项</p>
-      <div className="button-row">
-        <button type="button" onClick={() => openInbox(reminder.items[0].id)}>查看新待决</button>
-        <button type="button" className="icon-button" aria-label="关闭待决提醒" data-tip="关闭待决提醒" onClick={reminder.dismiss}><Icon name="close" size={15} /></button>
+      <div role="status">
+        <button type="button" className="button-link" onMouseDown={event => event.preventDefault()}
+          onClick={() => openInbox(reminder.items[0].id)}>查看 {reminder.items.length} 项新待决</button>
       </div>
+      <button type="button" className="icon-button" aria-label="关闭待决提醒" aria-description="只收起本批提醒，事项仍可在收件箱处理"
+        data-tip="关闭本批待决提醒" onMouseDown={event => event.preventDefault()} onClick={reminder.dismiss}><Icon name="close" size={15} /></button>
     </section> : null)}
+    </>}
     header={<header className="im-chat-header" ref={measure}>
       {layout !== "full" && <button type="button" className="icon-button" aria-label="项目" data-tip="返回项目列表" onClick={() => showWorkspace("list")}><Icon name="back" /></button>}
       <div className="im-chat-summary">

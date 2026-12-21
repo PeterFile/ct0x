@@ -531,29 +531,50 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
   overscroll-behavior: contain;
 }
 .ws-global > * { max-width: var(--settings-width); margin-inline: auto; }
-.ws-decision-notice {
+.ws-notices {
   grid-area: 1 / 1 / 2 / -1;
+  min-width: 0;
+}
+.ws-inbox-return {
+  display: flex;
+  background: var(--color-panel);
+  border-bottom: var(--border-rule);
+  padding-inline: 6px;
+}
+.ws-inbox-return .inbox-back { width: auto; }
+.ws-decision-notice {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding: 4px 10px;
-  background: var(--color-brand);
-  color: var(--color-heading);
+  gap: var(--space-2);
+  padding: 2px 10px;
+  border-bottom: var(--border-rule);
+  background: var(--color-panel);
+  color: var(--color-secondary);
   font-size: var(--text-compact);
 }
+.ws-decision-notice[data-error] {
+  background: var(--color-danger-soft);
+  border-bottom-color: var(--color-danger-border);
+}
+.ws-decision-notice [role=alert] {
+  color: var(--color-heading);
+  overflow-wrap: anywhere;
+  max-height: 6lh;
+  overflow: auto;
+}
 .ws-decision-notice button {
-  min-height: 26px;
+  min-height: 30px;
   padding: 0 8px;
   border: 0;
   border-radius: var(--radius-sm);
-  background: var(--color-hover-strong);
-  color: var(--color-heading);
-  font-size: var(--text-meta);
+  background: transparent;
+  color: var(--color-accent);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
 }
-.ws-decision-notice button:hover { background: var(--color-field-stroke-hover); }
-.ws-decision-notice .icon-button { width: 26px; height: 26px; padding: 0; color: var(--color-heading); }
+.ws-decision-notice button:hover { background: var(--color-hover-strong); }
+.ws-decision-notice .icon-button { width: 30px; flex: none; padding: 0; color: var(--color-secondary); }
 .channel-empty {
   display: grid;
   justify-items: center;
@@ -610,7 +631,8 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
   .ws-settings-nav :is(h2, .back-to-list, small) { color: var(--color-secondary); }
   .ws-settings-nav [aria-current] { background: var(--color-selected-strong); }
   .ws-global { padding: 16px 16px 32px; scrollbar-gutter: auto; }
-  .ws-decision-notice { grid-row: 1; }
+  .ws-decision-notice button, .inbox-back { min-height: 40px; }
+  .ws-decision-notice .icon-button { width: 40px; }
   .im-header-slot { grid-area: 1 / 1; }
   .im-chat { grid-area: 2 / 1; }
   .im-context, .ws-global { grid-area: 1 / 1 / -1 / -1; }
