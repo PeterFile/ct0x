@@ -87,7 +87,9 @@ it("已选成员暂不可用时保留补充说明，仍能重选，整个事项�
   fireEvent.click(choice(/one-member/));
   type("保留补充");
   fireEvent.click(submit());
-  expect(await within(screen.getByRole("group")).findByRole("alert")).toHaveTextContent(message);
+  const failure = await screen.findByRole("alert");
+  expect(failure).toHaveTextContent(message);
+  expect(screen.getByRole("group", { name: owner.question.text })).toContainElement(failure);
   expect(choice(/one-member/)).not.toBeChecked();
   expect(text()).toHaveValue("保留补充");
   expect(submit()).toBeDisabled();
