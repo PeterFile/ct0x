@@ -1616,7 +1616,7 @@ it("同批跨项目新待决使用一条全局提醒，撤回后立即清理", a
   fireEvent.click(screen.getByRole("button", { name: "查看新待决" }));
   const remaining = (await screen.findByText("是否纳入周末样本？")).closest("article");
   expect(remaining).toHaveFocus();
-  expect(remaining.closest('[aria-label="结算"]')).toHaveTextContent("结算");
+  expect(remaining).toHaveAccessibleName("结算 / 告警");
   expect(screen.queryByRole("button", { name: "查看新待决" })).toBeNull();
   await closeInbox();
   const decisionReads = () => reads.filter(path => path.startsWith(`${base}/me/pending-decisions?`));
