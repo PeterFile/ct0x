@@ -383,6 +383,6 @@
   .subarea-name strong { flex-basis: 100%; }
   .subarea-dialog .subarea-questions { flex-wrap: wrap; max-width: 7rem; justify-content: flex-end; }
   .subarea-meta { flex-wrap: wrap; }
-  .subarea-meta > span { flex: 1; }
+  .subarea-meta > span { flex: 1; min-width: 4rem; }
   .subarea-meta time { margin-left: 0; }
 }

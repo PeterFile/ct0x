@@ -222,6 +222,8 @@ it("同文预览没有消息编号时仍可打开最近消息，未确认与未�
   expect(open).toHaveTextContent("保留分组吗？");
   const toggle = button("整理目录，1 项待答");
   fireEvent.click(toggle);
+  expect(toggle).toHaveAccessibleDescription("其中 1 项待确认");
+  expect(screen.queryByText("其中 1 项答复待确认")).toBeNull();
   expect(open).not.toHaveTextContent("保留分组吗？");
   const original = button("整理目录，最近消息与参与者");
   fireEvent.click(original);

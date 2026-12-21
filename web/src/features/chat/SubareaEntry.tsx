@@ -129,7 +129,7 @@ export function SubareaEntry({ task, context, preview }: { task: Task; context: 
       </button>}
       {toggle}
     </div>}
-    {expanded && waiting > 0 && <p className="subarea-waiting">其中 {waiting} 项答复待确认</p>}
+    {expanded && count > 1 && waiting > 0 && <p className="subarea-waiting">其中 {waiting} 项答复待确认</p>}
     {expanded && [...questions, ...receipts].map(item =>
       <DecisionCard key={item.id + ":" + item.version} decision={item} members={context.members} onAnswer={context.onAnswer}
         place={preview ? "popover" : "summary"} inline />)}
