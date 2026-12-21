@@ -371,6 +371,14 @@
   white-space: normal;
 }
 .template-description strong { overflow-wrap: anywhere; font-weight: 550; }
+@media (pointer: fine) {
+  .bot-templates button:not(:focus-visible) .template-description strong {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+}
 .template-description small, .template-description .profile-summary > span:last-child {
   overflow: hidden;
   text-overflow: ellipsis;
