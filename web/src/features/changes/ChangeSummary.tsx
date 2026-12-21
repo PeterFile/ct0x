@@ -8,6 +8,12 @@ const ChangesDialog = lazy(() => import("./ChangesDialog"));
 
 export type ChangeProps = { run: RunChanges; onLocate?: (messageId: string) => void };
 
+export function knownLines(file: FileChange) {
+  return !file.binary && !(file.partial && !file.additions && !file.deletions) &&
+    Number.isSafeInteger(file.additions) && file.additions >= 0 &&
+    Number.isSafeInteger(file.deletions) && file.deletions >= 0;
+}
+
 export function LineCounts({ files }: { files: FileChange[] }) {
   let added = 0;
   let deleted = 0;
@@ -15,9 +21,7 @@ export function LineCounts({ files }: { files: FileChange[] }) {
   let unknown = false;
   for (const file of files) {
     if (file.binary) continue;
-    if (file.partial && !file.additions && !file.deletions ||
-        !Number.isSafeInteger(file.additions) || file.additions < 0 ||
-        !Number.isSafeInteger(file.deletions) || file.deletions < 0) {
+    if (!knownLines(file)) {
       unknown = true;
       continue;
     }
