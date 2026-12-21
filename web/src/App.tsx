@@ -619,7 +619,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     channelName: channel?.name,
     path, tasks: tasks.data, error: tasks.error, current: subareaId, members: members.data ?? emptyMembers,
     readOnly: scopeArchived, unread: summary.byPath,
-    questions: decisions.error || scopeArchived ? [] : channelItems, receipts: answers ?? [],
+    questions: decisions.error || scopeArchived ? [] : channelItems, receipts: answers ?? [], waiting,
+    questionError: scopeArchived ? undefined : decisions.error,
     view: subareaView, onViewChange: setSubareaView,
     onAnswer: refreshDecisions, onOpen: openSubarea, onDetails: openTask, onRefresh: () => { invalidate("task"); invalidate("message"); },
   };

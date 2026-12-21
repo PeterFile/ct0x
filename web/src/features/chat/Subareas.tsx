@@ -1,17 +1,17 @@
 import { StatusMark, TaskMark } from "../operations/StatusMark";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ApiError, pendingWrites, readLocal, request, streamKey, writeLocal } from "../../api/client";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { ApiError, pendingWrites, readLocal, request, writeLocal } from "../../api/client";
 import type { Decision, InboxChannel, Member, Task, SubareaInput } from "../../api/types";
-import { Avatar } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
-import { DecisionCard } from "../inbox/Inbox";
+import { activityAt, owner, SubareaEntry } from "./SubareaEntry";
 import { taskStatusLabel, taskStatusState } from "../operations/task-status";
 import { useWrite } from "../operations/shared";
 import { ReferenceList, ReferencePicker } from "./References";
-import { plainMessageExcerpt } from "./MessageContent";
 import { recipientNames } from "./mentions";
 import "./subareas.css";
+
+export { SubareaEntry };
 
 export type SubareaView = "full" | "split";
 
@@ -26,6 +26,8 @@ export type SubareaContext = {
   readOnly: boolean;
   unread: ReadonlyMap<string, InboxChannel>;
   questions: Decision[];
+  waiting?: ReadonlySet<string>;
+  questionError?: string;
   receipts: Decision[];
   view?: SubareaView;
   onViewChange?: (view: SubareaView) => void;
@@ -41,84 +43,6 @@ function canTogglePause(task: Task, context: SubareaContext) {
 
 function subareaFallback(context: SubareaContext) {
   return context.error || (context.tasks ? "无法找到子区" : "正在读取子区…");
-}
-
-function owner(task: Task, context: SubareaContext) {
-  const member = context.members.find(item => item.id === task.assignee_member_id);
-  if (!member) return task.assignee_member_id ? "负责人不可用" : "待分派";
-  return member.name + (member.status === "active" ? "" : "（不可用）");
-}
-
-function activityAt(task: Task) {
-  return task.preview?.created_at ?? task.created_at;
-}
-
-function elapsed(date: Date) {
-  const minutes = Math.floor((Date.now() - date.getTime()) / 60000);
-  if (minutes < 1) return "刚刚";
-  if (minutes < 60) return minutes + " 分钟前";
-  if (minutes < 1440) return Math.floor(minutes / 60) + " 小时前";
-  if (minutes < 10080) return Math.floor(minutes / 1440) + " 天前";
-  return date.toLocaleDateString("zh-CN");
-}
-
-function SubareaPreview({ task, context }: { task: Task; context: SubareaContext }) {
-  const preview = task.preview;
-  const sender = preview?.sender_id;
-  const excerpt = useMemo(() => preview && plainMessageExcerpt(preview.excerpt), [preview?.excerpt]);
-  const name = sender === "user" ? "你" : context.members.find(item => item.id === sender)?.name ?? "成员";
-  const date = new Date(activityAt(task));
-  const senders = preview?.recent_senders ?? (task.assignee_member_id ? [task.assignee_member_id] : []);
-  return <>
-    <span className="subarea-copy">
-      <strong>{task.title}</strong>
-      <span className="subarea-meta">
-        {sender && <Avatar id={sender} kind={sender === "user" ? "user" : "member"} size={16} />}
-        <span>{preview ? <><b>{name}</b>：{excerpt || "附件"}</> : "暂无消息"}</span>
-        <time dateTime={activityAt(task)} title={date.toLocaleString("zh-CN")}> · {elapsed(date)}</time>
-      </span>
-    </span>
-    <span className="subarea-faces">
-      {senders.slice(0, 4).map(id => <span key={id} title={id === "user" ? "你" : context.members.find(item => item.id === id)?.name}>
-        <Avatar id={id} kind={id === "user" ? "user" : "member"} size={24} />
-      </span>)}
-      {senders.length > 4 && <span>+{senders.length - 4}</span>}
-    </span>
-  </>;
-}
-
-export function SubareaEntry({ task, context, preview }: { task: Task; context: SubareaContext; preview?: boolean }) {
-  const [expanded, setExpanded] = useState(false);
-  const questions = context.questions.filter(item => item.subarea_id === task.id);
-  const receipts = context.receipts.filter(item => item.subarea_id === task.id);
-  const count = questions.length;
-  const action = count ? count + " 项待答" : "已答回执";
-  const unread = context.unread.get(streamKey(context.path, task.id))?.unread;
-  return <div className="subarea-entry">
-    <div className="subarea-row">
-      <button type="button" className="subarea-open" aria-current={context.current === task.id || undefined}
-        onClick={() => context.onOpen(task.id)} title={task.title}>
-        {preview ? <SubareaPreview task={task} context={context} /> : <>
-          <span className="subarea-label"><Icon name="tasks" size={14} /></span>
-          <strong>{task.title}</strong>
-          <span className="subarea-owner">{owner(task, context)}</span>
-        </>}
-        <span data-state={taskStatusState(task)}><TaskMark task={task} /> {taskStatusLabel(task)}</span>
-        {context.readOnly && <span className="subarea-readonly">只读</span>}
-        {!!unread && <span className="subarea-unread" aria-label={unread + " 条未读"}>未读 {unread}</span>}
-      </button>
-      {!preview && context.onDetails && <button type="button" className="subarea-details"
-        aria-label="查看任务详情" data-tip="查看任务详情" onClick={() => context.onDetails?.(task.id)}>
-        <Icon name="panelRight" size={16} />
-      </button>}
-      {(count > 0 || receipts.length > 0) && <button type="button" aria-label={task.title + "，" + action}
-        className="subarea-questions" data-pending={count > 0} aria-expanded={expanded}
-        onClick={() => setExpanded(!expanded)}>{action}<Icon name="down" size={14} /></button>}
-    </div>
-    {expanded && [...questions, ...receipts].map(item =>
-      <DecisionCard key={item.id + ":" + item.version} decision={item} members={context.members} onAnswer={context.onAnswer}
-        place={preview ? "popover" : "summary"} inline />)}
-  </div>;
 }
 
 function creationBody(draft: SubareaInput) {
@@ -224,11 +148,15 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
   useEffect(() => { if (context.readOnly) setCreating(false); }, [context.readOnly]);
   const [query, setQuery] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
-  const count = context.questions.filter(item => item.subarea_id).length;
+  const questions = context.readOnly ? [] : context.questions.filter(item => item.subarea_id);
+  const count = questions.length;
+  const waiting = questions.filter(item => context.waiting?.has(item.id)).length;
   const active = context.tasks?.filter(task => task.status !== "completed" || task.pause_state);
-  const summary = context.error ? "读取失败" : count ? count + " 项待答" :
+  const issue = context.error ? "读取失败" : context.questionError ? "待答读取失败" : undefined;
+  const summary = issue || (count ? count + " 项待答" + (waiting ? `，其中 ${waiting} 项待确认` : "") :
     active?.length === 1 ? taskStatusLabel(active[0]) : active?.length ? active.length + " 个活跃" :
-    context.tasks?.length ? "全部完成" : "";
+    context.tasks?.length ? "全部完成" : "");
+  const hint = !issue && !count && active && active.length > 1 ? "（含暂停、停止和失败）" : "";
   useLayoutEffect(() => {
     if (!open) return;
     const position = () => {
@@ -255,7 +183,7 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
     context.onOpen(id);
   } };
   return <>
-    <button ref={trigger} type="button" className="icon-button subarea-trigger" aria-label="子区" data-tip={summary ? "子区 · " + summary : "子区"} aria-haspopup="dialog" aria-expanded={open}
+    <button ref={trigger} type="button" className="icon-button subarea-trigger" aria-label="子区" data-tip={summary ? "子区 · " + summary + hint : "子区"} aria-haspopup="dialog" aria-expanded={open}
       aria-description={summary || undefined} onClick={() => {
         setCreating(false);
         setQuery("");
@@ -263,17 +191,18 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
         setOpen(true);
       }}>
       <Icon name="thread" size={16} />
-      {context.error ? <StatusMark state="failed" /> :
-        count ? <span className="notification-count" aria-hidden="true">{count}</span> :
+      {issue ? <StatusMark state="failed" /> :
+        count ? <span className="subarea-count" aria-hidden="true">待答 {count}</span> :
         active?.length === 1 ? <TaskMark task={active[0]} /> :
         active?.length ? <span className="notification-count" data-active aria-hidden="true">{active.length}</span> :
         context.tasks?.length ? <StatusMark state="completed" /> : null}
     </button>
-    {open && <dialog ref={dialog} className="ui-dialog subarea-dialog" aria-label="子区" onClose={event => {
-      if (event.currentTarget !== event.target) return;
-      setOpen(false);
-      trigger.current?.focus();
-    }}
+    {open && <dialog ref={dialog} className="ui-dialog subarea-dialog" aria-label="子区" aria-description={creating ? "创建子区" : "查找子区并查看最近消息"}
+      onClose={event => {
+        if (event.currentTarget !== event.target) return;
+        setOpen(false);
+        trigger.current?.focus();
+      }}
       onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
       <header className="ui-dialog-header">
         <h2><Icon name="thread" size={20} />{creating ? "创建子区" : "子区"}</h2>
@@ -284,9 +213,11 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
         {!creating && context.onViewChange && <button type="button" className="subarea-view-switch"
           aria-pressed={context.view === "split"}
           aria-label={context.view === "split" ? "当前右侧分栏打开，点击切换为整页" : "当前整页打开，点击切换为右侧分栏"}
-          data-tip={context.view === "split" ? "子区打开方式：右侧分栏" : "子区打开方式：整页"}
+          data-tip={context.view === "split" ? "当前右侧分栏，切换为整页" : "当前整页，切换为右侧分栏"}
           onClick={() => context.onViewChange?.(context.view === "split" ? "full" : "split")}>
-          <Icon name="panelRight" size={15} /><span>右侧分栏</span>
+          <span>{context.view === "split" ? "当前分栏" : "当前整页"}</span>
+          <Icon name={context.view === "split" ? "expand" : "panelRight"} size={15} />
+          {context.view === "split" ? "切到整页" : "切到右侧分栏"}
         </button>}
         {!context.readOnly && !creating && <button type="button" className="primary" onClick={() => setCreating(true)}><Icon name="plus" size={15} />创建</button>}
         <button type="button" className="icon-button" aria-label="关闭子区" aria-description={creating ? "关闭创建子区表单" : "关闭子区列表"}
@@ -295,6 +226,8 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
       <div className="ui-dialog-body">
         {creating ? <CreateSubarea context={inDialog} onBack={() => setCreating(false)} /> : <>
           {context.readOnly && <p className="muted">频道已归档，只能查看子区。</p>}
+          {context.questionError && <p role="alert">子区待答读取失败　{context.questionError}</p>}
+          {!!waiting && <p className="subarea-waiting">本频道子区共 {count} 项待答，其中 {waiting} 项待确认</p>}
           {context.error && <div role="alert" className="button-row">
             <span>{results?.length ? "子区更新失败，显示上次结果" : "子区读取失败"}：{context.error}</span>
             <button type="button" className="button-link" onClick={onBrowse}>重新读取子区</button>
@@ -302,7 +235,10 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
           {!results && !context.error && <p role="status">正在读取子区…</p>}
           {results && !results.length && !context.error && <p className="muted">{keyword ? "没有匹配的子区" : "暂无子区"}</p>}
           {groups.map(group => group.tasks?.length ? <section key={group.label} aria-label={group.label}>
-            <h3>{group.tasks.length} 个{group.label}子区</h3>
+            <h3>{group.label}子区　{group.tasks.length}
+              {group.tasks.some(task => task.pause_state || task.status === "failed" || task.status === "stopped") &&
+                <small>含暂停、停止或失败的任务</small>}
+            </h3>
             {group.tasks.map(task => <SubareaEntry key={task.id} task={task} context={inDialog} preview />)}
           </section> : null)}
         </>}

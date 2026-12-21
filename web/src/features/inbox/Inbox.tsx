@@ -27,6 +27,15 @@ function readDraft(key: string, decision: Decision) {
   return inlineDecisionKind(decision) === "question" ? { ...initial, question: restoreQuestionDraft(decision.question, draft?.question) } : draft;
 }
 
+export function hasDecisionDraft(decision: Decision) {
+  const draft = readDraft(answerDraftKey(decision), decision);
+  if (!draft) return false;
+  const part = draft.question;
+  if (part) return !!(part.text.trim() || part.answers.some(item => item.option_ids?.length || item.text?.trim()));
+  return !!((typeof draft.text === "string" && draft.text.trim()) || draft.member ||
+    (draft.option && decision.question.options?.[Number(draft.option)] && !decision.unavailable_option_indices?.includes(Number(draft.option))));
+}
+
 export function useDecisionExpiry(deadline: number) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
