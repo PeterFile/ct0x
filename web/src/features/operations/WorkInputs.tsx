@@ -163,7 +163,7 @@ export function WorkInputs({ context, task, tasks, drafts, write, path, assigned
   const matches = (record: { project_id: string; channel_id?: string; task_id: string }) =>
     record.task_id === task.id && record.project_id === task.project_id && record.channel_id === task.channel_id;
   const { mandate, assignment } = task;
-  const canEdit = !context.readOnly && assigned && path === channelPath(task) + "/tasks/" + id(task.id) &&
+  const canEdit = !context.readOnly && assigned && !task.handover_pending && path === channelPath(task) + "/tasks/" + id(task.id) &&
     mandate?.id && matches(mandate) && mandate.task_revision === task.revision &&
     assignment?.id && matches(assignment) && assignment.member_id && assignment.member_id === task.assignee_member_id &&
     (!mandate.assignee_member_id || mandate.assignee_member_id === assignment.member_id);

@@ -53,5 +53,5 @@
   padding-block-start: 12px;
   border-block-start: var(--border-rule);
 }
-.work-inputs textarea { min-height: 4.5em; }
+.ops .work-inputs form textarea { min-height: 4.75rem; }
 .work-inputs .button-row { font-size: var(--text-compact); }
