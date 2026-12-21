@@ -77,6 +77,7 @@ export function PeoplePicker(props: Props) {
   const panel = useRef<HTMLDivElement>(null);
   const active = useRef<HTMLDivElement>(null);
   const list = useId();
+  const field = useId();
   const open = query !== undefined;
   const items = choices(props);
   const groups = new Map<string, typeof items>();
@@ -136,15 +137,16 @@ export function PeoplePicker(props: Props) {
   return <div className="people-picker" ref={picker} onBlur={event => {
     if (!event.currentTarget.contains(event.relatedTarget)) close();
   }}>
-    <label><span>{label}{required && <span className="ws-required" aria-hidden="true">*</span>}</span>
-      <select ref={native} name={name} value={value} autoFocus={autoFocus} required={required} onFocus={close}
+    <div className="ws-field">
+      <span><label htmlFor={field}>{label}</label>{required && <span className="ws-required" aria-hidden="true">*</span>}</span>
+      <select id={field} ref={native} name={name} value={value} autoFocus={autoFocus} required={required} onFocus={close}
         onChange={event => choose(event.currentTarget.value)}>
         {placeholder && <option value="">{placeholder}</option>}
         {value && !items.some(item => item.id === value) && <option disabled value={value}>原选择不可用</option>}
         {Array.from(groups, ([group, entries]) => group ?
           <optgroup key={group} label={group}>{entries.map(option)}</optgroup> : entries.map(option))}
       </select>
-    </label>
+    </div>
     <button type="button" className="picker-search" ref={trigger} aria-expanded={open} aria-label={`搜索${label}`}
       data-tip={`按名称或角色搜索${label}`} aria-description="按名称或角色搜索" onClick={() => {
         if (open) return close();

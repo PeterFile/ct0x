@@ -491,15 +491,8 @@ button.danger-ghost:hover:not(:disabled) {
   gap: var(--space-2);
   min-width: 0;
 }
-.people-picker label {
-  display: grid;
-  min-width: 0;
-  gap: 6px;
-  font-size: var(--text-meta);
-  font-weight: var(--weight-semibold);
-  color: var(--color-secondary);
-  letter-spacing: var(--tracking-meta);
-}
+.people-picker .ws-field { min-width: 0; }
+.people-picker .ws-field label { display: inline; }
 .people-picker .picker-search {
   width: var(--control-height);
   height: var(--control-height);

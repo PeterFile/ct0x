@@ -235,6 +235,7 @@ it("成员搜索区分同名同后缀，勾选独立于高亮，回到下拉框�
   const { rerender } = render(<Select label="接收成员" name="recipient" required people={[left, right]}
     options={memberOptions([left, right])} selected={right.id} onChange={change} />);
   const native = screen.getByRole("combobox", { name: "接收成员" });
+  expect(screen.getByLabelText("接收成员")).toBe(native);
   expect(native).toBeRequired();
   expect(native).toHaveValue(right.id);
   const button = screen.getByRole("button", { name: "搜索接收成员" });
