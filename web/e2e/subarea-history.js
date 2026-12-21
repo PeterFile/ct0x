@@ -39,6 +39,15 @@ async page => {
   await row(9).waitFor();
   await page.screenshot({ path: "search.png" });
   await checkContext(9);
+  const located = timeline.locator('[data-located="true"]').filter({ hasText: record(9) });
+  const time = located.getByRole("button", { name: /^发送于/ });
+  await time.press("Enter");
+  const stamp = page.getByRole("tooltip");
+  await stamp.waitFor();
+  if (await stamp.innerText() !== await time.getAttribute("data-tip")) throw Error("定位后显示的发送时间不属于目标消息");
+  await page.keyboard.press("Escape");
+  await stamp.waitFor({ state: "hidden" });
+  await located.waitFor();
   await button("加载中间消息", timeline).waitFor();
   if (await grouping(71) !== "false") throw Error("尚未加载中间消息时应在缺口后重新显示发言人");
   if (await grouping(21) !== "true") throw Error("主频道的发言打断了子区里的连续发言");

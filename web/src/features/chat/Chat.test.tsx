@@ -126,6 +126,9 @@ it("同一成员连续发言时合并头像，跨日和引用消息重新展示�
   const rows = await screen.findAllByRole("article");
   expect(screen.getAllByRole("separator")).toHaveLength(2);
   expect(screen.getAllByRole("button", { name: "成员头像 林青" })).toHaveLength(3);
+  expect(screen.getAllByRole("button", { name: /^发送于 2026/ })).toHaveLength(4);
+  expect(within(rows[1]).getByRole("button", { name: /^发送于/ })).toHaveAttribute("data-tip-on-click");
+  expect(within(rows[3]).getByRole("button", { name: message.content })).toHaveAccessibleDescription("跳转到林青的原消息");
   expect(within(rows[1]).getByRole("button", { name: "回复" })).toBeEnabled();
   fireEvent.click(within(rows[1]).getByRole("button", { name: "复制消息" }));
   await within(rows[1]).findByText("消息已复制");
@@ -439,6 +442,44 @@ it("历史中暂时找不到引用消息时可以再次定位", async () => {
   fireEvent.click(quote);
   await screen.findByText(message.content);
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it.each([true, false])("不接收同标识异频道的消息，读取失败重试原定位，回到最新后清除提示（只读 %s）", async readOnly => {
+  const reply = { ...message, id: "m2", sequence: 2, content: "已核对", reply_to_message_id: "m1", quote_excerpt: "查看记录" };
+  const fetch = vi.fn().mockResolvedValueOnce(page(reply)).mockResolvedValueOnce(page({ ...message, channel_id: "other" }))
+    .mockResolvedValueOnce(Response.json({ error: { message: "暂时无法读取此页" } }, { status: 503 }));
+  vi.stubGlobal("fetch", fetch);
+  render(<Chat {...chat([member]).props} readOnly={readOnly} />);
+  fireEvent.click(await screen.findByRole("button", { name: "查看记录" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("无法定位该消息");
+  expect(screen.queryByText(message.content)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "重新定位" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("原消息读取失败：暂时无法读取此页");
+  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(fetch.mock.calls[1][0]).toEqual(fetch.mock.calls[2][0]);
+  fireEvent.click(screen.getByRole("button", { name: "回到最新消息" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("region", { name: "消息时间线" })).toHaveFocus();
+  expect(screen.queryByRole("button", { name: "回到最新消息" })).toBeNull();
+});
+
+it("定位命中与正在回复可同时识别，解除引用后正文不变", async () => {
+  const reply = { ...message, id: "m2", sequence: 2, content: "已核对", reply_to_message_id: "m1", quote_excerpt: "回原话" };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(message, reply)));
+  openChat();
+  const row = (await screen.findByText(message.content)).closest("article")!;
+  const input = screen.getByRole("textbox", { name: "消息" });
+  fireEvent.change(input, { target: { value: "留在这里" } });
+  fireEvent.click(within(row).getByRole("button", { name: "回复" }));
+  fireEvent.click(screen.getByRole("button", { name: "回原话" }));
+  expect(row).toHaveAttribute("data-located", "true");
+  expect(within(row).getByText("正在回复此消息")).toBeInTheDocument();
+  fireEvent.click(document.body);
+  expect(row).toHaveAttribute("data-located", "false");
+  expect(row).toHaveAttribute("data-replying", "true");
+  fireEvent.click(screen.getByRole("button", { name: "取消引用" }));
+  expect(within(row).queryByText("正在回复此消息")).toBeNull();
+  expect(input).toHaveValue("留在这里");
 });
 
 it("底部跟随内容和可视高度变化，向上滚动后保留原消息偏移", async () => {

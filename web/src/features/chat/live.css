@@ -1,7 +1,7 @@
 .live-run {
   display: grid;
   grid-template-columns: 36px minmax(0, 1fr);
-  column-gap: 12px;
+  column-gap: var(--speaker-gap);
   row-gap: 4px;
   margin-top: 8px;
   margin-inline: -8px;
@@ -233,6 +233,6 @@
   .live-controls .live-steer .live-action-short { display: none; }
   .live-controls .live-steer .live-action-full { display: inline; }
 }
-@container chat (max-width: 480px) {
-  .live-run { margin-inline: -4px; padding-inline: 4px; column-gap: 10px; }
+@container chat (max-width: 360px) {
+  .live-run { margin-inline: -4px; padding-inline: 4px; }
 }
