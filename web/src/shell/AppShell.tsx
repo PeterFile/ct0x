@@ -20,7 +20,7 @@ export function AppShell({
   const subareaVisible = !pageId && !narrow && !listOnly && !!subarea;
   const headerVisible = !listOnly && !!header && !(narrow && contextVisible);
   const chatVisible = !listOnly && !(narrow && contextVisible);
-  const sectionId = pageId ? "workspace-page" : contextVisible ? "channel-context" : pane === "list" ? "project-list" : "channel-chat";
+  const sectionId = pageId ? "workspace-page" : contextVisible ? "channel-context" : pane === "list" && projectsVisible ? "project-list" : "channel-chat";
   const destination = `${sectionId}:${pageId ?? contextId ?? ""}:${chatVisible}`;
   const previous = useRef(destination);
   const origin = useRef<HTMLElement | null>(null);
@@ -28,6 +28,7 @@ export function AppShell({
   const [filter, setFilter] = useState("");
   const [navigationOpen, setNavigationOpen] = useState(false);
   const navigationButton = useRef<HTMLButtonElement>(null);
+  const skipNavigation = useRef(false);
   const search = useRef<HTMLInputElement>(null);
   const term = filter.trim().toLowerCase();
   const entries = navigation.filter(item => item.label.toLowerCase().includes(term) || item.id === "reconcile" && "执行对账".includes(term));
@@ -42,6 +43,10 @@ export function AppShell({
   }, [pageId]);
 
   useLayoutEffect(() => {
+    if (skipNavigation.current && !navigationOpen) {
+      skipNavigation.current = false;
+      settings.current?.querySelector<HTMLElement>("#workspace-page")?.focus({ preventScroll: true });
+    }
     if (!narrow) setNavigationOpen(false);
     else if (navigationOpen) settings.current?.querySelector<HTMLButtonElement>('[aria-current="page"]')?.focus();
   }, [narrow, navigationOpen]);
@@ -125,6 +130,17 @@ export function AppShell({
     </div>;
   }
 
+  const skip = <a className="skip-link" href={`#${sectionId}`} onClick={event => {
+    event.preventDefault();
+    if (navigationOpen) {
+      skipNavigation.current = true;
+      setFilter("");
+      setNavigationOpen(false);
+    } else {
+      shell.current?.querySelector<HTMLElement>(`#${sectionId}`)?.focus({ preventScroll: true });
+    }
+  }}>跳到当前内容</a>;
+
   return <div ref={shell} className="ws-shell" data-layout={layout} data-workspace={!!pageId} data-context={contextVisible ? contextId : undefined}
     data-subarea-split={subareaVisible || undefined}
     onClickCapture={event => {
@@ -148,7 +164,7 @@ export function AppShell({
         if (insideSubarea) shell.current?.querySelector<HTMLElement>("#channel-chat")?.focus({ preventScroll: true });
       }
     }}>
-    <a className="skip-link" href={`#${sectionId}`}>跳到当前内容</a>
+    {!pageId && skip}
     <aside id="project-list" className="ws-sidebar" aria-hidden={!!pageId} aria-label="项目列表" tabIndex={-1} hidden={!projectsVisible}>
       {projects}
       <div className="ws-utility" role="navigation" aria-label="工作区工具">
@@ -167,6 +183,7 @@ export function AppShell({
         if (navigationOpen) dismissNavigation();
         else returnToChat();
       }}>
+      {skip}
       <header>
         {narrow ? <button type="button" className="settings-switch" ref={navigationButton}
           aria-expanded={navigationOpen} aria-controls="settings-navigation"

@@ -1825,6 +1825,11 @@ it("无待确认写入时只保留设置中的核对入口，工作区仅一个�
   fireEvent.click(settings);
   const modal = screen.getByRole("dialog", { name: "工作区设置" });
   expect(within(modal).getByRole("navigation", { name: "工作区导航" })).toBeVisible();
+  const skip = within(modal).getByRole("link", { name: "跳到当前内容" });
+  expect(skip).toHaveAttribute("href", "#workspace-page");
+  skip.focus();
+  fireEvent.click(skip);
+  expect(modal.querySelector("#workspace-page")).toHaveFocus();
   expect(screen.getByRole("button", { name: "写入待确认" })).toBeVisible();
   expect(screen.getByRole("heading", { name: "服务商" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "关闭服务商" })).toBeNull();
