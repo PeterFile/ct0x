@@ -23,8 +23,13 @@ it("只为明确允许点按的时间显示完整提示，Esc 和滚动关闭", 
   expect(screen.queryByRole("tooltip")).toBeNull();
   fireEvent.click(time);
   expect(screen.getByRole("tooltip")).toHaveTextContent("2026/12/20 18:25:15");
-  fireEvent.keyDown(time, { key: "Escape" });
+  expect(fireEvent.keyDown(time, { key: "Escape" })).toBe(false);
   expect(screen.queryByRole("tooltip")).toBeNull();
+  expect(fireEvent.keyDown(time, { key: "Escape" })).toBe(true);
+  fireEvent.click(time);
+  expect(fireEvent.keyDown(screen.getByText("文字"), { key: "Escape" })).toBe(true);
+  fireEvent.click(time);
+  expect(fireEvent.keyDown(time, { key: "Escape", isComposing: true })).toBe(true);
   fireEvent.click(time);
   fireEvent.scroll(document);
   expect(screen.queryByRole("tooltip")).toBeNull();

@@ -74,7 +74,14 @@ export function useIconTips() {
     document.addEventListener("pointerout", leave, options);
     document.addEventListener("focusin", enter, options);
     document.addEventListener("focusout", leave, options);
-    for (const event of ["pointerdown", "keydown", "scroll", "close"]) document.addEventListener(event, hide, options);
+    document.addEventListener("keydown", event => {
+      if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229 && tip.isConnected &&
+          anchor?.hasAttribute("data-tip-on-click") && event.target instanceof Node && anchor.contains(event.target)) {
+        event.preventDefault();
+      }
+      hide();
+    }, options);
+    for (const event of ["pointerdown", "scroll", "close"]) document.addEventListener(event, hide, options);
     window.addEventListener("resize", hide, options);
     window.addEventListener("blur", hide, { signal: controller.signal });
     return () => {

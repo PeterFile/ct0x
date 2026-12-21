@@ -101,14 +101,16 @@ function InputEditor({ drafts, path, task, write, saved, refreshing, onSent, onR
     change({ submitted: JSON.stringify(body) });
     const result = await write.send<TaskWorkInput>(path, "POST", body, "工作输入已记录。");
     if (!result || drafts.inputs.get(path)?.submitted !== JSON.stringify(body)) return;
+    const returnFocus = contentField.current?.form?.contains(document.activeElement);
     drafts.clearInput(path, body);
     setEditing(false);
     setExpanded(false);
     onSent();
-    requestAnimationFrame(() => trigger.current?.focus());
+    if (returnFocus) requestAnimationFrame(() => trigger.current?.focus());
   }
+  const pendingNotice = unknown && !write.busy && <p role="status">工作输入待确认。请在设置的「写入待确认」核对原请求。</p>;
   return <>
-    {unknown && !write.busy && <p role="status">工作输入待确认。请在设置的「写入待确认」核对原请求。</p>}
+    {!editing && !saved && pendingNotice}
     {!editing && !saved ? <button type="button" className="button-link" ref={trigger} onClick={() => {
       setEditing(true);
       requestAnimationFrame(() => contentField.current?.focus());
@@ -137,6 +139,7 @@ function InputEditor({ drafts, path, task, write, saved, refreshing, onSent, onR
           <p>任务版本或分派已变化，草稿已保留。请核对当前任务版本 {task.revision} 和负责人。</p>
           <button type="button" className="button-link" disabled={refreshing} onClick={() => change({ authority })}>已核对当前任务</button>
         </div>}
+        {pendingNotice}
         <div className="button-row">
           <button type="submit" className="primary" disabled={!!issue || composing || stale || unknown || refreshing || write.busy}>提交工作输入</button>
           {issue && <span role="status" className="muted">{issue}</span>}
