@@ -60,10 +60,14 @@ it("成员就地打开资料，报告按需展开，常规事件不提供跳转"
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
   expect(work.onHistory).not.toHaveBeenCalled();
   expect(events.queryByText("登录验证通过")).toBeNull();
-  expect(events.queryByRole("button", { name: "查看执行" })).toBeNull();
+  expect(events.queryByRole("button", { name: "查看本次执行" })).toBeNull();
   expect(screen.queryByText("工具参数")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "查看报告" }));
-  expect(screen.getByText(/报告正文/)).toBeVisible();
+  const report = screen.getByText("登录验证通过").closest("li")!;
+  expect(report.querySelector("time")).toHaveTextContent(/2026\/12\/18 .*:00:00/);
+  expect(report.querySelectorAll("time")).toHaveLength(1);
+  expect(screen.queryByText(/报告正文/)).toBeNull();
+  expect(within(report).getByRole("button", { name: "收起" })).toHaveAccessibleDescription(/小陈.*交回了报告/);
   fireEvent.click(screen.getByRole("button", { name: "查看失败详情" }));
   expect(work.onRun).toHaveBeenCalledWith(members[1], "test", "timeline");
   expect(events.queryByRole("button", { name: "查看原文" })).toBeNull();
@@ -120,4 +124,51 @@ it("执行中的负责人显示任务环，同一成员的历史头像保持静�
   expect(portrait).toHaveAttribute("data-shape", owner.querySelector(".avatar-art")!.getAttribute("data-shape"));
   expect(portrait).not.toHaveAttribute("data-mood");
   expect(history.querySelector(".status-mark")).toBeNull();
+});
+
+it("头像和姓名共用一个操作，重名的委派双方与缺人记录分别展示", () => {
+  const members = [
+    { id: "a", name: "林", role: "审校", status: "active" },
+    { id: "b", name: "林", role: "校对", status: "left" },
+  ] as Member[];
+  const activity = taskActivity({ ...task, activity: [
+    event("delegated", "a", { target: "b", body: "请核对" }),
+    event("not_started", "gone", { run: "old", body: "权限不足" }),
+  ] });
+  render(<TaskTimeline context={{ members, request: vi.fn(), revision: 1 }} task={task} activity={activity} />);
+  const sender = screen.getByRole("button", { name: "查看成员 林 · 审校" });
+  expect(sender.querySelector(".avatar-art")).toBeTruthy();
+  expect(sender).toHaveTextContent("林 · 审校");
+  expect(screen.getByRole("button", { name: "查看成员 林 · 校对" })).toHaveTextContent("林 · 校对");
+  expect(screen.getAllByRole("button", { name: /^查看成员/ })).toHaveLength(2);
+  expect(screen.getByText("请核对")).toBeVisible();
+  expect(screen.getByText("未能启动").closest("li")).toHaveTextContent("成员不可见");
+  expect(screen.queryByText("查看失败详情")).toBeNull();
+});
+
+it("同一刻的阻碍与结果分别保留原文、展开状态和时间，失败无需先展开", () => {
+  const members = [{ id: "a", name: "小林", status: "active" }] as Member[];
+  const activity = taskActivity({ ...task, activity: [
+    event("blocked", "a", { body: "未授权" }), event("outcome_blocked", "a", { body: "未授权" }),
+    event("failed", "a", { body: "第一行\n第二行", run: "run" }),
+  ] });
+  const work = { revision: 1, readOnly: false, onHistory: vi.fn(), onRun: vi.fn(), onRuns: vi.fn(),
+    onQuestion: vi.fn(), onMention: vi.fn(), onTask: vi.fn() };
+  render(<MemberWork value={work}>
+    <TaskTimeline context={{ members, request: vi.fn(), revision: 1 }} task={task} activity={activity} />
+  </MemberWork>);
+  expect(screen.getAllByText("报告了阻碍")).toHaveLength(2);
+  expect(screen.getAllByText("未授权")).toHaveLength(1);
+  const report = screen.getByRole("button", { name: "查看报告" });
+  fireEvent.click(report);
+  expect(screen.getAllByText("未授权")).toHaveLength(2);
+  expect(screen.queryByText("查看本次执行")).toBeNull();
+  const plain = screen.getByRole("button", { name: "展开全文", expanded: false });
+  fireEvent.click(screen.getByRole("button", { name: "查看失败详情" }));
+  expect(work.onRun).toHaveBeenCalledExactlyOnceWith(members[0], "run", "timeline");
+  fireEvent.click(plain);
+  expect(screen.getByText(/第一行/).textContent).toBe("第一行\n第二行");
+  fireEvent.click(report);
+  expect(plain).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getAllByRole("button", { name: /^发生于/ })).toHaveLength(3);
 });

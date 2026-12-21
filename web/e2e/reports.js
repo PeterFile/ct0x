@@ -23,8 +23,13 @@ async page => {
   const events = detail.getByRole("region", { name: "任务活动" });
   await events.getByRole("button", { name: "查看报告" }).click();
   await events.getByText("周末样本已核对", { exact: true }).waitFor();
-  await events.getByText(/报告正文/).waitFor();
+  const reportEvent = events.locator('li[data-kind="delivered"]').filter({ hasText: "交回了报告" });
+  const time = reportEvent.locator("time");
+  if (await time.count() !== 1 || !/\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}/.test(await time.innerText()) ||
+    await time.getAttribute("datetime") !== returned.at) throw Error("报告精确时间与执行回执不符");
+  if (await reportEvent.getByText(/报告正文/).count()) throw Error("报告上重复展示了时间标题");
   await events.getByRole("button", { name: "收起", exact: true }).click();
+  if (/\d{2}:\d{2}:\d{2}/.test(await time.innerText())) throw Error("收起时没有还原短时间");
   const participants = detail.getByRole("group", { name: "参与成员" });
   await participants.getByRole("button", { name: /协作成员.*已回报/ }).waitFor();
   const composer = page.getByRole("group", { name: "子区讨论" });
@@ -60,7 +65,7 @@ async page => {
   await page.screenshot({ path: "report-handback.png" });
   await events.getByRole("button", { name: "查看报告" }).first().click();
   const readRun = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/me/agent-runs/" + returned.run) && response.ok());
-  await events.getByRole("listitem").filter({ hasText: "周末样本已核对" }).getByRole("button", { name: "查看执行" }).click();
+  await reportEvent.getByRole("button", { name: "查看本次执行", exact: true }).click();
   await page.getByRole("heading", { name: "Agent 运行日志" }).waitFor();
   const run = await (await readRun).json();
   if (run.task_id !== task.id || run.member_id !== returned.actor) throw Error("报告定位到了其他任务或成员");
