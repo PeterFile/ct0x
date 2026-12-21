@@ -23,11 +23,18 @@ export function StopTask({ task, path, write, refreshing, drafts }: {
     summary.current?.focus();
   }
 
-  function confirm() {
+  async function confirm() {
     if (write.busy || refreshing || composing.current || pending()) return;
     const message = reason.trim();
-    void write.send<Task>(endpoint, "POST", message ? { reason: message } : {},
+    const receipt = await write.send<Task>(endpoint, "POST", message ? { reason: message } : {},
       result => `任务状态：${taskStates[result.status]}。执行资源以各轮终态回执为准，工作树状态请查执行记录。`);
+    if (!receipt) requestAnimationFrame(() => {
+      const section = details.current;
+      if (!section?.open || !section.getClientRects().length) return;
+      if (document.activeElement === document.body || section.contains(document.activeElement)) {
+        section.querySelector(".task-stop")?.scrollIntoView({ block: "nearest" });
+      }
+    });
   }
 
   return <details ref={details} className="task-danger-disclosure"
@@ -56,7 +63,7 @@ export function StopTask({ task, path, write, refreshing, drafts }: {
       {unknown && !write.busy && <p role="status">请在设置的「写入待确认」核对原停止请求。</p>}
       <div className="button-row">
         <button type="button" className="button-secondary" onClick={close}>收起</button>
-        <button type="button" className="danger-solid" disabled={write.busy || refreshing || unknown} onClick={confirm}>
+        <button type="button" className="danger-solid" disabled={write.busy || refreshing || unknown} onClick={() => void confirm()}>
           确认停止任务
         </button>
       </div>
