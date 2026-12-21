@@ -10,6 +10,7 @@ import rehypeHighlight from "rehype-highlight";
 import { errorText, request } from "../../api/client";
 import type { FileContent } from "../../api/types";
 import { highlightMentions, type RecipientNames } from "./mentions";
+import { useScrollableContent } from "../../ui/useScrollableContent";
 import { Icon } from "../../Icon";
 import { planSection } from "./planSection";
 
@@ -92,25 +93,6 @@ function codeLanguage(children: ReactNode) {
   if (!isValidElement<{ className?: string }>(children)) return "";
   const match = /\blanguage-([^\s]+)/.exec(children.props.className ?? "");
   return match ? match[1] : "";
-}
-
-function useScrollableContent<T extends HTMLElement>(children: ReactNode) {
-  const ref = useRef<T>(null);
-  useEffect(() => {
-    const node = ref.current;
-    if (!node) return;
-    const update = () => {
-      if (node.scrollWidth > node.clientWidth || node.scrollHeight > node.clientHeight) node.tabIndex = 0;
-      else node.removeAttribute("tabindex");
-    };
-    update();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(update);
-    observer.observe(node);
-    if (node.firstElementChild) observer.observe(node.firstElementChild);
-    return () => observer.disconnect();
-  }, [children]);
-  return ref;
 }
 
 function MessageTable({ children }: { children?: ReactNode }) {

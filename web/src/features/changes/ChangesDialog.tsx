@@ -5,6 +5,7 @@ import { useQuery } from "../../api/queries";
 import type { FileChange, RunChanges, WorktreeDiffPage } from "../../api/types";
 import { Icon } from "../../Icon";
 import { formatDateTime } from "../../ui/format";
+import { useScrollableContent } from "../../ui/useScrollableContent";
 import { ChangeProjects } from "./ChangeProjects";
 import { changeOverview, knownLines, LineCounts, type ChangeProps } from "./ChangeSummary";
 import { changeLabels, Patch } from "./Patch";
@@ -14,11 +15,12 @@ const changeTones = { add: "success", delete: "danger", modify: "brand", rename:
 
 function RecordedDiff({ run, file }: { run: RunChanges; file: FileChange }) {
   const [retry, setRetry] = useState(0);
+  const heading = useScrollableContent<HTMLHeadingElement>(file);
   const path = projectPath(run.project_id) + "/changes/" + encodeURIComponent(run.run_id) + "/file";
   const result = useQuery<WorktreeDiffPage>(file.binary ? "" : query(path, { key: file.key }), retry);
   const { data, error } = "revision" in result && result.revision === retry ? result : {};
   return <section className="worktree-review-diff" aria-label="文件差异" tabIndex={0}>
-    <h3>{file.old_path && <><span className="muted">{file.old_path}</span> → </>}<span>{file.path}</span></h3>
+    <h3 ref={heading}>{file.old_path && <><span className="muted">{file.old_path}</span> → </>}<span>{file.path}</span></h3>
     {file.attribution === "isolated" ? <p className="muted">{run.member_name || run.member_id}本轮的独立副本</p> :
       file.attribution === "conflict" ? <p className="change-warning">文件有冲突。这里显示本轮保留的改动，未写入原目录。</p> :
       <p className="muted">归属不确定。差异可能包含同时进行的其他改动，例如你或其他程序保存的内容。</p>}
@@ -27,7 +29,7 @@ function RecordedDiff({ run, file }: { run: RunChanges; file: FileChange }) {
     {(file.partial || data?.partial) && <p className="change-warning">差异记录不完整。</p>}
     {file.binary ? <p>二进制文件，无法显示文本差异。</p> : error ?
       <p role="alert">{error} <button type="button" onClick={() => setRetry(n => n + 1)}>重试读取差异</button></p>
-      : data ? <Patch data={data} /> : <p role="status">正在读取差异…</p>}
+      : data ? <Patch data={file.partial && !data.partial ? { ...data, partial: true } : data} /> : <p role="status">正在读取差异…</p>}
   </section>;
 }
 
@@ -37,6 +39,9 @@ export default function ChangesDialog({ run, onLocate, onClose }: ChangeProps & 
   const scope = [project?.name, run.channel_name && "#" + run.channel_name, run.task_title || (run.task_id && "任务 " + run.task_id)]
     .filter(Boolean).join(" · ") || "项目 " + run.project_id;
   const countId = useId();
+  const context = useScrollableContent<HTMLDivElement>(run);
+  const files = useScrollableContent<HTMLElement>(run);
+  const details = useScrollableContent<HTMLElement>(run);
   const dialog = useRef<HTMLDialogElement>(null);
   const origin = useRef<HTMLParagraphElement>(null);
   const [visible, setVisible] = useState(false);
@@ -64,7 +69,7 @@ export default function ChangesDialog({ run, onLocate, onClose }: ChangeProps & 
       <header className="ui-dialog-header worktree-review-header">
         <div>
           <h2>本次变更 <span id={countId}>{counts}</span></h2>
-          <div className="change-context">
+          <div className="change-context" ref={context}>
             <p>执行者 <strong title={run.member_id}>{run.member_name || run.member_id}</strong> · <time dateTime={run.created_at} title={run.created_at}>
               {date.getUTCFullYear() > 1 ? formatDateTime(run.created_at) : "执行时间未知"}</time> · {scope}</p>
             <p ref={origin}>{source}{run.worktree_state === "released" && " · 工作树已释放"}</p>
@@ -77,7 +82,7 @@ export default function ChangesDialog({ run, onLocate, onClose }: ChangeProps & 
         </button>
       </header>
       <div className="worktree-review-body">
-        <nav className="worktree-review-files" aria-label="变更文件" data-shared-origin={sharedOrigin || undefined}>
+        <nav ref={files} className="worktree-review-files" aria-label="变更文件" data-shared-origin={sharedOrigin || undefined}>
           <h3>{run.files.length} 个文件{conflicts && " · " + label}</h3>
           <ul>{run.files.map(file => <li key={file.key}>
             <button type="button" aria-pressed={current.key === file.key} aria-describedby={sharedCount ? countId : undefined}
@@ -95,7 +100,7 @@ export default function ChangesDialog({ run, onLocate, onClose }: ChangeProps & 
         </nav>
         <RecordedDiff key={JSON.stringify([run.run_id, run.revision, current.key])} run={run} file={current} />
       </div>
-      <footer className="changes-origin">
+      <footer ref={details} className="changes-origin">
         {onLocate && run.trigger_message_id && <button type="button" className="button-secondary" onClick={() => {
           dialog.current?.close();
           onLocate(run.trigger_message_id);
