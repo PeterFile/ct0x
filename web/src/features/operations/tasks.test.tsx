@@ -355,3 +355,48 @@ it("暂停请求与失败进入待处理，长列表可展开全部结束记录"
   fireEvent.click(screen.getByRole("button", { name: "再显示 2 项" }));
   expect(screen.getByText("完结4")).toBeVisible();
 });
+
+it("概览只合并没有独立状态的唯一负责人，约束和日期仍可单独查看", async () => {
+  const scope = { project_id: "p", channel_id: "c" };
+  const task = {
+    ...scope, id: "t", title: "核验清单", requirement: "不要删除旧版本",
+    status: "running", assignee_member_id: "a", created_at: "2026-12-21T02:00:00Z", revision: 1,
+  };
+  const members = [{ ...scope, id: "a", name: "小林", status: "active" }] as Member[];
+  let activity: unknown[] = [];
+  const request = vi.fn(async (path: string) => path.endsWith("/tasks/t") ? { ...task, activity } : { items: [] });
+  const props = { scope, focusedTask: "t", members, request: request as ApiRequest };
+  const { rerender } = render(<OperationsPanel section="tasks" revision={0} {...props} />);
+  const owner = await screen.findByRole("button", { name: "负责人 小林" });
+  expect(owner.querySelector(".avatar-art")).toBeTruthy();
+  expect(screen.queryByRole("group", { name: "参与成员" })).toBeNull();
+  expect(screen.getByRole("button", { name: /^创建于/ })).toHaveAttribute("data-tip-on-click");
+  expect(screen.getByText("约束")).toBeVisible();
+  expect(screen.getByText(task.requirement)).toBeVisible();
+  fireEvent.keyDown(owner, { key: "ArrowDown" });
+  expect(screen.getByRole("menu", { name: "小林" })).toBeVisible();
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  expect(owner).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "任务管理" }));
+  fireEvent.click(screen.getByRole("button", { name: "收起管理", expanded: true }));
+  activity = [{ kind: "unknown", actor: "a", at: task.created_at }];
+  rerender(<OperationsPanel section="tasks" revision={1} {...props} />);
+  expect(await screen.findByRole("button", { name: "负责人 小林 · 待核对" })).toBeVisible();
+  expect(screen.getByRole("group", { name: "参与成员" })).toBeVisible();
+});
+
+it("读取到其他频道的任务时禁止编辑，重新读取匹配任务后恢复", async () => {
+  const scope = { project_id: "p", channel_id: "c" };
+  const task = { ...scope, id: "t", title: "核验清单", status: "completed", completed_at: "0001-01-01T00:00:00Z" };
+  let reads = 0;
+  const request = vi.fn(async (path: string) => path.endsWith("/tasks/t") ?
+    { ...task, channel_id: ++reads === 1 ? "other" : "c" } : { items: [] });
+  render(<OperationsPanel section="tasks" focusedTask="t" revision={0} scope={scope} members={[]} request={request as ApiRequest} />);
+  const retry = await screen.findByRole("button", { name: "重新读取任务详情" });
+  expect(screen.queryByRole("button", { name: "任务管理" })).toBeNull();
+  fireEvent.click(retry);
+  expect(await screen.findByRole("heading", { name: task.title })).toBeVisible();
+  expect(screen.getByText("未检测")).toBeVisible();
+  expect(screen.getByText(/待分派/)).toBeVisible();
+  expect(reads).toBe(2);
+});

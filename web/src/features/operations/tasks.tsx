@@ -1,6 +1,6 @@
-import { StatusMark, TaskMark } from "./StatusMark";
+import { StatusMark } from "./StatusMark";
 import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
-import { MemberName } from "../../Avatar";
+import { TaskOverview, TaskRequirements } from "./TaskOverview";
 import { Icon } from "../../Icon";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { formatDateTime, formatShortDateTime } from "../../ui/format";
@@ -18,7 +18,7 @@ import "../chat/channel-todos.css";
 import { taskStates, taskStatusLabel, taskStatusState } from "./task-status";
 import { hasTaskContent, useTaskDrafts, type TaskDrafts } from "./task-draft";
 import { CreateTaskForm } from "./CreateTaskForm";
-import { taskActivity, TaskParticipants, TaskTimeline } from "./TaskTimeline";
+import { taskActivity, TaskTimeline } from "./TaskTimeline";
 import { WorkInputs } from "./WorkInputs";
 import { TaskCollaboration } from "./task-collaboration";
 import { MemberWork } from "../members/MemberWork";
@@ -142,6 +142,9 @@ export function Tasks({ context, write }: ViewProps) {
 
   const membersById = new Map<string, Member>(context.members.map(member => [member.id, member]));
   const tasks = page.data?.items ?? [];
+  const selectedTitle = tasks.find(item => item.id === selected)?.title;
+  const mismatch = detail.data && (detail.data.id !== selected || detail.data.project_id !== context.scope?.project_id ||
+    detail.data.channel_id !== context.scope?.channel_id);
   const linkedTitles = new Map<string, string[]>();
   for (const todo of todos.data ?? []) {
     if (todo.task_id) {
@@ -268,7 +271,10 @@ export function Tasks({ context, write }: ViewProps) {
       {page.controls}
       {context.receiptGroup}
     </>}>
-    {taskPath ? <Data {...detail} label="任务详情">
+    {taskPath ? mismatch ? <div role="alert">
+      任务详情与当前选择不符，请重新读取。
+      <button type="button" className="button-link" disabled={detail.loading} onClick={detail.retry}>重新读取任务详情</button>
+    </div> : <Data {...detail} label={selectedTitle ? `「${selectedTitle}」任务详情` : "任务详情"}>
       {detail.data && <TaskDetailsView key={detail.data.id} context={context} write={write} path={taskPath} task={detail.data}
         drafts={drafts} tasks={tasks} refreshing={detail.loading} />}
     </Data> : context.readOnly ? <p>已归档，任务草稿只读。</p> :
@@ -352,7 +358,6 @@ function TaskDetailsView(props: TaskProps & { drafts: TaskDrafts; tasks: Task[];
         item.project_id === task.project_id && item.channel_id === task.channel_id) decisions.set(item.id, item);
   }
   const originMessage = task.origin_message_id || task.mandate?.origin_message_id;
-  const state = taskStatusState(task);
   const work = useContext(MemberWork);
   const activity = useMemo(() => taskActivity(task), [task]);
   const owner = context.members.find(member => member.id === task.assignee_member_id);
@@ -363,10 +368,6 @@ function TaskDetailsView(props: TaskProps & { drafts: TaskDrafts; tasks: Task[];
   const last = activity.rows.at(-1);
   const { body, list, showLatest, onScroll, behind } = useActivityScroll(last && last.at + last.kind, question?.id, tools);
   const savedTop = useRef(0);
-  const description = task.description || task.mandate?.description || task.mandate?.objective || "";
-  const goal = description.split("\n").filter(line => line.trim() !== `目标摘要：${task.title}`).join("\n").trim();
-  const constraint = task.requirement?.trim();
-  const requirements = [goal, constraint && !goal.includes(constraint) ? constraint : ""].filter(text => text && text !== task.title);
   function toggleTools() {
     if (body.current) {
       if (!tools) savedTop.current = body.current.scrollTop;
@@ -375,23 +376,8 @@ function TaskDetailsView(props: TaskProps & { drafts: TaskDrafts; tasks: Task[];
     setTools(!tools);
   }
   return <>
-    <div className="task-overview">
-      <div className="task-activity-title">
-        <h3 title={task.title}>{task.title}</h3>
-        {behind && !tools && !question && <button type="button" className="button-link" onClick={showLatest}>
-          最新活动<Icon name="down" size={14} />
-        </button>}
-        <button type="button" className="icon-button task-tools-toggle" aria-label="任务管理" data-tip="任务管理" aria-expanded={tools} onClick={toggleTools}>
-          <Icon name={tools ? "close" : "more"} size={16} />
-        </button>
-      </div>
-      <div className="task-byline">
-        <span className="ui-badge" data-state={state} data-tone={badgeTone(state)}><TaskMark task={task} />{taskStatusLabel(task)}</span>
-        <span>负责人 {owner ? <MemberName id={owner.id} distinguish>{owner.name}</MemberName> : task.assignee_member_id ? "成员不可见" : "待分派"}</span>
-        {shortTimestamp(task.created_at) && <time dateTime={task.created_at}>创建于 {shortTimestamp(task.created_at)}</time>}
-      </div>
-      <TaskParticipants activity={activity} context={context} task={task} />
-    </div>
+    <TaskOverview task={task} activity={activity} context={context} tools={tools} toggleTools={toggleTools}
+      showLatest={behind && !tools && !question ? showLatest : undefined} />
     <div className="task-body" ref={body} onScroll={onScroll}>
       <section className="task-tools" hidden={!tools} aria-label="任务管理">
         <div className="button-row task-quick-actions">
@@ -425,14 +411,12 @@ function TaskDetailsView(props: TaskProps & { drafts: TaskDrafts; tasks: Task[];
         </div>
       </section>
       {!done && task.handover_pending && <p role="status">等待指定接手成员</p>}
-      {task.completed_at && !activity.rows.some(row => row.kind === "completed") && <div className="task-byline"><span>完成时间</span>{timestamp(task.completed_at)}</div>}
+      {(task.completed_at || task.status === "completed") && !activity.rows.some(row => row.kind === "completed") &&
+        <div className="task-byline"><span>完成时间</span>{shortTimestamp(task.completed_at) ? timestamp(task.completed_at) : "未检测"}</div>}
       {task.cancel_reason && !activity.rows.some(row => row.kind === "stopped") && <p className="ops-prose">{task.cancel_reason}</p>}
       {[...decisions.values()].map(item => <DecisionCard key={`${item.id}:${item.version}`} decision={item} task={task} members={context.members}
         place="task" request={context.request} onAnswer={() => context.onDecisionChange?.()} />)}
-      {requirements.length > 0 && <div className="task-requirements">
-        <span>目标</span>
-        <div>{requirements.map(text => <p key={text} className="ops-prose">{text}</p>)}</div>
-      </div>}
+      <TaskRequirements task={task} />
       <TaskTimeline list={list} activity={activity} context={context} task={task} />
     </div>
   </>;

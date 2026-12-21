@@ -1,6 +1,6 @@
 .task-participants {
   display: flex;
-  gap: 6px;
+  gap: 2px 10px;
   flex-wrap: wrap;
   max-height: 72px;
   overflow-y: auto;
@@ -10,9 +10,10 @@
   align-items: center;
   gap: 5px;
   max-width: 100%;
-  padding: 2px 6px;
-  border: var(--border-rule);
-  background: var(--color-inset);
+  min-height: 28px;
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
   color: var(--color-secondary);
   border-radius: var(--radius-control);
   font-size: var(--text-compact);
@@ -24,7 +25,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.task-participants span { flex: none; }
+.task-participants button > span { flex: none; }
+.task-participants button > span:nth-of-type(2), .task-member-missing { color: var(--color-muted); }
+.task-member-missing { font-size: var(--text-compact); align-self: center; }
+.task-participants strong { color: var(--color-heading); }
 .participant-avatar { display: inline-flex; position: relative; }
 .participant-avatar .status-mark {
   position: absolute;
