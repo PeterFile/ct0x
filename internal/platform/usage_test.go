@@ -2,6 +2,7 @@ package platform_test
 
 import (
 	"context"
+	"database/sql"
 	"net/http"
 	"strings"
 	"testing"
@@ -25,7 +26,7 @@ func TestWorkspaceUsageHTTP(t *testing.T) {
 	if got := read(""); len(got.Items) != 0 || got.Totals != (domain.UsageTotals{}) {
 		t.Fatalf("empty workspace = %+v", got)
 	}
-	for _, query := range []string{"?from=bad", "?from=2026-09-10&to=2026-09-01", "?before=nope", "?channel_id=missing-project", "?limit=250", "?from=2026-09-10&from=2026-09-11"} {
+	for _, query := range []string{"?account_id=", "?from=bad", "?from=2026-09-10&to=2026-09-01", "?before=nope", "?channel_id=missing-project", "?limit=250", "?from=2026-09-10&from=2026-09-11"} {
 		if w := libraryRequest(t, server, "GET", "/api/v1/me/usage"+query, "", "", nil); w.Code != http.StatusBadRequest {
 			t.Fatalf("%s returned %d", query, w.Code)
 		}
@@ -68,7 +69,7 @@ func TestWorkspaceUsageHTTP(t *testing.T) {
 	if next.Totals != expected || len(next.Items) != 1 || next.Items[0].ID == row.ID || next.Items[0].Model != "vendor/model-a" || next.NextCursor != "" {
 		t.Fatalf("second page = %+v", next)
 	}
-	for _, group := range []string{"project", "channel", "member", "session"} {
+	for _, group := range []string{"project", "channel", "member", "account", "session"} {
 		if shares := first.Rankings[group]; len(shares) != 1 || shares[0].UsageTotals != expected {
 			t.Fatalf("ranking %s = %+v", group, shares)
 		}
@@ -85,10 +86,29 @@ func TestWorkspaceUsageHTTP(t *testing.T) {
 	if read(query).Totals != expected || read(query+"&model=vendor%2Fmodel-a").Totals.Input != 4 || read("?to=2026-10-12").Totals.Calls != 1 {
 		t.Fatal("scope, model or date filter returned wrong totals")
 	}
-	for _, field := range []string{"member_id", "task_id", "project_id", "session_id", "run_id", "model"} {
+	for _, field := range []string{"account_id", "member_id", "task_id", "project_id", "session_id", "run_id", "model"} {
 		if report := read("?" + field + "=other"); len(report.Items) != 0 || report.Totals.Calls != 0 {
 			t.Fatalf("unrelated %s leaked rows", field)
 		}
+	}
+	if row.AccountName != "本机配置" || row.AccountID != "host:test" || read("?account_id=host:test").Totals != expected {
+		t.Fatalf("本机用量归属错误 %+v", row)
+	}
+	db, err := sql.Open("sqlite", f.databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("DELETE FROM turn_routes WHERE turn_id=?", run.ID); err != nil {
+		t.Fatal(err)
+	}
+	trace, err := f.s.AgentRunTrace(f.ctx, run.ID)
+	if err != nil || trace.Stats.Usage != expected {
+		t.Fatalf("缺少账号绑定的历史执行仍应可追踪用量 %+v %v", trace.Stats.Usage, err)
+	}
+	history := read("?account_id=legacy:test")
+	if history.Totals != expected || history.Items[0].AccountName != "历史未分类" || read("?account_id=host:test").Totals.Calls != 0 {
+		t.Fatalf("历史记录归入了本机账号 %+v", history)
 	}
 }
 

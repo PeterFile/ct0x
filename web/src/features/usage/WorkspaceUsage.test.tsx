@@ -11,7 +11,7 @@ const totals: UsageTotals = {
 };
 const call: UsageRow = {
   id: "r:1", project_id: "p2", channel_id: "c7", project_name: "结算", channel_name: "日常", task_id: "t8",
-  task_title: "导出年报", member_id: "m3", member_name: "小雨", session_id: "s5", provider_id: "pi", model: "local/模型 A+B",
+  task_title: "导出年报", member_id: "m3", member_name: "小雨", session_id: "s5", provider_id: "pi", account_id: "account-1", account_name: "开发组", model: "local/模型 A+B",
   time: "2026-12-03T18:40:00Z", message_id: "original", reply_message_id: "answer", run_id: "r",
   kind: "call", input: 8, output: 4, cache_read: 3, cache_write: 1, cost_basis: "subscription", cost_usd: 0.0011,
 };
@@ -23,6 +23,7 @@ const report: UsageReport = {
     project: [share("p2", "结算")],
     channel: [share("c4", "日常", { project_id: "p1", project_name: "支付" }), share("c7", "日常", { project_id: "p2", project_name: "结算" })],
     task: [share("t8", "导出年报")], member: [share("m3", "小雨")],
+    account: [share("account-1", "pi · 开发组")],
     model: [share(call.model, call.model), share("", "")], session: [share("s5", "s5", { member_name: "小雨" })],
   },
 };
@@ -49,6 +50,7 @@ it("工作区金额按来源列出，缺少金额和实际为零分别展示，�
   expect(screen.getByText("3 条")).toBeVisible();
   expect(screen.getByText("16 Token")).toBeVisible();
   fireEvent.click(screen.getByText("小雨 · local/模型 A+B"));
+  expect(screen.getByText("账号 · 开发组")).toBeVisible();
   expect(screen.getByText("任务 · 导出年报")).toBeVisible();
   expect(screen.getByText((_, node) => node?.tagName === "P" && node.textContent === "会话 · s5")).toBeVisible();
   press("查看答复");
@@ -74,12 +76,13 @@ it("明确的整轮零差额与没有整轮费用分开", async () => {
   expect(await screen.findByText("已计入 1 轮差额（$0.00），未拆分到单次调用。")).toBeVisible();
 });
 
-it("从六维排名按标识组合筛选，同名频道带正确项目，空模型单独查询", async () => {
+it("从七维排名按标识组合筛选，同名频道带正确项目，空模型单独查询", async () => {
   const queries: URLSearchParams[] = [];
   openUsage(async params => { queries.push(params); return report; });
   for (const [dimension, name, field, value] of [
     ["channel", /结算/, "channel_id", "c7"], ["member", /小雨/, "member_id", "m3"],
     ["task", /年报/, "task_id", "t8"], ["model", /local/, "model", call.model],
+    ["account", /开发组/, "account_id", "account-1"],
     ["session", /s5/, "session_id", "s5"], ["project", /结算/, "project_id", "p2"],
   ] as const) {
     fireEvent.change(await screen.findByLabelText("排行维度"), { target: { value: dimension } });

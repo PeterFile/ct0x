@@ -22,7 +22,7 @@ func publicTraceModel(model string) string {
 const traceReceipts = `SELECT v.key, ` + runUsageEvidence + `,
 	r.receipt_json->'$.tools',COALESCE(r.receipt_json->>'$.tools_cropped',0),
 	r.receipt_json->>'$.finished_at' IS NOT NULL,r.session_id IS NOT NULL
-	FROM json_each(?1) v CROSS JOIN turns r
+	FROM json_each(?1) v CROSS JOIN ` + usageTurns + `
 	WHERE r.id=v.value AND r.project_id=?2 AND r.channel_id=?3 AND r.receipt_json<>''
 	ORDER BY v.key`
 

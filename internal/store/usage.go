@@ -11,20 +11,27 @@ const usageSources = `
 const usageFields = `SELECT s.project_id,p.name,s.channel_id,c.name,COALESCE(s.task_id,''),COALESCE(t.title,''),
 	s.member_id,m.name,s.id,`
 
+const usageTurns = `turns r LEFT JOIN turn_routes route ON route.turn_id=r.id`
+
 const runUsageEvidence = `COALESCE(r.receipt_json->>'$.finished_at', r.updated_at),
-	COALESCE(r.receipt_json->>'$.provider.pi_model.model',r.receipt_json->>'$.context_window.model',''),
+	COALESCE(NULLIF(r.receipt_json->>'$.provider.pi_model.model',''),NULLIF(r.receipt_json->>'$.context_window.model',''),route.model,''),
 	r.receipt_json->'$.usage_calls',r.receipt_json->'$.usage',r.receipt_json->'$.accounting'`
 
-const turnUsage = usageFields + `s.provider_id,r.id,r.id,d.message_id,r.reply_message_id,` + runUsageEvidence + `
-	FROM turns r
+const turnUsage = usageFields + `COALESCE(route.provider_id,s.provider_id),route.account_id,COALESCE(pa.label,''),
+	r.id,r.id,d.message_id,r.reply_message_id,` + runUsageEvidence + `
+	FROM ` + usageTurns + `
+	LEFT JOIN provider_accounts pa ON pa.id=route.account_id AND pa.provider_id=route.provider_id
 	JOIN sessions s ON s.id=r.session_id AND s.project_id=r.project_id AND s.channel_id=r.channel_id AND s.member_id=r.member_id
 	JOIN deliveries d ON d.id=r.delivery_id AND d.project_id=r.project_id AND d.channel_id=r.channel_id AND d.recipient_member_id=r.member_id` +
 	usageSources + ` WHERE r.receipt_json<>''`
 
-const compactionUsage = usageFields + `COALESCE(a.payload_json->>'$.provider_id',s.provider_id),a.id,'','','',a.created_at,
-	COALESCE(a.payload_json->>'$.model',''),NULL,NULL,a.payload_json->'$.accounting'
+const compactionUsage = usageFields + `COALESCE(a.payload_json->>'$.provider_id',s.provider_id),
+	CASE WHEN s.binding_json->>'$.provider_id' <> '' THEN COALESCE(s.binding_json->>'$.account_id','') END,
+	COALESCE(pa.label,''),a.id,'','','',a.created_at,
+	COALESCE(a.payload_json->>'$.model',s.binding_json->>'$.model',''),NULL,NULL,a.payload_json->'$.accounting'
 	FROM audit_events a
-	JOIN sessions s ON s.id=a.entity_id AND s.project_id=a.project_id AND s.channel_id=a.channel_id` +
+	JOIN sessions s ON s.id=a.entity_id AND s.project_id=a.project_id AND s.channel_id=a.channel_id
+	LEFT JOIN provider_accounts pa ON pa.id=s.binding_json->>'$.account_id' AND pa.provider_id=s.provider_id` +
 	usageSources + ` WHERE a.actor_id=? AND a.entity_type='session'
 	AND a.event_type IN ('session_compaction_result','native_compaction_failed')
 	AND a.payload_json->>'$.accounting' IS NOT NULL`
@@ -43,10 +50,22 @@ func (r repository) UsageReceipts(q domain.UsageQuery, visit func(domain.UsageRe
 		defer rows.Close()
 		for rows.Next() {
 			var u domain.UsageReceipt
+			var account *string
 			if err := rows.Scan(&u.ProjectID, &u.ProjectName, &u.ChannelID, &u.ChannelName, &u.TaskID, &u.TaskTitle,
-				&u.MemberID, &u.MemberName, &u.SessionID, &u.ProviderID, &u.ID, &u.RunID, &u.MessageID, &u.ReplyMessageID,
+				&u.MemberID, &u.MemberName, &u.SessionID, &u.ProviderID, &account, &u.AccountName, &u.ID, &u.RunID, &u.MessageID, &u.ReplyMessageID,
 				when(&u.Time), &u.Model, jsonInto(&u.Calls), jsonInto(&u.Usage), jsonInto(&u.Accounting)); err != nil {
 				return dbError(err)
+			}
+			switch {
+			case account == nil:
+				u.AccountID, u.AccountName = domain.ID("legacy:"+u.ProviderID), "历史未分类"
+			case *account == "":
+				u.AccountID, u.AccountName = domain.ID("host:"+u.ProviderID), "本机配置"
+			default:
+				u.AccountID = domain.ID(*account)
+				if u.AccountName == "" {
+					u.AccountName = "已移除账号 · " + (*account)[:min(8, len(*account))]
+				}
 			}
 			visit(u)
 		}

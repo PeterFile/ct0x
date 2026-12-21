@@ -46,6 +46,9 @@ func NewLedger(q domain.UsageQuery) (*Ledger, error) {
 }
 
 func (l *Ledger) Record(r domain.UsageReceipt) {
+	if l.query.AccountID != "" && l.query.AccountID != r.AccountID {
+		return
+	}
 	visitReceipt(r, l.add)
 }
 

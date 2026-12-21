@@ -65,6 +65,7 @@ export function UsageRecords({ rows, onMessageJump }: { rows: UsageRow[]; onMess
             <TokenBreakdown value={row} unknownWrites={row.cache_write_unknown ? 1 : 0} />
             {row.cache_write_unknown && <small>缓存写入未拆分，已计入输入。</small>}
             <p><time dateTime={row.time} title={row.time}>{formatDateTime(row.time)}</time> · {row.provider_id}</p>
+            {row.account_name && <p>账号 · {row.account_name}</p>}
             {row.task_id && <p>任务 · {row.task_title || row.task_id}</p>}
             <p>会话 · <code>{row.session_id}</code></p>
             {row.run_id && <p>运行 · <code>{row.run_id}</code></p>}
