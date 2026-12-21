@@ -380,6 +380,55 @@ it("重试始终沿用待确认消息原先的 ID、正文和幂等键，不覆�
   expect(input).toHaveValue("稍后再处理");
 });
 
+it("错配消息回执不能清稿或加入历史，原样重试时不混入新稿", async () => {
+  const writes: { body: unknown; key: string | null }[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (_path: string, options: RequestInit) => {
+    if (options.method !== "POST") return page(message);
+    const body = JSON.parse(String(options.body));
+    writes.push({ body, key: new Headers(options.headers).get("Idempotency-Key") });
+    return Response.json({ message: { ...message, ...body, id: "m2", sequence: 2, sender_id: writes.length === 1 ? "" : "user",
+      source_kind: "local_user_chat" }, deliveries: [] });
+  }));
+  openChat();
+  await screen.findByText(message.content);
+  const input = screen.getByRole("textbox", { name: "消息" });
+  fireEvent.change(input, { target: { value: "核对原表" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  const retry = await screen.findByRole("button", { name: "重试原消息" });
+  const original = screen.getByRole("region", { name: "待确认的原消息" });
+  expect(original).toHaveTextContent("发送结果未知");
+  expect(original).toHaveTextContent("消息回执与原请求不符");
+  expect(input).toHaveValue("核对原表");
+  expect(screen.getByRole("region", { name: "消息时间线" })).not.toHaveTextContent("核对原表");
+  fireEvent.change(input, { target: { value: "新草稿" } });
+  fireEvent.click(retry);
+  await waitFor(() => expect(screen.getByRole("region", { name: "消息时间线" })).toHaveTextContent("核对原表"));
+  expect(input).toHaveValue("新草稿");
+  expect(writes).toHaveLength(2);
+  expect(writes[1]).toEqual(writes[0]);
+  expect(writes[0].key).toBeTruthy();
+});
+
+it.each([true, false])("重试保留原请求，失效的新稿收件人不影响核对（补充本轮 %s）", async steer => {
+  const writes = captureMessage();
+  const body = { content: "补齐日期", recipient_member_ids: ["former"],
+    ...(steer ? { steer_turn_id: "turn-01" } : { references: [{ kind: "task", task_id: "report", title: "核对统计口径" }] }) };
+  const root = "/api/v1/projects/p1/channels/c1";
+  localStorage.setItem("aw:v1:writes", JSON.stringify([{ method: "POST", path: root + "/messages", key: "original", body }]));
+  localStorage.setItem("aw:v1:draft:" + root, JSON.stringify({ content: "另存", recipients: ["missing"] }));
+  openChat();
+  await screen.findByText(message.content);
+  const original = within(screen.getByRole("region", { name: "待确认的原消息" }));
+  if (steer) expect(original.getByText("原运行 · turn-01")).toBeVisible();
+  else expect(original.getByRole("group", { name: "原引用，只读" })).toHaveTextContent("核对统计口径");
+  expect(original.getByText("原收件人 · 成员 · former")).toBeVisible();
+  expect(original.queryByRole("button")).toBeNull();
+  expect(screen.getByRole("button", { name: "移除收件人 成员 · missing" })).toHaveTextContent("无法指定");
+  fireEvent.click(screen.getByRole("button", { name: "重试原消息" }));
+  await waitFor(() => expect(writes).toEqual([{ body, key: "original" }]));
+  expect(screen.getByRole("textbox", { name: "消息" })).toHaveValue("另存");
+});
+
 it("历史中暂时找不到引用消息时可以再次定位", async () => {
   const reply = { ...message, id: "m2", sequence: 2, content: "已核对", reply_to_message_id: "m1", quote_excerpt: "原文摘要" };
   vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(reply)).mockResolvedValueOnce(page()).mockResolvedValueOnce(page(message)));

@@ -13,7 +13,8 @@ const tasks = [
   { id: "active", title: "新版导出", status: "running", revision: 1, assignee_member_id: "b" },
   { id: "other", title: "其他工作", status: "waiting_answer", revision: 1, assignee_member_id: "a" },
 ];
-const message = { id: "m1", content: "请同步我的原话", source_kind: "local_user_chat", sequence: 1, sender_id: "user", created_at: "2026-12-02T10:00:00Z" };
+const message = { project_id: "p1", channel_id: "c1", id: "m1", content: "请同步我的原话", source_kind: "local_user_chat",
+  sequence: 1, sender_id: "user", created_at: "2026-12-02T10:00:00Z" };
 const button = (name: string) => screen.getByRole("button", { name });
 
 function setup({ readOnly = false, subareaId, sourceKind = "local_user_chat" }: { readOnly?: boolean; subareaId?: string; sourceKind?: string } = {}) {

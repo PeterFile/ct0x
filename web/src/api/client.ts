@@ -1,4 +1,4 @@
-import type { Attachment, ErrorResponse, Scope } from "./types";
+import type { Attachment, ErrorResponse, MessageInput, MessageResult, Scope } from "./types";
 
 export type RequestOptions = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; key?: string; signal?: AbortSignal };
 export type ApiRequest = <T>(path: string, options?: RequestOptions) => Promise<T>;
@@ -107,6 +107,17 @@ export function sendTerminalControl(path: string, method: "POST" | "PUT", body: 
   return fetchJSON<void>(path, { method, body, signal });
 }
 
+function checkMessageReceipt(write: Write, result: unknown) {
+  if (write.method !== "POST" || !/^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/messages$/.test(write.path)) return;
+  const message = (result as MessageResult | undefined)?.message;
+  const body = write.body as MessageInput | undefined;
+  if (!message?.id || !message.sender_id || !Number.isSafeInteger(message.sequence) || message.sequence < 1 ||
+      channelPath(message) + "/messages" !== write.path || message.subarea_id !== body?.subarea_id ||
+      typeof message.content !== "string" || typeof body?.content !== "string" || message.content.trim() !== body.content.trim()) {
+    throw new ApiError(0, { code: "unavailable", message: "消息回执与原请求不符，请核对发送位置和原文。" });
+  }
+}
+
 export const request: ApiRequest = async <T>(path: string, options: RequestOptions = {}): Promise<T> => {
   const { method = "GET", body, key, signal } = options;
   if (method === "GET") return fetchJSON<T>(path, options);
@@ -120,6 +131,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   if (active) return active as Promise<T>;
   record(write);
   const result = fetchJSON<T>(path, { ...write, signal }).then(value => {
+    checkMessageReceipt(write, value);
     record(write, true);
     return value;
   }, error => {

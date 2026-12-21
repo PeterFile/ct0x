@@ -9,7 +9,8 @@ afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 it("写入待确认时按原标识重试，收到回执后清除待确认项", async () => {
   const path = "/api/v1/projects/p/channels/c/messages";
   const body = { content: "核对发票" };
-  const send = vi.fn(async (_path: string, _init: RequestInit) => Response.json({ id: "m" }));
+  const result = { message: { id: "m", project_id: "p", channel_id: "c", sender_id: "user", sequence: 1, content: body.content } };
+  const send = vi.fn(async (_path: string, _init: RequestInit) => Response.json(result));
   send.mockRejectedValueOnce(new TypeError("连接中断"));
   vi.stubGlobal("fetch", send);
   await expect(request(path, { method: "POST", body, key: "original" })).rejects.toThrow();
@@ -19,8 +20,29 @@ it("写入待确认时按原标识重试，收到回执后清除待确认项", a
   fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
   expect(await screen.findByText("本浏览器暂无待确认的写入")).toBeVisible();
   expect(screen.getByRole("status")).toHaveTextContent("已收到消息请求的回执。");
-  expect(onRetry).toHaveBeenCalledWith({ path, body, key: "original", method: "POST" }, { id: "m" });
+  expect(onRetry).toHaveBeenCalledWith({ path, body, key: "original", method: "POST" }, result);
   expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
+});
+
+it("消息回执不属于当前原稿时保留请求，不能用别的频道或子区的消息确认", async () => {
+  const path = "/api/v1/projects/p/channels/c/messages";
+  const body = { content: "核对发票", subarea_id: "topic" };
+  const message = { ...body, id: "saved", project_id: "p", channel_id: "c", sequence: 1, sender_id: "user" };
+  const receipts = [{ ...message, channel_id: "other" }, { ...message, subarea_id: "other" },
+    { ...message, content: "另一条消息" }, { ...message, sender_id: "" }, message];
+  const send = vi.fn(async () => Response.json({ message: receipts.shift() }));
+  vi.stubGlobal("fetch", send);
+  const write = { path, body, key: "original", method: "POST" as const };
+  for (let n = 0; n < 4; n++) {
+    await expect(request(path, write)).rejects.toThrow("消息回执与原请求不符");
+    expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([write]);
+  }
+  const retry = vi.fn();
+  render(<Journal onRetry={retry} />);
+  fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
+  await screen.findByText("本浏览器暂无待确认的写入");
+  expect(retry).toHaveBeenCalledWith(write, { message });
+  expect(send).toHaveBeenCalledTimes(5);
 });
 
 it("只有读到空队列才能显示本浏览器没有记录，无法读取时允许原地重查", () => {

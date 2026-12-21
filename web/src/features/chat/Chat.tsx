@@ -270,6 +270,7 @@ export function Chat({
   const [pending, setPending] = useState(() => pendingChatWrite(path, subareaId));
   const retryAnswer = pending && pending.path !== messagesPath ? pending.body as AnswerInput : undefined;
   const original = retryAnswer ? undefined : pending?.body as MessageInput | undefined;
+  const originalQuote = original?.reply_to_message_id && feed.items.find(item => item.id === original.reply_to_message_id);
   const target = plainReply(draft) && !original ? draft.quote?.answer : undefined;
   const questionId = retryAnswer?.chat_source?.message_id ?? draft.quote?.id;
   const question = questionId ? decisionsByMessage?.get(questionId) : undefined;
@@ -547,7 +548,12 @@ export function Chat({
       }
       onSent(result);
     } catch (error) {
-      if (answering || !(error instanceof ApiError && error.status === 0)) setFailure(errorText(error));
+      const rejected = error instanceof ApiError && error.status >= 400 && error.status < 500;
+      const action = answering ? "答复" : original?.steer_turn_id || steer_turn_id ? "本轮补充" : "消息";
+      if (rejected) setFailure(action + "未获接受：" + errorText(error));
+      else if (answering || !(error instanceof ApiError && !error.status && error.message === "写入结果未知。可使用原请求重试。")) {
+        setFailure(errorText(error));
+      }
       if (answering && error instanceof ApiError && [403, 404, 409, 412].includes(error.status)) onAnswer?.();
     } finally {
       sending.current = false;
@@ -571,7 +577,7 @@ export function Chat({
   const address = `发到 ${destination}`;
   const placeholder = subareaId ? `给「${destination}」负责人发消息` : `给 ${destination} 发消息`;
   const hasContext = draft.quote || draft.references?.length || plainMention || draft.recipients.length || draft.attachments?.length ||
-    uploads.length || (pending && !writing) || failure;
+    uploads.length || (retryAnswer && !writing) || (failure && !original);
 
   const renderComposer = (node: ReactNode) => composerHost ? createPortal(node, composerHost) : node;
   function focusMessageAction(id: string, action: "同步到子区" | "收录项目经验") {
@@ -846,7 +852,7 @@ export function Chat({
               收件人{draft.recipients.map(id =>
                 <button type="button" key={id} aria-label={`移除收件人 ${recipientName(id)}`} data-invalid={invalid.includes(id)}
                   onClick={() => removeRecipient(id)}>
-                  @{recipientName(id)}<Icon name="close" size={14} />
+                  @{recipientName(id)}{invalid.includes(id) && !checkFailed && " · 无法指定"}<Icon name="close" size={14} />
                 </button>)}
               {checkingRecipients && <span role="status">正在核对收件人…</span>}
             </div>}
@@ -854,7 +860,7 @@ export function Chat({
               <p role="alert">暂时无法核对收件人，消息尚未发送。</p>
               <button type="button" onClick={() => setPolicyAttempt(n => n + 1)}>重新核对收件人</button>
             </div>}
-            {!checkFailed && !!invalid.length && <p role="alert">收件人{invalid.map(recipientName).join("、")}当前无法指定，请移除或重新选择。</p>}
+            {!checkFailed && !!invalid.length && <p role="alert"><span className="sr-only">收件人{invalid.map(recipientName).join("、")}当前无法指定。</span>请移除或重新选择不可用的收件人。</p>}
             <DraftFiles draft={draft} path={path} uploads={uploads} retryAnswer={!!retryAnswer} onPreview={setPreview}
               onRemove={index => {
                 storeDraft({ ...draft, attachments: draft.attachments?.filter((_, at) => index !== at) });
@@ -865,15 +871,26 @@ export function Chat({
             {retryAnswer && !writing && <div className="pending-message">
               <strong>待确认的原答复</strong><p>{retryAnswer.text}</p>
             </div>}
-            {original && !writing && <div className="pending-message"><strong>待确认的原消息</strong>
-              {!!original.recipient_member_ids?.length && <p>原收件人 · {original.recipient_member_ids.map(recipientName).join("、")}</p>}
-              <ReferenceList items={original.references} />
-              <MessageContent content={original.content} path={path} onPreview={setPreview} />
-              {!failure && <p role="alert">发送结果未知。可重试原消息。</p>}
-            </div>}
-            {failure && <p role="alert">{failure}</p>}
+            {failure && !original && <p role="alert">{failure}</p>}
           </div>}
-          {(drafted || hasContext || writing) && <div className="composer-destination">{address}</div>}
+          {original && !writing && <section className="original-message" aria-label="待确认的原消息">
+            <header role="alert"><strong>{original.steer_turn_id ? "原补充" : "原消息"} · 发送结果未知</strong>
+              <span>原请求只读，重试不含新草稿</span>
+            </header>
+            <div className="original-content" tabIndex={0}>
+              {original.steer_turn_id && <p>原运行 · {original.steer_turn_id}</p>}
+              {!!original.recipient_member_ids?.length && <p>原收件人 · {original.recipient_member_ids.map(recipientName).join("、")}</p>}
+              {original.reply_to_message_id && <p className="original-reply" title={originalQuote ? originalQuote.content : undefined}>
+                原回复对象 · {originalQuote ? label(originalQuote) + " · " + plainMessageExcerpt(originalQuote.content) : original.reply_to_message_id}
+              </p>}
+              {!!original.references?.length && <div role="group" aria-label="原引用，只读">
+                <ReferenceList items={original.references} />
+              </div>}
+              <MessageContent content={original.content} path={path} onPreview={setPreview} />
+            </div>
+            {failure && <p role="alert">{failure}</p>}
+          </section>}
+          {(drafted || hasContext || writing || original) && <div className="composer-destination">{address}</div>}
           <div className="composer-line">
             <div className="composer-file-wrap" ref={fileMenuWrap} onBlur={event => {
               if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setFileMenuOpen(false);
