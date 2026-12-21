@@ -1,4 +1,5 @@
-import { createContext, useContext, useEffect, useMemo, useReducer, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useReducer, useState, type ReactNode } from "react";
+import { createPlayback, Playback } from "./portraits/playback";
 import { avatarKey, readAppearance, type Appearance } from "./portraits/appearance";
 import type { Member } from "./api/types";
 import { memberLabels } from "./memberLabels";
@@ -11,6 +12,7 @@ type Identity = Appearance & { suffix?: string; identifier?: string };
 const Identities = createContext<ReadonlyMap<string, Identity>>(new Map());
 
 export function MemberIdentities({ members, children }: { members: Member[]; children: ReactNode }) {
+  const [playback] = useState(createPlayback);
   const [revision, refresh] = useReducer(value => value + 1, 0);
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
@@ -30,7 +32,7 @@ export function MemberIdentities({ members, children }: { members: Member[]; chi
     }
     return assigned;
   }, [members, revision]);
-  return <Identities value={identities}>{children}</Identities>;
+  return <Identities value={identities}><Playback value={playback}>{children}</Playback></Identities>;
 }
 
 export function useIdentity(id: string): Identity {

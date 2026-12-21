@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { resolveAppearance, type Appearance } from "./appearance";
 import { blob, front } from "./outlines.json";
+import { usePlayback } from "./playback";
 import "./motion.css";
 
 const symbols = {
@@ -153,8 +154,9 @@ export function Portrait({ appearance, size, mood, seed }: PortraitProps) {
   const symbol = mood === "thinking" || mood === "waiting" || mood === "question" ? mood : undefined;
   const action = mood === "working" || mood === "responding" ? mood : symbol;
   const angles = usePose(action && shape.id);
-  const engine = useEngine(!!mood);
-  const live = !!engine && !!mood;
+  const playing = usePlayback(host, mood && seed);
+  const engine = useEngine(!!mood && playing);
+  const live = !!engine && !!mood && playing;
   const motionSeed = seed || shape.id;
 
   useLayoutEffect(() => () => {
@@ -163,11 +165,11 @@ export function Portrait({ appearance, size, mood, seed }: PortraitProps) {
   }, [live, motionSeed]);
 
   useLayoutEffect(() => {
-    if (!engine || !mood || !host.current) return;
+    if (!live || !host.current) return;
     const options = { shape: shape.id, color: tint.color, size, state: states[mood] };
     if (controller.current) controller.current.update(options);
     else controller.current = engine.animate(host.current, id, motionSeed, options);
-  }, [engine, id, motionSeed, size, shape.id, tint.color, mood]);
+  }, [live, engine, id, motionSeed, size, shape.id, tint.color, mood]);
 
   const view = !live && shape.id === "blob" && !spheres[size] ? 40 : size;
   return <svg ref={host} width={size} height={size}
