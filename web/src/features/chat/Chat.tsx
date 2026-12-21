@@ -658,8 +658,11 @@ export function Chat({
             const answered = answersByMessage?.get(message.id);
             const decision = answered ?? decisionsByMessage?.get(message.id);
             const cardKind = answered ? "question" : decision && inlineDecisionKind(decision);
+            const waiting = steps && replies.waitingFor(message, steps);
+            const sameQuestion = !!decision && decision.status === "open" && waiting?.single?.id === decision.id &&
+              waiting.single.version === decision.version && steps?.question_message_id === message.id;
             const questionCard = !readOnly && decision && cardKind && onAnswer && <DecisionCard inline key={`${decision.id}:${decision.version}`}
-              decision={decision} members={members} onAnswer={onAnswer} place={subareaId ? "subarea" : "channel"} />;
+              decision={decision} waiting={sameQuestion} members={members} onAnswer={onAnswer} place={subareaId ? "subarea" : "channel"} />;
             const timestamp = <time dateTime={message.created_at}>
               <button type="button" className="message-time" aria-label={`发送于 ${stamp}`} data-tip={stamp} data-tip-on-click>{time}</button>
               {draft.quote?.id === message.id && <span className="reply-marker">
@@ -778,7 +781,7 @@ export function Chat({
                 {message.source_kind === "member" && steps && steps.count > 0 ?
                   <ReplyProgress key={steps.turn_id} steps={steps} message={message} memberLabel={label(message)}
                     changes={files?.find(run => run.run_id === steps.turn_id)}
-                    waitingUntil={replies.waitingUntil(message, steps)}>{actions}</ReplyProgress> :
+                    waitingUntil={waiting?.deadline ?? 0} onQuestion={sameQuestion && !!questionCard}>{actions}</ReplyProgress> :
                   <div className="message-actions">{actions}</div>}
               </article>
             </Fragment>;
@@ -805,9 +808,10 @@ export function Chat({
           <p role="alert">暂时无法核对正式回复，已保留可见片段。</p>
           <button type="button" onClick={replies.retry}>重新核对回复</button>
         </div>
-        {[...replies.unverified].map(([id, fragment]) => <details key={id}>
-          <summary>{recipientName(fragment.member)} · 待核对片段</summary>
+        {[...replies.unverified].map(([id, fragment], index) => <details key={id}>
+          <summary>{recipientName(fragment.member)} · 待核对片段{replies.unverified.size > 1 && ` ${index + 1}`}</summary>
           <MessageContent content={fragment.text} path={path} onPreview={setPreview} />
+          <small>轮次 {id}</small>
         </details>)}
       </div>}
       {locationFailure && <div className="location-error button-row">

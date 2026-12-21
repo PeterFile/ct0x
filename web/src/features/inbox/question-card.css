@@ -25,7 +25,7 @@
   align-items: center;
   gap: 8px;
 }
-.question-heading { justify-content: space-between; }
+.question-heading { justify-content: space-between; flex-wrap: wrap; row-gap: 2px; }
 .question-heading h3 { margin: 0; font-size: var(--text-body); color: var(--color-heading); }
 .question-heading > span, .question-form legend span {
   flex: none;

@@ -942,6 +942,8 @@ it("同轮的一个问题仍待答时保留步骤，过期、其他成员和历�
   }
   const other = { ...question, id: "q2", source_message_id: "second", question: { ...question.question, action: "native_reply" as const } };
   view.rerender(show(question, other));
+  expect(screen.getByText("读取列名")).not.toBeVisible();
+  fireEvent.click(screen.getByText("最近 1 项"));
   expect(await screen.findByText("读取列名")).toBeVisible();
   expect(screen.getByText(/等待回答/)).toBeVisible();
   view.rerender(show(other));
@@ -982,6 +984,8 @@ it("运行结束后才到的待答目录能找到只有问题的步骤，不发�
     question: { text: message.content } };
   view.rerender(<Chat {...base} activity={closed} activityFresh decisionsByMessage={new Map([[message.id, decision]])} />);
   expect(await row.findByText(/等待回答/)).toBeVisible();
+  expect(row.getByText("核对列名")).not.toBeVisible();
+  fireEvent.click(row.getByText("最近 1 项"));
   expect(row.getByText("核对列名")).toBeVisible();
   view.rerender(<Chat {...base} activity={closed} activityFresh decisionsByMessage={new Map()} />);
   expect(await row.findByText("1 个步骤")).toBeVisible();
@@ -1003,7 +1007,10 @@ it("长轮次只展示最近的步骤预览，按需打开完整追踪", async (
     .mockResolvedValueOnce(traceResponse(record, member.name!, tools.length));
   vi.stubGlobal("fetch", read);
   render(<Chat {...chat([member]).props} decisionsByMessage={new Map([["question", question]])} />);
-  expect(await screen.findByText(/显示最近 12 项/)).toBeVisible();
+  const recent = await screen.findByText("最近 12 项，共记录 13 项");
+  expect(recent).toBeVisible();
+  expect(screen.getByText("工具 13")).not.toBeVisible();
+  fireEvent.click(recent);
   expect(screen.getByText("工具 13")).toBeVisible();
   expect(screen.queryByText("工具 1")).toBeNull();
   expect(read).toHaveBeenCalledTimes(1);
@@ -1013,6 +1020,39 @@ it("长轮次只展示最近的步骤预览，按需打开完整追踪", async (
   expect(within(trace).getByText("工具调用").nextElementSibling).toHaveTextContent("13");
   const path = "/api/v1/me/agent-runs/long";
   expect(read.mock.calls.slice(1).map(([url]) => url)).toEqual([path, path + "/trace"]);
+});
+
+it("待答预览只折叠正常步骤，不隐藏失败、结果未知和提出问题的操作", async () => {
+  const tools = [
+    { index: 1, kind: "read" as const, name: "读取样本", state: "succeeded" as const },
+    { index: 2, kind: "write" as const, name: "保存样本", state: "failed" as const },
+    { index: 3, kind: "command" as const, name: "检查数据", state: "running" as const },
+    { index: 4, kind: "connector" as const, operation: "propose_task_decision", state: "succeeded" as const },
+  ];
+  const item = { ...message, reply_steps: { turn_id: "turn", state: "succeeded" as const, count: 4, failed: 1, uncertain: 1, tools,
+    question_message_id: message.id } };
+  const question: Decision = { ...scope, id: "ask", version: 2, source_message_id: message.id, author_turn_id: "turn",
+    author_member_id: member.id, owner_member_id: member.id, kind: "decision", relay: "origin_channel", status: "open",
+    question: { text: "允许继续吗？" } };
+  const fetch = vi.fn().mockResolvedValueOnce(page(item));
+  vi.stubGlobal("fetch", fetch);
+  const view = render(<Chat {...chat([member]).props} onAnswer={vi.fn()} decisionsByMessage={new Map([[message.id, question]])} />);
+  const steps = await screen.findByLabelText("回复步骤");
+  expect(screen.getByText("等待回答").closest(".decision-card")).not.toBeNull();
+  expect(steps).not.toHaveTextContent("等待回答");
+  expect(within(steps).getByText("读取样本")).not.toBeVisible();
+  for (const name of ["保存样本", "检查数据", "结果待核对", "请求决定"]) {
+    expect(within(steps).getByText(name)).toBeVisible();
+  }
+  fireEvent.click(within(steps).getByText(/最近 4 项/));
+  expect(within(steps).getByText("读取样本")).toBeVisible();
+  expect(within(steps).getAllByText("保存样本")).toHaveLength(1);
+  view.rerender(<Chat {...chat([member]).props} decisionsByMessage={new Map()} />);
+  expect(screen.queryByText("等待回答")).toBeNull();
+  expect(screen.queryByText("保存样本")).toBeNull();
+  expect(steps).toHaveTextContent("1 个失败");
+  expect(steps).toHaveTextContent("1 个待核对");
+  expect(fetch).toHaveBeenCalledOnce();
 });
 
 it("刷新后有失败的回复只显示步骤、失败数和本轮用时，点击一次打开追踪", async () => {

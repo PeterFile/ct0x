@@ -77,6 +77,7 @@ type Props = {
   task?: Task;
   members?: Member[];
   inline?: boolean;
+  waiting?: boolean;
   collapsed?: boolean;
   areaName?: string;
   reminder?: boolean;
@@ -89,7 +90,7 @@ type Props = {
   request?: ApiRequest;
 };
 
-export function DecisionCard({ decision, task, members, inline, collapsed, areaName, focused, reminder, onChoose, place = "list", onOrigin, onOriginal, onAnswer, request: send = request }: Props) {
+export function DecisionCard({ decision, task, members, inline, waiting, collapsed, areaName, focused, reminder, onChoose, place = "list", onOrigin, onOriginal, onAnswer, request: send = request }: Props) {
   const localKey = answerDraftKey(decision);
   const [draft, setDraft] = useState(() => readDraft(localKey, decision));
   const card = useRef<HTMLElement>(null);
@@ -165,6 +166,7 @@ export function DecisionCard({ decision, task, members, inline, collapsed, areaN
     selectedOption?.effect === "dismiss" ? "提交后保留当前负责人。" :
       target ? `交给${target}接手${permanent ? "并转为固定成员" : ""}，提交时将核验接手资格。` : "提交时将核验接手资格。");
   const busy = sending || editor.saving;
+  const waitingLabel = waiting && !busy && !pending && !expired && !invalid && receipt.status === "open" ? "等待回答" : undefined;
   const authorId = decision.author_member_id;
   const kind = authorId === "user" ? "user" : !authorId || authorId === "platform" ? "system" : "member";
   const author = kind === "system" ? "平台" : kind === "user" ? "你" :
@@ -242,7 +244,7 @@ export function DecisionCard({ decision, task, members, inline, collapsed, areaN
       question.items?.[index]?.options.find(option => option.id === id)?.label).filter(Boolean) ?? []);
     const selection = selectedOption?.label || choices?.join("、") || target;
     const unsent = selection || chosenMember || text || part?.text.trim() || part?.answers.some(answer => answer.text?.trim());
-    const state = busy ? "正在提交答复…" : pending ? "答复待确认" : unsent ? [selection, "未提交"].filter(Boolean).join(" · ") : "待答";
+    const state = busy ? "正在提交答复…" : pending ? "答复待确认" : unsent ? [selection, "未提交"].filter(Boolean).join(" · ") : waitingLabel ?? "待答";
     const chooseTitle = !pending && (inbox || list && !editor.duplicate);
     const locate = editor.locate && !onOriginal && (place === "task" || place === "list" || place === "summary");
     return <Card ref={card} tabIndex={-1} className="decision-card decision-compact" aria-label={inbox || list ? origin : undefined}>
@@ -287,7 +289,7 @@ export function DecisionCard({ decision, task, members, inline, collapsed, areaN
     aria-label={inbox || list ? origin : undefined} onFocusCapture={editor.retain}>
     {!inline && source}
     {(!inline || versionNeeded) && identity}
-    <QuestionCard decision={receipt} inline={inline} draft={draft.question} update={question => update({ ...draft, question })}
+    <QuestionCard decision={receipt} inline={inline} waitingLabel={waitingLabel} draft={draft.question} update={question => update({ ...draft, question })}
       busy={busy} pending={pendingAnswer} invalid={invalid} expired={expired} submit={body => void sendAnswer(body)} />
     {failure && <p role="alert">{failure}</p>}
   </Card>;
@@ -295,7 +297,9 @@ export function DecisionCard({ decision, task, members, inline, collapsed, areaN
   const body = (
     <div className="decision-body">
       {identity}
-      <h3 tabIndex={inbox ? -1 : undefined}>{transfer?.question ?? question.text}</h3>
+      {waitingLabel ? <div className="question-heading">
+        <h3>{question.text}</h3><span>{waitingLabel}</span>
+      </div> : <h3 tabIndex={inbox ? -1 : undefined}>{transfer?.question ?? question.text}</h3>}
       {transfer?.scope && !answered && <p className="handover-scope">{transfer.scope}</p>}
       {transfer?.stale && !answered && <p role="alert">任务版本或状态已变化，请核对最新任务和交接事项。</p>}
       {original.error && !answered && <p role="alert">任务读取失败　{original.error}</p>}

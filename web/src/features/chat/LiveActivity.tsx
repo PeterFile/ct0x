@@ -96,13 +96,30 @@ function Tools({ tools, onLog }: { tools: LiveTool[]; onLog?: () => void }) {
 
 type ReplyTraceProps = { message: Message; steps: ReplySteps; changes?: RunChanges; memberLabel: string };
 
-export function ReplyProgress({ message, steps, changes, memberLabel, waitingUntil, children }: ReplyTraceProps & {
-  waitingUntil: number; children: ReactNode;
+function RecentTools({ steps }: { steps: ReplySteps }) {
+  const tools = steps.tools?.slice(-12).map(raw => ({
+    ...publicTool(raw), uncertain: !!raw.uncertain || raw.state === "running" || raw.state === "pending",
+  }));
+  if (!tools?.length) return null;
+  const routine = (tool: LiveTool) => tool.state === "succeeded" && !tool.uncertain && tool.operation !== "propose_task_decision";
+  const completed = tools.filter(routine);
+  const visible = tools.filter(tool => !routine(tool));
+  const scope = `最近 ${tools.length} 项` + (tools.length < steps.count ? `，共记录 ${steps.count} 项` : "");
+  return <>
+    {visible.length > 0 && <div className="live-tools"><ToolRows tools={visible} /></div>}
+    {completed.length ? <details className="reply-recent">
+      <summary>{scope}{visible.length > 0 && ` · 展开 ${completed.length} 项已完成操作`}</summary>
+      <div className="live-tools"><ToolRows tools={completed} /></div>
+    </details> : tools.length < steps.count && <p>{scope}</p>}
+  </>;
+}
+
+export function ReplyProgress({ message, steps, changes, memberLabel, waitingUntil, onQuestion, children }: ReplyTraceProps & {
+  waitingUntil: number; onQuestion: boolean; children: ReactNode;
 }) {
   const waiting = !useDecisionExpiry(waitingUntil);
   const trigger = useRef<HTMLButtonElement>(null);
   const [tracing, setTracing] = useState(false);
-  const preview = waiting ? steps.tools?.slice(-12) : undefined;
   const inline = waiting || steps.state !== "succeeded" || !!steps.failed || !!steps.uncertain;
   const progress = <div className="reply-progress" role="group" aria-label="回复步骤">
     <button type="button" ref={trigger} className="reply-trace" aria-haspopup="dialog" data-cropped={steps.cropped} onClick={() => setTracing(true)}>
@@ -113,17 +130,10 @@ export function ReplyProgress({ message, steps, changes, memberLabel, waitingUnt
       {!!steps.uncertain && <span className="reply-uncertain">{steps.uncertain} 个待核对</span>}
       {steps.elapsed_ms !== undefined && <span className={inline ? undefined : "sr-only"}>{duration(steps.elapsed_ms)}</span>}
       {statuses[steps.state] && <span>{statuses[steps.state]}</span>}
-      {waiting && <span>等待回答</span>}
+      {waiting && !onQuestion && <span>等待回答</span>}
       {inline && <Icon name="down" size={14} />}
     </button>
-    {!!preview?.length && <>
-      {preview.length < steps.count && <p>显示最近 {preview.length} 项，查看追踪可核对其余步骤。</p>}
-      <div className="live-tools">
-        <ToolRows tools={preview.map(raw => ({
-          ...publicTool(raw), uncertain: raw.state === "running" || raw.state === "pending",
-        }))} />
-      </div>
-    </>}
+    {waiting && <RecentTools steps={steps} />}
     {tracing && <ReplyTrace message={message} steps={steps} changes={changes} memberLabel={memberLabel} onClose={() => {
       setTracing(false);
       trigger.current?.focus({ preventScroll: true });
