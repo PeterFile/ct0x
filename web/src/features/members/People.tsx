@@ -165,7 +165,7 @@ export function MemberEditor({ initial, path, profiles, providers, onClose, onMu
     <header><h3>{title}</h3>
       <button type="button" className="icon-button" aria-label="关闭" disabled={busy} onClick={close}><Icon name="close" /></button>
     </header>
-    {editor === "avatar-error" ? <p role="alert"><span className="sr-only">成员已保存，</span>头像未存入此浏览器。请检查本地存储权限，再从成员资料中重新选择头像。</p>
+    {editor === "avatar-error" ? <p role="alert"><span className="sr-only">成员已保存，</span>头像未存入此浏览器。请检查本地存储权限，再到成员资料重选头像。</p>
     : editor === "browse" ? <div className="bot-templates">
       <input type="search" aria-label="搜索模板" placeholder="搜索模板、角色或模型" value={search}
         onKeyDown={event => {
