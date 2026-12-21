@@ -134,7 +134,10 @@ it("单项排行仅保留对象和数值，核对标识不查询，维度为空�
   const ids = list.getByRole("button", { name: "显示完整标识" });
   fireEvent.click(ids);
   expect(ids).toHaveAttribute("aria-pressed", "true");
-  expect(list.getByText("abcdef012345")).toBeVisible();
+  const fullID = list.getByText("abcdef012345");
+  expect(fullID).toBeVisible();
+  fullID.focus();
+  expect(fullID).toHaveFocus();
   fireEvent.click(ids);
   expect(list.queryByText("abcdef012345")).toBeNull();
   fireEvent.change(list.getByLabelText("排行维度"), { target: { value: "task" } });

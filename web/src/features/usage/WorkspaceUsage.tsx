@@ -183,10 +183,10 @@ function Ranking({ rankings, dimension, selected, onSwitch, onSelect }: {
             title={row.id || undefined} onClick={() => onSelect(row)}>
             {multiple && <span className="ranking-place">{index + 1}</span>}
             <span>{name}{source && <small>{source}</small>}</span>
-            <strong>{count(tokens)}</strong>
+            <strong data-long={count(tokens).length > 12 || undefined}>{count(tokens)}</strong>
             {multiple && <span className="usage-track" aria-hidden="true"><i style={{ width: `${max ? tokens / max * 100 : 0}%` }} /></span>}
           </button>
-          {showIDs && row.id && row.id !== name && <code>{row.id}</code>}
+          {showIDs && row.id && row.id !== name && <code tabIndex={0}>{row.id}</code>}
         </li>;
       })}</ol>}
   </section>;
