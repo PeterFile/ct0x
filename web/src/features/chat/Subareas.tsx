@@ -104,7 +104,7 @@ export function SubareaEntry({ task, context, preview }: { task: Task; context: 
         </>}
         <span data-state={taskStatusState(task)}><TaskMark task={task} /> {taskStatusLabel(task)}</span>
         {context.readOnly && <span className="subarea-readonly">只读</span>}
-        {!!unread && <span className="subarea-unread" aria-label={unread + " 条未读"}>{unread}</span>}
+        {!!unread && <span className="subarea-unread" aria-label={unread + " 条未读"}>未读 {unread}</span>}
       </button>
       {!preview && context.onDetails && <button type="button" className="subarea-details"
         aria-label="查看任务详情" data-tip="查看任务详情" onClick={() => context.onDetails?.(task.id)}>
