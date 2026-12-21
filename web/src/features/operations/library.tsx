@@ -255,7 +255,7 @@ function ProvenanceFields({ scope, context }: { scope: Scope; context: PanelCont
 }
 
 function ExperienceDetails({ item, path, context, write }: ViewProps & { item: ProjectExperience; path: string }) {
-  const scope: Scope = { project_id: item.project_id, channel_id: item.channel_id };
+  const scope = { project_id: item.project_id, channel_id: item.channel_id };
   return <>
     <ExperienceEvidence item={item} context={context} scope={scope} />
     <ShareExperience item={item} scope={scope} path={path} context={context} write={write} />

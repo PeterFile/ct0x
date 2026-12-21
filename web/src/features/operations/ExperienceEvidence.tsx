@@ -12,7 +12,7 @@ function EvidenceTime({ at }: { at: string }) {
   </button>;
 }
 
-type SourceProps = { context: PanelContext; scope: Scope };
+type SourceProps = { context: PanelContext; scope: Required<Scope> };
 
 function ExperienceReport({ context, scope, label, task, report }: SourceProps & {
   label: string; task: string; report: string;
