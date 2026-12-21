@@ -6,14 +6,15 @@ import { formatDateTime, formatShortDateTime } from "../../ui/format";
 import type { CompactionRecord, Scope, Session, SessionContext, SessionWindow } from "../../api/types";
 import { totalTokens, type UsageReport, type UsageRow } from "../../api/usage";
 import { count, UsageRecords, UsageSummary } from "../usage/UsageFacts";
-import { badgeTone, channelPath, Data, id, query, TechnicalFacts, timestamp, usePage, useRead, type PanelContext, type Write } from "./shared";
+import { badgeTone, channelPath, Data, id, query, TechnicalFacts, usePage, useRead, type PanelContext, type Write } from "./shared";
 import { SidebarLogs } from "./SessionLogs";
 import "./sessions.css";
 
 const compactionStates = { idle: "未请求", requested: "已请求，等待回执", completed: "已完成", failed: "失败", replaced: "已建立替代会话" };
-const triggers = { manual: "手动压缩", automatic: "自动压缩" };
+const triggers = { manual: "手动", automatic: "自动" };
 const modes = { native: "原生压缩", structured: "结构化摘要" };
 const basis = { sampled: "实测", estimated: "估算" };
+const clockTime = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 const ratio = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 1 });
 
 function amount(tokens?: number) {
@@ -56,30 +57,52 @@ function WindowMeter({ data, loading, error, retry }: {
   </section>;
 }
 
+function SampleTime({ sample, shared }: { sample: SessionWindow; shared?: boolean }) {
+  return <small className="measurement-time">
+    {shared && "两次采样均为"}{basis[sample.basis] ?? "依据未知"} <SessionTime at={sample.observed_at} />
+  </small>;
+}
+
 function Measurement({ label, sample }: { label: string; sample?: SessionWindow }) {
   return <div>
-    <dt>{label}</dt>
-    <dd>{amount(sample?.latest_tokens)}</dd>
-    {sample && <small>{basis[sample.basis]} · {timestamp(sample.observed_at)}</small>}
+    <dt>{label} Token</dt>
+    <dd>{amount(reading(sample?.latest_tokens))}</dd>
+    {sample && <dd><SampleTime sample={sample} /></dd>}
+  </div>;
+}
+
+function CompactionReadings({ entry }: { entry: CompactionRecord }) {
+  const { before, first_after: after } = entry;
+  const completed = entry.state === "completed" && !entry.unknown;
+  if (!before && !(completed && after)) return null;
+  const shared = completed && before && after && basis[before.basis] && before.basis === after.basis &&
+    before.observed_at === after.observed_at && new Date(before.observed_at).getUTCFullYear() > 1;
+  return <div className="compaction-readings" data-shared={shared || undefined}>
+    <dl className="session-stats">
+      <Measurement label="压缩前" sample={before} />
+      {completed && <Measurement label="后续首轮" sample={after} />}
+    </dl>
+    {shared && <SampleTime sample={before} shared />}
   </div>;
 }
 
 function Compaction({ entry }: { entry: CompactionRecord }) {
   const stateKey = entry.unknown ? "unknown" : entry.state;
-  const state = entry.unknown ? "终态未知" : compactionStates[entry.state];
+  const state = entry.unknown ? "终态未知" : compactionStates[entry.state] ?? "状态未知";
+  const trigger = entry.trigger && triggers[entry.trigger];
+  const mode = entry.mode && modes[entry.mode];
   return <li>
     <div className="session-line">
-      <strong>{entry.trigger ? triggers[entry.trigger] : "触发方式未知"}</strong>
-      {entry.mode && <small>{modes[entry.mode]}</small>}
+      <strong>{trigger || "触发方式未知"}{mode ? " · " + mode : trigger && "压缩"}</strong>
       <span className="ui-badge" data-state={stateKey} data-tone={badgeTone(stateKey)}>{state}</span>
     </div>
-    <p className="session-note">请求于 {timestamp(entry.requested_at)}</p>
-    {entry.native_failed_at && <p className="session-note">原生压缩失败 · {timestamp(entry.native_failed_at)}</p>}
-    {entry.finished_at && <p className="session-note">结束于 {timestamp(entry.finished_at)}</p>}
-    {(entry.before || entry.first_after) && <dl className="session-stats">
-      <Measurement label="压缩前 Token" sample={entry.before} />
-      {entry.state === "completed" && <Measurement label="后续首轮 Token" sample={entry.first_after} />}
-    </dl>}
+    <div className="compaction-times">
+      <span>请求 <SessionTime at={entry.requested_at} /></span>
+      {entry.native_failed_at && <span className="compaction-interruption">原生压缩失败 <SessionTime at={entry.native_failed_at}
+        sameDayAs={entry.requested_at} /></span>}
+      {entry.finished_at && <span>结束 <SessionTime at={entry.finished_at} sameDayAs={entry.requested_at} /></span>}
+    </div>
+    <CompactionReadings entry={entry} />
   </li>;
 }
 
@@ -153,7 +176,8 @@ function compactionNote({ compaction_state: state, compaction_error: reason }: S
 function SessionDetail({ session, target, path, context, write }: {
   session: Session; target: string; path: string; context: PanelContext; write: Write;
 }) {
-  const history = usePage<CompactionRecord, SessionContext>(context, path + "/context?limit=10", undefined, true);
+  const history = usePage<CompactionRecord, SessionContext>(context, path + "/context?limit=10", undefined, true,
+    "下一页历史", "回到历史首页");
   const mismatch = history.data && history.data.session_id !== session.id;
   const verified = mismatch ? undefined : history.data;
   const pending = session.compaction_state === "requested";
@@ -186,8 +210,9 @@ function SessionDetail({ session, target, path, context, write }: {
       <details hidden={!verified?.items.length && !history.before && !verified?.next_cursor} open={showHistory}
         onToggle={event => setShowHistory(event.currentTarget.open)}>
         <summary>压缩历史</summary>
-        <ol>{verified?.items.map(entry => <Compaction key={entry.request_id} entry={entry} />)}</ol>
-        {mismatch ? history.before && <button type="button" onClick={history.first}>回到第一页</button> : history.controls}
+        {!!verified?.items.length && <ol>{verified.items.map(entry => <Compaction key={entry.request_id} entry={entry} />)}</ol>}
+        {verified && !verified.items.length && !history.loading && <p className="session-note">本页没有压缩记录。</p>}
+        {mismatch ? history.before && <button type="button" onClick={history.first}>回到历史首页</button> : history.controls}
       </details>
     </section>
     <TechnicalFacts rows={[
@@ -201,12 +226,13 @@ function SessionDetail({ session, target, path, context, write }: {
   </article>;
 }
 
-function SessionTime({ at, short }: { at: string; short?: boolean }) {
+function SessionTime({ at, short, sameDayAs }: { at: string; short?: boolean; sameDayAs?: string }) {
   const date = new Date(at);
-  if (!(date.getUTCFullYear() > 1)) return <span>时间未知</span>;
-  const label = short ? formatDateTime(at) + " · " + at : at;
+  if (!(date.getUTCFullYear() > 1)) return <span>时间未检测</span>;
+  const clock = sameDayAs && new Date(sameDayAs).toDateString() === date.toDateString();
+  const label = short || clock ? formatDateTime(at) + " · " + at : at;
   return <button type="button" className="button-link session-time" data-tip={label} data-tip-on-click aria-description={label}>
-    <time dateTime={at}>{short ? formatShortDateTime(at) : formatDateTime(at)}</time>
+    <time dateTime={at}>{short ? formatShortDateTime(at) : clock ? clockTime.format(date) : formatDateTime(at)}</time>
   </button>;
 }
 

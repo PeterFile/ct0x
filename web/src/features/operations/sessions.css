@@ -307,6 +307,8 @@
   margin: 0;
   padding: 0 0 0 6px;
 }
+.session-history ol:has(> :only-child), .session-history li:only-child { padding-inline-start: 0; }
+.session-history li:only-child::before { display: none; }
 .session-history li {
   position: relative;
   padding: 0 0 12px 14px;
@@ -333,8 +335,33 @@
 }
 .session-history .session-note { margin-top: var(--space-1); }
 .session-history .session-stats {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin-top: var(--space-2);
+  grid-template-columns: minmax(0, 1fr);
+}
+.compaction-times, .measurement-time {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+  font-variant-numeric: tabular-nums;
+}
+.compaction-times { margin-top: 2px; font-size: var(--text-meta); color: var(--color-secondary); }
+.compaction-times > span { min-width: 0; }
+.compaction-times .compaction-interruption { flex-basis: 100%; color: var(--color-warning); }
+.ops .session-history .session-time { color: inherit; font-weight: var(--weight-normal); min-height: 24px; }
+.ops .session-history .session-time:is(:hover, :focus-visible) { color: var(--color-heading); }
+.compaction-readings { container: readings / inline-size; margin-top: var(--space-2); }
+.compaction-readings .measurement-time { font-size: var(--text-meta); color: var(--color-muted); }
+.compaction-readings .session-stats dd + dd { margin-top: 0; }
+.compaction-readings > .measurement-time { display: none; }
+@container readings (width >= 19rem) {
+  .session-history .session-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .compaction-readings[data-shared] .session-stats dd + dd { display: none; }
+  .compaction-readings[data-shared] > .measurement-time { display: flex; }
+}
+@media (pointer: coarse) {
+  .ops .session-history .session-time,
+  .session-history .button-row button,
+  .ops .session-detail .session-history > details > summary { min-height: 44px; }
 }
 .session-detail > .technical-facts {
   padding-top: 8px;

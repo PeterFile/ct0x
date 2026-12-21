@@ -40,6 +40,10 @@ async page => {
   await history.getByText("压缩历史", { exact: true }).click();
   await history.getByText("42,000", { exact: true }).waitFor();
   await history.getByText("13,000", { exact: true }).waitFor();
+  const original = history.getByRole("listitem").first();
+  if (await original.locator(".compaction-times time").first().getAttribute("datetime") !== data.items[0].requested_at ||
+      await original.locator(".compaction-times time").last().getAttribute("datetime") !== data.items[0].finished_at ||
+      !(await original.innerText()).includes("后续首轮 Token")) throw Error("压缩起止时间或采样标签与请求不符");
   const usage = panel.getByRole("region", { name: "累计消耗" });
   const response = await ledger;
   const report = await response.json();

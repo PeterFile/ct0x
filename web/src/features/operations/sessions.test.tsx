@@ -250,6 +250,62 @@ it("只请求当前选择的会话，缺失窗口不能沿用上一会话的占�
   expect(screen.queryByText("70")).toBeNull();
 });
 
+it("历史只合并同依据同原始时间的前后采样，保留跨日、缺失和终态未知", async () => {
+  const start = "2026-11-18T08:12:15";
+  const same = "2026-11-18T08:12:16";
+  const end = "2026-11-19T08:12:17";
+  const entry = { requested_at: start, state: "completed", trigger: "automatic", mode: "native", before: sample,
+    first_after: { ...sample, latest_tokens: 0 }, finished_at: same };
+  const items = [
+    { ...entry, request_id: "a" }, { ...entry, request_id: "b", native_failed_at: same, finished_at: end, first_after: { ...sample, basis: "estimated" } },
+    { ...entry, request_id: "c", first_after: { ...sample, observed_at: "2026-11-18T04:12:15.000Z" } },
+    { ...entry, request_id: "d", first_after: undefined }, { ...entry, request_id: "e", before: undefined },
+    { ...entry, request_id: "f", requested_at: "unknown", unknown: true },
+  ];
+  const api = async (url: string) => url === path ? { items: [base] } :
+    url === firstUsage ? report : { items, session_id: base.id };
+  render(<OperationsPanel section="sessions" scope={scope} members={[]} request={api as ApiRequest} revision={0} />);
+  fireEvent.click(await screen.findByText("压缩历史"));
+  const rows = within(screen.getByRole("region", { name: "压缩历史" })).getAllByRole("listitem");
+  expect(rows).toHaveLength(6);
+  expect(rows[0]).toHaveTextContent("自动 · 原生压缩");
+  expect(rows[0]).toHaveTextContent("两次采样均为实测");
+  expect(rows.slice(1).every(row => !row.textContent!.includes("两次采样"))).toBe(true);
+  const times = (row: HTMLElement) => [...row.querySelectorAll(".compaction-times time")].map(node => node.textContent);
+  expect(times(rows[0])).toEqual(["2026/11/18 08:12:15", "08:12:16"]);
+  expect(times(rows[1])).toEqual(["2026/11/18 08:12:15", "08:12:16", "2026/11/19 08:12:17"]);
+  expect(rows[0].querySelector(".compaction-times time:last-of-type")?.parentElement).toHaveAttribute("aria-description", start);
+  expect(rows[1]).toHaveTextContent("原生压缩失败");
+  expect(rows[1]).toHaveTextContent("估算");
+  expect(rows[3]).toHaveTextContent("后续首轮 Token未知");
+  expect(rows[4]).toHaveTextContent("压缩前 Token未知");
+  expect(rows[4]).toHaveTextContent("后续首轮 Token0");
+  expect(rows[5]).toHaveTextContent("终态未知");
+  expect(rows[5]).toHaveTextContent("时间未检测");
+  expect(rows[5]).not.toHaveTextContent("后续首轮");
+});
+
+it("归档会话压缩后页为空仍可回到本代历史首页", async () => {
+  const api = vi.fn(async (url: string) => {
+    if (url === path) return { items: [{ ...base, archived_at: at }] };
+    if (url === firstUsage) return report;
+    const items = url.includes("before=") ? [] : [{ request_id: "one", state: "failed", trigger: "manual", requested_at: at }];
+    return { items, next_cursor: "page+1", session_id: base.id };
+  });
+  render(<OperationsPanel section="sessions" scope={scope} members={[]} request={api as ApiRequest} revision={0} />);
+  fireEvent.click(await screen.findByText("压缩历史"));
+  fireEvent.click(screen.getByRole("button", { name: "下一页历史" }));
+  expect(await screen.findByText("本页没有压缩记录。")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "下一页历史" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "回到历史首页" }));
+  expect(await screen.findByText("手动压缩")).toBeVisible();
+  expect(api.mock.calls.filter(([url]) => url.includes("/context")).map(([url]) => url)).toEqual([
+    path + "/first/context?limit=10", path + "/first/context?limit=10&before=page%2B1", path + "/first/context?limit=10",
+  ]);
+  expect(api.mock.calls.filter(([url]) => url.includes("/usage"))).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "请求压缩会话" })).toBeNull();
+});
+
 it("按真实回执区分零值、缺失峰值、替代、失败和等待对账", async () => {
   const request = vi.fn(async (url: string) => {
     if (url === path) return { items: [{ ...base, compaction_state: "requested", compaction_error: "等待对账" }] };
@@ -272,12 +328,12 @@ it("按真实回执区分零值、缺失峰值、替代、失败和等待对账"
   expect(screen.getByText("采样时间").nextElementSibling?.querySelector("time")).toHaveAttribute("datetime", sample.observed_at);
   const history = within(screen.getByRole("region", { name: "压缩历史" }));
   expect(history.getByText("终态未知")).toBeVisible();
-  expect(history.getByText("触发方式未知")).toBeVisible();
+  expect(history.getByText("触发方式未知 · 原生压缩")).toBeVisible();
   expect(history.getByText("42,000")).toBeVisible();
   expect(screen.queryByRole("button", { name: "请求压缩会话" })).toBeNull();
-  fireEvent.click(history.getByRole("button", { name: "下一页" }));
+  fireEvent.click(history.getByRole("button", { name: "下一页历史" }));
   expect(await history.findByText("已建立替代会话")).toBeVisible();
-  expect(history.getByText("自动压缩")).toBeVisible();
+  expect(history.getByText("自动 · 结构化摘要")).toBeVisible();
   expect(history.getByText(/原生压缩失败/)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "建立替代会话并继续" }));
   await waitFor(() => expect(request).toHaveBeenCalledWith(path + "/first/recover-compaction", { method: "POST", body: null }));
