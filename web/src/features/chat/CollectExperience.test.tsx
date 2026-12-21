@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { stubDialogMethods } from "../../test/dialog";
 import type { Message } from "../../api/types";
-import { CollectExperience } from "./CollectExperience";
+import { ExperienceSelection } from "./CollectExperience";
 
 const items = ["用户原话", "保留列顺序", "无关讨论"].map((content, index): Message => ({
   project_id: "project", channel_id: "channel", sender_id: "user", source_kind: "local_user_chat",
@@ -22,12 +22,13 @@ it("只收录勾选的原话，取消不保存也不产生待答", async () => {
   stubDialogMethods();
   const save = vi.fn(async (_path: string, options: RequestInit) => receipt(JSON.parse(String(options.body)).original_message_id));
   vi.stubGlobal("fetch", save);
-  render(<CollectExperience message={items[1]} items={items} />);
-  const open = screen.getByRole("button", { name: "收录项目经验" });
-  fireEvent.click(open);
+  const close = vi.fn();
+  const first = render(<ExperienceSelection message={items[1]} items={items} close={close} />);
   fireEvent.click(screen.getByRole("button", { name: "取消" }));
+  await waitFor(() => expect(close).toHaveBeenCalledOnce());
   expect(save).not.toHaveBeenCalled();
-  fireEvent.click(open);
+  first.unmount();
+  render(<ExperienceSelection message={items[1]} items={items} close={close} />);
   expect(screen.getByRole("checkbox", { name: /保留列顺序/ })).toBeChecked();
   fireEvent.click(screen.getByRole("checkbox", { name: /用户原话/ }));
   fireEvent.click(screen.getByRole("button", { name: /确认收录/ }));
@@ -48,8 +49,7 @@ it("中途被拒绝时锁住成功项，保留待选范围，重试从未保存�
     .mockResolvedValueOnce(Response.json({ error: { message: "没有权限" } }, { status: 403 }))
     .mockResolvedValueOnce(receipt("1")).mockResolvedValueOnce(receipt("2"));
   vi.stubGlobal("fetch", save);
-  render(<CollectExperience message={items[1]} items={items} />);
-  fireEvent.click(screen.getByRole("button", { name: "收录项目经验" }));
+  render(<ExperienceSelection message={items[1]} items={items} close={vi.fn()} />);
   const checks = screen.getAllByRole("checkbox");
   expect(checks[1]).toHaveFocus();
   fireEvent.click(checks[0]);
@@ -73,8 +73,7 @@ it("相同原话按来源区分，未知和错配回执都不增加成功数，�
   const save = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(receipt("0"))
     .mockResolvedValueOnce(receipt("1"));
   vi.stubGlobal("fetch", save);
-  render(<CollectExperience message={same[1]} items={same} label={item => "成员" + item.id} />);
-  fireEvent.click(screen.getByRole("button", { name: "收录项目经验" }));
+  render(<ExperienceSelection message={same[1]} items={same} label={item => "成员" + item.id} close={vi.fn()} />);
   const item = screen.getByRole("checkbox", { name: /成员1.*#2/ });
   expect(item).toBeChecked();
   const confirm = screen.getByRole("button", { name: "确认收录 1 条" });

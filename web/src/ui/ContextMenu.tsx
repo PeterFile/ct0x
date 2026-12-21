@@ -25,12 +25,13 @@ export type ContextMenuProps = {
   heading?: string;
   groups: readonly ContextMenuGroup[];
   anchor?: HTMLElement | null;
+  avoid?: HTMLElement;
   onClose: (reason: ContextMenuCloseReason) => void;
 };
 
 const viewportMargin = 8;
 
-export function ContextMenu({ x, y, label, heading, groups, anchor, onClose }: ContextMenuProps) {
+export function ContextMenu({ x, y, label, heading, groups, anchor, avoid, onClose }: ContextMenuProps) {
   const visibleGroups = groups.filter(group => group.length > 0);
   const hasItems = visibleGroups.length > 0;
   const menuRef = useRef<HTMLDivElement>(null);
@@ -48,8 +49,15 @@ export function ContextMenu({ x, y, label, heading, groups, anchor, onClose }: C
       const { width, height } = menu.getBoundingClientRect();
       const rawLeft = x + width + viewportMargin > window.innerWidth ? x - width : x;
       const rawTop = y + height + viewportMargin > window.innerHeight ? y - height : y;
-      const left = Math.min(Math.max(viewportMargin, rawLeft), Math.max(viewportMargin, window.innerWidth - width - viewportMargin));
-      const top = Math.min(Math.max(viewportMargin, rawTop), Math.max(viewportMargin, window.innerHeight - height - viewportMargin));
+      let left = Math.min(Math.max(viewportMargin, rawLeft), Math.max(viewportMargin, window.innerWidth - width - viewportMargin));
+      let top = Math.min(Math.max(viewportMargin, rawTop), Math.max(viewportMargin, window.innerHeight - height - viewportMargin));
+      const rect = avoid?.getBoundingClientRect();
+      if (rect && left < rect.right && top < rect.bottom && left + width > rect.left && top + height > rect.top) {
+        if (rect.right + width + 2 * viewportMargin <= window.innerWidth) left = rect.right + viewportMargin;
+        else if (rect.bottom + height + 2 * viewportMargin <= window.innerHeight) top = rect.bottom + viewportMargin;
+        else if (rect.top >= height + 2 * viewportMargin) top = rect.top - height - viewportMargin;
+        else if (rect.left >= width + 2 * viewportMargin) left = rect.left - width - viewportMargin;
+      }
       menu.style.position = "fixed";
       menu.style.left = `${left}px`;
       menu.style.top = `${top}px`;
@@ -90,7 +98,7 @@ export function ContextMenu({ x, y, label, heading, groups, anchor, onClose }: C
       window.removeEventListener("resize", onDismiss);
       window.removeEventListener("blur", onDismiss);
     };
-  }, [hasItems, x, y, anchor]);
+  }, [hasItems, x, y, anchor, avoid]);
 
   if (!hasItems) return null;
 

@@ -1013,7 +1013,7 @@ it("只有真实步骤才显示摘要，点击直达本轮追踪，错配时允�
   await screen.findByText("无法核对本轮步骤。");
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByText("读取表头")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "重试" }));
+  fireEvent.click(screen.getByRole("button", { name: "重试读取追踪" }));
   const dialog = await screen.findByRole("dialog", { name: "追踪" }, { timeout: 5000 });
   await within(dialog).findByRole("button", { name: /读取表头.*表头.csv/ });
   expect(dialog).toHaveTextContent("林青");
@@ -1021,6 +1021,7 @@ it("只有真实步骤才显示摘要，点击直达本轮追踪，错配时允�
   expect(dialog).not.toHaveTextContent(/private-|继续讨论/);
   fireEvent.click(within(dialog).getByRole("button", { name: "关闭追踪" }));
   expect(screen.queryByRole("dialog")).toBeNull();
+  expect(summary).toHaveFocus();
   expect(summary.closest("article")).not.toHaveTextContent(/读取表头|表头.csv|private-/);
   const path = "/api/v1/me/agent-runs/finished";
   expect(read.mock.calls.slice(1).map(([url]) => url)).toEqual([path, path, path + "/trace"]);
@@ -1219,6 +1220,23 @@ it("右键消息打开分组上下文菜单并仅暴露已有操作", async () =
     onOpenTask={onOpenTask} onDecision={onDecision} />);
   const rows = await screen.findAllByRole("article");
 
+  const trigger = within(rows[0]).getByRole("button", { name: "消息操作" });
+  fireEvent.keyDown(trigger, { key: "F10", shiftKey: true, isComposing: true });
+  expect(screen.queryByRole("menu", { name: "消息操作" })).toBeNull();
+  expect(within(rows[0]).queryByRole("button", { name: "收录项目经验" })).toBeNull();
+  expect(within(rows[0]).queryByRole("button", { name: "同步到子区" })).toBeNull();
+  fireEvent.click(trigger);
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+  const tap = screen.getByRole("menu", { name: "消息操作" });
+  expect(within(tap).getByRole("menuitem", { name: "回复" })).toHaveFocus();
+  fireEvent.keyDown(tap, { key: "Escape" });
+  expect(trigger).toHaveFocus();
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  fireEvent.keyDown(trigger, { key: "F10", shiftKey: true });
+  const keyboard = screen.getByRole("menu", { name: "消息操作" });
+  expect(within(keyboard).getByRole("menuitem", { name: "同步到子区" })).toBeVisible();
+  fireEvent.keyDown(keyboard, { key: "Escape" });
+  expect(trigger).toHaveFocus();
   fireEvent.contextMenu(rows[0], { clientX: 50, clientY: 50 });
   expect(rows[0]).toHaveAttribute("data-menu-open", "true");
   const localMenu = screen.getByRole("menu", { name: "消息操作" });
@@ -1247,7 +1265,7 @@ it("右键消息打开分组上下文菜单并仅暴露已有操作", async () =
   const dialog = screen.getByRole("dialog", { name: "收录项目经验" });
   expect(dialog).toBeVisible();
   fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
-  await waitFor(() => expect(within(rows[1]).getByRole("button", { name: "收录项目经验" })).toHaveFocus());
+  await waitFor(() => expect(within(rows[1]).getByRole("button", { name: "消息操作" })).toHaveFocus());
 
   fireEvent.contextMenu(rows[2], { clientX: 70, clientY: 70 });
   expect(within(screen.getByRole("menu", { name: "消息操作" })).getAllByRole("menuitem").map(item => item.textContent))

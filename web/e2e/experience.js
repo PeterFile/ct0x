@@ -54,11 +54,14 @@ async page => {
   const original = page.getByRole("region", { name: "消息时间线" }).locator(`article[data-message="${originalId}"]`);
   await button("返回主频道").waitFor();
   await original.hover();
-  await original.getByRole("button", { name: "收录项目经验" }).click();
+  const open = original.getByRole("button", { name: "消息操作" });
+  await open.click();
+  await page.getByRole("menuitem", { name: "收录项目经验" }).click();
   const dialog = page.getByRole("dialog", { name: "收录项目经验" });
   await dialog.getByRole("button", { name: "取消" }).click();
   await original.hover();
-  await original.getByRole("button", { name: "收录项目经验" }).click();
+  await open.press("Shift+F10");
+  await page.getByRole("menuitem", { name: "收录项目经验" }).click();
   await dialog.getByRole("checkbox", { name: /确认适用旧导出器/ }).check();
   await page.screenshot({ path: "collect-experience.png" });
   await dialog.getByRole("button", { name: /确认收录/ }).click();

@@ -105,7 +105,6 @@
   --radius-control: 7px;
   --radius-overlay: 10px;
   --radius-pill: 999px;
-  --shadow-sm: 0 2px 8px rgb(0 0 0 / 34%);
   --overlay-shadow: 0 10px 28px rgb(0 0 0 / 56%), 0 0 0 1px rgb(255 255 255 / 7%);
   --shadow-modal: 0 24px 64px rgb(0 0 0 / 72%), 0 0 0 1px rgb(255 255 255 / 9%);
   --backdrop-scrim: rgb(4 4 6 / 74%);

@@ -1796,7 +1796,7 @@ it("同版答复等待回执时只计入写入待确认，旧版写入不遮挡�
   expect(await screen.findByRole("status", { name: "待我处理：1" })).toBeVisible();
   expect(screen.getByRole("status", { name: "写入待确认：2" })).toBeVisible();
   expect(screen.getByRole("button", { name: "频道侧栏" })).not.toHaveTextContent("1");
-  expect(screen.queryByRole("button", { name: "查看待决事项" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /查看待决事项/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "收件箱" }));
   const cards = await within(screen.getByRole("dialog", { name: "收件箱" })).findAllByRole("article");
   expect(within(cards.find(c => c.closest('[aria-label="支付"]'))!).getByRole("button", { name: "重试原答复" })).toBeEnabled();
