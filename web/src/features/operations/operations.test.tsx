@@ -479,8 +479,9 @@ describe("运维面板出站请求", () => {
     });
     render(<OperationsPanel section="reconcile" revision={0} members={[]} request={request as ApiRequest} />);
     const held = await screen.findByText("缺少可核验的进程身份，已有执行锁会保留。");
-    expect(within(held.closest("article") as HTMLElement).queryByText("崩溃对账")).toBeNull();
-    fireEvent.click(await screen.findByText("崩溃对账"));
+    expect(within(held.closest("article") as HTMLElement).queryByText("核对未知结果")).toBeNull();
+    expect(await screen.findByText("先核验进程，可能直接结算并释放执行锁")).toBeVisible();
+    fireEvent.click(screen.getByText("核对未知结果"));
     fireEvent.click(screen.getByRole("button", { name: "一级对账 · 核验进程" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("核对原生执行变更");
     expect(screen.getByText("变更1.txt")).toBeVisible();
@@ -501,6 +502,38 @@ describe("运维面板出站请求", () => {
       process, mode: "secondary_write_hash_confirmed", native_revision: "r2",
     } });
     expect(screen.queryByRole("button", { name: "确认二级对账" })).toBeNull();
+  });
+
+  it("核对时验证目标和实际结算状态，离开待核对列表仍保留审计回执", async () => {
+    const process = { pid: 33, pgid: 33, started_at: created_at, boot_id: "boot" };
+    const attempt = { ...scope, id: "attempt", task_id: "task", actor_id: "a", state: "unknown", updated_at: created_at, process };
+    let stage = 0;
+    const request = stub({
+      "GET /api/v1/me/unknown-attempts": () => ({ ...empty, items: stage === 3 ? [] : [attempt] }),
+      ["POST " + project + "/attempts/attempt/reconcile"]: () => {
+        stage++;
+        return { attempt: { ...attempt, id: stage === 1 ? "other" : "attempt", state: stage === 2 ? "unknown" : "failed_reconciled" }, audit_id: "receipt" };
+      },
+    });
+    render(<OperationsPanel section="reconcile" revision={0} members={[]} request={request as ApiRequest}
+      attemptSubject={() => ({ project: "设计", task: "导出", actor: "小林" })} />);
+    expect(await screen.findByRole("heading", { name: "设计 · 导出 · 小林" })).toBeVisible();
+    fireEvent.click(screen.getByText("核对未知结果"));
+    expect(screen.getByText(/一级核验通过将结算本次运行并释放执行锁/)).toBeVisible();
+    fireEvent.click(screen.getByText("进程诊断"));
+    fireEvent.click(screen.getByText("进程启动时间").nextElementSibling!.querySelector("button")!);
+    expect(screen.getByText(created_at)).toBeVisible();
+    for (let i = 0; i < 2; i++) {
+      fireEvent.click(screen.getByRole("button", { name: "一级对账 · 核验进程" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("未收到对应执行的结算回执");
+      expect(screen.queryByText("receipt")).toBeNull();
+    }
+    fireEvent.click(screen.getByRole("button", { name: "一级对账 · 核验进程" }));
+    await screen.findByText("没有待对账的执行。");
+    expect(screen.getByText("执行 attempt · 对账后确认失败")).toBeVisible();
+    fireEvent.click(screen.getByText("查看技术标识"));
+    expect(screen.getByText("receipt")).toBeVisible();
+    expect(stage).toBe(3);
   });
 
   it("会话只显示服务端确认的压缩状态，并按 SSE 修订读取", async () => {

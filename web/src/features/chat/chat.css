@@ -305,16 +305,6 @@
   color: var(--color-waiting);
   padding: 4px 2px 6px;
 }
-.composer-arranging::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .composer-arranging::before { animation: live-dot 1.2s infinite ease-in-out; }
-}
 .message-route[data-queue="queued"], .message-route[data-status="pending"] { color: var(--color-waiting); }
 .message-route[data-status="unavailable"] { color: var(--color-danger); }
 .message-task, .message-decision {
@@ -1181,3 +1171,15 @@
 }
 .task-footer .discussion-composer { padding-inline: 10px; }
 .task-footer .composer-context { max-height: 23dvh; overflow-y: auto; }
+
+.send-new-label { display: none; }
+.discussion-composer:has(.live-steer:enabled) .composer-line > .composer-send:has(.send-new-label) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  padding: 0 8px;
+  gap: 3px;
+  font-size: var(--text-meta);
+}
+.discussion-composer:has(.live-steer:enabled) .send-new-label { display: inline; }

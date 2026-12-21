@@ -250,7 +250,8 @@ async (page, checkAvatarFrames) => {
   await steps.getByText(lint, { exact: true }).waitFor();
   if (await steps.evaluate(node => node.scrollWidth > node.clientWidth)) throw new Error("窄屏工具进度横向溢出");
   await steps.getByText("失败", { exact: true }).waitFor();
-  await steps.getByText("1 项失败", { exact: true }).waitFor();
+  await dialog.getByRole("status").getByText("1 项失败", { exact: true }).waitFor();
+  if (await steps.locator(".live-successes > summary").getByText("1 项失败").count()) throw Error("失败项被归入成功组");
   if ((await dialog.innerText()).includes("private-")) throw new Error("实时步骤公开了内部工具标识");
   await page.screenshot({ path: "mobile/live-dialog.png" });
   await fixture("advance");

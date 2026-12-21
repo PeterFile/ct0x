@@ -4,7 +4,7 @@ import { Avatar, MemberName } from "../../Avatar";
 import { formatDateTime, statusTone } from "../../ui/format";
 import { PeoplePicker, type Choice, type Person } from "./PeoplePicker";
 import type { TaskDrafts } from "./task-draft";
-import type { Decision, ErrorResponse, Member, Page, Scope, Task } from "../../api/types";
+import type { Decision, ErrorResponse, Member, Page, Scope, Task, UnknownAttempt } from "../../api/types";
 
 type MessageOrigin = { project_id: string; channel_id: string; message_id: string };
 
@@ -16,6 +16,7 @@ export type ApiRequest = <T>(path: string, options?: {
 }) => Promise<T>;
 
 export interface PanelContext {
+  attemptSubject?: (attempt: UnknownAttempt) => { project?: string; task?: string; actor?: string };
   scope?: Scope;
   terminalLocation?: string;
   sessionTasks?: ReadonlyMap<string, Task>;
@@ -304,8 +305,8 @@ export function timestamp(iso?: string | null, empty = "未检测"): ReactNode |
   return <time dateTime={iso} title={iso}>{formatDateTime(iso, empty)}</time>;
 }
 
-export function TechnicalFacts({ rows }: Parameters<typeof Facts>[0]) {
-  return <details className="technical-facts"><summary>查看技术标识</summary>
+export function TechnicalFacts({ rows, label = "查看技术标识" }: Parameters<typeof Facts>[0] & { label?: string }) {
+  return <details className="technical-facts"><summary>{label}</summary>
     <Facts rows={rows.map(([label, item]) => [
       label,
       (typeof item === "string" && item !== "") || typeof item === "number" ? <code>{item}</code> : item,

@@ -16,8 +16,9 @@ export function ActiveAvatar({ member, id, name, size }: { member?: Member; id: 
   const work = useContext(MemberWork);
   const action = actions.get(id) ?? fallback;
   const hint = name + " · " + (action.detail ?? action.label);
-  if (member && member.id === id && work) return <MemberMenu member={member} activity={action} live={{ hint, size }} onRecipient={() => work.onMention(id)} />;
-  return <span className="active-avatar" role="img" aria-label={hint} data-tip={hint} data-action={hint} tabIndex={0}>
+  const tip = name + " · 整体活动 · " + (action.detail ?? action.label);
+  if (member && member.id === id && work) return <MemberMenu member={member} activity={action} live={{ hint, size, tip }} onRecipient={() => work.onMention(id)} />;
+  return <span className="active-avatar" role="img" aria-label={hint} aria-description="成员整体活动" data-tip={tip} data-action={hint} tabIndex={0}>
     <Avatar id={id} mood={action.mood} size={size} />
   </span>;
 }
@@ -43,7 +44,7 @@ type MenuProps = {
   profileLabel?: string;
   member: Member; onRecipient: () => void; activity?: MemberAction;
   size?: number;
-  live?: { hint: string; size?: number };
+  live?: { hint: string; tip: string; size?: number };
   nameTrigger?: ReactNode;
   className?: string;
 };
@@ -57,7 +58,7 @@ function MemberMenu({ member, onRecipient, activity, size, live, nameTrigger, cl
   const menu = useRef<HTMLDivElement>(null);
   const name = member.name?.trim() || "成员";
   const identity = member.role ? `${name} · ${member.role}` : name;
-  const hint = live?.hint ?? activity?.detail ?? activity?.label;
+  const hint = live?.tip ?? activity?.detail ?? activity?.label;
   const enabled = !!profileLabel || member.status === "active";
   const canMention = member.status === "active" && !work?.readOnly && !member.task_id;
 
@@ -128,7 +129,7 @@ function MemberMenu({ member, onRecipient, activity, size, live, nameTrigger, cl
   }}>
     <button type="button" className={isName ? "member-name-trigger" : live ? "active-avatar" : "member-avatar"} ref={trigger} disabled={!enabled}
       aria-label={profileLabel ?? (isName ? `查看成员 ${identity}` : `成员头像 ${identity}`)} title={isName && !hint ? identity : undefined} data-tip={!isName && !open && !contextMenu ? hint ?? identity : undefined}
-      aria-description={hint} data-action={!isName && !open && !contextMenu ? hint : undefined}
+      aria-description={hint} data-action={!isName && !open && !contextMenu ? live?.hint ?? hint : undefined}
       aria-haspopup="menu" aria-expanded={(open && enabled) || (!!contextMenu && canMention)}
       onClick={() => { setContextMenu(null); setOpen(value => !value); }}
       onContextMenu={event => {

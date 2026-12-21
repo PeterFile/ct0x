@@ -809,9 +809,9 @@ describe("原生工作台", () => {
     });
     fireEvent.change(input, { target: { value: "空导出也保留旧版表头" } });
     options.dropNextWrite = true;
-    fireEvent.click(await screen.findByRole("button", { name: "补充到当前回复" }));
+    fireEvent.click(await screen.findByRole("button", { name: "补充到林青 · 前端的当前回复" }));
     await screen.findByRole("button", { name: "重试原消息" });
-    expect(screen.queryByRole("button", { name: "补充到当前回复" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^补充到.*当前回复$/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "重试原消息" }));
     await waitFor(() => expect(writes).toHaveLength(2));
     expect(writes[0]).toEqual(writes[1]);
@@ -1799,6 +1799,9 @@ it("无待确认写入时只保留设置中的核对入口，工作区仅一个�
   fireEvent.change(search, { target: { value: "不存在" } });
   fireEvent.keyDown(search, { key: "Escape" });
   expect(search).toHaveValue("");
+  fireEvent.change(search, { target: { value: "执行对账" } });
+  expect(within(modal).getByRole("button", { name: "核对执行结果" })).toBeVisible();
+  expect(within(modal).getByText("Enter")).toBeVisible();
   fireEvent.change(search, { target: { value: "技能" } });
   expect(within(modal).queryByRole("button", { name: "服务商" })).toBeNull();
   fireEvent.keyDown(search, { key: "Enter", isComposing: true });

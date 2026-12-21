@@ -6,10 +6,10 @@ async page => {
   await button("群").click();
   const timeline = page.getByRole("region", { name: "消息时间线" });
   const input = page.getByRole("textbox", { name: "消息", exact: true });
-  const title = "导出助手 · 核对运行";
+  const title = "导出助手 · 运行结果待核对";
   const original = timeline.getByRole("article").filter({ hasText: "请检查导出的表头" });
   const queued = timeline.getByRole("article").filter({ hasText: "补充一个问题" });
-  const action = original.getByText(title, { exact: true });
+  const action = original.locator("summary").filter({ hasText: title });
   const verify = original.getByRole("button", { name: /核验进程/ });
   const requests = [];
   page.on("request", request => {
@@ -27,7 +27,7 @@ async page => {
   await input.fill("补充一个问题");
   await input.press("Enter");
   await queued.getByText("等待对账", { exact: true }).waitFor();
-  if (await timeline.getByText(title, { exact: true }).count() !== 1) throw new Error("给同一成员的排队输入不应重复提供核对操作");
+  if (await timeline.locator("summary").filter({ hasText: title }).count() !== 1) throw new Error("给同一成员的排队输入不应重复提供核对操作");
   if ((await timeline.innerText()).includes("private-reason")) throw new Error("泄露了内部运行说明");
   await action.press("Enter");
   await verify.waitFor();
@@ -45,10 +45,11 @@ async page => {
   if (await original.evaluate(node => node.scrollWidth > node.clientWidth)) throw new Error("移动端核对操作横向溢出");
   await page.screenshot({ path: "mobile.png" });
   const response = page.waitForResponse("**/attempts/*/reconcile");
+  await original.getByText(/一级核验通过将结算本次运行并释放执行锁/).waitFor();
   await verify.click();
   const result = await response;
   if (!result.ok() || (await result.json()).attempt.state !== "failed_reconciled") throw new Error("没有取得已核对的真实回执");
-  await original.getByText(/导出助手 · 已核对/).waitFor();
+  await original.getByText("导出助手 · 已核对，对账后确认失败。未重发原消息。", { exact: true }).waitFor();
   await timeline.getByText("第二条已收到", { exact: true }).waitFor();
   await queued.getByText("等待对账", { exact: true }).waitFor({ state: "hidden" });
   await timeline.getByText("运行失败", { exact: true }).waitFor();
