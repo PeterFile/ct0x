@@ -135,6 +135,8 @@ type ModelAccountChecker interface {
 }
 
 type Service interface {
+	Routing(context.Context) (RoutingReport, error)
+	SaveRouting(context.Context, RoutingPolicy, Mutation) (RoutingReport, error)
 	Events() EventBus
 	Workspace(context.Context) (Workspace, error)
 	Projects(context.Context, PageQuery) (Page[Project], error)

@@ -4,6 +4,7 @@ import { accountProviders, accountsPath, type AccountProvider, type ProviderAcco
 import { ProviderIcon } from "../operations/ProviderIcon";
 import { Data, Form, id, useRead, type PanelContext, type Write } from "../operations/shared";
 import { AccountUsage, QuotaSettings } from "./QuotaSettings";
+import { RoutingSettings, type RoutingView } from "./RoutingSettings";
 import "./accounts.css";
 
 type Panel = { kind: "add"; provider: AccountProvider } | { kind: "login" | "manage" | "remove"; account: string };
@@ -33,6 +34,7 @@ function Login({ account, check, busy }: { account: ProviderAccount; check: () =
 
 export default function Accounts({ context, write }: { context: PanelContext; write: Write }) {
   const result = useRead<ProviderAccount[]>(context, accountsPath);
+  const [routing, setRouting] = useState<RoutingView>();
   const [panel, setPanel] = useState<Panel>();
   const busy = write.busy || result.loading;
 
@@ -55,6 +57,7 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
 
   return <Data {...result} label="账号列表">
     <QuotaSettings write={write} />
+    <RoutingSettings context={context} accounts={result.data ?? []} write={write} view={routing} change={setRouting} />
     <div className="account-heading">
       <p>未指定默认账号时，沿用各服务商在本机的登录配置。</p>
       <button type="button" className="button-link" disabled={busy} onClick={result.retry}>刷新列表</button>
@@ -141,6 +144,11 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
               <summary>{account.assignments.filter(item => item.kind === "member").length} 位成员使用此账号</summary>
               {account.assignments.map(item => <div key={item.kind + item.owner_id}>
                 {item.kind === "profile" ? "模板" : item.channel} · {item.name} · {item.fixed ? "固定使用" : "跟随默认"}
+                {item.kind === "member" && <button type="button" className="button-link" disabled={busy || !!routing?.draft}
+                  aria-label={`设置${item.name}的自动切换`} onClick={() => {
+                    setRouting({ owner: item.owner_id });
+                    document.getElementById("routing-toggle")?.focus();
+                  }}>自动切换</button>}
               </div>)}
             </details>}
           </article>;

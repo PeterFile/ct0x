@@ -1,0 +1,42 @@
+.routing-settings {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.routing-settings .routing-history {
+  margin-block-start: var(--space-1);
+  font-size: var(--text-compact);
+  color: var(--color-secondary);
+}
+.ops .routing-settings .ops-check {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--space-2);
+  font-size: var(--text-small);
+  color: var(--color-text);
+}
+.routing-order {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  border-inline-start: var(--border-rule);
+  padding-inline-start: var(--space-3);
+}
+.routing-order .account-heading > span {
+  min-width: 0;
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+.routing-order .button-row { gap: var(--space-1); }
+.routing-models {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, .65fr);
+  gap: var(--space-2);
+  margin-block: var(--space-1) var(--space-2);
+}
+.routing-models label:only-child { grid-column: 1 / -1; }
+.account-assignments .button-link { margin-inline-start: var(--space-2); }
+@container operations (width < 30rem) {
+  .routing-models { grid-template-columns: minmax(0, 1fr); }
+  .routing-order { padding-inline-start: var(--space-2); }
+}

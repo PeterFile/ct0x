@@ -13,7 +13,7 @@ export type JournalContext = {
 
 const actions = { POST: "提交", PATCH: "修改", PUT: "保存", DELETE: "删除" };
 const resources: Record<string, string> = {
-  quotas: "额度",
+  quotas: "额度", routing: "成员自动切换",
   read: "标为已读", projects: "项目", channels: "频道", members: "成员", "agent-profiles": "预设模板",
   messages: "消息", answer: "待决答复", tasks: "任务", subareas: "子区", cancel: "取消请求", skills: "技能",
   "project-experiences": "项目经验", reconcile: "执行对账", compact: "会话压缩", "apply-worktree": "合回工作树",
@@ -50,6 +50,7 @@ export function writeDetails(write: Write, context: JournalContext) {
     item.project_id === projectId && item.channel_id === channelId && item.id === id)?.name || id;
   const attempt = segments[2] === "attempts" && decode(segments[3]);
   const target = [
+    kind === "routing" && field("member_id"),
     kind === "quotas" && (field("account_id") || field("provider_id") || "工作区"),
     kind === "accounts" && (decode(segments[2]) || field("provider_id")),
     project?.name || decision?.project_name || inbox?.project_name || (projectId && `项目名未知（${projectId}）`),
@@ -64,7 +65,9 @@ export function writeDetails(write: Write, context: JournalContext) {
   let scope = "";
   let evidence = "";
   let danger = write.method === "DELETE";
-  if (kind === "quotas") {
+  if (kind === "routing") {
+    summary = [input.auto_account ? "允许切换账号" : "不切换账号", input.auto_provider ? "允许切换服务商" : "不切换服务商"].join(" · ");
+  } else if (kind === "quotas") {
     action = last === "refresh" ? "刷新" : last === "dismiss" ? "关闭提醒" : "保存监控设置";
   } else if (kind === "accounts") {
     summary = field("label");

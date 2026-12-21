@@ -1,0 +1,227 @@
+package platform
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"time"
+
+	"agentworkspace/internal/domain"
+)
+
+type routeDecision struct {
+	route   domain.ExecutionRoute
+	reason  string
+	blocked error
+}
+
+func (s *Service) backupRoutes(r domain.Reader, node *executionNode, member domain.Member, primary domain.ExecutionRoute) ([]domain.ExecutionRoute, error) {
+	cfg, err := r.RoutingConfig(member.ID)
+	if err != nil || node.ID != s.defaultNode || cfg.Source != member.ProviderID {
+		return nil, err
+	}
+	var candidates []domain.ExecutionRoute
+	if cfg.Policy.AutoAccount {
+		for _, id := range cfg.Policy.Accounts {
+			if id == primary.AccountID {
+				continue
+			}
+			item := primary
+			item.AccountID, item.AccountRevision = id, cfg.AuthRevisions[id]
+			candidates = append(candidates, item)
+		}
+	}
+	if cfg.Policy.AutoProvider {
+		for _, p := range cfg.Policy.Providers {
+			candidates = append(candidates, domain.ExecutionRoute{ProviderID: p.ProviderID, AccountID: p.AccountID, AccountRevision: cfg.AuthRevisions[p.AccountID], Model: p.Model, ThinkingLevel: p.ThinkingLevel})
+		}
+	}
+	return candidates, nil
+}
+
+func (s *Service) usableRoute(r domain.Reader, node *executionNode, member domain.Member, route domain.ExecutionRoute) (domain.ProviderAccount, bool, error) {
+	a, err := r.ProviderAccount(route.AccountID)
+	if errors.Is(err, domain.NotFound) {
+		return a, false, nil
+	}
+	if err != nil {
+		return a, false, err
+	}
+	if a.Paused || a.ProviderID != route.ProviderID || route.AccountRevision != a.AuthRevision || route.AccountRevision <= 0 || domain.AccountHome(s.cfg.DataDir, a.ID) == "" {
+		return a, false, nil
+	}
+	home := domain.AccountHome(s.cfg.DataDir, a.ID)
+	if !privateAccountDir(home) || !privateAccountDir(filepath.Dir(home)) {
+		return a, false, nil
+	}
+	name := "auth.json"
+	if route.ProviderID == "claude" {
+		name = ".credentials.json"
+	}
+	file, statErr := os.Lstat(filepath.Join(home, name))
+	if statErr != nil {
+		if route.ProviderID != "claude" || runtime.GOOS != "darwin" || !os.IsNotExist(statErr) {
+			return a, false, nil
+		}
+	} else if !file.Mode().IsRegular() || file.Size() == 0 {
+		return a, false, nil
+	}
+	status := s.assignedStatus(node, route.ProviderID, domain.AccountPolicy{AccountID: a.ID})
+	if !canScheduleMemberOn(node.Transport, status, route.Model) {
+		return a, false, nil
+	}
+	if member.ProviderID != route.ProviderID {
+		prior := s.nodeProviderStatus(node, member.ProviderID)
+		if !routeModelSupported(status, route.Model, route.ThinkingLevel) ||
+			(len(member.Tools) > 0 || s.supportsMCPTools(prior)) && !s.supportsMCPTools(status) ||
+			prior.Trust.Sandboxed() && !status.Trust.Sandboxed() {
+			return a, false, nil
+		}
+	}
+	return a, true, nil
+}
+
+func routeUnavailable(r domain.Reader, route domain.ExecutionRoute, wake domain.ID, at time.Time, backup bool) (bool, error) {
+	quota, err := r.AccountQuota(route.ProviderID, route.AccountID, route.AccountRevision)
+	if err != nil && !errors.Is(err, domain.NotFound) {
+		return false, err
+	}
+	if backup && quota.Status == "login" && !at.Before(quota.CheckedAt) && at.Sub(quota.CheckedAt) < 10*time.Minute {
+		return true, nil
+	}
+	fresh := quota.Fresh(at)
+	if fresh {
+		if quota.OrdinaryUsageAllowed != nil && !*quota.OrdinaryUsageAllowed {
+			return true, nil
+		}
+		for _, w := range quota.Windows {
+			if (w.Key == "five_hour" || w.Key == "seven_day" || w.Key == "primary" || w.Key == "secondary") && w.UsedPercent >= 100 && (w.ResetsAt == nil || at.Before(*w.ResetsAt)) {
+				return true, nil
+			}
+		}
+	}
+	limits, err := r.RouteLimits(route, wake)
+	if err != nil {
+		return false, err
+	}
+	for _, l := range limits {
+		if l.SameWakeup {
+			return true, nil
+		}
+		if l.ResetsAt != nil {
+			if at.Before(*l.ResetsAt) {
+				return true, nil
+			}
+			continue
+		}
+		if fresh && quota.UpdatedAt.After(l.ObservedAt) && l.Outcome == domain.ModelQuotaExhausted && quota.OrdinaryUsageAllowed != nil && *quota.OrdinaryUsageAllowed {
+			continue
+		}
+		if at.Before(l.ObservedAt.Add(10 * time.Minute)) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (s *Service) selectRoute(r domain.Reader, node *executionNode, member domain.Member, w domain.Wakeup, at time.Time) (routeDecision, error) {
+	primary, err := s.executionRoute(r, node, member)
+	d := routeDecision{route: primary}
+	if err != nil || node.ID != s.defaultNode {
+		return d, err
+	}
+	unavailable, err := routeUnavailable(r, primary, w.ID, at, false)
+	if err != nil || !unavailable {
+		return d, err
+	}
+	candidates, err := s.backupRoutes(r, node, member, primary)
+	if err != nil {
+		return d, err
+	}
+	d.blocked = domain.Problem{Code: domain.Conflict, Message: "当前账号额度不足，没有可用的备用账号或服务商。请等待重置或调整账号设置"}
+	if len(candidates) == 0 {
+		return d, nil
+	}
+	report, err := ExecutionBudget(r, domain.Turn{Scope: w.Scope, MemberID: w.MemberID, TaskID: w.TaskID, CreatedAt: at})
+	if err != nil {
+		return d, err
+	}
+	for _, route := range candidates {
+		account, ok, err := s.usableRoute(r, node, member, route)
+		if err != nil {
+			return d, err
+		}
+		if !ok {
+			continue
+		}
+		unavailable, err := routeUnavailable(r, route, w.ID, at, true)
+		if err != nil {
+			return d, err
+		}
+		if unavailable {
+			continue
+		}
+		if len(report.Limits) > 0 {
+			if _, err := EstimateBudget(report, route.ProviderID, route.Model); err != nil {
+				d.blocked = err
+				continue
+			}
+		}
+		d.route, d.blocked = route, nil
+		d.reason = "主账号受限，本轮选定 " + route.ProviderID + " 的备用账号「" + account.Label + "」"
+		break
+	}
+	return d, nil
+}
+
+func (s *Service) compactionRoute(r domain.Reader, node *executionNode, member domain.Member, session domain.Session) (domain.ExecutionRoute, error) {
+	primary, err := s.executionRoute(r, node, member)
+	if err != nil || sessionMatchesRoute(session, primary) {
+		return primary, err
+	}
+	routes, err := s.backupRoutes(r, node, member, primary)
+	if err != nil {
+		return primary, err
+	}
+	for _, route := range routes {
+		if !sessionMatchesRoute(session, route) {
+			continue
+		}
+		_, ok, err := s.usableRoute(r, node, member, route)
+		if err != nil {
+			return primary, err
+		}
+		if ok {
+			return route, nil
+		}
+	}
+	return primary, domain.PreconditionFailed
+}
+
+func (s *Service) finishRoute(tx domain.Transaction, job run, t domain.Turn, receipt domain.ExecutionReceipt, canRetry bool) (bool, error) {
+	if job.node == nil || job.node.ID != s.defaultNode || receipt.Provider == nil || !receipt.Provider.Outcome.Exhausted() ||
+		(receipt.State != domain.RunFailed && receipt.State != domain.RunNotStarted) ||
+		(receipt.Provider.Selection.ID != "" && receipt.Provider.Selection.ID != job.route.ProviderID) {
+		return false, nil
+	}
+	if err := tx.RecordRouteLimit(job.route, job.wakeup.ID, domain.RouteLimit{Outcome: receipt.Provider.Outcome, ObservedAt: t.UpdatedAt, ResetsAt: receipt.Provider.ResetsAt}); err != nil {
+		return false, err
+	}
+	if !canRetry || receipt.AcceptedAt != nil || receipt.Usage != nil || receipt.FirstCallUsage != nil || receipt.Accounting != nil || len(receipt.UsageCalls) != 0 ||
+		len(receipt.Tools) > 0 || receipt.ToolsCropped || len(receipt.Phases) > 0 || receipt.PhasesCropped || t.ReplyMessageID != "" {
+		return false, nil
+	}
+	d, err := s.selectRoute(tx, job.node, job.configuredMember(), job.wakeup, t.UpdatedAt)
+	if err != nil {
+		return false, err
+	}
+	return d.blocked == nil && d.reason != "" && d.route != job.route, nil
+}
+
+func (job run) configuredMember() domain.Member {
+	if job.configured != nil {
+		return *job.configured
+	}
+	return job.member
+}

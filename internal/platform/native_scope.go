@@ -47,7 +47,7 @@ func currentNativeExecutionScope(r domain.Reader, job run) (*domain.NativeExecut
 	if err != nil {
 		return nil, err
 	}
-	if member.Status != domain.MemberActive || member.ProviderID != job.member.ProviderID ||
+	if member.Status != domain.MemberActive || member.ProviderID != job.configuredMember().ProviderID ||
 		(member.TaskID != "" && member.TaskID != task.ID) {
 		return nil, domain.Forbidden
 	}

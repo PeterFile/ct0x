@@ -26,6 +26,10 @@ func localAccountRoute(route Route) Route {
 
 func restRoutes(s domain.Service) []Route {
 	return []Route{
+		localAccountRoute(read("/api/v1/me/routing", "", func(q request) (domain.RoutingReport, error) { return s.Routing(q.ctx) })),
+		localAccountRoute(change(http.MethodPut, "/api/v1/me/routing", "", http.StatusOK, func(q request, body domain.RoutingPolicy, m domain.Mutation) (domain.RoutingReport, error) {
+			return s.SaveRouting(q.ctx, body, m)
+		})),
 		localAccountRoute(read("/api/v1/me/accounts", "", func(q request) ([]domain.ProviderAccountStatus, error) {
 			return s.ProviderAccounts(q.ctx)
 		})),
