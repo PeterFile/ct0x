@@ -189,35 +189,37 @@
 .subarea-row .subarea-questions { color: var(--color-muted); }
 .subarea-row .subarea-questions[data-pending=true] { color: var(--color-warning); }
 .message-subarea {
-  margin: 8px 16px 6px 66px;
-  max-width: calc(100% - 82px);
-  background: var(--color-surface);
-  border: var(--border-rule);
-  border-radius: var(--radius-control);
-  padding: 8px 12px;
-  transition: background-color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease);
+  margin: 8px 0 4px 48px;
+  min-width: 0;
+  border-radius: var(--radius-sm);
+  transition: background-color var(--motion-fast) var(--motion-ease);
 }
 .message-subarea:hover {
-  background: var(--color-raised);
-  border-color: var(--color-rule-strong);
+  background: var(--color-hover);
 }
 .message-subarea:has([aria-current="true"]) {
-  background: var(--color-raised);
+  background: var(--color-message-hover);
 }
 .message-subarea .subarea-row:hover,
 .message-subarea .subarea-row:has([aria-current=true]),
 .message-subarea .subarea-open:hover:not(:disabled) { background: transparent; }
-.message-subarea .subarea-open { padding: 0; min-height: 24px; }
+.message-subarea .subarea-open { padding: 0; min-height: 30px; }
+.message-subarea .subarea-open strong { font-weight: var(--weight-medium); }
+.message-subarea .subarea-unread { font-size: var(--text-meta); white-space: nowrap; }
 .message-subarea .subarea-details { color: var(--color-muted); padding-inline: 5px; }
 @container chat (max-width: 540px) {
+  .message-subarea .subarea-row { flex-wrap: wrap; gap: var(--space-1); }
   .message-subarea .subarea-open {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    flex: 1 1 11rem;
+    row-gap: 2px;
     text-align: left;
   }
   .message-subarea .subarea-label { display: none; }
   .message-subarea .subarea-open strong { grid-column: 1 / -1; }
   .message-subarea .subarea-open .subarea-owner { display: block; max-width: none; }
+  .message-subarea .subarea-questions { margin-inline-start: auto; }
 }
 .message-subarea .subarea-questions { padding: 2px 6px; min-height: 24px; }
 .message-subarea[data-located=true] {
@@ -342,10 +344,7 @@
   .subarea-bar button { padding-inline: 4px; }
 }
 @container chat (max-width: 360px) {
-  .message-subarea {
-    margin-inline: 12px;
-    max-width: calc(100% - 24px);
-  }
+  .message-subarea .subarea-open { flex-basis: 100%; }
 }
 @media (width < 44rem) {
   .subarea-bar .subarea-view-toggle,

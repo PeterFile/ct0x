@@ -30,8 +30,8 @@
   --color-heading: #f4f4f6;
   --color-text: #dfdfe4;
   --color-secondary: #b5b5be;
-  --color-muted: #8b8b96;
-  --color-placeholder: #7e7e89;
+  --color-muted: #93939e;
+  --color-placeholder: #898994;
   --color-link: #7cb3e6;
   --color-brand: #325478;
   --color-brand-hover: #3d658f;
@@ -74,7 +74,7 @@
   --color-code-func: #80b6e8;
   --color-code-type: #74c9d1;
   --color-code-attr: #dec281;
-  --color-code-comment: #6e6e78;
+  --color-code-comment: #9595a0;
   --color-code-tag: #e58a90;
   --font-ui: "SF Pro Text", -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
   --font-mono: "SFMono-Regular", ui-monospace, Menlo, Consolas, "Cascadia Mono", "PingFang SC", "Microsoft YaHei", "Noto Sans Mono CJK SC", monospace;
@@ -119,6 +119,7 @@
   --control-height: 2.25rem;
   --control-height-sm: 1.875rem;
   --header-height: 44px;
+  --reading-width: 49rem;
   --layer-skip: 30;
   --layer-popover: 20;
   --layer-heading: 4;
