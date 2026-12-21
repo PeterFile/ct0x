@@ -66,6 +66,7 @@ it("离任改派按频道和任务限制名单，改变接手人后必须重新�
   expect(screen.queryByRole("checkbox")).toBeNull();
   select(/取消任务/);
   expect(screen.getByRole("combobox")).toHaveValue("");
+  expect(screen.getByRole("button", { name: "确认取消任务" })).toBeEnabled();
   expect(screen.getByText("提交后将终止这项任务。")).toBeVisible();
   note("继续原要求");
   fireEvent.click(screen.getByRole("button", { name: "清除选择" }));
@@ -100,4 +101,18 @@ it("交接重试拒绝串人、失效选项、越区、文字替代和错误的�
   expect(validHandover(departed, { version: 2, member_id: "e", permanent: true }, members)).toBe(false);
   expect(validHandover({ ...departed, unavailable_option_indices: [0] }, accept, members)).toBe(false);
   expect(validHandover(departed, { ...accept, option_index: 1 }, members)).toBe(false);
+});
+
+it("选择取消任务后单独确认，不携带上一次的接手人和固定身份", async () => {
+  const send = vi.fn().mockResolvedValue({ ...departed, status: "answered", answer_option_index: 1, answer_text: "取消任务" });
+  render(<DecisionCard decision={departed} members={members} task={task} request={send} onAnswer={vi.fn()} />);
+  select(/转交协调员/);
+  fireEvent.click(checkbox());
+  select(/取消任务/);
+  expect(send).not.toHaveBeenCalled();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "确认取消任务" }));
+  await screen.findByText("答复已保存 · 取消任务");
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send.mock.calls[0][1].body).toEqual({ version: 2, option_index: 1 });
 });

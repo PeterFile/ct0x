@@ -416,7 +416,7 @@ article.decision-card, .message-body .decision-card, .ops .decision-card {
 .decision-handover { grid-template-columns: minmax(0, 1fr); }
 .decision-handover select { width: 100%; min-width: 0; }
 .decision-handover .decision-option[data-cancel] { margin-top: 4px; }
-.decision-handover [data-cancel], .decision-handover [data-cancel] small, .handover-consequence[data-cancel] { color: var(--color-danger); }
+.decision-handover [data-cancel], .decision-handover [data-cancel] small { color: var(--color-danger); }
 .handover-scope, .handover-consequence { color: var(--color-secondary); font-size: var(--text-compact); }
 .decision-handover > label:not(.decision-option) {
   display: grid;

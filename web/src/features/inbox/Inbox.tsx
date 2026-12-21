@@ -141,7 +141,7 @@ export function DecisionCard({ decision, task, members, inline, focused, place =
   };
   const canAnswer = transfer ? !transfer.stale && validHandover(decision, handoverBody, roster) : !!(text || selectedOption);
   const target = chosenMember && transfer?.names.get(chosenMember)?.recipient;
-  const consequence = transfer && canAnswer && (selectedOption?.effect === "cancel" ? "将取消任务，不会改派成员。" :
+  const consequence = transfer && canAnswer && (selectedOption?.effect === "cancel" ? "确认取消后，任务将终止。" :
     selectedOption?.effect === "dismiss" ? "提交后保留当前负责人。" :
       target ? `交给${target}接手${permanent ? "并转为固定成员" : ""}，提交时将核验接手资格。` : "提交时将核验接手资格。");
   const busy = sending || editor.saving;
@@ -293,13 +293,15 @@ export function DecisionCard({ decision, task, members, inline, focused, place =
           <textarea aria-label="答复" value={draft.text} placeholder={handover ? "补充交接说明" : question.options?.length ? "补充或另答" : "写下你的答复"}
             onChange={event => update({ ...draft, text: event.target.value })} rows={question.options?.length ? 1 : 3} />
         </label>
-        {consequence && <p className="handover-consequence" data-cancel={selectedOption?.effect === "cancel" || undefined}>{consequence}</p>}
+        {consequence && selectedOption?.effect !== "cancel" && <p className="handover-consequence">{consequence}</p>}
         {handover && (draft.option !== "" || draft.member) && !canAnswer && !transfer?.stale &&
           <p role="alert">请重新核对接手人和当前选项。</p>}
         <div className="button-row">
           {(selectedOption || (handover && (draft.member || draft.option !== ""))) && <button type="button" className="button-link decision-clear"
             onClick={() => update({ ...draft, member: "", option: "", permanent: false })}>清除选择</button>}
-          <button className={selectedOption?.effect === "cancel" && handover ? "danger-solid" : "primary"} disabled={!canAnswer}>提交答复</button>
+          {selectedOption?.effect === "cancel" && handover
+            ? <button className="danger-solid" disabled={!canAnswer}>确认取消任务</button>
+            : <button className="primary" disabled={!canAnswer}>提交答复</button>}
         </div>
       </form>)}
       {receipt.status === "withdrawn" && <p className="muted">事项已撤回</p>}

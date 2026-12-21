@@ -82,8 +82,8 @@ export function HandoverChoices({ decision, members, info, loading, error, load,
     </label>;
   };
   const missing = !!(draft.member && members && !chosenMember);
-  return <fieldset className="decision-handover">
-    <legend className="sr-only">{info.question}</legend>
+  return <fieldset className="decision-handover" aria-label={info.question}>
+    <legend className="sr-only">交接方式</legend>
     {options.map((option, index) => option.effect !== "cancel" && choice(option, index))}
     {current && !options.some((item, index) => item.effect === "handover" && offered(decision, item, index, members)) &&
       <p role="alert">指定的接手人不可用，请核对当前任务。</p>}
