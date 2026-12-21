@@ -24,7 +24,9 @@ it("答复未获确认时锁定原文，重试时复用同一答复和幂等键"
   fireEvent.click(screen.getByRole("button", { name: "提交答复" }));
   const retry = await screen.findByRole("button", { name: "重试原答复" });
   expect(screen.getByText(/上次答复尚未确认/)).toBeVisible();
-  expect(opinion).toHaveAttribute("readonly");
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.getByText("列数不符")).toBeVisible();
+  expect(opinion).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "提交答复" })).toBeNull();
   fireEvent.click(retry);
   expect(await screen.findByText("答复已保存 · 列数不符")).toBeVisible();
@@ -46,7 +48,10 @@ it.each([["platform", "平台"], ["user", "你"], ["member", "验证者"]])("按
   };
   render(<DecisionCard decision={decision} onAnswer={vi.fn()} />);
   expect(screen.getByText(name)).toBeVisible();
-  expect(screen.getByText("事项版本 3")).toBeVisible();
+  expect(screen.getByText("事项版本")).not.toBeVisible();
+  fireEvent.click(screen.getByText("查看技术标识"));
+  expect(screen.getByText("事项版本")).toBeVisible();
+  expect(screen.getByText("3")).toBeVisible();
 });
 
 it("选中业务选项后问题过期，无法提交", () => {
@@ -102,4 +107,53 @@ it("回执默认收起，新的接收与续办凭据优先于本地保存结果"
   view.rerender(<DecisionCard decision={{ ...saved, answer_progress: "resumed" }} onAnswer={onAnswer} />);
   expect(screen.getByText("工作已恢复 · 仅工作日")).toBeVisible();
   expect(onAnswer).toHaveBeenCalledTimes(1);
+});
+
+it("业务选项可清除，保留独立文字，重试前只读核对原选项和原答复", async () => {
+  const decision: Decision = {
+    project_id: "p", channel_id: "c", id: "q", author_member_id: "dev", source_message_id: "m",
+    kind: "decision", relay: "task_owner", version: 1, status: "open", created_at: "2026-12-01T00:00:00Z",
+    question: { text: "放在哪里？", facts: "两张图", options: [{ label: "正文", effect: "放在分析后" }, { label: "继续讨论", effect: "dismiss" }] },
+  };
+  const request = vi.fn().mockResolvedValue({ ...decision, status: "answered", answer_option_index: 0, answer_text: "正文，确认" });
+  const view = render(<DecisionCard decision={decision} onAnswer={vi.fn()} request={request} />);
+  expect(screen.getAllByText("继续讨论")).toHaveLength(1);
+  const pick = screen.getByRole("radio", { name: /正文/ });
+  fireEvent.click(pick);
+  const note = screen.getByRole("textbox", { name: "答复" });
+  fireEvent.change(note, { target: { value: "保留草稿" } });
+  fireEvent.click(screen.getByRole("button", { name: "清除选择" }));
+  expect(note).toHaveValue("保留草稿");
+  expect(pick).not.toBeChecked();
+  const body = { version: 1, option_index: 0, text: "确认" };
+  const path = "/api/v1/me/decisions/q/answer";
+  localStorage.setItem("aw:v1:writes", JSON.stringify([{ path, method: "POST", body, key: "same" }]));
+  view.rerender(<DecisionCard decision={decision} onAnswer={vi.fn()} request={request} />);
+  expect(screen.getByText("事项版本 1")).toBeVisible();
+  expect(screen.getByText(/正文\s+确认/)).toBeVisible();
+  expect(screen.queryByRole("radio")).toBeNull();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.getByText("继续讨论")).not.toBeVisible();
+  fireEvent.click(screen.getByText("查看原选项"));
+  expect(screen.getByText("继续讨论")).toBeVisible();
+  expect(request).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "重试原答复" }));
+  expect(await screen.findByText("答复已保存 · 正文 · 确认")).toBeVisible();
+  expect(request).toHaveBeenCalledExactlyOnceWith(path, { method: "POST", key: "same", body });
+});
+
+it("待确认的原选择失效时只读保留原值", () => {
+  const decision: Decision = {
+    project_id: "p", channel_id: "c", id: "q", author_member_id: "dev", source_message_id: "m",
+    kind: "decision", relay: "task_owner", version: 1, status: "open", created_at: "2026-12-01T00:00:00Z",
+    question: { text: "放在哪里？", options: [{ label: "附录" }] }, unavailable_option_indices: [0],
+  };
+  localStorage.setItem("aw:v1:writes", JSON.stringify([{
+    path: "/api/v1/me/decisions/q/answer", method: "POST", body: { version: 1, option_index: 0 }, key: "same",
+  }]));
+  render(<DecisionCard decision={decision} onAnswer={vi.fn()} />);
+  expect(screen.getByText("原答复已无法核实，请查看最新事项和已答回执。")).toBeVisible();
+  expect(screen.getAllByText("附录").filter(el => !el.closest("details"))).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "重试原答复" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "提交答复" })).toBeNull();
 });

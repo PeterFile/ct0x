@@ -1,20 +1,18 @@
 .question-card .question-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
+  gap: 8px;
   max-width: 36rem;
   min-width: 0;
-  padding: 14px;
+  padding: 12px;
   overflow-wrap: anywhere;
-  border: var(--border-strong);
-  border-inline-start: 3px solid var(--color-brand);
   border-radius: var(--radius-control);
   background: var(--color-surface);
   font-size: var(--text-small);
   line-height: var(--leading-body);
 }
 .question-card .question-form:has(.native-operation) {
-  border-inline-start-color: var(--color-warning);
+  border-inline-start: 2px solid var(--color-warning);
 }
 .inbox-detail .question-card .question-form {
   background: var(--color-panel);
@@ -37,7 +35,7 @@
   font-variant-numeric: tabular-nums;
 }
 .question-form p, .question-form ol, .question-answers { margin: 0; white-space: pre-wrap; }
-.question-form p, .question-form ol { color: var(--color-muted); }
+.question-form p, .question-form ol, .question-actions small { color: var(--color-secondary); }
 .question-form ol { padding-left: 20px; }
 .question-card .question-form .native-operation {
   display: inline-block;
@@ -54,9 +52,8 @@
 }
 .question-form fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 .question-form legend { padding: 0; font-weight: var(--weight-semibold); max-width: 100%; }
-.question-form .decision-option { min-height: 40px; }
 .question-form .decision-option strong { display: block; }
-.decision-card.question-card .question-form textarea {
+.decision-card.question-card .question-form > textarea {
   width: 100%;
   min-height: 40px;
   font-size: var(--text-small);
@@ -65,7 +62,7 @@
   border-radius: var(--radius-control);
   resize: vertical;
 }
-.question-form fieldset textarea { margin-top: 8px; }
+.question-form fieldset .answer-note { margin-top: 6px; }
 .question-actions { flex-wrap: wrap; justify-content: flex-end; }
 .question-card .question-form button {
   min-height: 32px;
@@ -94,7 +91,7 @@
   font-size: var(--text-meta);
 }
 .message-body .decision-receipt { max-width: 36rem; margin-block: 6px; font-size: var(--text-small); }
-.message-body .decision-body :is(.decision-author, .decision-metadata) { display: none; }
+.message-body .decision-body .decision-author:has(> .decision-kind:only-child) { display: none; }
 .message-body .decision-body { max-width: 36rem; padding: 12px; }
 .ops .decision-receipt > summary::after { content: none; }
 @container (max-width: 300px) {

@@ -3,6 +3,7 @@ import type { AnswerInput, Decision, DecisionQuestion, QuestionAnswer, Scope } f
 import { api, query } from "../../api/client";
 import { useCatalog } from "../../api/queries";
 import { inlineDecisionKind } from "./inboxData";
+import { OriginalAnswer } from "./OriginalAnswer";
 import "./question-card.css";
 
 export function useQuestionReceipts(scope: Scope | undefined, revision: number) {
@@ -70,11 +71,11 @@ export function QuestionCard({ decision, inline, draft = restoreQuestionDraft(de
     const unavailable = !question.facts || invalid || expired || decision.status !== "open";
     return <section className="question-form" aria-label={question.text}>
       <div className="question-heading"><h3>{question.text}</h3></div>
-      {unavailable ? <p role="status">无法核实当前操作，请查看运行记录。</p> : <>
+      {unavailable ? <p role="status">无法核实当前操作，请到工作区设置的「Agent 运行日志」核对。</p> : <>
         <code className="native-operation">{question.facts}</code>
         <p>确认只对这一次操作有效。普通消息不会批准操作。</p>
         {busy ? <p role="status">正在发送确认…</p> : pending ? <div className="decision-retry">
-          <p>尚未收到确认回执。</p>
+          <p role="status">{pending.permission && (pending.permission === "allow_once" ? "已选「仅允许本次」，" : "已选「拒绝本次」，")}尚未收到确认回执。</p>
           {pending.permission && <button type="button" className="primary" onClick={() => submit(pending)}>
             {pending.permission === "allow_once" ? "重试仅允许本次" : "重试拒绝本次"}
           </button>}
@@ -103,7 +104,11 @@ export function QuestionCard({ decision, inline, draft = restoreQuestionDraft(de
   }
 
   if (decision.status !== "open" || invalid || expired) {
-    return <p className="muted">{expired ? "问题已过期" : "问题已失效"} · {question.text}</p>;
+    const unsent = draft.text || draft.answers.map(value => value.text).filter(Boolean).join("\n");
+    return <div className="question-form">
+      <p role="status">{expired ? "问题已过期" : "问题已失效"} · {question.text}</p>
+      {unsent && <p>未提交　{unsent}</p>}
+    </div>;
   }
   const answers = draft.answers.map(({ question_id, option_ids, text }) => ({
     question_id, ...(option_ids?.length && { option_ids }), ...(text?.trim() && { text: text.trim() }),
@@ -128,11 +133,8 @@ export function QuestionCard({ decision, inline, draft = restoreQuestionDraft(de
       {items.length > 1 && !direct && <span>第 {draft.index + 1} / {items.length} 题</span>}
     </div>
     {question.facts && <p>{question.facts}</p>}
-    {busy ? <p role="status">正在提交答复…</p> : inline && pending?.chat_source ?
-      <p role="status">原答复尚未确认，可在输入框重试。</p> : pending ? <div className="decision-retry">
-      <p>上次答复尚未确认，重试会原样发送。</p>
-      <button className="primary">重试原答复</button>
-    </div> : <>
+    {busy ? <p role="status">正在提交答复…</p> : pending ?
+      <OriginalAnswer decision={decision} input={pending} inChat={inline} onRetry={() => submit(pending)} /> : <>
       {direct ? <>
         {items.length > 0 && <ol>{items.map(entry => <li key={entry.id}>{entry.text}</li>)}</ol>}
         <textarea aria-label="回复全部问题" placeholder="写下你的答复…" rows={3} value={draft.text}
@@ -146,14 +148,17 @@ export function QuestionCard({ decision, inline, draft = restoreQuestionDraft(de
           <span>{option.label}<span id={details + index}>{option.impact && <small>{option.impact}</small>}
             {option.recommended_reason && <strong>推荐 · {option.recommended_reason}</strong>}</span></span>
         </label>)}
-        <textarea aria-label="自定义或补充" placeholder="写下其他答案或补充说明…" rows={1} value={answer?.text ?? ""}
-          onChange={event => setAnswer({ text: event.target.value })} />
+        <label className="answer-note">{answer?.text && <span>其他答案或补充</span>}
+          <textarea aria-label="自定义或补充" placeholder="其他答案或补充" rows={1} value={answer?.text ?? ""}
+            onChange={event => setAnswer({ text: event.target.value })} />
+        </label>
         {!multiple && !!ids.length && <button type="button" className="button-link question-link" onClick={() => setAnswer({ option_ids: [] })}>清除选择</button>}
       </fieldset>}
       <div className="question-actions">
         {items.length > 0 && <button type="button" className="button-link question-link"
-          onClick={() => update({ ...draft, direct: !direct })}>{direct ? "逐题作答" : "直接回复"}</button>}
+          onClick={() => update({ ...draft, direct: !direct })}>{direct ? "逐题作答" : "改为整题回复"}</button>}
         {!direct && draft.index > 0 && <button type="button" className="button-secondary" onClick={() => move(draft.index - 1)}>上一题</button>}
+        {items.length > 1 && (last || direct) && <small>一次提交全部 {items.length} 题</small>}
         <button disabled={disabled} className="primary">{!direct && !last ? "下一题" : "提交答复"}</button>
       </div>
     </>}

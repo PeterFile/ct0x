@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
+import { formatDateTime, formatShortDateTime } from "../../ui/format";
+import { canRetryAnswer, OriginalAnswer } from "./OriginalAnswer";
 import { ApiError, api, channelPath, errorText, getAnswerPath, pendingWrites, readLocal, request, writeLocal, type ApiRequest, type Write } from "../../api/client";
 import { useCatalog } from "../../api/queries";
 import type { AnswerInput, Decision, InboxChannel, Member, Project, Scope } from "../../api/types";
@@ -34,7 +36,13 @@ export function useDecisionExpiry(deadline: number) {
   return !(deadline > now);
 }
 
-const receiptTime = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "medium" });
+function DecisionTime({ value }: { value: string }) {
+  const [expanded, setExpanded] = useState(false);
+  return <button type="button" className="button-link decision-time" aria-expanded={expanded}
+    aria-label={`创建于 ${formatDateTime(value)}`} data-tip={formatDateTime(value)} onClick={() => setExpanded(!expanded)}>
+    <time dateTime={value}>{expanded ? formatDateTime(value) : formatShortDateTime(value)}</time>
+  </button>;
+}
 
 export function pendingDecisionAnswer(decision: Decision, writes: Write[]) {
   const path = getAnswerPath(decision.id);
@@ -136,6 +144,7 @@ export function DecisionCard({ decision, members, inline, focused, place = "list
 
   async function sendAnswer(body: AnswerInput) {
     if (!editor.active || busy || receipt.status !== "open" || invalid || !(deadline > Date.now())) return;
+    if (pending && !canRetryAnswer(decision, body, members)) return;
     setSending(true);
     editor.setSaving(true);
     setFailure("");
@@ -151,9 +160,9 @@ export function DecisionCard({ decision, members, inline, focused, place = "list
       window.dispatchEvent(new CustomEvent(localKey, { detail: result }));
       onAnswer(result);
     } catch (error) {
-      setFailure(errorText(error));
+      setFailure(error instanceof ApiError && !error.status && pendingDecisionAnswer(decision, pendingWrites()) ? "" : errorText(error));
       if (error instanceof ApiError && [403, 404, 409, 412].includes(error.status)) {
-        if (cardKind === "question") setInvalid(true);
+        setInvalid(true);
         onAnswer(undefined, "本次答复未生效，请核对最新事项和已答回执。" + errorText(error));
       }
     } finally {
@@ -192,12 +201,27 @@ export function DecisionCard({ decision, members, inline, focused, place = "list
       {failure && <p role="alert">{failure}</p>}
     </Card>;
   }
+  const versionNeeded = !!pending || invalid || handover;
+  const metadata = <div className="decision-metadata">
+    {versionNeeded && <span>事项版本 {decision.version}</span>}
+    {versionNeeded && decision.task_revision !== undefined && <span>任务版本 {decision.task_revision}</span>}
+    <TechnicalFacts rows={[
+      ["事项 ID", decision.id], ["项目 ID", decision.project_id], ["频道 ID", decision.channel_id], ["任务 ID", decision.task_id],
+      ["事项版本", versionNeeded ? undefined : decision.version], ["任务版本", versionNeeded ? undefined : decision.task_revision],
+    ]} />
+  </div>;
+  const identity = <div className="decision-author">
+    {(!inline || answered) && <>
+      <Avatar id={authorId || decision.id} kind={kind} size={20} />
+      <MemberName id={kind === "member" ? authorId : undefined} distinguish>{author}</MemberName>
+    </>}
+    <span className="decision-kind" data-permission={question.permission || undefined}>{question.permission ? "CLI 操作确认" : labels[decision.kind]}</span>
+    {(!inline || answered) && decision.created_at && <DecisionTime value={decision.created_at} />}
+    {(!inline || versionNeeded) && metadata}
+  </div>;
   if (cardKind === "question" && !answered) return <Card className="decision-card question-card" ref={card} tabIndex={-1} onFocusCapture={editor.retain}>
     {!inline && source}
-    {!inline && <div className="decision-author">
-      <Avatar id={authorId || decision.id} kind={kind} size={24} />
-      <MemberName id={kind === "member" ? authorId : undefined} distinguish>{author}</MemberName>
-    </div>}
+    {(!inline || versionNeeded) && identity}
     <QuestionCard decision={receipt} inline={inline} draft={draft.question} update={question => update({ ...draft, question })}
       busy={busy} pending={pendingAnswer} invalid={invalid} expired={expired} submit={body => void sendAnswer(body)} />
     {failure && <p role="alert">{failure}</p>}
@@ -205,49 +229,44 @@ export function DecisionCard({ decision, members, inline, focused, place = "list
 
   const body = (
     <div className="decision-body">
-      <div className="decision-author">
-        <Avatar id={authorId || decision.id} kind={kind} size={36} />
-        <MemberName id={kind === "member" ? authorId : undefined} distinguish>{author}</MemberName>
-        <span className="ui-badge" data-tone={question.permission ? "warning" : "brand"}>{question.permission ? "CLI 操作确认" : labels[decision.kind]}</span>
-        {decision.created_at && <time dateTime={decision.created_at}>{receiptTime.format(new Date(decision.created_at))}</time>}
-      </div>
-      {receipt.answers?.length ? <p className="question-answers">{receipt.answer_text}</p> : <h3>{question.text}</h3>}
-      {question.facts && <p className="decision-facts">{question.facts}</p>}
-      {!answered && <div className="decision-metadata">
-        <span>事项版本 {decision.version}</span>
-        {decision.task_revision !== undefined && <span>任务版本 {decision.task_revision}</span>}
-        <TechnicalFacts rows={[
-          ["事项 ID", decision.id], ["项目 ID", decision.project_id], ["频道 ID", decision.channel_id],
-          ["任务 ID", decision.task_id],
-        ]} />
+      {identity}
+      <h3>{question.text}</h3>
+      {question.facts && (!question.permission || !answered) && <p className="decision-facts">{question.facts}</p>}
+      {receipt.answers?.length ? <p className="question-answers">{receipt.answer_text}</p> : null}
+      {answered && receipt.answered_at && <span className="muted">答复于 {formatDateTime(receipt.answered_at)}</span>}
+      {(expired || invalid) && !answered && <div>
+        <p role="status">{expired ? "问题已过期，无法作答。" : "问题已失效，请核对最新事项。"}</p>
+        {draft.text && <p className="decision-facts">未提交　{draft.text}</p>}
       </div>}
-      {expired && !answered && <p role="status">问题已过期，无法作答。</p>}
-      {receipt.status === "open" && !expired && <form className="ws-form decision-form" onFocusCapture={editor.retain} onSubmit={event => { event.preventDefault(); void answer(); }}>
-        {!!question.options?.length && <fieldset><legend>选项</legend>
+      {receipt.status === "open" && !expired && !invalid && (busy ? <p role="status">正在提交答复…</p> : pendingAnswer ?
+        <OriginalAnswer decision={decision} members={members} input={pendingAnswer} inChat={inline}
+          onRetry={() => void sendAnswer(pendingAnswer)} /> :
+        <form className="ws-form decision-form" onFocusCapture={editor.retain} onSubmit={event => { event.preventDefault(); void answer(); }}>
+        {!!question.options?.length && <fieldset><legend className="sr-only">选项</legend>
           {question.options.map((option, index) => unavailable.has(index) ? null : <label key={index} className="decision-option">
-            <input type="radio" disabled={busy || !!pending} name="option" checked={optionIndex === index} onChange={() => update({ ...draft, option: String(index), member: "" })} />
+            <input type="radio" name="option" checked={optionIndex === index} onChange={() => update({ ...draft, option: String(index), member: "" })} />
             <span>{option.label}{question.recommended === index && <strong>（建议）</strong>}
-              {option.effect && question.action !== "handover_task" &&
+              {option.effect && (effects[option.effect] ?? option.effect) !== option.label && question.action !== "handover_task" &&
                 <small>{effects[option.effect] ?? option.effect}</small>}</span>
           </label>)}
-          {selectedOption && !pending && <button type="button" className="button-link decision-clear" onClick={() => update({ ...draft, option: "" })}>取消选择</button>}
         </fieldset>}
         {handover && <div className="decision-handover">
           {!available && !choosing && decision.channel_id && <button type="button" className="button-secondary" onClick={() => setChoosing(true)}>从原频道选择成员</button>}
           {choosing && !available && !choices.error && <p role="status">正在读取频道成员…</p>}
           {choices.error && <p role="alert">{choices.error}</p>}
-          {available && <label>改派给<select disabled={busy || !!pending} value={draft.member} onChange={event => update({ ...draft, member: event.target.value, option: "" })}><option value="">选择成员</option>{available.map(member => <option key={member.id} value={member.id}>{member.name || "未命名成员"}</option>)}</select></label>}
-          {chosenMember && <label className="decision-option decision-permanent"><input type="checkbox" disabled={busy || !!pending} checked={draft.permanent} onChange={event => update({ ...draft, permanent: event.target.checked })} /><span>转为固定成员</span></label>}
+          {available && <label>改派给<select value={draft.member} onChange={event => update({ ...draft, member: event.target.value, option: "" })}><option value="">选择成员</option>{available.map(member => <option key={member.id} value={member.id}>{member.name || "未命名成员"}</option>)}</select></label>}
+          {chosenMember && <label className="decision-option decision-permanent"><input type="checkbox" checked={draft.permanent} onChange={event => update({ ...draft, permanent: event.target.checked })} /><span>转为固定成员</span></label>}
         </div>}
-        <label>答复
-          <textarea readOnly={busy || !!pending} value={pendingAnswer?.text ?? draft.text}
-            onChange={event => update({ ...draft, text: event.target.value })} rows={2} />
+        <label className="answer-note">
+          {(!question.options?.length || draft.text) && <span>{question.options?.length ? "补充或另答" : "答复"}</span>}
+          <textarea aria-label="答复" value={draft.text} placeholder={question.options?.length ? "补充或另答" : "写下你的答复"}
+            onChange={event => update({ ...draft, text: event.target.value })} rows={question.options?.length ? 1 : 3} />
         </label>
-        {busy ? <p role="status">正在提交答复…</p> : pending ? <div className="decision-retry">
-          <p>上次答复尚未确认，重试会原样发送。</p>
-          <button className="primary">重试原答复</button>
-        </div> : <div className="button-row"><button className="primary" disabled={!canAnswer}>提交答复</button></div>}
-      </form>}
+        <div className="button-row">
+          {selectedOption && <button type="button" className="button-link decision-clear" onClick={() => update({ ...draft, option: "", permanent: false })}>清除选择</button>}
+          <button className="primary" disabled={!canAnswer}>提交答复</button>
+        </div>
+      </form>)}
       {receipt.status === "withdrawn" && <p className="muted">事项已撤回</p>}
       {failure && <p role="alert">{failure}</p>}
     </div>
@@ -256,10 +275,10 @@ export function DecisionCard({ decision, members, inline, focused, place = "list
     {!inline && source}
     {answered ? <details className="decision-receipt">
       <summary>
-        <Icon name="check" size={18} />
+        <Icon name="check" size={14} />
         <span role="status">{receiptSummary(receipt)}</span>
-        <Icon name="down" size={16} />
-        {receipt.answered_at && <time dateTime={receipt.answered_at}>答复于 {receiptTime.format(new Date(receipt.answered_at))}</time>}
+        {receipt.answered_at && <time dateTime={receipt.answered_at}>答复于 {formatShortDateTime(receipt.answered_at)}</time>}
+        <Icon name="down" size={14} />
       </summary>
       {body}
     </details> : body}
