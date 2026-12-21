@@ -21,6 +21,7 @@ type BudgetLimit struct {
 }
 
 type BudgetRate struct {
+	Subscription        bool    `json:"subscription,omitempty"`
 	ProviderID          string  `json:"provider_id"`
 	Model               string  `json:"model"`
 	InputUSDPerMillion  float64 `json:"input_usd_per_million"`
@@ -30,9 +31,10 @@ type BudgetRate struct {
 }
 
 type BudgetConfig struct {
-	Revision int64         `json:"revision"`
-	Limits   []BudgetLimit `json:"limits"`
-	Rates    []BudgetRate  `json:"rates"`
+	Selections []ModelSelection `json:"selections,omitempty"`
+	Revision   int64            `json:"revision"`
+	Limits     []BudgetLimit    `json:"limits"`
+	Rates      []BudgetRate     `json:"rates"`
 }
 
 type BudgetBalance struct {
@@ -60,10 +62,11 @@ type PendingCharge struct {
 }
 
 type BudgetReport struct {
-	Revision int64           `json:"revision"`
-	Limits   []BudgetBalance `json:"limits"`
-	Rates    []BudgetRate    `json:"rates"`
-	Pending  []PendingCharge `json:"pending"`
+	Selections []ModelSelection `json:"selections,omitempty"`
+	Revision   int64            `json:"revision"`
+	Limits     []BudgetBalance  `json:"limits"`
+	Rates      []BudgetRate     `json:"rates"`
+	Pending    []PendingCharge  `json:"pending"`
 }
 
 type BudgetSpending struct {

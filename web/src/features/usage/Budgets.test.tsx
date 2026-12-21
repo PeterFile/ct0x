@@ -80,3 +80,53 @@ it("删除预算先确认，取消不发送请求，确认后保留价格", asyn
   expect(request).toHaveBeenCalledWith(budgetsPath, { method: "PUT", body: { revision: 3, limits: [], rates: [rate] } });
   await screen.findByText("尚未限制成员执行费用。");
 });
+
+it("按成员设置选模顺序，提交时保留其他成员的策略和预算", async () => {
+  const another = { member_id: "m2", provider_id: "pi", strategy: "cost", options: [{ model: "small" }] };
+  const config = { ...report, rates: [{ ...rate, provider_id: "codex" }], selections: [another] };
+  const request = vi.fn(async (path: string) => {
+    if (path.endsWith("routing")) return { items: [{ member_id: "m1", name: "小雨", provider_id: "codex", providers: [] }] };
+    if (path.endsWith("providers")) return [{ id: "codex", install: "installed", models: [{ id: "small" }, { id: "pro" }] }];
+    return config;
+  });
+  await open(request);
+  press("设置选模策略");
+  await screen.findByText(/小雨/);
+  enter("选择成员", "m1");
+  await screen.findByLabelText("选模策略");
+  enter("选模策略", "quality");
+  enter("添加候选模型", "small");
+  enter("添加候选模型", "pro");
+  expect(screen.getByRole("button", { name: "保存选模策略" })).toBeDisabled();
+  fireEvent.click(screen.getAllByRole("button", { name: "标记为订阅内" })[1]);
+  press("上移 pro");
+  press("保存选模策略");
+  await screen.findByText("选模策略已保存，下一轮生效。");
+  expect(request).toHaveBeenCalledWith(budgetsPath, { method: "PUT", body: {
+    revision: 3, limits: [limit], rates: config.rates, selections: [another, {
+      member_id: "m1", provider_id: "codex", strategy: "quality", options: [{ model: "pro", subscription: true }, { model: "small" }],
+    }],
+  } });
+});
+
+it("备用服务商使用独立候选集，隐藏及其他服务商的模型不参与", async () => {
+  await open(async path => {
+    if (path.endsWith("routing")) return { items: [{ member_id: "m", name: "小林", provider_id: "codex", auto_provider: true,
+      providers: [{ provider_id: "claude", model: "standard" }] }] };
+    if (path.endsWith("providers")) return [
+      { id: "codex", install: "installed", models: [{ id: "main" }] },
+      { id: "claude", install: "installed", models: [{ id: "private", is_hidden: true }, { id: "standard" }] },
+    ];
+    return report;
+  });
+  press("设置选模策略");
+  await screen.findByText(/小林/);
+  enter("选择成员", "m");
+  enter("执行服务商", "claude");
+  await screen.findByLabelText("选模策略");
+  enter("选模策略", "cost");
+  const pool = within(screen.getByLabelText("添加候选模型"));
+  expect(pool.getByRole("option", { name: "standard" })).toBeVisible();
+  expect(pool.queryByRole("option", { name: "main" })).toBeNull();
+  expect(pool.queryByRole("option", { name: "private" })).toBeNull();
+});

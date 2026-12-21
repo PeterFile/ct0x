@@ -33,7 +33,15 @@ export interface BudgetPending {
   created_at: string;
 }
 
+export interface ModelSelection {
+  member_id: string;
+  provider_id: string;
+  strategy: "quality" | "cost";
+  options: { model: string; subscription?: boolean }[];
+}
+
 export interface BudgetReport {
+  selections?: ModelSelection[];
   revision: number;
   limits: BudgetUsage[];
   rates: BudgetRate[];

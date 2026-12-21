@@ -28,7 +28,9 @@ func budgetCharge(t domain.Turn, rate domain.BudgetRate) (domain.BudgetSpending,
 		case domain.CostProviderReported:
 			charge.ActualMicros = amount
 		case domain.CostCLIEstimate, domain.CostRateEstimate:
-			charge.EstimatedMicros = amount
+			if !rate.Subscription {
+				charge.EstimatedMicros = amount
+			}
 		case domain.CostSubscriptionEquivalent:
 		default:
 			return charge, false
@@ -53,6 +55,9 @@ func budgetCharge(t domain.Turn, rate domain.BudgetRate) (domain.BudgetSpending,
 		}
 	}
 	charge.ActualMicros = int64(math.Round(summary.ActualUSD * 1e6))
+	if rate.Subscription {
+		return charge, true
+	}
 	charge.EstimatedMicros = int64(math.Round(summary.EstimatedUSD * 1e6))
 	if summary.UnknownCosts > 0 {
 		if summary.UnknownCosts != summary.Calls+summary.Aggregates || input < 0 || output < 0 {

@@ -5,9 +5,11 @@ import { formatDateTime } from "../../ui/format";
 import { Data, Form, Submit, useRead, useWrite, value, type PanelContext } from "../operations/shared";
 import { amount, LimitFields, limitName, RateFields, rateName } from "./BudgetEditors";
 import { money } from "./costs";
+import { ModelSelector } from "./ModelSelector";
 import "./budgets.css";
 
 type Edit =
+  | { kind: "models"; initial?: never }
   | { kind: "limit"; initial?: BudgetUsage }
   | { kind: "rate"; initial?: BudgetRate }
   | { kind: "removeLimit"; initial: BudgetUsage }
@@ -19,6 +21,7 @@ function Editor({ edit, report, context, onClose, onSave }: {
 }) {
   const [validation, setValidation] = useState("");
   const write = useWrite(context.request, () => setValidation(""));
+  if (edit.kind === "models") return <ModelSelector {...{ context, report, onClose, onSave }} />;
   const removing = edit.kind === "removeLimit" || edit.kind === "removeRate";
   async function save(data: FormData) {
     setValidation("");
@@ -62,7 +65,7 @@ function Editor({ edit, report, context, onClose, onSave }: {
         <p className="budget-wide">请按账单填写实际费用。确认后将结算本轮预留，无法撤销。</p>
         <label>实际费用（美元）<input {...amount} name="actual_usd" /></label>
       </>}
-      {edit.kind === "limit" && <p className="budget-wide muted">预算生效后，未设置价格的模型将无法执行受限任务。</p>}
+      {edit.kind === "limit" && <p className="budget-wide muted">预算生效后，按量付费的候选模型需要先设置价格。</p>}
       <div className="budget-wide button-row">
         <button type="button" onClick={onClose}>取消</button>
         <Submit busy={write.busy} tone={removing ? "danger" : undefined} primary={!removing}
@@ -122,7 +125,7 @@ function BudgetList({ report, onEdit, readOnly, onRefresh }: {
         <h3>模型价格</h3>
         {!readOnly && <button type="button" onClick={() => onEdit({ kind: "rate" })}><Icon name="plus" size={14} />添加价格</button>}
       </div>
-      {!report.rates.length && <p className="muted">尚未设置价格。受预算限制的模型需要价格才能执行。</p>}
+      {!report.rates.length && <p className="muted">尚未设置价格。受预算限制的付费模型需要价格才能执行。</p>}
       {report.rates.map(row => <div className="budget-row" key={JSON.stringify([row.provider_id, row.model])}>
         <div>
           <strong>{rateName(row)}</strong>
@@ -134,6 +137,13 @@ function BudgetList({ report, onEdit, readOnly, onRefresh }: {
           <button type="button" aria-label={"移除价格 " + rateName(row)} onClick={() => onEdit({ kind: "removeRate", initial: row })}><Icon name="trash" size={14} /></button>
         </div>}
       </div>)}
+    </section>
+    <section aria-label="成员选模">
+      <div className="budget-heading">
+        <h3>按预算选模</h3>
+        {!readOnly && <button type="button" onClick={() => onEdit({ kind: "models" })}>设置选模策略</button>}
+      </div>
+      <p className="muted">{report.selections?.length ? "已设置 " + report.selections.length + " 项策略。" : "默认沿用成员的固定模型。"} 可按质量顺序或预计费用选择模型。</p>
     </section>
     <p className="muted">按本机日历统计启用预算后的成员执行，辅助调用除外。预留金额由模型价格和预计用量计算，实际费用可能超过预算。</p>
   </>;

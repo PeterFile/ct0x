@@ -11,9 +11,12 @@ import (
 )
 
 type routeDecision struct {
-	route   domain.ExecutionRoute
-	reason  string
-	blocked error
+	route        domain.ExecutionRoute
+	reason       string
+	blocked      error
+	budget       *domain.BudgetReport
+	subscription bool
+	backup       bool
 }
 
 func (s *Service) backupRoutes(r domain.Reader, node *executionNode, member domain.Member, primary domain.ExecutionRoute) ([]domain.ExecutionRoute, error) {
@@ -131,9 +134,17 @@ func (s *Service) selectRoute(r domain.Reader, node *executionNode, member domai
 	if err != nil || node.ID != s.defaultNode {
 		return d, err
 	}
-	unavailable, err := routeUnavailable(r, primary, w.ID, at, false)
-	if err != nil || !unavailable {
+	report, err := ExecutionBudget(r, domain.Turn{Scope: w.Scope, MemberID: w.MemberID, TaskID: w.TaskID, CreatedAt: at})
+	if err != nil {
 		return d, err
+	}
+	d.budget = &report
+	unavailable, err := routeUnavailable(r, primary, w.ID, at, false)
+	if err != nil {
+		return d, err
+	}
+	if !unavailable {
+		return s.applyModelPolicy(r, node, w, at, d, report)
 	}
 	candidates, err := s.backupRoutes(r, node, member, primary)
 	if err != nil {
@@ -143,10 +154,7 @@ func (s *Service) selectRoute(r domain.Reader, node *executionNode, member domai
 	if len(candidates) == 0 {
 		return d, nil
 	}
-	report, err := ExecutionBudget(r, domain.Turn{Scope: w.Scope, MemberID: w.MemberID, TaskID: w.TaskID, CreatedAt: at})
-	if err != nil {
-		return d, err
-	}
+
 	for _, route := range candidates {
 		account, ok, err := s.usableRoute(r, node, member, route)
 		if err != nil {
@@ -162,14 +170,22 @@ func (s *Service) selectRoute(r domain.Reader, node *executionNode, member domai
 		if unavailable {
 			continue
 		}
-		if len(report.Limits) > 0 {
-			if _, err := EstimateBudget(report, route.ProviderID, route.Model); err != nil {
+		choice := routeDecision{route: route, backup: true, budget: &report, reason: "主账号受限，本轮选定 " + route.ProviderID + " 的备用账号「" + account.Label + "」"}
+		choice, err = s.applyModelPolicy(r, node, w, at, choice, report)
+		if err != nil {
+			return d, err
+		}
+		if choice.blocked != nil {
+			d.blocked = choice.blocked
+			continue
+		}
+		if len(report.Limits) > 0 && !choice.subscription {
+			if _, err := EstimateBudget(report, route.ProviderID, choice.route.Model); err != nil {
 				d.blocked = err
 				continue
 			}
 		}
-		d.route, d.blocked = route, nil
-		d.reason = "主账号受限，本轮选定 " + route.ProviderID + " 的备用账号「" + account.Label + "」"
+		d = choice
 		break
 	}
 	return d, nil
@@ -180,12 +196,38 @@ func (s *Service) compactionRoute(r domain.Reader, node *executionNode, member d
 	if err != nil || sessionMatchesRoute(session, primary) {
 		return primary, err
 	}
+	config, err := r.BudgetConfig()
+	if err != nil {
+		return primary, err
+	}
+	match := func(route domain.ExecutionRoute) bool {
+		if sessionMatchesRoute(session, route) {
+			return true
+		}
+		policy, ok := modelPolicy(config.Selections, member.ID, route.ProviderID)
+		if !ok || node.ID != s.defaultNode {
+			return false
+		}
+		route.Model = session.Route.Model
+		if !sessionMatchesRoute(session, route) || !knownModel(s.nodeProviderStatus(node, route.ProviderID), route.Model, route.ThinkingLevel) {
+			return false
+		}
+		for _, option := range policy.Options {
+			if option.Model == route.Model {
+				return true
+			}
+		}
+		return false
+	}
+	if match(primary) {
+		return session.Route, nil
+	}
 	routes, err := s.backupRoutes(r, node, member, primary)
 	if err != nil {
 		return primary, err
 	}
 	for _, route := range routes {
-		if !sessionMatchesRoute(session, route) {
+		if !match(route) {
 			continue
 		}
 		_, ok, err := s.usableRoute(r, node, member, route)
@@ -193,7 +235,7 @@ func (s *Service) compactionRoute(r domain.Reader, node *executionNode, member d
 			return primary, err
 		}
 		if ok {
-			return route, nil
+			return session.Route, nil
 		}
 	}
 	return primary, domain.PreconditionFailed
