@@ -1751,6 +1751,33 @@ it("自动选中的频道在实际参与后缩窄回聊天，主动返回项目�
   } finally { vi.unstubAllGlobals(); }
 });
 
+it("频道搜索在宽度变化时就切换入口，保留未提交的检索和聊天草稿", async () => {
+  const media = new EventTarget();
+  let width = 896;
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    get matches() { return width < Number(query.match(/[0-9]+/)?.[0]) * 16; },
+    addEventListener: media.addEventListener.bind(media),
+    removeEventListener: media.removeEventListener.bind(media),
+  }));
+  try {
+    const { writes } = setup();
+    render(<App />);
+    const draft = await openChannel();
+    fireEvent.change(draft, { target: { value: "只保留草稿" } });
+    const nav = within(screen.getByRole("navigation", { name: "频道工具" }));
+    const search = () => nav.queryByRole("searchbox", { name: "搜索历史" });
+    fireEvent.change(search()!, { target: { value: "待查清单" } });
+    act(() => { width = 895; media.dispatchEvent(new Event("change")); });
+    expect(search()).toBeNull();
+    expect(nav.getByRole("button", { name: "搜索历史" })).toBeVisible();
+    act(() => { width = 896; media.dispatchEvent(new Event("change")); });
+    expect(search()).toHaveValue("待查清单");
+    expect(nav.getAllByRole("searchbox", { name: "搜索历史" })).toHaveLength(1);
+    expect(draft).toHaveValue("只保留草稿");
+    expect(writes).toHaveLength(0);
+  } finally { vi.unstubAllGlobals(); }
+});
+
 it("点击频道名查看归属并返回原稿，单栏项目资料可用键盘选择和退出", async () => {
   const media = new EventTarget();
   let width = 1440;
