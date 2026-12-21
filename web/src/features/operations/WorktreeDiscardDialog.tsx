@@ -107,7 +107,10 @@ function DiscardConfirmation({ endpoint, attempt, taskTitle, context, write, onC
       </>}
     </div>
     <footer className="ui-dialog-footer">
-      {problem && <p role="alert">{problem.text}{problem.reread && "请重新读取范围并再次输入确认文字。"}</p>}
+      {problem && <p role="alert">
+        {problem.text}
+        {problem.reread && <span>{problem.text.includes("重新读取范围") ? "重读后需再次输入确认文字。" : "请重新读取范围并再次输入确认文字。"}</span>}
+      </p>}
       {write.busy && <p role="status">正在等待丢弃回执，收到回执前不能关闭。</p>}
       <div className="button-row">
         <button type="button" className="button-secondary" onClick={onClose} disabled={write.busy}>取消</button>
