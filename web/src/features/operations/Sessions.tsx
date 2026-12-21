@@ -5,7 +5,7 @@ import { memberLabels } from "../../memberLabels";
 import { formatDateTime, formatShortDateTime } from "../../ui/format";
 import type { CompactionRecord, Scope, Session, SessionContext, SessionWindow } from "../../api/types";
 import { totalTokens, type UsageReport, type UsageRow } from "../../api/usage";
-import { count, UsageRecords, UsageSummary } from "../usage/UsageFacts";
+import { CostLimits, count, UsageRecords, UsageSummary } from "../usage/UsageFacts";
 import { badgeTone, channelPath, Data, id, query, TechnicalFacts, usePage, useRead, type PanelContext, type Write } from "./shared";
 import { SidebarLogs } from "./SessionLogs";
 import "./sessions.css";
@@ -112,13 +112,17 @@ function usagePath(context: PanelContext, session: Session, limit: string) {
   });
 }
 
+function matchesUsage(items: UsageRow[], session: Session, context: PanelContext) {
+  return items.every(row => row.session_id === session.id && row.channel_id === context.scope?.channel_id &&
+    row.project_id === context.scope.project_id);
+}
+
 function SessionRecords({ session, context, report }: { session: Session; context: PanelContext; report: UsageReport }) {
   const complete = !report.next_cursor && report.items?.length === report.totals.calls + report.totals.aggregates;
   const page = usePage<UsageRow, UsageReport>(context, complete ? "" : usagePath(context, session, "5"),
     undefined, true, "下一页用量", "回到用量首页");
   const items = complete ? report.items : page.data?.items;
-  const mismatch = items?.some(row => row.session_id !== session.id ||
-    row.channel_id !== context.scope?.channel_id || row.project_id !== context.scope.project_id);
+  const mismatch = items && !matchesUsage(items, session, context);
   return <>
     <Data {...page} data={items} label="用量明细">
       {mismatch ? <p role="alert">用量明细与当前会话不符。</p> : items?.length ?
@@ -131,25 +135,31 @@ function SessionRecords({ session, context, report }: { session: Session; contex
 function SessionUsage({ session, context, ready }: { session: Session; context: PanelContext; ready: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const path = ready ? usagePath(context, session, "1") : "";
-  const { data, error, retry } = useRead<UsageReport>(context, path, true);
+  const { data, error, retry, loading } = useRead<UsageReport>(context, path, true);
   const total = data ? data.totals.calls + data.totals.aggregates : 0;
+  const mismatch = data && !matchesUsage(data.items ?? [], session, context);
+  const verified = data && !mismatch && total > 0;
   return <section className="session-usage" aria-label="累计消耗" hidden={!ready}>
     <div className="session-line">
       <h4>本代累计消耗</h4>
-      {data && total > 0 && <span className="session-total"><strong>{count(totalTokens(data.totals))}</strong> Token</span>}
+      {verified && <span className="session-total"><strong>{count(totalTokens(data.totals))}</strong> Token</span>}
     </div>
-    <Data data={data} error={error}>
-      {data && !total && <p className="session-note">本代会话暂无用量记录。</p>}
-    </Data>
-    {error && <button type="button" onClick={retry}>重试读取用量</button>}
-    {data && total > 0 && <p className="session-note">含运行与压缩用量</p>}
-    <details hidden={!total}>
-      <summary>用量构成与费用</summary>
-      {data && <UsageSummary totals={data.totals} showTotal={false} />}
-    </details>
+    {loading ? <p role="status" className="session-note">正在读取本代用量…</p> :
+      error ? <p role="alert">用量读取失败：{error}</p> :
+        mismatch ? <p role="alert">用量明细与当前会话不符，无法核实本代消耗。</p> :
+          data && !total && <p className="session-note">本代会话暂无用量记录。</p>}
+    {(error || mismatch) && <button type="button" onClick={retry} disabled={loading}>重试读取用量</button>}
+    {verified && <>
+      <p className="session-note">含运行与压缩用量</p>
+      <details>
+        <summary>用量构成与费用<CostLimits totals={data.totals} /></summary>
+        <UsageSummary totals={data.totals} showTotal={false} />
+      </details>
+    </>}
     {data && total > 0 && <details open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
       <summary>用量明细 · {count(total)} 条</summary>
-      {expanded && <SessionRecords session={session} context={context} report={data} />}
+      {expanded && (mismatch ? <p className="session-note">请重新读取用量后再查看明细。</p> :
+        <SessionRecords session={session} context={context} report={data} />)}
     </details>}
   </section>;
 }
