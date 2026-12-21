@@ -1,0 +1,46 @@
+.ops[data-section="experiences"] .ops-index {
+  gap: var(--space-2);
+}
+.ops[data-section="experiences"] .ops-empty {
+  display: block;
+  padding-block: var(--space-1);
+  text-align: start;
+}
+.ops[data-section="experiences"] .ops-pick button {
+  min-height: 36px;
+  padding: 6px 8px;
+  gap: var(--space-2);
+  border-radius: var(--radius-sm);
+}
+.ops[data-section="experiences"] .ops-pick button > span {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1;
+  gap: 2px var(--space-2);
+}
+.ops[data-section="experiences"] .ops-pick button > span > span {
+  flex: 1 1 9em;
+  min-width: 0;
+  color: var(--color-heading);
+  font-weight: var(--weight-medium);
+}
+.ops[data-section="experiences"] .ops-pick small {
+  min-width: 0;
+  color: var(--color-secondary);
+}
+.ops[data-section="experiences"] .ops-pick button > span:has(> .experience-retired) > small:first-of-type {
+  max-width: calc(100% - 4em);
+  overflow-wrap: anywhere;
+}
+.ops[data-section="experiences"] .ops-pick .experience-retired {
+  color: var(--color-warning);
+  white-space: nowrap;
+}
+@media (pointer: coarse) {
+  .ops[data-section="experiences"] .ops-pick button,
+  .ops[data-section="experiences"] .ops-index .button-row button {
+    min-height: 44px;
+  }
+}

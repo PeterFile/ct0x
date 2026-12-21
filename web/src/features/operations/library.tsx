@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Icon } from "../../Icon";
 import { useCatalog } from "../../api/queries";
 import { formatDateTime } from "../../ui/format";
+import "./experience-list.css";
 import type {
   Decision, ExperienceInput, Message, MessageResult, ProjectExperience, RetireExperienceInput,
   Scope, ShareExperienceInput, SkillInput, SkillSnapshot, Task, WorkReport,
@@ -83,23 +84,39 @@ export function Experiences({ context, write }: ViewProps) {
   const path = projectPath(scope) + "/project-experiences";
   const [keyword, setKeyword] = useState("");
   const [selected, setSelected] = useState<string | null>();
-  const experiences = usePage<ProjectExperience>(context, query(path, { channel_id: scope.channel_id, q: keyword }));
+  const experiences = usePage<ProjectExperience>(context, query(path, { channel_id: scope.channel_id, q: keyword }),
+    undefined, false, "下一页经验", "回到经验首页");
   const item = experiences.data?.items.find(experience => experience.id === selected);
+  const rows = experiences.data?.items;
+  const empty = keyword ? "本页没有匹配的项目经验。" : "本页暂无可见的项目经验。";
+  function search(q: string) {
+    if (q === keyword) {
+      experiences.first();
+      if (!experiences.before && !experiences.nextFailed) experiences.retry();
+    }
+    setKeyword(q);
+    setSelected(undefined);
+  }
   return <RecordView listLabel="经验列表" detailLabel="经验详情" createLabel={scope.channel_id ? "新建经验" : undefined}
     toolbar={<ResourceScope context={context} />} showCreateLabel createDisabled={context.readOnly}
     selected={selected} onSelect={setSelected} list={<>
-      <Search scope="项目经验" showScope={false} label="问题、组件或版本" action="搜索项目经验" keyword={keyword}
-        onSearch={q => { setKeyword(q); setSelected(undefined); }} />
-      <Data {...experiences} label="项目经验">
-        <PickList icon="experiences" items={experiences.data?.items ?? []} selected={selected} onPick={record => setSelected(record.id)}
-          render={record => <>{record.problem} <small>· {record.applicable_version}{record.retired_at ? " · 已停用" : ""}</small></>}
-          empty="没有匹配的项目经验。" />
-        {experiences.controls}
-      </Data>
+      <Search scope="项目经验" showScope={false} label="问题、组件或版本" action="搜索项目经验" keyword={keyword} onSearch={search} />
+      {!selected && <Data {...experiences} label="项目经验">{null}</Data>}
+      {rows && <p role="status" className={rows.length ? "sr-only" : "ops-empty"}>
+        {rows.length ? `本页${keyword ? "匹配" : "可见"} ${rows.length} 条项目经验。` : empty}
+      </p>}
+      {!!rows?.length && <PickList items={rows} selected={selected} onPick={record => setSelected(record.id)}
+        render={record => <>
+          <span>{record.problem}</span>
+          {record.applicable_version && !(record.applicable_version === "未指定" && record.component === "项目" &&
+            record.problem.startsWith("频道原话 · ")) && <small>{record.applicable_version}</small>}
+          {record.retired_at && <small className="experience-retired">已停用</small>}
+        </>} empty={empty} />}
+      {experiences.controls}
       {!scope.channel_id && <p className="muted ops-empty-hint">打开来源频道后登记经验。</p>}
     </>}>
     {selected === null && scope.channel_id ? <NewExperience context={context} write={write} scope={scope} path={path}
-      onSaved={record => { experiences.first(); setKeyword(""); setSelected(record.id); }} /> : <Data {...experiences} label="经验详情">
+      onSaved={record => { experiences.first(); setKeyword(""); setSelected(record.id); }} /> : <Data {...experiences} label="项目经验">
       {item ? <ExperienceDetails key={item.id} item={item} path={path} context={context} write={write} /> :
         <p>当前页没有此经验，请返回列表重新选择。</p>}
     </Data>}
