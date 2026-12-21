@@ -34,7 +34,7 @@
   overflow: auto;
   overscroll-behavior: contain;
 }
-.model-picker::backdrop { background: rgb(0 0 0 / 38%); backdrop-filter: none; }
+.model-picker::backdrop { background: var(--backdrop-light); backdrop-filter: none; }
 .picker-layout {
   --column-height: clamp(152px, 32dvh, 292px);
   display: flex;
