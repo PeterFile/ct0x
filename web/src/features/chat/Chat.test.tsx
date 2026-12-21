@@ -36,6 +36,74 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("消息首屏读取失败可以单独重试，刷新失败保留消息和未发草稿", async () => {
+  const denied = () => Response.json({ error: { code: "denied", message: "没有读取权限" } }, { status: 403 });
+  const fetch = vi.fn().mockResolvedValueOnce(denied()).mockResolvedValueOnce(page(message))
+    .mockResolvedValueOnce(denied()).mockResolvedValueOnce(page());
+  vi.stubGlobal("fetch", fetch);
+  const view = render(chat([member]));
+  expect(screen.getByText("正在读取历史消息…")).toBeVisible();
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("消息读取失败");
+  expect(screen.queryByText(/暂无(历史)?消息/)).toBeNull();
+  fireEvent.click(within(alert).getByText("错误详情"));
+  expect(alert).toHaveTextContent("没有读取权限");
+  const input = screen.getByRole("textbox", { name: "消息" });
+  fireEvent.change(input, { target: { value: "稍后再发" } });
+  fireEvent.click(within(alert).getByText("重新读取"));
+  await screen.findByText(message.content);
+  expect(screen.queryByText("消息读取失败")).toBeNull();
+  view.rerender(<Chat {...chat([member]).props} messageRevision={1} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("消息更新失败，显示上次结果");
+  expect(screen.getByText(message.content)).toBeVisible();
+  fireEvent.click(screen.getByText("重新读取"));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(input).toHaveValue("稍后再发");
+  expect(fetch).toHaveBeenCalledTimes(4);
+  for (const [url, options] of fetch.mock.calls) {
+    expect(url).toContain("/channels/c1/messages");
+    expect(options.method ?? "GET").toBe("GET");
+  }
+});
+
+it("文件变更批量读取失败后保留原文，重试期间禁用按钮且只重读变更", async () => {
+  let resolve!: (response: Response) => void;
+  const fetch = vi.fn().mockResolvedValueOnce(page(message)).mockRejectedValueOnce(new TypeError("离线"))
+    .mockImplementationOnce(() => new Promise<Response>(done => { resolve = done; }));
+  vi.stubGlobal("fetch", fetch);
+  render(<Chat {...chat([member]).props} changes={{ ...scope, scopeRevision: 1 }} />);
+  const retry = await screen.findByRole("button", { name: "重试读取变更" });
+  expect(screen.getByText(message.content)).toBeVisible();
+  fireEvent.click(retry);
+  expect(retry).toBeDisabled();
+  expect(retry).toHaveTextContent("正在读取变更…");
+  fireEvent.click(retry);
+  await act(async () => resolve(page()));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(fetch.mock.calls[1][0]).toContain("/changes?");
+  expect(fetch.mock.calls[2][0]).toBe(fetch.mock.calls[1][0]);
+  expect(fetch.mock.calls[2][1].method ?? "GET").toBe("GET");
+});
+
+it("分页失败跟随缺口，重试沿用原游标且不替换已加载记录", async () => {
+  const older = { ...message, id: "m0", sequence: 1, content: "之前的约束" };
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ items: [{ ...message, sequence: 2 }], next_cursor: "older" }))
+    .mockRejectedValueOnce(new TypeError("断线")).mockResolvedValueOnce(page(older));
+  vi.stubGlobal("fetch", fetch);
+  openChat();
+  const more = await screen.findByRole("button", { name: "加载更早的消息" });
+  fireEvent.click(more);
+  const alert = await screen.findByRole("alert");
+  expect(alert.nextElementSibling).toBe(more);
+  expect(screen.getByText(message.content)).toBeVisible();
+  fireEvent.click(more);
+  expect(await screen.findByText(older.content)).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(fetch.mock.calls[1][0]).toContain("before=older");
+  expect(fetch.mock.calls[2][0]).toBe(fetch.mock.calls[1][0]);
+});
+
 it("主频道中同一成员的连续消息不受其他子区占用频道序号影响", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(message,
     { ...message, id: "m3", sequence: 3, content: "补充要求" },
@@ -571,7 +639,7 @@ it("输入区保留多附件和待重试文件，换行和上传失败时均不�
   vi.stubGlobal("fetch", fetch);
   render(<Chat {...chat([member]).props} uploads={[upload]} onRetryUpload={retry} />);
   const input = screen.getByRole("textbox", { name: "消息" });
-  await screen.findByText("暂无消息");
+  await screen.findByText("暂无历史消息");
   expect(input).toHaveValue("保留\n换行");
   expect(fireEvent.keyDown(input, { key: "Enter", shiftKey: true })).toBe(true);
   expect(screen.getByRole("button", { name: "发送" })).toBeDisabled();

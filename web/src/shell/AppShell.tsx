@@ -4,7 +4,7 @@ import type { AppShellProps, ShellNavigation } from "./types";
 import { PaneDivider } from "./PaneDivider";
 import "./shell.css";
 
-const connection = { connecting: "正在连接", offline: "正在重连" } as const;
+const connection = { connecting: "正在连接", offline: "连接中断，正在重连" } as const;
 
 export function AppShell({
   projects, header, chat, subarea, context, page, pane, pageId, contextId, contextLabel, status, navigation, notice, layout,
@@ -153,7 +153,8 @@ export function AppShell({
         <button type="button" className="icon-button ws-utility-settings" data-route="providers" aria-label="工作区设置" data-tip="工作区设置" onClick={() => onNavigate("providers")}>
           <Icon name="settings" size={16} />
         </button>
-        {status !== "live" && <p className="ws-connection-pill" data-status={status} role="status">{connection[status]}</p>}
+        {status !== "live" && (listOnly || status === "connecting") &&
+          <p className="ws-connection-pill" data-status={status} role="status">{connection[status]}</p>}
       </div>
     </aside>
     {pageId && <dialog className="ui-dialog ws-settings" aria-label="工作区设置" ref={settings}
@@ -203,16 +204,23 @@ export function AppShell({
         </>}
         <button type="button" className="back-to-list" aria-label="项目" onClick={onList}><Icon name="back" size={14} />返回项目</button>
       </nav>
-      <section id="workspace-page" className="ws-global" key={pageId} aria-label={workspaceLabel} inert={narrow && navigationOpen} tabIndex={-1}>{page}</section>
+      <section id="workspace-page" className="ws-global" key={pageId} aria-label={workspaceLabel} inert={narrow && navigationOpen} tabIndex={-1}>
+        {status === "offline" && <p className="connection-warning" role="status">{connection.offline}</p>}
+        {page}
+      </section>
     </dialog>}
     <main className="ws-main" aria-hidden={!!pageId} hidden={listOnly}>
       <div className="im-header-slot" hidden={!headerVisible} onClickCapture={event => captureOrigin(event.target)}>{header}</div>
       <section id="channel-chat" className="im-chat" aria-label="频道聊天" tabIndex={-1} hidden={!chatVisible}
-        onClickCapture={event => captureOrigin(event.target)}>{chat}</section>
+        onClickCapture={event => captureOrigin(event.target)}>
+        {status === "offline" && chatVisible && !pageId && <p className="connection-warning" role="status">{connection.offline}</p>}
+        {chat}
+      </section>
       {subareaVisible && <PaneDivider pane="subarea" />}
       {subareaVisible && subarea}
       {contextVisible && !narrow && <PaneDivider pane="context" />}
       <aside id="channel-context" className="im-context" aria-label="频道详情" tabIndex={-1} hidden={!contextVisible}>
+        {status === "offline" && narrow && contextVisible && <p className="connection-warning" role="status">{connection.offline}</p>}
         {contextLabel ? <section aria-label={contextLabel} key={contextId}>{context}</section> : context}
       </aside>
     </main>

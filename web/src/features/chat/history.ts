@@ -29,6 +29,9 @@ export function useFeed(path: string, messageRevision: number, live: boolean, su
   const [feed, setFeed] = useState<{ items: Message[]; ready: boolean }>({ items: [], ready: false });
   const [gaps, setGaps] = useState<Gap[]>([]);
   const [failure, setFailure] = useState("");
+  const [reload, setReload] = useState(0);
+  const [retrying, setRetrying] = useState(false);
+  const [gapFailures, setGapFailures] = useState(() => new Map<Gap, string>());
   const [paging, setPaging] = useState<Gap>();
   const latest = useRef(0);
   const unsettled = useRef(new Set<string>());
@@ -86,6 +89,8 @@ export function useFeed(path: string, messageRevision: number, live: boolean, su
         setFailure("");
       } catch (error) {
         if (!controller.signal.aborted) setFailure(errorText(error));
+      } finally {
+        if (!controller.signal.aborted) setRetrying(false);
       }
     }
     async function refreshUnsettled() {
@@ -103,7 +108,7 @@ export function useFeed(path: string, messageRevision: number, live: boolean, su
     void refreshUnsettled();
     void refresh();
     return () => controller.abort();
-  }, [path, messageRevision, live, add, subarea_id]);
+  }, [path, messageRevision, live, add, subarea_id, reload]);
 
   const loadAround = useCallback(async (source: Message, signal: AbortSignal) => {
     const gap = gaps.find(item => (item.after_sequence ?? 0) < source.sequence && source.sequence < item.end);
@@ -133,15 +138,23 @@ export function useFeed(path: string, messageRevision: number, live: boolean, su
       const remaining = gap.after_sequence ? newerGap(gap, page) : page.next_cursor === gap.before ? [] : olderGap(page);
       setGaps(current => current.flatMap(item => item === gap ? remaining : item));
       add(page.items ?? []);
-      setFailure("");
+      setGapFailures(current => {
+        if (!current.has(gap)) return current;
+        const next = new Map(current);
+        next.delete(gap);
+        return next;
+      });
     } catch (error) {
-      if (alive.current) setFailure(errorText(error));
+      if (alive.current) setGapFailures(current => new Map(current).set(gap, errorText(error)));
     } finally {
       if (alive.current) setPaging(undefined);
     }
   }
 
-  return { ...feed, failure, paging, gaps: new Map(gaps.map(gap => [gap.end, gap])), add, loadPage, loadAround };
+  return {
+    ...feed, failure, retrying, retry: () => { setRetrying(true); setReload(n => n + 1); }, paging, gapFailures,
+    gaps: new Map(gaps.map(gap => [gap.end, gap])), add, loadPage, loadAround,
+  };
 }
 
 type MessageAnchor = { message: string; offset: number };

@@ -524,21 +524,29 @@ export function Chat({
     uploads.length || (pending && !writing) || failure;
 
   const renderComposer = (node: ReactNode) => composerHost ? createPortal(node, composerHost) : node;
+  const historyFailure = feed.failure && <div className="history-state" role="alert">
+    <div className="button-row">
+      <strong>{feed.ready && rows.length ? "消息更新失败，显示上次结果" : "消息读取失败"}</strong>
+      <button type="button" className="button-link" disabled={feed.retrying} onClick={feed.retry}>{feed.retrying ? "正在读取…" : "重新读取"}</button>
+    </div>
+    <details><summary>错误详情</summary>{feed.failure}</details>
+  </div>;
   return <div className={composerOnly ? "task-composer" : "discussion-feed"}>
+    {!composerOnly && !!rows.length && historyFailure}
     {!composerOnly && <div className="message-history" ref={timeline.list} onScroll={scrollReveal.onScroll} onPointerDown={scrollReveal.onPointerDown} role="region" aria-label="消息时间线" tabIndex={0}>
       <div className="message-stream" ref={timeline.stream}>
-        {feed.ready && !rows.length && !feed.gaps.has(feed.items[0]?.sequence) && <div className="channel-welcome">
-          <span><Icon name={subareaId ? "tasks" : "hash"} size={24} /></span>
-          <h3>{subareaId ? channelName ?? "任务子区" : channelName ? `# ${channelName}` : "频道"}</h3>
-          <p>暂无消息</p>
-        </div>}
-        {feed.failure && <p role="alert">{feed.failure}</p>}
-        {changed.error && <div className="button-row" role="alert"><span>无法读取文件变更。</span><button type="button" onClick={changed.retry}>重试读取变更</button></div>}
+        {!feed.ready && !feed.failure && <p className="history-state" role="status">正在读取历史消息…</p>}
+        {feed.ready && !feed.failure && !rows.length && !feed.gaps.has(feed.items[0]?.sequence) &&
+          <p className="channel-welcome">{subareaId ? "本子区暂无历史消息" : "暂无历史消息"}</p>}
+        {!rows.length && historyFailure}
         <LiveActivity history={rows} activity={replies.visible} path={path} names={memberById} administratorId={administratorId} onPreview={setPreview}>
           {({ message, divider, grouped: consecutive, time, stamp, quoted, excerpt }, interrupted) => {
             const entry = message.subarea_entry && message.task_id && renderSubarea?.(message.task_id);
             const gap = feed.gaps.get(message.sequence);
             const separators = <>
+              {gap && feed.paging !== gap && feed.gapFailures.has(gap) && <p role="alert" className="history-gap-error">
+                {gap.after_sequence ? "中间消息" : "更早的消息"}读取失败：{feed.gapFailures.get(gap)}
+              </p>}
               {gap && <button type="button" className="older-messages" disabled={!!feed.paging} onClick={() => { timeline.rememberScroll(); void feed.loadPage(gap); }}>
                 {feed.paging === gap ? "正在加载…" : gap.after_sequence ? "加载中间消息" : "加载更早的消息"}
               </button>}
@@ -658,6 +666,12 @@ export function Chat({
             </Fragment>;
           }}
         </LiveActivity>
+        {changed.error && <div className="button-row history-state" role="alert">
+          <span>本页消息的文件变更读取失败</span>
+          <button type="button" className="button-link" disabled={changed.retrying} onClick={changed.retry}>
+            {changed.retrying ? "正在读取变更…" : "重试读取变更"}
+          </button>
+        </div>}
       </div>
     </div>}
     {renderComposer(<div className="discussion-composer">
@@ -679,7 +693,7 @@ export function Chat({
         </details>)}
       </div>}
       {timeline.failure && <p role="alert">{timeline.failure}</p>}
-      {readOnly ? <p className="channel-read-only" role="status"><Icon name="archive" size={18} />已归档，历史只读。恢复后可继续协作。</p> :
+      {readOnly ? <p className="channel-read-only" role="status">{subareaId ? "此子区" : "此频道"}只读，恢复归档后可继续协作。</p> :
         <form className="message-composer" data-dragging={dragging || undefined} onSubmit={submit} onDragOver={event => {
           if (!event.dataTransfer.types.includes("Files")) return;
           event.preventDefault();
