@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { ApiError, errorText, pendingWrites, projectPath, request } from "../../api/client";
 import type { ExperienceInput, Message, ProjectExperience } from "../../api/types";
 import { formatDateTime } from "../../ui/format";
@@ -26,12 +26,12 @@ export function ExperienceSelection({ message, items, label, close }: Props & { 
   const pending = nearby.filter(item => selected.includes(item.id) && !saved.includes(item.id));
   const done = saved.length > 0 && pending.length === 0 && !failures.length && !busy;
   const restore = useRef(false);
-  useEffect(() => {
-    dialog.current?.showModal();
+  useLayoutEffect(() => {
+    if (!dialog.current?.open) dialog.current?.showModal();
     dialog.current?.querySelector<HTMLInputElement>("input:checked")?.focus();
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (busy || !restore.current) return;
     restore.current = false;
     const current = dialog.current;
@@ -39,7 +39,7 @@ export function ExperienceSelection({ message, items, label, close }: Props & { 
       ?? current?.querySelector<HTMLButtonElement>("footer .primary:enabled");
     target?.focus();
     target?.closest("label")?.scrollIntoView?.({ block: "nearest" });
-  }, [busy]);
+  }, [busy, failures, saved]);
 
   function setFailure(failure: Failure) {
     setFailures(current => [...current.filter(entry => entry.item !== failure.item), failure]);

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { stubDialogMethods } from "../../test/dialog";
 import type { Message } from "../../api/types";
@@ -65,6 +65,26 @@ it("中途被拒绝时锁住成功项，保留待选范围，重试从未保存�
   expect(await screen.findByRole("button", { name: "完成" })).toHaveFocus();
   expect(save.mock.calls.map(([, init]) => JSON.parse(init.body).original_message_id)).toEqual(["0", "1", "1", "2"]);
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("快速失败和延迟确认都在恢复操作时聚焦当前可执行入口", async () => {
+  stubDialogMethods();
+  let confirm!: (value: Response) => void;
+  const pending = new Promise<Response>(resolve => { confirm = resolve; });
+  const save = vi.fn().mockResolvedValueOnce(Response.json({ error: { message: "重新检查来源" } }, { status: 409 }))
+    .mockReturnValueOnce(pending);
+  vi.stubGlobal("fetch", save);
+  render(<ExperienceSelection message={items[0]} items={items} close={vi.fn()} />);
+  const submit = screen.getByRole("button", { name: "确认收录 1 条" });
+  submit.focus();
+  fireEvent.click(submit);
+  expect(await screen.findByRole("alert")).toHaveTextContent("重新检查来源");
+  expect(screen.getByRole("checkbox", { name: "用户原话" })).toHaveFocus();
+  fireEvent.click(submit);
+  expect(screen.getByRole("button", { name: "正在收录…" })).toBeDisabled();
+  await act(async () => confirm(receipt("0")));
+  expect(screen.getByRole("button", { name: "完成" })).toHaveFocus();
+  expect(save).toHaveBeenCalledTimes(2);
 });
 
 it("相同原话按来源区分，未知和错配回执都不增加成功数，保留原请求键", async () => {
