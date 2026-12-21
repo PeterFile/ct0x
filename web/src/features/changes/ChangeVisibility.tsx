@@ -54,12 +54,16 @@ function watchPair(entries: Set<Entry>) {
   observer.observe(project.button);
   document.addEventListener("scroll", schedule, true);
   document.addEventListener("toggle", schedule, true);
+  document.addEventListener("close", schedule, true);
+  document.addEventListener("focusin", schedule, true);
   window.addEventListener("resize", schedule);
   return () => {
     stopped = true;
     observer.disconnect();
     document.removeEventListener("scroll", schedule, true);
     document.removeEventListener("toggle", schedule, true);
+    document.removeEventListener("close", schedule, true);
+    document.removeEventListener("focusin", schedule, true);
     window.removeEventListener("resize", schedule);
     cancelAnimationFrame(frame);
     chat.setCompact(false);
