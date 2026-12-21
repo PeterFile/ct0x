@@ -1562,11 +1562,14 @@ it("同一待决按 ID 仅主动提醒一次，查看本频道只消除本频道
   };
   items.push(decision("p1", "new-1"), decision("p2", "new-2"));
   await refresh("created");
-  expect(await screen.findByText("有 2 项新的待决事项")).toBeVisible();
+  const reminder = await screen.findByRole("region", { name: "待决提醒" });
+  expect(within(reminder).getByRole("status")).toHaveTextContent("查看 2 项新待决");
+  expect(within(reminder).getByRole("button", { name: "查看 2 项新待决" })).toBeVisible();
+  expect(within(reminder).getByRole("button", { name: "关闭待决提醒" })).toHaveAccessibleDescription("只收起本批提醒，事项仍可在收件箱处理");
   expect(screen.getByRole("status", { name: "待我处理：2" })).toHaveAttribute("aria-live", "off");
   fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
   fireEvent.click(screen.getByRole("button", { name: "本频道待决" }));
-  expect(await screen.findByText("有 1 项新的待决事项")).toBeVisible();
+  expect(await screen.findByText("查看 1 项新待决")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "关闭待决提醒" }));
   fireEvent.click(screen.getByRole("button", { name: "关闭详情" }));
   items[1].version++;
@@ -1585,9 +1588,9 @@ it("首次加载已有待决只显示数量，重新打开时仅提醒新增事�
   const incoming = { ...decision("p2", "d3"), question: { text: "是否扩大采样？" } };
   items.push(incoming);
   render(<App />);
-  expect(await screen.findByText("有 1 项新的待决事项")).toBeVisible();
+  expect(await screen.findByText("查看 1 项新待决")).toBeVisible();
   expect(screen.getByRole("status", { name: "待我处理：3" })).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "查看新待决" }));
+  fireEvent.click(screen.getByRole("button", { name: /^查看 \d+ 项新待决$/ }));
   expect(screen.getByText(incoming.question.text).closest("article")).toHaveFocus();
 });
 
@@ -1607,17 +1610,17 @@ it("同批跨项目新待决使用一条全局提醒，撤回后立即清理", a
   });
   await waitFor(() => {
     expect(screen.getByRole("status", { name: /待我处理/ })).toHaveTextContent("2");
-    expect(screen.getAllByRole("button", { name: "查看新待决" })).toHaveLength(1);
-    expect(screen.getByText("有 2 项新的待决事项")).toBeVisible();
+    expect(screen.getAllByRole("button", { name: /^查看 \d+ 项新待决$/ })).toHaveLength(1);
+    expect(screen.getByText("查看 2 项新待决")).toBeVisible();
   });
   items[0].status = "withdrawn";
   act(() => source.send("decision", "withdraw-a", { project_id: "p1", channel_id: "c1", entity_id: "d1" }));
-  expect(await screen.findByText("有 1 项新的待决事项")).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "查看新待决" }));
+  expect(await screen.findByText("查看 1 项新待决")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /^查看 \d+ 项新待决$/ }));
   const remaining = (await screen.findByText("是否纳入周末样本？")).closest("article");
   expect(remaining).toHaveFocus();
   expect(remaining).toHaveTextContent("结算");
-  expect(screen.queryByRole("button", { name: "查看新待决" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^查看 \d+ 项新待决$/ })).toBeNull();
   await closeInbox();
   const decisionReads = () => reads.filter(path => path.startsWith(`${base}/me/pending-decisions?`));
   const count = decisionReads().length;
@@ -1630,7 +1633,7 @@ it("同批跨项目新待决使用一条全局提醒，撤回后立即清理", a
   } finally { vi.useRealTimers(); }
   expect(decisionReads()).toHaveLength(count + 1);
   expect(screen.getByRole("status", { name: /待我处理/ })).toHaveTextContent("1");
-  expect(screen.queryByRole("button", { name: "查看新待决" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^查看 \d+ 项新待决$/ })).toBeNull();
 });
 
 it("自动选中的频道在实际参与后缩窄回聊天，主动返回项目则保持列表", async () => {
