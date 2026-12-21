@@ -570,6 +570,8 @@
   align-items: center;
   gap: 6px;
   flex: none;
+  background: transparent;
+  border: 0;
   color: var(--color-secondary);
   font-size: var(--text-meta);
 }

@@ -75,9 +75,10 @@ function hasInstalledCandidate(installation?: ProviderInstallations) {
 function providerSubtitle({ installation, status, discovered }: ProviderGroup) {
   if (status) {
     if (status.install === "installed") {
-      if (status.pi_account_provider) return `${status.pi_account_provider} · ${account[status.account]}`;
-      if (status.version) return `${account[status.account]} · ${status.version.replace(/^v/, "")}`;
-      return account[status.account];
+      const state = status.account === "unknown" ? "账户未知" : account[status.account];
+      if (status.pi_account_provider) return `${status.pi_account_provider} · ${state}`;
+      if (status.version) return `${state} · ${status.version}`;
+      return state;
     }
     if (status.install === "missing") return "尚未安装";
     if (status.install === "incompatible") return "版本不兼容";
@@ -119,7 +120,8 @@ function ProviderListSection({ label, items, onPick, hint }: {
     </div>
     <ul className="ops-provider-list">
       {items.map(item => <li key={item.key}>
-        <button type="button" className="ops-provider-row" data-provider-key={item.key} aria-description={hint} onClick={() => onPick(item.key)}>
+        <button type="button" className="ops-provider-row" data-provider-key={item.key} aria-description={hint}
+          aria-label={[item.name, !hint && item.subtitle, item.badge?.label].filter(Boolean).join(" ")} onClick={() => onPick(item.key)}>
           <ProviderIcon identity={item.key} fallback={item.icon} />
           <span className="ops-provider-copy">
             <strong className="ops-provider-name">{item.name}</strong>
