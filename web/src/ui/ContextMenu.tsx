@@ -8,6 +8,7 @@ export type ContextMenuItem = {
   label: string;
   icon?: IconName;
   danger?: boolean;
+  current?: boolean;
   disabled?: boolean;
   hint?: string;
   onSelect: () => void;
@@ -23,12 +24,13 @@ export type ContextMenuProps = {
   label: string;
   heading?: string;
   groups: readonly ContextMenuGroup[];
+  anchor?: HTMLElement | null;
   onClose: (reason: ContextMenuCloseReason) => void;
 };
 
 const viewportMargin = 8;
 
-export function ContextMenu({ x, y, label, heading, groups, onClose }: ContextMenuProps) {
+export function ContextMenu({ x, y, label, heading, groups, anchor, onClose }: ContextMenuProps) {
   const visibleGroups = groups.filter(group => group.length > 0);
   const hasItems = visibleGroups.length > 0;
   const menuRef = useRef<HTMLDivElement>(null);
@@ -61,7 +63,7 @@ export function ContextMenu({ x, y, label, heading, groups, onClose }: ContextMe
     observer?.observe(menu);
 
     const onOutside = (event: Event) => {
-      if (event.target instanceof Node && !menu.contains(event.target)) {
+      if (event.target instanceof Node && !menu.contains(event.target) && !anchor?.contains(event.target)) {
         closeRef.current("dismiss");
       }
     };
@@ -87,7 +89,7 @@ export function ContextMenu({ x, y, label, heading, groups, onClose }: ContextMe
       window.removeEventListener("resize", onDismiss);
       window.removeEventListener("blur", onDismiss);
     };
-  }, [hasItems, x, y]);
+  }, [hasItems, x, y, anchor]);
 
   if (!hasItems) return null;
 
@@ -133,6 +135,7 @@ export function ContextMenu({ x, y, label, heading, groups, onClose }: ContextMe
               key={item.id}
               type="button"
               role="menuitem"
+              aria-current={item.current ? "page" : undefined}
               tabIndex={-1}
               className={item.danger ? "context-menu-item danger" : "context-menu-item"}
               disabled={item.disabled}

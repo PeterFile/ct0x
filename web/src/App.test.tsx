@@ -1597,6 +1597,51 @@ it("同批跨项目新待决使用一条全局提醒，撤回后立即清理", a
   expect(screen.queryByRole("button", { name: "查看新待决" })).toBeNull();
 });
 
+it("点击频道名查看归属并返回原稿，单栏项目资料可用键盘选择和退出", async () => {
+  const media = new EventTarget();
+  let width = 1440;
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: width < Number(query.match(/[0-9]+/)?.[0]) * 16,
+    addEventListener: media.addEventListener.bind(media),
+    removeEventListener: media.removeEventListener.bind(media),
+  }));
+  try {
+    const { writes } = setup();
+    render(<App Operations={({ section, closeLabel, onClose }) => <div>
+      <span>资料面板 {section}</span>
+      <button type="button" onClick={onClose}>{closeLabel}</button>
+    </div>} />);
+    const input = await openChannel();
+    fireEvent.change(input, { target: { value: "跨栏草稿" } });
+    const name = screen.getByRole("button", { name: "查看频道资料，告警" });
+    fireEvent.click(name);
+    const info = within(screen.getByRole("dialog", { name: "频道资料" }));
+    expect(info.getByText("支付")).toBeVisible();
+    expect(info.getByText("告警")).toBeVisible();
+    fireEvent.click(info.getByRole("button", { name: "关闭频道资料" }));
+    expect(name).toHaveFocus();
+    act(() => { width = 390; media.dispatchEvent(new Event("change")); });
+    const tools = within(screen.getByRole("navigation", { name: "频道工具" }));
+    const trigger = tools.getByRole("button", { name: "项目资料" });
+    expect(tools.getByRole("button", { name: "搜索历史" })).toBeVisible();
+    expect(tools.getByRole("button", { name: "子区" })).toBeVisible();
+    expect(tools.getByRole("button", { name: "频道侧栏" })).toBeVisible();
+    fireEvent.click(trigger);
+    const popup = screen.getByRole("menu", { name: "项目资料" });
+    expect(within(popup).getAllByRole("menuitem")).toHaveLength(3);
+    fireEvent.keyDown(popup, { key: "Escape" });
+    expect(trigger).toHaveFocus();
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("menuitem", { name: "项目经验" }));
+    expect(screen.getByText("资料面板 experiences")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "返回聊天" }));
+    expect(input).toHaveValue("跨栏草稿");
+    expect(writes).toHaveLength(0);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("频道保留默认接话人，不再提供目录授权或审批策略", async () => {
   const { reads } = setup();
   render(<App />);
