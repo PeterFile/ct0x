@@ -51,3 +51,33 @@ it("任务受阻和待答先于并行工作，按实际负责人显示，不挪�
   rerender(display(unknown));
   expect(screen.getByRole("img")).toHaveAccessibleName("周一 · 运行结果待核对");
 });
+
+it("失败只反馈 2.5 秒，待核对不超时，停止与断线均不显示完成", () => {
+  vi.useFakeTimers();
+  const active = receive(new Map(), { sequence: 1, replace: true, phase: "responding", state: "running" });
+  const { rerender } = render(display(active));
+  const shows = (label: string) => expect(screen.getByRole("img")).toHaveAccessibleName("周一 · " + label);
+  shows("正在回复");
+  rerender(display(receive(active, { sequence: 2, closed: true, state: "failed" })));
+  act(() => vi.advanceTimersByTime(2499));
+  shows("运行失败");
+  act(() => vi.advanceTimersByTime(1));
+  shows("空闲");
+  const checking = receive(active, { sequence: 2, closed: true, state: "unknown" });
+  rerender(display(checking));
+  act(() => vi.advanceTimersByTime(5000));
+  shows("运行结果待核对");
+  rerender(<MemberActivity runs={checking} fresh={false} offline decisions={[]}>
+    <ActiveAvatar id="m" name="周一" />
+  </MemberActivity>);
+  shows("连接中断，当前动作未知");
+  rerender(display(checking));
+  shows("运行结果待核对");
+  rerender(display(receive(checking, { sequence: 3, closed: true, state: "aborted_after_crash" })));
+  shows("空闲");
+  const stopping = receive(active, { sequence: 2, base_sequence: 1, state: "cancel_requested" });
+  rerender(display(stopping));
+  shows("等待停止回执");
+  rerender(display(receive(stopping, { sequence: 3, closed: true, state: "aborted" })));
+  shows("空闲");
+});
