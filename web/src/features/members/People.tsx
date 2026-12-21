@@ -371,9 +371,9 @@ export function Members({ actions: actionHost, path, channelName, members, profi
       target.task_id ? [] : [{ id: "mention", label: "提及", hint: "加入主聊天窗草稿", icon: "at", onSelect: () => onMention(target.id) }],
       [
         { id: "edit", label: "编辑" + (target.name || "成员"), icon: "edit", onSelect: () => open(target) },
-        { id: "avatar", label: "更换头像", hint: "仅此浏览器", onSelect: () => openAction(target.id, "avatar") },
+        { id: "avatar", label: "更换头像", icon: "profiles", hint: "仅此浏览器", onSelect: () => openAction(target.id, "avatar") },
       ],
-      [{ id: "leave", label: "将" + (target.name || "该成员") + "移出频道", danger: true, onSelect: () => openAction(target.id, "leave") }],
+      [{ id: "leave", label: "将" + (target.name || "该成员") + "移出频道", icon: "removeMember", danger: true, onSelect: () => openAction(target.id, "leave") }],
     ]} onClose={reason => {
       setMenu(undefined);
       if (reason === "escape") actionTrigger.current?.focus({ preventScroll: true });
