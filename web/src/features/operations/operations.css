@@ -728,10 +728,47 @@
 .ops .channel-todos-count {
   color: var(--color-secondary);
   font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+  height: auto;
+  line-height: 18px;
+  white-space: normal;
   border: 0;
   background: transparent;
   padding: 0;
 }
+.channel-questions {
+  display: grid;
+  gap: 4px;
+  grid-template-columns: minmax(0, 1fr);
+  padding-inline: var(--space-2);
+}
+.channel-questions > article + article { border-top: var(--border-rule); border-radius: 0; padding-block-start: 10px; }
+.channel-questions .decision-location, .channel-questions .decision-origin > span {
+  color: var(--color-secondary);
+  font-size: var(--text-meta);
+  font-weight: var(--weight-normal);
+}
+.channel-questions .decision-card.decision-compact {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  padding-block: 6px;
+  border-radius: 0;
+}
+.channel-questions .decision-compact-row { display: contents; }
+.channel-questions .decision-compact-row::after { content: ""; flex-basis: 100%; height: 0; }
+.channel-questions .decision-compact-row > :is(strong, .decision-title) {
+  order: 1;
+  flex: 1 1 8rem;
+  min-width: 0;
+  justify-content: start;
+  align-self: center;
+}
+.channel-questions .decision-compact-row > strong { padding-block: 5px; color: var(--color-heading); }
+.channel-questions .decision-compact-state { margin-inline-start: auto; align-self: center; }
+.channel-questions .decision-compact-actions { order: 2; margin-inline-start: auto; }
+.channel-questions .decision-compact > [role=alert] { order: 3; flex-basis: 100%; }
 .ops .task-group > summary > span { margin-inline-start: auto; font-weight: var(--weight-normal); }
 .ops .task-group {
   border: none;

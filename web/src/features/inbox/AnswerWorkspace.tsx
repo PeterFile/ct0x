@@ -47,7 +47,7 @@ export function AnswerWorkspace({ children, locate }: { children: ReactNode; loc
   const relevant = entries.filter(item => foreground(item.place) === front);
   const preferred = front ? dialogSelection : selected;
   const current = relevant.find(item => item.id === preferred?.id && item.key === preferred.key)
-    ?? relevant.find(item => item.key === preferred?.key)
+    ?? relevant.find(item => item.key === preferred?.key && !(item.place === "list" && item.collapsed))
     ?? relevant.filter(item => !item.collapsed).reduce<Entry | undefined>((best, item) =>
       !best || priority[item.place] > priority[best.place] ? item : best, undefined);
   return <AnswerContext.Provider value={{ current, register, choose, locate, saving, setSaving }}>{children}</AnswerContext.Provider>;

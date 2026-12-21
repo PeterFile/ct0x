@@ -652,10 +652,6 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
   padding: 0 5px;
   white-space: nowrap;
 }
-.channel-sidebar-toggle .notification-count {
-  position: static;
-  box-shadow: none;
-}
 @container main (max-width: 460px) {
   .project-tools-toggle :is(span, svg:last-child) { display: none; }
   .ws-shell[data-subarea-split] .im-chat-header { gap: 2px; padding-inline: 6px; }
@@ -700,12 +696,10 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.channel-tabs .channel-tab-count {
-  padding: 0 5px;
-  border-radius: var(--radius-pill);
-  color: var(--color-aside);
-  background: var(--color-heading);
-  font-size: var(--text-micro);
-  font-weight: var(--weight-semibold);
-  line-height: 16px;
+.channel-tab-count {
+  color: var(--color-secondary);
+  font-size: var(--text-meta);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
 }
