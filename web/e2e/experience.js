@@ -82,12 +82,14 @@ async page => {
   await detail.getByRole("button", { name: "查看投递给协调员的通知" }).waitFor();
   await page.screenshot({ path: "experience-sent.png" });
   await detail.getByRole("button", { name: "查看投递给协调员的通知" }).click();
-  const notification = page.locator(`article[data-message="${result.message.id}"][data-located="true"]`);
+  await page.locator(`article[data-message="${result.message.id}"][data-located="true"]`).waitFor();
+  const notification = page.locator(`article[data-message="${result.message.id}"]`);
   await notification.getByText("项目经验「旧版导出顺序」已排队发给协调员", { exact: true }).waitFor();
   const inspect = notification.getByRole("button", { name: "查看经验" });
   await inspect.press("Enter");
   await detail.getByText("按原列顺序导出", { exact: true }).waitFor();
   await button("关闭详情").click();
+  await page.screenshot({ path: "experience-return.png" });
   if (!await inspect.evaluate(el => el === document.activeElement)) throw Error("未返回刚查看的投递通知");
   await notification.getByText("查看原请求", { exact: true }).press("Enter");
   await notification.getByText(result.message.content, { exact: true }).waitFor();
