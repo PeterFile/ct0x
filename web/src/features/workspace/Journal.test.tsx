@@ -7,6 +7,35 @@ import { Journal } from "./Journal";
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 
 it.each([
+  ["compact", "requested", "idle", "请求压缩", "重试可能启动该会话的压缩"],
+  ["recover-compaction", "replaced", "requested", "建立替代会话并继续", "核实原进程已退出后"],
+])("重试 %s 必须沿用原会话，只由范围和状态都匹配的回执结清", async (suffix, state, invalid, action, warning) => {
+  const path = "/api/v1/projects/p/channels/c/sessions/s%2F1/" + suffix;
+  const write = { path, method: "POST" as const, body: null, key: "compact-or-recover" };
+  const session = { id: "s/1", member_id: "member", project_id: "p", channel_id: "c", compaction_state: state };
+  const values = [{ ...session, project_id: "other" }, { ...session, channel_id: "other" }, { ...session, id: "other" },
+    { ...session, member_id: "" }, { ...session, compaction_state: invalid }, session];
+  const send = vi.fn(async (_url: string, _init: RequestInit) => Response.json(values.shift()));
+  vi.stubGlobal("fetch", send);
+  for (let i = 0; i < 5; i++) {
+    await expect(request(path, write)).rejects.toThrow(/写入待确认/);
+    expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([write]);
+  }
+  const retry = vi.fn();
+  render(<Journal onRetry={retry} />);
+  expect(screen.getByRole("article")).toHaveAccessibleName(new RegExp("会话 s/1.*" + action));
+  expect(screen.getByText(warning, { exact: false })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
+  await screen.findByText(/已收到.*请求的回执/);
+  expect(retry).toHaveBeenCalledExactlyOnceWith(write, session);
+  expect(send).toHaveBeenCalledTimes(6);
+  for (const [url, init] of send.mock.calls) {
+    expect(url).toBe(path);
+    expect(new Headers(init.headers).get("Idempotency-Key")).toBe(write.key);
+  }
+});
+
+it.each([
   ["channels/c/tasks/t/attempts", { state: "starting" }, { task_id: "wrong" }, /重试原请求可能启动新一轮执行/],
   ["attempts/at/cancel", { state: "cancel_requested" }, { state: "running" }, /仅请求取消本轮执行/],
   ["attempts/at/release-worktree", { worktree: { state: "released" } }, { worktree: { state: "active" } }, /检查通过后移除/],

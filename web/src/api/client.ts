@@ -1,6 +1,6 @@
 import type {
   AgentProfile, Attachment, Attempt, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult, Scope,
-  ScopeDeleteReceipt, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
+  ScopeDeleteReceipt, Session, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
   WorktreeApplyInput, WorktreeApplyResult,
 } from "./types";
 
@@ -234,6 +234,18 @@ function checkTaskStopReceipt(write: Write, result: unknown) {
   }
 }
 
+function checkCompactionReceipt(write: Write, result: unknown) {
+  if (write.method !== "POST" || !/^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/sessions\/[^/]+\/(compact|recover-compaction)$/.test(write.path)) return;
+  const session = result as Session | undefined;
+  const recover = write.path.endsWith("/recover-compaction");
+  const states = recover ? ["replaced"] : ["requested", "completed", "failed", "replaced"];
+  if (!session?.id || !session.project_id || !session.channel_id || !session.member_id ||
+      !states.includes(session.compaction_state) ||
+      channelPath(session) + "/sessions/" + encodeURIComponent(session.id) + (recover ? "/recover-compaction" : "/compact") !== write.path) {
+    throw new ApiError(0, { code: "unavailable", message: "未取得当前会话的有效回执。请在「写入待确认」核对原请求。" });
+  }
+}
+
 function checkSubareaReceipt(write: Write, result: unknown) {
   if (write.method !== "POST" || !/^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/subareas$/.test(write.path)) return;
   const task = result as Task | undefined;
@@ -264,6 +276,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     checkWorkInputReceipt(write, value);
     checkSubareaReceipt(write, value);
     checkTaskStopReceipt(write, value);
+    checkCompactionReceipt(write, value);
     checkAttemptReceipt(write, value);
     if (options.confirmReceipt && !options.confirmReceipt(value)) {
       throw new ApiError(0, { code: "unavailable", message: "回执与原请求不符，请核对写入结果。" });

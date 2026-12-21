@@ -156,36 +156,46 @@ export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelConte
 }
 
 type CommandOptions = NonNullable<Parameters<ApiRequest>[1]>;
+type Receipt<T> = string | ((result: T) => string);
+type Notice<T> = { target: string; action: string; receipt: Receipt<T> };
 
 export function useWrite(request: ApiRequest, refresh: () => void) {
   const inFlight = useRef(false);
-  const [status, setStatus] = useState<{ pending?: boolean; text?: string; error?: boolean }>({});
+  const [status, setStatus] = useState<{ target?: string; pending?: boolean; text?: string; error?: boolean }>({});
   async function send<T>(
     path: string,
     method: Exclude<CommandOptions["method"], undefined | "GET">,
     body: unknown,
-    success: string | ((result: T) => string),
+    success: Receipt<T> | Notice<T>,
     onError?: (error: unknown) => void,
   ) {
     if (inFlight.current) return;
     inFlight.current = true;
-    setStatus({ pending: true });
+    const notice = typeof success === "object" ? success : undefined;
+    const receipt = typeof success === "object" ? success.receipt : success;
+    const target = notice?.target;
+    setStatus({ target, pending: true, text: notice && notice.action + "，等待回执…" });
     try {
       const result = await request<T>(path, { method, body });
-      setStatus({ text: typeof success === "function" ? success(result) : success });
+      setStatus({ target, text: typeof receipt === "function" ? receipt(result) : receipt });
       refresh();
       return result;
     } catch (error) {
-      setStatus({ error: true, text: errorText(error) });
+      const reason = errorText(error);
+      const unknown = failure(error).status === 0 && !reason.includes("写入待确认");
+      const text = notice ? notice.action + " · " + reason + (unknown ? "请在「写入待确认」核对原请求。" : "") : reason;
+      setStatus({ target, error: true, text });
       onError?.(error);
       if (failure(error).status === 412) refresh();
     } finally {
       inFlight.current = false;
     }
   }
-  return { send, busy: !!status.pending, feedback: status.text ?
-    <p className="ui-callout" data-tone={status.error ? "danger" : "success"} role={status.error ? "alert" : "status"}>{status.text}</p> : status.pending ?
-    <p className="ui-callout" role="status">正在等待服务端回执…</p> : null };
+  return { send, busy: !!status.pending, feedback: status.pending || status.text ?
+    <p className="ui-callout" data-tone={status.pending ? undefined : status.error ? "danger" : "success"} role={status.error ? "alert" : "status"}>
+      {status.target && <span className="ops-write-target">{status.target}</span>}
+      {status.text ?? "正在等待服务端回执…"}
+    </p> : null };
 }
 
 export type Write = ReturnType<typeof useWrite>;

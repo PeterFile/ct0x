@@ -131,13 +131,35 @@ function SessionUsage({ session, context, ready }: { session: Session; context: 
   </section>;
 }
 
-function SessionDetail({ session, path, context, write }: { session: Session; path: string; context: PanelContext; write: Write }) {
+function compactionNote({ compaction_state: state, compaction_error: reason }: Session) {
+  if (!reason) return;
+  if (state === "replaced") {
+    if (reason === "压缩终态未知，已建立独立会话并保留原记录") return "原压缩结果未知。已建立独立会话，保留原记录。";
+    if (reason === "已建立独立会话并保留原记录") return "已建立独立会话，保留原记录。";
+    if (reason === "已建立独立会话并保留近期原文") return "已建立独立会话，保留近期原文。";
+    if (reason === "已建立含可回查摘要的独立会话") return "已建立独立会话，含可回查摘要。";
+  }
+  if (state === "failed" && ["无法再次核验压缩授权", "原执行节点不可用", "无法建立压缩运行目录"].includes(reason)) {
+    return "压缩未启动 · " + reason;
+  }
+  if (state === "failed" && (reason.includes("摘要") || reason === "压缩期间会话上下文已变化")) {
+    return "结构化摘要失败 · " + reason;
+  }
+  if (state === "requested" && reason.includes("原生压缩")) return "原生压缩待核对 · " + reason;
+  if (state === "requested" && reason.includes("结构化摘要")) return "结构化摘要待核对 · " + reason;
+  return reason;
+}
+
+function SessionDetail({ session, target, path, context, write }: {
+  session: Session; target: string; path: string; context: PanelContext; write: Write;
+}) {
   const history = usePage<CompactionRecord, SessionContext>(context, path + "/context?limit=10", undefined, true);
   const mismatch = history.data && history.data.session_id !== session.id;
   const verified = mismatch ? undefined : history.data;
   const pending = session.compaction_state === "requested";
   const recovered = session.compaction_state === "replaced";
   const writable = !session.archived_at && !context.readOnly;
+  const note = compactionNote(session);
   const [showHistory, setShowHistory] = useState(pending || session.compaction_state === "failed");
   return <article className="session-detail">
     <WindowMeter data={verified} loading={history.loading} retry={history.retry}
@@ -146,16 +168,21 @@ function SessionDetail({ session, path, context, write }: { session: Session; pa
     {verified && <SidebarLogs context={context} sessionID={session.id} />}
     <section className="session-history" aria-label="压缩历史">
       <div className="session-line">
-        <h4>压缩</h4>
-        {session.compaction_state !== "idle" && <small data-tone={badgeTone(session.compaction_state)}>{compactionStates[session.compaction_state]}</small>}
+        <h4>压缩{session.compaction_state !== "idle" && <> · <span data-tone={badgeTone(session.compaction_state)}>
+          {compactionStates[session.compaction_state] ?? "状态未知"}</span></>}</h4>
         {writable && !pending && !recovered && <button type="button" className="session-compact-button" disabled={write.busy} onClick={() => void write.send<Session>(
-          path + "/compact", "POST", null, "压缩请求已送达。",
+          path + "/compact", "POST", null, { target, action: "请求压缩会话", receipt: "压缩请求已送达。" },
         )}>请求压缩会话</button>}
       </div>
-      {session.compaction_error && <p className="session-note">{session.compaction_error}</p>}
-      {writable && pending && session.compaction_error && <button type="button" disabled={write.busy} onClick={() => void write.send<Session>(
-        path + "/recover-compaction", "POST", null, "已建立替代会话。可继续执行，原记录与覆盖锚点已保留。",
-      )}>建立替代会话并继续</button>}
+      {note && <p className="compaction-reason" data-warning={pending || session.compaction_state === "failed"}>{note}</p>}
+      {writable && pending && note && <>
+        <p className="session-note">须先核实原进程已退出。建立替代会话后，原记录和压缩覆盖位置会保留。</p>
+        <button type="button" disabled={write.busy} onClick={() => void write.send<Session>(
+          path + "/recover-compaction", "POST", null, {
+            target, action: "建立替代会话", receipt: "已建立替代会话。原记录和压缩覆盖位置已保留。",
+          },
+        )}>建立替代会话并继续</button>
+      </>}
       <details hidden={!verified?.items.length && !history.before && !verified?.next_cursor} open={showHistory}
         onToggle={event => setShowHistory(event.currentTarget.open)}>
         <summary>压缩历史</summary>
@@ -278,7 +305,8 @@ function SessionPage({ context, write, path, items }: {
         </button>)}
       </div>}
     </div>
-    <SessionDetail key={current.id} session={current} context={context} path={path + "/" + id(current.id)} write={write} />
+    <SessionDetail key={current.id} session={current} target={description} context={context}
+      path={path + "/" + id(current.id)} write={write} />
   </>;
 }
 

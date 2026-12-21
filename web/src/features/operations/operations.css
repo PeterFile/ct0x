@@ -40,6 +40,13 @@
   overflow: auto;
 }
 .im-context .ops-header > .ui-callout { margin: 0 12px 10px; }
+.ops-write-target {
+  display: block;
+  color: var(--color-text);
+  font-size: var(--text-meta);
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
 .ops-body,
 .ops-split,
 .ops :where(section, article, form):not(.decision-card, .decision-receipt, .channel-receipts, .question-form, .question-card, .usage, .trace-dialog, .worktree-review, .worktree-discard):not(:is(.decision-card, .decision-receipt, .channel-receipts, .question-form, .question-card, .usage, .trace-dialog, .worktree-review, .worktree-discard) *) {
