@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "../../Icon";
 import { formatDateTime, formatShortDateTime, statusTone } from "../../ui/format";
+import type { ExperiencePage, ExperienceShare } from "../chat/ExperienceNotice";
 import { PeoplePicker, type Choice, type Person } from "./PeoplePicker";
 import type { TaskDrafts } from "./task-draft";
 import type { SkillDrafts } from "./skill-draft";
@@ -17,6 +18,8 @@ export type ApiRequest = <T>(path: string, options?: {
 }) => Promise<T>;
 
 export interface PanelContext {
+  experiencePage?: ExperiencePage;
+  onShare?: (item: ExperienceShare) => void;
   attemptSubject?: (attempt: UnknownAttempt) => { project?: string; task?: string; actor?: string };
   scope?: Scope;
   projectName?: string;

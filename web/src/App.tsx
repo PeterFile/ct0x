@@ -16,6 +16,7 @@ import { AppShell } from "./shell/AppShell";
 import { ChannelInfo, ProjectTools, useChannelSpace } from "./shell/ChannelTools";
 import { clearSentSubarea, SubareaBar, SubareaEntry, Subareas, SubareaSplitHeader, type SubareaContext, type SubareaView } from "./features/chat/Subareas";
 import { Chat, type ComposerPosition } from "./features/chat/Chat";
+import { useExperienceShares, type ExperiencePage } from "./features/chat/ExperienceNotice";
 import { ChangeProjects } from "./features/changes/ChangeProjects";
 import { clearSentAnswer } from "./features/chat/answers";
 import { clearSentDraft } from "./features/chat/draft";
@@ -126,6 +127,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [memberActions, setMemberActions] = useState<HTMLDivElement | null>(null);
   const manageChannel = useRef<(channel: Channel) => void>(null);
   const [panel, setPanel] = useState<ActivePanel>();
+  const [experienceEntry, setExperienceEntry] = useState<(ExperiencePage & { path: string; ticket: number })>();
   const [pane, setPane] = useState<"list" | "chat">(selection.projectId ? "chat" : "list");
   const [jump, setJump] = useState<Target>();
   const [mention, setMention] = useState<Target>();
@@ -189,6 +191,11 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const channelId = channel?.id;
   const scope: Scope | undefined = projectId ? { project_id: projectId, channel_id: channelId } : undefined;
   const path = scope?.channel_id ? channelPath(scope) : "";
+  const shares = useExperienceShares(scopeArchived ? "" : path);
+  const experiencePage = experienceEntry?.path === path && !scopeArchived ? experienceEntry : undefined;
+  useLayoutEffect(() => {
+    if (panel !== "experiences" || !experiencePage) setExperienceEntry(undefined);
+  }, [panel, experiencePage]);
   const subareaId = selection.projectId === projectId && channelId === rememberedChannel ? selection.subareaId : undefined;
   const location = streamKey(path, subareaId);
   const mobile = capacity === "single";
@@ -629,7 +636,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         focused={focusedDecision?.id === decision.id && focusedDecision.version === decision.version} onAnswer={refreshDecisions} />)}
     </div>}
   </> : null;
-  const operationPanel = Operations && operations ? <Operations key={`${operations}:${page ? "" : path}:${operations === "tasks" ? focusedTask?.ticket : ""}`} section={operations}
+  const entryTicket = operations === "tasks" ? focusedTask?.ticket : operations === "experiences" ? experiencePage?.ticket : "";
+  const operationPanel = Operations && operations ? <Operations key={`${operations}:${page ? "" : path}:${entryTicket}`} section={operations}
+    experiencePage={experiencePage} onShare={shares.record}
     navigation={page || !sidebarOpen ? undefined : navigation} decisionGroup={operations === "tasks" ? decisionGroup : undefined}
     receiptGroup={operations === "tasks" && scope?.channel_id && hasReceipts ? <ChannelReceipts key={path} scope={scope}
       members={members.data} revision={receiptRevision} onOrigin={reopenDecision} onOriginal={locateQuestion} onAnswer={refreshDecisions} /> : null}
@@ -698,6 +707,12 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     const areaLocation = streamKey(path, areaId);
     const areaDecisions = composerOnly ? decisionsFor(areaId) : primary ? primaryDecisionsByMessage : splitDecisionsByMessage;
     return <Chat key={`${areaLocation}:${restoredChat}`} path={path} subareaId={areaId} onLocate={locateMessage}
+      experienceShares={!areaId && !scopeArchived ? shares.items : undefined}
+      onOpenExperience={({ id, keyword, before }) => {
+        setExperienceEntry({ id, keyword, before, path, ticket: ++ticket.current });
+        setPane("chat");
+        setPanel("experiences");
+      }}
       composerOnly={composerOnly} positions={composerPositions}
       composerHost={primary && areaId && detailArea === areaId && operations === "tasks" ? detailFooter : null}
       renderSubarea={areaId ? undefined : id => {
