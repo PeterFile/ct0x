@@ -430,7 +430,8 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 				}
 			}
 		}
-		decision, err := s.selectRoute(tx, node, member, w, now())
+		at := now()
+		decision, err := s.selectRoute(tx, node, member, w, at)
 		route := decision.route
 		if err != nil {
 			return err
@@ -503,7 +504,6 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 				return err
 			}
 		}
-		at := now()
 		session, err := tx.MemberSession(w.Scope, w.MemberID, w.TaskID)
 		if err != nil && !errors.Is(err, domain.NotFound) {
 			return err
@@ -625,11 +625,15 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			if err := tx.RecordRouteSwitch(member.ID, decision.reason, at); err != nil {
 				return err
 			}
-			if err := tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: w.Scope, ActorID: domain.Platform, Type: "account_switched", EntityType: "turn", EntityID: turn.ID, Payload: auditPayload(route), CreatedAt: at}); err != nil {
+			eventType := "model_selected"
+			if decision.backup {
+				eventType = "account_switched"
+			}
+			if err := tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: w.Scope, ActorID: domain.Platform, Type: eventType, EntityType: "turn", EntityID: turn.ID, Payload: auditPayload(route), CreatedAt: at}); err != nil {
 				return err
 			}
 		}
-		if err := reserveBudget(tx, &job); err != nil || job.budgetError != nil {
+		if err := reserveBudget(tx, &job, decision); err != nil || job.budgetError != nil {
 			return err
 		}
 		if w.Reason == "authorized_work" && attempt.ID != "" {

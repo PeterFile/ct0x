@@ -78,7 +78,7 @@ func (r repository) SaveRouting(v domain.RoutingConfig) error {
 }
 
 func (r repository) RecordRouteSwitch(id domain.ID, reason string, at time.Time) error {
-	return r.exec(`UPDATE member_routing SET reason=?,switched_at=? WHERE member_id=?`, reason, stamp(at), id)
+	return r.exec(`INSERT INTO member_routing(member_id,config,reason,switched_at) VALUES(?,'{}',?,?) ON CONFLICT(member_id) DO UPDATE SET reason=excluded.reason,switched_at=excluded.switched_at`, id, reason, stamp(at))
 }
 
 func (r repository) RouteLimits(route domain.ExecutionRoute, wakeup domain.ID) ([]domain.RouteLimit, error) {

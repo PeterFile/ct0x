@@ -50,7 +50,7 @@ func checkBudget(r domain.Reader, c domain.BudgetConfig) error {
 	seen := map[[2]string]bool{}
 	for _, rate := range c.Rates {
 		k := [2]string{rate.ProviderID, rate.Model}
-		if rate.ProviderID == "" || len(rate.ProviderID) > 256 || len(rate.Model) > 513 || seen[k] ||
+		if rate.Subscription || rate.ProviderID == "" || len(rate.ProviderID) > 256 || len(rate.Model) > 513 || seen[k] ||
 			strings.TrimSpace(rate.ProviderID) != rate.ProviderID || strings.TrimSpace(rate.Model) != rate.Model ||
 			strings.IndexFunc(rate.Model+rate.ProviderID, unicode.IsControl) >= 0 ||
 			!validUSD(rate.InputUSDPerMillion) || !validUSD(rate.OutputUSDPerMillion) ||
@@ -73,6 +73,11 @@ func (s *Service) SaveBudgets(ctx context.Context, c domain.BudgetConfig, m doma
 			return struct{}{}, domain.Problem{Code: domain.Conflict, Message: "预算配置已更新，请刷新后重试"}
 		}
 		if err := checkBudget(tx, c); err != nil {
+			return struct{}{}, err
+		}
+		if c.Selections == nil {
+			c.Selections = current.Selections
+		} else if err := s.checkSelections(tx, c, current); err != nil {
 			return struct{}{}, err
 		}
 		c.Revision++
@@ -115,7 +120,7 @@ func budgetReport(r domain.Reader, at time.Time, t *domain.Turn) (domain.BudgetR
 	if err != nil {
 		return domain.BudgetReport{}, err
 	}
-	report := domain.BudgetReport{Revision: c.Revision, Limits: []domain.BudgetBalance{}, Rates: c.Rates}
+	report := domain.BudgetReport{Revision: c.Revision, Limits: []domain.BudgetBalance{}, Rates: c.Rates, Selections: c.Selections}
 	for _, limit := range c.Limits {
 		if t != nil && (limit.Scope == domain.ProjectBudget && limit.TargetID != t.ProjectID ||
 			limit.Scope == domain.MemberBudget && limit.TargetID != t.MemberID ||
@@ -169,12 +174,21 @@ func budgetQuote(report domain.BudgetReport, providerID, model string) (domain.B
 	return domain.BudgetRate{}, 0, domain.Problem{Code: domain.Conflict, Message: "未配置当前模型单价，无法预留执行预算。请在工作区用量中设置价格"}
 }
 
-func reserveBudget(tx domain.Transaction, job *run) error {
-	report, err := ExecutionBudget(tx, job.turn)
-	if err != nil || len(report.Limits) == 0 {
-		return err
+func reserveBudget(tx domain.Transaction, job *run, d routeDecision) error {
+	if d.budget == nil {
+		report, err := ExecutionBudget(tx, job.turn)
+		if err != nil {
+			return err
+		}
+		d.budget = &report
 	}
-	rate, amount, err := budgetQuote(report, job.member.ProviderID, job.member.Model)
+	if len(d.budget.Limits) == 0 {
+		return nil
+	}
+	if d.subscription {
+		return tx.ReserveBudget(job.turn, domain.BudgetRate{ProviderID: job.route.ProviderID, Model: job.route.Model, Subscription: true}, 0)
+	}
+	rate, amount, err := budgetQuote(*d.budget, job.route.ProviderID, job.route.Model)
 	if err != nil {
 		job.budgetError = err
 		return nil

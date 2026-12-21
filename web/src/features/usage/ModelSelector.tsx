@@ -1,0 +1,124 @@
+import { useState } from "react";
+import { budgetsPath, type BudgetReport, type ModelSelection } from "../../api/budgets";
+import { routingPath, type RoutingReport } from "../../api/routing";
+import type { ProviderStatus } from "../../api/types";
+import { Data, Form, useRead, useWrite, type PanelContext } from "../operations/shared";
+import { piModelRef } from "../PiModelSelect";
+import { money } from "./costs";
+
+type Props = {
+  context: PanelContext;
+  report: BudgetReport;
+  onSave: (message: string) => void;
+  onClose: () => void;
+};
+
+export function ModelSelector(props: Props) {
+  const { context, report, onClose } = props;
+  const routing = useRead<RoutingReport>(context, routingPath);
+  const providers = useRead<ProviderStatus[]>(context, "/api/v1/providers");
+  const [memberId, setMember] = useState("");
+  const [alternate, setProvider] = useState("");
+  const member = routing.data?.items.find(item => item.member_id === memberId);
+  const backups = member?.auto_provider ? member.providers : [];
+  const fallback = backups.find(row => row.provider_id === alternate);
+  const provider = fallback?.provider_id ?? member?.provider_id;
+  const source = providers.data?.find(item => item.id === provider);
+  return <section aria-label="设置选模策略">
+    <div className="budget-heading">
+      <h3>按预算选模</h3>
+      <button type="button" onClick={onClose}>返回预算</button>
+    </div>
+    <Data {...routing} label="成员">
+      <fieldset className="budget-editor">
+        <label>选择成员<select value={memberId} onChange={e => { setMember(e.target.value); setProvider(""); }}>
+          <option value="">{routing.data?.items.length ? "请选择成员" : "没有可设置的成员"}</option>
+          {routing.data?.items.map(m => <option key={m.member_id} value={m.member_id}>
+            {[m.name, m.project, m.channel, m.member_id.slice(0, 8)].join(" · ")}
+            {report.selections?.some(p => p.member_id === m.member_id) ? " · 已设置" : ""}
+          </option>)}
+        </select></label>
+        {member && <label>执行服务商<select value={provider} onChange={e => setProvider(e.target.value)}>
+          <option value={member.provider_id}>{member.provider_id} · 主用</option>
+          {[...new Set(backups.map(row => row.provider_id))].map(id => <option value={id} key={id}>{id} · 备用</option>)}
+        </select></label>}
+      </fieldset>
+    </Data>
+    {provider && member && <Data {...providers} label="服务商模型">
+      <Choices key={memberId + ":" + provider} {...props} member={memberId} provider={provider} source={source}
+        configured={fallback?.model ?? member.model} />
+    </Data>}
+  </section>;
+}
+
+function Choices({ member, provider, source, configured, report, context, onClose, onSave }: Props & {
+  member: string; provider: string; source?: ProviderStatus; configured: string;
+}) {
+  const selections = report.selections ?? [];
+  const prior = selections.find(p => p.member_id === member && p.provider_id === provider);
+  const [strategy, setStrategy] = useState<ModelSelection["strategy"] | "fixed">(prior?.strategy ?? "fixed");
+  const [options, setOptions] = useState(prior?.options ?? []);
+  const write = useWrite(context.request, () => {});
+  const models = source?.install !== "installed" ? [] : source.models?.length
+    ? source.models.filter(m => !m.is_hidden).map(m => m.id)
+    : source.id === "pi" ? source.pi_models?.map(piModelRef) ?? [] : [];
+  const allowsSubscription = provider === "codex" || provider === "claude";
+  const price = (model: string) => report.rates.find(row => row.provider_id === provider && row.model === model);
+  const valid = strategy === "fixed" || (options.length > 0 && options.every(row =>
+    models.includes(row.model) && (row.subscription ? allowsSubscription : price(row.model))));
+  async function save() {
+    if (!valid) return;
+    const next = selections.filter(p => p !== prior);
+    if (strategy !== "fixed") next.push({ member_id: member, provider_id: provider, strategy, options });
+    const limits = report.limits.map(({ scope, target_id, limit_usd }) => ({ scope, target_id, limit_usd }));
+    const saved = await write.send<BudgetReport>(budgetsPath, "PUT",
+      { revision: report.revision, limits, rates: report.rates, selections: next }, "选模策略已保存。");
+    if (saved) onSave("选模策略已保存，下一轮生效。");
+  }
+  return <Form onSubmit={save}>
+    <fieldset disabled={write.busy} className="budget-editor">
+      <label className="budget-wide">选模策略<select value={strategy} onChange={e => setStrategy(e.target.value as typeof strategy)}>
+        <option value="fixed">固定模型 · {configured || "默认模型"}</option>
+        <option value="quality">质量优先 · 按候选顺序</option>
+        <option value="cost">预算优先 · 按预计费用</option>
+      </select></label>
+      {strategy !== "fixed" && <>
+        <p className="budget-wide muted">仅选择符合推理等级和剩余预算的模型。{strategy === "quality" ? "按你设置的顺序尝试。" : "费用相同时优先使用排在前面的模型。"}没有合适的模型时暂停执行。</p>
+        {options.map((row, index) => {
+          const rate = price(row.model);
+          return <div className="budget-wide budget-row" key={row.model}>
+            <div>
+              <strong>{index + 1}. {row.model}</strong>
+              <p>{!models.includes(row.model) ? "模型不可用" : row.subscription ? "按订阅额度选用" : rate
+                ? "每轮预计 " + money(Math.ceil(rate.input_tokens * rate.input_usd_per_million + rate.output_tokens * rate.output_usd_per_million) / 1e6)
+                : "请先设置模型价格"}</p>
+            </div>
+            <div className="button-row">
+              {allowsSubscription && <button type="button" aria-pressed={!!row.subscription}
+                onClick={() => setOptions(options.map(o => o === row ? { ...o, subscription: !o.subscription } : o))}>
+                {row.subscription ? "改用计价" : "标记为订阅内"}</button>}
+              {index > 0 && <button type="button" aria-label={"上移 " + row.model} onClick={() => {
+                const next = [...options];
+                next.splice(index, 1);
+                next.splice(index - 1, 0, row);
+                setOptions(next);
+              }}>上移</button>}
+              <button type="button" aria-label={"移除 " + row.model} onClick={() => setOptions(options.filter(o => o !== row))}>移除</button>
+            </div>
+          </div>;
+        })}
+        <label className="budget-wide">添加候选模型<select value="" disabled={options.length >= 16}
+          onChange={e => { if (e.target.value) setOptions([...options, { model: e.target.value }]); }}>
+          <option value="">{models.length ? "从可用模型中选择" : "请先在服务商页面检测模型"}</option>
+          {models.filter(model => !options.some(o => o.model === model)).map(model => <option key={model} value={model}>{model}</option>)}
+        </select></label>
+        {allowsSubscription && <p className="budget-wide muted">仅标记套餐覆盖的模型。检测到可用额度时优先选择，不预留金额。额度不明时跳过该模型。服务商仍可能按账号设置额外收费。</p>}
+      </>}
+      <div className="budget-wide button-row">
+        <button type="button" onClick={onClose}>取消</button>
+        <button type="submit" className="primary" disabled={!valid}>保存选模策略</button>
+      </div>
+    </fieldset>
+    {write.feedback}
+  </Form>;
+}
