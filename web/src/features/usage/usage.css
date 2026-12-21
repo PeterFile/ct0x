@@ -25,11 +25,21 @@
   gap: 8px;
 }
 .usage .usage-dates, .usage .usage-ranking > div, .usage .usage-axis, .usage .usage-trend p { justify-content: space-between; }
-.usage .usage-ranking > div { flex-wrap: nowrap; gap: 12px; }
-.usage .usage-ranking > div > h3 { flex: none; white-space: nowrap; }
+.usage .usage-ranking > div { flex-wrap: nowrap; gap: 6px; }
+.usage .usage-ranking > div > h3 { flex: none; white-space: nowrap; margin-inline-end: auto; }
+.usage .ranking-identifiers {
+  width: 36px;
+  min-height: var(--control-height-sm);
+  padding: 0;
+  font-size: var(--text-meta);
+  color: var(--color-muted);
+  background: transparent;
+  border: 0;
+}
+.usage .ranking-identifiers[aria-pressed=true] { background: var(--color-selected); color: var(--color-heading); }
 .usage .usage-ranking select {
   width: auto;
-  min-width: 7rem;
+  min-width: 6rem;
   max-width: 12rem;
   flex: none;
   min-height: var(--control-height-sm);
@@ -314,7 +324,21 @@ details[open] > summary .usage-limits { display: none; }
   .usage-chart button[data-highlight=true] :is(.usage-column, i) { background: Highlight; }
 }
 .usage-ranking ol { list-style: none; max-height: 196px; overflow: auto; margin: 0; padding: 2px; display: grid; gap: 2px; }
-.usage-ranking button {
+.usage-ranking li { min-width: 0; container: rank / inline-size; }
+.usage-ranking li:only-child button { grid-template-columns: minmax(0, 1fr) auto; }
+.usage-ranking li code {
+  display: block;
+  margin: 0 6px 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: var(--text-meta);
+  color: var(--color-secondary);
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+.usage-ranking li button {
+  overflow-wrap: anywhere;
   display: grid;
   width: 100%;
   grid-template-columns: 20px minmax(0, 1fr) auto;
@@ -330,7 +354,18 @@ details[open] > summary .usage-limits { display: none; }
   white-space: normal;
 }
 .usage-ranking button:hover:not(:disabled) { background-color: var(--color-hover); border-color: transparent; color: var(--color-heading); }
-.usage-ranking button > span:first-child { font-size: var(--text-meta); color: var(--color-muted); }
+.usage-ranking button[aria-current=true] { background: var(--color-selected); color: var(--color-heading); }
+.usage-ranking .ranking-place { font-size: var(--text-meta); color: var(--color-muted); }
+.usage-ranking button strong { text-align: end; max-width: 13rem; }
+@container rank (width < 23rem) {
+  .usage-ranking button strong[data-long] { grid-column: 2 / -1; justify-self: end; }
+  .usage-ranking li:only-child button strong[data-long] { grid-column: 1 / -1; }
+}
+.usage-ranking button:focus-visible { outline-offset: -2px; }
+@media (pointer: coarse) {
+  .usage .ranking-identifiers { width: 44px; }
+  .usage-ranking li button, .usage .ranking-identifiers, .usage .usage-ranking select { min-height: 44px; }
+}
 .usage-ranking button small, .usage-record :is(strong, small) { display: block; }
 .usage-track {
   grid-column: 2 / -1;

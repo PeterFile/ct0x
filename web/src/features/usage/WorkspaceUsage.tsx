@@ -7,7 +7,8 @@ import { Budgets } from "./Budgets";
 import { UsageTrend } from "./UsageTrend";
 
 type Period = { from: string; to: string };
-type Selection = Partial<Record<UsageDimension, UsageShare>>;
+type RankedShare = UsageShare & { shortID?: string };
+type Selection = Partial<Record<UsageDimension, RankedShare>>;
 const labels = { project: "项目", channel: "频道", task: "任务", member: "成员", account: "账号", model: "模型", session: "会话" };
 const dimensions = Object.keys(labels) as UsageDimension[];
 
@@ -69,38 +70,78 @@ function labelFor(dimension: UsageDimension, row: UsageShare) {
     row.name || (dimension === "model" ? "未报告模型" : row.id);
 }
 
-function filterLabel(key: UsageDimension, row: UsageShare) {
-  const project = key === "project" ? undefined : row.project_name || row.project_id;
-  const channel = key === "channel" ? undefined : row.channel_name;
-  return labels[key] + " · " + [project, channel, labelFor(key, row)].filter(Boolean).join(" / ");
+function rankingLabel(key: UsageDimension, row: RankedShare) {
+  const label = labelFor(key, row);
+  return key === "session" && row.shortID ? label + row.shortID.slice(8) : label;
 }
 
-function Ranking({ rankings, dimension, onSwitch, onSelect }: {
-  rankings: UsageReport["rankings"]; dimension: UsageDimension;
-  onSwitch: (value: UsageDimension) => void; onSelect: (row: UsageShare) => void;
+function filterLabel(key: UsageDimension, row: RankedShare) {
+  const project = key === "project" ? undefined : row.project_name || row.project_id;
+  const channel = key === "channel" ? undefined : row.channel_name;
+  const name = [rankingLabel(key, row), key !== "session" && row.shortID].filter(Boolean).join(" · ");
+  return labels[key] + " · " + [project, channel, name].filter(Boolean).join(" / ");
+}
+
+function identifiers(dimension: UsageDimension, entries: UsageShare[]) {
+  const names = new Map<string, string[]>();
+  for (const row of entries) {
+    const name = labelFor(dimension, row);
+    const ids = names.get(name) ?? [];
+    ids.push(row.id);
+    names.set(name, ids);
+  }
+  const result = new Map<string, string>();
+  for (const ids of names.values()) {
+    if (ids.length < 2) continue;
+    ids.sort();
+    ids.forEach((id, index) => {
+      let length = 8;
+      while (length < id.length) {
+        const prefix = id.slice(0, length);
+        if (!ids[index - 1]?.startsWith(prefix) && !ids[index + 1]?.startsWith(prefix)) break;
+        length++;
+      }
+      result.set(id, id.slice(0, length));
+    });
+  }
+  return result;
+}
+
+function Ranking({ rankings, dimension, selected, onSwitch, onSelect }: {
+  rankings: UsageReport["rankings"]; dimension: UsageDimension; selected?: string;
+  onSwitch: (value: UsageDimension) => void; onSelect: (row: RankedShare) => void;
 }) {
+  const [showIDs, setShowIDs] = useState(false);
   const entries = rankings[dimension] ?? [];
   const max = entries.length && totalTokens(entries[0]);
-  const names = new Map<string, number>();
-  for (const row of entries) names.set(row.name, (names.get(row.name) ?? 0) + 1);
+  const multiple = entries.length > 1;
+  const shortIDs = identifiers(dimension, entries);
+  const hasID = entries.some(row => row.id && labelFor(dimension, row) !== row.id);
   return <section className="usage-ranking" aria-label="用量排行">
     <div>
       <h3>Token 排行</h3>
+      {hasID && <button type="button" className="ranking-identifiers" aria-label="显示完整标识" aria-pressed={showIDs}
+        data-tip={showIDs ? "收起完整标识" : "显示完整标识"} onClick={() => setShowIDs(current => !current)}>ID</button>}
       <select aria-label="排行维度" value={dimension} onChange={event => onSwitch(event.target.value as UsageDimension)}>
         {dimensions.map(key => <option key={key} value={key}>{labels[key]}</option>)}
       </select>
     </div>
     {!entries.length ? <p className="muted">当前范围没有关联{labels[dimension]}。</p> :
-      <ol key={dimension}>{entries.map((row, index) => {
-        const name = labelFor(dimension, row);
-        const source = [row.project_name, row.channel_name, (names.get(row.name) ?? 0) > 1 ? row.id.slice(0, 8) : ""].filter(Boolean).join(" · ");
+      <ol key={dimension}>{entries.map((item, index) => {
+        const row = { ...item, shortID: shortIDs.get(item.id) };
+        const name = rankingLabel(dimension, row);
+        const source = [row.project_name || row.project_id, row.channel_name, dimension !== "session" && row.shortID].filter(Boolean).join(" · ");
+        const tokens = totalTokens(row);
+        const label = [multiple && `第 ${index + 1} 名`, name, source, count(tokens) + " Token"].filter(Boolean).join("，");
         return <li key={row.id}>
-          <button type="button" title={row.id} onClick={() => onSelect(row)}>
-            <span>{index + 1}</span>
+          <button type="button" aria-current={selected === row.id || undefined} aria-label={label} aria-description={row.id || undefined}
+            title={row.id || undefined} onClick={() => onSelect(row)}>
+            {multiple && <span className="ranking-place">{index + 1}</span>}
             <span>{name}{source && <small>{source}</small>}</span>
-            <strong>{count(totalTokens(row))}</strong>
-            <span className="usage-track" aria-hidden="true"><i style={{ width: `${max ? totalTokens(row) / max * 100 : 0}%` }} /></span>
+            <strong data-long={count(tokens).length > 12 || undefined}>{count(tokens)}</strong>
+            {multiple && <span className="usage-track" aria-hidden="true"><i style={{ width: `${max ? tokens / max * 100 : 0}%` }} /></span>}
           </button>
+          {showIDs && row.id && row.id !== name && <code tabIndex={0}>{row.id}</code>}
         </li>;
       })}</ol>}
   </section>;
@@ -210,7 +251,7 @@ export default function WorkspaceUsage({ context }: { context: PanelContext }) {
         <div className="usage-analysis">
           <UsageTrend days={current.days} onChange={value => { changePeriod(value); goToControls(); }} />
           <Ranking rankings={current.rankings} dimension={dimension} onSwitch={setDimension}
-            onSelect={row => changeSelection({ ...selection, [dimension]: row }, dimension)} />
+            selected={selection[dimension]?.id} onSelect={row => changeSelection({ ...selection, [dimension]: row }, dimension)} />
         </div>
         <section aria-label="用量明细" className="usage-list">
           <h3>用量明细 <small>共 {count(countAll)} 条</small></h3>
