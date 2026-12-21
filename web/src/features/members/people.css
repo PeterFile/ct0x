@@ -105,6 +105,7 @@
 }
 .member-identity .live-step {
   flex-basis: 100%;
+  justify-content: flex-start;
   font-size: var(--text-meta);
   padding: 1px 4px;
   margin-inline-start: -4px;
@@ -119,6 +120,10 @@
 .member-actions { display: flex; gap: 2px; }
 .member-actions .icon-button { border-radius: var(--radius-sm); }
 .member-actions .member-add { gap: 4px; padding-inline: 4px; font-size: var(--text-compact); }
+@media (max-width: 23.99rem) {
+  .ws-shell[data-context=members] .im-context-header { padding-inline: 8px; gap: 4px; }
+  .member-actions .member-add svg { display: none; }
+}
 .member-actions .icon-button:hover:not(:disabled) {
   background: var(--color-hover-strong);
   color: var(--color-heading);
