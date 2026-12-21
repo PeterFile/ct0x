@@ -38,8 +38,13 @@ async page => {
   await usage.getByText("6,570", { exact: true }).first().waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
   const nav = page.getByRole("navigation", { name: "工作区导航" });
+  const switcher = page.locator(".settings-switch");
+  await switcher.press("Enter");
   const entry = await button(nav, "工作区用量").boundingBox();
   if (entry.x < 0 || entry.x + entry.width > 390) throw Error("窄屏导航看不到当前用量入口");
+  await page.keyboard.press("Escape");
+  await nav.waitFor({ state: "hidden" });
+  if (!await switcher.evaluate(el => el === document.activeElement)) throw Error("焦点未归还当前栏目");
   await usage.evaluate(region => { region.scrollTop = 0; });
   await page.screenshot({ path: "usage-mobile-summary.png" });
   await ledger.getByText("小雨 · atlas/large").first().click();
