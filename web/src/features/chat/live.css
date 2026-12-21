@@ -44,6 +44,7 @@
   text-overflow: ellipsis;
 }
 .live-scope { color: var(--color-secondary); font-size: var(--text-micro); }
+.live-controls strong:has(.live-scope) > .live-scope[data-full=true] { white-space: normal; overflow-wrap: anywhere; }
 .live-progress > span.active-avatar[role=img] { cursor: help; }
 .live-controls .live-actions { flex: none; white-space: nowrap; margin-inline-start: auto; gap: 6px; }
 .live-controls .live-steer { color: var(--color-accent); max-width: 15rem; }

@@ -281,9 +281,11 @@ export function RunControls({ activity, fresh, names, onSteer, steerMember, stee
       const parallel = active.some(other => other !== run && other.member_id === run.member_id);
       const target = runTarget(run, member, parallel);
       const assignment = run.attempt_id;
-      const scope = assignment ? "任务 " + (assignment.length > 6 ? "…" + assignment.slice(-4) : assignment) : "聊天";
+      const ambiguous = assignment && parallel && active.some(other => other !== run && other.member_id === run.member_id &&
+        other.attempt_id?.slice(-4) === assignment.slice(-4));
+      const scope = assignment ? "任务 " + (assignment.length > 6 && !ambiguous ? "…" + assignment.slice(-4) : assignment) : "聊天";
       const identity = <MemberName id={run.member_id}>{parallel ?
-        <><span>{member}</span><span className="live-scope" data-tip={target}>{scope}</span></> : member}</MemberName>;
+        <><span>{member}</span><span className="live-scope" data-tip={target} data-full={ambiguous}>{scope}</span></> : member}</MemberName>;
       const stopping = stops.get(run.turn_id);
       const stopLabel = stopping === "pending" ? "正在请求停止…" : "停止运行";
       const ongoing = stopping !== "waiting" && (run.state === "starting" || run.state === "running");

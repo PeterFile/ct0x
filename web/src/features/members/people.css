@@ -112,8 +112,20 @@
   border-radius: var(--radius-xs);
   text-decoration: none;
 }
-.member-identity .live-step .live-status { flex-wrap: wrap; row-gap: 2px; }
-.member-identity .live-step-action { overflow-wrap: anywhere; white-space: normal; text-align: start; }
+.member-identity .live-step .live-status {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  align-items: flex-start;
+  line-height: 16px;
+  row-gap: 2px;
+}
+.member-identity .live-step-action {
+  max-width: calc(100% - 20px);
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: start;
+}
+.member-identity .live-step .live-failures { margin-inline-start: 0; }
 .member-identity .live-step:enabled:hover {
   background: var(--color-hover-strong);
   text-decoration: underline;
