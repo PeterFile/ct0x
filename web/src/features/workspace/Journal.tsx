@@ -33,7 +33,7 @@ export function Journal({ onRetry, ...context }: JournalContext & { onRetry: (wr
     setTarget(detail.target);
     setReceipt("");
     const saved = readJournal()?.find(item => item.key === write.key);
-    if (detail.blocked || !saved || saved.method !== write.method || saved.path !== write.path ||
+    if (detail.blocked || !saved || saved.method !== write.method || saved.path !== write.path || saved.skillChecksum !== write.skillChecksum ||
         JSON.stringify(saved.body) !== JSON.stringify(write.body)) {
       setFailure(detail.blocked || "原请求已变化，请重新核对本浏览器的暂存记录。");
       refresh(n => n + 1);

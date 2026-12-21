@@ -76,6 +76,7 @@ export function writeDetails(write: Write, context: JournalContext) {
     action = origin ? "提升为全局技能" : projectId ? "保存技能草稿" : "保存全局技能";
     scope = field("name");
     summary = origin ? "原快照 ID　" + origin : field("content");
+    if (origin && write.skillChecksum) evidence = "原快照 SHA-256　" + write.skillChecksum;
     if (origin) warning = "重试会将原快照的正文保存到全局技能库。";
     if (origin && !projectId) blocked = "缺少来源项目，请返回项目技能核对。";
   } else if (kind === "share" && segments[2] === "project-experiences") {

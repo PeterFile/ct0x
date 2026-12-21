@@ -69,7 +69,7 @@
   font-size: var(--text-compact);
   line-height: var(--leading-body);
 }
-.skill-field-hint { margin-block: var(--space-1) 0; }
+.skill-field-hint { margin-block: var(--space-1) 0; text-wrap: balance; }
 .ops .skill-editor textarea {
   min-height: 10rem;
   height: clamp(12rem, 35dvh, 24rem);

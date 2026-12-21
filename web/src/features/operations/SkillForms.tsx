@@ -1,7 +1,7 @@
 import { useId, useRef } from "react";
 import type { SkillInput, SkillSnapshot } from "../../api/types";
 import type { useSkillDraft } from "./skill-draft";
-import { Check, Form, Submit, type PanelContext, type Write } from "./shared";
+import { Check, failure, Form, Submit, type PanelContext, type Write } from "./shared";
 
 type Props = { context: PanelContext; write: Write; onSaved: (id: string) => void };
 
@@ -19,14 +19,18 @@ export function SkillEditor({ context, write, onSaved, editor }: Props & { edito
       const body: SkillInput = {
         name: draft.name.trim(), content: draft.content, project_id: context.scope.project_id, channel_id: context.scope.channel_id,
       };
-      save({ ...draft, pending: true, submitted: body });
+      save({ ...draft, pending: true, submitted: body, rejected: false });
+      let rejected = false;
       const result = await write.send<SkillSnapshot>("/api/v1/skills", "POST", body, {
         target: body.name + " · " + target, action: "保存频道技能草稿", receipt: "技能草稿已保存。",
+      }, error => {
+        const { status } = failure(error);
+        rejected = status >= 400 && status < 500;
       });
       if (result) {
         clear(body);
         onSaved(result.id);
-      } else save({ ...draft, pending: false, submitted: body });
+      } else save({ ...draft, pending: false, rejected, submitted: rejected ? undefined : body });
     }}>
       <div>
         <label><span>技能名称 <span className="ws-required" aria-hidden="true">*</span></span>
@@ -73,7 +77,7 @@ export function PromoteSkill({ context, write, onSaved, skill, refreshing }: Pro
       };
       const result = await write.send<SkillSnapshot>("/api/v1/skills", "POST", body, {
         target: skill.name + " → 全局技能库", action: "提升技能", receipt: "已保存为全局复用技能。",
-        confirmReceipt: value => (value as SkillSnapshot | undefined)?.content_sha256 === skill.content_sha256,
+        skillChecksum: skill.content_sha256,
       });
       if (result) onSaved(result.id);
     }}>

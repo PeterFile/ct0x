@@ -1,7 +1,7 @@
 import { useState, useSyncExternalStore } from "react";
 import type { SkillInput } from "../../api/types";
 
-type Draft = Pick<SkillInput, "name" | "content"> & { pending?: boolean; submitted?: SkillInput };
+type Draft = Pick<SkillInput, "name" | "content"> & { pending?: boolean; rejected?: boolean; submitted?: SkillInput };
 const blank: Draft = { name: "", content: "" };
 
 function draftKey({ project_id, channel_id }: Partial<SkillInput>) {

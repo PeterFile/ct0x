@@ -9,10 +9,11 @@ export type RequestOptions = {
   body?: unknown;
   key?: string;
   signal?: AbortSignal;
+  skillChecksum?: string;
   confirmReceipt?: (value: unknown) => boolean;
 };
 export type ApiRequest = <T>(path: string, options?: RequestOptions) => Promise<T>;
-export type Write = { path: string; method: Exclude<NonNullable<RequestOptions["method"]>, "GET">; key: string; body?: unknown };
+export type Write = { path: string; method: Exclude<NonNullable<RequestOptions["method"]>, "GET">; key: string; body?: unknown; skillChecksum?: string };
 
 export function readLocal<T>(key: string, fallback: T): T {
   try {
@@ -240,11 +241,12 @@ function checkSkillReceipt(write: Write, result: unknown) {
   const snapshot = result as SkillSnapshot | undefined;
   const global = !!body?.promote_from || !body?.project_id;
   if (!body || !snapshot?.id || !snapshot.content_sha256 || !snapshot.source_uri || !snapshot.name ||
+      (write.skillChecksum && snapshot.content_sha256 !== write.skillChecksum) ||
       (body.name && snapshot.name !== body.name) || snapshot.id === body.promote_from ||
       snapshot.source !== (global ? "user" : "project_draft") ||
       (snapshot.project_id ?? "") !== (global ? "" : body.project_id) ||
       (snapshot.channel_id ?? "") !== (global ? "" : body.channel_id ?? "")) {
-    throw new ApiError(0, { code: "unavailable", message: "技能快照与原请求的名称或范围不符，请在「写入待确认」核对。" });
+    throw new ApiError(0, { code: "unavailable", message: "技能快照与原请求不符，请在「写入待确认」核对。" });
   }
 }
 
@@ -292,10 +294,12 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   if (method === "GET") return fetchJSON<T>(path, options);
   const previous = key ? pendingWrites().find(item => item.key === key)
     : pendingWrites().find(item => item.path === path && item.method === method && JSON.stringify(item.body) === JSON.stringify(body));
-  if (previous && (previous.path !== path || previous.method !== method || JSON.stringify(previous.body) !== JSON.stringify(body))) {
+  if (previous && (previous.path !== path || previous.method !== method || JSON.stringify(previous.body) !== JSON.stringify(body) ||
+      previous.skillChecksum && options.skillChecksum && previous.skillChecksum !== options.skillChecksum)) {
     return Promise.reject(new ApiError(409, { code: "conflict", message: "请求与原写入不一致，请重试原请求。" }));
   }
   const write: Write = previous ?? { path, method, key: key || crypto.randomUUID(), body };
+  if (options.skillChecksum && path === api + "/skills") write.skillChecksum = options.skillChecksum;
   const active = inFlight.get(write.key);
   if (active) return active as Promise<T>;
   record(write);

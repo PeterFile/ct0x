@@ -10,11 +10,12 @@ it.each([false, true])("技能写入按原快照或频道范围核对，提升=%
   const path = "/api/v1/skills";
   const scope = { project_id: "p", channel_id: "c" };
   const body = { ...scope, name: "audit", content: promote ? "" : "  按原文提交。\n", ...(promote && { promote_from: "source" }) };
-  const write = { method: "POST" as const, path, body, key: "draft-key" };
+  const write = { method: "POST" as const, path, body, key: "draft-key", ...(promote && { skillChecksum: "sum" }) };
   const record = { id: "snapshot", name: body.name, source: promote ? "user" : "project_draft", content_sha256: "sum",
     source_uri: "work/audit", ...(!promote && scope) };
   const wrong = [{ ...record, id: "" }, { ...record, name: "another" }, { ...record, project_id: "other" },
     { ...record, channel_id: "other" }, { ...record, source: promote ? "project_draft" : "user" }, { ...record, content_sha256: "" }];
+  if (promote) wrong.push({ ...record, content_sha256: "changed" });
   const replies = [...wrong, record];
   const send = vi.fn(async (_url: string, _options: RequestInit) => Response.json(replies.shift()));
   vi.stubGlobal("fetch", send);
@@ -26,8 +27,11 @@ it.each([false, true])("技能写入按原快照或频道范围核对，提升=%
   render(<Journal onRetry={retry} />);
   expect(screen.getByRole("article")).toHaveAccessibleName(promote ? /频道名未知（c）.*提升为全局技能/ : /频道名未知（c）.*保存技能草稿/);
   expect(screen.getByText("audit")).toBeVisible();
-  if (promote) expect(screen.getByText(/原快照 ID.*source/)).toBeVisible();
-  else expect(screen.getByText(/按原文提交/).textContent).toBe(body.content);
+  if (promote) {
+    expect(screen.getByText(/原快照 ID.*source/)).toBeVisible();
+    fireEvent.click(screen.getByText("请求详情"));
+    expect(screen.getByText(/原快照 SHA-256.*sum/)).toBeVisible();
+  } else expect(screen.getByText(/按原文提交/).textContent).toBe(body.content);
   fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
   await screen.findByText("已收到技能请求的回执。");
   expect(retry).toHaveBeenCalledExactlyOnceWith(write, record);

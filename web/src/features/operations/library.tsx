@@ -41,7 +41,8 @@ export function Skills({ context, write }: ViewProps) {
   }
   const editor = useSkillDraft(context.scope, context.skillDrafts);
   const dirty = !!(editor.draft.name || editor.draft.content);
-  const status = editor.draft.pending ? "等待回执" : dirty ? "尚未提交" : undefined;
+  const status = editor.draft.pending ? (write.busy ? undefined : "等待回执") :
+    editor.draft.submitted ? "结果待确认" : editor.draft.rejected ? "未保存" : dirty ? "尚未提交" : undefined;
   function showSaved(id: string) {
     setSelected(current => current === selected ? id : current);
   }
