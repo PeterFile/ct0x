@@ -660,7 +660,8 @@ export function Chat({
             </>;
             if (entry) return <Fragment key={message.id}>
               {separators}
-              <div className="message-subarea" data-message={message.id} data-located={timeline.located === message.id}>{entry}</div>
+              <div className="message-subarea" data-message={message.id} data-located={timeline.located === message.id}
+                aria-current={timeline.located === message.id ? "location" : undefined}>{entry}</div>
             </Fragment>;
             const grouped = consecutive && !gap && !interrupted;
             const steps = replies.attached.get(message.id) ?? message.reply_steps;
@@ -741,6 +742,7 @@ export function Chat({
               return <Fragment key={message.id}>
                 {separators}
                 <article className="message member-notice" data-message={message.id} data-located={timeline.located === message.id}
+                  aria-current={timeline.located === message.id ? "location" : undefined}
                   data-grouped={false} data-replying={draft.quote?.id === message.id}
                   data-menu-open={messageMenu?.id === message.id || undefined} onContextMenu={openMessageMenu} onKeyDown={menuKey}>
                   <span className="member-notice-mark" aria-hidden="true" />
@@ -760,6 +762,7 @@ export function Chat({
             return <Fragment key={message.id}>
               {separators}
               <article className="message" data-message={message.id} data-located={timeline.located === message.id}
+                aria-current={timeline.located === message.id ? "location" : undefined}
                 data-grouped={grouped} data-replying={draft.quote?.id === message.id}
                 data-menu-open={messageMenu?.id === message.id || undefined} onContextMenu={openMessageMenu} onKeyDown={menuKey}>
                 {message.reply_to_message_id && <MessageQuote id={message.reply_to_message_id} path={path} excerpt={excerpt}

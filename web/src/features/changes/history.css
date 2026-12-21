@@ -1,20 +1,55 @@
-.change-history article { gap: var(--space-2); }
-.change-history time, .change-history-path { color: var(--color-muted); }
-.change-history-path { font: var(--text-meta)/1.5 var(--font-mono); }
-.change-history .change-summary { justify-self: stretch; margin: 0; }
-.change-history .ops-actions { gap: var(--space-2); }
-.change-history .ops-actions button {
-  border-color: transparent;
-  border-radius: var(--radius-sm);
-  min-height: var(--control-height-sm);
-  background: transparent;
-  color: var(--color-accent);
-  font-size: var(--text-compact);
-  padding: 0 8px;
+.ops .change-history article {
+  gap: 6px;
+  min-width: 0;
 }
-.change-history .ops-actions button:first-child { margin-inline-start: -8px; }
-.change-history .ops-actions button:hover:not(:disabled) {
-  background: var(--color-hover-strong);
-  border-color: transparent;
+.ops .change-history article + article { padding-block-start: 12px; }
+.change-history .ops-author { gap: 4px 8px; }
+.change-history .ops-author strong {
+  overflow-wrap: anywhere;
   color: var(--color-heading);
+  min-width: 0;
+  flex: 1 1 min-content;
+}
+.change-history time {
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.change-history-path, .change-history-channel {
+  font-size: var(--text-meta);
+  color: var(--color-secondary);
+  overflow-wrap: anywhere;
+}
+.change-history-path { font-family: var(--font-mono); }
+.change-history-path span {
+  font-family: var(--font-ui);
+  margin-inline-start: 8px;
+  color: var(--color-muted);
+}
+.change-history .change-summary { justify-self: stretch; margin: 0; }
+.change-locations {
+  display: flex;
+  gap: 0 4px;
+  flex-wrap: wrap;
+  align-items: center;
+  color: var(--color-muted);
+  font-size: var(--text-compact);
+}
+.change-locations button.button-link {
+  padding-inline: 6px;
+  font-size: inherit;
+  min-height: var(--control-height-sm);
+}
+.change-locations button:first-child { margin-inline-start: -6px; }
+.change-locations button.button-link:hover:not(:disabled) {
+  background: var(--color-hover-strong);
+  color: var(--color-heading);
+}
+.change-history .ops-empty {
+  text-align: start;
+  justify-items: start;
+  padding-block: 4px;
+}
+@media (pointer: coarse) {
+  .change-locations button.button-link { min-height: 44px; }
 }
