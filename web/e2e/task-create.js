@@ -24,7 +24,7 @@ async page => {
   if (await title.inputValue() !== "周报的数字" || !await title.evaluate(el => el === document.activeElement)) throw Error("未填入摘要或焦点丢失");
   await title.fill(" 核对周报 ");
   await page.getByText("说明、类型和负责人", { exact: true }).click();
-  const owner = page.getByLabel("负责成员", { exact: true });
+  const owner = page.getByRole("combobox", { name: "负责成员", exact: true });
   await owner.selectOption({ label: "小周" });
   await button("返回任务列表").click();
   await button("新建任务").click();
