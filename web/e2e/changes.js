@@ -23,7 +23,14 @@ async page => {
   await traceButton.waitFor();
   if (await answer.count() !== 1 || await answer.getByLabel("回复步骤").count() !== 1) throw new Error("同一回复的步骤或变更重复");
   const input = page.getByRole("textbox", { name: "消息", exact: true });
-  const traceVisible = () => traceButton.evaluate(node => node.checkVisibility({ opacityProperty: true }));
+  const traceVisible = () => traceButton.evaluate(node => {
+    const visible = node.checkVisibility({ opacityProperty: true });
+    const actions = getComputedStyle(node.closest(".message-actions"));
+    if (visible !== (actions.pointerEvents !== "none") || actions.opacity !== (visible ? "1" : "0")) {
+      throw Error("追踪入口的可见性与点击状态不同步");
+    }
+    return visible;
+  });
   await input.click();
   const height = await answer.evaluate(node => node.offsetHeight);
   if (await traceVisible()) throw new Error("普通回复在未悬停时显示了步骤");
