@@ -27,8 +27,11 @@ async page => {
   if (await text.inputValue() !== content || await name.inputValue() !== "  source-check " || posts.length) throw Error("未提交的技能草稿丢失");
   const saved = page.waitForResponse(submitted);
   await save.click();
-  const draft = await (await saved).json();
-  await page.getByText("技能草稿已保存。", { exact: true }).waitFor();
+  const created = await saved;
+  const draft = await created.json();
+  if (!created.ok()) throw Error("未创建频道草稿 " + created.status() + " " + draft.error?.message);
+  const status = page.getByRole("status");
+  await status.filter({ hasText: "技能草稿已保存。" }).waitFor();
   if (!draft.id || draft.source !== "project_draft" || posts.length !== 1 || posts[0].name !== "source-check" ||
       posts[0].content !== content || posts[0].channel_id !== draft.channel_id || posts[0].project_id !== draft.project_id) {
     throw Error("提交的技能、原文或保存范围不符");
@@ -43,8 +46,10 @@ async page => {
   await page.screenshot({ path: "skill-promotion.png" });
   const receipt = page.waitForResponse(submitted);
   await promote.press("Enter");
-  const global = await (await receipt).json();
-  await page.getByText("已保存为全局复用技能。", { exact: true }).waitFor();
+  const promoted = await receipt;
+  const global = await promoted.json();
+  if (!promoted.ok()) throw Error("未提升技能 " + promoted.status() + " " + global.error?.message);
+  await status.filter({ hasText: "已保存为全局复用技能。" }).waitFor();
   if (!global.id || global.id === draft.id || global.content_sha256 !== draft.content_sha256 || global.source !== "user" ||
       global.channel_id || global.project_id || posts.length !== 2 || posts[1].promote_from !== draft.id || posts[1].content !== "" ||
       posts[1].project_id !== draft.project_id || posts[1].channel_id !== draft.channel_id) throw Error("提升回执与原快照不符");

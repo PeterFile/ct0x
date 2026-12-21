@@ -41,7 +41,7 @@ export function SkillEditor({ context, write, onSaved, editor }: Props & { edito
               save({ name, content: draft.content });
             }} />
         </label>
-        <p id={nameHint} className="skill-field-hint">列表使用此名称。用小写字母、数字和连字符，最多 64 个字符。</p>
+        <p id={nameHint} className="skill-field-hint">列表名称限小写字母、数字和连字符，最多 64 字符。</p>
       </div>
       <div>
         <label><span>SKILL.md 正文 <span className="ws-required" aria-hidden="true">*</span></span>
@@ -51,7 +51,7 @@ export function SkillEditor({ context, write, onSaved, editor }: Props & { edito
             onCompositionEnd={() => { composing.current = false; }}
             onChange={event => save({ name: draft.name, content: event.currentTarget.value })} />
         </label>
-        <p id={textHint} className="skill-field-hint">包含 YAML 文件头，name 与技能名称一致，description 说明用途。</p>
+        <p id={textHint} className="skill-field-hint">YAML 头部需有同名的 name 和用途说明 description。</p>
       </div>
       <div className="skill-destination">
         <span>{target}</span>
