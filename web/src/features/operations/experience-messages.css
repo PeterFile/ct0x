@@ -1,0 +1,37 @@
+.experience-messages, .experience-choice {
+  display: grid;
+  gap: var(--space-2);
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+.experience-choice { gap: 4px; }
+.experience-messages label, .experience-messages select { min-width: 0; max-width: 100%; }
+.experience-messages :is(p, [role=alert], [role=status]) {
+  overflow-wrap: anywhere;
+  color: var(--color-secondary);
+  font-size: var(--text-meta);
+}
+.experience-messages [role=alert] { color: var(--color-danger); }
+.ops .experience-messages button.button-link {
+  min-height: 28px;
+  justify-self: start;
+  font-size: var(--text-compact);
+  padding: 0;
+}
+.ops .experience-messages .experience-choice summary {
+  color: var(--color-secondary);
+  font-size: var(--text-meta);
+  font-weight: var(--weight-normal);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.experience-choice .experience-source-text {
+  color: var(--color-text);
+  font-size: var(--text-compact);
+  line-height: var(--leading-body);
+  white-space: pre-wrap;
+  user-select: text;
+}
+@media (pointer: coarse) {
+  .ops .experience-messages :is(select, button, button.button-link, .experience-choice summary) { min-height: 44px; }
+}

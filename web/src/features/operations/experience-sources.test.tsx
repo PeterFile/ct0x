@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import OperationsPanel from ".";
 import { App } from "../../App";
@@ -70,6 +70,7 @@ it("从频道内可见原话选择经验来源，并跨页保留已选消息", a
   fireEvent.change(screen.getByLabelText("适用组件"), { target: { value: item.component } });
   fireEvent.change(screen.getByLabelText("适用版本"), { target: { value: item.applicable_version } });
   const original = screen.getByLabelText("原始消息");
+  fireEvent.click(screen.getByRole("button", { name: "添加确认消息（选填）" }));
   const confirmation = screen.getByLabelText("确认消息");
   await within(confirmation).findByRole("option", { name: /确认继续用旧版导出/ });
   expect(within(confirmation).queryByRole("option", { name: /开始执行任务/ })).toBeNull();
@@ -85,7 +86,7 @@ it("从频道内可见原话选择经验来源，并跨页保留已选消息", a
   }
   expect(confirmation).toHaveFocus();
   fireEvent.change(confirmation, { target: { value: approval.id } });
-  fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+  fireEvent.click(screen.getByRole("button", { name: "下一页消息" }));
   await within(original).findByRole("option", { name: /旧版导出从这一行开始/ });
   fireEvent.change(original, { target: { value: source.id } });
   expect(confirmation).toHaveValue(approval.id);
@@ -113,12 +114,13 @@ it("按消息所在位置翻页，跨区选原话和确认时保留来源", asyn
   await within(location).findByRole("option", { name: /旧版核对/ });
   expect(within(location).queryByRole("option", { name: /其他频道/ })).toBeNull();
   const message = screen.getByLabelText("原始消息");
+  fireEvent.click(screen.getByRole("button", { name: "添加确认消息（选填）" }));
   const confirmation = screen.getByLabelText("确认消息");
   await within(confirmation).findByRole("option", { name: /确认继续用旧版导出/ });
   expect(within(message).queryByRole("option", { name: /其他子区/ })).toBeNull();
   fireEvent.change(confirmation, { target: { value: confirmed.id } });
   fireEvent.change(location, { target: { value: area.id } });
-  fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
+  fireEvent.click(await screen.findByRole("button", { name: "下一页消息" }));
   await within(message).findByRole("option", { name: /旧版导出从这一行开始/ });
   fireEvent.change(message, { target: { value: original.id } });
   expect(confirmation).toHaveValue(confirmed.id);
@@ -126,7 +128,7 @@ it("按消息所在位置翻页，跨区选原话和确认时保留来源", asyn
   fireEvent.change(location, { target: { value: "" } });
   expect(message).toHaveValue(original.id);
   expect(message).toHaveDisplayValue(/旧版核对.*旧版导出从这一行开始/);
-  expect(screen.queryByRole("button", { name: "回到第一页" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "回到消息首页" })).toBeNull();
 });
 
 it("选择停用决定和任务报告，按原编号打开报告并跳转到三条来源原话", async () => {
@@ -345,4 +347,72 @@ it("从经验面板跳回聊天并定位未加载的来源消息", async () => {
     vi.unstubAllGlobals();
     localStorage.clear();
   }
+});
+
+it("答复核验与子区目录分别重读，保留普通聊天且不把失败报成空页", async () => {
+  let rejectAnswer!: (error: Error) => void;
+  let offline = true;
+  const waiting = new Promise((_, reject) => { rejectAnswer = reject; });
+  const request = libraryRequest({
+    ["GET " + channel + "/tasks?limit=100"]: () => offline ? Promise.reject(new Error("offline")) : empty,
+    ["GET " + channel + "/history"]: { ...empty, items: [source, confirmed, approval] },
+    ["GET " + receipts]: () => offline ? waiting : { ...empty, items: [decisionReceipt(approval)] },
+  });
+  render(<OperationsPanel section="experiences" scope={scope} members={[]} revision={0} request={request as ApiRequest} />);
+  fireEvent.click(screen.getByRole("button", { name: "新建经验" }));
+  expect(screen.queryByLabelText("确认消息")).toBeNull();
+  expect(await screen.findByText("正在核验本人答复…")).toBeVisible();
+  expect(await screen.findByText(/子区选项可能不全/)).toBeVisible();
+  const original = screen.getByLabelText("原始消息");
+  fireEvent.change(original, { target: { value: source.id } });
+  fireEvent.click(screen.getByRole("button", { name: "添加确认消息（选填）" }));
+  const confirmation = screen.getByLabelText("确认消息");
+  expect(confirmation).toHaveFocus();
+  expect(within(confirmation).queryByRole("option", { name: /同意保留/ })).toBeNull();
+  expect(within(confirmation).getByRole("option", { name: /确认继续/ })).toBeVisible();
+  rejectAnswer(new Error("offline"));
+  expect(await screen.findByText(/无法核验本人答复/)).toBeVisible();
+  expect(screen.queryByText(/此页没有可选/)).toBeNull();
+  expect(original).toHaveValue(source.id);
+  offline = false;
+  fireEvent.click(screen.getByRole("button", { name: "重新核验本人答复" }));
+  expect(await within(confirmation).findByRole("option", { name: /同意保留/ })).toBeVisible();
+  expect(screen.getByText(/子区选项可能不全/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "重新读取消息位置" }));
+  await waitFor(() => expect(screen.queryByText(/子区选项可能不全/)).toBeNull());
+  expect(request.mock.calls.filter(([endpoint]) => endpoint === receipts)).toHaveLength(2);
+  expect(request.mock.calls.filter(([endpoint]) => endpoint === channel + "/history")).toHaveLength(1);
+});
+
+it("过早的确认不能提交，改选同一条本人消息可用，后来核验失败不复用旧回执", async () => {
+  let offline = false;
+  const request = libraryRequest({
+    ["GET " + channel + "/history"]: { ...empty, items: [confirmed, approval, retirement] },
+    ["GET " + receipts]: () => offline ? Promise.reject(new Error("offline")) : { ...empty, items: [decisionReceipt(approval)] },
+  });
+  const props = { section: "experiences" as const, scope, members: [], request: request as ApiRequest };
+  const { rerender } = render(<OperationsPanel {...props} revision={0} />);
+  fireEvent.click(screen.getByRole("button", { name: "新建经验" }));
+  const original = screen.getByLabelText("原始消息");
+  await within(original).findByRole("option", { name: /同意保留/ });
+  fireEvent.change(original, { target: { value: approval.id } });
+  fireEvent.click(screen.getByRole("button", { name: "添加确认消息（选填）" }));
+  const confirmation = screen.getByLabelText("确认消息");
+  fireEvent.change(confirmation, { target: { value: confirmed.id } });
+  expect(screen.getByText("确认消息不能早于原始消息。")).toBeVisible();
+  expect(confirmation).toBeInvalid();
+  fireEvent.change(confirmation, { target: { value: approval.id } });
+  expect(confirmation).toBeValid();
+  fireEvent.change(confirmation, { target: { value: "" } });
+  expect(confirmation).toHaveValue("");
+  offline = true;
+  rerender(<OperationsPanel {...props} revision={1} />);
+  expect(await screen.findByText(/无法核验本人答复/)).toBeVisible();
+  expect(original).toHaveValue(approval.id);
+  expect(original).toBeInvalid();
+  expect(within(confirmation).queryByRole("option", { name: /同意保留/ })).toBeNull();
+  await within(original).findByRole("option", { name: /确认继续/ });
+  fireEvent.change(original, { target: { value: confirmed.id } });
+  expect(original).toBeValid();
+  expect(request.mock.calls.every(([, options]) => !options?.method)).toBe(true);
 });
