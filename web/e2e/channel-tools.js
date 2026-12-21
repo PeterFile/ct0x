@@ -3,7 +3,19 @@ async page => {
   const menu = page.getByRole("menu", { name: "项目资料" });
   const resize = async width => {
     await page.setViewportSize({ width, height: 844 });
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    await page.evaluate(async () => {
+      const header = document.querySelector(".im-chat-header");
+      const visible = selector => Boolean(header.querySelector(selector)?.getBoundingClientRect().width);
+      for (let frame = 0; frame < 3; frame++) {
+        if (frame) await new Promise(resolve => requestAnimationFrame(resolve));
+        const input = visible(".channel-search-input");
+        const icon = visible(".channel-search-trigger");
+        const compact = visible(".project-tools-toggle");
+        const expected = innerWidth < 704 || header.getBoundingClientRect().width < 670;
+        if (input === icon || innerWidth < 896 && input || compact !== expected ||
+            visible('[aria-label="查看项目技能"]') === compact) throw Error("切换频道工具时出现重复或缺失的入口 " + innerWidth + " / " + frame);
+      }
+    });
   };
   const focus = async item => {
     if (!await item.evaluate(node => document.activeElement === node)) throw Error("焦点没有回到原入口");
@@ -20,7 +32,7 @@ async page => {
   await info.waitFor({ state: "hidden" });
   await focus(name);
   const widths = [];
-  for (const width of [1440, 896, 895, 704, 703, 500, 460, 390, 360]) {
+  for (const width of [1440, 896, 895, 896, 895, 704, 703, 704, 500, 460, 390, 360]) {
     await resize(width);
     const data = await page.locator(".im-chat-header").evaluate(el => {
       const visible = selector => el.querySelector(selector)?.getBoundingClientRect().width ?? 0;
