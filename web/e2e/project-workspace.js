@@ -50,7 +50,12 @@ async page => {
   await areas.getByRole("button", { name: "关闭子区" }).click();
   await button("管理频道 日常").click();
   const settings = page.getByRole("dialog", { name: "频道设置" });
-  await settings.getByLabel("默认接话人").getByRole("option", { name: "项目成员" }).waitFor({ state: "attached" });
+  const recipient = settings.getByRole("combobox", { name: "默认接话人" });
+  await recipient.waitFor();
+  await recipient.press("Space");
+  await recipient.getByRole("option", { name: "项目成员", exact: true }).waitFor({ state: "attached" });
+  await page.keyboard.press("Escape");
+  if (!await recipient.evaluate(select => select.selectedOptions[0]?.textContent === "项目成员")) throw Error("新建项目没有沿用预设接话人");
   if (await page.getByText(/工作区访问|越级授权预览/).count() || unexpected.length) {
     throw new Error("出现多余的审批或派工请求");
   }
