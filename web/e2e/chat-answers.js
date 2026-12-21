@@ -54,7 +54,10 @@ async page => {
   await page.screenshot({ path: "quoted.png" });
   await button(page, "发送答复").click();
   await timeline.getByText("已按选择继续导出", { exact: true }).waitFor();
+  await button(page, "项目").click();
   await page.getByRole("status", { name: "待我处理：1" }).waitFor();
+  await button(page, "群").click();
+  await timeline.getByText("已按选择继续导出", { exact: true }).waitFor();
   if (writes.length !== 2 || writes.some(w => !w.path.endsWith("/answer") || !w.body.chat_source?.message_id || "attachment_ids" in w.body) ||
     writes[0].body.text !== "我选 CSV" || writes[1].body.text !== "只看工作日" ||
     writes[0].body.chat_source.message_id === writes[1].body.chat_source.message_id) throw Error("聊天未按原始问题提交答复");
@@ -67,7 +70,8 @@ async page => {
   if (await waiting.getByRole("menuitem").count() !== 1) throw Error("成员面板仍列出已回答的问题");
   await page.screenshot({ path: "member-remaining.png" });
   await page.keyboard.press("Escape");
-  await button(panel, "关闭详情").click();
+  await button(panel, "返回聊天").click();
+  await button(page, "项目").click();
   await button(page, "收件箱").click();
   const inbox = page.getByRole("dialog", { name: "收件箱" });
   await button(inbox, "已答回执").click();
