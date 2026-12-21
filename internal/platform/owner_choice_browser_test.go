@@ -1,6 +1,7 @@
 package platform_test
 
 import (
+	"context"
 	"os"
 	"strings"
 	"testing"
@@ -13,7 +14,10 @@ func TestOwnerChoiceBrowser(t *testing.T) {
 	if os.Getenv("AW_RUN_OWNER_CHOICE_E2E") != "1" {
 		t.Skip("设置 AW_RUN_OWNER_CHOICE_E2E=1 运行负责人选择检查")
 	}
-	f := newFixture(t)
+	f := newFixtureWithRouter(t, testMessageRouter(func(ctx context.Context, _ routeproposal.Request) (routeproposal.Proposal, error) {
+		spec := ctx.Value(fixtureRouteKey{}).(fixtureRouteSpec)
+		return routeproposal.Proposal{Intent: spec.Intent, GoalSummary: spec.Goal}, nil
+	}), "")
 	f.member(t, "小林", domain.Permanent)
 	selected := f.member(t, "小周", domain.Permanent)
 	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{

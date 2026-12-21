@@ -111,7 +111,7 @@ it("未确认的分派请求在原选项中保留身份，资格变化后不能�
   expect(screen.getByText("原选择会分派任务。")).toBeVisible();
   fireEvent.click(screen.getByText("查看原选项"));
   expect(document.body).not.toHaveTextContent("assign");
-  expect(within(document.querySelector("details")!).getByText(/two-member/)).toBeVisible();
+  expect(within(screen.getByText("查看原选项").closest("details")!).getByText(/two-member/)).toBeVisible();
   rerender(<DecisionCard decision={{ ...owner, unavailable_option_indices: [0] }} onAnswer={vi.fn()} />);
   expect(screen.queryByRole("button", { name: "重试原答复" })).toBeNull();
   expect(screen.getByText(/原答复已无法核实/)).toBeVisible();
