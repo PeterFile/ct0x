@@ -466,7 +466,7 @@ it("切换模板或恢复默认时清除新成员的头像草稿，保存后自�
   pick("保存成员");
   await waitFor(() => expect(onMutation).toHaveBeenCalledOnce());
   expect(save).toHaveBeenCalledOnce();
-  expect(JSON.parse(save.mock.calls[0][1].body)).toMatchObject({ name: "蓝鲸", profile_id: "second" });
+  expect(JSON.parse(String(save.mock.calls[0][1].body))).toMatchObject({ name: "蓝鲸", profile_id: "second" });
   expect(localStorage.getItem("aw:v1:avatar:new-member")).toBeNull();
   expect(localStorage.getItem("aw:v1:avatar:second")).toBeNull();
 });
