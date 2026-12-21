@@ -91,12 +91,13 @@ export function Skills({ context, write }: ViewProps) {
 export function Experiences({ context, write }: ViewProps) {
   const scope = context.scope as Scope;
   const path = projectPath(scope) + "/project-experiences";
-  const [keyword, setKeyword] = useState("");
-  const [selected, setSelected] = useState<string | null>();
+  const [keyword, setKeyword] = useState(context.experiencePage?.keyword ?? "");
+  const [selected, setSelected] = useState<string | null | undefined>(context.experiencePage?.id);
   const experiences = usePage<ProjectExperience>(context, query(path, { channel_id: scope.channel_id, q: keyword }),
-    undefined, false, "下一页经验", "回到经验首页");
-  const item = experiences.data?.items.find(experience => experience.id === selected);
-  const rows = experiences.data?.items;
+    context.experiencePage?.before, false, "下一页经验", "回到经验首页");
+  const rows = experiences.data?.items.filter(experience => experience.project_id === scope.project_id &&
+    (!scope.channel_id || experience.channel_id === scope.channel_id));
+  const item = rows?.find(experience => experience.id === selected);
   const empty = keyword ? "本页没有匹配的项目经验。" : "本页暂无可见的项目经验。";
   function search(q: string) {
     if (q === keyword) {
@@ -126,7 +127,8 @@ export function Experiences({ context, write }: ViewProps) {
     </>}>
     {selected === null && scope.channel_id ? <NewExperience context={context} write={write} scope={scope} path={path}
       onSaved={record => { experiences.first(); setKeyword(""); setSelected(record.id); }} /> : <Data {...experiences} label="项目经验">
-      {item ? <ExperienceDetails key={item.id} item={item} path={path} context={context} write={write} /> :
+      {item ? <ExperienceDetails key={item.id} item={item} path={path} context={context} write={write}
+        origin={{ keyword, before: experiences.before }} /> :
         <p>当前页没有此经验，请返回列表重新选择。</p>}
     </Data>}
   </RecordView>;
@@ -262,11 +264,13 @@ function ProvenanceFields({ scope, context }: { scope: Scope; context: PanelCont
   </details>;
 }
 
-function ExperienceDetails({ item, path, context, write }: ViewProps & { item: ProjectExperience; path: string }) {
+type DetailProps = ViewProps & { item: ProjectExperience; path: string; origin: { keyword: string; before?: string } };
+
+function ExperienceDetails({ item, path, context, write, origin }: DetailProps) {
   const scope = { project_id: item.project_id, channel_id: item.channel_id };
   return <>
     <ExperienceEvidence item={item} context={context} scope={scope} />
-    <ShareExperience item={item} scope={scope} path={path} context={context} write={write} />
+    <ShareExperience item={item} scope={scope} path={path} context={context} write={write} origin={origin} />
     {!item.retired_at && <details><summary className="danger">停用经验</summary>
       <Form readOnly={!!context.readOnly} onSubmit={data => {
         const body: RetireExperienceInput = {
@@ -284,7 +288,7 @@ function ExperienceDetails({ item, path, context, write }: ViewProps & { item: P
   </>;
 }
 
-function ShareExperience({ item, scope, path, context, write }: ViewProps & { item: ProjectExperience; scope: Scope; path: string }) {
+function ShareExperience({ item, scope, path, context, write, origin }: DetailProps & { scope: Scope }) {
   const [selected, setSelected] = useState("");
   const [notice, setNotice] = useState<{ id: string; person: string }>();
   const local = !!scope.channel_id && scope.project_id === context.scope?.project_id && scope.channel_id === context.scope.channel_id;
@@ -305,7 +309,10 @@ function ShareExperience({ item, scope, path, context, write }: ViewProps & { it
         target: "「" + item.problem + "」 · " + channel + " → " + recipient.text,
         action: "发送经验", receipt: "所选经验已排队投递。",
       });
-      if (result?.message?.id) setNotice({ id: result.message.id, person: recipient.text });
+      if (result?.message?.id) {
+        setNotice({ id: result.message.id, person: recipient.text });
+        context.onShare?.({ ...origin, id: item.id, message: result.message, problem: item.problem, recipient: recipient.text });
+      }
     }}>
       <p className="experience-destination">投递频道 <strong>{channel}</strong></p>
       {item.retired_at && <p className="experience-share-warning">这条经验已停用。发送时仍需核实接收成员能否查看来源。</p>}

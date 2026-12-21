@@ -161,6 +161,19 @@
 .notice-details summary { width: fit-content; cursor: pointer; color: var(--color-muted); }
 .notice-details summary:hover { color: var(--color-heading); }
 .notice-details p { white-space: pre-wrap; margin-block: 4px; }
+.experience-notice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  overflow-wrap: anywhere;
+}
+.experience-notice > p { grid-column: 1 / -1; margin: 0; white-space: pre-wrap; }
+.experience-notice .notice-details { margin: 0; font-size: var(--text-compact); }
+.experience-notice > .button-link { padding: 0; min-height: 24px; font-size: var(--text-compact); }
+@media (pointer: coarse) {
+  .experience-notice > .button-link, .experience-notice summary { min-height: 44px; line-height: 44px; }
+}
 .member-notice > .message-body strong {
   color: var(--color-secondary);
   font-weight: var(--weight-medium);

@@ -15,6 +15,7 @@ import { canRetryAnswer } from "../inbox/OriginalAnswer";
 import { inlineDecisionKind } from "../inbox/inboxData";
 import { MemberAvatar, MemberNameTrigger } from "../members/MemberAvatar";
 import { ExperienceSelection } from "./CollectExperience";
+import { ExperienceNotice, verifiedShare, type ExperiencePage, type ExperienceShare } from "./ExperienceNotice";
 import { ConstraintNotice, useConstraintNotices } from "./ConstraintNotice";
 import { messageNotice } from "./messageNotices";
 import { decisionAction, routeText } from "./routeLabels";
@@ -131,6 +132,8 @@ export type ComposerPosition = Pick<HTMLTextAreaElement, "selectionStart" | "sel
 
 type Props = {
   channelName?: string;
+  experienceShares?: ReadonlyMap<string, ExperienceShare>;
+  onOpenExperience?: (page: ExperiencePage) => void;
   administratorId?: string;
   path: string;
   subareaId?: string;
@@ -173,6 +176,7 @@ type Props = {
 
 export function Chat({
   channelName, administratorId, path, subareaId, onLocate, renderSubarea, members, messageRevision,
+  experienceShares, onOpenExperience,
   changes,
   receiptRevision = 0, policyRevision = 0, visible, composerOnly, composerHost, positions, layoutSignal, inbox, onRead, readOnly = false,
   jump, mention, decisionsByMessage, answersByMessage, onAnswerHistory, onSubareaHistory, activity, activityFresh = false,
@@ -663,7 +667,8 @@ export function Chat({
               <div className="message-subarea" data-message={message.id} data-located={timeline.located === message.id}
                 aria-current={timeline.located === message.id ? "location" : undefined}>{entry}</div>
             </Fragment>;
-            const grouped = consecutive && !gap && !interrupted;
+            const share = !readOnly && !subareaId && onOpenExperience && verifiedShare(message, experienceShares?.get(message.id));
+            const grouped = !share && consecutive && !gap && !interrupted;
             const steps = replies.attached.get(message.id) ?? message.reply_steps;
             const files = changed.byMessage.get(message.id);
             const sender = message.source_kind === "member" ? memberById.get(message.sender_id) : undefined;
@@ -781,6 +786,7 @@ export function Chat({
                     {timestamp}
                   </header>}
                   {questionCard || (constraint ? <ConstraintNotice match={constraint} message={message} /> :
+                    share && onOpenExperience ? <ExperienceNotice item={share} open={onOpenExperience} /> :
                     <MessageContent content={notice ? notice.text : message.content} path={path} onPreview={setPreview} recipients={message.recipient_member_ids} names={names}
                       discussion={message.source_kind === "member" && !message.task_id && !decision} />)}
                   {notice && notice.counts && <details className="notice-details">

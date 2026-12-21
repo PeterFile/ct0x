@@ -267,13 +267,14 @@ it("更换来源任务清空所选报告，纯文字任务能单独关联", asyn
 it("只允许向来源频道的成员分享经验", async () => {
   const share = path + "/experience/share";
   const jump = vi.fn();
+  const remember = vi.fn();
   const message = { ...startNotice, id: "share", content: "请查看本次分享的项目经验，核对适用范围和出处。" };
   const request = libraryRequest({
     ["GET " + list]: { ...empty, items: [item] },
     ["POST " + share]: { message, deliveries: [{ ...scope, id: "delivery", message_id: message.id, recipient_member_id: member.id, state: "queued" }] },
   });
   render(<OperationsPanel section="experiences" scope={scope} taskChannelName="验收" members={[member]} revision={0}
-    request={request as ApiRequest} onMessageJump={jump} />);
+    request={request as ApiRequest} onMessageJump={jump} onShare={remember} />);
   fireEvent.click(await screen.findByRole("button", { name: /导出问题/ }));
   fireEvent.click(screen.getByText("发送经验给成员", { selector: "summary" }));
   expect(screen.queryByLabelText("接收频道")).toBeNull();
@@ -283,6 +284,8 @@ it("只允许向来源频道的成员分享经验", async () => {
   fireEvent.click(screen.getByRole("button", { name: "发送此经验" }));
   expect(await screen.findByText("所选经验已排队投递。")).toHaveTextContent("「导出问题」 · #验收 → 接手成员");
   expect(request).toHaveBeenCalledWith(share, { method: "POST", body: { channel_id: "channel", recipient_member_id: "worker" } });
+  expect(remember).toHaveBeenCalledExactlyOnceWith({ id: "experience", keyword: "", before: undefined,
+    message, problem: item.problem, recipient: member.name });
   fireEvent.click(await screen.findByRole("button", { name: "查看投递给接手成员的通知" }));
   expect(jump).toHaveBeenCalledExactlyOnceWith({ ...scope, message_id: message.id });
 });
