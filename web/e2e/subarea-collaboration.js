@@ -6,7 +6,7 @@ async page => {
   const checkArea = async state => {
     const current = area.locator(".subarea-current");
     await current.locator(".subarea-current-owner").filter({ hasText: "小李" }).waitFor();
-    await current.getByText(state, { exact: true }).waitFor();
+    await current.filter({ hasText: new RegExp(state + "$") }).waitFor();
     if (await current.getAttribute("data-tip") !== "负责人 小李 · " + state) throw Error("子区负责人或状态不符");
   };
   const create = async (title, owner) => {
