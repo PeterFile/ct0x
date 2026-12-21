@@ -2,7 +2,7 @@ import type { AnswerInput, Decision } from "../../api/types";
 
 export function answerSummary(input: AnswerInput, question?: Decision["question"]) {
   const lines: string[] = [];
-  if (input.permission) lines.push(input.permission === "allow_once" ? "仅允许本次" : "拒绝本次");
+  if (input.permission === "allow_once" || input.permission === "deny_once") lines.push(input.permission === "allow_once" ? "仅允许本次" : "拒绝本次");
   if (typeof input.option_index === "number") {
     lines.push(question?.options?.[input.option_index]?.label ?? `原选项 ${input.option_index + 1}`);
   }
@@ -14,6 +14,6 @@ export function answerSummary(input: AnswerInput, question?: Decision["question"
       lines.push([item?.text ?? answer?.question_id, labels.join("、"), answer?.text].filter(Boolean).join(" · "));
     }
   }
-  if (input.text) lines.push(input.text);
+  if (typeof input.text === "string" && input.text) lines.push(input.text);
   return lines.join("\n");
 }
