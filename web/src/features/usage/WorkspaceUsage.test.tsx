@@ -76,6 +76,33 @@ it("明确的整轮零差额与没有整轮费用分开", async () => {
   expect(await screen.findByText("已计入 1 轮差额（$0.00），未拆分到单次调用。")).toBeVisible();
 });
 
+it("零用量仍可逐项核对，三类缺报金额共享说明且不影响未知费用条数", async () => {
+  openUsage(async () => ({ ...report, totals: { ...totals, input: 0, output: 0, cache_read: 0, cache_write: 0,
+    actual_costs: 0, estimated_costs: 0, subscription_costs: 0, unknown_costs: 10 } }));
+  const group = await screen.findByRole("group", { name: "累计用量" });
+  const summary = within(group);
+  expect(summary.getByText("实际费用、估算费用、订阅等价").nextElementSibling).toHaveTextContent(/^未提供$/);
+  expect(summary.getByText("费用未知").nextElementSibling).toHaveTextContent("10 条");
+  expect(summary.getByText("缓存写入").nextElementSibling).toHaveTextContent("未知");
+  expect(summary.getByText("输出").nextElementSibling).toHaveTextContent("0");
+  expect(summary.queryByText(/\$/)).toBeNull();
+  expect(group.querySelector(".usage-bar")).toBeNull();
+});
+
+it("正数小于显示精度时写上界，保留明确的部分缓存写入及记录原始时间", async () => {
+  openUsage(async () => ({ ...report, totals: { ...totals, actual_usd: 0.0000000003, unknown_costs: 0 } }));
+  const group = await screen.findByRole("group", { name: "累计用量" });
+  const summary = within(group);
+  expect(summary.getByText("实际费用").nextElementSibling).toHaveTextContent("< $0.00000001");
+  expect(summary.getByText("费用未知").nextElementSibling).toHaveTextContent("0 条");
+  expect(summary.getByText("缓存写入").nextElementSibling).toHaveTextContent("76");
+  expect(summary.getByText(/2 条记录未拆分缓存写入/)).toBeVisible();
+  fireEvent.click(screen.getByText("小雨 · local/模型 A+B"));
+  const time = document.querySelector("time[datetime]")!;
+  expect(time).toHaveAttribute("datetime", call.time);
+  expect(time.closest("button")).toHaveAccessibleDescription(call.time);
+});
+
 it("从七维排名按标识组合筛选，同名频道带正确项目，空模型单独查询", async () => {
   const queries: URLSearchParams[] = [];
   openUsage(async params => { queries.push(params); return report; });

@@ -17,29 +17,45 @@ export function TokenBreakdown({ value, unknownWrites = 0, bar = false }: { valu
     {bar && total > 0 && <div className="usage-bar" aria-hidden="true">
       {segments.map((amount, index) => amount > 0 && <span key={index} data-segment={index} style={{ flexGrow: amount }} />)}
     </div>}
-    <dl className="usage-numbers">
-      <div className="ui-card usage-kpi"><dt>输入</dt><dd>{count(value.input)}</dd></div>
-      <div className="ui-card usage-kpi"><dt>输出</dt><dd>{count(value.output)}</dd></div>
-      <div className="ui-card usage-kpi"><dt>缓存读取</dt><dd>{count(value.cache_read)}</dd></div>
-      <div className="ui-card usage-kpi"><dt>缓存写入</dt><dd>{unknownWrites && !value.cache_write ? "未知" : count(value.cache_write)}</dd></div>
+    <dl className="usage-numbers" aria-label="Token 构成">
+      <div><dt>输入</dt><dd>{count(value.input)}</dd></div>
+      <div><dt>输出</dt><dd>{count(value.output)}</dd></div>
+      <div><dt>缓存读取</dt><dd>{count(value.cache_read)}</dd></div>
+      <div><dt>缓存写入</dt><dd>{unknownWrites && !value.cache_write ? "未知" : count(value.cache_write)}</dd></div>
     </dl>
   </>;
 }
 
+export function CostLimits({ totals }: { totals: UsageTotals }) {
+  const costs = totals.turn_costs;
+  const limits = [costs?.conflicts && "费用冲突", costs?.partial && "部分覆盖"].filter(Boolean);
+  return limits.length ? <span className="usage-limits">{limits.join(" · ")}</span> : null;
+}
+
+function Costs({ totals }: { totals: UsageTotals }) {
+  const amounts = [
+    ["实际费用", totals.actual_costs, totals.actual_usd],
+    ["估算费用", totals.estimated_costs, totals.estimated_usd],
+    ["订阅等价", totals.subscription_costs, totals.subscription_usd],
+  ] as const;
+  const supplied = amounts.filter(([, entries, amount]) => entries > 0 && Number.isFinite(amount));
+  const missing = amounts.filter(item => !supplied.includes(item)).map(([label]) => label);
+  return <dl className="usage-costs" aria-label="费用">
+    {supplied.map(([label, , amount]) => <div key={label}><dt>{label}</dt><dd>{money(amount)}</dd></div>)}
+    <div className={totals.unknown_costs ? "usage-unknown" : undefined}><dt>费用未知</dt><dd>{count(totals.unknown_costs)} 条</dd></div>
+    {!!missing.length && <div className="usage-unreported"><dt>{missing.join("、")}</dt><dd>未提供</dd></div>}
+  </dl>;
+}
+
 export function UsageSummary({ totals, showTotal = true }: { totals: UsageTotals; showTotal?: boolean }) {
   return <div className="usage-summary" role="group" aria-label="累计用量">
-    <div className="ui-card usage-overview">
+    <div className="usage-overview">
       {showTotal && <div><strong>{count(totalTokens(totals))}</strong> Token</div>}
       <span>{count(totals.calls)} 次调用 · {count(totals.aggregates)} 条汇总</span>
     </div>
     <TokenBreakdown value={totals} unknownWrites={totals.unknown_cache_writes} bar />
     {!!totals.unknown_cache_writes && <small>{count(totals.unknown_cache_writes)} 条记录未拆分缓存写入，已计入输入。</small>}
-    <dl className="usage-numbers usage-costs">
-      <div className="ui-card usage-kpi"><dt>实际费用</dt><dd>{totals.actual_costs ? money(totals.actual_usd) : "未提供"}</dd></div>
-      <div className="ui-card usage-kpi"><dt>估算费用</dt><dd>{totals.estimated_costs ? money(totals.estimated_usd) : "未提供"}</dd></div>
-      <div className="ui-card usage-kpi"><dt>订阅等价</dt><dd>{totals.subscription_costs ? money(totals.subscription_usd) : "未提供"}</dd></div>
-      <div className="ui-card usage-kpi"><dt>费用未知</dt><dd>{count(totals.unknown_costs)} 条</dd></div>
-    </dl>
+    <Costs totals={totals} />
     {turnCostNotes(totals.turn_costs).map(note => <small key={note}>{note}</small>)}
   </div>;
 }
@@ -53,18 +69,21 @@ export function UsageRecords({ rows, onMessageJump }: { rows: UsageRow[]; onMess
         <details>
           <summary>
             <span className="usage-subject">
-              <strong>{row.member_name} · {row.model || "未报告模型"}</strong>
-              <small>{row.project_name} / #{row.channel_name} · {kinds[row.kind]}</small>
+              <strong>{row.member_name || row.member_id} · {row.model || "未报告模型"}</strong>
+              <small>{row.project_name || row.project_id} / #{row.channel_name || row.channel_id} · {kinds[row.kind]}</small>
             </span>
             <span className="usage-amount">
               <strong>{count(totalTokens(row))} Token</strong>
-              <small>{bases[row.cost_basis]}{row.cost_usd !== undefined && " " + money(row.cost_usd)}</small>
+              <small>{bases[row.cost_basis]}{row.cost_basis !== "unknown" &&
+                (Number.isFinite(row.cost_usd) ? " " + money(row.cost_usd) : " · 未提供")}</small>
             </span>
           </summary>
           <div className="usage-detail">
             <TokenBreakdown value={row} unknownWrites={row.cache_write_unknown ? 1 : 0} />
             {row.cache_write_unknown && <small>缓存写入未拆分，已计入输入。</small>}
-            <p><time dateTime={row.time} title={row.time}>{formatDateTime(row.time)}</time> · {row.provider_id}</p>
+            <p><button type="button" className="usage-time button-link" data-tip={row.time} data-tip-on-click aria-description={row.time}>
+              <time dateTime={row.time}>{formatDateTime(row.time)}</time>
+            </button> · {row.provider_id}</p>
             {row.account_name && <p>账号 · {row.account_name}</p>}
             {row.task_id && <p>任务 · {row.task_title || row.task_id}</p>}
             <p>会话 · <code>{row.session_id}</code></p>

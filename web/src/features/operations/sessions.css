@@ -195,72 +195,8 @@
 }
 .session-detail .session-usage > .session-line { margin-bottom: 8px; }
 .session-detail .session-usage .usage-summary { gap: 8px; }
-.session-detail .session-usage .usage-overview {
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-  padding: 0;
-  gap: 4px 12px;
-}
-.session-detail .session-usage .usage-overview > div {
-  font-size: var(--text-meta);
-  color: var(--color-muted);
-}
-.session-detail .session-usage .usage-overview strong {
-  font-size: var(--text-title);
-  font-weight: var(--weight-semibold);
-  letter-spacing: -0.02em;
-  color: var(--color-heading);
-}
-.session-detail .session-usage .usage-overview > span {
-  font-size: var(--text-micro);
-  color: var(--color-muted);
-}
-.session-detail .session-usage .usage-bar {
-  height: 4px;
-  gap: 1px;
-}
-.session-detail .session-usage .usage-numbers {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 14px;
-}
-.session-detail .session-usage .usage-kpi {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 5px 0;
-  background: transparent;
-  border: 0;
-  border-bottom: var(--border-rule);
-  border-radius: 0;
-}
-.session-detail .session-usage .usage-costs { margin-top: 2px; }
-.session-detail .session-usage .usage-costs .usage-kpi:nth-last-child(-n+2) { border-bottom: 0; }
-.session-detail .session-usage .usage-numbers dt {
-  gap: 5px;
-  font-size: var(--text-micro);
-  color: var(--color-muted);
-  white-space: nowrap;
-}
-.session-detail .session-usage .usage-numbers:not(.usage-costs) dt::before {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-}
-.session-detail .session-usage .usage-numbers dd {
-  margin-top: 0;
-  font-size: var(--text-compact);
-  font-weight: var(--weight-medium);
-  color: var(--color-heading);
-  text-align: right;
-  white-space: nowrap;
-}
-.session-detail .session-usage .usage-costs dd {
-  font-size: var(--text-meta);
-  font-weight: var(--weight-normal);
-  color: var(--color-secondary);
-}
+.session-detail .session-usage .usage-overview > span { font-size: var(--text-meta); }
+.session-usage .usage-summary { margin-block-end: var(--space-2); }
 .session-detail :is(.session-usage, .session-history) > details > summary {
   min-height: 32px;
   padding-inline: 0;

@@ -3,7 +3,7 @@ import { Avatar } from "../../Avatar";
 import type { AgentRun } from "../../api/types";
 import { totalTokens, type UsageTotals } from "../../api/usage";
 import { formatDateTime, formatShortDateTime } from "../../ui/format";
-import { count, UsageSummary } from "../usage/UsageFacts";
+import { CostLimits, count, UsageSummary } from "../usage/UsageFacts";
 import { badgeTone, Data, query, usePage, type PanelContext } from "./shared";
 import { runStates } from "./tasks";
 import "./session-logs.css";
@@ -105,7 +105,7 @@ export function SessionOverview(props: LogProps) {
       <span>最近一轮</span><Activity log={log} />
     </div>
     {!!(log.usage?.calls || log.usage?.aggregates) && <details>
-      <summary>运行用量与费用</summary>
+      <summary>运行用量与费用<CostLimits totals={log.usage} /></summary>
       {!!log.incomplete_usage_runs && <p>{log.incomplete_usage_runs} 轮用量不完整，仅统计已记录的消耗。</p>}
       <UsageSummary totals={log.usage} showTotal={false} />
     </details>}

@@ -369,7 +369,8 @@ it("用量含压缩，日志仅列会话，按需查看轮次并跳转消息和�
   fireEvent.click(section.getByText("用量构成与费用"));
   expect(section.getByText("1 次调用 · 1 条汇总")).toBeVisible();
   expect(section.getByText("$0.00")).toBeVisible();
-  expect(section.getAllByText("未提供")).toHaveLength(2);
+  expect(section.getByText("估算费用、订阅等价").nextElementSibling).toHaveTextContent(/^未提供$/);
+  expect(section.getByText("实际费用").nextElementSibling).toHaveTextContent(/^\$0\.00$/);
   expect(section.getByText("1 条")).toBeVisible();
   const history = within(screen.getByRole("region", { name: "会话日志" }));
   expect(await history.findByText(/2 轮 · 70 Token/)).toBeVisible();
@@ -418,6 +419,25 @@ it("展开本代用量才分页，明细、会话日志和压缩历史互不换�
   expect(request.mock.calls.filter(([url]) => url === firstUsage || url === firstLogs || url.includes("/context?"))).toHaveLength(3);
 });
 
+it("本代的金额冲突和部分覆盖在展开前可见，展开后各自核对轮数和未知写入", async () => {
+  const turn_costs = { applied: 0, actual_usd: 0, estimated_usd: 0, subscription_usd: 0, partial: 1, conflicts: 2 };
+  const request = vi.fn(async (url: string) => {
+    if (url === path) return { items: [base] };
+    if (url === firstUsage) return { ...report, totals: { ...report.totals, turn_costs, cache_write: 0 } };
+    return { session_id: base.id, items: [] };
+  });
+  render(<OperationsPanel section="sessions" scope={scope} members={[]} request={request as ApiRequest} revision={0} />);
+  const usage = within(await screen.findByRole("region", { name: "累计消耗" }));
+  const limits = await usage.findByText("费用冲突 · 部分覆盖");
+  expect(limits).toBeVisible();
+  fireEvent.click(limits.closest("summary")!);
+  expect(usage.getByText("1 轮仅部分覆盖，未补入差额。")).toBeVisible();
+  expect(usage.getByText("2 轮费用冲突，未补入差额。")).toBeVisible();
+  expect(usage.getByText("缓存写入").nextElementSibling).toHaveTextContent("未知");
+  expect(usage.getByText("1 条记录未拆分缓存写入，已计入输入。")).toBeVisible();
+  expect(usage.getAllByText("68")).toHaveLength(1);
+});
+
 it("单记录直接复用本代回执，拒绝将其他会话的明细当作可定位目标", async () => {
   const request = vi.fn(async (url: string) => {
     if (url === path) return { items: [base] };
@@ -428,6 +448,9 @@ it("单记录直接复用本代回执，拒绝将其他会话的明细当作可�
   render(<OperationsPanel section="sessions" scope={scope} members={[]} request={request as ApiRequest} revision={0} onMessageJump={vi.fn()} />);
   fireEvent.click(await screen.findByText("用量明细 · 1 条"));
   expect(await screen.findByRole("alert")).toHaveTextContent("用量明细与当前会话不符");
+  expect(screen.queryByText("70")).toBeNull();
+  expect(screen.queryByText("用量构成与费用")).toBeNull();
+  expect(screen.getByRole("button", { name: "重试读取用量" })).toBeEnabled();
   expect(screen.queryByText("定位消息")).toBeNull();
   expect(request.mock.calls.filter(([url]) => url.startsWith(usage))).toHaveLength(1);
 });
