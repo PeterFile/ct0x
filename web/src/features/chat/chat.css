@@ -724,13 +724,23 @@
 }
 .recipient-picker header {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  padding-inline: 10px 2px;
-  color: var(--color-muted);
+  gap: var(--space-2);
+  padding-inline: 8px 2px;
+  color: var(--color-secondary);
   font-size: var(--text-meta);
   font-weight: var(--weight-semibold);
 }
+.recipient-picker header > button { margin-left: auto; flex: none; }
+.recipient-picker .picker-empty {
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  font-size: var(--text-small);
+  font-weight: var(--weight-normal);
+}
+.recipient-picker .picker-empty button { min-height: 32px; }
+.recipient-picker:has(.picker-empty) { gap: 0; }
+.recipient-picker .picker-hint { font-weight: var(--weight-normal); color: var(--color-muted); }
 .recipient-picker > div { overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .recipient-picker > div > button {
   display: flex;
@@ -744,7 +754,8 @@
   background: transparent;
   color: var(--color-text);
   font-weight: var(--weight-normal);
-  padding: 7px 10px;
+  min-height: 34px;
+  padding: 5px 8px;
   white-space: normal;
   overflow-wrap: anywhere;
 }
@@ -761,18 +772,28 @@
 .task-picker-title {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .task-picker-meta {
-  flex: none;
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  max-width: 45%;
+}
+.recipient-picker small {
   color: var(--color-muted);
   font-size: var(--text-meta);
-  white-space: nowrap;
 }
-.recipient-picker > div > button:is(:hover, :focus-visible, [data-selected="true"]) .task-picker-meta {
+.recipient-picker > div > button:is(:hover, :focus-visible, [data-selected="true"]) small {
   color: var(--color-secondary);
+}
+@container chat (max-width: 30rem) {
+  .recipient-picker header > button, .recipient-picker > div > button { min-height: 40px; }
+  .recipient-picker > div > button:has(.task-picker-title) {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+  .task-picker-meta { max-width: 100%; }
 }
 
 .chat-markdown {

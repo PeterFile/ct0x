@@ -175,6 +175,7 @@ function captureMessage(policy = {}) {
   const writes: { body: unknown; key: string | null }[] = [];
   vi.stubGlobal("fetch", vi.fn(async (path: string, init: RequestInit) => {
     if (path.endsWith("/policy")) return Response.json(policy);
+    if (path.includes("/tasks")) return Response.json({ items: [] });
     if (init.method !== "POST") return page({ ...message, sender_id: whale.id });
     const body = JSON.parse(String(init.body));
     writes.push({ body, key: new Headers(init.headers).get("Idempotency-Key") });
@@ -252,10 +253,14 @@ it("同名不会按默认顺序指定成员，选择的身份在名单重排后�
   await screen.findByText(message.content);
   const input = screen.getByRole("textbox", { name: "消息" });
   fireEvent.change(input, { target: { value: "请 @蓝鲸" } });
+  const picker = screen.getByRole("group", { name: "选择要提及的成员" });
+  expect(within(picker).getByText("选择收件人")).toBeVisible();
+  expect(within(picker).getByText("↑↓ 选择，回车确认")).toBeVisible();
   fireEvent.keyDown(input, { key: "Enter" });
   expect(screen.queryByRole("button", { name: /移除收件人/ })).toBeNull();
   expect(writes).toEqual([]);
   fireEvent.keyDown(input, { key: "ArrowUp" });
+  expect(within(picker).queryByText("↑↓ 选择，回车确认")).toBeNull();
   view.rerender(chat([reviewer, author]));
   fireEvent.keyDown(input, { key: "Enter" });
   expect(screen.getByRole("button", { name: "移除收件人 蓝鲸 · 复核" })).toBeVisible();
@@ -1511,8 +1516,32 @@ it("## 标题、HTML 实体与 URL 片段不触发任务选择，输入法组词
   await screen.findByText(message.content);
   const fullInput = screen.getByRole("textbox", { name: "消息" });
   fireEvent.change(fullInput, { target: { value: "#" } });
-  expect(screen.getByText("最多引用 16 项来源，请先移除已有引用。")).toBeVisible();
+  expect(screen.getByText("文件和任务合计最多 16 项，请先移除已有引用。")).toBeVisible();
   expect(screen.queryByRole("button", { name: /核对清单/ })).toBeNull();
+});
+
+it("收件人与任务没有匹配时，回车不写入，一次关闭回到原文字", async () => {
+  const writes = captureMessage();
+  openChat();
+  await screen.findByText(message.content);
+  const input = screen.getByRole("textbox", { name: "消息" });
+  for (const [value, status, close] of [
+    ["保留 @不存在的成员", "没有其他匹配的成员", "关闭成员选择"],
+    ["保留 #不存在的任务", "没有匹配的可引用任务", "关闭任务选择"],
+  ]) {
+    fireEvent.change(input, { target: { value } });
+    const empty = await screen.findByText(status);
+    const button = screen.getByRole("button", { name: "关闭并保留文字" });
+    expect(button).toHaveAccessibleDescription(close);
+    expect(button.parentNode).toBe(empty.parentNode);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(button).toBeVisible();
+    fireEvent.click(button);
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue(value);
+    expect(screen.queryByText(status)).toBeNull();
+    expect(writes).toEqual([]);
+  }
 });
 
 it("有消息时不显示占位欢迎横幅，系统通知无色块徽章，普通成员不显示应用徽章且姓名不附加彩色样式", async () => {
