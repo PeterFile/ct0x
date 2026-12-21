@@ -36,12 +36,24 @@ async (page, checkAvatarFrames) => {
   await developer.getByRole("button", { name: "停止运行" }).waitFor();
   const avatarButton = { name: "成员头像 导出开发 · 协作", exact: true };
   const liveAvatar = running.getByRole("button", avatarButton);
-  await checkAvatarFrames(page, liveAvatar, { mood: "responding" });
+  const progressAvatar = developer.getByRole("button", avatarButton);
+  async function checkVisiblePair(mood) {
+    await progressAvatar.locator(`.avatar-art[data-mood="${mood}"]`).waitFor();
+    await liveAvatar.locator(".avatar-art:not([data-mood])").waitFor();
+    const hint = await progressAvatar.getAttribute("aria-description");
+    if (!hint || hint !== await liveAvatar.getAttribute("aria-description") ||
+      await progressAvatar.locator(".avatar-art").getAttribute("data-shape") !== await liveAvatar.locator(".avatar-art").getAttribute("data-shape")) {
+      throw new Error("同一轮正文和进度头像的身份或动作说明不同");
+    }
+    await checkAvatarFrames(page, progressAvatar, { mood });
+    await checkAvatarFrames(page, liveAvatar, { name: "body-" + mood });
+  }
+  await checkVisiblePair("responding");
   await page.screenshot({ path: "chat-first-text.png" });
   await fixture("start-tool");
   const current = developer.getByRole("button", { name: /实时步骤.*运行测试.*go test.*进行中/ });
   await current.waitFor();
-  await checkAvatarFrames(page, liveAvatar, { mood: "working" });
+  await checkVisiblePair("working");
   if (await timeline.getByText("go test", { exact: true }).count() || await page.getByText("fixture-tool-key").count()) {
     throw new Error("执行中的工具占用了消息行或公开了内部标识");
   }
