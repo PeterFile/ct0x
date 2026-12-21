@@ -7,7 +7,7 @@ import type { ChatUpload } from "./uploads";
 export function DraftFiles({ path, draft, uploads, retryAnswer, onRemove, onPreview, onRetryUpload, onRemoveUpload }: {
   path: string;
   draft: Draft;
-  uploads: ChatUpload[];
+  uploads: readonly ChatUpload[];
   retryAnswer: boolean;
   onRemove: (index: number) => void;
   onPreview: (reference: PreviewReference) => void;
