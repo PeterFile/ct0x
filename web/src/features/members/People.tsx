@@ -264,7 +264,7 @@ export function Members({ actions: actionHost, path, members, profiles, provider
     return <>
       {(!activeRuns.length || action.mood === "question" || action.mood === "blocked" || action.mood === "unknown") &&
         <small className="ui-badge member-status" data-tone={tone === "neutral" ? undefined : tone}>{action.label}</small>}
-      {activeRuns.map(run => <LiveStep key={run.turn_id} run={run} fresh={fresh}
+      {activeRuns.map(run => <LiveStep key={run.turn_id} run={run} fresh={fresh} member={member}
         target={runTarget(run, label, activeRuns.length > 1)} />)}
     </>;
   }

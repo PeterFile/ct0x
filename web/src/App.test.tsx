@@ -809,9 +809,9 @@ describe("原生工作台", () => {
     });
     fireEvent.change(input, { target: { value: "空导出也保留旧版表头" } });
     options.dropNextWrite = true;
-    fireEvent.click(await screen.findByRole("button", { name: "补充到当前回复" }));
+    fireEvent.click(await screen.findByRole("button", { name: "补充到林青 · 前端的当前回复" }));
     await screen.findByRole("button", { name: "重试原消息" });
-    expect(screen.queryByRole("button", { name: "补充到当前回复" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^补充到.*当前回复$/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "重试原消息" }));
     await waitFor(() => expect(writes).toHaveLength(2));
     expect(writes[0]).toEqual(writes[1]);
