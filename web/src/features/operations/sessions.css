@@ -38,6 +38,11 @@
 }
 .ops .session-options button:focus-visible { outline-offset: -2px; }
 .session-current > svg { flex-shrink: 0; }
+.session-current[aria-expanded=true] > svg { transform: scaleY(-1); }
+@media (prefers-reduced-motion: no-preference) {
+  .session-current > svg { transition: transform var(--motion-duration) var(--motion-ease); }
+  .session-current[aria-expanded=true] > svg { transform: rotate(180deg); }
+}
 .session-hide { flex: 1; font-size: var(--text-compact); }
 .session-identity {
   display: grid;

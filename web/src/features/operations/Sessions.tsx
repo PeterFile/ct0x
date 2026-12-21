@@ -218,7 +218,7 @@ function SessionPage({ context, write, path, items }: {
       {identity(current)}
       <small className="session-generation">第 {current.generation} 代{current.archived_at && <span>已归档</span>}</small>
     </>}
-    {items.length > 1 && <Icon name={open ? "up" : "down"} size={15} />}
+    {items.length > 1 && <Icon name="down" size={15} />}
   </>;
   return <>
     <div className="session-switch" onKeyDown={event => {
