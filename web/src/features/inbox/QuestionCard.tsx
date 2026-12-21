@@ -3,7 +3,8 @@ import type { AnswerInput, Decision, DecisionQuestion, QuestionAnswer, Scope } f
 import { api, query } from "../../api/client";
 import { useCatalog } from "../../api/queries";
 import { inlineDecisionKind } from "./inboxData";
-import { OriginalAnswer } from "./OriginalAnswer";
+import { canRetryAnswer, OriginalAnswer } from "./OriginalAnswer";
+import { answerSummary } from "./answerSummary";
 import "./question-card.css";
 
 export function useQuestionReceipts(scope: Scope | undefined, revision: number) {
@@ -68,15 +69,16 @@ export function QuestionCard({ decision, inline, draft = restoreQuestionDraft(de
   const title = useRef<HTMLHeadingElement>(null);
 
   if (question.permission) {
-    const unavailable = !question.facts || invalid || expired || decision.status !== "open";
+    const unavailable = !question.facts?.trim() || question.action !== "native_reply" || invalid || expired || decision.status !== "open";
+    const retry = pending && canRetryAnswer(decision, pending);
     return <section className="question-form" aria-label={question.text}>
       <div className="question-heading"><h3>{question.text}</h3></div>
       {unavailable ? <p role="status">无法核实当前操作，请到工作区设置的「Agent 运行日志」核对。</p> : <>
         <code className="native-operation">{question.facts}</code>
         <p>确认只对这一次操作有效。普通消息不会批准操作。</p>
         {busy ? <p role="status">正在发送确认…</p> : pending ? <div className="decision-retry">
-          <p role="status">{pending.permission && (pending.permission === "allow_once" ? "已选「仅允许本次」，" : "已选「拒绝本次」，")}尚未收到确认回执。</p>
-          {pending.permission && <button type="button" className="primary" onClick={() => submit(pending)}>
+          <p role="status">{retry ? (pending.permission === "allow_once" ? "已选「仅允许本次」，" : "已选「拒绝本次」，") : "无法核实原选择，"}尚未收到确认回执。</p>
+          {retry && <button type="button" className="primary" onClick={() => submit(pending)}>
             {pending.permission === "allow_once" ? "重试仅允许本次" : "重试拒绝本次"}
           </button>}
         </div> : <div className="question-actions">
@@ -104,10 +106,11 @@ export function QuestionCard({ decision, inline, draft = restoreQuestionDraft(de
   }
 
   if (decision.status !== "open" || invalid || expired) {
-    const unsent = draft.text || draft.answers.map(value => value.text).filter(Boolean).join("\n");
+    const unsent = answerSummary({ version, text: draft.text, answers: draft.answers.filter(value => value.text || value.option_ids?.length) }, question);
     return <div className="question-form">
       <p role="status">{expired ? "问题已过期" : "问题已失效"} · {question.text}</p>
-      {unsent && <p>未提交　{unsent}</p>}
+      {question.facts && <p>{question.facts}</p>}
+      {pending ? <OriginalAnswer decision={decision} input={pending} /> : unsent && <p>未提交　{unsent}</p>}
     </div>;
   }
   const answers = draft.answers.map(({ question_id, option_ids, text }) => ({
@@ -117,9 +120,7 @@ export function QuestionCard({ decision, inline, draft = restoreQuestionDraft(de
   const last = draft.index === items.length - 1;
   const disabled = direct ? !draft.text.trim() : !complete[draft.index];
   function send() {
-    if (busy) return;
-    if (pending) return submit(pending);
-    if (disabled) return;
+    if (busy || pending || disabled) return;
     if (direct) return submit({ version, text: draft.text.trim() });
     if (!last) return move(draft.index + 1);
     const missing = complete.indexOf(false);
@@ -139,7 +140,7 @@ export function QuestionCard({ decision, inline, draft = restoreQuestionDraft(de
         {items.length > 0 && <ol>{items.map(entry => <li key={entry.id}>{entry.text}</li>)}</ol>}
         <textarea aria-label="回复全部问题" placeholder="写下你的答复…" rows={3} value={draft.text}
           onChange={event => update({ ...draft, text: event.target.value })} />
-      </> : <fieldset key={item.id}>
+      </> : <fieldset key={item.id} aria-label={item.text}>
         <legend>{item.text !== question.text && item.text} <span>{multiple ? "可多选" : "单选"}</span></legend>
         {item.options.map((option, index) => <label className="decision-option" key={option.id}>
           <input type={multiple ? "checkbox" : "radio"} name="choice" aria-label={option.label}

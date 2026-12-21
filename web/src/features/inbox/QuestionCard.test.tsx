@@ -199,3 +199,50 @@ it("拒绝原生操作后断线，重试只重送原来的拒绝", async () => {
   expect(writes[1].body).toEqual(writes[0].body);
   expect(new Headers(writes[1].headers).get("Idempotency-Key")).toEqual(new Headers(writes[0].headers).get("Idempotency-Key"));
 });
+
+it.each([{ permission: "unknown" }, { permission: "allow_once", text: "不会放行" }, {}])("单次操作的原选择不完整时没有重发按钮 %j", body => {
+  const question: Decision = { ...item, question: { action: "native_reply", permission: true,
+    text: "CLI 请求确认本次操作", facts: "运行测试" } };
+  localStorage.setItem("aw:v1:writes", JSON.stringify([{
+    path: "/api/v1/me/decisions/d/answer", method: "POST", body: { version: 3, ...body }, key: "same",
+  }]));
+  const request = vi.fn();
+  render(<DecisionCard decision={question} request={request} onAnswer={vi.fn()} />);
+  expect(screen.getByText(/无法核实原选择/)).toBeVisible();
+  expect(screen.getByText("运行测试")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /允许|拒绝|重试/ })).toBeNull();
+  expect(request).not.toHaveBeenCalled();
+});
+
+it("问题过期后保留逐题选择、补充和整题草稿，原答复不会再发", () => {
+  vi.useFakeTimers();
+  const request = vi.fn();
+  render(<DecisionCard decision={{ ...item, expires_at: new Date(Date.now() + 5000).toISOString() }}
+    request={request} onAnswer={vi.fn()} />);
+  fireEvent.click(screen.getByRole("radio", { name: "否" }));
+  change("自定义或补充", "按工作日");
+  click("改为整题回复");
+  change("回复全部问题", "使用自然周");
+  act(() => vi.advanceTimersByTime(5100));
+  expect(screen.getByText(/问题已过期/)).toBeVisible();
+  expect(screen.getByText(/纳入周末吗？ · 否 · 按工作日\s+使用自然周/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: /提交|重试/ })).toBeNull();
+  expect(request).not.toHaveBeenCalled();
+});
+
+it("未确认的分题原答复不会因表单隐式提交而重发", async () => {
+  const body = { version: 3, answers: [
+    { question_id: "when", option_ids: ["yes"] }, { question_id: "format", text: "表格" },
+    { question_id: "fields", option_ids: ["name", "date"] },
+  ] };
+  const path = "/api/v1/me/decisions/d/answer";
+  localStorage.setItem("aw:v1:writes", JSON.stringify([{ path, method: "POST", body, key: "same" }]));
+  const request = vi.fn().mockResolvedValue(receipt);
+  render(<DecisionCard decision={item} request={request} onAnswer={vi.fn()} />);
+  expect(screen.getByText(/纳入周末吗？ · 是\s+导出格式 · 表格\s+保留哪些列？ · 名称、日期/)).toBeVisible();
+  fireEvent.submit(screen.getByRole("form"));
+  expect(request).not.toHaveBeenCalled();
+  click("重试原答复");
+  await screen.findByText("答复已保存 · 只看工作日");
+  expect(request).toHaveBeenCalledExactlyOnceWith(path, { method: "POST", key: "same", body });
+});

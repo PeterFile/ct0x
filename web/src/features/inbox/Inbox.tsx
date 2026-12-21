@@ -3,6 +3,7 @@ import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { formatDateTime, formatShortDateTime } from "../../ui/format";
 import { canRetryAnswer, OriginalAnswer } from "./OriginalAnswer";
+import { answerSummary } from "./answerSummary";
 import { ApiError, api, channelPath, errorText, getAnswerPath, pendingWrites, readLocal, request, writeLocal, type ApiRequest, type Write } from "../../api/client";
 import { useCatalog } from "../../api/queries";
 import type { AnswerInput, Decision, InboxChannel, Member, Project, Scope } from "../../api/types";
@@ -90,6 +91,7 @@ export function DecisionCard({ decision, members, inline, focused, place = "list
   const [failure, setFailure] = useState("");
   const [choosing, setChoosing] = useState(false);
   const [saved, setSaved] = useState<Decision>();
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [invalid, setInvalid] = useState(false);
   useEffect(() => {
     if (focused) card.current?.focus();
@@ -217,7 +219,7 @@ export function DecisionCard({ decision, members, inline, focused, place = "list
     </>}
     <span className="decision-kind" data-permission={question.permission || undefined}>{question.permission ? "CLI 操作确认" : labels[decision.kind]}</span>
     {(!inline || answered) && decision.created_at && <DecisionTime value={decision.created_at} />}
-    {(!inline || versionNeeded) && metadata}
+    {(!inline || versionNeeded) && (!answered || detailsOpen) && metadata}
   </div>;
   if (cardKind === "question" && !answered) return <Card className="decision-card question-card" ref={card} tabIndex={-1} onFocusCapture={editor.retain}>
     {!inline && source}
@@ -236,9 +238,13 @@ export function DecisionCard({ decision, members, inline, focused, place = "list
       {answered && receipt.answered_at && <span className="muted">答复于 {formatDateTime(receipt.answered_at)}</span>}
       {(expired || invalid) && !answered && <div>
         <p role="status">{expired ? "问题已过期，无法作答。" : "问题已失效，请核对最新事项。"}</p>
-        {draft.text && <p className="decision-facts">未提交　{draft.text}</p>}
+        {pendingAnswer ? <OriginalAnswer decision={decision} input={pendingAnswer} members={members} /> :
+          (draft.text || selectedOption) && <p className="decision-facts">未提交　{[selectedOption?.label, draft.text].filter(Boolean).join(" · ")}</p>}
       </div>}
-      {receipt.status === "open" && !expired && !invalid && (busy ? <p role="status">正在提交答复…</p> : pendingAnswer ?
+      {receipt.status === "open" && !expired && !invalid && (busy ? <>
+        <p>{pendingAnswer ? answerSummary(pendingAnswer, question) : [selectedOption?.label, draft.text].filter(Boolean).join(" · ")}</p>
+        <p role="status">正在提交答复…</p>
+      </> : pendingAnswer ?
         <OriginalAnswer decision={decision} members={members} input={pendingAnswer} inChat={inline}
           onRetry={() => void sendAnswer(pendingAnswer)} /> :
         <form className="ws-form decision-form" onFocusCapture={editor.retain} onSubmit={event => { event.preventDefault(); void answer(); }}>
@@ -273,7 +279,7 @@ export function DecisionCard({ decision, members, inline, focused, place = "list
   );
   return <Card className="decision-card" ref={card} tabIndex={-1}>
     {!inline && source}
-    {answered ? <details className="decision-receipt">
+    {answered ? <details className="decision-receipt" onToggle={event => setDetailsOpen(event.currentTarget.open)}>
       <summary>
         <Icon name="check" size={14} />
         <span role="status">{receiptSummary(receipt)}</span>
