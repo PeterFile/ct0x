@@ -447,20 +447,43 @@
   color: var(--color-warning);
 }
 .work-questions button svg { margin-top: 2px; }
-.work-row button:first-child {
-  display: block;
-  flex: 1;
-  min-width: 0;
-  white-space: normal;
-}
 .member-work-panel .work-group button span { display: block; overflow-wrap: anywhere; }
 .member-work-panel .work-group button small { display: block; margin-top: 2px; }
-.member-work-panel .work-row button:first-child:is(:hover, :focus-visible) :is(small, time) { color: var(--color-secondary); }
-.member-work-panel .work-row time { white-space: nowrap; }
-.member-work-panel .work-row button:first-child > span { font-size: var(--text-small); }
 .member-work-panel .work-group > strong { color: var(--color-muted); font-size: var(--text-meta); }
 .member-work-panel .work-questions small { color: var(--color-secondary); }
-.work-row button + button {
+.member-work-records:focus-visible > .work-group:first-child > strong,
+.member-work-records:focus-visible > p { box-shadow: inset 2px 0 var(--color-focus); }
+.work-entry {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  padding: 5px 8px;
+  min-width: 0;
+  flex: 1;
+  border-radius: var(--radius-sm);
+}
+.work-entry:has(.work-open:is(:hover, :focus-visible)) { background: var(--color-hover); }
+.work-group button.work-open {
+  display: block;
+  width: 100%;
+  font-size: var(--text-small);
+  min-height: 22px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: transparent;
+  padding: 0;
+}
+.work-open::after { content: ""; position: absolute; inset: 0; }
+.work-entry .work-time {
+  position: relative;
+  padding: 0;
+  min-height: 22px;
+  font-variant-numeric: tabular-nums;
+}
+.work-entry:is(:hover, :focus-within) :is(small, time) { color: var(--color-secondary); }
+.work-row > button {
   color: var(--color-accent);
   flex: none;
   padding: 6px 8px;
@@ -469,6 +492,8 @@
   .member-work .work-tools button,
   .member-work .profile-body button,
   .member-work-panel button { min-height: 44px; }
+  .member-work-panel .work-time { min-height: 32px; }
+  .member-work-panel .work-entry { padding-block: 7px; }
   .profile-header-actions .icon-button { width: 44px; height: 44px; }
 }
 

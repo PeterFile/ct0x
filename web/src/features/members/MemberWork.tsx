@@ -35,11 +35,12 @@ const kinds = { turn: "追踪", task: "负责", delegation: "受托" };
 
 function WorkTime({ at }: { at: string }) {
   const date = new Date(at);
-  if (!(date.getUTCFullYear() > 1)) return <>时间未知</>;
+  if (!(date.getUTCFullYear() > 1)) return <small>时间未知</small>;
   const year = date.getFullYear();
-  return <time dateTime={at} title={formatDateTime(at) + " · " + at}>
-    {year !== new Date().getFullYear() && year + "/"}{formatShortDateTime(at)}
-  </time>;
+  const stamp = formatDateTime(at) + " · " + at;
+  return <button type="button" className="work-time" aria-label={"记录于 " + stamp} data-tip={stamp} data-tip-on-click>
+    <time dateTime={at}>{year !== new Date().getFullYear() && year + "/"}{formatShortDateTime(at)}</time>
+  </button>;
 }
 
 function workStatus(item: MemberWorkItem, memberId: string, activity: ReturnType<typeof useMemberActivity>) {
@@ -70,14 +71,20 @@ function WorkRows({ rows, member, context, close }: {
     if (!items.length) return null;
     return <div key={section} role="group" aria-label={title} className="work-group">
       <strong>{title}</strong>
-      {items.map(item => <div key={item.kind + item.id} className="work-row">
-        <button type="button" onClick={() => open(item, "timeline")}>
-          <span>{item.title || "频道消息"}</span>
-          <small>{kinds[item.kind]} · {workStatus(item, member.id, activity)} · <WorkTime at={item.created_at} /></small>
-        </button>
-        {item.kind === "turn" && <button type="button" aria-label={"用量 · " + (item.title || "频道消息")}
-          onClick={() => open(item, "usage")}>用量</button>}
-      </div>)}
+      {items.map(item => {
+        const subject = item.title || "频道消息";
+        const status = kinds[item.kind] + " · " + workStatus(item, member.id, activity);
+        return <div key={item.kind + item.id} className="work-row">
+          <div className="work-entry">
+            <button type="button" className="work-open" aria-label={subject + " · " + status}
+              onClick={() => open(item, "timeline")}>{subject}</button>
+            <small aria-hidden="true">{status}</small>
+            <WorkTime at={item.created_at} />
+          </div>
+          {item.kind === "turn" && <button type="button" aria-label={"用量 · " + subject}
+            onClick={() => open(item, "usage")}>用量</button>}
+        </div>;
+      })}
     </div>;
   });
 }
@@ -390,9 +397,14 @@ export function MemberWorkPanel({ member, onClose }: { member: Member; onClose: 
   const statusText = member.status === "left" ? "已退出" : (action.mood === "working" && action.detail) || action.label;
 
   useLayoutEffect(() => {
-    records.current?.focus({ preventScroll: true });
-    const panel = records.current?.closest(".im-context");
+    const target = records.current;
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    const panel = target.closest(".im-context");
     if (panel) panel.scrollTop = 0;
+    if (panel && target.getBoundingClientRect().top > panel.getBoundingClientRect().bottom - 60) {
+      target.scrollIntoView?.({ block: "start" });
+    }
   }, [before, retry]);
 
   return <div className="member-work-panel">

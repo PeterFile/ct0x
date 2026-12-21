@@ -18,11 +18,18 @@ async page => {
     const response = page.waitForResponse(r => /\/members\/[^/]+\/work$/.test(new URL(r.url()).pathname) && r.ok());
     await more.getByRole("menuitem", { name: "成员工作记录" }).click();
     const records = await (await response).json();
+    await panel.getByRole("heading", { name: /^导出开发.*工作记录$/ }).waitFor();
+    await panel.getByRole("button", { name: "按此成员查看运行日志" }).waitFor();
+    await panel.getByRole("region", { name: "最近工作记录" }).waitFor();
     const selected = records.items.find(item => item.kind === "turn" && item.title === prompt && item.state === "aborted");
     if (!selected) throw new Error("成员历史缺少已停止的运行");
     return selected.id;
   }
   const id = await openHistory();
+  await history.getByRole("button", { name: /^记录于 / }).first().click();
+  await page.getByRole("tooltip").waitFor();
+  await page.keyboard.press("Escape");
+  await history.waitFor();
   const response = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/me/agent-runs/" + id) && r.ok());
   await history.getByRole("button", { name: /追踪.*已停止/ }).click();
   const run = await (await response).json();
