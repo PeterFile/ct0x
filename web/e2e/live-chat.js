@@ -89,7 +89,8 @@ async (page, checkAvatarFrames) => {
   await input.fill("稍后补充的草稿");
   await page.getByRole("button", { name: "项目", exact: true }).click();
   await page.getByRole("button", { name: "工作区设置" }).click();
-  await page.getByRole("button", { name: "Agent 运行日志" }).click();
+  await page.locator(".settings-switch").click();
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Agent 运行日志" }).click();
   await page.getByRole("heading", { name: "Agent 运行日志" }).waitFor();
   await page.screenshot({ path: "journal-mobile.png" });
   await page.getByRole("button", { name: "关闭设置，返回聊天", exact: true }).click();
@@ -215,7 +216,7 @@ async (page, checkAvatarFrames) => {
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   const csvRequest = "请开始修复导出列顺序，必须兼容旧版 CSV";
-  const csvSummary = /负责人已完成.*旧版 CSV 列顺序已经修复/;
+  const csvSummary = /修复导出列顺序.*本轮已完成。.*旧版 CSV 列顺序已经修复/;
   await input.fill(csvRequest);
   await input.press("Enter");
   await timeline.getByText(csvSummary, { exact: true }).waitFor();
@@ -335,7 +336,8 @@ async (page, checkAvatarFrames) => {
   await manageChannel("归档验证频道");
   await page.getByRole("button", { name: "归档", exact: true }).click();
   await tree.getByText("已归档频道", { exact: true }).waitFor();
-  await page.getByText("已归档，历史只读。恢复后可继续协作。", { exact: true }).waitFor();
+  await page.locator(".im-chat-header").getByText("已归档", { exact: true }).waitFor();
+  await page.getByText("此频道只读，恢复归档后可继续协作。", { exact: true }).waitFor();
   if (await input.count()) throw new Error("archived channel still shows the composer");
   await timeline.getByText("归档后仍可查看的消息").waitFor();
   await page.screenshot({ path: "archived-channel.png" });
@@ -348,7 +350,8 @@ async (page, checkAvatarFrames) => {
   await tree.getByRole("button", { name: "管理项目 归档验证项目", exact: true }).click();
   await page.getByRole("button", { name: "归档", exact: true }).click();
   await tree.getByText("已归档项目", { exact: true }).waitFor();
-  await page.getByText("已归档，历史只读。恢复后可继续协作。", { exact: true }).waitFor();
+  await page.locator(".im-chat-header").getByText("已归档", { exact: true }).waitFor();
+  await page.getByText("此频道只读，恢复归档后可继续协作。", { exact: true }).waitFor();
   await tree.getByRole("button", { name: "管理项目 归档验证项目", exact: true }).click();
   await page.getByRole("button", { name: "恢复", exact: true }).click();
   await input.waitFor();
@@ -381,8 +384,14 @@ async (page, checkAvatarFrames) => {
     if (await channelTools.getByLabel("更多", { exact: true }).count()) throw Error("仍展示更多菜单");
     const toolsBox = await channelTools.boundingBox();
     if (!toolsBox || toolsBox.x < 0 || toolsBox.x + toolsBox.width > width) throw Error("频道工具超出视口");
-    await page.getByRole("button", { name: "查看项目变更" }).hover();
+    if (width === 390) {
+      await channelTools.getByRole("button", { name: "项目资料", exact: true }).click();
+      await page.getByRole("menuitem", { name: "项目变更", exact: true }).hover();
+    } else {
+      await page.getByRole("button", { name: "查看项目变更" }).hover();
+    }
     await page.screenshot({ path: `channel-tools-${width}.png` });
+    if (width === 390) await page.keyboard.press("Escape");
   }
   for (const [width, height] of [[1440, 490], [390, 844]]) {
     await page.setViewportSize({ width, height });
@@ -390,13 +399,14 @@ async (page, checkAvatarFrames) => {
     if (documentHeight > height) throw new Error(`输入框布局使 ${width}×${height} 的页面增高到 ${documentHeight}`);
   }
   await showTasks();
-  await page.getByRole("button", { name: "关闭详情", exact: true }).click();
+  await page.getByRole("button", { name: "返回聊天", exact: true }).click();
   await input.waitFor();
   if (await terminal.isVisible()) throw new Error("channel tools stayed open after navigation");
 
   await page.getByRole("button", { name: "项目", exact: true }).click();
   await page.getByRole("button", { name: "工作区设置" }).click();
-  await page.getByRole("button", { name: "Agent 运行日志" }).click();
+  await page.locator(".settings-switch").click();
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Agent 运行日志" }).click();
   const runs = page.getByRole("region", { name: "运行列表" });
   await runs.getByRole("button", { name: /^已完成/ }).first().click();
   const runDetails = page.getByRole("region", { name: "运行详情" });

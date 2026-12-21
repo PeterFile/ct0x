@@ -499,6 +499,8 @@ it("建频道的管理员通知可以打开助手资料卡", async () => {
   render(chat([member]));
   const row = await screen.findByRole("article");
   expect(row).toHaveClass("member-notice");
+  expect(row).toHaveTextContent("新建的管理员「林青」已加入频道");
+  expect(row).not.toHaveTextContent("Bot");
   expect(within(row).getByRole("button", { name: /查看成员/ })).toBeVisible();
 });
 
