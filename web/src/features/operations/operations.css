@@ -1087,13 +1087,11 @@
   position: sticky;
   bottom: 0;
   justify-content: flex-end;
-  margin-inline: -16px;
-  padding: 12px 16px;
+  padding: 12px 0;
   background: var(--color-aside);
   border-top: var(--border-rule);
 }
 .ws-global .task-create-actions {
-  margin-inline: 0;
   background: var(--color-panel);
 }
 .task-discard-dialog { width: min(24rem, calc(100vw - 32px)); }
