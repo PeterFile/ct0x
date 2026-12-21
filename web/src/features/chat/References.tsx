@@ -26,7 +26,7 @@ export function ReferenceList({ items, onRemove, onOpenTask, linked }: {
 }) {
   if (!items?.length) return null;
   return <ul className="chat-references" aria-label="引用来源">{items.map(item => linked?.reference === item ?
-    <li key={refKey(item)} className="reference-linked">{linked.action}</li> : <li key={refKey(item)}>
+    <li key={refKey(item)} className="reference-linked">{linked.action}</li> : <li key={refKey(item)} data-kind={item.kind}>
     <Icon size={15} name={item.kind === "file" ? "file" : "tasks"} />
     {item.kind === "task" && onOpenTask ?
       <button type="button" onClick={() => onOpenTask(item.task_id)}>{label(item)}</button> :
