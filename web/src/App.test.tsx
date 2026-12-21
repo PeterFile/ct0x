@@ -845,7 +845,11 @@ describe("原生工作台", () => {
     expect(await screen.findAllByText("连接中断，正在重连")).toHaveLength(1);
     expect(screen.queryByText("正在重连")).toBeNull();
     fireEvent.change(input, { target: { value: "离线保留" } });
+    expect(source.closed).toBe(true);
     act(() => source.onopen?.());
+    expect(screen.getByText("连接中断，正在重连")).toBeVisible();
+    await waitFor(() => expect(FakeSource.instances.at(-1)).not.toBe(source));
+    act(() => FakeSource.instances.at(-1)!.onopen?.());
     await waitFor(() => expect(screen.queryByText("连接中断，正在重连")).toBeNull());
     expect(input).toHaveValue("离线保留");
     expect(writes).toHaveLength(0);

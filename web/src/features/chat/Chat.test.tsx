@@ -66,6 +66,26 @@ it("消息首屏读取失败可以单独重试，刷新失败保留消息和未�
   }
 });
 
+it("文件变更批量读取失败后保留原文，重试期间禁用按钮且只重读变更", async () => {
+  let resolve!: (response: Response) => void;
+  const fetch = vi.fn().mockResolvedValueOnce(page(message)).mockRejectedValueOnce(new TypeError("离线"))
+    .mockImplementationOnce(() => new Promise<Response>(done => { resolve = done; }));
+  vi.stubGlobal("fetch", fetch);
+  render(<Chat {...chat([member]).props} changes={{ ...scope, scopeRevision: 1 }} />);
+  const retry = await screen.findByRole("button", { name: "重试读取变更" });
+  expect(screen.getByText(message.content)).toBeVisible();
+  fireEvent.click(retry);
+  expect(retry).toBeDisabled();
+  expect(retry).toHaveTextContent("正在读取变更…");
+  fireEvent.click(retry);
+  await act(async () => resolve(page()));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(fetch.mock.calls[1][0]).toContain("/changes?");
+  expect(fetch.mock.calls[2][0]).toBe(fetch.mock.calls[1][0]);
+  expect(fetch.mock.calls[2][1].method ?? "GET").toBe("GET");
+});
+
 it("分页失败跟随缺口，重试沿用原游标且不替换已加载记录", async () => {
   const older = { ...message, id: "m0", sequence: 1, content: "之前的约束" };
   const fetch = vi.fn().mockResolvedValueOnce(Response.json({ items: [{ ...message, sequence: 2 }], next_cursor: "older" }))

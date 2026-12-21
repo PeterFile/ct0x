@@ -75,7 +75,8 @@
   font-size: var(--text-small);
   color: var(--color-secondary);
 }
-.history-state details { font-size: var(--text-compact); overflow-wrap: anywhere; }
+.history-state details { font-size: var(--text-compact); overflow-wrap: anywhere; max-height: 20vh; overflow: auto; }
+.discussion-composer .history-state { margin: 0; }
 .history-gap-error { font-size: var(--text-compact); margin-block: var(--space-2); }
 
 .message-date {

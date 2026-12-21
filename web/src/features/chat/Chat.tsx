@@ -524,20 +524,20 @@ export function Chat({
     uploads.length || (pending && !writing) || failure;
 
   const renderComposer = (node: ReactNode) => composerHost ? createPortal(node, composerHost) : node;
+  const historyFailure = feed.failure && <div className="history-state" role="alert">
+    <div className="button-row">
+      <strong>{feed.ready && rows.length ? "消息更新失败，显示上次结果" : "消息读取失败"}</strong>
+      <button type="button" className="button-link" disabled={feed.retrying} onClick={feed.retry}>{feed.retrying ? "正在读取…" : "重新读取"}</button>
+    </div>
+    <details><summary>错误详情</summary>{feed.failure}</details>
+  </div>;
   return <div className={composerOnly ? "task-composer" : "discussion-feed"}>
     {!composerOnly && <div className="message-history" ref={timeline.list} onScroll={scrollReveal.onScroll} onPointerDown={scrollReveal.onPointerDown} role="region" aria-label="消息时间线" tabIndex={0}>
       <div className="message-stream" ref={timeline.stream}>
         {!feed.ready && !feed.failure && <p className="history-state" role="status">正在读取历史消息…</p>}
         {feed.ready && !feed.failure && !rows.length && !feed.gaps.has(feed.items[0]?.sequence) &&
           <p className="channel-welcome">{subareaId ? "本子区暂无消息" : "暂无消息"}</p>}
-        {feed.failure && <div className="history-state" role="alert">
-          <div className="button-row">
-            <strong>{feed.ready && rows.length ? "消息更新失败，显示上次结果" : "消息读取失败"}</strong>
-            <button type="button" className="button-link" disabled={feed.retrying} onClick={feed.retry}>{feed.retrying ? "正在读取…" : "重新读取"}</button>
-          </div>
-          <details><summary>错误详情</summary>{feed.failure}</details>
-        </div>}
-        {changed.error && <div className="button-row" role="alert"><span>无法读取文件变更。</span><button type="button" onClick={changed.retry}>重试读取变更</button></div>}
+        {!rows.length && historyFailure}
         <LiveActivity history={rows} activity={replies.visible} path={path} names={memberById} administratorId={administratorId} onPreview={setPreview}>
           {({ message, divider, grouped: consecutive, time, stamp, quoted, excerpt }, interrupted) => {
             const entry = message.subarea_entry && message.task_id && renderSubarea?.(message.task_id);
@@ -665,9 +665,16 @@ export function Chat({
             </Fragment>;
           }}
         </LiveActivity>
+        {changed.error && <div className="button-row history-state" role="alert">
+          <span>本页消息的文件变更读取失败</span>
+          <button type="button" className="button-link" disabled={changed.retrying} onClick={changed.retry}>
+            {changed.retrying ? "正在读取变更…" : "重试读取变更"}
+          </button>
+        </div>}
       </div>
     </div>}
     {renderComposer(<div className="discussion-composer">
+      {!composerOnly && !!rows.length && historyFailure}
       {composerOnly && sentMessage && <button type="button" className="button-link" onClick={() => onLocate?.(sentMessage)}>已发送 · 查看子区消息</button>}
       {!composerOnly && !timeline.following && <button type="button" className="message-latest" onClick={timeline.latest}>
         回到最新消息<Icon name="down" size={16} />
