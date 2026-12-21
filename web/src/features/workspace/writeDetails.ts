@@ -20,7 +20,7 @@ const resources: Record<string, string> = {
   discard: "丢弃工作树", "work-inputs": "工作输入", reroute: "重新安排消息", sync: "同步消息",
   delegations: "委派", handbacks: "交回工作", pause: "暂停任务", resume: "继续任务", attempts: "执行",
   share: "分享经验", retire: "停用经验", providers: "服务商", reprobe: "重新检测", connection: "连接", selection: "程序选择",
-  "release-worktree": "释放工作树", accounts: "服务商账号",
+  "release-worktree": "释放工作树", accounts: "服务商账号", "recover-compaction": "替代会话",
 };
 
 function decode(value?: string) {
@@ -50,6 +50,7 @@ export function writeDetails(write: Write, context: JournalContext) {
   const memberName = (id: string) => context.members?.find(item =>
     item.project_id === projectId && item.channel_id === channelId && item.id === id)?.name || id;
   const attempt = segments[2] === "attempts" && decode(segments[3]);
+  const session = segments[4] === "sessions" && decode(segments[5]);
   const target = [
     kind === "routing" && field("member_id"),
     kind === "quotas" && (field("account_id") || field("provider_id") || "工作区"),
@@ -57,6 +58,7 @@ export function writeDetails(write: Write, context: JournalContext) {
     project?.name || decision?.project_name || inbox?.project_name || (projectId && `项目名未知（${projectId}）`),
     channel?.name || decision?.channel_name || inbox?.channel_name || (channelId && `频道名未知（${channelId}）`),
     task?.title || (taskId && `子区 ${taskId}`), attempt && `执行 ${attempt}`,
+    session && `会话 ${session}`,
   ].filter(Boolean).join(" · ") || (["skills", "projects", "agent-profiles", "providers"].includes(segments[0]) ? "工作区" : "目标未知");
   const version = field("revision") || field("native_revision") || (Number.isInteger(input.version) && String(input.version));
   let action: string = actions[write.method];
@@ -66,7 +68,12 @@ export function writeDetails(write: Write, context: JournalContext) {
   let scope = "";
   let evidence = "";
   let danger = write.method === "DELETE";
-  if (kind === "routing") {
+  if (last === "compact" || last === "recover-compaction") {
+    action = last === "compact" ? "请求压缩" : "建立替代会话并继续";
+    warning = last === "compact" ? "重试可能启动该会话的压缩。请求送达后仍需查看压缩结果。" :
+      "核实原进程已退出后，重试可能建立替代会话。原记录和压缩覆盖位置将保留。";
+    if (!session || !projectId || !channelId) blocked = "原会话范围不完整，请返回频道核对。";
+  } else if (kind === "routing") {
     summary = [input.auto_account ? "允许切换账号" : "不切换账号", input.auto_provider ? "允许切换服务商" : "不切换服务商"].join(" · ");
   } else if (kind === "quotas") {
     action = last === "refresh" ? "刷新" : last === "dismiss" ? "关闭提醒" : "保存监控设置";

@@ -26,6 +26,55 @@ const report: UsageReport = {
 const logs = "/api/v1/me/session-logs?project_id=p&channel_id=c&session_id=";
 const firstLogs = logs + "first&limit=5";
 
+it("压缩回执明确标记发起代次，切换会话时不提前报告完成或修改新会话", async () => {
+  let finish!: () => void;
+  const api = vi.fn(async (url: string, init?: Parameters<ApiRequest>[1]) => {
+    if (url === path) return { items: [base, { ...base, id: "next", generation: 2 }] };
+    if (init?.method === "POST") {
+      await new Promise<void>(resolve => { finish = resolve; });
+      return { ...scope, ...base, compaction_state: "requested" };
+    }
+    if (url.includes("/usage")) return report;
+    return { items: [], session_id: url.includes("/next/") ? "next" : "first" };
+  });
+  render(<OperationsPanel section="sessions" scope={scope} members={[]} request={api as ApiRequest} revision={0} />);
+  const compact = () => screen.getByRole("button", { name: "请求压缩会话" });
+  await screen.findByText("第 1 代");
+  fireEvent.click(compact());
+  fireEvent.click(compact());
+  const pending = screen.getByText("请求压缩会话，等待回执…");
+  expect(pending).toHaveTextContent(/第 1 代/);
+  expect(pending).not.toHaveAttribute("data-tone", "success");
+  fireEvent.click(screen.getByRole("button", { name: /切换会话/ }));
+  fireEvent.click(screen.getByRole("button", { name: /第 2 代/ }));
+  expect(compact()).toBeDisabled();
+  expect(pending).not.toHaveTextContent("第 2 代");
+  await act(async () => finish());
+  const receipt = await screen.findByText("压缩请求已送达。");
+  expect(receipt).toHaveTextContent(/第 1 代/);
+  expect(receipt).not.toHaveTextContent(/第 2 代|已完成/);
+  expect(screen.getByRole("button", { name: /切换会话/ })).toHaveTextContent("第 2 代");
+  await waitFor(() => expect(compact()).toBeEnabled());
+  expect(api.mock.calls.filter(([, init]) => init?.method === "POST")).toEqual([[path + "/first/compact", { method: "POST", body: null }]]);
+});
+
+it.each([
+  ["failed", "原执行节点不可用", "压缩未启动 · 原执行节点不可用"],
+  ["failed", "模型摘要未通过来源和结构核验", "结构化摘要失败 · 模型摘要未通过来源和结构核验"],
+  ["requested", "原生压缩进程退出未获证实，需对账", "原生压缩待核对 · 原生压缩进程退出未获证实，需对账"],
+  ["requested", "结构化摘要进程退出未获证实，需对账", "结构化摘要待核对 · 结构化摘要进程退出未获证实，需对账"],
+  ["replaced", "压缩终态未知，已建立独立会话并保留原记录", "原压缩结果未知。已建立独立会话，保留原记录。"],
+  ["replaced", "已建立含可回查摘要的独立会话", "已建立独立会话，含可回查摘要。"],
+])("按当前会话状态显示 %s 的实际原因 %s", async (state, reason, expected) => {
+  const api = async (url: string) => url === path ? { items: [{ ...base, compaction_state: state, compaction_error: reason }] } :
+    url === firstUsage ? report : { items: [], session_id: base.id };
+  render(<OperationsPanel section="sessions" scope={scope} members={[]} request={api as ApiRequest} revision={0} />);
+  expect(await screen.findByText(expected)).toBeVisible();
+  expect(!!screen.queryByRole("button", { name: "请求压缩会话" })).toBe(state === "failed");
+  expect(!!screen.queryByRole("button", { name: "建立替代会话并继续" })).toBe(state === "requested");
+  expect(!!screen.queryByText(/须先核实原进程已退出/)).toBe(state === "requested");
+});
+
 it("会话不符时隔离占用、采样、历史和用量，重读只请求本轮", async () => {
   let attempt = 0;
   const request = vi.fn(async (url: string) => {

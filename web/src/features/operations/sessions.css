@@ -274,6 +274,19 @@
   border-bottom: var(--border-rule);
   gap: 8px;
 }
+.session-history h4 span { font-weight: var(--weight-medium); color: var(--color-secondary); }
+.session-history h4 [data-tone=danger], .session-history .compaction-reason[data-warning=true] { color: var(--color-warning); }
+.session-history .compaction-reason {
+  color: var(--color-secondary);
+  font-size: var(--text-compact);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.session-history .compaction-reason + .session-note { margin: 0; font-size: var(--text-meta); }
+@media (pointer: coarse) {
+  .session-history .session-compact-button, .session-detail .session-history > button { min-height: 44px; }
+}
 .session-compact-button {
   min-height: 26px;
   padding: 0 9px;

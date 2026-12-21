@@ -93,7 +93,16 @@ async page => {
   await records.press("Enter");
   const request = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/compact"));
   await button("请求压缩会话").click();
-  if (!(await request).ok()) throw new Error("手动压缩请求失败");
+  const compact = await request;
+  if (!compact.ok()) throw new Error("手动压缩请求失败");
+  const confirmation = await compact.json();
+  if (confirmation.id !== data.session_id || confirmation.channel_id !== filter.get("channel_id") ||
+      confirmation.project_id !== filter.get("project_id") || !["requested", "completed", "replaced"].includes(confirmation.compaction_state)) {
+    throw Error("压缩回执未匹配本代、项目、频道或请求状态");
+  }
+  const receipt = panel.getByRole("status").filter({ hasText: "压缩请求已送达。" });
+  await receipt.waitFor();
+  if (!(await receipt.innerText()).includes("第 " + confirmation.generation + " 代")) throw Error("压缩请求回执缺少发起代次");
   await history.getByRole("listitem").nth(1).waitFor();
   await history.getByRole("listitem").first().getByText("已完成", { exact: true }).waitFor();
   await meter.getByText("暂无可核对的上下文回执").waitFor();
