@@ -195,7 +195,7 @@ details[open] > summary .usage-limits { display: none; }
   padding-block: 16px;
 }
 .usage-ranking:only-child { grid-column: 1 / -1; }
-.usage-analysis .usage-trend { align-content: start; }
+.usage-analysis .usage-trend { container: trend / inline-size; }
 .usage-trend .usage-day {
   display: flex;
   justify-content: space-between;
@@ -229,15 +229,18 @@ details[open] > summary .usage-limits { display: none; }
 .usage-trend p small { flex-basis: 100%; }
 .usage-trend .usage-period { display: none; }
 .usage-chart-wrap {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: stretch;
   min-height: 120px;
 }
-.usage-peak { overflow-wrap: anywhere; max-width: 7rem; align-self: start; line-height: 1; font-variant-numeric: tabular-nums; }
+.usage-peak { max-width: 100%; overflow-wrap: anywhere; align-self: start; line-height: 1; }
 .usage-chart {
   display: flex;
+  flex: 1 1 10rem;
+  min-width: 0;
+  min-height: 120px;
   align-items: stretch;
   background: repeating-linear-gradient(to top, var(--color-rule) 0 1px, transparent 1px 25%);
   border-bottom: var(--border-rule);
@@ -263,13 +266,14 @@ details[open] > summary .usage-limits { display: none; }
   transition: background-color var(--motion-fast) var(--motion-ease);
 }
 .usage-chart button[data-highlight=true] :is(.usage-column, i) { background: var(--color-mention); }
-.usage-chart button[data-empty=true] .usage-column { background: var(--color-field-stroke); min-height: 1px; }
+.usage-chart button[data-empty=true] .usage-column { background: var(--color-muted); min-height: 1px; }
 .usage-chart button[data-empty=true][data-highlight=true] .usage-column { background: var(--color-mention); }
 @media (any-pointer: coarse) {
   .usage-trend .usage-chart-wrap { display: block; min-height: auto; }
   .usage-trend .usage-peak, .usage-trend .usage-column { display: none; }
   .usage-trend .usage-chart {
     display: grid;
+    min-height: auto;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 4px var(--space-3);
     background: none;
@@ -292,6 +296,9 @@ details[open] > summary .usage-limits { display: none; }
     overflow-wrap: anywhere;
   }
   .usage-period strong { color: var(--color-heading); }
+  @container trend (width < 19rem) {
+    .usage-period strong { flex-basis: 100%; }
+  }
   .usage-period i, .usage-period::after {
     position: absolute;
     inset: auto auto 0 0;

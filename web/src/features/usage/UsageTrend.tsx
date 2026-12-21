@@ -44,6 +44,7 @@ export function UsageTrend({ days, onChange }: { days: UsageReport["days"]; onCh
   const active = bars.find(bar => bar.from === preview) ?? peak;
   const first = bars[0].from;
   const last = bars[bars.length - 1].to;
+  const sameYear = first.slice(0, 4) === last.slice(0, 4);
   const amount = (bar: Interval) => count(bar.tokens) + " Token";
   const label = (bar: Interval) => [intervalLabel(bar), amount(bar), coverage(bar)].filter(Boolean).join("，");
   if (bars.length === 1) return <section aria-label="用量趋势" className="usage-trend">
@@ -70,7 +71,7 @@ export function UsageTrend({ days, onChange }: { days: UsageReport["days"]; onCh
             data-highlight={bar === active} data-empty={!bar.tokens} onClick={() => onChange({ from: bar.from, to: bar.to })}>
             <span className="usage-column" style={{ height: size }} />
             <span className="usage-period">
-              {shortLabel(bar, first.slice(0, 4) === last.slice(0, 4))}
+              {shortLabel(bar, sameYear)}
               <strong>{count(bar.tokens)}</strong>
               <i style={{ width: size }} />
             </span>

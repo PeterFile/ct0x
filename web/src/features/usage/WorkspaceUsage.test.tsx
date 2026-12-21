@@ -98,7 +98,7 @@ it("正数小于显示精度时写上界，保留明确的部分缓存写入及�
   expect(summary.getByText("缓存写入").nextElementSibling).toHaveTextContent("76");
   expect(summary.getByText(/2 条记录未拆分缓存写入/)).toBeVisible();
   fireEvent.click(screen.getByText("小雨 · local/模型 A+B"));
-  const time = document.querySelector("time[datetime]")!;
+  const time = screen.getByRole("region", { name: "用量明细" }).querySelector("time[datetime]")!;
   expect(time).toHaveAttribute("datetime", call.time);
   expect(time.closest("button")).toHaveAccessibleDescription(call.time);
 });
@@ -262,7 +262,7 @@ it("在后页激活日期段只替换日期，保留成员并回到日期与首�
   const queries: URLSearchParams[] = [];
   openUsage(async params => {
     queries.push(params);
-    const filtered = params.get("from") === "2026-06-14";
+    const filtered = params.get("from") === "2026-06-14" && params.get("to") === "2026-06-14";
     return { ...report, days: filtered ? null : [{ ...totals, date: "2026-06-14" }], next_cursor: params.has("before") ? "" : "details" };
   });
   fireEvent.click(await screen.findByRole("button", { name: /小雨/ }));
