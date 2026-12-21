@@ -33,6 +33,10 @@ function Title({ title }: { title: string }) {
     <span ref={ref} className="task-title-text" data-expanded={expanded}
       role={clipped ? "button" : undefined} tabIndex={clipped ? 0 : undefined}
       aria-expanded={clipped ? expanded : undefined}
+      title={clipped && !expanded ? title : undefined}
+      onFocus={event => {
+        if (clipped && !expanded && event.currentTarget.matches(":focus-visible")) toggle();
+      }}
       onClick={clipped ? toggle : undefined}
       onKeyDown={event => {
         if (!clipped || (event.key !== "Enter" && event.key !== " ")) return;
@@ -87,7 +91,7 @@ export function TaskOverview({ task, activity, context, tools, toggleTools, show
         最新活动<Icon name="down" size={14} />
       </button>}
       <button type="button" className="button-ghost task-tools-toggle" aria-expanded={tools} onClick={toggleTools}>
-        {tools ? "收起管理" : "任务管理"}<Icon name={tools ? "up" : "down"} size={14} />
+        {tools ? "收起管理" : "任务管理"}<Icon name="down" size={14} />
       </button>
     </div>
     <div className="task-byline">

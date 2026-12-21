@@ -907,7 +907,7 @@
 }
 .task-title-text[role=button] { cursor: pointer; border-radius: var(--radius-xs); }
 .task-title-text[role=button]:hover { background: var(--color-hover); }
-.task-title-text[data-expanded=false]:not(:focus-visible), .task-requirements .ops-prose[data-expanded=false] {
+.task-title-text[data-expanded=false], .task-requirements .ops-prose[data-expanded=false] {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
@@ -946,6 +946,7 @@
   .task-activity-title:has(.button-link) h3 { flex-basis: 100%; }
 }
 .task-tools-toggle[aria-expanded=true] { background: var(--color-selected); }
+.task-tools-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
 .task-tools:not([hidden]) { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
 .task-tools > button { justify-self: start; }
 .task-body {
