@@ -152,7 +152,7 @@ export function WorkInputs({ context, task, tasks, drafts, write, path, assigned
     assignment?.id && matches(assignment) && assignment.member_id && assignment.member_id === task.assignee_member_id &&
     (!mandate.assignee_member_id || mandate.assignee_member_id === assignment.member_id);
   return <details open={!!restore}>
-    <summary><Icon name="edit" size={16} />工作输入与约束版本
+    <summary><Icon name="edit" size={16} /><span>工作输入与约束版本</span>
       {!!task.impacts?.length && <span className="task-disclosure-note">{task.impacts.length} 项影响</span>}
       {saved && <span className="muted">草稿</span>}</summary>
     <section className="work-inputs">

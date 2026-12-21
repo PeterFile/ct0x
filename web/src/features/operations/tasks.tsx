@@ -439,7 +439,7 @@ function Attempts({ context, write, path, task, ref, onStarted, attempts, warnin
   const endpoint = path + "/attempts";
   const [worktreeDialog, setWorktreeDialog] = useState<OpenWorktreeDialog>();
   const canStart = task.startable && !task.handover_pending && (task.status === "queued" || task.status === "failed");
-  return <details ref={ref}><summary><Icon name="runs" size={16} />执行记录与工作树
+  return <details ref={ref}><summary><Icon name="runs" size={16} /><span>执行记录与工作树</span>
     {warning && <span className="task-disclosure-note">{warning}</span>}
   </summary>
     <section>
