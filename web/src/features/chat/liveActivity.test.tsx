@@ -100,11 +100,23 @@ it("renders markdown and only offers preview for the selected channel's attachme
 
 it("准备时不提前显示思考，收到活动后切换状态", () => {
   const send = liveRun();
-  const { rerender } = render(<RunControls {...props} activity={send(1, { state: "starting", phase: "thinking" })} />);
+  const { rerender } = render(<LiveActivity {...props} activity={send(1, { state: "starting", phase: "thinking" })} />);
   expect(screen.getByRole("status")).toHaveTextContent("正在准备");
   expect(screen.getByRole("button", { name: "停止运行" })).toBeEnabled();
-  rerender(<RunControls {...props} activity={send(2, { phase: "thinking" })} />);
+  rerender(<LiveActivity {...props} activity={send(2, { phase: "thinking" })} />);
   expect(screen.getByRole("status")).toHaveTextContent("正在思考");
+});
+
+it("keeps a readable fragment without claiming it is still being generated while checking a receipt", () => {
+  const send = liveRun();
+  const view = render(<LiveActivity {...props} activity={send(1, { text: "材料", phase: "working" })} />);
+  expect(screen.getByText("生成中")).toBeVisible();
+  expect(screen.getAllByRole("img", { name: /导出开发/ })[0].closest(".active-avatar")?.getAttribute("data-tip")).toContain("整体活动");
+  for (const [index, phase] of ["awaiting_receipt", "checking_receipt"].entries()) {
+    view.rerender(<LiveActivity {...props} activity={send(index + 2, { phase })} />);
+    expect(screen.getByText("材料")).toBeVisible();
+    expect(screen.queryByText("生成中")).toBeNull();
+  }
 });
 
 it("shows non-interactive receipt checks and the terminal reason in chat", () => {
