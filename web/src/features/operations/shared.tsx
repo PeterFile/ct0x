@@ -3,6 +3,7 @@ import { Icon, type IconName } from "../../Icon";
 import { formatDateTime, formatShortDateTime, statusTone } from "../../ui/format";
 import { PeoplePicker, type Choice, type Person } from "./PeoplePicker";
 import type { TaskDrafts } from "./task-draft";
+import type { SkillDrafts } from "./skill-draft";
 import type { Decision, ErrorResponse, Member, Page, Scope, Task, UnknownAttempt } from "../../api/types";
 
 type MessageOrigin = { project_id: string; channel_id: string; message_id: string; workInput?: PanelContext["returnInput"] };
@@ -12,6 +13,7 @@ export type ApiRequest = <T>(path: string, options?: {
   body?: unknown;
   key?: string;
   signal?: AbortSignal;
+  confirmReceipt?: (value: unknown) => boolean;
 }) => Promise<T>;
 
 export interface PanelContext {
@@ -32,6 +34,7 @@ export interface PanelContext {
   receiptGroup?: ReactNode;
   focusedDecision?: string;
   taskDrafts?: TaskDrafts;
+  skillDrafts?: SkillDrafts;
   taskChannelName?: string;
   messageRevision?: number;
   changesAccessRevision?: number;
@@ -157,7 +160,7 @@ export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelConte
 
 type CommandOptions = NonNullable<Parameters<ApiRequest>[1]>;
 type Receipt<T> = string | ((result: T) => string);
-type Notice<T> = { target: string; action: string; receipt: Receipt<T> };
+type Notice<T> = { target: string; action: string; receipt: Receipt<T>; confirmReceipt?: (value: unknown) => boolean };
 
 export function useWrite(request: ApiRequest, refresh: () => void) {
   const inFlight = useRef(false);
@@ -176,7 +179,7 @@ export function useWrite(request: ApiRequest, refresh: () => void) {
     const target = notice?.target;
     setStatus({ target, pending: true, text: notice && notice.action + "，等待回执…" });
     try {
-      const result = await request<T>(path, { method, body });
+      const result = await request<T>(path, { method, body, ...(notice?.confirmReceipt && { confirmReceipt: notice.confirmReceipt }) });
       setStatus({ target, text: typeof receipt === "function" ? receipt(result) : receipt });
       refresh();
       return result;

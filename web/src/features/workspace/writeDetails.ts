@@ -40,8 +40,10 @@ export function writeDetails(write: Write, context: JournalContext) {
   const answer = input as unknown as AnswerInput;
   const decision = last === "answer" ? context.decisions?.find(item => getAnswerPath(item.id) === write.path) : undefined;
   const same = decision?.version === answer.version ? decision : undefined;
-  const projectId = segments[0] === "projects" ? decode(segments[1]) : decision?.project_id || answer.chat_source?.project_id;
-  const channelId = segments[2] === "channels" ? decode(segments[3]) : kind === "share" ? field("channel_id") :
+  const skill = segments[0] === "skills" && write.method === "POST";
+  const projectId = segments[0] === "projects" ? decode(segments[1]) : skill ? field("project_id") :
+    decision?.project_id || answer.chat_source?.project_id;
+  const channelId = segments[2] === "channels" ? decode(segments[3]) : kind === "share" || skill ? field("channel_id") :
     decision?.channel_id || answer.chat_source?.channel_id;
   const project = context.projects?.find(item => item.id === projectId);
   const channel = context.channels?.find(item => item.project_id === projectId && item.id === channelId);
@@ -69,7 +71,14 @@ export function writeDetails(write: Write, context: JournalContext) {
   let scope = "";
   let evidence = "";
   let danger = write.method === "DELETE";
-  if (kind === "share" && segments[2] === "project-experiences") {
+  if (skill) {
+    const origin = field("promote_from");
+    action = origin ? "提升为全局技能" : projectId ? "保存技能草稿" : "保存全局技能";
+    scope = field("name");
+    summary = origin ? "原快照 ID　" + origin : field("content");
+    if (origin) warning = "重试会将原快照的正文保存到全局技能库。";
+    if (origin && !projectId) blocked = "缺少来源项目，请返回项目技能核对。";
+  } else if (kind === "share" && segments[2] === "project-experiences") {
     action = "排队投递";
     const recipient = field("recipient_member_id");
     const name = memberName(recipient);

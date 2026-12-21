@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { PromoteSkill, SkillEditor } from "./SkillForms";
+import { useSkillDraft } from "./skill-draft";
 import { SkillRecord, skillLabel, skillSource } from "./SkillRecord";
 import { useCatalog } from "../../api/queries";
 import { formatDateTime } from "../../ui/format";
@@ -7,10 +9,10 @@ import { personChoices } from "./PeoplePicker";
 import "./experience-list.css";
 import type {
   Decision, ExperienceInput, Message, MessageResult, ProjectExperience, RetireExperienceInput,
-  Scope, ShareExperienceInput, SkillInput, SkillSnapshot, Task, WorkReport,
+  Scope, ShareExperienceInput, SkillSnapshot, Task, WorkReport,
 } from "../../api/types";
 import {
-  channelPath, Check, Data, Field, Form, id, memberOptions, optional, PickList,
+  channelPath, Data, Field, Form, id, memberOptions, optional, PickList,
   projectPath, query, RecordView, ResourceScope, scopedQuery, Search, Select, Submit, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 
@@ -37,10 +39,15 @@ export function Skills({ context, write }: ViewProps) {
     setKeyword(q);
     setSelected(undefined);
   }
-  const projectOnly = skill?.project_id && skill.project_id === context.scope?.project_id && !skill.channel_id;
-  const archivedDraft = !!context.readOnly && !(projectOnly && context.archivedScope === "channel");
+  const editor = useSkillDraft(context.scope, context.skillDrafts);
+  const dirty = !!(editor.draft.name || editor.draft.content);
+  const status = editor.draft.pending ? "等待回执" : dirty ? "尚未提交" : undefined;
+  function showSaved(id: string) {
+    setSelected(current => current === selected ? id : current);
+  }
   return <RecordView listLabel="技能列表" detailLabel="技能详情" createLabel={context.scope?.channel_id ? "新建技能草稿" : undefined}
     toolbar={context.scope ? <ResourceScope context={context} /> : false} showCreateLabel createDisabled={context.readOnly}
+    createStatus={status}
     selected={selected} onSelect={setSelected} list={<>
       <Search scope={context.scope?.channel_id ? "项目技能" : "技能库"} showScope={false} label="技能关键词" action="搜索技能"
         keyword={keyword} onSearch={search} />
@@ -61,30 +68,10 @@ export function Skills({ context, write }: ViewProps) {
     </>}>
       {selected ? <Data {...detail} label="技能快照" data={skill} error={error}>{skill && <>
         <SkillRecord skill={skill} key={skill.id} />
-        {skill.source === "project_draft" && skill.content !== undefined && <details key={"promote:" + skill.id}><summary>提升为全局技能</summary>
-          <Form readOnly={archivedDraft} onSubmit={async () => {
-            const body: SkillInput = {
-              name: skill.name, content: "", project_id: skill.project_id, channel_id: skill.channel_id, promote_from: skill.id,
-            };
-            const result = await write.send<SkillSnapshot>(path, "POST", body, "已保存为全局复用技能。");
-            if (result) setSelected(result.id);
-          }}>
-            <Check label="确认允许在全局技能库复用此正文" name="confirm" required />
-            <Submit label="确认提升" busy={write.busy} primary />
-          </Form>
-        </details>}
-      </>}</Data> : context.scope?.channel_id ? <Form readOnly={!!context.readOnly} onSubmit={async data => {
-        const body: SkillInput = {
-          name: value(data, "name"), content: String(data.get("content") ?? ""),
-          project_id: context.scope?.project_id, channel_id: context.scope?.channel_id,
-        };
-        const result = await write.send<SkillSnapshot>(path, "POST", body, "技能草稿已保存。");
-        if (result) setSelected(result.id);
-      }}>
-        <Field name="name" label="技能名称" required />
-        <Field name="content" label="SKILL.md 正文" multiline required />
-        <Submit label="保存频道技能草稿" busy={write.busy} primary />
-      </Form> : null}
+        {skill.source === "project_draft" && skill.content !== undefined &&
+          <PromoteSkill key={JSON.stringify([skill.id, skill.content_sha256, context.readOnly])} skill={skill} context={context} write={write} onSaved={showSaved} />}
+      </>}</Data> : context.scope?.channel_id ?
+        <SkillEditor context={context} write={write} editor={editor} onSaved={showSaved} /> : null}
   </RecordView>;
 }
 
