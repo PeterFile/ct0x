@@ -227,3 +227,53 @@ it("原话列表跟随本频道新消息刷新，编辑中的字段保持原样"
   expect(screen.getByLabelText("任务目标")).toHaveValue("核对库存");
   expect(request.mock.calls.filter(([path]) => path.endsWith("/tasks"))).toHaveLength(1);
 });
+
+it("成员搜索区分同名同后缀，勾选独立于高亮，回到下拉框不提交", () => {
+  const left = { ...editor, id: "left-12345678" };
+  const right = { ...editor, id: "right-12345678" };
+  const change = vi.fn();
+  const { rerender } = render(<Select label="接收成员" name="recipient" required people={[left, right]}
+    options={memberOptions([left, right])} selected={right.id} onChange={change} />);
+  const native = screen.getByRole("combobox", { name: "接收成员" });
+  expect(native).toBeRequired();
+  expect(native).toHaveValue(right.id);
+  const button = screen.getByRole("button", { name: "搜索接收成员" });
+  expect(button).toHaveAccessibleDescription("按名称或角色搜索");
+  fireEvent.click(button);
+  const search = screen.getByRole("combobox", { name: "搜索接收成员" });
+  const list = within(screen.getByRole("listbox"));
+  const a = list.getByRole("option", { name: /left-12345678/ });
+  const b = list.getByRole("option", { name: /right-12345678/ });
+  expect(screen.getByText("接收成员 · 王莉 · 编辑 · right-12345678")).toBeVisible();
+  fireEvent.keyDown(search, { key: "ArrowUp" });
+  expect(a).toHaveAttribute("data-highlight", "true");
+  expect(a).toHaveAttribute("aria-selected", "false");
+  expect(b).toHaveAttribute("aria-selected", "true");
+  expect(search).toHaveAttribute("aria-activedescendant", a.id);
+  fireEvent.focus(native);
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(change).not.toHaveBeenCalled();
+  rerender(<Select label="接收成员" name="recipient" required people={[left]}
+    options={memberOptions([left])} selected={right.id} onChange={change} />);
+  expect(native).toHaveValue(right.id);
+  expect(within(native).getByRole("option", { name: "原选择不可用" })).toBeDisabled();
+  expect(change).not.toHaveBeenCalled();
+});
+
+it("已选人不可用时不误选同名替代项，无匹配与候选失效分别提示", () => {
+  const change = vi.fn();
+  render(<Select label="负责成员" name="owner" people={[editor]} selected="other"
+    placeholder="频道默认接话人" options={[["other", "原成员不可用"], [editor.id, editor.name]]} onChange={change} />);
+  fireEvent.click(screen.getByRole("button", { name: "搜索负责成员" }));
+  const input = screen.getByRole("combobox", { name: "搜索负责成员" });
+  expect(input).not.toHaveAttribute("aria-activedescendant");
+  expect(screen.getByRole("status")).toHaveTextContent("原候选已不可用");
+  fireEvent.keyDown(input, { key: "Enter" });
+  fireEvent.change(input, { target: { value: "原成员" } });
+  expect(screen.getByRole("status")).toHaveTextContent("没有符合条件");
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(change).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: "编辑" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(change).toHaveBeenCalledExactlyOnceWith(editor.id);
+});
