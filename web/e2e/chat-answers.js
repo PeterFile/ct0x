@@ -16,6 +16,8 @@ async page => {
   await page.getByRole("status", { name: "待我处理：1" }).waitFor();
   await input.fill("我选 CSV");
   await button(page, "发送答复").waitFor();
+  await page.getByText("将答复", { exact: true }).waitFor();
+  if (await button(timeline, "提交答复").count()) throw Error("自动答复仍有重复提交入口");
   await page.screenshot({ path: "choice.png" });
   await input.press("Enter");
   await question.waitFor();
@@ -51,6 +53,14 @@ async page => {
   await page.screenshot({ path: "answer-draft-with-file.png" });
   await button(files, "移除附件 样本.txt").click();
   await button(page, "发送答复").waitFor();
+  await button(question, "在此作答").click();
+  await button(question, "提交答复").waitFor();
+  await input.press("Enter");
+  if (await button(page, "发送答复").count() || writes.length !== 1) throw Error("已转回原题，输入框仍可另行提交");
+  await button(page.locator(".message-composer"), "在此作答").click();
+  await button(page, "发送答复").waitFor();
+  if (writes.length !== 1) throw Error("切换答复位置时发生了写入");
+  if (await input.inputValue() !== "只看工作日" || !await input.evaluate(node => node === document.activeElement)) throw Error("未恢复答复原稿或焦点");
   await page.screenshot({ path: "quoted.png" });
   await button(page, "发送答复").click();
   await timeline.getByText("已按选择继续导出", { exact: true }).waitFor();

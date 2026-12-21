@@ -106,6 +106,20 @@ it("只复用同版本的选项与单次授权，旧题不得套用新版文案�
   expect(screen.getByText(/请在收件箱核对/)).toBeVisible();
 });
 
+it("重试聊天答复时异题回执不能触发清稿和已提交提示", async () => {
+  const body = { version: 3, text: "放入附录", chat_source: { project_id: "p", channel_id: "c", message_id: "m" } };
+  const decision = { id: "d", version: 3, status: "open", project_id: "p", channel_id: "c", question: { text: "放在哪里" } } as Decision;
+  const write = { method: "POST", path: "/api/v1/me/decisions/d/answer", key: "prior", body };
+  localStorage.setItem("aw:v1:writes", JSON.stringify([write]));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...decision, status: "answered", source_message_id: "other" })));
+  const onRetry = vi.fn();
+  render(<Journal decisions={[decision]} onRetry={onRetry} />);
+  fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("服务尚未确认作答");
+  expect(screen.queryByText(/已收到待决答复/)).toBeNull();
+  expect(onRetry).not.toHaveBeenCalled();
+});
+
 it("其他窗口已清除的请求不能从旧页面再次提交", () => {
   const send = vi.fn();
   vi.stubGlobal("fetch", send);

@@ -657,6 +657,14 @@
 }
 .composer-quote > .icon-button, .composer-quote svg { flex: none; }
 .composer-quote { min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.composer-quote strong { font-weight: var(--weight-semibold); color: var(--color-heading); }
+.composer-quote > .button-link, .composer-resume { flex: none; min-height: 28px; }
+.composer-quote[data-answer] button:first-child { flex: 1; }
+@container chat (max-width: 28rem) {
+  .composer-quote[data-answer] { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 4px; }
+  .composer-quote[data-answer] .button-link { justify-self: start; }
+  .composer-quote[data-answer] .icon-button { grid-area: 1 / 2; }
+}
 .composer-quote button:first-child {
   display: flex;
   align-items: center;
@@ -717,7 +725,23 @@
   text-decoration: underline;
 }
 .pending-message, .composer-context > [role="alert"] { padding-block: 4px; }
-.pending-message { border-inline-start: 2px solid var(--color-indicator); padding-inline-start: 10px; }
+.pending-message {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  border-inline-start: 2px solid var(--color-indicator);
+  padding-inline-start: 10px;
+  overflow-wrap: anywhere;
+}
+.pending-message .button-link {
+  justify-self: start;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pending-message p { margin: 0; white-space: pre-wrap; }
+.pending-message > span { color: var(--color-secondary); }
 .original-message {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

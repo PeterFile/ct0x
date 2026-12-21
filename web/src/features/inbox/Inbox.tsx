@@ -8,7 +8,7 @@ import { ApiError, api, channelPath, errorText, getAnswerPath, pendingWrites, re
 import { useCatalog, useQuery } from "../../api/queries";
 import type { AnswerInput, Decision, InboxChannel, Member, Project, Scope, Task } from "../../api/types";
 import { HandoverChoices, handoverContext, validHandover } from "./Handover";
-import { answerDraftKey, clearSentAnswer } from "../chat/answers";
+import { answerDraftKey, clearSentAnswer, confirmedAnswer } from "../chat/answers";
 import { Data, query, TechnicalFacts, usePage, useWrite } from "../operations/shared";
 import { projectMarks } from "../workspace/ProjectTree";
 import { groupInbox, inboxReadBody, inlineDecisionKind, type InboxRow, type InboxSummary, type InboxTab } from "./inboxData";
@@ -196,7 +196,7 @@ export function DecisionCard({ decision, task, members, inline, collapsed, areaN
     setFailure("");
     try {
       const result = await send<Decision>(path, { method: "POST", key: pending?.key, body });
-      if (result.status !== "answered" || result.id !== decision.id || result.version !== decision.version) {
+      if (!confirmedAnswer(path, body, result)) {
         setFailure("服务尚未确认作答。");
         return;
       }
