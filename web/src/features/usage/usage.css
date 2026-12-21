@@ -330,7 +330,7 @@ details[open] > summary .usage-limits { display: none; }
     padding: 0;
     width: 100%;
     position: sticky;
-    top: calc(-1 * var(--settings-inset-top, 0px));
+    top: calc(-1 * var(--settings-inset-top));
     z-index: var(--layer-heading);
     height: var(--control-height);
     min-height: var(--control-height);

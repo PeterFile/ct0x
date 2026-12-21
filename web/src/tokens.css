@@ -123,6 +123,7 @@
   --layer-heading: 4;
   --column-side: clamp(14rem, 19vw, 15.5rem);
   --settings-width: 47.5rem;
+  --settings-inset-top: 20px;
   --settings-width-wide: 67.5rem;
 }
 

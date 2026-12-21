@@ -544,7 +544,6 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
 .ws-settings-nav .notification-count { top: 50%; right: 8px; transform: translateY(-50%); }
 .ws-global {
   grid-area: 2 / 2;
-  --settings-inset-top: 20px;
   min-width: 0;
   overflow: auto;
   scrollbar-gutter: stable both-edges;
