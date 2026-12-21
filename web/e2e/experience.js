@@ -49,13 +49,16 @@ async page => {
   }
   await button("查看原始消息").click();
   await action.getByText("CSV-725 导出旧格式。", { exact: true }).waitFor();
+  const originalId = await action.getAttribute("data-message");
+  if (!originalId) throw Error("未定位到原始消息");
+  const original = page.getByRole("region", { name: "消息时间线" }).locator(`article[data-message="${originalId}"]`);
   await button("返回主频道").waitFor();
-  await action.hover();
-  await action.getByRole("button", { name: "收录项目经验" }).click();
+  await original.hover();
+  await original.getByRole("button", { name: "收录项目经验" }).click();
   const dialog = page.getByRole("dialog", { name: "收录项目经验" });
   await dialog.getByRole("button", { name: "取消" }).click();
-  await action.hover();
-  await action.getByRole("button", { name: "收录项目经验" }).click();
+  await original.hover();
+  await original.getByRole("button", { name: "收录项目经验" }).click();
   await dialog.getByRole("checkbox", { name: /确认适用旧导出器/ }).check();
   await page.screenshot({ path: "collect-experience.png" });
   await dialog.getByRole("button", { name: /确认收录/ }).click();

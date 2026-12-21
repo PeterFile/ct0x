@@ -50,6 +50,7 @@ export function ExperienceSelection({ message, items, label, close }: Props & { 
     const target = current?.querySelector<HTMLInputElement>("[data-failed=true] input:enabled")
       ?? current?.querySelector<HTMLButtonElement>("footer .primary:enabled");
     target?.focus();
+    target?.closest("label")?.scrollIntoView?.({ block: "nearest" });
   }, [busy]);
 
   function setFailure(failure: Failure) {
