@@ -86,8 +86,13 @@ function RoundList({ log, context, selected, onSelect }: LogProps) {
       item.member_id !== log.member_id || item.session_id !== log.session_id || item.rounds !== 1)) {
     return <div role="alert">轮次与当前会话不符。
       {grouped && <button type="button" className="button-link" onClick={rounds.retry} disabled={rounds.loading}>重新读取会话轮次</button>}
+      {rounds.before && <button type="button" onClick={rounds.first}>回到第一页</button>}
     </div>;
   }
+  if (!items && rounds.before && rounds.error) return <>
+    <Data {...rounds} label="会话轮次">{null}</Data>
+    {rounds.controls}
+  </>;
   return <Data {...rounds} data={items} label="会话轮次">
     <ol className="log-rounds" aria-label="会话轮次">
       {items?.map(item => {
@@ -169,5 +174,6 @@ export function SidebarLogs({ context, sessionID, memberID }: { context: PanelCo
       {!logs.data?.items.length && <p className="session-note">暂无运行记录。</p>}
       {logs.controls}
     </Data>
+    {logs.before && (mismatch || (!logs.data && logs.error)) && <button type="button" onClick={logs.first}>回到第一页</button>}
   </section>;
 }
