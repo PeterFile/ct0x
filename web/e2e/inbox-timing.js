@@ -20,7 +20,7 @@ async source => {
       const sample = window.inboxTiming = { opens: [] };
       const now = () => performance.now();
       document.addEventListener("click", event => {
-        if (event.target.closest("button")?.textContent === "查看待决事项") sample.opens.at(-1).decisionClick = now();
+        if (event.target.closest("button")?.textContent === "在收件箱查看问题") sample.opens.at(-1).decisionClick = now();
         if (!event.target.closest('[data-route="inbox"]')) return;
         performance.mark("inbox-click");
         sample.opens.push({ click: now() });
@@ -102,7 +102,7 @@ async source => {
         if (reading) {
           await page.waitForFunction(() => window.inboxTiming.pending);
           await unreadTab.waitFor();
-          await dialog.getByRole("button", { name: "查看待决事项", exact: true }).click();
+          await dialog.getByRole("button", { name: "在收件箱查看问题", exact: true }).click();
         } else await page.waitForFunction(index => window.inboxTiming.opens[index]?.next, i);
         await dialog.getByRole("button", { name: "待我处理", pressed: true }).waitFor();
         for (const project of ["支付团队", "结算团队"]) {

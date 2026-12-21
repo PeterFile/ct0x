@@ -32,17 +32,21 @@ export type InboxSummary = ReturnType<typeof summarizeInbox>;
 export type InboxTab = "unread" | "mentions" | "pending" | "answered";
 
 type Location = Scope & { subarea_id?: string; subarea_name?: string; project_name?: string; channel_name?: string };
-export type InboxRow = { origin: Location; count: number; decisions: Decision[] };
-type Section = { name: string; count: number; rows: Map<string, InboxRow> };
+export type InboxRow = { origin: Location; count: number; waiting: number; decisions: Decision[] };
+type Section = { name: string; count: number; waiting: number; rows: Map<string, InboxRow> };
 
 export function groupInbox(tab: InboxTab, summary: InboxSummary, decisions: Decision[], waiting: ReadonlySet<string>) {
   const sections = new Map<string, Section>();
   function add(origin: Location, count: number, decision?: Decision) {
     const id = origin.project_id;
     const path = streamKey(channelPath(origin), decision ? undefined : origin.subarea_id);
-    const group = sections.get(id) ?? { name: origin.project_name || "未命名项目", count: 0, rows: new Map<string, InboxRow>() };
-    const row: InboxRow = group.rows.get(path) ?? { origin, count: 0, decisions: [] };
+    const group = sections.get(id) ?? { name: origin.project_name || "未命名项目", count: 0, waiting: 0, rows: new Map<string, InboxRow>() };
+    const row: InboxRow = group.rows.get(path) ?? { origin, count: 0, waiting: 0, decisions: [] };
     if (decision) row.decisions.push(decision);
+    if (decision && !count) {
+      row.waiting++;
+      group.waiting++;
+    }
     row.count += count;
     group.count += count;
     group.rows.set(path, row);

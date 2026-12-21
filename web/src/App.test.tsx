@@ -714,13 +714,13 @@ describe("原生工作台", () => {
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "收件箱" }));
     const cards = await within(screen.getByRole("dialog", { name: "收件箱" })).findAllByRole("article");
-    const first = cards.find(card => card.textContent?.includes("支付"))!;
-    const second = cards.find(card => card.textContent?.includes("结算"))!;
+    const first = cards.find(card => card.closest('[aria-label="支付"]'))!;
+    const second = cards.find(card => card.closest('[aria-label="结算"]'))!;
     fireEvent.click(within(first).getByRole("radio", { name: /只看工作日/ }));
     fireEvent.click(within(first).getByRole("button", { name: "提交答复" }));
     await waitFor(() => expect(within(screen.getByRole("dialog", { name: "收件箱" })).getAllByRole("article")).toHaveLength(1));
     expect(writes[0]).toMatchObject({ path: `${base}/me/decisions/d1/answer`, body: { version: 4, option_index: 0 } });
-    fireEvent.click(within(second).getByRole("button", { name: "打开来源频道" }));
+    fireEvent.click(within(second).getByRole("button", { name: "到频道作答" }));
     const context = await screen.findByRole("complementary", { name: "频道详情" });
     fireEvent.change(within(context).getByRole("textbox", { name: "答复" }), { target: { value: "这次只看工作日" } });
     fireEvent.click(within(context).getByRole("button", { name: "提交答复" }));
@@ -1300,7 +1300,7 @@ it("待决作答后从已答回执回到频道中的同一条答复", async () =
   const { reads } = setup();
   render(<App />);
   fireEvent.click(screen.getByRole("button", { name: "收件箱" }));
-  const first = (await within(screen.getByRole("dialog", { name: "收件箱" })).findAllByRole("article")).find(card => card.textContent?.includes("支付"))!;
+  const first = (await within(screen.getByRole("dialog", { name: "收件箱" })).findAllByRole("article")).find(card => card.closest('[aria-label="支付"]'))!;
   fireEvent.click(within(first).getByRole("radio", { name: /只看工作日/ }));
   fireEvent.click(within(first).getByRole("button", { name: "提交答复" }));
   await waitFor(() => expect(within(screen.getByRole("dialog", { name: "收件箱" })).getAllByRole("article")).toHaveLength(1));
@@ -1324,7 +1324,7 @@ it("同页收件箱与原频道对同一版决定共享选项和答复草稿", a
   fireEvent.click(await channel.findByRole("radio", { name: /方案甲/ }));
   fireEvent.click(screen.getByRole("button", { name: "收件箱" }));
   const inbox = within(screen.getByRole("dialog", { name: "收件箱" }));
-  const card = within((await inbox.findByText("支付 / 告警")).closest("article")!);
+  const card = within(await inbox.findByRole("article", { name: "支付 / 告警" }));
   expect(card.getByRole("radio", { name: /方案甲/ })).toBeChecked();
   fireEvent.click(card.getByRole("radio", { name: /方案乙/ }));
   fireEvent.change(card.getByRole("textbox", { name: "答复" }), { target: { value: "改选乙" } });
@@ -1350,12 +1350,12 @@ it("另一入口先答复后，过期答复被拒绝，即使原卡片已移除�
   await openChannel();
   fireEvent.click(screen.getByRole("button", { name: "收件箱" }));
   const inbox = within(screen.getByRole("dialog", { name: "收件箱" }));
-  const original = (await inbox.findByText("支付 / 告警")).closest("article")!;
+  const original = await inbox.findByRole("article", { name: "支付 / 告警" });
   fireEvent.change(within(original).getByRole("textbox", { name: "答复" }), { target: { value: "包含周末" } });
   fireEvent.click(within(original).getByRole("button", { name: "提交答复" }));
   await waitFor(() => expect(original).not.toBeInTheDocument());
   expect(inbox.getByRole("alert")).toHaveTextContent("本次答复未生效");
-  expect(inbox.getByText("结算 / 告警")).toBeVisible();
+  expect(inbox.getByRole("article", { name: "结算 / 告警" })).toBeVisible();
   fireEvent.click(inbox.getByRole("button", { name: "已答回执" }));
   expect(await inbox.findByText("答复已保存 · 排除周末")).toBeVisible();
   fireEvent.click(inbox.getByRole("button", { name: "关闭答复提示" }));
@@ -1376,7 +1376,7 @@ it("业务决定的已答回执重新加载后仍显示所选方案和相同备�
   async function readReceipts() {
     fireEvent.click(screen.getByRole("button", { name: "已答回执" }));
     return Promise.all(answers.map(async ({ origin }) => {
-      const card = within((await screen.findByText(origin)).closest("article")!);
+      const card = within(await screen.findByRole("article", { name: origin }));
       return card.getByText(/^答复已保存/).textContent;
     }));
   }
@@ -1384,11 +1384,11 @@ it("业务决定的已答回执重新加载后仍显示所选方案和相同备�
   const { unmount } = render(<App />);
   fireEvent.click(screen.getByRole("button", { name: "收件箱" }));
   for (const { origin, label } of answers) {
-    const card = within((await screen.findByText(origin)).closest("article")!);
+    const card = within(await screen.findByRole("article", { name: origin }));
     fireEvent.click(card.getByRole("radio", { name: label }));
     fireEvent.change(card.getByRole("textbox", { name: "答复" }), { target: { value: note } });
     fireEvent.click(card.getByRole("button", { name: "提交答复" }));
-    await waitFor(() => expect(screen.queryByText(origin)).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("article", { name: origin })).not.toBeInTheDocument());
   }
   expect.soft(await readReceipts()).toEqual(expected);
 
@@ -1619,7 +1619,8 @@ it("同批跨项目新待决使用一条全局提醒，撤回后立即清理", a
   fireEvent.click(screen.getByRole("button", { name: /^查看 \d+ 项新待决$/ }));
   const remaining = (await screen.findByText("是否纳入周末样本？")).closest("article");
   expect(remaining).toHaveFocus();
-  expect(remaining).toHaveTextContent("结算");
+  expect(remaining).toHaveAccessibleName("结算 / 告警");
+  expect(remaining?.closest(".inbox-project")).toHaveTextContent("结算");
   expect(screen.queryByRole("button", { name: /^查看 \d+ 项新待决$/ })).toBeNull();
   await closeInbox();
   const decisionReads = () => reads.filter(path => path.startsWith(`${base}/me/pending-decisions?`));
@@ -1756,12 +1757,15 @@ it("同版答复等待回执时只计入写入待确认，旧版写入不遮挡�
   expect(screen.queryByRole("button", { name: "查看待决事项" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "收件箱" }));
   const cards = await within(screen.getByRole("dialog", { name: "收件箱" })).findAllByRole("article");
-  expect(within(cards.find(c => c.textContent?.includes("支付"))!).getByRole("button", { name: "重试原答复" })).toBeEnabled();
-  const current = within(cards.find(c => c.textContent?.includes("结算"))!);
+  expect(within(cards.find(c => c.closest('[aria-label="支付"]'))!).getByRole("button", { name: "重试原答复" })).toBeEnabled();
+  const current = within(cards.find(c => c.closest('[aria-label="结算"]'))!);
   expect(current.queryByRole("button", { name: "重试原答复" })).toBeNull();
-  fireEvent.click(current.getByRole("button", { name: "作答" }));
+  const title = current.getByRole("button", { name: "是否纳入周末样本？" });
+  expect(title).toHaveAccessibleDescription("展开并在收件箱作答");
+  expect(current.queryByRole("button", { name: "作答" })).toBeNull();
+  fireEvent.click(title);
   expect(current.getByRole("button", { name: "提交答复" })).toBeVisible();
-  expect(within(cards.find(c => c.textContent?.includes("支付"))!).getByRole("button", { name: "核对原答复" })).toBeEnabled();
+  expect(within(cards.find(c => c.closest('[aria-label="支付"]'))!).getByRole("button", { name: "核对原答复" })).toBeEnabled();
 });
 
 it("无待确认写入时只保留设置中的核对入口，工作区仅一个关闭操作并归还焦点", async () => {
