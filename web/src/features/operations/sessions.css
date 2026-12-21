@@ -79,7 +79,7 @@
   gap: 6px var(--space-2);
 }
 .session-line > :last-child:not(:first-child) { margin-inline-start: auto; }
-.session-detail :is(.session-window, .session-usage, .session-history) h4 {
+.session-detail :is(.session-window, .session-usage, .session-history, .session-logs) h4 {
   font-size: var(--text-meta);
   font-weight: var(--weight-semibold);
   color: var(--color-muted);
@@ -234,21 +234,6 @@
   font-weight: var(--weight-normal);
   font-size: var(--text-compact);
   color: var(--color-secondary);
-}
-.session-detail .session-usage .usage-record {
-  padding-block: 4px;
-}
-.session-detail .session-usage .usage-detail {
-  padding: 8px 10px;
-  gap: 6px;
-  font-size: var(--text-micro);
-}
-.session-detail .session-usage .usage-detail .usage-kpi {
-  padding: 4px 0;
-  background: transparent;
-}
-.session-detail .session-usage .usage-detail dd {
-  font-size: var(--text-meta);
 }
 .ops .session-history {
   padding: 12px 0;

@@ -236,6 +236,7 @@ type Reader interface {
 	Terminals(Scope) ([]TerminalRun, error)
 	ActiveTerminals() ([]TerminalRun, error)
 	CountActiveTerminals() (int, error)
+	SessionLogs(SessionLogQuery) (Page[SessionLog], error)
 	AgentRuns(Scope, ID, PageQuery) (Page[AgentRun], error)
 	UsageReceipts(UsageQuery, func(UsageReceipt)) error
 	AgentRun(ID) (AgentRun, error)

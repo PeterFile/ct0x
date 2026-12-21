@@ -1189,7 +1189,7 @@ func recordAcceptedInput(tx domain.Transaction, events *[]domain.Event, turn *do
 	if turn.AcceptedAt != nil {
 		return nil
 	}
-	turn.AcceptedAt = &at
+	turn.AcceptedAt, turn.AcceptedNativeID = &at, native
 	if err := acceptRunBatch(tx, events, *turn, at); err != nil {
 		return err
 	}

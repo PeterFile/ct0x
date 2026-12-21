@@ -72,12 +72,12 @@ func (r repository) MarkInterruptedCompactions(at time.Time, reason string) erro
 const activeRunStates = `('starting','running','cancel_requested','unknown')`
 
 const turnSelect = `SELECT id,project_id,channel_id,COALESCE(task_id,''),context_through,COALESCE(session_id,''),member_id,delivery_id,wakeup_id,
-	claim_token,state,external_pid,external_pgid,external_process_started_at,external_boot_id,receipt_json,reason,
+	claim_token,state,external_pid,external_pgid,external_process_started_at,external_boot_id,native_session_id,receipt_json,reason,
 	reply_message_id,accepted_at,cancel_requested_at,created_at,updated_at FROM turns`
 
 func scanTurn(s scanner) (t domain.Turn, err error) {
 	err = s.Scan(&t.ID, &t.ProjectID, &t.ChannelID, &t.TaskID, &t.ContextThrough, &t.SessionID, &t.MemberID, &t.DeliveryID, &t.WakeupID, &t.ClaimToken, &t.State,
-		&t.Process.PID, &t.Process.PGID, &t.Process.StartedAt, &t.Process.BootID, jsonInto(&t.Receipt), &t.Reason, &t.ReplyMessageID,
+		&t.Process.PID, &t.Process.PGID, &t.Process.StartedAt, &t.Process.BootID, &t.AcceptedNativeID, jsonInto(&t.Receipt), &t.Reason, &t.ReplyMessageID,
 		maybeWhen(&t.AcceptedAt), maybeWhen(&t.CancelRequestedAt), when(&t.CreatedAt), when(&t.UpdatedAt))
 	return
 }
@@ -116,10 +116,10 @@ func (r repository) InsertTurn(t domain.Turn) error {
 		receipt = asJSON(t.Receipt)
 	}
 	return r.exec(`INSERT INTO turns(id,project_id,channel_id,task_id,context_through,session_id,member_id,delivery_id,wakeup_id,claim_token,
-		state,external_pid,external_pgid,external_process_started_at,external_boot_id,receipt_json,reason,reply_message_id,accepted_at,
+		state,external_pid,external_pgid,external_process_started_at,external_boot_id,native_session_id,receipt_json,reason,reply_message_id,accepted_at,
 		cancel_requested_at,created_at,updated_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, t.ID, t.ProjectID, t.ChannelID, nullZero(t.TaskID), t.ContextThrough, nullZero(t.SessionID), t.MemberID,
-		t.DeliveryID, t.WakeupID, t.ClaimToken, t.State, t.Process.PID, t.Process.PGID, t.Process.StartedAt, t.Process.BootID, receipt,
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, t.ID, t.ProjectID, t.ChannelID, nullZero(t.TaskID), t.ContextThrough, nullZero(t.SessionID), t.MemberID,
+		t.DeliveryID, t.WakeupID, t.ClaimToken, t.State, t.Process.PID, t.Process.PGID, t.Process.StartedAt, t.Process.BootID, t.AcceptedNativeID, receipt,
 		t.Reason, t.ReplyMessageID, optionalTime(t.AcceptedAt), optionalTime(t.CancelRequestedAt), stamp(t.CreatedAt), stamp(t.UpdatedAt))
 }
 
@@ -129,7 +129,7 @@ func (r repository) UpdateTurn(t domain.Turn, expectedClaimToken string) error {
 		receipt = asJSON(t.Receipt)
 	}
 	if err := r.change(`UPDATE turns SET session_id=?,claim_token=?,state=?,external_pid=?,external_pgid=?,
-		external_process_started_at=?,external_boot_id=?,receipt_json=COALESCE(NULLIF(receipt_json,''),?),reason=?,
+		external_process_started_at=?,external_boot_id=?,native_session_id=COALESCE(NULLIF(native_session_id,''),?),receipt_json=COALESCE(NULLIF(receipt_json,''),?),reason=?,
 		reply_message_id=?,accepted_at=COALESCE(accepted_at,?),cancel_requested_at=COALESCE(cancel_requested_at,?),updated_at=?
 		WHERE id=? AND claim_token=? AND project_id=? AND channel_id=? AND task_id IS ? AND member_id=?
 		AND state IN `+activeRunStates+` AND (receipt_json='' OR ?='' OR receipt_json=?)
@@ -138,7 +138,7 @@ func (r repository) UpdateTurn(t domain.Turn, expectedClaimToken string) error {
 		AND (state<>'running' OR ?<>'starting')
 		AND (?='' OR EXISTS(SELECT 1 FROM messages m WHERE m.project_id=turns.project_id AND m.channel_id=turns.channel_id
 		AND m.id=?))`, domain.PreconditionFailed, nullZero(t.SessionID), t.ClaimToken, t.State,
-		t.Process.PID, t.Process.PGID, t.Process.StartedAt, t.Process.BootID, receipt, t.Reason, t.ReplyMessageID, optionalTime(t.AcceptedAt),
+		t.Process.PID, t.Process.PGID, t.Process.StartedAt, t.Process.BootID, t.AcceptedNativeID, receipt, t.Reason, t.ReplyMessageID, optionalTime(t.AcceptedAt),
 		optionalTime(t.CancelRequestedAt), stamp(t.UpdatedAt), t.ID, expectedClaimToken, t.ProjectID, t.ChannelID, nullZero(t.TaskID), t.MemberID,
 		receipt, receipt, t.State, t.State, t.State, t.ReplyMessageID, t.ReplyMessageID); err != nil {
 		return err
