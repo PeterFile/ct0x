@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { AgentProfile, Member } from "../../api/types";
 import { Members } from "../members/People";
@@ -101,9 +101,9 @@ it("成员搜索排除已退出成员，输入法确认不选人，按上下键�
 
 it("邀请时按 Agent 和厂商切换已保存模型，保留完整的多段名称并允许编辑", async () => {
   localStorage.clear();
-  const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json(editor));
+  const save = vi.fn(async (_path: string, init: RequestInit) => Response.json({ ...editor, ...JSON.parse(String(init.body)) }));
   vi.stubGlobal("fetch", save);
-  render(<Members path="/test" profiles={profiles} providers={[]} members={[]} onMutation={vi.fn()} onMention={vi.fn()} />);
+  render(<Members path="/api/v1/projects/p/channels/c" profiles={profiles} providers={[]} members={[]} onMutation={vi.fn()} onMention={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
   const template = screen.getByRole("dialog", { name: "浏览模板" });
@@ -121,9 +121,12 @@ it("邀请时按 Agent 和厂商切换已保存模型，保留完整的多段名
   fireEvent.click(screen.getByRole("button", { name: "自定义模型" }));
   fireEvent.change(screen.getByLabelText("模型 ID"), { target: { value: "west/group/model-c" } });
   fireEvent.click(screen.getByRole("button", { name: "应用选择" }));
-  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  fireEvent.click(screen.getByRole("button", { name: "保存成员" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "添加成员" })).toBeNull());
   await screen.findByText("暂无频道成员");
   expect(save).toHaveBeenCalledTimes(1);
+  expect(save.mock.calls[0][0]).toBe("/api/v1/projects/p/channels/c/members");
+  expect(save.mock.calls[0][1].method).toBe("POST");
   expect(JSON.parse(String(save.mock.calls[0][1].body))).toMatchObject({
     profile_id: "south", role: "复核", provider_id: "pi", model: "west/group/model-c",
   });
@@ -183,13 +186,13 @@ it("邀请过程中预设已经归档，阻止保存旧身份并允许改为自�
   fireEvent.click(screen.getByText(profiles[1].name!));
   rerender(panel([profiles[0], { ...profiles[1], archived_at: created_at }]));
   expect(screen.getByRole("alert")).toHaveTextContent("预设模板已不可用");
-  const submit = screen.getByRole("button", { name: "保存" });
+  const submit = screen.getByRole("button", { name: "保存成员" });
   expect(submit).toBeDisabled();
   fireEvent.submit(submit.closest("form")!);
   expect(save).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "更换模板" }));
   fireEvent.click(screen.getByRole("button", { name: "从空白开始" }));
-  expect(screen.getByRole("button", { name: "保存" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "保存成员" })).toBeEnabled();
   expect(screen.queryByRole("alert")).toBeNull();
 });
 

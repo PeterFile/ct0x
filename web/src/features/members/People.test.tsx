@@ -8,6 +8,12 @@ import { stubDialogMethods } from "../../test/dialog";
 
 stubDialogMethods();
 
+const channel = "/api/v1/projects/p/channels/c";
+async function memberReceipt(path: string, init: RequestInit) {
+  const id = init.method === "POST" ? "new-member" : path.split("/").at(-1);
+  return Response.json({ ...JSON.parse(String(init.body)), project_id: "p", channel_id: "c", id, status: "active" });
+}
+
 const created_at = "2026-12-03T12:00:00Z";
 
 afterEach(() => {
@@ -24,7 +30,7 @@ it("在成员头像上用键盘打开菜单、返回原头像并按身份选择�
     ...member, id: "t", role: "专项", lifecycle: "temporary", task_id: "task-1",
   };
   const mention = vi.fn();
-  const { rerender } = render(<Members path="/channel" providers={[]} profiles={[]} onMutation={vi.fn()} onMention={mention}
+  const { rerender } = render(<Members path={channel} providers={[]} profiles={[]} onMutation={vi.fn()} onMention={mention}
     members={[{ ...member, id: "b", role: "复核", status: "left" }, member, taskMember]} />);
   const leftAvatar = screen.getByRole("button", { name: "成员头像 林青 · 复核" });
   expect(leftAvatar).toBeDisabled();
@@ -77,7 +83,7 @@ it("在成员头像上用键盘打开菜单、返回原头像并按身份选择�
   rerender(<MemberWork value={{
     revision: 0, readOnly: true, onMention: mention, onQuestion: vi.fn(), onTask: vi.fn(),
     onRun: vi.fn(), onHistory: vi.fn(), onRuns: vi.fn(),
-  }}><Members path="/channel" providers={[]} profiles={[]} onMutation={vi.fn()} onMention={mention}
+  }}><Members path={channel} providers={[]} profiles={[]} onMutation={vi.fn()} onMention={mention}
     members={[member]} /></MemberWork>);
   expect(screen.queryByRole("button", { name: /设置 林青 的 Agent/ })).toBeNull();
   fireEvent.contextMenu(screen.getByRole("button", { name: "成员头像 林青 · 开发" }));
@@ -88,11 +94,11 @@ it("在成员头像上用键盘打开菜单、返回原头像并按身份选择�
 
 it.each(["成员", "模板"])("编辑%s时不再选择或回传旧工具", async kind => {
   const original = { id: "item", name: "林青", role: "开发", provider_id: "p", created_at, tools: ["publish_artifact", "read_artifact"] as unknown as Member["tools"] };
-  const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json(original));
+  const save = vi.fn(async (path: string, init: RequestInit) => kind === "成员" ? memberReceipt(path, init) : Response.json({ ...original, workspace_id: "w" }));
   vi.stubGlobal("fetch", save);
   if (kind === "成员") {
     const member: Member = { ...original, project_id: "p", channel_id: "c", status: "active", join_kind: "manual" };
-    render(<Members path="/channel" providers={[]} members={[member]} profiles={[]} onMention={vi.fn()} onMutation={vi.fn()} />);
+    render(<Members path={channel} providers={[]} members={[member]} profiles={[]} onMention={vi.fn()} onMutation={vi.fn()} />);
     fireEvent.contextMenu(screen.getByRole("button", { name: /成员头像 林青/ }));
     fireEvent.click(screen.getByRole("menuitem", { name: /编辑林青/ }));
   } else {
@@ -100,7 +106,7 @@ it.each(["成员", "模板"])("编辑%s时不再选择或回传旧工具", async
     render(<Profiles profiles={[profile]} providers={[]} onMutation={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "编辑模板" }));
   }
-  const button = screen.getByRole("button", { name: kind === "成员" ? "保存" : "保存模板" });
+  const button = screen.getByRole("button", { name: kind === "成员" ? "保存成员" : "保存模板" });
   expect(screen.queryByText("工具权限")).toBeNull();
   expect(screen.queryByRole("checkbox")).toBeNull();
   fireEvent.click(button);
@@ -113,16 +119,16 @@ it("编辑成员时不回传旧资料中的工作目录", async () => {
     project_id: "p", channel_id: "c", id: "a", name: "林青", role: "开发", provider_id: "test", created_at,
     status: "active", join_kind: "manual", workspace: "/retired-member-directory",
   } as const;
-  const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json(member));
+  const save = vi.fn(memberReceipt);
   vi.stubGlobal("fetch", save);
-  render(<Members path="/channel" providers={[]} members={[member]} profiles={[]} onMention={vi.fn()} onMutation={vi.fn()} />);
+  render(<Members path={channel} providers={[]} members={[member]} profiles={[]} onMention={vi.fn()} onMutation={vi.fn()} />);
   fireEvent.contextMenu(screen.getByRole("button", { name: /成员头像 林青/ }));
   fireEvent.click(screen.getByRole("menuitem", { name: /编辑林青/ }));
   fireEvent.change(screen.getByRole("textbox", { name: "角色" }), { target: { value: "测试" } });
-  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  fireEvent.click(screen.getByRole("button", { name: "保存成员" }));
   await waitFor(() => expect(save).toHaveBeenCalledOnce());
   const [path, init] = save.mock.calls[0];
-  expect(path).toBe("/channel/members/a");
+  expect(path).toBe(channel + "/members/a");
   expect(init.method).toBe("PATCH");
   const body = JSON.parse(String(init.body));
   expect(body.role).toBe("测试");
@@ -134,16 +140,16 @@ it("从受限模板添加成员时沿用服务端工具范围", async () => {
     id: "template", workspace_id: "w", name: "林青", role: "开发", provider_id: "p",
     tools: ["list_members"], created_at, updated_at: created_at,
   };
-  const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json(profile));
+  const save = vi.fn(memberReceipt);
   vi.stubGlobal("fetch", save);
-  render(<Members path="/channel" providers={[]} members={[]} profiles={[profile]} onMention={vi.fn()} onMutation={vi.fn()} />);
+  render(<Members path={channel} providers={[]} members={[]} profiles={[profile]} onMention={vi.fn()} onMutation={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
   fireEvent.click(screen.getByText(profile.name!));
   expect(screen.getByLabelText("名称")).toHaveValue("林青");
   expect(screen.queryByText("工具权限")).toBeNull();
   expect(screen.queryByRole("checkbox")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  fireEvent.click(screen.getByRole("button", { name: "保存成员" }));
   await waitFor(() => expect(save).toHaveBeenCalledOnce());
   const body = JSON.parse(String(save.mock.calls[0][1].body));
   expect(body.profile_id).toBe(profile.id);
@@ -154,7 +160,7 @@ it("成员操作按键盘顺序打开、取消移出并返回同一人，已退�
   const member: Member = {
     project_id: "p", channel_id: "c", id: "a", name: "蓝鲸", role: "开发", status: "active", join_kind: "manual", created_at,
   };
-  render(<Members path="/channel" providers={[]} profiles={[]} onMutation={vi.fn()} onMention={vi.fn()}
+  render(<Members path={channel} providers={[]} profiles={[]} onMutation={vi.fn()} onMention={vi.fn()}
     members={[{ ...member, id: "b", name: "林青", status: "left" }, member]} />);
   expect(screen.queryByRole("button", { name: /成员操作 林青/ })).toBeNull();
   const trigger = screen.getByRole("button", { name: /成员头像 蓝鲸/ });
@@ -201,19 +207,96 @@ const pickerSearch = () => screen.getByRole("searchbox", { name: "搜索所有 A
 const pick = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
 const choose = (name: string) => fireEvent.click(screen.getByRole("radio", { name }));
 
+it("成员表单只要求名称和 Agent，逐项提示并保留技能、角色和选择", async () => {
+  const save = vi.fn(memberReceipt);
+  const refresh = vi.fn();
+  vi.stubGlobal("fetch", save);
+  render(<Members path={channel} members={[]} profiles={[]} providers={[pi]} onMutation={refresh} onMention={vi.fn()} />);
+  pick("添加成员");
+  fireEvent.click(screen.getByRole("menuitem", { name: "从空白开始" }));
+  const name = screen.getByLabelText("名称");
+  pick("添加技能（选填）");
+  expect(screen.queryByText("未保存")).toBeNull();
+  fireEvent.change(screen.getByLabelText("技能"), { target: { value: " 设计，校对,\n写作 " } });
+  fireEvent.change(name, { target: { value: "   " } });
+  pick("保存成员");
+  expect(name).toHaveFocus();
+  expect(name).toHaveAccessibleDescription("请输入成员名称。");
+  expect(pickerTrigger()).toHaveAccessibleDescription("请选择 Agent。");
+  fireEvent.change(name, { target: { value: "蓝鲸" } });
+  expect(name).not.toHaveAttribute("aria-invalid");
+  pick("保存成员");
+  expect(pickerTrigger()).toHaveFocus();
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(pickerTrigger());
+  pick("Pi");
+  pick("应用选择");
+  expect(pickerTrigger()).not.toHaveAttribute("aria-invalid");
+  expect(screen.getByText("未保存")).toBeVisible();
+  pick("关闭");
+  expect(screen.getByRole("button", { name: "继续编辑" })).toHaveFocus();
+  pick("继续编辑");
+  expect(screen.getByLabelText("技能")).toHaveValue(" 设计，校对,\n写作 ");
+  expect(screen.getByLabelText("角色")).toHaveValue("");
+  pick("保存成员");
+  await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  expect(save).toHaveBeenCalledOnce();
+  expect(JSON.parse(String(save.mock.calls[0][1].body))).toEqual({
+    name: "蓝鲸", provider_id: "pi", model: "", thinking_level: "", lifecycle: "permanent", skills: ["设计", "校对", "写作"],
+  });
+});
+
+it.each([{ id: "另一位" }, { status: "left" }, { channel_id: "其他频道" }, { name: "旧名" }])(
+  "错误的成员回执 %j 不更新头像，重试沿用同一份请求和键", async patch => {
+    const member: Member = { id: "one", project_id: "p", channel_id: "c", name: "林青", provider_id: "pi",
+      role: "校对", skills: ["阅读", "勘误"], status: "active", join_kind: "manual", created_at };
+    const save = vi.fn(memberReceipt).mockResolvedValueOnce(Response.json({ ...member, ...patch }));
+    vi.stubGlobal("fetch", save);
+    const refresh = vi.fn();
+    render(<Members path={channel} members={[member]} profiles={[]} providers={[pi]} onMutation={refresh} onMention={vi.fn()} />);
+    pick("设置 林青 的 Agent");
+    expect(screen.getByLabelText("技能")).toHaveValue("阅读\n勘误");
+    pick("选择头像");
+    choose("花瓣");
+    pick("收起头像选项");
+    pick("保存成员");
+    expect(await screen.findByRole("alert")).toHaveTextContent("回执与原请求不符");
+    expect(screen.getByLabelText("名称")).toBeDisabled();
+    expect(screen.getByLabelText("角色")).toHaveValue("校对");
+    expect(localStorage.getItem("aw:v1:avatar:one")).toBeNull();
+    expect(localStorage.getItem("aw:v1:avatar:另一位")).toBeNull();
+    expect(refresh).not.toHaveBeenCalled();
+    pick("关闭");
+    expect(screen.getByRole("button", { name: "留在此处" })).toHaveFocus();
+    pick("留在此处");
+    pick("原样重试");
+    await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    const [[a, first], [b, second]] = save.mock.calls;
+    expect([a, b]).toEqual([channel + "/members/one", channel + "/members/one"]);
+    expect(second.body).toBe(first.body);
+    const key = new Headers(first.headers).get("Idempotency-Key");
+    expect(key).toBeTruthy();
+    expect(new Headers(second.headers).get("Idempotency-Key")).toBe(key);
+    expect(JSON.parse(localStorage.getItem("aw:v1:avatar:one")!)).toMatchObject({ shape: "flower" });
+  },
+);
+
 it("从空白添加成员时先预览头像，成员保存成功后才按返回的身份在本地保存", async () => {
   const save = vi.fn()
     .mockResolvedValueOnce(Response.json({ error: { message: "名称已使用" } }, { status: 409 }))
-    .mockResolvedValueOnce(Response.json({ id: "new-member" }));
+    .mockImplementationOnce(memberReceipt);
   vi.stubGlobal("fetch", save);
   const onMutation = vi.fn();
-  render(<Members path="/channel" members={[]} profiles={[]} providers={[pi]} onMutation={onMutation} onMention={vi.fn()} />);
+  render(<Members path={channel} members={[]} profiles={[]} providers={[pi]} onMutation={onMutation} onMention={vi.fn()} />);
   pick("添加成员");
   fireEvent.click(screen.getByRole("menuitem", { name: "从空白开始" }));
   const name = screen.getByLabelText("名称");
   expect(name).toHaveFocus();
   fireEvent.change(name, { target: { value: "蓝鲸" } });
   fireEvent.change(screen.getByLabelText("角色"), { target: { value: "开发" } });
+  expect(screen.queryByRole("textbox", { name: "技能" })).toBeNull();
+  pick("添加技能（选填）");
+  expect(screen.getByRole("textbox", { name: "技能" })).toHaveFocus();
   fireEvent.change(screen.getByLabelText(/技能/), { target: { value: "go，sqlite" } });
   fireEvent.click(pickerTrigger());
   pick("Pi");
@@ -240,7 +323,7 @@ it("从空白添加成员时先预览头像，成员保存成功后才按返回�
   expect(trigger).toHaveFocus();
   expect(trigger).toHaveAttribute("aria-expanded", "false");
   expect(save).not.toHaveBeenCalled();
-  pick("保存");
+  pick("保存成员");
   expect(await screen.findByRole("alert")).toHaveTextContent("名称已使用");
   expect(localStorage.getItem("aw:v1:avatar:new-member")).toBeNull();
   expect(onMutation).not.toHaveBeenCalled();
@@ -248,11 +331,11 @@ it("从空白添加成员时先预览头像，成员保存成功后才按返回�
   pick("选择头像");
   expect(screen.getByRole("radio", { name: "花瓣" })).toBeChecked();
   expect(screen.getByRole("radio", { name: "黑色" })).toBeChecked();
-  pick("保存");
+  pick("保存成员");
   await waitFor(() => expect(onMutation).toHaveBeenCalledOnce());
   expect(save).toHaveBeenCalledTimes(2);
   const [path, init] = save.mock.calls[1];
-  expect([path, init.method]).toEqual(["/channel/members", "POST"]);
+  expect([path, init.method]).toEqual([channel + "/members", "POST"]);
   expect(JSON.parse(init.body)).toEqual({
     name: "小蓝", role: "开发", provider_id: "pi", model: "gateway/group/second", thinking_level: "",
     skills: ["go", "sqlite"], lifecycle: "permanent",
@@ -269,7 +352,7 @@ it("搜索模板保留服务商分组名称和已存值，唯一匹配只在输�
   const item = { ...template, model: "gateway/team/retired", thinking_level: "原强度" };
   const save = vi.fn();
   vi.stubGlobal("fetch", save);
-  render(<Members path="/channel" members={[]} profiles={[item, { ...item, id: "old", archived_at: created_at },
+  render(<Members path={channel} members={[]} profiles={[item, { ...item, id: "old", archived_at: created_at },
     { ...template, id: "other", name: "小李", role: "整理", provider_id: "codex" }]}
     providers={[{ ...pi, name: "本机服务" }, codex]} onMutation={vi.fn()} onMention={vi.fn()} />);
   pick("添加成员");
@@ -299,7 +382,7 @@ it("搜索模板保留服务商分组名称和已存值，唯一匹配只在输�
 it("模板读取与空状态分开，失败可以重读，始终保留空白创建", () => {
   const retry = vi.fn();
   const view = (loading: boolean, error?: string, profiles: AgentProfile[] = []) =>
-    <Members path="/channel" members={[]} profiles={profiles} providers={[pi]}
+    <Members path={channel} members={[]} profiles={profiles} providers={[pi]}
       catalog={{ loading, error, retry }} onMutation={vi.fn()} onMention={vi.fn()} />;
   const { rerender } = render(view(true));
   pick("添加成员");
@@ -327,7 +410,7 @@ it("更换模板前保留原稿，旧模板更新或归档后禁止提交，确�
   const send = vi.fn();
   vi.stubGlobal("fetch", send);
   const view = (profile: AgentProfile) =>
-    <Members path="/channel" members={[]} profiles={[profile]} providers={[pi]} onMutation={vi.fn()} onMention={vi.fn()} />;
+    <Members path={channel} members={[]} profiles={[profile]} providers={[pi]} onMutation={vi.fn()} onMention={vi.fn()} />;
   const { rerender } = render(view(template));
   pick("添加成员");
   fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
@@ -358,10 +441,10 @@ it("更换模板前保留原稿，旧模板更新或归档后禁止提交，确�
 });
 
 it("切换模板或恢复默认时清除新成员的头像草稿，保存后自动分配", async () => {
-  const save = vi.fn().mockResolvedValue(Response.json({ id: "new-member" }));
+  const save = vi.fn(memberReceipt);
   vi.stubGlobal("fetch", save);
   const onMutation = vi.fn();
-  render(<Members path="/channel" members={[]} profiles={[template, { ...template, id: "second", name: "蓝鲸" }]}
+  render(<Members path={channel} members={[]} profiles={[template, { ...template, id: "second", name: "蓝鲸" }]}
     providers={[pi]} onMutation={onMutation} onMention={vi.fn()} />);
   pick("添加成员");
   fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
@@ -380,10 +463,10 @@ it("切换模板或恢复默认时清除新成员的头像草稿，保存后自�
   expect(screen.queryByRole("radio", { checked: true })).toBeNull();
   pick("收起头像选项");
   expect(screen.getByRole("button", { name: "选择头像" })).toHaveFocus();
-  pick("保存");
+  pick("保存成员");
   await waitFor(() => expect(onMutation).toHaveBeenCalledOnce());
   expect(save).toHaveBeenCalledOnce();
-  expect(JSON.parse(save.mock.calls[0][1].body)).toMatchObject({ name: "蓝鲸", profile_id: "second" });
+  expect(JSON.parse(String(save.mock.calls[0][1].body))).toMatchObject({ name: "蓝鲸", profile_id: "second" });
   expect(localStorage.getItem("aw:v1:avatar:new-member")).toBeNull();
   expect(localStorage.getItem("aw:v1:avatar:second")).toBeNull();
 });
@@ -394,32 +477,34 @@ it("编辑成员沿用现有头像，关闭丢弃改动，保存才更换或恢�
   const key = "aw:v1:avatar:avatar-test";
   const original = JSON.stringify({ shape: "pumpkin", tint: "green" });
   localStorage.setItem(key, original);
-  const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json(member));
+  const save = vi.fn(memberReceipt);
   vi.stubGlobal("fetch", save);
   const onMutation = vi.fn();
-  render(<Members path="/channel" members={[member]} profiles={[]} providers={[pi]} onMutation={onMutation} onMention={vi.fn()} />);
+  render(<Members path={channel} members={[member]} profiles={[]} providers={[pi]} onMutation={onMutation} onMention={vi.fn()} />);
   pick("设置 蓝鲸 的 Agent");
   expect(screen.getByRole("img", { name: "预览 橙色南瓜" })).toBeVisible();
   pick("选择头像");
   choose("花瓣");
   expect(screen.getByRole("img", { name: "预览 绿色花瓣" })).toBeVisible();
   pick("关闭");
+  expect(screen.getByRole("button", { name: "继续编辑" })).toHaveFocus();
+  pick("放弃修改");
   expect(save).not.toHaveBeenCalled();
   expect(localStorage.getItem(key)).toBe(original);
   pick("设置 蓝鲸 的 Agent");
   pick("选择头像");
   choose("叶子");
-  pick("保存");
+  pick("保存成员");
   await waitFor(() => expect(onMutation).toHaveBeenCalledOnce());
   const [path, init] = save.mock.calls[0];
-  expect([path, init.method]).toEqual(["/channel/members/avatar-test", "PATCH"]);
+  expect([path, init.method]).toEqual([channel + "/members/avatar-test", "PATCH"]);
   expect(JSON.parse(String(init.body))).toMatchObject({ name: "蓝鲸", provider_id: "pi", lifecycle: "temporary" });
   expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ shape: "leaf", tint: "green" });
   pick("设置 蓝鲸 的 Agent");
   pick("选择头像");
   pick("恢复默认头像");
   expect(screen.getByRole("img", { name: "预览 蓝色云朵" })).toBeVisible();
-  pick("保存");
+  pick("保存成员");
   await waitFor(() => expect(onMutation).toHaveBeenCalledTimes(2));
   expect(localStorage.getItem(key)).toBeNull();
 });
@@ -430,18 +515,18 @@ it("成员已创建但浏览器无法保存头像时只提示重新设置头像�
     if (key.startsWith("aw:v1:avatar:")) throw new Error("存储空间不足");
     setItem.call(this, key, value);
   });
-  const save = vi.fn().mockResolvedValue(Response.json({ id: "new-member" }));
+  const save = vi.fn(memberReceipt);
   vi.stubGlobal("fetch", save);
   const onMutation = vi.fn();
-  render(<Members path="/channel" members={[]} profiles={[template]} providers={[pi]} onMutation={onMutation} onMention={vi.fn()} />);
+  render(<Members path={channel} members={[]} profiles={[template]} providers={[pi]} onMutation={onMutation} onMention={vi.fn()} />);
   pick("添加成员");
   fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
   pick(/林青/);
   pick("选择头像");
   choose("叶子");
-  pick("保存");
+  pick("保存成员");
   expect(await screen.findByRole("alert")).toHaveTextContent("成员已保存，头像未存入此浏览器");
-  expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "保存成员" })).toBeNull();
   expect(screen.getByRole("button", { name: "关闭" })).toHaveFocus();
   pick("关闭");
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -450,26 +535,26 @@ it("成员已创建但浏览器无法保存头像时只提示重新设置头像�
 });
 
 it("名单的设置按钮可以更换 Agent 并保存到当前成员", async () => {
-  const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json({}));
+  const save = vi.fn(memberReceipt);
   vi.stubGlobal("fetch", save);
   const member: Member = { project_id: "p", channel_id: "c", id: "a", name: "蓝鲸",
     provider_id: "pi", status: "active", join_kind: "manual", created_at };
-  render(<Members path="/channel" providers={[pi, codex]} profiles={[]} onMutation={vi.fn()} onMention={vi.fn()} members={[member]} />);
+  render(<Members path={channel} providers={[pi, codex]} profiles={[]} onMutation={vi.fn()} onMention={vi.fn()} members={[member]} />);
   pick("设置 蓝鲸 的 Agent");
   fireEvent.click(pickerTrigger());
   pick("Codex");
   pick("应用选择");
-  pick("保存");
+  pick("保存成员");
   await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
   const [path, req] = save.mock.calls[0];
-  expect([path, req.method]).toEqual(["/channel/members/a", "PATCH"]);
+  expect([path, req.method]).toEqual([channel + "/members/a", "PATCH"]);
   expect(JSON.parse(String(req.body))).toMatchObject({ name: "蓝鲸", provider_id: "codex" });
 });
 
 it("用键盘搜索和选择 Agent，取消搜索保留原值，人工终端不参与选择", async () => {
-  const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json({}));
+  const save = vi.fn(memberReceipt);
   vi.stubGlobal("fetch", save);
-  render(<Members path="/channel" providers={[pi, codex, { ...pi, id: "sh", name: "终端", transport: "pty" }]}
+  render(<Members path={channel} providers={[pi, codex, { ...pi, id: "sh", name: "终端", transport: "pty" }]}
     profiles={[]} members={[]} onMention={vi.fn()} onMutation={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "从空白开始" }));
@@ -498,7 +583,7 @@ it("用键盘搜索和选择 Agent，取消搜索保留原值，人工终端不�
   expect(trigger).toHaveFocus();
   expect(trigger).toHaveTextContent("Codex");
   expect(save).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  fireEvent.click(screen.getByRole("button", { name: "保存成员" }));
   await waitFor(() => expect(save).toHaveBeenCalledOnce());
   expect(JSON.parse(String(save.mock.calls[0][1].body))).toMatchObject({ provider_id: "codex" });
 });
@@ -535,7 +620,7 @@ it("存储被拒后独立编辑器保留选择并可原地重试，不发出成�
   const mutate = vi.fn();
   const send = vi.fn();
   vi.stubGlobal("fetch", send);
-  render(<Members path="/channel" members={[person]} providers={[]} profiles={[]} onMutation={mutate} onMention={vi.fn()} />);
+  render(<Members path={channel} members={[person]} providers={[]} profiles={[]} onMutation={mutate} onMention={vi.fn()} />);
   const trigger = screen.getByRole("button", { name: "成员头像 田田" });
   fireEvent.contextMenu(trigger);
   fireEvent.click(screen.getByRole("menuitem", { name: /^更换头像/ }));
@@ -570,7 +655,7 @@ it("按成员身份预览、保存和恢复头像，不会修改同名队友或�
     return [avatar.getAttribute("data-shape"), avatar.getAttribute("fill")];
   };
   const list = (members: Member[]) => <MemberIdentities members={members}>
-    <Members path="/channel" providers={[]} profiles={[]} onMutation={save} onMention={vi.fn()} members={members} />
+    <Members path={channel} providers={[]} profiles={[]} onMutation={save} onMention={vi.fn()} members={members} />
   </MemberIdentities>;
   const mounted = render(list([member, teammate]));
   const original = look("开发"), other = look("校对");
@@ -619,9 +704,9 @@ const models = [
 ];
 
 it("搜索和展开旧版模型，切换模型清空原强度，选择后按 ID 保存", async () => {
-  const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json({}));
+  const save = vi.fn(memberReceipt);
   vi.stubGlobal("fetch", save);
-  render(<Members path="/channel" providers={[{ ...codex, models }, pi]}
+  render(<Members path={channel} providers={[{ ...codex, models }, pi]}
     profiles={[]} members={[]} onMention={vi.fn()} onMutation={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "从空白开始" }));
@@ -649,7 +734,7 @@ it("搜索和展开旧版模型，切换模型清空原强度，选择后按 ID 
   pick("极高");
   pick("应用选择");
   expect(pickerTrigger()).toHaveTextContent("Codex · Swift · 极高");
-  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  fireEvent.click(screen.getByRole("button", { name: "保存成员" }));
   await waitFor(() => expect(save).toHaveBeenCalledOnce());
   expect(JSON.parse(String(save.mock.calls[0][1].body))).toMatchObject({ provider_id: "codex", model: "swift", thinking_level: "xhigh" });
 });
@@ -659,9 +744,9 @@ it("模板的旧模型和强度可保留，也能改回 Agent 默认且不回填
     id: "template", workspace_id: "w", name: "蓝鲸", role: "开发", provider_id: "codex",
     model: "archived", thinking_level: "original", created_at, updated_at: created_at,
   };
-  const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json({}));
+  const save = vi.fn(memberReceipt);
   vi.stubGlobal("fetch", save);
-  render(<Members path="/channel" providers={[{ ...codex, models }, pi]}
+  render(<Members path={channel} providers={[{ ...codex, models }, pi]}
     profiles={[profile]} members={[]} onMention={vi.fn()} onMutation={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
@@ -671,7 +756,7 @@ it("模板的旧模型和强度可保留，也能改回 Agent 默认且不回填
   expect(screen.getByRole("button", { name: /original 已保存/ })).toBeVisible();
   pick(/沿用 Agent/);
   pick("应用选择");
-  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  fireEvent.click(screen.getByRole("button", { name: "保存成员" }));
   await waitFor(() => expect(save).toHaveBeenCalledOnce());
   expect(JSON.parse(String(save.mock.calls[0][1].body))).toMatchObject({
     profile_id: "template", model: "", thinking_level: "", use_runner_model: true, use_runner_thinking_level: true,
@@ -724,11 +809,11 @@ it.each(["成员", "模板"])("只为%s选择同一 Agent 的可用账号，保�
     { id: "second", label: "乙", provider_id: "codex", auth_present: true, auth_revision: 3 },
     { id: "third", label: "丙", provider_id: "codex", paused: true },
     { id: "fourth", label: "丁", provider_id: "claude", auth_present: true },
-  ] : original));
+  ] : { ...original, workspace_id: "w", project_id: "p", channel_id: "c", status: "active" }));
   vi.stubGlobal("fetch", fetcher);
   if (kind === "成员") {
     const member: Member = { ...original, project_id: "p", channel_id: "c", status: "active", join_kind: "manual" };
-    render(<Members path="/channel" providers={[]} members={[member]} profiles={[]} onMention={vi.fn()} onMutation={vi.fn()} />);
+    render(<Members path={channel} providers={[]} members={[member]} profiles={[]} onMention={vi.fn()} onMutation={vi.fn()} />);
     fireEvent.contextMenu(screen.getByRole("button", { name: /成员头像 李青/ }));
     fireEvent.click(screen.getByRole("menuitem", { name: /编辑李青/ }));
   } else {
@@ -742,7 +827,7 @@ it.each(["成员", "模板"])("只为%s选择同一 Agent 的可用账号，保�
   expect(within(picker).getByRole("option", { name: /丙/ })).toBeDisabled();
   expect(within(picker).queryByRole("option", { name: /丁/ })).toBeNull();
   fireEvent.change(picker, { target: { value: "second" } });
-  fireEvent.click(screen.getByRole("button", { name: kind === "成员" ? "保存" : "保存模板" }));
+  fireEvent.click(screen.getByRole("button", { name: kind === "成员" ? "保存成员" : "保存模板" }));
   await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
   expect(JSON.parse(String(fetcher.mock.calls[1][1].body)).account_policy).toEqual({ account_id: "second", auth_revision: 3 });
 });

@@ -4,7 +4,7 @@ async page => {
   const writes = [];
   page.on("request", request => {
     const path = new URL(request.url()).pathname;
-    if (request.method() !== "GET" && /\/(?:agent-profiles(?:\/[^/]+)?|members)$/.test(path)) {
+    if (request.method() !== "GET" && /\/(?:agent-profiles|members)(?:\/[^/]+)?$/.test(path)) {
       writes.push({ path, method: request.method(), body: request.postDataJSON() });
     }
   });
@@ -62,9 +62,12 @@ async page => {
     throw Error("模板预填、成员角色或预填时的写入次数错误");
   }
   await member.fill("林晨");
+  await button(dialog, "关闭").click();
+  await button(dialog, "继续编辑").click();
+  if (await member.inputValue() !== "林晨" || writes.length !== 2) throw Error("继续编辑丢失成员资料或提前提交");
   await page.screenshot({ path: "apply-template.png" });
   const add = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith("/members"));
-  await button(dialog, "保存").click();
+  await button(dialog, "保存成员").click();
   const joined = await (await add).json();
   await panel.getByText("林晨", { exact: true }).first().waitFor();
   if (!joined.id || joined.profile_id !== profile.id || joined.name !== "林晨" || joined.role !== role ||
@@ -74,5 +77,16 @@ async page => {
     throw Error("预设模板、成员加入范围或继承标记不符");
   }
   await page.screenshot({ path: "saved-member.png" });
+  await button(panel, "设置 林晨 的 Agent").click();
+  const editing = page.getByRole("dialog", { name: "编辑成员", exact: true });
+  await editing.getByRole("textbox", { name: "角色", exact: true }).fill("  ");
+  const patch = page.waitForResponse(response => response.request().method() === "PATCH" && response.url().endsWith("/members/" + joined.id));
+  await button(editing, "保存成员").click();
+  const updated = await (await patch).json();
+  await editing.waitFor({ state: "hidden" });
+  if (updated.id !== joined.id || updated.role !== role || updated.profile_id !== profile.id ||
+      writes.length !== 4 || writes[3].body.role || writes[3].path !== writes[2].path + "/" + joined.id) {
+    throw Error("编辑未沿用模板默认角色或目标成员错误");
+  }
   return "template-member-e2e passed";
 }

@@ -267,7 +267,7 @@ it("直接从消息资料卡编辑对应 Agent，保留成员身份与频道草�
   const dialog = within(screen.getByRole("dialog", { name: "编辑成员" }));
   expect(dialog.getByRole("button", { name: /选择 Agent 和模型/ })).toBeVisible();
   fireEvent.change(dialog.getByLabelText("角色"), { target: { value: "界面设计" } });
-  fireEvent.click(dialog.getByRole("button", { name: "保存" }));
+  fireEvent.click(dialog.getByRole("button", { name: "保存成员" }));
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "编辑成员" })).toBeNull());
   expect(writes).toContainEqual(expect.objectContaining({
     path: c("p1") + "/members/m1", method: "PATCH",
@@ -1128,7 +1128,7 @@ describe("原生工作台", () => {
     fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
     fireEvent.click(await screen.findByText("复核员"));
-    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存成员" }));
     const person = (await screen.findByText("复核员")).closest("article")!;
     expect(within(person).getByText("复核员")).toBeVisible();
     expect(writes[1]).toMatchObject({ path: `${c("p1")}/members`, body: { profile_id: "pf1", lifecycle: "permanent" } });
