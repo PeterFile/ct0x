@@ -154,6 +154,10 @@ describe("design tokens and base cascade", () => {
     expect(contrastRatio(map.get("--color-secondary")!, surface)).toBeGreaterThanOrEqual(7);
     expect(contrastRatio(map.get("--color-muted")!, surface)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(map.get("--color-placeholder")!, map.get("--color-field-bg")!)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(map.get("--color-placeholder")!, map.get("--color-composer")!)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(map.get("--color-muted")!, map.get("--color-floating")!)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(map.get("--color-code-comment")!, map.get("--color-inset")!)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(map.get("--color-secondary")!, map.get("--color-selected-strong")!)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(map.get("--color-secondary")!, map.get("--color-floating")!)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(map.get("--color-heading")!, map.get("--color-selected-strong")!)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(map.get("--color-heading")!, map.get("--color-brand")!)).toBeGreaterThanOrEqual(4.5);

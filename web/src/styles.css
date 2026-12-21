@@ -9,6 +9,7 @@
 *::-webkit-scrollbar-thumb:hover { background: var(--color-scrollbar-hover); }
 [hidden] { display: none !important; }
 body, h1, h2, h3, h4, h5, h6, p, dd, blockquote { margin: 0; }
+time { font-variant-numeric: tabular-nums; }
 body {
   background: var(--color-canvas);
   color: var(--color-text);
@@ -46,7 +47,11 @@ hr { border: 0; border-top: var(--border-rule); margin-block: var(--space-4); }
   color: var(--color-heading);
 }
 @media (forced-colors: active) {
-  :focus-visible { outline: 2px solid Highlight; }
+  :focus-visible { outline: 2px solid Highlight !important; }
+  :is(button, [role=button]):is([aria-pressed=true], [aria-current]) { border-color: Highlight; }
+}
+:is([aria-current=page], [aria-current=true], [aria-pressed=true], [aria-selected=true], :focus-visible) {
+  --color-muted: var(--color-secondary);
 }
 svg { flex: none; vertical-align: middle; }
 
