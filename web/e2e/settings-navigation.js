@@ -1,6 +1,9 @@
 async page => {
   const button = (name, root = page) => root.getByRole("button", { name, exact: true });
-  const size = width => page.setViewportSize({ width, height: 844 });
+  const size = async width => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  };
   const dialog = page.getByRole("dialog", { name: "工作区设置" });
   const nav = dialog.getByRole("navigation", { name: "工作区导航" });
   const section = dialog.locator("#workspace-page");
@@ -41,6 +44,8 @@ async page => {
     for (const width of [1500, 1120, 1024, 896, 704, 703, 390, 896]) {
       await size(width);
       if (await list.isVisible() === await back.isVisible()) throw Error(label + "列表和返回入口不互补 " + width);
+      if (await list.isVisible() !== await button("收起详情", detail).isVisible()) throw Error(label + "宽栏没有单独收起操作 " + width);
+      if (await detail.evaluate(el => el.scrollWidth > el.clientWidth + 1)) throw Error(label + "详情越界 " + width);
       if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw Error("页面横向溢出");
       if (width === 390) {
         await switcher.press("Enter");
@@ -65,7 +70,7 @@ async page => {
     await nav.waitFor({ state: "hidden" });
     if ((await switcher.innerText()).trim() !== name) throw Error("未进入" + name);
   }
-  await page.keyboard.press("Escape");
+  await button("关闭设置，返回聊天", dialog).click();
   await dialog.waitFor({ state: "hidden" });
   return "设置搜索、输入法、两类局部返回、焦点与栏目切换通过";
 }

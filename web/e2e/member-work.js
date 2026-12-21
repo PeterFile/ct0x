@@ -2,7 +2,7 @@ async page => {
   page.setDefaultTimeout(8000);
   await page.setViewportSize({ width: 390, height: 844 });
   const prompt = "请检查新版 CSV 的列名。";
-  const chat = page.getByRole("button", { name: "聊天", exact: true });
+  const chat = page.getByRole("button", { name: "关闭设置，返回聊天", exact: true });
   const input = page.getByRole("textbox", { name: "消息", exact: true });
   const dialog = page.getByRole("dialog", { name: "追踪" });
   const panel = page.getByRole("complementary", { name: "频道详情" });

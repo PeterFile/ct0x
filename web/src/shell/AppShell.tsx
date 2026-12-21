@@ -57,7 +57,7 @@ export function AppShell({
   }
 
   function captureOrigin(target: EventTarget | null) {
-    if (target instanceof Element) {
+    if (target instanceof Element && !target.closest('[role="menu"]')) {
       origin.current = target.closest("button, summary");
     }
   }
@@ -170,7 +170,7 @@ export function AppShell({
           onClick={() => navigationOpen ? dismissNavigation() : setNavigationOpen(true)}>
           {workspaceLabel}<Icon name="down" size={14} />
         </button> : <strong aria-hidden="true">{workspaceLabel}</strong>}
-        <button type="button" className="icon-button" aria-label="聊天" data-tip="返回聊天" onClick={returnToChat}><Icon name="close" size={16} /></button>
+        <button type="button" className="icon-button" aria-label="关闭设置，返回聊天" onClick={returnToChat}><Icon name="close" size={16} /></button>
       </header>
       {narrow && navigationOpen && <div className="settings-dismiss" onClick={dismissNavigation} />}
       <nav id="settings-navigation" className="ws-settings-nav" aria-label="工作区导航" hidden={narrow && !navigationOpen}>
