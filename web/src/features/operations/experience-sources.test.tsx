@@ -180,6 +180,48 @@ it("选择停用决定和任务报告，按原编号打开报告并跳转到三�
     [{ project_id: "project", channel_id: "channel", message_id }]));
 });
 
+it("确认与收录独立可查，来源报告和停用报告各自核对任务范围和失败重读", async () => {
+  const retired = { ...item, decision: "保持顺序\n保留脚注", task_id: "original", report_id: "one", conditions: "仅供旧版使用",
+    retired_at: time, retirement: { task_id: "retired", report_id: "two", retirement_message_id: "retire", replacement_version: "v2" } };
+  const report = { ...scope, id: "one", task_id: "original", report: "报告全文\n保留换行。", author_id: member.id, created_at: time };
+  const retiredReport = { ...scope, id: "two", task_id: "retired", report: "另一次停用报告", author_id: "user", created_at: time };
+  let reads = 0;
+  const request = libraryRequest({
+    ["GET " + list]: { ...empty, items: [retired] },
+    ["GET " + channel + "/tasks/original/reports/one"]: () => ++reads === 1 ? { ...report, task_id: "wrong" } : report,
+    ["GET " + channel + "/tasks/retired/reports/two"]: retiredReport,
+  });
+  render(<OperationsPanel section="experiences" scope={scope} members={[member]} revision={0} request={request as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: /导出问题/ }));
+  const detail = within(screen.getByRole("region", { name: "经验详情" }));
+  expect(detail.getByRole("heading", { name: /导出问题.*已停用/ })).toBeVisible();
+  expect(detail.getByText("保持顺序 保留脚注").textContent).toBe(retired.decision);
+  expect(detail.getByText("适用或失效条件")).toBeVisible();
+  expect(detail.getByText("确认时间")).toBeVisible();
+  expect(detail.getByText("收录时间")).not.toBeVisible();
+  expect(detail.queryByRole("button", { name: "查看确认消息" })).toBeNull();
+  expect(detail.queryByText("停用经验")).toBeNull();
+  expect(detail.getByText("发送经验给成员")).toBeVisible();
+  fireEvent.click(detail.getByText("收录时间与技术标识"));
+  expect(detail.getByText("收录时间")).toBeVisible();
+  expect(detail.getByText("停用消息 ID").nextElementSibling).toHaveTextContent("retire");
+  expect(reads).toBe(0);
+  const trigger = detail.getByText("查看来源报告");
+  fireEvent.click(trigger);
+  fireEvent.click(detail.getByText("查看停用报告"));
+  expect(await detail.findByRole("alert")).toHaveTextContent("来源报告读取失败");
+  expect(detail.queryByText(/报告全文/)).toBeNull();
+  expect(await detail.findByText(retiredReport.report)).toBeVisible();
+  fireEvent.click(detail.getByRole("button", { name: "重新读取来源报告" }));
+  expect((await detail.findByText(/报告全文/)).textContent).toBe(report.report);
+  expect(detail.getByText("接手成员")).toBeVisible();
+  expect(detail.getByText("你")).toBeVisible();
+  fireEvent.click(trigger);
+  expect(detail.getByText(retiredReport.report)).toBeVisible();
+  expect(reads).toBe(2);
+  expect(request.mock.calls.filter(([url]) => url.endsWith("/reports/two"))).toHaveLength(1);
+});
+
 it("更换来源任务清空所选报告，纯文字任务能单独关联", async () => {
   const request = libraryRequest({
     ["GET " + list]: empty,
