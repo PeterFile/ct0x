@@ -992,7 +992,9 @@ it("成员用独立方案标题展示建议，正文、链接和复制保留原�
   vi.stubGlobal("navigator", { clipboard: { writeText } });
   openChat();
   const card = await screen.findByRole("region", { name: "方案" });
-  expect(within(card).getByRole("heading", { name: "方案" })).toBeVisible();
+  expect(card).not.toHaveClass("message-plan");
+  expect(within(card).getByRole("heading", { level: 2, name: "方案" })).toBeVisible();
+  expect(card.nextElementSibling).toBe(screen.getByRole("heading", { level: 2, name: "其他" }));
   expect(within(card).getAllByRole("listitem")).toHaveLength(2);
   expect(within(card).getByRole("link", { name: "规范" })).toHaveAttribute("href", "https://example.invalid/guide");
   expect(within(card).queryByRole("link", { name: "异常链接" })).toBeNull();

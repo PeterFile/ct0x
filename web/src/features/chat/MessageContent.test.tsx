@@ -70,13 +70,26 @@ it("引用在内部附件链接中途被截断时仍隐藏项目与附件地址"
   expect(plainMessageExcerpt(raw.slice(0, 240))).toBe(prefix + " 十二月订单.csv");
 });
 
-it.each(["普通消息", "方案卡"])("%s只预览当前项目与频道内的原始附件地址", kind => {
+it("清单只保留禁用复选框，普通项目和有序步骤保留列表语义", () => {
+  const content = "- [x] 已摘录\n- [ ] 待确认\n- 普通项目\n\n1. 第一步\n2. 第二步";
+  render(<MessageContent content={content} path="/channel" onPreview={vi.fn()} />);
+  expect(screen.getAllByRole("listitem")).toHaveLength(5);
+  const [checked, unchecked] = screen.getAllByRole("checkbox");
+  expect(checked).toBeDisabled();
+  expect(checked).toBeChecked();
+  expect(unchecked).toBeDisabled();
+  expect(unchecked).not.toBeChecked();
+  expect(screen.getByText("普通项目")).not.toHaveClass("task-list-item");
+  expect(screen.getByText("第一步").closest("ol")).toBeVisible();
+});
+
+it.each(["普通消息", "方案章节"])("%s只预览当前项目与频道内的原始附件地址", kind => {
   const path = "/api/v1/projects/p1/channels/c1";
   const url = path + "/attachments/f1/content";
   const onPreview = vi.fn();
   const links = [url, url.replace("p1", "p2"), url.replace("c1", "c2"), url + "?role=owner", url + "/tail", path + "/artifacts/a/versions/v/content"];
   const content = links.map((link, index) => `[样本${index}](${link})`).join("\n");
-  const plan = kind === "方案卡";
+  const plan = kind === "方案章节";
   render(<MessageContent content={plan ? "## 方案\n\n" + content : content} discussion={plan} path={path} onPreview={onPreview} />);
   const buttons = screen.getAllByRole("button");
   expect(buttons).toHaveLength(1);

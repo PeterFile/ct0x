@@ -4,7 +4,7 @@ function hasText(node: ElementContent): boolean {
   return node.type === "text" ? /\S/.test(node.value) : node.type === "element" && node.children.some(hasText);
 }
 
-export function planCard() {
+export function planSection() {
   return (tree: Root) => {
     const section: ElementContent[] = [];
     for (const child of tree.children) {
@@ -14,7 +14,7 @@ export function planCard() {
     }
     if (!section.some((node, index) => index > 0 && hasText(node))) return;
     tree.children.splice(0, section.length, {
-      type: "element", tagName: "section", properties: { className: ["message-plan"], ariaLabel: "方案" }, children: section,
+      type: "element", tagName: "section", properties: { ariaLabel: "方案" }, children: section,
     });
   };
 }

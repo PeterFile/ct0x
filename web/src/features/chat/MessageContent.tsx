@@ -11,14 +11,14 @@ import { errorText, request } from "../../api/client";
 import type { FileContent } from "../../api/types";
 import { highlightMentions, type RecipientNames } from "./mentions";
 import { Icon } from "../../Icon";
-import { planCard } from "./planCard";
+import { planSection } from "./planSection";
 
 export type PreviewReference = { url: string; name: string };
 
 const remarkPlugins = [remarkGfm];
 const markdown = unified().use(remarkParse).use(remarkPlugins);
 const rehypePlugins = [rehypeHighlight];
-const planPlugins = [...rehypePlugins, planCard];
+const planPlugins = [...rehypePlugins, planSection];
 const fileID = /^[A-Za-z0-9_-]{1,160}$/;
 const maximumText = 128_000;
 
@@ -91,8 +91,32 @@ function codeLanguage(children: ReactNode) {
   return match ? match[1] : "";
 }
 
+function useScrollableContent<T extends HTMLElement>(children: ReactNode) {
+  const ref = useRef<T>(null);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const update = () => {
+      if (node.scrollWidth > node.clientWidth || node.scrollHeight > node.clientHeight) node.tabIndex = 0;
+      else node.removeAttribute("tabindex");
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    if (node.firstElementChild) observer.observe(node.firstElementChild);
+    return () => observer.disconnect();
+  }, [children]);
+  return ref;
+}
+
+function MessageTable({ children }: { children?: ReactNode }) {
+  const ref = useScrollableContent<HTMLDivElement>(children);
+  return <div className="chat-table" ref={ref}><table>{children}</table></div>;
+}
+
 function CopyableCodeBlock({ children }: { children?: ReactNode }) {
-  const block = useRef<HTMLPreElement>(null);
+  const block = useScrollableContent<HTMLPreElement>(children);
   const [feedback, setFeedback] = useState<{ text: string; label: string }>();
 
   useEffect(() => {
@@ -156,7 +180,7 @@ export const MessageContent = memo(function MessageContent({ content, path, onPr
           return <span>{name}</span>;
         },
         pre: CopyableCodeBlock,
-        table: ({ children }) => <div className="chat-table"><table>{children}</table></div>,
+        table: MessageTable,
       }}>
       {content}
     </ReactMarkdown>
