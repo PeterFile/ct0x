@@ -164,6 +164,14 @@ describe("design tokens and base cascade", () => {
     expect(contrastRatio(map.get("--color-heading")!, map.get("--color-brand-hover")!)).toBeGreaterThanOrEqual(4.5);
   });
 
+  it("distinguishes the current option from keyboard focus in native pickers", () => {
+    const source = readFileSync(resolve(root, "styles.css"), "utf8").replace(/^  /gm, "");
+    const option = "select:not([multiple], [size]) option";
+    expect(extractCssBlock(source, option + ":checked")).toContain("var(--color-selected)");
+    expect(extractCssBlock(source, option + ":enabled:focus-visible")).toContain("var(--color-selected-strong)");
+    expect(extractCssBlock(source, option)).toContain("overflow-wrap: anywhere");
+  });
+
   it("unifies right-panel disclosure groups without a second status selector", () => {
     const operationsSource = readFileSync(resolve(root, "features/operations/operations.css"), "utf8");
     const channelTodosSource = readFileSync(resolve(root, "features/chat/channel-todos.css"), "utf8");
