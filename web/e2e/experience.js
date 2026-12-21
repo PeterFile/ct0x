@@ -62,6 +62,26 @@ async page => {
   await again;
   await detail.getByText("导出保留初版列顺序", { exact: true }).waitFor();
   await page.screenshot({ path: "experience.png" });
+  const share = detail.getByText("发送经验给成员", { exact: true });
+  await share.click();
+  await detail.getByText("#群", { exact: true }).waitFor();
+  await choose("接收成员", /协调员/);
+  const recipient = await field("接收成员").inputValue();
+  const sharing = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith("/share"));
+  await button("发送此经验").click();
+  const queued = await sharing;
+  const body = queued.request().postDataJSON();
+  const result = await queued.json();
+  const delivery = result.deliveries?.[0];
+  if (!queued.ok() || !recipient || body.recipient_member_id !== recipient || body.channel_id !== result.message.channel_id ||
+      result.deliveries?.length !== 1 || delivery.recipient_member_id !== recipient || delivery.state !== "queued" ||
+      delivery.message_id !== result.message.id || delivery.channel_id !== result.message.channel_id) throw Error("未匹配本次经验通知和投递");
+  const status = page.getByRole("status").filter({ hasText: "所选经验已排队投递。" });
+  await status.waitFor();
+  if (!(await status.innerText()).includes("协调员")) throw Error("分享回执丢失原成员");
+  await detail.getByRole("button", { name: "查看投递给协调员的通知" }).waitFor();
+  await page.screenshot({ path: "experience-sent.png" });
+  await share.click();
   await page.getByText("停用经验", { exact: true }).click();
   await choose("消息位置", /核查固定版本/);
   await choose("停用决定消息", /决定停用旧格式/);

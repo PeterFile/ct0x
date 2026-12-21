@@ -17,10 +17,11 @@ type Props = {
   placeholder?: string;
   autoFocus?: boolean;
   groupModels?: boolean;
+  emptyLabel?: string;
   onChange?: (id: string) => void;
 };
 
-function choices({ people, options, groupModels }: Props) {
+export function personChoices({ people, options, groupModels }: Pick<Props, "people" | "options" | "groupModels">) {
   const profiles = new Map(people.map(person => [person.id, person]));
   const counts = new Map<string, number>();
   const suffixes = new Set<string>();
@@ -79,7 +80,7 @@ export function PeoplePicker(props: Props) {
   const list = useId();
   const field = useId();
   const open = query !== undefined;
-  const items = choices(props);
+  const items = personChoices(props);
   const groups = new Map<string, typeof items>();
   for (const item of items) {
     if (!groups.has(item.group)) groups.set(item.group, []);
@@ -148,7 +149,7 @@ export function PeoplePicker(props: Props) {
       </select>
     </div>
     <button type="button" className="picker-search" ref={trigger} aria-expanded={open} aria-label={`搜索${label}`}
-      data-tip={`按名称或角色搜索${label}`} aria-description="按名称或角色搜索" onClick={() => {
+      data-tip={`按名称或角色搜索${label}`} data-tip-side="above" aria-description="按名称或角色搜索" onClick={() => {
         if (open) return close();
         setHighlight(value || results("")[0]?.id || "");
         setQuery("");
@@ -188,7 +189,7 @@ export function PeoplePicker(props: Props) {
           {item.id === value && <Icon name="check" size={16} />}
         </div>)}
       </div>
-      {!matches.length ? <p role="status">没有符合条件的候选。</p> :
+      {!matches.length ? <p role="status">{!items.length && props.emptyLabel || "没有符合条件的候选。"}</p> :
         highlight && !current && <p role="status">原候选已不可用，请重新选择。</p>}
     </div>}
   </div>;

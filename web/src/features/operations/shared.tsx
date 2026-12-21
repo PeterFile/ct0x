@@ -308,6 +308,7 @@ export function Field({ label, name, initial, required, multiline, disabled }: {
 
 export function Select(props: {
   label: string; name: string; options: readonly Choice[]; people?: readonly Person[]; initial?: string; placeholder?: string; required?: boolean;
+  emptyLabel?: string;
   selected?: string; onChange?: (value: string) => void;
 }) {
   if (props.people) return <PeoplePicker {...props} people={props.people} />;

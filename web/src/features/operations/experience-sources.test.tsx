@@ -13,7 +13,8 @@ const list = path + "?channel_id=channel";
 const receipts = "/api/v1/me/pending-decisions?status=answered&project_id=project&channel_id=channel&limit=100";
 const empty = { items: [], next_cursor: "" };
 const time = "2026-11-29T12:00:00Z";
-const member = { id: "worker", name: "接手成员", status: "active" } as Member;
+const member: Member = { id: "worker", name: "接手成员", status: "active", project_id: "project",
+  channel_id: "channel", created_at: time, join_kind: "manual" };
 const source: Message = { ...scope, id: "original", sequence: 1, sender_id: "author", source_kind: "member", content: "旧版导出从这一行开始", created_at: time };
 const confirmed: Message = { ...scope, id: "confirm", sequence: 3, sender_id: "user", source_kind: "local_user_chat", content: "确认继续用旧版导出", created_at: time };
 const retirement: Message = { ...confirmed, id: "retire", sequence: 6, content: "决定停用旧导出器" };
@@ -265,19 +266,53 @@ it("更换来源任务清空所选报告，纯文字任务能单独关联", asyn
 
 it("只允许向来源频道的成员分享经验", async () => {
   const share = path + "/experience/share";
+  const jump = vi.fn();
+  const message = { ...startNotice, id: "share", content: "请查看本次分享的项目经验，核对适用范围和出处。" };
   const request = libraryRequest({
     ["GET " + list]: { ...empty, items: [item] },
-    ["POST " + share]: { message: { id: "share" }, deliveries: [] },
+    ["POST " + share]: { message, deliveries: [{ ...scope, id: "delivery", message_id: message.id, recipient_member_id: member.id, state: "queued" }] },
   });
-  render(<OperationsPanel section="experiences" scope={scope} members={[member]} revision={0} request={request as ApiRequest} />);
+  render(<OperationsPanel section="experiences" scope={scope} taskChannelName="验收" members={[member]} revision={0}
+    request={request as ApiRequest} onMessageJump={jump} />);
   fireEvent.click(await screen.findByRole("button", { name: /导出问题/ }));
   fireEvent.click(screen.getByText("发送经验给成员", { selector: "summary" }));
   expect(screen.queryByLabelText("接收频道")).toBeNull();
+  expect(screen.getByText("#验收")).toBeVisible();
   await screen.findByRole("option", { name: "接手成员" });
   fireEvent.change(screen.getByLabelText("接收成员"), { target: { value: "worker" } });
   fireEvent.click(screen.getByRole("button", { name: "发送此经验" }));
-  await screen.findByText("所选经验已排队投递。");
+  expect(await screen.findByText("所选经验已排队投递。")).toHaveTextContent("「导出问题」 · #验收 → 接手成员");
   expect(request).toHaveBeenCalledWith(share, { method: "POST", body: { channel_id: "channel", recipient_member_id: "worker" } });
+  fireEvent.click(await screen.findByRole("button", { name: "查看投递给接手成员的通知" }));
+  expect(jump).toHaveBeenCalledExactlyOnceWith({ ...scope, message_id: message.id });
+});
+
+it("失效的分享对象不能转交给同名成员，停用和归档的边界独立", async () => {
+  const request = libraryRequest({ ["GET " + list]: { ...empty, items: [{ ...item, retired_at: time }] } });
+  const other = { ...member, id: "other" };
+  const panel = (members: Member[], readOnly = false) => <OperationsPanel section="experiences" scope={scope} members={members}
+    revision={0} request={request as ApiRequest} readOnly={readOnly} />;
+  const { rerender } = render(panel([member, other]));
+  fireEvent.click(await screen.findByRole("button", { name: /导出问题/ }));
+  fireEvent.click(screen.getByText("发送经验给成员", { selector: "summary" }));
+  expect(screen.getByText(/这条经验已停用/)).toBeVisible();
+  const select = screen.getByLabelText("接收成员");
+  const send = screen.getByRole("button", { name: "发送此经验" });
+  expect(within(select).getByRole("option", { name: /接手成员 · worker/ })).toBeVisible();
+  fireEvent.change(select, { target: { value: member.id } });
+  for (const change of [{ task_id: "task" }, { status: "left" as const }, { channel_id: "another" }, { project_id: "different" }]) {
+    rerender(panel([{ ...member, ...change }, other]));
+    expect(within(select).getByRole("option", { name: "原选择不可用" })).toBeDisabled();
+    expect(screen.getByText(/原接收成员已不可用/)).toBeVisible();
+    expect(send).toBeDisabled();
+    fireEvent.submit(send.closest("form")!);
+  }
+  fireEvent.change(select, { target: { value: other.id } });
+  expect(send).toBeEnabled();
+  rerender(panel([other], true));
+  expect(select).toBeDisabled();
+  expect(send).toBeDisabled();
+  expect(request.mock.calls.filter(([, options]) => options?.method === "POST")).toEqual([]);
 });
 
 it("从经验面板跳回聊天并定位未加载的来源消息", async () => {
