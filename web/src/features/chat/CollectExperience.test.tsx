@@ -9,11 +9,18 @@ const items = ["用户原话", "保留列顺序", "无关讨论"].map((content, 
   id: String(index), content, sequence: index + 1, created_at: "2026-12-15T01:02:03Z",
 }));
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  localStorage.clear();
+  vi.unstubAllGlobals();
+});
+
+const receipt = (original_message_id: string) => Response.json({
+  id: "saved-" + original_message_id, project_id: "project", channel_id: "channel", original_message_id,
+});
 
 it("只收录勾选的原话，取消不保存也不产生待答", async () => {
   stubDialogMethods();
-  const save = vi.fn(async (_path: string, _options: RequestInit) => Response.json({ id: "saved" }));
+  const save = vi.fn(async (_path: string, options: RequestInit) => receipt(JSON.parse(String(options.body)).original_message_id));
   vi.stubGlobal("fetch", save);
   render(<CollectExperience message={items[1]} items={items} />);
   const open = screen.getByRole("button", { name: "收录项目经验" });
@@ -25,6 +32,7 @@ it("只收录勾选的原话，取消不保存也不产生待答", async () => {
   fireEvent.click(screen.getByRole("checkbox", { name: /用户原话/ }));
   fireEvent.click(screen.getByRole("button", { name: /确认收录/ }));
   await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  expect(await screen.findByRole("button", { name: "完成" })).toBeEnabled();
   expect(save.mock.calls.map(([path, options]) => {
     const body = JSON.parse(String(options.body));
     return [path, body.original_message_id, body.decision];
@@ -32,4 +40,58 @@ it("只收录勾选的原话，取消不保存也不产生待答", async () => {
     ["/api/v1/projects/project/project-experiences", "0", "用户原话"],
     ["/api/v1/projects/project/project-experiences", "1", "保留列顺序"],
   ]);
+});
+
+it("中途被拒绝时锁住成功项，保留待选范围，重试从未保存的原话开始", async () => {
+  stubDialogMethods();
+  const save = vi.fn().mockResolvedValueOnce(receipt("0"))
+    .mockResolvedValueOnce(Response.json({ error: { message: "没有权限" } }, { status: 403 }))
+    .mockResolvedValueOnce(receipt("1")).mockResolvedValueOnce(receipt("2"));
+  vi.stubGlobal("fetch", save);
+  render(<CollectExperience message={items[1]} items={items} />);
+  fireEvent.click(screen.getByRole("button", { name: "收录项目经验" }));
+  const checks = screen.getAllByRole("checkbox");
+  expect(checks[1]).toHaveFocus();
+  fireEvent.click(checks[0]);
+  fireEvent.click(checks[2]);
+  fireEvent.click(screen.getByRole("button", { name: "确认收录 3 条" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("第 2 条收录失败：没有权限");
+  expect(checks[0]).toBeDisabled();
+  expect(checks[1]).toHaveFocus();
+  expect(screen.getByRole("button", { name: "关闭，保留已收录项" })).toBeEnabled();
+  expect(screen.getByRole("status")).toHaveTextContent("已收录 1 条");
+  expect(save).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole("button", { name: "确认收录 2 条" }));
+  expect(await screen.findByRole("button", { name: "完成" })).toHaveFocus();
+  expect(save.mock.calls.map(([, init]) => JSON.parse(init.body).original_message_id)).toEqual(["0", "1", "1", "2"]);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("相同原话按来源区分，未知和错配回执都不增加成功数，保留原请求键", async () => {
+  stubDialogMethods();
+  const same = items.map(item => ({ ...item, content: "  同一段原话\n保留空白  " }));
+  const save = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(receipt("0"))
+    .mockResolvedValueOnce(receipt("1"));
+  vi.stubGlobal("fetch", save);
+  render(<CollectExperience message={same[1]} items={same} label={item => "成员" + item.id} />);
+  fireEvent.click(screen.getByRole("button", { name: "收录项目经验" }));
+  const item = screen.getByRole("checkbox", { name: /成员1.*#2/ });
+  expect(item).toBeChecked();
+  const confirm = screen.getByRole("button", { name: "确认收录 1 条" });
+  fireEvent.click(confirm);
+  expect(await screen.findByRole("alert")).toHaveTextContent("第 2 条收录结果未确认");
+  expect(screen.queryByRole("status")).toBeNull();
+  fireEvent.click(item);
+  expect(confirm).toBeDisabled();
+  expect(screen.getByRole("alert")).toHaveTextContent("结果未确认");
+  fireEvent.click(item);
+  fireEvent.click(confirm);
+  await screen.findByText(/回执与原消息不符/);
+  expect(screen.queryByRole("status")).toBeNull();
+  fireEvent.click(confirm);
+  await screen.findByRole("button", { name: "完成" });
+  const keys = save.mock.calls.map(([, init]) => new Headers(init.headers).get("Idempotency-Key"));
+  expect(keys[0]).toBeTruthy();
+  expect(keys).toEqual([keys[0], keys[0], keys[0]]);
+  expect(save.mock.calls.map(([, init]) => JSON.parse(init.body).decision)).toEqual(same.map(item => item.content));
 });

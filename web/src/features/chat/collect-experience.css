@@ -2,42 +2,57 @@
   width: min(32rem, calc(100vw - 32px));
 }
 .collect-experience .ui-dialog-body {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 12px;
-  align-content: start;
+  padding-block: 14px;
 }
 .collect-hint {
-  color: var(--color-muted);
-  font-size: var(--text-compact);
+  color: var(--color-secondary);
+  font-size: var(--text-small);
+  line-height: 1.55;
 }
+.collect-hint span { color: var(--color-text); }
 .collect-sources {
-  display: grid;
-  gap: 4px;
+  flex: auto;
+  min-height: 44px;
   max-height: 50dvh;
-  overflow: auto;
+  margin-inline: -8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 .collect-sources label {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
-  padding: 8px 10px;
+  padding: 8px;
   border-radius: var(--radius-sm);
-  background: var(--color-surface);
-  border: var(--border-rule);
   cursor: pointer;
-  transition: background-color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease);
+  transition: background-color var(--motion-fast) var(--motion-ease);
 }
-.collect-sources label:hover {
-  background: var(--color-raised);
-  border-color: var(--color-rule-strong);
-}
-.collect-sources label:has(:checked) {
-  background: var(--color-brand-soft);
-}
+.collect-sources label:has(:enabled):hover { background: var(--color-hover); }
+.collect-sources label:has(:checked) { background: var(--color-brand-soft); }
+.collect-sources label:has(:disabled) { cursor: default; }
+.collect-sources label[data-saved=true] { color: var(--color-secondary); background: transparent; }
+.collect-sources label[data-failed=true] { box-shadow: inset 2px 0 var(--color-danger); }
 .collect-sources span {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   min-width: 0;
   font-size: var(--text-small);
+  line-height: 20px;
 }
-.collect-sources input { flex: none; }
+.collect-sources small {
+  display: block;
+  font-size: var(--text-meta);
+  color: var(--color-secondary);
+}
+.collect-sources input { flex: none; margin-block-start: 3px; }
+.collect-experience .ui-dialog-footer { flex-wrap: wrap; }
+.collect-experience [role=status] { margin-right: auto; color: var(--color-secondary); font-size: var(--text-compact); }
+.collect-experience [role=alert] { max-height: 18dvh; flex: none; overflow: auto; overflow-wrap: anywhere; }
+@media (width < 31rem) {
+  .collect-experience .ui-dialog-footer { padding-inline: 12px; }
+  .collect-experience [role=status] { width: 100%; }
+}

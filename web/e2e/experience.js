@@ -60,6 +60,6 @@ async page => {
   await page.screenshot({ path: "collect-experience.png" });
   await dialog.getByRole("button", { name: /确认收录/ }).click();
   await dialog.getByText(/已收录 2 条/).waitFor();
-  await dialog.getByRole("button", { name: "关闭" }).click();
+  await dialog.getByRole("button", { name: "完成" }).click();
   return "experience-e2e passed";
 }

@@ -648,7 +648,7 @@ export function Chat({
             const actions = <MessageActions
               feedback={copyFeedback?.id === message.id ? copyFeedback.text : ""}
               onCopy={() => void copyMessage(message.id, message.content)}
-              extra={!readOnly && <CollectExperience message={message} items={feed.items} />}
+              extra={!readOnly && <CollectExperience message={message} items={feed.items} label={label} />}
               onSync={syncAction}
               onReply={replyAction} />;
             if (message.source_kind === "platform" && message.sender_id !== "platform" && !decision) {
@@ -949,7 +949,7 @@ export function Chat({
     }} />}
     {preview && <FilePreview reference={preview} onClose={() => setPreview(undefined)} />}
     {messageMenu && <ContextMenu key={messageMenu.id} x={messageMenu.x} y={messageMenu.y} label="消息操作" groups={messageMenu.groups} onClose={() => setMessageMenu(null)} />}
-    {collectMessage && createPortal(<ExperienceSelection message={collectMessage} items={feed.items} close={() => setCollectMessage(undefined)} />, document.body)}
+    {collectMessage && createPortal(<ExperienceSelection message={collectMessage} items={feed.items} label={label} close={() => setCollectMessage(undefined)} />, document.body)}
   </div>;
 }
 

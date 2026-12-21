@@ -9,7 +9,10 @@ async page => {
     await menu.getByLabel("子区名称", { exact: true }).fill(title);
     await menu.getByRole("combobox", { name: "负责人" }).selectOption({ label: owner });
     await button(menu, "创建并开始").click();
-    await area.getByText(owner + " · 已完成").waitFor();
+    const current = area.locator(".subarea-current");
+    await current.locator(".subarea-current-owner").filter({ hasText: owner }).waitFor();
+    await current.filter({ hasText: /已完成$/ }).waitFor();
+    if (await current.getAttribute("data-tip") !== "负责人 " + owner + " · 已完成") throw Error("子区负责人或状态不符");
   };
   await page.setViewportSize({ width: 1440, height: 900 });
   await button(page, "测试").click();
@@ -30,7 +33,7 @@ async page => {
   const collection = page.getByRole("dialog", { name: "收录项目经验" });
   await button(collection, "确认收录 1 条").click();
   await collection.getByText("已收录 1 条项目经验", { exact: true }).waitFor();
-  await button(collection, "关闭").click();
+  await button(collection, "完成").click();
   await button(area, "返回主频道").click();
   await timeline.getByText(/已完成.*已核对旧版表头/).waitFor();
   await checkBackground();
