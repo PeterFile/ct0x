@@ -210,6 +210,53 @@ it("明细按游标翻页保持服务端总数，不给压缩汇总伪造调用�
   expect(screen.queryByText("上一页")).toBeNull();
 });
 
+it("下滚时保留生效日期、成员路径与总量，原条件可见就收起，未应用草稿不替换范围", async () => {
+  let scrolled!: (value: boolean) => void;
+  const disconnect = vi.fn();
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(listener: (entries: Partial<IntersectionObserverEntry>[]) => void) {
+      scrolled = value => listener([{ isIntersecting: !value, boundingClientRect: new DOMRect(0, value ? -10 : 0, 10, 10) }]);
+    }
+    observe() {}
+    disconnect = disconnect;
+  });
+  try {
+    const load = vi.fn(async () => ({ ...report, rankings: { member: [share("m3", "小雨", { project_name: "结算", channel_name: "日常" })] } }));
+    const request = vi.fn((url: string) => url.endsWith("/budgets") ? Promise.resolve({ limits: [], rates: [], pending: [] }) : load());
+    const { unmount } = render(<div className="ws-global">
+      <WorkspaceUsage context={{ revision: 0, members: [], request: request as ApiRequest }} />
+    </div>);
+    fireEvent.click(await screen.findByRole("button", { name: /小雨/ }));
+    await screen.findByRole("group", { name: "累计用量" });
+    const start = screen.getByLabelText("开始日期") as HTMLInputElement;
+    const from = start.value;
+    fireEvent.change(start, { target: { value: "2001-01-01" } });
+    expect(screen.queryByRole("button", { name: /返回用量筛选/ })).toBeNull();
+    act(() => scrolled(true));
+    const current = screen.getByRole("button", { name: /返回用量筛选.*结算 \/ 日常 \/ 小雨.*2,000 Token/ });
+    expect(current).toHaveTextContent(from);
+    expect(current).not.toHaveTextContent("2001-01-01");
+    fireEvent.click(current);
+    expect(start).toHaveFocus();
+    expect(start).toHaveValue("2001-01-01");
+    act(() => scrolled(false));
+    expect(screen.queryByRole("button", { name: /返回用量筛选/ })).toBeNull();
+    expect(load).toHaveBeenCalledTimes(2);
+    unmount();
+    expect(disconnect).toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("宽数字按原精度和字段保留，可在窄栏占一整行", async () => {
+  openUsage(async () => ({ ...report, totals: { ...totals, input: 16537433203783, actual_usd: 30579840644.00306 } }));
+  const group = within(await screen.findByRole("group", { name: "累计用量" }));
+  expect(group.getByText("16,537,433,203,783").parentElement).toHaveAttribute("data-long", "true");
+  expect(group.getByText("实际费用").parentElement).toHaveAttribute("data-long", "true");
+  expect(group.getByText("输出").parentElement).not.toHaveAttribute("data-long");
+});
+
 it("过期响应不覆盖新筛选，日期范围错误阻止请求，失败后可重试", async () => {
   let release!: (value: UsageReport) => void;
   const delayed = new Promise<UsageReport>(resolve => { release = resolve; });

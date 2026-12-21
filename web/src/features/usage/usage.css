@@ -13,7 +13,43 @@
 .usage { gap: 20px; }
 .usage-query, .usage-report { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
 .usage-query { gap: var(--space-2); }
-.usage .usage-current { display: none; }
+.usage .usage-current {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  gap: 2px;
+  width: 100%;
+  height: 52px;
+  padding: 0;
+  position: sticky;
+  top: calc(-1 * var(--settings-inset-top));
+  z-index: var(--layer-heading);
+  margin-block-end: calc(-52px - var(--space-4));
+  background: var(--color-panel);
+  border: 0;
+  border-bottom: var(--border-rule);
+  border-radius: 0;
+  font-size: var(--text-meta);
+  line-height: 1.5;
+  font-weight: var(--weight-normal);
+  color: var(--color-secondary);
+  text-align: start;
+}
+.usage .usage-current:hover:not(:disabled) { background: var(--color-control-hover); }
+.usage .usage-current:focus-visible { outline-offset: -2px; }
+.usage-current > span { display: flex; align-items: baseline; gap: 6px; min-width: 0; white-space: nowrap; }
+.usage-current > span:first-child { justify-content: space-between; color: var(--color-text); }
+.usage-current strong { margin-inline-start: auto; color: var(--color-heading); }
+.usage-current .usage-back { color: var(--color-link); }
+.usage-current .usage-scope { min-width: 0; display: flex; gap: 3px; }
+.usage-scope span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.usage-scope span:last-child { flex: none; max-width: 100%; }
+@container operations (width > 740px) {
+  .usage .usage-current:not(:focus) { display: none; }
+}
+@container operations (width <= 740px) {
+  .usage-report :is(button, select, summary, [tabindex]) { scroll-margin-block-start: 60px; }
+}
 .usage .usage-error { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); color: var(--color-danger); }
 .usage-error span { flex: 1 1 16rem; }
 .usage-error button { min-height: var(--control-height-sm); }
@@ -192,6 +228,10 @@ details[open] > summary .usage-limits { display: none; }
   .usage-numbers dd, .usage-costs dd { margin: 0 0 0 auto; font-size: var(--text-compact); }
   .usage-costs .usage-unreported { grid-column: 1 / -1; justify-content: flex-start; }
   .usage-costs .usage-unreported dd { margin: 0; }
+}
+@container usage-facts (width < 21rem) {
+  .usage-overview strong[data-long] { font-size: var(--text-title); }
+  .usage-numbers > [data-long], .usage-costs > [data-long] { grid-column: 1 / -1; }
 }
 @container usage-facts (width < 17rem) {
   .usage-numbers > div { display: block; }
@@ -436,36 +476,11 @@ details[open] > summary .usage-limits { display: none; }
   .usage-presets { max-width: 100%; width: 100%; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .usage-presets button { padding: 0; font-size: var(--text-meta); white-space: nowrap; }
   .usage-dates form { width: 100%; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto; gap: 4px; }
-  .usage .usage-current {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-    padding: 0;
-    width: 100%;
-    position: sticky;
-    top: calc(-1 * var(--settings-inset-top));
-    z-index: var(--layer-heading);
-    height: var(--control-height);
-    min-height: var(--control-height);
-    margin-block-end: calc(-1 * (var(--control-height) + var(--space-4)));
-    background: var(--color-panel);
-    border: 0;
-    border-bottom: var(--border-rule);
-    border-radius: 0;
-    font-size: var(--text-meta);
-    color: var(--color-text);
-  }
-  .usage .usage-current:hover { background: var(--color-control-hover); }
-  .usage .usage-current:focus-visible { outline-offset: -2px; }
-  .usage-current span:first-child { white-space: nowrap; }
-  .usage-current span:nth-child(2) { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .usage-current svg { flex: none; transform: rotate(180deg); color: var(--color-muted); }
-  .usage-report :is(button, select, summary) { scroll-margin-block-start: 52px; }
   .usage-dates input { padding-inline: 6px; font-size: var(--text-meta); }
   .usage-dates form button { padding-inline: 8px; }
   .usage-record { grid-template-columns: minmax(0, 1fr); }
   .usage-record details > summary { align-items: start; }
+  .usage-subject :is(strong, small) { text-wrap: balance; }
   .usage-record > .usage-link { margin-top: 0; justify-self: start; }
   .usage-record > .usage-link { min-height: var(--control-height); }
 }
@@ -482,7 +497,6 @@ details[open] > summary .usage-limits { display: none; }
   .usage-presets { height: 52px; }
   .usage-presets button, .usage-dates input, .usage-dates form button[type=submit],
   .usage-filters button, .usage-error button, .usage-report .button-row button { min-height: 44px; }
-  .usage .usage-current { height: 44px; margin-block-end: calc(-44px - var(--space-4)); }
   .ops .usage-record .usage-link, .ops .usage-record .usage-time, .ops .usage-record details > summary,
   .ops .session-detail .session-usage > details > summary { min-height: 44px; }
 }
