@@ -53,7 +53,7 @@ async function openWorktreeReview(
   const tasks = channel + "/tasks";
   const path = tasks + "/task";
   const endpoint = project + "/attempts/attempt";
-  const task = { id: "task", title: "修复导出", kind: "coding", status: "completed", revision: 3 };
+  const task = { ...channelScope, id: "task", title: "修复导出", kind: "coding", status: "completed", revision: 3 };
   const attempt = { ...channelScope, id: "attempt", state: "succeeded", task_revision: 3,
     worktree: { state: "active", path: "/private/worktrees/hidden", base_commit: "hidden-base-commit" } };
   const paneRequest = stub({
@@ -123,7 +123,7 @@ function discardAttempt(state: Attempt["state"] = "succeeded"): Attempt {
 async function showDiscardAttempts(attempts: Attempt[], routes: Parameters<typeof stub>[0] = {}) {
   const tasks = channel + "/tasks";
   const path = tasks + "/task";
-  const task = { id: "task", title: "修复导出", kind: "coding", status: "completed", revision: 3 };
+  const task = { ...channelScope, id: "task", title: "修复导出", kind: "coding", status: "completed", revision: 3 };
   const request = stub({
     ["GET " + tasks]: { ...empty, items: [task] },
     ["GET " + path]: task,
@@ -222,7 +222,7 @@ describe("运维面板出站请求", () => {
   it("上一轮失败后可为编码任务重新启动执行", async () => {
     const tasks = channel + "/tasks";
     const path = tasks + "/task";
-    const task = { id: "task", title: "修复导出", kind: "coding", status: "failed", revision: 3, active_attempt_id: "previous", startable: true };
+    const task = { ...channelScope, id: "task", title: "修复导出", kind: "coding", status: "failed", revision: 3, active_attempt_id: "previous", startable: true };
     const request = stub({
       ["GET " + tasks]: { ...empty, items: [task] },
       ["GET " + path]: task,
