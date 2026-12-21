@@ -1,8 +1,132 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { SkillSnapshot } from "../../api/types";
 import OperationsPanel from ".";
 import type { ApiRequest } from "./shared";
+import { createSkillDrafts } from "./skill-draft";
+
+it("后台刷新同一草稿时保持展开和原选择，重新核实前不允许提升，换版后清空许可", async () => {
+  const scope = { project_id: "p", channel_id: "topic" };
+  const draft = { ...scope, id: "s", name: "audit", source: "project_draft", content: "核对原文", content_sha256: "first" };
+  let complete!: (result: typeof draft) => void;
+  const pending = new Promise<typeof draft>(resolve => { complete = resolve; });
+  let revision = 0;
+  const request = vi.fn(async (url: string) => {
+    if (!url.includes("/skills/s?")) return { items: [draft] };
+    return revision === 0 ? draft : revision === 1 ? pending : { ...draft, content_sha256: "second", content: "已替换" };
+  });
+  const panel = () => <OperationsPanel section="skills" scope={scope} members={[]} revision={revision} request={request as ApiRequest} />;
+  const { rerender } = render(panel());
+  fireEvent.click(await screen.findByRole("button", { name: "audit · 项目草稿" }));
+  fireEvent.click(await screen.findByText("提升为全局技能"));
+  const check = screen.getByRole("checkbox");
+  fireEvent.click(check);
+  revision++;
+  rerender(panel());
+  expect(check).toBeVisible();
+  expect(check).toBeDisabled();
+  const action = screen.getByRole("button", { name: "确认提升" });
+  expect(action).toBeDisabled();
+  fireEvent.submit(action.closest("form")!);
+  await act(async () => complete(draft));
+  expect(check).toBeEnabled();
+  expect(check).toBeChecked();
+  expect(action).toBeEnabled();
+  revision++;
+  rerender(panel());
+  await screen.findByText("已替换");
+  expect(check).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText("提升为全局技能"));
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
+  expect(request.mock.calls.filter(([url]) => url === "/api/v1/skills")).toHaveLength(0);
+});
+
+it("频道分开保留未提交名称与原文，切回后核对回执和新快照读取错误", async () => {
+  const drafts = createSkillDrafts();
+  const scope = { project_id: "p", channel_id: "topic" };
+  const path = "/api/v1/skills";
+  const content = "---\nname: audit\ndescription: 核查\n---\n  核对第一行。\n\n\t保留格式。\n";
+  const saved = { ...scope, id: "one", name: "audit", content: "  核对第一行。\n\n\t保留格式。\n", source: "project_draft" };
+  let complete!: (result: typeof saved) => void;
+  const received = new Promise<typeof saved>(done => { complete = done; });
+  let detail = false;
+  const request = vi.fn(async (url: string, options?: Parameters<ApiRequest>[1]) => {
+    if (options?.method === "POST") return received;
+    if (url.startsWith(path + "/one?")) {
+      if (!detail) throw new Error("未读取");
+      return saved;
+    }
+    return { items: [] };
+  });
+  const panel = (channel: string) => <OperationsPanel section="skills" scope={{ ...scope, channel_id: channel }}
+    taskChannelName={channel} skillDrafts={drafts} members={[]} revision={0} request={request as ApiRequest} />;
+  const view = render(panel("topic"));
+  const edit = () => fireEvent.click(screen.getByRole("button", { name: "新建技能草稿" }));
+  const field = (name: string) => screen.getByRole("textbox", { name });
+  const save = () => screen.getByRole("button", { name: "保存频道技能草稿" });
+  const writes = () => request.mock.calls.filter(([, options]) => options?.method === "POST");
+  edit();
+  fireEvent.change(field("技能名称"), { target: { value: "  audit " } });
+  fireEvent.change(field("SKILL.md 正文"), { target: { value: content } });
+  expect(screen.getByRole("heading", { name: /新建技能草稿.*尚未提交/ })).toBeVisible();
+  view.rerender(panel("another"));
+  edit();
+  expect(field("技能名称")).toHaveValue("");
+  expect(field("SKILL.md 正文")).toHaveValue("");
+  fireEvent.change(field("技能名称"), { target: { value: "second" } });
+  view.rerender(panel("topic"));
+  edit();
+  expect(field("SKILL.md 正文")).toHaveValue(content);
+  fireEvent.compositionStart(field("技能名称"));
+  fireEvent.submit(save().closest("form")!);
+  expect(writes()).toHaveLength(0);
+  fireEvent.compositionEnd(field("技能名称"));
+  fireEvent.click(save());
+  expect(save()).toBeDisabled();
+  expect(field("SKILL.md 正文")).toBeDisabled();
+  expect(screen.getByText(/保存频道技能草稿，等待回执/)).toHaveTextContent("audit · #topic");
+  expect(screen.queryByText("技能草稿已保存。")).toBeNull();
+  fireEvent.submit(save().closest("form")!);
+  expect(writes()).toEqual([[path, { method: "POST", body: { ...scope, name: "audit", content } }]]);
+  complete(saved);
+  expect(await screen.findByText("技能草稿已保存。")).toBeVisible();
+  const retry = await screen.findByRole("button", { name: "重新读取技能快照" });
+  detail = true;
+  fireEvent.click(retry);
+  expect((await screen.findByLabelText("技能正文")).textContent).toBe(saved.content);
+  expect(writes()).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "返回技能列表" }));
+  edit();
+  expect(field("技能名称")).toHaveValue("");
+  view.rerender(panel("another"));
+  edit();
+  expect(field("技能名称")).toHaveValue("second");
+});
+
+it("直接提交不能越过全局授权，归档再恢复必须重新核对", async () => {
+  const scope = { project_id: "p", channel_id: "topic" };
+  const draft = { ...scope, id: "a", name: "audit", source: "project_draft", content: "", content_sha256: "hash" };
+  const request = vi.fn(async (path: string, options?: Parameters<ApiRequest>[1]) => {
+    if (options?.method === "POST") return { ...draft, id: "global", source: "user" };
+    return path.includes("/skills/a?") ? draft : { items: [draft] };
+  });
+  const panel = (readOnly: boolean) => <OperationsPanel section="skills" scope={scope} readOnly={readOnly}
+    archivedScope={readOnly ? "channel" : undefined} members={[]} revision={0} request={request as ApiRequest} />;
+  const { rerender } = render(panel(false));
+  fireEvent.click(await screen.findByRole("button", { name: "audit · 项目草稿" }));
+  fireEvent.click(await screen.findByText("提升为全局技能"));
+  const submit = () => screen.getByRole("button", { name: "确认提升" });
+  fireEvent.submit(submit().closest("form")!);
+  fireEvent.click(screen.getByRole("checkbox"));
+  rerender(panel(true));
+  fireEvent.click(screen.getByText("提升为全局技能"));
+  expect(submit()).toBeDisabled();
+  rerender(panel(false));
+  fireEvent.click(screen.getByText("提升为全局技能"));
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
+  fireEvent.click(submit());
+  await waitFor(() => expect(request.mock.calls.filter(([, op]) => op?.method === "POST")).toHaveLength(0));
+});
 
 it("全局可按关键字查快照，空范围和未命中分开，草稿入口说明按需展开", async () => {
   const read = vi.fn(async () => ({ items: [] }));

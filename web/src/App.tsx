@@ -4,7 +4,7 @@ import { api, channelPath, pendingWrites, projectPath, readLocal, request, strea
 import type { Write } from "./api/client";
 import { eventKey, useEvents } from "./api/events";
 import { useCatalog, useQuery } from "./api/queries";
-import type { AgentProfile, AnswerInput, Channel, Decision, EventType, InboxChannel, Member, Message, MessageResult, Project, ProviderStatus, Scope, ScopeDeleteReceipt, Task, Workspace } from "./api/types";
+import type { AgentProfile, AnswerInput, Channel, Decision, EventType, InboxChannel, Member, Message, MessageResult, Project, ProviderStatus, Scope, ScopeDeleteReceipt, SkillInput, Task, Workspace } from "./api/types";
 import { MemberIdentities } from "./Avatar";
 import { MemberActivity } from "./features/members/MemberActivity";
 import { MemberWork, MemberWorkPanel, MemberWorkTitle } from "./features/members/MemberWork";
@@ -31,6 +31,7 @@ import { AgentDirectory } from "./features/members/ModelFields";
 import OperationsPanel from "./features/operations";
 import type { PanelContext } from "./features/operations/shared";
 import { hasTaskContent, useTaskDrafts } from "./features/operations/task-draft";
+import { createSkillDrafts } from "./features/operations/skill-draft";
 import { Journal } from "./features/workspace/Journal";
 import { ProjectTree } from "./features/workspace/ProjectTree";
 
@@ -137,6 +138,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const chatUploads = useChatUploads();
   const [composerPositions] = useState(() => new Map<string, ComposerPosition>());
   const taskDrafts = useTaskDrafts();
+  const [skillDrafts] = useState(createSkillDrafts);
   const [focusedDecision, setFocusedDecision] = useState<Pick<Decision, "id" | "version">>();
   const [inbox, setInbox] = useState<{ focused?: Pick<Decision, "id" | "version">; prior: Element | null }>();
   const [origins, setOrigins] = useState<{
@@ -543,6 +545,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }
 
   function onRecovered(write: Write, result: unknown) {
+    if (write.method === "POST" && write.path === api + "/skills" && result) skillDrafts.clear(write.body as SkillInput);
     if (write.method === "POST" && /\/(delegations|handbacks)$/.test(write.path) && result) {
       taskDrafts.clearCollaboration(write.path, write.body);
     }
@@ -653,7 +656,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     } : undefined}
     changesAccessRevision={projectRevision + channelRevision}
     messageRevision={operations === "tasks" ? revision("message", scope) : undefined}
-    taskDrafts={taskDrafts} taskChannelName={channel?.name} loadingMembers={!members.data && !members.error}
+    taskDrafts={taskDrafts} skillDrafts={skillDrafts} taskChannelName={channel?.name} loadingMembers={!members.data && !members.error}
     taskDraftTarget={primarySubareaId ? activeTask?.title ?? "当前子区" : channel?.name}
     decisionSummary={decisionSummary} readOnly={!page && scopeArchived}
     onDiscussTask={path && operations === "tasks" && !scopeArchived ? task => {

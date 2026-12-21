@@ -1,6 +1,6 @@
 import type {
   AgentProfile, Attachment, Attempt, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult, Scope,
-  ScopeDeleteReceipt, Session, ShareExperienceInput, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
+  ScopeDeleteReceipt, Session, ShareExperienceInput, SkillInput, SkillSnapshot, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
   WorktreeApplyInput, WorktreeApplyResult,
 } from "./types";
 
@@ -9,10 +9,11 @@ export type RequestOptions = {
   body?: unknown;
   key?: string;
   signal?: AbortSignal;
+  skillChecksum?: string;
   confirmReceipt?: (value: unknown) => boolean;
 };
 export type ApiRequest = <T>(path: string, options?: RequestOptions) => Promise<T>;
-export type Write = { path: string; method: Exclude<NonNullable<RequestOptions["method"]>, "GET">; key: string; body?: unknown };
+export type Write = { path: string; method: Exclude<NonNullable<RequestOptions["method"]>, "GET">; key: string; body?: unknown; skillChecksum?: string };
 
 export function readLocal<T>(key: string, fallback: T): T {
   try {
@@ -234,6 +235,21 @@ function checkTaskStopReceipt(write: Write, result: unknown) {
   }
 }
 
+function checkSkillReceipt(write: Write, result: unknown) {
+  if (write.method !== "POST" || write.path !== api + "/skills") return;
+  const body = write.body as SkillInput | undefined;
+  const snapshot = result as SkillSnapshot | undefined;
+  const global = !!body?.promote_from || !body?.project_id;
+  if (!body || !snapshot?.id || !snapshot.content_sha256 || !snapshot.source_uri || !snapshot.name ||
+      (write.skillChecksum && snapshot.content_sha256 !== write.skillChecksum) ||
+      (body.name && snapshot.name !== body.name) || snapshot.id === body.promote_from ||
+      snapshot.source !== (global ? "user" : "project_draft") ||
+      (snapshot.project_id ?? "") !== (global ? "" : body.project_id) ||
+      (snapshot.channel_id ?? "") !== (global ? "" : body.channel_id ?? "")) {
+    throw new ApiError(0, { code: "unavailable", message: "技能快照与原请求不符，请在「写入待确认」核对。" });
+  }
+}
+
 function checkExperienceDelivery(write: Write, result: unknown) {
   if (write.method !== "POST" || !/^\/api\/v1\/projects\/[^/]+\/project-experiences\/[^/]+\/share$/.test(write.path)) return;
   const body = write.body as ShareExperienceInput | undefined;
@@ -278,10 +294,12 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   if (method === "GET") return fetchJSON<T>(path, options);
   const previous = key ? pendingWrites().find(item => item.key === key)
     : pendingWrites().find(item => item.path === path && item.method === method && JSON.stringify(item.body) === JSON.stringify(body));
-  if (previous && (previous.path !== path || previous.method !== method || JSON.stringify(previous.body) !== JSON.stringify(body))) {
+  if (previous && (previous.path !== path || previous.method !== method || JSON.stringify(previous.body) !== JSON.stringify(body) ||
+      previous.skillChecksum && options.skillChecksum && previous.skillChecksum !== options.skillChecksum)) {
     return Promise.reject(new ApiError(409, { code: "conflict", message: "请求与原写入不一致，请重试原请求。" }));
   }
   const write: Write = previous ?? { path, method, key: key || crypto.randomUUID(), body };
+  if (options.skillChecksum && path === api + "/skills") write.skillChecksum = options.skillChecksum;
   const active = inFlight.get(write.key);
   if (active) return active as Promise<T>;
   record(write);
@@ -295,6 +313,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     checkTaskStopReceipt(write, value);
     checkCompactionReceipt(write, value);
     checkExperienceDelivery(write, value);
+    checkSkillReceipt(write, value);
     checkAttemptReceipt(write, value);
     if (options.confirmReceipt && !options.confirmReceipt(value)) {
       throw new ApiError(0, { code: "unavailable", message: "回执与原请求不符，请核对写入结果。" });
