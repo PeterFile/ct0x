@@ -4,6 +4,7 @@ import type {
   DiscoveredAgent, PiModel, ProviderBinary, ProviderInstallations, ProviderStatus,
 } from "../../api/types";
 import { formatDateTime } from "../../ui/format";
+import { pendingWrites, request as apiRequest } from "../../api/client";
 import OperationsPanel from ".";
 import type { ApiRequest } from "./shared";
 
@@ -382,7 +383,7 @@ it("服务商只展示 Agent，同一可执行程序合并本机发现与运行�
     throw new Error(path);
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
-  const connected = within(await screen.findByRole("region", { name: "已接入" }));
+  const connected = within(await screen.findByRole("region", { name: "已安装的受管 Agent" }));
   expect(connected.getAllByRole("button")).toHaveLength(1);
   expect(connected.getByRole("button", { name: /^Codex/ })).toBeVisible();
 
@@ -476,4 +477,89 @@ it("本机发现失败时仍保留既有运行器展示", async () => {
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
   expect(await screen.findByRole("button", { name: /^Codex/ })).toBeVisible();
   expect(screen.getByRole("alert")).toHaveTextContent("本机发现加载失败：扫描超时");
+});
+
+it("主来源失败时继续列出已读取的程序，按来源独立恢复，不重新检测", async () => {
+  const root = "/api/v1/providers";
+  const ready = new Set<string>();
+  const request = vi.fn(async (path: string) => {
+    if (path === root + "/discovered") return [{ id: "cli", name: "本机工具", installed: true }];
+    if (!ready.has(path)) throw { problem: { message: path === root ? "状态未知" : "目录不可读" } };
+    return path === root ? [codex] : [];
+  });
+  render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  const tool = await screen.findByRole("button", { name: "本机工具" });
+  expect(tool).toHaveAccessibleDescription("暂未接入工作区运行");
+  expect(screen.getByText("服务商状态加载失败：状态未知")).toBeVisible();
+  expect(screen.getByText("安装候选加载失败：目录不可读")).toBeVisible();
+  ready.add(root);
+  fireEvent.click(screen.getByRole("button", { name: "重新读取服务商状态" }));
+  expect(await screen.findByRole("button", { name: /^Codex/ })).toBeVisible();
+  expect(screen.getByRole("alert")).toHaveTextContent("目录不可读");
+  ready.add(root + "/candidates");
+  fireEvent.click(screen.getByRole("button", { name: "重新读取安装候选" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(request.mock.calls.map(([url]) => url)).toEqual([
+    root, root + "/candidates", root + "/discovered", root, root + "/candidates",
+  ]);
+});
+
+it("按连通和登录优先级各留一个状态，版本不兼容只说一次，保留别名搜索和返回焦点", async () => {
+  const cases = [
+    ["available", "logged_out", "可用"], ["limited", "logged_out", "未登录"],
+    ["limited", "logged_in", "受限"], ["unavailable", "logged_in", "不可用"], ["unchecked", "logged_in", "已登录"],
+  ];
+  const rows = cases.map(([connectivity, account], i) => ({ ...codex, connectivity, account, name: "工具" + i, id: "tool" + i }));
+  const request = async (path: string) => path === "/api/v1/providers" ? [...rows, { ...codex, install: "incompatible" }] : [];
+  render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  const group = await screen.findByRole("region", { name: "已安装的受管 Agent" });
+  expect(within(group).getByRole("heading")).toHaveTextContent("已安装的受管 Agent 5");
+  for (const [i, row] of within(group).getAllByRole("button").entries()) {
+    expect(row.querySelector(".ops-provider-mark")).toHaveTextContent(cases[i][2]);
+    expect(within(row).getAllByText(cases[i][2])).toHaveLength(1);
+  }
+  const search = screen.getByRole("searchbox", { name: "查找服务商" });
+  fireEvent.change(search, { target: { value: " chatGPT " } });
+  expect(screen.getByRole("status")).toHaveTextContent("显示 1 项，共 6 项");
+  fireEvent.click(screen.getByRole("button", { name: "Codex 版本不兼容" }));
+  expect(screen.getByRole("region", { name: "服务商详情" })).toHaveFocus();
+  fireEvent.click(detail().getByText("返回服务商列表"));
+  expect(screen.getByRole("button", { name: "Codex 版本不兼容" })).toHaveFocus();
+  expect(screen.getByRole("searchbox")).toHaveValue(" chatGPT ");
+});
+
+it("重检只在按下后提交一次，未获有效记录时等待原请求核对，空记录也是有效回执", async () => {
+  const path = "/api/v1/providers/reprobe";
+  let reply!: (value: Response) => void;
+  const send = vi.fn(async (url: string, _options: RequestInit) =>
+    url === path ? new Promise<Response>(resolve => { reply = resolve; }) : Response.json([]));
+  vi.stubGlobal("fetch", send);
+  try {
+    render(<OperationsPanel section="providers" revision={0} members={[]} request={apiRequest} />);
+    const button = screen.getByRole("button", { name: "重新检测本机服务商" });
+    await screen.findByText("没有服务商检测记录。");
+    expect(send).toHaveBeenCalledTimes(3);
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(button).toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent("重新检测，等待回执");
+    expect(send).toHaveBeenCalledTimes(4);
+    await act(async () => reply(Response.json([{ ...codex, id: "" }])));
+    expect(screen.getByRole("alert")).toHaveTextContent("未收到有效的本机检测记录");
+    expect(pendingWrites()).toHaveLength(1);
+    expect(send).toHaveBeenCalledTimes(4);
+    fireEvent.click(button);
+    await act(async () => reply(Response.json([])));
+    expect(screen.getByRole("status")).toHaveTextContent("已重新检测本机服务商。");
+    expect(send).toHaveBeenCalledTimes(8);
+    const posts = send.mock.calls.filter(([url]) => url === path).map(([, init]) => init);
+    expect(posts).toHaveLength(2);
+    expect(posts[0].method).toBe("POST");
+    expect(posts[0].body).toBeUndefined();
+    expect(posts[1].headers).toEqual(posts[0].headers);
+    expect(pendingWrites()).toEqual([]);
+  } finally {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  }
 });

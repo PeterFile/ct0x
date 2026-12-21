@@ -53,7 +53,7 @@ function OperationsView({ navigation, section, onClose, closeLabel, ...context }
         {onClose && <button type="button" className="icon-button" onClick={onClose} aria-label={close}
           aria-description={resource ? pageName : undefined} data-tip={resource ? "关闭" + pageName : close}><Icon name="close" /></button>}
       </div>
-      {section !== "reconcile" && write.feedback}
+      {section !== "reconcile" && section !== "providers" && write.feedback}
     </header>
     <div className="ops-body">
       {resource && context.readOnly && <p className="resource-archive" role="status">
