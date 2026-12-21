@@ -369,6 +369,7 @@
   font-variant-numeric: tabular-nums;
 }
 .ops-reconcile-controls > summary { flex-wrap: nowrap; }
+.ops-reconcile-controls[open] > summary .reconcile-preview { display: none; }
 .reconcile-caption {
   display: flex;
   align-items: baseline;

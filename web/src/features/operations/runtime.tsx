@@ -841,9 +841,13 @@ export function ReconcileControls({ attempt, write, label, onStart, onSettled, f
 
   return <details className="ops-reconcile-controls" open={!!focusRef}><summary ref={focusRef}>
     {inline ? <span className="reconcile-caption">{label}<small>核对不会重发原消息</small></span> :
-      label ?? (attempt.state === "cancel_requested" ? "核对取消请求" : "核对未知结果")}
+      label ?? <span className="reconcile-caption">
+        <span>{attempt.state === "cancel_requested" ? "核对取消请求" : "核对未知结果"}</span>
+        <small className="reconcile-preview">{attempt.state === "cancel_requested" ?
+          "先核验进程，确认停止前保留执行锁" : "先核验进程，可能直接结算并释放执行锁"}</small>
+      </span>}
   </summary><section>
-    <p className="reconcile-impact">进程已停止且无需复核变更时，一级核验通过将结算本次运行并释放执行锁。{!inline && "原消息不会重发。"}</p>
+    <p className="reconcile-impact">进程已停止且无需复核变更时，一级核验通过将结算本次运行并释放执行锁。有原生执行变更时需再确认。{!inline && "原消息不会重发。"}</p>
     {attempt.state === "cancel_requested" && <p>服务端确认进程已停止前会保留执行锁。</p>}
     <details><summary>进程诊断</summary><Facts rows={[
       ["进程号 PID", attempt.process.pid], ["进程组号 PGID", attempt.process.pgid],

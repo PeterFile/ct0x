@@ -480,7 +480,8 @@ describe("运维面板出站请求", () => {
     render(<OperationsPanel section="reconcile" revision={0} members={[]} request={request as ApiRequest} />);
     const held = await screen.findByText("缺少可核验的进程身份，已有执行锁会保留。");
     expect(within(held.closest("article") as HTMLElement).queryByText("核对未知结果")).toBeNull();
-    fireEvent.click(await screen.findByText("核对未知结果"));
+    expect(await screen.findByText("先核验进程，可能直接结算并释放执行锁")).toBeVisible();
+    fireEvent.click(screen.getByText("核对未知结果"));
     fireEvent.click(screen.getByRole("button", { name: "一级对账 · 核验进程" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("核对原生执行变更");
     expect(screen.getByText("变更1.txt")).toBeVisible();
