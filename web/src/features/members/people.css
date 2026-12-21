@@ -346,7 +346,6 @@
   overscroll-behavior: contain;
   max-height: max(124px, 100dvh - 244px);
   padding: 3px;
-  margin-inline: -3px;
 }
 .template-results [role=group] + [role=group] {
   border-top: var(--border-rule);

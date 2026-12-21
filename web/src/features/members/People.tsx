@@ -198,21 +198,21 @@ export function MemberEditor({ initial, path, profiles, providers, catalog, onCl
         }} onChange={event => setSearch(event.target.value)} />
       {replacing && <p className="template-warning">选用模板或从空白开始会重填资料，并重置头像草稿。</p>}
       <div className="template-results">
-      {[...groups].map(([group, items]) => <div key={group} role="group" aria-label={group}>
-        {groups.size > 1 && <small>{group}</small>}
-        {items.map(item => <button type="button" key={item.id} onClick={() => selectTemplate(item)}>
-          <Avatar id={item.id} size={32} />
-          <span className="template-description">
-            <strong>{item.name}</strong>
-            {item.role && <small>{item.role}</small>}
-            <ProfileSummary profile={item} providers={providers} showId={groups.size === 1} />
-          </span>
-        </button>)}
-      </div>)}
-      {catalog?.loading ? <p role="status">正在读取模板…</p> :
-        catalog?.error ? <div role="alert">模板读取失败，{catalog.error}
-          <button className="button-link" type="button" onClick={catalog.retry}>重新读取模板</button>
-        </div> : !options.length && <p role="status">{term ? "没有匹配的模板" : "暂无可用模板"}</p>}
+        {[...groups].map(([group, items]) => <div key={group} role="group" aria-label={group}>
+          {groups.size > 1 && <small>{group}</small>}
+          {items.map(item => <button type="button" key={item.id} onClick={() => selectTemplate(item)}>
+            <Avatar id={item.id} size={32} />
+            <span className="template-description">
+              <strong>{item.name}</strong>
+              {item.role && <small>{item.role}</small>}
+              <ProfileSummary profile={item} providers={providers} showId={groups.size === 1} />
+            </span>
+          </button>)}
+        </div>)}
+        {catalog?.loading ? <p role="status">正在读取模板…</p> :
+          catalog?.error ? <div role="alert">模板读取失败，{catalog.error}
+            <button className="button-link" type="button" onClick={catalog.retry}>重新读取模板</button>
+          </div> : !options.length && <p role="status">{term ? "没有匹配的模板" : "暂无可用模板"}</p>}
       </div>
       <button type="button" onClick={() => selectTemplate()}><Icon name="plus" />从空白开始</button>
     </div>}
