@@ -554,7 +554,7 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
         </>)}
         <Data data={messages ? !loading || undefined : decisions} error={failure} label={tabs[tab]}
           retry={tab === "answered" ? receipts.retry : undefined} loading={receipts.loading}>
-          {missing && <p className="inbox-missing" role="status">未找到原版本的问题。请核对最新待答或已答回执。</p>}
+          {missing && <p className="inbox-missing" role="status">未找到原版本的问题。请查待答或已答回执。</p>}
           {!failure && !missing && sections.size === 0 && <p className="inbox-empty">{tab === "answered" && receipts.before ? "本页没有已答回执" : empty[tab]}</p>}
           {!failure && Array.from(sections, ([project, section]) => <section key={project} className="inbox-project" aria-label={section.name}>
             <h2>
