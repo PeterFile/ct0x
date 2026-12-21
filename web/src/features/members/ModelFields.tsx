@@ -1,5 +1,5 @@
 import { AccountField } from "./AccountField";
-import { createContext, useContext, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { MemberInput, ProviderModel, ProviderStatus } from "../../api/types";
 import { createPortal } from "react-dom";
 import { providerBrands } from "../operations/providerBrands";
@@ -58,7 +58,10 @@ function localHTTP(providers: ProviderStatus[], value: Selection, agent?: Agent)
 
 const warning = "HTTP 会明文传输消息和凭据，请仅使用可信的服务和网络。平台核对配置和模型 ID，无法验证服务进程身份。";
 
-export function ModelFields({ providers, initial, owner }: { providers: ProviderStatus[]; initial?: MemberInput; owner?: string }) {
+export function ModelFields({ providers, initial, owner, invalid, onApply }: {
+  providers: ProviderStatus[]; initial?: MemberInput; owner?: string; invalid?: boolean; onApply?: () => void;
+}) {
+  const errorId = useId();
   const [value, setValue] = useState<Selection>({
     agent: initial?.provider_id ?? "", model: initial?.model ?? "", level: initial?.thinking_level ?? "",
   });
@@ -72,6 +75,7 @@ export function ModelFields({ providers, initial, owner }: { providers: Provider
     <input type="hidden" name="model" value={value.model} />
     <input type="hidden" name="thinking" value={value.level} />
     <button ref={trigger} type="button" className="model-trigger" aria-haspopup="dialog" aria-expanded={open}
+      aria-invalid={invalid || undefined} aria-describedby={invalid ? errorId : undefined}
       aria-label={value.agent ? "选择 Agent 和模型，当前 " + label : label}
       onClick={() => setOpen(true)} onKeyDown={event => {
         if (event.key === "ArrowDown" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
@@ -83,11 +87,15 @@ export function ModelFields({ providers, initial, owner }: { providers: Provider
       <span>{value.agent ? label : <>选择 Agent<span className="ws-required" aria-hidden="true"> *</span><small>模型和推理可沿用默认</small></>}</span>
       <Icon name="down" size={16} />
     </button>
+    {invalid && <span id={errorId} className="people-error" role="alert">请选择 Agent。</span>}
     <AccountField key={value.agent} provider={value.agent} owner={owner} changed={!!initial?.provider_id && initial.provider_id !== value.agent} />
     {!open && localHTTP(providers, value, selected) && <p className="ui-callout" data-tone="warning">{warning}</p>}
     {open && trigger.current && createPortal(<ModelPicker anchor={trigger.current} providers={providers} initial={value} saved={initial}
       onClose={next => {
-        if (next) setValue(next);
+        if (next) {
+          setValue(next);
+          onApply?.();
+        }
         setOpen(false);
         trigger.current?.focus({ preventScroll: true });
       }} />, document.body)}

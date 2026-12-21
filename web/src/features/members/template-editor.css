@@ -1,0 +1,38 @@
+.template-editor { width: min(100%, 38rem); }
+.template-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+.template-heading h2 { color: var(--color-heading); font-size: var(--text-body); }
+.template-heading > span, .people-hint, .people-error {
+  font-size: var(--text-compact);
+  font-weight: var(--weight-normal);
+  color: var(--color-muted);
+}
+.people-error { color: var(--color-danger); }
+.template-editor > fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  min-width: 0;
+}
+.template-editor :is(input, textarea) { min-width: 0; width: 100%; }
+.template-editor fieldset:disabled :is(input, textarea, select, .model-trigger) {
+  color: var(--color-secondary);
+  opacity: 1;
+  background: transparent;
+}
+.template-editor .template-failure { font-size: var(--text-small); }
+.template-editor :is(.model-trigger, input, textarea)[aria-invalid=true] { border-color: var(--color-danger); }
+.template-editor :is([role=alert], .template-exit) { overflow-wrap: anywhere; }
+.template-exit { display: grid; gap: 10px; }
+.template-editor .button-row { gap: 6px; }
+.template-editor .button-row button { min-width: 0; }
+@media (pointer: coarse) {
+  .template-editor .button-row button { min-height: 44px; }
+}
