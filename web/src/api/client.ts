@@ -1,6 +1,7 @@
 import type {
   Attachment, Attempt, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult, Scope,
   ScopeDeleteReceipt, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
+  WorktreeApplyInput, WorktreeApplyResult,
 } from "./types";
 
 export type RequestOptions = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; key?: string; signal?: AbortSignal };
@@ -142,6 +143,16 @@ function checkAttemptReceipt(write: Write, result: unknown) {
   }
 }
 
+function checkApplyReceipt(write: Write, result: unknown) {
+  if (write.method !== "POST" || !/^\/api\/v1\/projects\/[^/]+\/attempts\/[^/]+\/apply-worktree$/.test(write.path)) return;
+  const receipt = result as WorktreeApplyResult | undefined;
+  const branch = (write.body as WorktreeApplyInput | undefined)?.new_branch;
+  if (receipt?.applied !== true || (branch && receipt.branch &&
+    receipt.branch.replace(/^refs\/heads\//, "") !== branch.replace(/^refs\/heads\//, ""))) {
+    throw new ApiError(0, { code: "unavailable", message: "尚未收到目标分支的最终合回回执。" });
+  }
+}
+
 function checkDeleteReceipt(write: Write, result: unknown) {
   if (write.method === "DELETE" && /^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/members\/[^/]+$/.test(write.path)) {
     const member = result as Member | undefined;
@@ -233,6 +244,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   record(write);
   const result = fetchJSON<T>(path, { ...write, signal }).then(value => {
     checkDeleteReceipt(write, value);
+    checkApplyReceipt(write, value);
     checkCollaborationReceipt(write, value);
     checkMessageReceipt(write, value);
     checkWorkInputReceipt(write, value);

@@ -78,7 +78,7 @@ browser resize 390 844
 snapshot
 rg -q 'region "文件差异"' "$evidence/current.yml"
 browser screenshot --filename="$evidence/worktree-review-mobile.png"
-click 'button "合回分支"'
+click 'button "选择合回方式"'
 if [[ "$mode" == "new_branch" ]]; then
   browser run-code 'async page => {
     const review = page.getByRole("dialog", { name: "审阅工作树变更" });

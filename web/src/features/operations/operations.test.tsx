@@ -102,7 +102,7 @@ const readyMerge = {
 const mergeQuery = "?revision=reviewed-revision";
 
 function previewThreeWay(dialog: ReturnType<typeof within>) {
-  fireEvent.click(dialog.getByRole("button", { name: "合回分支" }));
+  fireEvent.click(dialog.getByRole("button", { name: "选择合回方式" }));
   expect(dialog.getByLabelText("合入方式")).toHaveValue("new_branch");
   fireEvent.change(dialog.getByLabelText("合入方式"), { target: { value: "three_way" } });
 }
@@ -366,7 +366,7 @@ describe("运维面板出站请求", () => {
     const fileReads = () => request.mock.calls.filter(([path]) => path.includes("/worktree/file?")).length;
     const readsBeforeApply = fileReads();
 
-    fireEvent.click(dialog.getByRole("button", { name: "合回分支" }));
+    fireEvent.click(dialog.getByRole("button", { name: "选择合回方式" }));
     expect(request.mock.calls.some(([path]) => path.endsWith("/apply-worktree"))).toBe(false);
     fireEvent.click(dialog.getByRole("button", { name: "确认合回" }));
     expect(await dialog.findByText("已合回 master。")).toBeVisible();
@@ -389,7 +389,7 @@ describe("运维面板出站请求", () => {
     fireEvent.click(dialog.getByRole("button", { name: "重新读取变更" }));
     expect(await dialog.findByRole("alert")).toHaveTextContent("变更更新失败，仍显示上次预览：当前执行不可用。");
     expect(dialog.getByText("updated note")).toBeVisible();
-    expect(dialog.queryByRole("button", { name: "合回分支" })).toBeNull();
+    expect(dialog.queryByRole("button", { name: "选择合回方式" })).toBeNull();
     expect(dialog.queryByRole("button", { name: "复制补丁" })).toBeNull();
     expect(dialog.queryByRole("link", { name: "导出 .patch" })).toBeNull();
     unavailable = false;
@@ -413,17 +413,83 @@ describe("运维面板出站请求", () => {
       return { branch: "master", applied: true };
     });
     await dialog.findByText("first visible change");
-    fireEvent.click(dialog.getByRole("button", { name: "合回分支" }));
+    fireEvent.click(dialog.getByRole("button", { name: "选择合回方式" }));
     fireEvent.click(dialog.getByRole("button", { name: "确认合回" }));
     expect(await dialog.findByText("合回条件已变化。请重新核对当前变更。")).toBeVisible();
     expect(await dialog.findByText("newly reviewed change")).toBeVisible();
     expect(dialog.queryByRole("button", { name: "确认合回" })).toBeNull();
-    fireEvent.click(dialog.getByRole("button", { name: "合回分支" }));
+    fireEvent.click(dialog.getByRole("button", { name: "选择合回方式" }));
     fireEvent.click(dialog.getByRole("button", { name: "确认合回" }));
     expect(await dialog.findByText("已合回 master。")).toBeVisible();
     expect(request).toHaveBeenCalledWith(endpoint + "/apply-worktree", {
       method: "POST", body: { revision: "updated-preview", mode: "current", new_branch: undefined, message: "修复导出", author: reviewerAuthor },
     });
+  });
+
+  it("返回审阅保留填写项，版本变化撤回确认，重新选择后才允许新版本合回", async () => {
+    const preview = { ...advancedPreview, current_blocked: "" };
+    const apply = vi.fn(() => ({ applied: true, branch: "changed" }));
+    const { dialog } = await openWorktreeReview(() => ({ ...preview }), apply);
+    const begin = () => fireEvent.click(dialog.getByRole("button", { name: "选择合回方式" }));
+    await dialog.findByText("first visible change");
+    begin();
+    for (const name of ["提交作者", "作者邮箱", "提交说明"]) expect(dialog.getByLabelText(name)).toBeRequired();
+    fireEvent.change(dialog.getByLabelText("提交作者"), { target: { value: "修订作者" } });
+    fireEvent.change(dialog.getByLabelText("作者邮箱"), { target: { value: "  " } });
+    expect(dialog.getByRole("button", { name: "确认合回" })).toBeDisabled();
+    expect(dialog.getByText("请填写作者邮箱")).toBeVisible();
+    fireEvent.click(dialog.getByRole("button", { name: "返回审阅" }));
+    expect(dialog.getByText(/填写内容保留到关窗/)).toBeVisible();
+    begin();
+    expect(dialog.getByLabelText("提交作者")).toHaveValue("修订作者");
+    preview.revision = "new-version";
+    preview.branch = "changed";
+    fireEvent.click(dialog.getByRole("button", { name: "重新读取变更" }));
+    await dialog.findByText(/原确认已失效/);
+    expect(dialog.queryByRole("button", { name: "确认合回" })).toBeNull();
+    expect(apply).not.toHaveBeenCalled();
+    begin();
+    expect(dialog.getByLabelText("提交作者")).toHaveValue("修订作者");
+    fireEvent.change(dialog.getByLabelText("作者邮箱"), { target: { value: "new@example.invalid" } });
+    fireEvent.click(dialog.getByRole("button", { name: "确认合回" }));
+    expect(await dialog.findByText("已合回 changed。")).toBeVisible();
+    expect(apply).toHaveBeenCalledExactlyOnceWith({ method: "POST", body: {
+      revision: "new-version", mode: "current", new_branch: undefined, message: "修复导出",
+      author: { name: "修订作者", email: "new@example.invalid" },
+    } });
+  });
+
+  it.each([{ branch: "other" }, { version: "" }])("三方就绪仍需有效版本和同一分支 %o", async invalid => {
+    const apply = vi.fn();
+    const { dialog } = await openWorktreeReview(() => advancedPreview, apply, { [mergeQuery]: { ...readyMerge, ...invalid } });
+    await dialog.findByText(advancedPreview.current_blocked);
+    previewThreeWay(dialog);
+    expect(await dialog.findByRole("alert")).toHaveTextContent("目标分支或合并版本不符");
+    const restriction = dialog.getByText("直接合回当前分支的限制");
+    expect(dialog.getByText(advancedPreview.current_blocked)).not.toBeVisible();
+    fireEvent.click(restriction);
+    expect(dialog.getByText(advancedPreview.current_blocked)).toBeVisible();
+    expect(dialog.queryByLabelText("提交说明")).toBeNull();
+    expect(dialog.getByRole("button", { name: "确认合回" })).toBeDisabled();
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("无有效版本先重读，缺少最终分支名不猜为原目标", async () => {
+    const preview = { ...advancedPreview, reconcile_needed: true, revision: "", branch: "pending/target", patch: "" };
+    const apply = vi.fn(() => ({ applied: true }));
+    const { dialog } = await openWorktreeReview(() => ({ ...preview }), apply);
+    expect(await dialog.findByText(/缺少已确认版本/)).toBeVisible();
+    expect(dialog.getByText(/待核对目标分支/)).toHaveTextContent("pending/target");
+    expect(dialog.queryByRole("button", { name: "核对并完成原合回" })).toBeNull();
+    preview.revision = "prior-version";
+    fireEvent.click(dialog.getByRole("button", { name: "重新读取变更" }));
+    const button = await dialog.findByRole("button", { name: "核对并完成原合回" });
+    expect(dialog.getByText(/可能继续写入/)).toBeVisible();
+    expect(apply).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    expect(await dialog.findByText("已合回 目标分支。")).toBeVisible();
+    expect(dialog.queryByText("pending/target")).toBeNull();
+    expect(apply).toHaveBeenCalledExactlyOnceWith({ method: "POST", body: { revision: preview.revision } });
   });
 
   it("源分支变化后推荐新分支并发送编辑后的作者和提交说明", async () => {
@@ -436,7 +502,7 @@ describe("运维面板出站请求", () => {
       return { branch: "reviewed/fix", applied: true };
     });
     await dialog.findByText("first visible change");
-    fireEvent.click(dialog.getByRole("button", { name: "合回分支" }));
+    fireEvent.click(dialog.getByRole("button", { name: "选择合回方式" }));
     expect(dialog.getByLabelText("合入方式")).toHaveValue("new_branch");
     expect(dialog.getByLabelText("提交作者")).toHaveValue("仓库作者");
     expect(dialog.getByLabelText("提交说明")).toHaveValue("修复导出");
@@ -463,7 +529,7 @@ describe("运维面板出站请求", () => {
     previewThreeWay(dialog);
     const confirm = dialog.getByRole("button", { name: "确认合回" });
     expect(confirm).toBeDisabled();
-    expect(await dialog.findByText("可以将审阅变更三方合并到当前分支。")).toBeVisible();
+    expect(await dialog.findByText(/可合入.*仍需确认/)).toBeVisible();
     expect(request).toHaveBeenCalledWith(endpoint + "/worktree/three-way" + mergeQuery, { signal: expect.any(AbortSignal) });
     expect(request.mock.calls.some(([path]) => path.endsWith("/apply-worktree"))).toBe(false);
     fireEvent.change(dialog.getByLabelText("提交说明"), { target: { value: "合并后的说明" } });
@@ -527,14 +593,14 @@ describe("运维面板出站请求", () => {
     }, { [mergeQuery]: () => plan });
     await dialog.findByText(advancedPreview.current_blocked);
     previewThreeWay(dialog);
-    await dialog.findByText("可以将审阅变更三方合并到当前分支。");
+    await dialog.findByText(/可合入.*仍需确认/);
     fireEvent.click(dialog.getByRole("button", { name: "确认合回" }));
     expect(await dialog.findByText("合回条件已变化。请重新核对当前变更。")).toBeVisible();
     expect(dialog.queryByRole("button", { name: "确认合回" })).toBeNull();
     await dialog.findByText(advancedPreview.current_blocked);
     previewThreeWay(dialog);
     expect(dialog.getByRole("button", { name: "确认合回" })).toBeDisabled();
-    await dialog.findByText("可以将审阅变更三方合并到当前分支。");
+    await dialog.findByText(/可合入.*仍需确认/);
     fireEvent.click(dialog.getByRole("button", { name: "确认合回" }));
     expect(await dialog.findByText("已合回 master。")).toBeVisible();
     expect(request).toHaveBeenCalledWith(endpoint + "/apply-worktree", { method: "POST", body: expect.objectContaining({
@@ -563,7 +629,7 @@ describe("运维面板出站请求", () => {
     }), vi.fn());
     expect(await dialog.findByText("本次任务仍有待处理的工作或待核对的写入")).toBeVisible();
     expect(await dialog.findByText("second visible change")).toBeVisible();
-    expect(dialog.queryByRole("button", { name: "合回分支" })).toBeNull();
+    expect(dialog.queryByRole("button", { name: "选择合回方式" })).toBeNull();
   });
 
   it("差异与新合回权限不可用时，按已确认版本对账并展示回执", async () => {
@@ -574,15 +640,15 @@ describe("运维面板出站请求", () => {
       preview.reconcile_needed = false;
       return { branch: "master", applied: true };
     });
-    expect(await dialog.findByText("已确认的合回尚无最终回执。对账会核实合回结果。")).toBeVisible();
+    expect(await dialog.findByText("已确认的合回尚无最终回执。核对可能继续写入原目标分支，或创建原定的新分支。")).toBeVisible();
     expect(dialog.queryByText(revision)).toBeNull();
-    expect(dialog.queryByRole("button", { name: "合回分支" })).toBeNull();
+    expect(dialog.queryByRole("button", { name: "选择合回方式" })).toBeNull();
     expect(dialog.queryByRole("button", { name: "确认合回" })).toBeNull();
     expect(dialog.queryByText("当前没有文件变更。")).toBeNull();
-    fireEvent.click(dialog.getByRole("button", { name: "对账合回" }));
+    fireEvent.click(dialog.getByRole("button", { name: "核对并完成原合回" }));
     expect(await dialog.findByText("已合回 master。")).toBeVisible();
     expect(request).toHaveBeenCalledWith(endpoint + "/apply-worktree", { method: "POST", body: { revision } });
-    expect(dialog.queryByRole("button", { name: "对账合回" })).toBeNull();
+    expect(dialog.queryByRole("button", { name: "核对并完成原合回" })).toBeNull();
   });
 
   it("核对原生执行变更，版本更新时重新确认，进程失效时丢弃证据", async () => {

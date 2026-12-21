@@ -138,26 +138,110 @@
   font-size: var(--text-meta);
 }
 .worktree-review-notice { grid-column: 1 / -1; }
+.ops:has(.worktree-review-task[open]) .ops-header > .ui-callout { display: none; }
+.worktree-review-task[data-receipt=true] {
+  width: min(32rem, calc(100vw - 28px));
+  block-size: fit-content;
+  max-block-size: calc(100dvh - 28px);
+  border: var(--border-strong);
+  border-radius: var(--radius-overlay);
+}
+.worktree-review-task[data-receipt=true] .worktree-review-layout { display: contents; }
+.worktree-review-task[data-receipt=true] .worktree-review-footer {
+  min-block-size: 0;
+  max-block-size: none;
+  border-top: 0;
+}
+.worktree-review-task[data-receipt=true] .worktree-review-body { display: none; }
+.worktree-review-task[data-receipt=true] .worktree-review-stage { padding: 16px; }
+.worktree-review-task .worktree-review-stage [data-pending=true] { color: var(--color-warning); }
 .worktree-review-footer {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-3);
-  padding: 12px 20px;
+  grid-template-rows: minmax(0, 1fr) auto;
   border-top: var(--border-rule);
   max-block-size: 52dvh;
+  background: var(--color-panel);
+  color: var(--color-secondary);
+  overflow-wrap: anywhere;
+}
+.worktree-review-stage {
+  min-block-size: 0;
+  display: grid;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
   overflow: auto;
+  overscroll-behavior: contain;
+}
+.worktree-review-stage:not(:empty) {
+  padding: 12px 16px;
+  border-bottom: var(--border-rule);
+}
+.worktree-review-stage code { white-space: pre-wrap; }
+.worktree-review-footer .worktree-blocked { color: var(--color-warning); }
+.worktree-direct-reason summary { font-size: var(--text-compact); color: var(--color-secondary); cursor: pointer; }
+.worktree-direct-reason p { padding-block: 4px; }
+.worktree-review-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  gap: 8px 16px;
   background: var(--color-surface);
 }
-.worktree-review-footer > .button-row {
-  position: sticky;
-  bottom: -12px;
-  margin-inline: -20px;
-  padding: 10px 20px;
-  background: var(--color-surface);
-  border-top: var(--border-rule);
-  justify-content: flex-end;
+.worktree-read-actions, .worktree-write-actions, .worktree-patch-actions > [role=group] {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
 }
-.worktree-review-footer > .button-row:first-child { border-top: 0; padding-top: 2px; }
+.worktree-write-actions { justify-content: flex-end; }
+.worktree-write-actions small, .worktree-review-actions .worktree-copy-status {
+  font-size: var(--text-compact);
+  line-height: var(--leading-body);
+}
+.worktree-write-actions small { color: var(--color-secondary); margin-inline-end: 6px; }
+.worktree-read-actions > button, .worktree-write-actions > button { flex: none; }
+.worktree-patch-actions { position: relative; }
+.worktree-patch-actions .worktree-patch-trigger { display: none; }
+.worktree-review-actions .worktree-copy-status { color: var(--color-text); }
+.worktree-review-actions :is(button, a) { font-size: var(--text-small); }
+@media (max-width: 66rem) {
+  .worktree-patch-actions .worktree-patch-trigger { display: inline-flex; }
+  .worktree-patch-actions > [role=group] {
+    position: absolute;
+    z-index: 4;
+    left: 0;
+    bottom: calc(100% + 6px);
+    flex-direction: column;
+    align-items: stretch;
+    min-width: 136px;
+    padding: 4px;
+    gap: 2px;
+    border: var(--border-strong);
+    border-radius: var(--radius-overlay);
+    background: var(--color-floating);
+    box-shadow: var(--shadow-modal);
+  }
+  .worktree-patch-actions > [data-open=false] { display: none; }
+  .worktree-patch-actions > [role=group] :is(a, button) { justify-content: flex-start; }
+}
+@media (max-width: 46rem) {
+  .worktree-review-actions { flex-wrap: wrap; padding: 8px 12px; gap: 6px 8px; }
+  .worktree-review-stage:not(:empty) { padding: 10px 12px; }
+  .worktree-review-actions .worktree-copy-status { flex-basis: 100%; }
+  .worktree-read-actions { flex-wrap: wrap; }
+  .worktree-write-actions { margin-inline-start: auto; }
+  .worktree-review-actions :is(button, a) { padding-inline: 8px; min-height: 32px; }
+  .worktree-review-actions > .primary { margin-inline-start: auto; }
+}
+@media (max-width: 31rem) {
+  .worktree-review-actions { padding: 8px; }
+  .worktree-review-footer:has(.worktree-confirmation) { max-block-size: 59dvh; }
+  .worktree-write-actions { flex-wrap: wrap; }
+  .worktree-write-actions small { margin: 0 auto 0 4px; font-size: var(--text-compact); }
+}
 @media (max-width: 46rem) {
   .worktree-review { width: 100vw; block-size: 100dvh; max-block-size: 100dvh; border-radius: 0; border: 0; }
   .worktree-review-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
@@ -196,8 +280,8 @@
 .worktree-confirmation {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: center;
-  gap: 6px 12px;
+  align-items: end;
+  gap: 10px 16px;
 }
 .worktree-confirmation label {
   display: grid;
@@ -212,13 +296,15 @@
   color: var(--color-text);
   letter-spacing: normal;
 }
-.worktree-confirmation > p { color: var(--color-secondary); font-size: var(--text-small); }
-.worktree-commit-message, .worktree-merge-mode { grid-column: 1 / -1; }
+.worktree-confirmation label > span::after { content: " *" / ""; color: var(--color-danger); }
+.worktree-confirmation :is(label, input, textarea, select) { min-width: 0; width: 100%; }
+.worktree-confirmation > div { display: grid; gap: 4px; padding-block: 6px; }
+.worktree-commit-message { grid-column: 1 / -1; }
 @media (max-width: 31rem) {
   .worktree-confirmation { grid-template-columns: minmax(0, 1fr); }
-  .worktree-review-header, .worktree-review-footer { padding: 10px 12px; }
-  .worktree-review-footer > .button-row { bottom: -10px; margin-inline: -12px; padding: 8px 12px; }
+  .worktree-review-header { padding: 10px 12px; }
   .worktree-review-footer .worktree-commit-message textarea { min-height: 3rem; }
+  .worktree-confirmation > div { padding-block: 0; }
 }
 
 .worktree-review-task .worktree-review-header {
