@@ -62,9 +62,12 @@ async page => {
     throw Error("模板预填、成员角色或预填时的写入次数错误");
   }
   await member.fill("林晨");
+  await button(dialog, "关闭").click();
+  await button(dialog, "继续编辑").click();
+  if (await member.inputValue() !== "林晨" || writes.length !== 2) throw Error("继续编辑丢失成员资料或提前提交");
   await page.screenshot({ path: "apply-template.png" });
   const add = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith("/members"));
-  await button(dialog, "保存").click();
+  await button(dialog, "保存成员").click();
   const joined = await (await add).json();
   await panel.getByText("林晨", { exact: true }).first().waitFor();
   if (!joined.id || joined.profile_id !== profile.id || joined.name !== "林晨" || joined.role !== role ||

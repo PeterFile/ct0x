@@ -12,7 +12,7 @@
   color: var(--color-muted);
 }
 .people-error { color: var(--color-danger); }
-.template-editor > fieldset {
+:is(.template-editor, .bot-form) > fieldset {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 14px;
@@ -22,13 +22,13 @@
   min-width: 0;
 }
 .template-editor :is(input, textarea) { min-width: 0; width: 100%; }
-.template-editor fieldset:disabled :is(input, textarea, select, .model-trigger) {
+:is(.template-editor, .bot-form) > fieldset:disabled :is(input, textarea, select, .model-trigger) {
   color: var(--color-secondary);
   opacity: 1;
   background: transparent;
 }
 .template-editor .template-failure { font-size: var(--text-small); }
-.template-editor :is(.model-trigger, input, textarea)[aria-invalid=true] { border-color: var(--color-danger); }
+:is(.template-editor, .bot-form) :is(.model-trigger, input, textarea)[aria-invalid=true] { border-color: var(--color-danger); }
 .template-editor :is([role=alert], .template-exit) { overflow-wrap: anywhere; }
 .template-exit { display: grid; gap: 10px; }
 .template-editor .button-row { gap: 6px; }

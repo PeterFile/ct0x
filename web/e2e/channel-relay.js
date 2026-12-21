@@ -113,7 +113,7 @@ async page => {
     await picker.getByRole("button", { name: "应用选择" }).click();
     if (name === "Yangjian" && !(await trigger.innerText()).toLowerCase().includes("test")) throw Error("键盘未选中测试 Agent");
     if (name === "codex") await page.setViewportSize({ width: 1440, height: 900 });
-    await button("保存").click();
+    await button("保存成员").click();
     await page.getByRole("heading", { name: "添加成员" }).waitFor({ state: "hidden" });
   }
   await button("关闭详情").click();
