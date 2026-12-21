@@ -223,6 +223,9 @@ it("创建子区的草稿独立保存，指定负责人后进入新消息流", a
   fireEvent.change(composer(), { target: { value: "尚未发送" } });
   fireEvent.click(button("子区"));
   fireEvent.click(button("创建"));
+  expect(screen.getByText("#编辑")).toBeVisible();
+  expect(button("创建并开始")).toBeDisabled();
+  expect(screen.getByText("填写名称后可创建")).toBeVisible();
   fireEvent.change(screen.getByLabelText("子区名称"), { target: { value: "重排目录" } });
   fireEvent.change(screen.getByLabelText("需求"), { target: { value: "按日期排序" } });
   fireEvent.change(screen.getByLabelText("负责人"), { target: { value: "m" } });
@@ -234,6 +237,7 @@ it("创建子区的草稿独立保存，指定负责人后进入新消息流", a
   fireEvent.click(button("子区"));
   fireEvent.click(button("创建"));
   expect(screen.getByLabelText("需求")).toHaveValue("按日期排序");
+  expect(screen.getByText("未提交草稿")).toBeVisible();
   fireEvent.click(button("创建并开始"));
   await screen.findByRole("region", { name: "当前子区" });
   expect(writes).toEqual([{ url: "/api/v1/me/inbox/read", body: { channels: [{ ...scope, through_message_id: "102" }] } },
@@ -244,6 +248,78 @@ it("创建子区的草稿独立保存，指定负责人后进入新消息流", a
   expect(composer()).toHaveValue("");
   fireEvent.click(button("返回主频道"));
   expect(composer()).toHaveValue("尚未发送");
+});
+
+it("创建回执未知时区分原样重试与新草稿，返回保留筛选，归档立即恢复只读", async () => {
+  const context: SubareaContext = {
+    path, readOnly: false, members: [], tasks: tasks as Task[], questions: [], receipts: [], unread: new Map(),
+    onAnswer: vi.fn(), onOpen: vi.fn(), onRefresh: vi.fn(),
+  };
+  const calls: RequestInit[] = [];
+  vi.stubGlobal("fetch", async (_url: string, options: RequestInit) => {
+    calls.push(options);
+    throw new TypeError("断线");
+  });
+  const view = render(<Subareas context={context} onBrowse={vi.fn()} />);
+  fireEvent.click(button("子区"));
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "校对" } });
+  fireEvent.click(button("创建"));
+  const title = screen.getByLabelText("子区名称");
+  fireEvent.change(title, { target: { value: "   " } });
+  expect(button("创建并开始")).toBeDisabled();
+  fireEvent.change(title, { target: { value: "核对清单" } });
+  fireEvent.click(button("创建并开始"));
+  await screen.findByText(/再次提交将原样重试/);
+  fireEvent.click(button("重试创建并开始"));
+  await screen.findByText(/再次提交将原样重试/);
+  expect(calls).toHaveLength(2);
+  expect(calls[0].body).toBe(calls[1].body);
+  expect(new Headers(calls[0].headers).get("Idempotency-Key")).toBe(new Headers(calls[1].headers).get("Idempotency-Key"));
+  fireEvent.change(title, { target: { value: "新的清单" } });
+  expect(screen.getByText(/提交当前草稿会另建子区/)).toBeVisible();
+  fireEvent.click(button("返回列表"));
+  expect(screen.getByRole("searchbox")).toHaveValue("校对");
+  fireEvent.click(button("创建"));
+  expect(screen.getByLabelText("子区名称")).toHaveValue("新的清单");
+  view.rerender(<Subareas context={{ ...context, readOnly: true }} onBrowse={vi.fn()} />);
+  expect(screen.queryByRole("heading", { name: "创建子区" })).toBeNull();
+  expect(screen.getByRole("heading", { name: "子区" })).toBeVisible();
+  expect(screen.getByText(/只能查看子区/)).toBeVisible();
+  expect(screen.queryByLabelText("子区名称")).toBeNull();
+  expect(context.onOpen).not.toHaveBeenCalled();
+});
+
+it("负责人失效必须改选，创建中关闭不撤回或跳转，不清理新草稿", async () => {
+  const context: SubareaContext = {
+    path, readOnly: false, members: [], tasks: [], questions: [], receipts: [], unread: new Map(),
+    onAnswer: vi.fn(), onOpen: vi.fn(), onRefresh: vi.fn(),
+  };
+  const key = "aw:v1:create:" + path;
+  localStorage.setItem(key, JSON.stringify({ title: "原稿", assignee_member_id: "old" }));
+  let release!: (response: Response) => void;
+  const response = new Promise<Response>(resolve => { release = resolve; });
+  const fetcher = vi.fn().mockReturnValue(response);
+  vi.stubGlobal("fetch", fetcher);
+  render(<Subareas context={context} onBrowse={vi.fn()} />);
+  fireEvent.click(button("子区"));
+  fireEvent.click(button("创建"));
+  expect(button("创建并开始")).toBeDisabled();
+  const owner = screen.getByRole("combobox");
+  expect(owner).toHaveAccessibleDescription("请改选频道默认接话人或其他可用成员。");
+  fireEvent.change(owner, { target: { value: "" } });
+  fireEvent.click(button("创建并开始"));
+  expect(screen.getByText(/关闭不会撤回请求/)).toBeVisible();
+  expect(button("返回列表")).toBeDisabled();
+  expect(owner).toBeDisabled();
+  fireEvent.click(button("关闭子区"));
+  fireEvent.click(button("子区"));
+  fireEvent.click(button("创建"));
+  fireEvent.change(screen.getByLabelText("子区名称"), { target: { value: "下一份" } });
+  await act(async () => release(Response.json(task)));
+  expect(context.onRefresh).toHaveBeenCalledOnce();
+  expect(context.onOpen).not.toHaveBeenCalled();
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(localStorage.getItem(key)).toContain("下一份");
 });
 
 it("暂停和恢复以执行回执为准，已请求暂停期间不允许继续", async () => {
