@@ -445,9 +445,20 @@ export function Members({ actions: actionHost, path, channelName, members, profi
 function TemplateRole({ role, name }: { role: string; name: string }) {
   const [expanded, setExpanded] = useState(false);
   const first = role.split(/\r?\n/, 1)[0];
-  const preview = Array.from(first).slice(0, 60).join("");
-  return <p>{expanded || preview === role ? role : preview + "…"}
-    {preview !== role && <button type="button" className="button-link" aria-expanded={expanded} aria-description={name}
+  const content = useRef<HTMLSpanElement>(null);
+  const [clipped, setClipped] = useState(false);
+  useLayoutEffect(() => {
+    if (expanded || first !== role) return;
+    const node = content.current!;
+    const measure = () => setClipped(node.scrollHeight > node.clientHeight);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [first, role, expanded]);
+  return <p data-expanded={expanded}><span ref={content}>{expanded ? role : first}</span>
+    {(clipped || first !== role) && <button type="button" className="button-link" aria-expanded={expanded} aria-description={name}
       onClick={() => setExpanded(current => !current)}>{expanded ? "收起角色" : "展开角色"}</button>}
   </p>;
 }
@@ -565,8 +576,8 @@ export function Profiles({ profiles, providers, error, updating, onMutation }: {
             event.stopPropagation();
             if (!busy) dismissArchive();
           }}>
-          <p>归档「{profile.name}」？添加成员时将无法再选择此模板。</p>
-          {failure && <p role="alert">归档「{profile.name}」时出错：{failure}</p>}
+          {failure ? <p role="alert">归档「{profile.name}」时出错：{failure}</p> : <p>归档「{profile.name}」？</p>}
+          <p>归档后，添加成员时将无法再选择此模板。</p>
           <div className="button-row">
             <button type="button" className="button-secondary" ref={cancel} disabled={busy} onClick={dismissArchive}>取消</button>
             <button type="button" className="danger-solid" disabled={busy} onClick={() => void mutate(() => request<AgentProfile>(`${path}/${encodeURIComponent(profile.id)}`, { method: "DELETE" }))}>确认归档</button>
