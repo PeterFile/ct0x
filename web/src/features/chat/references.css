@@ -19,8 +19,21 @@
   font-size: var(--text-compact);
   line-height: 18px;
   overflow-wrap: anywhere;
+  max-width: 100%;
+  min-width: 0;
 }
+.chat-references li > :is(button, span) { min-width: 0; overflow-wrap: anywhere; }
+.chat-references li.reference-linked { padding-block: 0; }
+.chat-references li.reference-linked .message-task { margin: 0; min-height: 28px; }
 .chat-references li > svg { flex: none; color: var(--color-muted); }
+.message-body > .chat-references li[data-kind=file] {
+  align-items: flex-start;
+  background: transparent;
+  border: 0;
+  padding-inline: 0;
+  min-height: 22px;
+}
+.message-body > .chat-references li[data-kind=file] > svg { margin-top: 2px; }
 .chat-references li > button {
   min-height: 0;
   padding: 0;

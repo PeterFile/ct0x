@@ -18,13 +18,15 @@ function label(item: MessageReference) {
   return item.kind === "file" ? item.copy_name + " · " + item.path : "任务 · " + item.title;
 }
 
-export function ReferenceList({ items, onRemove, onOpenTask }: {
+export function ReferenceList({ items, onRemove, onOpenTask, linked }: {
   items?: MessageReference[];
   onRemove?: (item: MessageReference) => void;
   onOpenTask?: (id: string) => void;
+  linked?: { reference: MessageReference; action: ReactNode };
 }) {
   if (!items?.length) return null;
-  return <ul className="chat-references" aria-label="引用来源">{items.map(item => <li key={refKey(item)}>
+  return <ul className="chat-references" aria-label="引用来源">{items.map(item => linked?.reference === item ?
+    <li key={refKey(item)} className="reference-linked">{linked.action}</li> : <li key={refKey(item)} data-kind={item.kind}>
     <Icon size={15} name={item.kind === "file" ? "file" : "tasks"} />
     {item.kind === "task" && onOpenTask ?
       <button type="button" onClick={() => onOpenTask(item.task_id)}>{label(item)}</button> :
@@ -33,6 +35,32 @@ export function ReferenceList({ items, onRemove, onOpenTask }: {
       <Icon name="close" size={15} />
     </button>}
   </li>)}</ul>;
+}
+
+export function MessageReferences({ message, latest, task, subareaId, names, onOpenTask }: {
+  message: Message; latest?: string; task?: Task; subareaId?: string; names: RecipientNames; onOpenTask: (id: string) => void;
+}) {
+  const references = message.references;
+  if (!latest) return <ReferenceList items={references} onOpenTask={onOpenTask} />;
+  const shared = task && references?.find(item => item.kind === "task" && item.task_id === latest &&
+    item.title === task.title && (item.revision === undefined || item.revision === task.revision));
+  const owner = task?.assignee_member_id ? names.get(task.assignee_member_id) : undefined;
+  const responsible = !task?.assignee_member_id ? "待分派" : !owner ? "负责人不可用" :
+    owner.active ? owner.recipient : owner.recipient + " · 已离开";
+  const description = task && [shared && "引用来源", task.title, taskStatusLabel(task), responsible].filter(Boolean).join(" · ");
+  const compact = !task || !shared && latest === subareaId && message.subarea_id === subareaId;
+  const action = <button type="button" className="message-task" aria-label="查看关联任务" aria-description={description} onClick={() => onOpenTask(latest)}>
+    <Icon name="tasks" size={15} />
+    {compact ? "查看关联任务" : <>
+      <strong title={task.title}>{shared && "引用及关联 · "}{task.title}</strong>
+      <span><TaskMark task={task} />{taskStatusLabel(task)}</span>
+      <span>{responsible}</span>
+    </>}
+  </button>;
+  return <>
+    <ReferenceList items={references} onOpenTask={onOpenTask} linked={shared ? { reference: shared, action } : undefined} />
+    {!shared && action}
+  </>;
 }
 
 function PickerDialog({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
