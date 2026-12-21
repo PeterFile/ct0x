@@ -234,7 +234,7 @@ export function Tasks({ context, write }: ViewProps) {
       </div>
     } list={<>
       {context.readOnly && <p className="muted">已归档，任务只读。</p>}
-      <Data {...todos} label="待办" retry={() => setRetryTodos(n => n + 1)} loading={todos.revision !== todoRevision}>{null}</Data>
+      <Data data={todos.data} error={todos.error} label="待办" retry={() => setRetryTodos(n => n + 1)} loading={todos.revision !== todoRevision}>{null}</Data>
       <Data {...page} label="任务">{null}</Data>
       {loaded && q && !filteredItems.length && <div className="task-empty-filter">
         <p className="muted">本页任务与待办无匹配</p>
