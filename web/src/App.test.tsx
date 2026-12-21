@@ -120,6 +120,7 @@ function setup(providers: unknown[] = []) {
         node_id: "local", path: "/tmp", selectable: false, items: [{ name: "investigation", path: "/tmp/investigation" }], truncated: false,
       });
     }
+    if (path === `${base}/me/quotas`) return response({ monitoring: true, threshold: 80, items: [], alerts: [] });
     if (path === `${base}/me/inbox`) return response([]);
     if (path === `${base}/projects`) return page(projects);
     if (path === `${base}/me/pending-decisions`) return page(items.filter(item => item.status === (url.searchParams.get("status") ?? "open") &&

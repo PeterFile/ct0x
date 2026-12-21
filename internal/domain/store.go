@@ -171,6 +171,8 @@ type Reader interface {
 	BudgetReader
 	DefaultExecutionNode() (ExecutionNodeID, error)
 	Workspace() (Workspace, error)
+	QuotaSettings() (QuotaSettings, error)
+	AccountQuota(string, ID, int64) (AccountQuota, error)
 	Idempotency(IdempotencyRecord) (*IdempotencyRecord, error)
 	ProviderSnapshot(ProviderSelection) (ProviderStatus, error)
 	ProviderObservation(string) (ProviderStatus, error)
@@ -311,6 +313,8 @@ type Transaction interface {
 	Reader
 	SaveProviderSnapshot(ProviderStatus) error
 	SaveProviderObservation(ProviderStatus) error
+	SaveQuotaSettings(QuotaSettings) error
+	SaveAccountQuota(AccountQuota) error
 	SaveProviderAccount(ProviderAccount) error
 	DeleteProviderAccount(ID) error
 	SaveProviderChoice(string, ProviderChoice) error

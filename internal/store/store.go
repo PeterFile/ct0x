@@ -161,6 +161,9 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	if _, err := writeDB.Exec(replyStepIndexes); err != nil {
 		return nil, storeError("初始化回复步骤索引失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}
+	if _, err := writeDB.Exec(quotaSchema); err != nil {
+		return nil, storeError("初始化账号额度失败", errors.Join(err, readDB.Close(), writeDB.Close()))
+	}
 	if err := initializeSearchIndex(writeDB); err != nil {
 		return nil, storeError("构建全文检索索引失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}
