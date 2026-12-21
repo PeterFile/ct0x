@@ -30,6 +30,8 @@ it("悬停沿用原生标题，键盘进入补充显示相同的安装状态", (
   fireEvent.keyUp(provider, { key: "Tab" });
   vi.advanceTimersByTime(300);
   expect(screen.getByRole("tooltip")).toHaveTextContent(provider.title);
+  provider.blur();
+  expect(screen.queryByRole("tooltip")).toBeNull();
 });
 
 it("只为明确允许点按的时间显示完整提示，Esc 和滚动关闭", () => {
