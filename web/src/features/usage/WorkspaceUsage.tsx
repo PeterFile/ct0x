@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { totalTokens, type UsageDimension, type UsageReport, type UsageShare } from "../../api/usage";
-import { Data, useRead, type PanelContext } from "../operations/shared";
+import { useRead, type PanelContext } from "../operations/shared";
+import { Icon } from "../../Icon";
 import { count, UsageRecords, UsageSummary } from "./UsageFacts";
 import { Budgets } from "./Budgets";
 
@@ -18,30 +19,43 @@ function recent(length: number): Period {
   return length ? { from: day(length - 1), to: day(0) } : { from: "", to: "" };
 }
 
+function dateLabel({ from, to }: Period) {
+  return !from ? "全部日期" : from === to ? from : from + " 至 " + to;
+}
+
 function Dates({ period, onChange }: { period: Period; onChange: (period: Period) => void }) {
   const [invalid, setInvalid] = useState(false);
   const [draft, setDraft] = useState(period);
+  const changed = draft.from !== period.from || draft.to !== period.to;
+  const required = Boolean(period.from || draft.from || draft.to);
+  function edit(next: Period) {
+    setDraft(next);
+    if (!next.from || !next.to || next.from <= next.to) setInvalid(false);
+  }
   return <div className="usage-dates">
-    <div className="usage-presets">
+    <div className="usage-presets" role="group" aria-label="日期范围">
       {[1, 7, 30, 0].map(n => {
         const value = recent(n);
         return <button type="button" key={n} aria-pressed={value.from === period.from && value.to === period.to}
-          onClick={() => { setDraft(value); setInvalid(false); onChange(value); }}>{n === 1 ? "今天" : n ? `近 ${n} 天` : "全部"}</button>;
+          onClick={() => { setDraft(value); setInvalid(false); onChange(value); }}>{n === 1 ? "今天" : n ? `近 ${n} 天` : "全部日期"}</button>;
       })}
     </div>
-    <form onSubmit={event => {
+    <form aria-label="自选日期" onSubmit={event => {
       event.preventDefault();
-      setInvalid(draft.from > draft.to);
-      if (draft.from <= draft.to) onChange(draft);
+      if (required && (!draft.from || !draft.to)) return;
+      if (draft.from > draft.to) return setInvalid(true);
+      setInvalid(false);
+      onChange(draft);
     }}>
-      <input type="date" name="from" aria-label="开始日期" value={draft.from} required
-        onChange={event => setDraft({ ...draft, from: event.target.value })} />
+      <input type="date" name="from" aria-label="开始日期" aria-invalid={invalid || undefined} value={draft.from} required={required}
+        onChange={event => edit({ ...draft, from: event.target.value })} />
       <span>至</span>
-      <input type="date" name="to" aria-label="结束日期" value={draft.to} required
-        onChange={event => setDraft({ ...draft, to: event.target.value })} />
+      <input type="date" name="to" aria-label="结束日期" aria-invalid={invalid || undefined} value={draft.to} required={required}
+        onChange={event => edit({ ...draft, to: event.target.value })} />
       <button type="submit" className="primary">查询</button>
     </form>
-    {invalid && <p role="alert">开始日期不能晚于结束日期。</p>}
+    {invalid ? <p role="alert">开始日期不能晚于结束日期。报告仍为{dateLabel(period)}。</p> :
+      changed && <p role="status">尚未应用 · 当前报告 {dateLabel(period)}</p>}
   </div>;
 }
 
@@ -96,6 +110,12 @@ function labelFor(dimension: UsageDimension, row: UsageShare) {
     row.name || (dimension === "model" ? "未报告模型" : row.id);
 }
 
+function filterLabel(key: UsageDimension, row: UsageShare) {
+  const project = key === "project" ? undefined : row.project_name || row.project_id;
+  const channel = key === "channel" ? undefined : row.channel_name;
+  return labels[key] + " · " + [project, channel, labelFor(key, row)].filter(Boolean).join(" / ");
+}
+
 function Ranking({ rankings, dimension, onSwitch, onSelect }: {
   rankings: UsageReport["rankings"]; dimension: UsageDimension;
   onSwitch: (value: UsageDimension) => void; onSelect: (row: UsageShare) => void;
@@ -145,49 +165,101 @@ export default function WorkspaceUsage({ context }: { context: PanelContext }) {
   const [selection, setSelection] = useState<Selection>({});
   const [dimension, setDimension] = useState<UsageDimension>("member");
   const [history, setHistory] = useState<string[]>([]);
-  const [refresh, setRefresh] = useState(0);
+  const [lastPage, setLastPage] = useState<UsageReport>();
+  const [scrolled, setScrolled] = useState(false);
+  const controls = useRef<HTMLDivElement>(null);
+  const report = useRef<HTMLDivElement>(null);
+  const focus = useRef<UsageDimension | "ranking" | undefined>(undefined);
   const before = history.at(-1);
   const path = ledgerPath(period, selection) + (before ? "&before=" + encodeURIComponent(before) : "");
-  const { data, error } = useRead<UsageReport>({ ...context, revision: context.revision + refresh }, path);
+  const { data, error, loading, retry } = useRead<UsageReport>(context, path);
+  const current = data ?? lastPage;
+  const countAll = current ? current.totals.calls + current.totals.aggregates : 0;
   const active = dimensions.filter(key => selection[key]);
+  const filters = active.map(key => filterLabel(key, selection[key]!));
+  const applied = [dateLabel(period), ...filters].join(" · ");
+  useEffect(() => {
+    const node = controls.current;
+    const root = node?.closest(".ws-global");
+    if (!root || !node || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => {
+      setScrolled(!entry.isIntersecting && entry.boundingClientRect.bottom <= root.getBoundingClientRect().top);
+    }, { root });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  useLayoutEffect(() => {
+    if (!focus.current) return;
+    const target = focus.current === "ranking" ? report.current?.querySelector<HTMLElement>(".usage-ranking select") :
+      controls.current?.querySelector<HTMLElement>(`[data-filter="${focus.current}"]`);
+    if (!target && loading) return;
+    focus.current = undefined;
+    const button = target ?? controls.current?.querySelector<HTMLElement>('[aria-pressed="true"], input');
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView?.({ block: "nearest" });
+  }, [selection, loading, data]);
+  function goToControls() {
+    controls.current?.querySelector<HTMLElement>("input")?.focus({ preventScroll: true });
+    controls.current?.scrollIntoView?.({ block: "start" });
+  }
   function changePeriod(next: Period) {
     setPeriod(next);
+    setLastPage(undefined);
     setHistory([]);
+    if (!before && next.from === period.from && next.to === period.to && error) retry();
   }
-  function changeSelection(next: Selection) {
+  function changeSelection(next: Selection, to: UsageDimension | "ranking") {
+    focus.current = to;
     setSelection(next);
+    setLastPage(undefined);
     setHistory([]);
   }
+  function page(next: string[]) {
+    setLastPage(current);
+    setHistory(next);
+  }
+  const next = data?.next_cursor && !history.includes(data.next_cursor) ? data.next_cursor : undefined;
   return <div className="usage">
     <Budgets context={context} />
-    <Dates key={period.from + period.to} period={period} onChange={changePeriod} />
-    {!!active.length && <div className="usage-filters">
-      {active.map(key => <button type="button" key={key} onClick={() => changeSelection({ ...selection, [key]: undefined })}>
-        <span className="sr-only">移除</span>{labels[key]} · {[selection[key]?.project_name, selection[key]?.channel_name,
-          labelFor(key, selection[key]!)].filter(Boolean).join(" / ")} <span aria-hidden="true">×</span>
-      </button>)}
-      {active.length > 1 && <button type="button" onClick={() => changeSelection({})}>清除筛选</button>}
-    </div>}
-    {error && <button type="button" onClick={() => setRefresh(n => n + 1)}>重试</button>}
-    <Data data={data} error={error}>
-      {data && (data.totals.calls + data.totals.aggregates ? <>
-        <UsageSummary totals={data.totals} />
+    <div className="usage-query" ref={controls}>
+      <Dates key={period.from + period.to} period={period} onChange={changePeriod} />
+      <span className="sr-only" aria-live="polite">当前用量范围 {applied}</span>
+      {!!active.length && <div className="usage-filters" role="group" aria-label="已生效的维度筛选">
+        {active.map((key, index) => <button type="button" key={key} data-filter={key} onClick={() =>
+          changeSelection({ ...selection, [key]: undefined }, active[index + 1] ?? active[index - 1] ?? "ranking")}>
+          <span><span className="sr-only">移除</span>{filters[index]}</span><Icon name="close" size={13} />
+        </button>)}
+        {active.length > 1 && <button type="button" className="button-link" onClick={() => changeSelection({}, "ranking")}>清除维度筛选</button>}
+      </div>}
+    </div>
+    <div className="usage-report" ref={report}>
+      {scrolled && <button className="usage-current" type="button" aria-label={"返回用量筛选，" + applied} onClick={goToControls}>
+        <span>{dateLabel(period)}</span>
+        {!!active.length && <span>{active.length === 1 ? labelFor(active[0], selection[active[0]]!) : active.length + " 项筛选"}</span>}
+        <Icon name="down" size={14} />
+      </button>}
+      {loading ? <p role="status" className="muted">{data ? "正在刷新用量…" : lastPage ? "正在读取用量明细…" : "正在读取用量…"}</p> :
+        error && <div className="usage-error" role="alert">
+          <span>{dateLabel(period)} · {data ? "更新失败，显示上次结果" : lastPage ? "用量明细读取失败" : "用量读取失败"}：{error}</span>
+          <button type="button" onClick={retry}>重试</button>
+        </div>}
+      {current && (countAll ? <>
+        <UsageSummary totals={current.totals} />
         <div className="usage-analysis">
-          <Trend days={data.days ?? []} onChange={changePeriod} />
-          <Ranking rankings={data.rankings} dimension={dimension} onSwitch={setDimension}
-            onSelect={row => changeSelection({ ...selection, [dimension]: row })} />
+          <Trend days={current.days ?? []} onChange={changePeriod} />
+          <Ranking rankings={current.rankings} dimension={dimension} onSwitch={setDimension}
+            onSelect={row => changeSelection({ ...selection, [dimension]: row }, dimension)} />
         </div>
         <section aria-label="用量明细" className="usage-list">
-          <h3>用量明细 <small>共 {count(data.totals.calls + data.totals.aggregates)} 条</small></h3>
-          <UsageRecords rows={data.items} onMessageJump={context.onMessageJump} />
-          {!data.items.length && <p>此页已无记录。</p>}
+          <h3>用量明细 <small>共 {count(countAll)} 条</small></h3>
+          {data && <UsageRecords rows={data.items} onMessageJump={context.onMessageJump} />}
+          {data && !data.items.length && <p>此页已无记录。</p>}
         </section>
-      </> : <p className="ops-empty">当前范围没有用量记录。</p>)}
-    </Data>
-    {(before || data?.next_cursor) && <div className="button-row">
-      {before && <button type="button" onClick={() => setHistory(history.slice(0, -1))}>上一页</button>}
-      {data?.next_cursor && data.next_cursor !== before &&
-        <button type="button" onClick={() => setHistory([...history, data.next_cursor])}>下一页</button>}
-    </div>}
+      </> : <p className="ops-empty">{before ? "此页已无记录。" : "当前范围没有用量记录。"}</p>)}
+      {(before || next) && <div className="button-row">
+        {before && <button type="button" onClick={() => page(history.slice(0, -1))}>上一页</button>}
+        {next && <button type="button" onClick={() => page([...history, next])}>下一页</button>}
+      </div>}
+    </div>
   </div>;
 }

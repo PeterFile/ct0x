@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { UsageReport, UsageRow, UsageShare, UsageTotals } from "../../api/usage";
 import type { ApiRequest } from "../operations/shared";
@@ -117,7 +117,7 @@ it("从七维排名按标识组合筛选，同名频道带正确项目，空模�
     expect(queries.at(-1)?.get(field)).toBe(value);
     expect(queries.at(-1)?.get("project_id")).toBe("p2");
   }
-  press("清除筛选");
+  press("清除维度筛选");
   fireEvent.change(await screen.findByLabelText("排行维度"), { target: { value: "model" } });
   press(/未报告模型/);
   expect(queries.at(-1)?.get("model")).toBe("");
@@ -160,11 +160,96 @@ it("过期响应不覆盖新筛选，日期范围错误阻止请求，失败后�
   press("查询");
   expect(screen.getByRole("alert")).toHaveTextContent("开始日期不能晚于结束日期");
   expect(load).toHaveBeenCalledTimes(1);
-  press("全部");
+  press("全部日期");
   await screen.findByText("重试");
   press("重试");
   await screen.findByText("当前范围没有用量记录。");
   await act(async () => release(report));
   expect(screen.queryByText("共 10 条")).toBeNull();
   expect(screen.getByText("当前范围没有用量记录。")).toBeVisible();
+});
+
+it("日期输入不替换生效的近七天，确认后保留筛选，全部日期允许两个空值", async () => {
+  const queries: URLSearchParams[] = [];
+  openUsage(async params => { queries.push(params); return report; });
+  const member = within(await screen.findByRole("region", { name: "用量排行" })).getByRole("button", { name: /小雨/ });
+  fireEvent.click(member);
+  await screen.findByText("共 10 条");
+  const from = screen.getByLabelText("开始日期");
+  const to = screen.getByLabelText("结束日期");
+  const update = (input: HTMLElement, value: string) => fireEvent.change(input, { target: { value } });
+  const applied = [queries[0].get("from"), queries[0].get("to")].join(" 至 ");
+  update(from, "2026-08-15");
+  update(to, "2026-08-18");
+  expect(screen.getByText(/尚未应用/)).toHaveTextContent(applied);
+  expect(screen.getByRole("button", { name: "近 7 天" })).toHaveAttribute("aria-pressed", "true");
+  fireEvent.blur(to);
+  expect(queries).toHaveLength(2);
+  press("查询");
+  expect(Object.fromEntries(queries.at(-1)!)).toMatchObject({ from: "2026-08-15", to: "2026-08-18", member_id: "m3" });
+  expect(screen.queryByText(/尚未应用/)).toBeNull();
+  await screen.findByText("共 10 条");
+  press("全部日期");
+  expect(queries.at(-1)?.has("from")).toBe(false);
+  expect(queries.at(-1)?.has("to")).toBe(false);
+  expect(from).not.toBeRequired();
+  expect(to).not.toBeRequired();
+  update(from, "2026-09-07");
+  expect(to).toBeRequired();
+  press("查询");
+  expect(queries).toHaveLength(4);
+  await screen.findByText("共 10 条");
+});
+
+it("删除条件回到相邻项，最后一项移除后焦点和原排行维度一起恢复", async () => {
+  const queries: URLSearchParams[] = [];
+  openUsage(async params => { queries.push(params); return report; });
+  async function pick(dimension: string, name: RegExp) {
+    fireEvent.change(await screen.findByLabelText("排行维度"), { target: { value: dimension } });
+    fireEvent.click(within(screen.getByRole("region", { name: "用量排行" })).getByRole("button", { name }));
+    await screen.findByText("共 10 条");
+  }
+  await pick("channel", /结算/);
+  await pick("model", /local/);
+  const remove = screen.getByRole("button", { name: /移除.*模型.*local/ });
+  expect(remove).toHaveFocus();
+  fireEvent.click(remove);
+  const remaining = screen.getByRole("button", { name: /移除.*频道.*结算.*日常/ });
+  expect(remaining).toHaveFocus();
+  expect(queries.at(-1)?.get("project_id")).toBe("p2");
+  expect(queries.at(-1)?.get("channel_id")).toBe("c7");
+  expect(queries.at(-1)?.has("model")).toBe(false);
+  expect(screen.queryByRole("button", { name: "清除维度筛选" })).toBeNull();
+  fireEvent.click(remaining);
+  const rank = await screen.findByLabelText("排行维度");
+  expect(rank).toHaveFocus();
+  expect(rank).toHaveValue("model");
+  expect(queries.at(-1)?.has("project_id")).toBe(false);
+});
+
+it("后页加载或失败仍可返回，重试保留原游标，回到首页时忽略迟到的后页", async () => {
+  let finish!: (page: UsageReport) => void;
+  const late = new Promise<UsageReport>(resolve => { finish = resolve; });
+  const calls: URLSearchParams[] = [];
+  const load = vi.fn(async (params: URLSearchParams) => {
+    calls.push(params);
+    if (!params.has("before")) return { ...report, next_cursor: "q+2?" };
+    if (calls.length === 2) throw new Error("读取中断");
+    return late;
+  });
+  openUsage(load);
+  fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
+  await screen.findByRole("alert");
+  expect(screen.getByRole("button", { name: "上一页" })).toBeEnabled();
+  expect(screen.getByText("共 10 条")).toBeVisible();
+  expect(screen.queryByText("此页已无记录。")).toBeNull();
+  press("重试");
+  expect(screen.getByText("正在读取用量明细…")).toBeVisible();
+  expect(calls[2].toString()).toBe(calls[1].toString());
+  expect(calls[2].get("before")).toBe("q+2?");
+  press("上一页");
+  await screen.findByText("小雨 · local/模型 A+B");
+  await act(async () => finish({ ...report, items: [] }));
+  expect(screen.queryByText("此页已无记录。")).toBeNull();
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(4));
 });
