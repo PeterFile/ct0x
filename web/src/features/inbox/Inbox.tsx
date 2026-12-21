@@ -239,7 +239,7 @@ export function ChannelReceipts({ scope, revision, members, onOrigin, onAnswer }
   }) : "");
   return <details className="channel-receipts" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary><Icon name="down" size={14} />本频道已答回执</summary>
-    {open && <Data data={receipts.data} error={receipts.error}>
+    {open && <Data {...receipts} label="频道答复回执">
       {!receipts.data?.items.length && <p className="muted">暂无已答回执</p>}
       {receipts.data?.items.map(item => <DecisionCard key={item.id} decision={item} members={members}
         onOrigin={() => onOrigin(item)} onAnswer={onAnswer} />)}
@@ -389,7 +389,8 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
       {feedback}
       <div className="inbox-scroll" key={tab} role="region" aria-label={tabs[tab]}>
         {messages && write.feedback}
-        <Data data={messages ? !loading || undefined : decisions} error={failure}>
+        <Data data={messages ? !loading || undefined : decisions} error={failure} label={tabs[tab]}
+          retry={tab === "answered" ? receipts.retry : undefined} loading={receipts.loading}>
           {!failure && sections.size === 0 && <div className="inbox-empty"><Icon name="inbox" size={40} /><p>{empty[tab]}</p></div>}
           {!failure && Array.from(sections, ([project, section]) => <section key={project} className="inbox-project" aria-label={section.name}>
             <h2>{section.name}<span>{section.count}</span></h2>
