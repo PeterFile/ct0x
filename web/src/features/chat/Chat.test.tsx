@@ -1544,6 +1544,25 @@ it("收件人与任务没有匹配时，回车不写入，一次关闭回到原�
   }
 });
 
+it("任务读取失败保留原因，退出后重新输入井号仅重读一次", async () => {
+  let attempts = 0;
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+    if (!path.includes("/tasks")) return page(message);
+    if (!attempts++) return Response.json({ error: { message: "目录暂不可用" } }, { status: 503 });
+    return Response.json({ items: [] });
+  }));
+  openChat();
+  await screen.findByText(message.content);
+  const input = screen.getByRole("textbox", { name: "消息" });
+  fireEvent.change(input, { target: { value: "保留 #" } });
+  expect(await screen.findByRole("alert")).toHaveTextContent(/目录暂不可用.*重新输入 #/);
+  fireEvent.click(screen.getByRole("button", { name: "关闭任务选择" }));
+  expect(input).toHaveValue("保留 #");
+  fireEvent.change(input, { target: { value: "保留 # #" } });
+  expect(await screen.findByText("没有匹配的可引用任务")).toBeVisible();
+  expect(attempts).toBe(2);
+});
+
 it("有消息时不显示占位欢迎横幅，系统通知无色块徽章，普通成员不显示应用徽章且姓名不附加彩色样式", async () => {
   const admin: Member = { ...scope, id: "admin", name: "频道管理员", lifecycle: "permanent", status: "active", join_kind: "manual" };
   const notice: Message = { ...scope, id: "n1", sender_id: "admin", source_kind: "platform", sequence: 1, content: "已创建管理员 Bot「频道管理员」，已加入频道" };

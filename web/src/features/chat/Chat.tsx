@@ -781,7 +781,7 @@ export function Chat({
             <div ref={pickerList} id="mention-choices">
               {choices.map((member, index) => {
                 const entry = names.get(member.id);
-                return <button key={member.id} id={`mention-${index}`} type="button"
+                return <button key={member.id} id={`mention-${index}`} type="button" aria-label={entry?.label}
                   data-selected={index === selected} onClick={() => choose(member, memberPicker.mention)}>
                   <Avatar id={member.id} size={24} />
                   <span>{entry?.name}<small>{entry?.label.slice(entry.name.length)}</small></span>
