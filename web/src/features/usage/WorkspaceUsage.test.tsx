@@ -124,6 +124,66 @@ it("从七维排名按标识组合筛选，同名频道带正确项目，空模�
   expect(queries.at(-1)?.has("project_id")).toBe(false);
 });
 
+it("单项排行仅保留对象和数值，核对标识不查询，维度为空时保留选择器与明细", async () => {
+  const load = vi.fn(async () => ({ ...report, rankings: { member: [share("abcdef012345", "小雨")], task: [] } }));
+  openUsage(load);
+  const region = await screen.findByRole("region", { name: "用量排行" });
+  const list = within(region);
+  expect(list.getByRole("button", { name: "小雨，2,000 Token" })).toBeVisible();
+  expect(region.querySelector(".ranking-place, .usage-track, code")).toBeNull();
+  const ids = list.getByRole("button", { name: "显示完整标识" });
+  fireEvent.click(ids);
+  expect(ids).toHaveAttribute("aria-pressed", "true");
+  expect(list.getByText("abcdef012345")).toBeVisible();
+  fireEvent.click(ids);
+  expect(list.queryByText("abcdef012345")).toBeNull();
+  fireEvent.change(list.getByLabelText("排行维度"), { target: { value: "task" } });
+  expect(list.getByText("当前范围没有关联任务。")).toBeVisible();
+  expect(list.getByLabelText("排行维度")).toHaveValue("task");
+  expect(list.queryByRole("button", { name: "显示完整标识" })).toBeNull();
+  expect(screen.getByRole("region", { name: "用量明细" })).toBeVisible();
+  expect(load).toHaveBeenCalledTimes(1);
+});
+
+it("重名排行保留原序与项目路径，前缀冲突时继续区分，按原标识替换筛选", async () => {
+  const queries: URLSearchParams[] = [];
+  const source = { project_id: "p1", channel_name: "读书" };
+  const first = share("abcde1239m/1", "小雨", source);
+  const second = share("abcde1238m/2", "小雨", { ...source, input: 220 });
+  openUsage(async params => {
+    queries.push(params);
+    return { ...report, rankings: { member: [first, second] } };
+  });
+  const region = await screen.findByRole("region", { name: "用量排行" });
+  const list = within(region);
+  const rows = list.getAllByRole("button", { name: /小雨/ });
+  expect(rows).toHaveLength(2);
+  expect(rows[0]).toHaveAccessibleName("第 1 名，小雨，p1 · 读书 · abcde1239，2,000 Token");
+  expect(rows[1]).toHaveAccessibleDescription(second.id);
+  expect(rows[1].querySelector(".usage-track i")).toHaveStyle({ width: "50%" });
+  fireEvent.click(rows[1]);
+  expect(queries.at(-1)?.get("member_id")).toBe(second.id);
+  expect(await screen.findByRole("button", { name: /移除.*小雨 · abcde1238/ })).toBeVisible();
+  const current = await screen.findByRole("button", { name: /第 2 名.*小雨/ });
+  expect(current).toHaveAttribute("aria-current", "true");
+  press(/第 1 名.*小雨/);
+  expect(queries.at(-1)?.getAll("member_id")).toEqual([first.id]);
+  expect(queries).toHaveLength(3);
+  expect(await screen.findByRole("button", { name: /第 1 名.*小雨/ })).toHaveAttribute("aria-current", "true");
+});
+
+it("同成员会话不重复短标识，全零排行不绘制用量", async () => {
+  const zero = { input: 0, output: 0, cache_read: 0, cache_write: 0, member_name: "小雨" };
+  const rows = ["abcdef12123", "abcdef12234"].map(id => share(id, id, zero));
+  openUsage(async () => ({ ...report, rankings: { session: rows } }));
+  const region = await screen.findByRole("region", { name: "用量排行" });
+  fireEvent.change(within(region).getByLabelText("排行维度"), { target: { value: "session" } });
+  expect(within(region).getByRole("button", { name: "第 2 名，小雨 · abcdef122，0 Token" })).toBeVisible();
+  const bars = region.querySelectorAll(".usage-track i");
+  expect(bars).toHaveLength(2);
+  for (const bar of bars) expect(bar).toHaveStyle({ width: "0%" });
+});
+
 it("明细按游标翻页保持服务端总数，不给压缩汇总伪造调用或消息，切换日期回到第一页", async () => {
   const queries: URLSearchParams[] = [];
   openUsage(async params => {
@@ -256,64 +316,4 @@ it("后页加载或失败仍可返回，重试保留原游标，回到首页时�
   await act(async () => finish({ ...report, items: [] }));
   expect(screen.queryByText("此页已无记录。")).toBeNull();
   await waitFor(() => expect(load).toHaveBeenCalledTimes(4));
-});
-
-it("单项排行仅保留对象和数值，核对标识不查询，维度为空时保留选择器与明细", async () => {
-  const load = vi.fn(async () => ({ ...report, rankings: { member: [share("abcdef012345", "小雨")], task: [] } }));
-  openUsage(load);
-  const region = await screen.findByRole("region", { name: "用量排行" });
-  const list = within(region);
-  expect(list.getByRole("button", { name: "小雨，2,000 Token" })).toBeVisible();
-  expect(region.querySelector(".ranking-place, .usage-track, code")).toBeNull();
-  const ids = list.getByRole("button", { name: "显示完整标识" });
-  fireEvent.click(ids);
-  expect(ids).toHaveAttribute("aria-pressed", "true");
-  expect(list.getByText("abcdef012345")).toBeVisible();
-  fireEvent.click(ids);
-  expect(list.queryByText("abcdef012345")).toBeNull();
-  fireEvent.change(list.getByLabelText("排行维度"), { target: { value: "task" } });
-  expect(list.getByText("当前范围没有关联任务。")).toBeVisible();
-  expect(list.getByLabelText("排行维度")).toHaveValue("task");
-  expect(list.queryByRole("button", { name: "显示完整标识" })).toBeNull();
-  expect(screen.getByRole("region", { name: "用量明细" })).toBeVisible();
-  expect(load).toHaveBeenCalledTimes(1);
-});
-
-it("重名排行保留原序与项目路径，前缀冲突时继续区分，按原标识替换筛选", async () => {
-  const queries: URLSearchParams[] = [];
-  const source = { project_id: "p1", channel_name: "读书" };
-  const first = share("abcde1239m/1", "小雨", source);
-  const second = share("abcde1238m/2", "小雨", { ...source, input: 220 });
-  openUsage(async params => {
-    queries.push(params);
-    return { ...report, rankings: { member: [first, second] } };
-  });
-  const region = await screen.findByRole("region", { name: "用量排行" });
-  const list = within(region);
-  const rows = list.getAllByRole("button", { name: /小雨/ });
-  expect(rows).toHaveLength(2);
-  expect(rows[0]).toHaveAccessibleName("第 1 名，小雨，p1 · 读书 · abcde1239，2,000 Token");
-  expect(rows[1]).toHaveAccessibleDescription(second.id);
-  expect(rows[1].querySelector(".usage-track i")).toHaveStyle({ width: "50%" });
-  fireEvent.click(rows[1]);
-  expect(queries.at(-1)?.get("member_id")).toBe(second.id);
-  expect(await screen.findByRole("button", { name: /移除.*小雨 · abcde1238/ })).toBeVisible();
-  const current = await screen.findByRole("button", { name: /第 2 名.*小雨/ });
-  expect(current).toHaveAttribute("aria-current", "true");
-  press(/第 1 名.*小雨/);
-  expect(queries.at(-1)?.getAll("member_id")).toEqual([first.id]);
-  expect(queries).toHaveLength(3);
-  expect(await screen.findByRole("button", { name: /第 1 名.*小雨/ })).toHaveAttribute("aria-current", "true");
-});
-
-it("同成员会话不重复短标识，全零排行不绘制用量", async () => {
-  const zero = { input: 0, output: 0, cache_read: 0, cache_write: 0, member_name: "小雨" };
-  const rows = ["abcdef12123", "abcdef12234"].map(id => share(id, id, zero));
-  openUsage(async () => ({ ...report, rankings: { session: rows } }));
-  const region = await screen.findByRole("region", { name: "用量排行" });
-  fireEvent.change(within(region).getByLabelText("排行维度"), { target: { value: "session" } });
-  expect(within(region).getByRole("button", { name: "第 2 名，小雨 · abcdef122，0 Token" })).toBeVisible();
-  const bars = region.querySelectorAll(".usage-track i");
-  expect(bars).toHaveLength(2);
-  for (const bar of bars) expect(bar).toHaveStyle({ width: "0%" });
 });

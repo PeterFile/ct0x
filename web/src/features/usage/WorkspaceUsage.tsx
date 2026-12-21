@@ -110,15 +110,20 @@ function Trend({ days, onChange }: { days: NonNullable<UsageReport["days"]>; onC
   </section>;
 }
 
-function labelFor(dimension: UsageDimension, row: RankedShare) {
-  return dimension === "session" ? `${row.member_name || "会话"} · ${row.shortID || row.id.slice(0, 8)}` :
+function labelFor(dimension: UsageDimension, row: UsageShare) {
+  return dimension === "session" ? `${row.member_name || "会话"} · ${row.id.slice(0, 8)}` :
     row.name || (dimension === "model" ? "未报告模型" : row.id);
+}
+
+function rankingLabel(key: UsageDimension, row: RankedShare) {
+  const label = labelFor(key, row);
+  return key === "session" && row.shortID ? label + row.shortID.slice(8) : label;
 }
 
 function filterLabel(key: UsageDimension, row: RankedShare) {
   const project = key === "project" ? undefined : row.project_name || row.project_id;
   const channel = key === "channel" ? undefined : row.channel_name;
-  const name = [labelFor(key, row), key !== "session" && row.shortID].filter(Boolean).join(" · ");
+  const name = [rankingLabel(key, row), key !== "session" && row.shortID].filter(Boolean).join(" · ");
   return labels[key] + " · " + [project, channel, name].filter(Boolean).join(" / ");
 }
 
@@ -169,7 +174,7 @@ function Ranking({ rankings, dimension, selected, onSwitch, onSelect }: {
     {!entries.length ? <p className="muted">当前范围没有关联{labels[dimension]}。</p> :
       <ol key={dimension}>{entries.map((item, index) => {
         const row = { ...item, shortID: shortIDs.get(item.id) };
-        const name = labelFor(dimension, row);
+        const name = rankingLabel(dimension, row);
         const source = [row.project_name || row.project_id, row.channel_name, dimension !== "session" && row.shortID].filter(Boolean).join(" · ");
         const tokens = totalTokens(row);
         const label = [multiple && `第 ${index + 1} 名`, name, source, count(tokens) + " Token"].filter(Boolean).join("，");
@@ -290,8 +295,8 @@ export default function WorkspaceUsage({ context }: { context: PanelContext }) {
         <UsageSummary totals={current.totals} />
         <div className="usage-analysis">
           <Trend days={current.days ?? []} onChange={changePeriod} />
-          <Ranking rankings={current.rankings} dimension={dimension} selected={selection[dimension]?.id} onSwitch={setDimension}
-            onSelect={row => changeSelection({ ...selection, [dimension]: row }, dimension)} />
+          <Ranking rankings={current.rankings} dimension={dimension} onSwitch={setDimension}
+            selected={selection[dimension]?.id} onSelect={row => changeSelection({ ...selection, [dimension]: row }, dimension)} />
         </div>
         <section aria-label="用量明细" className="usage-list">
           <h3>用量明细 <small>共 {count(countAll)} 条</small></h3>
