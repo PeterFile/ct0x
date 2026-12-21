@@ -270,23 +270,20 @@ export function SubareaBar({ task, context, channelName, onDetails }: {
   const write = useWrite(request, context.onRefresh);
   const action = task?.pause_state === "paused" ? "resume" : "pause";
   return <section aria-label="当前子区" className="subarea-bar">
-    <button type="button" className="subarea-parent" aria-label="返回主频道" data-tip="返回主频道" onClick={() => context.onOpen()}>
+    <button type="button" className="subarea-parent" aria-label="返回主频道" data-tip={channelName ? "返回主频道 · " + channelName : "返回主频道"} onClick={() => context.onOpen()}>
       <Icon name="back" size={16} /><Icon name="hash" size={16} /><span>{channelName ?? "主频道"}</span>
     </button>
-    <Icon name="thread" size={16} />
     {task ? <>
-      <strong title={task.title}>{task.title}</strong>
-      <span className="subarea-current" data-state={taskStatusState(task)}>
-        <TaskMark task={task} /><span title={owner(task, context)}>{owner(task, context)}</span> · {taskStatusLabel(task)}
-      </span>
+      <strong tabIndex={0} data-tip={task.title}>{task.title}</strong>
+      <SubareaStatus task={task} context={context} />
       {canTogglePause(task, context) &&
         <button type="button" disabled={write.busy} onClick={() => void write.send<Task>(
           context.path + "/tasks/" + encodeURIComponent(task.id) + "/" + action, "POST", {}, "",
-        )}>{action === "resume" ? "继续工作" : "请求暂停"}</button>}
+        )}><Icon name={action} size={14} />{action === "resume" ? "继续工作" : "请求暂停"}</button>}
       <button type="button" className="icon-button" aria-label="详情" data-tip="任务详情" onClick={() => onDetails(task.id)}>
-        <Icon name="panelRight" size={16} />
+        <Icon name="tasks" size={16} />
       </button>
-    </> : <span>{subareaFallback(context)}</span>}
+    </> : <span role={context.error ? "alert" : "status"}>{subareaFallback(context)}</span>}
     {context.onViewChange && <button type="button" className="icon-button subarea-view-toggle"
       aria-label="切换为右侧分栏" data-tip="切换为右侧分栏"
       onClick={() => context.onViewChange?.("split")}>
@@ -294,6 +291,16 @@ export function SubareaBar({ task, context, channelName, onDetails }: {
     </button>}
     {write.feedback}
   </section>;
+}
+
+function SubareaStatus({ task, context }: { task: Task; context: SubareaContext }) {
+  const name = owner(task, context);
+  const label = taskStatusLabel(task);
+  return <span className="subarea-current" tabIndex={0} data-state={taskStatusState(task)}
+    data-tip={`负责人 ${name} · ${label}`}>
+    <span className="subarea-current-owner"><span className="sr-only">负责人 </span>{name}</span>
+    <TaskMark task={task} />{label}
+  </span>;
 }
 
 export function SubareaSplitHeader({ task, context, onDetails, onClose }: {
@@ -317,7 +324,7 @@ export function SubareaSplitHeader({ task, context, onDetails, onClose }: {
     ...(canTogglePause(task, context) ? [{
       id: action,
       label: action === "resume" ? "继续工作" : "请求暂停",
-      icon: "stop" as const,
+      icon: action === "resume" ? "resume" as const : "pause" as const,
       disabled: write.busy,
       onSelect: () => void write.send<Task>(
         context.path + "/tasks/" + encodeURIComponent(task.id) + "/" + action, "POST", {}, "",
@@ -340,13 +347,11 @@ export function SubareaSplitHeader({ task, context, onDetails, onClose }: {
 
   return <>
     <header className="im-subarea-split-header">
-      <Icon name="thread" size={18} className="subarea-split-icon" />
       <div className="subarea-split-heading">
-        <strong title={task?.title}>{task?.title ?? subareaFallback(context)}</strong>
-        {task && <span className="subarea-split-meta" data-state={taskStatusState(task)}
-          title={`${owner(task, context)} · ${taskStatusLabel(task)}`}>
-          <TaskMark task={task} /><span>{owner(task, context)}</span> · {taskStatusLabel(task)}
-        </span>}
+        {task ? <>
+          <strong tabIndex={0} data-tip={task.title}><span>子区 · </span>{task.title}</strong>
+          <SubareaStatus task={task} context={context} />
+        </> : <strong role={context.error ? "alert" : "status"}>{subareaFallback(context)}</strong>}
       </div>
       <div className="subarea-split-actions">
         {context.onViewChange && <button type="button" className="icon-button subarea-view-toggle"
@@ -359,7 +364,7 @@ export function SubareaSplitHeader({ task, context, onDetails, onClose }: {
           onClick={toggleMenu}>
           <Icon name="more" size={18} />
         </button>}
-        <button type="button" className="icon-button" aria-label="关闭子区" data-tip="关闭子区" onClick={onClose}>
+        <button type="button" className="icon-button" aria-label="关闭子区" aria-keyshortcuts="Escape" data-tip="关闭子区 · Esc" onClick={onClose}>
           <Icon name="close" size={18} />
         </button>
       </div>

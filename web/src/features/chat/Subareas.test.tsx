@@ -292,18 +292,25 @@ it("整页栏、子区弹窗和右侧分栏顶栏提供视图切换与更多操�
   };
   const running = { ...task, status: "running" as const };
   const bar = render(<SubareaBar task={running} context={context} channelName="编辑" onDetails={onDetails} />);
+  expect(button("详情").querySelector(".lucide-list-checks")).toBeInTheDocument();
+  expect(button("切换为右侧分栏").querySelector(".lucide-panel-right")).toBeInTheDocument();
+  expect(screen.getByText("小林")).toBeVisible();
+  expect(screen.getByText(/进行中/)).toBeVisible();
   fireEvent.click(button("切换为右侧分栏"));
   expect(onViewChange).toHaveBeenCalledWith("split");
   bar.unmount();
 
   const header = render(<SubareaSplitHeader task={running} context={{ ...context, view: "split" }} onDetails={onDetails} onClose={onClose} />);
   expect(screen.getByText(running.title)).toBeVisible();
+  expect(screen.getByText("子区 ·")).toBeVisible();
+  expect(button("关闭子区")).toHaveAttribute("aria-keyshortcuts", "Escape");
   fireEvent.click(button("切换为整页浏览"));
   expect(onViewChange).toHaveBeenCalledWith("full");
   const more = button("更多子区操作");
   fireEvent.click(more);
   expect(more).toHaveAttribute("aria-expanded", "true");
   const menu = within(screen.getByRole("menu", { name: "子区操作" }));
+  expect(menu.getByRole("menuitem", { name: "请求暂停" }).querySelector(".lucide-pause")).toBeInTheDocument();
   fireEvent.click(menu.getByRole("menuitem", { name: "查看任务详情" }));
   expect(onDetails).toHaveBeenCalledWith(running.id);
   expect(screen.queryByRole("menu", { name: "子区操作" })).toBeNull();
@@ -317,6 +324,7 @@ it("整页栏、子区弹窗和右侧分栏顶栏提供视图切换与更多操�
   header.rerender(<SubareaSplitHeader task={{ ...running, status: "blocked", pause_state: "paused" }}
     context={{ ...context, view: "split" }} onDetails={onDetails} onClose={onClose} />);
   fireEvent.click(more);
+  expect(screen.getByRole("menuitem", { name: "继续工作" }).querySelector(".lucide-play")).toBeInTheDocument();
   fireEvent.click(within(screen.getByRole("menu", { name: "子区操作" })).getByRole("menuitem", { name: "继续工作" }));
   await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(2));
   expect(writes[1]).toEqual({ url: path + "/tasks/a/resume", body: {} });
