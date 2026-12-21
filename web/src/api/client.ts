@@ -4,7 +4,13 @@ import type {
   WorktreeApplyInput, WorktreeApplyResult,
 } from "./types";
 
-export type RequestOptions = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; key?: string; signal?: AbortSignal };
+export type RequestOptions = {
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  body?: unknown;
+  key?: string;
+  signal?: AbortSignal;
+  confirmReceipt?: (value: unknown) => boolean;
+};
 export type ApiRequest = <T>(path: string, options?: RequestOptions) => Promise<T>;
 export type Write = { path: string; method: Exclude<NonNullable<RequestOptions["method"]>, "GET">; key: string; body?: unknown };
 
@@ -251,6 +257,9 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     checkSubareaReceipt(write, value);
     checkTaskStopReceipt(write, value);
     checkAttemptReceipt(write, value);
+    if (options.confirmReceipt && !options.confirmReceipt(value)) {
+      throw new ApiError(0, { code: "unavailable", message: "回执与原请求不符，请核对写入结果。" });
+    }
     record(write, true);
     return value;
   }, error => {

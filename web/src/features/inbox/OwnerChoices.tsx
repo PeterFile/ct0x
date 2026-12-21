@@ -30,15 +30,16 @@ export function validOwnerChoice(decision: Decision, input: AnswerInput, members
 export function RequestedWork({ question }: { question: DecisionQuestion }) {
   const task = question.requested_task;
   const lines = [...new Set([question.facts, task?.description, task?.requirement].filter(text => text && text !== task?.title))];
+  const summary = task?.title && lines.some(text => text?.split("\n").includes("目标摘要：" + task.title));
   if (!task?.title && !lines.length) return null;
   return <div className="owner-context">
-    {task?.title && <p><span>拟办工作</span> {task.title}</p>}
+    {task?.title && !summary && <p><span>拟办工作</span> {task.title}</p>}
     {lines.map((text, index) => <p key={index} className="decision-facts">{text}</p>)}
   </div>;
 }
 
-export function OwnerChoices({ decision, members, selected, onSelect }: {
-  decision: Decision; members?: Member[]; selected: number; onSelect?: (index: number) => void;
+export function OwnerChoices({ decision, members, selected, onSelect, failure }: {
+  decision: Decision; members?: Member[]; selected: number; onSelect?: (index: number) => void; failure?: string;
 }) {
   const hint = useId();
   const question = decision.question;
@@ -48,7 +49,7 @@ export function OwnerChoices({ decision, members, selected, onSelect }: {
   const stale = selected >= 0 && !choices.some(choice => choice.index === selected);
   return <fieldset disabled={!onSelect} aria-label={ownerPrompt(question)} className="owner-choices">
     <legend className="sr-only">负责人或继续讨论</legend>
-    {stale ? <p role="alert">原选择已不可用，请重新选择。</p> :
+    {failure ? <p role="alert">{failure}</p> : stale ? <p role="alert">原选择已不可用，请重新选择。</p> :
       !hasWorker && question.options?.some(option => option.effect === "assign") &&
       <p role="alert">原候选成员已不可用，请核对频道成员和 Agent。</p>}
     {hasWorker && <p id={hint}>选中成员并提交后将分派任务。</p>}

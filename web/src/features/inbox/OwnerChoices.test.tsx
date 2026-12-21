@@ -50,7 +50,7 @@ it("只对成员说明分派后果，用原始下标作答，同名选择在收�
   expect(answer).not.toHaveBeenCalled();
   expect(send).toHaveBeenCalledOnce();
   expect(JSON.parse(String(send.mock.calls[0][1].body))).toEqual({ version: 3, option_index: 1, text: "请附来源" });
-  await act(async () => release(Response.json({ ...owner, status: "answered", answer_option_index: 1,
+  await act(async () => release(Response.json({ ...owner, status: "answered", answer_id: "answer", answer_option_index: 1,
     answer_text: "请附来源", answer_progress: "saved" })));
   expect(await screen.findByText("答复已保存 · 小林 · two-member · 请附来源")).toBeVisible();
   expect(screen.queryByRole("radio")).toBeNull();
@@ -60,7 +60,7 @@ it("只对成员说明分派后果，用原始下标作答，同名选择在收�
 it("没有候选时只提供继续讨论，不代选，不把补充文字当作分派", async () => {
   const decision: Decision = { ...owner, question: { ...owner.question, text: "没有可用的负责人，请检查成员和 Agent。", options: [dismiss] } };
   const send = vi.fn(async (_path: string, _init: RequestInit) =>
-    Response.json({ ...decision, status: "answered", answer_option_index: 0, answer_text: "继续讨论" }));
+    Response.json({ ...decision, status: "answered", answer_id: "answer", answer_option_index: 0, answer_text: "继续讨论" }));
   vi.stubGlobal("fetch", send);
   render(<DecisionCard decision={decision} onAnswer={vi.fn()} />);
   expect(screen.getByRole("heading")).toHaveTextContent("没有可用的负责人，请检查频道成员和 Agent。");
@@ -87,7 +87,7 @@ it("已选成员暂不可用时保留补充说明，仍能重选，整个事项�
   fireEvent.click(choice(/one-member/));
   type("保留补充");
   fireEvent.click(submit());
-  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  expect(await within(screen.getByRole("group")).findByRole("alert")).toHaveTextContent(message);
   expect(choice(/one-member/)).not.toBeChecked();
   expect(text()).toHaveValue("保留补充");
   expect(submit()).toBeDisabled();
@@ -115,4 +115,28 @@ it("未确认的分派请求在原选项中保留身份，资格变化后不能�
   rerender(<DecisionCard decision={{ ...owner, unavailable_option_indices: [0] }} onAnswer={vi.fn()} />);
   expect(screen.queryByRole("button", { name: "重试原答复" })).toBeNull();
   expect(screen.getByText(/原答复已无法核实/)).toBeVisible();
+});
+
+it("同一题的错误成员回执不能清掉待确认记录，重试使用同一请求", async () => {
+  const receipt = { ...owner, answer_id: "answer", status: "answered", answer_option_index: 1, answer_text: "请附来源" };
+  const send = vi.fn()
+    .mockResolvedValueOnce(Response.json({ ...receipt, question: { ...owner.question,
+      options: [dismiss, { ...owner.question.options![1], member_id: "other" }] } }))
+    .mockResolvedValueOnce(Response.json(receipt));
+  vi.stubGlobal("fetch", send);
+  const answer = vi.fn();
+  render(<DecisionCard decision={owner} onAnswer={answer} />);
+  type("请附来源");
+  fireEvent.click(choice(/two-member/));
+  fireEvent.click(submit());
+  const retry = await screen.findByRole("button", { name: "重试原答复" });
+  expect(answer).not.toHaveBeenCalled();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.getByText(/two-member.*请附来源/)).toBeVisible();
+  fireEvent.click(retry);
+  expect(await screen.findByText(/答复已保存.*two-member/)).toBeVisible();
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[1][1].headers["Idempotency-Key"]).toBe(send.mock.calls[0][1].headers["Idempotency-Key"]);
+  expect(send.mock.calls[1][1].body).toBe(send.mock.calls[0][1].body);
+  expect(answer).toHaveBeenCalledOnce();
 });

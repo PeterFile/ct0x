@@ -120,6 +120,7 @@ export function DecisionCard({ decision, task, members, inline, waiting, collaps
   const receipt = decision.status === "open" && saved?.id === decision.id && saved.version === decision.version ? saved : decision;
   const question = decision.question;
   const owner = question.action === "choose_owner";
+  const reselect = owner && failure === "原成员暂时无法接单，请重新选择负责人";
   const prompt = ownerPrompt(question);
   const handover = decision.kind === "handover";
   const unavailable = new Set(decision.unavailable_option_indices);
@@ -202,8 +203,17 @@ export function DecisionCard({ decision, task, members, inline, waiting, collaps
     editor.setSaving(true);
     setFailure("");
     try {
-      const result = await send<Decision>(path, { method: "POST", key: pending?.key, body });
-      if (!confirmedAnswer(path, body, result) || (owner && result.answer_option_index !== body.option_index)) {
+      const confirmReceipt = owner ? (value: unknown) => {
+        const index = body.option_index;
+        if (!confirmedAnswer(path, body, value) || !value.answer_id || value.source_message_id !== decision.source_message_id ||
+            value.project_id !== decision.project_id || value.channel_id !== decision.channel_id || value.subarea_id !== decision.subarea_id ||
+            value.question?.action !== "choose_owner" || index === undefined || value.answer_option_index !== index) return false;
+        const selected = value.question.options?.[index];
+        const expected = question.options?.[index];
+        return !!selected && selected.effect === expected?.effect && selected.member_id === expected?.member_id;
+      } : undefined;
+      const result = await send<Decision>(path, { method: "POST", key: pending?.key, body, confirmReceipt });
+      if (!confirmedAnswer(path, body, result) || (confirmReceipt && !confirmReceipt(result))) {
         setFailure("服务尚未确认作答。");
         return;
       }
@@ -332,7 +342,7 @@ export function DecisionCard({ decision, task, members, inline, waiting, collaps
         <OriginalAnswer decision={decision} members={roster} input={pendingAnswer} inChat={inline}
           onRetry={transfer?.stale ? undefined : () => void sendAnswer(pendingAnswer)} /> :
         <form className="ws-form decision-form" onFocusCapture={editor.retain} onSubmit={event => { event.preventDefault(); void answer(); }}>
-        {owner && <OwnerChoices decision={decision} members={roster} selected={optionIndex}
+        {owner && <OwnerChoices decision={decision} members={roster} selected={optionIndex} failure={reselect ? failure : undefined}
           onSelect={index => { setFailure(""); update({ ...draft, option: String(index), member: "" }); }} />}
         {!handover && !owner && !!question.options?.length && <fieldset aria-label={question.text}><legend className="sr-only">选项</legend>
           {question.options.map((option, index) => unavailable.has(index) ? null : <label key={index} className="decision-option">
@@ -363,7 +373,7 @@ export function DecisionCard({ decision, task, members, inline, waiting, collaps
         </div>
       </form>)}
       {receipt.status === "withdrawn" && <p className="muted">事项已撤回</p>}
-      {failure && <p role="alert">{failure}</p>}
+      {failure && !reselect && <p role="alert">{failure}</p>}
     </div>
   );
   return <Card className="decision-card" ref={card} tabIndex={-1} aria-label={inbox || list ? origin : undefined}>
