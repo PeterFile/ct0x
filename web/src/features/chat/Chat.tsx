@@ -2,7 +2,7 @@ import { TaskMark } from "../operations/StatusMark";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ApiError, errorText, getAnswerPath, pendingWrites, readLocal, request, streamKey, writeLocal } from "../../api/client";
+import { ApiError, errorText, getAnswerPath, pendingWrites, readJournal, readLocal, request, streamKey, writeLocal } from "../../api/client";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { LiveRunActivity } from "../../api/liveActivity";
 import type { AnswerInput, Decision, InboxChannel, Member, Message, MessageInput, MessageResult, Policy, RerouteMessageInput, Task } from "../../api/types";
@@ -695,7 +695,7 @@ export function Chat({
                   {files?.map(run =>
                     <ChangeSummary key={run.run_id} run={run} onLocate={timeline.locate} />)}
                   {(message.route?.status !== "clarification" || !decisionsByMessage || decision) &&
-                    <MessageRouting recovery={recovery.get(message.id)} message={message} members={activeMembers} memberNames={names} path={messagesPath} readOnly={readOnly}
+                    <MessageRouting recovery={recovery.get(message.id)} hasDecision={!!questionCard || canDecision} message={message} members={activeMembers} memberNames={names} path={messagesPath} readOnly={readOnly}
                       onRerouted={result => { add([result.message]); onSent(result); }} />}
                   {!readOnly && decision && !questionCard && <button type="button" className="message-decision" onClick={() => onDecision(decision)}>
                     <Icon name="decisions" size={16} />查看待决事项
@@ -976,7 +976,8 @@ const steerLabels = {
   unknown: "等待确认",
 };
 
-function MessageRouting({ message, recovery, members, memberNames, path, readOnly, onRerouted }: {
+function MessageRouting({ message, recovery, hasDecision, members, memberNames, path, readOnly, onRerouted }: {
+  hasDecision: boolean;
   recovery?: ReactNode;
   message: Message;
   members: Member[];
@@ -985,9 +986,6 @@ function MessageRouting({ message, recovery, members, memberNames, path, readOnl
   readOnly: boolean;
   onRerouted: (result: MessageResult) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState("");
   const route = message.route;
   if (!route) return null;
 
@@ -997,49 +995,103 @@ function MessageRouting({ message, recovery, members, memberNames, path, readOnl
   const names = route.recipient_member_ids?.map(id => memberNames.get(id)?.recipient || "成员").join("、");
   if (!label) {
     if (route.status === "unavailable") label = "安排未完成";
-    else if (route.status === "clarification") label = "等待用户决定";
+    else if (route.status === "clarification" && !hasDecision) label = "等待用户决定";
     else if (route.queue_state === "awaiting_reconciliation" && !recovery) label = "等待对账";
     else if (route.queue_state === "queued") label = names ? `${names} · 排队中` : "排队中";
   }
-  if (!label && !route.detail && !recovery) return null;
+  const detail = route.detail?.trim();
+  const note = detail === label || hasDecision && detail === "等待用户决定" ? undefined : detail;
+  const canReroute = !readOnly && route.status === "unavailable" &&
+    !(route.steer_state && ["pending", "sending", "unknown"].includes(route.steer_state));
+  if (!label && !note && !recovery && !canReroute) return null;
+  const endpoint = `${path}/${encodeURIComponent(message.id)}/reroute`;
+  return <>
+    {(label || note) && <p className="message-route" aria-label="消息路由状态" data-status={route.status} data-queue={route.queue_state}>
+      {[label, note].filter(Boolean).join(" · ")}
+    </p>}
+    {recovery}
+    {canReroute && <RerouteMessage key={endpoint} endpoint={endpoint} memberNames={memberNames} onRerouted={onRerouted}
+      members={members.filter(member => !member.task_id || member.task_id === message.task_id)} />}
+  </>;
+}
+
+function RerouteMessage({ endpoint, members, memberNames, onRerouted }: {
+  endpoint: string;
+  members: Member[];
+  memberNames: RecipientNames;
+  onRerouted: (result: MessageResult) => void;
+}) {
+  const previous = () => readJournal()?.find(item => item.path === endpoint && item.method === "POST");
+  const pending = previous();
+  const [open, setOpen] = useState(!!pending);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState("");
+  const [recipient, setRecipient] = useState("");
+  const restore = useRef(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const choice = useRef<HTMLSelectElement>(null);
+  const confirm = useRef<HTMLButtonElement>(null);
+  const retryBody = pending?.body as RerouteMessageInput | undefined;
+  const original = retryBody?.recipient_member_ids;
+  const valid = !pending || !!retryBody && typeof retryBody === "object" && !Array.isArray(retryBody) &&
+    Object.keys(retryBody).every(key => key === "recipient_member_ids") &&
+    (original === undefined || Array.isArray(original) && original.every(id => typeof id === "string" && !!id));
+  const missing = !!recipient && !members.some(member => member.id === recipient);
+  const name = (id: string) => memberNames.get(id)?.recipient ?? "成员 · " + id;
+  useLayoutEffect(() => {
+    if (!restore.current || busy) return;
+    restore.current = false;
+    (open ? choice.current ?? confirm.current : trigger.current)?.focus();
+  }, [open, busy, pending?.key]);
 
   async function reroute(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
-    const endpoint = `${path}/${encodeURIComponent(message.id)}/reroute`;
-    const previous = pendingWrites().find(item => item.path === endpoint && item.method === "POST");
-    const id = String(new FormData(event.currentTarget).get("recipient") ?? "");
-    const body: RerouteMessageInput = previous ? previous.body as RerouteMessageInput : (id ? { recipient_member_ids: [id] } : {});
+    if (busy || !valid || !pending && missing) return;
+    if (!readJournal() || previous()?.key !== pending?.key) {
+      setFailure("原安排记录已变化，请先到「写入待确认」核对。");
+      return;
+    }
+    const body = retryBody ?? (recipient ? { recipient_member_ids: [recipient] } : {});
     setBusy(true);
     setFailure("");
     try {
-      const result = await request<MessageResult>(endpoint, { method: "POST", body, key: previous?.key });
+      const result = await request<MessageResult>(endpoint, { method: "POST", body, key: pending?.key });
       onRerouted(result);
       setOpen(false);
     } catch (error) {
+      restore.current = true;
       setFailure(errorText(error));
     } finally {
       setBusy(false);
     }
   }
 
-  return <>
-    {(label || route.detail) && <p className="message-route" aria-label="消息路由状态" data-status={route.status} data-queue={route.queue_state}>
-      {[label, route.detail].filter(Boolean).join(" · ")}
-    </p>}
-    {recovery}
-    {!readOnly && route?.status === "unavailable" && !(route.steer_state && ["pending", "sending", "unknown"].includes(route.steer_state)) &&
-      (open ? <form className="ws-form message-reroute" onSubmit={reroute}>
-        <label>重新安排给<select name="recipient" defaultValue="">
-          <option value="">按原消息安排</option>
-          {members.filter(member => !member.task_id || member.task_id === message.task_id).map(member =>
-            <option key={member.id} value={member.id}>{memberNames.get(member.id)?.recipient}</option>)}
-        </select></label>
-        <div className="button-row">
-          <button disabled={busy}>确认安排</button>
-          <button type="button" disabled={busy} onClick={() => { setOpen(false); setFailure(""); }}>取消</button>
-        </div>
-        {failure && <p role="alert">{failure}</p>}
-      </form> : <button type="button" className="message-decision" onClick={() => setOpen(true)}>重新安排</button>)}
-  </>;
+  if (!open) return <button ref={trigger} type="button" className="message-decision" aria-expanded={false}
+    onClick={() => { restore.current = true; setOpen(true); }}>
+    {pending ? "核对原安排" : "重新安排"}
+  </button>;
+  return <form className="ws-form message-reroute" aria-label="重新安排" onSubmit={reroute}>
+    {busy ? <p role="status">正在提交安排…</p> : pending ? valid ? <div>
+      <strong>安排结果待确认</strong>
+      <p>{original?.length ? "原请求收件人 " + original.map(name).join("、") : "原请求沿用上次安排"}</p>
+    </div> : <p role="alert">无法识别原请求，请到「写入待确认」核对。</p> : <>
+      <label>重新安排给<select ref={choice} name="recipient" value={recipient} onChange={event => setRecipient(event.target.value)}>
+        <option value="">沿用上次安排</option>
+        {missing && <option value={recipient} disabled>{name(recipient)}（不可用）</option>}
+        {members.map(member => <option key={member.id} value={member.id}>{name(member.id)}</option>)}
+      </select></label>
+      <p className="muted">{missing ? "所选成员已不可用，请重新选择。" : recipient ?
+        `将这条消息改派给${name(recipient)}。` : "使用最近一次失败的安排重试这条消息。"}</p>
+    </>}
+    {failure && <p role="alert">{failure}</p>}
+    <div className="button-row">
+      <button type="button" className="button-secondary" disabled={busy} onClick={() => {
+        restore.current = true;
+        setRecipient("");
+        setOpen(false);
+        setFailure("");
+      }}>取消</button>
+      {!busy && valid && <button ref={confirm} disabled={!pending && missing}>{pending ? "重试原安排" : "确认安排"}</button>}
+    </div>
+  </form>;
 }
