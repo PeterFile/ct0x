@@ -307,9 +307,9 @@ export function MemberEditor({ initial, path, profiles, providers, catalog, onCl
         <ModelFields providers={providers} initial={item} owner={item?.id} invalid={invalid.agent} onApply={changed} />
         <MemberSkills skills={item?.skills} />
       </fieldset>
-      {failure && <p role="alert">{failure}{pending ? " 请先核对成员名单，原请求见「写入待确认」。" : " 请核对后再保存。"}</p>}
+      {failure && <p role="alert">{failure}<br />{pending ? "请先核对成员名单，原请求见「写入待确认」。" : "请核对后再保存。"}</p>}
       {leaving ? <div className="template-exit">
-        <p role="alert">{pending ? "退出后，原请求仍保留在「写入待确认」，头像草稿会丢失。" : "退出会放弃本次成员修改。"}</p>
+        <p role="alert">{pending ? "退出后，原请求仍保留在「写入待确认」。" + (avatar ? "头像草稿会丢失。" : "") : "退出会放弃本次成员修改。"}</p>
         <div className="button-row">
           <button type="button" className="button-secondary" ref={keep} onClick={leave}>{pending ? "留在此处" : "继续编辑"}</button>
           <button type="button" className={pending ? "button-secondary" : "danger"} onClick={close}>{pending ? "退出编辑" : "放弃修改"}</button>
