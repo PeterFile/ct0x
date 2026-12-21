@@ -239,7 +239,7 @@ function ModelPicker({ anchor, initial, providers, onClose }: {
         <div className="picker-column picker-agents" role="group" aria-label="Agent">
           {filtered.map(item => <button type="button" key={item.id} aria-label={item.name}
             title={[item.name, item.detail].filter(Boolean).join(" · ")} aria-description={item.detail}
-            data-tip={[item.name, item.detail].filter(Boolean).join(" · ")}
+            data-tip={[item.name, item.detail].filter(Boolean).join(" · ")} data-tip-on-focus
             aria-pressed={item.id === draft.agent} data-preview={item.id === agent.id}
             onClick={() => pickAgent(item.id)}>
             {providerBrands.has(`agent:${item.id}`) ? <ProviderIcon identity={`agent:${item.id}`} fallback="terminal" /> :

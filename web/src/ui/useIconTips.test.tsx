@@ -8,6 +8,7 @@ function Tools() {
     <button className="icon-button" aria-label="关闭"><svg /></button>
     <button aria-label="子区" data-tip="子区 · 进行中"><svg /></button>
     <button title="保留文字说明">文字</button>
+    <button title="本机助手 · 未安装" data-tip="本机助手 · 未安装" data-tip-on-focus>本机助手</button>
     <button data-tip="2026/12/20 18:25:15" data-tip-on-click>18:25</button>
     <button data-tip="完整名称">完整名称</button>
     <button data-tip="子项全名"><span>子项全名</span></button>
@@ -15,6 +16,21 @@ function Tools() {
 }
 
 afterEach(() => vi.useRealTimers());
+
+it("悬停沿用原生标题，键盘进入补充显示相同的安装状态", () => {
+  vi.useFakeTimers();
+  render(<Tools />);
+  const provider = screen.getByTitle("本机助手 · 未安装");
+  fireEvent.pointerOver(provider);
+  vi.advanceTimersByTime(300);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.pointerOut(provider);
+  fireEvent.keyDown(document.body, { key: "Tab" });
+  provider.focus();
+  fireEvent.keyUp(provider, { key: "Tab" });
+  vi.advanceTimersByTime(300);
+  expect(screen.getByRole("tooltip")).toHaveTextContent(provider.title);
+});
 
 it("只为明确允许点按的时间显示完整提示，Esc 和滚动关闭", () => {
   render(<Tools />);
