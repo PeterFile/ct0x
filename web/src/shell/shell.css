@@ -443,6 +443,12 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
   font-weight: var(--weight-semibold);
   color: var(--color-heading);
 }
+.ws-settings > .skip-link {
+  inset-block-start: var(--space-1);
+  inset-inline: auto calc(var(--header-height) + var(--space-2));
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-small);
+}
 .ws-settings-nav {
   grid-area: 1 / 1 / -1;
   width: clamp(196px, 20vw, 224px);
