@@ -184,8 +184,9 @@ export function WorkMenu({ member, recipientTarget, onRecipient, close }: { memb
       const fitsRight = rect.right + gap + width + margin <= window.innerWidth;
       const fitsLeft = rect.left - gap - width >= margin;
       const x = fitsRight ? rect.right + gap : fitsLeft ? rect.left - gap - width : buttonRect.right - width;
-      const y = fitsRight || fitsLeft ? buttonRect.top : buttonRect.bottom + gap + height + margin <= window.innerHeight ?
-        buttonRect.bottom + gap : buttonRect.top - height - gap;
+      const below = (anchor?.closest(".profile-header")?.getBoundingClientRect().bottom ?? buttonRect.bottom) + gap;
+      const y = fitsRight || fitsLeft ? buttonRect.top : below + height + margin <= window.innerHeight ?
+        below : buttonRect.top - height - gap;
       popup.style.left = `${Math.max(margin, Math.min(x, window.innerWidth - width - margin))}px`;
       popup.style.top = `${Math.max(margin, Math.min(y, window.innerHeight - height - margin))}px`;
     };
