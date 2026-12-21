@@ -79,6 +79,8 @@ type Props = {
   inline?: boolean;
   collapsed?: boolean;
   areaName?: string;
+  reminder?: boolean;
+  onChoose?: () => void;
   place?: AnswerPlace;
   focused?: boolean;
   onOrigin?: (target: Decision) => void;
@@ -87,7 +89,7 @@ type Props = {
   request?: ApiRequest;
 };
 
-export function DecisionCard({ decision, task, members, inline, collapsed, areaName, focused, place = "list", onOrigin, onOriginal, onAnswer, request: send = request }: Props) {
+export function DecisionCard({ decision, task, members, inline, collapsed, areaName, focused, reminder, onChoose, place = "list", onOrigin, onOriginal, onAnswer, request: send = request }: Props) {
   const localKey = answerDraftKey(decision);
   const [draft, setDraft] = useState(() => readDraft(localKey, decision));
   const card = useRef<HTMLElement>(null);
@@ -106,9 +108,6 @@ export function DecisionCard({ decision, task, members, inline, collapsed, areaN
   const [saved, setSaved] = useState<Decision>();
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [invalid, setInvalid] = useState(false);
-  useEffect(() => {
-    if (focused) card.current?.focus();
-  }, [focused]);
   const cardKind = inlineDecisionKind(decision);
   const deadline = decision.status === "open" && decision.expires_at ? Date.parse(decision.expires_at) : Infinity;
   const expired = useDecisionExpiry(deadline);
@@ -125,6 +124,25 @@ export function DecisionCard({ decision, task, members, inline, collapsed, areaN
   const text = draft.text.trim();
   const answered = receipt.status === "answered";
   const editor = useAnswerPlace(decision, place, card, focused, receipt.status === "open" && !expired && !invalid, collapsed);
+  const presented = useRef(false);
+  useEffect(() => {
+    if (!focused) {
+      presented.current = false;
+      return;
+    }
+    const node = card.current;
+    if (!node || presented.current) return;
+    if (place !== "inbox") {
+      node.focus();
+    } else {
+      if (!editor.active && !expired && !invalid) return;
+      const heading = node.querySelector<HTMLElement>("h3") ?? node;
+      heading.focus({ preventScroll: true });
+      const scroll = node.closest(".inbox-scroll");
+      node.scrollIntoView?.({ block: scroll && node.offsetHeight > scroll.clientHeight - 90 ? "start" : "nearest" });
+    }
+    presented.current = true;
+  }, [focused, place, editor.active, expired, invalid]);
   const checking = handover && decision.channel_id && receipt.status === "open" && !expired && !invalid && editor.active;
   const original = useQuery<Task>(checking && !task && decision.task_id && place === "inbox"
     ? `${channelPath(decision)}/tasks/${encodeURIComponent(decision.task_id)}` : "", decision.version);
@@ -200,7 +218,12 @@ export function DecisionCard({ decision, task, members, inline, collapsed, areaN
   }
 
   const inbox = place === "inbox";
+  function edit() {
+    onChoose?.();
+    editor.edit();
+  }
   const source = (origin || onOrigin) && <header className="decision-origin">
+    {reminder && <strong className="inbox-reminder">本次提醒</strong>}
     {inbox && decision.channel_id ? <span aria-description={origin}>{decision.subarea_id ? areaName || "来自子区" : "主频道"}</span> :
       origin && <span><Icon name={decision.channel_id ? "hash" : "folder"} size={16} />{origin}</span>}
     {onOriginal && <button type="button" className="button-link" onClick={onOriginal}>查看原提问</button>}
@@ -223,14 +246,14 @@ export function DecisionCard({ decision, task, members, inline, collapsed, areaN
         {place !== "channel" && place !== "subarea" && <span className="decision-compact-author">{author}</span>}
         {(question.permission || handover) && <span className="decision-risk">{question.permission ? "单次操作确认" : "任务交接"}</span>}
         {inbox && !pending ? <button type="button" className="decision-title" aria-description="展开并在收件箱作答"
-          disabled={busy} onClick={editor.edit}>{question.text}<Icon name="down" size={14} /></button> :
+          disabled={busy} onClick={edit}>{question.text}<Icon name="down" size={14} /></button> :
           <strong>{question.text}</strong>}
         <span className="decision-compact-state">{state}</span>
       </div>
       {(!inbox || pending) && <div className="decision-compact-actions">
         {editor.locate && !onOriginal && (place === "task" || place === "list" || place === "summary") &&
           <button type="button" className="button-link" onClick={editor.locate}>定位原题</button>}
-        <button type="button" className="button-link" disabled={busy} onClick={editor.edit}>
+        <button type="button" className="button-link" disabled={busy} onClick={edit}>
           {pending ? "核对原答复" : editor.duplicate ? "在此作答" : "作答"}
         </button>
       </div>}
@@ -267,7 +290,7 @@ export function DecisionCard({ decision, task, members, inline, collapsed, areaN
   const body = (
     <div className="decision-body">
       {identity}
-      <h3>{transfer?.question ?? question.text}</h3>
+      <h3 tabIndex={inbox ? -1 : undefined}>{transfer?.question ?? question.text}</h3>
       {transfer?.scope && !answered && <p className="handover-scope">{transfer.scope}</p>}
       {transfer?.stale && !answered && <p role="alert">任务版本或状态已变化，请核对最新任务和交接事项。</p>}
       {original.error && !answered && <p role="alert">任务读取失败　{original.error}</p>}
@@ -367,7 +390,7 @@ type InboxProps = {
   projects?: Project[];
   loading: boolean;
   messageError?: string;
-  focused?: string;
+  focused?: Pick<Decision, "id" | "version">;
   onOrigin: (decision: Decision) => void;
   onJump: (scope: Scope, message: string) => void;
   onAnswer: Props["onAnswer"];
@@ -376,11 +399,12 @@ type InboxProps = {
   onClose: () => void;
 };
 
-function InboxDecisions({ row, target, summary, onAnswer, onJump, onOrigin }: Pick<InboxProps, "onAnswer" | "onJump" | "onOrigin" | "summary"> & {
-  row: InboxRow; target?: string;
+function InboxDecisions({ row, target, reminder, onChoose, summary, onAnswer, onJump, onOrigin }: Pick<InboxProps, "onAnswer" | "onJump" | "onOrigin" | "summary"> & {
+  row: InboxRow; target?: string; reminder: boolean; onChoose: () => void;
 }) {
   return row.decisions.map(decision => <DecisionCard key={`${decision.id}:${decision.version}`} decision={decision}
-    place="inbox" collapsed={row.decisions.length > 1} focused={target === decision.id} onAnswer={onAnswer}
+    place="inbox" collapsed={row.decisions.length > 1 || !!target} focused={target === answerDraftKey(decision)}
+    reminder={reminder && target === answerDraftKey(decision)} onChoose={onChoose} onAnswer={onAnswer}
     areaName={decision.subarea_id ? summary.byPath.get(streamKey(channelPath(decision), decision.subarea_id))?.subarea_name : undefined}
     onOriginal={decision.channel_id ? () => onJump(decision, decision.source_message_id) : undefined}
     onOrigin={decision.channel_id ? onOrigin : undefined} />);
@@ -444,13 +468,24 @@ function ChannelRow({ row, tab, expanded, busy, onMark, children }: {
 
 export function Inbox({ items, count, waiting, error, revision, receiptRevision = revision, messageRevision, summary, projects, loading, messageError,
   focused, onOrigin, onJump, onAnswer, onRead, onClose, feedback }: InboxProps) {
-  const [target, setTarget] = useState(focused);
+  const [target, setTarget] = useState(focused && answerDraftKey(focused));
+  const [reminder, setReminder] = useState(!!focused);
+  useEffect(() => {
+    if (!reminder) return;
+    const timer = window.setTimeout(() => setReminder(false), 4500);
+    return () => window.clearTimeout(timer);
+  }, [reminder]);
   const [tab, setTab] = useState<InboxTab>(() => focused || items?.length || !summary.unread ? "pending" : "unread");
   const dialog = useRef<HTMLDialogElement>(null);
   const receipts = usePage<Decision>({ members: [], request, revision: receiptRevision }, tab === "answered" ? `${api}/me/pending-decisions?status=answered` : "");
   const decisions = tab === "answered" ? receipts.data?.items : items;
   const messages = tab === "unread" || tab === "mentions";
   const failure = messages ? messageError : tab === "answered" ? receipts.error : error;
+  const missing = !failure && tab === "pending" && target && items && !items.some(item => answerDraftKey(item) === target);
+  function clearTarget() {
+    setTarget(undefined);
+    setReminder(false);
+  }
   const sections = groupInbox(tab, summary, decisions ?? [], waiting);
   const marks = useMemo(() => projectMarks(projects ?? []), [projects]);
   const write = useWrite(request, onRead);
@@ -471,7 +506,8 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
     node.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
     return () => {
       node.close();
-      if (prior?.isConnected) prior.focus({ preventScroll: true });
+      const back = prior?.isConnected ? prior : document.querySelector<HTMLElement>('[data-route="inbox"]');
+      back?.focus({ preventScroll: true });
     };
   }, []);
 
@@ -503,7 +539,10 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
       <div className="inbox-tabs" role="group" aria-label="收件箱分类">
         {(Object.keys(tabs) as InboxTab[]).map(value => <button type="button" key={value} aria-label={tabs[value]}
           aria-description={totals[value] > 0 ? `${totals[value]} 项` : undefined}
-          aria-pressed={tab === value} onClick={() => setTab(value)}>
+          aria-pressed={tab === value} onClick={() => {
+            if (value !== tab) clearTarget();
+            setTab(value);
+          }}>
           {tabs[value]}{totals[value] > 0 && <span aria-hidden="true">{totals[value]}</span>}
         </button>)}
       </div>
@@ -515,7 +554,8 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
         </>)}
         <Data data={messages ? !loading || undefined : decisions} error={failure} label={tabs[tab]}
           retry={tab === "answered" ? receipts.retry : undefined} loading={receipts.loading}>
-          {!failure && sections.size === 0 && <p className="inbox-empty">{tab === "answered" && receipts.before ? "本页没有已答回执" : empty[tab]}</p>}
+          {missing && <p className="inbox-missing" role="status">未找到原版本的问题。请查待答或已答回执。</p>}
+          {!failure && !missing && sections.size === 0 && <p className="inbox-empty">{tab === "answered" && receipts.before ? "本页没有已答回执" : empty[tab]}</p>}
           {!failure && Array.from(sections, ([project, section]) => <section key={project} className="inbox-project" aria-label={section.name}>
             <h2>
               <span className="inbox-avatar" aria-hidden="true" style={{ backgroundColor: marks.get(project)?.color }}>
@@ -527,13 +567,17 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
             </h2>
             {Array.from(section.rows, ([path, row]) => {
               const channel = summary.byPath.get(path);
-              const selected = row.decisions.some(item => item.id === target);
+              const selected = row.decisions.some(item => answerDraftKey(item) === target);
               return <ChannelRow key={path} row={row} tab={tab} busy={write.busy}
                 expanded={selected || (!messages && (decisions?.length ?? 0) <= 2) || (sections.size === 1 && section.rows.size === 1)}
                 onMark={tab === "unread" && channel ? () => markRead([channel], channel) : undefined}>
                 {messages ? <InboxMessages scope={row.origin} mentions={tab === "mentions"} revision={messageRevision} onJump={onJump}
-                  decisions={items} onDecision={id => { setTarget(id); setTab("pending"); }} /> :
-                  <InboxDecisions row={row} summary={summary} target={target} onAnswer={onAnswer} onJump={onJump} onOrigin={onOrigin} />}
+                  decisions={items} onDecision={decision => { setTarget(answerDraftKey(decision)); setTab("pending"); }} /> :
+                  <InboxDecisions row={row} summary={summary} target={target} reminder={reminder} onChoose={clearTarget}
+                    onAnswer={(receipt, issue) => {
+                      if (receipt?.status === "answered" && answerDraftKey(receipt) === target) clearTarget();
+                      onAnswer(receipt, issue);
+                    }} onJump={onJump} onOrigin={onOrigin} />}
               </ChannelRow>;
             })}
           </section>)}

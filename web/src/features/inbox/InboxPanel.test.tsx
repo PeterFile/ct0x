@@ -53,6 +53,35 @@ it("同来源多题先列摘要，题名切换共享原稿，待确认单独标�
   expect(answer).not.toHaveBeenCalled();
 });
 
+it("提醒只打开本次的同版题目，换版和目标消失时不会代选其他问题", async () => {
+  const target: Decision = { ...first, id: "focus", version: 1, status: "open", kind: "decision", relay: "origin_channel",
+    author_member_id: "a", source_message_id: "source", created_at: "2026-12-01T00:00:00Z", question: { text: "核对哪一周？" } };
+  const next: Decision = { ...target, version: 2, question: { text: "改为核对整个季度？" } };
+  const other: Decision = { ...target, id: "second", question: { text: "需要包含附录吗？" } };
+  const answer = vi.fn();
+  const view = (items: Decision[]) => <AnswerWorkspace locate={vi.fn()}>
+    <Inbox summary={summarizeInbox([first])} count={items.length} items={items} waiting={new Set()} loading={false}
+      revision={0} messageRevision={1} focused={target} onClose={vi.fn()} onJump={vi.fn()} onAnswer={answer} onOrigin={vi.fn()} onRead={vi.fn()} />
+  </AnswerWorkspace>;
+  const app = render(view([other, target]));
+  expect(await screen.findByRole("heading", { name: target.question.text })).toHaveFocus();
+  expect(button(other.question.text)).toBeVisible();
+  expect(screen.getByText("本次提醒")).toBeVisible();
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "上周原稿" } });
+  app.rerender(view([other, next]));
+  expect(screen.getByText(/未找到原版本的问题/)).toBeVisible();
+  expect(screen.queryByText("本次提醒")).toBeNull();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(button(next.question.text)).toBeVisible();
+  app.rerender(view([other]));
+  expect(screen.getByText(/未找到原版本的问题/)).toBeVisible();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  fireEvent.click(button(other.question.text));
+  expect(screen.getByRole("textbox")).toHaveValue("");
+  expect(screen.queryByText(/未找到原版本的问题/)).toBeNull();
+  expect(answer).not.toHaveBeenCalled();
+});
+
 it("同名频道独立展开，只在需要时读取预览，并在后台消息到达后保持展开", async () => {
   const reads: string[] = [];
   const jump = vi.fn();

@@ -134,7 +134,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [composerPositions] = useState(() => new Map<string, ComposerPosition>());
   const taskDrafts = useTaskDrafts();
   const [focusedDecision, setFocusedDecision] = useState<string>();
-  const [inbox, setInbox] = useState<{ focused?: string; prior: Element | null }>();
+  const [inbox, setInbox] = useState<{ focused?: Pick<Decision, "id" | "version">; prior: Element | null }>();
   const [origins, setOrigins] = useState<{
     selection: Selection; pane: typeof pane; panel?: ActivePanel; page?: GlobalPage; path: string;
     focusedMember?: { path: string; member: Member };
@@ -370,7 +370,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setMention(undefined);
   }
 
-  function openInbox(focused?: string) {
+  function openInbox(focused?: Pick<Decision, "id" | "version">) {
     history.pushState({ inbox: true }, "");
     setInbox({ focused, prior: document.activeElement });
   }
@@ -745,7 +745,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       onAnswer={refreshDecisions} feedback={answerNotice} /> : answerNotice || (reminder.items.length > 0 ? <section className="ws-decision-notice" aria-label="待决提醒">
       <div role="status">
         <button type="button" className="button-link" onMouseDown={event => event.preventDefault()}
-          onClick={() => openInbox(reminder.items[0].id)}>查看 {reminder.items.length} 项新待决</button>
+          onClick={() => openInbox(reminder.items[0])}>查看 {reminder.items.length} 项新待决</button>
       </div>
       <button type="button" className="icon-button" aria-label="关闭待决提醒" aria-description="只收起本批提醒，事项仍可在收件箱处理"
         data-tip="关闭本批待决提醒" onMouseDown={event => event.preventDefault()} onClick={reminder.dismiss}><Icon name="close" size={15} /></button>

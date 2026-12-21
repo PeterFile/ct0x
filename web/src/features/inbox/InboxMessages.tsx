@@ -11,7 +11,7 @@ const date = new Intl.DateTimeFormat("zh-CN", { dateStyle: "long" });
 const time = new Intl.DateTimeFormat("zh-CN", { timeStyle: "short", hour12: false });
 
 export function InboxMessages({ scope, mentions, revision, onJump, decisions, onDecision }: {
-  decisions?: Decision[]; onDecision: (id: string) => void;
+  decisions?: Decision[]; onDecision: (decision: Decision) => void;
   scope: Scope & { subarea_id?: string }; mentions: boolean; revision: number; onJump: (scope: Scope, message: string) => void;
 }) {
   const path = channelPath(scope);
@@ -41,7 +41,7 @@ export function InboxMessages({ scope, mentions, revision, onJump, decisions, on
               <Icon name="reply" size={14} />{plainMessageExcerpt(message.quote_excerpt ?? "") || "查看引用"}
             </button>}
             <MessageContent content={message.content} path={path} onPreview={setPreview} />
-            {decision && <button type="button" className="button-link inbox-jump" onClick={() => onDecision(decision.id)}>在收件箱查看问题</button>}
+            {decision && <button type="button" className="button-link inbox-jump" onClick={() => onDecision(decision)}>在收件箱查看问题</button>}
             <button type="button" className="button-link inbox-jump" onClick={() => onJump(scope, message.id)}>
               {scope.subarea_id ? "到子区看原消息" : "到频道看原消息"}
             </button>

@@ -72,7 +72,7 @@ export function QuestionCard({ decision, inline, draft = restoreQuestionDraft(de
     const unavailable = !question.facts?.trim() || question.action !== "native_reply" || invalid || expired || decision.status !== "open";
     const retry = pending && canRetryAnswer(decision, pending);
     return <section className="question-form" aria-label={question.text}>
-      <div className="question-heading"><h3>{question.text}</h3></div>
+      <div className="question-heading"><h3 tabIndex={-1}>{question.text}</h3></div>
       {unavailable ? <p role="status">无法核实当前操作，请到工作区设置的「Agent 运行日志」核对。</p> : <>
         <code className="native-operation">{question.facts}</code>
         <p>确认只对这一次操作有效。普通消息不会批准操作。</p>

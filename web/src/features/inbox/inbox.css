@@ -327,6 +327,13 @@
   .inbox-jump { min-height: 32px; }
 }
 .inbox-empty { text-align: center; margin: 48px auto; color: var(--color-muted); }
+.inbox-reminder, .inbox-missing { color: var(--color-warning); font-size: var(--text-meta); }
+.inbox-reminder { font-weight: var(--weight-medium); }
+.inbox-detail .decision-card:has(.inbox-reminder) .decision-origin {
+  border-inline-start: 2px solid var(--color-accent);
+  padding-inline-start: 8px;
+}
+.inbox-detail h3:focus-visible { outline-offset: 2px; border-radius: var(--radius-xs); }
 
 
 article.decision-card, .message-body .decision-card, .ops .decision-card {
