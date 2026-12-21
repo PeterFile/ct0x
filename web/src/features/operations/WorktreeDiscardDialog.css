@@ -55,6 +55,9 @@
   font-family: var(--font-mono);
   font-size: var(--text-compact);
   white-space: pre-wrap;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 .worktree-discard-confirmation {
   display: grid;

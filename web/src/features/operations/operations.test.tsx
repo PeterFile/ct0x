@@ -144,6 +144,65 @@ async function openDiscardDialog() {
 }
 
 describe("工作树丢弃", () => {
+  it.each([409, 412, 428])("范围失效 %s 必须先重读再核对新短语", async status => {
+    let preview = discardPreview;
+    const request = await showDiscardAttempts([discardAttempt()], {
+      ["GET " + discardEndpoint]: () => preview,
+      ["POST " + discardEndpoint]: () => {
+        preview = { ...discardPreview, revision: "changed", confirmation: "新的确认文字", file_count: 0, paths: null };
+        throw { status, problem: { message: "本轮文件有变化" } };
+      },
+    });
+    const dialog = await openDiscardDialog();
+    const input = await dialog.findByRole("textbox", { name: "确认文字" });
+    const submit = dialog.getByRole("button", { name: "确认丢弃本轮工作树" });
+    fireEvent.change(input, { target: { value: discardPreview.confirmation } });
+    fireEvent.compositionStart(input);
+    expect(submit).toBeDisabled();
+    fireEvent.compositionEnd(input);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(request.mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
+    fireEvent.click(submit);
+    expect(await dialog.findByRole("alert")).toHaveTextContent(/本轮文件有变化.*重新读取范围/);
+    expect(input).toBeDisabled();
+    fireEvent.click(dialog.getByRole("button", { name: "重新读取范围" }));
+    const fresh = await dialog.findByRole("textbox", { name: "确认文字" });
+    expect(fresh).toHaveValue("");
+    expect(fresh).toHaveAccessibleDescription("逐字输入 新的确认文字");
+    expect(dialog.getByRole("heading", { name: "待删除内容 · 共 0 项" })).toBeVisible();
+    expect(dialog.getByText(/包括未跟踪和已忽略的内容/)).toBeVisible();
+    fireEvent.change(fresh, { target: { value: discardPreview.confirmation } });
+    expect(dialog.getByRole("button", { name: "确认丢弃本轮工作树" })).toBeDisabled();
+  });
+
+  it("待核对且无路径时不虚报空范围，异轮释放回执不能完成当前操作", async () => {
+    await showDiscardAttempts([discardAttempt()], {
+      ["GET " + discardEndpoint]: { ...discardPreview, file_count: 0, paths: [], pending: true },
+      ["POST " + discardEndpoint]: { ...discardAttempt(), id: "unrelated", worktree: { state: "released" } },
+    });
+    const dialog = await openDiscardDialog();
+    const input = await dialog.findByRole("textbox", { name: "确认文字" });
+    expect(dialog.getByText(/上次丢弃仍待核对/)).toBeVisible();
+    expect(dialog.queryByRole("region", { name: "待删除内容" })).toBeNull();
+    fireEvent.change(input, { target: { value: discardPreview.confirmation } });
+    fireEvent.click(dialog.getByRole("button", { name: "确认丢弃本轮工作树" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent(/尚未收到本轮工作树已释放的回执/);
+    expect(input).toBeDisabled();
+    expect(screen.queryByText(/本轮工作树已丢弃/)).toBeNull();
+  });
+
+  it("预览目标和当前任务不同时保留关闭和重读路径", async () => {
+    await showDiscardAttempts([discardAttempt()], {
+      ["GET " + discardEndpoint]: { ...discardPreview, task_title: "其他任务" },
+    });
+    const dialog = await openDiscardDialog();
+    expect(await dialog.findByRole("alert")).toHaveTextContent("任务或删除范围不完整");
+    expect(dialog.queryByRole("textbox")).toBeNull();
+    expect(dialog.getByRole("button", { name: "确认丢弃本轮工作树" })).toBeDisabled();
+    expect(dialog.getByRole("button", { name: "重新读取范围" })).toBeEnabled();
+    expect(dialog.getByRole("button", { name: "关闭丢弃确认" })).toBeEnabled();
+  });
+
   it("保护正在执行、等待取消和结果未知的工作树", async () => {
     const states = ["starting", "running", "cancel_requested", "unknown"] as const;
     const attempts = states.map(state => ({ ...discardAttempt(state), id: state }));
