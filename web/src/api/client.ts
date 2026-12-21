@@ -144,7 +144,7 @@ function checkSubareaReceipt(write: Write, result: unknown) {
   const body = write.body as TaskInput | undefined;
   if (!task?.id || !body?.title || channelPath(task) + "/subareas" !== write.path || task.title !== body.title ||
       (body.assignee_member_id && task.assignee_member_id && task.assignee_member_id !== body.assignee_member_id)) {
-    throw new ApiError(0, { code: "unavailable", message: "创建回执与原请求不符，请在「写入待确认」核对频道和任务目标。" });
+    throw new ApiError(0, { code: "unavailable", message: "创建回执与原请求不符，请核对频道和任务目标。" });
   }
 }
 
