@@ -16,6 +16,7 @@ import { AppShell } from "./shell/AppShell";
 import { ChannelInfo, ProjectTools, useChannelSpace } from "./shell/ChannelTools";
 import { clearSentSubarea, SubareaBar, SubareaEntry, Subareas, SubareaSplitHeader, type SubareaContext, type SubareaView } from "./features/chat/Subareas";
 import { Chat, type ComposerPosition } from "./features/chat/Chat";
+import { ChangeProjects } from "./features/changes/ChangeProjects";
 import { clearSentAnswer } from "./features/chat/answers";
 import { clearSentDraft } from "./features/chat/draft";
 import { useChatUploads } from "./features/chat/uploads";
@@ -939,7 +940,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   return <AgentDirectory value={{
     loading: !("revision" in providers) || providers.revision !== providerRevision,
     error: providers.error, retry: () => invalidate("provider"),
-  }}><MemberIdentities members={members.data ?? emptyMembers}>
+  }}><ChangeProjects value={availableProjects}><MemberIdentities members={members.data ?? emptyMembers}>
     <MemberActivity runs={activity} fresh={activityFresh} offline={status === "offline"}
       decisions={decisions.error ? [] : channelDecisions}>
       <MemberWork value={{ revision: operationEvents.tasks.reduce((total, type) => total + revision(type, scope), 0), readOnly: scopeArchived,
@@ -977,5 +978,5 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           onMutation={() => { invalidate("member"); invalidate("decision"); }} />}
       </MemberWork>
     </MemberActivity>
-  </MemberIdentities></AgentDirectory>;
+  </MemberIdentities></ChangeProjects></AgentDirectory>;
 }

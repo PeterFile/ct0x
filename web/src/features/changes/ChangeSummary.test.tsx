@@ -192,7 +192,7 @@ it("原目录观察不声称全部归属成员，超限部分不冒充零行，�
   expect(dialog).not.toHaveTextContent("合入");
   expect(dialog).toHaveTextContent("记录不完整");
   expect(await screen.findByText("未完整保存的内容")).toBeVisible();
-  fireEvent.click(within(dialog).getByRole("button", { name: "定位来源消息" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "定位触发消息" }));
   expect(onLocate).toHaveBeenCalledWith("original");
 });
 
@@ -207,7 +207,35 @@ it("整轮冲突只提示未写入，仍能查看副本的差异", async () => {
   const dialog = within(await screen.findByRole("dialog", { name: "本次变更" }));
   expect(dialog.getByRole("heading", { level: 2 })).not.toHaveTextContent(/\+2|−1/);
   expect(dialog.getByRole("button", { name: /note.txt.*副本.*有冲突/ })).toBeVisible();
+  expect(dialog.getByRole("button", { name: /note.txt.*副本.*有冲突/ })).toHaveTextContent(/\+2\s*−1/);
   expect(await dialog.findByText("保留的版本")).toBeVisible();
+});
+
+it("单文件按本轮口径读一次行数，旧路径和新路径并列，键盘能核对来源标识", async () => {
+  vi.stubGlobal("fetch", async () => Response.json({ patch: "" }));
+  render(<ChangeSummary run={{ ...run, channel_name: "讨论", task_title: "保留原样",
+    revision: "v1", base_commit: "initial", files: [run.files[1]] }} />);
+  fireEvent.click(screen.getByRole("button", { name: /1 个文件有变更/ }));
+  const dialog = within(await screen.findByRole("dialog", { name: "本次变更" }));
+  expect(await dialog.findByText("此文件没有可显示的文本差异。")).toBeVisible();
+  const row = dialog.getByRole("button", { name: /old.txt.*new.txt/ });
+  expect(row).toHaveAttribute("aria-pressed", "true");
+  expect(row).not.toHaveTextContent("+0");
+  expect(row).toHaveAccessibleDescription(/\+0\s*−0/);
+  expect(dialog.getByRole("heading", { level: 2 })).toHaveTextContent(/\+0\s*−0/);
+  expect(dialog.getByRole("region", { name: "文件差异" })).toHaveTextContent("old.txt → new.txt");
+  expect(dialog.getByText(/#讨论 · 保留原样/)).toBeVisible();
+  expect(dialog.queryByRole("button", { name: "定位触发消息" })).toBeNull();
+  const origin = dialog.getByText("查看来源标识");
+  fireEvent.click(origin);
+  for (const [label, value] of [["项目", "a"], ["频道", "c"], ["执行者", "author"], ["执行时间", reply.created_at],
+    ["任务", "task"], ["运行", "turn"], ["执行尝试", "attempt"], ["差异版本", "v1"],
+    ["触发消息", "original"], ["成员回复", "r"], ["起始提交", "initial"]]) {
+    expect(dialog.getByText(label, { selector: "dt" }).nextElementSibling).toHaveTextContent(value);
+  }
+  expect(dialog.queryByText("续办尝试")).toBeNull();
+  fireEvent.click(origin);
+  expect(row).toHaveAttribute("aria-pressed", "true");
 });
 
 it("部分冲突只汇总原目录已变更的文件和行数", async () => {

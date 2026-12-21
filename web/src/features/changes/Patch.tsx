@@ -17,8 +17,7 @@ function readDiff(patch: string): FileData | undefined {
 export function Patch({ data }: { data: WorktreeDiffPage }) {
   const parsed = useMemo(() => data.patch && !data.partial ? readDiff(data.patch) : undefined, [data]);
   if (data.patch && !parsed) return <pre className="worktree-review-patch">{data.patch}</pre>;
-  if (!parsed) return <p className="muted">此文件没有可显示的文本差异。</p>;
-  if (!parsed.hunks.length) return <p className="muted">没有可显示的文本差异。</p>;
+  if (!parsed?.hunks.length) return <p className="muted">此文件没有可显示的文本差异。</p>;
   return <Diff viewType="unified" diffType={parsed.type} hunks={parsed.hunks}>
     {hunks => hunks.flatMap(hunk => [
       <Decoration key={`range:${hunk.content}`} contentClassName="worktree-review-range">

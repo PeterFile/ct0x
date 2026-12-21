@@ -100,6 +100,18 @@ async page => {
   if (await dialog.evaluate(el => el.scrollWidth > el.clientWidth)) throw new Error("窄屏对话框横向溢出");
   await files.getByRole("button", { name: /old.txt.*新名字.txt.*重命名/ }).click();
   await diff.getByText("新名字.txt", { exact: true }).waitFor();
+  const paths = diff.getByRole("heading", { name: "old.txt → 新名字.txt", exact: true });
+  await paths.waitFor();
+  const ordered = await paths.evaluate(el => {
+    const [original, renamed] = [...el.querySelectorAll("span")].map(item => item.getBoundingClientRect());
+    return el.textContent === "old.txt → 新名字.txt" && original.width > 0 && renamed.width > 0 && original.right < renamed.left;
+  });
+  if (!ordered) throw Error("重命名未在文件差异区保留旧路径和新路径");
+  const origins = dialog.getByText("查看来源标识", { exact: true });
+  await origins.press("Enter");
+  await dialog.getByText("执行时间", { exact: true }).waitFor();
+  await origins.press("Enter");
+  if (!await files.getByRole("button", { name: /新名字.txt/, pressed: true }).count()) throw Error("展开来源后选中文件变化");
   await files.getByRole("button", { name: /drop.txt.*删除/ }).click();
   await diff.getByText("removed", { exact: true }).waitFor();
   await files.getByRole("button", { name: /bin.dat/ }).click();
@@ -116,7 +128,7 @@ async page => {
   if (await answer.getByLabel("回复步骤").getByLabel(/工具操作/).count()) throw new Error("重载后成功步骤仍在消息中展开");
   await checkDraft();
   await summary.click();
-  await dialog.getByRole("button", { name: "定位来源消息" }).click();
+  await dialog.getByRole("button", { name: "定位触发消息" }).click();
   await timeline.locator('[data-located="true"]').waitFor();
   const touch = await page.context().browser().newPage({ hasTouch: true, viewport: { width: 1440, height: 900 } });
   try {
