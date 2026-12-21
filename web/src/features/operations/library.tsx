@@ -167,27 +167,54 @@ function SourceSelect<T extends { id: string }>({ name, label, items, selected, 
 function ProvenanceFields({ scope, context }: { scope: Scope; context: PanelContext }) {
   const channel = channelPath(scope);
   const [opened, setOpened] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [task, setTask] = useState<Task>();
   const [report, setReport] = useState<WorkReport>();
-  const tasks = usePage<Task>(context, opened ? channel + "/tasks" : "");
-  const reports = usePage<WorkReport>(context, task ? channel + "/tasks/" + id(task.id) + "/reports" : "");
+  const [cleared, setCleared] = useState(false);
+  const tasks = usePage<Task>(context, opened ? channel + "/tasks" : "", undefined, false, "下一页任务", "回到任务首页");
+  const reports = usePage<WorkReport>(context, task ? channel + "/tasks/" + id(task.id) + "/reports" : "",
+    undefined, false, "下一页报告", "回到报告首页");
   const matches = (item: Scope) => item.project_id === scope.project_id && item.channel_id === scope.channel_id;
+  const choices = (tasks.data?.items ?? []).filter(matches);
   const options = (reports.data?.items ?? []).filter(item => matches(item) && item.task_id === task?.id);
-  return <details onToggle={event => { if (event.currentTarget.open) setOpened(true); }}>
-    <summary>关联任务与报告</summary>
-    {opened && <>
-      <SourceSelect name="task_id" label="来源任务" items={(tasks.data?.items ?? []).filter(matches)}
-        selected={task} describe={item => item.title} onPick={item => { setTask(item); setReport(undefined); }} />
+  const taskError = tasks.error || (tasks.data?.items.length && !choices.length ? "任务与当前频道不符。" : undefined);
+  const reportError = reports.error || (reports.data?.items.length && !options.length ? "报告与当前任务不符。" : undefined);
+  const unresolved = taskError || tasks.nextFailed || reportError || reports.nextFailed;
+  function describe(item: WorkReport) {
+    const text = Array.from(item.report.trim().replace(/\s+/g, " "));
+    const limit = report?.id === item.id ? 24 : 120;
+    return formatDateTime(item.created_at) + " · " + text.slice(0, limit).join("") + (text.length > limit ? "…" : "");
+  }
+  return <details className="experience-work" open={expanded}>
+    <summary onClick={event => {
+      event.preventDefault();
+      setOpened(true);
+      setExpanded(current => !current);
+    }}>
+      关联任务与报告<small>（选填）</small>
+      {!expanded && task && <span>{task.title}{report && " · " + describe(report)}</span>}
+      {!expanded && unresolved && <span className="work-error">有未核实的关联</span>}
+    </summary>
+    {opened && <div className="experience-work-fields">
+      <SourceSelect name="task_id" label="来源任务" items={choices} selected={task} describe={item => item.title}
+        onPick={item => {
+          if (item?.id === task?.id) return;
+          setTask(item);
+          setCleared(!!report);
+          setReport(undefined);
+        }} />
+      <Data {...tasks} data={taskError ? undefined : tasks.data} error={taskError} label="来源任务">{null}</Data>
       {tasks.controls}
+      {cleared && <p role="status">已清除上个任务的报告。</p>}
       {task && <>
-        <SourceSelect name="report_id" label="任务报告" items={options} selected={report} onPick={setReport}
-          describe={item => `${formatDateTime(item.created_at)} · ${item.report.slice(0, 120)}`} />
-        {reports.data && !options.length && <p>此页没有任务报告，可以只关联任务。</p>}
+        <SourceSelect name="report_id" label="任务报告" items={options} selected={report}
+          onPick={item => { setReport(item); setCleared(false); }} describe={describe} />
+        <Data {...reports} data={reportError ? undefined : reports.data} error={reportError} label="任务报告">
+          {!reports.loading && !options.length && <p>{report ? "此页没有任务报告，仍保留已选报告。" : "此页没有任务报告，可以只关联任务。"}</p>}
+        </Data>
         {reports.controls}
       </>}
-      {tasks.error && <Data {...tasks} label="来源任务">{null}</Data>}
-      {reports.error && <Data {...reports} label="任务报告">{null}</Data>}
-    </>}
+    </div>}
   </details>;
 }
 

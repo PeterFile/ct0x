@@ -36,9 +36,12 @@ async page => {
   if (!await confirmation.evaluate(el => el === document.activeElement)) throw Error("未聚焦确认消息");
   await choose("确认消息", /适用旧导出器/);
   await page.screenshot({ path: "experience-sources.png" });
-  await page.getByText("关联任务与报告", { exact: true }).click();
+  const links = page.locator("summary").filter({ hasText: "关联任务与报告" });
+  await links.press("Enter");
   await choose("来源任务", /核查固定版本/);
   await choose("任务报告", /导出保留初版列顺序/);
+  await links.press("Enter");
+  await links.filter({ hasText: /核查固定版本.*导出保留初版列顺序/ }).waitFor();
   await button("保存项目经验").click();
   await button("查看原始消息").waitFor();
   await button("返回经验列表").click();
