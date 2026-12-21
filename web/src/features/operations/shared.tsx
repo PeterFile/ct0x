@@ -113,7 +113,8 @@ export function useRead<T>(context: PanelContext, path?: string, fresh = false) 
   };
 }
 
-export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelContext, path: string, initialBefore?: string, fresh = false, nextLabel = "下一页") {
+export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelContext, path: string, initialBefore?: string, fresh = false,
+  nextLabel = "下一页", firstLabel = "回到第一页") {
   type Position = { path: string; cursors: string[]; previous?: { data: Result; before?: string; revision: number } };
   const [page, setPage] = useState<Position>(() => ({ path, cursors: initialBefore ? [initialBefore] : [] }));
   const current: Position = page.path === path ? page : { path, cursors: [] };
@@ -144,7 +145,7 @@ export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelConte
       <button type="button" className="button-link" onClick={result.retry}>重试翻页</button>
     </>}
   </div> : next || before ? <div className="button-row">
-    {before && <button type="button" disabled={result.loading} onClick={() => navigate([])}>回到第一页</button>}
+    {before && <button type="button" disabled={result.loading} onClick={() => navigate([])}>{firstLabel}</button>}
     {next && <button type="button" disabled={result.loading} onClick={() => navigate([...current.cursors, next])}>{nextLabel}</button>}
   </div> : null;
   return { ...result, data, error: retain ? undefined : result.error, controls, before, first: () => setPage({ path, cursors: [] }) };

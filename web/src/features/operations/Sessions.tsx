@@ -3,8 +3,8 @@ import { Avatar } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { formatDateTime, formatShortDateTime } from "../../ui/format";
 import type { CompactionRecord, Scope, Session, SessionContext, SessionWindow } from "../../api/types";
-import { totalTokens, type UsageReport } from "../../api/usage";
-import { count, UsageSummary } from "../usage/UsageFacts";
+import { totalTokens, type UsageReport, type UsageRow } from "../../api/usage";
+import { count, UsageRecords, UsageSummary } from "../usage/UsageFacts";
 import { badgeTone, channelPath, Data, id, query, TechnicalFacts, timestamp, usePage, useRead, type PanelContext, type Write } from "./shared";
 import { SidebarLogs } from "./SessionLogs";
 import "./sessions.css";
@@ -64,10 +64,31 @@ function Compaction({ entry }: { entry: CompactionRecord }) {
   </li>;
 }
 
+function usagePath(context: PanelContext, session: Session, limit: string) {
+  return query("/api/v1/me/usage", {
+    project_id: context.scope?.project_id, channel_id: context.scope?.channel_id, session_id: session.id, limit,
+  });
+}
+
+function SessionRecords({ session, context, report }: { session: Session; context: PanelContext; report: UsageReport }) {
+  const complete = !report.next_cursor && report.items?.length === report.totals.calls + report.totals.aggregates;
+  const page = usePage<UsageRow, UsageReport>(context, complete ? "" : usagePath(context, session, "5"),
+    undefined, true, "下一页用量", "回到用量首页");
+  const items = complete ? report.items : page.data?.items;
+  const mismatch = items?.some(row => row.session_id !== session.id ||
+    row.channel_id !== context.scope?.channel_id || row.project_id !== context.scope.project_id);
+  return <>
+    <Data {...page} data={items} label="用量明细">
+      {mismatch ? <p role="alert">用量明细与当前会话不符。</p> : items?.length ?
+        <UsageRecords rows={items} onMessageJump={context.onMessageJump} /> : <p className="session-note">此页已无记录。</p>}
+    </Data>
+    {page.controls}
+  </>;
+}
+
 function SessionUsage({ session, context, ready }: { session: Session; context: PanelContext; ready: boolean }) {
-  const path = ready ? query("/api/v1/me/usage", {
-    project_id: context.scope?.project_id, channel_id: context.scope?.channel_id, session_id: session.id, limit: "1",
-  }) : "";
+  const [expanded, setExpanded] = useState(false);
+  const path = ready ? usagePath(context, session, "1") : "";
   const { data, error, retry } = useRead<UsageReport>(context, path, true);
   const total = data ? data.totals.calls + data.totals.aggregates : 0;
   return <section className="session-usage" aria-label="累计消耗" hidden={!ready}>
@@ -84,6 +105,10 @@ function SessionUsage({ session, context, ready }: { session: Session; context: 
       <summary>用量构成与费用</summary>
       {data && <UsageSummary totals={data.totals} showTotal={false} />}
     </details>
+    {data && total > 0 && <details open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
+      <summary>用量明细 · {count(total)} 条</summary>
+      {expanded && <SessionRecords session={session} context={context} report={data} />}
+    </details>}
   </section>;
 }
 
