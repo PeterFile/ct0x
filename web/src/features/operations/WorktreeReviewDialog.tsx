@@ -25,6 +25,7 @@ const previewInterval = 2000;
 type Props = { taskTitle: string; endpoint: string; running: boolean; context: PanelContext; write: Write; onClose: () => void };
 type Preview = { refreshing?: boolean; data?: WorktreePreview; error?: string };
 type MergePreview = { path: string; data: WorktreeThreeWayPlan; error?: never } | { path: string; data?: never; error: string };
+
 export default function WorktreeReviewDialog({ taskTitle, endpoint, running, context, write, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
@@ -114,6 +115,13 @@ export default function WorktreeReviewDialog({ taskTitle, endpoint, running, con
   ].filter(Boolean) : [];
   const validConfirmation = fields && !missing.length && (active.mode !== "current" || !current?.current_blocked);
   const changed = confirming && current && !matches && !applied && !reconcileNeeded;
+
+  useEffect(() => {
+    if (applyError || write.busy || mergeError) {
+      const stage = dialog.current?.querySelector(".worktree-review-stage");
+      if (stage) stage.scrollTop = 0;
+    }
+  }, [applyError, write.busy, mergeError]);
 
   useEffect(() => {
     if (!changed) return;
@@ -231,6 +239,7 @@ export default function WorktreeReviewDialog({ taskTitle, endpoint, running, con
   }
 
   return <dialog ref={dialog} className="ui-dialog worktree-review worktree-review-task" aria-labelledby={title} onClose={onClose}
+    data-receipt={!!(applied || reconcileNeeded)}
     onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}
     onKeyDown={event => {
       if (event.key !== "Escape") return;
@@ -305,10 +314,10 @@ export default function WorktreeReviewDialog({ taskTitle, endpoint, running, con
           {preview.error && !current && fileStarts.length > 1 &&
             <button type="button" className="button-link" onClick={() => showFiles(fileStarts.slice(0, -1))}>上一页文件</button>}
           {applied && <p role="status">已合回 {target || "目标分支"}。</p>}
-          {!applied && applyError && <p role="alert">{applyError}</p>}
+          {!applied && applyError && <p role="alert" data-pending={unresolved}>{applyError}</p>}
           {write.busy && <p role="status">正在等待回执。关闭审阅不会撤销请求，可在执行记录中重新核对。</p>}
           {reconcileNeeded && <p role="status">
-            已确认的合回尚无最终回执。{!current.revision?.trim() ? "缺少已确认版本，请重新读取变更。" :
+            {!applyError && "已确认的合回尚无最终回执。"}{!current.revision?.trim() ? "缺少已确认版本，请重新读取变更。" :
               context.readOnly ? "请在可写状态下核对。" : "核对可能继续写入原目标分支，或创建原定的新分支。"}
           </p>}
           {!applied && !reconcileNeeded && !write.busy && (unresolved || outstanding) && <p role="status">
