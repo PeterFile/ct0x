@@ -328,8 +328,29 @@
 .bot-form textarea[name=skills] { min-height: 38px; height: 38px; }
 .bot-form .button-row { margin-top: 4px; }
 .bot-form .primary { min-width: 80px; }
-.bot-templates, .bot-templates [role=group] { display: grid; gap: 6px; }
-.bot-templates [role=group] > small { padding: 10px 6px 0; }
+.bot-templates, .bot-templates [role=group] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+.bot-templates { gap: 8px; }
+.bot-templates input { width: 100%; min-width: 0; }
+.bot-templates [role=group] > small {
+  padding: 8px 6px 2px;
+  font-size: var(--text-compact);
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+.template-results {
+  overflow: auto;
+  overscroll-behavior: contain;
+  max-height: max(124px, 100dvh - 244px);
+  padding: 3px;
+}
+.template-results [role=group] + [role=group] {
+  border-top: var(--border-rule);
+  margin-top: 6px;
+}
 .bot-templates button {
   display: flex;
   align-items: center;
@@ -340,10 +361,40 @@
   padding: 8px;
   text-align: start;
 }
-.bot-templates button:hover { background: var(--color-hover-strong); }
-.bot-templates .template-description { display: grid; min-width: 0; gap: 3px; text-align: start; }
-.bot-templates button :is(strong, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bot-templates > p { padding: 18px 8px; text-align: center; }
+.bot-templates button:is(:hover, :focus-visible) { background: var(--color-hover-strong); }
+.bot-templates [role=group] > button { align-items: flex-start; min-width: 0; }
+.bot-templates .template-description {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 2px;
+  white-space: normal;
+}
+.template-description strong { overflow-wrap: anywhere; font-weight: 550; }
+@media (pointer: fine) {
+  .bot-templates button:not(:focus-visible) .template-description strong {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+}
+.template-description small, .template-description .profile-summary > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-secondary);
+  font-size: var(--text-compact);
+}
+.template-description .profile-summary { gap: 5px; }
+.template-description .profile-summary .ops-provider-icon { flex: none; }
+.template-description .profile-summary :is(.ops-provider-icon, img) { width: 15px; height: 15px; }
+.template-results > :is(p, div[role=alert]) { padding: 12px 6px; overflow-wrap: anywhere; }
+.template-warning, .template-results > p { font-size: var(--text-meta); color: var(--color-secondary); }
+.bot-templates > button { color: var(--color-secondary); }
+@media (pointer: coarse) {
+  .bot-templates button, .bot-templates input { min-height: 44px; }
+}
 @media (width < 32rem) {
   .ui-dialog.bot-dialog { padding: 12px 14px 16px; }
   .bot-dialog .bot-form { gap: 10px; }

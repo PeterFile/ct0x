@@ -926,6 +926,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         {memberPanel ? <Members path={path} actions={memberActions} channelName={channel?.name}
             members={members.data ?? emptyMembers} error={members.error} loading={!members.data && !members.error}
             onRetry={() => invalidate("member")} profiles={profiles.data ?? []}
+            catalog={{ loading: profiles.revision !== revision("agent_profile"), error: profiles.error, retry: () => invalidate("agent_profile") }}
             providers={providers.data ?? []} onMention={mentionMember} onMutation={() => { invalidate("member"); invalidate("decision"); }} /> :
           panel === "member" && activeMember ? <MemberWorkPanel member={activeMember} onClose={closeContext} /> :
           null}

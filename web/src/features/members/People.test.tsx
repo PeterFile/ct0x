@@ -265,6 +265,98 @@ const template: AgentProfile = {
   id: "template", workspace_id: "w", name: "林青", role: "开发", provider_id: "pi", created_at, updated_at: created_at,
 };
 
+it("搜索模板保留服务商分组名称和已存值，唯一匹配只在输入法结束后预填", () => {
+  const item = { ...template, model: "gateway/team/retired", thinking_level: "原强度" };
+  const save = vi.fn();
+  vi.stubGlobal("fetch", save);
+  render(<Members path="/channel" members={[]} profiles={[item, { ...item, id: "old", archived_at: created_at },
+    { ...template, id: "other", name: "小李", role: "整理", provider_id: "codex" }]}
+    providers={[{ ...pi, name: "本机服务" }, codex]} onMutation={vi.fn()} onMention={vi.fn()} />);
+  pick("添加成员");
+  fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
+  const input = screen.getByRole("searchbox", { name: "搜索模板" });
+  expect(input).toHaveFocus();
+  expect(screen.getByText("pi · gateway")).toBeVisible();
+  expect(screen.getAllByRole("button", { name: /林青/ })).toHaveLength(1);
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(input).toBeVisible();
+  for (const value of ["开发", "本机服务", "TEAM", " PI "]) {
+    fireEvent.change(input, { target: { value } });
+    const single = screen.getByRole("group", { name: "pi · gateway" });
+    expect(single).toHaveTextContent("本机服务 (pi) · gateway/team/retired · 原强度");
+    expect(screen.queryByText("pi · gateway")).toBeNull();
+    expect(screen.queryByText("小李")).toBeNull();
+  }
+  fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+  fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+  expect(input).toHaveFocus();
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(screen.getByLabelText("名称")).toHaveValue(item.name);
+  expect(screen.getByLabelText("名称")).toHaveFocus();
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("模板读取与空状态分开，失败可以重读，始终保留空白创建", () => {
+  const retry = vi.fn();
+  const view = (loading: boolean, error?: string, profiles: AgentProfile[] = []) =>
+    <Members path="/channel" members={[]} profiles={profiles} providers={[pi]}
+      catalog={{ loading, error, retry }} onMutation={vi.fn()} onMention={vi.fn()} />;
+  const { rerender } = render(view(true));
+  pick("添加成员");
+  fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
+  const input = screen.getByRole("searchbox");
+  expect(screen.getByText("正在读取模板…")).toBeVisible();
+  expect(screen.queryByText("暂无可用模板")).toBeNull();
+  rerender(view(false, "权限不足", [template]));
+  expect(screen.getByRole("alert")).toHaveTextContent("权限不足");
+  expect(screen.queryByRole("button", { name: /林青/ })).toBeNull();
+  pick("重新读取模板");
+  expect(retry).toHaveBeenCalledOnce();
+  rerender(view(false));
+  fireEvent.change(input, { target: { value: "   " } });
+  expect(screen.getByText("暂无可用模板")).toBeVisible();
+  rerender(view(false, undefined, [template]));
+  fireEvent.change(input, { target: { value: "其他人" } });
+  expect(screen.getByText("没有匹配的模板")).toBeVisible();
+  pick("从空白开始");
+  expect(screen.getByLabelText("名称")).toHaveValue("");
+  expect(screen.queryByText("更换模板")).toBeNull();
+});
+
+it("更换模板前保留原稿，旧模板更新或归档后禁止提交，确认选择才重新预填", () => {
+  const send = vi.fn();
+  vi.stubGlobal("fetch", send);
+  const view = (profile: AgentProfile) =>
+    <Members path="/channel" members={[]} profiles={[profile]} providers={[pi]} onMutation={vi.fn()} onMention={vi.fn()} />;
+  const { rerender } = render(view(template));
+  pick("添加成员");
+  fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
+  pick(/林青/);
+  const input = screen.getByLabelText("名称");
+  fireEvent.change(input, { target: { value: "当前草稿" } });
+  pick("更换模板");
+  expect(screen.getByText(/会重填资料，并重置头像草稿/)).toBeVisible();
+  expect(screen.queryByRole("textbox", { name: "名称" })).toBeNull();
+  pick("返回成员表单");
+  expect(screen.getByRole("button", { name: "更换模板" })).toHaveFocus();
+  expect(input).toHaveValue("当前草稿");
+  rerender(view({ ...template, name: "第二版", updated_at: "2026-12-04T10:00:00Z" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("预设模板已更新");
+  fireEvent.submit(input.closest("form")!);
+  expect(send).not.toHaveBeenCalled();
+  expect(input).toHaveValue("当前草稿");
+  pick("更换模板");
+  pick(/第二版/);
+  expect(screen.getByLabelText("名称")).toHaveValue("第二版");
+  rerender(view({ ...template, archived_at: created_at }));
+  expect(screen.getByRole("alert")).toHaveTextContent("预设模板已不可用");
+  expect(screen.getByRole("button", { name: /^保存/ })).toBeDisabled();
+  pick("更换模板");
+  pick("从空白开始");
+  expect(screen.getByLabelText("名称")).toHaveValue("");
+  expect(send).not.toHaveBeenCalled();
+});
+
 it("切换模板或恢复默认时清除新成员的头像草稿，保存后自动分配", async () => {
   const save = vi.fn().mockResolvedValue(Response.json({ id: "new-member" }));
   vi.stubGlobal("fetch", save);
