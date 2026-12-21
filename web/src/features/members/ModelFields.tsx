@@ -85,7 +85,7 @@ export function ModelFields({ providers, initial, owner }: { providers: Provider
     </button>
     <AccountField key={value.agent} provider={value.agent} owner={owner} changed={!!initial?.provider_id && initial.provider_id !== value.agent} />
     {!open && localHTTP(providers, value, selected) && <p className="ui-callout" data-tone="warning">{warning}</p>}
-    {open && trigger.current && createPortal(<ModelPicker anchor={trigger.current} providers={providers} initial={value}
+    {open && trigger.current && createPortal(<ModelPicker anchor={trigger.current} providers={providers} initial={value} saved={initial}
       onClose={next => {
         if (next) setValue(next);
         setOpen(false);
@@ -94,8 +94,8 @@ export function ModelFields({ providers, initial, owner }: { providers: Provider
   </div>;
 }
 
-function ModelPicker({ anchor, initial, providers, onClose }: {
-  anchor: HTMLButtonElement; initial: Selection; providers: ProviderStatus[]; onClose: (next?: Selection) => void;
+function ModelPicker({ anchor, initial, saved, providers, onClose }: {
+  anchor: HTMLButtonElement; initial: Selection; saved?: MemberInput; providers: ProviderStatus[]; onClose: (next?: Selection) => void;
 }) {
   const modal = useRef<HTMLDialogElement>(null);
   const directory = useContext(AgentDirectory);
@@ -115,6 +115,7 @@ function ModelPicker({ anchor, initial, providers, onClose }: {
   const agent = exactAgent || candidates.find(item => item.id === draft.agent) || candidates[0];
   const selected = agent?.id === draft.agent;
   const model = selected ? draft.model : "";
+  const stored = saved?.provider_id === agent?.id && (saved?.model ?? "") === model;
   const level = selected ? draft.level : "";
   const catalog = agent?.models ?? [];
   const current = catalog.find(entry => entry.id === (model || agent?.inherited));
@@ -271,7 +272,7 @@ function ModelPicker({ anchor, initial, providers, onClose }: {
           </button>}
           {!searchingModels && <>
             {model && !current && customID === undefined && <button type="button" aria-pressed="true" onClick={() => setCustom(model)}>
-              <span>{model}<small>已保存 · 不在当前目录</small></span>
+              <span>{model}<small>{stored ? "已保存" : "表单值"} · 不在当前目录</small></span>
             </button>}
             <button type="button" aria-pressed={selected && customID !== undefined} onClick={() => pickModel(custom)}>自定义模型<Icon name="edit" size={14} /></button>
             {selected && customID !== undefined && <input autoFocus aria-label="模型 ID" placeholder="输入模型 ID" value={customID}
@@ -290,7 +291,8 @@ function ModelPicker({ anchor, initial, providers, onClose }: {
           </button>)}
           {!searchingModels && selected && next.level && (editing || !strengths.includes(next.level)) &&
             <button type="button" aria-pressed="true" disabled>
-              <span>{levels.get(next.level) ?? next.level} <small>{editing ? "沿用原值" : "已保存 · 当前型号未列出"}</small></span>
+              <span>{levels.get(next.level) ?? next.level} <small>{editing ? "沿用原值" :
+                (stored && saved?.thinking_level === next.level ? "已保存" : "表单值") + " · 当前型号未列出"}</small></span>
             </button>}
         </div>
       </div> : <p role="status">{term ? "没有匹配的 Agent 或模型" : "暂无可选 Agent"}</p>}

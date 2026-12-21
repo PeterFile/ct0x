@@ -106,4 +106,7 @@ it("待确认 Agent 的默认型号也要警示，手动输入只在应用时去
   expect(screen.getByText(/HTTP 会明文传输/)).toBeVisible();
   fireEvent.click(button("应用选择"));
   expect(fields()).toMatchObject({ provider: "pi", model: "local/new/version", thinking: "" });
+  fireEvent.click(trigger());
+  expect(button(/local\/new\/version.*表单值.*不在当前目录/)).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByText(/已保存/)).toBeNull();
 });
