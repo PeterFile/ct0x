@@ -37,9 +37,9 @@ function DefaultMember({ channel, path, selected, onSelect, busy, onAdd }: {
   const roster = available.revision === revision ? available : undefined;
   const rules = "revision" in policy && policy.revision === revision ? policy : undefined;
   const error = roster?.error || rules?.error;
-  const ready = !error && roster?.data && rules?.data;
+  const ready = !error && !!roster?.data && !!rules?.data;
   const allowed = rules?.data?.allowed_worker_ids;
-  const eligible = ready ? roster.data.filter(member => member.project_id === channel.project_id && member.channel_id === channel.id &&
+  const eligible = ready ? (roster.data ?? []).filter(member => member.project_id === channel.project_id && member.channel_id === channel.id &&
     member.status === "active" && !member.task_id && (!allowed?.length || allowed.includes(member.id))) : [];
   const current = channel.default_chat_member_id ?? "";
   const previous = eligible.find(member => member.id === current);
