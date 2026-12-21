@@ -137,6 +137,50 @@ it("用量含压缩，日志仅列会话，按需查看轮次并跳转消息和�
   expect(await history.findByText("导出表格")).toBeVisible();
 });
 
+it("展开本代用量才分页，明细、会话日志和压缩历史互不换页", async () => {
+  const details = usage + "first&limit=5";
+  const request = vi.fn(async (url: string) => {
+    if (url === path) return { items: [base] };
+    if (url === path + "/first/context?limit=10") return { session_id: base.id, items: [], window: sample };
+    if (url === firstUsage || url === details) return report;
+    if (url === firstLogs) return { items: [log] };
+    if (url === details + "&before=page%2B2%3F") return { ...report, items: [] };
+    throw new Error(url);
+  });
+  const jump = vi.fn();
+  render(<OperationsPanel section="sessions" scope={scope} members={[]} request={request as ApiRequest} revision={0} onMessageJump={jump} />);
+  const section = within(await screen.findByRole("region", { name: "累计消耗" }));
+  const trigger = await section.findByText("用量明细 · 2 条");
+  expect(request.mock.calls.some(([url]) => url === details)).toBe(false);
+  fireEvent.click(trigger);
+  fireEvent.click(await section.findByText("小雨 · A"));
+  expect(jump).not.toHaveBeenCalled();
+  fireEvent.click(section.getByRole("button", { name: "定位消息" }));
+  fireEvent.click(section.getByRole("button", { name: "查看答复" }));
+  expect(jump.mock.calls).toEqual([[{ ...scope, message_id: "request" }], [{ ...scope, message_id: "reply" }]]);
+  fireEvent.click(section.getByRole("button", { name: "下一页用量" }));
+  expect(await section.findByText("此页已无记录。")).toBeVisible();
+  expect(section.getByText("70")).toBeVisible();
+  expect(section.queryByText("下一页用量")).toBeNull();
+  fireEvent.click(section.getByRole("button", { name: "回到用量首页" }));
+  expect(await section.findByText("小雨 · A")).toBeVisible();
+  expect(request.mock.calls.filter(([url]) => url === firstUsage || url === firstLogs || url.includes("/context?"))).toHaveLength(3);
+});
+
+it("单记录直接复用本代回执，拒绝将其他会话的明细当作可定位目标", async () => {
+  const request = vi.fn(async (url: string) => {
+    if (url === path) return { items: [base] };
+    if (url === firstUsage) return { ...report, totals: { ...report.totals, aggregates: 0 },
+      items: [{ ...row, session_id: "another" }], next_cursor: "" };
+    return { session_id: base.id, items: [] };
+  });
+  render(<OperationsPanel section="sessions" scope={scope} members={[]} request={request as ApiRequest} revision={0} onMessageJump={vi.fn()} />);
+  fireEvent.click(await screen.findByText("用量明细 · 1 条"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("用量明细与当前会话不符");
+  expect(screen.queryByText("定位消息")).toBeNull();
+  expect(request.mock.calls.filter(([url]) => url.startsWith(usage))).toHaveLength(1);
+});
+
 it("迟到的上一代账本与权限变更前的回执不能覆盖当前会话", async () => {
   let release!: (result: UsageReport) => void;
   const delayed = new Promise<UsageReport>(resolve => { release = resolve; });

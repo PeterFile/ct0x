@@ -58,6 +58,24 @@ async page => {
   if (await panel.evaluate(node => node.scrollWidth > node.clientWidth)) throw new Error("会话页横向溢出");
   await page.screenshot({ path: "session-mobile.png" });
   await usage.getByText("用量构成与费用").click();
+  const details = usage.getByText("用量明细 · 5 条", { exact: true });
+  const lines = usage.locator(".usage-record");
+  if (await lines.count()) throw Error("未展开本代明细就出现了逐条记录");
+  const readEntries = page.waitForResponse(r => {
+    const url = new URL(r.url());
+    return url.pathname === "/api/v1/me/usage" && url.searchParams.get("session_id") === data.session_id &&
+      url.searchParams.get("limit") === "5";
+  });
+  await details.press("Enter");
+  const entries = await (await readEntries).json();
+  await lines.nth(4).waitFor();
+  if (entries.items.length !== 5 || entries.items.some(item => item.session_id !== data.session_id) ||
+      await records.count() !== 1) throw Error("明细与当前代次不符或拆开了会话日志");
+  await lines.first().locator("summary").press("Enter");
+  await lines.first().locator(".usage-detail").waitFor();
+  if (await panel.evaluate(node => node.scrollWidth > node.clientWidth)) throw Error("窄屏用量明细越界");
+  await page.screenshot({ path: "session-usage-entries.png" });
+  await details.press("Enter");
   await records.press("Enter");
   const rounds = logs.getByRole("list", { name: "会话轮次" });
   await rounds.getByText(/812,345 Token/).waitFor();
