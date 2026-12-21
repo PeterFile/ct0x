@@ -225,6 +225,6 @@ export function AppShell({
         {contextLabel ? <section aria-label={contextLabel} key={contextId}>{context}</section> : context}
       </aside>
     </main>
-    {notice}
+    <div className="ws-notices">{notice}</div>
   </div>;
 }
