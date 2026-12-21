@@ -75,8 +75,9 @@ export function scopedQuery(path: string, scope?: Scope) {
 }
 
 export function useRead<T>(context: PanelContext, path?: string, fresh = false) {
-  const [result, setResult] = useState<{ path: string; revision: number; data: T }>();
-  const [error, setError] = useState<{ path: string; revision: number; text: string }>();
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<{ path: string; revision: number; attempt: number; data: T }>();
+  const [error, setError] = useState<{ path: string; revision: number; attempt: number; text: string; status?: number }>();
   const { request, revision } = context;
   useEffect(() => {
     if (!path) {
@@ -90,37 +91,62 @@ export function useRead<T>(context: PanelContext, path?: string, fresh = false) 
     request<T>(path, { signal: controller.signal }).then(
       data => {
         if (controller.signal.aborted) return;
-        setResult({ path, revision, data });
+        setResult({ path, revision, attempt, data });
         setError(undefined);
       },
       cause => {
         if (controller.signal.aborted) return;
-        setResult(previous => previous?.path === path ? undefined : previous);
-        setError({ path, revision, text: errorText(cause) });
+        setResult(undefined);
+        setError({ path, revision, attempt, text: errorText(cause), status: failure(cause).status });
       },
     );
     return () => controller.abort();
-  }, [path, request, revision, fresh]);
+  }, [path, request, revision, fresh, attempt]);
+  const failed = error?.path === path && (!fresh || error?.revision === revision) ? error : undefined;
+  const settled = failed ?? result;
+  const loading = !!path && !(settled?.path === path && settled.revision === revision && settled.attempt === attempt);
   return {
     data: result && result.path === path && (!fresh || result.revision === revision) ? result.data : undefined,
-    error: error && error.path === path && (!fresh || error.revision === revision) ? error.text : undefined,
+    error: failed?.text, status: failed?.status, loading,
+    retry: () => { if (!loading && path) setAttempt(n => n + 1); },
   };
 }
 
 export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelContext, path: string, initialBefore?: string, fresh = false, nextLabel = "下一页") {
-  const [page, setPage] = useState(initialBefore ? { path, before: initialBefore } : undefined);
-  const before = page?.path === path ? page.before : undefined;
-  const currentPath = before ? path + (path.includes("?") ? "&" : "?") + "before=" + id(before) : path;
+  type Position = { path: string; cursors: string[]; previous?: { data: Result; before?: string; revision: number } };
+  const [page, setPage] = useState<Position>(() => ({ path, cursors: initialBefore ? [initialBefore] : [] }));
+  const current: Position = page.path === path ? page : { path, cursors: [] };
+  const target = current.cursors.at(-1);
+  const currentPath = target ? path + (path.includes("?") ? "&" : "?") + "before=" + id(target) : path;
   const result = useRead<Result>(context, currentPath, fresh);
-  const cursor = result.data?.next_cursor !== before ? result.data?.next_cursor : undefined;
-  const data = result.data && { ...result.data, items: result.data.items ?? [] };
-  const controls = cursor || currentPath !== path ? (
-    <div className="button-row">
-      {currentPath !== path && <button type="button" onClick={() => setPage(undefined)}>回到第一页</button>}
-      {cursor && <button type="button" onClick={() => setPage({ path, before: cursor })}>{nextLabel}</button>}
-    </div>
-  ) : null;
-  return { data, error: result.error, controls, before, first: () => setPage(undefined) };
+  const invalid = result.status !== undefined && result.status >= 400 && result.status < 500;
+  const previous = current.previous;
+  const retain = !result.data && !invalid && previous?.revision === context.revision;
+  const visible = retain ? previous.data : result.data;
+  const before = retain ? previous.before : target;
+  const cursor = result.data?.next_cursor;
+  const next = cursor && !current.cursors.includes(cursor) ? cursor : undefined;
+  const data = visible && { ...visible, items: visible.items ?? [] };
+  useLayoutEffect(() => {
+    if (path && path !== page.path) setPage({ path, cursors: [] });
+    else if (previous && (invalid || result.data || previous.revision !== context.revision)) {
+      setPage({ path, cursors: page.cursors });
+    }
+  }, [path, page, previous, invalid, result.data, context.revision]);
+  function navigate(cursors: string[]) {
+    if (result.loading) return;
+    setPage({ path, cursors, previous: result.data && { before, revision: context.revision, data: result.data } });
+  }
+  const controls = retain ? <div className="button-row">
+    {result.loading ? <span role="status">{target ? "正在读取下一页…" : "正在返回第一页…"}</span> : <>
+      <span role="alert">{target ? "下一页" : "第一页"}读取失败，仍显示原页：{result.error}</span>
+      <button type="button" className="button-link" onClick={result.retry}>重试翻页</button>
+    </>}
+  </div> : next || before ? <div className="button-row">
+    {before && <button type="button" disabled={result.loading} onClick={() => navigate([])}>回到第一页</button>}
+    {next && <button type="button" disabled={result.loading} onClick={() => navigate([...current.cursors, next])}>{nextLabel}</button>}
+  </div> : null;
+  return { ...result, data, error: retain ? undefined : result.error, controls, before, first: () => setPage({ path, cursors: [] }) };
 }
 
 type CommandOptions = NonNullable<Parameters<ApiRequest>[1]>;
@@ -158,10 +184,17 @@ export function useWrite(request: ApiRequest, refresh: () => void) {
 
 export type Write = ReturnType<typeof useWrite>;
 
-export function Data({ data, error, children }: { data: unknown; error?: string; children: ReactNode }) {
+export function Data({ data, error, children, label, retry, loading }: {
+  data: unknown; error?: string; children: ReactNode; label?: string; retry?: () => void; loading?: boolean;
+}) {
   return <>
-    {error && <p role="alert">{error}</p>}
-    {data !== undefined ? children : !error && <p role="status">正在读取…</p>}
+    {error && <div role="alert" className="button-row">
+      <span>{label && (data === undefined ? `${label}读取失败：` : `${label}更新失败，显示上次结果：`)}<span>{error}</span></span>
+      {retry && <button type="button" className="button-link" onClick={retry} disabled={loading}>
+        {loading ? "正在读取…" : `重新读取${label ?? ""}`}
+      </button>}
+    </div>}
+    {data !== undefined ? children : !error && <p role="status">正在读取{label}…</p>}
   </>;
 }
 

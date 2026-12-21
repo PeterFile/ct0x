@@ -29,7 +29,7 @@ export function Skills({ context, write }: ViewProps) {
       {context.scope?.channel_id && <p className="muted">仅显示当前频道可查看的技能。</p>}
       <Search scope={context.scope?.channel_id ? "项目技能" : "技能库"} label="技能关键词" action="搜索技能" keyword={keyword}
         onSearch={q => { setKeyword(q); setSelected(undefined); }} />
-      <Data {...skills}>
+      <Data {...skills} label="技能列表">
         <PickList icon="skills" items={skills.data?.items ?? []} selected={selected} onPick={item => setSelected(item.id)}
           render={item => <>{item.name} <small>· {sources[item.source]}{item.source_missing ? " · 已归档" : item.conflict ? " · 名称冲突" : ""}</small></>}
           empty="没有匹配的技能。" />
@@ -37,7 +37,7 @@ export function Skills({ context, write }: ViewProps) {
       </Data>
       {!context.scope?.channel_id && <p className="muted ops-empty-hint">打开频道后可保存技能草稿。</p>}
     </>}>
-      {selected ? <Data {...detail}>{skill && <>
+      {selected ? <Data {...detail} label="技能详情">{skill && <>
         <h3 className="ops-subject"><Icon name="skills" size={24} />{skill.name}</h3><p>{skill.description}</p>
         {skill.source_missing && <p>此版本需按快照 ID 加载。</p>}
         <Facts rows={[
@@ -88,7 +88,7 @@ export function Experiences({ context, write }: ViewProps) {
       {scope.channel_id && <p className="muted">仅显示当前频道可查看的项目经验。</p>}
       <Search scope="项目经验" label="问题、组件或版本" action="搜索项目经验" keyword={keyword}
         onSearch={q => { setKeyword(q); setSelected(undefined); }} />
-      <Data {...experiences}>
+      <Data {...experiences} label="项目经验">
         <PickList icon="experiences" items={experiences.data?.items ?? []} selected={selected} onPick={record => setSelected(record.id)}
           render={record => <>{record.problem} <small>· {record.applicable_version}{record.retired_at ? " · 已停用" : ""}</small></>}
           empty="没有匹配的项目经验。" />
@@ -97,7 +97,7 @@ export function Experiences({ context, write }: ViewProps) {
       {!scope.channel_id && <p className="muted ops-empty-hint">打开来源频道后登记经验。</p>}
     </>}>
     {selected === null && scope.channel_id ? <NewExperience context={context} write={write} scope={scope} path={path}
-      onSaved={record => { experiences.first(); setKeyword(""); setSelected(record.id); }} /> : <Data {...experiences}>
+      onSaved={record => { experiences.first(); setKeyword(""); setSelected(record.id); }} /> : <Data {...experiences} label="经验详情">
       {item ? <ExperienceDetails key={item.id} item={item} path={path} context={context} write={write} /> :
         <p>当前页没有此经验，请返回列表重新选择。</p>}
     </Data>}
@@ -200,7 +200,7 @@ function ExperienceMessages({ scope, context, retiring }: { scope: Scope; contex
         <SourceSelect name="confirmation_message_id" label="确认消息" items={confirmations} selected={confirmed} onPick={setConfirmed} describe={describe} />
       </>}
     {receiptPath && <Data data={receipts.data} error={receipts.error}>{null}</Data>}
-    <Data {...history}>
+    <Data {...history} label="来源消息">
       {(!receiptPath || receipts.data) && !(retiring ? confirmations : originals).length && <p>此页没有可选的来源消息。</p>}
     </Data>
     {history.controls}
@@ -228,7 +228,8 @@ function ProvenanceFields({ scope, context }: { scope: Scope; context: PanelCont
         {reports.data && !options.length && <p>此页没有任务报告，可以只关联任务。</p>}
         {reports.controls}
       </>}
-      {(tasks.error || reports.error) && <p role="alert">{tasks.error || reports.error}</p>}
+      {tasks.error && <Data {...tasks} label="来源任务">{null}</Data>}
+      {reports.error && <Data {...reports} label="任务报告">{null}</Data>}
     </>}
   </details>;
 }
@@ -242,7 +243,7 @@ function ExperienceReport({ context, scope, label, task, report }: {
   const author = result.data?.author_id === "user" ? "你" : context.members.find(m => m.id === result.data?.author_id)?.name ?? "成员";
   return <details onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>{label}</summary>
-    {open && <Data {...result}>
+    {open && <Data {...result} label="来源报告">
       {result.data && <>
         <p className="muted">{author} · {timestamp(result.data.created_at)}</p>
         <p className="ops-prose">{result.data.report}</p>

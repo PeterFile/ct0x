@@ -96,7 +96,9 @@ export function Tasks({ context, write }: ViewProps) {
   const path = channel + "/tasks";
   const createPath = channel + "/subareas";
   const page = usePage<Task>(context, path, undefined, false, "下一页任务");
-  const todos = useCatalog<ChannelTodo>(channel + "/todos", context.revision, context.request);
+  const [retryTodos, setRetryTodos] = useState(0);
+  const todoRevision = context.revision + retryTodos;
+  const todos = useCatalog<ChannelTodo>(channel + "/todos", todoRevision, context.request);
   const localDrafts = useTaskDrafts();
   const drafts = context.taskDrafts ?? localDrafts;
   const [selected, setSelected] = useState<string | null | undefined>(context.focusedTask ?? (!context.readOnly && !context.focusedDecision && drafts.items.has(createPath) ? null : undefined));
@@ -232,8 +234,8 @@ export function Tasks({ context, write }: ViewProps) {
       </div>
     } list={<>
       {context.readOnly && <p className="muted">已归档，任务只读。</p>}
-      {todos.error ? <p role="alert">待办读取失败：{todos.error}</p> : !todos.data && <p role="status">正在读取待办…</p>}
-      {page.error ? <p role="alert">任务读取失败：{page.error}</p> : !page.data && <p role="status">正在读取任务…</p>}
+      <Data data={todos.data} error={todos.error} label="待办" retry={() => setRetryTodos(n => n + 1)} loading={todos.revision !== todoRevision}>{null}</Data>
+      <Data {...page} label="任务">{null}</Data>
       {loaded && q && !filteredItems.length && <div className="task-empty-filter">
         <p className="muted">本页任务与待办无匹配</p>
         <button type="button" className="button-link" onClick={() => { setKeyword(""); search.current?.focus(); }}>查看全部</button>
@@ -264,7 +266,7 @@ export function Tasks({ context, write }: ViewProps) {
       {page.controls}
       {context.receiptGroup}
     </>}>
-    {taskPath ? <Data {...detail}>
+    {taskPath ? <Data {...detail} label="任务详情">
       {detail.data && <TaskDetailsView key={detail.data.id} context={context} write={write} path={taskPath} task={detail.data} />}
     </Data> : context.readOnly ? <p>已归档，任务草稿只读。</p> :
       <CreateTaskForm context={context} write={write} path={createPath} drafts={drafts} onSelect={setSelected} />}
@@ -563,7 +565,7 @@ function Attempts({ context, write, path, task, ref, onStarted }: TaskProps & { 
   const canStart = task.startable && !task.handover_pending && (task.status === "queued" || task.status === "failed");
   return <details ref={ref}><summary><Icon name="runs" size={16} />执行记录与工作树</summary>
     <section>
-      <Data {...attempts}>
+      <Data {...attempts} label="执行记录">
         {attempts.data?.items.length ? attempts.data.items.map(attempt => <article key={attempt.id} className="task-item-card">
           <Facts rows={[
             ["状态", <span className="ui-badge" data-state={attempt.state} data-tone={badgeTone(attempt.state)}>{runStates[attempt.state]}</span>],
@@ -619,7 +621,7 @@ function Inputs({ context, write, path, task, assigned }: TaskProps & { assigned
   const inputs = usePage<TaskWorkInput>(context, endpoint);
   return <details><summary><Icon name="edit" size={16} />工作输入与约束版本</summary>
     <section>
-      <Data {...inputs}>
+      <Data {...inputs} label="工作输入">
         {inputs.data?.items.length ? inputs.data.items.map(input => <article key={input.id} className="task-item-card">
           <p className="ops-prose task-item-prose">{input.content}</p>
           <Facts rows={[

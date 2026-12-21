@@ -549,7 +549,7 @@ export function Runs({ context, write }: ViewProps) {
         <option value="">全部成员</option>
         {[...memberLabels].map(([key, name]) => <option key={key} value={key}>{name}</option>)}
       </select></label>
-      <Data {...runs}>
+      <Data {...runs} label="运行列表">
         {groups.size ? [...groups].map(([member, items]) => <section key={member}>
           <h3 className="ops-subject"><Avatar id={member} size={28} />{memberLabels.get(member)}</h3>
           <PickList items={items} selected={selected?.id} onPick={item => setSelected({ id: item.id })}
@@ -563,7 +563,7 @@ export function Runs({ context, write }: ViewProps) {
         {runs.controls}
       </Data>
     </>}>
-    <Data {...detail}>{mismatch ? <p role="alert">无法核对所选运行。</p> : run &&
+    <Data {...detail} label="运行详情">{mismatch ? <p role="alert">无法核对所选运行。</p> : run &&
       <RunDetails key={run.id} context={context} run={run} focusedRun={selected?.focus}
         memberLabel={memberLabels.get(run.member_id)} write={write} />}</Data>
   </RecordView>;
@@ -734,7 +734,7 @@ function UsageFacts({ usage }: { usage: Usage }) {
 
 export function Reconcile({ context, write }: ViewProps) {
   const attempts = usePage<UnknownAttempt>(context, scopedQuery("/api/v1/me/unknown-attempts", context.scope));
-  return <Data {...attempts}>
+  return <Data {...attempts} label="待核对执行">
     {attempts.data?.items.length ? attempts.data.items.map(attempt => <article key={attempt.id} className="ops-reconcile">
       <h3 className="ops-subject"><Icon name="runs" /><span className="ui-badge" data-state={attempt.state} data-tone={badgeTone(attempt.state)}>{runStates[attempt.state]}</span></h3>
       <Facts rows={[["更新时间", timestamp(attempt.updated_at)]]} />

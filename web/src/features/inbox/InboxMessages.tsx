@@ -16,7 +16,7 @@ export function InboxMessages({ scope, mentions, revision, onJump, decisions, on
   const path = channelPath(scope);
   const [preview, setPreview] = useState<PreviewReference>();
   const page = usePage<InboxMessage>({ members: [], request, revision }, query(path + "/inbox", { limit: 10, mentions, subarea_id: scope.subarea_id }));
-  return <Data {...page}>
+  return <Data {...page} label="消息预览">
     {page.data?.items.map((message, index, items) => {
       const created = new Date(message.created_at);
       const day = date.format(created);
