@@ -220,6 +220,7 @@ export function FilePreview({ reference, onClose }: {
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
   const [preview, setPreview] = useState<PreviewData>();
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -227,6 +228,7 @@ export function FilePreview({ reference, onClose }: {
 
   useEffect(() => {
     dialog.current?.showModal();
+    title.current?.focus({ preventScroll: true });
   }, []);
 
   useEffect(() => {
@@ -249,7 +251,7 @@ export function FilePreview({ reference, onClose }: {
   return createPortal(<dialog ref={dialog} className="ui-dialog chat-file-preview" aria-label={reference.name} onClose={onClose}
     onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
     <header className="ui-dialog-header">
-      <h2>{reference.name}</h2>
+      <h2 ref={title} tabIndex={-1}>{reference.name}</h2>
       <button type="button" className="icon-button" aria-label="关闭预览" data-tip="关闭预览" onClick={() => dialog.current?.close()}>
         <Icon name="close" />
       </button>
