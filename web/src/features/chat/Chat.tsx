@@ -588,7 +588,7 @@ export function Chat({
         {feed.ready && !feed.failure && !rows.length && !feed.gaps.has(feed.items[0]?.sequence) &&
           <p className="channel-welcome">{subareaId ? "本子区暂无历史消息" : "暂无历史消息"}</p>}
         {!rows.length && historyFailure}
-        <LiveActivity history={rows} activity={replies.visible} path={path} names={memberById} administratorId={administratorId} onPreview={setPreview}>
+        <LiveActivity history={rows} activity={replies.visible} path={path} names={memberById} fresh={activityFresh} administratorId={administratorId} onPreview={setPreview}>
           {({ message, divider, grouped: consecutive, time, stamp, quoted, excerpt }, interrupted) => {
             const entry = message.subarea_entry && message.task_id && renderSubarea?.(message.task_id);
             const gap = feed.gaps.get(message.sequence);
@@ -930,7 +930,10 @@ export function Chat({
               }} />
             <button className="icon-button composer-send" disabled={!canSend} aria-label={actionLabel}
               aria-description={`${address}。Enter 提交，Shift+Enter 换行`} data-tip={`${actionLabel} · Enter 提交，Shift+Enter 换行`}>
-              {pending || writing || answering ? actionLabel : <Icon name="up" size={16} />}
+              {pending || writing || answering ? actionLabel : <>
+                <span className="send-new-label" aria-hidden="true">发新消息</span>
+                <Icon name="up" size={16} />
+              </>}
             </button>
           </div>
         </form>}

@@ -174,6 +174,7 @@ it("回复按首次到达的顺序显示，工具活动按轮次留在输入框�
   expect(screen.getByRole("status")).toHaveTextContent("正在思考");
   rerender(<LiveActivity {...props} activity={send(2, { phase: "responding", text: "我" })} />);
   expect(screen.getByText("我")).toBeVisible();
+  expect(screen.getByText("生成中")).toBeVisible();
   send(3, { text: "先核对。" });
   send(4, { phase: "working", tools: [{ ...read, key: "私有工具标识" }] });
   send(1, { turn_id: "t2", member_id: "m2", text: "同步检查", tools: [{ ...read, name: "对照样例" }] });
@@ -274,6 +275,11 @@ it("只展示当前动作，弹窗里实时更新已完成、进行中和失败�
   const steps = openSteps();
   const summary = steps.getByText("已完成 5 项");
   expect(steps.getByText("1 项失败")).toBeVisible();
+  expect(steps.getByRole("status")).toHaveTextContent(/本轮.*7 个步骤.*1 项失败/);
+  expect(summary.closest("summary")).not.toHaveTextContent("失败");
+  fireEvent.click(steps.getByText("检查2"));
+  expect(steps.getByText(/请先在运行日志中核对影响，再重试/)).toBeVisible();
+  expect(steps.queryByText(/此操作未成功/)).toBeNull();
   expect(steps.getByText("检查0")).not.toBeVisible();
   expect(steps.getByText("检查2")).toBeVisible();
   expect(steps.getByText("检查3")).not.toBeVisible();
@@ -339,7 +345,7 @@ it("waits for a closed receipt after cancellation, even as another run interleav
   vi.stubGlobal("fetch", fetch);
   const activity = send(1, { text: "尚未完成", steerable: true, attempt_id: "attempt-1" });
   const { rerender } = render(<LiveActivity {...props} onSteer={onSteer} steerEnabled activity={activity} />);
-  fireEvent.click(screen.getByRole("button", { name: "补充到当前回复" }));
+  fireEvent.click(screen.getByRole("button", { name: "补充到导出开发的当前回复" }));
   expect(onSteer).toHaveBeenCalledWith(activity.get("t1"));
   fireEvent.click(screen.getByRole("button", { name: "停止运行" }));
   await screen.findByText("等待停止回执");
@@ -349,7 +355,7 @@ it("waits for a closed receipt after cancellation, even as another run interleav
   expect(screen.getByText("等待停止回执")).toBeVisible();
   expect(screen.queryByText(/已停止/)).toBeNull();
   expect(fetch).toHaveBeenCalledTimes(1);
-  expect(screen.queryByRole("button", { name: "补充到当前回复" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^补充到.*当前回复$/ })).toBeNull();
   expect(screen.getAllByRole("button", { name: "停止运行" })).toHaveLength(1);
   rerender(<LiveActivity {...props} fresh={false} activity={send(3, { state: "cancel_requested" })} />);
   expect(screen.getByText("等待停止回执")).toBeVisible();
@@ -481,13 +487,13 @@ it("drops obsolete tool activity and steering on a new snapshot and rejects malf
   const send = liveRun();
   const activity = send(1, { steerable: true, tools: [read] });
   const { rerender } = render(<LiveActivity {...props} onSteer={vi.fn()} activity={activity} />);
-  expect(screen.getByRole("button", { name: "补充到当前回复" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "补充到导出开发的当前回复" })).toBeVisible();
   const invalid = send(2, { tools: [{ ...read, index: 0 }] });
   rerender(<LiveActivity {...props} onSteer={vi.fn()} activity={invalid} />);
   expect(screen.getByText("读取样例")).toBeVisible();
   rerender(<LiveActivity {...props} onSteer={vi.fn()} activity={send(3, { replace: true, text: "重新核对" })} />);
   expect(screen.getByText("重新核对")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "补充到当前回复" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^补充到.*当前回复$/ })).toBeNull();
   expect(screen.queryByText("读取样例")).toBeNull();
 });
 
@@ -545,16 +551,16 @@ it("同名并行时根据选择的成员和轮次停止或补充，失联后不�
   expect(screen.queryByRole("article")).toBeNull();
   const dev = within(screen.getByRole("group", { name: "导出开发 · 开发" }));
   const review = within(screen.getByRole("group", { name: "导出开发 · 复核" }));
-  fireEvent.click(dev.getByRole("button", { name: "补充到当前回复" }));
+  fireEvent.click(dev.getByRole("button", { name: "补充到导出开发 · 开发的当前回复" }));
   expect(onSteer).toHaveBeenCalledExactlyOnceWith(activity.get("t1"));
-  expect(review.queryByRole("button", { name: "补充到当前回复" })).toBeNull();
+  expect(review.queryByRole("button", { name: /^补充到.*当前回复$/ })).toBeNull();
   fireEvent.click(review.getByRole("button", { name: "停止运行" }));
   await review.findByText("等待停止回执");
   expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/v1/projects/p1/attempts/work-2/cancel", expect.objectContaining({ method: "POST" }));
   expect(dev.getByRole("button", { name: "停止运行" })).toBeEnabled();
   view.rerender(<LiveActivity {...setup} fresh={false} />);
   expect(dev.getByRole("button", { name: "停止运行" })).toBeDisabled();
-  expect(dev.queryByRole("button", { name: "补充到当前回复" })).toBeNull();
+  expect(dev.queryByRole("button", { name: /^补充到.*当前回复$/ })).toBeNull();
 });
 
 it("重连后的核对结果原位更新，旧运行失败不会排在新答复之后", () => {

@@ -54,7 +54,7 @@ function segments(activity: ReadonlyMap<string, LiveRunActivity>, history: reado
   return result.sort((a, b) => a.slot - b.slot || a.first.order - b.first.order);
 }
 
-function ToolRows({ tools }: { tools: LiveTool[] }) {
+function ToolRows({ tools, onLog }: { tools: LiveTool[]; onLog?: () => void }) {
   return tools.map(tool => {
     const { name, detail: target } = toolAction(tool);
     return <details className="live-tool" key={tool.index} data-state={tool.uncertain ? "uncertain" : tool.state}
@@ -69,28 +69,28 @@ function ToolRows({ tools }: { tools: LiveTool[] }) {
         <Icon name="down" size={14} />
       </summary>
       <p>第 {tool.index} 项{tool.name && tool.name !== name && tool.name !== target && ` · ${tool.name}`}
-        {tool.state === "failed" && "。此操作未成功，请查看运行日志核对影响后再重试。"}
+        {tool.state === "failed" && <>。请先在运行日志中核对影响，再重试。
+          {onLog && <button type="button" className="button-link" onClick={onLog}>查看本轮日志</button>}
+        </>}
       </p>
     </details>;
   });
 }
 
-function Tools({ tools }: { tools: LiveTool[] }) {
+function Tools({ tools, onLog }: { tools: LiveTool[]; onLog?: () => void }) {
   const completed = tools.filter(tool => tool.state === "succeeded");
-  const failures = tools.filter(tool => tool.state === "failed").length;
   return <div className="live-tools" role="group" aria-label="工具进度">
     {completed.length > 0 && tools.length > 1 ? <>
       <details className="live-successes">
         <summary>
           <Icon name="check" size={16} />
           <span>已完成 {completed.length} 项</span>
-          {failures > 0 && <span className="live-failures">{failures} 项失败</span>}
           <Icon name="down" size={14} />
         </summary>
         <ToolRows tools={completed} />
       </details>
-      <ToolRows tools={tools.filter(tool => tool.state !== "succeeded")} />
-    </> : <ToolRows tools={tools} />}
+      <ToolRows tools={tools.filter(tool => tool.state !== "succeeded")} onLog={onLog} />
+    </> : <ToolRows tools={tools} onLog={onLog} />}
   </div>;
 }
 
@@ -165,9 +165,10 @@ export function runTarget(run: LiveRunActivity, member: string, parallel: boolea
   return parallel ? `${member} · ${run.attempt_id ? "任务 " + run.attempt_id : "聊天"}` : member;
 }
 
-export function LiveStep({ run, target, fresh, waiting = false }: {
-  run: LiveRunActivity; target: string; fresh: boolean; waiting?: boolean;
+export function LiveStep({ run, target, member, fresh, waiting = false }: {
+  run: LiveRunActivity; target: string; member?: Member; fresh: boolean; waiting?: boolean;
 }) {
+  const work = useContext(MemberWork);
   const [open, setOpen] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const title = target + "的实时步骤";
@@ -180,6 +181,10 @@ export function LiveStep({ run, target, fresh, waiting = false }: {
   const label = current ? toolStatus[current.state] : status;
   const failures = tools.filter(tool => tool.state === "failed").length;
   const warning = fresh && failures && current?.state !== "failed" ? `${failures} 项失败` : undefined;
+  const onLog = member?.id === run.member_id && work && !work.readOnly ? () => {
+    dialog.current?.close();
+    work.onRun(member, run.turn_id, "timeline");
+  } : undefined;
 
   useEffect(() => {
     if (open && !dialog.current?.open) dialog.current?.showModal();
@@ -190,7 +195,6 @@ export function LiveStep({ run, target, fresh, waiting = false }: {
       aria-label={[title, action?.name, action?.detail, label, warning].filter(Boolean).join(" · ")}
       disabled={!fresh} onClick={() => setOpen(true)}>
       <span role="status" className="live-status" data-state={current?.state}>
-        {status === phases.thinking && <span className="live-thinking" aria-hidden="true"><i /><i /><i /></span>}
         {current && <Icon name={icons[current.kind]} size={14} />}
         {action && <span className="live-step-action">{action.name}{action.detail && <span>{action.detail}</span>}</span>}
         <span>{label}</span>
@@ -206,8 +210,12 @@ export function LiveStep({ run, target, fresh, waiting = false }: {
         <button type="button" className="icon-button" aria-label="关闭实时步骤" onClick={() => dialog.current?.close()}><Icon name="close" /></button>
       </header>
       <div className="ui-dialog-body">
-        <p role="status">{status}{fresh && tools.length > 0 && ` · ${run.cropped ? "最近 " : ""}${tools.length} 个步骤`}</p>
-        {fresh && tools.length > 0 && <Tools tools={tools} />}
+        <p role="status">本轮 · {status}
+          {fresh && tools.length > 0 && <span className={tools.length === 1 && !run.cropped ? "sr-only" : undefined}>
+            {` · ${run.cropped ? "最近 " : ""}${tools.length} 个步骤`}</span>}
+          {fresh && failures > 0 && <span className="live-failures">{failures} 项失败</span>}
+        </p>
+        {fresh && tools.length > 0 && <Tools tools={tools} onLog={onLog} />}
       </div>
     </dialog>, document.body)}
   </>;
@@ -251,15 +259,21 @@ export function RunControls({ activity, fresh, path, names, onSteer, steerMember
         <ActiveAvatar member={record} id={run.member_id} name={member} size={22} />
         {record && work ? <MemberNameTrigger member={record} onRecipient={() => work.onMention(run.member_id)}><MemberName id={run.member_id}>{target}</MemberName></MemberNameTrigger>
           : <MemberName id={run.member_id}>{target}</MemberName>}
-        <LiveStep run={run} target={target} fresh={fresh} waiting={stopping === "waiting"} />
+        <LiveStep run={run} target={target} member={record} fresh={fresh} waiting={stopping === "waiting"} />
         {ongoing && <div className="live-actions">
-          <button type="button" data-tip={`停止${target}的本轮运行`} aria-label={stopLabel} disabled={stopping === "pending" || !fresh}
+          <button type="button" data-tip={`停止${target}的本轮运行`} aria-label={stopLabel} aria-description={target}
+            aria-busy={stopping === "pending"} disabled={stopping === "pending" || !fresh}
             onClick={() => void stop(run)}>
-            <Icon name="stop" size={15} /><span>{stopLabel}</span>
+            <Icon name="stop" size={15} /><span className="live-action-full">{stopLabel}</span>
+            <span className="live-action-short">{stopping === "pending" ? "请求中…" : "停止"}</span>
           </button>
           {fresh && run.steerable && onSteer && (!steerMember || steerMember === run.member_id) &&
-            <button type="button" aria-label="补充到当前回复" disabled={!steerEnabled || stopping === "pending"}
-              onClick={() => onSteer(run)}>补充<span>到当前回复</span></button>}
+            <button type="button" className="live-steer" aria-label={`补充到${target}的当前回复`}
+              data-tip={`将下方草稿补充到${target}的当前回复`} disabled={!steerEnabled || stopping === "pending"}
+              onClick={() => onSteer(run)}>
+              <span className="live-action-full">补充到{target}的当前回复</span>
+              <span className="live-action-short">补充本轮</span>
+            </button>}
         </div>}
         {ongoing && typeof stopping === "object" && <p role="alert">{stopping.error}</p>}
       </div>;
@@ -267,7 +281,8 @@ export function RunControls({ activity, fresh, path, names, onSteer, steerMember
   </section>;
 }
 
-export function LiveActivity<T extends HistoryRow>({ activity, path, names, administratorId, onPreview, history = [], children }: RunProps & {
+export function LiveActivity<T extends HistoryRow>({ activity, path, names, fresh = true, administratorId, onPreview, history = [], children }: RunProps & {
+  fresh?: boolean;
   history?: readonly T[];
   children?: (row: T, interrupted: boolean) => ReactNode;
   administratorId?: string;
@@ -279,6 +294,7 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, admi
     const record = names.get(run.member_id);
     const member = labels.get(run.member_id)?.recipient ?? "成员";
     const stopped = receipt?.discardedText && (run.state === "aborted" || run.state === "aborted_after_crash");
+    const failed = tools.filter(tool => tool.state === "failed").length;
     return <article className="live-run" data-state={run.state} data-turn={run.turn_id} data-part={first.order} data-compact={!text}
       key={run.turn_id}>
       {text && (run.closed ? <Avatar id={run.member_id} size={36} /> : <ActiveAvatar member={names.get(run.member_id)} id={run.member_id} name={member} size={36} />)}
@@ -288,10 +304,13 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, admi
             : <MemberName id={run.member_id}>{member}</MemberName>}
           {text && administratorId === run.member_id && <span className="app-badge" data-role="admin">管理员</span>}
           <time dateTime={new Date(first.at).toISOString()} title="接收时间">{formatShortTime(new Date(first.at).toISOString())}</time>
+          {text && !run.closed && fresh && <small className="live-generating">生成中</small>}
+          {failed > 0 && <span className="live-failures">{failed} 项失败</span>}
         </header>
-        {run.cropped && <small>显示最新片段</small>}
+        {run.cropped && <small>仅显示最新片段</small>}
         {text && <MessageContent content={text} path={path} onPreview={onPreview} />}
-        {tools.length > 0 && <Tools tools={tools} />}
+        {tools.length > 0 && <Tools tools={tools} onLog={record && work && !work.readOnly ?
+          () => work.onRun(record, run.turn_id, "timeline") : undefined} />}
         {receipt && <div className="live-progress">
           <span className="live-status" role="status">{stopped ? <StoppedReply run={run} path={path} /> : liveStatusLabel(run, true)}</span>
           {run.state === "unknown" && record && work && !work.readOnly &&
