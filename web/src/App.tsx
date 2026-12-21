@@ -7,7 +7,6 @@ import { useCatalog, useQuery } from "./api/queries";
 import type { AgentProfile, AnswerInput, Channel, Decision, EventType, InboxChannel, Member, Message, MessageResult, Project, ProviderStatus, Scope, ScopeDeleteReceipt, Task, Workspace } from "./api/types";
 import { MemberIdentities } from "./Avatar";
 import { MemberActivity } from "./features/members/MemberActivity";
-import { AgentDirectory } from "./features/members/ModelFields";
 import { MemberWork, MemberWorkPanel } from "./features/members/MemberWork";
 import { Icon } from "./Icon";
 import { useIconTips } from "./ui/useIconTips";
@@ -26,6 +25,7 @@ import { ChannelReceipts, DecisionCard, Inbox, InboxTrigger, pendingDecisionAnsw
 import { useQuestionReceipts } from "./features/inbox/QuestionCard";
 import { AnswerWorkspace } from "./features/inbox/AnswerWorkspace";
 import { MemberEditor, Members, Profiles } from "./features/members/People";
+import { AgentDirectory } from "./features/members/ModelFields";
 import OperationsPanel from "./features/operations";
 import type { PanelContext } from "./features/operations/shared";
 import { hasTaskContent, useTaskDrafts } from "./features/operations/task-draft";
