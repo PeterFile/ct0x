@@ -470,7 +470,7 @@ function Attempts({ context, write, path, task, ref, onStarted, attempts, warnin
           </div>}
           {attempt.worktree?.state === "active" && worktreeDialog?.attempt === attempt.id && worktreeDialog.kind === "review" &&
             <Suspense fallback={<p role="status">正在打开差异…</p>}>
-              <WorktreeReviewDialog endpoint={projectPath(attempt) + "/attempts/" + id(attempt.id)}
+              <WorktreeReviewDialog taskTitle={task.title} endpoint={projectPath(attempt) + "/attempts/" + id(attempt.id)}
                 running={activeAttemptStates.includes(attempt.state)} context={context} write={write}
                 onClose={() => setWorktreeDialog(undefined)} />
             </Suspense>}
