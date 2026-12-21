@@ -98,7 +98,9 @@ async page => {
   await page.getByText("停用经验", { exact: true }).click();
   await choose("消息位置", /核查固定版本/);
   await choose("停用决定消息", /决定停用旧格式/);
-  await field("替代版本").fill("v2");
+  await field("替代版本（选填）").fill("v2");
+  await detail.getByText("将停用「旧版导出顺序」（v1）。来源与原结论仍可查看。", { exact: true }).waitFor();
+  await detail.getByText("停用决定须晚于确认消息。", { exact: true }).waitFor();
   await button("确认停用经验").click();
   await button("查看停用消息").waitFor();
   await page.getByText("v2", { exact: true }).waitFor();

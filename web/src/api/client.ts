@@ -1,5 +1,6 @@
 import type {
-  AgentProfile, Attachment, Attempt, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult, Scope,
+  AgentProfile, Attachment, Attempt, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
+  ProjectExperience, RetireExperienceInput, Scope,
   ScopeDeleteReceipt, Session, ShareExperienceInput, SkillInput, SkillSnapshot, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
   WorktreeApplyInput, WorktreeApplyResult,
 } from "./types";
@@ -10,10 +11,14 @@ export type RequestOptions = {
   key?: string;
   signal?: AbortSignal;
   skillChecksum?: string;
+  experienceChannel?: string;
   confirmReceipt?: (value: unknown) => boolean;
 };
 export type ApiRequest = <T>(path: string, options?: RequestOptions) => Promise<T>;
-export type Write = { path: string; method: Exclude<NonNullable<RequestOptions["method"]>, "GET">; key: string; body?: unknown; skillChecksum?: string };
+export type Write = {
+  path: string; method: Exclude<NonNullable<RequestOptions["method"]>, "GET">; key: string; body?: unknown;
+  skillChecksum?: string; experienceChannel?: string;
+};
 
 export function readLocal<T>(key: string, fallback: T): T {
   try {
@@ -250,6 +255,22 @@ function checkSkillReceipt(write: Write, result: unknown) {
   }
 }
 
+function checkRetirement(write: Write, result: unknown) {
+  if (write.method !== "POST" || !/^\/api\/v1\/projects\/[^/]+\/project-experiences\/[^/]+\/retire$/.test(write.path)) return;
+  const input = write.body as RetireExperienceInput | undefined;
+  const experience = result as ProjectExperience | undefined;
+  const receipt = experience?.retirement;
+  if (!input?.retirement_message_id || !experience?.id || !experience.project_id || !experience.channel_id ||
+    projectPath(experience.project_id) + "/project-experiences/" + encodeURIComponent(experience.id) + "/retire" !== write.path ||
+    (write.experienceChannel && write.experienceChannel !== experience.channel_id) ||
+    !experience.retired_at || !Number.isFinite(Date.parse(experience.retired_at)) ||
+    !receipt || receipt.retirement_message_id !== input.retirement_message_id ||
+    (receipt.replacement_version ?? "") !== (input.replacement_version ?? "") ||
+    (receipt.task_id ?? "") !== (input.task_id ?? "") || (receipt.report_id ?? "") !== (input.report_id ?? "")) {
+    throw new ApiError(0, { code: "unavailable", message: "停用回执与原经验或决定不符，请在「写入待确认」核对原请求。" });
+  }
+}
+
 function checkExperienceDelivery(write: Write, result: unknown) {
   if (write.method !== "POST" || !/^\/api\/v1\/projects\/[^/]+\/project-experiences\/[^/]+\/share$/.test(write.path)) return;
   const body = write.body as ShareExperienceInput | undefined;
@@ -295,11 +316,13 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   const previous = key ? pendingWrites().find(item => item.key === key)
     : pendingWrites().find(item => item.path === path && item.method === method && JSON.stringify(item.body) === JSON.stringify(body));
   if (previous && (previous.path !== path || previous.method !== method || JSON.stringify(previous.body) !== JSON.stringify(body) ||
+      previous.experienceChannel && options.experienceChannel && previous.experienceChannel !== options.experienceChannel ||
       previous.skillChecksum && options.skillChecksum && previous.skillChecksum !== options.skillChecksum)) {
     return Promise.reject(new ApiError(409, { code: "conflict", message: "请求与原写入不一致，请重试原请求。" }));
   }
   const write: Write = previous ?? { path, method, key: key || crypto.randomUUID(), body };
   if (options.skillChecksum && path === api + "/skills") write.skillChecksum = options.skillChecksum;
+  if (options.experienceChannel && path.endsWith("/retire")) write.experienceChannel = options.experienceChannel;
   const active = inFlight.get(write.key);
   if (active) return active as Promise<T>;
   record(write);
@@ -313,6 +336,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     checkTaskStopReceipt(write, value);
     checkCompactionReceipt(write, value);
     checkExperienceDelivery(write, value);
+    checkRetirement(write, value);
     checkSkillReceipt(write, value);
     checkAttemptReceipt(write, value);
     if (options.confirmReceipt && !options.confirmReceipt(value)) {
