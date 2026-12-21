@@ -138,8 +138,8 @@ export default function WorkspaceUsage({ context }: { context: PanelContext }) {
   const filters = active.map(key => filterLabel(key, selection[key]!));
   const applied = [dateLabel(period), ...filters].join(" · ");
   const member = selection.member;
-  const pinned = member ? [member.project_name || member.project_id, member.channel_name, labelFor("member", member)].filter(Boolean).join(" / ") :
-    filters[0] || "全部对象";
+  const source = member && [member.project_name || member.project_id, member.channel_name].filter(Boolean).join(" / ");
+  const pinned = member ? labelFor("member", member) : filters[0] || "全部对象";
   const total = current && countAll ? count(totalTokens(current.totals)) + " Token" : "";
   useEffect(() => {
     const node = controls.current;
@@ -207,7 +207,10 @@ export default function WorkspaceUsage({ context }: { context: PanelContext }) {
         aria-label={["返回用量筛选", applied, total, "查看范围"].filter(Boolean).join("，")} onClick={goToControls}>
         <span><span>{dateLabel(period)}</span><span className="usage-back">查看范围</span></span>
         <span>
-          <span className="usage-scope">{pinned}</span>
+          <span className="usage-scope">
+            {source && <span>{source} / </span>}
+            <span>{pinned}</span>
+          </span>
           {active.length > 1 && <span>另 {active.length - 1} 项</span>}
           {total && <strong>{total}</strong>}
         </span>

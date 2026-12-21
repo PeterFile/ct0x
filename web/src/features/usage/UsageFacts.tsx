@@ -51,9 +51,10 @@ function Costs({ totals }: { totals: UsageTotals }) {
 }
 
 export function UsageSummary({ totals, showTotal = true }: { totals: UsageTotals; showTotal?: boolean }) {
+  const amount = count(totalTokens(totals));
   return <div className="usage-summary" role="group" aria-label="累计用量">
     <div className="usage-overview">
-      {showTotal && <div><strong>{count(totalTokens(totals))}</strong> Token</div>}
+      {showTotal && <div><strong data-long={amount.length > 14 || undefined}>{amount}</strong> Token</div>}
       <span>{count(totals.calls)} 次调用 · {count(totals.aggregates)} 条汇总</span>
     </div>
     <TokenBreakdown value={totals} unknownWrites={totals.unknown_cache_writes} bar />

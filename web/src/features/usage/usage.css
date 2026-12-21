@@ -41,7 +41,9 @@
 .usage-current > span:first-child { justify-content: space-between; color: var(--color-text); }
 .usage-current strong { margin-inline-start: auto; color: var(--color-heading); }
 .usage-current .usage-back { color: var(--color-link); }
-.usage-current .usage-scope { overflow: hidden; text-overflow: ellipsis; }
+.usage-current .usage-scope { min-width: 0; display: flex; gap: 3px; }
+.usage-scope span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.usage-scope span:last-child { flex: none; max-width: 100%; }
 @container operations (width > 740px) {
   .usage .usage-current:not(:focus) { display: none; }
 }
@@ -218,6 +220,7 @@ details[open] > summary .usage-limits { display: none; }
   .usage-costs .usage-unreported dd { margin: 0; }
 }
 @container usage-facts (width < 21rem) {
+  .usage-overview strong[data-long] { font-size: var(--text-title); }
   .usage-numbers > [data-long], .usage-costs > [data-long] { grid-column: 1 / -1; }
 }
 @container usage-facts (width < 17rem) {
@@ -442,6 +445,7 @@ details[open] > summary .usage-limits { display: none; }
   .usage-dates form button { padding-inline: 8px; }
   .usage-record { grid-template-columns: minmax(0, 1fr); }
   .usage-record details > summary { align-items: start; }
+  .usage-subject :is(strong, small) { text-wrap: balance; }
   .usage-record > .usage-link { margin-top: 0; justify-self: start; }
   .usage-record > .usage-link { min-height: var(--control-height); }
 }
