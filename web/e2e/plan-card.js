@@ -17,6 +17,13 @@ async page => {
   const intro = "先讨论怎么整理导出说明。";
   await send(intro);
   await card.getByText("补充空文件示例。").waitFor();
+  await card.getByRole("heading", { level: 2, name: "方案" }).waitFor();
+  if (await card.evaluate(el => {
+    const style = getComputedStyle(el);
+    return parseFloat(style.borderLeftWidth) || parseFloat(style.paddingLeft)
+      || !["transparent", "rgba(0, 0, 0, 0)"].includes(style.backgroundColor)
+      || Math.abs(el.getBoundingClientRect().left - el.parentElement.getBoundingClientRect().left) > 1;
+  })) throw Error("讨论中的建议被包装成独立卡片");
   if (await card.getByRole("button").count() || await timeline.getByText(/查看关联任务|查看追踪|等待确认/).count()) {
     throw Error("展示方案不应触发任务、步骤或确认");
   }
