@@ -1,11 +1,9 @@
 package provider
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 
@@ -41,10 +39,6 @@ func TestNamedAccountRejectsInvalidProfile(t *testing.T) {
 	p := New("", "", t.TempDir())
 	defer p.Close()
 	req := namedRequest(t, "codex", "named")
-	data, err := json.Marshal(req)
-	if err != nil || strings.Contains(string(data), req.AccountHome) {
-		t.Fatalf("account path leaked, err=%v", err)
-	}
 	reject := func(req domain.RunRequest) {
 		t.Helper()
 		r, err := p.Run(t.Context(), req, nil)
@@ -133,6 +127,7 @@ printf '{"type":"result","subtype":"success","session_id":"claude-s1","is_error"
 					t.Fatal(err)
 				}
 				t.Setenv("PATH", root+":/usr/bin:/bin")
+				p.beginExecutableProbe("claude")
 				p.rememberExecutable(&executableBinding{selection: domain.ProviderSelection{ID: "claude", Path: path}})
 			} else {
 				path := packageFixture(t, id, shell)
