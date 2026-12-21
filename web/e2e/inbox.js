@@ -72,7 +72,7 @@ async page => {
   await inbox.screenshot({ path: "actual.png" });
   page.off("request", checkReads);
   if (historyReads.length) throw Error("收件箱额外拉取了频道历史");
-  await button(inbox, "查看原消息").click();
+  await button(inbox, "到频道看原消息").click();
   const located = timeline.locator('[data-located="true"]');
   await text(located, question).waitFor();
   const messageId = await located.getAttribute("data-message");
@@ -123,7 +123,7 @@ async page => {
       await route.continue();
     });
     const sent = page.waitForRequest(readPath);
-    await button(inbox, "全部已读").click();
+    await button(inbox, "全部标为已读").click();
     const payload = (await sent).postDataJSON();
     if (payload.channels.length !== 9 || !payload.channels.every(c => c.through_message_id)) throw Error("全部已读未使用点击时的边界");
     const secondInput = other.getByRole("textbox", { name: "消息", exact: true });
@@ -150,7 +150,8 @@ async page => {
     await page.screenshot({ path: "after-read-reload.png" });
     await button(inbox, "待我处理").click();
     await channel(payment).click();
-    const card = inbox.getByRole("article").filter({ hasText: "支付团队 / 日常" });
+    const card = inbox.getByRole("region", { name: payment, exact: true }).getByRole("article");
+    await text(card, "主频道").waitFor();
     await button(other, "频道侧栏").click();
     await button(other, "本频道待决").click();
     const original = other.getByRole("complementary", { name: "频道详情" }).getByRole("article").filter({ hasText: "支付团队 / 日常" });
@@ -179,7 +180,7 @@ async page => {
     if (!a.ok() || !b.ok() || !replies[0].answer_id || replies[0].answer_id !== replies[1].answer_id) throw Error("双入口没有复用同一答复回执");
     await channel(payment).waitFor({ state: "hidden" });
     await channel(settlement).click();
-    await text(inbox.getByRole("article").filter({ hasText: "结算团队 / 日常" }), question).waitFor();
+    await text(inbox.getByRole("region", { name: settlement, exact: true }).getByRole("article"), question).waitFor();
     await button(inbox, "已答回执").click();
     const receipt = text(inbox, "答复已接收 · 只看工作日");
     await receipt.waitFor();

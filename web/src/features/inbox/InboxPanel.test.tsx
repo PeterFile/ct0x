@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { pendingWrites } from "../../api/client";
-import type { InboxChannel } from "../../api/types";
+import type { Decision, InboxChannel } from "../../api/types";
+import { AnswerWorkspace } from "./AnswerWorkspace";
 import { stubDialogMethods } from "../../test/dialog";
 import { Inbox } from "./Inbox";
 import { summarizeInbox } from "./inboxData";
@@ -17,6 +18,40 @@ function panel(channels: InboxChannel[], revision = 1, onJump = vi.fn(), onRead 
   return <Inbox summary={summarizeInbox(channels)} count={0} items={[]} waiting={new Set()} loading={false}
     revision={0} messageRevision={revision} onClose={vi.fn()} onJump={onJump} onAnswer={vi.fn()} onOrigin={vi.fn()} onRead={onRead} />;
 }
+
+it("同来源多题先列摘要，题名切换共享原稿，待确认单独标明", () => {
+  const decision: Decision = { ...first, id: "d", kind: "decision", status: "open", version: 1, relay: "origin_channel",
+    author_member_id: "m", source_message_id: "msg", created_at: "2026-12-01T00:00:00Z", question: { text: "是否纳入周末？" } };
+  const second: Decision = { ...decision, id: "d2", question: { text: "图表放哪里？" } };
+  const answer = vi.fn();
+  const open = vi.fn();
+  const jump = vi.fn();
+  const view = (items: Decision[], pending: Set<string>) => <AnswerWorkspace locate={vi.fn()}>
+    <Inbox summary={summarizeInbox([first])} count={items.length - pending.size} items={items} waiting={pending} loading={false}
+      revision={0} messageRevision={1} onClose={vi.fn()} onJump={jump} onAnswer={answer} onOrigin={open} onRead={vi.fn()} />
+  </AnswerWorkspace>;
+  const app = render(view([decision, second], new Set()));
+  expect(screen.queryByRole("textbox")).toBeNull();
+  fireEvent.click(button(decision.question.text));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "留原稿" } });
+  fireEvent.click(button(second.question.text));
+  expect(screen.getByRole("textbox")).toHaveValue("");
+  fireEvent.click(button(decision.question.text));
+  expect(screen.getByRole("textbox")).toHaveValue("留原稿");
+  expect(screen.getAllByRole("button", { name: "提交答复" })).toHaveLength(1);
+  localStorage.setItem("aw:v1:writes", JSON.stringify([{ path: "/api/v1/me/decisions/d/answer", method: "POST", key: "same",
+    body: { version: 1, text: "旧答复" } }]));
+  app.rerender(view([decision], new Set(["d"])));
+  expect(screen.getByText("可答 0 · 答复待确认 1")).toBeVisible();
+  expect(button("支付 / 日常")).toHaveTextContent("写入待确认");
+  expect(screen.queryByRole("textbox")).toBeNull();
+  fireEvent.click(button("查看原提问"));
+  expect(jump).toHaveBeenCalledExactlyOnceWith(decision, "msg");
+  expect(open).not.toHaveBeenCalled();
+  fireEvent.click(button("到频道核对"));
+  expect(open).toHaveBeenCalledExactlyOnceWith(decision);
+  expect(answer).not.toHaveBeenCalled();
+});
 
 it("同名频道独立展开，只在需要时读取预览，并在后台消息到达后保持展开", async () => {
   const reads: string[] = [];
@@ -41,7 +76,7 @@ it("同名频道独立展开，只在需要时读取预览，并在后台消息�
   mounted.rerender(panel([{ ...other, unread: 2, through_message_id: "c" }, first], 2, jump));
   expect(button("结算 / 日常")).toHaveAttribute("aria-expanded", "true");
   expect(button("支付 / 日常")).toHaveAttribute("aria-expanded", "false");
-  fireEvent.click(button("查看原消息"));
+  fireEvent.click(button("到频道看原消息"));
   expect(jump).toHaveBeenCalledWith(expect.objectContaining({ project_id: "p2", channel_id: "c1" }), "b");
   fireEvent.click(button("引用说明"));
   expect(jump).toHaveBeenCalledWith(expect.objectContaining({ project_id: "p2", channel_id: "c1" }), "quoted");
@@ -54,9 +89,10 @@ it("全部已读锁定点击时的可见频道和消息 ID，失败保留待确�
     throw new TypeError("网络中断");
   });
   const mounted = render(panel([first, other]));
-  fireEvent.click(button("全部已读"));
+  fireEvent.click(button("全部标为已读"));
   mounted.rerender(panel([{ ...first, unread: 2, through_message_id: "new" }, other], 2));
   expect(await screen.findByRole("alert")).toHaveTextContent("写入结果未知");
+  expect(screen.getByText(/核对原已读范围/)).toBeVisible();
   const body = { channels: [
     { project_id: "p1", channel_id: "c1", through_message_id: "a" },
     { project_id: "p2", channel_id: "c1", through_message_id: "b" },

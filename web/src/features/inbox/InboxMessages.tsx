@@ -3,6 +3,7 @@ import { channelPath, query, request } from "../../api/client";
 import type { Decision, InboxMessage, Scope } from "../../api/types";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
+import { formatDateTime } from "../../ui/format";
 import { FilePreview, MessageContent, plainMessageExcerpt, type PreviewReference } from "../chat/MessageContent";
 import { Data, usePage } from "../operations/shared";
 
@@ -22,23 +23,28 @@ export function InboxMessages({ scope, mentions, revision, onJump, decisions, on
       const day = date.format(created);
       const quote = message.reply_to_message_id;
       const platform = message.source_kind === "platform";
-      const decision = decisions?.find(item => item.source_message_id === message.id && channelPath(item) === path);
+      const decision = decisions?.find(item => item.status === "open" && item.source_message_id === message.id && channelPath(item) === path &&
+        item.subarea_id === scope.subarea_id);
       return <Fragment key={message.id}>
-        {(!index || day !== date.format(new Date(items[index - 1].created_at))) && <div className="inbox-day"><span>{day}</span></div>}
+        {items.length > 1 && (!index || day !== date.format(new Date(items[index - 1].created_at))) && <div className="inbox-day"><span>{day}</span></div>}
         <article className="inbox-message">
-          <Avatar id={message.sender_id} kind={platform ? "system" : "member"} size={40} />
+          <Avatar id={message.sender_id} kind={platform ? "system" : "member"} size={32} />
           <div>
             <header>
               <MemberName id={platform ? undefined : message.sender_id} distinguish>{platform ? "平台" : message.sender_name || "频道成员"}</MemberName>
-              <time dateTime={message.created_at}>{time.format(created)}</time>
+              <time dateTime={message.created_at} tabIndex={0} data-tip={formatDateTime(message.created_at)}>
+                {items.length === 1 && day + " "}{time.format(created)}
+              </time>
             </header>
-            {quote && <button type="button" className="inbox-quote" title="跳转到被引用的消息"
+            {quote && <button type="button" className="inbox-quote" data-tip="跳转到被引用的消息" aria-description="跳转到被引用的消息"
               onClick={() => onJump(scope, quote)}>
               <Icon name="reply" size={14} />{plainMessageExcerpt(message.quote_excerpt ?? "") || "查看引用"}
             </button>}
             <MessageContent content={message.content} path={path} onPreview={setPreview} />
-            {decision && <button type="button" className="button-link inbox-jump" onClick={() => onDecision(decision.id)}>查看待决事项</button>}
-            <button type="button" className="button-link inbox-jump" onClick={() => onJump(scope, message.id)}>查看原消息</button>
+            {decision && <button type="button" className="button-link inbox-jump" onClick={() => onDecision(decision.id)}>在收件箱查看问题</button>}
+            <button type="button" className="button-link inbox-jump" onClick={() => onJump(scope, message.id)}>
+              {scope.subarea_id ? "到子区看原消息" : "到频道看原消息"}
+            </button>
           </div>
         </article>
       </Fragment>;
