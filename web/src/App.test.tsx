@@ -1799,6 +1799,9 @@ it("无待确认写入时只保留设置中的核对入口，工作区仅一个�
   fireEvent.change(search, { target: { value: "不存在" } });
   fireEvent.keyDown(search, { key: "Escape" });
   expect(search).toHaveValue("");
+  fireEvent.change(search, { target: { value: "执行对账" } });
+  expect(within(modal).getByRole("button", { name: "核对执行结果" })).toBeVisible();
+  expect(within(modal).getByText("Enter")).toBeVisible();
   fireEvent.change(search, { target: { value: "技能" } });
   expect(within(modal).queryByRole("button", { name: "服务商" })).toBeNull();
   fireEvent.keyDown(search, { key: "Enter", isComposing: true });
