@@ -152,7 +152,7 @@ it("主频道和子区分别预览与标记已读，频道徽标汇总两处未�
 it("回执先展示答复，再提供去向不同的原题与原答复", async () => {
   const item = { ...first, id: "r", kind: "decision", status: "answered", version: 1, relay: "origin_channel",
     author_member_id: "m", source_message_id: "msg", answer_message_id: "answer", answer_text: "工作日",
-    created_at: "2026-12-01T00:00:00Z", question: { text: "应当统计哪些天？" } };
+    created_at: "2026-12-01T00:00:00Z", answered_at: "2026-12-01T00:00:33Z", question: { text: "应当统计哪些天？" } };
   const jump = vi.fn();
   const open = vi.fn();
   vi.stubGlobal("fetch", async () => Response.json({ items: [item, { ...item, id: "r2", answer_message_id: undefined }] }));
@@ -163,6 +163,10 @@ it("回执先展示答复，再提供去向不同的原题与原答复", async (
   const questions = screen.getAllByRole("button", { name: "查看原提问" });
   expect(questions).toHaveLength(2);
   expect(receipt.closest("article")?.firstElementChild?.tagName).toBe("DETAILS");
+  const card = receipt.closest("article")!;
+  fireEvent.click(card.querySelector("summary")!);
+  await waitFor(() => expect(card.querySelector("summary time")).toHaveTextContent(/答复于 .*:33$/));
+  expect(card.textContent?.match(/答复于/g)).toHaveLength(1);
   fireEvent.click(receipt);
   expect(open).toHaveBeenCalledExactlyOnceWith(item);
   fireEvent.click(questions[0]);

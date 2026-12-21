@@ -1756,7 +1756,10 @@ it("同版答复等待回执时只计入写入待确认，旧版写入不遮挡�
   expect(within(cards.find(c => c.closest('[aria-label="支付"]'))!).getByRole("button", { name: "重试原答复" })).toBeEnabled();
   const current = within(cards.find(c => c.closest('[aria-label="结算"]'))!);
   expect(current.queryByRole("button", { name: "重试原答复" })).toBeNull();
-  fireEvent.click(current.getByRole("button", { name: "作答" }));
+  const title = current.getByRole("button", { name: "是否纳入周末样本？" });
+  expect(title).toHaveAccessibleDescription("展开并在收件箱作答");
+  expect(current.queryByRole("button", { name: "作答" })).toBeNull();
+  fireEvent.click(title);
   expect(current.getByRole("button", { name: "提交答复" })).toBeVisible();
   expect(within(cards.find(c => c.closest('[aria-label="支付"]'))!).getByRole("button", { name: "核对原答复" })).toBeEnabled();
 });

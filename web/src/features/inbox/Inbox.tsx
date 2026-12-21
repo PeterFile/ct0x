@@ -222,17 +222,18 @@ export function DecisionCard({ decision, task, members, inline, collapsed, areaN
       <div className="decision-compact-row">
         {place !== "channel" && place !== "subarea" && <span className="decision-compact-author">{author}</span>}
         {(question.permission || handover) && <span className="decision-risk">{question.permission ? "单次操作确认" : "任务交接"}</span>}
-        {inbox ? <button type="button" className="decision-title" disabled={busy} onClick={editor.edit}>{question.text}</button> :
+        {inbox && !pending ? <button type="button" className="decision-title" aria-description="展开并在收件箱作答"
+          disabled={busy} onClick={editor.edit}>{question.text}<Icon name="down" size={14} /></button> :
           <strong>{question.text}</strong>}
         <span className="decision-compact-state">{state}</span>
       </div>
-      <div className="decision-compact-actions">
+      {(!inbox || pending) && <div className="decision-compact-actions">
         {editor.locate && !onOriginal && (place === "task" || place === "list" || place === "summary") &&
           <button type="button" className="button-link" onClick={editor.locate}>定位原题</button>}
         <button type="button" className="button-link" disabled={busy} onClick={editor.edit}>
           {pending ? "核对原答复" : editor.duplicate ? "在此作答" : "作答"}
         </button>
-      </div>
+      </div>}
       {failure && <p role="alert">{failure}</p>}
     </Card>;
   }
@@ -272,7 +273,6 @@ export function DecisionCard({ decision, task, members, inline, collapsed, areaN
       {original.error && !answered && <p role="alert">任务读取失败　{original.error}</p>}
       {question.facts && (!question.permission || !answered) && <p className="decision-facts">{question.facts}</p>}
       {receipt.answers?.length ? <p className="question-answers">{receipt.answer_text}</p> : null}
-      {answered && receipt.answered_at && <span className="muted">答复于 {formatDateTime(receipt.answered_at)}</span>}
       {(expired || invalid) && !answered && <div>
         <p role="status">{expired ? "问题已过期，无法作答。" : "问题已失效，请核对最新事项。"}</p>
         {pendingAnswer ? <OriginalAnswer decision={decision} input={pendingAnswer} members={members} /> :
@@ -324,7 +324,8 @@ export function DecisionCard({ decision, task, members, inline, collapsed, areaN
       <summary>
         <Icon name="check" size={14} />
         <span role="status">{receiptSummary(receipt)}</span>
-        {receipt.answered_at && <time dateTime={receipt.answered_at}>答复于 {formatShortDateTime(receipt.answered_at)}</time>}
+        {receipt.answered_at && <time dateTime={receipt.answered_at}>答复于 {detailsOpen ?
+          formatDateTime(receipt.answered_at) : formatShortDateTime(receipt.answered_at)}</time>}
         <Icon name="down" size={14} />
       </summary>
       {body}
