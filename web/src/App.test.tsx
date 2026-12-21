@@ -1355,6 +1355,7 @@ it("同页收件箱与原频道对同一版决定共享选项和答复草稿", a
   const title = await channel.findByRole("button", { name: items[0].question.text });
   expect(channel.queryByRole("button", { name: "提交答复" })).toBeNull();
   fireEvent.click(title);
+  expect(channel.getByRole("article", { name: "支付 / 告警" })).toHaveTextContent("主频道");
   fireEvent.click(await channel.findByRole("radio", { name: /方案甲/ }));
   fireEvent.click(screen.getByRole("button", { name: "收件箱" }));
   const inbox = within(screen.getByRole("dialog", { name: "收件箱" }));

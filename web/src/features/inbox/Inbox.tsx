@@ -284,7 +284,7 @@ export function DecisionCard({ decision, task, members, inline, collapsed, areaN
     {(!inline || versionNeeded) && (!answered || detailsOpen) && metadata}
   </div>;
   if (cardKind === "question" && !answered) return <Card className="decision-card question-card" ref={card} tabIndex={-1}
-    aria-label={inbox ? origin : undefined} onFocusCapture={editor.retain}>
+    aria-label={inbox || list ? origin : undefined} onFocusCapture={editor.retain}>
     {!inline && source}
     {(!inline || versionNeeded) && identity}
     <QuestionCard decision={receipt} inline={inline} draft={draft.question} update={question => update({ ...draft, question })}
@@ -346,7 +346,7 @@ export function DecisionCard({ decision, task, members, inline, collapsed, areaN
       {failure && <p role="alert">{failure}</p>}
     </div>
   );
-  return <Card className="decision-card" ref={card} tabIndex={-1} aria-label={inbox ? origin : undefined}>
+  return <Card className="decision-card" ref={card} tabIndex={-1} aria-label={inbox || list ? origin : undefined}>
     {!inline && !(inbox && answered) && source}
     {answered ? <details className="decision-receipt" onToggle={event => setDetailsOpen(event.currentTarget.open)}>
       <summary>
