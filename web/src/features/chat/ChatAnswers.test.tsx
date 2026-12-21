@@ -347,6 +347,25 @@ it("问题卡待确认时输入框不能另发一份答复，重试原选项后�
   expect(input()).toHaveValue("第二条草稿");
 });
 
+it("其他入口已经提交时保留本栏正文，刷新前不能再答同一题", async () => {
+  const { view, writes, onAnswer } = setup();
+  render(<AnswerWorkspace locate={vi.fn()}>{view(decision)}</AnswerWorkspace>);
+  const row = within(await screen.findByRole("article"));
+  reply();
+  change("才写了一半");
+  fireEvent.click(row.getByRole("button", { name: "在此作答" }));
+  fireEvent.click(row.getByRole("radio", { name: "CSV" }));
+  fireEvent.click(row.getByRole("button", { name: "提交答复" }));
+  await waitFor(() => expect(onAnswer).toHaveBeenCalledOnce());
+  expect(screen.getByText("原题已答复，草稿已保留。")).toBeVisible();
+  expect(submit()).toBeDisabled();
+  enter();
+  expect(writes).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "作为普通消息" }));
+  expect(input()).toHaveValue("才写了一半");
+  expect(screen.getByRole("button", { name: "发送" })).toBeEnabled();
+});
+
 it("输入框作答成功只清除该版问题的卡片草稿", async () => {
   const { view, onAnswer } = setup();
   localStorage.setItem("aw:v1:answer:one:4", "另一个版本");

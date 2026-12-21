@@ -277,18 +277,32 @@ export function Chat({
   const questionId = retryAnswer?.chat_source?.message_id ?? draft.quote?.id;
   const question = questionId ? decisionsByMessage?.get(questionId) : undefined;
   const answering = !!target || !!retryAnswer;
-  const sameQuestion = question && (retryAnswer ? pending?.path === getAnswerPath(question.id) && question.version === retryAnswer.version :
-    question.id === target?.id && question.version === target.version) && question.subarea_id === subareaId ? question : undefined;
+  const answerPath = retryAnswer ? pending?.path : target && getAnswerPath(target.id);
+  const answerVersion = retryAnswer?.version ?? target?.version;
+  const sameQuestion = question && question.subarea_id === subareaId && question.version === answerVersion &&
+    getAnswerPath(question.id) === answerPath ? question : undefined;
+  const answerKey = sameQuestion && answerDraftKey(sameQuestion);
+  const [savedAnswer, setSavedAnswer] = useState<string>();
+  useLayoutEffect(() => {
+    if (!answerKey) return;
+    const saved = (event: Event) => {
+      if (event instanceof CustomEvent && event.detail?.status === "answered" && answerDraftKey(event.detail) === answerKey) setSavedAnswer(answerKey);
+    };
+    window.addEventListener(answerKey, saved);
+    return () => window.removeEventListener(answerKey, saved);
+  }, [answerKey]);
+  const knownAnswer = questionId ? answersByMessage?.get(questionId) : undefined;
+  const answeredHere = !!answerKey && (savedAnswer === answerKey || !!knownAnswer && answerDraftKey(knownAnswer) === answerKey);
   const deadline = sameQuestion?.expires_at ? Date.parse(sameQuestion.expires_at) : Infinity;
   const expired = useDecisionExpiry(deadline);
   const waitingForCard = target && sameQuestion && pendingDecisionAnswer(sameQuestion, pendingWrites());
   const questionChanged = !!target && (!draft.quote || !canReply(path, draft.quote, sameQuestion) ||
     target.automatic && (decisionsByMessage?.size !== 1 || feed.items.at(-1)?.id !== draft.quote.id));
   const retryBlocked = !!retryAnswer && !!question && (!sameQuestion || !canRetryAnswer(sameQuestion, retryAnswer));
-  const claim = !!sameQuestion && !readOnly && !expired && !waitingForCard && !questionChanged && !retryBlocked;
+  const claim = !!sameQuestion && !readOnly && !expired && !waitingForCard && !questionChanged && !retryBlocked && !answeredHere;
   const editor = useAnswerPlace(sameQuestion, "composer", textarea, claim, claim, false, composerHost);
   const elsewhere = claim && !editor.active;
-  const stale = expired || waitingForCard || questionChanged || retryBlocked || elsewhere || editor.saving;
+  const stale = expired || waitingForCard || questionChanged || retryBlocked || elsewhere || editor.saving || answeredHere;
   const uploadBlocked = uploads.length > 0 && !pending;
   const memberById = useMemo(() => new Map(members.map(member => [member.id, member])), [members]);
   const activeMembers = useMemo(() => members.filter(member => member.status === "active"), [members]);
@@ -527,14 +541,13 @@ export function Chat({
           version: target.version, text: draft.content.trim(),
           chat_source: { project_id: question.project_id, channel_id: question.channel_id, subarea_id: subareaId, message_id: question.source_message_id },
         });
-        const url = pending?.path ?? (target && getAnswerPath(target.id));
-        if (!url || !body?.text || !(deadline > Date.now())) return;
-        const receipt = await request<Decision>(url, { method: "POST", body, key: pending?.key });
-        if (!confirmedAnswer(url, body, receipt)) {
+        if (!answerPath || !body?.text || !(deadline > Date.now())) return;
+        const receipt = await request<Decision>(answerPath, { method: "POST", body, key: pending?.key });
+        if (!confirmedAnswer(answerPath, body, receipt)) {
           setFailure("服务尚未确认作答。");
           return;
         }
-        if (clearSentAnswer(url, body) && alive.current) setDraft(emptyDraft);
+        if (clearSentAnswer(answerPath, body) && alive.current) setDraft(emptyDraft);
         window.dispatchEvent(new CustomEvent(answerDraftKey(receipt), { detail: receipt }));
         onAnswer?.(receipt);
         return;
@@ -561,7 +574,8 @@ export function Chat({
       const rejected = error instanceof ApiError && error.status >= 400 && error.status < 500;
       const action = answering ? "答复" : original?.steer_turn_id || steer_turn_id ? "本轮补充" : "消息";
       if (rejected) setFailure(action + "未获接受：" + errorText(error));
-      else if (answering || !(error instanceof ApiError && !error.status && error.message === "写入结果未知。可使用原请求重试。")) {
+      else if (!(error instanceof ApiError && !error.status && error.message === "写入结果未知。可使用原请求重试。" &&
+          pendingChatWrite(path, subareaId))) {
         setFailure(errorText(error));
       }
       if (answering && error instanceof ApiError && [403, 404, 409, 412].includes(error.status)) onAnswer?.();
@@ -840,7 +854,7 @@ export function Chat({
             {draft.quote && <div className="composer-quote" data-answer={!!target || undefined}>
               <button type="button" onClick={() => locateQuote(draft.quote!.id)} aria-description={composerOnly ? "到子区查看原消息" : "定位原消息"}>
                 <Icon name="reply" size={16} />
-                <span>{target ? <strong>{expired || questionChanged || waitingForCard || elsewhere ? "答复" : "将答复"}</strong> : "回复"} {label(draft.quote)} · {replyPreview || "查看原消息"}</span>
+                <span>{target ? <strong>{stale ? "答复" : "将答复"}</strong> : "回复"} {label(draft.quote)} · {replyPreview || "查看原消息"}</span>
               </button>
               {target && <button type="button" className="button-link" onClick={() => {
                 storeDraft({ ...draft, ordinary: true, quote: target.automatic ? undefined : { ...draft.quote!, answer: undefined } });
@@ -854,9 +868,10 @@ export function Chat({
                 <Icon name="close" size={16} />
               </button>
             </div>}
-            {target && (waitingForCard || questionChanged || expired) && <div className="mention-hint" role="status">
-              {waitingForCard ? "原答复尚未确认，请在问题卡核对。" : expired ? "目标已到期，请重新选择。" : "问题已变化或暂时无法核对，请重新选择。"}
-              {waitingForCard && <button type="button" onClick={() => locateQuote(sameQuestion!.source_message_id)}>定位原题</button>}
+            {target && (waitingForCard || questionChanged || expired || answeredHere) && <div className="mention-hint" role="status">
+              {answeredHere ? "原题已答复，草稿已保留。" : waitingForCard ? "原答复尚未确认，请在问题卡核对。" :
+                expired ? "目标已到期，请重新选择。" : "问题已变化或暂时无法核对，请重新选择。"}
+              {waitingForCard && sameQuestion && <button type="button" onClick={() => locateQuote(sameQuestion.source_message_id)}>定位原题</button>}
             </div>}
             <ReferenceList items={draft.references} onOpenTask={onOpenTask}
               onRemove={item => storeDraft({ ...draft, references: draft.references?.filter(ref => ref !== item) })} />
@@ -889,7 +904,8 @@ export function Chat({
                 {sameQuestion.question.text}
               </button>}
               <p>{retryAnswer.text}</p>
-              <span>{expired ? "原题已过期，不能重试。" : retryBlocked ? "原题已变化，请到收件箱核对。" : "重试仅提交原答复，保留新草稿。"}</span>
+              <span>{answeredHere ? "原题已有答复，请到收件箱核对。" : expired ? "原题已过期，不能重试。" :
+                retryBlocked ? "原题已变化，请到收件箱核对。" : "重试仅提交原答复，保留新草稿。"}</span>
             </div>}
             {failure && !original && <p role="alert">{failure}</p>}
           </div>}
