@@ -40,7 +40,7 @@ function MemberIdentity({ member, template, avatar, onChange, busy }: {
   }
 
   return <div className="bot-identity" onKeyDown={event => {
-    if (!open || event.key !== "Escape" || event.nativeEvent.isComposing) return;
+    if (!open || event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     event.preventDefault();
     event.stopPropagation();
     collapse();
@@ -51,14 +51,17 @@ function MemberIdentity({ member, template, avatar, onChange, busy }: {
       <Icon name="edit" size={12} />
     </button>
     <div className="bot-name">
-      <input name="name" aria-label="名称" placeholder="名称" defaultValue={member?.name ?? template?.name} />
-      <small id={description} aria-live="polite">{automatic ? "保存后自动分配头像" : label + " · 仅保存在此浏览器"}</small>
+      <label><span>名称<span className="ws-required" aria-hidden="true"> *</span></span>
+        <input name="name" aria-label="名称" aria-required="true" readOnly={busy} defaultValue={member?.name ?? template?.name} />
+      </label>
+      <small id={description} aria-live="polite">{automatic ? "自动头像示例，保存成员后自动分配" :
+        label + (shape.id === "pumpkin" ? " · 固定橙色" : "") + " · 头像仅存此浏览器"}</small>
     </div>
     {open && <div className="avatar-editor">
       <AvatarOptions draft={draft} automatic={automatic} disabled={busy} onChange={onChange} />
       <div className="button-row">
-        <button type="button" disabled={busy} onClick={() => onChange(member ? defaultAppearance(member.id) : undefined)}>恢复默认</button>
-        <button type="button" disabled={busy} className="button-secondary" onClick={collapse}>收起</button>
+        <button type="button" disabled={busy} onClick={() => onChange(member ? defaultAppearance(member.id) : undefined)}>恢复默认头像</button>
+        <button type="button" disabled={busy} className="button-secondary" onClick={collapse}>收起头像选项</button>
       </div>
     </div>}
   </div>;
@@ -162,7 +165,7 @@ export function MemberEditor({ initial, path, profiles, providers, onClose, onMu
     <header><h3>{title}</h3>
       <button type="button" className="icon-button" aria-label="关闭" disabled={busy} onClick={close}><Icon name="close" /></button>
     </header>
-    {editor === "avatar-error" ? <p role="alert">成员已保存，但此浏览器无法保存头像。请检查本地存储权限后，在成员资料中重新选择头像。</p>
+    {editor === "avatar-error" ? <p role="alert"><span className="sr-only">成员已保存，</span>头像未存入此浏览器。请检查本地存储权限，再从成员资料中重新选择头像。</p>
     : editor === "browse" ? <div className="bot-templates">
       <input type="search" aria-label="搜索模板" placeholder="搜索模板、角色或模型" value={search}
         onKeyDown={event => {
