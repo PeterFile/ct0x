@@ -35,7 +35,7 @@ review=$(cat <<'JS'
   await page.getByText("执行记录与工作树", { exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "丢弃工作树", exact: true });
   const open = page.getByRole("button", { name: "丢弃工作树", exact: true });
-  const submit = dialog.getByRole("button", { name: "确认丢弃", exact: true });
+  const submit = dialog.getByRole("button", { name: "确认丢弃本轮工作树", exact: true });
   const input = dialog.getByRole("textbox", { name: "确认文字" });
   async function showPreview() {
     const previewResponse = page.waitForResponse(response =>
@@ -52,7 +52,10 @@ review=$(cat <<'JS'
   await showPreview();
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
+  if (!await open.evaluate(el => el === document.activeElement)) throw new Error("取消后没有回到原执行入口");
   const preview = await showPreview();
+  await dialog.getByText("待删除内容 · 共 " + preview.file_count + " 项", { exact: preview.paths.length === preview.file_count }).waitFor();
+  await dialog.getByText(/包括未跟踪和已忽略的内容/).waitFor();
   if (previewPath) await dialog.getByText(previewPath, { exact: true }).waitFor();
   if (!await submit.isDisabled()) throw new Error("unconfirmed discard button is enabled");
   await input.fill(preview.confirmation + " ");
@@ -77,7 +80,7 @@ review=$(cat <<'JS'
   }
   const receipt = await response.json();
   if (receipt.worktree?.state !== "released") throw new Error("discard response did not confirm release");
-  await page.getByText("工作树已丢弃。", { exact: true }).waitFor();
+  await page.getByText(/更新于.*本轮工作树已丢弃。/).waitFor();
   await page.getByText("已释放", { exact: true }).waitFor();
   await open.waitFor({ state: "hidden" });
   return "worktree discard passed";

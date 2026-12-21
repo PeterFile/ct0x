@@ -464,7 +464,7 @@ function Attempts({ context, write, path, task, ref, onStarted, attempts, warnin
                   "工作树已释放。")}>
                 <Submit busy={write.busy} label="安全释放工作树" />
               </Form>
-              <button type="button" className="danger" disabled={write.busy}
+              <button type="button" className="danger" disabled={write.busy || context.readOnly}
                 onClick={() => setWorktreeDialog({ attempt: attempt.id, kind: "discard" })}>丢弃工作树</button>
             </>}
           </div>}
@@ -474,10 +474,11 @@ function Attempts({ context, write, path, task, ref, onStarted, attempts, warnin
                 running={activeAttemptStates.includes(attempt.state)} context={context} write={write}
                 onClose={() => setWorktreeDialog(undefined)} />
             </Suspense>}
-          {attempt.worktree?.state === "active" && !activeAttemptStates.includes(attempt.state) &&
+          {!context.readOnly && attempt.worktree?.state === "active" && !activeAttemptStates.includes(attempt.state) &&
             worktreeDialog?.attempt === attempt.id && worktreeDialog.kind === "discard" &&
             <Suspense fallback={<p role="status">正在打开丢弃确认…</p>}>
-              <WorktreeDiscardDialog endpoint={projectPath(attempt) + "/attempts/" + id(attempt.id) + "/worktree/discard"}
+              <WorktreeDiscardDialog taskTitle={task.title} attempt={attempt}
+                endpoint={projectPath(attempt) + "/attempts/" + id(attempt.id) + "/worktree/discard"}
                 context={context} write={write} onClose={() => setWorktreeDialog(undefined)} />
             </Suspense>}
         </article>) : <p className="muted">没有执行记录。</p>}

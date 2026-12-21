@@ -117,7 +117,7 @@ export function writeDetails(write: Write, context: JournalContext) {
     evidence = field("message");
     danger = true;
   } else if (last === "discard") {
-    warning = "将丢弃整个工作树及其中的改动，无法撤销。";
+    warning = "将丢弃整个工作树，包括未跟踪和已忽略的内容，无法撤销。仅按已核对的范围重试。";
     summary = field("confirmation");
     if (!summary || !version) blocked = "缺少原确认短语或版本，请回到任务核对丢弃范围。";
     danger = true;
