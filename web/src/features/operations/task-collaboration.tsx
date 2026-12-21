@@ -97,7 +97,7 @@ export function TaskCollaboration({ context, write, path, task, assigned }: {
       <section aria-label="任务委派">
         <h4>委派</h4>
         {delegationNeedsNewAttempt && <p className="ui-callout" data-tone="warning" role="status">负责人当前执行已结束，需开始新的执行才能发起委派。</p>}
-        <Data {...delegations}>
+        <Data {...delegations} label="委派记录">
           {delegations.data?.items.length ? delegations.data.items.map(item => <article key={item.id} className="task-collab-card">
             <RecordAuthor members={context.members} id={item.delegate_member_id} at={item.created_at} label="协作成员" />
             <p className="ops-prose task-collab-text">{item.question}</p>
@@ -119,7 +119,7 @@ export function TaskCollaboration({ context, write, path, task, assigned }: {
       </section>
       <section aria-label="报告与回交">
         <h4>报告与回交</h4>
-        <Data {...reports}>
+        <Data {...reports} label="任务报告">
           {reports.data?.items.length ? reports.data.items.map(item => <article key={item.id} className="task-collab-card">
             <RecordAuthor members={context.members} id={item.member_id} at={item.created_at} label={reportKinds[item.kind]} />
             <p className="ops-prose task-collab-text">{item.report}</p>

@@ -98,7 +98,7 @@ function SessionDetail({ session, path, context, write }: { session: Session; pa
   const recovered = session.compaction_state === "replaced";
   const [showHistory, setShowHistory] = useState(pending || session.compaction_state === "failed");
   return <article className="session-detail">
-    <Data {...history}>
+    <Data {...history} label="会话上下文">
       <WindowMeter sample={history.data?.window} />
     </Data>
     <SessionUsage context={context} session={session} ready={history.data?.session_id === session.id} />
@@ -191,7 +191,7 @@ export function Sessions({ context, write }: { context: PanelContext; write: Wri
   const path = channelPath(context.scope as Scope) + "/sessions";
   const sessions = usePage<Session>(context, path);
   const items = [...(sessions.data?.items ?? [])].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-  return <Data {...sessions}>
+  return <Data {...sessions} label="会话列表">
     {items.length ? <SessionPage key={sessions.before} context={context} write={write} path={path} items={items} /> :
       <p className="ops-empty"><Icon name="sessions" size={30} />当前频道没有会话。</p>}
     {sessions.controls}

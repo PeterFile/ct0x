@@ -78,7 +78,7 @@ export function TaskSourcePicker({ context, onPick }: {
   return <details className="task-source" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary><Icon name="thread" size={14} /><span>从频道原话填写</span></summary>
     {open && <div className="task-source-body">
-      <Data {...page}>
+      <Data {...page} label="频道原话">
         {messages.length ? <div className="ws-stack">
           <Select label="本频道中你发过的消息" name="source" selected={source?.id ?? ""} onChange={setSelected}
             options={messages.map(message => [message.id, `#${message.sequence} · ${message.content.trim().replace(/\s+/g, " ").slice(0, 100)}`])}
