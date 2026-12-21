@@ -168,6 +168,7 @@ type Store interface {
 type Reader interface {
 	SteerReader
 	RootBudgetReader
+	BudgetReader
 	DefaultExecutionNode() (ExecutionNodeID, error)
 	Workspace() (Workspace, error)
 	Idempotency(IdempotencyRecord) (*IdempotencyRecord, error)
@@ -302,6 +303,7 @@ type Reader interface {
 type Transaction interface {
 	SteerTransaction
 	RootBudgetTransaction
+	BudgetTransaction
 	InsertExecutionNode(ExecutionNodeID) error
 	Reader
 	SaveProviderSnapshot(ProviderStatus) error

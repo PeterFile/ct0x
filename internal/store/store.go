@@ -140,6 +140,9 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	if _, err := writeDB.Exec(inboxSchema); err != nil {
 		return nil, storeError("初始化收件箱失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}
+	if _, err := writeDB.Exec(budgetSchema); err != nil {
+		return nil, storeError("初始化执行预算失败", errors.Join(err, readDB.Close(), writeDB.Close()))
+	}
 	if _, err := writeDB.Exec(changesSchema); err != nil {
 		return nil, storeError("初始化文件变更记录失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}

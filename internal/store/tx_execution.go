@@ -128,7 +128,7 @@ func (r repository) UpdateTurn(t domain.Turn, expectedClaimToken string) error {
 	if t.Receipt != nil {
 		receipt = asJSON(t.Receipt)
 	}
-	return r.change(`UPDATE turns SET session_id=?,claim_token=?,state=?,external_pid=?,external_pgid=?,
+	if err := r.change(`UPDATE turns SET session_id=?,claim_token=?,state=?,external_pid=?,external_pgid=?,
 		external_process_started_at=?,external_boot_id=?,receipt_json=COALESCE(NULLIF(receipt_json,''),?),reason=?,
 		reply_message_id=?,accepted_at=COALESCE(accepted_at,?),cancel_requested_at=COALESCE(cancel_requested_at,?),updated_at=?
 		WHERE id=? AND claim_token=? AND project_id=? AND channel_id=? AND task_id IS ? AND member_id=?
@@ -140,7 +140,10 @@ func (r repository) UpdateTurn(t domain.Turn, expectedClaimToken string) error {
 		AND m.id=?))`, domain.PreconditionFailed, nullZero(t.SessionID), t.ClaimToken, t.State,
 		t.Process.PID, t.Process.PGID, t.Process.StartedAt, t.Process.BootID, receipt, t.Reason, t.ReplyMessageID, optionalTime(t.AcceptedAt),
 		optionalTime(t.CancelRequestedAt), stamp(t.UpdatedAt), t.ID, expectedClaimToken, t.ProjectID, t.ChannelID, nullZero(t.TaskID), t.MemberID,
-		receipt, receipt, t.State, t.State, t.State, t.ReplyMessageID, t.ReplyMessageID)
+		receipt, receipt, t.State, t.State, t.State, t.ReplyMessageID, t.ReplyMessageID); err != nil {
+		return err
+	}
+	return r.finishBudget(t)
 }
 
 func (r repository) AgentRun(id domain.ID) (domain.AgentRun, error) {

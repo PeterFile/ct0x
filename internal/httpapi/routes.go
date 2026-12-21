@@ -14,6 +14,24 @@ const worktreeDiscardPath = attemptPath + "/worktree/discard"
 func restRoutes(s domain.Service) []Route {
 	return []Route{
 		usageRoute(s),
+		read("/api/v1/me/budgets", "", func(q request) (domain.BudgetReport, error) {
+			return s.Budgets(q.ctx)
+		}),
+		read("/api/v1/me/budgets/targets", "scope q", func(q request) (domain.Page[domain.BudgetTarget], error) {
+			return s.BudgetTargets(q.ctx, domain.BudgetScope(q.query.Get("scope")), q.query.Get("q"))
+		}),
+		change(http.MethodPut, "/api/v1/me/budgets", "", http.StatusOK, func(q request, body domain.BudgetConfig, m domain.Mutation) (domain.BudgetReport, error) {
+			return s.SaveBudgets(q.ctx, body, m)
+		}),
+		change(http.MethodPost, "/api/v1/me/budgets/settle", "", http.StatusOK, func(q request, body struct {
+			TurnID    domain.ID `json:"turn_id"`
+			ActualUSD *float64  `json:"actual_usd"`
+		}, m domain.Mutation) (domain.BudgetReport, error) {
+			if body.ActualUSD == nil {
+				return domain.BudgetReport{}, domain.Invalid
+			}
+			return s.SettleBudget(q.ctx, body.TurnID, *body.ActualUSD, m)
+		}),
 		read("/api/v1/workspace", "", func(q request) (domain.Workspace, error) {
 			return s.Workspace(q.ctx)
 		}),
