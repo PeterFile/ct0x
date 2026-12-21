@@ -137,7 +137,7 @@ export function PeoplePicker(props: Props) {
     if (!event.currentTarget.contains(event.relatedTarget)) close();
   }}>
     <label><span>{label}{required && <span className="ws-required" aria-hidden="true">*</span>}</span>
-      <select ref={native} name={name} value={value} autoFocus={autoFocus} required={required}
+      <select ref={native} name={name} value={value} autoFocus={autoFocus} required={required} onFocus={close}
         onChange={event => choose(event.currentTarget.value)}>
         {placeholder && <option value="">{placeholder}</option>}
         {value && !items.some(item => item.id === value) && <option disabled value={value}>原选择不可用</option>}
@@ -152,7 +152,7 @@ export function PeoplePicker(props: Props) {
         setQuery("");
       }}><Icon name="search" size={15} /></button>
     {open && <div className="picker-panel" ref={panel}>
-      <div className="picker-current">{label} · {items.find(item => item.id === value)?.text ?? (value ? "原选择不可用" : placeholder)}</div>
+      <div className="picker-current">{label} · {items.find(item => item.id === value)?.text ?? (value ? "原选择不可用" : placeholder ?? "未选择")}</div>
       <input role="combobox" aria-label={`搜索${label}`} autoFocus autoComplete="off" placeholder="输入名称或角色"
         aria-controls={list} aria-expanded="true" aria-autocomplete="list" aria-activedescendant={current && list + "-" + index}
         value={query} onChange={event => {
