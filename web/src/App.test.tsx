@@ -249,9 +249,9 @@ function memberWorkFixture() {
   return { ...fixture, calls };
 }
 
-function openMemberMore(item: "查看历史记录" | "查看运行日志") {
+function openMemberMore(item: "成员工作记录" | "Agent 运行日志") {
   fireEvent.click(screen.getByRole("menuitem", { name: "更多操作" }));
-  const option = within(screen.getByRole("menu", { name: "更多操作" })).getByRole("menuitem", { name: item });
+  const option = within(screen.getByRole("menu", { name: /林青.*的更多操作$/ })).getByRole("menuitem", { name: item });
   fireEvent.pointerDown(option);
   fireEvent.click(option);
 }
@@ -299,17 +299,17 @@ it("打开资料卡时不读取工作，通过更多菜单进入历史侧栏并�
   expect(calls).toEqual([]);
   const moreButton = empty.getByRole("menuitem", { name: "更多操作" });
   fireEvent.click(moreButton);
-  const historyItem = within(screen.getByRole("menu", { name: "更多操作" })).getByRole("menuitem", { name: "查看历史记录" });
+  const historyItem = within(screen.getByRole("menu", { name: /林青.*的更多操作$/ })).getByRole("menuitem", { name: "成员工作记录" });
   expect(historyItem).toHaveFocus();
   fireEvent.keyDown(historyItem, { key: "Escape" });
-  expect(screen.queryByRole("menu", { name: "更多操作" })).toBeNull();
+  expect(screen.queryByRole("menu", { name: /林青.*的更多操作$/ })).toBeNull();
   expect(moreButton).toHaveFocus();
   expect(screen.getByRole("menu", { name: "林青 · 后端" })).toBeVisible();
-  fireEvent.keyDown(empty.getByRole("menuitem", { name: "设为消息接收者" }), { key: "Escape" });
+  fireEvent.keyDown(empty.getByRole("menuitem", { name: "设为「告警」的收件人" }), { key: "Escape" });
   expect(other).toHaveFocus();
 
   fireEvent.click(other);
-  openMemberMore("查看历史记录");
+  openMemberMore("成员工作记录");
   expect(pane.getByRole("heading", { name: "林青 · 历史记录" })).toBeVisible();
   expect(await pane.findByText("暂无工作记录")).toBeVisible();
   expect(calls).toEqual([c("p1") + "/members/m2/work?limit=12"]);
@@ -327,7 +327,7 @@ it("打开资料卡时不读取工作，通过更多菜单进入历史侧栏并�
   const history = within(screen.getByRole("region", { name: "消息时间线" }));
   fireEvent.click(history.getByRole("button", { name: "查看成员 林青 · 前端" }));
   expect(calls).toEqual([c("p1") + "/members/m2/work?limit=12"]);
-  openMemberMore("查看历史记录");
+  openMemberMore("成员工作记录");
   expect(await pane.findByRole("button", { name: /对照导出结果.*正在回复/ })).toBeVisible();
   expect(pane.getByRole("button", { name: /修正列名.*正在思考/ })).toBeVisible();
   expect(calls).toEqual([c("p1") + "/members/m2/work?limit=12", c("p1") + "/members/m1/work?limit=12"]);
@@ -342,7 +342,7 @@ it("从成员历史直接查看选中轮次的瀑布图，关闭后继续使用�
   render(<App />);
   await openChannel();
   fireEvent.click(await screen.findByRole("button", { name: "成员头像 林青 · 前端" }));
-  openMemberMore("查看历史记录");
+  openMemberMore("成员工作记录");
   fireEvent.click(await screen.findByRole("button", { name: /修正列名.*追踪/ }));
   await screen.findByRole("region", { name: "运行详情" });
   const trace = within(await screen.findByRole("dialog", { name: "追踪" }));
@@ -365,7 +365,7 @@ it("已观察到工具但没有时间记录时从成员历史定位日志，保�
   render(<App />);
   await openChannel();
   fireEvent.click(await screen.findByRole("button", { name: "成员头像 林青 · 前端" }));
-  openMemberMore("查看历史记录");
+  openMemberMore("成员工作记录");
   fireEvent.click(await screen.findByRole("button", { name: /对照导出结果.*追踪/ }));
   expect(await screen.findByRole("heading", { name: "运行时间线" })).toHaveFocus();
   expect(calls).toContain(base + "/me/agent-runs/chat");
@@ -381,7 +381,7 @@ it("从成员历史翻页后打开选中轮次的真实用量，并保留日志�
   const sender = await screen.findByRole("button", { name: "成员头像 林青 · 前端" });
   fireEvent.click(sender);
   expect(calls).toEqual([]);
-  openMemberMore("查看历史记录");
+  openMemberMore("成员工作记录");
   const pane = within(screen.getByRole("complementary", { name: "频道详情" }));
   fireEvent.click(await pane.findByRole("button", { name: "查看更多" }));
   const usage = await pane.findByRole("button", { name: "用量 · 昨天的讨论" });
@@ -403,7 +403,7 @@ it("从资料卡更多菜单直接打开按该成员筛选的运行日志且不�
   render(<App />);
   await openChannel();
   fireEvent.click(await screen.findByRole("button", { name: "成员头像 林青 · 前端" }));
-  openMemberMore("查看运行日志");
+  openMemberMore("Agent 运行日志");
   expect(await screen.findByRole("heading", { name: "Agent 运行日志" })).toBeVisible();
   expect(screen.getByRole("combobox", { name: /按成员筛选/ })).toHaveValue(author.id);
   await waitFor(() => expect(calls).toContain(base + "/me/session-logs?member_id=m1"));

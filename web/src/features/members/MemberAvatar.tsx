@@ -28,16 +28,17 @@ export function ActiveAvatar({ member, id, name, size, bodyTurn }: {
   </span>;
 }
 
-export function MemberAvatar({ member, onRecipient, activity, size, displayName }: { displayName?: string; member: Member; onRecipient: () => void; activity?: MemberAction; size?: number }) {
-  return <MemberMenu member={member} onRecipient={onRecipient} activity={activity} size={size} displayName={displayName} />;
+export function MemberAvatar({ member, onRecipient, activity, size, displayName, recipientTarget }: {
+  displayName?: string; recipientTarget?: string; member: Member; onRecipient: () => void; activity?: MemberAction; size?: number }) {
+  return <MemberMenu member={member} onRecipient={onRecipient} activity={activity} size={size} displayName={displayName} recipientTarget={recipientTarget} />;
 }
 
-export function MemberNameTrigger({ member, onRecipient, children, className, displayName }: {
-  displayName?: string;
+export function MemberNameTrigger({ member, onRecipient, children, className, displayName, recipientTarget }: {
+  displayName?: string; recipientTarget?: string;
   member: Member; onRecipient: () => void; children: ReactNode; className?: string;
 }) {
   if (member.status !== "active") return <>{children}</>;
-  return <MemberMenu member={member} onRecipient={onRecipient} nameTrigger={children} className={className} displayName={displayName} />;
+  return <MemberMenu member={member} onRecipient={onRecipient} nameTrigger={children} className={className} displayName={displayName} recipientTarget={recipientTarget} />;
 }
 
 export function MemberProfileTrigger({ member, children, label }: { member: Member; children: ReactNode; label?: string }) {
@@ -47,6 +48,7 @@ export function MemberProfileTrigger({ member, children, label }: { member: Memb
 }
 
 type MenuProps = {
+  recipientTarget?: string;
   displayName?: string;
   profileLabel?: string;
   member: Member; onRecipient: () => void; activity?: MemberAction;
@@ -56,7 +58,7 @@ type MenuProps = {
   className?: string;
 };
 
-function MemberMenu({ member, onRecipient, activity, size, live, nameTrigger, className, profileLabel, displayName }: MenuProps) {
+function MemberMenu({ member, onRecipient, activity, size, live, nameTrigger, className, profileLabel, displayName, recipientTarget }: MenuProps) {
   const work = useContext(MemberWork);
   const isName = nameTrigger !== undefined;
   const [open, setOpen] = useState(false);
@@ -97,9 +99,16 @@ function MemberMenu({ member, onRecipient, activity, size, live, nameTrigger, cl
         return;
       }
       popup.style.bottom = "auto";
-      const side = right + width + 14 <= window.innerWidth || left >= width + 14;
-      const x = side ? right + width + 14 <= window.innerWidth ? right + 6 : left - width - 6 : left;
-      const y = side ? top : bottom + height + 14 <= window.innerHeight ? bottom + 6 : top - height - 6;
+      const body = anchor.closest(".message")?.querySelector(".message-body")?.getBoundingClientRect();
+      const start = Math.min(left, body?.left ?? left);
+      const end = Math.max(right, body?.right ?? right);
+      const before = start >= width + 14;
+      const after = end + width + 14 <= window.innerWidth;
+      const above = (body?.top ?? top) >= height + 14;
+      const below = (body?.bottom ?? bottom) + height + 14 <= window.innerHeight;
+      const x = before ? start - width - 6 : after ? end + 6 : below || above ? left : right + 6;
+      const y = before || after ? top : below ? (body?.bottom ?? bottom) + 6 :
+        above ? (body?.top ?? top) - height - 6 : top;
       popup.style.top = `${Math.max(8, Math.min(y, window.innerHeight - height - 8))}px`;
       popup.style.left = `${Math.max(8, Math.min(x, window.innerWidth - width - 8))}px`;
     };
@@ -175,14 +184,14 @@ function MemberMenu({ member, onRecipient, activity, size, live, nameTrigger, cl
         close();
       } else if (["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
         event.preventDefault();
-        const buttons = Array.from(event.currentTarget.querySelectorAll("button"));
+        const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)'));
         const current = buttons.findIndex(button => button === document.activeElement);
         const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 :
           (current + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
         buttons[next].focus();
       }
     }}>
-      <WorkMenu member={member} onRecipient={onRecipient} close={close} />
+      <WorkMenu member={member} recipientTarget={recipientTarget || work?.recipientTarget} onRecipient={onRecipient} close={close} />
     </div>, document.body)}
     {contextMenu && canMention && <ContextMenu
       x={contextMenu.x}

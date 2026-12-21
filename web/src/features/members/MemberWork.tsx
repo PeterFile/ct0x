@@ -16,6 +16,8 @@ type WorkContext = {
   readOnly: boolean;
   administratorId?: string;
   decisionError?: string;
+  recipientTarget?: string;
+  questionSource?: (decision: Decision) => string;
   onMention: (id: string) => void;
   onQuestion: (decision: Decision) => void;
   onTask: (id: string) => void;
@@ -110,7 +112,38 @@ function ProfileAvatarButton({ id, children }: { id: string; children: ReactNode
   </>;
 }
 
-export function WorkMenu({ member, onRecipient, close }: { member: Member; onRecipient: () => void; close: () => void }) {
+function ProfileValue({ label, value }: { label: string; value: string }) {
+  const [expanded, setExpanded] = useState(false);
+  if (value.length <= 18) return <span>{label} <code>{value}</code></span>;
+  return <button type="button" role="menuitem" tabIndex={-1} aria-expanded={expanded}
+    aria-label={label + " " + value} data-tip={value} onClick={() => setExpanded(current => !current)}>
+    {label}<code>{value}</code><Icon name="down" size={13} />
+  </button>;
+}
+
+function ProfileRole({ role }: { role: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const standard = "负责频道接话、澄清需求和协调成员。";
+  const first = role.startsWith(standard) ? standard : role.split("\n")[0];
+  const long = first.length > 36 || first !== role;
+  return <div className="profile-role">
+    <p>{!long || expanded ? role : first.length > 36 ? Array.from(first).slice(0, 36).join("") + "…" : first}</p>
+    {long && <button type="button" className="button-link" role="menuitem" tabIndex={-1}
+      aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? "收起角色" : "完整角色"}</button>}
+  </div>;
+}
+
+function ProfileSkills({ skills }: { skills: string[] }) {
+  const [expanded, setExpanded] = useState(false);
+  return <div className="profile-skills">
+    <button type="button" role="menuitem" tabIndex={-1} aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+      技能 · {skills.length}<Icon name="down" size={13} />
+    </button>
+    {expanded && <ul aria-label="技能">{skills.map(skill => <li key={skill}>{skill}</li>)}</ul>}
+  </div>;
+}
+
+export function WorkMenu({ member, recipientTarget, onRecipient, close }: { member: Member; recipientTarget?: string; onRecipient: () => void; close: () => void }) {
   const context = useContext(MemberWork);
   const { actions, fallback, decisions } = useMemberActivity();
   const identity = useIdentity(member.id);
@@ -118,14 +151,12 @@ export function WorkMenu({ member, onRecipient, close }: { member: Member; onRec
   const name = member.name || "成员";
   const questions = decisions.filter(item => decisionMember(item) === member.id);
   const canEdit = member.status === "active" && context?.onEdit && !context.readOnly;
-  const avatar = <Avatar id={member.id} size={72} mood={action.mood} />;
+  const avatar = <Avatar id={member.id} size={50} mood={member.status === "left" ? undefined : action.mood} />;
   const recipient = member.status === "active" && !context?.readOnly && !member.task_id;
   const tone = statusTone(action.mood === "question" ? "waiting" : action.mood);
   const statusText = member.status === "left" ? "已退出" : (action.mood === "working" && action.detail) || action.label;
   const isAdmin = context?.administratorId === member.id;
   const skills = Array.from(new Set(member.skills?.map(skill => skill.trim()).filter(Boolean) ?? []));
-  const visibleSkills = skills.slice(0, 4);
-  const extraSkills = skills.length - visibleSkills.length;
   const [moreOpen, setMoreOpen] = useState(false);
   const moreButton = useRef<HTMLButtonElement>(null);
   const moreMenu = useRef<HTMLDivElement>(null);
@@ -153,7 +184,8 @@ export function WorkMenu({ member, onRecipient, close }: { member: Member; onRec
       const fitsRight = rect.right + gap + width + margin <= window.innerWidth;
       const fitsLeft = rect.left - gap - width >= margin;
       const x = fitsRight ? rect.right + gap : fitsLeft ? rect.left - gap - width : buttonRect.right - width;
-      const y = fitsRight || fitsLeft ? buttonRect.top : buttonRect.bottom + gap;
+      const y = fitsRight || fitsLeft ? buttonRect.top : buttonRect.bottom + gap + height + margin <= window.innerHeight ?
+        buttonRect.bottom + gap : buttonRect.top - height - gap;
       popup.style.left = `${Math.max(margin, Math.min(x, window.innerWidth - width - margin))}px`;
       popup.style.top = `${Math.max(margin, Math.min(y, window.innerHeight - height - margin))}px`;
     };
@@ -184,13 +216,11 @@ export function WorkMenu({ member, onRecipient, close }: { member: Member; onRec
   }, [moreOpen, context]);
 
   return <>
-    <div className="profile-banner" role="presentation">
-      <div className="profile-banner-tint" style={{ backgroundColor: identity.tint.color }} aria-hidden="true" />
-      <div className="profile-banner-actions" role="presentation">
+    <div className="profile-header" role="presentation">
+      <div className="profile-header-actions" role="presentation">
         {context && <button ref={moreButton} type="button" role="menuitem" tabIndex={-1}
-          className="icon-button profile-action-circle" aria-label="更多操作" data-tip="更多操作"
-          aria-haspopup="menu" aria-expanded={moreOpen}
-          onClick={() => setMoreOpen(value => !value)}
+          className="icon-button" aria-label="更多操作" data-tip="成员工作记录和 Agent 运行日志"
+          aria-haspopup="menu" aria-expanded={moreOpen} onClick={() => setMoreOpen(value => !value)}
           onKeyDown={event => {
             if (event.key === "Escape" && moreOpen) {
               event.preventDefault();
@@ -201,50 +231,54 @@ export function WorkMenu({ member, onRecipient, close }: { member: Member; onRec
           <Icon name="more" size={16} />
         </button>}
         <button type="button" role="menuitem" tabIndex={-1}
-          className="icon-button profile-action-circle work-close" aria-label="关闭成员资料" data-tip="关闭成员资料"
-          onClick={close}>
+          className="icon-button work-close" aria-label="关闭成员资料" data-tip="关闭成员资料" onClick={close}>
           <Icon name="close" size={16} />
         </button>
       </div>
-    </div>
-    <div className="profile-avatar-wrap">
-      {canEdit ? <ProfileAvatarButton key={member.id} id={member.id}>{avatar}</ProfileAvatarButton> : avatar}
-      <span className="profile-status-dot" data-tone={tone} aria-hidden="true" />
-    </div>
-    <div className="profile-body" role="presentation">
+      <div className="profile-avatar-wrap">
+        {canEdit ? <ProfileAvatarButton key={member.id} id={member.id}>{avatar}</ProfileAvatarButton> : avatar}
+      </div>
       <div className="profile-heading" role="presentation">
         <div className="profile-name-row" role="presentation">
           <MemberName id={member.id} distinguish>{name}</MemberName>
-          {isAdmin && <span className="ui-badge profile-admin-badge" data-tone="brand">管理员</span>}
+          {isAdmin && <span className="profile-admin-badge">管理员</span>}
         </div>
-        <small className="work-status" data-tone={tone}>{statusText}</small>
+        <small className="work-status" data-tone={member.status === "left" ? "neutral" : tone}>{statusText}</small>
       </div>
-      {member.role && <p className="profile-role">{member.role}</p>}
-      <div className="profile-tags" role="presentation">
-        {member.provider_id && <span className="profile-tag work-mono" data-kind="provider"><span>{member.provider_id}</span></span>}
-        {member.model && <span className="profile-tag work-mono" data-kind="model"><span>{member.model}</span></span>}
-        {visibleSkills.map(skill => <span key={skill} className="profile-tag" data-kind="skill"><span>{skill}</span></span>)}
-        {extraSkills > 0 && <span className="profile-tag profile-tag-more"><span>+{extraSkills}</span></span>}
-      </div>
-      {context && !!questions.length && <div role="group" aria-label="待答问题" className="work-group work-questions">
-        <strong>待答问题</strong>
-        {questions.map(question => <button type="button" role="menuitem" tabIndex={-1} key={question.id}
-          onClick={() => choose(() => context.onQuestion(question))}>
-          <Icon name="decisions" size={16} /><span>{question.question.text}</span>
-        </button>)}
+    </div>
+    <div className="profile-body" role="presentation">
+      {member.role && member.role !== identity.suffix && <ProfileRole role={member.role} />}
+      {(member.provider_id || member.model) && <div className="profile-config">
+        {member.provider_id && <ProfileValue label="Agent" value={member.provider_id} />}
+        {member.model && <ProfileValue label="模型" value={member.model} />}
       </div>}
+      {context?.decisionError ? <p role="alert">待答问题读取失败：{context.decisionError}</p> :
+        context && !!questions.length && <div role="group" aria-label="待答问题" className="work-group work-questions">
+          <strong>待答问题</strong>
+          {questions.map(question => {
+            const same = questions.filter(item => item.question.text === question.question.text);
+            const source = context.questionSource?.(question) || question.channel_name || "频道";
+            const repeat = same.some(item => item !== question && context.questionSource?.(item) === context.questionSource?.(question));
+            return <button type="button" role="menuitem" tabIndex={-1} key={question.id + ":" + question.version}
+              onClick={() => choose(() => context.onQuestion(question))}>
+              <Icon name="decisions" size={15} />
+              <span>{question.question.text}{same.length > 1 && <small>{source}{repeat && " · " + (same.indexOf(question) + 1)}</small>}</span>
+            </button>;
+          })}
+        </div>}
+      {skills.length > 0 && <ProfileSkills skills={skills} />}
       {(recipient || canEdit) && <div className="work-tools" role="group" aria-label="成员快捷操作">
         {canEdit && <button type="button" role="menuitem" tabIndex={-1} aria-haspopup="dialog" className="profile-agent-button"
-          onClick={() => choose(() => context.onEdit?.(member.id))}>
+          data-tip="修改角色及 Agent" onClick={() => choose(() => context.onEdit?.(member.id))}>
           <Icon name="settings" size={16} />Agent 设置
         </button>}
         {recipient && <button type="button" role="menuitem" tabIndex={-1} className="profile-mention-button" onClick={() => choose(onRecipient)}>
-          <Icon name="at" size={16} />设为消息接收者
+          <Icon name="at" size={16} />{recipientTarget ? `设为「${recipientTarget}」的收件人` : "设为消息接收者"}
         </button>}
       </div>}
     </div>
     {context && moreOpen && createPortal(<div ref={moreMenu} className="member-popup profile-more-menu"
-      data-member-popup-sub="true" role="menu" aria-label="更多操作" onKeyDown={event => {
+      data-member-popup-sub="true" role="menu" aria-label={`${name}${identity.suffix ? " · " + identity.suffix : ""} 的更多操作`} onKeyDown={event => {
         if (event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();
@@ -263,14 +297,14 @@ export function WorkMenu({ member, onRecipient, close }: { member: Member; onRec
           buttons[next]?.focus();
         }
       }}>
-      <button type="button" role="menuitem" tabIndex={-1} onClick={() => {
+      <button type="button" role="menuitem" tabIndex={-1} aria-label="成员工作记录" aria-description="在频道侧栏打开" onClick={() => {
         setMoreOpen(false);
         choose(() => context.onHistory(member));
-      }}>查看历史记录<Icon name="journal" size={16} /></button>
-      <button type="button" role="menuitem" tabIndex={-1} onClick={() => {
+      }}><Icon name="journal" size={16} />成员工作记录<small>频道侧栏</small></button>
+      <button type="button" role="menuitem" tabIndex={-1} aria-label="Agent 运行日志" aria-description="在工作区设置按成员筛选" onClick={() => {
         setMoreOpen(false);
         choose(() => context.onRuns(member));
-      }}>查看运行日志<Icon name="runs" size={16} /></button>
+      }} data-tip="按此成员筛选"><Icon name="runs" size={16} />Agent 运行日志<small>工作区设置</small></button>
     </div>, document.body)}
   </>;
 }

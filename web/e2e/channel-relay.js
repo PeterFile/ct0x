@@ -226,12 +226,12 @@ async page => {
     await page.keyboard.press("Escape");
     await avatarDialog.waitFor({ state: "hidden" });
   }
-  const more = page.getByRole("menu", { name: "更多操作" });
-  await menu.getByRole("menuitem", { name: "设为消息接收者" }).click();
+  const more = page.getByRole("menu", { name: /^codex.*的更多操作$/ });
+  await menu.getByRole("menuitem", { name: "设为「日常」的收件人" }).click();
   await button("移除收件人 codex").waitFor();
   await sender.click();
   await menu.getByRole("menuitem", { name: "更多操作" }).click();
-  await more.getByRole("menuitem", { name: "查看历史记录" }).click();
+  await more.getByRole("menuitem", { name: "成员工作记录" }).click();
   const history = panel.getByRole("group", { name: "历史记录" });
   await history.getByRole("button", { name: /现在谁接话.*追踪/ }).waitFor();
   if (await history.getByText("请联系离线成员", { exact: true }).count()) throw new Error("出现了其他成员的运行");

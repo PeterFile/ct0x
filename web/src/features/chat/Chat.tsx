@@ -79,14 +79,14 @@ function groupMessages(items: Message[], unread?: string) {
   });
 }
 
-function MemberNoticeText({ content, created, creator, onRecipient }: {
-  content: string; created?: Member; creator?: Member; onRecipient: (member: Member) => void;
+function MemberNoticeText({ content, created, creator, onRecipient, recipientTarget }: {
+  content: string; created?: Member; creator?: Member; recipientTarget: string; onRecipient: (member: Member) => void;
 }) {
   const prefix = "创建了临时成员「";
   const parts: ReactNode[] = [];
   let cursor = 0;
   const memberLink = (member: Member, text: string, key: string) =>
-    <MemberNameTrigger key={key} member={member} onRecipient={() => onRecipient(member)}>
+    <MemberNameTrigger key={key} member={member} recipientTarget={recipientTarget} onRecipient={() => onRecipient(member)}>
       <MemberName id={member.id}>{text}</MemberName>
     </MemberNameTrigger>;
   const administrator = content.match(/^已创建管理员 Bot「(.+)」，已加入频道(。Agent 尚未就绪，请在工作区设置中检查后再接话)?$/u);
@@ -615,6 +615,7 @@ export function Chat({
   const actionLabel = pending && !writing ? (retryAnswer ? "重试原答复" : "重试原消息")
     : writing ? "发送中…" : answering ? "发送答复" : "发送";
   const destination = subareaId ? channelName || inbox?.subarea_name || "当前子区" : channelName ? `#${channelName}` : "当前频道";
+  const recipientTarget = channelName || inbox?.subarea_name || (subareaId ? "当前子区" : "当前频道");
   const address = `发到 ${destination}`;
   const placeholder = subareaId ? `给「${destination}」负责人发消息` : `给 ${destination} 发消息`;
   const hasContext = draft.quote || draft.references?.length || plainMention || draft.recipients.length || draft.attachments?.length ||
@@ -745,7 +746,7 @@ export function Chat({
                       content={message.content}
                       created={memberById.get(message.sender_id)}
                       creator={memberById.get(message.sender_id)?.creator_id ? memberById.get(memberById.get(message.sender_id)!.creator_id!) : undefined}
-                      onRecipient={choose}
+                      onRecipient={choose} recipientTarget={recipientTarget}
                     />{" "}
                     {timestamp}
                   </div>
@@ -760,11 +761,11 @@ export function Chat({
                 data-menu-open={messageMenu?.id === message.id || undefined} onContextMenu={openMessageMenu} onKeyDown={menuKey}>
                 {message.reply_to_message_id && <MessageQuote id={message.reply_to_message_id} path={path} excerpt={excerpt}
                   source={message.quoted_source_kind} quoted={quoted} locate={timeline.locate} label={label} />}
-                {grouped ? timestamp : sender ? <MemberAvatar member={sender} size={36} onRecipient={() => choose(sender)} /> :
+                {grouped ? timestamp : sender ? <MemberAvatar member={sender} size={36} recipientTarget={recipientTarget} onRecipient={() => choose(sender)} /> :
                   <Avatar id={message.sender_id} size={36} kind={avatarKind(message.source_kind)} />}
                 <div className="message-body">
                   {grouped ? <span className="sr-only">{label(message)}</span> : <header>
-                    {sender ? <MemberNameTrigger member={sender} onRecipient={() => choose(sender)}
+                    {sender ? <MemberNameTrigger member={sender} recipientTarget={recipientTarget} onRecipient={() => choose(sender)}
                       className={names.get(sender.id)?.shared ? "shared-sender" : undefined}>
                       {sender.name && names.get(sender.id)?.shared && (sender.role?.length ?? 0) > 36 ?
                         <MemberName id={sender.id} distinguish>{sender.name}</MemberName> :

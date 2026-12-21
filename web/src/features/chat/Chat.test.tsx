@@ -207,7 +207,7 @@ it("输入法组词结束再显示候选，补全句中姓名，重复指定不�
   expect(screen.getByRole("button", { name: "林青" })).toBeVisible();
   fireEvent.change(input, { target: { value: sentence } });
   fireEvent.click(screen.getByRole("button", { name: "成员头像 蓝鲸" }));
-  fireEvent.click(screen.getByRole("menuitem", { name: "设为消息接收者" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "设为「导出」的收件人" }));
   expect(screen.getAllByRole("button", { name: "移除收件人 蓝鲸" })).toHaveLength(1);
   expect(input).toHaveValue(sentence);
   await readyToSend();
@@ -224,7 +224,7 @@ it("点击消息中的成员名称可打开资料卡并设为消息接收者", a
   const nameButton = screen.getByRole("button", { name: "查看成员 蓝鲸" });
   fireEvent.click(nameButton);
   expect(screen.getByRole("menu", { name: "蓝鲸" })).toBeVisible();
-  fireEvent.click(screen.getByRole("menuitem", { name: "设为消息接收者" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "设为「导出」的收件人" }));
   expect(screen.getByRole("button", { name: "移除收件人 蓝鲸" })).toBeVisible();
 });
 
@@ -298,7 +298,7 @@ it("从头像指定收件人只绑定身份，修改正文不会改投其他人"
   const input = screen.getByRole("textbox", { name: "消息" });
   fireEvent.change(input, { target: { value: "请 @林" } });
   fireEvent.click(screen.getByRole("button", { name: "成员头像 蓝鲸" }));
-  fireEvent.click(screen.getByRole("menuitem", { name: "设为消息接收者" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "设为「导出」的收件人" }));
   expect(input).toHaveValue("请 @林");
   fireEvent.change(input, { target: { value: "请 @林青 核对表头" } });
   await readyToSend();
@@ -729,7 +729,7 @@ it("增员系统消息保留原文并为在场创建人和新建成员提供资�
   expect(createdButtons).toHaveLength(1);
   fireEvent.click(createdButtons[0]);
   expect(screen.getByRole("menu", { name: "数据工程师 · 数据工程师" })).toBeVisible();
-  fireEvent.click(screen.getByRole("menuitem", { name: "设为消息接收者" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "设为「导出」的收件人" }));
   expect(screen.getByRole("button", { name: "移除收件人 数据工程师" })).toBeVisible();
   const creatorButton = within(row).getByRole("button", { name: "查看成员 王五" });
   fireEvent.click(creatorButton);
@@ -1333,7 +1333,7 @@ it("右键消息中的成员头像和名称仅打开提及菜单且不触发消�
   expect(avatarMenus).toHaveLength(1);
   expect(avatarMenus[0]).toHaveAccessibleName("林青 快捷操作");
   expect(within(avatarMenus[0]).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["提及"]);
-  expect(screen.queryByRole("menuitem", { name: "设为消息接收者" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "设为「导出」的收件人" })).toBeNull();
   expect(screen.queryByRole("menuitem", { name: "回复" })).toBeNull();
   expect(screen.queryByRole("menuitem", { name: "复制消息" })).toBeNull();
   expect(row).not.toHaveAttribute("data-menu-open");

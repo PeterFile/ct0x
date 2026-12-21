@@ -933,6 +933,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       decisions={decisions.error ? [] : channelDecisions}>
       <MemberWork value={{ revision: operationEvents.tasks.reduce((total, type) => total + revision(type, scope), 0), readOnly: scopeArchived,
         administratorId: channel?.default_chat_member_id,
+        recipientTarget: primarySubareaId ? activeTask?.title || "当前子区" : channel?.name || "当前频道",
+        questionSource: decision => decision.subarea_id ? taskById.get(decision.subarea_id)?.title || "子区" : channel?.name || "频道",
         decisionError: decisions.error, onMention: mentionMember, onQuestion: reopenDecision, onTask: openTask,
         onEdit: id => setEditingAgent({ path, id }),
         onHistory: member => {
