@@ -1,0 +1,71 @@
+async page => {
+  const button = (name, root = page) => root.getByRole("button", { name, exact: true });
+  const size = width => page.setViewportSize({ width, height: 844 });
+  const dialog = page.getByRole("dialog", { name: "工作区设置" });
+  const nav = dialog.getByRole("navigation", { name: "工作区导航" });
+  const section = dialog.locator("#workspace-page");
+  const query = nav.getByRole("searchbox", { name: "查找设置项" });
+  const switcher = dialog.locator(".settings-switch");
+  const focused = async node => {
+    if (!await node.evaluate(el => el === document.activeElement)) throw Error("焦点未返回原入口");
+  };
+  await size(1500);
+  await button("工作区设置").click();
+  const provider = dialog.getByRole("searchbox", { name: /查找服务商/ });
+  await provider.fill("Codex");
+  await query.fill("不存在的栏目");
+  await query.press("Enter");
+  await button("清除筛选", nav).click();
+  await focused(query);
+  if (await provider.inputValue() !== "Codex") throw Error("导航搜索改变了当前页面的筛选");
+  await query.fill("运行");
+  await query.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  if (await query.inputValue() !== "运行" || !await provider.isVisible()) throw Error("输入法确认提前打开栏目");
+  await query.press("Enter");
+  await section.getByRole("region", { name: "运行列表" }).waitFor();
+  await focused(section);
+  for (const [name, label] of [["Agent 运行日志", "运行"], ["技能库", "技能"]]) {
+    await size(1500);
+    await button(name, nav).click();
+    const list = section.getByRole("region", { name: label + "列表" });
+    const first = list.locator(".ops-pick button").first();
+    if (label === "技能") {
+      const search = list.getByLabel("技能关键词");
+      await search.fill("整理");
+      await search.press("Enter");
+    }
+    await first.click();
+    const detail = section.getByRole("region", { name: label + "详情" });
+    const back = button("返回" + label + "列表", detail);
+    await detail.waitFor();
+    for (const width of [1500, 1120, 1024, 896, 704, 703, 390, 896]) {
+      await size(width);
+      if (await list.isVisible() === await back.isVisible()) throw Error(label + "列表和返回入口不互补 " + width);
+      if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw Error("页面横向溢出");
+      if (width === 390) {
+        await switcher.press("Enter");
+        await button("预设模板", nav).waitFor();
+        await query.fill("无匹配");
+        await query.press("Escape");
+        if (await query.inputValue() || !await nav.isVisible()) throw Error("清词关闭了栏目列表");
+        await page.keyboard.press("Escape");
+        await nav.waitFor({ state: "hidden" });
+        await focused(switcher);
+        await detail.waitFor();
+      }
+    }
+    await back.press("Enter");
+    await focused(first);
+    if (label === "技能" && await list.getByLabel("技能关键词").inputValue() !== "整理") throw Error("返回丢失查询");
+  }
+  await size(390);
+  for (const name of ["预设模板", "服务商"]) {
+    await switcher.click();
+    await button(name, nav).click();
+    await nav.waitFor({ state: "hidden" });
+    if ((await switcher.innerText()).trim() !== name) throw Error("未进入" + name);
+  }
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  return "设置搜索、输入法、两类局部返回、焦点与栏目切换通过";
+}

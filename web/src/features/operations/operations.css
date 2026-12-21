@@ -638,13 +638,12 @@
 .ws-global .ops .ops-pick button { min-height: 36px; padding: 6px 8px; border-radius: var(--radius-sm); }
 .ws-global .ops .ops-search input { min-height: 32px; height: 32px; border-radius: var(--radius-sm); background: var(--color-inset); }
 .ops-split[data-selected="false"] > .ops-index { max-width: 40rem; }
-@media (min-width: 44rem) {
-  .ws-global .ops .ops-split[data-selected="true"] .ops-detail > .ops-return { display: none; }
-}
 @container operations (width < 44rem) {
   .ops-split[data-selected="true"] > .ops-index { display: none; }
+  .ws-global .ops-detail > .ops-return { justify-self: start; gap: var(--space-1); }
 }
 @container operations (width >= 44rem) {
+  .ws-global .ops-split[data-selected="true"] .ops-detail > .ops-return { display: none; }
   .ops-split[data-selected="true"] { grid-template-columns: minmax(14rem, 32%) minmax(0, 1fr); gap: 24px; }
   .ops-split[data-selected="true"] > .ops-index { padding-inline-end: 16px; border-inline-end: var(--border-rule); }
 }
