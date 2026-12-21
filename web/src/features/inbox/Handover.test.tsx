@@ -31,7 +31,7 @@ afterEach(() => { localStorage.clear(); vi.unstubAllGlobals(); });
 it("在任交接只有指定接手人和保持现任，说明不能代替选择，改选不会发出转固定请求", async () => {
   const send = vi.fn().mockResolvedValue({ ...active, status: "answered", answer_option_index: 1, answer_text: "先不更换" });
   render(<DecisionCard decision={active} task={task} members={members} request={send} onAnswer={vi.fn()} />);
-  expect(screen.getByText("确认由 小周 接手「核对统计口径」？")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "确认由 小周 接手「核对统计口径」？" })).toBeVisible();
   expect(screen.getByText("现任负责人 小林")).toBeVisible();
   expect(screen.getByText("请小周接手。")).toBeVisible();
   expect(screen.queryByRole("combobox")).toBeNull();
@@ -52,7 +52,7 @@ it("在任交接只有指定接手人和保持现任，说明不能代替选择�
 it("离任改派按频道和任务限制名单，改变接手人后必须重新勾选，取消操作始终单列", async () => {
   const send = vi.fn().mockResolvedValue({ ...departed, status: "answered", answer_text: "继续原要求" });
   render(<DecisionCard decision={departed} members={members} task={task} request={send} onAnswer={vi.fn()} />);
-  expect(screen.getByText("负责人已退出。请选择新负责人或取消「核对统计口径」。")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "负责人已退出。请选择新负责人或取消「核对统计口径」。" })).toBeVisible();
   expect(screen.getAllByRole("option").map(row => row.textContent)).toEqual(["选择成员", "小周", "小雨", "小夏"]);
   expect(submit()).toBeDisabled();
   expect(screen.getByRole("radio", { name: /取消任务/ })).not.toBeChecked();
