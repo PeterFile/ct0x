@@ -4,7 +4,7 @@ import type { AgentRun } from "../../api/types";
 import { totalTokens, type UsageTotals } from "../../api/usage";
 import { formatDateTime, formatShortDateTime } from "../../ui/format";
 import { CostLimits, count, UsageSummary } from "../usage/UsageFacts";
-import { badgeTone, Data, query, usePage, type PanelContext } from "./shared";
+import { badgeTone, Data, PickList, query, usePage, type PanelContext } from "./shared";
 import { runStates } from "./tasks";
 import "./session-logs.css";
 
@@ -44,32 +44,56 @@ function LogTime({ value }: { value: string }) {
   </button>;
 }
 
-function Activity({ log }: { log: SessionLog }) {
+function Activity({ log, showDate }: { log: SessionLog; showDate?: boolean }) {
   return <span className="log-activity">
     <span data-tone={badgeTone(log.state)}>{runStates[log.state] ?? "状态未知"}</span>
+    {showDate && <time dateTime={log.created_at} title={log.created_at}>{formatDateTime(log.created_at)}</time>}
     {log.failed_rounds > 0 && log.rounds > 1 && <span data-tone="danger">{log.failed_rounds} 轮异常</span>}
     {log.failed_tools && <span data-tone="danger">有操作失败</span>}
   </span>;
 }
 
-export function SessionRow({ log, member }: { log: SessionLog; member?: string }) {
+function SessionRow({ log, inDirectory }: { log: SessionLog; inDirectory?: boolean }) {
   return <span className="log-row">
-    {member && <Avatar id={log.member_id} size={28} />}
     <span className="log-copy">
+      {inDirectory && <Activity log={log} showDate />}
       <strong title={subject(log)}>{subject(log)}</strong>
-      {member && <span>{member} · {log.project_name || log.project_id} / #{log.channel_name || log.channel_id}</span>}
+      {inDirectory && <span className="log-source">
+        <span>{log.project_name || log.project_id}</span> / <span>#{log.channel_name || log.channel_id}</span>
+      </span>}
       <span className="log-metrics">
         <span>{[!log.native && "无原生标识", log.model || log.provider_id].filter(Boolean).join(" · ")}</span>
         <span>{log.rounds} 轮 · {tokens(log)}</span>
       </span>
     </span>
-    <span className="log-end">
+    {!inDirectory && <span className="log-end">
       <Activity log={log} />
-      <time dateTime={log.created_at} title={formatDateTime(log.created_at)}>
-        {member ? formatDateTime(log.created_at) : formatShortDateTime(log.created_at)}
-      </time>
-    </span>
+      <time dateTime={log.created_at} title={formatDateTime(log.created_at)}>{formatShortDateTime(log.created_at)}</time>
+    </span>}
   </span>;
+}
+
+export function SessionDirectory({ items, members, selected, onPick }: {
+  items: SessionLog[]; members: Map<string, string>; selected?: string; onPick: (log: SessionLog) => void;
+}) {
+  const groups = new Map<string, SessionLog[]>();
+  for (const item of items) {
+    const group = groups.get(item.member_id) ?? [];
+    group.push(item);
+    groups.set(item.member_id, group);
+  }
+  return <>{[...groups].map(([member, logs]) => {
+    const name = members.get(member) || "成员不可见";
+    return <div className="log-member" key={member}>
+      <h4><Avatar id={member} size={22} />{name}</h4>
+      <PickList items={logs} selected={selected} onPick={onPick} empty="没有运行记录。"
+        itemLabel={item => [runStates[item.state] ?? "状态未知", formatDateTime(item.created_at), subject(item), name,
+          item.project_name || item.project_id, item.channel_name || item.channel_id, item.rounds + " 轮", tokens(item),
+          item.model || item.provider_id, item.rounds > 1 && item.failed_rounds > 0 && item.failed_rounds + " 轮异常",
+          item.failed_tools && "有操作失败"].filter(Boolean).join(" · ")}
+        render={item => <SessionRow log={item} inDirectory />} />
+    </div>;
+  })}</>;
 }
 
 type LogProps = { log: SessionLog; context: PanelContext; selected?: string; onSelect?: (item: SessionLog) => void };
