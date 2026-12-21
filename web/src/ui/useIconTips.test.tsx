@@ -8,6 +8,7 @@ function Tools() {
     <button className="icon-button" aria-label="关闭"><svg /></button>
     <button aria-label="子区" data-tip="子区 · 进行中"><svg /></button>
     <button title="保留文字说明">文字</button>
+    <button data-tip="完整名称">完整名称</button>
   </>;
 }
 
@@ -33,6 +34,17 @@ it("纯图标提示复用名称或动态说明，离开、滚动和卸载时清�
   fireEvent.pointerOver(screen.getByText("文字"));
   vi.advanceTimersByTime(300);
   expect(screen.queryByRole("tooltip")).toBeNull();
+  const named = screen.getByText("完整名称");
+  Object.defineProperty(named, "innerText", { value: "完整名称" });
+  fireEvent.pointerOver(named);
+  vi.advanceTimersByTime(300);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.pointerOut(named);
+  Object.defineProperty(named, "scrollWidth", { value: 100 });
+  fireEvent.pointerOver(named);
+  vi.advanceTimersByTime(300);
+  expect(screen.getByRole("tooltip")).toHaveTextContent("完整名称");
+  fireEvent.pointerOut(named);
   close.focus();
   vi.advanceTimersByTime(300);
   expect(screen.getByRole("tooltip")).toHaveTextContent("关闭");

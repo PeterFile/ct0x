@@ -26,6 +26,7 @@ export function useIconTips() {
       if (!button.isConnected || button.closest("dialog:not([open])")) return;
       const text = button.dataset.tip || button.getAttribute("aria-label");
       if (!text) return;
+      if (button.innerText?.trim() === text && button.scrollWidth <= button.clientWidth) return;
       observer?.observe(button);
       tip.textContent = text;
       (button.closest("dialog") ?? document.body).append(tip);

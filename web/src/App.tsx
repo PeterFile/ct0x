@@ -169,7 +169,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const sidebarPage = panel === "decisions" ? "tasks" : panel;
   const scopedPage = !page && path && sidebarPage && sidebarPage in channelOperations ? sidebarPage as keyof typeof channelOperations : undefined;
   const contextPanel = !page && panel && panel in contextPanels ? panel as keyof typeof contextPanels : undefined;
-  const workspace = useQuery<Workspace>(`${api}/workspace`, 0);
+  const workspace = useQuery<Workspace>(`${api}/workspace`, local.reset ?? 0);
   const members = useCatalog<Member>(path ? `${path}/members?include_left=true` : "", revision("member", scope));
   const memberPanel = panel === "members";
   const [editingAgent, setEditingAgent] = useState<{ path: string; id: string }>();
@@ -633,10 +633,14 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       onAnswer={refreshDecisions} onDecision={reopenDecision} onSent={sendResult} />;
   };
   const journalItem = globalItems.find(item => item.id === "journal");
+  const treeError = projects.error ? `项目读取失败：${projects.error}` : channels.error ? `频道读取失败：${channels.error}` :
+    workspace.error ? `工作区读取失败：${workspace.error}` : undefined;
+  const retryTree = () => invalidate(projects.error ? "project" : channels.error ? "channel" : "reset");
   const notifications = !page ? <nav className="ws-notifications" aria-label="工作区通知">
     <div className="ws-inbox-row">
       {origins.length > 0 && <button type="button" className="icon-button inbox-back" aria-label="返回原频道" data-tip="返回原频道" onClick={() => history.back()}><Icon name="back" size={16} /></button>}
-      <InboxTrigger count={actionable?.length ?? 0} summary={summary} open={!!inbox} onOpen={() => openInbox()} />
+      <InboxTrigger count={actionable?.length ?? 0} summary={summary} open={!!inbox} onOpen={() => openInbox()}
+        unreadError={unread.error} decisionError={decisions.error} />
     </div>
     {journalItem?.reminder && <button type="button" className="notification-button ws-journal-button" aria-label={journalItem.label}
       data-tip="等待系统回执的写入" aria-description={`等待系统回执的写入，${journalItem.reminder} 项`}
@@ -662,7 +666,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         title: activeTask?.title ?? summary.byPath.get(location)?.subarea_name ?? "子区",
         onSelect: () => openSubarea(subareaId),
       } : undefined}
-      projectId={projectId} channelId={channelId} error={projects.error || channels.error || workspace.error}
+      projectId={projectId} channelId={channelId} error={treeError} onRetry={retryTree}
       onProject={id => navigate(id)} onChannel={(project, channel) => navigate(project, channel)} onMutation={invalidate} onDeleted={scopeDeleted} />}
     page={page === "profiles" ? <Profiles profiles={profiles.data} providers={providers.data ?? []} error={profiles.error} onMutation={() => invalidate("agent_profile")} /> :
       page === "journal" ? <Journal onRetry={onRecovered} /> : page ? operationPanel : null}
@@ -680,8 +684,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     header={<header className="im-chat-header">
       {layout !== "full" && <button type="button" className="icon-button" aria-label="项目" data-tip="返回项目列表" onClick={() => showWorkspace("list")}><Icon name="back" /></button>}
       <div className="im-chat-summary">
-        <Icon name="hash" size={22} />
-        <h2 title={channel?.name}>{channel?.name ?? (projectId ? "项目频道" : "聊天")}</h2>
+        {channel && <Icon name="hash" size={16} />}
+        <h2 title={channel?.name ?? project?.name}>{channel?.name ?? project?.name ?? "项目"}</h2>
         {channel?.description && <p title={channel.description}>{channel.description}</p>}
       </div>
       {showFullSubareaBar && <SubareaBar key={location} channelName={channel?.name} context={subareas} task={activeTask} onDetails={openTask} />}
@@ -766,10 +770,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       {status === "offline" && <div className="connection-warning" role="status">连接中断，正在重连</div>}
       {path ? renderChat(primarySubareaId, true) :
         <div className="channel-empty">
-          <Icon name={project ? "hash" : "folder"} size={38} />
-          <h2>{project?.name ?? workspace.data?.name ?? "协作工作台"}</h2>
-          <p>{projects.error || channels.error || (project ? channels.data ? "创建频道，开始项目讨论。" : "正在加载频道…" :
-            projects.data ? "在左侧新建项目或打开已有文件夹。" : "正在加载工作台…")}</p>
+          {treeError ? layout !== "full" && <p role="alert">{treeError} <button type="button" className="button-link" onClick={retryTree}>重新读取</button></p> :
+            <p role="status">{project ? channels.data ? "此项目暂无频道" : "正在读取频道…" :
+              projects.data ? "暂无项目" : "正在读取项目…"}</p>}
         </div>}
     </>}
     subarea={showSplitSubarea && path && subareaId ? <aside id="subarea-split" className="im-subarea-split"

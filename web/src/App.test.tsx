@@ -509,7 +509,8 @@ describe("原生工作台", () => {
     const input = await openChannel("支付", "规划");
     fireEvent.change(input, { target: { value: "准备修订计划" } });
     expect(screen.queryByText("文字频道")).toBeNull();
-    fireEvent.click(within(screen.getByRole("navigation", { name: "项目与频道" })).getByRole("button", { name: "折叠 支付" }));
+    fireEvent.click(within(screen.getByRole("navigation", { name: "项目与频道" })).getByRole("button", { name: "折叠其他频道 支付" }));
+    expect(screen.getByRole("button", { name: "展开频道 支付" })).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("button", { name: "告警" })).toBeNull();
     expect(screen.getByRole("button", { name: "规划" })).toHaveAttribute("aria-current", "page");
     fireEvent.click(screen.getByRole("button", { name: "结算" }));
@@ -1559,7 +1560,8 @@ it("频道保留默认接话人，不再提供目录授权或审批策略", asyn
     expect(tool).toHaveTextContent(/^$/);
   }
   const inboxButton = screen.getByRole("button", { name: "收件箱" });
-  expect(inboxButton).toHaveAttribute("data-tip", "收件箱");
+  expect(inboxButton).not.toHaveAttribute("data-tip");
+  expect(inboxButton).not.toHaveAttribute("title");
   expect(inboxButton).toHaveTextContent("收件箱");
   const sidebar = within(screen.getByRole("complementary", { name: "项目列表" }));
   expect(sidebar.queryByRole("region", { name: "项目资料" })).toBeNull();
