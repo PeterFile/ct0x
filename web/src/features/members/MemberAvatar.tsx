@@ -2,6 +2,7 @@ import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "r
 import { createPortal } from "react-dom";
 import { Avatar } from "../../Avatar";
 import type { Member } from "../../api/types";
+import { useVisibleProgress } from "../chat/ProgressVisibility";
 import { useMemberActivity, type MemberAction } from "./MemberActivity";
 import { MemberWork, WorkMenu } from "./MemberWork";
 import { ContextMenu } from "../../ui/ContextMenu";
@@ -11,15 +12,19 @@ function inSubmenu(target: EventTarget | null) {
   return target instanceof Element && !!target.closest('[data-member-popup-sub="true"]');
 }
 
-export function ActiveAvatar({ member, id, name, size }: { member?: Member; id: string; name: string; size?: number }) {
+export function ActiveAvatar({ member, id, name, size, bodyTurn }: {
+  member?: Member; id: string; name: string; size?: number; bodyTurn?: string;
+}) {
   const { actions, fallback } = useMemberActivity();
+  const quiet = useVisibleProgress(bodyTurn);
   const work = useContext(MemberWork);
   const action = actions.get(id) ?? fallback;
   const hint = name + " · " + (action.detail ?? action.label);
   const tip = name + " · 整体活动 · " + (action.detail ?? action.label);
-  if (member && member.id === id && work) return <MemberMenu member={member} activity={action} live={{ hint, size, tip }} onRecipient={() => work.onMention(id)} />;
+  if (member && member.id === id && work) return <MemberMenu member={member} activity={quiet ? undefined : action}
+    live={{ hint, size, tip }} onRecipient={() => work.onMention(id)} />;
   return <span className="active-avatar" role="img" aria-label={hint} aria-description="成员整体活动" data-tip={tip} data-action={hint} tabIndex={0}>
-    <Avatar id={id} mood={action.mood} size={size} />
+    <Avatar id={id} mood={quiet ? undefined : action.mood} size={size} />
   </span>;
 }
 

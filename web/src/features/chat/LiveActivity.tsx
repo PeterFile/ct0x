@@ -4,6 +4,7 @@ import { Avatar, MemberName } from "../../Avatar";
 import { ActiveAvatar, MemberNameTrigger } from "../members/MemberAvatar";
 import { MemberWork } from "../members/MemberWork";
 import { liveStatusLabel, phases, statuses } from "./liveStatus";
+import { progressKey, useProgressSource, useVisibleProgress } from "./ProgressVisibility";
 import { Icon } from "../../Icon";
 import { formatShortTime } from "../../ui/format";
 import { api, channelPath, errorText, request } from "../../api/client";
@@ -182,8 +183,9 @@ export function runTarget(run: LiveRunActivity, member: string, parallel: boolea
   return parallel ? `${member} · ${run.attempt_id ? "任务 " + run.attempt_id : "聊天"}` : member;
 }
 
-export function LiveStep({ run, target, member, fresh, waiting = false }: {
+export function LiveStep({ run, target, member, fresh, waiting = false, roster = false, parallel = false }: {
   run: LiveRunActivity; target: string; member?: Member; fresh: boolean; waiting?: boolean;
+  roster?: boolean; parallel?: boolean;
 }) {
   const work = useContext(MemberWork);
   const [open, setOpen] = useState(false);
@@ -198,6 +200,11 @@ export function LiveStep({ run, target, member, fresh, waiting = false }: {
   const label = current ? toolStatus[current.state] : status;
   const failures = tools.filter(tool => tool.state === "failed").length;
   const warning = fresh && failures && current?.state !== "failed" ? `${failures} 项失败` : undefined;
+  const turn = progressKey(run);
+  const step = fresh && !parallel && current && action?.detail
+    ? JSON.stringify([turn, current.index, current.kind, current.state, action.name, action.detail]) : undefined;
+  const source = useProgressSource(!roster && fresh ? turn : undefined, step);
+  const brief = useVisibleProgress(roster ? step : undefined);
   const onLog = member?.id === run.member_id && work && !work.readOnly ? () => {
     dialog.current?.close();
     work.onRun(member, run.turn_id, "timeline");
@@ -208,12 +215,12 @@ export function LiveStep({ run, target, member, fresh, waiting = false }: {
   }, [open]);
 
   return <>
-    <button type="button" className="live-step" aria-haspopup="dialog" title={"查看" + title}
+    <button type="button" ref={source} className="live-step" aria-haspopup="dialog" title={"查看" + title}
       aria-label={[title, action?.name, action?.detail, label, warning].filter(Boolean).join(" · ")}
       disabled={!fresh} onClick={() => setOpen(true)}>
       <span role="status" className="live-status" data-state={current?.state}>
         {current && <Icon name={icons[current.kind]} size={14} />}
-        {action && <span className="live-step-action">{action.name}{action.detail && <span>{action.detail}</span>}</span>}
+        {action && <span className="live-step-action">{action.name}{!brief && action.detail && <span>{action.detail}</span>}</span>}
         <span>{label}</span>
         {warning && <span className="live-failures">{warning}</span>}
       </span>
@@ -273,14 +280,19 @@ export function RunControls({ activity, fresh, names, onSteer, steerMember, stee
       const member = labels.get(run.member_id)?.recipient ?? "成员";
       const parallel = active.some(other => other !== run && other.member_id === run.member_id);
       const target = runTarget(run, member, parallel);
+      const assignment = run.attempt_id;
+      const ambiguous = assignment && parallel && active.some(other => other !== run && other.member_id === run.member_id &&
+        other.attempt_id?.slice(-4) === assignment.slice(-4));
+      const scope = assignment ? "任务 " + (assignment.length > 6 && !ambiguous ? "…" + assignment.slice(-4) : assignment) : "聊天";
+      const identity = <MemberName id={run.member_id}>{parallel ?
+        <><span>{member}</span><span className="live-scope" data-tip={target} data-full={ambiguous}>{scope}</span></> : member}</MemberName>;
       const stopping = stops.get(run.turn_id);
       const stopLabel = stopping === "pending" ? "正在请求停止…" : "停止运行";
       const ongoing = stopping !== "waiting" && (run.state === "starting" || run.state === "running");
       return <div key={run.turn_id} className="live-progress" role="group" aria-label={target}>
         <ActiveAvatar member={record} id={run.member_id} name={member} size={22} />
-        {record && work ? <MemberNameTrigger member={record} onRecipient={() => work.onMention(run.member_id)}><MemberName id={run.member_id}>{target}</MemberName></MemberNameTrigger>
-          : <MemberName id={run.member_id}>{target}</MemberName>}
-        <LiveStep run={run} target={target} member={record} fresh={fresh} waiting={stopping === "waiting"} />
+        {record && work ? <MemberNameTrigger member={record} onRecipient={() => work.onMention(run.member_id)}>{identity}</MemberNameTrigger> : identity}
+        <LiveStep run={run} target={target} member={record} fresh={fresh} parallel={parallel} waiting={stopping === "waiting"} />
         {ongoing && <div className="live-actions">
           <button type="button" data-tip={`停止${target}的本轮运行`} aria-label={stopLabel} aria-description={target}
             aria-busy={stopping === "pending"} disabled={stopping === "pending" || !fresh}
@@ -321,7 +333,8 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, fres
     const failed = tools.filter(tool => tool.state === "failed").length;
     return <article className="live-run" data-state={run.state} data-turn={run.turn_id} data-part={first.order} data-compact={!text}
       key={run.turn_id}>
-      {text && (run.closed ? <Avatar id={run.member_id} size={36} /> : <ActiveAvatar member={names.get(run.member_id)} id={run.member_id} name={member} size={36} />)}
+      {text && (run.closed ? <Avatar id={run.member_id} size={36} /> :
+        <ActiveAvatar member={record} id={run.member_id} name={member} size={36} bodyTurn={progressKey(run)} />)}
       <div>
         <header>
           {record && work ? <MemberNameTrigger member={record} onRecipient={() => work.onMention(run.member_id)}><MemberName id={run.member_id}>{member}</MemberName></MemberNameTrigger>
