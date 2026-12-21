@@ -1,6 +1,7 @@
 import type {
   Attachment, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult, Scope,
-  ScopeDeleteReceipt, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport, WorktreeApplyInput, WorktreeApplyResult,
+  ScopeDeleteReceipt, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
+  WorktreeApplyInput, WorktreeApplyResult,
 } from "./types";
 
 export type RequestOptions = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; key?: string; signal?: AbortSignal };
