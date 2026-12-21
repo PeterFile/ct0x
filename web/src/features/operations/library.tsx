@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { Icon } from "../../Icon";
 import { SkillRecord, skillLabel, skillSource } from "./SkillRecord";
 import { useCatalog } from "../../api/queries";
 import { formatDateTime } from "../../ui/format";
@@ -10,8 +9,8 @@ import type {
   Scope, ShareExperienceInput, SkillInput, SkillSnapshot, Task, WorkReport,
 } from "../../api/types";
 import {
-  channelPath, Check, Data, Facts, Field, Form, id, memberOptions, optional, PickList,
-  projectPath, query, RecordView, ResourceScope, scopedQuery, Search, Select, Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
+  channelPath, Check, Data, Field, Form, id, memberOptions, optional, PickList,
+  projectPath, query, RecordView, ResourceScope, scopedQuery, Search, Select, Submit, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 
 type ViewProps = { context: PanelContext; write: Write };
