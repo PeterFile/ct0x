@@ -32,7 +32,8 @@ async page => {
   await choose("消息位置", /核查固定版本/);
   await choose("原始消息", /CSV-725 导出旧格式/);
   await button("添加确认消息（选填）").press("Enter");
-  if (!await field("确认消息").evaluate(el => el === document.activeElement)) throw Error("未聚焦确认消息");
+  const confirmation = page.getByRole("combobox", { name: "确认消息", exact: true });
+  if (!await confirmation.evaluate(el => el === document.activeElement)) throw Error("未聚焦确认消息");
   await choose("确认消息", /适用旧导出器/);
   await page.screenshot({ path: "experience-sources.png" });
   await page.getByText("关联任务与报告", { exact: true }).click();

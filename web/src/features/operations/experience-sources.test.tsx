@@ -131,6 +131,23 @@ it("按消息所在位置翻页，跨区选原话和确认时保留来源", asyn
   expect(screen.queryByRole("button", { name: "回到消息首页" })).toBeNull();
 });
 
+it("只缩短已选消息的节选，保留原文中的换行与空格", async () => {
+  const text = "原来约定的格式\n  继续按第一版导出，保留原话与空格。" + "关键信息".repeat(28);
+  const request = libraryRequest({
+    ["GET " + channel + "/history"]: { ...empty, items: [{ ...source, content: text }] },
+  });
+  render(<OperationsPanel section="experiences" scope={scope} members={[]} revision={0} request={request as ApiRequest} />);
+  fireEvent.click(screen.getByRole("button", { name: "新建经验" }));
+  const original = screen.getByLabelText("原始消息");
+  const choice = await within(original).findByRole("option", { name: /原来约定的格式/ });
+  expect(choice.textContent!.length).toBeGreaterThan(110);
+  fireEvent.change(original, { target: { value: source.id } });
+  expect(choice.textContent!.length).toBeLessThan(40);
+  fireEvent.click(screen.getByText("主频道 · 核对原文"));
+  expect(document.querySelector(".experience-source-text")?.textContent).toBe(text);
+  expect(original).toHaveValue(source.id);
+});
+
 it("选择停用决定和任务报告，按原编号打开报告并跳转到三条来源原话", async () => {
   const options = { task_id: "task", report_id: "report" };
   const report = { ...scope, id: "report", task_id: "task", report: "兼容报告", created_at: time };

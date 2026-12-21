@@ -5,8 +5,7 @@ import { formatDateTime } from "../../ui/format";
 import { channelPath, Data, query, Select, usePage, type PanelContext } from "./shared";
 import "./experience-messages.css";
 
-type Source = { message: Message; location: string };
-type Candidate = Source & { author: string };
+type Candidate = { message: Message; location: string; author: string };
 
 function MessageChoice({ name, label, items, selected, onPick, location, error, required, focus }: {
   name: string; label: string; items: Candidate[]; selected?: Candidate; onPick: (item?: Candidate) => void;
@@ -22,9 +21,10 @@ function MessageChoice({ name, label, items, selected, onPick, location, error, 
         <option value="">{required ? "请选择" : "不添加"}</option>
         {options.map(({ message, location: origin, author }) => {
           const prefix = (message.subarea_id || "") !== location ? origin + " · " : "";
-          const text = message.content.trim().replace(/\s+/g, " ");
+          const text = Array.from(message.content.trim().replace(/\s+/g, " ") || "无文字内容");
+          const limit = selected?.message.id === message.id ? 24 : 120;
           return <option key={message.id} value={message.id}>
-            {prefix}{author} · {text ? text.length > 120 ? text.slice(0, 120) + "…" : text : "无文字内容"}
+            {prefix}{author} · {text.slice(0, limit).join("")}{text.length > limit && "…"}
           </option>;
         })}
       </select>

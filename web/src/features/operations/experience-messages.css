@@ -6,6 +6,7 @@
 }
 .experience-choice { gap: 4px; }
 .experience-messages label, .experience-messages select { min-width: 0; max-width: 100%; }
+.experience-choice select { text-wrap: balance; }
 .experience-messages :is(p, [role=alert], [role=status]) {
   overflow-wrap: anywhere;
   color: var(--color-secondary);
