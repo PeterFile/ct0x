@@ -121,7 +121,7 @@ function InputEditor({ drafts, path, task, write, saved, refreshing, onSent, onR
           onChange={event => change({ constraint: event.currentTarget.value, constraint_mode: event.currentTarget.value.trim() ? mode : undefined })} /></label> :
           <button type="button" className="button-link" onClick={() => {
             setExpanded(true);
-            requestAnimationFrame(() => contentField.current?.form?.querySelector("textarea[name=constraint]")?.focus());
+            requestAnimationFrame(() => contentField.current?.form?.querySelector<HTMLTextAreaElement>("textarea[name=constraint]")?.focus());
           }}>添加或修改约束</button>}
         {constraint && <label>约束处理<select name="constraint_mode" value={mode}
           onChange={event => change({ constraint_mode: event.currentTarget.value === "replace" ? "replace" : "append" })}>
