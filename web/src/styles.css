@@ -147,6 +147,7 @@ svg { flex: none; vertical-align: middle; }
     max-height: min(20rem, 51dvh);
     padding: 6px;
     margin-block: 4px;
+    margin-inline-end: var(--space-2);
     color: var(--color-text);
     background: var(--color-floating);
     border: var(--border-strong);
@@ -163,16 +164,22 @@ svg { flex: none; vertical-align: middle; }
     overflow-wrap: anywhere;
   }
   select:not([multiple], [size]) option:checked {
-    background: var(--color-selected-strong);
+    background: var(--color-selected);
     color: var(--color-heading);
   }
   select:not([multiple], [size]) option:enabled:hover { background: var(--color-hover-strong); }
+  select:not([multiple], [size]) option:enabled:focus-visible {
+    background: var(--color-selected-strong);
+    color: var(--color-heading);
+  }
   select:not([multiple], [size]) option:focus-visible { outline-offset: -2px; }
-  select:not([multiple], [size]) option:disabled { color: var(--color-muted); cursor: not-allowed; }
+  select:not([multiple], [size]) option:disabled { color: var(--color-secondary); cursor: not-allowed; }
   select:not([multiple], [size]) optgroup {
     color: var(--color-muted);
     font-size: var(--text-meta);
     font-weight: var(--weight-semibold);
+    overflow-wrap: anywhere;
+    white-space: normal;
   }
   select:not([multiple], [size]) optgroup option { color: var(--color-text); font-weight: var(--weight-normal); }
 }

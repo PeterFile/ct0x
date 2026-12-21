@@ -41,6 +41,23 @@ async page => {
   await edit(departed);
   if (await departed.getByRole("radio", { name: /取消任务/ }).isChecked()) throw Error("预选了取消任务");
   const choices = departed.getByRole("combobox");
+  if (await page.evaluate(() => CSS.supports("appearance", "base-select"))) {
+    const before = await choices.inputValue();
+    await choices.press("Space");
+    await page.keyboard.press("End");
+    const distinguishable = await choices.evaluate(select => {
+      const active = select.querySelector("option:focus-visible");
+      const current = select.selectedOptions[0];
+      if (!active || active === current) return false;
+      const color = getComputedStyle(active).backgroundColor;
+      return color !== getComputedStyle(current).backgroundColor && color !== "rgba(0, 0, 0, 0)";
+    });
+    if (!distinguishable) throw Error("键盘焦点与已选成员无法区分");
+    await page.keyboard.press("Escape");
+    if (await choices.inputValue() !== before || !await choices.evaluate(el => el === document.activeElement)) {
+      throw Error("取消选择改动了接手人或丢失焦点");
+    }
+  }
   await choices.selectOption({ label: "小吴" });
   const permanent = departed.getByRole("checkbox", { name: /转为固定成员/ });
   await permanent.check();
