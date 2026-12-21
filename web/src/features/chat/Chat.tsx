@@ -15,6 +15,7 @@ import { canRetryAnswer } from "../inbox/OriginalAnswer";
 import { inlineDecisionKind } from "../inbox/inboxData";
 import { MemberAvatar, MemberNameTrigger } from "../members/MemberAvatar";
 import { ExperienceSelection } from "./CollectExperience";
+import { ConstraintNotice, useConstraintNotices } from "./ConstraintNotice";
 import { messageNotice } from "./messageNotices";
 import { decisionAction, routeText } from "./routeLabels";
 import { useFeed, useScrollReveal, useTimeline } from "./history";
@@ -199,6 +200,7 @@ export function Chat({
   const [policyAttempt, setPolicyAttempt] = useState(draft.recipients.length ? 1 : 0);
   const policy = useQuery<Policy>(policyAttempt ? path + "/policy" : "", policyRevision + policyAttempt);
   const feed = useFeed(path, messageRevision, activityFresh, subareaId);
+  const constraints = useConstraintNotices(path, composerOnly ? undefined : subareaId, feed.items);
   const timeline = useTimeline(path, visible, feed, jump, subareaId, onLocate, layoutSignal);
   const scrollReveal = useScrollReveal(timeline.list, visible, streamKey(path, subareaId), timeline.rememberScroll);
   const locationFailure = timeline.failure;
@@ -687,6 +689,7 @@ export function Chat({
               ? () => setSync({ path, message }) : undefined;
             const linkedTask = message.task_id && tasksById?.get(message.task_id);
             const notice = !decision && messageNotice(message, linkedTask || undefined);
+            const constraint = !decision && constraints.get(message.id);
             const taskId = message.task_id && latestTaskMessages.get(message.task_id) === message.id ? message.task_id : undefined;
             const canDecision = Boolean(!readOnly && decision && !questionCard);
             const action = canDecision && decision ? decisionAction(message.route, decision) : undefined;
@@ -774,8 +777,9 @@ export function Chat({
                     {message.source_kind === "member" && sender && sender.id === administratorId && <span className="app-badge" data-role="admin">管理员</span>}
                     {timestamp}
                   </header>}
-                  {questionCard || <MessageContent content={notice ? notice.text : message.content} path={path} onPreview={setPreview} recipients={message.recipient_member_ids} names={names}
-                    discussion={message.source_kind === "member" && !message.task_id && !decision} />}
+                  {questionCard || (constraint ? <ConstraintNotice match={constraint} message={message} /> :
+                    <MessageContent content={notice ? notice.text : message.content} path={path} onPreview={setPreview} recipients={message.recipient_member_ids} names={names}
+                      discussion={message.source_kind === "member" && !message.task_id && !decision} />)}
                   {notice && notice.counts && <details className="notice-details">
                     <summary>{notice.limit}</summary><p>{notice.counts}</p>
                   </details>}

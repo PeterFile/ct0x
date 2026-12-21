@@ -40,6 +40,23 @@ async page => {
   await field.fill("待核对的下一条");
   await input.locator("article").filter({ hasText: "请核对合计" }).getByRole("button", { name: "查看补充原话" }).click();
   await page.getByRole("region", { name: "消息时间线" }).getByText("请核对合计", { exact: true }).first().waitFor();
+  const change = page.locator(".constraint-notice").getByRole("button", { name: "查看变更" });
+  await change.waitFor();
+  if (await change.count() !== 1) throw Error("普通补充也显示了约束变更");
+  await change.press("Enter");
+  const comparison = page.getByRole("dialog", { name: "任务约束变更" });
+  await comparison.getByText("保留两位小数", { exact: true }).waitFor();
+  if (!await comparison.getByText("请核对合计", { exact: true }).count() ||
+      !await comparison.getByText(/任务版本 2/).count() || await comparison.getByText(/已恢复/).count()) {
+    throw Error("工作输入、影响版本或执行状态错误");
+  }
+  await comparison.getByText("查看技术标识", { exact: true }).click();
+  const message = await change.evaluate(el => el.closest("[data-message]").dataset.message);
+  await comparison.getByText(message, { exact: true }).waitFor();
+  await page.screenshot({ path: "constraint-notice.png" });
+  await page.keyboard.press("Escape");
+  await comparison.waitFor({ state: "hidden" });
+  if (!await change.evaluate(el => el === document.activeElement)) throw Error("未回到原变更通知");
   await button("返回工作输入").click();
   await field.waitFor();
   if (await field.inputValue() !== "待核对的下一条" || requests.length !== 2) throw Error("回到输入记录后草稿丢失或重复提交");
