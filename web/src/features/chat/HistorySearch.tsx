@@ -186,7 +186,8 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
   const search = page?.search;
   const before = page?.cursors.at(-1);
   const url = search === undefined ? "" : query(`${path}/history`, { q: search, fuzzy: search ? "1" : undefined, before, limit: 50 });
-  const { data, error } = useQuery<Page<Message>>(url, revision + attempt);
+  const queryRevision = revision + attempt;
+  const { data, error, revision: received } = useQuery<Page<Message>>(url, queryRevision);
 
   function cancelDebounce() {
     if (debounceRef.current !== undefined) {
@@ -205,7 +206,7 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
   }
 
   function clearPage(extra?: HistorySession) {
-    remember({ ...extra, page: undefined, scrollTop: 0, selected: undefined, revealSelected: false, ticket: undefined });
+    remember({ ...extra, page: undefined, scrollTop: 0, selected: undefined, revealSelected: false, ticket: handledTicket.current });
     setPage(undefined);
   }
 
@@ -234,7 +235,11 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
     pageRef.current = page;
   }, [page]);
 
-  useEffect(() => cancelDebounce, [path]);
+  useLayoutEffect(() => {
+    composing.current = false;
+    if (!embedded && sessions) setInput(sessions.get(path)?.input ?? "");
+    return cancelDebounce;
+  }, [embedded, path, sessions]);
 
   useLayoutEffect(() => {
     if (!initialRequest || !sessions) return;
@@ -264,13 +269,33 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
     if (restored?.revealSelected) list.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: "nearest" });
   }, [ready, restored, page]);
 
-  return <div className="history-search" data-embedded={embedded || undefined}>
-    {embedded ? <header className="history-header">
-      <p role="status">{data ? `${before || data.next_cursor ? "本页 " : ""}${data.items?.length ?? 0} 条结果`
-        : search !== undefined && !error ? "正在搜索…" : "搜索结果"}</p>
-      {onClose && <button type="button" className="icon-button" aria-label="关闭详情" data-tip="关闭详情" onClick={onClose}><Icon name="close" size={16} /></button>}
-    </header> : <form role="search" onSubmit={event => {
+  const term = embedded ? sessions?.get(path)?.input?.trim() : input.trim();
+  const different = search !== undefined && term !== undefined && search !== term;
+  const title = embedded ? channelName : channelName ? `搜索 #${channelName}` : "搜索历史";
+  const queryLabel = different ? search || "最近消息" : "";
+  const count = data?.items?.length ?? 0;
+  const paged = Boolean(before || data?.next_cursor);
+  const empty = paged ? "本页没有匹配消息" : "没有匹配消息";
+  const summary = data ? count ? `${paged ? "本页 " : ""}${count} 条结果` : embedded ? empty : ""
+    : search !== undefined && !error ? "正在搜索…" : "";
+  const refreshing = received !== queryRevision;
+  return <div className="history-search" data-embedded={embedded || undefined}
+    onKeyDown={event => {
+      if (!onClose || event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || composing.current) return;
       event.preventDefault();
+      event.stopPropagation();
+      cancelDebounce();
+      onClose();
+    }}>
+    <header className="history-header">
+      <h2>{title || "搜索结果"}{queryLabel && <span data-tip={queryLabel} tabIndex={0}> · {queryLabel}</span>}</h2>
+      {summary && <p role="status">{summary}</p>}
+      {onClose && <button type="button" className="icon-button" aria-label={embedded ? "收起搜索结果" : "关闭搜索，保留输入"}
+        onClick={onClose}><Icon name="close" size={16} /></button>}
+    </header>
+    {!embedded && <form role="search" onSubmit={event => {
+      event.preventDefault();
+      if (composing.current) return;
       cancelDebounce();
       const term = input.trim();
       if (term === search && !before) retry();
@@ -297,47 +322,44 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
           if (!composing.current) scheduleSearch(next);
         }} />
       {input ?
-        <button key="clear" type="button" className="icon-button" aria-label="清除搜索" data-tip="清除搜索" onClick={clearInput}><Icon name="close" size={18} /></button> :
-        <button key="submit" type="submit" className="icon-button" aria-label="搜索" data-tip="搜索"><Icon name="search" size={18} /></button>}
+        <button key="clear" type="button" className="icon-button" aria-label="清除搜索" onClick={event => {
+          event.currentTarget.form?.querySelector("input")?.focus();
+          clearInput();
+        }}><Icon name="close" size={16} /></button> :
+        <button key="submit" type="submit" className="button-ghost history-recent"><Icon name="search" size={14} />最近消息</button>}
     </form>}
     <div ref={results} className="history-results ws-stack" role="region" aria-label="搜索结果"
       onScroll={event => { if (data) remember({ scrollTop: event.currentTarget.scrollTop, revealSelected: false }); }}>
-      {error && <div className="button-row"><p role="alert">{error}</p><button onClick={retry}>重试搜索</button></div>}
-      {search === undefined ? <div className="history-empty">
-        <Icon name="search" size={36} />
-        <p>在本频道内搜索</p>
-        <span>输入关键词实时模糊搜索，按 Enter 可查看最近消息。</span>
-      </div> : !data && !error && !embedded && <p role="status">正在搜索…</p>}
+      {error && <div className="button-row">
+        <p role="alert">{data ? "结果未刷新，显示上次内容" : "搜索失败"}：{error}</p>
+        <button type="button" className="button-link" disabled={refreshing} onClick={retry}>{refreshing ? "正在重试…" : "重试搜索"}</button>
+      </div>}
+      {search === undefined && !embedded && <p className="history-empty">含子区，输入自动模糊匹配。空词按 Enter 查看最近消息。</p>}
       {data && <>
         {data.items?.length ? <>
-          {!embedded && <p role="status">{before || data.next_cursor ? "本页 " : ""}{data.items.length} 条结果</p>}
-          {channelName && <h3><Icon name="hash" size={16} />{channelName}</h3>}
           {data.items.map(message => {
             const { source_kind: source, sender_id: sender } = message;
             const kind = source === "member" ? "member" : source === "local_user_chat" || source === "local_user_policy" ? "user" : "system";
             const name = kind === "member" ? members?.find(member => member.id === sender)?.name : undefined;
-            return <button key={message.id} className="history-hit" aria-current={restored?.selected === message.id || undefined}
+            return <button key={message.id} className="history-hit" data-tip="跳转到原消息" aria-current={restored?.selected === message.id || undefined}
               onClick={() => {
                 remember({ selected: message.id, scrollTop: results.current?.scrollTop, revealSelected: true });
                 if (onLocate) onLocate(message);
                 else onJump(message.id);
               }}>
-              <Avatar id={sender} size={34} kind={kind} />
+              <Avatar id={sender} size={28} kind={kind} />
               <span>
                 <span className="history-author">
                   <MemberName id={kind === "member" ? sender : undefined} distinguish>{name || sourceLabels[source]}</MemberName>
-                  {message.subarea_id && <small>{tasks?.get(message.subarea_id)?.title ?? "子区"}</small>}
+                  <small>{message.subarea_id ? tasks?.get(message.subarea_id)?.title ?? "子区" : "主频道"}</small>
                   <time dateTime={message.created_at}>{timestamp.format(new Date(message.created_at))}</time>
-                  <span className="history-jump">跳转</span>
+                  <span className="history-jump"><span className="sr-only">跳转到原消息</span><Icon name="back" size={14} /></span>
                 </span>
                 <span className="history-excerpt"><Excerpt content={message.content} search={search ?? ""} /></span>
               </span>
             </button>;
           })}
-        </> : <div className="history-empty">
-          <Icon name="search" size={36} />
-          <p role={embedded ? undefined : "status"}>没有匹配消息。</p>
-        </div>}
+        </> : !embedded && <p className="history-empty" role="status">{empty}</p>}
         {page && (before || data.next_cursor) && <div className="button-row">
           {before && <button onClick={() => show({ ...page, cursors: page.cursors.slice(0, -1) })}>上一页</button>}
           {data.next_cursor && <button onClick={() => show({ ...page, cursors: [...page.cursors, data.next_cursor] })}>下一页</button>}

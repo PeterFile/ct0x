@@ -1100,7 +1100,7 @@ describe("原生工作台", () => {
     expect(screen.getByRole("region", { name: "搜索建议" })).toBeVisible();
     expect(screen.getByRole("button", { name: "查看最近消息" })).toBeVisible();
     fireEvent.change(input, { target: { value: "订单" } });
-    expect(screen.getByRole("button", { name: "搜索 订单" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "立即搜索 订单" })).toBeVisible();
     expect(reads.some(path => path.includes("/history?"))).toBe(false);
     expect(await screen.findByRole("region", { name: "搜索结果" })).toBeVisible();
     expect(input).toHaveFocus();
@@ -1125,6 +1125,7 @@ describe("原生工作台", () => {
     expect(screen.getByRole("searchbox", { name: "搜索历史" })).toHaveValue("订单");
     expect((await screen.findByText(message.content)).closest("article")).toHaveAttribute("data-located", "true");
     act(() => { screen.getByRole("searchbox", { name: "搜索历史" }).focus(); });
+    expect(screen.getByRole("button", { name: /返回上次结果.*订单/ })).toHaveTextContent("接着浏览");
     fireEvent.click(screen.getByRole("button", { name: /返回上次结果.*订单/ }));
     expect(screen.getAllByRole("searchbox")).toHaveLength(1);
     expect(screen.getByRole("searchbox", { name: "搜索历史" })).toHaveValue("订单");
@@ -1171,6 +1172,7 @@ describe("原生工作台", () => {
     fireEvent.click(screen.getByRole("button", { name: /返回上次结果.*订单/ }));
     expect(searchbox()).toHaveValue("文件名");
     await screen.findByText("第一组搜索结果");
+    expect(screen.getByRole("heading", { name: /告警.*订单/ })).toBeVisible();
     await openChannel("支付", "规划");
     expect(searchbox()).toHaveValue("");
     fireEvent.focus(searchbox());

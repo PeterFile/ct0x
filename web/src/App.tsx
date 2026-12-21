@@ -473,6 +473,14 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setSearchRequest(undefined);
     setSearchFocused(false);
     if (panel === "history") closeContext();
+    historyInput.current?.focus({ preventScroll: true });
+  }
+
+  function closeSearch() {
+    cancelSearch();
+    closeContext();
+    if (inlineSearch) historyInput.current?.focus({ preventScroll: true });
+    setSearchFocused(false);
   }
 
   function closeContext() {
@@ -702,7 +710,16 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       </div>
       {showFullSubareaBar && <SubareaBar key={location} channelName={channel?.name} context={subareas} task={activeTask} onDetails={openTask} />}
       {path && <nav className="channel-nav" aria-label="频道工具">
-        {inlineSearch ? <div className="channel-search-wrap" onBlur={event => {
+        {inlineSearch ? <div className="channel-search-wrap" onKeyDown={event => {
+          if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || searchComposing.current) return;
+          event.preventDefault();
+          event.stopPropagation();
+          cancelSearch();
+          if (panel === "history") closeSearch();
+          else if (event.target !== historyInput.current) historyInput.current?.focus({ preventScroll: true });
+          else historyInput.current?.blur();
+          setSearchFocused(false);
+        }} onBlur={event => {
           if (!event.currentTarget.contains(event.relatedTarget)) {
             setSearchFocused(false);
             if (panel !== "history") cancelSearch();
@@ -710,11 +727,13 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         }}>
           <form role="search" className="channel-search-form" data-active={panel === "history" || searchFocused || undefined} onSubmit={event => {
             event.preventDefault();
+            if (searchComposing.current) return;
             submitSearch(searchInput);
           }}>
             <input ref={historyInput} name="q" type="search" className="channel-search-input" aria-label="搜索历史"
-              placeholder="搜索" value={searchInput}
+              placeholder="搜索" value={searchInput} aria-description="搜索本频道和子区，空词按 Enter 查看最近消息"
               onFocus={() => setSearchFocused(true)}
+              onClick={() => setSearchFocused(true)}
               onCompositionStart={() => {
                 searchComposing.current = true;
                 cancelSearch();
@@ -732,40 +751,32 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
                 historySessions.set(path, { ...historySessions.get(path), input: next });
                 cancelSearch();
                 if (!searchComposing.current) scheduleSearch(path, next);
-              }}
-              onKeyDown={event => {
-                if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-                if (event.key === "Escape") {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  cancelSearch();
-                  setSearchFocused(false);
-                  if (panel === "history") setPanel(undefined);
-                  else event.currentTarget.blur();
-                }
               }} />
             {searchInput || panel === "history" ?
               <button key="clear" type="button" className="channel-search-action" aria-label="清除搜索" data-tip="清除搜索" onClick={clearSearch}><Icon name="close" size={14} /></button> :
-              <button key="submit" type="submit" className="channel-search-action" aria-label="搜索" data-tip="搜索"><Icon name="search" size={14} /></button>}
+              <button key="submit" type="submit" className="channel-search-action" aria-label="查看最近消息" data-tip="查看最近消息"><Icon name="search" size={14} /></button>}
           </form>
           {searchFocused && panel !== "history" && <div className="channel-search-popover" role="region" aria-label="搜索建议">
-            {trimmedSearch ? <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => submitSearch(searchInput)}>
-              <Icon name="search" size={14} /><span>搜索 {trimmedSearch}</span>
-            </button> : <>
-              <h3>在本频道内搜索</h3>
+            {trimmedSearch ? <button type="button" aria-label={`立即搜索 ${trimmedSearch}`} aria-description="本频道，含子区"
+              onMouseDown={event => event.preventDefault()} onClick={() => submitSearch(searchInput)}>
+              <Icon name="search" size={14} /><span>立即搜索</span><kbd>Enter</kbd>
+            </button> :
               <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => { setSearchInput(""); submitSearch(""); }}>
-                <Icon name="journal" size={14} /><span>查看最近消息</span>
+                <Icon name="journal" size={14} /><span>本频道最近消息 · 含子区</span><kbd>Enter</kbd>
               </button>
-            </>}
-            {savedSearch && <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => {
+            }
+            {savedSearch && <button type="button" aria-label={`返回上次结果，${savedSearch.search || "最近消息"}`}
+              data-tip={savedSearch.search && savedSearch.search !== trimmedSearch ? savedSearch.search : undefined}
+              onMouseDown={event => event.preventDefault()} onClick={() => {
               cancelSearch();
               setSearchFocused(false);
               setPanel("history");
               setPane("chat");
             }}>
-              <Icon name="search" size={14} /><span>返回上次结果</span>{savedSearch.search && <small>{savedSearch.search}</small>}
+              <Icon name="back" size={14} /><span>返回上次结果</span>
+              <small>{savedSearch.search && savedSearch.search === trimmedSearch ? "接着浏览" : savedSearch.search || "最近消息"}</small>
             </button>}
-            <p className="channel-search-hint">{trimmedSearch ? "按 Enter 立即搜索，继续输入将实时模糊搜索" : "输入即实时模糊搜索，按 Enter 查看最近消息，按 Esc 关闭"}</p>
+            <p className="channel-search-hint">输入自动模糊匹配　Esc 退出</p>
           </div>}
         </div> : channelTool("history")}
         {projectTools}
@@ -793,10 +804,11 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       <SubareaSplitHeader key={location} task={activeTask} context={subareas} onDetails={openTask} onClose={() => openSubarea(undefined)} />
       {renderChat(subareaId, false)}
     </aside> : undefined}
-    context={contextPanel === "history" && inlineSearch && path ? <HistorySearch key={`${path}:history`} embedded path={path} members={members.data} channelName={channel?.name}
+    context={contextPanel === "history" && path ? <HistorySearch key={`${path}:history`} embedded={inlineSearch} path={path} members={members.data} channelName={channel?.name}
       revision={revision("message", scope)} sessions={historySessions} tasks={taskById}
-      request={searchRequest?.path === path ? searchRequest : undefined}
-      onClose={closeContext} onJump={channelJump} onLocate={locateMessage} /> :
+      inputRef={inlineSearch ? undefined : historyInput}
+      request={inlineSearch && searchRequest?.path === path ? searchRequest : undefined}
+      onClose={closeSearch} onJump={channelJump} onLocate={locateMessage} /> :
       scopedPage === "tasks" ? <div className="task-panel">
         {operationPanel}
         {detailArea && !(showSplitSubarea && detailArea === subareaId) && <div className="task-footer" ref={setDetailFooter} role="group" aria-label="子区讨论">
@@ -805,7 +817,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       </div> : scopedPage ? operationPanel : contextPanel && path && (contextPanel !== "member" || activeMember) ? <>
       <header className="im-context-header">
         {memberPanel ? navigation : <>
-          <Icon name={contextPanel === "history" ? "search" : contextPanel === "member" ? "journal" : contextPanel} />
+          <Icon name={contextPanel === "member" ? "journal" : contextPanel} />
           <h2>{contextPanel === "member" && activeMember ? `${activeMember.name || "成员"} · 历史记录` : contextPanels[contextPanel]}</h2>
         </>}
         {memberPanel && <div className="member-actions" ref={setMemberActions}>
@@ -819,8 +831,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
             members={members.data ?? emptyMembers} error={members.error} profiles={profiles.data ?? []}
             providers={providers.data ?? []} onMention={mentionMember} onMutation={() => { invalidate("member"); invalidate("decision"); }} /> :
           panel === "member" && activeMember ? <MemberWorkPanel member={activeMember} onClose={closeContext} /> :
-          panel === "history" ? <HistorySearch path={path} members={members.data} channelName={channel?.name} revision={revision("message", scope)}
-            inputRef={historyInput} sessions={historySessions} tasks={taskById} onJump={channelJump} onLocate={locateMessage} /> :
           null}
       </div>
     </> : undefined}
