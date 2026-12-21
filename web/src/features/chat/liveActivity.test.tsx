@@ -353,7 +353,7 @@ it("waits for a closed receipt after cancellation, even as another run interleav
   const send = liveRun();
   const onSteer = vi.fn();
   const fetch = vi.fn()
-    .mockResolvedValueOnce(Response.json({ state: "cancel_requested" }, { status: 202 }))
+    .mockResolvedValueOnce(Response.json({ ...scope, id: "attempt-1", state: "cancel_requested" }, { status: 202 }))
     .mockResolvedValueOnce(Response.json({ ...scope, id: "t1", member_id: "m1", state: "aborted" }));
   vi.stubGlobal("fetch", fetch);
   const activity = send(1, { text: "尚未完成", steerable: true, attempt_id: "attempt-1" });
@@ -418,7 +418,7 @@ it("停止后无法核对正式记录时只展示已确认的终态", async () =
 
 it("停止请求已受理但运行正常完成时按最终回执展示", async () => {
   const send = liveRun();
-  const fetch = vi.fn().mockResolvedValue(Response.json({ state: "cancel_requested" }, { status: 202 }));
+  const fetch = vi.fn().mockResolvedValue(Response.json({ ...scope, id: "t1", state: "cancel_requested" }, { status: 202 }));
   vi.stubGlobal("fetch", fetch);
   const { rerender } = render(<LiveActivity {...props} activity={send(1, { text: "还在回复" })} />);
   fireEvent.click(screen.getByRole("button", { name: "停止运行" }));
@@ -557,7 +557,7 @@ it("同名并行时根据选择的成员和轮次停止或补充，失联后不�
   ]);
   send(1, { phase: "thinking", steerable: true });
   const activity = send(1, { turn_id: "t2", member_id: "m2", phase: "working", attempt_id: "work-2" });
-  const fetch = vi.fn().mockResolvedValue(Response.json({ state: "cancel_requested" }, { status: 202 }));
+  const fetch = vi.fn().mockResolvedValue(Response.json({ ...scope, id: "work-2", state: "cancel_requested" }, { status: 202 }));
   const onSteer = vi.fn();
   vi.stubGlobal("fetch", fetch);
   const setup = { ...props, names, activity, onSteer, steerEnabled: true };

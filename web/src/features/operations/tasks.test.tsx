@@ -33,7 +33,7 @@ it.each([["completed", "已完成"], ["stopped", "已停止"]])("任务%s只保�
   expect(await page.findByText("本页没有委派记录")).toBeVisible();
   expect(page.queryByText(/独立验证|等待负责人开始执行/)).toBeNull();
   fireEvent.click(page.getByText("执行记录与工作树"));
-  expect(await page.findByRole("button", { name: "查看变更" })).toBeEnabled();
+  expect(await page.findByRole("button", { name: "查看本轮变更" })).toBeEnabled();
   expect(page.queryByRole("button", { name: /启动任务执行|重试执行/ })).toBeNull();
   fireEvent.click(page.getByText("工作输入与约束版本"));
   expect(page.queryByLabelText("补充输入")).toBeNull();

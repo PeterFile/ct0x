@@ -109,6 +109,13 @@ export function writeDetails(write: Write, context: JournalContext) {
     action = "停止整个任务";
     warning = "重试可能撤销当前委托、取消分派，并向相关活动轮次请求取消。执行资源与工作树状态请另查。";
     danger = true;
+  } else if (attempt && last === "cancel") {
+    action = "请求取消本轮执行";
+    warning = "仅请求取消本轮执行。最终状态请查执行记录。";
+    danger = true;
+  } else if (last === "attempts" && taskId) {
+    action = "启动新一轮执行";
+    warning = "重试原请求可能启动新一轮执行。请先核对任务和已有记录。";
   } else if (last === "apply-worktree") {
     action = "写入分支";
     warning = field("new_branch") ? `可能继续写入新分支 ${field("new_branch")}。` :
@@ -122,7 +129,7 @@ export function writeDetails(write: Write, context: JournalContext) {
     if (!summary || !version) blocked = "缺少原确认短语或版本，请回到任务核对丢弃范围。";
     danger = true;
   } else if (last === "release-worktree") {
-    warning = "重试将申请释放本轮工作树。";
+    warning = "重试将申请释放本轮工作树，检查通过后移除。";
   } else if (last === "reconcile") {
     action = "核验进程";
     warning = "可能结算此次执行并释放执行锁。请先核对进程和原生执行变更。";
