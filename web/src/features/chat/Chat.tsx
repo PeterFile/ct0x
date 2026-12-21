@@ -659,10 +659,10 @@ export function Chat({
             const decision = answered ?? decisionsByMessage?.get(message.id);
             const cardKind = answered ? "question" : decision && inlineDecisionKind(decision);
             const waiting = steps && replies.waitingFor(message, steps);
-            const sameQuestion = !!decision && decision.status === "open" && waiting?.single?.id === decision.id &&
+            const waitingHere = !!decision && decision.status === "open" && waiting?.single?.id === decision.id &&
               waiting.single.version === decision.version && steps?.question_message_id === message.id;
             const questionCard = !readOnly && decision && cardKind && onAnswer && <DecisionCard inline key={`${decision.id}:${decision.version}`}
-              decision={decision} waiting={sameQuestion} members={members} onAnswer={onAnswer} place={subareaId ? "subarea" : "channel"} />;
+              decision={decision} waiting={waitingHere} members={members} onAnswer={onAnswer} place={subareaId ? "subarea" : "channel"} />;
             const timestamp = <time dateTime={message.created_at}>
               <button type="button" className="message-time" aria-label={`发送于 ${stamp}`} data-tip={stamp} data-tip-on-click>{time}</button>
               {draft.quote?.id === message.id && <span className="reply-marker">
@@ -781,7 +781,7 @@ export function Chat({
                 {message.source_kind === "member" && steps && steps.count > 0 ?
                   <ReplyProgress key={steps.turn_id} steps={steps} message={message} memberLabel={label(message)}
                     changes={files?.find(run => run.run_id === steps.turn_id)}
-                    waitingUntil={waiting?.deadline ?? 0} onQuestion={sameQuestion && !!questionCard}>{actions}</ReplyProgress> :
+                    waitingUntil={waiting?.deadline ?? 0} onQuestion={waitingHere && !!questionCard}>{actions}</ReplyProgress> :
                   <div className="message-actions">{actions}</div>}
               </article>
             </Fragment>;

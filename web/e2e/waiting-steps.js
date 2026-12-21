@@ -13,7 +13,11 @@ async page => {
   await button(page, "测试").click();
   await button(page, "群").click();
   const check = async () => {
+    const narrow = page.viewportSize().width < 704;
+    if (narrow) await button(page, "项目").click();
     await page.getByRole("status", { name: "待我处理：2" }).waitFor();
+    if (narrow) await button(page, "群").click();
+    await button(page, "频道侧栏").getByText("可答 2", { exact: true }).waitFor();
     for (const target of [reply, question]) {
       const steps = target.getByLabel("回复步骤");
       await target.getByText("等待回答", { exact: true }).waitFor();
