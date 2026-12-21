@@ -11,8 +11,35 @@ import (
 
 const worktreeDiscardPath = attemptPath + "/worktree/discard"
 
+func localAccountRoute(route Route) Route {
+	handler := route.Handler
+	route.Handler = func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if len(r.Header.Values("Authorization")) > 0 || r.Header.Get("Sec-Fetch-Site") == "cross-site" && r.Header.Get("Origin") == "" {
+			writeProblem(w, domain.Forbidden)
+			return
+		}
+		handler(w, r)
+	}
+	return route
+}
+
 func restRoutes(s domain.Service) []Route {
 	return []Route{
+		localAccountRoute(read("/api/v1/me/accounts", "", func(q request) ([]domain.ProviderAccountStatus, error) {
+			return s.ProviderAccounts(q.ctx)
+		})),
+		localAccountRoute(change(http.MethodPost, "/api/v1/me/accounts", "", http.StatusCreated, func(q request, body domain.ProviderAccountInput, m domain.Mutation) (domain.ProviderAccountStatus, error) {
+			return s.CreateProviderAccount(q.ctx, body, m)
+		})),
+		localAccountRoute(change(http.MethodPatch, "/api/v1/me/accounts/{account}", "", http.StatusOK, func(q request, body domain.ProviderAccountUpdate, m domain.Mutation) (domain.ProviderAccountStatus, error) {
+			return s.UpdateProviderAccount(q.ctx, q.id("account"), body, m)
+		})),
+		localAccountRoute(change(http.MethodDelete, "/api/v1/me/accounts/{account}", "", http.StatusOK, func(q request, body struct {
+			Revision int64 `json:"revision"`
+		}, m domain.Mutation) (domain.ProviderAccount, error) {
+			return s.RemoveProviderAccount(q.ctx, q.id("account"), body.Revision, m)
+		})),
 		usageRoute(s),
 		read("/api/v1/workspace", "", func(q request) (domain.Workspace, error) {
 			return s.Workspace(q.ctx)

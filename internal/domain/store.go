@@ -173,6 +173,8 @@ type Reader interface {
 	Idempotency(IdempotencyRecord) (*IdempotencyRecord, error)
 	ProviderSnapshot(ProviderSelection) (ProviderStatus, error)
 	ProviderObservation(string) (ProviderStatus, error)
+	ProviderAccounts() ([]ProviderAccount, error)
+	ProviderAccount(ID) (ProviderAccount, error)
 	ProviderChoices() (map[string]ProviderChoice, error)
 	Projects(PageQuery) (Page[Project], error)
 	Project(ID) (Project, error)
@@ -306,6 +308,8 @@ type Transaction interface {
 	Reader
 	SaveProviderSnapshot(ProviderStatus) error
 	SaveProviderObservation(ProviderStatus) error
+	SaveProviderAccount(ProviderAccount) error
+	DeleteProviderAccount(ID) error
 	SaveProviderChoice(string, ProviderChoice) error
 	InsertProject(Project) error
 	InsertChannel(Channel) error

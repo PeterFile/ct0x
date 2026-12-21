@@ -57,7 +57,7 @@ func readRequest(r *http.Request, fields string) (request, error) {
 		}
 	}
 	q.query = values
-	for _, name := range strings.Fields("project channel profile provider skill decision run member grant message task dep attempt attachment experience report session name") {
+	for _, name := range strings.Fields("project channel account profile provider skill decision run member grant message task dep attempt attachment experience report session name") {
 		if !bounded(r.PathValue(name), 256) {
 			return q, domain.Invalid
 		}
