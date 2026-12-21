@@ -8,12 +8,27 @@ function Tools() {
     <button className="icon-button" aria-label="关闭"><svg /></button>
     <button aria-label="子区" data-tip="子区 · 进行中"><svg /></button>
     <button title="保留文字说明">文字</button>
+    <button data-tip="2026/12/20 18:25:15" data-tip-on-click>18:25</button>
     <button data-tip="完整名称">完整名称</button>
     <button data-tip="子项全名"><span>子项全名</span></button>
   </>;
 }
 
 afterEach(() => vi.useRealTimers());
+
+it("只为明确允许点按的时间显示完整提示，Esc 和滚动关闭", () => {
+  render(<Tools />);
+  const time = screen.getByRole("button", { name: "18:25" });
+  fireEvent.click(screen.getByRole("button", { name: "子区" }));
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.click(time);
+  expect(screen.getByRole("tooltip")).toHaveTextContent("2026/12/20 18:25:15");
+  fireEvent.keyDown(time, { key: "Escape" });
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.click(time);
+  fireEvent.scroll(document);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+});
 
 it("纯图标提示复用名称或动态说明，离开、滚动和卸载时清除", () => {
   vi.useFakeTimers();

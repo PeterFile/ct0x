@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { PointerEvent, RefObject } from "react";
-import { errorText, query, readLocal, request, streamKey, writeLocal } from "../../api/client";
+import { channelPath, errorText, query, readLocal, request, streamKey, writeLocal } from "../../api/client";
 import type { HistoryQuery, Message, Page } from "../../api/types";
 
 const limit = 50;
@@ -217,7 +217,7 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
     document.addEventListener("click", dismiss, true);
     return () => document.removeEventListener("click", dismiss, true);
   }, [located]);
-  const [failure, setFailure] = useState("");
+  const [failure, setFailure] = useState<{ id: string; reason: string }>();
   const [target, setTarget] = useState<MessageAnchor | null>(saved === "latest" ? null : saved);
   const [handled, setHandled] = useState(0);
   const active = useSyncExternalStore(subscribeAttention, foreground);
@@ -275,7 +275,7 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
 
   function locate(id: string) {
     setLocated(id);
-    setFailure("");
+    setFailure(undefined);
     setTarget({ message: id, offset: 0 });
   }
 
@@ -292,8 +292,9 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
     const controller = new AbortController();
     void history(`${path}/history`, { message_id: missing }, controller.signal).then(page => {
       if (controller.signal.aborted) return;
-      const source = page.items?.find(item => item.id === missing);
+      const source = page.items?.find(item => item.id === missing && channelPath(item) === path);
       if (source && source.subarea_id !== subareaId && onLocate) {
+        setLocated("");
         setTarget(null);
         onLocate(source);
         return;
@@ -301,11 +302,13 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
       if (source && source.subarea_id === subareaId) {
         return loadAround(source, controller.signal);
       }
-      setFailure("无法定位该消息。");
+      setLocated("");
+      setFailure({ id: missing, reason: "无法定位该消息。" });
       setTarget(null);
     }).catch(error => {
       if (controller.signal.aborted) return;
-      setFailure(errorText(error));
+      setLocated("");
+      setFailure({ id: missing, reason: "原消息读取失败：" + errorText(error) });
       setTarget(null);
     });
     return () => controller.abort();
@@ -352,7 +355,7 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
   function latest() {
     setTarget(null);
     setLocated("");
-    setFailure("");
+    setFailure(undefined);
     remember("latest");
     restore();
   }

@@ -63,6 +63,13 @@ export function useIconTips() {
 
     const controller = new AbortController();
     const options = { capture: true, signal: controller.signal };
+    document.addEventListener("click", event => {
+      const button = event.target instanceof Element && event.target.closest<HTMLElement>("[data-tip-on-click]");
+      if (!button) return;
+      hide();
+      anchor = button;
+      show(button);
+    }, options);
     document.addEventListener("pointerover", enter, options);
     document.addEventListener("pointerout", leave, options);
     document.addEventListener("focusin", enter, options);

@@ -2,7 +2,7 @@ import { TaskMark } from "../operations/StatusMark";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ApiError, errorText, getAnswerPath, pendingWrites, readJournal, readLocal, request, streamKey, writeLocal } from "../../api/client";
+import { ApiError, channelPath, errorText, getAnswerPath, pendingWrites, readJournal, readLocal, request, streamKey, writeLocal } from "../../api/client";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { LiveRunActivity } from "../../api/liveActivity";
 import type { AnswerInput, Decision, InboxChannel, Member, Message, MessageInput, MessageResult, Policy, RerouteMessageInput, Task } from "../../api/types";
@@ -191,6 +191,7 @@ export function Chat({
   const feed = useFeed(path, messageRevision, activityFresh, subareaId);
   const timeline = useTimeline(path, visible, feed, jump, subareaId, onLocate, layoutSignal);
   const scrollReveal = useScrollReveal(timeline.list, visible, streamKey(path, subareaId), timeline.rememberScroll);
+  const locationFailure = timeline.failure;
   const hasAnswers = feed.items.some(item => item.source_kind === "local_user_policy" && item.reply_to_message_id);
   const hasEntries = !subareaId && feed.items.some(item => item.subarea_entry || item.task_id);
   useEffect(() => {
@@ -629,7 +630,12 @@ export function Chat({
             const cardKind = answered ? "question" : decision && inlineDecisionKind(decision);
             const questionCard = !readOnly && decision && cardKind && onAnswer && <DecisionCard inline key={`${decision.id}:${decision.version}`}
               decision={decision} members={members} onAnswer={onAnswer} place={subareaId ? "subarea" : "channel"} />;
-            const timestamp = <time dateTime={message.created_at} title={stamp}>{time}</time>;
+            const timestamp = <time dateTime={message.created_at}>
+              <button type="button" className="message-time" aria-label={`发送于 ${stamp}`} data-tip={stamp} data-tip-on-click>{time}</button>
+              {draft.quote?.id === message.id && <span className="reply-marker">
+                <Icon name="reply" size={14} /><span className="sr-only">正在回复此消息</span>
+              </span>}
+            </time>;
             const replyAction = readOnly ? undefined : () => {
               storeDraft({ ...draft, ordinary: undefined, quote: canReply(path, message, decision) ? answerQuote(message, decision) : message });
               textarea.current?.focus();
@@ -757,7 +763,7 @@ export function Chat({
     </div>}
     {renderComposer(<div className="discussion-composer">
       {composerOnly && sentMessage && <button type="button" className="button-link" onClick={() => onLocate?.(sentMessage)}>已发送 · 查看子区消息</button>}
-      {!composerOnly && !timeline.following && <button type="button" className="message-latest" onClick={timeline.latest}>
+      {!composerOnly && !timeline.following && !locationFailure && <button type="button" className="message-latest" onClick={timeline.latest}>
         回到最新消息<Icon name="down" size={16} />
       </button>}
       {!readOnly && arranging && <div className="composer-arranging" role="status">安排中</div>}
@@ -773,7 +779,17 @@ export function Chat({
           <MessageContent content={fragment.text} path={path} onPreview={setPreview} />
         </details>)}
       </div>}
-      {timeline.failure && <p role="alert">{timeline.failure}</p>}
+      {locationFailure && <div className="location-error button-row">
+        <span role="alert">{locationFailure.reason}</span>
+        <button type="button" className="button-link" onClick={() => {
+          timeline.list.current?.focus({ preventScroll: true });
+          timeline.locate(locationFailure.id);
+        }}>重新定位</button>
+        <button type="button" className="button-link" onClick={() => {
+          timeline.list.current?.focus({ preventScroll: true });
+          timeline.latest();
+        }}>回到最新消息</button>
+      </div>}
       {readOnly ? <p className="channel-read-only" role="status">{subareaId ? "此子区" : "此频道"}只读，恢复归档后可继续协作。</p> :
         <form className="message-composer" aria-label={address} data-dragging={dragging || undefined} onSubmit={submit} onDragOver={event => {
           if (!event.dataTransfer.types.includes("Files")) return;
@@ -1007,8 +1023,9 @@ function MessageQuote({ id, path, source, excerpt, quoted, label, locate }: {
   locate: (id: string) => void;
 }) {
   const { data } = useQuery<{ items: Message[] }>(!quoted && source === "member" ? path + "/history?message_id=" + encodeURIComponent(id) : "", 0);
-  const original = quoted ?? data?.items?.find(item => item.id === id && item.source_kind === source);
-  return <button className="message-quote" aria-label={excerpt} title="跳转到原消息" onClick={() => locate(id)}>
+  const original = quoted ?? data?.items?.find(item => item.id === id && item.source_kind === source && channelPath(item) === path);
+  return <button className="message-quote" aria-label={excerpt} aria-description={original ? `跳转到${label(original)}的原消息` : "跳转到原消息"}
+    title="跳转到原消息" onClick={() => locate(id)}>
     {original ? <>
       <Avatar id={original.sender_id} kind={avatarKind(original.source_kind)} size={16} />
       <MemberName id={original.source_kind === "member" ? original.sender_id : undefined}>@{label(original)}</MemberName>
