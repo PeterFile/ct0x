@@ -225,6 +225,8 @@ it("同一会话只显示一个摘要，按需切换历史轮次并保留会话�
   fireEvent.click(await detail.findByRole("button", { name: "更早的轮次" }));
   fireEvent.click(await detail.findByRole("button", { name: /第一次导出/ }));
   expect(await detail.findByText("历史进度")).toBeVisible();
+  expect(detail.getByText(/切换轮次.*正在查看历史轮次/)).toHaveFocus();
+  expect(detail.getByText("最近一轮")).toBeVisible();
   expect(detail.getByText("1,239 Token")).toBeVisible();
   expect(index.getAllByRole("button")).toHaveLength(1);
   expect(index.getByRole("button", { pressed: true })).toBeVisible();

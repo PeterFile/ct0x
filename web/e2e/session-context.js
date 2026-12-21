@@ -89,6 +89,12 @@ async page => {
   await records.press("Enter");
   const rounds = logs.getByRole("list", { name: "会话轮次" });
   await rounds.getByText(/812,345 Token/).waitFor();
+  const roundTime = rounds.locator(".log-time").first();
+  const rawTime = await roundTime.locator("time").getAttribute("datetime");
+  await roundTime.click();
+  await page.getByRole("tooltip").filter({ hasText: rawTime }).waitFor();
+  await page.keyboard.press("Escape");
+  if (!await rounds.isVisible() || await panel.evaluate(node => node.scrollWidth > node.clientWidth)) throw Error("时间提示影响会话日志");
   await rounds.getByText(/50 Token/).waitFor();
   if (await rounds.getByRole("listitem").count() !== 2) throw Error("会话轮次与运行记录不一致");
   await rounds.getByRole("button", { name: "查看答复" }).first().focus();

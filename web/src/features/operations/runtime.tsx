@@ -453,7 +453,8 @@ export function Runs({ context, write }: ViewProps) {
     nameSequence.set(name, sequence);
     memberLabels.set(id, (nameCounts.get(name) ?? 0) > 1 ? `${name} · ${sequence}` : name);
   }
-  return <RecordView toolbar={<h3>会话日志</h3>} listLabel="运行列表" detailLabel="运行详情" selected={selected?.id} onSelect={() => setSelected(undefined)}
+  return <RecordView toolbar={<h3>会话日志</h3>} listLabel="运行列表" detailLabel="运行详情"
+    selected={selected?.log?.first_run_id || selected?.id} onSelect={() => setSelected(undefined)}
     list={<>
       <label>按成员筛选<select value={filter?.member ?? ""} onChange={event => {
         const member = event.target.value;

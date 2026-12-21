@@ -124,8 +124,55 @@ it.each([
   expect(within(meter).queryByRole("meter")).toBeNull();
   expect(within(meter).getByRole("button").getAttribute("data-tip")).toContain(at);
 });
+
 const log = { ...row, id: "latest", native: true, rounds: 2, first_run_id: "old", preview: "导出表格", state: "succeeded",
   created_at: at, usage: report.totals };
+
+it("日志与本代、成员和频道分别核实，错误轮次不展示消息入口，重读恢复", async () => {
+  let wrong = true;
+  let foreign = true;
+  const rounds = logs + "first&anchor_run_id=old&limit=10";
+  const request = vi.fn(async (url: string) => {
+    if (url === path) return { items: [base] };
+    if (url === firstUsage) return report;
+    if (url === path + "/first/context?limit=10") return { session_id: base.id, items: [] };
+    if (url === firstLogs) return { items: [wrong ? { ...log, member_id: "other", preview: "其他成员的会话" } :
+      { ...log, failed_tools: true, failed_rounds: 1, incomplete_usage_runs: 1 }] };
+    if (url === rounds) return { items: [{ ...log, rounds: 1, preview: "核对原文", channel_id: foreign ? "other" : scope.channel_id }], next_cursor: "next" };
+    if (url === rounds + "&before=next") return { items: [{ ...log, rounds: 1, session_id: "other" }] };
+    throw new Error(url);
+  });
+  const jump = vi.fn();
+  render(<OperationsPanel section="sessions" scope={scope} request={request as ApiRequest} revision={0} members={[]} onMessageJump={jump} />);
+  const area = within(await screen.findByRole("region", { name: "会话日志" }));
+  expect(await area.findByRole("alert")).toHaveTextContent("返回的日志与当前会话不符");
+  expect(area.queryByText("其他成员的会话")).toBeNull();
+  wrong = false;
+  fireEvent.click(area.getByRole("button", { name: "重新读取会话日志" }));
+  const source = await area.findByText("导出表格");
+  expect(area.getByText("已完成")).toBeVisible();
+  expect(area.getByText("有操作失败")).toBeVisible();
+  expect(area.getByText("1 轮异常")).toBeVisible();
+  expect(area.getByText("2 轮 · 已记录 70 Token")).toBeVisible();
+  expect(request.mock.calls.some(([url]) => url === rounds)).toBe(false);
+  fireEvent.click(source);
+  expect(await area.findByRole("alert")).toHaveTextContent("轮次与当前会话不符");
+  expect(area.queryByText("核对原文")).toBeNull();
+  expect(area.queryByRole("button", { name: "定位消息" })).toBeNull();
+  foreign = false;
+  fireEvent.click(area.getByRole("button", { name: "重新读取会话轮次" }));
+  const list = await area.findByRole("list", { name: "会话轮次" });
+  expect(list).toHaveTextContent("核对原文");
+  expect(list.querySelector(".log-time")).toHaveAccessibleDescription(at);
+  fireEvent.click(within(list).getByRole("button", { name: "查看答复" }));
+  expect(jump).toHaveBeenCalledExactlyOnceWith({ ...scope, message_id: "reply" });
+  fireEvent.click(area.getByRole("button", { name: "更早的轮次" }));
+  expect(await area.findByRole("alert")).toHaveTextContent("轮次与当前会话不符");
+  expect(area.queryByRole("button", { name: "查看答复" })).toBeNull();
+  fireEvent.click(area.getByRole("button", { name: "回到第一页" }));
+  expect(await area.findByRole("button", { name: "查看答复" })).toBeVisible();
+  expect(request.mock.calls.filter(([url]) => url === rounds)).toHaveLength(3);
+});
 
 it("当前行完整进入视口才收起重复身份，键盘退出不改会话，读屏仍能核对归档和代次", async () => {
   let notify: (ratio: number) => void;
