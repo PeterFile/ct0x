@@ -539,6 +539,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }
 
   function onRecovered(write: Write, result: unknown) {
+    if (write.method === "POST" && /\/(delegations|handbacks)$/.test(write.path) && result) {
+      taskDrafts.clearCollaboration(write.path, write.body);
+    }
     if (write.method === "POST" && write.path.endsWith("/work-inputs") && result) taskDrafts.clearInput(write.path, write.body);
     if (write.path.endsWith("/answer") && result) clearSentAnswer(write.path, write.body as AnswerInput);
     if (write.path.endsWith("/messages") && result) clearSentDraft(write.path, write.body);

@@ -128,6 +128,17 @@ export function writeDetails(write: Write, context: JournalContext) {
       }
     }
     danger = true;
+  } else if (last === "delegations") {
+    action = "委派工作";
+    summary = field("question");
+    scope = "原协作成员　" + memberName(field("delegate_member_id"));
+    warning = "按原请求核对登记结果。若尚未登记，将按当前有效分派提交。";
+    if (!field("delegate_member_id") || !summary.trim()) blocked = "原协作成员或问题缺失，请返回任务核对。";
+  } else if (last === "handbacks") {
+    action = "回交协调员";
+    summary = field("report");
+    warning = "原请求只包含回交说明。若尚未登记，将按当前策略交给协调员，请先核对接收人。";
+    if (!summary.trim()) blocked = "缺少原回交说明，请返回任务核对。";
   } else if (last === "work-inputs") {
     warning = "正文将记入子区并排队交给负责人。" + (field("constraint") ? "修改约束还会更新版本、重新分派并通知成员。" : "");
     if (field("constraint")) scope = (input.constraint_mode === "replace" ? "替换约束　" : "追加约束　") + field("constraint");

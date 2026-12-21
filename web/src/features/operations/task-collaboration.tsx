@@ -2,12 +2,14 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../../Icon";
 import { useCatalog } from "../../api/queries";
 import type {
-  AgentRun, Attempt, DelegationInput, HandbackInput, Member, MemberToolName, Policy, ProviderStatus, RunState, TaskDetails, WorkDelegation, WorkReport,
+  AgentRun, Attempt, Member, MemberToolName, Policy, ProviderStatus, RunState, TaskDetails, WorkDelegation, WorkReport,
 } from "../../api/types";
 import {
-  channelPath, Data, Field, Form, id, memberOptions, Select, Submit, usePage, useRead, value, type PanelContext, type Write,
+  channelPath, Data, id, usePage, useRead, type PanelContext, type Write,
 } from "./shared";
 import { recipientNames } from "../chat/mentions";
+import { CollaborationForm } from "./CollaborationForm";
+import type { TaskDrafts } from "./task-draft";
 import { CollaborationRecord } from "./CollaborationRecord";
 
 function memberAllowsTool(member: Member, tool: MemberToolName) {
@@ -16,21 +18,6 @@ function memberAllowsTool(member: Member, tool: MemberToolName) {
 
 function terminatedDelegationOwnerState(state?: RunState) {
   return state === "aborted" || state === "aborted_after_crash" || state === "failed_reconciled";
-}
-
-function DelegationForm({ members, path, write }: { members: Member[]; path: string; write: Write }) {
-  const [memberID, setMemberID] = useState("");
-  const selected = members.some(member => member.id === memberID) ? memberID : "";
-  return <Form onSubmit={data => {
-    if (!selected) return;
-    const body: DelegationInput = { delegate_member_id: selected, question: value(data, "question") };
-    return write.send(path + "/delegations", "POST", body, "委派已登记。");
-  }}>
-    <Select label="协作成员" name="member" people={members} options={memberOptions(members)} placeholder="选择本任务的协作成员"
-      selected={selected} onChange={setMemberID} required />
-    <Field label="委派问题" name="question" multiline required />
-    <Submit label="委派工作" busy={write.busy} primary />
-  </Form>;
 }
 
 function useHistoryHeading(cursor?: string) {
@@ -49,7 +36,8 @@ function useHistoryHeading(cursor?: string) {
   return heading;
 }
 
-export function TaskCollaboration({ context, write, path, task, assigned }: {
+export function TaskCollaboration({ context, write, path, task, assigned, drafts, refreshing }: {
+  drafts: TaskDrafts; refreshing: boolean;
   context: PanelContext; write: Write; path: string; task: TaskDetails; assigned: boolean;
 }) {
   const [loaded, setLoaded] = useState(false);
@@ -62,13 +50,19 @@ export function TaskCollaboration({ context, write, path, task, assigned }: {
   const attemptPath = loaded && assigned && task.active_attempt_id ? path + "/attempts" : "";
   const attempts = useCatalog<Attempt>(attemptPath, context.revision, context.request);
   const currentAttempt = attempts.data?.find(attempt => attempt.id === task.active_attempt_id &&
+    attempt.project_id === task.project_id && attempt.channel_id === task.channel_id && attempt.task_id === task.id &&
     attempt.task_revision === task.revision && attempt.assignment_id === task.assignment?.id);
   const turnID = currentAttempt?.turn_id;
-  const ownerTurn = useRead<Pick<AgentRun, "member_id" | "task_id" | "state">>(context, turnID ? "/api/v1/me/agent-runs/" + id(turnID) : undefined);
+  const ownerTurn = useRead<Pick<AgentRun, "id" | "project_id" | "channel_id" | "member_id" | "task_id" | "state">>(context, turnID ? "/api/v1/me/agent-runs/" + id(turnID) : undefined);
   const owner = task.assignment?.member_id;
-  const scopeError = attempts.error || ownerTurn.error;
+  const turn = ownerTurn.data;
+  const mismatched = turn && (turn.task_id !== task.id || turn.member_id !== owner || turn.id !== turnID ||
+    turn.project_id !== task.project_id || turn.channel_id !== task.channel_id);
+  const scopeError = attempts.error ? "负责人执行记录读取失败：" + attempts.error :
+    ownerTurn.error ? "负责人轮次读取失败：" + ownerTurn.error : mismatched ? "轮次与当前任务或负责人不符。" : "";
   const scopeLoading = !!attemptPath && (!attempts.data || (!!turnID && !ownerTurn.data));
-  const hasOwnerTurn = assigned && Boolean(turnID) && ownerTurn.data?.task_id === task.id && ownerTurn.data.member_id === owner && !scopeError;
+  const hasOwnerTurn = assigned && !!turnID && !!turn && !scopeError &&
+    task.assignee_member_id === owner && context.members.some(member => member.id === owner && member.status === "active");
   const ownerFrozen = currentAttempt?.state === "unknown" || currentAttempt?.state === "cancel_requested" ||
     ownerTurn.data?.state === "unknown" || ownerTurn.data?.state === "cancel_requested";
   const delegationNeedsNewAttempt = assigned && !ownerFrozen &&
@@ -76,9 +70,9 @@ export function TaskCollaboration({ context, write, path, task, assigned }: {
   const policy = useRead<Pick<Policy, "coordinator_member_id" | "enabled" | "allow_preparation" | "discussion_budget">>(context,
     hasOwnerTurn ? channelPath(task) + "/policy" : undefined);
   const coordinatorID = policy.data?.coordinator_member_id;
-  const canHandBack = hasOwnerTurn && !ownerFrozen && !!coordinatorID && coordinatorID !== owner && context.members.some(member =>
+  const canHandBack = !context.readOnly && hasOwnerTurn && !ownerFrozen && !!coordinatorID && coordinatorID !== owner && context.members.some(member =>
     member.id === coordinatorID && member.status === "active" && !member.task_id);
-  const canDelegate = hasOwnerTurn && !ownerFrozen && !delegationNeedsNewAttempt && policy.data?.enabled === true &&
+  const canDelegate = !context.readOnly && hasOwnerTurn && !ownerFrozen && !delegationNeedsNewAttempt && policy.data?.enabled === true &&
     policy.data.allow_preparation === true && policy.data.discussion_budget > 0;
   const providersWithMCP = new Set<string>();
   for (const provider of providers.data ?? []) {
@@ -88,30 +82,44 @@ export function TaskCollaboration({ context, write, path, task, assigned }: {
     member.provider_id && providersWithMCP.has(member.provider_id) &&
     (!member.task_id || member.task_id === task.id) &&
     memberAllowsTool(member, "handback_work")) : [];
+  const frozen = currentAttempt?.state === "unknown" || turn?.state === "unknown" ? "待核对" : "取消中";
+  const checking = refreshing || (assigned && (scopeLoading || attempts.revision !== context.revision ||
+    ownerTurn.loading || policy.loading));
+  const authority = JSON.stringify([task.revision, task.mandate?.id, task.assignment?.id, owner, currentAttempt?.id, turnID]);
+  const eligibility = hasOwnerTurn && !context.readOnly && !ownerFrozen && !delegationNeedsNewAttempt && policy.data;
+  const restriction = !eligibility ? "" : !eligibility.enabled ? "当前策略未开启协作委派。" :
+    !eligibility.allow_preparation ? "当前策略不允许发起委派。" :
+    eligibility.discussion_budget <= 0 ? "讨论预算已用尽，不能发起委派。" :
+    providers.data && !delegateMembers.length ? "暂无具备回交能力的可用协作成员。" : "";
   const names = useMemo(() => recipientNames(context.members), [context.members]);
 
   return <details onToggle={event => { if (event.currentTarget.open) setLoaded(true); }}>
-    <summary><Icon name="members" size={16} />任务内协作</summary>
+    <summary><Icon name="members" size={16} /><span>任务内协作</span>
+      {ownerFrozen && <small className="collab-alert">{frozen}</small>}
+    </summary>
     {loaded && <div className="task-collab-body">
-      {!hasOwnerTurn && assigned && (
-        scopeError ? <p role="alert">{scopeError}</p> :
-        scopeLoading ? <p role="status">正在读取负责人的执行轮次…</p> :
-        !delegationNeedsNewAttempt && (task.status === "queued" || task.status === "running") &&
-          <p className="ui-callout" role="status">等待负责人开始执行。</p>
+      {!hasOwnerTurn && assigned && !ownerFrozen && (
+        scopeError ? <p role="alert">{scopeError} 仅可查阅历史记录。</p> :
+        scopeLoading ? <p role="status">正在读取负责人的本轮执行…</p> :
+        !delegationNeedsNewAttempt && (turnID || (attemptPath && !currentAttempt) ?
+          <p role="alert">无法核对当前分派或负责人，暂不能委派或回交。</p> :
+          (task.status === "queued" || task.status === "running") && <p role="status">等待负责人开始执行。</p>)
       )}
-      {hasOwnerTurn && ownerFrozen && <p className="ui-callout" data-tone="warning" role="status">负责人当前执行处于待对账或取消中，完成对账前不能发起委派或回交。</p>}
+      {ownerFrozen && <p role="status" className="collab-alert">负责人本轮执行{frozen}，暂不能委派或回交。</p>}
+      {policy.error && <p role="alert">未能核对委派和回交资格：{policy.error}</p>}
       <section aria-label="任务委派">
         <h4 ref={delegationHeading} tabIndex={-1}>委派</h4>
-        {delegationNeedsNewAttempt && <p className="ui-callout" data-tone="warning" role="status">负责人当前执行已结束，需开始新的执行才能发起委派。</p>}
+        {delegationNeedsNewAttempt && <p className="ui-callout" data-tone="warning" role="status">负责人当前执行已结束，需在「执行记录与工作树」开始新的执行才能发起委派。</p>}
         <Data {...delegations} label="委派记录">
           {delegations.data?.items.length ? delegations.data.items.map(item =>
             <CollaborationRecord key={item.id} item={item} names={names} revision={task.revision} />) :
             <p className="muted">本页没有委派记录</p>}
           {delegations.controls}
         </Data>
-        {canDelegate && providers.error && <p role="alert">{providers.error}</p>}
-        {delegateMembers.length > 0 &&
-          <DelegationForm key={turnID} members={delegateMembers} path={path} write={write} />}
+        {canDelegate && providers.error && <p role="alert">暂时无法核对协作成员：{providers.error}</p>}
+        {restriction && <p className="muted">{restriction}</p>}
+        <CollaborationForm members={delegateMembers} path={path} names={names} drafts={drafts} write={write}
+          authority={authority} checking={checking || providers.loading} onSent={delegations.first} />
       </section>
       <section aria-label="报告与回交">
         <h4 ref={reportHeading} tabIndex={-1}>报告与回交</h4>
@@ -121,14 +129,8 @@ export function TaskCollaboration({ context, write, path, task, assigned }: {
             <p className="muted">本页没有报告或回交记录</p>}
           {reports.controls}
         </Data>
-        {policy.error && <p role="alert">{policy.error}</p>}
-        {canHandBack && <Form key={turnID} onSubmit={data => {
-          const body: HandbackInput = { report: value(data, "report") };
-          return write.send(path + "/handbacks", "POST", body, "工作已回交。");
-        }}>
-          <Field label="回交说明" name="report" multiline required />
-          <Submit label="回交协调员" busy={write.busy} primary />
-        </Form>}
+        <CollaborationForm coordinator={canHandBack ? coordinatorID : ""} path={path} names={names} drafts={drafts} write={write}
+          authority={JSON.stringify([authority, coordinatorID])} checking={checking} onSent={reports.first} />
       </section>
     </div>}
   </details>;

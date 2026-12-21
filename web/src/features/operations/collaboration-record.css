@@ -56,3 +56,16 @@
   min-height: 24px;
   padding: 2px 0;
 }
+.ops .task-collab-body .collab-open {
+  min-height: 28px;
+  padding-inline: 0;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: var(--text-small);
+}
+.collab-alert { color: var(--color-warning); font-size: var(--text-compact); }
+.collab-form fieldset { padding: 0; margin: 0; min-inline-size: 0; border: 0; }
+.collab-form p { color: var(--color-secondary); font-size: var(--text-compact); }
+.collab-form [role=status] .button-link { margin-inline-start: 6px; }
+.collab-form .button-row { justify-content: flex-start; }
