@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Icon } from "../../Icon";
-import { changeLabels, Patch } from "../changes/Patch";
+import { changeLabels } from "../changes/Patch";
 import { query } from "../../api/client";
-import type { WorktreeApplyInput, WorktreeApplyResult, WorktreeDiffFile, WorktreeDiffPage, WorktreePreview, WorktreeThreeWayPlan } from "../../api/types";
-import { errorText, failure, useRead, type PanelContext, type Write } from "./shared";
+import type { WorktreeApplyInput, WorktreeApplyResult, WorktreePreview, WorktreeThreeWayPlan } from "../../api/types";
+import { errorText, failure, type PanelContext, type Write } from "./shared";
+import { WorktreeFileDiff } from "./WorktreeFileDiff";
 import "./worktree-review.css";
 
 const conflictLabels: Record<string, string> = {
@@ -29,32 +30,8 @@ function branchName(branch: string) {
   return branch.replace(/^refs\/heads\//, "");
 }
 
-function FileDiff({ path, file, context, conflict = false }: {
-  path: string; file: Pick<WorktreeDiffFile, "path" | "old_path">; context: PanelContext; conflict?: boolean;
-}) {
-  const [cursors, setCursors] = useState([""]);
-  const cursor = cursors.at(-1);
-  const { data, error } = useRead<WorktreeDiffPage>({ ...context, revision: 0 }, query(path, { cursor }));
-
-  const label = conflict ? "冲突差异" : "文件差异";
-  return <div className="worktree-review-diff" role="region" aria-label={label} tabIndex={0}>
-    <h3>{file.path}</h3>
-    {file.old_path && <p>原文件 <code>{file.old_path}</code></p>}
-    {error && <p role="alert">{error}</p>}
-    {!data && !error && <p role="status">正在读取{label}…</p>}
-    {data && <Patch data={data} />}
-    {(cursors.length > 1 || data?.next_cursor) && <div className="worktree-review-pages button-row">
-      {cursors.length > 1 && <button type="button" onClick={() => setCursors(previous => previous.slice(0, -1))}>上一段差异</button>}
-      {data?.next_cursor ? <button type="button" onClick={() => {
-        const next = data.next_cursor;
-        if (next !== undefined) setCursors(previous => [...previous, next]);
-      }}>下一段差异</button> : null}
-    </div>}
-  </div>;
-}
-
-type Props = { endpoint: string; running: boolean; context: PanelContext; write: Write; onClose: () => void };
-type Preview = { data?: WorktreePreview; error?: string };
+type Props = { taskTitle: string; endpoint: string; running: boolean; context: PanelContext; write: Write; onClose: () => void };
+type Preview = { refreshing?: boolean; data?: WorktreePreview; error?: string };
 type MergePreview = { path: string; data: WorktreeThreeWayPlan; error?: never } | { path: string; data?: never; error: string };
 type Confirmation = {
   source: string;
@@ -66,7 +43,7 @@ type Confirmation = {
   email: string;
 };
 
-export default function WorktreeReviewDialog({ endpoint, running, context, write, onClose }: Props) {
+export default function WorktreeReviewDialog({ taskTitle, endpoint, running, context, write, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const copyRequest = useRef<AbortController>(undefined);
   const title = useId();
@@ -112,16 +89,17 @@ export default function WorktreeReviewDialog({ endpoint, running, context, write
   const files = current?.files ?? [];
   const selected = files.find(file => file.key === chosen) ?? files[0];
   const applied = appliedBranch !== undefined || current?.applied;
-  const patchURL = !applied && (selected || fileStarts.length > 1) && current?.revision && !preview.error
+  const stale = !!preview.error || !!preview.refreshing;
+  const patchURL = !applied && !current?.reconcile_needed && (selected || fileStarts.length > 1) && current?.revision && !stale
     ? query(endpoint + "/worktree/patch", { revision: current.revision })
     : undefined;
   useEffect(() => () => copyRequest.current?.abort(), [patchURL]);
 
   const reconcileNeeded = current?.reconcile_needed && !applied;
-  const reconcileRevision = reconcileNeeded && !preview.error ? current.revision : undefined;
+  const reconcileRevision = reconcileNeeded && !stale ? current.revision : undefined;
   const matches = !!confirming && confirming.revision === current?.revision && confirming.source === current.branch;
   const canApply = current?.apply_allowed && !!current.branch && !!current.revision && !!files.length &&
-    !preview.error && !applied && !reconcileNeeded;
+    !stale && !applied && !reconcileNeeded;
   const mergePath = canApply && matches && confirming.mode === "three_way"
     ? query(endpoint + "/worktree/three-way", { revision: confirming.revision }) : undefined;
   const merge = mergePath && mergePreview?.path === mergePath ? mergePreview.data : undefined;
@@ -152,7 +130,7 @@ export default function WorktreeReviewDialog({ endpoint, running, context, write
   }
 
   function reload() {
-    setPreview({});
+    setPreview(previous => ({ data: previous.data, refreshing: true }));
     setMergePreview(undefined);
     setChosenConflict(undefined);
     setCopyState("");
@@ -224,14 +202,24 @@ export default function WorktreeReviewDialog({ endpoint, running, context, write
     }
   }
 
-  return <dialog ref={dialog} className="ui-dialog worktree-review" aria-labelledby={title} onClose={onClose}
+  return <dialog ref={dialog} className="ui-dialog worktree-review worktree-review-task" aria-labelledby={title} onClose={onClose}
     onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}
-    onKeyDown={event => { if (event.key === "Escape") event.stopPropagation(); }}>
+    onKeyDown={event => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) event.preventDefault();
+    }}>
     <div className="worktree-review-layout">
       <header className="ui-dialog-header worktree-review-header">
         <div>
-          <h2 id={title}><Icon name="folder" size={20} /> 审阅工作树变更</h2>
-          {current?.branch && <p>{applied ? "合入分支" : "源分支"} <code>{branchName(appliedBranch ?? current.branch)}</code></p>}
+          <div className="worktree-review-title">
+            <h2 id={title}>审阅工作树变更</h2>
+            <span>{taskTitle}</span>
+          </div>
+          {current?.branch && <p>
+            {applied ? "合入分支" : reconcileNeeded ? "待核对目标分支" : "源分支"} <code>{branchName(appliedBranch ?? current.branch)}</code>
+            {running && !applied && !reconcileNeeded && <span> · 执行中，预览会更新</span>}
+          </p>}
         </div>
         <button type="button" className="icon-button" aria-label="关闭审阅" data-tip="关闭审阅" onClick={() => dialog.current?.close()}>
           <Icon name="close" size={16} />
@@ -250,11 +238,12 @@ export default function WorktreeReviewDialog({ endpoint, running, context, write
               </li>)}
             </ul>
           </nav>
-          <FileDiff key={`${merge.version}:${selectedConflict.key}`} file={selectedConflict} context={context} conflict
+          <WorktreeFileDiff key={"conflict:" + selectedConflict.key} file={selectedConflict} context={context} conflict
             path={query(endpoint + "/worktree/three-way/diff", { revision: current.revision, version: merge.version, file: selectedConflict.key })} />
         </> : current && !applied && !reconcileNeeded && (files.length > 0 || fileStarts.length > 1) && <>
           <nav aria-label="变更文件" className="worktree-review-files">
             <h3>变更文件</h3>
+            {chosen && selected && chosen !== selected.key && <p role="status">已改为显示本页首个文件。</p>}
             <ul>
               {files.map(file => <li key={file.key}>
                 <button type="button" aria-pressed={file === selected} onClick={() => setChosen(file.key)}>
@@ -263,27 +252,38 @@ export default function WorktreeReviewDialog({ endpoint, running, context, write
                 </button>
               </li>)}
             </ul>
-            {(fileStarts.length > 1 || current.next_file) && <div className="worktree-review-file-pages button-row">
+            {(fileStarts.length > 1 || !!current.next_file) && <div className="worktree-review-file-pages button-row">
               {fileStarts.length > 1 && <button type="button" className="button-ghost" onClick={() => {
+                setChosen(undefined);
                 setPreview({});
                 setFileStarts(previous => previous.slice(0, -1));
               }}>上一页文件</button>}
-              {current.next_file ? <button type="button" className="button-ghost" onClick={() => {
-                const next = current.next_file;
-                setPreview({});
-                if (next !== undefined) setFileStarts(previous => [...previous, next]);
-              }}>下一页文件</button> : null}
+              {current.next_file && !fileStarts.includes(current.next_file) ? <>
+                <span className="muted">还有其他变更</span>
+                <button type="button" className="button-ghost" onClick={() => {
+                  const next = current.next_file;
+                  setChosen(undefined);
+                  setPreview({});
+                  if (next !== undefined) setFileStarts(previous => [...previous, next]);
+                }}>下一页文件</button>
+              </> : null}
             </div>}
           </nav>
-          {selected && <FileDiff key={`${current.revision}:${selected.key}`} file={selected} context={context}
+          {selected && <WorktreeFileDiff key={selected.key} file={selected} context={context}
             path={query(endpoint + "/worktree/file", { revision: current.revision, key: selected.key })} />}
         </>}
         {!current && !preview.error && <p className="worktree-review-notice" role="status">正在读取工作树变更…</p>}
         {current && files.length === 0 && !preview.error && !reconcileNeeded && !applied &&
-          <p className="worktree-review-notice">当前页没有文件变更。</p>}
+          <p className="worktree-review-notice" role="status">当前页没有文件变更。</p>}
       </div>
       <footer className="worktree-review-footer">
-        {preview.error && <p role="alert">{preview.error}</p>}
+        {preview.refreshing && current && <p role="status">正在更新变更，仍显示上次预览…</p>}
+        {preview.error && <p role="alert">{current ? "变更更新失败，仍显示上次预览：" : "读取工作树变更失败："}{preview.error}</p>}
+        {preview.error && !current && fileStarts.length > 1 &&
+          <button type="button" className="button-link" onClick={() => {
+            setPreview({});
+            setFileStarts(previous => previous.slice(0, -1));
+          }}>上一页文件</button>}
         {applyError && <p role="alert">{applyError}</p>}
         {copyState && <p role="status">{copyState}</p>}
         {current && confirming && !matches && !applyError && !reconcileNeeded &&
@@ -316,10 +316,10 @@ export default function WorktreeReviewDialog({ endpoint, running, context, write
               onChange={event => setConfirming({ ...confirming, message: event.currentTarget.value })} /></label>
           </>}
         </div>}
-        {current && !canApply && !applied && !reconcileNeeded && (current.apply_reason || !!files.length) && !preview.error &&
+        {current && !canApply && !applied && !reconcileNeeded && (current.apply_reason || !!files.length) && !stale &&
           <p>{current.apply_reason || (running ? "执行结束后可确认是否合回。" : "当前变更暂不能合回。")}</p>}
         <div className="button-row">
-          <button type="button" className="button-ghost" onClick={reload} disabled={write.busy}>重新读取变更</button>
+          <button type="button" className="button-ghost" onClick={reload} disabled={write.busy || preview.refreshing}>重新读取变更</button>
           {patchURL && !applied && <>
             <a className="worktree-patch-download" href={patchURL} download="worktree.patch">导出 .patch</a>
             <button type="button" className="button-secondary" onClick={() => void copyPatch()} disabled={copying}><Icon name="copy" size={16} /> {copying ? "正在复制…" : "复制补丁"}</button>

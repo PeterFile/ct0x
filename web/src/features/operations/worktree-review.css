@@ -220,3 +220,83 @@
   .worktree-review-footer > .button-row { bottom: -10px; margin-inline: -12px; padding: 8px 12px; }
   .worktree-review-footer .worktree-commit-message textarea { min-height: 3rem; }
 }
+
+.worktree-review-task .worktree-review-header {
+  padding: 10px 16px;
+  background: var(--color-panel);
+}
+.worktree-review-task .worktree-review-header > div {
+  min-width: 0;
+  overflow: auto;
+  max-block-size: 18dvh;
+  overflow-wrap: anywhere;
+}
+.worktree-review-title { display: flex; align-items: baseline; gap: 2px 12px; flex-wrap: wrap; }
+.worktree-review-title h2 { font-size: var(--text-body); }
+.worktree-review-title span { color: var(--color-secondary); font-size: var(--text-small); }
+.worktree-review-task .worktree-review-header p { max-height: none; margin-top: 2px; font-size: var(--text-compact); }
+.worktree-review-task :is(.worktree-review-header, .worktree-file-heading) code {
+  font: var(--text-compact)/var(--leading-body) var(--font-mono);
+  color: var(--color-secondary);
+  white-space: pre-wrap;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.worktree-review-task .worktree-review-files {
+  grid-template-columns: minmax(0, 1fr);
+  overscroll-behavior: contain;
+  padding: 10px 8px;
+}
+.worktree-review-task .worktree-review-files :is(h3, p) { padding-inline: 8px; margin: 0; }
+.worktree-review-task .worktree-review-files p { font-size: var(--text-compact); color: var(--color-secondary); }
+.worktree-review-task .worktree-review-files li button { min-height: 32px; }
+.worktree-review-task .worktree-review-files li button small { max-width: 46%; }
+.worktree-review-task .worktree-review-files li button span { white-space: pre-wrap; }
+.worktree-review-task .worktree-review-files li button[aria-pressed=true] { box-shadow: inset 2px 0 var(--color-accent); }
+.worktree-review-task .worktree-review-diff { min-height: 0; overscroll-behavior: contain; }
+.worktree-file-heading {
+  position: sticky;
+  inset: 0 auto auto 0;
+  z-index: 2;
+  padding: 8px 14px;
+  max-block-size: 38%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border-bottom: var(--border-rule);
+  background: var(--color-panel);
+}
+.worktree-file-heading h3 {
+  position: static;
+  padding: 0;
+  white-space: pre-wrap;
+  border: none;
+  font-weight: var(--weight-medium);
+  color: var(--color-heading);
+}
+.worktree-file-heading p {
+  margin: 2px 0 0;
+  font-size: var(--text-compact);
+  color: var(--color-muted);
+}
+.worktree-file-heading h3 span { color: var(--color-danger); }
+.worktree-review-task .worktree-review-diff .diff { inline-size: max-content; }
+.worktree-review-task .worktree-review-diff .diff-code { white-space: pre; overflow-wrap: normal; }
+.worktree-review-task :is(.worktree-review-file-pages, .worktree-review-pages) {
+  position: sticky;
+  left: 0;
+  font-size: var(--text-compact);
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.worktree-review-task .worktree-review-pages button { font-size: var(--text-compact); }
+.worktree-review-task [role=alert] { color: var(--color-danger); overflow-wrap: anywhere; }
+@media (max-width: 46rem) {
+  .worktree-review-task .worktree-review-header { padding: 8px 12px; }
+  .worktree-review-task .worktree-review-files { padding-block: 6px; gap: 4px; max-block-size: 19dvh; }
+  .worktree-review-task .worktree-review-body { grid-template-rows: minmax(0, max-content) minmax(0, 1fr); }
+  .worktree-review-task .worktree-review-body:has(.worktree-review-files) { grid-template-rows: fit-content(min(19dvh, 39%)) minmax(0, 1fr); }
+}
+@media (forced-colors: active) {
+  .worktree-review-task .worktree-review-files li button[aria-pressed=true] { border-inline-start: 3px solid Highlight; }
+}

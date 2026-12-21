@@ -278,6 +278,32 @@ describe("运维面板出站请求", () => {
     expect(dialog.queryByRole("button", { name: "确认合回" })).toBeNull();
   });
 
+  it("刷新失败时保留选中的旧差异并停用版本操作，重新读取后仍核对同一文件", async () => {
+    let unavailable = false;
+    const preview = { ...advancedPreview };
+    const { dialog, endpoint } = await openWorktreeReview(() => {
+      if (unavailable) throw { status: 503, problem: { message: "当前执行不可用。" } };
+      return preview;
+    }, vi.fn());
+    expect(await dialog.findByText("修复导出")).toBeVisible();
+    fireEvent.click(await dialog.findByRole("button", { name: /notes\.txt/ }));
+    await dialog.findByText("updated note");
+    unavailable = true;
+    fireEvent.click(dialog.getByRole("button", { name: "重新读取变更" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent("变更更新失败，仍显示上次预览：当前执行不可用。");
+    expect(dialog.getByText("updated note")).toBeVisible();
+    expect(dialog.queryByRole("button", { name: "合回分支" })).toBeNull();
+    expect(dialog.queryByRole("button", { name: "复制补丁" })).toBeNull();
+    expect(dialog.queryByRole("link", { name: "导出 .patch" })).toBeNull();
+    unavailable = false;
+    preview.revision = "fresh";
+    preview.patch = worktreePatch.replace("updated note", "current note");
+    fireEvent.click(dialog.getByRole("button", { name: "重新读取变更" }));
+    expect(await dialog.findByText("current note")).toBeVisible();
+    expect(dialog.getByRole("button", { name: /notes\.txt/ })).toHaveAttribute("aria-pressed", "true");
+    expect(dialog.getByRole("link", { name: "导出 .patch" })).toHaveAttribute("href", endpoint + "/worktree/patch?revision=fresh");
+  });
+
   it("合回条件冲突后重新读差异并要求用户重新确认", async () => {
     const preview = { branch: "master", revision: "previous-preview", patch: worktreePatch, apply_allowed: true, applied: false };
     const { request, endpoint, dialog } = await openWorktreeReview(() => ({ ...preview }), options => {
