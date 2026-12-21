@@ -9,6 +9,8 @@ type Workspace = {
   register: (entry: Entry) => () => void;
   choose: (entry: Entry) => void;
   locate: (item: Decision) => void;
+  saving: ReadonlySet<string>;
+  setSaving: (key: string, active: boolean) => void;
 };
 
 const AnswerContext = createContext<Workspace | null>(null);
@@ -24,13 +26,22 @@ export function AnswerWorkspace({ children, locate }: { children: ReactNode; loc
   const [entries, setEntries] = useState<Entry[]>([]);
   const [selected, setSelected] = useState<Entry>();
   const [dialogSelection, setDialogSelection] = useState<Entry>();
+  const [saving, updateSaving] = useState(new Set<string>());
+  const setSaving = useCallback((key: string, active: boolean) => {
+    updateSaving(items => {
+      const next = new Set(items);
+      if (active) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
   const register = useCallback((entry: Entry) => {
     setEntries(items => [...items, entry]);
     return () => setEntries(items => items.filter(item => item.id !== entry.id));
   }, []);
   const choose = useCallback((entry: Entry) => {
-    if (foreground(entry.place)) setDialogSelection(entry);
-    else setSelected(entry);
+    const select = foreground(entry.place) ? setDialogSelection : setSelected;
+    select(previous => previous?.id === entry.id && previous.key === entry.key ? previous : entry);
   }, []);
   const front = entries.some(item => foreground(item.place));
   const relevant = entries.filter(item => foreground(item.place) === front);
@@ -39,10 +50,10 @@ export function AnswerWorkspace({ children, locate }: { children: ReactNode; loc
     ?? relevant.find(item => item.key === preferred?.key)
     ?? relevant.reduce<Entry | undefined>((best, item) =>
       !best || priority[item.place] > priority[best.place] ? item : best, undefined);
-  return <AnswerContext.Provider value={{ current, register, choose, locate }}>{children}</AnswerContext.Provider>;
+  return <AnswerContext.Provider value={{ current, register, choose, locate, saving, setSaving }}>{children}</AnswerContext.Provider>;
 }
 
-export function useAnswerPlace(decision: Decision, place: AnswerPlace, ref: RefObject<HTMLElement | null>, focused?: boolean) {
+export function useAnswerPlace(decision: Decision, place: AnswerPlace, ref: RefObject<HTMLElement | null>, focused: boolean | undefined, open: boolean) {
   const workspace = useContext(AnswerContext);
   const register = workspace?.register;
   const choose = workspace?.choose;
@@ -50,7 +61,6 @@ export function useAnswerPlace(decision: Decision, place: AnswerPlace, ref: RefO
   const key = answerDraftKey(decision);
   const active = !workspace || workspace.current?.id === id;
   const transfer = useRef(false);
-  const open = decision.status === "open";
 
   useLayoutEffect(() => {
     const node = ref.current;
@@ -87,6 +97,8 @@ export function useAnswerPlace(decision: Decision, place: AnswerPlace, ref: RefO
 
   return {
     active,
+    saving: workspace?.saving.has(key) ?? false,
+    setSaving: (saving: boolean) => workspace?.setSaving(key, saving),
     duplicate: workspace?.current?.key === key,
     locate: workspace && decision.channel_id && decision.source_message_id ? () => workspace.locate(decision) : undefined,
     retain: () => {

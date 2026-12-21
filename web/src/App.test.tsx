@@ -1685,7 +1685,11 @@ it("同版答复等待回执时只计入写入待确认，旧版写入不遮挡�
   fireEvent.click(screen.getByRole("button", { name: "收件箱" }));
   const cards = await within(screen.getByRole("dialog", { name: "收件箱" })).findAllByRole("article");
   expect(within(cards.find(c => c.textContent?.includes("支付"))!).getByRole("button", { name: "重试原答复" })).toBeEnabled();
-  expect(within(cards.find(c => c.textContent?.includes("结算"))!).getByRole("button", { name: "提交答复" })).toBeVisible();
+  const current = within(cards.find(c => c.textContent?.includes("结算"))!);
+  expect(current.queryByRole("button", { name: "重试原答复" })).toBeNull();
+  fireEvent.click(current.getByRole("button", { name: "作答" }));
+  expect(current.getByRole("button", { name: "提交答复" })).toBeVisible();
+  expect(within(cards.find(c => c.textContent?.includes("支付"))!).getByRole("button", { name: "核对原答复" })).toBeEnabled();
 });
 
 it("无待确认写入时只保留设置中的核对入口，工作区仅一个关闭操作并归还焦点", async () => {

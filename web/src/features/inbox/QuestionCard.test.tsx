@@ -81,7 +81,9 @@ it("同一版本在多个入口同步，中文输入法确认不提交，换版�
   expect(first.getByRole("textbox", { name: "回复全部问题" })).toHaveValue("只看工作日");
   fireEvent.click(first.getByRole("button", { name: "提交答复" }));
   expect(send.mock.calls[0][1].body).toEqual({ version: 3, text: "只看工作日" });
-  await screen.findByText("答复已保存 · 只看工作日");
+  expect(await first.findByText("答复已保存 · 只看工作日")).toBeVisible();
+  expect(second.getByText("答复已保存 · 只看工作日")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "提交答复" })).toBeNull();
   view.rerender(<DecisionCard key="new" decision={{ ...item, version: 4 }} onAnswer={vi.fn()} />);
   expect(button("下一题")).toBeDisabled();
 });

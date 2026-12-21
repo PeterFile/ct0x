@@ -69,7 +69,6 @@ export function DecisionCard({ decision, members, inline, focused, place = "list
   const localKey = answerDraftKey(decision);
   const [draft, setDraft] = useState(() => readDraft(localKey, decision));
   const card = useRef<HTMLElement>(null);
-  const editor = useAnswerPlace(decision, place, card, focused);
   useLayoutEffect(() => {
     const synchronize = (event: Event) => {
       if (event instanceof CustomEvent && event.detail?.status === "answered" && event.detail.id === decision.id &&
@@ -79,7 +78,7 @@ export function DecisionCard({ decision, members, inline, focused, place = "list
     window.addEventListener(localKey, synchronize);
     return () => window.removeEventListener(localKey, synchronize);
   }, [localKey, decision]);
-  const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState("");
   const [choosing, setChoosing] = useState(false);
   const [saved, setSaved] = useState<Decision>();
@@ -105,6 +104,8 @@ export function DecisionCard({ decision, members, inline, focused, place = "list
   const text = draft.text.trim();
   const canAnswer = !!(text || selectedOption || chosenMember);
   const answered = receipt.status === "answered";
+  const editor = useAnswerPlace(decision, place, card, focused, receipt.status === "open" && !expired && !invalid);
+  const busy = sending || editor.saving;
   const authorId = decision.author_member_id;
   const kind = authorId === "user" ? "user" : !authorId || authorId === "platform" ? "system" : "member";
   const author = kind === "system" ? "平台" : kind === "user" ? "你" :
@@ -135,7 +136,8 @@ export function DecisionCard({ decision, members, inline, focused, place = "list
 
   async function sendAnswer(body: AnswerInput) {
     if (!editor.active || busy || receipt.status !== "open" || invalid || !(deadline > Date.now())) return;
-    setBusy(true);
+    setSending(true);
+    editor.setSaving(true);
     setFailure("");
     try {
       const result = await send<Decision>(path, { method: "POST", key: pending?.key, body });
@@ -154,7 +156,10 @@ export function DecisionCard({ decision, members, inline, focused, place = "list
         if (cardKind === "question") setInvalid(true);
         onAnswer(undefined, "本次答复未生效，请核对最新事项和已答回执。" + errorText(error));
       }
-    } finally { setBusy(false); }
+    } finally {
+      setSending(false);
+      editor.setSaving(false);
+    }
   }
 
   const source = (origin || onOrigin) && <header className="decision-origin">
@@ -173,12 +178,13 @@ export function DecisionCard({ decision, members, inline, focused, place = "list
     return <Card ref={card} tabIndex={-1} className="decision-card decision-compact">
       {!inline && source}
       <div className="decision-compact-row">
-        <span className="decision-compact-author">{author}</span>
+        {place !== "channel" && place !== "subarea" && <span className="decision-compact-author">{author}</span>}
         <strong>{question.text}</strong>
         <span className="decision-compact-state">{state}</span>
       </div>
       <div className="decision-compact-actions">
-        {editor.locate && !onOriginal && place !== "popover" && <button type="button" className="button-link" onClick={editor.locate}>定位原题</button>}
+        {editor.locate && !onOriginal && (place === "task" || place === "list" || place === "summary") &&
+          <button type="button" className="button-link" onClick={editor.locate}>定位原题</button>}
         <button type="button" className="button-link" disabled={busy} onClick={editor.edit}>
           {pending ? "核对原答复" : editor.duplicate ? "在此作答" : "作答"}
         </button>
@@ -186,7 +192,7 @@ export function DecisionCard({ decision, members, inline, focused, place = "list
       {failure && <p role="alert">{failure}</p>}
     </Card>;
   }
-  if (cardKind === "question" && !answered) return <Card className="decision-card question-card" ref={card} tabIndex={-1}>
+  if (cardKind === "question" && !answered) return <Card className="decision-card question-card" ref={card} tabIndex={-1} onFocusCapture={editor.retain}>
     {!inline && source}
     {!inline && <div className="decision-author">
       <Avatar id={authorId || decision.id} kind={kind} size={24} />
@@ -216,7 +222,7 @@ export function DecisionCard({ decision, members, inline, focused, place = "list
         ]} />
       </div>}
       {expired && !answered && <p role="status">问题已过期，无法作答。</p>}
-      {receipt.status === "open" && !expired && <form className="ws-form decision-form" onSubmit={event => { event.preventDefault(); void answer(); }}>
+      {receipt.status === "open" && !expired && <form className="ws-form decision-form" onFocusCapture={editor.retain} onSubmit={event => { event.preventDefault(); void answer(); }}>
         {!!question.options?.length && <fieldset><legend>选项</legend>
           {question.options.map((option, index) => unavailable.has(index) ? null : <label key={index} className="decision-option">
             <input type="radio" disabled={busy || !!pending} name="option" checked={optionIndex === index} onChange={() => update({ ...draft, option: String(index), member: "" })} />
