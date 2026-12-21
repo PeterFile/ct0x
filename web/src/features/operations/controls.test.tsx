@@ -263,7 +263,7 @@ it("成员搜索区分同名同后缀，勾选独立于高亮，回到下拉框�
 it("已选人不可用时不误选同名替代项，无匹配与候选失效分别提示", () => {
   const change = vi.fn();
   render(<Select label="负责成员" name="owner" people={[editor]} selected="other"
-    placeholder="频道默认接话人" options={[["other", "原成员不可用"], [editor.id, editor.name]]} onChange={change} />);
+    placeholder="频道默认接话人" options={[["other", "原成员不可用"], ...memberOptions([editor])]} onChange={change} />);
   fireEvent.click(screen.getByRole("button", { name: "搜索负责成员" }));
   const input = screen.getByRole("combobox", { name: "搜索负责成员" });
   expect(input).not.toHaveAttribute("aria-activedescendant");
