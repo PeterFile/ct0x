@@ -224,6 +224,7 @@ type Reader interface {
 	TurnHasAdditionalInput(ID) (bool, error)
 	LastDeliveryTurn(Scope, ID) (Turn, error)
 	Turn(ID) (Turn, error)
+	TurnRoute(ID) (ExecutionRoute, error)
 	ActiveTurns() ([]Turn, error)
 	HasRetiredExecution(Scope, ID) (bool, error)
 	Terminal(Scope, ID) (TerminalRun, error)
@@ -339,6 +340,7 @@ type Transaction interface {
 	SaveSession(Session) error
 	MarkInterruptedCompactions(time.Time, string) error
 	InsertTurn(Turn) error
+	SaveTurnRoute(ID, ExecutionRoute) error
 	InsertRunChanges(RunChanges) error
 	InsertTurnWakeup(ID, ID) error
 	UpdateTurn(Turn, string) error

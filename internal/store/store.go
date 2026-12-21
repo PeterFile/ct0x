@@ -152,6 +152,9 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	if _, err := writeDB.Exec(taskStateIndexes); err != nil {
 		return nil, storeError("初始化任务状态索引失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}
+	if _, err := writeDB.Exec(turnRouteSchema); err != nil {
+		return nil, storeError("初始化执行路线失败", errors.Join(err, readDB.Close(), writeDB.Close()))
+	}
 	if _, err := writeDB.Exec(replyStepIndexes); err != nil {
 		return nil, storeError("初始化回复步骤索引失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}

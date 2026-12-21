@@ -35,7 +35,8 @@ const (
 )
 
 type Session struct {
-	ID ID `json:"id"`
+	Route ExecutionRoute `json:"-"`
+	ID    ID             `json:"id"`
 	Scope
 	TaskID                    ID              `json:"task_id,omitempty"`
 	Generation                int64           `json:"generation"`

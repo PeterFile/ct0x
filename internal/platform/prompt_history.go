@@ -411,7 +411,7 @@ func rotateRunSession(tx domain.Transaction, events *[]domain.Event, job run, su
 	at := now()
 	old := job.session
 	fresh := domain.Session{ID: newID(), Scope: old.Scope, MemberID: old.MemberID, TaskID: old.TaskID,
-		ProviderID: old.ProviderID, Generation: old.Generation + 1, ResumedFromID: old.ID,
+		ProviderID: job.route.ProviderID, Route: job.route, Generation: old.Generation + 1, ResumedFromID: old.ID,
 		CompactionState: domain.CompactionIdle, CreatedAt: at, UpdatedAt: at}
 	if err := saveReplacementSummary(&fresh, summary); err != nil {
 		return fresh, err
