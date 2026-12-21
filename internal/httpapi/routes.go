@@ -54,17 +54,17 @@ func restRoutes(s domain.Service) []Route {
 		}, m domain.Mutation) (domain.QuotaReport, error) {
 			return s.DismissQuotaAlert(q.ctx, body.ID, m)
 		})),
-		usageRoute(s),
-		read("/api/v1/me/budgets", "", func(q request) (domain.BudgetReport, error) {
+		localAccountRoute(usageRoute(s)),
+		localAccountRoute(read("/api/v1/me/budgets", "", func(q request) (domain.BudgetReport, error) {
 			return s.Budgets(q.ctx)
-		}),
-		read("/api/v1/me/budgets/targets", "scope q", func(q request) (domain.Page[domain.BudgetTarget], error) {
+		})),
+		localAccountRoute(read("/api/v1/me/budgets/targets", "scope q", func(q request) (domain.Page[domain.BudgetTarget], error) {
 			return s.BudgetTargets(q.ctx, domain.BudgetScope(q.query.Get("scope")), q.query.Get("q"))
-		}),
-		change(http.MethodPut, "/api/v1/me/budgets", "", http.StatusOK, func(q request, body domain.BudgetConfig, m domain.Mutation) (domain.BudgetReport, error) {
+		})),
+		localAccountRoute(change(http.MethodPut, "/api/v1/me/budgets", "", http.StatusOK, func(q request, body domain.BudgetConfig, m domain.Mutation) (domain.BudgetReport, error) {
 			return s.SaveBudgets(q.ctx, body, m)
-		}),
-		change(http.MethodPost, "/api/v1/me/budgets/settle", "", http.StatusOK, func(q request, body struct {
+		})),
+		localAccountRoute(change(http.MethodPost, "/api/v1/me/budgets/settle", "", http.StatusOK, func(q request, body struct {
 			TurnID    domain.ID `json:"turn_id"`
 			ActualUSD *float64  `json:"actual_usd"`
 		}, m domain.Mutation) (domain.BudgetReport, error) {
@@ -72,7 +72,7 @@ func restRoutes(s domain.Service) []Route {
 				return domain.BudgetReport{}, domain.Invalid
 			}
 			return s.SettleBudget(q.ctx, body.TurnID, *body.ActualUSD, m)
-		}),
+		})),
 		read("/api/v1/workspace", "", func(q request) (domain.Workspace, error) {
 			return s.Workspace(q.ctx)
 		}),
@@ -94,9 +94,9 @@ func restRoutes(s domain.Service) []Route {
 		read("/api/v1/skills/{skill}", scopeFields, func(q request) (domain.SkillSnapshot, error) {
 			return s.Skill(q.ctx, q.scope, q.id("skill"))
 		}),
-		read("/api/v1/agent-profiles", pageFields, func(q request) (domain.Page[domain.AgentProfile], error) {
+		localAccountRoute(read("/api/v1/agent-profiles", pageFields, func(q request) (domain.Page[domain.AgentProfile], error) {
 			return s.Profiles(q.ctx, q.page)
-		}),
+		})),
 		read("/api/v1/projects", pageFields, func(q request) (domain.Page[domain.Project], error) {
 			return s.Projects(q.ctx, q.page)
 		}),
@@ -172,7 +172,7 @@ func restRoutes(s domain.Service) []Route {
 		read(channelByNamePath, "", func(q request) (domain.Channel, error) {
 			return s.ChannelByName(q.ctx, q.id("project"), q.r.PathValue("name"))
 		}),
-		read(channelPath+"/members", pageFields+" include_left", func(q request) (domain.Page[domain.Member], error) {
+		localAccountRoute(read(channelPath+"/members", pageFields+" include_left", func(q request) (domain.Page[domain.Member], error) {
 			switch q.query.Get("include_left") {
 			case "", "false":
 				return s.Members(q.ctx, q.scope, q.page)
@@ -181,7 +181,7 @@ func restRoutes(s domain.Service) []Route {
 			default:
 				return domain.Page[domain.Member]{}, domain.Invalid
 			}
-		}),
+		})),
 		read(channelPath+"/members/{member}/work", pageFields, func(q request) (domain.Page[domain.MemberWorkItem], error) {
 			return s.MemberWork(q.ctx, q.scope, q.id("member"), q.page)
 		}),
@@ -289,15 +289,15 @@ func restRoutes(s domain.Service) []Route {
 		change(http.MethodPost, "/api/v1/skills", "", http.StatusCreated, func(q request, body domain.SkillInput, mutation domain.Mutation) (domain.SkillSnapshot, error) {
 			return s.SaveSkill(q.ctx, body, mutation)
 		}),
-		change(http.MethodPost, "/api/v1/agent-profiles", "", http.StatusCreated, func(q request, body domain.ProfileInput, mutation domain.Mutation) (domain.AgentProfile, error) {
+		localAccountRoute(change(http.MethodPost, "/api/v1/agent-profiles", "", http.StatusCreated, func(q request, body domain.ProfileInput, mutation domain.Mutation) (domain.AgentProfile, error) {
 			return s.SaveProfile(q.ctx, "", body, mutation)
-		}),
-		change(http.MethodPut, "/api/v1/agent-profiles/{profile}", "", http.StatusOK, func(q request, body domain.ProfileInput, mutation domain.Mutation) (domain.AgentProfile, error) {
+		})),
+		localAccountRoute(change(http.MethodPut, "/api/v1/agent-profiles/{profile}", "", http.StatusOK, func(q request, body domain.ProfileInput, mutation domain.Mutation) (domain.AgentProfile, error) {
 			return s.SaveProfile(q.ctx, q.id("profile"), body, mutation)
-		}),
-		change(http.MethodDelete, "/api/v1/agent-profiles/{profile}", "", http.StatusOK, func(q request, _ noBody, mutation domain.Mutation) (domain.AgentProfile, error) {
+		})),
+		localAccountRoute(change(http.MethodDelete, "/api/v1/agent-profiles/{profile}", "", http.StatusOK, func(q request, _ noBody, mutation domain.Mutation) (domain.AgentProfile, error) {
 			return s.ArchiveProfile(q.ctx, q.id("profile"), mutation)
-		}),
+		})),
 		change(http.MethodPost, "/api/v1/projects", "", http.StatusCreated, func(q request, body domain.ProjectInput, mutation domain.Mutation) (domain.Project, error) {
 			return s.CreateProject(q.ctx, body, mutation)
 		}),
@@ -322,15 +322,15 @@ func restRoutes(s domain.Service) []Route {
 		change(http.MethodPost, projectPath+"/channels", "", http.StatusCreated, func(q request, body domain.ChannelInput, mutation domain.Mutation) (domain.Channel, error) {
 			return s.CreateChannel(q.ctx, q.id("project"), body, mutation)
 		}),
-		change(http.MethodPost, channelPath+"/members", "", http.StatusCreated, func(q request, body domain.MemberInput, mutation domain.Mutation) (domain.Member, error) {
+		localAccountRoute(change(http.MethodPost, channelPath+"/members", "", http.StatusCreated, func(q request, body domain.MemberInput, mutation domain.Mutation) (domain.Member, error) {
 			return s.SaveMember(q.ctx, q.scope, "", body, mutation)
-		}),
-		change(http.MethodPatch, channelPath+"/members/{member}", "", http.StatusOK, func(q request, body domain.MemberInput, mutation domain.Mutation) (domain.Member, error) {
+		})),
+		localAccountRoute(change(http.MethodPatch, channelPath+"/members/{member}", "", http.StatusOK, func(q request, body domain.MemberInput, mutation domain.Mutation) (domain.Member, error) {
 			return s.SaveMember(q.ctx, q.scope, q.id("member"), body, mutation)
-		}),
-		change(http.MethodDelete, channelPath+"/members/{member}", "", http.StatusOK, func(q request, _ noBody, mutation domain.Mutation) (domain.Member, error) {
+		})),
+		localAccountRoute(change(http.MethodDelete, channelPath+"/members/{member}", "", http.StatusOK, func(q request, _ noBody, mutation domain.Mutation) (domain.Member, error) {
 			return s.LeaveMember(q.ctx, q.scope, q.id("member"), mutation)
-		}),
+		})),
 		change(http.MethodPost, messagesPath, "", http.StatusCreated, func(q request, body domain.MessageInput, mutation domain.Mutation) (domain.MessageResult, error) {
 			return s.SendMessage(q.ctx, q.scope, body, mutation)
 		}),

@@ -174,3 +174,45 @@ func TestAccountHomeRejectsLink(t *testing.T) {
 		t.Fatalf("transaction not rolled back: %s", w.Body)
 	}
 }
+
+func TestLocalAccountManagementRoutes(t *testing.T) {
+	server, _ := accountServer(t, t.TempDir())
+	const budgets = "/api/v1/me/budgets"
+	const profiles = "/api/v1/agent-profiles"
+	const members = "/api/v1/projects/p/channels/c/members"
+	for _, route := range []struct{ method, path string }{
+		{"GET", "/api/v1/me/usage"},
+		{"GET", budgets},
+		{"GET", budgets + "/targets?scope=project"},
+		{"PUT", budgets},
+		{"POST", budgets + "/settle"},
+		{"GET", profiles},
+		{"POST", profiles},
+		{"PUT", profiles + "/profile"},
+		{"DELETE", profiles + "/profile"},
+		{"GET", members},
+		{"POST", members},
+		{"PATCH", members + "/member"},
+		{"DELETE", members + "/member"},
+	} {
+		t.Run(route.method+" "+route.path, func(t *testing.T) {
+			for _, headers := range []http.Header{
+				{"Authorization": {"Bearer member-key"}},
+				{"Sec-Fetch-Site": {"cross-site"}},
+				{"Origin": {"https://elsewhere.example"}},
+			} {
+				w := callHTTP(t, server, route.method, route.path, "", headers)
+				if w.Code != http.StatusForbidden {
+					t.Errorf("expected forbidden, got %d", w.Code)
+				}
+			}
+			w := callHTTP(t, server, route.method, route.path, "", nil)
+			if w.Header().Get("Cache-Control") != "no-store" {
+				t.Errorf("cache control = %q", w.Header().Get("Cache-Control"))
+			}
+			if route.method == "GET" && route.path != members && w.Code != http.StatusOK {
+				t.Errorf("local read = %d, %s", w.Code, w.Body.String())
+			}
+		})
+	}
+}
