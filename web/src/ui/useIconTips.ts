@@ -37,7 +37,7 @@ export function useIconTips() {
       const height = tip.offsetHeight;
       const center = box.left + box.width / 2;
       const left = Math.max(6, Math.min(center - width / 2, window.innerWidth - width - 6));
-      const above = box.bottom + height + 18 > window.innerHeight && box.top > height + 12;
+      const above = (button.hasAttribute("data-tip-on-click") || box.bottom + height + 18 > window.innerHeight) && box.top > height + 12;
       tip.dataset.side = above ? "above" : "below";
       tip.style.left = Math.round(left) + "px";
       tip.style.top = Math.round(above ? box.top - height - 12 : box.bottom + 12) + "px";

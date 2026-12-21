@@ -42,7 +42,6 @@
 }
 
 .message-stream {
-  --speaker-gap: 12px;
   min-height: 100%;
   width: var(--column-width);
   margin-inline: auto;
@@ -79,7 +78,7 @@
   font-size: var(--text-small);
 }
 .history-state {
-  margin-inline-start: calc(36px + var(--speaker-gap, 12px));
+  margin-inline-start: calc(36px + var(--speaker-gap));
   font-size: var(--text-small);
   color: var(--color-secondary);
 }
@@ -1211,12 +1210,10 @@
   .message > time { opacity: 1; }
 }
 
-@container chat (max-width: 480px) {
+@container chat (max-width: 360px) {
   .message-stream { --speaker-gap: 10px; }
   .message, .message.member-notice { margin-inline: -4px; padding-inline: 4px; }
   .message-quote::before { width: 24px; }
-}
-@container chat (max-width: 360px) {
   .composer-line { padding-inline: 4px; gap: 2px; }
   .composer-line > .icon-button { width: 32px; height: 32px; }
   .composer-line > .composer-send { width: auto; min-width: 32px; flex: none; }
