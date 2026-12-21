@@ -60,6 +60,18 @@
 .ops .resource-archive { color: var(--color-muted); }
 .ops .page-heading > .resource-scope { flex: 1 1 120px; min-width: 0; }
 .ops .page-heading:has(.resource-scope) > button { margin-inline-start: auto; }
+.ops .resource-scope[data-expanded=false] > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.ops .resource-scope button.button-link { font-size: inherit; padding-inline: 0; }
+.ops .page-heading:has(.resource-scope button) > button { align-self: start; }
+.ops .resource-scope[data-expanded=true] > span { display: block; }
+@media (pointer: coarse) {
+  .ops .resource-scope button.button-link, .ops .page-heading:has(.resource-scope) > button { min-height: 44px; }
+}
 .ops :where(section, article, details, form, label, button, .ops-subject > *) { min-width: 0; }
 .ops :where(h4, h5, p):not(:is(.decision-card, .decision-receipt, .question-form, .question-card, .usage, .trace-dialog) *) { margin: 0; }
 .ops :where(h4, h5):not(:is(.decision-card, .decision-receipt, .question-form, .question-card, .usage, .trace-dialog) *) { font-size: var(--text-small); }

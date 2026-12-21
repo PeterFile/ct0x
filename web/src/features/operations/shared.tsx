@@ -223,14 +223,32 @@ export function Form({ onSubmit, children, readOnly }: { onSubmit: (data: FormDa
 export function ResourceScope({ context, crossChannel }: { context: PanelContext; crossChannel?: boolean }) {
   const project = context.projectName || "当前项目";
   const channel = context.taskChannelName ? "#" + context.taskChannelName : "当前频道";
-  return <p className="resource-scope">{project} · {crossChannel ? "跨频道" : context.scope?.channel_id ? channel + " 可见" : "项目内可见"}</p>;
+  const label = project + " · " + (crossChannel ? "跨频道" : context.scope?.channel_id ? channel + " 可见" : "项目内可见");
+  const text = useRef<HTMLSpanElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [clipped, setClipped] = useState(false);
+  useLayoutEffect(() => {
+    if (expanded) return;
+    const node = text.current!;
+    const measure = () => setClipped(node.scrollHeight > node.clientHeight);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [label, expanded]);
+  return <p className="resource-scope" data-expanded={expanded}>
+    <span ref={text}>{label}</span>
+    {clipped && <button type="button" className="button-link" aria-expanded={expanded}
+      onClick={() => setExpanded(current => !current)}>{expanded ? "收起范围" : crossChannel ? "跨频道范围" : "完整可见范围"}</button>}
+  </p>;
 }
 
 export const value = (data: FormData, name: string) => String(data.get(name) ?? "").trim();
 export const optional = (data: FormData, name: string) => value(data, name) || undefined;
 
-export function Search({ scope, label, action, keyword, onSearch }: {
-  scope: string; label: string; action: string; keyword: string; onSearch: (keyword: string) => void;
+export function Search({ scope, label, action, keyword, onSearch, showScope = true }: {
+  scope: string; label: string; action: string; keyword: string; onSearch: (keyword: string) => void; showScope?: boolean;
 }) {
   const field = useRef<HTMLInputElement>(null);
   const composing = useRef(false);
@@ -247,7 +265,7 @@ export function Search({ scope, label, action, keyword, onSearch }: {
     event.preventDefault();
     if (!composing.current) submit(draft.trim());
   }}>
-    <span>{scope}</span>
+    {showScope && <span>{scope}</span>}
     <div>
       <input type="search" ref={field} aria-label={label} placeholder={label} name="q" value={draft}
         onChange={event => setDraft(event.currentTarget.value)}

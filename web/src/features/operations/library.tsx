@@ -29,7 +29,7 @@ export function Skills({ context, write }: ViewProps) {
   return <RecordView listLabel="技能列表" detailLabel="技能详情" createLabel={context.scope?.channel_id ? "新建技能草稿" : undefined}
     toolbar={context.scope && <ResourceScope context={context} />} showCreateLabel createDisabled={context.readOnly}
     selected={selected} onSelect={setSelected} list={<>
-      <Search scope={context.scope?.channel_id ? "项目技能" : "技能库"} label="技能关键词" action="搜索技能" keyword={keyword}
+      <Search scope={context.scope?.channel_id ? "项目技能" : "技能库"} showScope={!context.scope} label="技能关键词" action="搜索技能" keyword={keyword}
         onSearch={q => { setKeyword(q); setSelected(undefined); }} />
       <Data {...skills} label="技能列表">
         <PickList icon="skills" items={skills.data?.items ?? []} selected={selected} onPick={item => setSelected(item.id)}
@@ -88,7 +88,7 @@ export function Experiences({ context, write }: ViewProps) {
   return <RecordView listLabel="经验列表" detailLabel="经验详情" createLabel={scope.channel_id ? "新建经验" : undefined}
     toolbar={<ResourceScope context={context} />} showCreateLabel createDisabled={context.readOnly}
     selected={selected} onSelect={setSelected} list={<>
-      <Search scope="项目经验" label="问题、组件或版本" action="搜索项目经验" keyword={keyword}
+      <Search scope="项目经验" showScope={false} label="问题、组件或版本" action="搜索项目经验" keyword={keyword}
         onSearch={q => { setKeyword(q); setSelected(undefined); }} />
       <Data {...experiences} label="项目经验">
         <PickList icon="experiences" items={experiences.data?.items ?? []} selected={selected} onPick={record => setSelected(record.id)}
