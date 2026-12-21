@@ -39,10 +39,29 @@ function choices({ people, options, groupModels }: Props) {
     const detail = [person?.role, groupModels && model].filter(Boolean).join(" · ");
     const duplicate = (counts.get(title) ?? 0) > 1;
     const suffix = id.slice(-8);
-    const identity = duplicate ? repeated.has(suffix) ? id : suffix : undefined;
-    const text = [title, groupModels && model, duplicate && person?.role, identity].filter(Boolean).join(" · ");
-    return { id, text, detail, title, group, identity, available: !!person };
+    const identity = duplicate || !title ? repeated.has(suffix) ? id : suffix : undefined;
+    const display = title || "未命名成员";
+    const text = [display, groupModels && model, duplicate && person?.role, identity].filter(Boolean).join(" · ");
+    return { id, text, detail, title: display, group, identity, available: !!person };
   });
+}
+
+function positionPanel(picker: HTMLElement, panel: HTMLElement) {
+  let top = 0;
+  let bottom = window.innerHeight;
+  for (let parent = picker.parentElement; parent; parent = parent.parentElement) {
+    if (getComputedStyle(parent).overflowY === "visible") continue;
+    const box = parent.getBoundingClientRect();
+    top = Math.max(top, box.top + parent.clientTop);
+    bottom = Math.min(bottom, box.top + parent.clientTop + parent.clientHeight);
+  }
+  const field = picker.getBoundingClientRect();
+  const submit = picker.closest("form")?.querySelector<HTMLButtonElement>("button[type=submit]")?.getBoundingClientRect();
+  if (submit?.height && submit.top >= field.bottom) bottom = Math.min(bottom, submit.top);
+  const above = field.top - top - 8;
+  const below = bottom - field.bottom - 8;
+  panel.dataset.side = above > below ? "above" : "below";
+  panel.style.maxHeight = Math.max(120, Math.floor(Math.max(above, below))) + "px";
 }
 
 export function PeoplePicker(props: Props) {
@@ -55,6 +74,7 @@ export function PeoplePicker(props: Props) {
   const trigger = useRef<HTMLButtonElement>(null);
   const native = useRef<HTMLSelectElement>(null);
   const picker = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const active = useRef<HTMLDivElement>(null);
   const list = useId();
   const open = query !== undefined;
@@ -73,15 +93,39 @@ export function PeoplePicker(props: Props) {
   const index = matches.findIndex(item => item.id === highlight);
   const current = matches[index];
   useLayoutEffect(() => {
+    const root = picker.current;
+    const content = panel.current;
+    if (!open || !root || !content) return;
+    root.scrollIntoView?.({ block: "nearest" });
+    const place = () => positionPanel(root, content);
+    const scroll = (event: Event) => {
+      if (event.target instanceof Node && event.target.contains(root)) place();
+    };
+    place();
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(place);
+    observer?.observe(root);
+    window.addEventListener("resize", place);
+    document.addEventListener("scroll", scroll, true);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", place);
+      document.removeEventListener("scroll", scroll, true);
+    };
+  }, [open]);
+  useLayoutEffect(() => {
     if (!open) return;
     active.current?.scrollIntoView?.({ block: "nearest" });
-    picker.current?.scrollIntoView?.({ block: "nearest" });
   }, [open, current?.id, query]);
+
+  function close() {
+    composing.current = false;
+    setQuery(undefined);
+  }
 
   function choose(id: string) {
     setChoice(id);
     onChange?.(id);
-    setQuery(undefined);
+    close();
     native.current?.focus();
   }
 
@@ -90,9 +134,9 @@ export function PeoplePicker(props: Props) {
   }
 
   return <div className="people-picker" ref={picker} onBlur={event => {
-    if (!event.currentTarget.contains(event.relatedTarget)) setQuery(undefined);
+    if (!event.currentTarget.contains(event.relatedTarget)) close();
   }}>
-    <label>{label}
+    <label><span>{label}{required && <span className="ws-required" aria-hidden="true">*</span>}</span>
       <select ref={native} name={name} value={value} autoFocus={autoFocus} required={required}
         onChange={event => choose(event.currentTarget.value)}>
         {placeholder && <option value="">{placeholder}</option>}
@@ -102,11 +146,13 @@ export function PeoplePicker(props: Props) {
       </select>
     </label>
     <button type="button" className="picker-search" ref={trigger} aria-expanded={open} aria-label={`搜索${label}`}
-      data-tip={`按名称或角色搜索${label}`} onClick={() => {
+      data-tip={`按名称或角色搜索${label}`} aria-description="按名称或角色搜索" onClick={() => {
+        if (open) return close();
         setHighlight(value || results("")[0]?.id || "");
-        setQuery(open ? undefined : "");
+        setQuery("");
       }}><Icon name="search" size={15} /></button>
-    {open && <div className="picker-panel">
+    {open && <div className="picker-panel" ref={panel}>
+      <div className="picker-current">{label} · {items.find(item => item.id === value)?.text ?? (value ? "原选择不可用" : placeholder)}</div>
       <input role="combobox" aria-label={`搜索${label}`} autoFocus autoComplete="off" placeholder="输入名称或角色"
         aria-controls={list} aria-expanded="true" aria-autocomplete="list" aria-activedescendant={current && list + "-" + index}
         value={query} onChange={event => {
@@ -121,7 +167,7 @@ export function PeoplePicker(props: Props) {
           event.preventDefault();
           event.stopPropagation();
           if (event.key === "Escape") {
-            setQuery(undefined);
+            close();
             trigger.current?.focus();
           } else if (event.key === "Enter") {
             if (current) choose(current.id);
@@ -133,7 +179,7 @@ export function PeoplePicker(props: Props) {
       <div role="listbox" aria-label={label} id={list}>
         {matches.map((item, i) => <div role="option" key={item.id} id={list + "-" + i} aria-selected={item.id === value}
           ref={index === i ? active : undefined} data-highlight={index === i}
-          onMouseEnter={() => setHighlight(item.id)}
+          onMouseMove={() => setHighlight(item.id)}
           onMouseDown={event => event.preventDefault()} onClick={() => choose(item.id)}>
           <Avatar id={item.id} size={28} />
           <span>{item.title}<small>{item.detail || "未填写角色"}</small>{item.identity && <small>{item.identity}</small>}</span>
