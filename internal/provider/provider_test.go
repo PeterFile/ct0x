@@ -257,7 +257,19 @@ func TestProviderFixture(t *testing.T) {
 				case "typed-network":
 					report = map[string]any{"responseStreamConnectionFailed": map[string]any{"httpStatusCode": nil}}
 				case "typed-rate":
+					report = "rateLimitExceeded"
+				case "typed-429":
+					report = map[string]any{"httpConnectionFailed": map[string]any{"httpStatusCode": 429}}
+				case "typed-quota":
 					report = "usageLimitExceeded"
+				case "typed-key":
+					report = "apiKeySpendLimitExceeded"
+				case "typed-project":
+					report = "projectSpendLimitExceeded"
+				case "typed-org":
+					report = "organizationSpendLimitExceeded"
+				case "typed-gateway":
+					report = "gatewaySpendLimitExceeded"
 				case "typed-local":
 					report = "sandboxError"
 				case "typed-model":

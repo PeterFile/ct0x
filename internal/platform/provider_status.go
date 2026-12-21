@@ -381,18 +381,18 @@ func observeProvider(tx domain.Transaction, events *[]domain.Event, evidence dom
 	modelMatches := status.PiConfigRevision == evidence.PiConfigRevision && status.PiResolvedModel == evidence.PiModel && status.PiAccountProvider == evidence.PiAccountProvider
 	verifiedPiModel := status.ID == "pi" && modelMatches && evidence.PiModel.Valid() && evidence.PiAccountProvider == evidence.PiModel.Provider
 	var connectivity domain.ConnectivityState
-	switch evidence.Outcome {
-	case domain.ModelResponse:
+	switch {
+	case evidence.Outcome == domain.ModelResponse:
 		connectivity = domain.ConnectivityAvailable
-	case domain.ModelNetworkFailure:
+	case evidence.Outcome == domain.ModelNetworkFailure:
 		connectivity = domain.ConnectivityUnavailable
-	case domain.ModelRateLimited:
+	case evidence.Outcome == domain.ModelRateLimited || evidence.Outcome.Exhausted():
 		connectivity = domain.ConnectivityLimited
 	}
 	if connectivity != "" && modelMatches && (status.ID != "pi" || verifiedPiModel) &&
 		(status.ConnectivityEvidence == nil || at.After(status.ConnectivityEvidence.ObservedAt)) {
 		status.Connectivity = connectivity
-		status.ConnectivityEvidence = &domain.ProviderConnectivityEvidence{Outcome: evidence.Outcome, ObservedAt: at}
+		status.ConnectivityEvidence = &domain.ProviderConnectivityEvidence{Outcome: evidence.Outcome, ObservedAt: at, ResetsAt: evidence.ResetsAt}
 	}
 	sandboxObserved := false
 	switch evidence.Trust {

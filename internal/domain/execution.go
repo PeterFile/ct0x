@@ -398,10 +398,25 @@ const (
 	ConnectivityAvailable   ConnectivityState = "available"
 	ConnectivityUnavailable ConnectivityState = "unavailable"
 	ConnectivityLimited     ConnectivityState = "limited"
-	ModelResponse           ModelOutcome      = "model_response"
-	ModelNetworkFailure     ModelOutcome      = "model_network_failure"
-	ModelRateLimited        ModelOutcome      = "model_rate_limited"
+
+	ModelResponse                 ModelOutcome = "model_response"
+	ModelNetworkFailure           ModelOutcome = "model_network_failure"
+	ModelRateLimited              ModelOutcome = "model_rate_limited"
+	ModelQuotaExhausted           ModelOutcome = "model_quota_exhausted"
+	ModelCreditsExhausted         ModelOutcome = "model_credits_exhausted"
+	ModelKeySpendLimited          ModelOutcome = "model_key_spend_limited"
+	ModelProjectSpendLimited      ModelOutcome = "model_project_spend_limited"
+	ModelOrganizationSpendLimited ModelOutcome = "model_organization_spend_limited"
+	ModelGatewaySpendLimited      ModelOutcome = "model_gateway_spend_limited"
 )
+
+func (o ModelOutcome) Exhausted() bool {
+	switch o {
+	case ModelQuotaExhausted, ModelCreditsExhausted, ModelKeySpendLimited, ModelProjectSpendLimited, ModelOrganizationSpendLimited, ModelGatewaySpendLimited:
+		return true
+	}
+	return false
+}
 
 type AdapterCapabilities struct {
 	Resume         bool `json:"resume"`
@@ -432,6 +447,7 @@ type ProviderRunEvidence struct {
 	PiConfigRevision      string            `json:"pi_config_revision,omitempty"`
 	PiAccountProvider     string            `json:"pi_account_provider,omitempty"`
 	Outcome               ModelOutcome      `json:"outcome,omitempty"`
+	ResetsAt              *time.Time        `json:"resets_at,omitempty"`
 	Trust                 TrustLevel        `json:"trust,omitempty"`
 	ObservedAt            time.Time         `json:"observed_at"`
 	PromptCacheKeyApplied *bool             `json:"prompt_cache_key_applied,omitempty"`
@@ -439,6 +455,7 @@ type ProviderRunEvidence struct {
 
 type ProviderConnectivityEvidence struct {
 	Outcome    ModelOutcome `json:"outcome"`
+	ResetsAt   *time.Time   `json:"resets_at,omitempty"`
 	ObservedAt time.Time    `json:"observed_at"`
 }
 

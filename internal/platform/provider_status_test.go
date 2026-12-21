@@ -704,6 +704,12 @@ func TestProviderConnectivityRequiresTypedModelOutcome(t *testing.T) {
 	}{
 		{"typed_transport_failure", "model_network_failure", domain.RunFailed, domain.TrustedLocal, nil, false, domain.ConnectivityUnavailable},
 		{"typed_rate_limit", "model_rate_limited", domain.RunFailed, domain.TrustedLocal, nil, false, domain.ConnectivityLimited},
+		{"quota", "model_quota_exhausted", domain.RunFailed, domain.TrustedLocal, nil, false, domain.ConnectivityLimited},
+		{"credits", "model_credits_exhausted", domain.RunFailed, domain.TrustedLocal, nil, false, domain.ConnectivityLimited},
+		{"key", "model_key_spend_limited", domain.RunFailed, domain.TrustedLocal, nil, false, domain.ConnectivityLimited},
+		{"project", "model_project_spend_limited", domain.RunFailed, domain.TrustedLocal, nil, false, domain.ConnectivityLimited},
+		{"organization", "model_organization_spend_limited", domain.RunFailed, domain.TrustedLocal, nil, false, domain.ConnectivityLimited},
+		{"gateway", "model_gateway_spend_limited", domain.RunFailed, domain.TrustedLocal, nil, false, domain.ConnectivityLimited},
 		{"typed_model_response", "model_response", domain.RunSucceeded, domain.ProviderSandbox, nil, true, domain.ConnectivityAvailable},
 		{"local_eof", "", domain.RunUnknown, domain.TrustedLocal, io.ErrUnexpectedEOF, false, domain.ConnectivityUnchecked},
 		{"usage_without_model_outcome", "", domain.RunFailed, domain.TrustedLocal, nil, true, domain.ConnectivityUnchecked},
@@ -812,5 +818,53 @@ func TestPiProfileMemberCanResumeRunnerDefault(t *testing.T) {
 	updated, err := f.s.SaveMember(f.ctx, f.scope, member.ID, domain.MemberInput{UseRunnerModel: true}, key("model-inherit"))
 	if err != nil || updated.Model != "" || updated.ProviderID != "pi" || updated.ThinkingLevel != "" {
 		t.Fatalf("inherited model=%q provider=%q err=%v", updated.Model, updated.ProviderID, err)
+	}
+}
+
+func TestProviderRetriesOnlyUnacceptedTransientLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		outcome domain.ModelOutcome
+		state   domain.RunState
+		retry   bool
+	}{
+		{"throttle", domain.ModelRateLimited, domain.RunNotStarted, true},
+		{"accepted", domain.ModelRateLimited, domain.RunFailed, false},
+		{"quota", domain.ModelQuotaExhausted, domain.RunNotStarted, false},
+		{"organization", domain.ModelOrganizationSpendLimited, domain.RunNotStarted, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.p.run = func(_ context.Context, _ domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+				r := domain.ExecutionReceipt{State: tc.state, Provider: &domain.ProviderRunEvidence{Outcome: tc.outcome}}
+				if tc.state == domain.RunFailed {
+					at := time.Now().UTC()
+					r.AcceptedAt = &at
+					r.Process = process
+					if err := event(domain.ProviderEvent{Process: &process}); err != nil {
+						return r, err
+					}
+					return r, event(domain.ProviderEvent{AcceptedAt: &at})
+				}
+				return r, nil
+			}
+			if err := f.s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			member := f.member(t, "执行者", domain.Permanent)
+			f.message(t, domain.MessageInput{Content: "开始", RecipientMemberIDs: []domain.ID{member.ID}}, key("request"))
+			run := waitProviderRun(t, f, member.ID, tc.state)
+			var wake domain.Wakeup
+			if err := f.db.View(f.ctx, func(r domain.Reader) (err error) { wake, err = r.Wakeup(run.WakeupID); return err }); err != nil {
+				t.Fatal(err)
+			}
+			if tc.retry {
+				if wake.RetryCount == 0 || wake.RetryOfTurnID == "" {
+					t.Fatalf("missing retry: %+v", wake)
+				}
+			} else if wake.State != domain.WakeupSettled || wake.RetryCount != 0 {
+				t.Fatalf("unexpected retry: %+v", wake)
+			}
+		})
 	}
 }
