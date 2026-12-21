@@ -10,7 +10,7 @@ async page => {
   await button(page, "群").click();
   await button(page, "频道侧栏").click();
   const panel = page.locator("#channel-context");
-  await button(panel, "本频道待决").click();
+  await button(panel, "待答问题").click();
   const cards = panel.locator(".decision-card");
   const active = cards.filter({ hasText: "导出字段" });
   const departed = cards.filter({ hasText: /选择新负责人或取消/ });

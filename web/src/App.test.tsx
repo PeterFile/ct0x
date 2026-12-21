@@ -725,7 +725,7 @@ describe("原生工作台", () => {
     const context = await screen.findByRole("complementary", { name: "频道详情" });
     fireEvent.change(within(context).getByRole("textbox", { name: "答复" }), { target: { value: "这次只看工作日" } });
     fireEvent.click(within(context).getByRole("button", { name: "提交答复" }));
-    await waitFor(() => expect(within(context).queryByRole("button", { name: "本频道待决" })).toBeNull());
+    await waitFor(() => expect(within(context).queryByRole("button", { name: "待答问题" })).toBeNull());
     expect(within(context).queryByText("本频道暂无待决事项")).toBeNull();
     expect(writes[1]).toMatchObject({ path: `${base}/me/decisions/d2/answer`, body: { version: 4, text: "这次只看工作日" } });
   });
@@ -1326,7 +1326,7 @@ it("待答列表先显示含同版待确认的总数，点选后再接续原题�
   const toggle = screen.getByRole("button", { name: "频道侧栏" });
   await waitFor(() => expect(toggle).toHaveTextContent("可答 1"));
   fireEvent.click(toggle);
-  const row = await screen.findByRole("button", { name: "本频道待决" });
+  const row = await screen.findByRole("button", { name: "待答问题" });
   expect(row).toHaveAccessibleDescription("共 2 项 · 可答 1 · 待确认 1");
   fireEvent.click(row);
   const panel = within(screen.getByRole("complementary", { name: "频道详情" }));
@@ -1350,7 +1350,7 @@ it("同页收件箱与原频道对同一版决定共享选项和答复草稿", a
   render(<App />);
   await openChannel();
   fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
-  fireEvent.click(screen.getByRole("button", { name: "本频道待决" }));
+  fireEvent.click(screen.getByRole("button", { name: "待答问题" }));
   const channel = within(screen.getByRole("complementary", { name: "频道详情" }));
   const title = await channel.findByRole("button", { name: items[0].question.text });
   expect(channel.queryByRole("button", { name: "提交答复" })).toBeNull();
@@ -1562,7 +1562,7 @@ it("全局待我处理和写入待确认各有一个入口，本频道待决只�
   }
   expect(screen.queryByRole("button", { name: /^工作区(收件箱)?$/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
-  fireEvent.click(screen.getByRole("button", { name: "本频道待决" }));
+  fireEvent.click(screen.getByRole("button", { name: "待答问题" }));
   const panel = within(screen.getByRole("complementary", { name: "频道详情" }));
   expect(await panel.findAllByRole("article")).toHaveLength(1);
   expect(panel.getByRole("article", { name: "支付 / 告警" })).toHaveTextContent("主频道");
@@ -1602,7 +1602,7 @@ it("同一待决按 ID 仅主动提醒一次，查看本频道只消除本频道
   expect(within(reminder).getByRole("button", { name: "关闭待决提醒" })).toHaveAccessibleDescription("只收起本批提醒，事项仍可在收件箱处理");
   expect(screen.getByRole("status", { name: "待我处理：2" })).toHaveAttribute("aria-live", "off");
   fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
-  fireEvent.click(screen.getByRole("button", { name: "本频道待决" }));
+  fireEvent.click(screen.getByRole("button", { name: "待答问题" }));
   expect(await screen.findByText("查看 1 项新待决")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "关闭待决提醒" }));
   fireEvent.click(screen.getByRole("button", { name: "关闭详情" }));
@@ -2023,7 +2023,7 @@ it("待你处理同时保留任务入口和独立问题，不重复显示等待�
   const row = await group.findByRole("button", { name: /修复旧版 CSV.*等待你/ });
   expect(list.queryByText("等待你")).toBeNull();
   expect(row).toHaveTextContent("需答");
-  fireEvent.click(group.getByRole("button", { name: "本频道待决" }));
+  fireEvent.click(group.getByRole("button", { name: "待答问题" }));
   expect(await group.findByRole("article", { name: "支付 / 告警" })).toHaveTextContent("主频道");
   expect(group.queryByRole("textbox", { name: "答复" })).toBeNull();
   fireEvent.click(group.getByRole("button", { name: "是否纳入周末样本？" }));

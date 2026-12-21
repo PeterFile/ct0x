@@ -559,7 +559,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const pending = total ? channelDecisions.length : 0;
   const pendingLabel = total ? `${pending} 项可答` : undefined;
   const unconfirmed = total - pending;
-  const decisionSummary = unconfirmed ? `共 ${total} 项 · 可答 ${pending} · 待确认 ${unconfirmed}` : pendingLabel;
+  const decisionSummary = decisions.error ? "待答问题读取失败" :
+    unconfirmed ? `共 ${total} 项 · 可答 ${pending} · 待确认 ${unconfirmed}` : pendingLabel;
   const [countVisible, setCountVisible] = useState(false);
   const observeCount = useCallback((element: HTMLSpanElement | null) => {
     if (!element || typeof IntersectionObserver === "undefined") return;
@@ -588,14 +589,14 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         }}>
         <Icon name={key} size={16} />
         {sidebarPage === key && <span className="channel-tab-label">{scopeLabel}{label}</span>}
-        {key === "tasks" && total > 0 && (sidebarPage !== "tasks" || !countVisible || !!unconfirmed) &&
+        {key === "tasks" && pending > 0 && (sidebarPage !== "tasks" || !countVisible || !!unconfirmed) &&
           <span className="channel-tab-count" aria-hidden="true">可答 {pending}</span>}
       </button>;
     })}
   </nav>;
   const decisionGroup = scopeArchived ? null : decisions.error ? <p role="alert">待答问题读取失败：{decisions.error}</p> : channelItems.length ? <>
     <div className="channel-todos">
-      <button type="button" className="button-ghost channel-todos-toggle" aria-label="本频道待决"
+      <button type="button" className="button-ghost channel-todos-toggle" aria-label="待答问题"
         aria-description={decisionSummary} aria-expanded={panel === "decisions"} onClick={() => {
           setFocusedDecision(undefined);
           setPanel(panel === "decisions" ? "tasks" : "decisions");
@@ -860,7 +861,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           aria-expanded={false} aria-controls="channel-context" aria-description={pendingLabel}
           onClick={() => showSidebar("tasks")}>
           <Icon name="panelRight" size={16} />
-          {total > 0 && <span className="channel-tab-count" aria-hidden="true">可答 {pending}</span>}
+          {pending > 0 && <span className="channel-tab-count" aria-hidden="true">可答 {pending}</span>}
         </button>}
       </nav>}
     </header>}

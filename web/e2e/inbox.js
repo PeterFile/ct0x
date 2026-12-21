@@ -153,7 +153,7 @@ async page => {
     const card = inbox.getByRole("region", { name: payment, exact: true }).getByRole("article");
     await text(card, "主频道").waitFor();
     await button(other, "频道侧栏").click();
-    await button(other, "本频道待决").click();
+    await button(other, "待答问题").click();
     const original = other.getByRole("complementary", { name: "频道详情" }).getByRole("article").filter({ hasText: "支付团队 / 日常" });
     await button(original, "在此作答").waitFor();
     const otherChat = other.getByRole("region", { name: "消息时间线" });
