@@ -241,6 +241,10 @@
   font-weight: var(--weight-semibold);
 }
 .message-body header > time { margin-inline-start: 2px; }
+.message-body > header .shared-sender .member-name-trigger strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .app-badge {
   display: inline-flex;
   align-items: center;

@@ -764,8 +764,12 @@ export function Chat({
                   <Avatar id={message.sender_id} size={36} kind={avatarKind(message.source_kind)} />}
                 <div className="message-body">
                   {grouped ? <span className="sr-only">{label(message)}</span> : <header>
-                    {sender ? <MemberNameTrigger member={sender} onRecipient={() => choose(sender)}><MemberName id={sender.id}>{label(message)}</MemberName></MemberNameTrigger>
-                      : <MemberName>{label(message)}</MemberName>}
+                    {sender ? <MemberNameTrigger member={sender} onRecipient={() => choose(sender)}
+                      className={names.get(sender.id)?.shared ? "shared-sender" : undefined}>
+                      {sender.name && names.get(sender.id)?.shared && (sender.role?.length ?? 0) > 36 ?
+                        <MemberName id={sender.id} distinguish>{sender.name}</MemberName> :
+                        <MemberName id={sender.id}>{label(message)}</MemberName>}
+                    </MemberNameTrigger> : <MemberName>{label(message)}</MemberName>}
                     {message.source_kind === "member" && sender && sender.id === administratorId && <span className="app-badge" data-role="admin">管理员</span>}
                     {timestamp}
                   </header>}

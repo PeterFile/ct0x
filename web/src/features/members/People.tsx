@@ -313,7 +313,7 @@ export function Members({ actions: actionHost, path, channelName, members, profi
 
   const { actions, fallback, runs, fresh } = useMemberActivity();
   const labels = useMemo(() => recipientNames(members), [members]);
-  const names = useMemo(() => new Map(Array.from(memberLabels(members), ([id, entry]) => [id, entry.roster])), [members]);
+  const names = useMemo(() => memberLabels(members), [members]);
   function progress(member: Member) {
     const action = actions.get(member.id);
     if (!action) return;
@@ -371,7 +371,7 @@ export function Members({ actions: actionHost, path, channelName, members, profi
         {member.status === "active" ? `已加入 · ${active.length}` : `已退出 · ${former.length}`}
       </h3>}
       <article className="member-row" data-status={member.status}
-        aria-label={member.status === "left" ? `${names.get(member.id)!} · 已退出` : undefined}
+        aria-label={member.status === "left" ? `${names.get(member.id)!.roster} · 已退出` : undefined}
         onContextMenuCapture={event => {
           if (member.status !== "active" || readOnly || busy || action) return;
           event.preventDefault();
@@ -388,11 +388,11 @@ export function Members({ actions: actionHost, path, channelName, members, profi
           const rect = event.currentTarget.getBoundingClientRect();
           setMenu({ id: member.id, x: rect.left, y: rect.bottom });
         }}>
-        <MemberAvatar member={member} displayName={names.get(member.id)} size={28} activity={member.status === "active" ? actions.get(member.id) ?? fallback : undefined} onRecipient={() => onMention(member.id)} />
+        <MemberAvatar member={member} displayName={names.get(member.id)!.roster} size={28} activity={member.status === "active" ? actions.get(member.id) ?? fallback : undefined} onRecipient={() => onMention(member.id)} />
         <div className="member-identity">
-          {member.status === "active" ? <MemberNameTrigger member={member} displayName={names.get(member.id)} onRecipient={() => onMention(member.id)}>
-            <MemberName id={member.id}>{names.get(member.id)!}</MemberName>
-          </MemberNameTrigger> : <RosterText text={names.get(member.id)!} name />}
+          {member.status === "active" ? <MemberNameTrigger member={member} displayName={names.get(member.id)!.roster} onRecipient={() => onMention(member.id)}>
+            <MemberName id={member.id}>{names.get(member.id)!.roster}</MemberName>
+          </MemberNameTrigger> : <RosterText text={names.get(member.id)!.roster} name />}
           {member.status === "left" && !headingVisible && <span className="roster-left">已退出</span>}
           {member.status === "active" && progress(member)}
           {member.role && <RosterText text={member.role} />}
