@@ -971,9 +971,9 @@ export function Chat({
                 const next = { ...draft, content, ordinary: content ? draft.ordinary : undefined };
                 storeDraft({ ...next, quote: matchAnswer(path, next, feed.items.at(-1), decisionsByMessage) });
               }} />
-            {elsewhere ? <button type="button" className="button-link composer-resume" disabled={editor.saving} onClick={editor.edit}>
+            {elsewhere ? <button type="button" key="resume" className="button-link composer-resume" disabled={editor.saving} onClick={editor.edit}>
               {retryAnswer ? "在此核对" : "在此作答"}
-            </button> : <button className="icon-button composer-send" disabled={!canSend} aria-label={actionLabel}
+            </button> : <button type="submit" key="submit" className="icon-button composer-send" disabled={!canSend} aria-label={actionLabel}
               aria-description={`${address}。Enter 提交，Shift+Enter 换行`} data-tip={`${actionLabel} · Enter 提交，Shift+Enter 换行`}>
               {pending || writing || answering ? actionLabel : <>
                 <span className="send-new-label" aria-hidden="true">发新消息</span>

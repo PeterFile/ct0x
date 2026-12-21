@@ -69,6 +69,8 @@ it("主动答复与问题卡切换时只留一处提交，保留两种独立原�
   fireEvent.click(screen.getByRole("button", { name: "在此作答" }));
   expect(input()).toHaveFocus();
   expect(row.queryByRole("radio")).toBeNull();
+  expect(writes).toHaveLength(0);
+  expect(submit()).toBeEnabled();
   enter();
   enter();
   await waitFor(() => expect(onAnswer).toHaveBeenCalledOnce());

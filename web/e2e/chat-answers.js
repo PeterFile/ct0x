@@ -58,6 +58,8 @@ async page => {
   await input.press("Enter");
   if (await button(page, "发送答复").count() || writes.length !== 1) throw Error("已转回原题，输入框仍可另行提交");
   await button(page.locator(".message-composer"), "在此作答").click();
+  await button(page, "发送答复").waitFor();
+  if (writes.length !== 1) throw Error("切换答复位置时发生了写入");
   if (await input.inputValue() !== "只看工作日" || !await input.evaluate(node => node === document.activeElement)) throw Error("未恢复答复原稿或焦点");
   await page.screenshot({ path: "quoted.png" });
   await button(page, "发送答复").click();
