@@ -81,7 +81,7 @@ review=$(cat <<'JS'
   const receipt = await response.json();
   if (receipt.worktree?.state !== "released") throw new Error("discard response did not confirm release");
   await page.getByText(/更新于.*本轮工作树已丢弃。/).waitFor();
-  await page.getByText("已释放", { exact: true }).waitFor();
+  await page.getByText("工作树 · 已释放", { exact: true }).waitFor();
   await open.waitFor({ state: "hidden" });
   return "worktree discard passed";
 JS

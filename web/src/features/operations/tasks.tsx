@@ -460,7 +460,7 @@ function Attempts({ context, write, path, task, ref, onStarted, attempts, warnin
     }
   }
 
-  return <details ref={ref}><summary><Icon name="runs" size={16} /><span>执行记录与工作树</span>
+  return <details ref={ref} className="task-attempts"><summary><Icon name="runs" size={16} /><span>执行记录与工作树</span>
     {warning && <span className="task-disclosure-note">{warning}</span>}
   </summary>
     <section>
@@ -477,7 +477,7 @@ function Attempts({ context, write, path, task, ref, onStarted, attempts, warnin
           {!context.readOnly && attempt.worktree?.state === "active" && !activeAttemptStates.includes(attempt.state) &&
             worktreeDialog?.attempt === attempt.id && worktreeDialog.kind === "discard" &&
             <Suspense fallback={<p role="status">正在打开丢弃确认…</p>}>
-              <WorktreeDiscardDialog taskTitle={task.title} attempt={attempt}
+              <WorktreeDiscardDialog taskTitle={task.title} attempt={attempt} identifier={identifier(attempt)}
                 endpoint={projectPath(attempt) + "/attempts/" + id(attempt.id) + "/worktree/discard"}
                 context={context} write={write} onClose={() => setWorktreeDialog(undefined)} />
             </Suspense>}

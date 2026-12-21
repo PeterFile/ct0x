@@ -232,7 +232,7 @@ describe("工作树丢弃", () => {
       ["POST " + endpoint]: { ...current, state, cancel_requested_at: created_at },
     });
     fireEvent.click(await screen.findByRole("button", { name: "请求取消本轮执行" }));
-    expect(await screen.findByText(state === "aborted" ? "本轮已终止。" : "本轮取消请求已提交，等待执行终态回执。")).toBeVisible();
+    expect(await screen.findByText(state === "aborted" ? "任务版本 3 · 本轮已终止。" : "任务版本 3 · 本轮取消请求已提交，等待执行终态回执。")).toBeVisible();
     expect(screen.queryByRole("button", { name: "请求取消本轮执行" })).toBeNull();
     expect(screen.getByText(/请求取消于/)).toBeVisible();
     expect(request.mock.calls.filter(([, options]) => options?.method === "POST")).toEqual([
@@ -281,7 +281,7 @@ describe("工作树丢弃", () => {
     expect(request).toHaveBeenCalledWith(discardEndpoint, {
       method: "POST", body: { revision: discardPreview.revision, confirmation: discardPreview.confirmation },
     });
-    expect(await screen.findByText("已释放")).toBeVisible();
+    expect(await screen.findByText("工作树 · 已释放")).toBeVisible();
     expect(screen.queryByRole("dialog", { name: "丢弃工作树" })).toBeNull();
   });
 

@@ -7,7 +7,7 @@ import { Journal } from "./Journal";
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 
 it.each([
-  ["channels/c/tasks/t/attempts", { state: "starting" }, { task_id: "wrong" }, /启动新一轮执行/],
+  ["channels/c/tasks/t/attempts", { state: "starting" }, { task_id: "wrong" }, /重试原请求可能启动新一轮执行/],
   ["attempts/at/cancel", { state: "cancel_requested" }, { state: "running" }, /仅请求取消本轮执行/],
   ["attempts/at/release-worktree", { worktree: { state: "released" } }, { worktree: { state: "active" } }, /检查通过后移除/],
 ] as const)("执行写入 %s 拒绝不同轮次或未确认回执，重试保留原目标", async (suffix, valid, invalid, warning) => {

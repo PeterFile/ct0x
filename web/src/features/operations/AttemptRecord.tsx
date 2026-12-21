@@ -36,7 +36,7 @@ export function AttemptRecord({ attempt, label, identifier, write, readOnly, run
   async function submit(action: "cancel" | "release") {
     if (pending || readOnly || write.busy) return;
     const receipt = await write.send<Attempt>(action === "cancel" ? cancel : release, "POST", null, value => {
-      const subject = identifier ? title + " · " : "本轮";
+      const subject = identifier ? title + " · " : attempt.task_revision ? `任务版本 ${attempt.task_revision} · 本轮` : "本轮";
       if (action === "release") return subject + "工作树已释放。";
       return value.state === "aborted" ? subject + "已终止。" : subject + "取消请求已提交，等待执行终态回执。";
     });
@@ -55,7 +55,6 @@ export function AttemptRecord({ attempt, label, identifier, write, readOnly, run
       {identifier && <span>执行 {identifier}</span>}
     </div>}
     {requested && <p>请求取消于 {timestamp(requested)}</p>}
-    {attempt.state === "unknown" && <p data-tone="warning">执行结果待核对。</p>}
     {tree && <div className="attempt-files">
       <span>工作树 · {active ? running ? "使用中" : "已保留" : "已释放"}</span>
       {active && <button type="button" className="button-link" onClick={() => open("review")}>查看本轮变更</button>}

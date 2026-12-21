@@ -1,3 +1,4 @@
+.task-attempts[open] > summary .task-disclosure-note { display: none; }
 .ops[data-section="tasks"] .attempt-record {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
