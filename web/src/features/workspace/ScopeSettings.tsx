@@ -37,9 +37,9 @@ function DefaultMember({ channel, path, selected, onSelect, busy, onAdd }: {
   const roster = available.revision === revision ? available : undefined;
   const rules = "revision" in policy && policy.revision === revision ? policy : undefined;
   const error = roster?.error || rules?.error;
-  const ready = !error && !!roster?.data && !!rules?.data;
+  const ready = !error && roster?.data !== undefined && rules?.data !== undefined;
   const allowed = rules?.data?.allowed_worker_ids;
-  const eligible = ready ? (roster.data ?? []).filter(member => member.project_id === channel.project_id && member.channel_id === channel.id &&
+  const eligible = ready ? roster.data.filter(member => member.project_id === channel.project_id && member.channel_id === channel.id &&
     member.status === "active" && !member.task_id && (!allowed?.length || allowed.includes(member.id))) : [];
   const current = channel.default_chat_member_id ?? "";
   const previous = eligible.find(member => member.id === current);
@@ -51,6 +51,8 @@ function DefaultMember({ channel, path, selected, onSelect, busy, onAdd }: {
         disabled={busy || !eligible.length} onChange={event => onSelect(event.currentTarget.value)}>
         {!ready ? <option disabled value={selected}>{error ? "接话人读取失败" : "正在读取接话人"}</option> : <>
           {!previous && <option value={current} disabled>{original}</option>}
+          {selected !== current && !eligible.some(member => member.id === selected) &&
+            <option value={selected} disabled>原选择不可用，请重新选择</option>}
           {eligible.map(member => <option key={member.id} value={member.id}>{memberLabel(member, eligible)}</option>)}
         </>}
       </select>
@@ -187,14 +189,14 @@ export function ScopeSettings({ settings, parentArchived, onClose, onOpenMembers
   }} onClick={event => { if (event.target === event.currentTarget) leave("close"); }}>
     <form className="tree-modal-form" onSubmit={save}>
       <header className="ui-dialog-header">
-        <h2 id={title}>{removing ? "永久删除" + kind : kind + "设置"}{!removing && reveal && <span> · {target.name}</span>}</h2>
+        <h2 id={title}>{removing ? "永久删除" + kind : kind + "设置"}{!removing && reveal && <span>{target.name}</span>}</h2>
         <button type="button" className="icon-button" disabled={busy || !!leaving} aria-label="关闭弹窗" data-tip="关闭"
           onClick={() => leave("close")}><Icon name="close" size={16} /></button>
       </header>
       <div className="ui-dialog-body ws-form" inert={!!leaving}>
         {removing ? <>
           <div className="tree-delete-copy" id={info}>
-            <p>将永久删除{kind}、{scope}。</p>
+            <p>将永久删除{type === "project" ? "项目、全部频道及其中的消息、任务和附件" : "频道及其中的消息、任务和附件"}。</p>
             <p>审计记录与本机项目目录会保留。</p>
           </div>
           <label>
@@ -243,7 +245,7 @@ export function ScopeSettings({ settings, parentArchived, onClose, onOpenMembers
           <button type="button" className="button-secondary" disabled={busy} onClick={() => { setConfirmation(undefined); setFailure(""); }}>返回设置</button>
           <button type="submit" className="danger-solid" disabled={busy || confirmation !== target.name}>确认永久删除</button>
         </> : <>
-          {!parentArchived && <div className="tree-archive">
+          {!parentArchived && <div className="tree-archive-controls">
             <button type="button" className="button-link" disabled={busy} aria-describedby={editable ? info : undefined}
               onClick={() => leave("archive")}>{archived ? "恢复" : "归档"}</button>
             {editable && <small id={info}>{dirty ? "归档不会保存上面的修改" : "归档后历史只读，可在此恢复"}</small>}

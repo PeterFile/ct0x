@@ -456,7 +456,7 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
       </form>}
     </dialog>, document.body)}
     {settings && createPortal(<ScopeSettings key={settings.path} settings={settings}
-      parentArchived={settings.type === "channel" && (projects?.find(project => project.id === settings.target.project_id)?.archived_at != null || !!settings.parentArchived)}
+      parentArchived={settings.type === "channel" && (!!projects?.find(project => project.id === settings.target.project_id)?.archived_at || !!settings.parentArchived)}
       onOpenMembers={settings.type === "channel" && settings.target.project_id === projectId && settings.target.id === channelId ? onOpenMembers : undefined}
       onClose={() => setSettings(undefined)} onMutation={onMutation} onDeleted={scope => {
         setNotice(`${settings.target.name}已永久删除。`);

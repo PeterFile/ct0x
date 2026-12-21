@@ -299,22 +299,34 @@
 .tree-no-member, .tree-default [role=alert] { font-size: var(--text-compact); }
 .tree-no-member .button-link, .tree-default .button-link { padding-inline: 0; }
 .tree-settings-footer { justify-content: space-between; flex-wrap: wrap; }
-.tree-archive {
+.tree-archive-controls {
   display: flex;
   flex: 1;
   align-items: center;
   gap: 6px;
 }
-.tree-archive .button-link { min-width: auto; padding-inline: 0; color: var(--color-secondary); }
-.tree-archive .button-link:hover { color: var(--color-heading); }
+.tree-archive-controls .button-link { padding-inline: 0; color: var(--color-secondary); }
+.tree-archive-controls .button-link:hover { color: var(--color-heading); }
 .tree-settings-footer > .button-ghost:only-child { margin-inline-start: auto; }
-.tree-modal .ui-dialog-header h2 span { white-space: pre-wrap; }
+.tree-modal .ui-dialog-header h2 span {
+  display: block;
+  max-height: 4.5em;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  white-space: pre-wrap;
+  font-size: var(--text-compact);
+  line-height: 1.5;
+  font-weight: var(--weight-normal);
+  color: var(--color-secondary);
+}
+.tree-modal .ui-dialog-header:has(h2 span) { align-items: start; }
+.tree-settings-footer .tree-archive-controls .button-link { min-width: auto; }
 @media (width >= 44rem) and (height >= 36rem) {
   .tree-settings-footer [data-compact="true"] { display: none; }
 }
 @media (width < 44rem), (height < 36rem) {
-  .tree-settings-footer .tree-archive:has(small) { flex-basis: 100%; }
-  .tree-settings-footer .tree-archive + [data-compact="true"] { margin-inline-end: auto; }
+  .tree-settings-footer .tree-archive-controls:has(small) { flex-basis: 100%; }
+  .tree-settings-footer .tree-archive-controls + [data-compact="true"] { margin-inline-end: auto; }
 }
 @media (width < 24rem) {
   .tree-danger-row { flex-direction: column; align-items: start; gap: 4px; }
