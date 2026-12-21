@@ -100,8 +100,13 @@ async page => {
   if (await dialog.evaluate(el => el.scrollWidth > el.clientWidth)) throw new Error("窄屏对话框横向溢出");
   await files.getByRole("button", { name: /old.txt.*新名字.txt.*重命名/ }).click();
   await diff.getByText("新名字.txt", { exact: true }).waitFor();
-  const paths = await diff.getByRole("heading").innerText();
-  if (!paths.includes("old.txt → 新名字.txt")) throw Error("重命名未在文件差异区保留旧路径和新路径");
+  const paths = diff.getByRole("heading", { name: "old.txt → 新名字.txt", exact: true });
+  await paths.waitFor();
+  const ordered = await paths.evaluate(el => {
+    const [original, renamed] = [...el.querySelectorAll("span")].map(item => item.getBoundingClientRect());
+    return el.textContent === "old.txt → 新名字.txt" && original.width > 0 && renamed.width > 0 && original.right < renamed.left;
+  });
+  if (!ordered) throw Error("重命名未在文件差异区保留旧路径和新路径");
   const origins = dialog.getByText("查看来源标识", { exact: true });
   await origins.press("Enter");
   await dialog.getByText("执行时间", { exact: true }).waitFor();
