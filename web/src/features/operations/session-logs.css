@@ -24,6 +24,9 @@
 .log-member .log-activity { justify-content: flex-start; align-items: baseline; white-space: normal; }
 .log-member .log-activity > :first-child { font-weight: var(--weight-medium); font-size: var(--text-compact); }
 .log-member .log-activity time { white-space: nowrap; }
+.log-source { display: flex; gap: 4px; min-width: 0; }
+.log-source span { overflow: hidden; text-overflow: ellipsis; }
+.log-source span:last-child { flex: none; max-width: 62%; }
 .log-member .log-activity [data-tone=danger]:last-child:not(:first-child) { margin-inline-start: auto; }
 .ops[data-section=runs] .ops-pick button { padding: 10px 8px; }
 .ops[data-section=runs] .ops-pick button > span { flex: 1; min-width: 0; }
@@ -78,7 +81,7 @@
 .log-activity [data-tone=brand] { color: var(--color-link); }
 @container log-list (width >= 28rem) {
   .log-member .log-copy { grid-template-columns: minmax(0, 1fr) fit-content(42%); column-gap: var(--space-3); }
-  .log-member .log-copy > :nth-child(3) { grid-area: 1 / 2; justify-self: end; }
+  .log-member .log-copy .log-source { grid-area: 1 / 2; justify-self: end; }
   .log-member .log-copy strong, .log-member .log-metrics { grid-column: 1 / -1; }
 }
 .log-overview {
@@ -138,7 +141,8 @@
 .log-links { display: flex; gap: var(--space-3); }
 .ops .log-links button { padding: 0; font-size: var(--text-meta); min-height: 28px; }
 @media (pointer: coarse) {
-  .ops[data-section=runs] .ops-index select { min-height: 44px; }
+  .ops[data-section=runs] .ops-index :is(select, button),
+  .ops[data-section=runs] .ops-detail > :is(.ops-return, .ops-collapse) { min-height: 44px; }
   .ops .log-links button, .ops .log-time.button-link, .ops .log-overview summary,
   .ops .session-logs .log-entry > summary, .ops button.log-round { min-height: 44px; }
 }

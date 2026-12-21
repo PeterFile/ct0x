@@ -53,18 +53,20 @@ function Activity({ log, showDate }: { log: SessionLog; showDate?: boolean }) {
   </span>;
 }
 
-function SessionRow({ log, global }: { log: SessionLog; global?: boolean }) {
+function SessionRow({ log, inDirectory }: { log: SessionLog; inDirectory?: boolean }) {
   return <span className="log-row">
     <span className="log-copy">
-      {global && <Activity log={log} showDate />}
+      {inDirectory && <Activity log={log} showDate />}
       <strong title={subject(log)}>{subject(log)}</strong>
-      {global && <span>{log.project_name || log.project_id} / #{log.channel_name || log.channel_id}</span>}
+      {inDirectory && <span className="log-source">
+        <span>{log.project_name || log.project_id}</span> / <span>#{log.channel_name || log.channel_id}</span>
+      </span>}
       <span className="log-metrics">
         <span>{[!log.native && "无原生标识", log.model || log.provider_id].filter(Boolean).join(" · ")}</span>
         <span>{log.rounds} 轮 · {tokens(log)}</span>
       </span>
     </span>
-    {!global && <span className="log-end">
+    {!inDirectory && <span className="log-end">
       <Activity log={log} />
       <time dateTime={log.created_at} title={formatDateTime(log.created_at)}>{formatShortDateTime(log.created_at)}</time>
     </span>}
@@ -89,7 +91,7 @@ export function SessionDirectory({ items, members, selected, onPick }: {
           item.project_name || item.project_id, item.channel_name || item.channel_id, item.rounds + " 轮", tokens(item),
           item.model || item.provider_id, item.rounds > 1 && item.failed_rounds > 0 && item.failed_rounds + " 轮异常",
           item.failed_tools && "有操作失败"].filter(Boolean).join(" · ")}
-        render={item => <SessionRow log={item} global />} />
+        render={item => <SessionRow log={item} inDirectory />} />
     </div>;
   })}</>;
 }
