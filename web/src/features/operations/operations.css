@@ -368,7 +368,15 @@
   color: var(--color-secondary);
   font-variant-numeric: tabular-nums;
 }
-.ops-reconcile-controls > summary { flex-wrap: wrap; }
+.ops-reconcile-controls > summary { flex-wrap: nowrap; }
+.reconcile-caption {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 2px var(--space-2);
+  text-align: start;
+}
 .ops-reconcile-controls .reconcile-impact { color: var(--color-text); }
 .ops-reconcile-controls .process-start {
   font-size: var(--text-compact);

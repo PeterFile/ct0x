@@ -815,6 +815,7 @@ export function ReconcileControls({ attempt, write, label, onStart, onSettled, f
         const item = receipt?.attempt;
         if (item?.id !== attempt.id || item.project_id !== attempt.project_id || !receipt.audit_id ||
             (item.state !== "failed_reconciled" && item.state !== "aborted_after_crash")) {
+          setEvidence(undefined);
           throw new ApiError(0, { code: "unavailable", message: "未收到对应执行的结算回执，请到运行日志核对。" });
         }
         return `对账回执：${runStates[item.state]}。`;
@@ -839,8 +840,8 @@ export function ReconcileControls({ attempt, write, label, onStart, onSettled, f
   }
 
   return <details className="ops-reconcile-controls" open={!!focusRef}><summary ref={focusRef}>
-    {label ?? (attempt.state === "cancel_requested" ? "核对取消请求" : "核对未知结果")}
-    {inline && <small>核对不会重发原消息</small>}
+    {inline ? <span className="reconcile-caption">{label}<small>核对不会重发原消息</small></span> :
+      label ?? (attempt.state === "cancel_requested" ? "核对取消请求" : "核对未知结果")}
   </summary><section>
     <p className="reconcile-impact">进程已停止且无需复核变更时，一级核验通过将结算本次运行并释放执行锁。{!inline && "原消息不会重发。"}</p>
     {attempt.state === "cancel_requested" && <p>服务端确认进程已停止前会保留执行锁。</p>}
