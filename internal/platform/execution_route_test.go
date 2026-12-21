@@ -120,6 +120,10 @@ func TestDefaultAccountBindsTurnsAndCompactions(t *testing.T) {
 	if reauth.SessionID == switched.SessionID || reauth.NativeSessionID != "" {
 		t.Fatal("重新登录后复用了旧会话")
 	}
+	trace, err := s.AgentRunTrace(f.ctx, turn)
+	if err != nil || len(trace.Runs) != 1 || trace.Runs[0].Model != "model" || trace.Stats.Usage.Aggregates != 1 {
+		t.Fatalf("切换账号后追踪缺少原执行模型或用量 %+v %v", trace, err)
+	}
 	usage, err := s.Usage(f.ctx, domain.UsageQuery{AccountID: first.ID})
 	if err != nil || len(usage.Items) != 2 || usage.Totals.Aggregates != 2 || usage.Items[0].AccountName != label ||
 		usage.Items[0].Model != "model" || len(usage.Rankings["account"]) != 1 || usage.Rankings["account"][0].ID != string(first.ID) {

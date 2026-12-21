@@ -102,6 +102,10 @@ func TestWorkspaceUsageHTTP(t *testing.T) {
 	if _, err := db.Exec("DELETE FROM turn_routes WHERE turn_id=?", run.ID); err != nil {
 		t.Fatal(err)
 	}
+	trace, err := f.s.AgentRunTrace(f.ctx, run.ID)
+	if err != nil || trace.Stats.Usage != expected {
+		t.Fatalf("缺少账号绑定的历史执行仍应可追踪用量 %+v %v", trace.Stats.Usage, err)
+	}
 	history := read("?account_id=legacy:test")
 	if history.Totals != expected || history.Items[0].AccountName != "历史未分类" || read("?account_id=host:test").Totals.Calls != 0 {
 		t.Fatalf("历史记录归入了本机账号 %+v", history)
