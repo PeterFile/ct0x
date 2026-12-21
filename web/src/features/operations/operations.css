@@ -947,6 +947,8 @@
 }
 .task-tools-toggle[aria-expanded=true] { background: var(--color-selected); }
 .task-tools-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
+.task-activity-title:has(.task-title-text[data-expanded=true]) { flex-wrap: wrap; row-gap: 4px; }
+.task-activity-title:has(.task-title-text[data-expanded=true]) h3 { flex-basis: 100%; }
 .task-tools:not([hidden]) { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
 .task-tools > button { justify-self: start; }
 .task-body {
@@ -973,7 +975,7 @@
 .task-quick-actions:empty { display: none; }
 .task-quick-actions > button:hover { color: var(--color-heading); }
 @media (max-height: 560px) {
-  .task-overview { max-height: 30dvh; overflow-y: auto; }
+  .task-overview { max-height: 30dvh; }
 }
 .ops[data-section="tasks"] .ops-disclosures {
   display: grid;
