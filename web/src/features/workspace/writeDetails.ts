@@ -19,6 +19,7 @@ const resources: Record<string, string> = {
   discard: "丢弃工作树", "work-inputs": "工作输入", reroute: "重新安排消息", sync: "同步消息",
   delegations: "委派", handbacks: "交回工作", pause: "暂停任务", resume: "继续任务", attempts: "执行",
   share: "分享经验", retire: "停用经验", providers: "服务商", reprobe: "重新检测", connection: "连接", selection: "程序选择",
+  "release-worktree": "释放工作树",
 };
 
 function decode(value?: string) {
@@ -57,6 +58,8 @@ export function writeDetails(write: Write, context: JournalContext) {
   let summary = field("content") || field("name") || field("title") || field("reason");
   let warning = "";
   let blocked = "";
+  let scope = "";
+  let evidence = "";
   let danger = write.method === "DELETE";
   if (last === "answer") {
     summary = answerSummary(answer, same?.question);
@@ -77,21 +80,42 @@ export function writeDetails(write: Write, context: JournalContext) {
       warning = "重试可能取消任务。";
       danger = true;
     }
+  } else if (last === "messages" || last === "reroute") {
+    const ids = Array.isArray(input.recipient_member_ids) ? input.recipient_member_ids.filter(id => typeof id === "string") : [];
+    scope = [
+      ids.length ? "原收件人　" + ids.map(memberName).join("、") : last === "reroute" ? "沿用上次安排" : "",
+      Array.isArray(input.attachment_ids) && input.attachment_ids.length ? `${input.attachment_ids.length} 个附件` : "",
+      Array.isArray(input.references) && input.references.length ? `${input.references.length} 项引用` : "",
+    ].filter(Boolean).join(" · ");
+    evidence = [field("steer_turn_id") && "补充轮次　" + field("steer_turn_id"),
+      field("reply_to_message_id") && "回复消息　" + field("reply_to_message_id")].filter(Boolean).join("\n");
   } else if (last === "apply-worktree") {
     action = "写入分支";
     warning = field("new_branch") ? `可能继续写入新分支 ${field("new_branch")}。` :
       input.mode ? "可能继续写入原先确认的当前分支。" : "核对合回回执时可能继续写入原目标分支。";
+    if (!version) blocked = "缺少原工作树版本，请回到任务重新读取变更。";
+    evidence = field("message");
     danger = true;
   } else if (last === "discard") {
     warning = "将丢弃整个工作树及其中的改动，无法撤销。";
     summary = field("confirmation");
+    if (!summary || !version) blocked = "缺少原确认短语或版本，请回到任务核对丢弃范围。";
     danger = true;
+  } else if (last === "release-worktree") {
+    warning = "重试将申请释放本轮工作树。";
   } else if (last === "reconcile") {
     action = "核验进程";
     warning = "可能结算此次执行并释放执行锁。请先核对进程和原生执行变更。";
+    if (input.process && typeof input.process === "object") {
+      const process = input.process as Record<string, unknown>;
+      if (typeof process.pid === "number" && typeof process.started_at === "string") {
+        evidence = `进程 PID ${process.pid} · 启动于 ${process.started_at}`;
+      }
+    }
     danger = true;
   } else if (last === "work-inputs") {
     warning = "正文将记入子区并排队交给负责人。" + (field("constraint") ? "修改约束还会更新版本、重新分派并通知成员。" : "");
+    if (field("constraint")) scope = (input.constraint_mode === "replace" ? "替换约束　" : "追加约束　") + field("constraint");
   } else if (write.method === "DELETE") {
     summary = field("confirm_name") || (kind === "members" && last ? memberName(decode(last) || last) : "");
     if (kind === "channels" || kind === "projects") {
@@ -114,5 +138,5 @@ export function writeDetails(write: Write, context: JournalContext) {
   if ((project?.archived_at || channel?.archived_at) && !["恢复", "永久删除", "归档"].includes(action)) {
     blocked = "原范围已归档，请回到项目或频道核对。";
   }
-  return { target, resource, action, summary, version, warning, danger, blocked, question: same?.question };
+  return { target, resource, action, summary, version, warning, danger, blocked, question: same?.question, scope, evidence };
 }

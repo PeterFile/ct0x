@@ -61,7 +61,7 @@ export function Journal({ onRetry, ...context }: JournalContext & { onRetry: (wr
       <p>本浏览器暂无待确认的写入</p>
       <small>断线后可在这里核对本浏览器已暂存的请求。</small>
     </div> : <>
-      <p className="muted">尚未收到回执。重试会沿用原内容和请求标识。</p>
+      <p className="muted">尚未收到系统回执。重试会沿用原内容和请求标识。</p>
       <div className="write-list">
         {writes.map(write => {
           const detail = writeDetails(write, context);
@@ -71,6 +71,7 @@ export function Journal({ onRetry, ...context }: JournalContext & { onRetry: (wr
               <p className="write-action">{detail.resource} · {detail.action}{detail.version && ` · 版本 ${detail.version}`}</p>
               {detail.question && <p>{detail.question.text}</p>}
               {detail.question?.permission && <code>{detail.question.facts}</code>}
+              {detail.scope && <p>{detail.scope}</p>}
               {detail.summary && <OriginalText value={detail.summary} />}
               {detail.warning && <p className="write-warning">{detail.warning}</p>}
               {detail.blocked && <p role="status">{detail.blocked}</p>}
@@ -78,6 +79,7 @@ export function Journal({ onRetry, ...context }: JournalContext & { onRetry: (wr
                 <summary>请求详情</summary>
                 <code>{write.method} {write.path}</code>
                 <code>请求标识　{write.key}</code>
+                {detail.evidence && <code>{detail.evidence}</code>}
               </details>
             </div>
             {!detail.blocked && <button type="button" className={detail.danger ? "danger" : "button-secondary"}
