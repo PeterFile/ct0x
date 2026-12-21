@@ -25,6 +25,9 @@ export function AppShell({
   const origin = useRef<HTMLElement | null>(null);
   const returnRoute = useRef<string | undefined>(undefined);
   const [filter, setFilter] = useState("");
+  const [navigationOpen, setNavigationOpen] = useState(false);
+  const navigationButton = useRef<HTMLButtonElement>(null);
+  const search = useRef<HTMLInputElement>(null);
   const entries = navigation.filter(item => item.label.toLowerCase().includes(filter.trim().toLowerCase()));
   const workspace = entries.filter(item => ["inbox", "profiles", "usage", "skills", "providers"].includes(item.id));
   const recovery = entries.filter(item => ["runs", "reconcile", "journal"].includes(item.id));
@@ -32,8 +35,26 @@ export function AppShell({
 
   useLayoutEffect(() => {
     setFilter("");
+    setNavigationOpen(false);
     settings.current?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [pageId]);
+
+  useLayoutEffect(() => {
+    if (!narrow) setNavigationOpen(false);
+    else if (navigationOpen) settings.current?.querySelector<HTMLButtonElement>('[aria-current="page"]')?.focus();
+  }, [narrow, navigationOpen]);
+
+  function dismissNavigation() {
+    setFilter("");
+    setNavigationOpen(false);
+    navigationButton.current?.focus();
+  }
+
+  function choosePage(id: string) {
+    if (narrow) dismissNavigation();
+    else setFilter("");
+    onNavigate(id);
+  }
 
   function captureOrigin(target: EventTarget | null) {
     if (target instanceof Element) {
@@ -93,9 +114,10 @@ export function AppShell({
       <button type="button" aria-label={item.label}
         aria-description={detail && (item.reminder ? `${detail}，${item.reminder} 项` : detail)}
         data-route={item.id}
-        aria-current={pageId === item.id ? "page" : undefined} aria-controls="workspace-page" onClick={() => { setFilter(""); onNavigate(item.id); }}>
+        aria-current={pageId === item.id ? "page" : undefined} aria-controls="workspace-page" onClick={() => choosePage(item.id)}>
         <Icon name={item.id} size={15} />
         <span>{item.label}</span>
+        {entries.length === 1 && filter.trim() && <kbd>Enter</kbd>}
         {item.reminder && <span className="notification-count" role="status" aria-live="off" aria-label={`${item.label}：${item.reminder}`}>{item.reminder}</span>}
       </button>
     </div>;
@@ -138,28 +160,36 @@ export function AppShell({
       onCancel={event => {
         if (event.target !== event.currentTarget) return;
         event.preventDefault();
-        returnToChat();
+        if (navigationOpen) dismissNavigation();
+        else returnToChat();
       }}>
       <header>
-        <strong aria-hidden="true">{workspaceLabel}</strong>
+        {narrow ? <button type="button" className="settings-switch" ref={navigationButton}
+          aria-expanded={navigationOpen} aria-controls="settings-navigation"
+          onClick={() => navigationOpen ? dismissNavigation() : setNavigationOpen(true)}>
+          {workspaceLabel}<Icon name="down" size={14} />
+        </button> : <strong aria-hidden="true">{workspaceLabel}</strong>}
         <button type="button" className="icon-button" aria-label="聊天" data-tip="返回聊天" onClick={returnToChat}><Icon name="close" size={16} /></button>
       </header>
-      <nav className="ws-settings-nav" aria-label="工作区导航">
+      {narrow && navigationOpen && <div className="settings-dismiss" onClick={dismissNavigation} />}
+      <nav id="settings-navigation" className="ws-settings-nav" aria-label="工作区导航" hidden={narrow && !navigationOpen}>
         <div className="settings-identity">
           <strong>工作区设置</strong>
         </div>
+        <label htmlFor="settings-query">查找设置项</label>
         <div className="settings-search">
           <Icon name="search" size={14} />
-          <input type="search" aria-label="搜索设置" placeholder="搜索设置" value={filter}
+          <input type="search" ref={search} id="settings-query" value={filter}
+            aria-describedby={entries.length ? undefined : "settings-no-match"}
             onChange={event => setFilter(event.currentTarget.value)}
             onKeyDown={event => {
-              if (event.nativeEvent.isComposing) return;
+              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
               if (event.key === "Escape" && filter) {
                 event.preventDefault();
                 setFilter("");
               } else if (event.key === "Enter" && filter.trim() && workspace.length + recovery.length === 1) {
-                setFilter("");
-                onNavigate((workspace[0] ?? recovery[0]).id);
+                event.preventDefault();
+                choosePage((workspace[0] ?? recovery[0]).id);
               }
             }} />
         </div>
@@ -167,10 +197,13 @@ export function AppShell({
         {workspace.map(item => navButton(item))}
         {recovery.length > 0 && <h2>运行与恢复</h2>}
         {recovery.map(item => navButton(item))}
-        {!workspace.length && !recovery.length && <small role="status">没有匹配的设置</small>}
+        {!entries.length && <>
+          <small role="status" id="settings-no-match">未找到匹配的设置项</small>
+          <button type="button" onClick={() => { setFilter(""); search.current?.focus(); }}>清除筛选</button>
+        </>}
         <button type="button" className="back-to-list" aria-label="项目" onClick={onList}><Icon name="back" size={14} />返回项目</button>
       </nav>
-      <section id="workspace-page" className="ws-global" key={pageId} aria-label={workspaceLabel} tabIndex={-1}>{page}</section>
+      <section id="workspace-page" className="ws-global" key={pageId} aria-label={workspaceLabel} inert={narrow && navigationOpen} tabIndex={-1}>{page}</section>
     </dialog>}
     <main className="ws-main" aria-hidden={!!pageId} hidden={listOnly}>
       <div className="im-header-slot" hidden={!headerVisible} onClickCapture={event => captureOrigin(event.target)}>{header}</div>

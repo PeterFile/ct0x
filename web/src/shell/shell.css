@@ -438,6 +438,8 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
   color: var(--color-heading);
 }
 .settings-search { position: relative; flex: none; margin-bottom: 4px; }
+.ws-settings-nav > label { margin: 0 0 4px 6px; font-size: var(--text-meta); color: var(--color-secondary); }
+.ws-settings-nav kbd { margin-inline-start: auto; font: var(--text-micro) var(--font-ui); color: var(--color-secondary); }
 .settings-search svg { position: absolute; left: 9px; top: 50%; transform: translateY(-50%); color: var(--color-muted); pointer-events: none; }
 .settings-search input {
   height: var(--control-height-sm);
@@ -481,7 +483,6 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
 }
 .ws-settings-nav [aria-current] {
   font-weight: var(--weight-medium);
-  box-shadow: var(--shadow-control);
 }
 .ws-settings-nav .back-to-list {
   margin-top: auto;
@@ -546,15 +547,38 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
   .channel-nav .icon-button { width: 32px; height: 34px; }
   .channel-nav .subarea-trigger, .channel-nav .channel-sidebar-toggle { width: auto; min-width: 32px; height: 34px; }
   .im-context { border: 0; background: var(--color-panel); scrollbar-gutter: auto; }
-  .ui-dialog.ws-settings[open] { width: calc(100vw - 16px); height: calc(100dvh - 16px); grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--header-height) auto minmax(0, 1fr); }
-  .ws-settings > header { grid-area: 1 / 1; padding-inline: 14px 8px; }
-  .ws-settings .ws-global { grid-area: 3 / 1; }
-  .settings-identity, .settings-search { display: none; }
-  .ws-settings-nav { width: auto; grid-area: 2 / 1; display: flex; flex-direction: row; justify-content: start; gap: 4px; padding: 6px 8px 8px; border-right: 0; border-bottom: var(--border-rule); }
-  .ws-settings-nav button { width: max-content; white-space: nowrap; padding-inline: 10px; font-size: var(--text-compact); height: 32px; gap: 6px; }
-  .ws-settings-nav h2 { display: none; }
-  .ws-settings-nav .back-to-list { margin: 0; }
-  .ws-settings-nav .notification-count { right: 0; top: -3px; transform: none; }
+  .ui-dialog.ws-settings[open] { width: calc(100vw - 16px); height: calc(var(--viewport-height, 100dvh) - 16px); grid-template-columns: minmax(0, 1fr); }
+  .ws-settings > header { grid-area: 1 / 1; padding-inline: 8px; }
+  .ws-settings .ws-global { grid-area: 2 / 1; }
+  .settings-switch {
+    min-height: var(--control-height);
+    padding: 0 8px;
+    border: 0;
+    background: transparent;
+    color: var(--color-heading);
+    font-size: var(--text-small);
+    font-weight: var(--weight-semibold);
+    gap: var(--space-2);
+  }
+  .settings-switch[aria-expanded=true] { background: var(--color-selected); }
+  .settings-identity { display: none; }
+  .settings-dismiss { grid-area: 2 / 1; z-index: var(--layer-heading); }
+  .ws-settings-nav {
+    grid-area: 2 / 1;
+    z-index: var(--layer-popover);
+    align-self: start;
+    width: min(18rem, 100% - 16px);
+    max-height: calc(100% - 16px);
+    margin: 4px 8px;
+    padding: 12px 8px 8px;
+    border: var(--border-strong);
+    border-radius: var(--radius-overlay);
+    background: var(--color-floating);
+    box-shadow: var(--overlay-shadow);
+  }
+  .ws-settings-nav button { height: var(--control-height); }
+  .ws-settings-nav :is(h2, .back-to-list, small) { color: var(--color-secondary); }
+  .ws-settings-nav [aria-current] { background: var(--color-selected-strong); }
   .ws-global { padding: 16px 16px 32px; scrollbar-gutter: auto; }
   .ws-decision-notice { grid-row: 1; }
   .im-header-slot { grid-area: 1 / 1; }
@@ -617,7 +641,13 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
 .channel-tabs > button[aria-pressed=true] {
   color: var(--color-heading);
   background: var(--color-selected);
-  box-shadow: var(--shadow-control);
+  min-width: 0;
+}
+.channel-tab-label {
+  font-size: var(--text-compact);
+  font-weight: var(--weight-medium);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .channel-tabs .channel-tab-count {
   padding: 0 5px;
