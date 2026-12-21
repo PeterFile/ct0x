@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "../../Icon";
-import { Avatar, MemberName } from "../../Avatar";
-import { formatDateTime, statusTone } from "../../ui/format";
+import { formatDateTime, formatShortDateTime, statusTone } from "../../ui/format";
 import { PeoplePicker, type Choice, type Person } from "./PeoplePicker";
 import type { TaskDrafts } from "./task-draft";
 import type { Decision, ErrorResponse, Member, Page, Scope, Task, UnknownAttempt } from "../../api/types";
@@ -308,8 +307,8 @@ export function timestamp(iso?: string | null, empty = "未检测"): ReactNode |
   return <time dateTime={iso} title={iso}>{formatDateTime(iso, empty)}</time>;
 }
 
-export function TechnicalFacts({ rows, label = "查看技术标识" }: Parameters<typeof Facts>[0] & { label?: string }) {
-  return <details className="technical-facts"><summary>{label}</summary>
+export function TechnicalFacts({ rows, label = "查看技术标识", description }: Parameters<typeof Facts>[0] & { label?: string; description?: string }) {
+  return <details className="technical-facts"><summary aria-description={description}>{label}</summary>
     <Facts rows={rows.map(([label, item]) => [
       label,
       (typeof item === "string" && item !== "") || typeof item === "number" ? <code>{item}</code> : item,
@@ -317,14 +316,13 @@ export function TechnicalFacts({ rows, label = "查看技术标识" }: Parameter
   </details>;
 }
 
-export function RecordAuthor({ members, id, at, label }: { members: Member[]; id: string; at: string; label: string }) {
-  const user = id === "user";
-  return <header className="ops-author">
-    <Avatar id={id} kind={user ? "user" : "member"} size={28} />
-    <MemberName id={user ? undefined : id} distinguish>{user ? "本地用户" : members.find(member => member.id === id)?.name || "成员不可见"}</MemberName>
-    <small>{label}</small>
-    {timestamp(at, "")}
-  </header>;
+export function RecordTime({ at }: { at: string }) {
+  const date = new Date(at);
+  if (!at || !(date.getUTCFullYear() > 1)) return <span>时间未检测</span>;
+  const stamp = formatDateTime(at) + " · " + at;
+  return <button type="button" className="button-link" aria-label={`记录于 ${stamp}`} data-tip={stamp} data-tip-on-click>
+    <time dateTime={at}>{formatShortDateTime(at)}</time>
+  </button>;
 }
 
 export function RecordView({ listLabel, toolbar, detailLabel, createLabel, createStatus, showCreateLabel, selected, onSelect, list, children }: {

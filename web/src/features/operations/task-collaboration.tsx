@@ -1,25 +1,14 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Icon } from "../../Icon";
 import { useCatalog } from "../../api/queries";
 import type {
   AgentRun, Attempt, DelegationInput, HandbackInput, Member, MemberToolName, Policy, ProviderStatus, RunState, TaskDetails, WorkDelegation, WorkReport,
 } from "../../api/types";
 import {
-  badgeTone, channelPath, Data, Facts, Field, Form, id, memberOptions, RecordAuthor, Select, Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
+  channelPath, Data, Field, Form, id, memberOptions, Select, Submit, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
-
-const reportKinds = { progress: "进度", question: "提问", blocked: "受阻", delivered: "委派报告", handback: "回交协调员" } as const;
-function DelegationState({ item }: { item: WorkDelegation }) {
-  const state = item.execution_state;
-  if (item.status === "reported") return <span className="ui-badge" data-tone="success">已回报</span>;
-  if (item.status === "suppressed") return <span className="ui-badge">未投递</span>;
-  const labels: Partial<Record<RunState, string>> = {
-    running: "执行中", starting: "正在启动", failed: "执行失败", failed_reconciled: "执行失败",
-    aborted: "已终止", aborted_after_crash: "执行中断", not_started: "未启动", truncated: "输出截断",
-    unknown: "待核对", cancel_requested: "取消中", succeeded: "执行结束，未回报",
-  };
-  return <span className="ui-badge" data-tone={badgeTone(state ?? "pending")}>{state ? labels[state] : "待回报"}</span>;
-}
+import { recipientNames } from "../chat/mentions";
+import { CollaborationRecord } from "./CollaborationRecord";
 
 function memberAllowsTool(member: Member, tool: MemberToolName) {
   return !member.tools?.length || member.tools.includes(tool);
@@ -48,8 +37,8 @@ export function TaskCollaboration({ context, write, path, task, assigned }: {
   context: PanelContext; write: Write; path: string; task: TaskDetails; assigned: boolean;
 }) {
   const [loaded, setLoaded] = useState(false);
-  const delegations = usePage<WorkDelegation>(context, loaded ? path + "/delegations" : "");
-  const reports = usePage<WorkReport>(context, loaded ? path + "/reports" : "");
+  const delegations = usePage<WorkDelegation>(context, loaded ? path + "/delegations" : "", undefined, false, "下一页委派", "回到委派首页");
+  const reports = usePage<WorkReport>(context, loaded ? path + "/reports" : "", undefined, false, "下一页报告", "回到报告首页");
   const providers = useRead<Pick<ProviderStatus, "id" | "mcp_tool_route">[]>(context,
     loaded && assigned ? "/api/v1/providers" : undefined);
   const attemptPath = loaded && assigned && task.active_attempt_id ? path + "/attempts" : "";
@@ -81,8 +70,7 @@ export function TaskCollaboration({ context, write, path, task, assigned }: {
     member.provider_id && providersWithMCP.has(member.provider_id) &&
     (!member.task_id || member.task_id === task.id) &&
     memberAllowsTool(member, "handback_work")) : [];
-  const memberName = (id?: string) => id === "user" ? "本地用户" :
-    id && (context.members.find(member => member.id === id)?.name || "成员不可见");
+  const names = useMemo(() => recipientNames(context.members), [context.members]);
 
   return <details onToggle={event => { if (event.currentTarget.open) setLoaded(true); }}>
     <summary><Icon name="members" size={16} />任务内协作</summary>
@@ -98,19 +86,9 @@ export function TaskCollaboration({ context, write, path, task, assigned }: {
         <h4>委派</h4>
         {delegationNeedsNewAttempt && <p className="ui-callout" data-tone="warning" role="status">负责人当前执行已结束，需开始新的执行才能发起委派。</p>}
         <Data {...delegations} label="委派记录">
-          {delegations.data?.items.length ? delegations.data.items.map(item => <article key={item.id} className="task-collab-card">
-            <RecordAuthor members={context.members} id={item.delegate_member_id} at={item.created_at} label="协作成员" />
-            <p className="ops-prose task-collab-text">{item.question}</p>
-            <Facts rows={[
-              ["状态", <DelegationState item={item} />],
-              ["负责人", memberName(item.owner_member_id)],
-              ["登记人", memberName(item.author_id)], ["任务版本", item.task_revision],
-            ]} />
-            <TechnicalFacts rows={[
-              ["委派 ID", item.id], ["分派 ID", item.assignment_id],
-              ["关联轮次", item.author_turn_id], ["关联执行", item.author_attempt_id], ["通知消息", item.notice_message_id],
-            ]} />
-          </article>) : <p className="muted">没有委派记录。</p>}
+          {delegations.data?.items.length ? delegations.data.items.map(item =>
+            <CollaborationRecord key={item.id} item={item} names={names} revision={task.revision} />) :
+            <p className="muted">本页没有委派记录</p>}
           {delegations.controls}
         </Data>
         {canDelegate && providers.error && <p role="alert">{providers.error}</p>}
@@ -120,19 +98,9 @@ export function TaskCollaboration({ context, write, path, task, assigned }: {
       <section aria-label="报告与回交">
         <h4>报告与回交</h4>
         <Data {...reports} label="任务报告">
-          {reports.data?.items.length ? reports.data.items.map(item => <article key={item.id} className="task-collab-card">
-            <RecordAuthor members={context.members} id={item.member_id} at={item.created_at} label={reportKinds[item.kind]} />
-            <p className="ops-prose task-collab-text">{item.report}</p>
-            <Facts rows={[
-              ["登记人", memberName(item.author_id)],
-              ["接收协调员", memberName(item.coordinator_member_id)], ["任务版本", item.task_revision],
-            ]} />
-            <TechnicalFacts rows={[
-              ["关联委派", item.delegation_id], ["分派 ID", item.assignment_id],
-              ["关联轮次", item.author_turn_id], ["关联执行", item.author_attempt_id],
-              ["通知消息", item.notice_message_id], ["报告 ID", item.id],
-            ]} />
-          </article>) : <p className="muted">没有报告或回交记录。</p>}
+          {reports.data?.items.length ? reports.data.items.map(item =>
+            <CollaborationRecord key={item.id} item={item} names={names} revision={task.revision} />) :
+            <p className="muted">本页没有报告或回交记录</p>}
           {reports.controls}
         </Data>
         {policy.error && <p role="alert">{policy.error}</p>}

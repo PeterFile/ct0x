@@ -69,7 +69,7 @@ it("从任务详情委派、回交并查看归档的任务内协作证据", asyn
   expect(details.getByText("样本的来源已核对")).toBeVisible();
   expect(details.getByText("后续范围请协调员确认")).toBeVisible();
   expect(details.getByText("child-turn")).not.toBeVisible();
-  fireEvent.click(within(details.getByText("样本的来源已核对").closest("article")!).getByText("查看技术标识"));
+  fireEvent.click(within(details.getByText("样本的来源已核对").closest("article")!).getByText("查看报告标识"));
   expect(details.getByText("child-turn")).toBeVisible();
   expect(details.getByText(report.id)).toBeVisible();
   expect(details.queryByText("附上委派成果版本")).toBeNull();
@@ -154,7 +154,7 @@ it("当前执行排队时等待负责人轮次，确认策略后才开放委派�
   fireEvent.click(await within(await screen.findByRole("region", { name: "任务详情" })).findByText("任务内协作"));
   const delegation = within(await screen.findByRole("region", { name: "任务委派" }));
   const handback = within(screen.getByRole("region", { name: "报告与回交" }));
-  await delegation.findByText("没有委派记录。");
+  await delegation.findByText("本页没有委派记录");
   expect([
     delegation.queryByRole("button", { name: "委派工作" }),
     handback.queryByRole("button", { name: "回交协调员" }),
