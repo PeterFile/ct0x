@@ -63,7 +63,12 @@
 }
 .channel-nav .notification-count { box-shadow: 0 0 0 2px var(--color-panel); }
 .notification-button .notification-count, .tree-channel .notification-count { position: static; box-shadow: none; }
-.ws-journal-button .notification-count { background: var(--color-warning); color: var(--color-warning-ink); }
+.ws-journal-button .notification-count, .ws-settings-nav [data-route="journal"] .notification-count {
+  background: transparent;
+  color: var(--color-warning);
+  font-size: var(--text-meta);
+}
+.ws-journal-button .notification-count { margin-left: auto; }
 .ws-sidebar {
   grid-area: 2 / 1;
   display: flex;

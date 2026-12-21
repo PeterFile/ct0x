@@ -690,7 +690,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       projectId={projectId} channelId={channelId} error={treeFailed} alerts={treeVisible && treeAlerts}
       onProject={id => navigate(id)} onChannel={(project, channel) => navigate(project, channel)} onMutation={invalidate} onDeleted={scopeDeleted} />}
     page={page === "profiles" ? <Profiles profiles={profiles.data} providers={providers.data ?? []} error={profiles.error} onMutation={() => invalidate("agent_profile")} /> :
-      page === "journal" ? <Journal onRetry={onRecovered} /> : page ? operationPanel : null}
+      page === "journal" ? <Journal onRetry={onRecovered} projects={availableProjects} channels={availableChannels}
+        decisions={decisions.error ? undefined : decisions.data} tasks={tasks.data} members={members.data}
+        inbox={unread.error ? undefined : unread.data} /> : page ? operationPanel : null}
     notice={inbox ? <Inbox items={unresolved} count={actionable?.length ?? 0} waiting={waiting} error={decisions.error} revision={decisionRevision}
       receiptRevision={receiptRevision} messageRevision={inboxRevision} summary={summary} projects={availableProjects} loading={!unread.data} messageError={unread.error}
       focused={inbox.focused} onClose={() => history.back()} onRead={() => invalidate("inbox")} onJump={jumpFromInbox}

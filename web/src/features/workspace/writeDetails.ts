@@ -1,0 +1,118 @@
+import { getAnswerPath, type Write } from "../../api/client";
+import type { AnswerInput, Channel, Decision, InboxChannel, Member, Project, Task } from "../../api/types";
+import { answerSummary } from "../inbox/answerSummary";
+
+export type JournalContext = {
+  projects?: Project[];
+  channels?: Channel[];
+  decisions?: Decision[];
+  tasks?: Task[];
+  members?: Member[];
+  inbox?: InboxChannel[];
+};
+
+const actions = { POST: "提交", PATCH: "修改", PUT: "保存", DELETE: "删除" };
+const resources: Record<string, string> = {
+  read: "标为已读", projects: "项目", channels: "频道", members: "成员", "agent-profiles": "预设模板",
+  messages: "消息", answer: "待决答复", tasks: "任务", subareas: "子区", cancel: "取消请求", skills: "技能",
+  "project-experiences": "项目经验", reconcile: "执行对账", compact: "会话压缩", "apply-worktree": "合回工作树",
+  discard: "丢弃工作树", "work-inputs": "工作输入", reroute: "重新安排消息", sync: "同步消息",
+  delegations: "委派", handbacks: "交回工作", pause: "暂停任务", resume: "继续任务", attempts: "执行",
+  share: "分享经验", retire: "停用经验", providers: "服务商", reprobe: "重新检测", connection: "连接", selection: "程序选择",
+};
+
+function decode(value?: string) {
+  if (value) {
+    try { return decodeURIComponent(value); } catch { return value; }
+  }
+}
+
+export function writeDetails(write: Write, context: JournalContext) {
+  const segments = write.path.split("?")[0].split("/").slice(3);
+  const last = segments.at(-1);
+  const kind = [...segments].reverse().find(key => Object.hasOwn(resources, key));
+  const resource = kind ? resources[kind] : "工作台写入";
+  const input = write.body && typeof write.body === "object" ? write.body as Record<string, unknown> : {};
+  const field = (name: string) => typeof input[name] === "string" ? input[name] : "";
+  const answer = input as unknown as AnswerInput;
+  const decision = last === "answer" ? context.decisions?.find(item => getAnswerPath(item.id) === write.path) : undefined;
+  const same = decision?.version === answer.version ? decision : undefined;
+  const projectId = segments[0] === "projects" ? decode(segments[1]) : decision?.project_id || answer.chat_source?.project_id;
+  const channelId = segments[2] === "channels" ? decode(segments[3]) : decision?.channel_id || answer.chat_source?.channel_id;
+  const project = context.projects?.find(item => item.id === projectId);
+  const channel = context.channels?.find(item => item.project_id === projectId && item.id === channelId);
+  const inbox = context.inbox?.find(item => item.project_id === projectId && item.channel_id === channelId);
+  const taskId = field("subarea_id") || (segments[4] === "tasks" ? decode(segments[5]) : decision?.subarea_id || field("task_id"));
+  const task = context.tasks?.find(item => item.project_id === projectId && item.channel_id === channelId && item.id === taskId);
+  const memberName = (id: string) => context.members?.find(item =>
+    item.project_id === projectId && item.channel_id === channelId && item.id === id)?.name || id;
+  const attempt = segments[2] === "attempts" && decode(segments[3]);
+  const target = [
+    project?.name || decision?.project_name || inbox?.project_name || (projectId && `项目名未知（${projectId}）`),
+    channel?.name || decision?.channel_name || inbox?.channel_name || (channelId && `频道名未知（${channelId}）`),
+    task?.title || (taskId && `子区 ${taskId}`), attempt && `执行 ${attempt}`,
+  ].filter(Boolean).join(" · ") || (["skills", "projects", "agent-profiles", "providers"].includes(segments[0]) ? "工作区" : "目标未知");
+  const version = field("revision") || field("native_revision") || (Number.isInteger(input.version) && String(input.version));
+  let action: string = actions[write.method];
+  let summary = field("content") || field("name") || field("title") || field("reason");
+  let warning = "";
+  let blocked = "";
+  let danger = write.method === "DELETE";
+  if (last === "answer") {
+    summary = answerSummary(answer, same?.question);
+    if (!same || same.status !== "open" || (same.expires_at && !(Date.parse(same.expires_at) > Date.now()))) {
+      blocked = "无法确认原事项仍可作答，请在收件箱核对最新状态。";
+    } else if (answer.option_index !== undefined && (same.unavailable_option_indices?.includes(answer.option_index) ||
+        !same.question.options?.[answer.option_index])) {
+      blocked = "原选项已不可用，请回到原题核对。";
+    }
+    if (answer.permission) {
+      action = "单次授权";
+      warning = answer.permission === "allow_once" ? "仅允许本次操作，可能立即执行。" : "拒绝本次操作，不授予权限。";
+      if (!same?.question.permission || !same.question.facts) blocked = "无法核实原操作，请查看运行记录。";
+      danger = true;
+    } else if (answer.member_id) {
+      warning = `交给 ${memberName(answer.member_id)} 接手。${answer.permanent ? "同时将临时成员转为固定成员。" : ""}`;
+    } else if (same?.question.options?.[answer.option_index ?? -1]?.effect === "cancel") {
+      warning = "重试可能取消任务。";
+      danger = true;
+    }
+  } else if (last === "apply-worktree") {
+    action = "写入分支";
+    warning = field("new_branch") ? `可能继续写入新分支 ${field("new_branch")}。` :
+      input.mode ? "可能继续写入原先确认的当前分支。" : "核对合回回执时可能继续写入原目标分支。";
+    danger = true;
+  } else if (last === "discard") {
+    warning = "将丢弃整个工作树及其中的改动，无法撤销。";
+    summary = field("confirmation");
+    danger = true;
+  } else if (last === "reconcile") {
+    action = "核验进程";
+    warning = "可能结算此次执行并释放执行锁。请先核对进程和原生执行变更。";
+    danger = true;
+  } else if (last === "work-inputs") {
+    warning = "正文将记入子区并排队交给负责人。" + (field("constraint") ? "修改约束还会更新版本、重新分派并通知成员。" : "");
+  } else if (write.method === "DELETE") {
+    summary = field("confirm_name") || (kind === "members" && last ? memberName(decode(last) || last) : "");
+    if (kind === "channels" || kind === "projects") {
+      action = "永久删除";
+      warning = `将永久删除${kind === "projects" ? "项目及其频道" : "频道"}中的消息、任务和附件，保留审计记录与本机项目目录。`;
+      const original = kind === "projects" ? project : channel;
+      if (!summary || (original && original.name !== summary)) {
+        blocked = "请返回原设置核对删除对象和名称。";
+      }
+    } else if (kind === "members") {
+      action = "移出频道";
+      warning = "将移出该成员，未完任务可能等待交接，待执行委派可能停止。";
+    } else if (kind === "agent-profiles") action = "归档";
+  } else if (typeof input.archived === "boolean") {
+    action = input.archived ? "归档" : "恢复";
+    if (input.archived) warning = "归档后只能查看历史记录。";
+  }
+  if (last === "messages" && input.steer_turn_id) action = "补充本轮";
+  if (last === "subareas" && input.assignee_member_id) action = "创建并开始";
+  if ((project?.archived_at || channel?.archived_at) && !["恢复", "永久删除", "归档"].includes(action)) {
+    blocked = "原范围已归档，请回到项目或频道核对。";
+  }
+  return { target, resource, action, summary, version, warning, danger, blocked, question: same?.question };
+}
