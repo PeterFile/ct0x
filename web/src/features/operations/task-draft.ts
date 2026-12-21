@@ -1,5 +1,5 @@
 import { useState, useSyncExternalStore } from "react";
-import type { TaskInput } from "../../api/types";
+import type { TaskInput, WorkInput } from "../../api/types";
 import type { TaskSource } from "./TaskSources";
 
 export type TaskDraft = Omit<TaskInput, "requirement"> & {
@@ -10,8 +10,14 @@ export type TaskDraft = Omit<TaskInput, "requirement"> & {
   submitted?: string;
 };
 
+export type WorkDraft = WorkInput & {
+  authority: string;
+  submitted?: string;
+};
+
 function createTaskDrafts() {
   const items = new Map<string, TaskDraft>();
+  const inputs = new Map<string, WorkDraft>();
   const listeners = new Set<() => void>();
   function subscribe(listener: () => void) {
     listeners.add(listener);
@@ -30,7 +36,19 @@ function createTaskDrafts() {
     return true;
   }
 
-  return { items, save, clear, subscribe };
+  function saveInput(path: string, draft: WorkDraft) {
+    if (draft.content || draft.constraint) inputs.set(path, draft);
+    else inputs.delete(path);
+    listeners.forEach(listener => listener());
+  }
+
+  function clearInput(path: string, sent: unknown) {
+    if (inputs.get(path)?.submitted !== JSON.stringify(sent)) return;
+    inputs.delete(path);
+    listeners.forEach(listener => listener());
+  }
+
+  return { items, inputs, save, clear, saveInput, clearInput, subscribe };
 }
 
 export function useTaskDrafts() {

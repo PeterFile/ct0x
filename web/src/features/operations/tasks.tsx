@@ -7,11 +7,11 @@ import { formatDateTime, formatShortDateTime } from "../../ui/format";
 import { DecisionCard } from "../inbox/Inbox";
 import type {
   Attempt, AttemptInput, ChannelTodo, Decision, Member, Scope,
-  Task, TaskDetails, TaskInput, TaskWorkInput, WorkInput,
+  Task, TaskDetails, TaskInput,
 } from "../../api/types";
 import {
   badgeTone, channelPath, Data, Facts, Field, Form, id, memberOptions, optional,
-  projectPath, RecordView, Select, Submit, TechnicalFacts, timestamp, usePage, useRead, value, type PanelContext, type Write,
+  projectPath, RecordView, Select, Submit, timestamp, usePage, useRead, type PanelContext, type Write,
 } from "./shared";
 import { useCatalog } from "../../api/queries";
 import "../chat/channel-todos.css";
@@ -19,6 +19,7 @@ import { taskStates, taskStatusLabel, taskStatusState } from "./task-status";
 import { useTaskDrafts, type TaskDraft, type TaskDrafts } from "./task-draft";
 import { summarizeTaskSourceTitle, TaskSourceLink, TaskSourcePicker } from "./TaskSources";
 import { taskActivity, TaskParticipants, TaskTimeline } from "./TaskTimeline";
+import { WorkInputs } from "./WorkInputs";
 import { TaskCollaboration } from "./task-collaboration";
 import { MemberWork } from "../members/MemberWork";
 import { TaskChanges } from "../changes/ChangeHistory";
@@ -267,7 +268,8 @@ export function Tasks({ context, write }: ViewProps) {
       {context.receiptGroup}
     </>}>
     {taskPath ? <Data {...detail} label="任务详情">
-      {detail.data && <TaskDetailsView key={detail.data.id} context={context} write={write} path={taskPath} task={detail.data} />}
+      {detail.data && <TaskDetailsView key={detail.data.id} context={context} write={write} path={taskPath} task={detail.data}
+        drafts={drafts} tasks={tasks} refreshing={detail.loading} />}
     </Data> : context.readOnly ? <p>已归档，任务草稿只读。</p> :
       <CreateTaskForm context={context} write={write} path={createPath} drafts={drafts} onSelect={setSelected} />}
   </RecordView>
@@ -450,7 +452,7 @@ function useActivityScroll(last: string | undefined, question: string | undefine
   return { body, list, showLatest, onScroll, behind };
 }
 
-function TaskDetailsView(props: TaskProps) {
+function TaskDetailsView(props: TaskProps & { drafts: TaskDrafts; tasks: Task[]; refreshing: boolean }) {
   const { task, path, write, context } = props;
   useLayoutEffect(() => {
     context.onTaskVisible?.(task.id);
@@ -472,7 +474,7 @@ function TaskDetailsView(props: TaskProps) {
   const owner = context.members.find(member => member.id === task.assignee_member_id);
   const { ownerRun } = activity;
   const attempts = useRef<HTMLDetailsElement>(null);
-  const [tools, setTools] = useState(false);
+  const [tools, setTools] = useState(context.returnInput?.task === task.id);
   const question = [...decisions.values()].find(item => item.status === "open");
   const last = activity.rows.at(-1);
   const { body, list, showLatest, onScroll, behind } = useActivityScroll(last && last.at + last.kind, question?.id, tools);
@@ -528,7 +530,7 @@ function TaskDetailsView(props: TaskProps) {
             if (attempts.current) attempts.current.open = false;
             if (body.current) body.current.scrollTop = 0;
           }} />
-          <Inputs {...props} assigned={assigned} />
+          <WorkInputs {...props} assigned={assigned} />
           {!done && <details className="task-danger-disclosure"><summary className="danger"><Icon name="stop" size={16} />停止任务</summary>
             <Form onSubmit={data => write.send<Task>(path + "/cancel", "POST", { reason: optional(data, "reason") },
               result => `任务状态：${taskStates[result.status]}。执行资源以终态回执为准。`)}>
@@ -610,51 +612,6 @@ function Attempts({ context, write, path, task, ref, onStarted }: TaskProps & { 
         if (await write.send<Attempt>(endpoint, "POST", body, "")) onStarted();
       }}>
         <Submit busy={write.busy} label={task.status === "failed" ? "重试执行" : "启动任务执行"} primary />
-      </Form>}
-    </section>
-  </details>;
-}
-
-function Inputs({ context, write, path, task, assigned }: TaskProps & { assigned: boolean }) {
-  const endpoint = path + "/work-inputs";
-  const [constraint, setConstraint] = useState("");
-  const inputs = usePage<TaskWorkInput>(context, endpoint);
-  return <details><summary><Icon name="edit" size={16} />工作输入与约束版本</summary>
-    <section>
-      <Data {...inputs} label="工作输入">
-        {inputs.data?.items.length ? inputs.data.items.map(input => <article key={input.id} className="task-item-card">
-          <p className="ops-prose task-item-prose">{input.content}</p>
-          <Facts rows={[
-            ["原约束", input.before_constraint], ["新约束", input.constraint],
-            ["原版本", input.before_revision], ["新版本", input.after_revision], ["任务版本", input.task_revision],
-            ["记录时间", timestamp(input.created_at)],
-          ]} />
-          {input.source_message_id && context.onMessageJump &&
-            <button type="button" className="button-secondary" onClick={() => context.onMessageJump?.({
-              project_id: task.project_id, channel_id: task.channel_id, message_id: input.source_message_id!,
-            })}>查看补充原话</button>}
-          <TechnicalFacts rows={[["输入 ID", input.id], ["来源消息 ID", input.source_message_id]]} />
-        </article>) : <p className="muted">尚无补充输入。</p>}
-        {inputs.controls}
-      </Data>
-      {task.impacts?.map(impact => <article key={impact.id} className="task-item-card"><h4>约束变更影响</h4>
-        <Facts rows={[["受影响版本", impact.task_revision]]} />
-        <TechnicalFacts rows={[
-          ["受影响任务", impact.task_id], ["通知消息", impact.notice_message_id],
-        ]} />
-      </article>)}
-      {assigned && <Form onSubmit={data => {
-        const body: WorkInput = { content: value(data, "content") };
-        if (constraint.trim()) {
-          body.constraint = constraint.trim();
-          body.constraint_mode = value(data, "constraint_mode") === "replace" ? "replace" : "append";
-        }
-        return write.send(endpoint, "POST", body, "工作输入已记录。");
-      }}>
-        <Field name="content" label="补充输入" multiline required />
-        <label>任务约束<textarea value={constraint} onChange={event => setConstraint(event.currentTarget.value)} /></label>
-        {constraint.trim() && <Select name="constraint_mode" label="约束处理" options={[["append", "追加约束"], ["replace", "替换当前约束"]]} />}
-        <Submit busy={write.busy} label="提交工作输入" primary />
       </Form>}
     </section>
   </details>;

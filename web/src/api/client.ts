@@ -1,4 +1,4 @@
-import type { Attachment, ErrorResponse, MessageInput, MessageResult, Scope } from "./types";
+import type { Attachment, ErrorResponse, MessageInput, MessageResult, Scope, TaskWorkInput, WorkInput } from "./types";
 
 export type RequestOptions = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; key?: string; signal?: AbortSignal };
 export type ApiRequest = <T>(path: string, options?: RequestOptions) => Promise<T>;
@@ -118,6 +118,17 @@ function checkMessageReceipt(write: Write, result: unknown) {
   }
 }
 
+function checkWorkInputReceipt(write: Write, result: unknown) {
+  if (write.method !== "POST" || !/^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/tasks\/[^/]+\/work-inputs$/.test(write.path)) return;
+  const input = result as TaskWorkInput | undefined;
+  const body = write.body as WorkInput | undefined;
+  if (!input?.id || !input.source_message_id || !input.task_id || !Number.isSafeInteger(input.task_revision) ||
+      channelPath(input) + "/tasks/" + encodeURIComponent(input.task_id) + "/work-inputs" !== write.path ||
+      !body?.content || input.content !== body.content || (input.constraint ?? "") !== (body.constraint ?? "")) {
+    throw new ApiError(0, { code: "unavailable", message: "工作输入回执与原请求不符，请核对任务和补充原文。" });
+  }
+}
+
 export const request: ApiRequest = async <T>(path: string, options: RequestOptions = {}): Promise<T> => {
   const { method = "GET", body, key, signal } = options;
   if (method === "GET") return fetchJSON<T>(path, options);
@@ -132,6 +143,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   record(write);
   const result = fetchJSON<T>(path, { ...write, signal }).then(value => {
     checkMessageReceipt(write, value);
+    checkWorkInputReceipt(write, value);
     record(write, true);
     return value;
   }, error => {
