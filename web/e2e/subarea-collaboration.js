@@ -3,6 +3,12 @@ async page => {
   const input = page.getByRole("textbox", { name: "消息", exact: true });
   const timeline = page.getByRole("region", { name: "消息时间线" });
   const area = page.getByRole("region", { name: "当前子区" });
+  const checkArea = async state => {
+    const current = area.locator(".subarea-current");
+    await current.locator(".subarea-current-owner").filter({ hasText: "小李" }).waitFor();
+    await current.filter({ hasText: new RegExp(state + "$") }).waitFor();
+    if (await current.getAttribute("data-tip") !== "负责人 小李 · " + state) throw Error("子区负责人或状态不符");
+  };
   const create = async (title, owner) => {
     await button(page, "子区").click();
     const menu = page.getByRole("dialog", { name: "子区", exact: true });
@@ -22,18 +28,19 @@ async page => {
   await button(page, "测试").click();
   await button(page, "群").click();
   await create("订单导出", "小李");
-  await area.getByText("小李 · 进行中").waitFor();
+  await checkArea("进行中");
   await back();
   await send("把订单导出记入待办，暂停并提醒小李沿用旧版列顺序");
   await timeline.getByText("已记入待办，已请求暂停。").waitFor();
   await open();
-  await area.getByText("小李 · 已请求暂停").waitFor();
+  await checkArea("已请求暂停");
   await timeline.getByText("请沿用旧版列顺序。").waitFor();
   await input.fill("@小陈");
+  await page.getByRole("group", { name: "选择要提及的成员" }).getByText("选择收件人", { exact: true }).waitFor();
   await page.locator("#mention-choices").getByRole("button", { name: /小陈/ }).click();
   await send("@小陈 请帮我 Review 一下小李的修改");
   await timeline.getByText("建议保留金额列。").waitFor();
-  await area.getByText("小李 · 已暂停").waitFor();
+  await checkArea("已暂停");
   await page.screenshot({ path: "paused-review.png" });
   await back();
   await create("月度统计", "小王");
@@ -67,7 +74,7 @@ async page => {
   await send("保留金额列并显示两位小数");
   await timeline.getByRole("article").filter({ hasText: "保留金额列并显示两位小数" }).getByText("补充已排队").waitFor();
   await button(area, "继续工作").click();
-  await area.getByText("小李 · 已完成").waitFor();
+  await checkArea("已完成");
   await timeline.getByText("已按原列顺序导出 UTC 日期和金额。", { exact: true }).waitFor();
   await timeline.getByText("负责人已处理").nth(1).waitFor();
   await page.screenshot({ path: "resumed-work.png" });

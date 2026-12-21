@@ -44,8 +44,11 @@ async page => {
     await button(detail, "重试执行").click();
     await events.getByText("重新开始执行").waitFor();
     await check("小林", "等待你", "waiting");
+    const question = detail.locator(".decision-card").filter({ hasText: "需要保留哪一列？" });
+    await button(question, "在此作答").click();
     const answer = detail.getByRole("textbox", { name: "答复", exact: true });
     await answer.waitFor();
+    if (await button(other, "提交答复").count() !== 1) throw Error("同一问题重复提交");
     if (await other.getByText("执行状态：正在启动。").count() ||
       !(await answer.evaluate(node => node.getBoundingClientRect().top < node.closest(".task-body").getBoundingClientRect().bottom))) {
       throw Error("重试后的问题被旧状态或执行记录挡住");
@@ -57,11 +60,15 @@ async page => {
     const composer = other.getByRole("group", { name: "子区讨论" });
     const text = composer.getByRole("textbox");
     await text.fill("@小王");
+    await composer.getByRole("group", { name: "选择要提及的成员" }).getByText("选择收件人", { exact: true }).waitFor();
     await composer.locator("#mention-choices").getByRole("button", { name: /小王/ }).click();
     await text.fill("@小王 请接手修改导出列顺序");
     await button(composer, "发送").click();
     await check("小林", "等待你", "handover");
-    await detail.getByRole("radio", { name: /确认接手/ }).check();
+    const confirm = detail.getByRole("radio", { name: /确认接手.*小王/ });
+    await confirm.waitFor();
+    if (await confirm.isChecked() || await button(other, "提交答复").count() !== 1) throw Error("未确认便转交或出现重复交接入口");
+    await confirm.check();
     await button(detail, "提交答复").click();
     await check("小王", "已完成", "done");
     await events.locator(".owner-transfer").filter({ hasText: /小林.*小王/ }).waitFor();

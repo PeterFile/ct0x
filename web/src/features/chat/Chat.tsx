@@ -308,6 +308,7 @@ export function Chat({
     [filterTasks, referencesFull, taskPicker],
   );
   const activeChoices = memberPicker ? choices : taskChoices;
+  const pickerEmpty = !!memberPicker && !choices.length || !!taskPicker && !referencesFull && !!taskCatalog.data && !taskChoices.length;
   const selectedIndex = activeChoices.findIndex(item => item.id === picker?.selected);
   const selected = taskPicker && !referencesFull && selectedIndex < 0 && taskChoices.length ? 0 : selectedIndex;
   const plainMention = !memberPicker && !draft.recipients.length && hasMention(draft.content);
@@ -465,6 +466,11 @@ export function Chat({
 
   function removeRecipient(id: string) {
     storeDraft({ ...draft, recipients: draft.recipients.filter(item => item !== id) });
+    setPicker(null);
+    textarea.current?.focus();
+  }
+
+  function closePicker() {
     setPicker(null);
     textarea.current?.focus();
   }
@@ -756,41 +762,49 @@ export function Chat({
           if (event.key !== "Escape" || !picker || composing.current !== null || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
           event.preventDefault();
           event.stopPropagation();
-          setPicker(null);
-          textarea.current?.focus();
+          closePicker();
         }}>
-          {memberPicker && <div className="recipient-picker" aria-label="选择要提及的成员">
-            <header>提及成员<button type="button" className="icon-button" aria-label="关闭成员选择" onClick={() => {
-              setPicker(null);
-              textarea.current?.focus();
-            }}><Icon name="close" size={16} /></button></header>
+          {pickerEmpty ? <div className="recipient-picker" role="group" aria-label={memberPicker ? "选择要提及的成员" : "选择要引用的任务"}>
+            <header className="picker-empty" id={memberPicker ? "mention-choices" : "task-reference-choices"}>
+              <span role="status">{memberPicker ? "没有其他匹配的成员" : "没有匹配的可引用任务"}</span>
+              <button type="button" className="button-link" aria-description={memberPicker ? "关闭成员选择" : "关闭任务选择"}
+                onClick={closePicker}>关闭并保留文字</button>
+            </header>
+          </div> : memberPicker ? <div className="recipient-picker" role="group" aria-label="选择要提及的成员">
+            <header>
+              <span>选择收件人</span>
+              {selected < 0 && <span className="picker-hint">↑↓ 选择，回车确认</span>}
+              <button type="button" className="icon-button" aria-label="关闭成员选择" data-tip="关闭成员选择" onClick={closePicker}>
+                <Icon name="close" size={16} />
+              </button>
+            </header>
             <div ref={pickerList} id="mention-choices">
-              {choices.map((member, index) => <button key={member.id} id={`mention-${index}`} type="button"
-                data-selected={index === selected} onClick={() => choose(member, memberPicker.mention)}>
-                <Avatar id={member.id} size={24} />
-                <span>{names.get(member.id)?.label}</span>
-              </button>)}
-              {!choices.length ? <span className="muted">没有其他匹配的成员，关闭后可仅保留文字。</span> :
-                selected < 0 && <span className="muted">请选择具体成员，再按回车确认。</span>}
+              {choices.map((member, index) => {
+                const entry = names.get(member.id);
+                return <button key={member.id} id={`mention-${index}`} type="button" aria-label={entry?.label}
+                  data-selected={index === selected} onClick={() => choose(member, memberPicker.mention)}>
+                  <Avatar id={member.id} size={24} />
+                  <span>{entry?.name}<small>{entry?.label.slice(entry.name.length)}</small></span>
+                </button>;
+              })}
             </div>
-          </div>}
-          {taskPicker && <div className="recipient-picker" aria-label="选择要引用的任务">
-            <header>引用任务<button type="button" className="icon-button" aria-label="关闭任务选择" onClick={() => {
-              setPicker(null);
-              textarea.current?.focus();
-            }}><Icon name="close" size={16} /></button></header>
+          </div> : taskPicker && <div className="recipient-picker" role="group" aria-label="选择要引用的任务">
+            <header>
+              <span>引用任务</span>
+              <button type="button" className="icon-button" aria-label="关闭任务选择" data-tip="关闭任务选择" onClick={closePicker}>
+                <Icon name="close" size={16} />
+              </button>
+            </header>
             <div ref={pickerList} id="task-reference-choices">
-              {referencesFull ? <span className="muted" role="status">最多引用 16 项来源，请先移除已有引用。</span> :
-                taskCatalog.error && !taskCatalog.data ? <span className="muted" role="alert">{taskCatalog.error}</span> :
+              {referencesFull ? <span className="muted" role="status">文件和任务合计最多 16 项，请先移除已有引用。</span> :
+                taskCatalog.error && !taskCatalog.data ? <span className="muted" role="alert">任务读取失败：{taskCatalog.error}　关闭后重新输入 # 可重试。</span> :
                 !taskCatalog.data ? <span className="muted" role="status">正在读取任务…</span> :
-                !taskChoices.length ? <span className="muted">没有匹配的任务，关闭后可仅保留文字。</span> :
                 taskChoices.map((task, index) => {
                   const assignee = task.assignee_member_id ? names.get(task.assignee_member_id)?.recipient : undefined;
                   return <button key={task.id} id={`task-ref-${index}`} type="button"
                     data-selected={index === selected} onClick={() => chooseTask(task, taskPicker.token)}>
-                    <Icon name="hash" size={16} />
                     <span className="task-picker-title">{task.title}</span>
-                    <small className="task-picker-meta">{assignee ? `${assignee} · ` : ""}{taskStatusLabel(task)}</small>
+                    <small className="task-picker-meta"><TaskMark task={task} />{assignee ? `${assignee} · ` : ""}{taskStatusLabel(task)}</small>
                   </button>;
                 })}
             </div>
