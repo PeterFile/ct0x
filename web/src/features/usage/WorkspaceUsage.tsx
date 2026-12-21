@@ -2,6 +2,7 @@ import { useState } from "react";
 import { totalTokens, type UsageDimension, type UsageReport, type UsageShare } from "../../api/usage";
 import { Data, useRead, type PanelContext } from "../operations/shared";
 import { count, UsageRecords, UsageSummary } from "./UsageFacts";
+import { Budgets } from "./Budgets";
 
 type Period = { from: string; to: string };
 type Selection = Partial<Record<UsageDimension, UsageShare>>;
@@ -158,6 +159,7 @@ export default function WorkspaceUsage({ context }: { context: PanelContext }) {
     setHistory([]);
   }
   return <div className="usage">
+    <Budgets context={context} />
     <Dates key={period.from + period.to} period={period} onChange={changePeriod} />
     {!!active.length && <div className="usage-filters">
       {active.map(key => <button type="button" key={key} onClick={() => changeSelection({ ...selection, [key]: undefined })}>

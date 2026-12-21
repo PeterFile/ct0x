@@ -36,6 +36,7 @@ type run struct {
 	projectBefore    *workspacefs.ProjectSnapshot
 	gitCommon        *gitDirectory
 	view             projectRunView
+	budgetError      error
 }
 
 func (s *Service) Start(ctx context.Context) error {
@@ -594,11 +595,6 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		if err := claimRunBatch(tx, turn, batch); err != nil {
 			return err
 		}
-		if w.Reason == "authorized_work" && attempt.ID != "" {
-			if err := s.launchAssignmentRequests(tx, events, w.Scope, task); err != nil {
-				return err
-			}
-		}
 		emit(events, domain.EventTurn, w.Scope, turn.ID)
 		subarea := w.TaskID
 		if subarea == "" {
@@ -610,6 +606,14 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			view:             job.view,
 			previousWorktree: previousWorktree,
 			worktreeEligible: len(sources) > 0 && task.Assignment != nil && task.Assignment.MemberID == member.ID}
+		if err := reserveBudget(tx, &job); err != nil || job.budgetError != nil {
+			return err
+		}
+		if w.Reason == "authorized_work" && attempt.ID != "" {
+			if err := s.launchAssignmentRequests(tx, events, w.Scope, task); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -719,9 +723,9 @@ func (s *Service) execute(ctx context.Context, job run) {
 	})
 	receipt := domain.ExecutionReceipt{State: domain.RunNotStarted}
 	var plan preparedRun
-	var err error
+	err := job.budgetError
 	var useVolume bool
-	if job.wakeup.UseWorktree || job.worktreeEligible {
+	if err == nil && (job.wakeup.UseWorktree || job.worktreeEligible) {
 		useVolume = supportsWorktreeVolume(job.node.Transport, job.member.ProviderID)
 		job.attempt.Worktree, err = s.prepareWorktree(ctx, &job, useVolume)
 		if job.continuation != nil {
