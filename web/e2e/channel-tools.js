@@ -38,6 +38,8 @@ async page => {
   const rows = menu.getByRole("menuitem");
   await menu.waitFor();
   if (await rows.count() !== 3) throw Error("缺少项目资料入口");
+  await page.locator("#channel-chat .message-history").evaluate(node => node.dispatchEvent(new Event("scroll")));
+  await focus(rows.first());
   await page.keyboard.press("End");
   await focus(rows.last());
   await page.keyboard.press("Escape");
