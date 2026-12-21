@@ -26,8 +26,11 @@ function ExperienceReport({ context, scope, label, task, report }: SourceProps &
   const member = context.members.find(person => person.id === author);
   const name = author === "user" ? "你" : member ? [member.name || "未命名成员", memberLabels(context.members).get(member.id)?.suffix]
     .filter(Boolean).join(" · ") : author ? "成员 " + author : "成员";
-  return <details className="experience-report" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>查看{label}</summary>
+  return <details className="experience-report" open={open}>
+    <summary onClick={event => {
+      event.preventDefault();
+      setOpen(previous => !previous);
+    }}>查看{label}</summary>
     {open && <Data data={matches ? data : undefined} loading={loading} retry={retry} label={label}
       error={data && !matches ? "返回的报告与原任务或频道不符。" : error}>
       {matches && <>

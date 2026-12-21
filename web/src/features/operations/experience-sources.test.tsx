@@ -218,8 +218,12 @@ it("确认与收录独立可查，来源报告和停用报告各自核对任务�
   const retirementPanel = detail.getByText("查看停用报告").closest("details")!;
   expect(within(retirementPanel).getByText("你")).toBeVisible();
   fireEvent.click(trigger);
+  expect(detail.queryByText(/报告全文/)).toBeNull();
+  fireEvent.click(trigger);
+  expect((await detail.findByText(/报告全文/)).textContent).toBe(report.report);
+  fireEvent.click(trigger);
   expect(detail.getByText(retiredReport.report)).toBeVisible();
-  expect(reads).toBe(2);
+  expect(reads).toBe(3);
   expect(request.mock.calls.filter(([url]) => url.endsWith("/reports/two"))).toHaveLength(1);
 });
 

@@ -55,6 +55,12 @@ async page => {
   await detail.getByText("来源报告", { exact: true }).waitFor();
   await facts.press("Enter");
   if (!await detail.getByText("导出保留初版列顺序", { exact: true }).isVisible()) throw Error("关闭技术标识后丢失报告");
+  const source = detail.getByText("查看来源报告", { exact: true });
+  const again = page.waitForResponse(response => response.ok() && /\/tasks\/[^/]+\/reports\/[^/]+$/.test(new URL(response.url()).pathname));
+  await source.press("Enter");
+  await source.press("Enter");
+  await again;
+  await detail.getByText("导出保留初版列顺序", { exact: true }).waitFor();
   await page.screenshot({ path: "experience.png" });
   await page.getByText("停用经验", { exact: true }).click();
   await choose("消息位置", /核查固定版本/);
