@@ -13,7 +13,7 @@ import (
 )
 
 func TestProviderSupportsNativeExecutionAndDarwinInspect(t *testing.T) {
-	p := New("", "", t.TempDir())
+	p := New(nil, t.TempDir())
 	for _, id := range []string{"codex", "pi", "claude", "opencode"} {
 		root := t.TempDir()
 		assertRetiredLaunchRejected(t, p, domain.RunRequest{

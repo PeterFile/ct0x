@@ -128,7 +128,7 @@ func TestPiInstalledPromptCache(t *testing.T) {
 		}
 	}
 
-	p := New(executable, "", filepath.Join(root, "runtime"))
+	p := New(map[string]string{"pi": executable}, filepath.Join(root, "runtime"))
 	p.UsePiModel(domain.PiModel{Provider: piPromptCacheFixtureProvider, Model: models[0].ID})
 	defer func() {
 		if err := p.Close(); err != nil {

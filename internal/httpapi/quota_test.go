@@ -28,7 +28,7 @@ func (p testQuotaProvider) CodexQuota(_ context.Context, home string) (domain.Ac
 
 func TestQuotaReportRefreshAndAlerts(t *testing.T) {
 	dir := t.TempDir()
-	ad := testQuotaProvider{Provider: provider.New("", "", filepath.Join(dir, "providers"))}
+	ad := testQuotaProvider{Provider: provider.New(nil, filepath.Join(dir, "providers"))}
 	t.Cleanup(func() { _ = ad.Close() })
 	reset := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
 	var used float64

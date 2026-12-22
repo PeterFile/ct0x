@@ -22,6 +22,52 @@ import (
 	"agentworkspace/internal/store"
 )
 
+func TestConfiguredPathsAreDiscoveredAndProbedOutsidePATH(t *testing.T) {
+	root := filepath.Join(discoveryHome(t), "selected")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	paths := make(map[string]string)
+	for _, id := range []string{"pi", "codex", "claude", "opencode"} {
+		path := filepath.Join(root, id)
+		if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		paths[id] = path
+	}
+	p := New(paths, t.TempDir())
+	defer p.Close()
+	groups, err := p.ProviderInstallations(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	statuses, err := p.Probe(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, path := range paths {
+		if !slices.ContainsFunc(groups, func(group domain.ProviderInstallations) bool {
+			return group.ID == id && group.ConfiguredPath == path && len(group.Candidates) > 0 && group.Candidates[0].Path == path
+		}) {
+			t.Errorf("%s omitted its configured installation: %+v", id, groups)
+		}
+		if !slices.ContainsFunc(statuses, func(status domain.ProviderStatus) bool {
+			return status.ID == id && status.Path == path && status.Install == domain.InstallIncompatible
+		}) {
+			t.Errorf("%s did not probe the configured binary: %+v", id, statuses)
+		}
+	}
+}
+
+func TestProductionRegistryRejectsUnregisteredPath(t *testing.T) {
+	root := t.TempDir()
+	base := New(map[string]string{"unregistered": filepath.Join(root, "tool")}, root)
+	defer base.Close()
+	if _, err := NewProductionRegistry(base, root, ""); !errors.Is(err, domain.Invalid) {
+		t.Fatalf("expected invalid provider path, got %v", err)
+	}
+}
+
 func TestProviderRESTDoesNotProbeUnverifiedSavedInstallation(t *testing.T) {
 	ctx := context.Background()
 	root := discoveryHome(t)
@@ -49,7 +95,7 @@ func TestProviderRESTDoesNotProbeUnverifiedSavedInstallation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p := New(filepath.Join(root, "missing-pi"), fallback, filepath.Join(root, "runtime"))
+		p := New(map[string]string{"pi": filepath.Join(root, "missing-pi"), "codex": fallback}, filepath.Join(root, "runtime"))
 		svc, err := platform.New(platform.Config{DataDir: filepath.Join(root, "data")}, db, p)
 		if err != nil {
 			_ = db.Close()
@@ -188,7 +234,7 @@ func TestProviderProbeUsesStaticInstallationsAndHonorsMissingConfig(t *testing.T
 	if err := os.WriteFile(codex, []byte("#!/bin/sh\n: > '"+ran+"'\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	p := New("", filepath.Join(root, "missing", "codex"), t.TempDir())
+	p := New(map[string]string{"codex": filepath.Join(root, "missing", "codex")}, t.TempDir())
 	status, err := p.Probe(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -227,7 +273,7 @@ func TestProviderChoiceChangesNextExecutionAndLeavesActiveBinding(t *testing.T) 
 		paths[i] = physical
 	}
 	t.Setenv("PATH", filepath.Dir(paths[1]))
-	p := New(filepath.Join(t.TempDir(), "no-pi"), paths[0], t.TempDir())
+	p := New(map[string]string{"pi": filepath.Join(t.TempDir(), "no-pi"), "codex": paths[0]}, t.TempDir())
 	t.Cleanup(func() {
 		if err := p.Close(); err != nil {
 			t.Error(err)
@@ -279,7 +325,7 @@ func TestProviderRevalidatesPackageVersionBeforeLaunch(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			p := New(filepath.Join(root, "no-pi"), configured, t.TempDir())
+			p := New(map[string]string{"pi": filepath.Join(root, "no-pi"), "codex": configured}, t.TempDir())
 			status, err := p.ProbeProvider(ctx, "codex")
 			if err != nil || status.Install != domain.InstallPresent || status.Version != "codex-cli 0.172.0" {
 				t.Fatalf("initial probe: %+v, %v", status, err)
@@ -306,7 +352,7 @@ func TestProviderChecksPackageVersionBeforeReleasingLaunch(t *testing.T) {
 	ctx := context.Background()
 	t.Setenv("CODEX_HOME", t.TempDir())
 	path := fixture(t, "codex", "ok")
-	p := New(filepath.Join(t.TempDir(), "no-pi"), path, t.TempDir())
+	p := New(map[string]string{"pi": filepath.Join(t.TempDir(), "no-pi"), "codex": path}, t.TempDir())
 	if status, err := p.ProbeProvider(ctx, "codex"); err != nil || status.Install != domain.InstallPresent {
 		t.Fatalf("initial probe: %+v, %v", status, err)
 	}
@@ -508,9 +554,9 @@ func probeLaunchFixture(t *testing.T, id, source string) (*Provider, string, str
 	}
 	var p *Provider
 	if id == "pi" {
-		p = New(configured, filepath.Join(root, "missing-codex"), t.TempDir())
+		p = New(map[string]string{"pi": configured, "codex": filepath.Join(root, "missing-codex")}, t.TempDir())
 	} else {
-		p = New(filepath.Join(root, "missing-pi"), configured, t.TempDir())
+		p = New(map[string]string{"pi": filepath.Join(root, "missing-pi"), "codex": configured}, t.TempDir())
 	}
 	if source == "persisted" {
 		version := "1.5.2"
@@ -563,7 +609,7 @@ func TestProviderKeepsLaunchedPackageVersionAfterReprobe(t *testing.T) {
 	ctx := context.Background()
 	t.Setenv("CODEX_HOME", t.TempDir())
 	path := fixture(t, "codex", "ok")
-	p := New(filepath.Join(t.TempDir(), "no-pi"), path, t.TempDir())
+	p := New(map[string]string{"pi": filepath.Join(t.TempDir(), "no-pi"), "codex": path}, t.TempDir())
 	before, err := p.ProbeProvider(ctx, "codex")
 	if err != nil || before.Install != domain.InstallPresent || before.Version != "codex-cli 0.172.0" {
 		t.Fatalf("initial probe: %+v, %v", before, err)
@@ -615,7 +661,7 @@ func TestProviderCandidatesKeepDifferentHardlinkedPackageVersions(t *testing.T) 
 		{ProviderBinary: domain.ProviderBinary{Path: first, Version: "0.172.0"}, Install: domain.InstallPresent},
 		{ProviderBinary: domain.ProviderBinary{Path: second, Version: "0.173.0"}, Install: domain.InstallPresent},
 	}
-	p := New("", "", t.TempDir())
+	p := New(nil, t.TempDir())
 	got := publicCandidates(p.candidates(context.Background(), "codex", []string{first, alias, second, first}, true, domain.ProviderChoice{}))
 	if !slices.Equal(got, want) {
 		t.Fatalf("hardlinked candidates = %+v, want %+v", got, want)

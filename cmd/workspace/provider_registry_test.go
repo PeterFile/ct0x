@@ -35,8 +35,12 @@ func TestWorkspaceRunsConfiguredOfflineTransports(t *testing.T) {
 	transports := []string{"acp", "non-interactive"}
 	adapters := make([]map[string]string, 0, len(transports))
 	for _, transport := range transports {
+		path := file
+		if transport == "acp" {
+			path = filepath.Join(t.TempDir(), "missing")
+		}
 		adapters = append(adapters, map[string]string{
-			"id": "local-" + transport, "path": file, "version": "1.0.0", "transport": transport,
+			"id": "local-" + transport, "path": path, "version": "1.0.0", "transport": transport,
 			"sha256": hex.EncodeToString(sum[:]),
 		})
 	}
@@ -47,7 +51,7 @@ func TestWorkspaceRunsConfiguredOfflineTransports(t *testing.T) {
 	t.Setenv("AW_PROVIDER_ADAPTERS", string(raw))
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("PATH", t.TempDir())
-	p := launchInstance(t, t.TempDir(), "127.0.0.1:0")
+	p := launchInstance(t, t.TempDir(), "127.0.0.1:0", "--provider-path", "local-acp="+file)
 	endpoint := p.url(t)
 	client := &http.Client{Timeout: 5 * time.Second}
 	var statuses []domain.ProviderStatus

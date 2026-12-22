@@ -53,7 +53,7 @@ func TestPiQualifiedOverrideVerifiedByExecution(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "models.json"), []byte(models), 0600); err != nil {
 		t.Fatal(err)
 	}
-	p := New(fixture(t, "pi", "pi-override"), "", t.TempDir())
+	p := New(map[string]string{"pi": fixture(t, "pi", "pi-override")}, t.TempDir())
 	defer p.Close()
 	want := domain.PiModel{Provider: "openai-codex", Model: "group/known"}
 	p.UsePiModel(want)
@@ -119,7 +119,7 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 
 			root := t.TempDir()
 			executable := fixture(t, "pi", tc.mode)
-			p := New(executable, "", root)
+			p := New(map[string]string{"pi": executable}, root)
 			run := p.Run
 			compact := p.Compact
 			t.Cleanup(func() {
@@ -335,7 +335,7 @@ func TestPiProjectUsesPrivateSettings(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(source, "settings.json"), original, 0600); err != nil {
 		t.Fatal(err)
 	}
-	p := New("", "", root)
+	p := New(nil, root)
 	req := domain.RunRequest{ProviderID: "pi", SessionID: "test", CWD: project}
 	account := piAccountBinding{source: source, baseURL: "http://localhost:3425/v1", model: domain.PiModel{Provider: "local", Model: "fixture"}}
 	run := &piRun{dir: t.TempDir(), scope: nativeScope{binary: domain.ProviderSelection{Path: "/bin/echo"}}}
@@ -367,7 +367,7 @@ func TestPiProjectUsesPrivateSettings(t *testing.T) {
 }
 
 func TestPiQuestionGuideScope(t *testing.T) {
-	p := New("", "", t.TempDir())
+	p := New(nil, t.TempDir())
 	defer p.Close()
 	req := domain.RunRequest{ProviderID: "pi", SessionID: "test", CWD: t.TempDir(), SystemPrompt: "Keep the original instruction."}
 	for _, enabled := range []bool{false, true} {
@@ -407,7 +407,7 @@ func TestPiProjectReusesInstalledPackages(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	p := New("", "", t.TempDir())
+	p := New(nil, t.TempDir())
 	run := &piRun{dir: t.TempDir(), scope: nativeScope{binary: domain.ProviderSelection{Path: "/bin/echo"}}}
 	req := domain.RunRequest{ProviderID: "pi", SessionID: "test", CWD: t.TempDir()}
 	account := piAccountBinding{source: source, model: domain.PiModel{Provider: "local", Model: "fixture"}}
@@ -437,7 +437,7 @@ func TestPiProjectReusesInstalledPackages(t *testing.T) {
 
 func TestPiCancelledAfterAcceptance(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
-	p := New(fixture(t, "pi", "pi-interrupt"), "", t.TempDir())
+	p := New(map[string]string{"pi": fixture(t, "pi", "pi-interrupt")}, t.TempDir())
 	defer p.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

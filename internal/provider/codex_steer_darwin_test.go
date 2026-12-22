@@ -96,7 +96,7 @@ env_key="AW_SYNTHETIC_KEY"
 			if steering == nil {
 				t.Fatal("ordinary verified executable is not steerable")
 			}
-			owner := New("", path, root)
+			owner := New(map[string]string{"codex": path}, root)
 			owner.codexRuns[req.SessionID] = &codexRun{steering: steering, claim: sha256.Sum256([]byte(req.ClaimToken))}
 			registry := &Registry{base: owner}
 
@@ -195,7 +195,7 @@ env_key="AW_SYNTHETIC_KEY"
 
 			stopFilter()
 			stopServer()
-			cold := New("", path, root)
+			cold := New(map[string]string{"codex": path}, root)
 			cold.beginExecutableProbe("codex")
 			cold.rememberExecutable(binding)
 			if got := cold.ReconcileSteer(ctx, input); got.Outcome != domain.SteerAccepted {

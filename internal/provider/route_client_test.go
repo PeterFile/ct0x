@@ -162,7 +162,7 @@ func TestMessageRouteHostAcceptsArbitraryVersionAndRejectsDrift(t *testing.T) {
 	}
 	t.Setenv("CODEX_HOME", authDir)
 
-	p := New("", bin, root)
+	p := New(map[string]string{"codex": bin}, root)
 	host, err := p.messageRouteHost(t.Context())
 	if err != nil || host.executable == nil || !host.current() {
 		t.Fatalf("unpinned messageRouteHost failed = %+v %v", host, err)

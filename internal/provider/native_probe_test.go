@@ -10,7 +10,7 @@ func TestNativeProbe(t *testing.T) {
 	if os.Getenv("AW_TEST_NATIVE_PROBE") == "" {
 		t.Skip("仅按需验证本机 CLI")
 	}
-	p := New("", "", t.TempDir())
+	p := New(nil, t.TempDir())
 	out, err := p.Probe(context.Background())
 	t.Logf("status: %+v; error: %v", out, err)
 	for _, s := range out {

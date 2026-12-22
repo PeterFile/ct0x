@@ -325,7 +325,7 @@ func TestGenericRegistryWithholdsEvidenceForUnboundInstallations(t *testing.T) {
 	if err := os.WriteFile(unversioned.Path, stub, 0700); err != nil {
 		t.Fatal(err)
 	}
-	native := provider.New(filepath.Join(root, "missing-pi"), unversioned.Path, filepath.Join(root, "native"))
+	native := provider.New(map[string]string{"pi": filepath.Join(root, "missing-pi"), "codex": unversioned.Path}, filepath.Join(root, "native"))
 	registry := newGenericEvidenceRegistry(t, native, changed, missing, unversioned)
 	req := domain.RunRequest{ProviderID: changed.ID, SessionID: "offline", ClaimToken: "fixture-claim", CWD: root, Prompt: "Fixture input"}
 	receipt, err := registry.Run(t.Context(), req, func(event domain.ProviderEvent) error {

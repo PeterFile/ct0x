@@ -36,7 +36,7 @@ func namedRequest(t *testing.T, providerID, id string) domain.RunRequest {
 }
 
 func TestNamedAccountRejectsInvalidProfile(t *testing.T) {
-	p := New("", "", t.TempDir())
+	p := New(nil, t.TempDir())
 	defer p.Close()
 	req := namedRequest(t, "codex", "named")
 	reject := func(req domain.RunRequest) {
@@ -118,27 +118,25 @@ printf '{"type":"result","subtype":"success","session_id":"claude-s1","is_error"
 			} else {
 				shell += fmt.Sprintf("exec %q -test.run '^TestProviderFixture$' -- %s account \"$@\"\n", os.Args[0], id)
 			}
-			p := New("", "", t.TempDir())
-			defer p.Close()
+			var path string
 			if id == "claude" {
 				root, err := filepath.EvalSymlinks(t.TempDir())
 				if err != nil {
 					t.Fatal(err)
 				}
-				path := filepath.Join(root, "claude")
+				path = filepath.Join(root, "claude")
 				if err := os.WriteFile(path, []byte(shell), 0700); err != nil {
 					t.Fatal(err)
 				}
-				t.Setenv("PATH", root+":/usr/bin:/bin")
-				p.beginExecutableProbe("claude")
-				p.rememberExecutable(&executableBinding{selection: domain.ProviderSelection{ID: "claude", Path: path}})
 			} else {
-				path := packageFixture(t, id, shell)
-				if id == "pi" {
-					p.piPath = path
-				} else {
-					p.codexPath = path
-				}
+				path = packageFixture(t, id, shell)
+			}
+			p := New(map[string]string{id: path}, t.TempDir())
+			defer p.Close()
+			if id == "claude" {
+				p.beginExecutableProbe(id)
+				p.rememberExecutable(&executableBinding{selection: domain.ProviderSelection{ID: id, Path: path}})
+			} else {
 				status, err := p.ProbeProvider(t.Context(), id)
 				if err != nil || status.Install != domain.InstallPresent {
 					t.Fatalf("%+v err=%v", status, err)
