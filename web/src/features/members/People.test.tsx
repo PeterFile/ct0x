@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { MemberIdentities } from "../../Avatar";
 import type { AgentProfile, Member, ProviderStatus } from "../../api/types";
 import { providerStatus } from "../../test/provider";
+import { accountDriver } from "../../test/accountDriver";
 import { MemberWork } from "./MemberWork";
 import { Members, Profiles } from "./People";
 import { stubDialogMethods } from "../../test/dialog";
@@ -803,22 +804,23 @@ it("统一搜索跨 Agent 查找多段模型 ID，取消恢复原配置，确认
 });
 
 it.each(["成员", "模板"])("只为%s选择同一 Agent 的可用账号，保存认证版本", async kind => {
-  const original = { id: "item", name: "李青", role: "开发", provider_id: "codex", created_at };
+  const providers = [accountDriver("orbit", "轨道")];
+  const original = { id: "item", name: "李青", role: "开发", provider_id: "orbit", created_at };
   const fetcher = vi.fn(async (url: string, _init: RequestInit) => Response.json(url.endsWith("/me/accounts") ? [
-    { id: "first", label: "甲", provider_id: "codex", auth_present: true, assignments: [{ owner_id: "item", fixed: true }] },
-    { id: "second", label: "乙", provider_id: "codex", auth_present: true, auth_revision: 3 },
-    { id: "third", label: "丙", provider_id: "codex", paused: true },
+    { id: "first", label: "甲", provider_id: "orbit", auth_present: true, assignments: [{ owner_id: "item", fixed: true }] },
+    { id: "second", label: "乙", provider_id: "orbit", auth_present: true, auth_revision: 3 },
+    { id: "third", label: "丙", provider_id: "orbit", paused: true },
     { id: "fourth", label: "丁", provider_id: "claude", auth_present: true },
   ] : { ...original, workspace_id: "w", project_id: "p", channel_id: "c", status: "active" }));
   vi.stubGlobal("fetch", fetcher);
   if (kind === "成员") {
     const member: Member = { ...original, project_id: "p", channel_id: "c", status: "active", join_kind: "manual" };
-    render(<Members path={channel} providers={[]} members={[member]} profiles={[]} onMention={vi.fn()} onMutation={vi.fn()} />);
+    render(<Members path={channel} providers={providers} members={[member]} profiles={[]} onMention={vi.fn()} onMutation={vi.fn()} />);
     fireEvent.contextMenu(screen.getByRole("button", { name: /成员头像 李青/ }));
     fireEvent.click(screen.getByRole("menuitem", { name: /编辑李青/ }));
   } else {
     const profile: AgentProfile = { ...original, workspace_id: "w", updated_at: created_at };
-    render(<Profiles profiles={[profile]} providers={[]} onMutation={vi.fn()} />);
+    render(<Profiles profiles={[profile]} providers={providers} onMutation={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "编辑模板" }));
   }
   fireEvent.click(screen.getByRole("button", { name: "查看或切换账号" }));

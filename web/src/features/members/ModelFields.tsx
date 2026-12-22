@@ -86,7 +86,8 @@ export function ModelFields({ providers, initial, owner, invalid, onApply }: {
       <Icon name="down" size={16} />
     </button>
     {invalid && <span id={errorId} className="people-error" role="alert">请选择 Agent。</span>}
-    <AccountField key={value.agent} provider={value.agent} owner={owner} changed={!!initial?.provider_id && initial.provider_id !== value.agent} />
+    <AccountField key={value.agent} provider={providers.find(p => p.id === value.agent)} owner={owner}
+      changed={!!initial?.provider_id && initial.provider_id !== value.agent} />
     {!open && localHTTP(providers, value, selected) && <p className="ui-callout" data-tone="warning">{warning}</p>}
     {open && trigger.current && createPortal(<ModelPicker anchor={trigger.current} providers={providers} initial={value} saved={initial}
       onClose={next => {

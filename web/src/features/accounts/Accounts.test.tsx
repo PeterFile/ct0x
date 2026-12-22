@@ -2,6 +2,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { expect, it, vi } from "vitest";
 import { accountsPath, type ProviderAccount } from "../../api/accounts";
 import type { ApiRequest, RequestOptions } from "../../api/client";
+import { accountDriver } from "../../test/accountDriver";
+import { providerStatus } from "../../test/provider";
 import OperationsPanel from "../operations";
 
 const account: ProviderAccount = {
@@ -10,7 +12,10 @@ const account: ProviderAccount = {
 };
 
 function show(request: (path: string, options?: RequestOptions) => Promise<unknown>) {
-  render(<OperationsPanel section="accounts" revision={0} members={[]} request={request as ApiRequest} />);
+  const providers = [accountDriver("codex", "Codex"), accountDriver("claude", "Claude Code"),
+    { ...accountDriver("orbit", "轨道", "在终端完成确认"), install: "missing" }, providerStatus];
+  const load = async (path: string, options?: RequestOptions) => path === "/api/v1/providers" ? providers : request(path, options);
+  render(<OperationsPanel section="accounts" revision={0} members={[]} request={load as ApiRequest} />);
 }
 
 async function click(name: string) {
@@ -20,22 +25,42 @@ async function click(name: string) {
 }
 
 it("创建账号后按服务商显示登录命令，检查凭据后重新读取状态", async () => {
-  const created = { ...account, provider_id: "pi", login_command: "PI_CODING_AGENT_DIR=/home/pi pi", auth_present: false };
+  const created = { ...account, provider_id: "orbit", login_command: "ORBIT_HOME=/home/orbit orbit sign-in", auth_present: false };
   const request = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce(created)
     .mockResolvedValueOnce([created]).mockResolvedValueOnce({ ...created, auth_present: true })
     .mockResolvedValue([{ ...created, auth_present: true }]);
   show(request);
-  await click("添加 Pi 账号");
+  await click("添加 轨道 账号");
   fireEvent.change(screen.getByLabelText("账号别名"), { target: { value: "  工作账号  " } });
   await click("添加并查看登录命令");
   expect(await screen.findByText(created.login_command)).toBeVisible();
-  expect(screen.getByText(/进入 Pi 后输入 \/login/)).toBeVisible();
-  expect(request).toHaveBeenCalledWith(accountsPath, { method: "POST", body: { provider_id: "pi", label: "工作账号" } });
+  expect(screen.getByText(/在终端完成确认/)).toBeVisible();
+  expect(request).toHaveBeenCalledWith(accountsPath, { method: "POST", body: { provider_id: "orbit", label: "工作账号" } });
   expect(screen.getByRole("article")).toHaveTextContent("未检测到凭据");
   await click("已登录，检查凭据");
   expect(request).toHaveBeenCalledWith(accountsPath + "/work", { method: "PATCH", body: { reauth: true, revision: 4 } });
   await waitFor(() => expect(screen.getByRole("article")).toHaveTextContent("已检测到凭据"));
   expect(screen.queryByText(created.login_command)).toBeNull();
+});
+
+it("保留未登记和没有账号能力的历史账号，不提供登录、管理或新增入口", async () => {
+  show(async () => [{ ...account, provider_id: "retired" }, { ...account, id: "other", provider_id: "local", label: "历史" }]);
+  for (const name of ["retired", "本机助手"]) {
+    const group = within(await screen.findByRole("region", { name }));
+    expect(group.getByRole("article")).toHaveTextContent("仅供查看");
+    expect(group.queryByRole("button")).toBeNull();
+  }
+  expect(screen.queryByRole("button", { name: /添加 Pi/ })).toBeNull();
+});
+
+it("目录读取失败仍显示只读账号，重试后恢复操作", async () => {
+  const catalog = vi.fn().mockRejectedValueOnce(new Error()).mockResolvedValue([accountDriver("codex", "Codex")]);
+  const request = async (path: string) => path === "/api/v1/providers" ? catalog() : [account];
+  render(<OperationsPanel section="accounts" revision={0} members={[]} request={request as ApiRequest} />);
+  expect(await screen.findByRole("article", { name: "工作账号" })).toHaveTextContent("仅供查看");
+  expect(screen.queryByRole("button", { name: "管理" })).toBeNull();
+  await click("重新读取服务商目录");
+  expect(await screen.findByRole("button", { name: "管理" })).toBeVisible();
 });
 
 it("列表按优先级排序，编辑仅提交选中账号的别名、顺序和版本", async () => {

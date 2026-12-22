@@ -83,10 +83,11 @@ it("删除预算先确认，取消不发送请求，确认后保留价格", asyn
 
 it("按成员设置选模顺序，提交时保留其他成员的策略和预算", async () => {
   const another = { member_id: "m2", provider_id: "pi", strategy: "cost", options: [{ model: "small" }] };
-  const config = { ...report, rates: [{ ...rate, provider_id: "codex" }], selections: [another] };
+  const config = { ...report, rates: [{ ...rate, provider_id: "orbit" }], selections: [another] };
   const request = vi.fn(async (path: string) => {
-    if (path.endsWith("routing")) return { items: [{ member_id: "m1", name: "小雨", provider_id: "codex", providers: [] }] };
-    if (path.endsWith("providers")) return [{ id: "codex", install: "installed", models: [{ id: "small" }, { id: "pro" }] }];
+    if (path.endsWith("routing")) return { items: [{ member_id: "m1", name: "小雨", provider_id: "orbit", providers: [] }] };
+    if (path.endsWith("providers")) return [{ id: "orbit", install: "installed", capabilities: { quota: true, subscription_models: true },
+      models: [{ id: "small" }, { id: "pro" }] }];
     return config;
   });
   await open(request);
@@ -104,7 +105,7 @@ it("按成员设置选模顺序，提交时保留其他成员的策略和预算"
   await screen.findByText("选模策略已保存，下一轮生效。");
   expect(request).toHaveBeenCalledWith(budgetsPath, { method: "PUT", body: {
     revision: 3, limits: [limit], rates: config.rates, selections: [another, {
-      member_id: "m1", provider_id: "codex", strategy: "quality", options: [{ model: "pro", subscription: true }, { model: "small" }],
+      member_id: "m1", provider_id: "orbit", strategy: "quality", options: [{ model: "pro", subscription: true }, { model: "small" }],
     }],
   } });
 });
@@ -115,7 +116,8 @@ it("备用服务商使用独立候选集，隐藏及其他服务商的模型不�
       providers: [{ provider_id: "claude", model: "standard" }] }] };
     if (path.endsWith("providers")) return [
       { id: "codex", install: "installed", models: [{ id: "main" }] },
-      { id: "claude", install: "installed", models: [{ id: "private", is_hidden: true }, { id: "standard" }] },
+      { id: "claude", install: "installed", capabilities: { quota: true, subscription_models: false },
+        models: [{ id: "private", is_hidden: true }, { id: "standard" }] },
     ];
     return report;
   });
@@ -129,6 +131,9 @@ it("备用服务商使用独立候选集，隐藏及其他服务商的模型不�
   expect(pool.getByRole("option", { name: "standard" })).toBeVisible();
   expect(pool.queryByRole("option", { name: "main" })).toBeNull();
   expect(pool.queryByRole("option", { name: "private" })).toBeNull();
+  enter("添加候选模型", "standard");
+  expect(screen.queryByRole("button", { name: "标记为订阅内" })).toBeNull();
+  expect(screen.getByRole("button", { name: "保存选模策略" })).toBeDisabled();
 });
 
 it("模型价格和预算候选都保留新驱动的完整厂商与模型 ID", async () => {

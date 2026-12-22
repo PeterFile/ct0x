@@ -141,7 +141,7 @@ func (s *Service) update(ctx context.Context, fn func(domain.Transaction, *[]dom
 			}
 			defaults = &accountAdmission{primary: map[string]bool{}, ready: map[domain.ID]string{}, available: map[string]bool{}}
 			for _, account := range accounts {
-				if account.Paused {
+				if account.Paused || s.accountSpec(account.ProviderID) == nil {
 					continue
 				}
 				defaults.ready[account.ID] = account.ProviderID
