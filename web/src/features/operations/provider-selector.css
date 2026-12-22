@@ -25,6 +25,16 @@
   font-size: var(--text-compact);
 }
 .provider-selector .ui-callout { max-height: 25dvh; overflow: auto; }
+.provider-selector .ui-callout[data-tone=success] {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: var(--color-secondary);
+}
+.provider-selector .ui-callout[data-tone=success] .ops-write-target {
+  display: inline;
+  margin-inline-end: var(--space-2);
+}
 .provider-selector .provider-effect { color: var(--color-secondary); }
 .provider-selector label small {
   color: var(--color-warning);

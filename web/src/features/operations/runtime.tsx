@@ -253,13 +253,15 @@ export function Providers({ context, write }: ViewProps) {
   </div>);
 
   if (picked) {
+    const { installation, status, discovered } = picked.group;
+    const target = installation?.id || status?.id || discovered?.id;
+    const displaced = target && (!installation || installation.discovery_only) && write.path === selectionPath(target);
     return <section className="ops-provider-detail" aria-label="服务商详情" tabIndex={-1} ref={detailRef}>
       <button type="button" className="ops-return" onClick={() => setSelected(undefined)}>
         <Icon name="back" size={16} /> 返回服务商列表
       </button>
       {warnings}
-      {(!picked.group.installation || picked.group.installation.discovery_only ||
-        write.path !== selectionPath(picked.group.installation.id)) && write.feedback}
+      {(!write.path?.endsWith("/selection") || displaced) && write.feedback}
       <ProviderDetail drafts={drafts} key={picked.key} {...picked.group} ambiguous={!!picked.identifier} write={write} loading={statuses.loading} unavailable={!!statuses.error} />
     </section>;
   }
