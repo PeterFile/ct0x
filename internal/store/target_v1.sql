@@ -27,6 +27,28 @@ CREATE TABLE provider_status_snapshots (
     PRIMARY KEY (id, path, version, transport, executable_identity)
 ) STRICT, WITHOUT ROWID;
 
+CREATE TABLE account_policies (
+    owner_kind TEXT NOT NULL CHECK(owner_kind IN ('member', 'profile')),
+    owner_id TEXT NOT NULL,
+    account_id TEXT NOT NULL CHECK(account_id <> ''),
+    PRIMARY KEY (owner_kind, owner_id)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE provider_accounts (
+    id TEXT PRIMARY KEY,
+    provider_id TEXT NOT NULL CHECK(provider_id <> ''),
+    label TEXT NOT NULL COLLATE NOCASE,
+    priority INTEGER NOT NULL CHECK(priority > 0),
+    paused INTEGER NOT NULL CHECK(paused IN (0, 1)),
+    is_default INTEGER NOT NULL CHECK(is_default IN (0, 1) AND paused + is_default <= 1),
+    revision INTEGER NOT NULL CHECK(revision > 0),
+    auth_revision INTEGER NOT NULL CHECK(auth_revision > 0),
+    UNIQUE(provider_id, label)
+);
+
+CREATE UNIQUE INDEX provider_default_account
+    ON provider_accounts(provider_id) WHERE is_default = 1;
+
 CREATE TABLE workspaces (
     id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
     name TEXT NOT NULL CHECK(trim(name) <> ''),

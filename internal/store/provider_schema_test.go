@@ -130,3 +130,95 @@ func assertRejectedWithoutChanges(t *testing.T, path string, wal bool) {
 		}
 	}
 }
+
+func TestStoreProviderAccountConstraints(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "accounts.db")
+	db, err := Open(path)
+	requireOK(t, err)
+	defer db.Close()
+	account := domain.ProviderAccount{ID: "first", ProviderID: "external", Label: "Personal", Priority: 1, Default: true, Revision: 1, AuthRevision: 1}
+	requireOK(t, db.Update(t.Context(), func(tx domain.Transaction) error {
+		requireOK(t, tx.SaveProviderAccount(account))
+		account.ID, account.Label, account.Priority = "second", "Work", 2
+		if err := tx.SaveProviderAccount(account); !errors.Is(err, domain.Conflict) {
+			t.Fatalf("duplicate default account: %v", err)
+		}
+		account.Default, account.Label = false, "personal"
+		if err := tx.SaveProviderAccount(account); !errors.Is(err, domain.Conflict) {
+			t.Fatalf("duplicate account label: %v", err)
+		}
+		account.Label = "Work"
+		requireOK(t, tx.SaveProviderAccount(account))
+		account.ID, account.ProviderID, account.Default = "third", "another", true
+		requireOK(t, tx.SaveProviderAccount(account))
+		invalid := account
+		invalid.ID, invalid.ProviderID = "invalid", ""
+		if err := tx.SaveProviderAccount(invalid); !errors.Is(err, domain.Invalid) {
+			t.Fatalf("empty provider ID: %v", err)
+		}
+		return nil
+	}))
+	reopened, err := Open(path)
+	requireOK(t, err)
+	defer reopened.Close()
+	requireOK(t, reopened.View(t.Context(), func(r domain.Reader) error {
+		accounts, err := r.ProviderAccounts()
+		requireOK(t, err)
+		if len(accounts) != 3 || accounts[0] != account || accounts[1].ID != "first" || accounts[2].ID != "second" {
+			t.Fatalf("provider accounts = %+v", accounts)
+		}
+		return nil
+	}))
+}
+
+func TestStoreRejectsIncompleteAccountSchema(t *testing.T) {
+	for _, statement := range []string{"DROP TABLE account_policies", "DROP INDEX provider_default_account"} {
+		t.Run(statement, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "target.db")
+			db, err := Open(path)
+			requireOK(t, err)
+			defer db.Close()
+			_, err = db.writeDB.Exec(statement)
+			requireOK(t, err)
+			assertRejectedWithoutChanges(t, path, true)
+		})
+	}
+}
+
+func TestStoreProviderAccountInvalidatesQuotaAndRouteLimits(t *testing.T) {
+	f := newFixture(t)
+	requireOK(t, f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		account := domain.ProviderAccount{ID: "first", ProviderID: "external", Label: "Work", Priority: 1, Revision: 1, AuthRevision: 1}
+		requireOK(t, tx.SaveProviderAccount(account))
+		for _, action := range []string{"reauth", "delete"} {
+			route := domain.ExecutionRoute{ProviderID: account.ProviderID, AccountID: account.ID, AccountRevision: account.AuthRevision}
+			quota := domain.AccountQuota{QuotaTarget: domain.QuotaTarget{ProviderID: account.ProviderID, AccountID: account.ID}, AuthRevision: account.AuthRevision, Status: "ok"}
+			requireOK(t, tx.SaveAccountQuota(quota))
+			requireOK(t, tx.RecordRouteLimit(route, "wakeup", domain.RouteLimit{Outcome: domain.ModelRateLimited, ObservedAt: f.at}))
+			account.Revision++
+			requireOK(t, tx.SaveProviderAccount(account))
+			_, err := tx.AccountQuota(route.ProviderID, route.AccountID, route.AccountRevision)
+			requireOK(t, err)
+			limits, err := tx.RouteLimits(route, "wakeup")
+			requireOK(t, err)
+			if len(limits) != 1 {
+				t.Fatalf("account edit cleared route limit before %s", action)
+			}
+			if action == "reauth" {
+				account.AuthRevision++
+				requireOK(t, tx.SaveProviderAccount(account))
+			} else {
+				requireOK(t, tx.DeleteProviderAccount(account.ID))
+			}
+			if _, err := tx.AccountQuota(route.ProviderID, route.AccountID, route.AccountRevision); !errors.Is(err, domain.NotFound) {
+				t.Fatalf("quota after %s: %v", action, err)
+			}
+			limits, err = tx.RouteLimits(route, "wakeup")
+			requireOK(t, err)
+			if len(limits) != 0 {
+				t.Fatalf("route limits after %s: %+v", action, limits)
+			}
+		}
+		return nil
+	}))
+}
