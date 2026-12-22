@@ -115,6 +115,25 @@ it("只在核对当前轮后显示模型点，零费用与未知分列，搜索�
   expect(request.mock.calls.filter(([url]) => url.endsWith("/trace"))).toHaveLength(1);
 });
 
+it("单点缺少时刻仍保留可核实的用量，未拆分的缓存写入与零分开", async () => {
+  const usage_calls = [{ ...sample.usage_calls![0], time: "", input: 11, output: 0, cache_read: -1, cache_write: 0, cache_write_unknown: true }];
+  const { section } = await open(async () => ({ ...graph, runs: [{ ...sample, usage_calls }] }));
+  const trigger = await section.findByRole("button", { name: "查看追踪" });
+  await act(async () => { fireEvent.click(trigger); });
+  await act(() => vi.dynamicImportSettled());
+  const trace = within(await screen.findByRole("dialog", { name: "追踪" }));
+  fireEvent.click(trace.getByRole("button", { name: /模型调用 1.*atlas/ }));
+  const detail = trace.getByLabelText("步骤详情");
+  expect(detail).toHaveAccessibleDescription(/模型调用 1.*provider\/atlas/);
+  expect(detail).not.toHaveTextContent(/开始时间|结束时间|记录时间/);
+  const point = within(detail);
+  expect(point.getByText("输入").nextElementSibling).toHaveTextContent("11");
+  expect(point.getByText("输出").nextElementSibling).toHaveTextContent(/^0$/);
+  expect(point.getByText("缓存读取").nextElementSibling).toHaveTextContent("未知");
+  expect(point.getByText("缓存写入").nextElementSibling).toHaveTextContent("未知（已计入输入）");
+  expect(point.getByText("费用").nextElementSibling).toHaveTextContent("实报 $0.00");
+});
+
 it("费用合计不显示浮点尾数，极小的订阅等价费用与零可区分", async () => {
   const usage = { ...stats.usage, actual_costs: 0, estimated_costs: 2, estimated_usd: 0.004 + 0.005,
     subscription_costs: 1, subscription_usd: 0.000000001, unknown_costs: 0, calls: 3 };
