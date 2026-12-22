@@ -90,7 +90,7 @@ func TestOpenCodeProductionConfig(t *testing.T) {
 		"version": "3.1.0-future", "sha256": strings.Repeat("1", 64),
 		"profile": openCodeProfile, "model_endpoint": "http://127.0.0.1:8371", "model_id": "fixture-chat",
 	}
-	base := New("", "", dir)
+	base := New(nil, dir)
 	register := func() (*Registry, error) {
 		data, err := json.Marshal([]map[string]string{entry})
 		if err != nil {
@@ -123,7 +123,7 @@ func TestOpenCodeProductionConfig(t *testing.T) {
 
 func TestOpenCodeReconciliationRetainsUnverifiedNamespace(t *testing.T) {
 	dir := t.TempDir()
-	base := New("", "", dir)
+	base := New(nil, dir)
 	r, err := NewProductionRegistry(base, dir, "")
 	if err != nil {
 		t.Fatal(err)

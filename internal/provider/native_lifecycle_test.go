@@ -12,7 +12,7 @@ import (
 
 func TestNativeSingleUsePreservesWarmChat(t *testing.T) {
 	discoveryHome(t)
-	p := New(fixture(t, "pi", "ok"), fixture(t, "codex", "ok"), t.TempDir())
+	p := New(map[string]string{"pi": fixture(t, "pi", "ok"), "codex": fixture(t, "codex", "ok")}, t.TempDir())
 	t.Cleanup(func() {
 		if err := p.Close(); err != nil {
 			t.Error(err)
@@ -72,7 +72,7 @@ func TestNativeSingleUsePreservesWarmChat(t *testing.T) {
 
 func TestPiIdleWindowAndCapacity(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		p := New("", "", "")
+		p := New(nil, "")
 		for i := range 9 {
 			id := domain.ID(fmt.Sprint(i))
 			run := &piRun{}

@@ -60,7 +60,7 @@ func TestNativeDefaultsAndProjectContext(t *testing.T) {
 	if strings.Contains(string(piExtension), "setActiveTools") {
 		t.Error("Pi 关闭了原生工具")
 	}
-	p := New("", "", root)
+	p := New(nil, root)
 	r, err := NewProductionRegistry(p, root, "")
 	if err != nil {
 		t.Fatal(err)

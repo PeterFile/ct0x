@@ -112,7 +112,7 @@ func TestClaudeQuestionInstalled(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(config, "settings.json"), []byte(settings), 0600); err != nil {
 		t.Fatal(err)
 	}
-	p := New("", "", t.TempDir())
+	p := New(nil, t.TempDir())
 	defer p.Close()
 	var accepted string
 	var opened, closed, claimed int

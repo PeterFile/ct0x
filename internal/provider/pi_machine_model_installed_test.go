@@ -65,7 +65,7 @@ func testInstalledPiMachineRouteAndSummary(t *testing.T, executable string) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	base := New(resolved, filepath.Join(root, "absent-codex"), root)
+	base := New(map[string]string{"pi": resolved, "codex": filepath.Join(root, "absent-codex")}, root)
 	t.Cleanup(func() { _ = base.Close() })
 	selected := domain.PiModel{Provider: "fixture-machine", Model: "fixture-structured"}
 	auth := []byte(`{"fixture-machine":{"type":"api_key","key":"synthetic-pi-machine-key"}}`)

@@ -245,7 +245,7 @@ func TestPiMachinePlanBindsConfiguredLocalIdentity(t *testing.T) {
 }
 
 func TestPiMachineModelDoesNotReplaceExplicitUnavailableSelection(t *testing.T) {
-	p := New("", "", t.TempDir())
+	p := New(nil, t.TempDir())
 	p.UsePiModel(domain.PiModel{Provider: "configured", Model: "group/model"})
 	r, err := NewRegistry(p)
 	if err != nil {

@@ -25,7 +25,7 @@ func accountServer(t *testing.T, dir string) (*http.Server, func()) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	adapter := provider.New("", "", filepath.Join(dir, "providers"))
+	adapter := provider.New(nil, filepath.Join(dir, "providers"))
 	service, err := platform.New(platform.Config{DataDir: dir}, db, adapter)
 	if err != nil {
 		t.Fatal(err)

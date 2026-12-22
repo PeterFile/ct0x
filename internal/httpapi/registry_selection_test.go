@@ -54,7 +54,7 @@ func TestRESTRegistryRestoresProviderSelection(t *testing.T) {
 	}
 	descriptor := provider.AdapterDescriptor{ID: "claude", Path: thirdParty, Transport: provider.TransportACP, Timeout: time.Second}
 	newBase := func() *provider.Provider {
-		return provider.New(filepath.Join(root, "missing-pi"), fallback.Path, filepath.Join(root, "runtime"))
+		return provider.New(map[string]string{"pi": filepath.Join(root, "missing-pi"), "codex": fallback.Path}, filepath.Join(root, "runtime"))
 	}
 	open := func(p interface {
 		domain.Provider
