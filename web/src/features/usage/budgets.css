@@ -94,9 +94,18 @@
 .budget-editor .button-row { justify-content: flex-end; }
 .budget-editor + p { margin-top: 12px; }
 .budget-wide { grid-column: 1 / -1; }
+.budget-identity { color: var(--color-secondary); overflow-wrap: anywhere; }
+.budget-identity strong { color: var(--color-heading); }
+.budget-identity code { user-select: all; font-size: var(--text-meta); }
 @container operations (max-width: 520px) {
   .budget-editor { grid-template-columns: minmax(0, 1fr); }
   .budget-row .button-row { margin-inline-start: auto; }
   .budget-row button, .budgets .budget-heading button { min-height: var(--control-height); }
   .budget-toggle strong { order: 1; flex-basis: 100%; }
+}
+@media (pointer: coarse) {
+  .ops[data-section="usage"] .budgets :is(button, input, select) {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }

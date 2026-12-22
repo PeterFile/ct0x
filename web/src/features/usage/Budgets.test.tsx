@@ -21,6 +21,67 @@ async function open(send: (path: string, options?: Parameters<ApiRequest>[1]) =>
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
 const enter = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
+it("同一时刻相同预留的两轮结算按执行编号定位，取消还焦，折叠保留零金额", async () => {
+  const pending = ["shared-1", "shared-2"].map(turn_id => ({ ...report.pending[0], turn_id }));
+  const request = vi.fn().mockResolvedValue({ ...report, pending });
+  await open(request);
+  const buttons = screen.getAllByRole("button", { name: "核对费用" });
+  expect(buttons[1]).toHaveAccessibleDescription("执行 shared-2");
+  fireEvent.click(buttons[1]);
+  const input = screen.getByLabelText("实际费用（美元）");
+  expect(input).toHaveFocus();
+  expect(screen.getByText("shared-2")).toBeVisible();
+  expect(screen.queryByText(/shared-1/)).toBeNull();
+  expect(screen.getByText(/无法撤销/)).toBeVisible();
+  enter("实际费用（美元）", "0");
+  press(/预算与价格/);
+  expect(input).not.toBeVisible();
+  press(/预算与价格/);
+  expect(input).toHaveValue(0);
+  press("取消");
+  const reopened = screen.getAllByRole("button", { name: "核对费用" });
+  expect(reopened[1]).toHaveFocus();
+  expect(request).toHaveBeenCalledOnce();
+  fireEvent.click(reopened[1]);
+  enter("实际费用（美元）", "0");
+  press("确认结算");
+  await screen.findByText("已按实际费用结算预留。");
+  expect(request).toHaveBeenCalledWith(budgetsPath + "/settle", { method: "POST", body: { turn_id: "shared-2", actual_usd: 0 } });
+});
+
+it("同名同频道且编号前缀重叠时显示完整标识，改动搜索不会误用上一个目标", async () => {
+  const members = ["shared-prefix-1", "shared-prefix-2"].map(id => ({ id, name: "小月", channel_name: "发布" }));
+  const request = vi.fn(async (path: string) => path.includes("/targets") ? { items: members } : report);
+  await open(request);
+  press("添加预算");
+  enter("预算范围", "member");
+  expect(await screen.findByRole("option", { name: "小月 · 发布 · shared-prefix-1" })).toBeInTheDocument();
+  expect(screen.getByRole("option", { name: "小月 · 发布 · shared-prefix-2" })).toBeInTheDocument();
+  enter("选择成员", "shared-prefix-2");
+  expect(screen.getByText("shared-prefix-2", { selector: "code" })).toBeVisible();
+  enter("搜索成员", "小月");
+  await screen.findByRole("option", { name: /shared-prefix-1/ });
+  expect(screen.getByLabelText("选择成员")).toHaveValue("");
+  expect(screen.queryByText("shared-prefix-2", { selector: "code" })).toBeNull();
+  expect(request.mock.calls.every(([path]) => path.includes("/targets") || path === budgetsPath)).toBe(true);
+});
+
+it("移除只针对完整编号，取消移除回到原按钮，超出额度不使用负可用金额", async () => {
+  const limits = ["same-member-a", "same-member-b"].map(id => ({
+    ...report.limits[0], scope: "member", target_id: id, target_name: "小周",
+  }));
+  const request = vi.fn().mockResolvedValue({ ...report, limits: [{ ...report.limits[0], remaining_usd: -1 }, ...limits] });
+  render(<Budgets context={{ request: request as ApiRequest, members: [], revision: 1 }} />);
+  fireEvent.click(await screen.findByRole("button", { name: /本月超出 \$1.00/ }));
+  const remove = /移除成员日预算 · 小周 · same-member-b/;
+  press(remove);
+  expect(screen.getByText(/移除「成员日预算 · 小周 · same-member-b」/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "取消" })).toHaveFocus();
+  press("取消");
+  expect(screen.getByRole("button", { name: remove })).toHaveFocus();
+  expect(request).toHaveBeenCalledOnce();
+});
+
 it("分开展示实付、估算和预留，按执行标识将待核对费用结算为零", async () => {
   const request = vi.fn().mockResolvedValueOnce(report).mockResolvedValue({ ...report, pending: [] });
   await open(request);

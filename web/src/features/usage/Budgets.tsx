@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { budgetsPath, type BudgetLimit, type BudgetPending, type BudgetRate, type BudgetReport, type BudgetScope, type BudgetUsage } from "../../api/budgets";
 import { Icon } from "../../Icon";
 import { formatDateTime } from "../../ui/format";
 import { Data, Form, Submit, useRead, useWrite, value, type PanelContext } from "../operations/shared";
-import { amount, LimitFields, limitName, RateFields, rateName } from "./BudgetEditors";
+import { amount, LimitFields, limitName, RateFields, rateName, targetLabels } from "./BudgetEditors";
 import { money } from "./costs";
 import { ModelSelector } from "./ModelSelector";
 import "./budgets.css";
@@ -15,6 +15,14 @@ type Edit =
   | { kind: "removeLimit"; initial: BudgetUsage }
   | { kind: "removeRate"; initial: BudgetRate }
   | { kind: "settle"; initial: BudgetPending };
+
+function actionKey(edit: Edit) {
+  const item = edit.initial;
+  if (!item) return edit.kind;
+  if ("turn_id" in item) return JSON.stringify([edit.kind, item.turn_id]);
+  if ("target_id" in item) return JSON.stringify([edit.kind, item.scope, item.target_id]);
+  return JSON.stringify([edit.kind, item.provider_id, item.model]);
+}
 
 function Editor({ edit, report, context, onClose, onSave }: {
   edit: Edit; report: BudgetReport; context: PanelContext; onClose: () => void; onSave: (message: string) => void;
@@ -61,13 +69,16 @@ function Editor({ edit, report, context, onClose, onSave }: {
       {edit.kind === "removeLimit" && <p className="budget-wide">移除「{limitName(edit.initial)}」后，新一轮执行不再受此预算限制。</p>}
       {edit.kind === "removeRate" && <p className="budget-wide">移除「{rateName(edit.initial)}」的价格后，受预算限制的成员将无法使用该模型。</p>}
       {edit.kind === "settle" && <>
-        <p className="budget-wide">{rateName(edit.initial)} · {formatDateTime(edit.initial.created_at)} · 预留 {money(edit.initial.reserved_usd)}</p>
+        <div className="budget-wide budget-identity">
+          <strong>{rateName(edit.initial)} · 预留 {money(edit.initial.reserved_usd)}</strong>
+          <p>{formatDateTime(edit.initial.created_at)} · 执行 <code>{edit.initial.turn_id}</code></p>
+        </div>
         <p className="budget-wide">请按账单填写实际费用。确认后将结算本轮预留，无法撤销。</p>
-        <label>实际费用（美元）<input {...amount} name="actual_usd" /></label>
+        <label>实际费用（美元）<input {...amount} name="actual_usd" autoFocus /></label>
       </>}
       {edit.kind === "limit" && <p className="budget-wide muted">预算生效后，按量付费的候选模型需要先设置价格。</p>}
       <div className="budget-wide button-row">
-        <button type="button" onClick={onClose}>取消</button>
+        <button type="button" onClick={onClose} autoFocus={removing}>取消</button>
         <Submit busy={write.busy} tone={removing ? "danger" : undefined} primary={!removing}
           label={removing ? "确认移除" : edit.kind === "settle" ? "确认结算" : "保存"} />
       </div>
@@ -80,6 +91,8 @@ function Editor({ edit, report, context, onClose, onSave }: {
 function BudgetList({ report, onEdit, readOnly, onRefresh }: {
   report: BudgetReport; onEdit: (edit: Edit) => void; readOnly?: boolean; onRefresh: () => void;
 }) {
+  const action = (edit: Edit) => ({ "data-budget-action": actionKey(edit), onClick: () => onEdit(edit) });
+  const labels = targetLabels(report.limits.map(row => row.target_id));
   return <>
     {!!report.pending.length && <section aria-label="待核对费用">
       <h3>待核对费用</h3>
@@ -88,7 +101,7 @@ function BudgetList({ report, onEdit, readOnly, onRefresh }: {
           <strong>{rateName(row)} · 预留 {money(row.reserved_usd)}</strong>
           <p>{formatDateTime(row.created_at)} · 执行 {row.turn_id}</p>
         </div>
-        {!readOnly && <button type="button" onClick={() => onEdit({ kind: "settle", initial: row })}>核对费用</button>}
+        {!readOnly && <button type="button" aria-description={"执行 " + row.turn_id} {...action({ kind: "settle", initial: row })}>核对费用</button>}
       </div>)}
     </section>}
     <section aria-label="当前预算">
@@ -96,13 +109,13 @@ function BudgetList({ report, onEdit, readOnly, onRefresh }: {
         <h3>当前预算</h3>
         <div className="button-row">
           <button type="button" onClick={onRefresh}>刷新预算</button>
-          {!readOnly && <button type="button" onClick={() => onEdit({ kind: "limit" })}><Icon name="plus" size={14} />添加预算</button>}
+          {!readOnly && <button type="button" {...action({ kind: "limit" })}><Icon name="plus" size={14} />添加预算</button>}
         </div>
       </div>
       {!report.limits.length && <p className="muted">尚未限制成员执行费用。</p>}
       {report.limits.map(row => <div className="budget-row" key={row.scope + row.target_id}>
         <div>
-          <strong>{limitName(row)}</strong>
+          <strong>{limitName(row, labels)}</strong>
           <span className="budget-balance" data-low={row.remaining_usd <= 0}>
             {row.remaining_usd < 0 ? "超出" : "可用"} {money(Math.abs(row.remaining_usd))} / {money(row.limit_usd)}
           </span>
@@ -115,15 +128,15 @@ function BudgetList({ report, onEdit, readOnly, onRefresh }: {
           </p>
         </div>
         {!readOnly && <div className="button-row">
-          <button type="button" aria-label={"编辑" + limitName(row)} onClick={() => onEdit({ kind: "limit", initial: row })}>编辑</button>
-          <button type="button" aria-label={"移除" + limitName(row)} onClick={() => onEdit({ kind: "removeLimit", initial: row })}><Icon name="trash" size={14} /></button>
+          <button type="button" aria-label={"编辑" + limitName(row, labels)} {...action({ kind: "limit", initial: row })}>编辑</button>
+          <button type="button" aria-label={"移除" + limitName(row, labels)} {...action({ kind: "removeLimit", initial: row })}><Icon name="trash" size={14} /></button>
         </div>}
       </div>)}
     </section>
     <section aria-label="模型价格">
       <div className="budget-heading">
         <h3>模型价格</h3>
-        {!readOnly && <button type="button" onClick={() => onEdit({ kind: "rate" })}><Icon name="plus" size={14} />添加价格</button>}
+        {!readOnly && <button type="button" {...action({ kind: "rate" })}><Icon name="plus" size={14} />添加价格</button>}
       </div>
       {!report.rates.length && <p className="muted">尚未设置价格。受预算限制的付费模型需要价格才能执行。</p>}
       {report.rates.map(row => <div className="budget-row" key={JSON.stringify([row.provider_id, row.model])}>
@@ -133,15 +146,15 @@ function BudgetList({ report, onEdit, readOnly, onRefresh }: {
           <p>每轮预计输入 {row.input_tokens}、输出 {row.output_tokens} Token</p>
         </div>
         {!readOnly && <div className="button-row">
-          <button type="button" aria-label={"编辑价格 " + rateName(row)} onClick={() => onEdit({ kind: "rate", initial: row })}>编辑</button>
-          <button type="button" aria-label={"移除价格 " + rateName(row)} onClick={() => onEdit({ kind: "removeRate", initial: row })}><Icon name="trash" size={14} /></button>
+          <button type="button" aria-label={"编辑价格 " + rateName(row)} {...action({ kind: "rate", initial: row })}>编辑</button>
+          <button type="button" aria-label={"移除价格 " + rateName(row)} {...action({ kind: "removeRate", initial: row })}><Icon name="trash" size={14} /></button>
         </div>}
       </div>)}
     </section>
     <section aria-label="成员选模">
       <div className="budget-heading">
         <h3>按预算选模</h3>
-        {!readOnly && <button type="button" onClick={() => onEdit({ kind: "models" })}>设置选模策略</button>}
+        {!readOnly && <button type="button" {...action({ kind: "models" })}>设置选模策略</button>}
       </div>
       <p className="muted">{report.selections?.length ? "已设置 " + report.selections.length + " 项策略。" : "默认沿用成员的固定模型。"} 可按质量顺序或预计费用选择模型。</p>
     </section>
@@ -157,18 +170,31 @@ export function Budgets({ context }: { context: PanelContext }) {
   const report = useRead<BudgetReport>({ ...context, revision: context.revision + refresh }, budgetsPath);
   const data = report.data;
   const workspace = data?.limits.find(row => row.scope === "workspace");
-  return <section className="budgets" aria-label="预算管理">
+  const section = useRef<HTMLElement>(null);
+  const restore = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (editor || restore.current === null || !section.current) return;
+    const targets = section.current.querySelectorAll<HTMLButtonElement>("button[data-budget-action]");
+    const target = Array.from(targets).find(node => node.dataset.budgetAction === restore.current);
+    (target ?? section.current.querySelector<HTMLButtonElement>(".budget-toggle"))?.focus();
+    restore.current = null;
+  }, [editor]);
+  function close() {
+    restore.current = editor ? actionKey(editor.edit) : null;
+    setEditor(undefined);
+  }
+  return <section className="budgets" aria-label="预算管理" ref={section}>
     <button type="button" className="budget-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
       <span>预算与价格</span>
-      {workspace ? <strong>本月可用 {money(workspace.remaining_usd)} / {money(workspace.limit_usd)}</strong> :
+      {workspace ? <strong>{workspace.remaining_usd < 0 ? "本月超出" : "本月可用"} {money(Math.abs(workspace.remaining_usd))} / {money(workspace.limit_usd)}</strong> :
         data && <span>{data.limits.length ? data.limits.length + " 项预算" : "未设置预算"}</span>}
       {!!data?.pending.length && <span className="budget-pending">{data.pending.length} 笔待核对</span>}
       {report.error && <span>预算读取失败</span>}
       <Icon name="down" size={14} />
     </button>
     <div hidden={!open}>
-      {editor && !context.readOnly ? <Editor {...editor} context={context} onClose={() => setEditor(undefined)}
-        onSave={text => { setEditor(undefined); setMessage(text); setRefresh(n => n + 1); }} /> :
+      {editor && !context.readOnly ? <Editor {...editor} context={context} onClose={close}
+        onSave={text => { close(); setMessage(text); setRefresh(n => n + 1); }} /> :
         open && <Data {...report} label="预算">
           {message && <p role="status">{message}</p>}
           {data && <BudgetList report={data} readOnly={context.readOnly || report.loading} onRefresh={report.retry}
