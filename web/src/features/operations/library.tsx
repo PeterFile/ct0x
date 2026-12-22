@@ -111,7 +111,10 @@ export function Experiences({ context, write }: ViewProps) {
   const create = dirty && selected !== null && !context.readOnly ? "继续编辑经验" : "新建经验";
   return <RecordView listLabel="经验列表" detailLabel="经验详情" createLabel={scope.channel_id ? create : undefined} createStatus={status}
     toolbar={<ResourceScope context={context} />} showCreateLabel createDisabled={context.readOnly}
-    selected={selected} onSelect={setSelected} list={<>
+    selected={selected} onSelect={next => {
+      if (next === null && !dirty) write.dismiss();
+      setSelected(next);
+    }} list={<>
       <Search scope="项目经验" showScope={false} label="问题、组件或版本" action="搜索项目经验" keyword={keyword} onSearch={search} />
       {!selected && <Data {...experiences} label="项目经验">{null}</Data>}
       {rows && <p role="status" className={rows.length ? "sr-only" : "ops-empty"}>

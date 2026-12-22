@@ -48,7 +48,9 @@ export function useExperienceDraft(scope: Scope, shared?: ExperienceDrafts) {
   const draft = useSyncExternalStore(store.subscribe, () => store.entries.get(key) ?? empty);
   function edit(patch: Partial<Content>) {
     const current = store.entries.get(key) ?? empty;
-    if (!current.pending) store.save(key, { ...current, ...patch, submitted: undefined, rejected: false });
+    if (current.pending) return;
+    const browsing = Object.keys(patch).length === 1 && "subarea" in patch;
+    store.save(key, browsing ? { ...current, ...patch } : { ...current, ...patch, submitted: undefined, rejected: false });
   }
   function submit(body: ExperienceInput) {
     store.save(key, { ...draft, pending: true, submitted: body, rejected: false });

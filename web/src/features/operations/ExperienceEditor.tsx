@@ -35,12 +35,14 @@ export function ExperienceEditor({ context, scope, path, write, editor, onSaved,
     const required = name !== "conditions";
     const props = {
       name, required, value: draft[name] ?? "", "aria-label": label,
+      ref: (element: HTMLInputElement | HTMLTextAreaElement | null) => {
+        if (element) element.setCustomValidity(required && element.value && !element.value.trim() ? "请填写" + label + "。" : "");
+      },
       onCompositionStart: () => { composing.current = true; },
       onCompositionEnd: () => { composing.current = false; },
       onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-        const field = event.currentTarget;
-        field.setCustomValidity(required && field.value && !field.value.trim() ? "请填写" + label + "。" : "");
-        edit({ [name]: field.value });
+        if (draft.rejected || draft.submitted) write.dismiss();
+        edit({ [name]: event.currentTarget.value });
       },
     };
     return <label><span>{label}{required && <span className="ws-required" aria-hidden="true"> *</span>}</span>
@@ -76,7 +78,7 @@ export function ExperienceEditor({ context, scope, path, write, editor, onSaved,
       {children}
       <footer>
         <div ref={context.feedbackSlot} />
-        {!busy && !!pending.length && !draft.submitted && <p role="status">
+        {!busy && !!pending.length && !(draft.submitted && write.feedback) && <p role="status">
           {same ? "这份经验待确认，可原样重试。" : "本频道还有待确认的经验。按当前内容提交会另建一条。"}
         </p>}
         <div className="experience-destination">
@@ -104,6 +106,7 @@ export function ExperienceEditor({ context, scope, path, write, editor, onSaved,
         <button type="button" className="button-secondary" ref={keep} onClick={() => discard.current?.close()}>继续编辑</button>
         <button type="button" className="danger-solid" disabled={busy || context.readOnly} onClick={() => {
           discard.current?.close();
+          write.dismiss();
           editor.discard();
           onLeave();
         }}>确认丢弃</button>

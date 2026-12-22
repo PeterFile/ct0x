@@ -24,10 +24,16 @@ async page => {
   await button("搜索项目经验").click();
   await page.getByText("本页暂无可见的项目经验。", { exact: true }).waitFor();
   await button("新建经验").click();
-  await field("问题").fill("旧版导出顺序");
+  let saves = 0;
+  page.on("request", req => {
+    if (req.method() === "POST" && new URL(req.url()).pathname.endsWith("/project-experiences")) saves++;
+  });
+  await field("问题").fill("  旧版导出顺序  ");
   await field("确认的结论").fill("按原列顺序导出");
   await field("适用组件").fill("CSV");
   await field("适用版本").fill("v1");
+  await button("添加适用或失效条件").press("Enter");
+  await field("适用或失效条件").fill("  限旧版 CSV\n保留  原行号  ");
   await choose("原始消息", /主频道讨论新版导出/);
   await choose("消息位置", /核查固定版本/);
   await choose("原始消息", /CSV-725 导出旧格式/);
@@ -42,8 +48,22 @@ async page => {
   await choose("任务报告", /导出保留初版列顺序/);
   await links.press("Enter");
   await links.filter({ hasText: /核查固定版本.*导出保留初版列顺序/ }).waitFor();
+  const values = async () => field("问题").evaluate(el => Object.fromEntries(new FormData(el.form)));
+  const draft = await values();
+  await button("返回经验列表").click();
+  await button("继续编辑经验").press("Enter");
+  await links.filter({ hasText: /核查固定版本.*导出保留初版列顺序/ }).waitFor();
+  if (JSON.stringify(await values()) !== JSON.stringify(draft) || saves !== 0) throw Error("返回后经验或消息依据改变");
+  const receipt = page.waitForResponse(response => response.request().method() === "POST" &&
+    new URL(response.url()).pathname.endsWith("/project-experiences"));
   await button("保存项目经验").click();
+  const response = await receipt;
+  const actual = await response.json();
+  if (!response.ok() || !actual.id || actual.problem !== "旧版导出顺序" || actual.conditions !== "限旧版 CSV\n保留  原行号" ||
+    ["original_message_id", "confirmation_message_id", "task_id", "report_id"].some(key => !draft[key] || actual[key] !== draft[key]) ||
+    saves !== 1) throw Error("保存回执与原经验、消息或任务不符");
   await button("查看原始消息").waitFor();
+  await page.locator(".experience-conditions dd").filter({ hasText: "保留  原行号" }).waitFor();
   await button("返回经验列表").click();
   await search.fill("  v1  ");
   await search.press("Enter");
