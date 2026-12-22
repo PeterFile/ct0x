@@ -49,6 +49,12 @@ it("未读只摘录来源吻合的开放问题，另一位同文成员仍独立�
   expect(questionPreview(source, { ...decision, status: "answered" })).toBeUndefined();
   expect(questionPreview(source, { ...decision, expires_at: source.created_at })).toBeUndefined();
   expect(questionPreview(source, { ...decision, question: { ...decision.question, permission: true } })).toBeUndefined();
+  for (const [text, summary] of [["请回答以下问题", "第一天出发吗？"], ["出行方式", "出行方式"]]) {
+    const updated = { ...decision, question: { ...decision.question, text } };
+    const content = source.content.replace(decision.question.text, text);
+    expect(questionPreview({ ...source, content }, updated)).toBe(summary + " · 共 2 题");
+    expect(questionPreview(source, updated)).toBeUndefined();
+  }
 });
 
 it("本频道回执只在展开后读取，隔离其他频道和未答事项，两个来源各自定位", async () => {

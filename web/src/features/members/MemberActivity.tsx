@@ -3,6 +3,7 @@ import type { AvatarMood } from "../../Avatar";
 import type { LiveRunActivity } from "../../api/liveActivity";
 import type { Decision } from "../../api/types";
 import { liveStatusLabel } from "../chat/liveStatus";
+import { questionSummary } from "../inbox/inboxData";
 import { createProgressVisibility, ProgressVisibility } from "../chat/ProgressVisibility";
 
 export type MemberAction = { mood: AvatarMood; label: string; detail?: string };
@@ -68,7 +69,7 @@ export function MemberActivity({ runs, fresh, offline, decisions, children }: {
     for (const decision of decisions) {
       const blocked = decision.kind === "unblock" || decision.kind === "handover";
       const label = blocked ? "任务受阻" : "等你回答";
-      offer(decisionMember(decision), { mood: blocked ? "blocked" : "question", label, detail: label + " · " + decision.question.text });
+      offer(decisionMember(decision), { mood: blocked ? "blocked" : "question", label, detail: label + " · " + questionSummary(decision.question) });
     }
   }
   useEffect(() => {

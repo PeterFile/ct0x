@@ -1,10 +1,22 @@
 import { channelPath, streamKey } from "../../api/client";
-import type { Decision, InboxChannel, Message, Scope } from "../../api/types";
+import type { Decision, DecisionQuestion, InboxChannel, Message, Scope } from "../../api/types";
 
 export function inlineDecisionKind({ kind, question, owner_member_id }: Decision) {
   if (kind !== "decision") return;
   if (question.permission || question.action === "native_reply" || (!question.action && question.items?.length)) return "question";
   if (!question.action && owner_member_id) return "decision";
+}
+
+export function questionTitle(question: DecisionQuestion, index = 0) {
+  const items = question.items;
+  const generic = question.text === "请确认以下问题" || question.text === "请回答以下问题";
+  if (question.action !== "native_reply" || question.permission || !generic || !items?.[index] || items.length < 2) return question.text;
+  return items[index].text;
+}
+
+export function questionSummary(question: DecisionQuestion) {
+  const title = questionTitle(question);
+  return !question.permission && question.items && question.items.length > 1 ? `${title} · 共 ${question.items.length} 题` : title;
 }
 
 export function questionPreview(message: Message, decision?: Decision) {
@@ -14,7 +26,7 @@ export function questionPreview(message: Message, decision?: Decision) {
     decision.project_id !== message.project_id || decision.channel_id !== message.channel_id ||
     decision.subarea_id !== message.subarea_id || decision.task_id !== message.task_id ||
     decision.expires_at && !(Date.parse(decision.expires_at) > Date.now())) return;
-  const { text, items, action } = decision.question;
+  const { text, items } = decision.question;
   if (!items?.length || !text.trim()) return;
   let source = text;
   for (const item of items) {
@@ -28,8 +40,7 @@ export function questionPreview(message: Message, decision?: Decision) {
     }
   }
   if (source !== message.content) return;
-  const title = action === "native_reply" && text === "请确认以下问题" ? items[0].text : text;
-  return items.length > 1 ? `${title} · 共 ${items.length} 题` : title;
+  return questionSummary(decision.question);
 }
 
 export function inboxReadBody(channels: InboxChannel[]) {
