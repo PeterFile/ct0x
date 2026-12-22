@@ -73,10 +73,14 @@ function groupMessages(items: Message[], unread?: string) {
       date.getTime() >= previousTime && date.getTime() - previousTime < 7 * 60_000;
     day = nextDay;
     previousTime = date.getTime();
+    const quoted = message.reply_to_message_id ? messages.get(message.reply_to_message_id) : undefined;
+    const sameSource = message.subarea_id && message.subarea_id === message.task_id &&
+      message.source_kind === "local_user_chat" && message.quoted_source_kind === "local_user_chat" &&
+      message.quote_excerpt && message.quote_excerpt === message.content && !quoted;
     return {
       message, divider, grouped, at: date.getTime(), time: timeFormat.format(date), stamp: date.toLocaleString("zh-CN"),
-      excerpt: (message.quote_excerpt && plainMessageExcerpt(message.quote_excerpt)) || "查看原消息",
-      quoted: message.reply_to_message_id ? messages.get(message.reply_to_message_id) : undefined,
+      excerpt: sameSource ? "查看来源消息" : (message.quote_excerpt && plainMessageExcerpt(message.quote_excerpt)) || "查看原消息",
+      quoted,
     };
   });
 }

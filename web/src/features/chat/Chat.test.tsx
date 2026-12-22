@@ -139,6 +139,34 @@ it("主频道中同一成员的连续消息不受其他子区占用频道序号�
   expect(rows[1]).toHaveAttribute("data-grouped", "true");
 });
 
+it("原话送入子区时只合并逐字相同的引用摘录，仍可回到主频道来源", async () => {
+  const source: Message = { ...message, source_kind: "local_user_chat", sender_id: "user", content: "按原始访谈整理" };
+  const copy = { ...source, id: "m2", sequence: 2, task_id: "area", subarea_id: "area",
+    reply_to_message_id: source.id, quoted_source_kind: source.source_kind, quote_excerpt: source.content };
+  const extra = { ...copy, id: "m3", sequence: 3, content: "按原始访谈整理并核对时间" };
+  const similar = { ...copy, id: "m4", sequence: 4, quote_excerpt: "**按原始访谈整理**" };
+  const ordinary = { ...copy, id: "m5", sequence: 5, task_id: undefined };
+  const requests: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.includes("history?message_id=")) {
+      requests.push(url);
+      return page(source);
+    }
+    return page(ordinary, similar, extra, copy);
+  }));
+  const onLocate = vi.fn();
+  render(<Chat {...chat([member]).props} subareaId="area" onLocate={onLocate} />);
+  const jump = await screen.findByRole("button", { name: "查看来源消息" });
+  expect(jump).toHaveTextContent("你");
+  expect(jump.closest("article")?.textContent?.split(source.content)).toHaveLength(2);
+  expect(screen.getAllByRole("button", { name: source.content })).toHaveLength(3);
+  expect(screen.getByText(extra.content)).toBeVisible();
+  expect(requests).toHaveLength(0);
+  fireEvent.click(jump);
+  await waitFor(() => expect(onLocate).toHaveBeenCalledExactlyOnceWith(source));
+  expect(requests).toEqual(["/api/v1/projects/p1/channels/c1/history?message_id=m1"]);
+});
+
 it("同一成员连续发言时合并头像，跨日和引用消息重新展示身份，每条消息可以独立复制", async () => {
   const nextDay = "2026-12-03T10:00:00";
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page(message,
