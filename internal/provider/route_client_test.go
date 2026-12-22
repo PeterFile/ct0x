@@ -175,6 +175,7 @@ func TestMessageRouteHostAcceptsArbitraryVersionAndRejectsDrift(t *testing.T) {
 	}
 
 	binding := inspectExecutable("codex", bin)
+	binding.version = "9.9.9"
 	binding.selection.Version = "codex-cli 9.9.9"
 	binding.contentSHA256 = binding.digest(t.Context())
 	if binding.contentSHA256 == "" {

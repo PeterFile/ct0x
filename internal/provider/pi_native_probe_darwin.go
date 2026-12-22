@@ -15,15 +15,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func nativePiCandidate(binding *executableBinding) bool {
-	if binding == nil || binding.selection.ID != "pi" {
-		return false
-	}
-	path := binding.selection.Path
-	return binding.piNative.candidate || (binding.fromMetadata && filepath.Base(path) == "pi" &&
-		len(binding.files) == 2 && binding.files[1].path == filepath.Join(filepath.Dir(path), "package.json"))
-}
-
 func probeNativePiControl(parent context.Context, binding *executableBinding) {
 	if binding.contentSHA256 == "" || !binding.current() {
 		return
@@ -54,7 +45,6 @@ func probeNativePiControl(parent context.Context, binding *executableBinding) {
 	if !matchingImage {
 		return
 	}
-	binding.piNative.candidate = true
 	if !privateDarwinPiInstallationFile(stat) {
 		return
 	}
@@ -65,7 +55,7 @@ func probeNativePiControl(parent context.Context, binding *executableBinding) {
 		return
 	}
 	var pkg struct{ Name, Version string }
-	if json.Unmarshal(metadata, &pkg) != nil || pkg.Name != "@earendil-works/pi-coding-agent" || pkg.Version != binding.version() {
+	if json.Unmarshal(metadata, &pkg) != nil || pkg.Name != "@earendil-works/pi-coding-agent" || pkg.Version != binding.version {
 		return
 	}
 	wasm, image, err := readDarwinPiAsset(filepath.Join(dir, "photon_rs_bg.wasm"))
@@ -76,8 +66,7 @@ func probeNativePiControl(parent context.Context, binding *executableBinding) {
 	if err != nil || !isDarwinPiImage(bytes.NewReader(image), cpu, macho.TypeBundle) {
 		return
 	}
-	binding.piNative.assets = [3]piNativeAsset{manifest, wasm, module}
-	binding.piNative.ready = binding.current()
+	binding.pi().assets = [3]piNativeAsset{manifest, wasm, module}
 }
 
 func isDarwinPiImage(input io.ReaderAt, cpu macho.Cpu, kind macho.Type) bool {
