@@ -16,7 +16,7 @@ import (
 func (p *codexDriver) reconcileColdCodexSteer(ctx context.Context, req domain.SteerRequest) domain.SteerReceipt {
 	unknown := domain.SteerReceipt{Outcome: domain.SteerUnknown}
 	binding, _ := p.observedExecutable()
-	if binding == nil || !binding.codexSteer || !binding.selection.Bound() ||
+	if binding == nil || !binding.capabilities.AppendInput || !binding.selection.Bound() ||
 		binding.selection != req.Target.Selection || !binding.current() {
 		return unknown
 	}
