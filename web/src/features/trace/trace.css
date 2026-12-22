@@ -247,15 +247,35 @@
 .trace-name svg { flex: none; color: var(--color-muted); }
 .trace-rows [data-child=true] .trace-name { margin-left: 20px; padding-left: 12px; border-left: var(--trace-border); }
 .trace-rows [data-group=true] [aria-expanded=false] .trace-name svg:first-child { transform: rotate(-90deg); }
-.trace-rows [data-kind=tool] .trace-name svg:last-of-type {
-  box-sizing: content-box;
-  padding: 3px;
-  border-radius: var(--radius-xs);
-  background: var(--color-raised);
-  color: var(--color-text);
+.trace-caption, .trace-caption > span:first-child {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.trace-name span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.trace-row small:not(.ui-badge) { color: var(--color-warning); flex: none; font-size: var(--text-meta); }
+.trace-caption:has(> span) { display: flex; }
+.trace-caption > span:last-child { flex: none; white-space: pre; }
+.trace-name:has(.trace-caption > span) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  row-gap: 1px;
+  padding-block: 4px;
+}
+.trace-name:has(.trace-caption > span) .trace-state { grid-column: 2; }
+.trace-row[aria-expanded=true] :is(.trace-caption, .trace-caption > span:first-child) {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow: visible;
+}
+.trace-row[aria-expanded=true] .trace-caption > span:first-child { display: inline; }
+.trace-row[aria-expanded=true] .trace-name { padding-block: 6px; }
+.trace-row small { flex: none; font-size: var(--text-meta); }
+.trace-time small, .trace-state[data-tone=warning] { color: var(--color-warning); }
+.trace-state { color: var(--color-secondary); }
+.trace-state[data-tone=brand] { color: var(--color-accent); }
+.trace-state[data-tone=success] { color: var(--color-success); }
+.trace-state[data-tone=danger], .trace-rows [data-kind=result] .trace-name { color: var(--color-danger); }
 .trace-time { justify-content: end; color: var(--color-muted); font-size: var(--text-meta); }
 .trace-track {
   position: relative;

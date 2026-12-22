@@ -319,10 +319,47 @@ it("归并时只略过有对应工具的工作和排队，保留独立等待、�
   expect(trace.getByRole("button", { name: /todo.md.*失败/ })).toBeVisible();
   expect(trace.getByRole("button", { name: /spec.md.*等待执行/ })).toBeVisible();
   expect(trace.getByRole("button", { name: /等待回执/ })).toBeVisible();
-  fireEvent.click(trace.getByRole("button", { name: /阶段概览.*7 秒.*最慢/ }));
+  const overview = trace.getByRole("button", { name: /阶段概览.*7 秒.*最慢/ });
+  expect(overview).toHaveAccessibleName(/查看阶段和排队明细/);
+  expect(overview.querySelectorAll(".trace-track i[data-kind=wait]")).toHaveLength(2);
+  fireEvent.click(overview);
   expect(trace.getByRole("button", { name: /执行工作.*7 秒/ })).toHaveFocus();
   expect(trace.getAllByRole("button", { name: /等待执行.*读取文件/ })).toHaveLength(3);
   expect(trace.getAllByRole("button", { name: /执行工作/ })).toHaveLength(2);
   fireEvent.click(trace.getByRole("button", { name: "主要步骤" }));
   expect(trace.getByRole("button", { name: /读取文件.*2 次/ })).toBeVisible();
+});
+
+it("只有可识别的公开动作才合并，相同摘要不复述，隐藏命令和缺少开始的等待各自可查", async () => {
+  const command = { kind: "command", state: "succeeded", started_at: at(1), finished_at: at(2) };
+  const detail = await open({ receipt: { ...receipt, phases: [], tools: [
+    { ...command, index: 1 }, { ...command, index: 2 },
+    { ...command, index: 3, name: "bash", summary: "private && one" },
+    { ...command, index: 4, name: "bash", summary: "private && two" },
+    { ...command, index: 5, kind: "read", summary: "读取文件", pending_at: at(0), started_at: undefined },
+  ] } });
+  fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
+  const trace = within(await screen.findByRole("dialog"));
+  expect(trace.getAllByRole("button", { name: /^运行命令/ })).toHaveLength(4);
+  expect(trace.queryByText(/private/)).toBeNull();
+  expect(trace.queryByText(/读取文件 · 读取文件/)).toBeNull();
+  const pending = trace.getByRole("button", { name: /等待执行.*读取文件.*未见开始/ });
+  fireEvent.click(pending);
+  expect(trace.getByLabelText("步骤详情")).toHaveTextContent("第 5 次");
+  expect(trace.getByLabelText("步骤详情")).not.toHaveTextContent("结束时间");
+});
+
+it("执行失败点只标一次失败，定位与搜索仍指向该条执行回执", async () => {
+  const detail = await open({ state: "failed", receipt: { ...receipt, tools: [], state: "failed" } });
+  fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
+  const trace = within(await screen.findByRole("dialog"));
+  const row = trace.getByRole("button", { name: /运行失败/ });
+  expect(row.textContent?.match(/失败/g)).toHaveLength(1);
+  expect(row).toHaveTextContent("仅记录时刻");
+  fireEvent.change(trace.getByRole("searchbox"), { target: { value: "失败" } });
+  expect(trace.getByRole("list", { name: "实际步骤" }).querySelectorAll("li")).toHaveLength(1);
+  fireEvent.click(trace.getByRole("button", { name: "定位错误" }));
+  expect(row).toHaveFocus();
+  expect(trace.getByLabelText("步骤详情")).toHaveTextContent("执行回执");
+  expect(trace.getByLabelText("步骤详情")).toHaveTextContent("记录时间");
 });

@@ -16,6 +16,7 @@ export type TraceStep = {
   kind: "phase" | "wait" | "tool" | "result" | "run" | "handoff" | "model";
   call?: UsageCall;
   memberID?: string;
+  ordinal?: string;
   recordedMS?: number;
   targets?: { id: string; label: string }[];
   name: string;
@@ -115,17 +116,21 @@ export function runTrace(run: AgentRun, measurement?: MeasuredRun) {
   }
   for (const raw of tools) {
     const tool = publicTool(raw);
-    const { name, detail } = toolAction(tool);
+    const { name, detail: summary } = toolAction(tool);
+    const detail = summary === name ? undefined : summary;
     const start = timestamp(raw.started_at);
     const pending = timestamp(raw.pending_at);
     const source = tool.source === "platform" ? "平台工具" : tool.source === "native" ? "原生工具" : "工具回执";
     if (pending !== undefined && raw.state !== "pending") {
-      steps.push({ id: "pending-" + tool.index, kind: "wait", name: "等待执行 · " + name, source, auxiliary: elapsed(pending, start) !== undefined,
+      steps.push({ id: "pending-" + tool.index, kind: "wait", name: "等待执行 · " + name, source: source + " · 第 " + tool.index + " 次", detail,
+        auxiliary: elapsed(pending, start) !== undefined,
         state: start === undefined ? "未见开始" : "已开始执行", start: pending, end: start });
     }
     const end = timestamp(raw.finished_at);
-    const group = tool.state === "succeeded" && !raw.uncertain && elapsed(start, end) !== undefined &&
-      (tool.name || (tool.kind !== "connector" && tool.kind !== "tool"))
+    const identified = tool.name || tool.kind === "read" || tool.kind === "write" || tool.kind === "edit" ||
+      (tool.kind === "command" && detail);
+    const hiddenCommand = tool.kind === "command" && raw.summary && !tool.summary;
+    const group = tool.state === "succeeded" && !raw.uncertain && !hiddenCommand && elapsed(start, end) !== undefined && identified
       ? [tool.source, tool.kind, tool.name, name, tool.kind === "command" ? detail : ""].join(":") : undefined;
     steps.push({
       id: "tool-" + tool.index, kind: tool.state === "pending" ? "wait" : "tool", name,
@@ -187,9 +192,10 @@ const status = new Map(Object.entries({
 }));
 
 export function collaborationTrace(graph: RunTrace) {
-  const choices = graph.runs.map((run, index) => ({
-    id: run.id, label: (run.member_name || "成员不可见") + " · 第 " + (index + 1) + " 轮",
-  }));
+  const choices = graph.runs.map((run, index) => {
+    const ordinal = " · 第 " + (index + 1) + " 轮";
+    return { id: run.id, label: (run.member_name || "成员不可见") + ordinal, ordinal };
+  });
   const byID = new Map(choices.map(choice => [choice.id, choice]));
   const members = new Set(graph.runs.map(run => run.member_id));
   const steps: TraceStep[] = graph.runs.map((entry, index) => {
@@ -198,7 +204,7 @@ export function collaborationTrace(graph: RunTrace) {
     const toolError = entry.stats.failed_tools > 0;
     const recordedMS = entry.state !== "unknown" && count(entry.stats?.elapsed_ms) ? entry.stats.elapsed_ms : undefined;
     return {
-      id: "run-" + entry.id, kind: "run", memberID: entry.member_id, name: target.label, targets: [target],
+      id: "run-" + entry.id, kind: "run", memberID: entry.member_id, name: target.label, ordinal: target.ordinal, targets: [target],
       source: "运行认领记录", state: toolError && !failed ? runStates[entry.state] + " · 有工具失败" : runStates[entry.state],
       failed: failed || toolError,
       start: timestamp(entry.created_at), end: recordedMS === undefined ? undefined : timestamp(entry.finished_at), recordedMS,
@@ -209,9 +215,10 @@ export function collaborationTrace(graph: RunTrace) {
     const target = link.to_run_id ? byID.get(link.to_run_id) : undefined;
     if (!source || !Object.hasOwn(links, link.kind)) continue;
     const waiting = link.kind === "question" || link.kind === "retry";
+    const shown = link.kind === "question" ? source : target ?? source;
     steps.push({
       id: link.kind + "-" + link.source_id, kind: waiting ? "wait" : "handoff", name: links[link.kind],
-      detail: link.kind === "question" ? source.label : (target ?? source).label,
+      detail: shown.label, ordinal: shown.ordinal,
       source: target ? source.label + " → " + target.label : source.label,
       state: link.kind === "delegation" && !target && link.state === "active" ? "未见认领" : status.get(link.state) ?? "状态未知",
       targets: target ? [source, target] : [source],
