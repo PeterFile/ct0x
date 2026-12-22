@@ -22,6 +22,8 @@ it("安装和账户独立于连通性，阻断依据、终端限制及最近限�
   }
   expect(screen.getByText("原生执行").parentElement).toHaveTextContent("原生运行需要本机权限。");
   expect(screen.getByText(status.evidence!)).toBeVisible();
+  expect(screen.getByText("本地检测时间").closest("dl")).toBe(screen.getByText("本地检测证据").closest("dl"));
+  expect(screen.getByText("本地检测时间")).toBeVisible();
   const at = status.connectivity_evidence!.observed_at;
   const stamp = screen.getByRole("button", { name: formatDateTime(at) });
   expect(stamp).toHaveAttribute("data-tip", at);
@@ -40,6 +42,50 @@ it("安装和账户独立于连通性，阻断依据、终端限制及最近限�
   fireEvent.click(toggle);
   expect(screen.getByText("模型请求被限流")).toBeVisible();
   expect(screen.getByText("原生执行").parentElement).toBeVisible();
+});
+
+it("本地检测、连通性、选人和最近模型各有独立来源和原始时刻", () => {
+  const selection = { id: "orbit", transport: "rpc", path: "/old/orbit", version: "v1" };
+  const route = { observed_at: "2026-12-03T10:00:01Z", reason: "不支持结构化选人" };
+  const last = { observed_at: "2026-12-03T10:00:02Z", selection, connection: { resolved_model: { provider: "actual", model: "seen" } } };
+  const value: ProviderStatus = { ...providerStatus, id: "orbit", install: "installed", account: "logged_in", connectivity: "available",
+    capabilities: { ...providerStatus.capabilities, connection_config: true },
+    connection: { route, last_run: last, resolved_model: { provider: "active", model: "selected" } },
+    path: "/now/orbit", version: "v2", evidence: "已读取本机版本", checked_at: "2026-12-03T10:00:03Z",
+    connectivity_evidence: { outcome: "model_response", observed_at: "2026-12-03T10:00:04Z", resets_at: "2026-12-03T10:00:05Z" } };
+  const view = (record: ProviderStatus) => <><ProviderSummary status={record} /><ProviderReport status={record} /></>;
+  const { rerender } = render(view(value));
+  expect(screen.getByText("最近模型回执")).toBeVisible();
+  expect(screen.getByText("本地检测时间")).not.toBeVisible();
+  fireEvent.click(screen.getByText("检测详情与回执"));
+  const pairs = [
+    ["后台结构化选人", "选人核验时间", route.reason, route.observed_at],
+    ["最近实际模型", "最近模型回执", "actual/seen", last.observed_at],
+    ["本地检测证据", "本地检测时间", value.evidence!, value.checked_at],
+    ["模型连通性事件", "模型观测时间", "模型已响应", value.connectivity_evidence!.observed_at],
+  ];
+  for (const [name, label, text, raw] of pairs) {
+    const group = screen.getByText(name).closest("dl")!;
+    expect(within(group).getAllByRole("term").map(el => el.textContent)).toEqual([name, label]);
+    expect(within(group).getByText(text)).toBeVisible();
+    expect(within(group).getByRole("button")).toHaveAccessibleDescription(raw);
+  }
+  expect(screen.getByText("当前模型").nextElementSibling).toHaveTextContent("active/selected");
+  expect(screen.getByText("额度重置时间").nextElementSibling?.querySelector("time")).toHaveAttribute("datetime", value.connectivity_evidence!.resets_at);
+  const binary = screen.getByText("本次检测路径").closest("dl")!;
+  expect(binary).toHaveTextContent("/now/orbit");
+  expect(within(binary).getByText("本次检测版本").nextElementSibling).toHaveTextContent("v2");
+  expect(screen.queryByText("/old/orbit")).toBeNull();
+  rerender(view({ ...value, path: undefined, evidence: undefined, checked_at: "无效",
+    connection: { last_run: { selection, observed_at: last.observed_at }, route: { observed_at: status.checked_at } } }));
+  expect(screen.queryByText("本次检测路径")).toBeNull();
+  expect(screen.getByText("本次检测版本").nextElementSibling).toHaveTextContent("v2");
+  expect(screen.queryByText("最近实际模型")).toBeNull();
+  expect(screen.getByText("最近模型回执").nextElementSibling?.querySelector("time")).toHaveAttribute("datetime", last.observed_at);
+  expect(screen.queryByText("后台结构化选人")).toBeNull();
+  expect(screen.getByText("选人核验时间").nextElementSibling).toHaveTextContent("未检测");
+  expect(screen.queryByText("本地检测证据")).toBeNull();
+  expect(screen.getByRole("button", { name: "无效时间" })).toHaveAccessibleDescription("无效");
 });
 
 it("未提交设置不能证明原生执行结果，也不把模型响应记为选人通过", () => {

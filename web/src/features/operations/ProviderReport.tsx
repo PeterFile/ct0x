@@ -48,14 +48,24 @@ function containsWarning(text?: string) {
   return !!text && /限制|受限|警告|风险|权限|阻断|禁止|拒绝|无法|不兼容|失败|仅限|需要|凭据|不支持|明文|尚未完成检测|\b(?:only|warning|risk|permission|requires?|denied|blocked|unsupported|insecure)\b/i.test(text);
 }
 
+type Field = [string, ReactNode];
+
+function InspectionRecord({ subject, detail }: { subject: Field; detail: Field }) {
+  const rows = [subject, detail].filter(([, value]) => value != null && value !== "");
+  if (!rows.length) return null;
+  return <dl className="ops-facts inspection-record">
+    {rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+  </dl>;
+}
+
 function ModelObservation({ status }: { status: ProviderStatus }) {
   const observed = status.connectivity_evidence;
   if (!observed) return null;
-  return <Facts rows={[
-    ["模型连通性事件", modelOutcomes[observed.outcome] || observed.outcome],
-    ["模型观测时间", recorded(observed.observed_at)],
-    ["额度重置时间", recorded(observed.resets_at)],
-  ]} />;
+  return <>
+    <InspectionRecord subject={["模型连通性事件", modelOutcomes[observed.outcome] || observed.outcome]}
+      detail={["模型观测时间", recorded(observed.observed_at)]} />
+    {observed.resets_at && <Facts rows={[["额度重置时间", recorded(observed.resets_at)]]} />}
+  </>;
 }
 
 function activeObservation(status: ProviderStatus) {
@@ -63,7 +73,13 @@ function activeObservation(status: ProviderStatus) {
 }
 
 function earlyEvidence(status: ProviderStatus) {
-  return foreground(status) || containsWarning(status.evidence);
+  return !!status.evidence && !savedChoice(status) && status.evidence !== status.native_execution?.reason &&
+    (foreground(status) || containsWarning(status.evidence));
+}
+
+function LocalInspection({ status }: { status: ProviderStatus }) {
+  return <InspectionRecord subject={["本地检测证据", savedChoice(status) ? undefined : status.evidence]}
+    detail={["本地检测时间", recorded(status.checked_at)]} />;
 }
 
 function savedChoice(status: ProviderStatus) {
@@ -87,7 +103,6 @@ export function ProviderSummary({ status, description, website, inlineReceipt }:
   const showSite = !description || status.install === "missing" || status.install === "incompatible" || warning;
   const manual = status.transport === "pty" && !status.pty_agent;
   const pending = pendingInspection(status);
-  const evidence = !savedChoice(status) && earlyEvidence(status) && status.evidence !== status.native_execution?.reason;
   return <>
     {warning && <p className="inspection-warning">{description}</p>}
     {description && !warning && <details className="provider-description">
@@ -110,15 +125,14 @@ export function ProviderSummary({ status, description, website, inlineReceipt }:
       {status.native_execution && <p className={status.native_execution.ready ? undefined : "inspection-warning"}>
         <span>原生执行</span>{limitation(status)}
       </p>}
-      {evidence && status.evidence && <Facts rows={[["本地检测证据", status.evidence]]} />}
+      {earlyEvidence(status) && <LocalInspection status={status} />}
       {activeObservation(status) && <ModelObservation status={status} />}
-      {status.capabilities?.connection_config && <Facts rows={[
-        ["后台结构化选人", routing],
-        ["选人核验时间", routing && recorded(route?.observed_at)],
-        ["当前模型", connectionModelRef(resolved)],
-        ["最近实际模型", connectionModelRef(last?.connection?.resolved_model)],
-        ["最近模型回执", recorded(last?.observed_at)],
-      ]} />}
+      {status.capabilities?.connection_config && <>
+        <InspectionRecord subject={["后台结构化选人", routing]} detail={["选人核验时间", recorded(route?.observed_at)]} />
+        {resolved && <Facts rows={[["当前模型", connectionModelRef(resolved)]]} />}
+        <InspectionRecord subject={["最近实际模型", connectionModelRef(last?.connection?.resolved_model)]}
+          detail={["最近模型回执", recorded(last?.observed_at)]} />
+      </>}
       {pending && !inlineReceipt && <p role="status">{pending === "model" ? `${status.display_name || status.id} 模型选择已保存，检测尚未完成。` : "服务商选择已保存，检测尚未完成。"}</p>}
     </div>
   </>;
@@ -142,16 +156,15 @@ export function ProviderReport({ status }: { status: ProviderStatus }) {
   return <details className="provider-inspection">
     <summary>检测详情与回执</summary>
     {!activeObservation(status) && <ModelObservation status={status} />}
+    <Facts rows={[["能力", <Abilities status={status} />]]} />
+    <InspectionRecord subject={["本次检测路径", status.path && <code>{status.path}</code>]}
+      detail={["本次检测版本", status.version]} />
     <Facts rows={[
-      ["能力", <Abilities status={status} />],
-      ["本次检测路径", status.path && <code>{status.path}</code>],
-      ["本次检测版本", status.version],
       ["传输协议", transport],
       ["当前配置版本", status.connection?.config_revision],
       ["最近运行配置版本", status.connection?.last_run?.connection?.config_revision],
       ["最近运行账户厂商", status.connection?.last_run?.connection?.account_provider],
-      ["本地检测证据", !savedChoice(status) && (!earlyEvidence(status) || status.evidence === status.native_execution?.reason) ? status.evidence : undefined],
-      ["本地检测时间", recorded(status.checked_at)],
     ]} />
+    {!earlyEvidence(status) && <LocalInspection status={status} />}
   </details>;
 }
