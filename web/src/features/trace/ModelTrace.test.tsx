@@ -53,10 +53,11 @@ it.each([true, false])("成员直达只有模型点的运行，按所选轮次�
     if (path === root + "/turn") return { ...item, receipt: { ...receipt, phases: [], tools: [] } };
     return { items: [item] };
   });
-  render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest}
-    focusedRun={{ id: item.id, member: item.member_id, name: item.member_name, target: "timeline" }} />);
+  await act(async () => render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest}
+    focusedRun={{ id: item.id, member: item.member_id, name: item.member_name, target: "timeline" }} />));
   const timeline = await screen.findByRole("heading", { name: "运行时间线" });
   if (valid) {
+    await act(() => vi.dynamicImportSettled());
     const dialog = await screen.findByRole("dialog", { name: "追踪" });
     expect(within(dialog).getByText("模型调用").nextElementSibling).toHaveTextContent("2");
     fireEvent.click(within(dialog).getByRole("button", { name: "关闭追踪" }));
@@ -76,7 +77,9 @@ it("只有一轮且详情没有成员名时，仍显示清单与追踪中一致�
   });
   render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: /已完成/ }));
-  fireEvent.click(await screen.findByRole("button", { name: "查看追踪" }));
+  const trigger = await screen.findByRole("button", { name: "查看追踪" });
+  await act(async () => { fireEvent.click(trigger); });
+  await act(() => vi.dynamicImportSettled());
   const dialog = within(await screen.findByRole("dialog", { name: "追踪" }));
   expect(dialog.queryByLabelText("切换追踪轮次")).toBeNull();
   expect(dialog.getByText(item.member_name)).toBeVisible();
