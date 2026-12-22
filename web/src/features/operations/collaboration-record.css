@@ -15,11 +15,18 @@
   gap: 6px;
   line-height: 22px;
 }
-.task-collab-card header strong {
-  min-width: 0;
+.collab-person { min-width: 0; }
+.collab-person strong {
   font-size: var(--text-small);
   font-weight: var(--weight-semibold);
   color: var(--color-heading);
+}
+.collab-person > span {
+  display: inline-block;
+  max-width: 100%;
+  padding-inline-start: 6px;
+  font-size: var(--text-meta);
+  color: var(--color-muted);
 }
 .task-collab-card header > svg { flex: none; }
 .task-collab-card header > :last-child {
@@ -40,6 +47,10 @@
   line-height: var(--leading-body);
 }
 .task-collab-card .collab-meta > span { min-width: 0; }
+@media (pointer: coarse) {
+  .task-collab-card header > button.button-link { min-height: 44px; }
+  .task-collab-card header { align-items: center; }
+}
 .task-collab-card .task-collab-text {
   margin: 2px 0;
   font-size: var(--text-small);
