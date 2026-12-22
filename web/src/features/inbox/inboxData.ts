@@ -1,10 +1,35 @@
 import { channelPath, streamKey } from "../../api/client";
-import type { Decision, InboxChannel, Scope } from "../../api/types";
+import type { Decision, InboxChannel, Message, Scope } from "../../api/types";
 
 export function inlineDecisionKind({ kind, question, owner_member_id }: Decision) {
   if (kind !== "decision") return;
   if (question.permission || question.action === "native_reply" || (!question.action && question.items?.length)) return "question";
   if (!question.action && owner_member_id) return "decision";
+}
+
+export function questionPreview(message: Message, decision?: Decision) {
+  if (!decision || decision.status !== "open" || inlineDecisionKind(decision) !== "question" ||
+    decision.question.permission || message.source_kind !== "member" || !message.id || !message.sender_id ||
+    decision.source_message_id !== message.id || decision.author_member_id !== message.sender_id ||
+    decision.project_id !== message.project_id || decision.channel_id !== message.channel_id ||
+    decision.subarea_id !== message.subarea_id || decision.task_id !== message.task_id ||
+    decision.expires_at && !(Date.parse(decision.expires_at) > Date.now())) return;
+  const { text, items, action } = decision.question;
+  if (!items?.length || !text.trim()) return;
+  let source = text;
+  for (const item of items) {
+    if (!item.options?.length || !item.text.trim()) return;
+    if (items.length > 1 || item.text !== text) source += "\n\n" + item.text;
+    if (item.kind === "multiple") source += "（可多选）";
+    for (const option of item.options) {
+      source += "\n- " + option.label;
+      if (option.impact) source += "，" + option.impact;
+      if (option.recommended_reason) source += "（推荐，" + option.recommended_reason + "）";
+    }
+  }
+  if (source !== message.content) return;
+  const title = action === "native_reply" && text === "请确认以下问题" ? items[0].text : text;
+  return items.length > 1 ? `${title} · 共 ${items.length} 题` : title;
 }
 
 export function inboxReadBody(channels: InboxChannel[]) {

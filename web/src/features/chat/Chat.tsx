@@ -12,7 +12,7 @@ import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { DecisionCard, pendingDecisionAnswer, useDecisionExpiry } from "../inbox/Inbox";
 import { useAnswerPlace } from "../inbox/AnswerWorkspace";
 import { canRetryAnswer } from "../inbox/OriginalAnswer";
-import { inlineDecisionKind } from "../inbox/inboxData";
+import { inlineDecisionKind, questionPreview } from "../inbox/inboxData";
 import { MemberAvatar, MemberNameTrigger } from "../members/MemberAvatar";
 import { ExperienceSelection } from "./CollectExperience";
 import { ExperienceNotice, verifiedShare, type ExperiencePage, type ExperienceShare } from "./ExperienceNotice";
@@ -810,6 +810,10 @@ export function Chat({
                         onClick={() => onOpenSubarea(linkedTask.id, undefined, message.id)}>{notice.area}</button> :
                         <span className="muted">{notice.area === "查看子区全文" ? "完整报告见子区" : "请在子区查看详情"}</span>}
                     </div> : content)}
+                  {questionCard && timeline.located === message.id && questionPreview(message, decision) &&
+                    <details className="notice-details question-original">
+                      <summary>查看问题原文</summary>{content}
+                    </details>}
                   {notice && notice.counts && <details className="notice-details">
                     <summary>{notice.limit}</summary><p>{notice.counts}</p>
                   </details>}

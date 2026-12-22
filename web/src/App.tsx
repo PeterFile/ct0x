@@ -931,6 +931,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       {renderChat(subareaId, false)}
     </aside> : undefined}
     context={contextPanel === "history" && path ? <HistorySearch key={`${path}:history`} embedded={inlineSearch} path={path} members={members.data} channelName={channel?.name}
+      decisions={decisions.error || scopeArchived ? undefined : channelItems}
       revision={revision("message", scope)} sessions={historySessions} tasks={taskById}
       inputRef={inlineSearch ? undefined : historyInput}
       request={inlineSearch && searchRequest?.path === path ? searchRequest : undefined}

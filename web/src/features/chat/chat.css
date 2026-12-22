@@ -172,6 +172,10 @@
 .notice-details summary { width: fit-content; cursor: pointer; color: var(--color-muted); }
 .notice-details summary:hover { color: var(--color-heading); }
 .notice-details p { white-space: pre-wrap; margin-block: 4px; }
+.question-original > summary { line-height: 24px; }
+@media (pointer: coarse) {
+  .question-original > summary { line-height: 44px; }
+}
 .experience-notice {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
