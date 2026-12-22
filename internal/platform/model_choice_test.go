@@ -45,3 +45,26 @@ func TestModelRanking(t *testing.T) {
 		t.Fatal("周额度已用尽")
 	}
 }
+
+func TestModelRankingUsesConnectionCandidates(t *testing.T) {
+	status := domain.ProviderStatus{
+		DriverSpec: domain.DriverSpec{ID: "orbit", Capabilities: domain.DriverCapabilities{ConnectionConfig: true}},
+		Install:    domain.InstallPresent,
+		Connection: domain.ProviderConnection{Candidates: []domain.ModelCandidate{
+			{ConnectionModel: domain.ConnectionModel{Provider: "upstream", Model: "family/large"}},
+		}},
+	}
+	policy := domain.ModelSelection{ProviderID: status.ID, Strategy: domain.QualityFirst}
+	report := domain.BudgetReport{}
+	for _, id := range []string{"other/family/large", "upstream/family/large"} {
+		policy.Options = append(policy.Options, domain.ModelOption{Model: id})
+		report.Rates = append(report.Rates, domain.BudgetRate{ProviderID: status.ID, Model: id, InputTokens: 1000, InputUSDPerMillion: 1})
+	}
+	if chosen, err := chooseModel(policy, report, status, "", false); err != nil || chosen.Model != "upstream/family/large" {
+		t.Fatalf("wrong model selected for the connection: %+v, %v", chosen, err)
+	}
+	status.Capabilities.ConnectionConfig = false
+	if _, err := chooseModel(policy, report, status, "", false); err == nil {
+		t.Fatal("disabled connection still supplied models")
+	}
+}
