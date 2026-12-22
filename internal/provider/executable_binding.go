@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"golang.org/x/sys/unix"
 
@@ -17,16 +16,21 @@ import (
 	"agentworkspace/internal/proc"
 )
 
+type driverBinding interface {
+	equal(driverBinding) bool
+	current() bool
+	identitySuffix() string
+}
+
 type executableBinding struct {
 	selection     domain.ProviderSelection
-	piAccount     piAccountBinding
-	piModels      []domain.ModelCandidate
-	piNative      piNativeBinding
+	version       string
+	capabilities  domain.AdapterCapabilities
+	driver        driverBinding
 	files         []executableFile
 	contentSHA256 string
 	fromMetadata  bool
 	accountReady  bool
-	codexSteer    bool
 }
 
 type executableFile struct {
@@ -35,34 +39,6 @@ type executableFile struct {
 	mode              uint32
 	size              int64
 	modified, changed unix.Timespec
-}
-
-type piNativeAsset struct {
-	file   executableFile
-	digest [32]byte
-}
-
-type piNativeBinding struct {
-	assets    [3]piNativeAsset
-	candidate bool
-	ready     bool
-}
-
-func (p *piNativeBinding) bound() bool {
-	return p.assets[0].file.path != ""
-}
-
-func (a piNativeAsset) current() bool {
-	path := a.file.path
-	if path == "" {
-		return true
-	}
-	real, err := filepath.EvalSymlinks(path)
-	if err != nil || real != path {
-		return false
-	}
-	current, err := executableStat(path)
-	return err == nil && current == a.file
 }
 
 func executableStat(path string) (executableFile, error) {
@@ -94,12 +70,8 @@ func (b *executableBinding) identity(contentSHA256 string) string {
 	for _, file := range b.files[1:] {
 		identity += "/" + file.fingerprint()
 	}
-	if b.piNative.bound() {
-		digest := sha256.New()
-		for _, asset := range b.piNative.assets {
-			fmt.Fprintln(digest, asset.file.path, asset.file.fingerprint(), hex.EncodeToString(asset.digest[:]))
-		}
-		identity += "/pi-assets:" + hex.EncodeToString(digest.Sum(nil))
+	if b.driver != nil {
+		identity += b.driver.identitySuffix()
 	}
 	return identity
 }
@@ -122,8 +94,10 @@ func inspectExecutable(id, path string) *executableBinding {
 		files = append(files, file)
 	}
 	return &executableBinding{
-		selection: domain.ProviderSelection{ID: id, Path: path, Version: version},
-		files:     files, fromMetadata: version != "",
+		selection:    domain.ProviderSelection{ID: id, Path: path, Version: version},
+		version:      version,
+		files:        files,
+		fromMetadata: version != "",
 	}
 }
 
@@ -140,14 +114,19 @@ func (b *executableBinding) current() bool {
 			return false
 		}
 	}
-	if b.piNative.bound() {
-		for _, asset := range b.piNative.assets {
-			if !asset.current() {
-				return false
-			}
-		}
+	return b.driver == nil || b.driver.current()
+}
+
+func (b *executableBinding) equal(other *executableBinding) bool {
+	if b.selection != other.selection || b.version != other.version || b.fromMetadata != other.fromMetadata ||
+		b.accountReady != other.accountReady || b.capabilities != other.capabilities ||
+		b.contentSHA256 != other.contentSHA256 || !slices.Equal(b.files, other.files) {
+		return false
 	}
-	return true
+	if b.driver == nil || other.driver == nil {
+		return b.driver == nil && other.driver == nil
+	}
+	return b.driver.equal(other.driver)
 }
 
 func (b *executableBinding) digest(ctx context.Context) string {
@@ -170,14 +149,10 @@ func (b *executableBinding) digest(ctx context.Context) string {
 	return hex.EncodeToString(hash.Sum(nil))
 }
 
-func (b executableBinding) version() string {
-	return strings.TrimPrefix(b.selection.Version, "codex-cli ")
-}
-
 func (b *executableBinding) matchesMetadata(ctx context.Context) bool {
 	version := proc.Version(ctx, b.selection.ID, b.selection.Path, proc.MetadataOnly)
 	if b.fromMetadata {
-		return version == b.version()
+		return version == b.version
 	}
 	return version == ""
 }
@@ -221,9 +196,7 @@ func (p *cliBinary) rememberExecutable(binding *executableBinding) {
 		p.bindings = make(map[string]*executableBinding)
 	}
 	path := binding.selection.Path
-	if prior := p.bindings[path]; prior != nil && prior.selection == binding.selection && prior.piAccount == binding.piAccount && prior.accountReady == binding.accountReady &&
-		prior.piNative == binding.piNative && prior.codexSteer == binding.codexSteer &&
-		prior.contentSHA256 == binding.contentSHA256 && slices.Equal(prior.files, binding.files) {
+	if prior := p.bindings[path]; prior != nil && prior.equal(binding) {
 		binding = prior
 	}
 	p.bindings[path] = binding

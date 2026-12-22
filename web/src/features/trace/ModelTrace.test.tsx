@@ -68,6 +68,21 @@ it.each([true, false])("成员直达只有模型点的运行，按所选轮次�
   expect(request.mock.calls.filter(([path]) => path.endsWith("/trace"))).toHaveLength(1);
 });
 
+it("只有一轮且详情没有成员名时，仍显示清单与追踪中一致的姓名", async () => {
+  const request = vi.fn(async (path: string) => {
+    if (path === root + "/turn/trace") return graph;
+    if (path === root + "/turn") return { ...item, member_name: undefined, receipt };
+    return { items: [item] };
+  });
+  render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: /已完成/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "查看追踪" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "追踪" }));
+  expect(dialog.queryByLabelText("切换追踪轮次")).toBeNull();
+  expect(dialog.getByText(item.member_name)).toBeVisible();
+  expect(dialog.queryByText("成员不可见")).toBeNull();
+});
+
 it("只在核对当前轮后显示模型点，零费用与未知分列，搜索和回放不重读", async () => {
   const other = { ...sample, id: "other", member_id: "peer", stats: { ...stats, usage: { ...stats.usage, input: 777 } } };
   const { request, section } = await open(async () => ({ ...graph, runs: [other, sample] }), { ...receipt, accepted_at: at(3), phases: [] });

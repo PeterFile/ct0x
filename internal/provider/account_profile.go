@@ -113,14 +113,18 @@ func (b *executableBinding) namedPiBinding(ctx context.Context, req domain.RunRe
 	}
 	configured, _ := piProbeStartupModel(source)
 	scoped := *b
-	scoped.piAccount = piAccountBinding{named: true, source: source, profile: profile, config: catalog.file, defaultModel: configured}
-	scoped.piModels = catalog.candidates(configured)
+	pi := &piBinding{
+		account: piAccountBinding{named: true, source: source, profile: profile, config: catalog.file, defaultModel: configured},
+		models:  catalog.candidates(configured),
+		assets:  b.pi().assets,
+	}
+	scoped.driver = pi
 	model := configured
-	if !configured.Valid() || req.Model != "" && !configured.MatchesReference(req.Model, scoped.piModels) {
-		model = scoped.qualifiedPiModel(req.Model)
+	if !configured.Valid() || req.Model != "" && !configured.MatchesReference(req.Model, pi.models) {
+		model = pi.qualifiedModel(req.Model)
 		if !model.Valid() {
 			model, err = scoped.resolvePiModelReference(ctx, req.Model)
-			if err != nil || !model.Valid() || req.Model != "" && !model.MatchesReference(req.Model, scoped.piModels) {
+			if err != nil || !model.Valid() || req.Model != "" && !model.MatchesReference(req.Model, pi.models) {
 				return nil, piModelMismatch
 			}
 		}
@@ -129,8 +133,8 @@ func (b *executableBinding) namedPiBinding(ctx context.Context, req domain.RunRe
 	if err != nil {
 		return nil, err
 	}
-	scoped.piAccount.model = model
-	scoped.piAccount.api, scoped.piAccount.baseURL = selected.API, selected.BaseURL
+	pi.account.model = model
+	pi.account.api, pi.account.baseURL = selected.API, selected.BaseURL
 	if err := scoped.checkPiModelAccount(ctx, model); err != nil {
 		return nil, err
 	}
