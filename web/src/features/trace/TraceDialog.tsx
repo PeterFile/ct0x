@@ -390,6 +390,10 @@ function TraceBoard({ context, trace, files, run, memberLabel, inSelector, query
           const summary = bars.length > 1;
           const label = stepTitle(bars);
           const badge = stepBadge(step);
+          const caption = <>
+            <span className="trace-caption" title={label}>{roundLabel(label, step.ordinal)}</span>
+            {badge && <small className="trace-state" data-tone={traceStateTone(badge, step.failed)}>{badge}</small>}
+          </>;
           return <li key={id} data-kind={step.kind} data-failed={step.failed} data-child={!!parent} data-group={summary}>
             <button type="button" className="trace-row" ref={opened === id ? selected : undefined}
               aria-expanded={expanded} onClick={() => setOpened(expanded ? parent : id)}>
@@ -397,10 +401,7 @@ function TraceBoard({ context, trace, files, run, memberLabel, inSelector, query
                 {summary && <Icon name="down" size={14} />}
                 {step.memberID ? <Avatar id={step.memberID} size={20} /> :
                   <Icon name={step.toolKind ? toolIcons[step.toolKind] : icons[step.kind]} size={16} />}
-                <span className="trace-caption" title={label}>
-                  {roundLabel(label, step.ordinal)}
-                </span>
-                {badge && <small className="trace-state" data-tone={traceStateTone(badge, step.failed)}>{badge}</small>}
+                {step.ordinal ? <span className="trace-round">{caption}</span> : caption}
               </span>
               <span className="trace-track" aria-hidden="true">
                 {bars.map(bar)}
