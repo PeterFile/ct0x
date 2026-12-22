@@ -68,6 +68,31 @@ it("只为明确允许点按的时间显示完整提示，Esc 和滚动关闭", 
   expect(screen.queryByRole("tooltip")).toBeNull();
 });
 
+it("键盘打开原始时间后忽略未移动锚点的延迟聚焦滚动，真正移动或在其他区域滚动时仍关闭", () => {
+  render(<div><Tools /></div>);
+  const button = screen.getByRole("button", { name: "18:25" });
+  const host = button.parentElement!;
+  const rect = vi.spyOn(button, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 120, 100, 30));
+  button.focus();
+  fireEvent.click(button, { detail: 0 });
+  fireEvent.scroll(host);
+  fireEvent.scroll(host);
+  expect(screen.getByRole("tooltip")).toHaveTextContent("2026/12/20 18:25:15");
+  expect(fireEvent.keyDown(button, { key: "Escape" })).toBe(false);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  expect(button).toHaveFocus();
+  fireEvent.click(button, { detail: 0 });
+  rect.mockReturnValue(new DOMRect(12, 100, 100, 30));
+  fireEvent.scroll(host);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.click(button, { detail: 0 });
+  fireEvent.scroll(screen.getByText("文字"));
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.click(button, { detail: 1 });
+  fireEvent.scroll(host);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
 it("纯图标提示复用名称或动态说明，离开、滚动和卸载时清除", () => {
   vi.useFakeTimers();
   const view = render(<Tools />);

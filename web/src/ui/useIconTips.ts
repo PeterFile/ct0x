@@ -10,6 +10,7 @@ export function useIconTips() {
     tip.setAttribute("role", "tooltip");
     if (typeof tip.showPopover === "function") tip.setAttribute("popover", "manual");
     let anchor: HTMLElement | null = null;
+    let activatedAt: DOMRect | undefined;
     let timer: number | undefined;
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
       if (anchor && !anchor.getClientRects().length) hide();
@@ -20,9 +21,10 @@ export function useIconTips() {
       observer?.disconnect();
       tip.remove();
       anchor = null;
+      activatedAt = undefined;
     }
 
-    function show(button: HTMLElement) {
+    function show(button: HTMLElement, keyboard = false) {
       if (!button.isConnected || button.closest("dialog:not([open])")) return;
       const text = button.dataset.tip || button.getAttribute("aria-label");
       if (!text) return;
@@ -33,6 +35,7 @@ export function useIconTips() {
       (button.closest("dialog") ?? document.body).append(tip);
       tip.showPopover?.();
       const box = button.getBoundingClientRect();
+      activatedAt = keyboard ? box : undefined;
       const width = tip.offsetWidth;
       const height = tip.offsetHeight;
       const center = box.left + box.width / 2;
@@ -70,7 +73,7 @@ export function useIconTips() {
       if (!button) return;
       hide();
       anchor = button;
-      show(button);
+      show(button, event.detail === 0 && document.activeElement === button);
     }, options);
     document.addEventListener("pointerover", enter, options);
     document.addEventListener("pointerout", leave, options);
@@ -83,7 +86,16 @@ export function useIconTips() {
       }
       hide();
     }, options);
-    for (const event of ["pointerdown", "scroll", "close"]) document.addEventListener(event, hide, options);
+    document.addEventListener("scroll", event => {
+      if (activatedAt && anchor && document.activeElement === anchor &&
+        event.target instanceof Element && event.target.contains(anchor)) {
+        const current = anchor.getBoundingClientRect();
+        if (current.left === activatedAt.left && current.top === activatedAt.top &&
+          current.width === activatedAt.width && current.height === activatedAt.height) return;
+      }
+      hide();
+    }, options);
+    for (const event of ["pointerdown", "close"]) document.addEventListener(event, hide, options);
     window.addEventListener("resize", hide, options);
     window.addEventListener("blur", hide, { signal: controller.signal });
     return () => {
