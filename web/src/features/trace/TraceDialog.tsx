@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createElement, type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Avatar } from "../../Avatar";
 import { Icon, type IconName } from "../../Icon";
 import { request } from "../../api/client";
@@ -169,6 +169,7 @@ export function TraceDialog({ run, context = standalone, graph: supplied, files,
   const entry = graph?.runs.find(item => item.id === chosen);
   const full = !!overview && !entry;
   const selectedID = full ? "" : entry?.id ?? run.id;
+  const label = selectedID === run.id ? memberLabel || entry?.member_name : undefined;
   const linked = useRead<AgentRun>(context, entry && entry.id !== run.id ? "/api/v1/me/agent-runs/" + id(entry.id) : undefined, true);
   const current = selectedID === run.id ? run :
     graph && entry && linked.data && matchesRun(graph, entry, linked.data) ? linked.data : undefined;
@@ -186,6 +187,12 @@ export function TraceDialog({ run, context = standalone, graph: supplied, files,
     selector.current?.focus();
   }
 
+  function clearSearch() {
+    setQuery("");
+    setOpened(undefined);
+    search.current?.focus();
+  }
+
   useEffect(() => {
     if (!dialog.current?.open) dialog.current?.showModal();
   }, []);
@@ -195,8 +202,17 @@ export function TraceDialog({ run, context = standalone, graph: supplied, files,
     onClose={event => {
       if (event.target === event.currentTarget) onClose();
     }} onKeyDown={event => {
+      if (event.target instanceof Element && event.target.closest("dialog") !== event.currentTarget) return;
       if (event.key === "Escape") event.stopPropagation();
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
+        if (event.key === "Escape") event.preventDefault();
+        return;
+      }
+      if (event.key === "Escape" && event.target === search.current && query) {
+        event.preventDefault();
+        clearSearch();
+      }
+      if (trace && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
         event.preventDefault();
         search.current?.focus();
         search.current?.select();
@@ -207,19 +223,29 @@ export function TraceDialog({ run, context = standalone, graph: supplied, files,
         <h2 id={title}>追踪</h2>
         {overview && <div className="trace-switch">
           {!full && <button type="button" className="button-ghost" onClick={() => inspect("")}><Icon name="back" size={14} />协作全程</button>}
+          {current && <Avatar id={current.member_id} size={22} />}
           <select aria-label="切换追踪轮次" ref={selector} value={selectedID} onChange={event => inspect(event.target.value)}>
+            {"HTMLSelectedContentElement" in window && <button type="button">{createElement("selectedcontent")}</button>}
             <option value="">协作全程 · 已认领 {overview.choices.length} 轮</option>
-            {overview.choices.map(item => <option value={item.id} key={item.id}>{item.label}</option>)}
+            {overview.choices.map((item, index) => {
+              const name = graph?.runs[index].member_name;
+              return <option value={item.id} key={item.id}>{name && name.length > 8 ? `第 ${index + 1} 轮 · ${name}` : item.label}</option>;
+            })}
           </select>
         </div>}
-        <label><Icon name="search" size={15} />
-          <input ref={search} type="search" aria-label="搜索步骤" placeholder="搜索步骤" value={query}
+        <div className="trace-find"><Icon name="search" size={15} />
+          <input ref={search} type="search" aria-label="搜索步骤" aria-keyshortcuts="Control+f Meta+f"
+            placeholder="搜索步骤" value={query} disabled={!trace}
             onChange={event => { setQuery(event.target.value); setOpened(undefined); }} />
-        </label>
-        <button type="button" className="icon-button" aria-label="关闭追踪" onClick={() => dialog.current?.close()}><Icon name="close" size={16} /></button>
+          {query && <button type="button" className="icon-button" aria-label="清空步骤搜索" data-tip="清空步骤搜索"
+            onClick={clearSearch}><Icon name="close" size={14} /></button>}
+        </div>
+        <button type="button" className="icon-button" aria-label="关闭追踪" data-tip="关闭追踪 · Esc"
+          onClick={() => dialog.current?.close()}><Icon name="close" size={16} /></button>
       </header>
       {trace ? <TraceBoard key={selectedID} context={context} trace={trace} files={shared ?? selectedFiles} query={query} opened={opened} setOpened={setOpened}
-        clearSearch={() => setQuery("")} inspect={inspect} run={current} memberLabel={selectedID === run.id ? memberLabel : undefined} /> :
+        clearSearch={() => setQuery("")} inspect={inspect} run={current} inSelector={!!overview}
+        memberLabel={overview && label === entry?.member_name ? undefined : label} /> :
         !graph && (relations.error || response) ? <p role="alert" className="trace-empty">本轮追踪不可用，无法核对来源或查看权限。</p> :
         linked.error || linked.data ? <p role="alert" className="trace-empty">无法查看该轮步骤，请返回协作全程。</p> :
           <p className="trace-empty" role="status">正在读取本轮步骤…</p>}
@@ -229,6 +255,7 @@ export function TraceDialog({ run, context = standalone, graph: supplied, files,
 
 type BoardProps = {
   context: PanelContext;
+  inSelector: boolean;
   files: RunFiles;
   trace: ReturnType<typeof runTrace> | ReturnType<typeof collaborationTrace>;
   run?: AgentRun;
@@ -240,7 +267,7 @@ type BoardProps = {
   inspect: (id: string) => void;
 };
 
-function TraceBoard({ context, trace, files, run, memberLabel, query, opened, setOpened, clearSearch, inspect }: BoardProps) {
+function TraceBoard({ context, trace, files, run, memberLabel, inSelector, query, opened, setOpened, clearSearch, inspect }: BoardProps) {
   const selected = useRef<HTMLButtonElement>(null);
   const [showAll, setShowAll] = useState(false);
   const { rows, longest, errors, span, from } = trace;
@@ -269,7 +296,7 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
       selected.current?.focus({ preventScroll: true });
       selected.current?.scrollIntoView?.({ block: "center" });
     }
-  }, [opened]);
+  }, [opened, filter, showAll]);
 
   function locate(row?: Row) {
     clearSearch();
@@ -289,20 +316,26 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
       {run && measurement && <RunMessageLinks key={context.revision} run={run} context={context} measurement={measurement} />}
       {run && measurement && <RunFiles run={run} files={files} />}
       <div className="trace-toolbar">
-        <strong>{run ? <><Avatar id={run.member_id} size={24} />{memberLabel || run.member_name || "成员不可见"}</> :
-          <><Icon name="members" size={18} />协作全程</>}</strong>
-        {canToggle && <button type="button" className="button-ghost" onClick={() => {
-          setOpened(undefined);
-          setShowAll(!showAll);
-        }}>{showAll ? "主要步骤" : "全部记录"}</button>}
-        <button type="button" className="button-secondary" disabled={!longest} onClick={() => locate(longest)}>最慢步骤</button>
-        <button type="button" className="button-secondary" disabled={!errors.length} onClick={() => locate(errors[(errorIndex + 1) % errors.length])}>
-          {errors.length > 1 ? "下一处错误" : "定位错误"}
-        </button>
+        {run && (!inSelector || memberLabel) && <strong>
+          {!inSelector && <Avatar id={run.member_id} size={24} />}{memberLabel || run.member_name || "成员不可见"}
+        </strong>}
+        <div className="trace-quantity" role="status">
+          {filter && rows.length ? <>匹配 {matches.length} / {rows.length} · 仅筛选步骤</> :
+            condensed ? `主要步骤 · ${groups.length} 组` : `实际步骤 · ${rows.length}`}
+        </div>
+        {!!rows.length && <div className="trace-actions">
+          {canToggle && <button type="button" className="button-ghost" onClick={() => {
+            setOpened(undefined);
+            setShowAll(!showAll);
+          }}>{showAll ? "主要步骤" : "全部记录"}</button>}
+          <button type="button" className="button-secondary" disabled={!longest} onClick={() => locate(longest)}>最慢步骤</button>
+          {!!errors.length && <button type="button" className="button-secondary" onClick={() => locate(errors[(errorIndex + 1) % errors.length])}>
+            {errors.length > 1 ? "下一处错误" : "定位错误"}
+          </button>}
+        </div>}
       </div>
       <div className="trace-axis">
         <span>
-          <span className="trace-quantity">{condensed ? "主要步骤" : "实际步骤"} · {groups.length}</span>
           {trace.observed && <span className="trace-scale-basis">按已记录的时间范围</span>}
         </span>
         {clock ? <div>{ticks.map(tick => <span key={tick}>{duration(clock * tick)}</span>)}</div> :
@@ -368,7 +401,8 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
           </li>;
         })}
       </ol>
-      {!visible.length && <p className="trace-empty">{rows.length ? "没有匹配的步骤" : "本轮没有公开步骤"}</p>}
+      {!visible.length && <p className="trace-empty">{rows.length ?
+        <><span>没有匹配的步骤</span>，清空搜索可查看全部。</> : "本轮没有公开步骤"}</p>}
       <div className="trace-legend">
         <span hidden={!rows.some(row => row.kind === "phase" || row.kind === "run")}>{overview ? "运行" : "公开阶段"}</span>
         <span hidden={!rows.some(row => row.kind === "tool")}>工具</span>
