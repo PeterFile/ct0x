@@ -1,6 +1,6 @@
 import type { Message, Task } from "../../api/types";
 
-type Notice = { text: string; area?: string; taskFallback?: boolean; limit?: string; counts?: string };
+type Notice = { text: string; area?: string; result?: "partial" | "blocked"; limit?: string; counts?: string };
 
 function announcementTitle(title: string) {
   const value = title.replace(/\p{White_Space}+/gu, " ").replace(/^ | $/gu, "");
@@ -47,9 +47,11 @@ export function messageNotice(message: Message, task?: Task): Notice | undefined
     return { text: `请求开始执行「${task.title}」` };
   }
   if (message.source_kind !== "member" || subarea_id || message.sender_id !== task.assignee_member_id) return;
-  if (task.status === "partial" && content === "部分完成，请在子区查看交付情况。") return { text: "部分完成", area: "查看子区" };
+  if (task.status === "partial" && content === "部分完成，请在子区查看交付情况。") {
+    return { text: "部分完成", area: "查看子区", result: "partial" };
+  }
   if (task.status === "blocked" && content === "受阻，请在子区查看交付情况。") {
-    return { text: "受阻", area: "查看子区", taskFallback: true };
+    return { text: "受阻", area: "查看子区", result: "blocked" };
   }
   if (task.status !== "completed") return;
   if (content === "负责人已完成本轮执行，未提供结果摘要。") return { text: "本轮已完成，未提供结果摘要。" };
