@@ -98,6 +98,9 @@ function Playback({ span, timeline }: { span: number; timeline: RefObject<HTMLOL
   const [position, setPosition] = useState(span);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
+  const reason = useId();
+  const cursor = Math.round(position);
+  const reading = span ? duration(cursor) : "时间不足";
   useEffect(() => {
     if (!playing) return;
     let previous = performance.now();
@@ -109,22 +112,21 @@ function Playback({ span, timeline }: { span: number; timeline: RefObject<HTMLOL
     }, 100);
     return () => window.clearInterval(timer);
   }, [playing, speed, span]);
-  useEffect(() => {
-    if (position >= span) setPlaying(false);
-    timeline.current?.style.setProperty("--playhead", position < span ? position / span * 100 + "%" : "100%");
-  }, [position, span, timeline]);
-  useEffect(() => {
-    if (!timeline.current) return;
-    if (playing) timeline.current.dataset.playing = "true";
-    else delete timeline.current.dataset.playing;
-  }, [playing, timeline]);
+  useLayoutEffect(() => {
+    const rows = timeline.current;
+    if (position >= span && playing) setPlaying(false);
+    if (!rows) return;
+    rows.style.setProperty("--playhead", cursor < span ? cursor / span * 100 + "%" : "100%");
+    rows.toggleAttribute("data-replaying", cursor < span);
+    rows.toggleAttribute("data-playing", playing && cursor > 0 && cursor < span);
+  }, [cursor, playing, position, span, timeline]);
 
   function seek(ms: number) {
     setPlaying(false);
     setPosition(ms);
   }
 
-  return <footer className="trace-playback">
+  return <footer className="trace-playback" role="group" aria-label="时间轴回放" aria-describedby={span ? undefined : reason}>
     <button type="button" className="button-secondary" disabled={!span} onClick={() => {
       if (position >= span) setPosition(0);
       setPlaying(!playing);
@@ -135,9 +137,9 @@ function Playback({ span, timeline }: { span: number; timeline: RefObject<HTMLOL
     <select aria-label="回放速度" value={speed} disabled={!span} onChange={event => setSpeed(Number(event.target.value))}>
       {[0.5, 1, 2, 4].map(option => <option key={option} value={option}>{option}×</option>)}
     </select>
-    <input type="range" aria-label="回放位置" min="0" max={span} value={Math.round(position)} disabled={!span}
-      aria-valuetext={duration(position)} onChange={event => seek(event.target.valueAsNumber)} />
-    <span>{span ? duration(position) : "时间不足"}</span>
+    <input type="range" aria-label="回放位置" min="0" max={span} value={cursor} disabled={!span}
+      aria-valuetext={reading} onPointerDown={() => setPlaying(false)} onChange={event => seek(event.target.valueAsNumber)} />
+    <span id={reason}>{reading}</span>
   </footer>;
 }
 
