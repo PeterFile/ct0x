@@ -206,7 +206,8 @@
 @media (pointer: coarse) {
   .reply-recent > summary { min-height: 34px; padding-block: 7px; }
 }
-.reply-progress > p[role=alert] { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.reply-progress > p[role=alert] { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; color: var(--color-danger); }
+.reply-progress > p .button-link { min-height: 28px; padding-inline: 6px; font-size: inherit; }
 .reply-progress > p:not([role=alert]) { color: var(--color-muted); }
 .reply-trace {
   display: inline-flex;
@@ -225,6 +226,8 @@
   font-weight: var(--weight-medium);
   font-variant-numeric: tabular-nums;
 }
+.reply-trace[aria-disabled=true] { cursor: default; }
+.reply-trace:focus-visible { background: var(--color-selected-strong); color: var(--color-heading); }
 .reply-trace:hover:not(:disabled) {
   background: var(--color-hover-strong);
   border-color: transparent;
@@ -237,7 +240,8 @@
 .live-successes > summary::-webkit-details-marker { display: none; }
 .live-successes:not([open]) > summary svg:last-child { transform: rotate(-90deg); }
 @media (pointer: coarse) {
-  .reply-trace, .live-step, .live-actions button, .live-successes summary, .live-tool summary { min-height: 34px; }
+  .reply-trace, .reply-progress > p .button-link { min-height: 44px; min-width: 44px; }
+  .live-step, .live-actions button, .live-successes summary, .live-tool summary { min-height: 34px; }
 }
 @container chat (max-width: 42rem) {
   .live-controls .live-action-full { display: none; }

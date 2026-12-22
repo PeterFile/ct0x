@@ -122,23 +122,30 @@ export function ReplyProgress({ message, steps, changes, memberLabel, waitingUnt
 }) {
   const waiting = !useDecisionExpiry(waitingUntil);
   const trigger = useRef<HTMLButtonElement>(null);
-  const [tracing, setTracing] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const inline = waiting || steps.state !== "succeeded" || !!steps.failed || !!steps.uncertain;
+  const ms = steps.elapsed_ms;
+  const elapsed = ms !== undefined && Number.isFinite(ms) && ms >= 0 ? duration(ms) : undefined;
+  const long = steps.cropped || steps.count >= 100 || (elapsed?.length ?? 0) > 7;
   const progress = <div className="reply-progress" role="group" aria-label="回复步骤">
-    <button type="button" ref={trigger} className="reply-trace" aria-haspopup="dialog" data-cropped={steps.cropped} onClick={() => setTracing(true)}>
+    <button type="button" ref={trigger} className="reply-trace" aria-haspopup="dialog" data-long={long}
+      aria-disabled={attempt > 0 || undefined} onClick={() => { if (!attempt) setAttempt(1); }}>
       <span className="sr-only">查看追踪</span>
       <span aria-hidden="true">追踪 ·</span>
       <span>{steps.cropped && "已记录 "}{steps.count} 个步骤{steps.cropped && "，部分省略"}</span>
       {!!steps.failed && <span className="reply-failed">{steps.failed} 个失败</span>}
       {!!steps.uncertain && <span className="reply-uncertain">{steps.uncertain} 个待核对</span>}
-      {steps.elapsed_ms !== undefined && <span className={inline ? undefined : "sr-only"}>{duration(steps.elapsed_ms)}</span>}
+      {elapsed && <span>{elapsed}</span>}
       {statuses[steps.state] && <span>{statuses[steps.state]}</span>}
       {waiting && !onQuestion && <span>等待回答</span>}
       {inline && <Icon name="down" size={14} />}
     </button>
     {waiting && <RecentTools steps={steps} />}
-    {tracing && <ReplyTrace message={message} steps={steps} changes={changes} memberLabel={memberLabel} onClose={() => {
-      setTracing(false);
+    {attempt > 0 && <ReplyTrace key={attempt} message={message} steps={steps} changes={changes} memberLabel={memberLabel} onRetry={() => {
+      trigger.current?.focus({ preventScroll: true });
+      setAttempt(value => value + 1);
+    }} onClose={() => {
+      setAttempt(0);
       trigger.current?.focus({ preventScroll: true });
     }} />}
   </div>;
@@ -148,16 +155,18 @@ export function ReplyProgress({ message, steps, changes, memberLabel, waitingUnt
   </div>;
 }
 
-function ReplyTrace({ message, steps, changes, memberLabel, onClose }: ReplyTraceProps & { onClose: () => void }) {
-  const [retry, setRetry] = useState(0);
-  const { data, error } = useQuery<AgentRun>(`${api}/me/agent-runs/${encodeURIComponent(steps.turn_id)}`, retry);
+function ReplyTrace({ message, steps, changes, memberLabel, onClose, onRetry }: ReplyTraceProps & { onClose: () => void; onRetry: () => void }) {
+  const { data, error } = useQuery<AgentRun>(`${api}/me/agent-runs/${encodeURIComponent(steps.turn_id)}`, 0);
   const reply = data?.reply_message_id ?? data?.reply?.id ?? data?.messages?.[0]?.id ??
     (data?.task_id === message.task_id && !data?.activity_next_cursor ? steps.question_message_id : undefined);
-  const matched = data && data.id === steps.turn_id && data.member_id === message.sender_id &&
+  const matched = data && !error && data.id === steps.turn_id && data.member_id === message.sender_id &&
+    (!steps.task_id || steps.task_id === data.task_id) && (!message.task_id || message.task_id === data.task_id) &&
+    (!data.reply || (data.reply.id === message.id && data.reply.sender_id === message.sender_id &&
+      data.reply.source_kind === "member" && channelPath(data.reply) === channelPath(message))) &&
     channelPath(data) === channelPath(message) && reply === message.id;
   const run = matched && data.receipt?.tools?.length === steps.count ? data : undefined;
   if (!run && (error || data)) return <p role="alert">
-    无法核对本轮步骤。<button type="button" aria-label="重试读取追踪" onClick={() => setRetry(n => n + 1)}>重试</button>
+    无法核对本轮步骤。<button type="button" className="button-link" aria-label="重试读取追踪" onClick={onRetry}>重试</button>
   </p>;
   const loading = <p role="status">正在读取追踪…</p>;
   return run ? <Suspense fallback={loading}>
