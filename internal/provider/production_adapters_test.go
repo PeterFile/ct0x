@@ -387,7 +387,7 @@ func TestProductionAdapterUnblockedRuntimeBindingAndPolicy(t *testing.T) {
 	}
 
 	policyBin := buildPolicyAdapterFixture(t)
-	policyDir := t.TempDir()
+	policyDir := filepath.Join(t.TempDir(), strings.Repeat("workspace-", 12))
 	policyCfg, err := json.Marshal([]map[string]any{{
 		"id":        "policy-fixture",
 		"name":      "OpenCode Policy Fixture",

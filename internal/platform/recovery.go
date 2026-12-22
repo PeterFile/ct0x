@@ -251,17 +251,11 @@ func (s *Service) resolveTurnDriver(r domain.Reader, turn domain.Turn) (processD
 		return processDriver{}, domain.Problem{Code: domain.PreconditionFailed, Message: "原执行节点不可用，无法核验进程和写入证据"}
 	}
 	route, err := r.TurnRoute(turn.ID)
-	if errors.Is(err, domain.NotFound) {
-		session, err := r.Session(turn.Scope, turn.SessionID)
-		if err != nil {
-			return processDriver{}, err
-		}
-		route.ProviderID = session.ProviderID
-	} else if err != nil {
-		return processDriver{}, err
+	if errors.Is(err, domain.NotFound) || err == nil && route.ProviderID == "" {
+		return processDriver{}, domain.Problem{Code: domain.PreconditionFailed, Message: "缺少原执行路由，无法核验服务商进程"}
 	}
-	if route.ProviderID == "" {
-		return processDriver{}, domain.PreconditionFailed
+	if err != nil {
+		return processDriver{}, err
 	}
 	return processDriver{node: node, providerID: route.ProviderID}, nil
 }
