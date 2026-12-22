@@ -600,7 +600,6 @@
   max-width: 100%;
   overflow-wrap: anywhere;
 }
-.ops-external-link > svg { flex: none; }
 @container operations (width >= 32rem) {
   .ops-provider > form label:not(.ops-check, .decision-option) {
     grid-template-columns: 8rem minmax(0, 1fr);

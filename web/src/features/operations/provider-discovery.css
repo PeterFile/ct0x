@@ -11,7 +11,16 @@
   color: var(--color-secondary);
 }
 .discovered-agent header > :is(code, p) { white-space: pre-wrap; }
-.discovered-agent code, .discovery-record code { user-select: text; overflow-wrap: anywhere; }
+.discovered-agent code, .discovery-record code {
+  user-select: text;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font-size: var(--text-compact);
+  line-height: var(--leading-body);
+}
 .discovery-status {
   display: flex;
   align-items: baseline;
@@ -35,8 +44,8 @@
 .discovery-record li { padding-block: var(--space-2); }
 .discovery-record li + li { border-block-start: var(--border-rule); }
 .discovery-record .ops-facts > div, .discovered-agent .ops-facts > div { border: 0; padding-block: var(--space-1); }
-.ops-external-link { flex-wrap: wrap; }
-.ops-external-link > span:first-child { min-width: 0; user-select: text; }
+.ops-external-link { flex-wrap: wrap; text-decoration: none; }
+.ops-external-link > span:first-child { min-width: 0; user-select: text; text-decoration: underline; }
 .ops-external-link > span:last-child {
   display: inline-flex;
   align-items: center;
@@ -45,7 +54,8 @@
   font-size: var(--text-meta);
 }
 @container operations (width < 28rem) {
-  .discovery-record .ops-facts > div, .discovered-agent .ops-facts > div {
+  .discovery-record .ops-facts > div, .discovered-agent .ops-facts > div,
+  .ops-provider .ops-facts > div:has(.ops-external-link) {
     grid-template-columns: minmax(0, 1fr);
     gap: 2px;
   }
