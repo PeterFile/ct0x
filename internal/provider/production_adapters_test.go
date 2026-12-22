@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -135,8 +136,8 @@ func TestProductionAdapterConfigIsClosed(t *testing.T) {
 		"[" + strings.Replace(good, `"path":"/missing-program"`, `"path":"../missing-program"`, 1) + "]",
 		"[" + strings.Replace(good, `"id":"local-test"`, `"id":"local-test","id":"another"`, 1) + "]",
 		"[" + strings.Replace(good, `"transport":"acp"`, `"transport":"shell"`, 1) + "]",
-		"[" + strings.Replace(good, `"transport":"acp"`, `"transport":"acp","args":["-c","configuration"]`, 1) + "]",
-		"[" + strings.Replace(good, `"version":"1.0.0"`, `"version":"1.0.0","env":["KEY=fixture"]`, 1) + "]",
+		"[" + strings.Replace(good, `"transport":"acp"`, `"transport":"acp","args":["invalid\u0000arg"]`, 1) + "]",
+		"[" + strings.Replace(good, `"version":"1.0.0"`, `"version":"1.0.0","env":["not an assignment"]`, 1) + "]",
 		"[" + strings.Replace(good, sha, strings.Repeat("z", 64), 1) + "]",
 		"[" + good + "," + good + "]",
 	} {
@@ -428,14 +429,13 @@ func TestProductionAdapterUnblockedRuntimeBindingAndPolicy(t *testing.T) {
 	}
 	work := t.TempDir()
 	req := domain.RunRequest{
-		ProviderID:  "policy-fixture",
-		SessionID:   "policy-run",
-		ClaimToken:  "policy-claim",
-		MCPToken:    "policy-claim",
-		MCPURL:      mcpServer.URL + domain.MemberMCPPath,
-		NetworkMode: domain.NetworkPublicEgress,
-		Prompt:      outside,
-		CWD:         work,
+		ProviderID: "policy-fixture",
+		SessionID:  "policy-run",
+		ClaimToken: "policy-claim",
+		MCPToken:   "policy-claim",
+		MCPURL:     mcpServer.URL + domain.MemberMCPPath,
+		Prompt:     outside,
+		CWD:        work,
 	}
 	receipt, err := policyReg.Run(t.Context(), req, func(domain.ProviderEvent) error { return nil })
 	if raw, probeErr := os.ReadFile(filepath.Join(work, "outside-errno.txt")); probeErr == nil {
@@ -444,6 +444,12 @@ func TestProductionAdapterUnblockedRuntimeBindingAndPolicy(t *testing.T) {
 	if err != nil || receipt.State != domain.RunSucceeded || receipt.Text != "policy_ok:mcp-ok:proxy=true" ||
 		!mcpCalled.Load() || receipt.Provider == nil || receipt.Provider.Trust != domain.ProviderSandbox {
 		t.Fatalf("policy adapter run = %+v, mcpCalled=%t, err = %v", receipt, mcpCalled.Load(), err)
+	}
+	req.NetworkMode = domain.NetworkOffline
+	mcpCalled.Store(false)
+	offline, err := policyReg.Run(t.Context(), req, func(domain.ProviderEvent) error { return nil })
+	if err != nil || offline.State != domain.RunSucceeded || offline.Text != "policy_ok:mcp-ok:proxy=false" || !mcpCalled.Load() {
+		t.Fatalf("explicit offline mode failed to separate egress and member tools: state=%s err=%v", offline.State, err)
 	}
 	if data, err := os.ReadFile(filepath.Join(work, "workspace-written.txt")); err != nil || string(data) != "ok" {
 		t.Fatalf("workspace write missing: data=%q err=%v", data, err)
@@ -523,5 +529,39 @@ func TestAdapterProxyForwardsOnlyBoundMemberRequests(t *testing.T) {
 	}
 	if calls.Load() != 1 {
 		t.Fatalf("received %d upstream requests, want just the authorized call", calls.Load())
+	}
+}
+
+func TestAdapterProxyRevokedWithExecution(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cfg := adapterProxyConfig{allowPublicEgress: true, mcpURL: fixtureMCPURL, mcpToken: fixtureClaim}
+	var proxy *adapterProxy
+	var err error
+	switch runtime.GOOS {
+	case "darwin":
+		proxy, _, err = startDarwinAdapterProxy(ctx, cfg)
+	case "linux":
+		proxy, _, err = startLinuxAdapterProxy(ctx, filepath.Join(t.TempDir(), "proxy.sock"), cfg)
+	default:
+		t.Skip("不支持本机隔离代理")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proxy.Close()
+	select {
+	case <-proxy.served:
+		t.Fatal("proxy stopped before the run")
+	default:
+	}
+	cancel()
+	select {
+	case <-proxy.served:
+		if !errors.Is(proxy.ctx.Err(), context.Canceled) {
+			t.Fatal("proxy context still live after run")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("proxy kept serving after cancellation while retaining the run directory")
 	}
 }

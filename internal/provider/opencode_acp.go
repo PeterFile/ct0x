@@ -92,6 +92,11 @@ func observeOpenCodeACP(ctx context.Context, cmd *exec.Cmd, binding *executableB
 	return init, initErr
 }
 
+func openCodeMCPConfig(mcp *acpMCPServer) map[string]any {
+	server := map[string]any{"type": "remote", "url": mcp.URL, "protocol": "legacy", "codemode": false, "headers": map[string]string{"Authorization": mcp.Headers[0].Value}}
+	return map[string]any{"servers": map[string]any{mcp.Name: server}}
+}
+
 func (p *openCodeDriver) runOpenCodePlatform(ctx context.Context, selection domain.ProviderSelection, binding *executableBinding, hostCfg openCodeHostConfig, req domain.RunRequest, event func(domain.ProviderEvent) error, probe *openCodeProbe) (domain.ExecutionReceipt, error) {
 	r := domain.ExecutionReceipt{State: domain.RunNotStarted}
 	workDir := req.CWD
@@ -122,8 +127,7 @@ func (p *openCodeDriver) runOpenCodePlatform(ctx context.Context, selection doma
 			}
 			defer os.RemoveAll(dir)
 			file := filepath.Join(dir, "members.json")
-			server := map[string]any{"type": "remote", "url": mcp.URL, "protocol": "legacy", "codemode": false, "headers": map[string]string{"Authorization": mcp.Headers[0].Value}}
-			config, err := json.Marshal(map[string]any{"mcp": map[string]any{"servers": map[string]any{mcp.Name: server}}})
+			config, err := json.Marshal(map[string]any{"mcp": openCodeMCPConfig(mcp)})
 			if err != nil {
 				return r, err
 			}

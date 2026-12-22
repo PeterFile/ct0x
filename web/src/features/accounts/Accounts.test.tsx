@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { accountsPath, type ProviderAccount } from "../../api/accounts";
 import type { ApiRequest, RequestOptions } from "../../api/client";
@@ -11,11 +11,12 @@ const account: ProviderAccount = {
   paused: false, default: false, login_command: "CODEX_HOME=/home/work codex login", auth_present: true,
 };
 
-function show(request: (path: string, options?: RequestOptions) => Promise<unknown>) {
+async function show(request: (path: string, options?: RequestOptions) => Promise<unknown>) {
   const providers = [accountDriver("codex", "Codex"), accountDriver("claude", "Claude Code"),
     { ...accountDriver("orbit", "轨道", "在终端完成确认"), install: "missing" }, providerStatus];
   const load = async (path: string, options?: RequestOptions) => path === "/api/v1/providers" ? providers : request(path, options);
   render(<OperationsPanel section="accounts" revision={0} members={[]} request={load as ApiRequest} />);
+  await act(() => vi.dynamicImportSettled());
 }
 
 async function click(name: string) {
@@ -29,7 +30,7 @@ it("创建账号后按服务商显示登录命令，检查凭据后重新读取�
   const request = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce(created)
     .mockResolvedValueOnce([created]).mockResolvedValueOnce({ ...created, auth_present: true })
     .mockResolvedValue([{ ...created, auth_present: true }]);
-  show(request);
+  await show(request);
   await click("添加 轨道 账号");
   fireEvent.change(screen.getByLabelText("账号别名"), { target: { value: "  工作账号  " } });
   await click("添加并查看登录命令");
@@ -44,7 +45,7 @@ it("创建账号后按服务商显示登录命令，检查凭据后重新读取�
 });
 
 it("保留未登记和没有账号能力的历史账号，不提供登录、管理或新增入口", async () => {
-  show(async () => [{ ...account, provider_id: "retired" }, { ...account, id: "other", provider_id: "local", label: "历史" }]);
+  await show(async () => [{ ...account, provider_id: "retired" }, { ...account, id: "other", provider_id: "local", label: "历史" }]);
   for (const name of ["retired", "本机助手"]) {
     const group = within(await screen.findByRole("region", { name }));
     expect(group.getByRole("article")).toHaveTextContent("仅供查看");
@@ -57,6 +58,7 @@ it("目录读取失败仍显示只读账号，重试后恢复操作", async () =
   const catalog = vi.fn().mockRejectedValueOnce(new Error()).mockResolvedValue([accountDriver("codex", "Codex")]);
   const request = async (path: string) => path === "/api/v1/providers" ? catalog() : [account];
   render(<OperationsPanel section="accounts" revision={0} members={[]} request={request as ApiRequest} />);
+  await act(() => vi.dynamicImportSettled());
   expect(await screen.findByRole("article", { name: "工作账号" })).toHaveTextContent("仅供查看");
   expect(screen.queryByRole("button", { name: "管理" })).toBeNull();
   await click("重新读取服务商目录");
@@ -67,7 +69,7 @@ it("列表按优先级排序，编辑仅提交选中账号的别名、顺序和�
   const backup = { ...account, id: "other", label: "备用账号", priority: 2 };
   const request = vi.fn().mockResolvedValueOnce([backup, account]).mockResolvedValueOnce(backup)
     .mockResolvedValue([{ ...backup, priority: 1 }, { ...account, priority: 2, label: "项目账号" }]);
-  show(request);
+  await show(request);
   const rows = await screen.findAllByRole("article");
   expect(rows[0]).toHaveTextContent("工作账号");
   fireEvent.click(within(rows[0]).getByRole("button", { name: "管理" }));
@@ -86,7 +88,7 @@ it.each([
   ["恢复使用", { paused: true }, { paused: false }],
 ])("对当前版本执行%s", async (label, initial, patch) => {
   const request = vi.fn().mockResolvedValueOnce([{ ...account, ...initial }]).mockResolvedValueOnce(account).mockResolvedValue([account]);
-  show(request);
+  await show(request);
   await click("管理");
   await click(label);
   await waitFor(() => expect(request).toHaveBeenCalledTimes(3));
@@ -95,7 +97,7 @@ it.each([
 
 it("没有凭据时禁止设为默认，取消移除不提交，确认后只移除目标", async () => {
   const request = vi.fn().mockResolvedValueOnce([{ ...account, auth_present: false }]).mockResolvedValueOnce(account).mockResolvedValue([]);
-  show(request);
+  await show(request);
   await click("管理");
   expect(screen.getByRole("button", { name: "设为默认" })).toBeDisabled();
   await click("移除账号");
@@ -111,7 +113,7 @@ it("没有凭据时禁止设为默认，取消移除不提交，确认后只移�
 it("列表读取失败可重试，创建失败保留别名", async () => {
   const request = vi.fn().mockRejectedValueOnce(new Error()).mockResolvedValueOnce([])
     .mockRejectedValueOnce({ status: 409, problem: { message: "账号别名已存在" } });
-  show(request);
+  await show(request);
   await click("重新读取账号列表");
   await click("添加 Claude Code 账号");
   fireEvent.change(screen.getByLabelText("账号别名"), { target: { value: "研发" } });

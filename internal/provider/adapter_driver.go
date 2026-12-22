@@ -29,16 +29,23 @@ const (
 )
 
 type AdapterDescriptor struct {
-	ID           string
-	Path         string
-	Version      string
-	NoAccount    bool
-	Args         []string
-	Env          []string
-	Transport    AdapterTransport
-	Capabilities domain.DriverCapabilities
-	ACP          ACPSpec
-	Timeout      time.Duration
+	RuntimeDir           string
+	ID                   string
+	DisplayName          string
+	AccountSpec          *domain.AccountSpec
+	NativeSkillDir       string
+	ProtectedHomeEnvVars []string
+	Models               []domain.ProviderModel
+	PTYAgent             bool
+	Path                 string
+	Version              string
+	NoAccount            bool
+	Args                 []string
+	Env                  []string
+	Transport            AdapterTransport
+	Capabilities         domain.DriverCapabilities
+	ACP                  ACPSpec
+	Timeout              time.Duration
 }
 
 var compactExtension = regexp.MustCompile(`^_[a-zA-Z0-9][a-zA-Z0-9._-]*(/[a-zA-Z0-9][a-zA-Z0-9._-]*)*$`)
@@ -65,33 +72,29 @@ func (d *adapterDriver) install() domain.InstallState {
 		return domain.InstallMissing
 	}
 	if err != nil || file != d.file || (d.production != nil && (!d.production.verified || !d.production.available() ||
-		(d.Transport == TransportPTY && !terminalSandboxAvailable()))) {
+		(d.Transport == TransportPTY && !d.direct() && !terminalSandboxAvailable()))) {
 		return domain.InstallIncompatible
 	}
 	return domain.InstallPresent
 }
 
 func (d *adapterDriver) Spec() domain.DriverSpec {
-	spec := domain.DriverSpec{
-		ID: d.ID, DisplayName: d.ID, Transport: string(d.Transport), Capabilities: d.Capabilities,
-	}
-	spec.Capabilities.GatedLaunch = true
-	spec.Capabilities.Terminal = d.Transport == TransportPTY
-	if p := d.production; p != nil {
-		if p.displayName != "" {
-			spec.DisplayName = p.displayName
-		}
-		spec.Capabilities.OrdinaryKernel = (runtime.GOOS == "linux" || runtime.GOOS == "darwin") &&
-			(d.Transport != TransportPTY || p.ptyAgent)
-		spec.Capabilities.Workspace = p.allowWorkspace && d.Transport != TransportPTY
-		spec.Capabilities.Network = p.allowNetwork && d.Transport != TransportPTY
-	} else {
-		spec.Capabilities.Direct = true
-		spec.Capabilities.Workspace = true
-		spec.Capabilities.Network = true
-	}
-	return spec
+	return domain.DriverSpec{
+		ID: d.ID, DisplayName: d.DisplayName, Transport: string(d.Transport), Capabilities: d.Capabilities, AccountSpec: d.AccountSpec,
+		NativeSkillDir: d.NativeSkillDir, ProtectedHomeEnvVars: d.ProtectedHomeEnvVars,
+	}.Clone()
 }
+
+func (d *adapterDriver) direct() bool { return d.Capabilities.Direct }
+
+func (d *adapterDriver) runTrust() domain.TrustLevel {
+	if d.direct() {
+		return domain.TrustedLocal
+	}
+	return domain.ProviderSandbox
+}
+
+func (d *adapterDriver) ptyAgent() bool { return d.Transport == TransportPTY && d.PTYAgent }
 
 func (d *adapterDriver) Probe(ctx context.Context) (domain.ProviderStatus, error) {
 	s := domain.ProviderStatus{DriverSpec: d.Spec(), Path: d.Path,
@@ -101,20 +104,21 @@ func (d *adapterDriver) Probe(ctx context.Context) (domain.ProviderStatus, error
 		return s, ctx.Err()
 	}
 	s.MCPToolRoute = s.Capabilities.MCPToolRoute
-	s.PTYAgent = d.production != nil && d.production.ptyAgent
+	s.PTYAgent = d.ptyAgent()
+	s.Models = modelChoices(slices.Clone(d.Models))
 	s.Version, s.ExecutableIdentity = d.Version, d.executableIdentity
 	switch {
 	case d.production != nil && d.production.openCode != nil:
 		s.Models = modelChoices([]domain.ProviderModel{{ID: openCodeModelPrefix + d.production.openCode.id, IsDefault: true}})
 		s.Evidence = "启动时登记的本地模型 OpenCode ACP，已核验程序摘要"
+	case d.direct():
+		s.Evidence = "已登记为本机直接运行，未启用工作台沙箱"
 	case d.production != nil && !d.production.pinnedHash:
 		s.Evidence = "启动时登记并完成运行时实证绑定的适配器"
-	case d.production != nil && d.production.policyEnabled():
+	case d.production != nil && d.production.mode == adapterScoped:
 		s.Evidence = "启动时登记并启用策略能力的适配器"
 	case d.production != nil:
 		s.Evidence = "启动时登记并绑定摘要的离线适配器"
-	case s.Version != "":
-		s.Evidence = "控制器登记的离线版本"
 	}
 	if d.NoAccount {
 		s.Account = domain.AccountNotRequired
@@ -128,6 +132,7 @@ type adapterExecution struct {
 }
 
 type adapterResult struct {
+	nativeSessionID       string
 	state                 domain.RunState
 	exitCode              int
 	accepted              bool
@@ -145,27 +150,67 @@ func ValidID(id string) bool {
 }
 
 func NewAdapterDriver(d AdapterDescriptor) (AgentDriver, error) {
-	return newAdapterDriver(d, nil)
+	if d.Capabilities.Direct && d.RuntimeDir == "" {
+		return newAdapterDriver(d, nil)
+	}
+	if !filepath.IsAbs(d.RuntimeDir) || strings.ContainsRune(d.RuntimeDir, 0) {
+		return nil, domain.Problem{Code: domain.Invalid, Message: "请为适配器指定私有运行目录，或明确启用本机直跑"}
+	}
+	return newAdapterDriver(d, &productionAdapter{root: filepath.Join(d.RuntimeDir, "offline")})
 }
 
 func newAdapterDriver(d AdapterDescriptor, production *productionAdapter) (AgentDriver, error) {
 	if !ValidID(d.ID) || !filepath.IsAbs(d.Path) || strings.ContainsRune(d.Path, 0) || d.Timeout <= 0 {
 		return nil, domain.Invalid
 	}
-	if d.Transport != TransportACP && d.Transport != TransportNonInteractive && (d.Transport != TransportPTY || production == nil) {
+	if d.Transport != TransportACP && d.Transport != TransportNonInteractive && d.Transport != TransportPTY {
 		return nil, domain.Invalid
 	}
-	caps := d.Capabilities
-	if caps.Terminal && d.Transport != TransportPTY {
+	if (d.Capabilities.Terminal || d.PTYAgent) && d.Transport != TransportPTY {
 		return nil, domain.Problem{Code: domain.Invalid, Message: "终端能力需要提供终端实现"}
 	}
-	if d.Transport != TransportACP && (caps.MCPToolRoute || caps.Resume || caps.Compact) {
-		return nil, domain.Problem{Code: domain.Invalid, Message: "所选传输协议未实现指定的适配器能力"}
+	if d.Transport == TransportPTY && !d.PTYAgent && (d.Capabilities.Resume || d.Capabilities.Compact || d.Capabilities.Accounts || d.Capabilities.MCPToolRoute || d.Capabilities.Workspace) {
+		return nil, domain.Problem{Code: domain.Invalid, Message: "终端成员需要配置 pty-agent-v1 协议，才能接收账号、会话、工作区或工具授权"}
 	}
-	if caps.Compact != (d.ACP.CompactMethod != "") || caps.Compact && !compactExtension.MatchString(d.ACP.CompactMethod) {
+	needsMethod := d.Transport == TransportACP && d.Capabilities.Compact
+	if needsMethod != (d.ACP.CompactMethod != "") || needsMethod && !compactExtension.MatchString(d.ACP.CompactMethod) {
 		return nil, domain.Problem{Code: domain.Invalid, Message: "会话压缩需要在配置中指定有效的 ACP 扩展方法"}
 	}
+	if d.DisplayName == "" {
+		d.DisplayName = d.ID
+	}
+	d.Capabilities.GatedLaunch = true
+	d.Capabilities.Terminal = d.Transport == TransportPTY
+	d.Capabilities.OrdinaryKernel = !d.Capabilities.Direct && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") &&
+		(d.Transport != TransportPTY || d.PTYAgent)
 	d.Args, d.Env = slices.Clone(d.Args), slices.Clone(d.Env)
+	for _, arg := range d.Args {
+		if strings.ContainsRune(arg, 0) {
+			return nil, domain.Invalid
+		}
+	}
+	for _, entry := range d.Env {
+		name, _, ok := strings.Cut(entry, "=")
+		if !ok || !homeEnvName.MatchString(name) || strings.ContainsRune(entry, 0) {
+			return nil, domain.Invalid
+		}
+	}
+	d.ProtectedHomeEnvVars = slices.Clone(d.ProtectedHomeEnvVars)
+	if d.AccountSpec != nil {
+		spec := *d.AccountSpec
+		if spec.HomeEnvVar == "AW_SESSION_DIR" || production != nil && production.openCode != nil && spec.HomeEnvVar == "OPENCODE_DB" {
+			return nil, domain.Problem{Code: domain.Invalid, Message: "账号目录变量与会话存储变量重名"}
+		}
+		d.AccountSpec = &spec
+		if !slices.Contains(d.ProtectedHomeEnvVars, spec.HomeEnvVar) {
+			d.ProtectedHomeEnvVars = append(d.ProtectedHomeEnvVars, spec.HomeEnvVar)
+		}
+	}
+	models := modelChoices(slices.Clone(d.Models))
+	if len(models) != len(d.Models) {
+		return nil, domain.Problem{Code: domain.Invalid, Message: "服务商模型标识无效或重复"}
+	}
+	d.Models = models
 	driver := &adapterDriver{
 		AdapterDescriptor: d, production: production,
 		active: make(map[domain.ProcessIdentity]*adapterExecution),
@@ -175,19 +220,23 @@ func newAdapterDriver(d AdapterDescriptor, production *productionAdapter) (Agent
 		driver.executableIdentity = file.fingerprint()
 	}
 	if production != nil {
+		caps := d.Capabilities
+		switch {
+		case caps.Direct:
+			production.mode = adapterDirect
+		case caps.Workspace || caps.Network || caps.MCPToolRoute || caps.Accounts || caps.Resume || caps.Compact || len(d.Args) > 0 || len(d.Env) > 0:
+			production.mode = adapterScoped
+		}
 		driver.bindProductionExecutable()
 		if production.openCode != nil {
 			driver.ACP = openCodeACPSpec(openCodeModelPrefix+production.openCode.id, d.Version)
 			driver.ACP.CompactMethod = d.ACP.CompactMethod
 		}
 	}
-	if d.Transport == TransportPTY {
-		return &terminalAdapterDriver{driver}, nil
+	if err := validateDriverSpec(driver.Spec()); err != nil {
+		return nil, err
 	}
-	if caps.Compact {
-		return &compactAdapterDriver{driver}, nil
-	}
-	return driver, nil
+	return driver.withFeatures(), nil
 }
 
 func (d *adapterDriver) Inspect(ctx context.Context, id domain.ProcessIdentity) (domain.ProcessState, error) {
@@ -268,7 +317,7 @@ func (d *adapterDriver) Run(ctx context.Context, req domain.RunRequest, event fu
 
 func (d *adapterDriver) execute(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (domain.ExecutionReceipt, error) {
 	receipt := domain.ExecutionReceipt{State: domain.RunNotStarted}
-	if d.Transport == TransportPTY && !d.production.ptyAgent {
+	if d.Transport == TransportPTY && !d.ptyAgent() {
 		return receipt, domain.Problem{Code: domain.Unavailable, Message: "终端适配器只接受本地用户的人工终端操作"}
 	}
 	if !compact && (req.ClaimToken == "" || req.Prompt == "" || event == nil) || compact && req.NativeSessionID == "" ||
@@ -277,6 +326,23 @@ func (d *adapterDriver) execute(ctx context.Context, req domain.RunRequest, even
 		(req.Trust != "" && req.Trust != domain.TrustedLocal) ||
 		(req.NetworkMode != "" && !req.NetworkMode.Valid()) {
 		return receipt, domain.Invalid
+	}
+	if req.NativeSessionID != "" && (!nativeID.MatchString(req.NativeSessionID) ||
+		req.ClaimToken != "" && strings.Contains(req.NativeSessionID, req.ClaimToken) ||
+		req.MCPToken != "" && strings.Contains(req.NativeSessionID, req.MCPToken) ||
+		!compact && !d.Capabilities.Resume) {
+		return receipt, domain.Invalid
+	}
+	if req.MCPURL != "" || req.MCPToken != "" {
+		if _, err := memberMCPBinding(req.MCPURL, req.MCPToken); err != nil || req.MCPToken != req.ClaimToken {
+			return receipt, domain.Invalid
+		}
+		if !d.Capabilities.MCPToolRoute {
+			req.MCPURL, req.MCPToken = "", ""
+		}
+	}
+	if hasNamedAccount(req) && !d.accountAuthPresent(ctx, req.AccountHome) {
+		return receipt, domain.PreconditionFailed
 	}
 	if event == nil {
 		event = func(domain.ProviderEvent) error { return nil }
@@ -315,7 +381,7 @@ func (d *adapterDriver) execute(ctx context.Context, req domain.RunRequest, even
 	var fence *sandboxFence
 	var err error
 	if localModel {
-		launch, err = prepareOpenCodeLaunch(ctx, d, req.OpenQuestion != nil)
+		launch, req, err = prepareOpenCodeLaunch(ctx, d, req)
 		if err != nil {
 			return receipt, err
 		}
@@ -323,17 +389,22 @@ func (d *adapterDriver) execute(ctx context.Context, req domain.RunRequest, even
 		cmd, req.CWD = launch.command, launch.work
 		cleanup = func() { launch.remove() }
 	} else {
-		cmd, req, cleanup, err = d.command(ctx, req)
+		plan, err := d.command(ctx, req, nil)
 		if err != nil {
 			return receipt, err
 		}
-		fence, err = attachPolicySandboxFence(cmd)
-		if err != nil {
-			cleanup()
-			return receipt, err
-		}
-		if fence != nil {
-			defer fence.close()
+		defer plan.revoke()
+		cmd, req, cleanup = plan.cmd, plan.request, plan.cleanup
+		if !d.direct() {
+			fence, err = attachPolicySandboxFence(cmd)
+			if err != nil {
+				cleanup()
+				return receipt, err
+			}
+			if fence != nil {
+				fence.env = plan.environment
+				defer fence.close()
+			}
 		}
 	}
 	released := false
@@ -343,7 +414,7 @@ func (d *adapterDriver) execute(ctx context.Context, req domain.RunRequest, even
 		}
 	}()
 	var mcp *acpMCPServer
-	if d.Capabilities.MCPToolRoute && (req.MCPURL != "" || req.MCPToken != "") {
+	if d.Transport == TransportACP && req.MCPURL != "" && (launch == nil || !launch.configuredMCP) {
 		mcp, err = acpLoopbackMCP(req)
 		if err != nil {
 			return receipt, err
@@ -352,7 +423,7 @@ func (d *adapterDriver) execute(ctx context.Context, req domain.RunRequest, even
 	run := &adapterExecution{claim: sha256.Sum256([]byte(req.ClaimToken)), cancel: make(chan struct{})}
 	w, err := startWire(ctx, cmd, func(e domain.ProviderEvent) error {
 		id := *e.Process
-		if launch != nil {
+		if launch != nil && launch.fence != nil {
 			if err := launch.stage(id); err != nil {
 				return err
 			}
@@ -385,7 +456,7 @@ func (d *adapterDriver) execute(ctx context.Context, req domain.RunRequest, even
 		return receipt, err
 	}
 	released = true
-	if launch != nil {
+	if launch != nil && launch.fence != nil {
 		err := launch.arm(ctx, receipt.Process)
 		if err == nil {
 			d.mu.Lock()
@@ -466,7 +537,7 @@ func (d *adapterDriver) execute(ctx context.Context, req domain.RunRequest, even
 		result, err = runNonInteractive(w, req, run.cancel, &activity)
 	}
 	exitCode, absent, frameErr := w.finish(onFrame)
-	if launch != nil {
+	if launch != nil && launch.fence != nil {
 		drained := launch.drained()
 		absent = absent && drained
 	} else if fence != nil {
@@ -478,7 +549,7 @@ func (d *adapterDriver) execute(ctx context.Context, req domain.RunRequest, even
 		cleanup()
 	}
 	receipt.State, receipt.Reason = domain.RunUnknown, "提供方未返回可核验的终态，需对账"
-	if compact && absent && acp != nil && !acp.compactionAttempted {
+	if compact && absent && (acp != nil && !acp.compactionAttempted || result.state == domain.RunNotStarted) {
 		receipt.State, receipt.Reason = domain.RunNotStarted, "未能在原会话上发出压缩请求"
 	}
 	if ctx.Err() != nil {
@@ -504,7 +575,8 @@ func (d *adapterDriver) execute(ctx context.Context, req domain.RunRequest, even
 			return receipt, err
 		}
 	} else {
-		if result.accepted && receipt.AcceptedAt == nil {
+		receipt.NativeSessionID = result.nativeSessionID
+		if result.accepted && !compact && receipt.AcceptedAt == nil {
 			if err := acknowledge(&receipt, event); err != nil {
 				return receipt, err
 			}
@@ -519,13 +591,9 @@ func (d *adapterDriver) execute(ctx context.Context, req domain.RunRequest, even
 		now := time.Now().UTC()
 		receipt.FinishedAt = &now
 		if err == nil && receipt.State == domain.RunSucceeded && selection.Bound() && d.install() == domain.InstallPresent {
-			trust := domain.TrustedLocal
-			if d.production != nil {
-				trust = domain.ProviderSandbox
-			}
 			receipt.Provider = &domain.ProviderRunEvidence{
 				Selection:             selection,
-				Trust:                 trust,
+				Trust:                 d.runTrust(),
 				ObservedAt:            now,
 				PromptCacheKeyApplied: result.promptCacheKeyApplied,
 			}
