@@ -170,6 +170,10 @@ func TestProviderFixture(t *testing.T) {
 			if mode == "probe-stalls-steer" {
 				continue
 			}
+			if mode == "probe-steer" && os.Getenv("AW_TEST_STEER") == "1" {
+				emit(map[string]any{"id": id, "error": map[string]any{"code": -32600, "message": "Invalid request: missing field `expectedTurnId`"}})
+				continue
+			}
 			emit(map[string]any{"id": id, "error": map[string]any{"code": -32601, "message": "fixture method unavailable"}})
 		case "thread/start", "thread/resume":
 			params := msg["params"].(map[string]any)

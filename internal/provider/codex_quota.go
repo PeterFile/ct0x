@@ -42,7 +42,7 @@ func (p *codexDriver) ReadQuota(ctx context.Context, home string) (domain.Accoun
 	binding, _ := p.observedExecutable()
 	path, err := p.executable(choice)
 	if err != nil || binding == nil || binding.selection.Path != path || !binding.current() ||
-		(choice.Path != "" && (binding.contentSHA256 != choice.ContentSHA256 || binding.version() != choice.Version)) {
+		(choice.Path != "" && (binding.contentSHA256 != choice.ContentSHA256 || binding.version != choice.Version)) {
 		return unknown, executableChanged
 	}
 	dir, err := os.MkdirTemp("", "agent-workspace-quota-")
