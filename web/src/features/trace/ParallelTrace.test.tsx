@@ -138,6 +138,19 @@ it("仅凭真实关联打开全程，耗时不叠加并行轮次，错误定位�
   expect(request.mock.calls).toHaveLength(4);
 });
 
+it("委派两端即使同名也能按完整姓名和轮次选择对应记录", async () => {
+  const name = "校对手册中的同名成员及项目交接记录".repeat(4);
+  const { request } = panel({ ...graph, runs: graph.runs.map(run => ({ ...run, member_name: name })) });
+  const trace = await openTrace();
+  fireEvent.click(trace.getByRole("button", { name: /^委派/ }));
+  const detail = within(trace.getByLabelText("步骤详情"));
+  expect(detail.getByRole("button", { name: name + " · 第 1 轮" })).toBeVisible();
+  fireEvent.click(detail.getByRole("button", { name: name + " · 第 2 轮" }));
+  await trace.findByLabelText("本轮用量");
+  expect(trace.getByLabelText("切换追踪轮次")).toHaveValue(peer.id);
+  expect(request.mock.calls.at(-1)?.[0]).toBe(path + "/peer");
+});
+
 it("区分未认领的重试、委派和已恢复轮次，不推算等待终点", async () => {
   panel({ ...graph, partial: true, links: [
     { kind: "retry", from_run_id: "root", source_id: "try", state: "pending", created_at: at(7) },
