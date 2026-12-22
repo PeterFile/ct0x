@@ -1,7 +1,8 @@
-import { useId, useMemo, useRef } from "react";
+import { useId, useLayoutEffect, useMemo, useRef } from "react";
 import type { AnswerInput, Decision, DecisionQuestion, QuestionAnswer, Scope } from "../../api/types";
 import { api, query } from "../../api/client";
 import { useCatalog } from "../../api/queries";
+import { formatDateTime } from "../../ui/format";
 import { inlineDecisionKind } from "./inboxData";
 import { canRetryAnswer, OriginalAnswer } from "./OriginalAnswer";
 import { answerSummary } from "./answerSummary";
@@ -24,6 +25,13 @@ export type QuestionDraft = {
   answers: QuestionAnswer[];
   text: string;
 };
+
+export function questionTitle(question: DecisionQuestion, index = 0) {
+  const items = question.items;
+  if (question.action !== "native_reply" || question.permission || question.text !== "请确认以下问题" ||
+    !items?.[index] || items.length < 2) return question.text;
+  return items[index].text;
+}
 
 export function restoreQuestionDraft(question: DecisionQuestion, draft?: QuestionDraft): QuestionDraft {
   const saved = Array.isArray(draft?.answers) ? draft.answers : [];
@@ -68,12 +76,20 @@ export function QuestionCard({ decision, inline, waitingLabel, draft = restoreQu
   const multiple = item?.kind === "multiple";
   const details = useId();
   const title = useRef<HTMLHeadingElement>(null);
+  const moving = useRef(false);
+  useLayoutEffect(() => {
+    if (moving.current) title.current?.focus();
+    moving.current = false;
+  }, [draft.index]);
+  const expires = decision.expires_at;
+  const deadline = expires && Number.isFinite(Date.parse(expires)) &&
+    <span>截止 <time dateTime={expires}>{formatDateTime(expires)}</time></span>;
 
   if (question.permission) {
     const unavailable = !question.facts?.trim() || question.action !== "native_reply" || invalid || expired || decision.status !== "open";
     const retry = pending && canRetryAnswer(decision, pending);
     return <section className="question-form" aria-label={question.text}>
-      <div className="question-heading"><h3 tabIndex={-1}>{question.text}</h3>{waitingLabel && <span>{waitingLabel}</span>}</div>
+      <div className="question-heading"><h3 tabIndex={-1}>{question.text}</h3>{deadline}{waitingLabel && <span>{waitingLabel}</span>}</div>
       {unavailable ? <p role="status">无法核实当前操作，请到工作区设置的「Agent 运行日志」核对。</p> : <>
         <code className="native-operation">{question.facts}</code>
         <p>确认只对这一次操作有效。普通消息不会批准操作。</p>
@@ -102,14 +118,14 @@ export function QuestionCard({ decision, inline, waitingLabel, draft = restoreQu
   }
 
   function move(index: number) {
+    moving.current = true;
     update({ ...draft, index });
-    title.current?.focus();
   }
 
   if (decision.status !== "open" || invalid || expired) {
     const unsent = answerSummary({ version, text: draft.text, answers: draft.answers.filter(value => value.text || value.option_ids?.length) }, question);
     return <div className="question-form">
-      <p role="status">{expired ? "问题已过期" : "问题已失效"} · {question.text}</p>
+      <p role="status">{expired ? "问题已过期" : "问题已失效"} · {questionTitle(question, draft.index)}</p>
       {question.facts && <p>{question.facts}</p>}
       {pending ? <OriginalAnswer decision={decision} input={pending} /> : unsent && <p>未提交　{unsent}</p>}
     </div>;
@@ -128,22 +144,32 @@ export function QuestionCard({ decision, inline, waitingLabel, draft = restoreQu
     if (missing >= 0) return move(missing);
     submit({ version, answers });
   }
-  return <form className="question-form" aria-label={question.text}
+  const current = questionTitle(question, draft.index);
+  const grouped = current !== question.text;
+  const heading = grouped && (direct || busy || pending) ? `共 ${items.length} 题` : current;
+  const progress = items.length > 1 && !direct && !busy && !pending &&
+    <span className="question-index">第 {draft.index + 1} 题，共 {items.length} 题</span>;
+  return <form className="question-form" aria-label={heading}
     onSubmit={event => { event.preventDefault(); send(); }}>
     <div className="question-heading">
-      <h3 ref={title} tabIndex={-1}>{question.text}</h3>
+      <h3 ref={title} tabIndex={-1}>
+        {grouped && progress}
+        {heading}
+      </h3>
+      {!grouped && progress}
+      {deadline}
       {waitingLabel && <span>{waitingLabel}</span>}
-      {items.length > 1 && !direct && <span>第 {draft.index + 1} / {items.length} 题</span>}
     </div>
     {question.facts && <p>{question.facts}</p>}
     {busy ? <p role="status">正在提交答复…</p> : pending ?
       <OriginalAnswer decision={decision} input={pending} inChat={inline} onRetry={() => submit(pending)} /> : <>
       {direct ? <>
-        {items.length > 0 && <ol>{items.map(entry => <li key={entry.id}>{entry.text}</li>)}</ol>}
+        {items.length > 0 && (items.length !== 1 || item.text !== heading) &&
+          <ol>{items.map(entry => <li key={entry.id}>{entry.text}</li>)}</ol>}
         <textarea aria-label="回复全部问题" placeholder="写下你的答复…" rows={3} value={draft.text}
           onChange={event => update({ ...draft, text: event.target.value })} />
       </> : <fieldset key={item.id} aria-label={item.text}>
-        <legend>{item.text !== question.text && item.text} <span>{multiple ? "可多选" : "单选"}</span></legend>
+        <legend>{item.text !== heading && item.text} <span>{multiple ? "可多选" : "单选"}</span></legend>
         {item.options.map((option, index) => <label className="decision-option" key={option.id}>
           <input type={multiple ? "checkbox" : "radio"} name="choice" aria-label={option.label}
             aria-describedby={option.impact || option.recommended_reason ? details + index : undefined}

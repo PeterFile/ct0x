@@ -21,6 +21,52 @@ const click = (name: string) => fireEvent.click(button(name));
 const change = (name: string, value: string) => fireEvent.change(screen.getByRole("textbox", { name }), { target: { value } });
 afterEach(() => { localStorage.clear(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
+it("原生多题用当前题干和题次定位，截止前来回切换不会提前提交", () => {
+  const send = vi.fn();
+  const expires = new Date(Date.now() + 600000).toISOString();
+  const decision: Decision = { ...item, expires_at: expires, question: { ...item.question, text: "请确认以下问题", action: "native_reply" } };
+  render(<DecisionCard decision={decision} onAnswer={vi.fn()} request={send} />);
+  const first = screen.getByRole("form", { name: "纳入周末吗？" });
+  expect(first.querySelector("time")).toHaveAttribute("datetime", expires);
+  expect(first).not.toHaveTextContent("请确认以下问题");
+  expect(first.textContent?.split("纳入周末吗？")).toHaveLength(2);
+  expect(screen.getByRole("heading")).toHaveTextContent("第 1 题，共 3 题");
+  fireEvent.click(screen.getByRole("radio", { name: "是" }));
+  change("自定义或补充", "周六");
+  click("下一题");
+  expect(screen.getByRole("heading", { name: /第 2 题，共 3 题.*导出格式/ })).toHaveFocus();
+  click("改为整题回复");
+  expect(screen.getAllByRole("listitem")).toHaveLength(3);
+  expect(screen.getByRole("textbox", { name: "回复全部问题" })).toHaveValue("");
+  click("逐题作答");
+  click("上一题");
+  expect(screen.getByRole("heading", { name: /纳入周末吗/ })).toHaveFocus();
+  expect(screen.getByRole("radio", { name: "是" })).toBeChecked();
+  expect(screen.getByRole("textbox", { name: "自定义或补充" })).toHaveValue("周六");
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("单题切换为直接回复只展示一份原话，普通确认不触发命令授权", () => {
+  const send = vi.fn();
+  const single = item.question.items![0];
+  const decision: Decision = { ...item, question: { text: single.text, action: "native_reply", items: [single] } };
+  render(<DecisionCard decision={decision} onAnswer={vi.fn()} request={send} />);
+  fireEvent.click(screen.getByRole("radio", { name: "是" }));
+  expect(button("提交答复")).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "仅允许本次" })).toBeNull();
+  click("改为整题回复");
+  expect(screen.getByRole("heading", { name: single.text })).toBeVisible();
+  expect(screen.queryByRole("list")).toBeNull();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("保留自定的多题总标题和当前问题原文", () => {
+  render(<DecisionCard decision={{ ...item, question: { ...item.question, action: "native_reply" } }} onAnswer={vi.fn()} />);
+  expect(screen.getByRole("heading", { name: item.question.text })).toBeVisible();
+  expect(screen.getByText("纳入周末吗？")).toBeVisible();
+  expect(screen.getByText("第 1 题，共 3 题")).toBeVisible();
+});
+
 it("按题保留选项和补充，重开、切换作答方式和回看不丢草稿", async () => {
   const send = vi.fn().mockResolvedValue({
     ...receipt, answer_text: "周末 否\n格式 改用表格\n列 名称、日期，日期用本地时间",
