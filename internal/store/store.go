@@ -134,9 +134,6 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	if _, err := writeDB.Exec(traceIndexes); err != nil {
 		return nil, storeError("初始化运行追踪索引失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}
-	if _, err := writeDB.Exec(accountSchema); err != nil {
-		return nil, storeError("初始化服务商账号失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
 	if _, err := writeDB.Exec(attachmentSchema); err != nil {
 		return nil, storeError("初始化聊天附件失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}
@@ -270,6 +267,8 @@ func inspectTargetSchema(db schemaQueries) error {
 		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='turn_wakeups')
 		AND EXISTS(SELECT 1 FROM pragma_table_info('message_steers') WHERE name='target_json')
 		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='root_budget_deliveries')
+		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='account_policies')
+		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='index' AND name='provider_default_account' AND tbl_name='provider_accounts')
 		AND NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='threads')`).Scan(&validLayout)
 	if err != nil || !validLayout {
 		return unrecognizedDatabase(uv)

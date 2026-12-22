@@ -393,7 +393,9 @@ it("从成员历史翻页后打开选中轮次的真实用量，并保留日志�
   expect(pane.getByRole("button", { name: "回到最新" })).toBeVisible();
   expect(calls).not.toContain(base + "/me/session-logs?member_id=m1");
   fireEvent.click(usage);
-  expect(await screen.findByRole("heading", { name: "用量" })).toHaveFocus();
+  expect(await screen.findByRole("heading", { name: "本轮用量" })).toHaveFocus();
+  expect(screen.getByRole("columnheader", { name: "累计" })).toBeVisible();
+  expect(screen.getByText("首次调用未提供")).toBeVisible();
   expect(screen.getByRole("combobox", { name: /按成员筛选/ })).toHaveValue(author.id);
   expect(screen.getByText("502")).toBeVisible();
   expect(screen.getByText("164")).toBeVisible();
