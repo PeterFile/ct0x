@@ -194,7 +194,7 @@ function checkAttemptReceipt(write: Write, result: unknown) {
     projectPath(attempt.project_id) + "/attempts/" + encodeURIComponent(attempt.id) + "/" + action === write.path;
   if (action === "cancel") {
     if (!matches || (attempt.state !== "cancel_requested" && attempt.state !== "aborted")) {
-      throw new ApiError(0, { code: "unavailable", message: "未取得本轮取消回执，请核对原请求。" });
+      throw new ApiError(0, { code: "unavailable", message: "未取得本轮取消回执，请在「写入待确认」核对原请求。" });
     }
   } else if (!matches || attempt.worktree?.state !== "released") {
     throw new ApiError(0, { code: "unavailable", message: "尚未收到本轮工作树已释放的回执。" });
