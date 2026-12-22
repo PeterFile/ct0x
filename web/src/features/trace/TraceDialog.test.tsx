@@ -343,7 +343,7 @@ it("只有可识别的公开动作才合并，相同摘要不复述，隐藏命�
     { ...command, index: 4, name: "bash", summary: "private && two" },
     { ...command, index: 5, kind: "read", summary: "读取文件", pending_at: at(0), started_at: undefined },
   ] } });
-  fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
+  await showTrace(detail);
   const trace = within(await screen.findByRole("dialog"));
   expect(trace.getAllByRole("button", { name: /^运行命令/ })).toHaveLength(4);
   expect(trace.queryByText(/private/)).toBeNull();
@@ -356,7 +356,7 @@ it("只有可识别的公开动作才合并，相同摘要不复述，隐藏命�
 
 it("执行失败点只标一次失败，定位与搜索仍指向该条执行回执", async () => {
   const detail = await open({ state: "failed", receipt: { ...receipt, tools: [], state: "failed" } });
-  fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
+  await showTrace(detail);
   const trace = within(await screen.findByRole("dialog"));
   const row = trace.getByRole("button", { name: /运行失败/ });
   expect(row.textContent?.match(/失败/g)).toHaveLength(1);
