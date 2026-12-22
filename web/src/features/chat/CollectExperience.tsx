@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { ApiError, errorText, pendingWrites, projectPath, request } from "../../api/client";
-import type { ExperienceInput, Message, ProjectExperience } from "../../api/types";
+import type { ExperienceInput, Message } from "../../api/types";
 import { formatDateTime } from "../../ui/format";
 import "./collect-experience.css";
 
@@ -65,11 +65,7 @@ export function ExperienceSelection({ message, items, label, close }: Props & { 
           JSON.stringify(write.body) === JSON.stringify(body))?.key ?? crypto.randomUUID();
         keys.current.set(item.id, key);
         try {
-          const result = await request<ProjectExperience>(path, { method: "POST", body, key });
-          if (!result?.id || result.project_id !== item.project_id || result.channel_id !== item.channel_id || result.original_message_id !== item.id) {
-            setFailure({ item, reason: "回执与原消息不符，可用原请求重试。", unknown: true });
-            break;
-          }
+          await request(path, { method: "POST", body, key });
           keys.current.delete(item.id);
           setFailures(current => current.filter(entry => entry.item !== item));
           setSaved(current => [...current, item.id]);

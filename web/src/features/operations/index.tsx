@@ -1,4 +1,5 @@
 import { type ReactNode, lazy, Suspense, useState } from "react";
+import { createPortal } from "react-dom";
 import { Icon } from "../../Icon";
 import type { Scope } from "../../api/types";
 import { type PanelContext, ResourceScope, useWrite } from "./shared";
@@ -36,6 +37,7 @@ export default function OperationsPanel(props: Props) {
 
 function OperationsView({ navigation, section, onClose, closeLabel, ...context }: Props) {
   const [localRevision, setLocalRevision] = useState(0);
+  const [feedbackSlot, setFeedbackSlot] = useState<HTMLDivElement | null>(null);
   const write = useWrite(context.request, () => setLocalRevision(previous => previous + 1));
   const [title, View, required] = sections[section];
   const missing = required !== "global" && !hasScope(context.scope, required);
@@ -53,7 +55,8 @@ function OperationsView({ navigation, section, onClose, closeLabel, ...context }
         {onClose && <button type="button" className="icon-button" onClick={onClose} aria-label={close}
           aria-description={resource ? pageName : undefined} data-tip={resource ? "关闭" + pageName : close}><Icon name="close" /></button>}
       </div>
-      {section !== "reconcile" && section !== "providers" && write.feedback}
+      {section !== "reconcile" && section !== "providers" &&
+        (feedbackSlot ? createPortal(write.feedback, feedbackSlot) : write.feedback)}
     </header>
     <div className="ops-body">
       {resource && context.readOnly && <p className="resource-archive" role="status">
@@ -62,7 +65,7 @@ function OperationsView({ navigation, section, onClose, closeLabel, ...context }
       {!missing && section === "changes" && <ResourceScope context={context} crossChannel />}
       {missing ? <p>{required === "channel" ? "请先打开频道。" : "请先打开项目。"}</p> :
         <Suspense fallback={<p role="status">正在载入…</p>}>
-          <View context={{ ...context, revision: context.revision + localRevision }} write={write} />
+          <View context={{ ...context, feedbackSlot: setFeedbackSlot, revision: context.revision + localRevision }} write={write} />
         </Suspense>}
     </div>
   </div>;

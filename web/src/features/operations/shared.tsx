@@ -5,6 +5,7 @@ import type { ExperiencePage, ExperienceShare } from "../chat/ExperienceNotice";
 import { PeoplePicker, type Choice, type Person } from "./PeoplePicker";
 import type { TaskDrafts } from "./task-draft";
 import type { SkillDrafts } from "./skill-draft";
+import type { ExperienceDrafts } from "./experience-draft";
 import type { Decision, ErrorResponse, Member, Page, Scope, Task, UnknownAttempt } from "../../api/types";
 
 type MessageOrigin = { project_id: string; channel_id: string; message_id: string; workInput?: PanelContext["returnInput"] };
@@ -20,6 +21,8 @@ export type ApiRequest = <T>(path: string, options?: {
 
 export interface PanelContext {
   experiencePage?: ExperiencePage;
+  experienceDrafts?: ExperienceDrafts;
+  feedbackSlot?: (target: HTMLDivElement | null) => void;
   onShare?: (item: ExperienceShare) => void;
   attemptSubject?: (attempt: UnknownAttempt) => { project?: string; task?: string; actor?: string };
   scope?: Scope;
@@ -202,7 +205,10 @@ export function useWrite(request: ApiRequest, refresh: () => void) {
       inFlight.current = false;
     }
   }
-  return { send, busy: !!status.pending, feedback: status.pending || status.text ?
+  function dismiss() {
+    if (!inFlight.current) setStatus({});
+  }
+  return { send, dismiss, busy: !!status.pending, feedback: status.pending || status.text ?
     <p className="ui-callout" data-tone={status.pending ? undefined : status.error ? "danger" : "success"} role={status.error ? "alert" : "status"}>
       {status.target && <span className="ops-write-target">{status.target}</span>}
       {status.text ?? "正在等待服务端回执…"}

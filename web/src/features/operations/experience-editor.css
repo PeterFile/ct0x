@@ -1,0 +1,76 @@
+.ops[data-section="experiences"] .ops-detail:has(> .experience-editor) {
+  max-width: 36rem;
+  width: 100%;
+  justify-self: center;
+  gap: var(--space-3);
+}
+.ops-detail:has(> .experience-editor) > h3 small {
+  color: var(--color-secondary);
+  font-size: var(--text-compact);
+  font-weight: var(--weight-normal);
+}
+.ops .experience-editor form { gap: var(--space-3); }
+.experience-editor :is(select, input, textarea, summary, button) { scroll-margin-block: 64px 110px; }
+.ops .experience-editor textarea {
+  min-height: 4.75rem;
+  line-height: var(--leading-body);
+  resize: vertical;
+}
+.experience-applicability {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: minmax(0, 1fr);
+}
+@container operations (width >= 26rem) {
+  .experience-applicability { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.ops .experience-editor .ops-fields > .button-link {
+  justify-self: start;
+  min-height: var(--control-height-sm);
+  padding-inline: 0;
+  font-size: var(--text-compact);
+}
+.experience-editor .ops-fields > footer {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--layer-heading);
+  padding-block: var(--space-2);
+  border-block-start: var(--border-rule);
+  background: var(--color-aside);
+  color: var(--color-secondary);
+  font-size: var(--text-meta);
+}
+.experience-editor .ops-fields > footer .ui-callout,
+.experience-editor .ops-fields > footer > p {
+  max-height: 18dvh;
+  overflow: auto;
+  margin-block-end: var(--space-2);
+}
+.experience-destination {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: end;
+}
+.experience-destination span {
+  flex: 1 1 6rem;
+  min-width: 0;
+  margin-inline-end: auto;
+  overflow-wrap: anywhere;
+  max-height: 12dvh;
+  overflow: auto;
+}
+.experience-destination .button-ghost { color: var(--color-secondary); }
+@container operations (width < 23rem) {
+  .experience-destination:has(.button-ghost) span { flex-basis: 100%; }
+  .experience-destination .button-ghost { margin-inline-end: auto; }
+}
+@media (max-height: 32rem) {
+  .experience-editor .ops-fields > footer { position: static; }
+}
+@media (pointer: coarse) {
+  .ops .experience-editor :is(input, select, button, summary),
+  .ops .experience-editor .ops-fields > .button-link,
+  .ops .ops-detail:has(> .experience-editor) > .ops-return { min-height: 44px; }
+}
