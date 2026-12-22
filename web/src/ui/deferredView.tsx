@@ -35,6 +35,18 @@ export function deferredDialog<Props extends { onClose: () => void }>(title: str
       if (document.activeElement instanceof HTMLElement) trigger.current = document.activeElement;
     }, []);
     useLayoutEffect(() => {
+      const origin = trigger.current;
+      if (!origin || origin === document.body || view) return;
+      function cancel(event: KeyboardEvent) {
+        if (event.key !== "Escape" || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+        event.preventDefault();
+        event.stopPropagation();
+        props.onClose();
+      }
+      origin.addEventListener("keydown", cancel);
+      return () => origin.removeEventListener("keydown", cancel);
+    }, [view, props.onClose]);
+    useLayoutEffect(() => {
       if (view === null && document.activeElement === trigger.current) failure.current?.focus();
     }, [view]);
     if (view) {
@@ -47,7 +59,7 @@ export function deferredDialog<Props extends { onClose: () => void }>(title: str
     }
     return <span className="deferred-dialog" role={view === null ? "alert" : "status"}
       tabIndex={-1} ref={failure} onKeyDown={event => {
-        if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+        if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
         event.stopPropagation();
         event.preventDefault();
         finish(props.onClose);

@@ -66,6 +66,26 @@ it("取消载入后不迟到打开，再次进入可复用已到达的模块", a
   expect(submit).not.toHaveBeenCalled();
 });
 
+it("等待模块时在入口按 Esc 可以取消，组合输入和其他控件上的按键不会误关", async () => {
+  let resolve!: (module: { default: typeof Example }) => void;
+  const pending = new Promise<{ default: typeof Example }>(finish => { resolve = finish; });
+  const { show, trigger, submit } = panel(() => pending);
+  show();
+  fireEvent.keyDown(trigger, { key: "Escape", isComposing: true });
+  fireEvent.keyDown(trigger, { key: "Escape", keyCode: 229 });
+  const input = screen.getByLabelText("聊天草稿");
+  input.focus();
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(screen.getByRole("status")).toBeVisible();
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: "Escape" });
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(trigger).toHaveFocus();
+  await act(async () => resolve({ default: Example }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(submit).not.toHaveBeenCalled();
+});
+
 it("用户转向其他内容后失败不抢焦点，在错误处按 Esc 可关闭并还焦", async () => {
   const load = vi.fn().mockRejectedValue(new Error("offline"));
   const { show, trigger } = panel(load);
