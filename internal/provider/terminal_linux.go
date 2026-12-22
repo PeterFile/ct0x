@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"sync"
 	"syscall"
@@ -22,24 +21,24 @@ func terminalSandboxAvailable() bool {
 	return err == nil && offlineSandboxAvailable()
 }
 
-func launchTerminal(ctx context.Context, capsule offlineCapsule, size domain.TerminalSize, callbacks terminalLaunchCallbacks) (domain.TerminalProcess, error) {
-	released, retainCapsule := false, false
-	defer func() {
-		if !released && !retainCapsule {
-			capsule.cleanup()
-		}
-	}()
-	profile := filepath.Join(capsule.root, "profile")
-	if err := os.Mkdir(profile, 0700); err != nil {
-		return nil, err
+func (l *terminalLaunch) start(ctx context.Context) (domain.TerminalProcess, error) {
+	if l.driver.direct() {
+		return l.startNative(ctx)
 	}
-	cmd, err := localsandbox.Command(capsule.executable, nil, localsandbox.Spec{
-		WorkingDir: capsule.work, WritableRoots: []string{capsule.work}, PrivateDir: profile,
-		Terminal: &localsandbox.TerminalSize{Rows: size.Rows, Cols: size.Cols},
-	})
+	plan, err := l.command(ctx, "")
 	if err != nil {
 		return nil, err
 	}
+	cmd := plan.cmd
+	released, retainCapsule := false, false
+	defer func() {
+		if !released {
+			plan.revoke()
+			if !retainCapsule {
+				plan.cleanup()
+			}
+		}
+	}()
 	childIn, input, err := os.Pipe()
 	if err != nil {
 		return nil, err
@@ -58,7 +57,7 @@ func launchTerminal(ctx context.Context, capsule offlineCapsule, size domain.Ter
 		}
 	}()
 	cmd.Stdin, cmd.Stdout = childIn, childOut
-	if callbacks.bindAgent != nil {
+	if l.bindAgent != nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	}
 	fence, err := localsandbox.Attach(cmd)
@@ -112,19 +111,19 @@ func launchTerminal(ctx context.Context, capsule offlineCapsule, size domain.Ter
 		PIDNamespace: strconv.FormatUint(ready.PIDNamespace, 10), NetworkNamespace: strconv.FormatUint(ready.NetworkNamespace, 10),
 		LandlockABI: ready.LandlockABI,
 	}}
-	if err := callbacks.bind(cmd.Process.Pid, lease); err != nil {
+	if err := l.bind(cmd.Process.Pid, lease); err != nil {
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := fence.Permit(); err != nil {
+	if err := fence.PermitWithEnvironment(plan.environment); err != nil {
 		return nil, err
 	}
 	released = true
 	terminal := &linuxTerminal{input: input, output: output, cmd: cmd, fence: fence, done: make(chan struct{}),
 		stopping: make(chan struct{}), acks: make(chan localsandbox.TerminalEvent, 1)}
-	go terminal.run(ctx, capsule, callbacks.TerminalCallbacks)
+	go terminal.run(ctx, plan, l.TerminalCallbacks)
 	return terminal, nil
 }
 
@@ -224,7 +223,7 @@ func (t *linuxTerminal) receive(callbacks domain.TerminalCallbacks) domain.Termi
 		}
 		switch frame.Kind {
 		case "output":
-			if len(frame.Data) == 0 || len(frame.Data) > 4096 {
+			if len(frame.Data) == 0 || len(frame.Data) > terminalBlockSize {
 				return domain.TerminalExit{}
 			}
 			callbacks.Output(frame.Data)
@@ -257,8 +256,9 @@ func (t *linuxTerminal) receive(callbacks domain.TerminalCallbacks) domain.Termi
 	return exit
 }
 
-func (t *linuxTerminal) run(ctx context.Context, capsule offlineCapsule, callbacks domain.TerminalCallbacks) {
+func (t *linuxTerminal) run(ctx context.Context, plan *adapterCommand, callbacks domain.TerminalCallbacks) {
 	defer close(t.done)
+	defer plan.revoke()
 	defer t.input.Close()
 	defer t.output.Close()
 	defer t.fence.Close()
@@ -297,7 +297,7 @@ func (t *linuxTerminal) run(ctx context.Context, capsule offlineCapsule, callbac
 				}
 			}
 			t.exit.Drained = true
-			capsule.cleanup()
+			plan.cleanup()
 			return
 		case <-stop:
 			stop = nil
