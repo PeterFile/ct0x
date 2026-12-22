@@ -251,7 +251,7 @@ func runDarwinInstalledModel(t *testing.T, reply darwinModelFixtureReply, mode s
 		t.Fatalf("synthetic original login changed: %v", err)
 	}
 	t.Logf("installed=%s production Seatbelt, CONNECT=%d model_attempts=%d auth_unchanged=true",
-		host.executable.version(), connects.Load(), posts.Load())
+		host.executable.version, connects.Load(), posts.Load())
 }
 
 func createDarwinRouteOAuthFixture(t *testing.T, root string) ([]byte, string) {

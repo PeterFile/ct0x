@@ -105,7 +105,7 @@ func TestProviderSelectsPiStandaloneAlternative(t *testing.T) {
 		}
 		return domain.ProviderBinary{Path: path, Version: version}
 	}
-	active, alternate := install("1.5.2"), install("1.5.3")
+	old, active, alternate := install("1.5.1"), install("1.5.2"), install("1.5.3")
 	bin := filepath.Join(root, ".local", "bin")
 	if err := os.MkdirAll(bin, 0700); err != nil {
 		t.Fatal(err)
@@ -124,11 +124,19 @@ func TestProviderSelectsPiStandaloneAlternative(t *testing.T) {
 		t.Fatal("missing Pi installation group")
 	}
 	candidates := groups[i].Candidates
-	if len(candidates) == 0 || candidates[0].ProviderBinary != active ||
+	if len(candidates) == 0 || candidates[0].ProviderBinary != active || candidates[0].Install != domain.InstallPresent ||
 		!slices.ContainsFunc(candidates, func(candidate domain.ProviderCandidate) bool {
 			return candidate.ProviderBinary == alternate && candidate.Install == domain.InstallPresent
 		}) {
 		t.Errorf("Pi candidates = %+v, want launcher target first and the other release selectable", candidates)
+	}
+	if !slices.ContainsFunc(candidates, func(candidate domain.ProviderCandidate) bool {
+		return candidate.ProviderBinary == old && candidate.Install == domain.InstallIncompatible
+	}) {
+		t.Errorf("unsupported standalone Pi release was not marked incompatible: %+v", candidates)
+	}
+	if _, err := p.BindProviderChoice(ctx, "pi", old); !errors.Is(err, domain.Conflict) {
+		t.Errorf("binding unsupported Pi release: %v", err)
 	}
 	choice, err := p.BindProviderChoice(ctx, "pi", alternate)
 	if err != nil || choice.ProviderBinary != alternate || choice.ContentSHA256 == "" {
@@ -140,7 +148,7 @@ func TestProviderSelectsPiStandaloneAlternative(t *testing.T) {
 	if path, allowProbe, err := driver.installation(driver.choice()); err != nil || path != alternate.Path || allowProbe {
 		t.Fatalf("pinned Pi installation = %q, %v, %v", path, allowProbe, err)
 	}
-	for _, binary := range []domain.ProviderBinary{active, alternate} {
+	for _, binary := range []domain.ProviderBinary{old, active, alternate} {
 		if _, err := os.Stat(binary.Path + ".ran"); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("listing or selecting a Pi release invoked %s: %v", binary.Path, err)
 		}
