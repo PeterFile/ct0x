@@ -3,11 +3,12 @@ import { createPortal } from "react-dom";
 import { runTrace } from "../trace/trace";
 import { PiConnection, piPath, type PiDraft } from "./PiConnection";
 import { RunSummary } from "./RunSummary";
+import { RunUsage } from "./RunUsage";
 import { Icon, type IconName } from "../../Icon";
 import type { StatusTone } from "../../ui/format";
 import type {
   AgentRun, Attempt, DiscoveredAgent, NativeReconcileReview, ProcessIdentity,
-  ProviderBinary, ProviderInstallations, ProviderStatus, ReconcileInput, ReconcileResult, RunActivity, UnknownAttempt, Usage,
+  ProviderBinary, ProviderInstallations, ProviderStatus, ReconcileInput, ReconcileResult, RunActivity, UnknownAttempt,
 } from "../../api/types";
 import {
   badgeTone, Check, Data, Facts, failure, Form, id, projectPath, query, RecordView, scopedQuery,
@@ -455,18 +456,7 @@ function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onS
     {!!run.active_tools?.length && <p>操作状态截至最近一次读取运行详情时。</p>}
     {run.receipt?.tools_cropped && <p>操作较多，仅保留前 {run.receipt.tools?.length} 项记录。</p>}
     <RunTimeline run={run} context={context} />
-    <article><h3 ref={usage} tabIndex={-1}>用量</h3>
-      {run.receipt?.usage ? <UsageFacts usage={run.receipt.usage} /> : <p>回执未提供累计用量。</p>}
-      <h4>首次调用</h4>
-      {run.receipt?.first_call_usage ? <UsageFacts usage={run.receipt.first_call_usage} /> : <p>回执未提供首次调用用量。</p>}
-    </article>
-    <details><summary>本轮技能快照</summary><section>
-      {run.skills?.length ? run.skills.map(skill => <article key={skill.id}><h4>{skill.name}</h4>
-        <p>{skill.description}</p><Facts rows={[
-          ["快照 ID", <code>{skill.id}</code>], ["SHA-256", <code>{skill.content_sha256}</code>], ["来源", skill.source_uri && <code>{skill.source_uri}</code>],
-        ]} />
-      </article>) : <p>没有已记录的技能快照。</p>}
-    </section></details>
+    <RunUsage run={run} heading={usage} />
   </>;
 }
 
@@ -543,14 +533,6 @@ function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext })
       </ol>
     </Data>
   </>;
-}
-
-function UsageFacts({ usage }: { usage: Usage }) {
-  return <Facts rows={[
-    ["输入 Token", usage.input_tokens], ["缓存读取 Token", usage.cache_read_tokens], ["输出 Token", usage.output_tokens],
-    ["缓存命中率", usage.input_tokens > 0 ? new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 1 })
-      .format(usage.cache_read_tokens / usage.input_tokens) : "无输入 Token"],
-  ]} />;
 }
 
 function attemptName(context: PanelContext, attempt: UnknownAttempt) {
