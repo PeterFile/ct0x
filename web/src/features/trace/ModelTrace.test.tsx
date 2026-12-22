@@ -224,3 +224,19 @@ it("缺报、调用下限、计价冲突和部分覆盖分别说明，拆分不�
   expect(trace.getByText("缓存写入").nextElementSibling).toHaveTextContent("≥ 1");
   expect(trace.getByText("缓存写入").nextElementSibling).toHaveAccessibleName("至少 1 Token");
 });
+
+it("无效读数不计入总量，逐次截断或未知失败数不汇成零失败", async () => {
+  const usage = { ...stats.usage, cache_read: -1, unknown_cache_writes: 1, cache_write: 0 };
+  const part = { ...sample, stats: { ...stats, failed_tools: -1, usage }, usage_calls_cropped: true };
+  const { section } = await open(async () => ({ ...graph, runs: [part] }));
+  fireEvent.click(await section.findByRole("button", { name: "查看追踪" }));
+  const trace = within(await screen.findByRole("dialog"));
+  expect(trace.getByText("Token").nextElementSibling).toHaveTextContent("未知");
+  expect(trace.getByText("工具失败").nextElementSibling).toHaveTextContent("未知");
+  expect(trace.getByText("模型调用").nextElementSibling).toHaveTextContent("2");
+  expect(trace.getByText(/逐次明细已截断/)).toBeVisible();
+  expect(trace.queryByText("未记录失败")).toBeNull();
+  fireEvent.click(trace.getByRole("button", { name: "用量构成" }));
+  expect(trace.getByText("缓存写入").nextElementSibling).toHaveTextContent("未知");
+  expect(trace.getByText("缓存读取").nextElementSibling).toHaveTextContent("未知");
+});

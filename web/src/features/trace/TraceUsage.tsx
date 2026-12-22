@@ -3,7 +3,6 @@ import { Icon } from "../../Icon";
 import type { AgentRun } from "../../api/types";
 import { publicModel } from "./models";
 import type { collaborationTrace, runTrace } from "./trace";
-import "./trace-usage.css";
 
 type Trace = ReturnType<typeof runTrace> | ReturnType<typeof collaborationTrace>;
 
@@ -29,7 +28,8 @@ export function TraceUsage({ trace, run }: { trace: Trace; run?: AgentRun }) {
     run?.activity_next_cursor && "另有更早的活动",
   ].filter(Boolean);
   const incomplete = !!trace.partial || !!measurement?.usage_calls_cropped || coverage.length > 0;
-  const allZero = stats && !incomplete && stats.failed_runs === 0 && stats.failed_tools === 0 && !trace.errors.length;
+  const allZero = stats && !incomplete && stats.incomplete_tool_runs === 0 && stats.incomplete_usage_runs === 0 &&
+    stats.failed_runs === 0 && stats.failed_tools === 0 && !trace.errors.length;
   const failures = <>
     {stats && <Metric label="工具失败" value={counts.failedTools} />}
     {stats && <Metric label={overview ? "失败轮次" : "运行失败"} value={counts.failedRuns} unit="轮" />}
@@ -38,7 +38,7 @@ export function TraceUsage({ trace, run }: { trace: Trace; run?: AgentRun }) {
   return <div className="trace-usage">
     <dl className="trace-metrics" aria-label={overview ? "协作全程用量" : "本轮用量"}>
       <Metric label={overview ? "全程耗时" : "本轮耗时"} value={trace.time} />
-      <div className="trace-total">
+      <div className="trace-total" data-long={counts.total.length > 7}>
         <dt>Token</dt><dd>{counts.total}</dd>
         <dd><button type="button" className="button-link" aria-controls={breakdown} aria-expanded={expanded}
           onClick={() => setExpanded(value => !value)}>用量构成<Icon name="down" size={12} /></button></dd>
@@ -52,8 +52,10 @@ export function TraceUsage({ trace, run }: { trace: Trace; run?: AgentRun }) {
       <Metric label="缓存读取" value={counts.read} unit="Token" />
       <Metric label="缓存写入" value={counts.write} unit="Token" />
     </dl>
-    {(usage?.unknown_cache_writes || (!stats && counts.total !== "未知" && counts.write === "未知")) ?
+    {(usage?.unknown_cache_writes || (!stats && counts.total !== "未知" && run?.receipt?.accounting?.cache_write_tokens == null)) ?
       <p className="trace-note">未拆分的缓存写入已计入输入。</p> : null}
+    {counts.write === "未知" && counts.total !== "未知" && !usage?.unknown_cache_writes &&
+      (stats || run?.receipt?.accounting?.cache_write_tokens != null) && <p className="trace-note">缓存写入量未知。</p>}
     {!!usage?.aggregates && <p className="trace-note">{overview || usage.calls ?
       "包含 " + usage.aggregates + " 条整轮汇总，未推算调用次数。" :
       publicModel(measurement?.model) + " · 仅有整轮用量，未提供逐次调用记录。"}</p>}
