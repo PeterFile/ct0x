@@ -2,7 +2,7 @@ import { useState } from "react";
 import { budgetsPath, type BudgetRate, type BudgetScope, type BudgetTarget, type BudgetUsage } from "../../api/budgets";
 import type { ProviderStatus } from "../../api/types";
 import { Data, query, useRead, type PanelContext } from "../operations/shared";
-import { piModelRef } from "../PiModelSelect";
+import { connectionCandidates, connectionModelRef } from "../ConnectionModelSelect";
 
 export const scopes = { workspace: "工作区月预算", project: "项目月预算", member: "成员日预算", task: "任务总预算" };
 
@@ -53,7 +53,7 @@ export function RateFields({ context, initial }: { context: PanelContext; initia
   const [provider, setProvider] = useState("");
   const providers = useRead<ProviderStatus[]>(context, initial ? undefined : "/api/v1/providers");
   const selected = providers.data?.find(entry => entry.id === provider);
-  const models = selected?.models?.length ? selected.models.map(model => model.id) : selected?.pi_models?.map(piModelRef);
+  const models = selected?.models?.length ? selected.models.map(model => model.id) : connectionCandidates(selected).map(connectionModelRef);
   return <>
     {initial ? <strong className="budget-wide">{rateName(initial)}</strong> : <>
       <Data {...providers} label="服务商">
@@ -64,7 +64,7 @@ export function RateFields({ context, initial }: { context: PanelContext; initia
         </select></label>
       </Data>
       <label>模型 ID<input key={provider} list="budget-models" name="model" placeholder="留空使用默认模型" /></label>
-      <datalist id="budget-models">{models?.map(model => <option key={model} value={model} />)}</datalist>
+      <datalist id="budget-models">{models.map(model => <option key={model} value={model} />)}</datalist>
     </>}
     <label>输入单价（美元 / 百万 Token）<input {...amount} name="input_usd_per_million" defaultValue={initial?.input_usd_per_million} /></label>
     <label>输出单价（美元 / 百万 Token）<input {...amount} name="output_usd_per_million" defaultValue={initial?.output_usd_per_million} /></label>

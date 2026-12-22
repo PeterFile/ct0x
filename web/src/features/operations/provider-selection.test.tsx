@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type {
-  DiscoveredAgent, PiModel, ProviderBinary, ProviderInstallations, ProviderStatus,
+  ConnectionModel, DiscoveredAgent, ProviderBinary, ProviderInstallations, ProviderStatus,
 } from "../../api/types";
 import { providerStatus } from "../../test/provider";
 import { formatDateTime } from "../../ui/format";
@@ -14,6 +14,11 @@ const codex: ProviderStatus = {
   path: "/local/codex", version: "0.173.0", transport: "app-server", mcp_tool_route: true,
   capabilities: { ...providerStatus.capabilities, binary_selection: true, mcp_tool_route: true },
   evidence: "Codex 本地 App Server 已握手，模型服务未探测", checked_at: "2026-12-02T00:00:00Z",
+};
+
+const pi: ProviderStatus = {
+  ...codex, id: "pi", display_name: "Pi", path: "/local/pi", version: "1.5.2", transport: "rpc",
+  capabilities: { ...codex.capabilities, connection_config: true },
 };
 
 const detail = () => within(screen.getByRole("region", { name: "服务商详情" }));
@@ -91,7 +96,6 @@ it.each([
 });
 
 it("原生候选与仅发现记录并存时显示已注册的适配器及其运行证据", async () => {
-  const pi: ProviderStatus = { ...codex, id: "pi", display_name: "Pi", path: "/local/pi", version: "1.5.2", transport: "rpc" };
   const acp: ProviderStatus = {
     ...codex, id: "offline-acp", display_name: "offline-acp", path: "/local/acp", version: "1.0.0", transport: "acp",
     account: "not_required", connectivity: "available", observed_capabilities: { ...codex.observed_capabilities, mcp: true },
@@ -295,18 +299,18 @@ it("显示已失效的版本并允许恢复启动参数", async () => {
 });
 
 it("手动连接 Pi 使用厂商和模型 ID，并显示服务端账户状态", async () => {
-  let status: ProviderStatus = { ...codex, display_name: "Pi", id: "pi", account: "unknown", path: "/local/pi", version: "1.5.2", transport: "rpc" };
-  const choice: PiModel = { provider: "offline-vendor", model: "family/offline-one" };
-  const path = "/api/v1/providers/pi/connection";
+  let status: ProviderStatus = { ...pi, account: "unknown" };
+  const choice: ConnectionModel = { provider: "offline-vendor", model: "family/offline-one" };
+  const path = "/api/v1/providers/pi/configuration";
   const request = vi.fn(async (target: string, options?: Parameters<ApiRequest>[1]) => {
     if (target === "/api/v1/providers") return [status];
     if (target === "/api/v1/providers/candidates") return [];
     if (target === path) {
-      const selection = options?.body as Partial<PiModel>;
+      const selection = options?.body as Partial<ConnectionModel>;
       status = selection.provider && selection.model ?
-        { ...status, account: "logged_in", pi_model: selection as PiModel } :
-        { ...status, account: "unknown", pi_model: undefined };
-      return options?.body;
+        { ...status, account: "logged_in", connection: { selected_model: selection as ConnectionModel } } :
+        { ...status, account: "unknown", connection: undefined };
+      return selection.provider ? selection : { provider: "", model: "" };
     }
     if (target === "/api/v1/providers/discovered") return [];
     throw new Error(target);
@@ -327,19 +331,16 @@ it("手动连接 Pi 使用厂商和模型 ID，并显示服务端账户状态", 
 });
 
 it("Pi 自动登录后显示实际厂商和模型，并允许显式选择", async () => {
-  const automatic: PiModel = { provider: "auto-vendor", model: "family/automatic" };
-  const choice: PiModel = { provider: "manual-vendor", model: "family/manual" };
-  const path = "/api/v1/providers/pi/connection";
-  let status = {
-    ...codex, id: "pi", display_name: "Pi", path: "/local/pi", version: "1.5.2", transport: "rpc",
-    pi_resolved_model: automatic, pi_account_provider: automatic.provider,
-  };
+  const automatic: ConnectionModel = { provider: "auto-vendor", model: "family/automatic" };
+  const choice: ConnectionModel = { provider: "manual-vendor", model: "family/manual" };
+  const path = "/api/v1/providers/pi/configuration";
+  let status: ProviderStatus = { ...pi, connection: { resolved_model: automatic, account_provider: automatic.provider } };
   const request = vi.fn(async (target: string, options?: Parameters<ApiRequest>[1]) => {
     if (target === "/api/v1/providers") return [status];
     if (target === "/api/v1/providers/candidates") return [];
     if (target === path) {
-      const selected = options?.body as PiModel;
-      status = { ...status, pi_model: selected, pi_resolved_model: selected, pi_account_provider: selected.provider };
+      const selected = options?.body as ConnectionModel;
+      status = { ...status, connection: { selected_model: selected, resolved_model: selected, account_provider: selected.provider } };
       return selected;
     }
     if (target === "/api/v1/providers/discovered") return [];
@@ -356,7 +357,7 @@ it("Pi 自动登录后显示实际厂商和模型，并允许显式选择", asyn
   fireEvent.change(provider, { target: { value: choice.provider } });
   fireEvent.change(model, { target: { value: choice.model } });
   fireEvent.click(screen.getByRole("button", { name: "检测并连接 Pi" }));
-  expect(await screen.findByText("已保存 Pi 模型选择。请查看账户状态。")).toBeVisible();
+  expect(await screen.findByText("已保存 Pi 模型选择。")).toBeVisible();
   expect(request).toHaveBeenCalledWith(path, { method: "POST", body: choice });
   expect(await screen.findByText(`${choice.provider}/${choice.model}`)).toBeVisible();
 });
@@ -365,18 +366,24 @@ it("Pi 候选保留带斜杠的 ID，切换和恢复自动选择不覆盖最近�
   const first = { provider: "gateway", model: "group/deepseek", local_http: true };
   const second = { provider: "local", model: "folder/group/two" };
   let status: ProviderStatus = {
-    ...codex, id: "pi", display_name: "Pi", pi_models: [first, second], pi_resolved_model: first, pi_default_model: first,
-    pi_last_run: { pi_model: second, observed_at: "2026-12-02T00:16:00Z", selection: { id: "pi", path: "/pi", version: "1.5.2", transport: "rpc" } },
-    pi_route: { observed_at: "2026-12-02T00:12:00Z", reason: "暂不支持结构化选人" },
+    ...pi, connection: {
+      candidates: [first, second], resolved_model: first, default_model: first, config_revision: "current",
+      last_run: {
+        connection: { resolved_model: second, config_revision: "previous", account_provider: "previous-vendor" },
+        observed_at: "2026-12-02T00:16:00Z", selection: { id: "pi", path: "/pi", version: "1.5.2", transport: "rpc" },
+      },
+      route: { observed_at: "2026-12-02T00:12:00Z", reason: "暂不支持结构化选人" },
+    },
   };
-  const path = "/api/v1/providers/pi/connection";
+  const path = "/api/v1/providers/pi/configuration";
   const request = vi.fn(async (target: string, options?: Parameters<ApiRequest>[1]) => {
     if (target === "/api/v1/providers") return [status];
     if (target === "/api/v1/providers/candidates") return [];
     if (target === path) {
-      const choice = options?.body as PiModel;
-      status = { ...status, pi_model: choice.provider ? choice : undefined, pi_resolved_model: choice.provider ? choice : first };
-      return choice;
+      const choice = options?.body as ConnectionModel;
+      const selected = choice.provider ? choice : undefined;
+      status = { ...status, connection: { ...status.connection, selected_model: selected, resolved_model: selected ?? first } };
+      return selected ?? { provider: "", model: "" };
     }
     if (target === "/api/v1/providers/discovered") return [];
     throw new Error(target);
@@ -401,6 +408,11 @@ it("Pi 候选保留带斜杠的 ID，切换和恢复自动选择不覆盖最近�
   expect(await screen.findByText("已恢复 Pi 自动选择。")).toBeVisible();
   await waitFor(() => expect(screen.getByLabelText("Pi 模型选择")).toHaveValue(""));
   expect(request).toHaveBeenCalledWith(path, { method: "POST", body: {} });
+  expect(screen.getByText("最近实际模型").nextElementSibling).toHaveTextContent("local/folder/group/two");
+  fireEvent.click(screen.getByText("检测详情与回执"));
+  expect(screen.getByText("当前配置版本").nextElementSibling).toHaveTextContent("current");
+  expect(screen.getByText("最近运行配置版本").nextElementSibling).toHaveTextContent("previous");
+  expect(screen.getByText("最近运行账户厂商").nextElementSibling).toHaveTextContent("previous-vendor");
 });
 
 it("服务商只展示 Agent，同一可执行程序合并本机发现与运行状态", async () => {

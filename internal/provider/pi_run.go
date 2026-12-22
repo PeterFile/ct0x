@@ -66,7 +66,7 @@ func (p *piDriver) executeCLI(ctx context.Context, binary domain.ProviderSelecti
 		r.Reason = piConfigChanged.Message
 		return r, piConfigChanged
 	}
-	var model domain.PiModel
+	var model domain.ConnectionModel
 	if !binding.accountReady {
 		model = binding.alternateModel(req.Model)
 		if account.source == "" || !model.Valid() {
@@ -258,7 +258,7 @@ func (p *piDriver) executeCLI(ctx context.Context, binary domain.ProviderSelecti
 	cache := run.armPromptCache(req.PromptCacheKey)
 	err = runPi(run.wire, req, state, &r, event, compact)
 	if r.Provider != nil {
-		r.Provider.PiConfigRevision = account.revision()
+		r.Provider.Connection.ConfigRevision = account.revision()
 	}
 	applied, clean := cache.finish()
 	retireAfterRun = !clean
@@ -273,7 +273,7 @@ func (p *piDriver) executeCLI(ctx context.Context, binary domain.ProviderSelecti
 	return r, err
 }
 
-func (r *piRun) verifiedState(ctx context.Context, req domain.RunRequest, checkedModel domain.PiModel, resolveAtLaunch bool) (piState, error) {
+func (r *piRun) verifiedState(ctx context.Context, req domain.RunRequest, checkedModel domain.ConnectionModel, resolveAtLaunch bool) (piState, error) {
 	state, err := readPiState(r.wire)
 	if err != nil {
 		return state, err
@@ -299,7 +299,7 @@ func (r *piRun) verifiedState(ctx context.Context, req domain.RunRequest, checke
 	return state, binding.check()
 }
 
-func (b *executableBinding) checkPiModelAccount(ctx context.Context, model domain.PiModel) error {
+func (b *executableBinding) checkPiModelAccount(ctx context.Context, model domain.ConnectionModel) error {
 	if err := b.check(); err != nil {
 		return err
 	}
