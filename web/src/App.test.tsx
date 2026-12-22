@@ -346,6 +346,7 @@ it("从成员历史直接查看选中轮次的瀑布图，关闭后继续使用�
   openMemberMore("成员工作记录");
   fireEvent.click(await screen.findByRole("button", { name: /修正列名.*追踪/ }));
   await screen.findByRole("region", { name: "运行详情" });
+  await act(() => vi.dynamicImportSettled());
   const trace = within(await screen.findByRole("dialog", { name: "追踪" }));
   expect(trace.getByRole("button", { name: /本轮.csv/ })).toBeVisible();
   expect(trace.queryByText(/未计时.csv/)).toBeNull();
