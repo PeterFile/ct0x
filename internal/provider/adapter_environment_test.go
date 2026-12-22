@@ -48,8 +48,9 @@ func TestGenericAdapterEnvironment(t *testing.T) {
 			t.Run(string(transport.id)+"/"+tc.name, func(t *testing.T) {
 				dir := t.TempDir()
 				d := AdapterDescriptor{ID: "environment-fixture", Path: program, Transport: transport.id,
-					Args: []string{"-test.run=^TestGenericAdapterEnvironmentFixtureProcess$", "--", adapterEnvironmentFixture, string(transport.id), tc.mode},
-					Env:  tc.env, NoAccount: true, Timeout: 15 * time.Second}
+					Capabilities: domain.DriverCapabilities{Workspace: true},
+					Args:         []string{"-test.run=^TestGenericAdapterEnvironmentFixtureProcess$", "--", adapterEnvironmentFixture, string(transport.id), tc.mode},
+					Env:          tc.env, NoAccount: true, Timeout: 15 * time.Second}
 				p := NewDriverRegistry()
 				addTestAdapter(t, p, d)
 				t.Cleanup(func() { _ = p.Close() })
