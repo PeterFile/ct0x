@@ -37,6 +37,8 @@ it("原生多题用当前题干和题次定位，截止前来回切换不会提�
   expect(screen.getByRole("heading", { name: /第 2 题，共 3 题.*导出格式/ })).toHaveFocus();
   click("改为整题回复");
   expect(screen.getAllByRole("listitem")).toHaveLength(3);
+  expect(screen.getByRole("heading", { name: "整题回复" })).toBeVisible();
+  expect(screen.getByText("一次提交全部 3 题")).toBeVisible();
   expect(screen.getByRole("textbox", { name: "回复全部问题" })).toHaveValue("");
   click("逐题作答");
   click("上一题");

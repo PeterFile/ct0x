@@ -146,7 +146,7 @@ export function QuestionCard({ decision, inline, waitingLabel, draft = restoreQu
   }
   const current = questionTitle(question, draft.index);
   const grouped = current !== question.text;
-  const heading = grouped && (direct || busy || pending) ? `共 ${items.length} 题` : current;
+  const heading = grouped && (busy || pending) ? `共 ${items.length} 题` : grouped && direct ? "整题回复" : current;
   const progress = items.length > 1 && !direct && !busy && !pending &&
     <span className="question-index">第 {draft.index + 1} 题，共 {items.length} 题</span>;
   return <form className="question-form" aria-label={heading}
