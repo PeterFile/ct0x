@@ -1625,6 +1625,41 @@ it("全局待我处理和写入待确认各有一个入口，本频道待决只�
   expect(screen.getByRole("button", { name: "收件箱" })).toHaveFocus();
 });
 
+it("重新读取暂存记录时通知与设置计数同步，不影响待答", async () => {
+  setup();
+  const key = "aw:v1:writes";
+  const drafts = ["1", "2"].map(id => ({
+    method: "POST", path: c("p1") + "/messages", key: id, body: { content: "等待回执" + id },
+  }));
+  localStorage.setItem(key, JSON.stringify(drafts));
+  render(<App />);
+  await openChannel();
+  const entry = () => screen.getByRole("button", { name: "写入待确认" });
+  const count = () => screen.getByRole("status", { name: "写入待确认：2" });
+  expect(entry()).toHaveAccessibleDescription("本浏览器等待系统回执的写入，2 项");
+  const pending = screen.getByRole("button", { name: "收件箱" }).getAttribute("aria-description");
+  fireEvent.click(entry());
+  const view = within(screen.getByRole("dialog", { name: "工作区设置" }));
+  expect(count()).toHaveTextContent("2");
+  localStorage.setItem(key, "?");
+  fireEvent(window, new StorageEvent("storage", { key }));
+  expect(await view.findByText("无法读取本浏览器的暂存记录")).toBeVisible();
+  expect(view.queryByRole("status", { name: /写入待确认/ })).toBeNull();
+  localStorage.setItem(key, JSON.stringify(drafts));
+  fireEvent.click(view.getByRole("button", { name: "重新读取" }));
+  expect(view.getAllByRole("article")).toHaveLength(2);
+  expect(count()).toHaveTextContent("2");
+  expect(entry()).toHaveAccessibleDescription("本浏览器等待系统回执的写入，2 项");
+  localStorage.setItem(key, "[]");
+  fireEvent(window, new StorageEvent("storage", { key }));
+  expect(view.getByText("本浏览器暂无待确认的写入")).toBeVisible();
+  expect(entry()).toHaveAccessibleDescription("本浏览器等待系统回执的写入");
+  expect(view.queryByRole("status", { name: /写入待确认/ })).toBeNull();
+  fireEvent(screen.getByRole("dialog", { name: "工作区设置" }), new Event("cancel", { cancelable: true }));
+  expect(screen.queryByRole("button", { name: "写入待确认" })).toBeNull();
+  expect(screen.getByRole("button", { name: "收件箱" }).getAttribute("aria-description")).toBe(pending);
+});
+
 it("同一待决按 ID 仅主动提醒一次，查看本频道只消除本频道提醒", async () => {
   const { items, reads } = setup();
   items.splice(0);

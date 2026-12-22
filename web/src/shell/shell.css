@@ -541,7 +541,11 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
   color: var(--color-muted);
   font-size: var(--text-meta);
 }
-.ws-settings-nav .notification-count { top: 50%; right: 8px; transform: translateY(-50%); }
+.ws-settings-nav .notification-count { position: static; margin-inline-start: auto; }
+.ws-settings-nav kbd + .notification-count { margin-inline-start: 0; }
+@media (pointer: coarse) {
+  .ws-notifications .notification-button, .ws-settings-nav :is(button, input) { min-height: 44px; }
+}
 .ws-global {
   grid-area: 2 / 2;
   min-width: 0;
