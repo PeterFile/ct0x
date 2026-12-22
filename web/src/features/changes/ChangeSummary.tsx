@@ -1,11 +1,12 @@
-import { lazy, Suspense, useState } from "react";
+import { useState } from "react";
+import { deferredDialog } from "../../ui/deferredView";
 import type { FileChange, RunChanges } from "../../api/types";
 import { Icon } from "../../Icon";
 import { statuses } from "../chat/liveStatus";
 import { useChangeVisibility, type ChangePlacement } from "./ChangeVisibility";
 import "./changes.css";
 
-const ChangesDialog = lazy(() => import("./ChangesDialog"));
+const ChangesDialog = deferredDialog("变更", () => import("./ChangesDialog"));
 
 export type ChangeProps = { run: RunChanges; onLocate?: (messageId: string) => void };
 
@@ -91,8 +92,6 @@ export function ChangeSummary({ run, onLocate, placement }: ChangeProps & { plac
       </span>
       <Icon name="expand" size={14} />
     </button>
-    {open && <Suspense fallback={<span role="status">正在打开变更…</span>}>
-      <ChangesDialog run={run} onLocate={onLocate} onClose={() => setOpen(false)} />
-    </Suspense>}
+    {open && <ChangesDialog run={run} onLocate={onLocate} onClose={() => setOpen(false)} />}
   </>;
 }
