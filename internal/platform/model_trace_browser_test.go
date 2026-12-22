@@ -41,7 +41,7 @@ func TestModelTraceBrowser(t *testing.T) {
 			}
 		}
 		actual, estimated, equivalent := 0.011, 0.0015, 0.0063
-		start := *result.AcceptedAt
+		start := time.Now().UTC()
 		result.UsageCalls = []domain.UsageCall{
 			{Time: start.Add(200 * time.Millisecond), Model: "demo/atlas", UsageTokens: domain.UsageTokens{Input: 1200, Output: 117, CacheRead: 318, CacheWrite: 40}, CostBasis: domain.UsageActual, CostUSD: &actual},
 			{Time: start.Add(320 * time.Millisecond), Model: "demo/atlas", UsageTokens: domain.UsageTokens{Input: 120, Output: 30, CacheRead: 910}, CostBasis: domain.UsageEstimated, CostUSD: &estimated},
@@ -66,6 +66,21 @@ func TestModelTraceBrowser(t *testing.T) {
 		trace.Stats.Usage.Input != 1402 || trace.Stats.Usage.Output != 201 || trace.Stats.Usage.CacheRead != 1258 ||
 		trace.Stats.Usage.CacheWrite != 95 || trace.Stats.Usage.UnknownCosts != 1 {
 		t.Fatalf("模型与工具回执不匹配 %+v %v", trace, err)
+	}
+	if run.Receipt == nil || len(run.Receipt.Tools) != 4 {
+		t.Fatal("未取得完整的四条工具记录")
+	}
+	first := trace.Runs[0].UsageCalls[0].Time
+	for _, tool := range run.Receipt.Tools {
+		for _, stamp := range []string{tool.PendingAt, tool.StartedAt, tool.FinishedAt} {
+			if stamp == "" {
+				continue
+			}
+			at, err := time.Parse(time.RFC3339Nano, stamp)
+			if err != nil || !at.Before(first) {
+				t.Fatalf("工具时间 %q 应早于首条模型记录 %v", stamp, first)
+			}
+		}
 	}
 
 	evidence := os.Getenv("AW_MODEL_TRACE_EVIDENCE")
