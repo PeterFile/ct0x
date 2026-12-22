@@ -153,7 +153,7 @@ type Props = {
   inbox?: InboxChannel;
   onRead?: (channel: InboxChannel) => void;
   readOnly?: boolean;
-  jump?: { id: string; ticket: number };
+  jump?: { id: string; ticket: number; focusNotice?: boolean };
   mention?: { id: string; ticket: number };
   decisionsByMessage?: ReadonlyMap<string, Decision>;
   answersByMessage?: ReadonlyMap<string, Decision>;
@@ -170,7 +170,7 @@ type Props = {
   taskReference?: { ticket: number; task: TaskReference };
   onTaskReferenced?: (ticket: number) => void;
   onOpenTask: (id: string) => void;
-  onOpenSubarea?: (id: string, origin?: string) => void;
+  onOpenSubarea?: (id: string, origin?: string, notice?: string) => void;
   onSent: (result: MessageResult) => void;
 };
 
@@ -206,6 +206,17 @@ export function Chat({
   const feed = useFeed(path, messageRevision, activityFresh, subareaId);
   const constraints = useConstraintNotices(path, composerOnly ? undefined : subareaId, feed.items);
   const timeline = useTimeline(path, visible, feed, jump, subareaId, onLocate, layoutSignal);
+  const noticeButton = useRef<HTMLButtonElement>(null);
+  const focusedNotice = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!jump?.focusNotice || !visible || timeline.located !== jump.id || focusedNotice.current === jump.ticket) return;
+    const control = noticeButton.current;
+    if (!control) return;
+    focusedNotice.current = jump.ticket;
+    if (document.activeElement?.matches("textarea, input, [contenteditable=true]")) return;
+    control.focus({ preventScroll: true });
+    control.scrollIntoView?.({ block: "nearest" });
+  }, [jump, timeline.located, visible, feed.items, tasksById]);
   const scrollReveal = useScrollReveal(timeline.list, visible, streamKey(path, subareaId), timeline.rememberScroll);
   const locationFailure = timeline.failure;
   const hasAnswers = feed.items.some(item => item.source_kind === "local_user_policy" && item.reply_to_message_id);
@@ -697,6 +708,9 @@ export function Chat({
             const notice = !decision && messageNotice(message, linkedTask || undefined);
             const constraint = !decision && constraints.get(message.id);
             const taskId = message.task_id && latestTaskMessages.get(message.task_id) === message.id ? message.task_id : undefined;
+            const content = <MessageContent content={notice ? notice.text : message.content} path={path} onPreview={setPreview}
+              recipients={message.recipient_member_ids} names={names}
+              discussion={message.source_kind === "member" && !message.task_id && !decision} />;
             const canDecision = Boolean(!readOnly && decision && !questionCard);
             const action = canDecision && decision ? decisionAction(message.route, decision) : undefined;
             const openMessageMenu = (event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>) => {
@@ -787,14 +801,18 @@ export function Chat({
                   </header>}
                   {questionCard || (constraint ? <ConstraintNotice match={constraint} message={message} /> :
                     share && onOpenExperience ? <ExperienceNotice item={share} open={onOpenExperience} /> :
-                    <MessageContent content={notice ? notice.text : message.content} path={path} onPreview={setPreview} recipients={message.recipient_member_ids} names={names}
-                      discussion={message.source_kind === "member" && !message.task_id && !decision} />)}
+                    notice && notice.area && linkedTask ? <div className="message-brief">
+                      {content}
+                      {notice.taskFallback && !taskId && <button type="button" className="button-link"
+                        onClick={() => onOpenTask(linkedTask.id)}>查看任务</button>}
+                      {onOpenSubarea ? <button type="button" className="button-link"
+                        ref={jump?.focusNotice && jump.id === message.id ? noticeButton : undefined}
+                        onClick={() => onOpenSubarea(linkedTask.id, undefined, message.id)}>{notice.area}</button> :
+                        <span className="muted">{notice.area === "查看子区全文" ? "完整报告见子区" : "请在子区查看详情"}</span>}
+                    </div> : content)}
                   {notice && notice.counts && <details className="notice-details">
                     <summary>{notice.limit}</summary><p>{notice.counts}</p>
                   </details>}
-                  {notice && notice.area && linkedTask && (onOpenSubarea ?
-                    <button type="button" className="button-link notice-area" onClick={() => onOpenSubarea(linkedTask.id)}>{notice.area}</button>
-                    : <span className="muted">完整报告见子区</span>)}
                   <MessageReferences message={message} latest={taskId} task={linkedTask || undefined} subareaId={subareaId} names={names} onOpenTask={onOpenTask} />
                   {files?.map(run =>
                     <ChangeSummary key={run.run_id} run={run} onLocate={timeline.locate} placement="chat" />)}

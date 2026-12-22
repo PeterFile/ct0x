@@ -1,6 +1,19 @@
 import type { Message, Task } from "../../api/types";
 
-type Notice = { text: string; area?: string; limit?: string; counts?: string };
+type Notice = { text: string; area?: string; taskFallback?: boolean; limit?: string; counts?: string };
+
+function announcementTitle(title: string) {
+  const value = title.replace(/\p{White_Space}+/gu, " ").replace(/^ | $/gu, "");
+  const encoder = new TextEncoder();
+  let bytes = 0;
+  let excerpt = "";
+  for (const char of value) {
+    bytes += encoder.encode(char).length;
+    if (bytes > 42) return excerpt + "…";
+    excerpt += char;
+  }
+  return value;
+}
 
 const stopped = /^(本次请求的运行轮数已达上限|本次请求的累计运行时长已达上限|定向唤醒次数已达上限|这两位成员的互派次数已达上限|讨论接力已达上限|委派深度已达上限)，已停止安排新的活动。已有 (\d+) 次运行结束，已安排 (\d+) 次定向唤醒。可查看已有结果，再决定是否继续。$/u;
 
@@ -35,17 +48,21 @@ export function messageNotice(message: Message, task?: Task): Notice | undefined
   }
   if (message.source_kind !== "member" || subarea_id || message.sender_id !== task.assignee_member_id) return;
   if (task.status === "partial" && content === "部分完成，请在子区查看交付情况。") return { text: "部分完成", area: "查看子区" };
-  if (task.status === "blocked" && content === "受阻，请在子区查看交付情况。") return { text: "受阻", area: "查看子区" };
+  if (task.status === "blocked" && content === "受阻，请在子区查看交付情况。") {
+    return { text: "受阻", area: "查看子区", taskFallback: true };
+  }
   if (task.status !== "completed") return;
   if (content === "负责人已完成本轮执行，未提供结果摘要。") return { text: "本轮已完成，未提供结果摘要。" };
-  const match = content.match(/^负责人已完成本轮执行（(.+?)）(?:。|：(?=…))(.+)$/u);
-  if (!match) return;
-  const title = task.title.trim().replace(/\s+/gu, " ");
-  if (title !== match[1] && !(match[1].endsWith("…") && title.startsWith(match[1].slice(0, -1)))) return;
+  if (!content.startsWith("负责人已完成本轮执行（")) return;
+  const title = announcementTitle(task.title);
+  const prefix = `负责人已完成本轮执行（${title}）`;
+  if (!title || !content.startsWith(prefix)) return;
   const more = "（完整报告见子区）";
-  const short = match[2].endsWith(more);
+  const short = content.endsWith(more);
+  const body = content.slice(prefix.length);
+  if (!/^。.+$/u.test(body) && !(short && /^：….+$/u.test(body))) return;
   return {
-    text: `${match[1]} · 本轮已完成。${short ? match[2].slice(0, -more.length) : match[2]}`,
+    text: `${title} · 本轮已完成。${body.slice(1, short ? -more.length : undefined)}`,
     area: short ? "查看子区全文" : undefined,
   };
 }
