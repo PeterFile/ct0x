@@ -132,6 +132,16 @@ func (r repository) TouchSkill(s domain.Scope, id domain.ID, at time.Time) error
 		domain.NotFound, stamp(at), nullZero(s.ProjectID), nullZero(s.ChannelID), id)
 }
 
+func (r repository) MarkUndeclaredNativeSkillsMissing(roots []string) ([]domain.ID, error) {
+	return readList(r, func(row scanner) (id domain.ID, err error) {
+		err = row.Scan(&id)
+		return
+	}, `UPDATE skill_snapshots SET metadata_json=json_set(metadata_json,'$.source_missing',json('true'))
+		WHERE source_kind=? AND project_id IS NULL AND channel_id IS NULL AND `+skillSourcePresent+`
+		AND substr(source_uri,1,instr(source_uri,'/')-1) NOT IN (SELECT value FROM json_each(?))
+		RETURNING id`, domain.NativeSkill, jsonArray(roots))
+}
+
 func (r repository) ReconcileSkillSources(project domain.ID, source domain.SkillSource, root string, observed, uncertain []string) ([]domain.SkillSourceChange, error) {
 	return readList(r, func(row scanner) (out domain.SkillSourceChange, err error) {
 		err = row.Scan(&out.ID, &out.ProjectID)

@@ -13,12 +13,19 @@ import (
 
 type accountRunProvider struct {
 	*testProvider
+	accountTestCatalog
 	compactions chan domain.RunRequest
+}
+
+type accountTestCatalog interface {
+	domain.DriverCatalog
+	AccountAuthPresent(context.Context, string, string) bool
 }
 
 func (p accountRunProvider) Probe(context.Context) ([]domain.ProviderStatus, error) {
 	status := installedProvider
-	status.ID, status.Account = "codex", domain.AccountUnknown
+	status.DriverSpec, _ = p.Spec("codex")
+	status.Account = domain.AccountUnknown
 	return []domain.ProviderStatus{status}, nil
 }
 
@@ -32,7 +39,7 @@ func TestDefaultAccountBindsTurnsAndCompactions(t *testing.T) {
 	if err := f.s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	adapter := accountRunProvider{testProvider: f.p, compactions: make(chan domain.RunRequest, 2)}
+	adapter := accountRunProvider{testProvider: f.p, accountTestCatalog: testBuiltinRegistry(t, nil, t.TempDir()), compactions: make(chan domain.RunRequest, 2)}
 	s, err := platform.New(f.serviceConfig, f.db, adapter)
 	if err != nil {
 		t.Fatal(err)
@@ -52,7 +59,7 @@ func TestDefaultAccountBindsTurnsAndCompactions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(f.serviceConfig.DataDir, "accounts", string(a.ID), "auth.json"), []byte("{}"), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(f.serviceConfig.DataDir, "accounts", string(a.ID), "auth.json"), []byte(`{"fixture":true}`), 0600); err != nil {
 			t.Fatal(err)
 		}
 		selected := true

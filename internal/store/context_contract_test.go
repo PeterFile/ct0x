@@ -10,6 +10,39 @@ import (
 	"agentworkspace/internal/domain"
 )
 
+func TestUndeclaredNativeSkillsRetireEveryVersionOnce(t *testing.T) {
+	f := newFixture(t)
+	requireOK(t, f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		for _, item := range []struct {
+			id     domain.ID
+			root   string
+			source domain.SkillSource
+		}{
+			{"current", "driver", domain.NativeSkill},
+			{"old-a", "driver-old", domain.NativeSkill},
+			{"old-b", "driver-old", domain.NativeSkill},
+			{"user", "driver-old", domain.UserSkill},
+		} {
+			body := string(item.id)
+			requireOK(t, tx.InsertSkill(domain.SkillSnapshot{ID: item.id, Name: "manual", Source: item.source,
+				SourceURI: item.root + "/manual/SKILL.md", Content: body,
+				ContentSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(body))), CreatedAt: f.at}))
+		}
+		ids, err := tx.MarkUndeclaredNativeSkillsMissing([]string{"driver"})
+		requireOK(t, err)
+		slices.Sort(ids)
+		if !slices.Equal(ids, []domain.ID{"old-a", "old-b"}) {
+			t.Fatalf("retired skills = %v", ids)
+		}
+		ids, err = tx.MarkUndeclaredNativeSkillsMissing([]string{"driver"})
+		requireOK(t, err)
+		if len(ids) != 0 {
+			t.Fatalf("repeat retirement emitted changes for %v", ids)
+		}
+		return nil
+	}))
+}
+
 func TestTurnSkillBindingRespectsSnapshotScope(t *testing.T) {
 	f := newFixture(t)
 	f.seed(t)
