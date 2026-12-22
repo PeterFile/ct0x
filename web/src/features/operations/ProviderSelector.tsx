@@ -72,8 +72,7 @@ export function ProviderSelector({ group, write, drafts }: {
   return <div className="provider-selector" data-changed={changed}>
     {stale && <div className="provider-stale">
       <strong>已保存的版本需核对</strong>
-      <p>已保存路径 <code>{choice.path}</code></p>
-      {changed && <p>{problem}</p>}
+      <p>{changed ? problem : "已保存路径"} <code>{choice.path}</code></p>
     </div>}
     {configured_path && <details className="provider-configured">
       <summary>启动参数路径</summary>

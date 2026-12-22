@@ -14,7 +14,7 @@
   padding: 0;
   font-size: var(--text-compact);
 }
-.ops .provider-selector form {
+.ops .ops-provider .provider-selector form {
   grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--space-2);
   align-items: end;
@@ -59,8 +59,8 @@
 .provider-stale code { margin-inline-start: var(--space-2); color: var(--color-text); }
 .ops .provider-configured > summary { color: var(--color-secondary); font-size: var(--text-compact); }
 @container operations (width < 28rem) {
-  .ops .provider-selector form { grid-template-columns: minmax(0, 1fr); }
-  .provider-selector form > button { justify-self: end; }
+  .ops .ops-provider .provider-selector form { grid-template-columns: minmax(0, 1fr); }
+  .ops .ops-provider .provider-selector form > button { justify-self: end; }
   .provider-path-review { grid-row: 2; }
   .provider-stale code { display: block; margin: 0; }
 }

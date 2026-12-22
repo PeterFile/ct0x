@@ -31,7 +31,10 @@ async page => {
   await page.screenshot({ path: "provider-draft.png" });
   await submit({ path: "/provider/b", version: "2" });
   await draft.getByText(/已保存，下次执行生效。/).waitFor();
-  await page.getByText("提供方选择已保存，尚未完成检测", { exact: true }).waitFor();
+  const unchecked = page.getByText("提供方选择已保存，尚未完成检测", { exact: true });
+  await unchecked.waitFor({ state: "attached" });
+  if (!await unchecked.isVisible()) await page.getByText("检测详情与回执", { exact: true }).click();
+  await unchecked.waitFor();
   await page.screenshot({ path: "provider-unchecked.png" });
   await button("返回服务商列表").click();
   await page.locator('[data-provider-key="agent:test"]').click();
