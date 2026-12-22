@@ -701,7 +701,7 @@ describe("运维面板出站请求", () => {
       "GET /api/v1/me/unknown-attempts": () => ({ ...empty, items: stage === 3 ? [] : [attempt] }),
       ["POST " + project + "/attempts/attempt/reconcile"]: () => {
         stage++;
-        return { attempt: { ...attempt, id: stage === 1 ? "other" : "attempt", state: stage === 2 ? "unknown" : "failed_reconciled" }, audit_id: "receipt" };
+        return { attempt: { ...attempt, id: stage === 1 ? "other" : "attempt", state: stage === 2 ? "unknown" : "failed_reconciled" }, mode: "one_click_no_write_ops", audit_id: "receipt" };
       },
     });
     render(<OperationsPanel section="reconcile" revision={0} members={[]} request={request as ApiRequest}
@@ -720,7 +720,8 @@ describe("运维面板出站请求", () => {
     fireEvent.click(screen.getByRole("button", { name: "一级对账 · 核验进程" }));
     await screen.findByText("没有待对账的执行。");
     expect(screen.getByText("执行 attempt · 对账后确认失败")).toBeVisible();
-    fireEvent.click(screen.getByText("查看技术标识"));
+    expect(screen.getAllByRole("status").filter(item => item.textContent?.includes("对账后确认失败"))).toHaveLength(1);
+    fireEvent.click(screen.getByText("查看对账审计标识"));
     expect(screen.getByText("receipt")).toBeVisible();
     expect(stage).toBe(3);
   });

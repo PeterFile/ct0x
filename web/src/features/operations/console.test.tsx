@@ -115,7 +115,7 @@ it("已请求取消的运行可以直接提交核验", async () => {
   const resolve = root + "/projects/project/attempts/turn/reconcile";
   const request = api({
     ["GET " + logs]: page(cancelling), ["GET " + runPath + "/turn"]: cancelling,
-    ["POST " + resolve]: { audit_id: "receipt", attempt: { ...scope, id: "turn", state: "aborted_after_crash" } },
+    ["POST " + resolve]: { audit_id: "receipt", mode: "one_click_no_write_ops", attempt: { ...scope, id: "turn", state: "aborted_after_crash" } },
   });
   render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: /已请求取消/ }));
@@ -130,8 +130,11 @@ it("已请求取消的运行可以直接提交核验", async () => {
   fireEvent.click(screen.getByRole("button", { name: "一级对账 · 核验进程" }));
   const audit = await screen.findByText("receipt");
   expect(audit).not.toBeVisible();
-  fireEvent.click(within(audit.closest("details")!).getByText("查看技术标识"));
+  fireEvent.click(within(audit.closest("details")!).getByText("查看对账审计标识"));
   expect(audit).toBeVisible();
+  expect(screen.getAllByText("执行 turn · 崩溃后确认终止")).toHaveLength(1);
+  expect(screen.getByText("查看技术标识")).toBeVisible();
+  expect(screen.queryByText("核对取消请求")).toBeNull();
   expect(request).toHaveBeenCalledWith(resolve, { method: "POST", body: { process, mode: "one_click_no_write_ops" } });
 });
 
