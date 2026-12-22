@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"testing"
 
 	"agentworkspace/internal/domain"
@@ -230,6 +231,11 @@ func TestChatSteerReceiptProjectsWithoutOrdinaryDispatch(t *testing.T) {
 			requireOK(t, tx.UpdateMessageSteer(steer.ID, stage.old, stage.next, at))
 			visible, err := tx.Message(s, steer.ID)
 			requireOK(t, err)
+			batch, err := tx.MessagesByID(s, []domain.ID{steer.ID})
+			requireOK(t, err)
+			if !reflect.DeepEqual(batch[steer.ID], visible) {
+				t.Fatal("批量读取未保留当前追加输入回执")
+			}
 			if visible.Route == nil || visible.Route.SteerState != stage.next || visible.Route.Status != stage.status ||
 				len(visible.Route.RecipientMemberIDs) != 1 || visible.Route.RecipientMemberIDs[0] != "owner" {
 				t.Fatalf("projected receipt %+v, expected %+v", visible.Route, stage)
