@@ -140,7 +140,7 @@ function EventRow({ entry, showDay }: { entry: ReturnType<typeof timed>; showDay
       {entry.summary && <span className="run-tool-summary">{entry.summary}</span>}
     </div>
     {entry.evidence && <div id={evidence} className="run-evidence-body" hidden={!open}>{entry.evidence}</div>}
-    {entry.preview && !open && <p className="ops-prose">{entry.preview}</p>}
+    {entry.preview && !open && <p className="ops-prose run-trigger-preview">{entry.preview}</p>}
     {content && (content.length > 100 || content.split("\n", 7).length > 6 ?
       <RecordText text={content} /> : <p className="ops-prose">{content}</p>)}
   </li>;
