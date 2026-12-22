@@ -370,3 +370,58 @@ it("成员日志的错误、错配和空页分开，后页回到原筛选并允�
   expect(await list.findByRole("heading", { name: "成员不可见" })).toBeVisible();
   expect(request.mock.calls.map(([url]) => url)).toEqual([path, path, path, path + "&before=empty", path, logs]);
 });
+
+const follow = "整体交付尚未确认。请对照用户原始需求和已有报告，补派或接手遗漏的工作，集成并验证。已完成的部分无需重做。交回完整结果或说明阻塞原因。";
+const instruction = "请核对未交付部分，重新分派或直接接手，完成集成验证后交回整体结果。";
+const missing = "有执行结束后缺少正式交回。";
+const failed = "至少一项执行失败。";
+
+async function logTrigger(content: string, wakeup_id: string, patch = {}) {
+  const record = { ...run, task_id: "work", wakeup_id };
+  const trigger = { ...scope, task_id: "work", subarea_id: "work", id: "notice", created_at: at(1),
+    source_kind: "platform", sender_id: "platform", content, ...patch };
+  const request = api({ ["GET " + logs]: page(record), ["GET " + runPath + "/turn"]: { ...record, trigger } });
+  render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: /运行中/ }));
+  const event = (await screen.findByText("触发消息")).closest("li")!;
+  expect(event.querySelector("time")?.dateTime).toBe(trigger.created_at);
+  return within(event);
+}
+
+it.each([
+  ["delegation-batch-previous", "委派结果已汇总，已交回 2 项，共 2 项。", "本批委派已交回 2 项，共 2 项。"],
+  ["delivery-followup:assignment:13", follow, "整体交付未确认，已发起首次核对。"],
+])("只在对应通知的触发事件展示范围和原文 %s", async (id, content, summary) => {
+  const entry = await logTrigger(content, id);
+  const toggle = entry.getByRole("button", { name: "触发消息" });
+  expect(entry.getByText(summary)).toBeVisible();
+  expect(entry.getByText(content)).not.toBeVisible();
+  expect(entry.queryByText(/任务已完成/)).toBeNull();
+  fireEvent.click(toggle);
+  expect(entry.getByText(content)).toBeVisible();
+  expect(entry.queryByText(summary)).toBeNull();
+  fireEvent.click(toggle);
+  expect(entry.getByText(summary)).toBeVisible();
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+});
+
+it.each([[failed], [missing], [failed + missing]])("按本批记录区分失败与缺交回 %s", async flags => {
+  const raw = "委派结果已汇总，已交回 1 项，共 3 项。" + flags + instruction + "\n尚未交回：保留目录…\n尚未交回：核对原件";
+  const entry = await logTrigger(raw, "delegation-batch-source");
+  const preview = entry.getByText(/本批委派已交回/);
+  expect(preview).toHaveTextContent("本批委派已交回 1 项，共 3 项。");
+  expect(preview.textContent?.includes(failed)).toBe(flags.includes(failed));
+  expect(preview.textContent?.includes("有分工已结束，尚未正式交回报告。")).toBe(flags.includes(missing));
+  expect(preview.textContent).toContain("尚未交回 · 保留目录…\n尚未交回 · 核对原件");
+  fireEvent.click(entry.getByRole("button", { name: "触发消息" }));
+  expect(entry.getByText(/请核对未交付部分/).textContent).toBe(raw);
+});
+
+it.each([
+  ["delivery-followup:assignment:13", { sender_id: "other" }], ["delivery-followup:assignment:13", { subarea_id: "other" }],
+  ["delivery-followup:assignment:13", { channel_id: "other" }], ["unrelated", {}],
+])("同文但来源不符的通知保持原话 %#", async (id, patch) => {
+  const entry = await logTrigger(follow, id, patch);
+  expect(entry.getByText(follow)).toBeVisible();
+  expect(entry.queryByText(/首次核对/)).toBeNull();
+});
