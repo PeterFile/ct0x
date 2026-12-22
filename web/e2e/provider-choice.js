@@ -31,10 +31,15 @@ async page => {
   await page.screenshot({ path: "provider-draft.png" });
   await submit({ path: "/provider/b", version: "2" });
   await draft.getByText(/已保存，下次执行生效。/).waitFor();
-  const unchecked = page.getByText("提供方选择已保存，尚未完成检测", { exact: true });
-  await unchecked.waitFor({ state: "attached" });
-  if (!await unchecked.isVisible()) await page.getByText("检测详情与回执", { exact: true }).click();
+  const unchecked = draft.getByRole("status").filter({ hasText: "版本选择已保存，下次执行生效。检测尚未完成。" });
   await unchecked.waitFor();
+  await page.getByText("检测详情与回执", { exact: true }).click();
+  const report = page.locator(".provider-inspection");
+  await report.getByText("/provider/b", { exact: true }).waitFor();
+  if (await page.getByText(/选择已保存/).count() !== 1 || !await report.getByText("2", { exact: true }).isVisible() ||
+      !await report.getByText("未检测", { exact: true }).isVisible() || !await page.getByText("未知", { exact: true }).isVisible()) {
+    throw Error("选择保存回执重复或本机检测与账户状态不符");
+  }
   await page.screenshot({ path: "provider-unchecked.png" });
   await button("返回服务商列表").click();
   await page.locator('[data-provider-key="agent:test"]').click();
@@ -44,6 +49,7 @@ async page => {
   if (writes.length !== 1) throw Error("未确认已清除指定路径");
   await submit({ path: "" });
   await draft.getByText(/已恢复默认查找方式，下次执行生效。/).waitFor();
+  await unchecked.waitFor({ state: "detached" });
   if (writes.length !== 2 || writes.some(write => write.path !== route || write.method !== "POST") ||
     writes[0].body.version !== "2" || writes[0].body.path !== "/provider/b" || JSON.stringify(writes[1].body) !== '{"path":""}') {
     throw Error("保存指定版本和恢复默认的请求错误");

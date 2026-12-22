@@ -66,8 +66,19 @@ function earlyEvidence(status: ProviderStatus) {
   return foreground(status) || containsWarning(status.evidence);
 }
 
-export function ProviderSummary({ status, description, website }: {
-  status: ProviderStatus; description?: string; website?: ReactNode;
+function savedChoice(status: ProviderStatus) {
+  if (status.evidence === "提供方选择已保存，尚未完成检测") return "binary";
+  if (status.evidence === "模型选择已保存，尚未完成检测") return "model";
+}
+
+export function pendingInspection(status?: ProviderStatus) {
+  if (!status || status.account !== "unknown" || status.connectivity !== "unchecked" || status.connectivity_evidence ||
+      new Date(status.checked_at).getUTCFullYear() !== 1) return;
+  return savedChoice(status);
+}
+
+export function ProviderSummary({ status, description, website, inlineReceipt }: {
+  status: ProviderStatus; description?: string; website?: ReactNode; inlineReceipt?: boolean;
 }) {
   const { last_run: last, resolved_model: resolved, route, account_provider: vendor } = status.connection ?? {};
   const verified = route && new Date(route.observed_at).getUTCFullYear() > 1;
@@ -75,7 +86,8 @@ export function ProviderSummary({ status, description, website }: {
   const warning = containsWarning(description);
   const showSite = !description || status.install === "missing" || status.install === "incompatible" || warning;
   const manual = status.transport === "pty" && !status.pty_agent;
-  const evidence = earlyEvidence(status) && status.evidence !== status.native_execution?.reason;
+  const pending = pendingInspection(status);
+  const evidence = !savedChoice(status) && earlyEvidence(status) && status.evidence !== status.native_execution?.reason;
   return <>
     {warning && <p className="inspection-warning">{description}</p>}
     {description && !warning && <details className="provider-description">
@@ -107,6 +119,7 @@ export function ProviderSummary({ status, description, website }: {
         ["最近实际模型", connectionModelRef(last?.connection?.resolved_model)],
         ["最近模型回执", recorded(last?.observed_at)],
       ]} />}
+      {pending && !inlineReceipt && <p role="status">{pending === "model" ? `${status.display_name || status.id} 模型选择已保存，检测尚未完成。` : "服务商选择已保存，检测尚未完成。"}</p>}
     </div>
   </>;
 }
@@ -137,7 +150,7 @@ export function ProviderReport({ status }: { status: ProviderStatus }) {
       ["当前配置版本", status.connection?.config_revision],
       ["最近运行配置版本", status.connection?.last_run?.connection?.config_revision],
       ["最近运行账户厂商", status.connection?.last_run?.connection?.account_provider],
-      ["本地检测证据", !earlyEvidence(status) || status.evidence === status.native_execution?.reason ? status.evidence : undefined],
+      ["本地检测证据", !savedChoice(status) && (!earlyEvidence(status) || status.evidence === status.native_execution?.reason) ? status.evidence : undefined],
       ["本地检测时间", recorded(status.checked_at)],
     ]} />
   </details>;
