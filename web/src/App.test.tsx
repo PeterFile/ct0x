@@ -344,7 +344,8 @@ it("从成员历史直接查看选中轮次的瀑布图，关闭后继续使用�
   await openChannel();
   fireEvent.click(await screen.findByRole("button", { name: "成员头像 林青 · 前端" }));
   openMemberMore("成员工作记录");
-  fireEvent.click(await screen.findByRole("button", { name: /修正列名.*追踪/ }));
+  const trigger = await screen.findByRole("button", { name: /修正列名.*追踪/ });
+  await act(async () => { fireEvent.click(trigger); });
   await screen.findByRole("region", { name: "运行详情" });
   await act(() => vi.dynamicImportSettled());
   const trace = within(await screen.findByRole("dialog", { name: "追踪" }));
