@@ -35,6 +35,13 @@ async function open(changes = {}, trace: () => Promise<unknown> = async () => gr
   return { jump, read, refresh: () => rerender(panel(2)) };
 }
 
+async function traceDialog(entry?: HTMLElement) {
+  if (entry) await act(async () => { fireEvent.click(entry); });
+  else await screen.findByRole("button", { name: "收起追踪" });
+  await act(() => vi.dynamicImportSettled());
+  return within(await screen.findByRole("dialog", { name: "追踪" }));
+}
+
 it("日志仅在点击后核对触发消息和本轮身份，回到发言所在频道", async () => {
   const { jump, read } = await open();
   expect(read).not.toHaveBeenCalled();
@@ -50,8 +57,7 @@ it("按实际显示位置分别定位主频道触发和子区回复，不用任�
   });
   fireEvent.click(await screen.findByRole("button", { name: "定位触发消息" }));
   await waitFor(() => expect(jump).toHaveBeenCalledExactlyOnceWith({ ...scope, message_id: trigger.id }));
-  fireEvent.click(screen.getByRole("button", { name: "查看追踪" }));
-  const dialog = within(await screen.findByRole("dialog", { name: "追踪" }));
+  const dialog = await traceDialog(screen.getByRole("button", { name: "查看追踪" }));
   fireEvent.click(dialog.getByRole("button", { name: "定位成员回复" }));
   expect(jump).toHaveBeenLastCalledWith({ ...scope, subarea_id: "area", message_id: reply.id });
   expect(jump).toHaveBeenCalledTimes(2);
@@ -71,8 +77,7 @@ it("触发消息与最近发言各自携带核实过的子区", async () => {
 
 it("追踪内复用公开记录，优先定位已发送答复而非工具发言或回执", async () => {
   const { jump, read } = await open({ messages: [{ ...reply, id: "tool" }] });
-  fireEvent.click(await screen.findByRole("button", { name: "查看追踪" }));
-  const dialog = within(await screen.findByRole("dialog", { name: "追踪" }));
+  const dialog = await traceDialog(await screen.findByRole("button", { name: "查看追踪" }));
   expect(dialog.queryByText("未发送的回执")).toBeNull();
   fireEvent.click(dialog.getByRole("button", { name: "定位成员回复" }));
   expect(jump).toHaveBeenCalledWith({ ...scope, message_id: reply.id });
@@ -131,9 +136,8 @@ it("收起追踪中止本次查看，拒绝或迟到时不打开，复查成功�
   expect(openTrace).toHaveAccessibleName("收起追踪");
   fireEvent.click(openTrace);
   expect(screen.queryByRole("alert")).toBeNull();
-  fireEvent.click(openTrace);
-  const dialog = await screen.findByRole("dialog", { name: "追踪" });
-  fireEvent.click(within(dialog).getByRole("button", { name: "关闭追踪" }));
+  const dialog = await traceDialog(openTrace);
+  fireEvent.click(dialog.getByRole("button", { name: "关闭追踪" }));
   expect(openTrace).toHaveFocus();
   expect(openTrace).toHaveAttribute("aria-expanded", "false");
   expect(read).toHaveBeenCalledTimes(3);
@@ -179,7 +183,7 @@ it.each(["worker", "another"])("头像直达的轮次未在第一页时也按成
     expect(jump).not.toHaveBeenCalled();
     return;
   }
-  const dialog = within(await screen.findByRole("dialog", { name: "追踪" }));
+  const dialog = await traceDialog();
   fireEvent.click(dialog.getByRole("button", { name: "定位成员回复" }));
   expect(jump).toHaveBeenCalledWith({ ...scope, message_id: reply.id });
   expect(request.mock.calls.filter(([path]) => path.endsWith("/trace"))).toHaveLength(1);
@@ -196,8 +200,7 @@ it("同文的队友回复只定位到选中轮次，返回协作全程后收起�
   });
   render(<OperationsPanel section="runs" members={[]} request={request as ApiRequest} revision={1} onMessageJump={jump} />);
   fireEvent.click(await screen.findByRole("button", { name: /已完成/ }));
-  fireEvent.click(await screen.findByRole("button", { name: "查看追踪" }));
-  const dialog = within(await screen.findByRole("dialog", { name: "追踪" }));
+  const dialog = await traceDialog(await screen.findByRole("button", { name: "查看追踪" }));
   fireEvent.change(dialog.getByLabelText("切换追踪轮次"), { target: { value: peer.id } });
   fireEvent.click(await dialog.findByRole("button", { name: "定位成员回复" }));
   expect(jump).toHaveBeenCalledExactlyOnceWith({ ...scope, message_id: peer.reply_message_id });
