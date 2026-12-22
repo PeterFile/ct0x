@@ -31,6 +31,31 @@ function page(...items: Message[]) {
   return Response.json({ items, next_cursor: "" });
 }
 
+it("受阻简报与其他任务消息分开，回到原简报只恢复一次入口焦点", async () => {
+  const task: Task = { ...scope, id: "t", title: "核实标题", status: "blocked", revision: 3, assignee_member_id: "a" };
+  const item = { ...message, task_id: "t", content: "受阻，请在子区查看交付情况。" };
+  const later = { ...item, id: "m2", content: "再核对一份。", sequence: 2 };
+  vi.stubGlobal("fetch", vi.fn(async () => page(later, item)));
+  const open = vi.fn();
+  const area = vi.fn();
+  const props = { ...chat([member]).props, tasksById: new Map([[task.id, task]]), onOpenTask: open, onOpenSubarea: area };
+  const view = render(<Chat {...props} />);
+  const action = await screen.findByRole("button", { name: "查看子区" });
+  expect(screen.queryByText("查看阻碍报告")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "查看任务" }));
+  expect(open).toHaveBeenCalledWith("t");
+  expect(screen.getAllByRole("button", { name: "查看关联任务" })).toHaveLength(1);
+  fireEvent.click(action);
+  expect(area).toHaveBeenCalledWith("t", undefined, "m1");
+  const jump = { id: "m1", ticket: 10, focusNotice: true };
+  view.rerender(<Chat {...props} jump={jump} />);
+  await waitFor(() => expect(action).toHaveFocus());
+  const field = screen.getByRole("textbox", { name: "消息" });
+  field.focus();
+  view.rerender(<Chat {...props} jump={{ ...jump }} />);
+  expect(field).toHaveFocus();
+});
+
 afterEach(() => {
   localStorage.clear();
   vi.unstubAllGlobals();

@@ -53,3 +53,17 @@ it("有依据的简报保留结果和截短标记，阶段性结果不成为整�
   expect(messageNotice(item, { ...task, title: "不同的名称" })).toBeUndefined();
   expect(messageNotice(item, { ...task, status: "running" })).toBeUndefined();
 });
+
+it("只认服务端按字节截出的完整标题，句号、括号和截断标记各归原处", () => {
+  const title = " 核实  \t 记录）。" + "语".repeat(7) + "词语";
+  const excerpt = "核实 记录）。" + "语".repeat(7) + "…";
+  const end = "（完整报告见子区）";
+  const notice = (name: string, text: string) =>
+    messageNotice({ ...report, content: `负责人已完成本轮执行（${name}）${text}` }, { ...task, title });
+  expect(notice(excerpt, "。正文")).toEqual({ text: excerpt + " · 本轮已完成。正文" });
+  expect(notice(excerpt, "。末句。" + end)).toEqual({ text: excerpt + " · 本轮已完成。末句。", area: "查看子区全文" });
+  expect(notice(excerpt, "。" + end)).toEqual({ text: excerpt + " · 本轮已完成。", area: "查看子区全文" });
+  expect(notice("核…", "。正文")).toBeUndefined();
+  expect(notice(excerpt, "：…正文")).toBeUndefined();
+  expect(notice(excerpt, "。正文\n其他原话")).toBeUndefined();
+});
