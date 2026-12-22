@@ -58,7 +58,8 @@ func (p *piDriver) executeCLI(ctx context.Context, binary domain.ProviderSelecti
 			return r, err
 		}
 	}
-	account := binding.piAccount
+	pi := binding.pi()
+	account := pi.account
 	if compact {
 		req.OpenQuestion = nil
 	}
@@ -68,7 +69,7 @@ func (p *piDriver) executeCLI(ctx context.Context, binary domain.ProviderSelecti
 	}
 	var model domain.ConnectionModel
 	if !binding.accountReady {
-		model = binding.alternateModel(req.Model)
+		model = pi.alternateModel(req.Model)
 		if account.source == "" || !model.Valid() {
 			err = piAccountUnavailable
 		}
@@ -80,10 +81,10 @@ func (p *piDriver) executeCLI(ctx context.Context, binary domain.ProviderSelecti
 		}
 		return r, err
 	}
-	override := !model.Valid() && req.Model != "" && !account.model.MatchesReference(req.Model, binding.piModels) && binding.accountReady
+	override := !model.Valid() && req.Model != "" && !account.model.MatchesReference(req.Model, pi.models) && binding.accountReady
 	resolveAtLaunch := override && account.config.path == ""
 	if override && !resolveAtLaunch {
-		model = binding.qualifiedPiModel(req.Model)
+		model = pi.qualifiedModel(req.Model)
 		if !model.Valid() {
 			model, err = binding.piAccountModel(ctx, req.Model)
 		}
@@ -288,7 +289,7 @@ func (r *piRun) verifiedState(ctx context.Context, req domain.RunRequest, checke
 		return state, piModelMismatch
 	}
 	if resolveAtLaunch {
-		if !model.MatchesReference(req.Model, binding.piModels) {
+		if !model.MatchesReference(req.Model, binding.pi().models) {
 			return state, piModelMismatch
 		}
 		return state, binding.checkPiModelAccount(ctx, model)
@@ -310,7 +311,8 @@ func (b *executableBinding) checkPiModelAccount(ctx context.Context, model domai
 		return domain.Problem{Code: domain.Internal, Message: "无法创建独立探测目录"}
 	}
 	defer os.RemoveAll(probeDir)
-	status := probePiAccount(ctx, b.selection.Path, probeDir, b.piAccount.source, model, b.piAccount.named)
+	account := b.pi().account
+	status := probePiAccount(ctx, b, probeDir, account.source, model, account.named)
 	if err := b.check(); err != nil {
 		return err
 	}

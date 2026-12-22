@@ -20,7 +20,7 @@ func TestLinuxPiAssetReplacementInvalidatesBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	binding := &executableBinding{piNative: piNativeBinding{assets: [3]piNativeAsset{asset, asset}, candidate: true, ready: true}}
+	binding := &executableBinding{driver: &piBinding{assets: [3]piNativeAsset{asset, asset}}}
 	if !binding.current() {
 		t.Fatal("original resource did not match its binding")
 	}

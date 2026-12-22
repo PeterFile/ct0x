@@ -65,6 +65,13 @@ func TestPiQualifiedOverrideVerifiedByExecution(t *testing.T) {
 	if err != nil || status.Account != domain.AccountLoggedIn {
 		t.Fatalf("probe account=%s: %v", status.Account, err)
 	}
+	index := slices.IndexFunc(status.Connection.Candidates, func(c domain.ModelCandidate) bool {
+		return c.ConnectionModel == want
+	})
+	if index < 0 {
+		t.Fatalf("probe omitted %v", want)
+	}
+	status.Connection.Candidates[index] = domain.ModelCandidate{}
 	req := domain.RunRequest{ProviderID: "pi", SessionID: "override", CWD: t.TempDir(), Prompt: "only new input", Model: "openai-codex/group/known"}
 	r, err := p.Run(t.Context(), req, nil)
 	if err != nil || r.State != domain.RunSucceeded || r.Provider == nil || r.Provider.Connection.ResolvedModel != want || r.Text != "答复" {
@@ -82,6 +89,52 @@ func TestPiQualifiedOverrideVerifiedByExecution(t *testing.T) {
 		if model == "openai-codex/group/denied" && (!errors.Is(err, domain.PreconditionFailed) || r.Process.PID != 0) {
 			t.Fatalf("account not checked before launch: pid=%d err=%v", r.Process.PID, err)
 		}
+	}
+}
+
+func TestPiScopedAccountAndReprobePreserveDefaultRoute(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", home)
+	p := newPiDriver(map[string]string{"pi": fixture(t, "pi", "ok")}, t.TempDir())
+	defer p.Close()
+	p.ConfigureConnection(domain.ConnectionModel{Provider: "openai-codex", Model: "fixture"})
+	probe := func() domain.ProviderStatus {
+		t.Helper()
+		s, err := p.Probe(t.Context())
+		if err != nil || s.Account != domain.AccountLoggedIn {
+			t.Fatalf("Pi probe = %+v, %v", s, err)
+		}
+		return s
+	}
+	initial := probe()
+	binding, _ := p.observedExecutable()
+	p.recordPiRoute(binding, nil)
+	route := p.ConnectionObservation(initial)
+	if route == nil {
+		t.Fatal("missing initial route")
+	}
+	named := namedRequest(t, "pi", "other")
+	if r, err := p.Run(t.Context(), named, nil); err != nil || r.State != domain.RunSucceeded {
+		t.Fatalf("named account run = %+v, %v", r, err)
+	}
+	if err := os.WriteFile(filepath.Join(named.AccountHome, "settings.json"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	req := domain.RunRequest{ProviderID: "pi", SessionID: "default", CWD: t.TempDir(), Prompt: "only new input"}
+	if r, err := p.Run(t.Context(), req, nil); err != nil || r.State != domain.RunSucceeded {
+		t.Fatalf("default account lost after named run = %+v, %v", r, err)
+	}
+	if got := p.ConnectionObservation(probe()); got == nil || *got != *route {
+		t.Fatal("equivalent reprobe discarded the route")
+	}
+	if err := os.WriteFile(filepath.Join(home, "auth.json"), []byte(`{"account":"changed"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := p.Run(t.Context(), req, nil); !errors.Is(err, piConfigChanged) || r.State != domain.RunNotStarted {
+		t.Fatalf("changed default credentials allowed a launch = %+v, %v", r, err)
+	}
+	if got := p.ConnectionObservation(probe()); got != nil {
+		t.Fatal("route survived a changed default account")
 	}
 }
 
