@@ -76,7 +76,7 @@ func TestRegistryGatesLaunchForSelectedRoute(t *testing.T) {
 	}
 }
 
-func TestRegistryForwardsWorktreeVolumeExecution(t *testing.T) {
+func TestRetiredNativeExecutionRejectsWorktreeVolume(t *testing.T) {
 	root := t.TempDir()
 	native := New("", "", root)
 	adapter := AdapterDescriptor{ID: "offline-acp", Path: filepath.Join(root, "acp"), Transport: TransportACP, Timeout: time.Second}
@@ -85,8 +85,9 @@ func TestRegistryForwardsWorktreeVolumeExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"codex", "pi", "offline-acp", "unregistered"} {
-		if registry.SupportsWorktreeVolumeExecution(id) {
-			t.Errorf("%s 不应启动平台工作卷", id)
-		}
+		assertRetiredLaunchRejected(t, registry, domain.RunRequest{
+			ProviderID: id, SessionID: "fixture", ClaimToken: "fixture", Prompt: "test", CWD: root,
+			WorktreeVolume: &domain.WorktreeVolumeExecution{WritableRoot: root},
+		})
 	}
 }

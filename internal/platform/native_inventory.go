@@ -98,7 +98,7 @@ func (s *Service) inspectNativeReconciliation(ctx context.Context, turn domain.T
 	if err != nil || node.ID != record.Scope.NodeID {
 		return nil, domain.PreconditionFailed
 	}
-	native, ok := node.Transport.(domain.NativeExecutionProvider)
+	native, ok := node.Transport.(domain.NativeWorkerInspector)
 	if !ok || record.Scope.Fingerprint() != record.Lease.ScopeHash || turn.Process.BootID != record.Lease.Worker.BootID {
 		return nil, domain.PreconditionFailed
 	}

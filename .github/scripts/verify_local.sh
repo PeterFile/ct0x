@@ -46,7 +46,7 @@ case "${1:-}" in
     export AW_TEST_DARWIN_VOLUME=1
     python3 .github/scripts/go_required.py ./internal/workspacefs TestDarwinWorktreeVolumeReal
     python3 .github/scripts/go_required.py ./internal/platform TestProductMacOSVolumeWorktree TestProductMacOSVolumeThreeWay
-    python3 .github/scripts/go_required.py ./internal/provider TestRegistryForwardsWorktreeVolumeExecution
+    python3 .github/scripts/go_required.py ./internal/provider TestRetiredNativeExecutionRejectsWorktreeVolume
     ;;
   *)
     echo 'usage: verify_local.sh race|package|worktree-browser|chat-browser|darwin-volume|ci-duration RUN_ID' >&2
