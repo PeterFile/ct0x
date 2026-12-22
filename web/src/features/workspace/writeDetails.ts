@@ -56,6 +56,7 @@ export function writeDetails(write: Write, context: JournalContext) {
   const attempt = segments[2] === "attempts" && decode(segments[3]);
   const session = segments[4] === "sessions" && decode(segments[5]);
   const target = [
+    kind === "selection" && segments[0] === "providers" && decode(segments[1]),
     kind === "routing" && field("member_id"),
     kind === "quotas" && (field("account_id") || field("provider_id") || "工作区"),
     kind === "accounts" && (decode(segments[2]) || field("provider_id")),
@@ -72,7 +73,13 @@ export function writeDetails(write: Write, context: JournalContext) {
   let scope = "";
   let evidence = "";
   let danger = write.method === "DELETE";
-  if (skill) {
+  if (kind === "selection" && segments[0] === "providers") {
+    const path = field("path");
+    action = path ? "保存运行器选择" : "恢复默认查找方式";
+    summary = path ? [field("version"), path].filter(Boolean).join(" · ") : "清除指定路径，下次使用启动参数或自动查找。";
+    warning = "重试会按原选择更改该 Agent 下次执行所用的运行器。";
+    if (!segments[1] || typeof input.path !== "string") blocked = "运行器或路径信息缺失，请返回服务商核对。";
+  } else if (skill) {
     const origin = field("promote_from");
     action = origin ? "提升为全局技能" : projectId ? "保存技能草稿" : "保存全局技能";
     scope = field("name");

@@ -171,7 +171,7 @@ type Notice<T> = { target: string; action: string; receipt: Receipt<T>; skillChe
 
 export function useWrite(request: ApiRequest, refresh: () => void) {
   const inFlight = useRef(false);
-  const [status, setStatus] = useState<{ target?: string; pending?: boolean; text?: string; error?: boolean }>({});
+  const [status, setStatus] = useState<{ path?: string; target?: string; pending?: boolean; text?: string; error?: boolean }>({});
   async function send<T>(
     path: string,
     method: Exclude<CommandOptions["method"], undefined | "GET">,
@@ -184,21 +184,21 @@ export function useWrite(request: ApiRequest, refresh: () => void) {
     const notice = typeof success === "object" ? success : undefined;
     const receipt = typeof success === "object" ? success.receipt : success;
     const target = notice?.target;
-    setStatus({ target, pending: true, text: notice && notice.action + "，等待回执…" });
+    setStatus({ path, target, pending: true, text: notice && notice.action + "，等待回执…" });
     try {
       const result = await request<T>(path, {
         method, body,
         ...(notice?.skillChecksum && { skillChecksum: notice.skillChecksum }),
         ...(notice?.experienceChannel && { experienceChannel: notice.experienceChannel }),
       });
-      setStatus({ target, text: typeof receipt === "function" ? receipt(result) : receipt });
+      setStatus({ path, target, text: typeof receipt === "function" ? receipt(result) : receipt });
       refresh();
       return result;
     } catch (error) {
       const reason = errorText(error);
       const unknown = failure(error).status === 0 && !reason.includes("写入待确认");
       const text = notice ? notice.action + " · " + reason + (unknown ? "请在「写入待确认」核对原请求。" : "") : reason;
-      setStatus({ target, error: true, text });
+      setStatus({ path, target, error: true, text });
       onError?.(error);
       if (failure(error).status === 412) refresh();
     } finally {
@@ -208,7 +208,7 @@ export function useWrite(request: ApiRequest, refresh: () => void) {
   function dismiss() {
     if (!inFlight.current) setStatus({});
   }
-  return { send, dismiss, busy: !!status.pending, feedback: status.pending || status.text ?
+  return { send, dismiss, path: status.path, busy: !!status.pending, feedback: status.pending || status.text ?
     <p className="ui-callout" data-tone={status.pending ? undefined : status.error ? "danger" : "success"} role={status.error ? "alert" : "status"}>
       {status.target && <span className="ops-write-target">{status.target}</span>}
       {status.text ?? "正在等待服务端回执…"}

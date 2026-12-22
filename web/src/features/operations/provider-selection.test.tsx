@@ -178,7 +178,7 @@ it("显示本机运行器的可选版本和路径，并将第三方运行器标�
   expect(screen.getByRole("option", { name: /0\.172\.0.*\/local\/codex\/0\.172\.0\/codex/ })).toBeVisible();
   fireEvent.change(select, { target: { value: other.path } });
   fireEvent.click(screen.getByRole("button", { name: "保存选择" }));
-  expect(await screen.findByText("已保存。将在下一次执行时使用。")).toBeVisible();
+  expect(await screen.findByText("已保存，下次执行生效。")).toBeVisible();
   expect(request).toHaveBeenCalledWith("/api/v1/providers/codex/selection", {
     method: "POST", body: other,
   });
@@ -246,8 +246,10 @@ it("显示已失效的版本并允许恢复启动参数", async () => {
   const select = await screen.findByRole("combobox", { name: "Pi 版本与路径" });
   expect(select).toHaveDisplayValue("已保存的版本 1.5.2 不可用");
   expect(within(select).getByRole("option", { name: "使用启动参数" })).toBeEnabled();
-  fireEvent.click(screen.getByText("已保存的版本需核对"));
+  expect(screen.getByText("已保存的版本需核对")).toBeVisible();
   expect(screen.getByText("/old/pi")).toBeVisible();
+  expect(screen.getByText("/custom/pi")).not.toBeVisible();
+  fireEvent.click(screen.getByText("启动参数路径"));
   expect(screen.getByText("/custom/pi")).toBeVisible();
   expect(screen.getByRole("option", { name: "已保存的版本 1.5.2 不可用" })).toBeDisabled();
   expect(screen.getByRole("option", { name: /1\.4\.0.*不兼容/ })).toBeDisabled();
@@ -255,7 +257,7 @@ it("显示已失效的版本并允许恢复启动参数", async () => {
   expect(screen.getByRole("button", { name: "保存选择" })).toBeDisabled();
   fireEvent.change(select, { target: { value: "" } });
   fireEvent.click(screen.getByRole("button", { name: "保存选择" }));
-  expect(await screen.findByText("已恢复默认查找方式。")).toBeVisible();
+  expect(await screen.findByText("已恢复默认查找方式，下次执行生效。")).toBeVisible();
   expect(request).toHaveBeenCalledWith("/api/v1/providers/pi/selection", {
     method: "POST", body: { path: "" },
   });
