@@ -148,7 +148,7 @@ it("原话送入子区时只合并逐字相同的引用摘录，仍可回到主�
   const ordinary = { ...copy, id: "m5", sequence: 5, task_id: undefined };
   const requests: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-    if (url.includes("history?message_id=")) {
+    if (url.includes("/history?")) {
       requests.push(url);
       return page(source);
     }
@@ -164,7 +164,7 @@ it("原话送入子区时只合并逐字相同的引用摘录，仍可回到主�
   expect(requests).toHaveLength(0);
   fireEvent.click(jump);
   await waitFor(() => expect(onLocate).toHaveBeenCalledExactlyOnceWith(source));
-  expect(requests).toEqual(["/api/v1/projects/p1/channels/c1/history?message_id=m1"]);
+  expect(requests).toEqual(["/api/v1/projects/p1/channels/c1/history?limit=50&message_id=m1"]);
 });
 
 it("同一成员连续发言时合并头像，跨日和引用消息重新展示身份，每条消息可以独立复制", async () => {
