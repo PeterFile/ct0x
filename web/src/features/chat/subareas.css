@@ -264,7 +264,7 @@
 @container chat (max-width: 540px) {
   .message-subarea .subarea-row { flex-wrap: wrap; gap: var(--space-1); }
   .message-subarea .subarea-open {
-    flex: 1 1 10.75rem;
+    flex: 1 1 9rem;
     flex-wrap: wrap;
     align-items: baseline;
     gap: 2px 7px;
@@ -382,6 +382,9 @@
   .subarea-bar strong { flex-basis: calc(100% - 44px); }
   .subarea-current { margin-inline: 10px auto; }
   .subarea-bar button { padding-inline: 4px; }
+}
+@container chat (max-width: 360px) {
+  .message-subarea .subarea-open { flex-basis: min(9rem, 100% - 44px - var(--space-1)); }
 }
 @media (width < 44rem) {
   .subarea-bar .subarea-view-toggle,
