@@ -60,7 +60,7 @@ func TestLinuxPiProbeIsolatedCommandKernelBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	writtenFile := filepath.Join(probeDir, "probe-ok.txt")
-	cmd := piProbeIsolatedCommand(prog, []string{
+	cmd := piProbeIsolatedCommand(inspectExecutable("pi", canonicalPath(prog)), []string{
 		"-test.run=^TestLinuxIsolatedProbeWorkerHelper$", "--",
 		sshSecret, authFile, siblings, server.URL, writtenFile,
 	}, probeDir, source)

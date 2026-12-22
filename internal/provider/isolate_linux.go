@@ -21,7 +21,7 @@ type linuxIsolatedPolicy struct {
 	ReadWrite []string `json:"rw,omitempty"`
 }
 
-func piProbeIsolatedCommand(path string, args []string, dir, source string) *exec.Cmd {
+func piProbeIsolatedCommand(binding *executableBinding, args []string, dir, source string) *exec.Cmd {
 	var readOnly []string
 	if source != "" {
 		readOnly = append(readOnly, source)
@@ -32,7 +32,7 @@ func piProbeIsolatedCommand(path string, args []string, dir, source string) *exe
 		}
 	}
 	writable := []string{dir}
-	installTrees, installFiles := isolatedInstallRoots(path)
+	installTrees, installFiles := isolatedInstallRoots(binding.files)
 	var policy linuxIsolatedPolicy
 
 	addUnique := func(dst *[]string, items ...string) {
@@ -61,7 +61,7 @@ func piProbeIsolatedCommand(path string, args []string, dir, source string) *exe
 	if err != nil {
 		encoded = []byte("{}")
 	}
-	return exec.Command("/proc/self/exe", append([]string{isolatedRunner, string(encoded), path}, args...)...)
+	return exec.Command("/proc/self/exe", append([]string{isolatedRunner, string(encoded), binding.selection.Path}, args...)...)
 }
 
 func init() {

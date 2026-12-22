@@ -30,22 +30,26 @@
 }
 .trace-header { background: var(--color-floating); border-bottom: var(--trace-border); }
 .trace-axis { border-bottom: var(--trace-border); }
-.trace-header h2 { margin-right: auto; font-size: var(--text-title); }
-.trace-header label {
+.trace-header h2 { margin-right: auto; font-size: var(--text-title); flex: none; }
+.trace-find {
   width: min(52vw, 16rem);
+  min-width: 8rem;
   display: flex;
   align-items: center;
   position: relative;
   color: var(--color-muted);
 }
-.trace-header label svg { position: absolute; left: 9px; pointer-events: none; }
-.trace-header input {
+.trace-find > svg { position: absolute; left: 9px; pointer-events: none; }
+.trace-find input {
   height: var(--control-height-sm);
   min-height: var(--control-height-sm);
-  padding: 0 8px 0 30px;
+  padding: 0 30px;
   font-size: var(--text-compact);
   color: var(--color-text);
 }
+.trace-find input::-webkit-search-cancel-button { display: none; }
+.trace-find button.icon-button { position: absolute; right: 1px; }
+.trace-header > .icon-button, .trace-switch .avatar-art { flex: none; }
 .trace-usage {
   padding: var(--space-3) var(--trace-gap);
   display: grid;
@@ -126,13 +130,16 @@
   width: auto;
   min-width: 0;
   max-width: 17rem;
+  overflow: hidden;
   height: var(--control-height-sm);
   min-height: var(--control-height-sm);
   padding: 0 8px;
   font-size: var(--text-compact);
 }
+.trace-switch select button { all: unset; min-width: 0; }
+.trace-switch selectedcontent { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .trace-targets dd { flex-wrap: wrap; }
-.trace-targets button, .trace-switch button {
+.trace-targets button, .trace-switch > button {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -145,13 +152,15 @@
   font-size: var(--text-compact);
   overflow-wrap: anywhere;
 }
-.trace-switch button { flex: none; }
+.trace-switch > button { flex: none; }
 .trace-detail dt, .trace-axis, .trace-legend, .trace-playback span {
   color: var(--color-muted);
   font-size: var(--text-meta);
 }
-.trace-toolbar { flex-wrap: wrap; }
-.trace-toolbar strong { display: flex; align-items: center; gap: 8px; min-width: 0; margin-right: auto; overflow-wrap: anywhere; }
+.trace-toolbar { flex-wrap: wrap; padding-block: var(--space-2) var(--space-1); }
+.trace-toolbar strong { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.trace-quantity { font-size: var(--text-meta); color: var(--color-muted); }
+.trace-actions { margin-left: auto; display: flex; gap: var(--space-1); flex-wrap: wrap; }
 .trace-toolbar button, .trace-playback button, .trace-playback select {
   height: var(--control-height-sm);
   min-height: var(--control-height-sm);
@@ -307,7 +316,7 @@
 .trace-detail dd { margin-top: 3px; color: var(--color-text); }
 .trace-legend { flex-wrap: wrap; justify-content: end; gap: 6px 16px; }
 .trace-legend span::before { content: ""; display: inline-block; width: 15px; height: 8px; border-radius: 2px; background: var(--bar); margin-right: 5px; }
-.trace-empty { padding: 24px; color: var(--color-muted); text-align: center; }
+.trace-empty { padding: 24px var(--trace-gap); color: var(--color-muted); text-align: center; text-wrap: balance; }
 .trace-playback {
   border-top: var(--trace-border);
   background: var(--color-surface);
@@ -388,11 +397,10 @@
   .trace-header { padding-block: 8px; flex-wrap: wrap; }
   .trace-switch { order: 1; width: 100%; }
   .trace-switch select { flex: 1; max-width: 100%; }
-  .trace-targets button, .trace-switch button, .trace-switch select { height: var(--control-height); min-height: var(--control-height); }
+  .trace-targets button, .trace-switch > button, .trace-switch select { height: var(--control-height); min-height: var(--control-height); }
   .trace-axis { display: block; }
   .trace-axis > span:last-child { display: none; }
   .trace-axis .trace-no-scale { grid-column: auto; }
-  .trace-axis .trace-quantity { display: none; }
   .trace-dialog .trace-row {
     grid-template-columns: minmax(0, 1fr) auto;
     min-height: 54px;
@@ -421,3 +429,9 @@
 }
 .trace-rows [data-kind=model] .trace-track i { top: 50%; transform: translate(-50%, -50%); }
 .trace-rows [data-kind=model] .trace-time { color: var(--color-text); }
+@media (pointer: coarse) {
+  .trace-header button.icon-button { width: 44px; }
+  .trace-find input { padding-right: 46px; font-size: var(--text-small); }
+  .trace-dialog :is(.trace-toolbar button, .trace-switch > button, .trace-switch select, .trace-targets button, .run-message-links button),
+  .trace-header :is(button.icon-button, input) { height: auto; min-height: 44px; }
+}
