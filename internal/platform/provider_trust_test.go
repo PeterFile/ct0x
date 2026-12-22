@@ -36,12 +36,14 @@ func TestProviderSnapshotExecutionMode(t *testing.T) {
 		name                string
 		priorKernel, kernel bool
 		discovered          string
+		readOnly            bool
 	}{
-		{"kernel_to_direct", true, false, ""},
-		{"direct_to_kernel", false, true, ""},
-		{"kernel_to_direct_discovered", true, false, "unpinned"},
-		{"direct_native_sandbox", false, false, ""},
-		{"same_kernel", true, true, ""},
+		{name: "kernel_to_direct", priorKernel: true},
+		{name: "direct_to_kernel", kernel: true},
+		{name: "kernel_to_direct_discovered", priorKernel: true, discovered: "unpinned"},
+		{name: "kernel_to_direct_read", priorKernel: true, readOnly: true},
+		{name: "direct_native_sandbox"},
+		{name: "same_kernel", priorKernel: true, kernel: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := executionModeDriver{&connectionDriver{id: "orbit", name: "Orbit"}, tc.kernel, tc.discovered}
@@ -63,15 +65,17 @@ func TestProviderSnapshotExecutionMode(t *testing.T) {
 			if err := f.db.Update(f.ctx, func(tx domain.Transaction) error { return tx.SaveProviderSnapshot(prior) }); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := f.s.ReprobeProviders(f.ctx); err != nil {
-				t.Fatal(err)
+			if !tc.readOnly {
+				if _, err := f.s.ReprobeProviders(f.ctx); err != nil {
+					t.Fatal(err)
+				}
 			}
 			got := readProviderStatus(t, f.s)
 			if last := got.Connection.LastRun; last == nil || last.Trust != prior.Trust || last.Selection != prior.Selection() || !last.ObservedAt.Equal(at) {
 				t.Fatalf("lost run history: %+v", last)
 			}
 			if !got.MCPToolRoute || !got.ObservedCapabilities.Resume || got.CapabilityObservedAt == nil || !got.CapabilityObservedAt.Equal(got.CheckedAt) {
-				t.Fatalf("lost current handshake: %+v", got.ObservedCapabilities)
+				t.Errorf("lost current handshake: %+v", got.ObservedCapabilities)
 			}
 			if tc.priorKernel == tc.kernel {
 				if got.Trust != prior.Trust || got.TrustObservedAt == nil || !got.TrustObservedAt.Equal(at) || got.ConnectivityEvidence == nil || !got.ObservedCapabilities.PromptCacheKey {
@@ -90,10 +94,10 @@ func TestBackupRouteExecutionMode(t *testing.T) {
 		name                                              string
 		kernelPrimary, oldKernelBackup, downgraded, allow bool
 	}{
-		{"switched_backup", false, true, false, false},
-		{"fresh_downgrade", false, false, true, false},
-		{"unobserved_kernel_primary", true, true, false, false},
-		{"direct_native_sandbox", false, false, false, true},
+		{name: "switched_backup", oldKernelBackup: true},
+		{name: "fresh_downgrade", downgraded: true},
+		{name: "unobserved_kernel_primary", kernelPrimary: true},
+		{name: "direct_native_sandbox", allow: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -128,7 +132,7 @@ func TestBackupRouteExecutionMode(t *testing.T) {
 			at := time.Unix(120, 0).UTC()
 			if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
 				for _, status := range statuses {
-					if status.ID == "first" && tc.kernelPrimary {
+					if tc.kernelPrimary {
 						continue
 					}
 					if status.ID == "orbit" && tc.oldKernelBackup {

@@ -28,10 +28,7 @@ func (s *Service) Providers(ctx context.Context) ([]domain.ProviderStatus, error
 		for i, status := range statuses {
 			var err error
 			if status.Install == domain.InstallPresent && status.Selection().Bound() {
-				statuses[i], err = r.ProviderSnapshot(status.Selection())
-				if err == nil {
-					err = mergeProviderSnapshots(r, &statuses[i], status.DiscoveredExecutableIdentity)
-				}
+				err = mergeProviderSnapshots(r, &statuses[i])
 			} else {
 				statuses[i], err = r.ProviderObservation(status.ID)
 			}
@@ -325,10 +322,11 @@ func (s *Service) reprobeProviders(ctx context.Context, id string) ([]domain.Pro
 			if status.Install != domain.InstallPresent || !status.Selection().Bound() {
 				continue
 			}
-			if err := mergeProviderSnapshots(tx, status, status.ExecutableIdentity, status.DiscoveredExecutableIdentity); err != nil {
+			snapshot := *status
+			if err := mergeProviderSnapshots(tx, &snapshot); err != nil {
 				return err
 			}
-			if err := tx.SaveProviderSnapshot(*status); err != nil {
+			if err := tx.SaveProviderSnapshot(snapshot); err != nil {
 				return err
 			}
 		}
@@ -348,9 +346,9 @@ func (s *Service) reprobeProviders(ctx context.Context, id string) ([]domain.Pro
 	return s.Providers(ctx)
 }
 
-func mergeProviderSnapshots(r domain.Reader, status *domain.ProviderStatus, executableIdentities ...string) error {
+func mergeProviderSnapshots(r domain.Reader, status *domain.ProviderStatus) error {
 	key := status.Selection()
-	for _, identity := range executableIdentities {
+	for _, identity := range []string{status.ExecutableIdentity, status.DiscoveredExecutableIdentity} {
 		if identity == "" {
 			continue
 		}
@@ -366,6 +364,9 @@ func mergeProviderSnapshots(r domain.Reader, status *domain.ProviderStatus, exec
 		if last := prior.Connection.LastRun; status.Capabilities.ConnectionConfig && last != nil &&
 			(connection.LastRun == nil || last.ObservedAt.After(connection.LastRun.ObservedAt)) {
 			connection.LastRun = last
+		}
+		if status.Capabilities.Direct != prior.Capabilities.Direct || status.Capabilities.OrdinaryKernel != prior.Capabilities.OrdinaryKernel {
+			continue
 		}
 		sameConnection := status.Capabilities.ConnectionConfig == prior.Capabilities.ConnectionConfig &&
 			(!status.Capabilities.ConnectionConfig || connection.ResolvedModel.Valid() && connection.ConnectionEvidence == prior.Connection.ConnectionEvidence)
