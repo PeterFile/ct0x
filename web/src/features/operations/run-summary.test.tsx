@@ -73,3 +73,27 @@ it("状态或起点不同保留会话值，缺少回执状态不补写，已有�
   expect(detail.getByText("终态回执时间")).toBeVisible();
   expect(detail.getByText("运行说明").nextElementSibling).toHaveTextContent("运行中断");
 });
+
+it("重试时撤下旧错误，播报详情读取进度，重读不匹配不显示本轮操作", async () => {
+  let release!: (result: unknown) => void;
+  let reads = 0;
+  const api = vi.fn(async (url: string) => {
+    if (url === "/api/v1/me/agent-runs/one") {
+      if (++reads === 1) throw { status: 403, problem: { message: "未能核实本次运行。" } };
+      return new Promise(resolve => { release = resolve; });
+    }
+    return { items: [run] };
+  });
+  render(<OperationsPanel section="runs" revision={0} members={[]} request={api as ApiRequest} />);
+  const list = within(await screen.findByRole("region", { name: "运行列表" }));
+  fireEvent.click(await list.findByRole("button", { name: /已完成/ }));
+  const detail = within(await screen.findByRole("region", { name: "运行详情" }));
+  fireEvent.click(await detail.findByRole("button", { name: "重新读取运行详情" }));
+  expect(await detail.findByText("正在读取运行详情…")).toHaveAttribute("role", "status");
+  expect(detail.queryByRole("alert")).toBeNull();
+  release({ ...run, member_id: "other" });
+  expect(await detail.findByRole("alert")).toHaveTextContent("无法核对所选运行");
+  expect(detail.queryByText("本轮状态")).toBeNull();
+  expect(detail.queryByRole("button", { name: "查看追踪" })).toBeNull();
+  expect(reads).toBe(2);
+});

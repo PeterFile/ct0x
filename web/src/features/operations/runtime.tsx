@@ -390,7 +390,7 @@ export function Runs({ context, write }: ViewProps) {
     </>}>
     {listed && <SessionOverview key={listed.first_run_id} context={context} log={listed} selected={selected?.id} current={mismatch ? undefined : run}
       onSelect={item => setSelected({ id: item.id, log: listed })} />}
-    <Data {...detail} label="运行详情">{mismatch ? <p role="alert">无法核对所选运行。</p> : run &&
+    <Data {...detail} label="运行详情" error={detail.loading ? undefined : detail.error}>{mismatch ? <p role="alert">无法核对所选运行。</p> : run &&
       <RunDetails key={run.id} context={context} run={run} focusedRun={selected?.focus}
         memberLabel={memberLabels.get(run.member_id)} write={write} />}</Data>
   </RecordView>;
