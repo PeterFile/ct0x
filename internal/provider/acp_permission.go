@@ -41,7 +41,7 @@ func (p *acpPermission) options(options []json.RawMessage) bool {
 	return p.allow != "" && p.reject != ""
 }
 
-func (a *acpConnection) permissionResult(id json.RawMessage, option string) error {
+func (a *acpDriver) permissionResult(id json.RawMessage, option string) error {
 	outcome := map[string]string{"outcome": "cancelled"}
 	if option != "" {
 		outcome = map[string]string{"outcome": "selected", "optionId": option}
@@ -49,7 +49,7 @@ func (a *acpConnection) permissionResult(id json.RawMessage, option string) erro
 	return a.w.send(map[string]any{"jsonrpc": acpJSONRPC, "id": id, "result": map[string]any{"outcome": outcome}})
 }
 
-func (a *acpConnection) openPermission(frame acpFrame) error {
+func (a *acpDriver) openPermission(frame acpFrame) error {
 	q := &a.questions
 	id, duplicate, err := q.remember(frame)
 	if err != nil || duplicate {
@@ -88,13 +88,10 @@ func (a *acpConnection) openPermission(frame acpFrame) error {
 		return reject()
 	}
 	delete(q.commands, toolID)
-	if !a.accepted {
-		if err := a.accept(); err != nil {
-			return err
-		}
-		a.accepted = true
+	if err := a.accept(); err != nil {
+		return err
 	}
-	prompt, err := op.prompt(a.w.ctx, q.open, session, "acp-permission:"+toolID, "ACP", q.claim, q.token)
+	prompt, err := op.prompt(a.w.ctx, q.open, session, "acp-permission:"+toolID, "ACP", a.claim, a.token)
 	if err != nil {
 		return reject()
 	}

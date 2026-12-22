@@ -50,11 +50,15 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 	if nodes, ok := service.(interface{ DefaultExecutionNode() domain.ExecutionNodeID }); ok {
 		config.ExecutionNodeID = nodes.DefaultExecutionNode()
 	}
+	var specs []domain.DriverSpec
+	if drivers, ok := service.(driverSpecSource); ok {
+		specs, _ = drivers.DriverSpecs()
+	}
 	if terminals, ok := service.(domain.TerminalService); ok {
 		routes = append(routes, terminalRoutes(terminals)...)
 	}
 	routes = append(routes,
-		directoryRoute(config.DataDir, config.ExecutionNodeID),
+		directoryRoute(config.DataDir, config.ExecutionNodeID, specs),
 		Route{http.MethodGet, "/healthz", func(w http.ResponseWriter, r *http.Request) {
 			WriteJSON(w, http.StatusOK, struct {
 				Status      string `json:"status"`

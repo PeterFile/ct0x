@@ -139,7 +139,7 @@ func newOpenCodeDriver(paths map[string]string, runtimeDir string) *openCodeDriv
 	spec := domain.DriverSpec{
 		ID: "opencode", DisplayName: "OpenCode", Transport: string(TransportACP),
 		Capabilities: domain.DriverCapabilities{
-			MCPToolRoute: true, BinarySelection: true, Workspace: true, Network: true, Direct: true, GatedLaunch: true,
+			Resume: true, MCPToolRoute: true, BinarySelection: true, Workspace: true, Network: true, Direct: true, GatedLaunch: true,
 		},
 	}
 	p := &openCodeDriver{
