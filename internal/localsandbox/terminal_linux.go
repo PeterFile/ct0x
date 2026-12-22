@@ -73,6 +73,19 @@ func runTerminalHelper(fd, pidfd int, plan launchPlan, receipt Receipt) error {
 	if err := localpty.Resize(master, size.Rows, size.Cols); err != nil {
 		return err
 	}
+	if plan.PolicyTerminal {
+		plan.IsolateCompanion = true
+		return runPolicyHelper(fd, pidfd, plan, receipt, func(child *exec.Cmd) error {
+			child.Stdin, child.Stdout, child.Stderr = slave, slave, slave
+			child.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
+			child.Env = append(child.Env, "TERM=xterm-256color")
+			if err := child.Start(); err != nil {
+				return err
+			}
+			_ = slave.Close()
+			return superviseTerminal(master, child)
+		})
+	}
 	ready, childReady, err := os.Pipe()
 	if err != nil {
 		return err

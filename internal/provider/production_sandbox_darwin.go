@@ -31,22 +31,30 @@ func policyExecutableFormat(file *os.File) bool {
 	return offlineExecutableFormat(file)
 }
 
-func policySandboxCommand(dir, privateDir, workDir, binary string, extraReadTrees, extraWriteTrees, loopbackPorts, env []string, _ string, _ uint16, _ string) (*exec.Cmd, error) {
-	readTrees := append([]string{dir, privateDir}, extraReadTrees...)
-	writeTrees := append([]string{privateDir}, extraWriteTrees...)
-	profile := darwinNativeProfile{
-		readTrees:  readTrees,
-		readFiles:  []string{binary},
-		writeTrees: writeTrees,
-		execFiles:  []string{binary},
-		loopback:   loopbackPorts,
+func policySandboxCommand(c adapterSandbox) (*exec.Cmd, error) {
+	if c.terminal != nil && !c.scoped {
+		cmd, err := offlineSeatbeltCommand(c.root, c.work, c.binary, c.terminal.slave)
+		if err != nil {
+			return nil, err
+		}
+		cmd.Dir, cmd.Env = c.work, (offlineCapsule{work: c.work}).env(true)
+		return cmd, nil
 	}
-	return profile.sandboxedCommand(filepath.Join(dir, "policy.sb"), binary, workDir, env, nil)
+	read := append([]string{c.root, c.profile}, c.readOnly...)
+	read = append(read, c.writable...)
+	profile := darwinNativeProfile{
+		readTrees: read, readFiles: []string{c.binary}, writeTrees: append([]string{c.profile}, c.writable...),
+		execFiles: []string{c.binary}, loopback: c.ports,
+	}
+	if c.terminal != nil {
+		profile.terminal = c.terminal.slave
+	}
+	return profile.sandboxedCommand(filepath.Join(c.root, "policy.sb"), c.binary, c.work, c.env, c.args)
 }
 
-type sandboxFence struct{}
+type sandboxFence struct{ env []string }
 
-func attachPolicySandboxFence(*exec.Cmd) (*sandboxFence, error) { return nil, nil }
+func attachPolicySandboxFence(*exec.Cmd) (*sandboxFence, error)        { return nil, nil }
 func (*sandboxFence) armAndPermit(context.Context, func() error) error { return nil }
 func (*sandboxFence) drained() bool                                    { return true }
 func (*sandboxFence) close()                                           {}
