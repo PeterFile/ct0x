@@ -32,7 +32,7 @@ const fallbackLaunchWindow = "after-fallback-start"
 
 type crashLaunchProvider struct {
 	*testProvider
-	native          *provider.Provider
+	native          *provider.DriverRegistry
 	stubBoot        string
 	replacementBoot string
 }
@@ -49,7 +49,7 @@ func (p *crashLaunchProvider) LaunchBootID() (string, error) {
 
 func (*crashLaunchProvider) GatesLaunch(id string) bool { return id == "test" }
 
-func (p *crashLaunchProvider) Inspect(ctx context.Context, identity domain.ProcessIdentity) (domain.ProcessState, error) {
+func (p *crashLaunchProvider) Inspect(ctx context.Context, _ string, identity domain.ProcessIdentity) (domain.ProcessState, error) {
 	if p.replacementBoot != "" && identity.BootID != p.replacementBoot {
 		return domain.ProcessMismatch, nil
 	}
@@ -60,23 +60,23 @@ func (p *crashLaunchProvider) Inspect(ctx context.Context, identity domain.Proce
 		}
 		return domain.ProcessMatching, err
 	}
-	return p.native.Inspect(ctx, identity)
+	return p.native.Inspect(ctx, "", identity)
 }
 
 type registryWithBootID struct {
-	*provider.Registry
+	*provider.DriverRegistry
 	bootID string
 }
 
 func (p registryWithBootID) LaunchBootID() (string, error) { return p.bootID, nil }
 
-func launchRecoveryRegistry(t *testing.T, base domain.Provider, registeredID string) *provider.Registry {
+func launchRecoveryRegistry(t *testing.T, base *testProvider, registeredID string) *provider.DriverRegistry {
 	t.Helper()
 	path, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return newGenericEvidenceRegistry(t, base, provider.AdapterDescriptor{
+	return fixtureRegistry(t, base, provider.AdapterDescriptor{
 		ID: registeredID, Path: path, Version: "1.0.0", NoAccount: true, Transport: provider.TransportNonInteractive,
 		Args: []string{"-test.run=^$"}, Timeout: 5 * time.Second,
 	})
@@ -128,7 +128,7 @@ func TestProviderLaunchCrashFixture(t *testing.T) {
 	p := &testProvider{runs: make(chan domain.RunRequest, 8)}
 	pkgRoot := filepath.Join(dir, "node_modules", "@openai", "codex")
 	bin := filepath.Join(pkgRoot, "bin", "codex")
-	native := provider.New(map[string]string{"codex": bin}, filepath.Join(dir, "provider"))
+	native := testBuiltinRegistry(t, map[string]string{"codex": bin}, filepath.Join(dir, "provider"))
 	launcher := &crashLaunchProvider{testProvider: p, native: native, stubBoot: os.Getenv("AW_LAUNCH_CRASH_STUB_BOOT")}
 	var adapter domain.Provider = launcher
 	if window == fallbackLaunchWindow {
@@ -316,7 +316,7 @@ func TestProviderLaunchCrashRecovery(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			var crash interruptedLaunch
-			native := provider.New(nil, filepath.Join(dir, "provider"))
+			native := testBuiltinRegistry(t, nil, filepath.Join(dir, "provider"))
 			watcher := crashLaunchProvider{native: native}
 			if _, err := native.LaunchBootID(); err != nil {
 				watcher.stubBoot = launchStubBoot
@@ -350,7 +350,7 @@ func TestProviderLaunchCrashRecovery(t *testing.T) {
 				_ = cmd.Process.Kill()
 				<-exited
 				if crash.Process.PGID > 1 {
-					if state, err := watcher.Inspect(context.Background(), crash.Process); err == nil && state == domain.ProcessMatching {
+					if state, err := watcher.Inspect(context.Background(), "", crash.Process); err == nil && state == domain.ProcessMatching {
 						_ = syscall.Kill(-crash.Process.PGID, syscall.SIGKILL)
 					}
 				}
@@ -415,7 +415,7 @@ func TestProviderLaunchCrashRecovery(t *testing.T) {
 				registry := launchRecoveryRegistry(t, p, registeredID)
 				adapter = registry
 				if tc.changedBoot {
-					adapter = registryWithBootID{Registry: registry, bootID: launcher.replacementBoot}
+					adapter = registryWithBootID{DriverRegistry: registry, bootID: launcher.replacementBoot}
 				}
 			}
 			s, err := platform.New(platform.Config{MessageRouter: testMessageRouter(fixtureDiscussion), DataDir: filepath.Join(dir, "data")}, db, adapter)
@@ -550,7 +550,7 @@ func TestProviderLaunchCrashRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 			waitForLaunchTest(t, func() bool {
-				state, err := launcher.Inspect(ctx, crash.Process)
+				state, err := launcher.Inspect(ctx, "", crash.Process)
 				return err == nil && state == domain.ProcessAbsent
 			})
 			result, err := s.ReconcileAttempt(ctx, crash.Scope.ProjectID, first.Attempt.ID, in, m)

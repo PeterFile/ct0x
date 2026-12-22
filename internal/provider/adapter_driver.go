@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,19 +43,23 @@ func (d AdapterDescriptor) hasMCPToolRoute() bool {
 	return d.Transport == TransportACP && d.Capabilities.MCP
 }
 
-type registeredAdapter struct {
+type adapterDriver struct {
 	AdapterDescriptor
 	file               executableFile
 	executableIdentity string
 	production         *productionAdapter
+
+	mu     sync.Mutex
+	active map[domain.ProcessIdentity]*adapterExecution
+	closed bool
 }
 
-func (d registeredAdapter) selection() domain.ProviderSelection {
+func (d *adapterDriver) boundSelection() domain.ProviderSelection {
 	return domain.ProviderSelection{ID: d.ID, Path: d.Path, Version: d.Version, Transport: string(d.Transport),
 		ExecutableIdentity: d.executableIdentity}
 }
 
-func (d registeredAdapter) install() domain.InstallState {
+func (d *adapterDriver) install() domain.InstallState {
 	file, err := executableStat(d.Path)
 	if errors.Is(err, os.ErrNotExist) {
 		return domain.InstallMissing
@@ -68,21 +71,39 @@ func (d registeredAdapter) install() domain.InstallState {
 	return domain.InstallPresent
 }
 
-func (d registeredAdapter) status() domain.ProviderStatus {
-	sel := d.selection()
-	name := sel.ID
-	if d.production != nil && d.production.displayName != "" {
-		name = d.production.displayName
+func (d *adapterDriver) Spec() domain.DriverSpec {
+	spec := domain.DriverSpec{
+		ID: d.ID, DisplayName: d.ID, Transport: string(d.Transport),
+		Capabilities: domain.DriverCapabilities{
+			GatedLaunch: true, MCPToolRoute: d.hasMCPToolRoute(), Terminal: d.Transport == TransportPTY,
+		},
 	}
-	s := domain.ProviderStatus{ID: sel.ID, Name: name, Path: sel.Path, Transport: sel.Transport,
+	if p := d.production; p != nil {
+		if p.displayName != "" {
+			spec.DisplayName = p.displayName
+		}
+		spec.Capabilities.OrdinaryKernel = (runtime.GOOS == "linux" || runtime.GOOS == "darwin") &&
+			(d.Transport != TransportPTY || p.ptyAgent)
+		spec.Capabilities.Workspace = p.allowWorkspace && d.Transport != TransportPTY
+		spec.Capabilities.Network = p.allowNetwork && d.Transport != TransportPTY
+	} else {
+		spec.Capabilities.Direct = true
+		spec.Capabilities.Workspace = true
+		spec.Capabilities.Network = true
+	}
+	return spec
+}
+
+func (d *adapterDriver) Probe(ctx context.Context) (domain.ProviderStatus, error) {
+	s := domain.ProviderStatus{DriverSpec: d.Spec(), Path: d.Path,
 		Install: d.install(), Account: domain.AccountUnknown, Connectivity: domain.ConnectivityUnchecked,
 		Trust: domain.TrustedLocal, CheckedAt: time.Now().UTC()}
 	if s.Install != domain.InstallPresent {
-		return s
+		return s, ctx.Err()
 	}
-	s.MCPToolRoute = d.hasMCPToolRoute()
+	s.MCPToolRoute = s.Capabilities.MCPToolRoute
 	s.PTYAgent = d.production != nil && d.production.ptyAgent
-	s.Version, s.ExecutableIdentity = sel.Version, sel.ExecutableIdentity
+	s.Version, s.ExecutableIdentity = d.Version, d.executableIdentity
 	switch {
 	case d.production != nil && d.production.openCode != nil:
 		s.Models = modelChoices([]domain.ProviderModel{{ID: openCodeModelPrefix + d.production.openCode.id, IsDefault: true}})
@@ -99,25 +120,7 @@ func (d registeredAdapter) status() domain.ProviderStatus {
 	if d.NoAccount {
 		s.Account = domain.AccountNotRequired
 	}
-	return s
-}
-
-type Registry struct {
-	base            domain.Provider
-	selection       selectionController
-	selected        map[string]registeredAdapter
-	productionRoot  string
-	mu              sync.Mutex
-	active          map[domain.ProcessIdentity]*adapterExecution
-	protectedRoutes *protectedRoutePool
-	closed          bool
-}
-
-type selectionController interface {
-	ProviderInstallations(context.Context) ([]domain.ProviderInstallations, error)
-	BindProviderChoice(context.Context, string, domain.ProviderBinary) (domain.ProviderChoice, error)
-	UseProviderChoices(map[string]domain.ProviderChoice)
-	ProbeProvider(context.Context, string) (domain.ProviderStatus, error)
+	return s, ctx.Err()
 }
 
 type adapterExecution struct {
@@ -136,183 +139,70 @@ type adapterResult struct {
 	promptCacheKeyApplied *bool
 }
 
-var _ domain.GatedLaunchProvider = (*Registry)(nil)
-var _ domain.NativeWorkerInspector = (*Registry)(nil)
-
 var errAdapterCancelRequested = errors.New("已请求取消提供方执行")
 
 func ValidID(id string) bool {
 	return nativeID.MatchString(id)
 }
 
-func NewRegistry(base domain.Provider, selected ...AdapterDescriptor) (*Registry, error) {
-	return newRegistry(base, false, selected...)
+func NewAdapterDriver(d AdapterDescriptor) (AgentDriver, error) {
+	return newAdapterDriver(d, nil)
 }
 
-func newRegistry(base domain.Provider, terminal bool, selected ...AdapterDescriptor) (*Registry, error) {
-	if base == nil {
+func newAdapterDriver(d AdapterDescriptor, production *productionAdapter) (AgentDriver, error) {
+	if !ValidID(d.ID) || !filepath.IsAbs(d.Path) || strings.ContainsRune(d.Path, 0) || d.Timeout <= 0 {
 		return nil, domain.Invalid
 	}
-	selection, _ := base.(selectionController)
-	var reservedIDs []string
-	if reservations, ok := base.(interface{ ReservedProviderIDs() []string }); ok {
-		reservedIDs = reservations.ReservedProviderIDs()
+	if d.Transport != TransportACP && d.Transport != TransportNonInteractive && (d.Transport != TransportPTY || production == nil) {
+		return nil, domain.Invalid
 	}
-	r := &Registry{base: base, selection: selection, selected: make(map[string]registeredAdapter, len(selected)), active: make(map[domain.ProcessIdentity]*adapterExecution)}
-	for _, d := range selected {
-		if !ValidID(d.ID) || !filepath.IsAbs(d.Path) || d.Timeout <= 0 {
-			return nil, domain.Invalid
-		}
-		_, exists := r.selected[d.ID]
-		if exists || slices.Contains(reservedIDs, d.ID) || slices.ContainsFunc(nativeCLIs, func(cli nativeCLI) bool { return cli.id == d.ID }) {
-			return nil, domain.Conflict
-		}
-		if d.Transport != TransportACP && d.Transport != TransportNonInteractive && (d.Transport != TransportPTY || !terminal) {
-			return nil, domain.Invalid
-		}
-		allowed := domain.AdapterCapabilities{MCP: d.hasMCPToolRoute()}
-		if d.Capabilities != allowed {
-			return nil, domain.Invalid
-		}
-		d.Args, d.Env = slices.Clone(d.Args), slices.Clone(d.Env)
-		adapter := registeredAdapter{AdapterDescriptor: d}
-		if file, err := executableStat(d.Path); err == nil && file.mode&unix.S_IFMT == unix.S_IFREG && file.mode&0111 != 0 {
-			adapter.file = file
-			adapter.executableIdentity = file.fingerprint()
-		}
-		r.selected[d.ID] = adapter
+	if d.Capabilities != (domain.AdapterCapabilities{MCP: d.hasMCPToolRoute()}) {
+		return nil, domain.Invalid
 	}
-	return r, nil
+	d.Args, d.Env = slices.Clone(d.Args), slices.Clone(d.Env)
+	driver := &adapterDriver{
+		AdapterDescriptor: d, production: production,
+		active: make(map[domain.ProcessIdentity]*adapterExecution),
+	}
+	if file, err := executableStat(d.Path); err == nil && file.mode&unix.S_IFMT == unix.S_IFREG && file.mode&0111 != 0 {
+		driver.file = file
+		driver.executableIdentity = file.fingerprint()
+	}
+	if production != nil {
+		driver.bindProductionExecutable()
+	}
+	if d.Transport == TransportPTY {
+		return &terminalAdapterDriver{driver}, nil
+	}
+	return driver, nil
 }
 
-func (r *Registry) Probe(ctx context.Context) ([]domain.ProviderStatus, error) {
-	statuses, err := r.base.Probe(ctx)
-	if err != nil || len(r.selected) == 0 {
-		return statuses, err
+func (d *adapterDriver) Inspect(ctx context.Context, id domain.ProcessIdentity) (domain.ProcessState, error) {
+	state, err := inspectProcess(ctx, id)
+	if err == nil && state == domain.ProcessAbsent && d.production != nil {
+		state, err = inspectSandboxMarkers(ctx, d.production.root, id)
 	}
-	out := make([]domain.ProviderStatus, 0, len(statuses)+len(r.selected))
-	for _, status := range statuses {
-		if _, registered := r.selected[status.ID]; !registered {
-			out = append(out, status)
-		}
-	}
-	for _, id := range slices.Sorted(maps.Keys(r.selected)) {
-		out = append(out, r.selected[id].status())
-	}
-	return out, ctx.Err()
-}
-
-func (r *Registry) ProviderInstallations(ctx context.Context) ([]domain.ProviderInstallations, error) {
-	if r.selection == nil {
-		return []domain.ProviderInstallations{}, nil
-	}
-	return r.selection.ProviderInstallations(ctx)
-}
-
-func (r *Registry) BindProviderChoice(ctx context.Context, id string, choice domain.ProviderBinary) (domain.ProviderChoice, error) {
-	if _, ok := r.selected[id]; ok {
-		return domain.ProviderChoice{}, domain.Invalid
-	}
-	if r.selection == nil {
-		return domain.ProviderChoice{}, domain.Unavailable
-	}
-	return r.selection.BindProviderChoice(ctx, id, choice)
-}
-
-func (r *Registry) UseProviderChoices(choices map[string]domain.ProviderChoice) {
-	if r.selection != nil {
-		r.selection.UseProviderChoices(choices)
-	}
-}
-
-func (r *Registry) UsePiModel(model domain.PiModel) {
-	if base, ok := r.selection.(interface{ UsePiModel(domain.PiModel) }); ok {
-		base.UsePiModel(model)
-	}
-}
-
-func (r *Registry) ProbeProvider(ctx context.Context, id string) (domain.ProviderStatus, error) {
-	if d, ok := r.selected[id]; ok {
-		return d.status(), ctx.Err()
-	}
-	if r.selection == nil {
-		return domain.ProviderStatus{}, domain.Unavailable
-	}
-	return r.selection.ProbeProvider(ctx, id)
-}
-
-func (r *Registry) PrepareNativeCapability(ctx context.Context, selection domain.ProviderSelection) (*domain.NativeExecutionReadiness, error) {
-	if _, registered := r.selected[selection.ID]; registered {
-		return nil, nil
-	}
-	if base, ok := r.base.(domain.NativeCapabilityPreparer); ok {
-		return base.PrepareNativeCapability(ctx, selection)
-	}
-	return nil, nil
-}
-
-func (r *Registry) AlternateModelCandidate(selection domain.ProviderSelection) func(string) bool {
-	if _, registered := r.selected[selection.ID]; registered {
-		return nil
-	}
-	if base, ok := r.base.(domain.ModelAccountProvider); ok {
-		return base.AlternateModelCandidate(selection)
-	}
-	return nil
-}
-
-func (r *Registry) Compact(ctx context.Context, req domain.RunRequest) (domain.CompactionReceipt, error) {
-	if _, ok := r.selected[req.ProviderID]; ok {
-		return domain.CompactionReceipt{State: domain.CompactionFailed, NativeSessionID: req.NativeSessionID, Reason: "所选传输不支持会话压缩"}, domain.Unavailable
-	}
-	req.OrdinaryKernel = r.OrdinaryKernelRun(req.ProviderID) && req.NativeScope == nil
-	return r.base.Compact(ctx, req)
-}
-
-func (r *Registry) LaunchBootID() (string, error) {
-	return bootIdentity()
-}
-
-func (r *Registry) GatesLaunch(id string) bool {
-	if _, registered := r.selected[id]; registered {
-		return true
-	}
-	base, ok := r.base.(domain.GatedLaunchProvider)
-	return ok && base.GatesLaunch(id)
-}
-
-func (r *Registry) InspectNativeWorker(ctx context.Context, identity domain.NativeWorkerIdentity) (domain.ProcessState, error) {
-	if base, ok := r.base.(domain.NativeWorkerInspector); ok {
-		return base.InspectNativeWorker(ctx, identity)
-	}
-	return "", domain.Unavailable
-}
-
-func (r *Registry) Inspect(ctx context.Context, id domain.ProcessIdentity) (domain.ProcessState, error) {
-	state, err := r.base.Inspect(ctx, id)
 	if err == nil && state == domain.ProcessAbsent {
-		state, err = r.inspectSandboxProcess(ctx, id, "opencode")
-		if err == nil && state == domain.ProcessAbsent {
-			state, err = r.inspectSandboxProcess(ctx, id, "pty")
-		}
-		if err == nil && state == domain.ProcessAbsent {
-			r.forget(id)
-		}
+		d.forget(id)
 	}
 	return state, err
 }
 
-func (r *Registry) Cancel(ctx context.Context, id domain.ProcessIdentity, claimToken string) error {
+func (d *adapterDriver) Cancel(ctx context.Context, id domain.ProcessIdentity, claimToken string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	r.mu.Lock()
-	run := r.active[id]
+	d.mu.Lock()
+	run := d.active[id]
 	if run == nil {
-		r.mu.Unlock()
-		return r.base.Cancel(ctx, id, claimToken)
+		d.mu.Unlock()
+		state, err := d.Inspect(ctx, id)
+		if err != nil || state == domain.ProcessAbsent {
+			return err
+		}
+		return domain.PreconditionFailed
 	}
-	defer r.mu.Unlock()
+	defer d.mu.Unlock()
 	if run.claim != sha256.Sum256([]byte(claimToken)) {
 		return domain.PreconditionFailed
 	}
@@ -322,30 +212,22 @@ func (r *Registry) Cancel(ctx context.Context, id domain.ProcessIdentity, claimT
 	return nil
 }
 
-func (r *Registry) Close() error {
-	r.mu.Lock()
-	r.closed = true
-	for _, run := range r.active {
+func (d *adapterDriver) Close() error {
+	d.mu.Lock()
+	d.closed = true
+	for _, run := range d.active {
 		if !cancelRequested(run.cancel) {
 			close(run.cancel)
 		}
 	}
-	routes := r.protectedRoutes
-	r.mu.Unlock()
-	var routeErr error
-	if routes != nil {
-		routeErr = routes.close()
-	}
-	if base, ok := r.base.(interface{ Close() error }); ok {
-		return errors.Join(routeErr, base.Close())
-	}
-	return routeErr
+	d.mu.Unlock()
+	return nil
 }
 
-func (r *Registry) forget(id domain.ProcessIdentity) {
-	r.mu.Lock()
-	delete(r.active, id)
-	r.mu.Unlock()
+func (d *adapterDriver) forget(id domain.ProcessIdentity) {
+	d.mu.Lock()
+	delete(d.active, id)
+	d.mu.Unlock()
 }
 
 func cancelRequested(cancel <-chan struct{}) bool {
@@ -357,34 +239,13 @@ func cancelRequested(cancel <-chan struct{}) bool {
 	}
 }
 
-func (r *Registry) OrdinaryKernelRun(id string) bool {
-	if r.productionRoot == "" || (runtime.GOOS != "linux" && runtime.GOOS != "darwin") {
-		return false
-	}
-	if _, builtin := r.base.(*Provider); !builtin {
-		return false
-	}
-	if d, registered := r.selected[id]; registered {
-		return d.production != nil && (d.Transport != TransportPTY || d.production.ptyAgent)
-	}
-	return false
-}
-
-func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
-	d, ok := r.selected[req.ProviderID]
-	if !ok {
-		req.OrdinaryKernel = r.OrdinaryKernelRun(req.ProviderID) && req.NativeScope == nil
-		return r.base.Run(ctx, req, event)
-	}
+func (d *adapterDriver) Run(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 	receipt := domain.ExecutionReceipt{State: domain.RunNotStarted}
-	if hasNamedAccount(req) {
-		return receipt, domain.Problem{Code: domain.Unavailable, Message: "此适配器不支持指定账号"}
-	}
-	if d.Transport == TransportPTY && (d.production == nil || !d.production.ptyAgent) {
+	if d.Transport == TransportPTY && !d.production.ptyAgent {
 		return receipt, domain.Problem{Code: domain.Unavailable, Message: "终端适配器只接受本地用户的人工终端操作"}
 	}
 	if req.SessionID == "" || req.ClaimToken == "" || req.Prompt == "" || event == nil || !filepath.IsAbs(req.CWD) ||
-		req.NativeSessionID != "" || req.NativeScope != nil || req.WorktreeVolume != nil ||
+		req.NativeScope != nil || req.WorktreeVolume != nil ||
 		(req.Trust != "" && req.Trust != domain.TrustedLocal) ||
 		(req.NetworkMode != "" && !req.NetworkMode.Valid()) {
 		return receipt, domain.Invalid
@@ -400,7 +261,7 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 		}
 	}
 	if d.Transport == TransportPTY {
-		return r.runPTYAgent(ctx, d, req, event)
+		return d.runPTYAgent(ctx, req, event)
 	}
 	var openCodeModel string
 	if d.production != nil && d.production.openCode != nil {
@@ -428,7 +289,7 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 	if err := checkExecutable(); err != nil {
 		return receipt, err
 	}
-	selection := d.selection()
+	selection := d.boundSelection()
 	var cmd *exec.Cmd
 	var cleanup func()
 	var launch *openCodeLaunch
@@ -477,13 +338,13 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 				return err
 			}
 		}
-		r.mu.Lock()
-		if r.closed {
-			r.mu.Unlock()
+		d.mu.Lock()
+		if d.closed {
+			d.mu.Unlock()
 			return domain.Unavailable
 		}
-		receipt.Process, r.active[id] = id, run
-		r.mu.Unlock()
+		receipt.Process, d.active[id] = id, run
+		d.mu.Unlock()
 		if err := event(domain.ProviderEvent{Process: &id, Selection: selection}); err != nil {
 			return err
 		}
@@ -493,7 +354,7 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 		return checkExecutable()
 	})
 	if err != nil {
-		r.forget(receipt.Process)
+		d.forget(receipt.Process)
 		if errors.Is(err, errAdapterCancelRequested) {
 			now := time.Now().UTC()
 			receipt.State, receipt.FinishedAt = domain.RunAborted, &now
@@ -508,11 +369,11 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 	if launch != nil {
 		err := launch.arm(ctx, receipt.Process)
 		if err == nil {
-			r.mu.Lock()
+			d.mu.Lock()
 			switch {
 			case cancelRequested(run.cancel):
 				err = errAdapterCancelRequested
-			case r.closed:
+			case d.closed:
 				err = domain.Unavailable
 			default:
 				err = ctx.Err()
@@ -520,14 +381,14 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 					err = launch.fence.Permit()
 				}
 			}
-			r.mu.Unlock()
+			d.mu.Unlock()
 		}
 		if err != nil {
 			drained := launch.drained()
 			_ = launch.fence.Close()
 			_, absent, _ := w.finish(nil)
 			if drained && absent {
-				r.forget(receipt.Process)
+				d.forget(receipt.Process)
 				cleanup()
 				if errors.Is(err, errAdapterCancelRequested) {
 					now := time.Now().UTC()
@@ -540,12 +401,12 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 		}
 	} else if fence != nil {
 		err := fence.armAndPermit(ctx, func() error {
-			r.mu.Lock()
-			defer r.mu.Unlock()
+			d.mu.Lock()
+			defer d.mu.Unlock()
 			switch {
 			case cancelRequested(run.cancel):
 				return errAdapterCancelRequested
-			case r.closed:
+			case d.closed:
 				return domain.Unavailable
 			default:
 				return ctx.Err()
@@ -556,7 +417,7 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 			fence.close()
 			_, absent, _ := w.finish(nil)
 			if drained && absent {
-				r.forget(receipt.Process)
+				d.forget(receipt.Process)
 				cleanup()
 				if errors.Is(err, errAdapterCancelRequested) {
 					now := time.Now().UTC()
@@ -604,7 +465,7 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 		absent = absent && drained
 	}
 	if absent {
-		r.forget(receipt.Process)
+		d.forget(receipt.Process)
 		cleanup()
 	}
 	receipt.State, receipt.Reason = domain.RunUnknown, "提供方未返回可核验的终态，需对账"

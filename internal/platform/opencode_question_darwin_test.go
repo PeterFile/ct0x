@@ -18,7 +18,7 @@ import (
 )
 
 type openCodeQuestionRunner struct {
-	*provider.Provider
+	*provider.DriverRegistry
 }
 
 func (r openCodeQuestionRunner) Probe(ctx context.Context) ([]domain.ProviderStatus, error) {
@@ -107,8 +107,8 @@ func openCodeQuestionRoundTrip(t *testing.T, mode string) {
 		t.Fatal(err)
 	}
 
-	runner := openCodeQuestionRunner{provider.New(nil, t.TempDir())}
-	s, _ := prepareGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, runner))
+	runner := openCodeQuestionRunner{testBuiltinRegistry(t, nil, t.TempDir())}
+	s, _ := prepareGenericEvidenceService(t, root, runner)
 	f, owner := genericEvidenceMember(t, s, "opencode")
 	member := owner.MemberInput
 	member.Tools = []domain.ToolName{domain.ToolProposeTaskDecision}

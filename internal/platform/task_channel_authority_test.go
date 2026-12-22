@@ -305,15 +305,21 @@ type csvProvider struct {
 }
 
 func (*csvProvider) Probe(context.Context) ([]domain.ProviderStatus, error) {
-	return []domain.ProviderStatus{{ID: "csv-fixture", Path: "/csv-fixture", Version: "1", Install: domain.InstallPresent,
-		Account: domain.AccountLoggedIn, MCPToolRoute: true}}, nil
+	return []domain.ProviderStatus{{
+		DriverSpec:   domain.DriverSpec{ID: "csv-fixture"},
+		Path:         "/csv-fixture",
+		Version:      "1",
+		Install:      domain.InstallPresent,
+		Account:      domain.AccountLoggedIn,
+		MCPToolRoute: true,
+	}}, nil
 }
 
 func (p *csvProvider) Run(ctx context.Context, req domain.RunRequest, events func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 	return p.run(ctx, req, events)
 }
 
-func (*csvProvider) Inspect(context.Context, domain.ProcessIdentity) (domain.ProcessState, error) {
+func (*csvProvider) Inspect(context.Context, string, domain.ProcessIdentity) (domain.ProcessState, error) {
 	return domain.ProcessMatching, nil
 }
 
@@ -321,7 +327,7 @@ func (*csvProvider) Compact(context.Context, domain.RunRequest) (domain.Compacti
 	return domain.CompactionReceipt{}, domain.Unavailable
 }
 
-func (*csvProvider) Cancel(context.Context, domain.ProcessIdentity, string) error { return nil }
+func (*csvProvider) Cancel(context.Context, string, domain.ProcessIdentity, string) error { return nil }
 
 type csvFixture struct {
 	ctx   context.Context

@@ -20,13 +20,13 @@ export function TerminalRuns({ context, write }: { context: PanelContext; write:
   const [selected, select] = useState<string>();
   const [observed, observe] = useState<TerminalRun>();
   const main = useRef<HTMLElement>(null);
-  const providers = catalog.data?.filter(provider => provider.transport === "pty") ?? [];
+  const providers = catalog.data?.filter(provider => provider.capabilities.terminal) ?? [];
   const options = providers.filter(provider => provider.install === "installed")
-    .map(provider => [provider.id, provider.name] as const);
+    .map(provider => [provider.id, provider.display_name] as const);
   const items = (runs.data ?? []).map(run => observed?.id === run.id ? latestTerminal(run, observed) : run);
   if (observed && !items.some(item => item.id === observed.id)) items.unshift(observed);
   const viewed = items.find(item => item.id === selected) ?? items.find(item => !terminalFinished(item)) ?? items[0];
-  const name = (run: TerminalRun) => providers.find(provider => provider.id === run.provider_id)?.name ?? "终端程序";
+  const name = (run: TerminalRun) => providers.find(provider => provider.id === run.provider_id)?.display_name ?? "终端程序";
   const url = viewed ? `${path}/${id(viewed.id)}` : "";
 
   async function start(data: FormData) {

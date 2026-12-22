@@ -20,7 +20,7 @@ func assertRetiredLaunchRejected(t *testing.T, transport domain.Provider, req do
 
 func TestRetiredNativeExecutionRejectsVerifierAddress(t *testing.T) {
 	dir := t.TempDir()
-	p := New(map[string]string{"pi": "/missing/pi", "codex": "/missing/codex"}, dir)
+	p := testRegistry(t, map[string]string{"pi": "/missing/pi", "codex": "/missing/codex"}, dir)
 	for _, id := range []string{"codex", "pi"} {
 		for _, mode := range []domain.NetworkMode{"", domain.NetworkPublicEgress} {
 			req := domain.RunRequest{ProviderID: id, CWD: dir, SessionID: "fixture", ClaimToken: "fixture", Prompt: "test",

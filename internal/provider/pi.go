@@ -66,11 +66,11 @@ func (b *executableBinding) alternateModel(ref string) domain.PiModel {
 	return alternate
 }
 
-func (p *Provider) AlternateModelCandidate(selection domain.ProviderSelection) func(string) bool {
-	if selection.ID != "pi" || !selection.Bound() {
+func (p *piDriver) AlternateModelCandidate(selection domain.ProviderSelection) func(string) bool {
+	if selection.ID != p.spec.ID || !selection.Bound() {
 		return nil
 	}
-	binding, _ := p.observedExecutable(selection.ID)
+	binding, _ := p.observedExecutable()
 	if binding == nil || binding.selection != selection || binding.piAccount.source == "" {
 		return nil
 	}
@@ -102,20 +102,19 @@ func (b *executableBinding) piAccountModel(ctx context.Context, ref string) (dom
 	return model, nil
 }
 
-func (p *Provider) UsePiModel(model domain.PiModel) {
+func (p *piDriver) ConfigureConnection(model domain.PiModel) {
 	p.bindingMu.Lock()
 	defer p.bindingMu.Unlock()
 	if p.piModel == model {
 		return
 	}
 	p.piModel = model
-	if p.observed == nil {
-		p.observed = make(map[string]*executableBinding)
-	}
-	p.observed["pi"] = nil
+	p.probed = true
+	p.observed = nil
+	p.piRouteBinding, p.piRoute = nil, nil
 }
 
-func (p *Provider) piModelChoice() domain.PiModel {
+func (p *piDriver) piModelChoice() domain.PiModel {
 	p.bindingMu.Lock()
 	defer p.bindingMu.Unlock()
 	return p.piModel
@@ -202,7 +201,7 @@ func stagePiPackages(source, profile string) error {
 	return os.WriteFile(filepath.Join(npm, "package.json"), data, 0600)
 }
 
-func (p *Provider) piCommand(run *piRun, req domain.RunRequest, account piAccountBinding, binding string) (*exec.Cmd, error) {
+func (p *piDriver) piCommand(run *piRun, req domain.RunRequest, account piAccountBinding, binding string) (*exec.Cmd, error) {
 	path, dir := run.scope.binary.Path, run.dir
 	profile := filepath.Join(dir, "profile")
 	if err := os.Mkdir(profile, 0700); err != nil {

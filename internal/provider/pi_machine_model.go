@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -18,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 	"golang.org/x/sys/unix"
 )
@@ -84,17 +86,88 @@ func pinPiMachineCredential(path string) (piMachineCredential, error) {
 	return piMachineCredential{file: file, digest: [sha256.Size]byte(hash.Sum(nil))}, nil
 }
 
-func (p *Provider) machinePiChoice() domain.PiModel {
+type piMachineOptions struct {
+	dial    nativeModelDial
+	modelCA []byte
+}
+
+func (p *piDriver) MachineModelPriority() int {
+	if p.machinePiChoice().Valid() {
+		return 2
+	}
+	return 0
+}
+
+func (p *piDriver) RunMachineModel(ctx context.Context, req MachineModelRequest) (MachineModelReply, error) {
+	reply := MachineModelReply{State: domain.CompactionFailed}
+	plan, current, err := p.selectPiMachinePlan(p.machinePiChoice())
+	switch req.Purpose {
+	case MachineModelRoute:
+		if err == nil {
+			reply, err = p.routes.run(ctx, req, piProtectedRoute(plan, current, req, p.machineOptions))
+		}
+		reply.ObserveRoute = func(outcome error) { p.recordPiRoute(plan.binding, outcome) }
+		if errors.Is(err, piStructuredUnavailable) {
+			err = errors.Join(err, routeproposal.ErrUnsupported)
+		}
+		return reply, err
+	case MachineModelSummary:
+		if err != nil {
+			return reply, err
+		}
+		return runPiMachineModel(ctx, plan, current, req, p.machineOptions)
+	default:
+		return reply, domain.Invalid
+	}
+}
+
+func (p *piDriver) ConnectionObservation(status domain.ProviderStatus) *domain.PiRouteObservation {
 	p.bindingMu.Lock()
 	defer p.bindingMu.Unlock()
-	if b := p.observed["pi"]; !p.piModel.Valid() && b != nil && strings.HasPrefix(b.piAccount.baseURL, "http://") {
+	b := p.observed
+	if b == nil || p.piRouteBinding != b || b.selection != status.Selection() ||
+		b.piAccount.model != status.PiResolvedModel || b.piAccount.revision() != status.PiConfigRevision {
+		return nil
+	}
+	return p.piRoute
+}
+
+func (p *piDriver) recordPiRoute(b *executableBinding, err error) {
+	if b == nil || errors.Is(err, context.Canceled) {
+		return
+	}
+	result := &domain.PiRouteObservation{ObservedAt: time.Now().UTC()}
+	if err != nil {
+		result.Reason = "Pi 后台选人未通过核验，仍可由默认或指定成员接话"
+		var problem domain.Problem
+		if errors.As(err, &problem) {
+			switch problem.Message {
+			case piAccountUnavailable.Message, piStructuredUnavailable.Message, piUnreachable.Message, piServiceUnknown.Message, piConfigChanged.Message, piEndpointDenied.Message, piModelMismatch.Message, piServiceRejected.Message:
+				result.Reason = problem.Message
+			}
+		} else if errors.Is(err, routeproposal.ErrInvalidProposal) || errors.Is(err, errProtectedModelOutput) {
+			result.Reason = "所选模型未返回有效的结构化选人结果"
+		}
+	}
+	p.bindingMu.Lock()
+	defer p.bindingMu.Unlock()
+	if p.observed == b {
+		p.piRouteBinding = b
+		p.piRoute = result
+	}
+}
+
+func (p *piDriver) machinePiChoice() domain.PiModel {
+	p.bindingMu.Lock()
+	defer p.bindingMu.Unlock()
+	if b := p.observed; !p.piModel.Valid() && b != nil && strings.HasPrefix(b.piAccount.baseURL, "http://") {
 		return b.piAccount.model
 	}
 	return p.piModel
 }
 
-func (p *Provider) selectPiMachinePlan(choice domain.PiModel) (piMachinePlan, func() bool, error) {
-	binding, _ := p.observedExecutable("pi")
+func (p *piDriver) selectPiMachinePlan(choice domain.PiModel) (piMachinePlan, func() bool, error) {
+	binding, _ := p.observedExecutable()
 	if binding == nil || !binding.accountReady {
 		return piMachinePlan{binding: binding}, nil, piAccountUnavailable
 	}
@@ -109,20 +182,20 @@ func (p *Provider) selectPiMachinePlan(choice domain.PiModel) (piMachinePlan, fu
 		return plan, nil, err
 	}
 	current := func() bool {
-		observed, _ := p.observedExecutable("pi")
+		observed, _ := p.observedExecutable()
 		return observed == plan.binding && p.machinePiChoice() == choice && plan.current()
 	}
 	return plan, current, nil
 }
 
-func runPiMachineModel(ctx context.Context, plan piMachinePlan, current func() bool, req protectedModelRequest,
-	options piMachineOptions) (reply machineModelReply, err error) {
-	reply.state = domain.CompactionFailed
+func runPiMachineModel(ctx context.Context, plan piMachinePlan, current func() bool, req MachineModelRequest,
+	options piMachineOptions) (reply MachineModelReply, err error) {
+	reply.State = domain.CompactionFailed
 	launch, err := preparePiMachineProcess(ctx, ctx, plan, current, req, options)
 	if err != nil {
 		return reply, err
 	}
-	w, err := startWire(ctx, launch.command, plan.binding.launchGate(req.bind))
+	w, err := startWire(ctx, launch.command, plan.binding.launchGate(req.Bind))
 	if err != nil {
 		launch.release(true)
 		return reply, err
@@ -134,12 +207,12 @@ func runPiMachineModel(ctx context.Context, plan piMachinePlan, current func() b
 		_, absent, _ := w.finish(nil)
 		launch.release(absent)
 		if !absent {
-			if reply.provider != "" {
-				reply.state = domain.CompactionRequested
+			if reply.Dispatched {
+				reply.State = domain.CompactionRequested
 			}
 			err = protocolError
 		} else {
-			reply.process = w.identity
+			reply.Process = w.identity
 		}
 	}()
 	reply, err = exchangePiMachineModel(w, plan, current, req)
@@ -149,20 +222,20 @@ func runPiMachineModel(ctx context.Context, plan piMachinePlan, current func() b
 	return reply, err
 }
 
-func piProtectedRoute(plan piMachinePlan, current func() bool, req protectedModelRequest, options piMachineOptions) protectedRouteSetup {
+func piProtectedRoute(plan piMachinePlan, current func() bool, req MachineModelRequest, options piMachineOptions) protectedRouteSetup {
 	config := sha256.New()
-	for _, value := range []string{req.instructions, req.developer, string(req.schema)} {
+	for _, value := range []string{req.Instructions, req.Developer, string(req.Schema)} {
 		fmt.Fprintf(config, "%d:%s", len(value), value)
 	}
 	return protectedRouteSetup{
-		key: protectedRouteKey{provider: "pi", config: [sha256.Size]byte(config.Sum(nil))},
+		key: [sha256.Size]byte(config.Sum(nil)),
 		prepare: func(lifetime, call context.Context) (routeLaunch, error) {
 			return preparePiMachineProcess(call, lifetime, plan, current, req, options)
 		},
 		bind: plan.binding.launchGate(nil),
 		connect: func(w *wire, _ string) (protectedRouteCall, error) {
 			session := ""
-			return func(req protectedModelRequest) (machineModelReply, bool, error) {
+			return func(req MachineModelRequest) (MachineModelReply, bool, error) {
 				reply, err := exchangePiMachineSession(w, plan, current, req, &session)
 				if w.ctx.Err() != nil {
 					w.killGroup()
@@ -274,9 +347,9 @@ func (plan piMachinePlan) egressDestination(req *http.Request) string {
 	return ""
 }
 
-func piMachineModelConfig(plan piMachinePlan, req protectedModelRequest) ([]byte, error) {
+func piMachineModelConfig(plan piMachinePlan, req MachineModelRequest) ([]byte, error) {
 	var schema map[string]json.RawMessage
-	if json.Unmarshal(req.schema, &schema) != nil || schema == nil {
+	if json.Unmarshal(req.Schema, &schema) != nil || schema == nil {
 		return nil, domain.Invalid
 	}
 	delete(schema, "$schema")
@@ -287,10 +360,10 @@ func piMachineModelConfig(plan piMachinePlan, req protectedModelRequest) ([]byte
 	return json.Marshal(map[string]any{"providers": map[string]piMachineSettings{plan.model.Provider: plan.settings}})
 }
 
-func piMachineRPCArgs(plan piMachinePlan, req protectedModelRequest) []string {
-	systemPrompt := req.instructions + "\n" + req.developer
-	if plan.builtinCatalog && len(req.schema) > 0 {
-		systemPrompt += "\nReturn only a JSON object matching this JSON Schema, without commentary or code fences.\n" + string(req.schema)
+func piMachineRPCArgs(plan piMachinePlan, req MachineModelRequest) []string {
+	systemPrompt := req.Instructions + "\n" + req.Developer
+	if plan.builtinCatalog && len(req.Schema) > 0 {
+		systemPrompt += "\nReturn only a JSON object matching this JSON Schema, without commentary or code fences.\n" + string(req.Schema)
 	}
 	return []string{"--mode", "rpc", "--no-session", "--provider", plan.model.Provider, "--model", plan.model.Model,
 		"--system-prompt", systemPrompt,
@@ -318,14 +391,14 @@ type piMachineFrame struct {
 	}
 }
 
-func exchangePiMachineModel(w *wire, plan piMachinePlan, current func() bool, req protectedModelRequest) (machineModelReply, error) {
+func exchangePiMachineModel(w *wire, plan piMachinePlan, current func() bool, req MachineModelRequest) (MachineModelReply, error) {
 	session := ""
 	return exchangePiMachineSession(w, plan, current, req, &session)
 }
 
 func exchangePiMachineSession(w *wire, plan piMachinePlan, current func() bool,
-	req protectedModelRequest, session *string) (reply machineModelReply, err error) {
-	reply = machineModelReply{state: domain.CompactionFailed}
+	req MachineModelRequest, session *string) (reply MachineModelReply, err error) {
+	reply = MachineModelReply{State: domain.CompactionFailed}
 	if *session != "" {
 		data, err := piResponse(w, "new_session", map[string]any{})
 		var reset struct{ Cancelled *bool }
@@ -359,7 +432,7 @@ func exchangePiMachineSession(w *wire, plan piMachinePlan, current func() bool,
 	if !current() {
 		return reply, domain.Unavailable
 	}
-	reply.provider, reply.model, reply.state = "pi", plan.model.Provider+"/"+plan.model.Model, domain.CompactionRequested
+	reply.Dispatched, reply.Model, reply.State = true, plan.model.Provider+"/"+plan.model.Model, domain.CompactionRequested
 	if gateway := plan.local; gateway != nil {
 		gateway.verified.Store(false)
 		gateway.failure.Store(nil)
@@ -367,19 +440,19 @@ func exchangePiMachineSession(w *wire, plan piMachinePlan, current func() bool,
 		defer func() {
 			gateway.active.Store(false)
 			if failure := gateway.failure.Load(); failure != nil {
-				reply.text = ""
+				reply.Text = ""
 				err = *failure
 			} else if err == nil && !gateway.verified.Load() {
-				reply.text = ""
+				reply.Text = ""
 				err = piModelMismatch
 			}
-			if err != nil && reply.state == domain.CompactionCompleted {
-				reply.state = domain.CompactionFailed
+			if err != nil && reply.State == domain.CompactionCompleted {
+				reply.State = domain.CompactionFailed
 			}
 		}()
 	}
 	queryID := "machine-query-" + state.SessionID
-	if err := w.send(map[string]string{"id": queryID, "type": "prompt", "message": req.prompt}); err != nil {
+	if err := w.send(map[string]string{"id": queryID, "type": "prompt", "message": req.Prompt}); err != nil {
 		return reply, err
 	}
 	var terminal *piMachineFrame
@@ -396,7 +469,7 @@ func exchangePiMachineSession(w *wire, plan piMachinePlan, current func() bool,
 			}
 			if !*frame.Success {
 				if !observed && terminal == nil {
-					reply.state = domain.CompactionFailed
+					reply.State = domain.CompactionFailed
 				}
 				return reply, piRejected
 			}
@@ -417,7 +490,7 @@ func exchangePiMachineSession(w *wire, plan piMachinePlan, current func() bool,
 				return reply, protocolError
 			}
 			if *frame.Aborted {
-				reply.state = domain.CompactionFailed
+				reply.State = domain.CompactionFailed
 				return reply, domain.Unavailable
 			}
 			settled = true
@@ -426,7 +499,7 @@ func exchangePiMachineSession(w *wire, plan piMachinePlan, current func() bool,
 			return reply, protocolError
 		}
 	}
-	reply.state = domain.CompactionFailed
+	reply.State = domain.CompactionFailed
 	if !current() {
 		return reply, domain.Unavailable
 	}
@@ -454,20 +527,20 @@ func exchangePiMachineSession(w *wire, plan piMachinePlan, current func() bool,
 				return reply, errProtectedModelOutput
 			}
 			sawAssistant = true
-			reply.text = texts[0]
-			if u := message.Usage; req.account && u != nil && u.Input != nil && u.CacheRead != nil && u.CacheWrite != nil && u.Output != nil &&
+			reply.Text = texts[0]
+			if u := message.Usage; req.Purpose == MachineModelSummary && u != nil && u.Input != nil && u.CacheRead != nil && u.CacheWrite != nil && u.Output != nil &&
 				*u.Input >= 0 && *u.CacheRead >= 0 && *u.CacheWrite >= 0 && *u.Output >= 0 &&
 				*u.Input <= math.MaxInt64-*u.CacheRead && *u.Input+*u.CacheRead <= math.MaxInt64-*u.CacheWrite {
-				reply.accounting = &domain.InferenceAccounting{Usage: &domain.Usage{InputTokens: *u.Input + *u.CacheRead + *u.CacheWrite,
+				reply.Accounting = &domain.InferenceAccounting{Usage: &domain.Usage{InputTokens: *u.Input + *u.CacheRead + *u.CacheWrite,
 					CacheReadTokens: *u.CacheRead, OutputTokens: *u.Output}, CacheWriteTokens: u.CacheWrite, Complete: true}
 			}
 		default:
 			return reply, protocolError
 		}
 	}
-	if strings.TrimSpace(reply.text) == "" || len(reply.text) > req.maxOutput || !utf8.ValidString(reply.text) {
+	if strings.TrimSpace(reply.Text) == "" || len(reply.Text) > req.MaxOutput || !utf8.ValidString(reply.Text) {
 		return reply, errProtectedModelOutput
 	}
-	reply.state = domain.CompactionCompleted
+	reply.State = domain.CompactionCompleted
 	return reply, nil
 }

@@ -66,28 +66,16 @@ func (p productionAdapter) checkFormat(file *os.File) bool {
 	return offlineExecutableFormat(file)
 }
 
-func NewProductionRegistry(base domain.Provider, runtimeDir, config string) (*Registry, error) {
-	if !filepath.IsAbs(runtimeDir) {
-		return nil, domain.Invalid
-	}
+func (r *DriverRegistry) registerAdapters(paths map[string]string, offlineDir, config string) error {
 	if len(config) > maxProductionAdapterConfig {
-		return nil, domain.Invalid
-	}
-	var paths map[string]string
-	if native, ok := base.(*Provider); ok {
-		if native == nil {
-			return nil, domain.Invalid
-		}
-		paths = native.paths
+		return domain.Invalid
 	}
 	var entries []json.RawMessage
 	if config != "" {
 		if err := json.Unmarshal([]byte(config), &entries); err != nil || entries == nil || len(entries) > maxProductionAdapters {
-			return nil, domain.Invalid
+			return domain.Invalid
 		}
 	}
-	descriptors := make([]AdapterDescriptor, 0, len(entries))
-	policies := make(map[string]productionAdapter, len(entries))
 	for _, raw := range entries {
 		var descriptor AdapterDescriptor
 		var name, checksum, profile, modelEndpoint, modelID string
@@ -98,20 +86,20 @@ func NewProductionRegistry(base domain.Provider, runtimeDir, config string) (*Re
 			"model_endpoint": &modelEndpoint, "model_id": &modelID,
 			"workspace": &allowWorkspace, "mcp": &allowMCP, "network": &allowNetwork,
 		}, false); err != nil {
-			return nil, domain.Invalid
+			return domain.Invalid
 		}
 		if path, ok := paths[descriptor.ID]; ok {
 			descriptor.Path = path
 		}
 		if !filepath.IsAbs(descriptor.Path) || strings.ContainsRune(descriptor.Path, '\x00') {
-			return nil, domain.Invalid
+			return domain.Invalid
 		}
 		if allowMCP && descriptor.Transport != TransportACP {
-			return nil, domain.Invalid
+			return domain.Invalid
 		}
 		canonical, err := filepath.EvalSymlinks(descriptor.Path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, domain.Invalid
+			return domain.Invalid
 		}
 		if err == nil {
 			descriptor.Path = canonical
@@ -121,10 +109,10 @@ func NewProductionRegistry(base domain.Provider, runtimeDir, config string) (*Re
 		}
 		if descriptor.Version == "" || len(descriptor.Version) > 64 || strings.ContainsAny(descriptor.Version, "\x00\r\n") ||
 			strings.TrimSpace(descriptor.Version) != descriptor.Version {
-			return nil, domain.Invalid
+			return domain.Invalid
 		}
 		policy := productionAdapter{
-			root:           runtimeDir,
+			root:           offlineDir,
 			displayName:    strings.TrimSpace(name),
 			allowWorkspace: allowWorkspace,
 			allowMCP:       allowMCP,
@@ -132,76 +120,65 @@ func NewProductionRegistry(base domain.Provider, runtimeDir, config string) (*Re
 		}
 		if checksum != "" {
 			if len(checksum) != sha256.Size*2 || checksum != strings.ToLower(checksum) {
-				return nil, domain.Invalid
+				return domain.Invalid
 			}
 			if _, err := hex.Decode(policy.hash[:], []byte(checksum)); err != nil {
-				return nil, domain.Invalid
+				return domain.Invalid
 			}
 			policy.pinnedHash = true
 		}
 		switch profile {
 		case "":
 			if modelEndpoint != "" || modelID != "" {
-				return nil, domain.Invalid
+				return domain.Invalid
 			}
 		case openCodeProfile:
 			if descriptor.Transport != TransportACP || allowWorkspace || allowMCP || allowNetwork || !policy.pinnedHash {
-				return nil, domain.Invalid
+				return domain.Invalid
 			}
 			var err error
 			policy.openCode, err = parseOpenCodeLocalModel(modelEndpoint, modelID)
 			if err != nil {
-				return nil, err
+				return err
 			}
 		case ptyAgentProfile:
 			if descriptor.Transport != TransportPTY || modelEndpoint != "" || modelID != "" || allowMCP {
-				return nil, domain.Invalid
+				return domain.Invalid
 			}
 			policy.ptyAgent = true
 		default:
-			return nil, domain.Invalid
+			return domain.Invalid
 		}
-		if allowMCP {
-			descriptor.Capabilities.MCP = true
-		}
+		descriptor.Capabilities.MCP = allowMCP
 		descriptor.Timeout, descriptor.NoAccount = offlineAdapterTimeout, true
-		policies[descriptor.ID] = policy
-		descriptors = append(descriptors, descriptor)
-	}
-	for id := range paths {
-		if _, configured := policies[id]; !configured {
-			if _, builtin := managedCLIByID(id); !builtin {
-				return nil, domain.Problem{Code: domain.Invalid, Message: "--provider-path 指定了未注册的服务商 " + id}
-			}
+		driver, err := newAdapterDriver(descriptor, &policy)
+		if err != nil {
+			return err
+		}
+		if err := r.Register(driver); err != nil {
+			return err
 		}
 	}
-	r, err := newRegistry(base, true, descriptors...)
-	if err != nil {
-		return nil, err
-	}
-	r.productionRoot = runtimeDir
-	for id, policy := range policies {
-		d := r.selected[id]
-		if f, err := openAdapterExecutable(d.Path, policy.executableLimit()); err == nil {
-			if policy.pinnedHash {
-				policy.verified = verifyAdapterContents(f, io.Discard, policy.hash, policy.executableLimit()) == nil && policy.checkFormat(f)
-			} else {
-				policy.verified = digestAdapterExecutable(f, &policy.hash, policy.executableLimit()) == nil && policy.checkFormat(f)
-			}
-			_ = f.Close()
-		}
-		d.production = &policy
-		if policy.verified {
-			d.executableIdentity = "sha256:" + hex.EncodeToString(policy.hash[:])
-		} else if policy.pinnedHash {
-			d.executableIdentity = "sha256:" + hex.EncodeToString(policy.hash[:])
-		}
-		r.selected[id] = d
-	}
-	return r, nil
+	return nil
 }
 
-func (d registeredAdapter) command(ctx context.Context, req domain.RunRequest) (*exec.Cmd, domain.RunRequest, func(), error) {
+func (d *adapterDriver) bindProductionExecutable() {
+	policy := d.production
+	limit := policy.executableLimit()
+	if f, err := openAdapterExecutable(d.Path, limit); err == nil {
+		if policy.pinnedHash {
+			policy.verified = verifyAdapterContents(f, io.Discard, policy.hash, limit) == nil && policy.checkFormat(f)
+		} else {
+			policy.verified = digestAdapterExecutable(f, &policy.hash, limit) == nil && policy.checkFormat(f)
+		}
+		_ = f.Close()
+	}
+	if policy.verified || policy.pinnedHash {
+		d.executableIdentity = "sha256:" + hex.EncodeToString(policy.hash[:])
+	}
+}
+
+func (d *adapterDriver) command(ctx context.Context, req domain.RunRequest) (*exec.Cmd, domain.RunRequest, func(), error) {
 	if d.production == nil {
 		cmd := exec.Command(d.Path, d.Args...)
 		cmd.Dir, cmd.Env = req.CWD, d.Env
@@ -230,7 +207,7 @@ func (d registeredAdapter) command(ctx context.Context, req domain.RunRequest) (
 	return d.policyCommand(ctx, req)
 }
 
-func (d registeredAdapter) policyCommand(ctx context.Context, req domain.RunRequest) (*exec.Cmd, domain.RunRequest, func(), error) {
+func (d *adapterDriver) policyCommand(ctx context.Context, req domain.RunRequest) (*exec.Cmd, domain.RunRequest, func(), error) {
 	if req.NetworkMode != "" && !req.NetworkMode.Valid() {
 		return nil, req, nil, domain.Invalid
 	}
@@ -353,7 +330,7 @@ func (c offlineCapsule) env(terminal bool) []string {
 	return values
 }
 
-func (d registeredAdapter) stage(ctx context.Context) (offlineCapsule, error) {
+func (d *adapterDriver) stage(ctx context.Context) (offlineCapsule, error) {
 	if err := os.MkdirAll(d.production.root, 0700); err != nil {
 		return offlineCapsule{}, err
 	}

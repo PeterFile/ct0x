@@ -24,15 +24,23 @@ import (
 type testProvider struct {
 	runs      chan domain.RunRequest
 	run       func(context.Context, domain.RunRequest, func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error)
-	cancelRun func(domain.ProcessIdentity, string) error
+	cancelRun func(string, domain.ProcessIdentity, string) error
 	inspect   atomic.Value
 }
 
 var process = domain.ProcessIdentity{PID: 422, PGID: 422, StartedAt: "test-time", BootID: "test-boot"}
 
 func (p *testProvider) Probe(context.Context) ([]domain.ProviderStatus, error) {
-	return []domain.ProviderStatus{{ID: "test", Path: "/test", Version: "1", Install: domain.InstallPresent, Account: domain.AccountLoggedIn,
-		Connectivity: domain.ConnectivityUnchecked, Capabilities: domain.AdapterCapabilities{Resume: true}, MCPToolRoute: true}}, nil
+	return []domain.ProviderStatus{{
+		DriverSpec:           domain.DriverSpec{ID: "test", Capabilities: domain.DriverCapabilities{Resume: true}},
+		Path:                 "/test",
+		Version:              "1",
+		Install:              domain.InstallPresent,
+		Account:              domain.AccountLoggedIn,
+		Connectivity:         domain.ConnectivityUnchecked,
+		ObservedCapabilities: domain.AdapterCapabilities{Resume: true},
+		MCPToolRoute:         true,
+	}}, nil
 }
 func (p *testProvider) Run(ctx context.Context, r domain.RunRequest, events func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 	p.runs <- r
@@ -52,15 +60,15 @@ func (p *testProvider) Run(ctx context.Context, r domain.RunRequest, events func
 func (*testProvider) Compact(context.Context, domain.RunRequest) (domain.CompactionReceipt, error) {
 	return domain.CompactionReceipt{State: domain.CompactionCompleted, NativeSessionID: "native"}, nil
 }
-func (p *testProvider) Inspect(context.Context, domain.ProcessIdentity) (domain.ProcessState, error) {
+func (p *testProvider) Inspect(context.Context, string, domain.ProcessIdentity) (domain.ProcessState, error) {
 	if old := p.inspect.Load(); old != nil {
 		return old.(domain.ProcessState), nil
 	}
 	return domain.ProcessMatching, nil
 }
-func (p *testProvider) Cancel(_ context.Context, id domain.ProcessIdentity, claim string) error {
+func (p *testProvider) Cancel(_ context.Context, providerID string, id domain.ProcessIdentity, claim string) error {
 	if p.cancelRun != nil {
-		return p.cancelRun(id, claim)
+		return p.cancelRun(providerID, id, claim)
 	}
 	return nil
 }
@@ -101,7 +109,7 @@ func newFixtureWithRouter(t *testing.T, router platform.MessageRouter, projectRo
 	p := &testProvider{runs: make(chan domain.RunRequest, 30)}
 	var executor domain.Provider = p
 	if len(adapters) > 0 {
-		executor = newGenericEvidenceRegistry(t, p, adapters...)
+		executor = fixtureRegistry(t, p, adapters...)
 	}
 	config := platform.Config{DataDir: filepath.Join(dir, "data"), MaxActive: 2, MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath, MessageRouter: router}
 	s, err := platform.New(config, db, executor)

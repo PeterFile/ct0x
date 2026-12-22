@@ -8,6 +8,6 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func (*Provider) InspectNativeWorker(context.Context, domain.NativeWorkerIdentity) (domain.ProcessState, error) {
+func inspectNativeWorker(context.Context, domain.NativeWorkerIdentity) (domain.ProcessState, error) {
 	return "", domain.Unavailable
 }

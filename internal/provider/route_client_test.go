@@ -33,10 +33,14 @@ func requireEnglishMachineInstructions(t *testing.T, prompt string, markers ...s
 	}
 }
 
-func fixtureCodexMachineModels(prepare func(context.Context) (routeLaunch, error)) *MachineModelGateway {
-	return &MachineModelGateway{run: func(ctx context.Context, request protectedModelRequest) (machineModelReply, error) {
-		return runCodexMachineModel(ctx, prepare, request)
-	}}
+func fixtureCodexMachineModels(t testing.TB, prepare func(context.Context) (routeLaunch, error)) *MachineModelGateway {
+	t.Helper()
+	driver := &machineTestDriver{id: "codex", priority: 1}
+	driver.run = func(ctx context.Context, req MachineModelRequest) (MachineModelReply, error) {
+		text, turn, err := executeProtectedModel(ctx, prepare, req)
+		return codexMachineModelResult(text, turn, err)
+	}
+	return registeredMachineModels(t, driver)
 }
 
 func fixtureRouteRequest(t *testing.T) routeproposal.Request {
@@ -57,7 +61,7 @@ func fixtureMessageRouter(t *testing.T, mode string) (*MessageRouteClient, *exec
 	cmd := exec.Command(os.Args[0], "-test.run", "^TestMessageRouteFixtureProcess$")
 	cmd.Env = append(os.Environ(), "AW_ROUTE_FIXTURE="+mode, "AW_ROUTE_CWD="+root, "AW_ROUTE_INTERRUPTED="+record)
 	cmd.Stderr = os.Stderr
-	return NewMessageRouter(fixtureCodexMachineModels(func(context.Context) (routeLaunch, error) {
+	return NewMessageRouter(fixtureCodexMachineModels(t, func(context.Context) (routeLaunch, error) {
 		return routeLaunch{command: cmd, dir: root, cleanup: func() {}, current: func() bool { return true }}, nil
 	})), cmd, record
 }
@@ -117,7 +121,7 @@ func TestMessageRouteRejectsUnavailableOrUntrustedProviderOutput(t *testing.T) {
 		})
 	}
 
-	router := NewMessageRouter(fixtureCodexMachineModels(func(context.Context) (routeLaunch, error) {
+	router := NewMessageRouter(fixtureCodexMachineModels(t, func(context.Context) (routeLaunch, error) {
 		return routeLaunch{}, errors.New("synthetic secret")
 	}))
 	p, err := router.ProposeMessageRoute(t.Context(), fixtureRouteRequest(t))
@@ -162,7 +166,9 @@ func TestMessageRouteHostAcceptsArbitraryVersionAndRejectsDrift(t *testing.T) {
 	}
 	t.Setenv("CODEX_HOME", authDir)
 
-	p := New(map[string]string{"codex": bin}, root)
+	r := testRegistry(t, map[string]string{"codex": bin}, root)
+	entry, _ := r.lookup("codex")
+	p := entry.driver.(*codexDriver)
 	host, err := p.messageRouteHost(t.Context())
 	if err != nil || host.executable == nil || !host.current() {
 		t.Fatalf("unpinned messageRouteHost failed = %+v %v", host, err)
@@ -174,13 +180,13 @@ func TestMessageRouteHostAcceptsArbitraryVersionAndRejectsDrift(t *testing.T) {
 	if binding.contentSHA256 == "" {
 		t.Fatal("missing executable digest")
 	}
-	p.beginExecutableProbe("codex")
+	p.beginExecutableProbe()
 	p.rememberExecutable(binding)
 	choice := domain.ProviderChoice{
 		ProviderBinary: domain.ProviderBinary{Path: bin, Version: "9.9.9"},
 		ContentSHA256:  binding.contentSHA256,
 	}
-	p.UseProviderChoices(map[string]domain.ProviderChoice{"codex": choice})
+	p.UseBinary(choice)
 	pinnedHost, err := p.messageRouteHost(t.Context())
 	if err != nil || pinnedHost.executable == nil || !pinnedHost.current() {
 		t.Fatalf("pinned messageRouteHost failed = %+v %v", pinnedHost, err)
@@ -188,12 +194,12 @@ func TestMessageRouteHostAcceptsArbitraryVersionAndRejectsDrift(t *testing.T) {
 
 	mismatch := choice
 	mismatch.Version = "9.9.8"
-	p.UseProviderChoices(map[string]domain.ProviderChoice{"codex": mismatch})
+	p.UseBinary(mismatch)
 	if _, err := p.messageRouteHost(t.Context()); !errors.Is(err, domain.Unavailable) {
 		t.Fatalf("version mismatch error = %v, want unavailable", err)
 	}
 
-	p.UseProviderChoices(map[string]domain.ProviderChoice{"codex": choice})
+	p.UseBinary(choice)
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho codex-cli 9.9.9 modified\n"), 0700); err != nil {
 		t.Fatal(err)
 	}

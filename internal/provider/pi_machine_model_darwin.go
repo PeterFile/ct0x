@@ -17,7 +17,7 @@ import (
 func piMachineSandboxAvailable() bool { return offlineSandboxAvailable() }
 
 func preparePiMachineProcess(ctx, lifetime context.Context, plan piMachinePlan, current func() bool,
-	req protectedModelRequest, options piMachineOptions) (_ routeLaunch, err error) {
+	req MachineModelRequest, options piMachineOptions) (_ routeLaunch, err error) {
 	if !current() || ctx.Err() != nil {
 		return routeLaunch{}, domain.Unavailable
 	}

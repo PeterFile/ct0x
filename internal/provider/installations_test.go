@@ -35,7 +35,7 @@ func TestConfiguredPathsAreDiscoveredAndProbedOutsidePATH(t *testing.T) {
 		}
 		paths[id] = path
 	}
-	p := New(paths, t.TempDir())
+	p := testRegistry(t, paths, t.TempDir())
 	defer p.Close()
 	groups, err := p.ProviderInstallations(t.Context())
 	if err != nil {
@@ -61,9 +61,7 @@ func TestConfiguredPathsAreDiscoveredAndProbedOutsidePATH(t *testing.T) {
 
 func TestProductionRegistryRejectsUnregisteredPath(t *testing.T) {
 	root := t.TempDir()
-	base := New(map[string]string{"unregistered": filepath.Join(root, "tool")}, root)
-	defer base.Close()
-	if _, err := NewProductionRegistry(base, root, ""); !errors.Is(err, domain.Invalid) {
+	if _, err := NewProductionRegistry(map[string]string{"unregistered": filepath.Join(root, "tool")}, root, ""); !errors.Is(err, domain.Invalid) {
 		t.Fatalf("expected invalid provider path, got %v", err)
 	}
 }
@@ -95,7 +93,7 @@ func TestProviderRESTDoesNotProbeUnverifiedSavedInstallation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p := New(map[string]string{"pi": filepath.Join(root, "missing-pi"), "codex": fallback}, filepath.Join(root, "runtime"))
+		p := testRegistry(t, map[string]string{"pi": filepath.Join(root, "missing-pi"), "codex": fallback}, filepath.Join(root, "runtime"))
 		svc, err := platform.New(platform.Config{DataDir: filepath.Join(root, "data")}, db, p)
 		if err != nil {
 			_ = db.Close()
@@ -234,7 +232,7 @@ func TestProviderProbeUsesStaticInstallationsAndHonorsMissingConfig(t *testing.T
 	if err := os.WriteFile(codex, []byte("#!/bin/sh\n: > '"+ran+"'\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	p := New(map[string]string{"codex": filepath.Join(root, "missing", "codex")}, t.TempDir())
+	p := testRegistry(t, map[string]string{"codex": filepath.Join(root, "missing", "codex")}, t.TempDir())
 	status, err := p.Probe(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -273,7 +271,7 @@ func TestProviderChoiceChangesNextExecutionAndLeavesActiveBinding(t *testing.T) 
 		paths[i] = physical
 	}
 	t.Setenv("PATH", filepath.Dir(paths[1]))
-	p := New(map[string]string{"pi": filepath.Join(t.TempDir(), "no-pi"), "codex": paths[0]}, t.TempDir())
+	p := testRegistry(t, map[string]string{"pi": filepath.Join(t.TempDir(), "no-pi"), "codex": paths[0]}, t.TempDir())
 	t.Cleanup(func() {
 		if err := p.Close(); err != nil {
 			t.Error(err)
@@ -318,14 +316,15 @@ func TestProviderRevalidatesPackageVersionBeforeLaunch(t *testing.T) {
 			t.Setenv("PATH", root)
 			t.Setenv("CODEX_HOME", t.TempDir())
 			path := fixture(t, "codex", "ok")
-			configured := path
+			overrides := map[string]string{"pi": filepath.Join(root, "no-pi")}
 			if source == "path" {
-				configured = ""
 				if err := os.Symlink(path, filepath.Join(root, "codex")); err != nil {
 					t.Fatal(err)
 				}
+			} else {
+				overrides["codex"] = path
 			}
-			p := New(map[string]string{"pi": filepath.Join(root, "no-pi"), "codex": configured}, t.TempDir())
+			p := testRegistry(t, overrides, t.TempDir())
 			status, err := p.ProbeProvider(ctx, "codex")
 			if err != nil || status.Install != domain.InstallPresent || status.Version != "codex-cli 0.172.0" {
 				t.Fatalf("initial probe: %+v, %v", status, err)
@@ -352,7 +351,7 @@ func TestProviderChecksPackageVersionBeforeReleasingLaunch(t *testing.T) {
 	ctx := context.Background()
 	t.Setenv("CODEX_HOME", t.TempDir())
 	path := fixture(t, "codex", "ok")
-	p := New(map[string]string{"pi": filepath.Join(t.TempDir(), "no-pi"), "codex": path}, t.TempDir())
+	p := testRegistry(t, map[string]string{"pi": filepath.Join(t.TempDir(), "no-pi"), "codex": path}, t.TempDir())
 	if status, err := p.ProbeProvider(ctx, "codex"); err != nil || status.Install != domain.InstallPresent {
 		t.Fatalf("initial probe: %+v, %v", status, err)
 	}
@@ -513,7 +512,7 @@ func (m *launchMarker) take() string {
 	return v
 }
 
-func probeLaunchFixture(t *testing.T, id, source string) (*Provider, string, string, *launchMarker, func(string) string) {
+func probeLaunchFixture(t *testing.T, id, source string) (*DriverRegistry, string, string, *launchMarker, func(string) string) {
 	t.Helper()
 	root := t.TempDir()
 	t.Setenv("HOME", root)
@@ -545,19 +544,15 @@ func probeLaunchFixture(t *testing.T, id, source string) (*Provider, string, str
 	}
 	path = physical
 	alias := filepath.Join(root, id)
-	configured := path
+	overrides := map[string]string{}
 	if source == "discovered" {
-		configured = ""
 		if err := os.Symlink(path, alias); err != nil {
 			t.Fatal(err)
 		}
-	}
-	var p *Provider
-	if id == "pi" {
-		p = New(map[string]string{"pi": configured, "codex": filepath.Join(root, "missing-codex")}, t.TempDir())
 	} else {
-		p = New(map[string]string{"pi": filepath.Join(root, "missing-pi"), "codex": configured}, t.TempDir())
+		overrides[id] = path
 	}
+	p := testRegistry(t, overrides, t.TempDir())
 	if source == "persisted" {
 		version := "1.5.2"
 		if id == "codex" {
@@ -569,7 +564,7 @@ func probeLaunchFixture(t *testing.T, id, source string) (*Provider, string, str
 	return p, path, alias, marker, command
 }
 
-func bindFixtureChoice(t *testing.T, p *Provider, id string, binary domain.ProviderBinary) domain.ProviderChoice {
+func bindFixtureChoice(t *testing.T, p *DriverRegistry, id string, binary domain.ProviderBinary) domain.ProviderChoice {
 	t.Helper()
 	choice, err := p.BindProviderChoice(context.Background(), id, binary)
 	if err != nil {
@@ -584,7 +579,7 @@ func launchProbeRequest(t *testing.T, id string) domain.RunRequest {
 		MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath, MCPToken: "launch-fixture"}
 }
 
-func assertProbedLaunch(t *testing.T, p *Provider, req domain.RunRequest, selection domain.ProviderSelection, marker *launchMarker, want string) {
+func assertProbedLaunch(t *testing.T, p *DriverRegistry, req domain.RunRequest, selection domain.ProviderSelection, marker *launchMarker, want string) {
 	t.Helper()
 	r, err := p.Run(context.Background(), req, nil)
 	if err != nil || r.State != domain.RunSucceeded || r.AcceptedAt == nil || r.Provider == nil || r.Provider.Selection != selection {
@@ -609,7 +604,7 @@ func TestProviderKeepsLaunchedPackageVersionAfterReprobe(t *testing.T) {
 	ctx := context.Background()
 	t.Setenv("CODEX_HOME", t.TempDir())
 	path := fixture(t, "codex", "ok")
-	p := New(map[string]string{"pi": filepath.Join(t.TempDir(), "no-pi"), "codex": path}, t.TempDir())
+	p := testRegistry(t, map[string]string{"pi": filepath.Join(t.TempDir(), "no-pi"), "codex": path}, t.TempDir())
 	before, err := p.ProbeProvider(ctx, "codex")
 	if err != nil || before.Install != domain.InstallPresent || before.Version != "codex-cli 0.172.0" {
 		t.Fatalf("initial probe: %+v, %v", before, err)
@@ -661,8 +656,8 @@ func TestProviderCandidatesKeepDifferentHardlinkedPackageVersions(t *testing.T) 
 		{ProviderBinary: domain.ProviderBinary{Path: first, Version: "0.172.0"}, Install: domain.InstallPresent},
 		{ProviderBinary: domain.ProviderBinary{Path: second, Version: "0.173.0"}, Install: domain.InstallPresent},
 	}
-	p := New(nil, t.TempDir())
-	got := publicCandidates(p.candidates(context.Background(), "codex", []string{first, alias, second, first}, true, domain.ProviderChoice{}))
+	p := newCodexDriver(nil, t.TempDir())
+	got := publicCandidates(installationCandidates(context.Background(), "codex", []string{first, alias, second, first}, p.executableBinding, domain.ProviderChoice{}))
 	if !slices.Equal(got, want) {
 		t.Fatalf("hardlinked candidates = %+v, want %+v", got, want)
 	}

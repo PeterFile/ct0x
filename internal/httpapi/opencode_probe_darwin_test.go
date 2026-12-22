@@ -32,7 +32,7 @@ func TestRESTOpenCodeProbeFailureDoesNotBlockPi(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bin, "package.json"), []byte(`{"name":"opencode-ai","version":"2.5.1","bin":"opencode"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	server, adapter, _ := f.open(t, false)
+	server, adapter, _ := f.open(t)
 	for _, tc := range []struct{ name, script, reason string }{
 		{"startup_failure", "exit 9", "失败"},
 		{"child_outlives_server", "/bin/sleep 2 </dev/null >/dev/null 2>&1 &\nexit 9", "失败"},

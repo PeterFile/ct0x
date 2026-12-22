@@ -79,8 +79,7 @@ func TestProductionOfflineAdapters(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			base := struct{ domain.Provider }{New(nil, dir)}
-			registry, err := NewProductionRegistry(base, dir, string(config))
+			registry, err := NewProductionRegistry(nil, dir, string(config))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -88,7 +87,7 @@ func TestProductionOfflineAdapters(t *testing.T) {
 			status, err := registry.ProbeProvider(t.Context(), "offline-fixture")
 			if err != nil || status.Install != domain.InstallPresent || status.Trust != domain.TrustedLocal ||
 				status.Transport != string(transport) || status.Account != domain.AccountNotRequired || status.MCPToolRoute ||
-				status.Capabilities != (domain.AdapterCapabilities{}) {
+				status.ObservedCapabilities != (domain.AdapterCapabilities{}) {
 				t.Fatalf("pre-run status = %+v, err = %v", status, err)
 			}
 			req := domain.RunRequest{ProviderID: "offline-fixture", SessionID: "offline-verified", ClaimToken: "activity-claim",
@@ -108,7 +107,7 @@ func TestProductionOfflineAdapters(t *testing.T) {
 				receipt.Provider.Trust != domain.ProviderSandbox || receipt.Provider.Selection.Transport != string(transport) {
 				t.Fatalf("sandboxed %s receipt = %+v, err = %v", transport, receipt, err)
 			}
-			children, err := os.ReadDir(dir)
+			children, err := os.ReadDir(filepath.Join(dir, "offline"))
 			if err != nil || len(children) != 0 {
 				t.Fatalf("private scope retained after terminal receipt: %v, err = %v", children, err)
 			}
@@ -126,7 +125,6 @@ func TestProductionOfflineAdapters(t *testing.T) {
 
 func TestProductionAdapterConfigIsClosed(t *testing.T) {
 	dir := t.TempDir()
-	base := struct{ domain.Provider }{New(nil, dir)}
 	sha := strings.Repeat("1", 64)
 	good := fmt.Sprintf(`{"id":"local-test","path":"/missing-program","transport":"acp","version":"1.0.0","sha256":"%s"}`, sha)
 	for _, raw := range []string{
@@ -142,11 +140,11 @@ func TestProductionAdapterConfigIsClosed(t *testing.T) {
 		"[" + strings.Replace(good, sha, strings.Repeat("z", 64), 1) + "]",
 		"[" + good + "," + good + "]",
 	} {
-		if _, err := NewProductionRegistry(base, dir, raw); err == nil {
+		if _, err := NewProductionRegistry(nil, dir, raw); err == nil {
 			t.Errorf("unexpected acceptance of invalid startup configuration: %s", raw)
 		}
 	}
-	r, err := NewProductionRegistry(base, dir, "["+good+"]")
+	r, err := NewProductionRegistry(nil, dir, "["+good+"]")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +163,7 @@ func TestProductionAdapterDigestRejectsChangedExecutable(t *testing.T) {
 	if err := os.WriteFile(source, body, 0700); err != nil {
 		t.Fatal(err)
 	}
-	makeRegistry := func(sha [32]byte) *Registry {
+	makeRegistry := func(sha [32]byte) *DriverRegistry {
 		t.Helper()
 		raw, err := json.Marshal([]map[string]any{{
 			"id": "pinned-offline", "path": filepath.Join(dir, "missing"), "transport": "acp", "version": "1.0.0",
@@ -174,8 +172,8 @@ func TestProductionAdapterDigestRejectsChangedExecutable(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		base := New(map[string]string{"pinned-offline": source}, dir)
-		r, err := NewProductionRegistry(base, dir, string(raw))
+		paths := map[string]string{"pinned-offline": source}
+		r, err := NewProductionRegistry(paths, dir, string(raw))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -195,9 +193,9 @@ func TestProductionAdapterDigestRejectsChangedExecutable(t *testing.T) {
 	if err := os.WriteFile(source, []byte("substituted executable"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, r := range []*Registry{mismatch, registered} {
+	for _, r := range []*DriverRegistry{mismatch, registered} {
 		status, err := r.ProbeProvider(t.Context(), "pinned-offline")
-		if err != nil || status.Install != domain.InstallIncompatible || status.Capabilities.Sandbox {
+		if err != nil || status.Install != domain.InstallIncompatible || status.ObservedCapabilities.Sandbox {
 			t.Fatalf("replaced executable status: %+v, err = %v", status, err)
 		}
 		req := domain.RunRequest{ProviderID: "pinned-offline", SessionID: "pin-test", ClaimToken: "test-claim", Prompt: "test", CWD: dir}
@@ -209,16 +207,6 @@ func TestProductionAdapterDigestRejectsChangedExecutable(t *testing.T) {
 			t.Fatalf("replaced executable launched: %+v err = %v", receipt, err)
 		}
 	}
-}
-
-type fixtureRegistryNativeBase struct {
-	domain.Provider
-	worker domain.NativeWorkerIdentity
-}
-
-func (b *fixtureRegistryNativeBase) InspectNativeWorker(_ context.Context, identity domain.NativeWorkerIdentity) (domain.ProcessState, error) {
-	b.worker = identity
-	return domain.ProcessAbsent, nil
 }
 
 func buildPolicyAdapterFixture(t *testing.T) string {
@@ -363,7 +351,7 @@ func TestProductionAdapterUnblockedRuntimeBindingAndPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg, err := json.Marshal([]map[string]any{{
-		"id":        "claude",
+		"id":        "external-policy",
 		"name":      "Claude Offline Policy Test",
 		"path":      bin,
 		"version":   "2.1.0",
@@ -372,15 +360,15 @@ func TestProductionAdapterUnblockedRuntimeBindingAndPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry, err := NewProductionRegistry(struct{ domain.Provider }{New(nil, dir)}, dir, string(cfg))
+	registry, err := NewProductionRegistry(nil, dir, string(cfg))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = registry.Close() })
 
-	status, err := registry.ProbeProvider(t.Context(), "claude")
+	status, err := registry.ProbeProvider(t.Context(), "external-policy")
 	wantHash := sha256.Sum256(offlineBody)
-	if err != nil || status.Install != domain.InstallPresent || status.Name != "Claude Offline Policy Test" ||
+	if err != nil || status.Install != domain.InstallPresent || status.DisplayName != "Claude Offline Policy Test" ||
 		status.ExecutableIdentity != "sha256:"+hex.EncodeToString(wantHash[:]) {
 		t.Fatalf("runtime-bound adapter status = %+v, err = %v", status, err)
 	}
@@ -388,20 +376,20 @@ func TestProductionAdapterUnblockedRuntimeBindingAndPolicy(t *testing.T) {
 	if err := os.WriteFile(bin, []byte("swapped-binary"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	afterSwap, err := registry.ProbeProvider(t.Context(), "claude")
+	afterSwap, err := registry.ProbeProvider(t.Context(), "external-policy")
 	if err != nil || afterSwap.Install != domain.InstallIncompatible {
 		t.Fatalf("post-swap status = %+v, err = %v", afterSwap, err)
 	}
 	if _, runErr := registry.Run(t.Context(), domain.RunRequest{
-		ProviderID: "claude", SessionID: "s1", ClaimToken: "c1", Prompt: "test", CWD: dir,
+		ProviderID: "external-policy", SessionID: "s1", ClaimToken: "c1", Prompt: "test", CWD: dir,
 	}, func(domain.ProviderEvent) error { return nil }); !errors.Is(runErr, domain.Unavailable) {
 		t.Fatalf("expected swapped binary run failure, got err=%v", runErr)
 	}
 
 	policyBin := buildPolicyAdapterFixture(t)
-	policyDir := t.TempDir()
+	policyDir := filepath.Join(t.TempDir(), strings.Repeat("workspace-", 12))
 	policyCfg, err := json.Marshal([]map[string]any{{
-		"id":        "opencode",
+		"id":        "policy-fixture",
 		"name":      "OpenCode Policy Fixture",
 		"path":      policyBin,
 		"version":   "1.2.3",
@@ -413,13 +401,13 @@ func TestProductionAdapterUnblockedRuntimeBindingAndPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	policyReg, err := NewProductionRegistry(struct{ domain.Provider }{New(nil, policyDir)}, policyDir, string(policyCfg))
+	policyReg, err := NewProductionRegistry(nil, policyDir, string(policyCfg))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = policyReg.Close() })
 
-	pStatus, err := policyReg.ProbeProvider(t.Context(), "opencode")
+	pStatus, err := policyReg.ProbeProvider(t.Context(), "policy-fixture")
 	if err != nil || pStatus.Install != domain.InstallPresent || !pStatus.MCPToolRoute {
 		t.Fatalf("policy adapter status = %+v, err = %v", pStatus, err)
 	}
@@ -440,7 +428,7 @@ func TestProductionAdapterUnblockedRuntimeBindingAndPolicy(t *testing.T) {
 	}
 	work := t.TempDir()
 	req := domain.RunRequest{
-		ProviderID:  "opencode",
+		ProviderID:  "policy-fixture",
 		SessionID:   "policy-run",
 		ClaimToken:  "policy-claim",
 		MCPToken:    "policy-claim",
@@ -464,16 +452,15 @@ func TestProductionAdapterUnblockedRuntimeBindingAndPolicy(t *testing.T) {
 
 func TestNativeWorkerInspectionWithoutLauncher(t *testing.T) {
 	dir := t.TempDir()
-	base := &fixtureRegistryNativeBase{Provider: New(nil, dir)}
-	raw := fmt.Sprintf(`[{"id":"offline","path":"/missing-offline-adapter","transport":"acp","version":"1","sha256":%q}]`, strings.Repeat("1", 64))
-	r, err := NewProductionRegistry(base, dir, raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = r.Close() })
+	r := testRegistry(t, nil, dir)
 	worker := domain.NativeWorkerIdentity{PID: 42, StartedAt: "fixture"}
-	if state, err := r.InspectTerminal(t.Context(), domain.TerminalLease{Worker: worker}); err != nil || state != domain.ProcessAbsent || base.worker != worker {
-		t.Fatalf("native worker inspection was not forwarded: %s, %v, %+v", state, err, base.worker)
+	if state, err := r.InspectTerminal(t.Context(), "removed", domain.TerminalLease{Worker: worker}); err != nil || state != domain.ProcessMismatch {
+		t.Fatalf("invalid worker incorrectly accepted: %s %v", state, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := r.InspectNativeWorker(ctx, worker); !errors.Is(err, context.Canceled) {
+		t.Fatalf("missing worker verification: %v", err)
 	}
 }
 

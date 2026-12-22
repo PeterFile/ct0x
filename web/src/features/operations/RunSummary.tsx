@@ -17,7 +17,9 @@ function Moment({ label, at }: { label: string; at: string }) {
   return <div><dt>{label}</dt><dd><LogTime value={at} /></dd></div>;
 }
 
-export function RunSummary({ run, memberLabel, children }: { run: AgentRun; memberLabel?: string; children?: ReactNode }) {
+export function RunSummary({ run, memberLabel, children, previous }: {
+  run: AgentRun; memberLabel?: string; children?: ReactNode; previous?: boolean;
+}) {
   const { receipt } = run;
   const different = receipt?.state && receipt.state !== run.state;
   const observation = receipt?.provider;
@@ -27,7 +29,7 @@ export function RunSummary({ run, memberLabel, children }: { run: AgentRun; memb
     <div className="run-heading">
       <h3><Avatar id={run.member_id} size={24} /><span>{memberLabel || run.member_name || "成员不可见"}</span></h3>
       <dl>
-        <div><dt>本轮状态</dt><RunState state={run.state} /></div>
+        <div><dt>{previous ? "本轮状态（上次读取）" : "本轮状态"}</dt><RunState state={run.state} /></div>
         <Moment label="开始时间" at={run.created_at} />
         {run.cancel_requested_at && <Moment label="取消请求时间" at={run.cancel_requested_at} />}
       </dl>

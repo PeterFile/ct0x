@@ -51,7 +51,7 @@ func TestRestrictedPTYAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtime := t.TempDir()
-	registry, err := NewProductionRegistry(New(nil, runtime), runtime, string(config))
+	registry, err := NewProductionRegistry(nil, runtime, string(config))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestRestrictedPTYAgent(t *testing.T) {
 			identity.PID <= 1 || receipt.AcceptedAt != nil {
 			t.Fatalf("rejected launch: receipt=%+v process=%+v err=%v", receipt, identity, err)
 		}
-		if state, err := registry.Inspect(t.Context(), identity); state != domain.ProcessAbsent || err != nil {
+		if state, err := registry.Inspect(t.Context(), request.ProviderID, identity); state != domain.ProcessAbsent || err != nil {
 			t.Fatalf("rejected gate left a process running: state=%s err=%v", state, err)
 		}
 	})
@@ -103,13 +103,13 @@ func TestRestrictedPTYAgent(t *testing.T) {
 				return errors.New("terminal activity escaped a cancelled launch gate")
 			}
 			identity = *event.Process
-			return registry.Cancel(t.Context(), identity, claim)
+			return registry.Cancel(t.Context(), request.ProviderID, identity, claim)
 		})
 		if err != nil || receipt.State != domain.RunAborted || receipt.FinishedAt == nil ||
 			identity.PID <= 1 || receipt.AcceptedAt != nil {
 			t.Fatalf("cancelled launch: receipt=%+v process=%+v err=%v", receipt, identity, err)
 		}
-		if state, err := registry.Inspect(t.Context(), identity); state != domain.ProcessAbsent || err != nil {
+		if state, err := registry.Inspect(t.Context(), request.ProviderID, identity); state != domain.ProcessAbsent || err != nil {
 			t.Fatalf("cancelled gate left a process running: state=%s err=%v", state, err)
 		}
 	})
@@ -154,16 +154,16 @@ func TestRestrictedPTYAgent(t *testing.T) {
 			if event.Activity == nil || event.Activity.Text != "waiting" {
 				return nil
 			}
-			if err := registry.Cancel(ctx, identity, "wrong-claim"); !errors.Is(err, domain.PreconditionFailed) {
+			if err := registry.Cancel(ctx, request.ProviderID, identity, "wrong-claim"); !errors.Is(err, domain.PreconditionFailed) {
 				return fmt.Errorf("wrong claim cancellation: %v", err)
 			}
 			requested = true
-			return registry.Cancel(ctx, identity, claim)
+			return registry.Cancel(ctx, request.ProviderID, identity, claim)
 		})
 		if err != nil || receipt.State != domain.RunAborted || receipt.FinishedAt == nil || !requested {
 			t.Fatalf("cancelled terminal: receipt=%+v signal_requested=%t err=%v", receipt, requested, err)
 		}
-		if state, err := registry.Inspect(ctx, identity); state != domain.ProcessAbsent || err != nil {
+		if state, err := registry.Inspect(ctx, request.ProviderID, identity); state != domain.ProcessAbsent || err != nil {
 			t.Fatalf("cancelled terminal remained active: state=%s err=%v", state, err)
 		}
 	})
