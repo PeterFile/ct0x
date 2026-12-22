@@ -41,27 +41,27 @@ var piModelMismatch = domain.Problem{Code: domain.PreconditionFailed, Message: "
 
 type piAccountBinding struct {
 	named               bool
-	model, defaultModel domain.PiModel
+	model, defaultModel domain.ConnectionModel
 	source              string
 	profile             piProfile
 	api, baseURL        string
 	config              executableFile
 }
 
-func (b *executableBinding) qualifiedPiModel(ref string) domain.PiModel {
+func (b *executableBinding) qualifiedPiModel(ref string) domain.ConnectionModel {
 	for _, candidate := range b.piModels {
 		if ref == candidate.Provider+"/"+candidate.Model {
-			return candidate.PiModel
+			return candidate.ConnectionModel
 		}
 	}
-	return domain.PiModel{}
+	return domain.ConnectionModel{}
 }
 
-func (b *executableBinding) alternateModel(ref string) domain.PiModel {
+func (b *executableBinding) alternateModel(ref string) domain.ConnectionModel {
 	vendor, model, qualified := strings.Cut(ref, "/")
-	alternate := domain.PiModel{Provider: vendor, Model: model}
+	alternate := domain.ConnectionModel{Provider: vendor, Model: model}
 	if !qualified || !alternate.Valid() || b.piAccount.defaultModel.MatchesReference(ref, b.piModels) {
-		return domain.PiModel{}
+		return domain.ConnectionModel{}
 	}
 	return alternate
 }
@@ -77,32 +77,32 @@ func (p *piDriver) AlternateModelCandidate(selection domain.ProviderSelection) f
 	return func(ref string) bool { return binding.alternateModel(ref).Valid() }
 }
 
-func (b *executableBinding) piAccountModel(ctx context.Context, ref string) (domain.PiModel, error) {
+func (b *executableBinding) piAccountModel(ctx context.Context, ref string) (domain.ConnectionModel, error) {
 	account := b.piAccount
 	if b.accountReady && (ref == "" || account.model.MatchesReference(ref, b.piModels)) {
 		return account.model, nil
 	}
 	model := b.alternateModel(ref)
 	if b.accountReady && !strings.Contains(ref, "/") {
-		model = domain.PiModel{Provider: account.model.Provider, Model: ref}
+		model = domain.ConnectionModel{Provider: account.model.Provider, Model: ref}
 	}
 	if account.source == "" || !model.Valid() {
-		return domain.PiModel{}, piAccountUnavailable
+		return domain.ConnectionModel{}, piAccountUnavailable
 	}
 	if !b.accountReady {
 		return model, nil
 	}
 	model, err := b.resolvePiModelReference(ctx, ref)
 	if err != nil {
-		return domain.PiModel{}, err
+		return domain.ConnectionModel{}, err
 	}
 	if !model.Valid() || !model.MatchesReference(ref, b.piModels) {
-		return domain.PiModel{}, piModelMismatch
+		return domain.ConnectionModel{}, piModelMismatch
 	}
 	return model, nil
 }
 
-func (p *piDriver) ConfigureConnection(model domain.PiModel) {
+func (p *piDriver) ConfigureConnection(model domain.ConnectionModel) {
 	p.bindingMu.Lock()
 	defer p.bindingMu.Unlock()
 	if p.piModel == model {
@@ -114,7 +114,7 @@ func (p *piDriver) ConfigureConnection(model domain.PiModel) {
 	p.piRouteBinding, p.piRoute = nil, nil
 }
 
-func (p *piDriver) piModelChoice() domain.PiModel {
+func (p *piDriver) piModelChoice() domain.ConnectionModel {
 	p.bindingMu.Lock()
 	defer p.bindingMu.Unlock()
 	return p.piModel
@@ -364,10 +364,10 @@ type piState struct {
 	}
 }
 
-func (s piState) model() domain.PiModel {
-	model := domain.PiModel{Provider: s.Model.Provider, Model: s.Model.ID}
+func (s piState) model() domain.ConnectionModel {
+	model := domain.ConnectionModel{Provider: s.Model.Provider, Model: s.Model.ID}
 	if s.Model.API == "pi-virtual" || !model.Valid() {
-		return domain.PiModel{}
+		return domain.ConnectionModel{}
 	}
 	return model
 }
@@ -433,7 +433,7 @@ func samplePiContextWindow(w *wire, state piState, generation string) (*domain.C
 func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionReceipt, event func(domain.ProviderEvent) error, compact bool) error {
 	model := state.model()
 	r.NativeSessionID = state.SessionID
-	r.Provider = &domain.ProviderRunEvidence{PiModel: model, PiAccountProvider: model.Provider, ObservedAt: time.Now().UTC()}
+	r.Provider = &domain.ProviderRunEvidence{Connection: domain.ConnectionEvidence{ResolvedModel: model, AccountProvider: model.Provider}, ObservedAt: time.Now().UTC()}
 	r.State = domain.RunUnknown
 	if compact {
 		data, err := piResponse(w, "compact", map[string]any{})

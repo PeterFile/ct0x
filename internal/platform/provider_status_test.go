@@ -432,16 +432,17 @@ func TestProviderPromptCacheEvidenceUsesObservedModel(t *testing.T) {
 	}
 	f, _, _ := newProviderStatusService(t, p)
 	status := installedProvider
-	status.ID = "pi"
-	status.PiResolvedModel = domain.PiModel{Provider: "fixture", Model: "observed"}
-	status.PiAccountProvider = status.PiResolvedModel.Provider
+	status.ID = "orbit"
+	status.Capabilities.ConnectionConfig = true
+	status.Connection.ResolvedModel = domain.ConnectionModel{Provider: "fixture", Model: "observed"}
+	status.Connection.AccountProvider = status.Connection.ResolvedModel.Provider
 	p.selected.Store(status)
 	if _, err := f.s.ReprobeProviders(f.ctx); err != nil {
 		t.Fatal(err)
 	}
 	member, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{
 		Name: "执行者", Role: "协作", ProviderID: status.ID, Lifecycle: domain.Permanent,
-	}, key("pi member"))
+	}, key("connection member"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -456,15 +457,19 @@ func TestProviderPromptCacheEvidenceUsesObservedModel(t *testing.T) {
 		{"observed", new(false), false},
 	} {
 		at := time.Unix(int64(120+i), 0).UTC()
-		observations <- domain.ProviderRunEvidence{Selection: status.Selection(), ObservedAt: at,
-			Outcome: domain.ModelResponse, PiModel: domain.PiModel{Provider: status.PiAccountProvider, Model: next.model},
-			PiAccountProvider: status.PiAccountProvider, PromptCacheKeyApplied: next.applied}
+		observations <- domain.ProviderRunEvidence{
+			Selection: status.Selection(), ObservedAt: at, Outcome: domain.ModelResponse, PromptCacheKeyApplied: next.applied,
+			Connection: domain.ConnectionEvidence{
+				ResolvedModel:   domain.ConnectionModel{Provider: status.Connection.AccountProvider, Model: next.model},
+				AccountProvider: status.Connection.AccountProvider,
+			},
+		}
 		message := fmt.Sprintf("请讨论 %d", i)
 		f.message(t, domain.MessageInput{Content: message, RecipientMemberIDs: []domain.ID{member.ID}}, key(message))
 		select {
 		case <-p.runs:
 		case <-time.After(5 * time.Second):
-			t.Fatal("Pi run did not start")
+			t.Fatal("connection run did not start")
 		}
 		waitFor(t, func() bool {
 			actual := readProviderStatus(t, f.s)
@@ -474,17 +479,18 @@ func TestProviderPromptCacheEvidenceUsesObservedModel(t *testing.T) {
 		if actual.ObservedCapabilities.PromptCacheKey != next.want {
 			t.Fatalf("run %d capability is %t, want %t", i, actual.ObservedCapabilities.PromptCacheKey, next.want)
 		}
-		if actual.PiLastRun == nil || actual.PiLastRun.PiModel.Model != next.model || !actual.PiLastRun.ObservedAt.Equal(at) || actual.PiResolvedModel != status.PiResolvedModel {
-			t.Fatalf("run %d model evidence wrong: %+v", i, actual.PiLastRun)
+		if last := actual.Connection.LastRun; last == nil || last.Connection.ResolvedModel.Model != next.model ||
+			!last.ObservedAt.Equal(at) || actual.Connection.ResolvedModel != status.Connection.ResolvedModel {
+			t.Fatalf("run %d model evidence wrong: %+v", i, actual.Connection.LastRun)
 		}
 	}
-	status.PiConfigRevision = "replacement"
+	status.Connection.ConfigRevision = "replacement"
 	p.selected.Store(status)
 	if _, err := f.s.ReprobeProviders(f.ctx); err != nil {
 		t.Fatal(err)
 	}
 	actual := readProviderStatus(t, f.s)
-	if actual.Connectivity != domain.ConnectivityUnchecked || actual.ConnectivityEvidence != nil || actual.PiLastRun == nil || actual.PiLastRun.PiModel.Model != "observed" {
+	if actual.Connectivity != domain.ConnectivityUnchecked || actual.ConnectivityEvidence != nil || actual.Connection.LastRun == nil || actual.Connection.LastRun.Connection.ResolvedModel.Model != "observed" {
 		t.Fatal("changed gateway lost receipt or inherited stale connectivity")
 	}
 }
