@@ -1,7 +1,7 @@
 async page => {
   await page.setViewportSize({ width: 1360, height: 850 });
   const writes = [];
-  const route = "/api/v1/providers/pi/connection";
+  const route = "/api/v1/providers/orbit/configuration";
   const button = name => page.getByRole("button", { name, exact: true });
   await page.route("**/api/v1/providers/discovered", request => request.fulfill({ json: [] }));
   page.on("request", request => {
@@ -11,15 +11,23 @@ async page => {
     }
   });
   await button("工作区设置").click();
-  await page.locator('[data-provider-key="agent:pi"]').click();
-  const unit = page.locator(".pi-connection");
-  const pick = unit.getByRole("combobox", { name: "Pi 模型选择" });
-  const save = button("检测并连接 Pi");
+  await page.locator('[data-provider-key="agent:orbit"]').click();
+  const unit = page.locator(".provider-connection");
+  const pick = unit.getByRole("combobox", { name: "Orbit 模型选择" });
+  const save = button("检测并连接 Orbit");
   const reset = button("恢复自动选择");
+  await pick.waitFor();
+  if (await button("保存选择").count()) throw Error("仅支持连接配置的驱动不应显示程序选择");
   const submit = async (action, expected, text) => {
     const response = page.waitForResponse(item => new URL(item.url()).pathname === route && item.request().method() === "POST");
-    const refreshed = page.waitForResponse(item => new URL(item.url()).pathname === "/api/v1/providers" &&
-      item.request().method() === "GET" && item.ok());
+    const actual = expected.provider ? expected : { provider: "local", model: "basic/text" };
+    const refreshed = page.waitForResponse(async item => {
+      if (new URL(item.url()).pathname !== "/api/v1/providers" || item.request().method() !== "GET" || !item.ok()) return false;
+      const providers = await item.json();
+      const connection = providers.find(provider => provider.id === "orbit")?.connection;
+      return connection?.resolved_model?.provider === actual.provider && connection.resolved_model.model === actual.model &&
+        connection.selected_model?.provider === expected.provider && connection.selected_model?.model === expected.model;
+    });
     await action.click();
     const receipt = await response;
     const model = await receipt.json();
@@ -28,6 +36,7 @@ async page => {
     }
     await unit.getByRole("status").filter({ hasText: text }).waitFor();
     await refreshed;
+    await page.locator(".provider-findings").getByText(actual.provider + "/" + actual.model, { exact: true }).waitFor();
     const write = writes.at(-1);
     if (write.path !== route || write.method !== "POST" || JSON.stringify(write.body) !== JSON.stringify(expected)) {
       throw Error("提交目标或选择错误");
@@ -41,23 +50,22 @@ async page => {
   await pick.selectOption("fixture/family/large/v2");
   await unit.getByText("未提交", { exact: true }).waitFor();
   if (writes.length !== 1 || await unit.getByText(/HTTP 会明文/).count()) throw Error("候选切换没有停在草稿");
-  await page.screenshot({ path: "pi-selected.png" });
-  await submit(save, chosen, "已保存 Pi 模型选择");
+  await page.screenshot({ path: "provider-selected.png" });
+  await submit(save, chosen, "已保存 Orbit 模型选择");
   await reset.waitFor();
   await pick.selectOption("manual");
-  await page.getByLabel("Pi 厂商", { exact: true }).fill("  " + manual.provider);
-  await page.getByLabel("Pi 模型 ID", { exact: true }).fill(manual.model + "  ");
+  await page.getByLabel("Orbit 厂商", { exact: true }).fill("  " + manual.provider);
+  await page.getByLabel("Orbit 模型 ID", { exact: true }).fill(manual.model + "  ");
   await pick.selectOption("");
   await pick.selectOption("manual");
   await unit.getByText(/候选.*HTTP 会明文传输消息和凭据/).waitFor();
-  await page.screenshot({ path: "pi-manual.png" });
-  await submit(save, manual, "已保存 Pi 模型选择");
-  await page.getByText("manual/group/item", { exact: true }).first().waitFor();
-  await submit(reset, {}, "已恢复 Pi 自动选择");
+  await page.screenshot({ path: "provider-manual.png" });
+  await submit(save, manual, "已保存 Orbit 模型选择");
+  await submit(reset, {}, "已恢复 Orbit 自动选择");
   await reset.waitFor({ state: "detached" });
   if (writes.length !== 4 || await pick.inputValue() || await unit.getByText("未提交", { exact: true }).count()) {
     throw Error("连接次数或恢复后的选择错误");
   }
-  await page.screenshot({ path: "pi-automatic.png" });
-  return "pi-connection-e2e passed";
+  await page.screenshot({ path: "provider-automatic.png" });
+  return "provider-connection-e2e passed";
 }

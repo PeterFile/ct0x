@@ -178,8 +178,8 @@ func TestFutureVersionsAndCustomProvidersDoNotPinCodex(t *testing.T) {
 	}
 	piStatus, err := p.ProbeProvider(ctx, "pi")
 	if err != nil || piStatus.Version != futureVersion || piStatus.Install != domain.InstallPresent ||
-		piStatus.Account != domain.AccountLoggedIn || piStatus.PiAccountProvider != "acme-llm" ||
-		piStatus.PiResolvedModel.Model != "acme-future-1" {
+		piStatus.Account != domain.AccountLoggedIn || piStatus.Connection.AccountProvider != "acme-llm" ||
+		piStatus.Connection.ResolvedModel.Model != "acme-future-1" {
 		t.Fatalf("future non-Codex pi probe failed: %+v, err=%v", piStatus, err)
 	}
 

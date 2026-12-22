@@ -50,7 +50,7 @@ func configuredPiFixture(t *testing.T, endpoint string) piAccountBinding {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return piAccountBinding{model: domain.PiModel{Provider: "local", Model: "group/deepseek"}, config: catalog.file, api: piMachineAPI, baseURL: endpoint, source: source}
+	return piAccountBinding{model: domain.ConnectionModel{Provider: "local", Model: "group/deepseek"}, config: catalog.file, api: piMachineAPI, baseURL: endpoint, source: source}
 }
 
 func TestPiConfiguredGatewayRejectsOtherTargets(t *testing.T) {
@@ -249,7 +249,7 @@ func TestPiReadableModelCatalog(t *testing.T) {
 	if len(models) != 1 || !models[0].LocalHTTP {
 		t.Fatalf("models=%v", models)
 	}
-	account := piAccountBinding{source: source, config: catalog.file, model: models[0].PiModel, api: piMachineAPI, baseURL: "http://localhost:3425/v1"}
+	account := piAccountBinding{source: source, config: catalog.file, model: models[0].ConnectionModel, api: piMachineAPI, baseURL: "http://localhost:3425/v1"}
 	if _, err := account.localGateway(account.api, account.baseURL, true); err != nil {
 		t.Fatal(err)
 	}
