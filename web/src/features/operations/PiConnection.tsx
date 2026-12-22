@@ -7,7 +7,7 @@ import "./pi-connection.css";
 export const piPath = "/api/v1/providers/pi/connection";
 
 export type PiDraft = {
-  selection: string;
+  selection: PiModel | "manual" | undefined;
   fields: PiModel;
 };
 
@@ -17,24 +17,34 @@ export function PiConnection({ status, write, draft, onChange, notice }: {
   const effectId = useId(), riskId = useId(), resetId = useId();
   const { pi_model: saved, pi_default_model: standard, pi_models: models = [] } = status;
   const initial = piModelRef(saved) || "";
-  const selection = draft?.selection ?? initial;
+  const selected = draft ? draft.selection : saved;
+  const selection = selected === "manual" ? "manual" : piModelRef(selected) ?? "";
   const picked = models.find(model => piModelRef(model) === selection);
   const manual = !models.length || (!!selection && !picked);
-  const fields = draft?.fields ?? saved ?? { provider: "", model: "" };
+  const fields = manual && selected && selected !== "manual" ? selected :
+    draft?.fields ?? saved ?? { provider: "", model: "" };
   const provider = manual ? fields.provider.trim() : picked?.provider;
   const model = manual ? fields.model.trim() : picked?.model;
   const automatic = !manual && !picked;
-  const changed = !!draft && (manual ? provider !== (saved?.provider || "") || model !== (saved?.model || "") || !initial && !!models.length : selection !== initial);
+  const differs = provider !== (saved?.provider || "") || model !== (saved?.model || "");
+  const changed = !!draft && (manual ? differs || !initial && !!models.length : selection !== initial);
   const disabled = write.busy || status.install !== "installed";
   const blocked = disabled || (!automatic && (!provider || !model));
   const effect = automatic ? saved ? "清除指定模型，恢复自动" : "重检默认模型" : "保存指定模型";
   const local = models.filter(item => item.local_http);
-  const risk = automatic ? local.some(item => piModelRef(item) === piModelRef(standard)) && "默认模型使用本地 HTTP。" :
+  const localDefault = local.some(item => piModelRef(item) === piModelRef(standard));
+  const risk = automatic ? localDefault && "默认模型使用本地 HTTP。" :
     local.some(item => item.provider === provider && item.model === model) ? "所选模型使用本地 HTTP。" :
     manual && local.length > 0 && "部分候选使用本地 HTTP，请核对手填模型的服务。";
+  const resetRisk = saved && localDefault && !automatic;
   function edit(next: PiDraft) {
     onChange(next);
     if (notice) write.dismiss();
+  }
+
+  function select(value: string) {
+    const next = value === "manual" ? "manual" : models.find(item => piModelRef(item) === value);
+    edit({ selection: next, fields });
   }
 
   async function connect(choice?: PiModel) {
@@ -55,7 +65,7 @@ export function PiConnection({ status, write, draft, onChange, notice }: {
     }}>
       {standard && <dl><dt>Pi 默认模型</dt><dd>{piModelRef(standard)}</dd></dl>}
       {!!models.length && <PiModelSelect models={models} selection={manual ? "manual" : selection}
-        onSelect={value => edit({ selection: value, fields })} disabled={disabled} changed={changed} />}
+        onSelect={select} disabled={disabled} changed={changed} />}
       {manual && <div className="pi-fields">
         <label><span>Pi 厂商{!models.length && changed && <small>未提交</small>}</span>
           <input name="provider" aria-label="Pi 厂商" required disabled={disabled} value={fields.provider}
@@ -66,7 +76,7 @@ export function PiConnection({ status, write, draft, onChange, notice }: {
             onChange={event => edit({ selection: "manual", fields: { ...fields, model: event.currentTarget.value } })} />
         </label>
       </div>}
-      {risk && <p id={riskId} className="pi-risk">{risk}HTTP 会明文传输消息和凭据，请仅使用可信的服务和网络。平台无法验证服务进程身份。</p>}
+      {(risk || resetRisk) && <p id={riskId} className="pi-risk">{risk}{resetRisk && "恢复自动后，默认模型使用本地 HTTP。"}HTTP 会明文传输消息和凭据，请仅使用可信的服务和网络。平台无法验证服务进程身份。</p>}
       <p className="pi-limit">检测只核对本地配置和账户。模型响应与后台选人分别在实际使用后核验。</p>
       <div className="pi-actions">
         <span id={effectId}>{effect}</span>
@@ -77,7 +87,7 @@ export function PiConnection({ status, write, draft, onChange, notice }: {
       {saved && <div className="pi-actions pi-reset">
         <span id={resetId}>立即提交，清除指定模型</span>
         <button type="button" className="button-secondary" disabled={write.busy}
-          aria-describedby={resetId} onClick={() => void connect()}>恢复自动选择</button>
+          aria-describedby={localDefault ? resetId + " " + riskId : resetId} onClick={() => void connect()}>恢复自动选择</button>
       </div>}
     </Form>
   </div>;
