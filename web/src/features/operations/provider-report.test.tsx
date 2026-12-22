@@ -43,11 +43,12 @@ it("安装和账户独立于连通性，阻断依据、终端限制及最近限�
 });
 
 it("未提交设置不能证明原生执行结果，也不把模型响应记为选人通过", () => {
-  const pi: ProviderStatus = { ...status, id: "pi", display_name: "Pi", native_execution: { ready: true }, transport: "rpc", checked_at: "无效记录",
-    pi_account_provider: "vendor", pi_resolved_model: { provider: "active", model: "a/b" },
+  const orbit: ProviderStatus = { ...status, id: "orbit", display_name: "Orbit", native_execution: { ready: true }, transport: "rpc", checked_at: "无效记录",
+    capabilities: { ...status.capabilities, connection_config: true, machine_model: true },
+    connection: { account_provider: "vendor", resolved_model: { provider: "active", model: "a/b" } },
     account: "logged_in", connectivity: "available", evidence: "已找到",
     connectivity_evidence: { outcome: "model_response", observed_at: "2026-12-03T02:03:04Z" } };
-  const { rerender } = render(<><ProviderSummary status={pi} /><ProviderReport status={pi} /></>);
+  const { rerender } = render(<><ProviderSummary status={orbit} /><ProviderReport status={orbit} /></>);
   expect(screen.getByText("原生执行").parentElement).toHaveTextContent("可启动，执行后仍需核验内核回执。");
   expect(screen.getByText("后台结构化选人").nextElementSibling).toHaveTextContent("未验证");
   expect(screen.getByText("账户厂商").nextElementSibling).toHaveTextContent("vendor");
@@ -56,11 +57,12 @@ it("未提交设置不能证明原生执行结果，也不把模型响应记为�
   expect(screen.getByText("模型已响应")).not.toBeVisible();
   fireEvent.click(screen.getByText("检测详情与回执"));
   expect(screen.getByRole("button", { name: "无效时间" })).toHaveAccessibleDescription("无效记录");
-  rerender(<ProviderSummary status={{ ...pi, pi_route: { observed_at: "2026-12-02T10:15:01Z" } }} />);
+  rerender(<ProviderSummary status={{ ...orbit, capabilities: { ...orbit.capabilities, machine_model: false },
+    connection: { route: { observed_at: "2026-12-02T10:15:01Z" } } }} />);
   expect(screen.getByText("后台结构化选人").nextElementSibling).toHaveTextContent("已验证");
   const selectedAt = "2026-12-02T10:15:01Z";
   expect(screen.getByRole("button", { name: formatDateTime(selectedAt) })).toHaveAccessibleDescription(selectedAt);
-  rerender(<ProviderSummary status={{ ...pi, pi_route: { observed_at: status.checked_at }, evidence: "Pi 模型选择已保存，尚未完成检测" }} />);
+  rerender(<ProviderSummary status={{ ...orbit, connection: { route: { observed_at: status.checked_at } }, evidence: "模型选择已保存，尚未完成检测" }} />);
   expect(screen.getByText("后台结构化选人").nextElementSibling).toHaveTextContent("未验证");
-  expect(screen.getByText("Pi 模型选择已保存，尚未完成检测")).toBeVisible();
+  expect(screen.getByText("模型选择已保存，尚未完成检测")).toBeVisible();
 });
