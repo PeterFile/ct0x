@@ -58,16 +58,21 @@ function rowTime(row: Row) {
   return "耗时未知";
 }
 
+function roundLabel(label: string, ordinal?: string) {
+  return ordinal ? <><span>{label.slice(0, -ordinal.length)}</span><span className="trace-ordinal">{ordinal}</span></> : label;
+}
+
 function stepBadge(step: Row) {
+  if (step.kind === "result") return;
   if (step.targets) return step.state;
   if (step.failed) return "失败";
   if (step.state === "结果待核对") return "待核对";
-  if (step.state === "进行中" || step.state === "等待执行") return step.state;
+  if (step.state === "进行中" || step.state === "等待执行" || step.state === "未见开始") return step.state;
 }
 
 function traceStateTone(state: string, failed?: boolean) {
   if (failed || state.includes("失败") || state.includes("终止") || state.includes("受阻")) return "danger";
-  if (state.includes("待核对") || state.includes("等待") || state.includes("暂停") || state.includes("未知")) return "warning";
+  if (state.includes("待核对") || state.includes("等待") || state.includes("暂停") || state.includes("未知") || state.startsWith("未见")) return "warning";
   if (state.includes("进行中") || state.includes("运行") || state.includes("启动")) return "brand";
   if (state.includes("成功") || state.includes("完成")) return "success";
   return "neutral";
@@ -88,8 +93,9 @@ function StepDetail({ row, inspect }: { row: Row; inspect: (id: string) => void 
       <div><dt>费用</dt><dd>{callCost(row.call)}</dd></div>
     </>}
     {row.targets && <div className="trace-targets"><dt>查看本轮步骤</dt>
-      <dd>{row.targets.map(target => <button key={target.id} type="button" className="button-secondary" onClick={() => inspect(target.id)}>
-        {target.label}<Icon name="expand" size={14} />
+      <dd>{row.targets.map(target => <button key={target.id} type="button" className="button-secondary" aria-label={target.label}
+        onClick={() => inspect(target.id)}>
+        <span>{roundLabel(target.label, target.ordinal)}</span><Icon name="expand" size={14} />
       </button>)}</dd></div>}
   </dl>;
 }
@@ -346,9 +352,11 @@ function TraceBoard({ context, trace, files, run, memberLabel, inSelector, query
       </div>
       <ol ref={timeline} className="trace-rows" aria-label="实际步骤">
         {!!intervals.length && <li role="presentation">
-          <button type="button" className="trace-row" title="查看阶段和排队明细"
+          <button type="button" className="trace-row" data-tip="查看阶段和排队明细"
             onClick={() => locate(longest?.auxiliary ? longest : intervals[0])}>
-            <span className="trace-name"><Icon name="runs" size={16} />阶段概览<Icon name="expand" size={14} /></span>
+            <span className="trace-name"><Icon name="runs" size={16} />阶段概览<Icon name="expand" size={14} />
+              <span className="sr-only">查看阶段和排队明细，共 {intervals.length} 段</span>
+            </span>
             <span className="trace-track" aria-hidden="true">{intervals.map(bar)}</span>
             <span className="trace-time">{longest?.auxiliary ? <>{rowTime(longest)}<small>最慢</small></> :
               intervals.length === 1 ? rowTime(intervals[0]) : intervals.length + " 段"}</span>
@@ -382,6 +390,10 @@ function TraceBoard({ context, trace, files, run, memberLabel, inSelector, query
           const summary = bars.length > 1;
           const label = stepTitle(bars);
           const badge = stepBadge(step);
+          const caption = <>
+            <span className="trace-caption" title={label}>{roundLabel(label, step.ordinal)}</span>
+            {badge && <small className="trace-state" data-tone={traceStateTone(badge, step.failed)}>{badge}</small>}
+          </>;
           return <li key={id} data-kind={step.kind} data-failed={step.failed} data-child={!!parent} data-group={summary}>
             <button type="button" className="trace-row" ref={opened === id ? selected : undefined}
               aria-expanded={expanded} onClick={() => setOpened(expanded ? parent : id)}>
@@ -389,8 +401,7 @@ function TraceBoard({ context, trace, files, run, memberLabel, inSelector, query
                 {summary && <Icon name="down" size={14} />}
                 {step.memberID ? <Avatar id={step.memberID} size={20} /> :
                   <Icon name={step.toolKind ? toolIcons[step.toolKind] : icons[step.kind]} size={16} />}
-                <span title={label}>{label}</span>
-                {badge && <small className="ui-badge" data-tone={traceStateTone(badge, step.failed)}>{badge}</small>}
+                {step.ordinal ? <span className="trace-round">{caption}</span> : caption}
               </span>
               <span className="trace-track" aria-hidden="true">
                 {bars.map(bar)}
