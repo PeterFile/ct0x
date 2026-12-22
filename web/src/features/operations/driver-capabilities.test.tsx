@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { QuotaReport } from "../../api/quotas";
 import { accountDriver } from "../../test/accountDriver";
@@ -53,6 +53,7 @@ it("同一服务商切换账号和额度能力时，保留的账号配置和额�
     <OperationsPanel section="accounts" revision={revision} members={[]} request={request as ApiRequest} />
   </Quotas.Provider>;
   const { rerender } = render(panel(0));
+  await act(() => vi.dynamicImportSettled());
   const add = { name: "添加 海燕 账号" };
   const refresh = { name: "刷新海燕 · 本机配置额度" };
   expect(await screen.findByRole("button", add)).toBeVisible();
