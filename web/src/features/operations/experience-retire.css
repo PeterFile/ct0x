@@ -1,0 +1,10 @@
+.ops .experience-retire > summary { color: var(--color-danger); }
+.ops .experience-retire .experience-impact { overflow-wrap: anywhere; line-height: var(--leading-body); }
+.ops .experience-retire .experience-order { color: var(--color-secondary); }
+.ops .experience-retire .experience-order, .ops .experience-retire [role=alert] {
+  margin-top: calc(-1 * var(--space-1));
+  font-size: var(--text-compact);
+}
+@media (pointer: coarse) {
+  .ops .experience-retire :is(summary, button, input, select) { min-height: 44px; }
+}

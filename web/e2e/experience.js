@@ -103,10 +103,30 @@ async page => {
   await inspect.press("Enter");
   await page.getByText("停用经验", { exact: true }).click();
   await choose("消息位置", /核查固定版本/);
+  const attempts = [];
+  page.on("request", request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/retire")) {
+      attempts.push(request.postDataJSON());
+    }
+  });
+  await choose("停用决定消息", /确认适用旧导出器/);
+  await field("替代版本（选填）").fill("v2");
+  await detail.getByText("将停用「旧版导出顺序」（v1）。来源与原结论仍可查看。", { exact: true }).waitFor();
+  await detail.getByText("停用决定须晚于确认消息。", { exact: true }).waitFor();
+  const rejected = page.waitForResponse(response => response.request().method() === "POST" &&
+    new URL(response.url()).pathname.endsWith("/retire"));
+  await button("确认停用经验").click();
+  const refusal = await rejected;
+  if (refusal.status() !== 412) throw Error("同一确认消息不能同时作为停用决定");
+  await detail.getByText("未停用。请核对决定消息是否晚于确认消息。", { exact: true }).waitFor();
+  if (attempts.length !== 1 || await field("替代版本（选填）").inputValue() !== "v2" ||
+      await detail.getByRole("heading", { name: /已停用/ }).count()) throw Error("停用失败后的原记录或输入不正确");
+  await page.screenshot({ path: "retirement-rejected.png" });
   await choose("停用决定消息", /决定停用旧格式/);
-  await field("替代版本").fill("v2");
   await button("确认停用经验").click();
   await button("查看停用消息").waitFor();
+  if (attempts.length !== 2 || attempts[0].retirement_message_id === attempts[1].retirement_message_id ||
+      attempts.some(input => input.replacement_version !== "v2" || Object.keys(input).length !== 2)) throw Error("停用请求重复或决定未更新");
   await page.getByText("v2", { exact: true }).waitFor();
   await detail.getByRole("heading", { name: /旧版导出顺序.*已停用/ }).waitFor();
   if (await detail.getByText("停用经验", { exact: true }).count() ||
@@ -138,5 +158,5 @@ async page => {
   await dialog.getByRole("button", { name: /确认收录/ }).click();
   await dialog.getByText(/已收录 2 条/).waitFor();
   await dialog.getByRole("button", { name: "完成" }).click();
-  return "experience-e2e passed";
+  return "experience-e2e passed " + new URL(refusal.url()).pathname;
 }

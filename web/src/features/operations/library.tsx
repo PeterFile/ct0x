@@ -7,12 +7,13 @@ import { formatDateTime } from "../../ui/format";
 import { ExperienceEvidence } from "./ExperienceEvidence";
 import { personChoices } from "./PeoplePicker";
 import "./experience-list.css";
+import "./experience-retire.css";
 import type {
   ExperienceInput, MessageResult, ProjectExperience, RetireExperienceInput,
   Scope, ShareExperienceInput, SkillSnapshot, Task, WorkReport,
 } from "../../api/types";
 import {
-  channelPath, Data, Field, Form, id, memberOptions, optional, PickList,
+  channelPath, Data, failure, Field, Form, id, memberOptions, optional, PickList,
   projectPath, query, RecordView, ResourceScope, scopedQuery, Search, Select, Submit, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 
@@ -225,21 +226,44 @@ function ExperienceDetails({ item, path, context, write, origin }: DetailProps) 
   return <>
     <ExperienceEvidence item={item} context={context} scope={scope} />
     <ShareExperience item={item} scope={scope} path={path} context={context} write={write} origin={origin} />
-    {!item.retired_at && <details><summary className="danger">停用经验</summary>
-      <Form readOnly={!!context.readOnly} onSubmit={data => {
-        const body: RetireExperienceInput = {
-          retirement_message_id: value(data, "retirement_message_id"), replacement_version: optional(data, "replacement_version"),
-          ...experienceSources(data),
-        };
-        return write.send(path + "/" + id(item.id) + "/retire", "POST", body, "经验已停用，来源与原结论仍可查看。");
-      }}>
-        <ExperienceMessages scope={scope} context={context} retiring />
-        <Field label="替代版本" name="replacement_version" />
-        <ProvenanceFields scope={scope} context={context} />
-        <Submit label="确认停用经验" busy={write.busy} tone="danger-solid" />
-      </Form>
-    </details>}
+    {!item.retired_at && <RetireExperience item={item} path={path} scope={scope} context={context} write={write} />}
   </>;
+}
+
+function RetireExperience({ item, path, scope, context, write }: ViewProps & { item: ProjectExperience; path: string; scope: Scope }) {
+  const [opened, setOpened] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [orderError, setOrderError] = useState(false);
+  const reference = item.confirmation_message_id ? "确认消息" : "原始消息";
+  const subject = `「${item.problem}」（${item.applicable_version || "当前版本"}）`;
+  return <details className="experience-retire" open={expanded} onChangeCapture={event => {
+    if (event.target instanceof HTMLSelectElement && event.target.name === "retirement_message_id") setOrderError(false);
+  }}>
+    <summary className="danger" onClick={event => {
+      event.preventDefault();
+      setOpened(true);
+      setExpanded(current => !current);
+    }}>停用经验</summary>
+    {opened && <Form readOnly={!!context.readOnly || write.busy} onSubmit={data => {
+      const body: RetireExperienceInput = {
+        retirement_message_id: value(data, "retirement_message_id"), replacement_version: optional(data, "replacement_version"),
+        ...experienceSources(data),
+      };
+      if (!body.retirement_message_id) return;
+      setOrderError(false);
+      return write.send<ProjectExperience>(path + "/" + id(item.id) + "/retire", "POST", body, {
+        target: subject, action: "停用经验", experienceChannel: item.channel_id, receipt: "经验已停用，来源与原结论仍可查看。",
+      }, error => setOrderError(failure(error).status === 412));
+    }}>
+      <ExperienceMessages scope={scope} context={context} retiring />
+      <Field label="替代版本（选填）" name="replacement_version" />
+      <ProvenanceFields scope={scope} context={context} />
+      <p className="experience-impact">将停用{subject}。来源与原结论仍可查看。</p>
+      {orderError ? <p role="alert">未停用。请核对决定消息是否晚于{reference}。</p> :
+        <p className="experience-order">停用决定须晚于{reference}。</p>}
+      <Submit label="确认停用经验" busy={write.busy} tone="danger-solid" />
+    </Form>}
+  </details>;
 }
 
 function ShareExperience({ item, scope, path, context, write, origin }: DetailProps & { scope: Scope }) {

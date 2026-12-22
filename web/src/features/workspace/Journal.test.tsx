@@ -337,3 +337,38 @@ it("合回未完成或返回其他目标分支不清除原提交，完整重放�
   expect(retry).toHaveBeenCalledExactlyOnceWith(write, receipt);
   expect(send).toHaveBeenCalledTimes(3);
 });
+
+it("经验停用按原频道、决定、关联与替代版本核对，重试不发送浏览器核对字段", async () => {
+  const path = "/api/v1/projects/p/project-experiences/ex%2F1/retire";
+  const body = { retirement_message_id: "reference", replacement_version: "v2", task_id: "task", report_id: "report" };
+  const write = { path, method: "POST" as const, body, key: "original-retire", experienceChannel: "c" };
+  const record = { project_id: "p", id: "ex/1", channel_id: "c", retired_at: "2026-12-10T07:44:32Z", retirement: body };
+  const wrong = [
+    ...[{ id: "other" }, { project_id: "different" }, { channel_id: "different" }, { retired_at: "" },
+      { retired_at: "invalid" }, { retirement: null }].map(change => ({ ...record, ...change })),
+    ...Object.keys(body).map(key => ({ ...record, retirement: { ...body, [key]: "different" } })),
+  ];
+  const replies = [...wrong, record];
+  const send = vi.fn(async (_url: string, _options: RequestInit) => Response.json(replies.shift()));
+  vi.stubGlobal("fetch", send);
+  for (let i = 0; i < wrong.length; i++) {
+    await expect(request(path, write)).rejects.toThrow(/停用回执/);
+    expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([write]);
+  }
+  await expect(request(path, { ...write, experienceChannel: "other" })).rejects.toThrow("请求与原写入不一致");
+  const retry = vi.fn();
+  render(<Journal onRetry={retry} />);
+  expect(screen.getByRole("article")).toHaveAccessibleName(/频道名未知（c）.*按原决定停用/);
+  expect(screen.getByText(/经验 ID.*ex\/1/)).toBeVisible();
+  expect(screen.getByText(/决定消息.*reference.*替代版本.*v2.*报告 ID.*report/)).toBeVisible();
+  expect(screen.getByText(/来源与原结论仍可查看/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
+  await screen.findByText("已收到停用经验请求的回执。");
+  expect(retry).toHaveBeenCalledExactlyOnceWith(write, record);
+  expect(send).toHaveBeenCalledTimes(wrong.length + 1);
+  for (const [url, init] of send.mock.calls) {
+    expect(url).toBe(path);
+    expect(new Headers(init.headers).get("Idempotency-Key")).toBe(write.key);
+    expect(JSON.parse(String(init.body))).toEqual(body);
+  }
+});

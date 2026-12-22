@@ -178,7 +178,7 @@ it("选择停用决定和任务报告，按原编号打开报告并跳转到三�
   await within(decision).findByRole("option", { name: /同意停用旧版导出器/ });
   fireEvent.change(decision, { target: { value: retirementAnswer.id } });
   expect(decision).toHaveValue(retirementAnswer.id);
-  fireEvent.change(screen.getByLabelText("替代版本"), { target: { value: "v2" } });
+  fireEvent.change(screen.getByLabelText("替代版本（选填）"), { target: { value: " v2 " } });
   fireEvent.click(screen.getByText("关联任务与报告", { selector: "summary" }));
   await screen.findByRole("option", { name: "兼容修复" });
   fireEvent.change(screen.getByLabelText("来源任务"), { target: { value: "task" } });
@@ -187,7 +187,7 @@ it("选择停用决定和任务报告，按原编号打开报告并跳转到三�
   fireEvent.change(screen.getByLabelText("任务报告"), { target: { value: "report" } });
   fireEvent.click(screen.getByRole("button", { name: "确认停用经验" }));
   await screen.findByText("经验已停用，来源与原结论仍可查看。");
-  expect(request).toHaveBeenCalledWith(path + "/experience/retire", { method: "POST", body: {
+  expect(request).toHaveBeenCalledWith(path + "/experience/retire", { method: "POST", experienceChannel: scope.channel_id, body: {
     retirement_message_id: retirementAnswer.id, replacement_version: "v2", ...options,
   } });
   fireEvent.click(await screen.findByText("查看停用报告", { selector: "summary" }));
@@ -198,6 +198,40 @@ it("选择停用决定和任务报告，按原编号打开报告并跳转到三�
   fireEvent.click(await screen.findByRole("button", { name: "查看停用消息" }));
   expect(onMessageJump.mock.calls).toEqual([source.id, confirmed.id, retirementAnswer.id].map(message_id =>
     [{ project_id: "project", channel_id: "channel", message_id }]));
+});
+
+it("首次展开停用再读决定，保留替代版本和已选消息，早于依据时说明重选规则", async () => {
+  const history = channel + "/history";
+  const request = libraryRequest({
+    ["GET " + list]: { ...empty, items: [{ ...item, confirmation_message_id: undefined }] },
+    ["GET " + history]: { ...empty, items: [confirmed, retirement] },
+    ["POST " + path + "/experience/retire"]: () => Promise.reject({ status: 412, problem: { message: "决定早于原始消息" } }),
+  });
+  render(<OperationsPanel section="experiences" scope={scope} members={[]} revision={0} request={request as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: /导出问题/ }));
+  expect(request.mock.calls.some(([url]) => url === history)).toBe(false);
+  const toggle = screen.getByText("停用经验", { selector: "summary" });
+  fireEvent.click(toggle);
+  expect(screen.getByText("将停用「导出问题」（v1）。来源与原结论仍可查看。")).toBeVisible();
+  expect(screen.getByText("停用决定须晚于原始消息。")).toBeVisible();
+  const message = screen.getByLabelText("停用决定消息");
+  expect(message).toBeRequired();
+  await within(message).findByRole("option", { name: /确认继续/ });
+  expect(message).toHaveValue("");
+  fireEvent.change(message, { target: { value: confirmed.id } });
+  const version = screen.getByLabelText("替代版本（选填）");
+  fireEvent.change(version, { target: { value: "v2" } });
+  fireEvent.click(toggle);
+  fireEvent.click(toggle);
+  expect(version).toHaveValue("v2");
+  expect(message).toHaveValue(confirmed.id);
+  fireEvent.click(screen.getByRole("button", { name: "确认停用经验" }));
+  expect(await screen.findByText("未停用。请核对决定消息是否晚于原始消息。")).toBeVisible();
+  expect(screen.queryByText("已停用")).toBeNull();
+  expect(version).toHaveValue("v2");
+  fireEvent.change(message, { target: { value: retirement.id } });
+  expect(screen.queryByText(/^未停用。/)).toBeNull();
+  expect(request.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1);
 });
 
 it("确认与收录独立可查，来源报告和停用报告各自核对任务范围和失败重读", async () => {

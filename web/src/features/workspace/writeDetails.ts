@@ -43,7 +43,7 @@ export function writeDetails(write: Write, context: JournalContext) {
   const skill = segments[0] === "skills" && write.method === "POST";
   const projectId = segments[0] === "projects" ? decode(segments[1]) : skill ? field("project_id") :
     decision?.project_id || answer.chat_source?.project_id;
-  const channelId = segments[2] === "channels" ? decode(segments[3]) : kind === "share" || skill ? field("channel_id") :
+  const channelId = segments[2] === "channels" ? decode(segments[3]) : kind === "retire" ? write.experienceChannel : kind === "share" || skill ? field("channel_id") :
     decision?.channel_id || answer.chat_source?.channel_id;
   const project = context.projects?.find(item => item.id === projectId);
   const channel = context.channels?.find(item => item.project_id === projectId && item.id === channelId);
@@ -79,6 +79,19 @@ export function writeDetails(write: Write, context: JournalContext) {
     if (origin && write.skillChecksum) evidence = "原快照 SHA-256　" + write.skillChecksum;
     if (origin) warning = "重试会将原快照的正文保存到全局技能库。";
     if (origin && !projectId) blocked = "缺少来源项目，请返回项目技能核对。";
+  } else if (kind === "retire" && segments[2] === "project-experiences") {
+    const experience = decode(segments[3]);
+    const message = field("retirement_message_id");
+    action = "按原决定停用";
+    danger = true;
+    scope = "经验 ID　" + (experience || "未知");
+    summary = [
+      "决定消息　" + (message || "未知"),
+      field("replacement_version") && "替代版本　" + field("replacement_version"),
+      field("report_id") && "报告 ID　" + field("report_id"),
+    ].filter(Boolean).join("\n");
+    warning = "重试会按原决定停用这条经验。来源与原结论仍可查看。";
+    if (!experience || !message || !projectId) blocked = "原经验或决定消息不完整，请返回项目经验核对。";
   } else if (kind === "share" && segments[2] === "project-experiences") {
     action = "排队投递";
     const recipient = field("recipient_member_id");
