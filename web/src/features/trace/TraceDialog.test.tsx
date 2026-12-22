@@ -166,21 +166,50 @@ it("按观测时间回放，支持暂停、拖动、重播和调速", async () =
   await showTrace(detail);
   const trace = within(await screen.findByRole("dialog"));
   const slider = trace.getByRole("slider", { name: "回放位置" });
+  const rows = screen.getByRole("dialog").querySelector<HTMLOListElement>(".trace-rows")!;
+  const speed = trace.getByRole("combobox", { name: "回放速度" });
+  expect(rows).not.toHaveAttribute("data-replaying");
+  expect(trace.getByRole("group", { name: "时间轴回放" })).not.toHaveAttribute("aria-describedby");
+  expect(within(speed).getAllByRole("option").map(item => item.textContent)).toEqual(["0.5×", "1×", "2×", "4×"]);
   vi.useFakeTimers();
   try {
     fireEvent.change(trace.getByRole("combobox", { name: "回放速度" }), { target: { value: "2" } });
     fireEvent.click(trace.getByRole("button", { name: "回放" }));
     act(() => vi.advanceTimersByTime(1000));
     expect(slider).toHaveValue("2000");
+    expect(rows.style.getPropertyValue("--playhead")).toBe("20%");
+    expect(rows).toHaveAttribute("data-playing");
+    expect(slider).toHaveAttribute("aria-valuetext", "2 秒");
     fireEvent.click(trace.getByRole("button", { name: "暂停" }));
     act(() => vi.advanceTimersByTime(1000));
     expect(slider).toHaveValue("2000");
+    expect(rows).not.toHaveAttribute("data-playing");
+    expect(rows).toHaveAttribute("data-replaying");
+    fireEvent.click(trace.getByRole("button", { name: "回放" }));
+    act(() => vi.advanceTimersByTime(500));
+    expect(slider).toHaveValue("3000");
+    fireEvent.pointerDown(slider);
+    act(() => vi.advanceTimersByTime(500));
+    expect(slider).toHaveValue("3000");
+    expect(rows).not.toHaveAttribute("data-playing");
+    fireEvent.click(trace.getByRole("button", { name: "回放" }));
     fireEvent.change(slider, { target: { value: "9000" } });
+    expect(rows.style.getPropertyValue("--playhead")).toBe("90%");
+    expect(rows).not.toHaveAttribute("data-playing");
     fireEvent.click(trace.getByRole("button", { name: "回放" }));
     act(() => vi.advanceTimersByTime(600));
     expect(slider).toHaveValue("10000");
+    expect(rows).not.toHaveAttribute("data-replaying");
+    expect(rows).not.toHaveAttribute("data-playing");
+    fireEvent.change(speed, { target: { value: "0.5" } });
+    fireEvent.click(trace.getByRole("button", { name: "回放" }));
+    act(() => vi.advanceTimersByTime(400));
+    expect(slider).toHaveAttribute("aria-valuetext", "200 毫秒");
     fireEvent.click(trace.getByRole("button", { name: "回到起点" }));
+    act(() => vi.advanceTimersByTime(400));
     expect(slider).toHaveValue("0");
+    expect(rows.style.getPropertyValue("--playhead")).toBe("0%");
+    expect(rows).not.toHaveAttribute("data-playing");
   } finally {
     vi.useRealTimers();
   }
@@ -204,6 +233,11 @@ it("不从阶段、更新时间或不可信回执推算调用次数、时长和�
   expect(trace.getByText(/记录不完整/)).toBeVisible();
   expect(trace.getByRole("button", { name: "最慢步骤" })).toBeDisabled();
   expect(trace.getByRole("button", { name: "回放" })).toBeDisabled();
+  expect(trace.getByRole("button", { name: "回到起点" })).toBeDisabled();
+  expect(trace.getByRole("combobox", { name: "回放速度" })).toBeDisabled();
+  expect(trace.getByRole("slider", { name: "回放位置" })).toBeDisabled();
+  expect(trace.getByRole("slider", { name: "回放位置" })).toHaveAttribute("aria-valuetext", "时间不足");
+  expect(trace.getByRole("group", { name: "时间轴回放" })).toHaveAccessibleDescription("时间不足");
 });
 
 it("按顺序定位多处错误，不用无效的时间或用量证明完成", async () => {
