@@ -1,8 +1,9 @@
-import { type ReactNode, lazy, Suspense, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "../../Icon";
 import type { Scope } from "../../api/types";
 import { type PanelContext, ResourceScope, useWrite } from "./shared";
+import { deferredPage } from "./deferredPage";
 import { Tasks } from "./tasks";
 import { ProjectChanges } from "../changes/ChangeHistory";
 import { Experiences, Skills } from "./library";
@@ -10,9 +11,9 @@ import { Providers, Reconcile, Runs } from "./runtime";
 import { Sessions } from "./Sessions";
 import "./operations.css";
 
-const Accounts = lazy(() => import("../accounts/Accounts"));
-const WorkspaceUsage = lazy(() => import("../usage/WorkspaceUsage"));
-const TerminalRuns = lazy(() => import("./terminal").then(module => ({ default: module.TerminalRuns })));
+const Accounts = deferredPage("账号与额度", () => import("../accounts/Accounts"));
+const WorkspaceUsage = deferredPage("工作区用量", () => import("../usage/WorkspaceUsage"));
+const TerminalRuns = deferredPage("终端", () => import("./terminal").then(module => ({ default: module.TerminalRuns })));
 
 const sections = {
   tasks: ["任务", Tasks, "channel"],
@@ -64,9 +65,7 @@ function OperationsView({ navigation, section, onClose, closeLabel, ...context }
       </p>}
       {!missing && section === "changes" && <ResourceScope context={context} crossChannel />}
       {missing ? <p>{required === "channel" ? "请先打开频道。" : "请先打开项目。"}</p> :
-        <Suspense fallback={<p role="status">正在载入…</p>}>
-          <View context={{ ...context, feedbackSlot: setFeedbackSlot, revision: context.revision + localRevision }} write={write} />
-        </Suspense>}
+        <View context={{ ...context, feedbackSlot: setFeedbackSlot, revision: context.revision + localRevision }} write={write} />}
     </div>
   </div>;
 }
