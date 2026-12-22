@@ -468,17 +468,17 @@ function Attempts({ context, write, path, task, ref, onStarted, attempts, warnin
       <Data {...attempts} label="执行记录">
         {records.length ? records.map(attempt => <AttemptRecord key={attempt.id} attempt={attempt} identifier={identifier(attempt)}
           label={runStates[attempt.state]} running={activeAttemptStates.includes(attempt.state)} write={write}
-          readOnly={context.readOnly || !!attempts.error} open={kind => setWorktreeDialog({ kind, attempt: attempt.id })}>
-          {attempt.worktree?.state === "active" && worktreeDialog?.attempt === attempt.id && worktreeDialog.kind === "review" &&
+          readOnly={context.readOnly || !!attempts.error} open={kind => setWorktreeDialog({ kind, attempt: attempt.id })}
+          review={attempt.worktree?.state === "active" && worktreeDialog?.attempt === attempt.id && worktreeDialog.kind === "review" &&
             <WorktreeReviewDialog taskTitle={task.title} endpoint={projectPath(attempt) + "/attempts/" + id(attempt.id)}
               running={activeAttemptStates.includes(attempt.state)} context={context} write={write}
               onClose={() => setWorktreeDialog(undefined)} />}
-          {!context.readOnly && attempt.worktree?.state === "active" && !activeAttemptStates.includes(attempt.state) &&
+          discard={!context.readOnly && attempt.worktree?.state === "active" && !activeAttemptStates.includes(attempt.state) &&
             worktreeDialog?.attempt === attempt.id && worktreeDialog.kind === "discard" &&
             <WorktreeDiscardDialog taskTitle={task.title} attempt={attempt} identifier={identifier(attempt)}
               endpoint={projectPath(attempt) + "/attempts/" + id(attempt.id) + "/worktree/discard"}
-              context={context} write={write} onClose={() => setWorktreeDialog(undefined)} />}
-        </AttemptRecord>) : <p className="muted">{attempts.before ? "本页没有执行记录。" : "没有执行记录。"}</p>}
+              context={context} write={write} onClose={() => setWorktreeDialog(undefined)} />} />) :
+          <p className="muted">{attempts.before ? "本页没有执行记录。" : "没有执行记录。"}</p>}
         {attempts.controls}
       </Data>
       {canStart && <div className="attempt-start">
