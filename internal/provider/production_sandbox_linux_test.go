@@ -49,7 +49,7 @@ func TestProductionAdapterPolicyReadBoundary(t *testing.T) {
 		{name: "B", mount: true},
 	} {
 		t.Run(variant.name, func(t *testing.T) {
-			cmd, err := policySandboxCommand(root, private, work, program, nil, []string{work}, nil, nil, "", 0, "")
+			cmd, err := policySandboxCommand(adapterSandbox{root: root, profile: private, work: work, binary: program, writable: []string{work}})
 			if err != nil {
 				t.Fatal(err)
 			}

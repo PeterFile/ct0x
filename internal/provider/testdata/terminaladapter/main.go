@@ -45,6 +45,9 @@ func main() {
 	for lines.Scan() {
 		line := lines.Text()
 		switch {
+		case strings.HasPrefix(line, "read "):
+			data, err := os.ReadFile(strings.TrimPrefix(line, "read "))
+			fmt.Printf("read=%t\n", err == nil && string(data) == "synthetic")
 		case strings.HasPrefix(line, "probe "):
 			_, readErr := os.ReadFile(strings.TrimPrefix(line, "probe "))
 			spawnErr := exec.Command("/bin/true").Run()
