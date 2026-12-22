@@ -22,6 +22,7 @@ import (
 const darwinSandbox = "/usr/bin/sandbox-exec"
 
 type darwinNativeProfile struct {
+	terminal           string
 	readTrees          []string
 	readFiles          []string
 	metadataTrees      []string
@@ -91,6 +92,9 @@ func (profile darwinNativeProfile) writeTo(path string) error {
 		execTrees := append(slices.Clone(read), profile.writeTrees...)
 		darwinFileRule(&builder, "allow", "process-exec", "subpath", execTrees)
 		darwinFileRule(&builder, "allow", "process-exec", "literal", files)
+	}
+	if profile.terminal != "" {
+		darwinFileRule(&builder, "allow", "file-ioctl", "literal", []string{profile.terminal})
 	}
 	darwinFileRule(&builder, "allow", "file-read*", "subpath", read)
 	darwinFileRule(&builder, "allow", "file-read*", "literal", files)

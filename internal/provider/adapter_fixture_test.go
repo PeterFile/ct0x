@@ -44,7 +44,8 @@ func genericFixture(t *testing.T, transport, mode string) (domain.Provider, doma
 func fixtureProvider(t *testing.T, id, path string, env []string, transport, mode string) domain.Provider {
 	t.Helper()
 	d := AdapterDescriptor{ID: id, Path: path, Transport: AdapterTransport(transport), Env: env,
-		Args: []string{"-test.run=^TestGenericAdapterFixtureProcess$"}, Timeout: 8 * time.Second}
+		Capabilities: domain.DriverCapabilities{Workspace: true},
+		Args:         []string{"-test.run=^TestGenericAdapterFixtureProcess$"}, Timeout: 8 * time.Second}
 	if mode == "mcp" || mode == "mcp-unsupported" || mode == "case-mcp-http" {
 		d.Capabilities.MCPToolRoute = true
 	}

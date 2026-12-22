@@ -85,7 +85,7 @@ func TestACPOpenCodeQuestionInstalled(t *testing.T) {
 	env := []string{"HOME=" + home, "TMPDIR=" + home, "PATH=" + os.Getenv("PATH"), "XDG_CONFIG_HOME=" + home + "/config", "XDG_DATA_HOME=" + home + "/data", "XDG_STATE_HOME=" + home + "/state", "XDG_CACHE_HOME=" + home + "/cache", "NO_PROXY=127.0.0.1,localhost", "OPENCODE_DISABLE_DEFAULT_PLUGINS=true", "OPENCODE_DISABLE_AUTOUPDATE=true", "OPENCODE_DISABLE_MODELS_FETCH=true", "DO_NOT_TRACK=1"}
 	registry := NewDriverRegistry()
 	t.Cleanup(func() { _ = registry.Close() })
-	addTestAdapter(t, registry, AdapterDescriptor{ID: "acp-question", Transport: TransportACP, Path: binary, Args: []string{"acp"}, Env: env, Timeout: 50 * time.Second})
+	addTestAdapter(t, registry, AdapterDescriptor{ID: "acp-question", Transport: TransportACP, Path: binary, Capabilities: domain.DriverCapabilities{Workspace: true}, Args: []string{"acp"}, Env: env, Timeout: 50 * time.Second})
 	req := domain.RunRequest{ProviderID: "acp-question", SessionID: "platform-session", CWD: home, Trust: domain.TrustedLocal, Prompt: "请选择格式和范围", ClaimToken: fixtureClaim}
 	var accepted string
 	var claimed, closed int

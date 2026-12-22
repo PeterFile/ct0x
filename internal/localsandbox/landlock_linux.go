@@ -69,9 +69,14 @@ func runHelper() error {
 	if err := working.check(true); err != nil {
 		return err
 	}
+	receipt := Receipt{PIDNamespace: pidns, NetworkNamespace: netns}
 	if plan.Terminal != nil {
-		return runTerminalHelper(fd, pidfd, plan, Receipt{PIDNamespace: pidns, NetworkNamespace: netns})
+		return runTerminalHelper(fd, pidfd, plan, receipt)
 	}
+	return runPolicyHelper(fd, pidfd, plan, receipt, nil)
+}
+
+func runPolicyHelper(fd, pidfd int, plan launchPlan, receipt Receipt, startTerminal func(*exec.Cmd) error) error {
 	abi, err := installLandlock(plan)
 	if err != nil {
 		return err
@@ -87,7 +92,8 @@ func runHelper() error {
 	if err := installWorkerIPC(workerIPCPolicy{privateLoopback: plan.Relay != nil, isolateCompanion: plan.IsolateCompanion}); err != nil {
 		return err
 	}
-	env, err := authorizeHelper(fd, pidfd, Receipt{PIDNamespace: pidns, NetworkNamespace: netns, LandlockABI: abi})
+	receipt.LandlockABI = abi
+	env, err := authorizeHelper(fd, pidfd, receipt)
 	if err != nil {
 		return err
 	}
@@ -103,6 +109,9 @@ func runHelper() error {
 	cmd := exec.Command(os.Args[4], os.Args[5:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	cmd.Env = append(os.Environ(), env...)
+	if startTerminal != nil {
+		return startTerminal(cmd)
+	}
 	if relay == nil {
 		return unix.Exec(os.Args[4], os.Args[4:], cmd.Environ())
 	}
