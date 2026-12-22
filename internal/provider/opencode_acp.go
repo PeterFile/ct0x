@@ -15,6 +15,20 @@ import (
 	"agentworkspace/internal/proc"
 )
 
+func openCodeACPSpec(model, version string) ACPSpec {
+	spec := ACPSpec{agentName: openCodeAdapterName, agentVersion: version}
+	if model != "" {
+		spec.selectModel = func(session json.RawMessage) (string, error) {
+			options, err := readACPConfig(session, true)
+			if err != nil || selectACPConfig(options, "model").current != model {
+				return "", errors.New("没有选中登记的本地模型")
+			}
+			return model, nil
+		}
+	}
+	return spec
+}
+
 func openCodeCommand(path, cwd string, args ...string) *exec.Cmd {
 	cmd := exec.Command(path, args...)
 	cmd.Dir = cwd
@@ -53,7 +67,7 @@ func observeOpenCodeACP(ctx context.Context, cmd *exec.Cmd, binding *executableB
 	}
 	stop := context.AfterFunc(ctx, w.killGroup)
 	defer stop()
-	conn := acpConnection{w: w, cancel: ctx.Done()}
+	conn := acpDriver{w: w, cancel: ctx.Done()}
 	init, initErr := conn.initialize(true)
 	configured := false
 	if initErr == nil && init.protocolVersion == acpVersion && init.name == openCodeAdapterName && hostCfg.usesConfiguredModel() {
@@ -132,7 +146,6 @@ func (p *openCodeDriver) runOpenCodePlatform(ctx context.Context, selection doma
 		}
 		return r, err
 	}
-	hasClaim := func(value string) bool { return req.ClaimToken != "" && strings.Contains(value, req.ClaimToken) }
 	activity := activitySink{token: req.MCPToken, cwd: workDir, event: func(e domain.ProviderEvent) error {
 		if event == nil {
 			return nil
@@ -140,17 +153,7 @@ func (p *openCodeDriver) runOpenCodePlatform(ctx context.Context, selection doma
 		e.Selection = selection
 		return event(e)
 	}}
-	var acp acpConnection
-	accept := func() error {
-		if nativeID.MatchString(acp.session) && !hasClaim(acp.session) {
-			r.NativeSessionID = acp.session
-		}
-		return acknowledge(&r, event)
-	}
-	acp = acpConnection{
-		w: w, cancel: execRun.cancel, accept: accept, activity: &activity,
-		generation: req.ContextGeneration,
-	}
+	acp := newACPDriver(openCodeACPSpec("", selection.Version), w, execRun.cancel, req, &activity, &r, event)
 	res, turnErr := acp.run(req, mcp)
 	var onFrame func(json.RawMessage) error
 	if res.accepted {
@@ -179,22 +182,8 @@ func (p *openCodeDriver) runOpenCodePlatform(ctx context.Context, selection doma
 		r.State, r.Reason = domain.RunUnknown, "OpenCode 未返回可核验的终态，需对账"
 		return r, frameErr
 	}
-	if res.accepted && r.AcceptedAt == nil {
-		if err := accept(); err != nil {
-			return r, err
-		}
-	}
-	r.State, r.Text, r.Reason = res.state, acp.text.String(), res.reason
-	if r.Text == "" {
-		r.Text = res.text
-	}
-	if req.MCPToken != "" {
-		r.Text = strings.ReplaceAll(r.Text, req.MCPToken, "[已脱敏]")
-	}
-	acp.recordPromptUsage(&r)
-	if window := acp.contextWindow; r.State == domain.RunSucceeded && window != nil &&
-		window.NativeSessionID == r.NativeSessionID && !hasClaim(window.Model) {
-		r.ContextWindow = window
+	if err := acp.complete(res); err != nil {
+		return r, err
 	}
 	now := time.Now().UTC()
 	r.FinishedAt = &now

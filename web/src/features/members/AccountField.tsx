@@ -1,21 +1,22 @@
 import { useState } from "react";
-import { accountProviders, accountsPath, type ProviderAccount } from "../../api/accounts";
+import { accountSpec, accountsPath, type ProviderAccount } from "../../api/accounts";
 import { errorText, request } from "../../api/client";
+import type { DriverSpec } from "../../api/types";
 
-export function AccountField({ provider, owner, changed }: { provider: string; owner?: string; changed: boolean }) {
+export function AccountField({ provider, owner, changed }: { provider?: DriverSpec; owner?: string; changed: boolean }) {
   const [choices, setChoices] = useState<ProviderAccount[]>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [choice, setChoice] = useState<string>();
   const reset = changed && <input type="hidden" name="account" value="" />;
-  if (!Object.hasOwn(accountProviders, provider)) return reset;
+  if (!accountSpec(provider)) return reset;
 
   async function load() {
     setBusy(true);
     setError("");
     try {
       const accounts = await request<ProviderAccount[]>(accountsPath);
-      setChoices(accounts.filter(account => account.provider_id === provider));
+      setChoices(accounts.filter(account => account.provider_id === provider?.id));
     } catch (cause) {
       setError(errorText(cause));
     } finally {
