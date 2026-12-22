@@ -1,11 +1,10 @@
 import { api } from "./client";
-import type { AccountProvider } from "./accounts";
 import type { ID, Timestamp } from "./types";
 
 export const routingPath = api + "/me/routing";
 
 export interface ProviderFallback {
-  provider_id: AccountProvider;
+  provider_id: string;
   account_id: ID;
   model: string;
   thinking_level: string;

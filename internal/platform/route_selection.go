@@ -58,13 +58,13 @@ func (s *Service) usableRoute(r domain.Reader, node *executionNode, member domai
 	if !privateAccountDir(home) || !privateAccountDir(filepath.Dir(home)) {
 		return a, false, nil
 	}
-	name := "auth.json"
-	if route.ProviderID == "claude" {
-		name = ".credentials.json"
+	spec := s.accountSpec(route.ProviderID)
+	if spec == nil {
+		return a, false, nil
 	}
-	file, statErr := os.Lstat(filepath.Join(home, name))
+	file, statErr := os.Lstat(filepath.Join(home, spec.CredentialFile))
 	if statErr != nil {
-		if route.ProviderID != "claude" || runtime.GOOS != "darwin" || !os.IsNotExist(statErr) {
+		if !spec.SystemCredentials || runtime.GOOS != "darwin" || !os.IsNotExist(statErr) {
 			return a, false, nil
 		}
 	} else if !file.Mode().IsRegular() || file.Size() == 0 {
@@ -85,9 +85,9 @@ func (s *Service) usableRoute(r domain.Reader, node *executionNode, member domai
 	return a, true, nil
 }
 
-func routeUnavailable(r domain.Reader, route domain.ExecutionRoute, wake domain.ID, at time.Time, backup bool) (bool, error) {
-	quota, err := r.AccountQuota(route.ProviderID, route.AccountID, route.AccountRevision)
-	if err != nil && !errors.Is(err, domain.NotFound) {
+func (s *Service) routeUnavailable(r domain.Reader, route domain.ExecutionRoute, wake domain.ID, at time.Time, backup bool) (bool, error) {
+	quota, err := s.quotaSnapshot(r, route.ProviderID, route.AccountID, route.AccountRevision)
+	if err != nil {
 		return false, err
 	}
 	if backup && quota.Status == "login" && !at.Before(quota.CheckedAt) && at.Sub(quota.CheckedAt) < 10*time.Minute {
@@ -139,7 +139,7 @@ func (s *Service) selectRoute(r domain.Reader, node *executionNode, member domai
 		return d, err
 	}
 	d.budget = &report
-	unavailable, err := routeUnavailable(r, primary, w.ID, at, false)
+	unavailable, err := s.routeUnavailable(r, primary, w.ID, at, false)
 	if err != nil {
 		return d, err
 	}
@@ -163,7 +163,7 @@ func (s *Service) selectRoute(r domain.Reader, node *executionNode, member domai
 		if !ok {
 			continue
 		}
-		unavailable, err := routeUnavailable(r, route, w.ID, at, true)
+		unavailable, err := s.routeUnavailable(r, route, w.ID, at, true)
 		if err != nil {
 			return d, err
 		}

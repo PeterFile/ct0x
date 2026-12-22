@@ -25,7 +25,7 @@ func (s *Service) monitorQuotas(ctx context.Context) {
 				if ctx.Err() != nil {
 					return
 				}
-				if !item.Paused && item.ProviderID != "pi" && time.Since(item.CheckedAt) >= 5*time.Minute {
+				if !item.Paused && s.supportsQuota(item.QuotaTarget) && time.Since(item.CheckedAt) >= 5*time.Minute {
 					_ = s.refreshQuota(ctx, item.QuotaTarget, true)
 				}
 			}
@@ -44,17 +44,12 @@ type quotaCheck struct {
 }
 
 func (s *Service) refreshQuota(ctx context.Context, target domain.QuotaTarget, background bool) (err error) {
-	switch target.ProviderID {
-	case "codex", "claude", "pi":
-	default:
-		return domain.Invalid
-	}
-	if len(target.AccountID) > 32 {
+	if len(target.AccountID) > 32 || !s.supportsQuota(target) {
 		return domain.Invalid
 	}
 	if background {
 		status := s.providerStatus(target.ProviderID)
-		if status.Install != domain.InstallPresent || target.AccountID == "" && status.Account != domain.AccountLoggedIn {
+		if status.Install != domain.InstallPresent || target.AccountID == "" && status.Account != domain.AccountLoggedIn && status.Account != domain.AccountNotRequired {
 			return nil
 		}
 	}

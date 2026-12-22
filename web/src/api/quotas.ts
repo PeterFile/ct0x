@@ -1,5 +1,4 @@
 import { api } from "./client";
-import type { AccountProvider } from "./accounts";
 
 export const quotasPath = api + "/me/quotas";
 
@@ -11,7 +10,7 @@ export interface QuotaWindow {
 }
 
 export interface AccountQuota {
-  provider_id: AccountProvider;
+  provider_id: string;
   account_id: string;
   auth_revision: number;
   default: boolean;
@@ -30,7 +29,7 @@ export interface AccountQuota {
 
 export interface QuotaAlert {
   id: string;
-  provider_id: AccountProvider;
+  provider_id: string;
   account_id: string;
   key: string;
   threshold: number;
