@@ -132,6 +132,16 @@ export function sendTerminalControl(path: string, method: "POST" | "PUT", body: 
   return fetchJSON<void>(path, { method, body, signal });
 }
 
+function checkReprobeReceipt(write: Write, result: unknown) {
+  if (write.method !== "POST" || write.path !== api + "/providers/reprobe") return;
+  if (!Array.isArray(result) || result.some(item => !item || typeof item.id !== "string" || !item.id.trim() ||
+    !["unchecked", "missing", "installed", "incompatible"].includes(item.install) ||
+    !["unknown", "logged_in", "logged_out", "not_required"].includes(item.account) ||
+    !["unchecked", "available", "unavailable", "limited"].includes(item.connectivity))) {
+    throw new ApiError(0, { code: "unavailable", message: "未收到有效的本机检测记录。请在「写入待确认」核对原请求。" });
+  }
+}
+
 function checkAttemptReceipt(write: Write, result: unknown) {
   if (write.method !== "POST") return;
   const attempt = result as Attempt | undefined;
@@ -327,6 +337,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   if (active) return active as Promise<T>;
   record(write);
   const result = fetchJSON<T>(path, { ...write, signal }).then(value => {
+    checkReprobeReceipt(write, value);
     checkDeleteReceipt(write, value);
     checkApplyReceipt(write, value);
     checkCollaborationReceipt(write, value);

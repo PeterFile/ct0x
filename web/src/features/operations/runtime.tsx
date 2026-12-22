@@ -75,9 +75,10 @@ function hasInstalledCandidate(installation?: ProviderInstallations) {
 function providerSubtitle({ installation, status, discovered }: ProviderGroup) {
   if (status) {
     if (status.install === "installed") {
-      if (status.pi_account_provider) return `${status.pi_account_provider} · ${account[status.account]}`;
-      if (status.version) return `${account[status.account]} · ${status.version.replace(/^v/, "")}`;
-      return account[status.account];
+      const state = status.account === "unknown" ? "账户未知" : account[status.account];
+      if (status.pi_account_provider) return `${status.pi_account_provider} · ${state}`;
+      if (status.version) return `${state} · ${status.version}`;
+      return state;
     }
     if (status.install === "missing") return "尚未安装";
     if (status.install === "incompatible") return "版本不兼容";
@@ -100,7 +101,7 @@ function providerBadge({ status }: ProviderGroup): ProviderBadge | undefined {
       if (status.account === "logged_in") return { label: "已登录", tone: "success" };
       return undefined;
     }
-    if (status.install === "incompatible") return { label: "不兼容", tone: "danger" };
+    if (status.install === "incompatible") return { label: "版本不兼容", tone: "danger" };
     return undefined;
   }
   return undefined;
@@ -115,17 +116,18 @@ function ProviderListSection({ label, items, onPick, hint }: {
   return <section className="ops-provider-group" aria-label={label}>
     <div className="ops-provider-group-head">
       <h3>{label} <small>{items.length}</small></h3>
+      {hint && <p className="muted ops-provider-hint">{hint}</p>}
     </div>
-    {hint && <p className="muted ops-provider-hint">{hint}</p>}
     <ul className="ops-provider-list">
       {items.map(item => <li key={item.key}>
-        <button type="button" className="ops-provider-row" data-provider-key={item.key} onClick={() => onPick(item.key)}>
+        <button type="button" className="ops-provider-row" data-provider-key={item.key} aria-description={hint}
+          aria-label={[item.name, !hint && item.subtitle, item.badge?.label].filter(Boolean).join(" ")} onClick={() => onPick(item.key)}>
           <ProviderIcon identity={item.key} fallback={item.icon} />
           <span className="ops-provider-copy">
             <strong className="ops-provider-name">{item.name}</strong>
             {!hint && item.subtitle && <small className="ops-provider-sub">{item.subtitle}</small>}
           </span>
-          {item.badge && <span className="ui-badge" data-tone={item.badge.tone}>{item.badge.label}</span>}
+          {item.badge && <span className="ops-provider-mark" data-tone={item.badge.tone}>{item.badge.label}</span>}
           <Icon name="back" size={16} className="ops-provider-chevron" />
         </button>
       </li>)}
@@ -143,6 +145,12 @@ export function Providers({ context, write }: ViewProps) {
   const detailRef = useRef<HTMLElement>(null);
   const previousSelected = useRef<string | undefined>(undefined);
   const lastPicked = useRef<string | undefined>(undefined);
+  const listTop = useRef(0);
+
+  function pick(key: string) {
+    listTop.current = indexRef.current?.closest(".ws-global")?.scrollTop ?? 0;
+    setSelected(key);
+  }
 
   const groups = new Map<string, ProviderGroup>(
     installations.data?.map(installation => [installation.id, { installation }]),
@@ -164,7 +172,9 @@ export function Providers({ context, write }: ViewProps) {
   for (const [providerId, group] of groups) {
     const name = group.installation?.name || group.status?.name || group.discovered?.name || providerId;
     const isManaged = !!group.status || (!!group.installation && !group.installation.discovery_only);
-    const subtitle = providerSubtitle(group);
+    const subtitle = !group.status && group.installation && !group.installation.discovery_only && !statuses.loading
+      ? statuses.error ? "检测状态未载入" : "暂无检测记录"
+      : providerSubtitle(group);
     const badge = providerBadge(group);
     const row: ProviderRow = {
       key: `agent:${providerId}`,
@@ -172,7 +182,8 @@ export function Providers({ context, write }: ViewProps) {
       subtitle: subtitle.split(" · ").filter(part => part !== badge?.label).join(" · "),
       icon: isManaged ? "providers" : "terminal",
       badge,
-      searchText: [name, providerId, providerAliases.get(providerId), group.discovered?.description, group.status?.pi_account_provider, subtitle]
+      searchText: [name, providerId, providerAliases.get(providerId), group.discovered?.name, group.discovered?.description,
+        group.status?.name, group.status?.pi_account_provider, group.status?.version, subtitle, badge?.label]
         .filter(Boolean).join(" ").toLowerCase(),
       group,
     };
@@ -201,16 +212,21 @@ export function Providers({ context, write }: ViewProps) {
     if (activeKey) {
       lastPicked.current = activeKey;
       detailRef.current?.focus({ preventScroll: true });
-      detailRef.current?.scrollIntoView?.({ block: "start" });
+      const page = detailRef.current?.closest(".ws-global");
+      if (page) page.scrollTop = 0;
+      else detailRef.current?.scrollIntoView?.({ block: "start" });
       return;
     }
+    setSelected(undefined);
     const buttons = indexRef.current?.querySelectorAll<HTMLButtonElement>("button[data-provider-key]");
     const trigger = lastPicked.current && buttons
       ? Array.from(buttons).find(button => button.dataset.providerKey === lastPicked.current)
       : undefined;
     const target = trigger ?? indexRef.current;
+    const page = indexRef.current?.closest(".ws-global");
+    if (page) page.scrollTop = trigger ? listTop.current : 0;
     target?.focus({ preventScroll: true });
-    target?.scrollIntoView?.({ block: "nearest" });
+    if (trigger || !page) target?.scrollIntoView?.({ block: "nearest" });
   }, [activeKey]);
 
   const trimmed = keyword.trim();
@@ -220,15 +236,24 @@ export function Providers({ context, write }: ViewProps) {
   const foundVisible = found.filter(match);
   const moreVisible = moreAll.filter(match);
   const anyLoaded = statuses.data !== undefined || installations.data !== undefined || discovered.data !== undefined;
-  const primaryError = installations.error ?? statuses.error;
   const visibleCount = connectedVisible.length + foundVisible.length + moreVisible.length;
+  const warnings = ([
+    ["服务商状态", statuses], ["安装候选", installations], ["本机发现", discovered],
+  ] as const).map(([source, result]) => result.error && <div key={source} className="ops-provider-error" role="alert">
+    <span>{source}加载失败：{result.error}</span>
+    <button type="button" className="button-link" disabled={result.loading} onClick={result.retry}>
+      {result.loading ? "正在读取…" : "重新读取" + source}
+    </button>
+  </div>);
 
   if (picked) {
     return <section className="ops-provider-detail" aria-label="服务商详情" tabIndex={-1} ref={detailRef}>
       <button type="button" className="ops-return" onClick={() => setSelected(undefined)}>
         <Icon name="back" size={16} /> 返回服务商列表
       </button>
-      <ProviderDetail key={picked.key} {...picked.group} write={write} />
+      {warnings}
+      {write.feedback}
+      <ProviderDetail key={picked.key} {...picked.group} write={write} loading={statuses.loading} unavailable={!!statuses.error} />
     </section>;
   }
 
@@ -237,11 +262,18 @@ export function Providers({ context, write }: ViewProps) {
       <div className="ops-provider-search">
         <Icon name="search" size={16} />
         <input type="search" aria-label="查找服务商" placeholder="搜索服务商或 Agent" value={keyword}
-          onChange={event => setKeyword(event.currentTarget.value)} />
+          onChange={event => setKeyword(event.currentTarget.value)} onKeyDown={event => {
+            if (event.key !== "Escape" || !keyword || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            event.preventDefault();
+            setKeyword("");
+          }} />
       </div>
       <button type="button" className="button-secondary" disabled={write.busy} onClick={() =>
-        void write.send("/api/v1/providers/reprobe", "POST", null, "已重新检测本机服务商。")}>重新检测</button>
+        void write.send("/api/v1/providers/reprobe", "POST", null, {
+          target: "本机服务商", action: "重新检测", receipt: "已重新检测本机服务商。",
+        })}>重新检测本机服务商</button>
     </div>
+    {write.feedback}
     {anyLoaded && trimmed && <p role="status" className="ops-provider-results muted">
       显示 {visibleCount} 项，共 {allRows.length} 项
       <button type="button" className="button-link" onClick={() => {
@@ -249,18 +281,18 @@ export function Providers({ context, write }: ViewProps) {
         indexRef.current?.querySelector("input")?.focus();
       }}>清除筛选</button>
     </p>}
-    {discovered.error && <p className="ui-callout" data-tone="warning" role="alert">本机发现加载失败：{discovered.error}</p>}
-    <Data data={anyLoaded ? allRows : undefined} error={primaryError}>
-      {allRows.length === 0 ? <p>没有服务商检测记录。</p> : visibleCount > 0 ? <>
-        {connectedVisible.length > 0 && <ProviderListSection label="已接入" items={connectedVisible} onPick={setSelected} />}
-        {foundVisible.length > 0 && <ProviderListSection label="本机已发现" hint="这些 Agent 已安装在本机，暂未接入工作区运行。" items={foundVisible} onPick={setSelected} />}
-        {moreVisible.length > 0 && <ProviderListSection label="更多 Agent" items={moreVisible} onPick={setSelected} />}
-      </> : <p className="ops-empty"><Icon name="search" size={28} />没有匹配“{trimmed}”的服务商。</p>}
-    </Data>
+    {warnings}
+    {!anyLoaded ? !statuses.error && !installations.error && <p role="status">正在读取…</p> :
+      allRows.length === 0 ? <p className="muted">没有服务商检测记录。</p> : visibleCount > 0 ? <>
+        {connectedVisible.length > 0 && <ProviderListSection label="已安装的受管 Agent" items={connectedVisible} onPick={pick} />}
+        {foundVisible.length > 0 && <ProviderListSection label="本机已发现" hint="暂未接入工作区运行" items={foundVisible} onPick={pick} />}
+        {moreVisible.length > 0 && <ProviderListSection label="更多 Agent" items={moreVisible} onPick={pick} />}
+      </> : <p className="muted">没有匹配“{trimmed}”的服务商。</p>}
   </section>;
 }
 
-function ProviderDetail({ installation, status, discovered, write }: {
+function ProviderDetail({ installation, status, discovered, write, loading, unavailable }: {
+  loading: boolean; unavailable: boolean;
   installation?: ProviderInstallations; status?: ProviderStatus; discovered?: DiscoveredAgent; write: Write;
 }) {
   const name = installation?.name || status?.name || discovered?.name || installation?.id || status?.id || discovered?.id;
@@ -331,7 +363,7 @@ function ProviderDetail({ installation, status, discovered, write }: {
           ["本地检测证据", status.evidence], ["本地检测时间", timestamp(status.checked_at)],
         ]} />
       </details>
-    </> : !installation?.discovery_only && <p>正在检测服务商。</p>}
+    </> : !installation?.discovery_only && !unavailable && <p>{loading ? "正在读取检测状态…" : "暂无检测记录。"}</p>}
     {status?.id === "pi" && (status.pi_model || status.install === "installed") &&
       <PiConnection key={JSON.stringify(status.pi_model)} status={status} write={write} />}
     {installation?.discovery_only ? <>

@@ -221,6 +221,9 @@ describe("design tokens and base cascade", () => {
 
     const providerHeading = extractCssBlock(operationsSource, ".ops-provider-group-head > h3");
     expect(providerHeading).toContain("font-size: var(--text-compact);");
-    expect(extractCssBlock(operationsSource, ".ops-provider-row > .ui-badge")).toContain("background: transparent;");
+    const providerMark = extractCssBlock(operationsSource, ".ops-provider-mark");
+    expect(providerMark).toContain("background: transparent;");
+    expect(providerMark).toContain("border: 0;");
+    expect(extractCssBlock(operationsSource, ".ops-provider-mark::before")).toContain("width: 6px;");
   });
 });
