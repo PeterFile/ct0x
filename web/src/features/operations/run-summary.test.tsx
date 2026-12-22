@@ -66,7 +66,8 @@ it("本轮状态、回执和模型观察保留各自时间，优先显示原回�
 it("状态或起点不同保留会话值，缺少回执状态不补写，已有终态时刻和运行原因可查", async () => {
   const { detail } = await open({ state: "failed", reason: "运行中断", receipt: { finished_at: finish } },
     { started_at: "2026-12-01T23:59:58Z", failed_tools: true });
-  expect(detail.getByText("开始于")).toBeVisible();
+  expect(detail.getByText("会话开始于")).toBeVisible();
+  expect(detail.getByText("列表记录").nextElementSibling).toHaveTextContent("已完成");
   expect(detail.getByText("有操作失败")).toBeVisible();
   expect(detail.getByText("本轮状态").nextElementSibling).toHaveTextContent("失败");
   expect(detail.queryByText("回执状态")).toBeNull();

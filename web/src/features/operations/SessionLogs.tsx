@@ -47,9 +47,9 @@ export function LogTime({ value }: { value: string }) {
   </button>;
 }
 
-function Activity({ log, showDate }: { log: SessionLog; showDate?: boolean }) {
+function Activity({ log, showDate, hideState }: { log: SessionLog; showDate?: boolean; hideState?: boolean }) {
   return <span className="log-activity">
-    <span data-tone={badgeTone(log.state)}>{runStates[log.state] ?? "状态未知"}</span>
+    {!hideState && <span data-tone={badgeTone(log.state)}>{runStates[log.state] ?? "状态未知"}</span>}
     {showDate && <time dateTime={log.created_at} title={log.created_at}>{formatDateTime(log.created_at)}</time>}
     {log.failed_rounds > 0 && log.rounds > 1 && <span data-tone="danger">{log.failed_rounds} 轮异常</span>}
     {log.failed_tools && <span data-tone="danger">有操作失败</span>}
@@ -151,21 +151,22 @@ export function SessionOverview(props: LogProps & { current?: AgentRun }) {
   const { log, selected, current } = props;
   const same = log.rounds === 1 && current?.id === log.id;
   const start = log.started_at || log.created_at;
+  const repeated = same && current.state === log.state;
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLElement>(null);
   return <div className="log-overview">
     <h3>{subject(log)}</h3>
     <p>{log.project_name || log.project_id} / #{log.channel_name || log.channel_id} · {log.provider_id || "未报告服务商"} · {log.native ? "原生会话" : "无原生标识"}</p>
     {(!same || start !== current.created_at) && <p className="log-metrics">
-      <span>开始于 <LogTime value={start} /></span>
+      <span>{same ? "会话开始于" : "开始于"} <LogTime value={start} /></span>
       {log.rounds > 1 && <span>最近运行 <LogTime value={log.created_at} /></span>}
     </p>}
     <div className="log-totals">
       <strong>{log.rounds} 轮</strong>
       <span>{tokens(log)}</span>
-      {(!same || current.state !== log.state || log.failed_tools) && <span className="log-latest">
-        <span>{log.rounds > 1 ? "最近一轮" : "本轮"}</span>
-        <Activity log={log} />
+      {(!repeated || log.failed_tools) && <span className="log-latest">
+        {!repeated && <span>{log.rounds > 1 ? "最近一轮" : "列表记录"}</span>}
+        <Activity log={log} hideState={repeated} />
       </span>}
     </div>
     {!!(log.usage?.calls || log.usage?.aggregates) && <details>
