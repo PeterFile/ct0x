@@ -9,29 +9,42 @@ import (
 )
 
 type activitySink struct {
-	event   func(domain.ProviderEvent) error
-	token   string
-	cwd     string
+	event     func(domain.ProviderEvent) error
+	token     string
+	cwd       string
+	redaction activityRedaction
+	err       error
+}
+
+type activityRedaction struct {
 	pending string
-	err     error
+}
+
+func (r *activityRedaction) apply(activity *domain.ProviderActivity, token string) {
+	if activity.Phase == domain.LiveThinking {
+		activity.Text, activity.ReplaceText = "", false
+		return
+	}
+	if activity.ReplaceText {
+		r.pending = ""
+	}
+	if token == "" || activity.Text == "" {
+		return
+	}
+	text := redactDriverText(r.pending+activity.Text, token)
+	tail := min(len(text), len(token)-1)
+	for tail > 0 && !strings.HasPrefix(token, text[len(text)-tail:]) {
+		tail--
+	}
+	r.pending = strings.Clone(text[len(text)-tail:])
+	activity.Text = text[:len(text)-tail]
 }
 
 func (s *activitySink) emit(activity domain.ProviderActivity) error {
 	if s.event == nil {
 		return nil
 	}
-	if activity.ReplaceText {
-		s.pending = ""
-	}
-	if activity.Text != "" && s.token != "" {
-		text := strings.ReplaceAll(s.pending+activity.Text, s.token, "[已脱敏]")
-		tail := min(len(text), len(s.token)-1)
-		for tail > 0 && !strings.HasPrefix(s.token, text[len(text)-tail:]) {
-			tail--
-		}
-		s.pending = text[len(text)-tail:]
-		activity.Text = text[:len(text)-tail]
-	}
+	s.redaction.apply(&activity, s.token)
 	if activity == (domain.ProviderActivity{}) {
 		return nil
 	}
