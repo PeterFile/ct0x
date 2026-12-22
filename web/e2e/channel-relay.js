@@ -9,15 +9,15 @@ async page => {
     const response = await route.fetch();
     const agents = await response.json();
     await route.fulfill({ response, json: [
-      { id: "codex", name: "Codex", install: "unchecked", models: [
+      { id: "codex", display_name: "Codex", install: "unchecked", models: [
         { id: "atlas", name: "Atlas", is_default: true, thinking_levels: ["minimal", "low", "medium", "high", "xhigh"], default_thinking_level: "medium" },
         { id: "atlas-mini", name: "Atlas Mini", thinking_levels: ["low", "high"] },
         { id: "swift", name: "Swift" },
         { id: "legacy", is_hidden: true },
       ] },
-      { id: "claude", name: "Claude Code", install: "unchecked", models: [{ id: "sonnet", name: "Sonnet", thinking_levels: ["low", "high"] }] },
-      { id: "gemini", name: "Gemini CLI", install: "unchecked" },
-      { id: "pi", name: "Pi", install: "unchecked" }, ...agents, { id: "offline", name: "离线测试", install: "missing" },
+      { id: "claude", display_name: "Claude Code", install: "unchecked", models: [{ id: "sonnet", name: "Sonnet", thinking_levels: ["low", "high"] }] },
+      { id: "gemini", display_name: "Gemini CLI", install: "unchecked" },
+      { id: "pi", display_name: "Pi", install: "unchecked" }, ...agents, { id: "offline", display_name: "离线测试", install: "missing" },
     ] });
   });
   await button("工作区设置").click();

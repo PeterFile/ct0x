@@ -34,16 +34,81 @@ func (l routeLaunch) release(stopped bool) {
 	}
 }
 
-type protectedModelRequest struct {
-	prompt, instructions, developer string
-	schema                          json.RawMessage
-	maxOutput                       int
-	account                         bool
-	bind                            func(domain.ProviderEvent) error
+func (p *codexDriver) MachineModelPriority() int {
+	return 1
 }
 
-func executeProtectedModel(ctx context.Context, prepare func(context.Context) (routeLaunch, error), request protectedModelRequest) (text string, turn protectedModelTurn, err error) {
-	turn.account = request.account
+func (p *codexDriver) RunMachineModel(ctx context.Context, req MachineModelRequest) (MachineModelReply, error) {
+	switch req.Purpose {
+	case MachineModelRoute:
+		return p.routes.run(ctx, req, codexProtectedRoute(p.prepareProtectedModel))
+	case MachineModelSummary:
+		text, turn, err := executeProtectedModel(ctx, p.prepareProtectedModel, req)
+		return codexMachineModelResult(text, turn, err)
+	default:
+		return MachineModelReply{State: domain.CompactionFailed}, domain.Invalid
+	}
+}
+
+func codexMachineModelResult(text string, turn protectedModelTurn, err error) (MachineModelReply, error) {
+	reply := MachineModelReply{Text: text, Accounting: turn.accounting(), State: domain.CompactionFailed, Process: turn.process, Dispatched: turn.dispatched}
+	if turn.id != "" && !turn.modelUnknown {
+		reply.Model = turn.model
+	}
+	if err == nil {
+		reply.State = domain.CompactionCompleted
+		return reply, nil
+	}
+	if turn.exitUnverified && turn.dispatched && !turn.rejected {
+		reply.State = domain.CompactionRequested
+		return reply, err
+	}
+	switch turn.finalStatus() {
+	case "completed", "failed", "interrupted":
+	default:
+		if turn.dispatched && !turn.rejected {
+			reply.State = domain.CompactionRequested
+		}
+	}
+	return reply, err
+}
+
+func codexProtectedRoute(prepare func(context.Context) (routeLaunch, error)) protectedRouteSetup {
+	return protectedRouteSetup{
+		prepare: func(lifetime, _ context.Context) (routeLaunch, error) {
+			return prepare(lifetime)
+		},
+		connect: func(w *wire, dir string) (protectedRouteCall, error) {
+			protocol := &codexProtocol{w: w}
+			if err := protocol.initialize(); err != nil {
+				return nil, err
+			}
+			if err := confirmRouteHasNoExecutionEnvironment(protocol); err != nil {
+				return nil, err
+			}
+			used := make(map[string]struct{})
+			return func(req MachineModelRequest) (MachineModelReply, bool, error) {
+				var turn protectedModelTurn
+				text, err := runProtectedModelTurn(protocol, &turn, dir, req, used)
+				if w.ctx.Err() != nil {
+					interruptProtectedModel(protocol, turn)
+				}
+				var response struct{ Status string }
+				keep := false
+				if err == nil {
+					used[turn.thread] = struct{}{}
+					result, releaseErr := protocol.call("thread/unsubscribe", map[string]string{"threadId": turn.thread}, nil)
+					keep = releaseErr == nil && json.Unmarshal(result, &response) == nil && response.Status == "unsubscribed"
+				}
+				reply, err := codexMachineModelResult(text, turn, err)
+				return reply, keep, err
+			}, nil
+		},
+	}
+}
+
+func executeProtectedModel(ctx context.Context, prepare func(context.Context) (routeLaunch, error), request MachineModelRequest) (text string, turn protectedModelTurn, err error) {
+	turn.account = request.Purpose == MachineModelSummary
 	if err := ctx.Err(); err != nil {
 		return "", turn, err
 	}
@@ -57,7 +122,7 @@ func executeProtectedModel(ctx context.Context, prepare func(context.Context) (r
 	if !launcher.current() {
 		return "", turn, domain.Unavailable
 	}
-	wire, err := startWire(ctx, launcher.command, request.bind)
+	wire, err := startWire(ctx, launcher.command, request.Bind)
 	if err != nil {
 		return "", turn, err
 	}
@@ -108,7 +173,7 @@ type protectedModelObservation struct {
 	rerouted   bool
 }
 
-func runProtectedModel(protocol *codexProtocol, turn *protectedModelTurn, dir string, request protectedModelRequest) (string, error) {
+func runProtectedModel(protocol *codexProtocol, turn *protectedModelTurn, dir string, request MachineModelRequest) (string, error) {
 	if err := protocol.initialize(); err != nil {
 		return "", err
 	}
@@ -118,14 +183,14 @@ func runProtectedModel(protocol *codexProtocol, turn *protectedModelTurn, dir st
 	return runProtectedModelTurn(protocol, turn, dir, request, nil)
 }
 
-func runProtectedModelTurn(protocol *codexProtocol, turn *protectedModelTurn, dir string, request protectedModelRequest, used map[string]struct{}) (string, error) {
+func runProtectedModelTurn(protocol *codexProtocol, turn *protectedModelTurn, dir string, request MachineModelRequest, used map[string]struct{}) (string, error) {
 	if err := confirmProtectedModelAccount(protocol); err != nil {
 		return "", err
 	}
 	data, err := protocol.call("thread/start", map[string]any{
 		"cwd": dir, "ephemeral": true,
-		"environments": []any{}, "baseInstructions": request.instructions,
-		"developerInstructions": request.developer,
+		"environments": []any{}, "baseInstructions": request.Instructions,
+		"developerInstructions": request.Developer,
 	}, nil)
 	if err != nil {
 		return "", err
@@ -156,7 +221,7 @@ func runProtectedModelTurn(protocol *codexProtocol, turn *protectedModelTurn, di
 	}
 	turn.thread, turn.model = started.Thread.ID, started.Model
 	var schema map[string]json.RawMessage
-	if json.Unmarshal(request.schema, &schema) != nil {
+	if json.Unmarshal(request.Schema, &schema) != nil {
 		return "", protocolError
 	}
 	delete(schema, "$schema")
@@ -165,7 +230,7 @@ func runProtectedModelTurn(protocol *codexProtocol, turn *protectedModelTurn, di
 	}
 	turn.dispatched = true
 	response, err := protocol.callResponse("turn/start", map[string]any{
-		"threadId": turn.thread, "input": []any{map[string]any{"type": "text", "text": request.prompt}},
+		"threadId": turn.thread, "input": []any{map[string]any{"type": "text", "text": request.Prompt}},
 		"environments": []any{}, "outputSchema": schema,
 	}, turn.consume)
 	if err != nil {
@@ -199,7 +264,7 @@ func runProtectedModelTurn(protocol *codexProtocol, turn *protectedModelTurn, di
 			return "", err
 		}
 	}
-	return turn.output(request.maxOutput)
+	return turn.output(request.MaxOutput)
 }
 
 func confirmRouteHasNoExecutionEnvironment(protocol *codexProtocol) error {

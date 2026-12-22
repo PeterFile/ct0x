@@ -17,10 +17,6 @@ import (
 	"agentworkspace/internal/proc"
 )
 
-type executableKey struct {
-	id, path string
-}
-
 type executableBinding struct {
 	selection     domain.ProviderSelection
 	piAccount     piAccountBinding
@@ -212,43 +208,38 @@ func (b *executableBinding) launchGate(forward func(domain.ProviderEvent) error)
 	}
 }
 
-func (p *Provider) beginExecutableProbe(id string) {
+func (p *cliBinary) beginExecutableProbe() {
 	p.bindingMu.Lock()
 	defer p.bindingMu.Unlock()
-	if p.observed == nil {
-		p.observed = make(map[string]*executableBinding)
-	}
-	if _, observed := p.observed[id]; !observed {
-		p.observed[id] = nil
-	}
+	p.probed = true
 }
 
-func (p *Provider) rememberExecutable(binding *executableBinding) {
+func (p *cliBinary) rememberExecutable(binding *executableBinding) {
 	p.bindingMu.Lock()
 	defer p.bindingMu.Unlock()
 	if p.bindings == nil {
-		p.bindings = make(map[executableKey]*executableBinding)
+		p.bindings = make(map[string]*executableBinding)
 	}
-	key := executableKey{binding.selection.ID, binding.selection.Path}
-	if prior := p.bindings[key]; prior != nil && prior.selection == binding.selection && prior.piAccount == binding.piAccount && prior.accountReady == binding.accountReady &&
+	path := binding.selection.Path
+	if prior := p.bindings[path]; prior != nil && prior.selection == binding.selection && prior.piAccount == binding.piAccount && prior.accountReady == binding.accountReady &&
 		prior.piNative == binding.piNative && prior.codexSteer == binding.codexSteer &&
 		prior.contentSHA256 == binding.contentSHA256 && slices.Equal(prior.files, binding.files) {
 		binding = prior
 	}
-	p.bindings[key] = binding
-	p.observed[key.id] = binding
+	p.bindings[path] = binding
+	p.observed = binding
+	p.probed = true
 }
 
-func (p *Provider) observedExecutable(id string) (*executableBinding, bool) {
+func (p *cliBinary) observedExecutable() (*executableBinding, bool) {
 	p.bindingMu.Lock()
 	defer p.bindingMu.Unlock()
-	binding, observed := p.observed[id]
-	return binding, observed
+	return p.observed, p.probed
 }
 
-func (p *Provider) executableBinding(id, path string) *executableBinding {
+func (p *cliBinary) executableBinding(path string) *executableBinding {
 	p.bindingMu.Lock()
-	binding := p.bindings[executableKey{id, path}]
+	binding := p.bindings[path]
 	p.bindingMu.Unlock()
 	if binding != nil && binding.current() {
 		return binding
@@ -256,9 +247,9 @@ func (p *Provider) executableBinding(id, path string) *executableBinding {
 	return nil
 }
 
-func (p *Provider) forgetExecutable(id, path string) {
+func (p *cliBinary) forgetExecutable(path string) {
 	p.bindingMu.Lock()
 	defer p.bindingMu.Unlock()
-	delete(p.bindings, executableKey{id, path})
-	p.observed[id] = nil
+	delete(p.bindings, path)
+	p.observed = nil
 }

@@ -111,18 +111,18 @@ func testRESTCodexSelectionAcrossRestart(t *testing.T, withMetadata bool) {
 		t.Fatal(err)
 	}
 
-	open := func(t *testing.T, configured string) (*http.Server, *provider.Registry, func()) {
+	open := func(t *testing.T, configured string) (*http.Server, *provider.DriverRegistry, func()) {
 		t.Helper()
 		db, err := store.Open(filepath.Join(root, "workspace.db"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		data := filepath.Join(root, "data")
-		native := provider.New(map[string]string{"pi": filepath.Join(root, "missing-pi"), "codex": configured}, filepath.Join(data, "providers"))
-		adapter, err := provider.NewRegistry(native)
-		if err != nil {
-			t.Fatal(err)
+		paths := map[string]string{"pi": filepath.Join(root, "missing-pi")}
+		if configured != "" {
+			paths["codex"] = configured
 		}
+		adapter := testBuiltinRegistry(t, paths, filepath.Join(data, "providers"))
 		s, err := platform.New(platform.Config{DataDir: data}, db, adapter)
 		if err != nil {
 			t.Fatal(err)
@@ -157,8 +157,8 @@ func testRESTCodexSelectionAcrossRestart(t *testing.T, withMetadata bool) {
 		t.Helper()
 		s := status(t, server)
 		if s.Path != path || s.Install != domain.InstallPresent || s.Version != "codex-cli 0.173.0" ||
-			s.Transport != "app-server" || s.Account != domain.AccountNotRequired || !s.Capabilities.Resume {
-			t.Errorf("GET providers gave Codex install=%q version=%q account=%q resume=%t evidence=%q, want verified App Server at %s", s.Install, s.Version, s.Account, s.Capabilities.Resume, s.Evidence, path)
+			s.Transport != "app-server" || s.Account != domain.AccountNotRequired || !s.ObservedCapabilities.Resume {
+			t.Errorf("GET providers gave Codex install=%q version=%q account=%q resume=%t evidence=%q, want verified App Server at %s", s.Install, s.Version, s.Account, s.ObservedCapabilities.Resume, s.Evidence, path)
 		}
 	}
 	selectBinary := func(t *testing.T, server *http.Server, body, key string, want int) []byte {
@@ -194,7 +194,7 @@ func testRESTCodexSelectionAcrossRestart(t *testing.T, withMetadata bool) {
 	assertBlocked := func(t *testing.T, flag string, starts ...string) *http.Server {
 		t.Helper()
 		server, adapter, _ := open(t, flag)
-		if s := status(t, server); s.Path != path || s.Install != domain.InstallIncompatible || s.Account != domain.AccountUnknown || s.Capabilities.Resume {
+		if s := status(t, server); s.Path != path || s.Install != domain.InstallIncompatible || s.Account != domain.AccountUnknown || s.ObservedCapabilities.Resume {
 			t.Errorf("GET providers after replacement = %+v, want incompatible saved path", s)
 		}
 		req := domain.RunRequest{ProviderID: "codex", SessionID: "replaced", CWD: root, Prompt: "离线测试"}

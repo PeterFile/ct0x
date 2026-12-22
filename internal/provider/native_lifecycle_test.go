@@ -12,7 +12,7 @@ import (
 
 func TestNativeSingleUsePreservesWarmChat(t *testing.T) {
 	discoveryHome(t)
-	p := New(map[string]string{"pi": fixture(t, "pi", "ok"), "codex": fixture(t, "codex", "ok")}, t.TempDir())
+	p := testRegistry(t, map[string]string{"pi": fixture(t, "pi", "ok"), "codex": fixture(t, "codex", "ok")}, t.TempDir())
 	t.Cleanup(func() {
 		if err := p.Close(); err != nil {
 			t.Error(err)
@@ -45,7 +45,7 @@ func TestNativeSingleUsePreservesWarmChat(t *testing.T) {
 			if id == "codex" {
 				expected = domain.ProcessAbsent
 			}
-			if state, err := p.Inspect(ctx, chat.Process); err != nil || state != expected {
+			if state, err := p.Inspect(ctx, id, chat.Process); err != nil || state != expected {
 				t.Fatalf("chat process after completion = %s, %v, want %s", state, err, expected)
 			}
 
@@ -59,11 +59,11 @@ func TestNativeSingleUsePreservesWarmChat(t *testing.T) {
 				once.ClaimToken = fmt.Sprintf("turn-claim-%d", i)
 				once.MCPToken = once.ClaimToken
 				r := run(once)
-				if state, err := p.Inspect(ctx, r.Process); err != nil || state != domain.ProcessAbsent {
+				if state, err := p.Inspect(ctx, id, r.Process); err != nil || state != domain.ProcessAbsent {
 					t.Errorf("single-use %q process after completion = %s, %v, want absent", once.SessionID, state, err)
 				}
 			}
-			if state, err := p.Inspect(ctx, chat.Process); err != nil || state != expected {
+			if state, err := p.Inspect(ctx, id, chat.Process); err != nil || state != expected {
 				t.Errorf("chat process after %d single-use turns = %s, %v, want %s", nativeIdleLimit, state, err, expected)
 			}
 		})
@@ -72,7 +72,7 @@ func TestNativeSingleUsePreservesWarmChat(t *testing.T) {
 
 func TestPiIdleWindowAndCapacity(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		p := New(nil, "")
+		p := newPiDriver(nil, "")
 		for i := range 9 {
 			id := domain.ID(fmt.Sprint(i))
 			run := &piRun{}

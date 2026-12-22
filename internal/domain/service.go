@@ -101,8 +101,8 @@ type EventBus interface {
 type ExecutionTransport interface {
 	Run(context.Context, RunRequest, func(ProviderEvent) error) (ExecutionReceipt, error)
 	Compact(context.Context, RunRequest) (CompactionReceipt, error)
-	Inspect(context.Context, ProcessIdentity) (ProcessState, error)
-	Cancel(context.Context, ProcessIdentity, string) error
+	Inspect(context.Context, string, ProcessIdentity) (ProcessState, error)
+	Cancel(context.Context, string, ProcessIdentity, string) error
 }
 
 type Provider interface {

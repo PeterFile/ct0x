@@ -93,9 +93,9 @@ func (s *Service) captureNativeBaseline(ctx context.Context, turn domain.Turn, s
 	return domain.NativeInventoryReference(ref), err
 }
 
-func (s *Service) inspectNativeReconciliation(ctx context.Context, turn domain.Turn, record domain.NativeWorkerRecord) (*domain.NativeReconcileReview, error) {
-	node, err := s.scopedExecutionNode(ctx, turn.ProjectID)
-	if err != nil || node.ID != record.Scope.NodeID {
+func (s *Service) inspectNativeReconciliation(ctx context.Context, driver processDriver, turn domain.Turn, record domain.NativeWorkerRecord) (*domain.NativeReconcileReview, error) {
+	node := driver.node
+	if node.ID != record.Scope.NodeID {
 		return nil, domain.PreconditionFailed
 	}
 	native, ok := node.Transport.(domain.NativeWorkerInspector)
@@ -117,7 +117,7 @@ func (s *Service) inspectNativeReconciliation(ctx context.Context, turn domain.T
 	if boot != turn.Process.BootID {
 		return nil, domain.Problem{Code: domain.PreconditionFailed, Message: "系统启动代次已改变，当前证据无法核验原执行和写入目录"}
 	}
-	state, err = node.Transport.Inspect(ctx, turn.Process)
+	state, err = driver.inspect(ctx, turn.Process)
 	if err != nil {
 		return nil, err
 	}

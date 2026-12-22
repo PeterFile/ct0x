@@ -12,7 +12,7 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func claudeQuotaFixture(t *testing.T) (*Provider, string) {
+func claudeQuotaFixture(t *testing.T) (*DriverRegistry, string) {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -49,10 +49,12 @@ if IFS= read -r extra; then exit 4; fi
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := New(nil, dir)
+	p := testRegistry(t, nil, dir)
 	t.Cleanup(func() { p.Close() })
-	p.beginExecutableProbe("claude")
-	p.rememberExecutable(&executableBinding{
+	entry, _ := p.lookup("claude")
+	driver := entry.driver.(*claudeDriver)
+	driver.beginExecutableProbe()
+	driver.rememberExecutable(&executableBinding{
 		selection: domain.ProviderSelection{ID: "claude", Path: bin, Version: "fixture", Transport: "stream-json", ExecutableIdentity: f.fingerprint()},
 		files:     []executableFile{f},
 	})
@@ -85,7 +87,7 @@ func TestClaudeQuotaByAccount(t *testing.T) {
 		"seven_day":{"utilization":0,"resets_at":null},
 		"extra_usage":{"is_enabled":true,"monthly_limit":10000,"used_credits":1234,"currency":"USD","utilization":12.34}
 	}}`)
-	q, err := p.ClaudeQuota(t.Context(), home)
+	q, err := p.ReadQuota(t.Context(), "claude", home)
 	if err != nil || q.Status != "ok" || q.Plan != "pro" || len(q.Windows) != 2 || q.Balance != nil {
 		t.Fatalf("quota = %+v, %v", q, err)
 	}
@@ -97,14 +99,14 @@ func TestClaudeQuotaByAccount(t *testing.T) {
 	if x := q.ExtraUsage; x == nil || x.Limit == nil || *x.Limit != 100 || x.Used == nil || *x.Used != 12.34 || x.Unit != "USD" || x.UsedPercent == nil || *x.UsedPercent != 12.34 {
 		t.Fatalf("extra usage = %+v", x)
 	}
-	if q, err := p.ClaudeQuota(t.Context(), ""); err != nil || q.Status != "unsupported" {
+	if q, err := p.ReadQuota(t.Context(), "claude", ""); err != nil || q.Status != "unsupported" {
 		t.Fatalf("host API credentials must not be used for subscriptions: %+v, %v", q, err)
 	}
 	for _, name := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL"} {
 		t.Setenv(name, "")
 	}
 	writeClaudeQuotaResponse(t, filepath.Dir(home), `{"rate_limits_available":true,"rate_limits":{"five_hour":{"utilization":null},"seven_day":{"utilization":31.5}}}`)
-	if q, err := p.ClaudeQuota(t.Context(), ""); err != nil || q.Status != "ok" || len(q.Windows) != 1 || q.Windows[0].UsedPercent != 31.5 {
+	if q, err := p.ReadQuota(t.Context(), "claude", ""); err != nil || q.Status != "ok" || len(q.Windows) != 1 || q.Windows[0].UsedPercent != 31.5 {
 		t.Fatalf("host subscription = %+v, %v", q, err)
 	}
 }
@@ -121,7 +123,7 @@ func TestClaudeQuotaUnavailable(t *testing.T) {
 		{`{"rate_limits_available":true,"rate_limits":{"extra_usage":{"is_enabled":true,"monthly_limit":400,"used_credits":200,"utilization":50}}}`, "ok"},
 	} {
 		writeClaudeQuotaResponse(t, home, tc.payload)
-		q, err := p.ClaudeQuota(t.Context(), home)
+		q, err := p.ReadQuota(t.Context(), "claude", home)
 		if q.Status != tc.status || len(q.Windows) != 0 || q.Balance != nil {
 			t.Fatalf("%s: quota = %+v, %v", tc.payload, q, err)
 		}
@@ -129,12 +131,12 @@ func TestClaudeQuotaUnavailable(t *testing.T) {
 			t.Fatalf("unknown currency = %+v", q.ExtraUsage)
 		}
 	}
-	if q, _ := p.ClaudeQuota(t.Context(), "relative"); q.Status == "ok" {
+	if q, _ := p.ReadQuota(t.Context(), "claude", "relative"); q.Status == "ok" {
 		t.Fatal("invalid account must not use the host")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := p.ClaudeQuota(ctx, home); !errors.Is(err, context.Canceled) {
+	if _, err := p.ReadQuota(ctx, "claude", home); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled query returned %v", err)
 	}
 }

@@ -22,7 +22,7 @@ async page => {
   await button("工作区设置").click();
   await button("账号与额度").click();
   await page.route("**/api/v1/providers", route => route.fulfill({ json: [
-    { id: "claude", name: "Claude Code", install: "installed", account: "logged_in", connectivity: "available", capabilities: {}, models: [{ id: "balanced", thinking_levels: ["high", "medium"] }] },
+    { id: "claude", display_name: "Claude Code", install: "installed", account: "logged_in", connectivity: "available", models: [{ id: "balanced", thinking_levels: ["high", "medium"] }] },
   ] }));
   await page.getByText("1 位成员使用此账号").click();
   await button("设置小海的自动切换").click();

@@ -17,7 +17,7 @@ type piConnectionBrowserProvider struct {
 	checks []domain.PiModel
 }
 
-func (p *piConnectionBrowserProvider) UsePiModel(choice domain.PiModel) {
+func (p *piConnectionBrowserProvider) ConfigureConnection(_ string, choice domain.PiModel) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.choice = choice
@@ -49,7 +49,7 @@ func TestPiConnectionBrowser(t *testing.T) {
 	chosen := domain.PiModel{Provider: "fixture", Model: "family/large/v2"}
 	manual := domain.PiModel{Provider: "manual", Model: "group/item"}
 	status := installedProvider
-	status.ID, status.Name = "pi", "Pi"
+	status.ID, status.DisplayName = "pi", "Pi"
 	status.PiDefaultModel, status.PiResolvedModel = standard, standard
 	status.PiModels = []domain.PiModelCandidate{
 		{PiModel: standard, LocalHTTP: true}, {PiModel: chosen},

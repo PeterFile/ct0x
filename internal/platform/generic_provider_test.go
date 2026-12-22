@@ -22,15 +22,6 @@ import (
 	"agentworkspace/internal/store"
 )
 
-type genericEvidenceBase struct {
-	domain.Provider
-	statuses []domain.ProviderStatus
-}
-
-func (b genericEvidenceBase) Probe(context.Context) ([]domain.ProviderStatus, error) {
-	return b.statuses, nil
-}
-
 func TestGenericRegistryVersionDoesNotImplyNoAccount(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("HOME", root)
@@ -50,7 +41,7 @@ func TestGenericRegistryVersionDoesNotImplyNoAccount(t *testing.T) {
 		}
 		assertGenericEvidence(t, got, domain.ConnectivityUnchecked, false)
 	}
-	registry := newGenericEvidenceRegistry(t, genericEvidenceBase{}, d)
+	registry := newGenericEvidenceRegistry(t, d)
 	statuses, err := registry.Probe(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -92,7 +83,7 @@ func TestGenericRegistryRecordsProviderEvidence(t *testing.T) {
 			t.Setenv("HOME", root)
 			d := genericEvidenceDescriptor(t, root, tc.mode, tc.transport)
 			d.NoAccount = true
-			registry := newGenericEvidenceRegistry(t, genericEvidenceBase{}, d)
+			registry := newGenericEvidenceRegistry(t, d)
 			s, closeService := openGenericEvidenceService(t, root, registry)
 			before := readProviderStatus(t, s)
 			if !before.Selection().Bound() || before.ID != d.ID || before.Path != d.Path || before.Version != d.Version || before.Transport != string(d.Transport) ||
@@ -120,11 +111,11 @@ func TestGenericRegistryRecordsProviderEvidence(t *testing.T) {
 				return
 			}
 			closeService()
-			restarted, closeRestart := openGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, d))
+			restarted, closeRestart := openGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, d))
 			persisted := readProviderStatus(t, restarted)
 			assertGenericEvidence(t, persisted, tc.connectivity, tc.mcp)
 			closeRestart()
-			assertGenericEvidenceIsolated(t, root, d, genericEvidenceBase{statuses: []domain.ProviderStatus{persisted}})
+			assertGenericEvidenceIsolated(t, root, d)
 		})
 	}
 }
@@ -142,7 +133,7 @@ func TestGenericRegistryReplacementEarnsItsOwnEvidence(t *testing.T) {
 	}
 	open := func() (*platform.Service, func()) {
 		t.Helper()
-		return openGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, d))
+		return openGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, d))
 	}
 	run := func(f fixture, member domain.Member, text string) domain.ProviderSelection {
 		t.Helper()
@@ -193,12 +184,12 @@ func TestGenericRegistryReplacementEarnsItsOwnEvidence(t *testing.T) {
 }
 
 type heldDelegationRegistry struct {
-	*provider.Registry
+	*provider.DriverRegistry
 	ready <-chan struct{}
 }
 
 func (r heldDelegationRegistry) Run(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
-	receipt, err := r.Registry.Run(ctx, req, event)
+	receipt, err := r.DriverRegistry.Run(ctx, req, event)
 	if err != nil {
 		return receipt, err
 	}
@@ -216,7 +207,7 @@ func TestGenericRegistryDelegationReportsThroughMemberMCP(t *testing.T) {
 	d := genericEvidenceDescriptor(t, root, "delegation-report", provider.TransportACP)
 	d.NoAccount = true
 	ready := make(chan struct{})
-	registry := heldDelegationRegistry{newGenericEvidenceRegistry(t, genericEvidenceBase{}, d), ready}
+	registry := heldDelegationRegistry{newGenericEvidenceRegistry(t, d), ready}
 	s, _ := prepareGenericEvidenceService(t, root, registry)
 	release := sync.OnceFunc(func() { close(ready) })
 	defer release()
@@ -233,17 +224,17 @@ func TestGenericRegistryDelegationReportsThroughMemberMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status := readProviderStatus(t, s); !status.MCPToolRoute || status.Capabilities.MCP {
-		t.Fatalf("before delegation: MCP route=%t, observed MCP=%t", status.MCPToolRoute, status.Capabilities.MCP)
+	if status := readProviderStatus(t, s); !status.MCPToolRoute || status.ObservedCapabilities.MCP {
+		t.Fatalf("before delegation: MCP route=%t, observed MCP=%t", status.MCPToolRoute, status.ObservedCapabilities.MCP)
 	}
 	h := sliceRoutes(t, f)
 	var statuses []struct {
-		ID           string
-		MCPToolRoute bool `json:"mcp_tool_route"`
-		Capabilities domain.AdapterCapabilities
+		ID                   string
+		MCPToolRoute         bool                       `json:"mcp_tool_route"`
+		ObservedCapabilities domain.AdapterCapabilities `json:"observed_capabilities"`
 	}
 	sliceRequest(t, h, "GET", "/api/v1/providers", nil, "", http.StatusOK, &statuses)
-	if len(statuses) != 1 || statuses[0].ID != d.ID || !statuses[0].MCPToolRoute || statuses[0].Capabilities.MCP {
+	if len(statuses) != 1 || statuses[0].ID != d.ID || !statuses[0].MCPToolRoute || statuses[0].ObservedCapabilities.MCP {
 		t.Fatal("expected an available member tool route without observed use")
 	}
 	path := channelAPI(f.scope) + "/tasks/" + string(work.Task.ID)
@@ -282,8 +273,8 @@ func registryFixtureTextTask(t *testing.T, f fixture, owner domain.Member) domai
 
 func assertGenericEvidence(t *testing.T, got domain.ProviderStatus, connectivity domain.ConnectivityState, mcp bool) {
 	t.Helper()
-	if got.Connectivity != connectivity || got.Capabilities != (domain.AdapterCapabilities{MCP: mcp}) || (got.CapabilityObservedAt != nil) != mcp {
-		t.Errorf("%s %s: connectivity=%s capabilities=%+v; want %s with MCP=%t", got.ID, got.Version, got.Connectivity, got.Capabilities, connectivity, mcp)
+	if got.Connectivity != connectivity || got.ObservedCapabilities != (domain.AdapterCapabilities{MCP: mcp}) || (got.CapabilityObservedAt != nil) != mcp {
+		t.Errorf("%s %s: connectivity=%s capabilities=%+v; want %s with MCP=%t", got.ID, got.Version, got.Connectivity, got.ObservedCapabilities, connectivity, mcp)
 	}
 	if connectivity == domain.ConnectivityUnchecked && got.ConnectivityEvidence != nil ||
 		connectivity == domain.ConnectivityAvailable && (got.ConnectivityEvidence == nil || got.ConnectivityEvidence.Outcome != domain.ModelResponse || got.ConnectivityEvidence.ObservedAt.IsZero()) {
@@ -291,7 +282,7 @@ func assertGenericEvidence(t *testing.T, got domain.ProviderStatus, connectivity
 	}
 }
 
-func assertGenericEvidenceIsolated(t *testing.T, root string, d provider.AdapterDescriptor, base genericEvidenceBase) {
+func assertGenericEvidenceIsolated(t *testing.T, root string, d provider.AdapterDescriptor) {
 	t.Helper()
 	otherPath := filepath.Join(root, "other-adapter")
 	if err := os.Symlink(d.Path, otherPath); err != nil {
@@ -302,7 +293,7 @@ func assertGenericEvidenceIsolated(t *testing.T, root string, d provider.Adapter
 	path.Path = otherPath
 	transport.Transport, transport.Capabilities = provider.TransportNonInteractive, domain.AdapterCapabilities{}
 	for _, next := range []provider.AdapterDescriptor{version, path, transport} {
-		s, closeService := openGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, base, next))
+		s, closeService := openGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, next))
 		got := readProviderStatus(t, s)
 		if got.Install != domain.InstallPresent || got.Path != next.Path || got.Version != next.Version || got.Transport != string(next.Transport) {
 			t.Errorf("changed installation = %+v", got)
@@ -325,8 +316,9 @@ func TestGenericRegistryWithholdsEvidenceForUnboundInstallations(t *testing.T) {
 	if err := os.WriteFile(unversioned.Path, stub, 0700); err != nil {
 		t.Fatal(err)
 	}
-	native := provider.New(map[string]string{"pi": filepath.Join(root, "missing-pi"), "codex": unversioned.Path}, filepath.Join(root, "native"))
-	registry := newGenericEvidenceRegistry(t, native, changed, missing, unversioned)
+	native := testBuiltinRegistry(t, map[string]string{"pi": filepath.Join(root, "missing-pi"), "codex": unversioned.Path}, filepath.Join(root, "native"))
+	registry := native
+	registerTestAdapters(t, registry, changed, missing, unversioned)
 	req := domain.RunRequest{ProviderID: changed.ID, SessionID: "offline", ClaimToken: "fixture-claim", CWD: root, Prompt: "Fixture input"}
 	receipt, err := registry.Run(t.Context(), req, func(event domain.ProviderEvent) error {
 		if event.Process == nil || !event.Selection.Bound() {
@@ -378,18 +370,57 @@ func TestGenericRegistryWithholdsEvidenceForUnboundInstallations(t *testing.T) {
 	}
 }
 
-func newGenericEvidenceRegistry(t *testing.T, base domain.Provider, descriptors ...provider.AdapterDescriptor) *provider.Registry {
+func newGenericEvidenceRegistry(t *testing.T, descriptors ...provider.AdapterDescriptor) *provider.DriverRegistry {
 	t.Helper()
-	registry, err := provider.NewRegistry(base, descriptors...)
-	if err != nil {
-		t.Fatal(err)
-	}
+	r := provider.NewDriverRegistry()
 	t.Cleanup(func() {
-		if err := registry.Close(); err != nil {
+		if err := r.Close(); err != nil {
 			t.Error(err)
 		}
 	})
-	return registry
+	registerTestAdapters(t, r, descriptors...)
+	return r
+}
+
+func registerTestAdapters(t *testing.T, r *provider.DriverRegistry, descriptors ...provider.AdapterDescriptor) {
+	t.Helper()
+	for _, desc := range descriptors {
+		driver, err := provider.NewAdapterDriver(desc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Register(driver); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+type fixtureAgentDriver struct{ *testProvider }
+
+func (f fixtureAgentDriver) Spec() domain.DriverSpec {
+	return domain.DriverSpec{ID: "test", DisplayName: "Test", Transport: "fixture", Capabilities: domain.DriverCapabilities{Resume: true, Compact: true, MCPToolRoute: true}}
+}
+func (f fixtureAgentDriver) Probe(ctx context.Context) (domain.ProviderStatus, error) {
+	statuses, err := f.testProvider.Probe(ctx)
+	return statuses[0], err
+}
+func (f fixtureAgentDriver) Inspect(ctx context.Context, process domain.ProcessIdentity) (domain.ProcessState, error) {
+	return f.testProvider.Inspect(ctx, "test", process)
+}
+func (f fixtureAgentDriver) Cancel(ctx context.Context, process domain.ProcessIdentity, claim string) error {
+	return f.testProvider.Cancel(ctx, "test", process, claim)
+}
+func (fixtureAgentDriver) Close() error { return nil }
+
+func fixtureRegistry(t *testing.T, p *testProvider, descriptors ...provider.AdapterDescriptor) *provider.DriverRegistry {
+	t.Helper()
+	r := newGenericEvidenceRegistry(t, descriptors...)
+	if _, found := r.Spec("test"); !found {
+		if err := r.Register(fixtureAgentDriver{p}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return r
 }
 
 func genericEvidenceDescriptor(t *testing.T, root, mode string, transport provider.AdapterTransport) provider.AdapterDescriptor {
@@ -408,7 +439,7 @@ func genericEvidenceDescriptor(t *testing.T, root, mode string, transport provid
 		Capabilities: domain.AdapterCapabilities{MCP: transport == provider.TransportACP}}
 }
 
-func openGenericEvidenceService(t *testing.T, root string, registry *provider.Registry, routers ...platform.MessageRouter) (*platform.Service, func()) {
+func openGenericEvidenceService(t *testing.T, root string, registry *provider.DriverRegistry, routers ...platform.MessageRouter) (*platform.Service, func()) {
 	t.Helper()
 	s, closeService := prepareGenericEvidenceService(t, root, registry, routers...)
 	if err := s.Start(t.Context()); err != nil {

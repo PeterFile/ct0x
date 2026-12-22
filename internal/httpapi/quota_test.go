@@ -18,17 +18,20 @@ import (
 )
 
 type testQuotaProvider struct {
-	*provider.Provider
+	*provider.DriverRegistry
 	read func(string) (domain.AccountQuota, error)
 }
 
-func (p testQuotaProvider) CodexQuota(_ context.Context, home string) (domain.AccountQuota, error) {
+func (p testQuotaProvider) ReadQuota(_ context.Context, id, home string) (domain.AccountQuota, error) {
+	if id != "codex" {
+		return p.DriverRegistry.ReadQuota(context.Background(), id, home)
+	}
 	return p.read(home)
 }
 
 func TestQuotaReportRefreshAndAlerts(t *testing.T) {
 	dir := t.TempDir()
-	ad := testQuotaProvider{Provider: provider.New(nil, filepath.Join(dir, "providers"))}
+	ad := testQuotaProvider{DriverRegistry: testBuiltinRegistry(t, nil, filepath.Join(dir, "providers"))}
 	t.Cleanup(func() { _ = ad.Close() })
 	reset := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
 	var used float64

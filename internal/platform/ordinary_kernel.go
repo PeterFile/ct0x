@@ -16,10 +16,10 @@ func (s *Service) checkOrdinaryProcess(ctx context.Context, job run, e domain.Pr
 	boot, gated := strings.CutPrefix(job.turn.Process.BootID, gatedLaunchBootPrefix)
 	process := *e.Process
 	if !gated || boot == "" || process.BootID != boot || process.PID <= 1 || process.PGID != process.PID ||
-		process.StartedAt == "" || !e.Selection.Bound() || e.Selection.ID != job.member.ProviderID {
+		process.StartedAt == "" || !e.Selection.Bound() || e.Selection.ID != job.route.ProviderID {
 		return domain.PreconditionFailed
 	}
-	state, err := job.node.Transport.Inspect(ctx, process)
+	state, err := job.node.Transport.Inspect(ctx, job.route.ProviderID, process)
 	if err != nil {
 		return err
 	}
@@ -39,7 +39,7 @@ func (s *Service) observeOrdinaryExit(ctx context.Context, job run) (ordinaryKer
 	}
 	proof := ordinaryKernelExit{process: t.Process}
 	if t.Process.PID > 1 {
-		state, err := job.node.Transport.Inspect(ctx, t.Process)
+		state, err := job.node.Transport.Inspect(ctx, job.route.ProviderID, t.Process)
 		proof.absent = err == nil && state == domain.ProcessAbsent
 	}
 	return proof, nil

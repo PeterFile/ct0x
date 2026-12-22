@@ -56,19 +56,20 @@ func TestPiMachinePlanDynamicOAuthCatalog(t *testing.T) {
 		if !plan.current() {
 			t.Fatal("builtinCatalog plan.current() returned false")
 		}
-		req := protectedModelRequest{
-			instructions: "sys",
-			developer:    "dev",
-			schema:       []byte(`{"type":"object"}`),
+		req := MachineModelRequest{
+			Purpose:      MachineModelRoute,
+			Instructions: "sys",
+			Developer:    "dev",
+			Schema:       []byte(`{"type":"object"}`),
 		}
 		joined := strings.Join(piMachineRPCArgs(plan, req), " ")
 		requireEnglishMachineInstructions(t, joined, "Return only", "JSON Schema")
-		if strings.Count(joined, string(req.schema)) != 1 {
+		if strings.Count(joined, string(req.Schema)) != 1 {
 			t.Fatalf("内置目录缺少唯一的结构化输出要求 %s", joined)
 		}
 		plan.builtinCatalog = false
 		joined = strings.Join(piMachineRPCArgs(plan, req), " ")
-		if strings.Contains(joined, string(req.schema)) || !strings.Contains(joined, "sys\ndev") {
+		if strings.Contains(joined, string(req.Schema)) || !strings.Contains(joined, "sys\ndev") {
 			t.Fatalf("已配置模型应保留两层指令，另行传递 Schema %s", joined)
 		}
 	})
@@ -130,7 +131,7 @@ func TestExchangePiMachineModelContentBlocks(t *testing.T) {
 		return plan, b
 	}
 
-	runWithAssistantContent := func(t *testing.T, contentJSON string) (machineModelReply, error) {
+	runWithAssistantContent := func(t *testing.T, contentJSON string) (MachineModelReply, error) {
 		t.Helper()
 		plan, _ := makePlan()
 		inR, inW, _ := os.Pipe()
@@ -194,11 +195,11 @@ func TestExchangePiMachineModelContentBlocks(t *testing.T) {
 				}
 			}
 		}()
-		return exchangePiMachineModel(w, plan, func() bool { return true }, protectedModelRequest{prompt: "hi", maxOutput: 4096})
+		return exchangePiMachineModel(w, plan, func() bool { return true }, MachineModelRequest{Purpose: MachineModelRoute, Prompt: "hi", MaxOutput: 4096})
 	}
 
 	reply, err := runWithAssistantContent(t, `[{"type":"thinking","text":"..."},{"type":"text","text":"{\"intent\":\"chat\"}"}]`)
-	if err != nil || reply.text != `{"intent":"chat"}` || reply.state != domain.CompactionCompleted {
+	if err != nil || reply.Text != `{"intent":"chat"}` || reply.State != domain.CompactionCompleted {
 		t.Fatalf("thinking + single text failed: reply=%+v err=%v", reply, err)
 	}
 	if _, err := runWithAssistantContent(t, `[{"type":"toolCall","text":"x"}]`); !errors.Is(err, errProtectedModelOutput) {
@@ -245,19 +246,41 @@ func TestPiMachinePlanBindsConfiguredLocalIdentity(t *testing.T) {
 }
 
 func TestPiMachineModelDoesNotReplaceExplicitUnavailableSelection(t *testing.T) {
-	p := New(nil, t.TempDir())
-	p.UsePiModel(domain.PiModel{Provider: "configured", Model: "group/model"})
-	r, err := NewRegistry(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
+	r := testRegistry(t, nil, t.TempDir())
+	entry, _ := r.lookup("pi")
+	pi := entry.driver.(*piDriver)
 	models := r.MachineModels()
-	for _, run := range []machineModelRun{models.route, models.run} {
+	pi.ConfigureConnection(domain.PiModel{Provider: "configured", Model: "group/model"})
+	for _, purpose := range []MachineModelPurpose{MachineModelRoute, MachineModelSummary} {
 		var issue domain.Problem
-		reply, err := run(t.Context(), protectedModelRequest{prompt: "synthetic"})
-		if !errors.As(err, &issue) || issue.Message != piAccountUnavailable.Message || reply.provider != "" {
-			t.Fatalf("unexpected provider fallback: %s %v", reply.provider, err)
+		_, providerID, err := models.run(t.Context(), MachineModelRequest{Purpose: purpose, Prompt: "synthetic"})
+		if !errors.As(err, &issue) || issue.Message != piAccountUnavailable.Message || providerID != "" {
+			t.Fatalf("unexpected provider fallback: %s %v", providerID, err)
 		}
+	}
+}
+
+func TestPiMachineModelPicksObservedLocalModelWithoutExplicitSelection(t *testing.T) {
+	r := testRegistry(t, nil, t.TempDir())
+	entry, _ := r.lookup("pi")
+	pi := entry.driver.(*piDriver)
+	models := r.MachineModels()
+	account := configuredPiFixture(t, "http://127.0.0.1:11434/v1")
+	status := domain.ProviderStatus{DriverSpec: entry.spec, PiResolvedModel: account.model, PiConfigRevision: account.revision()}
+	pi.rememberExecutable(&executableBinding{selection: status.Selection(), piAccount: account})
+	if _, _, err := models.run(t.Context(), MachineModelRequest{Purpose: MachineModelSummary, Prompt: "synthetic"}); !errors.Is(err, piAccountUnavailable) {
+		t.Fatalf("local model did not handle summary: %v", err)
+	}
+	if pi.ConnectionObservation(status) != nil {
+		t.Fatal("summary recorded a route observation")
+	}
+	_, err := NewMessageRouter(models).ProposeMessageRoute(t.Context(), fixtureRouteRequest(t))
+	observation := pi.ConnectionObservation(status)
+	if !errors.Is(err, domain.Unavailable) || observation == nil || observation.Reason != piAccountUnavailable.Message || observation.ObservedAt.IsZero() {
+		t.Fatalf("local model did not record its route failure: %+v, %v", observation, err)
+	}
+	status.PiConfigRevision = "stale"
+	if pi.ConnectionObservation(status) != nil {
+		t.Fatal("route observation survived a configuration mismatch")
 	}
 }

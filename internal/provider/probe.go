@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
-	"sync"
 	"time"
 
 	"agentworkspace/internal/domain"
@@ -41,69 +40,56 @@ func supported(version string, min [3]int) bool {
 	return match[4] == ""
 }
 
-func verifyCLICompatibility(ctx context.Context, cli nativeCLI, binding *executableBinding) bool {
-	version := binding.version()
-	return supported(version, cli.minimum)
+type cliProbe struct {
+	status                domain.ProviderStatus
+	handshake             func(context.Context, string, *executableBinding, *domain.ProviderStatus)
+	prepareBinding        func(context.Context, *executableBinding)
+	verifiedBeforeTimeout bool
 }
 
-func (p *Provider) Probe(ctx context.Context) ([]domain.ProviderStatus, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	proc.Forget()
-	clis := append([]nativeCLI(nil), nativeCLIs...)
-	for _, cli := range managedExtraCLIs {
-		if p.paths[cli.id] != "" || p.choice(cli.id).Path != "" || proc.FindTool(cli.id) != "" {
-			clis = append(clis, cli)
-		}
-	}
-	out := make([]domain.ProviderStatus, len(clis))
-	var probes sync.WaitGroup
-	for i, cli := range clis {
-		probes.Go(func() {
-			timeout := probeTimeout
-			if cli.id == "opencode" {
-				timeout = openCodeBatchProbeTimeout
-				if deadline, ok := ctx.Deadline(); ok {
-					timeout = min(timeout, time.Until(deadline)*4/5)
-				}
-			}
-			out[i] = p.probeOne(ctx, cli, timeout)
-		})
-	}
-	probes.Wait()
-	return out, ctx.Err()
+func (p *codexDriver) Probe(ctx context.Context) (domain.ProviderStatus, error) {
+	probe := &cliProbe{}
+	probe.handshake = probe.probeCodex
+	return p.probeOne(ctx, probeTimeout, probe), ctx.Err()
 }
 
-func (p *Provider) ProbeProvider(ctx context.Context, id string) (domain.ProviderStatus, error) {
-	if cli, ok := managedCLIByID(id); ok {
-		timeout := probeTimeout
-		if cli.id == "opencode" {
-			timeout = openCodeProbeTimeout
-		}
-		status := p.probeOne(ctx, cli, timeout)
-		return status, ctx.Err()
-	}
-	return domain.ProviderStatus{}, domain.Invalid
+func (p *piDriver) Probe(ctx context.Context) (domain.ProviderStatus, error) {
+	probe := &cliProbe{handshake: p.probePi, prepareBinding: probeNativePiControl}
+	probe.status.PiModel = p.piModelChoice()
+	return p.probeOne(ctx, probeTimeout, probe), ctx.Err()
 }
 
-func (p *Provider) probeOne(ctx context.Context, cli nativeCLI, timeout time.Duration) (out domain.ProviderStatus) {
+func (p *claudeDriver) Probe(ctx context.Context) (domain.ProviderStatus, error) {
+	return p.probeOne(ctx, probeTimeout, &cliProbe{handshake: p.probeClaude}), ctx.Err()
+}
+
+func (p *openCodeDriver) Probe(ctx context.Context) (domain.ProviderStatus, error) {
+	return p.probeOne(ctx, openCodeProbeTimeout, &cliProbe{handshake: p.probeOpenCode}), ctx.Err()
+}
+
+func (p *openCodeDriver) probeBatch(ctx context.Context) (domain.ProviderStatus, error) {
+	timeout := openCodeBatchProbeTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		timeout = min(timeout, time.Until(deadline)*4/5)
+	}
+	return p.probeOne(ctx, timeout, &cliProbe{handshake: p.probeOpenCode}), ctx.Err()
+}
+
+func (p *cliBinary) probeOne(ctx context.Context, timeout time.Duration, probe *cliProbe) (out domain.ProviderStatus) {
 	parent := ctx
-	s := domain.ProviderStatus{ID: cli.id, Name: cli.name, Transport: cli.transport}
-	if s.ID == "pi" {
-		s.PiModel = p.piModelChoice()
-	}
-	p.beginExecutableProbe(s.ID)
+	s := probe.status
+	s.DriverSpec = p.Spec()
+	p.beginExecutableProbe()
 	remembered := false
 	defer func() {
 		if !remembered && parent.Err() == nil {
-			p.forgetExecutable(s.ID, s.Path)
+			p.forgetExecutable(s.Path)
 		}
 	}()
 	s.Install, s.Account, s.Connectivity = domain.InstallMissing, domain.AccountUnknown, domain.ConnectivityUnchecked
 	s.CheckedAt, s.Trust = time.Now().UTC(), domain.TrustedLocal
-	choice := p.choice(s.ID)
-	path, allowNativeVersion, err := p.installation(s.ID, choice)
+	choice := p.choice()
+	path, allowNativeVersion, err := p.installation(choice)
 	switch {
 	case errors.Is(err, domain.Invalid):
 		s.Install, s.Evidence = domain.InstallIncompatible, "无法确认可执行程序属于此提供方"
@@ -113,7 +99,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI, timeout time.Dur
 		return s
 	case err != nil:
 		s.Evidence = "找不到可执行程序"
-		if p.paths[s.ID] == "" && choice.Path == "" {
+		if p.configuredPath == "" && choice.Path == "" {
 			s.Evidence = "未找到可确认归属的可执行程序，可使用 --provider-path " + s.ID + "=<path> 指定绝对路径"
 		}
 		return s
@@ -130,8 +116,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI, timeout time.Dur
 	}
 	version := binding.version()
 	selected := choice.Path != ""
-	isManagedExtra := s.ID == "claude" || s.ID == "opencode"
-	if selected || (version == "" && allowNativeVersion) || (s.ID == "pi" && nativePiCandidate(binding)) || isManagedExtra {
+	if selected || (version == "" && allowNativeVersion) || (p.nativeCandidate != nil && p.nativeCandidate(binding)) || p.versionFromHandshake {
 		binding.contentSHA256 = binding.digest(ctx)
 		if binding.contentSHA256 == "" || !binding.current() {
 			return changedExecutable
@@ -143,33 +128,36 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI, timeout time.Dur
 	}
 	if version == "" {
 		switch {
-		case selected && !isManagedExtra:
+		case selected && !p.versionFromHandshake:
 			version = proc.ProbeBoundNativeVersion(ctx, path, binding.current)
 		case allowNativeVersion:
 			version = proc.Version(ctx, s.ID, path, proc.AllowNativeVersion)
 		}
 	}
 	s.Version = version
-	if s.ID == "codex" && version != "" {
-		s.Version = "codex-cli " + version
+	if version != "" {
+		s.Version = p.versionPrefix + version
 	}
 	binding.selection.Version = s.Version
 	if !binding.current() {
 		return changedExecutable
 	}
-	if selected && (!isManagedExtra || version != "") && version != choice.Version {
+	if selected && (!p.versionFromHandshake || version != "") && version != choice.Version {
 		s.Evidence = "所选版本已变化或无法确认，请重新选择"
 		return s
 	}
-	if (!isManagedExtra || version != "") && !verifyCLICompatibility(ctx, cli, binding) {
+	if (!p.versionFromHandshake || version != "") && !supported(version, p.minimum) {
 		s.Evidence = "无法确认程序版本兼容"
 		return s
 	}
 	if binding.fromMetadata {
 		s.Install = domain.InstallPresent
 	}
-	bindingCtx := ctx
 	defer func() {
+		bindingCtx := ctx
+		if probe.verifiedBeforeTimeout {
+			bindingCtx = parent
+		}
 		if !binding.current() || (bindingCtx.Err() == nil && !binding.matchesMetadata(bindingCtx)) {
 			out = changedExecutable
 			return
@@ -177,11 +165,9 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI, timeout time.Dur
 		if out.Install != domain.InstallPresent {
 			return
 		}
-		remember := bindingCtx.Err() == nil && (binding.fromMetadata || out.Account != domain.AccountUnknown || out.Capabilities.Resume || isManagedExtra)
-		if remember && out.ID == "pi" {
-			if !binding.piNative.ready {
-				probeNativePiControl(parent, binding)
-			}
+		remember := bindingCtx.Err() == nil && (binding.fromMetadata || out.Account != domain.AccountUnknown || out.ObservedCapabilities.Resume || p.versionFromHandshake)
+		if remember && probe.prepareBinding != nil {
+			probe.prepareBinding(parent, binding)
 			if !binding.current() {
 				out = changedExecutable
 				return
@@ -194,17 +180,12 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI, timeout time.Dur
 			}
 			binding.selection = out.Selection()
 			binding.accountReady = out.Account == domain.AccountLoggedIn || out.Account == domain.AccountNotRequired
-			binding.codexSteer = out.Capabilities.AppendInput
 			p.rememberExecutable(binding)
 			remembered = true
 		}
 	}()
-	if isManagedExtra {
-		if s.ID == "claude" {
-			p.probeClaude(ctx, path, binding, &s)
-		} else {
-			p.probeOpenCode(ctx, path, binding, &s)
-		}
+	probe.handshake(ctx, path, binding, &s)
+	if p.versionFromHandshake {
 		if s.Version == "" {
 			s.Install = domain.InstallIncompatible
 			if s.Evidence == "" {
@@ -218,136 +199,156 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI, timeout time.Dur
 			return s
 		}
 		binding.selection.Version = s.Version
-		if !supported(s.Version, cli.minimum) {
+		if !supported(s.Version, p.minimum) {
 			s.Install = domain.InstallIncompatible
 			s.Evidence = "无法确认程序版本兼容"
 			return s
 		}
-		return s
 	}
+	return s
+}
+
+func probeDirectory(s *domain.ProviderStatus) (root, dir string, ok bool) {
 	root, err := os.MkdirTemp("", "agent-workspace-probe-")
 	if err != nil {
 		s.Evidence = "无法创建独立探测目录"
-		return s
+		return "", "", false
 	}
-	defer os.RemoveAll(root)
-	req := domain.RunRequest{ProviderID: s.ID, SessionID: "probe", CWD: root}
-	dir := filepath.Join(root, "run")
+	dir = filepath.Join(root, "run")
 	if os.Mkdir(dir, 0700) != nil {
-		return s
+		_ = os.RemoveAll(root)
+		return "", "", false
 	}
-	var cmd *exec.Cmd
-	var source string
-	var configured domain.PiModel
-	var catalog piCatalog
-	var profile piProfile
-	var useRPCModel bool
-	manual := s.PiModel != (domain.PiModel{})
-	if s.ID == "pi" {
-		source = hostDir("PI_CODING_AGENT_DIR", ".pi", "agent")
-		profile = piProfileRevision(source)
-		catalog, err = readPiCatalog(source)
-		if err != nil {
-			s.Evidence = "Pi 模型配置无法安全读取，请检查配置并重新检测"
-			return s
-		}
-		configured, useRPCModel = piProbeStartupModel(source)
-		s.PiDefaultModel = configured
-		if manual {
-			configured, useRPCModel = s.PiModel, false
-		}
-		s.PiModels = catalog.candidates(s.PiDefaultModel)
-		var modelArgs []string
-		if configured.Valid() {
-			modelArgs = []string{"--provider", configured.Provider, "--model", configured.Model}
-		}
-		cmd, err = piProbeCommand(path, dir, source, modelArgs...)
-	} else {
-		cmd, err = codexCommand(path, dir, root, req)
-		if err == nil {
-			cmd.Env = append(cmd.Env, "TMPDIR="+dir)
-		}
-	}
-	if err != nil {
-		s.Evidence = "无法准备只读探测环境"
-		return s
-	}
+	return root, dir, true
+}
+
+func startProbeWire(ctx context.Context, cmd *exec.Cmd, root string, binding *executableBinding, s *domain.ProviderStatus) *wire {
 	cmd.Dir = root
 	var launch func(domain.ProviderEvent) error
 	if binding.contentSHA256 != "" {
 		launch = binding.launchGate(nil)
 	}
 	w, err := startWire(ctx, cmd, launch)
-	if err == executableChanged {
-		return changedExecutable
-	}
 	if err != nil {
 		s.Evidence = "无法启动只读协议探测"
-		return s
+		return nil
+	}
+	return w
+}
+
+func (p *piDriver) probePi(ctx context.Context, path string, binding *executableBinding, s *domain.ProviderStatus) {
+	root, dir, ok := probeDirectory(s)
+	if !ok {
+		return
+	}
+	defer os.RemoveAll(root)
+	source := hostDir(p.spec.AccountSpec.HomeEnvVar, ".pi", "agent")
+	profile := piProfileRevision(source)
+	catalog, err := readPiCatalog(source)
+	if err != nil {
+		s.Evidence = "Pi 模型配置无法安全读取，请检查配置并重新检测"
+		return
+	}
+	configured, useRPCModel := piProbeStartupModel(source)
+	s.PiDefaultModel = configured
+	manual := s.PiModel != (domain.PiModel{})
+	if manual {
+		configured, useRPCModel = s.PiModel, false
+	}
+	s.PiModels = catalog.candidates(s.PiDefaultModel)
+	var modelArgs []string
+	if configured.Valid() {
+		modelArgs = []string{"--provider", configured.Provider, "--model", configured.Model}
+	}
+	cmd, err := piProbeCommand(path, dir, source, modelArgs...)
+	if err != nil {
+		s.Evidence = "无法准备只读探测环境"
+		return
+	}
+	w := startProbeWire(ctx, cmd, root, binding, s)
+	if w == nil {
+		return
 	}
 	defer w.close()
-	if s.ID == "pi" {
-		state, err := readPiState(w)
-		if err != nil {
-			s.Evidence = "Pi 未返回原生会话状态"
-			return s
-		}
-		s.Install, s.MCPToolRoute = domain.InstallPresent, true
-		s.PiResolvedModel = state.model()
-		defaultModel := configured
-		if useRPCModel {
-			defaultModel = s.PiResolvedModel
-			s.PiDefaultModel = defaultModel
-		}
-		binding.piAccount = piAccountBinding{
-			model: s.PiResolvedModel, defaultModel: defaultModel, source: source,
-			api: state.Model.API, baseURL: state.Model.BaseURL, config: catalog.file, profile: profile,
-		}
-		s.PiConfigRevision = binding.piAccount.revision()
-		s.PiModels = catalog.candidates(s.PiDefaultModel, s.PiResolvedModel)
-		s.Models = catalog.models(s.PiModels, state)
-		binding.piModels = s.PiModels
-		if !binding.piAccount.current() {
-			s.Evidence = piConfigChanged.Message
-			return s
-		}
-		s.Evidence = "Pi 本地 RPC 已握手，模型服务未探测"
-		var history struct{ Entries []json.RawMessage }
-		if data, err := piResponse(w, "get_entries", map[string]any{}); err == nil &&
-			json.Unmarshal(data, &history) == nil && history.Entries != nil {
-			s.Capabilities.Resume = true
-		}
-		if s.PiResolvedModel.Valid() && (useRPCModel || s.PiResolvedModel == configured) {
-			if !binding.current() {
-				return changedExecutable
-			}
-			account := probePiAccount(ctx, path, dir, source, s.PiResolvedModel, false)
-			if manual || useRPCModel || account == domain.AccountLoggedIn {
-				s.Account = account
-			}
-		} else if manual {
-			s.Evidence = "Pi 未确认手动选择的厂商和模型"
-		}
-		switch s.Account {
-		case domain.AccountLoggedIn:
-			s.PiAccountProvider = s.PiResolvedModel.Provider
-			s.Evidence = "Pi 本地 RPC 已握手，当前模型的凭据就绪，模型服务未探测"
-		case domain.AccountLoggedOut:
-			s.Evidence = "Pi 本地 RPC 已握手，当前模型未配置凭据"
-		}
-		return s
+	state, err := readPiState(w)
+	if err != nil {
+		s.Evidence = "Pi 未返回原生会话状态"
+		return
 	}
+	s.Install, s.MCPToolRoute = domain.InstallPresent, true
+	s.PiResolvedModel = state.model()
+	defaultModel := configured
+	if useRPCModel {
+		defaultModel = s.PiResolvedModel
+		s.PiDefaultModel = defaultModel
+	}
+	binding.piAccount = piAccountBinding{
+		model: s.PiResolvedModel, defaultModel: defaultModel, source: source,
+		api: state.Model.API, baseURL: state.Model.BaseURL, config: catalog.file, profile: profile,
+	}
+	s.PiConfigRevision = binding.piAccount.revision()
+	s.PiModels = catalog.candidates(s.PiDefaultModel, s.PiResolvedModel)
+	s.Models = catalog.models(s.PiModels, state)
+	binding.piModels = s.PiModels
+	if !binding.piAccount.current() {
+		s.Evidence = piConfigChanged.Message
+		return
+	}
+	s.Evidence = "Pi 本地 RPC 已握手，模型服务未探测"
+	var history struct{ Entries []json.RawMessage }
+	if data, err := piResponse(w, "get_entries", map[string]any{}); err == nil &&
+		json.Unmarshal(data, &history) == nil && history.Entries != nil {
+		s.ObservedCapabilities.Resume = true
+	}
+	if s.PiResolvedModel.Valid() && (useRPCModel || s.PiResolvedModel == configured) {
+		if !binding.current() {
+			return
+		}
+		account := probePiAccount(ctx, path, dir, source, s.PiResolvedModel, false)
+		if manual || useRPCModel || account == domain.AccountLoggedIn {
+			s.Account = account
+		}
+	} else if manual {
+		s.Evidence = "Pi 未确认手动选择的厂商和模型"
+	}
+	switch s.Account {
+	case domain.AccountLoggedIn:
+		s.PiAccountProvider = s.PiResolvedModel.Provider
+		s.Evidence = "Pi 本地 RPC 已握手，当前模型的凭据就绪，模型服务未探测"
+	case domain.AccountLoggedOut:
+		s.Evidence = "Pi 本地 RPC 已握手，当前模型未配置凭据"
+	}
+}
+
+func (probe *cliProbe) probeCodex(ctx context.Context, path string, binding *executableBinding, s *domain.ProviderStatus) {
+	root, dir, ok := probeDirectory(s)
+	if !ok {
+		return
+	}
+	defer os.RemoveAll(root)
+	req := domain.RunRequest{ProviderID: s.ID, SessionID: "probe", CWD: root}
+	cmd, err := codexCommand(path, dir, root, req)
+	if err != nil {
+		s.Evidence = "无法准备只读探测环境"
+		return
+	}
+	cmd.Env = append(cmd.Env, "TMPDIR="+dir)
+	w := startProbeWire(ctx, cmd, root, binding, s)
+	if w == nil {
+		return
+	}
+	defer w.close()
 	c := codexProtocol{w: w}
 	if err := c.initialize(); err != nil {
 		s.Evidence = "Codex 未返回有效握手"
-		return s
+		return
 	}
 	s.Install, s.MCPToolRoute = domain.InstallPresent, true
 	s.Models = codexModels()
 	s.Evidence = "Codex 本地 App Server 已握手，模型服务未探测"
 	s.Account = codexLoginState(&c)
 	if s.Account != domain.AccountUnknown && ctx.Err() == nil {
-		bindingCtx = parent
+		probe.verifiedBeforeTimeout = true
 	}
 	capabilityCtx, cancelCapabilities := context.WithTimeout(ctx, codexOptionalProbeTimeout)
 	defer cancelCapabilities()
@@ -355,13 +356,13 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI, timeout time.Dur
 	if data, err := c.call("thread/list", map[string]any{"limit": 1}, nil); err == nil {
 		var result struct{ Data []json.RawMessage }
 		if json.Unmarshal(data, &result) == nil && result.Data != nil {
-			s.Capabilities.Resume = true
+			s.ObservedCapabilities.Resume = true
 		}
 	}
-	if s.Capabilities.Resume {
-		s.Capabilities.AppendInput = probeCodexSteer(&c)
+	if s.ObservedCapabilities.Resume {
+		s.ObservedCapabilities.AppendInput = probeCodexSteer(&c)
+		binding.codexSteer = s.ObservedCapabilities.AppendInput
 	}
-	return s
 }
 
 func piProbeStartupModel(source string) (configured domain.PiModel, useRPCModel bool) {
