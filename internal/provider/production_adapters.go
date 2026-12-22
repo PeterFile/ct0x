@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -28,31 +29,33 @@ const (
 	offlineAdapterTimeout      = 2 * time.Minute
 )
 
-type productionAdapter struct {
-	root           string
-	displayName    string
-	hash           [sha256.Size]byte
-	pinnedHash     bool
-	verified       bool
-	openCode       *openCodeLocalModel
-	ptyAgent       bool
-	allowWorkspace bool
-	allowMCP       bool
-	allowNetwork   bool
-}
+type adapterMode uint8
 
-func (p productionAdapter) policyEnabled() bool {
-	return p.allowWorkspace || p.allowMCP || p.allowNetwork
+const (
+	adapterIsolated adapterMode = iota
+	adapterScoped
+	adapterDirect
+)
+
+type productionAdapter struct {
+	root                 string
+	hash                 [sha256.Size]byte
+	pinnedHash, verified bool
+	openCode             *openCodeLocalModel
+	mode                 adapterMode
 }
 
 func (p productionAdapter) executableLimit() int64 {
-	if p.openCode != nil || p.policyEnabled() || !p.pinnedHash {
+	if p.openCode != nil || p.mode != adapterIsolated || !p.pinnedHash {
 		return maxOpenCodeExecutable
 	}
 	return maxOfflineExecutable
 }
 
 func (p productionAdapter) available() bool {
+	if p.mode == adapterDirect {
+		return true
+	}
 	if p.openCode != nil {
 		return openCodeSandboxAvailable()
 	}
@@ -60,7 +63,10 @@ func (p productionAdapter) available() bool {
 }
 
 func (p productionAdapter) checkFormat(file *os.File) bool {
-	if p.openCode != nil || p.policyEnabled() || !p.pinnedHash {
+	if p.mode == adapterDirect {
+		return true
+	}
+	if p.openCode != nil || p.mode != adapterIsolated || !p.pinnedHash {
 		return policyExecutableFormat(file)
 	}
 	return offlineExecutableFormat(file)
@@ -78,25 +84,46 @@ func (r *DriverRegistry) registerAdapters(paths map[string]string, offlineDir, c
 	}
 	for _, raw := range entries {
 		var descriptor AdapterDescriptor
-		var name, checksum, profile, modelEndpoint, modelID string
-		var allowWorkspace, allowMCP, allowNetwork bool
+		var checksum, profile, modelEndpoint, modelID string
+		var account json.RawMessage
+		var models []json.RawMessage
+		caps := &descriptor.Capabilities
 		if err := decodeExactJSONObject(raw, map[string]any{
-			"id": &descriptor.ID, "name": &name, "path": &descriptor.Path, "version": &descriptor.Version,
+			"id": &descriptor.ID, "name": &descriptor.DisplayName, "path": &descriptor.Path, "version": &descriptor.Version,
 			"transport": &descriptor.Transport, "sha256": &checksum, "profile": &profile,
-			"model_endpoint": &modelEndpoint, "model_id": &modelID,
-			"workspace": &allowWorkspace, "mcp": &allowMCP, "network": &allowNetwork,
-			"resume": &descriptor.Capabilities.Resume, "compact": &descriptor.Capabilities.Compact,
-			"compact_method": &descriptor.ACP.CompactMethod,
+			"model_endpoint": &modelEndpoint, "model_id": &modelID, "models": &models,
+			"workspace": &caps.Workspace, "mcp": &caps.MCPToolRoute, "network": &caps.Network,
+			"resume": &caps.Resume, "compact": &caps.Compact, "compact_method": &descriptor.ACP.CompactMethod,
+			"direct": &caps.Direct, "args": &descriptor.Args, "env": &descriptor.Env,
+			"accounts": &caps.Accounts, "account_spec": &account, "native_skill_dir": &descriptor.NativeSkillDir,
+			"protected_home_env_vars": &descriptor.ProtectedHomeEnvVars,
 		}, false); err != nil {
 			return domain.Invalid
+		}
+		if len(account) > 0 {
+			a := new(domain.AccountSpec)
+			if err := decodeExactJSONObject(account, map[string]any{
+				"home_env_var": &a.HomeEnvVar, "credential_file": &a.CredentialFile,
+				"login_command_template": &a.LoginCommandTemplate, "login_hint": &a.LoginHint,
+			}, false); err != nil {
+				return domain.Problem{Code: domain.Invalid, Message: "请检查服务商的账号配置"}
+			}
+			descriptor.AccountSpec = a
+		}
+		for _, item := range models {
+			var m domain.ProviderModel
+			if err := decodeExactJSONObject(item, map[string]any{
+				"id": &m.ID, "name": &m.Name, "is_default": &m.IsDefault, "is_hidden": &m.IsHidden,
+				"thinking_levels": &m.ThinkingLevels, "default_thinking_level": &m.DefaultThinkingLevel,
+			}, false); err != nil {
+				return domain.Problem{Code: domain.Invalid, Message: "请检查服务商的模型列表"}
+			}
+			descriptor.Models = append(descriptor.Models, m)
 		}
 		if path, ok := paths[descriptor.ID]; ok {
 			descriptor.Path = path
 		}
 		if !filepath.IsAbs(descriptor.Path) || strings.ContainsRune(descriptor.Path, '\x00') {
-			return domain.Invalid
-		}
-		if allowMCP && descriptor.Transport != TransportACP {
 			return domain.Invalid
 		}
 		canonical, err := filepath.EvalSymlinks(descriptor.Path)
@@ -113,13 +140,7 @@ func (r *DriverRegistry) registerAdapters(paths map[string]string, offlineDir, c
 			strings.TrimSpace(descriptor.Version) != descriptor.Version {
 			return domain.Invalid
 		}
-		policy := productionAdapter{
-			root:           offlineDir,
-			displayName:    strings.TrimSpace(name),
-			allowWorkspace: allowWorkspace,
-			allowMCP:       allowMCP,
-			allowNetwork:   allowNetwork,
-		}
+		policy := productionAdapter{root: offlineDir}
 		if checksum != "" {
 			if len(checksum) != sha256.Size*2 || checksum != strings.ToLower(checksum) {
 				return domain.Invalid
@@ -135,7 +156,7 @@ func (r *DriverRegistry) registerAdapters(paths map[string]string, offlineDir, c
 				return domain.Invalid
 			}
 		case openCodeProfile:
-			if descriptor.Transport != TransportACP || allowWorkspace || allowMCP || allowNetwork || !policy.pinnedHash {
+			if descriptor.Transport != TransportACP || len(descriptor.Models) != 0 {
 				return domain.Invalid
 			}
 			var err error
@@ -144,14 +165,13 @@ func (r *DriverRegistry) registerAdapters(paths map[string]string, offlineDir, c
 				return err
 			}
 		case ptyAgentProfile:
-			if descriptor.Transport != TransportPTY || modelEndpoint != "" || modelID != "" || allowMCP {
+			if descriptor.Transport != TransportPTY || modelEndpoint != "" || modelID != "" {
 				return domain.Invalid
 			}
-			policy.ptyAgent = true
+			descriptor.PTYAgent = true
 		default:
 			return domain.Invalid
 		}
-		descriptor.Capabilities.MCPToolRoute = allowMCP
 		descriptor.Timeout, descriptor.NoAccount = offlineAdapterTimeout, true
 		driver, err := newAdapterDriver(descriptor, &policy)
 		if err != nil {
@@ -180,107 +200,210 @@ func (d *adapterDriver) bindProductionExecutable() {
 	}
 }
 
-func (d *adapterDriver) command(ctx context.Context, req domain.RunRequest) (*exec.Cmd, domain.RunRequest, func(), error) {
-	if d.production == nil {
-		cmd := exec.Command(d.Path, d.Args...)
-		cmd.Dir, cmd.Env = req.CWD, d.Env
-		if cmd.Env == nil {
-			cmd.Env = []string{}
-		}
-		return cmd, req, func() {}, nil
-	}
-	if !offlineSandboxAvailable() {
-		return nil, req, nil, domain.Problem{Code: domain.Unavailable, Message: "此系统不支持已配置的离线适配器隔离"}
-	}
-	if !d.production.policyEnabled() {
-		capsule, err := d.stage(ctx)
-		if err != nil {
-			return nil, req, nil, err
-		}
-		cmd, err := offlineSandboxCommand(capsule.root, capsule.work, capsule.executable)
-		if err != nil {
-			capsule.cleanup()
-			return nil, req, nil, err
-		}
-		cmd.Dir, cmd.Env = capsule.work, capsule.env(false)
-		req.CWD = capsule.work
-		return cmd, req, capsule.cleanup, nil
-	}
-	return d.policyCommand(ctx, req)
+type adapterTerminal struct {
+	size  domain.TerminalSize
+	slave string
 }
 
-func (d *adapterDriver) policyCommand(ctx context.Context, req domain.RunRequest) (*exec.Cmd, domain.RunRequest, func(), error) {
-	if req.NetworkMode != "" && !req.NetworkMode.Valid() {
-		return nil, req, nil, domain.Invalid
+type adapterSandbox struct {
+	root, profile, work, binary          string
+	args, readOnly, writable, ports, env []string
+	proxySock                            string
+	proxyPort                            uint16
+	terminal                             *adapterTerminal
+	scoped                               bool
+}
+
+type adapterCommand struct {
+	cmd         *exec.Cmd
+	request     domain.RunRequest
+	cleanup     func()
+	environment []string
+	proxy       *adapterProxy
+}
+
+func (p *adapterCommand) revoke() {
+	if p.proxy != nil {
+		_ = p.proxy.Close()
+	}
+}
+
+func adapterSessionDirectory(root, driver string, req domain.RunRequest) (string, error) {
+	key, _ := json.Marshal([]any{driver, req.AccountID, req.AccountRevision, req.SessionID})
+	digest := sha256.Sum256(key)
+	sessions := filepath.Join(root, "sessions")
+	dir := filepath.Join(sessions, hex.EncodeToString(digest[:]))
+	for _, path := range []string{sessions, dir} {
+		if err := os.Mkdir(path, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+			return "", err
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return "", err
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || !info.IsDir() || info.Mode().Perm()&0077 != 0 || stat.Uid != uint32(os.Geteuid()) {
+			return "", domain.Problem{Code: domain.Unavailable, Message: "服务商会话目录必须由当前用户独占"}
+		}
+	}
+	return dir, nil
+}
+
+func (d *adapterDriver) sessionHome(root string, req domain.RunRequest, fallback string) (string, error) {
+	if d.production == nil || req.SessionID == "" || !(d.Capabilities.Resume || d.Capabilities.Compact) {
+		return fallback, nil
+	}
+	return adapterSessionDirectory(root, d.ID, req)
+}
+
+func (d *adapterDriver) launchDirectory(req domain.RunRequest, fallback string) (string, error) {
+	if req.CWD == "" || !d.Capabilities.Workspace {
+		return fallback, nil
+	}
+	dir, err := filepath.EvalSymlinks(req.CWD)
+	if err != nil || !filepath.IsAbs(dir) {
+		return "", domain.Problem{Code: domain.Invalid, Message: "工作目录不存在或路径无效"}
+	}
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return "", domain.Problem{Code: domain.Invalid, Message: "所选工作目录不可用"}
+	}
+	return dir, nil
+}
+
+func (d *adapterDriver) relay(req domain.RunRequest) (mcp, public bool) {
+	return d.Capabilities.MCPToolRoute && req.MCPURL != "", d.Capabilities.Network && (req.NetworkMode == "" || req.NetworkMode == domain.NetworkPublicEgress)
+}
+
+func (d *adapterDriver) directCommand(ctx context.Context, req domain.RunRequest, terminal bool) (*adapterCommand, error) {
+	root := ""
+	if d.production != nil {
+		root = d.production.root
+		if err := os.MkdirAll(root, 0700); err != nil {
+			return nil, err
+		}
+	}
+	dir, err := os.MkdirTemp(root, "host-")
+	if err != nil {
+		return nil, err
+	}
+	capsule := offlineCapsule{root: dir, work: dir}
+	home, err := d.sessionHome(root, req, dir)
+	if err != nil {
+		capsule.cleanup()
+		return nil, err
+	}
+	work, err := d.launchDirectory(req, home)
+	if err != nil {
+		capsule.cleanup()
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		capsule.cleanup()
+		return nil, err
+	}
+	cmd := exec.Command(d.Path, d.Args...)
+	cmd.Dir = work
+	cmd.Env = []string{}
+	if d.production != nil {
+		cmd.Env = append((offlineCapsule{work: home}).env(terminal), "PATH="+proc.UserPath())
+	} else if terminal {
+		cmd.Env = []string{"TERM=xterm-256color"}
+	}
+	cmd.Env = append(cmd.Env, d.Env...)
+	if home != dir {
+		cmd.Env = append(cmd.Env, "AW_SESSION_DIR="+home)
+	}
+	cmd.Env = append(cmd.Env, d.accountEnvironment(req)...)
+	req.CWD = work
+	return &adapterCommand{cmd: cmd, request: req, cleanup: capsule.cleanup}, nil
+}
+
+func (d *adapterDriver) command(ctx context.Context, req domain.RunRequest, terminal *adapterTerminal) (*adapterCommand, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if d.direct() {
+		return d.directCommand(ctx, req, terminal != nil)
+	}
+	if d.production == nil || !offlineSandboxAvailable() {
+		return nil, domain.Problem{Code: domain.Unavailable, Message: "此系统不支持已配置的适配器隔离"}
 	}
 	capsule, err := d.stage(ctx)
 	if err != nil {
-		return nil, req, nil, err
+		return nil, err
 	}
-	var cleanups []func()
-	cleanup := func() {
-		for i := len(cleanups) - 1; i >= 0; i-- {
-			cleanups[i]()
+	if d.production.mode == adapterIsolated && terminal == nil {
+		cmd, err := offlineSandboxCommand(capsule.root, capsule.work, capsule.executable)
+		if err != nil {
+			capsule.cleanup()
+			return nil, err
 		}
-		capsule.cleanup()
+		cmd.Dir, cmd.Env = capsule.work, capsule.env(false)
+		req.CWD = capsule.work
+		return &adapterCommand{cmd: cmd, request: req, cleanup: capsule.cleanup}, nil
 	}
+	plan := &adapterCommand{cleanup: capsule.cleanup}
+	prepared := false
+	defer func() {
+		if !prepared {
+			plan.revoke()
+			plan.cleanup()
+		}
+	}()
 	profileDir := filepath.Join(capsule.root, "profile")
 	if err := os.Mkdir(profileDir, 0700); err != nil {
-		cleanup()
-		return nil, req, nil, err
+		return nil, err
 	}
-	workDir := capsule.work
-	var writableRoots []string
-	if d.production.allowWorkspace {
-		canonical, err := filepath.EvalSymlinks(req.CWD)
-		if err != nil || !filepath.IsAbs(canonical) {
-			cleanup()
-			return nil, req, nil, domain.Unavailable
-		}
-		info, err := os.Stat(canonical)
-		if err != nil || !info.IsDir() {
-			cleanup()
-			return nil, req, nil, domain.Unavailable
-		}
-		workDir = canonical
-		writableRoots = []string{canonical}
-	} else {
-		writableRoots = []string{capsule.work}
+	home, err := d.sessionHome(filepath.Dir(capsule.root), req, profileDir)
+	if err != nil {
+		return nil, err
 	}
-	env := []string{
-		"HOME=" + profileDir, "TMPDIR=" + profileDir,
-		"XDG_CONFIG_HOME=" + profileDir, "XDG_DATA_HOME=" + profileDir,
-		"XDG_CACHE_HOME=" + profileDir, "LANG=C", "LC_ALL=C", "TZ=UTC",
+	work := capsule.work
+	if home != profileDir {
+		work = home
 	}
-	wantMCP := d.production.allowMCP && req.MCPURL != ""
-	wantPublic := d.production.allowNetwork && req.NetworkMode == domain.NetworkPublicEgress
+	workDir, err := d.launchDirectory(req, work)
+	if err != nil {
+		return nil, err
+	}
+	writableRoots := []string{workDir}
+	if home != profileDir && home != workDir {
+		writableRoots = append(writableRoots, home)
+	}
+	if req.AccountHome != "" {
+		writableRoots = append(writableRoots, req.AccountHome)
+	}
+	env := (offlineCapsule{work: home}).env(terminal != nil)
+	env = append(env, d.Env...)
+	if home != profileDir {
+		env = append(env, "AW_SESSION_DIR="+home)
+	}
+	env = append(env, d.accountEnvironment(req)...)
+	wantMCP, wantPublic := d.relay(req)
 	var loopbackPorts []string
-	var proxySock, envFile string
+	var proxySock string
 	var proxyPort uint16
 	if wantMCP || wantPublic {
 		proxyCfg := adapterProxyConfig{allowPublicEgress: wantPublic}
 		if wantMCP {
 			proxyCfg.mcpURL, proxyCfg.mcpToken = req.MCPURL, req.MCPToken
 		}
-		var proxy *adapterProxy
 		var addr string
 		if runtime.GOOS == "darwin" {
-			proxy, addr, err = startDarwinAdapterProxy(ctx, proxyCfg)
+			plan.proxy, addr, err = startDarwinAdapterProxy(ctx, proxyCfg)
 			if err == nil {
-				cleanups = append(cleanups, func() { _ = proxy.Close() })
 				loopbackPorts = append(loopbackPorts, addr)
 			}
 		} else {
 			proxySock = filepath.Join(capsule.root, "proxy.sock")
-			proxy, proxyPort, err = startLinuxAdapterProxy(ctx, proxySock, proxyCfg)
+			plan.proxy, proxyPort, err = startLinuxAdapterProxy(ctx, proxySock, proxyCfg)
 			if err == nil {
-				cleanups = append(cleanups, func() { _ = proxy.Close() })
 				addr = "127.0.0.1:" + itoa(int(proxyPort))
 			}
 		}
 		if err != nil {
-			cleanup()
-			return nil, req, nil, err
+			return nil, err
 		}
 		if wantMCP {
 			req.MCPURL = "http://" + addr + domain.MemberMCPPath
@@ -294,27 +417,22 @@ func (d *adapterDriver) policyCommand(ctx context.Context, req domain.RunRequest
 			}
 			env = append(env, proxyEnv...)
 		}
-		if runtime.GOOS != "darwin" {
-			envBytes, err := json.Marshal(env)
-			if err != nil {
-				cleanup()
-				return nil, req, nil, err
-			}
-			envFile = filepath.Join(profileDir, "proxy-env.json")
-			if err := os.WriteFile(envFile, envBytes, 0400); err != nil {
-				cleanup()
-				return nil, req, nil, err
-			}
-		}
 	}
-	cmd, err := policySandboxCommand(capsule.root, profileDir, workDir, capsule.executable,
-		nil, writableRoots, loopbackPorts, env, proxySock, proxyPort, envFile)
+	cmd, err := policySandboxCommand(adapterSandbox{
+		root: capsule.root, profile: profileDir, work: workDir, binary: capsule.executable,
+		args: d.Args, writable: writableRoots, ports: loopbackPorts, env: env,
+		proxySock: proxySock, proxyPort: proxyPort, terminal: terminal, scoped: d.production.mode == adapterScoped,
+	})
 	if err != nil {
-		cleanup()
-		return nil, req, nil, err
+		return nil, err
 	}
 	req.CWD = workDir
-	return cmd, req, cleanup, nil
+	if d.production.mode == adapterScoped {
+		plan.environment = env
+	}
+	plan.cmd, plan.request = cmd, req
+	prepared = true
+	return plan, nil
 }
 
 type offlineCapsule struct {
