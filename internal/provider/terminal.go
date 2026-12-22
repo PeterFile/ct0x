@@ -6,22 +6,55 @@ import (
 	"agentworkspace/internal/domain"
 )
 
+const terminalBlockSize = 4096
+
 type terminalAdapterDriver struct {
 	*adapterDriver
 }
 
 var _ TerminalHost = (*terminalAdapterDriver)(nil)
 
-type terminalLaunchCallbacks struct {
+type terminalLaunch struct {
 	domain.TerminalCallbacks
-	bindAgent func(int, domain.TerminalLease) error
+	driver       *adapterDriver
+	request      domain.RunRequest
+	size         domain.TerminalSize
+	prepareInput func(domain.RunRequest) error
+	bindAgent    func(int, domain.TerminalLease) error
 }
 
-func (c terminalLaunchCallbacks) bind(pid int, lease domain.TerminalLease) error {
-	if c.bindAgent != nil {
-		return c.bindAgent(pid, lease)
+func (l *terminalLaunch) command(ctx context.Context, slave string) (*adapterCommand, error) {
+	plan, err := l.driver.command(ctx, l.request, &adapterTerminal{size: l.size, slave: slave})
+	if err != nil {
+		return nil, err
 	}
-	return c.Bind(lease)
+	if l.prepareInput != nil {
+		if err := l.prepareInput(plan.request); err != nil {
+			plan.revoke()
+			plan.cleanup()
+			return nil, err
+		}
+	}
+	return plan, nil
+}
+
+func (l *terminalLaunch) bind(pid int, lease domain.TerminalLease) error {
+	var err error
+	if l.bindAgent != nil {
+		err = l.bindAgent(pid, lease)
+	} else {
+		err = l.Bind(lease)
+	}
+	if err != nil {
+		return err
+	}
+	l.driver.mu.Lock()
+	closed := l.driver.closed
+	l.driver.mu.Unlock()
+	if closed || l.driver.install() != domain.InstallPresent {
+		return domain.Unavailable
+	}
+	return nil
 }
 
 func (d *terminalAdapterDriver) OpenTerminal(ctx context.Context, start domain.TerminalStart, callbacks domain.TerminalCallbacks) (domain.TerminalProcess, error) {
@@ -34,11 +67,9 @@ func (d *terminalAdapterDriver) OpenTerminal(ctx context.Context, start domain.T
 	if closed || start.ProviderID != d.ID || d.install() != domain.InstallPresent {
 		return nil, domain.Problem{Code: domain.Unavailable, Message: "所选人工终端不可用"}
 	}
-	capsule, err := d.stage(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return launchTerminal(ctx, capsule, start.TerminalSize, terminalLaunchCallbacks{TerminalCallbacks: callbacks})
+	launch := terminalLaunch{driver: d.adapterDriver, request: domain.RunRequest{ProviderID: start.ProviderID},
+		size: start.TerminalSize, TerminalCallbacks: callbacks}
+	return launch.start(ctx)
 }
 
 func (d *terminalAdapterDriver) InspectTerminal(ctx context.Context, lease domain.TerminalLease) (domain.ProcessState, error) {

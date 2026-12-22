@@ -54,30 +54,39 @@ func (p *claudeDriver) AccountAuthPresent(ctx context.Context, home string) bool
 	})
 }
 
-func accountAuthPresent(home, name string, systemCredentials func() bool) bool {
-	if !filepath.IsAbs(home) {
-		return false
+func accountCredential(home, name string) (string, error) {
+	if !filepath.IsAbs(home) || !localDriverPath(name) || filepath.Base(name) != name {
+		return "", domain.Invalid
 	}
 	canonical, err := filepath.EvalSymlinks(home)
 	if err != nil || canonical != home {
-		return false
+		return "", domain.Invalid
 	}
 	info, err := os.Lstat(home)
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
-		return false
+		return "", domain.Invalid
 	}
-	auth, err := os.Lstat(filepath.Join(home, name))
+	file := filepath.Join(home, name)
+	auth, err := os.Lstat(file)
+	if err != nil {
+		return "", err
+	}
+	stat := auth.Sys().(*syscall.Stat_t)
+	if !auth.Mode().IsRegular() || auth.Size() == 0 || stat.Uid != uint32(os.Geteuid()) || stat.Nlink != 1 {
+		return "", domain.Invalid
+	}
+	return file, nil
+}
+
+func accountAuthPresent(home, name string, systemCredentials func() bool) bool {
+	file, err := accountCredential(home, name)
 	if os.IsNotExist(err) && systemCredentials != nil {
 		return systemCredentials()
 	}
-	if err != nil || !auth.Mode().IsRegular() || auth.Size() == 0 {
+	if err != nil {
 		return false
 	}
-	stat := auth.Sys().(*syscall.Stat_t)
-	if stat.Uid != uint32(os.Geteuid()) || stat.Nlink != 1 {
-		return false
-	}
-	raw, ok := readSmallRegularFile(filepath.Join(home, name), 4<<20)
+	raw, ok := readSmallRegularFile(file, 4<<20)
 	var entries map[string]json.RawMessage
 	return ok && json.Unmarshal(raw, &entries) == nil && len(entries) > 0
 }

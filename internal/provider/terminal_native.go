@@ -1,3 +1,5 @@
+//go:build darwin || linux
+
 package provider
 
 import (
@@ -13,15 +15,8 @@ import (
 	"agentworkspace/internal/localpty"
 )
 
-func terminalSandboxAvailable() bool { return offlineSandboxAvailable() }
-
-func launchTerminal(ctx context.Context, capsule offlineCapsule, size domain.TerminalSize, callbacks terminalLaunchCallbacks) (domain.TerminalProcess, error) {
+func (l *terminalLaunch) startNative(ctx context.Context) (domain.TerminalProcess, error) {
 	released := false
-	defer func() {
-		if !released {
-			capsule.cleanup()
-		}
-	}()
 	master, slave, err := localpty.Open()
 	if err != nil {
 		return nil, err
@@ -32,14 +27,20 @@ func launchTerminal(ctx context.Context, capsule offlineCapsule, size domain.Ter
 			_ = master.Close()
 		}
 	}()
-	if err := localpty.Resize(master, size.Rows, size.Cols); err != nil {
+	if err := localpty.Resize(master, l.size.Rows, l.size.Cols); err != nil {
 		return nil, err
 	}
-	cmd, err := offlineSeatbeltCommand(capsule.root, capsule.work, capsule.executable, slave.Name())
+	plan, err := l.command(ctx, slave.Name())
 	if err != nil {
 		return nil, err
 	}
-	cmd.Dir, cmd.Env = capsule.work, capsule.env(true)
+	cmd := plan.cmd
+	defer func() {
+		if !released {
+			plan.revoke()
+			plan.cleanup()
+		}
+	}()
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
 	gate, permit, err := prepareLaunchGate(cmd)
@@ -64,7 +65,7 @@ func launchTerminal(ctx context.Context, capsule offlineCapsule, size domain.Ter
 	if err != nil || id.PGID != cmd.Process.Pid || id.StartedAt == "" || id.BootID == "" {
 		return nil, domain.Unavailable
 	}
-	if err := callbacks.bind(cmd.Process.Pid, domain.TerminalLease{Process: id}); err != nil {
+	if err := l.bind(cmd.Process.Pid, domain.TerminalLease{Process: id}); err != nil {
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -74,12 +75,12 @@ func launchTerminal(ctx context.Context, capsule offlineCapsule, size domain.Ter
 		return nil, err
 	}
 	released = true
-	child := &darwinTerminal{master: master, cmd: cmd, identity: id, done: make(chan struct{}), stopping: make(chan struct{})}
-	go child.run(ctx, capsule, callbacks.TerminalCallbacks)
+	child := &nativeTerminal{master: master, cmd: cmd, identity: id, done: make(chan struct{}), stopping: make(chan struct{})}
+	go child.run(ctx, plan, l.TerminalCallbacks)
 	return child, nil
 }
 
-type darwinTerminal struct {
+type nativeTerminal struct {
 	master   *os.File
 	cmd      *exec.Cmd
 	identity domain.ProcessIdentity
@@ -89,18 +90,24 @@ type darwinTerminal struct {
 	output   domain.TerminalExit
 }
 
-func (t *darwinTerminal) Input(ctx context.Context, data []byte) error {
+func (t *nativeTerminal) Input(ctx context.Context, data []byte) error {
+	if len(data) == 0 || len(data) > terminalBlockSize {
+		return domain.Invalid
+	}
 	return localpty.Input(ctx, t.master, data)
 }
 
-func (t *darwinTerminal) Resize(ctx context.Context, size domain.TerminalSize) error {
+func (t *nativeTerminal) Resize(ctx context.Context, size domain.TerminalSize) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if !size.Valid() {
+		return domain.Invalid
 	}
 	return localpty.Resize(t.master, size.Rows, size.Cols)
 }
 
-func (t *darwinTerminal) Cancel(ctx context.Context) error {
+func (t *nativeTerminal) Cancel(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -123,13 +130,14 @@ func (t *darwinTerminal) Cancel(ctx context.Context) error {
 	return nil
 }
 
-func (t *darwinTerminal) Wait() domain.TerminalExit {
+func (t *nativeTerminal) Wait() domain.TerminalExit {
 	<-t.done
 	return t.output
 }
 
-func (t *darwinTerminal) run(ctx context.Context, capsule offlineCapsule, callbacks domain.TerminalCallbacks) {
+func (t *nativeTerminal) run(ctx context.Context, plan *adapterCommand, callbacks domain.TerminalCallbacks) {
 	defer close(t.done)
+	defer plan.revoke()
 	defer t.master.Close()
 	waited := make(chan error, 1)
 	go func() { waited <- t.cmd.Wait() }()
@@ -163,7 +171,7 @@ func (t *darwinTerminal) run(ctx context.Context, capsule offlineCapsule, callba
 					t.output.Cancelled = t.output.Signal == int(syscall.SIGTERM) || t.output.Signal == int(syscall.SIGKILL)
 				default:
 				}
-				capsule.cleanup()
+				plan.cleanup()
 			}
 			return
 		case err := <-output:
