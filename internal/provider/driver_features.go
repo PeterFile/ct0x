@@ -54,13 +54,13 @@ func (r *DriverRegistry) UseProviderChoices(choices map[string]domain.ProviderCh
 	}
 }
 
-func (r *DriverRegistry) ConfigureConnection(id string, model domain.PiModel) {
+func (r *DriverRegistry) ConfigureConnection(id string, model domain.ConnectionModel) {
 	if d, err := r.active(id); err == nil && d.connection != nil {
 		d.connection.ConfigureConnection(model)
 	}
 }
 
-func (r *DriverRegistry) ConnectionObservation(status domain.ProviderStatus) *domain.PiRouteObservation {
+func (r *DriverRegistry) ConnectionObservation(status domain.ProviderStatus) *domain.RouteObservation {
 	if d, ok := r.lookup(status.ID); ok && d.connection != nil {
 		return d.connection.ConnectionObservation(status)
 	}
