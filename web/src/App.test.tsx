@@ -436,6 +436,10 @@ it("另一窗口中的运行结束后，已打开的日志更新本轮执行回�
   expect(await screen.findByText("取消运行")).toBeVisible();
   finished = true;
   act(() => FakeSource.instances.at(-1)!.send("turn", run.id, scope));
+  const receipt = await screen.findByRole("button", { name: "执行回执" });
+  expect(receipt).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByText("已核对频道记录")).not.toBeVisible();
+  fireEvent.click(receipt);
   expect(await screen.findByText("已核对频道记录")).toBeVisible();
   expect(screen.queryByText("取消运行")).toBeNull();
 });
