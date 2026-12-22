@@ -433,8 +433,9 @@ function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onS
   const execution = run.attempt ?? run;
   const needsAction = reconcilable(run.state) || run.state === "running" || run.state === "starting";
   const inconsistent = !matchesExecution(run) || (reconcilable(run.state) && run.state !== execution.state);
+  const accepted = cancellation?.id === execution.id && cancellation.project_id === run.project_id ? cancellation : undefined;
   return <>
-    <RunSummary run={run} memberLabel={memberLabel}>
+    <RunSummary run={run} memberLabel={memberLabel} previous={needsAction && !!accepted && accepted.state !== run.state}>
       {(local || related || tracing) && <button type="button" className="trace-open" onClick={() => setTracing(!tracing)}>
         <Icon name="runs" size={16} />{tracing && !verified ? "收起追踪" : "查看追踪"}
       </button>}
@@ -444,7 +445,7 @@ function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onS
       <>
         {(needsAction || write.path?.endsWith("/cancel")) &&
           <RunCancel key={execution.id} run={run} write={write} memberLabel={memberLabel} feedbackSlot={context.feedbackSlot}
-            receipt={cancellation} onCancel={onCancel} />}
+            receipt={accepted} onCancel={onCancel} />}
         {reconcilable(run.state) && <ReconcileControls key={execution.id} onSettled={onSettled}
           attempt={run.attempt ? { ...run.attempt, process: run.process } : run} write={write}
           focusRef={target === "reconcile" ? review : undefined} label={target === "reconcile" ? "核对原运行" : undefined} />}

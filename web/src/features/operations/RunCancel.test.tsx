@@ -92,8 +92,9 @@ it("更新详情失败后保留带执行标识的取消回执，重读旧记录�
   expect(await panel.findByText("未能读取本轮")).toBeVisible();
   expect(panel.getByText("任务执行 step").parentElement).toHaveTextContent("本轮执行已终止。");
   fireEvent.click(panel.getByRole("button", { name: "重新读取运行详情" }));
-  await panel.findByText("本轮状态");
+  await panel.findByText("本轮状态（上次读取）");
   expect(panel.getByText("本轮执行已终止。")).toBeVisible();
+  expect(panel.getByText("取消回执")).toBeVisible();
   expect(panel.queryByText("取消运行")).toBeNull();
   expect(cancel).toHaveBeenCalledTimes(1);
   expect(refresh).toHaveBeenCalledTimes(3);

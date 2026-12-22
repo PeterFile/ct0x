@@ -17,9 +17,10 @@ export function matchesExecution(run: AgentRun) {
 }
 
 export function CancelReceipt({ receipt, identify }: { receipt: Attempt; identify?: boolean }) {
-  return <p role="status">
+  return <p role="status" className="run-cancel-receipt">
     {identify && <span className="ops-write-target">{receipt.task_id ? "任务执行" : "运行"} {receipt.id}</span>}
-    {receipt.state === "aborted" ? "本轮执行已终止。" : "取消请求已提交，等待执行终态回执。"}
+    <span className="muted">取消回执</span>
+    <span>{receipt.state === "aborted" ? "本轮执行已终止。" : "取消请求已提交，等待执行终态回执。"}</span>
   </p>;
 }
 
@@ -31,12 +32,11 @@ export function RunCancel({ run, memberLabel, write, feedbackSlot, receipt, onCa
   const endpoint = projectPath(run) + "/attempts/" + id(execution.id) + "/cancel";
   const pending = useSyncExternalStore(subscribeJournal, () => pendingWrites().some(item =>
     item.method === "POST" && item.path === endpoint));
-  const accepted = receipt?.id === execution.id && receipt.project_id === run.project_id ? receipt : undefined;
   const member = memberLabel || run.member_name || "成员不可见";
   const scope = run.attempt ? "任务执行" : "运行";
   const here = write.path === endpoint;
-  const requested = accepted?.state === "cancel_requested" || run.cancel_requested_at || run.attempt?.cancel_requested_at;
-  const allowed = active(run.state) && !accepted && !requested;
+  const requested = run.cancel_requested_at || run.attempt?.cancel_requested_at;
+  const allowed = active(run.state) && !receipt && !requested;
 
   async function submit() {
     if (!allowed || write.busy || pending) return;
@@ -58,7 +58,7 @@ export function RunCancel({ run, memberLabel, write, feedbackSlot, receipt, onCa
     {pending && !(here && write.feedback) &&
       <p role="status">本轮取消请求待确认，请在「写入待确认」核对原请求。</p>}
     {!pending && (active(run.state) || run.state === "cancel_requested") &&
-      (accepted ? <CancelReceipt receipt={accepted} /> :
+      (receipt ? <CancelReceipt receipt={receipt} /> :
         requested && <p role="status">取消请求已提交，等待执行终态回执。</p>)}
   </>;
 }
