@@ -424,12 +424,16 @@ it("另一窗口中的运行结束后，已打开的日志更新本轮执行回�
   setup();
   const fallback = globalThis.fetch;
   const run = { ...scope, ...stamp, id: "execution", member_id: author.id, state: "running", trust: "trusted_local" };
+  const states: string[] = [];
   let finished = false;
   vi.stubGlobal("fetch", (source: string, init?: RequestInit) => {
     const path = new URL(source, "http://localhost").pathname;
     const detail = finished ? { ...run, state: "succeeded", receipt: { state: "succeeded", finished_at: now, text: "已核对频道记录" } } : run;
     if (path === base + "/me/session-logs") return Promise.resolve(page([detail]));
-    if (path === base + "/me/agent-runs/execution") return Promise.resolve(Response.json(detail));
+    if (path === base + "/me/agent-runs/execution") {
+      states.push(detail.state);
+      return Promise.resolve(Response.json(detail));
+    }
     return fallback(source, init);
   });
   render(<App />);
@@ -438,14 +442,17 @@ it("另一窗口中的运行结束后，已打开的日志更新本轮执行回�
   fireEvent.click(within(screen.getByRole("dialog", { name: "工作区设置" })).getByRole("button", { name: "Agent 运行日志" }));
   fireEvent.click(await screen.findByRole("button", { name: /^运行中/ }));
   expect(await screen.findByText("取消运行")).toBeVisible();
+  expect(states).toEqual(["running"]);
   finished = true;
   act(() => FakeSource.instances.at(-1)!.send("turn", run.id, scope));
+  await waitFor(() => expect(states).toEqual(["running", "succeeded"]));
   const receipt = await screen.findByRole("button", { name: "执行回执" });
   expect(receipt).toHaveAttribute("aria-expanded", "false");
   expect(screen.getByText("已核对频道记录")).not.toBeVisible();
   fireEvent.click(receipt);
   expect(await screen.findByText("已核对频道记录")).toBeVisible();
   expect(screen.queryByText("取消运行")).toBeNull();
+  expect(states).toEqual(["running", "succeeded"]);
 });
 
 describe("原生工作台", () => {
