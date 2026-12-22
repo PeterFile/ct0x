@@ -84,11 +84,11 @@ type piModelInfo struct {
 	ThinkingLevelMap map[string]json.RawMessage `json:"thinkingLevelMap,omitempty"`
 }
 
-func (c piCatalog) models(candidates []domain.PiModelCandidate, state piState) []domain.ProviderModel {
-	info := make(map[domain.PiModel]piModelInfo)
+func (c piCatalog) models(candidates []domain.ModelCandidate, state piState) []domain.ProviderModel {
+	info := make(map[domain.ConnectionModel]piModelInfo)
 	for provider, settings := range c.Providers {
 		for _, entry := range settings.Models {
-			info[domain.PiModel{Provider: provider, Model: entry.ID}] = entry.piModelInfo
+			info[domain.ConnectionModel{Provider: provider, Model: entry.ID}] = entry.piModelInfo
 		}
 	}
 	current := state.model()
@@ -97,8 +97,8 @@ func (c piCatalog) models(candidates []domain.PiModelCandidate, state piState) [
 	}
 	var models []domain.ProviderModel
 	for _, candidate := range candidates {
-		entry := info[candidate.PiModel]
-		m := domain.ProviderModel{ID: candidate.Provider + "/" + candidate.Model, Name: entry.Name, IsDefault: candidate.PiModel == current}
+		entry := info[candidate.ConnectionModel]
+		m := domain.ProviderModel{ID: candidate.Provider + "/" + candidate.Model, Name: entry.Name, IsDefault: candidate.ConnectionModel == current}
 		if entry.Reasoning {
 			for _, level := range []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"} {
 				mapped, present := entry.ThinkingLevelMap[level]
