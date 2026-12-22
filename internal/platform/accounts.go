@@ -58,6 +58,10 @@ func (s *Service) createAccountHome(id domain.ID) error {
 	return nil
 }
 
+type accountAuthChecker interface {
+	AccountAuthPresent(context.Context, string, string) bool
+}
+
 func (s *Service) accountStatus(ctx context.Context, a domain.ProviderAccount) domain.ProviderAccountStatus {
 	status := domain.ProviderAccountStatus{ProviderAccount: a}
 	home := domain.AccountHome(s.cfg.DataDir, a.ID)
@@ -78,9 +82,7 @@ func (s *Service) accountStatus(ctx context.Context, a domain.ProviderAccount) d
 		return status
 	}
 	status.LoginCommand = `(cd '` + strings.ReplaceAll(home, "'", `'\''`) + `' && env -i PATH="$PATH" TERM="$TERM" HOME="$PWD" ` + login + ")"
-	if probe, ok := s.provider.(interface {
-		AccountAuthPresent(context.Context, string, string) bool
-	}); ok {
+	if probe, ok := s.provider.(accountAuthChecker); ok {
 		status.AuthPresent = probe.AccountAuthPresent(ctx, a.ProviderID, home)
 	} else {
 		info, err := os.Lstat(filepath.Join(home, credential))

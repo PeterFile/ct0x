@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { AgentProfile, ProviderStatus } from "../../api/types";
+import { providerStatus } from "../../test/provider";
 import { AppShell } from "../../shell/AppShell";
 import { stubDialogMethods } from "../../test/dialog";
 import { Profiles } from "./People";
@@ -10,9 +11,9 @@ stubDialogMethods();
 const created_at = "2026-12-02T10:45:00Z";
 const profile: AgentProfile = { id: "original", workspace_id: "work", name: "资料校对", role: "核对数据。",
   provider_id: "test", created_at, updated_at: created_at, skills: ["csv", "review"] };
-const providers: ProviderStatus[] = [{ id: "test", name: "测试", install: "installed", account: "logged_in",
-  connectivity: "unchecked", trust: "trusted_local", mcp_tool_route: false, checked_at: created_at,
-  capabilities: { resume: false, append_input: false, mcp: false, compact: false, usage: false, sandbox: false } }];
+const providers: ProviderStatus[] = [{
+  ...providerStatus, id: "test", display_name: "测试", install: "installed", account: "logged_in", checked_at: created_at,
+}];
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const click = (name: string | RegExp) => fireEvent.click(button(name));
 const field = (name: string) => screen.getByRole("textbox", { name });

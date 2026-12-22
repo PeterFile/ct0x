@@ -57,7 +57,7 @@ func (s *Service) compactWithSummary(ctx context.Context, session domain.Session
 	requestID := compactionRequestID(session)
 	callCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	var process domain.ProcessIdentity
-	var processProvider domain.Provider
+	var driver processDriver
 	receipt, modelErr := s.cfg.SummaryGateway.Summarize(callCtx, SummaryModelRequest{
 		ID: requestID, ProviderID: session.ProviderID, Model: plan.model, Prompt: plan.request.ModelInput(),
 		Bind: func(event domain.ProviderEvent) error {
@@ -68,15 +68,15 @@ func (s *Service) compactWithSummary(ctx context.Context, session domain.Session
 			if err != nil {
 				return err
 			}
-			if err := s.bindCompactionProcess(callCtx, session, node, *event.Process); err != nil {
+			if err := s.bindCompactionProcess(callCtx, session, node, event); err != nil {
 				return err
 			}
-			process, processProvider = *event.Process, node.Transport
+			process, driver = *event.Process, processDriver{node: node, providerID: event.Selection.ID}
 			return nil
 		},
 	})
 	cancel()
-	if processProvider != nil && !compactionProcessAbsent(ctx, processProvider, process) {
+	if driver.node != nil && !compactionProcessAbsent(ctx, driver.node.Transport, driver.providerID, process) {
 		result.State = domain.CompactionRequested
 		return s.observeCompactionStop(ctx, session, result, "结构化摘要进程退出未获证实，需对账")
 	}
@@ -92,11 +92,11 @@ func (s *Service) compactWithSummary(ctx context.Context, session domain.Session
 		result.State = domain.CompactionRequested
 		return s.observeCompactionStop(ctx, session, result, "结构化摘要终态未知，可建立替代会话")
 	}
-	if receipt.Process != process {
+	if receipt.Process != process || driver.providerID != "" && receipt.ProviderID != driver.providerID {
 		result.State = domain.CompactionRequested
 		return s.observeCompactionStop(ctx, session, result, "结构化摘要终态未匹配已登记进程，需对账")
 	}
-	if processProvider != nil {
+	if driver.node != nil {
 		result.Trust = domain.OSKernelSandbox
 	}
 	summary, err := plan.request.BindProposal(receipt.Proposal)

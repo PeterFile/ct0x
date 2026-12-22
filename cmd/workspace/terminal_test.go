@@ -50,7 +50,7 @@ func TestWorkspaceRestrictedTerminal(t *testing.T) {
 		if status.ID != "local-terminal" {
 			continue
 		}
-		if status.Transport != domain.TerminalTransport || status.MCPToolRoute || status.Capabilities != (domain.AdapterCapabilities{}) {
+		if status.Transport != domain.TerminalTransport || status.MCPToolRoute || status.ObservedCapabilities != (domain.AdapterCapabilities{}) {
 			t.Fatalf("unexpected terminal registration: %+v", status)
 		}
 		if runtime.GOOS == "linux" && status.Install == domain.InstallIncompatible && os.Getenv("AW_REQUIRE_OFFLINE_SANDBOX_TEST") != "1" {

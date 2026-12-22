@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { Icon, type IconName } from "../../Icon";
-import { providerBrands } from "./providerBrands";
+import { defaultProviderIcon, providerBrands } from "./providerBrands";
 import "./provider-icon.css";
 
-export function ProviderIcon({ identity, fallback }: { identity: string; fallback: IconName }) {
+export function ProviderIcon({ identity, fallback = defaultProviderIcon }: { identity: string; fallback?: IconName }) {
   const file = providerBrands.get(identity);
   const [failed, setFailed] = useState<string>();
   return <span className="ops-provider-icon" aria-hidden="true">

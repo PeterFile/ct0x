@@ -42,9 +42,9 @@ func TestProviderDiscoverySkipsUnownedNativeExecutables(t *testing.T) {
 			} else if err := os.Symlink(installed, alias); err != nil {
 				t.Fatal(err)
 			}
-			p := New(map[string]string{"codex": filepath.Join(root, "missing-codex")}, t.TempDir())
+			p := testRegistry(t, map[string]string{"codex": filepath.Join(root, "missing-codex")}, t.TempDir())
 			if id == "codex" {
-				p = New(map[string]string{"pi": filepath.Join(root, "missing-pi")}, t.TempDir())
+				p = testRegistry(t, map[string]string{"pi": filepath.Join(root, "missing-pi")}, t.TempDir())
 			}
 			ctx := context.Background()
 			groups, err := p.ProviderInstallations(ctx)
@@ -64,7 +64,7 @@ func TestProviderDiscoverySkipsUnownedNativeExecutables(t *testing.T) {
 				t.Errorf("installation candidates = %+v; want packaged installation first and unsigned executable excluded", candidates)
 			}
 			status, err := p.ProbeProvider(ctx, id)
-			if err != nil || status.Path != installed || status.Install != domain.InstallPresent || !status.Capabilities.Resume {
+			if err != nil || status.Path != installed || status.Install != domain.InstallPresent || !status.ObservedCapabilities.Resume {
 				t.Errorf("automatic probe = %+v, %v; want handshake with packaged installation %s", status, err, installed)
 			}
 			if ran, err := os.ReadFile(unowned + ".ran"); !errors.Is(err, os.ErrNotExist) {
@@ -81,11 +81,11 @@ func TestProviderDiscoverySkipsUnownedNativeExecutables(t *testing.T) {
 				if err := os.Chmod(installed, 0600); err != nil {
 					t.Fatal(err)
 				}
-				configured := New(map[string]string{"pi": filepath.Join(root, "missing-pi"), "codex": alias}, t.TempDir())
+				configured := testRegistry(t, map[string]string{"pi": filepath.Join(root, "missing-pi"), "codex": alias}, t.TempDir())
 				choice := bindFixtureChoice(t, configured, id, domain.ProviderBinary{Path: alias, Version: "0.172.0"})
 				p.UseProviderChoices(map[string]domain.ProviderChoice{id: choice})
 				status, err := p.ProbeProvider(ctx, id)
-				if err != nil || status.Path != alias || status.Install != domain.InstallPresent || !status.Capabilities.Resume {
+				if err != nil || status.Path != alias || status.Install != domain.InstallPresent || !status.ObservedCapabilities.Resume {
 					t.Fatalf("saved shim with a readable script target: %+v, %v", status, err)
 				}
 			}
@@ -114,7 +114,7 @@ func TestProviderSelectsPiStandaloneAlternative(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	p := New(map[string]string{"codex": filepath.Join(root, "missing-codex")}, t.TempDir())
+	p := testRegistry(t, map[string]string{"codex": filepath.Join(root, "missing-codex")}, t.TempDir())
 	groups, err := p.ProviderInstallations(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -135,7 +135,9 @@ func TestProviderSelectsPiStandaloneAlternative(t *testing.T) {
 		t.Fatalf("binding alternate Pi release = %+v, %v", choice, err)
 	}
 	p.UseProviderChoices(map[string]domain.ProviderChoice{"pi": choice})
-	if path, allowProbe, err := p.installation("pi", p.choice("pi")); err != nil || path != alternate.Path || allowProbe {
+	entry, _ := p.lookup("pi")
+	driver := entry.driver.(*piDriver)
+	if path, allowProbe, err := driver.installation(driver.choice()); err != nil || path != alternate.Path || allowProbe {
 		t.Fatalf("pinned Pi installation = %q, %v, %v", path, allowProbe, err)
 	}
 	for _, binary := range []domain.ProviderBinary{active, alternate} {
@@ -149,14 +151,14 @@ func TestProviderExplicitRenamedCodexBindsCompatibleExecutable(t *testing.T) {
 	root := discoveryHome(t)
 	path := filepath.Join(root, "bin", "codex-0.173.0")
 	copyDiscoveryExecutable(t, path)
-	p := New(map[string]string{"pi": filepath.Join(root, "missing-pi"), "codex": path}, t.TempDir())
+	p := testRegistry(t, map[string]string{"pi": filepath.Join(root, "missing-pi"), "codex": path}, t.TempDir())
 	ctx := context.Background()
 	req := domain.RunRequest{ProviderID: "codex", SessionID: "renamed", CWD: root, Prompt: "only new input"}
 	if receipt, err := p.Run(ctx, req, nil); !errors.Is(err, domain.Unavailable) || receipt.State != domain.RunNotStarted || receipt.Process.PID != 0 {
 		t.Errorf("unprobed renamed executable: %+v, %v", receipt, err)
 	}
 	status, err := p.ProbeProvider(ctx, "codex")
-	if err != nil || status.Install != domain.InstallPresent || status.Path != path || status.Version != "codex-cli 0.173.0" || !status.Capabilities.Resume {
+	if err != nil || status.Install != domain.InstallPresent || status.Path != path || status.Version != "codex-cli 0.173.0" || !status.ObservedCapabilities.Resume {
 		t.Fatalf("explicit probe: %+v, %v; want version and App Server handshake at %s", status, err, path)
 	}
 	chosen := domain.ProviderBinary{Path: path, Version: "0.173.0"}
@@ -191,7 +193,7 @@ func TestProviderStartupPathCanProbeNativeVersion(t *testing.T) {
 			root := discoveryHome(t)
 			path := filepath.Join(root, id)
 			copyDiscoveryExecutable(t, path)
-			p := New(map[string]string{id: path}, t.TempDir())
+			p := testRegistry(t, map[string]string{id: path}, t.TempDir())
 			status, err := p.ProbeProvider(context.Background(), id)
 			if err != nil || status.Install != domain.InstallIncompatible || status.Path != path {
 				t.Fatalf("startup path probe = %+v, %v", status, err)
@@ -207,10 +209,10 @@ func TestProviderExplicitVersionWithoutHandshakeDoesNotBind(t *testing.T) {
 	root := discoveryHome(t)
 	path := filepath.Join(root, "bin", "codex-invalid-handshake")
 	copyDiscoveryExecutable(t, path)
-	p := New(map[string]string{"pi": filepath.Join(root, "missing-pi"), "codex": path}, t.TempDir())
+	p := testRegistry(t, map[string]string{"pi": filepath.Join(root, "missing-pi"), "codex": path}, t.TempDir())
 	ctx := context.Background()
 	status, err := p.ProbeProvider(ctx, "codex")
-	if err != nil || status.Install != domain.InstallIncompatible || status.Version != "codex-cli 0.173.0" || status.Capabilities.Resume || status.Account != domain.AccountUnknown {
+	if err != nil || status.Install != domain.InstallIncompatible || status.Version != "codex-cli 0.173.0" || status.ObservedCapabilities.Resume || status.Account != domain.AccountUnknown {
 		t.Fatalf("failed handshake status: %+v, %v", status, err)
 	}
 	req := domain.RunRequest{ProviderID: "codex", SessionID: "invalid", CWD: root, Prompt: "only new input"}

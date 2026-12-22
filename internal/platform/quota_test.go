@@ -42,7 +42,7 @@ type controlledQuota struct {
 	probe func(context.Context, string) (domain.AccountQuota, error)
 }
 
-func (c controlledQuota) ClaudeQuota(ctx context.Context, home string) (domain.AccountQuota, error) {
+func (c controlledQuota) ReadQuota(ctx context.Context, _ string, home string) (domain.AccountQuota, error) {
 	return c.probe(ctx, home)
 }
 

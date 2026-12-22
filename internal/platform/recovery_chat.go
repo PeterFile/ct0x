@@ -36,16 +36,16 @@ func (s *Service) reconcileInterruptedChats(ctx context.Context) {
 }
 
 func (s *Service) reconcileInterruptedChat(ctx context.Context, expected domain.Turn) error {
-	node, err := view(ctx, s, func(r domain.Reader) (*executionNode, error) {
+	driver, err := view(ctx, s, func(r domain.Reader) (processDriver, error) {
 		if err := requireRecoverableExecution(r, expected.Scope, expected.ID); err != nil {
-			return nil, err
+			return processDriver{}, err
 		}
-		return s.projectExecutionNode(r, expected.ProjectID)
+		return s.resolveTurnDriver(r, expected)
 	})
 	if err != nil {
 		return err
 	}
-	state, err := node.Transport.Inspect(ctx, expected.Process)
+	state, err := driver.inspect(ctx, expected.Process)
 	if err != nil || state != domain.ProcessAbsent {
 		return err
 	}

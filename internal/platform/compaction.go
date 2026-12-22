@@ -337,7 +337,7 @@ func (s *Service) compact(ctx context.Context, job sessionCompaction) error {
 			if process.PID != 0 || !event.Selection.Bound() || event.Selection.ID != session.ProviderID {
 				return domain.PreconditionFailed
 			}
-			if err := s.bindCompactionProcess(callCtx, session, node, *event.Process); err != nil {
+			if err := s.bindCompactionProcess(callCtx, session, node, event); err != nil {
 				return err
 			}
 			process, selection = *event.Process, event.Selection
@@ -350,7 +350,7 @@ func (s *Service) compact(ctx context.Context, job sessionCompaction) error {
 	s.bindRoute(&request, route)
 	receipt, compactErr := node.Transport.Compact(callCtx, request)
 	cancel()
-	if process.PID != 0 && !compactionProcessAbsent(ctx, node.Transport, process) {
+	if process.PID != 0 && !compactionProcessAbsent(ctx, node.Transport, selection.ID, process) {
 		return s.observeCompactionStop(ctx, session, compactionAudit{State: domain.CompactionRequested, Mode: "native"},
 			"原生压缩进程退出未获证实，需对账")
 	}
@@ -434,11 +434,11 @@ func (s *Service) completeNativeCompaction(ctx context.Context, session domain.S
 	return err
 }
 
-func compactionProcessAbsent(ctx context.Context, provider domain.Provider, process domain.ProcessIdentity) bool {
+func compactionProcessAbsent(ctx context.Context, provider domain.ExecutionTransport, providerID string, process domain.ProcessIdentity) bool {
 	if !validCompactionProcess(process) {
 		return false
 	}
-	state, err := provider.Inspect(ctx, process)
+	state, err := provider.Inspect(ctx, providerID, process)
 	return err == nil && state == domain.ProcessAbsent
 }
 
@@ -447,8 +447,9 @@ func validCompactionProcess(process domain.ProcessIdentity) bool {
 }
 
 type compactionLaunch struct {
-	NodeID  domain.ExecutionNodeID `json:"node_id"`
-	Process domain.ProcessIdentity `json:"process"`
+	NodeID     domain.ExecutionNodeID `json:"node_id"`
+	ProviderID string                 `json:"provider_id,omitempty"`
+	Process    domain.ProcessIdentity `json:"process"`
 }
 
 func (s *Service) compactionLaunchStopped(ctx context.Context, launch compactionLaunch) bool {
@@ -462,14 +463,15 @@ func (s *Service) compactionLaunchStopped(ctx context.Context, launch compaction
 			return true
 		}
 	}
-	return compactionProcessAbsent(ctx, node.Transport, launch.Process)
+	return compactionProcessAbsent(ctx, node.Transport, launch.ProviderID, launch.Process)
 }
 
-func (s *Service) bindCompactionProcess(ctx context.Context, session domain.Session, node *executionNode, process domain.ProcessIdentity) error {
-	if !validCompactionProcess(process) {
+func (s *Service) bindCompactionProcess(ctx context.Context, session domain.Session, node *executionNode, event domain.ProviderEvent) error {
+	if event.Process == nil || !validCompactionProcess(*event.Process) {
 		return domain.PreconditionFailed
 	}
-	state, err := node.Transport.Inspect(ctx, process)
+	launch := compactionLaunch{NodeID: node.ID, ProviderID: event.Selection.ID, Process: *event.Process}
+	state, err := node.Transport.Inspect(ctx, launch.ProviderID, launch.Process)
 	if err != nil {
 		return err
 	}
@@ -486,6 +488,6 @@ func (s *Service) bindCompactionProcess(ctx context.Context, session domain.Sess
 		}
 		return tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: session.Scope, ActorID: domain.Platform,
 			Type: "session_compaction_process_bound", EntityType: "compaction_process", EntityID: compactionRequestID(current),
-			Payload: auditPayload(compactionLaunch{NodeID: node.ID, Process: process}), CreatedAt: now()})
+			Payload: auditPayload(launch), CreatedAt: now()})
 	})
 }

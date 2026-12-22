@@ -20,7 +20,6 @@ import (
 	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/platform"
-	"agentworkspace/internal/provider"
 	"agentworkspace/internal/store"
 )
 
@@ -42,7 +41,7 @@ func TestRESTPiModelChoices(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(fixture.host, "models.json"), []byte(models), 0600); err != nil {
 		t.Fatal(err)
 	}
-	server, _, closeServer := fixture.open(t, true)
+	server, _, closeServer := fixture.open(t)
 	defer closeServer()
 	status := piConnectionStatus(t, server, fixture.executable, domain.AccountLoggedIn)
 	if len(status.Models) != 2 || status.Models[0].ID != "offline-vendor/family/offline-one" || !status.Models[0].IsDefault ||
@@ -55,12 +54,12 @@ func TestRESTPiModelChoices(t *testing.T) {
 func TestRESTPiAlternateModelWhenDefaultAccountUnavailable(t *testing.T) {
 	const defaultVendor = "offline-unauthenticated"
 	for _, tc := range []struct {
-		name     string
-		registry bool
-		account  domain.AccountState
+		name    string
+		manual  bool
+		account domain.AccountState
 	}{
 		{"automatic", false, domain.AccountUnknown},
-		{"manual_registry", true, domain.AccountLoggedOut},
+		{"manual", true, domain.AccountLoggedOut},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			settings := fmt.Sprintf(`{"defaultProvider":%q,"defaultModel":%q}`, defaultVendor, piFixtureModel)
@@ -71,8 +70,8 @@ func TestRESTPiAlternateModelWhenDefaultAccountUnavailable(t *testing.T) {
 			if err := unix.Stat(authPath, &authBefore); err != nil {
 				t.Fatal(err)
 			}
-			server, _, closeServer := fixture.open(t, tc.registry)
-			if tc.registry {
+			server, _, closeServer := fixture.open(t)
+			if tc.manual {
 				body := fmt.Sprintf(`{"provider":%q,"model":%q}`, defaultVendor, piFixtureModel)
 				piConnectionCall(t, server, http.MethodPost, "/api/v1/providers/pi/connection", body, "connect", 200, nil)
 			}
@@ -107,7 +106,7 @@ func TestRESTPiAlternateModelWhenDefaultAccountUnavailable(t *testing.T) {
 			want := domain.PiModel{Provider: piFixtureVendor, Model: piFixtureOtherModel}
 			alternate := addMember("alternate", want.Provider+"/"+want.Model)
 			recipient := alternate.ID
-			if tc.registry {
+			if tc.manual {
 				body := fmt.Sprintf(`{"default_chat_member_id":%q}`, alternate.ID)
 				piConnectionCall(t, server, http.MethodPatch, channelURL, body, "default-chat-member", 200, nil)
 				recipient = ""
@@ -204,7 +203,7 @@ func TestRESTPiModelRunBinding(t *testing.T) {
 			if needsAccountCheck {
 				t.Setenv("PI_CONNECTION_FIXTURE_HOLD_ACCOUNT_CHECK", "1")
 			}
-			server, _, _ := fixture.open(t, false)
+			server, _, _ := fixture.open(t)
 			if tc.manual {
 				piConnectionCall(t, server, http.MethodPost, "/api/v1/providers/pi/connection", piFixtureChoice, "connect", 200, nil)
 			}
@@ -297,13 +296,13 @@ func TestRESTPinningDiscoveredPiRetainsObservedEvidence(t *testing.T) {
 	if err := os.Symlink(fixture.executable, filepath.Join(fixture.root, "pi")); err != nil {
 		t.Fatal(err)
 	}
-	server, _, closeServer := fixture.openConfigured(t, true, "")
+	server, _, closeServer := fixture.openConfigured(t, "")
 	status := func() domain.ProviderStatus {
 		t.Helper()
 		return piConnectionStatus(t, server, fixture.executable, domain.AccountLoggedIn)
 	}
 	initial := status()
-	if initial.Connectivity != domain.ConnectivityUnchecked || initial.Capabilities.Usage {
+	if initial.Connectivity != domain.ConnectivityUnchecked || initial.ObservedCapabilities.Usage {
 		t.Fatalf("discovery alone claimed model evidence: %+v", initial)
 	}
 
@@ -331,7 +330,7 @@ func TestRESTPinningDiscoveredPiRetainsObservedEvidence(t *testing.T) {
 		}
 		observed := status()
 		if observed.Connectivity != domain.ConnectivityAvailable || observed.ConnectivityEvidence == nil ||
-			observed.ConnectivityEvidence.ObservedAt != run.Receipt.Provider.ObservedAt || !observed.Capabilities.Usage || observed.TrustObservedAt == nil {
+			observed.ConnectivityEvidence.ObservedAt != run.Receipt.Provider.ObservedAt || !observed.ObservedCapabilities.Usage || observed.TrustObservedAt == nil {
 			t.Fatalf("execution evidence was not recorded: %+v", observed)
 		}
 		return observed
@@ -345,15 +344,15 @@ func TestRESTPinningDiscoveredPiRetainsObservedEvidence(t *testing.T) {
 		t.Helper()
 		got := status()
 		if got.Connectivity != observed.Connectivity || got.ConnectivityEvidence == nil || *got.ConnectivityEvidence != *observed.ConnectivityEvidence ||
-			!got.Capabilities.Usage || got.TrustObservedAt == nil || *got.TrustObservedAt != *observed.TrustObservedAt {
+			!got.ObservedCapabilities.Usage || got.TrustObservedAt == nil || *got.TrustObservedAt != *observed.TrustObservedAt {
 			t.Fatalf("%s: pinning the same installation lost observed evidence: connectivity=%s usage=%t trust_observed=%t, identity was %s, now %s",
-				phase, got.Connectivity, got.Capabilities.Usage, got.TrustObservedAt != nil, observed.ExecutableIdentity, got.ExecutableIdentity)
+				phase, got.Connectivity, got.ObservedCapabilities.Usage, got.TrustObservedAt != nil, observed.ExecutableIdentity, got.ExecutableIdentity)
 		}
 		t.Logf("%s retained the model and usage evidence observed at %s", phase, got.ConnectivityEvidence.ObservedAt.Format(time.RFC3339Nano))
 	}
 	assertRetained("after selection", observed)
 	closeServer()
-	server, adapter, _ := fixture.openConfigured(t, true, "")
+	server, adapter, _ := fixture.openConfigured(t, "")
 	assertRetained("after restart", observed)
 
 	pinned := runEvidence("run-pinned", status().Selection())
@@ -367,7 +366,7 @@ func TestRESTPinningDiscoveredPiRetainsObservedEvidence(t *testing.T) {
 	assertFresh := func(path string) {
 		t.Helper()
 		got := piConnectionStatus(t, server, path, domain.AccountLoggedIn)
-		if got.Connectivity != domain.ConnectivityUnchecked || got.Capabilities.Usage || got.TrustObservedAt != nil {
+		if got.Connectivity != domain.ConnectivityUnchecked || got.ObservedCapabilities.Usage || got.TrustObservedAt != nil {
 			t.Fatalf("another installation inherited execution evidence: %+v", got)
 		}
 		t.Logf("%s has no inherited run evidence", path)
@@ -426,7 +425,7 @@ func TestRESTSelectedPiExecutableEarnsItsOwnEvidence(t *testing.T) {
 		}
 	}
 	writeExecutable("A")
-	server, _, closeServer := fixture.open(t, true)
+	server, _, closeServer := fixture.open(t)
 	const selectionPath = "/api/v1/providers/pi/selection"
 	choice := fmt.Sprintf(`{"path":%q,"version":"1.5.2"}`, fixture.executable)
 	piConnectionCall(t, server, http.MethodPost, selectionPath, choice, "select-a", 200, nil)
@@ -463,7 +462,7 @@ func TestRESTSelectedPiExecutableEarnsItsOwnEvidence(t *testing.T) {
 	}
 	a := run("A")
 	closeServer()
-	server, _, closeServer = fixture.open(t, true)
+	server, _, closeServer = fixture.open(t)
 	assertRestored(a)
 
 	prior, err := os.Stat(fixture.executable)
@@ -486,9 +485,9 @@ func TestRESTSelectedPiExecutableEarnsItsOwnEvidence(t *testing.T) {
 		t.Helper()
 		status := piConnectionStatus(t, server, fixture.executable, domain.AccountLoggedIn)
 		if status.Connectivity != domain.ConnectivityUnchecked || status.ConnectivityEvidence != nil || status.TrustObservedAt != nil ||
-			status.Capabilities.MCP || status.Capabilities.Sandbox {
+			status.ObservedCapabilities.MCP || status.ObservedCapabilities.Sandbox {
 			t.Errorf("%s replacement inherited executable A's evidence: connectivity=%s trust=%s capabilities=%+v",
-				mode, status.Connectivity, status.Trust, status.Capabilities)
+				mode, status.Connectivity, status.Trust, status.ObservedCapabilities)
 		}
 	}
 	piConnectionCall(t, server, http.MethodPost, selectionPath, `{"path":""}`, "clear-a", 200, nil)
@@ -500,13 +499,13 @@ func TestRESTSelectedPiExecutableEarnsItsOwnEvidence(t *testing.T) {
 		t.Error("different executables earned receipts for the same selection")
 	}
 	closeServer()
-	server, _, _ = fixture.open(t, true)
+	server, _, _ = fixture.open(t)
 	assertRestored(b)
 }
 
 func TestRESTPiConnectionChecksIdempotencyBeforeModelValidation(t *testing.T) {
 	fixture := newPiConnectionFixture(t, `{}`)
-	server, _, _ := fixture.open(t, true)
+	server, _, _ := fixture.open(t)
 	const path = "/api/v1/providers/pi/connection"
 	const savedKey = "connect"
 	const incomplete = `{"provider":"offline-vendor"}`
@@ -530,15 +529,6 @@ func TestRESTPiConnectionChecksIdempotencyBeforeModelValidation(t *testing.T) {
 }
 
 func TestRESTPiManualConnectionDispatchesWithOriginalAuth(t *testing.T) {
-	testRESTPiManualConnection(t, false)
-}
-
-func TestRESTRegistryPiManualConnection(t *testing.T) {
-	testRESTPiManualConnection(t, true)
-}
-
-func testRESTPiManualConnection(t *testing.T, useRegistry bool) {
-	t.Helper()
 	ctx := context.Background()
 	fixture := newPiConnectionFixture(t, `{}`)
 	authPath := filepath.Join(fixture.host, "auth.json")
@@ -546,7 +536,7 @@ func testRESTPiManualConnection(t *testing.T, useRegistry bool) {
 	if err := unix.Stat(authPath, &authBefore); err != nil {
 		t.Fatal(err)
 	}
-	server, adapter, closeServer := fixture.open(t, useRegistry)
+	server, adapter, closeServer := fixture.open(t)
 	call := func(method, path, body, key string, want int, out any) {
 		t.Helper()
 		piConnectionCall(t, server, method, path, body, key, want, out)
@@ -618,7 +608,7 @@ func testRESTPiManualConnection(t *testing.T, useRegistry bool) {
 	call(http.MethodPost, "/api/v1/providers/reprobe", "", "", 200, nil)
 	assertConnected()
 	closeServer()
-	server, adapter, closeServer = fixture.open(t, useRegistry)
+	server, adapter, closeServer = fixture.open(t)
 	assertConnected()
 	blocked.Model = "offline-other/another-model"
 	if receipt, err := adapter.Run(ctx, blocked, nil); receipt.State != domain.RunNotStarted || receipt.AcceptedAt != nil || !errors.Is(err, domain.PreconditionFailed) {
@@ -647,7 +637,7 @@ func testRESTPiManualConnection(t *testing.T, useRegistry bool) {
 		t.Fatalf("first scheduled run did not record connectivity evidence: %+v", status)
 	}
 	closeServer()
-	server, _, _ = fixture.open(t, useRegistry)
+	server, _, _ = fixture.open(t)
 	if restored := assertStatus(domain.AccountLoggedIn); restored.PiModel != wantChoice || restored.Connectivity != status.Connectivity ||
 		restored.ConnectivityEvidence == nil || *restored.ConnectivityEvidence != *status.ConnectivityEvidence {
 		t.Fatalf("reload lost model selection or connectivity evidence: %+v", restored)
@@ -732,26 +722,19 @@ func newPiConnectionFixture(t *testing.T, settings string) piConnectionFixture {
 	return piConnectionFixture{root: root, host: host, tmp: tmp, executable: physical, mcpURL: "http://" + DefaultAddress + domain.MemberMCPPath}
 }
 
-func (f piConnectionFixture) open(t *testing.T, useRegistry bool) (*http.Server, domain.Provider, func()) {
+func (f piConnectionFixture) open(t *testing.T) (*http.Server, domain.Provider, func()) {
 	t.Helper()
-	return f.openConfigured(t, useRegistry, f.executable)
+	return f.openConfigured(t, f.executable)
 }
 
-func (f piConnectionFixture) openConfigured(t *testing.T, useRegistry bool, configuredPath string) (*http.Server, domain.Provider, func()) {
+func (f piConnectionFixture) openConfigured(t *testing.T, configuredPath string) (*http.Server, domain.Provider, func()) {
 	t.Helper()
 	data := filepath.Join(f.root, "data")
-	native := provider.New(map[string]string{"pi": configuredPath, "codex": filepath.Join(f.root, "missing-codex")}, filepath.Join(data, "providers"))
-	var adapter interface {
-		domain.Provider
-		Close() error
-	} = native
-	if useRegistry {
-		registry, err := provider.NewRegistry(native)
-		if err != nil {
-			t.Fatal(err)
-		}
-		adapter = registry
+	paths := map[string]string{"codex": filepath.Join(f.root, "missing-codex")}
+	if configuredPath != "" {
+		paths["pi"] = configuredPath
 	}
+	adapter := testBuiltinRegistry(t, paths, filepath.Join(data, "providers"))
 	db, err := store.Open(filepath.Join(f.root, "workspace.db"))
 	if err != nil {
 		t.Fatal(err)

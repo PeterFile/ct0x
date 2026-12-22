@@ -31,16 +31,16 @@ type codexQuotaBucket struct {
 	PlanType string
 }
 
-func (p *Provider) CodexQuota(ctx context.Context, home string) (domain.AccountQuota, error) {
+func (p *codexDriver) ReadQuota(ctx context.Context, home string) (domain.AccountQuota, error) {
 	unknown := domain.AccountQuota{Status: "unknown"}
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return unknown, err
 	}
-	choice := p.choice("codex")
-	binding, _ := p.observedExecutable("codex")
-	path, err := p.executable("codex", choice)
+	choice := p.choice()
+	binding, _ := p.observedExecutable()
+	path, err := p.executable(choice)
 	if err != nil || binding == nil || binding.selection.Path != path || !binding.current() ||
 		(choice.Path != "" && (binding.contentSHA256 != choice.ContentSHA256 || binding.version() != choice.Version)) {
 		return unknown, executableChanged
@@ -87,7 +87,7 @@ func (p *Provider) CodexQuota(ctx context.Context, home string) (domain.AccountQ
 	if err != nil {
 		return unknown, err
 	}
-	if p.choice("codex") != choice || !binding.current() {
+	if p.choice() != choice || !binding.current() {
 		return unknown, executableChanged
 	}
 	if current, err := routeAuthIdentity(auth); current != identity || (err != nil && !os.IsNotExist(err)) {

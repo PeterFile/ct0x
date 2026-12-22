@@ -840,7 +840,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 					return err
 				}
 				if t.State == domain.RunCancelRequested {
-					_ = job.node.Transport.Cancel(saveCtx, t.Process, t.ClaimToken)
+					_ = job.node.Transport.Cancel(saveCtx, job.route.ProviderID, t.Process, t.ClaimToken)
 				}
 			}
 			return nil
