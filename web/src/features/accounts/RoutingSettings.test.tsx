@@ -3,6 +3,8 @@ import { expect, it, vi } from "vitest";
 import { accountsPath, type ProviderAccount } from "../../api/accounts";
 import type { ApiRequest, RequestOptions } from "../../api/client";
 import { routingPath, type MemberRouting, type RoutingPolicy } from "../../api/routing";
+import { accountDriver } from "../../test/accountDriver";
+import { providerStatus } from "../../test/provider";
 import OperationsPanel from "../operations";
 
 const primary: ProviderAccount = {
@@ -21,9 +23,11 @@ function show(initial = member) {
   const request = vi.fn(async (path: string, options?: RequestOptions) => {
     if (path === accountsPath) return [primary, { ...account, id: "two", label: "个人" }, { ...account, id: "three", label: "团队" },
       { ...account, id: "paused", label: "暂停", paused: true }, { ...account, id: "empty", label: "未登录", auth_present: false },
-      { ...account, id: "other", label: "旧服务", provider_id: "pi" }, { ...account, id: "four", label: "订阅", provider_id: "claude" }];
-    if (path === "/api/v1/providers") return [{ id: "pi", install: "missing" }, {
-      id: "claude", install: "installed", models: [{ id: "a", thinking_levels: ["high"] }, { id: "b" }, { id: "hidden", is_hidden: true }],
+      { ...account, id: "other", label: "旧服务", provider_id: "pi" }, { ...account, id: "four", label: "订阅", provider_id: "orbit" },
+      { ...account, id: "retired", label: "旧账号", provider_id: "local" }];
+    if (path === "/api/v1/providers") return [accountDriver("codex", "Codex"), { ...accountDriver("pi", "Pi"), install: "missing" },
+      { ...providerStatus, install: "installed" }, {
+      ...accountDriver("orbit", "轨道"), models: [{ id: "a", thinking_levels: ["high"] }, { id: "b" }, { id: "hidden", is_hidden: true }],
     }];
     if (path !== routingPath) throw new Error(path);
     if (options?.method === "PUT") current = { ...current, ...options.body as RoutingPolicy, revision: current.revision + 1 };
@@ -62,6 +66,7 @@ it("从账号成员名单设置备用顺序，排除主账号及无效账号，�
   fireEvent.click(screen.getByLabelText("自动切换备用服务商"));
   const providers = await screen.findByRole("combobox", { name: "添加备用服务商" });
   expect(within(providers).getAllByRole("option")).toHaveLength(2);
+  expect(within(providers).getByRole("option", { name: "轨道 · 订阅" })).toBeVisible();
   await change("添加备用服务商", "four");
   await change("备用模型", "a");
   await change("推理等级", "high");
@@ -71,7 +76,7 @@ it("从账号成员名单设置备用顺序，排除主账号及无效账号，�
   await screen.findByText(/已保存自动切换设置/);
   expect(request).toHaveBeenCalledWith(routingPath, { method: "PUT", body: {
     member_id: "m", revision: 4, auto_account: true, auto_provider: true, accounts: ["three", "two"],
-    providers: [{ provider_id: "claude", account_id: "four", model: "b", thinking_level: "" }],
+    providers: [{ provider_id: "orbit", account_id: "four", model: "b", thinking_level: "" }],
   } });
 });
 
@@ -93,7 +98,7 @@ it("取消不影响已保存顺序，关闭时清空对应备用账号", async (
 
 it("新的成员事件保留草稿，已改变的策略版本阻止覆盖", async () => {
   let current = member;
-  const request = vi.fn(async (path: string) => path === accountsPath ?
+  const request = vi.fn(async (path: string) => path === "/api/v1/providers" ? [accountDriver("codex", "Codex")] : path === accountsPath ?
     [primary, { ...primary, id: "two", label: "个人", default: false, assignments: [] }] : { items: [current] });
   const panel = (revision: number) =>
     <OperationsPanel section="accounts" members={[]} revision={revision} request={request as ApiRequest} />;

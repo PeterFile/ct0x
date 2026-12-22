@@ -9,10 +9,27 @@ import (
 )
 
 func (s *Service) Quotas(ctx context.Context) (domain.QuotaReport, error) {
-	return view(ctx, s, quotaReport)
+	return view(ctx, s, s.quotaReport)
 }
 
-func quotaReport(r domain.Reader) (domain.QuotaReport, error) {
+func (s *Service) supportsQuota(target domain.QuotaTarget) bool {
+	caps := s.registeredSpec(target.ProviderID).Capabilities
+	return caps.Quota && (target.AccountID == "" || caps.Accounts)
+}
+
+func (s *Service) quotaSnapshot(r domain.Reader, provider string, account domain.ID, revision int64) (domain.AccountQuota, error) {
+	target := domain.QuotaTarget{ProviderID: provider, AccountID: account}
+	if !s.supportsQuota(target) {
+		return domain.AccountQuota{QuotaTarget: target, AuthRevision: revision, Status: "unsupported"}, nil
+	}
+	q, err := r.AccountQuota(provider, account, revision)
+	if errors.Is(err, domain.NotFound) {
+		return domain.AccountQuota{QuotaTarget: target, AuthRevision: revision, Status: "unknown"}, nil
+	}
+	return q, err
+}
+
+func (s *Service) quotaReport(r domain.Reader) (domain.QuotaReport, error) {
 	at := now()
 	settings, err := r.QuotaSettings()
 	out := domain.QuotaReport{QuotaSettings: settings, Items: []domain.QuotaItem{}, Alerts: []domain.QuotaAlert{}}
@@ -23,23 +40,22 @@ func quotaReport(r domain.Reader) (domain.QuotaReport, error) {
 	if err != nil {
 		return out, err
 	}
-	for _, provider := range []string{"codex", "claude", "pi"} {
-		selected := true
+	if catalog, ok := s.provider.(domain.DriverCatalog); ok {
+		defaults := map[string]bool{}
 		for _, a := range accounts {
-			if a.ProviderID == provider && a.Default {
-				selected = false
+			if a.Default {
+				defaults[a.ProviderID] = true
 			}
 		}
-		accounts = append(accounts, domain.ProviderAccount{ProviderID: provider, Default: selected})
+		for _, spec := range catalog.Specs() {
+			if spec.Capabilities.Accounts || spec.Capabilities.Quota {
+				accounts = append(accounts, domain.ProviderAccount{ProviderID: spec.ID, Default: !defaults[spec.ID]})
+			}
+		}
 	}
 	for _, a := range accounts {
-		q, err := r.AccountQuota(a.ProviderID, a.ID, a.AuthRevision)
-		if errors.Is(err, domain.NotFound) {
-			q = domain.AccountQuota{QuotaTarget: domain.QuotaTarget{ProviderID: a.ProviderID, AccountID: a.ID}, AuthRevision: a.AuthRevision, Status: "unknown"}
-			if a.ProviderID == "pi" {
-				q.Status = "unsupported"
-			}
-		} else if err != nil {
+		q, err := s.quotaSnapshot(r, a.ProviderID, a.ID, a.AuthRevision)
+		if err != nil {
 			return out, err
 		}
 		if q.Windows == nil {
@@ -67,7 +83,7 @@ func (s *Service) SetQuotaSettings(ctx context.Context, settings domain.QuotaSet
 			return struct{}{}, err
 		}
 		if settings.Monitoring {
-			report, err := quotaReport(tx)
+			report, err := s.quotaReport(tx)
 			if err != nil {
 				return struct{}{}, err
 			}
@@ -95,7 +111,7 @@ func (s *Service) DismissQuotaAlert(ctx context.Context, id domain.ID, m domain.
 		return domain.QuotaReport{}, domain.Invalid
 	}
 	_, err := mutate(ctx, s, "dismiss_quota_alert", domain.LocalUser, id, m, func(tx domain.Transaction, events *[]domain.Event) (struct{}, error) {
-		report, err := quotaReport(tx)
+		report, err := s.quotaReport(tx)
 		if err != nil {
 			return struct{}{}, err
 		}

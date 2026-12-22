@@ -85,6 +85,8 @@ func (r *DriverRegistry) registerAdapters(paths map[string]string, offlineDir, c
 			"transport": &descriptor.Transport, "sha256": &checksum, "profile": &profile,
 			"model_endpoint": &modelEndpoint, "model_id": &modelID,
 			"workspace": &allowWorkspace, "mcp": &allowMCP, "network": &allowNetwork,
+			"resume": &descriptor.Capabilities.Resume, "compact": &descriptor.Capabilities.Compact,
+			"compact_method": &descriptor.ACP.CompactMethod,
 		}, false); err != nil {
 			return domain.Invalid
 		}
@@ -149,7 +151,7 @@ func (r *DriverRegistry) registerAdapters(paths map[string]string, offlineDir, c
 		default:
 			return domain.Invalid
 		}
-		descriptor.Capabilities.MCP = allowMCP
+		descriptor.Capabilities.MCPToolRoute = allowMCP
 		descriptor.Timeout, descriptor.NoAccount = offlineAdapterTimeout, true
 		driver, err := newAdapterDriver(descriptor, &policy)
 		if err != nil {

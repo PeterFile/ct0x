@@ -15,12 +15,14 @@ import (
 
 type routeProvider struct {
 	*testProvider
+	accountTestCatalog
 	compacted chan domain.RunRequest
 }
 
 func (p routeProvider) Probe(context.Context) ([]domain.ProviderStatus, error) {
 	a, b := installedProvider, installedProvider
-	a.ID, b.ID = "codex", "claude"
+	a.DriverSpec, _ = p.Spec("codex")
+	b.DriverSpec, _ = p.Spec("claude")
 	a.MCPToolRoute, b.MCPToolRoute = true, true
 	b.Models = []domain.ProviderModel{{ID: "economy", ThinkingLevels: []string{"low"}}}
 	return []domain.ProviderStatus{a, b}, nil
@@ -37,7 +39,7 @@ func routingFixture(t *testing.T) (fixture, domain.Member, domain.RoutingPolicy,
 	if err := f.s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	adapter := routeProvider{f.p, make(chan domain.RunRequest, 2)}
+	adapter := routeProvider{f.p, testBuiltinRegistry(t, nil, t.TempDir()), make(chan domain.RunRequest, 2)}
 	s, err := platform.New(f.serviceConfig, f.db, adapter)
 	if err != nil {
 		t.Fatal(err)

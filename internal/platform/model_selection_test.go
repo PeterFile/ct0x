@@ -25,7 +25,7 @@ func TestModelSelection(t *testing.T) {
 	if err := f.s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	adapter := modelChoiceAdapter{routeProvider{f.p, make(chan domain.RunRequest, 1)}}
+	adapter := modelChoiceAdapter{routeProvider{f.p, testBuiltinRegistry(t, nil, t.TempDir()), make(chan domain.RunRequest, 1)}}
 	s, err := platform.New(f.serviceConfig, f.db, adapter)
 	if err != nil {
 		t.Fatal(err)
