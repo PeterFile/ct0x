@@ -14,7 +14,7 @@ const usageFields = `SELECT s.project_id,p.name,s.channel_id,c.name,COALESCE(s.t
 const usageTurns = `turns r LEFT JOIN turn_routes route ON route.turn_id=r.id`
 
 const runUsageEvidence = `COALESCE(r.receipt_json->>'$.finished_at', r.updated_at),
-	COALESCE(NULLIF(r.receipt_json->>'$.provider.pi_model.model',''),NULLIF(r.receipt_json->>'$.context_window.model',''),route.model,''),
+	COALESCE(NULLIF(r.receipt_json->>'$.provider.connection.resolved_model.model',''),NULLIF(r.receipt_json->>'$.context_window.model',''),route.model,''),
 	r.receipt_json->'$.usage_calls',r.receipt_json->'$.usage',r.receipt_json->'$.accounting'`
 
 const turnUsage = usageFields + `COALESCE(route.provider_id,s.provider_id),route.account_id,COALESCE(pa.label,''),

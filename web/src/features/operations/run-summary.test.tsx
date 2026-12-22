@@ -43,7 +43,9 @@ it("本轮状态、回执和模型观察保留各自时间，优先显示原回�
   const observed = "2026-12-02T00:00:30.000024Z";
   const { detail, api } = await open({ workspace_access: "项目 / 已隔离", reason: "旧记录",
     task_id: "task", attempt: { id: "attempt" }, receipt: { state: "failed", reason: "原回执\n读取失败", finished_at: finish,
-      provider: { pi_model: { provider: "sample", model: "family/model" }, observed_at: observed } } }, { task_id: "task" });
+      provider: { connection: {
+        resolved_model: { provider: "sample", model: "family/model" }, account_provider: "vendor", config_revision: "v33",
+      }, observed_at: observed } } }, { task_id: "task" });
   expect(detail.getByText("本轮状态").nextElementSibling).toHaveTextContent("已完成");
   expect(detail.getByText("回执状态").nextElementSibling).toHaveTextContent("失败");
   expect(detail.getByText("与本轮状态不一致")).toBeVisible();
@@ -51,6 +53,8 @@ it("本轮状态、回执和模型观察保留各自时间，优先显示原回�
   expect(detail.queryByText("运行说明")).toBeNull();
   expect(detail.getByText("工作位置").nextElementSibling).toHaveTextContent("项目 / 已隔离");
   expect(detail.getByText("本轮模型").nextElementSibling).toHaveTextContent("sample/family/model");
+  expect(detail.getByText("本轮账户厂商").nextElementSibling).toHaveTextContent("vendor");
+  expect(detail.getByText("本轮配置版本").nextElementSibling).toHaveTextContent("v33");
   for (const [label, value] of [["终态回执时间", finish], ["模型回执时间", observed]]) {
     const button = detail.getByText(label).nextElementSibling?.querySelector("button");
     expect(button).toHaveAccessibleDescription(value);

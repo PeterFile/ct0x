@@ -55,19 +55,19 @@ func TestPiQualifiedOverrideVerifiedByExecution(t *testing.T) {
 	}
 	p := testRegistry(t, map[string]string{"pi": fixture(t, "pi", "pi-override")}, t.TempDir())
 	defer p.Close()
-	want := domain.PiModel{Provider: "openai-codex", Model: "group/known"}
+	want := domain.ConnectionModel{Provider: "openai-codex", Model: "group/known"}
 	p.ConfigureConnection("pi", want)
-	if status, err := p.ProbeProvider(t.Context(), "pi"); err != nil || status.Account != domain.AccountUnknown || status.PiResolvedModel.Valid() {
-		t.Fatalf("standalone probe of unavailable model: model=%+v account=%s err=%v", status.PiResolvedModel, status.Account, err)
+	if status, err := p.ProbeProvider(t.Context(), "pi"); err != nil || status.Account != domain.AccountUnknown || status.Connection.ResolvedModel.Valid() {
+		t.Fatalf("standalone probe of unavailable model: model=%+v account=%s err=%v", status.Connection.ResolvedModel, status.Account, err)
 	}
-	p.ConfigureConnection("pi", domain.PiModel{})
+	p.ConfigureConnection("pi", domain.ConnectionModel{})
 	status, err := p.ProbeProvider(t.Context(), "pi")
 	if err != nil || status.Account != domain.AccountLoggedIn {
 		t.Fatalf("probe account=%s: %v", status.Account, err)
 	}
 	req := domain.RunRequest{ProviderID: "pi", SessionID: "override", CWD: t.TempDir(), Prompt: "only new input", Model: "openai-codex/group/known"}
 	r, err := p.Run(t.Context(), req, nil)
-	if err != nil || r.State != domain.RunSucceeded || r.Provider == nil || r.Provider.PiModel != want || r.Text != "答复" {
+	if err != nil || r.State != domain.RunSucceeded || r.Provider == nil || r.Provider.Connection.ResolvedModel != want || r.Text != "答复" {
 		t.Fatalf("qualified model state=%s provider=%+v: %v", r.State, r.Provider, err)
 	}
 	for _, model := range []string{"group/known", "openai-codex/group/denied", "openai-codex/group/stale"} {
@@ -337,7 +337,7 @@ func TestPiProjectUsesPrivateSettings(t *testing.T) {
 	}
 	p := newPiDriver(nil, root)
 	req := domain.RunRequest{ProviderID: "pi", SessionID: "test", CWD: project}
-	account := piAccountBinding{source: source, baseURL: "http://localhost:3425/v1", model: domain.PiModel{Provider: "local", Model: "fixture"}}
+	account := piAccountBinding{source: source, baseURL: "http://localhost:3425/v1", model: domain.ConnectionModel{Provider: "local", Model: "fixture"}}
 	run := &piRun{dir: t.TempDir(), scope: nativeScope{binary: domain.ProviderSelection{Path: "/bin/echo"}}}
 	cmd, err := p.piCommand(run, req, account, "")
 	if err != nil {
@@ -410,7 +410,7 @@ func TestPiProjectReusesInstalledPackages(t *testing.T) {
 	p := newPiDriver(nil, t.TempDir())
 	run := &piRun{dir: t.TempDir(), scope: nativeScope{binary: domain.ProviderSelection{Path: "/bin/echo"}}}
 	req := domain.RunRequest{ProviderID: "pi", SessionID: "test", CWD: t.TempDir()}
-	account := piAccountBinding{source: source, model: domain.PiModel{Provider: "local", Model: "fixture"}}
+	account := piAccountBinding{source: source, model: domain.ConnectionModel{Provider: "local", Model: "fixture"}}
 	if _, err := p.piCommand(run, req, account, ""); err != nil {
 		t.Fatal(err)
 	}

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { AgentRun } from "../../api/types";
 import { Avatar } from "../../Avatar";
-import { piModelRef } from "../PiModelSelect";
+import { connectionModelRef } from "../ConnectionModelSelect";
 import { LogTime } from "./SessionLogs";
 import { badgeTone } from "./shared";
 import { runStates } from "./tasks";
@@ -54,7 +54,7 @@ export function RunSummary({ run, memberLabel, children, previous }: {
   const { receipt } = run;
   const different = receipt?.state && receipt.state !== run.state;
   const observation = receipt?.provider;
-  const model = observation?.pi_model;
+  const connection = observation?.connection;
   return <div className="run-summary">
     <div className="run-heading">
       <h3><Avatar id={run.member_id} size={24} /><span>{memberLabel || run.member_name || "成员不可见"}</span></h3>
@@ -75,8 +75,10 @@ export function RunSummary({ run, memberLabel, children, previous }: {
       <div><dt>信任边界</dt><dd>{trustLabels[run.trust] || "未确认"}</dd></div>
       <div><dt>工作位置</dt><dd>{run.workspace_access?.trim() ? run.workspace_access : "未确认"}</dd></div>
     </dl>
-    {model && <dl>
-      <div><dt>本轮模型</dt><dd>{piModelRef(model)}</dd></div>
+    {connection && <dl>
+      {connection.resolved_model && <div><dt>本轮模型</dt><dd>{connectionModelRef(connection.resolved_model)}</dd></div>}
+      {connection.account_provider && <div><dt>本轮账户厂商</dt><dd>{connection.account_provider}</dd></div>}
+      {connection.config_revision && <div><dt>本轮配置版本</dt><dd>{connection.config_revision}</dd></div>}
       {observation.observed_at && <Moment label="模型回执时间" at={observation.observed_at} />}
     </dl>}
   </div>;
