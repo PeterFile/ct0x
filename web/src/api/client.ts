@@ -1,6 +1,6 @@
 import type {
   AgentProfile, Attachment, Attempt, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
-  ExperienceInput, PiModel, ProjectExperience, ProviderBinary, RetireExperienceInput, Scope,
+  ExperienceInput, PiModel, ProjectExperience, ProviderBinary, ReconcileInput, ReconcileResult, RetireExperienceInput, Scope,
   ScopeDeleteReceipt, Session, ShareExperienceInput, SkillInput, SkillSnapshot, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
   WorktreeApplyInput, WorktreeApplyResult,
 } from "./types";
@@ -158,6 +158,23 @@ function checkReprobeReceipt(write: Write, result: unknown) {
     !["unknown", "logged_in", "logged_out", "not_required"].includes(item.account) ||
     !["unchecked", "available", "unavailable", "limited"].includes(item.connectivity))) {
     throw new ApiError(0, { code: "unavailable", message: "未收到有效的本机检测记录。请在「写入待确认」核对原请求。" });
+  }
+}
+
+export class ReconcileMismatch extends ApiError {
+  constructor() {
+    super(0, { code: "unavailable", message: "未收到对应执行的结算回执，请到运行日志核对。" });
+  }
+}
+
+export function checkReconcileReceipt(path: string, body: ReconcileInput, result: unknown) {
+  const receipt = result as ReconcileResult | undefined;
+  const attempt = receipt?.attempt;
+  if (!attempt?.id || !attempt.project_id || typeof receipt?.audit_id !== "string" || !receipt.audit_id.trim() ||
+      projectPath(attempt.project_id) + "/attempts/" + encodeURIComponent(attempt.id) + "/reconcile" !== path ||
+      (attempt.state !== "failed_reconciled" && attempt.state !== "aborted_after_crash") ||
+      !body?.mode || body.mode !== receipt.mode) {
+    throw new ReconcileMismatch();
   }
 }
 
@@ -386,6 +403,9 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     checkExperience(write, value);
     checkRetirement(write, value);
     checkSkillReceipt(write, value);
+    if (write.method === "POST" && /^\/api\/v1\/projects\/[^/]+\/attempts\/[^/]+\/reconcile$/.test(path)) {
+      checkReconcileReceipt(path, write.body as ReconcileInput, value);
+    }
     checkAttemptReceipt(write, value);
     if (options.confirmReceipt && !options.confirmReceipt(value)) {
       throw new ApiError(0, { code: "unavailable", message: "回执与原请求不符，请核对写入结果。" });

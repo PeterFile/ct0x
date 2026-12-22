@@ -372,3 +372,34 @@ it("经验停用按原频道、决定、关联与替代版本核对，重试不�
     expect(JSON.parse(String(init.body))).toEqual(body);
   }
 });
+
+it("对账的项目、执行、模式、终态和审计标识全部对应时才清除原请求", async () => {
+  const path = "/api/v1/projects/project/attempts/attempt/reconcile";
+  const body = { mode: "secondary_write_hash_confirmed", native_revision: "snapshot",
+    process: { pid: 42, pgid: 42, boot_id: "boot", started_at: "2026-12-19T00:00:00Z" } };
+  const write = { path, method: "POST" as const, body, key: "audit" };
+  const attempt = { project_id: "project", id: "attempt", state: "failed_reconciled" };
+  const result = { mode: body.mode, attempt, audit_id: "evidence" };
+  const wrong = [
+    ...[{ project_id: "other" }, { id: "other" }, { state: "unknown" }].map(change => ({ ...result, attempt: { ...attempt, ...change } })),
+    { ...result, audit_id: " " }, { ...result, mode: "one_click_no_write_ops" }, { audit_id: "evidence", attempt },
+  ];
+  const replies = [...wrong, result];
+  const send = vi.fn(async (_url: string, _init: RequestInit) => Response.json(replies.shift()));
+  vi.stubGlobal("fetch", send);
+  for (const _ of wrong) {
+    await expect(request(path, write)).rejects.toThrow(/未收到对应执行的结算回执/);
+    expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([write]);
+  }
+  const retry = vi.fn();
+  render(<Journal onRetry={retry} />);
+  fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
+  await screen.findByText("已收到执行对账请求的回执。");
+  expect(retry).toHaveBeenCalledExactlyOnceWith(write, result);
+  expect(send).toHaveBeenCalledTimes(wrong.length + 1);
+  for (const [url, init] of send.mock.calls) {
+    expect(url).toBe(path);
+    expect(new Headers(init.headers).get("Idempotency-Key")).toBe(write.key);
+    expect(JSON.parse(String(init.body))).toEqual(body);
+  }
+});

@@ -6,6 +6,13 @@
   overflow-wrap: anywhere;
 }
 .message-recovery .ops-reconcile-controls > summary { min-height: 32px; }
+.message-reconciled .reconcile-receipt {
+  max-width: 35rem;
+  gap: 0;
+  padding-block: var(--space-1);
+  font-size: var(--text-compact);
+  color: var(--color-secondary);
+}
 .message-recovery-error {
   display: flex;
   flex-wrap: wrap;
