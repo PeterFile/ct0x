@@ -19,7 +19,7 @@ import { runStates } from "./tasks";
 import { ProviderIcon } from "./ProviderIcon";
 import { ProviderSelector, selectionPath } from "./ProviderSelector";
 import { DiscoveredInstallations, FoundAgent, ProviderWebsite } from "./ProviderDiscovery";
-import { account, install, ProviderReport, ProviderSummary } from "./ProviderReport";
+import { account, install, pendingInspection, ProviderReport, ProviderSummary } from "./ProviderReport";
 import { SessionDirectory, SessionOverview, sessionLogsPath, type SessionLog } from "./SessionLogs";
 import { RunMessageLinks } from "./RunMessageLinks";
 import { RunFiles, useRunFiles } from "../changes/RunFiles";
@@ -245,16 +245,19 @@ export function Providers({ context, write }: ViewProps) {
     const { installation, status, discovered } = picked.group;
     const target = installation?.id || status?.id || discovered?.id;
     const displaced = target && (!installation || installation.discovery_only) && write.path === selectionPath(target);
+    const pending = pendingInspection(status);
+    const sameChoice = pending === "pi" ? write.path === piPath : pending === "binary" && target && write.path === selectionPath(target);
+    const current = write.confirmed && sameChoice ? { ...write, feedback: null } : write;
     const connection = status?.id === "pi" && (status.pi_model || status.install === "installed") &&
-      <PiConnection status={status} write={write} draft={piDraft} onChange={setPiDraft} notice={write.path === piPath && write.feedback} />;
+      <PiConnection status={status} write={current} draft={piDraft} onChange={setPiDraft} notice={current.path === piPath && current.feedback} />;
     return <section className="ops-provider-detail" aria-label="服务商详情" tabIndex={-1} ref={detailRef}>
       <button type="button" className="ops-return" onClick={() => setSelected(undefined)}>
         <Icon name="back" size={16} /> 返回服务商列表
       </button>
       {warnings}
-      {(write.path === piPath ? target === "pi" && !connection : !write.path?.endsWith("/selection") || displaced) && write.feedback}
+      {(write.path === piPath ? target === "pi" && !connection : !write.path?.endsWith("/selection") || displaced) && current.feedback}
       <ProviderDetail connection={connection} drafts={drafts} key={picked.key} row={picked}
-        write={write} loading={statuses.loading} unavailable={!!statuses.error} />
+        write={current} loading={statuses.loading} unavailable={!!statuses.error} />
     </section>;
   }
 

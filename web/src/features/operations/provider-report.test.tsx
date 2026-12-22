@@ -62,5 +62,30 @@ it("未提交设置不能证明原生执行结果，也不把模型响应记为�
   expect(screen.getByRole("button", { name: formatDateTime(selectedAt) })).toHaveAccessibleDescription(selectedAt);
   rerender(<ProviderSummary status={{ ...pi, pi_route: { observed_at: status.checked_at }, evidence: "Pi 模型选择已保存，尚未完成检测" }} />);
   expect(screen.getByText("后台结构化选人").nextElementSibling).toHaveTextContent("未验证");
-  expect(screen.getByText("Pi 模型选择已保存，尚未完成检测")).toBeVisible();
+  expect(screen.queryByText(/Pi 模型选择已保存/)).toBeNull();
+  expect(screen.getByText("可用")).toBeVisible();
+});
+
+it.each([
+  ["codex", "提供方选择已保存，尚未完成检测", "服务商选择已保存，检测尚未完成。"],
+  ["pi", "Pi 模型选择已保存，尚未完成检测", "Pi 模型选择已保存，检测尚未完成。"],
+])("只在 %s 确认选择但尚未检测时显示一次临时证据", (id, evidence, text) => {
+  const saved: ProviderStatus = { ...providerStatus, id, install: "installed", path: "/selected", version: "v2", evidence,
+    checked_at: "0001-01-01T00:00:00Z" };
+  const view = (value: ProviderStatus) => <><ProviderSummary status={value} /><ProviderReport status={value} /></>;
+  const { rerender } = render(view(saved));
+  expect(screen.getByRole("status")).toHaveTextContent(text);
+  expect(screen.getByText("账户").nextElementSibling).toHaveTextContent("未知");
+  expect(screen.getByText("连通性").nextElementSibling).toHaveTextContent("未检测");
+  expect(screen.queryByText("已验证")).toBeNull();
+  fireEvent.click(screen.getByText("检测详情与回执"));
+  expect(screen.getAllByText(/选择已保存/)).toHaveLength(1);
+  expect(screen.getByText("/selected")).toBeVisible();
+  expect(screen.getByText("v2")).toBeVisible();
+  rerender(view({ ...saved, checked_at: "2026-12-21T11:00:00Z", evidence: "只核验了本机版本" }));
+  expect(screen.queryByText(/选择已保存/)).toBeNull();
+  expect(screen.getByText("只核验了本机版本")).toBeVisible();
+  rerender(view({ ...saved, evidence: "权限受限，" + evidence }));
+  expect(screen.getByText("权限受限，" + evidence)).toBeVisible();
+  expect(screen.queryByText(text)).toBeNull();
 });

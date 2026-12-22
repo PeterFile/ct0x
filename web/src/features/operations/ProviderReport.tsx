@@ -66,6 +66,17 @@ function earlyEvidence(status: ProviderStatus) {
   return foreground(status) || containsWarning(status.evidence);
 }
 
+function savedChoice(status: ProviderStatus) {
+  if (status.evidence === "提供方选择已保存，尚未完成检测") return "binary";
+  if (status.id === "pi" && status.evidence === "Pi 模型选择已保存，尚未完成检测") return "pi";
+}
+
+export function pendingInspection(status?: ProviderStatus) {
+  if (!status || status.account !== "unknown" || status.connectivity !== "unchecked" || status.connectivity_evidence ||
+      new Date(status.checked_at).getUTCFullYear() > 1) return;
+  return savedChoice(status);
+}
+
 export function ProviderSummary({ status, description, website }: {
   status: ProviderStatus; description?: string; website?: ReactNode;
 }) {
@@ -75,7 +86,8 @@ export function ProviderSummary({ status, description, website }: {
   const warning = containsWarning(description);
   const showSite = !description || status.install === "missing" || status.install === "incompatible" || warning;
   const manual = status.transport === "pty" && !status.pty_agent;
-  const evidence = earlyEvidence(status) && status.evidence !== status.native_execution?.reason;
+  const pending = pendingInspection(status);
+  const evidence = !savedChoice(status) && earlyEvidence(status) && status.evidence !== status.native_execution?.reason;
   return <>
     {warning && <p className="inspection-warning">{description}</p>}
     {description && !warning && <details className="provider-description">
@@ -108,6 +120,7 @@ export function ProviderSummary({ status, description, website }: {
         ["最近模型回执", recorded(last?.observed_at)],
         ["Pi 默认模型", status.pi_model || status.install === "installed" ? undefined : piModelRef(status.pi_default_model)],
       ]} />}
+      {pending && <p role="status">{pending === "pi" ? "Pi 模型选择已保存，检测尚未完成。" : "服务商选择已保存，检测尚未完成。"}</p>}
     </div>
   </>;
 }
@@ -135,7 +148,7 @@ export function ProviderReport({ status }: { status: ProviderStatus }) {
       ["本次检测路径", status.path && <code>{status.path}</code>],
       ["本次检测版本", status.version],
       ["传输协议", transport],
-      ["本地检测证据", !earlyEvidence(status) || status.evidence === status.native_execution?.reason ? status.evidence : undefined],
+      ["本地检测证据", !savedChoice(status) && (!earlyEvidence(status) || status.evidence === status.native_execution?.reason) ? status.evidence : undefined],
       ["本地检测时间", recorded(status.checked_at)],
     ]} />
   </details>;
