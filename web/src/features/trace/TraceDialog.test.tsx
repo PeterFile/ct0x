@@ -124,8 +124,21 @@ it("首段接收只差一毫秒仍按部分准备展示", async () => {
   const trace = within(await screen.findByRole("dialog"));
   const lead = trace.getByRole("button", { name: /首条记录前/ });
   expect(lead).not.toHaveTextContent("全部用于准备");
+  expect(lead).toHaveTextContent("准备 6,999 毫秒");
   fireEvent.click(lead);
   expect(trace.getByText("接收至首条记录").nextElementSibling).toHaveTextContent("1 毫秒");
+});
+
+it("零值时间不占用时间范围，不能以空时间推出准备耗时", async () => {
+  const empty = "0001-01-01T00:00:00Z";
+  const detail = await open({ created_at: empty, receipt: {
+    finished_at: empty, tools: [{ index: 1, kind: "read", state: "succeeded", started_at: at(7), finished_at: at(9) }],
+  } });
+  fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
+  const trace = within(await screen.findByRole("dialog"));
+  expect(trace.queryByText("首条记录前")).toBeNull();
+  expect(trace.getByText("按已记录的时间范围")).toBeVisible();
+  expect(trace.getByRole("slider")).toHaveAttribute("max", "2000");
 });
 
 it("首条记录与运行同时开始时不添加耗时条", async () => {

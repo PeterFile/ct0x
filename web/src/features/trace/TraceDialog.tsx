@@ -247,7 +247,9 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
   const overview = "choices" in trace;
   const measurement = overview ? undefined : trace.measurement;
   const lead = overview || query.trim() ? undefined : trace.leadIn;
-  const allPreparation = lead && lead.preparation === lead.elapsed;
+  const prep = lead?.preparation;
+  const preparation = !lead || prep === undefined ? undefined : prep === lead.elapsed ? "全部用于准备" :
+    "准备 " + (duration(prep) === duration(lead.elapsed) ? prep.toLocaleString("zh-CN") + " 毫秒" : duration(prep));
   const filter = query.trim().toLowerCase();
   const actions = useMemo(() => actionGroups(rows), [rows]);
   const canToggle = !filter && actions.groups.length < rows.length;
@@ -338,7 +340,7 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
           <button type="button" className="trace-row trace-intro" aria-expanded={opened === "lead"}
             onClick={() => setOpened(opened === "lead" ? undefined : "lead")}>
             <span className="trace-name"><Icon name="journal" size={16} /><span>首条记录前</span>
-              {lead.preparation !== undefined && <small>{allPreparation ? "全部用于准备" : "准备 " + duration(lead.preparation)}</small>}
+              {preparation && <small>{preparation}</small>}
             </span>
             <span className="trace-track" aria-hidden="true">
               <i style={{ left: 0, width: lead.elapsed / span * 100 + "%" }}>

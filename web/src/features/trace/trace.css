@@ -144,8 +144,13 @@
   --bar: repeating-linear-gradient(135deg, var(--color-control) 0 3px, var(--color-muted) 3px 6px);
 }
 .trace-rows [data-failed=true], .trace-legend span:last-child { --bar: var(--color-danger); }
-.trace-legend .trace-handoff::before { height: 3px; border-top: 2px dashed var(--bar); background: transparent; }
-.trace-rows [data-kind=handoff] .trace-track i { background: transparent; height: 1px; top: 50%; border-top: 2px dashed var(--bar); }
+.trace-legend .trace-handoff::before, .trace-rows [data-kind=handoff] .trace-track i {
+  height: 2px;
+  border-radius: 0;
+  background: repeating-linear-gradient(to right, var(--bar) 0 5px, transparent 5px 9px);
+}
+.trace-legend .trace-handoff::before { vertical-align: middle; }
+.trace-rows [data-kind=handoff] .trace-track i { top: calc(50% - 1px); }
 .trace-row {
   width: 100%;
   min-height: 36px;
@@ -166,6 +171,11 @@
   .trace-track i { border: 1px solid CanvasText; }
   .trace-track i b { background: Highlight; forced-color-adjust: none; }
   .trace-rows [data-failed=true] i { border-color: LinkText; }
+  .trace-legend .trace-handoff::before, .trace-rows [data-kind=handoff] .trace-track i {
+    background: none;
+    border: 0;
+    border-top: 2px dashed CanvasText;
+  }
 }
 .trace-row[aria-expanded=true] { background: var(--color-selected); }
 .trace-name, .trace-time { display: flex; align-items: center; gap: 6px; min-width: 0; }

@@ -35,7 +35,7 @@ const number = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
 
 function timestamp(value?: string) {
   const time = value ? Date.parse(value) : NaN;
-  return Number.isFinite(time) ? time : undefined;
+  return Number.isFinite(time) && new Date(time).getUTCFullYear() > 1 ? time : undefined;
 }
 
 function elapsed(start?: number, end?: number) {
