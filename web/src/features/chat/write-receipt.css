@@ -1,0 +1,31 @@
+.write-receipt {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  color: var(--color-text);
+  font-size: var(--text-body);
+  overflow-wrap: anywhere;
+}
+.write-receipt :is(p, ul) { margin: 0; }
+.write-receipt ul { padding-inline-start: 1.25em; }
+.write-receipt p, .write-receipt code { white-space: pre-wrap; }
+.write-receipt code { font: var(--text-compact)/1.5 var(--font-mono); }
+.write-outcome {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px var(--space-3);
+}
+.write-outcome strong { color: var(--color-warning); }
+.write-receipt summary {
+  width: fit-content;
+  min-height: 24px;
+  cursor: pointer;
+  font-size: var(--text-small);
+  color: var(--color-secondary);
+}
+.write-receipt summary:is(:hover, :focus-visible) { color: var(--color-heading); }
+.write-receipt details p { font-size: var(--text-small); }
+@media (pointer: coarse) {
+  .write-receipt summary { min-height: 44px; padding-block: 10px; }
+}

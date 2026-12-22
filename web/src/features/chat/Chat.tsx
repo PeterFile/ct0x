@@ -18,6 +18,7 @@ import { ExperienceSelection } from "./CollectExperience";
 import { ExperienceNotice, verifiedShare, type ExperiencePage, type ExperienceShare } from "./ExperienceNotice";
 import { ConstraintNotice, useConstraintNotices } from "./ConstraintNotice";
 import { messageNotice } from "./messageNotices";
+import { writeReceipt } from "./WriteReceipt";
 import { decisionAction, routeText } from "./routeLabels";
 import { useFeed, useScrollReveal, useTimeline } from "./history";
 import { useMessageRecovery } from "./MessageRecovery";
@@ -708,7 +709,8 @@ export function Chat({
             const notice = !decision && messageNotice(message, linkedTask || undefined);
             const constraint = !decision && constraints.get(message.id);
             const taskId = message.task_id && latestTaskMessages.get(message.task_id) === message.id ? message.task_id : undefined;
-            const content = <MessageContent content={notice ? notice.text : message.content} path={path} onPreview={setPreview}
+            const receipt = !decision && !notice && !constraint && !share && writeReceipt(message, files);
+            const content = receipt || <MessageContent content={notice ? notice.text : message.content} path={path} onPreview={setPreview}
               recipients={message.recipient_member_ids} names={names}
               discussion={message.source_kind === "member" && !message.task_id && !decision} />;
             const canDecision = Boolean(!readOnly && decision && !questionCard);
