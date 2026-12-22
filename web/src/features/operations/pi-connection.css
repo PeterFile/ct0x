@@ -1,0 +1,33 @@
+.ops .ops-provider .pi-connection form {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+.pi-connection dl, .pi-actions {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px var(--space-3);
+  font-size: var(--text-compact);
+}
+.pi-connection dl { margin: 0; }
+.pi-connection dt, .pi-reset > span { color: var(--color-muted); }
+.pi-connection dd { overflow-wrap: anywhere; }
+.pi-connection .pi-limit, .pi-actions, .pi-connection .ui-callout[data-tone=success] { color: var(--color-secondary); }
+.pi-connection .pi-limit, .pi-connection .pi-risk { font-size: var(--text-compact); }
+.pi-connection .pi-risk, .pi-connection small { color: var(--color-warning); }
+.pi-connection label small { font-size: var(--text-meta); margin-inline-start: var(--space-2); }
+.pi-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: var(--space-2);
+}
+.pi-actions { align-items: center; justify-content: flex-end; }
+.pi-connection .ui-callout { max-height: 25dvh; overflow: auto; }
+.pi-connection .ui-callout[data-tone=success] { background: transparent; padding: 0; border: 0; text-align: end; }
+.pi-connection .ui-callout[data-tone=success] .ops-write-target { display: none; }
+@container operations (width < 28rem) {
+  .pi-fields { grid-template-columns: minmax(0, 1fr); }
+}
+@media (pointer: coarse) {
+  .ops .pi-connection :is(select, input, button) { min-height: 44px; }
+}
