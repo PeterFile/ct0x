@@ -43,5 +43,7 @@ describe("format", () => {
     expect(statusTone("not_started")).toBe("neutral");
     expect(statusTone("not_required")).toBe("neutral");
     expect(statusTone(undefined)).toBe("neutral");
+    expect(statusTone("constructor")).toBe("neutral");
+    expect(statusTone("toString")).toBe("neutral");
   });
 });
