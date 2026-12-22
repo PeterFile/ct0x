@@ -1,0 +1,14 @@
+.deferred-dialog {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  font-size: var(--text-compact);
+  color: var(--color-muted);
+  border-radius: var(--radius-sm);
+}
+.deferred-dialog[role="alert"] > span { color: var(--color-danger); }
+.deferred-dialog .button-link { min-height: 28px; padding-inline: 4px; }
+@media (pointer: coarse) {
+  .deferred-dialog .button-link { min-height: 44px; min-width: 44px; }
+}
