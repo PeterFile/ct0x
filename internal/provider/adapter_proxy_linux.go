@@ -24,7 +24,7 @@ func startLinuxAdapterProxy(ctx context.Context, socketPath string, cfg adapterP
 	if err := os.Chmod(socketPath, 0600); err != nil {
 		return nil, 0, errors.Join(err, listener.Close())
 	}
-	proxy, err := newAdapterProxyOnListener(context.WithoutCancel(ctx), listener, cfg)
+	proxy, err := newAdapterProxyOnListener(ctx, listener, cfg)
 	if err != nil {
 		return nil, 0, err
 	}
