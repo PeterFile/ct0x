@@ -12,7 +12,7 @@ import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { DecisionCard, pendingDecisionAnswer, useDecisionExpiry } from "../inbox/Inbox";
 import { useAnswerPlace } from "../inbox/AnswerWorkspace";
 import { canRetryAnswer } from "../inbox/OriginalAnswer";
-import { inlineDecisionKind } from "../inbox/inboxData";
+import { inlineDecisionKind, questionPreview, questionSummary } from "../inbox/inboxData";
 import { MemberAvatar, MemberNameTrigger } from "../members/MemberAvatar";
 import { ExperienceSelection } from "./CollectExperience";
 import { ExperienceNotice, verifiedShare, type ExperiencePage, type ExperienceShare } from "./ExperienceNotice";
@@ -255,11 +255,6 @@ export function Chat({
     }
     return latest;
   }, [feed.items]);
-  const quoteContent = draft.quote?.content;
-  const replyPreview = useMemo(() => {
-    const text = quoteContent && plainMessageExcerpt(quoteContent);
-    return text && text.length > 160 ? text.slice(0, 159).replace(/[\uD800-\uDBFF]$/, "") + "…" : text;
-  }, [quoteContent]);
   const { add } = feed;
   const replies = useReplies(path, activity, feed.items, add, activityFresh, readOnly ? undefined : decisionsByMessage,
     subareaId ? tasksById?.get(subareaId) : undefined);
@@ -313,6 +308,12 @@ export function Chat({
   const answerVersion = retryAnswer?.version ?? target?.version;
   const sameQuestion = question && question.subarea_id === subareaId && question.version === answerVersion &&
     getAnswerPath(question.id) === answerPath ? question : undefined;
+  const quoteContent = target && sameQuestion?.question.action === "native_reply" && sameQuestion.question.items?.length
+    ? questionSummary(sameQuestion.question) : draft.quote?.content;
+  const replyPreview = useMemo(() => {
+    const text = quoteContent && plainMessageExcerpt(quoteContent);
+    return text && text.length > 160 ? text.slice(0, 159).replace(/[\uD800-\uDBFF]$/, "") + "…" : text;
+  }, [quoteContent]);
   const answerKey = sameQuestion && answerDraftKey(sameQuestion);
   const [savedAnswer, setSavedAnswer] = useState<string>();
   useLayoutEffect(() => {
@@ -819,6 +820,10 @@ export function Chat({
                         onClick={() => onOpenSubarea(linkedTask.id, undefined, message.id)}>{notice.area}</button> :
                         <span className="muted">{notice.area === "查看子区全文" ? "完整报告见子区" : "请在子区查看详情"}</span>}
                     </div> : content)}
+                  {questionCard && timeline.located === message.id && questionPreview(message, decision) &&
+                    <details className="notice-details question-original">
+                      <summary>查看问题原文</summary>{content}
+                    </details>}
                   {notice && notice.counts && <details className="notice-details">
                     <summary>{notice.limit}</summary><p>{notice.counts}</p>
                   </details>}
@@ -998,7 +1003,7 @@ export function Chat({
             {retryAnswer && !writing && <div className="pending-message" role="status">
               <strong>待确认的原答复</strong>
               {sameQuestion && <button type="button" className="button-link" onClick={() => locateQuote(sameQuestion.source_message_id)}>
-                {sameQuestion.question.text}
+                {questionSummary(sameQuestion.question)}
               </button>}
               <p>{retryAnswer.text}</p>
               <span>{answeredHere ? "原题已有答复，请到收件箱核对。" : expired ? "原题已过期，不能重试。" :
