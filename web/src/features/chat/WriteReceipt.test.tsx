@@ -43,6 +43,7 @@ it.each([
   ["陈晨已在本轮先写入这个文件，保留两个版本供核对", "陈晨先写入，已保留两个版本。"],
   ["我和林青的修改重叠，已保留两个版本", "我和林青的修改重叠，已保留两个版本"],
   ["项目中已有同名文件，保留两个版本", "项目中已有同名文件，保留两个版本"],
+  ["我和小周新建了同名文件，已保留两个版本", "我和小周新建了同名文件，已保留两个版本"],
 ])("只解释本文件的原始证据 %s", (reason, expected) => {
   render(writeReceipt({ ...source, content: start + '"笔记/访谈.md" ' + reason + end }, [run]));
   expect(screen.getByRole("listitem")).toHaveTextContent(expected);
@@ -82,4 +83,19 @@ it("消息、执行、归属、路径或原文不符时保留普通消息，不�
   expect(writeReceipt({ ...message, content: done }, [run])).toBeUndefined();
   expect(writeReceipt({ ...message, content: done + "\n请核实" }, [{ ...run, files: [added] }])).toBeUndefined();
   expect(writeReceipt({ ...message, content: done }, [{ ...run, files: [added] }])).toBeDefined();
+  expect(writeReceipt({ ...source, content: start + '"笔记/访谈.md" 仅讨论这一问题' + end }, [run])).toBeUndefined();
+  expect(writeReceipt({ ...source, content: start + problem + end.replace("r1", "../r1") },
+    [{ ...run, run_id: "../r1" }])).toBeUndefined();
+});
+
+it("截断的冲突清单必须符合服务端字节上限和当前文件的路径前缀", () => {
+  const file = { ...original, path: "稿".repeat(5800) + ".md" };
+  const excerpt = '"' + "稿".repeat(5461) + "…";
+  const item = { ...run, files: [file] };
+  render(writeReceipt({ ...source, content: start + excerpt + end }, [item]));
+  expect(screen.getByText("问题清单已截断")).toBeVisible();
+  expect(screen.getByText(excerpt)).toBeVisible();
+  expect(writeReceipt({ ...source, content: start + excerpt + end }, [run])).toBeUndefined();
+  expect(writeReceipt({ ...source, content: start + excerpt.replace("…", "稿…") + end }, [item])).toBeUndefined();
+  expect(writeReceipt({ ...source, content: start + excerpt.replace("稿", "错") + end }, [item])).toBeUndefined();
 });

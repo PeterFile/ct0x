@@ -25,13 +25,22 @@ function FileList({ paths }: { paths: string }) {
   </details>;
 }
 
+const fileIssues = new Set([
+  "删除或移动的去向未核实",
+  "无法核实基线、成员版本或移动目标",
+  "原有未提交、暂存或未跟踪的文件受到保护",
+  "当前版本与本轮修改冲突，无法安全合并",
+  "项目中已有同名文件，保留两个版本",
+]);
+
 function reason(text: string) {
+  if (fileIssues.has(text) || /^我和.+(?:的修改重叠|新建了同名文件)，已保留两个版本$/u.test(text)) return text;
   if (text === "同一要求已有这份文件的写入记录，缺少完成回执，已保留当前版本") return "已有写入记录，缺完成回执，已保留当前版本。";
   if (text === "同一要求下写入的文件随后又有变化，无法确认当前版本的来源，已保留原文件") {
     return "同一要求下写入的文件又有变化，来源无法确认，已保留原文件。";
   }
   const prior = text.match(/^(.+)已在本轮先写入这个文件，保留两个版本供核对$/u);
-  return prior ? prior[1] + "先写入，已保留两个版本。" : text;
+  return prior ? prior[1] + "先写入，已保留两个版本。" : undefined;
 }
 
 export function writeReceipt(message: Message, records?: RunChanges[]) {
@@ -42,7 +51,7 @@ export function writeReceipt(message: Message, records?: RunChanges[]) {
   if (corrected && (!message.reply_to_message_id || message.quoted_source_kind !== "member")) return;
   const run = records?.length === 1 ? records[0] : undefined;
   const id = run?.run_id || message.reply_steps?.turn_id;
-  if (!id || records && !run || message.reply_steps && message.reply_steps.turn_id !== id) return;
+  if (!id || !/^[a-zA-Z0-9_-]+$/.test(id) || records && !run || message.reply_steps && message.reply_steps.turn_id !== id) return;
   if (run && (run.source !== "native" || run.reply_message_id !== message.id || run.member_id !== message.sender_id ||
     run.project_id !== message.project_id || run.channel_id !== message.channel_id || run.task_id !== (message.task_id ?? "") ||
     run.files.some(file => file.attribution !== "isolated" && file.attribution !== "conflict"))) return;
@@ -62,18 +71,27 @@ export function writeReceipt(message: Message, records?: RunChanges[]) {
   const lines = report.split("\n");
   const scope = checks.get(lines[0]);
   if (scope) lines.shift();
-  const cropped = report.endsWith("…") && new TextEncoder().encode(report).length >= 16384;
+  const length = new TextEncoder().encode(report).length;
+  const cropped = report.endsWith("…") && length >= 16384 && length <= 16387;
+  if (length > 16384 && !cropped) return;
   const last = cropped ? lines.pop() : undefined;
-  if ((!scope && !issues.length) || (!cropped && lines.length !== issues.length) || lines.length > issues.length ||
-    lines.some((line, i) => !line.startsWith(issues[i] + " ") || line.length <= issues[i].length + 1)) return;
+  if (last) {
+    if (lines.length >= issues.length) return;
+    const path = issues[lines.length] + " ";
+    const prefix = last.slice(0, -1);
+    if (!path.startsWith(prefix) && !prefix.startsWith(path)) return;
+  } else if (lines.length !== issues.length) return;
+  if (!scope && !issues.length) return;
+  const reasons = lines.map((line, i) => line.startsWith(issues[i] + " ") && reason(line.slice(issues[i].length + 1)));
+  if (reasons.some(value => !value)) return;
   return <div className="write-receipt">
     {corrected && <strong>更正上一条消息的写入结果</strong>}
     <p className="write-outcome">
       <strong>未写入，需核对</strong>{paths && <span>部分文件已写入</span>}{cropped && <span>问题清单已截断</span>}
     </p>
     {scope && <p>{scope}</p>}
-    {!!lines.length && <ul>{lines.map((line, i) => <li key={i}>
-      <code>{issues[i]}</code> · {reason(line.slice(issues[i].length + 1))}
+    {!!reasons.length && <ul>{reasons.map((text, i) => <li key={i}>
+      <code>{issues[i]}</code> · {text}
     </li>)}</ul>}
     {last && <p>{last}</p>}
     {paths && <FileList paths={paths} />}
