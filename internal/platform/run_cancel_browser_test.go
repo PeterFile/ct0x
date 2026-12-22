@@ -19,9 +19,9 @@ func TestRunCancelBrowser(t *testing.T) {
 	setChatDefault(t, f, worker.ID, "log cancel default")
 	stop := make(chan struct{})
 	var signals atomic.Int32
-	f.p.cancelRun = func(id domain.ProcessIdentity, claim string) error {
-		if id != process || claim == "" {
-			t.Errorf("取消未指向本轮进程")
+	f.p.cancelRun = func(providerID string, id domain.ProcessIdentity, claim string) error {
+		if providerID != worker.ProviderID || id != process || claim == "" {
+			t.Errorf("取消未指向本轮服务商与进程")
 		}
 		if signals.Add(1) == 1 {
 			close(stop)
