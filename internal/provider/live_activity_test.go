@@ -17,7 +17,7 @@ import (
 func TestNativeProviderLiveActivityAndReceipt(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	t.Setenv("CODEX_HOME", t.TempDir())
-	p := New(map[string]string{"pi": fixture(t, "pi", "stream"), "codex": fixture(t, "codex", "stream")}, t.TempDir())
+	p := testRegistry(t, map[string]string{"pi": fixture(t, "pi", "stream"), "codex": fixture(t, "codex", "stream")}, t.TempDir())
 	for _, tc := range []struct {
 		provider, toolKey, name, summary string
 	}{{"pi", "call-pi", "bash", "go test"}, {"codex", "cmd-1", "commandExecution", "git diff"}} {

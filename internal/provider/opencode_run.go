@@ -158,7 +158,7 @@ func parseOpenCodeConfigJSON(raw []byte, cfg *openCodeHostConfig) {
 	}
 }
 
-func (p *Provider) probeOpenCode(ctx context.Context, path string, binding *executableBinding, s *domain.ProviderStatus) {
+func (p *openCodeDriver) probeOpenCode(ctx context.Context, path string, binding *executableBinding, s *domain.ProviderStatus) {
 	if s.Version == "" {
 		s.Version = probeOpenCodeVersionOffline(ctx, path, binding)
 	}
@@ -223,7 +223,7 @@ func (p *Provider) probeOpenCode(ctx context.Context, path string, binding *exec
 	}
 }
 
-func (p *Provider) executeOpenCode(ctx context.Context, selection domain.ProviderSelection, binding *executableBinding, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (domain.ExecutionReceipt, error) {
+func (p *openCodeDriver) executeCLI(ctx context.Context, selection domain.ProviderSelection, binding *executableBinding, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (domain.ExecutionReceipt, error) {
 	r := domain.ExecutionReceipt{State: domain.RunNotStarted}
 	if compact {
 		r.Reason = "OpenCode 不支持独立会话压缩"

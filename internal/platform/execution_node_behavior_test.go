@@ -22,9 +22,9 @@ type nodeBehaviorProvider struct {
 	inspections atomic.Int32
 }
 
-func (p *nodeBehaviorProvider) Inspect(ctx context.Context, process domain.ProcessIdentity) (domain.ProcessState, error) {
+func (p *nodeBehaviorProvider) Inspect(ctx context.Context, providerID string, process domain.ProcessIdentity) (domain.ProcessState, error) {
 	p.inspections.Add(1)
-	return p.testProvider.Inspect(ctx, process)
+	return p.testProvider.Inspect(ctx, providerID, process)
 }
 
 func nodeBehaviorRoot(t *testing.T) (string, func(string) (platform.NodeRoot, error)) {

@@ -1,3 +1,5 @@
+export const defaultProviderIcon = "providers";
+
 export const providerBrands = new Map([
   ["agent:agy", "antigravity-color.svg"],
   ["agent:anthropic", "claude-color.svg"],

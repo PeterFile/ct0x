@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest";
 import { pendingWrites, request, type ApiRequest } from "../../api/client";
 import type { PiModel, ProviderStatus } from "../../api/types";
+import { providerStatus } from "../../test/provider";
 import { Journal } from "../workspace/Journal";
 import OperationsPanel from ".";
 import { piPath } from "./PiConnection";
@@ -9,9 +10,9 @@ import { piPath } from "./PiConnection";
 const standard = { provider: "local", model: "default/item", local_http: true };
 const remote = { provider: "vendor", model: "one/two/three" };
 const status: ProviderStatus = {
-  id: "pi", name: "Pi", install: "installed", account: "logged_in", connectivity: "unchecked",
-  path: "/local/pi", version: "1", transport: "rpc", trust: "trusted_local", mcp_tool_route: true,
-  capabilities: { resume: false, append_input: false, mcp: false, compact: false, usage: false, sandbox: false },
+  ...providerStatus, id: "pi", display_name: "Pi", install: "installed", account: "logged_in",
+  path: "/local/pi", version: "1", transport: "rpc", mcp_tool_route: true,
+  capabilities: { ...providerStatus.capabilities, connection_config: true, mcp_tool_route: true },
   evidence: "", checked_at: "2026-12-02T00:00:00Z", pi_models: [standard, remote], pi_default_model: standard,
 };
 

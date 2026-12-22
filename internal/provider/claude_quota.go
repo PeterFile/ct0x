@@ -84,22 +84,22 @@ func (r claudeQuotaReport) quota(tokenSource string) domain.AccountQuota {
 	return q
 }
 
-func (p *Provider) ClaudeQuota(ctx context.Context, home string) (domain.AccountQuota, error) {
+func (p *claudeDriver) ReadQuota(ctx context.Context, home string) (domain.AccountQuota, error) {
 	unknown := domain.AccountQuota{Status: "unknown"}
 	if err := ctx.Err(); err != nil {
 		return unknown, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	binding, _ := p.observedExecutable("claude")
-	choice := p.choice("claude")
+	binding, _ := p.observedExecutable()
+	choice := p.choice()
 	if binding == nil || !binding.selection.Bound() || !binding.current() ||
 		choice.Path != "" && (choice.Path != binding.selection.Path || choice.ContentSHA256 != binding.contentSHA256 || choice.Version != binding.version()) {
 		return unknown, executableChanged
 	}
 	var env []string
 	if home != "" {
-		if !p.AccountAuthPresent(ctx, "claude", home) {
+		if !p.AccountAuthPresent(ctx, home) {
 			if ctx.Err() != nil {
 				return unknown, ctx.Err()
 			}
@@ -138,7 +138,7 @@ func (p *Provider) ClaudeQuota(ctx context.Context, home string) (domain.Account
 	if ctx.Err() != nil {
 		return unknown, ctx.Err()
 	}
-	if err != nil || !clean || !binding.current() || p.choice("claude") != choice {
+	if err != nil || !clean || !binding.current() || p.choice() != choice {
 		return unknown, domain.Unavailable
 	}
 	return q, nil

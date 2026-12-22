@@ -22,11 +22,11 @@ type backgroundInspection struct{}
 
 type recoveryProvider struct{ *testProvider }
 
-func (p recoveryProvider) Inspect(ctx context.Context, identity domain.ProcessIdentity) (domain.ProcessState, error) {
+func (p recoveryProvider) Inspect(ctx context.Context, providerID string, identity domain.ProcessIdentity) (domain.ProcessState, error) {
 	if ctx.Value(backgroundInspection{}) == true {
 		return domain.ProcessMatching, nil
 	}
-	return p.testProvider.Inspect(ctx, identity)
+	return p.testProvider.Inspect(ctx, providerID, identity)
 }
 
 func startChatRecovery(t *testing.T) (fixture, domain.Member) {

@@ -11,14 +11,6 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-type nativeScope struct {
-	binary                                             domain.ProviderSelection
-	binding                                            *executableBinding
-	cwd, model, effort, instructions, cacheKey, mcpURL string
-	networkMode                                        domain.NetworkMode
-	trust                                              domain.TrustLevel
-}
-
 type codexRun struct {
 	profile   string
 	protocol  codexProtocol
@@ -29,7 +21,7 @@ type codexRun struct {
 	retired   bool
 }
 
-func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelection, binding *executableBinding, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (r domain.ExecutionReceipt, err error) {
+func (p *codexDriver) executeCLI(ctx context.Context, binary domain.ProviderSelection, binding *executableBinding, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (r domain.ExecutionReceipt, err error) {
 	r.State = domain.RunNotStarted
 	run := &codexRun{claim: sha256.Sum256([]byte(req.ClaimToken)), steering: newCodexSteering(binding, req, compact)}
 	p.runMu.Lock()
@@ -69,7 +61,17 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 	if err != nil {
 		return r, err
 	}
-	w, err := startWire(ctx, cmd, binding.launchGate(event))
+	bind := binding.launchGate(event)
+	if bind != nil {
+		forward := bind
+		bind = func(e domain.ProviderEvent) error {
+			p.runMu.Lock()
+			run.identity = *e.Process
+			p.runMu.Unlock()
+			return forward(e)
+		}
+	}
+	w, err := startWire(ctx, cmd, bind)
 	if err != nil {
 		if w != nil {
 			r.State = domain.RunUnknown
@@ -88,7 +90,7 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 	return r, err
 }
 
-func (p *Provider) closeCodex(id domain.ID, run *codexRun) bool {
+func (p *codexDriver) closeCodex(id domain.ID, run *codexRun) bool {
 	if run.protocol.w != nil {
 		run.protocol.w.close()
 		run.protocol.w = nil
@@ -104,27 +106,31 @@ func (p *Provider) closeCodex(id domain.ID, run *codexRun) bool {
 	return clean
 }
 
-func (p *Provider) Close() error {
+func (p *codexDriver) Cancel(ctx context.Context, id domain.ProcessIdentity, claimToken string) error {
 	p.runMu.Lock()
 	defer p.runMu.Unlock()
-	p.closed = true
-	for _, run := range p.managedRuns {
-		if !cancelRequested(run.cancel) {
-			close(run.cancel)
+	for _, run := range p.codexRuns {
+		if run.identity != id || id.PID <= 1 {
+			continue
 		}
+		if run.retired || run.claim != sha256.Sum256([]byte(claimToken)) {
+			return domain.PreconditionFailed
+		}
+		run.cancelled = true
+		return cancelProcess(ctx, id)
 	}
+	return confirmProcessAbsent(ctx, id)
+}
+
+func (p *codexDriver) Close() error {
+	p.runMu.Lock()
+	p.closed = true
 	var err error
 	for id, run := range p.codexRuns {
 		if run.retired && !p.closeCodex(id, run) {
 			err = protocolError
 		}
 	}
-	for id, run := range p.piRuns {
-		if run.idle != nil || run.retired {
-			if absent, _ := p.closePi(id, run); !absent {
-				err = protocolError
-			}
-		}
-	}
-	return err
+	p.runMu.Unlock()
+	return errors.Join(err, p.routes.close())
 }

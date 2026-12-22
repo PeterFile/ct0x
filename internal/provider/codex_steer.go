@@ -52,7 +52,7 @@ func probeCodexSteer(c *codexProtocol) bool {
 		failure.Code == -32600 && failure.Message == "Invalid request: missing field `expectedTurnId`"
 }
 
-func (p *Provider) codexSteerRun(id domain.ID, claimToken string) *codexSteering {
+func (p *codexDriver) codexSteerRun(id domain.ID, claimToken string) *codexSteering {
 	p.runMu.Lock()
 	defer p.runMu.Unlock()
 	run := p.codexRuns[id]
@@ -63,7 +63,7 @@ func (p *Provider) codexSteerRun(id domain.ID, claimToken string) *codexSteering
 	return run.steering
 }
 
-func (p *Provider) ActiveSteerTarget(sessionID domain.ID, claimToken string) (domain.SteerTarget, bool) {
+func (p *codexDriver) ActiveSteerTarget(sessionID domain.ID, claimToken string) (domain.SteerTarget, bool) {
 	if steering := p.codexSteerRun(sessionID, claimToken); steering != nil {
 		if target := steering.target.Load(); target != nil {
 			return *target, true
@@ -72,14 +72,14 @@ func (p *Provider) ActiveSteerTarget(sessionID domain.ID, claimToken string) (do
 	return domain.SteerTarget{}, false
 }
 
-func (p *Provider) Steer(ctx context.Context, req domain.SteerRequest) domain.SteerReceipt {
+func (p *codexDriver) Steer(ctx context.Context, req domain.SteerRequest) domain.SteerReceipt {
 	if strings.TrimSpace(req.Text) == "" {
 		return domain.SteerReceipt{Outcome: domain.SteerRejected}
 	}
 	return p.requestCodexSteer(ctx, req, false)
 }
 
-func (p *Provider) ReconcileSteer(ctx context.Context, req domain.SteerRequest) domain.SteerReceipt {
+func (p *codexDriver) ReconcileSteer(ctx context.Context, req domain.SteerRequest) domain.SteerReceipt {
 	if req.ClaimToken == "" || req.SessionID == "" || !nativeID.MatchString(string(req.MessageID)) ||
 		!nativeID.MatchString(req.Target.NativeSessionID) || !nativeID.MatchString(req.Target.NativeTurnID) {
 		return domain.SteerReceipt{Outcome: domain.SteerUnknown}
@@ -97,7 +97,7 @@ func (p *Provider) ReconcileSteer(ctx context.Context, req domain.SteerRequest) 
 	return p.reconcileColdCodexSteer(ctx, req)
 }
 
-func (p *Provider) requestCodexSteer(ctx context.Context, req domain.SteerRequest, reconcile bool) domain.SteerReceipt {
+func (p *codexDriver) requestCodexSteer(ctx context.Context, req domain.SteerRequest, reconcile bool) domain.SteerReceipt {
 	unavailable := domain.SteerReceipt{Outcome: domain.SteerRejected}
 	if reconcile {
 		unavailable.Outcome = domain.SteerUnknown
@@ -136,27 +136,6 @@ func (p *Provider) requestCodexSteer(ctx context.Context, req domain.SteerReques
 			return domain.SteerReceipt{Outcome: domain.SteerUnknown}
 		}
 	}
-}
-
-func (r *Registry) ActiveSteerTarget(sessionID domain.ID, claimToken string) (domain.SteerTarget, bool) {
-	if provider, ok := r.base.(domain.SteerProvider); ok {
-		return provider.ActiveSteerTarget(sessionID, claimToken)
-	}
-	return domain.SteerTarget{}, false
-}
-
-func (r *Registry) Steer(ctx context.Context, req domain.SteerRequest) domain.SteerReceipt {
-	if provider, ok := r.base.(domain.SteerProvider); ok {
-		return provider.Steer(ctx, req)
-	}
-	return domain.SteerReceipt{Outcome: domain.SteerRejected}
-}
-
-func (r *Registry) ReconcileSteer(ctx context.Context, req domain.SteerRequest) domain.SteerReceipt {
-	if provider, ok := r.base.(domain.SteerReconciler); ok {
-		return provider.ReconcileSteer(ctx, req)
-	}
-	return domain.SteerReceipt{Outcome: domain.SteerUnknown}
 }
 
 func (call codexSteerCall) rpc() (string, map[string]any) {

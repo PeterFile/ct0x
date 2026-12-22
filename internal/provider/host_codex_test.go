@@ -91,7 +91,7 @@ env_key="AW_TEST_LOCAL_KEY"
 	if err := os.WriteFile(configPath, []byte(cfg), 0600); err != nil {
 		t.Fatal(err)
 	}
-	p := New(map[string]string{"codex": path}, t.TempDir())
+	p := testRegistry(t, map[string]string{"codex": path}, t.TempDir())
 	defer p.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()

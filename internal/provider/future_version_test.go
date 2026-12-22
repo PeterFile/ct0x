@@ -161,7 +161,7 @@ func TestFutureVersionsAndCustomProvidersDoNotPinCodex(t *testing.T) {
 	t.Setenv("CODEX_HOME", codexHost)
 	t.Setenv("PI_CODING_AGENT_DIR", piHost)
 
-	p := New(map[string]string{
+	p := testRegistry(t, map[string]string{
 		"codex": futurePackageFixture(t, "codex", futureVersion),
 		"pi":    futurePackageFixture(t, "pi", futureVersion),
 	}, t.TempDir())

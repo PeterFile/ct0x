@@ -65,7 +65,7 @@ func TestWorkspaceRunsConfiguredOfflineTransports(t *testing.T) {
 	for _, transport := range transports {
 		status := configured["local-"+transport]
 		if status.Transport != transport || status.MCPToolRoute || status.Trust != domain.TrustedLocal ||
-			status.Connectivity != domain.ConnectivityUnchecked || status.Capabilities != (domain.AdapterCapabilities{}) {
+			status.Connectivity != domain.ConnectivityUnchecked || status.ObservedCapabilities != (domain.AdapterCapabilities{}) {
 			t.Fatalf("unexpected configured status: %+v", status)
 		}
 		if status.Install != domain.InstallPresent {
@@ -102,7 +102,7 @@ func TestWorkspaceRunsConfiguredOfflineTransports(t *testing.T) {
 	statuses = nil
 	offlineHTTP(t, client, http.MethodGet, endpoint+"/api/v1/providers", "", "", http.StatusOK, &statuses)
 	for _, status := range statuses {
-		if _, ok := configured[status.ID]; ok && (status.MCPToolRoute || status.Capabilities.MCP) {
+		if _, ok := configured[status.ID]; ok && (status.MCPToolRoute || status.ObservedCapabilities.MCP) {
 			t.Errorf("a text-only run recorded MCP access: %+v", status)
 		}
 	}

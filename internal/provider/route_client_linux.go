@@ -8,7 +8,7 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func (p *Provider) prepareProtectedModel(ctx context.Context) (_ routeLaunch, err error) {
+func (p *codexDriver) prepareProtectedModel(ctx context.Context) (_ routeLaunch, err error) {
 	host, err := p.messageRouteHost(ctx)
 	if err != nil {
 		return routeLaunch{}, err

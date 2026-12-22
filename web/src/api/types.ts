@@ -733,13 +733,48 @@ export interface ProviderModel {
   is_hidden?: boolean;
 }
 
-export interface ProviderStatus {
-  models?: ProviderModel[];
+export interface DriverCapabilities {
+  resume: boolean;
+  compact: boolean;
+  steer: boolean;
+  accounts: boolean;
+  quota: boolean;
+  subscription_models: boolean;
+  mcp_tool_route: boolean;
+  machine_model: boolean;
+  terminal: boolean;
+  connection_config: boolean;
+  binary_selection: boolean;
+  workspace: boolean;
+  network: boolean;
+  direct: boolean;
+  gated_launch: boolean;
+  ordinary_kernel: boolean;
+}
+
+export interface AccountSpec {
+  home_env_var: string;
+  credential_file: string;
+  login_command_template: string;
+  login_hint?: string;
+  system_credentials?: boolean;
+}
+
+export interface DriverSpec {
   id: string;
-  name: string;
+  display_name: string;
+  search_aliases?: string[];
+  transport: string;
+  capabilities: DriverCapabilities;
+  account_spec?: AccountSpec;
+  native_skill_dir?: string;
+  protected_home_env_vars?: string[];
+}
+
+export interface ProviderStatus extends DriverSpec {
+  models?: ProviderModel[];
   path?: string;
   version?: string;
-  transport?: string;
   executable_identity?: string;
   pi_model?: PiModel;
   pi_resolved_model?: PiModel;
@@ -754,12 +789,13 @@ export interface ProviderStatus {
   mcp_tool_route: boolean;
   pty_agent?: boolean;
   native_execution?: { ready: boolean; reason?: string };
-  capabilities: {
+  observed_capabilities: {
     resume: boolean;
     append_input: boolean;
     mcp: boolean;
     compact: boolean;
     usage: boolean;
+    context_window?: boolean;
     sandbox: boolean;
     prompt_cache_key?: boolean;
   };

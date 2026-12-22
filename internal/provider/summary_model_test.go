@@ -30,7 +30,7 @@ func summaryFixture(t *testing.T, mode string) (*SummaryModelClient, *exec.Cmd, 
 	cmd := exec.Command(os.Args[0], "-test.run=^TestSummaryModelFixtureProcess$")
 	cmd.Env = []string{"AW_SUMMARY_FIXTURE=" + mode, "AW_SUMMARY_FIXTURE_DIR=" + dir, "GORACE=atexit_sleep_ms=0"}
 	cmd.Stderr = os.Stderr
-	return NewSummaryModel(fixtureCodexMachineModels(func(context.Context) (routeLaunch, error) {
+	return NewSummaryModel(fixtureCodexMachineModels(t, func(context.Context) (routeLaunch, error) {
 		return routeLaunch{command: cmd, dir: dir, cleanup: func() {}, current: func() bool { return true }}, nil
 	})), cmd, dir
 }
@@ -103,7 +103,7 @@ func TestSummaryModelReceiptsUseMatchingProviderEvidence(t *testing.T) {
 }
 
 func TestSummaryModelRejectsUnsafeSourceManifestBeforeLaunch(t *testing.T) {
-	client := NewSummaryModel(fixtureCodexMachineModels(func(context.Context) (routeLaunch, error) {
+	client := NewSummaryModel(fixtureCodexMachineModels(t, func(context.Context) (routeLaunch, error) {
 		t.Fatal("invalid source manifest reached launcher")
 		return routeLaunch{}, nil
 	}))

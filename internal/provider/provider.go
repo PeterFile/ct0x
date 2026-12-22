@@ -4,10 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"maps"
 	"net"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -19,51 +19,21 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-type Provider struct {
-	paths                  map[string]string
-	runtimeDir             string
-	bindingMu              sync.Mutex
-	bindings               map[executableKey]*executableBinding
-	observed               map[string]*executableBinding
-	choices                map[string]domain.ProviderChoice
-	piModel                domain.PiModel
-	piRouteBinding         *executableBinding
-	piRoute                *domain.PiRouteObservation
-	runMu                  sync.Mutex
-	codexRuns              map[domain.ID]*codexRun
-	piRuns                 map[domain.ID]*piRun
-	managedRuns            map[domain.ProcessIdentity]*adapterExecution
-	closed                 bool
-	claudeCacheMu          sync.Mutex
-	claudeCacheKeyRejected map[string]bool
-}
-
-var _ domain.GatedLaunchProvider = (*Provider)(nil)
-
-func New(paths map[string]string, runtimeDir string) *Provider {
-	return &Provider{paths: maps.Clone(paths), runtimeDir: runtimeDir,
-		codexRuns: make(map[domain.ID]*codexRun), piRuns: make(map[domain.ID]*piRun),
-		managedRuns: make(map[domain.ProcessIdentity]*adapterExecution)}
-}
-
 const approvalBlocked = "Agent 请求原生操作确认，当前通道无法安全转达。请在原 CLI 中确认后继续。"
 
 var nativeID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
-func (p *Provider) Run(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
-	r := domain.ExecutionReceipt{State: domain.RunNotStarted}
-	if req.Prompt == "" || req.SessionID == "" {
-		return r, domain.Invalid
-	}
-	return p.execute(ctx, req, event, false)
+type cliExecutor interface {
+	Probe(context.Context) (domain.ProviderStatus, error)
+	executeCLI(context.Context, domain.ProviderSelection, *executableBinding, domain.RunRequest, func(domain.ProviderEvent) error, bool) (domain.ExecutionReceipt, error)
 }
 
-func (p *Provider) Compact(ctx context.Context, req domain.RunRequest) (domain.CompactionReceipt, error) {
+func (p *cliBinary) compact(ctx context.Context, req domain.RunRequest, driver cliExecutor) (domain.CompactionReceipt, error) {
 	out := domain.CompactionReceipt{State: domain.CompactionFailed, NativeSessionID: req.NativeSessionID}
 	if req.NativeSessionID == "" {
 		return out, domain.Invalid
 	}
-	receipt, err := p.execute(ctx, req, req.BindCompaction, true)
+	receipt, err := p.run(ctx, req, req.BindCompaction, driver, true)
 	out.Process = receipt.Process
 	out.Reason = receipt.Reason
 	out.Provider = receipt.Provider
@@ -104,11 +74,10 @@ func memberMCPBinding(raw, token string) (*url.URL, error) {
 	return memberMCPEndpoint(raw)
 }
 
-func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (r domain.ExecutionReceipt, err error) {
+func (p *cliBinary) run(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error, driver cliExecutor, compact bool) (r domain.ExecutionReceipt, err error) {
 	r.State = domain.RunNotStarted
-	if hasNamedAccount(req) && !p.validAccountRequest(ctx, req) {
-		r.Reason = "所选账号不可用，请检查登录状态和账号目录"
-		return r, domain.Problem{Code: domain.PreconditionFailed, Message: r.Reason}
+	if req.ProviderID != p.spec.ID || !compact && (req.Prompt == "" || req.SessionID == "") {
+		return r, domain.Invalid
 	}
 	if req.NativeScope != nil || req.WorktreeVolume != nil || req.OrdinaryKernel {
 		return r, domain.Invalid
@@ -119,24 +88,20 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 	if !filepath.IsAbs(req.CWD) || !filepath.IsAbs(p.runtimeDir) {
 		return r, domain.Invalid
 	}
-	if req.MCPURL != "" || req.MCPToken != "" {
-		if _, err := memberMCPBinding(req.MCPURL, req.MCPToken); err != nil {
-			return r, err
-		}
-	}
-	choice := p.choice(req.ProviderID)
-	path, e := p.executable(req.ProviderID, choice)
+	choice := p.choice()
+	path, e := p.executable(choice)
 	if e != nil {
 		return r, domain.Problem{Code: domain.Unavailable, Message: "找不到提供方程序"}
 	}
-	binding, observed := p.observedExecutable(req.ProviderID)
-	if (req.ProviderID == "pi" || req.ProviderID == "claude" || req.ProviderID == "opencode") && !observed {
-		if _, err := p.ProbeProvider(ctx, req.ProviderID); err != nil {
+	binding, observed := p.observedExecutable()
+	if !observed && !p.allowMetadataLaunch {
+		if _, err := driver.Probe(ctx); err != nil {
 			return r, err
 		}
-		binding, observed = p.observedExecutable(req.ProviderID)
+		binding, observed = p.observedExecutable()
 	}
 	selection := domain.ProviderSelection{ID: req.ProviderID, Path: path}
+	_, modelAccount := driver.(domain.ModelAccountProvider)
 	if observed || choice.Path != "" {
 		if binding == nil || binding.selection.Path != path ||
 			(choice.Path != "" && (binding.contentSHA256 == "" || choice.ContentSHA256 != binding.contentSHA256 ||
@@ -144,7 +109,7 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 			r.Reason = executableChanged.Message
 			return r, *executableChanged
 		}
-		if req.ProviderID != "pi" && req.MCPToken != "" && req.AccountID == "" && !binding.accountReady {
+		if !modelAccount && req.MCPToken != "" && req.AccountID == "" && !binding.accountReady {
 			r.Reason = "所选提供方的账户尚未就绪，请重新检测"
 			return r, domain.Problem{Code: domain.Unavailable, Message: r.Reason}
 		}
@@ -165,18 +130,7 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 			return forward(e)
 		}
 	}
-	switch req.ProviderID {
-	case "codex":
-		r, err = p.executeCodex(ctx, selection, binding, req, event, compact)
-	case "pi":
-		r, err = p.executePi(ctx, selection, binding, req, event, compact)
-	case "claude":
-		r, err = p.executeClaude(ctx, selection, binding, req, event, compact)
-	case "opencode":
-		r, err = p.executeOpenCode(ctx, selection, binding, req, event, compact)
-	default:
-		return r, domain.Invalid
-	}
+	r, err = driver.executeCLI(ctx, selection, binding, req, event, compact)
 	if req.MCPToken != "" {
 		r.Text = strings.ReplaceAll(r.Text, req.MCPToken, "[已脱敏]")
 	}
@@ -184,10 +138,9 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 		r.Reason = executableChanged.Message
 		err = *executableChanged
 	}
-	hasSessionOrManaged := r.NativeSessionID != "" || req.ProviderID == "claude" || req.ProviderID == "opencode"
-	if r.Process.PID <= 1 || !hasSessionOrManaged || binding == nil {
+	if r.Process.PID <= 1 || binding == nil || p.requireSession && r.NativeSessionID == "" {
 		r.Provider = nil
-	} else if req.ProviderID != "pi" || r.Provider != nil {
+	} else if !modelAccount || r.Provider != nil {
 		if r.Provider == nil {
 			r.Provider = &domain.ProviderRunEvidence{ObservedAt: time.Now().UTC()}
 		}
@@ -221,16 +174,11 @@ func identify(pid int) (domain.ProcessIdentity, error) {
 	return domain.ProcessIdentity{PID: pid, PGID: pgid, BootID: boot, StartedAt: start}, err
 }
 
-func (*Provider) LaunchBootID() (string, error) {
-	return bootIdentity()
+func (*cliBinary) Inspect(ctx context.Context, want domain.ProcessIdentity) (domain.ProcessState, error) {
+	return inspectProcess(ctx, want)
 }
 
-func (*Provider) GatesLaunch(id string) bool {
-	_, ok := managedCLIByID(id)
-	return ok
-}
-
-func (p *Provider) Inspect(ctx context.Context, want domain.ProcessIdentity) (domain.ProcessState, error) {
+func inspectProcess(ctx context.Context, want domain.ProcessIdentity) (domain.ProcessState, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -264,56 +212,114 @@ func (p *Provider) Inspect(ctx context.Context, want domain.ProcessIdentity) (do
 	}
 }
 
-func (p *Provider) Cancel(ctx context.Context, id domain.ProcessIdentity, claimToken string) error {
-	p.runMu.Lock()
-	claim := sha256.Sum256([]byte(claimToken))
-	if managed := p.managedRuns[id]; managed != nil {
-		if managed.claim != claim {
-			p.runMu.Unlock()
-			return domain.PreconditionFailed
-		}
-		if !cancelRequested(managed.cancel) {
-			close(managed.cancel)
-		}
-		p.runMu.Unlock()
-		return nil
-	}
-	defer p.runMu.Unlock()
-	var interrupted *piRun
-	for _, run := range p.piRuns {
-		if run.identity == id {
-			if run.idle != nil || run.retired || run.claim != claim {
-				return domain.PreconditionFailed
-			}
-			run.cancelled = true
-			interrupted = run
-		}
-	}
-	for _, run := range p.codexRuns {
-		if run.identity == id {
-			if run.retired || run.claim != claim {
-				return domain.PreconditionFailed
-			}
-			run.cancelled = true
-		}
-	}
-	state, err := p.Inspect(ctx, id)
+func cancelProcess(ctx context.Context, id domain.ProcessIdentity) error {
+	_, err := signalProcess(ctx, id)
+	return err
+}
+
+func signalProcess(ctx context.Context, id domain.ProcessIdentity) (bool, error) {
+	state, err := inspectProcess(ctx, id)
 	if err != nil {
-		return err
+		return false, err
 	}
 	switch state {
 	case domain.ProcessAbsent:
-		return nil
+		return false, nil
 	case domain.ProcessMatching:
 		err := signalIdentity(id)
-		if err == nil && interrupted != nil {
-			interrupted.signalled = true
-		}
 		if errors.Is(err, syscall.ESRCH) {
-			return nil
+			return false, nil
 		}
-		return err
+		return err == nil, err
 	default:
+		return false, domain.PreconditionFailed
+	}
+}
+
+func confirmProcessAbsent(ctx context.Context, id domain.ProcessIdentity) error {
+	state, err := inspectProcess(ctx, id)
+	if err != nil {
+		return err
+	}
+	if state == domain.ProcessAbsent {
+		return nil
+	}
+	return domain.PreconditionFailed
+}
+
+type managedProcesses struct {
+	runMu       sync.Mutex
+	managedRuns map[domain.ProcessIdentity]*adapterExecution
+	closed      bool
+}
+
+func newManagedProcesses() managedProcesses {
+	return managedProcesses{managedRuns: make(map[domain.ProcessIdentity]*adapterExecution)}
+}
+
+func (p *managedProcesses) startManaged(ctx context.Context, cmd *exec.Cmd, binding *executableBinding, claimToken string, event func(domain.ProviderEvent) error, receipt *domain.ExecutionReceipt) (*wire, *adapterExecution, error) {
+	run := &adapterExecution{claim: sha256.Sum256([]byte(claimToken)), cancel: make(chan struct{})}
+	w, err := startWire(ctx, cmd, binding.launchGate(func(e domain.ProviderEvent) error {
+		id := *e.Process
+		p.runMu.Lock()
+		if p.closed {
+			p.runMu.Unlock()
+			return domain.Unavailable
+		}
+		receipt.Process = id
+		p.managedRuns[id] = run
+		p.runMu.Unlock()
+		if event != nil {
+			if err := event(domain.ProviderEvent{Process: &id, Selection: binding.selection}); err != nil {
+				return err
+			}
+		}
+		if cancelRequested(run.cancel) {
+			return errAdapterCancelRequested
+		}
+		return nil
+	}))
+	if err != nil {
+		p.forget(receipt.Process, run)
+	}
+	return w, run, err
+}
+
+func (p *managedProcesses) forget(id domain.ProcessIdentity, run *adapterExecution) {
+	p.runMu.Lock()
+	defer p.runMu.Unlock()
+	if p.managedRuns[id] == run {
+		delete(p.managedRuns, id)
+	}
+}
+
+func (p *managedProcesses) Cancel(ctx context.Context, id domain.ProcessIdentity, claimToken string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	p.runMu.Lock()
+	defer p.runMu.Unlock()
+	run := p.managedRuns[id]
+	if run == nil {
+		return confirmProcessAbsent(ctx, id)
+	}
+	if run.claim != sha256.Sum256([]byte(claimToken)) {
 		return domain.PreconditionFailed
 	}
+	if !cancelRequested(run.cancel) {
+		close(run.cancel)
+	}
+	return nil
+}
+
+func (p *managedProcesses) Close() error {
+	p.runMu.Lock()
+	defer p.runMu.Unlock()
+	p.closed = true
+	for _, run := range p.managedRuns {
+		if !cancelRequested(run.cancel) {
+			close(run.cancel)
+		}
+	}
+	return nil
 }
