@@ -20,6 +20,35 @@ import (
 const darwinOrdinaryFixtureReply = "Darwin ordinary Codex synthetic response"
 const darwinOrdinaryTestModel = "gpt-5.5"
 
+func TestCodexSteerFollowsLatestProbe(t *testing.T) {
+	t.Setenv("CODEX_HOME", t.TempDir())
+	p := newCodexDriver(map[string]string{"codex": fixture(t, "codex", "probe-steer")}, t.TempDir())
+	defer p.Close()
+	req := domain.RunRequest{ProviderID: "codex", CWD: t.TempDir(), SessionID: "steer", ClaimToken: "claim", Prompt: "only new input"}
+	for _, flag := range []string{"1", "0"} {
+		t.Setenv("AW_TEST_STEER", flag)
+		want := flag == "1"
+		status, err := p.Probe(t.Context())
+		if err != nil || !status.ObservedCapabilities.Resume || status.ObservedCapabilities.AppendInput != want {
+			t.Fatalf("steer probe = %+v, %v", status, err)
+		}
+		accepted := false
+		r, err := p.Run(t.Context(), req, func(event domain.ProviderEvent) error {
+			if event.AcceptedAt != nil {
+				accepted = true
+				target, ok := p.ActiveSteerTarget(req.SessionID, req.ClaimToken)
+				if ok != want || ok && target.Selection != status.Selection() {
+					t.Errorf("active steer target = %+v, available = %v, want %v", target, ok, want)
+				}
+			}
+			return nil
+		})
+		if err != nil || !accepted || r.State != domain.RunSucceeded {
+			t.Fatalf("run after probe = %+v, %v", r, err)
+		}
+	}
+}
+
 func TestInstalledCodexSteer(t *testing.T) {
 	executable := os.Getenv("AW_NATIVE_CODEX_EXECUTABLE")
 	if executable == "" {
@@ -89,7 +118,7 @@ env_key="AW_SYNTHETIC_KEY"
 			if err := challenge.initialize(); err != nil {
 				t.Fatal(err)
 			}
-			binding.codexSteer = probeCodexSteer(&challenge)
+			binding.capabilities.AppendInput = probeCodexSteer(&challenge)
 			stopProbe()
 			server, stopServer := startDarwinSteerFixture(t, ctx, binding, root, req)
 			steering := newCodexSteering(binding, req, false)
