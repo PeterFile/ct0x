@@ -46,7 +46,7 @@ type OperationsProps = PanelContext & { navigation?: ReactNode; section: Operati
 type ActivePanel = keyof typeof channelPanels;
 type GlobalPage = "profiles" | "journal" | keyof typeof globalOperations;
 type Selection = { projectId?: string; subareaId?: string; channels: Record<string, string> };
-type Target = { path: string; subareaId?: string; id: string; ticket: number };
+type Target = { path: string; subareaId?: string; id: string; ticket: number; focusNotice?: boolean };
 const selectionKey = "aw:v1:selection";
 const subareaViewKey = "aw:v1:subarea-view";
 const emptyMembers: Member[] = [];
@@ -131,6 +131,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [experienceEntry, setExperienceEntry] = useState<(ExperiencePage & { path: string; ticket: number })>();
   const [pane, setPane] = useState<"list" | "chat">(selection.projectId ? "chat" : "list");
   const [jump, setJump] = useState<Target>();
+  const noticeOrigin = useRef<{ path: string; task: string; message: string } | null>(null);
   const [mention, setMention] = useState<Target>();
   const [taskReference, setTaskReference] = useState<{ path: string; ticket: number; task: Pick<Task, "id" | "title"> }>();
   const [detailArea, setDetailArea] = useState<string>();
@@ -325,7 +326,14 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setPane(channel_id ? "chat" : "list");
   }
 
-  const openSubarea = useCallback((id?: string, origin?: string) => {
+  useLayoutEffect(() => {
+    const saved = noticeOrigin.current;
+    if (saved && (saved.path !== path || saved.task !== subareaId)) noticeOrigin.current = null;
+  }, [path, subareaId]);
+
+  const openSubarea = useCallback((id?: string, origin?: string, notice?: string) => {
+    const saved = noticeOrigin.current;
+    noticeOrigin.current = id && notice ? { path, task: id, message: notice } : null;
     const next = { ...selection, subareaId: id };
     writeLocal(selectionKey, next);
     setSelection(next);
@@ -337,8 +345,10 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     }
     setMention(undefined);
     setTaskReference(undefined);
-    setJump(origin ? { path, subareaId: id, ticket: ++ticket.current, id: origin } : undefined);
-  }, [mobile, path, selection, subareaView]);
+    setJump(origin ? { path, subareaId: id, ticket: ++ticket.current, id: origin } :
+      !id && saved?.path === path && saved.task === primarySubareaId ?
+        { path, ticket: ++ticket.current, id: saved.message, focusNotice: true } : undefined);
+  }, [mobile, path, primarySubareaId, selection, subareaView]);
 
   const locateMessage = useCallback((message: Message) => {
     if (message.project_id === projectId && message.channel_id === channelId) openSubarea(message.subarea_id, message.id);
