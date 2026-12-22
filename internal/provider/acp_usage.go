@@ -5,7 +5,7 @@ import (
 	"agentworkspace/internal/usage"
 )
 
-type openCodeTokens struct {
+type acpTokens struct {
 	Input     *int64 `json:"input"`
 	Output    *int64 `json:"output"`
 	Reasoning int64  `json:"reasoning"`
@@ -15,7 +15,7 @@ type openCodeTokens struct {
 	} `json:"cache"`
 }
 
-func (t openCodeTokens) split() (domain.UsageTokens, bool) {
+func (t acpTokens) split() (domain.UsageTokens, bool) {
 	if t.Input == nil || t.Output == nil || *t.Output < 0 || t.Reasoning < 0 {
 		return domain.UsageTokens{}, false
 	}
@@ -26,12 +26,12 @@ func (t openCodeTokens) split() (domain.UsageTokens, bool) {
 	return tokens, usage.ValidTokens(tokens) && tokens != (domain.UsageTokens{})
 }
 
-func (a *acpConnection) recordPromptUsage(r *domain.ExecutionReceipt) {
+func (a *acpDriver) recordPromptUsage(r *domain.ExecutionReceipt) {
 	if a.session == "" || a.session != r.NativeSessionID || len(a.promptUsage) == 0 {
 		return
 	}
 	var total *int64
-	var raw openCodeTokens
+	var raw acpTokens
 	fields := acpFields{
 		"inputTokens": &raw.Input, "outputTokens": &raw.Output, "thoughtTokens": &raw.Reasoning,
 		"cachedReadTokens": &raw.Cache.Read, "cachedWriteTokens": &raw.Cache.Write, "totalTokens": &total,

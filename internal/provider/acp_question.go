@@ -11,12 +11,11 @@ import (
 )
 
 type acpQuestions struct {
-	open         domain.OpenQuestion
-	tools        map[string]bool
-	commands     map[string]commandOperation
-	seen         map[string][sha256.Size]byte
-	request      *acpQuestion
-	claim, token string
+	open     domain.OpenQuestion
+	tools    map[string]bool
+	commands map[string]commandOperation
+	seen     map[string][sha256.Size]byte
+	request  *acpQuestion
 }
 
 type acpQuestion struct {
@@ -50,7 +49,7 @@ func rpcRequestID(id json.RawMessage) string {
 	return ""
 }
 
-func (a *acpConnection) nextFrame() (json.RawMessage, error) {
+func (a *acpDriver) nextFrame() (json.RawMessage, error) {
 	for a.questions.request != nil && a.questions.request.stage == "" {
 		var raw json.RawMessage
 		var ok bool
@@ -81,7 +80,7 @@ func (a *acpConnection) nextFrame() (json.RawMessage, error) {
 	return a.w.next(a.cancel)
 }
 
-func (a *acpConnection) formResult(id json.RawMessage, action string, content map[string]any) error {
+func (a *acpDriver) formResult(id json.RawMessage, action string, content map[string]any) error {
 	result := map[string]any{"action": action}
 	if content != nil {
 		result["content"] = content
@@ -111,7 +110,7 @@ func (q *acpQuestions) remember(frame acpFrame) (string, bool, error) {
 	return id, false, nil
 }
 
-func (a *acpConnection) openForm(frame acpFrame) error {
+func (a *acpDriver) openForm(frame acpFrame) error {
 	q := &a.questions
 	id, duplicate, err := q.remember(frame)
 	if err != nil || duplicate {
@@ -133,7 +132,7 @@ func (a *acpConnection) openForm(frame acpFrame) error {
 	if toolID != nil && (json.Unmarshal(toolID, &tool) != nil || tool == "" || !q.tools[tool]) {
 		return unsupported()
 	}
-	for _, secret := range []string{q.claim, q.token} {
+	for _, secret := range []string{a.claim, a.token} {
 		if secret != "" && (strings.Contains(session, secret) || bytes.Contains(frame.Params, []byte(secret))) {
 			return unsupported()
 		}
@@ -150,11 +149,8 @@ func (a *acpConnection) openForm(frame acpFrame) error {
 			return err
 		}
 	}
-	if !a.accepted {
-		if err := a.accept(); err != nil {
-			return err
-		}
-		a.accepted = true
+	if err := a.accept(); err != nil {
+		return err
 	}
 	question := domain.NativeQuestion{NativeSessionID: session, Text: form.message, Key: "acp:" + id}
 	if end, ok := a.w.ctx.Deadline(); ok {
@@ -180,7 +176,7 @@ func (a *acpConnection) openForm(frame acpFrame) error {
 	return nil
 }
 
-func (a *acpConnection) answerForm() error {
+func (a *acpDriver) answerForm() error {
 	req := a.questions.request
 	if a.w.ctx.Err() != nil {
 		return a.w.ctx.Err()
@@ -232,7 +228,7 @@ func (a *acpConnection) answerForm() error {
 	return nil
 }
 
-func (a *acpConnection) cancelForm(frame acpFrame) error {
+func (a *acpDriver) cancelForm(frame acpFrame) error {
 	req := a.questions.request
 	if req == nil {
 		return nil
@@ -251,7 +247,7 @@ func (a *acpConnection) cancelForm(frame acpFrame) error {
 	return nil
 }
 
-func (a *acpConnection) observeFormTool(kind string, rawID, rawName, rawKind, rawStatus, rawInput json.RawMessage) error {
+func (a *acpDriver) observeFormTool(kind string, rawID, rawName, rawKind, rawStatus, rawInput json.RawMessage) error {
 	q := &a.questions
 	if q.open == nil {
 		return nil
@@ -325,7 +321,7 @@ func (a *acpConnection) observeFormTool(kind string, rawID, rawName, rawKind, ra
 	return nil
 }
 
-func (a *acpConnection) resumeForm() error {
+func (a *acpDriver) resumeForm() error {
 	req := a.questions.request
 	if req == nil || req.stage != domain.NativeReceived || a.cancel == nil || cancelRequested(a.cancel) {
 		return nil

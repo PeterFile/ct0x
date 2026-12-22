@@ -670,35 +670,6 @@
     inset-inline-end: 44px;
   }
 }
-.ops-timeline {
-  list-style: none;
-  display: grid;
-  gap: 20px;
-  grid-template-columns: minmax(0, 1fr);
-  margin: 0;
-  padding-inline-start: 20px;
-}
-.ops-timeline li { position: relative; display: grid; gap: 4px; min-width: 0; }
-.ops-timeline li::before {
-  content: "";
-  position: absolute;
-  inset: 6px auto auto -20px;
-  border: 2px solid var(--color-muted);
-  border-radius: 50%;
-  width: 8px;
-  height: 8px;
-  background: var(--color-panel);
-}
-.ops-timeline li:not(:last-child)::after {
-  content: "";
-  position: absolute;
-  inset: 18px auto -22px -17px;
-  border-inline-start: 2px solid var(--color-rule-strong);
-}
-.ops-timeline li > p { white-space: pre-wrap; }
-.ops-timeline-meta { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
-.ops-timeline-meta :is(time, small:not(.ui-badge)) { font-size: var(--text-meta); }
-.ops-timeline summary { min-height: 28px; }
 .ws-global .ops:is([data-section=runs], [data-section=skills], [data-section=usage]) {
   max-width: var(--settings-width-wide);
 }

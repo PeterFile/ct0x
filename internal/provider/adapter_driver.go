@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -35,13 +36,12 @@ type AdapterDescriptor struct {
 	Args         []string
 	Env          []string
 	Transport    AdapterTransport
-	Capabilities domain.AdapterCapabilities
+	Capabilities domain.DriverCapabilities
+	ACP          ACPSpec
 	Timeout      time.Duration
 }
 
-func (d AdapterDescriptor) hasMCPToolRoute() bool {
-	return d.Transport == TransportACP && d.Capabilities.MCP
-}
+var compactExtension = regexp.MustCompile(`^_[a-zA-Z0-9][a-zA-Z0-9._-]*(/[a-zA-Z0-9][a-zA-Z0-9._-]*)*$`)
 
 type adapterDriver struct {
 	AdapterDescriptor
@@ -73,11 +73,10 @@ func (d *adapterDriver) install() domain.InstallState {
 
 func (d *adapterDriver) Spec() domain.DriverSpec {
 	spec := domain.DriverSpec{
-		ID: d.ID, DisplayName: d.ID, Transport: string(d.Transport),
-		Capabilities: domain.DriverCapabilities{
-			GatedLaunch: true, MCPToolRoute: d.hasMCPToolRoute(), Terminal: d.Transport == TransportPTY,
-		},
+		ID: d.ID, DisplayName: d.ID, Transport: string(d.Transport), Capabilities: d.Capabilities,
 	}
+	spec.Capabilities.GatedLaunch = true
+	spec.Capabilities.Terminal = d.Transport == TransportPTY
 	if p := d.production; p != nil {
 		if p.displayName != "" {
 			spec.DisplayName = p.displayName
@@ -156,8 +155,15 @@ func newAdapterDriver(d AdapterDescriptor, production *productionAdapter) (Agent
 	if d.Transport != TransportACP && d.Transport != TransportNonInteractive && (d.Transport != TransportPTY || production == nil) {
 		return nil, domain.Invalid
 	}
-	if d.Capabilities != (domain.AdapterCapabilities{MCP: d.hasMCPToolRoute()}) {
-		return nil, domain.Invalid
+	caps := d.Capabilities
+	if caps.Terminal && d.Transport != TransportPTY {
+		return nil, domain.Problem{Code: domain.Invalid, Message: "终端能力需要提供终端实现"}
+	}
+	if d.Transport != TransportACP && (caps.MCPToolRoute || caps.Resume || caps.Compact) {
+		return nil, domain.Problem{Code: domain.Invalid, Message: "所选传输协议未实现指定的适配器能力"}
+	}
+	if caps.Compact != (d.ACP.CompactMethod != "") || caps.Compact && !compactExtension.MatchString(d.ACP.CompactMethod) {
+		return nil, domain.Problem{Code: domain.Invalid, Message: "会话压缩需要在配置中指定有效的 ACP 扩展方法"}
 	}
 	d.Args, d.Env = slices.Clone(d.Args), slices.Clone(d.Env)
 	driver := &adapterDriver{
@@ -170,9 +176,16 @@ func newAdapterDriver(d AdapterDescriptor, production *productionAdapter) (Agent
 	}
 	if production != nil {
 		driver.bindProductionExecutable()
+		if production.openCode != nil {
+			driver.ACP = openCodeACPSpec(openCodeModelPrefix+production.openCode.id, d.Version)
+			driver.ACP.CompactMethod = d.ACP.CompactMethod
+		}
 	}
 	if d.Transport == TransportPTY {
 		return &terminalAdapterDriver{driver}, nil
+	}
+	if caps.Compact {
+		return &compactAdapterDriver{driver}, nil
 	}
 	return driver, nil
 }
@@ -203,7 +216,7 @@ func (d *adapterDriver) Cancel(ctx context.Context, id domain.ProcessIdentity, c
 		return domain.PreconditionFailed
 	}
 	defer d.mu.Unlock()
-	if run.claim != sha256.Sum256([]byte(claimToken)) {
+	if claimToken == "" || run.claim != sha256.Sum256([]byte(claimToken)) {
 		return domain.PreconditionFailed
 	}
 	if !cancelRequested(run.cancel) {
@@ -239,34 +252,40 @@ func cancelRequested(cancel <-chan struct{}) bool {
 	}
 }
 
+type compactAdapterDriver struct {
+	*adapterDriver
+}
+
+func (d *compactAdapterDriver) Compact(ctx context.Context, req domain.RunRequest) (domain.CompactionReceipt, error) {
+	req.Prompt, req.SystemPrompt = "", ""
+	receipt, err := d.execute(ctx, req, req.BindCompaction, true)
+	return compactionReceipt(req.NativeSessionID, receipt), err
+}
+
 func (d *adapterDriver) Run(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+	return d.execute(ctx, req, event, false)
+}
+
+func (d *adapterDriver) execute(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (domain.ExecutionReceipt, error) {
 	receipt := domain.ExecutionReceipt{State: domain.RunNotStarted}
 	if d.Transport == TransportPTY && !d.production.ptyAgent {
 		return receipt, domain.Problem{Code: domain.Unavailable, Message: "终端适配器只接受本地用户的人工终端操作"}
 	}
-	if req.SessionID == "" || req.ClaimToken == "" || req.Prompt == "" || event == nil || !filepath.IsAbs(req.CWD) ||
+	if !compact && (req.ClaimToken == "" || req.Prompt == "" || event == nil) || compact && req.NativeSessionID == "" ||
+		req.SessionID == "" || !filepath.IsAbs(req.CWD) || strings.ContainsRune(req.CWD, 0) ||
 		req.NativeScope != nil || req.WorktreeVolume != nil ||
 		(req.Trust != "" && req.Trust != domain.TrustedLocal) ||
 		(req.NetworkMode != "" && !req.NetworkMode.Valid()) {
 		return receipt, domain.Invalid
 	}
-	var mcp *acpMCPServer
-	if req.MCPURL != "" || req.MCPToken != "" {
-		binding, err := acpLoopbackMCP(req)
-		if err != nil {
-			return receipt, err
-		}
-		if d.hasMCPToolRoute() {
-			mcp = binding
-		}
+	if event == nil {
+		event = func(domain.ProviderEvent) error { return nil }
 	}
 	if d.Transport == TransportPTY {
 		return d.runPTYAgent(ctx, req, event)
 	}
-	var openCodeModel string
-	if d.production != nil && d.production.openCode != nil {
-		modelID := d.production.openCode.id
-		openCodeModel = openCodeModelPrefix + modelID
+	localModel := d.production != nil && d.production.openCode != nil
+	if localModel {
 		if req.ThinkingLevel != "" || !d.production.openCode.allows(req.Model) {
 			return receipt, domain.Problem{Code: domain.Invalid, Message: "OpenCode ACP 仅使用登记的本地模型"}
 		}
@@ -295,7 +314,7 @@ func (d *adapterDriver) Run(ctx context.Context, req domain.RunRequest, event fu
 	var launch *openCodeLaunch
 	var fence *sandboxFence
 	var err error
-	if openCodeModel != "" {
+	if localModel {
 		launch, err = prepareOpenCodeLaunch(ctx, d, req.OpenQuestion != nil)
 		if err != nil {
 			return receipt, err
@@ -307,13 +326,6 @@ func (d *adapterDriver) Run(ctx context.Context, req domain.RunRequest, event fu
 		cmd, req, cleanup, err = d.command(ctx, req)
 		if err != nil {
 			return receipt, err
-		}
-		if mcp != nil {
-			mcp, err = acpLoopbackMCP(req)
-			if err != nil {
-				cleanup()
-				return receipt, err
-			}
 		}
 		fence, err = attachPolicySandboxFence(cmd)
 		if err != nil {
@@ -330,6 +342,13 @@ func (d *adapterDriver) Run(ctx context.Context, req domain.RunRequest, event fu
 			cleanup()
 		}
 	}()
+	var mcp *acpMCPServer
+	if d.Capabilities.MCPToolRoute && (req.MCPURL != "" || req.MCPToken != "") {
+		mcp, err = acpLoopbackMCP(req)
+		if err != nil {
+			return receipt, err
+		}
+	}
 	run := &adapterExecution{claim: sha256.Sum256([]byte(req.ClaimToken)), cancel: make(chan struct{})}
 	w, err := startWire(ctx, cmd, func(e domain.ProviderEvent) error {
 		id := *e.Process
@@ -435,22 +454,12 @@ func (d *adapterDriver) Run(ctx context.Context, req domain.RunRequest, event fu
 		return event(e)
 	}}
 	var result adapterResult
-	var acp acpConnection
+	var acp *acpDriver
 	var onFrame func(json.RawMessage) error
-	hasClaim := func(value string) bool { return req.ClaimToken != "" && strings.Contains(value, req.ClaimToken) }
-	accept := func() error {
-		if nativeID.MatchString(acp.session) && !hasClaim(acp.session) {
-			receipt.NativeSessionID = acp.session
-		}
-		return acknowledge(&receipt, event)
-	}
 	if d.Transport == TransportACP {
-		acp = acpConnection{
-			w: w, cancel: run.cancel, accept: accept, openCodeModel: openCodeModel, expectedVersion: d.Version,
-			activity: &activity,
-		}
+		acp = newACPDriver(d.ACP, w, run.cancel, req, &activity, &receipt, event)
 		result, err = acp.run(req, mcp)
-		if result.accepted {
+		if result.accepted && !compact {
 			onFrame = acp.trailingFrame
 		}
 	} else {
@@ -469,6 +478,9 @@ func (d *adapterDriver) Run(ctx context.Context, req domain.RunRequest, event fu
 		cleanup()
 	}
 	receipt.State, receipt.Reason = domain.RunUnknown, "提供方未返回可核验的终态，需对账"
+	if compact && absent && acp != nil && !acp.compactionAttempted {
+		receipt.State, receipt.Reason = domain.RunNotStarted, "未能在原会话上发出压缩请求"
+	}
 	if ctx.Err() != nil {
 		return receipt, ctx.Err()
 	}
@@ -476,30 +488,32 @@ func (d *adapterDriver) Run(ctx context.Context, req domain.RunRequest, event fu
 		return receipt, activity.err
 	}
 	if !absent || result.state == "" || exitCode != result.exitCode {
+		if err != nil {
+			return receipt, err
+		}
 		return receipt, protocolError
 	}
 	if frameErr != nil {
 		return receipt, frameErr
 	}
-	if launch != nil && result.state == domain.RunSucceeded && !launch.delivered.Load() {
+	if launch != nil && !compact && result.state == domain.RunSucceeded && !launch.delivered.Load() {
 		return receipt, domain.Problem{Code: domain.Unavailable, Message: "OpenCode 未取得登记本地模型的完整流式回执"}
 	}
-	if result.accepted && receipt.AcceptedAt == nil {
-		if err := accept(); err != nil {
+	if acp != nil {
+		if err := acp.complete(result); err != nil {
 			return receipt, err
 		}
-	}
-	receipt.State, receipt.Text, receipt.Reason = result.state, result.text, result.reason
-	receipt.Usage = result.usage
-	if onFrame != nil {
-		receipt.Text = acp.text.String()
-		acp.recordPromptUsage(&receipt)
-		if window := acp.contextWindow; result.state == domain.RunSucceeded && window != nil &&
-			window.NativeSessionID == receipt.NativeSessionID && !hasClaim(window.Model) {
+	} else {
+		if result.accepted && receipt.AcceptedAt == nil {
+			if err := acknowledge(&receipt, event); err != nil {
+				return receipt, err
+			}
+		}
+		receipt.State, receipt.Text, receipt.Reason = result.state, result.text, result.reason
+		receipt.Usage = result.usage
+		if window := result.contextWindow; result.state == domain.RunSucceeded && window != nil && !strings.Contains(window.Model, req.ClaimToken) {
 			receipt.ContextWindow = window
 		}
-	} else if window := result.contextWindow; result.state == domain.RunSucceeded && window != nil && !hasClaim(window.Model) {
-		receipt.ContextWindow = window
 	}
 	if receipt.State != domain.RunNotStarted {
 		now := time.Now().UTC()
@@ -519,9 +533,6 @@ func (d *adapterDriver) Run(ctx context.Context, req domain.RunRequest, event fu
 				receipt.Provider.Outcome = domain.ModelResponse
 			}
 		}
-	}
-	if mcp != nil {
-		receipt.Text = strings.ReplaceAll(receipt.Text, req.MCPToken, "[已脱敏]")
 	}
 	return receipt, err
 }

@@ -43,7 +43,6 @@ func runACPQuestion(t *testing.T, enabled bool, answer domain.NativeAnswer, clai
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	run := &acpQuestionRun{input: make(chan json.RawMessage, 16), cancel: make(chan struct{}), ready: make(chan struct{}), opened: make(chan domain.NativeQuestion, 2), read: json.NewDecoder(r), finish: make(chan struct{}), stop: cancel}
 	t.Cleanup(func() { cancel(); r.Close(); w.Close() })
-	connection := acpConnection{w: &wire{ctx: ctx, input: w, incoming: run.input}, cancel: run.cancel, accept: func() error { run.accepted++; return nil }, activity: &activitySink{event: func(domain.ProviderEvent) error { return nil }}}
 	req := domain.RunRequest{CWD: t.TempDir(), Prompt: "请求导出", ClaimToken: fixtureClaim}
 	if enabled {
 		req.OpenQuestion = func(_ context.Context, q domain.NativeQuestion) (domain.NativePrompt, error) {
@@ -58,6 +57,14 @@ func runACPQuestion(t *testing.T, enabled bool, answer domain.NativeAnswer, clai
 				}, Close: func() { run.closed++ }}, nil
 		}
 	}
+	event := func(e domain.ProviderEvent) error {
+		if e.AcceptedAt != nil {
+			run.accepted++
+		}
+		return nil
+	}
+	conn := &wire{ctx: ctx, input: w, incoming: run.input}
+	connection := newACPDriver(ACPSpec{}, conn, run.cancel, req, &activitySink{event: event}, &domain.ExecutionReceipt{}, event)
 	go func() {
 		defer close(run.finish)
 		defer w.Close()
