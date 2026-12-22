@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Decision, Message, RunChanges } from "../../api/types";
 import { stubDialogMethods } from "../../test/dialog";
@@ -373,16 +373,19 @@ it("同条回复打开追踪与运行期间差异后，问题答案、中文草�
     if (pathname.endsWith("/changes")) return Response.json({ items: [observed] });
     return Response.json({ patch: "" });
   });
-  render(chat(0, question));
+  await act(async () => { render(chat(0, question)); });
   const summary = await screen.findByRole("button", { name: /文件有变更/ });
   const row = within(screen.getByRole("article"));
   expect(row.getByRole("button", { name: /2 个文件有变更.*运行期间观察到/ })).toBe(summary);
   const card = row.getByRole("form", { name: question.question.text });
   fireEvent.click(within(card).getByRole("radio", { name: "是" }));
   fireEvent.change(within(card).getByRole("textbox"), { target: { value: "保留中文表头" } });
-  fireEvent.click(await row.findByRole("button", { name: /查看追踪.*1 个步骤/ }));
+  const trace = await row.findByRole("button", { name: /查看追踪.*1 个步骤/ });
+  await act(async () => { fireEvent.click(trace); });
+  await act(() => vi.dynamicImportSettled());
   fireEvent.click(await screen.findByRole("button", { name: "关闭追踪" }));
   fireEvent.click(summary);
+  await act(() => vi.dynamicImportSettled());
   const dialog = within(await screen.findByRole("dialog", { name: "本次变更" }));
   expect(dialog.getByText(/运行前原目录已有改动/)).toBeVisible();
   fireEvent.click(dialog.getByRole("button", { name: /new.txt.*归属不确定/ }));
