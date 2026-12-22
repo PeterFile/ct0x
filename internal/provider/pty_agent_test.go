@@ -51,7 +51,7 @@ func TestRestrictedPTYAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtime := t.TempDir()
-	registry, err := NewProductionRegistry(New("", "", runtime), runtime, string(config))
+	registry, err := NewProductionRegistry(New(nil, runtime), runtime, string(config))
 	if err != nil {
 		t.Fatal(err)
 	}

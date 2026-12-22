@@ -28,7 +28,7 @@ func TestCodexLocalModelsAndEffort(t *testing.T) {
 		{"slug":"fixture-a","visibility":"list"},{"slug":"--invalid","visibility":"list"},
 		{"slug":"https://invalid.example/key","visibility":"list"},{"slug":"ignored","visibility":"none"}
 	]}`)
-	p := New("", fixture(t, "codex", "model-choice"), t.TempDir())
+	p := New(map[string]string{"codex": fixture(t, "codex", "model-choice")}, t.TempDir())
 	defer p.Close()
 	status, err := p.ProbeProvider(t.Context(), "codex")
 	if err != nil || len(status.Models) != 2 {

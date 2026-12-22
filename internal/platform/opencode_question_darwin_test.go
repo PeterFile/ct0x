@@ -107,7 +107,7 @@ func openCodeQuestionRoundTrip(t *testing.T, mode string) {
 		t.Fatal(err)
 	}
 
-	runner := openCodeQuestionRunner{provider.New("", "", t.TempDir())}
+	runner := openCodeQuestionRunner{provider.New(nil, t.TempDir())}
 	s, _ := prepareGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, runner))
 	f, owner := genericEvidenceMember(t, s, "opencode")
 	member := owner.MemberInput

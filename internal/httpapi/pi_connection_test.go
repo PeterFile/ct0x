@@ -740,7 +740,7 @@ func (f piConnectionFixture) open(t *testing.T, useRegistry bool) (*http.Server,
 func (f piConnectionFixture) openConfigured(t *testing.T, useRegistry bool, configuredPath string) (*http.Server, domain.Provider, func()) {
 	t.Helper()
 	data := filepath.Join(f.root, "data")
-	native := provider.New(configuredPath, filepath.Join(f.root, "missing-codex"), filepath.Join(data, "providers"))
+	native := provider.New(map[string]string{"pi": configuredPath, "codex": filepath.Join(f.root, "missing-codex")}, filepath.Join(data, "providers"))
 	var adapter interface {
 		domain.Provider
 		Close() error

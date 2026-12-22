@@ -70,19 +70,21 @@ func NewProductionRegistry(base domain.Provider, runtimeDir, config string) (*Re
 	if !filepath.IsAbs(runtimeDir) {
 		return nil, domain.Invalid
 	}
-	if config == "" {
-		registry, err := NewRegistry(base)
-		if err == nil {
-			registry.productionRoot = runtimeDir
-		}
-		return registry, err
-	}
 	if len(config) > maxProductionAdapterConfig {
 		return nil, domain.Invalid
 	}
+	var paths map[string]string
+	if native, ok := base.(*Provider); ok {
+		if native == nil {
+			return nil, domain.Invalid
+		}
+		paths = native.paths
+	}
 	var entries []json.RawMessage
-	if err := json.Unmarshal([]byte(config), &entries); err != nil || entries == nil || len(entries) > maxProductionAdapters {
-		return nil, domain.Invalid
+	if config != "" {
+		if err := json.Unmarshal([]byte(config), &entries); err != nil || entries == nil || len(entries) > maxProductionAdapters {
+			return nil, domain.Invalid
+		}
 	}
 	descriptors := make([]AdapterDescriptor, 0, len(entries))
 	policies := make(map[string]productionAdapter, len(entries))
@@ -97,6 +99,9 @@ func NewProductionRegistry(base domain.Provider, runtimeDir, config string) (*Re
 			"workspace": &allowWorkspace, "mcp": &allowMCP, "network": &allowNetwork,
 		}, false); err != nil {
 			return nil, domain.Invalid
+		}
+		if path, ok := paths[descriptor.ID]; ok {
+			descriptor.Path = path
 		}
 		if !filepath.IsAbs(descriptor.Path) || strings.ContainsRune(descriptor.Path, '\x00') {
 			return nil, domain.Invalid
@@ -162,6 +167,13 @@ func NewProductionRegistry(base domain.Provider, runtimeDir, config string) (*Re
 		descriptor.Timeout, descriptor.NoAccount = offlineAdapterTimeout, true
 		policies[descriptor.ID] = policy
 		descriptors = append(descriptors, descriptor)
+	}
+	for id := range paths {
+		if _, configured := policies[id]; !configured {
+			if _, builtin := managedCLIByID(id); !builtin {
+				return nil, domain.Problem{Code: domain.Invalid, Message: "--provider-path 指定了未注册的服务商 " + id}
+			}
+		}
 	}
 	r, err := newRegistry(base, true, descriptors...)
 	if err != nil {

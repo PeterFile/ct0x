@@ -21,7 +21,7 @@ func TestRegistryRejectsReservedProviderIDsWithoutProbing(t *testing.T) {
 	script := fmt.Sprintf("#!/bin/sh\n: > %q\n", marker)
 	pi := packageFixture(t, "pi", script)
 	codex := packageFixture(t, "codex", script)
-	native := New(pi, codex, filepath.Join(root, "runtime"))
+	native := New(map[string]string{"pi": pi, "codex": codex}, filepath.Join(root, "runtime"))
 	path := filepath.Join(root, "descriptor")
 	if err := os.WriteFile(path, []byte(script), 0700); err != nil {
 		t.Fatal(err)
@@ -51,7 +51,7 @@ func TestRegistryRejectsReservedProviderIDsWithoutProbing(t *testing.T) {
 
 func TestRegistryGatesLaunchForSelectedRoute(t *testing.T) {
 	root := t.TempDir()
-	native := New("", "", root)
+	native := New(nil, root)
 	acp := AdapterDescriptor{ID: "offline-acp", Path: filepath.Join(root, "acp"), Transport: TransportACP, Timeout: time.Second}
 	nonInteractive := AdapterDescriptor{ID: "offline-command", Path: filepath.Join(root, "command"), Transport: TransportNonInteractive, Timeout: time.Second}
 	for _, tc := range []struct {
@@ -78,7 +78,7 @@ func TestRegistryGatesLaunchForSelectedRoute(t *testing.T) {
 
 func TestRetiredNativeExecutionRejectsWorktreeVolume(t *testing.T) {
 	root := t.TempDir()
-	native := New("", "", root)
+	native := New(nil, root)
 	adapter := AdapterDescriptor{ID: "offline-acp", Path: filepath.Join(root, "acp"), Transport: TransportACP, Timeout: time.Second}
 	registry, err := NewRegistry(native, adapter)
 	if err != nil {

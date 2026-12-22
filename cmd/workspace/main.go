@@ -47,7 +47,7 @@ func run(ctx context.Context, args []string, output io.Writer) (err error) {
 		return fmt.Errorf("启动已取消：%w", err)
 	}
 	providerDir := filepath.Join(cfg.dataDir, "providers")
-	base := provider.New(cfg.piPath, cfg.codexPath, providerDir)
+	base := provider.New(cfg.providerPaths, providerDir)
 	adapter, err := provider.NewProductionRegistry(base, filepath.Join(providerDir, "offline"), os.Getenv("AW_PROVIDER_ADAPTERS"))
 	if err != nil {
 		return fmt.Errorf("适配器启动配置无效：%w", err)

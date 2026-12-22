@@ -32,7 +32,7 @@ func TestPiProbeUsesConfiguredModelWithoutHostAuthWrites(t *testing.T) {
 			auth := filepath.Join(host, "auth.json")
 			before := probeFileStat(t, auth)
 			hostBefore := probeFileStat(t, host)
-			p := New(path, "", t.TempDir())
+			p := New(map[string]string{"pi": path}, t.TempDir())
 			status, err := p.ProbeProvider(context.Background(), "pi")
 			if err != nil || status.Install != domain.InstallPresent || !status.Capabilities.Resume ||
 				status.Capabilities.AppendInput || status.Connectivity != domain.ConnectivityUnchecked || status.Account != tc.want {
@@ -109,7 +109,7 @@ func TestPiProbeExitFixture(t *testing.T) {
 	if path == "" {
 		return
 	}
-	p := New(path, "", os.Getenv("TMPDIR"))
+	p := New(map[string]string{"pi": path}, os.Getenv("TMPDIR"))
 	_, err := p.ProbeProvider(context.Background(), "pi")
 	if err != nil {
 		t.Fatal(err)
@@ -238,7 +238,7 @@ func TestPiRunAccountProbeCannotWriteHardlinkedAuth(t *testing.T) {
 	auth := filepath.Join(host, "auth.json")
 	before, hostBefore := probeFileStat(t, auth), probeFileStat(t, host)
 
-	p := New(path, "", runtimeDir)
+	p := New(map[string]string{"pi": path}, runtimeDir)
 	t.Cleanup(func() {
 		if err := p.Close(); err != nil {
 			t.Error(err)

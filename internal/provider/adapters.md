@@ -7,6 +7,8 @@ export AW_PROVIDER_ADAPTERS='[{"id":"offline-review","path":"/absolute/path/to/a
 workspace
 ```
 
+启动时可用 `--provider-path <id>=<path>` 指定可执行文件的绝对路径。每个已登记的服务商可指定一次。内置 CLI 优先使用工作台中已保存的安装选择，其次使用命令行路径，最后才自动查找。外部适配器的命令行路径覆盖登记的 `path`，已配置的 `sha256` 仍须与实际文件一致。
+
 Linux amd64 的 OpenCode 本地模型需要先启动支持工具调用的流式模型服务。
 
 ```sh

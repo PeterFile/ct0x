@@ -195,7 +195,7 @@ func runDarwinInstalledModel(t *testing.T, reply darwinModelFixtureReply, mode s
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 
-	p := New("", executable, base)
+	p := New(map[string]string{"codex": executable}, base)
 	host, err := p.messageRouteHost(ctx)
 	if err != nil {
 		t.Fatalf("bind fixed executable and synthetic credentials: %v", err)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"maps"
 	"net"
 	"net/url"
 	"os"
@@ -19,27 +20,28 @@ import (
 )
 
 type Provider struct {
-	piPath, codexPath, runtimeDir string
-	bindingMu                     sync.Mutex
-	bindings                      map[executableKey]*executableBinding
-	observed                      map[string]*executableBinding
-	choices                       map[string]domain.ProviderChoice
-	piModel                       domain.PiModel
-	piRouteBinding                *executableBinding
-	piRoute                       *domain.PiRouteObservation
-	runMu                         sync.Mutex
-	codexRuns                     map[domain.ID]*codexRun
-	piRuns                        map[domain.ID]*piRun
-	managedRuns                   map[domain.ProcessIdentity]*adapterExecution
-	closed                        bool
-	claudeCacheMu                 sync.Mutex
-	claudeCacheKeyRejected        map[string]bool
+	paths                  map[string]string
+	runtimeDir             string
+	bindingMu              sync.Mutex
+	bindings               map[executableKey]*executableBinding
+	observed               map[string]*executableBinding
+	choices                map[string]domain.ProviderChoice
+	piModel                domain.PiModel
+	piRouteBinding         *executableBinding
+	piRoute                *domain.PiRouteObservation
+	runMu                  sync.Mutex
+	codexRuns              map[domain.ID]*codexRun
+	piRuns                 map[domain.ID]*piRun
+	managedRuns            map[domain.ProcessIdentity]*adapterExecution
+	closed                 bool
+	claudeCacheMu          sync.Mutex
+	claudeCacheKeyRejected map[string]bool
 }
 
 var _ domain.GatedLaunchProvider = (*Provider)(nil)
 
-func New(piPath, codexPath, runtimeDir string) *Provider {
-	return &Provider{piPath: piPath, codexPath: codexPath, runtimeDir: runtimeDir,
+func New(paths map[string]string, runtimeDir string) *Provider {
+	return &Provider{paths: maps.Clone(paths), runtimeDir: runtimeDir,
 		codexRuns: make(map[domain.ID]*codexRun), piRuns: make(map[domain.ID]*piRun),
 		managedRuns: make(map[domain.ProcessIdentity]*adapterExecution)}
 }
