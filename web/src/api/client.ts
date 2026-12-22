@@ -1,6 +1,6 @@
 import type {
   AgentProfile, Attachment, Attempt, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
-  ExperienceInput, ProjectExperience, ProviderBinary, RetireExperienceInput, Scope,
+  ExperienceInput, PiModel, ProjectExperience, ProviderBinary, RetireExperienceInput, Scope,
   ScopeDeleteReceipt, Session, ShareExperienceInput, SkillInput, SkillSnapshot, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
   WorktreeApplyInput, WorktreeApplyResult,
 } from "./types";
@@ -139,6 +139,15 @@ function checkSelectionReceipt(write: Write, result: unknown) {
   if (typeof choice?.path !== "string" || !receipt || receipt.path !== choice.path ||
     (receipt.version ?? "") !== (choice.version ?? "")) {
     throw new ApiError(0, { code: "unavailable", message: "运行器回执与原版本或路径不符，请在「写入待确认」核对原请求。" });
+  }
+}
+
+function checkPiReceipt(write: Write, result: unknown) {
+  if (write.method !== "POST" || write.path !== api + "/providers/pi/connection") return;
+  const choice = write.body as Partial<PiModel> | undefined;
+  const model = result as PiModel | undefined;
+  if (!choice || !model || model.provider !== (choice.provider ?? "") || model.model !== (choice.model ?? "")) {
+    throw new ApiError(0, { code: "unavailable", message: "Pi 回执与提交的厂商或模型不符，请在「写入待确认」核对原请求。" });
   }
 }
 
@@ -364,6 +373,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   const result = fetchJSON<T>(path, { ...write, signal }).then(value => {
     checkSelectionReceipt(write, value);
     checkReprobeReceipt(write, value);
+    checkPiReceipt(write, value);
     checkDeleteReceipt(write, value);
     checkApplyReceipt(write, value);
     checkCollaborationReceipt(write, value);

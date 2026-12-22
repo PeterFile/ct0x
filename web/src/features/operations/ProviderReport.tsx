@@ -106,7 +106,7 @@ export function ProviderSummary({ status, description, website }: {
         ["当前模型", piModelRef(resolved)],
         ["最近实际模型", piModelRef(last?.pi_model)],
         ["最近模型回执", recorded(last?.observed_at)],
-        ["Pi 默认模型", piModelRef(status.pi_default_model)],
+        ["Pi 默认模型", status.pi_model || status.install === "installed" ? undefined : piModelRef(status.pi_default_model)],
       ]} />}
     </div>
   </>;
