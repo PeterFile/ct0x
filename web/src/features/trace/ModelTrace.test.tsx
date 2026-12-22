@@ -46,6 +46,28 @@ async function open(read: () => Promise<RunTrace>, detail: object = receipt) {
   return { section, refresh: (revision: number) => rerender(view(revision)), request };
 }
 
+it.each([true, false])("成员直达只有模型点的运行，按所选轮次核实可用时刻 %s", async valid => {
+  const request = vi.fn(async (path: string) => {
+    if (path === root + "/turn/trace") return { ...graph, runs: [{ ...sample,
+      usage_calls: sample.usage_calls!.map(call => valid ? call : { ...call, time: "invalid" }) }] };
+    if (path === root + "/turn") return { ...item, receipt: { ...receipt, phases: [], tools: [] } };
+    return { items: [item] };
+  });
+  render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest}
+    focusedRun={{ id: item.id, member: item.member_id, name: item.member_name, target: "timeline" }} />);
+  const timeline = await screen.findByRole("heading", { name: "运行时间线" });
+  if (valid) {
+    const dialog = await screen.findByRole("dialog", { name: "追踪" });
+    expect(within(dialog).getByText("模型调用").nextElementSibling).toHaveTextContent("2");
+    fireEvent.click(within(dialog).getByRole("button", { name: "关闭追踪" }));
+  } else {
+    expect(await screen.findByRole("button", { name: "查看追踪" })).toBeVisible();
+  }
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(timeline).toHaveFocus();
+  expect(request.mock.calls.filter(([path]) => path.endsWith("/trace"))).toHaveLength(1);
+});
+
 it("只有一轮且详情没有成员名时，仍显示清单与追踪中一致的姓名", async () => {
   const request = vi.fn(async (path: string) => {
     if (path === root + "/turn/trace") return graph;
