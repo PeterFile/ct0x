@@ -123,7 +123,10 @@ func TestPeerDiscussionSeparatesCoordinationFromOpinions(t *testing.T) {
 			nextRun(t, f.p)
 			first := takeBudgetedDiscussionRuns(t, ready, f.scope, a)[a.ID]
 			first.finish <- tc.body
-			run := waitForContextRun(t, f, f.scope, a.ID, source.ID)
+			run := awaitProjectReceipt(t, f, first.id.TurnID)
+			if run.Scope != f.scope || run.MemberID != a.ID || run.Trigger == nil || run.Trigger.ID != source.ID || run.State != domain.RunSucceeded {
+				t.Fatal("讨论回执未对应当前成员和本轮消息，或执行未成功")
+			}
 			if tc.want == "" {
 				if run.Reply != nil || run.ReplyMessageID != "" {
 					t.Fatalf("无观点仍然发言 %+v", run.Reply)

@@ -7,6 +7,7 @@ import { useQuery } from "../../api/queries";
 import type { Decision, Member, MemberWorkItem, Page } from "../../api/types";
 import { formatDateTime, formatShortDateTime, statusTone } from "../../ui/format";
 import { statuses } from "../chat/liveStatus";
+import { questionSummary } from "../inbox/inboxData";
 import { taskStates } from "../operations/task-status";
 import { AvatarEditor } from "./AvatarEditor";
 import { decisionMember, runAction, useMemberActivity } from "./MemberActivity";
@@ -90,10 +91,11 @@ function WorkRows({ rows, member, context, close }: {
 }
 
 function questionTitle(context: WorkContext, questions: readonly Decision[], question: Decision) {
-  const same = questions.filter(item => item.question.text === question.question.text);
+  const title = questionSummary(question.question);
+  const same = questions.filter(item => questionSummary(item.question) === title);
   const source = context.questionSource?.(question) || question.channel_name || "频道";
   const repeat = same.some(item => item !== question && context.questionSource?.(item) === context.questionSource?.(question));
-  return <span>{question.question.text}{same.length > 1 && <small>{source}{repeat && " · " + (same.indexOf(question) + 1)}</small>}</span>;
+  return <span>{title}{same.length > 1 && <small>{source}{repeat && " · " + (same.indexOf(question) + 1)}</small>}</span>;
 }
 
 function ProfileAvatarButton({ id, name, children }: { id: string; name: string; children: ReactNode }) {

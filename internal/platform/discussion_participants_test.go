@@ -24,7 +24,7 @@ func TestDiscussionInvitesFourPeersAndContinuesAmongParticipants(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.message(t, domain.MessageInput{Content: "改动接口的风险有哪些？"}, key("topic"))
-	run := takeBudgetedDiscussionRuns(t, ready, scope, lead)[lead.ID]
+	run := takeDispatchedDiscussionRuns(t, f, ready, lead)[lead.ID]
 	const discarded = "超额邀请不能部分送达"
 	if _, err := budgetedDiscussionPost(f, run.id, "too many", discarded, a.ID, b.ID, c.ID, d.ID, extra.ID); !errors.Is(err, domain.Invalid) {
 		t.Fatalf("一次邀请五人应退回给接话人，收到 %v", err)
@@ -37,7 +37,7 @@ func TestDiscussionInvitesFourPeersAndContinuesAmongParticipants(t *testing.T) {
 	if replay := invite(); replay.Message.ID != opening.Message.ID {
 		t.Fatal("重试产生了另一条邀请")
 	}
-	peers := takeBudgetedDiscussionRuns(t, ready, scope, a, b, c, d)
+	peers := takeDispatchedDiscussionRuns(t, f, ready, a, b, c, d)
 	run.finish <- ""
 	if _, err := budgetedDiscussionPost(f, peers[d.ID].id, "sixth", discarded, lead.ID, extra.ID); !errors.Is(err, domain.Invalid) {
 		t.Fatalf("满员后邀请新人应失败，收到 %v", err)
@@ -45,11 +45,16 @@ func TestDiscussionInvitesFourPeersAndContinuesAmongParticipants(t *testing.T) {
 	response := mustBudgetedDiscussionPost(t, f, peers[d.ID], "question", "保留两个版本会增加运维成本，旧版多久能下线？", lead.ID)
 	checkBudgetedDiscussionAudience(t, response, lead.ID)
 	peers[d.ID].finish <- ""
-	leader := takeBudgetedDiscussionRuns(t, ready, scope, lead)[lead.ID]
-	leader.finish <- "建议保留一个版本周期。"
+	leader := takeDispatchedDiscussionRuns(t, f, ready, lead)[lead.ID]
+	const conclusion = "建议保留一个版本周期。"
+	leader.finish <- conclusion
 	peers[a.ID].finish <- "客户端可以在一个周期内切换。"
 	peers[b.ID].finish <- "服务端可同时支持两个版本。"
 	peers[c.ID].finish <- "模块边界不需要调整。"
+	continued := awaitProjectReceipt(t, f, leader.id.TurnID)
+	if continued.ID == run.id.TurnID || continued.MemberID != lead.ID || continued.State != domain.RunSucceeded || continued.Receipt.Text != conclusion {
+		t.Fatal("接话人没有在新轮次完成答复")
+	}
 	awaitBudgetedDiscussionLedger(t, f, opening.Message, 5)
 	page, err := f.s.History(f.ctx, scope, domain.HistoryQuery{Text: discarded})
 	if err != nil || len(page.Items) != 0 {
@@ -65,7 +70,7 @@ func TestDiscussionSharesLastSeatAcrossConcurrentBranchesAfterRestart(t *testing
 	d := f.member(t, "第四位", domain.Permanent)
 	e := f.member(t, "候选甲", domain.Permanent)
 	g := f.member(t, "候选乙", domain.Permanent)
-	scope := budgetedDiscussionChannel(t, f, 8)
+	budgetedDiscussionChannel(t, f, 8)
 	root := f.routedMessage(t, domain.MessageInput{Content: "请评估各个方案", RecipientMemberIDs: []domain.ID{a.ID, b.ID, c.ID, d.ID}}, key("group"), fixtureRouteSpec{})
 	checkBudgetedDiscussionAudience(t, root, a.ID, b.ID, c.ID, d.ID)
 	f.serviceConfig.MaxActive = 4
@@ -74,7 +79,7 @@ func TestDiscussionSharesLastSeatAcrossConcurrentBranchesAfterRestart(t *testing
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	peers := takeBudgetedDiscussionRuns(t, ready, scope, a, b, c, d)
+	peers := takeDispatchedDiscussionRuns(t, f, ready, a, b, c, d)
 	type reply struct {
 		post   domain.MessageResult
 		err    error
@@ -109,7 +114,7 @@ func TestDiscussionSharesLastSeatAcrossConcurrentBranchesAfterRestart(t *testing
 	for _, run := range peers {
 		run.finish <- ""
 	}
-	takeBudgetedDiscussionRuns(t, ready, scope, winner)[winner.ID].finish <- "替代方案需要迁移所有历史数据。"
+	takeDispatchedDiscussionRuns(t, f, ready, winner)[winner.ID].finish <- "替代方案需要迁移所有历史数据。"
 	awaitBudgetedDiscussionLedger(t, f, root.Message, 5)
 }
 
