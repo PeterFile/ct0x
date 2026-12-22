@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 
 	"agentworkspace/internal/domain"
 )
@@ -32,6 +34,9 @@ func (r *DriverRegistry) execution(ctx context.Context, req *domain.RunRequest) 
 		}
 	}
 	if req.MCPURL != "" || req.MCPToken != "" {
+		if req.MCPToken != "" && strings.Contains(req.NativeSessionID, req.MCPToken) {
+			return nil, domain.Invalid
+		}
 		if _, err := memberMCPBinding(req.MCPURL, req.MCPToken); err != nil {
 			return nil, err
 		}
@@ -61,9 +66,20 @@ func (r *DriverRegistry) Run(ctx context.Context, req domain.RunRequest, event f
 	if token != "" {
 		out.Text = redactDriverText(out.Text, token)
 		out.Reason = redactDriverText(out.Reason, token)
-		if strings.Contains(out.NativeSessionID, token) {
-			out.NativeSessionID = ""
+		out.NativeSessionID = safeIdentifier(out.NativeSessionID, token)
+		out.Accounting = redactAccounting(out.Accounting, token)
+		if w := out.ContextWindow; w != nil && (strings.Contains(w.NativeSessionID, token) || strings.Contains(w.Generation, token) || strings.Contains(w.Model, token) || strings.Contains(string(w.Basis), token)) {
+			out.ContextWindow = nil
 		}
+		out.UsageCalls = slices.Clone(out.UsageCalls)
+		for i := range out.UsageCalls {
+			call := &out.UsageCalls[i]
+			call.Model = safeIdentifier(call.Model, token)
+			if strings.Contains(string(call.CostBasis), token) {
+				call.CostBasis = domain.UsageUnknown
+			}
+		}
+		out.Tools = slices.Clone(out.Tools)
 		for i := range out.Tools {
 			out.Tools[i].Name = redactDriverText(out.Tools[i].Name, token)
 			out.Tools[i].Summary = redactDriverText(out.Tools[i].Summary, token)
@@ -73,7 +89,7 @@ func (r *DriverRegistry) Run(ctx context.Context, req domain.RunRequest, event f
 }
 
 func (r *DriverRegistry) Compact(ctx context.Context, req domain.RunRequest) (domain.CompactionReceipt, error) {
-	initial := domain.CompactionReceipt{State: domain.CompactionFailed, NativeSessionID: req.NativeSessionID}
+	initial := domain.CompactionReceipt{State: domain.CompactionFailed, NativeSessionID: safeIdentifier(req.NativeSessionID, req.MCPToken)}
 	token := req.MCPToken
 	d, err := r.execution(ctx, &req)
 	if err != nil {
@@ -90,7 +106,31 @@ func (r *DriverRegistry) Compact(ctx context.Context, req domain.RunRequest) (do
 	req.BindCompaction = redactedDriverEvents(req.BindCompaction, token)
 	out, err := d.compactor.Compact(ctx, req)
 	out.Reason = redactDriverText(out.Reason, token)
+	out.NativeSessionID = safeIdentifier(out.NativeSessionID, token)
+	out.Accounting = redactAccounting(out.Accounting, token)
 	return out, redactDriverError(err, token)
+}
+
+func safeIdentifier(value, token string) string {
+	if token != "" && strings.Contains(value, token) {
+		return ""
+	}
+	return value
+}
+
+func redactAccounting(a *domain.InferenceAccounting, token string) *domain.InferenceAccounting {
+	if a == nil || token == "" {
+		return a
+	}
+	contains := func(id string) bool { return strings.Contains(id, token) }
+	clean := *a
+	if slices.ContainsFunc(a.ResponseIDs, contains) {
+		clean.ResponseIDs = slices.DeleteFunc(slices.Clone(a.ResponseIDs), contains)
+	}
+	if c := a.Cost; c != nil && (contains(c.Amount) || contains(c.Currency) || contains(string(c.Basis))) {
+		clean.Cost = nil
+	}
+	return &clean
 }
 
 func redactDriverText(value, token string) string {
@@ -115,13 +155,15 @@ func redactedDriverEvents(next func(domain.ProviderEvent) error, token string) f
 	if next == nil || token == "" {
 		return next
 	}
+	var mu sync.Mutex
+	var redaction activityRedaction
 	return func(e domain.ProviderEvent) error {
-		if strings.Contains(e.NativeSessionID, token) {
-			e.NativeSessionID = ""
-		}
+		e.NativeSessionID = safeIdentifier(e.NativeSessionID, token)
 		if e.Activity != nil {
 			activity := *e.Activity
-			activity.Text = redactDriverText(activity.Text, token)
+			mu.Lock()
+			defer mu.Unlock()
+			redaction.apply(&activity, token)
 			if activity.Tool != nil {
 				tool := *activity.Tool
 				tool.Name = redactDriverText(tool.Name, token)
