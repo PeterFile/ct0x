@@ -291,7 +291,7 @@ func assertGenericEvidenceIsolated(t *testing.T, root string, d provider.Adapter
 	version, path, transport := d, d, d
 	version.Version = "2.0.0"
 	path.Path = otherPath
-	transport.Transport, transport.Capabilities = provider.TransportNonInteractive, domain.AdapterCapabilities{}
+	transport.Transport, transport.Capabilities = provider.TransportNonInteractive, domain.DriverCapabilities{}
 	for _, next := range []provider.AdapterDescriptor{version, path, transport} {
 		s, closeService := openGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, next))
 		got := readProviderStatus(t, s)
@@ -436,7 +436,7 @@ func genericEvidenceDescriptor(t *testing.T, root, mode string, transport provid
 	return provider.AdapterDescriptor{ID: "offline-fixture", Path: path, Version: "1.0.0", Transport: transport,
 		Args: []string{"-test.run=^TestGenericEvidenceFixtureProcess$"}, Timeout: 5 * time.Second,
 		Env:          []string{"HOME=" + root, "TMPDIR=" + root, "GORACE=atexit_sleep_ms=0", "AW_GENERIC_EVIDENCE_FIXTURE=" + mode},
-		Capabilities: domain.AdapterCapabilities{MCP: transport == provider.TransportACP}}
+		Capabilities: domain.DriverCapabilities{MCPToolRoute: transport == provider.TransportACP}}
 }
 
 func openGenericEvidenceService(t *testing.T, root string, registry *provider.DriverRegistry, routers ...platform.MessageRouter) (*platform.Service, func()) {

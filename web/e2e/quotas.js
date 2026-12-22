@@ -1,6 +1,6 @@
 async page => {
   const button = name => page.getByRole("button", { name, exact: true });
-  const target = { provider_id: "codex", account_id: "" };
+  const target = { provider_id: "meter", account_id: "" };
   const current = {
     ...target, auth_revision: 0, default: true, paused: false, stale: false, status: "ok", plan: "pro",
     updated_at: new Date().toISOString(), balance: { amount: 120, unit: "credits" },
@@ -16,18 +16,24 @@ async page => {
     }, { ...target, provider_id: "pi", status: "unsupported", default: true }],
     alerts: [{ ...target, id: "warning", key: "five_hour", threshold: 80, used_percent: 82 }],
   };
+  await page.route("**/api/v1/providers", route => route.fulfill({ json: [
+    { id: "meter", display_name: "额度助手", capabilities: { quota: true } },
+    { id: "claude", display_name: "Claude Code", capabilities: { quota: true } },
+    { id: "pi", display_name: "Pi", capabilities: { accounts: true },
+      account_spec: { home_env_var: "FIXTURE_HOME", credential_file: "session.local", login_command_template: "fixture login" } },
+  ] }));
   await page.route("**/api/v1/me/quotas**", route => {
     const request = route.request();
     if (request.method() === "PUT") Object.assign(report, request.postDataJSON());
     if (request.url().endsWith("/dismiss") && request.postDataJSON().id === "warning") report.alerts = [];
-    if (request.url().endsWith("/refresh") && request.postDataJSON().provider_id === "codex") current.balance.amount = 119;
+    if (request.url().endsWith("/refresh") && request.postDataJSON().provider_id === "meter") current.balance.amount = 119;
     return route.fulfill({ json: report });
   });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.reload();
   const shortcut = button("查看账号与额度，1 条提醒");
   await shortcut.waitFor();
-  if (!(await shortcut.innerText()).includes("5h 18% 周 68%")) throw Error("侧栏摘要没有显示本机额度");
+  await shortcut.getByText("额度助手 5h 18% 周 68%").waitFor();
   await page.screenshot({ path: "quota-sidebar.png" });
   await shortcut.click();
   const settings = page.locator("#workspace-page");
@@ -38,9 +44,10 @@ async page => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: "quota-mobile.png" });
   if (await settings.evaluate(el => el.scrollWidth > el.clientWidth + 1)) throw Error("额度页面横向溢出");
-  await button("关闭Codex · 本机配置 · 5 小时提醒").click();
+  if (await button("添加 额度助手 账号").count() || await button("刷新Pi · 本机配置额度").count()) throw Error("混用了账号与额度能力");
+  await button("关闭额度助手 · 本机配置 · 5 小时提醒").click();
   await settings.getByText(/达到 80% 提醒线/).waitFor({ state: "detached" });
-  await button("刷新Codex · 本机配置额度").click();
+  await button("刷新额度助手 · 本机配置额度").click();
   await settings.getByText(/余额 119 积分/).waitFor();
   await settings.getByRole("spinbutton").fill("78");
   await settings.getByLabel("自动监控额度").uncheck();
