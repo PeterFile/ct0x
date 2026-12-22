@@ -225,14 +225,15 @@ it("同文预览没有消息编号时仍可打开最近消息，未确认与未�
   expect(toggle).toHaveAccessibleDescription("其中 1 项待确认");
   expect(screen.queryByText("其中 1 项答复待确认")).toBeNull();
   expect(open).not.toHaveTextContent("保留分组吗？");
-  const original = button("整理目录，最近消息与参与者");
+  const original = button("整理目录，最近消息与发言人");
+  expect(original).toHaveAccessibleDescription(/最近发言人 小林、你 · 最近消息 2026/);
   fireEvent.click(original);
   expect(screen.getByText(/最近消息 2026/)).toBeVisible();
-  expect(screen.getByText("近期发言者")).toBeVisible();
+  expect(screen.getByText("按最近 6 条发言")).toBeVisible();
   expect(screen.getByText("你")).toBeVisible();
   fireEvent.keyDown(original, { key: "Escape" });
   expect(original).toHaveFocus();
-  expect(screen.queryByText("近期发言者")).toBeNull();
+  expect(screen.queryByText("按最近 6 条发言")).toBeNull();
   fireEvent.click(toggle);
   expect(open).toHaveTextContent("保留分组吗？");
   view.rerender(<Subareas context={{ ...context, readOnly: true }} onBrowse={vi.fn()} />);
@@ -471,4 +472,22 @@ it("整页栏、子区弹窗和右侧分栏顶栏提供视图切换与更多操�
   expect(onViewChange).toHaveBeenLastCalledWith("split");
   trigger.rerender(<Subareas context={{ ...context, view: "split" }} onBrowse={vi.fn()} />);
   expect(within(screen.getByRole("dialog", { name: "子区" })).getByRole("button", { name: /右侧分栏/ })).toHaveAttribute("aria-pressed", "true");
+});
+
+it("最近 6 条发言按作者去重，余下两位展开后各自列名", () => {
+  const preview = { sender_id: "m", excerpt: "", created_at: now, recent_senders: ["m", "user", "a", "b", "c", "d", "m"] };
+  const members = ["m", "a", "b", "c", "d"].map(id => ({ ...scope, id, name: "成员" + id, status: "active" })) as SubareaContext["members"];
+  const context: SubareaContext = {
+    path, readOnly: false, tasks: [{ ...task, preview } as Task], members,
+    questions: [], receipts: [], unread: new Map(), onAnswer: vi.fn(), onOpen: vi.fn(), onRefresh: vi.fn(),
+  };
+  render(<Subareas context={context} onBrowse={vi.fn()} />);
+  fireEvent.click(button("子区"));
+  const authors = button("整理目录，最近发言人");
+  expect(authors).toHaveAccessibleDescription(/成员m、你、成员a、成员b，另 2 位/);
+  expect(button(/整理目录.*成员m.*附件/)).toBeVisible();
+  fireEvent.click(authors);
+  const list = within(screen.getByRole("group", { name: "最近发言人" }));
+  for (const name of ["成员m", "你", "成员a", "成员b", "成员c", "成员d"]) expect(list.getByText(name)).toBeVisible();
+  expect(context.onOpen).not.toHaveBeenCalled();
 });
