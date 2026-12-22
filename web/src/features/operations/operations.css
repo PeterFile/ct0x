@@ -107,12 +107,13 @@
   background: var(--color-brand-soft);
   font-size: var(--text-compact);
 }
-.trace-open:hover:not(:disabled) {
+.trace-open:is(:hover, :focus-visible):not(:disabled) {
   background: var(--color-mention-bg);
   border-color: transparent;
   color: var(--color-heading);
 }
 .ops-prose { white-space: pre-wrap; font-size: var(--text-body); }
+.trace-loading, .run-message-links [role=status] { font-size: var(--text-compact); color: var(--color-secondary); }
 .ops-author, .ops-actions { flex-wrap: wrap; }
 .run-message-links { gap: 4px; }
 .run-message-links button {
@@ -124,7 +125,7 @@
   background: transparent;
   font-size: var(--text-compact);
 }
-.run-message-links button:enabled:hover {
+.run-message-links button:enabled:is(:hover, :focus-visible) {
   background: var(--color-hover-strong);
   border-color: transparent;
   color: var(--color-heading);
