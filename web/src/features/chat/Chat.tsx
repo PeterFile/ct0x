@@ -1,4 +1,4 @@
-import { TaskMark } from "../operations/StatusMark";
+import { StatusMark, TaskMark } from "../operations/StatusMark";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -712,6 +712,9 @@ export function Chat({
             const notice = !decision && messageNotice(message, linkedTask || undefined);
             const constraint = !decision && constraints.get(message.id);
             const taskId = message.task_id && latestTaskMessages.get(message.task_id) === message.id ? message.task_id : undefined;
+            const references = <MessageReferences message={message} latest={taskId} task={linkedTask || undefined}
+              subareaId={subareaId} names={names} onOpenTask={onOpenTask} />;
+            const combined = notice && notice.result && taskId && linkedTask && !linkedTask.pause_state && !message.references?.length;
             const content = <MessageContent content={notice ? notice.text : message.content} path={path} onPreview={setPreview}
               recipients={message.recipient_member_ids} names={names}
               discussion={message.source_kind === "member" && !message.task_id && !decision} />;
@@ -806,8 +809,10 @@ export function Chat({
                   {questionCard || (constraint ? <ConstraintNotice match={constraint} message={message} /> :
                     share && onOpenExperience ? <ExperienceNotice item={share} open={onOpenExperience} /> :
                     notice && notice.area && linkedTask ? <div className="message-brief">
-                      {content}
-                      {notice.taskFallback && !taskId && <button type="button" className="button-link"
+                      {combined ? references : notice.result ? <span className="brief-result">
+                        <StatusMark state={notice.result} />{notice.text}
+                      </span> : content}
+                      {notice.result && !taskId && <button type="button" className="button-link"
                         onClick={() => onOpenTask(linkedTask.id)}>查看任务</button>}
                       {onOpenSubarea ? <button type="button" className="button-link"
                         ref={jump?.focusNotice && jump.id === message.id ? noticeButton : undefined}
@@ -817,7 +822,7 @@ export function Chat({
                   {notice && notice.counts && <details className="notice-details">
                     <summary>{notice.limit}</summary><p>{notice.counts}</p>
                   </details>}
-                  <MessageReferences message={message} latest={taskId} task={linkedTask || undefined} subareaId={subareaId} names={names} onOpenTask={onOpenTask} />
+                  {!combined && references}
                   {files?.map(run =>
                     <ChangeSummary key={run.run_id} run={run} onLocate={timeline.locate} placement="chat" />)}
                   {(message.route?.status !== "clarification" || !decisionsByMessage || decision) &&

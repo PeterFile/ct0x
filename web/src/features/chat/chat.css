@@ -159,9 +159,20 @@
   align-items: baseline;
 }
 .message-brief .chat-markdown { min-width: 0; }
+.message-brief:has(.message-task, .brief-result) { align-items: center; }
+.brief-result { display: inline-flex; align-items: center; gap: var(--space-1); }
+.message-brief .message-task {
+  margin: 0;
+  padding: 0;
+  gap: var(--space-1);
+  border-color: transparent;
+}
+.message-brief .message-task > svg { display: none; }
+.message-brief .message-task strong { color: var(--color-accent); }
 .message-brief .button-link { min-height: 24px; padding-inline: 0; font-size: var(--text-small); }
 @media (pointer: coarse) {
-  .message-brief .button-link { min-height: 44px; }
+  .message-brief .button-link, .message-body .message-task,
+  .message-body .chat-references li.reference-linked .message-task { min-height: 44px; }
 }
 .notice-details {
   margin-top: 3px;
