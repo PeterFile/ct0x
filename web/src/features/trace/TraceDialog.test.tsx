@@ -89,6 +89,43 @@ it("只按实际回执定位步骤、搜索和查看详情，保留并行和缺�
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+it("排队只用等待和执行时刻，搜索时区分原图例和命中内容", async () => {
+  const detail = await open({ receipt });
+  await showTrace(detail);
+  const trace = within(await screen.findByRole("dialog", { name: "追踪" }));
+  const search = trace.getByRole("searchbox", { name: "搜索步骤" });
+  fireEvent.change(search, { target: { value: "已开始执行" } });
+  const legend = trace.getByRole("group", { name: "原时间线图例" });
+  for (const text of ["公开阶段", "工具", "等待", "失败"]) expect(within(legend).getByText(text)).toBeVisible();
+  const wait = trace.getByRole("button", { name: /等待执行.*销售.csv/ });
+  fireEvent.click(wait);
+  const info = trace.getByLabelText("步骤详情");
+  expect(info).toHaveAccessibleDescription(/等待执行.*销售.csv/);
+  expect(within(info).getByText("进入等待").nextElementSibling).toHaveTextContent(/:02\.000/);
+  expect(within(info).getByText("开始执行").nextElementSibling).toHaveTextContent(/:03\.000/);
+  expect(info).toHaveTextContent("已开始执行");
+  expect(info).not.toHaveTextContent(/开始时间|结束时间|记录时间/);
+  fireEvent.click(trace.getByRole("button", { name: "定位错误" }));
+  expect(search).toHaveValue("");
+  expect(trace.getByRole("group", { name: "时间线图例" })).toBeVisible();
+  expect(trace.getByLabelText("步骤详情")).toHaveTextContent("操作失败");
+});
+
+it("只有排队记录时不画已执行工具图例，不补开始或结束时刻", async () => {
+  const detail = await open({ state: "running", active_tools: [
+    { index: 1, kind: "read", state: "pending", pending_at: at(3), summary: "表头.md" },
+  ] });
+  await showTrace(detail);
+  const trace = within(await screen.findByRole("dialog", { name: "追踪" }));
+  const legend = within(trace.getByRole("group", { name: "时间线图例" }));
+  expect(legend.getByText("等待")).toBeVisible();
+  expect(legend.getByText("工具")).not.toBeVisible();
+  fireEvent.click(trace.getByRole("button", { name: /读取文件.*等待执行/ }));
+  const info = trace.getByLabelText("步骤详情");
+  expect(info).toHaveTextContent("进入等待");
+  expect(info).not.toHaveTextContent(/开始时间|开始执行|结束时间|记录时间/);
+});
+
 it("首条公开记录前单列耗时，分段只看接收回执，不计入步骤和最慢排名", async () => {
   const detail = await open({ accepted_at: at(2), receipt: {
     finished_at: at(10), phases: [receipt.phases[1]],
