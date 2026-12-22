@@ -172,7 +172,8 @@ export function runTrace(run: AgentRun, measurement?: MeasuredRun) {
       elapsed: first - created,
       preparation: accepted !== undefined && accepted >= created && accepted <= first ? accepted - created : undefined,
     } : undefined;
-  return { ...trace, metrics, counts, partial, measurement, leadIn, clock: total ?? trace.span };
+  return { ...trace, metrics, counts, partial, measurement, leadIn, clock: count(total) ? total : trace.span,
+    observed: !count(total) && trace.span > 0 };
 }
 
 const links = {
@@ -220,5 +221,6 @@ export function collaborationTrace(graph: RunTrace) {
   const total = !graph.partial && count(stats?.elapsed_ms) ? stats.elapsed_ms : undefined;
   const counts = modelMetrics(stats, total === undefined ? "未知" : duration(total), "全程耗时");
   const partial = graph.partial || stats.incomplete_usage_runs > 0 || stats.incomplete_tool_runs > 0;
-  return { ...trace, metrics: counts.metrics, counts, choices, members: members.size, partial, clock: total ?? trace.span };
+  return { ...trace, metrics: counts.metrics, counts, choices, members: members.size, partial, clock: total ?? trace.span,
+    observed: total === undefined && trace.span > 0 };
 }

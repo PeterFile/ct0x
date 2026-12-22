@@ -247,6 +247,7 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
   const overview = "choices" in trace;
   const measurement = overview ? undefined : trace.measurement;
   const lead = overview || query.trim() ? undefined : trace.leadIn;
+  const allPreparation = lead && lead.preparation === lead.elapsed;
   const filter = query.trim().toLowerCase();
   const actions = useMemo(() => actionGroups(rows), [rows]);
   const canToggle = !filter && actions.groups.length < rows.length;
@@ -315,9 +316,13 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
         </button>
       </div>
       <div className="trace-axis">
-        <span>{condensed ? "主要步骤" : "实际步骤"} · {groups.length}</span>
-        <div>{clock ? ticks.map(tick => <span key={tick}>{duration(clock * tick)}</span>) : "未记录时间范围"}</div>
-        <span>{measurement?.usage_calls?.length ? "时长或用量" : "时长"}</span>
+        <span>
+          <span className="trace-quantity">{condensed ? "主要步骤" : "实际步骤"} · {groups.length}</span>
+          {trace.observed && <span className="trace-scale-basis">按已记录的时间范围</span>}
+        </span>
+        {clock ? <div>{ticks.map(tick => <span key={tick}>{duration(clock * tick)}</span>)}</div> :
+          <span className="trace-no-scale">未记录时间范围</span>}
+        <span>{overview ? "时长" : condensed ? "时长、用量或次数" : measurement?.usage_calls?.length ? "时长或用量" : "时长"}</span>
       </div>
       <ol ref={timeline} className="trace-rows" aria-label="实际步骤">
         {!!intervals.length && <li role="presentation">
@@ -330,10 +335,10 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
           </button>
         </li>}
         {lead && <li role="presentation" className="trace-lead">
-          <button type="button" className="trace-row" aria-expanded={opened === "lead"}
+          <button type="button" className="trace-row trace-intro" aria-expanded={opened === "lead"}
             onClick={() => setOpened(opened === "lead" ? undefined : "lead")}>
             <span className="trace-name"><Icon name="journal" size={16} /><span>首条记录前</span>
-              {lead.preparation !== undefined && <small>准备 {duration(lead.preparation)}</small>}
+              {lead.preparation !== undefined && <small>{allPreparation ? "全部用于准备" : "准备 " + duration(lead.preparation)}</small>}
             </span>
             <span className="trace-track" aria-hidden="true">
               <i style={{ left: 0, width: lead.elapsed / span * 100 + "%" }}>
