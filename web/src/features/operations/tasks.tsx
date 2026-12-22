@@ -238,17 +238,18 @@ export function Tasks({ context, write }: ViewProps) {
           <Icon name="search" size={14} />
           <input ref={search} type="search" aria-label="筛选任务" aria-description="本页任务与待办" placeholder="筛选本页任务与待办" value={keyword}
             onChange={event => setKeyword(event.currentTarget.value)} />
-          {q && <span className="task-filter-scope">本页</span>}
+          {keyword && <>
+            <span className="task-filter-scope" aria-hidden="true">本页</span>
+            <button type="button" className="icon-button" aria-label="清空筛选" data-tip="清空筛选"
+              onClick={() => { setKeyword(""); search.current?.focus(); }}><Icon name="close" size={14} /></button>
+          </>}
         </div>
       </div>
     } list={<>
       {context.readOnly && <p className="muted">已归档，任务只读。</p>}
       <Data data={todos.data} error={todos.error} label="待办" retry={() => setRetryTodos(n => n + 1)} loading={todos.revision !== todoRevision}>{null}</Data>
       <Data {...page} label="任务">{null}</Data>
-      {loaded && q && !filteredItems.length && <div className="task-empty-filter">
-        <p className="muted">本页任务与待办无匹配</p>
-        <button type="button" className="button-link" onClick={() => { setKeyword(""); search.current?.focus(); }}>查看全部</button>
-      </div>}
+      {loaded && q && !filteredItems.length && <p role="status" className="task-empty-filter muted">本页任务与待办无匹配</p>}
       {Array.from(groups, ([label, items]) => {
         const questions = label === "待你处理" ? context.decisionGroup : null;
         if (!items.length && !questions) return null;

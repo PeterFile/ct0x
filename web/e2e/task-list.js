@@ -31,7 +31,17 @@ async page => {
         document.documentElement.scrollWidth <= innerWidth;
     });
     if (!fits) throw Error("长任务标题挤压状态或创建时间 " + width);
-    await search.fill("");
+    const clear = button(panel, "清空筛选");
+    await search.press("Tab");
+    if (!await clear.evaluate(el => el === document.activeElement)) throw Error("无法从筛选框移入清空动作");
+    await clear.press("Enter");
+    if (await search.inputValue() || !await search.evaluate(el => el === document.activeElement) ||
+        await group.locator(".task-row").count() !== 3) throw Error("清空匹配项未恢复焦点或原组");
+    await search.fill("不在本页");
+    await panel.getByRole("status").filter({ hasText: "本页任务与待办无匹配" }).waitFor();
+    await clear.click();
+    if (await clear.count() || await search.inputValue() || !await search.evaluate(el => el === document.activeElement) ||
+        await group.locator(".task-row").count() !== 3) throw Error("无匹配时未正确恢复列表");
   }
   await row.press("Shift+F10");
   await page.getByRole("menuitem", { name: "查看任务详情" }).waitFor();
