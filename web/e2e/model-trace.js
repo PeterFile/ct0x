@@ -90,6 +90,15 @@ async page => {
       !await details.getByText("订阅等价 $0.0063").isVisible() || !await details.getByText("55", { exact: true }).isVisible()) {
     throw Error("搜索模型或逐次用量核对失败");
   }
+  const legend = dialog.getByRole("group", { name: "原时间线图例" });
+  await details.getByText("demo/swift", { exact: true }).waitFor({ state: "detached" });
+  const linked = await details.evaluate(element => {
+    const title = document.getElementById(element.getAttribute("aria-describedby"));
+    return element.previousElementSibling.contains(title) && title?.innerText.includes("demo/swift");
+  });
+  if (!linked || !await legend.getByText("模型记录点").isVisible() || !await legend.getByText("失败", { exact: true }).isVisible()) {
+    throw Error("单次详情与模型名关联不明，或检索后丢失原时间线图例");
+  }
   await page.setViewportSize({ width: 390, height: 844 });
   const slider = dialog.getByRole("slider", { name: "回放位置" });
   await slider.press("Home");
