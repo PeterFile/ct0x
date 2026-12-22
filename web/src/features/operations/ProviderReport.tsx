@@ -45,7 +45,7 @@ function foreground(status: ProviderStatus) {
 }
 
 function containsWarning(text?: string) {
-  return !!text && /限制|受限|警告|风险|权限|阻断|禁止|拒绝|无法|不兼容|失败|仅限|需要|凭据|不支持|明文|\b(?:only|warning|risk|permission|requires?|denied|blocked|unsupported|insecure)\b/i.test(text);
+  return !!text && /限制|受限|警告|风险|权限|阻断|禁止|拒绝|无法|不兼容|失败|仅限|需要|凭据|不支持|明文|尚未完成检测|\b(?:only|warning|risk|permission|requires?|denied|blocked|unsupported|insecure)\b/i.test(text);
 }
 
 function ModelObservation({ status }: { status: ProviderStatus }) {
@@ -101,7 +101,7 @@ export function ProviderSummary({ status, description, website }: {
       {evidence && status.evidence && <Facts rows={[["本地检测证据", status.evidence]]} />}
       {activeObservation(status) && <ModelObservation status={status} />}
       {status.id === "pi" && <Facts rows={[
-        ["后台结构化选人", route ? route.reason || "已验证" : "未验证"],
+        ["后台结构化选人", route?.reason || (route && new Date(route.observed_at).getUTCFullYear() > 1 ? "已验证" : "未验证")],
         ["选人核验时间", recorded(route?.observed_at)],
         ["当前模型", piModelRef(resolved)],
         ["最近实际模型", piModelRef(last?.pi_model)],

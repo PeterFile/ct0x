@@ -58,4 +58,7 @@ it("未提交设置不能证明原生执行结果，也不把模型响应记为�
   expect(screen.getByText("后台结构化选人").nextElementSibling).toHaveTextContent("已验证");
   const selectedAt = "2026-12-02T10:15:01Z";
   expect(screen.getByRole("button", { name: formatDateTime(selectedAt) })).toHaveAccessibleDescription(selectedAt);
+  rerender(<ProviderSummary status={{ ...pi, pi_route: { observed_at: status.checked_at }, evidence: "Pi 模型选择已保存，尚未完成检测" }} />);
+  expect(screen.getByText("后台结构化选人").nextElementSibling).toHaveTextContent("未验证");
+  expect(screen.getByText("Pi 模型选择已保存，尚未完成检测")).toBeVisible();
 });
