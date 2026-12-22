@@ -77,8 +77,8 @@ export function pendingInspection(status?: ProviderStatus) {
   return savedChoice(status);
 }
 
-export function ProviderSummary({ status, description, website }: {
-  status: ProviderStatus; description?: string; website?: ReactNode;
+export function ProviderSummary({ status, description, website, inlineReceipt }: {
+  status: ProviderStatus; description?: string; website?: ReactNode; inlineReceipt?: boolean;
 }) {
   const { last_run: last, resolved_model: resolved, route, account_provider: vendor } = status.connection ?? {};
   const verified = route && new Date(route.observed_at).getUTCFullYear() > 1;
@@ -119,7 +119,7 @@ export function ProviderSummary({ status, description, website }: {
         ["最近实际模型", connectionModelRef(last?.connection?.resolved_model)],
         ["最近模型回执", recorded(last?.observed_at)],
       ]} />}
-      {pending && <p role="status">{pending === "model" ? `${status.display_name || status.id} 模型选择已保存，检测尚未完成。` : "服务商选择已保存，检测尚未完成。"}</p>}
+      {pending && !inlineReceipt && <p role="status">{pending === "model" ? `${status.display_name || status.id} 模型选择已保存，检测尚未完成。` : "服务商选择已保存，检测尚未完成。"}</p>}
     </div>
   </>;
 }
