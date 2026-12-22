@@ -1,9 +1,10 @@
-import { memo, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode, type Ref } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode, type Ref } from "react";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { query } from "../../api/client";
 import { useQuery } from "../../api/queries";
-import type { Member, Message, Page, Task } from "../../api/types";
+import type { Decision, Member, Message, Page, Task } from "../../api/types";
+import { questionPreview } from "../inbox/inboxData";
 import { plainMessageExcerpt } from "./MessageContent";
 import "./history-search.css";
 
@@ -166,12 +167,14 @@ const Excerpt = memo(function Excerpt({ content, search }: { content: string; se
 type SearchPage = { search: string; cursors: string[] };
 export type HistorySession = { input?: string; page?: SearchPage; scrollTop?: number; selected?: string; revealSelected?: boolean; ticket?: number };
 
-export function HistorySearch({ path, revision, onJump, onLocate, tasks, members, channelName, inputRef, sessions, embedded, request, onClose }: {
+export function HistorySearch({ path, revision, onJump, onLocate, tasks, members, decisions, channelName, inputRef, sessions, embedded, request, onClose }: {
   path: string; revision: number; onJump: (id: string) => void; members?: Member[]; channelName?: string;
+  decisions?: Decision[];
   onLocate?: (message: Message) => void; tasks?: ReadonlyMap<string, Task>;
   inputRef?: Ref<HTMLInputElement>; sessions?: Map<string, HistorySession>;
   embedded?: boolean; request?: { term: string; ticket: number }; onClose?: () => void;
 }) {
+  const questions = useMemo(() => new Map(decisions?.map(item => [item.source_message_id, item])), [decisions]);
   const [initial] = useState(() => sessions?.get(path));
   const [initialRequest] = useState(() => request && request.ticket !== initial?.ticket ? request : undefined);
   const [input, setInput] = useState(() => initial?.input ?? "");
@@ -342,6 +345,9 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
             const { source_kind: source, sender_id: sender } = message;
             const kind = source === "member" ? "member" : source === "local_user_chat" || source === "local_user_policy" ? "user" : "system";
             const name = kind === "member" ? members?.find(member => member.id === sender)?.name : undefined;
+            const preview = questionPreview(message, questions.get(message.id));
+            const excerpt = preview && (!search || plainMessageExcerpt(preview).toLowerCase().includes(search.toLowerCase()))
+              ? preview : message.content;
             return <button key={message.id} className="history-hit" data-tip="跳转到原消息" aria-current={restored?.selected === message.id || undefined}
               onClick={() => {
                 remember({ selected: message.id, scrollTop: results.current?.scrollTop, revealSelected: true });
@@ -356,7 +362,7 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
                   <time dateTime={message.created_at}>{timestamp.format(new Date(message.created_at))}</time>
                   <span className="history-jump"><span className="sr-only">跳转到原消息</span><Icon name="back" size={14} /></span>
                 </span>
-                <span className="history-excerpt"><Excerpt content={message.content} search={search ?? ""} /></span>
+                <span className="history-excerpt"><Excerpt content={excerpt} search={search ?? ""} /></span>
               </span>
             </button>;
           })}
