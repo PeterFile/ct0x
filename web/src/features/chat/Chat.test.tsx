@@ -31,9 +31,9 @@ function page(...items: Message[]) {
   return Response.json({ items, next_cursor: "" });
 }
 
-it("受阻简报与其他任务消息分开，回到原简报只恢复一次入口焦点", async () => {
-  const task: Task = { ...scope, id: "t", title: "核实标题", status: "blocked", revision: 3, assignee_member_id: "a" };
-  const item = { ...message, task_id: "t", content: "受阻，请在子区查看交付情况。" };
+it.each([["partial", "部分完成"], ["blocked", "受阻"]] as const)("%s 简报与其他任务消息分开，回到原简报只恢复一次入口焦点", async (status, text) => {
+  const task: Task = { ...scope, id: "t", title: "核实标题", status, revision: 3, assignee_member_id: "a" };
+  const item = { ...message, task_id: "t", content: text + "，请在子区查看交付情况。" };
   const later = { ...item, id: "m2", content: "再核对一份。", sequence: 2 };
   vi.stubGlobal("fetch", vi.fn(async () => page(later, item)));
   const open = vi.fn();
@@ -41,7 +41,9 @@ it("受阻简报与其他任务消息分开，回到原简报只恢复一次入�
   const props = { ...chat([member]).props, tasksById: new Map([[task.id, task]]), onOpenTask: open, onOpenSubarea: area };
   const view = render(<Chat {...props} />);
   const action = await screen.findByRole("button", { name: "查看子区" });
+  expect(action.parentElement).toHaveTextContent(text);
   expect(screen.queryByText("查看阻碍报告")).toBeNull();
+  expect(screen.queryByText("查看阶段报告")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "查看任务" }));
   expect(open).toHaveBeenCalledWith("t");
   expect(screen.getAllByRole("button", { name: "查看关联任务" })).toHaveLength(1);
@@ -54,6 +56,29 @@ it("受阻简报与其他任务消息分开，回到原简报只恢复一次入�
   field.focus();
   view.rerender(<Chat {...props} jump={{ ...jump }} />);
   expect(field).toHaveFocus();
+});
+
+it("最新的部分完成简报保留一次任务标题和状态，暂停后仍区分两者，来源不符保留原话", async () => {
+  const task: Task = { ...scope, id: "t", title: "校对表头", status: "partial", revision: 3, assignee_member_id: "a" };
+  const item = { ...message, task_id: task.id, content: "部分完成，请在子区查看交付情况。" };
+  vi.stubGlobal("fetch", vi.fn(async () => page(item)));
+  const onOpenTask = vi.fn();
+  const onOpenSubarea = vi.fn();
+  const view = (current: Task) => <Chat {...chat([member]).props} tasksById={new Map([[task.id, current]])} onOpenTask={onOpenTask} onOpenSubarea={onOpenSubarea} />;
+  const { rerender } = render(view(task));
+  const linked = await screen.findByRole("button", { name: "查看关联任务" });
+  expect(linked).toHaveAccessibleDescription("校对表头 · 部分完成 · 林青");
+  expect(screen.getAllByText("部分完成")).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "查看任务" })).toBeNull();
+  fireEvent.click(linked);
+  expect(onOpenTask).toHaveBeenCalledExactlyOnceWith(task.id);
+  expect(onOpenSubarea).not.toHaveBeenCalled();
+  rerender(view({ ...task, pause_state: "paused" }));
+  expect(screen.getByText("部分完成")).toBeVisible();
+  expect(screen.getByRole("button", { name: "查看关联任务" })).toHaveTextContent("已暂停");
+  rerender(view({ ...task, assignee_member_id: "other" }));
+  expect(screen.getByText(item.content)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "查看子区" })).toBeNull();
 });
 
 afterEach(() => {
