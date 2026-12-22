@@ -29,21 +29,25 @@ type cliExecutor interface {
 }
 
 func (p *cliBinary) compact(ctx context.Context, req domain.RunRequest, driver cliExecutor) (domain.CompactionReceipt, error) {
-	out := domain.CompactionReceipt{State: domain.CompactionFailed, NativeSessionID: req.NativeSessionID}
 	if req.NativeSessionID == "" {
-		return out, domain.Invalid
+		return domain.CompactionReceipt{State: domain.CompactionFailed}, domain.Invalid
 	}
 	receipt, err := p.run(ctx, req, req.BindCompaction, driver, true)
-	out.Process = receipt.Process
-	out.Reason = receipt.Reason
-	out.Provider = receipt.Provider
+	return compactionReceipt(req.NativeSessionID, receipt), err
+}
+
+func compactionReceipt(session string, receipt domain.ExecutionReceipt) domain.CompactionReceipt {
+	out := domain.CompactionReceipt{
+		State: domain.CompactionFailed, NativeSessionID: session,
+		Process: receipt.Process, Reason: receipt.Reason, Provider: receipt.Provider, Accounting: receipt.Accounting,
+	}
 	switch receipt.State {
 	case domain.RunSucceeded:
 		out.State = domain.CompactionCompleted
 	case domain.RunUnknown:
 		out.State = domain.CompactionRequested
 	}
-	return out, err
+	return out
 }
 
 func mcpLoopback(host string) bool {
