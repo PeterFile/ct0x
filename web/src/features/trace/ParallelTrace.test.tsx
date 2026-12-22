@@ -93,7 +93,9 @@ it("变更跟随终态和选中轮次，日志与追踪复用摘要，忽略其�
   fireEvent.change(choice, { target: { value: anchor.id } });
   expect(trace.getByRole("button", { name: summary })).toHaveTextContent("1 个文件");
   fireEvent.change(choice, { target: { value: peer.id } });
-  await trace.findByText("复核");
+  expect(await trace.findByLabelText("本轮用量")).toBeVisible();
+  expect(choice).toHaveDisplayValue("复核 · 第 2 轮");
+  expect(trace.getByText("本轮耗时").nextElementSibling).toHaveTextContent("4 秒");
   expect(trace.queryByRole("button", { name: summary })).toBeNull();
   fireEvent.change(choice, { target: { value: continuation.id } });
   expect(await trace.findByRole("button", { name: summary })).toHaveTextContent("2 个文件");
