@@ -208,7 +208,8 @@ export function useWrite(request: ApiRequest, refresh: () => void) {
   function dismiss() {
     if (!inFlight.current) setStatus({});
   }
-  return { send, dismiss, path: status.path, busy: !!status.pending, feedback: status.pending || status.text ?
+  const confirmed = !!status.text && !status.pending && !status.error;
+  return { send, dismiss, path: status.path, busy: !!status.pending, confirmed, feedback: status.pending || status.text ?
     <p className="ui-callout" data-tone={status.pending ? undefined : status.error ? "danger" : "success"} role={status.error ? "alert" : "status"}>
       {status.target && <span className="ops-write-target">{status.target}</span>}
       {status.text ?? "正在等待服务端回执…"}
