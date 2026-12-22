@@ -351,7 +351,7 @@ func (s *Service) inspectStoppedVolumeLaunch(ctx context.Context, turn domain.Tu
 		if record.ObservedLease != nil || receipt.WorktreeVolumeLease != nil {
 			return domain.PreconditionFailed
 		}
-		state, err := node.Transport.Inspect(ctx, proof.Control)
+		state, err := node.Transport.Inspect(ctx, "", proof.Control)
 		if err != nil || state != domain.ProcessAbsent {
 			return errors.Join(domain.PreconditionFailed, err)
 		}
@@ -368,7 +368,7 @@ func (s *Service) inspectStoppedVolumeLaunch(ctx context.Context, turn domain.Tu
 
 func checkVolumeProcesses(ctx context.Context, transport domain.ExecutionTransport, lease domain.WorktreeVolumeLease, want domain.ProcessState) error {
 	for _, identity := range []domain.ProcessIdentity{lease.Control, lease.Worker} {
-		state, err := transport.Inspect(ctx, identity)
+		state, err := transport.Inspect(ctx, "", identity)
 		if err != nil || state != want {
 			return errors.Join(domain.PreconditionFailed, err)
 		}

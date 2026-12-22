@@ -370,7 +370,7 @@ func TestFallbackCompactionPersistsScopedContext(t *testing.T) {
 			if tc.native {
 				expectedCompactions = 1
 			}
-			if err != nil || len(statuses) != 1 || statuses[0].Capabilities.Compact || compactions.Load() != expectedCompactions {
+			if err != nil || len(statuses) != 1 || statuses[0].ObservedCapabilities.Compact || compactions.Load() != expectedCompactions {
 				t.Fatal("fallback claimed native capability or retried native compaction")
 			}
 			t.Logf("reopened session: scoped summary=%v, original preserved=true, native calls=%d", packet.Summary != nil, compactions.Load())

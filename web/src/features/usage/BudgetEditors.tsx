@@ -60,7 +60,7 @@ export function RateFields({ context, initial }: { context: PanelContext; initia
         <label>服务商<select required name="provider_id" value={provider} onChange={e => setProvider(e.target.value)}>
           <option value="" disabled>选择服务商</option>
           {providers.data?.filter(p => p.transport !== "pty" || p.pty_agent).map(p =>
-            <option key={p.id} value={p.id}>{p.name || p.id}</option>)}
+            <option key={p.id} value={p.id}>{p.display_name || p.id}</option>)}
         </select></label>
       </Data>
       <label>模型 ID<input key={provider} list="budget-models" name="model" placeholder="留空使用默认模型" /></label>

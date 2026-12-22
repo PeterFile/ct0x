@@ -22,7 +22,7 @@ type interruptedProjectEdit struct {
 	target, work, recovery string
 }
 
-func restartProjectEdit(t *testing.T, install, cancel bool) *interruptedProjectEdit {
+func restartProjectEdit(t *testing.T, install, cancel bool, providerID string) *interruptedProjectEdit {
 	t.Helper()
 	data := claimDirectory(t, t.TempDir()).Path
 	dbPath := filepath.Join(data, "workspace.db")
@@ -37,6 +37,11 @@ func restartProjectEdit(t *testing.T, install, cancel bool) *interruptedProjectE
 	work := claimDirectory(t, filepath.Join(dir, "work"))
 	recovery := claimDirectory(t, filepath.Join(dir, "recovery")).Path
 	if err := db.Update(t.Context(), func(tx domain.Transaction) error {
+		if providerID != "" {
+			if err := tx.SaveTurnRoute(turn.ID, domain.ExecutionRoute{ProviderID: providerID}); err != nil {
+				return err
+			}
+		}
 		if err := claimProjectView(tx, turn, work); err != nil {
 			return err
 		}
@@ -128,8 +133,16 @@ func (f *interruptedProjectEdit) check(t *testing.T, state domain.RunState) {
 	}
 }
 
+func TestProjectViewReconcileRequiresExecutionRoute(t *testing.T) {
+	f := restartProjectEdit(t, true, false, "")
+	if _, err := f.reconcile(t, "missing-route"); !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("missing execution route: %v", err)
+	}
+	f.check(t, domain.RunUnknown)
+}
+
 func TestProjectViewReconcileAfterLostReceipt(t *testing.T) {
-	f := restartProjectEdit(t, true, false)
+	f := restartProjectEdit(t, true, false, "batch-fixture")
 	f.inspect.Store(domain.ProcessMatching)
 	if _, err := f.reconcile(t, "live"); !errors.Is(err, domain.PreconditionFailed) {
 		t.Fatalf("进程未退出 %v", err)
@@ -180,7 +193,7 @@ func TestProjectViewReconcileAfterLostReceipt(t *testing.T) {
 }
 
 func TestProjectViewReconcileMissingEvidence(t *testing.T) {
-	f := restartProjectEdit(t, true, true)
+	f := restartProjectEdit(t, true, true, "batch-fixture")
 	items, err := filepath.Glob(filepath.Join(f.recovery, "apply-*", "intent.json"))
 	if err != nil || len(items) != 1 {
 		t.Fatalf("未保留本轮写入记录 %v %v", items, err)
@@ -225,7 +238,7 @@ func TestProjectViewReconcileMissingEvidence(t *testing.T) {
 }
 
 func TestProjectViewReconcileUninstalledCopy(t *testing.T) {
-	f := restartProjectEdit(t, false, true)
+	f := restartProjectEdit(t, false, true, "batch-fixture")
 	if _, err := f.reconcile(t, "cancel"); err != nil {
 		t.Fatal(err)
 	}

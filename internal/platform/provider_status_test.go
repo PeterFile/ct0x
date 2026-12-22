@@ -33,9 +33,15 @@ func TestProviderProbePersistsIncompleteInstallationObservations(t *testing.T) {
 		{domain.InstallIncompatible, "/provider/incompatible", ""},
 		{domain.InstallIncompatible, "/provider/incompatible", "0.1.0"},
 	} {
-		want := domain.ProviderStatus{ID: "test", Name: "Test", Transport: "rpc", Install: input.install,
-			Path: input.path, Version: input.version, Account: domain.AccountUnknown,
-			Connectivity: domain.ConnectivityUnchecked, CheckedAt: time.Unix(200, 0).UTC()}
+		want := domain.ProviderStatus{
+			DriverSpec:   domain.DriverSpec{ID: "test", DisplayName: "Test", Transport: "rpc"},
+			Install:      input.install,
+			Path:         input.path,
+			Version:      input.version,
+			Account:      domain.AccountUnknown,
+			Connectivity: domain.ConnectivityUnchecked,
+			CheckedAt:    time.Unix(200, 0).UTC(),
+		}
 		p.selected.Store(want)
 		statuses, err := s.ReprobeProviders(ctx)
 		if err != nil || len(statuses) != 1 || statuses[0].Selection() != want.Selection() || statuses[0].Install != want.Install {
@@ -90,7 +96,7 @@ func TestProviderSelectionKeepsUncheckedStatusAndRetriesCurrentChoice(t *testing
 		}
 		if status.ID != id || status.Path != choice.Path || status.Version != choice.Version || status.Install != install ||
 			status.Account != domain.AccountUnknown || status.Connectivity != domain.ConnectivityUnchecked || status.ConnectivityEvidence != nil ||
-			status.Capabilities != (domain.AdapterCapabilities{}) || status.CapabilityObservedAt != nil || status.TrustObservedAt != nil ||
+			status.ObservedCapabilities != (domain.AdapterCapabilities{}) || status.CapabilityObservedAt != nil || status.TrustObservedAt != nil ||
 			!status.CheckedAt.IsZero() {
 			t.Errorf("unchecked status for %+v = %+v, want install=%q", choice, status, install)
 		}
@@ -206,8 +212,8 @@ func TestProviderSandboxFollowsLatestTrustObservation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := statuses[0]; got.Capabilities.Sandbox != tc.want || (got.Trust == domain.ProviderSandbox) != tc.want {
-			t.Errorf("observation %d gave trust=%s sandbox=%t, want sandbox=%t", tc.at, got.Trust, got.Capabilities.Sandbox, tc.want)
+		if got := statuses[0]; got.ObservedCapabilities.Sandbox != tc.want || (got.Trust == domain.ProviderSandbox) != tc.want {
+			t.Errorf("observation %d gave trust=%s sandbox=%t, want sandbox=%t", tc.at, got.Trust, got.ObservedCapabilities.Sandbox, tc.want)
 		}
 	}
 }
@@ -249,10 +255,15 @@ func (p *statusTestProvider) Compact(ctx context.Context, _ domain.RunRequest) (
 }
 
 var installedProvider = domain.ProviderStatus{
-	ID: "test", Name: "Test", Path: "/provider/a", Version: "1", Transport: "rpc", Install: domain.InstallPresent,
-	ExecutableIdentity: "fixture-a",
-	Account:            domain.AccountLoggedIn, Connectivity: domain.ConnectivityUnchecked, Capabilities: domain.AdapterCapabilities{Resume: true},
-	CheckedAt: time.Unix(100, 0).UTC(),
+	DriverSpec:           domain.DriverSpec{ID: "test", DisplayName: "Test", Transport: "rpc", Capabilities: domain.DriverCapabilities{Resume: true}},
+	Path:                 "/provider/a",
+	Version:              "1",
+	Install:              domain.InstallPresent,
+	ExecutableIdentity:   "fixture-a",
+	Account:              domain.AccountLoggedIn,
+	Connectivity:         domain.ConnectivityUnchecked,
+	ObservedCapabilities: domain.AdapterCapabilities{Resume: true},
+	CheckedAt:            time.Unix(100, 0).UTC(),
 }
 
 func providerObservation(status domain.ProviderStatus, outcome string, trust domain.TrustLevel, second int64) map[string]any {
@@ -354,11 +365,11 @@ func waitProviderRun(t *testing.T, f fixture, member domain.ID, state domain.Run
 
 func assertProviderObservation(t *testing.T, got domain.ProviderStatus, connectivity domain.ConnectivityState, usage, mcp, compact, sandbox bool) {
 	t.Helper()
-	if got.Connectivity != connectivity || got.Capabilities.Usage != usage || got.Capabilities.MCP != mcp ||
-		got.Capabilities.Compact != compact || got.Capabilities.Sandbox != sandbox || got.Capabilities.AppendInput {
+	if got.Connectivity != connectivity || got.ObservedCapabilities.Usage != usage || got.ObservedCapabilities.MCP != mcp ||
+		got.ObservedCapabilities.Compact != compact || got.ObservedCapabilities.Sandbox != sandbox || got.ObservedCapabilities.AppendInput {
 		t.Errorf("connectivity=%s usage=%t mcp=%t compact=%t sandbox=%t append_input=%t; want %s/%t/%t/%t/%t/false",
-			got.Connectivity, got.Capabilities.Usage, got.Capabilities.MCP, got.Capabilities.Compact, got.Capabilities.Sandbox,
-			got.Capabilities.AppendInput, connectivity, usage, mcp, compact, sandbox)
+			got.Connectivity, got.ObservedCapabilities.Usage, got.ObservedCapabilities.MCP, got.ObservedCapabilities.Compact, got.ObservedCapabilities.Sandbox,
+			got.ObservedCapabilities.AppendInput, connectivity, usage, mcp, compact, sandbox)
 	}
 }
 
@@ -460,8 +471,8 @@ func TestProviderPromptCacheEvidenceUsesObservedModel(t *testing.T) {
 			return actual.CapabilityObservedAt != nil && actual.CapabilityObservedAt.Equal(at)
 		})
 		actual := readProviderStatus(t, f.s)
-		if actual.Capabilities.PromptCacheKey != next.want {
-			t.Fatalf("run %d capability is %t, want %t", i, actual.Capabilities.PromptCacheKey, next.want)
+		if actual.ObservedCapabilities.PromptCacheKey != next.want {
+			t.Fatalf("run %d capability is %t, want %t", i, actual.ObservedCapabilities.PromptCacheKey, next.want)
 		}
 		if actual.PiLastRun == nil || actual.PiLastRun.PiModel.Model != next.model || !actual.PiLastRun.ObservedAt.Equal(at) || actual.PiResolvedModel != status.PiResolvedModel {
 			t.Fatalf("run %d model evidence wrong: %+v", i, actual.PiLastRun)
@@ -494,10 +505,14 @@ func TestNonPiProviderPromptCacheEvidenceAndReprobePersistence(t *testing.T) {
 		}
 	}
 	claudeStatus := domain.ProviderStatus{
-		ID: "claude", Name: "Claude Code", Path: "/provider/claude", Version: "2.1.331",
-		Transport: "stream-json", ExecutableIdentity: "claude-exec-1",
-		Install: domain.InstallPresent, Account: domain.AccountLoggedIn, Connectivity: domain.ConnectivityUnchecked,
-		CheckedAt: time.Unix(100, 0).UTC(),
+		DriverSpec:         domain.DriverSpec{ID: "claude", DisplayName: "Claude Code", Transport: "stream-json"},
+		Path:               "/provider/claude",
+		Version:            "2.1.331",
+		ExecutableIdentity: "claude-exec-1",
+		Install:            domain.InstallPresent,
+		Account:            domain.AccountLoggedIn,
+		Connectivity:       domain.ConnectivityUnchecked,
+		CheckedAt:          time.Unix(100, 0).UTC(),
 	}
 	f, _, _ := newProviderStatusService(t, p)
 	p.selected.Store(claudeStatus)
@@ -539,11 +554,11 @@ func TestNonPiProviderPromptCacheEvidenceAndReprobePersistence(t *testing.T) {
 		} else {
 			waitProviderRun(t, f, member.ID, domain.RunSucceeded)
 		}
-		if actual := readProviderStatus(t, f.s); actual.Capabilities.PromptCacheKey != next.want {
-			t.Fatalf("run %d PromptCacheKey = %t, want %t", i, actual.Capabilities.PromptCacheKey, next.want)
+		if actual := readProviderStatus(t, f.s); actual.ObservedCapabilities.PromptCacheKey != next.want {
+			t.Fatalf("run %d PromptCacheKey = %t, want %t", i, actual.ObservedCapabilities.PromptCacheKey, next.want)
 		}
 		reprobed, err := f.s.ReprobeProviders(f.ctx)
-		if err != nil || len(reprobed) != 1 || reprobed[0].Capabilities.PromptCacheKey != next.want {
+		if err != nil || len(reprobed) != 1 || reprobed[0].ObservedCapabilities.PromptCacheKey != next.want {
 			t.Fatalf("run %d reprobe PromptCacheKey = %+v, want %t, err=%v", i, reprobed, next.want, err)
 		}
 	}
@@ -608,7 +623,7 @@ func TestProviderPinIncludesReceiptSettledAfterSelection(t *testing.T) {
 	close(finish)
 	waitProviderRun(t, f, member.ID, domain.RunSucceeded)
 	got := readProviderStatus(t, f.s)
-	if got.Selection() != pinned.Selection() || !got.Capabilities.Usage {
+	if got.Selection() != pinned.Selection() || !got.ObservedCapabilities.Usage {
 		t.Fatalf("pin lost late run evidence: %+v", got)
 	}
 	if err := checkProviderStatusEvidence(got, "model_response", 120, domain.TrustedLocal); err != nil {
@@ -786,7 +801,7 @@ func TestProviderCompactionEvidenceStaysWithExecutedSelection(t *testing.T) {
 		sessions, err := f.s.Sessions(f.ctx, first.Message.Scope, domain.PageQuery{})
 		return err == nil && len(sessions.Items) == 1 && sessions.Items[0].CompactionState == domain.CompactionCompleted
 	})
-	if readProviderStatus(t, f.s).Capabilities.Compact {
+	if readProviderStatus(t, f.s).ObservedCapabilities.Compact {
 		t.Error("compaction appeared on a different transport")
 	}
 	p.selected.Store(installedProvider)
@@ -794,7 +809,7 @@ func TestProviderCompactionEvidenceStaysWithExecutedSelection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !result[0].Capabilities.Compact {
+	if !result[0].ObservedCapabilities.Compact {
 		t.Error("executed transport did not retain confirmed compaction")
 	}
 }

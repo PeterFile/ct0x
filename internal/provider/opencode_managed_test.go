@@ -152,11 +152,11 @@ func TestOpenCodeLiveInstalledACP(t *testing.T) {
 	}
 
 	rt := t.TempDir()
-	p := New(map[string]string{"pi": filepath.Join(rt, "missing-pi"), "codex": filepath.Join(rt, "missing-codex")}, rt)
+	p := testRegistry(t, map[string]string{"pi": filepath.Join(rt, "missing-pi"), "codex": filepath.Join(rt, "missing-codex")}, rt)
 	defer p.Close()
 
 	status, err := p.ProbeProvider(t.Context(), "opencode")
-	if err != nil || status.Install != domain.InstallPresent || status.Account != domain.AccountNotRequired || !status.MCPToolRoute || status.Capabilities.Resume {
+	if err != nil || status.Install != domain.InstallPresent || status.Account != domain.AccountNotRequired || !status.MCPToolRoute || status.ObservedCapabilities.Resume {
 		t.Fatalf("live ProbeProvider(opencode) = %+v, err = %v", status, err)
 	}
 
@@ -207,19 +207,19 @@ func TestOpenCodeLiveInstalledACP(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	if state, inspectErr := p.Inspect(ctx, procID); inspectErr != nil || state != domain.ProcessAbsent {
+	if state, inspectErr := p.Inspect(ctx, "opencode", procID); inspectErr != nil || state != domain.ProcessAbsent {
 		t.Fatalf("opencode live process still active: state=%s err=%v", state, inspectErr)
 	}
 }
 
 func TestManagedOpenCodeUsesNativeACP(t *testing.T) {
 	root := t.TempDir()
-	registry, err := NewProductionRegistry(New(nil, root), root, "")
+	registry, err := NewProductionRegistry(nil, root, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = registry.Close() })
-	if openCodeTransport() != string(TransportACP) || registry.OrdinaryKernelRun("opencode") {
+	if spec, ok := registry.Spec("opencode"); !ok || spec.Transport != string(TransportACP) || registry.OrdinaryKernelRun("opencode") {
 		t.Fatal("内置 OpenCode 应直接运行原生 ACP")
 	}
 }

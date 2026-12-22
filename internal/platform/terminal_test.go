@@ -30,16 +30,21 @@ type terminalFixtureProvider struct {
 
 func (p *terminalFixtureProvider) Probe(ctx context.Context) ([]domain.ProviderStatus, error) {
 	others, err := p.testProvider.Probe(ctx)
-	return append(others, domain.ProviderStatus{ID: terminalProviderID, Transport: domain.TerminalTransport,
-		Path: "/terminal", Version: "1", Install: domain.InstallPresent, Account: domain.AccountNotRequired}), err
+	return append(others, domain.ProviderStatus{
+		DriverSpec: domain.DriverSpec{ID: terminalProviderID, Transport: "custom", Capabilities: domain.DriverCapabilities{Terminal: true}},
+		Path:       "/terminal",
+		Version:    "1",
+		Install:    domain.InstallPresent,
+		Account:    domain.AccountNotRequired,
+	}), err
 }
 
 func (p *terminalFixtureProvider) OpenTerminal(ctx context.Context, start domain.TerminalStart, callbacks domain.TerminalCallbacks) (domain.TerminalProcess, error) {
 	return p.open(ctx, start, callbacks)
 }
 
-func (p *terminalFixtureProvider) InspectTerminal(_ context.Context, lease domain.TerminalLease) (domain.ProcessState, error) {
-	if lease != fixtureTerminalLease {
+func (p *terminalFixtureProvider) InspectTerminal(_ context.Context, providerID string, lease domain.TerminalLease) (domain.ProcessState, error) {
+	if providerID != terminalProviderID || lease != fixtureTerminalLease {
 		return domain.ProcessMismatch, nil
 	}
 	if value := p.inspect.Load(); value != nil {

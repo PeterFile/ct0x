@@ -60,7 +60,7 @@ func TestGenericACPEnforcesMemberConfiguration(t *testing.T) {
 			d := genericEvidenceDescriptor(t, root, tc.name, provider.TransportACP)
 			d.NoAccount, d.Capabilities.MCP = true, false
 			d.Args = []string{"-test.run=^TestGenericACPConfigFixtureProcess$"}
-			s, _ := openGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, d))
+			s, _ := openGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, d))
 			f, member := genericEvidenceMember(t, s, d.ID)
 			in := member.MemberInput
 			in.Model, in.ThinkingLevel = tc.model, tc.effort

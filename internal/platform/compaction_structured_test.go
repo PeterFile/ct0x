@@ -405,11 +405,12 @@ func TestStructuredCompactionRejectsLateAuthorityChange(t *testing.T) {
 func TestStructuredCompactionDoesNotResendUnknownAfterRestart(t *testing.T) {
 	f := newFixture(t)
 	member := f.member(t, "重启成员", domain.Permanent)
+	f.executor = routedInspectionProvider{f.p, "fixture-summary", t}
 	f.p.run = noNativeFixture
 	var calls atomic.Int32
 	gateway := summaryGatewayFunc(func(ctx context.Context, req platform.SummaryModelRequest) (platform.SummaryModelReceipt, error) {
 		calls.Add(1)
-		if err := req.Bind(domain.ProviderEvent{Process: &process}); err != nil {
+		if err := req.Bind(domain.ProviderEvent{Process: &process, Selection: domain.ProviderSelection{ID: "fixture-summary"}}); err != nil {
 			return platform.SummaryModelReceipt{RequestID: req.ID, State: domain.CompactionFailed}, err
 		}
 		return platform.SummaryModelReceipt{RequestID: req.ID, State: domain.CompactionRequested}, context.DeadlineExceeded

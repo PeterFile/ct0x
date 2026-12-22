@@ -15,10 +15,10 @@ const member = (id: string, name: string): Member => ({
 });
 const members = [member("owner", "陈负责人"), member("worker", "周协作者"), member("coordinator", "吴协调员")];
 const providers = [
-  { id: "native", mcp_tool_route: true, capabilities: { mcp: false } },
-  { id: "acp", mcp_tool_route: true, capabilities: { mcp: false } },
-  { id: "non-interactive", mcp_tool_route: false, capabilities: { mcp: false } },
-  { id: "acp-without-route", mcp_tool_route: false, capabilities: { mcp: true } },
+  { id: "native", mcp_tool_route: true, observed_capabilities: { mcp: false } },
+  { id: "acp", mcp_tool_route: true, observed_capabilities: { mcp: false } },
+  { id: "non-interactive", mcp_tool_route: false, observed_capabilities: { mcp: false } },
+  { id: "acp-without-route", mcp_tool_route: false, capabilities: { mcp_tool_route: true }, observed_capabilities: { mcp: true } },
 ];
 const task = {
   ...scope, id: "task", title: "核查样本", status: "running", startable: false, revision: 1, assignee_member_id: "owner", active_attempt_id: "owner-attempt",

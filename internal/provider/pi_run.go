@@ -20,6 +20,14 @@ const piIdleTime = 5 * time.Minute
 const piRebindCommand = "aw-member-rebind"
 const piBindingAck = "member-binding.ack"
 
+type nativeScope struct {
+	binary                                             domain.ProviderSelection
+	binding                                            *executableBinding
+	cwd, model, effort, instructions, cacheKey, mcpURL string
+	networkMode                                        domain.NetworkMode
+	trust                                              domain.TrustLevel
+}
+
 type piRun struct {
 	wire            *wire
 	scope           nativeScope
@@ -35,7 +43,7 @@ type piRun struct {
 	questions       bool
 }
 
-func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelection, binding *executableBinding, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (r domain.ExecutionReceipt, err error) {
+func (p *piDriver) executeCLI(ctx context.Context, binary domain.ProviderSelection, binding *executableBinding, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (r domain.ExecutionReceipt, err error) {
 	r.State = domain.RunNotStarted
 	if strings.HasPrefix(strings.TrimSpace(req.Model), "-") {
 		return r, domain.Invalid
@@ -312,7 +320,7 @@ func (b *executableBinding) checkPiModelAccount(ctx context.Context, model domai
 	return nil
 }
 
-func (p *Provider) startPi(ctx context.Context, run *piRun, req domain.RunRequest, account piAccountBinding, event func(domain.ProviderEvent) error) (bool, error) {
+func (p *piDriver) startPi(ctx context.Context, run *piRun, req domain.RunRequest, account piAccountBinding, event func(domain.ProviderEvent) error) (bool, error) {
 	var err error
 	run.dir, err = os.MkdirTemp(p.runtimeDir, "pi-")
 	if err != nil {
@@ -432,7 +440,7 @@ func (r *piRun) rebind(token string) (bool, error) {
 	return false, nil
 }
 
-func (p *Provider) keepPi(id domain.ID, run *piRun) {
+func (p *piDriver) keepPi(id domain.ID, run *piRun) {
 	run.expires = time.Now().Add(piIdleTime)
 	run.idle = time.AfterFunc(piIdleTime, func() {
 		p.runMu.Lock()
@@ -457,7 +465,7 @@ func (p *Provider) keepPi(id domain.ID, run *piRun) {
 	}
 }
 
-func (p *Provider) closePi(id domain.ID, run *piRun) (absent, clean bool) {
+func (p *piDriver) closePi(id domain.ID, run *piRun) (absent, clean bool) {
 	if run.idle != nil {
 		run.idle.Stop()
 		run.idle = nil
@@ -477,4 +485,37 @@ func (p *Provider) closePi(id domain.ID, run *piRun) (absent, clean bool) {
 		delete(p.piRuns, id)
 	}
 	return absent, clean && absent
+}
+
+func (p *piDriver) Cancel(ctx context.Context, id domain.ProcessIdentity, claimToken string) error {
+	p.runMu.Lock()
+	defer p.runMu.Unlock()
+	for _, run := range p.piRuns {
+		if run.identity != id || id.PID <= 1 {
+			continue
+		}
+		if run.idle != nil || run.retired || run.claim != sha256.Sum256([]byte(claimToken)) {
+			return domain.PreconditionFailed
+		}
+		run.cancelled = true
+		signalled, err := signalProcess(ctx, id)
+		run.signalled = run.signalled || signalled
+		return err
+	}
+	return confirmProcessAbsent(ctx, id)
+}
+
+func (p *piDriver) Close() error {
+	p.runMu.Lock()
+	p.closed = true
+	var err error
+	for id, run := range p.piRuns {
+		if run.idle != nil || run.retired {
+			if absent, _ := p.closePi(id, run); !absent {
+				err = protocolError
+			}
+		}
+	}
+	p.runMu.Unlock()
+	return errors.Join(err, p.routes.close())
 }

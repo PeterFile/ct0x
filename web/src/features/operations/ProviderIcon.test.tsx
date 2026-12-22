@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
+import { providerStatus } from "../../test/provider";
 import OperationsPanel from ".";
 import type { ApiRequest } from "./shared";
 import { ProviderIcon } from "./ProviderIcon";
@@ -37,12 +38,12 @@ it("切换 Agent 后更新品牌图标，未知标识与图片失败保留类别
 
 it.each([["ChatGPT", "codex", "Codex", "codex-color"], ["Anthropic", "claude", "Claude Code", "claudecode-color"]])(
   "按 %s 找到对应 Agent，列表与详情图标一致", async (term, id, name, file) => {
-    const request = async (path: string) => path.endsWith("/discovered")
-      ? [{ id, name, installed: true }, { id: "other", name: "其他", installed: false }] : [];
+    const request = async (path: string) => path === "/api/v1/providers"
+      ? [{ ...providerStatus, id, display_name: name, search_aliases: [term.toLowerCase()] }, providerStatus] : [];
     render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
     fireEvent.change(await screen.findByRole("searchbox"), { target: { value: term } });
     const row = await screen.findByRole("button", { name: new RegExp("^" + name) });
-    expect(screen.queryByText("其他")).toBeNull();
+    expect(screen.queryByText("本机助手")).toBeNull();
     expect(row.querySelector("img")).toHaveAttribute("src", `/brands/${file}.svg`);
     fireEvent.click(row);
     expect(screen.getByRole("heading", { name }).querySelector("img")).toHaveAttribute("src", `/brands/${file}.svg`);

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import { MemberIdentities } from "../../Avatar";
 import type { AgentProfile, Member, ProviderStatus } from "../../api/types";
+import { providerStatus } from "../../test/provider";
 import { MemberWork } from "./MemberWork";
 import { Members, Profiles } from "./People";
 import { stubDialogMethods } from "../../test/dialog";
@@ -195,12 +196,10 @@ it("成员操作按键盘顺序打开、取消移出并返回同一人，已退�
 });
 
 const pi: ProviderStatus = {
-  id: "pi", name: "Pi", install: "installed", account: "logged_in", connectivity: "unchecked", transport: "rpc",
-  trust: "trusted_local", mcp_tool_route: false, checked_at: created_at,
-  capabilities: { resume: false, append_input: false, mcp: false, compact: false, usage: false, sandbox: false },
+  ...providerStatus, id: "pi", display_name: "Pi", install: "installed", account: "logged_in", transport: "rpc", checked_at: created_at,
   pi_models: [{ provider: "gateway", model: "group/deepseek" }, { provider: "gateway", model: "group/second" }],
 };
-const codex = { ...pi, id: "codex", name: "Codex", transport: "app-server", pi_models: undefined };
+const codex = { ...pi, id: "codex", display_name: "Codex", transport: "app-server", pi_models: undefined };
 
 const pickerTrigger = () => screen.getByRole("button", { name: /^选择 Agent/ });
 const pickerSearch = () => screen.getByRole("searchbox", { name: "搜索所有 Agent 和模型" });
@@ -354,7 +353,7 @@ it("搜索模板保留服务商分组名称和已存值，唯一匹配只在输�
   vi.stubGlobal("fetch", save);
   render(<Members path={channel} members={[]} profiles={[item, { ...item, id: "old", archived_at: created_at },
     { ...template, id: "other", name: "小李", role: "整理", provider_id: "codex" }]}
-    providers={[{ ...pi, name: "本机服务" }, codex]} onMutation={vi.fn()} onMention={vi.fn()} />);
+    providers={[{ ...pi, display_name: "本机服务" }, codex]} onMutation={vi.fn()} onMention={vi.fn()} />);
   pick("添加成员");
   fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
   const input = screen.getByRole("searchbox", { name: "搜索模板" });
@@ -554,7 +553,7 @@ it("名单的设置按钮可以更换 Agent 并保存到当前成员", async () 
 it("用键盘搜索和选择 Agent，取消搜索保留原值，人工终端不参与选择", async () => {
   const save = vi.fn(memberReceipt);
   vi.stubGlobal("fetch", save);
-  render(<Members path={channel} providers={[pi, codex, { ...pi, id: "sh", name: "终端", transport: "pty" }]}
+  render(<Members path={channel} providers={[pi, codex, { ...pi, id: "sh", display_name: "终端", transport: "pty" }]}
     profiles={[]} members={[]} onMention={vi.fn()} onMutation={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "从空白开始" }));

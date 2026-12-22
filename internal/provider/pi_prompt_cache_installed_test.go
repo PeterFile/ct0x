@@ -128,8 +128,8 @@ func TestPiInstalledPromptCache(t *testing.T) {
 		}
 	}
 
-	p := New(map[string]string{"pi": executable}, filepath.Join(root, "runtime"))
-	p.UsePiModel(domain.PiModel{Provider: piPromptCacheFixtureProvider, Model: models[0].ID})
+	p := testRegistry(t, map[string]string{"pi": executable}, filepath.Join(root, "runtime"))
+	p.ConfigureConnection("pi", domain.PiModel{Provider: piPromptCacheFixtureProvider, Model: models[0].ID})
 	defer func() {
 		if err := p.Close(); err != nil {
 			t.Error(err)

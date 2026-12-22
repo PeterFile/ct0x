@@ -19,17 +19,17 @@ func TestProbeDoesNotClaimAppendInputFromHistory(t *testing.T) {
 	t.Setenv("PATH", "/usr/bin:/bin")
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	t.Setenv("CODEX_HOME", t.TempDir())
-	p := New(map[string]string{"pi": fixture(t, "pi", "ok"), "codex": fixture(t, "codex", "ok")}, t.TempDir())
+	p := testRegistry(t, map[string]string{"pi": fixture(t, "pi", "ok"), "codex": fixture(t, "codex", "ok")}, t.TempDir())
 	for _, id := range []string{"pi", "codex"} {
 		status, err := p.ProbeProvider(context.Background(), id)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !status.Capabilities.Resume {
+		if !status.ObservedCapabilities.Resume {
 			t.Fatalf("%s: local history handshake did not complete", status.ID)
 		}
-		if status.Capabilities.AppendInput || status.Connectivity != domain.ConnectivityUnchecked || status.Capabilities.Sandbox {
-			t.Errorf("%s: append_input=%t connectivity=%s sandbox=%t", status.ID, status.Capabilities.AppendInput, status.Connectivity, status.Capabilities.Sandbox)
+		if status.ObservedCapabilities.AppendInput || status.Connectivity != domain.ConnectivityUnchecked || status.ObservedCapabilities.Sandbox {
+			t.Errorf("%s: append_input=%t connectivity=%s sandbox=%t", status.ID, status.ObservedCapabilities.AppendInput, status.Connectivity, status.ObservedCapabilities.Sandbox)
 		}
 	}
 }
@@ -45,7 +45,7 @@ func TestCodexOptionalProbeTimeoutKeepsVerifiedLaunchBinding(t *testing.T) {
 		t.Run(tc.mode, func(t *testing.T) {
 			t.Setenv("CODEX_HOME", t.TempDir())
 			root := t.TempDir()
-			p := New(map[string]string{"codex": fixture(t, "codex", tc.mode)}, root)
+			p := testRegistry(t, map[string]string{"codex": fixture(t, "codex", tc.mode)}, root)
 			t.Cleanup(func() {
 				if err := p.Close(); err != nil {
 					t.Error(err)
@@ -53,7 +53,7 @@ func TestCodexOptionalProbeTimeoutKeepsVerifiedLaunchBinding(t *testing.T) {
 			})
 			status, err := p.ProbeProvider(t.Context(), "codex")
 			if err != nil || status.Account != domain.AccountLoggedIn || !status.Selection().Bound() ||
-				status.Capabilities.Resume != tc.wantResume || status.Capabilities.AppendInput {
+				status.ObservedCapabilities.Resume != tc.wantResume || status.ObservedCapabilities.AppendInput {
 				t.Fatalf("probe changed verified account or claimed an unavailable capability: %+v, %v", status, err)
 			}
 			const claimToken = "provider-probe-fixture"
@@ -96,7 +96,7 @@ func TestPiProbeAccountUsesActiveModel(t *testing.T) {
 
 			script := fmt.Sprintf("#!/bin/sh\nexec %q -test.run '^TestPiAccountProbeFixture$' -- \"$@\"\n", os.Args[0])
 			executable := packageFixture(t, "pi", script)
-			p := New(map[string]string{"pi": executable, "codex": filepath.Join(root, "no-codex")}, t.TempDir())
+			p := testRegistry(t, map[string]string{"pi": executable, "codex": filepath.Join(root, "no-codex")}, t.TempDir())
 			got, err := p.ProbeProvider(context.Background(), "pi")
 			if err != nil {
 				t.Fatal(err)
@@ -157,7 +157,7 @@ func TestProviderEvidenceUsesLaunchedExecutableOnReprobe(t *testing.T) {
 	if err := os.Symlink(a, selected); err != nil {
 		t.Fatal(err)
 	}
-	p := New(map[string]string{"pi": filepath.Join(root, "no-pi"), "codex": selected}, t.TempDir())
+	p := testRegistry(t, map[string]string{"pi": filepath.Join(root, "no-pi"), "codex": selected}, t.TempDir())
 	statuses, err := p.ProbeProvider(ctx, "codex")
 	if err != nil {
 		t.Fatal(err)
@@ -217,7 +217,7 @@ func TestProviderProbeDoesNotBindAnExecutableReplacedDuringHandshake(t *testing.
 	replacement := fixture(t, "codex", "ok")
 	script := fmt.Sprintf("#!/bin/sh\n: > \"$TMPDIR/handshake-started\"\ni=0\nwhile [ ! -e \"$TMPDIR/replaced\" ] && [ \"$i\" -lt 200 ]; do\n\tsleep 0.01\n\ti=$((i + 1))\ndone\nexec %q -test.run '^TestProviderFixture$' -- codex ok \"$@\"\n", os.Args[0])
 	current := packageFixture(t, "codex", script)
-	p := New(map[string]string{"pi": filepath.Join(t.TempDir(), "no-pi"), "codex": current}, t.TempDir())
+	p := testRegistry(t, map[string]string{"pi": filepath.Join(t.TempDir(), "no-pi"), "codex": current}, t.TempDir())
 
 	done := make(chan struct{})
 	errCh := make(chan error, 1)
@@ -257,8 +257,8 @@ func TestProviderProbeDoesNotBindAnExecutableReplacedDuringHandshake(t *testing.
 		t.Fatal(err)
 	}
 	if got.Install == domain.InstallPresent || got.Account != domain.AccountUnknown ||
-		got.Capabilities != (domain.AdapterCapabilities{}) {
-		t.Errorf("probe bound a replaced executable: install=%s account=%s resume=%t", got.Install, got.Account, got.Capabilities.Resume)
+		got.ObservedCapabilities != (domain.AdapterCapabilities{}) {
+		t.Errorf("probe bound a replaced executable: install=%s account=%s resume=%t", got.Install, got.Account, got.ObservedCapabilities.Resume)
 	}
 }
 
@@ -278,7 +278,7 @@ func TestProviderConnectivityUsesTypedCodexTerminalErrors(t *testing.T) {
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			t.Setenv("CODEX_HOME", t.TempDir())
-			p := New(map[string]string{"pi": filepath.Join(t.TempDir(), "no-pi"), "codex": fixture(t, "codex", tc.mode)}, t.TempDir())
+			p := testRegistry(t, map[string]string{"pi": filepath.Join(t.TempDir(), "no-pi"), "codex": fixture(t, "codex", tc.mode)}, t.TempDir())
 			ctx := context.Background()
 			if _, err := p.ProbeProvider(ctx, "codex"); err != nil {
 				t.Fatal(err)

@@ -38,15 +38,15 @@ type routeHost struct {
 	current    func() bool
 }
 
-func (p *Provider) messageRouteHost(ctx context.Context) (routeHost, error) {
-	choice := p.choice("codex")
-	path, _, err := p.installation("codex", choice)
+func (p *codexDriver) messageRouteHost(ctx context.Context) (routeHost, error) {
+	choice := p.choice()
+	path, _, err := p.installation(choice)
 	if err != nil || ctx.Err() != nil {
 		return routeHost{}, domain.Unavailable
 	}
 	binding := inspectExecutable("codex", path)
 	if choice.Path != "" {
-		binding, _ = p.observedExecutable("codex")
+		binding, _ = p.observedExecutable()
 		if binding == nil || binding.selection.Path != path || binding.contentSHA256 != choice.ContentSHA256 ||
 			binding.version() != choice.Version {
 			return routeHost{}, domain.Unavailable
@@ -67,7 +67,7 @@ func (p *Provider) messageRouteHost(ctx context.Context) (routeHost, error) {
 	}
 	current := func() bool {
 		pinned, err := filepath.EvalSymlinks(source)
-		if err != nil || pinned != auth || p.choice("codex") != choice || !binding.current() {
+		if err != nil || pinned != auth || p.choice() != choice || !binding.current() {
 			return false
 		}
 		state, err := routeAuthIdentity(auth)
