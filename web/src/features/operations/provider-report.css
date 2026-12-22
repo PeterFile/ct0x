@@ -42,7 +42,20 @@
   color: var(--color-secondary);
   font-weight: var(--weight-medium);
 }
-.provider-inspection .ops-facts + .ops-facts { margin-block-start: var(--space-2); }
+.ops-facts.inspection-record:has(> div + div) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-5);
+  padding-block: var(--space-1);
+}
+.ops-facts.inspection-record > div:not(:only-child) {
+  min-width: 0;
+  padding-block: 0;
+  grid-template-columns: var(--record-label, 8.5rem) minmax(0, 1fr);
+  gap: var(--space-1) var(--space-4);
+}
+.ops-facts.inspection-record > div + div { --record-label: auto; }
 .provider-inspection code {
   display: block;
   padding: 0;
@@ -71,6 +84,15 @@
   list-style: none;
 }
 @container operations (width < 30rem) {
+  .ops-facts.inspection-record:has(> div + div) { gap: var(--space-1) var(--space-3); }
+  .ops-facts.inspection-record > div:not(:only-child) { grid-template-columns: minmax(0, 1fr); }
+  .inspection-record > div:has(+ div .inspection-time) dd {
+    min-height: var(--control-height-sm);
+    align-content: center;
+  }
+  @media (pointer: coarse) {
+    .inspection-record > div:has(+ div .inspection-time) dd { min-height: 44px; }
+  }
   .provider-health dl { grid-template-columns: repeat(auto-fit, minmax(min(6rem, 100%), 1fr)); }
   .provider-findings .ops-facts > div, .provider-inspection .ops-facts > div, .inspection-abilities > div {
     grid-template-columns: minmax(0, 1fr);
