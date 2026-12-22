@@ -22,6 +22,7 @@ type Spec struct {
 	IsolateCompanion     bool
 	ExpectedRootKeys     map[string]string
 	Terminal             *TerminalSize
+	PolicyTerminal       bool
 	WorktreeGit          *WorktreeGitView
 }
 

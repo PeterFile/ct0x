@@ -17,7 +17,7 @@ import (
 )
 
 const ptyAgentProfile = "pty-agent-v1"
-const ptyAgentVersion = 1
+const ptyAgentVersion = nonInteractiveVersion
 
 type ptyAgentInput struct {
 	nonInteractiveInput
@@ -28,6 +28,7 @@ type ptyAgentFrame struct {
 	Version               int
 	Kind                  string
 	RequestID             *string
+	NativeSessionID       json.RawMessage
 	Text                  *string
 	Status                *string
 	Model                 *string
@@ -87,21 +88,15 @@ func (d *adapterDriver) runPTYAgent(ctx context.Context, req domain.RunRequest, 
 	if d.install() != domain.InstallPresent {
 		return receipt, domain.Unavailable
 	}
-	input := ptyAgentInput{
-		nonInteractiveInput: nonInteractiveInput{
-			Version: ptyAgentVersion, Prompt: req.Prompt, SystemPrompt: req.SystemPrompt,
-			Model: req.Model, ThinkingLevel: req.ThinkingLevel, PromptCacheKey: req.PromptCacheKey,
-		},
-		RequestID: rand.Text(),
-	}
-	data, err := json.Marshal(input)
-	if err != nil || len(data) >= maxWireFrame {
-		return receipt, domain.Invalid
-	}
-	data = append(data, '\n')
-	capsule, err := d.stage(ctx)
-	if err != nil {
-		return receipt, err
+	requestID := rand.Text()
+	var data []byte
+	prepareInput := func(input domain.RunRequest) error {
+		encoded, err := json.Marshal(ptyAgentInput{nonInteractiveInput: adapterInput(input), RequestID: requestID})
+		if err != nil || len(encoded) >= maxWireFrame {
+			return domain.Invalid
+		}
+		data = append(encoded, '\n')
+		return nil
 	}
 	run := &adapterExecution{claim: sha256.Sum256([]byte(req.ClaimToken)), cancel: make(chan struct{})}
 	selection := d.boundSelection()
@@ -113,9 +108,12 @@ func (d *adapterDriver) runPTYAgent(ctx context.Context, req domain.RunRequest, 
 			_ = os.Remove(marker)
 		}
 	}
-	callbacks := terminalLaunchCallbacks{TerminalCallbacks: domain.TerminalCallbacks{
-		Output: stream.append, Disconnected: func() {},
-	}, bindAgent: func(pid int, lease domain.TerminalLease) error {
+	launch := terminalLaunch{
+		driver: d, request: req, size: domain.TerminalSize{Rows: 24, Cols: 80},
+		TerminalCallbacks: domain.TerminalCallbacks{Output: stream.append, Disconnected: func() {}},
+		prepareInput:      prepareInput,
+	}
+	launch.bindAgent = func(pid int, lease domain.TerminalLease) error {
 		process := lease.Process
 		if lease.Worker.PID > 1 {
 			var err error
@@ -153,12 +151,9 @@ func (d *adapterDriver) runPTYAgent(ctx context.Context, req domain.RunRequest, 
 		if cancelRequested(run.cancel) {
 			return errAdapterCancelRequested
 		}
-		if d.install() != domain.InstallPresent {
-			return domain.Unavailable
-		}
 		return nil
-	}}
-	process, err := launchTerminal(ctx, capsule, domain.TerminalSize{Rows: 24, Cols: 80}, callbacks)
+	}
+	process, err := launch.start(ctx)
 	if err != nil {
 		if receipt.Process.PID != 0 {
 			reconcile, stop := context.WithTimeout(context.Background(), 2*time.Second)
@@ -176,14 +171,15 @@ func (d *adapterDriver) runPTYAgent(ctx context.Context, req domain.RunRequest, 
 		}
 		return receipt, err
 	}
-	receipt, promptCacheKeyApplied, drained, err := runPTYProtocol(ctx, process, &stream, run.cancel, data, input.RequestID, req.ClaimToken, req.ContextGeneration, req.MCPToken, receipt, event)
+	caps := d.Spec().Capabilities
+	receipt, promptCacheKeyApplied, drained, err := runPTYProtocol(ctx, process, &stream, run.cancel, data, requestID, req, caps.Resume || caps.Compact, receipt, event)
 	if drained {
 		forget()
 	}
 	if err == nil && receipt.State == domain.RunSucceeded && selection.Bound() && d.install() == domain.InstallPresent {
 		receipt.Provider = &domain.ProviderRunEvidence{
 			Selection:             selection,
-			Trust:                 domain.ProviderSandbox,
+			Trust:                 d.runTrust(),
 			ObservedAt:            *receipt.FinishedAt,
 			PromptCacheKeyApplied: promptCacheKeyApplied,
 		}
@@ -199,11 +195,13 @@ func unknownPTYReceipt(receipt domain.ExecutionReceipt) domain.ExecutionReceipt 
 	return receipt
 }
 
-func runPTYProtocol(ctx context.Context, process domain.TerminalProcess, stream *ptyAgentStream, cancel <-chan struct{}, data []byte, requestID, claimToken, generation, token string,
+func runPTYProtocol(ctx context.Context, process domain.TerminalProcess, stream *ptyAgentStream, cancel <-chan struct{}, data []byte, requestID string, req domain.RunRequest, sessionAware bool,
 	receipt domain.ExecutionReceipt, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, *bool, bool, error) {
 	wait := make(chan domain.TerminalExit, 1)
 	go func() { wait <- process.Wait() }()
-	activity := activitySink{event: event, token: token}
+	activity := activitySink{event: event, token: req.MCPToken}
+	compact := req.Prompt == ""
+	var sessionID string
 	stage := "ready"
 	var result domain.RunState
 	var text strings.Builder
@@ -225,21 +223,27 @@ func runPTYProtocol(ctx context.Context, process domain.TerminalProcess, stream 
 			if err := decodeExactJSONObject(line, map[string]any{
 				"version": &frame.Version, "type": &frame.Kind, "request_id": &frame.RequestID,
 				"text": &frame.Text, "status": &frame.Status, "model": &frame.Model,
-				"usage": &frame.Usage, "context_window": &frame.ContextWindow,
+				"native_session_id": &frame.NativeSessionID, "usage": &frame.Usage, "context_window": &frame.ContextWindow,
 				"prompt_cache_key_applied": &frame.PromptCacheKeyApplied,
 			}, false); err != nil || frame.Version != ptyAgentVersion {
 				return protocolError
 			}
-			hasDoneTelemetry := frame.Model != nil || frame.Usage != nil || frame.ContextWindow != nil || frame.PromptCacheKeyApplied != nil
+			hasDoneFields := frame.NativeSessionID != nil || frame.Model != nil || frame.Usage != nil || frame.ContextWindow != nil || frame.PromptCacheKeyApplied != nil
 			if stage == "ready" {
-				if frame.Kind != "ready" || frame.Text != nil || frame.Status != nil || frame.RequestID != nil || hasDoneTelemetry {
+				if frame.Kind != "ready" || frame.Text != nil || frame.Status != nil || frame.RequestID != nil || hasDoneFields {
 					return protocolError
 				}
 				for data := data; len(data) != 0; {
 					if cancelRequested(cancel) {
 						return errAdapterCancelRequested
 					}
-					n := min(len(data), 4096)
+					if err := ctx.Err(); err != nil {
+						return err
+					}
+					n := min(len(data), terminalBlockSize)
+					if n == len(data) {
+						stage = "sending"
+					}
 					if err := process.Input(ctx, data[:n]); err != nil {
 						return err
 					}
@@ -253,15 +257,18 @@ func runPTYProtocol(ctx context.Context, process domain.TerminalProcess, stream 
 			}
 			switch frame.Kind {
 			case "delta":
-				if frame.Text == nil || *frame.Text == "" || frame.Status != nil || hasDoneTelemetry {
+				if compact || frame.Text == nil || *frame.Text == "" || frame.Status != nil || hasDoneFields {
 					return protocolError
 				}
-				if receipt.AcceptedAt == nil {
+				if !sessionAware && receipt.AcceptedAt == nil {
 					if err := acknowledge(&receipt, event); err != nil {
 						return err
 					}
 				}
 				text.WriteString(*frame.Text)
+				if req.NativeSessionID != "" {
+					continue
+				}
 				if err := activity.emit(domain.ProviderActivity{Text: *frame.Text, Phase: domain.LiveResponding}); err != nil {
 					return err
 				}
@@ -269,19 +276,23 @@ func runPTYProtocol(ctx context.Context, process domain.TerminalProcess, stream 
 				if frame.Status == nil || frame.Text != nil {
 					return protocolError
 				}
-				switch *frame.Status {
-				case "succeeded":
+				sessionID, err = adapterSessionID(frame.NativeSessionID, req)
+				if err != nil {
+					return err
+				}
+				switch {
+				case compact && *frame.Status == "compacted", !compact && *frame.Status == "succeeded":
 					result = domain.RunSucceeded
-				case "failed":
+				case !compact && *frame.Status == "failed":
 					result = domain.RunFailed
 				default:
 					return protocolError
 				}
 				var modelName string
-				if frame.Model != nil {
+				if frame.Model != nil && (req.MCPToken == "" || !strings.Contains(*frame.Model, req.MCPToken)) {
 					modelName = *frame.Model
 				}
-				parsedUsage, parsedWindow, teleErr := decodeAdapterTelemetry(modelName, claimToken, generation, frame.Usage, frame.ContextWindow)
+				parsedUsage, parsedWindow, teleErr := decodeAdapterTelemetry(modelName, req.ClaimToken, req.ContextGeneration, frame.Usage, frame.ContextWindow)
 				if teleErr != nil {
 					return teleErr
 				}
@@ -328,7 +339,14 @@ func runPTYProtocol(ctx context.Context, process domain.TerminalProcess, stream 
 				return unknownPTYReceipt(receipt), nil, false, protocolError
 			}
 			now := time.Now().UTC()
-			if cancelled && exit.Cancelled && (failure == nil || errors.Is(failure, errAdapterCancelRequested)) {
+			if compact && stage == "ready" {
+				receipt.State, receipt.Reason = domain.RunNotStarted, "未能在原会话上发出压缩请求"
+				if failure == nil {
+					failure = protocolError
+				}
+				return receipt, nil, true, failure
+			}
+			if !compact && cancelled && exit.Cancelled && (failure == nil || errors.Is(failure, errAdapterCancelRequested)) {
 				receipt.State, receipt.FinishedAt = domain.RunAborted, &now
 				return receipt, nil, true, nil
 			}
@@ -339,18 +357,22 @@ func runPTYProtocol(ctx context.Context, process domain.TerminalProcess, stream 
 				(result != domain.RunSucceeded || *exit.Code != 0) && (result != domain.RunFailed || *exit.Code != 1) {
 				return unknownPTYReceipt(receipt), nil, true, protocolError
 			}
-			if receipt.AcceptedAt == nil {
+			receipt.NativeSessionID = sessionID
+			if !compact && receipt.AcceptedAt == nil {
 				if err := acknowledge(&receipt, event); err != nil {
 					return unknownPTYReceipt(receipt), nil, true, err
 				}
 			}
-			receipt.State, receipt.Text, receipt.FinishedAt = result, text.String(), &now
-			receipt.Usage = usage
-			if result == domain.RunSucceeded {
-				receipt.ContextWindow = contextWindow
+			if req.NativeSessionID != "" && text.Len() != 0 {
+				if err := activity.emit(domain.ProviderActivity{Text: text.String(), Phase: domain.LiveResponding}); err != nil {
+					return unknownPTYReceipt(receipt), nil, true, err
+				}
 			}
-			if token != "" {
-				receipt.Text = strings.ReplaceAll(receipt.Text, token, "[已脱敏]")
+			receipt.State, receipt.Text, receipt.FinishedAt = result, redactDriverText(text.String(), req.MCPToken), &now
+			receipt.Usage = usage
+			if result == domain.RunSucceeded && contextWindow != nil {
+				contextWindow.NativeSessionID = sessionID
+				receipt.ContextWindow = contextWindow
 			}
 			if result == domain.RunFailed {
 				receipt.Reason = "终端适配器报告执行失败"

@@ -49,7 +49,7 @@ func TestOpenCodeLocalModelBroker(t *testing.T) {
 		t.Fatal(err)
 	}
 	var delivered atomic.Bool
-	broker, transport := model.broker("per-run-fixture", &delivered)
+	broker, transport := model.broker("per-run-fixture", &delivered, fixtureClaim)
 	defer transport.CloseIdleConnections()
 	for _, test := range []struct {
 		method, path, data, auth string
@@ -62,6 +62,8 @@ func TestOpenCodeLocalModelBroker(t *testing.T) {
 		{http.MethodPost, openCodeModelRoute, `{"model":"another-model","stream":true}`, "per-run-fixture", http.StatusBadRequest},
 		{http.MethodPost, openCodeModelRoute, `{"model":"scoped-model","model":"another-model","stream":true}`, "per-run-fixture", http.StatusBadRequest},
 		{http.MethodPost, openCodeModelRoute, `{"model":"scoped-model","stream":false}`, "per-run-fixture", http.StatusBadRequest},
+		{http.MethodPost, openCodeModelRoute, `{"model":"scoped-model","stream":true,"messages":["per-run-fixture"]}`, "per-run-fixture", http.StatusForbidden},
+		{http.MethodPost, openCodeModelRoute, `{"model":"scoped-model","stream":true,"messages":["` + fixtureClaim + `"]}`, "per-run-fixture", http.StatusForbidden},
 		{http.MethodPost, openCodeModelRoute, `{"model":"scoped-model","stream":true,"redirect":true}`, "per-run-fixture", http.StatusBadGateway},
 		{http.MethodPost, openCodeModelRoute, `{"model":"scoped-model","stream":true}`, "per-run-fixture", http.StatusOK},
 	} {
@@ -80,6 +82,39 @@ func TestOpenCodeLocalModelBroker(t *testing.T) {
 	}
 	if approved.Load() != 2 || other.Load() != 0 {
 		t.Fatalf("upstream requests=%d redirect requests=%d", approved.Load(), other.Load())
+	}
+}
+
+func TestOpenCodeLocalModelRequiresCompletedStream(t *testing.T) {
+	streams := []string{
+		"data: one\r\n\r\ndata:[DONE]\r\n\r\n",
+		"data: only a fragment\n\n",
+		"data: [DONE]\n",
+		"data: partial\ndata: [DONE]\n\n",
+		"data: [DONE]\n\ndata: unfinished\n\n",
+	}
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		stream := streams[calls.Add(1)-1]
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, stream)
+	}))
+	defer upstream.Close()
+	model, err := parseOpenCodeLocalModel(upstream.URL, "fixture-chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var delivered atomic.Bool
+	broker, transport := model.broker("synthetic-token", &delivered)
+	defer transport.CloseIdleConnections()
+	for index, stream := range streams {
+		req := httptest.NewRequest(http.MethodPost, openCodeModelRoute, strings.NewReader(`{"model":"fixture-chat","stream":true}`))
+		req.Header.Set("Authorization", "Bearer synthetic-token")
+		response := httptest.NewRecorder()
+		broker.Handler.ServeHTTP(response, req)
+		if response.Body.String() != stream || delivered.Load() != (index == 0) {
+			t.Errorf("模型流 %d 的回执状态不符", index)
+		}
 	}
 }
 

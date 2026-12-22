@@ -52,7 +52,7 @@ func TestRESTRegistryRestoresProviderSelection(t *testing.T) {
 	if err := os.WriteFile(thirdParty, []byte(fmt.Sprintf("#!/bin/sh\n: > %q\n", marker)), 0700); err != nil {
 		t.Fatal(err)
 	}
-	descriptor := provider.AdapterDescriptor{ID: "external", Path: thirdParty, Transport: provider.TransportACP, Timeout: time.Second}
+	descriptor := provider.AdapterDescriptor{Capabilities: domain.DriverCapabilities{Direct: true}, ID: "external", Path: thirdParty, Transport: provider.TransportACP, Timeout: time.Second}
 	newBase := func() *provider.DriverRegistry {
 		return testBuiltinRegistry(t, map[string]string{"pi": filepath.Join(root, "missing-pi"), "codex": fallback.Path}, filepath.Join(root, "runtime"))
 	}

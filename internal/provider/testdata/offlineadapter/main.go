@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -22,6 +23,9 @@ func main() {
 }
 
 func runFixture() int {
+	if len(os.Args) == 2 && os.Args[1] == "session" {
+		return runAccountSession()
+	}
 	scanner := bufio.NewScanner(os.Stdin)
 	if !scanner.Scan() {
 		return 88
@@ -153,4 +157,63 @@ func exerciseOfflineFixture(input string) (string, error) {
 		return "", fmt.Errorf("child process was not rejected by the kernel: %v", err)
 	}
 	return "kernel proof", nil
+}
+
+func runAccountSession() int {
+	var in struct {
+		Prompt          string
+		Model           string
+		ThinkingLevel   string `json:"thinking_level"`
+		NativeSessionID string `json:"native_session_id"`
+		Operation       string
+	}
+	if json.NewDecoder(os.Stdin).Decode(&in) != nil || os.Getenv("AW_ADAPTER_HOST_ONLY") != "" || os.Getenv("AW_TEST_OPTION") != "with space=ok" {
+		return 70
+	}
+	home := os.Getenv("AW_ACCOUNT_DIR")
+	stateDir := os.Getenv("HOME")
+	if home == "" {
+		home = stateDir
+		stateDir = os.Getenv("AW_SESSION_DIR")
+		if !filepath.IsAbs(stateDir) || stateDir == home {
+			return 79
+		}
+	}
+	account, err := os.ReadFile(filepath.Join(home, "ticket"))
+	if err != nil || string(account) != filepath.Base(home) || in.Model != "local/standard" || in.ThinkingLevel != "balanced" {
+		return 71
+	}
+	saved := filepath.Join(stateDir, "saved")
+	reply := map[string]any{"version": 1, "native_session_id": "saved", "status": "succeeded"}
+	if in.Prompt == "create" && in.NativeSessionID == "" {
+		file, err := os.OpenFile(saved, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			return 72
+		}
+		if _, err = file.Write(account); err != nil || file.Close() != nil {
+			return 73
+		}
+		reply["text"] = string(account) + "-created"
+	} else if in.NativeSessionID == "saved" {
+		state, err := os.ReadFile(saved)
+		if err != nil || !strings.HasPrefix(string(state), string(account)) {
+			return 74
+		}
+		if in.Operation == "compact" && in.Prompt == "" {
+			if os.WriteFile(saved, append(state, "-compacted"...), 0600) != nil {
+				return 75
+			}
+			reply["status"] = "compacted"
+		} else if in.Prompt == "resume" {
+			reply["text"] = string(state)
+		} else {
+			return 76
+		}
+	} else {
+		return 77
+	}
+	if json.NewEncoder(os.Stdout).Encode(reply) != nil {
+		return 78
+	}
+	return 0
 }

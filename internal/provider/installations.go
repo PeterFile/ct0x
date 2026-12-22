@@ -143,15 +143,12 @@ func (p *cliBinary) BindBinary(ctx context.Context, input domain.ProviderBinary)
 		binding := candidate.binding
 		if binding == nil {
 			binding = inspectExecutable(p.spec.ID, candidate.Path)
-			if binding == nil || binding.version() != candidate.Version {
+			if binding == nil || binding.version != candidate.Version {
 				return domain.ProviderChoice{}, domain.Conflict
 			}
 			binding.contentSHA256 = binding.digest(ctx)
 		}
 		if binding.contentSHA256 == "" || !binding.matchesMetadata(ctx) || !binding.current() {
-			return domain.ProviderChoice{}, domain.Conflict
-		}
-		if !supported(binding.version(), p.minimum) {
 			return domain.ProviderChoice{}, domain.Conflict
 		}
 		return domain.ProviderChoice{ProviderBinary: candidate.ProviderBinary, ContentSHA256: binding.contentSHA256}, ctx.Err()
@@ -186,15 +183,6 @@ func (p *cliBinary) nativeCandidates(ctx context.Context, choice domain.Provider
 	candidates := installationCandidates(ctx, id, paths, p.executableBinding, choice)
 	for i := range candidates {
 		if version := candidates[i].Version; version != "" && !supported(version, p.minimum) {
-			if p.nativeCandidate != nil && versionPattern.MatchString(version) {
-				binding := candidates[i].binding
-				if binding == nil {
-					binding = inspectExecutable(id, candidates[i].Path)
-				}
-				if p.nativeCandidate(binding) {
-					continue
-				}
-			}
 			candidates[i].Install = domain.InstallIncompatible
 		}
 	}
@@ -227,7 +215,7 @@ func installationCandidates(ctx context.Context, id string, paths []string, veri
 			if verified := verifiedBinding(real); verified != nil && verified.contentSHA256 != "" &&
 				(!pinned || verified.contentSHA256 == choice.ContentSHA256) {
 				binding = verified
-				version = binding.version()
+				version = binding.version
 			}
 		}
 		if slices.ContainsFunc(seen, func(prior installation) bool {
