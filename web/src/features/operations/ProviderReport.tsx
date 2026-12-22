@@ -62,6 +62,10 @@ function activeObservation(status: ProviderStatus) {
   return status.connectivity === "limited" || status.connectivity === "unavailable";
 }
 
+function earlyEvidence(status: ProviderStatus) {
+  return foreground(status) || containsWarning(status.evidence);
+}
+
 export function ProviderSummary({ status, description, website }: {
   status: ProviderStatus; description?: string; website?: ReactNode;
 }) {
@@ -71,7 +75,7 @@ export function ProviderSummary({ status, description, website }: {
   const warning = containsWarning(description);
   const showSite = !description || status.install === "missing" || status.install === "incompatible" || warning;
   const manual = status.transport === "pty" && !status.pty_agent;
-  const evidence = (foreground(status) || containsWarning(status.evidence)) && status.evidence !== status.native_execution?.reason;
+  const evidence = earlyEvidence(status) && status.evidence !== status.native_execution?.reason;
   return <>
     {warning && <p className="inspection-warning">{description}</p>}
     {description && !warning && <details className="provider-description">
@@ -94,7 +98,7 @@ export function ProviderSummary({ status, description, website }: {
       {status.native_execution && <p className={status.native_execution.ready ? undefined : "inspection-warning"}>
         <span>原生执行</span>{limitation(status)}
       </p>}
-      {evidence && status.evidence && <p className="inspection-warning">{status.evidence}</p>}
+      {evidence && status.evidence && <Facts rows={[["本地检测证据", status.evidence]]} />}
       {activeObservation(status) && <ModelObservation status={status} />}
       {status.id === "pi" && <Facts rows={[
         ["后台结构化选人", route ? route.reason || "已验证" : "未验证"],
@@ -131,7 +135,7 @@ export function ProviderReport({ status }: { status: ProviderStatus }) {
       ["本次检测路径", status.path && <code>{status.path}</code>],
       ["本次检测版本", status.version],
       ["传输协议", transport],
-      ["本地检测证据", status.evidence],
+      ["本地检测证据", !earlyEvidence(status) || status.evidence === status.native_execution?.reason ? status.evidence : undefined],
       ["本地检测时间", recorded(status.checked_at)],
     ]} />
   </details>;

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import type { ProviderStatus } from "../../api/types";
+import { formatDateTime } from "../../ui/format";
 import { ProviderReport, ProviderSummary } from "./ProviderReport";
 
 const status: ProviderStatus = {
@@ -18,15 +19,17 @@ it("安装和账户独立于连通性，阻断依据、终端限制及最近限�
     expect(screen.getByText(label)).toBeVisible();
   }
   expect(screen.getByText("原生执行").parentElement).toHaveTextContent("原生运行需要本机权限。");
-  expect(screen.getAllByText(status.evidence!)[0]).toBeVisible();
+  expect(screen.getByText(status.evidence!)).toBeVisible();
   const at = status.connectivity_evidence!.observed_at;
-  expect(screen.getByRole("button", { description: at })).toHaveAttribute("data-tip", at);
+  const stamp = screen.getByRole("button", { name: formatDateTime(at) });
+  expect(stamp).toHaveAttribute("data-tip", at);
+  expect(stamp).toHaveAccessibleDescription(at);
   expect(screen.getByText("/opt/codex")).not.toBeVisible();
   const toggle = screen.getByText("检测详情与回执");
   fireEvent.click(toggle);
   expect(screen.getByText(status.version!)).toBeVisible();
   expect(screen.getByText(status.path!)).toBeVisible();
-  expect(screen.getByRole("button", { description: status.checked_at })).toHaveTextContent("未检测");
+  expect(screen.getByRole("button", { name: "未检测" })).toHaveAccessibleDescription(status.checked_at);
   expect(screen.getByText("终端（人工控制）")).toBeVisible();
   for (const [label, values] of [["支持", ["继续会话", "压缩", "用量"]], ["未证实支持", ["追加输入", "MCP", "沙箱"]]] as const) {
     const group = screen.getByRole("list", { name: label });
@@ -50,8 +53,9 @@ it("未提交设置不能证明原生执行结果，也不把模型响应记为�
   expect(screen.queryByText("选人核验时间")).toBeNull();
   expect(screen.getByText("模型已响应")).not.toBeVisible();
   fireEvent.click(screen.getByText("检测详情与回执"));
-  expect(screen.getByRole("button", { description: "无效记录" })).toHaveTextContent("无效时间");
+  expect(screen.getByRole("button", { name: "无效时间" })).toHaveAccessibleDescription("无效记录");
   rerender(<ProviderSummary status={{ ...pi, pi_route: { observed_at: "2026-12-02T10:15:01Z" } }} />);
   expect(screen.getByText("后台结构化选人").nextElementSibling).toHaveTextContent("已验证");
-  expect(screen.getByRole("button", { description: "2026-12-02T10:15:01Z" })).toBeVisible();
+  const selectedAt = "2026-12-02T10:15:01Z";
+  expect(screen.getByRole("button", { name: formatDateTime(selectedAt) })).toHaveAccessibleDescription(selectedAt);
 });
