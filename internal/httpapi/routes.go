@@ -292,8 +292,8 @@ func restRoutes(s domain.Service) []Route {
 		change(http.MethodPost, "/api/v1/providers/{provider}/selection", "", http.StatusOK, func(q request, body domain.ProviderBinary, mutation domain.Mutation) (domain.ProviderBinary, error) {
 			return s.SelectProviderBinary(q.ctx, string(q.id("provider")), body, mutation)
 		}),
-		change(http.MethodPost, "/api/v1/providers/pi/connection", "", http.StatusOK, func(q request, body domain.PiModel, mutation domain.Mutation) (domain.PiModel, error) {
-			return s.SelectPiModel(q.ctx, body, mutation)
+		change(http.MethodPost, "/api/v1/providers/{provider}/configuration", "", http.StatusOK, func(q request, body domain.ConnectionModel, mutation domain.Mutation) (domain.ConnectionModel, error) {
+			return s.ConfigureProviderConnection(q.ctx, string(q.id("provider")), body, mutation)
 		}),
 		change(http.MethodPost, "/api/v1/skills", "", http.StatusCreated, func(q request, body domain.SkillInput, mutation domain.Mutation) (domain.SkillSnapshot, error) {
 			return s.SaveSkill(q.ctx, body, mutation)
