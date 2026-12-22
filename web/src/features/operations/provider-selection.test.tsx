@@ -5,7 +5,7 @@ import type {
 } from "../../api/types";
 import { providerStatus } from "../../test/provider";
 import { formatDateTime } from "../../ui/format";
-import { pendingWrites, request as apiRequest } from "../../api/client";
+import { ApiError, pendingWrites, request as apiRequest } from "../../api/client";
 import OperationsPanel from ".";
 import type { ApiRequest } from "./shared";
 
@@ -183,6 +183,32 @@ it.each([
   const checkedCell = card.getByText("本地检测时间").nextElementSibling!;
   expect(checkedCell).toHaveTextContent(formatDateTime(codex.checked_at));
   expect(checkedCell.querySelector("time")).toHaveAttribute("datetime", codex.checked_at);
+});
+
+it("版本保存与检测未完成合成一条回执，编辑下一版或提交被拒不再沿用成功状态", async () => {
+  const active = { path: "/picked", version: "v2" };
+  const saved = { ...codex, ...active, account: "unknown", checked_at: "0001-01-01T00:00:00Z", evidence: "提供方选择已保存，尚未完成检测" };
+  const request = vi.fn(async (path: string) => {
+    if (path === "/api/v1/providers") return [saved];
+    if (path.endsWith("/candidates")) return [{ id: "codex", name: "Codex", choice: active, candidates: [{ ...active, install: "installed" }] }];
+    if (path.endsWith("/discovered")) return [];
+    if (path === "/api/v1/providers/codex/selection") throw new ApiError(403, { code: "forbidden", message: "不能清除已保存的选择" });
+    throw new Error(path);
+  });
+  render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  await open("Codex");
+  const select = await screen.findByRole("combobox", { name: "Codex 版本与路径" });
+  expect(select).toHaveValue(active.path);
+  expect(detail().getAllByText(/选择已保存/)).toHaveLength(1);
+  expect(detail().getByRole("status")).toHaveTextContent("版本选择已保存，下次执行生效。检测尚未完成。");
+  fireEvent.change(select, { target: { value: "" } });
+  expect(detail().queryByText(/选择已保存/)).toBeNull();
+  fireEvent.click(detail().getByRole("button", { name: "保存选择" }));
+  expect(await detail().findByRole("alert")).toHaveTextContent("不能清除已保存的选择");
+  expect(select).toHaveValue("");
+  expect(detail().getByText("待保存")).toBeVisible();
+  expect(detail().queryByText(/选择已保存/)).toBeNull();
+  expect(request).toHaveBeenCalledWith("/api/v1/providers/codex/selection", { method: "POST", body: { path: "" } });
 });
 
 it("显示本机运行器的可选版本和路径，并将第三方运行器标记为仅发现", async () => {

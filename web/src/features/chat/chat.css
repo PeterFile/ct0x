@@ -493,12 +493,13 @@
       height: 25px;
     }
   }
-  @container chat (min-width: 29rem) {
-    .message:has(> .message-actions > .reply-progress) .message-body > header { padding-inline-end: 220px; }
-    .message[data-grouped=true]:has(> .message-actions > .reply-progress) > .message-body { padding-inline-end: 220px; }
-    .message-actions:has(> .reply-progress) { grid-row: 2; margin-top: -3px; max-width: 216px; }
+  @container chat (min-width: 30rem) {
+    .message:not([data-grouped=true]):has(> .message-actions > .reply-progress .reply-trace[data-long=false]) {
+      & .message-body > header { padding-inline-end: 17.25rem; }
+      & > .message-actions:not(:has([role=status], [role=alert])) { grid-row: 2; margin-top: -3px; max-width: 17rem; }
+    }
   }
-  .message-actions:has([role=status], [role=alert], [data-cropped=true]) {
+  .message-actions:has([role=status], [role=alert], [data-long=true]) {
     grid-row: 4;
     margin-top: 4px;
     max-width: 100%;
@@ -514,6 +515,7 @@
 .message-actions .icon-button:focus-visible { outline-offset: -2px; }
 .message-actions .icon-button:hover:not(:disabled) { background: var(--color-hover-strong); color: var(--color-heading); }
 .message-actions .reply-trace {
+  column-gap: 5px;
   background: transparent;
   border: 0;
   border-right: var(--border-strong);
@@ -530,6 +532,7 @@
   border-right: var(--border-strong);
   color: var(--color-heading);
 }
+.message-actions .reply-trace:focus-visible { background: var(--color-selected-strong); color: var(--color-heading); }
 :is(.message-actions, .message-buttons) > span { margin-inline: 8px; font-size: var(--text-meta); color: var(--color-secondary); }
 .message-latest {
   display: flex;
@@ -1308,7 +1311,7 @@
     margin-top: 2px;
   }
   .message-actions .icon-button { width: 38px; height: 34px; }
-  .message-actions .reply-trace { min-height: 34px; }
+  .message-actions .reply-trace { min-height: 44px; }
   .message > time { opacity: 1; }
 }
 

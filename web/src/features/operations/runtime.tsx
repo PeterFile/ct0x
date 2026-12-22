@@ -19,7 +19,7 @@ import { runStates } from "./tasks";
 import { ProviderIcon } from "./ProviderIcon";
 import { ProviderSelector, selectionPath } from "./ProviderSelector";
 import { DiscoveredInstallations, FoundAgent, ProviderWebsite } from "./ProviderDiscovery";
-import { account, install, ProviderReport, ProviderSummary } from "./ProviderReport";
+import { account, install, pendingInspection, ProviderReport, ProviderSummary } from "./ProviderReport";
 import { SessionDirectory, SessionOverview, sessionLogsPath, type SessionLog } from "./SessionLogs";
 import { RunMessageLinks } from "./RunMessageLinks";
 import { RunFiles, useRunFiles } from "../changes/RunFiles";
@@ -253,10 +253,13 @@ export function Providers({ context, write }: ViewProps) {
   if (picked) {
     const { installation, status, discovered } = picked.group;
     const target = installation?.id || status?.id || discovered?.id;
+    const pending = pendingInspection(status);
+    const saved = pending === "binary" && status && installation &&
+      (status.path ?? "") === (installation.choice?.path ?? "") && (status.version ?? "") === (installation.choice?.version ?? "");
     const selector = installation && !installation.discovery_only && (!status || status.capabilities?.binary_selection) &&
-      <ProviderSelector group={installation} name={picked.name} write={write} drafts={drafts} />;
+      <ProviderSelector group={installation} name={picked.name} write={write} drafts={drafts} unchecked={saved} />;
     const connection = status?.capabilities?.connection_config &&
-      <ProviderConnection status={status} write={write} draft={connectionDrafts.get(status.id)}
+      <ProviderConnection status={status} write={write} draft={connectionDrafts.get(status.id)} unchecked={pending === "model"}
         onChange={draft => updateConnection(status.id, draft)} />;
     const showFeedback = write.path?.endsWith("/configuration") ? !connection && target && write.path === configurationPath(target) :
       write.path?.endsWith("/selection") ? !selector && target && write.path === selectionPath(target) : true;
@@ -267,6 +270,7 @@ export function Providers({ context, write }: ViewProps) {
       {warnings}
       {showFeedback && write.feedback}
       <ProviderDetail connection={connection} selector={selector} key={picked.key} row={picked}
+        inlineReceipt={!!(saved && selector || pending === "model" && connection)}
         loading={statuses.loading} unavailable={!!statuses.error} />
     </section>;
   }
@@ -305,8 +309,9 @@ export function Providers({ context, write }: ViewProps) {
   </section>;
 }
 
-function ProviderDetail({ connection, row, loading, unavailable, selector }: {
+function ProviderDetail({ connection, row, loading, unavailable, selector, inlineReceipt }: {
   selector: ReactNode;
+  inlineReceipt: boolean;
   row: ProviderRow;
   loading: boolean; unavailable: boolean;
   connection: ReactNode;
@@ -323,7 +328,7 @@ function ProviderDetail({ connection, row, loading, unavailable, selector }: {
     </h3>
     {installation?.discovery_only && <p className="discovery-limit">安装记录只读，无法在此选择版本。</p>}
     {!status && discovered?.description && <p className="muted">{discovered.description}</p>}
-    {status ? <ProviderSummary status={status} description={discovered?.description}
+    {status ? <ProviderSummary status={status} description={discovered?.description} inlineReceipt={inlineReceipt}
       website={website && <ProviderWebsite href={website} />} /> :
       !installation?.discovery_only && !unavailable && <p role="status">{loading ? "正在读取检测状态…" : "暂无检测记录。"}</p>}
     {connection}
