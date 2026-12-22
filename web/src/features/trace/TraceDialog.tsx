@@ -58,6 +58,10 @@ function rowTime(row: Row) {
   return "耗时未知";
 }
 
+function roundLabel(label: string, ordinal?: string) {
+  return ordinal ? <><span>{label.slice(0, -ordinal.length)}</span><span className="trace-ordinal">{ordinal}</span></> : label;
+}
+
 function stepBadge(step: Row) {
   if (step.kind === "result") return;
   if (step.targets) return step.state;
@@ -90,7 +94,7 @@ function StepDetail({ row, inspect }: { row: Row; inspect: (id: string) => void 
     </>}
     {row.targets && <div className="trace-targets"><dt>查看本轮步骤</dt>
       <dd>{row.targets.map(target => <button key={target.id} type="button" className="button-secondary" onClick={() => inspect(target.id)}>
-        {target.label}<Icon name="expand" size={14} />
+        <span>{roundLabel(target.label, target.ordinal)}</span><Icon name="expand" size={14} />
       </button>)}</dd></div>}
   </dl>;
 }
@@ -391,7 +395,7 @@ function TraceBoard({ context, trace, files, run, memberLabel, inSelector, query
                 {step.memberID ? <Avatar id={step.memberID} size={20} /> :
                   <Icon name={step.toolKind ? toolIcons[step.toolKind] : icons[step.kind]} size={16} />}
                 <span className="trace-caption" title={label}>
-                  {step.ordinal ? <><span>{label.slice(0, -step.ordinal.length)}</span><span>{step.ordinal}</span></> : label}
+                  {roundLabel(label, step.ordinal)}
                 </span>
                 {badge && <small className="trace-state" data-tone={traceStateTone(badge, step.failed)}>{badge}</small>}
               </span>

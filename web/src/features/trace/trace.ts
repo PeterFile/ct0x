@@ -18,7 +18,7 @@ export type TraceStep = {
   memberID?: string;
   ordinal?: string;
   recordedMS?: number;
-  targets?: { id: string; label: string }[];
+  targets?: { id: string; label: string; ordinal: string }[];
   name: string;
   toolKind?: LiveTool["kind"];
   group?: string;
