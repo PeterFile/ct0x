@@ -9,9 +9,14 @@ async page => {
   await button("测试").click();
   await button("群").click();
   const input = page.getByRole("textbox", { name: "消息", exact: true });
-  await input.fill("从日志核对停止请求");
+  const prompt = "请检查新版 CSV 的列名。";
+  const sent = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/messages") && r.request().method() === "POST");
+  await input.fill(prompt);
   await input.press("Enter");
+  if (!(await sent).ok()) throw new Error("未成功发送测试消息");
+  await page.getByRole("region", { name: "消息时间线" }).getByText(prompt, { exact: true }).waitFor();
   await button("停止运行").waitFor();
+  await page.getByRole("region", { name: "回复进度" }).getByText("正在思考", { exact: true }).waitFor();
   await input.fill("保留原频道草稿");
   await button("工作区设置").click();
   await button("Agent 运行日志").click();

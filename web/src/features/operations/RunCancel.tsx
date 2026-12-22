@@ -16,6 +16,13 @@ export function matchesExecution(run: AgentRun) {
     (!active(run.state) || active(attempt.state)));
 }
 
+export function CancelReceipt({ receipt, identify }: { receipt: Attempt; identify?: boolean }) {
+  return <p role="status">
+    {identify && <span className="ops-write-target">{receipt.task_id ? "任务执行" : "运行"} {receipt.id}</span>}
+    {receipt.state === "aborted" ? "本轮执行已终止。" : "取消请求已提交，等待执行终态回执。"}
+  </p>;
+}
+
 export function RunCancel({ run, memberLabel, write, feedbackSlot, receipt, onCancel }: {
   run: AgentRun; memberLabel?: string; write: Write; feedbackSlot?: PanelContext["feedbackSlot"];
   receipt?: Attempt; onCancel: (result: Attempt) => void;
@@ -51,7 +58,7 @@ export function RunCancel({ run, memberLabel, write, feedbackSlot, receipt, onCa
     {pending && !(here && write.feedback) &&
       <p role="status">本轮取消请求待确认，请在「写入待确认」核对原请求。</p>}
     {!pending && (active(run.state) || run.state === "cancel_requested") &&
-      (accepted?.state === "aborted" ? <p role="status">本轮执行已终止。</p> :
+      (accepted ? <CancelReceipt receipt={accepted} /> :
         requested && <p role="status">取消请求已提交，等待执行终态回执。</p>)}
   </>;
 }

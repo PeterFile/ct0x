@@ -2,6 +2,7 @@
   width: fit-content;
   padding-inline: var(--space-1);
   font-size: var(--text-small);
+  color: var(--color-danger);
 }
 .ops .run-cancel form {
   gap: var(--space-2);
@@ -19,6 +20,7 @@
 }
 .run-cancel form p + p { color: var(--color-secondary); }
 .run-cancel-feedback .ui-callout { margin: 0; }
+.run-cancel[open] + .run-cancel-feedback .ops-write-target { display: none; }
 @media (pointer: coarse) {
   .ops .run-cancel :is(summary, button) { min-height: 44px; }
 }

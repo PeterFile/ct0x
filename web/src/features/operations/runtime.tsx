@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { runTrace } from "../trace/trace";
 import { PiConnection, piPath, type PiDraft } from "./PiConnection";
 import { RunSummary } from "./RunSummary";
-import { RunCancel, matchesExecution } from "./RunCancel";
+import { CancelReceipt, RunCancel, matchesExecution } from "./RunCancel";
 import { Icon, type IconName } from "../../Icon";
 import type { StatusTone } from "../../ui/format";
 import type {
@@ -352,6 +352,7 @@ export function Runs({ context, write }: ViewProps) {
   const listed = selected?.log && (page?.items.find(item => item.id === selected.id || (item.first_run_id && item.first_run_id === selected.log?.first_run_id)) ?? selected.log);
   const run = detail.data;
   const settled = selected && receipts.get(selected.id);
+  const cancellation = selected && cancellations.get(selected.id);
   const mismatch = run && (run.id !== selected?.id || (selected.focus && selected.focus.member !== run.member_id) ||
     (listed && (listed.project_id !== run.project_id || listed.channel_id !== run.channel_id ||
       listed.member_id !== run.member_id || listed.task_id !== run.task_id || listed.session_id !== run.session_id)));
@@ -395,10 +396,11 @@ export function Runs({ context, write }: ViewProps) {
     {listed && <SessionOverview key={listed.first_run_id} context={context} log={listed} selected={selected?.id} current={mismatch ? undefined : run}
       onSelect={item => setSelected({ id: item.id, log: listed })} />}
     {settled && (!run || mismatch) && <ReconcileReceipt receipt={settled} />}
+    {cancellation && !settled && (!run || mismatch) && <CancelReceipt receipt={cancellation} identify />}
     <Data {...detail} label="运行详情" error={detail.loading ? undefined : detail.error}>{mismatch ? <p role="alert">无法核对所选运行。</p> : run &&
       <RunDetails key={run.id} context={context} run={run} focusedRun={selected?.focus}
         memberLabel={memberLabels.get(run.member_id)} write={write} settled={settled}
-        cancellation={cancellations.get(run.id)}
+        cancellation={cancellation}
         onCancel={result => setCancellations(previous => new Map(previous).set(run.id, result))}
         onSettled={receipt => setReceipts(previous => new Map(previous).set(run.id, receipt))} />}</Data>
   </RecordView>;
