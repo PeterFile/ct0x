@@ -26,8 +26,16 @@ async page => {
       requests.some(([, path]) => path.endsWith("/" + failed.id))) throw Error("未核对实际轮次或提前读取成员详情");
   const rows = dialog.getByRole("list", { name: "实际步骤" });
   const entries = rows.getByRole("listitem");
-  const metrics = () => dialog.locator(".trace-metrics > div, .trace-billing > div").evaluateAll(items =>
-    Object.fromEntries(items.map(el => [el.querySelector("dt").textContent, el.querySelector("dd").textContent])));
+  const metrics = async () => {
+    const reveal = button(dialog, "用量构成");
+    if (await reveal.getAttribute("aria-expanded") !== "false") throw Error("切换后仍展开上一范围的分量");
+    await reveal.press("Enter");
+    await dialog.locator(".trace-parts").waitFor();
+    const result = await dialog.locator(".trace-usage dl > div").evaluateAll(items =>
+      Object.fromEntries(items.map(el => [el.querySelector("dt").textContent, el.querySelector("dd").textContent])));
+    await reveal.click();
+    return result;
+  };
   const values = await metrics();
   if (await button(dialog, "定位触发消息").count() || await button(dialog, "定位成员回复").count()) {
     throw Error("协作全程显示了单轮消息入口");
@@ -40,7 +48,7 @@ async page => {
       values["缓存读取"] !== "29" || values["缓存写入"] !== "≥ 3" || values["模型调用"] !== "≥ 2" ||
       graph.stats.usage.actual_costs !== 1 || graph.stats.usage.actual_usd !== 0 ||
       !["实报 $0.00", "估算 $0.002", "未知 2 条"].every(label => values["费用"].includes(label)) ||
-      values["已认领轮次"] !== "3" || values["成员"] !== "2" || values["失败轮次"] !== String(graph.stats.failed_runs) ||
+      (await select.locator("option:checked").innerText()) !== "协作全程 · 已认领 3 轮" || values["成员"] !== "2" || values["失败轮次"] !== String(graph.stats.failed_runs) ||
       await entries.count() !== 4 || /内部样本|private-read/.test(await dialog.innerText())) throw Error("全程统计或公开记录有误 " + JSON.stringify(values));
   const marks = await rows.locator(".trace-track i").evaluateAll(bars => bars.map(bar => ({
     label: bar.closest("button").innerText, from: parseFloat(bar.style.left), width: parseFloat(bar.style.width),
