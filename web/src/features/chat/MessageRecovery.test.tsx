@@ -40,7 +40,7 @@ it("只在异常原消息核对同一频道、任务和成员，核对原生执�
     if ((body as { mode: string }).mode === "one_click_no_write_ops") {
       return Response.json({ error: { code: "precondition_required", native_review: { revision: "seen", count: 1, paths: ["导出.csv"] } } }, { status: 428 });
     }
-    return Response.json({ attempt: { ...unknown, state: "failed_reconciled" }, audit_id: "audit" });
+    return Response.json({ attempt: { ...unknown, state: "failed_reconciled" }, mode: "secondary_write_hash_confirmed", audit_id: "audit" });
   });
   serve([source, queued], () => [
     { ...unknown, id: "wrong-project", project_id: "p2" }, { ...unknown, id: "wrong-channel", channel_id: "c2" },
@@ -66,6 +66,10 @@ it("只在异常原消息核对同一频道、任务和成员，核对原生执�
   fireEvent.click(check);
   fireEvent.click(confirm);
   await screen.findByText("小林 · 已核对，对账后确认失败。未重发原消息。");
+  expect(within(origin).getAllByText(/已核对，对账后确认失败/)).toHaveLength(1);
+  fireEvent.click(within(origin).getByText("查看对账审计标识"));
+  expect(within(origin).getByText("audit")).toBeVisible();
+  expect(within(next).queryByText("查看对账审计标识")).toBeNull();
   expect(submit).toHaveBeenLastCalledWith({ process: identity, mode: "secondary_write_hash_confirmed", native_revision: "seen" });
   expect(submit).toHaveBeenCalledTimes(2);
   expect(screen.queryByText("小林 · 运行结果待核对")).toBeNull();
@@ -121,7 +125,7 @@ it("同名成员并行待核对时，重复回执只显示一次，确认其一�
   const other = { ...member, id: "b" };
   const origin: Message = { ...source, route: { ...source.route!, recipient_member_ids: ["a", "b"] } };
   const second = { ...unknown, id: "other", turn_id: "parallel", actor_id: other.id, process: { ...identity, pid: 43, pgid: 43 } };
-  const submit = vi.fn(() => Response.json({ attempt: { ...unknown, state: "failed_reconciled" }, audit_id: "audit" }));
+  const submit = vi.fn(() => Response.json({ attempt: { ...unknown, state: "failed_reconciled" }, mode: "one_click_no_write_ops", audit_id: "audit" }));
   serve([origin], () => [unknown, unknown, second], submit);
   await act(async () => render(chat(true, 0, false, [member, other])));
   const first = screen.getByRole("group", { name: "小林 · a的运行结果待核对" });

@@ -24,7 +24,7 @@ import { RunMessageLinks } from "./RunMessageLinks";
 import { RunFiles, useRunFiles } from "../changes/RunFiles";
 import { hasRelations, measuredRun, type RunTrace } from "../trace/models";
 import { publicTool } from "../../api/liveActivity";
-import { ApiError } from "../../api/client";
+import { checkReconcileReceipt, ReconcileMismatch } from "../../api/client";
 
 type ViewProps = { context: PanelContext; write: Write };
 
@@ -331,6 +331,7 @@ const TraceDialog = lazy(() => import("../trace/TraceDialog").then(module => ({ 
 
 export function Runs({ context, write }: ViewProps) {
   const initial = context.focusedRun;
+  const [receipts, setReceipts] = useState(() => new Map<string, ReconcileResult>());
   const [selected, setSelected] = useState<{ id: string; log?: SessionLog; focus?: PanelContext["focusedRun"] } | undefined>(
     initial?.id ? { id: initial.id, focus: initial } : undefined,
   );
@@ -350,6 +351,7 @@ export function Runs({ context, write }: ViewProps) {
   const page = wrongPage ? undefined : runs.data;
   const listed = selected?.log && (page?.items.find(item => item.id === selected.id || (item.first_run_id && item.first_run_id === selected.log?.first_run_id)) ?? selected.log);
   const run = detail.data;
+  const settled = selected && receipts.get(selected.id);
   const mismatch = run && (run.id !== selected?.id || (selected.focus && selected.focus.member !== run.member_id) ||
     (listed && (listed.project_id !== run.project_id || listed.channel_id !== run.channel_id ||
       listed.member_id !== run.member_id || listed.task_id !== run.task_id || listed.session_id !== run.session_id)));
@@ -392,13 +394,16 @@ export function Runs({ context, write }: ViewProps) {
     </>}>
     {listed && <SessionOverview key={listed.first_run_id} context={context} log={listed} selected={selected?.id}
       onSelect={item => setSelected({ id: item.id, log: listed })} />}
+    {settled && (!run || mismatch) && <ReconcileReceipt receipt={settled} />}
     <Data {...detail} label="运行详情">{mismatch ? <p role="alert">无法核对所选运行。</p> : run &&
       <RunDetails key={run.id} context={context} run={run} focusedRun={selected?.focus}
-        memberLabel={memberLabels.get(run.member_id)} write={write} />}</Data>
+        memberLabel={memberLabels.get(run.member_id)} write={write} settled={settled}
+        onSettled={receipt => setReceipts(previous => new Map(previous).set(run.id, receipt))} />}</Data>
   </RecordView>;
 }
 
-function RunDetails({ run, context, write, memberLabel, focusedRun }: {
+function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onSettled }: {
+  settled?: ReconcileResult; onSettled: (result: ReconcileResult) => void;
   run: AgentRun; context: PanelContext; write: Write; memberLabel?: string; focusedRun?: PanelContext["focusedRun"];
 }) {
   const timeline = useRef<HTMLHeadingElement>(null);
@@ -456,9 +461,10 @@ function RunDetails({ run, context, write, memberLabel, focusedRun }: {
         <Submit label="确认请求取消" busy={write.busy} tone="danger-solid" />
       </Form>
     </details>}
-    {reconcilable(run.state) && <ReconcileControls key={run.attempt?.id ?? run.id}
-      attempt={run.attempt ? { ...run.attempt, process: run.process } : run} write={write}
-      focusRef={target === "reconcile" ? review : undefined} label={target === "reconcile" ? "核对原运行" : undefined} />}
+    {settled ? <ReconcileReceipt receipt={settled} /> : reconcilable(run.state) &&
+      <ReconcileControls key={run.attempt?.id ?? run.id} onSettled={onSettled}
+        attempt={run.attempt ? { ...run.attempt, process: run.process } : run} write={write}
+        focusRef={target === "reconcile" ? review : undefined} label={target === "reconcile" ? "核对原运行" : undefined} />}
     <h4 ref={timeline} tabIndex={-1}>运行时间线</h4>
     {!!run.active_tools?.length && <p>操作状态截至最近一次读取运行详情时。</p>}
     {run.receipt?.tools_cropped && <p>操作较多，仅保留前 {run.receipt.tools?.length} 项记录。</p>}
@@ -569,16 +575,20 @@ function attemptName(context: PanelContext, attempt: UnknownAttempt) {
   return [project, work, actor].filter(Boolean).join(" · ");
 }
 
+export function ReconcileReceipt({ receipt, message }: { receipt: ReconcileResult; message?: string }) {
+  return <div className="reconcile-receipt">
+    <p role="status">{message ?? `执行 ${receipt.attempt.id} · ${runStates[receipt.attempt.state]}`}</p>
+    <TechnicalFacts label="查看对账审计标识" rows={[["执行 ID", receipt.attempt.id], ["审计 ID", receipt.audit_id]]} />
+  </div>;
+}
+
 export function Reconcile({ context, write }: ViewProps) {
   const attempts = usePage<UnknownAttempt>(context, scopedQuery("/api/v1/me/unknown-attempts", context.scope));
   const [active, setActive] = useState("");
   const [settled, setSettled] = useState<ReconcileResult[]>([]);
   const waiting = attempts.data?.items.filter(item => !settled.some(result => result.attempt.id === item.id));
   return <>
-    {settled.map(receipt => <article key={receipt.attempt.id} className="reconcile-receipt">
-      <p role="status">执行 {receipt.attempt.id} · {runStates[receipt.attempt.state]}</p>
-      <TechnicalFacts rows={[["执行 ID", receipt.attempt.id], ["审计 ID", receipt.audit_id]]} />
-    </article>)}
+    {settled.map(receipt => <ReconcileReceipt key={receipt.attempt.id} receipt={receipt} />)}
     {active && !waiting?.some(attempt => attempt.id === active) && write.feedback}
     <Data {...attempts} label="待核对执行">
       {waiting?.length ? waiting.map(attempt => <article key={attempt.id} className="ops-reconcile">
@@ -598,7 +608,9 @@ export function Reconcile({ context, write }: ViewProps) {
           ["执行 ID", attempt.id], ["项目 ID", attempt.project_id], ["频道 ID", attempt.channel_id], ["任务 ID", attempt.task_id],
           ["成员 ID", attempt.actor_id],
         ]} />
-      </article>) : !attempts.error && <p className="ops-empty">没有待对账的执行。</p>}
+      </article>) : !attempts.error && !attempts.loading && <p className="ops-empty reconcile-empty" role={settled.length ? undefined : "status"}>
+        {attempts.before ? "本页没有待对账的执行。" : "没有待对账的执行。"}
+      </p>}
       {attempts.controls}
     </Data>
   </>;
@@ -624,10 +636,9 @@ export function ReconcileControls({ attempt, write, label, onStart, onSettled, f
   write: Write;
   label?: string;
   onStart?: () => void;
-  onSettled?: (result: ReconcileResult) => void;
+  onSettled: (result: ReconcileResult) => void;
 }) {
   const [evidence, setEvidence] = useState<ReviewEvidence>();
-  const [completed, setCompleted] = useState<ReconcileResult>();
   const current = evidence && attempt.process && processKey(evidence.process) === processKey(attempt.process) ? evidence : undefined;
   const path = projectPath(attempt) + "/attempts/" + id(attempt.id) + "/reconcile";
   const inline = !!label && !focusRef;
@@ -640,28 +651,19 @@ export function ReconcileControls({ attempt, write, label, onStart, onSettled, f
     onStart?.();
     const result = await write.send<ReconcileResult>(path, "POST", body,
       receipt => {
-        const item = receipt?.attempt;
-        if (item?.id !== attempt.id || item.project_id !== attempt.project_id || !receipt.audit_id ||
-            (item.state !== "failed_reconciled" && item.state !== "aborted_after_crash")) {
-          setEvidence(undefined);
-          throw new ApiError(0, { code: "unavailable", message: "未收到对应执行的结算回执，请到运行日志核对。" });
-        }
-        return `对账回执：${runStates[item.state]}。`;
+        checkReconcileReceipt(path, body, receipt);
+        return "";
       }, error => {
         const { status, problem } = failure(error);
         if (status === 428) {
           const review = problem?.native_review;
           setEvidence(previous => review?.revision ? { process: body.process, review, version: (previous?.version ?? 0) + 1 } : undefined);
         }
-        if (status === 412) setEvidence(undefined);
+        if (status === 412 || error instanceof ReconcileMismatch) setEvidence(undefined);
       });
-    if (result) { setEvidence(undefined); setCompleted(result); onSettled?.(result); }
+    if (result) { setEvidence(undefined); onSettled(result); }
   }
 
-  if (completed) return <>
-    <Facts rows={[["对账状态", runStates[completed.attempt.state]]]} />
-    <TechnicalFacts rows={[["审计 ID", completed.audit_id]]} />
-  </>;
   if (!reconcilable(attempt.state)) return null;
   if (!attempt.process || attempt.process.pid <= 1 || attempt.process.pid !== attempt.process.pgid || !attempt.process.started_at || !attempt.process.boot_id) {
     return <p>{label && label + "。"}缺少可核验的进程身份，已有执行锁会保留。</p>;
