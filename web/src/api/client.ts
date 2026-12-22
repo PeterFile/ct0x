@@ -1,6 +1,6 @@
 import type {
   AgentProfile, Attachment, Attempt, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
-  ProjectExperience, RetireExperienceInput, Scope,
+  ExperienceInput, ProjectExperience, RetireExperienceInput, Scope,
   ScopeDeleteReceipt, Session, ShareExperienceInput, SkillInput, SkillSnapshot, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
   WorktreeApplyInput, WorktreeApplyResult,
 } from "./types";
@@ -265,6 +265,21 @@ function checkSkillReceipt(write: Write, result: unknown) {
   }
 }
 
+function checkExperience(write: Write, result: unknown) {
+  if (write.method !== "POST" || !/^\/api\/v1\/projects\/[^/]+\/project-experiences$/.test(write.path)) return;
+  const input = write.body as ExperienceInput | undefined;
+  const record = result as ProjectExperience | undefined;
+  if (!input?.channel_id || !input.original_message_id || !record?.id || !record.project_id ||
+    projectPath(record.project_id) + "/project-experiences" !== write.path || record.channel_id !== input.channel_id ||
+    record.original_message_id !== input.original_message_id || (record.confirmation_message_id ?? "") !== (input.confirmation_message_id ?? "") ||
+    !input.problem || record.problem !== input.problem || !input.decision || record.decision !== input.decision ||
+    !input.component || record.component !== input.component || !input.applicable_version || record.applicable_version !== input.applicable_version ||
+    (record.conditions ?? "") !== (input.conditions ?? "") || (record.task_id ?? "") !== (input.task_id ?? "") ||
+    (record.report_id ?? "") !== (input.report_id ?? "")) {
+    throw new ApiError(0, { code: "unavailable", message: "回执与原消息不符或经验内容有变化，请在「写入待确认」核对原请求。" });
+  }
+}
+
 function checkRetirement(write: Write, result: unknown) {
   if (write.method !== "POST" || !/^\/api\/v1\/projects\/[^/]+\/project-experiences\/[^/]+\/retire$/.test(write.path)) return;
   const input = write.body as RetireExperienceInput | undefined;
@@ -347,6 +362,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     checkTaskStopReceipt(write, value);
     checkCompactionReceipt(write, value);
     checkExperienceDelivery(write, value);
+    checkExperience(write, value);
     checkRetirement(write, value);
     checkSkillReceipt(write, value);
     checkAttemptReceipt(write, value);

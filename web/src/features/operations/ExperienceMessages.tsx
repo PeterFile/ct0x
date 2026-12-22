@@ -3,6 +3,7 @@ import { useCatalog } from "../../api/queries";
 import type { Decision, Message, Scope, Task } from "../../api/types";
 import { formatDateTime } from "../../ui/format";
 import { channelPath, Data, query, Select, usePage, type PanelContext } from "./shared";
+import type { MessageSelection } from "./experience-draft";
 import "./experience-messages.css";
 
 type Candidate = { message: Message; location: string; author: string };
@@ -15,8 +16,8 @@ function MessageChoice({ name, label, items, selected, onPick, location, error, 
   const options = selected && !items.some(item => item.message.id === selected.message.id) ? [selected, ...items] : items;
   useLayoutEffect(() => { select.current?.setCustomValidity(error || ""); }, [error]);
   return <div className="experience-choice">
-    <label>{label}
-      <select ref={select} name={name} required={required} autoFocus={focus} aria-invalid={!!error || undefined}
+    <label><span>{label}{required && <span className="ws-required" aria-hidden="true"> *</span>}</span>
+      <select ref={select} name={name} aria-label={label} required={required} autoFocus={focus} aria-invalid={!!error || undefined}
         value={selected?.message.id ?? ""} onChange={event => onPick(options.find(item => item.message.id === event.currentTarget.value))}>
         <option value="">{required ? "请选择" : "不添加"}</option>
         {options.map(({ message, location: origin, author }) => {
@@ -47,12 +48,14 @@ function useSourceCatalog<T>(path: string, context: PanelContext) {
     error: current ? result.error : undefined, retry: () => setAttempt(count => count + 1) };
 }
 
-export function ExperienceMessages({ scope, context, retiring }: { scope: Scope; context: PanelContext; retiring?: boolean }) {
+export function ExperienceMessages({ scope, context, retiring, selection, onChange }: {
+  scope: Scope; context: PanelContext; retiring?: boolean; selection?: MessageSelection; onChange?: (next: MessageSelection) => void;
+}) {
   const channel = channelPath(scope);
-  const [subarea, setSubarea] = useState("");
-  const [original, setOriginal] = useState<Candidate>();
-  const [confirmed, setConfirmed] = useState<Candidate>();
-  const [adding, setAdding] = useState(false);
+  const [local, setLocal] = useState<MessageSelection>({});
+  const { subarea = "", original, confirmed } = selection ?? local;
+  const change = onChange ?? ((patch: MessageSelection) => setLocal(current => ({ ...current, ...patch })));
+  const [adding, setAdding] = useState(!!confirmed);
   const tasks = useSourceCatalog<Task>(channel + "/tasks", context);
   const locations = new Map([["", "主频道"]]);
   for (const task of tasks.data ?? []) {
@@ -94,20 +97,21 @@ export function ExperienceMessages({ scope, context, retiring }: { scope: Scope;
   const early = original && confirmed && confirmed.message.sequence < original.message.sequence;
   const ready = history.data && !history.error && !history.loading && !receipts.loading && !receipts.error;
   return <div className="experience-messages">
-    <Select label="消息位置" name="subarea_id" selected={subarea} onChange={setSubarea} options={[...locations]} />
+    <Select label="消息位置" name="subarea_id" selected={subarea} onChange={subarea => change({ subarea })} options={[...locations]} />
     {tasks.error && <div className="button-row" role="alert">
       <span>子区选项可能不全，{tasks.error}</span>
       <button className="button-link" type="button" onClick={tasks.retry}>重新读取消息位置</button>
     </div>}
     {retiring ? <>
       <MessageChoice name="retirement_message_id" label="停用决定消息" items={confirmations} selected={confirmed}
-        location={subarea} error={issue(confirmed)} onPick={setConfirmed} required />
+        location={subarea} error={issue(confirmed)} onPick={confirmed => change({ confirmed })} required />
       <p>请选择你发出的决定消息或已核验的答复。</p>
     </> : <>
       <MessageChoice name="original_message_id" label="原始消息" items={originals} selected={original}
-        location={subarea} error={issue(original)} onPick={setOriginal} required />
+        location={subarea} error={issue(original)} onPick={original => change({ original })} required />
       {adding ? <MessageChoice name="confirmation_message_id" label="确认消息" items={confirmations} selected={confirmed}
-        location={subarea} error={issue(confirmed) || (early ? "确认消息不能早于原始消息。" : undefined)} onPick={setConfirmed} focus /> :
+        location={subarea} error={issue(confirmed) || (early ? "确认消息不能早于原始消息。" : undefined)}
+        onPick={confirmed => change({ confirmed })} focus={!confirmed} /> :
         <button type="button" className="button-link" onClick={() => setAdding(true)}>添加确认消息（选填）</button>}
     </>}
     {receipts.loading && <p role="status">正在核验本人答复…</p>}

@@ -1,15 +1,17 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { PromoteSkill, SkillEditor } from "./SkillForms";
 import { useSkillDraft } from "./skill-draft";
 import { SkillRecord, skillLabel, skillSource } from "./SkillRecord";
 import { ExperienceMessages } from "./ExperienceMessages";
+import { useExperienceDraft, type WorkSelection } from "./experience-draft";
+import { ExperienceEditor } from "./ExperienceEditor";
 import { formatDateTime } from "../../ui/format";
 import { ExperienceEvidence } from "./ExperienceEvidence";
 import { personChoices } from "./PeoplePicker";
 import "./experience-list.css";
 import "./experience-retire.css";
 import type {
-  ExperienceInput, MessageResult, ProjectExperience, RetireExperienceInput,
+  MessageResult, ProjectExperience, RetireExperienceInput,
   Scope, ShareExperienceInput, SkillSnapshot, Task, WorkReport,
 } from "../../api/types";
 import {
@@ -83,6 +85,15 @@ export function Experiences({ context, write }: ViewProps) {
   const path = projectPath(scope) + "/project-experiences";
   const [keyword, setKeyword] = useState(context.experiencePage?.keyword ?? "");
   const [selected, setSelected] = useState<string | null | undefined>(context.experiencePage?.id);
+  const editing = useRef(false);
+  useLayoutEffect(() => {
+    editing.current = selected === null;
+    return () => { editing.current = false; };
+  }, [selected]);
+  const editor = useExperienceDraft(scope, context.experienceDrafts);
+  const { draft, dirty } = editor;
+  const status = draft.pending ? "等待回执" : draft.submitted ? "结果待确认" :
+    draft.rejected ? "未保存" : dirty ? "尚未保存" : undefined;
   const experiences = usePage<ProjectExperience>(context, query(path, { channel_id: scope.channel_id, q: keyword }),
     context.experiencePage?.before, false, "下一页经验", "回到经验首页");
   const rows = experiences.data?.items.filter(experience => experience.project_id === scope.project_id &&
@@ -97,7 +108,8 @@ export function Experiences({ context, write }: ViewProps) {
     setKeyword(q);
     setSelected(undefined);
   }
-  return <RecordView listLabel="经验列表" detailLabel="经验详情" createLabel={scope.channel_id ? "新建经验" : undefined}
+  const create = dirty && selected !== null && !context.readOnly ? "继续编辑经验" : "新建经验";
+  return <RecordView listLabel="经验列表" detailLabel="经验详情" createLabel={scope.channel_id ? create : undefined} createStatus={status}
     toolbar={<ResourceScope context={context} />} showCreateLabel createDisabled={context.readOnly}
     selected={selected} onSelect={setSelected} list={<>
       <Search scope="项目经验" showScope={false} label="问题、组件或版本" action="搜索项目经验" keyword={keyword} onSearch={search} />
@@ -115,39 +127,20 @@ export function Experiences({ context, write }: ViewProps) {
       {experiences.controls}
       {!scope.channel_id && <p className="muted ops-empty-hint">打开来源频道后登记经验。</p>}
     </>}>
-    {selected === null && scope.channel_id ? <NewExperience context={context} write={write} scope={scope} path={path}
-      onSaved={record => { experiences.first(); setKeyword(""); setSelected(record.id); }} /> : <Data {...experiences} label="项目经验">
+    {selected === null && scope.channel_id ? <ExperienceEditor context={context} write={write} scope={scope} path={path}
+      editor={editor} onLeave={() => setSelected(undefined)} onSaved={record => {
+        if (!editing.current) return;
+        experiences.first();
+        setKeyword("");
+        setSelected(record.id);
+      }}>
+      <ProvenanceFields scope={scope} context={context} selection={draft} onChange={editor.edit} />
+    </ExperienceEditor> : <Data {...experiences} label="项目经验">
       {item ? <ExperienceDetails key={item.id} item={item} path={path} context={context} write={write}
         origin={{ keyword, before: experiences.before }} /> :
         <p>当前页没有此经验，请返回列表重新选择。</p>}
     </Data>}
   </RecordView>;
-}
-
-function NewExperience({ context, write, scope, path, onSaved }: ViewProps & {
-  scope: Scope; path: string; onSaved: (record: ProjectExperience) => void;
-}) {
-  return <Form readOnly={!!context.readOnly} onSubmit={async data => {
-    if (!scope.channel_id) return;
-    const body: ExperienceInput = {
-      channel_id: scope.channel_id,
-      problem: value(data, "problem"), decision: value(data, "decision"), component: value(data, "component"),
-      applicable_version: value(data, "applicable_version"), conditions: optional(data, "conditions"),
-      original_message_id: value(data, "original_message_id"), confirmation_message_id: optional(data, "confirmation_message_id"),
-      ...experienceSources(data),
-    };
-    const result = await write.send<ProjectExperience>(path, "POST", body, "项目经验已保存。");
-    if (result) onSaved(result);
-  }}>
-    <Field label="问题" name="problem" required />
-    <Field label="确认的结论" name="decision" required multiline />
-    <Field label="适用组件" name="component" required />
-    <Field label="适用版本" name="applicable_version" required />
-    <Field label="适用或失效条件" name="conditions" multiline />
-    <ExperienceMessages scope={scope} context={context} />
-    <ProvenanceFields scope={scope} context={context} />
-    <Submit label="保存项目经验" busy={write.busy || !scope.channel_id} primary />
-  </Form>;
 }
 
 function experienceSources(data: FormData) {
@@ -165,12 +158,15 @@ function SourceSelect<T extends { id: string }>({ name, label, items, selected, 
   </select></label>;
 }
 
-function ProvenanceFields({ scope, context }: { scope: Scope; context: PanelContext }) {
+function ProvenanceFields({ scope, context, selection, onChange }: {
+  scope: Scope; context: PanelContext; selection?: WorkSelection; onChange?: (next: WorkSelection) => void;
+}) {
   const channel = channelPath(scope);
-  const [opened, setOpened] = useState(false);
+  const [opened, setOpened] = useState(!!selection?.task);
   const [expanded, setExpanded] = useState(false);
-  const [task, setTask] = useState<Task>();
-  const [report, setReport] = useState<WorkReport>();
+  const [local, setLocal] = useState<WorkSelection>({});
+  const { task, report } = selection ?? local;
+  const change = onChange ?? setLocal;
   const [cleared, setCleared] = useState(false);
   const tasks = usePage<Task>(context, opened ? channel + "/tasks" : "", undefined, false, "下一页任务", "回到任务首页");
   const reports = usePage<WorkReport>(context, task ? channel + "/tasks/" + id(task.id) + "/reports" : "",
@@ -200,16 +196,15 @@ function ProvenanceFields({ scope, context }: { scope: Scope; context: PanelCont
       <SourceSelect name="task_id" label="来源任务" items={choices} selected={task} describe={item => item.title}
         onPick={item => {
           if (item?.id === task?.id) return;
-          setTask(item);
+          change({ task: item, report: undefined });
           setCleared(!!report);
-          setReport(undefined);
         }} />
       <Data {...tasks} data={taskError ? undefined : tasks.data} error={taskError} label="来源任务">{null}</Data>
       {tasks.controls}
       {cleared && <p role="status">已清除上个任务的报告。</p>}
       {task && <>
         <SourceSelect name="report_id" label="任务报告" items={options} selected={report}
-          onPick={item => { setReport(item); setCleared(false); }} describe={describe} />
+          onPick={item => { change({ task, report: item }); setCleared(false); }} describe={describe} />
         <Data {...reports} data={reportError ? undefined : reports.data} error={reportError} label="任务报告">
           {!reports.loading && !options.length && <p>{report ? "此页没有任务报告，仍保留已选报告。" : "此页没有任务报告，可以只关联任务。"}</p>}
         </Data>

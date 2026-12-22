@@ -14,8 +14,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const receipt = (original_message_id: string) => Response.json({
+const receipt = (original_message_id: string, source = items) => Response.json({
   id: "saved-" + original_message_id, project_id: "project", channel_id: "channel", original_message_id,
+  problem: "频道原话 · " + new Date(source[Number(original_message_id)].created_at).toLocaleString("zh-CN"),
+  decision: source[Number(original_message_id)].content, component: "项目", applicable_version: "未指定",
 });
 
 it("只收录勾选的原话，取消不保存也不产生待答", async () => {
@@ -90,8 +92,8 @@ it("快速失败和延迟确认都在恢复操作时聚焦当前可执行入口"
 it("相同原话按来源区分，未知和错配回执都不增加成功数，保留原请求键", async () => {
   stubDialogMethods();
   const same = items.map(item => ({ ...item, content: "  同一段原话\n保留空白  " }));
-  const save = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(receipt("0"))
-    .mockResolvedValueOnce(receipt("1"));
+  const save = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(receipt("0", same))
+    .mockResolvedValueOnce(receipt("1", same));
   vi.stubGlobal("fetch", save);
   render(<ExperienceSelection message={same[1]} items={same} label={item => "成员" + item.id} close={vi.fn()} />);
   const item = screen.getByRole("checkbox", { name: /成员1.*#2/ });
@@ -106,6 +108,9 @@ it("相同原话按来源区分，未知和错配回执都不增加成功数，�
   fireEvent.click(item);
   fireEvent.click(confirm);
   await screen.findByText(/回执与原消息不符/);
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([
+    expect.objectContaining({ body: expect.objectContaining({ original_message_id: "1", decision: same[1].content }) }),
+  ]);
   expect(screen.queryByRole("status")).toBeNull();
   fireEvent.click(confirm);
   await screen.findByRole("button", { name: "完成" });
@@ -113,4 +118,5 @@ it("相同原话按来源区分，未知和错配回执都不增加成功数，�
   expect(keys[0]).toBeTruthy();
   expect(keys).toEqual([keys[0], keys[0], keys[0]]);
   expect(save.mock.calls.map(([, init]) => JSON.parse(init.body).decision)).toEqual(same.map(item => item.content));
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([]);
 });

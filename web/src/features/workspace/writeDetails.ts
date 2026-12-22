@@ -43,7 +43,8 @@ export function writeDetails(write: Write, context: JournalContext) {
   const skill = segments[0] === "skills" && write.method === "POST";
   const projectId = segments[0] === "projects" ? decode(segments[1]) : skill ? field("project_id") :
     decision?.project_id || answer.chat_source?.project_id;
-  const channelId = segments[2] === "channels" ? decode(segments[3]) : kind === "retire" ? write.experienceChannel : kind === "share" || skill ? field("channel_id") :
+  const channelId = segments[2] === "channels" ? decode(segments[3]) : kind === "retire" ? write.experienceChannel :
+    kind === "share" || kind === "project-experiences" || skill ? field("channel_id") :
     decision?.channel_id || answer.chat_source?.channel_id;
   const project = context.projects?.find(item => item.id === projectId);
   const channel = context.channels?.find(item => item.project_id === projectId && item.id === channelId);
@@ -79,6 +80,16 @@ export function writeDetails(write: Write, context: JournalContext) {
     if (origin && write.skillChecksum) evidence = "原快照 SHA-256　" + write.skillChecksum;
     if (origin) warning = "重试会将原快照的正文保存到全局技能库。";
     if (origin && !projectId) blocked = "缺少来源项目，请返回项目技能核对。";
+  } else if (last === "project-experiences" && write.method === "POST") {
+    action = "保存经验";
+    scope = [field("problem"), field("component"), field("applicable_version")].filter(Boolean).join(" · ");
+    summary = [field("decision"), field("conditions")].filter(Boolean).join("\n");
+    evidence = [
+      "原始消息　" + (field("original_message_id") || "未知"),
+      field("confirmation_message_id") && "确认消息　" + field("confirmation_message_id"),
+      field("report_id") && "任务报告　" + field("report_id"),
+    ].filter(Boolean).join("\n");
+    if (!projectId || !channelId || !field("original_message_id")) blocked = "缺少来源频道或原始消息，请返回项目经验核对。";
   } else if (kind === "retire" && segments[2] === "project-experiences") {
     const experience = decode(segments[3]);
     const message = field("retirement_message_id");
