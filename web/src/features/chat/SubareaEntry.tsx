@@ -1,4 +1,4 @@
-import { useCallback, type ReactNode, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useLayoutEffect, type ReactNode, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { streamKey } from "../../api/client";
 import type { Decision, Task } from "../../api/types";
 import { Avatar } from "../../Avatar";
@@ -46,18 +46,37 @@ function Activity({ task, context, questions, expanded, children, toggle }: {
 }) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
+  const summary = useRef<HTMLButtonElement>(null);
+  const [clipped, setClipped] = useState({ title: true, message: true });
   const preview = task.preview;
   const sender = preview?.sender_id;
   const excerpt = useMemo(() => preview && plainMessageExcerpt(preview.excerpt), [preview?.excerpt]);
   const names = useMemo(() => recipientNames(context.members), [context.members]);
   const name = (id: string) => id === "user" ? "你" : id === "platform" ? "平台" : names.get(id)?.recipient || "成员";
   const kind = (id: string) => id === "user" ? "user" : id === "platform" ? "system" : "member";
-  const senders = preview?.recent_senders ?? [];
+  const senders = [...new Set(preview?.recent_senders)];
   const at = activityAt(task);
   const time = (preview ? "最近消息 " : "创建于 ") + formatDateTime(at);
   const matching = expanded && preview && questions.some(item => item.question.text === preview.excerpt);
-  const people = senders.length ? "近期发言者 " + senders.map(name).join("、") : "负责人 " + owner(task, context);
-  const label = matching ? "最近消息" : senders.length ? "参与者" : "负责人";
+  const more = Math.max(0, senders.length - 4);
+  const people = senders.length ? "最近发言人 " + senders.slice(0, 4).map(name).join("、") + (more ? "，另 " + more + " 位" : "") :
+    "负责人 " + owner(task, context);
+  const subject = senders.length ? "最近发言人" : "负责人";
+  const label = matching ? "最近消息" : subject;
+  const description = [people, time].join(" · ");
+  useLayoutEffect(() => {
+    if (!open || !summary.current) return;
+    const title = summary.current.querySelector<HTMLElement>(".subarea-name strong");
+    const message = summary.current.querySelector<HTMLElement>(".subarea-meta > span");
+    const isClipped = (node: HTMLElement | null) => !node?.clientWidth || node.scrollWidth > node.clientWidth;
+    const measure = () => setClipped({ title: isClipped(title), message: isClipped(message) });
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    if (title) observer.observe(title);
+    if (message) observer.observe(message);
+    return () => observer.disconnect();
+  }, [open, task.title, excerpt, sender, names, matching]);
 
   return <div className="subarea-row subarea-activity" onKeyDown={event => {
     if (!open || event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
@@ -66,7 +85,7 @@ function Activity({ task, context, questions, expanded, children, toggle }: {
     setOpen(false);
     button.current?.focus();
   }}>
-    <button type="button" className="subarea-open" aria-current={context.current === task.id || undefined}
+    <button type="button" className="subarea-open" ref={summary} aria-current={context.current === task.id || undefined}
       onClick={() => context.onOpen(task.id)} data-tip={task.title}>
       <span className="subarea-name">{children}</span>
       <span className="subarea-meta">
@@ -77,17 +96,21 @@ function Activity({ task, context, questions, expanded, children, toggle }: {
     </button>
     {toggle}
     <button type="button" className="button-link subarea-people" ref={button}
-      aria-expanded={open} aria-label={task.title + "，" + label + (matching ? "与参与者" : "")}
-      data-tip={open ? undefined : [people, time].join(" · ")}
-      onClick={() => setOpen(!open)}>{label}{senders.length > 4 && " +" + (senders.length - 4)}<Icon name="down" size={12} /></button>
+      aria-expanded={open} aria-label={task.title + "，" + (matching ? senders.length ? "最近消息与发言人" : "最近消息与负责人" : subject)}
+      aria-description={description}
+      data-tip={open ? undefined : description}
+      onClick={() => setOpen(!open)}>{label}<Icon name="down" size={12} /></button>
     {open && <div className="subarea-activity-detail">
-      <strong>{task.title}</strong>
+      {clipped.title && <strong>{task.title}</strong>}
       <span>{time}</span>
-      {preview && <p>{sender && <b>{name(sender)}：</b>}{excerpt || "附件"}</p>}
+      {preview && (matching || !sender || clipped.message) && <p>{sender && <b>{name(sender)}：</b>}{excerpt || "附件"}</p>}
       <span>负责人　{owner(task, context)}</span>
-      {senders.length > 0 && <div className="subarea-people-list">
-        <span>近期发言者</span>
-        {senders.map(id => <span key={id}><Avatar id={id} kind={kind(id)} size={20} />{name(id)}</span>)}
+      {senders.length > 0 && <div className="subarea-people-list" role="group" aria-label="最近发言人">
+        <span>按最近 6 条发言</span>
+        {senders.map((id, index) => <span key={id}>
+          {index === 4 && <small>另 {more} 位</small>}
+          <Avatar id={id} kind={kind(id)} size={20} />{name(id)}
+        </span>)}
       </div>}
     </div>}
   </div>;
