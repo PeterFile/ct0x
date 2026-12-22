@@ -35,9 +35,9 @@ const p = "project-a";
 const channel = "channel-a";
 const base = (id: string) => `/api/v1/projects/${p}/channels/${id}/terminal-runs`;
 const providers = [
-  { id: "offline-agent", name: "对话程序", install: "installed", transport: "acp" },
-  { id: "pty-installed", name: "受限终端程序", install: "installed", transport: "pty" },
-  { id: "pty-incompatible", name: "不可用终端", install: "incompatible", transport: "pty" },
+  { id: "offline-agent", display_name: "对话程序", install: "installed", transport: "acp", capabilities: { terminal: false } },
+  { id: "pty-installed", display_name: "受限终端程序", install: "installed", transport: "custom", capabilities: { terminal: true } },
+  { id: "pty-incompatible", display_name: "不可用终端", install: "incompatible", transport: "pty", capabilities: { terminal: true } },
 ];
 const startingRun: TerminalRun = {
   id: "opaque-terminal-uid", project_id: p, channel_id: channel, provider_id: "pty-installed",

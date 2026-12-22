@@ -236,6 +236,36 @@ func (s *Service) CancelAttempt(ctx context.Context, project, id domain.ID, m do
 	return a, err
 }
 
+type processDriver struct {
+	node       *executionNode
+	providerID string
+}
+
+func (d processDriver) inspect(ctx context.Context, process domain.ProcessIdentity) (domain.ProcessState, error) {
+	return d.node.Transport.Inspect(ctx, d.providerID, process)
+}
+
+func (s *Service) resolveTurnDriver(r domain.Reader, turn domain.Turn) (processDriver, error) {
+	node, err := s.projectExecutionNode(r, turn.ProjectID)
+	if err != nil {
+		return processDriver{}, domain.Problem{Code: domain.PreconditionFailed, Message: "原执行节点不可用，无法核验进程和写入证据"}
+	}
+	route, err := r.TurnRoute(turn.ID)
+	if errors.Is(err, domain.NotFound) {
+		session, err := r.Session(turn.Scope, turn.SessionID)
+		if err != nil {
+			return processDriver{}, err
+		}
+		route.ProviderID = session.ProviderID
+	} else if err != nil {
+		return processDriver{}, err
+	}
+	if route.ProviderID == "" {
+		return processDriver{}, domain.PreconditionFailed
+	}
+	return processDriver{node: node, providerID: route.ProviderID}, nil
+}
+
 func (s *Service) signalCancellation(ctx context.Context, turns []domain.Turn) {
 	if len(turns) == 0 {
 		return
@@ -245,8 +275,11 @@ func (s *Service) signalCancellation(ctx context.Context, turns []domain.Turn) {
 	for _, turn := range turns {
 		s.publishTurnState(signalCtx, turn, domain.RunCancelRequested)
 		if turn.Process.PID > 1 {
-			if node, err := s.scopedExecutionNode(signalCtx, turn.ProjectID); err == nil {
-				_ = node.Transport.Cancel(signalCtx, turn.Process, turn.ClaimToken)
+			driver, err := view(signalCtx, s, func(r domain.Reader) (processDriver, error) {
+				return s.resolveTurnDriver(r, turn)
+			})
+			if err == nil {
+				_ = driver.node.Transport.Cancel(signalCtx, driver.providerID, turn.Process, turn.ClaimToken)
 			}
 		}
 	}
@@ -254,7 +287,7 @@ func (s *Service) signalCancellation(ctx context.Context, turns []domain.Turn) {
 
 type reconciliation struct {
 	turn   domain.Turn
-	node   *executionNode
+	driver processDriver
 	native *domain.NativeWorkerRecord
 	volume *domain.WorktreeVolumeRecord
 	view   *projectViewRecovery
@@ -288,9 +321,9 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 		if err := requireRecoverableExecution(r, t.Scope, t.ID); err != nil {
 			return snapshot, err
 		}
-		snapshot.node, err = s.projectExecutionNode(r, t.ProjectID)
+		snapshot.driver, err = s.resolveTurnDriver(r, t)
 		if err != nil {
-			return snapshot, domain.Problem{Code: domain.PreconditionFailed, Message: "原执行节点不可用，无法核验进程和写入证据"}
+			return snapshot, err
 		}
 		worker, err := r.NativeWorkerRecord(t.Scope, t.ID)
 		if err == nil {
@@ -317,9 +350,9 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 		if snapshot.volume != nil {
 			fencedVolume, nativeReview, probeErr = s.inspectVolumeReconciliation(ctx, id, snapshot.turn, *snapshot.volume)
 		} else if snapshot.native != nil {
-			nativeReview, probeErr = s.inspectNativeReconciliation(ctx, snapshot.turn, *snapshot.native)
+			nativeReview, probeErr = s.inspectNativeReconciliation(ctx, snapshot.driver, snapshot.turn, *snapshot.native)
 		} else {
-			state, err := snapshot.node.Transport.Inspect(ctx, in.Process)
+			state, err := snapshot.driver.inspect(ctx, in.Process)
 			if err != nil {
 				probeErr = err
 			} else if state != domain.ProcessAbsent {

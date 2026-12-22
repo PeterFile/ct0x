@@ -84,7 +84,7 @@ func TestWorkspaceRunsOpenCodeThroughPrivateModel(t *testing.T) {
 		}
 	}
 	if selected.Install != domain.InstallPresent || selected.Account != domain.AccountNotRequired || selected.Transport != "acp" ||
-		selected.Connectivity != domain.ConnectivityUnchecked || selected.MCPToolRoute || selected.Capabilities != (domain.AdapterCapabilities{}) {
+		selected.Connectivity != domain.ConnectivityUnchecked || selected.MCPToolRoute || selected.ObservedCapabilities != (domain.AdapterCapabilities{}) {
 		t.Fatalf("OpenCode registration became unavailable or claimed unverified capabilities: %+v", selected)
 	}
 	var project domain.Project
@@ -194,7 +194,7 @@ func TestWorkspaceRunsOpenCodeThroughPrivateModel(t *testing.T) {
 			break
 		}
 	}
-	if !selected.Capabilities.ContextWindow || selected.Capabilities.Resume || !selected.Capabilities.Usage {
+	if !selected.ObservedCapabilities.ContextWindow || selected.ObservedCapabilities.Resume || !selected.ObservedCapabilities.Usage {
 		t.Fatalf("OpenCode observed capabilities do not match its context window evidence: %+v", selected)
 	}
 	checkOpenCodeQuestion(t, client, origin, channelURL, member.ID)

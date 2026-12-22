@@ -1,19 +1,18 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { ProviderStatus } from "../../api/types";
+import { providerStatus } from "../../test/provider";
 import { stubDialogMethods } from "../../test/dialog";
 import { AgentDirectory, ModelFields } from "./ModelFields";
 
 stubDialogMethods();
 
 const base: ProviderStatus = {
-  id: "local", name: "本机助手", install: "missing", account: "unknown", connectivity: "unchecked",
-  trust: "trusted_local", mcp_tool_route: false, checked_at: "2026-12-20T11:24:00Z",
-  capabilities: { resume: false, append_input: false, mcp: false, compact: false, usage: false, sandbox: false },
+  ...providerStatus,
   models: [{ id: "group/model-first", thinking_levels: ["off", "none", "high"], is_default: true, default_thinking_level: "none" }],
 };
 const pi: ProviderStatus = {
-  ...base, id: "pi", name: "Pi", models: undefined, install: "installed", version: "3.0",
+  ...base, id: "pi", display_name: "Pi", transport: "rpc", models: undefined, install: "installed", version: "3.0",
   pi_models: [{ provider: "group", model: "model", local_http: true }],
   pi_resolved_model: { provider: "group", model: "model" },
 };

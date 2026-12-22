@@ -222,7 +222,7 @@ export function MemberEditor({ initial, path, profiles, providers, catalog, onCl
   const title = editor === "avatar-error" ? "成员已保存" : editing ? "编辑成员" : editor === "browse" ? "浏览模板" : "添加成员";
   const term = search.trim().toLowerCase();
   const options = !browsing || catalog?.loading || catalog?.error ? [] : profiles.filter(item => !item.archived_at &&
-    [item.name, item.role, item.provider_id, item.model, providers.find(agent => agent.id === item.provider_id)?.name]
+    [item.name, item.role, item.provider_id, item.model, providers.find(agent => agent.id === item.provider_id)?.display_name]
       .join(" ").toLowerCase().includes(term));
 
   const groups = new Map<string, AgentProfile[]>();

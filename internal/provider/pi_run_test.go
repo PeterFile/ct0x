@@ -53,14 +53,14 @@ func TestPiQualifiedOverrideVerifiedByExecution(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "models.json"), []byte(models), 0600); err != nil {
 		t.Fatal(err)
 	}
-	p := New(map[string]string{"pi": fixture(t, "pi", "pi-override")}, t.TempDir())
+	p := testRegistry(t, map[string]string{"pi": fixture(t, "pi", "pi-override")}, t.TempDir())
 	defer p.Close()
 	want := domain.PiModel{Provider: "openai-codex", Model: "group/known"}
-	p.UsePiModel(want)
+	p.ConfigureConnection("pi", want)
 	if status, err := p.ProbeProvider(t.Context(), "pi"); err != nil || status.Account != domain.AccountUnknown || status.PiResolvedModel.Valid() {
 		t.Fatalf("standalone probe of unavailable model: model=%+v account=%s err=%v", status.PiResolvedModel, status.Account, err)
 	}
-	p.UsePiModel(domain.PiModel{})
+	p.ConfigureConnection("pi", domain.PiModel{})
 	status, err := p.ProbeProvider(t.Context(), "pi")
 	if err != nil || status.Account != domain.AccountLoggedIn {
 		t.Fatalf("probe account=%s: %v", status.Account, err)
@@ -119,7 +119,7 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 
 			root := t.TempDir()
 			executable := fixture(t, "pi", tc.mode)
-			p := New(map[string]string{"pi": executable}, root)
+			p := testRegistry(t, map[string]string{"pi": executable}, root)
 			run := p.Run
 			compact := p.Compact
 			t.Cleanup(func() {
@@ -167,11 +167,11 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 			if tc.mode == "pi-warm-single-use" || tc.mode == "pi-warm-stats-disconnect" || tc.mode == "pi-warm-stats-timeout" {
 				wantProcess = domain.ProcessAbsent
 			}
-			if state, err := p.Inspect(ctx, first.Process); err != nil || state != wantProcess {
+			if state, err := p.Inspect(ctx, "pi", first.Process); err != nil || state != wantProcess {
 				t.Fatalf("process state = %s, want %s: %v", state, wantProcess, err)
 			}
 			if wantProcess == domain.ProcessMatching {
-				if err := p.Cancel(ctx, first.Process, "first"); !errors.Is(err, domain.PreconditionFailed) {
+				if err := p.Cancel(ctx, "pi", first.Process, "first"); !errors.Is(err, domain.PreconditionFailed) {
 					t.Fatalf("idle claim cancel: %v", err)
 				}
 			}
@@ -191,10 +191,10 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 			second, err := run(ctx, req, func(e domain.ProviderEvent) error {
 				if e.Process == nil {
 					if e.AcceptedAt != nil && tc.mode == "pi-warm" {
-						if err := p.Cancel(ctx, first.Process, "first"); !errors.Is(err, domain.PreconditionFailed) {
+						if err := p.Cancel(ctx, "pi", first.Process, "first"); !errors.Is(err, domain.PreconditionFailed) {
 							t.Fatalf("late stale cancel: %v", err)
 						}
-						if state, err := p.Inspect(ctx, first.Process); err != nil || state != domain.ProcessMatching {
+						if state, err := p.Inspect(ctx, "pi", first.Process); err != nil || state != domain.ProcessMatching {
 							t.Fatalf("stale cancel reached the active new claim: %s %v", state, err)
 						}
 					}
@@ -202,13 +202,13 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 				}
 				bindings = append(bindings, *e.Process)
 				if *e.Process == first.Process {
-					if err := p.Cancel(ctx, first.Process, "first"); !errors.Is(err, domain.PreconditionFailed) {
+					if err := p.Cancel(ctx, "pi", first.Process, "first"); !errors.Is(err, domain.PreconditionFailed) {
 						t.Fatalf("stale cancel: %v", err)
 					}
 					if fixtureMCP(req.MCPURL, "Bearer second", "early") {
 						t.Fatal("new claim accepted before its fence")
 					}
-				} else if state, err := p.Inspect(ctx, first.Process); err != nil || state != domain.ProcessAbsent {
+				} else if state, err := p.Inspect(ctx, "pi", first.Process); err != nil || state != domain.ProcessAbsent {
 					t.Fatalf("cold fallback overlapped the old process: %s %v", state, err)
 				}
 				fenced("second")
@@ -222,7 +222,7 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 					second.NativeSessionID != first.NativeSessionID || len(bindings) != 1 {
 					t.Fatalf("single-use continuation: receipt=%+v bindings=%+v err=%v", second, bindings, err)
 				}
-				if state, err := p.Inspect(ctx, second.Process); err != nil || state != domain.ProcessAbsent {
+				if state, err := p.Inspect(ctx, "pi", second.Process); err != nil || state != domain.ProcessAbsent {
 					t.Fatalf("single-use continuation process: state=%s err=%v", state, err)
 				}
 				req.Prompt, req.MCPURL, req.MCPToken, req.ClaimToken = "", "", "", ""
@@ -233,7 +233,7 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 				var launch domain.ProcessIdentity
 				req.BindCompaction = func(event domain.ProviderEvent) error {
 					launch = *event.Process
-					state, err := p.Inspect(ctx, launch)
+					state, err := p.Inspect(ctx, "pi", launch)
 					if err != nil || state != domain.ProcessMatching || !event.Selection.Bound() {
 						t.Fatalf("single-use compaction launch: state=%s selection=%+v err=%v", state, event.Selection, err)
 					}
@@ -244,7 +244,7 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 					compacted.Provider == nil || compacted.Provider.Selection.ID != "pi" {
 					t.Fatalf("single-use native compaction: receipt=%+v err=%v", compacted, err)
 				}
-				if state, err := p.Inspect(ctx, launch); err != nil || state != domain.ProcessAbsent {
+				if state, err := p.Inspect(ctx, "pi", launch); err != nil || state != domain.ProcessAbsent {
 					t.Fatalf("single-use compaction exit: state=%s err=%v", state, err)
 				}
 			case "pi-warm-control-started":
@@ -278,7 +278,7 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 				req.MCPToken, req.ClaimToken = "third", "third"
 				third, err := p.Run(ctx, req, func(e domain.ProviderEvent) error {
 					if e.Process != nil {
-						if state, err := p.Inspect(ctx, second.Process); err != nil || state != domain.ProcessAbsent {
+						if state, err := p.Inspect(ctx, "pi", second.Process); err != nil || state != domain.ProcessAbsent {
 							t.Fatalf("directory change retained the old process: %s %v", state, err)
 						}
 						fenced("third")
@@ -318,7 +318,7 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 				t.Fatalf("binding directories retained on close: %v %v", directories, err)
 			}
 			for _, id := range bindings {
-				if state, err := p.Inspect(ctx, id); err != nil || state != domain.ProcessAbsent {
+				if state, err := p.Inspect(ctx, "pi", id); err != nil || state != domain.ProcessAbsent {
 					t.Fatalf("process leaked after close: %s %v", state, err)
 				}
 			}
@@ -335,7 +335,7 @@ func TestPiProjectUsesPrivateSettings(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(source, "settings.json"), original, 0600); err != nil {
 		t.Fatal(err)
 	}
-	p := New(nil, root)
+	p := newPiDriver(nil, root)
 	req := domain.RunRequest{ProviderID: "pi", SessionID: "test", CWD: project}
 	account := piAccountBinding{source: source, baseURL: "http://localhost:3425/v1", model: domain.PiModel{Provider: "local", Model: "fixture"}}
 	run := &piRun{dir: t.TempDir(), scope: nativeScope{binary: domain.ProviderSelection{Path: "/bin/echo"}}}
@@ -367,7 +367,7 @@ func TestPiProjectUsesPrivateSettings(t *testing.T) {
 }
 
 func TestPiQuestionGuideScope(t *testing.T) {
-	p := New(nil, t.TempDir())
+	p := newPiDriver(nil, t.TempDir())
 	defer p.Close()
 	req := domain.RunRequest{ProviderID: "pi", SessionID: "test", CWD: t.TempDir(), SystemPrompt: "Keep the original instruction."}
 	for _, enabled := range []bool{false, true} {
@@ -407,7 +407,7 @@ func TestPiProjectReusesInstalledPackages(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	p := New(nil, t.TempDir())
+	p := newPiDriver(nil, t.TempDir())
 	run := &piRun{dir: t.TempDir(), scope: nativeScope{binary: domain.ProviderSelection{Path: "/bin/echo"}}}
 	req := domain.RunRequest{ProviderID: "pi", SessionID: "test", CWD: t.TempDir()}
 	account := piAccountBinding{source: source, model: domain.PiModel{Provider: "local", Model: "fixture"}}
@@ -437,7 +437,7 @@ func TestPiProjectReusesInstalledPackages(t *testing.T) {
 
 func TestPiCancelledAfterAcceptance(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
-	p := New(map[string]string{"pi": fixture(t, "pi", "pi-interrupt")}, t.TempDir())
+	p := testRegistry(t, map[string]string{"pi": fixture(t, "pi", "pi-interrupt")}, t.TempDir())
 	defer p.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -448,17 +448,17 @@ func TestPiCancelledAfterAcceptance(t *testing.T) {
 			id = *e.Process
 		}
 		if e.AcceptedAt != nil {
-			if err := p.Cancel(ctx, id, "stale"); !errors.Is(err, domain.PreconditionFailed) {
+			if err := p.Cancel(ctx, "pi", id, "stale"); !errors.Is(err, domain.PreconditionFailed) {
 				t.Fatalf("unexpected stale cancellation: %v", err)
 			}
-			return p.Cancel(ctx, id, req.ClaimToken)
+			return p.Cancel(ctx, "pi", id, req.ClaimToken)
 		}
 		return nil
 	})
 	if err != nil || receipt.State != domain.RunAborted || receipt.Text != "" || receipt.FinishedAt == nil || receipt.AcceptedAt == nil {
 		t.Fatalf("unconfirmed cancellation: state=%s reason=%s err=%v", receipt.State, receipt.Reason, err)
 	}
-	if state, err := p.Inspect(ctx, id); err != nil || state != domain.ProcessAbsent {
+	if state, err := p.Inspect(ctx, "pi", id); err != nil || state != domain.ProcessAbsent {
 		t.Fatalf("remaining process: %v %v", state, err)
 	}
 }

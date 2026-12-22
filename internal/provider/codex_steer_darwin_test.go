@@ -96,9 +96,13 @@ env_key="AW_SYNTHETIC_KEY"
 			if steering == nil {
 				t.Fatal("ordinary verified executable is not steerable")
 			}
-			owner := New(map[string]string{"codex": path}, root)
+			owner := newCodexDriver(map[string]string{"codex": path}, root)
 			owner.codexRuns[req.SessionID] = &codexRun{steering: steering, claim: sha256.Sum256([]byte(req.ClaimToken))}
-			registry := &Registry{base: owner}
+			registry := NewDriverRegistry()
+			if err := registry.Register(owner); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = registry.Close() })
 
 			filterCtx, stopFilter := context.WithCancel(ctx)
 			defer stopFilter()
@@ -195,8 +199,8 @@ env_key="AW_SYNTHETIC_KEY"
 
 			stopFilter()
 			stopServer()
-			cold := New(map[string]string{"codex": path}, root)
-			cold.beginExecutableProbe("codex")
+			cold := newCodexDriver(map[string]string{"codex": path}, root)
+			cold.beginExecutableProbe()
 			cold.rememberExecutable(binding)
 			if got := cold.ReconcileSteer(ctx, input); got.Outcome != domain.SteerAccepted {
 				t.Fatalf("a cold app-server did not return exactly one bound input: %+v", got)

@@ -28,15 +28,13 @@ import { checkReconcileReceipt, ReconcileMismatch } from "../../api/client";
 
 type ViewProps = { context: PanelContext; write: Write };
 
-const providerAliases = new Map([["codex", "openai chatgpt"], ["claude", "anthropic"]]);
-
 type ProviderGroup = { installation?: ProviderInstallations; status?: ProviderStatus; discovered?: DiscoveredAgent };
 type ProviderBadge = { label: string; tone: StatusTone };
 type ProviderRow = {
   key: string;
   name: string;
   subtitle: string;
-  icon: IconName;
+  icon?: IconName;
   identifier?: string;
   badge?: ProviderBadge;
   searchText: string;
@@ -158,7 +156,7 @@ export function Providers({ context, write }: ViewProps) {
   const otherAgents: ProviderRow[] = [];
 
   for (const [providerId, group] of groups) {
-    const name = group.installation?.name || group.status?.name || group.discovered?.name || providerId;
+    const name = group.status?.display_name || group.installation?.name || group.discovered?.name || providerId;
     const isManaged = !!group.status || (!!group.installation && !group.installation.discovery_only);
     const subtitle = !group.status && group.installation && !group.installation.discovery_only && !statuses.loading
       ? statuses.error ? "检测状态未载入" : "暂无检测记录"
@@ -168,11 +166,12 @@ export function Providers({ context, write }: ViewProps) {
       key: `agent:${providerId}`,
       name,
       subtitle: subtitle.split(" · ").filter(part => part !== badge?.label).join(" · "),
-      icon: isManaged ? "providers" : "terminal",
+      icon: isManaged ? undefined : "terminal",
       badge,
-      searchText: [name, providerId, providerAliases.get(providerId), group.discovered?.name, group.discovered?.description,
-        group.status?.name, group.status?.pi_account_provider, group.status?.version, subtitle, badge?.label]
-        .filter(Boolean).join(" ").toLowerCase(),
+      searchText: [
+        name, providerId, group.status?.search_aliases?.join(" "), group.installation?.name, group.discovered?.name,
+        group.discovered?.description, group.status?.transport, group.status?.pi_account_provider, group.status?.version, subtitle, badge?.label,
+      ].filter(Boolean).join(" ").toLowerCase(),
       group,
     };
     if (group.status?.install === "installed") {
@@ -253,7 +252,7 @@ export function Providers({ context, write }: ViewProps) {
       </button>
       {warnings}
       {(write.path === piPath ? target === "pi" && !connection : !write.path?.endsWith("/selection") || displaced) && write.feedback}
-      <ProviderDetail connection={connection} drafts={drafts} key={picked.key} {...picked.group} ambiguous={!!picked.identifier}
+      <ProviderDetail connection={connection} drafts={drafts} key={picked.key} row={picked}
         write={write} loading={statuses.loading} unavailable={!!statuses.error} />
     </section>;
   }
@@ -292,23 +291,22 @@ export function Providers({ context, write }: ViewProps) {
   </section>;
 }
 
-function ProviderDetail({ connection, installation, status, discovered, write, loading, unavailable, ambiguous, drafts }: {
+function ProviderDetail({ connection, row, write, loading, unavailable, drafts }: {
   drafts: Map<string, ProviderBinary>;
-  ambiguous: boolean;
+  row: ProviderRow;
   loading: boolean; unavailable: boolean;
   connection: ReactNode;
-  installation?: ProviderInstallations; status?: ProviderStatus; discovered?: DiscoveredAgent; write: Write;
+  write: Write;
 }) {
-  const name = installation?.name || status?.name || discovered?.name || installation?.id || status?.id || discovered?.id;
+  const { installation, status, discovered } = row.group;
   const website = safeExternalURL(discovered?.website);
-  const isManaged = !!status || (!!installation && !installation.discovery_only);
   if (!status && !installation && discovered) {
-    return <FoundAgent agent={discovered} website={website} ambiguous={ambiguous} />;
+    return <FoundAgent agent={discovered} website={website} ambiguous={!!row.identifier} />;
   }
   return <article className="ops-provider">
     <h3 className="ops-subject">
-      <ProviderIcon identity={`agent:${installation?.id ?? status?.id ?? discovered?.id}`} fallback={isManaged ? "providers" : "terminal"} />
-      {name}
+      <ProviderIcon identity={row.key} fallback={row.icon} />
+      {row.name}
     </h3>
     {installation?.discovery_only && <p className="discovery-limit">安装记录只读，无法在此选择版本。</p>}
     {!status && discovered?.description && <p className="muted">{discovered.description}</p>}
@@ -317,7 +315,7 @@ function ProviderDetail({ connection, installation, status, discovered, write, l
       !installation?.discovery_only && !unavailable && <p role="status">{loading ? "正在读取检测状态…" : "暂无检测记录。"}</p>}
     {connection}
     {installation?.discovery_only ? <DiscoveredInstallations installation={installation} fallback={discovered?.path} /> :
-      installation && <ProviderSelector group={installation} write={write} drafts={drafts} />}
+      installation && <ProviderSelector group={installation} name={row.name} write={write} drafts={drafts} />}
     {status && <ProviderReport status={status} />}
     {!status && website && <Facts rows={[["官方网站", <ProviderWebsite href={website} />]]} />}
   </article>;

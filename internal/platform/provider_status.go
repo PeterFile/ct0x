@@ -34,11 +34,10 @@ func (s *Service) Providers(ctx context.Context) ([]domain.ProviderStatus, error
 			if err != nil {
 				return nil, err
 			}
+			statuses[i].DriverSpec = status.DriverSpec.Clone()
 			statuses[i].MCPToolRoute = s.supportsMCPTools(status)
-			if observer, ok := s.provider.(interface {
-				PiRouteObservation(domain.ProviderStatus) *domain.PiRouteObservation
-			}); ok && status.ID == "pi" {
-				statuses[i].PiRoute = observer.PiRouteObservation(statuses[i])
+			if observer, ok := s.provider.(connectionObserver); ok && status.ID == "pi" {
+				statuses[i].PiRoute = observer.ConnectionObservation(statuses[i])
 			}
 		}
 		return statuses, nil
@@ -63,9 +62,13 @@ type providerInstaller interface {
 	ProbeProvider(context.Context, string) (domain.ProviderStatus, error)
 }
 
-type piModelSelector interface {
+type connectionObserver interface {
+	ConnectionObservation(domain.ProviderStatus) *domain.PiRouteObservation
+}
+
+type connectionSelector interface {
 	providerInstaller
-	UsePiModel(domain.PiModel)
+	ConfigureConnection(string, domain.PiModel)
 }
 
 func (s *Service) ProviderInstallations(ctx context.Context) ([]domain.ProviderInstallations, error) {
@@ -84,10 +87,11 @@ func (s *Service) SelectProviderBinary(ctx context.Context, id string, choice do
 	defer s.reprobeMu.Unlock()
 	bound, validation := adapter.BindProviderChoice(ctx, id, choice)
 	unchecked := domain.ProviderStatus{
-		ID: id, Name: s.providerStatus(id).Name, Path: bound.Path, Version: bound.Version,
+		DriverSpec: s.providerStatus(id).DriverSpec, Path: bound.Path, Version: bound.Version,
 		Install: domain.InstallUnchecked, Account: domain.AccountUnknown, Connectivity: domain.ConnectivityUnchecked, Trust: domain.TrustedLocal,
 		Evidence: "提供方选择已保存，尚未完成检测",
 	}
+	unchecked.ID = id
 	if bound.Path != "" {
 		unchecked.Install = domain.InstallPresent
 	}
@@ -142,16 +146,17 @@ func (s *Service) SelectProviderBinary(ctx context.Context, id string, choice do
 }
 
 func (s *Service) SelectPiModel(ctx context.Context, choice domain.PiModel, m domain.Mutation) (domain.PiModel, error) {
-	adapter, ok := s.provider.(piModelSelector)
+	adapter, ok := s.provider.(connectionSelector)
 	if !ok {
 		return domain.PiModel{}, domain.Unavailable
 	}
 	s.reprobeMu.Lock()
 	defer s.reprobeMu.Unlock()
 	prior := s.providerStatus("pi")
-	unchecked := domain.ProviderStatus{ID: "pi", Name: "Pi", Path: prior.Path, Version: prior.Version, Install: prior.Install,
+	unchecked := domain.ProviderStatus{DriverSpec: prior.DriverSpec, Path: prior.Path, Version: prior.Version, Install: prior.Install,
 		PiModel: choice, Account: domain.AccountUnknown, Connectivity: domain.ConnectivityUnchecked, Trust: domain.TrustedLocal,
 		Evidence: "Pi 模型选择已保存，尚未完成检测"}
+	unchecked.ID = "pi"
 	if unchecked.Install == "" {
 		unchecked.Install = domain.InstallUnchecked
 	}
@@ -170,7 +175,7 @@ func (s *Service) SelectPiModel(ctx context.Context, choice domain.PiModel, m do
 	})
 	if changed {
 		if err == nil {
-			adapter.UsePiModel(out)
+			adapter.ConfigureConnection("pi", out)
 			s.setProviderStatusLocked(unchecked)
 		}
 		s.probeMu.Unlock()
@@ -203,7 +208,7 @@ func (s *Service) setProviderStatusLocked(status domain.ProviderStatus) {
 func (s *Service) reprobeProviders(ctx context.Context, id string) ([]domain.ProviderStatus, error) {
 	adapter, selectable := s.provider.(providerInstaller)
 	if selectable && id == "" {
-		connector, supportsPiModel := adapter.(piModelSelector)
+		connector, supportsPiModel := adapter.(connectionSelector)
 		var model domain.PiModel
 		choices, err := view(ctx, s, func(r domain.Reader) (map[string]domain.ProviderChoice, error) {
 			if supportsPiModel {
@@ -220,7 +225,7 @@ func (s *Service) reprobeProviders(ctx context.Context, id string) ([]domain.Pro
 		}
 		adapter.UseProviderChoices(choices)
 		if supportsPiModel {
-			connector.UsePiModel(model)
+			connector.ConfigureConnection("pi", model)
 		}
 	}
 	var statuses []domain.ProviderStatus
@@ -240,9 +245,9 @@ func (s *Service) reprobeProviders(ctx context.Context, id string) ([]domain.Pro
 			status := &statuses[i]
 			status.Connectivity, status.ConnectivityEvidence = domain.ConnectivityUnchecked, nil
 			status.Trust, status.TrustObservedAt = domain.TrustedLocal, nil
-			status.Capabilities.Sandbox = false
-			status.Capabilities.PromptCacheKey = false
-			if status.Capabilities != (domain.AdapterCapabilities{}) {
+			status.ObservedCapabilities.Sandbox = false
+			status.ObservedCapabilities.PromptCacheKey = false
+			if status.ObservedCapabilities != (domain.AdapterCapabilities{}) {
 				status.CapabilityObservedAt = &status.CheckedAt
 			}
 			if err := tx.SaveProviderObservation(*status); err != nil {
@@ -299,18 +304,18 @@ func mergeProviderSnapshots(r domain.Reader, status *domain.ProviderStatus, exec
 		if prior.TrustObservedAt != nil && newerObservation(*prior.TrustObservedAt, status.TrustObservedAt) {
 			status.Trust, status.TrustObservedAt = prior.Trust, prior.TrustObservedAt
 		}
-		status.Capabilities = mergeCapabilities(status.Capabilities, prior.Capabilities)
+		status.ObservedCapabilities = mergeCapabilities(status.ObservedCapabilities, prior.ObservedCapabilities)
 		if status.ID == "pi" {
 			if (status.ExecutableIdentity == "" || status.ExecutableIdentity == identity) &&
 				status.PiResolvedModel.Valid() && status.PiResolvedModel == prior.PiResolvedModel &&
 				status.PiAccountProvider == prior.PiAccountProvider && prior.PiConfigRevision == status.PiConfigRevision {
-				status.Capabilities.PromptCacheKey = prior.Capabilities.PromptCacheKey
+				status.ObservedCapabilities.PromptCacheKey = prior.ObservedCapabilities.PromptCacheKey
 			}
 		} else if (status.ExecutableIdentity == "" || status.ExecutableIdentity == identity) &&
 			prior.CapabilityObservedAt != nil && newerObservation(*prior.CapabilityObservedAt, status.CapabilityObservedAt) {
-			status.Capabilities.PromptCacheKey = prior.Capabilities.PromptCacheKey
+			status.ObservedCapabilities.PromptCacheKey = prior.ObservedCapabilities.PromptCacheKey
 		}
-		status.Capabilities.Sandbox = status.TrustObservedAt != nil && status.Trust.Sandboxed()
+		status.ObservedCapabilities.Sandbox = status.TrustObservedAt != nil && status.Trust.Sandboxed()
 		if prior.CapabilityObservedAt != nil && newerObservation(*prior.CapabilityObservedAt, status.CapabilityObservedAt) {
 			status.CapabilityObservedAt = prior.CapabilityObservedAt
 		}
@@ -399,17 +404,17 @@ func observeProvider(tx domain.Transaction, events *[]domain.Event, evidence dom
 	case domain.ProviderSandbox, domain.OSKernelSandbox, domain.TrustedLocal:
 		if newerObservation(at, status.TrustObservedAt) {
 			status.Trust, status.TrustObservedAt = evidence.Trust, &at
-			sandboxObserved = status.Capabilities.Sandbox != evidence.Trust.Sandboxed()
-			status.Capabilities.Sandbox = evidence.Trust.Sandboxed()
+			sandboxObserved = status.ObservedCapabilities.Sandbox != evidence.Trust.Sandboxed()
+			status.ObservedCapabilities.Sandbox = evidence.Trust.Sandboxed()
 		}
 	}
 	cacheEligible := status.ID != "pi" || verifiedPiModel
 	cacheObserved := cacheEligible && evidence.PromptCacheKeyApplied != nil && newerObservation(at, status.CapabilityObservedAt)
 	if cacheObserved {
-		status.Capabilities.PromptCacheKey = *evidence.PromptCacheKeyApplied
+		status.ObservedCapabilities.PromptCacheKey = *evidence.PromptCacheKeyApplied
 	}
 	if caps != (domain.AdapterCapabilities{}) || sandboxObserved || cacheObserved {
-		status.Capabilities = mergeCapabilities(status.Capabilities, caps)
+		status.ObservedCapabilities = mergeCapabilities(status.ObservedCapabilities, caps)
 		if newerObservation(at, status.CapabilityObservedAt) {
 			status.CapabilityObservedAt = &at
 		}
