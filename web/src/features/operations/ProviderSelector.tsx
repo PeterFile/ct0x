@@ -21,15 +21,14 @@ function candidateLabel(candidate: ProviderInstallations["candidates"][number]) 
   return version + " · " + candidate.path + state;
 }
 
-export function ProviderSelector({ group, write, drafts }: {
-  group: ProviderInstallations; write: Write; drafts: Map<string, ProviderBinary>;
+export function ProviderSelector({ group, name, write, drafts }: {
+  group: ProviderInstallations; name: string; write: Write; drafts: Map<string, ProviderBinary>;
 }) {
   const { choice, candidates, configured_path } = group;
   const [draft, setDraft] = useState(() => drafts.get(group.id));
   const [clipped, setClipped] = useState(false);
   const mirror = useRef<HTMLSpanElement>(null);
   const path = selectionPath(group.id);
-  const name = group.name || group.id;
   const saved = choice && candidates.find(item => sameBinary(choice, item) && selectable(item));
   const stale = !!choice?.path && !saved;
   const changed = !!draft && !sameBinary(draft, choice);

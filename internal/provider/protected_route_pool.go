@@ -3,7 +3,6 @@ package provider
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"time"
 
@@ -26,22 +25,17 @@ type protectedRoutePool struct {
 	blocked   error
 }
 
-type protectedRouteKey struct {
-	provider string
-	config   [sha256.Size]byte
-}
-
 type protectedRouteSetup struct {
-	key     protectedRouteKey
+	key     [sha256.Size]byte
 	prepare func(lifetime, request context.Context) (routeLaunch, error)
 	bind    func(domain.ProviderEvent) error
 	connect func(*wire, string) (protectedRouteCall, error)
 }
 
-type protectedRouteCall func(protectedModelRequest) (machineModelReply, bool, error)
+type protectedRouteCall func(MachineModelRequest) (MachineModelReply, bool, error)
 
 type protectedRouteWorker struct {
-	key    protectedRouteKey
+	key    [sha256.Size]byte
 	launch routeLaunch
 	wire   *wire
 	call   protectedRouteCall
@@ -53,8 +47,8 @@ func newProtectedRoutePool() *protectedRoutePool {
 	return &protectedRoutePool{ctx: ctx, cancel: stop, gate: make(chan struct{}, 1)}
 }
 
-func (p *protectedRoutePool) run(ctx context.Context, req protectedModelRequest, setup protectedRouteSetup) (machineModelReply, error) {
-	empty := machineModelReply{state: domain.CompactionFailed}
+func (p *protectedRoutePool) run(ctx context.Context, req MachineModelRequest, setup protectedRouteSetup) (MachineModelReply, error) {
+	empty := MachineModelReply{State: domain.CompactionFailed}
 	select {
 	case <-ctx.Done():
 		return empty, ctx.Err()
@@ -66,7 +60,7 @@ func (p *protectedRoutePool) run(ctx context.Context, req protectedModelRequest,
 	if err := ctx.Err(); err != nil {
 		return empty, err
 	}
-	if p.ctx.Err() != nil || req.bind != nil || p.blocked != nil {
+	if p.ctx.Err() != nil || req.Purpose != MachineModelRoute || req.Bind != nil || p.blocked != nil {
 		return empty, domain.Unavailable
 	}
 	if p.idle != nil {
@@ -166,39 +160,4 @@ func (p *protectedRoutePool) close() error {
 		p.idle.Stop()
 	}
 	return p.retire()
-}
-
-func codexProtectedRoute(prepare func(context.Context) (routeLaunch, error)) protectedRouteSetup {
-	return protectedRouteSetup{
-		key: protectedRouteKey{provider: "codex"},
-		prepare: func(lifetime, _ context.Context) (routeLaunch, error) {
-			return prepare(lifetime)
-		},
-		connect: func(w *wire, dir string) (protectedRouteCall, error) {
-			protocol := &codexProtocol{w: w}
-			if err := protocol.initialize(); err != nil {
-				return nil, err
-			}
-			if err := confirmRouteHasNoExecutionEnvironment(protocol); err != nil {
-				return nil, err
-			}
-			used := make(map[string]struct{})
-			return func(req protectedModelRequest) (machineModelReply, bool, error) {
-				turn := protectedModelTurn{account: req.account}
-				text, err := runProtectedModelTurn(protocol, &turn, dir, req, used)
-				if w.ctx.Err() != nil {
-					interruptProtectedModel(protocol, turn)
-				}
-				var response struct{ Status string }
-				keep := false
-				if err == nil {
-					used[turn.thread] = struct{}{}
-					result, releaseErr := protocol.call("thread/unsubscribe", map[string]string{"threadId": turn.thread}, nil)
-					keep = releaseErr == nil && json.Unmarshal(result, &response) == nil && response.Status == "unsubscribed"
-				}
-				reply, err := codexMachineModelResult(text, turn, err)
-				return reply, keep, err
-			}, nil
-		},
-	}
 }

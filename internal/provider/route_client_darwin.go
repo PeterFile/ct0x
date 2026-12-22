@@ -20,7 +20,7 @@ type routeControl struct {
 	executable                                *executableBinding
 }
 
-func (p *Provider) prepareProtectedModel(ctx context.Context) (routeLaunch, error) {
+func (p *codexDriver) prepareProtectedModel(ctx context.Context) (routeLaunch, error) {
 	host, err := p.messageRouteHost(ctx)
 	if err != nil {
 		return routeLaunch{}, err

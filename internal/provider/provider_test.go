@@ -444,14 +444,20 @@ func TestProviderDiscoveryZeroPaidProbesAndHostAuthUnmodified(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := New(map[string]string{"pi": fixture(t, "pi", "ok"), "codex": fixture(t, "codex", "ok")}, t.TempDir())
+	p := testRegistry(t, map[string]string{"pi": fixture(t, "pi", "ok"), "codex": fixture(t, "codex", "ok")}, t.TempDir())
 	out, err := p.Probe(context.Background())
-	if err != nil || len(out) != 2 {
+	if err != nil || len(out) != 4 {
 		t.Fatalf("unexpected probe %#v: %v", out, err)
 	}
 	for _, s := range out {
+		if s.ID != "codex" && s.ID != "pi" {
+			if s.Install != domain.InstallMissing {
+				t.Fatalf("unexpected installed CLI %s", s.ID)
+			}
+			continue
+		}
 		if s.Install != domain.InstallPresent || s.Account != domain.AccountLoggedIn ||
-			s.Connectivity != domain.ConnectivityUnchecked || !s.Capabilities.Resume || s.Capabilities.MCP || !s.MCPToolRoute {
+			s.Connectivity != domain.ConnectivityUnchecked || !s.ObservedCapabilities.Resume || s.ObservedCapabilities.MCP || !s.MCPToolRoute {
 			t.Fatalf("unexpected probe %#v", s)
 		}
 	}
@@ -467,14 +473,20 @@ func TestProviderCapabilitiesDefaultFalseWithoutProbeEvidence(t *testing.T) {
 	t.Setenv("PATH", "/usr/bin:/bin")
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	t.Setenv("CODEX_HOME", t.TempDir())
-	p := New(map[string]string{"pi": fixture(t, "pi", "invalid"), "codex": fixture(t, "codex", "invalid")}, t.TempDir())
+	p := testRegistry(t, map[string]string{"pi": fixture(t, "pi", "invalid"), "codex": fixture(t, "codex", "invalid")}, t.TempDir())
 	out, err := p.Probe(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, s := range out {
+		if s.ID != "codex" && s.ID != "pi" {
+			if s.Install != domain.InstallMissing {
+				t.Fatalf("unexpected installed CLI %s", s.ID)
+			}
+			continue
+		}
 		if s.Install != domain.InstallPresent || s.Account != domain.AccountUnknown ||
-			s.Connectivity != domain.ConnectivityUnchecked || s.Capabilities != (domain.AdapterCapabilities{}) || s.MCPToolRoute {
+			s.Connectivity != domain.ConnectivityUnchecked || s.ObservedCapabilities != (domain.AdapterCapabilities{}) || s.MCPToolRoute {
 			t.Fatalf("invented evidence %#v", s)
 		}
 	}
@@ -483,7 +495,7 @@ func TestProviderCapabilitiesDefaultFalseWithoutProbeEvidence(t *testing.T) {
 func TestProviderNativeSessionResumeAndReceipt(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	t.Setenv("CODEX_HOME", t.TempDir())
-	p := New(map[string]string{"pi": fixture(t, "pi", "ok"), "codex": fixture(t, "codex", "ok")}, t.TempDir())
+	p := testRegistry(t, map[string]string{"pi": fixture(t, "pi", "ok"), "codex": fixture(t, "codex", "ok")}, t.TempDir())
 	for _, id := range []string{"pi", "codex"} {
 		t.Run(id, func(t *testing.T) {
 			req := domain.RunRequest{ProviderID: id, SessionID: "s-1", Prompt: "only new input", CWD: t.TempDir(),
@@ -519,7 +531,7 @@ func TestProviderNativeSessionResumeAndReceipt(t *testing.T) {
 
 func TestProviderRejectsInvalidMemberMCPBeforeLaunch(t *testing.T) {
 	discoveryHome(t)
-	p := New(map[string]string{"pi": fixture(t, "pi", "ok"), "codex": fixture(t, "codex", "ok")}, t.TempDir())
+	p := testRegistry(t, map[string]string{"pi": fixture(t, "pi", "ok"), "codex": fixture(t, "codex", "ok")}, t.TempDir())
 	for _, id := range []string{"pi", "codex", "claude", "opencode"} {
 		t.Run(id, func(t *testing.T) {
 			req := domain.RunRequest{ProviderID: id, SessionID: "member", CWD: t.TempDir(), Prompt: "only new input", ClaimToken: fixtureClaim}
@@ -541,7 +553,7 @@ func TestProviderRejectsInvalidMemberMCPBeforeLaunch(t *testing.T) {
 
 func TestProviderAcceptedDisconnectRemainsUnknown(t *testing.T) {
 	t.Setenv("CODEX_HOME", t.TempDir())
-	p := New(map[string]string{"codex": fixture(t, "codex", "lost")}, t.TempDir())
+	p := testRegistry(t, map[string]string{"codex": fixture(t, "codex", "lost")}, t.TempDir())
 	r, err := p.Run(context.Background(), domain.RunRequest{ProviderID: "codex", SessionID: "s-1", Prompt: "only new input", CWD: t.TempDir()}, nil)
 	if err == nil || r.State != domain.RunUnknown || r.AcceptedAt == nil || r.FinishedAt != nil || r.Process.PID <= 1 {
 		t.Fatalf("receipt %#v: %v", r, err)
@@ -550,7 +562,7 @@ func TestProviderAcceptedDisconnectRemainsUnknown(t *testing.T) {
 
 func TestPiRejectedCompactionIsTerminal(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
-	p := New(map[string]string{"pi": fixture(t, "pi", "compact-rejected")}, t.TempDir())
+	p := testRegistry(t, map[string]string{"pi": fixture(t, "pi", "compact-rejected")}, t.TempDir())
 	req := domain.RunRequest{ProviderID: "pi", SessionID: "pi-short", Prompt: "only new input", CWD: t.TempDir()}
 	run, err := p.Run(context.Background(), req, nil)
 	if err != nil || run.State != domain.RunSucceeded {
@@ -566,7 +578,7 @@ func TestPiRejectedCompactionIsTerminal(t *testing.T) {
 func TestProviderInspectAndCancelByIdentity(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	p := New(nil, t.TempDir())
+
 	cmd := exec.Command("/bin/sleep", "60")
 	w, err := startWire(ctx, cmd, nil)
 	if err != nil {
@@ -578,7 +590,7 @@ func TestProviderInspectAndCancelByIdentity(t *testing.T) {
 		}
 	}()
 	id := w.identity
-	if state, err := p.Inspect(ctx, id); err != nil || state != domain.ProcessMatching {
+	if state, err := inspectProcess(ctx, id); err != nil || state != domain.ProcessMatching {
 		t.Fatalf("inspect live state %s: %v", state, err)
 	}
 	for _, forged := range []domain.ProcessIdentity{
@@ -586,19 +598,19 @@ func TestProviderInspectAndCancelByIdentity(t *testing.T) {
 		{PID: id.PID, PGID: id.PGID, StartedAt: id.StartedAt, BootID: "other-boot"},
 		{PID: id.PID, PGID: id.PGID + 1, StartedAt: id.StartedAt, BootID: id.BootID},
 	} {
-		if err := p.Cancel(ctx, forged, ""); !errors.Is(err, domain.PreconditionFailed) {
+		if err := cancelProcess(ctx, forged); !errors.Is(err, domain.PreconditionFailed) {
 			t.Fatalf("cancel forged identity: %v", err)
 		}
 	}
-	if state, err := p.Inspect(ctx, id); err != nil || state != domain.ProcessMatching {
+	if state, err := inspectProcess(ctx, id); err != nil || state != domain.ProcessMatching {
 		t.Fatalf("inspect after mismatch state %s: %v", state, err)
 	}
-	if err := p.Cancel(ctx, id, ""); err != nil {
+	if err := cancelProcess(ctx, id); err != nil {
 		t.Fatal(err)
 	}
 	w.close()
 	w = nil
-	if state, err := p.Inspect(ctx, id); err != nil || state != domain.ProcessAbsent {
+	if state, err := inspectProcess(ctx, id); err != nil || state != domain.ProcessAbsent {
 		t.Fatalf("inspect after terminated state %s: %v", state, err)
 	}
 }
@@ -637,7 +649,7 @@ func TestCodexSessionClaimRotationAndShutdown(t *testing.T) {
 				received = append(received, expected+" "+body.Text())
 			}))
 			defer srv.Close()
-			p := New(map[string]string{"codex": fixture(t, "codex", mode)}, t.TempDir())
+			p := testRegistry(t, map[string]string{"codex": fixture(t, "codex", mode)}, t.TempDir())
 			t.Cleanup(func() {
 				if err := p.Close(); err != nil {
 					t.Error(err)
@@ -656,7 +668,7 @@ func TestCodexSessionClaimRotationAndShutdown(t *testing.T) {
 				t.Fatalf("first receipt %#v: %v", r, err)
 			}
 			first := r.Process
-			if state, err := p.Inspect(ctx, first); err != nil || state != domain.ProcessAbsent {
+			if state, err := p.Inspect(ctx, "codex", first); err != nil || state != domain.ProcessAbsent {
 				t.Fatalf("expected stopped process: %s %v", state, err)
 			}
 			if mode == "warm" {
@@ -676,7 +688,7 @@ func TestCodexSessionClaimRotationAndShutdown(t *testing.T) {
 			r, err = p.Run(ctx, req, func(e domain.ProviderEvent) error {
 				if e.Process != nil {
 					bound = append(bound, *e.Process)
-					if *e.Process == first && !errors.Is(p.Cancel(ctx, first, "first-claim"), domain.PreconditionFailed) {
+					if *e.Process == first && !errors.Is(p.Cancel(ctx, "codex", first, "first-claim"), domain.PreconditionFailed) {
 						t.Fatal("stale cancel reached the new claim")
 					}
 				}
@@ -700,7 +712,7 @@ func TestCodexSessionClaimRotationAndShutdown(t *testing.T) {
 			if err := p.Close(); err != nil {
 				t.Fatal(err)
 			}
-			if state, err := p.Inspect(ctx, r.Process); err != nil || state != domain.ProcessAbsent {
+			if state, err := p.Inspect(ctx, "codex", r.Process); err != nil || state != domain.ProcessAbsent {
 				t.Fatalf("process leaked after shutdown: %s %v", state, err)
 			}
 		})

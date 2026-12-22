@@ -42,16 +42,17 @@ func TestRestrictedTerminalDriver(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtime := t.TempDir()
-	registry, err := NewProductionRegistry(New(nil, runtime), runtime, string(raw))
+	registry, err := NewProductionRegistry(nil, runtime, string(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer registry.Close()
 	status, err := registry.ProbeProvider(t.Context(), "test-terminal")
-	if err != nil || status.Install != domain.InstallPresent || status.Transport != domain.TerminalTransport || status.MCPToolRoute || status.Capabilities != (domain.AdapterCapabilities{}) {
+	if err != nil || status.Install != domain.InstallPresent || status.Transport != domain.TerminalTransport || !status.Capabilities.Terminal || status.MCPToolRoute || status.ObservedCapabilities != (domain.AdapterCapabilities{}) {
 		t.Fatalf("terminal status = %+v, err = %v", status, err)
 	}
-	if receipt, err := registry.Run(t.Context(), domain.RunRequest{ProviderID: "test-terminal"}, nil); receipt.State != domain.RunNotStarted || !errors.Is(err, domain.Unavailable) {
+	req := domain.RunRequest{ProviderID: "test-terminal", SessionID: "test", ClaimToken: "test", Prompt: "test", CWD: t.TempDir()}
+	if receipt, err := registry.Run(t.Context(), req, func(domain.ProviderEvent) error { return nil }); receipt.State != domain.RunNotStarted || !errors.Is(err, domain.Unavailable) {
 		t.Fatalf("terminal behaved as a message provider: %+v %v", receipt, err)
 	}
 	t.Setenv("AW_TERMINAL_HOST_ONLY", "synthetic")
@@ -89,7 +90,7 @@ func TestRestrictedTerminalDriver(t *testing.T) {
 				if process != nil || !lease.Bound() || !errors.Is(err, want) || len(output) != 0 {
 					t.Fatalf("pre-permit %s: process=%v lease=%+v err=%v", test, process, lease, err)
 				}
-				if entries, err := os.ReadDir(runtime); err != nil || len(entries) != 0 {
+				if entries, err := os.ReadDir(filepath.Join(runtime, "offline")); err != nil || len(entries) != 0 {
 					t.Fatalf("stopped launch retained its private directory: %v, %v", entries, err)
 				}
 				return
@@ -118,7 +119,7 @@ func TestRestrictedTerminalDriver(t *testing.T) {
 				}
 			}
 			await("ready=24x80\n")
-			if state, err := registry.InspectTerminal(ctx, lease); err != nil || state != domain.ProcessMatching {
+			if state, err := registry.InspectTerminal(ctx, start.ProviderID, lease); err != nil || state != domain.ProcessMatching {
 				t.Fatalf("live terminal state=%s err=%v", state, err)
 			}
 			switch test {
@@ -159,7 +160,7 @@ func TestRestrictedTerminalDriver(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal("terminal did not settle")
 			}
-			if state, err := registry.InspectTerminal(ctx, lease); err != nil || state != domain.ProcessAbsent {
+			if state, err := registry.InspectTerminal(ctx, start.ProviderID, lease); err != nil || state != domain.ProcessAbsent {
 				t.Fatalf("settled terminal state=%s err=%v", state, err)
 			}
 		})

@@ -489,13 +489,11 @@ type ProviderModel struct {
 }
 
 type ProviderStatus struct {
+	DriverSpec
 	Models               []ProviderModel               `json:"models,omitempty"`
 	PiRoute              *PiRouteObservation           `json:"pi_route,omitempty"`
-	ID                   string                        `json:"id"`
-	Name                 string                        `json:"name"`
 	Path                 string                        `json:"path,omitempty"`
 	Version              string                        `json:"version,omitempty"`
-	Transport            string                        `json:"transport,omitempty"`
 	ExecutableIdentity   string                        `json:"executable_identity,omitempty"`
 	PiModel              PiModel                       `json:"pi_model,omitzero"`
 	PiDefaultModel       PiModel                       `json:"pi_default_model,omitzero"`
@@ -507,7 +505,7 @@ type ProviderStatus struct {
 	Install              InstallState                  `json:"install"`
 	Account              AccountState                  `json:"account"`
 	Connectivity         ConnectivityState             `json:"connectivity"`
-	Capabilities         AdapterCapabilities           `json:"capabilities"`
+	ObservedCapabilities AdapterCapabilities           `json:"observed_capabilities"`
 	NativeExecution      *NativeExecutionReadiness     `json:"native_execution,omitempty"`
 	MCPToolRoute         bool                          `json:"mcp_tool_route"`
 	PTYAgent             bool                          `json:"pty_agent,omitempty"`

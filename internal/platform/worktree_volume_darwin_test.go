@@ -23,7 +23,7 @@ import (
 
 type volumeFixtureProvider struct {
 	*testProvider
-	kernel        *provider.Provider
+	kernel        *provider.DriverRegistry
 	volumeSupport func() bool
 }
 
@@ -32,8 +32,8 @@ func (p *volumeFixtureProvider) SupportsWorktreeVolumeExecution(id string) bool 
 }
 func (*volumeFixtureProvider) GatesLaunch(id string) bool      { return id == "test" }
 func (p *volumeFixtureProvider) LaunchBootID() (string, error) { return p.kernel.LaunchBootID() }
-func (p *volumeFixtureProvider) Inspect(ctx context.Context, id domain.ProcessIdentity) (domain.ProcessState, error) {
-	return p.kernel.Inspect(ctx, id)
+func (p *volumeFixtureProvider) Inspect(ctx context.Context, _ string, id domain.ProcessIdentity) (domain.ProcessState, error) {
+	return p.kernel.Inspect(ctx, "", id)
 }
 
 func sleepVolumePeer(ctx context.Context, boot string) (domain.ProcessIdentity, func(), error) {
@@ -76,7 +76,7 @@ func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
 	busy := scenario == "busy"
 	backfill := scenario == "backfill"
 	f := newFixture(t)
-	kernel := provider.New(nil, t.TempDir())
+	kernel := testBuiltinRegistry(t, nil, t.TempDir())
 	adapter := &volumeFixtureProvider{testProvider: f.p, kernel: kernel}
 	if scenario == "readiness-changed" {
 		var observed atomic.Bool

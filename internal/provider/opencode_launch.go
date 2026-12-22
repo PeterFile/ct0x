@@ -32,7 +32,7 @@ type openCodeLaunch struct {
 	delivered atomic.Bool
 }
 
-func prepareOpenCodeLaunch(ctx context.Context, d registeredAdapter, questions bool) (*openCodeLaunch, error) {
+func prepareOpenCodeLaunch(ctx context.Context, d *adapterDriver, questions bool) (*openCodeLaunch, error) {
 	p := d.production
 	if err := os.MkdirAll(p.root, 0700); err != nil {
 		return nil, err
@@ -221,11 +221,19 @@ func syncOpenCodeDirectory(path string) error {
 	return errors.Join(dir.Sync(), dir.Close())
 }
 
-func (r *Registry) inspectSandboxProcess(ctx context.Context, process domain.ProcessIdentity, transport string) (domain.ProcessState, error) {
-	if r.productionRoot == "" {
+func inspectSandboxMarkers(ctx context.Context, root string, process domain.ProcessIdentity) (domain.ProcessState, error) {
+	state, err := inspectSandboxProcess(ctx, root, process, "opencode")
+	if err != nil || state != domain.ProcessAbsent {
+		return state, err
+	}
+	return inspectSandboxProcess(ctx, root, process, "pty")
+}
+
+func inspectSandboxProcess(ctx context.Context, root string, process domain.ProcessIdentity, transport string) (domain.ProcessState, error) {
+	if root == "" {
 		return domain.ProcessAbsent, nil
 	}
-	path := sandboxProcessMarker(r.productionRoot, transport, process)
+	path := sandboxProcessMarker(root, transport, process)
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return domain.ProcessAbsent, nil
@@ -240,5 +248,5 @@ func (r *Registry) inspectSandboxProcess(ctx context.Context, process domain.Pro
 	if record.Worker == nil {
 		return domain.ProcessAbsent, nil
 	}
-	return (&Provider{}).InspectNativeWorker(ctx, *record.Worker)
+	return inspectNativeWorker(ctx, *record.Worker)
 }

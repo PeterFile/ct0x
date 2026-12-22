@@ -145,9 +145,9 @@ func experiencePreparationFixture(t *testing.T, cancelUnavailable bool, names ..
 	d.Env = append(d.Env, experiencePreparationGate+"="+listener.Addr().String())
 	d.NoAccount = true
 	d.Timeout = 20 * time.Second
-	registry := newGenericEvidenceRegistry(t, genericEvidenceBase{}, d)
+	var registry domain.GatedLaunchProvider = newGenericEvidenceRegistry(t, d)
 	if cancelUnavailable {
-		registry = newGenericEvidenceRegistry(t, acpCancelUnavailable{registry})
+		registry = acpCancelUnavailable{registry}
 	}
 	s, _ := prepareGenericEvidenceService(t, root, registry)
 	f, owner := genericEvidenceMember(t, s, d.ID)

@@ -36,7 +36,7 @@ func namedRequest(t *testing.T, providerID, id string) domain.RunRequest {
 }
 
 func TestNamedAccountRejectsInvalidProfile(t *testing.T) {
-	p := New(nil, t.TempDir())
+	p := testRegistry(t, nil, t.TempDir())
 	defer p.Close()
 	req := namedRequest(t, "codex", "named")
 	reject := func(req domain.RunRequest) {
@@ -131,11 +131,13 @@ printf '{"type":"result","subtype":"success","session_id":"claude-s1","is_error"
 			} else {
 				path = packageFixture(t, id, shell)
 			}
-			p := New(map[string]string{id: path}, t.TempDir())
+			p := testRegistry(t, map[string]string{id: path}, t.TempDir())
 			defer p.Close()
 			if id == "claude" {
-				p.beginExecutableProbe(id)
-				p.rememberExecutable(&executableBinding{selection: domain.ProviderSelection{ID: id, Path: path}})
+				entry, _ := p.lookup("claude")
+				driver := entry.driver.(*claudeDriver)
+				driver.beginExecutableProbe()
+				driver.rememberExecutable(&executableBinding{selection: domain.ProviderSelection{ID: id, Path: path}})
 			} else {
 				status, err := p.ProbeProvider(t.Context(), id)
 				if err != nil || status.Install != domain.InstallPresent {

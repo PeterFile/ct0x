@@ -1,14 +1,16 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import type { ProviderStatus } from "../../api/types";
+import { providerStatus } from "../../test/provider";
 import { formatDateTime } from "../../ui/format";
 import { ProviderReport, ProviderSummary } from "./ProviderReport";
 
 const status: ProviderStatus = {
-  id: "codex", name: "Codex", install: "installed", account: "logged_out", connectivity: "limited", mcp_tool_route: false,
-  version: "v2", transport: "pty", trust: "trusted_local", path: "/opt/codex",
+  ...providerStatus, id: "codex", display_name: "Codex", install: "installed", account: "logged_out", connectivity: "limited",
+  version: "v2", transport: "pty", path: "/opt/codex",
   native_execution: { ready: false, reason: "原生运行需要本机权限。" },
-  capabilities: { resume: true, append_input: false, mcp: false, compact: true, usage: true, sandbox: false },
+  capabilities: { ...providerStatus.capabilities, terminal: true },
+  observed_capabilities: { ...providerStatus.observed_capabilities, resume: true, compact: true, usage: true },
   evidence: "本机检测返回权限限制", checked_at: "0001-01-01T00:00:00Z",
   connectivity_evidence: { outcome: "model_rate_limited", observed_at: "2026-12-02T18:02:12.123+08:00" },
 };
@@ -41,7 +43,7 @@ it("安装和账户独立于连通性，阻断依据、终端限制及最近限�
 });
 
 it("未提交设置不能证明原生执行结果，也不把模型响应记为选人通过", () => {
-  const pi: ProviderStatus = { ...status, id: "pi", native_execution: { ready: true }, transport: "rpc", checked_at: "无效记录",
+  const pi: ProviderStatus = { ...status, id: "pi", display_name: "Pi", native_execution: { ready: true }, transport: "rpc", checked_at: "无效记录",
     pi_account_provider: "vendor", pi_resolved_model: { provider: "active", model: "a/b" },
     account: "logged_in", connectivity: "available", evidence: "已找到",
     connectivity_evidence: { outcome: "model_response", observed_at: "2026-12-03T02:03:04Z" } };

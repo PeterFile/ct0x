@@ -7,7 +7,7 @@ import (
 )
 
 func TestModelRanking(t *testing.T) {
-	status := domain.ProviderStatus{ID: "codex", Install: domain.InstallPresent}
+	status := domain.ProviderStatus{DriverSpec: domain.DriverSpec{ID: "codex"}, Install: domain.InstallPresent}
 	report := domain.BudgetReport{Limits: []domain.BudgetBalance{{RemainingUSD: 1}, {RemainingUSD: 0.5}}}
 	policy := domain.ModelSelection{ProviderID: "codex", Strategy: domain.QualityFirst}
 	for _, item := range []struct {

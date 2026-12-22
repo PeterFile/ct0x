@@ -94,7 +94,7 @@ func (s *Service) StartTerminal(ctx context.Context, scope domain.Scope, in doma
 		if err := requireActiveScope(tx, scope); err != nil {
 			return domain.TerminalRun{}, err
 		}
-		if status.Transport != domain.TerminalTransport || status.Install != domain.InstallPresent {
+		if !status.Capabilities.Terminal || status.Install != domain.InstallPresent {
 			return domain.TerminalRun{}, domain.Unavailable
 		}
 		active, err := tx.ActiveTurns()
@@ -379,7 +379,7 @@ func (s *Service) ReconcileTerminal(ctx context.Context, scope domain.Scope, id 
 			return domain.TerminalRun{}, domain.PreconditionFailed
 		}
 		if driver, ok := node.Transport.(domain.TerminalDriver); ok {
-			observed, inspectErr = driver.InspectTerminal(ctx, prior.Lease)
+			observed, inspectErr = driver.InspectTerminal(ctx, prior.ProviderID, prior.Lease)
 		} else {
 			inspectErr = domain.Unavailable
 		}

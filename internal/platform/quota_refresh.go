@@ -139,23 +139,13 @@ func (s *Service) refreshQuota(ctx context.Context, target domain.QuotaTarget, b
 	})
 }
 
+type quotaReader interface {
+	ReadQuota(context.Context, string, string) (domain.AccountQuota, error)
+}
+
 func (s *Service) queryQuota(ctx context.Context, id string, a domain.ProviderAccount) domain.AccountQuota {
-	var probe func(context.Context, string) (domain.AccountQuota, error)
-	switch id {
-	case "codex":
-		if p, ok := s.provider.(interface {
-			CodexQuota(context.Context, string) (domain.AccountQuota, error)
-		}); ok {
-			probe = p.CodexQuota
-		}
-	case "claude":
-		if p, ok := s.provider.(interface {
-			ClaudeQuota(context.Context, string) (domain.AccountQuota, error)
-		}); ok {
-			probe = p.ClaudeQuota
-		}
-	}
-	if probe == nil {
+	reader, ok := s.provider.(quotaReader)
+	if !ok {
 		return domain.AccountQuota{Status: "unsupported"}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -167,7 +157,7 @@ func (s *Service) queryQuota(ctx context.Context, id string, a domain.ProviderAc
 			return domain.AccountQuota{Status: "login"}
 		}
 	}
-	q, err := probe(ctx, home)
+	q, err := reader.ReadQuota(ctx, id, home)
 	if err != nil || ctx.Err() != nil {
 		return domain.AccountQuota{Status: "unknown"}
 	}

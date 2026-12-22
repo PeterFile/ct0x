@@ -39,14 +39,14 @@ while IFS= read -r line; do
 done
 `
 
-func setupCodexQuota(t *testing.T) (*Provider, string) {
+func setupCodexQuota(t *testing.T) (*DriverRegistry, string) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CODEX_HOME", quotaFixtureHome(t, "beta"))
 	t.Setenv("OPENAI_API_KEY", "host")
 	t.Setenv("CODEX_API_KEY", "host")
 	path := packageFixture(t, "codex", codexQuotaFixture)
-	p := New(map[string]string{"codex": path}, t.TempDir())
+	p := testRegistry(t, map[string]string{"codex": path}, t.TempDir())
 	t.Cleanup(func() { _ = p.Close() })
 	status, err := p.ProbeProvider(t.Context(), "codex")
 	if err != nil || !status.Selection().Bound() {
@@ -68,7 +68,7 @@ func quotaFixtureHome(t *testing.T, contents string) string {
 
 func TestCodexQuotaProfiles(t *testing.T) {
 	p, _ := setupCodexQuota(t)
-	got, err := p.CodexQuota(t.Context(), quotaFixtureHome(t, "alpha"))
+	got, err := p.ReadQuota(t.Context(), "codex", quotaFixtureHome(t, "alpha"))
 	if err != nil || got.Status != "ok" || got.Plan != "plus" || got.OrdinaryUsageAllowed == nil || *got.OrdinaryUsageAllowed || got.Balance == nil || got.Balance.Amount != 9.75 || got.Balance.Unit != "credits" || len(got.Windows) != 3 {
 		t.Fatalf("named quota: %+v, %v", got, err)
 	}
@@ -82,7 +82,7 @@ func TestCodexQuotaProfiles(t *testing.T) {
 	if w := windows["five_hour"]; w.Minutes != 300 || w.UsedPercent != 83 || w.ResetsAt != nil || windows["review/five_hour"].UsedPercent != 100 {
 		t.Fatalf("short windows: %+v", windows)
 	}
-	host, err := p.CodexQuota(t.Context(), "")
+	host, err := p.ReadQuota(t.Context(), "codex", "")
 	if err != nil || host.Status != "ok" || host.OrdinaryUsageAllowed != nil || host.Balance == nil || host.Balance.Amount != 0 || len(host.Windows) != 1 || host.Windows[0].UsedPercent != 0 {
 		t.Fatalf("host quota: %+v, %v", host, err)
 	}
@@ -90,34 +90,34 @@ func TestCodexQuotaProfiles(t *testing.T) {
 
 func TestCodexQuotaBoundaries(t *testing.T) {
 	p, path := setupCodexQuota(t)
-	if q, err := p.CodexQuota(t.Context(), quotaFixtureHome(t, "auxiliary")); err != nil || len(q.Windows) != 1 || q.Windows[0].Key != "review/five_hour" || q.OrdinaryUsageAllowed != nil {
+	if q, err := p.ReadQuota(t.Context(), "codex", quotaFixtureHome(t, "auxiliary")); err != nil || len(q.Windows) != 1 || q.Windows[0].Key != "review/five_hour" || q.OrdinaryUsageAllowed != nil {
 		t.Fatalf("supplementary only: %+v %v", q, err)
 	}
-	if q, err := p.CodexQuota(t.Context(), quotaFixtureHome(t, "incomplete")); err == nil || q.Status != "unknown" || q.Balance != nil || len(q.Windows) > 0 {
+	if q, err := p.ReadQuota(t.Context(), "codex", quotaFixtureHome(t, "incomplete")); err == nil || q.Status != "unknown" || q.Balance != nil || len(q.Windows) > 0 {
 		t.Fatalf("missing usage: %+v %v", q, err)
 	}
-	if q, err := p.CodexQuota(t.Context(), quotaFixtureHome(t, "unsupported")); err != nil || q.Status != "unsupported" {
+	if q, err := p.ReadQuota(t.Context(), "codex", quotaFixtureHome(t, "unsupported")); err != nil || q.Status != "unsupported" {
 		t.Fatalf("%+v %v", q, err)
 	}
-	if q, err := p.CodexQuota(t.Context(), quotaFixtureHome(t, "error")); err == nil || q.Status != "unknown" || strings.Contains(err.Error(), "sensitive") {
+	if q, err := p.ReadQuota(t.Context(), "codex", quotaFixtureHome(t, "error")); err == nil || q.Status != "unknown" || strings.Contains(err.Error(), "sensitive") {
 		t.Fatalf("%+v %v", q, err)
 	}
 	home := t.TempDir()
 	if err := os.Symlink(filepath.Join(os.Getenv("CODEX_HOME"), "auth.json"), filepath.Join(home, "auth.json")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.CodexQuota(t.Context(), home); err == nil {
+	if _, err := p.ReadQuota(t.Context(), "codex", home); err == nil {
 		t.Fatal("named profile read host credentials")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	if _, err := p.CodexQuota(ctx, quotaFixtureHome(t, "wait")); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := p.ReadQuota(ctx, "codex", quotaFixtureHome(t, "wait")); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("timeout: %v", err)
 	}
 	if err := os.WriteFile(path, []byte("changed"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.CodexQuota(t.Context(), ""); !errors.Is(err, executableChanged) {
+	if _, err := p.ReadQuota(t.Context(), "codex", ""); !errors.Is(err, executableChanged) {
 		t.Fatal("unverified binary accepted")
 	}
 }
@@ -135,12 +135,12 @@ func TestCodexQuotaInstalledLoggedOut(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(routeControlConfig), 0600); err != nil {
 		t.Fatal(err)
 	}
-	p := New(map[string]string{"codex": path}, t.TempDir())
+	p := testRegistry(t, map[string]string{"codex": path}, t.TempDir())
 	defer p.Close()
 	if status, err := p.ProbeProvider(t.Context(), "codex"); err != nil || !status.Selection().Bound() {
 		t.Fatalf("probe: %+v %v", status, err)
 	}
-	q, err := p.CodexQuota(t.Context(), home)
+	q, err := p.ReadQuota(t.Context(), "codex", home)
 	if err != nil || q.Status != "login" || len(q.Windows) != 0 || q.Balance != nil {
 		t.Fatalf("%+v %v", q, err)
 	}

@@ -102,7 +102,7 @@ type TerminalProcess interface {
 
 type TerminalDriver interface {
 	OpenTerminal(context.Context, TerminalStart, TerminalCallbacks) (TerminalProcess, error)
-	InspectTerminal(context.Context, TerminalLease) (ProcessState, error)
+	InspectTerminal(context.Context, string, TerminalLease) (ProcessState, error)
 }
 
 type TerminalService interface {
