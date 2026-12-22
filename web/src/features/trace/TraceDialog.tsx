@@ -1,4 +1,5 @@
 import { createElement, type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Avatar } from "../../Avatar";
 import { Icon, type IconName } from "../../Icon";
 import { request } from "../../api/client";
@@ -203,6 +204,10 @@ type Props = {
 };
 
 const standalone: PanelContext = { request, revision: 0, members: [] };
+
+export default function TracePortal(props: Props) {
+  return createPortal(<TraceDialog {...props} />, document.body);
+}
 
 export function TraceDialog({ run, context = standalone, graph: supplied, files, initialRunID = run.id, memberLabel, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
