@@ -25,7 +25,7 @@ const toolStates = { pending: "等待执行", running: "进行中", succeeded: "
 function timed(entry: Entry) {
   const at = entry.at;
   const date = at && new Date(at);
-  if (!at || !date || !(date.getUTCFullYear() > 1)) return { ...entry, ms: Infinity, fraction: 0 };
+  if (!at || !date || !(date.getUTCFullYear() > 1)) return { ...entry, ms: Infinity, fraction: 0, stamp: undefined };
   const full = formatDateTime(at);
   const split = full.lastIndexOf(" ");
   const fraction = at.match(/\.(\d+)/)?.[1].padEnd(9, "0").slice(3, 9);
