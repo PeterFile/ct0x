@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import type { ComponentType, ReactNode } from "react";
-import { api, channelPath, pendingWrites, projectPath, readLocal, request, streamKey, writeLocal } from "./api/client";
+import { api, channelPath, pendingWrites, projectPath, readLocal, request, streamKey, subscribeJournal, writeLocal } from "./api/client";
 import type { Write } from "./api/client";
 import { eventKey, useEvents } from "./api/events";
 import { useCatalog, useQuery } from "./api/queries";
@@ -12,7 +12,7 @@ import { Icon } from "./Icon";
 import { useIconTips } from "./ui/useIconTips";
 import { QuotaMonitor } from "./features/accounts/QuotaMonitor";
 import { ChangeVisibility } from "./features/changes/ChangeVisibility";
-import { AppShell } from "./shell/AppShell";
+import { AppShell, journalHint } from "./shell/AppShell";
 import { ChannelInfo, ProjectTools, useChannelSpace } from "./shell/ChannelTools";
 import { clearSentSubarea, SubareaBar, SubareaEntry, Subareas, SubareaSplitHeader, type SubareaContext, type SubareaView } from "./features/chat/Subareas";
 import { Chat, type ComposerPosition } from "./features/chat/Chat";
@@ -308,14 +308,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
 
   useEffect(() => cancelSearch, []);
 
-  useEffect(() => {
-    window.addEventListener("aw:writes", updateJournal);
-    window.addEventListener("storage", updateJournal);
-    return () => {
-      window.removeEventListener("aw:writes", updateJournal);
-      window.removeEventListener("storage", updateJournal);
-    };
-  }, []);
+  useEffect(() => subscribeJournal(updateJournal), []);
 
   function navigate(project_id?: string, channel_id?: string, origin?: string, channelsByProject = selection.channels, targetSubareaId?: string) {
     const next = { projectId: project_id, subareaId: targetSubareaId, channels: project_id && channel_id ? { ...channelsByProject, [project_id]: channel_id } : channelsByProject };
@@ -769,7 +762,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         unreadError={unread.error} decisionError={decisions.error} />
     </div>
     {journalItem?.reminder && <button type="button" className="notification-button ws-journal-button" aria-label={journalItem.label}
-      data-tip="等待系统回执的写入" aria-description={`等待系统回执的写入，${journalItem.reminder} 项`}
+      data-tip={journalHint} aria-description={`${journalHint}，${journalItem.reminder} 项`}
       data-route="journal" aria-controls="workspace-page" onClick={() => { setFocusedRun(undefined); setPage("journal"); setPanel(undefined); }}>
       <Icon name="journal" size={15} />
       <span className="inbox-trigger-label">{journalItem.label}</span>
@@ -797,7 +790,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       onProject={id => navigate(id)} onChannel={(project, channel) => navigate(project, channel)} onMutation={invalidate} onDeleted={scopeDeleted} />}
     page={page === "profiles" ? <Profiles profiles={profiles.data} providers={providers.data ?? []} error={profiles.error}
       updating={profiles.revision !== revision("agent_profile")} onMutation={() => invalidate("agent_profile")} /> :
-      page === "journal" ? <Journal onRetry={onRecovered} projects={availableProjects} channels={availableChannels}
+      page === "journal" ? <Journal onRefresh={updateJournal} onRetry={onRecovered} projects={availableProjects} channels={availableChannels}
         decisions={decisions.error ? undefined : decisions.data} tasks={tasks.data} members={members.data}
         inbox={unread.error ? undefined : unread.data} /> : page ? operationPanel : null}
     notice={<>
