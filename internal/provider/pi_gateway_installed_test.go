@@ -178,10 +178,10 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 	p := testRegistry(t, map[string]string{"pi": canonicalPath(executable), "codex": filepath.Join(home, "missing-codex")}, state)
 	defer p.Close()
 	r := p
-	selected := domain.PiModel{Provider: "gateway", Model: "group/deepseek"}
+	selected := domain.ConnectionModel{Provider: "gateway", Model: "group/deepseek"}
 	status, err := p.ProbeProvider(t.Context(), "pi")
-	if err != nil || status.Account != domain.AccountLoggedIn || status.PiResolvedModel != selected || status.PiDefaultModel != selected || len(status.PiModels) != 3 || !status.PiModels[0].LocalHTTP || requests.Load() != 0 || handshakes.Load() != 0 {
-		t.Fatalf("discovery %s, %s, candidates=%v, requests=%d: %v", status.Account, status.Evidence, status.PiModels, requests.Load(), err)
+	if err != nil || status.Account != domain.AccountLoggedIn || status.Connection.ResolvedModel != selected || status.Connection.DefaultModel != selected || len(status.Connection.Candidates) != 3 || !status.Connection.Candidates[0].LocalHTTP || requests.Load() != 0 || handshakes.Load() != 0 {
+		t.Fatalf("discovery %s, %s, candidates=%v, requests=%d: %v", status.Account, status.Evidence, status.Connection.Candidates, requests.Load(), err)
 	}
 	run := func(t *testing.T, req domain.RunRequest, model string) {
 		t.Helper()
@@ -193,13 +193,13 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 			}
 			return nil
 		})
-		if err != nil || reply.State != domain.RunSucceeded || reply.Provider == nil || reply.Provider.PiModel.Provider != "gateway" || reply.Provider.PiModel.Model != model || reply.Provider.Outcome != domain.ModelResponse || !text || reply.Text != "固定本机回执" {
+		if err != nil || reply.State != domain.RunSucceeded || reply.Provider == nil || reply.Provider.Connection.ResolvedModel.Provider != "gateway" || reply.Provider.Connection.ResolvedModel.Model != model || reply.Provider.Outcome != domain.ModelResponse || !text || reply.Text != "固定本机回执" {
 			t.Fatalf("model=%s state=%s reason=%q activity=%t error=%v", model, reply.State, reply.Reason, text, err)
 		}
 		if req.SessionID == "gateway-native" && (!activity || !returned.Load()) {
 			t.Fatalf("activity=%t read=%t", activity, returned.Load())
 		}
-		t.Logf("receipt=%s/%s observed=%v", reply.Provider.PiModel.Provider, reply.Provider.PiModel.Model, reply.Provider.ObservedAt)
+		t.Logf("receipt=%s/%s observed=%v", reply.Provider.Connection.ResolvedModel.Provider, reply.Provider.Connection.ResolvedModel.Model, reply.Provider.ObservedAt)
 	}
 	req := domain.RunRequest{ProviderID: "pi", SessionID: "gateway-ordinary", Prompt: "固定请求", CWD: work}
 	run(t, req, "group/deepseek")
@@ -306,9 +306,9 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 	if handshakes.Load() != structured.Load() {
 		t.Fatalf("structured requests=%d handshake=%d", structured.Load(), handshakes.Load())
 	}
-	p.ConfigureConnection("pi", domain.PiModel{Provider: "other", Model: "gateway/group/deepseek"})
+	p.ConfigureConnection("pi", domain.ConnectionModel{Provider: "other", Model: "gateway/group/deepseek"})
 	status, err = p.ProbeProvider(t.Context(), "pi")
-	if err != nil || status.PiResolvedModel.Provider != "other" || status.PiDefaultModel != selected {
+	if err != nil || status.Connection.ResolvedModel.Provider != "other" || status.Connection.DefaultModel != selected {
 		t.Fatal("ambiguous provider setup failed")
 	}
 	before := requests.Load()

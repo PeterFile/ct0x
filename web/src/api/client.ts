@@ -1,6 +1,6 @@
 import type {
   AgentProfile, Attachment, Attempt, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
-  ExperienceInput, PiModel, ProjectExperience, ProviderBinary, ReconcileInput, ReconcileResult, RetireExperienceInput, Scope,
+  ConnectionModel, ExperienceInput, ProjectExperience, ProviderBinary, ReconcileInput, ReconcileResult, RetireExperienceInput, Scope,
   ScopeDeleteReceipt, Session, ShareExperienceInput, SkillInput, SkillSnapshot, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
   WorktreeApplyInput, WorktreeApplyResult,
 } from "./types";
@@ -142,12 +142,12 @@ function checkSelectionReceipt(write: Write, result: unknown) {
   }
 }
 
-function checkPiReceipt(write: Write, result: unknown) {
-  if (write.method !== "POST" || write.path !== api + "/providers/pi/connection") return;
-  const choice = write.body as Partial<PiModel> | undefined;
-  const model = result as PiModel | undefined;
+function checkConfigurationReceipt(write: Write, result: unknown) {
+  if (write.method !== "POST" || !/^\/api\/v1\/providers\/[^/]+\/configuration$/.test(write.path)) return;
+  const choice = write.body as Partial<ConnectionModel> | undefined;
+  const model = result as ConnectionModel | undefined;
   if (!choice || !model || model.provider !== (choice.provider ?? "") || model.model !== (choice.model ?? "")) {
-    throw new ApiError(0, { code: "unavailable", message: "Pi 回执与提交的厂商或模型不符，请在「写入待确认」核对原请求。" });
+    throw new ApiError(0, { code: "unavailable", message: "连接配置回执与提交的厂商或模型不符，请在「写入待确认」核对原请求。" });
   }
 }
 
@@ -390,7 +390,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   const result = fetchJSON<T>(path, { ...write, signal }).then(value => {
     checkSelectionReceipt(write, value);
     checkReprobeReceipt(write, value);
-    checkPiReceipt(write, value);
+    checkConfigurationReceipt(write, value);
     checkDeleteReceipt(write, value);
     checkApplyReceipt(write, value);
     checkCollaborationReceipt(write, value);
