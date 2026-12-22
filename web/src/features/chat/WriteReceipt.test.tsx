@@ -94,6 +94,9 @@ it("消息、执行、归属、路径或原文不符时保留普通消息，不�
   expect(writeReceipt({ ...message, content: done }, [run])).toBeUndefined();
   expect(writeReceipt({ ...message, content: done + "\n请核实" }, [{ ...run, files: [added] }])).toBeUndefined();
   expect(writeReceipt({ ...message, content: done }, [{ ...run, files: [added] }])).toBeDefined();
+  expect(writeReceipt({ ...message, content: done }, [{ ...run, attribution: "observed", files: [added] }])).toBeUndefined();
+  expect(writeReceipt(message, [{ ...run, attribution: "isolated" }])).toBeUndefined();
+  expect(writeReceipt(message, [{ ...run, attribution: "conflict" }])).toBeDefined();
   expect(writeReceipt({ ...source, content: start + '"笔记/访谈.md" 仅讨论这一问题' + end }, [run])).toBeUndefined();
   expect(writeReceipt({ ...source, content: start + problem + end.replace("r1", "../r1") },
     [{ ...run, run_id: "../r1" }])).toBeUndefined();

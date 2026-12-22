@@ -59,6 +59,7 @@ export function writeReceipt(message: Message, records?: RunChanges[]) {
   const installed = files.filter(file => file.attribution === "isolated").map(file => JSON.stringify(file.path)).join("、");
   const paths = excerpt(installed, 4096);
   const issues = files.filter(file => file.attribution === "conflict").map(file => JSON.stringify(file.path));
+  if (run?.attribution && run.attribution !== (issues.length ? "conflict" : "isolated")) return;
   if (body.startsWith(written)) {
     if (corrected || !paths || issues.length || body !== written + paths) return;
     return <div className="write-receipt"><FileList paths={paths} /></div>;
