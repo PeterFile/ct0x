@@ -89,7 +89,7 @@ it("原生候选与仅发现记录并存时显示已注册的适配器及其运�
   expect(await screen.findByRole("button", { name: "检测并连接 Pi" })).toBeVisible();
   await open("Gemini CLI");
   const discovery = within((await screen.findByRole("heading", { name: "Gemini CLI" })).closest("article")!);
-  expect(discovery.getByText("仅发现")).toBeVisible();
+  expect(discovery.getByText("安装记录只读，无法在此选择版本。")).toBeVisible();
   expect(discovery.getByText("/local/gemini")).not.toBeVisible();
   fireEvent.click(discovery.getByText("查看版本与路径"));
   expect(discovery.getByText("/local/gemini")).toBeVisible();
@@ -184,7 +184,7 @@ it("显示本机运行器的可选版本和路径，并将第三方运行器标�
   });
   expect(screen.getByRole("combobox", { name: "Codex 版本与路径" })).toHaveValue(other.path);
   await open("Claude Code");
-  expect(screen.getByText("仅发现")).toBeVisible();
+  expect(screen.getByText("安装记录只读，无法在此选择版本。")).toBeVisible();
   fireEvent.click(screen.getByText("查看版本与路径"));
   expect(screen.getByText("/local/claude")).toBeVisible();
   expect(screen.queryByRole("combobox", { name: /Claude/ })).toBeNull();
@@ -455,7 +455,7 @@ it("点击仅发现的 Agent 进入详情，过滤非安全链接并支持返回
 
   fireEvent.click(await screen.findByRole("button", { name: /^Cline/ }));
   expect(screen.queryByRole("region", { name: "服务商列表" })).toBeNull();
-  expect(detail().getByText("仅检测到本机存在可执行文件，不代表已登录、可连通或可执行成员任务。")).toBeVisible();
+  expect(detail().getByText("只发现了可执行文件，尚未证实已登录、能连通或能执行成员任务。")).toBeVisible();
   expect(detail().getByText("/opt/bin/cline")).toBeVisible();
   expect(detail().queryByRole("link")).toBeNull();
 
@@ -464,7 +464,7 @@ it("点击仅发现的 Agent 进入详情，过滤非安全链接并支持返回
   fireEvent.change(screen.getByRole("searchbox", { name: "查找服务商" }), { target: { value: "" } });
 
   fireEvent.click(screen.getByRole("button", { name: /^Goose/ }));
-  expect(detail().getByText("工作区可检测该 Agent 是否安装，暂不支持用它运行任务。")).toBeVisible();
+  expect(detail().getByText("仅供查看程序信息与检测本机安装情况，工作区暂不支持用它运行任务。")).toBeVisible();
 });
 
 it("本机发现失败时仍保留既有运行器展示", async () => {
@@ -579,4 +579,60 @@ it("重检只在按下后提交一次，未获有效记录时等待原请求核�
     vi.unstubAllGlobals();
     localStorage.clear();
   }
+});
+
+it("仅发现的程序保留完整原文、路径与外链，重名和缺名程序能直接核对标识", async () => {
+  const agent = { id: "a", name: "演示助手", installed: true, path: "/opt/示例/助手", description: "本机发现的演示程序。",
+    website: "https://example.org/guide" };
+  const items = [agent, { ...agent, id: "b", name: "同名" }, { ...agent, id: "c", name: "同名" },
+    { ...agent, id: "fallback", name: "", description: "需要额外权限，不得自动启动。", website: "file:///opt/program" }];
+  const request = vi.fn(async (url: string) => url.endsWith("/discovered") ? items : []);
+  render(<OperationsPanel section="providers" members={[]} revision={0} request={request as ApiRequest} />);
+  await open("演示助手");
+  expect(detail().getByText("演示程序")).toBeVisible();
+  expect(detail().getByText(agent.description)).not.toBeVisible();
+  expect(detail().getByText(agent.path)).toBeVisible();
+  expect(detail().getByText("暂未对接")).toBeVisible();
+  const link = detail().getByRole("link", { name: agent.website });
+  expect(link).toHaveAccessibleDescription("另开页面");
+  expect(link).toHaveAttribute("rel", "noreferrer noopener");
+  expect(link).toHaveAttribute("target", "_blank");
+  fireEvent.click(detail().getByText("查看发现说明与程序标识"));
+  expect(detail().getByText(agent.description)).toBeVisible();
+  expect(detail().getByText(agent.id)).toBeVisible();
+  await open("同名 c");
+  expect(detail().getByText("c")).toBeVisible();
+  await open("fallback");
+  expect(detail().getByRole("heading", { name: "fallback" })).toBeVisible();
+  expect(detail().getByText(items[3].description)).toBeVisible();
+  expect(detail().queryByRole("link")).toBeNull();
+  expect(request).toHaveBeenCalledTimes(3);
+});
+
+it("只读记录按份配对版本与路径，空候选回退发现路径，两者都缺时说明尚无记录", async () => {
+  const local = { name: "样例程序", id: "binary", candidates: [
+    { path: "/one", version: "v2" }, { path: "/two", version: "  " },
+  ], discovery_only: true };
+  const request = vi.fn(async (url: string) => {
+    if (url.endsWith("/discovered")) return [{ id: "demo", name: "发现路径", path: "/other", installed: true }];
+    if (url.endsWith("/candidates")) return [local, { ...local, id: "demo", name: "发现路径", candidates: [] },
+      { ...local, id: "none", name: "没有路径", candidates: [] }];
+    return [];
+  });
+  render(<OperationsPanel section="providers" members={[]} revision={0} request={request as ApiRequest} />);
+  await open("样例程序");
+  expect(detail().getByText("安装记录只读，无法在此选择版本。")).toBeVisible();
+  expect(detail().queryByRole("combobox")).toBeNull();
+  expect(detail().queryByRole("button", { name: "保存选择" })).toBeNull();
+  fireEvent.click(detail().getByText("查看版本与路径"));
+  const [first, last] = detail().getAllByRole("listitem");
+  expect(first).toHaveTextContent(/版本v2.*可执行路径\/one/);
+  expect(last).toHaveTextContent(/版本未知.*可执行路径\/two/);
+  await open("发现路径");
+  fireEvent.click(detail().getByText("查看版本与路径"));
+  expect(detail().getByRole("listitem")).toHaveTextContent(/版本未知.*\/other/);
+  await open("没有路径");
+  fireEvent.click(detail().getByText("查看版本与路径"));
+  expect(detail().getByText("未记录可执行路径。")).toBeVisible();
+  expect(request).toHaveBeenCalledTimes(3);
 });

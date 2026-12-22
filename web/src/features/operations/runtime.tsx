@@ -15,6 +15,7 @@ import {
 } from "./shared";
 import { runStates } from "./tasks";
 import { ProviderIcon } from "./ProviderIcon";
+import { DiscoveredInstallations, FoundAgent, ProviderWebsite } from "./ProviderDiscovery";
 import { SessionDirectory, SessionOverview, sessionLogsPath, type SessionLog } from "./SessionLogs";
 import { RunMessageLinks } from "./RunMessageLinks";
 import { RunFiles, useRunFiles } from "../changes/RunFiles";
@@ -47,6 +48,7 @@ type ProviderRow = {
   name: string;
   subtitle: string;
   icon: IconName;
+  identifier?: string;
   badge?: ProviderBadge;
   searchText: string;
   group: ProviderGroup;
@@ -60,12 +62,6 @@ function safeExternalURL(raw?: string) {
   } catch {
     return undefined;
   }
-}
-
-function ExternalLink({ href }: { href: string }) {
-  return <a className="ops-external-link" href={href} target="_blank" rel="noreferrer noopener">
-    <span>{href}</span><Icon name="external" size={13} />
-  </a>;
 }
 
 function hasInstalledCandidate(installation?: ProviderInstallations) {
@@ -121,10 +117,11 @@ function ProviderListSection({ label, items, onPick, hint }: {
     <ul className="ops-provider-list">
       {items.map(item => <li key={item.key}>
         <button type="button" className="ops-provider-row" data-provider-key={item.key} aria-description={hint}
-          aria-label={[item.name, !hint && item.subtitle, item.badge?.label].filter(Boolean).join(" ")} onClick={() => onPick(item.key)}>
+          aria-label={[item.name, item.identifier, !hint && item.subtitle, item.badge?.label].filter(Boolean).join(" ")} onClick={() => onPick(item.key)}>
           <ProviderIcon identity={item.key} fallback={item.icon} />
           <span className="ops-provider-copy">
             <strong className="ops-provider-name">{item.name}</strong>
+            {item.identifier && <small className="ops-provider-sub">{item.identifier}</small>}
             {!hint && item.subtitle && <small className="ops-provider-sub">{item.subtitle}</small>}
           </span>
           {item.badge && <span className="ops-provider-mark" data-tone={item.badge.tone}>{item.badge.label}</span>}
@@ -203,6 +200,13 @@ export function Providers({ context, write }: ViewProps) {
 
   const moreAll = [...uninstalledManaged, ...otherAgents];
   const allRows = [...connected, ...found, ...moreAll];
+  const names = new Map<string, number>();
+  for (const item of allRows) names.set(item.name, (names.get(item.name) ?? 0) + 1);
+  for (const item of allRows) {
+    const id = item.group.discovered?.id;
+    if (!id || item.group.status || item.group.installation || !item.group.discovered?.name || (names.get(item.name) ?? 0) < 2) continue;
+    item.identifier = id;
+  }
   const picked = selected ? allRows.find(row => row.key === selected) : undefined;
   const activeKey = picked?.key;
 
@@ -253,7 +257,7 @@ export function Providers({ context, write }: ViewProps) {
       </button>
       {warnings}
       {write.feedback}
-      <ProviderDetail key={picked.key} {...picked.group} write={write} loading={statuses.loading} unavailable={!!statuses.error} />
+      <ProviderDetail key={picked.key} {...picked.group} ambiguous={!!picked.identifier} write={write} loading={statuses.loading} unavailable={!!statuses.error} />
     </section>;
   }
 
@@ -291,7 +295,8 @@ export function Providers({ context, write }: ViewProps) {
   </section>;
 }
 
-function ProviderDetail({ installation, status, discovered, write, loading, unavailable }: {
+function ProviderDetail({ installation, status, discovered, write, loading, unavailable, ambiguous }: {
+  ambiguous: boolean;
   loading: boolean; unavailable: boolean;
   installation?: ProviderInstallations; status?: ProviderStatus; discovered?: DiscoveredAgent; write: Write;
 }) {
@@ -299,41 +304,17 @@ function ProviderDetail({ installation, status, discovered, write, loading, unav
   const website = safeExternalURL(discovered?.website);
   const isManaged = !!status || (!!installation && !installation.discovery_only);
   if (!status && !installation && discovered) {
-    return <article className="ops-provider">
-      <h3 className="ops-subject">
-        <ProviderIcon identity={`agent:${discovered.id}`} fallback="terminal" />
-        {name}
-      </h3>
-      {discovered.description && <p className="muted">{discovered.description}</p>}
-      <div className="ops-provider-status">
-        <Facts rows={[
-          ["本机状态", <span className="ui-badge">{discovered.installed ? "本机已发现" : "尚未安装"}</span>],
-          ["运行对接", <span className="ui-badge">暂未对接</span>],
-        ]} />
-      </div>
-      <p className="ui-callout">{discovered.installed
-        ? "仅检测到本机存在可执行文件，不代表已登录、可连通或可执行成员任务。"
-        : "工作区可检测该 Agent 是否安装，暂不支持用它运行任务。"}</p>
-      <Facts rows={[
-        ["标识", <code>{discovered.id}</code>],
-        ["可执行路径", discovered.path && <code>{discovered.path}</code>],
-        ["官方网站", website && <ExternalLink href={website} />],
-      ]} />
-    </article>;
+    return <FoundAgent agent={discovered} website={website} ambiguous={ambiguous} />;
   }
   const observed = status?.connectivity_evidence;
   const resolved = status?.pi_resolved_model;
   const last = status?.pi_last_run;
-  const discoveredCandidates: Array<{ path: string; version?: string }> = installation?.discovery_only
-    ? (installation.candidates.length > 0
-      ? installation.candidates
-      : discovered?.path ? [{ path: discovered.path }] : [])
-    : [];
   return <article className="ops-provider">
     <h3 className="ops-subject">
       <ProviderIcon identity={`agent:${installation?.id ?? status?.id ?? discovered?.id}`} fallback={isManaged ? "providers" : "terminal"} />
       {name}
     </h3>
+    {installation?.discovery_only && <p className="discovery-limit">安装记录只读，无法在此选择版本。</p>}
     {discovered?.description && <p className="muted">{discovered.description}</p>}
     {status ? <>
       <div className="ops-provider-status">
@@ -349,7 +330,7 @@ function ProviderDetail({ installation, status, discovered, write, loading, unav
         ["后台结构化选人", status.id === "pi" ? (status.pi_route ? status.pi_route.reason || "已验证" : "未验证") : undefined],
         ["选人核验时间", timestamp(status.pi_route?.observed_at)],
         ["账户厂商", status.pi_account_provider], ["当前模型", resolved && `${resolved.provider}/${resolved.model}`],
-        ["官方网站", website && <ExternalLink href={website} />],
+        ["官方网站", website && <ProviderWebsite href={website} />],
       ]} />
       <details className="technical-facts">
         <summary>检测详情与回执</summary>
@@ -366,16 +347,9 @@ function ProviderDetail({ installation, status, discovered, write, loading, unav
     </> : !installation?.discovery_only && !unavailable && <p>{loading ? "正在读取检测状态…" : "暂无检测记录。"}</p>}
     {status?.id === "pi" && (status.pi_model || status.install === "installed") &&
       <PiConnection key={JSON.stringify(status.pi_model)} status={status} write={write} />}
-    {installation?.discovery_only ? <>
-      <p>{status ? "本机发现的安装" : "仅发现"}</p>
-      <details className="technical-facts">
-        <summary>查看版本与路径</summary>
-        {discoveredCandidates.map(candidate => <Facts key={candidate.path} rows={[
-          ["版本", candidate.version ?? "版本未知"], ["可执行路径", <code>{candidate.path}</code>],
-        ]} />)}
-      </details>
-    </> : installation && <ProviderSelector key={JSON.stringify(installation.choice)} group={installation} write={write} />}
-    {!status && website && <Facts rows={[["官方网站", <ExternalLink href={website} />]]} />}
+    {installation?.discovery_only ? <DiscoveredInstallations installation={installation} fallback={discovered?.path} /> :
+      installation && <ProviderSelector key={JSON.stringify(installation.choice)} group={installation} write={write} />}
+    {!status && website && <Facts rows={[["官方网站", <ProviderWebsite href={website} />]]} />}
   </article>;
 }
 
