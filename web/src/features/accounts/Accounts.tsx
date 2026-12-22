@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../../Icon";
 import { accountSpec, accountsPath, type ProviderAccount } from "../../api/accounts";
 import type { ProviderStatus } from "../../api/types";
@@ -8,7 +8,8 @@ import { AccountUsage, QuotaSettings } from "./QuotaSettings";
 import { RoutingSettings, type RoutingView } from "./RoutingSettings";
 import "./accounts.css";
 
-type Panel = { kind: "add"; provider: string } | { kind: "login" | "manage" | "remove"; account: string };
+type Panel = { kind: "add"; provider: string } | { kind: "manage" | "remove"; account: string } |
+  { kind: "login"; account: string; warning?: string };
 type Patch = Partial<Pick<ProviderAccount, "label" | "priority" | "default" | "paused">> & { reauth?: true };
 
 function Login({ account, hint, check, busy }: { account: ProviderAccount; hint?: string; check: () => void; busy: boolean }) {
@@ -27,7 +28,7 @@ function Login({ account, hint, check, busy }: { account: ProviderAccount; hint?
     <code>{account.login_command}</code>
     <div className="button-row">
       <button type="button" onClick={copy}><Icon name="copy" size={14} />复制命令</button>
-      <button type="button" className="primary" disabled={busy} onClick={check}>已登录，检查凭据</button>
+      <button type="button" className="primary" disabled={busy} onClick={() => { setNotice(""); check(); }}>已登录，检查凭据</button>
       {notice && <small role="status">{notice}</small>}
     </div>
   </div>;
@@ -38,6 +39,12 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
   const catalog = useRead<ProviderStatus[]>(context, "/api/v1/providers");
   const [routing, setRouting] = useState<RoutingView>();
   const [panel, setPanel] = useState<Panel>();
+  const removal = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    if (panel?.kind === "remove") return;
+    if (panel?.kind === "manage") removal.current?.focus();
+    removal.current = null;
+  }, [panel]);
   const busy = write.busy || result.loading || catalog.loading;
   const providers = catalog.data ?? [];
   const accounts = result.data ?? [];
@@ -47,15 +54,27 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
     for (const account of accounts) groups.add(account.provider_id);
   }
 
+  function select(next?: Panel) {
+    if (write.path === accountsPath || write.path?.startsWith(accountsPath + "/")) write.dismiss();
+    setPanel(next);
+  }
+
   async function add(provider: string, label: string) {
     const account = await write.send<ProviderAccount>(accountsPath, "POST", { provider_id: provider, label }, "已添加账号，请在本机登录。");
     if (account) setPanel({ kind: "login", account: account.id });
   }
 
   async function update(account: ProviderAccount, patch: Patch, message: string) {
+    function check(value: ProviderAccount) {
+      if (!patch.reauth) return;
+      if (value.id !== account.id || value.provider_id !== account.provider_id) return "检查结果与当前账号不符，请刷新列表核对。";
+      if (!value.auth_present) return "暂未检测到凭据，请检查登录结果。";
+    }
     const saved = await write.send<ProviderAccount>(accountsPath + "/" + id(account.id), "PATCH",
-      { revision: account.revision, ...patch }, value => patch.reauth && !value.auth_present ? "暂未检测到凭据，请检查登录结果。" : message);
-    if (saved && (!patch.reauth || saved.auth_present)) setPanel(undefined);
+      { revision: account.revision, ...patch }, value => check(value) ? "" : message);
+    if (!saved) return;
+    const warning = check(saved);
+    setPanel(warning ? { kind: "login", account: account.id, warning } : undefined);
   }
 
   async function remove(account: ProviderAccount) {
@@ -69,8 +88,11 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
       {providers.some(p => p.capabilities.quota) && <QuotaSettings providers={providers} write={write} />}
       {supportsAccounts && <RoutingSettings context={context} accounts={accounts} providers={providers} write={write} view={routing} change={setRouting} />}
       <div className="account-heading">
-        {supportsAccounts && <p>未指定默认账号时，沿用各服务商在本机的登录配置。</p>}
-        <button type="button" className="button-link" disabled={busy} onClick={() => { result.retry(); catalog.retry(); }}>刷新列表</button>
+        <button type="button" className="button-link" disabled={busy} onClick={() => {
+          if (panel?.kind === "login") select({ kind: "login", account: panel.account });
+          result.retry();
+          catalog.retry();
+        }}>刷新列表</button>
       </div>
       {!groups.size && <p>当前服务商均未提供账号管理或额度查询。</p>}
     </Data>
@@ -85,11 +107,11 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
           <ProviderIcon identity={"agent:" + provider} fallback="providers" />
           <div>
             <h3>{name}</h3>
-            <small>{spec ? `${group.length} 个账号 · 默认使用${group.find(a => a.default)?.label ?? "本机配置"}` :
+            <small>{spec ? `${group.length} 个账号 · 默认使用${group.find(a => a.default)?.label ?? "本机登录配置"}` :
               driver?.capabilities.quota ? "仅支持查询本机额度" : "未取得服务商的账号配置，仅显示已保存的账号"}</small>
           </div>
           {spec && <button type="button" aria-label={"添加 " + name + " 账号"} aria-expanded={adding} disabled={busy}
-            onClick={() => setPanel(adding ? undefined : { kind: "add", provider })}>
+            onClick={() => select(adding ? undefined : { kind: "add", provider })}>
             <Icon name="plus" size={14} />添加账号
           </button>}
         </header>
@@ -99,32 +121,35 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
             <label>账号别名<input name="label" autoFocus required pattern="(?=.*\S).{1,64}" title="请输入 1 至 64 个字符" placeholder="例如：工作账号" /></label>
             <div className="button-row">
               <button type="submit" className="primary" disabled={busy}>添加并查看登录命令</button>
-              <button type="button" disabled={busy} onClick={() => setPanel(undefined)}>取消</button>
+              <button type="button" disabled={busy} onClick={() => select()}>取消</button>
             </div>
           </Form>
         </div>}
         {group.map(account => {
           const mode = spec && panel && panel.kind !== "add" && panel.account === account.id ? panel.kind : undefined;
           const manage = mode === "manage" || mode === "remove";
+          const warning = mode === "login" && panel?.kind === "login" && panel.warning;
           return <article key={account.id} className="account-row" aria-label={account.label}>
             <div className="account-heading">
               <div>
                 <h4>{account.label}{account.default && <span>默认</span>}</h4>
-                <small>{!spec ? "已保存的账号，仅供查看" : account.paused ? "已暂停" : account.auth_present ? "已检测到凭据" : "未检测到凭据"} · 顺序 {account.priority}</small>
+                <small>{!spec ? "仅供查看" : account.paused ? "已暂停" : warning ? null :
+                  account.auth_present ? "已检测到凭据" : "未检测到凭据"}{(!warning || account.paused) && " · "}顺序 {account.priority}</small>
+                {warning && <small className="account-warning" role="status">{warning}</small>}
               </div>
               {spec && <div className="button-row">
                 <button type="button" disabled={busy} aria-expanded={mode === "login"}
-                  onClick={() => setPanel(mode === "login" ? undefined : { kind: "login", account: account.id })}>
+                  onClick={() => select(mode === "login" ? undefined : { kind: "login", account: account.id })}>
                   {account.auth_present ? "重新登录" : "登录"}
                 </button>
                 <button type="button" disabled={busy} aria-expanded={manage}
-                  onClick={() => setPanel(manage ? undefined : { kind: "manage", account: account.id })}>管理</button>
+                  onClick={() => select(manage ? undefined : { kind: "manage", account: account.id })}>管理</button>
               </div>}
             </div>
             {spec && driver?.capabilities.quota && <AccountUsage provider={driver} account={account} write={write} />}
             {mode === "login" && <Login account={account} hint={spec?.login_hint} busy={busy}
               check={() => update(account, { reauth: true }, "已检测到凭据，登录配置已更新。")} />}
-            {mode === "manage" && <div className="account-editor" key={account.revision}>
+            {manage && <div className="account-editor" key={account.revision} hidden={mode === "remove"}>
               <Form onSubmit={data => update(account, { label: String(data.get("label")).trim(), priority: Number(data.get("priority")) }, "已保存账号设置。")}>
                 <div className="account-fields">
                   <label>账号别名<input name="label" defaultValue={account.label} required pattern="(?=.*\S).{1,64}" title="请输入 1 至 64 个字符" /></label>
@@ -143,16 +168,25 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
                   onClick={() => update(account, { paused: !account.paused }, account.paused ? "已恢复使用。" : "已暂停账号。")}>
                   {account.paused ? "恢复使用" : "暂停使用"}
                 </button>
-                <button type="button" disabled={busy} className="danger" onClick={() => setPanel({ kind: "remove", account: account.id })}>移除账号</button>
+                <button type="button" disabled={busy} className="danger" onClick={event => {
+                  removal.current = event.currentTarget;
+                  select({ kind: "remove", account: account.id });
+                }}>移除账号</button>
               </div>
               {account.default && <small>暂停默认账号后，将恢复本机默认配置。</small>}
               {!account.auth_present && !account.default && <small>登录并检查凭据后可设为默认账号。</small>}
             </div>}
-            {mode === "remove" && <div className="account-editor">
+            {mode === "remove" && <div className="account-editor" role="group" aria-label={`从工作台移除${account.label}`}
+              onKeyDown={event => {
+                if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+                event.preventDefault();
+                event.stopPropagation();
+                if (!busy) select({ kind: "manage", account: account.id });
+              }}>
               <p>确认从工作台移除“{account.label}”？本机登录文件会保留。{account.default && "将恢复本机默认配置。"}</p>
               <div className="button-row">
                 <button type="button" disabled={busy} className="danger-solid" onClick={() => remove(account)}>确认移除</button>
-                <button type="button" disabled={busy} onClick={() => setPanel({ kind: "manage", account: account.id })}>取消</button>
+                <button type="button" autoFocus disabled={busy} onClick={() => select({ kind: "manage", account: account.id })}>取消</button>
               </div>
             </div>}
             {!!account.assignments?.length && <details className="account-assignments">

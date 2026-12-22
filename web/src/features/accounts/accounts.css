@@ -23,15 +23,34 @@
   color: var(--color-accent);
 }
 .account-row { margin-inline-start: 38px; }
+.account-row .account-heading {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px var(--space-3);
+}
+.account-row .account-heading > div:first-child { flex: 1 1 10rem; }
+.account-row .account-heading .button-row { margin-inline-start: 0; gap: var(--space-1); }
+.account-row .account-heading .button-row button {
+  color: var(--color-secondary);
+  background: transparent;
+  border-color: transparent;
+  padding-inline: 6px;
+}
+.account-row .account-heading .button-row button:is([aria-expanded="true"], :hover:not(:disabled)) {
+  background: var(--color-hover-strong);
+  color: var(--color-heading);
+}
+.account-group .account-warning { display: block; color: var(--color-warning); }
+.account-editor[hidden] { display: none; }
 .account-editor {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-3);
-  background: var(--color-surface);
-  padding: var(--space-3);
-  border-radius: var(--radius-control);
+  gap: var(--space-2);
+  padding-block: var(--space-2);
 }
 .account-editor code {
+  background: var(--color-surface);
+  border-radius: var(--radius-control);
   padding: var(--space-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -60,6 +79,13 @@
   .account-editor .danger { margin-inline-start: 0; }
 }
 
-.account-assignments { font-size: 12px; overflow-wrap: anywhere; }
+.account-assignments { font-size: var(--text-meta); overflow-wrap: anywhere; }
 .account-assignments summary { cursor: pointer; }
 .account-assignments div { padding: 4px 0 0 14px; }
+@media (pointer: coarse) {
+  .ops[data-section="accounts"] .ops-body :is(button, summary, select, input:not([type="checkbox"])) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .ops[data-section="accounts"] .ops-body label:has(input[type="checkbox"]) { min-height: 44px; }
+}
