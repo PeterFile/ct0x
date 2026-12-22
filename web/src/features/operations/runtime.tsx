@@ -1,9 +1,8 @@
 import { lazy, Suspense, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { runTrace } from "../trace/trace";
-import { piModelRef } from "../PiModelSelect";
 import { PiConnection, piPath, type PiDraft } from "./PiConnection";
-import { Avatar } from "../../Avatar";
+import { RunSummary } from "./RunSummary";
 import { Icon, type IconName } from "../../Icon";
 import type { StatusTone } from "../../ui/format";
 import type {
@@ -323,7 +322,6 @@ function ProviderDetail({ connection, installation, status, discovered, write, l
   </article>;
 }
 
-const trustLabels = { trusted_local: "受信本地执行", provider_sandbox: "Agent 沙箱", os_kernel_sandbox: "操作系统沙箱" };
 
 const reconcilable = (state: AgentRun["state"]) => state === "unknown" || state === "cancel_requested";
 const runsPath = "/api/v1/me/agent-runs";
@@ -392,10 +390,10 @@ export function Runs({ context, write }: ViewProps) {
       </Data>
       {wrongPage ? runs.before && <button type="button" onClick={runs.first}>回到第一页</button> : runs.controls}
     </>}>
-    {listed && <SessionOverview key={listed.first_run_id} context={context} log={listed} selected={selected?.id}
+    {listed && <SessionOverview key={listed.first_run_id} context={context} log={listed} selected={selected?.id} current={mismatch ? undefined : run}
       onSelect={item => setSelected({ id: item.id, log: listed })} />}
     {settled && (!run || mismatch) && <ReconcileReceipt receipt={settled} />}
-    <Data {...detail} label="运行详情">{mismatch ? <p role="alert">无法核对所选运行。</p> : run &&
+    <Data {...detail} label="运行详情" error={detail.loading ? undefined : detail.error}>{mismatch ? <p role="alert">无法核对所选运行。</p> : run &&
       <RunDetails key={run.id} context={context} run={run} focusedRun={selected?.focus}
         memberLabel={memberLabels.get(run.member_id)} write={write} settled={settled}
         onSettled={receipt => setReceipts(previous => new Map(previous).set(run.id, receipt))} />}</Data>
@@ -427,12 +425,11 @@ function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onS
   const local = !!hasSteps || !!measurement?.usage_calls?.length;
   const cancelPath = projectPath(run) + "/attempts/" + id(run.attempt?.id ?? run.id) + "/cancel";
   return <>
-    <h3 className="ops-subject"><Avatar id={run.member_id} size={32} />
-      {memberLabel || run.member_name || "成员不可见"}
+    <RunSummary run={run} memberLabel={memberLabel}>
       {(local || related || tracing) && <button type="button" className="trace-open" onClick={() => setTracing(!tracing)}>
         <Icon name="runs" size={16} />{tracing && !verified ? "收起追踪" : "查看追踪"}
       </button>}
-    </h3>
+    </RunSummary>
     {!tracing && (measurement || (!!hasSteps && !trace.error && !trace.data)) &&
       <RunMessageLinks key={context.revision} run={run} context={context} measurement={measurement} />}
     {!tracing && <RunFiles run={run} files={files} />}
@@ -441,17 +438,6 @@ function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onS
         memberLabel={memberLabel} onClose={() => setTracing(false)} />
     </Suspense>, document.body) : trace.error || trace.data ? <p role="alert">本轮追踪不可用，无法核对来源或查看权限。</p> :
       <p role="status">正在读取追踪…</p>)}
-    <Facts rows={[
-      ["状态", <strong className="ui-badge" data-state={run.state} data-tone={badgeTone(run.state)}>{runStates[run.state]}</strong>],
-      ["工作位置", run.workspace_access],
-      ["信任边界", trustLabels[run.trust]],
-      ["开始时间", timestamp(run.created_at)], ["取消请求时间", timestamp(run.cancel_requested_at)],
-      ["本轮模型", piModelRef(run.receipt?.provider?.pi_model)],
-      ["模型回执时间", run.receipt?.provider?.pi_model && timestamp(run.receipt.provider.observed_at)],
-      ["回执状态", run.receipt && <span className="ui-badge" data-state={run.receipt.state} data-tone={badgeTone(run.receipt.state)}>{runStates[run.receipt.state]}</span>],
-      ["终态回执时间", timestamp(run.receipt?.finished_at)],
-      ["说明", run.receipt?.reason ?? run.reason],
-    ]} />
     <TechnicalFacts rows={[
       ["运行 ID", run.id], ["成员 ID", run.member_id], ["项目 ID", run.project_id], ["频道 ID", run.channel_id],
       ["会话 ID", run.session_id], ["任务 ID", run.task_id], ["任务执行 ID", run.attempt?.id],
