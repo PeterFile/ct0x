@@ -631,7 +631,7 @@ export function Reconcile({ context, write }: ViewProps) {
           ["执行 ID", attempt.id], ["项目 ID", attempt.project_id], ["频道 ID", attempt.channel_id], ["任务 ID", attempt.task_id],
           ["成员 ID", attempt.actor_id],
         ]} />
-      </article>) : !attempts.error && !attempts.loading && <p className="reconcile-empty" role={settled.length ? undefined : "status"}>
+      </article>) : !attempts.error && !attempts.loading && <p className="ops-empty reconcile-empty" role={settled.length ? undefined : "status"}>
         {attempts.before ? "本页没有待对账的执行。" : "没有待对账的执行。"}
       </p>}
       {attempts.controls}
