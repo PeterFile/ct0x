@@ -37,7 +37,7 @@ func preparePiMachineProcess(ctx, lifetime context.Context, plan piMachinePlan, 
 			return routeLaunch{}, err
 		}
 	}
-	home, auth, _, cleanHome, err := prepareDarwinNativePiHome(root, plan.binding.piAccount.source, plan.local != nil)
+	home, auth, _, cleanHome, err := prepareDarwinNativePiHome(root, plan.binding.pi().account.source, plan.local != nil)
 	if err != nil {
 		return routeLaunch{}, err
 	}

@@ -94,7 +94,7 @@ func (p *claudeDriver) ReadQuota(ctx context.Context, home string) (domain.Accou
 	binding, _ := p.observedExecutable()
 	choice := p.choice()
 	if binding == nil || !binding.selection.Bound() || !binding.current() ||
-		choice.Path != "" && (choice.Path != binding.selection.Path || choice.ContentSHA256 != binding.contentSHA256 || choice.Version != binding.version()) {
+		choice.Path != "" && (choice.Path != binding.selection.Path || choice.ContentSHA256 != binding.contentSHA256 || choice.Version != binding.version) {
 		return unknown, executableChanged
 	}
 	var env []string

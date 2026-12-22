@@ -12,7 +12,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func piProbeIsolatedCommand(path string, args []string, dir, source string) *exec.Cmd {
+func piProbeIsolatedCommand(binding *executableBinding, args []string, dir, source string) *exec.Cmd {
 	var readOnly, protected []string
 	if source != "" {
 		readOnly = append(readOnly, source)
@@ -27,16 +27,16 @@ func piProbeIsolatedCommand(path string, args []string, dir, source string) *exe
 	for _, name := range []string{"auth.json", "settings.json", "models.json"} {
 		protected = append(protected, filepath.Join(dir, "pi-home", name))
 	}
-	profile := darwinIsolatedProfile(path, readOnly, []string{dir}, protected)
-	return exec.Command("/usr/bin/sandbox-exec", append([]string{"-p", profile, path}, args...)...)
+	profile := darwinIsolatedProfile(binding.files, readOnly, []string{dir}, protected)
+	return exec.Command("/usr/bin/sandbox-exec", append([]string{"-p", profile, binding.selection.Path}, args...)...)
 }
 
-func darwinIsolatedProfile(path string, readOnly, writable, protected []string) string {
+func darwinIsolatedProfile(files []executableFile, readOnly, writable, protected []string) string {
 	readTrees := []string{"/System", "/Library/Apple/System/Library", "/usr/lib", "/usr/bin", "/bin", "/private/etc", "/etc", "/dev", "/usr/share/icu"}
 	readFiles := []string{"/", "/System/Volumes/Data", "/var", "/private/var/select", "/private/var/select/sh", "/tmp"}
 	execTrees := []string{"/System", "/usr/bin", "/bin"}
 
-	installTrees, installFiles := isolatedInstallRoots(path)
+	installTrees, installFiles := isolatedInstallRoots(files)
 	readTrees = append(readTrees, installTrees...)
 	execTrees = append(execTrees, installTrees...)
 	readFiles = append(readFiles, installFiles...)
