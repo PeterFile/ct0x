@@ -1171,6 +1171,37 @@ it("刷新后有失败的回复只显示步骤、失败数和本轮用时，点�
   expect(read.mock.calls.slice(1).map(([url]) => url)).toEqual(["/api/v1/me/agent-runs/done", "/api/v1/me/agent-runs/done/trace"]);
 });
 
+it("只读当前回复的追踪，连点或重试时不保留旧错误或采纳错配正文", async () => {
+  const steps = { turn_id: "turn", state: "succeeded" as const, count: 2, elapsed_ms: 0, task_id: "t" };
+  const completed = { ...message, task_id: "t", reply_steps: steps };
+  const record = { ...scope, id: "turn", task_id: "t", member_id: member.id, state: "succeeded", reply_message_id: message.id,
+    reply: completed, receipt: { tools: [{ index: 1 }, { index: 2 }], text: "不匹配的回执" } };
+  let answer!: (value: Response) => void;
+  const read = vi.fn().mockResolvedValueOnce(page(completed))
+    .mockResolvedValueOnce(Response.json({ ...record, task_id: "other" }))
+    .mockImplementationOnce(() => new Promise<Response>(resolve => { answer = resolve; }));
+  vi.stubGlobal("fetch", read);
+  openChat();
+  const open = await screen.findByRole("button", { name: /查看追踪.*2 个步骤.*0 秒/ });
+  expect(within(open).getByText("0 秒")).not.toHaveClass("sr-only");
+  fireEvent.click(open);
+  const retry = await screen.findByRole("button", { name: "重试读取追踪" });
+  fireEvent.click(retry);
+  expect(open).toHaveFocus();
+  expect(open).toHaveAttribute("aria-disabled", "true");
+  expect(screen.queryByText("无法核对本轮步骤。")).toBeNull();
+  expect(await screen.findByText("正在读取追踪…")).toBeVisible();
+  fireEvent.click(open);
+  expect(read).toHaveBeenCalledTimes(3);
+  await act(async () => answer(Response.json({ ...record, reply: { ...completed, sender_id: "b" } })));
+  expect(await screen.findByText("无法核对本轮步骤。")).toBeVisible();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByText("不匹配的回执")).toBeNull();
+  expect(read.mock.calls.slice(1).map(([url, init]) => [url, init.method ?? "GET"])).toEqual([
+    ["/api/v1/me/agent-runs/turn", "GET"], ["/api/v1/me/agent-runs/turn", "GET"],
+  ]);
+});
+
 it("只有真实步骤才显示摘要，点击直达本轮追踪，错配时允许重试", async () => {
   const completed = { ...message, reply_steps: { turn_id: "finished", state: "succeeded" as const, count: 1 } };
   const plain = { ...message, id: "plain", content: "继续讨论", sequence: 2 };
