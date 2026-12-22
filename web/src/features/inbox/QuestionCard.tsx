@@ -174,10 +174,12 @@ export function QuestionCard({ decision, inline, waitingLabel, draft = restoreQu
         <legend>{item.text !== heading && item.text} <span>{multiple ? "可多选" : "单选"}</span></legend>
         {item.options.map((option, index) => <label className="decision-option" key={option.id}>
           <input type={multiple ? "checkbox" : "radio"} name="choice" aria-label={option.label}
-            aria-describedby={option.impact || option.recommended_reason ? details + index : undefined}
+            aria-describedby={[option.impact && details + index, option.recommended_reason && details + index + "-reason"].filter(Boolean).join(" ") || undefined}
             checked={ids.includes(option.id)} onChange={event => choose(option.id, event.target.checked)} />
-          <span>{option.label}<span id={details + index}>{option.impact && <small>{option.impact}</small>}
-            {option.recommended_reason && <strong>{!recommendedLabel.test(option.label) && "推荐 · "}{option.recommended_reason}</strong>}
+          <span>{option.label}<span>{option.impact && <small id={details + index}>{option.impact}</small>}
+            {option.recommended_reason && <strong id={details + index + "-reason"}>
+              {!recommendedLabel.test(option.label) && "推荐 · "}{option.recommended_reason}
+            </strong>}
           </span></span>
         </label>)}
         <label className="answer-note">{answer?.text && <span>其他答案或补充</span>}
