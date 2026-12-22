@@ -1,0 +1,57 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { expect, it } from "vitest";
+import type { ProviderStatus } from "../../api/types";
+import { ProviderReport, ProviderSummary } from "./ProviderReport";
+
+const status: ProviderStatus = {
+  id: "codex", name: "Codex", install: "installed", account: "logged_out", connectivity: "limited", mcp_tool_route: false,
+  version: "v2", transport: "pty", trust: "trusted_local", path: "/opt/codex",
+  native_execution: { ready: false, reason: "原生运行需要本机权限。" },
+  capabilities: { resume: true, append_input: false, mcp: false, compact: true, usage: true, sandbox: false },
+  evidence: "本机检测返回权限限制", checked_at: "0001-01-01T00:00:00Z",
+  connectivity_evidence: { outcome: "model_rate_limited", observed_at: "2026-12-02T18:02:12.123+08:00" },
+};
+
+it("安装和账户独立于连通性，阻断依据、终端限制及最近限流在收起时仍可见", () => {
+  render(<><ProviderSummary status={status} description="需要额外配置。"/><ProviderReport status={status} /></>);
+  for (const label of ["已安装", "未登录", "受限", "需要额外配置。", "模型请求被限流", "此终端仅供人工控制，不能用于成员执行。"]) {
+    expect(screen.getByText(label)).toBeVisible();
+  }
+  expect(screen.getByText("原生执行").parentElement).toHaveTextContent("原生运行需要本机权限。");
+  expect(screen.getAllByText(status.evidence!)[0]).toBeVisible();
+  const at = status.connectivity_evidence!.observed_at;
+  expect(screen.getByRole("button", { description: at })).toHaveAttribute("data-tip", at);
+  expect(screen.getByText("/opt/codex")).not.toBeVisible();
+  const toggle = screen.getByText("检测详情与回执");
+  fireEvent.click(toggle);
+  expect(screen.getByText(status.version!)).toBeVisible();
+  expect(screen.getByText(status.path!)).toBeVisible();
+  expect(screen.getByRole("button", { description: status.checked_at })).toHaveTextContent("未检测");
+  expect(screen.getByText("终端（人工控制）")).toBeVisible();
+  for (const [label, values] of [["支持", ["继续会话", "压缩", "用量"]], ["未证实支持", ["追加输入", "MCP", "沙箱"]]] as const) {
+    const group = screen.getByRole("list", { name: label });
+    expect(within(group).getAllByRole("listitem").map(el => el.textContent)).toEqual(values);
+  }
+  fireEvent.click(toggle);
+  expect(screen.getByText("模型请求被限流")).toBeVisible();
+  expect(screen.getByText("原生执行").parentElement).toBeVisible();
+});
+
+it("未提交设置不能证明原生执行结果，也不把模型响应记为选人通过", () => {
+  const pi: ProviderStatus = { ...status, id: "pi", native_execution: { ready: true }, transport: "rpc", checked_at: "无效记录",
+    pi_account_provider: "vendor", pi_resolved_model: { provider: "active", model: "a/b" },
+    account: "logged_in", connectivity: "available", evidence: "已找到",
+    connectivity_evidence: { outcome: "model_response", observed_at: "2026-12-03T02:03:04Z" } };
+  const { rerender } = render(<><ProviderSummary status={pi} /><ProviderReport status={pi} /></>);
+  expect(screen.getByText("原生执行").parentElement).toHaveTextContent("可启动，执行后仍需核验内核回执。");
+  expect(screen.getByText("后台结构化选人").nextElementSibling).toHaveTextContent("未验证");
+  expect(screen.getByText("账户厂商").nextElementSibling).toHaveTextContent("vendor");
+  expect(screen.getByText("当前模型").nextElementSibling).toHaveTextContent("active/a/b");
+  expect(screen.queryByText("选人核验时间")).toBeNull();
+  expect(screen.getByText("模型已响应")).not.toBeVisible();
+  fireEvent.click(screen.getByText("检测详情与回执"));
+  expect(screen.getByRole("button", { description: "无效记录" })).toHaveTextContent("无效时间");
+  rerender(<ProviderSummary status={{ ...pi, pi_route: { observed_at: "2026-12-02T10:15:01Z" } }} />);
+  expect(screen.getByText("后台结构化选人").nextElementSibling).toHaveTextContent("已验证");
+  expect(screen.getByRole("button", { description: "2026-12-02T10:15:01Z" })).toBeVisible();
+});

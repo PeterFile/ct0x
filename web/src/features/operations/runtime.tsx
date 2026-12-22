@@ -16,6 +16,7 @@ import {
 import { runStates } from "./tasks";
 import { ProviderIcon } from "./ProviderIcon";
 import { DiscoveredInstallations, FoundAgent, ProviderWebsite } from "./ProviderDiscovery";
+import { account, install, ProviderReport, ProviderSummary } from "./ProviderReport";
 import { SessionDirectory, SessionOverview, sessionLogsPath, type SessionLog } from "./SessionLogs";
 import { RunMessageLinks } from "./RunMessageLinks";
 import { RunFiles, useRunFiles } from "../changes/RunFiles";
@@ -24,20 +25,6 @@ import { publicTool } from "../../api/liveActivity";
 import { ApiError } from "../../api/client";
 
 type ViewProps = { context: PanelContext; write: Write };
-
-const install = { unchecked: "待检测", missing: "未找到", installed: "已安装", incompatible: "不兼容" };
-const account = { unknown: "未知", logged_in: "已登录", logged_out: "未登录", not_required: "无需登录" };
-const connectivity = { unchecked: "未检测", available: "可用", unavailable: "不可用", limited: "受限" };
-const modelOutcomes = {
-  model_response: "模型已响应", model_network_failure: "模型网络异常", model_rate_limited: "模型请求被限流",
-  model_quota_exhausted: "账号额度已用尽", model_credits_exhausted: "账号可用积分不足",
-  model_key_spend_limited: "密钥已达到消费上限", model_project_spend_limited: "服务商项目已达到消费上限",
-  model_organization_spend_limited: "服务商组织已达到消费上限", model_gateway_spend_limited: "服务商网关已达到消费上限",
-};
-const capabilities = [
-  ["resume", "继续会话"], ["append_input", "追加输入"], ["mcp", "MCP"],
-  ["compact", "压缩"], ["usage", "用量"], ["sandbox", "沙箱"],
-] as const;
 
 const providerAliases = new Map([["codex", "openai chatgpt"], ["claude", "anthropic"]]);
 
@@ -306,49 +293,21 @@ function ProviderDetail({ installation, status, discovered, write, loading, unav
   if (!status && !installation && discovered) {
     return <FoundAgent agent={discovered} website={website} ambiguous={ambiguous} />;
   }
-  const observed = status?.connectivity_evidence;
-  const resolved = status?.pi_resolved_model;
-  const last = status?.pi_last_run;
   return <article className="ops-provider">
     <h3 className="ops-subject">
       <ProviderIcon identity={`agent:${installation?.id ?? status?.id ?? discovered?.id}`} fallback={isManaged ? "providers" : "terminal"} />
       {name}
     </h3>
     {installation?.discovery_only && <p className="discovery-limit">安装记录只读，无法在此选择版本。</p>}
-    {discovered?.description && <p className="muted">{discovered.description}</p>}
-    {status ? <>
-      <div className="ops-provider-status">
-        <Facts rows={[
-          ["安装", <span className="ui-badge" data-state={status.install} data-tone={badgeTone(status.install)}>{install[status.install]}</span>],
-          ["账户", <span className="ui-badge" data-state={status.account} data-tone={badgeTone(status.account)}>{account[status.account]}</span>],
-          ["连通性", <span className="ui-badge" data-state={status.connectivity} data-tone={badgeTone(status.connectivity)}>{connectivity[status.connectivity]}</span>],
-        ]} />
-      </div>
-      <Facts rows={[
-        ["Pi 默认模型", piModelRef(status.pi_default_model)],
-        ["最近实际模型", piModelRef(last?.pi_model)], ["最近模型回执", timestamp(last?.observed_at)],
-        ["后台结构化选人", status.id === "pi" ? (status.pi_route ? status.pi_route.reason || "已验证" : "未验证") : undefined],
-        ["选人核验时间", timestamp(status.pi_route?.observed_at)],
-        ["账户厂商", status.pi_account_provider], ["当前模型", resolved && `${resolved.provider}/${resolved.model}`],
-        ["官方网站", website && <ProviderWebsite href={website} />],
-      ]} />
-      <details className="technical-facts">
-        <summary>检测详情与回执</summary>
-        <Facts rows={[
-          ["模型连通性事件", observed && modelOutcomes[observed.outcome]], ["模型观测时间", timestamp(observed?.observed_at)],
-          ["额度重置时间", timestamp(observed?.resets_at)],
-          ["能力", <div className="ops-abilities">{capabilities.map(([key, label]) =>
-            <span key={key}>{label}：{status.capabilities[key] ? "支持" : "未证实支持"}</span>)}</div>],
-          ["原生执行", status.native_execution && (status.native_execution.ready ? "启动条件满足，执行后核验内核回执" : status.native_execution.reason)],
-          ["可执行路径", status.path && <code>{status.path}</code>], ["版本", status.version], ["传输协议", status.transport === "pty" ? (status.pty_agent ? "终端（支持成员执行）" : "终端（人工控制）") : status.transport],
-          ["本地检测证据", status.evidence], ["本地检测时间", timestamp(status.checked_at)],
-        ]} />
-      </details>
-    </> : !installation?.discovery_only && !unavailable && <p>{loading ? "正在读取检测状态…" : "暂无检测记录。"}</p>}
+    {!status && discovered?.description && <p className="muted">{discovered.description}</p>}
+    {status ? <ProviderSummary status={status} description={discovered?.description}
+      website={website && <ProviderWebsite href={website} />} /> :
+      !installation?.discovery_only && !unavailable && <p role="status">{loading ? "正在读取检测状态…" : "暂无检测记录。"}</p>}
     {status?.id === "pi" && (status.pi_model || status.install === "installed") &&
       <PiConnection key={JSON.stringify(status.pi_model)} status={status} write={write} />}
     {installation?.discovery_only ? <DiscoveredInstallations installation={installation} fallback={discovered?.path} /> :
       installation && <ProviderSelector key={JSON.stringify(installation.choice)} group={installation} write={write} />}
+    {status && <ProviderReport status={status} />}
     {!status && website && <Facts rows={[["官方网站", <ProviderWebsite href={website} />]]} />}
   </article>;
 }

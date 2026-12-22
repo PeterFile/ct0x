@@ -102,7 +102,8 @@ it("原生候选与仅发现记录并存时显示已注册的适配器及其运�
     expect(card.getByText("模型已响应")).not.toBeVisible();
     fireEvent.click(card.getByText("检测详情与回执"));
     expect(card.getByText("模型已响应")).toBeVisible();
-    expect(card.getByText("能力").nextElementSibling).toHaveTextContent(`MCP：${mcp}`);
+    const list = within(card.getByText("能力").nextElementSibling as HTMLElement).getByRole("list", { name: mcp });
+    expect(within(list).getByText("MCP")).toBeVisible();
     expect(card.queryByRole("combobox")).toBeNull();
     expect(card.queryByRole("button", { name: "保存选择" })).toBeNull();
   }
@@ -400,6 +401,8 @@ it("服务商只展示 Agent，同一可执行程序合并本机发现与运行�
   expect(screen.getAllByRole("button", { name: /^Codex/ })).toHaveLength(1);
 
   fireEvent.click(connected.getByRole("button", { name: /^Codex/ }));
+  expect(detail().getByText("OpenAI CLI")).not.toBeVisible();
+  fireEvent.click(detail().getByText("本机发现说明"));
   expect(detail().getByText("OpenAI CLI")).toBeVisible();
   expect(detail().getByRole("link", { name: "https://openai.com/codex" })).toHaveAttribute("target", "_blank");
 });

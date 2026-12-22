@@ -609,8 +609,6 @@
   .ops-provider > form .ops-inline-row { align-items: center; }
   .ops-provider > form .ops-actions { justify-content: flex-end; }
 }
-.ops-abilities { display: flex; flex-wrap: wrap; gap: 4px 16px; }
-.ops-abilities span { font-size: var(--text-compact); }
 .ops-reconcile-controls section > ul { margin: 0; padding-inline-start: 18px; font-family: var(--font-mono); }
 .ops-reconcile-controls article { padding-inline-start: 12px; border-inline-start: 2px solid var(--color-accent); }
 .ops-reconcile-controls article h4 { font-family: var(--font-mono); }

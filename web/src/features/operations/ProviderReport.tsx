@@ -1,0 +1,138 @@
+import type { ReactNode } from "react";
+import type { ProviderStatus } from "../../api/types";
+import { formatDateTime } from "../../ui/format";
+import { piModelRef } from "../PiModelSelect";
+import { badgeTone, Facts } from "./shared";
+import "./provider-report.css";
+
+const install = { unchecked: "待检测", missing: "未找到", installed: "已安装", incompatible: "不兼容" };
+const account = { unknown: "未知", logged_in: "已登录", logged_out: "未登录", not_required: "无需登录" };
+const connectivity = { unchecked: "未检测", available: "可用", unavailable: "不可用", limited: "受限" };
+const modelOutcomes = {
+  model_response: "模型已响应", model_network_failure: "模型网络异常", model_rate_limited: "模型请求被限流",
+  model_quota_exhausted: "账号额度已用尽", model_credits_exhausted: "账号可用积分不足",
+  model_key_spend_limited: "密钥已达到消费上限", model_project_spend_limited: "服务商项目已达到消费上限",
+  model_organization_spend_limited: "服务商组织已达到消费上限", model_gateway_spend_limited: "服务商网关已达到消费上限",
+};
+const capabilities = [
+  ["resume", "继续会话"], ["append_input", "追加输入"], ["mcp", "MCP"],
+  ["compact", "压缩"], ["usage", "用量"], ["sandbox", "沙箱"],
+] as const;
+
+export { account, install };
+
+function recorded(at?: string) {
+  if (!at) return undefined;
+  const date = new Date(at);
+  const text = !Number.isFinite(date.getTime()) ? "无效时间" : date.getUTCFullYear() <= 1 ? "未检测" : formatDateTime(at);
+  return <button type="button" className="button-link inspection-time" data-tip={at} data-tip-on-click aria-description={at}>
+    {date.getUTCFullYear() > 1 ? <time dateTime={at}>{text}</time> : text}
+  </button>;
+}
+
+function statusWord(status: string, label: string) {
+  return <span className="ops-provider-mark" data-tone={badgeTone(status)}>{label}</span>;
+}
+
+function limitation(status: ProviderStatus) {
+  const native = status.native_execution;
+  if (native) return native.ready ? "可启动，执行后仍需核验内核回执。" : native.reason || "原生执行条件未满足。";
+}
+
+function foreground(status: ProviderStatus) {
+  return status.install !== "installed" || status.account === "logged_out" || status.native_execution?.ready === false ||
+    status.connectivity === "limited" || status.connectivity === "unavailable" || (status.transport === "pty" && !status.pty_agent);
+}
+
+function containsWarning(text?: string) {
+  return !!text && /限制|受限|警告|风险|权限|阻断|禁止|拒绝|无法|不兼容|失败|仅限|需要|凭据|不支持|明文|\b(?:only|warning|risk|permission|requires?|denied|blocked|unsupported|insecure)\b/i.test(text);
+}
+
+function ModelObservation({ status }: { status: ProviderStatus }) {
+  const observed = status.connectivity_evidence;
+  if (!observed) return null;
+  return <Facts rows={[
+    ["模型连通性事件", modelOutcomes[observed.outcome] || observed.outcome],
+    ["模型观测时间", recorded(observed.observed_at)],
+    ["额度重置时间", recorded(observed.resets_at)],
+  ]} />;
+}
+
+function activeObservation(status: ProviderStatus) {
+  return status.connectivity === "limited" || status.connectivity === "unavailable";
+}
+
+export function ProviderSummary({ status, description, website }: {
+  status: ProviderStatus; description?: string; website?: ReactNode;
+}) {
+  const last = status.pi_last_run;
+  const resolved = status.pi_resolved_model;
+  const route = status.pi_route;
+  const warning = containsWarning(description);
+  const showSite = !description || status.install === "missing" || status.install === "incompatible" || warning;
+  const manual = status.transport === "pty" && !status.pty_agent;
+  const evidence = (foreground(status) || containsWarning(status.evidence)) && status.evidence !== status.native_execution?.reason;
+  return <>
+    {warning && <p className="inspection-warning">{description}</p>}
+    {description && !warning && <details className="provider-description">
+      <summary>本机发现说明</summary>
+      <p>{description}</p>
+      {!showSite && website}
+    </details>}
+    {showSite && website && <Facts rows={[["官方网站", website]]} />}
+    <div className="provider-health">
+      <dl>
+        <div><dt>安装</dt><dd>{statusWord(status.install, install[status.install])}</dd></div>
+        <div><dt>账户</dt><dd>{statusWord(status.account, account[status.account])}</dd>
+          {status.pi_account_provider && <><dt className="sr-only">账户厂商</dt><dd>{status.pi_account_provider}</dd></>}
+        </div>
+        <div><dt>连通性</dt><dd>{statusWord(status.connectivity, connectivity[status.connectivity])}</dd></div>
+      </dl>
+    </div>
+    <div className="provider-findings">
+      {manual && <p className="inspection-warning">此终端仅供人工控制，不能用于成员执行。</p>}
+      {status.native_execution && <p className={status.native_execution.ready ? undefined : "inspection-warning"}>
+        <span>原生执行</span>{limitation(status)}
+      </p>}
+      {evidence && status.evidence && <p className="inspection-warning">{status.evidence}</p>}
+      {activeObservation(status) && <ModelObservation status={status} />}
+      {status.id === "pi" && <Facts rows={[
+        ["后台结构化选人", route ? route.reason || "已验证" : "未验证"],
+        ["选人核验时间", recorded(route?.observed_at)],
+        ["当前模型", piModelRef(resolved)],
+        ["最近实际模型", piModelRef(last?.pi_model)],
+        ["最近模型回执", recorded(last?.observed_at)],
+        ["Pi 默认模型", piModelRef(status.pi_default_model)],
+      ]} />}
+    </div>
+  </>;
+}
+
+function Abilities({ status }: { status: ProviderStatus }) {
+  return <div className="inspection-abilities">
+    {[true, false].map(available => {
+      const items = capabilities.filter(([key]) => !!status.capabilities?.[key] === available);
+      const group = available ? "支持" : "未证实支持";
+      return items.length > 0 && <div key={group}>
+        <span>{group}</span>
+        <ul aria-label={group}>{items.map(([key, label]) => <li key={key}>{label}</li>)}</ul>
+      </div>;
+    })}
+  </div>;
+}
+
+export function ProviderReport({ status }: { status: ProviderStatus }) {
+  const transport = status.transport === "pty" ? (status.pty_agent ? "终端（支持成员执行）" : "终端（人工控制）") : status.transport;
+  return <details className="provider-inspection">
+    <summary>检测详情与回执</summary>
+    {!activeObservation(status) && <ModelObservation status={status} />}
+    <Facts rows={[
+      ["能力", <Abilities status={status} />],
+      ["本次检测路径", status.path && <code>{status.path}</code>],
+      ["本次检测版本", status.version],
+      ["传输协议", transport],
+      ["本地检测证据", status.evidence],
+      ["本地检测时间", recorded(status.checked_at)],
+    ]} />
+  </details>;
+}
