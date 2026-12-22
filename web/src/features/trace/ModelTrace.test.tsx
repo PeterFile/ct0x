@@ -55,6 +55,7 @@ it("只有一轮且详情没有成员名时，仍显示清单与追踪中一致�
   render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: /已完成/ }));
   fireEvent.click(await screen.findByRole("button", { name: "查看追踪" }));
+  await act(() => vi.dynamicImportSettled());
   const dialog = within(await screen.findByRole("dialog", { name: "追踪" }));
   expect(dialog.queryByLabelText("切换追踪轮次")).toBeNull();
   expect(dialog.getByText(item.member_name)).toBeVisible();

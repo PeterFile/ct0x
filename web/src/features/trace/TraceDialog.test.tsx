@@ -13,7 +13,8 @@ async function open(detail: object) {
   const request = vi.fn(async (path: string) => path.endsWith("/current") ? run : { items: [run], next_cursor: "" });
   render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
   const list = within(await screen.findByRole("region", { name: "运行列表" }));
-  fireEvent.click(await list.findByRole("button", { name: /已完成|运行中/ }));
+  const state = run.state === "failed" ? /^失败 ·/ : run.state === "running" ? /^运行中 ·/ : /^已完成 ·/;
+  fireEvent.click(await list.findByRole("button", { name: state }));
   return within(await screen.findByRole("region", { name: "运行详情" }));
 }
 
