@@ -109,7 +109,7 @@ func (p *cliBinary) run(ctx context.Context, req domain.RunRequest, event func(d
 	if observed || choice.Path != "" {
 		if binding == nil || binding.selection.Path != path ||
 			(choice.Path != "" && (binding.contentSHA256 == "" || choice.ContentSHA256 != binding.contentSHA256 ||
-				choice.Version != binding.version())) || binding.check() != nil {
+				choice.Version != binding.version)) || binding.check() != nil {
 			r.Reason = executableChanged.Message
 			return r, *executableChanged
 		}

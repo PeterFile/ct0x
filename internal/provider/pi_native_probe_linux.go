@@ -18,15 +18,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func nativePiCandidate(binding *executableBinding) bool {
-	if binding == nil || binding.selection.ID != "pi" {
-		return false
-	}
-	path := binding.selection.Path
-	return binding.piNative.candidate || (binding.fromMetadata && filepath.Base(path) == "pi" &&
-		len(binding.files) == 2 && binding.files[1].path == filepath.Join(filepath.Dir(path), "package.json"))
-}
-
 func linuxPiArch() (elf.Machine, string, bool) {
 	switch runtime.GOARCH {
 	case "amd64":
@@ -63,7 +54,6 @@ func probeNativePiControl(parent context.Context, binding *executableBinding) {
 	if !matchingImage {
 		return
 	}
-	binding.piNative.candidate = true
 	if !privateLinuxPiInstallationFile(stat) {
 		return
 	}
@@ -74,7 +64,7 @@ func probeNativePiControl(parent context.Context, binding *executableBinding) {
 		return
 	}
 	var pkg struct{ Name, Version string }
-	if json.Unmarshal(metadata, &pkg) != nil || pkg.Name != "@earendil-works/pi-coding-agent" || pkg.Version != binding.version() {
+	if json.Unmarshal(metadata, &pkg) != nil || pkg.Name != "@earendil-works/pi-coding-agent" || pkg.Version != binding.version {
 		return
 	}
 	wasm, image, err := readLinuxPiAsset(filepath.Join(dir, "photon_rs_bg.wasm"))
@@ -91,8 +81,7 @@ func probeNativePiControl(parent context.Context, binding *executableBinding) {
 	} else if !isLinuxPiMissingAsset(prebuild) {
 		return
 	}
-	binding.piNative.assets = [3]piNativeAsset{manifest, wasm, module}
-	binding.piNative.ready = binding.current()
+	binding.pi().assets = [3]piNativeAsset{manifest, wasm, module}
 }
 
 func isLinuxPiMissingAsset(path string) bool {
@@ -141,11 +130,11 @@ func privateLinuxPiInstallationFile(stat unix.Stat_t) bool {
 }
 
 func checkedLinuxPiArtifacts(ctx context.Context, binding *executableBinding) ([]piNativeAsset, error) {
-	if binding == nil || !binding.piNative.bound() {
+	if binding == nil || binding.driver == nil || binding.pi().assets[0].file.path == "" {
 		return nil, executableChanged
 	}
-	assets := make([]piNativeAsset, 0, len(binding.piNative.assets))
-	for _, asset := range binding.piNative.assets {
+	assets := make([]piNativeAsset, 0, len(binding.pi().assets))
+	for _, asset := range binding.pi().assets {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
