@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import OperationsPanel from ".";
+import { RunSummary } from "./RunSummary";
 import type { ApiRequest } from "./shared";
 
 const at = "2026-12-02T00:00:00Z";
@@ -73,6 +74,43 @@ it("状态或起点不同保留会话值，缺少回执状态不补写，已有�
   expect(detail.queryByText("回执状态")).toBeNull();
   expect(detail.getByText("终态回执时间")).toBeVisible();
   expect(detail.getByText("运行说明").nextElementSibling).toHaveTextContent("运行中断");
+});
+
+const process = { pid: 11, pgid: 11, started_at: at, boot_id: "boot" };
+const execution = { ...run, trust: "trusted_local" as const, process, delivery_id: "d", wakeup_id: "w", updated_at: finish };
+
+it.each([
+  ["执行回执落盘失败，等待对账", "执行回执保存失败，等待对账。"],
+  ["进程回执与原执行不符，等待核对", "进程回执与原执行不符，等待核对。"],
+  ["未核实本轮输入接收回执，等待对账", "未确认本轮输入已接收，等待对账。"],
+  ["执行终态未确认，等待对账", "执行结果尚未确认，等待对账。"],
+  ["普通会话未取得匹配的内核停止回执，需对账", "普通会话未取得匹配的内核停止回执，需对账。"],
+  ["执行端未取得内核停止回执，保留写入锁等待对账", "原生执行端未取得内核停止回执，写入锁仍保留，等待对账。"],
+  ["工作树卷写入能力或执行端终态未确认，保留写入锁等待对账", "工作树写入能力或执行端终态尚未确认，写入锁仍保留，等待对账。"],
+  ["服务重启，等待执行对账", "服务已重启，执行结果等待对账。"],
+  ["原执行方式已停用，无法确认进程退出", "原执行方式已停用，无法确认原进程已退出。"],
+  ["执行未完成，查看运行状态或对账", "执行未完成，请查看运行状态或对账。"],
+  ["运行结果\n执行端未取得内核停止回执，保留写入锁等待对账", "运行结果\n执行端未取得内核停止回执，保留写入锁等待对账"],
+])("仅归并同一条运行和回执说明，精确核对 %s", (reason, expected) => {
+  render(<RunSummary run={{ ...execution, state: "unknown", reason, receipt: { state: "succeeded", reason, process } }} />);
+  expect(screen.getByText("本轮状态").nextElementSibling).toHaveTextContent("结果未知");
+  expect(screen.getByText("回执状态").nextElementSibling).toHaveTextContent("已完成");
+  expect(screen.getByText("回执说明").nextElementSibling?.textContent).toBe(expected);
+  expect(screen.queryByText("运行说明")).toBeNull();
+  if (!reason.includes("保留写入锁")) expect(screen.queryByText(/写入锁/)).toBeNull();
+});
+
+it.each([
+  ["unknown", "服务重启，等待执行对账", "服务已重启，执行结果等待对账。"],
+  ["failed", "成员资格已变更，本轮未向项目写入文件", "成员资格已变更，本轮未向项目写入文件"],
+  ["not_started", "重启前未启动，已重新排队", "重启前未启动，已重新排队"],
+  ["aborted_after_crash", "已取消，提供方未启动", "提供方未启动，已取消。"],
+  ["failed_reconciled", "已核对执行记录", "已核对执行记录"],
+] as const)("保留 %s 的新结论和原回执，原记录不改写", (state, reason, expected) => {
+  const receipt = { state: "failed" as const, reason: "原回执\n终态未确定", process };
+  render(<RunSummary run={{ ...execution, state, reason, receipt }} />);
+  expect(screen.getByText("运行说明").nextElementSibling?.textContent).toBe(expected);
+  expect(screen.getByText("回执说明").nextElementSibling?.textContent).toBe(receipt.reason);
 });
 
 it("重试时撤下旧错误，播报详情读取进度，重读不匹配不显示本轮操作", async () => {
