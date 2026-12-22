@@ -26,10 +26,12 @@ export type QuestionDraft = {
   text: string;
 };
 
+const recommendedLabel = /(?:\(Recommended\)|（推荐）|\(推荐\))$/u;
+
 export function questionTitle(question: DecisionQuestion, index = 0) {
   const items = question.items;
-  if (question.action !== "native_reply" || question.permission || question.text !== "请确认以下问题" ||
-    !items?.[index] || items.length < 2) return question.text;
+  const generic = question.text === "请确认以下问题" || question.text === "请回答以下问题";
+  if (question.action !== "native_reply" || question.permission || !generic || !items?.[index] || items.length < 2) return question.text;
   return items[index].text;
 }
 
@@ -175,7 +177,8 @@ export function QuestionCard({ decision, inline, waitingLabel, draft = restoreQu
             aria-describedby={option.impact || option.recommended_reason ? details + index : undefined}
             checked={ids.includes(option.id)} onChange={event => choose(option.id, event.target.checked)} />
           <span>{option.label}<span id={details + index}>{option.impact && <small>{option.impact}</small>}
-            {option.recommended_reason && <strong>推荐 · {option.recommended_reason}</strong>}</span></span>
+            {option.recommended_reason && <strong>{!recommendedLabel.test(option.label) && "推荐 · "}{option.recommended_reason}</strong>}
+          </span></span>
         </label>)}
         <label className="answer-note">{answer?.text && <span>其他答案或补充</span>}
           <textarea aria-label="自定义或补充" placeholder="其他答案或补充" rows={1} value={answer?.text ?? ""}

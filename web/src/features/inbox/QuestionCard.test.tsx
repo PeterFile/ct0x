@@ -21,15 +21,16 @@ const click = (name: string) => fireEvent.click(button(name));
 const change = (name: string, value: string) => fireEvent.change(screen.getByRole("textbox", { name }), { target: { value } });
 afterEach(() => { localStorage.clear(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
-it("原生多题用当前题干和题次定位，截止前来回切换不会提前提交", () => {
+it.each(["请确认以下问题", "请回答以下问题"])("原生多题用当前题干和题次替代%s，截止前来回切换不会提前提交", text => {
   const send = vi.fn();
   const expires = new Date(Date.now() + 600000).toISOString();
-  const decision: Decision = { ...item, expires_at: expires, question: { ...item.question, text: "请确认以下问题", action: "native_reply" } };
+  const decision: Decision = { ...item, expires_at: expires, question: { ...item.question, text, action: "native_reply" } };
   render(<DecisionCard decision={decision} onAnswer={vi.fn()} request={send} />);
   const first = screen.getByRole("form", { name: "纳入周末吗？" });
   expect(first.querySelector("time")).toHaveAttribute("datetime", expires);
-  expect(first).not.toHaveTextContent("请确认以下问题");
+  expect(first).not.toHaveTextContent(text);
   expect(first.textContent?.split("纳入周末吗？")).toHaveLength(2);
+  expect(screen.getByRole("radio", { name: "否" })).toHaveAccessibleDescription("推荐 · 现有记录只有工作日");
   expect(screen.getByRole("heading")).toHaveTextContent("第 1 题，共 3 题");
   fireEvent.click(screen.getByRole("radio", { name: "是" }));
   change("自定义或补充", "周六");
@@ -60,6 +61,35 @@ it("单题切换为直接回复只展示一份原话，普通确认不触发命�
   expect(screen.getByRole("heading", { name: single.text })).toBeVisible();
   expect(screen.queryByRole("list")).toBeNull();
   expect(send).not.toHaveBeenCalled();
+});
+
+it.each(["（推荐）", "(推荐)", "(Recommended)"])("原选项带 %s 时保留标签、独立影响和推荐依据，不重复提示或自动选择", suffix => {
+  const label = "追加一列" + suffix;
+  const question: Decision["question"] = { action: "native_reply", text: "选择导出字段", items: [
+    { id: "columns", text: "选择导出字段", kind: "multiple", options: [
+      { id: "new", label, impact: "原列顺序保持不变", recommended_reason: "便于分组" },
+      { id: "old", label: "仅导出原列" },
+    ] },
+  ] };
+  const send = vi.fn();
+  render(<DecisionCard decision={{ ...item, question }} onAnswer={vi.fn()} request={send} />);
+  const choice = screen.getByRole("checkbox", { name: label });
+  expect(choice).not.toBeChecked();
+  expect(choice).toHaveAccessibleDescription("原列顺序保持不变 便于分组");
+  expect(screen.getByText("便于分组")).toBeVisible();
+  fireEvent.click(choice);
+  click("改为整题回复");
+  click("逐题作答");
+  expect(screen.getByRole("checkbox", { name: label })).toBeChecked();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("无可选字段的原生表单保留消息和直接答复框", () => {
+  const decision: Decision = { ...item, question: { action: "native_reply", text: "请回答以下问题" } };
+  render(<DecisionCard decision={decision} onAnswer={vi.fn()} />);
+  expect(screen.getByRole("heading", { name: "请回答以下问题" })).toBeVisible();
+  expect(screen.getByRole("textbox", { name: "回复全部问题" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "逐题作答" })).toBeNull();
 });
 
 it("保留自定的多题总标题和当前问题原文", () => {
