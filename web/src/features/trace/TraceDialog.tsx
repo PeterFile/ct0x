@@ -78,18 +78,61 @@ function traceStateTone(state: string, failed?: boolean) {
   return "neutral";
 }
 
-function StepDetail({ row, inspect }: { row: Row; inspect: (id: string) => void }) {
-  return <dl className="trace-detail" aria-label="步骤详情">
+function useStepHeading(id: string) {
+  const [visibility, setVisibility] = useState<"hidden" | "wrapped" | "full">("hidden");
+  useLayoutEffect(() => {
+    const name = document.getElementById(id);
+    const caption = name?.querySelector<HTMLElement>(".trace-caption");
+    const root = name?.closest(".trace-scroll");
+    const axis = root?.querySelector(".trace-axis");
+    if (!name || !caption || !root || !axis || typeof IntersectionObserver === "undefined") return;
+    const measure = () => {
+      const box = name.getBoundingClientRect();
+      const viewport = root.getBoundingClientRect();
+      const visible = box.width > 0 && box.top >= axis.getBoundingClientRect().bottom && box.bottom <= viewport.bottom;
+      const line = parseFloat(getComputedStyle(caption).lineHeight);
+      const full = caption.clientWidth && caption.scrollWidth <= caption.clientWidth && caption.scrollHeight <= line + 1;
+      setVisibility(!visible ? "hidden" : full ? "full" : "wrapped");
+    };
+    let observer: IntersectionObserver;
+    const observe = () => {
+      observer?.disconnect();
+      observer = new IntersectionObserver(measure, { root, rootMargin: `-${axis.clientHeight}px 0px 0px`, threshold: 0.999 });
+      observer.observe(name);
+      measure();
+    };
+    observe();
+    const resize = typeof ResizeObserver !== "undefined" && new ResizeObserver(observe);
+    if (resize) {
+      resize.observe(axis);
+      resize.observe(caption);
+    }
+    return () => {
+      observer.disconnect();
+      if (resize) resize.disconnect();
+    };
+  }, [id]);
+  return visibility;
+}
+
+function StepDetail({ row, inspect, heading }: { row: Row; inspect: (id: string) => void; heading: string }) {
+  const title = useStepHeading(heading);
+  const statusShown = title !== "hidden" && (stepBadge(row) === row.state || row.kind === "result");
+  const detailShown = title === "full" && !row.detail?.endsWith("…");
+  return <dl className="trace-detail" aria-label="步骤详情" aria-describedby={heading}>
     <div><dt>来源</dt><dd>{row.source}</dd></div>
-    <div><dt>状态</dt><dd><span className="ui-badge" data-tone={traceStateTone(row.state, row.failed)}>{row.state}</span></dd></div>
-    {row.start !== undefined && <div><dt>开始时间</dt><dd>{time.format(row.start)}</dd></div>}
-    {row.end !== undefined && <div><dt>{row.point ? "记录时间" : "结束时间"}</dt><dd>{time.format(row.end)}</dd></div>}
-    {row.detail && !row.targets && <div><dt>{row.call ? "模型" : "内容"}</dt><dd>{row.detail}</dd></div>}
+    {!statusShown && <div><dt>状态</dt><dd><span className="trace-state" data-tone={traceStateTone(row.state, row.failed)}>{row.state}</span></dd></div>}
+    {row.start !== undefined && <div><dt>{row.queued ? "进入等待" : "开始时间"}</dt><dd>{time.format(row.start)}</dd></div>}
+    {row.end !== undefined && <div><dt>{row.point ? "记录时间" : row.queued && row.state === "已开始执行" ? "开始执行" : "结束时间"}</dt>
+      <dd>{time.format(row.end)}</dd></div>}
+    {row.detail && !row.targets && !detailShown && <div><dt>{row.call ? "模型" : "内容"}</dt><dd>{row.detail}</dd></div>}
     {row.call && <>
       <div><dt>输入</dt><dd>{tokenCount(row.call.input)}</dd></div>
       <div><dt>输出</dt><dd>{tokenCount(row.call.output)}</dd></div>
       <div><dt>缓存读取</dt><dd>{tokenCount(row.call.cache_read)}</dd></div>
-      <div><dt>缓存写入</dt><dd>{row.call.cache_write_unknown ? "未知" : tokenCount(row.call.cache_write)}</dd></div>
+      <div><dt>缓存写入</dt><dd>{row.call.cache_write_unknown ? "未知" : tokenCount(row.call.cache_write)}
+        {row.call.cache_write_unknown && tokenCount(row.call.input) !== "未知" && <span className="trace-note">（已计入输入）</span>}
+      </dd></div>
       <div><dt>费用</dt><dd>{callCost(row.call)}</dd></div>
     </>}
     {row.targets && <div className="trace-targets"><dt>查看本轮步骤</dt>
@@ -277,6 +320,7 @@ type BoardProps = {
 
 function TraceBoard({ context, trace, files, run, memberLabel, inSelector, query, opened, setOpened, clearSearch, inspect }: BoardProps) {
   const selected = useRef<HTMLButtonElement>(null);
+  const heading = useId();
   const [showAll, setShowAll] = useState(false);
   const { rows, longest, errors, span, from } = trace;
   const { clock } = trace;
@@ -397,7 +441,7 @@ function TraceBoard({ context, trace, files, run, memberLabel, inSelector, query
           return <li key={id} data-kind={step.kind} data-failed={step.failed} data-child={!!parent} data-group={summary}>
             <button type="button" className="trace-row" ref={opened === id ? selected : undefined}
               aria-expanded={expanded} onClick={() => setOpened(expanded ? parent : id)}>
-              <span className="trace-name">
+              <span className="trace-name" id={expanded && !summary ? heading : undefined}>
                 {summary && <Icon name="down" size={14} />}
                 {step.memberID ? <Avatar id={step.memberID} size={20} /> :
                   <Icon name={step.toolKind ? toolIcons[step.toolKind] : icons[step.kind]} size={16} />}
@@ -410,13 +454,14 @@ function TraceBoard({ context, trace, files, run, memberLabel, inSelector, query
                 {longest && bars.includes(longest) && !(summary && expanded) && <small>最慢</small>}
               </span>
             </button>
-            {!summary && expanded && <StepDetail row={step} inspect={inspect} />}
+            {!summary && expanded && <StepDetail row={step} inspect={inspect} heading={heading} />}
           </li>;
         })}
       </ol>
       {!visible.length && <p className="trace-empty">{rows.length ?
         <><span>没有匹配的步骤</span>，清空搜索可查看全部。</> : "本轮没有公开步骤"}</p>}
-      <div className="trace-legend">
+      <div className="trace-legend" role="group" aria-label={filter ? "原时间线图例" : "时间线图例"}>
+        {filter && <small aria-hidden="true">原时间线图例</small>}
         <span hidden={!rows.some(row => row.kind === "phase" || row.kind === "run")}>{overview ? "运行" : "公开阶段"}</span>
         <span hidden={!rows.some(row => row.kind === "tool")}>工具</span>
         <span hidden={!rows.some(row => row.kind === "handoff")} className="trace-handoff">交接</span>
