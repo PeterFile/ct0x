@@ -5,7 +5,7 @@ import type {
 } from "../../api/types";
 import { providerStatus } from "../../test/provider";
 import { formatDateTime } from "../../ui/format";
-import { pendingWrites, request as apiRequest } from "../../api/client";
+import { ApiError, pendingWrites, request as apiRequest } from "../../api/client";
 import OperationsPanel from ".";
 import type { ApiRequest } from "./shared";
 
@@ -192,7 +192,8 @@ it("版本保存与检测未完成合成一条回执，编辑下一版或提交�
     if (path === "/api/v1/providers") return [saved];
     if (path.endsWith("/candidates")) return [{ id: "codex", name: "Codex", choice: active, candidates: [{ ...active, install: "installed" }] }];
     if (path.endsWith("/discovered")) return [];
-    throw new Error("不能清除已保存的选择");
+    if (path === "/api/v1/providers/codex/selection") throw new ApiError(403, { code: "forbidden", message: "不能清除已保存的选择" });
+    throw new Error(path);
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
   await open("Codex");
