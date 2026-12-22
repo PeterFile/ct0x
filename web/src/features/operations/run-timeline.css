@@ -78,7 +78,8 @@
   .run-evidence-body .ops-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 }
 @media (pointer: coarse) {
-  .ops-timeline button, .run-timeline-head .button-link { min-height: 44px; }
+  .ops-timeline button, .ops-timeline .button-link, .run-timeline-head .button-link { min-height: 44px; }
   .ops-timeline > li:has(.run-event button)::before { top: 19px; }
-  .ops-timeline > li:not(:last-child):has(.run-event button)::after { top: 28px; bottom: -24px; }
+  .ops-timeline > li:not(:last-child):has(.run-event button)::after { top: 28px; }
+  .ops-timeline > li:not(:last-child):has(+ li .run-event button)::after { bottom: -24px; }
 }
