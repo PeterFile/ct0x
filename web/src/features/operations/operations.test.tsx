@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { Attempt, Member, Scope, WorktreeDiscardPreview, WorktreeThreeWayPlan } from "../../api/types";
 import { stubDialogMethods } from "../../test/dialog";
@@ -88,6 +88,7 @@ async function openWorktreeReview(
   fireEvent.click(await screen.findByRole("button", { name: "任务管理" }));
   fireEvent.click(await screen.findByText("执行记录与工作树"));
   fireEvent.click(await screen.findByRole("button", { name: "查看本轮变更" }));
+  await act(() => vi.dynamicImportSettled());
   const dialog = within(await screen.findByRole("dialog", { name: "审阅工作树变更" }));
   return { request, endpoint, dialog };
 }
@@ -140,6 +141,7 @@ async function showDiscardAttempts(attempts: Attempt[], routes: Parameters<typeo
 
 async function openDiscardDialog() {
   fireEvent.click(await screen.findByRole("button", { name: "丢弃工作树 · 先核对范围" }));
+  await act(() => vi.dynamicImportSettled());
   return within(await screen.findByRole("dialog", { name: "丢弃工作树" }));
 }
 
