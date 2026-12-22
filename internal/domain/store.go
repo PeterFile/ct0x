@@ -201,6 +201,7 @@ type Reader interface {
 	Attachment(Scope, ID) (Attachment, error)
 	AttachmentDelivered(Scope, ID, ID) (bool, error)
 	Message(Scope, ID) (Message, error)
+	MessagesByID(Scope, []ID) (map[ID]Message, error)
 	PrivateDiscussionReplies(Scope, ID) ([]Message, error)
 	LatestMessageDispatch(Scope, ID) (DispatchIntent, error)
 	InterruptedAdministrator(Scope) (ID, error)

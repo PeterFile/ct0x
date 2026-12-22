@@ -3,7 +3,6 @@ package platform
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"slices"
 	"strings"
 
@@ -224,18 +223,42 @@ func compactionCandidates(r domain.Reader, session domain.Session) (deliveredCon
 
 func exactSummaryEvidence(r domain.Reader, session domain.Session, taskID domain.ID, taskRevision int64,
 	sources []contextpack.Source, strict bool) ([]contextpack.SummaryEvidence, error) {
-	scope := session.Scope
-	messages := make([]domain.Message, 0, len(sources))
 	for _, source := range sources {
-		if source.Scope != scope {
+		if source.Scope != session.Scope {
 			return nil, domain.PreconditionFailed
 		}
-		message, err := r.Message(scope, source.ID)
-		if errors.Is(err, domain.NotFound) && !strict {
-			continue
-		}
+	}
+	out := make([]contextpack.SummaryEvidence, 0, len(sources))
+	for batch := range slices.Chunk(sources, compactionMaxSources) {
+		messages, err := summaryMessages(r, session, taskID, batch, strict)
 		if err != nil {
 			return nil, err
+		}
+		for _, message := range messages {
+			out = append(out, contextpack.SummaryEvidence{Message: message, TaskID: taskID, TaskRevision: taskRevision})
+		}
+	}
+	return out, nil
+}
+
+func summaryMessages(r domain.Reader, session domain.Session, taskID domain.ID, sources []contextpack.Source, strict bool) ([]domain.Message, error) {
+	scope := session.Scope
+	ids := make([]domain.ID, len(sources))
+	for i, source := range sources {
+		ids[i] = source.ID
+	}
+	byID, err := r.MessagesByID(scope, ids)
+	if err != nil {
+		return nil, err
+	}
+	messages := make([]domain.Message, 0, len(sources))
+	for _, source := range sources {
+		message, found := byID[source.ID]
+		if !found {
+			if strict {
+				return nil, domain.NotFound
+			}
+			continue
 		}
 		if actual, ok := scopedSummarySource(scope, message); !ok || actual != source {
 			return nil, domain.PreconditionFailed
@@ -261,11 +284,7 @@ func exactSummaryEvidence(r domain.Reader, session domain.Session, taskID domain
 		}
 		messages = filtered
 	}
-	out := make([]contextpack.SummaryEvidence, 0, len(messages))
-	for _, message := range messages {
-		out = append(out, contextpack.SummaryEvidence{Message: message, TaskID: taskID, TaskRevision: taskRevision})
-	}
-	return out, nil
+	return messages, nil
 }
 
 func compactionAuthority(r domain.Reader, session domain.Session, taskID domain.ID, taskRevision int64, assignment domain.ID) (string, error) {

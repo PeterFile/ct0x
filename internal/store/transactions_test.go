@@ -65,6 +65,46 @@ func (f testFixture) message(id domain.ID) domain.Message {
 	return domain.Message{ID: id, Scope: f.scope, SenderID: domain.LocalUser, SourceKind: domain.SourceUser, Content: string(id), CreatedAt: f.at}
 }
 
+func TestMessagesByIDPreservesScopeAndMessageFields(t *testing.T) {
+	f := newFixture(t)
+	f.seed(t)
+	first, reply := f.message("first"), f.message("quoted-'重读")
+	reply.ReplyToMessageID, reply.QuoteExcerpt, reply.QuotedSourceKind = first.ID, first.Content, first.SourceKind
+	foreign := f.message("other-channel")
+	foreign.ChannelID = "c2"
+	requireOK(t, f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		for _, message := range []domain.Message{first, reply, foreign} {
+			_, err := tx.InsertMessage(message)
+			requireOK(t, err)
+		}
+		return tx.InsertDelivery(domain.Delivery{ID: "delivery", Scope: f.scope, MessageID: reply.ID, RecipientMemberID: "owner",
+			State: domain.DeliveryQueued, CreatedAt: f.at})
+	}))
+	requireOK(t, f.db.View(f.ctx, func(r domain.Reader) error {
+		rows, err := r.MessagesByID(f.scope, []domain.ID{reply.ID, foreign.ID, "missing", first.ID, reply.ID})
+		requireOK(t, err)
+		if len(rows) != 2 {
+			t.Fatalf("unexpected messages: %+v", rows)
+		}
+		for _, id := range []domain.ID{first.ID, reply.ID} {
+			expected, err := r.Message(f.scope, id)
+			requireOK(t, err)
+			if !reflect.DeepEqual(rows[id], expected) {
+				t.Fatalf("different message for %s: %+v, want %+v", id, rows[id], expected)
+			}
+		}
+		wrong := domain.Scope{ProjectID: "other", ChannelID: f.scope.ChannelID}
+		foreign, err := r.MessagesByID(wrong, []domain.ID{first.ID})
+		requireOK(t, err)
+		empty, err := r.MessagesByID(f.scope, nil)
+		requireOK(t, err)
+		if len(foreign) != 0 || len(empty) != 0 {
+			t.Fatal("unexpected scope or empty request returned messages")
+		}
+		return nil
+	}))
+}
+
 func TestTypedRepositoryReadSnapshotAndScopedPages(t *testing.T) {
 	f := newFixture(t)
 	f.seed(t)
