@@ -152,7 +152,8 @@ jobs:
             TestNativeExecutionScopeRejectsStaleAuthorization TestNativeExecutionScopeRemapsOnlyAuthorizedWorktree \
             TestNativeExecutionScopeResolvesMappedRootOnItsNode TestNativeExecutionScopeUsesClaimedDirectRoot \
             TestNativeInventoryRejectsPrivateDirectory TestNativeReconcileBindsDiskEvidenceBeforeReleasingClaims \
-            TestRetiredNativeExecutionKeepsClaimsAfterRestart TestRetiredNativeExecutionSuppressesPendingWakeup
+            TestRetiredNativeExecutionKeepsClaimsAfterRestart TestRetiredNativeExecutionSuppressesPendingWakeup \
+            TestFifthDriverEndToEnd
           python3 .github/scripts/go_required.py --race --timeout 6m ./internal/workspacefs \
             TestNativeInventoryDurableBindingAndCorruptReceipt TestNativeInventoryKernelScopeAndChanges \
             TestNativeInventoryRejectsReplacedRootsAndLimits

@@ -82,6 +82,7 @@ it("starts an installed terminal and restricts playback to the selected channel 
   });
   vi.stubGlobal("fetch", fetcher);
   const view = render(panel());
+  await act(() => vi.dynamicImportSettled());
   const choices = await screen.findByRole("combobox", { name: "终端程序" });
   expect(within(choices).getByRole("option", { name: "受限终端程序" })).toBeInTheDocument();
   expect(within(choices).queryByText("对话程序")).toBeNull();
@@ -122,6 +123,7 @@ it("serializes nonpersistent keyboard input, sends fitted dimensions and waits f
   });
   vi.stubGlobal("fetch", fetcher);
   render(panel());
+  await act(() => vi.dynamicImportSettled());
   const input = await screen.findByRole("textbox", { name: "终端输入" });
   act(() => source.frame(running, 80, "latest", { gap: true, input_sequence: 7 }));
   expect(await screen.findByText("较早的终端输出已截断。")).toBeVisible();
@@ -164,6 +166,7 @@ it("renders all retained output after the first proven terminal state", async ()
   });
   vi.stubGlobal("fetch", fetcher);
   render(panel());
+  await act(() => vi.dynamicImportSettled());
   await screen.findByRole("textbox", { name: "终端输入" });
   act(() => {
     source.frame(exited, 0, "remaining ");
