@@ -169,6 +169,7 @@ export function TraceDialog({ run, context = standalone, graph: supplied, files,
   const entry = graph?.runs.find(item => item.id === chosen);
   const full = !!overview && !entry;
   const selectedID = full ? "" : entry?.id ?? run.id;
+  const label = selectedID === run.id ? memberLabel || entry?.member_name : undefined;
   const linked = useRead<AgentRun>(context, entry && entry.id !== run.id ? "/api/v1/me/agent-runs/" + id(entry.id) : undefined, true);
   const current = selectedID === run.id ? run :
     graph && entry && linked.data && matchesRun(graph, entry, linked.data) ? linked.data : undefined;
@@ -244,7 +245,7 @@ export function TraceDialog({ run, context = standalone, graph: supplied, files,
       </header>
       {trace ? <TraceBoard key={selectedID} context={context} trace={trace} files={shared ?? selectedFiles} query={query} opened={opened} setOpened={setOpened}
         clearSearch={() => setQuery("")} inspect={inspect} run={current} inSelector={!!overview}
-        memberLabel={selectedID === run.id && memberLabel !== entry?.member_name ? memberLabel : undefined} /> :
+        memberLabel={overview && label === entry?.member_name ? undefined : label} /> :
         !graph && (relations.error || response) ? <p role="alert" className="trace-empty">本轮追踪不可用，无法核对来源或查看权限。</p> :
         linked.error || linked.data ? <p role="alert" className="trace-empty">无法查看该轮步骤，请返回协作全程。</p> :
           <p className="trace-empty" role="status">正在读取本轮步骤…</p>}
