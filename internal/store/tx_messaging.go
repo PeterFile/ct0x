@@ -173,6 +173,23 @@ func (r repository) Message(s domain.Scope, id domain.ID) (domain.Message, error
 	return readOne(r, scanMessage, messageSelect+` WHERE m.project_id=? AND m.channel_id=? AND m.id=?`, s.ProjectID, s.ChannelID, id)
 }
 
+func (r repository) MessagesByID(s domain.Scope, ids []domain.ID) (map[domain.ID]domain.Message, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := readList(r, scanMessage, `SELECT `+messageColumns+`
+		FROM json_each(?) requested CROSS JOIN messages m ON m.id=requested.value
+		WHERE m.project_id=? AND m.channel_id=?`, jsonArray(ids), s.ProjectID, s.ChannelID)
+	if err != nil {
+		return nil, err
+	}
+	messages := make(map[domain.ID]domain.Message, len(rows))
+	for _, message := range rows {
+		messages[message.ID] = message
+	}
+	return messages, nil
+}
+
 func (r repository) PrivateDiscussionReplies(scope domain.Scope, invitation domain.ID) ([]domain.Message, error) {
 	return readList(r, scanMessage, messageSelect+` JOIN channel_discussion_events e
 		ON e.message_id=m.id AND e.project_id=m.project_id AND e.channel_id=m.channel_id
