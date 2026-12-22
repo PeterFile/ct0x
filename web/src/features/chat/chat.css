@@ -183,6 +183,10 @@
 .notice-details summary { width: fit-content; cursor: pointer; color: var(--color-muted); }
 .notice-details summary:hover { color: var(--color-heading); }
 .notice-details p { white-space: pre-wrap; margin-block: 4px; }
+.question-original > summary { line-height: 24px; }
+@media (pointer: coarse) {
+  .question-original > summary { line-height: 44px; }
+}
 .experience-notice {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -459,7 +463,8 @@
 .message-reroute [role=alert] { color: var(--color-danger); }
 .message-reroute .button-row button { min-height: 32px; }
 
-.message-footer, .message-buttons { display: contents; }
+.message-footer { display: contents; }
+.message-buttons { display: flex; align-items: center; gap: 2px; }
 .message > :is(.avatar-art, .member-avatar-menu, time, .member-notice-mark) { grid-area: 2 / 1; }
 .message > .message-quote { grid-row: 1; }
 .message > .message-body { grid-area: 2 / 2; }
@@ -536,11 +541,31 @@
 }
 .message-actions .reply-trace:hover:not(:disabled) {
   background: var(--color-hover-strong);
-  border-color: transparent;
-  border-right: var(--border-strong);
   color: var(--color-heading);
 }
 .message-actions .reply-trace:focus-visible { background: var(--color-selected-strong); color: var(--color-heading); }
+.message-actions > .reply-progress:has(> .deferred-dialog) .reply-trace {
+  border-right: 0;
+  border-radius: var(--radius-sm);
+  margin-right: 0;
+}
+@container chat (width <= 23rem) {
+  .message-actions .reply-trace {
+    column-gap: 2px;
+    padding-inline: 1px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    margin: 0;
+  }
+}
+@container chat (width >= 38rem) {
+  .message-actions > .reply-progress:has(> .deferred-dialog) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: var(--space-2);
+  }
+}
 :is(.message-actions, .message-buttons) > span { margin-inline: 8px; font-size: var(--text-meta); color: var(--color-secondary); }
 .message-latest {
   display: flex;

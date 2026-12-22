@@ -451,12 +451,12 @@ func TestPeerDiscussionKeepsPrivateInputSeparate(t *testing.T) {
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	version := takeBudgetedDiscussionRuns(t, ready, f.scope, a)[a.ID]
+	version := takeDispatchedDiscussionRuns(t, f, ready, a)[a.ID]
 	if !strings.Contains(version.request.Prompt, first.Message.Content) || strings.Contains(version.request.Prompt, private.Message.Content) {
 		t.Fatal("私下讨论合入了普通问题")
 	}
 	version.finish <- "当前为第二版。"
-	open := takeBudgetedDiscussionRuns(t, ready, f.scope, a)[a.ID]
+	open := takeDispatchedDiscussionRuns(t, f, ready, a)[a.ID]
 	driver.active.Store(&open.request)
 	extra := f.message(t, domain.MessageInput{SteerTurnID: open.id.TurnID, Content: "也要考虑兼容性。"}, key("extra"))
 	waitFor(t, func() bool {
@@ -465,13 +465,13 @@ func TestPeerDiscussionKeepsPrivateInputSeparate(t *testing.T) {
 	})
 	invite := mustBudgetedDiscussionPost(t, f, open, "invite", "新协议可能不接受旧版消息。", b.ID)
 	open.finish <- "已告知评审。"
-	runs := takeBudgetedDiscussionRuns(t, ready, f.scope, a, b)
+	runs := takeDispatchedDiscussionRuns(t, f, ready, a, b)
 	if len(driver.inbox) != 0 || !strings.Contains(runs[a.ID].request.Prompt, extra.Message.Content) {
 		t.Fatal("追加输入应独立排队，不能拼入私聊")
 	}
 	runs[a.ID].finish <- "兼容性会单独核对。"
 	runs[b.ID].finish <- "新版本已经支持旧格式。"
-	last := takeBudgetedDiscussionRuns(t, ready, f.scope, a)[a.ID]
+	last := takeDispatchedDiscussionRuns(t, f, ready, a)[a.ID]
 	last.finish <- "确认兼容，可升级。"
 	awaitBudgetedDiscussionLedger(t, f, invite.Message, 1)
 	history, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{})
