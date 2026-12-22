@@ -47,7 +47,8 @@ func runFixture() int {
 		_ = out.Encode(map[string]any{"version": 1, "status": "succeeded", "text": text})
 		return 0
 	}
-	if header.Method != "initialize" || !reply(header.ID, map[string]int{"protocolVersion": 1}) || !scanner.Scan() {
+	init := map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]bool{"loadSession": true}}
+	if header.Method != "initialize" || !reply(header.ID, init) || !scanner.Scan() {
 		return 90
 	}
 	var session struct {
@@ -55,16 +56,30 @@ func runFixture() int {
 		ID     int
 		Params struct {
 			CWD        string
+			SessionID  string `json:"sessionId"`
 			MCPServers []json.RawMessage
 		}
 	}
-	if json.Unmarshal(scanner.Bytes(), &session) != nil || session.Method != "session/new" || len(session.Params.MCPServers) != 0 {
+	if json.Unmarshal(scanner.Bytes(), &session) != nil || len(session.Params.MCPServers) != 0 {
 		return 91
 	}
 	if cwd, err := os.Getwd(); err != nil || cwd != session.Params.CWD {
 		return 92
 	}
-	if !reply(session.ID, map[string]string{"sessionId": "local-fixture"}) || !scanner.Scan() {
+	loaded := session.Method == "session/load" && session.Params.SessionID == "local-fixture"
+	if loaded {
+		_ = out.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
+			"sessionId": "local-fixture", "update": map[string]any{
+				"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": "history"},
+			},
+		}})
+		if !reply(session.ID, struct{}{}) {
+			return 93
+		}
+	} else if session.Method != "session/new" || session.Params.SessionID != "" || !reply(session.ID, map[string]string{"sessionId": "local-fixture"}) {
+		return 93
+	}
+	if !scanner.Scan() {
 		return 93
 	}
 	var prompt struct {
@@ -75,11 +90,20 @@ func runFixture() int {
 			Prompt    []struct{ Text string }
 		}
 	}
-	if json.Unmarshal(scanner.Bytes(), &prompt) != nil || prompt.Method != "session/prompt" ||
-		prompt.Params.SessionID != "local-fixture" || len(prompt.Params.Prompt) == 0 || len(prompt.Params.Prompt) > 2 {
+	if json.Unmarshal(scanner.Bytes(), &prompt) != nil || prompt.Params.SessionID != "local-fixture" {
+		return 94
+	}
+	if loaded && prompt.Method == "_workspace/compact" && len(prompt.Params.Prompt) == 0 {
+		_ = reply(prompt.ID, map[string]string{"sessionId": prompt.Params.SessionID, "status": "completed"})
+		return 0
+	}
+	if prompt.Method != "session/prompt" || len(prompt.Params.Prompt) == 0 || len(prompt.Params.Prompt) > 2 {
 		return 94
 	}
 	text, err := exerciseOfflineFixture(prompt.Params.Prompt[len(prompt.Params.Prompt)-1].Text)
+	if loaded {
+		text = "continued " + text
+	}
 	stop := "end_turn"
 	if err != nil {
 		text, stop = err.Error(), "refusal"

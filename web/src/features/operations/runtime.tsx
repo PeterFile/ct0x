@@ -9,7 +9,7 @@ import { Icon, type IconName } from "../../Icon";
 import type { StatusTone } from "../../ui/format";
 import type {
   AgentRun, Attempt, DiscoveredAgent, NativeReconcileReview, ProcessIdentity,
-  ProviderBinary, ProviderInstallations, ProviderStatus, ReconcileInput, ReconcileResult, RunActivity, UnknownAttempt,
+  ProviderBinary, ProviderInstallations, ProviderStatus, ReconcileInput, ReconcileResult, UnknownAttempt,
 } from "../../api/types";
 import {
   badgeTone, Check, Data, Facts, failure, Form, id, projectPath, query, RecordView, scopedQuery,
@@ -24,7 +24,7 @@ import { SessionDirectory, SessionOverview, sessionLogsPath, type SessionLog } f
 import { RunMessageLinks } from "./RunMessageLinks";
 import { RunFiles, useRunFiles } from "../changes/RunFiles";
 import { hasRelations, measuredRun, type RunTrace } from "../trace/models";
-import { publicTool } from "../../api/liveActivity";
+import { RunTimeline } from "./RunTimeline";
 import { checkReconcileReceipt, ReconcileMismatch } from "../../api/client";
 
 type ViewProps = { context: PanelContext; write: Write };
@@ -461,86 +461,8 @@ function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onS
       ["运行 ID", run.id], ["成员 ID", run.member_id], ["项目 ID", run.project_id], ["频道 ID", run.channel_id],
       ["会话 ID", run.session_id], ["任务 ID", run.task_id], ["任务执行 ID", run.attempt?.id],
     ]} />
-    <h4 ref={timeline} tabIndex={-1}>运行时间线</h4>
-    {!!run.active_tools?.length && <p>操作状态截至最近一次读取运行详情时。</p>}
-    {run.receipt?.tools_cropped && <p>操作较多，仅保留前 {run.receipt.tools?.length} 项记录。</p>}
-    <RunTimeline run={run} context={context} />
+    <RunTimeline run={run} context={context} heading={timeline} />
     <RunUsage run={run} heading={usage} />
-  </>;
-}
-
-type TimelineEntry = { id: string; title: string; at?: string; state?: string; stateKey?: string; content?: ReactNode; evidence?: ReactNode };
-
-function timelineTime(at?: string) {
-  if (!at) return "\uffff";
-  const [seconds, fraction = ""] = at.slice(0, -1).split(".");
-  return `${seconds}.${fraction.padEnd(9, "0")}`;
-}
-
-const nativeActions = { read: "读取文件", write: "写入文件", edit: "编辑文件", command: "运行命令", connector: "调用连接器", tool: "调用工具" };
-const toolStates = { pending: "等待执行", running: "进行中", succeeded: "操作成功", failed: "操作失败" };
-
-function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext }) {
-  const [cursors, setCursors] = useState<string[]>([]);
-  const before = cursors.at(-1);
-  const earlier = useRead<RunActivity>(context, before ? query(`${runsPath}/${id(run.id)}/activity`, { before, limit: "200" }) : undefined);
-  const activity = before ? earlier.data : run;
-  const next = activity?.activity_next_cursor;
-  const entries: TimelineEntry[] = [{ id: "created", title: "运行已登记", at: run.created_at }];
-  if (run.trigger) entries.push({ id: "trigger", title: "触发消息", at: run.trigger.created_at, content: run.trigger.content });
-  if (run.accepted_at) entries.push({ id: "accepted", title: "执行器已接受输入", at: run.accepted_at });
-  if (run.cancel_requested_at) entries.push({ id: "cancel", title: "已请求取消", at: run.cancel_requested_at });
-  for (const message of [...(activity?.messages ?? [])].reverse()) {
-    entries.push({ id: message.id, title: "成员发言", at: message.created_at, content: message.content });
-  }
-  for (const raw of run.receipt?.tools ?? run.active_tools ?? []) {
-    const tool = publicTool(raw);
-    const platform = tool.source === "platform";
-    const title = platform ? tool.name : nativeActions[tool.kind];
-    entries.push({ id: "tool-" + tool.index, title: title ?? "调用工具", at: raw.pending_at ?? raw.started_at ?? raw.finished_at,
-      state: raw.uncertain ? "结果待核对" : toolStates[tool.state],
-      stateKey: raw.uncertain ? "uncertain" : tool.state,
-      content: tool.summary,
-      evidence: <Facts rows={[
-        ["来源", platform ? "平台协作" : "原生工具"], ["调用序号", tool.index], ["工具标识", <code>{platform ? tool.operation : raw.name}</code>],
-      ]} /> });
-  }
-  if (run.public_explanation) entries.push({ id: "explanation", title: "可公开说明", at: run.public_explanation_at, content: run.public_explanation });
-  if (run.reply) entries.push({ id: "reply", title: "已发送答复", at: run.reply.created_at, content: run.reply.content });
-  if (run.receipt) entries.push({ id: "receipt", title: "执行回执", at: run.receipt.finished_at,
-    state: runStates[run.receipt.state], stateKey: run.receipt.state,
-    content: run.receipt.text && run.receipt.text !== run.reply?.content ? <pre>{run.receipt.text}</pre> : undefined });
-  if (run.reconciliation) {
-    const modeLabel = run.reconciliation.mode === "secondary_write_hash_confirmed" ? "二级对账 · 核对原生执行变更" : "一级对账 · 核验进程";
-    entries.push({
-      id: "reconciled", title: "执行对账", at: run.reconciliation.created_at, state: runStates[run.state], stateKey: run.state, content: run.reason,
-      evidence: <Facts rows={[
-        ["审计 ID", <code>{run.reconciliation.audit_id}</code>], ["对账方式", modeLabel],
-        ["PID", run.reconciliation.process.pid], ["PGID", run.reconciliation.process.pgid],
-        ["Boot ID", <code>{run.reconciliation.process.boot_id}</code>],
-      ]} />,
-    });
-  } else if (run.state === "aborted_after_crash") {
-    entries.push({ id: "recovery", title: "重启恢复（未启动）", at: run.updated_at, state: runStates[run.state], stateKey: run.state, content: run.reason });
-  }
-  entries.sort((a, b) => timelineTime(a.at).localeCompare(timelineTime(b.at)));
-  return <>
-    {(before || next) && <div className="button-row">
-      {before && <button type="button" onClick={() => setCursors(previous => previous.slice(0, -1))}>较新的活动</button>}
-      {next && <button type="button" onClick={() => setCursors(previous => [...previous, next])}>更早的活动</button>}
-    </div>}
-    <Data data={activity} error={earlier.error}>
-      <ol aria-label="运行时间线" className="ops-timeline">
-        {entries.map(entry => <li key={entry.id}>
-          <div className="ops-timeline-meta">
-            {entry.at && Number.isFinite(Date.parse(entry.at)) ? timestamp(entry.at, "未记录时间") : <small>未记录时间</small>}
-            {entry.state && <small className="ui-badge" data-state={entry.stateKey} data-tone={badgeTone(entry.stateKey)}>{entry.state}</small>}
-          </div>
-          {entry.evidence ? <details><summary>{entry.title}</summary>{entry.evidence}</details> : <strong>{entry.title}</strong>}
-          {typeof entry.content === "string" ? <p>{entry.content}</p> : entry.content}
-        </li>)}
-      </ol>
-    </Data>
   </>;
 }
 

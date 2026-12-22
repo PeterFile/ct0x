@@ -379,6 +379,7 @@ type Transaction interface {
 	InsertSkill(SkillSnapshot) error
 	SkillSourceLatest(Scope, SkillSource, string) (ID, time.Time, error)
 	TouchSkill(Scope, ID, time.Time) error
+	MarkUndeclaredNativeSkillsMissing([]string) ([]ID, error)
 	ReconcileSkillSources(ID, SkillSource, string, []string, []string) ([]SkillSourceChange, error)
 	BindSkill(ID, ID, time.Time) error
 	InsertExplanation(Scope, ID, string, RunExplanation) error

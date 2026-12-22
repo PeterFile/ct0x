@@ -62,31 +62,33 @@ type accountAuthChecker interface {
 	AccountAuthPresent(context.Context, string, string) bool
 }
 
+func (s *Service) registeredSpec(id string) domain.DriverSpec {
+	if catalog, ok := s.provider.(domain.DriverCatalog); ok {
+		if spec, found := catalog.Spec(id); found {
+			return spec
+		}
+	}
+	return domain.DriverSpec{}
+}
+
+func (s *Service) accountSpec(id string) *domain.AccountSpec {
+	spec := s.registeredSpec(id)
+	if !spec.Capabilities.Accounts {
+		return nil
+	}
+	return spec.AccountSpec
+}
+
 func (s *Service) accountStatus(ctx context.Context, a domain.ProviderAccount) domain.ProviderAccountStatus {
 	status := domain.ProviderAccountStatus{ProviderAccount: a}
+	spec := s.accountSpec(a.ProviderID)
 	home := domain.AccountHome(s.cfg.DataDir, a.ID)
-	if home == "" || strings.IndexFunc(home, unicode.IsControl) >= 0 || !privateAccountDir(filepath.Dir(home)) || !privateAccountDir(home) {
+	if spec == nil || home == "" || strings.IndexFunc(home, unicode.IsControl) >= 0 || !privateAccountDir(filepath.Dir(home)) || !privateAccountDir(home) {
 		return status
 	}
-	credential := "auth.json"
-	var login string
-	switch a.ProviderID {
-	case "codex":
-		login = `CODEX_HOME="$PWD" codex -c 'cli_auth_credentials_store="file"' login`
-	case "pi":
-		login = `PI_CODING_AGENT_DIR="$PWD" pi`
-	case "claude":
-		credential = ".credentials.json"
-		login = `CLAUDE_CONFIG_DIR="$PWD" claude auth login`
-	default:
-		return status
-	}
-	status.LoginCommand = `(cd '` + strings.ReplaceAll(home, "'", `'\''`) + `' && env -i PATH="$PATH" TERM="$TERM" HOME="$PWD" ` + login + ")"
+	status.LoginCommand = `(cd '` + strings.ReplaceAll(home, "'", `'\''`) + `' && env -i PATH="$PATH" TERM="$TERM" HOME="$PWD" ` + spec.LoginCommandTemplate + ")"
 	if probe, ok := s.provider.(accountAuthChecker); ok {
 		status.AuthPresent = probe.AccountAuthPresent(ctx, a.ProviderID, home)
-	} else {
-		info, err := os.Lstat(filepath.Join(home, credential))
-		status.AuthPresent = err == nil && info.Mode().IsRegular() && info.Size() > 0
 	}
 	return status
 }
@@ -149,9 +151,7 @@ func orderAccounts(tx domain.Transaction, peers []domain.ProviderAccount, positi
 
 func (s *Service) CreateProviderAccount(ctx context.Context, in domain.ProviderAccountInput, m domain.Mutation) (domain.ProviderAccountStatus, error) {
 	account, err := mutate(ctx, s, "create_provider_account", domain.LocalUser, domain.ID(in.ProviderID), m, func(tx domain.Transaction, events *[]domain.Event) (domain.ProviderAccount, error) {
-		switch in.ProviderID {
-		case "codex", "pi", "claude":
-		default:
+		if s.accountSpec(in.ProviderID) == nil {
 			return domain.ProviderAccount{}, domain.Invalid
 		}
 		a := domain.ProviderAccount{ID: newID(), ProviderID: in.ProviderID, Label: strings.TrimSpace(in.Label), Revision: 1, AuthRevision: 1}
@@ -171,8 +171,11 @@ func (s *Service) CreateProviderAccount(ctx context.Context, in domain.ProviderA
 	return s.accountStatus(ctx, account), nil
 }
 
-func currentProviderAccount(tx domain.Transaction, id domain.ID, revision int64) (domain.ProviderAccount, error) {
+func (s *Service) currentProviderAccount(tx domain.Transaction, id domain.ID, revision int64) (domain.ProviderAccount, error) {
 	a, err := tx.ProviderAccount(id)
+	if err == nil && s.accountSpec(a.ProviderID) == nil {
+		return domain.ProviderAccount{}, domain.Problem{Code: domain.PreconditionFailed, Message: "服务商当前不支持账号管理，已保存的账号仅供查看"}
+	}
 	if err == nil && a.Revision != revision {
 		return domain.ProviderAccount{}, domain.Problem{Code: domain.PreconditionFailed, Message: "账号设置有更新，请刷新后重试"}
 	}
@@ -186,7 +189,7 @@ func (s *Service) UpdateProviderAccount(ctx context.Context, id domain.ID, in do
 		authenticated = err == nil && a.Revision == in.Revision && s.accountStatus(ctx, a).AuthPresent
 	}
 	account, err := mutate(ctx, s, "update_provider_account", domain.LocalUser, id, m, func(tx domain.Transaction, events *[]domain.Event) (domain.ProviderAccount, error) {
-		a, err := currentProviderAccount(tx, id, in.Revision)
+		a, err := s.currentProviderAccount(tx, id, in.Revision)
 		if err != nil {
 			return a, err
 		}
@@ -229,7 +232,7 @@ func (s *Service) UpdateProviderAccount(ctx context.Context, id domain.ID, in do
 
 func (s *Service) RemoveProviderAccount(ctx context.Context, id domain.ID, revision int64, m domain.Mutation) (domain.ProviderAccount, error) {
 	return mutate(ctx, s, "remove_provider_account", domain.LocalUser, id, m, func(tx domain.Transaction, events *[]domain.Event) (domain.ProviderAccount, error) {
-		a, err := currentProviderAccount(tx, id, revision)
+		a, err := s.currentProviderAccount(tx, id, revision)
 		if err != nil {
 			return a, err
 		}

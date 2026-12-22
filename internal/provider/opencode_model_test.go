@@ -167,13 +167,10 @@ func TestOpenCodeACPExpectedVersionHandshake(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer w.close()
-			conn := acpConnection{
-				w: w, cancel: make(chan struct{}),
-				openCodeModel: modelID, expectedVersion: tc.expectedVersion,
-				accept:   func() error { return nil },
-				activity: &activitySink{cwd: cmd.Dir, event: func(domain.ProviderEvent) error { return nil }},
-			}
-			result, err := conn.run(domain.RunRequest{CWD: cmd.Dir, Prompt: "hello"}, nil)
+			req := domain.RunRequest{CWD: cmd.Dir, Prompt: "hello"}
+			spec := openCodeACPSpec(modelID, tc.expectedVersion)
+			conn := newACPDriver(spec, w, t.Context().Done(), req, &activitySink{cwd: cmd.Dir}, &domain.ExecutionReceipt{}, nil)
+			result, err := conn.run(req, nil)
 			if result.state != tc.wantState || (tc.wantState == domain.RunSucceeded) != (err == nil) {
 				t.Fatalf("got state=%q err=%v, want state=%q", result.state, err, tc.wantState)
 			}

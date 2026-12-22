@@ -17,7 +17,7 @@ func acpParentMetadata(raw json.RawMessage) bool {
 	return fields.UnmarshalJSON(raw) == nil && child == nil
 }
 
-func (a *acpConnection) observeModelConfig(raw json.RawMessage) {
+func (a *acpDriver) observeModelConfig(raw json.RawMessage) {
 	options, _ := readACPConfig(raw, false)
 	model := selectACPConfig(options, "model").current
 	if a.model != model {
@@ -26,7 +26,7 @@ func (a *acpConnection) observeModelConfig(raw json.RawMessage) {
 	}
 }
 
-func (a *acpConnection) observeContextWindow(raw json.RawMessage) {
+func (a *acpDriver) observeContextWindow(raw json.RawMessage) {
 	a.contextWindow = nil
 	if a.model == "" || strings.TrimSpace(a.model) != a.model {
 		return
