@@ -233,8 +233,8 @@ func TestSubareaPauseNeedsExecutionEvidence(t *testing.T) {
 	setChatDefault(t, f, admin.ID, "default")
 	var signals atomic.Int32
 	var ownerClaim atomic.Value
-	f.p.cancelRun = func(id domain.ProcessIdentity, claim string) error {
-		if id != process || claim == "" || claim != ownerClaim.Load() {
+	f.p.cancelRun = func(providerID string, id domain.ProcessIdentity, claim string) error {
+		if providerID != "test" || id != process || claim == "" || claim != ownerClaim.Load() {
 			t.Error("暂停未命中任务的当前执行")
 		}
 		signals.Add(1)

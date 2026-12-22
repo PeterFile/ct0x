@@ -55,11 +55,9 @@ func fixtureProvider(t *testing.T, id, path string, env []string, transport, mod
 		mode == "trailing-missing-message-content" || mode == "telemetry" || mode == "prompt-cache-meta" {
 		d.Version = "1.0.0"
 	}
-	base := struct{ domain.Provider }{New(nil, t.TempDir())}
-	p, err := NewRegistry(base, d)
-	if err != nil {
-		t.Fatal(err)
-	}
+	p := NewDriverRegistry()
+	addTestAdapter(t, p, d)
+	t.Cleanup(func() { _ = p.Close() })
 	return p
 }
 

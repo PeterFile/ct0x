@@ -5,7 +5,7 @@ async page => {
     if (new URL(request.url()).pathname === "/api/v1/providers/directory") directoryRequests++;
   });
   await page.route("**/api/v1/providers/discovered", route => route.fulfill({ json: [
-    { id: "codex", name: "Codex", installed: true, path: "/bin/codex" },
+    { id: "codex", name: "Codex", description: "ChatGPT 编程助手", installed: true, path: "/bin/codex" },
     { id: "local-demo", name: "本机示例", installed: true, path: "/usr/bin/local-demo" },
   ] }));
   await page.setViewportSize({ width: 1380, height: 900 });

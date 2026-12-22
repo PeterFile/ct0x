@@ -2,7 +2,6 @@ package provider
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
@@ -147,7 +146,7 @@ func (c claudeHostConfig) stageLinks(rtDir string) (homeDir, configDir, tmpDir s
 	return homeDir, configDir, tmpDir, nil
 }
 
-func (p *Provider) probeClaude(ctx context.Context, path string, binding *executableBinding, s *domain.ProviderStatus) {
+func (p *claudeDriver) probeClaude(ctx context.Context, path string, binding *executableBinding, s *domain.ProviderStatus) {
 	root, err := os.MkdirTemp("", "aw-claude-probe-")
 	if err != nil {
 		s.Evidence = "无法创建独立探测目录"
@@ -368,13 +367,13 @@ func runClaudeCapture(ctx context.Context, launch claudeSandboxLaunch) ([]byte, 
 	return data, readErr
 }
 
-func (p *Provider) isClaudeCacheKeyRejected(endpoint string) bool {
+func (p *claudeDriver) isClaudeCacheKeyRejected(endpoint string) bool {
 	p.claudeCacheMu.Lock()
 	defer p.claudeCacheMu.Unlock()
 	return p.claudeCacheKeyRejected[endpoint]
 }
 
-func (p *Provider) markClaudeCacheKeyRejected(endpoint string) {
+func (p *claudeDriver) markClaudeCacheKeyRejected(endpoint string) {
 	p.claudeCacheMu.Lock()
 	defer p.claudeCacheMu.Unlock()
 	if p.claudeCacheKeyRejected == nil {
@@ -383,7 +382,7 @@ func (p *Provider) markClaudeCacheKeyRejected(endpoint string) {
 	p.claudeCacheKeyRejected[endpoint] = true
 }
 
-func (p *Provider) executeClaude(ctx context.Context, selection domain.ProviderSelection, binding *executableBinding, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (domain.ExecutionReceipt, error) {
+func (p *claudeDriver) executeCLI(ctx context.Context, selection domain.ProviderSelection, binding *executableBinding, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (domain.ExecutionReceipt, error) {
 	r := domain.ExecutionReceipt{State: domain.RunNotStarted}
 	if compact {
 		r.Reason = "Claude Code 不支持独立会话压缩"
@@ -413,7 +412,7 @@ func (p *Provider) executeClaude(ctx context.Context, selection domain.ProviderS
 	return receipt, err
 }
 
-func (p *Provider) runClaudeOnce(ctx context.Context, selection domain.ProviderSelection, binding *executableBinding, req domain.RunRequest, event func(domain.ProviderEvent) error, useCacheKey bool) (domain.ExecutionReceipt, bool, error) {
+func (p *claudeDriver) runClaudeOnce(ctx context.Context, selection domain.ProviderSelection, binding *executableBinding, req domain.RunRequest, event func(domain.ProviderEvent) error, useCacheKey bool) (domain.ExecutionReceipt, bool, error) {
 	r := domain.ExecutionReceipt{State: domain.RunNotStarted}
 	workDir, err := filepath.EvalSymlinks(req.CWD)
 	if err != nil {
@@ -496,39 +495,8 @@ func (p *Provider) runClaudeOnce(ctx context.Context, selection domain.ProviderS
 		cmd.Env = append(cmd.Env, "CLAUDE_CODE_EXTRA_BODY="+string(extra))
 	}
 
-	execRun := &adapterExecution{claim: sha256.Sum256([]byte(req.ClaimToken)), cancel: make(chan struct{})}
-	w, err := startWire(ctx, cmd, binding.launchGate(func(e domain.ProviderEvent) error {
-		id := *e.Process
-		p.runMu.Lock()
-		if p.closed {
-			p.runMu.Unlock()
-			return domain.Unavailable
-		}
-		r.Process = id
-		p.managedRuns[id] = execRun
-		p.runMu.Unlock()
-		if event != nil {
-			if err := event(domain.ProviderEvent{Process: &id, Selection: selection}); err != nil {
-				return err
-			}
-		}
-		if cancelRequested(execRun.cancel) {
-			return errAdapterCancelRequested
-		}
-		return binding.check()
-	}))
-	forgetRun := func() {
-		if r.Process.PID == 0 {
-			return
-		}
-		p.runMu.Lock()
-		if p.managedRuns[r.Process] == execRun {
-			delete(p.managedRuns, r.Process)
-		}
-		p.runMu.Unlock()
-	}
+	w, execRun, err := p.startManaged(ctx, cmd, binding, req.ClaimToken, event, &r)
 	if err != nil {
-		forgetRun()
 		if errors.Is(err, errAdapterCancelRequested) {
 			now := time.Now().UTC()
 			r.State, r.FinishedAt = domain.RunAborted, &now
@@ -563,7 +531,7 @@ func (p *Provider) runClaudeOnce(ctx context.Context, selection domain.ProviderS
 		exitCode, absent, _ := w.finish(nil)
 
 		if absent {
-			forgetRun()
+			p.forget(r.Process, execRun)
 			if errors.Is(err, errAdapterCancelRequested) {
 				now := time.Now().UTC()
 				r.State, r.FinishedAt = domain.RunAborted, &now
@@ -582,7 +550,7 @@ func (p *Provider) runClaudeOnce(ctx context.Context, selection domain.ProviderS
 	exitCode, absent, _ := w.finish(nil)
 
 	if absent {
-		forgetRun()
+		p.forget(r.Process, execRun)
 	} else {
 		cleanRuntime = false
 	}

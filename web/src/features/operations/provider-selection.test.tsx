@@ -3,16 +3,16 @@ import { expect, it, vi } from "vitest";
 import type {
   DiscoveredAgent, PiModel, ProviderBinary, ProviderInstallations, ProviderStatus,
 } from "../../api/types";
+import { providerStatus } from "../../test/provider";
 import { formatDateTime } from "../../ui/format";
 import { pendingWrites, request as apiRequest } from "../../api/client";
 import OperationsPanel from ".";
 import type { ApiRequest } from "./shared";
 
 const codex: ProviderStatus = {
-  id: "codex", name: "Codex", install: "installed", account: "logged_in", connectivity: "unchecked",
-  path: "/local/codex", version: "0.173.0", transport: "app-server", trust: "trusted_local",
-  mcp_tool_route: true,
-  capabilities: { resume: false, append_input: false, mcp: false, compact: false, usage: false, sandbox: false },
+  ...providerStatus, id: "codex", display_name: "Codex", install: "installed", account: "logged_in",
+  path: "/local/codex", version: "0.173.0", transport: "app-server", mcp_tool_route: true,
+  capabilities: { ...providerStatus.capabilities, binary_selection: true, mcp_tool_route: true },
   evidence: "Codex 本地 App Server 已握手，模型服务未探测", checked_at: "2026-12-02T00:00:00Z",
 };
 
@@ -33,13 +33,46 @@ it("安装候选接口成功返回空列表时仍显示 Registry 的服务商", 
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
   await open("Codex");
-  const card = within((await screen.findByRole("heading", { name: codex.name })).closest("article")!);
+  const card = within((await screen.findByRole("heading", { name: codex.display_name })).closest("article")!);
   expect(card.getByText("已安装")).toBeVisible();
   expect(card.getByText("已登录")).toBeVisible();
   expect(card.getByText("未检测")).toBeVisible();
   expect(card.queryByText("模型连通性事件")).toBeNull();
   expect(card.queryByRole("combobox")).toBeNull();
   expect(screen.queryByText("没有服务商检测记录。")).toBeNull();
+});
+
+it("新驱动按登记别名搜索并使用默认图标，能力声明不能替代检测回执", async () => {
+  const driver: ProviderStatus = {
+    ...providerStatus, id: "custom", display_name: "本机校对", search_aliases: ["editor", "Atlas"], install: "installed",
+    capabilities: { ...providerStatus.capabilities, resume: true, compact: true, mcp_tool_route: true, binary_selection: true },
+  };
+  const request = async (path: string) => {
+    if (path === "/api/v1/providers") return [driver, codex];
+    if (path.endsWith("/candidates")) return [{ id: driver.id, name: "安装候选", candidates: [] }];
+    if (path.endsWith("/discovered")) return [{ id: driver.id, name: "本地程序", description: "文本工具", installed: true }];
+    throw new Error(path);
+  };
+  render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  await screen.findByRole("button", { name: /^Codex/ });
+  const search = screen.getByRole("searchbox");
+  for (const value of ["文本工具", "安装候选", "atlas"]) {
+    fireEvent.change(search, { target: { value } });
+    expect(await screen.findByRole("button", { name: /^本机校对/ })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Codex/ })).toBeNull();
+  }
+  const row = screen.getByRole("button", { name: /^本机校对/ });
+  expect(row.querySelector(".ops-provider-icon svg")).toBeVisible();
+  expect(row.querySelector("img")).toBeNull();
+  fireEvent.click(row);
+  const heading = detail().getByRole("heading", { name: "本机校对" });
+  expect(heading.querySelector("svg")).toBeVisible();
+  expect(heading.querySelector("img")).toBeNull();
+  expect(detail().getByRole("combobox", { name: "本机校对 版本与路径" })).toBeVisible();
+  fireEvent.click(detail().getByText("检测详情与回执"));
+  expect(detail().queryByRole("list", { name: "支持" })).toBeNull();
+  const unverified = within(detail().getByRole("list", { name: "未证实支持" }));
+  for (const label of ["继续会话", "压缩", "MCP"]) expect(unverified.getByText(label)).toBeVisible();
 });
 
 it.each([
@@ -53,25 +86,25 @@ it.each([
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
   await open("Codex");
-  const card = within((await screen.findByRole("heading", { name: codex.name })).closest("article")!);
+  const card = within((await screen.findByRole("heading", { name: codex.display_name })).closest("article")!);
   expect(card.getByText("安装").nextElementSibling).toHaveTextContent(label);
 });
 
 it("原生候选与仅发现记录并存时显示已注册的适配器及其运行证据", async () => {
-  const pi: ProviderStatus = { ...codex, id: "pi", name: "Pi", path: "/local/pi", version: "1.5.2", transport: "rpc" };
+  const pi: ProviderStatus = { ...codex, id: "pi", display_name: "Pi", path: "/local/pi", version: "1.5.2", transport: "rpc" };
   const acp: ProviderStatus = {
-    ...codex, id: "offline-acp", name: "offline-acp", path: "/local/acp", version: "1.0.0", transport: "acp",
-    account: "not_required", connectivity: "available", capabilities: { ...codex.capabilities, mcp: true },
+    ...codex, id: "offline-acp", display_name: "offline-acp", path: "/local/acp", version: "1.0.0", transport: "acp",
+    account: "not_required", connectivity: "available", observed_capabilities: { ...codex.observed_capabilities, mcp: true },
     connectivity_evidence: { outcome: "model_response", observed_at: "2026-12-02T00:05:30Z" },
     evidence: "控制器登记的离线版本",
   };
   const command: ProviderStatus = {
-    ...acp, id: "claude", name: "claude", path: "/local/offline-command", transport: "non-interactive",
-    account: "unknown", capabilities: codex.capabilities,
+    ...acp, id: "claude", display_name: "Claude Code", path: "/local/offline-command", transport: "non-interactive",
+    account: "unknown", observed_capabilities: codex.observed_capabilities,
   };
   const groups: ProviderInstallations[] = [
-    { id: pi.id, name: pi.name, candidates: [] },
-    { id: codex.id, name: codex.name, candidates: [] },
+    { id: pi.id, name: pi.display_name, candidates: [] },
+    { id: codex.id, name: codex.display_name, candidates: [] },
     { id: "gemini", name: "Gemini CLI", discovery_only: true, candidates: [{ path: "/local/gemini", install: "installed" }] },
     { id: "claude", name: "Claude Code", discovery_only: true, candidates: [{ path: "/local/claude", install: "installed" }] },
   ];
@@ -128,13 +161,13 @@ it.each([
   const status: ProviderStatus = { ...codex, connectivity, connectivity_evidence: { outcome, observed_at, resets_at } };
   const request = vi.fn(async (path: string) => {
     if (path === "/api/v1/providers") return [status];
-    if (path === "/api/v1/providers/candidates") return [{ id: codex.id, name: codex.name, candidates: [] }];
+    if (path === "/api/v1/providers/candidates") return [{ id: codex.id, name: codex.display_name, candidates: [] }];
     if (path === "/api/v1/providers/discovered") return [];
     throw new Error(path);
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
   await open("Codex");
-  const card = within((await screen.findByRole("heading", { name: codex.name })).closest("article")!);
+  const card = within((await screen.findByRole("heading", { name: codex.display_name })).closest("article")!);
   expect(await card.findByText(state)).toBeVisible();
   expect(card.getByText("模型连通性事件").nextElementSibling).toHaveTextContent(event);
   if (resets_at) expect(card.getByText("额度重置时间").nextElementSibling).toHaveTextContent(formatDateTime(resets_at));
@@ -160,10 +193,7 @@ it("显示本机运行器的可选版本和路径，并将第三方运行器标�
     candidates: [{ path: "/local/claude", install: "installed" }],
   }];
   const request = vi.fn(async (path: string, options?: Parameters<ApiRequest>[1]) => {
-    if (path === "/api/v1/providers") return [{
-      id: "codex", name: "Codex", install: "installed", account: "unknown", connectivity: "unchecked", capabilities: {},
-      ...active,
-    }];
+    if (path === "/api/v1/providers") return [{ ...codex, ...active, account: "unknown" }];
     if (path === "/api/v1/providers/candidates") return candidates;
     if (path === "/api/v1/providers/codex/selection") {
       candidates[0].choice = options?.body as ProviderBinary;
@@ -265,7 +295,7 @@ it("显示已失效的版本并允许恢复启动参数", async () => {
 });
 
 it("手动连接 Pi 使用厂商和模型 ID，并显示服务端账户状态", async () => {
-  let status: ProviderStatus = { ...codex, name: "Pi", id: "pi", account: "unknown", path: "/local/pi", version: "1.5.2", transport: "rpc" };
+  let status: ProviderStatus = { ...codex, display_name: "Pi", id: "pi", account: "unknown", path: "/local/pi", version: "1.5.2", transport: "rpc" };
   const choice: PiModel = { provider: "offline-vendor", model: "family/offline-one" };
   const path = "/api/v1/providers/pi/connection";
   const request = vi.fn(async (target: string, options?: Parameters<ApiRequest>[1]) => {
@@ -301,7 +331,7 @@ it("Pi 自动登录后显示实际厂商和模型，并允许显式选择", asyn
   const choice: PiModel = { provider: "manual-vendor", model: "family/manual" };
   const path = "/api/v1/providers/pi/connection";
   let status = {
-    ...codex, id: "pi", name: "Pi", path: "/local/pi", version: "1.5.2", transport: "rpc",
+    ...codex, id: "pi", display_name: "Pi", path: "/local/pi", version: "1.5.2", transport: "rpc",
     pi_resolved_model: automatic, pi_account_provider: automatic.provider,
   };
   const request = vi.fn(async (target: string, options?: Parameters<ApiRequest>[1]) => {
@@ -335,7 +365,7 @@ it("Pi 候选保留带斜杠的 ID，切换和恢复自动选择不覆盖最近�
   const first = { provider: "gateway", model: "group/deepseek", local_http: true };
   const second = { provider: "local", model: "folder/group/two" };
   let status: ProviderStatus = {
-    ...codex, id: "pi", name: "Pi", pi_models: [first, second], pi_resolved_model: first, pi_default_model: first,
+    ...codex, id: "pi", display_name: "Pi", pi_models: [first, second], pi_resolved_model: first, pi_default_model: first,
     pi_last_run: { pi_model: second, observed_at: "2026-12-02T00:16:00Z", selection: { id: "pi", path: "/pi", version: "1.5.2", transport: "rpc" } },
     pi_route: { observed_at: "2026-12-02T00:12:00Z", reason: "暂不支持结构化选人" },
   };
@@ -514,8 +544,9 @@ it("按连通和登录优先级各留一个状态，版本不兼容只说一次�
     ["available", "logged_out", "可用"], ["limited", "logged_out", "未登录"],
     ["limited", "logged_in", "受限"], ["unavailable", "logged_in", "不可用"], ["unchecked", "logged_in", "已登录"],
   ];
-  const rows = cases.map(([connectivity, account], i) => ({ ...codex, connectivity, account, name: "工具" + i, id: "tool" + i }));
-  const request = async (path: string) => path === "/api/v1/providers" ? [...rows, { ...codex, install: "incompatible" }] : [];
+  const rows = cases.map(([connectivity, account], i) => ({ ...codex, connectivity, account, display_name: "工具" + i, id: "tool" + i }));
+  const incompatible = { ...codex, search_aliases: ["openai", "chatgpt"], install: "incompatible" };
+  const request = async (path: string) => path === "/api/v1/providers" ? [...rows, incompatible] : [];
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
   const group = await screen.findByRole("region", { name: "已安装的受管 Agent" });
   expect(within(group).getByRole("heading")).toHaveTextContent("已安装的受管 Agent 5");

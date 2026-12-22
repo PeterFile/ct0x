@@ -51,7 +51,7 @@ func TestDarwinInstalledMessageRoute(t *testing.T) {
 	}
 	fixture := darwinModelFixtureReply{proposal: routeFixtureProposal, schemaFields: []string{"supplemental_requirement", "objective_ref"}}
 	runDarwinInstalledModel(t, fixture, mode, func(ctx context.Context, prepare func(context.Context) (routeLaunch, error)) error {
-		router := NewMessageRouter(fixtureCodexMachineModels(prepare))
+		router := NewMessageRouter(fixtureCodexMachineModels(t, prepare))
 		proposal, err := router.ProposeMessageRoute(ctx, fixtureRouteRequest(t))
 		if mode == "unauthorized" {
 			if !errors.Is(err, domain.Unavailable) || proposal.Intent != "" {
@@ -86,13 +86,14 @@ func TestDarwinInstalledCodexRoutePool(t *testing.T) {
 
 		var previous domain.ProcessIdentity
 		for _, marker := range fixture.inputSequence {
-			reply, err := pool.run(ctx, protectedModelRequest{
-				prompt: marker, instructions: "Return a JSON object for this synthetic routing test.",
-				maxOutput: 128,
-				schema:    []byte(`{"type":"object","properties":{"value":{"type":"string"}},"required":["value"],"additionalProperties":false}`),
+			reply, err := pool.run(ctx, MachineModelRequest{
+				Purpose: MachineModelRoute,
+				Prompt:  marker, Instructions: "Return a JSON object for this synthetic routing test.",
+				MaxOutput: 128,
+				Schema:    []byte(`{"type":"object","properties":{"value":{"type":"string"}},"required":["value"],"additionalProperties":false}`),
 			}, setup)
-			if err != nil || reply.state != domain.CompactionCompleted || reply.text != fixture.proposal || pool.worker == nil {
-				return fmt.Errorf("protected route did not complete: state=%q error=%w", reply.state, err)
+			if err != nil || reply.State != domain.CompactionCompleted || reply.Text != fixture.proposal || pool.worker == nil {
+				return fmt.Errorf("protected route did not complete: state=%q error=%w", reply.State, err)
 			}
 			identity := pool.worker.wire.identity
 			if previous != (domain.ProcessIdentity{}) && identity != previous {
@@ -136,11 +137,14 @@ func TestDarwinInstalledSummaryModel(t *testing.T) {
 		withheldContent: []string{"fixture-private-summary-"},
 	}
 	runDarwinInstalledModel(t, fixture, "sse-retry", func(ctx context.Context, prepare func(context.Context) (routeLaunch, error)) error {
-		client := NewSummaryModel(fixtureCodexMachineModels(prepare))
+		client := NewSummaryModel(fixtureCodexMachineModels(t, prepare))
 		var process domain.ProcessIdentity
 		receipt, err := client.SummarizeWithLaunch(ctx, request.ModelInput(), func(event domain.ProviderEvent) error {
 			process = *event.Process
-			state, err := (&Provider{}).Inspect(ctx, process)
+			if event.Selection.ID != "codex" {
+				return fmt.Errorf("summary launched under provider %q", event.Selection.ID)
+			}
+			state, err := inspectProcess(ctx, process)
 			if err != nil || state != domain.ProcessMatching {
 				return fmt.Errorf("summary launch state=%s: %v", state, err)
 			}
@@ -149,7 +153,7 @@ func TestDarwinInstalledSummaryModel(t *testing.T) {
 		if err != nil || receipt.State != domain.CompactionCompleted || receipt.ProviderID != "codex" || receipt.Model == "" {
 			return fmt.Errorf("summary state=%s provider=%s model=%s error=%v", receipt.State, receipt.ProviderID, receipt.Model, err)
 		}
-		if state, err := (&Provider{}).Inspect(ctx, receipt.Process); err != nil || state != domain.ProcessAbsent || receipt.Process != process {
+		if state, err := inspectProcess(ctx, receipt.Process); err != nil || state != domain.ProcessAbsent || receipt.Process != process {
 			return fmt.Errorf("summary did not return the gated group's exit: %s %v", state, err)
 		}
 		accounting := receipt.Accounting
@@ -195,7 +199,9 @@ func runDarwinInstalledModel(t *testing.T, reply darwinModelFixtureReply, mode s
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 
-	p := New(map[string]string{"codex": executable}, base)
+	r := testRegistry(t, map[string]string{"codex": executable}, base)
+	entry, _ := r.lookup("codex")
+	p := entry.driver.(*codexDriver)
 	host, err := p.messageRouteHost(ctx)
 	if err != nil {
 		t.Fatalf("bind fixed executable and synthetic credentials: %v", err)

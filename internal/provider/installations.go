@@ -5,58 +5,47 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/proc"
 )
 
-type nativeCLI struct {
-	id, name, transport string
-	minimum             [3]int
+type cliBinary struct {
+	spec                       domain.DriverSpec
+	runtimeDir, configuredPath string
+	minimum                    [3]int
+	versionPrefix              string
+	versionFromHandshake       bool
+	allowMetadataLaunch        bool
+	requireSession             bool
+	nativeCandidate            func(*executableBinding) bool
+
+	bindingMu sync.Mutex
+	selected  domain.ProviderChoice
+	probed    bool
+	observed  *executableBinding
+	bindings  map[string]*executableBinding
 }
 
-var nativeCLIs = []nativeCLI{
-	{"pi", "Pi", "rpc", [3]int{1, 5, 2}},
-	{"codex", "Codex", "app-server", [3]int{0, 172, 0}},
+func newCLIBinary(paths map[string]string, runtimeDir string, spec domain.DriverSpec, minimum [3]int) cliBinary {
+	return cliBinary{spec: spec, runtimeDir: runtimeDir, configuredPath: paths[spec.ID], minimum: minimum}
 }
 
-var managedExtraCLIs = []nativeCLI{
-	{"claude", "Claude Code", "stream-json", [3]int{2, 0, 0}},
-	{"opencode", "OpenCode", openCodeTransport(), [3]int{1, 0, 0}},
+func (p *cliBinary) Spec() domain.DriverSpec {
+	return p.spec.Clone()
 }
 
-var discoveryCLIs = []struct{ id, name string }{
-	{"gemini", "Gemini CLI"},
-	{"copilot", "GitHub Copilot"},
-}
-
-func openCodeTransport() string {
-	return string(TransportACP)
-}
-
-func managedCLIs() []nativeCLI {
-	return slices.Concat(nativeCLIs, managedExtraCLIs)
-}
-
-func managedCLIByID(id string) (nativeCLI, bool) {
-	for _, cli := range managedCLIs() {
-		if cli.id == id {
-			return cli, true
-		}
-	}
-	return nativeCLI{}, false
-}
-
-func (p *Provider) UseProviderChoices(choices map[string]domain.ProviderChoice) {
+func (p *cliBinary) UseBinary(choice domain.ProviderChoice) {
 	p.bindingMu.Lock()
 	defer p.bindingMu.Unlock()
-	p.choices = choices
+	p.selected = choice
 }
 
-func (p *Provider) choice(id string) domain.ProviderChoice {
+func (p *cliBinary) choice() domain.ProviderChoice {
 	p.bindingMu.Lock()
 	defer p.bindingMu.Unlock()
-	return p.choices[id]
+	return p.selected
 }
 
 func explicitPath(id, path string) (string, error) {
@@ -74,25 +63,21 @@ func explicitPath(id, path string) (string, error) {
 	return files[0], nil
 }
 
-func (p *Provider) installation(id string, choice domain.ProviderChoice) (path string, allowNativeVersion bool, err error) {
-	cli, ok := managedCLIByID(id)
-	if !ok {
-		return "", false, domain.Invalid
-	}
-	isNative := slices.Contains(nativeCLIs, cli)
+func (p *cliBinary) installation(choice domain.ProviderChoice) (path string, allowNativeVersion bool, err error) {
+	id := p.spec.ID
 	selected := choice.Path
 	if selected == "" {
-		selected = p.paths[id]
+		selected = p.configuredPath
 	}
 	if selected != "" {
 		path, err := explicitPath(id, selected)
 		if err == nil && choice.Path != "" && path != choice.Path {
 			return "", false, domain.Conflict
 		}
-		return path, choice.Path == "" && isNative, err
+		return path, choice.Path == "" && !p.versionFromHandshake, err
 	}
 	if path := proc.FindTool(id); path != "" {
-		if !isNative {
+		if p.versionFromHandshake {
 			if _, files := proc.ExecutableMetadata(id, path); len(files) > 0 {
 				return files[0], false, nil
 			}
@@ -102,53 +87,53 @@ func (p *Provider) installation(id string, choice domain.ProviderChoice) (path s
 	return "", false, os.ErrNotExist
 }
 
-func (p *Provider) executable(id string, choice domain.ProviderChoice) (string, error) {
-	path, _, err := p.installation(id, choice)
+func (p *cliBinary) executable(choice domain.ProviderChoice) (string, error) {
+	path, _, err := p.installation(choice)
 	if err != nil {
 		return "", err
 	}
-	if _, observed := p.observedExecutable(id); !observed && (id == "pi" || id == "codex") {
-		if version, _ := proc.ExecutableMetadata(id, path); version == "" {
+	if _, observed := p.observedExecutable(); !observed && !p.versionFromHandshake {
+		if version, _ := proc.ExecutableMetadata(p.spec.ID, path); version == "" {
 			return "", executableChanged
 		}
 	}
 	return path, nil
 }
 
-func (p *Provider) ProviderInstallations(ctx context.Context) ([]domain.ProviderInstallations, error) {
-	var out []domain.ProviderInstallations
-	for _, cli := range managedCLIs() {
-		choice, configured := p.choice(cli.id), p.paths[cli.id]
-		candidates := p.nativeCandidates(ctx, cli, choice)
-		if len(candidates) == 0 && choice.Path == "" && configured == "" && !slices.Contains(nativeCLIs, cli) {
-			continue
-		}
-		group := domain.ProviderInstallations{ID: cli.id, Name: cli.name, ConfiguredPath: configured, Candidates: publicCandidates(candidates)}
-		if choice.Path != "" {
-			group.Choice = &choice.ProviderBinary
-		}
-		out = append(out, group)
+func (p *cliBinary) Installations(ctx context.Context) (domain.ProviderInstallations, error) {
+	choice := p.choice()
+	candidates := p.nativeCandidates(ctx, choice)
+	if len(candidates) == 0 && choice.Path == "" && p.configuredPath == "" && p.versionFromHandshake {
+		return domain.ProviderInstallations{}, ctx.Err()
 	}
-	for _, cli := range discoveryCLIs {
-		if candidates := p.candidates(ctx, cli.id, proc.FindTools(cli.id), false, domain.ProviderChoice{}); len(candidates) > 0 {
-			out = append(out, domain.ProviderInstallations{ID: cli.id, Name: cli.name, DiscoveryOnly: true, Candidates: publicCandidates(candidates)})
-		}
+	group := domain.ProviderInstallations{ID: p.spec.ID, Name: p.spec.DisplayName, ConfiguredPath: p.configuredPath, Candidates: publicCandidates(candidates)}
+	if choice.Path != "" {
+		group.Choice = &choice.ProviderBinary
 	}
-	return out, ctx.Err()
+	return group, ctx.Err()
 }
 
-func (p *Provider) BindProviderChoice(ctx context.Context, id string, input domain.ProviderBinary) (domain.ProviderChoice, error) {
-	cli, ok := managedCLIByID(id)
-	if !ok {
-		return domain.ProviderChoice{}, domain.Invalid
+func discoveryInstallations(ctx context.Context) []domain.ProviderInstallations {
+	var out []domain.ProviderInstallations
+	for _, cli := range []struct{ id, name string }{
+		{"gemini", "Gemini CLI"},
+		{"copilot", "GitHub Copilot"},
+	} {
+		if found := installationCandidates(ctx, cli.id, proc.FindTools(cli.id), nil, domain.ProviderChoice{}); len(found) > 0 {
+			out = append(out, domain.ProviderInstallations{ID: cli.id, Name: cli.name, DiscoveryOnly: true, Candidates: publicCandidates(found)})
+		}
 	}
+	return out
+}
+
+func (p *cliBinary) BindBinary(ctx context.Context, input domain.ProviderBinary) (domain.ProviderChoice, error) {
 	if input == (domain.ProviderBinary{}) {
 		return domain.ProviderChoice{}, nil
 	}
 	if !filepath.IsAbs(input.Path) {
 		return domain.ProviderChoice{}, domain.Invalid
 	}
-	for _, candidate := range p.nativeCandidates(ctx, cli, p.choice(id)) {
+	for _, candidate := range p.nativeCandidates(ctx, p.choice()) {
 		if candidate.Path != input.Path {
 			continue
 		}
@@ -157,7 +142,7 @@ func (p *Provider) BindProviderChoice(ctx context.Context, id string, input doma
 		}
 		binding := candidate.binding
 		if binding == nil {
-			binding = inspectExecutable(id, candidate.Path)
+			binding = inspectExecutable(p.spec.ID, candidate.Path)
 			if binding == nil || binding.version() != candidate.Version {
 				return domain.ProviderChoice{}, domain.Conflict
 			}
@@ -166,8 +151,7 @@ func (p *Provider) BindProviderChoice(ctx context.Context, id string, input doma
 		if binding.contentSHA256 == "" || !binding.matchesMetadata(ctx) || !binding.current() {
 			return domain.ProviderChoice{}, domain.Conflict
 		}
-		checked := *binding
-		if !verifyCLICompatibility(ctx, cli, &checked) {
+		if !supported(binding.version(), p.minimum) {
 			return domain.ProviderChoice{}, domain.Conflict
 		}
 		return domain.ProviderChoice{ProviderBinary: candidate.ProviderBinary, ContentSHA256: binding.contentSHA256}, ctx.Err()
@@ -188,25 +172,26 @@ func publicCandidates(candidates []installationCandidate) []domain.ProviderCandi
 	return out
 }
 
-func (p *Provider) nativeCandidates(ctx context.Context, cli nativeCLI, choice domain.ProviderChoice) []installationCandidate {
+func (p *cliBinary) nativeCandidates(ctx context.Context, choice domain.ProviderChoice) []installationCandidate {
+	id := p.spec.ID
 	paths := make([]string, 0, 2)
-	for _, preferred := range []string{choice.Path, p.paths[cli.id]} {
+	for _, preferred := range []string{choice.Path, p.configuredPath} {
 		if preferred != "" {
-			if path, err := explicitPath(cli.id, preferred); err == nil {
+			if path, err := explicitPath(id, preferred); err == nil {
 				paths = append(paths, path)
 			}
 		}
 	}
-	paths = append(paths, proc.FindTools(cli.id)...)
-	candidates := p.candidates(ctx, cli.id, paths, true, choice)
+	paths = append(paths, proc.FindTools(id)...)
+	candidates := installationCandidates(ctx, id, paths, p.executableBinding, choice)
 	for i := range candidates {
-		if version := candidates[i].Version; version != "" && !supported(version, cli.minimum) {
-			if cli.id == "pi" && versionPattern.MatchString(version) {
+		if version := candidates[i].Version; version != "" && !supported(version, p.minimum) {
+			if p.nativeCandidate != nil && versionPattern.MatchString(version) {
 				binding := candidates[i].binding
 				if binding == nil {
-					binding = inspectExecutable(cli.id, candidates[i].Path)
+					binding = inspectExecutable(id, candidates[i].Path)
 				}
-				if nativePiCandidate(binding) {
+				if p.nativeCandidate(binding) {
 					continue
 				}
 			}
@@ -216,7 +201,7 @@ func (p *Provider) nativeCandidates(ctx context.Context, cli nativeCLI, choice d
 	return candidates
 }
 
-func (p *Provider) candidates(ctx context.Context, id string, paths []string, native bool, choice domain.ProviderChoice) []installationCandidate {
+func installationCandidates(ctx context.Context, id string, paths []string, verifiedBinding func(string) *executableBinding, choice domain.ProviderChoice) []installationCandidate {
 	type installation struct {
 		domain.ProviderBinary
 		file os.FileInfo
@@ -238,8 +223,8 @@ func (p *Provider) candidates(ctx context.Context, id string, paths []string, na
 			version = proc.Version(ctx, id, path, proc.MetadataOnly)
 		}
 		var binding *executableBinding
-		if version == "" && native {
-			if verified := p.executableBinding(id, real); verified != nil && verified.contentSHA256 != "" &&
+		if version == "" && verifiedBinding != nil {
+			if verified := verifiedBinding(real); verified != nil && verified.contentSHA256 != "" &&
 				(!pinned || verified.contentSHA256 == choice.ContentSHA256) {
 				binding = verified
 				version = binding.version()

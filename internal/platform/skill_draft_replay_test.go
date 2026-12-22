@@ -108,7 +108,7 @@ func prepareMemberReplayFixture(t *testing.T, root string, tool domain.ToolName,
 	d.Env = []string{"TMPDIR=" + os.TempDir(), "GORACE=atexit_sleep_ms=0", "AW_MEMBER_REPLAY_GATE=" + gate.URL,
 		"AW_MEMBER_REPLAY_TOOL=" + string(tool), "AW_MEMBER_REPLAY_ARGS=" + string(args)}
 	d.Timeout = 15 * time.Second
-	s, _ := prepareGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, d), routers...)
+	s, _ := prepareGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, d), routers...)
 	t.Cleanup(finish)
 	f, owner := genericEvidenceMember(t, s, d.ID)
 	return f, owner, active, finish

@@ -52,9 +52,9 @@ func TestRESTRegistryRestoresProviderSelection(t *testing.T) {
 	if err := os.WriteFile(thirdParty, []byte(fmt.Sprintf("#!/bin/sh\n: > %q\n", marker)), 0700); err != nil {
 		t.Fatal(err)
 	}
-	descriptor := provider.AdapterDescriptor{ID: "claude", Path: thirdParty, Transport: provider.TransportACP, Timeout: time.Second}
-	newBase := func() *provider.Provider {
-		return provider.New(map[string]string{"pi": filepath.Join(root, "missing-pi"), "codex": fallback.Path}, filepath.Join(root, "runtime"))
+	descriptor := provider.AdapterDescriptor{ID: "external", Path: thirdParty, Transport: provider.TransportACP, Timeout: time.Second}
+	newBase := func() *provider.DriverRegistry {
+		return testBuiltinRegistry(t, map[string]string{"pi": filepath.Join(root, "missing-pi"), "codex": fallback.Path}, filepath.Join(root, "runtime"))
 	}
 	open := func(p interface {
 		domain.Provider
@@ -128,8 +128,12 @@ func TestRESTRegistryRestoresProviderSelection(t *testing.T) {
 	closeService()
 	t.Setenv("PATH", filepath.Join(root, "empty-path"))
 
-	registry, err := provider.NewRegistry(newBase(), descriptor)
+	registry := newBase()
+	driver, err := provider.NewAdapterDriver(descriptor)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
 	server, closeService = open(registry)
@@ -141,36 +145,25 @@ func TestRESTRegistryRestoresProviderSelection(t *testing.T) {
 	}) {
 		t.Errorf("no selected Codex candidate %+v in %+v", chosen, groups)
 	}
-	selectBinary(server, "claude", domain.ProviderBinary{Path: thirdParty}, "generic", http.StatusBadRequest)
+	selectBinary(server, "external", domain.ProviderBinary{Path: thirdParty}, "generic", http.StatusBadRequest)
 	selectBinary(server, "codex", domain.ProviderBinary{}, "reset", http.StatusOK)
 	assertStatus(server, fallback)
 	closeService()
 
-	plain := struct{ domain.Provider }{newBase()}
-	registry, err = provider.NewRegistry(plain, descriptor)
+	registry = provider.NewDriverRegistry()
+	driver, err = provider.NewAdapterDriver(descriptor)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := registry.Register(driver); err != nil {
+		t.Fatal(err)
+	}
 	server, _ = open(registry)
-	assertStatus(server, fallback)
 	get(server, "/api/v1/providers/candidates", &groups)
-	if groups == nil || len(groups) != 0 {
-		t.Errorf("ordinary base exposed provider installations: %+v", groups)
+	if len(groups) != 0 {
+		t.Errorf("adapter without binary selection listed installations: %+v", groups)
 	}
-	selectBinary(server, "codex", fallback, "plain-base", http.StatusServiceUnavailable)
-	w := callHTTP(t, server, http.MethodPost, "/api/v1/providers/pi/connection", piFixtureChoice, http.Header{"Idempotency-Key": {"plain-pi"}})
-	if w.Code != http.StatusOK {
-		t.Fatalf("connect Pi with ordinary base returned %d: %s", w.Code, w.Body)
-	}
-	var statuses []domain.ProviderStatus
-	get(server, "/api/v1/providers", &statuses)
-	wantModel := domain.PiModel{Provider: piFixtureVendor, Model: piFixtureModel}
-	if !slices.ContainsFunc(statuses, func(status domain.ProviderStatus) bool {
-		return status.ID == "pi" && status.PiModel == wantModel && status.CheckedAt.IsZero() &&
-			status.Account == domain.AccountUnknown && status.Connectivity == domain.ConnectivityUnchecked && status.ConnectivityEvidence == nil
-	}) {
-		t.Errorf("ordinary base did not report the saved Pi model as unchecked: %+v", statuses)
-	}
+	selectBinary(server, "external", fallback, "missing-selector", http.StatusBadRequest)
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("generic descriptor was executed during installation selection: %v", err)
 	}

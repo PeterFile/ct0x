@@ -21,13 +21,22 @@ type batchFixtureProvider struct {
 }
 
 func (batchFixtureProvider) Probe(context.Context) ([]domain.ProviderStatus, error) {
-	return []domain.ProviderStatus{{ID: "batch-fixture", Path: "/fixture/batch", Version: "1", Install: domain.InstallPresent, Account: domain.AccountLoggedIn}}, nil
+	return []domain.ProviderStatus{{
+		DriverSpec: domain.DriverSpec{ID: "batch-fixture"},
+		Path:       "/fixture/batch",
+		Version:    "1",
+		Install:    domain.InstallPresent,
+		Account:    domain.AccountLoggedIn,
+	}}, nil
 }
 
 func (batchFixtureProvider) LaunchBootID() (string, error) { return "batch-fixture-boot", nil }
 func (batchFixtureProvider) GatesLaunch(id string) bool    { return id == "batch-fixture" }
 
-func (p batchFixtureProvider) Inspect(context.Context, domain.ProcessIdentity) (domain.ProcessState, error) {
+func (p batchFixtureProvider) Inspect(_ context.Context, providerID string, _ domain.ProcessIdentity) (domain.ProcessState, error) {
+	if providerID != "batch-fixture" {
+		return domain.ProcessMismatch, domain.PreconditionFailed
+	}
 	return p.inspection.Load().(domain.ProcessState), nil
 }
 

@@ -90,16 +90,15 @@ func TestOpenCodeProductionConfig(t *testing.T) {
 		"version": "3.1.0-future", "sha256": strings.Repeat("1", 64),
 		"profile": openCodeProfile, "model_endpoint": "http://127.0.0.1:8371", "model_id": "fixture-chat",
 	}
-	base := New(nil, dir)
-	register := func() (*Registry, error) {
+	register := func() (*DriverRegistry, error) {
 		data, err := json.Marshal([]map[string]string{entry})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return NewProductionRegistry(base, dir, string(data))
+		return NewProductionRegistry(nil, dir, string(data))
 	}
 	r, err := register()
-	if err != nil || r.selected[entry["id"]].production.openCode.id != "fixture-chat" {
+	if err != nil {
 		t.Fatalf("valid OpenCode registration: %v", err)
 	}
 	for _, invalid := range []struct{ key, value string }{
@@ -116,29 +115,24 @@ func TestOpenCodeProductionConfig(t *testing.T) {
 		}
 		entry[invalid.key] = old
 	}
-	if r.selected[entry["id"]].production.openCode.allows("another-model") {
+	if d, ok := r.lookup(entry["id"]); !ok || d.driver.(*adapterDriver).production.openCode.id != "fixture-chat" || d.driver.(*adapterDriver).production.openCode.allows("another-model") {
 		t.Fatal("accepted an unbound model")
 	}
 }
 
 func TestOpenCodeReconciliationRetainsUnverifiedNamespace(t *testing.T) {
 	dir := t.TempDir()
-	base := New(nil, dir)
-	r, err := NewProductionRegistry(base, dir, "")
-	if err != nil {
-		t.Fatal(err)
-	}
 	process := domain.ProcessIdentity{PID: 2, PGID: 2, StartedAt: "synthetic", BootID: "test"}
 	if err := writeSandboxProcessMarker(dir, "opencode", sandboxProcessRecord{Process: process}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := r.inspectSandboxProcess(t.Context(), process, "opencode"); got != domain.ProcessAbsent || err != nil {
+	if got, err := inspectSandboxProcess(t.Context(), dir, process, "opencode"); got != domain.ProcessAbsent || err != nil {
 		t.Fatalf("restart before model permit = %s, %v", got, err)
 	}
 	if err := writeSandboxProcessMarker(dir, "opencode", sandboxProcessRecord{Process: process, Worker: &domain.NativeWorkerIdentity{}}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := r.inspectSandboxProcess(t.Context(), process, "opencode"); got == domain.ProcessAbsent {
+	if got, err := inspectSandboxProcess(t.Context(), dir, process, "opencode"); got == domain.ProcessAbsent {
 		t.Fatalf("restart released an unverified namespace: %s, %v", got, err)
 	}
 }

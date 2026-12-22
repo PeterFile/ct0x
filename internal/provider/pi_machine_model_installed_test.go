@@ -65,8 +65,9 @@ func testInstalledPiMachineRouteAndSummary(t *testing.T, executable string) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	base := New(map[string]string{"pi": resolved, "codex": filepath.Join(root, "absent-codex")}, root)
-	t.Cleanup(func() { _ = base.Close() })
+	r := testRegistry(t, map[string]string{"pi": resolved, "codex": filepath.Join(root, "absent-codex")}, root)
+	entry, _ := r.lookup("pi")
+	base := entry.driver.(*piDriver)
 	selected := domain.PiModel{Provider: "fixture-machine", Model: "fixture-structured"}
 	auth := []byte(`{"fixture-machine":{"type":"api_key","key":"synthetic-pi-machine-key"}}`)
 	authPath := filepath.Join(root, "auth.json")
@@ -83,7 +84,7 @@ func testInstalledPiMachineRouteAndSummary(t *testing.T, executable string) {
 	}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	base.UsePiModel(selected)
+	base.ConfigureConnection(selected)
 	binding := inspectExecutable("pi", resolved)
 	if binding == nil {
 		t.Fatal("could not bind the installed executable")
@@ -92,15 +93,6 @@ func testInstalledPiMachineRouteAndSummary(t *testing.T, executable string) {
 	binding.piAccount = piAccountBinding{model: selected, source: root}
 	binding.accountReady = true
 	base.rememberExecutable(binding)
-	r, err := NewRegistry(base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := r.Close(); err != nil {
-			t.Error(err)
-		}
-	})
 	const firstRouteSource = "fixture-first-routing-source"
 	const secondRouteSource = "fixture-second-routing-source"
 	var posts atomic.Int32
@@ -183,22 +175,17 @@ func testInstalledPiMachineRouteAndSummary(t *testing.T, executable string) {
 	model.TLS = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
 	model.StartTLS()
 	defer model.Close()
-	gateway := r.machineModels(piMachineOptions{modelCA: ca, dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+	base.machineOptions = piMachineOptions{modelCA: ca, dial: func(ctx context.Context, network, address string) (net.Conn, error) {
 		if network != "tcp" || address != "chatgpt.com:443" {
 			t.Error("unexpected machine inference destination")
 			return nil, domain.Forbidden
 		}
 		return (&net.Dialer{}).DialContext(ctx, "tcp4", model.Listener.Addr().String())
-	}})
+	}}
 	if _, err := bindPiMachinePlan(binding); err != nil {
 		t.Fatalf("synthetic Pi model could not be bound: %v", err)
 	}
-	run := gateway.run
-	gateway.run = func(ctx context.Context, req protectedModelRequest) (machineModelReply, error) {
-		receipt, err := run(ctx, req)
-		t.Logf("machine reply state=%s, provider=%s, fixture posts=%d, err=%v", receipt.state, receipt.provider, posts.Load(), err)
-		return receipt, err
-	}
+	gateway := r.MachineModels()
 	router := NewMessageRouter(gateway)
 	route := func(marker string) routeproposal.Request {
 		t.Helper()
@@ -215,15 +202,15 @@ func testInstalledPiMachineRouteAndSummary(t *testing.T, executable string) {
 	if err != nil || got.Intent != routeproposal.Discuss || got.Requirement == nil || got.Requirement.Quote != "保留原有测试" {
 		t.Fatalf("valid Pi route did not bind: %+v, %v", got, err)
 	}
-	worker := r.protectedRoutes.worker
-	if worker == nil || worker.uses != 1 || worker.key.provider != "pi" {
+	worker := base.routes.worker
+	if worker == nil || worker.uses != 1 {
 		t.Fatal("the first route did not leave a verified Pi process in the routing pool")
 	}
 	invalid, err := router.ProposeMessageRoute(t.Context(), route(secondRouteSource))
 	if !errors.Is(err, routeproposal.ErrInvalidProposal) || invalid.Intent != "" {
 		t.Fatalf("Pi route accepted an extra field: %+v, %v", invalid, err)
 	}
-	if r.protectedRoutes.worker != worker || worker.uses != 2 {
+	if base.routes.worker != worker || worker.uses != 2 {
 		t.Fatal("the second route did not reuse the original Pi process")
 	}
 	t.Logf("Pi routing reused one process for two tool-free model requests with different inputs")
@@ -242,7 +229,10 @@ func testInstalledPiMachineRouteAndSummary(t *testing.T, executable string) {
 	var process domain.ProcessIdentity
 	receipt, err := summary.SummarizeWithLaunch(t.Context(), manifest.ModelInput(), func(event domain.ProviderEvent) error {
 		process = *event.Process
-		state, err := r.Inspect(t.Context(), process)
+		if event.Selection.ID != "pi" {
+			return fmt.Errorf("summary launched under provider %q", event.Selection.ID)
+		}
+		state, err := r.Inspect(t.Context(), event.Selection.ID, process)
 		if err != nil || state != domain.ProcessMatching {
 			return fmt.Errorf("summary launch state=%s: %v", state, err)
 		}
@@ -255,7 +245,7 @@ func testInstalledPiMachineRouteAndSummary(t *testing.T, executable string) {
 	if process == worker.wire.identity {
 		t.Fatal("summary used the independent routing process")
 	}
-	if state, err := r.Inspect(t.Context(), receipt.Process); err != nil || state != domain.ProcessAbsent || receipt.Process != process {
+	if state, err := r.Inspect(t.Context(), receipt.ProviderID, receipt.Process); err != nil || state != domain.ProcessAbsent || receipt.Process != process {
 		t.Fatalf("summary did not return the gated group's exit: %s %v", state, err)
 	}
 	bound, err := manifest.BindProposal(receipt.Proposal)
@@ -301,7 +291,7 @@ func testInstalledPiMachineRouteAndSummary(t *testing.T, executable string) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if state, err := r.Inspect(t.Context(), worker.wire.identity); err != nil || state != domain.ProcessAbsent {
+	if state, err := inspectProcess(t.Context(), worker.wire.identity); err != nil || state != domain.ProcessAbsent {
 		t.Fatalf("Pi routing process survived service shutdown: %s %v", state, err)
 	}
 }

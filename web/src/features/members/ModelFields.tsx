@@ -24,7 +24,7 @@ function agentOptions(providers: ProviderStatus[], selection: Selection) {
     const models: ProviderModel[] = provider.models?.length ? provider.models :
       pi?.pi_models?.map(entry => ({ id: piModelRef(entry)! })) ?? [];
     return {
-      id: provider.id, name: provider.name || provider.id, models,
+      id: provider.id, name: provider.display_name || provider.id, models,
       inherited: models.find(entry => entry.is_default)?.id ?? piModelRef(pi?.pi_resolved_model),
       detail: provider.install === "missing" ? "未安装" : provider.install === "incompatible" ? "不兼容" : provider.version,
     };

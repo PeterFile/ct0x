@@ -24,45 +24,20 @@ func namedClaudeEnvironment(home string) []string {
 	return append(namedEnvironment(home), "CLAUDE_CONFIG_DIR="+home, "DO_NOT_TRACK=1")
 }
 
-func (p *Provider) validAccountRequest(ctx context.Context, req domain.RunRequest) bool {
-	if req.AccountID == "" || req.AccountRevision <= 0 || filepath.Base(req.AccountHome) != string(req.AccountID) || !nativeID.MatchString(string(req.AccountID)) {
-		return false
-	}
-	return p.AccountAuthPresent(ctx, req.ProviderID, req.AccountHome)
+func (p *codexDriver) AccountAuthPresent(ctx context.Context, home string) bool {
+	return accountAuthPresent(home, p.spec.AccountSpec.CredentialFile, nil)
 }
 
-func (r *Registry) AccountAuthPresent(ctx context.Context, providerID, home string) bool {
-	if _, registered := r.selected[providerID]; registered {
-		return false
-	}
-	p, ok := r.base.(*Provider)
-	return ok && p.AccountAuthPresent(ctx, providerID, home)
+func (p *piDriver) AccountAuthPresent(ctx context.Context, home string) bool {
+	return accountAuthPresent(home, p.spec.AccountSpec.CredentialFile, nil)
 }
 
-func (p *Provider) AccountAuthPresent(ctx context.Context, providerID, home string) bool {
-	if !filepath.IsAbs(home) {
-		return false
-	}
-	canonical, err := filepath.EvalSymlinks(home)
-	if err != nil || canonical != home {
-		return false
-	}
-	info, err := os.Lstat(home)
-	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
-		return false
-	}
-	var name string
-	switch providerID {
-	case "codex", "pi":
-		name = "auth.json"
-	case "claude":
-		name = ".credentials.json"
-	default:
-		return false
-	}
-	auth, err := os.Lstat(filepath.Join(home, name))
-	if providerID == "claude" && runtime.GOOS == "darwin" && os.IsNotExist(err) {
-		binding, _ := p.observedExecutable(providerID)
+func (p *claudeDriver) AccountAuthPresent(ctx context.Context, home string) bool {
+	return accountAuthPresent(home, p.spec.AccountSpec.CredentialFile, func() bool {
+		if runtime.GOOS != "darwin" || !p.spec.AccountSpec.SystemCredentials {
+			return false
+		}
+		binding, _ := p.observedExecutable()
 		if binding == nil || !binding.current() || !binding.selection.Bound() {
 			return false
 		}
@@ -76,6 +51,24 @@ func (p *Provider) AccountAuthPresent(ctx context.Context, providerID, home stri
 		env := append(namedClaudeEnvironment(home), "TMPDIR="+dir)
 		state := probeClaudeAuthStatus(ctx, dir, dir, home, home, dir, claudeHostConfig{allowKeychain: true}, binding, env)
 		return state == domain.AccountLoggedIn && binding.current()
+	})
+}
+
+func accountAuthPresent(home, name string, systemCredentials func() bool) bool {
+	if !filepath.IsAbs(home) {
+		return false
+	}
+	canonical, err := filepath.EvalSymlinks(home)
+	if err != nil || canonical != home {
+		return false
+	}
+	info, err := os.Lstat(home)
+	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+		return false
+	}
+	auth, err := os.Lstat(filepath.Join(home, name))
+	if os.IsNotExist(err) && systemCredentials != nil {
+		return systemCredentials()
 	}
 	if err != nil || !auth.Mode().IsRegular() || auth.Size() == 0 {
 		return false

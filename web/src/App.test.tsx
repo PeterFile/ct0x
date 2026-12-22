@@ -1115,7 +1115,7 @@ describe("原生工作台", () => {
   });
 
   it("从预设模板添加固定成员，并单独确认其退出", async () => {
-    const { writes } = setup([{ id: "pi", name: "Pi", install: "installed" }]);
+    const { writes } = setup([{ id: "pi", display_name: "Pi", install: "installed" }]);
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "工作区设置" }));
     fireEvent.click(within(screen.getByRole("dialog", { name: "工作区设置" })).getByRole("button", { name: "预设模板" }));

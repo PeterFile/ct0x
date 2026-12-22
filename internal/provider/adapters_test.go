@@ -189,7 +189,7 @@ func TestGenericAdapterReceipts(t *testing.T) {
 					t.Fatal("expected the execution window to expire after sending input")
 				}
 			}
-			if state, err := p.Inspect(context.Background(), got.Process); err != nil || state != domain.ProcessAbsent {
+			if state, err := p.Inspect(context.Background(), req.ProviderID, got.Process); err != nil || state != domain.ProcessAbsent {
 				t.Fatal("fixture process group is still present")
 			}
 		})
@@ -209,10 +209,10 @@ func TestGenericAdapterLaunchGate(t *testing.T) {
 				got, err := p.Run(context.Background(), req, func(e domain.ProviderEvent) error {
 					bound = e.Process != nil
 					if mode == "cancel" && bound {
-						if err := p.Cancel(context.Background(), *e.Process, "old-claim"); !errors.Is(err, domain.PreconditionFailed) {
+						if err := p.Cancel(context.Background(), req.ProviderID, *e.Process, "old-claim"); !errors.Is(err, domain.PreconditionFailed) {
 							t.Error("accepted a stale claim at the launch gate")
 						}
-						return p.Cancel(context.Background(), *e.Process, req.ClaimToken)
+						return p.Cancel(context.Background(), req.ProviderID, *e.Process, req.ClaimToken)
 					}
 					return domain.PreconditionFailed
 				})
@@ -266,10 +266,10 @@ func TestGenericAdapterCancellationReceipts(t *testing.T) {
 				if !awaitFixture(ctx, req.CWD, "input-received") {
 					t.Fatal("fixture did not receive the prompt")
 				}
-				if err := p.Cancel(ctx, id, "stale-claim"); !errors.Is(err, domain.PreconditionFailed) {
+				if err := p.Cancel(ctx, req.ProviderID, id, "stale-claim"); !errors.Is(err, domain.PreconditionFailed) {
 					t.Fatal("cancel accepted a stale claim")
 				}
-				if err := p.Cancel(ctx, id, req.ClaimToken); err != nil {
+				if err := p.Cancel(ctx, req.ProviderID, id, req.ClaimToken); err != nil {
 					t.Fatal("cancel rejected the active claim")
 				}
 				if !awaitFixture(ctx, req.CWD, "cancel-received") {
@@ -420,7 +420,7 @@ func TestNonInteractiveCancellationAfterPartialInput(t *testing.T) {
 				released <- errors.New("fixture did not receive partial input")
 				return
 			}
-			if err := p.Cancel(ctx, id, req.ClaimToken); err != nil {
+			if err := p.Cancel(ctx, req.ProviderID, id, req.ClaimToken); err != nil {
 				released <- err
 				return
 			}
@@ -447,7 +447,7 @@ func TestNonInteractiveCancellationAfterPartialInput(t *testing.T) {
 
 func TestGenericAdapterRequiresSelectionAndBinding(t *testing.T) {
 	_, req := genericFixture(t, "acp", "must-not-start")
-	p := New(nil, t.TempDir())
+	p := testRegistry(t, nil, t.TempDir())
 	after := func(domain.ProviderEvent) error {
 		t.Error("unregistered provider published a process identity")
 		return nil

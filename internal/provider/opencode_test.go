@@ -22,8 +22,8 @@ func TestOpenCodeProbeRequiresNativeEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	status := domain.ProviderStatus{Version: "99.0.0"}
-	(&Provider{}).probeOpenCode(t.Context(), filepath.Join(dir, "missing"), nil, &status)
-	if status.Account != domain.AccountUnknown || status.Capabilities.Resume || status.MCPToolRoute {
+	newOpenCodeDriver(nil, dir).probeOpenCode(t.Context(), filepath.Join(dir, "missing"), nil, &status)
+	if status.Account != domain.AccountUnknown || status.ObservedCapabilities.Resume || status.MCPToolRoute {
 		t.Fatalf("metadata alone advertised native readiness: %+v", status)
 	}
 }

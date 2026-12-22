@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { runTrace } from "../trace/trace";
 import { PiConnection, piPath, type PiDraft } from "./PiConnection";
 import { RunSummary } from "./RunSummary";
+import { CancelReceipt, RunCancel, matchesExecution } from "./RunCancel";
 import { RunUsage } from "./RunUsage";
 import { Icon, type IconName } from "../../Icon";
 import type { StatusTone } from "../../ui/format";
@@ -28,15 +29,13 @@ import { checkReconcileReceipt, ReconcileMismatch } from "../../api/client";
 
 type ViewProps = { context: PanelContext; write: Write };
 
-const providerAliases = new Map([["codex", "openai chatgpt"], ["claude", "anthropic"]]);
-
 type ProviderGroup = { installation?: ProviderInstallations; status?: ProviderStatus; discovered?: DiscoveredAgent };
 type ProviderBadge = { label: string; tone: StatusTone };
 type ProviderRow = {
   key: string;
   name: string;
   subtitle: string;
-  icon: IconName;
+  icon?: IconName;
   identifier?: string;
   badge?: ProviderBadge;
   searchText: string;
@@ -158,7 +157,7 @@ export function Providers({ context, write }: ViewProps) {
   const otherAgents: ProviderRow[] = [];
 
   for (const [providerId, group] of groups) {
-    const name = group.installation?.name || group.status?.name || group.discovered?.name || providerId;
+    const name = group.status?.display_name || group.installation?.name || group.discovered?.name || providerId;
     const isManaged = !!group.status || (!!group.installation && !group.installation.discovery_only);
     const subtitle = !group.status && group.installation && !group.installation.discovery_only && !statuses.loading
       ? statuses.error ? "检测状态未载入" : "暂无检测记录"
@@ -168,11 +167,12 @@ export function Providers({ context, write }: ViewProps) {
       key: `agent:${providerId}`,
       name,
       subtitle: subtitle.split(" · ").filter(part => part !== badge?.label).join(" · "),
-      icon: isManaged ? "providers" : "terminal",
+      icon: isManaged ? undefined : "terminal",
       badge,
-      searchText: [name, providerId, providerAliases.get(providerId), group.discovered?.name, group.discovered?.description,
-        group.status?.name, group.status?.pi_account_provider, group.status?.version, subtitle, badge?.label]
-        .filter(Boolean).join(" ").toLowerCase(),
+      searchText: [
+        name, providerId, group.status?.search_aliases?.join(" "), group.installation?.name, group.discovered?.name,
+        group.discovered?.description, group.status?.transport, group.status?.pi_account_provider, group.status?.version, subtitle, badge?.label,
+      ].filter(Boolean).join(" ").toLowerCase(),
       group,
     };
     if (group.status?.install === "installed") {
@@ -253,7 +253,7 @@ export function Providers({ context, write }: ViewProps) {
       </button>
       {warnings}
       {(write.path === piPath ? target === "pi" && !connection : !write.path?.endsWith("/selection") || displaced) && write.feedback}
-      <ProviderDetail connection={connection} drafts={drafts} key={picked.key} {...picked.group} ambiguous={!!picked.identifier}
+      <ProviderDetail connection={connection} drafts={drafts} key={picked.key} row={picked}
         write={write} loading={statuses.loading} unavailable={!!statuses.error} />
     </section>;
   }
@@ -292,23 +292,22 @@ export function Providers({ context, write }: ViewProps) {
   </section>;
 }
 
-function ProviderDetail({ connection, installation, status, discovered, write, loading, unavailable, ambiguous, drafts }: {
+function ProviderDetail({ connection, row, write, loading, unavailable, drafts }: {
   drafts: Map<string, ProviderBinary>;
-  ambiguous: boolean;
+  row: ProviderRow;
   loading: boolean; unavailable: boolean;
   connection: ReactNode;
-  installation?: ProviderInstallations; status?: ProviderStatus; discovered?: DiscoveredAgent; write: Write;
+  write: Write;
 }) {
-  const name = installation?.name || status?.name || discovered?.name || installation?.id || status?.id || discovered?.id;
+  const { installation, status, discovered } = row.group;
   const website = safeExternalURL(discovered?.website);
-  const isManaged = !!status || (!!installation && !installation.discovery_only);
   if (!status && !installation && discovered) {
-    return <FoundAgent agent={discovered} website={website} ambiguous={ambiguous} />;
+    return <FoundAgent agent={discovered} website={website} ambiguous={!!row.identifier} />;
   }
   return <article className="ops-provider">
     <h3 className="ops-subject">
-      <ProviderIcon identity={`agent:${installation?.id ?? status?.id ?? discovered?.id}`} fallback={isManaged ? "providers" : "terminal"} />
-      {name}
+      <ProviderIcon identity={row.key} fallback={row.icon} />
+      {row.name}
     </h3>
     {installation?.discovery_only && <p className="discovery-limit">安装记录只读，无法在此选择版本。</p>}
     {!status && discovered?.description && <p className="muted">{discovered.description}</p>}
@@ -317,7 +316,7 @@ function ProviderDetail({ connection, installation, status, discovered, write, l
       !installation?.discovery_only && !unavailable && <p role="status">{loading ? "正在读取检测状态…" : "暂无检测记录。"}</p>}
     {connection}
     {installation?.discovery_only ? <DiscoveredInstallations installation={installation} fallback={discovered?.path} /> :
-      installation && <ProviderSelector group={installation} write={write} drafts={drafts} />}
+      installation && <ProviderSelector group={installation} name={row.name} write={write} drafts={drafts} />}
     {status && <ProviderReport status={status} />}
     {!status && website && <Facts rows={[["官方网站", <ProviderWebsite href={website} />]]} />}
   </article>;
@@ -331,6 +330,7 @@ const TraceDialog = lazy(() => import("../trace/TraceDialog").then(module => ({ 
 export function Runs({ context, write }: ViewProps) {
   const initial = context.focusedRun;
   const [receipts, setReceipts] = useState(() => new Map<string, ReconcileResult>());
+  const [cancellations, setCancellations] = useState(() => new Map<string, Attempt>());
   const [selected, setSelected] = useState<{ id: string; log?: SessionLog; focus?: PanelContext["focusedRun"] } | undefined>(
     initial?.id ? { id: initial.id, focus: initial } : undefined,
   );
@@ -351,6 +351,7 @@ export function Runs({ context, write }: ViewProps) {
   const listed = selected?.log && (page?.items.find(item => item.id === selected.id || (item.first_run_id && item.first_run_id === selected.log?.first_run_id)) ?? selected.log);
   const run = detail.data;
   const settled = selected && receipts.get(selected.id);
+  const cancellation = selected && cancellations.get(selected.id);
   const mismatch = run && (run.id !== selected?.id || (selected.focus && selected.focus.member !== run.member_id) ||
     (listed && (listed.project_id !== run.project_id || listed.channel_id !== run.channel_id ||
       listed.member_id !== run.member_id || listed.task_id !== run.task_id || listed.session_id !== run.session_id)));
@@ -394,14 +395,18 @@ export function Runs({ context, write }: ViewProps) {
     {listed && <SessionOverview key={listed.first_run_id} context={context} log={listed} selected={selected?.id} current={mismatch ? undefined : run}
       onSelect={item => setSelected({ id: item.id, log: listed })} />}
     {settled && (!run || mismatch) && <ReconcileReceipt receipt={settled} />}
+    {cancellation && !settled && (!run || mismatch) && <CancelReceipt receipt={cancellation} identify />}
     <Data {...detail} label="运行详情" error={detail.loading ? undefined : detail.error}>{mismatch ? <p role="alert">无法核对所选运行。</p> : run &&
       <RunDetails key={run.id} context={context} run={run} focusedRun={selected?.focus}
         memberLabel={memberLabels.get(run.member_id)} write={write} settled={settled}
+        cancellation={cancellation}
+        onCancel={result => setCancellations(previous => new Map(previous).set(run.id, result))}
         onSettled={receipt => setReceipts(previous => new Map(previous).set(run.id, receipt))} />}</Data>
   </RecordView>;
 }
 
-function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onSettled }: {
+function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onSettled, cancellation, onCancel }: {
+  cancellation?: Attempt; onCancel: (result: Attempt) => void;
   settled?: ReconcileResult; onSettled: (result: ReconcileResult) => void;
   run: AgentRun; context: PanelContext; write: Write; memberLabel?: string; focusedRun?: PanelContext["focusedRun"];
 }) {
@@ -424,13 +429,26 @@ function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onS
   const verified = !run.channel_id || !!measurement;
   const related = !!measurement && hasRelations(trace.data);
   const local = !!hasSteps || !!measurement?.usage_calls?.length;
-  const cancelPath = projectPath(run) + "/attempts/" + id(run.attempt?.id ?? run.id) + "/cancel";
+  const execution = run.attempt ?? run;
+  const needsAction = reconcilable(run.state) || run.state === "running" || run.state === "starting";
+  const inconsistent = !matchesExecution(run) || (reconcilable(run.state) && run.state !== execution.state);
+  const accepted = cancellation?.id === execution.id && cancellation.project_id === run.project_id ? cancellation : undefined;
   return <>
-    <RunSummary run={run} memberLabel={memberLabel}>
+    <RunSummary run={run} memberLabel={memberLabel} previous={needsAction && !!accepted && accepted.state !== run.state}>
       {(local || related || tracing) && <button type="button" className="trace-open" onClick={() => setTracing(!tracing)}>
         <Icon name="runs" size={16} />{tracing && !verified ? "收起追踪" : "查看追踪"}
       </button>}
     </RunSummary>
+    {settled ? <ReconcileReceipt receipt={settled} /> : needsAction && inconsistent ?
+      <span role="alert" ref={target === "reconcile" ? review : undefined} tabIndex={-1}>无法核对本轮执行，请重新读取运行详情。</span> :
+      <>
+        {(needsAction || write.path?.endsWith("/cancel")) &&
+          <RunCancel key={execution.id} run={run} write={write} memberLabel={memberLabel} feedbackSlot={context.feedbackSlot}
+            receipt={accepted} onCancel={onCancel} />}
+        {reconcilable(run.state) && <ReconcileControls key={execution.id} onSettled={onSettled}
+          attempt={run.attempt ? { ...run.attempt, process: run.process } : run} write={write}
+          focusRef={target === "reconcile" ? review : undefined} label={target === "reconcile" ? "核对原运行" : undefined} />}
+      </>}
     {!tracing && (measurement || (!!hasSteps && !trace.error && !trace.data)) &&
       <RunMessageLinks key={context.revision} run={run} context={context} measurement={measurement} />}
     {!tracing && <RunFiles run={run} files={files} />}
@@ -443,15 +461,6 @@ function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onS
       ["运行 ID", run.id], ["成员 ID", run.member_id], ["项目 ID", run.project_id], ["频道 ID", run.channel_id],
       ["会话 ID", run.session_id], ["任务 ID", run.task_id], ["任务执行 ID", run.attempt?.id],
     ]} />
-    {(run.state === "running" || run.state === "starting") && <details><summary className="danger">取消运行</summary>
-      <Form onSubmit={() => write.send<Attempt>(cancelPath, "POST", null, "取消请求已提交，等待执行终态回执。")}>
-        <Submit label="确认请求取消" busy={write.busy} tone="danger-solid" />
-      </Form>
-    </details>}
-    {settled ? <ReconcileReceipt receipt={settled} /> : reconcilable(run.state) &&
-      <ReconcileControls key={run.attempt?.id ?? run.id} onSettled={onSettled}
-        attempt={run.attempt ? { ...run.attempt, process: run.process } : run} write={write}
-        focusRef={target === "reconcile" ? review : undefined} label={target === "reconcile" ? "核对原运行" : undefined} />}
     <RunTimeline run={run} context={context} heading={timeline} />
     <RunUsage run={run} heading={usage} />
   </>;
@@ -556,7 +565,7 @@ export function ReconcileControls({ attempt, write, label, onStart, onSettled, f
 
   if (!reconcilable(attempt.state)) return null;
   if (!attempt.process || attempt.process.pid <= 1 || attempt.process.pid !== attempt.process.pgid || !attempt.process.started_at || !attempt.process.boot_id) {
-    return <p>{label && label + "。"}缺少可核验的进程身份，已有执行锁会保留。</p>;
+    return <span ref={focusRef} tabIndex={focusRef ? -1 : undefined}>{label && label + "。"}缺少可核验的进程身份，已有执行锁会保留。</span>;
   }
 
   return <details className="ops-reconcile-controls" open={!!focusRef}><summary ref={focusRef}>
