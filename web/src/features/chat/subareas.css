@@ -234,7 +234,9 @@
   text-align: left;
 }
 .subarea-open strong, .subarea-bar strong { flex: 1; font-size: var(--text-small); color: var(--color-heading); }
-.subarea-owner { max-width: 22%; }
+.subarea-owner { display: inline-flex; align-items: baseline; min-width: 0; max-width: 32%; }
+.subarea-owner[data-state-label] { min-width: 6.5em; }
+.subarea-owner > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .subarea-open [data-state=completed] { color: var(--color-success); }
 .subarea-open [data-state=failed] { color: var(--color-danger); }
 .subarea-unread { color: var(--color-accent); font-weight: var(--weight-semibold); }
@@ -258,18 +260,19 @@
 .message-subarea .subarea-open { padding: 0; min-height: 30px; }
 .message-subarea .subarea-open strong { font-weight: var(--weight-medium); }
 .message-subarea .subarea-unread { font-size: var(--text-meta); white-space: nowrap; }
-.message-subarea .subarea-details { color: var(--color-muted); padding-inline: 5px; }
+.message-subarea .subarea-details { color: var(--color-muted); padding-inline: 5px; min-width: 28px; }
 @container chat (max-width: 540px) {
   .message-subarea .subarea-row { flex-wrap: wrap; gap: var(--space-1); }
   .message-subarea .subarea-open {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    flex: 1 1 11rem;
-    row-gap: 2px;
+    flex: 1 1 10.75rem;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 7px;
     text-align: left;
   }
-  .message-subarea .subarea-open strong { grid-column: 1 / -1; }
-  .message-subarea .subarea-open .subarea-owner { display: block; max-width: none; }
+  .message-subarea .subarea-open strong { flex: 1 0 100%; min-width: 0; }
+  .message-subarea .subarea-owner { flex: 1 1 3rem; max-width: 100%; }
+  .message-subarea .subarea-owner[data-state-label] { flex-basis: 7rem; }
   .message-subarea .subarea-questions { margin-inline-start: auto; }
 }
 .message-subarea .subarea-questions { padding: 2px 6px; min-height: 24px; }
@@ -380,9 +383,6 @@
   .subarea-current { margin-inline: 10px auto; }
   .subarea-bar button { padding-inline: 4px; }
 }
-@container chat (max-width: 360px) {
-  .message-subarea .subarea-open { flex-basis: 100%; }
-}
 @media (width < 44rem) {
   .subarea-bar .subarea-view-toggle,
   .subarea-dialog .subarea-view-switch,
@@ -399,6 +399,7 @@
 }
 @media (pointer: coarse) {
   .subarea-dialog .subarea-row button, .message-subarea .subarea-row button { min-height: 44px; }
+  .message-subarea .subarea-details { min-width: 44px; }
 }
 @media (max-width: 390px) {
   .subarea-name { flex-wrap: wrap; }
